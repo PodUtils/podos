@@ -1,0 +1,48 @@
+# Index
+
+Each entry of the work record, one row each, sorted by id. Each entry lives
+in the area file that its row links. It closes there after its Prove commands
+pass and its Done section is written.
+
+`TODO/PROGRESS.md` holds the only work order. `TODO/RULES.md` gives the rules
+of the record. `TODO/issues.md` maps each GitHub issue to its entries.
+
+## Values
+
+**Priority.**
+
+- **P0**: correctness fails, data is lost, or the process stops.
+- **P1**: work on the path of the next milestone, or a required gate.
+- **P2**: worth doing; nothing fails without it.
+- **P3**: worth recording so nobody must rediscover it.
+
+**Effort.** `S` is less than one day. `M` is some days. `L` is one week.
+There is no `XL`: split larger work into two entries.
+
+**Status.** `open`, `partial`, `blocked`, or `done` (`TODO/RULES.md`).
+
+**Milestone.** As in `TODO/ROADMAP.md`: M0 Bootstrap and design, M1 Kernel targets, M2 Userland images, M3 Release and cross-rung proof.
+
+**Category.** `defect`, `feature`, `measurement`, `release`, `chore`,
+`research`, or `docs`.
+
+## Entries
+
+**6 entries: 6 open, 0 partial, 0 blocked, 0 done.**
+
+| Priority | open | partial | blocked | done | total |
+| --- | --- | --- | --- | --- | --- |
+| P0 | 0 | 0 | 0 | 0 | 0 |
+| P1 | 5 | 0 | 0 | 0 | 5 |
+| P2 | 1 | 0 | 0 | 0 | 1 |
+| P3 | 0 | 0 | 0 | 0 | 0 |
+| **All** | 6 | 0 | 0 | 0 | 6 |
+
+| ID | Priority | Effort | Milestone | Category | Status | Item |
+| --- | --- | --- | --- | --- | --- | --- |
+| [T-001](bootstrap.md) | P1 | M | M0 | chore | open | Bootstrap repository build scripts, CI gate, pin verification, and ghcr.io release scaffold |
+| [T-002](bootstrap.md) | P1 | M | M0 | research | open | Research user-space kernel rungs and fix the distribution design (GitHub #1) |
+| [T-003](core.md) | P1 | L | M1 | feature | open | Native x86_64 and arm64 KVM kernel targets with built-in tuning defaults (GitHub #1) |
+| [T-004](core.md) | P2 | L | M1 | feature | open | PVM host and guest targets and User-Mode Linux ARCH=um target (GitHub #1) |
+| [T-005](core.md) | P1 | L | M2 | feature | open | Shared-layer trusted host and untrusted agent-box userland in OCI, erofs, and ext4 formats (GitHub #1) |
+| [T-006](core.md) | P1 | M | M3 | release | open | Multi-arch tagged release on ghcr.io with SHA256SUMS, Sigstore attestations, and cross-rung boot proof (GitHub #1) |

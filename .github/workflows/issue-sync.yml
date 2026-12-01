@@ -1,0 +1,22 @@
+name: issue-sync
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  issues:
+    permissions:
+      contents: read
+      issues: write
+    uses: PodUtils/podcrates/.github/workflows/issue-sync.yml@v0.86.0
+    with:
+      podcrates_ref: v0.86.0
+      dry_run: ${{ inputs.dry_run || false }}

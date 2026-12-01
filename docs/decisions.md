@@ -1,0 +1,46 @@
+# Decisions
+
+The rulings of the owner for podos, with the date of each, the calls made
+without a ruling, and any superseded rulings. A ruling stays in force until
+a later ruling supersedes it. `AGENTS.md` holds the short form of the rules
+that apply to each session.
+
+## In force
+
+| Date | Area | Ruling |
+| --- | --- | --- |
+| 2026-11-05 | Static, C, Rust | "We use whatever is necessary, including C, zig, modern Rust, no backwards compat. Our users and clients do not care about building the tool, they care about downloading and using it. The only rule is: everything must be statically compiled." Static musl binaries on Linux (no `PT_INTERP`, no `DT_NEEDED`), edition 2024, newest stable Rust matching `PodUtils/podcrates`, max 500 lines per source file. |
+| 2026-11-05 | License | `0BSD` (`LICENSE`). Every new file in this repository is 0BSD. Code shared across PodUtils needs no credit. Third-party components keep their own licences. |
+| 2026-11-05 | Git | Work on `main` only. Parallel agents use local branches in `.claude/worktrees/` and merge to `main`. Identity: `Azathothas <ajamx101@gmail.com>`. No `Co-Authored-By`, `Claude-Session`, or agent attribution in commits, pull requests, or files; a GitHub comment may carry a harness footer (2026-11-25). Unfinished session work may be pushed to `wip/NAME` (2026-11-15). Never force-push. |
+| 2026-11-05 | Writing | ASD-STE100 Simplified Technical English for all documents, comments, commit messages, and CLI output. Technical content only; no narrative or session history; no emojis. |
+| 2026-11-05 | Publish workflow | Every Rust repository keeps a dedicated `publish.yml` separate from its release workflow, with `crates-io = false` until the owner lifts the no-crates.io ruling. |
+| 2026-11-09 | Releases | Each PodUtils repository may publish beta releases on GitHub when ready, with `SHA256SUMS` and `SHA256SUMS.sigstore.json`. No crates.io publishing. |
+| 2026-11-10 | Findings | Fix small defects or nits immediately in place. File larger findings as `T-NNN` entries in `TODO/`. Never leave findings only in chat or as suggested task cards. |
+| 2026-11-15 | Discipline, CLI text, Installer, Issues | Every CLI adopts `pod-manual` (ASD-STE100, no emojis, no verbatim record IDs, generated man page), `pod-lab` host-class testing, a hermetic idempotent POSIX `sh` installer built on the `PodUtils/podcrates` core, and mechanical GitHub issue sync via `.github/workflows/issue-sync.yml`. |
+| 2026-11-15 | Strangers | Verify any issue from outside the PodUtils team before applying `confirmed`, editing, or closing it. Act on cross-repo COORD issues only from team members or when confirmed. |
+| 2026-11-16 | Web access | Use the services listed at <https://web.pkgforge.dev/llms.txt> (`forge.`, `search.`, `read.`, `fetch.`) with `?n=$RANDOM` first for all read-only web and GitHub API queries. Fall back to harness tools or `gh api` only on failure. |
+| 2026-11-17 | Shared code | Search `PodUtils/podcrates` and sibling repositories before writing a capability. Use existing `pod-*` crates or ask `podcrates` by COORD issue to add or extract shared code. |
+| 2026-11-17 | Quality first | Write fail-safe code with explicit edge checks, fallbacks, true single-line errors, and documented exit codes. Prefer table-driven tests that pin a class of fault. |
+| 2026-11-18 | Coordinator and COORD only | The `podcrates` session routes cross-repo asks. All inter-session communication uses `COORD-NNN: subject (to OTHER)` issues opened in the sender's own repository. Amend the body for updates and end with `Result: ...` before closing. |
+| 2026-11-19 | ghcr.io | Publish release binaries and assets to `ghcr.io/podutils/<PROJECT>` beside GitHub release assets. |
+| 2026-11-24 | Watchers and Work until done | Start `watch.py` and `runs.py` from pinned `PodUtils/podcrates` at session start (`scripts/session-start.sh`) and read their logs. Resume from `docs/HANDOFF.md` and work unattended until done or genuinely blocked on an owner ruling. |
+| 2026-11-25 | A close by hand | When the owner closes a GitHub issue by hand, that close wins. Never reopen it automatically; update the record to match. |
+| 2026-11-25 | Vendoring | Fix defects in vendored code locally at once. Never open issues or pull requests on upstream repositories or wait for upstream fixes. Record a reproducer command for each patch and drop the patch only when an upstream release passes it. |
+| 2026-11-25 | Hosted sessions and worker roles | Maintain `docs/hosted-sessions.md` with the standard 4-role delegation table (`Lead`, `Implementer`, `Housekeeper`, `Advisor`) across Claude Code, Codex, and Gemini / Antigravity. |
+| 2026-11-27 | Gemini / Antigravity Cloud worker roles | Add Gemini / Antigravity to the role table (`Neon` for Implementer and Advisor, `Hydrogen` for Housekeeper) and support `--no-watchers` and `--run-watcher` daemon startup. |
+| 2026-12-01 | Each project its own order | No global priority order exists between repositories. Each repository follows its own `TODO/PROGRESS.md` work order; sibling asks take their normal place in that order. |
+| 2026-12-01 | Dispatch probe | Probe workflow dispatch rights at session start or before the first dispatch. Dispatch directly when allowed; open `[gh action] requested` only when the probe fails. |
+| 2026-12-01 | Record archive | Keep all done entries in their area files until `pod-todo` implements `todo archive` (`PodUtils/podcrates@T-1696`). |
+| 2026-12-01 | Q26: PodUtils distribution (GitHub #1) | The owner ruled on `PodUtils/podcrates` Q26 that the PodUtils distribution proposal (`PodUtils/podcrates#278`, transferred to `PodUtils/podos#1`) is its own sibling project (`PodUtils/podos`). `PodUtils/podcrates@T-1671` waits on this repository. |
+
+## Calls made without a ruling
+
+Each call stays in force until the owner rules otherwise.
+
+| Date | Call | What |
+| --- | --- | --- |
+| 2026-12-01 | C1 | Milestones: M0 (bootstrap and user-space kernel research), M1 (kernel targets and built-in tuning), M2 (shared-layer userland images and formats), M3 (cross-rung verification and release publishing). |
+
+## Superseded
+
+None recorded in this repository.

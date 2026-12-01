@@ -1,0 +1,4 @@
+# The numbers of GitHub (issues and pull requests) of this repository, with
+# their states. One on each line: NUMBER issue|pull open|closed, or
+# NUMBER issue deleted for an issue that GitHub deleted.
+1 issue open
