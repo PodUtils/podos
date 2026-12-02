@@ -655,8 +655,13 @@ cover.
 ## Premise
 
 Measured on 2026-12-02: CI run 46894846366 against a build on the session
-host (Ubuntu 24.04 runner against a Debian host). Not measured: which
-sections differ.
+host (Ubuntu 24.04 runner against a Debian host). Measured again with
+patch 0004 (release run 46945563444): `uml` `2050e40e...` in CI,
+`ade13cf9...` locally. The kernel sections (`.ltext`, `.init.text`,
+`.data`) have equal sizes; `.text` (the libc part) is 10 KB larger in CI,
+and `.notes`, `.got` and `.eh_frame` differ in size. So the static glibc of
+the build host is the cause; the kernel sections differ only by the moved
+addresses.
 
 ## Approach
 
