@@ -44,7 +44,7 @@ kout="$work/build/$target"
 if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$work/src/$SRC_NAME"; fi
 
 # The compiler: the pinned LLVM (LLVM=1), or with TOOLCHAIN=gcc in the
-# target file the gcc of the host (uml-smp: T-013).
+# target file the gcc of the host (no target uses it now).
 if [ "${TOOLCHAIN:-llvm}" = gcc ]; then llvm=(); else llvm=("LLVM=$tools/llvm/bin/"); fi
 
 make_k() {

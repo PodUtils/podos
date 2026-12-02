@@ -31,7 +31,7 @@ immediately.
 
 | Issue | Subject | Entries |
 | --- | --- | --- |
-| #1 | Proposal: a PodUtils distribution, own kernel and userland, built once for every podvm rung (new sibling project) | T-002, T-003, T-004, T-005, T-006, T-013 |
+| #1 | Proposal: a PodUtils distribution, own kernel and userland, built once for every podvm rung (new sibling project) | T-002, T-003, T-004, T-005, T-006, T-013, T-014 |
 | #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012 |
 | #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
 

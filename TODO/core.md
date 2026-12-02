@@ -115,12 +115,9 @@ reaches a user-space network stack on a `bess` Unix socket with no
 check (run as a process with a `bess` peer: the file systems, hostfs,
 `vec0`, the tuning) in CI run 46894846366 and on the session host;
 `uml-smp` ran with `ncpus=2 seccomp=on`. The UML binary is a host
-program: it is 10 MB, static. `uml-smp` builds with the gcc of the host
-until T-013 fixes the clang build of its seccomp stub. The `uml-smp` binary
-is byte-identical between CI and the session host (`ffa413ff...`); the
-clang `uml` binary differs between them (cause not located; it links with
-the host's `ld` and static glibc), which T-013 covers when `uml-smp` moves
-to clang too.
+program: it is 10 MB, static. T-013 fixed the clang build of the seccomp
+stub, so both targets build with the pinned clang. The clang `uml` binary
+differs between CI and the session host (T-014).
 
 
 # T-005: Shared-layer trusted host and untrusted agent-box userland in OCI, erofs, and ext4 formats (GitHub #1)
@@ -577,7 +574,7 @@ commands, with the work directories `/workspace/cache/lwa` and
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -619,6 +616,57 @@ which restore the registers of the user process (the crash has sp 0).
 ## Prove
 
 ```sh
-sed -i '/^TOOLCHAIN=gcc/d' kernels/linux/targets/uml-smp.env
 kernels/linux/build.sh uml-smp all
+llvm-objdump -d --section=.__syscall_stub .work/linux/build/uml-smp/arch/um/kernel/skas/stub.o
+```
+
+## Done
+
+2026-12-02. Cause: `stub_signal_restorer()` (`arch/um/kernel/skas/stub.c`)
+must enter `rt_sigreturn` with the stack pointer at the signal frame. With
+`CONFIG_FRAME_POINTER=y`, clang 22 starts it with `push %rbp`, so the host
+kernel read the frame 8 bytes off and restored wrong registers (sp 0).
+Patch `linux-7.3.7/0004` builds `stub.o` with `-fomit-frame-pointer`; the
+restorer is now `mov $0xf,%eax; syscall`. `uml` and `uml-smp` take the
+patch, and `uml-smp` builds with the pinned clang again (no
+`TOOLCHAIN=gcc`). On the session host the clang `uml-smp` binary passed the
+boot check with `ncpus=2 seccomp=on`, and the clang `uml` binary ran `/init`
+and its checks with `seccomp=on`. The cross-host difference of the clang UML
+binary moved to T-014.
+
+# T-014: The clang UML binary differs between CI and the session host (GitHub #1)
+
+**Source:** GitHub #1
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The static UML binary of target `uml`, built by the pinned clang from the
+same commit, has one hash in CI and another on the session host. The other
+kernel targets are byte-identical across hosts. A UML binary links with the
+`ld` and the static glibc of the build host, which the pins of podos do not
+cover.
+
+## Premise
+
+Measured on 2026-12-02: CI run 46894846366 against a build on the session
+host (Ubuntu 24.04 runner against a Debian host). Not measured: which
+sections differ.
+
+## Approach
+
+Compare the two binaries section by section (`llvm-objdump -h`, `cmp` of
+each section). If the glibc objects differ, link against a pinned static
+libc (for example the glibc of the Debian snapshot of `images/pin.env`, or
+musl) and the pinned `ld.lld`. Record the result in `BUILDINFO.txt`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all
+sha256sum .work/linux/out/uml/linux   # equal to the hash in CI
 ```

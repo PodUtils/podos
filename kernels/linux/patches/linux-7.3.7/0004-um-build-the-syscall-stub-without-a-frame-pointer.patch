@@ -1,0 +1,28 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: build the syscall stub without a frame pointer
+
+stub_signal_restorer() must enter rt_sigreturn with the stack pointer at
+the signal frame. With CONFIG_FRAME_POINTER=y, clang 22 starts the
+function with "push %rbp", so the host kernel reads the frame 8 bytes
+off and restores wrong registers (sp 0). The first user process of a
+UML kernel in seccomp mode then dies: "init[1]: segfault at 0 ... sp
+0000000000000000". Build stub.o with -fomit-frame-pointer: the stub
+code must not use the stack before rt_sigreturn.
+
+Reproducer: build ARCH=um with LLVM=1 and CONFIG_FRAME_POINTER=y, then
+"llvm-objdump -d --section=.__syscall_stub arch/um/kernel/skas/stub.o"
+shows "pushq %rbp" in stub_signal_restorer; boot with seccomp=on.
+---
+--- a/arch/um/kernel/skas/Makefile
++++ b/arch/um/kernel/skas/Makefile
+@@ -37,7 +37,9 @@
+ # GCC hardened also auto-enables -fpic, but we need %ebx so it can't work ->
+ # disable it
+ 
+-CFLAGS_stub.o := $(CFLAGS_NO_HARDENING)
++# stub_signal_restorer() must not push a frame before rt_sigreturn.
++CFLAGS_stub.o := $(CFLAGS_NO_HARDENING) -fomit-frame-pointer
++CFLAGS_REMOVE_stub.o := -fno-omit-frame-pointer
+ CFLAGS_stub_exe.o := $(CFLAGS_NO_HARDENING)
+ 
+ # Clang will call memset() from __builtin_alloca() when stack variable

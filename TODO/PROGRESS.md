@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 13 entries: 3 open, 0 partial, 0 blocked, 10 done.
+`TODO/INDEX.md` holds 14 entries: 3 open, 0 partial, 0 blocked, 11 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -29,10 +29,10 @@ target change) comes first.
 
 1. T-005 (P1, M2): Shared-layer trusted host and untrusted `agent-box`
    userland in OCI, erofs, and ext4 formats (GitHub #1).
-2. T-013 (P2, M1): The UML seccomp stub built by clang 22 crashes the
-   first user process (GitHub #1).
-3. T-006 (P1, M3): Multi-arch tagged release on `ghcr.io`, `SHA256SUMS`,
+2. T-006 (P1, M3): Multi-arch tagged release on `ghcr.io`, `SHA256SUMS`,
    Sigstore attestations, and cross-rung boot proof (GitHub #1).
+3. T-014 (P3, M1): The clang UML binary differs between CI and the session
+   host (GitHub #1).
 
 ## Questions for the owner
 
