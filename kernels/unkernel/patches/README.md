@@ -11,14 +11,16 @@ licence of each file).
 | --- | --- | --- | --- |
 | `0001-kw9p-mount-with-negtimeout-0.patch` | podos, for PodUtils/podvm#717 | GPL-2.0-or-later (the file's licence) | In a guest with a host directory on kw9p, run `ls /mnt/x` (absent), make `x` on the host, and run `ls /mnt/x` at once. Without the patch the guest reports no file for up to 1 s. |
 | `0002-kernel-build.sh-merge-the-fragments-of-KW_EXTRA_FRAG.patch` | podos; the same hook as `0001-build-extra-frags.patch` of `johnhenry/unkernel-kernels` `vad23026` | GPL-2.0-or-later | `KW_EXTRA_FRAGS=$PWD/kernels/unkernel/fragments/podos.config kernel/build.sh kernel`; without the patch the kernel has no `-podos` in `uname -r`. |
+| `0003-kwemu-ignore-the-top-byte-of-a-data-address-TBI0.patch` | `PycKamil/undroid` at `af35b0a`, `patches/unkernel/0001-kwemu-top-byte-ignore.patch`, unmodified (asked in PodUtils/podvm#717) | MIT | A static aarch64 program that loads `x` through its address with the top byte set to 0x2a gets SIGSEGV without the patch and reads `x` with it. |
 
 ## patches/linux/ (added to upstream's Linux series)
 
 | Patch | Origin | Licence | Reproducer |
 | --- | --- | --- | --- |
 | `0001-kconfig-allow-CPUSETS-on-uniprocessor-kernels.patch` | `johnhenry/unkernel-kernels` `vad23026` (from `gregbell/linux-wasm-unk8s` commit 44faf65f), unmodified | GPL-2.0 | Build the UP kernel with `CONFIG_CPUSETS=y`; without the patch `check_config` reports that `.config` lacks it. |
-| `0002-cpuset-define-the-UP-no-op-dl_rebuild_rd_accounting.patch` | `johnhenry/unkernel-kernels` `vad23026` (half of `gregbell/linux-wasm-unk8s` commit e0b28909), unmodified | GPL-2.0 | With 0001 and without 0002, `dl_rebuild_rd_accounting` is an import of the kernel module (`wasm-objdump -x vmlinux | grep dl_rebuild`). |
+| `0002-cpuset-define-the-UP-no-op-dl_rebuild_rd_accounting.patch` | `johnhenry/unkernel-kernels` `vad23026` (half of `gregbell/linux-wasm-unk8s` commit e0b28909), unmodified | GPL-2.0 | With 0001 and without 0002, `dl_rebuild_rd_accounting` is an import of the kernel module (the import list of `wasm-objdump -x vmlinux`). |
 | `0003-wasm-poll-the-timer-tick-once-per-32-calls-of-cond_resched.patch` | `johnhenry/unkernel-kernels` `vad23026-poll32`, which supersedes `vad23026` for the OOM-reclaim case, unmodified | GPL-2.0 | `docs/oom-hang-repro.mjs` of `johnhenry/unkernel-kernels` (a 256 MiB guest near its memory limit): 3 of 128 attempts unhealthy with 128 polls, 0 of 180 with 32. |
+| `0004-wasm-select-HAVE_EFFICIENT_UNALIGNED_ACCESS.patch` | the `HAVE_EFFICIENT_UNALIGNED_ACCESS` part of `PycKamil/undroid` at `af35b0a`, `patches/kernel/0003-wasm-compat-mmap-entropy-and-efficient-unaligned-acc.patch` (asked in PodUtils/podvm#717); the mmap compat entropy part is left out | GPL-2.0-only | `grep CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS=y` in the kernel `.config`; the A/B read time of an erofs image is in T-007. |
 
 ## fragments/podos.config
 

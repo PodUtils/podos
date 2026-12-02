@@ -7,7 +7,7 @@
 #   kernels/unkernel/build.sh [all|toolchain|source|kernel|dist]  (default: all)
 #
 # Steps:
-#   toolchain  fetch clang (LLVM release), Zig and Node; check SHA-256
+#   toolchain  fetch clang (LLVM release), Zig and Node (kernels/toolchain.env)
 #   source     clone upstream at UNKERNEL_COMMIT; apply patches/unkernel
 #              (git am) and add patches/linux to upstream's kernel series
 #   kernel     upstream kernel/build.sh all, with fragments/podos.config
@@ -25,54 +25,15 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-. "$here/pin.env"
 work="${PODOS_WORK:-$repo/.work/unkernel}"
-dl="${PODOS_DL:-$work/dl}"
+. "$here/../lib.sh"
+. "$here/pin.env"
 out="${OUT:-$work/out}"
 tools="$work/tools"
 src="$work/src"
 export JOBS="${JOBS:-$(nproc)}"
 
-log() { printf '=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
-die() { echo "unkernel: $*" >&2; exit "${2:-1}"; }
-
-# fetch URL SHA256: download into $dl once, then check the sum each time.
-fetch() {
-	local url="$1" sum="$2" f
-	f="$dl/${url##*/}"
-	mkdir -p "$dl"
-	if [ ! -f "$f" ]; then
-		curl -qfsSL --retry 4 --retry-delay 5 -o "$f.part" "$url" || die "download failed: $url"
-		mv "$f.part" "$f"
-	fi
-	echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1 ||
-		die "sha256 of $f is not $sum" 2
-	printf '%s\n' "$f"
-}
-
-step_toolchain() {
-	local f
-	if [ ! -x "$tools/llvm/bin/clang" ]; then
-		log "LLVM $LLVM_VERSION"
-		f="$(fetch "$LLVM_URL" "$LLVM_SHA256")"
-		rm -rf "$tools/llvm" && mkdir -p "$tools/llvm"
-		# Only the tools and clang's resource directory: the full tree is
-		# about 9 GB and the build needs neither its libraries nor headers.
-		tar -xJf "$f" -C "$tools/llvm" --strip-components=1 --wildcards '*/bin/*' '*/lib/clang/*'
-	fi
-	if [ ! -x "$tools/zig/zig" ]; then
-		log "Zig $ZIG_VERSION"
-		f="$(fetch "$ZIG_URL" "$ZIG_SHA256")"
-		rm -rf "$tools/zig" && mkdir -p "$tools/zig"
-		tar -xJf "$f" -C "$tools/zig" --strip-components=1
-	fi
-	if [ ! -x "$tools/node/bin/node" ]; then
-		log "Node $NODE_VERSION"
-		f="$(fetch "$NODE_URL" "$NODE_SHA256")"
-		rm -rf "$tools/node" && mkdir -p "$tools/node"
-		tar -xJf "$f" -C "$tools/node" --strip-components=1
-	fi
-}
+step_toolchain() { ensure_tools "$tools"; }
 
 use_toolchain() {
 	export PATH="$tools/llvm/bin:$tools/zig:$tools/node/bin:$PATH"

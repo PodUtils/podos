@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Wed, 2 Dec 2026 08:50:32 +0000
+Subject: [PATCH] wasm: select HAVE_EFFICIENT_UNALIGNED_ACCESS
+
+wasm loads and stores need no alignment, as on arm64. With
+HAVE_EFFICIENT_UNALIGNED_ACCESS the kernel takes its direct unaligned
+paths, for example in the lz4 and zstd decompressors of erofs, and the
+BPF verifier allows unaligned packet reads.
+
+Source: the HAVE_EFFICIENT_UNALIGNED_ACCESS part of PycKamil/undroid at
+af35b0a99357e9638bd2371576fd21ac4c54ec4d,
+patches/kernel/0003-wasm-compat-mmap-entropy-and-efficient-unaligned-acc.patch
+(GPL-2.0-only). The mmap compat entropy part is left out: it serves
+Android's init only.
+---
+ arch/wasm/Kconfig | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/wasm/Kconfig b/arch/wasm/Kconfig
+index ec1eda88f..417dec28c 100644
+--- a/arch/wasm/Kconfig
++++ b/arch/wasm/Kconfig
+@@ -42,6 +42,9 @@ config WASM
+ 	select HAVE_PAGE_SIZE_4KB
+ 	select VMALLOC_FLAT
+ 	select HAVE_ARCH_MMAP_RND_BITS
++	# wasm loads and stores need no alignment (as on arm64): the kernel
++	# can take its direct unaligned paths (lz4 and zstd of erofs, BPF).
++	select HAVE_EFFICIENT_UNALIGNED_ACCESS
+ 	select LOCK_MM_AND_FIND_VMA
+ 	select GENERIC_SMP_IDLE_THREAD if SMP
+ 	select ARCH_USE_QUEUED_RWLOCKS if SMP
+-- 
+2.43.0
+
