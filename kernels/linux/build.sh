@@ -175,8 +175,10 @@ step_dist() {
 		tarball) echo "source $SRC_URL sha256 $SRC_SHA256" ;;
 		git) echo "source $SRC_URL commit $SRC_COMMIT" ;;
 		esac
-		(cd "$here" && sha256sum targets/"$target".env $(for f in $FRAGMENTS; do echo fragments/"$f"; done) \
-			$(for p in ${PATCHES:-}; do echo patches/"$p"; done))
+		inputs=("targets/$target.env")
+		for f in $FRAGMENTS; do inputs+=("fragments/$f"); done
+		for f in ${PATCHES:-}; do inputs+=("patches/$f"); done
+		(cd "$here" && sha256sum "${inputs[@]}")
 		"$tools/llvm/bin/clang" --version | head -1
 	} >"$out/BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

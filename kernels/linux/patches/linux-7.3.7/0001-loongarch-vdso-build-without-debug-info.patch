@@ -1,0 +1,31 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] LoongArch: vDSO: build without debug info
+
+The vDSO objects are compiled with -g (C) and -Wa,-gdwarf-2 (assembly),
+and vdso.so.dbg is linked with --build-id before objcopy -S strips the
+debug info. The DWARF holds the absolute source and build directories, so
+the build ID of the vDSO, and with it the bytes of vmlinux, change with
+the build path. The vDSO of arm64, riscv and x86 has no debug flags. The
+code is the same without them.
+
+Reproducer: build the same tree and config at two paths (O=/a, O=/b) and
+compare vmlinux; without this patch only the build IDs of the vDSO and of
+vmlinux differ.
+---
+--- a/arch/loongarch/vdso/Makefile
++++ b/arch/loongarch/vdso/Makefile
+@@ -27,12 +27,12 @@
+ cflags-vdso := $(ccflags-vdso) \
+ 	-isystem $(shell $(CC) -print-file-name=include) \
+ 	$(filter -W%,$(filter-out -Wa$(comma)%,$(KBUILD_CFLAGS))) \
+-	$(CC_FLAGS_DIALECT) -O2 -g -fno-strict-aliasing -fno-common -fno-builtin \
++	$(CC_FLAGS_DIALECT) -O2 -fno-strict-aliasing -fno-common -fno-builtin \
+ 	-fno-stack-protector -fno-jump-tables -DDISABLE_BRANCH_PROFILING \
+ 	$(call cc-option, -fasynchronous-unwind-tables) \
+ 	$(call cc-option, -fno-stack-protector)
+ aflags-vdso := $(ccflags-vdso) \
+-	-D__ASSEMBLY__ -Wa,-gdwarf-2
++	-D__ASSEMBLY__
+ 
+ ifneq ($(c-gettimeofday-y),)
+   CFLAGS_vgettimeofday.o += -include $(c-gettimeofday-y)

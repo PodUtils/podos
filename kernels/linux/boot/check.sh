@@ -63,6 +63,8 @@ add_modules() {
 
 rm -rf "$dir" && mkdir -p "$dir/root"
 "$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c"
+READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
+	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 if [ "$target" = pvm-host ]; then
 	add_modules "${MODDIR:?MODDIR names the modules_install tree of pvm-host}"
 fi

@@ -1,0 +1,49 @@
+# The gate of podos on each push (scripts/check.sh): line cap, shellcheck,
+# action pins, kernel pin formats, commit messages and the work record; and
+# the network check of the kernel pins (scripts/check-pins.sh).
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends shellcheck
+          rustup show active-toolchain || rustup toolchain install
+      - name: Gate
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # The commits of the push; a new branch or a manual run checks the
+          # last commit only.
+          if [ -n "$BEFORE" ] && [ "${BEFORE#0000000}" = "$BEFORE" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          else
+            range="-1 $AFTER"
+          fi
+          # shellcheck disable=SC2086
+          sh scripts/check.sh all $range
+
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The kernel pins answer
+        run: sh scripts/check-pins.sh

@@ -36,7 +36,9 @@ release scaffold that checks `SHA256SUMS` and Sigstore bundle generation with
 
 ```sh
 sh .githooks/commit-msg --self-test
-pod-todo check
+cargo todo check
+sh scripts/check.sh all
+sh scripts/check-pins.sh
 ```
 
 # T-002: Research user-space kernel rungs and fix the distribution design (GitHub #1)
@@ -46,7 +48,7 @@ pod-todo check
 **Milestone:** M0
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -75,6 +77,21 @@ deferred. Coordinate interface expectations with `PodUtils/podvm` and
 ## Prove
 
 ```sh
-pod-todo check
+cargo todo check
 test -s docs/design.md
 ```
+
+## Done
+
+2026-12-02. `docs/design.md` fixes the design: the artifacts of each rung
+of podvm, the kernel trees (kernel.org 7.3.y, `kholia/linux` `pvm-730`,
+`pithings/unkernel`), the config rules (fragments checked against
+`.config`, no modules in guests, built-in tuning, mitigations), the two UML
+profiles (seccomp SMP for trusted images, ptrace single-CPU for untrusted
+ones), the WebAssembly verdict (unkernel is a target; v86, CheerpX, the
+NOMMU ports, container2wasm and the unikernels are not), the four userland
+layers, the trust line between `agent-box` and `host`, and the three
+formats from one root tar. The measured inputs are in GitHub #1, GitHub #2
+and `PodUtils/podvm#716`. The interface with podvm is GitHub #2; the
+interface with podinit is asked in GitHub #3 (COORD-002). `cargo todo
+check` agrees, and `docs/design.md` is not empty.

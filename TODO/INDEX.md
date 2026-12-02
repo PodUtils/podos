@@ -28,20 +28,20 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**12 entries: 7 open, 0 partial, 0 blocked, 5 done.**
+**12 entries: 5 open, 0 partial, 0 blocked, 7 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 5 | 0 | 0 | 4 | 9 |
+| P1 | 4 | 0 | 0 | 5 | 9 |
 | P2 | 1 | 0 | 0 | 1 | 2 |
-| P3 | 1 | 0 | 0 | 0 | 1 |
-| **All** | 7 | 0 | 0 | 5 | 12 |
+| P3 | 0 | 0 | 0 | 1 | 1 |
+| **All** | 5 | 0 | 0 | 7 | 12 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
 | [T-001](bootstrap.md) | P1 | M | M0 | chore | open | Bootstrap repository build scripts, CI gate, pin verification, and ghcr.io release scaffold |
-| [T-002](bootstrap.md) | P1 | M | M0 | research | open | Research user-space kernel rungs and fix the distribution design (GitHub #1) |
+| [T-002](bootstrap.md) | P1 | M | M0 | research | done | Research user-space kernel rungs and fix the distribution design (GitHub #1) |
 | [T-003](core.md) | P1 | L | M1 | feature | open | Native x86_64 and arm64 KVM kernel targets with built-in tuning defaults (GitHub #1) |
 | [T-004](core.md) | P2 | L | M1 | feature | open | PVM host and guest targets and User-Mode Linux ARCH=um target (GitHub #1) |
 | [T-005](core.md) | P1 | L | M2 | feature | open | Shared-layer trusted host and untrusted agent-box userland in OCI, erofs, and ext4 formats (GitHub #1) |
@@ -51,4 +51,4 @@ There is no `XL`: split larger work into two entries.
 | [T-009](core.md) | P1 | M | M1 | feature | done | TCG guest kernels for riscv64, loongarch64, ppc64le, s390x and arm64 (GitHub #2) |
 | [T-010](core.md) | P1 | M | M1 | feature | done | The pvm-host kernel package with the security notes (GitHub #2) |
 | [T-011](core.md) | P2 | S | M1 | defect | done | The patched mkfs.erofs of unkernel crashes now and then while it builds a distro image (GitHub #2) |
-| [T-012](core.md) | P3 | S | M1 | defect | open | The build ID of the tcg-loongarch64 vmlinux depends on the build path (GitHub #2) |
+| [T-012](core.md) | P3 | S | M1 | defect | done | The build ID of the tcg-loongarch64 vmlinux depends on the build path (GitHub #2) |

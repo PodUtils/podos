@@ -3,3 +3,4 @@
 # NUMBER issue deleted for an issue that GitHub deleted.
 1 issue open
 2 issue open
+3 issue open

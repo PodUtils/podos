@@ -189,8 +189,9 @@ the images and `SHA256SUMS` in a release of podos.
 
 ## Premise
 
-Read upstream `.agents/toolchain.md`, `kernel/README.md`,
-`kernel/build.sh` and `guest/README.md` at `f06079e9` on 2026-12-02. Read
+Read `pithings/unkernel:.agents/toolchain.md`,
+`pithings/unkernel:kernel/README.md`, `pithings/unkernel:kernel/build.sh`
+and `pithings/unkernel:guest/README.md` at `f06079e9` on 2026-12-02. Read
 the `vad23026` and `vad23026-poll32` recipes of `johnhenry/unkernel-kernels`.
 Upstream already carries `metatimeout` for 9p; `negtimeout=0` turns off the
 negative dentries that `metatimeout=1000` keeps for 1 s. `vad23026` has
@@ -482,7 +483,7 @@ and its reproducer above decides when it can go.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -517,3 +518,16 @@ PODOS_WORK=/tmp/a kernels/linux/build.sh tcg-loongarch64 all
 PODOS_WORK=/tmp/b kernels/linux/build.sh tcg-loongarch64 all
 cmp /tmp/a/out/tcg-loongarch64/vmlinux /tmp/b/out/tcg-loongarch64/vmlinux
 ```
+
+## Done
+
+2026-12-02. The cause: `arch/loongarch/vdso/Makefile` compiles the vDSO
+with `-g` and `-Wa,-gdwarf-2`, and links `vdso.so.dbg` with `--build-id`
+before `objcopy -S` strips the DWARF, which holds the absolute source and
+build directories. The vDSO build ID went into `vmlinux`, and with it the
+build ID of `vmlinux`. Patch
+`kernels/linux/patches/linux-7.3.7/0001-loongarch-vdso-build-without-debug-info.patch`
+drops both flags (`kernels/linux/targets/tcg-loongarch64.env`). The Prove
+commands, with the work directories `/workspace/cache/lwa` and
+`/workspace/cache/lwb`: both builds passed the boot check, and both
+`vmlinux` files are `ea03b471...`.

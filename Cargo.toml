@@ -1,0 +1,12 @@
+# The Rust workspace of podos. Its only member is the record checker; the
+# kernel targets build with the scripts of kernels/.
+[workspace]
+resolver = "3"
+members = ["crates/podos-todo"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "0BSD"
+repository = "https://github.com/PodUtils/podos"

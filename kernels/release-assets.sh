@@ -65,5 +65,11 @@ for d in "$in"/*/; do
 	fi
 done
 [ "$found" = 1 ] || { echo "release-assets.sh: no build output in $in" >&2; exit 1; }
-(cd "$out" && sha256sum -- $(ls | grep -v -e '^SHA256SUMS$' -e '^RELEASE-NOTES.md$') >SHA256SUMS)
+(
+	cd "$out"
+	for f in *; do
+		case "$f" in SHA256SUMS | SHA256SUMS.tmp | RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac
+	done >SHA256SUMS.tmp
+	mv SHA256SUMS.tmp SHA256SUMS
+)
 cat "$out/SHA256SUMS"

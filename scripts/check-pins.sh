@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Check over the network that each pin of the kernel targets still answers:
+# each *_URL of a pin file (an HTTP HEAD that follows redirects), and each
+# commit (a fetch of the commit object alone). The SHA-256 of each file is
+# checked when a build fetches it (kernels/lib.sh fetch).
+#
+#   scripts/check-pins.sh
+#
+# Exit codes: 0 every pin answers, 1 a pin does not, 64 usage.
+set -u
+
+[ "$#" -eq 0 ] || { echo "usage: $0" >&2; exit 64; }
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 1
+fail=0
+
+head_ok() { # head_ok URL: 0 when the URL answers 200 after redirects
+	code=$(curl -qsS -o /dev/null -w '%{http_code}' -I -L --retry 3 --max-time 60 "$1") || code=000
+	[ "$code" = 200 ]
+}
+
+commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
+	t=$(mktemp -d) || return 1
+	git -C "$t" init -q --bare &&
+		git -C "$t" fetch -q --depth 1 --filter=tree:0 "$1" "$2" 2>/dev/null &&
+		[ "$(git -C "$t" rev-parse FETCH_HEAD)" = "$2" ]
+	rc=$?
+	rm -rf "$t"
+	return "$rc"
+}
+
+for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/targets/*.env; do
+	# Each file is a plain list of NAME=VALUE lines (and comments).
+	urls=$(grep -E '^[A-Z0-9_]+_URL=' "$f" | sed 's/^[A-Z0-9_]*_URL=//')
+	kind=$(sed -n 's/^SRC_KIND=//p' "$f")
+	for u in $urls; do
+		if [ "$kind" = git ] && grep -q "^SRC_URL=$u$" "$f"; then
+			c=$(sed -n 's/^SRC_COMMIT=//p' "$f")
+			if commit_ok "$u" "$c"; then echo "pin: $f: $u $c: ok"; else echo "check-pins: $f: no commit $c in $u" >&2; fail=1; fi
+		elif head_ok "$u"; then
+			echo "pin: $f: $u: ok"
+		else
+			echo "check-pins: $f: $u does not answer 200" >&2
+			fail=1
+		fi
+	done
+	repo=$(sed -n 's/^UNKERNEL_REPO=//p' "$f")
+	if [ -n "$repo" ]; then
+		c=$(sed -n 's/^UNKERNEL_COMMIT=//p' "$f")
+		if commit_ok "$repo" "$c"; then echo "pin: $f: $repo $c: ok"; else echo "check-pins: $f: no commit $c in $repo" >&2; fail=1; fi
+	fi
+done
+exit "$fail"

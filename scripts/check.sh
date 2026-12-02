@@ -1,0 +1,114 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The gate of podos: the checks that CI runs on each push (ci.yml), and that
+# a session runs before a push. Each check prints one line per fault.
+#
+#   scripts/check.sh [all|lines|shell|actions|pins|commits|record] [REV...]
+#
+#   lines    a source file has at most 500 lines (AGENTS.md, section 1)
+#   shell    shellcheck (warning level) on each shell script
+#   actions  each `uses:` of a workflow names a full commit SHA
+#   pins     each URL of a kernel pin has a SHA-256 or a commit
+#            (scripts/check-pins.sh also fetches them)
+#   commits  .githooks/commit-msg --self-test, and --range REV... when REV
+#            is given (CI gives the pushed range)
+#   record   cargo todo check (TODO/RULES.md)
+#
+# Exit codes: 0 every check passed, 1 a check failed, 64 usage.
+set -u
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 1
+fail=0
+bad() { echo "check: $*" >&2; fail=1; }
+
+# The source files: what git tracks, without patches, kernel configs and
+# Markdown (the line cap is for code).
+sources() {
+	git ls-files | grep -E '\.(sh|c|h|rs|py|mjs|ts|yml|yaml|toml)$|^\.githooks/|^scripts/' |
+		grep -v -E '^kernels/.*/patches/'
+}
+
+check_lines() {
+	for f in $(sources); do
+		n=$(wc -l <"$f")
+		[ "$n" -le 500 ] || bad "$f: $n lines (at most 500)"
+	done
+}
+
+check_shell() {
+	command -v shellcheck >/dev/null || { bad "shellcheck is not installed"; return; }
+	files=$(git ls-files | while read -r f; do
+		case "$f" in
+		*.sh | .githooks/*) echo "$f" ;;
+		*) head -n 1 "$f" 2>/dev/null | grep -q '^#!.*sh$' && echo "$f" ;;
+		esac
+	done | grep -v -E '^kernels/.*/patches/')
+	# SC1090/SC1091: the sourced files are found at run time.
+	# shellcheck disable=SC2086
+	shellcheck -S warning -e SC1090,SC1091 $files || bad "shellcheck found faults"
+}
+
+check_actions() {
+	out=$(for f in .github/workflows/*.yml; do
+		grep -n -E '^\s*-?\s*uses:' "$f" | while IFS= read -r l; do
+			ref=$(echo "$l" | sed -E 's/.*uses:\s*//; s/\s+#.*//')
+			case "$ref" in
+			./*) ;; # a local workflow or action
+			PodUtils/podcrates/*@v[0-9]*) ;; # the pinned tag of podcrates (AGENTS.md, section 9)
+			*@*) echo "$ref" | grep -q -E '@[0-9a-f]{40}$' ||
+				echo "$f:${l%%:*}: $ref is not pinned by a full commit SHA" ;;
+			*) echo "$f:${l%%:*}: $ref names no version" ;;
+			esac
+		done
+	done)
+	[ -z "$out" ] || { echo "$out" | sed 's/^/check: /' >&2; fail=1; }
+}
+
+# Each *_URL of a pin file has a *_SHA256 of 64 hex digits, and each
+# *_COMMIT (or SRC_COMMIT) has 40 hex digits.
+check_pins() {
+	out=$(for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/targets/*.env; do
+		awk -v f="$f" '
+			/^[A-Z0-9_]+_URL=/ { split($0, a, "="); url[a[1]] = NR }
+			/^[A-Z0-9_]+_SHA256=/ { split($0, a, "="); sha[a[1]] = a[2] }
+			/^[A-Z0-9_]+_COMMIT=/ { split($0, a, "="); if (a[2] !~ /^[0-9a-f]{40}$/) print f ":" NR ": " a[1] " is not a commit of 40 hex digits" }
+			/^SRC_KIND=/ { split($0, a, "="); kind = a[2] }
+			END {
+				for (u in url) {
+					p = u; sub(/_URL$/, "", p)
+					if (p == "SRC" && kind == "git") continue
+					if (!((p "_SHA256") in sha)) { print f ":" url[u] ": " u " has no " p "_SHA256"; continue }
+					if (sha[p "_SHA256"] !~ /^[0-9a-f]{64}$/) print f ": " p "_SHA256 is not 64 hex digits"
+				}
+			}' "$f"
+	done)
+	[ -z "$out" ] || { echo "$out" | sed 's/^/check: /' >&2; fail=1; }
+}
+
+check_commits() {
+	sh .githooks/commit-msg --self-test >/dev/null || bad "the self-test of .githooks/commit-msg failed"
+	if [ "$#" -gt 0 ]; then
+		sh .githooks/commit-msg --range "$@" || bad "a commit of $* has an agent attribution line"
+	fi
+}
+
+check_record() {
+	command -v cargo >/dev/null || { bad "cargo is not installed"; return; }
+	cargo todo check || bad "the record disagrees (cargo todo check)"
+}
+
+what="${1:-all}"
+[ "$#" -gt 0 ] && shift
+case "$what" in
+all) check_lines; check_shell; check_actions; check_pins; check_commits "$@"; check_record ;;
+lines) check_lines ;;
+shell) check_shell ;;
+actions) check_actions ;;
+pins) check_pins ;;
+commits) check_commits "$@" ;;
+record) check_record ;;
+*) echo "usage: $0 [all|lines|shell|actions|pins|commits|record] [REV...]" >&2; exit 64 ;;
+esac
+[ "$fail" = 0 ] && echo "check: $what: pass"
+exit "$fail"

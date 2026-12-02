@@ -24,7 +24,9 @@ kernels/release-assets.sh IN OUT       # one directory of release assets
 ```
 
 `.github/workflows/kernels.yml` runs the same scripts on GitHub-hosted
-runners (`workflow_dispatch`; input `release` publishes a release).
+runners (`workflow_dispatch`; input `release` publishes a release with
+`SHA256SUMS`, its keyless cosign signature `SHA256SUMS.sigstore.json` and
+build provenance).
 
 Host packages (Debian or Ubuntu): `flex bison bc m4 cmake ninja-build cpio
 e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
