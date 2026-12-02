@@ -7,7 +7,7 @@ Bootstrap, CI gates, and initial distribution research for `podos`.
 **Milestone:** M0
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -40,6 +40,27 @@ cargo todo check
 sh scripts/check.sh all
 sh scripts/check-pins.sh
 ```
+
+## Done
+
+2026-12-02, commit `976d27c`. `.github/workflows/ci.yml` runs on each push:
+job `gate` runs `scripts/check.sh all` with the pushed range (the 500-line
+cap of source files, shellcheck at warning level on each shell script,
+each `uses:` pinned by a full commit SHA, each kernel pin with a SHA-256
+or a 40-digit commit, `.githooks/commit-msg --self-test` and `--range`,
+and `cargo todo check` through `crates/podos-todo`, which is pod-todo of
+podcrates `v0.86.0`); job `pins` runs `scripts/check-pins.sh` (each pinned
+URL answers 200, each pinned commit is fetched by its object). CI run
+46888697659 passed both jobs. The four Prove commands pass on the session
+host; planted faults (a short SHA-256, an action pinned by a tag) fail
+`check.sh pins` and `check.sh actions`. `scripts/check-static.sh` checks
+for `PT_INTERP` and `DT_NEEDED`, and the boot check of each kernel target
+runs it on its `/init`; podos ships no other helper binary yet. The
+release scaffold is `.github/workflows/kernels.yml`: `SHA256SUMS`, its
+keyless cosign signature `SHA256SUMS.sigstore.json` (checked, and refused
+on a changed copy) and build provenance on a GitHub release. The push to
+`ghcr.io/podutils/podos` belongs to T-006.
+
 
 # T-002: Research user-space kernel rungs and fix the distribution design (GitHub #1)
 
