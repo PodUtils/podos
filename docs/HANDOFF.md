@@ -5,26 +5,35 @@ immediately.
 
 ## Current state (2026-12-02)
 
-* `kernels/` builds the kernel targets for podvm (GitHub #2, COORD-001,
-  the answer to `PodUtils/podvm#717`): the unkernel bundle, `pvm-guest`,
-  five `tcg-*` guests and the `pvm-host` package. `kernels/README.md`
-  describes the targets, the checks and the patch series.
-* `.github/workflows/kernels.yml` builds every target on GitHub-hosted
-  runners and, with input `release`, publishes one release with
-  `SHA256SUMS` and build provenance. Dispatch works from a session
-  (`gh api -X POST .../actions/workflows/kernels.yml/dispatches`).
+* `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
+  five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`
+  and `uml-smp`. `kernels/README.md` describes the targets, the checks and
+  the patch series. Every guest kernel builds netfilter in.
+* `images/` builds the `agent-box` and `host` images (Debian 13 from a
+  pinned snapshot) as OCI, erofs and ext4 (`ext4.zst`), with a trust check,
+  a smoke test, and the cross-rung check (`images/boot/check.sh`,
+  `compare.py`). `images/README.md` describes them. Two builds give the
+  same bytes.
+* `docs/design.md` holds the design of GitHub #1.
+* Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
+  `images.yml` (each also callable), and `release.yml` (everything, the
+  cross-rung check, one signed release, the images on
+  `ghcr.io/podutils/podos`). Dispatch works from a session
+  (`gh api -X POST .../actions/workflows/NAME.yml/dispatches`).
+* `scripts/verify-release.sh TAG` checks a published release.
 * Hosted sessions cannot fetch GitHub archive tarballs; the local unkernel
-  proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`).
+  proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
+  build needs root; arm64 images build on GitHub's arm64 runner.
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
   `v0.86.0` (commit `22d1a7557c982b8eb5bef5b8c0e030f5ac54f6ef`).
-* Open GitHub issues: `#1` (proposal) and `#2` (COORD-001 to podvm).
 
 ## Open GitHub issues
 
 | Issue | Subject | Entries |
 | --- | --- | --- |
-| #1 | Proposal: a PodUtils distribution, own kernel and userland, built once for every podvm rung (new sibling project) | T-002, T-003, T-004, T-005, T-006 |
-| #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011 |
+| #1 | Proposal: a PodUtils distribution, own kernel and userland, built once for every podvm rung (new sibling project) | T-002, T-003, T-004, T-005, T-006, T-013 |
+| #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012 |
+| #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
 
 ## Talk with podvm on GitHub #2
 
@@ -45,8 +54,8 @@ immediately.
 1. Run `sh scripts/session-start.sh` (or `--no-watchers` plus the two
    `--run-watcher` daemon tasks on Gemini / Antigravity Cloud) and source
    `. ./scripts/cloud-env.sh`.
-2. Read `TODO/PROGRESS.md` and continue the `partial` entries first
-   (T-007 to T-010, GitHub #2), then T-011, then `T-001` and `T-002`.
+2. Read `TODO/PROGRESS.md` and follow its work order. Read GitHub #2 and
+   #3 and podvm#717 for new asks first.
 3. Coordinate with `PodUtils/podvm` (for `--podvm-tier host`, KVM, and UML
    contracts in `PodUtils/podvm#715`) and `PodUtils/podinit` (for `adopt`,
    `replace`, and `agent-box` layer split in `PodUtils/podinit#6` and `#7`)
