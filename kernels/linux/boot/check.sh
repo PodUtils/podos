@@ -8,7 +8,8 @@
 #
 # For pvm-host, MODDIR names a modules_install tree: the initramfs gets
 # kvm-pvm.ko and its dependencies, and /init loads them (init.c).
-# QEMU comes from the host (qemu-system-*). The check passes when the
+# QEMU comes from the host (qemu-system-*), except for tcg-loongarch64
+# (qemu-loongarch.sh builds it). The check passes when the
 # console shows PODOS-BOOT-OK within $BOOT_TIMEOUT seconds (default 300).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
@@ -30,7 +31,9 @@ tcg-arm64) triple=aarch64-linux-musl
 tcg-riscv64) triple=riscv64-linux-musl
 	qemu=(qemu-system-riscv64 -M virt) console=ttyS0 ;;
 tcg-loongarch64) triple=loongarch64-linux-musl
-	qemu=(qemu-system-loongarch64 -M virt -cpu la464) console=ttyS0 ;;
+	# QEMU 8.2 boots no LoongArch kernel directly (qemu-loongarch.sh).
+	q="$("$here/qemu-loongarch.sh" "$3")" || exit 1
+	qemu=("$q" -M virt -cpu la464) console=ttyS0 ;;
 tcg-ppc64le) triple=powerpc64le-linux-musl
 	qemu=(qemu-system-ppc64 -M pseries -cpu power9) console=hvc0 ;;
 tcg-s390x) triple=s390x-linux-musl
@@ -66,16 +69,18 @@ fi
 
 echo "boot check $target: ${qemu[*]} -kernel $image"
 set +e
+t0=$(date +%s)
 timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
 	-append "console=$console panic=-1 mitigations=off" </dev/null >"$dir/console.log" 2>&1
 rc=$?
+secs=$(( $(date +%s) - t0 ))
 set -e
 grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
-	echo "boot check $target: pass (qemu exit $rc)"
+	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi
-echo "boot check $target: fail (qemu exit $rc); the last console lines:" >&2
+echo "boot check $target: fail after ${secs} s (qemu exit $rc); the last console lines:" >&2
 tail -n 30 "$dir/console.log" >&2
 exit 1
