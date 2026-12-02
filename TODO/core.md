@@ -127,7 +127,7 @@ differs between CI and the session host (T-014).
 **Milestone:** M2
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -160,6 +160,22 @@ sudo images/build.sh host amd64 all        # trust check, smoke test, all format
 sudo images/build.sh agent-box amd64 all   # the same; the agent-box trust rules
 ```
 
+## Done
+
+2026-12-02. `images/` (`images/README.md`) builds `agent-box` and `host`
+for amd64 and arm64 from Debian 13 at the pinned snapshot: shared layers
+`base` and `build`, leaf layers `agent` and `host`. One root gives the OCI
+tar (one gzip layer per podos layer), erofs (lz4hc) and ext4 (published as
+`ext4.zst`). `tools/trustcheck.py` checks the trust rules of each image
+(no SSH host key, machine id, `authorized_keys`, tailnet state; for
+`agent-box` no `AGENTS.md`, operator sudoers rule, podssh, podnode or PEM
+private key). Each build runs the trust check, `tools/ocicheck.py` and a
+smoke test of the tools in a chroot. Reproducible: the OCI tar, the erofs
+image and the decompressed ext4 of `agent-box` amd64 are byte-identical
+between CI (release run 46945563444) and the session host, after the fixed
+`resolv.conf` of the base layer. Release `podos-20261202-3faa81e` holds
+the eight image files of each image and architecture.
+
 # T-006: Multi-arch tagged release on ghcr.io with SHA256SUMS, Sigstore attestations, and cross-rung boot proof (GitHub #1)
 
 **Source:** GitHub #1
@@ -167,7 +183,7 @@ sudo images/build.sh agent-box amd64 all   # the same; the agent-box trust rules
 **Milestone:** M3
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -197,8 +213,26 @@ userland on native/host, KVM, UML, and TCG rungs and comparing
 
 ```sh
 scripts/verify-release.sh TAG --all   # signature, SHA256SUMS, the rung lines
-gh attestation verify --repo PodUtils/podos --signer-workflow PodUtils/podos/.github/workflows/release.yml .work/release/TAG/agent-box-amd64.oci.tar
+gh attestation verify --repo PodUtils/podos --signer-workflow PodUtils/podos/.github/workflows/release.yml .work/release/TAG/agent-box-amd64.BUILDINFO.txt
 ```
+
+## Done
+
+2026-12-02. `.github/workflows/release.yml` builds every kernel target, the
+unkernel bundle and both images from one commit. It runs the cross-rung
+check (`images/boot/check.sh`, `images/boot/compare.py`) and publishes one
+GitHub release with `SHA256SUMS`, its keyless cosign signature
+(`SHA256SUMS.sigstore.json`) and build provenance for each asset. It also
+pushes `ghcr.io/podutils/podos/agent-box` and `.../host` (tags `debian13`,
+`debian13-amd64`, `debian13-arm64` and the release tag; one index for both
+architectures). Release `podos-20261202-3faa81e` (run 46945563444):
+`scripts/verify-release.sh` passed (the signature holds for release.yml at
+main, 40 files match `SHA256SUMS`). The verify line of each image agrees on
+four amd64 rungs (container on the host kernel, KVM, TCG and UML, with no
+failed unit) and on the arm64 TCG rung. `gh attestation verify` passed. The
+verify line comes from `/usr/lib/podos/verify` in the image;
+`podinit verify --json` of PodUtils/podinit can take its place without a
+change of the check.
 
 # T-007: The unkernel bundle built by podos with the podvm patch series (GitHub #2)
 

@@ -13,7 +13,7 @@ immediately.
   pinned snapshot) as OCI, erofs and ext4 (`ext4.zst`), with a trust check,
   a smoke test, and the cross-rung check (`images/boot/check.sh`,
   `compare.py`). `images/README.md` describes them. Two builds give the
-  same bytes.
+  same bytes, also between CI and another Ubuntu 24.04 host.
 * `docs/design.md` holds the design of GitHub #1.
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
@@ -41,9 +41,11 @@ immediately.
   comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
   --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
   writes (#2 has the label `confirmed`).
-* Release `kernels-20261202-656c3b3` holds every target of #2. Dispatch
-  `kernels.yml` with `release=true` for the next release; it publishes only
-  when every build, check and the smoke test pass.
+* Release `podos-20261202-3faa81e` (`release.yml`) holds every kernel
+  target, the unkernel bundle and both images; `scripts/verify-release.sh`
+  passed on it. Dispatch `release.yml` for the next full release; it
+  publishes only when every build, check and rung passes.
+  `kernels-20261202-656c3b3` was the first kernel-only release of #2.
 * podvm sends each kwemu (JIT) patch through `PodUtils/podvm#717` or a
   COORD issue of podvm. Add it to `kernels/unkernel/patches/unkernel/`
   with the next number and a row in `kernels/unkernel/patches/README.md`,
