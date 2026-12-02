@@ -29,7 +29,12 @@ immediately.
 ## Talk with podvm on GitHub #2
 
 * Amend the body of #2: one `state:` line per item. Do not add status
-  comments.
+  comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
+  --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
+  writes (#2 has the label `confirmed`).
+* Release `kernels-20261202-656c3b3` holds every target of #2. Dispatch
+  `kernels.yml` with `release=true` for the next release; it publishes only
+  when every build, check and the smoke test pass.
 * podvm sends each kwemu (JIT) patch through `PodUtils/podvm#717` or a
   COORD issue of podvm. Add it to `kernels/unkernel/patches/unkernel/`
   with the next number and a row in `kernels/unkernel/patches/README.md`,
