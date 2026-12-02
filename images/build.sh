@@ -147,7 +147,10 @@ step_smoke() {
 	# /proc: glibc resolves $ORIGIN of a program (rustc) through it.
 	mount -t proc proc "$tree/proc"
 	rc=0
-	chroot "$tree" /bin/sh -ec "$cmds" >"$w/smoke-$image.txt" 2>&1 || rc=$?
+	# A new UTS namespace with the host name of the image (etc/hosts): the
+	# output must not hold the name of the build host.
+	unshare --uts /bin/sh -c 'hostname podos && exec chroot "$1" /bin/sh -ec "$2"' - "$tree" "$cmds" \
+		>"$w/smoke-$image.txt" 2>&1 || rc=$?
 	umount "$tree/proc"
 	cat "$w/smoke-$image.txt"
 	[ "$rc" = 0 ] || exit 4
@@ -155,12 +158,14 @@ step_smoke() {
 }
 
 step_dist() {
-	local id="$image-$arch" f
+	local id="$image-$arch" f ext4sum
 	rm -rf "$out" && mkdir -p "$out"
 	for f in oci.tar erofs; do mv "$w/$id.$f" "$out/"; done
 	# The ext4 image is mostly free space, and a release asset is at most
 	# 2 GiB: publish it compressed (zstd, one thread, the same bytes each
-	# time for one zstd version).
+	# time for one zstd version). The hash of the ext4 itself goes to
+	# BUILDINFO: it does not depend on the zstd version.
+	ext4sum=$(sha256sum <"$w/$id.ext4" | cut -c1-64)
 	zstd -q -T1 -10 --no-progress -f "$w/$id.ext4" -o "$out/$id.ext4.zst"
 	rm -f "$w/$id.ext4"
 	tar -xOf "$w/root-$image.tar" ./var/lib/dpkg/status |
@@ -168,6 +173,7 @@ step_dist() {
 	{
 		echo "image $id: Debian $DEBIAN_SUITE at snapshot $DEBIAN_SNAPSHOT, SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
 		echo "OCI manifest $(cat "$w/$id.manifest-digest")"
+		echo "ext4 (decompressed) sha256 $ext4sum; $(zstd -V | head -1)"
 		echo "Rust $RUST_VERSION; podssh $PODSSH_VERSION"
 		(cd "$here" && sha256sum pin.env layers/*.list hooks/customize.sh tools/*.py)
 		[ -f "$w/smoke-$image.txt" ] && sed 's/^/smoke: /' "$w/smoke-$image.txt"

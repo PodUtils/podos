@@ -45,4 +45,8 @@ release.
 
 Each file is deterministic: `SOURCE_DATE_EPOCH` of `pin.env` for each time
 stamp, a UUID derived from the name for each file system, sorted tars with
-owner 0 and no owner names, gzip with no name and time.
+owner 0 and no owner names, gzip with no name and time. The bytes of
+`IMAGE-ARCH.ext4.zst` depend on the zstd version of the build host;
+`BUILDINFO.txt` gives the hash of the decompressed ext4, which does not.
+The OCI tar, the erofs image and the decompressed ext4 are equal between
+a GitHub runner and another Ubuntu 24.04 host.
