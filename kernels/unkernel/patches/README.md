@@ -12,6 +12,7 @@ licence of each file).
 | `0001-kw9p-mount-with-negtimeout-0.patch` | podos, for PodUtils/podvm#717 | GPL-2.0-or-later (the file's licence) | In a guest with a host directory on kw9p, run `ls /mnt/x` (absent), make `x` on the host, and run `ls /mnt/x` at once. Without the patch the guest reports no file for up to 1 s. |
 | `0002-kernel-build.sh-merge-the-fragments-of-KW_EXTRA_FRAG.patch` | podos; the same hook as `0001-build-extra-frags.patch` of `johnhenry/unkernel-kernels` `vad23026` | GPL-2.0-or-later | `KW_EXTRA_FRAGS=$PWD/kernels/unkernel/fragments/podos.config kernel/build.sh kernel`; without the patch the kernel has no `-podos` in `uname -r`. |
 | `0003-kwemu-ignore-the-top-byte-of-a-data-address-TBI0.patch` | `PycKamil/undroid` at `af35b0a`, `patches/unkernel/0001-kwemu-top-byte-ignore.patch`, unmodified (asked in PodUtils/podvm#717) | MIT | A static aarch64 program that loads `x` through its address with the top byte set to 0x2a gets SIGSEGV without the patch and reads `x` with it. |
+| `0004-alpine-a-fixed-time-in-the-apk-log-of-the-image.patch` | podos: the Alpine image of CI run 46837883647 and a local build of the same pins differed in `var/log/apk.log` (the time of the build-time `apk add`) only | GPL-2.0-or-later | Build the Alpine image twice (`kernel/build.sh distro alpine`), one minute apart, and compare `alpine.id`; without the patch the ids differ. |
 
 ## patches/linux/ (added to upstream's Linux series)
 
