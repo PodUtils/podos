@@ -46,6 +46,31 @@ if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$w
 # The compiler: the pinned LLVM (LLVM=1), or with TOOLCHAIN=gcc in the
 # target file the gcc of the host (no target uses it now).
 if [ "${TOOLCHAIN:-llvm}" = gcc ]; then llvm=(); else llvm=("LLVM=$tools/llvm/bin/"); fi
+# SYSROOT=debian13 (a UML binary links a C library): the pinned static C
+# library of kernels/toolchain.env, not that of the build host (T-014).
+sysroot=""
+if [ -n "${SYSROOT:-}" ]; then
+	[ "$SYSROOT" = debian13 ] && [ "${TOOLCHAIN:-llvm}" = llvm ] || die "SYSROOT=$SYSROOT needs SYSROOT=debian13 and LLVM" 64
+	sysroot="$tools/sysroot-$SYSROOT"
+	llvm+=("CC=$tools/llvm/bin/clang --sysroot=$sysroot")
+fi
+
+# ensure_sysroot: unpack the pinned packages of SYSROOT_DEBS once; the
+# stamp holds their sums, so a new pin unpacks again.
+ensure_sysroot() {
+	local n u s f sums=""
+	[ -n "$sysroot" ] || return 0
+	for n in $SYSROOT_DEBS; do s="SYSROOT_${n}_SHA256"; sums="$sums ${!s}"; done
+	[ "$(cat "$sysroot/.podos-sums" 2>/dev/null)" = "$sums" ] && return 0
+	log "sysroot $SYSROOT: $SYSROOT_DEBS"
+	rm -rf "$sysroot" && mkdir -p "$sysroot"
+	for n in $SYSROOT_DEBS; do
+		u="SYSROOT_${n}_URL" s="SYSROOT_${n}_SHA256"
+		f="$(fetch "${!u}" "${!s}")"
+		dpkg-deb -x "$f" "$sysroot" || die "cannot unpack $f"
+	done
+	printf '%s' "$sums" >"$sysroot/.podos-sums"
+}
 
 make_k() {
 	# LOCALVERSION= (empty): no "+" for a git tree off a tag; the release
@@ -118,6 +143,7 @@ check_config() {
 step_config() {
 	local frags=() f
 	ensure_tools "$tools"
+	ensure_sysroot
 	for f in ${TREE_FRAGMENTS:-}; do frags+=("$ksrc/$f"); done
 	for f in $FRAGMENTS; do frags+=("$here/fragments/$f"); done
 	mkdir -p "$kout"
@@ -139,6 +165,7 @@ step_config() {
 
 step_kernel() {
 	ensure_tools "$tools"
+	ensure_sysroot
 	log "make $target: $MAKE_TARGETS (JOBS=$jobs)"
 	make_k -s -j"$jobs" $MAKE_TARGETS
 	if [ "${PACKAGE:-}" = deb ]; then
@@ -150,11 +177,12 @@ step_kernel() {
 
 step_boot() {
 	ensure_tools "$tools"
+	ensure_sysroot
 	MODDIR="$kout/modinst" "$here/boot/check.sh" "$target" "$kout/$BOOT_IMAGE" "$work/boot" "$tools/zig/zig" || exit 4
 }
 
 step_dist() {
-	local i n
+	local i n u s
 	rm -rf "$out" && mkdir -p "$out"
 	for i in $IMAGES; do
 		n="${i##*/}"
@@ -189,6 +217,9 @@ step_dist() {
 		for f in ${PATCHES:-}; do inputs+=("patches/$f"); done
 		(cd "$here" && sha256sum "${inputs[@]}")
 		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | head -1; else "$tools/llvm/bin/clang" --version | head -1; fi
+		if [ -n "$sysroot" ]; then
+			for n in $SYSROOT_DEBS; do u="SYSROOT_${n}_URL" s="SYSROOT_${n}_SHA256"; echo "sysroot ${!u##*/} sha256 ${!s}"; done
+		fi
 	} >"$out/BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 	log "artifacts of $target in $out"
@@ -201,6 +232,6 @@ source) step_source ;;
 config) step_config ;;
 kernel) step_kernel ;;
 boot) step_boot ;;
-dist) ensure_tools "$tools"; step_dist ;;
+dist) ensure_tools "$tools"; ensure_sysroot; step_dist ;;
 *) echo "usage: $0 TARGET [all|source|config|kernel|boot|dist]" >&2; exit 64 ;;
 esac

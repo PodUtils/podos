@@ -699,10 +699,21 @@ addresses.
 
 ## Approach
 
-Compare the two binaries section by section (`llvm-objdump -h`, `cmp` of
-each section). If the glibc objects differ, link against a pinned static
-libc (for example the glibc of the Debian snapshot of `images/pin.env`, or
-musl) and the pinned `ld.lld`. Record the result in `BUILDINFO.txt`.
+Link against a pinned static C library: `SYSROOT=debian13` in the target
+file makes `build.sh` unpack `libc6-dev`, `linux-libc-dev` and
+`libgcc-14-dev` of the Debian snapshot of `images/pin.env` (pins in
+`kernels/toolchain.env`) and pass `CC="clang --sysroot=..."`. `BUILDINFO.txt`
+names the packages.
+
+Applied on 2026-12-02 to `uml` and `uml-smp`: clang resolves `libc.a` and
+`crtbeginT.o` from the sysroot, and both binaries passed the boot check
+(`uml` `63ad2322...`, `uml-smp` `b3a304ad...` on the session host). The
+link stays with the GNU ld of the host: with `-fuse-ld=lld`, ld.lld
+refuses the RELRO layout of the UML linker script, and with
+`-z norelro` it puts segments of different permissions on one page (the
+script places the sections with no page alignment), so the binary
+crashes at once. Left: a CI build of both targets must give the same
+hashes; if not, the GNU ld of the host is the next cause.
 
 ## Prove
 
