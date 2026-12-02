@@ -1,0 +1,25 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: x86: export the internal symbols of KVM to kvm-pvm
+
+Linux 7.x exports the internal symbols of KVM only to the modules that
+KVM_SUB_MODULES names. With KVM, KVM_INTEL, KVM_AMD and KVM_PVM as
+modules, the list has no kvm-pvm, so modpost refuses kvm-pvm.ko. Add
+kvm-pvm to the list when all three vendor modules are modules.
+
+Reproducer: build kholia/linux pvm-730 with CONFIG_KVM=m,
+CONFIG_KVM_INTEL=m, CONFIG_KVM_AMD=m and CONFIG_KVM_PVM=m; without this
+patch modpost fails on kvm-pvm.ko.
+---
+--- a/arch/x86/include/asm/kvm_types.h
++++ b/arch/x86/include/asm/kvm_types.h
+@@ -2,7 +2,9 @@
+ #ifndef _ASM_X86_KVM_TYPES_H
+ #define _ASM_X86_KVM_TYPES_H
+ 
+-#if IS_MODULE(CONFIG_KVM_AMD) && IS_MODULE(CONFIG_KVM_INTEL)
++#if IS_MODULE(CONFIG_KVM_AMD) && IS_MODULE(CONFIG_KVM_INTEL) && IS_MODULE(CONFIG_KVM_PVM)
++#define KVM_SUB_MODULES kvm-amd,kvm-intel,kvm-pvm
++#elif IS_MODULE(CONFIG_KVM_AMD) && IS_MODULE(CONFIG_KVM_INTEL)
+ #define KVM_SUB_MODULES kvm-amd,kvm-intel
+ #elif IS_MODULE(CONFIG_KVM_AMD)
+ #define KVM_SUB_MODULES kvm-amd

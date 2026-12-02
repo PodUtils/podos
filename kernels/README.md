@@ -1,0 +1,72 @@
+# kernels/
+
+The kernel targets of podos. Each target builds from a pinned tree with a
+pinned toolchain (`toolchain.env`: LLVM 22.1.8, Zig 0.16.0, Node 24.22.3,
+each with its SHA-256).
+
+| Target | Tree | Output | Use |
+| --- | --- | --- | --- |
+| `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
+| `pvm-guest` | `kholia/linux` `pvm-730` (7.3.6) | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.3.7 (kernel.org) | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.3.7 | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.3.7 | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
+
+## Build
+
+```sh
+kernels/linux/build.sh TARGET          # source, config, kernel, boot, dist
+kernels/unkernel/build.sh              # toolchain, source, kernel, dist
+kernels/release-assets.sh IN OUT       # one directory of release assets
+```
+
+`.github/workflows/kernels.yml` runs the same scripts on GitHub-hosted
+runners (`workflow_dispatch`; input `release` publishes a release).
+
+Host packages (Debian or Ubuntu): `flex bison bc m4 cmake ninja-build cpio
+e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
+liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev rsync kmod`, and
+for the boot check `qemu-system-x86 qemu-system-arm qemu-system-misc
+qemu-system-ppc qemu-system-s390x`.
+
+## Checks of each Linux target
+
+1. `config`: each option of a podos fragment (`linux/fragments/`) must be
+   in the final `.config` as written. Kconfig drops an option whose
+   dependencies are not met without a word; the check stops the build with
+   exit code 3.
+2. `boot`: QEMU boots the image under TCG with a static `/init`
+   (`linux/boot/init.c`). It checks the file systems (9p, ext4, overlay,
+   squashfs, erofs, tmpfs, fuse, cgroup2) and the virtio drivers (blk, net,
+   9p, console, vsock), prints `PODOS-BOOT-OK`, and powers off. For
+   `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
+   `/dev/kvm` appears. A failure stops the build with exit code 4.
+
+## Fragments
+
+| Fragment | Targets | What |
+| --- | --- | --- |
+| `guest.config` | `pvm-guest`, `tcg-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit, no debug info |
+| `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial, i8042 |
+| `tcg.config` | `tcg-*` | leave out what only real hardware needs |
+| `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine |
+| `pvm-host.config` | `pvm-host` | `KVM_PVM=m` with the KVM vendor modules, TSA and VMSCAPE mitigations, the fleet's boot devices and the tuning |
+
+Under TCG the emulator is the boundary, so podvm may pass
+`mitigations=off`. Kconfig lets a fragment turn `CPU_MITIGATIONS` off on
+x86 only; the arch fragments turn off the compile-time mitigations that
+Kconfig offers (`EXPOLINE` on s390x).
+
+## The unkernel patch series
+
+`unkernel/patches/unkernel/` applies on the pinned upstream commit with
+`git am`. `unkernel/patches/linux/` joins upstream's own kernel series
+(`kernel/patches/linux/series`), so upstream's `kernel/build.sh` applies it
+after its own patches. `unkernel/fragments/podos.config` is merged into
+the UP and the SMP kernel through `KW_EXTRA_FRAGS`.
+`unkernel/patches/README.md` gives the origin, the licence and the
+reproducer of each patch. Each kwemu patch from podvm joins
+`unkernel/patches/unkernel/` with its measurement.

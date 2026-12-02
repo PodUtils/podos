@@ -1,0 +1,117 @@
+# Build the podos kernel targets (kernels/README.md) and, on request,
+# publish them in one GitHub release with SHA256SUMS and build provenance.
+name: kernels
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Linux targets, space-separated, or all"
+        default: all
+      unkernel:
+        description: "Build the unkernel bundle"
+        type: boolean
+        default: true
+      release:
+        description: "Publish a release with the artifacts (tag kernels-DATE-SHA)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: kernels-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  JOBS: "4"
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      targets: ${{ steps.t.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: t
+        env:
+          WANT: ${{ inputs.targets }}
+        run: |
+          all="$(cd kernels/linux/targets && ls -- *.env | sed 's/\.env$//')"
+          [ -z "$WANT" ] || [ "$WANT" = all ] && WANT="$all"
+          for t in $WANT; do
+            echo "$all" | grep -qx "$t" || { echo "unknown target $t" >&2; exit 64; }
+          done
+          echo "targets=$(printf '%s\n' $WANT | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" >>"$GITHUB_OUTPUT"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev \
+            dpkg-dev rsync kmod qemu-system-x86 qemu-system-arm qemu-system-misc qemu-system-ppc qemu-system-s390x
+      - name: Build, check and boot
+        run: kernels/linux/build.sh "${{ matrix.target }}" all
+        env:
+          PODOS_WORK: ${{ runner.temp }}/linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel-${{ matrix.target }}
+          path: ${{ runner.temp }}/linux/out/${{ matrix.target }}
+          if-no-files-found: error
+
+  unkernel:
+    if: inputs.unkernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc m4 cmake ninja-build cpio \
+            e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config liblz4-dev \
+            libzstd-dev uuid-dev zlib1g-dev zstd
+      - name: Build
+        run: kernels/unkernel/build.sh all
+        env:
+          PODOS_WORK: ${{ runner.temp }}/unkernel
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unkernel
+          path: ${{ runner.temp }}/unkernel/out
+          if-no-files-found: error
+
+  release:
+    needs: [linux, unkernel]
+    if: always() && inputs.release && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+      - name: Assets
+        run: kernels/release-assets.sh dl assets
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: assets/SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="kernels-$(date -u +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$tag" --notes-file assets/RELEASE-NOTES.md assets/*

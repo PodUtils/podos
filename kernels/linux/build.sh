@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Build one podos Linux kernel target (kernels/linux/targets/NAME.env)
+# with the pinned LLVM toolchain (LLVM=1), check its .config against the
+# podos fragments, boot it under QEMU, and collect the artifacts.
+#
+#   kernels/linux/build.sh TARGET [all|source|config|kernel|boot|dist]
+#
+# Steps (all: every step in this order; a target with PACKAGE=deb also
+# installs its modules and builds Debian packages):
+#   source  unpack or clone the pinned tree; apply the target's patches
+#   config  base config, tree fragments, podos fragments; then check that
+#           each option of a podos fragment is in .config as written
+#   kernel  make the images of the target
+#   boot    boot the image under QEMU (TCG) with a static /init that checks
+#           the devices and file systems, then powers off (boot/check.sh)
+#   dist    copy the images and the config to $OUT and write SHA256SUMS
+#
+# Variables: PODOS_WORK (default: .work/linux), PODOS_DL (download cache),
+# OUT (default: $PODOS_WORK/out/TARGET), JOBS (default: nproc).
+#
+# Exit codes: 0 done, 1 a step failed, 2 a pin or a checksum is wrong,
+# 3 the .config lacks an option of a podos fragment, 4 the boot check
+# failed, 64 usage.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+target="${1:-}"
+step="${2:-all}"
+[ -n "$target" ] && [ -f "$here/targets/$target.env" ] || {
+	echo "usage: $0 TARGET [all|source|config|kernel|boot|dist]; targets:" >&2
+	(cd "$here/targets" && ls -- *.env | sed 's/\.env$//; s/^/  /') >&2
+	exit 64
+}
+work="${PODOS_WORK:-$repo/.work/linux}"
+. "$here/../lib.sh"
+. "$here/targets/$target.env"
+jobs="${JOBS:-$(nproc)}"
+tools="$work/tools"
+out="${OUT:-$work/out/$target}"
+kout="$work/build/$target"
+# An unpatched tree is shared by the targets that use it.
+if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$work/src/$SRC_NAME"; fi
+
+make_k() {
+	make -C "$ksrc" O="$kout" ARCH="$KARCH" LLVM="$tools/llvm/bin/" \
+		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION=1 \
+		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$SRC_EPOCH")" "$@"
+}
+
+step_source() {
+	local f p
+	if [ ! -f "$ksrc/Makefile" ]; then
+		log "source $SRC_NAME ($SRC_KIND) into $ksrc"
+		rm -rf "$ksrc.tmp" && mkdir -p "$ksrc.tmp"
+		case "$SRC_KIND" in
+		tarball)
+			f="$(fetch "$SRC_URL" "$SRC_SHA256")"
+			tar -xJf "$f" -C "$ksrc.tmp" --strip-components=1
+			;;
+		git)
+			git -C "$ksrc.tmp" init -q
+			git -C "$ksrc.tmp" remote add origin "$SRC_URL"
+			git -C "$ksrc.tmp" fetch -q --depth 1 origin "$SRC_COMMIT"
+			git -C "$ksrc.tmp" checkout -q --detach FETCH_HEAD
+			[ "$(git -C "$ksrc.tmp" rev-parse HEAD)" = "$SRC_COMMIT" ] ||
+				die "$SRC_URL did not give $SRC_COMMIT" 2
+			;;
+		*) die "unknown SRC_KIND $SRC_KIND" ;;
+		esac
+		for p in ${PATCHES:-}; do
+			log "patch $p"
+			patch -d "$ksrc.tmp" -p1 --forward --quiet <"$here/patches/$p" ||
+				die "patch does not apply: $p"
+		done
+		mv "$ksrc.tmp" "$ksrc"
+	fi
+}
+
+# check_config: each option that a podos fragment sets (a later fragment
+# wins) must be in .config as written. Kconfig drops an option whose
+# dependencies are not met without a word.
+check_config() {
+	local bad
+	bad="$(cd "$here/fragments" && awk -v cfg="$kout/.config" '
+		function key(l) {
+			if (l ~ /^CONFIG_[A-Za-z0-9_]+=/) { sub(/=.*/, "", l); return l }
+			if (l ~ /^# CONFIG_[A-Za-z0-9_]+ is not set$/) { l = substr(l, 3); sub(/ is not set$/, "", l); return l }
+			return ""
+		}
+		function norm(l) { if (l ~ /=n$/) { sub(/=n$/, "", l); return "# " l " is not set" } return l }
+		{ k = key($0) }
+		k == "" { next }
+		FILENAME != cfg { want[k] = norm($0); next }
+		{ have[k] = $0 }
+		END {
+			for (k in want) {
+				w = want[k]; h = (k in have) ? have[k] : "# " k " is not set"
+				if (w ~ /^#/ ? h !~ /^#/ : w != h) print "  " w " (.config: " h ")"
+			}
+		}' $FRAGMENTS "$kout/.config" | sort)"
+	if [ -n "$bad" ]; then
+		echo "$kout/.config lacks what the podos fragments set:" >&2
+		echo "$bad" >&2
+		exit 3
+	fi
+}
+
+step_config() {
+	local frags=() f
+	ensure_tools "$tools"
+	for f in ${TREE_FRAGMENTS:-}; do frags+=("$ksrc/$f"); done
+	for f in $FRAGMENTS; do frags+=("$here/fragments/$f"); done
+	mkdir -p "$kout"
+	export ARCH="$KARCH" LLVM="$tools/llvm/bin/"
+	log "config $target: $CONFIG_BASE + ${TREE_FRAGMENTS:-} + $FRAGMENTS"
+	if [ "$CONFIG_BASE" = allnoconfig ]; then
+		# allnoconfig with the fragments as KCONFIG_ALLCONFIG: what no
+		# fragment asks for stays off.
+		(cd "$ksrc" && scripts/kconfig/merge_config.sh -n -O "$kout" "${frags[@]}") >"$kout/merge.log"
+	else
+		make_k -s "$CONFIG_BASE"
+		(cd "$ksrc" && scripts/kconfig/merge_config.sh -m -O "$kout" "$kout/.config" "${frags[@]}") >"$kout/merge.log"
+		make_k -s olddefconfig
+	fi
+	check_config
+	log "config $target: every podos option is set"
+}
+
+step_kernel() {
+	ensure_tools "$tools"
+	log "make $target: $MAKE_TARGETS (JOBS=$jobs)"
+	make_k -s -j"$jobs" $MAKE_TARGETS
+	if [ "${PACKAGE:-}" = deb ]; then
+		rm -rf "$kout/modinst"
+		make_k -s modules_install INSTALL_MOD_PATH="$kout/modinst" INSTALL_MOD_STRIP=1
+	fi
+	make_k -s kernelrelease
+}
+
+step_boot() {
+	ensure_tools "$tools"
+	MODDIR="$kout/modinst" "$here/boot/check.sh" "$target" "$kout/$BOOT_IMAGE" "$work/boot" "$tools/zig/zig" || exit 4
+}
+
+step_dist() {
+	local i n
+	rm -rf "$out" && mkdir -p "$out"
+	for i in $IMAGES; do
+		n="${i##*/}"
+		cp "$kout/$i" "$out/$n"
+	done
+	cp "$kout/.config" "$out/config"
+	if [ "${PACKAGE:-}" = deb ]; then
+		# bindeb-pkg writes the packages beside the output directory.
+		rm -f "$work/build"/linux-*.deb "$work/build"/linux-upstream_* "$work/build"/*.buildinfo "$work/build"/*.changes
+		make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
+			KDEB_SOURCENAME=linux-podos-pvm KDEB_COMPRESS=xz SOURCE_DATE_EPOCH="$SRC_EPOCH"
+		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
+		rm -f "$work/build"/linux-libc-dev_*.deb "$work/build"/*.buildinfo "$work/build"/*.changes
+	fi
+	{
+		echo "target $target: $TARGET_DESC"
+		echo "release $(make_k -s kernelrelease)"
+		case "$SRC_KIND" in
+		tarball) echo "source $SRC_URL sha256 $SRC_SHA256" ;;
+		git) echo "source $SRC_URL commit $SRC_COMMIT" ;;
+		esac
+		(cd "$here" && sha256sum targets/"$target".env $(for f in $FRAGMENTS; do echo fragments/"$f"; done) \
+			$(for p in ${PATCHES:-}; do echo patches/"$p"; done))
+		"$tools/llvm/bin/clang" --version | head -1
+	} >"$out/BUILDINFO.txt"
+	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
+	log "artifacts of $target in $out"
+	cat "$out/SHA256SUMS"
+}
+
+case "$step" in
+all) step_source; step_config; step_kernel; step_boot; step_dist ;;
+source) step_source ;;
+config) step_config ;;
+kernel) step_kernel ;;
+boot) step_boot ;;
+dist) ensure_tools "$tools"; step_dist ;;
+*) echo "usage: $0 TARGET [all|source|config|kernel|boot|dist]" >&2; exit 64 ;;
+esac

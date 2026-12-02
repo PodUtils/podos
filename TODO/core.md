@@ -158,3 +158,179 @@ userland on native/host, KVM, UML, and TCG rungs and comparing
 ```sh
 sh scripts/verify-release.sh --check-sums --check-attestation --check-rungs native,kvm,uml,tcg
 ```
+
+# T-007: The unkernel bundle built by podos with the podvm patch series (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+podvm adds an `unkernel` rung (PodUtils/podvm#717, COORD-276 of podvm):
+Linux 7.3 compiled to wasm64 with kwemu, an AArch64 CPU in Zig with a JIT
+to wasm (`pithings/unkernel`, MIT and GPL-2.0-only). podos must build
+`unkernel.wasm` and the arm64 distro images (`alpine.erofs`,
+`debian.erofs`) from a pinned upstream commit, reproducibly, and carry
+these patches: `negtimeout=0` in `KW9P_OPTIONS` (the 1 s negative-dentry
+lag of 9p); the SMP, cgroup2, netfilter and OOM-reclaim changes of
+`johnhenry/unkernel-kernels` `vad23026`; and each kwemu patch that podvm
+sends. The upstream build needs Zig 0.16, Node 24, clang 21 or newer with
+the wasm target, and a patched wasm-ld (LLVM 22). Publish `unkernel.wasm`,
+the images and `SHA256SUMS` in a release of podos.
+
+## Premise
+
+Read upstream `.agents/toolchain.md`, `kernel/README.md`,
+`kernel/build.sh` and `guest/README.md` at `f06079e9` on 2026-12-02. Read
+the `vad23026` and `vad23026-poll32` recipes of `johnhenry/unkernel-kernels`.
+Upstream already carries `metatimeout` for 9p; `negtimeout=0` turns off the
+negative dentries that `metatimeout=1000` keeps for 1 s. `vad23026` has
+no tick patch; `vad23026-poll32` adds the poll once per 32 calls and
+supersedes it. Not measured: the 9p lag with and without the patch.
+
+## Approach
+
+`kernels/unkernel/build.sh` fetches the pinned toolchain
+(`kernels/toolchain.env`), clones upstream at `kernels/unkernel/pin.env`,
+applies `kernels/unkernel/patches/unkernel/` with `git am`, adds
+`kernels/unkernel/patches/linux/` to upstream's kernel series, merges
+`kernels/unkernel/fragments/podos.config` into the UP and SMP kernels
+through `KW_EXTRA_FRAGS`, runs upstream `kernel/build.sh all`, and writes
+the artifacts with `SHA256SUMS`. `.github/workflows/kernels.yml` runs the
+same script.
+
+## Prove
+
+```sh
+kernels/unkernel/build.sh all
+grep -a 'negtimeout=0' .work/unkernel/src/vendor/build/initramfs/base.cpio
+grep '^CONFIG_LOCALVERSION="-podos"' .work/unkernel/out/config-up .work/unkernel/out/config-smp
+grep '^CONFIG_CPUSETS=y' .work/unkernel/out/config-up
+(cd .work/unkernel/out && sha256sum -c SHA256SUMS)
+```
+
+# T-008: The pvm-guest kernel target for podvm's machine tier (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+podvm's pinned machine kernel (Alpine `6.12.110-virt`) is not a PVM guest.
+PodUtils/podvm#717 asks for an x86_64 `pvm-guest` kernel: base
+`kholia/linux` `pvm-730` (7.3.6), `virt_pvm_full_guest.config` plus
+`VIRTIO_MMIO`, `VIRTIO_MMIO_CMDLINE_DEVICES`, `SERIAL_8250(_CONSOLE)`,
+`SERIO_I8042`, `KEYBOARD_ATKBD`, `VIRTIO_CONSOLE`, `BLK_DEV_INITRD`,
+modules off, and the devices of podvm's machine tier (9p over virtio,
+virtio-blk, virtio-net, vsock).
+
+## Premise
+
+The owner built and booted this kernel on 2026-12-01 under PVM, TCG,
+Cloud Hypervisor, stock Firecracker v1.18.0 and QEMU with qboot
+(PodUtils/podvm#715). A build took 472 s on 4 vCPUs. podos builds it with
+clang 22 (LLVM=1), not with gcc as the owner did.
+
+## Approach
+
+`kernels/linux/targets/pvm-guest.env` with `kernels/linux/fragments/guest.config`
+and `kernels/linux/fragments/pvm-guest.config`. `kernels/linux/build.sh`
+checks each fragment option in `.config` and boots the image under QEMU
+TCG with the static `/init` of `kernels/linux/boot/init.c`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh pvm-guest all
+```
+
+# T-009: TCG guest kernels for riscv64, loongarch64, ppc64le, s390x and arm64 (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+PodUtils/podvm#717 asks for kernels for foreign guests of the machine tier
+under TCG: `riscv64`, `loongarch64`, `ppc64le`, `s390x`, and `arm64` in
+place of podvm's unpinned `PODVM_MACHINE_KERNEL_ARM64`. Under TCG each
+emulated instruction costs, so the config leaves out what only real
+hardware needs: no audit, mitigations off by default, no debug info, and
+the devices of the `pvm-guest` target.
+
+## Premise
+
+podvm at `c7499f8e` runs `amd64` and `arm64` guests only
+(`PodUtils/podvm:crates/podvm/src/machine/guest/arch.rs`): QEMU `virt` with
+console `ttyAMA0` for arm64, virtio-pci devices, 9p, virtio-serial ports.
+Linux 7.3.7 lets a fragment turn `CPU_MITIGATIONS` off on x86 only. Not
+measured: boot time under TCG.
+
+## Approach
+
+One target per architecture on Linux 7.3.7 from kernel.org (SHA-256
+pinned): `allnoconfig` with `guest.config`, `tcg.config` and
+`tcg-ARCH.config` as `KCONFIG_ALLCONFIG`, the config check, and a QEMU
+boot check on the machine podvm would use (`virt`, `virt`, `virt`,
+`pseries`, `s390-ccw-virtio`).
+
+## Prove
+
+```sh
+for t in tcg-arm64 tcg-riscv64 tcg-loongarch64 tcg-ppc64le tcg-s390x; do kernels/linux/build.sh "$t" all; done
+```
+
+# T-010: The pvm-host kernel package with the security notes (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+PodUtils/podvm#717 asks for a `pvm-host` kernel package with
+`CONFIG_KVM_PVM=m` and the one-branch patch of
+`arch/x86/include/asm/kvm_types.h` (PodUtils/podvm#715), and a record of
+the open security questions before it runs hostile code: no CPU-buffer
+clearing on PVM guest entry (found by grep), no TSA or VMSCAPE mitigation
+in the cocoonstack 6.12.33 kernel, and a host `WARNING` from a guest whose
+firmware never enters PVM mode.
+
+## Premise
+
+The owner built `pvm-730` with the Debian config trimmed by
+`localmodconfig` to the modules of five hosts, plus a fragment, and booted
+it on an Intel and an AMD host (PodUtils/podos#1). That config depends on
+the lsmod of the fleet and is not in a repository. podos starts from
+`x86_64_defconfig` and `kvm_guest.config` instead. Not measured: a boot of
+the podos package on a fleet host.
+
+## Approach
+
+`kernels/linux/targets/pvm-host.env`: the patch in
+`kernels/linux/patches/pvm-730/`, `kernels/linux/fragments/pvm-host.config`,
+the config check, a QEMU TCG boot that loads `kvm-pvm.ko` and its
+dependencies and checks `/dev/kvm`, and `bindeb-pkg`.
+`kernels/linux/PVM-SECURITY.md` holds the security notes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh pvm-host all
+ls .work/linux/out/pvm-host/linux-image-*.deb
+```

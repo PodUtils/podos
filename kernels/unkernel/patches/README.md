@@ -1,0 +1,40 @@
+# The unkernel patch series of podos
+
+The series applies on `pithings/unkernel` at the commit of `../pin.env`.
+`../build.sh source` applies it. Third-party patches keep their licence
+(the Linux patches are GPL-2.0; the patches of upstream files keep the
+licence of each file).
+
+## patches/unkernel/ (on the upstream repository, `git am`)
+
+| Patch | Origin | Licence | Reproducer |
+| --- | --- | --- | --- |
+| `0001-kw9p-mount-with-negtimeout-0.patch` | podos, for PodUtils/podvm#717 | GPL-2.0-or-later (the file's licence) | In a guest with a host directory on kw9p, run `ls /mnt/x` (absent), make `x` on the host, and run `ls /mnt/x` at once. Without the patch the guest reports no file for up to 1 s. |
+| `0002-kernel-build.sh-merge-the-fragments-of-KW_EXTRA_FRAG.patch` | podos; the same hook as `0001-build-extra-frags.patch` of `johnhenry/unkernel-kernels` `vad23026` | GPL-2.0-or-later | `KW_EXTRA_FRAGS=$PWD/kernels/unkernel/fragments/podos.config kernel/build.sh kernel`; without the patch the kernel has no `-podos` in `uname -r`. |
+
+## patches/linux/ (added to upstream's Linux series)
+
+| Patch | Origin | Licence | Reproducer |
+| --- | --- | --- | --- |
+| `0001-kconfig-allow-CPUSETS-on-uniprocessor-kernels.patch` | `johnhenry/unkernel-kernels` `vad23026` (from `gregbell/linux-wasm-unk8s` commit 44faf65f), unmodified | GPL-2.0 | Build the UP kernel with `CONFIG_CPUSETS=y`; without the patch `check_config` reports that `.config` lacks it. |
+| `0002-cpuset-define-the-UP-no-op-dl_rebuild_rd_accounting.patch` | `johnhenry/unkernel-kernels` `vad23026` (half of `gregbell/linux-wasm-unk8s` commit e0b28909), unmodified | GPL-2.0 | With 0001 and without 0002, `dl_rebuild_rd_accounting` is an import of the kernel module (`wasm-objdump -x vmlinux | grep dl_rebuild`). |
+| `0003-wasm-poll-the-timer-tick-once-per-32-calls-of-cond_resched.patch` | `johnhenry/unkernel-kernels` `vad23026-poll32`, which supersedes `vad23026` for the OOM-reclaim case, unmodified | GPL-2.0 | `docs/oom-hang-repro.mjs` of `johnhenry/unkernel-kernels` (a 256 MiB guest near its memory limit): 3 of 128 attempts unhealthy with 128 polls, 0 of 180 with 32. |
+
+## fragments/podos.config
+
+The `net.config` and `netfilter.config` fragments of
+`johnhenry/unkernel-kernels` `vad23026` in one file: cgroup v2 controllers
+(memory, cpu, cpuset), `BPF_CGDEV_ONLY`, keyrings, legacy iptables,
+`REDIRECT` and bridge netfilter. `LOCALVERSION` is `-podos`. The SMP kernel
+(`kw_smp.config`) gets the same fragment.
+
+## A patch from podvm
+
+podvm sends each kwemu (JIT) patch through PodUtils/podvm#717 or a COORD
+issue of podos, with its measurement. Add it to `patches/unkernel/` with
+the next number, add its row here, and rebuild.
+
+## Drop rule
+
+Drop a patch only when a newer upstream commit passes its reproducer
+(the vendoring ruling, `docs/decisions.md`).

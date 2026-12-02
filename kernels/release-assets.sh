@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Flatten the output directories of the kernel builds into one directory
+# of release assets with one SHA256SUMS and the release notes.
+#
+#   kernels/release-assets.sh IN OUT
+#
+# IN holds one directory per build: kernel-TARGET (kernels/linux/build.sh
+# OUT) or unkernel (kernels/unkernel/build.sh OUT). Each asset of a Linux
+# target gets the prefix TARGET-; the unkernel assets keep their names,
+# which the unkernel SDK expects (unkernel.wasm, NAME.erofs, distros.json).
+# Exit codes: 0 done, 1 an input is missing, 64 usage.
+set -euo pipefail
+
+[ $# -eq 2 ] || { echo "usage: $0 IN OUT" >&2; exit 64; }
+in="$1" out="$2"
+rm -rf "$out" && mkdir -p "$out"
+notes="$out/RELEASE-NOTES.md"
+found=0
+
+{
+	echo "Kernels of podos, built by kernels/linux/build.sh and kernels/unkernel/build.sh."
+	echo "Each Linux target passed its config check and its QEMU boot check before upload."
+	echo
+} >"$notes"
+
+for d in "$in"/*/; do
+	d="${d%/}"
+	name="${d##*/}"
+	case "$name" in
+	kernel-*)
+		t="${name#kernel-}"
+		for f in "$d"/*; do
+			b="${f##*/}"
+			case "$b" in
+			SHA256SUMS) continue ;;
+			*.deb) cp "$f" "$out/$b" ;;
+			*) cp "$f" "$out/$t-$b" ;;
+			esac
+		done
+		;;
+	unkernel)
+		for f in "$d"/*; do
+			b="${f##*/}"
+			case "$b" in
+			SHA256SUMS) continue ;;
+			config-* | BUILDINFO.txt) cp "$f" "$out/unkernel-$b" ;;
+			*) cp "$f" "$out/$b" ;;
+			esac
+		done
+		;;
+	*) continue ;;
+	esac
+	found=1
+	b="$d/BUILDINFO.txt"
+	if [ -f "$b" ]; then
+		{
+			echo "## $name"
+			echo
+			echo '```text'
+			cat "$b"
+			echo '```'
+			echo
+		} >>"$notes"
+	fi
+done
+[ "$found" = 1 ] || { echo "release-assets.sh: no build output in $in" >&2; exit 1; }
+(cd "$out" && sha256sum -- $(ls | grep -v -e '^SHA256SUMS$' -e '^RELEASE-NOTES.md$') >SHA256SUMS)
+cat "$out/SHA256SUMS"

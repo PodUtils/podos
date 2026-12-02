@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 2 Dec 2026 07:44:38 +0000
+Subject: [PATCH 1/2] kw9p: mount with negtimeout=0
+
+With metatimeout=1000 the guest keeps a negative dentry for 1 s, so a
+file that the host makes is invisible to the guest for up to 1 s.
+negtimeout=0 sets V9FS_NDENTRY_TIMEOUT_SET with a time of 0, so the
+guest caches no negative dentries. Positive dentries and attributes keep
+the metatimeout of 1 s.
+---
+ guest/src/kw9p.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/guest/src/kw9p.c b/guest/src/kw9p.c
+index 292ca31..b61610b 100644
+--- a/guest/src/kw9p.c
++++ b/guest/src/kw9p.c
+@@ -33,7 +33,11 @@
+ #include <linux/vm_sockets.h>
+ 
+ #define KW9P_PORT 564
+-#define KW9P_OPTIONS "cache=readahead,metatimeout=1000,noxattr,access=client,msize=131072"
++/*
++ * negtimeout=0: cache no negative dentries, so the guest sees a file that
++ * the host made at once (metatimeout otherwise keeps a miss for 1 s).
++ */
++#define KW9P_OPTIONS "cache=readahead,metatimeout=1000,negtimeout=0,noxattr,access=client,msize=131072"
+ 
+ static int fail(const char *what, const char *arg)
+ {
+-- 
+2.43.0
+

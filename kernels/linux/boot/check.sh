@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Boot check of a podos kernel target under QEMU (TCG): boot the image with
+# an initramfs whose static /init (init.c) checks the file systems and the
+# virtio drivers of podvm's machine tier, then powers off.
+#
+#   kernels/linux/boot/check.sh TARGET IMAGE WORKDIR ZIG
+#
+# For pvm-host, MODDIR names a modules_install tree: the initramfs gets
+# kvm-pvm.ko and its dependencies, and /init loads them (init.c).
+# QEMU comes from the host (qemu-system-*). The check passes when the
+# console shows PODOS-BOOT-OK within $BOOT_TIMEOUT seconds (default 300).
+# Exit codes: 0 pass, 1 fail, 64 usage.
+set -euo pipefail
+
+[ $# -eq 4 ] || { echo "usage: $0 TARGET IMAGE WORKDIR ZIG" >&2; exit 64; }
+target="$1" image="$2" dir="$3/$1" zig="$4"
+here="$(cd "$(dirname "$0")" && pwd)"
+timeout_s="${BOOT_TIMEOUT:-300}"
+mem=1G
+
+case "$target" in
+pvm-guest) triple=x86_64-linux-musl
+	qemu=(qemu-system-x86_64 -M pc -cpu max) console=ttyS0 ;;
+pvm-host) triple=x86_64-linux-musl
+	# kvm_pvm refuses to load with KPTI on.
+	qemu=(qemu-system-x86_64 -M pc -cpu max) console="ttyS0 pti=off" ;;
+tcg-arm64) triple=aarch64-linux-musl
+	qemu=(qemu-system-aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+tcg-riscv64) triple=riscv64-linux-musl
+	qemu=(qemu-system-riscv64 -M virt) console=ttyS0 ;;
+tcg-loongarch64) triple=loongarch64-linux-musl
+	qemu=(qemu-system-loongarch64 -M virt -cpu la464) console=ttyS0 ;;
+tcg-ppc64le) triple=powerpc64le-linux-musl
+	qemu=(qemu-system-ppc64 -M pseries -cpu power9) console=hvc0 ;;
+tcg-s390x) triple=s390x-linux-musl
+	qemu=(qemu-system-s390x -M s390-ccw-virtio) console=ttysclp0 ;;
+*) echo "check.sh: no boot check for target $target" >&2; exit 64 ;;
+esac
+command -v "${qemu[0]}" >/dev/null || { echo "check.sh: ${qemu[0]} is not installed" >&2; exit 1; }
+[ -f "$image" ] || { echo "check.sh: no image $image" >&2; exit 1; }
+
+# add_modules MODDIR: kvm-pvm.ko and its dependencies (modules.dep lists
+# them; modprobe loads them last to first) into the initramfs, with the
+# load order in /modules.order.
+add_modules() {
+	local m line rel
+	m="$(echo "$1"/lib/modules/*)"
+	line="$(grep -E '(^|/)kvm-pvm\.ko[^:]*:' "$m/modules.dep")" ||
+		{ echo "check.sh: no kvm-pvm module in $m" >&2; exit 1; }
+	mkdir -p "$dir/root/modules"
+	: >"$dir/root/modules.order"
+	for rel in $(echo "${line#*:}" | tr ' ' '\n' | tac) "${line%%:*}"; do
+		[ -n "$rel" ] || continue
+		cp "$m/$rel" "$dir/root/modules/"
+		echo "/modules/${rel##*/}" >>"$dir/root/modules.order"
+	done
+}
+
+rm -rf "$dir" && mkdir -p "$dir/root"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c"
+if [ "$target" = pvm-host ]; then
+	add_modules "${MODDIR:?MODDIR names the modules_install tree of pvm-host}"
+fi
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
+
+echo "boot check $target: ${qemu[*]} -kernel $image"
+set +e
+timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
+	-kernel "$image" -initrd "$dir/init.cpio.gz" \
+	-append "console=$console panic=-1 mitigations=off" </dev/null >"$dir/console.log" 2>&1
+rc=$?
+set -e
+grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
+if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
+	echo "boot check $target: pass (qemu exit $rc)"
+	exit 0
+fi
+echo "boot check $target: fail (qemu exit $rc); the last console lines:" >&2
+tail -n 30 "$dir/console.log" >&2
+exit 1
