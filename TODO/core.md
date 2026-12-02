@@ -783,3 +783,41 @@ unkernel inputs), give the same `unkernel.wasm`
 (`e21e6882c0283d3d7ebfe848a47103a2aebe2c98661bfbd0c4b90653aa9c0059`) and
 the same `distros.json` as release `podos-20261202-3faa81e`. The banner
 reads `LLD 22.1.8` with no hash.
+
+# T-016: The unkernel bundle with kw.cache= of kwemu (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+PodUtils/podvm#717 (amended 2026-12-02 19:05 UTC, phase 2) asks for a
+bundle with podvm's kwemu patch 0004: `kw.cache=` chooses the cache sizes of
+kwemu at boot (ABI 5). With `kw.cache=build` podvm measured an xz 5.8.4
+configure and make at 511 s against 650 s. 0004 needs 0002. 0001 and 0003
+are optional; 0005 is not for merge.
+
+## Premise
+
+Read the patches on branch `wip/qemu-patches` of PodUtils/podvm on
+2026-12-02. They apply on top of the podos series. 0004 also adds a
+`vendor` symbolic link to a path of the podvm host, which would replace the
+vendor tree of the build.
+
+## Approach
+
+Carry 0002 and 0004 as `patches/unkernel/0007` and `0008`, without the
+`vendor` hunk. Extend `smoke/smoke.sh` with a second boot that adds
+`kw.cache=build` and checks the sizes that the kernel reports. Leave out
+0001 and 0003: the bundle that podvm runs does not need them. Publish the
+bundle in the next release.
+
+## Prove
+
+```sh
+KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all   # smoke: kw.cache=build: pass
+```

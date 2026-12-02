@@ -31,7 +31,7 @@ immediately.
 
 | Issue | Subject | Entries |
 | --- | --- | --- |
-| #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015 |
+| #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
 | #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
 
 ## Talk with podvm on GitHub #2

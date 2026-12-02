@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 15 entries: 0 open, 0 partial, 0 blocked, 15 done.
+`TODO/INDEX.md` holds 16 entries: 1 open, 0 partial, 0 blocked, 15 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -29,7 +29,7 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-No entry is open. New asks of podvm (#2) and podinit (#3) come first.
+1. T-016 (P1, M1): The unkernel bundle with `kw.cache=` of kwemu (GitHub #2).
 
 ## Questions for the owner
 
