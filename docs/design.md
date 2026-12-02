@@ -115,7 +115,7 @@ Each format comes from that tar:
 | Format | Tool | Rungs |
 | --- | --- | --- |
 | OCI image (one layer per podos layer) | a tar writer with fixed metadata, then the OCI layout | container rungs |
-| erofs (zstd) | `mkfs.erofs --tar=f` with fixed UUID and time | machine, uml, unkernel |
+| erofs (lz4hc) | `mkfs.erofs --tar=f` with fixed UUID and time | machine, uml, unkernel |
 | ext4 | `mke2fs -d` with `E2FSPROGS_FAKE_TIME` and a fixed UUID | the data disk, and a root for rungs without erofs |
 
 An image publishes the SHA-256 of each format. A rebuild must give the same

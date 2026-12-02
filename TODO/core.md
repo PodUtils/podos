@@ -710,3 +710,44 @@ musl) and the pinned `ld.lld`. Record the result in `BUILDINFO.txt`.
 kernels/linux/build.sh uml all
 sha256sum .work/linux/out/uml/linux   # equal to the hash in CI
 ```
+
+# T-015: unkernel.wasm differs between two builds of the same inputs (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`unkernel.wasm` of release `kernels-20261202-656c3b3` and of release
+`podos-20261202-3faa81e` differ in 178 bytes, though the kernel inputs are
+the same (equal configs; patch `0005` changes only the erofs image step).
+The bytes are the lld identity in the kernel banner:
+`LLD 22.1.8 (https://github.com/llvm/llvm-project.git 89ecc33a...)` against
+`... cd0f74c8...`. So podvm cannot check a new build of the bundle against
+a release.
+
+## Premise
+
+Measured on 2026-12-02 with `cmp -l` of the two release assets. The
+`build_toolchain` step of upstream `kernel/build.sh` clones `llvmorg-22.1.8`
+(commit checked) and applies `kernel/patches/llvm` with `git am`; the new
+commits carry the time of the build, and `LLVM_APPEND_VC_REV` (on by
+default) puts the hash of HEAD in the lld version.
+
+## Approach
+
+Patch `patches/unkernel/0006` sets `-DLLVM_APPEND_VC_REV=OFF` on the lld
+build. Then the banner reads `LLD 22.1.8` for each build. Rebuild and
+check the banner; the next release proves equality with a local build of
+the distro images and the banner.
+
+## Prove
+
+```sh
+KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
+strings .work/unkernel/out/unkernel.wasm | grep -m1 'Linux version'   # LLD 22.1.8 with no hash
+```
