@@ -56,7 +56,13 @@ The facts of each host:
   `git rev-parse --is-shallow-repository` prints `true`, run
   `git fetch --unshallow origin main` before reading a history range. On
   Claude Cloud, egress uses an allowlisted HTTPS proxy. A new container has
-  an empty `.work/` directory; startup recreates it.
+  an empty `.work/` directory; startup recreates it. The proxy refuses
+  GitHub archive tarballs (`github.com/OWNER/REPO/archive/...` and
+  `codeload.github.com`, HTTP 403). The unkernel build fetches two of them
+  for the guest Vulkan and VA-API drivers, so a session-local proof runs
+  `KW_VK=0 KW_VA=0 kernels/unkernel/build.sh`. The release build runs in
+  `.github/workflows/kernels.yml`. Do not route builds through another
+  proxy to pass the egress rules.
 * A local Linux machine: startup needs `git`, `python3`, `curl`, `sha256sum`,
   `flock`, and `sh`.
 * macOS: startup works without Linux `flock` by checking the running watcher

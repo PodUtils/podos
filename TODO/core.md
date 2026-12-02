@@ -73,6 +73,11 @@ and guest artifacts and a static `ARCH=um` kernel binary, verify static
 linkage (`no PT_INTERP`, `no DT_NEEDED` for the UML binary), and verify boot
 on CI runners.
 
+The PVM targets moved to T-008 (`pvm-guest`) and T-010 (`pvm-host`), on
+`kholia/linux` `pvm-730` (7.3.6) instead of `pvm-612`, for GitHub #2. This
+entry keeps the `ARCH=um` target; it adds a `kernels/linux/targets/` file
+for it.
+
 ## Prove
 
 ```sh
