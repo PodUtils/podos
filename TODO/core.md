@@ -741,9 +741,14 @@ default) puts the hash of HEAD in the lld version.
 ## Approach
 
 Patch `patches/unkernel/0006` sets `-DLLVM_APPEND_VC_REV=OFF` on the lld
-build. Then the banner reads `LLD 22.1.8` for each build. Rebuild and
-check the banner; the next release proves equality with a local build of
-the distro images and the banner.
+build. Then the banner reads `LLD 22.1.8` for each build. Two CI builds of
+the same commit (`kernels.yml`, unkernel only) must give the same
+`unkernel.wasm`; a hosted session cannot compare, because it builds
+without the Vulkan and VA-API drivers.
+
+Applied on 2026-12-02: a local build with the patch gives the banner
+`... LLD 22.1.8) #c130593c4fe6 ...` with no hash, and the smoke test
+passed. Left: the two CI builds.
 
 ## Prove
 

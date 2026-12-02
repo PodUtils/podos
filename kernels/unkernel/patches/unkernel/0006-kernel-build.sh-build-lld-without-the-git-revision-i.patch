@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 2 Dec 2026 20:28:19 +0000
+Subject: [PATCH] kernel/build.sh: build lld without the git revision in its
+ version
+
+build_toolchain applies kernel/patches/llvm with git am, which makes new
+commits with the time of the build. LLVM_APPEND_VC_REV puts the hash of
+HEAD in the version of lld, and the kernel banner of unkernel.wasm holds
+that version. So two builds of the same inputs gave two unkernel.wasm
+files that differ in 178 bytes. Without the revision the version is
+"LLD 22.1.8" for each build.
+
+Reproducer: build unkernel.wasm twice (kernel/build.sh all), with a fresh
+vendor/build/lld22 each time, and compare the files; without the patch
+the banner strings "LLD 22.1.8 (... HASH)" differ.
+---
+ kernel/build.sh | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/build.sh b/kernel/build.sh
+index 43aa332..b04286a 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -168,12 +168,16 @@ build_toolchain() {
+ 	if ! git -C "$src" log --oneline -3 | grep -q "linker scripts"; then
+ 		git_am "$src" "$root"/kernel/patches/llvm/*.patch
+ 	fi
++	# LLVM_APPEND_VC_REV=OFF: git_am makes new commits with the time of
++	# the build, and the version of lld (in the kernel banner) would name
++	# that commit.
+ 	if [ ! -f "$out/build.ninja" ]; then
+ 		cmake -G Ninja -S "$src/llvm" -B "$out" -DCMAKE_BUILD_TYPE=Release \
+ 			-DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=WebAssembly \
+ 			-DLLVM_ENABLE_ASSERTIONS=ON -DCMAKE_C_COMPILER="$(real_bin clang)" -DCMAKE_CXX_COMPILER="$(real_bin clang++)" \
+ 			-DLLVM_USE_LINKER=lld -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+-			-DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
++			-DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
++			-DLLVM_APPEND_VC_REV=OFF
+ 	fi
+ 	ninja -C "$out" -j"$jobs" lld
+ 	mkdir -p "$toolchain"
+-- 
+2.43.0
+
