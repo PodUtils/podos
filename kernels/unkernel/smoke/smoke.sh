@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: 0BSD
 # Smoke test of an unkernel bundle: boot the Debian image under Node with a
 # host directory on kw9p, and check the release (-podos), the top-byte-ignore
-# of kwemu (tbi.c) and the 9p negative-dentry lag (lag.c, negtimeout=0).
+# of kwemu (tbi.c) and the 9p negative-dentry lag (lag.c, negtimeout=0). The
+# guest waits up to 10 s for kw9p to mount the share before the checks.
 #
 #   kernels/unkernel/smoke/smoke.sh SRC BUNDLE IMAGE ZIG WORKDIR
 #
@@ -33,7 +34,7 @@ watcher=$!
 set +e
 (cd "$src" && timeout 600 node js/cli.ts --kernel "$bundle" --distro "$image" --user root \
 	--mount "$dir/share:/mnt/share" --timeout 500 \
-	--input "uname -r; /mnt/share/tbi; /mnt/share/lag /mnt/share; echo SMOKE-DONE; poweroff -f
+	--input "for i in \$(seq 100); do [ -x /mnt/share/tbi ] && break; sleep 0.1; done; uname -r; /mnt/share/tbi; /mnt/share/lag /mnt/share; echo SMOKE-DONE; poweroff -f
 ") </dev/null >"$dir/console.log" 2>&1
 rc=$?
 set -e
@@ -48,7 +49,7 @@ check() { # check NAME PATTERN
 check "release ends in -podos" '^7\.[0-9]+\.[0-9]+-podos'
 check "kwemu top-byte-ignore" '^tbi-ok 42'
 check "the guest reached the end" '^SMOKE-DONE'
-lag="$(grep -aoE '^lag-ms [0-9.]+' <<<"$log" | awk '{print $2}' | head -1)"
+lag="$(grep -aoE '^lag-ms [0-9.]+' <<<"$log" | awk '{print $2}' | head -1 || true)"
 if [ -n "$lag" ] && awk -v l="$lag" -v m="$max_lag_ms" 'BEGIN { exit !(l < m) }'; then
 	echo "smoke: 9p lag ${lag} ms (limit ${max_lag_ms} ms): pass"
 else
