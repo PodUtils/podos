@@ -14,8 +14,8 @@ the current state only; git keeps the history.
   builds the `agent-box` and `host` images (T-005). `release.yml`
   publishes one release of everything with the cross-rung check (T-006):
   `podos-20261202-3faa81e`, images on `ghcr.io/podutils/podos`.
-* GitHub #1 (transferred from `PodUtils/podcrates#278`) is mapped to T-002
-  through T-006. `docs/design.md` holds the design (T-002). GitHub #3
+* GitHub #1 (transferred from `PodUtils/podcrates#278`) is closed: T-002
+  through T-006, T-013 and T-014 are done. `docs/design.md` holds the design (T-002). GitHub #3
   (COORD-002 to podinit) asks podinit to confirm the image layout (T-005).
 * `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.86.0`.
 * GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
