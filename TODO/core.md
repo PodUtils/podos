@@ -816,6 +816,10 @@ Carry 0002 and 0004 as `patches/unkernel/0007` and `0008`, without the
 0001 and 0003: the bundle that podvm runs does not need them. Publish the
 bundle in the next release.
 
+Applied on 2026-12-02: a local build (`KW_VK=0 KW_VA=0`) passed every
+smoke check, with `kw.cache=build: pass` (the kernel reports 2^15 sets,
+896K ops, 256K tenured). Left: the release.
+
 ## Prove
 
 ```sh

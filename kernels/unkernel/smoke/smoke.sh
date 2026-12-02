@@ -3,7 +3,9 @@
 # Smoke test of an unkernel bundle: boot the Debian image under Node with a
 # host directory on kw9p, and check the release (-podos), the top-byte-ignore
 # of kwemu (tbi.c) and the 9p negative-dentry lag (lag.c, negtimeout=0). The
-# guest waits up to 10 s for kw9p to mount the share before the checks.
+# guest waits up to 10 s for kw9p to mount the share before the checks. A
+# second boot adds kw.cache=build (the setting of podvm's runner) to the
+# command line of the first and checks the cache sizes that kwemu reports.
 #
 #   kernels/unkernel/smoke/smoke.sh SRC BUNDLE IMAGE ZIG WORKDIR
 #
@@ -34,7 +36,7 @@ watcher=$!
 set +e
 (cd "$src" && timeout 600 node js/cli.ts --kernel "$bundle" --distro "$image" --user root \
 	--mount "$dir/share:/mnt/share" --timeout 500 \
-	--input "for i in \$(seq 100); do [ -x /mnt/share/tbi ] && break; sleep 0.1; done; uname -r; /mnt/share/tbi; /mnt/share/lag /mnt/share; echo SMOKE-DONE; poweroff -f
+	--input "for i in \$(seq 100); do [ -x /mnt/share/tbi ] && break; sleep 0.1; done; uname -r; echo \"cmdline: \$(cat /proc/cmdline)\"; /mnt/share/tbi; /mnt/share/lag /mnt/share; echo SMOKE-DONE; poweroff -f
 ") </dev/null >"$dir/console.log" 2>&1
 rc=$?
 set -e
@@ -54,6 +56,28 @@ if [ -n "$lag" ] && awk -v l="$lag" -v m="$max_lag_ms" 'BEGIN { exit !(l < m) }'
 	echo "smoke: 9p lag ${lag} ms (limit ${max_lag_ms} ms): pass"
 else
 	echo "smoke: 9p lag '${lag:-none}' ms (limit ${max_lag_ms} ms): fail" >&2
+	bad=1
+fi
+# The second boot: the command line of the first without kw.user (cli.ts
+# appends it again), plus kw.cache=build.
+base="$(grep -aoE '^cmdline: .*' <<<"$log" | head -1 | sed -E 's/^cmdline: //; s/ ?kw\.user=[^ ]*//')"
+if [ -n "$base" ]; then
+	set +e
+	(cd "$src" && timeout 600 node js/cli.ts --kernel "$bundle" --distro "$image" --user root \
+		--append "$base kw.cache=build" --timeout 300 \
+		--input "dmesg | grep 'kwemu: caches'; echo CACHE-DONE; poweroff -f
+") </dev/null >"$dir/console-cache.log" 2>&1
+	set -e
+	log2="$(tr -d '\r' <"$dir/console-cache.log" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g')"
+	if grep -Eaq 'kwemu: caches of 2\^15 sets, 896K ops, 256K tenured' <<<"$log2"; then
+		echo "smoke: kw.cache=build: pass"
+	else
+		echo "smoke: kw.cache=build: fail; the last console lines:" >&2
+		tail -n 15 <<<"$log2" >&2
+		bad=1
+	fi
+else
+	echo "smoke: kw.cache=build: fail (no command line from the first boot)" >&2
 	bad=1
 fi
 if [ "$bad" != 0 ]; then
