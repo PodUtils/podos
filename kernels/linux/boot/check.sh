@@ -10,7 +10,8 @@
 # kvm-pvm.ko and its dependencies, and /init loads them (init.c).
 # QEMU comes from the host (qemu-system-*), except for tcg-loongarch64
 # (qemu-loongarch.sh builds it). The check passes when the
-# console shows PODOS-BOOT-OK within $BOOT_TIMEOUT seconds (default 300).
+# console shows PODOS-BOOT-OK and QEMU stops on the guest's power-off within
+# $BOOT_TIMEOUT seconds (default 300).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -77,6 +78,11 @@ rc=$?
 secs=$(( $(date +%s) - t0 ))
 set -e
 grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
+if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
+	# podvm ends a machine when the guest powers off: the kernel must do it.
+	echo "boot check $target: fail: /init passed, but the guest did not power off (qemu stopped by timeout after ${secs} s)" >&2
+	exit 1
+fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
