@@ -17,6 +17,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 step="${1:-}"
 root="${2:-}"
 [ -n "$step" ] && [ -d "$root" ] || { echo "usage: $0 base|build|agent|host ROOT ..." >&2; exit 64; }
+# One spelling of the root (no trailing slash, no symlink): the Rust
+# installer writes it into its manifests, and the build step removes it.
+root=$(cd "$root" && pwd -P)
 
 # copy_files LAYER: the files of images/files/LAYER into ROOT, owner root.
 copy_files() {
@@ -60,7 +63,7 @@ build)
 	# the paths of the image only.
 	rm -f "$root/usr/local/lib/rustlib/install.log"
 	for m in "$root"/usr/local/lib/rustlib/manifest-*; do
-		sed -i "s|^\(file\|dir\):$root/|\1:/|" "$m"
+		sed -i -E "s#^(file|dir):$root/#\1:/#" "$m"
 	done
 	;;
 agent)
