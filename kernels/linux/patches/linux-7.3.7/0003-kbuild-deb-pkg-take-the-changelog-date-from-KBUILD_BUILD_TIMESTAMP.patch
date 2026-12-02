@@ -1,0 +1,23 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] kbuild: deb-pkg: take the changelog date from KBUILD_BUILD_TIMESTAMP
+
+mkdebian writes the build time into debian/changelog, and the package
+carries it in changelog.Debian.gz, so two builds of the same tree give
+two packages. Use KBUILD_BUILD_TIMESTAMP when it is set, as the kernel
+banner does.
+
+Reproducer: run make bindeb-pkg twice with the same
+KBUILD_BUILD_TIMESTAMP and compare the linux-image packages; without
+this patch only usr/share/doc/linux-image-*/changelog.Debian.gz differs.
+---
+--- a/scripts/package/mkdebian
++++ b/scripts/package/mkdebian
+@@ -197,7 +197,7 @@
+ 
+   * Custom built Linux kernel.
+ 
+- -- $maintainer  $(date -R)
++ -- $maintainer  $(date -R ${KBUILD_BUILD_TIMESTAMP:+-d "$KBUILD_BUILD_TIMESTAMP"})
+ EOF
+ 
+ # Generate a control file

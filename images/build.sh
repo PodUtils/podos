@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Build one podos userland image for one architecture (docs/design.md,
+# section 4): roots by mmdebstrap from a pinned Debian snapshot, OCI layers
+# by a deterministic tar diff, and the formats OCI, erofs and ext4.
+#
+#   images/build.sh IMAGE ARCH [all|roots|layers|formats|check|smoke|dist]
+#
+#   IMAGE  agent-box or host
+#   ARCH   amd64 or arm64 (the host must run the architecture: natively, or
+#          with qemu-user in binfmt_misc)
+#
+# Steps (all: in this order):
+#   roots    mmdebstrap: base, base+build, base+build+LEAF (root tars)
+#   layers   the OCI layers base, build and LEAF (tools/layerdiff.py)
+#   formats  IMAGE-ARCH.oci.tar, IMAGE-ARCH.erofs, IMAGE-ARCH.ext4
+#   check    the trust line (tools/trustcheck.py)
+#   smoke    run the tools of the image in a chroot of its root
+#   dist     move the formats to $OUT with the package list and SHA256SUMS
+#
+# Needs root (mmdebstrap --mode=root, chroot, an ext4 tree with owners),
+# mmdebstrap, debian-archive-keyring, erofs-utils, e2fsprogs, python3.
+# Variables: PODOS_WORK (default .work/images), PODOS_DL, OUT
+# (default $PODOS_WORK/out/IMAGE-ARCH).
+# Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 3 the trust
+# check failed, 4 the smoke test failed, 64 usage.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/.." && pwd)"
+image="${1:-}" arch="${2:-}" step="${3:-all}"
+case "$image:$arch" in
+agent-box:amd64 | agent-box:arm64 | host:amd64 | host:arm64) ;;
+*) echo "usage: $0 agent-box|host amd64|arm64 [all|roots|layers|formats|check|smoke|dist]" >&2; exit 64 ;;
+esac
+work="${PODOS_WORK:-$repo/.work/images}"
+. "$repo/kernels/lib.sh"
+. "$here/pin.env"
+export SOURCE_DATE_EPOCH
+leaf="${image%-box}"
+w="$work/$arch"
+out="${OUT:-$work/out/$image-$arch}"
+mkdir -p "$w"
+
+case "$arch" in
+amd64) triple=x86_64-unknown-linux-gnu ;;
+arm64) triple=aarch64-unknown-linux-gnu ;;
+esac
+pkgs() { { grep -v -e '^#' -e '^$' "$here/layers/$1.list" || true; } | paste -sd, -; }
+snap="https://snapshot.debian.org/archive"
+hook="$here/hooks/customize.sh"
+
+# mmdebstrap_root OUT LAYER...: a root tar with the packages and the hooks
+# of each LAYER, in order.
+mmdebstrap_root() {
+	local outtar="$1" inc="" l p
+	shift
+	local hooks=()
+	for l in "$@"; do
+		p="$(pkgs "$l")"
+		[ -z "$p" ] || inc="$inc,$p"
+		case "$l" in
+		base) hooks+=(--customize-hook="\"$hook\" base \"\$1\"") ;;
+		build) hooks+=(--customize-hook="\"$hook\" build \"\$1\" \"$rust\" $triple") ;;
+		agent) hooks+=(--customize-hook="\"$hook\" agent \"\$1\"") ;;
+		host) hooks+=(--customize-hook="\"$hook\" host \"\$1\" \"$podssh\"") ;;
+		esac
+	done
+	log "mmdebstrap $arch: $*"
+	mmdebstrap --mode=root --variant=minbase --architectures="$arch" --include="${inc#,}" \
+		--keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+		--aptopt='Acquire::Check-Valid-Until "false"' --skip=output/dev --skip=cleanup/apt/lists \
+		"${hooks[@]}" "$DEBIAN_SUITE" "$outtar.tmp.tar" \
+		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE main" \
+		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates main" \
+		"deb [check-valid-until=no] $snap/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security main" \
+		>"$outtar.log" 2>&1 || { tail -n 30 "$outtar.log" >&2; die "mmdebstrap failed ($*)"; }
+	mv "$outtar.tmp.tar" "$outtar"
+}
+
+step_roots() {
+	local u s
+	u="RUST_URL_$arch"; s="RUST_SHA256_$arch"
+	rust="$(fetch "${!u}" "${!s}")"
+	u="PODSSH_URL_$arch"; s="PODSSH_SHA256_$arch"
+	podssh="$(fetch "${!u}" "${!s}")"
+	[ -f "$w/root-base.tar" ] || mmdebstrap_root "$w/root-base.tar" base
+	[ -f "$w/root-build.tar" ] || mmdebstrap_root "$w/root-build.tar" base build
+	mmdebstrap_root "$w/root-$image.tar" base build "$leaf"
+}
+
+step_layers() {
+	python3 -I "$here/tools/layerdiff.py" - "$w/root-base.tar" "$w/layer-base.tar" "$SOURCE_DATE_EPOCH"
+	python3 -I "$here/tools/layerdiff.py" "$w/root-base.tar" "$w/root-build.tar" "$w/layer-build.tar" "$SOURCE_DATE_EPOCH"
+	python3 -I "$here/tools/layerdiff.py" "$w/root-build.tar" "$w/root-$image.tar" "$w/layer-$leaf.tar" "$SOURCE_DATE_EPOCH"
+}
+
+# A UUID from the name, so that each rebuild gives the same file system.
+uuid() { printf '%s' "podos-$1" | sha256sum | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/\1-\2-\3-\4-\5/'; }
+
+step_formats() {
+	local id="$image-$arch" tree="$w/tree-$image" mb
+	rm -rf "$w/oci-$image" && mkdir -p "$w/oci-$image"
+	log "OCI $id"
+	python3 -I "$here/tools/oci.py" "$w/oci-$image" "$arch" "$SOURCE_DATE_EPOCH" "$image:debian13" \
+		"$w/layer-base.tar" "$w/layer-build.tar" "$w/layer-$leaf.tar" >"$w/$id.manifest-digest"
+	python3 -I "$here/tools/ocicheck.py" "$w/oci-$image" || die "the OCI layout of $id is broken"
+	tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+		-C "$w/oci-$image" -cf "$w/$id.oci.tar" .
+	rm -rf "$w/oci-$image"
+	log "erofs $id"
+	rm -f "$w/$id.erofs"
+	mkfs.erofs --quiet --tar=f -zlz4hc -T "$SOURCE_DATE_EPOCH" -U "$(uuid "$id")" -L podos \
+		"$w/$id.erofs" "$w/root-$image.tar"
+	log "ext4 $id"
+	rm -rf "$tree" && mkdir -p "$tree"
+	tar -xpf "$w/root-$image.tar" --numeric-owner --xattrs --xattrs-include='*' -C "$tree"
+	mb=$(( $(du -sm "$tree" | cut -f1) * 13 / 10 + 256 ))
+	rm -f "$w/$id.ext4"
+	E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -t ext4 -L podos -U "$(uuid "$id")" \
+		-E "hash_seed=$(uuid "$id-hash"),root_owner=0:0" -d "$tree" "$w/$id.ext4" "${mb}M"
+}
+
+step_check() {
+	python3 -I "$here/tools/trustcheck.py" "$w/root-$image.tar" "$image" || exit 3
+}
+
+step_smoke() {
+	local tree="$w/tree-$image" cmds rc
+	[ -d "$tree/usr" ] || die "no tree: run the formats step first"
+	case "$image" in
+	agent-box) cmds='id agent; rustc --version; cargo --version; docker --version; nft --version; wg --version; sudo -V | head -1; test -x /usr/lib/podos/swapfile' ;;
+	host) cmds='podssh --version; rustc --version; nft --version' ;;
+	esac
+	log "smoke $image-$arch: $cmds"
+	# /proc: glibc resolves $ORIGIN of a program (rustc) through it.
+	mount -t proc proc "$tree/proc"
+	rc=0
+	chroot "$tree" /bin/sh -ec "$cmds" >"$w/smoke-$image.txt" 2>&1 || rc=$?
+	umount "$tree/proc"
+	cat "$w/smoke-$image.txt"
+	[ "$rc" = 0 ] || exit 4
+	rm -rf "$tree"
+}
+
+step_dist() {
+	local id="$image-$arch" f
+	rm -rf "$out" && mkdir -p "$out"
+	for f in oci.tar erofs ext4; do mv "$w/$id.$f" "$out/"; done
+	tar -xOf "$w/root-$image.tar" ./var/lib/dpkg/status |
+		awk '/^Package:/ { p = $2 } /^Version:/ { print p " " $2 }' | LC_ALL=C sort >"$out/$id.packages.txt"
+	{
+		echo "image $id: Debian $DEBIAN_SUITE at snapshot $DEBIAN_SNAPSHOT, SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
+		echo "OCI manifest $(cat "$w/$id.manifest-digest")"
+		echo "Rust $RUST_VERSION; podssh $PODSSH_VERSION"
+		(cd "$here" && sha256sum pin.env layers/*.list hooks/customize.sh tools/*.py)
+		[ -f "$w/smoke-$image.txt" ] && sed 's/^/smoke: /' "$w/smoke-$image.txt"
+	} >"$out/$id.BUILDINFO.txt"
+	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
+	log "artifacts of $id in $out"
+	cat "$out/SHA256SUMS"
+}
+
+case "$step" in
+all) step_roots; step_layers; step_formats; step_check; step_smoke; step_dist ;;
+roots) step_roots ;;
+layers) step_layers ;;
+formats) step_formats ;;
+check) step_check ;;
+smoke) step_smoke ;;
+dist) step_dist ;;
+*) echo "usage: $0 IMAGE ARCH [all|roots|layers|formats|check|smoke|dist]" >&2; exit 64 ;;
+esac

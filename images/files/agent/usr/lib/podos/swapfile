@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Give a VM swap of its own at first boot: a swapfile of the size of the
+# RAM, at most 4 GiB (PodUtils/podvm#716). The kernel of podos compresses
+# it with zswap (zstd). Exit 0 when there is swap afterwards.
+set -eu
+f=/swapfile
+if [ ! -f "$f" ]; then
+	kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+	max=$((4 * 1024 * 1024))
+	[ "$kib" -le "$max" ] || kib=$max
+	fallocate -l "${kib}K" "$f" 2>/dev/null || dd if=/dev/zero of="$f" bs=1K count="$kib" status=none
+	chmod 600 "$f"
+	mkswap -q "$f"
+fi
+swapon "$f" 2>/dev/null || grep -q "^$f " /proc/swaps

@@ -28,22 +28,22 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**13 entries: 5 open, 0 partial, 0 blocked, 8 done.**
+**13 entries: 3 open, 0 partial, 0 blocked, 10 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 3 | 0 | 0 | 6 | 9 |
-| P2 | 2 | 0 | 0 | 1 | 3 |
+| P1 | 2 | 0 | 0 | 7 | 9 |
+| P2 | 1 | 0 | 0 | 2 | 3 |
 | P3 | 0 | 0 | 0 | 1 | 1 |
-| **All** | 5 | 0 | 0 | 8 | 13 |
+| **All** | 3 | 0 | 0 | 10 | 13 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
 | [T-001](bootstrap.md) | P1 | M | M0 | chore | done | Bootstrap repository build scripts, CI gate, pin verification, and ghcr.io release scaffold |
 | [T-002](bootstrap.md) | P1 | M | M0 | research | done | Research user-space kernel rungs and fix the distribution design (GitHub #1) |
-| [T-003](core.md) | P1 | L | M1 | feature | open | Native x86_64 and arm64 KVM kernel targets with built-in tuning defaults (GitHub #1) |
-| [T-004](core.md) | P2 | L | M1 | feature | open | PVM host and guest targets and User-Mode Linux ARCH=um target (GitHub #1) |
+| [T-003](core.md) | P1 | L | M1 | feature | done | Native x86_64 and arm64 KVM kernel targets with built-in tuning defaults (GitHub #1) |
+| [T-004](core.md) | P2 | L | M1 | feature | done | PVM host and guest targets and User-Mode Linux ARCH=um target (GitHub #1) |
 | [T-005](core.md) | P1 | L | M2 | feature | open | Shared-layer trusted host and untrusted agent-box userland in OCI, erofs, and ext4 formats (GitHub #1) |
 | [T-006](core.md) | P1 | M | M3 | release | open | Multi-arch tagged release on ghcr.io with SHA256SUMS, Sigstore attestations, and cross-rung boot proof (GitHub #1) |
 | [T-007](core.md) | P1 | M | M1 | feature | done | The unkernel bundle built by podos with the podvm patch series (GitHub #2) |

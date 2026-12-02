@@ -1,0 +1,14 @@
+build-essential
+pkg-config
+libssl-dev
+cmake
+ninja-build
+python3
+python3-venv
+jq
+unzip
+file
+rsync
+shellcheck
+docker.io
+docker-cli

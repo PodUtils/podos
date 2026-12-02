@@ -1,0 +1,116 @@
+# Build the podos userland images (images/README.md) for amd64 and arm64
+# on native runners and, on request, publish them in one GitHub release
+# with SHA256SUMS, its keyless cosign signature and build provenance.
+name: images
+on:
+  workflow_dispatch:
+    inputs:
+      images:
+        description: "Images, space-separated (agent-box host)"
+        default: "agent-box host"
+      release:
+        description: "Publish a release with the images (tag images-DATE-SHA)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          WANT: ${{ inputs.images }}
+        run: |
+          set -eu
+          inc=""
+          for i in $WANT; do
+            case "$i" in agent-box | host) ;; *) echo "unknown image $i" >&2; exit 64 ;; esac
+            inc="$inc{\"image\":\"$i\",\"arch\":\"amd64\",\"runner\":\"ubuntu-24.04\"},"
+            inc="$inc{\"image\":\"$i\",\"arch\":\"arm64\",\"runner\":\"ubuntu-24.04-arm\"},"
+          done
+          echo "matrix={\"include\":[${inc%,}]}" >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mmdebstrap debian-archive-keyring \
+            erofs-utils e2fsprogs python3 xz-utils
+      - name: Build, check and smoke-test
+        run: sudo env PODOS_WORK="$RUNNER_TEMP/images" images/build.sh "${{ matrix.image }}" "${{ matrix.arch }}" all
+      - name: Owner of the output
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/images/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/images/out/${{ matrix.image }}-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: inputs.release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+      - name: Assets
+        run: |
+          set -eu
+          mkdir assets
+          for d in dl/image-*; do
+            for f in "$d"/*; do
+              case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
+            done
+          done
+          (cd assets && sha256sum -- * >SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
+          {
+            echo "Userland images of podos, built by images/build.sh: Debian 13 from a pinned snapshot."
+            echo "Each image passed its trust check and its smoke test before upload."
+            echo
+            for f in assets/*.BUILDINFO.txt; do echo '```text'; cat "$f"; echo '```'; echo; done
+          } >RELEASE-NOTES.md
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: assets/SHA256SUMS
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+      - name: The signature of SHA256SUMS
+        run: |
+          set -eu
+          cd assets
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="images-$(date -u +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$tag" --notes-file RELEASE-NOTES.md assets/*

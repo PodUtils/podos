@@ -1,0 +1,3 @@
+# The user of an agent box. podinit decides per isolation grade whether a
+# box keeps this rule (PodUtils/podinit#6).
+agent ALL=(ALL) NOPASSWD:ALL

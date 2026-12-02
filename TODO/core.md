@@ -7,7 +7,7 @@ Kernel targets, built-in tuning, multi-format userland images, and release verif
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -35,9 +35,26 @@ reports `zstd` on first boot with no initramfs modification.
 ## Prove
 
 ```sh
-sh scripts/build-kernel.sh --arch x86_64 --target native --verify-zswap-zstd
-sh scripts/build-kernel.sh --arch arm64 --target native --check-config
+kernels/linux/build.sh native-x86_64 all
+kernels/linux/build.sh native-arm64 all
 ```
+
+## Done
+
+2026-12-02. Targets `native-x86_64` and `native-arm64`
+(`kernels/linux/targets/`): Linux 7.3.7, `defconfig` plus
+`kvm_guest.config`, `host.config`, `host-ARCH.config`, `guest.config` and
+`native.config`; a host kernel package with modules (`linux-image` and
+`linux-headers`, release `7.3.7-podos`) whose guest devices are built in,
+so the same image boots directly as a guest of podvm's machine tier. The
+boot check of every target now reads the tuning: on both native targets,
+in CI run 46889588635 and (x86_64) on the session host, zswap was on
+with `zstd` at first boot with no initramfs change, the congestion
+control `bbr`, the qdisc `fq`, THP `[madvise]` and MGLRU on. CI and the
+local build gave the same `native-x86_64` `bzImage` (`63747ca6...`) and
+config; patch `linux-7.3.7/0003` gives the packages a fixed changelog date
+(as `pvm-730/0002` does for `pvm-host`).
+
 
 # T-004: PVM host and guest targets and User-Mode Linux ARCH=um target (GitHub #1)
 
@@ -46,7 +63,7 @@ sh scripts/build-kernel.sh --arch arm64 --target native --check-config
 **Milestone:** M1
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -81,9 +98,30 @@ for it.
 ## Prove
 
 ```sh
-sh scripts/build-kernel.sh --target pvm-guest --check-config
-sh scripts/build-kernel.sh --target uml --check-static
+kernels/linux/build.sh uml all
+kernels/linux/build.sh uml-smp all
 ```
+
+## Done
+
+2026-12-02. The PVM part moved to T-008 and T-010 (done). Targets `uml`
+and `uml-smp` (`kernels/linux/targets/`): Linux 7.3.7 `ARCH=um` with
+`uml.config` (static link, hostfs, ubd, the vector network driver, the file
+systems of podvm's images, namespaces, seccomp, Landlock, the tuning
+without THP); `uml-smp` adds SMP for seccomp mode. Patch
+`linux-7.3.7/0002` lets the vector driver link statically, so the guest
+reaches a user-space network stack on a `bess` Unix socket with no
+`/dev/net/tun`. Both binaries passed `scripts/check-static.sh` and the boot
+check (run as a process with a `bess` peer: the file systems, hostfs,
+`vec0`, the tuning) in CI run 46894846366 and on the session host;
+`uml-smp` ran with `ncpus=2 seccomp=on`. The UML binary is a host
+program: it is 10 MB, static. `uml-smp` builds with the gcc of the host
+until T-013 fixes the clang build of its seccomp stub. The `uml-smp` binary
+is byte-identical between CI and the session host (`ffa413ff...`); the
+clang `uml` binary differs between them (cause not located; it links with
+the host's `ld` and static glibc), which T-013 covers when `uml-smp` moves
+to clang too.
+
 
 # T-005: Shared-layer trusted host and untrusted agent-box userland in OCI, erofs, and ext4 formats (GitHub #1)
 
