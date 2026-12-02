@@ -212,7 +212,9 @@ same script.
 
 ```sh
 kernels/unkernel/build.sh all
+kernels/unkernel/build.sh smoke
 grep -a 'negtimeout=0' .work/unkernel/src/vendor/build/initramfs/base.cpio
+grep '^CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS=y' .work/unkernel/out/config-up
 grep '^CONFIG_LOCALVERSION="-podos"' .work/unkernel/out/config-up .work/unkernel/out/config-smp
 grep '^CONFIG_CPUSETS=y' .work/unkernel/out/config-up
 (cd .work/unkernel/out && sha256sum -c SHA256SUMS)

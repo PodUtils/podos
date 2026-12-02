@@ -19,7 +19,7 @@ each with its SHA-256).
 
 ```sh
 kernels/linux/build.sh TARGET          # source, config, kernel, boot, dist
-kernels/unkernel/build.sh              # toolchain, source, kernel, dist
+kernels/unkernel/build.sh              # toolchain, source, kernel, smoke, dist
 kernels/release-assets.sh IN OUT       # one directory of release assets
 ```
 
@@ -44,6 +44,15 @@ qemu-system-ppc qemu-system-s390x`.
    9p, console, vsock), prints `PODOS-BOOT-OK`, and powers off. For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
    `/dev/kvm` appears. A failure stops the build with exit code 4.
+
+## Smoke test of the unkernel bundle
+
+`unkernel/smoke/smoke.sh` boots the bundle with the Debian image under Node
+(upstream `js/cli.ts`), with a host directory on kw9p. It checks that
+`uname -r` ends in `-podos`, that a load through a pointer with a tagged
+top byte works (`smoke/tbi.c`, kwemu top-byte-ignore), and that a file the
+host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
+`negtimeout=0`).
 
 ## Fragments
 

@@ -4,13 +4,15 @@
 # with the kwemu aarch64 CPU) and the arm64 distro images, from the pinned
 # upstream commit (pin.env) plus the podos patch series (patches/).
 #
-#   kernels/unkernel/build.sh [all|toolchain|source|kernel|dist]  (default: all)
+#   kernels/unkernel/build.sh [all|toolchain|source|kernel|smoke|dist]  (default: all)
 #
 # Steps:
 #   toolchain  fetch clang (LLVM release), Zig and Node (kernels/toolchain.env)
 #   source     clone upstream at UNKERNEL_COMMIT; apply patches/unkernel
 #              (git am) and add patches/linux to upstream's kernel series
 #   kernel     upstream kernel/build.sh all, with fragments/podos.config
+#   smoke      boot the bundle with the Debian image under Node and check the
+#              release, kwemu top-byte-ignore and the 9p lag (smoke/smoke.sh)
 #   dist       copy the artifacts to $OUT and write SHA256SUMS
 #
 # Variables:
@@ -19,8 +21,8 @@
 #   OUT         artifact directory (default: $PODOS_WORK/out)
 #   JOBS        parallelism (default: nproc)
 #
-# Exit codes: 0 done, 1 a step failed, 2 a pin or a checksum is wrong,
-# 64 usage.
+# Exit codes: 0 done, 1 a step or the smoke test failed, 2 a pin or a
+# checksum is wrong, 64 usage.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -88,6 +90,13 @@ step_kernel() {
 	kernel/build.sh all
 }
 
+step_smoke() {
+	use_toolchain
+	local b="$src/vendor/build"
+	"$here/smoke/smoke.sh" "$src" "$b/bundle/unkernel.wasm" "$b/distro/debian.erofs" \
+		"$tools/zig/zig" "$work" | tee "$work/smoke.txt"
+}
+
 step_dist() {
 	local b="$src/vendor/build" f
 	rm -rf "$out" && mkdir -p "$out"
@@ -99,6 +108,7 @@ step_dist() {
 		die "the distro images are missing in $b/distro"
 	cp "$b/kernel/.config" "$out/config-up"
 	cp "$b/kernel-smp/.config" "$out/config-smp"
+	[ -f "$work/smoke.txt" ] && cp "$work/smoke.txt" "$out/smoke.txt"
 	{
 		echo "unkernel $UNKERNEL_COMMIT"
 		echo "podos patches:"
@@ -113,10 +123,11 @@ step_dist() {
 }
 
 case "${1:-all}" in
-all) step_toolchain; step_source; step_kernel; step_dist ;;
+all) step_toolchain; step_source; step_kernel; step_smoke; step_dist ;;
 toolchain) step_toolchain ;;
 source) step_source ;;
 kernel) step_kernel ;;
+smoke) step_smoke ;;
 dist) use_toolchain; step_dist ;;
-*) echo "usage: $0 [all|toolchain|source|kernel|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|toolchain|source|kernel|smoke|dist]" >&2; exit 64 ;;
 esac
