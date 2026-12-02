@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**15 entries: 1 open, 0 partial, 0 blocked, 14 done.**
+**15 entries: 0 open, 0 partial, 0 blocked, 15 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 9 | 9 |
-| P2 | 1 | 0 | 0 | 3 | 4 |
+| P2 | 0 | 0 | 0 | 4 | 4 |
 | P3 | 0 | 0 | 0 | 2 | 2 |
-| **All** | 1 | 0 | 0 | 14 | 15 |
+| **All** | 0 | 0 | 0 | 15 | 15 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -54,4 +54,4 @@ There is no `XL`: split larger work into two entries.
 | [T-012](core.md) | P3 | S | M1 | defect | done | The build ID of the tcg-loongarch64 vmlinux depends on the build path (GitHub #2) |
 | [T-013](core.md) | P2 | S | M1 | defect | done | The UML seccomp stub built by clang 22 crashes the first user process (GitHub #1) |
 | [T-014](core.md) | P3 | S | M1 | defect | done | The clang UML binary differs between CI and the session host (GitHub #1) |
-| [T-015](core.md) | P2 | S | M1 | defect | open | unkernel.wasm differs between two builds of the same inputs (GitHub #2) |
+| [T-015](core.md) | P2 | S | M1 | defect | done | unkernel.wasm differs between two builds of the same inputs (GitHub #2) |

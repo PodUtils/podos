@@ -736,7 +736,7 @@ the two hosts (Ubuntu 24.04) gave the same bytes with it.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -766,7 +766,7 @@ without the Vulkan and VA-API drivers.
 
 Applied on 2026-12-02: a local build with the patch gives the banner
 `... LLD 22.1.8) #c130593c4fe6 ...` with no hash, and the smoke test
-passed. Left: the two CI builds.
+passed.
 
 ## Prove
 
@@ -774,3 +774,12 @@ passed. Left: the two CI builds.
 KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
 strings .work/unkernel/out/unkernel.wasm | grep -m1 'Linux version'   # LLD 22.1.8 with no hash
 ```
+
+## Done
+
+2026-12-02. Two CI builds of the unkernel at different times, runs
+46970807080 (commit `9da21b2`) and 46982001858 (commit `7fcd140`, the same
+unkernel inputs), give the same `unkernel.wasm`
+(`e21e6882c0283d3d7ebfe848a47103a2aebe2c98661bfbd0c4b90653aa9c0059`) and
+the same `distros.json` as release `podos-20261202-3faa81e`. The banner
+reads `LLD 22.1.8` with no hash.

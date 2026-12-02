@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 15 entries: 1 open, 0 partial, 0 blocked, 14 done.
+`TODO/INDEX.md` holds 15 entries: 0 open, 0 partial, 0 blocked, 15 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -29,8 +29,7 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-015 (P2, M1): `unkernel.wasm` differs between two builds of the same
-   inputs (GitHub #2).
+No entry is open. New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
