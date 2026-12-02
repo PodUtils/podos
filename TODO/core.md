@@ -171,7 +171,7 @@ sh scripts/verify-release.sh --check-sums --check-attestation --check-rungs nati
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -220,6 +220,28 @@ grep '^CONFIG_CPUSETS=y' .work/unkernel/out/config-up
 (cd .work/unkernel/out && sha256sum -c SHA256SUMS)
 ```
 
+## Done
+
+2026-12-02. Release `kernels-20261202-656c3b3` (https://github.com/PodUtils/podos/releases/tag/kernels-20261202-656c3b3), built by CI run 46855916098 at commit
+`656c3b3`: `unkernel.wasm` `b033f6ab...`, `alpine.erofs` `fe5516e8...`,
+`debian.erofs` `3287d779...`, `distros.json`, the UP and SMP configs, and
+`smoke.txt`. The Prove commands passed on the session host
+(`PODOS_WORK=/workspace/cache/unkernel`, `KW_VK=0 KW_VA=0`, see
+`docs/hosted-sessions.md`): `negtimeout=0` is in `base.cpio`; both configs
+have `CONFIG_LOCALVERSION="-podos"`, `CONFIG_CPUSETS=y` and
+`CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS=y`; `irq.c` has `KW_RESCHED_POLL 32`.
+The smoke test passed in CI, on the local build, and on the downloaded
+release assets: `uname -r` is `7.3.4-podos+`; a load through a pointer with
+top byte 0x2a reads the value (the bundle of CI run 46837883647, without the
+TBI patch, gets SIGSEGV); a file that the host makes shows in the guest
+after 0.5 to 10 ms. The two distro images are byte-identical between CI
+and the local build. A/B of `HAVE_EFFICIENT_UNALIGNED_ACCESS` (cold read
+of `/usr`, 147 MB, from `debian.erofs`, UP kernel, 6 interleaved boots
+each, host under load): with 772 to 993 ms (median 850 ms), without 844 to
+954 ms (median 883 ms); the difference is inside the noise. Patch 0005
+(T-011) came after this release and does not change the image bytes.
+
+
 # T-008: The pvm-guest kernel target for podvm's machine tier (GitHub #2)
 
 **Source:** GitHub #2
@@ -227,7 +249,7 @@ grep '^CONFIG_CPUSETS=y' .work/unkernel/out/config-up
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -259,6 +281,19 @@ TCG with the static `/init` of `kernels/linux/boot/init.c`.
 kernels/linux/build.sh pvm-guest all
 ```
 
+## Done
+
+2026-12-02. Release `kernels-20261202-656c3b3` (https://github.com/PodUtils/podos/releases/tag/kernels-20261202-656c3b3): `pvm-guest-vmlinux` `702ff53e...`,
+`pvm-guest-bzImage` `5bbdb70d...` (release `7.3.6`). `kernels/linux/build.sh
+pvm-guest all` passed in CI and on the session host: every fragment option
+is in `.config`, and under QEMU TCG (`-M pc -cpu max`) `/init` found 9p,
+ext4, overlay, squashfs, erofs, tmpfs, fuse, cgroup2 and the virtio blk,
+net, 9p, console and vsock drivers, and powered off in 4 s. `vmlinux` and
+`bzImage` are byte-identical between CI and the local build. Not run here:
+a boot under PVM, Firecracker or Cloud Hypervisor (the owner's
+measurements in PodUtils/podvm#715 cover the same config).
+
+
 # T-009: TCG guest kernels for riscv64, loongarch64, ppc64le, s390x and arm64 (GitHub #2)
 
 **Source:** GitHub #2
@@ -266,7 +301,7 @@ kernels/linux/build.sh pvm-guest all
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -299,6 +334,23 @@ boot check on the machine podvm would use (`virt`, `virt`, `virt`,
 for t in tcg-arm64 tcg-riscv64 tcg-loongarch64 tcg-ppc64le tcg-s390x; do kernels/linux/build.sh "$t" all; done
 ```
 
+## Done
+
+2026-12-02. Release `kernels-20261202-656c3b3` (https://github.com/PodUtils/podos/releases/tag/kernels-20261202-656c3b3): `tcg-arm64-Image` `10a08dcd...`,
+`tcg-riscv64-Image` `8696410d...`, `tcg-loongarch64-vmlinux` `8f390a0e...`,
+`tcg-ppc64le-vmlinux` `0034a398...`, `tcg-s390x-bzImage` `901c3eb8...`.
+Each target passed the config check and the QEMU TCG boot check in CI
+and on the session host; each guest powered off by itself (riscv64 under
+1 s, loongarch64 1 s, ppc64le 7 s). The boot check found and the fragments
+fixed: riscv64 `RISCV_ISA_FALLBACK` and `FPU`; ppc64le
+`PPC_OF_BOOT_TRAMPOLINE`, `ALTIVEC` and `VSX`; loongarch64 `CPU_HAS_LSX`,
+`CPU_HAS_LASX` and the syscon power-off. QEMU 8.2 boots no LoongArch
+kernel directly, so the check builds `qemu-system-loongarch64` 11.1.3
+(`kernels/linux/boot/qemu-loongarch.sh`). Four images are byte-identical
+between CI and the local build; the loongarch64 `vmlinux` differs in its
+build ID note only (40 bytes in `.notes`).
+
+
 # T-010: The pvm-host kernel package with the security notes (GitHub #2)
 
 **Source:** GitHub #2
@@ -306,7 +358,7 @@ for t in tcg-arm64 tcg-riscv64 tcg-loongarch64 tcg-ppc64le tcg-s390x; do kernels
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -341,6 +393,24 @@ dependencies and checks `/dev/kvm`, and `bindeb-pkg`.
 kernels/linux/build.sh pvm-host all
 ls .work/linux/out/pvm-host/linux-image-*.deb
 ```
+
+## Done
+
+2026-12-02. Release `kernels-20261202-656c3b3` (https://github.com/PodUtils/podos/releases/tag/kernels-20261202-656c3b3):
+`linux-image-7.3.6-podos-pvm_7.3.6-podos-pvm-1_amd64.deb` `f7f956e9...`,
+`linux-headers-7.3.6-podos-pvm_7.3.6-podos-pvm-1_amd64.deb` `8bb82b37...`,
+`pvm-host-bzImage` `7de4aa59...`. `kernels/linux/build.sh pvm-host all`
+passed in CI and on the session host: the config check (with
+`KVM_PVM=m`, `MITIGATION_TSA=y`, `MITIGATION_VMSCAPE=y`), and under QEMU
+TCG with `pti=off` `kvm-pvm.ko` and its dependencies loaded and
+`/dev/kvm` appeared. The image package holds `kvm.ko`, `kvm-intel.ko`,
+`kvm-amd.ko` and `kvm-pvm.ko`. `kernels/linux/PVM-SECURITY.md` holds the
+open security questions. `bzImage` is byte-identical between CI and the
+local build; the packages differed in their changelog date and the
+config's rustc line, which `25c709c` removes (patch
+`pvm-730/0002`). Not run here: a boot of the package on a fleet host and a
+PVM guest under it.
+
 
 # T-011: The patched mkfs.erofs of unkernel crashes now and then while it builds a distro image (GitHub #2)
 
