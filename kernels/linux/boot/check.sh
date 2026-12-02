@@ -24,6 +24,10 @@ mem=1G
 case "$target" in
 pvm-guest) triple=x86_64-linux-musl
 	qemu=(qemu-system-x86_64 -M pc -cpu max) console=ttyS0 ;;
+native-x86_64) triple=x86_64-linux-musl
+	qemu=(qemu-system-x86_64 -M pc -cpu max) console=ttyS0 ;;
+native-arm64) triple=aarch64-linux-musl
+	qemu=(qemu-system-aarch64 -M virt -cpu max) console=ttyAMA0 ;;
 pvm-host) triple=x86_64-linux-musl
 	# kvm_pvm refuses to load with KPTI on.
 	qemu=(qemu-system-x86_64 -M pc -cpu max) console="ttyS0 pti=off" ;;

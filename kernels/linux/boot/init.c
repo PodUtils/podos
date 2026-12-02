@@ -3,7 +3,8 @@
 // the file systems and the virtio drivers of podvm's machine tier, prints
 // one result line, and powers the machine off. Built static with zig cc.
 // With /modules.order (the pvm-host check) it loads each module of that
-// list in order and checks that kvm_pvm gives /dev/kvm instead.
+// list in order and checks that kvm_pvm gives /dev/kvm instead. In both
+// modes it checks the built-in tuning of podos (GitHub #1).
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +18,45 @@
 static const char *fs[] = {"9p", "ext4", "overlay", "squashfs", "erofs", "tmpfs", "fuse", "cgroup2", NULL};
 static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_console",
 			    "vmw_vsock_virtio_transport", NULL};
+
+// The built-in tuning: each file must contain the text (lru_gen: any
+// value but 0x0000).
+static const struct {
+	const char *path, *want;
+} tune[] = {
+	{"/sys/module/zswap/parameters/enabled", "Y"},
+	{"/sys/module/zswap/parameters/compressor", "zstd"},
+	{"/proc/sys/net/ipv4/tcp_congestion_control", "bbr"},
+	{"/proc/sys/net/core/default_qdisc", "fq"},
+	{"/sys/kernel/mm/transparent_hugepage/enabled", "[madvise]"},
+	{"/sys/kernel/mm/lru_gen/enabled", "0x"},
+	{NULL, NULL},
+};
+
+static int tuning_check(void)
+{
+	char buf[256];
+	int bad = 0, i;
+
+	for (i = 0; tune[i].path; i++) {
+		int fd = open(tune[i].path, O_RDONLY | O_CLOEXEC);
+		ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof(buf) - 1);
+
+		if (fd >= 0)
+			close(fd);
+		if (n < 0)
+			n = 0;
+		buf[n] = 0;
+		buf[strcspn(buf, "\n")] = 0;
+		if (!strstr(buf, tune[i].want) || strstr(buf, "0x0000")) {
+			printf("podos-boot: %s is '%s', not '%s'\n", tune[i].path, buf, tune[i].want);
+			bad = 1;
+		}
+	}
+	if (!bad)
+		printf("podos-boot: tuning: zswap zstd, bbr, fq, thp madvise, mglru\n");
+	return bad;
+}
 
 static int has_fs(const char *want)
 {
@@ -96,8 +136,9 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
+	bad = tuning_check();
 	if (exists("/modules.order")) {
-		bad = host_check() != 1;
+		bad |= host_check() != 1;
 		goto out;
 	}
 	for (i = 0; fs[i]; i++)

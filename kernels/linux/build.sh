@@ -162,7 +162,7 @@ step_dist() {
 		# which this config does not build.
 		rm -f "$work/build"/linux-*.deb "$work/build"/linux-upstream_* "$work/build"/*.buildinfo "$work/build"/*.changes
 		make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
-			KDEB_SOURCENAME=linux-podos-pvm KDEB_CHANGELOG_DIST=podos KDEB_COMPRESS=xz \
+			KDEB_SOURCENAME="${DEB_SOURCENAME:-linux-podos}" KDEB_CHANGELOG_DIST=podos KDEB_COMPRESS=xz \
 			SOURCE_DATE_EPOCH="$SRC_EPOCH" \
 			DPKG_FLAGS=-d
 		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
