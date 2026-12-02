@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**10 entries: 6 open, 4 partial, 0 blocked, 0 done.**
+**11 entries: 7 open, 4 partial, 0 blocked, 0 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 5 | 4 | 0 | 0 | 9 |
-| P2 | 1 | 0 | 0 | 0 | 1 |
+| P2 | 2 | 0 | 0 | 0 | 2 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 6 | 4 | 0 | 0 | 10 |
+| **All** | 7 | 4 | 0 | 0 | 11 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -50,3 +50,4 @@ There is no `XL`: split larger work into two entries.
 | [T-008](core.md) | P1 | S | M1 | feature | partial | The pvm-guest kernel target for podvm's machine tier (GitHub #2) |
 | [T-009](core.md) | P1 | M | M1 | feature | partial | TCG guest kernels for riscv64, loongarch64, ppc64le, s390x and arm64 (GitHub #2) |
 | [T-010](core.md) | P1 | M | M1 | feature | partial | The pvm-host kernel package with the security notes (GitHub #2) |
+| [T-011](core.md) | P2 | S | M1 | defect | open | The patched mkfs.erofs of unkernel crashes now and then while it builds a distro image (GitHub #2) |

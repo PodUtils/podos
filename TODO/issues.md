@@ -6,4 +6,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | Issue | Kind | Subject | State | Entries |
 | --- | --- | --- | --- | --- |
 | #1 | report | Proposal: a PodUtils distribution, own kernel and userland, built once for every podvm rung (new sibling project) | open (transferred from `PodUtils/podcrates#278`) | T-002, T-003, T-004, T-005, T-006 |
-| #2 | coord | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | open (answers `PodUtils/podvm#717`) | T-007, T-008, T-009, T-010 |
+| #2 | coord | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | open (answers `PodUtils/podvm#717`) | T-007, T-008, T-009, T-010, T-011 |

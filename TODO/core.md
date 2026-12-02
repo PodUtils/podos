@@ -341,3 +341,43 @@ dependencies and checks `/dev/kvm`, and `bindeb-pkg`.
 kernels/linux/build.sh pvm-host all
 ls .work/linux/out/pvm-host/linux-image-*.deb
 ```
+
+# T-011: The patched mkfs.erofs of unkernel crashes now and then while it builds a distro image (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The unkernel build makes its distro images with a patched `mkfs.erofs`
+(erofs-utils 1.9.4 plus `guest/tools/erofs-utils-patches/` of
+`pithings/unkernel`). On the session host, `mkfs.erofs` stopped with
+SIGSEGV in 2 of 4 runs of `kernel/build.sh distro alpine`
+(`guest/lib/image.sh`, `distro_erofs`). When the first pass
+(`--MZ-front=1`) crashes after it prints the size of the metadata zone,
+the build goes on; when the second pass crashes, the build fails. A
+release build that meets the crash fails and must run again.
+
+## Premise
+
+Seen on 2026-12-02 on a 4-vCPU host under load (two kernel builds at the
+same time). Not seen in CI run 46837883647. Not measured: the rate on a
+quiet host, and the faulting function.
+
+## Approach
+
+Build erofs-utils with `-g -fsanitize=address`, run the two
+`mkfs.erofs` passes of `distro_erofs` on the kept `alpine.tar` in a loop,
+and find the fault. Fix it in a patch of the podos series
+(`kernels/unkernel/patches/unkernel/`), under the vendoring ruling, with
+the loop as its reproducer.
+
+## Prove
+
+```sh
+for i in $(seq 1 20); do kernel/build.sh distro alpine || exit 1; done
+```
