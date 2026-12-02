@@ -28,7 +28,7 @@ runners (`workflow_dispatch`; input `release` publishes a release).
 
 Host packages (Debian or Ubuntu): `flex bison bc m4 cmake ninja-build cpio
 e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
-liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev rsync kmod`, and
+liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev debhelper rsync kmod`, and
 for the boot check `qemu-system-x86 qemu-system-arm qemu-system-misc
 qemu-system-ppc qemu-system-s390x`.
 

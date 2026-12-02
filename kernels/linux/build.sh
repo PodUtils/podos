@@ -44,7 +44,9 @@ kout="$work/build/$target"
 if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$work/src/$SRC_NAME"; fi
 
 make_k() {
-	make -C "$ksrc" O="$kout" ARCH="$KARCH" LLVM="$tools/llvm/bin/" \
+	# LOCALVERSION= (empty): no "+" for a git tree off a tag; the release
+	# is VERSION plus CONFIG_LOCALVERSION.
+	make -C "$ksrc" O="$kout" ARCH="$KARCH" LLVM="$tools/llvm/bin/" LOCALVERSION= \
 		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION=1 \
 		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$SRC_EPOCH")" "$@"
 }
@@ -153,10 +155,13 @@ step_dist() {
 	done
 	cp "$kout/.config" "$out/config"
 	if [ "${PACKAGE:-}" = deb ]; then
-		# bindeb-pkg writes the packages beside the output directory.
+		# bindeb-pkg writes the packages beside the output directory. It
+		# needs debhelper. -d: the declared libdw-dev serves the BTF tools,
+		# which this config does not build.
 		rm -f "$work/build"/linux-*.deb "$work/build"/linux-upstream_* "$work/build"/*.buildinfo "$work/build"/*.changes
 		make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
-			KDEB_SOURCENAME=linux-podos-pvm KDEB_COMPRESS=xz SOURCE_DATE_EPOCH="$SRC_EPOCH"
+			KDEB_SOURCENAME=linux-podos-pvm KDEB_COMPRESS=xz SOURCE_DATE_EPOCH="$SRC_EPOCH" \
+			DPKG_FLAGS=-d
 		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
 		rm -f "$work/build"/linux-libc-dev_*.deb "$work/build"/*.buildinfo "$work/build"/*.changes
 	fi
