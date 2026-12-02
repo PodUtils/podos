@@ -44,7 +44,7 @@ for d in "$in"/*/; do
 			b="${f##*/}"
 			case "$b" in
 			SHA256SUMS) continue ;;
-			config-* | BUILDINFO.txt) cp "$f" "$out/unkernel-$b" ;;
+			config-* | BUILDINFO.txt | smoke.txt) cp "$f" "$out/unkernel-$b" ;;
 			*) cp "$f" "$out/$b" ;;
 			esac
 		done
