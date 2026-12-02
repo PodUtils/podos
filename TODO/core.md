@@ -408,7 +408,11 @@ TCG with `pti=off` `kvm-pvm.ko` and its dependencies loaded and
 open security questions. `bzImage` is byte-identical between CI and the
 local build; the packages differed in their changelog date and the
 config's rustc line, which `25c709c` removes (patch
-`pvm-730/0002`). Not run here: a boot of the package on a fleet host and a
+`pvm-730/0002`). CI run 46865735975 at `25c709c` and a local build then
+gave the same config, `bzImage` and image package. The headers package
+still differs: it carries host tools (`fixdep`, `modpost`, `objtool`)
+linked against the C library of the build host, and the generated
+`cpufeaturemasks.h` differs in its text. Not run here: a boot of the package on a fleet host and a
 PVM guest under it.
 
 
