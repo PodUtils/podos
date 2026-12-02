@@ -676,7 +676,7 @@ binary moved to T-014.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -712,8 +712,7 @@ link stays with the GNU ld of the host: with `-fuse-ld=lld`, ld.lld
 refuses the RELRO layout of the UML linker script, and with
 `-z norelro` it puts segments of different permissions on one page (the
 script places the sections with no page alignment), so the binary
-crashes at once. Left: a CI build of both targets must give the same
-hashes; if not, the GNU ld of the host is the next cause.
+crashes at once.
 
 ## Prove
 
@@ -721,6 +720,14 @@ hashes; if not, the GNU ld of the host is the next cause.
 kernels/linux/build.sh uml all
 sha256sum .work/linux/out/uml/linux   # equal to the hash in CI
 ```
+
+## Done
+
+2026-12-02. With the pinned sysroot, `uml` (`63ad2322...`) and `uml-smp`
+(`b3a304ad...`) are byte-identical between CI run 46973941109 (commit
+`e393c69`) and the session host. Both passed `scripts/check-static.sh` and
+the boot check in CI and locally. The GNU ld of the host still links them;
+the two hosts (Ubuntu 24.04) gave the same bytes with it.
 
 # T-015: unkernel.wasm differs between two builds of the same inputs (GitHub #2)
 

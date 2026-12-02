@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 15 entries: 2 open, 0 partial, 0 blocked, 13 done.
+`TODO/INDEX.md` holds 15 entries: 1 open, 0 partial, 0 blocked, 14 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -31,8 +31,6 @@ target change) comes first.
 
 1. T-015 (P2, M1): `unkernel.wasm` differs between two builds of the same
    inputs (GitHub #2).
-2. T-014 (P3, M1): The clang UML binary differs between CI and the session
-   host (GitHub #1).
 
 ## Questions for the owner
 
