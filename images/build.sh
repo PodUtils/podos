@@ -121,6 +121,14 @@ step_formats() {
 	rm -f "$w/$id.ext4"
 	E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -t ext4 -L podos -U "$(uuid "$id")" \
 		-E "hash_seed=$(uuid "$id-hash"),root_owner=0:0" -d "$tree" "$w/$id.ext4" "${mb}M"
+	# mke2fs -d copies atime and ctime from the extracted tree (the time of
+	# the extraction): set both to SOURCE_DATE_EPOCH on each inode.
+	(cd "$tree" && find . -mindepth 1 -printf '%P\n') | LC_ALL=C sort |
+		awk -v t="@$SOURCE_DATE_EPOCH" 'BEGIN { print "sif / atime " t; print "sif / ctime " t }
+			{ gsub(/"/, "\\\""); print "sif \"/" $0 "\" atime " t; print "sif \"/" $0 "\" ctime " t }' \
+			>"$w/$id.times"
+	E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" debugfs -w -f "$w/$id.times" "$w/$id.ext4" >/dev/null 2>"$w/$id.times.log"
+	rm -f "$w/$id.times"
 }
 
 step_check() {

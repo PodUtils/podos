@@ -21,6 +21,8 @@ static const char *fs[] = {"9p", "ext4", "overlay", "squashfs", "erofs", "tmpfs"
 static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_console",
 			    "vmw_vsock_virtio_transport", NULL};
 
+static int exists(const char *path);
+
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
 static const struct {
@@ -41,6 +43,14 @@ static int tuning_check(void)
 	int bad = 0, i;
 
 	for (i = 0; tune[i].path; i++) {
+		// THP needs a CPU facility that some emulated machines lack (QEMU
+		// TCG on ppc64le and s390x): then the kernel offers no THP and no
+		// directory. The config check holds TRANSPARENT_HUGEPAGE=y.
+		if (strstr(tune[i].path, "transparent_hugepage") &&
+		    !exists("/sys/kernel/mm/transparent_hugepage")) {
+			printf("podos-boot: thp: not offered by this machine\n");
+			continue;
+		}
 		int fd = open(tune[i].path, O_RDONLY | O_CLOEXEC);
 		ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof(buf) - 1);
 
@@ -56,7 +66,7 @@ static int tuning_check(void)
 		}
 	}
 	if (!bad)
-		printf("podos-boot: tuning: zswap zstd, bbr, fq, thp madvise, mglru\n");
+		printf("podos-boot: tuning: zswap zstd, bbr, fq, thp madvise where offered, mglru\n");
 	return bad;
 }
 
@@ -78,7 +88,6 @@ static int has_fs(const char *want)
 	return found;
 }
 
-static int exists(const char *path);
 
 static int has_drv(const char *want)
 {
