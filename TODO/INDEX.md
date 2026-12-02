@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**12 entries: 4 open, 0 partial, 0 blocked, 8 done.**
+**13 entries: 5 open, 0 partial, 0 blocked, 8 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 3 | 0 | 0 | 6 | 9 |
-| P2 | 1 | 0 | 0 | 1 | 2 |
+| P2 | 2 | 0 | 0 | 1 | 3 |
 | P3 | 0 | 0 | 0 | 1 | 1 |
-| **All** | 4 | 0 | 0 | 8 | 12 |
+| **All** | 5 | 0 | 0 | 8 | 13 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -52,3 +52,4 @@ There is no `XL`: split larger work into two entries.
 | [T-010](core.md) | P1 | M | M1 | feature | done | The pvm-host kernel package with the security notes (GitHub #2) |
 | [T-011](core.md) | P2 | S | M1 | defect | done | The patched mkfs.erofs of unkernel crashes now and then while it builds a distro image (GitHub #2) |
 | [T-012](core.md) | P3 | S | M1 | defect | done | The build ID of the tcg-loongarch64 vmlinux depends on the build path (GitHub #2) |
+| [T-013](core.md) | P2 | S | M1 | defect | open | The UML seccomp stub built by clang 22 crashes the first user process (GitHub #1) |

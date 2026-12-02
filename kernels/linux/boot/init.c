@@ -4,7 +4,9 @@
 // one result line, and powers the machine off. Built static with zig cc.
 // With /modules.order (the pvm-host check) it loads each module of that
 // list in order and checks that kvm_pvm gives /dev/kvm instead. In both
-// modes it checks the built-in tuning of podos (GitHub #1).
+// modes it checks the built-in tuning of podos (GitHub #1). A file /checks
+// replaces the default lists (UML: no virtio, no THP): one check per line,
+// "fs NAME", "path PATH" (exists) or "file PATH TEXT" (contains TEXT).
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -125,6 +127,50 @@ static int host_check(void)
 	return bad ? -1 : 1;
 }
 
+static int file_has(const char *path, const char *want)
+{
+	char buf[256];
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof(buf) - 1);
+
+	if (fd >= 0)
+		close(fd);
+	buf[n < 0 ? 0 : n] = 0;
+	return strstr(buf, want) != NULL;
+}
+
+// Run the checks of /checks; -1 when there is no such file.
+static int list_check(void)
+{
+	char line[320], a[256], b[64];
+	FILE *f = fopen("/checks", "r");
+	int bad = 0;
+
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f)) {
+		int ok = 1;
+
+		b[0] = 0;
+		if (sscanf(line, "fs %255s", a) == 1)
+			ok = has_fs(a);
+		else if (sscanf(line, "path %255s", a) == 1)
+			ok = exists(a);
+		else if (sscanf(line, "file %255s %63s", a, b) == 2)
+			ok = file_has(a, b);
+		else
+			continue;
+		if (!ok) {
+			printf("podos-boot: check failed: %s", line);
+			bad = 1;
+		}
+	}
+	fclose(f);
+	if (!bad)
+		printf("podos-boot: every check of /checks passed\n");
+	return bad;
+}
+
 int main(void)
 {
 	struct utsname u;
@@ -136,6 +182,8 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
+	if ((bad = list_check()) >= 0)
+		goto out;
 	bad = tuning_check();
 	if (exists("/modules.order")) {
 		bad |= host_check() != 1;

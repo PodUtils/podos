@@ -1,0 +1,24 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: let the vector network driver link statically
+
+UML_NET_VECTOR selects MAY_HAVE_RUNTIME_DEPS, so a UML binary with the
+vector driver cannot be static (STATIC_LINK). The runtime dependency is
+the NSS of glibc for getaddrinfo(), which the gre and l2tpv3 transports
+use for host names. The bess transport connects to a Unix socket and the
+other transports take numeric addresses, which a static glibc resolves
+without NSS. podvm runs UML without /dev/net/tun, with a user-space
+network stack on a bess socket, and needs a static binary.
+
+Reproducer: set CONFIG_STATIC_LINK=y and CONFIG_UML_NET_VECTOR=y on
+ARCH=um; without this patch Kconfig drops STATIC_LINK.
+---
+--- a/arch/um/drivers/Kconfig
++++ b/arch/um/drivers/Kconfig
+@@ -126,7 +126,6 @@
+ 
+ config UML_NET_VECTOR
+ 	bool "Vector I/O high performance network devices"
+-	select MAY_HAVE_RUNTIME_DEPS
+ 	help
+ 	  This User-Mode Linux network driver uses multi-message send
+ 	  and receive functions. The host running the UML guest must have

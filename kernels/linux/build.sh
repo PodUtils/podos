@@ -43,11 +43,15 @@ kout="$work/build/$target"
 # An unpatched tree is shared by the targets that use it.
 if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$work/src/$SRC_NAME"; fi
 
+# The compiler: the pinned LLVM (LLVM=1), or with TOOLCHAIN=gcc in the
+# target file the gcc of the host (uml-smp: T-013).
+if [ "${TOOLCHAIN:-llvm}" = gcc ]; then llvm=(); else llvm=("LLVM=$tools/llvm/bin/"); fi
+
 make_k() {
 	# LOCALVERSION= (empty): no "+" for a git tree off a tag; the release
 	# is VERSION plus CONFIG_LOCALVERSION. RUSTC and BINDGEN name no tool,
 	# so the rustc of the host does not reach .config (no target uses Rust).
-	make -C "$ksrc" O="$kout" ARCH="$KARCH" LLVM="$tools/llvm/bin/" LOCALVERSION= \
+	make -C "$ksrc" O="$kout" ARCH="$KARCH" "${llvm[@]}" LOCALVERSION= \
 		RUSTC=podos-no-rustc BINDGEN=podos-no-bindgen \
 		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION=1 \
 		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$SRC_EPOCH")" "$@"
@@ -117,7 +121,8 @@ step_config() {
 	for f in ${TREE_FRAGMENTS:-}; do frags+=("$ksrc/$f"); done
 	for f in $FRAGMENTS; do frags+=("$here/fragments/$f"); done
 	mkdir -p "$kout"
-	export ARCH="$KARCH" LLVM="$tools/llvm/bin/"
+	export ARCH="$KARCH"
+	[ "${TOOLCHAIN:-llvm}" = gcc ] || export LLVM="$tools/llvm/bin/"
 	log "config $target: $CONFIG_BASE + ${TREE_FRAGMENTS:-} + $FRAGMENTS"
 	if [ "$CONFIG_BASE" = allnoconfig ]; then
 		# allnoconfig with the fragments as KCONFIG_ALLCONFIG: what no
@@ -156,6 +161,10 @@ step_dist() {
 		cp "$kout/$i" "$out/$n"
 	done
 	cp "$kout/.config" "$out/config"
+	for i in ${STATIC_IMAGES:-}; do
+		READELF="$tools/llvm/bin/llvm-readelf" "$repo/scripts/check-static.sh" "$out/$i" ||
+			die "$i is not static"
+	done
 	if [ "${PACKAGE:-}" = deb ]; then
 		# bindeb-pkg writes the packages beside the output directory. It
 		# needs debhelper. -d: the declared libdw-dev serves the BTF tools,
@@ -179,7 +188,7 @@ step_dist() {
 		for f in $FRAGMENTS; do inputs+=("fragments/$f"); done
 		for f in ${PATCHES:-}; do inputs+=("patches/$f"); done
 		(cd "$here" && sha256sum "${inputs[@]}")
-		"$tools/llvm/bin/clang" --version | head -1
+		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | head -1; else "$tools/llvm/bin/clang" --version | head -1; fi
 	} >"$out/BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 	log "artifacts of $target in $out"

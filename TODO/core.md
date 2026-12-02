@@ -531,3 +531,47 @@ drops both flags (`kernels/linux/targets/tcg-loongarch64.env`). The Prove
 commands, with the work directories `/workspace/cache/lwa` and
 `/workspace/cache/lwb`: both builds passed the boot check, and both
 `vmlinux` files are `ea03b471...`.
+
+# T-013: The UML seccomp stub built by clang 22 crashes the first user process (GitHub #1)
+
+**Source:** GitHub #1
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A UML kernel (Linux 7.3.7, `ARCH=um`, x86_64) built with the pinned clang
+22.1.8 boots in ptrace mode, but in seccomp mode (`seccomp=on`, which SMP
+UML needs) `/init` dies at once:
+`init[1]: segfault at 0 ip 00007f7fffe5de60 sp 0000000000000000 error 200`,
+then `Attempted to kill init`. The same `.config` built with gcc 13.3
+boots in seccomp mode with two CPUs and passes the boot check. So the
+`uml-smp` target builds with the gcc of the host (`TOOLCHAIN=gcc`), which
+the pins of podos do not cover.
+
+## Premise
+
+Measured on 2026-12-02 on the session host (Linux 6.18 in a Firecracker
+guest): the clang `uml` binary with `seccomp=on`, the clang `uml-smp`
+binary with `ncpus=1` and `ncpus=2`, and the gcc `uml-smp` binary with
+`ncpus=2`. Not measured: another host kernel, and which object of
+`arch/um/kernel/skas/` (the stub, `stub_exe`) differs.
+
+## Approach
+
+Build `arch/um/kernel/skas/stub_exe` and `stub.o` with clang and with gcc,
+swap them one at a time into the clang build, and find the object that
+breaks the seccomp path (the ip is in the stub page, the sp is 0: a stub
+entered with a wrong stack). Fix it with a patch of `linux-7.3.7/` (for
+example the flags of the stub), then set `uml-smp` back to the pinned
+clang.
+
+## Prove
+
+```sh
+sed -i '/^TOOLCHAIN=gcc/d' kernels/linux/targets/uml-smp.env
+kernels/linux/build.sh uml-smp all
+```

@@ -13,6 +13,9 @@ each with its SHA-256).
 | `tcg-loongarch64` | Linux 7.3.7 | `vmlinux` | QEMU `virt` under TCG |
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002` | `linux` (static) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus the same patch | `linux` (static) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only; built with the host gcc (T-013) |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
@@ -43,7 +46,10 @@ qemu-system-ppc qemu-system-s390x`.
 2. `boot`: QEMU boots the image under TCG with a static `/init`
    (`linux/boot/init.c`). It checks the file systems (9p, ext4, overlay,
    squashfs, erofs, tmpfs, fuse, cgroup2) and the virtio drivers (blk, net,
-   9p, console, vsock), prints `PODOS-BOOT-OK`, and powers off. For
+   9p, console, vsock) and the built-in tuning (zswap on with zstd, BBR,
+   fq, THP `madvise`, MGLRU), prints `PODOS-BOOT-OK`, and powers off. A
+   UML target runs as a process with a list of its own (`/checks`: no
+   virtio, no THP, `vec0` on a `bess` Unix socket). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
    `/dev/kvm` appears. A failure stops the build with exit code 4.
 
