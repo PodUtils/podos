@@ -73,6 +73,8 @@ jobs:
           a="$RUNNER_TEMP/$IMAGE-amd64.ext4"
           r="$RUNNER_TEMP/rungs-$IMAGE"
           sudo images/boot/check.sh "$a" amd64 container - "$r"
+          # The container rung ran as root: the next rungs write here as this user.
+          sudo chown -R "$(id -u):$(id -g)" "$r"
           images/boot/check.sh "$a" amd64 tcg dl/kernel-native-x86_64/bzImage "$r"
           if [ -w /dev/kvm ]; then images/boot/check.sh "$a" amd64 kvm dl/kernel-native-x86_64/bzImage "$r"; fi
           images/boot/check.sh "$a" amd64 uml dl/kernel-uml/linux "$r"
