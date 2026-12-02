@@ -156,8 +156,8 @@ reproducible digests.
 ## Prove
 
 ```sh
-sh scripts/build-userland.sh --image host --formats oci,erofs,ext4
-sh scripts/build-userland.sh --image agent-box --formats oci,erofs,ext4 --check-trust-boundary
+sudo images/build.sh host amd64 all        # trust check, smoke test, all formats
+sudo images/build.sh agent-box amd64 all   # the same; the agent-box trust rules
 ```
 
 # T-006: Multi-arch tagged release on ghcr.io with SHA256SUMS, Sigstore attestations, and cross-rung boot proof (GitHub #1)
@@ -196,7 +196,8 @@ userland on native/host, KVM, UML, and TCG rungs and comparing
 ## Prove
 
 ```sh
-sh scripts/verify-release.sh --check-sums --check-attestation --check-rungs native,kvm,uml,tcg
+scripts/verify-release.sh TAG --all   # signature, SHA256SUMS, the rung lines
+gh attestation verify --repo PodUtils/podos --signer-workflow PodUtils/podos/.github/workflows/release.yml .work/release/TAG/agent-box-amd64.oci.tar
 ```
 
 # T-007: The unkernel bundle built by podos with the podvm patch series (GitHub #2)
