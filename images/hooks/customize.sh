@@ -50,6 +50,10 @@ base)
 	echo podos >"$root/etc/hostname"
 	printf '%s\n' "127.0.0.1	localhost" "127.0.1.1	podos" "::1	localhost ip6-localhost ip6-loopback" \
 		"ff02::1	ip6-allnodes" "ff02::2	ip6-allrouters" >"$root/etc/hosts"
+	# mmdebstrap copies the resolv.conf of the build host: that breaks
+	# reproducibility and leaks the host. The runtime supplies DNS.
+	rm -f "$root/etc/resolv.conf"
+	echo "# podos: the runtime (container engine or podvm) writes this file." >"$root/etc/resolv.conf"
 	;;
 build)
 	tarball="${3:?RUST_TARBALL}"
