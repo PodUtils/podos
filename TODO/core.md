@@ -470,3 +470,46 @@ and `debian.erofs` `3287d779...` (id `debian-13.7-d52108f96c62d403`, the
 same as CI run 46837883647). The fault inside the threaded compression of
 erofs-utils is not located; the patch removes the crash from the build,
 and its reproducer above decides when it can go.
+
+# T-012: The build ID of the tcg-loongarch64 vmlinux depends on the build path (GitHub #2)
+
+**Source:** GitHub #2
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Three builds of `tcg-loongarch64` from the same inputs at three build
+paths (CI, `/workspace/cache/linux`, `/workspace/cache/lw2`) gave three
+`vmlinux` files. They differ in 40 bytes only: the 20-byte GNU build ID in
+`.notes` and its copy in `.data`. Even `vmlinux.unstripped`, the direct
+output of the link, differs in those bytes only. The `vmlinux` of
+`pvm-guest` (x86_64) and of `tcg-ppc64le` is byte-identical between the
+same CI and local paths, so the cause is in the LoongArch build
+(`CONFIG_ARCH_VMLINUX_NEEDS_RELOCS`: `--emit-relocs --discard-none`, or a
+post-link step), not in the toolchain pins.
+
+## Premise
+
+Measured on 2026-12-02: the SHA-256 of the three files and a byte compare
+(`cmp -l`) mapped to the section table. Not found: the input of the hash
+that carries the path.
+
+## Approach
+
+Link `vmlinux` at two paths with `--build-id=sha1` and with a fixed
+`--build-id=0x...`, compare the linker inputs (`vmlinux.o`, the kallsyms
+objects, `.tmp_vmlinux*`) to find the path-dependent one, and remove the
+path (for example a prefix map in `KCFLAGS` or `KAFLAGS`) in
+`kernels/linux/build.sh` or a fragment.
+
+## Prove
+
+```sh
+PODOS_WORK=/tmp/a kernels/linux/build.sh tcg-loongarch64 all
+PODOS_WORK=/tmp/b kernels/linux/build.sh tcg-loongarch64 all
+cmp /tmp/a/out/tcg-loongarch64/vmlinux /tmp/b/out/tcg-loongarch64/vmlinux
+```
