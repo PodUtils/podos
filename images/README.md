@@ -13,7 +13,7 @@ arm64.
 | --- | --- |
 | `base` | `layers/base.list` (systemd, OpenSSH server, nftables, iptables, WireGuard tools, sudo, earlyoom, curl, git, the apt lists) and `files/base/` (TCP defaults per network namespace, SSH host keys made at first boot) |
 | `build` | `layers/build.list` (build-essential, CMake, Ninja, Python, Docker with `docker-cli`, shellcheck) and Rust from the pinned tarball in `/usr/local` |
-| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile of RAM size, at most 4 GiB, made at the first boot of a VM) |
+| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM) |
 | `host` | podssh from its pinned release in `/usr/local/bin` |
 
 No image holds an SSH host key, a machine id, an `authorized_keys` file or

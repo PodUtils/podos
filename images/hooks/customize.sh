@@ -42,6 +42,7 @@ case "$step" in
 base)
 	copy_files base
 	enable_unit podos-ssh-keys.service multi-user.target
+	enable_unit podos-verify.service multi-user.target
 	# No host keys, no machine id: each machine makes its own at first boot.
 	rm -f "$root"/etc/ssh/ssh_host_*
 	: >"$root/etc/machine-id"
@@ -70,6 +71,7 @@ agent)
 	copy_files agent
 	chmod 440 "$root/etc/sudoers.d/agent"
 	enable_unit podos-swapfile.service swap.target
+	echo agent-box >"$root/etc/podos-image"
 	chroot "$root" useradd --create-home --uid 1000 --user-group --shell /bin/bash \
 		--groups sudo,docker agent
 	install -d -m 755 -o 1000 -g 1000 "$root/workspace"
@@ -78,6 +80,7 @@ agent)
 host)
 	podssh="${3:?PODSSH_BINARY}"
 	install -m 755 "$podssh" "$root/usr/local/bin/podssh"
+	echo host >"$root/etc/podos-image"
 	;;
 *) echo "usage: $0 base|build|agent|host ROOT ..." >&2; exit 64 ;;
 esac

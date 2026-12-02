@@ -15,10 +15,22 @@ on:
         description: "Publish a release with the artifacts (tag kernels-DATE-SHA)"
         type: boolean
         default: false
+  # release.yml builds every target through this workflow.
+  workflow_call:
+    inputs:
+      targets:
+        type: string
+        default: all
+      unkernel:
+        type: boolean
+        default: true
+      release:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: kernels-${{ github.ref }}
+  group: kernels-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 env:
   JOBS: "4"

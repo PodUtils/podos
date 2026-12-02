@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Print one JSON line about this machine: the userland (the same on each
+# rung of one image) and the kernel and rung (different on each). The
+# cross-rung check of a release compares the "userland" object.
+set -u
+v() { "$@" 2>/dev/null | head -n 1 | tr -d '"\\' || true; }
+r() { tr -d '"\\\n' 2>/dev/null <"$1" || true; }
+pk=$(dpkg-query -W -f '${Package} ${Version}\n' 2>/dev/null | LC_ALL=C sort | sha256sum | cut -c1-64)
+users=$(awk -F: '$3 >= 1000 && $3 < 60000 { printf "%s%s:%s", s, $1, $3; s = "," }' /etc/passwd)
+image=$(r /etc/podos-image)
+virt=$(systemd-detect-virt 2>/dev/null || echo none)
+failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{ printf "%s%s", s, $1; s = "," }')
+printf '{"podos_verify":1,"userland":{"image":"%s","packages_sha256":"%s","users":"%s","rustc":"%s","cargo":"%s","docker":"%s","nft":"%s","podssh":"%s"},' \
+	"$image" "$pk" "$users" "$(v rustc --version)" "$(v cargo --version)" "$(v docker --version)" \
+	"$(v nft --version)" "$(v podssh --version)"
+printf '"kernel":{"release":"%s","zswap":"%s","compressor":"%s","tcp_cc":"%s","qdisc":"%s"},"rung":{"virt":"%s","failed_units":"%s"}}\n' \
+	"$(uname -r)" "$(r /sys/module/zswap/parameters/enabled)" "$(r /sys/module/zswap/parameters/compressor)" \
+	"$(r /proc/sys/net/ipv4/tcp_congestion_control)" "$(r /proc/sys/net/core/default_qdisc)" "$virt" "$failed"

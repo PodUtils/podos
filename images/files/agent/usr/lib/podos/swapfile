@@ -1,16 +1,32 @@
 #!/bin/sh
 # SPDX-License-Identifier: 0BSD
-# Give a VM swap of its own at first boot: a swapfile of the size of the
-# RAM, at most 4 GiB (PodUtils/podvm#716). The kernel of podos compresses
-# it with zswap (zstd). Exit 0 when there is swap afterwards.
+# Give a VM swap of its own at first boot (PodUtils/podvm#716): a swapfile
+# of the size of the RAM, at most 4 GiB and at most half of the free space
+# of its file system, so that the rest of the boot keeps room. The kernel
+# of podos compresses it with zswap (zstd).
+# Exit 0 with swap on, or when there is no room for 128 MiB of swap (the
+# machine runs without); exit 1 when the swap file cannot be used.
 set -eu
-f=/swapfile
+f=/var/lib/podos/swapfile
+min_kib=$((128 * 1024))
 if [ ! -f "$f" ]; then
-	kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
-	max=$((4 * 1024 * 1024))
-	[ "$kib" -le "$max" ] || kib=$max
-	fallocate -l "${kib}K" "$f" 2>/dev/null || dd if=/dev/zero of="$f" bs=1K count="$kib" status=none
-	chmod 600 "$f"
-	mkswap -q "$f"
+	mkdir -p "${f%/*}"
+	ram=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+	free=$(df -Pk "${f%/*}" | awk 'NR == 2 { print $4 }')
+	kib=$ram
+	[ "$kib" -le $((4 * 1024 * 1024)) ] || kib=$((4 * 1024 * 1024))
+	[ "$kib" -le $((free / 2)) ] || kib=$((free / 2))
+	if [ "$kib" -lt "$min_kib" ]; then
+		echo "podos-swapfile: $((free / 1024)) MiB free on ${f%/*}: no swap file"
+		exit 0
+	fi
+	# A partial file must not stay behind: it would fill the disk.
+	trap 'rm -f "$f.tmp"' EXIT
+	fallocate -l "${kib}K" "$f.tmp" 2>/dev/null || dd if=/dev/zero of="$f.tmp" bs=1M count=$((kib / 1024)) status=none
+	chmod 600 "$f.tmp"
+	mkswap -q "$f.tmp"
+	mv "$f.tmp" "$f"
+	trap - EXIT
 fi
 swapon "$f" 2>/dev/null || grep -q "^$f " /proc/swaps
+echo "podos-swapfile: $(awk -v f="$f" '$1 == f { print $3 }' /proc/swaps) KiB of swap on $f"

@@ -1,0 +1,17 @@
+# The cross-rung check of a release (images/boot/check.sh): with
+# podos.verify on the kernel command line, print the JSON line of
+# /usr/lib/podos/verify on the console after multi-user.target, then power
+# off.
+[Unit]
+Description=podos: print the verify line and power off
+ConditionKernelCommandLine=podos.verify
+After=multi-user.target
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/bin/sh -c 'echo "PODOS-VERIFY $(/usr/lib/podos/verify)"'
+ExecStartPost=/bin/systemctl poweroff --no-block
+
+[Install]
+WantedBy=multi-user.target

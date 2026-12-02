@@ -91,9 +91,9 @@ package freshness only.
 
 | Layer | Contents | In image |
 | --- | --- | --- |
-| `base` | Debian `minbase`, systemd, `ca-certificates`, `curl`, `git`, `iproute2`, `nftables`, `iptables`, `wireguard-tools`, `openssh-server`, `sudo`, `zstd`, `earlyoom`, the podos units (swap, zswap, TCP sysctls) | both |
+| `base` | Debian `minbase`, systemd, `ca-certificates`, `curl`, `git`, `iproute2`, `nftables`, `iptables`, `wireguard-tools`, `openssh-server`, `sudo`, `zstd`, `earlyoom`, the TCP defaults per network namespace, SSH host keys made at first boot, `podos-verify` (the cross-rung check) | both |
 | `build` | `build-essential`, `pkg-config`, the Rust toolchain pinned by version, `docker.io` with `docker-cli` | both |
-| `agent` | the user `agent` (uid 1000) with password-less sudo inside the box, an empty `~/.ssh`, the first-boot units of a throwaway machine (swapfile of RAM size, at most 4 GiB; earlyoom; quota report) | `agent-box` |
+| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box` |
 | `host` | operator tools, `podssh`, `podnode`, `~/AGENTS.md`, the `pod` sudoers rules, the host tuning units | `host` |
 
 The two leaf layers never share a file. The `agent-box` image holds no

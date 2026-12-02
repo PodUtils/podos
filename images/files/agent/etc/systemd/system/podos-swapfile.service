@@ -1,7 +1,7 @@
 # Swap for a VM at first boot (PodUtils/podvm#716): a container uses the
 # swap of its host instead.
 [Unit]
-Description=podos: a swapfile of the size of the RAM, at most 4 GiB
+Description=podos: a swapfile of the size of the RAM, at most 4 GiB and half the free space
 ConditionVirtualization=vm
 DefaultDependencies=no
 After=local-fs.target

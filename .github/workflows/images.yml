@@ -12,10 +12,19 @@ on:
         description: "Publish a release with the images (tag images-DATE-SHA)"
         type: boolean
         default: false
+  # release.yml builds the images through this workflow.
+  workflow_call:
+    inputs:
+      images:
+        type: string
+        default: "agent-box host"
+      release:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: images-${{ github.ref }}
+  group: images-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
   plan:

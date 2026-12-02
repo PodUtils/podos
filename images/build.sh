@@ -115,7 +115,9 @@ step_formats() {
 	log "ext4 $id"
 	rm -rf "$tree" && mkdir -p "$tree"
 	tar -xpf "$w/root-$image.tar" --numeric-owner --xattrs --xattrs-include='*' -C "$tree"
-	mb=$(( $(du -sm "$tree" | cut -f1) * 13 / 10 + 256 ))
+	# Room for the first boot of a VM (keys, logs, a swap file): 1 GiB
+	# more than the tree needs. The file is sparse.
+	mb=$(( $(du -sm "$tree" | cut -f1) * 13 / 10 + 1024 ))
 	rm -f "$w/$id.ext4"
 	E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -t ext4 -L podos -U "$(uuid "$id")" \
 		-E "hash_seed=$(uuid "$id-hash"),root_owner=0:0" -d "$tree" "$w/$id.ext4" "${mb}M"
