@@ -29,7 +29,7 @@ sudo images/build.sh host arm64           # on an arm64 host, or with qemu-user 
 ```
 
 Host packages: `mmdebstrap debian-archive-keyring erofs-utils e2fsprogs
-python3 xz-utils`. `.github/workflows/images.yml` builds each image on a
+python3 xz-utils zstd`. `.github/workflows/images.yml` builds each image on a
 native runner of each architecture and, with input `release`, publishes a
 release.
 
@@ -39,7 +39,7 @@ release.
 | --- | --- |
 | `IMAGE-ARCH.oci.tar` | an OCI image layout (one gzip layer per podos layer) in a tar; `skopeo copy oci-archive:IMAGE-ARCH.oci.tar ...` or `podman load` reads it |
 | `IMAGE-ARCH.erofs` | the root as erofs (lz4hc), for the machine, uml and unkernel rungs |
-| `IMAGE-ARCH.ext4` | the root as ext4, for rungs without erofs |
+| `IMAGE-ARCH.ext4.zst` | the root as ext4 (zstd-compressed: a release asset is at most 2 GiB), for rungs without erofs and for the cross-rung check |
 | `IMAGE-ARCH.packages.txt` | each Debian package and its version |
 | `IMAGE-ARCH.BUILDINFO.txt` | the pins, the hashes of the inputs, the OCI manifest digest and the smoke result |
 

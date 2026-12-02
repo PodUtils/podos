@@ -13,13 +13,14 @@
 # Steps (all: in this order):
 #   roots    mmdebstrap: base, base+build, base+build+LEAF (root tars)
 #   layers   the OCI layers base, build and LEAF (tools/layerdiff.py)
-#   formats  IMAGE-ARCH.oci.tar, IMAGE-ARCH.erofs, IMAGE-ARCH.ext4
+#   formats  IMAGE-ARCH.oci.tar, IMAGE-ARCH.erofs, IMAGE-ARCH.ext4 (dist
+#            publishes the ext4 image as IMAGE-ARCH.ext4.zst)
 #   check    the trust line (tools/trustcheck.py)
 #   smoke    run the tools of the image in a chroot of its root
 #   dist     move the formats to $OUT with the package list and SHA256SUMS
 #
 # Needs root (mmdebstrap --mode=root, chroot, an ext4 tree with owners),
-# mmdebstrap, debian-archive-keyring, erofs-utils, e2fsprogs, python3.
+# mmdebstrap, debian-archive-keyring, erofs-utils, e2fsprogs, zstd, python3.
 # Variables: PODOS_WORK (default .work/images), PODOS_DL, OUT
 # (default $PODOS_WORK/out/IMAGE-ARCH).
 # Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 3 the trust
@@ -156,7 +157,12 @@ step_smoke() {
 step_dist() {
 	local id="$image-$arch" f
 	rm -rf "$out" && mkdir -p "$out"
-	for f in oci.tar erofs ext4; do mv "$w/$id.$f" "$out/"; done
+	for f in oci.tar erofs; do mv "$w/$id.$f" "$out/"; done
+	# The ext4 image is mostly free space, and a release asset is at most
+	# 2 GiB: publish it compressed (zstd, one thread, the same bytes each
+	# time for one zstd version).
+	zstd -q -T1 -10 --no-progress -f "$w/$id.ext4" -o "$out/$id.ext4.zst"
+	rm -f "$w/$id.ext4"
 	tar -xOf "$w/root-$image.tar" ./var/lib/dpkg/status |
 		awk '/^Package:/ { p = $2 } /^Version:/ { print p " " $2 }' | LC_ALL=C sort >"$out/$id.packages.txt"
 	{

@@ -58,7 +58,7 @@ jobs:
       - name: Host packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-system-arm e2fsprogs
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-system-arm e2fsprogs zstd
           # KVM on GitHub's runners: let this user open /dev/kvm.
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Cross-rung check
@@ -67,7 +67,10 @@ jobs:
         run: |
           set -eu
           chmod +x dl/kernel-uml/linux
-          a="dl/image-$IMAGE-amd64/$IMAGE-amd64.ext4"
+          for x in amd64 arm64; do
+            zstd -q -d -f "dl/image-$IMAGE-$x/$IMAGE-$x.ext4.zst" -o "$RUNNER_TEMP/$IMAGE-$x.ext4"
+          done
+          a="$RUNNER_TEMP/$IMAGE-amd64.ext4"
           r="$RUNNER_TEMP/rungs-$IMAGE"
           sudo images/boot/check.sh "$a" amd64 container - "$r"
           images/boot/check.sh "$a" amd64 tcg dl/kernel-native-x86_64/bzImage "$r"
@@ -75,7 +78,7 @@ jobs:
           images/boot/check.sh "$a" amd64 uml dl/kernel-uml/linux "$r"
           python3 -I images/boot/compare.py "$r"/*.json
           # arm64 under TCG on this amd64 runner: the same userland check.
-          b="dl/image-$IMAGE-arm64/$IMAGE-arm64.ext4"
+          b="$RUNNER_TEMP/$IMAGE-arm64.ext4"
           r64="$RUNNER_TEMP/rungs-$IMAGE-arm64"
           images/boot/check.sh "$b" arm64 tcg dl/kernel-native-arm64/Image "$r64"
           python3 -I images/boot/compare.py "$r64"/*.json

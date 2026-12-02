@@ -60,7 +60,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends mmdebstrap debian-archive-keyring \
-            erofs-utils e2fsprogs python3 xz-utils
+            erofs-utils e2fsprogs python3 xz-utils zstd
       - name: Build, check and smoke-test
         run: sudo env PODOS_WORK="$RUNNER_TEMP/images" images/build.sh "${{ matrix.image }}" "${{ matrix.arch }}" all
       - name: Owner of the output
