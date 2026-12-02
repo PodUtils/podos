@@ -607,6 +607,15 @@ entered with a wrong stack). Fix it with a patch of `linux-7.3.7/` (for
 example the flags of the stub), then set `uml-smp` back to the pinned
 clang.
 
+Narrowed on 2026-12-02: a clang build with the `stub_exe` of a gcc build
+still crashes, so `stub_exe` is not the faulty object. The stub page
+(`.__syscall_stub` of `arch/um/kernel/skas/stub.o`) differs: clang's
+`stub_signal_interrupt` is 778 bytes, gcc's 753; neither uses SSE
+registers (`-mno-sse` holds). Next: link gcc's `stub.o` into the clang build
+(kbuild rebuilds it on a changed command line, so replace it after the
+build and relink), then compare the two `stub_signal_interrupt` bodies,
+which restore the registers of the user process (the crash has sp 0).
+
 ## Prove
 
 ```sh

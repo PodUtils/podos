@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Check a published release of podos (release.yml) from its public assets.
+#
+#   scripts/verify-release.sh TAG [DIR] [--all]
+#
+# 1. SHA256SUMS and SHA256SUMS.sigstore.json: the keyless cosign signature
+#    of SHA256SUMS by .github/workflows/release.yml at refs/heads/main
+#    (needs cosign; without it the step says so and fails).
+# 2. Each small asset (and with --all each asset) matches SHA256SUMS.
+# 3. The rung lines (*-RUNG.json) of each image and architecture agree
+#    (images/boot/compare.py).
+# DIR (default .work/release/TAG) keeps the downloads.
+# Exit codes: 0 the release holds, 1 a check failed, 64 usage.
+set -u
+
+[ "$#" -ge 1 ] || { echo "usage: $0 TAG [DIR] [--all]" >&2; exit 64; }
+tag="$1"
+shift
+all=0
+dir=""
+for a in "$@"; do
+	case "$a" in --all) all=1 ;; *) dir="$a" ;; esac
+done
+root=$(cd "$(dirname "$0")/.." && pwd)
+dir="${dir:-$root/.work/release/$tag}"
+base="https://github.com/PodUtils/podos/releases/download/$tag"
+mkdir -p "$dir"
+fail=0
+get() { [ -f "$dir/$1" ] || curl -qfsSL --retry 3 -o "$dir/$1" "$base/$1"; }
+
+get SHA256SUMS && get SHA256SUMS.sigstore.json || { echo "verify-release: $tag has no SHA256SUMS or no signature" >&2; exit 1; }
+if command -v cosign >/dev/null; then
+	if cosign verify-blob --bundle "$dir/SHA256SUMS.sigstore.json" \
+		--certificate-identity "https://github.com/PodUtils/podos/.github/workflows/release.yml@refs/heads/main" \
+		--certificate-oidc-issuer https://token.actions.githubusercontent.com "$dir/SHA256SUMS" >/dev/null 2>&1; then
+		echo "verify-release: the signature of SHA256SUMS holds (release.yml at main)"
+	else
+		echo "verify-release: the signature of SHA256SUMS does not hold" >&2
+		fail=1
+	fi
+else
+	echo "verify-release: cosign is not installed: the signature is not checked" >&2
+	fail=1
+fi
+
+n=0
+while read -r sum name; do
+	case "$name" in
+	*.json | *.txt | *.md | *.id | *.deb | SHA256SUMS*) ;;
+	*) [ "$all" = 1 ] || continue ;;
+	esac
+	get "$name" || { echo "verify-release: cannot download $name" >&2; fail=1; continue; }
+	if [ "$(sha256sum <"$dir/$name" | cut -c1-64)" = "$sum" ]; then
+		n=$((n + 1))
+	else
+		echo "verify-release: $name does not match SHA256SUMS" >&2
+		fail=1
+	fi
+done <"$dir/SHA256SUMS"
+echo "verify-release: $n files match SHA256SUMS"
+
+found=0
+for image in agent-box host; do
+	for arch in amd64 arm64; do
+		set -- "$dir/$image-$arch"-*.json
+		[ -e "$1" ] || continue
+		found=1
+		t="$dir/rungs-$image-$arch"
+		rm -rf "$t" && mkdir -p "$t"
+		for f in "$@"; do cp "$f" "$t/${f##*-}"; done
+		echo "verify-release: $image $arch:"
+		python3 -I "$root/images/boot/compare.py" "$t"/*.json || fail=1
+	done
+done
+[ "$found" = 1 ] || { echo "verify-release: $tag has no rung lines" >&2; fail=1; }
+exit "$fail"
