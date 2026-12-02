@@ -349,7 +349,7 @@ ls .work/linux/out/pvm-host/linux-image-*.deb
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -379,5 +379,24 @@ the loop as its reproducer.
 ## Prove
 
 ```sh
-for i in $(seq 1 20); do kernel/build.sh distro alpine || exit 1; done
+# On a 4-vCPU host, after kernel/build.sh distro alpine (keeps alpine.tar):
+m=vendor/toolchain/erofs-utils/bin/mkfs.erofs
+a="--quiet --tar=f -L kwroot -U fba0c6ec-c318-4dc4-8de3-8a060823376d -T 1793870364 --mkfs-time --preserve-mtime -zzstd,level=15 -C131072 -Efragments --sort=tar --nofrag-first=15 --MZ"
+for j in 1 2 3 4; do (for i in $(seq 25); do $m --workers=1 $a --MZ-front=$((i % 2 ? 1 : 15)) o$j.erofs vendor/build/distro/alpine.tar; [ $? -lt 128 ] || echo SEGV; done) & done; wait
+kernel/build.sh distro && sha256sum vendor/build/distro/*.erofs
 ```
+
+## Done
+
+2026-12-02. The commands above, on the session host: with four workers
+(the default) 43 of 100 runs crashed with SIGSEGV; with `--workers=1` none
+of 100 crashed. One worker gives a byte-identical image (`2b910aca...` for
+the second pass of both). Patch
+`kernels/unkernel/patches/unkernel/0005-image.sh-build-the-erofs-images-with-one-compression.patch`
+adds `--workers=1` to each `mkfs.erofs` call of `guest/lib/image.sh`. A
+full `kernel/build.sh distro` with the patch gave the same images as
+before: `alpine.erofs` `fe5516e8...` (id `alpine-3.24.4-bdb141120bd29586`)
+and `debian.erofs` `3287d779...` (id `debian-13.7-d52108f96c62d403`, the
+same as CI run 46837883647). The fault inside the threaded compression of
+erofs-utils is not located; the patch removes the crash from the build,
+and its reproducer above decides when it can go.

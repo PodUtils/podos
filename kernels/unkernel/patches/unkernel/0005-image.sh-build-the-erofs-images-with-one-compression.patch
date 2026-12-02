@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 2 Dec 2026 10:18:52 +0000
+Subject: [PATCH] image.sh: build the erofs images with one compression worker
+
+The patched mkfs.erofs (erofs-utils 1.9.4) crashes with SIGSEGV in its
+threaded compression now and then when the host is loaded: four loops
+of 25 runs at the same time on the Alpine image of a 4-vCPU host gave 43
+crashes in 100 runs. With --workers=1 the same load gave none, and the
+image is byte-identical to that of four workers.
+
+Reproducer: run the two mkfs.erofs passes of distro_erofs on the kept
+vendor/build/distro/alpine.tar in four parallel loops and count exit
+codes of 128 or more.
+---
+ guest/lib/image.sh | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/guest/lib/image.sh b/guest/lib/image.sh
+index 778b125..be285d6 100644
+--- a/guest/lib/image.sh
++++ b/guest/lib/image.sh
+@@ -172,7 +172,10 @@ distro_erofs() {
+ 	# --tar=f: owners, modes, hard links and mtimes come from the
+ 	# stream; -T is the build time only (--mkfs-time), the files
+ 	# keep theirs (which costs 32 bytes per inode: 0.2%).
+-	local mkfs=("$bin/mkfs.erofs" --quiet --tar=f -L kwroot -U "$uuid" -T "$epoch" --mkfs-time --preserve-mtime)
++	# --workers=1: the threaded compression of the patched mkfs.erofs
++	# crashes (SIGSEGV) now and then on a loaded host; one worker gives the
++	# same bytes.
++	local mkfs=("$bin/mkfs.erofs" --quiet --workers=1 --tar=f -L kwroot -U "$uuid" -T "$epoch" --mkfs-time --preserve-mtime)
+ 	mzblocks=0
+ 	rm -f "$boot" "$warm"
+ 	if [ "${KW_DISTRO_HINT:-1}" = 0 ]; then
+-- 
+2.43.0
+
