@@ -1,0 +1,36 @@
+# Build the hypervisors of podos (hypervisors/README.md) on native runners
+# of each host architecture, and check each build on its host.
+# release.yml builds them through this workflow and publishes them.
+name: hypervisors
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: hypervisors-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  qemu:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build and check
+        run: hypervisors/qemu/build.sh "${{ matrix.arch }}" "$RUNNER_TEMP/qemu"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypervisor-qemu-${{ matrix.arch }}
+          path: ${{ runner.temp }}/qemu
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Build the static QEMU of podos for one host in its pinned container, then
+# check the assets on this host.
+#
+#   hypervisors/qemu/build.sh ARCH [OUT]
+#
+# ARCH is amd64 or arm64 and must be the architecture of this host (the
+# container runs natively). OUT (default .work/qemu/ARCH) gets dist/ (the
+# assets of this host) and source/ (the source assets). PODOS_QEMU_RELEASE
+# (default the version of pin.env) names a rebuild: VERSION.N.
+# Needs docker, python3, and readelf or llvm-readelf for the check.
+# Exit codes: 0 built and checked, 1 the build or a check failed, 64 usage.
+set -eu
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 amd64|arm64 [OUT]" >&2; exit 64; }
+arch=$1
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+. "$here/pin.env"
+case $arch in
+amd64) uname_m=x86_64 platform=linux/amd64 ;;
+arm64) uname_m=aarch64,arm64 platform=linux/arm64 ;;
+*) echo "build.sh: unknown arch $arch" >&2; exit 64 ;;
+esac
+case ",$uname_m," in
+*",$(uname -m),"*) ;;
+*) echo "build.sh: this host is $(uname -m), not $arch: build on a native host" >&2; exit 64 ;;
+esac
+release=${PODOS_QEMU_RELEASE:-$PKG_VERSION}
+case $release in
+"$PKG_VERSION" | "$PKG_VERSION".[1-9]*) ;;
+*) echo "build.sh: release $release is not $PKG_VERSION or $PKG_VERSION.N" >&2; exit 64 ;;
+esac
+out=${2:-$root/.work/qemu/$arch}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+[ -z "$(find "$out" -mindepth 1 -maxdepth 1)" ] || { echo "build.sh: $out is not empty" >&2; exit 1; }
+
+env=$out/.env
+{
+	grep -E '^[A-Z0-9_]+=' "$here/pin.env"
+	echo "PKG_RELEASE=$release"
+	echo "PKG_ARCH=$arch"
+	echo "PKG_UNAME_M=$uname_m"
+	echo "PKG_OUT_OWNER=$(id -u):$(id -g)"
+	[ -z "${PKG_PATCHES:-}" ] || echo "PKG_PATCHES=$PKG_PATCHES"
+} >"$env"
+echo "build.sh: qemu $release for $platform in $IMAGE"
+docker run --rm --platform "$platform" --env-file "$env" -v "$here:/recipe:ro" -v "$out:/out" \
+	"$IMAGE" /bin/sh /recipe/container.sh
+rm -f "$env"
+sh "$here/check.sh" "$out/dist" "$release" "$arch"

@@ -1045,7 +1045,7 @@ without a secret in a file of this repository.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1075,6 +1075,15 @@ Build amd64 and arm64 on native runners in a workflow that `release.yml`
 calls, run the checks of the recipe (static, `--version`, KVM in
 `-accel help`, a boot of each system emulator with its firmware), and
 then use the podos QEMU in the boot checks of the kernel targets.
+
+Started on 2026-12-03: `hypervisors/qemu/` holds the port (`pin.env`,
+`build.sh`, `container.sh`, `check.sh`, `linked.py`, `link-inputs.py`, the
+release key and the notice), and `.github/workflows/hypervisors.yml` builds
+amd64 and arm64. The Alpine build packages stay unpinned (Alpine keeps only
+the newest build); `components.txt` records them. A hosted session cannot
+run the container build (it has no network in a container), so CI is the
+proof. Next: a green run of `hypervisors.yml`, then `release.yml`
+publishes the assets, then the boot checks use them.
 
 ## Prove
 
