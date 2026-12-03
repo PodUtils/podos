@@ -6,8 +6,9 @@
 #   kernels/release-assets.sh IN OUT
 #
 # IN holds one directory per build: kernel-TARGET (kernels/linux/build.sh
-# OUT) or unkernel (kernels/unkernel/build.sh OUT). Each asset of a Linux
-# target gets the prefix TARGET-; the unkernel assets keep their names,
+# OUT), lkl (kernels/lkl/build.sh OUT) or unkernel (kernels/unkernel/build.sh
+# OUT). Each asset of a Linux target gets the prefix TARGET-, each LKL asset
+# the prefix lkl-; the unkernel assets keep their names,
 # which the unkernel SDK expects (unkernel.wasm, NAME.erofs, distros.json).
 # Exit codes: 0 done, 1 an input is missing, 64 usage.
 set -euo pipefail
@@ -37,6 +38,12 @@ for d in "$in"/*/; do
 			*.deb) cp "$f" "$out/$b" ;;
 			*) cp "$f" "$out/$t-$b" ;;
 			esac
+		done
+		;;
+	lkl)
+		for f in "$d"/*; do
+			b="${f##*/}"
+			[ "$b" = SHA256SUMS ] || cp "$f" "$out/lkl-$b"
 		done
 		;;
 	unkernel)

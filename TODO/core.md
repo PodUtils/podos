@@ -947,9 +947,19 @@ Read on 2026-12-03. Upstream LKL (`lkl/linux`) is a separate tree; its
 ## Approach
 
 Pin an `lkl/linux` commit. Build `ARCH=lkl` with the pinned LLVM for
-`x86_64-linux-musl` (zig provides the musl sysroot), `HZ=100`, and ship
+`x86_64-linux-musl` against a musl sysroot (Debian `musl-dev` of the
+pinned snapshot, compiler-rt of the LLVM release), `HZ=100`, and ship
 `liblkl.a`, the headers and an `artifact.json` (linking `static`). A smoke
 test links a static musl program that boots LKL and calls `getpid`.
+
+Applied on 2026-12-03: `kernels/lkl/build.sh` with `lkl/linux` at
+`6a9ae43d` (Linux 6.18.0) and two patches for musl (the LLVM target, and
+`sys/types.h` in `lkl.h`). The smoke program, linked static against the
+stripped `liblkl.a` (20 MB) and the released headers, booted LKL and
+printed `lkl-getpid 1`. `kernels.yml` builds it (input `lkl`), and
+`release.yml` publishes it. Not measured: the syscall-rewrite path of the
+kit (148.65 ns); a plain `lkl_sys_getpid` took 0.8 to 8.9 us on the
+session host under load. Left: the release.
 
 ## Prove
 

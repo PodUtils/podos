@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 3 Dec 2026 02:23:10 +0000
+Subject: [PATCH 2/2] lkl: include sys/types.h in lkl.h for musl
+
+lkl.h uses mode_t and dev_t. glibc declares them through stdio.h and
+stdlib.h; musl does not, so lib/fs.c, lib/net.c and lib/jmp_buf.c fail
+with "unknown type name 'mode_t'" in a musl build.
+
+Reproducer: build liblkl.a for x86_64-linux-musl (with the patch that
+accepts the target); without this patch lib/fs.o fails.
+---
+ tools/lkl/include/lkl.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/tools/lkl/include/lkl.h b/tools/lkl/include/lkl.h
+index 166bc9fc0..b9c9e8778 100644
+--- a/tools/lkl/include/lkl.h
++++ b/tools/lkl/include/lkl.h
+@@ -2,6 +2,8 @@
+ #define _LKL_H
+ 
+ #include "lkl_autoconf.h"
++/* mode_t and dev_t: musl does not include sys/types.h from stdio.h. */
++#include <sys/types.h>
+ 
+ #ifdef __cplusplus
+ extern "C" {
+-- 
+2.43.0
+

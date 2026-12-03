@@ -11,6 +11,10 @@ on:
         description: "Build the unkernel bundle"
         type: boolean
         default: true
+      lkl:
+        description: "Build the static LKL library (liblkl.a for musl)"
+        type: boolean
+        default: true
       release:
         description: "Publish a release with the artifacts (tag kernels-DATE-SHA)"
         type: boolean
@@ -22,6 +26,9 @@ on:
         type: string
         default: all
       unkernel:
+        type: boolean
+        default: true
+      lkl:
         type: boolean
         default: true
       release:
@@ -103,8 +110,28 @@ jobs:
           path: ${{ runner.temp }}/unkernel/out
           if-no-files-found: error
 
+  lkl:
+    if: inputs.lkl
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc
+      - name: Build, smoke-test
+        run: kernels/lkl/build.sh all
+        env:
+          PODOS_WORK: ${{ runner.temp }}/lkl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lkl
+          path: ${{ runner.temp }}/lkl/out
+          if-no-files-found: error
+
   release:
-    needs: [linux, unkernel]
+    needs: [linux, unkernel, lkl]
     if: always() && inputs.release && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:

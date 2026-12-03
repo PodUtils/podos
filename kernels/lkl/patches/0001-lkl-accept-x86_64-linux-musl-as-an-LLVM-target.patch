@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 3 Dec 2026 02:23:10 +0000
+Subject: [PATCH 1/2] lkl: accept x86_64-linux-musl as an LLVM target
+
+The LLVM path of Makefile.autoconf maps only x86_64-linux-gnu and
+x86_64-unknown-freebsd to an output format, so a build for musl stops
+with "Unsupported LLVM target x86_64-linux-musl". The object format is
+the same ELF64 x86-64 as for glibc.
+
+Reproducer: make -C tools/lkl LLVM=1 CROSS_COMPILE=x86_64-linux-musl
+SYSROOT=MUSL-SYSROOT; without the patch make stops at the autoconf step.
+---
+ tools/lkl/Makefile.autoconf | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tools/lkl/Makefile.autoconf b/tools/lkl/Makefile.autoconf
+index 421a09081..3249ca52c 100644
+--- a/tools/lkl/Makefile.autoconf
++++ b/tools/lkl/Makefile.autoconf
+@@ -149,7 +149,7 @@ define do_autoconf_gnu
+ endef
+ 
+ define llvm_target_to_ld_fmt
+-  $(if $(filter $(CROSS_COMPILE),x86_64-linux-gnu),elf64-x86-64,\
++  $(if $(filter $(CROSS_COMPILE),x86_64-linux-gnu x86_64-linux-musl),elf64-x86-64,\
+     $(if $(filter $(CROSS_COMPILE),x86_64-unknown-freebsd),elf64-x86-64-freebsd, \
+     $(error Unsupported LLVM target $(CROSS_COMPILE))))
+ endef
+-- 
+2.43.0
+

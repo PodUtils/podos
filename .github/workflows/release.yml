@@ -27,6 +27,7 @@ jobs:
     with:
       targets: all
       unkernel: true
+      lkl: true
       release: false
 
   images:

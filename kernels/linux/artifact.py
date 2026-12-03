@@ -8,8 +8,9 @@ OUT is the output directory of the target; its .config copy is OUT/config.
 Each file gets a role and the name of its release asset
 (kernels/release-assets.sh: TARGET-NAME, a .deb keeps its name). Roles:
 kernel (the boot image), kernel_elf (a vmlinux beside it), kconfig,
-package (a .deb), buildinfo. LINKING is "static" for a program that runs
-on the host (a UML binary) and "none" for a kernel image.
+package (a .deb), buildinfo; for LKL library (liblkl.a) and headers.
+LINKING is "static" for code that runs on the host (a UML binary, LKL)
+and "none" for a kernel image.
 Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
 """
 
@@ -47,6 +48,10 @@ def sha256(path):
 
 
 def role(name, boot):
+    if name.endswith(".a"):
+        return "library"
+    if name == "headers.tar.gz":
+        return "headers"
     if name == boot:
         return "kernel"
     if name == "vmlinux":

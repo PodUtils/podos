@@ -30,7 +30,7 @@ commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
 	return "$rc"
 }
 
-for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/targets/*.env; do
+for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/lkl/pin.env kernels/linux/targets/*.env; do
 	# Each file is a plain list of NAME=VALUE lines (and comments).
 	urls=$(grep -E '^[A-Z0-9_]+_URL=' "$f" | sed 's/^[A-Z0-9_]*_URL=//')
 	kind=$(sed -n 's/^SRC_KIND=//p' "$f")
@@ -45,10 +45,11 @@ for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/targets/*.
 			fail=1
 		fi
 	done
-	repo=$(sed -n 's/^UNKERNEL_REPO=//p' "$f")
-	if [ -n "$repo" ]; then
-		c=$(sed -n 's/^UNKERNEL_COMMIT=//p' "$f")
+	for p in UNKERNEL LKL; do
+		repo=$(sed -n "s/^${p}_REPO=//p" "$f")
+		[ -n "$repo" ] || continue
+		c=$(sed -n "s/^${p}_COMMIT=//p" "$f")
 		if commit_ok "$repo" "$c"; then echo "pin: $f: $repo $c: ok"; else echo "check-pins: $f: no commit $c in $repo" >&2; fail=1; fi
-	fi
+	done
 done
 exit "$fail"

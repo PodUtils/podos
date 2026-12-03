@@ -77,6 +77,20 @@ A UML kernel prints one fixed line in the kernel log (patch
 Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
 `seccomp=on`, which is for trusted images only.
 
+## The LKL library
+
+`lkl/build.sh` builds the Linux Kernel Library of `lkl/linux` at the
+commit of `lkl/pin.env` (Linux 6.18.0) for x86_64 musl with the pinned
+LLVM, `HZ=100` (`lkl/lkl.config`), against a musl sysroot of the pinned
+Debian snapshot. Patches `lkl/patches/0001` (accept the target
+`x86_64-linux-musl`) and `0002` (`sys/types.h` in `lkl.h`) make the musl
+build work. The smoke test links `lkl/smoke.c` static against `liblkl.a`,
+boots LKL in the process and calls `getpid` (pid 1). The release has
+`lkl-liblkl.a` (no debug info), `lkl-headers.tar.gz`, `lkl-config`,
+`lkl-BUILDINFO.txt` and `lkl-artifact.json` (roles `library`, `headers`;
+`linking` `static`). No `liblkl.so`. A consumer links with
+`clang --target=x86_64-linux-musl -static ... liblkl.a`.
+
 ## Smoke test of the unkernel bundle
 
 `unkernel/smoke/smoke.sh` boots the bundle with the Debian image under Node
