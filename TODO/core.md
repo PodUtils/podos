@@ -842,7 +842,7 @@ bundle: `unkernel.wasm`
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -870,7 +870,7 @@ initcall; the boot check of `uml` and `uml-smp` requires the line.
 Applied on 2026-12-03: `uml` printed `UML userspace mode: ptrace, ncpus 1`
 and `uml-smp` printed `UML userspace mode: seccomp, ncpus 2`; both passed
 the boot check, and the manifests are right (`uml-smp`: `linking` static,
-`vcpus_max` 8). Left: the release.
+`vcpus_max` 8).
 
 ## Prove
 
@@ -879,6 +879,14 @@ kernels/linux/build.sh uml-smp all   # boot check: kernel log: UML userspace mod
 scripts/verify-release.sh TAG        # TARGET-artifact.json in SHA256SUMS
 ```
 
+## Done
+
+2026-12-03. Release `podos-20261203-ac8389b` (run 47028425485) holds `TARGET-artifact.json` of each Linux target and
+of LKL, each listed in `SHA256SUMS` (signed). `uml-smp-artifact.json`
+(`9ea7bdf4...`) and `uml-smp-linux` (`76af2c71...`) are byte-identical to
+the build on the session host. The boot checks of `uml` and `uml-smp` in
+CI required the mode line. `scripts/verify-release.sh` passed (55 files).
+
 # T-018: An opt-in uml-smp variant with BBRv3 (GitHub #4)
 
 **Source:** GitHub #4
@@ -886,7 +894,7 @@ scripts/verify-release.sh TAG        # TARGET-artifact.json in SHA256SUMS
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -914,13 +922,21 @@ Applied on 2026-12-03: the 13 kernel commits of the branch
 (`c1c3d01e3a90..5dee74110da3`) apply to Linux 7.3.7; `0009` needed a new
 context line in `tcp_disconnect()`. `uml-smp-bbr3` passed the boot check
 on the session host (`bbr3` in `tcp_available_congestion_control`, mode
-line `seccomp, ncpus 2`). Left: the release.
+line `seccomp, ncpus 2`).
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-smp-bbr3 all
 ```
+
+## Done
+
+2026-12-03. Release `podos-20261203-ac8389b` (run 47028425485) holds `uml-smp-bbr3-linux` (`a208643c...`) and its
+manifest. Its boot check in CI found `bbr3` in
+`tcp_available_congestion_control` and the seccomp mode line. The default
+of every other target stays `bbr` (BBR v1). podvm measures it before any
+default change (call C4).
 
 # T-019: A static LKL library for musl (GitHub #4)
 
@@ -929,7 +945,7 @@ kernels/linux/build.sh uml-smp-bbr3 all
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -959,10 +975,19 @@ stripped `liblkl.a` (20 MB) and the released headers, booted LKL and
 printed `lkl-getpid 1`. `kernels.yml` builds it (input `lkl`), and
 `release.yml` publishes it. Not measured: the syscall-rewrite path of the
 kit (148.65 ns); a plain `lkl_sys_getpid` took 0.8 to 8.9 us on the
-session host under load. Left: the release.
+session host under load.
 
 ## Prove
 
 ```sh
 kernels/lkl/build.sh all   # smoke: a static musl program boots LKL
 ```
+
+## Done
+
+2026-12-03. Release `podos-20261203-ac8389b` (run 47028425485) holds `lkl-liblkl.a` (`bdf9d298...`),
+`lkl-headers.tar.gz`, `lkl-config`, `lkl-BUILDINFO.txt` and
+`lkl-artifact.json`; every file is byte-identical between CI and the
+session host. The CI smoke test passed. Reproducibility needed a build
+without debug info (the build ID of `lkl.o` hashed it) and `RUSTC` naming
+no tool. `gh attestation verify` passed on `lkl-artifact.json`.

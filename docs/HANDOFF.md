@@ -6,8 +6,9 @@ immediately.
 ## Current state (2026-12-03)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
-  five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`
-  and `uml-smp`. `kernels/README.md` describes the targets, the checks and
+  five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
+  `uml-smp` and `uml-smp-bbr3`, and the LKL library (`kernels/lkl/`).
+  `kernels/README.md` describes the targets, the checks and
   the patch series. Every guest kernel builds netfilter in.
 * `images/` builds the `agent-box` and `host` images (Debian 13 from a
   pinned snapshot) as OCI, erofs and ext4 (`ext4.zst`), with a trust check,
@@ -41,10 +42,13 @@ immediately.
   comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
   --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
   writes (#2 has the label `confirmed`).
-* Release `podos-20261203-8be3e85` (`release.yml`) holds every kernel
-  target, the unkernel bundle and both images; `scripts/verify-release.sh`
+* Release `podos-20261203-ac8389b` (`release.yml`) holds every kernel
+  target with its `artifact.json`, the unkernel bundle, the LKL library and
+  both images; `scripts/verify-release.sh`
   passed on it. Dispatch `release.yml` for the next full release; it
-  publishes only when every build, check and rung passes.
+  publishes only when every build, check and rung passes. If its Release
+  step gets HTTP 403 "Resource not accessible by integration" (it did twice
+  on 2026-12-03, then stopped), dispatch a new run later.
   `kernels-20261202-656c3b3` was the first kernel-only release of #2.
 * Amend #4 (the answer to `PodUtils/podvm#728`) the same way as #2.
 * podvm sends each kwemu (JIT) patch through `PodUtils/podvm#717` or a
