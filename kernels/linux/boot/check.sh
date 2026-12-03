@@ -28,7 +28,7 @@ native-x86_64) triple=x86_64-linux-musl
 	qemu=(qemu-system-x86_64 -M pc -cpu max) console=ttyS0 ;;
 native-arm64) triple=aarch64-linux-musl
 	qemu=(qemu-system-aarch64 -M virt -cpu max) console=ttyAMA0 ;;
-uml | uml-smp) triple=x86_64-linux-musl
+uml | uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
 	# UML runs as an ordinary process: no QEMU, no virtio, no THP.
 	qemu=() console= ;;
 pvm-host) triple=x86_64-linux-musl
@@ -84,6 +84,9 @@ uml*)
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		>"$dir/root/checks"
+	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
+	[ "$target" != uml-smp-bbr3 ] ||
+		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
 	;;
 esac
 if [ "$target" = pvm-host ]; then
@@ -109,7 +112,7 @@ fi
 case "$target" in
 uml) timeout "$timeout_s" "$image" mem=512M initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
 	"$vec" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
-uml-smp) timeout "$timeout_s" "$image" mem=512M ncpus=2 seccomp=on initrd="$dir/init.cpio.gz" \
+uml-smp | uml-smp-bbr3) timeout "$timeout_s" "$image" mem=512M ncpus=2 seccomp=on initrd="$dir/init.cpio.gz" \
 	con0=fd:0,fd:1 con=null "$vec" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 *) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
@@ -129,7 +132,7 @@ fi
 # (patch linux-7.3.7/0005); podvm reads it from /dev/kmsg.
 case "$target" in
 uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
-uml-smp) mode_line="UML userspace mode: seccomp, ncpus 2" ;;
+uml-smp | uml-smp-bbr3) mode_line="UML userspace mode: seccomp, ncpus 2" ;;
 *) mode_line="" ;;
 esac
 if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/console.log"; then

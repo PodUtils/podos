@@ -910,6 +910,12 @@ that do not apply. Add target `uml-smp-bbr3` (fragments of `uml-smp` plus
 `CONFIG_TCP_CONG_BBR3=y`, default stays `bbr`), and a boot check that
 `net.ipv4.tcp_available_congestion_control` lists `bbr3`.
 
+Applied on 2026-12-03: the 13 kernel commits of the branch
+(`c1c3d01e3a90..5dee74110da3`) apply to Linux 7.3.7; `0009` needed a new
+context line in `tcp_disconnect()`. `uml-smp-bbr3` passed the boot check
+on the session host (`bbr3` in `tcp_available_congestion_control`, mode
+line `seccomp, ncpus 2`). Left: the release.
+
 ## Prove
 
 ```sh
