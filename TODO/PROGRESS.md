@@ -21,8 +21,8 @@ the current state only; git keeps the history.
 * `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.86.0`.
 * GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
   to T-007 through T-012, T-015 and T-016, all done. GitHub #4 (COORD-003
-  to podvm, the answer to `PodUtils/podvm#728`) maps to T-017 to T-019,
-  all done.
+  to podvm, the answer to `PodUtils/podvm#728`) is closed: T-017 to
+  T-019 are done.
 
 ## Work order
 
@@ -30,7 +30,7 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-No entry is open. New asks of podvm (#2, #4) and podinit (#3) come first.
+No entry is open. New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
