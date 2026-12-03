@@ -46,9 +46,9 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 
 umask 077
-pin=22d1a7557c982b8eb5bef5b8c0e030f5ac54f6ef
-watch_sha=14702c073ba50d68572531f29dbbc10b366b25216ef69658da385ac60d4e9391
-watch_test_sha=ff8d8a3d6ebbbde57135e174ee93b0330c237f611f479451f76e1173280a7568
+pin=ccfca29070521af2dfc9c9be78b740c8642e022d
+watch_sha=f3a1ab33dad40e155d329f73cd0684476cf1a4ecfed5558e35170ba1abdf4556
+watch_test_sha=a2fb02626906be7de3af08aa4a76617299f2d1cee2cc063f2556e9fed421ae62
 runs_sha=80754a64ba6281d7b0e03d59932bf6a7fe93aaab956bda907315854d81d13d36
 watcher_dir=.work/podcrates-agent/$pin
 

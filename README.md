@@ -32,7 +32,7 @@ to T-006 are open).
 ## Relationship to PodUtils
 
 * `PodUtils/podcrates`: shared tooling, installer core, release verification
-  (`pod-release`), and watchers (`v0.86.0`).
+  (`pod-release`), and watchers (`v0.88.0`).
 * `PodUtils/podvm`: selects the execution rung (native host rung, KVM, UML,
   TCG) to run `podos` artifacts.
 * `PodUtils/podinit`: installs `podos` on root hosts via `podinit adopt` and

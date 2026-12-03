@@ -26,7 +26,7 @@ immediately.
   proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
   build needs root; arm64 images build on GitHub's arm64 runner.
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
-  `v0.86.0` (commit `22d1a7557c982b8eb5bef5b8c0e030f5ac54f6ef`).
+  `v0.88.0` (commit `ccfca29070521af2dfc9c9be78b740c8642e022d`).
 
 ## Open GitHub issues
 
@@ -72,7 +72,7 @@ immediately.
 
 ## Relevant upstream crates and sibling references
 
-* `PodUtils/podcrates` (`v0.86.0`): `pod-todo`, `pod-release` (Sigstore
+* `PodUtils/podcrates` (`v0.88.0`): `pod-todo`, `pod-release` (Sigstore
   `SHA256SUMS.sigstore.json` verification), `pod-lab`.
 * `PodUtils/podvm#715`: proposed `--podvm-tier host` and rung benchmarks.
 * `PodUtils/podinit#4`, `#5`, `#6`, `#7`: host convergence, tuning formulas,

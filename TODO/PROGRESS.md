@@ -21,7 +21,7 @@ the current state only; git keeps the history.
 * The owner ruled on 2026-12-03 that every kernel, image and hypervisor
   of PodUtils belongs to podos. GitHub #5 (COORD-004 to all) tells the
   siblings; T-021 to T-023 take over QEMU and Cloud Hypervisor.
-* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.86.0`.
+* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.88.0`.
 * GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
   to T-007 through T-012, T-015 and T-016, all done. GitHub #4 (COORD-003
   to podvm, the answer to `PodUtils/podvm#728`) is closed: T-017 to

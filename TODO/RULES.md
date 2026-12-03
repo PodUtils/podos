@@ -140,7 +140,7 @@ is no `XL`: split larger work into two entries.
 | --- | --- |
 | `report` | An external report, or a request of a user or a tester. |
 | `coord` | A message between sessions (`COORD-NNN: subject (to OTHER)`). |
-| `request` | A workflow dispatch request (`[gh action] requested ...`). |
+| `request` | A request to a service of the fleet: a workflow dispatch (`[gh action] requested ...`) or a test machine (`[test machine] requested: ...`, `docs/maintenance.md`). It holds no entry and closes on its release. |
 | `deferred` | An issue deferred by its author (`[DEFERRED] ...`). |
 | `tracker` | A tracker issue listing asks of a project. |
 | `reference` | A reference capture that holds no work (`[Reference] ...`). |
