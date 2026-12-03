@@ -991,3 +991,49 @@ kernels/lkl/build.sh all   # smoke: a static musl program boots LKL
 session host. The CI smoke test passed. Reproducibility needed a build
 without debug info (the build ID of `lkl.o` hashed it) and `RUSTC` naming
 no tool. `gh attestation verify` passed on `lkl-artifact.json`.
+
+# T-020: A post-quantum co-signature of the release SHA256SUMS
+
+**Source:** PodUtils/podcrates#294 (a cross-project audit of the owner's
+account, 2026-12-03)
+**Category:** release
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+PodUtils/podcrates#294 asks for a post-quantum co-signature of each
+release `SHA256SUMS` (`SHA256SUMS.pqsig`, SLH-DSA-SHA2-128s or ML-DSA-87)
+beside the keyless Sigstore signature, in the release workflows of
+static-pkgs and podos. podcrates adds the verification to `pod-release`
+(`PodUtils/podcrates@T-830`) and wires the co-signing into the workflows of PodUtils.
+
+## Premise
+
+Read on 2026-12-03. The same audit asks for ChaCha20-Poly1305, AES and
+WireGuard in the podos kernels: release `podos-20261203-ac8389b` already
+builds WireGuard and `CRYPTO_LIB_CHACHA20POLY1305` into every target and
+`CRYPTO_LIB_AES_ARCH` into the native targets; the AEAD template
+`CRYPTO_CHACHA20POLY1305` serves only IPsec and kTLS, which no target
+uses. So only the co-signature is left.
+
+## Approach
+
+When `pod-release` verifies `SHA256SUMS.pqsig`, take its signing step (or
+its reusable workflow, pinned by tag) into the publish job of
+`release.yml`, publish `SHA256SUMS.pqsig` and its public key, and verify
+it in `scripts/verify-release.sh`.
+
+## Prove
+
+```sh
+scripts/verify-release.sh TAG   # the Sigstore signature and the PQ co-signature hold
+```
+
+## Start condition
+
+A tagged release of PodUtils/podcrates whose `pod-release` verifies
+`SHA256SUMS.pqsig`, and a signing key that the release workflow can use
+without a secret in a file of this repository.

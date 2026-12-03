@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**19 entries: 0 open, 0 partial, 0 blocked, 19 done.**
+**20 entries: 1 open, 0 partial, 0 blocked, 19 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 11 | 11 |
-| P2 | 0 | 0 | 0 | 5 | 5 |
+| P2 | 1 | 0 | 0 | 5 | 6 |
 | P3 | 0 | 0 | 0 | 3 | 3 |
-| **All** | 0 | 0 | 0 | 19 | 19 |
+| **All** | 1 | 0 | 0 | 19 | 20 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -59,3 +59,4 @@ There is no `XL`: split larger work into two entries.
 | [T-017](core.md) | P1 | S | M1 | feature | done | A manifest per kernel target and the UML mode line (GitHub #4) |
 | [T-018](core.md) | P2 | M | M1 | feature | done | An opt-in uml-smp variant with BBRv3 (GitHub #4) |
 | [T-019](core.md) | P3 | M | M1 | feature | done | A static LKL library for musl (GitHub #4) |
+| [T-020](core.md) | P2 | S | M3 | release | open | A post-quantum co-signature of the release SHA256SUMS |

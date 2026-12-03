@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 19 entries: 0 open, 0 partial, 0 blocked, 19 done.
+`TODO/INDEX.md` holds 20 entries: 1 open, 0 partial, 0 blocked, 19 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -30,7 +30,11 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-No entry is open. New asks of podvm (#2) and podinit (#3) come first.
+1. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+   It waits for its start condition (a `pod-release` of podcrates that
+   verifies it).
+
+New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
