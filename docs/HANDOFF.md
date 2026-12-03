@@ -36,7 +36,7 @@ immediately.
 | --- | --- | --- |
 | #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
 | #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
-| #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-022, T-023 |
+| #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-022, T-023, T-024 |
 | #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 
 ## Talk with podvm on GitHub #2

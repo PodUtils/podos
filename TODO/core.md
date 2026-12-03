@@ -1169,3 +1169,40 @@ the green run, then the release.
 ```sh
 hypervisors/cloud-hypervisor/build.sh amd64   # static binary, --version
 ```
+
+# T-024: Firecracker built from source by podos (GitHub #5)
+
+**Source:** GitHub #5
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Firecracker is a hypervisor (a virtual machine monitor), so under the
+ruling of 2026-12-03 it belongs to podos. `catalog/tools.toml` of
+PodUtils/static-pkgs lists it as wanted (asked by its survey T-015), and
+the `pvm-guest` target of podos boots under it (GitHub #1).
+
+## Premise
+
+Read `catalog/tools.toml` of static-pkgs at `ac2ddc6` on 2026-12-03:
+`firecracker` is wanted, with no package. Firecracker is Rust
+(Apache-2.0), and upstream builds static musl binaries for x86_64 and
+aarch64.
+
+## Approach
+
+Build the pinned tag from source as `hypervisors/cloud-hypervisor/` does
+(pinned Rust, the musl sysroot, ld.lld, arm64 as a cross build), with
+`firecracker` and `jailer`; check each on its host, and on amd64 with KVM
+boot `pvm-guest-vmlinux` (virtio-mmio, 8250, i8042) to the root mount.
+
+## Prove
+
+```sh
+hypervisors/firecracker/build.sh amd64
+hypervisors/firecracker/check.sh DIR amd64
+```
