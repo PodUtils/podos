@@ -51,7 +51,8 @@ New asks of podvm (#2) and podinit (#3) come first.
 * Q2 (2026-12-03): `POST /repos/PodUtils/podos/releases` of the Release
   step answers HTTP 403 "Resource not accessible by integration" since at
   least 14:25 UTC: release runs 47126470772 and 47143203967 (each with a
-  re-run) and the publish run 47161065443 (6 tries from 17:30 to 18:00).
+  re-run) and the publish runs 47161065443 (6 tries from 17:30 to 18:00)
+  and 47206093717 (6 tries, to about 21:30).
   The same `GITHUB_TOKEN` (`contents: write`) writes attestations and the
   cosign signature in the same job, and issue-sync writes issues. The last
   release that GitHub took was at 05:05 UTC. Is a setting of the
