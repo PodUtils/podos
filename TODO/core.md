@@ -791,7 +791,7 @@ reads `LLD 22.1.8` with no hash.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -818,10 +818,19 @@ bundle in the next release.
 
 Applied on 2026-12-02: a local build (`KW_VK=0 KW_VA=0`) passed every
 smoke check, with `kw.cache=build: pass` (the kernel reports 2^15 sets,
-896K ops, 256K tenured). Left: the release.
+896K ops, 256K tenured).
 
 ## Prove
 
 ```sh
 KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all   # smoke: kw.cache=build: pass
 ```
+
+## Done
+
+2026-12-03. Release `podos-20261203-8be3e85` (run 46996226963) holds the
+bundle: `unkernel.wasm`
+`fd5d8756e24d4cefb052221e18088bb0837e98b0b85929e56ada6c9e2647ce75`,
+`distros.json` `db8afda8...` (`abi` 5), the same `alpine.erofs` and
+`debian.erofs`. Its smoke test in CI passed `kw.cache=build`.
+`scripts/verify-release.sh` passed on the release.

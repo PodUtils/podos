@@ -40,7 +40,7 @@ immediately.
   comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
   --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
   writes (#2 has the label `confirmed`).
-* Release `podos-20261202-3faa81e` (`release.yml`) holds every kernel
+* Release `podos-20261203-8be3e85` (`release.yml`) holds every kernel
   target, the unkernel bundle and both images; `scripts/verify-release.sh`
   passed on it. Dispatch `release.yml` for the next full release; it
   publishes only when every build, check and rung passes.

@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 16 entries: 1 open, 0 partial, 0 blocked, 15 done.
+`TODO/INDEX.md` holds 16 entries: 0 open, 0 partial, 0 blocked, 16 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -13,7 +13,7 @@ the current state only; git keeps the history.
   gate (`scripts/check.sh`) and the pin check on each push. `images/`
   builds the `agent-box` and `host` images (T-005). `release.yml`
   publishes one release of everything with the cross-rung check (T-006):
-  `podos-20261202-3faa81e`, images on `ghcr.io/podutils/podos`.
+  `podos-20261203-8be3e85` (the latest), images on `ghcr.io/podutils/podos`.
 * GitHub #1 (transferred from `PodUtils/podcrates#278`) is closed: T-002
   through T-006, T-013 and T-014 are done. `docs/design.md` holds the design (T-002). GitHub #3
   (COORD-002 to podinit) asks podinit to confirm the image layout (T-005).
@@ -29,7 +29,7 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-016 (P1, M1): The unkernel bundle with `kw.cache=` of kwemu (GitHub #2).
+No entry is open. New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
