@@ -38,12 +38,12 @@ cc_musl=("$llvm/bin/clang" --target=x86_64-linux-musl "--sysroot=$sr" -resource-
 	-static -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none)
 
 step_toolchain() {
-	local f d t sums="$MUSL_DEV_SHA256 $SYSROOT_LINUX_LIBC_DEV_SHA256 $LLVM_SHA256"
+	local f d t sums="$MUSL_DEV_AMD64_SHA256 $SYSROOT_LINUX_LIBC_DEV_SHA256 $LLVM_SHA256"
 	ensure_tools "$tools"
 	[ "$(cat "$sr/.podos-sums" 2>/dev/null)" = "$sums" ] && return 0
 	log "musl sysroot: musl-dev, linux-libc-dev, compiler-rt"
 	rm -rf "$sr" "$sr.tmp" && mkdir -p "$sr.tmp/x"
-	f="$(fetch "$MUSL_DEV_URL" "$MUSL_DEV_SHA256")"
+	f="$(fetch "$MUSL_DEV_AMD64_URL" "$MUSL_DEV_AMD64_SHA256")"
 	dpkg-deb -x "$f" "$sr.tmp/x" || die "cannot unpack $f"
 	f="$(fetch "$SYSROOT_LINUX_LIBC_DEV_URL" "$SYSROOT_LINUX_LIBC_DEV_SHA256")"
 	dpkg-deb -x "$f" "$sr.tmp/x" || die "cannot unpack $f"
@@ -143,7 +143,7 @@ step_dist() {
 		echo "lkl $LKL_REPO commit $LKL_COMMIT"
 		(cd "$here" && sha256sum pin.env lkl.config smoke.c patches/*.patch)
 		"$llvm/bin/clang" --version | head -1
-		echo "musl-dev ${MUSL_DEV_URL##*/} sha256 $MUSL_DEV_SHA256"
+		echo "musl-dev ${MUSL_DEV_AMD64_URL##*/} sha256 $MUSL_DEV_AMD64_SHA256"
 		[ -f "$work/smoke.txt" ] && cat "$work/smoke.txt"
 	} >"$out/BUILDINFO.txt"
 	python3 -I "$repo/kernels/linux/artifact.py" "$out" lkl "$(make -s -C "$src" kernelversion)" \

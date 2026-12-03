@@ -9,6 +9,29 @@ publishes it.
 | Directory | What | Entry |
 | --- | --- | --- |
 | `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, the firmware data | T-021 |
+| `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
+
+## cloud-hypervisor/
+
+```sh
+hypervisors/cloud-hypervisor/build.sh amd64   # or arm64, on an x86_64 host
+hypervisors/cloud-hypervisor/check.sh DIR ARCH  # on a host of ARCH
+```
+
+`build.sh` fetches the tag of `pin.env` and checks its commit, and builds
+it with the Rust of `pin.env` (rustup) for `ARCH-unknown-linux-musl` with
+the features of the static release of upstream. Rust brings its own musl
+crt and `libc.a`; the C code of the crates (ring) compiles with the pinned
+clang against `musl-dev` of the pinned Debian snapshot; the pinned
+`ld.lld` links; rustc strips the symbols and maps the host paths away.
+The pinned LLVM is an x86_64 build, so arm64 is a cross build. `check.sh`
+runs on a host of ARCH: both binaries are static and report the version,
+and on amd64 with a writable `/dev/kvm` `cloud-hypervisor` boots
+`pvm-guest-vmlinux` of a podos release (by its SHA-256) to the root mount.
+
+Assets: `cloud-hypervisor-55.0-linux-ARCH.tar.gz` (`./bin/cloud-hypervisor`,
+`./bin/ch-remote`), `cloud-hypervisor-55.0.tar.xz` (the source at the tag).
+Cloud Hypervisor is Apache-2.0 AND BSD-3-Clause.
 
 ## qemu/
 

@@ -52,4 +52,23 @@ for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/lkl/pin.env kern
 		if commit_ok "$repo" "$c"; then echo "pin: $f: $repo $c: ok"; else echo "check-pins: $f: no commit $c in $repo" >&2; fail=1; fi
 	done
 done
+# The hypervisors (hypervisors/*/pin.env): each tarball and signature URL,
+# and each pinned commit of a git source.
+for f in hypervisors/*/pin.env; do
+	for u in $(grep -E '^[A-Z0-9_]+_(TARBALL|SIGNATURE)=' "$f" | sed 's/^[A-Z0-9_]*=//'); do
+		if head_ok "$u"; then echo "pin: $f: $u: ok"; else echo "check-pins: $f: $u does not answer 200" >&2; fail=1; fi
+	done
+	for p in $(grep -oE '^[A-Z0-9_]+_COMMIT=' "$f" | sed 's/_COMMIT=$//'); do
+		r=$(sed -n "s/^${p}_REPO=//p" "$f")
+		c=$(sed -n "s/^${p}_COMMIT=//p" "$f")
+		t=$(sed -n "s/^${p}_REF=//p" "$f")
+		[ -n "$r" ] || continue
+		if [ -n "$t" ]; then
+			# A tag pin: the peeled commit of the tag (git ls-remote also works
+			# on a server of dumb HTTP, which cannot fetch by commit).
+			got=$(git ls-remote "$r" "refs/tags/$t^{}" "refs/tags/$t" 2>/dev/null | sort -k2 | tail -1 | cut -f1)
+			if [ "$got" = "$c" ]; then echo "pin: $f: $r $t = $c: ok"; else echo "check-pins: $f: $t of $r is ${got:-missing}, not $c" >&2; fail=1; fi
+		elif commit_ok "$r" "$c"; then echo "pin: $f: $r $c: ok"; else echo "check-pins: $f: no commit $c in $r" >&2; fail=1; fi
+	done
+done
 exit "$fail"

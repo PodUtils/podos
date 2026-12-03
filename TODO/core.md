@@ -1133,7 +1133,7 @@ hypervisors/qemu/build.sh amd64 pcid
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1154,6 +1154,15 @@ Build the pinned tag from source with a pinned Rust toolchain for
 `--locked`; check `--version` and the static check; boot the `pvm-guest`
 or `native-x86_64` kernel of podos under it where `/dev/kvm` exists; and
 publish it with an `artifact.json`.
+
+Started on 2026-12-03: `hypervisors/cloud-hypervisor/` builds v55.0 with
+Rust 1.99.1, the pinned clang for the C code of `ring` against `musl-dev`
+of the pinned snapshot (pins moved to `kernels/toolchain.env`, shared with
+LKL), and the pinned `ld.lld`; arm64 is a cross build. On the session host
+both architectures built static, and the amd64 `cloud-hypervisor` and
+`ch-remote` report v55.0. `hypervisors.yml` builds both and checks each on
+its own host (with a boot of `pvm-guest-vmlinux` under KVM on amd64). Next:
+the green run, then the release.
 
 ## Prove
 
