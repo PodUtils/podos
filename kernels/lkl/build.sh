@@ -94,11 +94,12 @@ step_source() {
 
 make_lkl() {
 	# The kernel part of liblkl.a takes the time, user and host of the
-	# banner from these variables: the same bytes on each host.
+	# banner from these variables: the same bytes on each host. RUSTC and
+	# BINDGEN name no tool, so the rustc of the host does not reach .config.
 	KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION=1 \
 		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$LKL_EPOCH")" \
 		make -C "$src/tools/lkl" -j"$jobs" LLVM="$llvm/bin/" CROSS_COMPILE=x86_64-linux-musl \
-		SYSROOT="$sr" KCONFIG=podos_defconfig \
+		SYSROOT="$sr" KCONFIG=podos_defconfig RUSTC=podos-no-rustc BINDGEN=podos-no-bindgen \
 		LDFLAGS="-resource-dir $sr/clang -rtlib=compiler-rt -unwindlib=none -static -fuse-ld=lld" "$@"
 }
 
@@ -107,6 +108,7 @@ step_lib() {
 	log "liblkl.a (JOBS=$jobs)"
 	make_lkl "$src/tools/lkl/liblkl.a"
 	grep -qx 'CONFIG_HZ=100' "$src/.config" || die "the LKL .config has no CONFIG_HZ=100"
+	grep -qx 'CONFIG_DEBUG_INFO_NONE=y' "$src/.config" || die "the LKL .config builds debug info"
 }
 
 step_smoke() {
@@ -117,7 +119,12 @@ step_smoke() {
 		die "the smoke program is not static"
 	line="$(timeout 120 "$bin" 2>"$work/smoke.log" | grep '^lkl-getpid ' || true)"
 	case "$line" in
-	"lkl-getpid 1 "*) echo "smoke: $line (pid 1, ns per call): pass" | tee "$work/smoke.txt" ;;
+	"lkl-getpid 1 "*)
+		# The time per call varies with the host: the log keeps it, the
+		# dist files do not.
+		echo "smoke: $line (pid 1, ns per call): pass"
+		echo "smoke: getpid through LKL gives pid 1: pass" >"$work/smoke.txt"
+		;;
 	*) tail -n 20 "$work/smoke.log" >&2; die "smoke: no line \"lkl-getpid 1\" (got '${line:-none}')" ;;
 	esac
 }
@@ -125,6 +132,8 @@ step_smoke() {
 step_dist() {
 	local inc="$src/tools/lkl/include"
 	rm -rf "$out" && mkdir -p "$out"
+	# No debug info: the host library part (tools/lkl, -g) holds the
+	# build path in it.
 	"$llvm/bin/llvm-strip" --strip-debug -o "$out/liblkl.a" "$src/tools/lkl/liblkl.a"
 	"$llvm/bin/llvm-ranlib" -D "$out/liblkl.a"
 	tar -C "$inc" --sort=name --mtime="@$LKL_EPOCH" --owner=0 --group=0 --numeric-owner \
