@@ -33,6 +33,7 @@ that apply to each session.
 | 2026-12-01 | Record archive | Keep all done entries in their area files until `pod-todo` implements `todo archive` (`PodUtils/podcrates@T-1696`). |
 | 2026-12-01 | Q26: PodUtils distribution (GitHub #1) | The owner ruled on `PodUtils/podcrates` Q26 that the PodUtils distribution proposal (`PodUtils/podcrates#278`, transferred to `PodUtils/podos#1`) is its own sibling project (`PodUtils/podos`). `PodUtils/podcrates@T-1671` waits on this repository. |
 | 2026-12-03 | Ownership of the distribution | "all kernels, distros, os, hypervisors are build & belong to podos" (the owner, 2026-12-03). podos builds and releases every kernel (the Linux targets, UML, LKL, the unkernel bundle), every distribution image and OS image, and every hypervisor and emulator of PodUtils (QEMU with its user-mode emulators and variants, Cloud Hypervisor). Sibling repositories pin the podos releases and build none of these. Supersedes call C2. |
+| 2026-12-03 | Q1: release 403 | The session holds the owner's admin account with all permissions; the HTTP 403 "Resource not accessible by integration" of the Release step is probably a transient fault of GitHub. The step tries again (`release.yml`). |
 
 ## Calls made without a ruling
 

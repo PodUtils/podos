@@ -48,14 +48,4 @@ New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
-* Q1 (2026-12-03): the Release step of `release.yml` got HTTP 403
-  "Resource not accessible by integration" on `POST /repos/PodUtils/podos/releases`
-  in runs 47017884468 and 47126470772 (each also on a re-run), and
-  succeeded in runs 46996226963 and 47028425485. The same account
-  dispatched each run, the job has `contents: write`, and the repository
-  has no ruleset. Is an organization or repository setting (Actions
-  workflow permissions, release or tag rules) blocking release creation
-  by `GITHUB_TOKEN` at times? Recommendation: let `GITHUB_TOKEN` of
-  `release.yml` create releases. Until then podos dispatches a new run
-  when the step fails; the build artifacts of a failed run stay valid for
-  checks.
+None is open.

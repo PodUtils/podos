@@ -171,8 +171,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "$TAG" --notes-file assets/RELEASE-NOTES.md assets/*
+          set -u
+          # GitHub answers the create at times with HTTP 403 "Resource not
+          # accessible by integration" (TODO/PROGRESS.md, Q1: a transient
+          # fault). Try again after a pause; when an earlier try made the
+          # release, upload the assets that are missing.
+          n=1
+          until gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$TAG" --notes-file assets/RELEASE-NOTES.md assets/*; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber assets/* && break
+            fi
+            [ "$n" -lt 6 ] || { echo "release: the create failed 6 times" >&2; exit 1; }
+            echo "release: try $n failed; the next in $((n * 120)) s" >&2
+            sleep $((n * 120))
+            n=$((n + 1))
+          done
       - name: Images on ghcr.io
         if: inputs.ghcr
         env:

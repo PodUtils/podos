@@ -51,9 +51,10 @@ immediately.
   target with its `artifact.json`, the unkernel bundle, the LKL library and
   both images; `scripts/verify-release.sh`
   passed on it. Dispatch `release.yml` for the next full release; it
-  publishes only when every build, check and rung passes. If its Release
-  step gets HTTP 403 "Resource not accessible by integration" (it did twice
-  on 2026-12-03, then stopped), dispatch a new run later.
+  publishes only when every build, check and rung passes. Its Release
+  step tries 6 times when GitHub answers HTTP 403 "Resource not accessible
+  by integration" (a transient fault, ruling Q1 of 2026-12-03); after 6,
+  dispatch a new run later.
   `kernels-20261202-656c3b3` was the first kernel-only release of #2.
 * #4 (the answer to `PodUtils/podvm#728`) is closed. The owner ruled on
   2026-12-03 that podos builds every kernel, image and hypervisor; #5
