@@ -80,7 +80,8 @@ export "AR_$key=$llvm/bin/llvm-ar"
 export "CFLAGS_$key=-ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$src=/build/cloud-hypervisor"
 export "CARGO_TARGET_${KEY}_LINKER=$llvm/bin/ld.lld"
 export RUSTFLAGS="-C linker-flavor=ld.lld -C link-self-contained=yes -C strip=symbols --remap-path-prefix=$src=/build/cloud-hypervisor --remap-path-prefix=$cargo_home=/cargo"
-export CARGO_INCREMENTAL=0 SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)"
+SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)"
+export CARGO_INCREMENTAL=0 SOURCE_DATE_EPOCH
 log "cargo build $CH_TAG for $triple (features $CH_FEATURES)"
 (cd "$src" && cargo "+$CH_RUST" build --locked --release --target "$triple" --features "$CH_FEATURES" \
 	--target-dir "$target" --bin cloud-hypervisor --bin ch-remote)
