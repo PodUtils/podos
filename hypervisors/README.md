@@ -10,6 +10,7 @@ publishes it.
 | --- | --- | --- |
 | `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, the firmware data | T-021 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
+| `firecracker/` | Firecracker 1.18.0 from source, static musl: `firecracker` and `jailer` | T-024 |
 
 ## cloud-hypervisor/
 
@@ -32,6 +33,19 @@ and on amd64 with a writable `/dev/kvm` `cloud-hypervisor` boots
 Assets: `cloud-hypervisor-55.0-linux-ARCH.tar.gz` (`./bin/cloud-hypervisor`,
 `./bin/ch-remote`), `cloud-hypervisor-55.0.tar.xz` (the source at the tag).
 Cloud Hypervisor is Apache-2.0 AND BSD-3-Clause.
+
+## firecracker/
+
+As `cloud-hypervisor/`, with the Rust of the tag's `rust-toolchain.toml`
+(1.97.0). The C code of `aws-lc-sys` and `userfaultfd-sys` compiles against
+the musl sysroot with the uapi headers (`ensure_musl_sysroot` of
+`kernels/lib.sh`), and bindgen loads the libclang of the pinned LLVM with
+that sysroot. The build script compiles the seccomp filters of Firecracker
+with the static `libseccomp` of the pinned Debian snapshot (a host tool, not
+in the binaries). `check.sh` boots `pvm-guest-vmlinux` with `--no-api` and a
+config file on amd64 with KVM. Assets: `firecracker-1.18.0-linux-ARCH.tar.gz`
+(`./bin/firecracker`, `./bin/jailer`), `firecracker-1.18.0.tar.xz`.
+Firecracker is Apache-2.0.
 
 ## qemu/
 

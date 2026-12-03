@@ -26,30 +26,16 @@ work="${PODOS_WORK:-$repo/.work/hypervisors}"
 . "$repo/kernels/lib.sh"
 . "$here/pin.env"
 case $arch in
-amd64) triple=x86_64-unknown-linux-musl ctriple=x86_64-linux-musl deb_url=$MUSL_DEV_AMD64_URL deb_sum=$MUSL_DEV_AMD64_SHA256 ;;
-arm64) triple=aarch64-unknown-linux-musl ctriple=aarch64-linux-musl deb_url=$MUSL_DEV_ARM64_URL deb_sum=$MUSL_DEV_ARM64_SHA256 ;;
+amd64) triple=x86_64-unknown-linux-musl ctriple=x86_64-linux-musl ;;
+arm64) triple=aarch64-unknown-linux-musl ctriple=aarch64-linux-musl ;;
 *) die "unknown arch $arch" 64 ;;
 esac
 [ "$(uname -m)" = x86_64 ] || die "build on an x86_64 host (the pinned LLVM is x86_64)" 64
 out="${2:-$work/cloud-hypervisor/$arch}"
 tools="$work/tools"
 llvm="$tools/llvm"
-sr="$tools/sysroot-musl-$arch"
 src="$work/cloud-hypervisor/src"
 target="$work/cloud-hypervisor/target"
-
-# The musl headers and libraries of ARCH for the C code of the crates.
-musl_sysroot() {
-	[ "$(cat "$sr/.podos-sum" 2>/dev/null)" = "$deb_sum" ] && return 0
-	log "musl sysroot $arch: ${deb_url##*/}"
-	rm -rf "$sr" "$sr.tmp" && mkdir -p "$sr.tmp/x" "$sr.tmp/usr"
-	dpkg-deb -x "$(fetch "$deb_url" "$deb_sum")" "$sr.tmp/x" || die "cannot unpack ${deb_url##*/}"
-	cp -a "$sr.tmp/x/usr/include/$ctriple" "$sr.tmp/usr/include"
-	cp -a "$sr.tmp/x/usr/lib/$ctriple" "$sr.tmp/usr/lib"
-	rm -rf "$sr.tmp/x"
-	printf '%s' "$deb_sum" >"$sr.tmp/.podos-sum"
-	mv "$sr.tmp" "$sr"
-}
 
 source_tree() {
 	if [ ! -d "$src/.git" ]; then
@@ -65,7 +51,7 @@ source_tree() {
 }
 
 ensure_tools "$tools"
-musl_sysroot
+sr="$(ensure_musl_sysroot "$tools" "$arch")"
 source_tree
 command -v rustup >/dev/null || die "no rustup"
 rustup toolchain install --profile minimal "$CH_RUST" >/dev/null
@@ -100,7 +86,7 @@ git -C "$src" archive --prefix="cloud-hypervisor-$CH_VERSION/" "$CH_COMMIT" | xz
 	(cd "$here" && sha256sum pin.env build.sh)
 	"rustc" "+$CH_RUST" --version
 	"$llvm/bin/clang" --version | head -1
-	echo "musl-dev ${deb_url##*/} sha256 $deb_sum"
+	cat "$sr/.podos-sums"; echo " (musl-dev, linux-libc-dev)"
 } >"$out/BUILDINFO.txt"
 (cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 log "artifacts in $out"

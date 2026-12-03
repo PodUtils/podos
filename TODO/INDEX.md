@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**24 entries: 3 open, 2 partial, 0 blocked, 19 done.**
+**24 entries: 2 open, 3 partial, 0 blocked, 19 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 11 | 13 |
-| P2 | 3 | 0 | 0 | 5 | 8 |
+| P2 | 2 | 1 | 0 | 5 | 8 |
 | P3 | 0 | 0 | 0 | 3 | 3 |
-| **All** | 3 | 2 | 0 | 19 | 24 |
+| **All** | 2 | 3 | 0 | 19 | 24 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -63,4 +63,4 @@ There is no `XL`: split larger work into two entries.
 | [T-021](core.md) | P1 | L | M1 | feature | partial | Static QEMU built by podos: system and user-mode emulators, qemu-img, firmware (GitHub #5) |
 | [T-022](core.md) | P2 | M | M1 | feature | open | The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #5) |
 | [T-023](core.md) | P1 | M | M1 | feature | partial | Cloud Hypervisor built from source by podos (GitHub #5) |
-| [T-024](core.md) | P2 | M | M1 | feature | open | Firecracker built from source by podos (GitHub #5) |
+| [T-024](core.md) | P2 | M | M1 | feature | partial | Firecracker built from source by podos (GitHub #5) |

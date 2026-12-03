@@ -1177,7 +1177,7 @@ hypervisors/cloud-hypervisor/build.sh amd64   # static binary, --version
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1199,6 +1199,15 @@ Build the pinned tag from source as `hypervisors/cloud-hypervisor/` does
 (pinned Rust, the musl sysroot, ld.lld, arm64 as a cross build), with
 `firecracker` and `jailer`; check each on its host, and on amd64 with KVM
 boot `pvm-guest-vmlinux` (virtio-mmio, 8250, i8042) to the root mount.
+
+Started on 2026-12-03: `hypervisors/firecracker/` builds v1.18.0 (commit
+`eaf83bb7`) with Rust 1.97.0 of the tag. It needed the uapi headers in the
+musl sysroot (now `ensure_musl_sysroot` of `kernels/lib.sh`, shared with
+Cloud Hypervisor), the libclang of the pinned LLVM for bindgen
+(`ensure_libclang`), and a pinned static `libseccomp` for the build script.
+On the session host both architectures built static, and the amd64
+`firecracker` and `jailer` report v1.18.0. `hypervisors.yml` builds and
+checks both. Next: the green run, then the release.
 
 ## Prove
 

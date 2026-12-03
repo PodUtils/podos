@@ -6,9 +6,9 @@
 #   hypervisors/release-assets.sh IN OUT
 #
 # IN holds hypervisor-qemu-ARCH (dist/ and source/ of qemu/build.sh) and
-# hypervisor-cloud-hypervisor-ARCH (cloud-hypervisor/build.sh OUT). The
-# assets keep their names; BUILDINFO.txt of Cloud Hypervisor becomes
-# cloud-hypervisor-ARCH-BUILDINFO.txt. A source asset comes from each
+# hypervisor-NAME-ARCH, NAME cloud-hypervisor or firecracker (NAME/build.sh
+# OUT). The assets keep their names; BUILDINFO.txt becomes
+# NAME-ARCH-BUILDINFO.txt. A source asset comes from each
 # architecture and must have the same bytes in each; one copy goes to OUT.
 # Exit codes: 0 done, 1 an input is missing or two copies differ, 64 usage.
 set -eu
@@ -34,15 +34,17 @@ for d in "$in"/hypervisor-qemu-*/; do
 	done
 	n=$((n + 1))
 done
-for d in "$in"/hypervisor-cloud-hypervisor-*/; do
+for d in "$in"/hypervisor-cloud-hypervisor-*/ "$in"/hypervisor-firecracker-*/; do
 	[ -d "$d" ] || continue
 	d=${d%/}
 	arch=${d##*-}
+	name=${d##*/hypervisor-}
+	name=${name%-"$arch"}
 	for f in "$d"/*; do
 		b=${f##*/}
 		case $b in
 		SHA256SUMS) ;;
-		BUILDINFO.txt) put "$f" "cloud-hypervisor-$arch-BUILDINFO.txt" ;;
+		BUILDINFO.txt) put "$f" "$name-$arch-BUILDINFO.txt" ;;
 		*) put "$f" "$b" ;;
 		esac
 	done
