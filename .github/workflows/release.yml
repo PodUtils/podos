@@ -1,7 +1,7 @@
-# One release of podos (T-006): every kernel target and every image format
-# from one commit, the cross-rung check of each image, then one GitHub
-# release (SHA256SUMS, its keyless cosign signature, build provenance) and
-# the images on ghcr.io/podutils/podos.
+# One release of podos (T-006): every kernel target, every image format and
+# every hypervisor from one commit, the cross-rung check of each image, then
+# one GitHub release (SHA256SUMS, its keyless cosign signature, build
+# provenance) and the images on ghcr.io/podutils/podos.
 name: release
 on:
   workflow_dispatch:
@@ -41,6 +41,9 @@ jobs:
     with:
       images: "agent-box host"
       release: false
+
+  hypervisors:
+    uses: ./.github/workflows/hypervisors.yml
 
   rungs:
     needs: [kernels, images]
@@ -93,7 +96,7 @@ jobs:
           path: rungs
 
   publish:
-    needs: [kernels, images, rungs]
+    needs: [kernels, images, rungs, hypervisors]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -112,6 +115,7 @@ jobs:
         run: |
           set -eu
           kernels/release-assets.sh dl assets
+          hypervisors/release-assets.sh dl assets
           for d in dl/image-* dl/rungs-*; do
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
@@ -127,6 +131,11 @@ jobs:
             echo "Each image passed its trust check, its smoke test and the cross-rung check"
             echo "(container, TCG, KVM where the runner has it, and UML on amd64; TCG on arm64)."
             echo "The *-rung.json files hold the verify line of each rung."
+            echo
+            echo "## Hypervisors"
+            echo
+            echo "QEMU and Cloud Hypervisor, static, for amd64 and arm64 hosts (hypervisors/README.md)."
+            echo "Each build passed its checks on its own host."
             for f in assets/*.BUILDINFO.txt; do echo; echo '```text'; cat "$f"; echo '```'; done
           } >>assets/RELEASE-NOTES.md
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
