@@ -834,3 +834,119 @@ bundle: `unkernel.wasm`
 `distros.json` `db8afda8...` (`abi` 5), the same `alpine.erofs` and
 `debian.erofs`. Its smoke test in CI passed `kw.cache=build`.
 `scripts/verify-release.sh` passed on the release.
+
+# T-017: A manifest per kernel target and the UML mode line (GitHub #4)
+
+**Source:** GitHub #4
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+PodUtils/podvm#728 (COORD-283 of podvm) asks for each kernel target: a
+manifest (`artifact.json`) with the role and SHA-256 of each file, whether
+the binary is static and the vCPU limit, pinned by its own SHA-256 in
+`SHA256SUMS`; and for UML a fixed kernel-log line with the user-space mode,
+which the init of a guest reads from `/dev/kmsg` before a payload starts.
+
+## Premise
+
+Read PodUtils/podvm#728 on 2026-12-03. A UML 7.3.7 kernel chooses its mode
+in `os_early_checks()` before printk works and reports it on the stderr of
+the host process only.
+
+## Approach
+
+`kernels/linux/artifact.py` writes `artifact.json` in the dist step (schema
+`podos-artifact-1`; roles `kernel`, `kernel_elf`, `kconfig`, `package`,
+`buildinfo`); the release names it `TARGET-artifact.json`. Patch
+`linux-7.3.7/0005` prints `UML userspace mode: MODE, ncpus N` from an early
+initcall; the boot check of `uml` and `uml-smp` requires the line.
+`kernels/README.md` documents both.
+
+Applied on 2026-12-03: `uml` printed `UML userspace mode: ptrace, ncpus 1`
+and `uml-smp` printed `UML userspace mode: seccomp, ncpus 2`; both passed
+the boot check, and the manifests are right (`uml-smp`: `linking` static,
+`vcpus_max` 8). Left: the release.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # boot check: kernel log: UML userspace mode: seccomp, ncpus 2
+scripts/verify-release.sh TAG        # TARGET-artifact.json in SHA256SUMS
+```
+
+# T-018: An opt-in uml-smp variant with BBRv3 (GitHub #4)
+
+**Source:** GitHub #4
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+PodUtils/podvm#728 asks, as an option, for a variant of `uml-smp` with
+BBRv3 from `google/bbr` branch `bbr-v3-2026-09-16-01` (its own module
+`bbr3`, `CONFIG_TCP_CONG_BBR3`, so `bbr` stays BBR v1), with an origin
+header, for podvm to measure on a constrained host before any default
+change (call C4).
+
+## Premise
+
+Read on 2026-12-03: the branch is based on Linux 7.1.0-rc5; podos targets
+use Linux 7.3.7. The kit of PodUtils/podvm#728 carries hand ports with no
+origin header, which podvm asks not to take.
+
+## Approach
+
+Take the BBRv3 commits of the pinned branch commit as patches of
+`linux-7.3.7/`, each with an origin header and a reproducer; port the hunks
+that do not apply. Add target `uml-smp-bbr3` (fragments of `uml-smp` plus
+`CONFIG_TCP_CONG_BBR3=y`, default stays `bbr`), and a boot check that
+`net.ipv4.tcp_available_congestion_control` lists `bbr3`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp-bbr3 all
+```
+
+# T-019: A static LKL library for musl (GitHub #4)
+
+**Source:** GitHub #4
+**Category:** feature
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+PodUtils/podvm#728 measured a Linux Kernel Library (LKL) build of the kit:
+a rewritten `getpid` at 148.65 ns with `HZ=100`. The kit ships
+`liblkl.so` (glibc), which a static podvm cannot load. podvm asks, if podos
+builds LKL: a static `liblkl.a` with its headers, built for musl, `HZ=100`,
+with the source fetch verified before extraction.
+
+## Premise
+
+Read on 2026-12-03. Upstream LKL (`lkl/linux`) is a separate tree; its
+`tools/lkl` builds `liblkl.a`. Not measured here.
+
+## Approach
+
+Pin an `lkl/linux` commit. Build `ARCH=lkl` with the pinned LLVM for
+`x86_64-linux-musl` (zig provides the musl sysroot), `HZ=100`, and ship
+`liblkl.a`, the headers and an `artifact.json` (linking `static`). A smoke
+test links a static musl program that boots LKL and calls `getpid`.
+
+## Prove
+
+```sh
+kernels/lkl/build.sh all   # smoke: a static musl program boots LKL
+```

@@ -40,6 +40,9 @@ Each call stays in force until the owner rules otherwise.
 | Date | Call | What |
 | --- | --- | --- |
 | 2026-12-01 | C1 | Milestones: M0 (bootstrap and user-space kernel research), M1 (kernel targets and built-in tuning), M2 (shared-layer userland images and formats), M3 (cross-rung verification and release publishing). |
+| 2026-12-03 | C2 | podos owns the UML kernels of PodUtils (`uml`, `uml-smp`): it builds them static and reproducible and releases them signed. Other projects (podvm, podcrates pod-microvm) pin the release asset and its `artifact.json` instead of a second build (PodUtils/podvm#728). |
+| 2026-12-03 | C3 | A kernel target reports its kernel-side tuning (HZ, default TCP congestion control, zswap) in its `artifact.json`. podos keeps no host tuning profile: the host formulas (sysctls by RAM size and role) stay with podinit (PodUtils/podinit#5) (PodUtils/podvm#728). |
+| 2026-12-03 | C4 | A default kernel target builds for the baseline of its architecture (no `-march=x86-64-v3`). A changed congestion control (BBRv3) or ISA level comes only as an opt-in variant target, until podvm measures it on a constrained host. |
 
 ## Superseded
 

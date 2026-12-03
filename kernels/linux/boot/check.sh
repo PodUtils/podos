@@ -125,6 +125,18 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
 	echo "boot check $target: fail: /init passed, but the guest did not power off (qemu stopped by timeout after ${secs} s)" >&2
 	exit 1
 fi
+# A UML kernel reports its user-space mode in one fixed kernel-log line
+# (patch linux-7.3.7/0005); podvm reads it from /dev/kmsg.
+case "$target" in
+uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
+uml-smp) mode_line="UML userspace mode: seccomp, ncpus 2" ;;
+*) mode_line="" ;;
+esac
+if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/console.log"; then
+	echo "boot check $target: fail: no kernel-log line \"$mode_line\"" >&2
+	exit 1
+fi
+[ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0

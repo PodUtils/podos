@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002` and `0004` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004` and `0005` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus the same patches | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -51,7 +51,30 @@ qemu-system-ppc qemu-system-s390x`.
    UML target runs as a process with a list of its own (`/checks`: no
    virtio, no THP, `vec0` on a `bess` Unix socket). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
-   `/dev/kvm` appears. A failure stops the build with exit code 4.
+   `/dev/kvm` appears. A UML target must also print its user-space mode
+   in the kernel log (below). A failure stops the build with exit code 4.
+
+## The manifest of each Linux target
+
+`kernels/linux/artifact.py` writes `artifact.json` beside the outputs; the
+release names it `TARGET-artifact.json` and lists its SHA-256 in
+`SHA256SUMS`, so a consumer can pin it. Fields (schema
+`podos-artifact-1`):
+
+| Field | Value |
+| --- | --- |
+| `target`, `description`, `release`, `arch` | the target, its line of the table above, `uname -r`, the kernel `ARCH` |
+| `files` | each file with `role`, `asset` (its release name), `size`, `sha256`. Roles: `kernel` (the boot image), `kernel_elf` (a `vmlinux` beside it), `kconfig`, `package` (a `.deb`), `buildinfo` |
+| `linking` | `static` for a program that runs on the host (`uml`, `uml-smp`: no `PT_INTERP`, no `DT_NEEDED`), `none` for a kernel image |
+| `vcpus_max` | `CONFIG_NR_CPUS` with SMP, else 1: a launcher refuses more CPUs |
+| `tuning` | `CONFIG_HZ`, the default TCP congestion control (`bbr` is BBR v1), the zswap compressor and whether zswap is on |
+| `uml` | UML only: the modes, the default (`ptrace`), and `mode_line` |
+
+A UML kernel prints one fixed line in the kernel log (patch
+`linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
+`UML userspace mode: MODE, ncpus N`, with MODE `ptrace` or `seccomp`.
+Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
+`seccomp=on`, which is for trusted images only.
 
 ## Smoke test of the unkernel bundle
 

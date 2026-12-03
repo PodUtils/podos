@@ -1,0 +1,44 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: report the user-space mode in the kernel log
+
+A UML kernel chooses ptrace or seccomp mode in os_early_checks(), before
+printk works, and reports it only on stderr ("Checking that seccomp
+filters can be installed...OK"). The init of a guest cannot read stderr
+of the host process. Print one fixed line from an early initcall:
+
+  UML userspace mode: seccomp, ncpus 2
+  UML userspace mode: ptrace, ncpus 1
+
+The guest reads it from /dev/kmsg (PodUtils/podvm#728).
+
+Reproducer: boot a UML kernel with seccomp=on and run "dmesg | grep
+'UML userspace mode'"; without the patch no line matches.
+---
+--- a/arch/um/kernel/skas/process.c
++++ b/arch/um/kernel/skas/process.c
+@@ -16,6 +16,7 @@
+ #include <os.h>
+ #include <skas.h>
+ #include <kern_util.h>
++#include <smp.h>
+ 
+ extern void start_kernel(void);
+ 
+@@ -77,3 +78,17 @@
+ {
+ 	spin_unlock_irq(&initial_jmpbuf_spinlock);
+ }
++
++/*
++ * One fixed line in the kernel log with the user-space mode in use and the
++ * number of CPUs, so that the init of a guest can read the mode from
++ * /dev/kmsg before it starts a payload. os_early_checks() chooses the mode
++ * before printk works, so the line comes from an initcall.
++ */
++static int __init uml_mode_report(void)
++{
++	pr_info("UML userspace mode: %s, ncpus %d\n",
++		using_seccomp ? "seccomp" : "ptrace", uml_ncpus);
++	return 0;
++}
++early_initcall(uml_mode_report);

@@ -221,6 +221,11 @@ step_dist() {
 			for n in $SYSROOT_DEBS; do u="SYSROOT_${n}_URL" s="SYSROOT_${n}_SHA256"; echo "sysroot ${!u##*/} sha256 ${!s}"; done
 		fi
 	} >"$out/BUILDINFO.txt"
+	# The manifest of the target (roles, hashes, linking, vCPU limit,
+	# tuning); the release lists its own hash in SHA256SUMS.
+	python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
+		"${BOOT_IMAGE##*/}" "$([ -n "${STATIC_IMAGES:-}" ] && echo static || echo none)" "$TARGET_DESC" ||
+		die "cannot write artifact.json"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 	log "artifacts of $target in $out"
 	cat "$out/SHA256SUMS"

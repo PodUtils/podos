@@ -3,7 +3,7 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-02)
+## Current state (2026-12-03)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`
@@ -33,6 +33,7 @@ immediately.
 | --- | --- | --- |
 | #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
 | #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
+| #4 | COORD-003: manifests, the UML mode line, BBRv3 and LKL for podvm (to podvm) | T-017, T-018, T-019 |
 
 ## Talk with podvm on GitHub #2
 
@@ -45,6 +46,7 @@ immediately.
   passed on it. Dispatch `release.yml` for the next full release; it
   publishes only when every build, check and rung passes.
   `kernels-20261202-656c3b3` was the first kernel-only release of #2.
+* Amend #4 (the answer to `PodUtils/podvm#728`) the same way as #2.
 * podvm sends each kwemu (JIT) patch through `PodUtils/podvm#717` or a
   COORD issue of podvm. Add it to `kernels/unkernel/patches/unkernel/`
   with the next number and a row in `kernels/unkernel/patches/README.md`,

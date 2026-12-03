@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**16 entries: 0 open, 0 partial, 0 blocked, 16 done.**
+**19 entries: 3 open, 0 partial, 0 blocked, 16 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 0 | 0 | 10 | 10 |
-| P2 | 0 | 0 | 0 | 4 | 4 |
-| P3 | 0 | 0 | 0 | 2 | 2 |
-| **All** | 0 | 0 | 0 | 16 | 16 |
+| P1 | 1 | 0 | 0 | 10 | 11 |
+| P2 | 1 | 0 | 0 | 4 | 5 |
+| P3 | 1 | 0 | 0 | 2 | 3 |
+| **All** | 3 | 0 | 0 | 16 | 19 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,3 +56,6 @@ There is no `XL`: split larger work into two entries.
 | [T-014](core.md) | P3 | S | M1 | defect | done | The clang UML binary differs between CI and the session host (GitHub #1) |
 | [T-015](core.md) | P2 | S | M1 | defect | done | unkernel.wasm differs between two builds of the same inputs (GitHub #2) |
 | [T-016](core.md) | P1 | S | M1 | feature | done | The unkernel bundle with kw.cache= of kwemu (GitHub #2) |
+| [T-017](core.md) | P1 | S | M1 | feature | open | A manifest per kernel target and the UML mode line (GitHub #4) |
+| [T-018](core.md) | P2 | M | M1 | feature | open | An opt-in uml-smp variant with BBRv3 (GitHub #4) |
+| [T-019](core.md) | P3 | M | M1 | feature | open | A static LKL library for musl (GitHub #4) |

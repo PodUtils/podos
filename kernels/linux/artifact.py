@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Write the manifest (artifact.json) of one kernel target (build.sh dist).
+
+    artifact.py OUT TARGET RELEASE KARCH BOOT_IMAGE LINKING [DESCRIPTION]
+
+OUT is the output directory of the target; its .config copy is OUT/config.
+Each file gets a role and the name of its release asset
+(kernels/release-assets.sh: TARGET-NAME, a .deb keeps its name). Roles:
+kernel (the boot image), kernel_elf (a vmlinux beside it), kconfig,
+package (a .deb), buildinfo. LINKING is "static" for a program that runs
+on the host (a UML binary) and "none" for a kernel image.
+Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
+"""
+
+import hashlib
+import json
+import os
+import sys
+
+# The fixed kernel-log line of a UML kernel (patch linux-7.3.7/0005).
+UML_MODE_LINE = "UML userspace mode: {mode}, ncpus {ncpus}"
+
+
+def die(msg, code=1):
+    print(f"artifact.py: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def kconfig(path):
+    conf = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("CONFIG_") and "=" in line:
+                k, v = line.split("=", 1)
+                conf[k] = v.strip('"')
+    return conf
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def role(name, boot):
+    if name == boot:
+        return "kernel"
+    if name == "vmlinux":
+        return "kernel_elf"
+    if name == "config":
+        return "kconfig"
+    if name == "BUILDINFO.txt":
+        return "buildinfo"
+    if name.endswith(".deb"):
+        return "package"
+    return None
+
+
+def main(argv):
+    if len(argv) not in (7, 8):
+        die("usage: artifact.py OUT TARGET RELEASE KARCH BOOT_IMAGE LINKING [DESCRIPTION]", 64)
+    out, target, release, karch, boot, linking = argv[1:7]
+    desc = argv[7] if len(argv) == 8 else ""
+    if linking not in ("static", "none"):
+        die(f"LINKING must be static or none, not {linking!r}")
+    if not os.path.isfile(os.path.join(out, boot)):
+        die(f"no boot image {boot} in {out}")
+    conf = kconfig(os.path.join(out, "config"))
+    files = []
+    for name in sorted(os.listdir(out)):
+        path = os.path.join(out, name)
+        r = role(name, boot)
+        if r is None or not os.path.isfile(path):
+            continue
+        asset = name if name.endswith(".deb") else f"{target}-{name}"
+        files.append({"role": r, "asset": asset, "size": os.path.getsize(path), "sha256": sha256(path)})
+    smp = conf.get("CONFIG_SMP") == "y"
+    doc = {
+        "schema": "podos-artifact-1",
+        "target": target,
+        "description": desc,
+        "release": release,
+        "arch": karch,
+        "linking": linking,
+        "vcpus_max": int(conf.get("CONFIG_NR_CPUS", "1")) if smp else 1,
+        "tuning": {
+            "hz": int(conf.get("CONFIG_HZ", "0")),
+            "tcp_cc": conf.get("CONFIG_DEFAULT_TCP_CONG", ""),
+            "zswap_compressor": conf.get("CONFIG_ZSWAP_COMPRESSOR_DEFAULT", ""),
+            "zswap_default_on": conf.get("CONFIG_ZSWAP_DEFAULT_ON") == "y",
+        },
+        "files": files,
+    }
+    if karch == "um":
+        doc["uml"] = {
+            "default_mode": "ptrace",
+            "modes": ["ptrace", "seccomp"] if conf.get("CONFIG_SECCOMP") == "y" else ["ptrace"],
+            "seccomp_note": "seccomp=on is for trusted images only (the kernel help of seccomp=)",
+            "mode_line": UML_MODE_LINE,
+        }
+    with open(os.path.join(out, "artifact.json.tmp"), "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(os.path.join(out, "artifact.json.tmp"), os.path.join(out, "artifact.json"))
+
+
+if __name__ == "__main__":
+    main(sys.argv)
