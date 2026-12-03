@@ -6,3 +6,4 @@
 3 issue open
 4 issue closed
 5 issue open
+6 issue open

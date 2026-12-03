@@ -22,6 +22,8 @@ immediately.
   `ghcr.io/podutils/podos`). Dispatch works from a session
   (`gh api -X POST .../actions/workflows/NAME.yml/dispatches`).
 * `scripts/verify-release.sh TAG` checks a published release.
+* `scripts/test-machine.sh` asks the fleet for a test machine (KVM, a
+  container build with network); `docs/maintenance.md` gives the steps.
 * Hosted sessions cannot fetch GitHub archive tarballs; the local unkernel
   proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
   build needs root; arm64 images build on GitHub's arm64 runner.
@@ -35,6 +37,7 @@ immediately.
 | #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
 | #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
 | #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-022, T-023 |
+| #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 
 ## Talk with podvm on GitHub #2
 
