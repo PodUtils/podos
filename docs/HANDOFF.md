@@ -54,7 +54,9 @@ immediately.
   publishes only when every build, check and rung passes. Its Release
   step tries 6 times when GitHub answers HTTP 403 "Resource not accessible
   by integration" (a transient fault, ruling Q1 of 2026-12-03); after 6,
-  dispatch a new run later.
+  publish the same artifacts with no new build: dispatch `release.yml`
+  with `from_run` set to the id of that run (each of its jobs but publish
+  must have passed; the release names that run's commit).
   `kernels-20261202-656c3b3` was the first kernel-only release of #2.
 * #4 (the answer to `PodUtils/podvm#728`) is closed. The owner ruled on
   2026-12-03 that podos builds every kernel, image and hypervisor; #5
