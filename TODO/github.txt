@@ -7,3 +7,5 @@
 4 issue closed
 5 issue open
 6 issue open
+7 issue open
+8 issue open

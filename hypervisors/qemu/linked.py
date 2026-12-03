@@ -46,6 +46,8 @@ def main(argv):
         print("usage: linked.py PIN_ENV LINKED_TXT SOURCE_DIR", file=sys.stderr)
         return 64
     env, listing, srcdir = pins(argv[1]), argv[2], argv[3]
+    # A variant (build.sh) passes its PKG_NAME in the environment.
+    env["PKG_NAME"] = os.environ.get("PKG_NAME") or env["PKG_NAME"]
     name, licence_pkg = env["PKG_NAME"], env["PKG_LICENCE"]
     deps = {}
     for k, v in env.items():

@@ -9,6 +9,7 @@ publishes it.
 | Directory | What | Entry |
 | --- | --- | --- |
 | `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, the firmware data | T-021 |
+| `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
 | `firecracker/` | Firecracker 1.18.0 from source, static musl: `firecracker` and `jailer` | T-024 |
 
@@ -97,6 +98,26 @@ For each host ARCH (`amd64`, `arm64`) and RELEASE (`11.1.3`, or `11.1.3.N`):
 
 Unpack the binary archives and the data archive into one directory: each
 emulator finds its data at `bin/../share/qemu`.
+
+### Variants
+
+`PODOS_QEMU_VARIANT=NAME hypervisors/qemu/build.sh ARCH` builds the variant
+of `qemu/variants/NAME.env`: its targets and the patches of
+`qemu/variants/NAME/` (from PodUtils/podvm branch `wip/qemu-patches` at
+`48dc84f1`, the same bytes as the recipes of static-pkgs), checked by
+`check.sh` and by `variants/check-NAME.sh`. Its archives are named
+`qemu-NAME-REST` in place of `qemu-REST`, as
+`qemu-pcache-riscv64-11.1.3-linux-amd64.tar.gz` (member `./bin/qemu-riscv64`)
+and `qemu-pcid-system-x86_64-11.1.3-linux-ARCH.tar.gz`; each patch is a
+source asset.
+
+- `qemu-pcache`: `QEMU_PCACHE=DIR` keeps the translations of qemu-user in
+  DIR across processes; `QEMU_PCACHE_VERIFY=1` translates again and
+  compares. x86_64 hosts only (patch 0010). The check runs `qemu-img` under
+  `qemu-x86_64` and `qemu-aarch64` with no cache, an empty cache, the warm
+  cache and the verify mode: the same output each time.
+- `qemu-pcid`: the CPU model `max` under TCG has `pcid` (the control build
+  has not); q35 with 4 CPUs runs with SeaBIOS, qboot and `-cpu max`.
 
 ### Licence
 

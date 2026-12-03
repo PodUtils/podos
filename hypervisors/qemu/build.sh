@@ -9,6 +9,10 @@
 # container runs natively). OUT (default .work/qemu/ARCH) gets dist/ (the
 # assets of this host) and source/ (the source assets). PODOS_QEMU_RELEASE
 # (default the version of pin.env) names a rebuild: VERSION.N.
+# PODOS_QEMU_VARIANT=NAME builds the variant of variants/NAME.env (pcache,
+# pcid): its targets and patches; its archives are named qemu-NAME-REST in
+# place of qemu-REST (qemu-pcache-riscv64-..., qemu-pcid-system-x86_64-...),
+# so that a release holds them beside QEMU.
 # Needs docker, python3, and readelf or llvm-readelf for the check.
 # Exit codes: 0 built and checked, 1 the build or a check failed, 64 usage.
 set -eu
@@ -17,6 +21,15 @@ arch=$1
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/pin.env"
+variant=${PODOS_QEMU_VARIANT:-}
+if [ -n "$variant" ]; then
+	[ -f "$here/variants/$variant.env" ] || { echo "build.sh: no variant $variant" >&2; exit 64; }
+	. "$here/variants/$variant.env"
+	case ",$VARIANT_HOSTS," in
+	*",$arch,"*) ;;
+	*) echo "build.sh: the variant $variant is for $VARIANT_HOSTS, not $arch" >&2; exit 64 ;;
+	esac
+fi
 case $arch in
 amd64) uname_m=x86_64 platform=linux/amd64 ;;
 arm64) uname_m=aarch64,arm64 platform=linux/arm64 ;;
@@ -38,15 +51,24 @@ out=$(cd "$out" && pwd)
 
 env=$out/.env
 {
-	grep -E '^[A-Z0-9_]+=' "$here/pin.env"
+	grep -E '^[A-Z0-9_]+=' "$here/pin.env" | grep -Ev '^(PKG_NAME|PKG_TARGETS)='
+	echo "PKG_NAME=$PKG_NAME"
+	echo "PKG_TARGETS=$PKG_TARGETS"
 	echo "PKG_RELEASE=$release"
 	echo "PKG_ARCH=$arch"
 	echo "PKG_UNAME_M=$uname_m"
 	echo "PKG_OUT_OWNER=$(id -u):$(id -g)"
 	[ -z "${PKG_PATCHES:-}" ] || echo "PKG_PATCHES=$PKG_PATCHES"
 } >"$env"
-echo "build.sh: qemu $release for $platform in $IMAGE"
+echo "build.sh: $PKG_NAME $release for $platform in $IMAGE"
 docker run --rm --platform "$platform" --env-file "$env" -v "$here:/recipe:ro" -v "$out:/out" \
 	"$IMAGE" /bin/sh /recipe/container.sh
 rm -f "$env"
-sh "$here/check.sh" "$out/dist" "$release" "$arch"
+PKG_NAME=$PKG_NAME PKG_TARGETS=$PKG_TARGETS sh "$here/check.sh" "$out/dist" "$release" "$arch"
+[ -z "$variant" ] || sh "$here/variants/check-$variant.sh" "$out/dist" "$release" "$arch"
+if [ -n "$variant" ]; then
+	for f in "$out"/dist/qemu-*-"$release"-linux-"$arch".tar.gz; do
+		b=${f##*/}
+		mv "$f" "$out/dist/qemu-$variant-${b#qemu-}"
+	done
+fi

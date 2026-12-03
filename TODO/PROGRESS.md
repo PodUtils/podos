@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 24 entries: 2 open, 3 partial, 0 blocked, 19 done.
+`TODO/INDEX.md` holds 26 entries: 2 open, 5 partial, 0 blocked, 19 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -35,11 +35,14 @@ target change) comes first.
 
 1. T-021 (P1, M1): Static QEMU built by podos (GitHub #5).
 2. T-023 (P1, M1): Cloud Hypervisor built from source by podos (GitHub #5).
-3. T-022 (P2, M1): The QEMU variants `qemu-pcache` and `qemu-pcid` (GitHub #5).
-4. T-024 (P2, M1): Firecracker built from source by podos (GitHub #5).
-5. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+3. T-022 (P1, M1): The QEMU variants `qemu-pcache` and `qemu-pcid` (GitHub #7).
+4. T-025 (P1, M1): virtiofs in every guest kernel target (GitHub #7).
+5. T-024 (P2, M1): Firecracker built from source by podos (GitHub #5).
+6. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
+7. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
+   condition (a project that asks to use it).
 
 New asks of podvm (#2) and podinit (#3) come first.
 

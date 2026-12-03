@@ -17,7 +17,8 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-static const char *fs[] = {"9p", "ext4", "overlay", "squashfs", "erofs", "tmpfs", "fuse", "cgroup2", NULL};
+static const char *fs[] = {"9p", "virtiofs", "ext4", "overlay", "squashfs", "erofs", "tmpfs", "fuse", "cgroup2",
+			   NULL};
 static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_console",
 			    "vmw_vsock_virtio_transport", NULL};
 

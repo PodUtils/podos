@@ -114,6 +114,9 @@ jobs:
       - name: Assets
         run: |
           set -eu
+          # The tag, here once: the notes name it in each URL.
+          tag="podos-$(date -u +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
+          echo "TAG=$tag" >>"$GITHUB_ENV"
           kernels/release-assets.sh dl assets
           hypervisors/release-assets.sh dl assets
           for d in dl/image-* dl/rungs-*; do
@@ -136,6 +139,18 @@ jobs:
             echo
             echo "QEMU and Cloud Hypervisor, static, for amd64 and arm64 hosts (hypervisors/README.md)."
             echo "Each build passed its checks on its own host."
+            echo
+            echo "## Manifests and the UML and LKL assets"
+            echo
+            echo "Each TARGET-artifact.json (schema podos-artifact-1, kernels/README.md) gives the role, size and SHA-256 of each file of its target. SHA256SUMS holds each sum below and has a keyless cosign signature."
+            echo
+            echo "| Asset | SHA-256 |"
+            echo "| --- | --- |"
+            for f in assets/*-artifact.json assets/uml-linux assets/uml-smp-linux assets/uml-smp-bbr3-linux assets/lkl-liblkl.a; do
+              [ -f "$f" ] || continue
+              n=${f##*/}
+              echo "| [$n](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$n) | \`$(sha256sum <"$f" | cut -c1-64)\` |"
+            done
             for f in assets/*.BUILDINFO.txt; do echo; echo '```text'; cat "$f"; echo '```'; done
           } >>assets/RELEASE-NOTES.md
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -156,10 +171,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="podos-$(date -u +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
-          echo "TAG=$tag" >>"$GITHUB_ENV"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "$tag" --notes-file assets/RELEASE-NOTES.md assets/*
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$TAG" --notes-file assets/RELEASE-NOTES.md assets/*
       - name: Images on ghcr.io
         if: inputs.ghcr
         env:

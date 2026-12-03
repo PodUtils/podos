@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**24 entries: 2 open, 3 partial, 0 blocked, 19 done.**
+**26 entries: 2 open, 5 partial, 0 blocked, 19 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 2 | 0 | 11 | 13 |
-| P2 | 2 | 1 | 0 | 5 | 8 |
-| P3 | 0 | 0 | 0 | 3 | 3 |
-| **All** | 2 | 3 | 0 | 19 | 24 |
+| P1 | 0 | 4 | 0 | 11 | 15 |
+| P2 | 1 | 1 | 0 | 5 | 7 |
+| P3 | 1 | 0 | 0 | 3 | 4 |
+| **All** | 2 | 5 | 0 | 19 | 26 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -61,6 +61,8 @@ There is no `XL`: split larger work into two entries.
 | [T-019](core.md) | P3 | M | M1 | feature | done | A static LKL library for musl (GitHub #4) |
 | [T-020](core.md) | P2 | S | M3 | release | open | A post-quantum co-signature of the release SHA256SUMS |
 | [T-021](core.md) | P1 | L | M1 | feature | partial | Static QEMU built by podos: system and user-mode emulators, qemu-img, firmware (GitHub #5) |
-| [T-022](core.md) | P2 | M | M1 | feature | open | The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #5) |
+| [T-022](core.md) | P1 | M | M1 | feature | partial | The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7) |
 | [T-023](core.md) | P1 | M | M1 | feature | partial | Cloud Hypervisor built from source by podos (GitHub #5) |
 | [T-024](core.md) | P2 | M | M1 | feature | partial | Firecracker built from source by podos (GitHub #5) |
+| [T-025](core.md) | P1 | S | M1 | feature | partial | virtiofs in every guest kernel target (GitHub #7) |
+| [T-026](core.md) | P3 | M | M1 | feature | open | A static LKL runner (GitHub #8) |

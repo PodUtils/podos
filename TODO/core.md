@@ -1092,14 +1092,14 @@ hypervisors/qemu/build.sh amd64   # static binaries, the checks of the recipe
 scripts/verify-release.sh TAG     # the qemu assets in SHA256SUMS
 ```
 
-# T-022: The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #5)
+# T-022: The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7)
 
-**Source:** GitHub #5
+**Source:** GitHub #7
 **Category:** feature
 **Milestone:** M1
-**Priority:** P2
+**Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1119,11 +1119,23 @@ After T-021, add each variant as a patch set of `hypervisors/qemu/` with
 the patches and checks of static-pkgs, and publish its assets under the
 same names.
 
+PodUtils/podvm#739 (COORD-292, answered in GitHub #7) asks podos to build
+and release both from its patches (branch `wip/qemu-patches` at `48dc84f1`;
+the same bytes as the recipes of static-pkgs).
+
+Started on 2026-12-03: `hypervisors/qemu/variants/` holds the patches,
+`pcache.env` and `pcid.env`, and `check-pcache.sh` and `check-pcid.sh`
+(ported from static-pkgs). `build.sh` takes `PODOS_QEMU_VARIANT`, and
+`check.sh` checks only the binaries and firmware of the build. The archives
+are named `qemu-NAME-REST`. `hypervisors.yml` builds pcache on amd64 and
+pcid on amd64 and arm64 (job `qemu-variant`). Next: the green run, then the
+release.
+
 ## Prove
 
 ```sh
-hypervisors/qemu/build.sh amd64 pcache
-hypervisors/qemu/build.sh amd64 pcid
+PODOS_QEMU_VARIANT=pcache hypervisors/qemu/build.sh amd64
+PODOS_QEMU_VARIANT=pcid hypervisors/qemu/build.sh amd64
 ```
 
 # T-023: Cloud Hypervisor built from source by podos (GitHub #5)
@@ -1215,3 +1227,78 @@ checks both. Next: the green run, then the release.
 hypervisors/firecracker/build.sh amd64
 hypervisors/firecracker/check.sh DIR amd64
 ```
+
+# T-025: virtiofs in every guest kernel target (GitHub #7)
+
+**Source:** GitHub #7
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+PodUtils/podvm#739 (ask 3) asks which target is the kernel of a podvm guest
+under KVM and under TCG, with virtio-blk, virtio-net, virtio-console,
+vsock, and 9p or virtiofs. Only `pvm-guest` had virtiofs.
+
+## Premise
+
+Read the configs of release `podos-20261203-ac8389b` on 2026-12-03:
+`pvm-guest` sets `VIRTIO_FS=y` (from `virt_pvm_full_guest.config`); the
+`tcg-*` and `native-*` targets have every other driver but not virtiofs.
+
+## Approach
+
+Set `CONFIG_VIRTIO_FS=y` in `guest.config` (every guest and native target)
+and require the file system `virtiofs` in the boot check (`init.c`).
+GitHub #7 gives the table of the targets.
+
+Applied on 2026-12-03: `tcg-riscv64` built with `VIRTIO_FS=y` and passed
+the boot check on the session host. Left: the release.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-riscv64 all   # the boot check needs virtiofs
+```
+
+# T-026: A static LKL runner (GitHub #8)
+
+**Source:** GitHub #8
+**Category:** feature
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+PodUtils/podcrates#296 (call C1120 of podcrates) gives the LKL runner of
+PodUtils/podvm#729 (ask 3) to podos with LKL: a program that loads an
+x86-64 ELF, rewrites its syscall sites to calls of `lkl_syscall`, and traps
+the rest with seccomp. The runner of the kit is dynamic (glibc,
+libcapstone.so.5); the owner's rule needs a static one.
+
+## Premise
+
+Read PodUtils/podvm#729 on 2026-12-03: podvm keeps LKL as a record only (no
+processes: fork and execve give ENOSYS) and writes no runner. No project
+asks to use a runner now.
+
+## Approach
+
+A static runner for musl that links the `liblkl.a` of podos (T-019) and a
+static decoder, with a smoke test that runs a static program and compares
+its output with a run on the host.
+
+## Prove
+
+```sh
+kernels/lkl/runner/build.sh all   # a static runner runs a static program
+```
+
+## Start condition
+
+A project of PodUtils asks to use the runner (a COORD issue to podos).

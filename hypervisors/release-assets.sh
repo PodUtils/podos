@@ -5,7 +5,8 @@
 #
 #   hypervisors/release-assets.sh IN OUT
 #
-# IN holds hypervisor-qemu-ARCH (dist/ and source/ of qemu/build.sh) and
+# IN holds hypervisor-qemu-ARCH and hypervisor-qemu-VARIANT-ARCH (dist/ and
+# source/ of qemu/build.sh), and
 # hypervisor-NAME-ARCH, NAME cloud-hypervisor or firecracker (NAME/build.sh
 # OUT). The assets keep their names; BUILDINFO.txt becomes
 # NAME-ARCH-BUILDINFO.txt. A source asset comes from each

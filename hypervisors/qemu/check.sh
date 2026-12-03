@@ -19,7 +19,12 @@ set -eu
 dist=$1 release=$2 arch=$3
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+# A variant (build.sh) passes its PKG_NAME and PKG_TARGETS; pin.env gives
+# the rest.
+v_name=${PKG_NAME:-} v_targets=${PKG_TARGETS:-}
 . "$here/pin.env"
+PKG_NAME=${v_name:-$PKG_NAME} PKG_TARGETS=${v_targets:-$PKG_TARGETS}
+export PKG_NAME
 version_re=$(echo "$PKG_VERSION" | sed 's/\./\\./g')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -44,8 +49,16 @@ done
 data=$dist/qemu-data-$release-linux-$arch.tar.gz
 [ -f "$data" ] || die "no asset $data"
 tar -xzf "$data" -C "$work"
-for f in bios-256k.bin qboot.rom edk2-x86_64-code.fd edk2-aarch64-code.fd kvmvapic.bin efi-e1000e.rom \
-	opensbi-riscv64-generic-fw_dynamic.bin edk2-loongarch64-code.fd slof.bin skiboot.lid s390-ccw.img; do
+has() { [ -x "$work/bin/$1" ]; }
+# The firmware of each system emulator of the build.
+fw=""
+has qemu-system-x86_64 && fw="$fw bios-256k.bin qboot.rom edk2-x86_64-code.fd kvmvapic.bin efi-e1000e.rom"
+has qemu-system-aarch64 && fw="$fw edk2-aarch64-code.fd"
+has qemu-system-riscv64 && fw="$fw opensbi-riscv64-generic-fw_dynamic.bin"
+has qemu-system-loongarch64 && fw="$fw edk2-loongarch64-code.fd"
+has qemu-system-ppc64 && fw="$fw slof.bin skiboot.lid"
+has qemu-system-s390x && fw="$fw s390-ccw.img"
+for f in $fw; do
 	[ -s "$work/share/qemu/$f" ] || die "$data has no share/qemu/$f"
 done
 if tar -tzf "$data" | grep -v '^\./share/qemu' | grep -v '^\./$' | grep -v '^\./share/$'; then
@@ -57,13 +70,19 @@ amd64) native=qemu-system-x86_64 user=qemu-x86_64 ;;
 arm64) native=qemu-system-aarch64 user=qemu-aarch64 ;;
 *) die "no host $arch" ;;
 esac
-"$work/bin/$native" -accel help | grep -qx kvm || die "$native does not advertise kvm"
-line=$("$work/bin/$user" "$work/bin/qemu-img" --version | head -1)
-echo "$line" | grep -Eq "version $version_re([^0-9.]|\$)" || die "$user runs qemu-img with the output '$line'"
-echo "check: $user runs qemu-img: $line"
+if has "$native"; then
+	"$work/bin/$native" -accel help | grep -qx kvm || die "$native does not advertise kvm"
+	echo "check: $native advertises kvm"
+fi
+if has "$user"; then
+	line=$("$work/bin/$user" "$work/bin/qemu-img" --version | head -1)
+	echo "$line" | grep -Eq "version $version_re([^0-9.]|\$)" || die "$user runs qemu-img with the output '$line'"
+	echo "check: $user runs qemu-img: $line"
+fi
 
 # Run until the time limit: exit 124 is the pass.
 boots() {
+	has "${1##*/}" || return 0
 	rc=0
 	timeout 10 "$@" -display none -nodefaults -serial none -monitor none -m 1G \
 		-accel tcg >"$work/boot.log" 2>&1 || rc=$?
@@ -79,4 +98,4 @@ boots "$work/bin/qemu-system-ppc64" -machine pseries
 # s390-ccw.img finds no boot device and stops the CPU: pause, do not exit.
 boots "$work/bin/qemu-system-s390x" -machine s390-ccw-virtio -action panic=pause
 python3 -I "$here/linked.py" "$here/pin.env" "$dist/$PKG_NAME-$release-linux-$arch.linked.txt" "$dist/../source"
-echo "check: qemu $release linux-$arch: the assets pass"
+echo "check: $PKG_NAME $release linux-$arch: the assets pass"
