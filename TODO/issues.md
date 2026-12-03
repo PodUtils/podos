@@ -9,3 +9,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #2 | coord | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | open (answers `PodUtils/podvm#717`) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
 | #3 | coord | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | open | T-005 |
 | #4 | coord | COORD-003: manifests, the UML mode line, BBRv3 and LKL for podvm (to podvm) | closed (answers `PodUtils/podvm#728`) | T-017, T-018, T-019 |
+| #5 | coord | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | open (the ruling of 2026-12-03) | T-021, T-022, T-023 |

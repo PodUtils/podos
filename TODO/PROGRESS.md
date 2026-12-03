@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 20 entries: 1 open, 0 partial, 0 blocked, 19 done.
+`TODO/INDEX.md` holds 23 entries: 4 open, 0 partial, 0 blocked, 19 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -18,6 +18,9 @@ the current state only; git keeps the history.
   through T-006, T-013 and T-014 are done. `docs/design.md` holds the
   design (T-002). GitHub #3
   (COORD-002 to podinit) asks podinit to confirm the image layout (T-005).
+* The owner ruled on 2026-12-03 that every kernel, image and hypervisor
+  of PodUtils belongs to podos. GitHub #5 (COORD-004 to all) tells the
+  siblings; T-021 to T-023 take over QEMU and Cloud Hypervisor.
 * `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.86.0`.
 * GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
   to T-007 through T-012, T-015 and T-016, all done. GitHub #4 (COORD-003
@@ -30,7 +33,10 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+1. T-021 (P1, M1): Static QEMU built by podos (GitHub #5).
+2. T-023 (P1, M1): Cloud Hypervisor built from source by podos (GitHub #5).
+3. T-022 (P2, M1): The QEMU variants `qemu-pcache` and `qemu-pcid` (GitHub #5).
+4. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
 

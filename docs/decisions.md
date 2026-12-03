@@ -32,6 +32,7 @@ that apply to each session.
 | 2026-12-01 | Dispatch probe | Probe workflow dispatch rights at session start or before the first dispatch. Dispatch directly when allowed; open `[gh action] requested` only when the probe fails. |
 | 2026-12-01 | Record archive | Keep all done entries in their area files until `pod-todo` implements `todo archive` (`PodUtils/podcrates@T-1696`). |
 | 2026-12-01 | Q26: PodUtils distribution (GitHub #1) | The owner ruled on `PodUtils/podcrates` Q26 that the PodUtils distribution proposal (`PodUtils/podcrates#278`, transferred to `PodUtils/podos#1`) is its own sibling project (`PodUtils/podos`). `PodUtils/podcrates@T-1671` waits on this repository. |
+| 2026-12-03 | Ownership of the distribution | "all kernels, distros, os, hypervisors are build & belong to podos" (the owner, 2026-12-03). podos builds and releases every kernel (the Linux targets, UML, LKL, the unkernel bundle), every distribution image and OS image, and every hypervisor and emulator of PodUtils (QEMU with its user-mode emulators and variants, Cloud Hypervisor). Sibling repositories pin the podos releases and build none of these. Supersedes call C2. |
 
 ## Calls made without a ruling
 
@@ -40,10 +41,11 @@ Each call stays in force until the owner rules otherwise.
 | Date | Call | What |
 | --- | --- | --- |
 | 2026-12-01 | C1 | Milestones: M0 (bootstrap and user-space kernel research), M1 (kernel targets and built-in tuning), M2 (shared-layer userland images and formats), M3 (cross-rung verification and release publishing). |
-| 2026-12-03 | C2 | podos owns the UML kernels of PodUtils (`uml`, `uml-smp`): it builds them static and reproducible and releases them signed. Other projects (podvm, podcrates pod-microvm) pin the release asset and its `artifact.json` instead of a second build (PodUtils/podvm#728). |
 | 2026-12-03 | C3 | A kernel target reports its kernel-side tuning (HZ, default TCP congestion control, zswap) in its `artifact.json`. podos keeps no host tuning profile: the host formulas (sysctls by RAM size and role) stay with podinit (PodUtils/podinit#5) (PodUtils/podvm#728). |
 | 2026-12-03 | C4 | A default kernel target builds for the baseline of its architecture (no `-march=x86-64-v3`). A changed congestion control (BBRv3) or ISA level comes only as an opt-in variant target, until podvm measures it on a constrained host. |
 
 ## Superseded
 
-None recorded in this repository.
+| Date | Was | Superseded by |
+| --- | --- | --- |
+| 2026-12-03 | C2: podos owns the UML kernels of PodUtils (`uml`, `uml-smp`): it builds them static and reproducible and releases them signed. Other projects (podvm, podcrates pod-microvm) pin the release asset and its `artifact.json` instead of a second build (PodUtils/podvm#728). | the ruling "Ownership of the distribution" (2026-12-03) |

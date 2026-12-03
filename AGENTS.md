@@ -11,6 +11,12 @@ builds reproducible kernel targets and multi-format userland images (OCI,
 erofs, ext4) for a trusted host image and an untrusted `agent-box` image.
 It does not launch VMs or manage hosts directly.
 
+Every kernel, distribution image, OS image and hypervisor of PodUtils is
+built in and belongs to podos (the owner, 2026-12-03): the Linux targets,
+UML, LKL, the unkernel bundle, the images, QEMU with its user-mode
+emulators and variants, and Cloud Hypervisor. Sibling repositories pin the
+podos releases and build none of these.
+
 GitHub #1 holds the distribution proposal transferred from
 `PodUtils/podcrates#278`. `TODO/` holds the work record.
 
@@ -23,7 +29,8 @@ Key sibling repositories in `PodUtils`:
 * `PodUtils/podinit`: installs `podos` via `adopt` and `replace`
   (`PodUtils/podinit#7`) and owns `podinit verify --json`.
 * `PodUtils/podnode`: keeps fleet nodes on current `podos` releases.
-* `PodUtils/static-pkgs`: builds pinned static third-party binaries.
+* `PodUtils/static-pkgs`: builds pinned static third-party binaries, except
+  the hypervisors and kernels, which podos builds.
 
 A session of podos does not edit sibling repositories. A source file has at
 most 500 lines.

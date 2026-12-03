@@ -34,6 +34,7 @@ immediately.
 | --- | --- | --- |
 | #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
 | #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
+| #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-022, T-023 |
 
 ## Talk with podvm on GitHub #2
 
@@ -49,9 +50,9 @@ immediately.
   step gets HTTP 403 "Resource not accessible by integration" (it did twice
   on 2026-12-03, then stopped), dispatch a new run later.
   `kernels-20261202-656c3b3` was the first kernel-only release of #2.
-* #4 (the answer to `PodUtils/podvm#728`) is closed. podcrates decides on
-  PodUtils/podvm#729 whether it takes the UML build; until then podos owns
-  it (call C2 of `docs/decisions.md`).
+* #4 (the answer to `PodUtils/podvm#728`) is closed. The owner ruled on
+  2026-12-03 that podos builds every kernel, image and hypervisor; #5
+  tells the siblings. Amend #5 like #2.
 * podvm sends each kwemu (JIT) patch through `PodUtils/podvm#717` or a
   COORD issue of podvm. Add it to `kernels/unkernel/patches/unkernel/`
   with the next number and a row in `kernels/unkernel/patches/README.md`,

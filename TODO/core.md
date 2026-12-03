@@ -1037,3 +1037,117 @@ scripts/verify-release.sh TAG   # the Sigstore signature and the PQ co-signature
 A tagged release of PodUtils/podcrates whose `pod-release` verifies
 `SHA256SUMS.pqsig`, and a signing key that the release workflow can use
 without a secret in a file of this repository.
+
+# T-021: Static QEMU built by podos: system and user-mode emulators, qemu-img, firmware (GitHub #5)
+
+**Source:** GitHub #5
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** open
+
+## Problem
+
+The owner ruled on 2026-12-03 that every hypervisor of PodUtils is built
+in and belongs to podos. QEMU 11.1.3 (the system emulators of podvm's
+machine tier, the user-mode emulators of its emulate tier, `qemu-img` and
+the firmware data) comes today from PodUtils/static-pkgs (`pkgs/qemu`,
+release `qemu-11.1.3.1`). The podos boot checks use the QEMU of the host,
+and a local build for loongarch64.
+
+## Premise
+
+Read `pkgs/qemu` of PodUtils/static-pkgs at `abb0387` on 2026-12-03
+(0BSD; the recipe comes from `hermeticbuild/qemu-prebuilt`, MIT, whose
+notice it keeps). It builds static-pie with musl in a pinned Alpine image,
+checks the tarball by SHA-256 and signature and against the tag, builds
+glib, libaio and libslirp from pinned sources, and records each file of
+the link. Its Alpine build packages come from `apk upgrade` and are not
+pinned; `components.txt` records them.
+
+## Approach
+
+Take the recipe into `hypervisors/qemu/` of podos with its notices. Keep
+the targets and assets of static-pkgs, so consumers change only the
+release URL. Pin the Alpine packages, or record why they cannot be pinned.
+Build amd64 and arm64 on native runners in a workflow that `release.yml`
+calls, run the checks of the recipe (static, `--version`, KVM in
+`-accel help`, a boot of each system emulator with its firmware), and
+then use the podos QEMU in the boot checks of the kernel targets.
+
+## Prove
+
+```sh
+hypervisors/qemu/build.sh amd64   # static binaries, the checks of the recipe
+scripts/verify-release.sh TAG     # the qemu assets in SHA256SUMS
+```
+
+# T-022: The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #5)
+
+**Source:** GitHub #5
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+PodUtils/static-pkgs also builds two patched QEMU variants: `qemu-pcache`
+(14 patches: a persistent translation cache for the user-mode emulators)
+and `qemu-pcid` (one patch: PCID in TCG). Under the ruling of 2026-12-03
+they belong to podos.
+
+## Premise
+
+Read `pkgs/qemu-pcache` and `pkgs/qemu-pcid` of static-pkgs at `abb0387`:
+each is a patch series on the build of `pkgs/qemu`, with its own checks.
+
+## Approach
+
+After T-021, add each variant as a patch set of `hypervisors/qemu/` with
+the patches and checks of static-pkgs, and publish its assets under the
+same names.
+
+## Prove
+
+```sh
+hypervisors/qemu/build.sh amd64 pcache
+hypervisors/qemu/build.sh amd64 pcid
+```
+
+# T-023: Cloud Hypervisor built from source by podos (GitHub #5)
+
+**Source:** GitHub #5
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Under the ruling of 2026-12-03 Cloud Hypervisor belongs to podos.
+PodUtils/static-pkgs mirrors the static binary of upstream (v55.0) by
+SHA-256; it does not build it.
+
+## Premise
+
+Read `pkgs/cloud-hypervisor` of static-pkgs at `abb0387` on 2026-12-03.
+Cloud Hypervisor is Rust (Apache-2.0 AND BSD-3-Clause), and its upstream
+builds a static musl binary.
+
+## Approach
+
+Build the pinned tag from source with a pinned Rust toolchain for
+`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, static, with
+`--locked`; check `--version` and the static check; boot the `pvm-guest`
+or `native-x86_64` kernel of podos under it where `/dev/kvm` exists; and
+publish it with an `artifact.json`.
+
+## Prove
+
+```sh
+hypervisors/cloud-hypervisor/build.sh amd64   # static binary, --version
+```
