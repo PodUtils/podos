@@ -41,7 +41,8 @@ tcg-riscv64) triple=riscv64-linux-musl
 tcg-loongarch64) triple=loongarch64-linux-musl
 	# QEMU 8.2 boots no LoongArch kernel directly (qemu-loongarch.sh).
 	q="$("$here/qemu-loongarch.sh" "$3")" || exit 1
-	qemu=("$q" -M virt -cpu la464) console=ttyS0 ;;
+	# The device tree gives the PCI bus; /init must find this device on it.
+	qemu=("$q" -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 ;;
 tcg-ppc64le) triple=powerpc64le-linux-musl
 	qemu=(qemu-system-ppc64 -M pseries -cpu power9) console=hvc0 ;;
 tcg-s390x) triple=s390x-linux-musl
@@ -89,6 +90,7 @@ uml*)
 		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
 	;;
 esac
+[ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
 if [ "$target" = pvm-host ]; then
 	add_modules "${MODDIR:?MODDIR names the modules_install tree of pvm-host}"
 fi
