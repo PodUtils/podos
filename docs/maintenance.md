@@ -106,6 +106,14 @@ Before tagging any release:
   archives for any copyleft kernel components, and publishes OCI images
   to `ghcr.io/podutils/podos`.
 
+Do not push a change of `.github/workflows` to `main` while a run of
+`release.yml` is in progress. The token of the run makes the tag at the
+commit of the run. GitHub refuses that tag (HTTP 403 "Resource not
+accessible by integration") when the files of `.github/workflows` at that
+commit differ from those of `main`. The Release step then stops with
+"release: main changed ...". Dispatch a new release of `main`; a `from_run`
+release of the old commit fails the same way.
+
 ## A test machine of the fleet
 
 A test machine is a throwaway Debian 13 x86_64 container or VM of the

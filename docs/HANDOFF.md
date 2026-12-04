@@ -23,6 +23,8 @@ immediately.
   account of the session (`docs/maintenance.md`, "A run of a workflow").
   When the probe fails, a push also starts no run: open a
   `[gh action] requested` issue (as #9) for each run.
+  Push no change of `.github/workflows` while a release runs: the tag of
+  the release then fails with HTTP 403 (`docs/maintenance.md`, "A release").
 * `scripts/verify-release.sh TAG` checks a published release.
 * The boot checks use the static QEMU of a podos release
   (`kernels/linux/boot/qemu.sh`, pins in `kernels/linux/boot/qemu.env`),

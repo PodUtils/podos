@@ -212,16 +212,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -u
-          # HTTP 403 "Resource not accessible by integration" here means
-          # that the Actions workflow permissions refuse contents: write
-          # (docs/decisions.md, Q2). Try again after a pause for other
-          # faults; when an earlier try made the release, upload the
-          # assets that are missing.
+          # HTTP 403 "Resource not accessible by integration" here has two
+          # known causes: the Actions workflow permissions refuse
+          # contents: write (docs/decisions.md, Q2), or the files of
+          # .github/workflows at SRC_SHA differ from those of main, so the
+          # token may not make the tag (docs/maintenance.md). The second
+          # cause does not go away: stop at once. Try again after a pause
+          # for other faults; when an earlier try made the release, upload
+          # the assets that are missing.
+          wf=$(gh api "repos/$GITHUB_REPOSITORY/compare/$SRC_SHA...main" \
+            --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | join(" ")') || wf=""
           n=1
           until gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC_SHA" --prerelease \
             --title "$TAG" --notes-file assets/RELEASE-NOTES.md assets/*; do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber assets/* && break
+            elif [ -n "$wf" ]; then
+              echo "release: main changed $wf after $SRC_SHA; dispatch a release of main" >&2
+              exit 1
             fi
             [ "$n" -lt 6 ] || { echo "release: the create failed 6 times" >&2; exit 1; }
             echo "release: try $n failed; the next in $((n * 120)) s" >&2
