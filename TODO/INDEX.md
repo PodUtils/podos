@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**31 entries: 2 open, 3 partial, 0 blocked, 26 done.**
+**31 entries: 2 open, 0 partial, 0 blocked, 29 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 1 | 0 | 16 | 17 |
-| P2 | 1 | 2 | 0 | 6 | 9 |
+| P1 | 0 | 0 | 0 | 17 | 17 |
+| P2 | 1 | 0 | 0 | 8 | 9 |
 | P3 | 1 | 0 | 0 | 4 | 5 |
-| **All** | 2 | 3 | 0 | 26 | 31 |
+| **All** | 2 | 0 | 0 | 29 | 31 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -67,7 +67,7 @@ There is no `XL`: split larger work into two entries.
 | [T-025](core.md) | P1 | S | M1 | feature | done | virtiofs in every guest kernel target (GitHub #7) |
 | [T-026](core.md) | P3 | M | M1 | feature | open | A static LKL runner (GitHub #8) |
 | [T-027](core.md) | P1 | S | M1 | defect | done | PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (PodUtils/podvm#747) |
-| [T-028](core.md) | P2 | S | M3 | feature | partial | A manifest for each hypervisor asset |
-| [T-029](core.md) | P1 | S | M1 | feature | partial | A static r64m for arm64 hosts (PodUtils/podvm#750) |
-| [T-030](core.md) | P2 | S | M1 | feature | partial | A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750) |
+| [T-028](core.md) | P2 | S | M3 | feature | done | A manifest for each hypervisor asset |
+| [T-029](core.md) | P1 | S | M1 | feature | done | A static r64m for arm64 hosts (PodUtils/podvm#750) |
+| [T-030](core.md) | P2 | S | M1 | feature | done | A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750) |
 | [T-031](core.md) | P3 | S | M1 | defect | done | The pinned LLVM cannot link a static aarch64 musl C program |

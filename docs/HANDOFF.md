@@ -35,10 +35,11 @@ immediately.
   proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
   build needs root; arm64 images build on GitHub's arm64 runner.
 * `hypervisors/` builds static QEMU 11.1.3 (with the variants
-  `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0 and Firecracker
-  1.18.0 (`hypervisors/README.md`, `hypervisors.yml`). Release
-  `podos-20261204-36fdae2` holds them with every kernel and image;
-  `scripts/verify-release.sh TAG --all --hypervisors` passed on it.
+  `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0, Firecracker
+  1.18.0, r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
+  `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest for each
+  build. Release `podos-20261204-30d303b` holds them with every kernel and
+  image; `scripts/verify-release.sh TAG --all --hypervisors` passed on it.
 * The unkernel build carries patches 0009 (a failed download tries again,
   also after HTTP 404) and 0010 (xwayland-satellite from the Fedora 43
   updates repository: Koji removed the pinned copy). An upstream pin that
@@ -62,13 +63,12 @@ immediately.
 
 ## Next steps (in this order)
 
-1. T-029 and T-030 (PodUtils/podvm#750, GitHub #14): static r64m and
-   arm64emu-user; then one release for T-028, T-029 and T-030.
-2. T-028: a manifest for each hypervisor asset; amend #8 when a release
-   holds them.
-3. Close #7 when `PodUtils/podvm#739` closes; amend #5 for each sibling
-   answer.
-4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
+1. Answer each new ask of podvm (#2, #7, #14), podinit (#3) and podcrates
+   (#8, #16) first. Close #14 when `PodUtils/podvm#750` closes, #16 when
+   podcrates answers it, and #7 when `PodUtils/podvm#739` closes; amend #5
+   for each sibling answer.
+2. T-020 and T-026 wait for their start conditions (`TODO/PROGRESS.md`).
+3. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
 The local disk of the last session was full (`.work/linux`,

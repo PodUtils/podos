@@ -1432,7 +1432,7 @@ bridge to bus 0000:00`, `podos-boot: pci: 3 devices, 2 virtio`).
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1474,6 +1474,17 @@ hypervisors/artifact.py DIR TAG && python3 -m json.tool DIR/cloud-hypervisor-amd
 scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 ```
 
+## Done
+
+2026-12-04, release `podos-20261204-30d303b` (run 47324027902 of `release.yml`, commit `30d303b`). `hypervisors/artifact.py` wrote 12 manifests in the
+publish job: `qemu`, `qemu-pcid`, `cloud-hypervisor`, `firecracker` and
+`arm64emu-user` for amd64 and arm64, `qemu-pcache` for amd64, and `r64m`
+for arm64. `scripts/verify-release.sh podos-20261204-30d303b --all --hypervisors`
+passed (30 hypervisor assets of 30, the 12 manifests included), and
+`sha256sum -c --ignore-missing SHA256SUMS` passed on the 12 manifests.
+GitHub #16 (COORD-010) announces the new items of `podos-artifact-1` to
+podcrates; GitHub #8 names the release.
+
 # T-029: A static r64m for arm64 hosts (PodUtils/podvm#750)
 
 **Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos), GitHub #14
@@ -1481,7 +1492,7 @@ scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1531,6 +1542,16 @@ hypervisors/r64m/build.sh arm64 OUT && file OUT/r64m   # static, aarch64
 scripts/verify-release.sh TAG --hypervisors           # r64m in SHA256SUMS
 ```
 
+## Done
+
+2026-12-04, release `podos-20261204-30d303b` (run 47324027902 of `release.yml`, commit `30d303b`). `scripts/verify-release.sh podos-20261204-30d303b --all --hypervisors`
+passed (30 hypervisor assets of 30 in `SHA256SUMS`). The release holds
+`r64m-0.2.0-alpha.1-linux-arm64.tar.gz` (SHA-256 `056128bf...`), its
+source archive, `r64m-arm64-BUILDINFO.txt` and `r64m-arm64-artifact.json`
+(commit `d728705`). `bin/r64m` has no `PT_INTERP` and no `DT_NEEDED`
+(`readelf -lW`, `readelf -dW`). The jobs `r64m` and `r64m-check` of
+`hypervisors.yml` passed in the run. GitHub #14 gives the assets to podvm.
+
 # T-030: A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750)
 
 **Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos), GitHub #14
@@ -1538,7 +1559,7 @@ scripts/verify-release.sh TAG --hypervisors           # r64m in SHA256SUMS
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1585,6 +1606,17 @@ Next: a release that holds it, then answer GitHub #14.
 hypervisors/arm64emu-user/build.sh amd64 OUT && file OUT/arm64chroot   # static
 scripts/verify-release.sh TAG --hypervisors                            # in SHA256SUMS
 ```
+
+## Done
+
+2026-12-04, release `podos-20261204-30d303b` (run 47324027902 of `release.yml`, commit `30d303b`). `scripts/verify-release.sh podos-20261204-30d303b --all --hypervisors`
+passed. The release holds `arm64emu-user-1.6.0-178-g90fe88c-linux-amd64.tar.gz`
+(SHA-256 `8f2f8ad9...`) and `...-linux-arm64.tar.gz` (SHA-256
+`96eff0ba...`), the source archive, a BUILDINFO and a manifest for each
+architecture. `bin/arm64chroot` has no `PT_INTERP` and no `DT_NEEDED`. The
+arm64 BUILDINFO names the pinned clang 22.1.8 (`ca7933e`) and the built
+compiler-rt (T-031). The jobs `arm64emu-user` and `arm64emu-user-check` of
+`hypervisors.yml` passed in the run. GitHub #14 gives the assets to podvm.
 
 # T-031: The pinned LLVM cannot link a static aarch64 musl C program
 
