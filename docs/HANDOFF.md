@@ -55,6 +55,8 @@ immediately.
 | #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
 | #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026, T-028 |
+| #14 | COORD-009: static r64m and arm64emu-user (to podvm) | T-029, T-030 |
+| #16 | COORD-010: the hypervisor manifests of podos and the take of v0.89.0 (to podcrates) | T-028 |
 
 ## Next steps (in this order)
 

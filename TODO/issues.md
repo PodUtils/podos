@@ -20,3 +20,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #11 | request | [gh action] requested: re-run the failed jobs of release run 47254201053 | closed | |
 | #12 | request | [gh action] requested: ci.yml and a full release.yml of main at 47d7c5a (T-027, unkernel patches 0009 and 0010) | closed | |
 | #15 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at 1a69347 (T-021, T-028, T-029, T-030) | open | |
+| #16 | coord | COORD-010: the hypervisor manifests of podos and the take of v0.89.0: the answer to COORD-166 (to podcrates) | open (answers `PodUtils/podcrates#297`) | T-028 |
