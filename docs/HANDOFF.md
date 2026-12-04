@@ -64,8 +64,9 @@ immediately.
 ## Next steps (in this order)
 
 1. Answer each new ask of podvm (#2, #7, #14), podinit (#3) and podcrates
-   (#8, #16) first. Close #14 when `PodUtils/podvm#750` closes, #16 when
-   podcrates answers it, and #7 when `PodUtils/podvm#739` closes; amend #5
+   (#8, #16) first. Close #14 when `PodUtils/podvm#750` closes, #16 when a
+   release of `pod-release` reads the hypervisor manifests
+   (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
 2. T-020 and T-026 wait for their start conditions (`TODO/PROGRESS.md`).
 3. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
