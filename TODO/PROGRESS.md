@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 26 entries: 2 open, 5 partial, 0 blocked, 19 done.
+`TODO/INDEX.md` holds 27 entries: 3 open, 5 partial, 0 blocked, 19 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -33,15 +33,17 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-021 (P1, M1): Static QEMU built by podos (GitHub #5).
-2. T-023 (P1, M1): Cloud Hypervisor built from source by podos (GitHub #5).
-3. T-022 (P1, M1): The QEMU variants `qemu-pcache` and `qemu-pcid` (GitHub #7).
-4. T-025 (P1, M1): virtiofs in every guest kernel target (GitHub #7).
-5. T-024 (P2, M1): Firecracker built from source by podos (GitHub #5).
-6. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+1. T-027 (P1, M1): PCI on tcg-loongarch64 and no 8250 IRQ probe in
+   pvm-guest (`PodUtils/podvm#747`). Answer with a COORD issue (to podvm).
+2. T-021 (P1, M1): Static QEMU built by podos (GitHub #5).
+3. T-023 (P1, M1): Cloud Hypervisor built from source by podos (GitHub #5).
+4. T-022 (P1, M1): The QEMU variants `qemu-pcache` and `qemu-pcid` (GitHub #7).
+5. T-025 (P1, M1): virtiofs in every guest kernel target (GitHub #7).
+6. T-024 (P2, M1): Firecracker built from source by podos (GitHub #5).
+7. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
-7. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
+8. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
    condition (a project that asks to use it).
 
 New asks of podvm (#2) and podinit (#3) come first.

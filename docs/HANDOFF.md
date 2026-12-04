@@ -3,7 +3,7 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-03)
+## Current state (2026-12-04)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
@@ -27,6 +27,10 @@ immediately.
 * Hosted sessions cannot fetch GitHub archive tarballs; the local unkernel
   proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
   build needs root; arm64 images build on GitHub's arm64 runner.
+* `hypervisors/` builds static QEMU 11.1.3 (with the variants
+  `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0 and Firecracker
+  1.18.0 (`hypervisors/README.md`, `hypervisors.yml`). Each build and
+  check passed in CI (run 47143203967); none is in a release yet.
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
   `v0.88.0` (commit `ccfca29070521af2dfc9c9be78b740c8642e022d`).
 
@@ -40,6 +44,29 @@ immediately.
 | #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
 | #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026 |
+
+## Next steps (in this order)
+
+1. T-027 answers `PodUtils/podvm#747` (COORD-300 of podvm): add
+   `CONFIG_PCI_HOST_GENERIC=y` to `tcg-loongarch64.config` and
+   `# CONFIG_SERIAL_8250_DETECT_IRQ is not set` to `pvm-guest.config`,
+   build and boot-check both, then open a COORD issue (to podvm) that
+   answers both asks. Map it in `TODO/issues.md` and `TODO/github.txt`.
+2. Publish a release (Q2 in `TODO/PROGRESS.md`). Run 47143203967 holds
+   every build of T-021 to T-025, but not T-027. Prefer a new full release
+   after T-027: dispatch `release.yml`. If its Release step still gets HTTP
+   403, dispatch `release.yml` with `from_run` set to that run id.
+3. After the release: verify it (`scripts/verify-release.sh TAG`), amend
+   #5 (add the tag to the static-pkgs line: static-pkgs T-018 waits for
+   it), #7 (podvm: variants, virtiofs, T-027) and #8 (podcrates), then
+   close T-021 to T-025 and T-027. T-021 also moves the boot checks to the
+   QEMU of podos.
+4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
+   `(to all)` issues of every sibling, and answer each ask first.
+
+The local disk of the last session was full (`.work/linux`,
+`.work/lkl` and `.work/hypervisors` hold about 40 GB of build trees).
+Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
 
 ## Talk with podvm on GitHub #2
 
@@ -88,6 +115,9 @@ immediately.
 
 ## Open blockers and questions
 
-No owner questions are open. The research limits noted in `#1` (UML seccomp
+Q2 in `TODO/PROGRESS.md` is open: the Release step gets HTTP 403
+"Resource not accessible by integration" from `POST .../releases` since
+2026-12-03 14:25 UTC. The owner said it is probably transient or a block of
+the IP range. The research limits noted in `#1` (UML seccomp
 mode, Linux-on-WASM status, PVM out-of-tree testing) are tracked inside
 `T-002` and `T-004`.

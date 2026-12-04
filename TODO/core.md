@@ -1302,3 +1302,46 @@ kernels/lkl/runner/build.sh all   # a static runner runs a static program
 ## Start condition
 
 A project of PodUtils asks to use the runner (a COORD issue to podos).
+
+# T-027: PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (PodUtils/podvm#747)
+
+**Source:** PodUtils/podvm#747 (COORD-300 of podvm, to podos)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+podvm's machine tier boots `tcg-loongarch64` from the device tree (QEMU
+`-kernel`). The kernel has no `CONFIG_PCI_HOST_GENERIC`, so it finds no
+PCI device: no network, no 9p, no balloon, no virtio console. Ask 2
+(optional): `pvm-guest` has `CONFIG_SERIAL_8250_DETECT_IRQ=y`, which
+writes to legacy UART ports while it probes.
+
+## Premise
+
+Read PodUtils/podvm#747 on 2026-12-03. The release
+`podos-20261203-ac8389b` has `CONFIG_PCI=y`, `CONFIG_OF=y` and
+`CONFIG_PCI_LOONGSON=y` in `tcg-loongarch64-config`, and no
+`CONFIG_PCI_HOST_GENERIC`. Its `pvm-guest-config` has
+`CONFIG_SERIAL_8250_DETECT_IRQ=y` (from `x86_64_defconfig`).
+
+## Approach
+
+Add `CONFIG_PCI_HOST_GENERIC=y` to
+`kernels/linux/fragments/tcg-loongarch64.config`. Add
+`# CONFIG_SERIAL_8250_DETECT_IRQ is not set` to
+`kernels/linux/fragments/pvm-guest.config`. Extend the boot check of
+`tcg-loongarch64` with a virtio-pci device that the guest must list in
+`/sys/bus/pci/devices`. Answer with a COORD issue (to podvm) and ship in
+the next release.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-loongarch64 && kernels/linux/boot/check.sh tcg-loongarch64
+grep -x 'CONFIG_PCI_HOST_GENERIC=y' .work/linux/tcg-loongarch64/out/config
+kernels/linux/build.sh pvm-guest && ! grep -q '^CONFIG_SERIAL_8250_DETECT_IRQ=y' .work/linux/pvm-guest/out/config
+```

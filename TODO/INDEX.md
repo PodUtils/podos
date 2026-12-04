@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**26 entries: 2 open, 5 partial, 0 blocked, 19 done.**
+**27 entries: 3 open, 5 partial, 0 blocked, 19 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 4 | 0 | 11 | 15 |
+| P1 | 1 | 4 | 0 | 11 | 16 |
 | P2 | 1 | 1 | 0 | 5 | 7 |
 | P3 | 1 | 0 | 0 | 3 | 4 |
-| **All** | 2 | 5 | 0 | 19 | 26 |
+| **All** | 3 | 5 | 0 | 19 | 27 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -66,3 +66,4 @@ There is no `XL`: split larger work into two entries.
 | [T-024](core.md) | P2 | M | M1 | feature | partial | Firecracker built from source by podos (GitHub #5) |
 | [T-025](core.md) | P1 | S | M1 | feature | partial | virtiofs in every guest kernel target (GitHub #7) |
 | [T-026](core.md) | P3 | M | M1 | feature | open | A static LKL runner (GitHub #8) |
+| [T-027](core.md) | P1 | S | M1 | defect | open | PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (PodUtils/podvm#747) |
