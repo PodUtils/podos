@@ -70,7 +70,7 @@ jobs:
       - name: Host packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-system-arm e2fsprogs zstd
+          sudo apt-get install -y -q --no-install-recommends e2fsprogs zstd
           # KVM on GitHub's runners: let this user open /dev/kvm.
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Cross-rung check

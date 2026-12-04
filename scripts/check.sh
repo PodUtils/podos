@@ -68,7 +68,7 @@ check_actions() {
 # Each *_URL of a pin file has a *_SHA256 of 64 hex digits, and each
 # *_COMMIT (or SRC_COMMIT) has 40 hex digits.
 check_pins() {
-	out=$(for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/targets/*.env; do
+	out=$(for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/boot/qemu.env kernels/linux/targets/*.env; do
 		awk -v f="$f" '
 			/^[A-Z0-9_]+_URL=/ { split($0, a, "="); url[a[1]] = NR }
 			/^[A-Z0-9_]+_SHA256=/ { split($0, a, "="); sha[a[1]] = a[2] }

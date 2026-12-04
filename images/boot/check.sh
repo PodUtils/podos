@@ -14,7 +14,9 @@
 #
 # A machine rung boots a copy of IMAGE.ext4 with podos.verify on the
 # command line; podos-verify.service prints the line and powers off.
-# The line goes to WORKDIR/RUNG.json. Needs root for container.
+# The line goes to WORKDIR/RUNG.json. Needs root for container. QEMU is
+# the static QEMU of a podos release (kernels/linux/boot/qemu.sh fetches
+# it into WORKDIR/qemu), not the QEMU of the host.
 # Exit codes: 0 the line was printed, 1 it was not, 64 usage.
 set -euo pipefail
 
@@ -26,8 +28,8 @@ log="$dir/$rung.log"
 disk="$dir/$rung.ext4"
 
 case "$arch" in
-amd64) qemu=qemu-system-x86_64 machine="-M pc" console=ttyS0 ;;
-arm64) qemu=qemu-system-aarch64 machine="-M virt" console=ttyAMA0 ;;
+amd64) guest=x86_64 machine="-M pc" console=ttyS0 ;;
+arm64) guest=aarch64 machine="-M virt" console=ttyAMA0 ;;
 *) echo "boot/check.sh: unknown arch $arch" >&2; exit 64 ;;
 esac
 
@@ -43,6 +45,8 @@ container)
 	rm -rf "$t"
 	;;
 tcg | kvm)
+	here="$(cd "$(dirname "$0")" && pwd)"
+	qemu="$("$here/../../kernels/linux/boot/qemu.sh" "$guest" "$dir/qemu")" || exit 1
 	cp --sparse=always "$img" "$disk"
 	accel=(-cpu max)
 	[ "$rung" = kvm ] && accel=(-enable-kvm -cpu host)

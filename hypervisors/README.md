@@ -99,6 +99,12 @@ For each host ARCH (`amd64`, `arm64`) and RELEASE (`11.1.3`, or `11.1.3.N`):
 Unpack the binary archives and the data archive into one directory: each
 emulator finds its data at `bin/../share/qemu`.
 
+The boot checks of podos use these assets, not the QEMU of the host:
+`kernels/linux/boot/qemu.sh` fetches the system emulator of a guest and the
+data archive for the host by the pins of `kernels/linux/boot/qemu.env`, for
+the checks of the kernel targets (`kernels/linux/boot/check.sh`) and the
+cross-rung check of the images (`images/boot/check.sh`).
+
 ### Variants
 
 `PODOS_QEMU_VARIANT=NAME hypervisors/qemu/build.sh ARCH` builds the variant
