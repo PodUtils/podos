@@ -52,16 +52,20 @@ New asks of podvm (#2) and podinit (#3) come first.
 ## Questions for the owner
 
 * Q2 (2026-12-03): `POST /repos/PodUtils/podos/releases` of the Release
-  step answers HTTP 403 "Resource not accessible by integration" since at
-  least 14:25 UTC: release runs 47126470772 and 47143203967 (each with a
-  re-run) and the publish runs 47161065443 (6 tries from 17:30 to 18:00)
-  and 47206093717 (6 tries, to about 21:30).
-  The same `GITHUB_TOKEN` (`contents: write`) writes attestations and the
-  cosign signature in the same job, and issue-sync writes issues. The last
-  release that GitHub took was at 05:05 UTC. Is a setting of the
-  organization or the repository (a ruleset on tags or releases,
-  immutable releases, Actions workflow permissions) refusing it now?
-  Recommendation: allow `release.yml` to create releases and tags
-  `podos-*`. The artifacts of run 47143203967 passed every check; a
-  dispatch of `release.yml` with `from_run=47143203967` publishes them with
-  no new build.
+  step answers HTTP 403 "Resource not accessible by integration" since
+  2026-12-03 14:25 UTC, on every try: release runs 47126470772 and
+  47143203967, the publish runs 47161065443, 47206093717 and 47250922902
+  (2026-12-04, 6 tries to about 03:00 UTC). It is not transient. The
+  repository has no ruleset. In the same job the attestation (scope
+  `attestations`) and the cosign signature (`id-token`) pass; no other
+  step uses `contents: write`. The last tag that GitHub took
+  (`podos-20261203-ac8389b`) also followed changes of workflow files, so
+  such a change alone is not the cause. Is a setting of the organization
+  or the repository (Actions workflow permissions, an enterprise policy,
+  immutable releases) refusing `contents: write` of `GITHUB_TOKEN`?
+  Recommendation: let `release.yml` write contents. A test that
+  separates the two causes: create the tag `podos-YYYYMMDD-SHORT` of the
+  run by hand before its Release step (the session's tool refused this);
+  if the 403 stays, the block covers releases, not only tags. The
+  artifacts of runs 47143203967 and 47254201053 (T-027) need no new
+  build: dispatch `release.yml` with `from_run`.
