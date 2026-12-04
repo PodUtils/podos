@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 27 entries: 2 open, 5 partial, 0 blocked, 20 done.
+`TODO/INDEX.md` holds 27 entries: 2 open, 6 partial, 0 blocked, 19 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -34,7 +34,8 @@ then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
 1. T-027 (P1, M1): PCI on tcg-loongarch64 and no 8250 IRQ probe in
-   pvm-guest (`PodUtils/podvm#747`). Answer with a COORD issue (to podvm).
+   pvm-guest (`PodUtils/podvm#747`). Built and boot-checked; next a
+   release that holds it, then a COORD issue (to podvm).
 2. T-021 (P1, M1): Static QEMU built by podos (GitHub #5).
 3. T-023 (P1, M1): Cloud Hypervisor built from source by podos (GitHub #5).
 4. T-022 (P1, M1): The QEMU variants `qemu-pcache` and `qemu-pcid` (GitHub #7).
