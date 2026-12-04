@@ -42,12 +42,10 @@ target change) comes first.
    host; left: a release that holds them, then amend GitHub #14.
 2. T-028 (P2, M3): A manifest for each hypervisor asset. Written by
    `hypervisors/artifact.py`; left: the same release.
-3. T-031 (P3, M1): The pinned LLVM cannot link a static aarch64 musl C
-   program (arm64emu-user arm64 uses zig cc).
-4. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+3. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
-5. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
+4. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
    condition (a project that asks to use it).
 
 New asks of podvm (#2) and podinit (#3) come first.
