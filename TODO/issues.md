@@ -19,3 +19,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #10 | request | [gh action] requested: ci.yml and a full release.yml of main at 2158162 (T-027) | closed | |
 | #11 | request | [gh action] requested: re-run the failed jobs of release run 47254201053 | closed | |
 | #12 | request | [gh action] requested: ci.yml and a full release.yml of main at 47d7c5a (T-027, unkernel patches 0009 and 0010) | closed | |
+| #15 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at 1a69347 (T-021, T-028, T-029, T-030) | open | |
