@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 30 entries: 4 open, 2 partial, 0 blocked, 24 done.
+`TODO/INDEX.md` holds 30 entries: 4 open, 1 partial, 0 blocked, 25 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -22,8 +22,7 @@ the current state only; git keeps the history.
 * The owner ruled on 2026-12-03 that every kernel, image and hypervisor
   of PodUtils belongs to podos. GitHub #5 (COORD-004 to all) tells the
   siblings. T-022 to T-024 are done: the release holds QEMU, its variants,
-  Cloud Hypervisor and Firecracker. T-021 moves the boot checks to that
-  QEMU.
+  Cloud Hypervisor and Firecracker. The boot checks use that QEMU (T-021).
 * GitHub #13 (COORD-008 to podvm) answers `PodUtils/podvm#747` (T-027,
   done).
 * `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.88.0`.
@@ -41,14 +40,12 @@ target change) comes first.
 1. T-029 (P1, M1): A static r64m for arm64 hosts (PodUtils/podvm#750).
 2. T-030 (P2, M1): A static arm64emu-user for x86_64 and arm64 hosts
    (PodUtils/podvm#750).
-3. T-021 (P1, M1): Static QEMU built by podos (GitHub #5). Released in
-   `podos-20261204-36fdae2`; left: the boot checks use that QEMU.
-4. T-028 (P2, M3): A manifest for each hypervisor asset. Written by
+3. T-028 (P2, M3): A manifest for each hypervisor asset. Written by
    `hypervisors/artifact.py`; left: a release that holds them.
-5. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+4. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
-6. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
+5. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
    condition (a project that asks to use it).
 
 New asks of podvm (#2) and podinit (#3) come first.

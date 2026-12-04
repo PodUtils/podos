@@ -417,7 +417,7 @@ fixed: riscv64 `RISCV_ISA_FALLBACK` and `FPU`; ppc64le
 `PPC_OF_BOOT_TRAMPOLINE`, `ALTIVEC` and `VSX`; loongarch64 `CPU_HAS_LSX`,
 `CPU_HAS_LASX` and the syscon power-off. QEMU 8.2 boots no LoongArch
 kernel directly, so the check builds `qemu-system-loongarch64` 11.1.3
-(`kernels/linux/boot/qemu-loongarch.sh`). Four images are byte-identical
+(a local build script, since replaced by the podos QEMU, T-021). Four images are byte-identical
 between CI and the local build; the loongarch64 `vmlinux` differs in its
 build ID note only (40 bytes in `.notes`).
 
@@ -1045,7 +1045,7 @@ without a secret in a file of this repository.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1091,6 +1091,22 @@ publishes the assets, then the boot checks use them.
 hypervisors/qemu/build.sh amd64   # static binaries, the checks of the recipe
 scripts/verify-release.sh TAG --hypervisors   # the hypervisor assets in SHA256SUMS
 ```
+
+## Done
+
+2026-12-04. Release `podos-20261204-36fdae2` (run 47286592854) holds the
+static QEMU 11.1.3 for amd64 and arm64 hosts; `scripts/verify-release.sh
+podos-20261204-36fdae2 --all --hypervisors` passed, and the amd64 binaries
+are `static-pie linked`. The boot checks of the kernel targets and the
+cross-rung check of the images now use that QEMU
+(`kernels/linux/boot/qemu.sh`, pins in `kernels/linux/boot/qemu.env`); the
+workflows install no QEMU. On the session host, with the QEMU of the host
+blocked, the boot checks of `tcg-loongarch64`, `pvm-guest`, `tcg-s390x`,
+`tcg-riscv64`, `tcg-ppc64le` and `tcg-arm64` passed with the six podos
+system emulators, and `images/boot/check.sh` passed the tcg rung of
+`agent-box` for amd64 and arm64. `scripts/check-pins.sh` passed with the 14
+new pins. The arm64 host path and the kvm rung run only in CI.
+
 
 # T-022: The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7)
 

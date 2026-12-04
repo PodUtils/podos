@@ -24,6 +24,9 @@ immediately.
   When the probe fails, a push also starts no run: open a
   `[gh action] requested` issue (as #9) for each run.
 * `scripts/verify-release.sh TAG` checks a published release.
+* The boot checks use the static QEMU of a podos release
+  (`kernels/linux/boot/qemu.sh`, pins in `kernels/linux/boot/qemu.env`),
+  not the QEMU of the host.
 * `scripts/test-machine.sh` asks the fleet for a test machine (KVM, a
   container build with network); `docs/maintenance.md` gives the steps.
 * Hosted sessions cannot fetch GitHub archive tarballs; the local unkernel
@@ -56,9 +59,8 @@ immediately.
 
 ## Next steps (in this order)
 
-1. T-021: the boot checks of the kernel targets use the QEMU of release
-   `podos-20261204-36fdae2` (pinned by SHA-256) in place of the QEMU of
-   the host. Then close T-021.
+1. T-029 and T-030 (PodUtils/podvm#750, GitHub #14): static r64m and
+   arm64emu-user; then one release for T-028, T-029 and T-030.
 2. T-028: a manifest for each hypervisor asset; amend #8 when a release
    holds them.
 3. Close #13 when `PodUtils/podvm#747` closes; close #7 when
