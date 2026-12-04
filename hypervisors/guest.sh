@@ -4,7 +4,7 @@
 # of a podos release for each architecture, pinned by its SHA-256, and one
 # workload whose output must be the same under an emulator and on the host.
 # The caller defines die() and $work.
-# shellcheck shell=sh
+# shellcheck shell=sh disable=SC2154 # the caller sets $work
 
 GUEST_RELEASE=podos-20261204-36fdae2
 GUEST_VERSION=11.1.3

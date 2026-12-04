@@ -1465,7 +1465,7 @@ scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1495,6 +1495,19 @@ upstream commit and the build flags (`hypervisors/artifact.py`). Build it
 in `hypervisors.yml`; `release.yml` publishes it. Answer in a COORD issue
 (to podvm) with the tag.
 
+Done on 2026-12-04: `hypervisors/r64m/` pins the tag `v0.2.0-alpha.1`
+(`d728705`; it holds R093, and `main` was 120 commits ahead) and Rust
+1.97.1 of its `rust-toolchain.toml`. `build.sh arm64` gives a static
+AArch64 `r64m` (no `PT_INTERP`, no `DT_NEEDED`) with `cargo --locked` and
+the `Cargo.lock` of the tag. Under the static `qemu-aarch64` of
+`podos-20261204-36fdae2` on the x86_64 session host
+(`R64M_CHECK_EMULATOR`), `check.sh` ran the x86-64 `qemu-img` of that
+release under r64m by the interpreter and by the JIT, with the output of
+the arm64 `qemu-img`. `hypervisors/artifact.py` writes
+`r64m-arm64-artifact.json` with `upstream`, `commit` and `build_flags`;
+`hypervisors.yml` builds it and checks it on `ubuntu-24.04-arm`.
+Next: a release that holds it, then answer GitHub #14.
+
 ## Prove
 
 ```sh
@@ -1509,7 +1522,7 @@ scripts/verify-release.sh TAG --hypervisors           # r64m in SHA256SUMS
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1534,6 +1547,19 @@ the pinned clang and the musl sysroot of `kernels/lib.sh`
 `arm64chroot` on a small static aarch64 program on each host, and a
 manifest with the commit and the flags. Build it in `hypervisors.yml`;
 `release.yml` publishes it with its licence and source.
+
+Done on 2026-12-04: `hypervisors/arm64emu-user/` pins `90fe88c` (version
+`1.6.0-178-g90fe88c`, from `git describe`). `build.sh amd64` uses the
+pinned clang with the musl sysroot and the compiler-rt of the LLVM release
+(`-mcx16` for the 16-byte atomics); `build.sh arm64` uses `zig cc`, because
+the LLVM release has no compiler-rt for aarch64. Both binaries are static.
+On the x86_64 session host `check.sh DIR amd64` passed: `arm64chroot` ran
+the arm64 `qemu-img` of `podos-20261204-36fdae2` by the interpreter and by
+the JIT with the output of the amd64 `qemu-img`. The arm64 build ran
+`qemu-img --version` under the static `qemu-aarch64` of that release.
+`artifact.py` writes `arm64emu-user-ARCH-artifact.json`; `hypervisors.yml`
+builds both and checks each on its host.
+Next: a release that holds it, then answer GitHub #14.
 
 ## Prove
 

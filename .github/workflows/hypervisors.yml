@@ -157,3 +157,77 @@ jobs:
           # KVM on GitHub's runners: let this user open /dev/kvm.
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           hypervisors/firecracker/check.sh fc "${{ matrix.arch }}"
+
+  r64m:
+    # r64m runs on arm64 hosts only. The pinned LLVM is an x86_64 build: a
+    # cross build here, checked on an arm64 runner below.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: hypervisors/r64m/build.sh arm64 "$RUNNER_TEMP/r64m"
+        env:
+          PODOS_WORK: ${{ runner.temp }}/work
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypervisor-r64m-arm64
+          path: ${{ runner.temp }}/r64m
+          if-no-files-found: error
+
+  r64m-check:
+    needs: r64m
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hypervisor-r64m-arm64
+          path: r64m
+      - name: Check on the host
+        run: hypervisors/r64m/check.sh r64m arm64
+
+  arm64emu-user:
+    # The pinned LLVM and Zig are x86_64 builds: both architectures build
+    # here; arm64 is a cross build. Each build is checked on its own host
+    # below.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: hypervisors/arm64emu-user/build.sh "${{ matrix.arch }}" "$RUNNER_TEMP/a64"
+        env:
+          PODOS_WORK: ${{ runner.temp }}/work
+          JOBS: 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypervisor-arm64emu-user-${{ matrix.arch }}
+          path: ${{ runner.temp }}/a64
+          if-no-files-found: error
+
+  arm64emu-user-check:
+    needs: arm64emu-user
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hypervisor-arm64emu-user-${{ matrix.arch }}
+          path: a64
+      - name: Check on the host
+        run: hypervisors/arm64emu-user/check.sh a64 "${{ matrix.arch }}"
