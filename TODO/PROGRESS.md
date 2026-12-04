@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 31 entries: 2 open, 0 partial, 0 blocked, 29 done.
+`TODO/INDEX.md` holds 32 entries: 3 open, 0 partial, 0 blocked, 29 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -28,6 +28,9 @@ the current state only; git keeps the history.
 * GitHub #14 (COORD-009 to podvm) answers `PodUtils/podvm#750` (T-029,
   T-030, done). GitHub #16 (COORD-010 to podcrates) announces the new
   items of `podos-artifact-1` in the hypervisor manifests (T-028, done).
+* GitHub #18 (COORD-011 to podvm) answers `PodUtils/podvm#763`: no new
+  kwemu patch; `mkfifo` fails on kw9p, and a tmpfs on `/tmp` is the remedy
+  of podvm (T-032).
 * GitHub #13 (COORD-008 to podvm) answered `PodUtils/podvm#747` (T-027,
   done) and is closed.
 * `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.89.0`.
@@ -47,6 +50,9 @@ target change) comes first.
    verifies it).
 2. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
    condition (a project that asks to use it).
+3. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+   for its start condition (podvm names a program that needs them outside
+   `/tmp`).
 
 New asks of podvm (#2) and podinit (#3) come first.
 

@@ -1691,3 +1691,58 @@ Evidence on the x86_64 session host:
   (`8f2f8ad9...`), and `check.sh OUT amd64` passed.
 - `sh scripts/check.sh all` passed.
 
+
+# T-032: FIFO and socket nodes on kw9p (GitHub #18)
+
+**Source:** PodUtils/podvm#763 (COORD-311 of podvm, to podos), GitHub #18
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+podvm (COORD-311): "In the unkernel tier, `mkfifo` in `/tmp` on the 9p
+root fails (`make: jobserver mkfifo: /tmp/GMfifoNNN: Not supported`).
+make falls back, but a program that needs a FIFO on the root fails."
+
+## Premise
+
+Read: `js/core/9p.ts` of the pinned upstream (`f06079e`, with the podos
+patches) answers each `Tmknod` with `EOPNOTSUPP`. The `Fs` interface of
+`js/core/fs.ts` has regular files, directories and symbolic links only.
+Measured on 2026-12-04 with `unkernel.wasm` and `debian.erofs` of release
+`podos-20261204-30d303b`, Node 24.22.3 and the pinned `js/cli.ts`: the
+standard boot mounts a tmpfs on `/tmp`, and `mkfifo /tmp/f` passes;
+`mkfifo` on a kw9p share fails with "Operation not supported". podvm runs
+the JS host of the npm package, not the patched host of podos, so a
+podos patch does not reach podvm's tier. Not measured: the cost of FIFO
+nodes in the 9p server.
+
+## Approach
+
+GitHub #18 gives podvm the remedy of its side: a tmpfs on `/tmp` when the
+root is on 9p. If podvm needs FIFO or socket nodes outside `/tmp`, patch
+`js/core/9p.ts`: keep each node of `Tmknod` (`S_IFIFO`, `S_IFSOCK`) in a
+table of the server by path, with its mode, owner and times; report it in
+`Twalk`, `Tgetattr` and `Treaddir`; move it on `Trenameat` and remove it
+on `Tunlinkat`. The guest kernel makes the pipe or the socket itself
+(`init_special_inode`). Add the patch with the next number in
+`kernels/unkernel/patches/unkernel/` and a reproducer row, and agree with
+podvm on how it gets the patched host.
+
+## Prove
+
+```sh
+node js/cli.ts --kernel unkernel.wasm --distro debian.erofs --user root \
+  --mount DIR:/mnt/share --input 'mkfifo /mnt/share/f && echo FIFO-9P-OK; poweroff -f'
+```
+
+The patched host prints `FIFO-9P-OK`; the host of the pin prints
+"Operation not supported".
+
+## Start condition
+
+podvm names a program that needs a FIFO or a socket on kw9p outside
+`/tmp` on GitHub #18.

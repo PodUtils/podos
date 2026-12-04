@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**31 entries: 2 open, 0 partial, 0 blocked, 29 done.**
+**32 entries: 3 open, 0 partial, 0 blocked, 29 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 17 | 17 |
 | P2 | 1 | 0 | 0 | 8 | 9 |
-| P3 | 1 | 0 | 0 | 4 | 5 |
-| **All** | 2 | 0 | 0 | 29 | 31 |
+| P3 | 2 | 0 | 0 | 4 | 6 |
+| **All** | 3 | 0 | 0 | 29 | 32 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -71,3 +71,4 @@ There is no `XL`: split larger work into two entries.
 | [T-029](core.md) | P1 | S | M1 | feature | done | A static r64m for arm64 hosts (PodUtils/podvm#750) |
 | [T-030](core.md) | P2 | S | M1 | feature | done | A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750) |
 | [T-031](core.md) | P3 | S | M1 | defect | done | The pinned LLVM cannot link a static aarch64 musl C program |
+| [T-032](core.md) | P3 | M | M1 | defect | open | FIFO and socket nodes on kw9p (GitHub #18) |

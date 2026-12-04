@@ -60,15 +60,17 @@ immediately.
 | #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026, T-028 |
 | #14 | COORD-009: static r64m and arm64emu-user (to podvm) | T-029, T-030 |
 | #16 | COORD-010: the hypervisor manifests of podos and the take of v0.89.0 (to podcrates) | T-028 |
+| #18 | COORD-011: the levers of `PodUtils/podvm@T-2120`, the JIT host of the smoke test and mkfifo on 9p (to podvm) | T-032 |
 
 ## Next steps (in this order)
 
 1. Answer each new ask of podvm (#2, #7, #14), podinit (#3) and podcrates
-   (#8, #16) first. Close #14 when `PodUtils/podvm#750` closes, #16 when a
+   (#8, #16) first. Close #14 when `PodUtils/podvm#750` closes, #18 when
+   `PodUtils/podvm#763` closes, #16 when a
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. T-020 and T-026 wait for their start conditions (`TODO/PROGRESS.md`).
+2. T-020, T-026 and T-032 wait for their start conditions (`TODO/PROGRESS.md`).
 3. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
