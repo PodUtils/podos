@@ -1460,7 +1460,7 @@ scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 
 # T-029: A static r64m for arm64 hosts (PodUtils/podvm#750)
 
-**Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos)
+**Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos), GitHub #14
 **Category:** feature
 **Milestone:** M1
 **Priority:** P1
@@ -1504,7 +1504,7 @@ scripts/verify-release.sh TAG --hypervisors           # r64m in SHA256SUMS
 
 # T-030: A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750)
 
-**Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos)
+**Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos), GitHub #14
 **Category:** feature
 **Milestone:** M1
 **Priority:** P2
