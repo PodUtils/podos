@@ -7,8 +7,8 @@
 #
 # IN holds hypervisor-qemu-ARCH and hypervisor-qemu-VARIANT-ARCH (dist/ and
 # source/ of qemu/build.sh), and
-# hypervisor-NAME-ARCH, NAME cloud-hypervisor or firecracker (NAME/build.sh
-# OUT). The assets keep their names; BUILDINFO.txt becomes
+# hypervisor-NAME-ARCH, NAME cloud-hypervisor, firecracker, r64m or
+# arm64emu-user (NAME/build.sh OUT). The assets keep their names; BUILDINFO.txt becomes
 # NAME-ARCH-BUILDINFO.txt. A source asset comes from each
 # architecture and must have the same bytes in each; one copy goes to OUT.
 # Exit codes: 0 done, 1 an input is missing or two copies differ, 64 usage.
@@ -35,7 +35,8 @@ for d in "$in"/hypervisor-qemu-*/; do
 	done
 	n=$((n + 1))
 done
-for d in "$in"/hypervisor-cloud-hypervisor-*/ "$in"/hypervisor-firecracker-*/; do
+for d in "$in"/hypervisor-cloud-hypervisor-*/ "$in"/hypervisor-firecracker-*/ \
+	"$in"/hypervisor-r64m-*/ "$in"/hypervisor-arm64emu-user-*/; do
 	[ -d "$d" ] || continue
 	d=${d%/}
 	arch=${d##*-}
