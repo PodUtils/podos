@@ -91,3 +91,76 @@ ensure_libclang() {
 	f="$(fetch "$LLVM_URL" "$LLVM_SHA256")"
 	tar -xJf "$f" -C "$t/llvm" --strip-components=1 --wildcards '*/lib/libclang.so*'
 }
+
+# ensure_compiler_rt DIR ARCH: a clang resource directory for the musl
+# target of ARCH (amd64 or arm64) in DIR/clang-rt-ARCH, for -resource-dir
+# with -rtlib=compiler-rt. It holds the headers of the pinned clang and, in
+# lib/TRIPLE, libclang_rt.builtins.a, clang_rt.crtbegin.o and crtend.o.
+# amd64 copies them from the LLVM release. The release has no compiler-rt
+# for aarch64, so arm64 builds them from llvm-project at LLVM_COMMIT with
+# the pinned clang and the musl sysroot (cmake and ninja on the host).
+# Prints the path. The stamp holds the inputs.
+ensure_compiler_rt() {
+	local t="$1" arch="$2" rd triple major="${LLVM_VERSION%%.*}" sr stamp f s b
+	case "$arch" in
+	amd64) triple=x86_64-unknown-linux-musl ;;
+	arm64) triple=aarch64-unknown-linux-musl ;;
+	*) die "no compiler-rt for $arch" 64 ;;
+	esac
+	rd="$t/clang-rt-$arch"
+	sr="$(ensure_musl_sysroot "$t" "$arch")"
+	stamp="llvm $LLVM_SHA256 $LLVM_COMMIT musl $(cat "$sr/.podos-sums") recipe 1"
+	if [ "$(cat "$rd/.podos-inputs" 2>/dev/null)" != "$stamp" ]; then
+		rm -rf "$rd" "$rd.tmp" && mkdir -p "$rd.tmp/lib/$triple"
+		ln -s "../llvm/lib/clang/$major/include" "$rd.tmp/include"
+		if [ "$arch" = amd64 ]; then
+			for f in libclang_rt.builtins.a clang_rt.crtbegin.o clang_rt.crtend.o; do
+				cp "$t/llvm/lib/clang/$major/lib/x86_64-unknown-linux-gnu/$f" "$rd.tmp/lib/$triple/" ||
+					die "no $f in the LLVM release"
+			done
+		else
+			for f in cmake ninja; do
+				command -v "$f" >/dev/null || die "compiler-rt for $arch needs cmake and ninja (apt-get install cmake ninja-build)"
+			done
+			s="$t/llvm-project-src"
+			if [ "$(git -C "$s" rev-parse HEAD 2>/dev/null)" != "$LLVM_COMMIT" ]; then
+				log "fetch compiler-rt of llvmorg-$LLVM_VERSION" >&2
+				rm -rf "$s" && mkdir -p "$s"
+				git -C "$s" init -q
+				git -C "$s" remote add origin "$LLVM_REPO"
+				# Only the blobs of the sparse paths: the full tree is about 2 GB.
+				git -C "$s" fetch -q --depth 1 --filter=blob:none origin "refs/tags/llvmorg-$LLVM_VERSION" ||
+					die "cannot fetch llvmorg-$LLVM_VERSION"
+				git -C "$s" sparse-checkout set --no-cone /cmake/ /llvm/cmake/ /third-party/siphash/ \
+					/compiler-rt/cmake/ /compiler-rt/include/ /compiler-rt/lib/builtins/
+				git -C "$s" -c advice.detachedHead=false checkout -q FETCH_HEAD || die "cannot check out llvmorg-$LLVM_VERSION"
+			fi
+			[ "$(git -C "$s" rev-parse HEAD)" = "$LLVM_COMMIT" ] || die "llvmorg-$LLVM_VERSION is not $LLVM_COMMIT" 2
+			log "compiler-rt builtins and crt objects for $triple" >&2
+			b="$rd.tmp/build"
+			# No paths of this host in the objects: map the source and the
+			# build directory to fixed names.
+			f="-ffile-prefix-map=$s=/llvm-project -ffile-prefix-map=$b=/build"
+			if ! cmake -G Ninja -S "$s/compiler-rt/lib/builtins" -B "$b" -DCMAKE_BUILD_TYPE=Release \
+				-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+				-DCMAKE_C_COMPILER="$t/llvm/bin/clang" -DCMAKE_CXX_COMPILER="$t/llvm/bin/clang++" \
+				-DCMAKE_ASM_COMPILER="$t/llvm/bin/clang" -DCMAKE_C_COMPILER_TARGET="$triple" \
+				-DCMAKE_CXX_COMPILER_TARGET="$triple" -DCMAKE_ASM_COMPILER_TARGET="$triple" \
+				-DCMAKE_SYSROOT="$sr" -DCMAKE_AR="$t/llvm/bin/llvm-ar" -DCMAKE_RANLIB="$t/llvm/bin/llvm-ranlib" \
+				-DCMAKE_NM="$t/llvm/bin/llvm-nm" -DCMAKE_C_FLAGS="$f" -DCMAKE_CXX_FLAGS="$f" -DCMAKE_ASM_FLAGS="$f" \
+				-DLLVM_CMAKE_DIR="$s/llvm/cmake" -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON \
+				-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=ON -DCOMPILER_RT_BAREMETAL_BUILD=OFF \
+				-DCOMPILER_RT_BUILD_CRT=ON -DCMAKE_INSTALL_PREFIX="$b/inst" >"$b.log" 2>&1 ||
+				! ninja -C "$b" -j"${JOBS:-4}" install >>"$b.log" 2>&1; then
+				die "the compiler-rt build failed (log: $b.log)"
+			fi
+			for f in libclang_rt.builtins.a clang_rt.crtbegin.o clang_rt.crtend.o; do
+				cp "$b/inst/lib/$triple/$f" "$rd.tmp/lib/$triple/" || die "the compiler-rt build made no $f"
+			done
+			rm -rf "$b" "$b.log"
+		fi
+		printf '%s' "$stamp" >"$rd.tmp/.podos-inputs"
+		mv "$rd.tmp" "$rd"
+	fi
+	printf '%s\n' "$rd"
+}

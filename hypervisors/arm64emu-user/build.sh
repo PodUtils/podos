@@ -7,15 +7,13 @@
 #   hypervisors/arm64emu-user/build.sh ARCH [OUT]
 #
 # ARCH is amd64 or arm64. The build runs on an x86_64 host (the pinned LLVM
-# and Zig are x86_64 builds); arm64 is a cross build. The Makefile of
-# upstream compiles with the tools of kernels/toolchain.env:
-#   amd64  the pinned clang and ld.lld with the musl sysroot of
-#          ensure_musl_sysroot and the compiler-rt builtins and crtbegin
-#          objects of the LLVM release (as kernels/lkl); the JIT of x86_64
-#          asks for __builtin_cpu_supports, which compiler-rt serves
-#   arm64  zig cc for aarch64-linux-musl (as the arm64 programs of
-#          kernels/linux/boot): the LLVM release has no compiler-rt for
-#          aarch64, and Zig brings musl and its compiler-rt for the target
+# is an x86_64 build); arm64 is a cross build. The Makefile of upstream
+# compiles with the pinned clang and ld.lld of kernels/toolchain.env, the
+# musl sysroot of ensure_musl_sysroot and the compiler-rt builtins and
+# crtbegin objects of ensure_compiler_rt (as kernels/lkl). For arm64,
+# ensure_compiler_rt builds compiler-rt from llvm-project once per cache
+# (it needs cmake and ninja). The JIT of x86_64 asks for
+# __builtin_cpu_supports, which compiler-rt serves.
 # OUT (default .work/hypervisors/arm64emu-user/ARCH) gets:
 #   arm64emu-user-VERSION-linux-ARCH.tar.gz  ./bin/arm64chroot,
 #                       ./share/licenses/arm64emu-user/{LICENSE,NOTICE}
@@ -34,11 +32,11 @@ work="${PODOS_WORK:-$repo/.work/hypervisors}"
 . "$repo/kernels/lib.sh"
 . "$here/pin.env"
 case $arch in
-amd64) ztriple=x86_64-linux-musl machine='X86-64' ;;
-arm64) ztriple=aarch64-linux-musl machine='AArch64' ;;
+amd64) triple=x86_64-linux-musl machine='X86-64' ;;
+arm64) triple=aarch64-linux-musl machine='AArch64' ;;
 *) die "unknown arch $arch" 64 ;;
 esac
-[ "$(uname -m)" = x86_64 ] || die "build on an x86_64 host (the pinned Zig is x86_64)" 64
+[ "$(uname -m)" = x86_64 ] || die "build on an x86_64 host (the pinned LLVM is x86_64)" 64
 out="${2:-$work/arm64emu-user/$arch}"
 tools="$work/tools"
 src="$work/arm64emu-user/src"
@@ -60,39 +58,24 @@ source_tree() {
 ensure_tools "$tools"
 source_tree
 llvm="$tools/llvm"
-zig="$tools/zig/zig"
+sr="$(ensure_musl_sysroot "$tools" "$arch")"
+# The resource directory of clang: its headers and the compiler-rt for the
+# musl target (independent of the C library) as the runtime.
+rd="$(ensure_compiler_rt "$tools" "$arch")"
+cc="LLVM/bin/clang --target=$triple --sysroot=SYSROOT -resource-dir RESOURCE"
 cflags="$A64_CFLAGS -ffile-prefix-map=SRC=/build/arm64emu-user"
-ldflags="-static -s"
-if [ "$arch" = amd64 ]; then
-	sr="$(ensure_musl_sysroot "$tools" amd64)"
-	# The resource directory of clang: its headers and the compiler-rt of
-	# the LLVM release (independent of the C library) as the musl runtime.
-	rd="$work/arm64emu-user/clang-amd64"
-	rm -rf "$rd" && mkdir -p "$rd/lib/x86_64-unknown-linux-musl"
-	ln -s "$llvm/lib/clang/${LLVM_VERSION%%.*}/include" "$rd/include"
-	for f in libclang_rt.builtins.a clang_rt.crtbegin.o clang_rt.crtend.o; do
-		cp "$llvm/lib/clang/${LLVM_VERSION%%.*}/lib/x86_64-unknown-linux-gnu/$f" "$rd/lib/x86_64-unknown-linux-musl/" ||
-			die "no $f in the LLVM release"
-	done
-	cc="LLVM/bin/clang --target=x86_64-linux-musl --sysroot=SYSROOT -resource-dir RESOURCE"
-	ldflags="$ldflags -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none"
-	# The 16-byte atomics of the guest (CASP, the 128-bit exclusives) as
-	# CMPXCHG16B in line: musl has no libatomic, and a lock would not be
-	# atomic against the 8-byte accesses of other threads.
-	cflags="$cflags -mcx16"
-	build_cc="${cc//LLVM/$llvm}"
-	build_cc="${build_cc//SYSROOT/$sr}"
-	build_cc="${build_cc//RESOURCE/$rd}"
-else
-	# An explicit target: zig cc takes the baseline CPU of the target, not
-	# the CPU of this host. The cache of Zig stays in the work directory.
-	export ZIG_GLOBAL_CACHE_DIR="$work/arm64emu-user/zig-cache" ZIG_LOCAL_CACHE_DIR="$work/arm64emu-user/zig-cache"
-	cc="ZIG cc -target $ztriple"
-	build_cc="${cc//ZIG/$zig}"
-fi
+ldflags="-static -s -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none"
+# The 16-byte atomics of the guest (CASP, the 128-bit exclusives) as
+# CMPXCHG16B in line: musl has no libatomic, and a lock would not be
+# atomic against the 8-byte accesses of other threads. aarch64 has them in
+# its base instruction set (LDXP/STXP).
+[ "$arch" = amd64 ] && cflags="$cflags -mcx16"
+build_cc="${cc//LLVM/$llvm}"
+build_cc="${build_cc//SYSROOT/$sr}"
+build_cc="${build_cc//RESOURCE/$rd}"
 SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)"
 export SOURCE_DATE_EPOCH
-log "make arm64chroot for $ztriple (jobs $jobs)"
+log "make arm64chroot for $triple (jobs $jobs)"
 rm -rf "$src/build" "$src/arm64chroot"
 CFLAGS="${cflags//SRC/$src}" LDFLAGS="$ldflags" make -C "$src" -j"$jobs" CC="$build_cc" arm64chroot
 
@@ -108,18 +91,15 @@ tar -C "$out/stage" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=
 rm -rf "$out/stage"
 git -C "$src" archive --prefix="arm64emu-user-$A64_VERSION/" "$A64_COMMIT" | xz -T1 -9 >"$out/arm64emu-user-$A64_VERSION.tar.xz"
 {
-	echo "arm64emu-user $A64_VERSION commit $A64_COMMIT for $ztriple"
-	# The paths of this host as names: LLVM, ZIG, SYSROOT (musl), RESOURCE
-	# (the clang resource directory with compiler-rt), SRC the tree.
+	echo "arm64emu-user $A64_VERSION commit $A64_COMMIT for $triple"
+	# The paths of this host as names: LLVM, SYSROOT (musl), RESOURCE (the
+	# clang resource directory with compiler-rt), SRC the tree.
 	echo "build-flags: make arm64chroot CC='$cc' CFLAGS='$cflags' LDFLAGS='$ldflags' (the Makefile appends its own CFLAGS and -lm -lpthread); SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 	(cd "$here" && sha256sum pin.env build.sh)
-	if [ "$arch" = amd64 ]; then
-		"$llvm/bin/clang" --version | head -1
-		cat "$sr/.podos-sums"; echo " (musl-dev, linux-libc-dev)"
-	else
-		echo "zig $("$zig" version) ($ZIG_SHA256)"
-		"$zig" cc --version | head -1
-	fi
+	"$llvm/bin/clang" --version | head -1
+	cat "$sr/.podos-sums"; echo " (musl-dev, linux-libc-dev)"
+	echo "compiler-rt: $(cat "$rd/.podos-inputs")"
+	(cd "$rd/lib" && sha256sum -- */*)
 } >"$out/BUILDINFO.txt"
 (cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 log "artifacts in $out"

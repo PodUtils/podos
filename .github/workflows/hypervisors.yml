@@ -189,9 +189,8 @@ jobs:
         run: hypervisors/r64m/check.sh r64m arm64
 
   arm64emu-user:
-    # The pinned LLVM and Zig are x86_64 builds: both architectures build
-    # here; arm64 is a cross build. Each build is checked on its own host
-    # below.
+    # The pinned LLVM is an x86_64 build: both architectures build here;
+    # arm64 is a cross build. Each build is checked on its own host below.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -200,6 +199,13 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the build tools
+        # The compiler-rt of aarch64 (ensure_compiler_rt) builds with cmake
+        # and ninja.
+        if: matrix.arch == 'arm64'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake ninja-build
       - name: Build
         run: hypervisors/arm64emu-user/build.sh "${{ matrix.arch }}" "$RUNNER_TEMP/a64"
         env:

@@ -96,15 +96,20 @@ commits after the tag `v1.6.0`); the version is that of `git describe`,
 `1.6.0-178-g90fe88c`. `build.sh` fetches the commit by git and runs the
 Makefile of upstream (`make arm64chroot`, `-O2`, `-static`):
 
-- amd64: the pinned clang and `ld.lld` with the musl sysroot of
-  `ensure_musl_sysroot` and the compiler-rt builtins and crtbegin objects
-  of the LLVM release (as `kernels/lkl`). The JIT for x86_64 asks for
-  `__builtin_cpu_supports`, which compiler-rt serves. `-mcx16` makes the
-  16-byte atomics of the guest (CASP) `CMPXCHG16B` in line: musl has no
-  libatomic. A host CPU must have CX16.
-- arm64: `zig cc -target aarch64-linux-musl` of `kernels/toolchain.env`
-  (as the arm64 programs of `kernels/linux/boot`). The LLVM release has no
-  compiler-rt for aarch64; Zig brings musl and compiler-rt for the target.
+Both architectures use the pinned clang and `ld.lld` with the musl
+sysroot of `ensure_musl_sysroot` and the compiler-rt builtins and crtbegin
+objects of `ensure_compiler_rt` (`kernels/lib.sh`, as `kernels/lkl`):
+
+- amd64: compiler-rt is that of the LLVM release. The JIT for x86_64 asks
+  for `__builtin_cpu_supports`, which compiler-rt serves. `-mcx16` makes
+  the 16-byte atomics of the guest (CASP) `CMPXCHG16B` in line: musl has
+  no libatomic. A host CPU must have CX16.
+- arm64: the LLVM release has no compiler-rt for aarch64.
+  `ensure_compiler_rt` builds `compiler-rt/lib/builtins` (with the crt
+  objects) once per cache from llvm-project at the commit of the tag of
+  the pinned LLVM (`LLVM_COMMIT`, a sparse git fetch), with the pinned
+  clang and the aarch64 musl sysroot. It needs `cmake` and `ninja`.
+  BUILDINFO.txt holds the SHA-256 of each compiler-rt file.
 
 `check.sh` runs on a host of ARCH: `arm64chroot` is static and reports
 1.6.0, and it runs the static arm64 `qemu-img` of a podos release
@@ -216,5 +221,5 @@ executables; `members` lists its files), `data` (the firmware archive),
 same in each manifest of a NAME). The manifests of `r64m` and
 `arm64emu-user` have also `upstream` (the repository), `commit` (the
 upstream commit of `pin.env`) and `build_flags` (the `build-flags:` line of
-the BUILDINFO, with the host paths as `LLVM`, `ZIG`, `SYSROOT`, `RESOURCE`,
+the BUILDINFO, with the host paths as `LLVM`, `SYSROOT`, `RESOURCE`,
 `SRC` and `CARGO_HOME`). `SHA256SUMS` holds the sum of each manifest.
