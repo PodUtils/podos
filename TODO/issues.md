@@ -14,3 +14,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #7 | coord | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest: the answer to COORD-292 (to podvm) | open (answers `PodUtils/podvm#739`) | T-022, T-025 |
 | #8 | coord | COORD-007: the podos manifest, the release notes and the hypervisor release: the answer to COORD-165 (to podcrates) | open (answers `PodUtils/podcrates#296`) | T-026 |
 | #9 | request | [gh action] requested: ci.yml on main, release.yml from run 47143203967 | open | |
+| #10 | request | [gh action] requested: ci.yml and a full release.yml of main at 2158162 (T-027) | open | |
