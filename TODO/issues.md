@@ -14,6 +14,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #7 | coord | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest: the answer to COORD-292 (to podvm) | open (answers `PodUtils/podvm#739`) | T-022, T-025 |
 | #8 | coord | COORD-007: the podos manifest, the release notes and the hypervisor release: the answer to COORD-165 (to podcrates) | open (answers `PodUtils/podcrates#296`) | T-026, T-028 |
 | #13 | coord | COORD-008: PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest: the answer to COORD-300 (to podvm) | open (answers `PodUtils/podvm#747`) | T-027 |
+| #14 | coord | COORD-009: static r64m and arm64emu-user: the answer to COORD-303 (to podvm) | open (answers `PodUtils/podvm#750`) | T-029, T-030 |
 | #9 | request | [gh action] requested: ci.yml on main, release.yml from run 47143203967 | closed | |
 | #10 | request | [gh action] requested: ci.yml and a full release.yml of main at 2158162 (T-027) | closed | |
 | #11 | request | [gh action] requested: re-run the failed jobs of release run 47254201053 | closed | |

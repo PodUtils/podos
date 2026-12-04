@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**28 entries: 2 open, 2 partial, 0 blocked, 24 done.**
+**30 entries: 4 open, 2 partial, 0 blocked, 24 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 1 | 0 | 15 | 16 |
-| P2 | 1 | 1 | 0 | 6 | 8 |
+| P1 | 1 | 1 | 0 | 15 | 17 |
+| P2 | 2 | 1 | 0 | 6 | 9 |
 | P3 | 1 | 0 | 0 | 3 | 4 |
-| **All** | 2 | 2 | 0 | 24 | 28 |
+| **All** | 4 | 2 | 0 | 24 | 30 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -68,3 +68,5 @@ There is no `XL`: split larger work into two entries.
 | [T-026](core.md) | P3 | M | M1 | feature | open | A static LKL runner (GitHub #8) |
 | [T-027](core.md) | P1 | S | M1 | defect | done | PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (PodUtils/podvm#747) |
 | [T-028](core.md) | P2 | S | M3 | feature | partial | A manifest for each hypervisor asset |
+| [T-029](core.md) | P1 | S | M1 | feature | open | A static r64m for arm64 hosts (PodUtils/podvm#750) |
+| [T-030](core.md) | P2 | S | M1 | feature | open | A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750) |

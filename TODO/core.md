@@ -1457,3 +1457,87 @@ Next: a release that holds them, then amend GitHub #8.
 hypervisors/artifact.py DIR TAG && python3 -m json.tool DIR/cloud-hypervisor-amd64-artifact.json
 scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 ```
+
+# T-029: A static r64m for arm64 hosts (PodUtils/podvm#750)
+
+**Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+PodUtils/podvm@T-2126 adds r64m (`y6ui3i/r64m`, Rust, MIT), a translator of x86-64
+code on arm64 hosts, as a choice of its emulate and userns rungs in place
+of `qemu-x86_64`. Emulators belong to podos (GitHub #5). podvm asks for a
+static binary for an arm64 Linux host (musl, no `PT_INTERP`), its SHA-256
+in `SHA256SUMS` of a podos release, and the upstream commit and the build
+flags in the artifact JSON.
+
+## Premise
+
+Read PodUtils/podvm#750 on 2026-12-04. `y6ui3i/r64m`: MIT, default branch
+`main` at `e81e6e350f2d2ae2f48ddd0bac1338e25331308a` (2026-12-04), tags
+`v0.2.0-alpha.1` and `v0.1.0`. Not built or measured yet. podvm measured
+2.32 times (a make build) and 2.51 times (`cc1 -O2`) the speed of
+qemu-user on Graviton3 (its benchmark R093).
+
+## Approach
+
+Add a directory hypervisors/r64m as `hypervisors/cloud-hypervisor/` does: a pin of
+a tag or commit, the pinned Rust toolchain, `aarch64-unknown-linux-musl`
+built static (a cross build from x86_64, `--locked`), a static check (no
+`PT_INTERP`, no `DT_NEEDED`), `--version` or a run of a small static
+x86-64 program under it on an arm64 runner, and a manifest with the
+upstream commit and the build flags (`hypervisors/artifact.py`). Build it
+in `hypervisors.yml`; `release.yml` publishes it. Answer in a COORD issue
+(to podvm) with the tag.
+
+## Prove
+
+```sh
+hypervisors/r64m/build.sh arm64 OUT && file OUT/r64m   # static, aarch64
+scripts/verify-release.sh TAG --hypervisors           # r64m in SHA256SUMS
+```
+
+# T-030: A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750)
+
+**Source:** PodUtils/podvm#750 (COORD-303 of podvm, to podos)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+podvm asks for static builds of arm64emu-user (`sylirre/arm64emu-user`,
+C11, Apache-2.0, the program `arm64chroot`), an arm64 user-mode emulator
+with its own containment of paths, for x86_64 and arm64 Linux hosts
+(`make CC=... -static arm64chroot`). It is not a default of podvm; it
+serves a host that denies both syscall user dispatch and user namespaces.
+
+## Premise
+
+Read PodUtils/podvm#750 on 2026-12-04. `sylirre/arm64emu-user`:
+Apache-2.0, `main` at `90fe88ca71794d29eecddc4b8925d68b79a2c342`
+(2026-10-14), the commit podvm measured (experiment 505), tags up to
+`v1.6.0`. Not built here yet.
+
+## Approach
+
+Add a directory hypervisors/arm64emu-user: a pin of the commit, a static build with
+the pinned clang and the musl sysroot of `kernels/lib.sh`
+(`ensure_musl_sysroot`) for x86_64 and aarch64, a static check, a run of
+`arm64chroot` on a small static aarch64 program on each host, and a
+manifest with the commit and the flags. Build it in `hypervisors.yml`;
+`release.yml` publishes it with its licence and source.
+
+## Prove
+
+```sh
+hypervisors/arm64emu-user/build.sh amd64 OUT && file OUT/arm64chroot   # static
+scripts/verify-release.sh TAG --hypervisors                            # in SHA256SUMS
+```
