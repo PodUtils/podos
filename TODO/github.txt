@@ -15,5 +15,6 @@
 12 issue closed
 13 issue closed
 14 issue open
-15 issue open
+15 issue closed
 16 issue open
+17 issue open
