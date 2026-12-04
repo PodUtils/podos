@@ -1574,7 +1574,9 @@ the arm64 `qemu-img` of `podos-20261204-36fdae2` by the interpreter and by
 the JIT with the output of the amd64 `qemu-img`. The arm64 build ran
 `qemu-img --version` under the static `qemu-aarch64` of that release.
 `artifact.py` writes `arm64emu-user-ARCH-artifact.json`; `hypervisors.yml`
-builds both and checks each on its host.
+builds both and checks each on its host. The arm64 build now uses the
+pinned clang with the musl sysroot and a compiler-rt built from
+llvm-project, not `zig cc` (T-031).
 Next: a release that holds it, then answer GitHub #14.
 
 ## Prove
@@ -1591,7 +1593,7 @@ scripts/verify-release.sh TAG --hypervisors                            # in SHA2
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -1623,3 +1625,37 @@ drop `zig cc` from its recipe.
 hypervisors/arm64emu-user/build.sh arm64 OUT   # clang, not zig cc (BUILDINFO.txt)
 hypervisors/arm64emu-user/check.sh OUT arm64   # on an arm64 host
 ```
+
+## Done
+
+2026-12-04, commit fd0dde3. `kernels/toolchain.env` pins `LLVM_COMMIT`
+`ca7933e`, the commit of the tag `llvmorg-22.1.8` (`clang --version`
+prints it). `ensure_compiler_rt DIR ARCH` (`kernels/lib.sh`) makes a clang
+resource directory `DIR/clang-rt-ARCH`. For arm64 it fetches the tag by a
+sparse git fetch (about 31 MB), checks the commit, and builds
+`compiler-rt/lib/builtins` with the crt objects for
+`aarch64-unknown-linux-musl` with cmake and ninja, the pinned clang and
+the aarch64 musl sysroot (`-ffile-prefix-map` for the source and build
+paths). For amd64 it copies the compiler-rt of the LLVM release. A stamp
+holds the inputs. `hypervisors/arm64emu-user/build.sh` uses it for both
+architectures; `zig cc` is no longer used. `hypervisors.yml` installs
+`cmake` and `ninja-build` for the arm64 build.
+
+Evidence on the x86_64 session host:
+
+- `build.sh arm64 OUT`: BUILDINFO `CC='LLVM/bin/clang
+  --target=aarch64-linux-musl --sysroot=SYSROOT -resource-dir RESOURCE'`,
+  `LDFLAGS='-static -s -fuse-ld=lld -rtlib=compiler-rt -unwindlib=none'`,
+  and the SHA-256 of the three compiler-rt files. `file` shows "ARM
+  aarch64, statically linked, stripped"; `llvm-readelf -l` shows no INTERP.
+- Two builds, the second with a new fetch and build of compiler-rt, gave
+  the same SHA256SUMS (`linux-arm64.tar.gz` `96eff0ba...`).
+- Under the static `qemu-aarch64` of `podos-20261204-36fdae2`,
+  `arm64chroot --version` printed `Version: 1.6.0`, and the workload of
+  `hypervisors/guest.sh` with the arm64 `qemu-img` in a root directory
+  gave the output of the amd64 `qemu-img`, by the interpreter and by the
+  JIT (`-j`).
+- `build.sh amd64` gave the same `linux-amd64.tar.gz` as before
+  (`8f2f8ad9...`), and `check.sh OUT amd64` passed.
+- `sh scripts/check.sh all` passed.
+

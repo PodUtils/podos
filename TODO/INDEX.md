@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**31 entries: 3 open, 3 partial, 0 blocked, 25 done.**
+**31 entries: 2 open, 3 partial, 0 blocked, 26 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 1 | 0 | 16 | 17 |
 | P2 | 1 | 2 | 0 | 6 | 9 |
-| P3 | 2 | 0 | 0 | 3 | 5 |
-| **All** | 3 | 3 | 0 | 25 | 31 |
+| P3 | 1 | 0 | 0 | 4 | 5 |
+| **All** | 2 | 3 | 0 | 26 | 31 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -70,4 +70,4 @@ There is no `XL`: split larger work into two entries.
 | [T-028](core.md) | P2 | S | M3 | feature | partial | A manifest for each hypervisor asset |
 | [T-029](core.md) | P1 | S | M1 | feature | partial | A static r64m for arm64 hosts (PodUtils/podvm#750) |
 | [T-030](core.md) | P2 | S | M1 | feature | partial | A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750) |
-| [T-031](core.md) | P3 | S | M1 | defect | open | The pinned LLVM cannot link a static aarch64 musl C program |
+| [T-031](core.md) | P3 | S | M1 | defect | done | The pinned LLVM cannot link a static aarch64 musl C program |
