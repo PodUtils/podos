@@ -1089,7 +1089,7 @@ publishes the assets, then the boot checks use them.
 
 ```sh
 hypervisors/qemu/build.sh amd64   # static binaries, the checks of the recipe
-scripts/verify-release.sh TAG     # the qemu assets in SHA256SUMS
+scripts/verify-release.sh TAG --hypervisors   # the hypervisor assets in SHA256SUMS
 ```
 
 # T-022: The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7)

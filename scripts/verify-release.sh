@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: 0BSD
 # Check a published release of podos (release.yml) from its public assets.
 #
-#   scripts/verify-release.sh TAG [DIR] [--all]
+#   scripts/verify-release.sh TAG [DIR] [--all] [--hypervisors]
 #
 # 1. SHA256SUMS and SHA256SUMS.sigstore.json: the keyless cosign signature
 #    of SHA256SUMS by .github/workflows/release.yml at refs/heads/main
@@ -10,6 +10,10 @@
 # 2. Each small asset (and with --all each asset) matches SHA256SUMS.
 # 3. The rung lines (*-RUNG.json) of each image and architecture agree
 #    (images/boot/compare.py).
+# 4. With --hypervisors: SHA256SUMS names each hypervisor asset that
+#    hypervisors.yml builds (QEMU, its variants, Cloud Hypervisor and
+#    Firecracker for each host architecture). Releases before T-021 have
+#    none, so the check is opt-in.
 # DIR (default .work/release/TAG) keeps the downloads.
 # Exit codes: 0 the release holds, 1 a check failed, 64 usage.
 set -u
@@ -18,9 +22,10 @@ set -u
 tag="$1"
 shift
 all=0
+hyp=0
 dir=""
 for a in "$@"; do
-	case "$a" in --all) all=1 ;; *) dir="$a" ;; esac
+	case "$a" in --all) all=1 ;; --hypervisors) hyp=1 ;; -*) echo "usage: $0 TAG [DIR] [--all] [--hypervisors]" >&2; exit 64 ;; *) dir="$a" ;; esac
 done
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="${dir:-$root/.work/release/$tag}"
@@ -74,4 +79,26 @@ for image in agent-box host; do
 	done
 done
 [ "$found" = 1 ] || { echo "verify-release: $tag has no rung lines" >&2; fail=1; }
+
+# The hypervisor assets: one pattern per asset that hypervisors.yml makes
+# (its matrix: pcache only on amd64 hosts).
+if [ "$hyp" = 1 ]; then
+	m=0
+	for p in qemu-system-x86_64-*-linux-amd64.tar.gz qemu-system-x86_64-*-linux-arm64.tar.gz \
+		qemu-x86_64-*-linux-amd64.tar.gz qemu-aarch64-*-linux-arm64.tar.gz \
+		qemu-img-*-linux-amd64.tar.gz qemu-img-*-linux-arm64.tar.gz \
+		qemu-data-*-linux-amd64.tar.gz qemu-data-*-linux-arm64.tar.gz \
+		qemu-pcache-riscv64-*-linux-amd64.tar.gz \
+		qemu-pcid-system-x86_64-*-linux-amd64.tar.gz qemu-pcid-system-x86_64-*-linux-arm64.tar.gz \
+		cloud-hypervisor-*-linux-amd64.tar.gz cloud-hypervisor-*-linux-arm64.tar.gz \
+		firecracker-*-linux-amd64.tar.gz firecracker-*-linux-arm64.tar.gz; do
+		if awk -v p="$p" 'BEGIN { gsub(/\./, "\\.", p); gsub(/\*/, ".*", p); p = "^" p "$" } $2 ~ p { f = 1 } END { exit !f }' "$dir/SHA256SUMS"; then
+			m=$((m + 1))
+		else
+			echo "verify-release: no hypervisor asset $p" >&2
+			fail=1
+		fi
+	done
+	echo "verify-release: $m hypervisor assets of 15 are in SHA256SUMS"
+fi
 exit "$fail"

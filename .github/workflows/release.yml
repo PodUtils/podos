@@ -176,7 +176,7 @@ jobs:
             echo
             echo "## Hypervisors"
             echo
-            echo "QEMU and Cloud Hypervisor, static, for amd64 and arm64 hosts (hypervisors/README.md)."
+            echo "QEMU (with the variants qemu-pcache and qemu-pcid), Cloud Hypervisor and Firecracker, static, for amd64 and arm64 hosts (hypervisors/README.md)."
             echo "Each build passed its checks on its own host."
             echo
             echo "## Manifests and the UML and LKL assets"
