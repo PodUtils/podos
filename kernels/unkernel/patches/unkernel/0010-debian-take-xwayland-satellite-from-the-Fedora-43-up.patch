@@ -1,0 +1,48 @@
+From 421290364f17669a639991b5fbbcfcb8a6cefce3 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 4 Dec 2026 07:03:24 +0000
+Subject: [PATCH] debian: take xwayland-satellite from the Fedora 43 updates
+ repository
+
+Koji removed the signed copy of xwayland-satellite-0.8.3-1.fc43.aarch64.rpm
+(HTTP 404). The updates repository of Fedora 43 and its archive keep the
+same bytes (the SHA-256 pin does not change). build.sh tries each URL.
+---
+ guest/distro/debian/build.sh | 6 +++++-
+ guest/distro/debian/pins.sh  | 5 ++++-
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/guest/distro/debian/build.sh b/guest/distro/debian/build.sh
+index 028a7d5..7c9162b 100755
+--- a/guest/distro/debian/build.sh
++++ b/guest/distro/debian/build.sh
+@@ -223,7 +223,11 @@ fi
+ chmod 755 "$stage/usr/lib/kw/wlandr"
+ # xwayland-satellite (pins.sh), out of Fedora's RPM: X apps as windows in
+ # the page, through the relay.
+-fetch_verified "$XWS_URL" "$dl/$XWS_RPM" "$XWS_SHA256"
++xws_ok=0
++for u in $XWS_URLS; do
++	fetch_verified "$u" "$dl/$XWS_RPM" "$XWS_SHA256" && { xws_ok=1; break; }
++done
++[ "$xws_ok" = 1 ] || { echo "debian: no URL of XWS_URLS (pins.sh) gives $XWS_RPM" >&2; exit 1; }
+ python3 -I "$here/tools/rpmfile.py" "$dl/$XWS_RPM" ./usr/bin/xwayland-satellite > "$stage/usr/lib/kw/xwayland-satellite"
+ chmod 755 "$stage/usr/lib/kw/xwayland-satellite"
+ 
+diff --git a/guest/distro/debian/pins.sh b/guest/distro/debian/pins.sh
+index 527c72d..b6fbccb 100644
+--- a/guest/distro/debian/pins.sh
++++ b/guest/distro/debian/pins.sh
+@@ -71,5 +71,8 @@ WLANDR_SHA256=135b4cc69996a9ee443ceda8b7122c2d9ede9101ef38c8db61a94775636baadd
+ # installed with Mesa).
+ XWS_VERSION=0.8.3-1.fc43
+ XWS_RPM="xwayland-satellite-$XWS_VERSION.aarch64.rpm"
+-XWS_URL="https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/data/signed/31645531/aarch64/$XWS_RPM"
++# Koji removed its signed copy; the updates repository of Fedora 43 and
++# its archive keep the same bytes. build.sh tries each URL in turn.
++XWS_URLS="https://dl.fedoraproject.org/pub/fedora/linux/updates/43/Everything/aarch64/Packages/x/$XWS_RPM
++https://archives.fedoraproject.org/pub/fedora/linux/updates/43/Everything/aarch64/Packages/x/$XWS_RPM"
+ XWS_SHA256=e721c1efd1dee42f25763c3a132fc8d063cc3ae41c9ad6208683b30a19efb986
+-- 
+2.43.0
+
