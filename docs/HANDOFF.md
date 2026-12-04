@@ -30,7 +30,7 @@ immediately.
 * `hypervisors/` builds static QEMU 11.1.3 (with the variants
   `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0 and Firecracker
   1.18.0 (`hypervisors/README.md`, `hypervisors.yml`). Each build and
-  check passed in CI (run 47143203967); none is in a release yet.
+  check passed in CI (run 47143203967); no release holds them (T-021 to T-025).
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
   `v0.88.0` (commit `ccfca29070521af2dfc9c9be78b740c8642e022d`).
 
