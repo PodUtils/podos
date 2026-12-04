@@ -118,6 +118,8 @@ Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
 Q2 in `TODO/PROGRESS.md` is open: the Release step gets HTTP 403
 "Resource not accessible by integration" from `POST .../releases` since
 2026-12-03 14:25 UTC. The owner said it is probably transient or a block of
-the IP range. The research limits noted in `#1` (UML seccomp
+the IP range. At the end of the last session, `runs.py` also got HTTP 403
+from `GET .../actions/runs`: check the GitHub access of the session first.
+The research limits noted in `#1` (UML seccomp
 mode, Linux-on-WASM status, PVM out-of-tree testing) are tracked inside
 `T-002` and `T-004`.
