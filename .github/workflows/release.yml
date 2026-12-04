@@ -211,10 +211,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -u
-          # GitHub answers the create at times with HTTP 403 "Resource not
-          # accessible by integration" (TODO/PROGRESS.md, Q1: a transient
-          # fault). Try again after a pause; when an earlier try made the
-          # release, upload the assets that are missing.
+          # HTTP 403 "Resource not accessible by integration" here means
+          # that the Actions workflow permissions refuse contents: write
+          # (docs/decisions.md, Q2). Try again after a pause for other
+          # faults; when an earlier try made the release, upload the
+          # assets that are missing.
           n=1
           until gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC_SHA" --prerelease \
             --title "$TAG" --notes-file assets/RELEASE-NOTES.md assets/*; do
