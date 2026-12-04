@@ -3,7 +3,8 @@
 """Write the manifest of each hypervisor build in a directory of release
 assets (hypervisors/release-assets.sh OUT): NAME-ARCH-artifact.json, schema
 podos-artifact-1 (kernels/README.md), for NAME qemu, qemu-VARIANT,
-cloud-hypervisor and firecracker and ARCH the host architecture.
+cloud-hypervisor, firecracker, r64m and arm64emu-user and ARCH the host
+architecture.
 
     artifact.py DIR RELEASE
 
@@ -12,6 +13,9 @@ data (the firmware archive of QEMU), components and linked (the inputs of
 the link, qemu/linked.py), buildinfo, source (a source archive, its
 signature, or a patch of a variant). A source asset has no architecture:
 each manifest of its NAME lists it.
+A user-mode emulator built from an upstream repository (r64m,
+arm64emu-user) has also "upstream" (the repository), "commit" (from its
+pin.env) and "build_flags" (the "build-flags:" line of its BUILDINFO).
 Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
 """
 
@@ -29,7 +33,12 @@ DESC = {
     "qemu": "QEMU: system and user-mode emulators, qemu-img, firmware",
     "cloud-hypervisor": "Cloud Hypervisor: cloud-hypervisor and ch-remote",
     "firecracker": "Firecracker: firecracker and jailer",
+    "r64m": "r64m: a user-mode emulator of x86-64 programs for arm64 hosts",
+    "arm64emu-user": "arm64emu-user: arm64chroot, a user-mode emulator of arm64 programs",
 }
+# NAME -> (directory, prefix of the pins) of the builds from an upstream
+# repository.
+UPSTREAM = {"r64m": ("r64m", "R64M"), "arm64emu-user": ("arm64emu-user", "A64")}
 
 
 def die(msg, code=1):
@@ -78,7 +87,28 @@ def products():
     fc = pins(os.path.join(HERE, "firecracker", "pin.env"))["FC_VERSION"]
     out["cloud-hypervisor"] = (ch, [f"cloud-hypervisor-{ch}.tar.xz"])
     out["firecracker"] = (fc, [f"firecracker-{fc}.tar.xz"])
+    for name, (sub, key) in UPSTREAM.items():
+        v = pins(os.path.join(HERE, sub, "pin.env"))[f"{key}_VERSION"]
+        out[name] = (v, [f"{name}-{v}.tar.xz"])
     return out
+
+
+def upstream(d, name, arch):
+    """The fields of a build from an upstream repository, or {}."""
+    if name not in UPSTREAM:
+        return {}
+    sub, key = UPSTREAM[name]
+    pin = pins(os.path.join(HERE, sub, "pin.env"))
+    info = os.path.join(d, f"{name}-{arch}-BUILDINFO.txt")
+    if not os.path.isfile(info):
+        die(f"{name}: no {os.path.basename(info)} in {d}")
+    with open(info, encoding="utf-8") as f:
+        flags = [line[len("build-flags: "):].rstrip("\n") for line in f if line.startswith("build-flags: ")]
+    if len(flags) != 1:
+        die(f"{name}: {os.path.basename(info)} has not one build-flags line")
+    repo = pin[f"{key}_REPO"]
+    return {"upstream": repo[:-4] if repo.endswith(".git") else repo,
+            "commit": pin[f"{key}_COMMIT"], "build_flags": flags[0]}
 
 
 def entry(d, name, role):
@@ -115,7 +145,7 @@ def manifest(d, release, name, version, sources, arch):
         files.append(entry(d, f, "source"))
     base = name.split("-")[0] if name.startswith("qemu-") else name
     desc = DESC[base] + (f" (the variant {name})" if base != name else "")
-    return {
+    doc = {
         "schema": "podos-artifact-1",
         "target": name,
         "description": desc,
@@ -125,6 +155,8 @@ def manifest(d, release, name, version, sources, arch):
         "linking": "static",
         "files": files,
     }
+    doc.update(upstream(d, name, arch))
+    return doc
 
 
 def main(argv):

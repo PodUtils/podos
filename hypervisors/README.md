@@ -2,9 +2,10 @@
 
 The hypervisors and emulators of PodUtils, built by podos (the ruling of
 the owner of 2026-12-03, `docs/decisions.md`). Each is static, for amd64
-and arm64 hosts. `.github/workflows/hypervisors.yml` builds each on a
-native runner of each architecture and checks it there; `release.yml`
-publishes it.
+and arm64 hosts (r64m for arm64 hosts only).
+`.github/workflows/hypervisors.yml` builds each (QEMU on a native runner of
+each architecture, the others on x86_64) and checks each build on a runner
+of its host architecture; `release.yml` publishes it.
 
 | Directory | What | Entry |
 | --- | --- | --- |
@@ -12,6 +13,8 @@ publishes it.
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
 | `firecracker/` | Firecracker 1.18.0 from source, static musl: `firecracker` and `jailer` | T-024 |
+| `r64m/` | r64m 0.2.0-alpha.1 from source, static musl: a user-mode emulator of x86-64 programs, for arm64 hosts | T-029 |
+| `arm64emu-user/` | arm64emu-user at `90fe88c` from source, static musl: `arm64chroot`, a user-mode emulator of arm64 programs | T-030 |
 
 ## cloud-hypervisor/
 
@@ -47,6 +50,72 @@ in the binaries). `check.sh` boots `pvm-guest-vmlinux` with `--no-api` and a
 config file on amd64 with KVM. Assets: `firecracker-1.18.0-linux-ARCH.tar.gz`
 (`./bin/firecracker`, `./bin/jailer`), `firecracker-1.18.0.tar.xz`.
 Firecracker is Apache-2.0.
+
+## r64m/
+
+```sh
+hypervisors/r64m/build.sh arm64      # on an x86_64 host
+hypervisors/r64m/check.sh DIR arm64  # on an arm64 host
+```
+
+r64m (`y6ui3i/r64m`, Rust) translates x86-64 programs on arm64 hosts. It
+is a choice of the emulate and userns rungs of PodUtils/podvm in place of
+`qemu-x86_64` (PodUtils/podvm#750). `pin.env` pins the newest tag
+(`v0.2.0-alpha.1`, which holds the benchmark R093 of podvm#750) and its
+commit, and the Rust of its `rust-toolchain.toml` (1.97.1). `build.sh`
+fetches the tag by git and checks the commit, runs `cargo fetch --locked`
+(`Cargo.lock` of the tag pins each crate), and builds offline for
+`aarch64-unknown-linux-musl` with the Rust musl crt and `libc.a` and the
+pinned `ld.lld` (a cross build). The crates have no C code. rustc strips
+the symbols and maps the host paths away.
+
+`check.sh` runs on an arm64 host: r64m is static, and r64m runs the static
+x86-64 `qemu-img` of a podos release (`guest.sh`, by its SHA-256) by its
+interpreter and by its JIT. The output of the workload (create, info,
+convert, compress, check, the sum of the raw image) must be that of the
+arm64 `qemu-img` on the host. `R64M_CHECK_EMULATOR=PATH` runs r64m and the
+reference under a static `qemu-aarch64` on another host: a proof of the
+build only.
+
+Assets: `r64m-0.2.0-alpha.1-linux-arm64.tar.gz` (`./bin/r64m`,
+`./share/licenses/r64m/LICENSE`), `r64m-0.2.0-alpha.1.tar.xz` (the source
+at the tag). r64m is MIT.
+
+## arm64emu-user/
+
+```sh
+hypervisors/arm64emu-user/build.sh amd64      # or arm64, on an x86_64 host
+hypervisors/arm64emu-user/check.sh DIR ARCH   # on a host of ARCH
+```
+
+arm64emu-user (`sylirre/arm64emu-user`, C11, the program `arm64chroot`)
+runs arm64 programs in a root directory with its own containment of paths.
+podvm uses it on a host that denies both syscall user dispatch and user
+namespaces. `pin.env` pins the commit that podvm measured (`90fe88c`, 178
+commits after the tag `v1.6.0`); the version is that of `git describe`,
+`1.6.0-178-g90fe88c`. `build.sh` fetches the commit by git and runs the
+Makefile of upstream (`make arm64chroot`, `-O2`, `-static`):
+
+- amd64: the pinned clang and `ld.lld` with the musl sysroot of
+  `ensure_musl_sysroot` and the compiler-rt builtins and crtbegin objects
+  of the LLVM release (as `kernels/lkl`). The JIT for x86_64 asks for
+  `__builtin_cpu_supports`, which compiler-rt serves. `-mcx16` makes the
+  16-byte atomics of the guest (CASP) `CMPXCHG16B` in line: musl has no
+  libatomic. A host CPU must have CX16.
+- arm64: `zig cc -target aarch64-linux-musl` of `kernels/toolchain.env`
+  (as the arm64 programs of `kernels/linux/boot`). The LLVM release has no
+  compiler-rt for aarch64; Zig brings musl and compiler-rt for the target.
+
+`check.sh` runs on a host of ARCH: `arm64chroot` is static and reports
+1.6.0, and it runs the static arm64 `qemu-img` of a podos release
+(`guest.sh`) in a root directory, by the interpreter and by the JIT
+(`-j`). The output of the workload must be that of the `qemu-img` of the
+host.
+
+Assets: `arm64emu-user-1.6.0-178-g90fe88c-linux-ARCH.tar.gz`
+(`./bin/arm64chroot`, `./share/licenses/arm64emu-user/LICENSE` and
+`NOTICE`), `arm64emu-user-1.6.0-178-g90fe88c.tar.xz` (the source at the
+commit). arm64emu-user is Apache-2.0.
 
 ## qemu/
 
@@ -136,13 +205,16 @@ of podos are 0BSD.
 
 `hypervisors/artifact.py DIR RELEASE` (in the publish job of `release.yml`,
 after `release-assets.sh`) writes `NAME-ARCH-artifact.json` for each build:
-NAME `qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor` or
-`firecracker`, ARCH the host architecture. The schema is
+NAME `qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor`,
+`firecracker`, `r64m` or `arm64emu-user`, ARCH the host architecture. The schema is
 `podos-artifact-1` of the kernel targets (`kernels/README.md`), with
 `version` and the host `arch`, and `linking` always `static`. Each file
 has `role`, `asset`, `size` and `sha256`. Roles: `binary` (an archive of
 executables; `members` lists its files), `data` (the firmware archive),
 `components` and `linked` (the inputs of the link), `buildinfo`, and
 `source` (a source archive, its signature, or a patch of a variant; the
-same in each manifest of a NAME). `SHA256SUMS` holds the sum of each
-manifest.
+same in each manifest of a NAME). The manifests of `r64m` and
+`arm64emu-user` have also `upstream` (the repository), `commit` (the
+upstream commit of `pin.env`) and `build_flags` (the `build-flags:` line of
+the BUILDINFO, with the host paths as `LLVM`, `ZIG`, `SYSROOT`, `RESOURCE`,
+`SRC` and `CARGO_HOME`). `SHA256SUMS` holds the sum of each manifest.

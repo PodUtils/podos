@@ -1481,7 +1481,7 @@ scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1511,6 +1511,19 @@ upstream commit and the build flags (`hypervisors/artifact.py`). Build it
 in `hypervisors.yml`; `release.yml` publishes it. Answer in a COORD issue
 (to podvm) with the tag.
 
+Done on 2026-12-04: `hypervisors/r64m/` pins the tag `v0.2.0-alpha.1`
+(`d728705`; it holds R093, and `main` was 120 commits ahead) and Rust
+1.97.1 of its `rust-toolchain.toml`. `build.sh arm64` gives a static
+AArch64 `r64m` (no `PT_INTERP`, no `DT_NEEDED`) with `cargo --locked` and
+the `Cargo.lock` of the tag. Under the static `qemu-aarch64` of
+`podos-20261204-36fdae2` on the x86_64 session host
+(`R64M_CHECK_EMULATOR`), `check.sh` ran the x86-64 `qemu-img` of that
+release under r64m by the interpreter and by the JIT, with the output of
+the arm64 `qemu-img`. `hypervisors/artifact.py` writes
+`r64m-arm64-artifact.json` with `upstream`, `commit` and `build_flags`;
+`hypervisors.yml` builds it and checks it on `ubuntu-24.04-arm`.
+Next: a release that holds it, then answer GitHub #14.
+
 ## Prove
 
 ```sh
@@ -1525,7 +1538,7 @@ scripts/verify-release.sh TAG --hypervisors           # r64m in SHA256SUMS
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1551,9 +1564,62 @@ the pinned clang and the musl sysroot of `kernels/lib.sh`
 manifest with the commit and the flags. Build it in `hypervisors.yml`;
 `release.yml` publishes it with its licence and source.
 
+Done on 2026-12-04: `hypervisors/arm64emu-user/` pins `90fe88c` (version
+`1.6.0-178-g90fe88c`, from `git describe`). `build.sh amd64` uses the
+pinned clang with the musl sysroot and the compiler-rt of the LLVM release
+(`-mcx16` for the 16-byte atomics); `build.sh arm64` uses `zig cc`, because
+the LLVM release has no compiler-rt for aarch64. Both binaries are static.
+On the x86_64 session host `check.sh DIR amd64` passed: `arm64chroot` ran
+the arm64 `qemu-img` of `podos-20261204-36fdae2` by the interpreter and by
+the JIT with the output of the amd64 `qemu-img`. The arm64 build ran
+`qemu-img --version` under the static `qemu-aarch64` of that release.
+`artifact.py` writes `arm64emu-user-ARCH-artifact.json`; `hypervisors.yml`
+builds both and checks each on its host.
+Next: a release that holds it, then answer GitHub #14.
+
 ## Prove
 
 ```sh
 hypervisors/arm64emu-user/build.sh amd64 OUT && file OUT/arm64chroot   # static
 scripts/verify-release.sh TAG --hypervisors                            # in SHA256SUMS
+```
+
+# T-031: The pinned LLVM cannot link a static aarch64 musl C program
+
+**Source:** T-030
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The LLVM release of `kernels/toolchain.env` has the compiler-rt builtins
+and `clang_rt.crtbegin.o` and `crtend.o` only for x86_64. A static link of
+an aarch64 musl C program with the pinned clang and the sysroot of
+`ensure_musl_sysroot` fails ("cannot open crtbeginT.o", "-lgcc"). So the
+arm64 build of arm64emu-user (T-030) uses `zig cc` with the musl and
+compiler-rt of Zig, not the one toolchain of the Approach of T-030.
+
+## Premise
+
+On 2026-12-04 the directory `lib/clang/22/lib/` of the pinned LLVM in the
+session cache held only `x86_64-unknown-linux-gnu`. The amd64 build of
+arm64emu-user links with the pinned clang, the musl sysroot and those
+builtins.
+
+## Approach
+
+Add a helper to `kernels/lib.sh` that builds the compiler-rt builtins and
+the crt objects for aarch64 from llvm-project at the pinned LLVM version
+(a git fetch of `compiler-rt` only) with the pinned clang, once per cache.
+Then build arm64emu-user for arm64 with clang and the musl sysroot, and
+drop `zig cc` from its recipe.
+
+## Prove
+
+```sh
+hypervisors/arm64emu-user/build.sh arm64 OUT   # clang, not zig cc (BUILDINFO.txt)
+hypervisors/arm64emu-user/check.sh OUT arm64   # on an arm64 host
 ```

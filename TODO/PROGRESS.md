@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 30 entries: 4 open, 1 partial, 0 blocked, 25 done.
+`TODO/INDEX.md` holds 31 entries: 3 open, 3 partial, 0 blocked, 25 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -37,11 +37,13 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-029 (P1, M1): A static r64m for arm64 hosts (PodUtils/podvm#750).
-2. T-030 (P2, M1): A static arm64emu-user for x86_64 and arm64 hosts
-   (PodUtils/podvm#750).
-3. T-028 (P2, M3): A manifest for each hypervisor asset. Written by
-   `hypervisors/artifact.py`; left: a release that holds them.
+1. T-029 (P1, M1) and T-030 (P2, M1): static r64m and arm64emu-user
+   (PodUtils/podvm#750, GitHub #14). Built and checked on the session
+   host; left: a release that holds them, then amend GitHub #14.
+2. T-028 (P2, M3): A manifest for each hypervisor asset. Written by
+   `hypervisors/artifact.py`; left: the same release.
+3. T-031 (P3, M1): The pinned LLVM cannot link a static aarch64 musl C
+   program (arm64emu-user arm64 uses zig cc).
 4. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
