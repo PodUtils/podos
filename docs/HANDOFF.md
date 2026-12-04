@@ -43,7 +43,7 @@ immediately.
   goes away stops the release: probe the pins of the upstream tree before
   a release request (`kernels/unkernel/patches/README.md`).
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
-  `v0.88.0` (commit `ccfca29070521af2dfc9c9be78b740c8642e022d`).
+  `v0.89.0` (commit `8d47a4cec6dc98db8fe13110025427caad09e035`).
 
 ## Open GitHub issues
 
@@ -55,7 +55,6 @@ immediately.
 | #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
 | #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026, T-028 |
-| #13 | COORD-008: PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (to podvm) | T-027 |
 
 ## Next steps (in this order)
 
@@ -63,8 +62,8 @@ immediately.
    arm64emu-user; then one release for T-028, T-029 and T-030.
 2. T-028: a manifest for each hypervisor asset; amend #8 when a release
    holds them.
-3. Close #13 when `PodUtils/podvm#747` closes; close #7 when
-   `PodUtils/podvm#739` closes; amend #5 for each sibling answer.
+3. Close #7 when `PodUtils/podvm#739` closes; amend #5 for each sibling
+   answer.
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
@@ -111,7 +110,7 @@ Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
 
 ## Relevant upstream crates and sibling references
 
-* `PodUtils/podcrates` (`v0.88.0`): `pod-todo`, `pod-release` (Sigstore
+* `PodUtils/podcrates` (`v0.89.0`): `pod-todo`, `pod-release` (Sigstore
   `SHA256SUMS.sigstore.json` verification), `pod-lab`.
 * `PodUtils/podvm#715`: proposed `--podvm-tier host` and rung benchmarks.
 * `PodUtils/podinit#4`, `#5`, `#6`, `#7`: host convergence, tuning formulas,

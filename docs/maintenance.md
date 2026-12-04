@@ -46,7 +46,7 @@ curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/actions/r
    in `TODO/issues.md`, and add its number in `TODO/github.txt` in the same
    commit.
 4. `.github/workflows/issue-sync.yml` calls the reusable sync workflow from
-   `PodUtils/podcrates` at `v0.88.0`. Never edit the `<!-- pod-todo:state -->`
+   `PodUtils/podcrates` at `v0.89.0`. Never edit the `<!-- pod-todo:state -->`
    block by hand, and never post issue status in comments: update `TODO/` and
    let the workflow synchronize GitHub.
 5. Never reopen an issue that the owner closed by hand (ruling "A close by

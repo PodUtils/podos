@@ -46,7 +46,7 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 
 umask 077
-pin=ccfca29070521af2dfc9c9be78b740c8642e022d
+pin=8d47a4cec6dc98db8fe13110025427caad09e035
 watch_sha=f3a1ab33dad40e155d329f73cd0684476cf1a4ecfed5558e35170ba1abdf4556
 watch_test_sha=a2fb02626906be7de3af08aa4a76617299f2d1cee2cc063f2556e9fed421ae62
 runs_sha=80754a64ba6281d7b0e03d59932bf6a7fe93aaab956bda907315854d81d13d36

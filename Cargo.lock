@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "pod-todo"
-version = "0.88.0"
-source = "git+https://github.com/PodUtils/podcrates?tag=v0.88.0#ccfca29070521af2dfc9c9be78b740c8642e022d"
+version = "0.89.0"
+source = "git+https://github.com/PodUtils/podcrates?tag=v0.89.0#8d47a4cec6dc98db8fe13110025427caad09e035"
 
 [[package]]
 name = "podos-todo"

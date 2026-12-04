@@ -23,9 +23,9 @@ the current state only; git keeps the history.
   of PodUtils belongs to podos. GitHub #5 (COORD-004 to all) tells the
   siblings. T-022 to T-024 are done: the release holds QEMU, its variants,
   Cloud Hypervisor and Firecracker. The boot checks use that QEMU (T-021).
-* GitHub #13 (COORD-008 to podvm) answers `PodUtils/podvm#747` (T-027,
-  done).
-* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.88.0`.
+* GitHub #13 (COORD-008 to podvm) answered `PodUtils/podvm#747` (T-027,
+  done) and is closed.
+* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.89.0`.
 * GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
   to T-007 through T-012, T-015 and T-016, all done. GitHub #4 (COORD-003
   to podvm, the answer to `PodUtils/podvm#728`) is closed: T-017 to

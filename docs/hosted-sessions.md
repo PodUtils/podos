@@ -93,7 +93,7 @@ The facts of each host:
 ## The watchers
 
 `scripts/session-start.sh` fetches `watch.py` and `runs.py` from
-`PodUtils/podcrates` at commit `ccfca29070521af2dfc9c9be78b740c8642e022d` (`v0.88.0`), verifies their
+`PodUtils/podcrates` at commit `8d47a4cec6dc98db8fe13110025427caad09e035` (`v0.89.0`), verifies their
 SHA-256 digests, and writes their logs to `.work/watch.log` and
 `.work/runs.log`.
 
