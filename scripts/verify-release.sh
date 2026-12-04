@@ -12,8 +12,9 @@
 #    (images/boot/compare.py).
 # 4. With --hypervisors: SHA256SUMS names each hypervisor asset that
 #    hypervisors.yml builds (QEMU, its variants, Cloud Hypervisor and
-#    Firecracker for each host architecture). Releases before T-021 have
-#    none, so the check is opt-in.
+#    Firecracker for each host architecture, and the manifest of each,
+#    hypervisors/artifact.py). Releases before T-021 have none, and
+#    releases before T-028 have no manifests, so the check is opt-in.
 # DIR (default .work/release/TAG) keeps the downloads.
 # Exit codes: 0 the release holds, 1 a check failed, 64 usage.
 set -u
@@ -91,7 +92,11 @@ if [ "$hyp" = 1 ]; then
 		qemu-pcache-riscv64-*-linux-amd64.tar.gz \
 		qemu-pcid-system-x86_64-*-linux-amd64.tar.gz qemu-pcid-system-x86_64-*-linux-arm64.tar.gz \
 		cloud-hypervisor-*-linux-amd64.tar.gz cloud-hypervisor-*-linux-arm64.tar.gz \
-		firecracker-*-linux-amd64.tar.gz firecracker-*-linux-arm64.tar.gz; do
+		firecracker-*-linux-amd64.tar.gz firecracker-*-linux-arm64.tar.gz \
+		qemu-amd64-artifact.json qemu-arm64-artifact.json qemu-pcache-amd64-artifact.json \
+		qemu-pcid-amd64-artifact.json qemu-pcid-arm64-artifact.json \
+		cloud-hypervisor-amd64-artifact.json cloud-hypervisor-arm64-artifact.json \
+		firecracker-amd64-artifact.json firecracker-arm64-artifact.json; do
 		if awk -v p="$p" 'BEGIN { gsub(/\./, "\\.", p); gsub(/\*/, ".*", p); p = "^" p "$" } $2 ~ p { f = 1 } END { exit !f }' "$dir/SHA256SUMS"; then
 			m=$((m + 1))
 		else
@@ -99,6 +104,6 @@ if [ "$hyp" = 1 ]; then
 			fail=1
 		fi
 	done
-	echo "verify-release: $m hypervisor assets of 15 are in SHA256SUMS"
+	echo "verify-release: $m hypervisor assets of 24 are in SHA256SUMS"
 fi
 exit "$fail"

@@ -1416,7 +1416,7 @@ bridge to bus 0000:00`, `podos-boot: pci: 3 devices, 2 virtio`).
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -1443,9 +1443,17 @@ in `hypervisors/release-assets.sh` or a small script beside
 `kernels/linux/artifact.py`, and describe the roles in
 `hypervisors/README.md`. Tell podcrates on GitHub #8.
 
+Done on 2026-12-04: `hypervisors/artifact.py` writes the 9 manifests of
+the assets of `podos-20261204-36fdae2` (qemu and qemu-pcid for amd64 and
+arm64, qemu-pcache for amd64, cloud-hypervisor and firecracker for both).
+A missing source asset exits 1, a directory with no build exits 1, a
+wrong call exits 64. The publish job of `release.yml` runs it, and
+`scripts/verify-release.sh --hypervisors` requires the 9 manifests.
+Next: a release that holds them, then amend GitHub #8.
+
 ## Prove
 
 ```sh
-hypervisors/release-assets.sh IN OUT && python3 -m json.tool OUT/cloud-hypervisor-amd64-artifact.json
+hypervisors/artifact.py DIR TAG && python3 -m json.tool DIR/cloud-hypervisor-amd64-artifact.json
 scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 ```

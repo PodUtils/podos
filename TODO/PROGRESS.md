@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 28 entries: 3 open, 1 partial, 0 blocked, 24 done.
+`TODO/INDEX.md` holds 28 entries: 2 open, 2 partial, 0 blocked, 24 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -40,7 +40,8 @@ target change) comes first.
 
 1. T-021 (P1, M1): Static QEMU built by podos (GitHub #5). Released in
    `podos-20261204-36fdae2`; left: the boot checks use that QEMU.
-2. T-028 (P2, M3): A manifest for each hypervisor asset.
+2. T-028 (P2, M3): A manifest for each hypervisor asset. Written by
+   `hypervisors/artifact.py`; left: a release that holds them.
 3. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).

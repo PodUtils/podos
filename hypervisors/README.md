@@ -125,3 +125,18 @@ QEMU is GPL-2.0-only as a whole (parts are GPL-2.0-or-later,
 LGPL-2.1-or-later, BSD or MIT); libslirp is BSD-3-Clause; glib and libaio
 are LGPL-2.1-or-later. Each release carries their source. The recipe files
 of podos are 0BSD.
+
+## Manifests
+
+`hypervisors/artifact.py DIR RELEASE` (in the publish job of `release.yml`,
+after `release-assets.sh`) writes `NAME-ARCH-artifact.json` for each build:
+NAME `qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor` or
+`firecracker`, ARCH the host architecture. The schema is
+`podos-artifact-1` of the kernel targets (`kernels/README.md`), with
+`version` and the host `arch`, and `linking` always `static`. Each file
+has `role`, `asset`, `size` and `sha256`. Roles: `binary` (an archive of
+executables; `members` lists its files), `data` (the firmware archive),
+`components` and `linked` (the inputs of the link), `buildinfo`, and
+`source` (a source archive, its signature, or a patch of a variant; the
+same in each manifest of a NAME). `SHA256SUMS` holds the sum of each
+manifest.

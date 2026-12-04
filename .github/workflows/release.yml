@@ -158,6 +158,7 @@ jobs:
           echo "TAG=$tag" >>"$GITHUB_ENV"
           kernels/release-assets.sh dl assets
           hypervisors/release-assets.sh dl assets
+          python3 -I hypervisors/artifact.py assets "$tag"
           for d in dl/image-* dl/rungs-*; do
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
