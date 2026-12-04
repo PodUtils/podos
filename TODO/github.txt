@@ -10,4 +10,5 @@
 7 issue open
 8 issue open
 9 issue closed
-10 issue open
+10 issue closed
+11 issue open
