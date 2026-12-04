@@ -34,9 +34,12 @@ build provenance).
 
 Host packages (Debian or Ubuntu): `flex bison bc m4 cmake ninja-build cpio
 e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
-liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev debhelper rsync kmod`, and
-for the boot check `qemu-system-x86 qemu-system-arm qemu-system-misc
-qemu-system-ppc qemu-system-s390x`.
+liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev debhelper rsync kmod`.
+The boot check needs no QEMU of the host: `linux/boot/qemu.sh` fetches the
+static QEMU of a podos release (`hypervisors/qemu/`) for the host, amd64 or
+arm64, by the pins of `linux/boot/qemu.env` (each SHA-256 is checked).
+To move to the QEMU of a newer release, copy its tag and the sums of its
+signed `SHA256SUMS` into `qemu.env`.
 
 ## Checks of each Linux target
 

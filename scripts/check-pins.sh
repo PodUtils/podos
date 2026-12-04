@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: 0BSD
 # Check over the network that each pin of the kernel targets still answers:
-# each *_URL of a pin file (an HTTP HEAD that follows redirects), and each
-# commit (a fetch of the commit object alone). The SHA-256 of each file is
+# each *_URL of a pin file (an HTTP HEAD that follows redirects, else a GET
+# of one byte), and each commit (a fetch of the commit object alone). The SHA-256 of each file is
 # checked when a build fetches it (kernels/lib.sh fetch).
 #
 #   scripts/check-pins.sh
@@ -17,7 +17,11 @@ fail=0
 
 head_ok() { # head_ok URL: 0 when the URL answers 200 after redirects
 	code=$(curl -qsS -o /dev/null -w '%{http_code}' -I -L --retry 3 --max-time 60 "$1") || code=000
-	[ "$code" = 200 ]
+	[ "$code" = 200 ] && return 0
+	# Some stores sign a redirect for GET only (the assets of a release on
+	# objects.githubusercontent.com refuse HEAD with 401): get one byte.
+	code=$(curl -qsS -o /dev/null -w '%{http_code}' -r 0-0 -L --retry 3 --max-time 60 "$1") || code=000
+	[ "$code" = 200 ] || [ "$code" = 206 ]
 }
 
 commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
@@ -30,7 +34,8 @@ commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
 	return "$rc"
 }
 
-for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/lkl/pin.env kernels/linux/targets/*.env; do
+for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/lkl/pin.env kernels/linux/boot/qemu.env \
+	kernels/linux/targets/*.env; do
 	# Each file is a plain list of NAME=VALUE lines (and comments).
 	urls=$(grep -E '^[A-Z0-9_]+_URL=' "$f" | sed 's/^[A-Z0-9_]*_URL=//')
 	kind=$(sed -n 's/^SRC_KIND=//p' "$f")

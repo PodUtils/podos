@@ -8,10 +8,10 @@
 #
 # For pvm-host, MODDIR names a modules_install tree: the initramfs gets
 # kvm-pvm.ko and its dependencies, and /init loads them (init.c).
-# QEMU comes from the host (qemu-system-*), except for tcg-loongarch64
-# (qemu-loongarch.sh builds it). The check passes when the
-# console shows PODOS-BOOT-OK and QEMU stops on the guest's power-off within
-# $BOOT_TIMEOUT seconds (default 300).
+# QEMU is the static QEMU of a podos release (qemu.sh fetches it into
+# WORKDIR by the pins of qemu.env), not the QEMU of the host. The check
+# passes when the console shows PODOS-BOOT-OK and QEMU stops on the
+# guest's power-off within $BOOT_TIMEOUT seconds (default 300).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -23,34 +23,33 @@ mem=1G
 
 case "$target" in
 pvm-guest) triple=x86_64-linux-musl
-	qemu=(qemu-system-x86_64 -M pc -cpu max) console=ttyS0 ;;
+	qemu=(x86_64 -M pc -cpu max) console=ttyS0 ;;
 native-x86_64) triple=x86_64-linux-musl
-	qemu=(qemu-system-x86_64 -M pc -cpu max) console=ttyS0 ;;
+	qemu=(x86_64 -M pc -cpu max) console=ttyS0 ;;
 native-arm64) triple=aarch64-linux-musl
-	qemu=(qemu-system-aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
 uml | uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
 	# UML runs as an ordinary process: no QEMU, no virtio, no THP.
 	qemu=() console= ;;
 pvm-host) triple=x86_64-linux-musl
 	# kvm_pvm refuses to load with KPTI on.
-	qemu=(qemu-system-x86_64 -M pc -cpu max) console="ttyS0 pti=off" ;;
+	qemu=(x86_64 -M pc -cpu max) console="ttyS0 pti=off" ;;
 tcg-arm64) triple=aarch64-linux-musl
-	qemu=(qemu-system-aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
 tcg-riscv64) triple=riscv64-linux-musl
-	qemu=(qemu-system-riscv64 -M virt) console=ttyS0 ;;
+	qemu=(riscv64 -M virt) console=ttyS0 ;;
 tcg-loongarch64) triple=loongarch64-linux-musl
-	# QEMU 8.2 boots no LoongArch kernel directly (qemu-loongarch.sh).
-	q="$("$here/qemu-loongarch.sh" "$3")" || exit 1
 	# The device tree gives the PCI bus; /init must find this device on it.
-	qemu=("$q" -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 ;;
+	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 ;;
 tcg-ppc64le) triple=powerpc64le-linux-musl
-	qemu=(qemu-system-ppc64 -M pseries -cpu power9) console=hvc0 ;;
+	qemu=(ppc64 -M pseries -cpu power9) console=hvc0 ;;
 tcg-s390x) triple=s390x-linux-musl
-	qemu=(qemu-system-s390x -M s390-ccw-virtio) console=ttysclp0 ;;
+	qemu=(s390x -M s390-ccw-virtio) console=ttysclp0 ;;
 *) echo "check.sh: no boot check for target $target" >&2; exit 64 ;;
 esac
 if [ "${#qemu[@]}" -gt 0 ]; then
-	command -v "${qemu[0]}" >/dev/null || { echo "check.sh: ${qemu[0]} is not installed" >&2; exit 1; }
+	# qemu[0] names the guest; qemu.sh prints the path of its emulator.
+	qemu[0]="$("$here/qemu.sh" "${qemu[0]}" "$3")" || exit 1
 fi
 [ -f "$image" ] || { echo "check.sh: no image $image" >&2; exit 1; }
 
