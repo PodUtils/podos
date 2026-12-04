@@ -19,8 +19,10 @@ immediately.
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
-  `ghcr.io/podutils/podos`). Dispatch works from a session
-  (`gh api -X POST .../actions/workflows/NAME.yml/dispatches`).
+  `ghcr.io/podutils/podos`). The right to dispatch depends on the
+  account of the session (`docs/maintenance.md`, "A run of a workflow").
+  When the probe fails, a push also starts no run: open a
+  `[gh action] requested` issue (as #9) for each run.
 * `scripts/verify-release.sh TAG` checks a published release.
 * `scripts/test-machine.sh` asks the fleet for a test machine (KVM, a
   container build with network); `docs/maintenance.md` gives the steps.
