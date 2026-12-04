@@ -1099,7 +1099,7 @@ scripts/verify-release.sh TAG --hypervisors   # the hypervisor assets in SHA256S
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1138,6 +1138,18 @@ PODOS_QEMU_VARIANT=pcache hypervisors/qemu/build.sh amd64
 PODOS_QEMU_VARIANT=pcid hypervisors/qemu/build.sh amd64
 ```
 
+## Done
+
+2026-12-04. Release `podos-20261204-36fdae2` (run 47286592854, commit `36fdae2`) holds
+`qemu-pcache` (nine user-mode targets, amd64 hosts) and `qemu-pcid`
+(`qemu-system-x86_64`, amd64 and arm64 hosts) with `img` and `data`
+archives and each patch as a source asset. The jobs `qemu-variant` of
+`hypervisors.yml` built each one and passed `check.sh` with
+`check-pcache.sh` (the same output with no cache, an empty cache, the warm
+cache and `QEMU_PCACHE_VERIFY=1`) and `check-pcid.sh` (`pcid` true under
+TCG, false in the control build). `scripts/verify-release.sh podos-20261204-36fdae2
+--all --hypervisors` passed. GitHub #7 holds the tag.
+
 # T-023: Cloud Hypervisor built from source by podos (GitHub #5)
 
 **Source:** GitHub #5
@@ -1145,7 +1157,7 @@ PODOS_QEMU_VARIANT=pcid hypervisors/qemu/build.sh amd64
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1182,6 +1194,18 @@ the green run, then the release.
 hypervisors/cloud-hypervisor/build.sh amd64   # static binary, --version
 ```
 
+## Done
+
+2026-12-04. Release `podos-20261204-36fdae2` (run 47286592854, commit `36fdae2`) holds
+`cloud-hypervisor-55.0-linux-amd64.tar.gz` and `-arm64.tar.gz`
+(`cloud-hypervisor`, `ch-remote`), the source `cloud-hypervisor-55.0.tar.xz`
+and a `BUILDINFO.txt` per architecture. The jobs `cloud-hypervisor` and
+`cloud-hypervisor-check` of `hypervisors.yml` passed on both hosts (on
+amd64 with a boot of `pvm-guest-vmlinux` under KVM). The amd64 binaries
+are `static-pie linked` and report `cloud-hypervisor v55.0` on the session
+host. `scripts/verify-release.sh podos-20261204-36fdae2 --all --hypervisors` passed.
+The `artifact.json` of the Approach is not in the release: T-028 takes it.
+
 # T-024: Firecracker built from source by podos (GitHub #5)
 
 **Source:** GitHub #5
@@ -1189,7 +1213,7 @@ hypervisors/cloud-hypervisor/build.sh amd64   # static binary, --version
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1228,6 +1252,16 @@ hypervisors/firecracker/build.sh amd64
 hypervisors/firecracker/check.sh DIR amd64
 ```
 
+## Done
+
+2026-12-04. Release `podos-20261204-36fdae2` (run 47286592854, commit `36fdae2`) holds
+`firecracker-1.18.0-linux-amd64.tar.gz` and `-arm64.tar.gz` (`firecracker`,
+`jailer`), the source `firecracker-1.18.0.tar.xz` and a `BUILDINFO.txt` per
+architecture. The jobs `firecracker` and `firecracker-check` of
+`hypervisors.yml` passed on both hosts. The amd64 binaries are
+`static-pie linked` and report `Firecracker v1.18.0` on the session host.
+`scripts/verify-release.sh podos-20261204-36fdae2 --all --hypervisors` passed.
+
 # T-025: virtiofs in every guest kernel target (GitHub #7)
 
 **Source:** GitHub #7
@@ -1235,7 +1269,7 @@ hypervisors/firecracker/check.sh DIR amd64
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1263,6 +1297,14 @@ the boot check on the session host. Left: the release.
 ```sh
 kernels/linux/build.sh tcg-riscv64 all   # the boot check needs virtiofs
 ```
+
+## Done
+
+2026-12-04. Release `podos-20261204-36fdae2` (run 47286592854, commit `36fdae2`): the
+`TARGET-config` asset of `pvm-guest`, each `tcg-*`, `native-x86_64` and
+`native-arm64` has `CONFIG_VIRTIO_FS=y`, and the boot check of each target
+in `kernels.yml` (which requires the file system `virtiofs`) passed.
+GitHub #7 holds the tag.
 
 # T-026: A static LKL runner (GitHub #8)
 
@@ -1310,7 +1352,7 @@ A project of PodUtils asks to use the runner (a COORD issue to podos).
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -1355,4 +1397,55 @@ podvm.
 kernels/linux/build.sh tcg-loongarch64 && kernels/linux/boot/check.sh tcg-loongarch64
 grep -x 'CONFIG_PCI_HOST_GENERIC=y' .work/linux/tcg-loongarch64/out/config
 kernels/linux/build.sh pvm-guest && ! grep -q '^CONFIG_SERIAL_8250_DETECT_IRQ=y' .work/linux/pvm-guest/out/config
+```
+
+## Done
+
+2026-12-04. Release `podos-20261204-36fdae2` (run 47286592854, commit `36fdae2`):
+`tcg-loongarch64-config` has `CONFIG_PCI_HOST_GENERIC=y`, `pvm-guest-config`
+has no `CONFIG_SERIAL_8250_DETECT_IRQ=y`, and the boot check of each target
+passed in CI (on the session host: `pci-host-generic 20000000.pcie: PCI host
+bridge to bus 0000:00`, `podos-boot: pci: 3 devices, 2 virtio`).
+`scripts/verify-release.sh podos-20261204-36fdae2 --all --hypervisors` passed. GitHub #13
+(COORD-008 to podvm) answers PodUtils/podvm#747.
+
+# T-028: A manifest for each hypervisor asset
+
+**Source:** T-023
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The Approach of T-023 asks to publish Cloud Hypervisor with an
+`artifact.json`. Each kernel target and LKL have a `TARGET-artifact.json`
+(schema `podos-artifact-1`), but QEMU, its variants, Cloud Hypervisor and
+Firecracker have only a `BUILDINFO.txt`. A consumer (`pod-services` of
+podcrates, PodUtils/podos#8) must then parse asset names to find a binary.
+
+## Premise
+
+Read `SHA256SUMS` of release `podos-20261204-36fdae2` on 2026-12-04: no
+`*-artifact.json` for a hypervisor; `cloud-hypervisor-ARCH-BUILDINFO.txt`
+and `firecracker-ARCH-BUILDINFO.txt` exist. `kernels/linux/artifact.py`
+writes the kernel manifests.
+
+## Approach
+
+Write one `NAME-artifact.json` per hypervisor and host architecture
+(`qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor`, `firecracker`),
+with the fields of `podos-artifact-1` that apply (`files` with `role`
+`binary`, `data`, `source`, `buildinfo`; `linking` `static`). Generate them
+in `hypervisors/release-assets.sh` or a small script beside
+`kernels/linux/artifact.py`, and describe the roles in
+`hypervisors/README.md`. Tell podcrates on GitHub #8.
+
+## Prove
+
+```sh
+hypervisors/release-assets.sh IN OUT && python3 -m json.tool OUT/cloud-hypervisor-amd64-artifact.json
+scripts/verify-release.sh TAG --hypervisors   # the manifests in SHA256SUMS
 ```

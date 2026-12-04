@@ -12,4 +12,5 @@
 9 issue closed
 10 issue closed
 11 issue closed
-12 issue open
+12 issue closed
+13 issue open

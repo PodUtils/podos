@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**27 entries: 2 open, 6 partial, 0 blocked, 19 done.**
+**28 entries: 3 open, 1 partial, 0 blocked, 24 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 5 | 0 | 11 | 16 |
-| P2 | 1 | 1 | 0 | 5 | 7 |
+| P1 | 0 | 1 | 0 | 15 | 16 |
+| P2 | 2 | 0 | 0 | 6 | 8 |
 | P3 | 1 | 0 | 0 | 3 | 4 |
-| **All** | 2 | 6 | 0 | 19 | 27 |
+| **All** | 3 | 1 | 0 | 24 | 28 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -61,9 +61,10 @@ There is no `XL`: split larger work into two entries.
 | [T-019](core.md) | P3 | M | M1 | feature | done | A static LKL library for musl (GitHub #4) |
 | [T-020](core.md) | P2 | S | M3 | release | open | A post-quantum co-signature of the release SHA256SUMS |
 | [T-021](core.md) | P1 | L | M1 | feature | partial | Static QEMU built by podos: system and user-mode emulators, qemu-img, firmware (GitHub #5) |
-| [T-022](core.md) | P1 | M | M1 | feature | partial | The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7) |
-| [T-023](core.md) | P1 | M | M1 | feature | partial | Cloud Hypervisor built from source by podos (GitHub #5) |
-| [T-024](core.md) | P2 | M | M1 | feature | partial | Firecracker built from source by podos (GitHub #5) |
-| [T-025](core.md) | P1 | S | M1 | feature | partial | virtiofs in every guest kernel target (GitHub #7) |
+| [T-022](core.md) | P1 | M | M1 | feature | done | The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7) |
+| [T-023](core.md) | P1 | M | M1 | feature | done | Cloud Hypervisor built from source by podos (GitHub #5) |
+| [T-024](core.md) | P2 | M | M1 | feature | done | Firecracker built from source by podos (GitHub #5) |
+| [T-025](core.md) | P1 | S | M1 | feature | done | virtiofs in every guest kernel target (GitHub #7) |
 | [T-026](core.md) | P3 | M | M1 | feature | open | A static LKL runner (GitHub #8) |
-| [T-027](core.md) | P1 | S | M1 | defect | partial | PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (PodUtils/podvm#747) |
+| [T-027](core.md) | P1 | S | M1 | defect | done | PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (PodUtils/podvm#747) |
+| [T-028](core.md) | P2 | S | M3 | feature | open | A manifest for each hypervisor asset |

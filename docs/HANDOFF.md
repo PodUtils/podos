@@ -31,8 +31,14 @@ immediately.
   build needs root; arm64 images build on GitHub's arm64 runner.
 * `hypervisors/` builds static QEMU 11.1.3 (with the variants
   `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0 and Firecracker
-  1.18.0 (`hypervisors/README.md`, `hypervisors.yml`). Each build and
-  check passed in CI (run 47143203967); no release holds them (T-021 to T-025).
+  1.18.0 (`hypervisors/README.md`, `hypervisors.yml`). Release
+  `podos-20261204-36fdae2` holds them with every kernel and image;
+  `scripts/verify-release.sh TAG --all --hypervisors` passed on it.
+* The unkernel build carries patches 0009 (a failed download tries again,
+  also after HTTP 404) and 0010 (xwayland-satellite from the Fedora 43
+  updates repository: Koji removed the pinned copy). An upstream pin that
+  goes away stops the release: probe the pins of the upstream tree before
+  a release request (`kernels/unkernel/patches/README.md`).
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
   `v0.88.0` (commit `ccfca29070521af2dfc9c9be78b740c8642e022d`).
 
@@ -45,24 +51,18 @@ immediately.
 | #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-023, T-024 |
 | #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
-| #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026 |
+| #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026, T-028 |
+| #13 | COORD-008: PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest (to podvm) | T-027 |
 
 ## Next steps (in this order)
 
-1. T-027 answers `PodUtils/podvm#747` (COORD-300 of podvm): add
-   `CONFIG_PCI_HOST_GENERIC=y` to `tcg-loongarch64.config` and
-   `# CONFIG_SERIAL_8250_DETECT_IRQ is not set` to `pvm-guest.config`,
-   build and boot-check both, then open a COORD issue (to podvm) that
-   answers both asks. Map it in `TODO/issues.md` and `TODO/github.txt`.
-2. Publish a release (Q2 in `TODO/PROGRESS.md`). Run 47143203967 holds
-   every build of T-021 to T-025, but not T-027. Prefer a new full release
-   after T-027: dispatch `release.yml`. If its Release step still gets HTTP
-   403, dispatch `release.yml` with `from_run` set to that run id.
-3. After the release: verify it (`scripts/verify-release.sh TAG`), amend
-   #5 (add the tag to the static-pkgs line: static-pkgs T-018 waits for
-   it), #7 (podvm: variants, virtiofs, T-027) and #8 (podcrates), then
-   close T-021 to T-025 and T-027. T-021 also moves the boot checks to the
-   QEMU of podos.
+1. T-021: the boot checks of the kernel targets use the QEMU of release
+   `podos-20261204-36fdae2` (pinned by SHA-256) in place of the QEMU of
+   the host. Then close T-021.
+2. T-028: a manifest for each hypervisor asset; amend #8 when a release
+   holds them.
+3. Close #13 when `PodUtils/podvm#747` closes; close #7 when
+   `PodUtils/podvm#739` closes; amend #5 for each sibling answer.
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
