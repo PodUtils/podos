@@ -7,6 +7,9 @@
 // modes it checks the built-in tuning of podos (GitHub #1). A file /checks
 // replaces the default lists (UML: no virtio, no THP): one check per line,
 // "fs NAME", "path PATH" (exists) or "file PATH TEXT" (contains TEXT).
+// A file /need-pci adds a check: the PCI bus must list a virtio device
+// (vendor 0x1af4), which check.sh gives to QEMU.
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -137,6 +140,33 @@ static int host_check(void)
 	return bad ? -1 : 1;
 }
 
+static int file_has(const char *path, const char *want);
+
+// With /need-pci: 1 when /sys/bus/pci/devices lists no virtio device.
+static int pci_check(void)
+{
+	char path[320];
+	struct dirent *e;
+	DIR *d;
+	int n = 0, virtio = 0;
+
+	if (!exists("/need-pci"))
+		return 0;
+	d = opendir("/sys/bus/pci/devices");
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] == '.')
+			continue;
+		n++;
+		snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/vendor", e->d_name);
+		if (file_has(path, "0x1af4"))
+			virtio++;
+	}
+	if (d)
+		closedir(d);
+	printf("podos-boot: pci: %d devices, %d virtio\n", n, virtio);
+	return virtio == 0;
+}
+
 static int file_has(const char *path, const char *want)
 {
 	char buf[256];
@@ -209,6 +239,7 @@ int main(void)
 			printf("podos-boot: no virtio driver %s\n", drv[i]);
 			bad = 1;
 		}
+	bad |= pci_check();
 out:
 	printf(bad ? "PODOS-BOOT-FAIL\n" : "PODOS-BOOT-OK\n");
 	fflush(stdout);

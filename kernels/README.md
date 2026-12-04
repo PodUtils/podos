@@ -52,7 +52,9 @@ qemu-system-ppc qemu-system-s390x`.
    UML target runs as a process with a list of its own (`/checks`: no
    virtio, no THP, `vec0` on a `bess` Unix socket). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
-   `/dev/kvm` appears. A UML target must also print its user-space mode
+   `/dev/kvm` appears. For `tcg-loongarch64`, QEMU adds a
+   `virtio-rng-pci` device, and `/init` must find a virtio device in
+   `/sys/bus/pci/devices` (the PCI bus of the device tree). A UML target must also print its user-space mode
    in the kernel log (below). A failure stops the build with exit code 4.
 
 ## The manifest of each Linux target
@@ -105,9 +107,9 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | Fragment | Targets | What |
 | --- | --- | --- |
 | `guest.config` | `pvm-guest`, `tcg-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit, no debug info |
-| `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial, i8042 |
+| `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
-| `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine |
+| `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `pvm-host.config` | `pvm-host` | `KVM_PVM=m` with the KVM vendor modules, TSA and VMSCAPE mitigations, the fleet's boot devices and the tuning |
 
