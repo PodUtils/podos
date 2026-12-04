@@ -1310,7 +1310,7 @@ A project of PodUtils asks to use the runner (a COORD issue to podos).
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -1345,3 +1345,15 @@ kernels/linux/build.sh tcg-loongarch64 && kernels/linux/boot/check.sh tcg-loonga
 grep -x 'CONFIG_PCI_HOST_GENERIC=y' .work/linux/tcg-loongarch64/out/config
 kernels/linux/build.sh pvm-guest && ! grep -q '^CONFIG_SERIAL_8250_DETECT_IRQ=y' .work/linux/pvm-guest/out/config
 ```
+
+## Done
+
+2026-12-04. `tcg-loongarch64` and `pvm-guest` built with `build.sh
+TARGET all` on the session host; both boot checks passed. The
+`tcg-loongarch64` config has `CONFIG_PCI_HOST_GENERIC=y` (with
+`PCI_ECAM` and `PCI_HOST_COMMON`; no other fragment option was
+necessary). Its console shows `pci-host-generic 20000000.pcie: PCI host
+bridge to bus 0000:00` and `/init` printed `podos-boot: pci: 3 devices, 2
+virtio`. The `pvm-guest` config has `# CONFIG_SERIAL_8250_DETECT_IRQ is
+not set`. The release and the COORD answer to podvm are steps of the
+next release.
