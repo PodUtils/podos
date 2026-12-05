@@ -77,6 +77,8 @@ def products():
     qsrc = [f"qemu-{v}.tar.xz", f"qemu-{v}.tar.xz.sig", f"qemu-{v}-subprojects.tar.xz",
             f"libslirp-{q['DEP_LIBSLIRP_VERSION']}.tar.xz", f"glib-{q['DEP_GLIB_VERSION']}.tar.xz",
             f"libaio-{q['DEP_LIBAIO_VERSION']}.tar.xz"]
+    # The patches of each build (PKG_BASE_PATCHES) are source assets too.
+    qsrc += [os.path.basename(p) for p in q.get("PKG_BASE_PATCHES", "").split(",") if p]
     out = {"qemu": (v, qsrc)}
     for env in sorted(glob.glob(os.path.join(HERE, "qemu", "variants", "*.env"))):
         name = pins(env)["PKG_NAME"]

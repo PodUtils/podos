@@ -10,6 +10,7 @@ of its host architecture; `release.yml` publishes it.
 | Directory | What | Entry |
 | --- | --- | --- |
 | `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, the firmware data | T-021 |
+| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine | T-039 |
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
 | `firecracker/` | Firecracker 1.18.0 from source, static musl: `firecracker` and `jailer` | T-024 |

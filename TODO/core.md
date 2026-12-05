@@ -2074,7 +2074,7 @@ podinit answers question 3 on GitHub #3.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2115,3 +2115,19 @@ Not measured: a board with firmware.
 kernels/linux/build.sh tcg-loongarch64 all   # PODOS-BOOT-OK with the clock check
 ```
 
+## Done
+
+Step 1 only, 2026-12-05. The patch of `hypervisors/qemu/patches/` (`PKG_BASE_PATCHES` in
+`hypervisors/qemu/pin.env`, applied before the patches of a variant) arms
+a match timer only for a match value that is not 0, lowers the IRQ when
+the guest writes a match register or stops a counter, and maps an
+unimplemented device on the PM block of the LS7A, 0x100 below the RTC: the
+driver reads `PM1_EN` there in `loongson_rtc_read_alarm`, and without the
+map the read gives an address error. Measured on the session host: a
+dynamic `qemu-system-loongarch64` of the pinned tarball with this patch,
+in place of the released emulator, booted `tcg-loongarch64` with kernel
+patch `0006`, `RTC_HCTOSYS` and the clock check (`PODOS-BOOT-OK`, "setting
+system clock to 2026-12-05T07:35:50 UTC"). Not run: the static build
+(`hypervisors/qemu/build.sh` needs docker). Kernel patch `0006` is in
+`kernels/linux/patches/linux-7.3.7/`, not yet in a target. Next: a release
+that holds this QEMU, then steps 2 and 3.

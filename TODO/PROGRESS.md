@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 39 entries: 6 open, 0 partial, 0 blocked, 33 done.
+`TODO/INDEX.md` holds 39 entries: 5 open, 1 partial, 0 blocked, 33 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -45,8 +45,9 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-039 (P3, M1): The clock of `tcg-loongarch64`: a fix of the ls7a RTC in
-   the podos QEMU, then kernel patch `0006`.
+1. T-039 (P3, M1, partial): The clock of `tcg-loongarch64`. The QEMU fix is
+   in; the kernel step (patch `0006`, `RTC_HCTOSYS`, the clock check) waits
+   for a release that holds that QEMU.
 2. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).

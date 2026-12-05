@@ -1,0 +1,33 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] rtc: loongson: turn the TOY counter on at probe
+
+The driver turns the TOY counter on only in set_time, and read_time
+fails while it is off. The firmware of a board turns it on. A kernel
+that QEMU (machine virt) boots directly, with no firmware, finds the
+counter off: hctosys cannot read the clock, and the system clock starts
+at 1970. QEMU gives the host time as soon as the counter is on.
+
+Reproducer: boot tcg-loongarch64 under QEMU with -kernel and an init
+that prints the year of time(); without this patch it prints 1970 and
+the kernel log has "hctosys: unable to read the hardware clock".
+---
+--- a/drivers/rtc/rtc-loongson.c
++++ b/drivers/rtc/rtc-loongson.c
+@@ -378,6 +378,17 @@
+ 	priv->rtcdev->range_min = RTC_TIMESTAMP_BEGIN_2000;
+ 	priv->rtcdev->range_max = RTC_TIMESTAMP_END_2099;
+ 
++	/*
++	 * The firmware turns the TOY counter on. With no firmware (a kernel
++	 * that QEMU boots directly) it stays off, read_time fails, and the
++	 * system clock starts at 1970. Turn it on here.
++	 */
++	if (!loongson_rtc_get_enabled(dev)) {
++		ret = loongson_rtc_set_enabled(dev);
++		if (ret)
++			return dev_err_probe(dev, ret, "cannot enable the TOY counter\n");
++	}
++
+ 	return devm_rtc_register_device(priv->rtcdev);
+ }
+ 

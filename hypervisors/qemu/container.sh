@@ -8,14 +8,15 @@
 #
 # In: /recipe (hypervisors/qemu, read-only), the values of pin.env and
 # PKG_RELEASE, PKG_ARCH, PKG_UNAME_M, PKG_OUT_OWNER (build.sh), and
-# PKG_PATCHES (the patches of a variant: files of /recipe, in order).
+# PKG_BASE_PATCHES (pin.env: the patches of each build) and PKG_PATCHES
+# (the patches of a variant), files of /recipe, in order.
 # Out: /out/dist (the assets of this host) and /out/source (the source of
 # each part that the binaries hold, the same bytes on each host):
 #   qemu-VERSION.tar.xz and .sig       the release tarball of upstream
 #   qemu-VERSION-subprojects.tar.xz    the subprojects that configure fetched
 #   DEP_*_ASSET                        each library of the link that is not
 #                                      of Alpine: its tarball, or git archive
-#   each patch of PKG_PATCHES
+#   each patch of PKG_BASE_PATCHES and PKG_PATCHES
 # and /out/dist/NAME-RELEASE-linux-ARCH.linked.txt: each input file of the
 # static link of each binary, its owner, its licence and its source asset.
 set -eu
@@ -243,9 +244,10 @@ export PYTHONHASHSEED
 rm -rf /work/git
 say "each file of $PKG_SOURCE_COMMIT is in the tarball with the same bytes"
 
-# The patches of a variant (PKG_PATCHES), in order, on the checked tree.
-# Each patch is a source asset of the release.
-for p in $(echo "${PKG_PATCHES:-}" | tr , ' '); do
+# The patches of each build (PKG_BASE_PATCHES), then those of a variant
+# (PKG_PATCHES), in order, on the checked tree. Each patch is a source asset
+# of the release.
+for p in $(echo "${PKG_BASE_PATCHES:-},${PKG_PATCHES:-}" | tr , ' '); do
     [ -f "/recipe/$p" ] || die "no patch /recipe/$p"
     (cd "$tree" && git apply --whitespace=nowarn "/recipe/$p") || die "the patch $p does not apply"
     cp "/recipe/$p" "/out/source/$(basename "$p")"
