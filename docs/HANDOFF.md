@@ -71,7 +71,9 @@ immediately.
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
 2. T-033, T-037 and T-034 (kernel configs from the study
-   `docs/research/ebpfos.md`), then one release.
+   `docs/research/ebpfos.md`), then one release. Branch `wip/t033-bpf`
+   holds the change of the fragments and of the boot check, not yet
+   verified: build and boot each target, then merge it onto `main`.
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
