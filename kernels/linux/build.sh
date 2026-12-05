@@ -72,12 +72,30 @@ ensure_sysroot() {
 	printf '%s' "$sums" >"$sysroot/.podos-sums"
 }
 
+# use_pahole: the pinned pahole first in PATH, for Kconfig (PAHOLE_VERSION)
+# and for the BTF step of the link. merge_config.sh runs its own make, so
+# PATH and not a PAHOLE= argument carries it.
+use_pahole() {
+	local p
+	p="$(ensure_pahole "$tools")"
+	case ":$PATH:" in *":${p%/*}:"*) ;; *) PATH="${p%/*}:$PATH" ;; esac
+	[ "$(pahole --version)" = "v$PAHOLE_VERSION" ] || die "pahole in PATH is not $PAHOLE_VERSION"
+}
+
+# The DWARF that BTF needs holds the source and build directories, and
+# the build ID of vmlinux covers it: map them and the tools (the include
+# directory of clang) to fixed names, so that the build ID does not depend
+# on the build path. The host tools of the headers
+# package (objtool, resolve_btfids) carry DWARF too: HOSTCFLAGS.
+prefix_map="-ffile-prefix-map=$ksrc=/podos/src -ffile-prefix-map=$kout=/podos/build -ffile-prefix-map=$tools=/podos/tools"
+
 make_k() {
 	# LOCALVERSION= (empty): no "+" for a git tree off a tag; the release
 	# is VERSION plus CONFIG_LOCALVERSION. RUSTC and BINDGEN name no tool,
 	# so the rustc of the host does not reach .config (no target uses Rust).
 	make -C "$ksrc" O="$kout" ARCH="$KARCH" "${llvm[@]}" LOCALVERSION= \
 		RUSTC=podos-no-rustc BINDGEN=podos-no-bindgen \
+		KCFLAGS="$prefix_map" KAFLAGS="$prefix_map" HOSTCFLAGS="$prefix_map" \
 		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION=1 \
 		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$SRC_EPOCH")" "$@"
 }
@@ -144,6 +162,7 @@ step_config() {
 	local frags=() f
 	ensure_tools "$tools"
 	ensure_sysroot
+	use_pahole
 	for f in ${TREE_FRAGMENTS:-}; do frags+=("$ksrc/$f"); done
 	for f in $FRAGMENTS; do frags+=("$here/fragments/$f"); done
 	mkdir -p "$kout"
@@ -166,6 +185,14 @@ step_config() {
 step_kernel() {
 	ensure_tools "$tools"
 	ensure_sysroot
+	use_pahole
+	# make does not see a new pahole: remove the output of the link
+	# (vmlinux.unstripped, then vmlinux) so that the link runs again and
+	# writes the BTF with this pahole.
+	if [ "$(cat "$kout/.podos-pahole" 2>/dev/null)" != "$(cat "$tools/pahole/.podos-sums")" ]; then
+		rm -f "$kout/vmlinux.unstripped" "$kout/vmlinux"
+		cp "$tools/pahole/.podos-sums" "$kout/.podos-pahole"
+	fi
 	log "make $target: $MAKE_TARGETS (JOBS=$jobs)"
 	make_k -s -j"$jobs" $MAKE_TARGETS
 	if [ "${PACKAGE:-}" = deb ]; then
@@ -184,9 +211,15 @@ step_boot() {
 step_dist() {
 	local i n u s
 	rm -rf "$out" && mkdir -p "$out"
+	# An ELF image (vmlinux, the UML binary) keeps .BTF and loses the DWARF
+	# that pahole read: the DWARF only makes the file large (T-035).
 	for i in $IMAGES; do
 		n="${i##*/}"
-		cp "$kout/$i" "$out/$n"
+		if [ "$(head -c 4 "$kout/$i" | od -An -tx1 | tr -d ' ')" = 7f454c46 ]; then
+			"$tools/llvm/bin/llvm-objcopy" --strip-debug "$kout/$i" "$out/$n" || die "cannot strip $i"
+		else
+			cp "$kout/$i" "$out/$n"
+		fi
 	done
 	cp "$kout/.config" "$out/config"
 	for i in ${STATIC_IMAGES:-}; do
@@ -195,13 +228,16 @@ step_dist() {
 	done
 	if [ "${PACKAGE:-}" = deb ]; then
 		# bindeb-pkg writes the packages beside the output directory. It
-		# needs debhelper. -d: the declared libdw-dev serves the BTF tools,
-		# which this config does not build.
+		# needs debhelper. -d: the declared build dependencies are those of
+		# Debian; the pinned tools of this script replace them. With
+		# DEBUG_INFO the package splits the DWARF into a -dbg package,
+		# which podos does not ship.
 		rm -f "$work/build"/linux-*.deb "$work/build"/linux-upstream_* "$work/build"/*.buildinfo "$work/build"/*.changes
 		make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
 			KDEB_SOURCENAME="${DEB_SOURCENAME:-linux-podos}" KDEB_CHANGELOG_DIST=podos KDEB_COMPRESS=xz \
 			SOURCE_DATE_EPOCH="$SRC_EPOCH" \
 			DPKG_FLAGS=-d
+		rm -f "$work/build"/linux-image-*-dbg_*.deb
 		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
 		rm -f "$work/build"/linux-libc-dev_*.deb "$work/build"/*.buildinfo "$work/build"/*.changes
 	fi
@@ -217,6 +253,8 @@ step_dist() {
 		for f in ${PATCHES:-}; do inputs+=("patches/$f"); done
 		(cd "$here" && sha256sum "${inputs[@]}")
 		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | head -1; else "$tools/llvm/bin/clang" --version | head -1; fi
+		echo "pahole ${PAHOLE_URL##*/} sha256 $PAHOLE_SHA256"
+		(cd "$here/.." && sha256sum patches/pahole/*.patch)
 		if [ -n "$sysroot" ]; then
 			for n in $SYSROOT_DEBS; do u="SYSROOT_${n}_URL" s="SYSROOT_${n}_SHA256"; echo "sysroot ${!u##*/} sha256 ${!s}"; done
 		fi
@@ -237,6 +275,6 @@ source) step_source ;;
 config) step_config ;;
 kernel) step_kernel ;;
 boot) step_boot ;;
-dist) ensure_tools "$tools"; ensure_sysroot; step_dist ;;
+dist) ensure_tools "$tools"; ensure_sysroot; use_pahole; step_dist ;;
 *) echo "usage: $0 TARGET [all|source|config|kernel|boot|dist]" >&2; exit 64 ;;
 esac

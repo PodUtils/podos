@@ -37,7 +37,9 @@ hypervisors from one commit and publishes the full release.
 
 Host packages (Debian or Ubuntu): `flex bison bc m4 cmake ninja-build cpio
 e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
-liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev debhelper rsync kmod`.
+liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev debhelper rsync kmod
+libdw-dev`. `build.sh` builds the pinned `pahole` (`toolchain.env`) with
+`cmake` and `libdw-dev`; it writes the BTF of each Linux target.
 The boot check needs no QEMU of the host: `linux/boot/qemu.sh` fetches the
 static QEMU of a podos release (`hypervisors/qemu/`) for the host, amd64 or
 arm64, by the pins of `linux/boot/qemu.env` (each SHA-256 is checked).
@@ -116,13 +118,15 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
 | `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest |
-| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit, no debug info |
+| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
 | `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images, containers (cgroups, namespaces, seccomp, Landlock) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
+| `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |
+| `bpf-ext.config` | each Linux target but `uml*` | sched_ext and BPF LSM (`bpf` in the default LSM list), with securityfs, kprobes and BPF events (no function tracer on `tcg-*`) |
 | `pvm-host.config` | `pvm-host` | `KVM_PVM=m` with the KVM vendor modules, TSA and VMSCAPE mitigations, the fleet's boot devices and the tuning |
 
 Under TCG the emulator is the boundary, so podvm may pass

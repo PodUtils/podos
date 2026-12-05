@@ -1,0 +1,55 @@
+From: podos <podos@podos>
+Subject: [PATCH] dwarf_loader: the parameter registers of PPC64, RISC-V and LoongArch
+
+arch__nr_register_params() gives 8 register parameters for PPC64 and
+RISC-V, but arch__set_register_params() has no map for them: each
+parameter in a register is "unexpected", and the BTF encoder skips the
+function. A riscv64 or ppc64le kernel then has no BTF for most of its
+functions, and the kfunc sets of tcp_bbr and sched_ext fail to register.
+Add the maps of the three psABIs (LoongArch: a0 to a7 are r4 to r11).
+
+Reproducer: kernels/linux/build.sh tcg-riscv64 all (PODOS-BOOT-OK).
+---
+--- a/dwarf_loader.c
++++ b/dwarf_loader.c
+@@ -53,6 +53,10 @@
+ #define DW_OP_addrx 0xa1
+ #endif
+ 
++#ifndef EM_LOONGARCH
++#define EM_LOONGARCH	258
++#endif
++
+ #ifndef EM_RISCV
+ #define EM_RISCV	243
+ #endif
+@@ -1439,6 +1443,7 @@
+ 	case EM_MIPS:
+ 	case EM_PPC:
+ 	case EM_PPC64:
++	case EM_LOONGARCH:
+ 	case EM_RISCV:	 return 8;
+ 	default:	 break;
+ 	}
+@@ -1486,6 +1491,21 @@
+ 		cu->register_params[6] = DW_OP_reg6;
+ 		cu->register_params[7] = DW_OP_reg7;
+ 		return;
++	case EM_PPC64:
++		/* ELFv2 ABI: r3 to r10 */
++		for (int i = 0; i < 8; i++)
++			cu->register_params[i] = DW_OP_reg3 + i;
++		return;
++	case EM_RISCV:
++		/* RISC-V psABI: a0 to a7 are x10 to x17 */
++		for (int i = 0; i < 8; i++)
++			cu->register_params[i] = DW_OP_reg10 + i;
++		return;
++	case EM_LOONGARCH:
++		/* LoongArch ELF psABI: a0 to a7 are r4 to r11 */
++		for (int i = 0; i < 8; i++)
++			cu->register_params[i] = DW_OP_reg4 + i;
++		return;
+ 	default:
+ 		return;
+ 	}

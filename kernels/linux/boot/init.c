@@ -11,8 +11,8 @@
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
 // Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc
-// skips this check); each target
-// but UML must run BPF programs with the JIT only.
+// skips this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML
+// must run BPF programs with the JIT only and offer sched_ext and BPF LSM.
 #include <dirent.h>
 #include <errno.h>
 #include <linux/bpf.h>
@@ -234,6 +234,31 @@ static int jit_check(void)
 	return 1;
 }
 
+static int btf_check(void)
+{
+	if (exists("/sys/kernel/btf/vmlinux"))
+		return 0;
+	printf("podos-boot: no BTF: /sys/kernel/btf/vmlinux is missing\n");
+	return 1;
+}
+
+// sched_ext and BPF LSM (bpf-ext.config): both need BTF and the JIT.
+static int ext_check(void)
+{
+	int bad = 0;
+
+	if (!exists("/sys/kernel/sched_ext")) {
+		printf("podos-boot: no sched_ext: /sys/kernel/sched_ext is missing\n");
+		bad = 1;
+	}
+	mount("securityfs", "/sys/kernel/security", "securityfs", 0, NULL);
+	if (!file_has("/sys/kernel/security/lsm", "bpf")) {
+		printf("podos-boot: BPF LSM is not in /sys/kernel/security/lsm\n");
+		bad = 1;
+	}
+	return bad;
+}
+
 // Run the checks of /checks; -1 when there is no such file.
 static int list_check(void)
 {
@@ -277,12 +302,12 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
-	bad = bpf_check() | clock_check();
+	bad = bpf_check() | clock_check() | btf_check();
 	if ((r = list_check()) >= 0) {
 		bad |= r;
 		goto out;
 	}
-	bad |= tuning_check() | jit_check();
+	bad |= tuning_check() | jit_check() | ext_check();
 	if (exists("/modules.order")) {
 		bad |= host_check() != 1;
 		goto out;

@@ -16,7 +16,9 @@ immediately.
   `compare.py`). `images/README.md` describes them. Two builds give the
   same bytes, also between CI and another Ubuntu 24.04 host.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
-  kernels carry BTF (T-035, open).
+  kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
+* Branch `wip/t033-bpf` is stale: `main` holds its change (commit
+  `ae5726b`). The session account cannot delete it (HTTP 403).
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on

@@ -164,3 +164,35 @@ ensure_compiler_rt() {
 	fi
 	printf '%s\n' "$rd"
 }
+
+# ensure_pahole DIR: pahole from PAHOLE_URL with the patches of
+# kernels/patches/pahole/ in DIR/pahole/bin, built with the C compiler,
+# cmake, libdw and libelf of the host. Prints the path of the binary. The
+# stamp holds the sums of the tarball and of the patches.
+ensure_pahole() {
+	local t="$1" p="$1/pahole" b f sums
+	sums="$PAHOLE_SHA256 $(cat "$kernels_dir"/patches/pahole/*.patch | sha256sum)"
+	if [ "$(cat "$p/.podos-sums" 2>/dev/null)" != "$sums" ]; then
+		for f in cmake make cc; do
+			command -v "$f" >/dev/null || die "pahole needs $f (apt-get install cmake libdw-dev)"
+		done
+		log "pahole $PAHOLE_VERSION" >&2
+		f="$(fetch "$PAHOLE_URL" "$PAHOLE_SHA256")"
+		rm -rf "$p" "$p.tmp" && mkdir -p "$p.tmp/src" "$p.tmp/bin"
+		tar -xJf "$f" -C "$p.tmp/src" --strip-components=1
+		for f in "$kernels_dir"/patches/pahole/*.patch; do
+			patch -d "$p.tmp/src" -p1 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
+		done
+		b="$p.tmp/build"
+		if ! cmake -S "$p.tmp/src" -B "$b" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+			-D__LIB=lib >"$p.tmp/build.log" 2>&1 ||
+			! make -C "$b" -j"${JOBS:-4}" pahole >>"$p.tmp/build.log" 2>&1; then
+			die "the pahole build failed (log: $p.tmp/build.log; it needs libdw-dev)"
+		fi
+		cp "$b/pahole" "$p.tmp/bin/pahole"
+		rm -rf "$p.tmp/src" "$b"
+		printf '%s' "$sums" >"$p.tmp/.podos-sums"
+		mv "$p.tmp" "$p"
+	fi
+	printf '%s\n' "$p/bin/pahole"
+}
