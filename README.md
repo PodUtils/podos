@@ -30,8 +30,8 @@ holds the open work.
     CPU, and two erofs distro images);
   * the LKL library (`liblkl.a` for musl).
 * Built-in kernel tuning on every target that runs a userland (zswap with
-  `zstd` and `zsmalloc`, BBR and `fq`, MGLRU, THP `madvise`). The kernels
-  carry BTF (ruling Q3, T-035).
+  `zstd` and `zsmalloc`, BBR and `fq`, MGLRU, THP `madvise`). BTF in each
+  kernel is open work (ruling Q3, T-035).
 * Userland images (`images/`): a trusted `host` image and the untrusted
   `agent-box` image, Debian 13 from a pinned snapshot, for amd64 and arm64,
   in OCI, erofs and ext4 formats.

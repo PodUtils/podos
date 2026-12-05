@@ -1962,3 +1962,48 @@ and `tcg-s390x` with the same boot check.
 ```sh
 kernels/linux/build.sh tcg-arm64 all   # the boot check passes: the year is not 1970
 ```
+
+# T-038: The operator items of the host image layer (GitHub #3)
+
+**Source:** GitHub #3 (COORD-002 to podinit, question 3)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The design of the `host` image named its layer as operator tools,
+podssh, podnode, `~/AGENTS.md`, the `pod` sudoers rules and the host
+tuning units. The layer holds `podssh` only. GitHub #3 asks podinit
+whether `adopt` installs the other items or the image must carry them.
+
+## Premise
+
+Read on 2026-12-05: `images/hooks/customize.sh` (case `host`) installs
+`podssh` and writes `/etc/podos-image`; `images/layers/host.list` lists
+no package; `images/tools/trustcheck.py` refuses those items in
+`agent-box`. `docs/design.md` states that the layer holds `podssh` only.
+Not measured: what podinit `adopt` installs.
+
+## Approach
+
+When podinit answers question 3 on GitHub #3: if the image must carry
+them, add a pinned `podnode`, the `pod` user with its sudoers rules and
+the host tuning units to the `host` layer, keep each out of `agent-box`
+(`trustcheck.py`), and update `docs/design.md` and `images/README.md`.
+
+## Prove
+
+```sh
+sudo images/build.sh host amd64
+python3 -I images/tools/trustcheck.py ROOT   # agent-box still passes
+```
+
+The `host` root holds each item (`podnode --version`, the `pod` sudoers
+file).
+
+## Start condition
+
+podinit answers question 3 on GitHub #3.

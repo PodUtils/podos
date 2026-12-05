@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**37 entries: 8 open, 0 partial, 0 blocked, 29 done.**
+**38 entries: 9 open, 0 partial, 0 blocked, 29 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 17 | 17 |
 | P2 | 5 | 0 | 0 | 8 | 13 |
-| P3 | 3 | 0 | 0 | 4 | 7 |
-| **All** | 8 | 0 | 0 | 29 | 37 |
+| P3 | 4 | 0 | 0 | 4 | 8 |
+| **All** | 9 | 0 | 0 | 29 | 38 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -77,3 +77,4 @@ There is no `XL`: split larger work into two entries.
 | [T-035](core.md) | P2 | M | M1 | feature | open | BTF in the kernels |
 | [T-036](core.md) | P3 | S | M3 | research | open | A second study of ebpfos |
 | [T-037](core.md) | P2 | S | M1 | defect | open | The system clock from the RTC in the tcg-* guests |
+| [T-038](core.md) | P3 | M | M2 | feature | open | The operator items of the host image layer (GitHub #3) |

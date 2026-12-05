@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 37 entries: 8 open, 0 partial, 0 blocked, 29 done.
+`TODO/INDEX.md` holds 38 entries: 9 open, 0 partial, 0 blocked, 29 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -61,6 +61,8 @@ target change) comes first.
    `/tmp`).
 8. T-036 (P3, M3): A second study of ebpfos. It waits for its start
    condition.
+9. T-038 (P3, M2): The operator items of the host image layer. It waits
+   for podinit to answer question 3 on GitHub #3.
 
 T-033, T-037 and T-034 change kernel configs only: build and check them
 together, then ask for one release.
