@@ -101,10 +101,12 @@ make_k() {
 }
 
 step_source() {
-	local f p
-	if [ ! -f "$ksrc/Makefile" ]; then
+	local f p sums
+	# A changed patch list needs a fresh tree: patches do not unapply.
+	sums="$(for p in ${PATCHES:-}; do sha256sum <"$here/patches/$p"; done | sha256sum)"
+	if [ ! -f "$ksrc/Makefile" ] || [ "$(cat "$ksrc/.podos-patches" 2>/dev/null)" != "$sums" ]; then
 		log "source $SRC_NAME ($SRC_KIND) into $ksrc"
-		rm -rf "$ksrc.tmp" && mkdir -p "$ksrc.tmp"
+		rm -rf "$ksrc" "$ksrc.tmp" && mkdir -p "$ksrc.tmp"
 		case "$SRC_KIND" in
 		tarball)
 			f="$(fetch "$SRC_URL" "$SRC_SHA256")"
@@ -125,6 +127,7 @@ step_source() {
 			patch -d "$ksrc.tmp" -p1 --forward --quiet <"$here/patches/$p" ||
 				die "patch does not apply: $p"
 		done
+		printf '%s\n' "$sums" >"$ksrc.tmp/.podos-patches"
 		mv "$ksrc.tmp" "$ksrc"
 	fi
 }

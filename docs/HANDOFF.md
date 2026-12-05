@@ -20,6 +20,7 @@ immediately.
 * Branches `wip/t033-bpf` and `wip/t035-btf` are stale: `main` holds their
   changes (commits `ae5726b` and `ecb93b3`). The session account cannot
   delete a branch (HTTP 403).
+* Branch `wip/t039-t040` is stale: `main` holds its changes.
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -42,7 +43,7 @@ immediately.
   `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0, Firecracker
   1.18.0, r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
   `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest
-  `NAME-ARCH-artifact.json` for each build. Release `podos-20261204-30d303b` holds them with every kernel and
+  `NAME-ARCH-artifact.json` for each build. Release `podos-20261205-1ba8863` holds them with every kernel and
   image; `scripts/verify-release.sh TAG --all --hypervisors` passed on it.
 * The unkernel build carries patches 0009 (a failed download tries again,
   also after HTTP 404) and 0010 (xwayland-satellite from the Fedora 43
@@ -72,13 +73,10 @@ immediately.
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. GitHub #20 asks for the release of T-033, T-034, T-037 (commit
-   `ae5726b`), T-035 (commit `ecb93b3`) and the QEMU patch of T-039 at
-   `e1ac16d` (#19 failed: Alpine removed busybox-static r31; unkernel
-   patch 0011). When it is published, run `scripts/verify-release.sh TAG --all --hypervisors`,
-   close #20, and tell podvm on #2. T-039 (partial): the next release
-   holds its QEMU patch; then move `kernels/linux/boot/qemu.env` to that
-   release and do its kernel step.
+2. Release `podos-20261205-1ba8863` holds T-033, T-034, T-035, T-037 and
+   the QEMU patch of T-039; `scripts/verify-release.sh TAG --all
+   --hypervisors` passed on it. T-039 is done on `main` (not yet in a
+   release). Next: T-040 (static host tools in the headers packages).
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
@@ -93,7 +91,7 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
   comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
   --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
   writes (#2 has the label `confirmed`).
-* Release `podos-20261204-30d303b` (`release.yml`) holds every kernel
+* Release `podos-20261205-1ba8863` (`release.yml`) holds every kernel
   target with its `artifact.json`, the unkernel bundle, the LKL library,
   both images, the hypervisors and their manifests;
   `scripts/verify-release.sh` passed on it. A full release needs a

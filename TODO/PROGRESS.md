@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 39 entries: 5 open, 1 partial, 0 blocked, 33 done.
+`TODO/INDEX.md` holds 40 entries: 6 open, 0 partial, 0 blocked, 34 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -45,9 +45,7 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-039 (P3, M1, partial): The clock of `tcg-loongarch64`. The QEMU fix is
-   in; the kernel step (patch `0006`, `RTC_HCTOSYS`, the clock check) waits
-   for a release that holds that QEMU.
+1. T-040 (P2, M1): Static host tools in the linux-headers packages.
 2. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
@@ -60,10 +58,6 @@ target change) comes first.
    condition.
 6. T-038 (P3, M2): The operator items of the host image layer. It waits
    for podinit to answer question 3 on GitHub #3.
-
-Ask for one release: it carries the BPF, JIT and clock changes of commit
-`ae5726b` and the BTF of commit `ecb93b3`. Then tell podvm on GitHub #2.
-T-039 needs a release with its QEMU fix before its kernel step.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

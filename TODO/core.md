@@ -2074,7 +2074,7 @@ podinit answers question 3 on GitHub #3.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -2117,7 +2117,7 @@ kernels/linux/build.sh tcg-loongarch64 all   # PODOS-BOOT-OK with the clock chec
 
 ## Done
 
-Step 1 only, 2026-12-05. The patch of `hypervisors/qemu/patches/` (`PKG_BASE_PATCHES` in
+2026-12-05. Step 1: the patch of `hypervisors/qemu/patches/` (`PKG_BASE_PATCHES` in
 `hypervisors/qemu/pin.env`, applied before the patches of a variant) arms
 a match timer only for a match value that is not 0, lowers the IRQ when
 the guest writes a match register or stops a counter, and maps an
@@ -2128,6 +2128,60 @@ dynamic `qemu-system-loongarch64` of the pinned tarball with this patch,
 in place of the released emulator, booted `tcg-loongarch64` with kernel
 patch `0006`, `RTC_HCTOSYS` and the clock check (`PODOS-BOOT-OK`, "setting
 system clock to 2026-12-05T07:35:50 UTC"). Not run: the static build
-(`hypervisors/qemu/build.sh` needs docker). Kernel patch `0006` is in
-`kernels/linux/patches/linux-7.3.7/`, not yet in a target. Next: a release
-that holds this QEMU, then steps 2 and 3.
+(`hypervisors/qemu/build.sh` needs docker). Release
+`podos-20261205-1ba8863` holds the static QEMU with this patch. Steps 2
+and 3: `tcg-loongarch64` applies kernel patch `0006` and sets
+`RTC_HCTOSYS`, `kernels/linux/boot/qemu.env` names that release, and the
+boot check of `tcg-loongarch64` checks the clock. Measured on the session
+host with the released emulator: `kernels/linux/build.sh tcg-loongarch64
+all` gave `PODOS-BOOT-OK` and "setting system clock to 2026-12-05T10:18:19
+UTC".
+
+# T-040: Static host tools in the linux-headers packages
+
+**Source:** the comparison of release `podos-20261205-1ba8863` with a local build of `native-x86_64`
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The `linux-headers-*` package of each kernel target holds host programs
+of the kernel build: fixdep, modpost, kallsyms, sorttable, asn1_compiler,
+tracepoint-update, objtool and resolve_btfids. They are dynamic programs
+(`PT_INTERP` `/lib64/ld-linux-x86-64.so.2`) linked against the libc and
+the C runtime objects of the build host. This breaks the rule that each
+shipped program is static. The package is also not the same on two
+hosts: the bzImage and the linux-image package of CI and of the session
+host are the same, the headers package is not.
+
+## Premise
+
+Measured on 2026-12-05: `linux-headers-7.3.7-podos_7.3.7-podos-1_amd64.deb`
+of the release has sha256 `dda08b6d...`, the local build `8698c6e6...`.
+The eight programs above differ. Their `.comment` sections name GCC
+14.2.0 (CI runner) and GCC 13.3.0 (session host): the C runtime objects
+of the host toolchain. The ninth difference,
+`arch/x86/include/generated/asm/cpufeaturemasks.h`, came from the walk
+order of an awk array; kernel patch `0007` (`pvm-730/0003`) fixes it.
+
+## Approach
+
+1. Build the host programs with the pinned LLVM and a pinned static musl
+   sysroot: `HOSTCC`, `HOSTLD` and `HOSTLDFLAGS=-static` in `make_k` of
+   `kernels/linux/build.sh`.
+2. objtool and resolve_btfids need libelf and zlib: build them static
+   into that sysroot from pinned tarballs (`kernels/toolchain.env`), as
+   `ensure_pahole` does for pahole.
+3. Make `scripts/check.sh` fail when a program in a built headers package
+   has `PT_INTERP` or `DT_NEEDED`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-x86_64 all
+# each ELF program in the headers package: no PT_INTERP, no DT_NEEDED;
+# the package of CI and of a local build have the same sha256
+```

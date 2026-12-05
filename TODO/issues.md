@@ -24,4 +24,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #17 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at 3edc793 (T-028, T-029, T-030, T-031) | closed (release `podos-20261204-30d303b`) | |
 | #18 | coord | COORD-011: the levers of `PodUtils/podvm@T-2120`, the JIT host of the smoke test and mkfifo on 9p: the answer to COORD-311 (to podvm) | closed (podvm closed `PodUtils/podvm#763`) | T-032 |
 | #19 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at f047ff5 (T-033, T-034, T-035, T-037) | closed (release run 47493668576 failed: Alpine removed busybox-static r31) | |
-| #20 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at e1ac16d (T-033, T-034, T-035, T-037, T-039, unkernel patch 0011) | open | |
+| #20 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at e1ac16d (T-033, T-034, T-035, T-037, T-039, unkernel patch 0011) | closed (release `podos-20261205-1ba8863`) | |

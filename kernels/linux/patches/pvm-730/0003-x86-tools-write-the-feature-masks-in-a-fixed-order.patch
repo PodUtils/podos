@@ -1,0 +1,24 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] x86/tools: write the feature masks in a fixed order
+
+cpufeaturemasks.awk walks its set array with "for (ns in sets)". The
+order of that walk depends on the awk program: one awk writes the
+REQUIRED block first, another writes the DISABLED block first. The
+generated asm/cpufeaturemasks.h goes into the linux-headers package,
+so two hosts give two packages. Walk the array by index.
+
+Reproducer: build the headers package once with mawk and once with
+gawk as AWK; without this patch
+arch/x86/include/generated/asm/cpufeaturemasks.h differs.
+---
+--- a/arch/x86/tools/cpufeaturemasks.awk
++++ b/arch/x86/tools/cpufeaturemasks.awk
+@@ -46,7 +46,7 @@
+ 	sets[1] = "REQUIRED";
+ 	sets[2] = "DISABLED";
+ 
+-	for (ns in sets) {
++	for (ns = 1; ns <= 2; ns++) {
+ 		s = sets[ns];
+ 
+ 		printf "/*\n";

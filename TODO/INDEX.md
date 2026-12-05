@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**39 entries: 5 open, 1 partial, 0 blocked, 33 done.**
+**40 entries: 6 open, 0 partial, 0 blocked, 34 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 17 | 17 |
-| P2 | 1 | 0 | 0 | 12 | 13 |
-| P3 | 4 | 1 | 0 | 4 | 9 |
-| **All** | 5 | 1 | 0 | 33 | 39 |
+| P2 | 2 | 0 | 0 | 12 | 14 |
+| P3 | 4 | 0 | 0 | 5 | 9 |
+| **All** | 6 | 0 | 0 | 34 | 40 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -78,4 +78,5 @@ There is no `XL`: split larger work into two entries.
 | [T-036](core.md) | P3 | S | M3 | research | open | A second study of ebpfos |
 | [T-037](core.md) | P2 | S | M1 | defect | done | The system clock from the RTC in the tcg-* guests |
 | [T-038](core.md) | P3 | M | M2 | feature | open | The operator items of the host image layer (GitHub #3) |
-| [T-039](core.md) | P3 | M | M1 | defect | partial | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
+| [T-039](core.md) | P3 | M | M1 | defect | done | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
+| [T-040](core.md) | P2 | M | M1 | defect | open | Static host tools in the linux-headers packages |

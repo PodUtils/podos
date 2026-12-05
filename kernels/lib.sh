@@ -15,6 +15,11 @@ fetch() {
 	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f
 	f="$dl/${url##*/}"
 	mkdir -p "$dl"
+	# Two releases can name an asset the same: a cached file with another
+	# sum is downloaded again.
+	if [ -f "$f" ] && ! echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+		rm -f "$f"
+	fi
 	if [ ! -f "$f" ]; then
 		curl -qfsSL --retry 4 --retry-delay 5 -o "$f.part" "$url" || die "download failed: $url"
 		mv "$f.part" "$f"
