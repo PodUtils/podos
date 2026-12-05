@@ -74,7 +74,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev \
+          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config \
             dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all

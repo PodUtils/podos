@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 40 entries: 6 open, 0 partial, 0 blocked, 34 done.
+`TODO/INDEX.md` holds 40 entries: 5 open, 1 partial, 0 blocked, 34 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -13,10 +13,11 @@ the current state only; git keeps the history.
   gate (`scripts/check.sh`) and the pin check on each push. `images/`
   builds the `agent-box` and `host` images (T-005). `release.yml`
   publishes one release of everything with the cross-rung check (T-006):
-  `podos-20261204-30d303b` (the latest: every kernel, both images, the
-  hypervisors of T-021 to T-024, r64m and arm64emu-user of T-029 and
-  T-030, and a manifest for each hypervisor build of T-028), images on
-  `ghcr.io/podutils/podos`.
+  `podos-20261205-1ba8863` (the latest: every kernel with BPF, the JIT,
+  BTF, sched_ext and the BPF LSM of T-033 to T-035, both images, the
+  hypervisors with the QEMU patch of T-039, and a manifest for each
+  build), images on `ghcr.io/podutils/podos`. `main` holds T-039 and
+  part of T-040 after that release.
 * GitHub #1 (transferred from `PodUtils/podcrates#278`) is closed: T-002
   through T-006, T-013 and T-014 are done. `docs/design.md` holds the
   design (T-002). GitHub #3
@@ -45,7 +46,9 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-040 (P2, M1): Static host tools in the linux-headers packages.
+1. T-040 (P2, M1, partial): Static host tools in the linux-headers
+   packages. `native-x86_64` passed; build `native-arm64` and `pvm-host`,
+   then compare the headers package of the next release.
 2. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).

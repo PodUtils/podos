@@ -2144,7 +2144,7 @@ UTC".
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2185,3 +2185,19 @@ kernels/linux/build.sh native-x86_64 all
 # each ELF program in the headers package: no PT_INTERP, no DT_NEEDED;
 # the package of CI and of a local build have the same sha256
 ```
+
+## Done
+
+Partial, 2026-12-05. Kernel patch `0008` (`pvm-730/0004`) makes
+`install-extmod-build` rebuild every host program of the headers package,
+objtool and resolve_btfids too, with `EXTMOD_HOSTCC`. `kernels/linux/build.sh`
+sets it to `host_cc` of `kernels/lib.sh`: the pinned clang with the musl
+sysroot plus static zlib and libelf (`ensure_host_sysroot`), for the
+architecture of the target, not of the build host. The deb step fails
+when an ELF file of the headers package is not static. Measured on the
+session host: `kernels/linux/build.sh native-x86_64 all` passed, the 8
+programs pass `scripts/check-static.sh`, and the bzImage and the image
+package keep their sha256 (`65f204bf...`, `ccd67d8b...`). Not run:
+`native-arm64` (a cross build: its headers package held x86-64 programs
+before this patch) and `pvm-host`. Next: build both, then compare the
+headers package of the next release with a local build.

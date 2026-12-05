@@ -20,7 +20,8 @@ immediately.
 * Branches `wip/t033-bpf` and `wip/t035-btf` are stale: `main` holds their
   changes (commits `ae5726b` and `ecb93b3`). The session account cannot
   delete a branch (HTTP 403).
-* Branch `wip/t039-t040` is stale: `main` holds its changes.
+* Branches `wip/t039-t040` and `wip/t040-static-hostprogs` are stale too:
+  `main` holds their changes.
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -75,8 +76,12 @@ immediately.
    for each sibling answer.
 2. Release `podos-20261205-1ba8863` holds T-033, T-034, T-035, T-037 and
    the QEMU patch of T-039; `scripts/verify-release.sh TAG --all
-   --hypervisors` passed on it. T-039 is done on `main` (not yet in a
-   release). Next: T-040 (static host tools in the headers packages).
+   --hypervisors` passed on it. `main` holds T-039 (done) and T-040
+   (partial) after it. Next for T-040: run `kernels/linux/build.sh
+   native-arm64 all` and `kernels/linux/build.sh pvm-host all` (each
+   must pass the static check of its headers package), then ask for a
+   release (`[gh action] requested`) and compare its headers packages
+   with a local build. `docs/maintenance.md` gives the request.
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.

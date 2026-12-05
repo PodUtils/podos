@@ -212,7 +212,7 @@ step_boot() {
 }
 
 step_dist() {
-	local i n u s
+	local i n u s harch hsr
 	rm -rf "$out" && mkdir -p "$out"
 	# An ELF image (vmlinux, the UML binary) keeps .BTF and loses the DWARF
 	# that pahole read: the DWARF only makes the file large (T-035).
@@ -236,12 +236,29 @@ step_dist() {
 		# DEBUG_INFO the package splits the DWARF into a -dbg package,
 		# which podos does not ship.
 		rm -f "$work/build"/linux-*.deb "$work/build"/linux-upstream_* "$work/build"/*.buildinfo "$work/build"/*.changes
-		make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
+		# The host programs of the headers package: static programs for the
+		# target (patch install-extmod-build), not programs of the build
+		# host (T-040).
+		case "$KARCH" in
+		x86) harch=amd64 ;;
+		arm64) harch=arm64 ;;
+		*) die "no static host programs for KARCH=$KARCH" 64 ;;
+		esac
+		hsr="$(ensure_host_sysroot "$tools" "$harch")"
+		EXTMOD_HOSTCC="$(host_cc "$tools" "$harch")" \
+			EXTMOD_HOSTPKG_CONFIG="env PKG_CONFIG_LIBDIR=$hsr/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$hsr pkg-config --static" \
+			make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
 			KDEB_SOURCENAME="${DEB_SOURCENAME:-linux-podos}" KDEB_CHANGELOG_DIST=podos KDEB_COMPRESS=xz \
 			SOURCE_DATE_EPOCH="$SRC_EPOCH" \
 			DPKG_FLAGS=-d
 		rm -f "$work/build"/linux-image-*-dbg_*.deb
 		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
+		rm -rf "$work/build/headers-check" && mkdir -p "$work/build/headers-check"
+		dpkg-deb -x "$out"/linux-headers-*.deb "$work/build/headers-check"
+		find "$work/build/headers-check" -type f -exec sh -c 'head -c 4 "$1" | grep -q ELF' _ {} \; -print0 |
+			xargs -0 -r env READELF="$tools/llvm/bin/llvm-readelf" "$repo/scripts/check-static.sh" ||
+			die "the headers package holds a program that is not static"
+		rm -rf "$work/build/headers-check"
 		rm -f "$work/build"/linux-libc-dev_*.deb "$work/build"/*.buildinfo "$work/build"/*.changes
 	fi
 	{
@@ -257,6 +274,7 @@ step_dist() {
 		(cd "$here" && sha256sum "${inputs[@]}")
 		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | head -1; else "$tools/llvm/bin/clang" --version | head -1; fi
 		echo "pahole ${PAHOLE_URL##*/} sha256 $PAHOLE_SHA256"
+		[ "${PACKAGE:-}" != deb ] || echo "host programs ${ZLIB_URL##*/} sha256 $ZLIB_SHA256 ${ELFUTILS_URL##*/} sha256 $ELFUTILS_SHA256"
 		(cd "$here/.." && sha256sum patches/pahole/*.patch)
 		if [ -n "$sysroot" ]; then
 			for n in $SYSROOT_DEBS; do u="SYSROOT_${n}_URL" s="SYSROOT_${n}_SHA256"; echo "sysroot ${!u##*/} sha256 ${!s}"; done

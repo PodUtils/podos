@@ -1,0 +1,50 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] kbuild: deb-pkg: rebuild the host programs with EXTMOD_HOSTCC
+
+The linux-headers package holds the host programs of the build host:
+fixdep, modpost, kallsyms, objtool, resolve_btfids and others. They link
+the C library of the build host, and in a cross build they are programs
+for the wrong architecture. With EXTMOD_HOSTCC set, rebuild each of them,
+objtool and resolve_btfids too, with that compiler. EXTMOD_HOSTPKG_CONFIG
+names the pkg-config that finds its libelf.
+
+Reproducer: build the headers package of native-x86_64 with
+kernels/linux/build.sh and run scripts/check-static.sh on each ELF file
+in it; without this patch tools/objtool/objtool has PT_INTERP.
+---
+--- a/scripts/package/install-extmod-build
++++ b/scripts/package/install-extmod-build
+@@ -72,4 +72,33 @@
+ 	rm -f "${destdir}/scripts/Kbuild"
+ fi
+ 
++# With EXTMOD_HOSTCC, rebuild every host program of the package, objtool
++# and resolve_btfids too, with that compiler. A static compiler for the
++# target gives programs that run on the installed system, whatever host
++# built the package. EXTMOD_HOSTPKG_CONFIG finds the libelf of that
++# compiler.
++if [ -n "${EXTMOD_HOSTCC:-}" ]; then
++	cat "${destdir}/scripts/Makefile" - <<-'EOF' > "${destdir}/scripts/Kbuild"
++	subdir-y += basic
++	hostprogs-always-y += mod/modpost
++	mod/modpost-objs := $(addprefix mod/, modpost.o file2alias.o sumversion.o symsearch.o)
++	EOF
++	# shellcheck disable=SC2016 # $(MAKE) and $(build) will be expanded by Make
++	"${MAKE}" run-command KBUILD_RUN_COMMAND='+$(MAKE) HOSTCC="'"${EXTMOD_HOSTCC}"'" VPATH= srcroot=. $(build)='"$(realpath --relative-to=. "${destdir}")"/scripts
++	rm -f "${destdir}/scripts/Kbuild"
++
++	tmp="$(realpath "${destdir}")/.extmod-tools"
++	progs=
++	[ ! -e "${destdir}/tools/objtool/objtool" ] || progs="objtool/objtool"
++	[ ! -e "${destdir}/tools/bpf/resolve_btfids/resolve_btfids" ] ||
++		progs="${progs} bpf/resolve_btfids/resolve_btfids"
++	for p in ${progs}; do
++		mkdir -p "${tmp}/tools"
++		"${MAKE}" -s O="${tmp}" subdir=tools -C "${srctree}/tools" "${p%/*}" \
++			HOSTCC="${EXTMOD_HOSTCC}" HOSTPKG_CONFIG="${EXTMOD_HOSTPKG_CONFIG:-${HOSTPKG_CONFIG}}"
++		cp "${tmp}/tools/${p}" "${destdir}/tools/${p}"
++	done
++	rm -rf "${tmp}"
++fi
++
+ find "${destdir}" \( -name '.*.cmd' -o -name '*.o' \) -delete

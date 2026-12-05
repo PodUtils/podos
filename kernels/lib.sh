@@ -201,3 +201,58 @@ ensure_pahole() {
 	fi
 	printf '%s\n' "$p/bin/pahole"
 }
+
+# host_cc DIR ARCH: the static C compiler of ensure_host_sysroot for ARCH
+# (amd64 or arm64), as one string.
+host_cc() {
+	local t="$1" triple
+	case "$2" in
+	amd64) triple=x86_64-unknown-linux-musl ;;
+	arm64) triple=aarch64-unknown-linux-musl ;;
+	*) die "no host compiler for $2" 64 ;;
+	esac
+	printf '%s\n' "$t/llvm/bin/clang --target=$triple --sysroot=$t/sysroot-host-$2 -resource-dir $t/clang-rt-$2 -rtlib=compiler-rt -unwindlib=none -fuse-ld=lld -static -Qunused-arguments"
+}
+
+# ensure_host_sysroot DIR ARCH: the musl sysroot plus static zlib and
+# libelf (kernels/toolchain.env) in DIR/sysroot-host-ARCH, with pkg-config
+# files in usr/lib/pkgconfig. It needs make. Prints the path. The stamp
+# holds the inputs.
+ensure_host_sysroot() {
+	local t="$1" arch="$2" sr hs stamp cc b f host
+	sr="$(ensure_musl_sysroot "$t" "$arch")"
+	ensure_compiler_rt "$t" "$arch" >/dev/null
+	hs="$t/sysroot-host-$arch"
+	stamp="musl $(cat "$sr/.podos-sums") zlib $ZLIB_SHA256 elfutils $ELFUTILS_SHA256 recipe 1"
+	if [ "$(cat "$hs/.podos-inputs" 2>/dev/null)" != "$stamp" ]; then
+		log "host sysroot $arch: zlib $ZLIB_VERSION, libelf $ELFUTILS_VERSION" >&2
+		rm -rf "$hs" "$hs.tmp" && cp -a "$sr" "$hs.tmp" && rm -f "$hs.tmp/.podos-sums"
+		b="$hs.tmp.build" && rm -rf "$b" && mkdir -p "$b/zlib" "$b/eu" "$b/eu-build"
+		cc="$(host_cc "$t" "$arch")" && cc="${cc//sysroot-host-$arch/sysroot-host-$arch.tmp}"
+		host="${cc#*--target=}" && host="${host%% *}"
+		f="$(fetch "$ZLIB_URL" "$ZLIB_SHA256")" && tar -xJf "$f" -C "$b/zlib" --strip-components=1
+		(cd "$b/zlib" && CC="$cc" CFLAGS=-O2 AR="$t/llvm/bin/llvm-ar" RANLIB="$t/llvm/bin/llvm-ranlib" \
+			./configure --static --prefix=/usr && make -j"${JOBS:-4}" libz.a &&
+			make install DESTDIR="$hs.tmp") >"$b/zlib.log" 2>&1 || die "the zlib build failed (log: $b/zlib.log)"
+		f="$(fetch "$ELFUTILS_URL" "$ELFUTILS_SHA256")" && tar -xjf "$f" -C "$b/eu" --strip-components=1
+		# Only libelf: it needs neither argp, fts nor obstack, which the
+		# configure script checks for the programs of elfutils.
+		(cd "$b/eu-build" && ac_cv_search_argp_parse="none required" ac_cv_search_fts_close="none required" \
+			ac_cv_search__obstack_free="none required" "$b/eu/configure" --host="$host" CC="$cc" \
+			CFLAGS=-O2 AR="$t/llvm/bin/llvm-ar" RANLIB="$t/llvm/bin/llvm-ranlib" --disable-debuginfod \
+			--disable-libdebuginfod --without-zstd --without-bzlib --without-lzma --disable-demangler \
+			--disable-nls --disable-shared --prefix=/usr && make -C libelf -j"${JOBS:-4}" libelf.a &&
+			make -C lib eu-search.o) >"$b/eu.log" 2>&1 || die "the libelf build failed (log: $b/eu.log)"
+		"$t/llvm/bin/llvm-ar" rcs "$b/eu-build/libelf/libelf.a" "$b/eu-build/lib/eu-search.o"
+		cp "$b/eu-build/libelf/libelf.a" "$hs.tmp/usr/lib/"
+		cp "$b/eu/libelf/libelf.h" "$b/eu/libelf/gelf.h" "$b/eu/libelf/nlist.h" "$hs.tmp/usr/include/"
+		mkdir -p "$hs.tmp/usr/include/elfutils" "$hs.tmp/usr/lib/pkgconfig"
+		cp "$b/eu-build/version.h" "$hs.tmp/usr/include/elfutils/" 2>/dev/null || true
+		printf 'prefix=/usr\nincludedir=${prefix}/include\nlibdir=${prefix}/lib\n\nName: libelf\nDescription: libelf of elfutils\nVersion: %s\nCflags: -I${includedir}\nLibs: -L${libdir} -lelf -lz\n' \
+			"$ELFUTILS_VERSION" >"$hs.tmp/usr/lib/pkgconfig/libelf.pc"
+		rm -rf "$b"
+		printf '%s' "$stamp" >"$hs.tmp/.podos-inputs"
+		mv "$hs.tmp" "$hs"
+	fi
+	printf '%s\n' "$hs"
+}

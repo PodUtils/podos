@@ -40,6 +40,11 @@ e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
 liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd dpkg-dev debhelper rsync kmod
 libdw-dev`. `build.sh` builds the pinned `pahole` (`toolchain.env`) with
 `cmake` and `libdw-dev`; it writes the BTF of each Linux target.
+The host programs of a `linux-headers` package (objtool, modpost and the
+others) are static musl programs for the target, not programs of the
+build host: kernel patch `0008` rebuilds them with the pinned clang, the
+musl sysroot and static zlib and libelf (`ensure_host_sysroot` in
+`lib.sh`).
 The boot check needs no QEMU of the host: `linux/boot/qemu.sh` fetches the
 static QEMU of a podos release (`hypervisors/qemu/`) for the host, amd64 or
 arm64, by the pins of `linux/boot/qemu.env` (each SHA-256 is checked).
