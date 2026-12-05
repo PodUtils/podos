@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 38 entries: 9 open, 0 partial, 0 blocked, 29 done.
+`TODO/INDEX.md` holds 39 entries: 7 open, 0 partial, 0 blocked, 32 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -45,27 +45,26 @@ Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first.
 
-1. T-033 (P2, M1): `bpf(2)` and cgroup BPF in the TCG and UML guest
-   kernels, so that runc and Docker run inside (`PodUtils/podvm#716`).
-2. T-037 (P2, M1): The system clock from the RTC in the `tcg-*` guests.
-3. T-034 (P2, M1): The BPF JIT, always on, in the host kernels.
-4. T-035 (P2, M1): BTF in the kernels, and sched_ext and BPF LSM on it
+1. T-035 (P2, M1): BTF in the kernels, and sched_ext and BPF LSM on it
    (ruling Q3).
-5. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
+2. T-039 (P3, M1): The clock of `tcg-loongarch64`: a fix of the ls7a RTC in
+   the podos QEMU, then kernel patch `0006`.
+3. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
-6. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
+4. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
    condition (a project that asks to use it).
-7. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+5. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
    for its start condition (podvm names a program that needs them outside
    `/tmp`).
-8. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+6. T-036 (P3, M3): A second study of ebpfos. It waits for its start
    condition.
-9. T-038 (P3, M2): The operator items of the host image layer. It waits
+7. T-038 (P3, M2): The operator items of the host image layer. It waits
    for podinit to answer question 3 on GitHub #3.
 
-T-033, T-037 and T-034 change kernel configs only: build and check them
-together, then ask for one release.
+After T-035, ask for one release: it also carries the BPF, JIT and clock
+changes of commit `ae5726b`. T-039 needs a release with its QEMU fix before
+its kernel step.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

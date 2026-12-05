@@ -69,10 +69,8 @@ immediately.
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. T-033, T-037, T-034 and T-035 (kernel configs from the study
-   `docs/research/ebpfos.md` and ruling Q3), then one release. Branch
-   `wip/t033-bpf` holds the change of the fragments and of the boot check,
-   not verified: build and boot each target, then merge it onto `main`.
+2. T-035 (BTF, ruling Q3), then one release that also holds T-033, T-034
+   and T-037 (commit `ae5726b`). Then tell podvm on #2. Then T-039.
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.

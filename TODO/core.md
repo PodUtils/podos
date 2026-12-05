@@ -1754,7 +1754,7 @@ podvm names a program that needs a FIFO or a socket on kw9p outside
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -1795,6 +1795,18 @@ The boot check passes, and `grep -E '^CONFIG_(BPF_SYSCALL|CGROUP_BPF)=y'`
 gives two lines in each config. In the `agent-box` image,
 `runc --root /run/runc run probe1` prints `RUNC-OK` on both targets.
 
+## Done
+
+2026-12-05, commit `ae5726b`. `guest.config` (the `tcg-*`, `pvm-guest` and
+`native-*` targets) and `uml.config` set `BPF_SYSCALL` and `CGROUP_BPF`;
+`guest.config` also sets `BPF_JIT` and `BPF_JIT_ALWAYS_ON`. The boot check
+(`kernels/linux/boot/init.c`) calls `bpf(BPF_PROG_QUERY)` with
+`BPF_CGROUP_DEVICE` on the root cgroup. `kernels/linux/build.sh TARGET all`
+passed on the session host for each of the 12 targets (`PODOS-BOOT-OK`;
+the `.deb` targets after `apt-get install debhelper rsync`). Not run: a
+full `docker run` in the `agent-box` image on these kernels.
+
+
 # T-034: The BPF JIT, always on, in the host kernels
 
 **Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
@@ -1802,7 +1814,7 @@ gives two lines in each config. In the `agent-box` image,
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -1834,6 +1846,15 @@ kernels/linux/build.sh pvm-host all
 
 `grep -E '^CONFIG_BPF_JIT(_ALWAYS_ON)?=y'` gives two lines in each config,
 and the boot check passes.
+
+## Done
+
+2026-12-05, commit `ae5726b`. `host.config` and `guest.config` set `BPF_JIT` and
+`BPF_JIT_ALWAYS_ON`. The boot check needs `bpf_jit_enable` 1 on each
+target but UML. `kernels/linux/build.sh native-x86_64 all`,
+`pvm-host all` and `native-arm64 all` passed on the session host
+(`PODOS-BOOT-OK`, the `.deb` packages built).
+
 
 # T-035: BTF in the kernels
 
@@ -1933,7 +1954,7 @@ its verifier checks and pins its toolchain.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -1962,6 +1983,18 @@ and `tcg-s390x` with the same boot check.
 ```sh
 kernels/linux/build.sh tcg-arm64 all   # the boot check passes: the year is not 1970
 ```
+
+## Done
+
+2026-12-05, commit `ae5726b`. `tcg-arm64.config` and `tcg-riscv64.config` set
+`RTC_HCTOSYS`. The boot check needs a clock after 1970 on each target.
+`kernels/linux/build.sh TARGET all` passed for `tcg-arm64`,
+`tcg-riscv64`, `tcg-ppc64le` and `tcg-s390x` (the last two read the clock
+in arch code) and for each other target. `tcg-loongarch64` skips the
+check (`/no-rtc`): with `RTC_HCTOSYS` the driver cannot read the RTC, and
+a kernel patch that turns the counter on hangs the guest. T-039 holds the
+fix.
+
 
 # T-038: The operator items of the host image layer (GitHub #3)
 
@@ -2007,3 +2040,52 @@ file).
 ## Start condition
 
 podinit answers question 3 on GitHub #3.
+
+# T-039: The clock of tcg-loongarch64 from the ls7a RTC of QEMU
+
+**Source:** T-037 (the boot check of `tcg-loongarch64`)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`tcg-loongarch64` starts with the clock at 1970. With `RTC_HCTOSYS` the
+kernel logs "hctosys: unable to read the hardware clock": the
+`rtc-loongson` driver reads the TOY counter only when it is on, and only
+firmware turns it on. A kernel patch that turns it on at probe hangs the
+guest: an interrupt storm, `rcu_sched self-detected stall` in
+`handle_softirqs`.
+
+## Premise
+
+Read: `drivers/rtc/rtc-loongson.c` of Linux 7.3.7 (`read_time` returns
+-EINVAL while `TOY_ENABLE` and `OSC_ENABLE` are off; `set_time` turns them
+on); `hw/rtc/ls7a_rtc.c` of QEMU 11.1.3 (`ls7a_toy_start` arms the three
+match timers from `toymatch`, which is 0 after reset, so they expire at
+once; `toy_timer_cb` calls `qemu_irq_raise`; the file has no
+`qemu_irq_lower`). Measured on 2026-12-05: the patch below gives the
+stall about 0.2 s into the boot; without it the clock check reads 1970.
+Not measured: a board with firmware.
+
+## Approach
+
+1. A QEMU patch of `hw/rtc/ls7a_rtc.c` in `hypervisors/qemu/`: lower the
+   interrupt when the guest writes a match register or turns the counter
+   off, and arm a match timer only for a match value that is not 0.
+2. A kernel patch `linux-7.3.7/0006` for `tcg-loongarch64`: in
+   `loongson_rtc_probe`, before `devm_rtc_register_device`, call
+   `loongson_rtc_set_enabled` when `loongson_rtc_get_enabled` is false.
+3. After a release holds the patched QEMU, move
+   `kernels/linux/boot/qemu.env` to it, set `RTC_HCTOSYS` in
+   `tcg-loongarch64.config`, and remove `no_rtc` from
+   `kernels/linux/boot/check.sh`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-loongarch64 all   # PODOS-BOOT-OK with the clock check
+```
+

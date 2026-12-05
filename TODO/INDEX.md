@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**38 entries: 9 open, 0 partial, 0 blocked, 29 done.**
+**39 entries: 7 open, 0 partial, 0 blocked, 32 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 17 | 17 |
-| P2 | 5 | 0 | 0 | 8 | 13 |
-| P3 | 4 | 0 | 0 | 4 | 8 |
-| **All** | 9 | 0 | 0 | 29 | 38 |
+| P2 | 2 | 0 | 0 | 11 | 13 |
+| P3 | 5 | 0 | 0 | 4 | 9 |
+| **All** | 7 | 0 | 0 | 32 | 39 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -72,9 +72,10 @@ There is no `XL`: split larger work into two entries.
 | [T-030](core.md) | P2 | S | M1 | feature | done | A static arm64emu-user for x86_64 and arm64 hosts (PodUtils/podvm#750) |
 | [T-031](core.md) | P3 | S | M1 | defect | done | The pinned LLVM cannot link a static aarch64 musl C program |
 | [T-032](core.md) | P3 | M | M1 | defect | open | FIFO and socket nodes on kw9p (GitHub #18) |
-| [T-033](core.md) | P2 | M | M1 | feature | open | bpf(2) and cgroup BPF in the TCG and UML guest kernels |
-| [T-034](core.md) | P2 | S | M1 | feature | open | The BPF JIT, always on, in the host kernels |
+| [T-033](core.md) | P2 | M | M1 | feature | done | bpf(2) and cgroup BPF in the TCG and UML guest kernels |
+| [T-034](core.md) | P2 | S | M1 | feature | done | The BPF JIT, always on, in the host kernels |
 | [T-035](core.md) | P2 | M | M1 | feature | open | BTF in the kernels |
 | [T-036](core.md) | P3 | S | M3 | research | open | A second study of ebpfos |
-| [T-037](core.md) | P2 | S | M1 | defect | open | The system clock from the RTC in the tcg-* guests |
+| [T-037](core.md) | P2 | S | M1 | defect | done | The system clock from the RTC in the tcg-* guests |
 | [T-038](core.md) | P3 | M | M2 | feature | open | The operator items of the host image layer (GitHub #3) |
+| [T-039](core.md) | P3 | M | M1 | defect | open | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
