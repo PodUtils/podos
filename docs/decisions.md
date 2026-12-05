@@ -36,6 +36,7 @@ that apply to each session.
 | 2026-12-03 | Q1: release 403 | The session holds the owner's admin account with all permissions; the HTTP 403 "Resource not accessible by integration" of the Release step is probably a transient fault of GitHub. The step tries again (`release.yml`). |
 | 2026-12-04 | Q2: release 403 | The owner set the Actions workflow permissions of PodUtils to write. The HTTP 403 of the Release step came from that setting, not from a transient fault. |
 | 2026-12-04 | Dispatch requests | When the dispatch probe fails, ask for each workflow run with a `[gh action] requested` issue. |
+| 2026-12-05 | Q3: BTF, and no missing kernel feature | The kernels carry BTF. The point of podos is that a user does not patch or build a kernel because the podos kernel lacks a feature or is old. A missing feature that a consumer needs is a defect of podos. |
 
 ## Calls made without a ruling
 

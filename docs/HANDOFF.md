@@ -129,8 +129,8 @@ Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
 
 ## Open blockers and questions
 
-Q3 (BTF in the host kernels, T-035) waits for the owner. Q2 (the HTTP
-403 of the Release step) closed on 2026-12-04: the
+None. Q3 closed on 2026-12-05: the kernels carry BTF (T-035). Q2 (the
+HTTP 403 of the Release step) closed on 2026-12-04: the
 owner set the Actions workflow permissions to write. The research limits
 noted in `#1` (UML seccomp mode, Linux-on-WASM status, PVM out-of-tree
 testing) are tracked inside `T-002` and `T-004`.

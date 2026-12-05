@@ -50,7 +50,8 @@ base. The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
   (`guest.config`).
 * Built-in tuning on every target that runs a userland: zswap with zstd
   and zsmalloc, BBR and fq, THP on `madvise`, MGLRU, PSI.
-* No audit rules, no debug info.
+* No audit rules. The kernels carry BTF (`/sys/kernel/btf/vmlinux`) for
+  BPF tools; the DWARF that makes it is not shipped (ruling Q3, T-035).
 * Mitigations: compiled in on targets that run on real CPUs (`kvm-guest`,
   `pvm-*`); a host turns them off on its command line by its own trust
   decision. Under TCG the emulator is the boundary, and podvm may pass

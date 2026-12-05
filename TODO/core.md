@@ -1749,7 +1749,7 @@ podvm names a program that needs a FIFO or a socket on kw9p outside
 
 # T-033: bpf(2) and cgroup BPF in the TCG and UML guest kernels
 
-**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
 **Category:** feature
 **Milestone:** M1
 **Priority:** P2
@@ -1797,7 +1797,7 @@ gives two lines in each config. In the `agent-box` image,
 
 # T-034: The BPF JIT, always on, in the host kernels
 
-**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
 **Category:** feature
 **Milestone:** M1
 **Priority:** P2
@@ -1835,14 +1835,14 @@ kernels/linux/build.sh pvm-host all
 `grep -E '^CONFIG_BPF_JIT(_ALWAYS_ON)?=y'` gives two lines in each config,
 and the boot check passes.
 
-# T-035: BTF in the host kernels
+# T-035: BTF in the kernels
 
-**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
 **Category:** feature
-**Milestone:** M3
-**Priority:** P3
+**Milestone:** M1
+**Priority:** P2
 **Effort:** M
-**Status:** blocked
+**Status:** open
 
 ## Problem
 
@@ -1860,10 +1860,18 @@ size, and whether two builds give the same bytes with a pinned `pahole`.
 
 ## Approach
 
-After the ruling Q3: pin `pahole` (the `dwarves` package of the pinned
-Debian snapshot, by SHA-256), set `CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y`
-and `CONFIG_DEBUG_INFO_BTF=y` in the host fragment only, and keep the
-DWARF out of the `.deb`. Guests stay without BTF. T-034 comes first.
+Pin `pahole` by commit and build it static, or take the `dwarves` package
+of the pinned Debian snapshot by SHA-256, whichever gives the same bytes
+in two builds. Set `CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y` and
+`CONFIG_DEBUG_INFO_BTF=y` on each target that can carry BTF, and keep the
+DWARF out of each shipped file. On BTF, add `CONFIG_SCHED_CLASS_EXT=y` and
+`CONFIG_BPF_LSM=y` with `bpf` in the default `CONFIG_LSM` list. Add a boot
+check: `/sys/kernel/btf/vmlinux` exists. T-034 and T-033 come first.
+
+## Decision
+
+The owner ruled on Q3 (2026-12-05, `docs/decisions.md`): the kernels carry
+BTF. A missing kernel feature that a consumer needs is a defect of podos.
 
 ## Prove
 
@@ -1874,13 +1882,9 @@ kernels/linux/build.sh native-x86_64 all   # on two hosts: the same SHA256SUMS
 On the booted kernel, `bpftool btf dump file /sys/kernel/btf/vmlinux format c | head`
 works.
 
-## Blocker
-
-The owner rules on Q3 (`TODO/PROGRESS.md`): may the host kernels carry BTF?
-
 # T-036: A second study of ebpfos
 
-**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
 **Category:** research
 **Milestone:** M3
 **Priority:** P3
@@ -1924,7 +1928,7 @@ its verifier checks and pins its toolchain.
 
 # T-037: The system clock from the RTC in the tcg-* guests
 
-**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
 **Category:** defect
 **Milestone:** M1
 **Priority:** P2

@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 37 entries: 7 open, 0 partial, 1 blocked, 29 done.
+`TODO/INDEX.md` holds 37 entries: 8 open, 0 partial, 0 blocked, 29 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -49,7 +49,8 @@ target change) comes first.
    kernels, so that runc and Docker run inside (`PodUtils/podvm#716`).
 2. T-037 (P2, M1): The system clock from the RTC in the `tcg-*` guests.
 3. T-034 (P2, M1): The BPF JIT, always on, in the host kernels.
-4. T-035 (P3, M3): BTF in the host kernels. Blocked on Q3.
+4. T-035 (P2, M1): BTF in the kernels, and sched_ext and BPF LSM on it
+   (ruling Q3).
 5. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
    It waits for its start condition (a `pod-release` of podcrates that
    verifies it).
@@ -68,10 +69,4 @@ New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
-* Q3 (2026-12-05): May the host kernels (`native-*`, `pvm-host`) carry BTF
-  (`CONFIG_DEBUG_INFO_BTF`)? `docs/design.md` says "no debug info". BTF
-  lets CO-RE tools, BPF LSM and sched_ext run on a podos host; it needs
-  DWARF at build time (not shipped) and a pinned `pahole`, and makes the
-  kernel larger. Recommendation: yes for the host kernels only, after
-  T-034, if two builds give the same bytes. Guests stay without BTF.
-  Entry: T-035.
+None open.
