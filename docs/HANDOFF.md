@@ -72,8 +72,12 @@ immediately.
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. One release that holds T-033, T-034, T-037 (commit `ae5726b`) and
-   T-035 (commit `ecb93b3`). Then tell podvm on #2. Then T-039.
+2. GitHub #19 asks for the release of T-033, T-034, T-037 (commit
+   `ae5726b`) and T-035 (commit `ecb93b3`) at `725a4af`. When it is
+   published, run `scripts/verify-release.sh TAG --all --hypervisors`,
+   close #19, and tell podvm on #2. T-039 (partial): the next release
+   holds its QEMU patch; then move `kernels/linux/boot/qemu.env` to that
+   release and do its kernel step.
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
