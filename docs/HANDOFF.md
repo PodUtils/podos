@@ -17,8 +17,9 @@ immediately.
   same bytes, also between CI and another Ubuntu 24.04 host.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
-* Branch `wip/t033-bpf` is stale: `main` holds its change (commit
-  `ae5726b`). The session account cannot delete it (HTTP 403).
+* Branches `wip/t033-bpf` and `wip/t035-btf` are stale: `main` holds their
+  changes (commits `ae5726b` and `ecb93b3`). The session account cannot
+  delete a branch (HTTP 403).
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -71,8 +72,8 @@ immediately.
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. T-035 (BTF, ruling Q3), then one release that also holds T-033, T-034
-   and T-037 (commit `ae5726b`). Then tell podvm on #2. Then T-039.
+2. One release that holds T-033, T-034, T-037 (commit `ae5726b`) and
+   T-035 (commit `ecb93b3`). Then tell podvm on #2. Then T-039.
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.

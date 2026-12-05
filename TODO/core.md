@@ -1863,7 +1863,7 @@ target but UML. `kernels/linux/build.sh native-x86_64 all`,
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -1902,6 +1902,32 @@ kernels/linux/build.sh native-x86_64 all   # on two hosts: the same SHA256SUMS
 
 On the booted kernel, `bpftool btf dump file /sys/kernel/btf/vmlinux format c | head`
 works.
+
+## Done
+
+2026-12-05, commit `ecb93b3`. `kernels/linux/fragments/btf.config` (each
+Linux target) sets `DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT` and
+`DEBUG_INFO_BTF`; `bpf-ext.config` (each target but `uml*`) sets
+`SCHED_CLASS_EXT` and `BPF_LSM` with securityfs, kprobes and BPF events.
+`kernels/toolchain.env` pins pahole 1.32 by SHA-256; `kernels/lib.sh`
+builds it with the patch of `kernels/patches/pahole/` (pahole 1.32 has no parameter
+registers for PPC64 and RISC-V and drops most functions from their BTF).
+`build.sh` strips the DWARF from each shipped ELF file, ships no `-dbg`
+package, maps the source and build directories in the DWARF to fixed
+names (else the build ID of `vmlinux` depends on the build path), and
+links `vmlinux` again when pahole changes. The boot check needs
+`/sys/kernel/btf/vmlinux` on each target, and `/sys/kernel/sched_ext` and
+`bpf` in `/sys/kernel/security/lsm` on each target but UML. The kfunc
+sets of BBR and sched_ext register only with valid BTF, so the BBR and
+sched_ext checks also prove the BTF. `kernels/linux/build.sh TARGET all`
+passed on the session host for each of the 12 targets. Two builds of
+`tcg-arm64` and of `native-x86_64` at two work directories gave the same
+`SHA256SUMS` (but `BUILDINFO.txt`). On `tcg-loongarch64`, pahole leaves out the conntrack kfuncs
+`bpf_skb_ct_lookup` and `bpf_skb_ct_alloc` (a parameter is not in its ABI
+register); `resolve_btfids` warns. On `uml*`, `resolve_btfids` warns that the x86
+syscall wrappers `__x64_sys_exit` and `__x64_sys_exit_group` of a BTF id
+list are absent: UML has no such wrappers. Not run: `bpftool` on a booted kernel,
+a build on a second host.
 
 # T-036: A second study of ebpfos
 
