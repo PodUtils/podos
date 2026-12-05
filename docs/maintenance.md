@@ -112,7 +112,10 @@ Before a release request:
 1. Check that the gate (`scripts/check.sh all`) and `ci.yml` pass on the
    exact release commit.
 2. Probe each pin of the upstream trees with `scripts/check-pins.sh`: a pin
-   that goes away stops the release.
+   that goes away stops the release. Run `kernels/unkernel/build.sh source`
+   first: the probe then also reads the pin files (`pins.sh`) of the
+   patched unkernel tree. Alpine keeps only the newest revision of a
+   package, so its pins go away often.
 3. Check that `git diff` of `.github/workflows` between the commit and
    `main` is empty (see below).
 

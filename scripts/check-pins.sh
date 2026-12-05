@@ -3,7 +3,10 @@
 # Check over the network that each pin of the kernel targets still answers:
 # each *_URL of a pin file (an HTTP HEAD that follows redirects, else a GET
 # of one byte), and each commit (a fetch of the commit object alone). The SHA-256 of each file is
-# checked when a build fetches it (kernels/lib.sh fetch).
+# checked when a build fetches it (kernels/lib.sh fetch). With the patched
+# unkernel tree in PODOS_UNKERNEL_SRC (default .work/unkernel/src, from
+# kernels/unkernel/build.sh source), also each *_URL and *_URLS of its own
+# pin files (pins.sh), and the Alpine packages of ALPINE_APKS.
 #
 #   scripts/check-pins.sh
 #
@@ -22,6 +25,21 @@ head_ok() { # head_ok URL: 0 when the URL answers 200 after redirects
 	# objects.githubusercontent.com refuse HEAD with 401): get one byte.
 	code=$(curl -qsS -o /dev/null -w '%{http_code}' -r 0-0 -L --retry 3 --max-time 60 "$1") || code=000
 	[ "$code" = 200 ] || [ "$code" = 206 ]
+}
+
+# url_ok URL: head_ok, but a GitHub archive of a tag or a commit is checked
+# with git (a hosted session gets HTTP 403 for archive URLs; the archive
+# exists when its tag or commit does).
+url_ok() {
+	case "$1" in
+	https://github.com/*/*/archive/refs/tags/*.tar.gz | https://github.com/*/*/archive/refs/tags/*.zip)
+		r=${1%%/archive/*} t=${1#*/archive/refs/tags/} t=${t%.tar.gz} t=${t%.zip}
+		[ -n "$(git ls-remote "$r" "refs/tags/$t" 2>/dev/null)" ] ;;
+	https://github.com/*/*/archive/*.tar.gz)
+		r=${1%%/archive/*} c=${1#*/archive/} c=${c%.tar.gz}
+		commit_ok "$r" "$c" ;;
+	*) head_ok "$1" ;;
+	esac
 }
 
 commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
@@ -76,4 +94,32 @@ for f in hypervisors/*/pin.env; do
 		elif commit_ok "$r" "$c"; then echo "pin: $f: $r $c: ok"; else echo "check-pins: $f: no commit $c in $r" >&2; fail=1; fi
 	done
 done
+# The pin files of the patched unkernel tree. Each is sourced in a clean
+# environment, and only the variables that it sets are read.
+usrc=${PODOS_UNKERNEL_SRC:-.work/unkernel/src}
+if [ -d "$usrc/guest" ]; then
+	for f in $(find "$usrc" -name pins.sh -not -path '*/node_modules/*' | sort); do
+		vals=$(env -i PATH="$PATH" bash -c 'before=$(compgen -v); . "$1" >/dev/null 2>&1 || exit 1
+			for v in $(compgen -v | grep -E "_URLS?$"); do
+				printf "%s\n" "$before" | grep -qx "$v" || printf "%s %s\n" "$v" "$(printf "%s" "${!v}" | tr -s "[:space:]" " ")"
+			done
+			[ -z "${ALPINE_APKS_URL:-}" ] || printf "%s\n" "${ALPINE_APKS:-}" | while read -r a _; do
+				[ -z "$a" ] || printf "APK %s/%s\n" "$ALPINE_APKS_URL" "$a"; done' _ "$f") ||
+			{ echo "check-pins: $f cannot be read" >&2; fail=1; continue; }
+		printf '%s\n' "$vals" | while read -r v rest; do
+			case "$v" in
+			'' | ALPINE_APKS_URL) continue ;;
+			*_URLS)
+				# A list of mirrors: one that answers is enough.
+				ok=0
+				for u in $rest; do url_ok "$u" && { ok=1; break; }; done
+				if [ "$ok" = 1 ]; then echo "pin: $f: $v: ok"; else echo "check-pins: $f: no URL of $v answers" >&2; exit 1; fi ;;
+			*)
+				if url_ok "$rest"; then echo "pin: $f: $rest: ok"; else echo "check-pins: $f: $rest does not answer 200" >&2; exit 1; fi ;;
+			esac
+		done || fail=1
+	done
+else
+	echo "check-pins: no unkernel tree in $usrc: its own pins are not checked (kernels/unkernel/build.sh source)" >&2
+fi
 exit "$fail"
