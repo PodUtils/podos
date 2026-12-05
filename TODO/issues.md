@@ -23,3 +23,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #16 | coord | COORD-010: the hypervisor manifests of podos and the take of v0.89.0: the answer to COORD-166 (to podcrates) | open (answers `PodUtils/podcrates#297`; `PodUtils/podcrates@T-2279`) | T-028 |
 | #17 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at 3edc793 (T-028, T-029, T-030, T-031) | closed (release `podos-20261204-30d303b`) | |
 | #18 | coord | COORD-011: the levers of `PodUtils/podvm@T-2120`, the JIT host of the smoke test and mkfifo on 9p: the answer to COORD-311 (to podvm) | closed (podvm closed `PodUtils/podvm#763`) | T-032 |
+| #19 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at f047ff5 (T-033, T-034, T-035, T-037) | open | |
