@@ -10,7 +10,7 @@ each with its SHA-256).
 | `pvm-guest` | `kholia/linux` `pvm-730` (7.3.6) | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
 | `tcg-arm64` | Linux 7.3.7 (kernel.org) | `Image` | QEMU `virt` under TCG |
 | `tcg-riscv64` | Linux 7.3.7 | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.3.7 | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0001` | `vmlinux` | QEMU `virt` under TCG |
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |

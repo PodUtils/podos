@@ -40,7 +40,7 @@ tcg-riscv64) triple=riscv64-linux-musl
 	qemu=(riscv64 -M virt) console=ttyS0 ;;
 tcg-loongarch64) triple=loongarch64-linux-musl
 	# The device tree gives the PCI bus; /init must find this device on it.
-	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 ;;
+	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 no_rtc=1 ;;
 tcg-ppc64le) triple=powerpc64le-linux-musl
 	qemu=(ppc64 -M pseries -cpu power9) console=hvc0 ;;
 tcg-s390x) triple=s390x-linux-musl
@@ -90,6 +90,9 @@ uml*)
 	;;
 esac
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
+# The ls7a RTC of QEMU keeps its interrupt high once its counter runs, so
+# tcg-loongarch64 does not read it (T-039): no clock check there.
+[ -z "${no_rtc:-}" ] || : >"$dir/root/no-rtc"
 if [ "$target" = pvm-host ]; then
 	add_modules "${MODDIR:?MODDIR names the modules_install tree of pvm-host}"
 fi

@@ -8,8 +8,14 @@
 // replaces the default lists (UML: no virtio, no THP): one check per line,
 // "fs NAME", "path PATH" (exists) or "file PATH TEXT" (contains TEXT).
 // A file /need-pci adds a check: the PCI bus must list a virtio device
-// (vendor 0x1af4), which check.sh gives to QEMU.
+// (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
+// query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
+// Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc
+// skips this check); each target
+// but UML must run BPF programs with the JIT only.
 #include <dirent.h>
+#include <errno.h>
+#include <linux/bpf.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char *fs[] = {"9p", "virtiofs", "ext4", "overlay", "squashfs", "erofs", "tmpfs", "fuse", "cgroup2",
@@ -179,6 +186,54 @@ static int file_has(const char *path, const char *want)
 	return strstr(buf, want) != NULL;
 }
 
+// 1 when bpf(2) cannot query the BPF_CGROUP_DEVICE programs of the root
+// cgroup (no BPF_SYSCALL: ENOSYS; no CGROUP_BPF: EINVAL).
+static int bpf_check(void)
+{
+	union bpf_attr a;
+	int fd, r;
+
+	mkdir("/sys/fs/cgroup", 0755);
+	mount("cgroup2", "/sys/fs/cgroup", "cgroup2", 0, NULL);
+	fd = open("/sys/fs/cgroup", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) {
+		printf("podos-boot: no cgroup2 root: %s\n", strerror(errno));
+		return 1;
+	}
+	memset(&a, 0, sizeof(a));
+	a.query.target_fd = fd;
+	a.query.attach_type = BPF_CGROUP_DEVICE;
+	r = syscall(SYS_bpf, BPF_PROG_QUERY, &a, sizeof(a));
+	if (r != 0)
+		printf("podos-boot: bpf(BPF_PROG_QUERY, BPF_CGROUP_DEVICE): %s\n", strerror(errno));
+	close(fd);
+	return r != 0;
+}
+
+// 1 when the clock still reads 1970: the kernel did not read the RTC.
+static int clock_check(void)
+{
+	time_t t = time(NULL);
+	struct tm tm;
+
+	if (exists("/no-rtc"))
+		return 0;
+	gmtime_r(&t, &tm);
+	if (tm.tm_year + 1900 > 1970)
+		return 0;
+	printf("podos-boot: the clock reads %d: no RTC_HCTOSYS\n", tm.tm_year + 1900);
+	return 1;
+}
+
+// 1 when the BPF JIT is not on for good (BPF_JIT_ALWAYS_ON gives 1).
+static int jit_check(void)
+{
+	if (file_has("/proc/sys/net/core/bpf_jit_enable", "1"))
+		return 0;
+	printf("podos-boot: the BPF JIT is not always on\n");
+	return 1;
+}
+
 // Run the checks of /checks; -1 when there is no such file.
 static int list_check(void)
 {
@@ -214,7 +269,7 @@ static int list_check(void)
 int main(void)
 {
 	struct utsname u;
-	int bad = 0, i;
+	int bad = 0, i, r;
 
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
@@ -222,9 +277,12 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
-	if ((bad = list_check()) >= 0)
+	bad = bpf_check() | clock_check();
+	if ((r = list_check()) >= 0) {
+		bad |= r;
 		goto out;
-	bad = tuning_check();
+	}
+	bad |= tuning_check() | jit_check();
 	if (exists("/modules.order")) {
 		bad |= host_check() != 1;
 		goto out;
