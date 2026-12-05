@@ -1746,3 +1746,215 @@ The patched host prints `FIFO-9P-OK`; the host of the pin prints
 
 podvm names a program that needs a FIFO or a socket on kw9p outside
 `/tmp` on GitHub #18.
+
+# T-033: bpf(2) and cgroup BPF in the TCG and UML guest kernels
+
+**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`, `tcg-ppc64le`,
+`tcg-s390x`, `uml`, `uml-smp` and `uml-smp-bbr3` have no
+`CONFIG_BPF_SYSCALL` and no `CONFIG_CGROUP_BPF`. Rootful runc cannot set
+the device rules of a cgroup v2 container, so `runc run` and `docker run`
+fail in the `agent-box` image on these rungs. `PodUtils/podvm#716`
+expects Docker to run inside a podvm machine on hosts with no KVM.
+
+## Premise
+
+Read: the released `*-config` files of `podos-20261204-30d303b`
+(`BPF_SYSCALL` is not set on `uml` and `tcg-*`; set on `native-*`,
+`pvm-guest` and `pvm-host`). Measured (`docs/research/ebpfos.md`, M3, M5,
+M9): runc fails with ENOSYS from `bpf_prog_query(BPF_CGROUP_DEVICE)` on
+`uml` and `tcg-arm64`, and works on `native-x86_64`; a `uml` build with
+the two options runs runc, stays static, and grows by 1,143,664 bytes
+(+9.3 %). Not measured: a full `docker run` under systemd; the size and
+boot time on `tcg-*`.
+
+## Approach
+
+Add `CONFIG_BPF_SYSCALL=y` and `CONFIG_CGROUP_BPF=y` to the fragments of
+the `tcg-*` and UML targets, and `CONFIG_BPF_JIT=y` to each
+`tcg-ARCH.config` (UML has no JIT). Add a boot check in
+`kernels/linux/boot/init.c`: `bpf(BPF_PROG_QUERY)` on the root cgroup
+with `BPF_CGROUP_DEVICE` does not give ENOSYS. Tell podvm on GitHub #2.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all
+kernels/linux/build.sh tcg-arm64 all
+```
+
+The boot check passes, and `grep -E '^CONFIG_(BPF_SYSCALL|CGROUP_BPF)=y'`
+gives two lines in each config. In the `agent-box` image,
+`runc --root /run/runc run probe1` prints `RUNC-OK` on both targets.
+
+# T-034: The BPF JIT, always on, in the host kernels
+
+**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`native-x86_64` and `pvm-host` have no BPF JIT. Each BPF program of
+systemd, runc and Docker on a podos host runs in the interpreter, which
+is slower and is a known Spectre v2 gadget. No target sets
+`CONFIG_BPF_JIT_ALWAYS_ON`.
+
+## Premise
+
+Read: the released configs (`BPF_JIT` is not set on `native-x86_64` and
+`pvm-host`; set on `native-arm64` and `pvm-guest`); `kernel/bpf/Kconfig`
+(`BPF_JIT` has no default). Measured (`docs/research/ebpfos.md`, M4):
+`/proc/sys/net/core/bpf_jit_enable` is absent on `native-x86_64`. Not
+measured: the change of speed and size.
+
+## Approach
+
+Add `CONFIG_BPF_JIT=y` and `CONFIG_BPF_JIT_ALWAYS_ON=y` to the host
+fragment (`native-*`, `pvm-host`). The fragment check then holds them.
+Add a boot check: `/proc/sys/net/core/bpf_jit_enable` reads `1`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-x86_64 all
+kernels/linux/build.sh pvm-host all
+```
+
+`grep -E '^CONFIG_BPF_JIT(_ALWAYS_ON)?=y'` gives two lines in each config,
+and the boot check passes.
+
+# T-035: BTF in the host kernels
+
+**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Category:** feature
+**Milestone:** M3
+**Priority:** P3
+**Effort:** M
+**Status:** blocked
+
+## Problem
+
+No podos kernel has BTF (`/sys/kernel/btf/vmlinux`). CO-RE tools, BPF
+LSM, struct_ops and sched_ext cannot run on a podos host. `docs/design.md`
+says "no debug info", and BTF needs DWARF at build time.
+
+## Premise
+
+Read: `docs/design.md`; the released configs (no `DEBUG_INFO_BTF` on any
+target); `SCHED_CLASS_EXT` depends on `BPF_SYSCALL`, `BPF_JIT` and
+`DEBUG_INFO_BTF`. Measured (`docs/research/ebpfos.md`, M4): no
+`/sys/kernel/btf` on `native-x86_64`. Not measured: the build time, the
+size, and whether two builds give the same bytes with a pinned `pahole`.
+
+## Approach
+
+After the ruling Q3: pin `pahole` (the `dwarves` package of the pinned
+Debian snapshot, by SHA-256), set `CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y`
+and `CONFIG_DEBUG_INFO_BTF=y` in the host fragment only, and keep the
+DWARF out of the `.deb`. Guests stay without BTF. T-034 comes first.
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-x86_64 all   # on two hosts: the same SHA256SUMS
+```
+
+On the booted kernel, `bpftool btf dump file /sys/kernel/btf/vmlinux format c | head`
+works.
+
+## Blocker
+
+The owner rules on Q3 (`TODO/PROGRESS.md`): may the host kernels carry BTF?
+
+# T-036: A second study of ebpfos
+
+**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Category:** research
+**Milestone:** M3
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`eunomia-bpf/ebpfos` (per-scope, live-replaceable kernel code compiled to
+eBPF) has no use in podos or a sibling today. A later session must not
+repeat the study without new facts.
+
+## Premise
+
+Read: ebpfos `cd377b6`, the kernel fork `c6426300`, release `v0.1.0`
+(`docs/research/ebpfos.md`): x86-64 only, Linux 7.1.8, verifier checks
+switched off, not an isolation boundary, a toolchain with no pins,
+GPL-2.0-only, a pre-release. Measured (M6 to M8): its image boots under
+the podos QEMU with TCG, 1.39 times slower to the prompt than its native
+build. Not measured: the `hello` example under KVM, a build from source.
+
+## Approach
+
+When the start condition holds, study again from section 2 of
+`docs/research/ebpfos.md` ("What would have to change").
+
+## Prove
+
+```sh
+curl -qfsS "https://forge.web.pkgforge.dev/github/repos/eunomia-bpf/ebpfos-linux/branches?n=$RANDOM"
+```
+
+The list holds a branch for Linux 7.3 or later, or a sibling names its
+need on a COORD issue.
+
+## Start condition
+
+One of: a sibling asks for per-scope kernel code inside a VM guest;
+ebpfos moves to Linux 7.3 or later or supports arm64; ebpfos restores
+its verifier checks and pins its toolchain.
+
+# T-037: The system clock from the RTC in the tcg-* guests
+
+**Source:** Source: the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`tcg-arm64`, `tcg-riscv64` and `tcg-loongarch64` have an RTC driver but
+no `CONFIG_RTC_HCTOSYS`, so the kernel does not read the RTC at boot. The
+guest clock starts at 1970: TLS checks and the timestamps of `make` and
+`git` go wrong.
+
+## Premise
+
+Read: the released configs (`RTC_HCTOSYS` is set on `native-arm64` only);
+the `agent-box` package list holds no time-sync package. Measured
+(`docs/research/ebpfos.md`, M5): runc logs `1970-01-01T00:00:02Z` on
+`tcg-arm64`. Not measured: the clock of `tcg-ppc64le` and `tcg-s390x`,
+and whether systemd moves it.
+
+## Approach
+
+Add `CONFIG_RTC_HCTOSYS=y` and `CONFIG_RTC_HCTOSYS_DEVICE="rtc0"` to
+`tcg-arm64.config`, `tcg-riscv64.config` and `tcg-loongarch64.config`.
+Add a boot check: the year of `time()` is not 1970. Check `tcg-ppc64le`
+and `tcg-s390x` with the same boot check.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-arm64 all   # the boot check passes: the year is not 1970
+```

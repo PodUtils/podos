@@ -70,8 +70,10 @@ immediately.
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. T-020, T-026 and T-032 wait for their start conditions (`TODO/PROGRESS.md`).
-3. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
+2. T-033, T-037 and T-034 (kernel configs from the study
+   `docs/research/ebpfos.md`), then one release.
+3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
+4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
 The local disk of the last session was full (`.work/linux`,
@@ -125,7 +127,8 @@ Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
 
 ## Open blockers and questions
 
-None. Q2 (the HTTP 403 of the Release step) closed on 2026-12-04: the
+Q3 (BTF in the host kernels, T-035) waits for the owner. Q2 (the HTTP
+403 of the Release step) closed on 2026-12-04: the
 owner set the Actions workflow permissions to write. The research limits
 noted in `#1` (UML seccomp mode, Linux-on-WASM status, PVM out-of-tree
 testing) are tracked inside `T-002` and `T-004`.
