@@ -7,44 +7,64 @@ hosts itself.
 
 ## Status
 
-Skeleton: design and work record only; no release exists on 2026-12-01 (T-001
-to T-006 are open).
+The latest release is `podos-20261204-30d303b` (a GitHub prerelease). It
+holds every kernel target, both images, the LKL library, the hypervisors, a
+manifest for each build, `SHA256SUMS` and its keyless cosign signature
+`SHA256SUMS.sigstore.json`. The images are on `ghcr.io/podutils/podos`.
+`scripts/verify-release.sh TAG` checks a published release. `TODO/PROGRESS.md`
+holds the open work.
 
-## Planned capabilities
+## What podos builds
 
-* One kernel tree producing multiple release targets from one source:
-  * `x86_64` and `arm64` native and KVM microVM guest kernels;
-  * PVM host (`CONFIG_KVM_PVM=m`) and PVM guest (`CONFIG_X86_PIE`,
-    `CONFIG_PVM_GUEST`) kernels based on `virt-pvm/linux` (`pvm-612`);
-  * User-Mode Linux (`ARCH=um`) for rootless hosts, carrying SMP and network
-    fixes;
-  * Researched experimental user-space or WebAssembly kernel targets (T-002).
-* Built-in kernel and sysctl tuning (`zstd` and `zsmalloc` built in for
-  zswap, BBR and `sch_fq` built in, MGLRU enabled, THP `madvise`).
-* One userland building two images from shared base layers: a trusted host
-  image and the untrusted `agent-box` image, keeping strict separation across
-  the trust boundary.
-* Multiple image formats from one build: OCI for container rungs, and erofs
-  or ext4 for VM, UML, and user-space rungs.
-* Reproducible per-architecture releases published on `ghcr.io/podutils/podos`
-  with `SHA256SUMS` and Sigstore provenance attestations.
+* Kernels (`kernels/`, one pinned toolchain; each Linux target has an
+  `artifact.json` manifest):
+  * `native-x86_64` and `native-arm64`: a host kernel package that also
+    boots directly as a KVM guest of podvm's machine tier;
+  * `pvm-guest` and `pvm-host`, from `kholia/linux` `pvm-730`
+    (`kernels/linux/PVM-SECURITY.md`);
+  * `tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`, `tcg-ppc64le` and
+    `tcg-s390x`: guests for QEMU under TCG;
+  * `uml`, `uml-smp` and `uml-smp-bbr3`: User-Mode Linux as a static host
+    program;
+  * the unkernel bundle (`unkernel.wasm`, Linux on wasm64 with the kwemu
+    CPU, and two erofs distro images);
+  * the LKL library (`liblkl.a` for musl).
+* Built-in kernel tuning on every target that runs a userland (zswap with
+  `zstd` and `zsmalloc`, BBR and `fq`, MGLRU, THP `madvise`). The kernels
+  carry BTF (ruling Q3, T-035).
+* Userland images (`images/`): a trusted `host` image and the untrusted
+  `agent-box` image, Debian 13 from a pinned snapshot, for amd64 and arm64,
+  in OCI, erofs and ext4 formats.
+* Hypervisors and emulators (`hypervisors/`): static QEMU with the
+  variants `qemu-pcache` and `qemu-pcid`, Cloud Hypervisor, Firecracker, and
+  the user-mode emulators r64m and arm64emu-user.
+* A release (`.github/workflows/release.yml`) builds all of the above from
+  one commit, runs the cross-rung check of each image, and publishes one
+  signed release.
 
 ## Relationship to PodUtils
 
 * `PodUtils/podcrates`: shared tooling, installer core, release verification
-  (`pod-release`), and watchers (`v0.89.0`).
+  (`pod-release`), and the pinned watchers (`v0.89.0`).
 * `PodUtils/podvm`: selects the execution rung (native host rung, KVM, UML,
-  TCG) to run `podos` artifacts.
+  TCG, unkernel) to run `podos` artifacts. It pins the releases of podos.
 * `PodUtils/podinit`: installs `podos` on root hosts via `podinit adopt` and
   `podinit replace` (`PodUtils/podinit#7`) and verifies converged state with
   `podinit verify --json`.
 * `PodUtils/podnode`: tracks distribution updates and coordinates fleet
   reboots.
-* `PodUtils/static-pkgs`: supplies pinned static helper binaries when needed.
+* `PodUtils/static-pkgs`: builds pinned static third-party binaries, except
+  the hypervisors and kernels, which podos builds.
 
 ## Documents
 
 * [AGENTS.md](AGENTS.md)
+* [docs/design.md](docs/design.md)
+* [kernels/README.md](kernels/README.md)
+* [images/README.md](images/README.md)
+* [hypervisors/README.md](hypervisors/README.md)
+* [kernels/unkernel/patches/README.md](kernels/unkernel/patches/README.md)
+* [kernels/linux/PVM-SECURITY.md](kernels/linux/PVM-SECURITY.md)
 * [docs/HANDOFF.md](docs/HANDOFF.md)
 * [docs/decisions.md](docs/decisions.md)
 * [docs/hosted-sessions.md](docs/hosted-sessions.md)

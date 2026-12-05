@@ -50,3 +50,23 @@ owner 0 and no owner names, gzip with no name and time. The bytes of
 `BUILDINFO.txt` gives the hash of the decompressed ext4, which does not.
 The OCI tar, the erofs image and the decompressed ext4 are equal between
 a GitHub runner and another Ubuntu 24.04 host.
+
+## Cross-rung check
+
+`images/boot/check.sh IMAGE.ext4 ARCH RUNG KERNEL WORKDIR` boots the ext4
+root on one rung and keeps the JSON line of `/usr/lib/podos/verify`
+(`files/base/`) in `WORKDIR/RUNG.json`. The rungs are `container` (a
+chroot in new PID and mount namespaces, root needed), `tcg` (a full systemd
+boot under QEMU), `kvm` (QEMU with `/dev/kvm`), and `uml` (amd64 only). The
+machine rungs use the kernels `native-ARCH` and `uml`, and the static QEMU of
+a podos release (`kernels/linux/boot/qemu.sh`), not the QEMU of the host.
+`images/boot/compare.py` checks that the lines of all rungs agree.
+`release.yml` runs the check for each image on amd64 (`container`, `tcg`,
+`kvm` when the runner has KVM, `uml`) and on arm64 (`tcg`) and publishes each
+line as `IMAGE-ARCH-RUNG.json`.
+
+## Publishing
+
+`release.yml` publishes the OCI images on `ghcr.io/podutils/podos/IMAGE` as
+one index of both architectures. The tags are `debian13`, `debian13-ARCH`,
+and the release tag.

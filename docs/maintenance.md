@@ -86,25 +86,51 @@ gh workflow run issue-sync.yml --repo PodUtils/podos --ref main -f dry_run=true
 2. Confirm that a run starts via `runs.py`, the pkgforge mirror, or
    `gh run list --repo PodUtils/podos --workflow issue-sync.yml --event workflow_dispatch`.
 3. If the probe passes, dispatch workflows directly.
-4. Only if the probe fails (403, 404, or missing credentials), open a single
+4. If the probe fails (403, 404, or missing credentials), open a single
    `[gh action] requested: WORKFLOW` issue naming the workflow, exact ref or
    commit, inputs, reason, and probe result. Keep credentials out of the
    issue.
 
+The account of the current sessions cannot dispatch. A
+`[gh action] requested` issue asks for each run (ruling "Dispatch
+requests", 2026-12-04). Map it in `TODO/issues.md` with the kind `request`
+and no entry, and add its number to `TODO/github.txt`.
+
 ## A release
 
-Before tagging any release:
+`.github/workflows/release.yml` builds every kernel target, the LKL
+library, the unkernel bundle, both images and every hypervisor from one
+commit. It runs the cross-rung check of each image, then publishes one
+GitHub prerelease and the images on `ghcr.io/podutils/podos`. It publishes
+only when every build, check and rung passes. Its inputs: `ghcr` (push the
+images, default true) and `from_run` (the id of an earlier run of
+`release.yml` whose jobs but `publish` all passed: publish its artifacts and
+build nothing; the release names the commit of that run).
 
-1. Verify that all CI gates pass on the exact release commit.
-2. Run host-class verification (`pod-lab` lanes once wired in T-001) and a
-   blind QA pass using only the built artifacts and user documents. State
-   clearly in release notes whether each claim was proven in CI, proven on a
-   constrained host as a user, or not run.
-3. Verify the release artifacts:
-* Every release attaches per-architecture kernel and image artifacts,
-  `SHA256SUMS`, `SHA256SUMS.sigstore.json` (Cosign bundle), source
-  archives for any copyleft kernel components, and publishes OCI images
-  to `ghcr.io/podutils/podos`.
+Before a release request:
+
+1. Check that the gate (`scripts/check.sh all`) and `ci.yml` pass on the
+   exact release commit.
+2. Probe each pin of the upstream trees with `scripts/check-pins.sh`: a pin
+   that goes away stops the release.
+3. Check that `git diff` of `.github/workflows` between the commit and
+   `main` is empty (see below).
+
+After the release run, check the published release:
+
+```sh
+scripts/verify-release.sh TAG --all --hypervisors
+```
+
+The check covers `SHA256SUMS`, its cosign signature, each asset, the
+agreement of the rung lines of each image, and each hypervisor asset. State
+in the release notes whether each claim was proven in CI, proven on a host
+as a user, or not run.
+
+Every release attaches the kernel, image and hypervisor artifacts, a
+manifest `NAME-artifact.json` for each build, `SHA256SUMS`,
+`SHA256SUMS.sigstore.json` (the cosign bundle), and the source archives of
+the copyleft components that the hypervisor binaries link.
 
 Do not push a change of `.github/workflows` to `main` while a run of
 `release.yml` is in progress. The token of the run makes the tag at the
@@ -112,7 +138,9 @@ commit of the run. GitHub refuses that tag (HTTP 403 "Resource not
 accessible by integration") when the files of `.github/workflows` at that
 commit differ from those of `main`. The Release step then stops with
 "release: main changed ...". Dispatch a new release of `main`; a `from_run`
-release of the old commit fails the same way.
+release of the old commit fails the same way. The step stops at once in
+that case. For another fault it tries again up to 6 times, and when an
+earlier try made the release, it uploads the missing assets.
 
 ## A test machine of the fleet
 

@@ -24,13 +24,16 @@ each with its SHA-256).
 ```sh
 kernels/linux/build.sh TARGET          # source, config, kernel, boot, dist
 kernels/unkernel/build.sh              # toolchain, source, kernel, smoke, dist
+kernels/lkl/build.sh                   # toolchain, source, library, smoke, dist
 kernels/release-assets.sh IN OUT       # one directory of release assets
 ```
 
 `.github/workflows/kernels.yml` runs the same scripts on GitHub-hosted
-runners (`workflow_dispatch`; input `release` publishes a release with
-`SHA256SUMS`, its keyless cosign signature `SHA256SUMS.sigstore.json` and
-build provenance).
+runners (`workflow_dispatch`; inputs `targets`, `unkernel`, `lkl`, and
+`release`, which publishes a kernel-only release with `SHA256SUMS`, its
+keyless cosign signature `SHA256SUMS.sigstore.json` and build provenance).
+`.github/workflows/release.yml` builds the kernels, the images and the
+hypervisors from one commit and publishes the full release.
 
 Host packages (Debian or Ubuntu): `flex bison bc m4 cmake ninja-build cpio
 e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config
@@ -109,10 +112,16 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 
 | Fragment | Targets | What |
 | --- | --- | --- |
-| `guest.config` | `pvm-guest`, `tcg-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit, no debug info |
+| `host.config` | `pvm-host`, `native-*` | what a host kernel has on every architecture: modules, KVM-host needs, cgroups, namespaces, the built-in tuning |
+| `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
+| `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
+| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest |
+| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit, no debug info |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
+| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images, containers (cgroups, namespaces, seccomp, Landlock) |
+| `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `pvm-host.config` | `pvm-host` | `KVM_PVM=m` with the KVM vendor modules, TSA and VMSCAPE mitigations, the fleet's boot devices and the tuning |
 

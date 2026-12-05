@@ -3,7 +3,7 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-04)
+## Current state (2026-12-05)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
@@ -15,7 +15,8 @@ immediately.
   a smoke test, and the cross-rung check (`images/boot/check.sh`,
   `compare.py`). `images/README.md` describes them. Two builds give the
   same bytes, also between CI and another Ubuntu 24.04 host.
-* `docs/design.md` holds the design of GitHub #1.
+* `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
+  kernels carry BTF (T-035, open).
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -37,8 +38,8 @@ immediately.
 * `hypervisors/` builds static QEMU 11.1.3 (with the variants
   `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0, Firecracker
   1.18.0, r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
-  `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest for each
-  build. Release `podos-20261204-30d303b` holds them with every kernel and
+  `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest
+  `NAME-ARCH-artifact.json` for each build. Release `podos-20261204-30d303b` holds them with every kernel and
   image; `scripts/verify-release.sh TAG --all --hypervisors` passed on it.
 * The unkernel build carries patches 0009 (a failed download tries again,
   also after HTTP 404) and 0010 (xwayland-satellite from the Fedora 43
@@ -70,17 +71,17 @@ immediately.
    release of `pod-release` reads the hypervisor manifests
    (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
    for each sibling answer.
-2. T-033, T-037 and T-034 (kernel configs from the study
-   `docs/research/ebpfos.md`), then one release. Branch `wip/t033-bpf`
-   holds the change of the fragments and of the boot check, not yet
-   verified: build and boot each target, then merge it onto `main`.
+2. T-033, T-037, T-034 and T-035 (kernel configs from the study
+   `docs/research/ebpfos.md` and ruling Q3), then one release. Branch
+   `wip/t033-bpf` holds the change of the fragments and of the boot check,
+   not verified: build and boot each target, then merge it onto `main`.
 3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
-The local disk of the last session was full (`.work/linux`,
-`.work/lkl` and `.work/hypervisors` hold about 40 GB of build trees).
-Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
+Local build trees (`.work/linux`, `.work/lkl` and `.work/hypervisors`) use
+about 40 GB. When the disk is low, remove `.work/lkl` and
+`.work/hypervisors` before a local kernel build.
 
 ## Talk with podvm on GitHub #2
 
@@ -88,17 +89,17 @@ Remove `.work/lkl` and `.work/hypervisors` before a local kernel build.
   comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
   --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
   writes (#2 has the label `confirmed`).
-* Release `podos-20261203-ac8389b` (`release.yml`) holds every kernel
-  target with its `artifact.json`, the unkernel bundle, the LKL library and
-  both images; `scripts/verify-release.sh`
-  passed on it. Dispatch `release.yml` for the next full release; it
-  publishes only when every build, check and rung passes. Its Release
-  step tries 6 times when GitHub answers HTTP 403 "Resource not accessible
-  by integration" (a transient fault, ruling Q1 of 2026-12-03); after 6,
-  publish the same artifacts with no new build: dispatch `release.yml`
-  with `from_run` set to the id of that run (each of its jobs but publish
-  must have passed; the release names that run's commit).
-  `kernels-20261202-656c3b3` was the first kernel-only release of #2.
+* Release `podos-20261204-30d303b` (`release.yml`) holds every kernel
+  target with its `artifact.json`, the unkernel bundle, the LKL library,
+  both images, the hypervisors and their manifests;
+  `scripts/verify-release.sh` passed on it. A full release needs a
+  `[gh action] requested` issue (the session account cannot dispatch). The
+  Release step stops at once when `main` changed `.github/workflows` after
+  the commit of the run (`docs/maintenance.md`, "A release"); for another
+  fault it tries 6 times. After 6, publish the same artifacts with no new
+  build: ask for `release.yml` with `from_run` set to the id of that run
+  (each of its jobs but publish must have passed; the release names that
+  run's commit).
 * #4 (the answer to `PodUtils/podvm#728`) is closed. The owner ruled on
   2026-12-03 that podos builds every kernel, image and hypervisor; #5
   tells the siblings. Amend #5 like #2.

@@ -2,8 +2,8 @@
 
 This page fixes the design of the PodUtils distribution (GitHub #1): the
 kernel targets, the userland images, their formats, and the trust line
-between the two images. `kernels/README.md` describes the kernel targets
-that exist. The record (`TODO/`) holds the open work.
+between the two images. `kernels/README.md`, `images/README.md` and `hypervisors/README.md`
+describe what exists. The record (`TODO/`) holds the open work.
 
 ## 1. Principles
 
@@ -13,29 +13,30 @@ that exist. The record (`TODO/`) holds the open work.
   comparison with a session build (T-012 and T-010 record the known
   differences).
 * Every helper binary is static (`scripts/check-static.sh`).
-* podos builds artifacts only. podvm runs them, podinit installs them,
-  podnode keeps them current.
+* podos builds artifacts only: kernels, images and hypervisors. podvm runs
+  them, podinit installs them, podnode keeps them current.
 
 ## 2. The rungs and their artifacts
 
 | Rung of podvm | Kernel artifact | Userland artifact |
 | --- | --- | --- |
 | `host`, `namespace`, `userland` | the host's kernel | OCI image |
-| `machine` with KVM | `kvm-guest` (x86_64, arm64; T-003) | erofs root plus a data disk (ext4) |
+| `machine` with KVM | `native-x86_64`, `native-arm64` (T-003) | erofs root plus a data disk (ext4) |
 | `machine` with PVM | `pvm-guest` (x86_64) on a `pvm-host` host | erofs root plus a data disk |
-| `machine` with TCG, own architecture | `pvm-guest` (x86_64), `tcg-arm64` | erofs root plus a data disk |
+| `machine` with TCG, own architecture | `pvm-guest` (x86_64), `native-x86_64`, `tcg-arm64` | erofs root plus a data disk |
 | `machine` with TCG, foreign architecture | `tcg-riscv64`, `tcg-loongarch64`, `tcg-ppc64le`, `tcg-s390x` | erofs root of that architecture |
-| `uml` | `uml` (`ARCH=um`, x86_64; T-004) | erofs root |
-| `unkernel` | `unkernel.wasm` (Linux 7.3 on wasm64) | the arm64 erofs images of unkernel; later the podos arm64 erofs root |
-| a root host that replaces its kernel | `pvm-host` package (T-010), later the native kernel of T-003 | the host image (podinit `adopt` and `replace`) |
+| `uml` | `uml`, `uml-smp`, `uml-smp-bbr3` (`ARCH=um`, x86_64; T-004) | erofs root |
+| `unkernel` | `unkernel.wasm` (Linux 7.3 on wasm64) | the arm64 erofs images of unkernel (`alpine.erofs`, `debian.erofs`) |
+| a root host that replaces its kernel | `pvm-host` package (T-010) or the `native-*` package (T-003) | the host image (podinit `adopt` and `replace`) |
 
 ## 3. Kernel trees
 
 | Tree | Targets | Why |
 | --- | --- | --- |
-| kernel.org stable 7.3.y (tarball, SHA-256) | `tcg-*`, `kvm-guest`, `uml` | the newest stable series; SMP UML needs 6.19 or later |
+| kernel.org stable 7.3.y (tarball, SHA-256) | `tcg-*`, `native-*`, `uml*` | the newest stable series; SMP UML needs 6.19 or later |
 | `kholia/linux` `pvm-730` (commit) | `pvm-guest`, `pvm-host` | the only PVM tree on a 7.x base; `virt-pvm/linux` `pvm-612` is 6.12 |
 | `pithings/unkernel` (commit) and its Linux 7.3.4 series | `unkernel` | the only Linux on wasm with an MMU and `fork` |
+| `lkl/linux` (commit; Linux 6.18.0) | the LKL library | the Linux Kernel Library as a static `liblkl.a` for musl |
 
 A move of the PVM targets to a stable base waits for a PVM tree on that
 base. The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
@@ -52,7 +53,7 @@ base. The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
   and zsmalloc, BBR and fq, THP on `madvise`, MGLRU, PSI.
 * No audit rules. The kernels carry BTF (`/sys/kernel/btf/vmlinux`) for
   BPF tools; the DWARF that makes it is not shipped (ruling Q3, T-035).
-* Mitigations: compiled in on targets that run on real CPUs (`kvm-guest`,
+* Mitigations: compiled in on targets that run on real CPUs (`native-*`,
   `pvm-*`); a host turns them off on its command line by its own trust
   decision. Under TCG the emulator is the boundary, and podvm may pass
   `mitigations=off`.
@@ -68,8 +69,17 @@ base. The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
   runs inside an outer sandbox for untrusted images.
 * The UML binary is a host program and must be static
   (`CONFIG_STATIC_LINK=y`, checked by `scripts/check-static.sh`).
-* Network: a user-space TCP/IP stack over a Unix socket, as
-  `flyinghorse0510/pocket_vm` does, so that no `/dev/net/tun` is needed.
+* Network: the vector driver with its `bess` transport on a Unix socket,
+  which a user-space TCP/IP stack serves (as `flyinghorse0510/pocket_vm`
+  does), so that no `/dev/net/tun` is needed.
+* `uml-smp-bbr3` is `uml-smp` plus BBRv3 as an opt-in congestion control
+  beside the default `bbr` (decision C4).
+
+### LKL
+
+`kernels/lkl/` builds the Linux Kernel Library from `lkl/linux` for
+x86_64 musl as a static library with headers, so a program links the kernel
+into its own process (`kernels/README.md`).
 
 ### WebAssembly
 
@@ -93,9 +103,12 @@ package freshness only.
 | Layer | Contents | In image |
 | --- | --- | --- |
 | `base` | Debian `minbase`, systemd, `ca-certificates`, `curl`, `git`, `iproute2`, `nftables`, `iptables`, `wireguard-tools`, `openssh-server`, `sudo`, `zstd`, `earlyoom`, the TCP defaults per network namespace, SSH host keys made at first boot, `podos-verify` (the cross-rung check) | both |
-| `build` | `build-essential`, `pkg-config`, the Rust toolchain pinned by version, `docker.io` with `docker-cli` | both |
+| `build` | `build-essential`, `pkg-config`, CMake, Ninja, Python, `jq`, `shellcheck`, the Rust toolchain pinned by version, `docker.io` with `docker-cli` | both |
 | `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box` |
-| `host` | operator tools, `podssh`, `podnode`, `~/AGENTS.md`, the `pod` sudoers rules, the host tuning units | `host` |
+| `host` | `podssh` from its pinned release (`/usr/local/bin`) | `host` |
+
+On 2026-12-05 the `host` layer holds `podssh` only. It holds no `podnode`,
+`~/AGENTS.md`, `pod` sudoers rule or host tuning unit.
 
 The two leaf layers never share a file. The `agent-box` image holds no
 operator key, no `~/AGENTS.md`, no `pod` sudoers file and no tailnet
@@ -117,19 +130,26 @@ Each format comes from that tar:
 | --- | --- | --- |
 | OCI image (one layer per podos layer) | a tar writer with fixed metadata, then the OCI layout | container rungs |
 | erofs (lz4hc) | `mkfs.erofs --tar=f` with fixed UUID and time | machine, uml, unkernel |
-| ext4 | `mke2fs -d` with `E2FSPROGS_FAKE_TIME` and a fixed UUID | the data disk, and a root for rungs without erofs |
+| ext4 | `mke2fs -d` with `E2FSPROGS_FAKE_TIME` and a fixed UUID (a release asset is `.ext4.zst`) | the data disk, and a root for rungs without erofs |
 
 An image publishes the SHA-256 of each format. A rebuild must give the same
 digests.
 
 ## 5. Publishing
 
-* GitHub release assets with `SHA256SUMS`, `SHA256SUMS.sigstore.json`
-  (keyless cosign by the workflow) and build provenance.
-* OCI images and the kernel artifacts on `ghcr.io/podutils/podos` (T-006).
-* One release carries each kernel target and each image format, and the
-  cross-rung check: the same image boots on each rung, and
-  `podinit verify --json` gives the same result on each.
+* GitHub release assets (a prerelease) with `SHA256SUMS`,
+  `SHA256SUMS.sigstore.json` (keyless cosign by the workflow) and build
+  provenance. Each kernel and hypervisor build has a manifest
+  `NAME-artifact.json` (schema `podos-artifact-1`).
+* The OCI images on `ghcr.io/podutils/podos/agent-box` and `.../host` (T-006).
+  The kernels are release assets only.
+* One release carries each kernel target, the LKL library, each image
+  format, each hypervisor, and the cross-rung check: the same image boots
+  on the rungs `container`, `tcg`, `kvm` (when the runner has KVM) and
+  `uml`, and `images/boot/compare.py` checks that the line of
+  `/usr/lib/podos/verify` agrees on each. `podinit verify --json` can
+  replace that line without a change of the check.
+* `scripts/verify-release.sh TAG` checks a published release.
 
 ## 6. Interfaces with the sibling projects
 
@@ -140,3 +160,12 @@ digests.
 * podinit installs the host image and the `pvm-host` package
   (`PodUtils/podinit#7`).
 * COORD issues of podos carry each change of an interface.
+
+## 7. Hypervisors and emulators
+
+podos builds each hypervisor of PodUtils as a static binary for amd64 and
+arm64 hosts (decisions: ownership of the distribution, 2026-12-03, and C5):
+QEMU with the variants `qemu-pcache` and `qemu-pcid`, Cloud Hypervisor,
+Firecracker, and the user-mode emulators r64m and arm64emu-user
+(`hypervisors/README.md`). The boot checks of the kernels use the static
+QEMU of a podos release, not the QEMU of the host.

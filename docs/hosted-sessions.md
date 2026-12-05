@@ -41,8 +41,11 @@ sh scripts/session-start.sh
   * With no flag, a host setting `ANTIGRAVITY_APP_DATA_DIR` or
     `JULES_SESSION_ID` behaves like `--no-watchers`. Set `PODOS_NO_WATCHERS=1` to
     skip watchers or `PODOS_NO_WATCHERS=0` to force detached watchers.
-* Once T-001 lands the build scripts and pin checks, run the host
-  setup script on a new Linux host to verify kernel and image build tools.
+* Before a push, run `sh scripts/check.sh all`: it
+  checks the line cap, shellcheck, the action pins, the kernel pin formats,
+  the commit messages and the work record (it prints `check: all: pass`).
+  `kernels/README.md` and `images/README.md` list the host packages of a
+  build.
 * `scripts/cloud-env.sh` puts `$HOME/.local/bin` and Cargo binaries on `PATH`
   and sets `CARGO_BUILD_JOBS=4` (or fewer on hosts with 1 to 3 CPUs) and
   `CARGO_INCREMENTAL=0`. Load it in each new shell.
@@ -61,7 +64,7 @@ The facts of each host:
   `codeload.github.com`, HTTP 403). The unkernel build fetches two of them
   for the guest Vulkan and VA-API drivers, so a session-local proof runs
   `KW_VK=0 KW_VA=0 kernels/unkernel/build.sh`. The release build runs in
-  `.github/workflows/kernels.yml`. Do not route builds through another
+  `.github/workflows/release.yml`. Do not route builds through another
   proxy to pass the egress rules.
 * A local Linux machine: startup needs `git`, `python3`, `curl`, `sha256sum`,
   `flock`, and `sh`.

@@ -17,13 +17,18 @@ maintainer notifies each sibling repository that depends on podos.
 
 ## Supported versions
 
-Only the latest release and `main` get fixes. This repository currently holds
-only the skeleton design and work record (T-001).
+Only the latest release and `main` get fixes. The latest release is
+`podos-20261204-30d303b`.
 
 ## Dependencies and pins
 
-* After M0 bootstrap (T-001), CI checks the SHA-256 digests and pinned
-  revisions of every kernel source, base image, and static tool on each
-  push and each release build.
+* CI checks on each push that each pin of the kernel targets still
+  answers (`scripts/check-pins.sh`). Each build checks the SHA-256 digest or
+  the commit of each input that it fetches.
+* `scripts/verify-release.sh TAG` checks `SHA256SUMS`, its keyless cosign
+  signature `SHA256SUMS.sigstore.json`, and each asset of a published
+  release.
 * A security advisory in a kernel target or base layer stops a release.
   Update the pinned source or apply a tracked patch in this repository.
+* The `pvm-host` kernel is not fit for hostile guests: read
+  `kernels/linux/PVM-SECURITY.md`.
