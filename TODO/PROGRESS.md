@@ -28,7 +28,7 @@ the current state only; git keeps the history.
 * GitHub #14 (COORD-009 to podvm) answers `PodUtils/podvm#750` (T-029,
   T-030, done). GitHub #16 (COORD-010 to podcrates) announces the new
   items of `podos-artifact-1` in the hypervisor manifests (T-028, done).
-* GitHub #18 (COORD-011 to podvm) answers `PodUtils/podvm#763`: no new
+* GitHub #18 (COORD-011 to podvm, closed) answered `PodUtils/podvm#763`: no new
   kwemu patch; `mkfifo` fails on kw9p, and a tmpfs on `/tmp` is the remedy
   of podvm (T-032).
 * GitHub #13 (COORD-008 to podvm) answered `PodUtils/podvm#747` (T-027,
