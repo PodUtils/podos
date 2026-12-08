@@ -59,26 +59,28 @@ each sibling issue addressed to podos, with its state.
 5. T-045 (P2, M3, partial): The signer of `SHA256SUMS` stays at `main`
    and binds the commit of the tag (GitHub #22, #26). The next release
    proves the new checks of `release.yml`.
-6. T-043 (P2, M2): The dev profile of agent-box (GitHub #21). It starts
+6. T-051 (P2, M1): The build-id of msm.ko changes between two builds of
+   `native-arm64`.
+7. T-043 (P2, M2): The dev profile of agent-box (GitHub #21). It starts
    after T-042.
-7. T-044 (P2, M3): Image manifests, a release index and per-arch set
+8. T-044 (P2, M3): Image manifests, a release index and per-arch set
    digests (GitHub #22). It waits for the schema of
    `PodUtils/podcrates#308`.
-8. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
+9. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
    T-044 and T-045.
-9. T-048 (P2, M2): An opt-in Incus container profile (GitHub #23). It
+10. T-048 (P2, M2): An opt-in Incus container profile (GitHub #23). It
    starts after T-042 and needs a KVM test machine.
-10. T-020 (P2, M3): A post-quantum co-signature of the release
+11. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-11. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+12. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-12. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+13. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-13. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+14. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-14. T-038 (P3, M2): The operator items of the host image layer. It waits
+15. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-15. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+16. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 
