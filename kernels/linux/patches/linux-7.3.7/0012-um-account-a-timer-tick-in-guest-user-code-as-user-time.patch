@@ -1,0 +1,141 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: account a timer tick in guest user code as user time
+
+Guest user code runs in a stub process. The host thread of the UML CPU
+waits in userspace() until the stub stops: in wait_stub_done_seccomp()
+(seccomp mode) or in waitpid() (ptrace mode). The timer signal comes to
+that thread, and timer_real_alarm_handler() gives timer_handler() the
+registers of the thread with is_user 0 (or a value that it does not
+set, when the signal context is present). update_process_times() and
+account_process_tick() then account each tick as system time. Thus no
+guest process has a user time: times() and getrusage() give utime 0, and
+"openssl speed" divides by a user time of 0 and prints "inf".
+
+Set the per-thread flag userspace_wait while userspace() waits for the
+stub, and give is_user from it in timer_real_alarm_handler(). Clear the
+flag while a signal handler or the tick runs kernel code, so that a tick
+that comes in a handler, in its softirq work or from the pending-signal
+path of a handler is a system tick. Clear it on the error path of the
+seccomp wait.
+
+The consumers of user_mode() in the tick (TICK_CPU_ACCOUNTING; no
+IRQ_TIME_ACCOUNTING, no VIRT_CPU_ACCOUNTING and no NO_HZ_FULL on UML):
+account_process_tick() accounts user time. rcu_sched_clock_irq() reports
+a quiescent state. This is correct: the thread runs no kernel code in the
+wait, holds no spin lock and is in no RCU read-side critical section (the
+turnstile of the stub is a mutex), and the UML kernel does not
+preempt from an interrupt. The IPI handler blocks all host signals, so a
+tick does not come in it.
+
+Origin: podos. Linux mainline (2026-12-08) has no fix: user time is
+0 on each UML kernel.
+
+Reproducer: kernels/linux/boot/check.sh uml-smp and check.sh uml (the
+"cpu 300" check of kernels/linux/boot/init.c). A static child runs a busy
+loop in user code until CLOCK_PROCESS_CPUTIME_ID reaches 300 ms, and
+getrusage(RUSAGE_CHILDREN) must give at least 150 ms of user time.
+Without the patch the user time is 0 and the system time is about
+300 ms, in "seccomp=on ncpus=2" and in "seccomp=off ncpus=1"; with the
+patch the user time is about 300 ms. In the agent-box image,
+"openssl speed -seconds 1 sha256" must print finite rates, not "inf".
+---
+--- a/arch/um/os-Linux/internal.h
++++ b/arch/um/os-Linux/internal.h
+@@ -25,6 +25,7 @@ int timer_alarm_pending(void);
+ /*
+  * skas/process.c
+  */
++extern __thread int userspace_wait;
+ void wait_stub_done(int pid);
+ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys);
+ 
+--- a/arch/um/os-Linux/signal.c
++++ b/arch/um/os-Linux/signal.c
+@@ -37,7 +37,13 @@ void (*sig_info[NSIG])(int, struct siginfo *, struct uml_pt_regs *, void *mc) =
+ static void sig_handler_common(int sig, struct siginfo *si, mcontext_t *mc)
+ {
+ 	struct uml_pt_regs r;
++	int user_wait = userspace_wait;
+ 
++	/*
++	 * The handler runs kernel code: a timer tick that comes in it is
++	 * not a user tick.
++	 */
++	userspace_wait = 0;
+ 	r.is_user = 0;
+ 	if (sig == SIGSEGV) {
+ 		/* For segfaults, we want the data from the sigcontext. */
+@@ -50,6 +56,7 @@ static void sig_handler_common(int sig, struct siginfo *si, mcontext_t *mc)
+ 		unblock_signals_trace();
+ 
+ 	(*sig_info[sig])(sig, si, &r, mc);
++	userspace_wait = user_wait;
+ }
+ 
+ /*
+@@ -120,12 +127,22 @@ static void sig_handler(int sig, struct siginfo *si, mcontext_t *mc)
+ static void timer_real_alarm_handler(mcontext_t *mc)
+ {
+ 	struct uml_pt_regs regs;
++	int user_wait = userspace_wait;
+ 
+ 	if (mc != NULL)
+ 		get_regs_from_mc(&regs, mc);
+ 	else
+ 		memset(&regs, 0, sizeof(regs));
++	/*
++	 * Guest user code runs in the stub process, not in this thread.
++	 * While userspace() waits for the stub, the CPU runs user code:
++	 * account the tick as a user tick. Code that the tick interrupts
++	 * in this thread is kernel code.
++	 */
++	regs.is_user = user_wait;
++	userspace_wait = 0;
+ 	timer_handler(SIGALRM, NULL, &regs);
++	userspace_wait = user_wait;
+ }
+ 
+ static void timer_alarm_handler(int sig, struct siginfo *unused_si, mcontext_t *mc)
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -239,6 +239,7 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 	return;
+ 
+ out_kill:
++	userspace_wait = 0;
+ 	printk(UM_KERN_ERR "%s : failed to wait for stub, pid = %d, errno = %d\n",
+ 	       __func__, mm_idp->pid, errno);
+ 	/* This is not true inside start_userspace */
+@@ -541,6 +542,12 @@ out_close:
+ }
+ 
+ static int unscheduled_userspace_iterations;
++
++/*
++ * Set while userspace() waits for the stub process to run guest user
++ * code. The timer signal handler reads it to account a user tick.
++ */
++__thread int userspace_wait;
+ extern unsigned long tt_extra_sched_jiffies;
+ 
+ void userspace(struct uml_pt_regs *regs)
+@@ -607,7 +614,9 @@ void userspace(struct uml_pt_regs *regs)
+ 			/* Mark pending syscalls for flushing */
+ 			proc_data->syscall_data_len = mm_id->syscall_data_len;
+ 
++			userspace_wait = 1;
+ 			wait_stub_done_seccomp(mm_id, 0, 0);
++			userspace_wait = 0;
+ 
+ 			sig = proc_data->signal;
+ 
+@@ -689,7 +698,9 @@ void userspace(struct uml_pt_regs *regs)
+ 				fatal_sigsegv();
+ 			}
+ 
++			userspace_wait = 1;
+ 			CATCH_EINTR(err = waitpid(pid, &status, WUNTRACED | __WALL));
++			userspace_wait = 0;
+ 			if (err < 0) {
+ 				printk(UM_KERN_ERR "%s - wait failed, errno = %d\n",
+ 				       __func__, errno);

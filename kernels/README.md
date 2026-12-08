@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005` and `0010` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010`, `0011` and `0012` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus the same patches | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -114,13 +114,17 @@ machine).
 | awk loop, 30M iterations | not measured | 1,095 ms (72% of native) | 790 ms |
 | `sha256sum` of 512 MiB | not measured | 341 MB/s | 1,091 MB/s |
 
-`openssl speed` prints `inf` for each block size in a UML guest, in both
-modes. The guest kernel counts all CPU time of a process as system time:
-`times()` and `getrusage()` return a user time of zero. `openssl speed`
-divides by the user time, so it divides by zero. Use `openssl speed
--elapsed` (wall-clock time). Wall-clock measures, `date +%s%N`,
-`CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct. T-055 holds
-the cause.
+User time: guest user code runs in a stub process, and the UML kernel of
+`podos-20261208-766fa28` and before counts each timer tick as system time.
+On these kernels `times()` and `getrusage()` give a user time of zero, and
+`openssl speed` divides by it and prints `inf` for each block size. Use
+`openssl speed -elapsed` (wall-clock time) there. Patch
+`linux-7.3.7/0012` counts a tick that comes while the kernel waits for the
+stub as user time, in both modes; with it `openssl speed` prints finite
+rates without `-elapsed`. Wall-clock measures, `date +%s%N`,
+`CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct on each
+release. The boot check (`cpu 300` in `linux/boot/check.sh`) fails when a
+busy process gets less than half of its CPU time as user time.
 
 ## The network of a UML kernel
 
@@ -142,6 +146,13 @@ when the guest sets a `tap` interface up (`Kernel mode fault at addr
 0x18` in `vector_net_open`): the tap transport has no vector queue, and
 the driver locks the queue. The `uml` target (one CPU) does not read the
 lock and does not panic. On these releases, use `bess`.
+
+Patch `linux-7.3.7/0011` takes the other mainline fixes of the driver:
+the RX header checks of `gre` and `l2tpv3`, a read barrier, the stop of
+the TX timer, and the NAPI cleanup. Without it the kernel panics in
+`napi_disable` when `vector_net_open` fails early, for example on a `gre`
+interface with `rx_key` and no `tx_key`; with it `ip link set vec0 up`
+gives an error.
 
 A `bess` peer that gives the guest a network: `slirp4netns` with
 `--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It

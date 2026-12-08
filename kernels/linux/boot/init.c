@@ -8,7 +8,8 @@
 // replaces the default lists (UML: no virtio, no THP): one check per line,
 // "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT) or
 // "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP
-// echo request: net.c).
+// echo request: net.c) or "cpu MS" (a busy child gets at least half of MS
+// ms as user time: on UML, patch linux-7.3.7/0012).
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -24,9 +25,11 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -294,12 +297,41 @@ static int ext_check(void)
 	return bad;
 }
 
+// cpu_check: a child runs a busy loop in user code for MS ms of CPU time.
+// The kernel must account at least half of it as user time: "openssl
+// speed" and other tools divide by the user time.
+static int cpu_check(int ms)
+{
+	struct rusage ru;
+	long user, sys;
+	int st;
+	pid_t p = fork();
+
+	if (p == 0) {
+		struct timespec t;
+		volatile unsigned long n = 0;
+
+		do {
+			for (int i = 0; i < 100000; i++)
+				n++;
+			clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+		} while (t.tv_sec * 1000L + t.tv_nsec / 1000000 < ms);
+		_exit(0);
+	}
+	if (p < 0 || waitpid(p, &st, 0) != p || getrusage(RUSAGE_CHILDREN, &ru) != 0)
+		return 0;
+	user = ru.ru_utime.tv_sec * 1000L + ru.ru_utime.tv_usec / 1000;
+	sys = ru.ru_stime.tv_sec * 1000L + ru.ru_stime.tv_usec / 1000;
+	printf("podos-boot: cpu: %d ms busy: user %ld ms, system %ld ms\n", ms, user, sys);
+	return user >= ms / 2;
+}
+
 // Run the checks of /checks; -1 when there is no such file.
 static int list_check(void)
 {
 	char line[320], a[256], b[64], c[64];
 	FILE *f = fopen("/checks", "r");
-	int bad = 0;
+	int bad = 0, ms;
 
 	if (!f)
 		return -1;
@@ -315,6 +347,8 @@ static int list_check(void)
 			ok = file_has(a, b);
 		else if (sscanf(line, "net %255s %63s %63s", a, b, c) == 3)
 			ok = !net_check(a, b, c);
+		else if (sscanf(line, "cpu %d", &ms) == 1)
+			ok = ms > 0 && cpu_check(ms);
 		else
 			continue;
 		if (!ok) {

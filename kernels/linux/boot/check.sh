@@ -78,7 +78,7 @@ case "$target" in
 uml*)
 	# The checks of a UML guest (init.c, /checks).
 	printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" \
-		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" \
+		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" \
 		"file /sys/module/zswap/parameters/enabled Y" \
 		"file /sys/module/zswap/parameters/compressor zstd" \
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \

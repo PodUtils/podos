@@ -3885,6 +3885,45 @@ paths accept `user_mode()` true in the timer interrupt. Step 3 remains
 open until the kernel build holds the patch. The README names the
 workaround `-elapsed`. Steps 3 and 4 remain.
 
+2026-12-08. Approach steps 2 and 3. Mainline (2026-12-08) has no fix:
+the history of `arch/um/os-Linux/signal.c`, `skas/process.c` and
+`kernel/time.c` has no change of the tick mode. Patch `linux-7.3.7/0012`
+(in `PATCHES` of `uml`, `uml-smp` and `uml-smp-bbr3`) sets the per-thread
+flag `userspace_wait` while `userspace()` waits for the stub (seccomp:
+`wait_stub_done_seccomp()`; ptrace: `waitpid()`), and
+`timer_real_alarm_handler()` gives `is_user` from it. Each signal handler
+and the tick clear the flag while they run kernel code, so a tick in a
+handler, in its softirq work or from the pending-signal path is a system
+tick. The consumers of `user_mode()` in the tick on this config
+(`TICK_CPU_ACCOUNTING`, `TREE_RCU`, `PREEMPT_VOLUNTARY`; no
+`IRQ_TIME_ACCOUNTING`, no `NO_HZ_FULL`) are `account_process_tick()` and
+`rcu_sched_clock_irq()`; the waiting thread holds no spin lock and no RCU
+read lock (the turnstile is a mutex), and UML does not preempt from an
+interrupt. The patch also sets `is_user` when the signal context is
+present; before, the field was not set there.
+
+The boot check of a UML target has a new check `cpu 300`
+(`kernels/linux/boot/init.c`): a busy child must get at least half of
+300 ms as user time. `kernels/linux/build.sh uml-smp all` prints
+"cpu: 300 ms busy: user 289 ms, system 10 ms" and passes;
+`kernels/linux/build.sh uml all` (ptrace, one CPU) prints "user 250 ms,
+system 50 ms" and passes.
+
+Measured on this host with a static program (a busy loop to 0.5 s of
+`CLOCK_PROCESS_CPUTIME_ID`, then `times()`, two children each):
+
+| Kernel | Mode | utime / stime (ticks, 100 Hz) | `openssl speed -seconds 1 sha256` (OpenSSL 3.5.9, agent-box, COW) |
+| --- | --- | --- | --- |
+| release `uml-smp-linux` | `seccomp=on ncpus=2` | 0 / 50, 0 / 50 | `infk` for each size |
+| release `uml-smp-linux` | `seccomp=off ncpus=1` | 0 / 50, 0 / 50 | `infk` for each size |
+| `uml-smp` with patch 0012 | `seccomp=on ncpus=2` | 45 / 5, 48 / 2 | 78.5 MB/s at 16 bytes, 1229 MB/s at 16 KiB |
+| `uml-smp` with patch 0012 | `seccomp=off ncpus=1` | 42 / 8, 38 / 12 | 76.5 MB/s at 16 bytes, 1321 MB/s at 16 KiB |
+
+`kernels/README.md` names patch 0012, keeps `-elapsed` for the releases
+before it, and names the `cpu` check. Step 4 (the fleet measurement of
+items 7 and 8) remains; a release with patch 0012 proves step 3 on the
+release kernels.
+
 # T-056: The other mainline fixes of the UML vector driver
 
 **Source:** the T-053 study of `arch/um/drivers/vector_kern.c`
@@ -3892,7 +3931,7 @@ workaround `-elapsed`. Steps 3 and 4 remain.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3924,3 +3963,33 @@ header check fails: do not take that hunk.
 ```sh
 kernels/linux/build.sh uml-smp all
 ```
+
+## Done
+
+2026-12-08. Patch `linux-7.3.7/0011` takes the rest of `7ea2308ccebc`
+(the RX checks with `rx_header_size`, no vector paths at a depth of 0 or
+less, the `smp_rmb()` in `vector_send()`, the `DATA_VALID` hunk of
+`raw_verify_header()`, the unused `stats_lock`) and `1d7d3e3129ac`
+(`vp->napi_enabled`). It is in `PATCHES` of `uml`, `uml-smp` and
+`uml-smp-bbr3`. Two changes from mainline, each in the patch header:
+`vector_legacy_rx()` frees the skb one time, and `vector_net_close()` calls
+`timer_delete_sync()`, not `timer_shutdown_sync()`: the timer is set up
+one time in `vector_eth_configure()`, so a shut-down timer stays off after
+`ip link set vec0 down` and `up`.
+
+Measured on this host (4 CPUs, no KVM), in `unshare --map-root-user -n`,
+with `vec0:transport=gre,src=127.0.0.1,dst=127.0.0.1,rx_key=1` and a
+static init that sets `vec0` up:
+
+| Kernel | Mode | Result |
+| --- | --- | --- |
+| release `uml-smp-linux` of `podos-20261208-766fa28` | `seccomp=on ncpus=2` | `Kernel panic - not syncing: Kernel mode fault at addr 0x9a8` in `napi_disable` from `vector_net_close` from `vector_net_open` |
+| `uml-smp` with patch 0011 | `seccomp=on ncpus=2` | `SIOCSIFFLAGS` fails with `EINVAL`; the guest continues and powers off |
+| `uml-smp` with patch 0011 | `seccomp=off ncpus=1` | the same |
+
+`kernels/linux/build.sh uml-smp all` passes: the boot check gets an echo
+reply on `bess` (vec0) and on `tap` (vec1) and prints "every check of
+/checks passed".
+
+Proved locally. The status stays `partial` while `TODO/PROGRESS.md` names
+T-056 in the work order (`cargo todo check` refuses `done` there).
