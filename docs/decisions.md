@@ -37,6 +37,7 @@ that apply to each session.
 | 2026-12-04 | Q2: release 403 | The owner set the Actions workflow permissions of PodUtils to write. The HTTP 403 of the Release step came from that setting, not from a transient fault. |
 | 2026-12-04 | Dispatch requests | When the dispatch probe fails, ask for each workflow run with a `[gh action] requested` issue. |
 | 2026-12-05 | Q3: BTF, and no missing kernel feature | The kernels carry BTF. The point of podos is that a user does not patch or build a kernel because the podos kernel lacks a feature or is old. A missing feature that a consumer needs is a defect of podos. |
+| 2026-12-08 | Relays | podcrates owns the ssh, DERP and iroh relays end to end: the protocol cores, the daemons, the Workers, the clients, the tokens, the relay lists, the contract documents and the tests (`PodUtils/podcrates#312`, told by COORD-177, `PodUtils/podcrates#315`). podos writes no relay code, token form, relay list, relay document or relay test; an ask for relay work is a COORD issue `(to podcrates)`. |
 
 ## Calls made without a ruling
 
