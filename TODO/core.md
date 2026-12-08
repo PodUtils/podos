@@ -3758,8 +3758,40 @@ Diagnosis of ask 1 (measured 2026-12-08 on `podos-20261208-766fa28`,
    T-053), and a DNS resolver (networkd has no `systemd-resolved` here, so
    the DHCP DNS servers do not reach `resolv.conf`).
 
-Remaining: Approach steps 2, 4 (resolver) and 5, and the Prove commands on
-a rebuilt image. The seed design stays.
+Seed (asks 2 and 3, written 2026-12-08, not yet in a built image):
+
+1. Files: `images/files/base/usr/lib/podos/seed` (the script),
+   `podos-seed.service` (early) and `podos-seed-run.service` (the `run`
+   file), both enabled in `multi-user.target` by `customize.sh` (step
+   `base`). The keys, files and the order are in `images/README.md` ("Run
+   agent-box under UML with a network"). The keys are `podos.seed=KIND:SOURCE`
+   (`hostfs`, `9p`, `virtiofs`, `disk`) and `podos.hostname=`.
+2. Order: `podos-seed.service` has `DefaultDependencies=no`, runs after
+   `local-fs-pre.target`, `systemd-remount-fs.service` and
+   `systemd-udevd.service`, and before `network-pre.target`,
+   `systemd-networkd.service`, `ssh.service` and `systemd-hostnamed.service`.
+   `images/boot/units.sh` on the released tree plus the new files: no cycle
+   (self-test: pass).
+3. Tests: `images/boot/seed-test.sh` (table of command lines, and the early
+   steps on a scratch root), run by `scripts/check.sh seed`. A UML boot of
+   `agent-box-amd64.ext4` of `podos-20261208-766fa28` with the new files
+   written by `debugfs -w`, `podos.seed=hostfs:.../seed` and
+   `podos.hostname=seedtest`: `is-system-running` prints `running`, the
+   hostname is `seedtest` (the command line wins over the seed file
+   `filehost`), `authorized_keys` of agent is mode 600 owner 1000, the
+   `resolv.conf` and the `05-seed.network` file are installed, the
+   hostfs mount is `ro`, and the journal holds one line a step and the
+   output of the `run` file. With no network, the `run` phase waits 30 s.
+4. DNS: with no seed `resolv.conf` the image default stays; the README says
+   that the caller sets DNS with the seed (`nameserver 10.0.2.3` for
+   `slirp4netns`).
+5. The `sudo: unable to resolve host` warning showed in that boot: the
+   released image has no `libnss-myhostname`. The rebuilt image must not
+   show it.
+
+Remaining: a full image build (CI), a boot of it with the seed
+(`podos.seed=...`, `sudo` prints no warning), `disk`, `9p` and `virtiofs`
+seeds on a machine rung, and DHCP on a real `vec0` (T-053 transport).
 
 # T-055: The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34)
 

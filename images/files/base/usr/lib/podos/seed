@@ -1,0 +1,205 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The seed of a podos machine (GitHub #33): identity and network from the
+# kernel command line and one read-only seed directory.
+#
+#   seed early            before the network: hostname, keys, DNS, network files
+#   seed run              after the network: the optional `run` file of the seed
+#   seed --parse CMDLINE  print what the command line asks for (for tests)
+#
+# Command-line keys (the last one of a key wins):
+#   podos.seed=hostfs:PATH     UML: a directory of the host
+#   podos.seed=9p:TAG          a 9p share (virtio transport)
+#   podos.seed=virtiofs:TAG    a virtiofs share
+#   podos.seed=disk:LABEL      a file system with this label
+#   podos.hostname=NAME        the host name; it wins over the seed file
+#
+# Files of the seed directory, each one optional: hostname, authorized_keys
+# (user agent), authorized_keys.root (user root), resolv.conf, network/*.network
+# and run (an executable, run once as root).
+#
+# A bad seed logs one line and goes on: the boot never fails because of it.
+# Test hooks: SEED_ROOT (a prefix for the paths of the machine: no mount, no
+# hostname call), SEED_DIR (use this directory, no mount), SEED_UID and
+# SEED_GID (the owner of the keys of agent), SEED_CMDLINE (a file for
+# /proc/cmdline). Exit codes: 0 done (also with no seed), 64 usage.
+set -u
+
+R=${SEED_ROOT:-}
+mnt=/run/podos/seed
+run_timeout=${SEED_RUN_TIMEOUT:-300}
+net_wait=${SEED_NET_WAIT:-30}
+
+log() { echo "podos-seed: $*"; }
+
+# A host name: labels of letters, digits and hyphens, no hyphen at the ends
+# of a label, at most 63 characters a label and 64 in all (the kernel limit).
+valid_hostname() {
+	case "$1" in
+	'' | -* | *- | .* | *. | *..* | *[!A-Za-z0-9.-]* | *.-* | *-.*) return 1 ;;
+	esac
+	[ "${#1}" -le 64 ] || return 1
+	old=$IFS
+	IFS=.
+	# shellcheck disable=SC2086
+	set -- $1
+	IFS=$old
+	for l in "$@"; do [ "${#l}" -le 63 ] || return 1; done
+	return 0
+}
+
+# parse WORDS: set seed_kind, seed_src, seed_state (none|ok|bad) and
+# cl_host, host_state (none|ok|bad).
+parse() {
+	seed_kind='' seed_src='' seed_state=none cl_host='' host_state=none seed_raw=''
+	set -f
+	for w in $1; do
+		case "$w" in
+		podos.seed=*) seed_raw=${w#podos.seed=} ;;
+		podos.hostname=*) cl_host=${w#podos.hostname=} host_state=ok ;;
+		esac
+	done
+	set +f
+	if [ -n "$seed_raw" ]; then
+		seed_kind=${seed_raw%%:*}
+		seed_src=${seed_raw#*:}
+		seed_state=bad
+		case "$seed_raw" in *:*)
+			case "$seed_kind:$seed_src" in
+			hostfs:/*) seed_state=ok ;;
+			9p:?* | virtiofs:?* | disk:?*) seed_state=ok ;;
+			esac
+			;;
+		esac
+		case "$seed_src" in *[!A-Za-z0-9._/@+,=-]*) seed_state=bad ;; esac
+	fi
+	if [ "$host_state" = ok ] && ! valid_hostname "$cl_host"; then host_state=bad; fi
+}
+
+cmdline() { cat "${SEED_CMDLINE:-/proc/cmdline}" 2>/dev/null || true; }
+
+# mount_seed: mount the seed, read-only where the kind allows. Sets dir.
+mount_seed() {
+	if [ -n "${SEED_DIR:-}" ] || [ -n "$R" ]; then dir=${SEED_DIR:-}; return; fi
+	dir=$mnt
+	mkdir -p "$mnt" || { log "cannot make $mnt"; return 1; }
+	if grep -q " $mnt " /proc/mounts 2>/dev/null; then return 0; fi
+	case "$seed_kind" in
+	hostfs) mount -t hostfs -o "ro,hostfs=$seed_src" none "$mnt" 2>/dev/null ||
+		mount -t hostfs -o "hostfs=$seed_src" none "$mnt" ;;
+	9p) mount -t 9p -o trans=virtio,version=9p2000.L,ro "$seed_src" "$mnt" ;;
+	virtiofs) mount -t virtiofs -o ro "$seed_src" "$mnt" ;;
+	disk)
+		dev=
+		n=0
+		while [ "$n" -lt 20 ]; do
+			dev=$(blkid -L "$seed_src" 2>/dev/null) && [ -n "$dev" ] && break
+			dev=
+			n=$((n + 1))
+			sleep 0.5
+		done
+		[ -n "$dev" ] || { echo "podos-seed: no file system with the label $seed_src" >&2; return 1; }
+		mount -o ro "$dev" "$mnt" ;;
+	esac
+}
+
+first_line() { sed -n '1{s/[[:space:]]*$//;p;q}' "$1"; }
+
+install_keys() { # FILE USER HOMEDIR UID GID
+	[ -s "$1" ] || { log "keys $2: $1 is empty"; return; }
+	d="$R$3/.ssh"
+	install -d -m 700 -o "$4" -g "$5" "$d" &&
+		install -m 600 -o "$4" -g "$5" "$1" "$d/authorized_keys" &&
+		log "keys $2: $(grep -c . "$1") lines installed" ||
+		log "keys $2: install failed"
+}
+
+early() {
+	parse "$(cmdline)"
+	case "$seed_state" in
+	none) log "no podos.seed key" ;;
+	bad) log "bad podos.seed value (kind:source with kind hostfs, 9p, virtiofs or disk): ignored" ;;
+	ok) log "seed $seed_kind:$seed_src"
+		mount_seed || { log "seed mount failed: the seed is ignored"; seed_state=bad; } ;;
+	esac
+	if [ "$seed_state" != ok ] || [ -z "${dir:-}" ]; then dir=; fi
+	[ "$seed_state" = ok ] && [ -n "$dir" ] && [ ! -d "$dir" ] && { log "seed directory $dir is missing"; dir=; }
+
+	name=
+	if [ -n "$dir" ] && [ -f "$dir/hostname" ]; then
+		name=$(first_line "$dir/hostname")
+		if valid_hostname "$name"; then log "hostname from the seed file: $name"; else log "invalid hostname in the seed file: ignored"; name=; fi
+	fi
+	case "$host_state" in
+	ok) name=$cl_host; log "hostname from the command line: $name" ;;
+	bad) log "invalid podos.hostname: ignored" ;;
+	esac
+	if [ -n "$name" ]; then
+		if [ -n "$R" ]; then mkdir -p "$R/etc"; fi
+		echo "$name" >"$R/etc/hostname" || log "cannot write /etc/hostname"
+		if [ -z "$R" ]; then hostname "$name" || log "hostname call failed"; fi
+		log "hostname set: $name"
+	fi
+
+	[ -n "$dir" ] || { log "no seed files"; return 0; }
+
+	if [ -f "$dir/authorized_keys" ]; then
+		uid=${SEED_UID:-$(id -u agent 2>/dev/null)}
+		gid=${SEED_GID:-$(id -g agent 2>/dev/null)}
+		if [ -n "$uid" ] && [ -n "$gid" ]; then install_keys "$dir/authorized_keys" agent /home/agent "$uid" "$gid"; else log "keys agent: no user agent"; fi
+	fi
+	if [ -f "$dir/authorized_keys.root" ]; then install_keys "$dir/authorized_keys.root" root /root 0 0; fi
+	if [ -f "$dir/resolv.conf" ]; then
+		mkdir -p "$R/etc"
+		rm -f "$R/etc/resolv.conf"
+		cp "$dir/resolv.conf" "$R/etc/resolv.conf" && log "resolv.conf installed" || log "resolv.conf: copy failed"
+	fi
+	for f in "$dir"/network/*.network; do
+		[ -f "$f" ] || continue
+		mkdir -p "$R/run/systemd/network"
+		cp "$f" "$R/run/systemd/network/" && log "network file ${f##*/} installed" || log "network file ${f##*/}: copy failed"
+	done
+	log "early steps done"
+	return 0
+}
+
+wait_route() {
+	n=0
+	while [ "$n" -lt "$net_wait" ]; do
+		[ -n "$(ip route show default 2>/dev/null)" ] && return 0
+		n=$((n + 1))
+		sleep 1
+	done
+	return 1
+}
+
+run() {
+	parse "$(cmdline)"
+	[ "$seed_state" = ok ] || { log "run: no seed"; return 0; }
+	mount_seed || { log "run: seed mount failed"; return 0; }
+	f=$dir/run
+	[ -f "$f" ] || { log "run: no run file"; return 0; }
+	[ -x "$f" ] || { log "run: $f is not executable: skipped"; return 0; }
+	wait_route || log "run: no default route after ${net_wait}s: run goes on"
+	log "run: start (timeout ${run_timeout}s)"
+	timeout "$run_timeout" "$f" 2>&1
+	rc=$?
+	case "$rc" in
+	0) log "run: done" ;;
+	124) log "run: stopped after ${run_timeout}s" ;;
+	*) log "run: exit code $rc" ;;
+	esac
+	return 0
+}
+
+case "${1:-}" in
+early) early ;;
+run) run ;;
+--parse)
+	[ $# -eq 2 ] || { echo "usage: seed --parse CMDLINE" >&2; exit 64; }
+	parse "$2"
+	case "$seed_state" in ok) echo "seed $seed_kind $seed_src" ;; *) echo "seed $seed_state" ;; esac
+	case "$host_state" in ok) echo "hostname $cl_host" ;; *) echo "hostname $host_state" ;; esac
+	;;
+*) echo "usage: seed early|run|--parse CMDLINE" >&2; exit 64 ;;
+esac

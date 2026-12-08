@@ -1,0 +1,23 @@
+# The seed of a machine (GitHub #33): host name, SSH keys, DNS and network
+# files from the kernel command line and one seed directory. It runs after
+# the root file system is writable and before the network, SSH and
+# hostnamed. As the swapfile unit, it has no order after local-fs.target.
+# A missing or bad seed exits 0.
+[Unit]
+Description=podos: read the seed (host name, keys, DNS, network files)
+DefaultDependencies=no
+ConditionVirtualization=!container
+ConditionKernelCommandLine=|podos.seed
+ConditionKernelCommandLine=|podos.hostname
+After=local-fs-pre.target systemd-remount-fs.service systemd-udevd.service
+Before=network-pre.target systemd-networkd.service ssh.service systemd-hostnamed.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/usr/lib/podos/seed early
+
+[Install]
+WantedBy=multi-user.target

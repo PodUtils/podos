@@ -1,0 +1,17 @@
+# The optional join command of the seed (the file `run`): once, as root,
+# after the network is up, with a timeout. Its output goes to the journal.
+[Unit]
+Description=podos: run the command of the seed
+ConditionVirtualization=!container
+ConditionKernelCommandLine=podos.seed
+After=podos-seed.service network-online.target ssh.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=400
+ExecStart=/usr/lib/podos/seed run
+
+[Install]
+WantedBy=multi-user.target

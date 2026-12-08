@@ -46,6 +46,10 @@ base)
 	copy_files base
 	enable_unit podos-ssh-keys.service multi-user.target
 	enable_unit podos-verify.service multi-user.target
+	# The seed (identity, keys, DNS, network files) runs only with a podos.seed
+	# or podos.hostname key on the kernel command line.
+	enable_unit podos-seed.service multi-user.target
+	enable_unit podos-seed-run.service multi-user.target
 	# networkd only configures the links that a .network file names (vec*).
 	enable_unit systemd-networkd.service multi-user.target
 	# user@UID.service needs pam_systemd.so (it sets XDG_RUNTIME_DIR).

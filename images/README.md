@@ -122,6 +122,74 @@ builds to a static program with `cargo build`, `cargo zigbuild` and
 `kvm` when the runner has KVM, `uml`) and on arm64 (`tcg`) and publishes each
 line as `IMAGE-ARCH-RUNG.json`.
 
+## Run agent-box under UML with a network
+
+`agent-box` and `agent-box-dev` hold one seed (GitHub #33). The caller gives
+the identity and the network of a machine with two kernel command-line keys
+and one seed directory. No `debugfs` edit is necessary.
+
+Transport. The guest needs a vector interface (`vec0`) on a transport of the
+UML kernel (`kernels/README.md`, "The network of a UML kernel"). Use `bess`
+with `slirp4netns --target-type=bess` (no root), or `tap` (root or
+`CAP_NET_ADMIN`; the kernels of T-053 and later). The kernel needs `rw` on
+its command line: with a read-only root, sshd has no host keys.
+
+Address. `etc/systemd/network/10-podos-vec.network` matches `Name=vec*` and
+asks for DHCP and an IPv6 router advertisement. With `slirp4netns` the
+guest gets 10.0.2.100/24 and the gateway 10.0.2.2. For a static address,
+put a `network/*.network` file in the seed. `systemd-networkd` takes the
+first file by name that matches a link, so name the seed file before
+`10-podos-vec.network` (for example `05-seed.network`).
+
+DNS. With no `resolv.conf` in the seed, the image keeps its default (one
+comment line, no resolver), and DHCP does not set DNS (the image has no
+`systemd-resolved`). The caller sets DNS with the seed. With `slirp4netns`
+the resolver is `nameserver 10.0.2.3`.
+
+Seed keys of the kernel command line (`/proc/cmdline`):
+
+| Key | Value |
+| --- | --- |
+| `podos.seed=hostfs:PATH` | UML: a directory of the host, mounted with `mount -t hostfs -o ro,hostfs=PATH` |
+| `podos.seed=9p:TAG` | a 9p share (`trans=virtio`, `version=9p2000.L`, read-only) |
+| `podos.seed=virtiofs:TAG` | a virtiofs share, read-only |
+| `podos.seed=disk:LABEL` | a file system with the label `LABEL`, read-only |
+| `podos.hostname=NAME` | the host name: letters, digits, hyphens and dots, at most 64 characters, at most 63 a label. It wins over the file `hostname`. An invalid name is ignored with a journal line. |
+
+Files of the seed directory (each one is optional):
+
+| File | Action |
+| --- | --- |
+| `hostname` | the host name (first line); written to `/etc/hostname` and set with `hostname` |
+| `authorized_keys` | installed for the user `agent` (`~/.ssh`, mode 700 and 600) |
+| `authorized_keys.root` | installed for `root`; root has no key without this file |
+| `resolv.conf` | copied to `/etc/resolv.conf` |
+| `network/*.network` | copied to `/run/systemd/network/` |
+| `run` | an executable, run once as root after the network is up (it waits at most 30 s for a default route), with a timeout of 300 s; its output goes to the journal. Use it for a join command. |
+
+`podos-seed.service` reads the seed before `network-pre.target`,
+`systemd-networkd`, `ssh` and `systemd-hostnamed`. It runs only with a
+`podos.seed` or `podos.hostname` key, and not in a container.
+`podos-seed-run.service` runs the file `run`. Each step writes one line to
+the journal (`journalctl -u podos-seed -u podos-seed-run`). A missing seed
+is not an error. A bad seed (a failed mount, an invalid host name) logs one
+line and the boot goes on. The seed stays mounted at `/run/podos/seed`; a
+`run` file can read other files of it. `nss-myhostname` resolves the host
+name, so `/etc/hosts` needs no line for it.
+
+An example. The seed directory holds `authorized_keys` and `run`:
+
+```sh
+mkdir -p /srv/seed && cp ~/.ssh/id_ed25519.pub /srv/seed/authorized_keys
+slirp4netns --target-type=bess /srv/net.sock &
+uml-smp-linux seccomp=on ncpus=4 mem=2G umid=box1 ubd0=box1.cow,agent-box-amd64.ext4 \
+	root=/dev/ubda rw vec0:transport=bess,dst=/srv/net.sock,src=/srv/uml.sock \
+	podos.seed=hostfs:/srv/seed podos.hostname=box1
+```
+
+`images/boot/seed-test.sh` tests the parser of the command line and the
+early steps (`scripts/check.sh seed`).
+
 ## Publishing
 
 `release.yml` publishes the OCI images on `ghcr.io/podutils/podos/IMAGE` as
