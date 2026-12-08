@@ -3,7 +3,7 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-05)
+## Current state (2026-12-08)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
@@ -37,6 +37,9 @@ immediately.
   not the QEMU of the host.
 * `scripts/test-machine.sh` asks the fleet for a test machine (KVM, a
   container build with network); `docs/maintenance.md` gives the steps.
+  On a fleet container, mmdebstrap needs `PODOS_MMDEBSTRAP_MODE=unshare`
+  (no `mknod`). `release` may not close the issue: close it with
+  `gh api -X PATCH .../issues/N -f state=closed`.
 * Hosted sessions cannot fetch GitHub archive tarballs; the local unkernel
   proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
   build needs root; arm64 images build on GitHub's arm64 runner.
@@ -78,15 +81,16 @@ issue addressed to podos, with its state and who owes what.
    first. Close #14 when `PodUtils/podvm#750` closes, #2 when
    `PodUtils/podvm#717` closes, and #7 when `PodUtils/podvm#739` closes;
    amend #5 for each sibling answer.
-2. Release `podos-20261205-1ba8863` holds T-033, T-034, T-035, T-037 and
-   the QEMU patch of T-039; `scripts/verify-release.sh TAG --all
-   --hypervisors` passed on it. `main` holds T-039 (done) and T-040
-   (partial) after it. Next for T-040: run `kernels/linux/build.sh
-   native-arm64 all` and `kernels/linux/build.sh pvm-host all` (each
-   must pass the static check of its headers package), then ask for a
-   release (`[gh action] requested`) and compare its headers packages
-   with a local build. `docs/maintenance.md` gives the request.
-3. T-020, T-026, T-032 and T-036 wait for their start conditions (`TODO/PROGRESS.md`).
+2. Release run 48057252993 of `release.yml` (main at `766fa28`) holds
+   T-040 to T-043, T-045, T-047, T-048 (scripts only) and T-050. After it:
+   run `scripts/verify-release.sh TAG --all --hypervisors`; compare its
+   headers packages with the local sums in T-040; close T-041, T-042,
+   T-045, T-047 and T-050 when the release proves them; open a COORD to
+   podvm for `PodUtils/podvm#790` (`CONFIG_DUMMY`); amend #21, #22, #24.
+   Then merge the release wiring of T-048 (branch `t048w`, after the run).
+   T-051 (the build-id of msm.ko) runs on branch `t051`.
+3. T-020, T-026, T-032, T-036, T-038, T-044, T-046 and T-049 wait for
+   their start conditions (`TODO/PROGRESS.md`).
 4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
 
