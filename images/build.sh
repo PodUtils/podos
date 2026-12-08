@@ -16,7 +16,9 @@
 #   formats  IMAGE-ARCH.oci.tar, IMAGE-ARCH.erofs, IMAGE-ARCH.ext4 (dist
 #            publishes the ext4 image as IMAGE-ARCH.ext4.zst)
 #   check    the trust line (tools/trustcheck.py)
-#   smoke    run the tools of the image in a chroot of its root
+#   smoke    run the tools of the image in a chroot of its root; check
+#            that a shell that is not interactive prints nothing, and
+#            that the units have no ordering cycle (boot/units.sh)
 #   dist     move the formats to $OUT with the package list and SHA256SUMS
 #
 # Needs root (mmdebstrap --mode=root, chroot, an ext4 tree with owners),
@@ -137,7 +139,7 @@ step_check() {
 }
 
 step_smoke() {
-	local tree="$w/tree-$image" cmds rc
+	local tree="$w/tree-$image" cmds rc out
 	[ -d "$tree/usr" ] || die "no tree: run the formats step first"
 	case "$image" in
 	agent-box) cmds='id agent; rustc --version; cargo --version; docker --version; nft --version; wg --version; sudo -V | head -1; test -x /usr/lib/podos/swapfile' ;;
@@ -151,7 +153,24 @@ step_smoke() {
 	# output must not hold the name of the build host.
 	unshare --uts /bin/sh -c 'hostname podos && exec chroot "$1" /bin/sh -ec "$2"' - "$tree" "$cmds" \
 		>"$w/smoke-$image.txt" 2>&1 || rc=$?
+	# A shell that is not interactive prints nothing on stdout (no motd, no
+	# banner of a profile file): scripts parse its output (GitHub #21).
+	local sh quiet='bash -l -c true;sh -c true;sh -l -c true'
+	[ "$image" = agent-box ] && quiet="$quiet;su - agent -c true;su agent -c 'bash -l -c true'"
+	while IFS= read -r sh; do
+		out=$(chroot "$tree" /bin/sh -c "$sh" 2>/dev/null </dev/null | head -c 200) || true
+		if [ -n "$out" ]; then
+			echo "quiet shell: $sh: stdout is not empty: $out" >>"$w/smoke-$image.txt"
+			rc=4
+		else
+			echo "quiet shell: $sh: no stdout" >>"$w/smoke-$image.txt"
+		fi
+	done <<<"${quiet//;/$'\n'}"
 	umount "$tree/proc"
+	# No ordering cycle in the units of the image, and the cycle fixture
+	# must make the unit check fail.
+	"$here/boot/units.sh" "$tree" >>"$w/smoke-$image.txt" 2>&1 || rc=4
+	"$here/boot/units.sh" --self-test "$tree" >>"$w/smoke-$image.txt" 2>&1 || rc=4
 	cat "$w/smoke-$image.txt"
 	[ "$rc" = 0 ] || exit 4
 	rm -rf "$tree"

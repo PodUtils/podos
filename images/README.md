@@ -11,9 +11,9 @@ arm64.
 
 | Layer | Contents |
 | --- | --- |
-| `base` | `layers/base.list` (systemd, OpenSSH server, nftables, iptables, WireGuard tools, sudo, earlyoom, curl, git, the apt lists) and `files/base/` (TCP defaults per network namespace, SSH host keys made at first boot) |
+| `base` | `layers/base.list` (systemd, OpenSSH server, nftables, iptables, WireGuard tools, sudo, earlyoom, curl, git, PyYAML (`python3-yaml`), the apt lists) and `files/base/` (TCP defaults per network namespace, SSH host keys made at first boot) |
 | `build` | `layers/build.list` (build-essential, CMake, Ninja, Python, Docker with `docker-cli`, shellcheck) and Rust from the pinned tarball in `/usr/local` |
-| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM) |
+| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM and ordered before `swap.target` without a cycle with `tmp.mount`; `vm.swappiness=100` and `vm.page-cluster=0`; `/tmp` a tmpfs of at most 25% of the RAM, so put the target directory of a large build in `/workspace`) |
 | `host` | podssh from its pinned release in `/usr/local/bin` |
 
 No image holds an SSH host key, a machine id, an `authorized_keys` file or
@@ -61,6 +61,17 @@ boot under QEMU), `kvm` (QEMU with `/dev/kvm`), and `uml` (amd64 only). The
 machine rungs use the kernels `native-ARCH` and `uml`, and the static QEMU of
 a podos release (`kernels/linux/boot/qemu.sh`), not the QEMU of the host.
 `images/boot/compare.py` checks that the lines of all rungs agree.
+
+The line also holds the state of systemd: `cycles` (each `Found ordering
+cycle` of `systemd-analyze verify default.target` as root and as the user
+1000, and of the journal of the boot), `failed_mounts`, the type of `/tmp`,
+`devpts` and the swap size. `check.sh` fails on a cycle on each rung, and
+on a failed mount or a broken `/dev/pts` on a machine rung.
+`BOOT_FIXTURE=cycle` adds the cycle units of `boot/fixtures/` to the copy
+of the image: the check must then fail. The `smoke` step of `build.sh`
+runs `boot/units.sh` on the tree of the image (no ordering cycle, and its
+self-test with the fixture), and requires that `bash -l -c true`,
+`sh -c true` and `su - agent -c true` print nothing on stdout.
 `release.yml` runs the check for each image on amd64 (`container`, `tcg`,
 `kvm` when the runner has KVM, `uml`) and on arm64 (`tcg`) and publishes each
 line as `IMAGE-ARCH-RUNG.json`.

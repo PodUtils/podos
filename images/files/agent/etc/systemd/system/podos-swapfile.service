@@ -1,10 +1,15 @@
 # Swap for a VM at first boot (PodUtils/podvm#716): a container uses the
-# swap of its host instead.
+# swap of its host instead. The swap must start before swap.target, and
+# tmp.mount of Debian 13 starts after swap.target and before
+# local-fs.target: an order after local-fs.target makes a cycle. Thus
+# order only after the root file system is writable and the file system of
+# /var/lib/podos is mounted.
 [Unit]
 Description=podos: a swapfile of the size of the RAM, at most 4 GiB and half the free space
 ConditionVirtualization=vm
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs-pre.target systemd-remount-fs.service
+RequiresMountsFor=/var/lib/podos
 Before=swap.target
 
 [Service]
