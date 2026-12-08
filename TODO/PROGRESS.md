@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 49 entries: 11 open, 3 partial, 0 blocked, 35 done.
+`TODO/INDEX.md` holds 49 entries: 10 open, 4 partial, 0 blocked, 35 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -57,7 +57,7 @@ each sibling issue addressed to podos, with its state.
 4. T-045 (P2, M3, partial): The signer of `SHA256SUMS` stays at `main`
    and binds the commit of the tag (GitHub #22, #26). The next release
    proves the new checks of `release.yml`.
-5. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+5. T-049 (P3, M1, partial): Zig 0.17.1 in the pinned toolchain of the kernels
    (`PodUtils/static-pkgs#32`).
 6. T-043 (P2, M2): The dev profile of agent-box (GitHub #21). It starts
    after T-042.

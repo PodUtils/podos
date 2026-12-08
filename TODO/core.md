@@ -2945,7 +2945,7 @@ T-042 is done, and a KVM test machine is free (`docs/maintenance.md`).
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2981,3 +2981,42 @@ need one zig version. static-pkgs did not build the siblings with zig
 KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
 kernels/linux/build.sh tcg-arm64 all
 ```
+
+## Done
+
+Measured on 2026-12-08 on a Debian 13 x86_64 test machine. Zig 0.17.1 is
+`https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz`,
+SHA-256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`
+(the download index and a local download agree). The pin stays at 0.16.0
+because the upstream unkernel tree does not build with 0.17.1.
+
+`KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all` with zig 0.17.1 fails in
+three steps. The patched LLVM and the kernel stage pass in each run.
+
+1. `./setup.sh --check` of the unkernel tree fails with
+   `zig  MISSING: need 0.16.x, have 0.17.1`
+   (`setup.sh`, `case "$v" in 0.16.*)`).
+2. With that check relaxed locally, `build.zig` fails with
+   `build.zig:27:148: error: no field named 'ReleaseFast' in enum 'lang.Optimize'`.
+   Zig 0.17 renames the enum fields to `debug`, `safe`, `fast`, `small`.
+   Deprecated declarations `Optimize.ReleaseFast` and the others remain,
+   but the enum literals `.ReleaseFast`, `.ReleaseSafe` and `.Debug` of
+   `build.zig` (lines 27, 36, 108, 130, 183, 195, 297, 303) do not resolve.
+   `std.builtin.OptimizeMode.ReleaseFast` works in 0.16 and 0.17.
+3. With that fixed, the next error is
+   `build.zig:173:21: error: no field or member function named 'getInstallPath' in 'Build'`
+   (`b.getInstallPath(.prefix, "")`). Zig stops at the first errors, so
+   more can follow.
+
+The boot check of `tcg-arm64` was not run: it needs the same pin and the
+unkernel build is the blocker.
+
+**Not done yet (the entry stays partial):**
+
+1. Port the upstream `build.zig` and `setup.sh` to zig 0.17 as podos
+   patches in `kernels/unkernel/patches/unkernel/` (vendoring ruling:
+   fix locally), or wait for an upstream release that passes. Keep each
+   patch compatible with 0.16 where possible.
+2. Then move the pin and run the Prove commands.
+3. Tell static-pkgs by a COORD issue that podos needs 0.16.0 until then.
+4. Answer the cargo-nextest question with T-043.
