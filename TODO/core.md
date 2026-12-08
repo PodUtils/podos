@@ -3021,3 +3021,47 @@ accepts 0.17 and its `build.zig` uses the 0.17 API), or another podos
 build needs zig 0.17. Zig 0.16.0 has no defect for podos now, so a port
 patch of `build.zig` would only add upkeep. Then move the pin and run the
 Prove commands. The cargo-nextest question goes with T-043.
+
+# T-050: The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790)
+
+**Source:** `PodUtils/podvm#790` (COORD-317 of podvm, to podos)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The `native-x86_64` kernel of `podos-20261205-1ba8863` has
+`# CONFIG_DUMMY is not set`. The test `lab` of `pod-lab` of podcrates
+(`crates/pod-lab/tests/lab.rs`, the row `ipv6-only`) makes a dummy
+interface and fails in a podvm guest with
+`RTM_NEWLINK dummy lab0: EOPNOTSUPP (95)`. The pinned guest kernel of
+podvm passes the same test. Ruling Q3: a missing kernel feature that a
+consumer needs is a defect of podos.
+
+## Premise
+
+`kernels/linux/fragments/netfilter.config` sets `BRIDGE`, `VETH` and
+`TUN` as `=y`. No fragment sets `DUMMY`. The labs of `pod-lab` can use
+other link kinds too (macvlan, ipvlan, vxlan, wireguard, vrf, ifb); they
+are not measured.
+
+## Approach
+
+1. Read the link kinds and the qdiscs that `pod-lab` makes (the source of
+   podcrates, `crates/pod-lab`), and the kernel options each needs.
+2. Set each of them `=y` in the fragment of the guest kernels
+   (`native-*`, `pvm-guest`, `tcg-*`, and the UML kernels where the
+   option applies), and lock them in the config check.
+3. Amend `PodUtils/podvm#790` through a COORD issue of podos with the
+   options and the release that carries them.
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-x86_64 config
+grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
+# the pod-lab test lab passes in a guest of the next release (podvm)
+```
