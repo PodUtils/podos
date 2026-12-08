@@ -206,12 +206,13 @@ step_smoke() {
 	log "smoke $image-$arch: $cmds"
 	# /proc: glibc resolves $ORIGIN of a program (rustc) through it.
 	mount -t proc proc "$tree/proc"
-	# /dev: a bind of the host /dev (not recursive), for the nodes that the
-	# tools open (cargo, zig). Not a tmpfs with mknod: a container host
-	# mounts a new tmpfs with nodev. The rm of the tree below checks first
-	# that no mount is left in it.
+	# /dev: a recursive bind of the host /dev, for the nodes that the tools
+	# open (cargo, zig). Not a tmpfs with mknod: a container host mounts a
+	# new tmpfs with nodev, and binds each node of its /dev on its own. The
+	# rm of the tree below checks first that no mount is left in it.
 	mkdir -p "$tree/dev"
-	mount --bind /dev "$tree/dev"
+	mount --rbind /dev "$tree/dev"
+	mount --make-rslave "$tree/dev"
 	rc=0
 	# A new UTS namespace with the host name of the image (etc/hosts): the
 	# output must not hold the name of the build host. A new network
@@ -231,7 +232,8 @@ step_smoke() {
 			echo "quiet shell: $sh: no stdout" >>"$w/smoke-$image.txt"
 		fi
 	done <<<"${quiet//;/$'\n'}"
-	umount "$tree/proc" "$tree/dev"
+	umount "$tree/proc"
+	umount -R "$tree/dev"
 	rm -f "$tree/tmp/podos-devsmoke.sh"
 	# No ordering cycle in the units of the image, and the cycle fixture
 	# must make the unit check fail.
