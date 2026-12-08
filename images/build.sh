@@ -23,7 +23,8 @@
 #
 # Needs root (mmdebstrap --mode=root, chroot, an ext4 tree with owners),
 # mmdebstrap, debian-archive-keyring, erofs-utils, e2fsprogs, zstd, python3.
-# Variables: PODOS_WORK (default .work/images), PODOS_DL, OUT
+# Variables: PODOS_WORK (default .work/images), PODOS_DL, PODOS_MMDEBSTRAP_MODE
+# (default root; unshare on a container host that refuses mknod), OUT
 # (default $PODOS_WORK/out/IMAGE-ARCH).
 # Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong, 3 the trust
 # check failed, 4 the smoke test failed, 64 usage.
@@ -77,7 +78,7 @@ mmdebstrap_root() {
 		esac
 	done
 	log "mmdebstrap $arch: $*"
-	mmdebstrap --mode=root --variant=minbase --architectures="$arch" --include="${inc#,}" \
+	mmdebstrap --mode="${PODOS_MMDEBSTRAP_MODE:-root}" --variant=minbase --architectures="$arch" --include="${inc#,}" \
 		--keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
 		--aptopt='Acquire::Check-Valid-Until "false"' --skip=output/dev --skip=cleanup/apt/lists \
 		"${hooks[@]}" "$DEBIAN_SUITE" "$outtar.tmp.tar" \
