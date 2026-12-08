@@ -2951,7 +2951,7 @@ with the new `init.c`, the package step and the module load check of
 **Milestone:** M2
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3009,15 +3009,59 @@ the release of 2026-12-05), and arm64.
 ## Prove
 
 ```sh
-# on a KVM test machine (scripts/test-machine.sh)
-images/build.sh agent-box amd64 all
-# the add-on canary: pass; bad digest, other arch, missing .deb and
-# no signature: each fails with its diagnostic
+# on a KVM test machine (scripts/test-machine.sh), with the release assets
+# agent-box-amd64.ext4.zst and native-x86_64-bzImage of one release
+zstd -d agent-box-amd64.ext4.zst
+images/incus/closure.sh agent-box-amd64.ext4 agent-box amd64 out
+images/incus/kvm-test.sh native-x86_64-bzImage agent-box-amd64.ext4 out/incus-agent-box-amd64.erofs work
+# the last line is "PODOS-INCUS-RESULT pass": the canary passes, and bad
+# digest, other arch, other image, missing .deb and no signature each fail
+# with their diagnostic before any change
 ```
 
-## Start condition
+## Done
 
-T-042 is done, and a KVM test machine is free (`docs/maintenance.md`).
+2026-12-08 (partial). New `images/incus/`: `closure.sh` (the build side),
+`incus-offline` (the guest side, in the bundle: `verify`, `install`,
+`check`, `canary`), `preseed.yaml`, `kvm-test.sh` and `guest-test.sh`;
+the profile, the `MANIFEST` format and the exit codes are in
+`images/README.md`. The default `agent-box` does not change.
+
+Measured on a fleet KVM machine (Debian 13, 2 vCPU) with
+`podos-20261205-1ba8863` (`native-x86_64-bzImage` `65f204bf...`,
+`agent-box-amd64.ext4.zst` `90d1235d...`, decompressed `edfd3c4e...`):
+
+* The closure of `incus-base incus-client` against the base and the
+  snapshot `20261201T000000Z`: 16 packages, 24969512 bytes, as in the
+  issue except `libsubid5` and `uidmap` `1:4.17.4-2+deb13u1` (a security
+  update of the snapshot). The fixture `busybox-static` `1:1.37.0-6+b9`
+  adds 955316 bytes. `base-packages-sha256` is `d7ce867c...`, equal to
+  `packages_sha256` of `agent-box-amd64-kvm.json` of the release. A
+  second run gives the same bytes (`incus-agent-box-amd64.erofs`
+  `3941ffd9...`, 36 MB). A base of another image or arch fails with
+  exit 3.
+* `kvm-test.sh` with the static QEMU 11.1.3 of the release, KVM,
+  1.5 GiB, `-nic none`: `PODOS-INCUS-RESULT pass` in 72 s. Negative
+  cases, each before any change: no bundle, no index, a bad signature
+  of `InRelease` (exit 10); a changed byte in `incus-base`, and the same
+  with the changed sum in `MANIFEST` ("not in the signed index") (11);
+  `arch arm64`, `image host`, another `base-packages-sha256` (12); no
+  `libraft0` .deb (13). After them `incus-base` is not installed and
+  `dpkg --audit` is empty. Then `install`: 16 packages unpacked and
+  configured, empty audit, client and server 6.0.4, pool `default`
+  (`dir`), profile with a root disk and no NIC, no TCP listener of
+  `incusd`. The canary: the marker, `uid_map` `0 1000000 1000000000`,
+  only `lo`, `7.3.7-podos`, `security.privileged` false, the instance
+  and the image deleted. A second `install` passes. No QEMU process
+  remains.
+
+Remaining: (1) the release wiring: a job after `images` and `rungs` that
+runs `closure.sh` for each base image and arch, publishes
+`incus-IMAGE-ARCH.erofs` and `.manifest` under `SHA256SUMS` and its
+signature, and runs `kvm-test.sh` when the runner has `/dev/kvm` (the
+runner needs `sqv` and `erofs-utils`); (2) arm64 (no arm64 KVM machine
+was used); (3) the tuple record of T-044 with KVM `qualified` and TCG
+`unqualified`.
 
 # T-049: Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011)
 

@@ -81,3 +81,104 @@ line as `IMAGE-ARCH-RUNG.json`.
 `release.yml` publishes the OCI images on `ghcr.io/podutils/podos/IMAGE` as
 one index of both architectures. The tags are `debian13`, `debian13-ARCH`,
 and the release tag.
+
+## The Incus profile (opt-in)
+
+The Incus profile runs unprivileged Incus containers inside a podos guest
+(GitHub #23). It is an add-on bundle for one base image and one
+architecture. The default `agent-box` does not change: it holds no Incus
+package and no script of the profile. podos builds no Incus (call C5 of
+`docs/decisions.md`): the bundle holds the Debian package closure of the
+pinned snapshot.
+
+| File | Use |
+| --- | --- |
+| `incus/closure.sh` | the build side: resolve, download, check and bundle the closure |
+| `incus/incus-offline` | the guest side, in the bundle: `verify`, `install`, `check`, `canary` |
+| `incus/preseed.yaml` | in the bundle: a `dir` pool `default`, a `default` profile with a root disk and no NIC, no TCP address |
+| `incus/kvm-test.sh`, `incus/guest-test.sh` | the KVM test: the negative cases, install, check and canary in a guest with no NIC |
+
+### Make a bundle
+
+```sh
+zstd -d agent-box-amd64.ext4.zst
+sudo images/incus/closure.sh agent-box-amd64.ext4 agent-box amd64 out
+```
+
+`closure.sh` reads `/etc/podos-image`, `/var/lib/dpkg/status` and
+`/usr/share/keyrings/debian-archive-keyring.pgp` of the base with
+`debugfs` (no mount). It checks the `InRelease` of `trixie`,
+`trixie-updates` and `trixie-security` at the snapshot of `pin.env` with
+the keyring of the base (`sqv`), and each `Packages.xz` against its
+`InRelease`. APT then resolves `incus-base` and `incus-client` with the
+dpkg status of the base and no recommends. Each `.deb` must have the size
+and SHA-256 of the signed index. The outputs are
+`incus-IMAGE-ARCH.erofs` (deterministic), `incus-IMAGE-ARCH.manifest`
+and `SHA256SUMS`. Host packages: `apt sqv curl e2fsprogs xz-utils
+erofs-utils`.
+
+The bundle (directory `podos-incus/`) holds `MANIFEST`, `incus-offline`,
+`preseed.yaml`, `debs/`, `fixture/` (`busybox-static` for the canary) and
+`index/NAME/` (`InRelease`, `Packages.xz`). `MANIFEST` has one record per
+line:
+
+| Line | Fields |
+| --- | --- |
+| `podos-incus-manifest 1` | the format |
+| `image`, `arch` | the base image and its Debian architecture |
+| `base-packages-sha256` | the SHA-256 of the sorted `PACKAGE VERSION` lines of the base: `packages_sha256` of `/usr/lib/podos/verify`, and the SHA-256 of `IMAGE-ARCH.packages.txt` |
+| `base-ext4-sha256` | the SHA-256 of the decompressed ext4 (a record; a booted image changes) |
+| `snapshot`, `roots` | the Debian snapshot and the root packages |
+| `index NAME INRELEASE-SHA256 PACKAGES-SHA256` | one signed index |
+| `deb PACKAGE VERSION ARCH SIZE SHA256 PATH INDEX` | one package of the closure, in APT order |
+| `fixture PACKAGE VERSION ARCH SIZE SHA256 PATH INDEX` | a package of the canary that is not installed |
+| `file SHA256 PATH` | a script of the bundle |
+
+### Use a bundle in a guest
+
+Attach the erofs file as a read-only disk, then as root:
+
+```sh
+mount -t erofs -o ro /dev/vdb /mnt
+/mnt/podos-incus/incus-offline install   # verify, dpkg --unpack, dpkg --configure -a, preseed, check
+/mnt/podos-incus/incus-offline check     # the readiness check and the versions
+/mnt/podos-incus/incus-offline canary    # the BusyBox canary, then delete it
+```
+
+`verify` checks `/etc/podos-image`, `dpkg --print-architecture`, the
+package set of the guest (until the closure is installed), the signature
+of each `InRelease` with the keyring of the guest, and the size and
+SHA-256 of each file against `MANIFEST` and the signed index. `install`
+requires an empty `dpkg --audit` and `incus admin waitready
+--timeout=20`. `check` requires the pool `default` with the driver `dir`,
+a `default` profile with a disk and no NIC, no `core.https_address`, no
+TCP listener of `incusd` and no managed network. `canary` imports a
+tarball image (`metadata.yaml`, a static BusyBox `rootfs/`, a marker),
+starts it with `security.privileged=false`, and requires the marker, an
+`uid_map` from 0 to a nonzero outer UID with at least 65536 IDs, only
+`lo`, and the `uname -r` of the guest. The script never uses the network,
+never calls APT and never makes a privileged container.
+
+| Exit | Diagnostic |
+| --- | --- |
+| 10 | `no signed payload source: ...` (no bundle, no `MANIFEST`, no index, a bad signature) |
+| 11 | `bad digest: ...` (a file is not as in `MANIFEST` or not in the signed index) |
+| 12 | `image mismatch: ...` or `arch mismatch: ...` |
+| 13 | `missing package: ...` |
+| 14 | `dpkg failed: ...` |
+| 15 | `not ready: ...` |
+| 16 | `canary failed: ...` |
+| 64 | usage |
+
+### The KVM test
+
+```sh
+images/incus/kvm-test.sh native-x86_64-bzImage agent-box-amd64.ext4 out/incus-agent-box-amd64.erofs work
+```
+
+It boots a copy of the base with the static QEMU of `qemu.env`, KVM,
+1.5 GiB, `-nic none` and the bundle as a read-only disk. The guest runs
+the negative cases first, then `verify`, `install`, `check`, `canary` and
+a second `install`. The last line must be `PODOS-INCUS-RESULT pass`. The
+profile is qualified on KVM amd64 only. TCG and arm64 are `unqualified`
+until the same test passes on them.
