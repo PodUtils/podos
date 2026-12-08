@@ -1,0 +1,14 @@
+# A test fixture, not part of an image: with podos-cycle-a.service it makes
+# an ordering cycle. images/boot/units.sh --self-test and BOOT_FIXTURE=cycle
+# of images/boot/check.sh add it to a copy of an image; the check must fail.
+[Unit]
+Description=podos test: one half of an ordering cycle
+Wants=podos-cycle-a.service
+After=podos-cycle-a.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+
+[Install]
+WantedBy=multi-user.target

@@ -21,5 +21,6 @@ nano
 kmod
 apt-transport-https
 gnupg
+python3-yaml
 locales
 tzdata

@@ -2283,7 +2283,7 @@ grep CONFIG_EROFS_FS_ZIP_ZSTD=y .work/linux/out/*/config
 **Milestone:** M2
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2343,6 +2343,72 @@ images/boot/check.sh box.ext4 amd64 tcg native-x86_64-bzImage .work/boot
 # the verify line holds "cycles":0 and "failed_mounts":0; the cycle
 # fixture makes the check exit 1
 ```
+
+## Done
+
+2026-12-08, commit b64417f (work) and the commit of this record.
+
+* `podos-swapfile.service`: `After=local-fs-pre.target
+  systemd-remount-fs.service` and `RequiresMountsFor=/var/lib/podos` (the
+  swapfile is `/var/lib/podos/swapfile`), with `DefaultDependencies=no`,
+  `Before=swap.target` and `ConditionVirtualization=vm`. The other podos
+  units (`podos-ssh-keys.service`, `podos-verify.service`) have default
+  dependencies and no cycle.
+* New: `images/boot/units.sh ROOT` runs the `systemd-analyze verify
+  --man=no default.target` of the image in a chroot as root and as the
+  user 1000, and fails on each `Found ordering cycle`; `--self-test` adds
+  the cycle units of `images/boot/fixtures/`. The `smoke` step of
+  `images/build.sh` runs both, and requires empty stdout from
+  `bash -l -c true`, `sh -c true`, `sh -l -c true`, `su - agent -c true`.
+* `verify`: `rung` gets `failed_mounts`, `cycles` (verify as root and as
+  `agent`, and the journal of the boot), `tmp`, `devpts`, `swap_kib`;
+  `kernel` gets `swappiness` and `page_cluster`. The `userland` object is
+  unchanged. `check.sh` fails on a cycle (each rung), a failed mount or a
+  broken `/dev/pts` (machine rungs); `BOOT_FIXTURE=cycle` adds the
+  fixture. `compare.py` checks the same, and for agent-box the swap,
+  `vm.swappiness=100` and `vm.page-cluster=0`
+  (`files/agent/etc/sysctl.d/91-podos-swap.conf`, new: no file set them).
+* `/tmp`: a drop-in of `tmp.mount` caps the tmpfs at 25% of the RAM.
+* `python3-yaml` in `images/layers/base.list`.
+
+Measured on a Debian 13 trixie minbase root (snapshot of `pin.env`,
+systemd 257.13-1~deb13u1) with the podos units:
+`images/boot/units.sh ROOT` gives 2 cycles with the old unit
+(`local-fs.target: Found ordering cycle on tmp.mount/start ... Job
+tmp.mount/start deleted`) and exit 1; with the new unit: no cycle, exit
+codes `root 0,1000:1000 0`, exit 0. `--self-test`: pass.
+
+Measured with the released `agent-box-amd64.ext4.zst` of
+`podos-20261205-1ba8863` (new `verify` written in by debugfs) and the
+kernels `native-x86_64-bzImage` and `uml-linux` of that release:
+
+| Image | Rung | cycles | failed_mounts | tmp | devpts | swap_kib | swappiness | check.sh |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| old units | tcg | 3 | 0 | ext2/ext3 | true | 639852 | 60 | exit 1 |
+| new units | tcg | 0 | 0 | tmpfs | true | 639848 | 100 | exit 0 |
+| new units | uml | 0 | 0 | tmpfs | true | 639848 | 100 | exit 0 |
+| new units | container | 0 | 0 | ext2/ext3 | false | 0 | host | exit 0 |
+| new + fixture | tcg | 3 | - | - | - | - | - | exit 1 |
+| new + fixture | container | 2 | - | - | - | - | - | exit 1 |
+
+With the old unit, `/tmp` is not a tmpfs: systemd drops `tmp.mount`.
+`compare.py container tcg uml` of the new units: `3 rungs agree`, exit 0.
+`images/build.sh agent-box amd64 smoke` on the tree of the new image:
+the 5 quiet shells print nothing, `units.sh: pass`, self-test pass, exit
+0; a `profile.d` file with an `echo` and the old unit give exit 4.
+`sh scripts/check.sh all`: `check: all: pass`.
+
+**Not done yet (the entry stays partial):**
+
+* Prove: `images/build.sh agent-box amd64 all` of this tree, and
+  `images/boot/check.sh` (tcg, uml, container, and the cycle fixture) on
+  its `ext4`. The build waited for the build lock of this host (kernel
+  builds of other workers). The proofs above use the released image with
+  the changed files written in, not a new build: `python3-yaml`, the
+  quiet shells of a new root and the smoke step in a full build are not
+  measured.
+* The kvm rung (this host has no `/dev/kvm`): a KVM test machine
+  (`scripts/test-machine.sh`).
 
 # T-043: The dev profile of agent-box with the check tools of PodUtils (GitHub #21)
 

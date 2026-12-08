@@ -4,10 +4,12 @@
 
     compare.py RUNG.json...
 
-The "userland" object must be the same on each rung. On each machine rung
-(not container) the kernel must show the tuning of podos (zswap on with
-zstd, bbr, fq) and no unit may have failed. Prints one line per rung and
-one per fault.
+The "userland" object must be the same on each rung, and no rung may show
+a systemd ordering cycle. On each machine rung (not container) the kernel
+must show the tuning of podos (zswap on with zstd, bbr, fq), no unit or
+mount may have failed, and /dev/pts must work. On a machine rung of
+agent-box, the swap file must be on, with vm.swappiness 100 and
+vm.page-cluster 0. Prints one line per rung and one per fault.
 
 Exit codes: 0 the rungs agree, 1 a fault, 64 usage.
 """
@@ -30,12 +32,15 @@ def main(argv):
             continue
         u, k, r = d.get("userland", {}), d.get("kernel", {}), d.get("rung", {})
         print(f"compare: {rung}: kernel {k.get('release')}, virt {r.get('virt')}, "
-              f"failed units [{r.get('failed_units', '')}]")
+              f"failed units [{r.get('failed_units', '')}], cycles {r.get('cycles')}, "
+              f"failed mounts {r.get('failed_mounts')}, /tmp {r.get('tmp')}")
         if ref is None:
             ref = (rung, u)
         elif u != ref[1]:
             keys = sorted(x for x in set(u) | set(ref[1]) if u.get(x) != ref[1].get(x))
             faults.append(f"{rung}: the userland differs from {ref[0]} in {', '.join(keys)}")
+        if r.get("cycles") != 0:
+            faults.append(f"{rung}: ordering cycles: {r.get('cycles')!r}, not 0")
         if rung != "container":
             want = {"zswap": "Y", "compressor": "zstd", "tcp_cc": "bbr", "qdisc": "fq"}
             for key, val in want.items():
@@ -43,6 +48,16 @@ def main(argv):
                     faults.append(f"{rung}: kernel {key} is {k.get(key)!r}, not {val!r}")
             if r.get("failed_units"):
                 faults.append(f"{rung}: failed units: {r['failed_units']}")
+            if r.get("failed_mounts") != 0:
+                faults.append(f"{rung}: failed mounts: {r.get('failed_mounts')!r}, not 0")
+            if r.get("devpts") is not True:
+                faults.append(f"{rung}: /dev/pts does not work (devpts {r.get('devpts')!r})")
+            if u.get("image") == "agent-box":
+                for key, val in {"swappiness": "100", "page_cluster": "0"}.items():
+                    if k.get(key) != val:
+                        faults.append(f"{rung}: vm {key} is {k.get(key)!r}, not {val!r}")
+                if not isinstance(r.get("swap_kib"), int) or r["swap_kib"] <= 0:
+                    faults.append(f"{rung}: no swap (swap_kib {r.get('swap_kib')!r})")
     for f in faults:
         print(f"compare: {f}")
     if not faults:
