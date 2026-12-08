@@ -2197,10 +2197,34 @@ architecture of the target, not of the build host. The deb step fails
 when an ELF file of the headers package is not static. Measured on the
 session host: `kernels/linux/build.sh native-x86_64 all` passed, the 8
 programs pass `scripts/check-static.sh`, and the bzImage and the image
-package keep their sha256 (`65f204bf...`, `ccd67d8b...`). Not run:
-`native-arm64` (a cross build: its headers package held x86-64 programs
-before this patch) and `pvm-host`. Next: build both, then compare the
-headers package of the next release with a local build.
+package keep their sha256 (`65f204bf...`, `ccd67d8b...`).
+
+2026-12-08: the `native-arm64` cross build stopped in `binary-headers`
+with `.extmod-tools/tools/bpf/resolve_btfids/libbpf/staticobjs//fixdep:
+Exec format error` (also CI run 47983435195). The tools build runs its
+own fixdep, and `EXTMOD_HOSTCC` built it for the target. Patch `0008`
+(`pvm-730/0004`) now gives the tools build a wrapper as HOSTCC: it
+builds `fixdep.c` and `fixdep-in.o` with the HOSTCC of kbuild (for the
+build host; this fixdep is not in the package) and all else with
+`EXTMOD_HOSTCC`. `HOSTARCH=$SRCARCH` gives the uapi headers of the
+target to objtool and resolve_btfids. Measured on the session host:
+
+* `kernels/linux/build.sh pvm-host all` passed (boot check, `kvm-pvm.ko`
+  loaded). `scripts/check-static.sh` passed on 9 programs:
+  mdp, modpost, tracepoint-update, sorttable, kallsyms, asn1_compiler,
+  fixdep, objtool and resolve_btfids.
+  `linux-headers-7.3.6-podos-pvm_7.3.6-podos-pvm-1_amd64.deb`: sha256
+  `e01d90ddf41e3bbedd6443735627eda27f5b80ee2d6601737f01372c5836cece`.
+* `kernels/linux/build.sh native-arm64 all` from an empty build tree
+  passed. `scripts/check-static.sh` passed on 7 aarch64 programs (the
+  list above without mdp and objtool; arm64 has no objtool).
+  `linux-headers-7.3.7-podos_7.3.7-podos-1_arm64.deb`: sha256
+  `9bd3b786f983af383c0263a7413e73fadd4692c7f5654882c07eee7ae62cf899`.
+  An earlier build of the same tree on the same host gave the same
+  sha256 for the headers package and for `Image` (`cac52000...`).
+
+Remains: compare the headers packages of the next release (CI) with
+these local builds of `native-x86_64`, `native-arm64` and `pvm-host`.
 
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
 
@@ -3064,4 +3088,44 @@ are not measured.
 kernels/linux/build.sh native-x86_64 config
 grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
 # the pod-lab test lab passes in a guest of the next release (podvm)
+```
+
+# T-051: The build-id of msm.ko changes between two builds of native-arm64
+
+**Source:** the T-040 builds of `native-arm64` on the session host
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Two builds of `native-arm64` from the same tree on the same host give two
+`linux-image` packages (`4b4160d5...` and `12905d5d...`). The kernel
+build must give the same bytes each time (T-006).
+
+## Premise
+
+Measured on 2026-12-08: only `msm.ko` differs, and only in its 20-byte
+`.note.gnu.build-id`. The stripped module is the same in other bytes.
+The build-id hashes the module before the strip, so an input of its
+debug data (a path that no prefix map covers, or a generated header of
+the msm driver) changes between the builds. The headers package and
+`Image` are the same in both builds.
+
+## Approach
+
+1. Build `native-arm64` two times and keep the unstripped
+   `drivers/gpu/drm/msm/msm.ko` of each.
+2. Compare their `.debug_str`, `.debug_line` and `.debug_info`
+   (`llvm-dwarfdump`, `diffoscope`), and find the input that changes.
+3. Fix it with a prefix map or a kernel patch (vendoring ruling: fix
+   locally, with a reproducer in the patch header).
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-arm64 all   # two times, empty build trees
+sha256sum .work/linux/out/native-arm64/linux-image-*.deb
 ```

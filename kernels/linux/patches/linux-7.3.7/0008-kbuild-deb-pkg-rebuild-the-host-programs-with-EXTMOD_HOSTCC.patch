@@ -8,13 +8,19 @@ for the wrong architecture. With EXTMOD_HOSTCC set, rebuild each of them,
 objtool and resolve_btfids too, with that compiler. EXTMOD_HOSTPKG_CONFIG
 names the pkg-config that finds its libelf.
 
-Reproducer: build the headers package of native-x86_64 with
-kernels/linux/build.sh and run scripts/check-static.sh on each ELF file
-in it; without this patch tools/objtool/objtool has PT_INTERP.
+The tools build runs its own fixdep. A wrapper builds that fixdep with
+HOSTCC, for the build host; it is not in the package. HOSTARCH=SRCARCH
+gives the uapi headers of the target to objtool and resolve_btfids.
+
+Reproducer: build the headers package of native-x86_64 and of
+native-arm64 with kernels/linux/build.sh and run scripts/check-static.sh
+on each ELF file in it. Without this patch tools/objtool/objtool of
+native-x86_64 has PT_INTERP. Without the fixdep wrapper the native-arm64
+build stops with "fixdep: Exec format error".
 ---
 --- a/scripts/package/install-extmod-build
 +++ b/scripts/package/install-extmod-build
-@@ -72,4 +72,33 @@
+@@ -72,4 +72,47 @@
  	rm -f "${destdir}/scripts/Kbuild"
  fi
  
@@ -33,7 +39,21 @@ in it; without this patch tools/objtool/objtool has PT_INTERP.
 +	"${MAKE}" run-command KBUILD_RUN_COMMAND='+$(MAKE) HOSTCC="'"${EXTMOD_HOSTCC}"'" VPATH= srcroot=. $(build)='"$(realpath --relative-to=. "${destdir}")"/scripts
 +	rm -f "${destdir}/scripts/Kbuild"
 +
++	# The tools build runs its own fixdep: build that one for the build
++	# host with HOSTCC (it is not in the package). HOSTARCH: the uapi
++	# headers and the arch code of the target, not of the build host.
 +	tmp="$(realpath "${destdir}")/.extmod-tools"
++	mkdir -p "${tmp}"
++	cat > "${tmp}/hostcc" <<-EOF
++	#!/bin/sh
++	for a; do
++		case "\$a" in
++		*fixdep.c|*fixdep-in.o) exec ${HOSTCC} "\$@" ;;
++		esac
++	done
++	exec ${EXTMOD_HOSTCC} "\$@"
++	EOF
++	chmod +x "${tmp}/hostcc"
 +	progs=
 +	[ ! -e "${destdir}/tools/objtool/objtool" ] || progs="objtool/objtool"
 +	[ ! -e "${destdir}/tools/bpf/resolve_btfids/resolve_btfids" ] ||
@@ -41,7 +61,7 @@ in it; without this patch tools/objtool/objtool has PT_INTERP.
 +	for p in ${progs}; do
 +		mkdir -p "${tmp}/tools"
 +		"${MAKE}" -s O="${tmp}" subdir=tools -C "${srctree}/tools" "${p%/*}" \
-+			HOSTCC="${EXTMOD_HOSTCC}" HOSTPKG_CONFIG="${EXTMOD_HOSTPKG_CONFIG:-${HOSTPKG_CONFIG}}"
++			HOSTCC="${tmp}/hostcc" HOSTARCH="${SRCARCH}" HOSTPKG_CONFIG="${EXTMOD_HOSTPKG_CONFIG:-${HOSTPKG_CONFIG}}"
 +		cp "${tmp}/tools/${p}" "${destdir}/tools/${p}"
 +	done
 +	rm -rf "${tmp}"
