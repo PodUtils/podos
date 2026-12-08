@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: 0BSD
+# A UML vector interface (vec0, vec1, ...): DHCP and an IPv6 router
+# advertisement. The switch or the host side of the transport answers.
+[Match]
+Name=vec*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+
+[DHCPv4]
+UseDNS=yes

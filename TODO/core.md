@@ -3604,7 +3604,7 @@ unshare --map-root-user -nm sh -c 'ip tuntap add umltap0 mode tap && \
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3641,11 +3641,8 @@ base files are `podos-ssh-keys.service` (host keys at first boot),
 `systemd`, `openssh-server`, `iproute2` and `sudo`; it does not list
 `systemd-resolved` or `libpam-systemd`. The `podos.verify` command-line key
 (`images/boot/check.sh`) is the only boot key of the image. The 127.0.1.1
-line names `podos`, so a changed hostname breaks it. Not measured: the
-cause of the `user@0.service` failure. The unit may fail on a missing
-cgroup, a missing `/run/user/0` mount option, or a PAM module; the UML
-kernel config (`kernels/linux/fragments/uml.config`) is a candidate cause
-too. The `bess` or `tap` transport that carries the network is T-053.
+line names `podos`, so a changed hostname breaks it. The cause of the
+`user@0.service` failure is measured (see Done). The `bess` or `tap` transport that carries the network is T-053.
 
 ## Approach
 
@@ -3675,6 +3672,44 @@ images/boot/check.sh uml amd64 OUT        # systemd is running, no failed unit
 # a seed with name=box1: hostname prints box1 and sudo prints no warning
 ```
 
+## Done
+
+Diagnosis of ask 1 (measured 2026-12-08 on `podos-20261208-766fa28`,
+`uml-smp-linux seccomp=on ncpus=2 mem=1G rw`, a COW overlay, console on
+`con9` with `systemd.debug_shell=1`):
+
+1. The cause is in the image, not in the UML kernel. The image has no
+   `libpam-systemd`: `/usr/lib/x86_64-linux-gnu/security/pam_systemd.so`
+   does not exist, and `common-session` has no `pam_systemd.so` line.
+   `systemctl start user@0` (debug level through a drop-in) logs
+   `PAM unable to dlopen(pam_systemd.so)`, then
+   `Trying to run as user instance, but $XDG_RUNTIME_DIR is not set`, then
+   `ERRNO=49` and `EXIT_STATUS=1`. The user manager exits with status 1,
+   and `is-system-running` prints `degraded`. The default journal level
+   hides these lines.
+2. Proof of the fix on a copy of the image: `pam_systemd.so` from
+   `libpam-systemd_257.13-1~deb13u1` and the `common-session` line
+   `session optional pam_systemd.so` give `user@0.service` `active`,
+   `Startup finished in 1.127s`, no failed unit, `running`.
+3. The root file system must be mounted `rw` (the `rw` kernel key): with
+   no `rw`, `systemd-logind` fails with `STATE_DIRECTORY` and sshd has no
+   host keys. This is a caller fact, not an image defect.
+4. Changes in the tree: `libpam-systemd` and `libnss-myhostname` in
+   `images/layers/base.list`; `images/hooks/customize.sh` (step `base`)
+   fails if `common-session` has no `pam_systemd.so`, ensures `myhostname`
+   in the `hosts:` line of `nsswitch.conf`, drops the `127.0.1.1 podos`
+   line of `/etc/hosts` (nss-myhostname resolves the current hostname), and
+   enables `systemd-networkd.service`. `images/files/base/etc/systemd/network/10-podos-vec.network`
+   matches `Name=vec*` with `DHCP=yes` and `IPv6AcceptRA=yes`.
+   `systemd-networkd` starts under UML (`networkctl list` works).
+5. Not yet proved: a rebuilt image (`images/build.sh agent-box amd64 OUT`,
+   which needs a host with network), the `libnss-myhostname` and
+   `nsswitch.conf` result, DHCP on a real `vec0` (needs the transport of
+   T-053), and a DNS resolver (networkd has no `systemd-resolved` here, so
+   the DHCP DNS servers do not reach `resolv.conf`).
+
+Remaining: Approach steps 2, 4 (resolver) and 5, and the Prove commands on
+a rebuilt image. The seed design stays.
 
 # T-055: The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34)
 

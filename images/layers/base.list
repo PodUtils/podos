@@ -1,5 +1,7 @@
 systemd
 systemd-sysv
+libpam-systemd
+libnss-myhostname
 udev
 dbus
 ca-certificates

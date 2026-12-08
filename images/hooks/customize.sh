@@ -22,6 +22,8 @@ root="${2:-}"
 # installer writes it into its manifests, and the build step removes it.
 root=$(cd "$root" && pwd -P)
 
+die() { echo "customize: $*" >&2; exit 1; }
+
 # copy_files LAYER: the files of images/files/LAYER into ROOT, owner root.
 copy_files() {
 	(cd "$here/files/$1" && find . -type d | sort | while read -r d; do
@@ -44,12 +46,23 @@ base)
 	copy_files base
 	enable_unit podos-ssh-keys.service multi-user.target
 	enable_unit podos-verify.service multi-user.target
+	# networkd only configures the links that a .network file names (vec*).
+	enable_unit systemd-networkd.service multi-user.target
+	# user@UID.service needs pam_systemd.so (it sets XDG_RUNTIME_DIR).
+	grep -q pam_systemd.so "$root/etc/pam.d/common-session" ||
+		die "libpam-systemd did not add pam_systemd.so to common-session"
+	# nss-myhostname resolves the current hostname, so /etc/hosts needs no
+	# line for it and a changed hostname does not break sudo.
+	grep -Eq '^hosts:.*myhostname' "$root/etc/nsswitch.conf" ||
+		sed -i -E 's/^(hosts:[[:space:]]+files)/\1 myhostname/' "$root/etc/nsswitch.conf"
+	grep -Eq '^hosts:.*myhostname' "$root/etc/nsswitch.conf" ||
+		die "nsswitch.conf has no myhostname entry"
 	# No host keys, no machine id: each machine makes its own at first boot.
 	rm -f "$root"/etc/ssh/ssh_host_*
 	: >"$root/etc/machine-id"
 	rm -f "$root/var/lib/dbus/machine-id"
 	echo podos >"$root/etc/hostname"
-	printf '%s\n' "127.0.0.1	localhost" "127.0.1.1	podos" "::1	localhost ip6-localhost ip6-loopback" \
+	printf '%s\n' "127.0.0.1	localhost" "::1	localhost ip6-localhost ip6-loopback" \
 		"ff02::1	ip6-allnodes" "ff02::2	ip6-allrouters" >"$root/etc/hosts"
 	# mmdebstrap copies the resolv.conf of the build host: that breaks
 	# reproducibility and leaks the host. The runtime supplies DNS.
