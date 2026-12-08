@@ -2201,3 +2201,555 @@ package keep their sha256 (`65f204bf...`, `ccd67d8b...`). Not run:
 `native-arm64` (a cross build: its headers package held x86-64 programs
 before this patch) and `pvm-host`. Next: build both, then compare the
 headers package of the next release with a local build.
+
+# T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
+
+**Source:** GitHub #24 (Azathothas)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The published `uml-smp-bbr3-linux` of `podos-20261205-1ba8863` cannot
+mount the published `alpine.erofs` of the same release. The kernel logs
+`erofs (device ubda): algorithm 3 isn't enabled on this kernel`, and
+`mount -t erofs` fails with `Operation not supported`. Algorithm 3 is
+EROFS Zstd. The issue asks: enable the decoder where the release declares
+the pair, and measure the cost in size and boot time; or publish a
+compatible image and declare the old pair unsupported. Do not substitute
+a different image and call the pair passing. Add a bounded release check
+that mounts the actual published compressed image, reads `/etc/os-release`
+and runs a command from it. Keep the LZ4 path as a control. Add an
+incompatible negative fixture with a named diagnostic and no leaked UML
+process. An entry in `/proc/filesystems` does not prove a decoder. Record
+the compression of each image and the decoders of each kernel per tuple
+(T-044).
+
+## Premise
+
+Measured on 2026-12-08 in the configs of `podos-20261205-1ba8863`:
+`EROFS_FS_ZIP=y` and `EROFS_FS_ZIP_ZSTD` not set on all 11 targets with
+EROFS (`native-*`, `pvm-guest`, `tcg-*`, `uml*`). `EROFS_FS_ZIP_LZMA=y` on
+`native-*`, `pvm-guest` and `uml*`, not set on `tcg-*`.
+`EROFS_FS_ZIP_DEFLATE` is not set on any target. `pvm-host` has no EROFS
+(T-047). `kernels/linux/fragments/guest.config` and
+`kernels/linux/fragments/uml.config` set only `EROFS_FS` and
+`EROFS_FS_ZIP`. The images of the release use two algorithms:
+`images/build.sh` makes `IMAGE-ARCH.erofs` with `-zlz4hc`; the unkernel
+distro images (`alpine.erofs`, `debian.erofs`, made by
+`pithings/unkernel:guest/lib/image.sh` at the pin of
+`kernels/unkernel/pin.env`) use `KW_EROFS_COMPRESS=zstd,level=15`.
+`images/boot/check.sh` boots UML from the ext4 image, and
+`kernels/linux/boot/init.c` only reads `/proc/filesystems`: no release
+check mounts an erofs image on a Linux target. Not measured: the size and
+boot cost of the decoder, and the runtime result on targets other than
+`uml-smp-bbr3`.
+
+## Approach
+
+1. Set `CONFIG_EROFS_FS_ZIP_ZSTD=y` in `guest.config` and `uml.config`
+   (`check_config` of `kernels/linux/build.sh` then locks it). Set
+   `EROFS_FS_ZIP_LZMA=y` on `tcg-*` too, so each EROFS target decodes
+   LZ4, LZMA and Zstd. Leave DEFLATE off: no published image uses it.
+2. Record the bzImage and UML size before and after in BUILDINFO.
+3. Add a mount check for UML: an initramfs `/init` mounts the published
+   `alpine.erofs` read-only from `ubd0r=`, with a tmpfs upper in an
+   overlay, reads `/etc/os-release`, runs `/bin/busybox true` from it in
+   a chroot, and powers off under a timeout. Run it on the LZ4
+   `agent-box-amd64.erofs` too as the control. Check that both lower
+   files keep their SHA-256.
+4. Negative fixture: an erofs image with an algorithm that the kernel
+   lacks (DEFLATE). The check expects the kernel line
+   `algorithm N isn't enabled`, prints a named diagnostic, and finds no
+   UML process left (`pgrep` of the run).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp-bbr3 all
+kernels/linux/build.sh native-x86_64 all
+grep CONFIG_EROFS_FS_ZIP_ZSTD=y .work/linux/out/*/config
+# the UML mount check: alpine.erofs and agent-box-amd64.erofs pass, the
+# DEFLATE fixture fails with the named diagnostic
+```
+
+# T-042: The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21)
+
+**Source:** GitHub #21 (Azathothas)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+On `agent-box:debian13` of `podos-20261205-1ba8863` under KVM, systemd
+finds the cycle `tmp.mount -> local-fs.target -> podos-swapfile.service
+-> swap.target -> tmp.mount`. It breaks the cycle by dropping a job (often
+`tmp.mount`), and `systemd-analyze verify` fails, also for unrelated
+units. The issue asks: order `podos-swapfile.service` after
+`local-fs-pre.target` and `systemd-remount-fs.service` with
+`RequiresMountsFor=/var/lib/podos`, and keep the swapfile (RAM size, at
+most 4 GiB), earlyoom, zswap with zstd, `vm.swappiness=100` and
+`vm.page-cluster=0`. Make `/tmp` (or a bounded disk `/tmp`) and `/dev/pts`
+work under systemd PID 1. Make `systemd-analyze verify` pass as root and
+as `agent` (uid 1000). Make `bash -l -c` and `sh -c` print no banner. Add
+`systemd-analyze verify` (zero cycles, zero failed mounts) to the verify
+line and to `images/boot/check.sh`. Add `python3-yaml` to the base image.
+
+## Premise
+
+Read on 2026-12-08:
+`images/files/agent/etc/systemd/system/podos-swapfile.service` has
+`DefaultDependencies=no`, `After=local-fs.target`, `Before=swap.target`
+and `WantedBy=swap.target`. The upstream systemd `tmp.mount` has
+`DefaultDependencies=no`, `After=swap.target` and
+`Before=local-fs.target`, which closes the cycle (read from the unit
+text, not measured in the image). `images/files/base/usr/lib/podos/verify`
+reports only `systemctl --failed`; `images/boot/check.sh` accepts any
+verify line. `images/layers/base.list` and `images/layers/build.list`
+hold no `python3-yaml`. `images/files/base/etc/sysctl.d/90-podos.conf`
+holds the sysctl values. Not measured: the state of `/dev/pts` and
+`/tmp` on each rung, and the output of a non-interactive login shell.
+
+## Approach
+
+1. Change the ordering of `podos-swapfile.service` as the issue asks.
+2. Keep `/tmp` a tmpfs with a `size=` cap in a drop-in of `tmp.mount`
+   (for example 25% of RAM), so that a large Rust build does not fill
+   the RAM. Record the choice in the image notes.
+3. In `verify`: add `"cycles"` (the count of `ordering cycle` lines of
+   `systemd-analyze verify default.target`, run as root and as `agent`,
+   and of the journal of the boot), `"failed_mounts"`, `"tmp"` (the
+   type of `/tmp`) and `"devpts"` (`/dev/ptmx` opens). In `images/boot/check.sh`: fail on a machine
+   rung when `cycles` or `failed_mounts` is not 0, or `devpts` is not
+   true.
+4. Run `bash -l -c true` and `sh -c true` as `agent` in the smoke step
+   of `images/build.sh` and require empty stdout.
+5. Add `python3-yaml` to `images/layers/base.list`.
+6. A negative test: a unit file with a cycle in a test copy of the
+   image makes `images/boot/check.sh` fail.
+
+## Prove
+
+```sh
+images/build.sh agent-box amd64 all
+zstd -d .work/images/out/agent-box-amd64/agent-box-amd64.ext4.zst -o box.ext4
+images/boot/check.sh box.ext4 amd64 tcg native-x86_64-bzImage .work/boot
+# the verify line holds "cycles":0 and "failed_mounts":0; the cycle
+# fixture makes the check exit 1
+```
+
+# T-043: The dev profile of agent-box with the check tools of PodUtils (GitHub #21)
+
+**Source:** GitHub #21 (Azathothas)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+The `agent-box` image lacks the tools that the script
+scripts/agent/check.sh of podcrates, podvm, podssh, podnet and podos
+needs, so each session installs packages at run time. The issue asks for a `dev` profile
+(`agent-box:dev`) that keeps the default `agent-box` lean and holds:
+rustup 1.29.3 with the pinned 1.99.1 toolchain (clippy, rustfmt, honoring
+`rust-toolchain.toml`) and the targets `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`; zig and cargo-zigbuild (aligned with
+`PodUtils/static-pkgs#20`); cargo-deny; shellcheck; actionlint; groff;
+mandoc; python3 with `python3-yaml`; systemd; dash; busybox-static; cpio;
+clang; lld; musl-tools; openssl; tmux; node; qemu-img. Publish it as OCI
+(`ghcr.io/podutils/podos/agent-box:dev-*` and `.oci.tar`), erofs and
+`ext4.zst` for amd64 and arm64, in `SHA256SUMS`, the release index and the
+set descriptors (T-044), with Sigstore provenance. It holds zero operator
+keys, host credentials or fleet configuration. Acceptance: the command
+podvm box -- sh scripts/agent/check.sh passes in each repository with
+zero packages installed at run time.
+
+## Premise
+
+Read on 2026-12-08: `images/build.sh` accepts the images `agent-box` and
+`host` only, with the layers base, build and LEAF. The `build` step of
+`images/hooks/customize.sh` installs the GNU Rust tarball of
+`images/pin.env` (1.99.1) into `/usr/local` with the host `rust-std`
+only: no rustup and no musl target. `images/layers/build.list` holds
+`shellcheck` from Debian; `images/layers/agent.list` is empty.
+`kernels/toolchain.env` pins zig 0.16.0. `.github/workflows/release.yml`
+builds and pushes the images `agent-box` and `host`. Not measured: the
+size of the dev layer, and which tools static-pkgs publishes with a
+SHA-256 pin.
+
+## Approach
+
+1. Add the leaf `dev` on top of `agent`: a new list
+   images/layers/dev.list (the Debian packages) and a `dev` hook in
+   `images/hooks/customize.sh` that installs the pinned static programs (zig, cargo-zigbuild, cargo-deny, actionlint,
+   node) by SHA-256 from `images/pin.env`, preferring the static-pkgs
+   releases.
+2. Install rustup by SHA-256 to `/usr/local` with `RUSTUP_HOME` and
+   `CARGO_HOME` readable by `agent`, offline from the pinned dist files,
+   and add the two musl `rust-std` components.
+3. Run `customize.sh agent` before `dev`. `images/tools/trustcheck.py`
+   checks the dev root with the rules of `agent-box`: no key, no
+   credential.
+4. Add `agent-box-dev` to the matrix of `images.yml`, the rungs and the
+   ghcr push of `release.yml`.
+5. A smoke test: each tool prints its version, and
+   `cargo build --target x86_64-unknown-linux-musl` of a test crate gives
+   a static program.
+
+## Prove
+
+```sh
+images/build.sh agent-box-dev amd64 all
+images/build.sh agent-box-dev arm64 all
+python3 -I images/tools/trustcheck.py .work/images/amd64/root-agent-box-dev.tar agent-box
+```
+
+## Start condition
+
+T-042 is done (the dev profile takes its base fixes).
+
+# T-044: Image manifests, a release index and per-arch set digests (GitHub #22)
+
+**Source:** GitHub #22 (Azathothas)
+**Category:** release
+**Milestone:** M3
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A consumer of a release (`podvm box`, `.podvm.toml`, `podinit replace`,
+the hosted sessions of podcrates) reads the GitHub Releases API, parses
+the tag, matches file names and pins several SHA-256 digests by hand. The
+issue asks for: `IMAGE-ARCH-artifact.json` for each image (`agent-box`,
+`agent-box:dev`, `host`) with `oci.tar`, `erofs`, `ext4.zst`, the ghcr.io
+OCI digest, `packages.txt`, `BUILDINFO.txt`, the trust class
+(`trusted_host` or `untrusted_sandbox`) and the supported rungs; a
+`release-index.json` in the schema of `pod_release::index::Index`
+(`PodUtils/podcrates#308`); per-arch set descriptors that map
+`(profile, rung, arch)` to a kernel, a rootfs format (`oci`, `erofs`,
+`ext4.zst`), an init mode (`podvm` or `image`) and command line hints
+(console, PVM notes), each with one deterministic SHA-256 set digest.
+`SHA256SUMS` and its signature cover each file. GitHub #24 adds: each
+tuple records the compression of the root image and the decoders of the
+kernel, so a consumer fails early with a named incompatibility.
+
+## Premise
+
+Read on 2026-12-08: `kernels/release-assets.sh` copies the files of each
+kernel build with the prefix `TARGET-`, writes `RELEASE-NOTES.md` and one
+`SHA256SUMS`. `kernels/linux/artifact.py` and `hypervisors/artifact.py`
+write `TARGET-artifact.json` and `NAME-ARCH-artifact.json` (schema
+`podos-artifact-1`, `kernels/README.md`). `images/build.sh` (step `dist`)
+writes `IMAGE-ARCH.oci.tar`, `.erofs`, `.ext4.zst`, `.packages.txt`,
+`.BUILDINFO.txt` and a `SHA256SUMS`, but no manifest. The release has no
+index and no set descriptor. `PodUtils/podcrates#308` (open on
+2026-12-08) extends `Manifest` and `Index` with image formats and sets;
+GitHub #16 (COORD-010) and `PodUtils/podcrates@T-2279` track the
+manifest. The erofs compression is `lz4hc` for the podos images and Zstd
+for the unkernel images (T-041).
+
+## Approach
+
+1. A new program images/artifact.py writes `IMAGE-ARCH-artifact.json` in the
+   schema that #308 fixes, with the erofs algorithm (read from the
+   superblock) and the trust class.
+2. A release step after `hypervisors/artifact.py` writes
+   `release-index.json` and `set-ARCH-artifact.json`. A set digest is the
+   SHA-256 of the canonical JSON (sorted keys, no spaces) of the set
+   without its digest field. Each tuple names the kernel decoders (from
+   the `TARGET-config` asset: `EROFS_FS_ZIP_*`) and the image algorithm.
+   A tuple whose image needs a decoder that the kernel lacks is not
+   written; the step fails.
+3. Hash the index and the set files into `SHA256SUMS` before the
+   signature.
+4. Test the digest with a table: the same input gives the same digest;
+   a change of one file hash, rung or format gives a new digest.
+
+## Prove
+
+```sh
+python3 -I images/artifact.py --self-test
+# on a release: verify release-index.json with pod-release of the pinned
+# podcrates tag, and recompute each set digest
+scripts/verify-release.sh TAG
+```
+
+## Start condition
+
+`PodUtils/podcrates#308` fixes the schema of the image manifest, the
+index and the sets in a tagged release of podcrates.
+
+# T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
+
+**Source:** GitHub #22 (Azathothas)
+**Category:** release
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The keyless cosign signature of `SHA256SUMS` names the identity
+of `.github/workflows/release.yml` at `refs/heads/main`.
+`pod_release::index::Index::signed_as` (`PodUtils/podcrates#308`) parses
+only `@refs/tags/<TAG>`. The issue asks podos either to sign at the tag
+(as podcrates and static-pkgs do), or to agree with pod-release on
+`@refs/heads/main` plus a check of the commit.
+
+## Premise
+
+Read on 2026-12-08: `.github/workflows/release.yml` runs on
+`workflow_dispatch` of `main`. The publish job computes the tag
+(`podos-YYYYMMDD-SHA7`), signs with `cosign sign-blob` and checks with
+`--certificate-identity ...release.yml@$GITHUB_REF` (that is
+`refs/heads/main`). Then `gh release create --target $SRC_SHA` makes the
+tag. So the tag does not exist when the signature is made.
+`scripts/verify-release.sh` checks the identity `@refs/heads/main`. The
+`from_run` input of `release.yml` already publishes the artifacts of an
+earlier run without a build. An event of the `GITHUB_TOKEN` does not
+start a workflow run, but a `workflow_dispatch` does.
+
+## Approach
+
+Decision proposed: sign at the tag, because pod-release parses that form
+and it binds the signature to one release.
+
+1. In the run on `main`, after the gates pass: make the tag at
+   `SRC_SHA` (`gh api repos/.../git/refs`), then dispatch `release.yml`
+   with `--ref TAG` and `from_run` set to this run. Do not sign in this
+   run.
+2. In the run on the tag: take the tag from `GITHUB_REF_NAME`, check
+   that `SRC_SHA` of `from_run` is the commit of the tag, sign, and
+   create the release. The identity is
+   `release.yml@refs/tags/TAG`.
+3. `scripts/verify-release.sh` checks `@refs/tags/TAG`; for a tag made
+   before this change it checks `@refs/heads/main` and says so.
+4. Record the identity in `docs/maintenance.md` and in COORD-010
+   (GitHub #16) for pod-release.
+
+## Prove
+
+```sh
+gh workflow run release.yml --ref main
+scripts/verify-release.sh NEW_TAG    # "the signature ... holds (release.yml at refs/tags/NEW_TAG)"
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/PodUtils/podos/.github/workflows/release.yml@refs/tags/NEW_TAG" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+# T-046: A latest index pointer at a fixed URL (GitHub #22)
+
+**Source:** GitHub #22 (Azathothas)
+**Category:** release
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A consumer cannot find the current release of podos without the GitHub
+Releases API and the tag form. The issue asks for a fixed-URL `latest`
+pointer that names the current signed release tag, the SHA-256 of its
+`release-index.json`, the URLs of `SHA256SUMS` and
+`SHA256SUMS.sigstore.json`, and the per-arch set digests. `podvm box`
+resolves `latest`, verifies the release with pod-release, caches it, and
+writes the pinned set digest.
+
+## Premise
+
+Read on 2026-12-08: `.github/workflows/release.yml` makes each release a
+prerelease with an immutable tag. No floating tag, asset or page names
+the newest release. The index and the set digests come from T-044, the
+tag signature from T-045. `PodUtils/podcrates#308` asks pod-release for
+a resolver of a fixed `latest` pointer.
+
+## Approach
+
+1. The pointer is only a hint: a consumer trusts the signed release that
+   it names, not the pointer. Write `latest.json` (tag, index SHA-256,
+   the two URLs, the set digests) after the release is created.
+2. Publish it at one fixed URL: a release with the floating tag
+   `latest` whose only asset is `latest.json`, replaced with
+   `gh release upload --clobber`. The URL is
+   `https://github.com/PodUtils/podos/releases/download/latest/latest.json`.
+3. `scripts/verify-release.sh latest` resolves the pointer, checks that
+   the named release verifies and that the index SHA-256 and the set
+   digests agree.
+
+## Prove
+
+```sh
+curl -qfsSL https://github.com/PodUtils/podos/releases/download/latest/latest.json
+scripts/verify-release.sh latest
+```
+
+## Start condition
+
+T-044 and T-045 are done.
+
+# T-047: Kernel built-in guarantees and the VPS boot drivers (GitHub #22)
+
+**Source:** GitHub #22 (Azathothas)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The issue asks to lock these items in CI: the guest drivers 9p,
+9pnet_virtio, virtiofs, overlay, fuse, vsock with its virtio transport,
+erofs, ext4, virtio_blk, virtio_net and virtio_console built in (`=y`)
+on `native-*`, `pvm-guest` and `tcg-*`, proven at boot with no module
+loaded; `CONFIG_IKCONFIG=y` and `CONFIG_IKCONFIG_PROC=y` on `native-*`,
+`pvm-guest` and `tcg-*`, so that pod-guest reads the config of a lone
+kernel file; e1000, e1000e, ata_piix, ahci, sd_mod and nvme built in on
+`native-*` and `pvm-host`; zswap with zstd (`CRYPTO_ZSTD=y`), THP
+`madvise`; no `zswap.zpool=` on a command line; BBRv1 and FQ by default,
+BBRv3 opt-in only, never `ipv6.disable=1`; `kvm-pvm` in
+`KVM_SUB_MODULES` of a 7.x `pvm-host`; the `pti=off` and `nokaslr` host
+notes in `pvm-host-artifact.json`. The issue also names `pvm-host`:
+`FUSE_FS`, `OVERLAY_FS` and `VSOCKETS` are `=m`, and 9p, virtiofs and
+erofs are not set by a podos fragment. Study an optional small static
+initramfs shim for a single-file erofs plus overlay boot.
+
+## Premise
+
+Measured on 2026-12-08 in the `TARGET-config` assets of
+`podos-20261205-1ba8863`. Met:
+
+* Each guest driver of the list is `=y` on `native-*`, `pvm-guest` and
+  `tcg-*` (`kernels/linux/fragments/guest.config`, which also locks them
+  through `check_config`).
+* `ZSWAP=y`, `ZSWAP_COMPRESSOR_DEFAULT_ZSTD=y`, `CRYPTO_ZSTD=y`,
+  `DEFAULT_BBR=y`, `DEFAULT_FQ=y` and THP `madvise` on each target; BBRv3
+  only on `uml-smp-bbr3`. No file of the tree writes `zswap.zpool=` or
+  `ipv6.disable`.
+* Kernel patch `pvm-730/0001` adds `kvm-pvm` to `KVM_SUB_MODULES`;
+  `pvm-host` has `KVM_PVM=m`.
+* `native-x86_64` and `pvm-host` have `E1000`, `E1000E`, `ATA_PIIX`,
+  `SATA_AHCI`, `BLK_DEV_SD` and `BLK_DEV_NVME` `=y`, from the defconfig
+  and `host.config`: no fragment locks the first five.
+
+Gaps:
+
+* `IKCONFIG` is set only on `native-arm64` and `uml*`.
+* `native-arm64`: `E1000` and `E1000E` are `=m`, `ATA_PIIX` is not set.
+* `pvm-host`: `OVERLAY_FS`, `FUSE_FS` and `VSOCKETS` are `=m`;
+  `VIRTIO_FS`, `VIRTIO_VSOCKETS` and `EROFS_FS` are not set.
+* `pvm-host-artifact.json` holds no host notes.
+  `kernels/linux/PVM-SECURITY.md` gives `pti=off`; no file of the tree names `nokaslr`.
+
+## Approach
+
+1. `guest.config` (used by `native-*`, `pvm-guest` and `tcg-*`):
+   `IKCONFIG=y`, `IKCONFIG_PROC=y`.
+2. `host.config`: `E1000`, `E1000E`, `SATA_AHCI`, `BLK_DEV_SD`,
+   `OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_FS`, `EROFS_FS` `=y`;
+   `ATA_PIIX=y` in `host.config` where Kconfig offers it on arm64, else
+   in `host-x86.config`. Then `check_config` locks each one.
+3. `kernels/linux/boot/check.sh`: fail when `/proc/modules` is not empty
+   on a target without modules, and when `/proc/config.gz` is absent.
+4. `kernels/linux/artifact.py`: a `host_notes` field for `pvm-host`
+   (`pti=off` on an Intel host with `Mitigation: PTI`; `nokaslr` only
+   where a measurement shows the need).
+5. A scan in `scripts/check.sh` fails on `zswap.zpool=` and
+   `ipv6.disable` in the tree.
+6. Study item: a static initramfs shim (`INITRAMFS_SOURCE`) that mounts
+   an erofs root with a tmpfs overlay. Measure its size first.
+
+## Prove
+
+```sh
+for t in native-x86_64 native-arm64 pvm-guest pvm-host tcg-arm64; do kernels/linux/build.sh $t all; done
+grep -c '^CONFIG_IKCONFIG_PROC=y' .work/linux/out/*/config
+sh scripts/check.sh all
+```
+
+# T-048: An opt-in Incus container profile with an offline payload (GitHub #23)
+
+**Source:** GitHub #23 (Azathothas)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+The issue asks for Incus containers inside a podos guest as a tested
+capability: a selectable profile or add-on for a named base set, with a
+lock file, a launch-time readiness check, an exportable offline bundle
+and version diagnostics. The default `agent-box` stays lean. podos owns
+the guest profile, not the build of Incus: it uses a verified external
+package closure. A measured baseline (one KVM run of
+`podos-20261205-1ba8863`, `native-x86_64` and `agent-box-amd64.ext4.zst`)
+installed 16 Debian trixie packages offline (`incus-base` and
+`incus-client` 6.0.4-2+deb13u12 with `attr`, `fuse3`, `libfuse3-4`,
+`libcowsql0`, `liblxc-common`, `liblxc1t64`, `liblzo2-2`, `libraft0`,
+`libsquashfs1`, `squashfs-tools-ng`, `libsubid5`, `uidmap`, `lxcfs`,
+`squashfs-tools`; 25.0 MB) with `dpkg --unpack` and
+`dpkg --configure -a`, then ran an unprivileged BusyBox container: inner
+UID 0 maps to outer 1000000, only `lo`, the guest kernel. Required tests:
+a correct bundle, a bad digest, a mismatched image or arch, a missing
+package, and no signed payload source; no fallback to broad networking or
+a privileged container. The KVM no-NIC canary is a regression test; TCG
+is `unqualified` until the same fixture passes. `incus_vms` is a
+different feature.
+
+## Premise
+
+Read on 2026-12-08: ruling C5 (`docs/decisions.md`) keeps Incus with
+static-pkgs as a tool; this entry builds no Incus. `images/pin.env` pins
+the Debian snapshot `20261201T000000Z` of trixie; `images/build.sh` makes
+`agent-box` and `host` only (the `dev` profile is T-043). The
+release holds no add-on bundle and no tuple list (T-044). Not measured
+here: the closure against the current `agent-box` (the issue measured
+the release of 2026-12-05), and arm64.
+
+## Approach
+
+1. A program resolves the closure at build time: APT download-only
+   against the pinned snapshot and the `var/lib/dpkg/status` of the root
+   tar of the base image, with `--no-install-recommends`. It writes a
+   lock file (package, version, SHA-256, size) bound to the image digest
+   and the arch.
+2. The add-on is an erofs bundle: the `.deb` files, the lock file and a
+   preseed (`dir` storage, a `default` profile with a root disk, no NIC,
+   no TCP listener). `SHA256SUMS` and its signature cover it.
+3. A guest script verifies the lock against the image (`/etc/podos-image`
+   and the arch), unpacks and configures the closure, requires empty
+   `dpkg --audit`, starts `incus.service`, runs
+   `incus admin waitready --timeout=20`, and prints the versions.
+4. The canary: import a static BusyBox image, launch it with
+   `security.privileged=false`, read a marker, check the UID map and that
+   only `lo` exists, then delete it. Run it under KVM; mark TCG
+   `unqualified` in the tuple record.
+5. Negative tests: each one exits non-zero with a named diagnostic and
+   leaves no network or privileged setting changed.
+
+## Prove
+
+```sh
+# on a KVM test machine (scripts/test-machine.sh)
+images/build.sh agent-box amd64 all
+# the add-on canary: pass; bad digest, other arch, missing .deb and
+# no signature: each fails with its diagnostic
+```
+
+## Start condition
+
+T-042 is done, and a KVM test machine is free (`docs/maintenance.md`).
