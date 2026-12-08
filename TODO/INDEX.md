@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**52 entries: 9 open, 8 partial, 0 blocked, 35 done.**
+**52 entries: 8 open, 8 partial, 0 blocked, 36 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 2 | 0 | 18 | 21 |
-| P2 | 3 | 6 | 0 | 12 | 21 |
+| P2 | 2 | 6 | 0 | 13 | 21 |
 | P3 | 5 | 0 | 0 | 5 | 10 |
-| **All** | 9 | 8 | 0 | 35 | 52 |
+| **All** | 8 | 8 | 0 | 36 | 52 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -90,5 +90,5 @@ There is no `XL`: split larger work into two entries.
 | [T-048](core.md) | P2 | L | M2 | feature | partial | An opt-in Incus container profile with an offline payload (GitHub #23) |
 | [T-049](core.md) | P3 | S | M1 | chore | open | Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011) |
 | [T-050](core.md) | P1 | S | M1 | defect | partial | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
-| [T-051](core.md) | P2 | S | M1 | defect | open | The build-id of msm.ko changes between two builds of native-arm64 |
+| [T-051](core.md) | P2 | S | M1 | defect | done | The build-id of msm.ko changes between two builds of native-arm64 |
 | [T-052](core.md) | P1 | M | M1 | feature | open | A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795) |
