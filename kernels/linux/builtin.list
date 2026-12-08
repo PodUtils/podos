@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: 0BSD
+# The options that each kernel target must have as written, whatever
+# fragment or base config sets them (kernels/linux/check-builtin.sh).
+# A podvm guest loads no module, so a driver of the machine tier that is
+# a module is a driver that is not there. A VPS boots from its disk and
+# network only when their drivers are built in.
+#
+# One rule per line: target globs (comma-separated), then the options
+# without the CONFIG_ prefix. NAME alone means NAME=y; NAME=VALUE gives
+# the value as .config writes it. The config step checks each rule in
+# .config; scripts/check.sh checks each NAME=y rule in the podos fragments
+# of the target (the last fragment wins).
+
+# The guest drivers of podvm's machine tier: 9p, virtiofs, overlay, fuse,
+# vsock with its virtio transport, erofs, ext4, virtio-blk, virtio-net,
+# virtio-console (GitHub #22).
+native-*,pvm-guest,tcg-* NET_9P NET_9P_VIRTIO 9P_FS VIRTIO_FS FUSE_FS OVERLAY_FS
+native-*,pvm-guest,tcg-* VSOCKETS VIRTIO_VSOCKETS EROFS_FS EROFS_FS_ZIP_LZMA EROFS_FS_ZIP_ZSTD EXT4_FS
+native-*,pvm-guest,tcg-* VIRTIO_BLK VIRTIO_NET VIRTIO_CONSOLE
+
+# /proc/config.gz: pod-guest reads the config of a lone kernel file.
+native-*,pvm-guest,tcg-*,pvm-host IKCONFIG IKCONFIG_PROC
+
+# The boot drivers of a VPS or a machine: e1000, e1000e, ahci, sd_mod,
+# nvme. ata_piix drives an Intel chipset of x86 machines only (Kconfig
+# also offers it on arm64).
+native-*,pvm-host E1000 E1000E ATA SATA_AHCI SCSI BLK_DEV_SD BLK_DEV_NVME
+native-x86_64,pvm-host ATA_PIIX
+
+# The host runs containers and podvm guests: overlay, fuse, vsock,
+# virtiofs and erofs with the decoders of the published images.
+pvm-host OVERLAY_FS FUSE_FS VSOCKETS VIRTIO_VSOCKETS VIRTIO_FS
+pvm-host EROFS_FS EROFS_FS_ZIP_LZMA EROFS_FS_ZIP_ZSTD
+
+# The built-in tuning: zswap with zstd (no silent fall-back to lzo), BBR
+# (v1) with fq by default. BBRv3 is an opt-in module beside bbr
+# (uml-smp-bbr3, call C4 of docs/decisions.md); the default stays bbr.
+* ZSWAP ZSWAP_COMPRESSOR_DEFAULT_ZSTD CRYPTO_ZSTD
+* TCP_CONG_BBR DEFAULT_BBR NET_SCH_FQ DEFAULT_FQ
+* DEFAULT_TCP_CONG="bbr" DEFAULT_NET_SCH="fq"

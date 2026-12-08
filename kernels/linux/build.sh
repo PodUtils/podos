@@ -10,7 +10,8 @@
 # installs its modules and builds Debian packages):
 #   source  unpack or clone the pinned tree; apply the target's patches
 #   config  base config, tree fragments, podos fragments; then check that
-#           each option of a podos fragment is in .config as written
+#           each option of a podos fragment is in .config as written, and
+#           each rule of builtin.list (check-builtin.sh)
 #   kernel  make the images of the target
 #   boot    boot the image under QEMU (TCG) with a static /init that checks
 #           the devices and file systems, then powers off (boot/check.sh)
@@ -20,8 +21,8 @@
 # OUT (default: $PODOS_WORK/out/TARGET), JOBS (default: nproc).
 #
 # Exit codes: 0 done, 1 a step failed, 2 a pin or a checksum is wrong,
-# 3 the .config lacks an option of a podos fragment, 4 the boot check
-# failed, 64 usage.
+# 3 the .config lacks an option of a podos fragment or a rule of
+# builtin.list, 4 the boot check failed, 64 usage.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -182,6 +183,9 @@ step_config() {
 		make_k -s olddefconfig
 	fi
 	check_config
+	# The built-in guarantees of builtin.list, also where a base config
+	# and not a fragment sets the option.
+	"$here/check-builtin.sh" config "$target" "$kout/.config" || exit 3
 	log "config $target: every podos option is set"
 }
 
