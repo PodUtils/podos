@@ -44,7 +44,9 @@ The host programs of a `linux-headers` package (objtool, modpost and the
 others) are static musl programs for the target, not programs of the
 build host: kernel patch `0008` rebuilds them with the pinned clang, the
 musl sysroot and static zlib and libelf (`ensure_host_sysroot` in
-`lib.sh`).
+`lib.sh`). The build maps each path of the build host (the kernel trees,
+the tools directory and the build directory of zlib and libelf) to a
+fixed name. Thus two hosts give the same headers package.
 The boot check needs no QEMU of the host: `linux/boot/qemu.sh` fetches the
 static QEMU of a podos release (`hypervisors/qemu/`) for the host, amd64 or
 arm64, by the pins of `linux/boot/qemu.env` (each SHA-256 is checked).
