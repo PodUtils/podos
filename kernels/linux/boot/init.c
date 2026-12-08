@@ -12,7 +12,8 @@
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
 // Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc
 // skips this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML
-// must run BPF programs with the JIT only and offer sched_ext and BPF LSM.
+// must run BPF programs with the JIT only, offer sched_ext and BPF LSM, and
+// give /proc/config.gz; a guest (no /modules.order) must load no module.
 #include <dirent.h>
 #include <errno.h>
 #include <linux/bpf.h>
@@ -242,6 +243,37 @@ static int btf_check(void)
 	return 1;
 }
 
+// 1 when /proc/config.gz (IKCONFIG_PROC) is missing: pod-guest reads the
+// config of a lone kernel file there.
+static int ikconfig_check(void)
+{
+	if (exists("/proc/config.gz"))
+		return 0;
+	printf("podos-boot: no /proc/config.gz (IKCONFIG_PROC)\n");
+	return 1;
+}
+
+// 1 when a module is loaded. The initramfs of a guest check holds no
+// module, so each file system and driver that the checks find is built
+// in. No /proc/modules: the kernel has no module support.
+static int modules_check(void)
+{
+	char line[128];
+	FILE *f = fopen("/proc/modules", "r");
+	int bad = 0;
+
+	if (!f)
+		return 0;
+	if (fgets(line, sizeof(line), f)) {
+		printf("podos-boot: a module is loaded: %s", line);
+		bad = 1;
+	}
+	fclose(f);
+	if (!bad)
+		printf("podos-boot: no module loaded\n");
+	return bad;
+}
+
 // sched_ext and BPF LSM (bpf-ext.config): both need BTF and the JIT.
 static int ext_check(void)
 {
@@ -307,11 +339,12 @@ int main(void)
 		bad |= r;
 		goto out;
 	}
-	bad |= tuning_check() | jit_check() | ext_check();
+	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check();
 	if (exists("/modules.order")) {
 		bad |= host_check() != 1;
 		goto out;
 	}
+	bad |= modules_check();
 	for (i = 0; fs[i]; i++)
 		if (!has_fs(fs[i])) {
 			printf("podos-boot: no file system %s\n", fs[i]);
