@@ -34,5 +34,5 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #27 | request | [test machine] requested: podos T-043 and T-040: image and kernel builds | closed (T-043 and T-049 ran on it) | |
 | #28 | coord | COORD-013: podos keeps zig 0.16.0 for the unkernel tree; cargo-nextest follows with T-043 (to static-pkgs) | closed (both asks of `PodUtils/static-pkgs#32` answered) | T-043, T-049 |
 | #29 | request | [test machine] requested: podos T-048: a KVM VM for the Incus canary | closed (the KVM canary of T-048 passed) | |
-| #30 | request | [test machine] requested: podos T-052: the static QEMU with host-loopback | open | |
+| #30 | request | [test machine] requested: podos T-052: the static QEMU with host-loopback | closed (the QEMU of T-052 built and checked) | |
 | #31 | coord | COORD-014: CONFIG_DUMMY in the guest kernels of podos-20261208-766fa28: the answer to COORD-317 (to podvm) | open (answers `PodUtils/podvm#790`) | T-050 |
