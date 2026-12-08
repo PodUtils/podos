@@ -3097,7 +3097,7 @@ grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -3129,3 +3129,25 @@ the msm driver) changes between the builds. The headers package and
 kernels/linux/build.sh native-arm64 all   # two times, empty build trees
 sha256sum .work/linux/out/native-arm64/linux-image-*.deb
 ```
+
+## Done
+
+2026-12-08. Cause: `drivers/gpu/drm/msm/registers/gen_header.py` walks the set
+`self.variants` in `dump_reg_usages()`. The order of a set of strings
+changes with each run of Python (hash randomization). The tables
+`RESOLVE_REGS<A6XX>`, `<A7XX>` and `<A8XX>` of the generated `a6xx.xml.h`
+came in another order. The DWARF `.debug_line` of `a6xx_gpu_state.o`,
+`a6xx_gpu.o` and `a8xx_gpu.o` holds the MD5 of that header, so the
+build-id of `msm.ko` changed (two builds: `2ed3e7f8...` and `10c82bf3...`).
+`PYTHONHASHSEED=1`, `2` and `3` give three different headers.
+
+Fix: kernel patch `linux-7.3.7/0009` walks `sorted(self.variants)`. Only
+`native-arm64` uses it. The other targets that set `DRM_MSM=m`
+(`tcg-arm64`) ship no module. All generator inputs of 7.3.7 give the same
+header for five seeds with the patch.
+
+Proof: two `native-arm64 all` builds from empty trees give the same
+packages.
+
+- `linux-image`: `03c61635757d3b0ac2647723b06554f07967822f8e2cffcf0698aeb19bc9d052`
+- `linux-headers`: `f00c6aabd1ee28df3b95c8ecc571d6cb9476ac54136499245d56536f0ca1e6be`

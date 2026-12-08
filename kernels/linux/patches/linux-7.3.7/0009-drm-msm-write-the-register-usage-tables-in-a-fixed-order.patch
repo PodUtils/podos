@@ -1,0 +1,27 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] drm/msm: write the register usage tables in a fixed order
+
+dump_reg_usages() in registers/gen_header.py walks the set of chip
+variants. The order of a set of strings changes with each run of Python
+(hash randomization). The tables RESOLVE_REGS<A6XX>, <A7XX> and <A8XX>
+of a6xx.xml.h then come in another order, and the MD5 of the header in
+the DWARF of msm.ko changes with them. The build-id of msm.ko, and so
+the linux-image package, changes in each build. Walk the variants in
+sorted order.
+
+Reproducer: run
+  for s in 1 2 3; do PYTHONHASHSEED=$s python3 gen_header.py --rnn . \
+    --xml adreno/a6xx.xml c-defines | md5sum; done
+in drivers/gpu/drm/msm/registers; without this patch the sums differ.
+---
+--- a/drivers/gpu/drm/msm/registers/gen_header.py
++++ b/drivers/gpu/drm/msm/registers/gen_header.py
+@@ -816,7 +816,7 @@
+                         if reg == vreg:
+                             d[(usage, sanitize_variant(variant))].append(reg)
+                 else:
+-                    for variant in self.variants:
++                    for variant in sorted(self.variants):
+                         d[(usage, sanitize_variant(variant))].append(reg)
+ 
+         print("#ifdef __cplusplus")
