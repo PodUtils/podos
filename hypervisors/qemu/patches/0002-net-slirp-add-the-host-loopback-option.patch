@@ -1,0 +1,112 @@
+From: podos <podos@podos>
+Subject: [PATCH] net/slirp: add the host-loopback option
+
+A guest on the user-mode network connects to each TCP and UDP service
+on the loopback interface of the host through the guest-visible address
+of the host (10.0.2.2 and fec0::2 by default). On a shared host, this
+exposes the local services of the host to an untrusted guest. libslirp
+has SlirpConfig.disable_host_loopback (a field of SlirpConfig version
+1), but QEMU has no option that sets it.
+
+Add the bool option host-loopback to NetdevUserOptions (default on).
+host-loopback=off sets disable_host_loopback: libslirp then refuses a
+connection to the address of the host and does not translate it to the
+loopback interface. Each cfg.version that net_slirp_init() sets (1, 4
+or 6) is 1 or more, so libslirp reads the field. Forwarding rules and
+the other addresses of the host do not change.
+
+Reproducer: hypervisors/qemu/build.sh amd64, then
+hypervisors/qemu/loopback-check.sh DIST RELEASE amd64: a guest with
+host-loopback=off cannot connect to a listener on 127.0.0.1 of the host
+through 10.0.2.2, and with host-loopback=on and with no option it can.
+---
+diff --git a/net/slirp.c b/net/slirp.c
+index 9e9941f..883fb8c 100644
+--- a/net/slirp.c
++++ b/net/slirp.c
+@@ -440,6 +440,7 @@ static int net_slirp_init(NetClientState *peer, const char *model,
+                           const char *smb_export, const char *vsmbserver,
+                           const char **dnssearch, const char *vdomainname,
+                           const char *tftp_server_name,
++                          bool host_loopback,
+                           Error **errp)
+ {
+     /* default settings according to historic slirp */
+@@ -663,6 +664,11 @@ static int net_slirp_init(NetClientState *peer, const char *model,
+     cfg.vnameserver6 = ip6_dns;
+     cfg.vdnssearch = dnssearch;
+     cfg.vdomainname = vdomainname;
++    /*
++     * disable_host_loopback is a field of SlirpConfig version 1, so each
++     * cfg.version above makes libslirp read it.
++     */
++    cfg.disable_host_loopback = !host_loopback;
+     s->slirp = slirp_new(&cfg, &slirp_cb, s);
+     QTAILQ_INSERT_TAIL(&slirp_stacks, s, entry);
+ 
+@@ -1311,7 +1317,9 @@ int net_init_slirp(const Netdev *netdev, const char *name,
+                          user->bootfile, user->dhcpstart,
+                          user->dns, user->ipv6_dns, user->smb,
+                          user->smbserver, dnssearch, user->domainname,
+-                         user->tftp_server_name, errp);
++                         user->tftp_server_name,
++                         !user->has_host_loopback || user->host_loopback,
++                         errp);
+ 
+     while (slirp_configs) {
+         config = slirp_configs;
+diff --git a/qapi/net.json b/qapi/net.json
+index 1a63828..e4b08fa 100644
+--- a/qapi/net.json
++++ b/qapi/net.json
+@@ -360,6 +360,12 @@
+ #
+ # @tftp-server-name: RFC2132 "TFTP server name" string (Since 3.1)
+ #
++# @host-loopback: whether the guest can connect to the loopback
++#     interface of the host through the guest-visible address of the
++#     host (@host and @ipv6-host).  Default is true.  Set it to false
++#     to keep the local services of the host away from the guest.
++#     (since 11.2)
++#
+ # Since: 1.2
+ ##
+ { 'struct': 'NetdevUserOptions',
+@@ -385,7 +391,8 @@
+     '*smbserver': 'str',
+     '*hostfwd':   ['NetdevUserHostForward'],
+     '*guestfwd':  ['NetdevUserGuestForward'],
+-    '*tftp-server-name': 'str' } }
++    '*tftp-server-name': 'str',
++    '*host-loopback': 'bool' } }
+ 
+ ##
+ # @NetdevTapOptions:
+diff --git a/qemu-options.hx b/qemu-options.hx
+index 34970ff..f17db84 100644
+--- a/qemu-options.hx
++++ b/qemu-options.hx
+@@ -2992,7 +2992,8 @@ DEF("netdev", HAS_ARG, QEMU_OPTION_netdev,
+ #ifdef CONFIG_SLIRP
+     "-netdev user,id=str[,ipv4=on|off][,net=addr[/mask]][,host=addr]\n"
+     "         [,ipv6=on|off][,ipv6-net=addr[/int]][,ipv6-host=addr]\n"
+-    "         [,restrict=on|off][,hostname=host][,dhcpstart=addr]\n"
++    "         [,restrict=on|off][,host-loopback=on|off]\n"
++    "         [,hostname=host][,dhcpstart=addr]\n"
+     "         [,dns=addr][,ipv6-dns=addr][,dnssearch=domain][,domainname=domain]\n"
+     "         [,tftp=dir][,tftp-server-name=name][,bootfile=f][,hostfwd=rule][,guestfwd=rule]"
+ #ifndef _WIN32
+@@ -3388,6 +3389,13 @@ SRST
+         will be routed over the host to the outside. This option does
+         not affect any explicitly set forwarding rules.
+ 
++    ``host-loopback=on|off``
++        If this option is disabled, the guest cannot connect to the
++        loopback interface of the host (127.0.0.1 and ::1) through the
++        guest-visible address of the host (``host`` and ``ipv6-host``).
++        Connections to other addresses of the host and forwarding rules
++        are not affected. Default is on.
++
+     ``hostname=name``
+         Specifies the client hostname reported by the built-in DHCP
+         server.

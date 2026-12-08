@@ -10,7 +10,7 @@ of its host architecture; `release.yml` publishes it.
 | Directory | What | Entry |
 | --- | --- | --- |
 | `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, the firmware data | T-021 |
-| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine | T-039 |
+| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002) | T-039, T-052 |
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
 | `firecracker/` | Firecracker 1.18.0 from source, static musl: `firecracker` and `jailer` | T-024 |
@@ -157,6 +157,35 @@ digest) and then `check.sh` on the host. `container.sh`:
 of the host, a boot of each system emulator with the firmware of the data
 archive, and `linked.py`: each copyleft file of the link has its source
 asset (the GCC runtime exception covers `libgcc` and the crt objects).
+
+### The option host-loopback
+
+Patch 0002 adds the bool option `host-loopback` to `-netdev user` (and
+`-nic user`), default `on`. `host-loopback=off` sets
+`SlirpConfig.disable_host_loopback` of libslirp: the guest cannot connect
+to the loopback interface of the host (`127.0.0.1`, `::1`) through the
+address of the host (`10.0.2.2`, `fec0::2`). The forwarding rules and the
+other addresses of the host do not change. Each build links libslirp
+4.9.7 (`DEP_LIBSLIRP_*` of `pin.env`, `libslirp-4.9.7.tar.xz` in the
+linked list); the field is in `SlirpConfig` version 1, and QEMU gives
+version 6 with libslirp 4.9.
+
+```sh
+qemu-system-x86_64 ... -netdev user,id=n0,host-loopback=off -device virtio-net-pci,netdev=n0
+```
+
+`check.sh` runs `loopback-check.sh DIST RELEASE ARCH` when the build has
+`qemu-system-x86_64` (`qemu` and `qemu-pcid`), on amd64 hosts. It boots the
+`native-x86_64` kernel of a podos release (pinned by its SHA-256) under TCG
+with a static `/init` (`loopback-init.c`, built with `gcc -static` in the
+Alpine image of `pin.env`, or with `LOOPBACK_CC`) three times: with
+`host-loopback=off`, with `host-loopback=on`, and with no option.
+`loopback-peer.py` listens on `127.0.0.1:P1` of the host and connects
+through the rule `hostfwd=tcp:127.0.0.1:P2-:8080`. With `off`, the connect
+of the guest to `10.0.2.2:P1` must fail and the host must accept no
+connection; with `on` and with no option, the connect must pass. The
+hostfwd connection must pass each time (a control that the network works).
+The check needs docker (or `LOOPBACK_CC`), python3 and the network.
 
 ### Assets
 
