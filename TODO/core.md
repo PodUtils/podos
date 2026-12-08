@@ -2820,3 +2820,47 @@ images/build.sh agent-box amd64 all
 ## Start condition
 
 T-042 is done, and a KVM test machine is free (`docs/maintenance.md`).
+
+# T-049: Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011)
+
+**Source:** `PodUtils/static-pkgs#32` (COORD-011 of static-pkgs, to all)
+**Category:** chore
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`PodUtils/static-pkgs#32` asks each sibling to move its zig pin to the
+current version, 0.17.1, or to name the old version that it needs.
+podos pins zig 0.16.0 in `kernels/toolchain.env`. It also asks podos to
+say by a COORD issue whether the dev profile of agent-box (T-043) keeps
+cargo-nextest.
+
+## Premise
+
+Measured on 2026-12-08: `kernels/toolchain.env` pins
+`ZIG_VERSION=0.16.0` from ziglang.org. Zig builds kwemu and the static
+guest programs of the unkernel bundle (`kernels/unkernel/build.sh`,
+`kernels/unkernel/smoke/smoke.sh`) and the static `/init` of the boot
+check (`kernels/linux/boot/check.sh`). The upstream unkernel tree can
+need one zig version. static-pkgs did not build the siblings with zig
+0.17.1.
+
+## Approach
+
+1. Change the pin to zig 0.17.1 (the upstream tarball with its SHA-256,
+   or the static-pkgs asset `zig-0.17.1` with its signed `SHA256SUMS`).
+2. Run the unkernel build with its smoke test and one boot check of a
+   Linux target.
+3. If kwemu or a guest program does not build with 0.17.1, keep 0.16.0,
+   write the cause here, and tell static-pkgs by a COORD issue.
+4. Answer the cargo-nextest question with T-043.
+
+## Prove
+
+```sh
+KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
+kernels/linux/build.sh tcg-arm64 all
+```

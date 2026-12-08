@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**48 entries: 12 open, 2 partial, 0 blocked, 34 done.**
+**49 entries: 13 open, 2 partial, 0 blocked, 34 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 2 | 0 | 0 | 17 | 19 |
 | P2 | 6 | 2 | 0 | 12 | 20 |
-| P3 | 4 | 0 | 0 | 5 | 9 |
-| **All** | 12 | 2 | 0 | 34 | 48 |
+| P3 | 5 | 0 | 0 | 5 | 10 |
+| **All** | 13 | 2 | 0 | 34 | 49 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -88,3 +88,4 @@ There is no `XL`: split larger work into two entries.
 | [T-046](core.md) | P2 | S | M3 | release | open | A latest index pointer at a fixed URL (GitHub #22) |
 | [T-047](core.md) | P2 | M | M1 | defect | open | Kernel built-in guarantees and the VPS boot drivers (GitHub #22) |
 | [T-048](core.md) | P2 | L | M2 | feature | open | An opt-in Incus container profile with an offline payload (GitHub #23) |
+| [T-049](core.md) | P3 | S | M1 | chore | open | Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011) |
