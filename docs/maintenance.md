@@ -91,7 +91,7 @@ gh workflow run issue-sync.yml --repo PodUtils/podos --ref main -f dry_run=true
    commit, inputs, reason, and probe result. Keep credentials out of the
    issue.
 
-The account of the current sessions cannot dispatch. A
+When the probe fails, a
 `[gh action] requested` issue asks for each run (ruling "Dispatch
 requests", 2026-12-04). Map it in `TODO/issues.md` with the kind `request`
 and no entry, and add its number to `TODO/github.txt`.

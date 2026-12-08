@@ -56,24 +56,28 @@ immediately.
 
 ## Open GitHub issues
 
+GitHub #25 (a tracker) lists each open issue of podos and each sibling
+issue addressed to podos, with its state and who owes what.
+
 | Issue | Subject | Entries |
 | --- | --- | --- |
-| #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007, T-008, T-009, T-010, T-011, T-012, T-015, T-016 |
-| #3 | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | T-005 |
+| #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007 to T-012, T-015, T-016 (done) |
+| #3 | COORD-002: the podos images for podinit (to podinit) | T-005, T-038 |
 | #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-023, T-024 |
-| #6 | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | none |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
-| #8 | COORD-007: the podos manifest, the release notes and the hypervisor release (to podcrates) | T-026, T-028 |
 | #14 | COORD-009: static r64m and arm64emu-user (to podvm) | T-029, T-030 |
-| #16 | COORD-010: the hypervisor manifests of podos and the take of v0.89.0 (to podcrates) | T-028 |
+| #21 | agent-box: the systemd cycle and a dev profile | T-042, T-043 |
+| #22 | Set digests, a release index, a latest pointer, kernel built-ins | T-044 to T-047 |
+| #23 | An opt-in Incus container profile | T-048 |
+| #24 | The UML kernel cannot mount the unkernel Zstd EROFS image | T-041, T-044 |
+| #25 | Meta: the open issues of podos and of the siblings | tracker |
 
 ## Next steps (in this order)
 
 1. Answer each new ask of podvm (#2, #7, #14), podinit (#3) and podcrates
-   (#8, #16) first. Close #14 when `PodUtils/podvm#750` closes, #16 when a
-   release of `pod-release` reads the hypervisor manifests
-   (`PodUtils/podcrates@T-2279`), and #7 when `PodUtils/podvm#739` closes; amend #5
-   for each sibling answer.
+   first. Close #14 when `PodUtils/podvm#750` closes, #2 when
+   `PodUtils/podvm#717` closes, and #7 when `PodUtils/podvm#739` closes;
+   amend #5 for each sibling answer.
 2. Release `podos-20261205-1ba8863` holds T-033, T-034, T-035, T-037 and
    the QEMU patch of T-039; `scripts/verify-release.sh TAG --all
    --hypervisors` passed on it. `main` holds T-039 (done) and T-040
@@ -99,8 +103,8 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
 * Release `podos-20261205-1ba8863` (`release.yml`) holds every kernel
   target with its `artifact.json`, the unkernel bundle, the LKL library,
   both images, the hypervisors and their manifests;
-  `scripts/verify-release.sh` passed on it. A full release needs a
-  `[gh action] requested` issue (the session account cannot dispatch). The
+  `scripts/verify-release.sh` passed on it. When the dispatch probe passes, dispatch a full release directly;
+  else open a `[gh action] requested` issue. The
   Release step stops at once when `main` changed `.github/workflows` after
   the commit of the run (`docs/maintenance.md`, "A release"); for another
   fault it tries 6 times. After 6, publish the same artifacts with no new

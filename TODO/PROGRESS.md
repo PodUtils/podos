@@ -44,23 +44,39 @@ the current state only; git keeps the history.
 
 Finish each entry, close it in place, update this page in the same commit,
 then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
-target change) comes first.
+target change) comes first. GitHub #25 lists every open issue of podos and
+each sibling issue addressed to podos, with its state.
 
 1. T-040 (P2, M1, partial): Static host tools in the linux-headers
    packages. `native-x86_64` passed; build `native-arm64` and `pvm-host`,
    then compare the headers package of the next release.
-2. T-020 (P2, M3): A post-quantum co-signature of the release `SHA256SUMS`.
-   It waits for its start condition (a `pod-release` of podcrates that
-   verifies it).
-3. T-026 (P3, M1): A static LKL runner (GitHub #8). It waits for its start
-   condition (a project that asks to use it).
-4. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
-   for its start condition (podvm names a program that needs them outside
-   `/tmp`).
-5. T-036 (P3, M3): A second study of ebpfos. It waits for its start
-   condition.
-6. T-038 (P3, M2): The operator items of the host image layer. It waits
-   for podinit to answer question 3 on GitHub #3.
+2. T-041 (P1, M1): The EROFS Zstd decoder in the UML and guest kernels
+   (GitHub #24), with a mount check of the published unkernel image.
+3. T-042 (P1, M2): The systemd ordering cycle of agent-box and a
+   systemd-analyze gate (GitHub #21).
+4. T-047 (P2, M1): Kernel built-in guarantees and the VPS boot drivers
+   (GitHub #22).
+5. T-045 (P2, M3): The signature of `SHA256SUMS` at the ref of the release
+   tag (GitHub #22).
+6. T-043 (P2, M2): The dev profile of agent-box (GitHub #21). It starts
+   after T-042.
+7. T-044 (P2, M3): Image manifests, a release index and per-arch set
+   digests (GitHub #22). It waits for the schema of
+   `PodUtils/podcrates#308`.
+8. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
+   T-044 and T-045.
+9. T-048 (P2, M2): An opt-in Incus container profile (GitHub #23). It
+   starts after T-042 and needs a KVM test machine.
+10. T-020 (P2, M3): A post-quantum co-signature of the release
+    `SHA256SUMS`. It waits for a `pod-release` that verifies it.
+11. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+    to use it.
+12. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+    for podvm to name a program that needs them outside `/tmp`.
+13. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+    condition.
+14. T-038 (P3, M2): The operator items of the host image layer. It waits
+    for podinit to answer question 3 on GitHub #3.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

@@ -10,9 +10,9 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #3 | coord | COORD-002: the podos images for podinit: agent-box and host, layers and formats (to podinit) | open | T-005, T-038 |
 | #4 | coord | COORD-003: manifests, the UML mode line, BBRv3 and LKL for podvm (to podvm) | closed (answers `PodUtils/podvm#728`) | T-017, T-018, T-019 |
 | #5 | coord | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | open (the ruling of 2026-12-03) | T-021, T-023, T-024 |
-| #6 | coord | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | open (answers `PodUtils/podcrates#287`) | |
+| #6 | coord | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | closed (podos adopted the client at `5def3ef`) | |
 | #7 | coord | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest: the answer to COORD-292 (to podvm) | open (answers `PodUtils/podvm#739`) | T-022, T-025 |
-| #8 | coord | COORD-007: the podos manifest, the release notes and the hypervisor release: the answer to COORD-165 (to podcrates) | open (answers `PodUtils/podcrates#296`) | T-026, T-028 |
+| #8 | coord | COORD-007: the podos manifest, the release notes and the hypervisor release: the answer to COORD-165 (to podcrates) | closed (every ask answered; T-026 keeps the LKL runner) | T-026, T-028 |
 | #13 | coord | COORD-008: PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest: the answer to COORD-300 (to podvm) | closed (podvm closed `PodUtils/podvm#747`) | T-027 |
 | #14 | coord | COORD-009: static r64m and arm64emu-user: the answer to COORD-303 (to podvm) | open (answers `PodUtils/podvm#750`) | T-029, T-030 |
 | #9 | request | [gh action] requested: ci.yml on main, release.yml from run 47143203967 | closed | |
@@ -20,7 +20,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #11 | request | [gh action] requested: re-run the failed jobs of release run 47254201053 | closed | |
 | #12 | request | [gh action] requested: ci.yml and a full release.yml of main at 47d7c5a (T-027, unkernel patches 0009 and 0010) | closed | |
 | #15 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at 1a69347 (T-021, T-028, T-029, T-030) | closed (release run 47302584775 failed at the tag) | |
-| #16 | coord | COORD-010: the hypervisor manifests of podos and the take of v0.89.0: the answer to COORD-166 (to podcrates) | open (answers `PodUtils/podcrates#297`; `PodUtils/podcrates@T-2279`) | T-028 |
+| #16 | coord | COORD-010: the hypervisor manifests of podos and the take of v0.89.0: the answer to COORD-166 (to podcrates) | closed (podcrates v0.90.0 reads the hypervisor manifests) | T-028 |
 | #17 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at 3edc793 (T-028, T-029, T-030, T-031) | closed (release `podos-20261204-30d303b`) | |
 | #18 | coord | COORD-011: the levers of `PodUtils/podvm@T-2120`, the JIT host of the smoke test and mkfifo on 9p: the answer to COORD-311 (to podvm) | closed (podvm closed `PodUtils/podvm#763`) | T-032 |
 | #19 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at f047ff5 (T-033, T-034, T-035, T-037) | closed (release run 47493668576 failed: Alpine removed busybox-static r31) | |
@@ -29,3 +29,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #22 | report | Unified per-arch kernel+image set digests, latest release index, and kernel built-in / host-driver hardening | open (supersedes `PodUtils/podcrates#307`) | T-044, T-045, T-046, T-047 |
 | #23 | report | Qualify an opt-in Incus container profile with an offline payload | open | T-048 |
 | #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | open | T-041, T-044 |
+| #25 | tracker | Meta: open issues of podos and of the siblings addressed to podos (2026-12-08) | open | T-026, T-038, T-040, T-041, T-042, T-043, T-044, T-045, T-046, T-047, T-048 |
