@@ -76,6 +76,11 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config \
             dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev
+      - name: User namespaces for the tap check of UML
+        # Ubuntu 24.04 limits user namespaces with AppArmor; the boot check
+        # of a UML target makes one for a tap (kernels/README.md).
+        if: startsWith(matrix.target, 'uml')
+        run: if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
