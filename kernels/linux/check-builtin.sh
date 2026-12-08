@@ -81,6 +81,8 @@ config)
 	;;
 fragments)
 	if [ "$#" -eq 0 ]; then
+		# The target names have no space (targets/NAME.env).
+		# shellcheck disable=SC2046
 		set -- $(cd "$here/targets" && ls -- *.env | sed 's/\.env$//')
 	fi
 	fail=0
