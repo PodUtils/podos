@@ -2606,7 +2606,7 @@ names `nextest`; they call `cargo test`.
 **Milestone:** M3
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2651,8 +2651,9 @@ for the unkernel images (T-041).
    SHA-256 of the canonical JSON (sorted keys, no spaces) of the set
    without its digest field. Each tuple names the kernel decoders (from
    the `TARGET-config` asset: `EROFS_FS_ZIP_*`) and the image algorithm.
-   A tuple whose image needs a decoder that the kernel lacks is not
-   written; the step fails.
+   A tuple whose image needs a decoder that the kernel lacks is
+   `incompatible` and not a member of the set; with a rung line of the
+   release the step fails.
 3. Hash the index and the set files into `SHA256SUMS` before the
    signature.
 4. Test the digest with a table: the same input gives the same digest;
@@ -2661,7 +2662,10 @@ for the unkernel images (T-041).
 ## Prove
 
 ```sh
-python3 -I images/artifact.py --self-test
+python3 -I scripts/manifests-test.py
+python3 -I images/artifact.py DIR TAG --ghcr ghcr.io/podutils/podos
+python3 -I kernels/sets.py DIR TAG
+python3 -I kernels/sets.py --verify DIR
 # on a release: verify release-index.json with pod-release of the pinned
 # podcrates tag, and recompute each set digest
 scripts/verify-release.sh TAG
@@ -2669,11 +2673,59 @@ scripts/verify-release.sh TAG
 
 ## Start condition
 
-`PodUtils/podcrates#308` fixes the schema of the image manifest, the
-index and the sets in a tagged release of podcrates.
-A tagged `pod-release` also accepts the signer
+Only the rest (`release-index.json`) waits:
+`PodUtils/podcrates#308` fixes the schema of the index in a tagged
+release of podcrates, and a tagged `pod-release` also accepts the signer
 `release.yml@refs/heads/main` with the commit of the tag in
-`Index::signed_as` (T-045; GitHub #26, COORD-012).
+`Index::signed_as` (T-045; GitHub #26, COORD-012). The image manifests
+and the set descriptors need a `pod-release` that reads the kind `image`
+and `set` (a COORD to podcrates). The kernel capabilities can move into
+the kernel manifests after such a `pod-release`.
+
+## Done
+
+2026-12-08, part 1 (without `release-index.json`). podos owns the format;
+`kernels/README.md` gives each field.
+
+* `images/artifact.py` writes `IMAGE-ARCH-artifact.json` (`kind`
+  `image`): the files with role, size and SHA-256 (`oci_archive`,
+  `erofs`, `ext4_zst`, `packages`, `buildinfo`, and each rung line as
+  `rung`), `trust`, `oci.manifest_digest` (from `index.json` of the OCI
+  archive, equal to the BUILDINFO line) and `oci.reference` (the ghcr tag
+  of the architecture), `erofs_algorithms` (from the superblock) and
+  `rungs`. The digest of the multi-arch index is not in it: release.yml
+  makes the index after the release.
+* The kernel manifests keep their fields (`pod_release` v0.90.0 refuses
+  unknown fields). The `kernels` table of each set descriptor gives
+  `erofs_decoders` and `ikconfig` of each kernel, from its `TARGET-config`.
+* `kernels/sets.py` writes `set-ARCH-artifact.json` (`kind` `set`): one
+  tuple per (profile, rung, kernel, format) of its `PLAN`, with the init
+  mode, the console, the command line, the EROFS compatibility and the
+  status `qualified`, `unqualified` or `incompatible`; the members are
+  the assets of the qualified tuples; `set_digest` is the SHA-256 of
+  their canonical JSON. `sets.py --verify` checks each manifest against
+  `SHA256SUMS` and recomputes each set; `scripts/verify-release.sh` runs
+  it.
+* `release.yml`: the publish job writes the manifests before
+  `SHA256SUMS`; the EROFS mount check writes its pass line as
+  `agent-box-amd64-erofs-TARGET.txt`; the ghcr push uses
+  `skopeo copy --preserve-digests` and checks the digest of each tag.
+* `scripts/manifests-test.py` (`scripts/check.sh manifests`) holds the
+  table tests.
+
+Measured on the assets of `podos-20261205-1ba8863`: 4 image manifests
+(the release has no `agent-box-dev`), `erofs_algorithms` `lz4` on each
+image and `zstd` on `alpine.erofs`; `set-amd64` has 6 qualified tuples
+(kvm, tcg and uml with ext4) and 4 members, digest
+`65b92655f2bc91417106dc2d32edcc40b639ea39f2db24a7918e89b15a038495`;
+`set-arm64` has 2 (tcg) and 3 members, digest
+`c865ebe77b3c20188a84e496213fe799b6aa08214a0d50fd2dd98283b652c4e5`. The
+ghcr tag `agent-box:debian13-amd64` has the manifest digest of the
+archive. A changed sum and a changed member fail `sets.py --verify`;
+`alpine.erofs` in place of the image gives the status `incompatible`
+for each UML kernel and `pvm-guest` (no Zstd decoder), and exit code 3
+with a rung line. `images/boot/compare.py` accepts a rung line of a
+release before T-042 (no `cycles`, `failed_mounts`, `devpts`) with a note.
 
 # T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
 
@@ -3097,12 +3149,26 @@ Measured on a fleet KVM machine (Debian 13, 2 vCPU) with
   and the image deleted. A second `install` passes. No QEMU process
   remains.
 
-Remaining: (1) the release wiring: a job after `images` and `rungs` that
-runs `closure.sh` for each base image and arch, publishes
-`incus-IMAGE-ARCH.erofs` and `.manifest` under `SHA256SUMS` and its
-signature, and runs `kvm-test.sh` when the runner has `/dev/kvm` (the
-runner needs `sqv` and `erofs-utils`); (2) arm64 (no arm64 KVM machine
-was used); (3) the tuple record of T-044 with KVM `qualified` and TCG
+2026-12-08 (partial): the release wiring. The `sqv` of Ubuntu 24.04
+(1.1.0) has no `--cleartext`, so the new `images/incus/chroot.sh` runs
+`closure.sh` in a Debian 13 chroot (mmdebstrap, the variant `apt`, the
+pinned snapshot) with the repository and the base bound read-only. The
+new job `incus` of `release.yml` (after `kernels` and `images`, native
+runners) makes the bundles of `agent-box` and `agent-box-dev` for amd64
+and arm64 (not `host`: the profile is for the agent guest), runs
+`kvm-test.sh` on amd64 with a writable `/dev/kvm` (a failed case fails the
+release), else writes `PODOS-INCUS-RESULT unqualified`. `publish` needs
+the job and adds `incus-IMAGE-ARCH.erofs`, `.manifest` and `.kvm.txt` to
+the assets, `SHA256SUMS` and its signature; `verify-release.sh` checks
+the sum of each `.manifest`. Local test (this host, no KVM):
+`chroot.sh` on `agent-box-amd64.ext4` of `podos-20261205-1ba8863` gave
+16 packages, 24969512 bytes and `incus-agent-box-amd64.erofs`
+`3941ffd9...`, the same bytes as the KVM machine; the image `host` gave
+exit 3. No mount remained.
+
+Remaining: (1) a release run that proves the job (the bundles of
+`agent-box-dev` and of arm64 were not made before); (2) arm64 under KVM;
+(3) the tuple record of T-044 with KVM `qualified` and TCG
 `unqualified`.
 
 # T-049: Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011)

@@ -9,7 +9,12 @@ a systemd ordering cycle. On each machine rung (not container) the kernel
 must show the tuning of podos (zswap on with zstd, bbr, fq), no unit or
 mount may have failed, and /dev/pts must work. On a machine rung of
 agent-box and agent-box-dev, the swap file must be on, with vm.swappiness 100 and
-vm.page-cluster 0. Prints one line per rung and one per fault.
+vm.page-cluster 0. Prints one line per rung and one per fault. A line
+with none of "cycles", "failed_mounts" and "devpts" comes from a release
+before the systemd checks (T-042): it passes those three checks with a
+note. A line with none of "swap_kib", "swappiness" and "page_cluster"
+(also T-042) passes the swap checks with a note. A line with one field
+of a group gets each check of that group.
 
 Exit codes: 0 the rungs agree, 1 a fault, 64 usage.
 """
@@ -39,7 +44,10 @@ def main(argv):
         elif u != ref[1]:
             keys = sorted(x for x in set(u) | set(ref[1]) if u.get(x) != ref[1].get(x))
             faults.append(f"{rung}: the userland differs from {ref[0]} in {', '.join(keys)}")
-        if r.get("cycles") != 0:
+        legacy = not any(x in r for x in ("cycles", "failed_mounts", "devpts"))
+        if legacy:
+            print(f"compare: {rung}: no systemd unit fields (a release before T-042)")
+        if not legacy and r.get("cycles") != 0:
             faults.append(f"{rung}: ordering cycles: {r.get('cycles')!r}, not 0")
         if rung != "container":
             want = {"zswap": "Y", "compressor": "zstd", "tcp_cc": "bbr", "qdisc": "fq"}
@@ -48,11 +56,14 @@ def main(argv):
                     faults.append(f"{rung}: kernel {key} is {k.get(key)!r}, not {val!r}")
             if r.get("failed_units"):
                 faults.append(f"{rung}: failed units: {r['failed_units']}")
-            if r.get("failed_mounts") != 0:
+            if not legacy and r.get("failed_mounts") != 0:
                 faults.append(f"{rung}: failed mounts: {r.get('failed_mounts')!r}, not 0")
-            if r.get("devpts") is not True:
+            if not legacy and r.get("devpts") is not True:
                 faults.append(f"{rung}: /dev/pts does not work (devpts {r.get('devpts')!r})")
-            if u.get("image") in ("agent-box", "agent-box-dev"):
+            noswap = "swap_kib" not in r and not any(x in k for x in ("swappiness", "page_cluster"))
+            if noswap and u.get("image") in ("agent-box", "agent-box-dev"):
+                print(f"compare: {rung}: no swap fields (a release before T-042)")
+            elif u.get("image") in ("agent-box", "agent-box-dev"):
                 for key, val in {"swappiness": "100", "page_cluster": "0"}.items():
                     if k.get(key) != val:
                         faults.append(f"{rung}: vm {key} is {k.get(key)!r}, not {val!r}")

@@ -136,6 +136,71 @@ A UML kernel prints one fixed line in the kernel log (patch
 Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
 `seccomp=on`, which is for trusted images only.
 
+## The manifest of each image
+
+`images/artifact.py DIR RELEASE [--ghcr REPO]` writes
+`IMAGE-ARCH-artifact.json` (schema `podos-artifact-1`) for each image in
+the assets of the `publish` job of `release.yml`. Fields:
+
+| Field | Value |
+| --- | --- |
+| `kind` | `image` |
+| `target`, `description`, `release`, `arch` | the image (`agent-box`, `agent-box-dev`, `host`), its layers, the release tag, `amd64` or `arm64` |
+| `linking` | `none` |
+| `files` | roles `oci_archive` (`.oci.tar`), `erofs`, `ext4_zst`, `packages` (`.packages.txt`), `buildinfo`, and `rung` (each rung line of the release) |
+| `trust` | `trusted_host` (`host`) or `untrusted_sandbox` (`agent-box`, `agent-box-dev`) |
+| `oci` | `manifest_digest`: the digest of the image manifest in `index.json` of the OCI archive (it must equal the `OCI manifest` line of the BUILDINFO); `reference`: with `--ghcr`, the tag of the architecture on ghcr.io. `release.yml` pushes with `skopeo copy --preserve-digests` and stops when the tag has another digest. The digest of the index of both architectures is not in the manifest: `release.yml` makes the index after the release |
+| `erofs_algorithms` | the compression algorithms of the `.erofs` from its superblock: with `COMPR_CFGS` the bits of `available_compr_algs`; else `lz4` when `ZERO_PADDING` is set (mkfs.erofs sets it on a compressed image), else none |
+| `rungs` | the rungs with a rung line in the release: `container`, `kvm`, `tcg`, `uml` (`IMAGE-ARCH-RUNG.json`, a full boot) and `erofs-TARGET` (`IMAGE-ARCH-erofs-TARGET.txt`, the EROFS mount check of the UML kernel `TARGET`) |
+
+## The set descriptor of each architecture
+
+`kernels/sets.py DIR RELEASE` writes `set-ARCH-artifact.json` (schema
+`podos-artifact-1`, `kind` `set`) after the image manifests. `PLAN` in
+`sets.py` holds each check of the `rungs` job of `release.yml`: the arch,
+the rung, the kernel target, the image format, the init mode, the console,
+the command line and the name of its rung line. Each `tuples` entry is one
+(profile, rung, kernel, format) of `PLAN` for each image of the
+architecture:
+
+| Field | Value |
+| --- | --- |
+| `profile`, `rung`, `kernel`, `format`, `trust` | the image, the rung (`kvm`, `tcg`, `uml`, `pvm`), the kernel target, `ext4.zst` or `erofs`, the trust class of the image |
+| `init`, `console` | `image` (the systemd of the image) or `podvm` (an initramfs `/init` that mounts the image under a tmpfs overlay); the console of the check |
+| `status` | `qualified` (the release holds the rung line), `unqualified` (no check, or no rung line: for example `kvm` on a runner without KVM, `pvm`), or `incompatible` |
+| `erofs` | `erofs` format only: `algorithms` of the image, `decoders` of the kernel, `compatible` and the `missing` decoders. A pair with a missing decoder is `incompatible`; with a rung line too, `sets.py` stops with exit code 3 |
+| `proof`, `evidence`, `cmdline`, `kernel_asset`, `image_asset` | `qualified` only: `boot` (`images/boot/check.sh`) or `erofs-mount` (`linux/boot/erofs-check.sh`), the rung line, the command line of the check (`podos.verify` makes the image print its line and power off; `DISK`, `IMAGE` and `INITRAMFS` stand for the files), the assets of the pair |
+| `reason` | not `qualified`: why |
+
+`kernels` maps the asset of each kernel of `PLAN` that the release
+holds to its capabilities, which `sets.py` reads from the `TARGET-config`
+asset (its SHA-256 must match the kernel manifest; the kernel manifests
+keep their fields, because `pod_release` v0.90.0 refuses unknown fields):
+
+| Field | Value |
+| --- | --- |
+| `target` | the kernel target |
+| `erofs_decoders` | `null` without built-in EROFS (`EROFS_FS=y`); else the decoders from `EROFS_FS_ZIP` (`lz4`), `EROFS_FS_ZIP_LZMA` (`lzma`), `EROFS_FS_ZIP_DEFLATE` (`deflate`) and `EROFS_FS_ZIP_ZSTD` (`zstd`), in the order of the EROFS algorithm numbers. An empty list: uncompressed images only |
+| `ikconfig` | `proc` (`IKCONFIG=y` and `/proc/config.gz`), `embedded` (`IKCONFIG=y`, in the image only), `module` or `none` |
+
+`files` holds the members: the kernel and image assets of the
+`qualified` tuples, each with its role, size and SHA-256. `set_digest` is
+the SHA-256 (64 lowercase hex digits) of the canonical JSON of the
+members: a list of `{"asset": NAME, "sha256": HEX}`, one per member,
+sorted by `asset`, written with sorted keys, no spaces (separators `,`
+and `:`) and ASCII only. Example:
+`[{"asset":"native-x86_64-bzImage","sha256":"..."},{"asset":"uml-linux","sha256":"..."}]`.
+The size, the role and the tuples are not in the digest: the signed
+`SHA256SUMS` covers the descriptor itself.
+
+`sets.py --verify DIR` checks each `*-artifact.json` of `SHA256SUMS`:
+each file has the SHA-256 of `SHA256SUMS` (and its size when `DIR` holds
+it), each set digest recomputes, each `qualified` asset is a member, and
+each EROFS compatibility recomputes and agrees with the image manifest
+and the `kernels` table. `scripts/verify-release.sh` runs it.
+`scripts/manifests-test.py` (`scripts/check.sh manifests`) holds the table
+tests.
+
 ## The LKL library
 
 `lkl/build.sh` builds the Linux Kernel Library of `lkl/linux` at the

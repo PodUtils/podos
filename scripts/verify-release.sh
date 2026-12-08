@@ -10,10 +10,14 @@
 #    certificate). The commit comes from `git ls-remote` of TAG, or from
 #    --commit (40 hex digits); it must start with the SHORT of the tag
 #    (podos-DATE-SHORT). Needs cosign; without it the step says so and fails.
-# 2. Each small asset (and with --all each asset) matches SHA256SUMS.
+# 2. Each small asset (JSON, text, the Incus manifests; with --all each
+#    asset) matches SHA256SUMS.
 # 3. The rung lines (*-RUNG.json) of each image and architecture agree
 #    (images/boot/compare.py).
-# 4. With --hypervisors: SHA256SUMS names each hypervisor asset that
+# 4. Each file of each manifest (*-artifact.json) has the sum of
+#    SHA256SUMS, and the digest of each set descriptor (set-ARCH-artifact.json)
+#    recomputes (kernels/sets.py --verify).
+# 5. With --hypervisors: SHA256SUMS names each hypervisor asset that
 #    hypervisors.yml builds (QEMU, its variants, Cloud Hypervisor,
 #    Firecracker and arm64emu-user for each host architecture, r64m for
 #    arm64, and the manifest of each, hypervisors/artifact.py). Releases before T-021 have none, and
@@ -87,7 +91,7 @@ fi
 n=0
 while read -r sum name; do
 	case "$name" in
-	*.json | *.txt | *.md | *.id | *.deb | SHA256SUMS*) ;;
+	*.json | *.txt | *.md | *.id | *.deb | *.manifest | SHA256SUMS*) ;;
 	*) [ "$all" = 1 ] || continue ;;
 	esac
 	get "$name" || { echo "verify-release: cannot download $name" >&2; fail=1; continue; }
@@ -108,12 +112,19 @@ for image in agent-box agent-box-dev host; do
 		found=1
 		t="$dir/rungs-$image-$arch"
 		rm -rf "$t" && mkdir -p "$t"
-		for f in "$@"; do cp "$f" "$t/${f##*-}"; done
+		for f in "$@"; do
+			case "$f" in *-artifact.json) continue ;; esac
+			cp "$f" "$t/${f##*-}"
+		done
 		echo "verify-release: $image $arch:"
 		python3 -I "$root/images/boot/compare.py" "$t"/*.json || fail=1
 	done
 done
 [ "$found" = 1 ] || { echo "verify-release: $tag has no rung lines" >&2; fail=1; }
+
+# The manifests: each file of each *-artifact.json has its sum in
+# SHA256SUMS, and each set digest recomputes (kernels/sets.py).
+python3 -I "$root/kernels/sets.py" --verify "$dir" || fail=1
 
 # The hypervisor assets: one pattern per asset that hypervisors.yml makes
 # (its matrix: pcache only on amd64 hosts, r64m only on arm64 hosts).

@@ -77,6 +77,11 @@ release.
 | `IMAGE-ARCH.packages.txt` | each Debian package and its version |
 | `IMAGE-ARCH.BUILDINFO.txt` | the pins, the hashes of the inputs, the OCI manifest digest and the smoke result |
 
+The `publish` job of `release.yml` adds `IMAGE-ARCH-artifact.json`
+(`images/artifact.py`; the fields are in `kernels/README.md`, "The
+manifest of each image"): each file with its role and SHA-256, the trust
+class, the OCI manifest digest, the EROFS algorithms and the rungs.
+
 Each file is deterministic: `SOURCE_DATE_EPOCH` of `pin.env` for each time
 stamp, a UUID derived from the name for each file system, sorted tars with
 owner 0 and no owner names, gzip with no name and time. The bytes of
@@ -100,7 +105,9 @@ The line also holds the state of systemd: `cycles` (each `Found ordering
 cycle` of `systemd-analyze verify default.target` as root and as the user
 1000, and of the journal of the boot), `failed_mounts`, the type of `/tmp`,
 `devpts` and the swap size. `check.sh` fails on a cycle on each rung, and
-on a failed mount or a broken `/dev/pts` on a machine rung.
+on a failed mount or a broken `/dev/pts` on a machine rung. `compare.py`
+accepts a line with none of these fields (a release before T-042) with
+the note `no systemd unit fields`.
 `BOOT_FIXTURE=cycle` adds the cycle units of `boot/fixtures/` to the copy
 of the image: the check must then fail. The `smoke` step of `build.sh`
 runs `boot/units.sh` on the tree of the image (no ordering cycle, and its
@@ -136,6 +143,7 @@ pinned snapshot.
 | `incus/closure.sh` | the build side: resolve, download, check and bundle the closure |
 | `incus/incus-offline` | the guest side, in the bundle: `verify`, `install`, `check`, `canary` |
 | `incus/preseed.yaml` | in the bundle: a `dir` pool `default`, a `default` profile with a root disk and no NIC, no TCP address |
+| `incus/chroot.sh` | runs `closure.sh` in a Debian 13 chroot of the pinned snapshot (for hosts such as Ubuntu 24.04, whose `sqv` has no `--cleartext`) |
 | `incus/kvm-test.sh`, `incus/guest-test.sh` | the KVM test: the negative cases, install, check and canary in a guest with no NIC |
 
 ### Make a bundle
@@ -155,7 +163,12 @@ dpkg status of the base and no recommends. Each `.deb` must have the size
 and SHA-256 of the signed index. The outputs are
 `incus-IMAGE-ARCH.erofs` (deterministic), `incus-IMAGE-ARCH.manifest`
 and `SHA256SUMS`. Host packages: `apt sqv curl e2fsprogs xz-utils
-erofs-utils`.
+erofs-utils`. On another host, as root with `mmdebstrap` and
+`debian-archive-keyring`:
+
+```sh
+sudo images/incus/chroot.sh agent-box-amd64.ext4 agent-box amd64 out
+```
 
 The bundle (directory `podos-incus/`) holds `MANIFEST`, `incus-offline`,
 `preseed.yaml`, `debs/`, `fixture/` (`busybox-static` for the canary) and
@@ -222,3 +235,21 @@ the negative cases first, then `verify`, `install`, `check`, `canary` and
 a second `install`. The last line must be `PODOS-INCUS-RESULT pass`. The
 profile is qualified on KVM amd64 only. TCG and arm64 are `unqualified`
 until the same test passes on them.
+
+### In a release
+
+The job `incus` of `release.yml` makes one bundle for each of
+`agent-box` and `agent-box-dev`, on `amd64` and `arm64`, from the images
+of the same run, with `chroot.sh` on a native runner. `host` gets no
+bundle: the profile is for the untrusted agent guest. On `amd64` with a
+writable `/dev/kvm`, the job runs `kvm-test.sh` with the
+`native-x86_64` kernel of the run, and a failed case stops the release.
+Release assets for each pair:
+
+| Asset | Content |
+| --- | --- |
+| `incus-IMAGE-ARCH.erofs` | the bundle |
+| `incus-IMAGE-ARCH.manifest` | a copy of its `MANIFEST` |
+| `incus-IMAGE-ARCH.kvm.txt` | the `PODOS-INCUS` lines of the KVM test, or `PODOS-INCUS-RESULT unqualified (REASON)` |
+
+`SHA256SUMS` and its signature cover each asset.
