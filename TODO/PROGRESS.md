@@ -68,8 +68,8 @@ each sibling issue addressed to podos, with its state.
    `PodUtils/podcrates#308`.
 9. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
    T-044 and T-045.
-10. T-048 (P2, M2): An opt-in Incus container profile (GitHub #23). It
-   starts after T-042 and needs a KVM test machine.
+10. T-048 (P2, M2, partial): An opt-in Incus container profile (GitHub #23).
+   The KVM canary passed on amd64; the release wiring and arm64 remain.
 11. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
 12. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
