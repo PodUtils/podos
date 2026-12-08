@@ -3035,7 +3035,7 @@ Prove commands. The cargo-nextest question goes with T-043.
 
 The `native-x86_64` kernel of `podos-20261205-1ba8863` has
 `# CONFIG_DUMMY is not set`. The test `lab` of `pod-lab` of podcrates
-(`crates/pod-lab/tests/lab.rs`, the row `ipv6-only`) makes a dummy
+(`PodUtils/podcrates:crates/pod-lab/tests/lab.rs`, the row `ipv6-only`) makes a dummy
 interface and fails in a podvm guest with
 `RTM_NEWLINK dummy lab0: EOPNOTSUPP (95)`. The pinned guest kernel of
 podvm passes the same test. Ruling Q3: a missing kernel feature that a
@@ -3051,7 +3051,7 @@ are not measured.
 ## Approach
 
 1. Read the link kinds and the qdiscs that `pod-lab` makes (the source of
-   podcrates, `crates/pod-lab`), and the kernel options each needs.
+   podcrates, `PodUtils/podcrates:crates/pod-lab`), and the kernel options each needs.
 2. Set each of them `=y` in the fragment of the guest kernels
    (`native-*`, `pvm-guest`, `tcg-*`, and the UML kernels where the
    option applies), and lock them in the config check.
