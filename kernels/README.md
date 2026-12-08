@@ -85,7 +85,10 @@ kernels/linux/boot/erofs-check.sh UML IMAGE.erofs WORKDIR [ZIG]
 UML gets the image read-only (`ubd0r=`) and an initramfs whose static
 `/init` (`linux/boot/erofs-init.c`) mounts it as erofs, puts a tmpfs
 upper over it in an overlay, reads `/etc/os-release`, writes a marker to
-the upper layer, and runs `/bin/sh` of the image in a chroot. The check
+the upper layer, reads all of `/bin/sh` (each compressed extent goes
+through the decoder), and runs it in a chroot. The unkernel images are
+arm64: on an x86_64 UML kernel `/init` reads their `/bin/sh` but does not
+run it, and the pass line says `no exec: ELF machine 183`. The check
 passes when `/init` prints `PODOS-EROFS-OK`, UML powers off within
 `BOOT_TIMEOUT` seconds (default 120), the image keeps its SHA-256, and no
 UML process of the run stays. When the kernel logs `algorithm N isn't
