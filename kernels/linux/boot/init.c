@@ -6,7 +6,9 @@
 // list in order and checks that kvm_pvm gives /dev/kvm instead. In both
 // modes it checks the built-in tuning of podos (GitHub #1). A file /checks
 // replaces the default lists (UML: no virtio, no THP): one check per line,
-// "fs NAME", "path PATH" (exists) or "file PATH TEXT" (contains TEXT).
+// "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT) or
+// "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP
+// echo request: net.c).
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -34,6 +36,7 @@ static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_
 			    "vmw_vsock_virtio_transport", NULL};
 
 static int exists(const char *path);
+int net_check(const char *ifname, const char *cidr, const char *peer);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -294,7 +297,7 @@ static int ext_check(void)
 // Run the checks of /checks; -1 when there is no such file.
 static int list_check(void)
 {
-	char line[320], a[256], b[64];
+	char line[320], a[256], b[64], c[64];
 	FILE *f = fopen("/checks", "r");
 	int bad = 0;
 
@@ -310,6 +313,8 @@ static int list_check(void)
 			ok = exists(a);
 		else if (sscanf(line, "file %255s %63s", a, b) == 2)
 			ok = file_has(a, b);
+		else if (sscanf(line, "net %255s %63s %63s", a, b, c) == 3)
+			ok = !net_check(a, b, c);
 		else
 			continue;
 		if (!ok) {

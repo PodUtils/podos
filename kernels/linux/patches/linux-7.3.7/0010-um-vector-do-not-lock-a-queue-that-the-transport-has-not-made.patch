@@ -1,0 +1,136 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: vector: do not lock a queue that the transport has not made
+
+The tap transport uses no vector RX and no vector TX queue: it reads
+and writes one frame at a time through the legacy header buffers, so
+vp->rx_queue and vp->tx_queue stay NULL. vector_net_open() calls
+vector_reset_stats(), which takes the head_lock of both queues. On an
+SMP kernel the spin lock reads the lock word at offset 0x18 of the NULL
+queue, and "ip link set vec0 up" panics:
+
+  Kernel panic - not syncing: Kernel mode fault at addr 0x18, ip 0x600ddc70
+   [<600e7b78>] ? vector_net_open+0x348/0x4a9
+
+A UP kernel (target uml) does not read the lock word, so only uml-smp
+and uml-smp-bbr3 panic. vector_poll() and vector_get_ethtool_stats()
+("ethtool -S vec0") take the same NULL locks.
+
+Take a queue lock only when the queue exists, and take the RX lock in
+vector_poll() only on the vector RX path. Give NAPI the default weight
+when the transport has no vector queue or a small depth, which also
+removes the "netif_napi_add_weight_locked() called with weight 128"
+error line.
+
+Origin: the Linux mainline commits 0630560dd79f ("um: vector: avoid
+NULL queue dereference in legacy RX mode") and the ethtool and NAPI
+hunks of 7ea2308ccebc ("um: vector: Possible underflow and races
+fixes"). Linux 7.3.7 has neither. Drop this patch when the pinned
+release passes the reproducer.
+
+Reproducer: in a new network namespace, make a tap with an address
+(busybox tunctl -t t53tap; ip addr add 10.53.0.1/24 dev t53tap), boot
+uml-smp with "seccomp=on ncpus=2 vec0:transport=tap,ifname=t53tap" and
+an initramfs that runs "ip link set vec0 up" and "ping -c 1 10.53.0.1"
+(kernels/linux/boot/check.sh uml-smp runs the same check). Without the
+patch the kernel panics in vector_net_open(); with the patch the ping
+gets a reply.
+---
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -111,19 +111,26 @@
+ 	 * in vector_poll.
+ 	 */
+ 
+-	spin_lock(&vp->rx_queue->head_lock);
++	if (vp->rx_queue)
++		spin_lock(&vp->rx_queue->head_lock);
++
+ 	vp->estats.rx_queue_max = 0;
+ 	vp->estats.rx_queue_running_average = 0;
+ 	vp->estats.rx_encaps_errors = 0;
+ 	vp->estats.sg_ok = 0;
+ 	vp->estats.sg_linearized = 0;
+-	spin_unlock(&vp->rx_queue->head_lock);
++
++	if (vp->rx_queue)
++		spin_unlock(&vp->rx_queue->head_lock);
++
+ 
+ 	/* TX stats are modified with TX head_lock held
+ 	 * in vector_send.
+ 	 */
+ 
+-	spin_lock(&vp->tx_queue->head_lock);
++	if (vp->tx_queue)
++		spin_lock(&vp->tx_queue->head_lock);
++
+ 	vp->estats.tx_timeout_count = 0;
+ 	vp->estats.tx_restart_queue = 0;
+ 	vp->estats.tx_kicks = 0;
+@@ -131,7 +138,10 @@
+ 	vp->estats.tx_flow_control_xoff = 0;
+ 	vp->estats.tx_queue_max = 0;
+ 	vp->estats.tx_queue_running_average = 0;
+-	spin_unlock(&vp->tx_queue->head_lock);
++
++	if (vp->tx_queue)
++		spin_unlock(&vp->tx_queue->head_lock);
++
+ }
+ 
+ static int get_mtu(struct arglist *def)
+@@ -1166,15 +1176,15 @@
+ 
+ 	if ((vp->options & VECTOR_TX) != 0)
+ 		tx_enqueued = (vector_send(vp->tx_queue) > 0);
+-	spin_lock(&vp->rx_queue->head_lock);
+-	if ((vp->options & VECTOR_RX) > 0)
++	if ((vp->options & VECTOR_RX) > 0) {
++		spin_lock(&vp->rx_queue->head_lock);
+ 		err = vector_mmsg_rx(vp, budget);
+-	else {
++		spin_unlock(&vp->rx_queue->head_lock);
++	} else {
+ 		err = vector_legacy_rx(vp);
+ 		if (err > 0)
+ 			err = 1;
+ 	}
+-	spin_unlock(&vp->rx_queue->head_lock);
+ 	if (err > 0)
+ 		work_done += err;
+ 
+@@ -1243,8 +1253,12 @@
+ 			goto out_close;
+ 	}
+ 
+-	netif_napi_add_weight(vp->dev, &vp->napi, vector_poll,
+-			      get_depth(vp->parsed));
++	if ((vp->options & (VECTOR_TX | VECTOR_RX)) &&
++			(get_depth(vp->parsed) > (NAPI_POLL_WEIGHT << 2)))
++		netif_napi_add_weight(vp->dev, &vp->napi, vector_poll,
++				      get_depth(vp->parsed));
++	else
++		netif_napi_add_weight(vp->dev, &vp->napi, vector_poll, NAPI_POLL_WEIGHT);
+ 	napi_enable(&vp->napi);
+ 
+ 	/* READ IRQ */
+@@ -1469,11 +1483,15 @@
+ 	 * to date.
+ 	 */
+ 
+-	spin_lock(&vp->tx_queue->head_lock);
+-	spin_lock(&vp->rx_queue->head_lock);
++	if (vp->tx_queue)
++		spin_lock(&vp->tx_queue->head_lock);
++	if (vp->rx_queue)
++		spin_lock(&vp->rx_queue->head_lock);
+ 	memcpy(tmp_stats, &vp->estats, sizeof(struct vector_estats));
+-	spin_unlock(&vp->rx_queue->head_lock);
+-	spin_unlock(&vp->tx_queue->head_lock);
++	if (vp->rx_queue)
++		spin_unlock(&vp->rx_queue->head_lock);
++	if (vp->tx_queue)
++		spin_unlock(&vp->tx_queue->head_lock);
+ }
+ 
+ static int vector_get_coalesce(struct net_device *netdev,

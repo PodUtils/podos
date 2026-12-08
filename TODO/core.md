@@ -3528,7 +3528,7 @@ names the first release that holds patch 0002; then the entry is done.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3595,6 +3595,56 @@ kernels/linux/boot/check.sh uml-smp        # moves one packet on vec0 (bess)
 unshare --map-root-user -nm sh -c 'ip tuntap add umltap0 mode tap && \
   .work/linux/build/uml-smp/linux ubd0=IMAGE vec0:transport=tap,ifname=umltap0'
 ```
+
+## Done
+
+2026-12-08. Reproduced on the session host (root, `/dev/net/tun`, a tap
+in a new network namespace, a busybox initramfs that runs `ip link set
+vec0 up`): the released `uml-smp-linux` panics in seccomp mode and in
+ptrace mode (`seccomp=off ncpus=1`) with the reported trace. The fault
+is `_raw_spin_lock+0x7`, called from `vector_reset_stats()` (inlined in
+`vector_net_open()`, `arch/um/drivers/vector_kern.c` line 114 of 7.3.7):
+the tap transport makes no vector RX or TX queue, so `vp->rx_queue` is
+NULL, and its `head_lock` is at offset 0x18. The released `uml-linux`
+(one CPU) does not panic and passes the ping: a UP spin lock does not
+read the lock word. The static link (patch `0002`) does not change the
+path. Mainline repaired it in 0630560dd79f ("um: vector: avoid NULL
+queue dereference in legacy RX mode"); 7.3.7 lacks it.
+
+Patch `linux-7.3.7/0010` backports it, with the NULL checks of
+`vector_get_ethtool_stats()` and the NAPI weight of 7ea2308ccebc (the
+error line `netif_napi_add_weight_locked() called with weight 128`
+goes away). The three `uml*` targets apply it.
+
+The boot check (`kernels/linux/boot/check.sh`) now moves packets on two
+transports: `vec0` on `bess` to `boot/uml-net.py bess` (a peer that
+answers ARP and ICMP echo), and `vec1` on `tap` in a new network
+namespace (`unshare -n` or `unshare --map-root-user -n`, after a trial
+that makes a tap). `/init` (`boot/net.c`) sets each address and needs
+one echo reply on each. Without a namespace it skips `tap` and prints
+a line; `UML_TAP=require` fails instead. `kernels.yml` turns off the
+AppArmor limit on user namespaces for the UML targets.
+
+Measured on the session host with `kernels/linux/build.sh TARGET all`:
+
+| Kernel | tap (`vec1`) | bess (`vec0`) |
+| --- | --- | --- |
+| released `uml-smp-linux` | panic, check fails | echo reply |
+| released `uml-linux` | echo reply | echo reply |
+| `uml-smp` with `0010` | echo reply | echo reply |
+| `uml` with `0010` | echo reply | echo reply |
+| `uml-smp-bbr3` with `0010` | echo reply | echo reply |
+
+The busybox reproducer with the patched `uml-smp` (`ncpus=4
+seccomp=on`, and `seccomp=off ncpus=1`): 3 of 3 pings to the host end
+of the tap. `kernels/README.md` lists the supported transports and
+shows a `bess` peer (`slirp4netns --target-type=bess`) and a tap.
+Not measured: the tap check as an unprivileged user (this host has
+`/dev/net/tun` mode 0600) and on a GitHub runner.
+
+Open: a release run must show the `vec1` (tap) echo reply for the three
+`uml*` targets in `kernels.yml`, not the skip line. Then set
+`UML_TAP=require` in that job, set this entry `done` and close #32.
 
 
 # T-054: agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33)

@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004` and `0005` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005` and `0010` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus the same patches | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -79,7 +79,8 @@ signed `SHA256SUMS` into `qemu.env`.
    driver that `/init` finds is built in. Then it prints `PODOS-BOOT-OK`
    and powers off. A
    UML target runs as a process with a list of its own (`/checks`: no
-   virtio, no THP, `vec0` on a `bess` Unix socket). For
+   virtio, no THP) and moves packets on two transports: `vec0` on `bess`
+   and `vec1` on `tap` must each get an ICMP echo reply (below). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
    `/dev/kvm` appears. For `tcg-loongarch64`, QEMU adds a
    `virtio-rng-pci` device, and `/init` must find a virtio device in
@@ -120,6 +121,64 @@ divides by the user time, so it divides by zero. Use `openssl speed
 -elapsed` (wall-clock time). Wall-clock measures, `date +%s%N`,
 `CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct. T-055 holds
 the cause.
+
+## The network of a UML kernel
+
+A UML kernel has the vector network driver (`CONFIG_UML_NET_VECTOR`).
+podos checks two transports of it:
+
+| Transport | Host end | Needs | Status |
+| --- | --- | --- | --- |
+| `bess` | a peer process on a Unix `SOCK_SEQPACKET` socket, one Ethernet frame per message | nothing of the host but a writable directory | supported; podvm's uml rung uses it |
+| `tap` | a tap interface of the host | `/dev/net/tun` and `CAP_NET_ADMIN` in the network namespace of the tap (root, or the root of a user namespace) | supported from patch `0010` |
+
+The other transports (`raw`, `hybrid`, `gre`, `l2tpv3`) build, but podos
+does not check them. `gre` and `l2tpv3` take numeric addresses only:
+the static binary has no NSS (patch `0002`).
+
+Patch `linux-7.3.7/0010` repairs `tap` on `uml-smp` and `uml-smp-bbr3`.
+Without it the kernel of `podos-20261208-766fa28` and before panics
+when the guest sets a `tap` interface up (`Kernel mode fault at addr
+0x18` in `vector_net_open`): the tap transport has no vector queue, and
+the driver locks the queue. The `uml` target (one CPU) does not read the
+lock and does not panic. On these releases, use `bess`.
+
+A `bess` peer that gives the guest a network: `slirp4netns` with
+`--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It
+makes the socket; start the kernel after the socket exists.
+
+```sh
+slirp4netns --target-type=bess DIR/net.sock &
+linux ... vec0:transport=bess,dst=DIR/net.sock,src=DIR/uml.sock
+# In the guest (slirp4netns defaults): 10.0.2.100/24, gateway 10.0.2.2,
+# DNS 10.0.2.3.
+ip addr add 10.0.2.100/24 dev vec0 && ip link set vec0 up
+ip route add default via 10.0.2.2
+```
+
+A relay that copies each frame between a `bess` socket and a tap of the
+user also works: the tap stays on the host, and the guest kernel never
+opens it.
+
+A `tap` transport:
+
+```sh
+ip tuntap add umltap0 mode tap user "$(id -u)"   # as root, once
+ip addr add 10.0.0.1/24 dev umltap0 && ip link set umltap0 up
+linux ... vec0:transport=tap,ifname=umltap0
+```
+
+The boot check (`linux/boot/check.sh`) proves both: `vec0` on `bess`
+to `linux/boot/uml-net.py bess` (a peer that answers ARP and ICMP echo
+for `10.53.0.1`), and `vec1` on `tap` in a new network namespace whose
+kernel answers for `10.53.1.1`. `/init` (`linux/boot/net.c`) gives
+each interface an address and must get one ICMP echo reply on each.
+`check.sh` makes the namespace with `unshare -n` (root) or `unshare
+--map-root-user -n` (this needs `/dev/net/tun` open to the user). If no
+namespace can make a tap, it skips `tap` and prints a line;
+`UML_TAP=require` makes that a failure. On GitHub-hosted Ubuntu 24.04,
+`kernels.yml` turns off the AppArmor limit on user namespaces for the
+UML targets.
 
 ## The EROFS mount check of a UML kernel
 
