@@ -2790,7 +2790,7 @@ T-044 and T-045 are done.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2862,6 +2862,63 @@ for t in native-x86_64 native-arm64 pvm-guest pvm-host tcg-arm64; do kernels/lin
 grep -c '^CONFIG_IKCONFIG_PROC=y' .work/linux/out/*/config
 sh scripts/check.sh all
 ```
+
+## Done
+
+2026-12-08. New `kernels/linux/builtin.list` (the rules: target globs and
+the options that must be as written) and `kernels/linux/check-builtin.sh`
+(`config TARGET CONFIG` at the config step of `build.sh`, exit 3;
+`fragments` in the new `scripts/check.sh kernel`, which also fails when a
+file but Markdown sets `zswap.zpool=` or `ipv6.disable=`). The rules:
+the guest drivers (9p, 9pnet_virtio, virtiofs, overlay, fuse, vsock with
+virtio, erofs with LZMA and Zstd, ext4, virtio-blk, virtio-net,
+virtio-console) `=y` on `native-*`, `pvm-guest`, `tcg-*`; `IKCONFIG` and
+`IKCONFIG_PROC` on these and `pvm-host` (one rule for each host kernel:
+the cost is the compressed config only); `E1000`, `E1000E`, `ATA`,
+`SATA_AHCI`, `SCSI`, `BLK_DEV_SD`, `BLK_DEV_NVME` on `native-*` and
+`pvm-host`; `ATA_PIIX` on `native-x86_64` and `pvm-host`
+(`host-x86.config`; Kconfig offers it on arm64 too, `depends on PCI`,
+but it drives an Intel chipset only, so `native-arm64` leaves it unset);
+`OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_VSOCKETS`, `VIRTIO_FS`,
+`EROFS_FS` with the decoders on `pvm-host` (`host.config`; 9p stays off
+on the host); zswap with zstd, `DEFAULT_TCP_CONG="bbr"`,
+`DEFAULT_NET_SCH="fq"` on each target. `boot/init.c` now fails without
+`/proc/config.gz`, and in a guest when `/proc/modules` is not empty (the
+initramfs holds no module, so each file system and driver it finds is
+built in). `pvm-host.env` sets `HOST_NOTES=pvm-host.host.json`;
+`artifact.py` writes it as `host_notes` of `pvm-host-artifact.json`:
+`kvm-pvm`, no `kvm-intel` or `kvm-amd` beside it, CPU features
+`fsgsbase`, `rdtscp`, `cx16`, `pti=off` with `Mitigation: PTI`,
+`fred=off` on a FRED CPU (`hardware_cap_check` of `pvm-730` refuses host
+KPTI and host FRED; the config has `X86_FRED=y`), and `nokaslr` as not
+necessary (no check of `kvm_pvm` reads it; a PVM guest skips KASLR in its
+decompressor). `PVM-SECURITY.md` and `kernels/README.md` state the same.
+
+Measured on the session host (`build.sh TARGET config`):
+
+| Target | Result |
+| --- | --- |
+| `native-x86_64` | 35 rules hold; `IKCONFIG_PROC`, `E1000`, `E1000E`, `ATA_PIIX`, `DUMMY` `=y` |
+| `native-arm64` | 34 rules hold; `E1000`, `E1000E` `=y` (were `=m`); `ATA_PIIX` not set |
+| `pvm-guest` | 27 rules hold; `IKCONFIG_PROC=y` |
+| `tcg-arm64` | 27 rules hold; `IKCONFIG_PROC=y` |
+| `pvm-host` | 27 rules hold; `OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_VSOCKETS`, `VIRTIO_FS`, `EROFS_FS` `=y`; `VHOST_VSOCK=m`, `KVM_PVM=m` |
+| `uml` | 10 rules hold |
+
+Negative cases: `CONFIG_E1000E=m` and no `IKCONFIG_PROC` in a copy of the
+`native-x86_64` `.config` give exit 3 with both lines; `VIRTIO_FS=m` in
+`guest.config` fails `scripts/check.sh kernel` for each guest target; a
+tracked file with `ipv6.disable=1` fails it too.
+
+Study (item 6): a static shim of the size of `boot/init.c` (zig cc,
+musl, `-Os -s`: 49824 bytes, 28492 bytes with gzip) in
+`INITRAMFS_SOURCE` can mount an erofs root read-only, a tmpfs upper
+layer and overlay, then `switch_root`. An external initrd of podvm is
+unpacked over the built-in one, so its `/init` still wins. Not built.
+
+Remains: the full builds of each target in `kernels.yml` (the boot check
+with the new `init.c`, the package step and the module load check of
+`pvm-host`).
 
 # T-048: An opt-in Incus container profile with an offline payload (GitHub #23)
 
@@ -3029,7 +3086,7 @@ Prove commands. The cargo-nextest question goes with T-043.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3065,3 +3122,20 @@ kernels/linux/build.sh native-x86_64 config
 grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
 # the pod-lab test lab passes in a guest of the next release (podvm)
 ```
+
+## Done
+
+2026-12-08. `pod-lab` of podcrates (`f4f40e6`, `PodUtils/podcrates:crates/pod-lab`) makes
+one link kind, `dummy` (`PodUtils/podcrates:crates/pod-lab/src/net/link.rs`, `RTM_NEWLINK` with
+`IFLA_INFO_KIND` `dummy`), with an IPv6 address and route. It makes no
+qdisc and no other link kind; its `tun` rows check that `/dev/net/tun`
+is absent. `netfilter.config` (used by `native-*`, `pvm-guest`, `tcg-*`,
+`uml*`) sets `CONFIG_DUMMY=y`; the rule `native-*,pvm-guest,tcg-*,uml*
+DUMMY` of `kernels/linux/builtin.list` locks it (config step and
+`scripts/check.sh kernel`). Measured with `build.sh TARGET config`:
+`CONFIG_DUMMY=y` on `native-x86_64`, `native-arm64`, `pvm-guest`,
+`tcg-arm64` and `uml`; `pvm-host` (no guest fragment) keeps it unset.
+Remains: Approach step 3 (amend `PodUtils/podvm#790` through a COORD
+issue with the release that carries `DUMMY`), the full builds in
+`kernels.yml`, and the pod-lab test in a guest (podvm).
+
