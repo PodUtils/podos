@@ -3884,3 +3884,43 @@ print a finite rate. Check that the RCU quiescent-state and scheduler
 paths accept `user_mode()` true in the timer interrupt. Step 3 remains
 open until the kernel build holds the patch. The README names the
 workaround `-elapsed`. Steps 3 and 4 remain.
+
+# T-056: The other mainline fixes of the UML vector driver
+
+**Source:** the T-053 study of `arch/um/drivers/vector_kern.c`
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Linux 7.3.7 lacks more mainline fixes of the UML vector driver than the
+one that patch `0010` takes (T-053). A UML guest can still fault on the
+paths that they fix.
+
+## Premise
+
+Measured on 2026-12-08 against mainline: `7ea2308ccebc` also fixes an
+underflow of `rx_header_size`, a missing barrier and the teardown of the
+timer; patch `0010` takes only its ethtool NULL checks and the NAPI
+weight. `1d7d3e3129ac` fixes a NAPI cleanup panic when
+`vector_net_open` fails early (for example a gre transport with no
+`tx_key`). Mainline `vector_legacy_rx()` frees the skb two times when the
+header check fails: do not take that hunk.
+
+## Approach
+
+1. Backport the rest of `7ea2308ccebc` (without the double free of
+   `vector_legacy_rx()`) and `1d7d3e3129ac` as patch `0011` of
+   `linux-7.3.7`, for each `uml*` target, with a reproducer in the
+   header.
+2. Prove each with a boot of `uml-smp`: the boot check (bess and tap),
+   and a gre transport with no `tx_key` that fails without a panic.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all
+```

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**55 entries: 7 open, 7 partial, 0 blocked, 41 done.**
+**56 entries: 8 open, 7 partial, 0 blocked, 41 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 20 | 22 |
-| P2 | 2 | 4 | 0 | 16 | 22 |
+| P2 | 3 | 4 | 0 | 16 | 23 |
 | P3 | 5 | 1 | 0 | 5 | 11 |
-| **All** | 7 | 7 | 0 | 41 | 55 |
+| **All** | 8 | 7 | 0 | 41 | 56 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -95,3 +95,4 @@ There is no `XL`: split larger work into two entries.
 | [T-053](core.md) | P1 | M | M1 | defect | partial | The UML kernels panic in vector_net_open on the tap transport (GitHub #32) |
 | [T-054](core.md) | P2 | M | M2 | defect | partial | agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33) |
 | [T-055](core.md) | P3 | M | M1 | docs | partial | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |
+| [T-056](core.md) | P2 | S | M1 | defect | open | The other mainline fixes of the UML vector driver |
