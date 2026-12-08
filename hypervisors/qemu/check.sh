@@ -11,8 +11,9 @@
 # firmware of the data archive boots: each system emulator runs with
 # bin/../share/qemu and no -L until the time limit, and a missing firmware
 # stops it at once. The user-mode emulator of the host runs the static
-# qemu-img. Each copyleft file of the link has its source asset in
-# DIST/../source (linked.py).
+# qemu-img. qemu-system-x86_64 boots a guest with host-loopback=off, =on
+# and with no option (loopback-check.sh, on amd64 hosts). Each copyleft
+# file of the link has its source asset in DIST/../source (linked.py).
 # Exit codes: 0 the assets pass, 1 a check failed, 64 usage.
 set -eu
 [ "$#" -eq 3 ] || { echo "usage: check.sh DIST RELEASE ARCH" >&2; exit 64; }
@@ -97,5 +98,9 @@ boots "$work/bin/qemu-system-loongarch64" -machine virt -bios edk2-loongarch64-c
 boots "$work/bin/qemu-system-ppc64" -machine pseries
 # s390-ccw.img finds no boot device and stops the CPU: pause, do not exit.
 boots "$work/bin/qemu-system-s390x" -machine s390-ccw-virtio -action panic=pause
+# The option host-loopback of -netdev user (patch 0002): a guest boots.
+if has qemu-system-x86_64; then
+	sh "$here/loopback-check.sh" "$dist" "$release" "$arch"
+fi
 python3 -I "$here/linked.py" "$here/pin.env" "$dist/$PKG_NAME-$release-linux-$arch.linked.txt" "$dist/../source"
 echo "check: $PKG_NAME $release linux-$arch: the assets pass"

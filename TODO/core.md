@@ -3384,7 +3384,7 @@ packages.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3419,6 +3419,44 @@ field `disable_host_loopback` exists in libslirp 4.7 and later.
 ## Prove
 
 ```sh
-hypervisors/qemu/build.sh ...   # see hypervisors/README.md
-qemu-system-x86_64 -netdev user,id=n,host-loopback=off ...   # the check of step 3
+hypervisors/qemu/build.sh amd64 OUT        # check.sh runs loopback-check.sh
+PODOS_QEMU_VARIANT=pcid hypervisors/qemu/build.sh amd64 OUT
+hypervisors/qemu/loopback-check.sh DIST RELEASE amd64
 ```
+
+## Done
+
+2026-12-08. Patch 0002
+(`hypervisors/qemu/patches/0002-net-slirp-add-the-host-loopback-option.patch`)
+adds the bool `host-loopback` to `NetdevUserOptions` (`qapi/net.json`,
+since 11.2), to `net_init_slirp` and `net_slirp_init` (`net/slirp.c`:
+`cfg.disable_host_loopback = !host_loopback`; the field is in
+`SlirpConfig` version 1, and `cfg.version` is 6 with libslirp 4.9), and to
+the help text of `-netdev user` (`qemu-options.hx`). `PKG_BASE_PATCHES`
+(`pin.env`) holds it, so each build applies it (`qemu`, `qemu-pcache`,
+`qemu-pcid`). `loopback-check.sh` (with `loopback-init.c` and
+`loopback-peer.py`) boots `native-x86_64-bzImage` of
+`podos-20261205-1ba8863` under TCG; `check.sh` runs it when the build has
+`qemu-system-x86_64` on an amd64 host.
+
+Results on a fleet container (Debian 13, x86_64, 4 CPUs, docker):
+
+- `hypervisors/qemu/build.sh amd64`: patches 0001 and 0002 apply; the
+  build and `check.sh` pass (`linked: 2276 inputs of the link pass`,
+  `check: qemu 11.1.3 linux-amd64: the assets pass`).
+- `PODOS_QEMU_VARIANT=pcid hypervisors/qemu/build.sh amd64`: 0001, 0002
+  and the pcid patch apply; `check.sh` and `check-pcid.sh` pass.
+- The loopback check, on both builds:
+  `loopback: off: pass: 10.0.2.2:P does not reach 127.0.0.1:P of the host; hostfwd works`
+  (the guest gets `Network unreachable`, the host accepts no connection),
+  `loopback: on: pass: ...reaches...` and `loopback: none: pass: ...reaches...`.
+- The reproducer on the QEMU of `podos-20261205-1ba8863` (no patch 0002):
+  `Invalid parameter 'host-loopback'`, and the check fails.
+- libslirp of each build: 4.9.7 (`DEP_LIBSLIRP_*` of `pin.env`;
+  `/work/deps/libslirp/lib/libslirp.a dep:libslirp libslirp-4.9.7.tar.xz`
+  in `qemu-11.1.3-linux-amd64.linked.txt` and
+  `qemu-pcid-11.1.3-linux-amd64.linked.txt`). `qemu-pcache` has no system
+  emulator, so it has no `-netdev`; it applies the patch too.
+
+Steps 1 to 3 are done. Step 4 remains: the answer to podvm (a COORD issue)
+names the first release that holds patch 0002; then the entry is done.

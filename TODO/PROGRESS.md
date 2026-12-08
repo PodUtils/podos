@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 52 entries: 8 open, 8 partial, 0 blocked, 36 done.
+`TODO/INDEX.md` holds 52 entries: 7 open, 9 partial, 0 blocked, 36 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -47,8 +47,9 @@ then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first. GitHub #25 lists every open issue of podos and
 each sibling issue addressed to podos, with its state.
 
-1. T-052 (P1, M1): A host-loopback option of -netdev user in the QEMU of
-   podos (`PodUtils/podvm#795`).
+1. T-052 (P1, M1, partial): A host-loopback option of -netdev user in the
+   QEMU of podos (`PodUtils/podvm#795`). The build and the loopback check
+   passed; the next release and the COORD answer to podvm remain.
 2. T-040 (P2, M1, partial): Static host tools in the linux-headers
    packages. `native-x86_64` passed; build `native-arm64` and `pvm-host`,
    then compare the headers package of the next release.
