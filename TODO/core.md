@@ -2496,7 +2496,7 @@ index and the sets in a tagged release of podcrates.
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2538,15 +2538,79 @@ and it binds the signature to one release.
 4. Record the identity in `docs/maintenance.md` and in COORD-010
    (GitHub #16) for pod-release.
 
+## Decision
+
+2026-12-08: approach (b), the identity `release.yml@refs/heads/main`
+and the exact commit of the tag. The released `pod-release` already
+verifies this form, so podos needs no second run, no dispatch from a run
+and no tag before the signature. Evidence (`PodUtils/podcrates` at
+`v0.90.0`, `5b8b2fd`):
+
+* `PodUtils/podcrates:crates/pod-release/src/sigstore.rs:62` `Identity::github_branch` and
+  `:81` `Identity::at_commit`: the branch signer, bound to the commit of
+  the tag.
+* `PodUtils/podcrates:crates/pod-release/src/sigstore/chain.rs:130-137`: the leaf must name a
+  commit (OID `1.3.6.1.4.1.57264.1.13`, else `.1.3`) that starts with the
+  prefix.
+* `PodUtils/podcrates:crates/pod-release/src/verify/tests/podos.rs:97-110`: the releases
+  `podos-20261203-ac8389b` and `podos-20261204-30d303b` verify with their
+  own commit and fail with the commit of the other tag.
+* `PodUtils/podcrates#310` (COORD-174) tells podos consumers to use
+  `github_branch(...).at_commit(SHORT)` or `--branch main --commit SHORT`.
+
+The binding is as strong as a tag signature: the certificate names the
+exact commit, and the tag names its start. `Index::signed_as`
+(`PodUtils/podcrates:crates/pod-release/src/index.rs:188-210`) still takes the version from
+`@refs/tags/`. That matters only when a release carries
+`release-index.json` (T-044).
+
+This Decision replaces Approach steps 1 to 3 (a second run on the tag).
+Step 4: `docs/maintenance.md` is done; the note in COORD-010 (GitHub #16)
+waits for the lead.
+
 ## Prove
 
 ```sh
-gh workflow run release.yml --ref main
-scripts/verify-release.sh NEW_TAG    # "the signature ... holds (release.yml at refs/tags/NEW_TAG)"
-cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/PodUtils/podos/.github/workflows/release.yml@refs/tags/NEW_TAG" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+scripts/verify-release.sh podos-20261205-1ba8863    # "holds (release.yml at main, commit 1ba8863...)", exit 0
+scripts/verify-release.sh podos-20261205-1ba8863 --commit 1ba88630e615f4457f312420e313d907a2c28545    # exit 1
+pod-release verify --repo PodUtils/podos --branch main --commit 1ba8863 DIR    # pod-release 0.90.0
+gh workflow run release.yml --ref main    # the next release: publish signs and checks with the commit
 ```
+
+## Done
+
+2026-12-08, branch `t045`:
+
+* `.github/workflows/release.yml`: `publish` stops unless `GITHUB_REF` is
+  `refs/heads/main` and the `from_run` commit is `GITHUB_SHA`; its check
+  of the signature adds `--certificate-github-workflow-sha "$SRC_SHA"`.
+  The release notes have a section "Verify" with the full commit and the
+  `pod-release` command.
+* `scripts/verify-release.sh`: the commit of the tag from `git ls-remote`
+  (or `--commit SHA`) must start with the SHORT of the tag, and cosign
+  checks it with `--certificate-github-workflow-sha`.
+* `docs/maintenance.md` ("A release"): the identity, the commit binding,
+  the `pod-release` and cosign calls.
+
+Measured with cosign v3.1.4 and pod-release 0.90.0 (SHA-256 of each
+binary checked against its release):
+
+* `scripts/verify-release.sh podos-20261205-1ba8863`: "the signature of
+  SHA256SUMS holds (release.yml at main, commit
+  1ba88630e615f4457f312420e313d907a2c28544)", 84 files match, the rungs
+  agree, exit 0.
+* The same with `--commit 1ba886...2c28545` (one digit changed): "does
+  not hold", exit 1. With the commit of `podos-20261204-30d303b`: "does
+  not start with 1ba8863 of the tag", exit 1. Tag
+  `podos-20261204-30d303b` with the files of `1ba8863`: exit 1.
+* `pod-release verify --repo PodUtils/podos --branch main --commit
+  1ba88630e615f4457f312420e313d907a2c28544 DIR`: "signed by
+  ...release.yml@refs/heads/main ... at the commit 1ba8863...", exit 0;
+  `--commit 30d303b`: "refused: ... not one that starts with 30d303b".
+* `sh scripts/check.sh all`: `check: all: pass`.
+
+Remains: the note in COORD-010; the new guards and the notes of
+`release.yml` run first at the next release.
 
 # T-046: A latest index pointer at a fixed URL (GitHub #22)
 

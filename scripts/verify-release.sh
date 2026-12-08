@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: 0BSD
 # Check a published release of podos (release.yml) from its public assets.
 #
-#   scripts/verify-release.sh TAG [DIR] [--all] [--hypervisors]
+#   scripts/verify-release.sh TAG [DIR] [--all] [--hypervisors] [--commit SHA]
 #
 # 1. SHA256SUMS and SHA256SUMS.sigstore.json: the keyless cosign signature
-#    of SHA256SUMS by .github/workflows/release.yml at refs/heads/main
-#    (needs cosign; without it the step says so and fails).
+#    of SHA256SUMS by .github/workflows/release.yml at refs/heads/main, in
+#    a run of the commit of TAG (the GitHub workflow SHA of the Fulcio
+#    certificate). The commit comes from `git ls-remote` of TAG, or from
+#    --commit (40 hex digits); it must start with the SHORT of the tag
+#    (podos-DATE-SHORT). Needs cosign; without it the step says so and fails.
 # 2. Each small asset (and with --all each asset) matches SHA256SUMS.
 # 3. The rung lines (*-RUNG.json) of each image and architecture agree
 #    (images/boot/compare.py).
@@ -19,14 +22,23 @@
 # Exit codes: 0 the release holds, 1 a check failed, 64 usage.
 set -u
 
-[ "$#" -ge 1 ] || { echo "usage: $0 TAG [DIR] [--all]" >&2; exit 64; }
+usage="usage: $0 TAG [DIR] [--all] [--hypervisors] [--commit SHA]"
+[ "$#" -ge 1 ] || { echo "$usage" >&2; exit 64; }
 tag="$1"
 shift
 all=0
 hyp=0
 dir=""
-for a in "$@"; do
-	case "$a" in --all) all=1 ;; --hypervisors) hyp=1 ;; -*) echo "usage: $0 TAG [DIR] [--all] [--hypervisors]" >&2; exit 64 ;; *) dir="$a" ;; esac
+commit=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--all) all=1 ;;
+	--hypervisors) hyp=1 ;;
+	--commit) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 64; }; commit="$2"; shift ;;
+	-*) echo "$usage" >&2; exit 64 ;;
+	*) dir="$1" ;;
+	esac
+	shift
 done
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="${dir:-$root/.work/release/$tag}"
@@ -36,13 +48,35 @@ fail=0
 get() { [ -f "$dir/$1" ] || curl -qfsSL --retry 3 -o "$dir/$1" "$base/$1"; }
 
 get SHA256SUMS && get SHA256SUMS.sigstore.json || { echo "verify-release: $tag has no SHA256SUMS or no signature" >&2; exit 1; }
+# The commit of the tag: the signer identity names only the branch, so the
+# commit binds the signature to this release (as pod-release --commit).
+short="${tag##*-}"
+if [ -z "$commit" ]; then
+	commit=$(git ls-remote https://github.com/PodUtils/podos.git "refs/tags/$tag" "refs/tags/$tag^{}" 2>/dev/null |
+		awk '{ c = $1 } $2 ~ /\^\{\}$/ { p = $1 } END { print (p != "" ? p : c) }')
+fi
+case "$commit" in
+"") echo "verify-release: cannot find the commit of the tag $tag; give --commit SHA" >&2; exit 1 ;;
+*[!0-9a-f]*) echo "verify-release: the commit $commit is not 40 lowercase hex digits" >&2; exit 64 ;;
+esac
+[ "${#commit}" = 40 ] || { echo "verify-release: the commit $commit is not 40 lowercase hex digits" >&2; exit 64; }
+case "$short" in
+[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+*) echo "verify-release: the tag $tag does not end with a commit (podos-DATE-SHORT)" >&2; exit 64 ;;
+esac
+case "$commit" in "$short"*) ;; *)
+	echo "verify-release: the commit $commit does not start with $short of the tag" >&2
+	exit 1
+	;;
+esac
 if command -v cosign >/dev/null; then
 	if cosign verify-blob --bundle "$dir/SHA256SUMS.sigstore.json" \
 		--certificate-identity "https://github.com/PodUtils/podos/.github/workflows/release.yml@refs/heads/main" \
-		--certificate-oidc-issuer https://token.actions.githubusercontent.com "$dir/SHA256SUMS" >/dev/null 2>&1; then
-		echo "verify-release: the signature of SHA256SUMS holds (release.yml at main)"
+		--certificate-oidc-issuer https://token.actions.githubusercontent.com \
+		--certificate-github-workflow-sha "$commit" "$dir/SHA256SUMS" >/dev/null 2>&1; then
+		echo "verify-release: the signature of SHA256SUMS holds (release.yml at main, commit $commit)"
 	else
-		echo "verify-release: the signature of SHA256SUMS does not hold" >&2
+		echo "verify-release: the signature of SHA256SUMS does not hold for release.yml at main and the commit $commit" >&2
 		fail=1
 	fi
 else

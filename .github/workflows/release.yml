@@ -126,6 +126,10 @@ jobs:
           FROM: ${{ inputs.from_run }}
         run: |
           set -eu
+          # The signer is release.yml at refs/heads/main, and the Fulcio
+          # certificate names GITHUB_SHA: the release commit must be that
+          # commit, so that a consumer can bind the signature to the tag.
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "release: dispatch release.yml on main, not $GITHUB_REF" >&2; exit 1; }
           if [ -z "$FROM" ]; then echo "SRC_SHA=$GITHUB_SHA" >>"$GITHUB_ENV"; exit 0; fi
           case $FROM in *[!0-9]*) echo "from_run is a run id, not '$FROM'" >&2; exit 1 ;; esac
           path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .path)
@@ -134,7 +138,12 @@ jobs:
           bad=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/jobs?per_page=100&filter=latest" \
             --jq '.jobs[] | select(.name != "publish" and .conclusion != "success" and .conclusion != "skipped") | .name')
           [ -z "$bad" ] || { echo "jobs of run $FROM did not pass: $bad" >&2; exit 1; }
-          echo "SRC_SHA=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .head_sha)" >>"$GITHUB_ENV"
+          src=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .head_sha)
+          [ "$src" = "$GITHUB_SHA" ] || {
+            echo "release: run $FROM is of $src, and main is at $GITHUB_SHA; dispatch a release of main" >&2
+            exit 1
+          }
+          echo "SRC_SHA=$src" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.SRC_SHA }}
@@ -180,6 +189,15 @@ jobs:
             echo "QEMU (with the variants qemu-pcache and qemu-pcid), Cloud Hypervisor, Firecracker and arm64emu-user (arm64chroot, a user-mode emulator of arm64 programs), static, for amd64 and arm64 hosts, and r64m (a user-mode emulator of x86-64 programs), static, for arm64 hosts (hypervisors/README.md). The release carries the source of each."
             echo "Each build passed its checks on its own host."
             echo
+            echo "## Verify"
+            echo
+            echo "The signer of SHA256SUMS is .github/workflows/release.yml at refs/heads/main. Its certificate names the commit $SRC_SHA of this tag. Check both:"
+            echo
+            echo '```sh'
+            echo "pod-release verify --repo $GITHUB_REPOSITORY --branch main --commit $SRC_SHA DIR"
+            echo "scripts/verify-release.sh $tag"
+            echo '```'
+            echo
             echo "## Manifests and the UML and LKL assets"
             echo
             echo "Each TARGET-artifact.json (schema podos-artifact-1, kernels/README.md) gives the role, size and SHA-256 of each file of its target. SHA256SUMS holds each sum below and has a keyless cosign signature."
@@ -205,8 +223,9 @@ jobs:
           cd assets
           cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
           cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-sha "$SRC_SHA" SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -105,7 +105,26 @@ GitHub prerelease and the images on `ghcr.io/podutils/podos`. It publishes
 only when every build, check and rung passes. Its inputs: `ghcr` (push the
 images, default true) and `from_run` (the id of an earlier run of
 `release.yml` whose jobs but `publish` all passed: publish its artifacts and
-build nothing; the release names the commit of that run).
+build nothing; the commit of that run must be the commit of `main` now).
+
+The signature binds the identity and the exact commit. `publish` signs
+only in a run of `refs/heads/main` whose commit (`GITHUB_SHA`, which the
+Fulcio certificate names) is the release commit. It stops in a dispatch
+from another ref, and in a `from_run` of another commit. The tag
+`podos-DATE-SHORT` starts at that commit. A consumer checks both facts:
+
+* Identity: `https://github.com/PodUtils/podos/.github/workflows/release.yml@refs/heads/main`,
+  issuer `https://token.actions.githubusercontent.com`.
+* Commit: the commit of the tag (the GitHub workflow SHA of the
+  certificate, OIDs `1.3.6.1.4.1.57264.1.3` and `1.3.6.1.4.1.57264.1.13`).
+* `pod-release` (podcrates v0.90.0 or later):
+  `pod-release verify --repo PodUtils/podos --branch main --commit SHA DIR`,
+  or `Identity::github_branch("PodUtils/podos", "release.yml", "main").at_commit(SHA)`.
+  Give the full commit; the SHORT of the tag is the shortest valid prefix.
+* cosign: `cosign verify-blob --certificate-identity IDENTITY
+  --certificate-oidc-issuer ISSUER --certificate-github-workflow-sha SHA`.
+
+The release notes give the full commit and these commands.
 
 Before a release request:
 
@@ -125,7 +144,8 @@ After the release run, check the published release:
 scripts/verify-release.sh TAG --all --hypervisors
 ```
 
-The check covers `SHA256SUMS`, its cosign signature, each asset, the
+The check covers `SHA256SUMS`, its cosign signature at the commit of the
+tag (from `git ls-remote`, or from `--commit SHA`), each asset, the
 agreement of the rung lines of each image, and each hypervisor asset. State
 in the release notes whether each claim was proven in CI, proven on a host
 as a user, or not run.
