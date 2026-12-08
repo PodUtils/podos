@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**48 entries: 13 open, 1 partial, 0 blocked, 34 done.**
+**48 entries: 12 open, 2 partial, 0 blocked, 34 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 2 | 0 | 0 | 17 | 19 |
+| P1 | 1 | 1 | 0 | 17 | 19 |
 | P2 | 7 | 1 | 0 | 12 | 20 |
 | P3 | 4 | 0 | 0 | 5 | 9 |
-| **All** | 13 | 1 | 0 | 34 | 48 |
+| **All** | 12 | 2 | 0 | 34 | 48 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ There is no `XL`: split larger work into two entries.
 | [T-039](core.md) | P3 | M | M1 | defect | done | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
 | [T-040](core.md) | P2 | M | M1 | defect | partial | Static host tools in the linux-headers packages |
 | [T-041](core.md) | P1 | M | M1 | defect | open | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
-| [T-042](core.md) | P1 | M | M2 | defect | open | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
+| [T-042](core.md) | P1 | M | M2 | defect | partial | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
 | [T-043](core.md) | P2 | L | M2 | feature | open | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
 | [T-044](core.md) | P2 | L | M3 | release | open | Image manifests, a release index and per-arch set digests (GitHub #22) |
 | [T-045](core.md) | P2 | S | M3 | release | open | The signature of SHA256SUMS at the ref of the release tag (GitHub #22) |
