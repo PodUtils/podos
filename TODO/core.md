@@ -2975,9 +2975,93 @@ need one zig version. static-pkgs did not build the siblings with zig
    write the cause here, and tell static-pkgs by a COORD issue.
 4. Answer the cargo-nextest question with T-043.
 
+## Decision
+
+Measured on 2026-12-08 on a Debian 13 x86_64 test machine. Zig 0.17.1 is
+`https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz`,
+SHA-256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`
+(the download index and a local download agree). The pin stays at 0.16.0
+because the upstream unkernel tree does not build with 0.17.1.
+
+`KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all` with zig 0.17.1 fails in
+three steps. The patched LLVM and the kernel stage pass in each run.
+
+1. `./setup.sh --check` of the unkernel tree fails with
+   `zig  MISSING: need 0.16.x, have 0.17.1`
+   (`setup.sh`, `case "$v" in 0.16.*)`).
+2. With that check relaxed locally, `build.zig` fails with
+   `build.zig:27:148: error: no field named 'ReleaseFast' in enum 'lang.Optimize'`.
+   Zig 0.17 renames the enum fields to `debug`, `safe`, `fast`, `small`.
+   Deprecated declarations `Optimize.ReleaseFast` and the others remain,
+   but the enum literals `.ReleaseFast`, `.ReleaseSafe` and `.Debug` of
+   `build.zig` (lines 27, 36, 108, 130, 183, 195, 297, 303) do not resolve.
+   `std.builtin.OptimizeMode.ReleaseFast` works in 0.16 and 0.17.
+3. With that fixed, the next error is
+   `build.zig:173:21: error: no field or member function named 'getInstallPath' in 'Build'`
+   (`b.getInstallPath(.prefix, "")`). Zig stops at the first errors, so
+   more can follow.
+
+The boot check of `tcg-arm64` was not run: it needs the same pin and the
+unkernel build is the blocker.
+
+The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
+zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
+
 ## Prove
 
 ```sh
 KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
 kernels/linux/build.sh tcg-arm64 all
+```
+
+## Start condition
+
+The pinned upstream unkernel tree builds with zig 0.17 (its `setup.sh`
+accepts 0.17 and its `build.zig` uses the 0.17 API), or another podos
+build needs zig 0.17. Zig 0.16.0 has no defect for podos now, so a port
+patch of `build.zig` would only add upkeep. Then move the pin and run the
+Prove commands. The cargo-nextest question goes with T-043.
+
+# T-050: The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790)
+
+**Source:** `PodUtils/podvm#790` (COORD-317 of podvm, to podos)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The `native-x86_64` kernel of `podos-20261205-1ba8863` has
+`# CONFIG_DUMMY is not set`. The test `lab` of `pod-lab` of podcrates
+(`PodUtils/podcrates:crates/pod-lab/tests/lab.rs`, the row `ipv6-only`) makes a dummy
+interface and fails in a podvm guest with
+`RTM_NEWLINK dummy lab0: EOPNOTSUPP (95)`. The pinned guest kernel of
+podvm passes the same test. Ruling Q3: a missing kernel feature that a
+consumer needs is a defect of podos.
+
+## Premise
+
+`kernels/linux/fragments/netfilter.config` sets `BRIDGE`, `VETH` and
+`TUN` as `=y`. No fragment sets `DUMMY`. The labs of `pod-lab` can use
+other link kinds too (macvlan, ipvlan, vxlan, wireguard, vrf, ifb); they
+are not measured.
+
+## Approach
+
+1. Read the link kinds and the qdiscs that `pod-lab` makes (the source of
+   podcrates, `PodUtils/podcrates:crates/pod-lab`), and the kernel options each needs.
+2. Set each of them `=y` in the fragment of the guest kernels
+   (`native-*`, `pvm-guest`, `tcg-*`, and the UML kernels where the
+   option applies), and lock them in the config check.
+3. Amend `PodUtils/podvm#790` through a COORD issue of podos with the
+   options and the release that carries them.
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-x86_64 config
+grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
+# the pod-lab test lab passes in a guest of the next release (podvm)
 ```

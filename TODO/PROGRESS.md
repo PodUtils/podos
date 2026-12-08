@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 49 entries: 11 open, 3 partial, 0 blocked, 35 done.
+`TODO/INDEX.md` holds 50 entries: 12 open, 3 partial, 0 blocked, 35 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -52,13 +52,13 @@ each sibling issue addressed to podos, with its state.
    then compare the headers package of the next release.
 2. T-042 (P1, M2): The systemd ordering cycle of agent-box and a
    systemd-analyze gate (GitHub #21).
-3. T-047 (P2, M1): Kernel built-in guarantees and the VPS boot drivers
+3. T-050 (P1, M1): The virtual network devices of the pod-lab labs
+   (`PodUtils/podvm#790`), with T-047.
+4. T-047 (P2, M1): Kernel built-in guarantees and the VPS boot drivers
    (GitHub #22).
-4. T-045 (P2, M3, partial): The signer of `SHA256SUMS` stays at `main`
+5. T-045 (P2, M3, partial): The signer of `SHA256SUMS` stays at `main`
    and binds the commit of the tag (GitHub #22, #26). The next release
    proves the new checks of `release.yml`.
-5. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
-   (`PodUtils/static-pkgs#32`).
 6. T-043 (P2, M2): The dev profile of agent-box (GitHub #21). It starts
    after T-042.
 7. T-044 (P2, M3): Image manifests, a release index and per-arch set
@@ -78,6 +78,9 @@ each sibling issue addressed to podos, with its state.
     condition.
 14. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
+15. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+    (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
+    tree to build with zig 0.17.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
