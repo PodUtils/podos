@@ -60,7 +60,7 @@ uid=$(id -u)
 gid=$(id -g)
 runseed() { # CMDLINE
 	echo "$1" >"$t/cmdline"
-	SEED_ROOT="$t/root" SEED_DIR="$t/seed" SEED_UID=$uid SEED_GID=$gid SEED_CMDLINE="$t/cmdline" sh "$seed" early
+	SEED_ROOT="$t/root" SEED_DIR="$t/seed" SEED_UID=$uid SEED_GID=$gid SEED_ROOT_UID=$uid SEED_ROOT_GID=$gid SEED_CMDLINE="$t/cmdline" sh "$seed" early
 }
 out=$(runseed "podos.seed=hostfs:/x") || bad "early exit code"
 [ "$(cat "$t/root/etc/hostname")" = seedhost ] || bad "hostname of the seed file"

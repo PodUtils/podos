@@ -21,8 +21,8 @@
 # A bad seed logs one line and goes on: the boot never fails because of it.
 # Test hooks: SEED_ROOT (a prefix for the paths of the machine: no mount, no
 # hostname call), SEED_DIR (use this directory, no mount), SEED_UID and
-# SEED_GID (the owner of the keys of agent), SEED_CMDLINE (a file for
-# /proc/cmdline). Exit codes: 0 done (also with no seed), 64 usage.
+# SEED_GID (the owner of the keys of agent), SEED_ROOT_UID and SEED_ROOT_GID
+# (the owner of the keys of root), SEED_CMDLINE (a file for /proc/cmdline). Exit codes: 0 done (also with no seed), 64 usage.
 set -u
 
 R=${SEED_ROOT:-}
@@ -148,7 +148,7 @@ early() {
 		gid=${SEED_GID:-$(id -g agent 2>/dev/null)}
 		if [ -n "$uid" ] && [ -n "$gid" ]; then install_keys "$dir/authorized_keys" agent /home/agent "$uid" "$gid"; else log "keys agent: no user agent"; fi
 	fi
-	if [ -f "$dir/authorized_keys.root" ]; then install_keys "$dir/authorized_keys.root" root /root 0 0; fi
+	if [ -f "$dir/authorized_keys.root" ]; then install_keys "$dir/authorized_keys.root" root /root "${SEED_ROOT_UID:-0}" "${SEED_ROOT_GID:-0}"; fi
 	if [ -f "$dir/resolv.conf" ]; then
 		mkdir -p "$R/etc"
 		rm -f "$R/etc/resolv.conf"
