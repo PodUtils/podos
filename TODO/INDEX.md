@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**51 entries: 10 open, 6 partial, 0 blocked, 35 done.**
+**51 entries: 9 open, 7 partial, 0 blocked, 35 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 18 | 20 |
-| P2 | 5 | 4 | 0 | 12 | 21 |
+| P2 | 4 | 5 | 0 | 12 | 21 |
 | P3 | 5 | 0 | 0 | 5 | 10 |
-| **All** | 10 | 6 | 0 | 35 | 51 |
+| **All** | 9 | 7 | 0 | 35 | 51 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ There is no `XL`: split larger work into two entries.
 | [T-040](core.md) | P2 | M | M1 | defect | partial | Static host tools in the linux-headers packages |
 | [T-041](core.md) | P1 | M | M1 | defect | done | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
 | [T-042](core.md) | P1 | M | M2 | defect | partial | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
-| [T-043](core.md) | P2 | L | M2 | feature | open | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
+| [T-043](core.md) | P2 | L | M2 | feature | partial | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
 | [T-044](core.md) | P2 | L | M3 | release | open | Image manifests, a release index and per-arch set digests (GitHub #22) |
 | [T-045](core.md) | P2 | S | M3 | release | partial | The signature of SHA256SUMS at the ref of the release tag (GitHub #22) |
 | [T-046](core.md) | P2 | S | M3 | release | open | A latest index pointer at a fixed URL (GitHub #22) |

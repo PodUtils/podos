@@ -2492,7 +2492,7 @@ the 5 quiet shells print nothing, `units.sh: pass`, self-test pass, exit
 **Milestone:** M2
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2556,6 +2556,48 @@ python3 -I images/tools/trustcheck.py .work/images/amd64/root-agent-box-dev.tar 
 ## Start condition
 
 T-042 is done (the dev profile takes its base fixes).
+
+## Done
+
+2026-12-08, amd64 only. The image `agent-box-dev` (layers base, build,
+agent, dev) builds with `images/build.sh agent-box-dev ARCH all`;
+`agent-box-dev` gets the ghcr tags `agent-box:dev-debian13`,
+`dev-debian13-ARCH` and `dev-TAG`. Pins (`images/pin.env`): rustup
+1.29.3 (static musl `rustup-init` of static.rust-lang.org), the channel
+manifest of Rust 1.99.1 (it pins each dist file), and from
+`PodUtils/static-pkgs`: zig 0.17.1 (archive), cargo-zigbuild 0.24.1,
+cargo-deny 0.22.2.1, actionlint 1.7.12.1, shellcheck 0.12.0, node 26.14.0.
+rustup installs from a local dist mirror in a new network namespace;
+`RUSTUP_HOME` is `/usr/local/rustup` (owner uid 1000).
+
+Measured on a Debian 13 x86_64 container of the fleet, with
+`PODOS_MMDEBSTRAP_MODE=unshare` (the container refuses mknod, so the root
+mode of mmdebstrap fails there): `images/build.sh agent-box-dev amd64 all`
+passed roots, layers, formats and check (`trustcheck: agent-box: ...
+root-agent-box-dev.tar: the trust line holds`). The first smoke failed on
+a non-recursive bind of `/dev` (fixed: a recursive bind); the smoke and
+dist steps then passed. The smoke ran with no network: each tool printed
+its version, the seven pinned programs are static, and a test crate with a
+`rust-toolchain.toml` (1.99.1, clippy, rustfmt, both musl targets) gave a
+static `x86_64-unknown-linux-musl` program with `cargo build` and
+`cargo zigbuild`; `zig cc -static` gave a static program; `cargo clippy`
+and `cargo fmt --check` passed; `boot/units.sh` passed (no cycle as root
+and as 1000, self-test 2 cycles). Sizes: `oci.tar` 1216 MB, `erofs`
+1504 MB, `ext4.zst` 840 MB (each under the 2 GiB asset limit), root tar
+3094 MB, 321 packages. `images/build.sh agent-box amd64 all` passed with
+the same tree changes.
+
+Remains: the arm64 build (`images/build.sh agent-box-dev arm64 all`,
+`images.yml` on `ubuntu-24.04-arm`), a CI run of `images.yml` and
+`release.yml` with the new image (rungs and ghcr), and the acceptance of
+GitHub #21: `podvm box -- sh scripts/agent/check.sh` in each sibling
+repository with no package installed at run time.
+
+cargo-nextest is not in the dev layer: no check script (scripts/agent/
+check.sh of podcrates and podnet, scripts/dev/checks.sh of podvm, the
+release and sandbox checks of podssh), no cloud-setup.sh and no workflow
+of podcrates, podvm, podssh and podnet (127 files, read on 2026-12-08)
+names `nextest`; they call `cargo test`.
 
 # T-044: Image manifests, a release index and per-arch set digests (GitHub #22)
 

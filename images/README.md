@@ -62,7 +62,8 @@ sudo images/build.sh host arm64           # on an arm64 host, or with qemu-user 
 ```
 
 Host packages: `mmdebstrap debian-archive-keyring erofs-utils e2fsprogs
-python3 xz-utils zstd`. `.github/workflows/images.yml` builds each image on a
+python3 xz-utils zstd`. On a container host that refuses `mknod` (the root mode
+of mmdebstrap fails there), set `PODOS_MMDEBSTRAP_MODE=unshare`. `.github/workflows/images.yml` builds each image on a
 native runner of each architecture and, with input `release`, publishes a
 release.
 
