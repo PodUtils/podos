@@ -1,0 +1,60 @@
+From 33ec36bcb09f13721c6fa5db0f268a6806266b28 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Tue, 8 Dec 2026 18:54:01 +0000
+Subject: [PATCH] kernel/tools/env.sh: try a download again after an empty or
+ wrong file
+
+git.kernel.org answers a cgit snapshot with HTTP 200 and an empty body at
+times. fetch_verified now deletes the bad file and tries the download 5
+times with a pause, and stops with the checksum error after the last try.
+
+Reproducer: serve a directory with an empty file by python3 -m http.server,
+call fetch_verified with its URL and the SHA-256 of the real file, and
+replace the empty file with the real one during the first pause. Without
+the patch the call ends at the first mismatch.
+---
+ kernel/tools/env.sh | 25 +++++++++++++++----------
+ 1 file changed, 15 insertions(+), 10 deletions(-)
+
+diff --git a/kernel/tools/env.sh b/kernel/tools/env.sh
+index 00c9a2d..c14568d 100644
+--- a/kernel/tools/env.sh
++++ b/kernel/tools/env.sh
+@@ -58,19 +58,24 @@ fetch_verified() {
+ 	fi
+ 	mkdir -p "$(dirname "$file")"
+ 	# A mirror answers a transient 404 at times (snapshot.debian.org), and
+-	# curl --retry does not retry a 404: try the whole download 5 times.
+-	local n=1
+-	until curl -fL --retry 3 --retry-all-errors -o "$file.part" "$url"; do
+-		[ "$n" -lt 5 ] || { echo "download failed 5 times: $url" >&2; rm -f "$file.part"; return 1; }
+-		echo "download failed (try $n of 5): $url; the next in $((n * 20)) s" >&2
++	# git.kernel.org answers a snapshot with HTTP 200 and an empty body at
++	# times. curl --retry retries neither: try the whole download, and its
++	# checksum, 5 times.
++	local n=1 got
++	while :; do
++		if curl -fL --retry 3 --retry-all-errors -o "$file.part" "$url"; then
++			got="$(sha256sum "$file.part" | cut -d' ' -f1)"
++			[ "$got" != "$sum" ] || break
++			echo "checksum mismatch for $url (expected $sum, got $got)" >&2
++		else
++			echo "download failed (try $n of 5): $url" >&2
++		fi
++		rm -f "$file.part"
++		[ "$n" -lt 5 ] || return 1
++		echo "the next try in $((n * 20)) s" >&2
+ 		sleep $((n * 20))
+ 		n=$((n + 1))
+ 	done
+-	if ! echo "$sum  $file.part" | sha256sum -c --status; then
+-		echo "checksum mismatch for $url (expected $sum, got $(sha256sum "$file.part" | cut -d' ' -f1))" >&2
+-		rm -f "$file.part"
+-		return 1
+-	fi
+ 	mv "$file.part" "$file"
+ }
+ 
+-- 
+2.43.0
+
