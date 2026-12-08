@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**49 entries: 12 open, 3 partial, 0 blocked, 34 done.**
+**49 entries: 11 open, 3 partial, 0 blocked, 35 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 1 | 0 | 17 | 19 |
+| P1 | 0 | 1 | 0 | 18 | 19 |
 | P2 | 6 | 2 | 0 | 12 | 20 |
 | P3 | 5 | 0 | 0 | 5 | 10 |
-| **All** | 12 | 3 | 0 | 34 | 49 |
+| **All** | 11 | 3 | 0 | 35 | 49 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ There is no `XL`: split larger work into two entries.
 | [T-038](core.md) | P3 | M | M2 | feature | open | The operator items of the host image layer (GitHub #3) |
 | [T-039](core.md) | P3 | M | M1 | defect | done | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
 | [T-040](core.md) | P2 | M | M1 | defect | partial | Static host tools in the linux-headers packages |
-| [T-041](core.md) | P1 | M | M1 | defect | open | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
+| [T-041](core.md) | P1 | M | M1 | defect | done | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
 | [T-042](core.md) | P1 | M | M2 | defect | partial | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
 | [T-043](core.md) | P2 | L | M2 | feature | open | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
 | [T-044](core.md) | P2 | L | M3 | release | open | Image manifests, a release index and per-arch set digests (GitHub #22) |
