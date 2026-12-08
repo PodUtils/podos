@@ -7,7 +7,8 @@
 Every image: no SSH host key, no machine id, no authorized_keys, no
 private SSH key of a user, no tailnet state. agent-box also: no AGENTS.md,
 no sudoers rule of the operator user `pod`, no podssh or podnode binary,
-and no regular file outside /usr/share/doc and the test data of packages
+no fleet configuration of podinit or podnode, no credential file of a
+tool (cargo, git, gh, docker, npm), and no regular file outside /usr/share/doc and the test data of packages
 that holds a PEM private key.
 
 Prints one line per fault. Exit codes: 0 the root keeps the line, 1 a
@@ -32,6 +33,13 @@ AGENT_BOX = [
     "etc/sudoers.d/pod*",
     "usr/local/bin/podssh",
     "usr/local/bin/podnode",
+    "etc/podinit*",
+    "etc/podnode*",
+    "*/.cargo/credentials*",
+    "*/.git-credentials",
+    "*/.config/gh/hosts.yml",
+    "*/.docker/config.json",
+    "*/.npmrc",
 ]
 # A key, not the marker alone (programs hold the marker as a format string):
 # BEGIN, at least one line of base64, END.

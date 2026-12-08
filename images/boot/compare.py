@@ -8,7 +8,7 @@ The "userland" object must be the same on each rung, and no rung may show
 a systemd ordering cycle. On each machine rung (not container) the kernel
 must show the tuning of podos (zswap on with zstd, bbr, fq), no unit or
 mount may have failed, and /dev/pts must work. On a machine rung of
-agent-box, the swap file must be on, with vm.swappiness 100 and
+agent-box and agent-box-dev, the swap file must be on, with vm.swappiness 100 and
 vm.page-cluster 0. Prints one line per rung and one per fault.
 
 Exit codes: 0 the rungs agree, 1 a fault, 64 usage.
@@ -52,7 +52,7 @@ def main(argv):
                 faults.append(f"{rung}: failed mounts: {r.get('failed_mounts')!r}, not 0")
             if r.get("devpts") is not True:
                 faults.append(f"{rung}: /dev/pts does not work (devpts {r.get('devpts')!r})")
-            if u.get("image") == "agent-box":
+            if u.get("image") in ("agent-box", "agent-box-dev"):
                 for key, val in {"swappiness": "100", "page_cluster": "0"}.items():
                     if k.get(key) != val:
                         faults.append(f"{rung}: vm {key} is {k.get(key)!r}, not {val!r}")

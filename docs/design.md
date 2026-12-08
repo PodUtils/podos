@@ -105,7 +105,8 @@ package freshness only.
 | --- | --- | --- |
 | `base` | Debian `minbase`, systemd, `ca-certificates`, `curl`, `git`, `iproute2`, `nftables`, `iptables`, `wireguard-tools`, `openssh-server`, `sudo`, `zstd`, `earlyoom`, the TCP defaults per network namespace, SSH host keys made at first boot, `podos-verify` (the cross-rung check) | both |
 | `build` | `build-essential`, `pkg-config`, CMake, Ninja, Python, `jq`, `shellcheck`, the Rust toolchain pinned by version, `docker.io` with `docker-cli` | both |
-| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box` |
+| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box`, `agent-box-dev` |
+| `dev` | the check tools of the PodUtils repositories: rustup with the pinned toolchain and the musl targets, zig, cargo-zigbuild, cargo-deny, actionlint, shellcheck, node, clang, lld, musl-tools, groff, mandoc, qemu-img (`images/README.md`) | `agent-box-dev` |
 | `host` | `podssh` from its pinned release (`/usr/local/bin`) | `host` |
 
 On 2026-12-05 the `host` layer holds `podssh` only. It holds no `podnode`,
@@ -142,7 +143,8 @@ digests.
   `SHA256SUMS.sigstore.json` (keyless cosign by the workflow) and build
   provenance. Each kernel and hypervisor build has a manifest
   `NAME-artifact.json` (schema `podos-artifact-1`).
-* The OCI images on `ghcr.io/podutils/podos/agent-box` and `.../host` (T-006).
+* The OCI images on `ghcr.io/podutils/podos/agent-box` (the tags `dev-*`
+  hold `agent-box-dev`) and `.../host` (T-006).
   The kernels are release assets only.
 * One release carries each kernel target, the LKL library, each image
   format, each hypervisor, and the cross-rung check: the same image boots

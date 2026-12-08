@@ -7,6 +7,7 @@ arm64.
 | Image | Layers | Use |
 | --- | --- | --- |
 | `agent-box` | `base`, `build`, `agent` | the untrusted box of an agent: podvm's container and VM rungs, the throwaway machines of PodUtils/podvm#716, the box of PodUtils/podinit#6 |
+| `agent-box-dev` | `base`, `build`, `agent`, `dev` | the dev profile of `agent-box` (GitHub #21): the check scripts of the PodUtils repositories run in it with no package installed at run time |
 | `host` | `base`, `build`, `host` | the trusted host image of `podinit adopt` and `replace` (PodUtils/podinit#7) |
 
 | Layer | Contents |
@@ -15,16 +16,48 @@ arm64.
 | `build` | `layers/build.list` (build-essential, CMake, Ninja, Python, Docker with `docker-cli`, shellcheck) and Rust from the pinned tarball in `/usr/local` |
 | `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM and ordered before `swap.target` without a cycle with `tmp.mount`; `vm.swappiness=100` and `vm.page-cluster=0`; `/tmp` a tmpfs of at most 25% of the RAM, so put the target directory of a large build in `/workspace`) |
 | `host` | podssh from its pinned release in `/usr/local/bin` |
+| `dev` | `layers/dev.list` (groff, mandoc, dash, busybox-static, cpio, clang, lld, musl-tools, openssl, tmux, qemu-utils for `qemu-img`, PyYAML), `files/dev/`, and the static programs of `pin.env` in `/usr/local` (below) |
+
+The `dev` step of `hooks/customize.sh` installs these pins of `pin.env`.
+`build.sh` checks the SHA-256 of each file before the step.
+
+| Program | Version | Source |
+| --- | --- | --- |
+| rustup | 1.29.3 | `rustup-init` of `static.rust-lang.org` (the static musl build) |
+| Rust | 1.99.1 (`clippy`, `rustfmt`, `rust-std` of the host, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) | the dist files of the pinned channel manifest (`tools/rustdist.py`) |
+| zig | 0.17.1 | `PodUtils/static-pkgs` release `zig-0.17.1` (the archive: `bin/zig` and `lib/zig`) |
+| cargo-zigbuild | 0.24.1 | `PodUtils/static-pkgs` release `cargo-zigbuild-0.24.1` |
+| cargo-deny | 0.22.2 | `PodUtils/static-pkgs` release `cargo-deny-0.22.2.1` |
+| actionlint | 1.7.12 | `PodUtils/static-pkgs` release `actionlint-1.7.12.1` |
+| shellcheck | 0.12.0 | `PodUtils/static-pkgs` release `shellcheck-0.12.0` (before the Debian shellcheck of `build` in `PATH`) |
+| node | 26.14.0 | `PodUtils/static-pkgs` release `node-26.14.0` |
+
+The Rust of the `build` layer goes away in `dev`: rustup takes its names
+in `/usr/local/bin` (the proxies are links to `/usr/local/bin/rustup`).
+rustup installs the toolchain from a local dist mirror of the pinned files
+with no network (`RUSTUP_DIST_SERVER=file://...`, in a new network
+namespace), so the first use in the guest needs no network for the pinned
+version. A `rust-toolchain.toml` that names `1.99.1` with these components
+and targets works offline; another version or component needs the
+network. `RUSTUP_HOME` is `/usr/local/rustup`, owned by `agent` (uid
+1000): `/etc/profile.d/podos-rust.sh` sets it, and the link `~/.rustup` of
+`root`, `agent` and `/etc/skel` finds it for a shell that reads no
+profile. `CARGO_HOME` is the default `~/.cargo` of each user.
+cargo-nextest is not in the layer: no check script or workflow of
+podcrates, podvm, podssh or podnet calls it (read on 2026-12-08).
 
 No image holds an SSH host key, a machine id, an `authorized_keys` file or
-tailnet state. The `agent-box` image also holds no `AGENTS.md`, no sudoers
-rule of the operator, no podssh or podnode, and no PEM private key outside
-the documentation and test data of packages (`tools/trustcheck.py`).
+tailnet state. The `agent-box` and `agent-box-dev` images also hold no `AGENTS.md`, no
+sudoers rule of the operator, no podssh or podnode, no fleet configuration
+of podinit or podnode, no credential file of cargo, git, gh, docker or npm,
+and no PEM private key outside the documentation and test data of packages
+(`tools/trustcheck.py`).
 
 ## Build
 
 ```sh
 sudo images/build.sh agent-box amd64      # roots, layers, formats, check, smoke, dist
+sudo images/build.sh agent-box-dev amd64  # also builds the root of agent-box
 sudo images/build.sh host arm64           # on an arm64 host, or with qemu-user in binfmt_misc
 ```
 
@@ -71,7 +104,12 @@ on a failed mount or a broken `/dev/pts` on a machine rung.
 of the image: the check must then fail. The `smoke` step of `build.sh`
 runs `boot/units.sh` on the tree of the image (no ordering cycle, and its
 self-test with the fixture), and requires that `bash -l -c true`,
-`sh -c true` and `su - agent -c true` print nothing on stdout.
+`sh -c true` and `su - agent -c true` print nothing on stdout. The smoke
+step runs with no network (a new network namespace). For `agent-box-dev`
+it runs `boot/devsmoke.sh` as `agent`: each tool prints its version, the
+pinned programs are static, and a test crate with a `rust-toolchain.toml`
+builds to a static program with `cargo build`, `cargo zigbuild` and
+`zig cc` for the musl target of the architecture.
 `release.yml` runs the check for each image on amd64 (`container`, `tcg`,
 `kvm` when the runner has KVM, `uml`) and on arm64 (`tcg`) and publishes each
 line as `IMAGE-ARCH-RUNG.json`.
@@ -80,4 +118,5 @@ line as `IMAGE-ARCH-RUNG.json`.
 
 `release.yml` publishes the OCI images on `ghcr.io/podutils/podos/IMAGE` as
 one index of both architectures. The tags are `debian13`, `debian13-ARCH`,
-and the release tag.
+and the release tag. `agent-box-dev` goes to `ghcr.io/podutils/podos/agent-box`
+with the tags `dev-debian13`, `dev-debian13-ARCH` and `dev-TAG`.

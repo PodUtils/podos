@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       images:
-        description: "Images, space-separated (agent-box host)"
-        default: "agent-box host"
+        description: "Images, space-separated (agent-box agent-box-dev host)"
+        default: "agent-box agent-box-dev host"
       release:
         description: "Publish a release with the images (tag images-DATE-SHA)"
         type: boolean
@@ -17,7 +17,7 @@ on:
     inputs:
       images:
         type: string
-        default: "agent-box host"
+        default: "agent-box agent-box-dev host"
       release:
         type: boolean
         default: false
@@ -40,7 +40,7 @@ jobs:
           set -eu
           inc=""
           for i in $WANT; do
-            case "$i" in agent-box | host) ;; *) echo "unknown image $i" >&2; exit 64 ;; esac
+            case "$i" in agent-box | agent-box-dev | host) ;; *) echo "unknown image $i" >&2; exit 64 ;; esac
             inc="$inc{\"image\":\"$i\",\"arch\":\"amd64\",\"runner\":\"ubuntu-24.04\"},"
             inc="$inc{\"image\":\"$i\",\"arch\":\"arm64\",\"runner\":\"ubuntu-24.04-arm\"},"
           done

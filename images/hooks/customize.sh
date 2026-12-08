@@ -7,6 +7,7 @@
 #   images/hooks/customize.sh build ROOT RUST_TARBALL TRIPLE
 #   images/hooks/customize.sh agent ROOT
 #   images/hooks/customize.sh host ROOT PODSSH_BINARY
+#   images/hooks/customize.sh dev ROOT DEV_INPUTS TRIPLE RUST_VERSION TARGETS
 #
 # Each step is deterministic: no time stamps, no random data, no keys.
 # SOURCE_DATE_EPOCH is set by images/build.sh. Exit codes: 0 done, 1 a step
@@ -16,7 +17,7 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 step="${1:-}"
 root="${2:-}"
-[ -n "$step" ] && [ -d "$root" ] || { echo "usage: $0 base|build|agent|host ROOT ..." >&2; exit 64; }
+[ -n "$step" ] && [ -d "$root" ] || { echo "usage: $0 base|build|agent|host|dev ROOT ..." >&2; exit 64; }
 # One spelling of the root (no trailing slash, no symlink): the Rust
 # installer writes it into its manifests, and the build step removes it.
 root=$(cd "$root" && pwd -P)
@@ -86,5 +87,49 @@ host)
 	install -m 755 "$podssh" "$root/usr/local/bin/podssh"
 	echo host >"$root/etc/podos-image"
 	;;
-*) echo "usage: $0 base|build|agent|host ROOT ..." >&2; exit 64 ;;
+dev)
+	# DEV_INPUTS (images/build.sh, step roots): rustup-init, dist/ (a local
+	# dist mirror of the pinned toolchain), zig.tar.gz, node.tar.gz and bin/
+	# (the bare static programs). Each file has its pin checked.
+	in="${3:?DEV_INPUTS}"
+	triple="${4:?TRIPLE}"
+	ver="${5:?RUST_VERSION}"
+	targets="${6:?TARGETS}"
+	copy_files dev
+	# Remove the Rust of the build layer: the rustup proxies take its names.
+	for m in "$root"/usr/local/lib/rustlib/manifest-*; do
+		sed -n 's#^\(file\|dir\):/##p' "$m"
+	done | while read -r f; do
+		case "$f" in usr/local/?*) rm -rf "${root:?}/$f" ;; *) echo "dev: $f is not in usr/local" >&2; exit 1 ;; esac
+	done
+	rm -rf "$root/usr/local/lib/rustlib"
+	# rustup from the local mirror, with no network: rustup takes each dist
+	# file only when its SHA-256 agrees with the pinned manifest.
+	t=$(mktemp -d)
+	install -m 755 "$in/rustup-init" "$t/rustup-init"
+	set -- -c clippy -c rustfmt
+	for x in $targets; do set -- "$@" -t "$x"; done
+	unshare --net env -i PATH=/usr/bin:/bin HOME="$t" RUSTUP_HOME="$root/usr/local/rustup" \
+		CARGO_HOME="$t/cargo" RUSTUP_DIST_SERVER="file://$in" "$t/rustup-init" -y --no-modify-path \
+		--profile minimal --default-host "$triple" --default-toolchain "$ver" "$@" >"$t/log" 2>&1 ||
+		{ tail -n 20 "$t/log" >&2; exit 1; }
+	if grep -rlF "$root" "$root/usr/local/rustup" >&2; then echo "dev: rustup wrote the build path" >&2; exit 1; fi
+	rm -rf "$root/usr/local/rustup/downloads" "$root/usr/local/rustup/tmp"
+	install -m 755 "$t/cargo/bin/rustup" "$root/usr/local/bin/rustup"
+	for p in "$t"/cargo/bin/*; do
+		p=${p##*/}
+		[ "$p" = rustup ] || ln -sf rustup "$root/usr/local/bin/$p"
+	done
+	rm -rf "$t"
+	# The user agent owns the rustup home: it can add a component when it
+	# has network. A shell with no RUSTUP_HOME finds it by ~/.rustup.
+	chown -R 1000:1000 "$root/usr/local/rustup"
+	for h in root home/agent etc/skel; do ln -sfn /usr/local/rustup "$root/$h/.rustup"; done
+	chown -h 1000:1000 "$root/home/agent/.rustup"
+	install -m 755 "$in"/bin/* "$root/usr/local/bin/"
+	tar -xzf "$in/zig.tar.gz" -C "$root/usr/local" --no-same-owner --no-overwrite-dir
+	tar -xzf "$in/node.tar.gz" -C "$root/usr/local" --no-same-owner --no-overwrite-dir
+	echo agent-box-dev >"$root/etc/podos-image"
+	;;
+*) echo "usage: $0 base|build|agent|host|dev ROOT ..." >&2; exit 64 ;;
 esac

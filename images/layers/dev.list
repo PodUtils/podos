@@ -1,0 +1,16 @@
+# The dev layer (image agent-box-dev): the tools of the check scripts of
+# the PodUtils repositories (GitHub #21). The static programs (rustup, zig,
+# cargo-zigbuild, cargo-deny, actionlint, shellcheck, node) come from
+# pin.env by the dev step of hooks/customize.sh.
+groff
+mandoc
+dash
+busybox-static
+cpio
+clang
+lld
+musl-tools
+openssl
+tmux
+qemu-utils
+python3-yaml

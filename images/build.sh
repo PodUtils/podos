@@ -6,13 +6,13 @@
 #
 #   images/build.sh IMAGE ARCH [all|roots|layers|formats|check|smoke|dist]
 #
-#   IMAGE  agent-box or host
+#   IMAGE  agent-box, agent-box-dev (agent-box with the dev layer) or host
 #   ARCH   amd64 or arm64 (the host must run the architecture: natively, or
 #          with qemu-user in binfmt_misc)
 #
 # Steps (all: in this order):
-#   roots    mmdebstrap: base, base+build, base+build+LEAF (root tars)
-#   layers   the OCI layers base, build and LEAF (tools/layerdiff.py)
+#   roots    mmdebstrap: base, base+build, base+build+LEAF... (root tars)
+#   layers   the OCI layers base, build and each LEAF (tools/layerdiff.py)
 #   formats  IMAGE-ARCH.oci.tar, IMAGE-ARCH.erofs, IMAGE-ARCH.ext4 (dist
 #            publishes the ext4 image as IMAGE-ARCH.ext4.zst)
 #   check    the trust line (tools/trustcheck.py)
@@ -33,14 +33,20 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 image="${1:-}" arch="${2:-}" step="${3:-all}"
 case "$image:$arch" in
-agent-box:amd64 | agent-box:arm64 | host:amd64 | host:arm64) ;;
-*) echo "usage: $0 agent-box|host amd64|arm64 [all|roots|layers|formats|check|smoke|dist]" >&2; exit 64 ;;
+agent-box:amd64 | agent-box:arm64 | agent-box-dev:amd64 | agent-box-dev:arm64 | host:amd64 | host:arm64) ;;
+*) echo "usage: $0 agent-box|agent-box-dev|host amd64|arm64 [all|roots|layers|formats|check|smoke|dist]" >&2; exit 64 ;;
 esac
 work="${PODOS_WORK:-$repo/.work/images}"
 . "$repo/kernels/lib.sh"
 . "$here/pin.env"
 export SOURCE_DATE_EPOCH
-leaf="${image%-box}"
+# The leaf layers of the image on top of base and build, and the image
+# below the last leaf (its root tar is the lower side of the last layer).
+case "$image" in
+agent-box) leaves="agent" below=build ;;
+agent-box-dev) leaves="agent dev" below=agent-box ;;
+host) leaves="host" below=build ;;
+esac
 w="$work/$arch"
 out="${OUT:-$work/out/$image-$arch}"
 mkdir -p "$w"
@@ -67,6 +73,7 @@ mmdebstrap_root() {
 		build) hooks+=(--customize-hook="\"$hook\" build \"\$1\" \"$rust\" $triple") ;;
 		agent) hooks+=(--customize-hook="\"$hook\" agent \"\$1\"") ;;
 		host) hooks+=(--customize-hook="\"$hook\" host \"\$1\" \"$podssh\"") ;;
+		dev) hooks+=(--customize-hook="\"$hook\" dev \"\$1\" \"$devin\" $triple $RUST_VERSION \"$RUST_MUSL_TARGETS\"") ;;
 		esac
 	done
 	log "mmdebstrap $arch: $*"
@@ -81,21 +88,65 @@ mmdebstrap_root() {
 	mv "$outtar.tmp.tar" "$outtar"
 }
 
+# pinned NAME: fetch NAME_URL_ARCH with NAME_SHA256_ARCH of pin.env.
+pinned() { local u="${1}_URL_$arch" s="${1}_SHA256_$arch"; fetch "${!u}" "${!s}"; }
+
+# link SRC DST: a hard link, or a copy across file systems.
+link() { ln -f "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+
+# The inputs of the dev step (hooks/customize.sh dev) in $devin: rustup,
+# a dist mirror of the pinned toolchain for rustup, and the static programs.
+dev_inputs() {
+	local f u s n
+	devin="$w/dev-inputs"
+	rm -rf "$devin" && mkdir -p "$devin/bin" "$devin/dist"
+	f=$(pinned RUSTUP) && link "$f" "$devin/rustup-init"
+	f=$(fetch "$RUST_MANIFEST_URL" "$RUST_MANIFEST_SHA256")
+	link "$f" "$devin/dist/channel-rust-$RUST_VERSION.toml"
+	(cd "$devin/dist" && sha256sum "channel-rust-$RUST_VERSION.toml" >"channel-rust-$RUST_VERSION.toml.sha256")
+	# shellcheck disable=SC2086
+	python3 -I "$here/tools/rustdist.py" "$f" "$triple" $RUST_MUSL_TARGETS >"$w/rustdist.txt"
+	while read -r u s; do
+		case "$u" in https://static.rust-lang.org/dist/*) ;; *) die "rustdist: $u is not on static.rust-lang.org" ;; esac
+		f=$(fetch "$u" "$s")
+		mkdir -p "$(dirname "$devin/${u#https://static.rust-lang.org/}")"
+		link "$f" "$devin/${u#https://static.rust-lang.org/}"
+	done <"$w/rustdist.txt"
+	for n in CARGO_ZIGBUILD CARGO_DENY ACTIONLINT SHELLCHECK; do
+		f=$(pinned "$n") && link "$f" "$devin/bin/$(echo "$n" | tr 'A-Z_' 'a-z-')"
+	done
+	f=$(pinned ZIG) && link "$f" "$devin/zig.tar.gz"
+	f=$(pinned NODE) && link "$f" "$devin/node.tar.gz"
+}
+
 step_roots() {
-	local u s
-	u="RUST_URL_$arch"; s="RUST_SHA256_$arch"
-	rust="$(fetch "${!u}" "${!s}")"
-	u="PODSSH_URL_$arch"; s="PODSSH_SHA256_$arch"
-	podssh="$(fetch "${!u}" "${!s}")"
+	rust="$(pinned RUST)"
+	podssh="$(pinned PODSSH)"
 	[ -f "$w/root-base.tar" ] || mmdebstrap_root "$w/root-base.tar" base
 	[ -f "$w/root-build.tar" ] || mmdebstrap_root "$w/root-build.tar" base build
-	mmdebstrap_root "$w/root-$image.tar" base build "$leaf"
+	if [ "$image" = agent-box-dev ]; then
+		[ -f "$w/root-agent-box.tar" ] || mmdebstrap_root "$w/root-agent-box.tar" base build agent
+		dev_inputs
+	fi
+	# shellcheck disable=SC2086
+	mmdebstrap_root "$w/root-$image.tar" base build $leaves
+	[ -z "${devin:-}" ] || rm -rf "$devin"
+}
+
+# The layer files of the image, in order.
+layer_files() {
+	local l
+	printf '%s\n' "$w/layer-base.tar" "$w/layer-build.tar"
+	for l in $leaves; do printf '%s\n' "$w/layer-$l.tar"; done
 }
 
 step_layers() {
 	python3 -I "$here/tools/layerdiff.py" - "$w/root-base.tar" "$w/layer-base.tar" "$SOURCE_DATE_EPOCH"
 	python3 -I "$here/tools/layerdiff.py" "$w/root-base.tar" "$w/root-build.tar" "$w/layer-build.tar" "$SOURCE_DATE_EPOCH"
-	python3 -I "$here/tools/layerdiff.py" "$w/root-build.tar" "$w/root-$image.tar" "$w/layer-$leaf.tar" "$SOURCE_DATE_EPOCH"
+	if [ "$image" = agent-box-dev ]; then
+		python3 -I "$here/tools/layerdiff.py" "$w/root-build.tar" "$w/root-agent-box.tar" "$w/layer-agent.tar" "$SOURCE_DATE_EPOCH"
+	fi
+	python3 -I "$here/tools/layerdiff.py" "$w/root-$below.tar" "$w/root-$image.tar" "$w/layer-${leaves##* }.tar" "$SOURCE_DATE_EPOCH"
 }
 
 # A UUID from the name, so that each rebuild gives the same file system.
@@ -105,8 +156,9 @@ step_formats() {
 	local id="$image-$arch" tree="$w/tree-$image" mb
 	rm -rf "$w/oci-$image" && mkdir -p "$w/oci-$image"
 	log "OCI $id"
+	mapfile -t layers < <(layer_files)
 	python3 -I "$here/tools/oci.py" "$w/oci-$image" "$arch" "$SOURCE_DATE_EPOCH" "$image:debian13" \
-		"$w/layer-base.tar" "$w/layer-build.tar" "$w/layer-$leaf.tar" >"$w/$id.manifest-digest"
+		"${layers[@]}" >"$w/$id.manifest-digest"
 	python3 -I "$here/tools/ocicheck.py" "$w/oci-$image" || die "the OCI layout of $id is broken"
 	tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
 		-C "$w/oci-$image" -cf "$w/$id.oci.tar" .
@@ -135,7 +187,8 @@ step_formats() {
 }
 
 step_check() {
-	python3 -I "$here/tools/trustcheck.py" "$w/root-$image.tar" "$image" || exit 3
+	# agent-box-dev keeps the trust line of agent-box.
+	python3 -I "$here/tools/trustcheck.py" "$w/root-$image.tar" "${image%-dev}" || exit 3
 }
 
 step_smoke() {
@@ -144,19 +197,33 @@ step_smoke() {
 	case "$image" in
 	agent-box) cmds='id agent; rustc --version; cargo --version; docker --version; nft --version; wg --version; sudo -V | head -1; test -x /usr/lib/podos/swapfile' ;;
 	host) cmds='podssh --version; rustc --version; nft --version' ;;
+	agent-box-dev)
+		install -m 755 "$here/boot/devsmoke.sh" "$tree/tmp/podos-devsmoke.sh"
+		cmds="id agent; test -x /usr/lib/podos/swapfile; su - agent -c 'sh /tmp/podos-devsmoke.sh ${triple/-gnu/-musl} $RUST_VERSION'"
+		;;
 	esac
 	log "smoke $image-$arch: $cmds"
 	# /proc: glibc resolves $ORIGIN of a program (rustc) through it.
 	mount -t proc proc "$tree/proc"
+	# /dev: a tmpfs with the nodes that the tools open (cargo, zig), not a
+	# bind of the host /dev, so that the rm of the tree cannot reach it.
+	mkdir -p "$tree/dev"
+	mount -t tmpfs -o mode=755,size=1m podos-dev "$tree/dev"
+	mknod -m 666 "$tree/dev/null" c 1 3
+	mknod -m 666 "$tree/dev/zero" c 1 5
+	mknod -m 666 "$tree/dev/full" c 1 7
+	mknod -m 666 "$tree/dev/random" c 1 8
+	mknod -m 666 "$tree/dev/urandom" c 1 9
 	rc=0
 	# A new UTS namespace with the host name of the image (etc/hosts): the
-	# output must not hold the name of the build host.
-	unshare --uts /bin/sh -c 'hostname podos && exec chroot "$1" /bin/sh -ec "$2"' - "$tree" "$cmds" \
+	# output must not hold the name of the build host. A new network
+	# namespace: no tool may reach the network (the dev tools work offline).
+	unshare --uts --net /bin/sh -c 'hostname podos && exec chroot "$1" /bin/sh -ec "$2"' - "$tree" "$cmds" \
 		>"$w/smoke-$image.txt" 2>&1 || rc=$?
 	# A shell that is not interactive prints nothing on stdout (no motd, no
 	# banner of a profile file): scripts parse its output (GitHub #21).
 	local sh quiet='bash -l -c true;sh -c true;sh -l -c true'
-	[ "$image" = agent-box ] && quiet="$quiet;su - agent -c true;su agent -c 'bash -l -c true'"
+	[ "$image" = host ] || quiet="$quiet;su - agent -c true;su agent -c 'bash -l -c true'"
 	while IFS= read -r sh; do
 		out=$(chroot "$tree" /bin/sh -c "$sh" 2>/dev/null </dev/null | head -c 200) || true
 		if [ -n "$out" ]; then
@@ -166,13 +233,15 @@ step_smoke() {
 			echo "quiet shell: $sh: no stdout" >>"$w/smoke-$image.txt"
 		fi
 	done <<<"${quiet//;/$'\n'}"
-	umount "$tree/proc"
+	umount "$tree/proc" "$tree/dev"
+	rm -f "$tree/tmp/podos-devsmoke.sh"
 	# No ordering cycle in the units of the image, and the cycle fixture
 	# must make the unit check fail.
 	"$here/boot/units.sh" "$tree" >>"$w/smoke-$image.txt" 2>&1 || rc=4
 	"$here/boot/units.sh" --self-test "$tree" >>"$w/smoke-$image.txt" 2>&1 || rc=4
 	cat "$w/smoke-$image.txt"
 	[ "$rc" = 0 ] || exit 4
+	! grep -q " $tree/" /proc/mounts || die "a mount is left in $tree"
 	rm -rf "$tree"
 }
 
@@ -194,7 +263,10 @@ step_dist() {
 		echo "OCI manifest $(cat "$w/$id.manifest-digest")"
 		echo "ext4 (decompressed) sha256 $ext4sum; $(zstd -V | head -1)"
 		echo "Rust $RUST_VERSION; podssh $PODSSH_VERSION"
-		(cd "$here" && sha256sum pin.env layers/*.list hooks/customize.sh tools/*.py)
+		[ "$image" != agent-box-dev ] || echo "rustup $RUSTUP_VERSION; zig $ZIG_VERSION;" \
+			"cargo-zigbuild $CARGO_ZIGBUILD_VERSION; cargo-deny $CARGO_DENY_VERSION; actionlint $ACTIONLINT_VERSION;" \
+			"shellcheck $SHELLCHECK_VERSION; node $NODE_VERSION"
+		(cd "$here" && sha256sum pin.env layers/*.list hooks/customize.sh tools/*.py boot/devsmoke.sh)
 		[ -f "$w/smoke-$image.txt" ] && sed 's/^/smoke: /' "$w/smoke-$image.txt"
 	} >"$out/$id.BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

@@ -101,7 +101,7 @@ done <"$dir/SHA256SUMS"
 echo "verify-release: $n files match SHA256SUMS"
 
 found=0
-for image in agent-box host; do
+for image in agent-box agent-box-dev host; do
 	for arch in amd64 arm64; do
 		set -- "$dir/$image-$arch"-*.json
 		[ -e "$1" ] || continue

@@ -45,7 +45,7 @@ jobs:
       id-token: write
       attestations: write
     with:
-      images: "agent-box host"
+      images: "agent-box agent-box-dev host"
       release: false
 
   hypervisors:
@@ -60,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [agent-box, host]
+        image: [agent-box, agent-box-dev, host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -264,11 +264,13 @@ jobs:
           repo="ghcr.io/podutils/podos"
           echo "$TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for i in agent-box host; do
+          # agent-box-dev is the dev profile of agent-box: the tags dev-*.
+          for i in agent-box agent-box-dev host; do
+            case "$i" in agent-box-dev) n=agent-box p=dev- ;; *) n=$i p= ;; esac
             for a in amd64 arm64; do
-              skopeo copy --all "oci-archive:assets/$i-$a.oci.tar" "docker://$repo/$i:debian13-$a"
+              skopeo copy --all "oci-archive:assets/$i-$a.oci.tar" "docker://$repo/$n:${p}debian13-$a"
             done
-            docker buildx imagetools create -t "$repo/$i:debian13" -t "$repo/$i:$TAG" \
-              "$repo/$i:debian13-amd64" "$repo/$i:debian13-arm64"
-            docker buildx imagetools inspect "$repo/$i:$TAG"
+            docker buildx imagetools create -t "$repo/$n:${p}debian13" -t "$repo/$n:$p$TAG" \
+              "$repo/$n:${p}debian13-amd64" "$repo/$n:${p}debian13-arm64"
+            docker buildx imagetools inspect "$repo/$n:$p$TAG"
           done
