@@ -8,7 +8,9 @@
 # UML gets IMAGE read-only (ubd0r=) and an initramfs whose static /init
 # (erofs-init.c) mounts it as erofs, puts a tmpfs upper over it in an
 # overlay, reads /etc/os-release, writes a marker to the upper layer and
-# runs /bin/sh of the image in a chroot, then powers off. The check
+# runs /bin/sh of the image in a chroot, then powers off. A /bin/sh for
+# another architecture (the arm64 unkernel images) is read in full, not
+# run; the pass line says so. The check
 # passes when the console shows PODOS-EROFS-OK, UML stops on the
 # power-off within $BOOT_TIMEOUT seconds (default 120), IMAGE keeps its
 # SHA-256, and no UML process of the run is left. Without ZIG the
@@ -84,7 +86,17 @@ if grep -aq 'PODOS-EROFS-OK' "$dir/console.log"; then
 		echo "erofs check $name: fail: /init passed, but UML did not power off (exit $rc after $ms ms)" >&2
 		exit 1
 	fi
-	echo "erofs check $name: pass in $ms ms from start to power-off; image sha256 unchanged"
+	if grep -aq 'PODOS-EROFS-EXEC ' "$dir/console.log"; then
+		run="ran /bin/sh of the image"
+	elif m="$(grep -ao 'PODOS-EROFS-NOEXEC .* ELF machine [0-9]*' "$dir/console.log" | head -n 1)"; then
+		# A foreign program (the arm64 unkernel images on x86_64 UML):
+		# /init read all its bytes through the decoder, but cannot run it.
+		run="read all of /bin/sh, no exec: ELF machine ${m##* }"
+	else
+		echo "erofs check $name: fail: /init gave no exec line" >&2
+		exit 1
+	fi
+	echo "erofs check $name: pass in $ms ms from start to power-off; os-release read, $run; image sha256 unchanged"
 	exit 0
 fi
 echo "erofs check $name: fail after $ms ms (UML exit $rc); the last console lines:" >&2

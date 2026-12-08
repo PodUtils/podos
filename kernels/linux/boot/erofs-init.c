@@ -2,7 +2,8 @@
 // The /init of the EROFS mount check (erofs-check.sh). It mounts the
 // erofs image of /dev/ubda read-only, puts a tmpfs upper over it in an
 // overlay, and in a chroot to that overlay reads /etc/os-release, writes
-// a marker to the upper layer, and runs /bin/sh of the image. Then it
+// a marker to the upper layer, reads all of /bin/sh, and runs it when it
+// is a program for this architecture. Then it
 // prints one result line and powers off. A mount that the kernel cannot
 // decode fails here; the kernel log names the algorithm. Built static
 // with zig cc. Result lines: PODOS-EROFS-OK, or PODOS-EROFS-FAIL with the
@@ -35,6 +36,40 @@ static void fail(const char *step)
 	off();
 }
 
+#if defined(__x86_64__)
+#define EM_SELF 62
+#elif defined(__aarch64__)
+#define EM_SELF 183
+#else
+#error "no ELF machine for this architecture"
+#endif
+
+// elf_machine: read all bytes of PATH (each compressed extent goes through
+// the decoder) and return its ELF machine, or -1.
+static int elf_machine(const char *path)
+{
+	unsigned char b[65536];
+	unsigned long total = 0;
+	int fd = open(path, O_RDONLY | O_CLOEXEC), m = -1;
+	ssize_t n;
+
+	if (fd < 0)
+		return -1;
+	while ((n = read(fd, b, sizeof(b))) > 0) {
+		if (total == 0 && n >= 20 && !memcmp(b, "\177ELF", 4))
+			m = b[18] | b[19] << 8;
+		total += (unsigned long)n;
+	}
+	close(fd);
+	if (n < 0 || m < 0)
+		return -1;
+	printf("PODOS-EROFS read %s: %lu bytes, ELF machine %d\n", path, total, m);
+	if (m != EM_SELF)
+		printf("PODOS-EROFS-NOEXEC %s is for ELF machine %d, not %d: no exec on this kernel\n", path, m,
+		       EM_SELF);
+	return m;
+}
+
 // The child: in the overlay, read os-release, write the marker, run the
 // shell of the image. Exit codes go to the parent.
 static int in_root(void)
@@ -60,17 +95,30 @@ static int in_root(void)
 	if (fd < 0 || write(fd, "podos\n", 6) != 6)
 		return 13;
 	close(fd);
+	switch (elf_machine("/bin/sh")) {
+	case -1:
+		return 15;
+	case EM_SELF:
+		break;
+	default:
+		// A program for another architecture (the arm64 unkernel images)
+		// cannot run on this kernel; elf_machine read all its bytes.
+		fflush(stdout);
+		return 1;
+	}
 	fflush(stdout);
 	// A program of the image: its shell, with its own loader and C
 	// library for a dynamic shell.
 	execl("/bin/sh", "sh", "-c", "echo PODOS-EROFS-EXEC /bin/sh ran in the image", (char *)NULL);
+	printf("PODOS-EROFS exec /bin/sh: %s\n", strerror(errno));
 	return 14;
 }
 
 int main(void)
 {
 	static const char *why[] = {"", "", "", "", "", "", "", "", "", "", "chroot", "open /etc/os-release",
-				    "read /etc/os-release", "write the marker", "exec /bin/sh"};
+				    "read /etc/os-release", "write the marker", "exec /bin/sh",
+				    "read /bin/sh as an ELF file"};
 	struct stat st;
 	pid_t pid;
 	int status;
@@ -101,11 +149,12 @@ int main(void)
 		_exit(in_root());
 	if (waitpid(pid, &status, 0) != pid)
 		fail("waitpid");
-	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+	// Exit code 1: a program for another architecture, read but not run.
+	if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 1)) {
 		int c = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 
 		printf("PODOS-EROFS-FAIL in the image: %s (status 0x%x)\n",
-		       c >= 10 && c <= 14 ? why[c] : "/bin/sh failed", (unsigned)status);
+		       c >= 10 && c <= 15 ? why[c] : "/bin/sh failed", (unsigned)status);
 		off();
 	}
 	// The write went to the tmpfs upper, not to the read-only lower.
