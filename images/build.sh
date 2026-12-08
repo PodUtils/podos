@@ -205,15 +205,12 @@ step_smoke() {
 	log "smoke $image-$arch: $cmds"
 	# /proc: glibc resolves $ORIGIN of a program (rustc) through it.
 	mount -t proc proc "$tree/proc"
-	# /dev: a tmpfs with the nodes that the tools open (cargo, zig), not a
-	# bind of the host /dev, so that the rm of the tree cannot reach it.
+	# /dev: a bind of the host /dev (not recursive), for the nodes that the
+	# tools open (cargo, zig). Not a tmpfs with mknod: a container host
+	# mounts a new tmpfs with nodev. The rm of the tree below checks first
+	# that no mount is left in it.
 	mkdir -p "$tree/dev"
-	mount -t tmpfs -o mode=755,size=1m podos-dev "$tree/dev"
-	mknod -m 666 "$tree/dev/null" c 1 3
-	mknod -m 666 "$tree/dev/zero" c 1 5
-	mknod -m 666 "$tree/dev/full" c 1 7
-	mknod -m 666 "$tree/dev/random" c 1 8
-	mknod -m 666 "$tree/dev/urandom" c 1 9
+	mount --bind /dev "$tree/dev"
 	rc=0
 	# A new UTS namespace with the host name of the image (etc/hosts): the
 	# output must not hold the name of the build host. A new network
