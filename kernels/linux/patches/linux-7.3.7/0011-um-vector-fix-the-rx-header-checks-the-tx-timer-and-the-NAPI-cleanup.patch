@@ -1,0 +1,170 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: vector: fix the RX header checks, the TX timer and the NAPI cleanup
+
+1. The RX runt checks of vector_legacy_rx() and vector_mmsg_rx() compare
+   the packet length with header_size, the TX header size. The raw
+   socket API of GRE and L2TPv3 gives a different RX header size, so
+   pkt_len - rx_header_size can underflow in pskb_trim(). Compare with
+   rx_header_size.
+2. A transport with a queue depth of 0 or less must not use the vector
+   RX and TX paths.
+3. vector_send() reads queue_depth without a read barrier.
+4. vector_net_close() stops the TX timer with timer_delete(), which does
+   not wait for a handler that runs on another CPU. Use
+   timer_delete_sync().
+5. raw_verify_header() returns before virtio_net_hdr_to_skb() when the
+   host sets VIRTIO_NET_HDR_F_DATA_VALID, so it skips the GSO fields.
+6. vector_net_open() calls vector_net_close() when a step before
+   napi_enable() fails, and vector_net_close() then disables a NAPI
+   context that has no device. A gre transport with rx_key and no tx_key
+   fails in build_transport_data(), and "ip link set vec0 up" panics:
+
+     Kernel panic - not syncing: Kernel mode fault at addr 0x910
+      napi_disable+0x4e/0x9e
+      vector_net_close+0x2b9/0x87d
+      vector_net_open+0x105d/0x106f
+
+   Record in vp->napi_enabled that NAPI is on, and disable it only then.
+
+Origin: the Linux mainline commits 7ea2308ccebc ("um: vector: Possible
+underflow and races fixes", the hunks that patch 0010 does not take) and
+1d7d3e3129ac ("um: vector: Don't clean up NAPI that was never set up").
+Linux 7.3.7 has neither. Two changes from mainline:
+- vector_legacy_rx(): mainline frees the skb two times when the header
+  check fails. This patch frees it one time and keeps the
+  rx_encaps_errors and rx_csum_offload_good counters.
+- vector_net_close(): mainline calls timer_shutdown_sync() for a VECTOR_TX
+  transport. A shut-down timer does not start again, and
+  vector_eth_configure() sets up the timer only one time, so after
+  "ip link set vec0 down; ip link set vec0 up" the TX coalesce timer
+  stays off. This patch calls timer_delete_sync(), which waits for the
+  handler and lets vector_net_open() start the timer again.
+Drop this patch when the pinned release has both mainline commits and
+passes the reproducer.
+
+Reproducer: in a new user and network namespace (unshare --map-root-user
+-n, for the raw socket of gre), boot uml-smp with "seccomp=on ncpus=2
+vec0:transport=gre,src=127.0.0.1,dst=127.0.0.1,rx_key=1" and an
+initramfs that sets vec0 up (SIOCSIFFLAGS IFF_UP). Without the patch the
+kernel panics in napi_disable(); with the patch SIOCSIFFLAGS fails with
+an error and the guest continues. kernels/linux/boot/check.sh uml-smp
+must also pass (bess and tap move packets).
+---
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -108,7 +108,7 @@ static void vector_reset_stats(struct vector_private *vp)
+ 	/* We reuse the existing queue locks for stats */
+ 
+ 	/* RX stats are modified with RX head_lock held
+-	 * in vector_poll.
++	 * in vector_poll when using vector RX.
+ 	 */
+ 
+ 	if (vp->rx_queue)
+@@ -125,7 +125,7 @@ static void vector_reset_stats(struct vector_private *vp)
+ 
+ 
+ 	/* TX stats are modified with TX head_lock held
+-	 * in vector_send.
++	 * in vector_send when doing vector TX.
+ 	 */
+ 
+ 	if (vp->tx_queue)
+@@ -236,6 +236,11 @@ static int get_transport_options(struct arglist *def)
+ 		}
+ 	}
+ 
++	if (get_depth(def) <= 0) {
++		vec_rx = 0;
++		vec_tx = 0;
++	}
++
+ 	if (get_bpf_flash(def))
+ 		result = VECTOR_BPF_FLASH;
+ 
+@@ -416,6 +421,7 @@ static int vector_send(struct vector_queue *qi)
+ 		/* update queue_depth to current value */
+ 		while (atomic_read(&qi->queue_depth) > 0) {
+ 			/* Calculate the start of the vector */
++			smp_rmb();
+ 			send_len = atomic_read(&qi->queue_depth);
+ 			send_from = qi->mmsg_vector;
+ 			send_from += qi->head;
+@@ -874,8 +880,8 @@ static int vector_legacy_rx(struct vector_private *vp)
+ 	}
+ 
+ 	if (skb != NULL) {
+-		if (pkt_len > vp->header_size) {
+-			if (vp->header_size > 0) {
++		if (pkt_len > vp->rx_header_size) {
++			if (vp->rx_header_size > 0) {
+ 				header_check = vp->verify_header(
+ 					vp->header_rxbuffer, skb, vp);
+ 				if (header_check < 0) {
+@@ -990,7 +996,7 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
+ 
+ 	for (i = 0; i < packet_count; i++) {
+ 		skb = (*skbuff_vector);
+-		if (mmsg_vector->msg_len > vp->header_size) {
++		if (mmsg_vector->msg_len > vp->rx_header_size) {
+ 			if (vp->header_size > 0) {
+ 				header_check = vp->verify_header(
+ 					mmsg_vector->msg_hdr.msg_iov->iov_base,
+@@ -1121,7 +1127,7 @@ static int vector_net_close(struct net_device *dev)
+ 	struct vector_private *vp = netdev_priv(dev);
+ 
+ 	netif_stop_queue(dev);
+-	timer_delete(&vp->tl);
++	timer_delete_sync(&vp->tl);
+ 
+ 	vp->opened = false;
+ 
+@@ -1137,8 +1143,12 @@ static int vector_net_close(struct net_device *dev)
+ 		um_free_irq(vp->tx_irq, dev);
+ 		vp->tx_irq = 0;
+ 	}
+-	napi_disable(&vp->napi);
+-	netif_napi_del(&vp->napi);
++	/* vector_net_open() may fail before setting up NAPI */
++	if (vp->napi_enabled) {
++		napi_disable(&vp->napi);
++		netif_napi_del(&vp->napi);
++		vp->napi_enabled = false;
++	}
+ 	if (vp->fds->rx_fd > 0) {
+ 		if (vp->bpf)
+ 			uml_vector_detach_bpf(vp->fds->rx_fd, vp->bpf);
+@@ -1260,6 +1270,7 @@ static int vector_net_open(struct net_device *dev)
+ 	else
+ 		netif_napi_add_weight(vp->dev, &vp->napi, vector_poll, NAPI_POLL_WEIGHT);
+ 	napi_enable(&vp->napi);
++	vp->napi_enabled = true;
+ 
+ 	/* READ IRQ */
+ 	err = um_request_irq(
+--- a/arch/um/drivers/vector_kern.h
++++ b/arch/um/drivers/vector_kern.h
+@@ -116,10 +116,9 @@ struct vector_private {
+ 	int (*verify_header)(uint8_t *header,
+ 		struct sk_buff *skb, struct vector_private *vp);
+ 
+-	spinlock_t stats_lock;
+-
+ 	bool rexmit_scheduled;
+ 	bool opened;
++	bool napi_enabled;
+ 	bool in_write_poll;
+ 	bool in_error;
+ 
+--- a/arch/um/drivers/vector_transports.c
++++ b/arch/um/drivers/vector_transports.c
+@@ -206,9 +206,6 @@ static int raw_verify_header(
+ 				GSO_ERROR
+ 		);
+ 	}
+-	if ((vheader->flags & VIRTIO_NET_HDR_F_DATA_VALID) > 0)
+-		return 1;
+-
+ 	skb_set_network_header(skb, ETH_HLEN);
+ 	virtio_net_hdr_to_skb(skb, vheader, virtio_legacy_is_little_endian());
+ 	return 0;
