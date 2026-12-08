@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 52 entries: 7 open, 9 partial, 0 blocked, 36 done.
+`TODO/INDEX.md` holds 52 entries: 7 open, 4 partial, 0 blocked, 41 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -53,37 +53,26 @@ each sibling issue addressed to podos, with its state.
 2. T-040 (P2, M1, partial): Static host tools in the linux-headers
    packages. `native-x86_64` passed; build `native-arm64` and `pvm-host`,
    then compare the headers package of the next release.
-3. T-042 (P1, M2): The systemd ordering cycle of agent-box and a
-   systemd-analyze gate (GitHub #21).
-4. T-050 (P1, M1): The virtual network devices of the pod-lab labs
-   (`PodUtils/podvm#790`), with T-047.
-5. T-047 (P2, M1): Kernel built-in guarantees and the VPS boot drivers
-   (GitHub #22).
-6. T-045 (P2, M3, partial): The signer of `SHA256SUMS` stays at `main`
-   and binds the commit of the tag (GitHub #22, #26). The next release
-   proves the new checks of `release.yml`.
-7. T-043 (P2, M2, partial): The dev profile of agent-box (GitHub #21).
-   amd64 passed on a test machine; arm64 and the release remain.
-8. T-044 (P2, M3, partial): Image manifests, a release index and per-arch
+3. T-044 (P2, M3, partial): Image manifests, a release index and per-arch
    set digests (GitHub #22). The image manifests and the set descriptors
    are done; `release-index.json` waits for the schema of
    `PodUtils/podcrates#308`.
-9. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
-   T-044 and T-045.
-10. T-048 (P2, M2, partial): An opt-in Incus container profile (GitHub #23).
+4. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
+   T-044.
+5. T-048 (P2, M2, partial): An opt-in Incus container profile (GitHub #23).
    The KVM canary passed on amd64; the release job (`incus`) is wired.
    The next release and an arm64 KVM test remain.
-11. T-020 (P2, M3): A post-quantum co-signature of the release
+6. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-12. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+7. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-13. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+8. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-14. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+9. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-15. T-038 (P3, M2): The operator items of the host image layer. It waits
+10. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-16. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+11. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 

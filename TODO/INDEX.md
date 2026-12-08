@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**52 entries: 7 open, 9 partial, 0 blocked, 36 done.**
+**52 entries: 7 open, 4 partial, 0 blocked, 41 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 3 | 0 | 18 | 21 |
-| P2 | 2 | 6 | 0 | 13 | 21 |
+| P1 | 0 | 1 | 0 | 20 | 21 |
+| P2 | 2 | 3 | 0 | 16 | 21 |
 | P3 | 5 | 0 | 0 | 5 | 10 |
-| **All** | 7 | 9 | 0 | 36 | 52 |
+| **All** | 7 | 4 | 0 | 41 | 52 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -81,14 +81,14 @@ There is no `XL`: split larger work into two entries.
 | [T-039](core.md) | P3 | M | M1 | defect | done | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
 | [T-040](core.md) | P2 | M | M1 | defect | partial | Static host tools in the linux-headers packages |
 | [T-041](core.md) | P1 | M | M1 | defect | done | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
-| [T-042](core.md) | P1 | M | M2 | defect | partial | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
-| [T-043](core.md) | P2 | L | M2 | feature | partial | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
+| [T-042](core.md) | P1 | M | M2 | defect | done | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
+| [T-043](core.md) | P2 | L | M2 | feature | done | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
 | [T-044](core.md) | P2 | L | M3 | release | partial | Image manifests, a release index and per-arch set digests (GitHub #22) |
-| [T-045](core.md) | P2 | S | M3 | release | partial | The signature of SHA256SUMS at the ref of the release tag (GitHub #22) |
+| [T-045](core.md) | P2 | S | M3 | release | done | The signature of SHA256SUMS at the ref of the release tag (GitHub #22) |
 | [T-046](core.md) | P2 | S | M3 | release | open | A latest index pointer at a fixed URL (GitHub #22) |
-| [T-047](core.md) | P2 | M | M1 | defect | partial | Kernel built-in guarantees and the VPS boot drivers (GitHub #22) |
+| [T-047](core.md) | P2 | M | M1 | defect | done | Kernel built-in guarantees and the VPS boot drivers (GitHub #22) |
 | [T-048](core.md) | P2 | L | M2 | feature | partial | An opt-in Incus container profile with an offline payload (GitHub #23) |
 | [T-049](core.md) | P3 | S | M1 | chore | open | Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011) |
-| [T-050](core.md) | P1 | S | M1 | defect | partial | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
+| [T-050](core.md) | P1 | S | M1 | defect | done | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
 | [T-051](core.md) | P2 | S | M1 | defect | done | The build-id of msm.ko changes between two builds of native-arm64 |
 | [T-052](core.md) | P1 | M | M1 | feature | partial | A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795) |

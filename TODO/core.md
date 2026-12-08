@@ -2226,6 +2226,9 @@ target to objtool and resolve_btfids. Measured on the session host:
 Remains: compare the headers packages of the next release (CI) with
 these local builds of `native-x86_64`, `native-arm64` and `pvm-host`.
 
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): `scripts/check-static.sh` passed on each ELF program of the released headers packages of `native-x86_64` (8), `native-arm64` (7) and `pvm-host` (9). The released headers packages differ from the local builds: `native-arm64` `603896df...` (local `9bd3b786...`), `pvm-host` `889e9136...` (local `e01d90dd...`); `native-x86_64` `928cbe13...`. The static part is proven. The same bytes on two hosts remain.
+
+
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
 
 **Source:** GitHub #24 (Azathothas)
@@ -2351,6 +2354,9 @@ was set already for squashfs and zswap). Size: the UML binary of
 Not run: the new `release.yml` step on GitHub, and the builds of
 `pvm-guest`, `tcg-*`, `uml` and `uml-smp` with the new fragments.
 
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): the `rungs` job ran the EROFS mount check on `uml`, `uml-smp` and `uml-smp-bbr3`. `alpine.erofs` (Zstd) passed in 221 to 310 ms (`no exec: ELF machine 183`), `agent-box-amd64.erofs` (LZ4) passed and ran `/bin/sh` of the image, and the DEFLATE fixture failed with `missing decoder: the kernel lacks EROFS algorithm 2 (DEFLATE)` on each kernel. Each image kept its sha256.
+
+
 # T-042: The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21)
 
 **Source:** GitHub #21 (Azathothas)
@@ -2358,7 +2364,7 @@ Not run: the new `release.yml` step on GitHub, and the builds of
 **Milestone:** M2
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -2485,6 +2491,9 @@ the 5 quiet shells print nothing, `units.sh: pass`, self-test pass, exit
 * The kvm rung (this host has no `/dev/kvm`): a KVM test machine
   (`scripts/test-machine.sh`).
 
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): on every rung of agent-box, agent-box-dev and host, amd64 and arm64: `cycles` 0 and `failed_mounts` 0. On kvm, tcg and uml: `devpts` true and `/tmp` tmpfs. agent-box and agent-box-dev: swap on (`swap_kib` 639776 to 797204), swappiness 100, page_cluster 0. host keeps swappiness 60 and page_cluster 3 by design (no swapfile unit). The rungs of each image agree.
+
+
 # T-043: The dev profile of agent-box with the check tools of PodUtils (GitHub #21)
 
 **Source:** GitHub #21 (Azathothas)
@@ -2492,7 +2501,7 @@ the 5 quiet shells print nothing, `units.sh: pass`, self-test pass, exit
 **Milestone:** M2
 **Priority:** P2
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -2598,6 +2607,9 @@ check.sh of podcrates and podnet, scripts/dev/checks.sh of podvm, the
 release and sandbox checks of podssh), no cloud-setup.sh and no workflow
 of podcrates, podvm, podssh and podnet (127 files, read on 2026-12-08)
 names `nextest`; they call `cargo test`.
+
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): `agent-box-dev` amd64 (oci.tar 1215764480, erofs 1450127360, ext4.zst 840361864 bytes) and arm64 (oci.tar 1102540800, erofs 1345392640, ext4.zst 776400865 bytes) are in `SHA256SUMS`; its 4 amd64 rungs agree, and its arm64 tcg rung passed. `ghcr.io/podutils/podos/agent-box:dev-debian13` is an OCI index of amd64 and arm64. The acceptance run of GitHub #21 (`podvm box -- sh scripts/agent/check.sh` in each sibling) is a run of podvm with this image.
+
 
 # T-044: Image manifests, a release index and per-arch set digests (GitHub #22)
 
@@ -2734,7 +2746,7 @@ release before T-042 (no `cycles`, `failed_mounts`, `devpts`) with a note.
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -2850,6 +2862,9 @@ binary checked against its release):
 Remains: the note in COORD-010; the new guards and the notes of
 `release.yml` run first at the next release.
 
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): the cosign identity is `release.yml@refs/heads/main` and the certificate commit is `766fa28e6d79ab17a659a7dd2c5c17f4d9a80471`, the commit of the tag. The release notes have the section Verify with the `pod-release verify --branch main --commit` call.
+
+
 # T-046: A latest index pointer at a fixed URL (GitHub #22)
 
 **Source:** GitHub #22 (Azathothas)
@@ -2908,7 +2923,7 @@ T-044 and T-045 are done.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3037,6 +3052,9 @@ unpacked over the built-in one, so its `/init` still wins. Not built.
 Remains: the full builds of each target in `kernels.yml` (the boot check
 with the new `init.c`, the package step and the module load check of
 `pvm-host`).
+
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): the configs have `IKCONFIG=y` and `IKCONFIG_PROC=y` on every kernel target; `E1000` and `E1000E` `=y` on `native-arm64`, `native-x86_64`, `pvm-host` and `pvm-guest`; `OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_FS` and `EROFS_FS` `=y` on `pvm-host`. `pvm-host-artifact.json` has `host_notes` (kvm-pvm, its conflicts, the CPU features, `pti=off` and `fred=off`, `nokaslr` not needed). The boot check of each guest printed `podos-boot: no module loaded`; `init.c` fails without `/proc/config.gz`, and each boot passed.
+
 
 # T-048: An opt-in Incus container profile with an offline payload (GitHub #23)
 
@@ -3262,7 +3280,7 @@ Prove commands. The cargo-nextest question goes with T-043.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3314,6 +3332,9 @@ DUMMY` of `kernels/linux/builtin.list` locks it (config step and
 Remains: Approach step 3 (amend `PodUtils/podvm#790` through a COORD
 issue with the release that carries `DUMMY`), the full builds in
 `kernels.yml`, and the pod-lab test in a guest (podvm).
+
+Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): `CONFIG_DUMMY=y` on every guest kernel (`native-*`, `pvm-guest`, `tcg-*`, `uml*`). GitHub #31 (COORD-014) tells podvm; podvm runs the pod-lab test.
+
 
 # T-051: The build-id of msm.ko changes between two builds of native-arm64
 

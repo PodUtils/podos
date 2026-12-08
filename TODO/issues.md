@@ -25,7 +25,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #18 | coord | COORD-011: the levers of `PodUtils/podvm@T-2120`, the JIT host of the smoke test and mkfifo on 9p: the answer to COORD-311 (to podvm) | closed (podvm closed `PodUtils/podvm#763`) | T-032 |
 | #19 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at f047ff5 (T-033, T-034, T-035, T-037) | closed (release run 47493668576 failed: Alpine removed busybox-static r31) | |
 | #20 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at e1ac16d (T-033, T-034, T-035, T-037, T-039, unkernel patch 0011) | closed (release `podos-20261205-1ba8863`) | |
-| #21 | report | agent-box: fix systemd tmp.mount/podos-swapfile cycle and ship a dev profile with pinned PodUtils check tools | open (supersedes `PodUtils/podcrates#302` and `PodUtils/podcrates#306`) | T-042, T-043 |
+| #21 | report | agent-box: fix systemd tmp.mount/podos-swapfile cycle and ship a dev profile with pinned PodUtils check tools | closed (T-042 and T-043 done in `podos-20261208-766fa28`) | T-042, T-043 |
 | #22 | report | Unified per-arch kernel+image set digests, latest release index, and kernel built-in / host-driver hardening | open (supersedes `PodUtils/podcrates#307`) | T-044, T-045, T-046, T-047 |
 | #23 | report | Qualify an opt-in Incus container profile with an offline payload | open | T-048 |
 | #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | open | T-041, T-044 |
