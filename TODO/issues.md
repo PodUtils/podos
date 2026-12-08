@@ -32,3 +32,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #25 | tracker | Meta: open issues of podos and of the siblings addressed to podos (2026-12-08) | open | T-026, T-038, T-040, T-041, T-042, T-043, T-044, T-045, T-046, T-047, T-048 |
 | #26 | coord | COORD-012: podos signs at main and binds the commit of the tag; Index::signed_as and the set schema of #308 (to podcrates) | open (asks `PodUtils/podcrates#308`) | T-044, T-045, T-046 |
 | #27 | request | [test machine] requested: podos T-043 and T-040: image and kernel builds | open | |
+| #28 | coord | COORD-013: podos keeps zig 0.16.0 for the unkernel tree; cargo-nextest follows with T-043 (to static-pkgs) | open (answers `PodUtils/static-pkgs#32`) | T-043, T-049 |

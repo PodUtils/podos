@@ -2945,7 +2945,7 @@ T-042 is done, and a KVM test machine is free (`docs/maintenance.md`).
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** open
 
 ## Problem
 
@@ -2975,14 +2975,7 @@ need one zig version. static-pkgs did not build the siblings with zig
    write the cause here, and tell static-pkgs by a COORD issue.
 4. Answer the cargo-nextest question with T-043.
 
-## Prove
-
-```sh
-KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
-kernels/linux/build.sh tcg-arm64 all
-```
-
-## Done
+## Decision
 
 Measured on 2026-12-08 on a Debian 13 x86_64 test machine. Zig 0.17.1 is
 `https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz`,
@@ -3011,12 +3004,20 @@ three steps. The patched LLVM and the kernel stage pass in each run.
 The boot check of `tcg-arm64` was not run: it needs the same pin and the
 unkernel build is the blocker.
 
-**Not done yet (the entry stays partial):**
+The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
+zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
 
-1. Port the upstream `build.zig` and `setup.sh` to zig 0.17 as podos
-   patches in `kernels/unkernel/patches/unkernel/` (vendoring ruling:
-   fix locally), or wait for an upstream release that passes. Keep each
-   patch compatible with 0.16 where possible.
-2. Then move the pin and run the Prove commands.
-3. Tell static-pkgs by a COORD issue that podos needs 0.16.0 until then.
-4. Answer the cargo-nextest question with T-043.
+## Prove
+
+```sh
+KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
+kernels/linux/build.sh tcg-arm64 all
+```
+
+## Start condition
+
+The pinned upstream unkernel tree builds with zig 0.17 (its `setup.sh`
+accepts 0.17 and its `build.zig` uses the 0.17 API), or another podos
+build needs zig 0.17. Zig 0.16.0 has no defect for podos now, so a port
+patch of `build.zig` would only add upkeep. Then move the pin and run the
+Prove commands. The cargo-nextest question goes with T-043.
