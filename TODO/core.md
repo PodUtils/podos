@@ -2209,7 +2209,7 @@ headers package of the next release with a local build.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -2275,6 +2275,57 @@ grep CONFIG_EROFS_FS_ZIP_ZSTD=y .work/linux/out/*/config
 # the UML mount check: alpine.erofs and agent-box-amd64.erofs pass, the
 # DEFLATE fixture fails with the named diagnostic
 ```
+
+## Correction
+
+2026-12-08. `alpine.erofs` and `debian.erofs` of the unkernel bundle are
+arm64 images: `/bin/sh` of `alpine.erofs` is ELF machine 183 (aarch64).
+An x86_64 UML kernel cannot run a program from them. The mount check
+reads all of `/bin/sh` from such an image (each compressed extent goes
+through the decoder) and does not run it; it runs `/bin/sh` of an amd64
+image (`agent-box-amd64.erofs`).
+
+## Done
+
+2026-12-08. `guest.config` and `uml.config` set `EROFS_FS_ZIP_LZMA=y`,
+`EROFS_FS_ZIP_ZSTD=y` and `EROFS_FS_ZIP_DEFLATE=n`; `check_config` locks
+the values on each target that uses the fragments (`tcg-*` now get LZMA
+from `guest.config`). New `kernels/linux/boot/erofs-check.sh` and
+`erofs-init.c`: the UML mount check (exit 3 and the line `fail: missing
+decoder: the kernel lacks EROFS algorithm N (NAME)` when the kernel logs
+`algorithm N isn't enabled`; a `pgrep` of the run finds no UML process).
+The `rungs` job of `release.yml` runs it for `uml`, `uml-smp` and
+`uml-smp-bbr3` on `alpine.erofs`, `agent-box-amd64.erofs` and a DEFLATE
+fixture (exit 3 expected). `kernels/README.md` documents it.
+
+Measured on the session host:
+
+```sh
+kernels/linux/build.sh uml-smp-bbr3 all   # config: every podos option is set; boot check pass
+kernels/linux/build.sh native-x86_64 all  # config: every podos option is set; boot check pass
+grep CONFIG_EROFS_FS_ZIP_ZSTD=y .work/linux/out/*/config   # both targets
+kernels/linux/boot/erofs-check.sh UML IMAGE.erofs WORKDIR
+```
+
+| Kernel | Image (algorithm) | Result |
+| --- | --- | --- |
+| new `uml-smp-bbr3` | `alpine.erofs` `fe5516e8...` (Zstd) | pass in 280 ms; os-release `ID=alpine`; read 919304 bytes of `/bin/sh`, no exec: ELF machine 183 |
+| new, `seccomp=on ncpus=2` | `alpine.erofs` (Zstd) | pass in 376 ms |
+| new | `agent-box-amd64.erofs` `205254af...` (LZ4) | pass in 294 ms; `ID=debian`; ran `/bin/sh` of the image |
+| new | fixtures of `mkfs.erofs` 1.7.1, LZ4 and LZMA | pass |
+| new | fixture, DEFLATE | exit 3: `the kernel lacks EROFS algorithm 2 (DEFLATE)` |
+| published `uml-smp-bbr3-linux` `fea91dde...` | `alpine.erofs` (Zstd) | exit 3: `the kernel lacks EROFS algorithm 3 (Zstd)` |
+| published | `agent-box-amd64.erofs` (LZ4), LZMA fixture | pass |
+| published | DEFLATE fixture | exit 3 |
+
+Each image kept its SHA-256; no UML process stayed after a run. The
+config of each new build differs from the config of
+`podos-20261205-1ba8863` in `EROFS_FS_ZIP_ZSTD` only (`ZSTD_DECOMPRESS`
+was set already for squashfs and zswap). Size: the UML binary of
+`uml-smp-bbr3` 16667096 bytes (release) to 16684424 bytes (+17328, +0.1
+%); the `bzImage` of `native-x86_64` 19436544 bytes before and after.
+Not run: the new `release.yml` step on GitHub, and the builds of
+`pvm-guest`, `tcg-*`, `uml` and `uml-smp` with the new fragments.
 
 # T-042: The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21)
 
