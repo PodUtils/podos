@@ -2197,7 +2197,31 @@ architecture of the target, not of the build host. The deb step fails
 when an ELF file of the headers package is not static. Measured on the
 session host: `kernels/linux/build.sh native-x86_64 all` passed, the 8
 programs pass `scripts/check-static.sh`, and the bzImage and the image
-package keep their sha256 (`65f204bf...`, `ccd67d8b...`). Not run:
-`native-arm64` (a cross build: its headers package held x86-64 programs
-before this patch) and `pvm-host`. Next: build both, then compare the
-headers package of the next release with a local build.
+package keep their sha256 (`65f204bf...`, `ccd67d8b...`).
+
+2026-12-08: the `native-arm64` cross build stopped in `binary-headers`
+with `.extmod-tools/tools/bpf/resolve_btfids/libbpf/staticobjs//fixdep:
+Exec format error` (also CI run 47983435195). The tools build runs its
+own fixdep, and `EXTMOD_HOSTCC` built it for the target. Patch `0008`
+(`pvm-730/0004`) now gives the tools build a wrapper as HOSTCC: it
+builds `fixdep.c` and `fixdep-in.o` with the HOSTCC of kbuild (for the
+build host; this fixdep is not in the package) and all else with
+`EXTMOD_HOSTCC`. `HOSTARCH=$SRCARCH` gives the uapi headers of the
+target to objtool and resolve_btfids. Measured on the session host:
+
+* `kernels/linux/build.sh pvm-host all` passed (boot check, `kvm-pvm.ko`
+  loaded). `scripts/check-static.sh` passed on 9 programs:
+  mdp, modpost, tracepoint-update, sorttable, kallsyms, asn1_compiler,
+  fixdep, objtool and resolve_btfids.
+  `linux-headers-7.3.6-podos-pvm_7.3.6-podos-pvm-1_amd64.deb`: sha256
+  `e01d90ddf41e3bbedd6443735627eda27f5b80ee2d6601737f01372c5836cece`.
+* `kernels/linux/build.sh native-arm64 all` from an empty build tree
+  passed. `scripts/check-static.sh` passed on 7 aarch64 programs (the
+  list above without mdp and objtool; arm64 has no objtool).
+  `linux-headers-7.3.7-podos_7.3.7-podos-1_arm64.deb`: sha256
+  `9bd3b786f983af383c0263a7413e73fadd4692c7f5654882c07eee7ae62cf899`.
+  An earlier build of the same tree on the same host gave the same
+  sha256 for the headers package and for `Image` (`cac52000...`).
+
+Remains: compare the headers packages of the next release (CI) with
+these local builds of `native-x86_64`, `native-arm64` and `pvm-host`.
