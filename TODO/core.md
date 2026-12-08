@@ -2400,13 +2400,13 @@ the 5 quiet shells print nothing, `units.sh: pass`, self-test pass, exit
 
 **Not done yet (the entry stays partial):**
 
-* Prove: `images/build.sh agent-box amd64 all` of this tree, and
-  `images/boot/check.sh` (tcg, uml, container, and the cycle fixture) on
-  its `ext4`. The build waited for the build lock of this host (kernel
-  builds of other workers). The proofs above use the released image with
-  the changed files written in, not a new build: `python3-yaml`, the
-  quiet shells of a new root and the smoke step in a full build are not
-  measured.
+* `images.yml` run 47980075700 (commit `473158a`) built agent-box and
+  host for amd64 and arm64 from this tree: each build passed. Its smoke
+  step on agent-box amd64 printed the 5 quiet shells with no stdout,
+  `units.sh: pass: no ordering cycle (exit codes root 0,1000:1000 0)`
+  and `units.sh: self-test: pass (the fixture gives 2 cycles)`. The boot
+  of a new build on each rung (`images/boot/check.sh`, the cross-rung
+  check) runs in the next release (`release.yml`).
 * The kvm rung (this host has no `/dev/kvm`): a KVM test machine
   (`scripts/test-machine.sh`).
 
