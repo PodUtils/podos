@@ -219,19 +219,23 @@ host_cc() {
 # files in usr/lib/pkgconfig. It needs make. Prints the path. The stamp
 # holds the inputs.
 ensure_host_sysroot() {
-	local t="$1" arch="$2" sr hs stamp cc b f host
+	local t="$1" arch="$2" sr hs stamp cc cflags b f host
 	sr="$(ensure_musl_sysroot "$t" "$arch")"
 	ensure_compiler_rt "$t" "$arch" >/dev/null
 	hs="$t/sysroot-host-$arch"
-	stamp="musl $(cat "$sr/.podos-sums") zlib $ZLIB_SHA256 elfutils $ELFUTILS_SHA256 recipe 1"
+	stamp="musl $(cat "$sr/.podos-sums") zlib $ZLIB_SHA256 elfutils $ELFUTILS_SHA256 recipe 2"
 	if [ "$(cat "$hs/.podos-inputs" 2>/dev/null)" != "$stamp" ]; then
 		log "host sysroot $arch: zlib $ZLIB_VERSION, libelf $ELFUTILS_VERSION" >&2
 		rm -rf "$hs" "$hs.tmp" && cp -a "$sr" "$hs.tmp" && rm -f "$hs.tmp/.podos-sums"
 		b="$hs.tmp.build" && rm -rf "$b" && mkdir -p "$b/zlib" "$b/eu" "$b/eu-build"
 		cc="$(host_cc "$t" "$arch")" && cc="${cc//sysroot-host-$arch/sysroot-host-$arch.tmp}"
 		host="${cc#*--target=}" && host="${host%% *}"
+		# The assert() calls of libelf hold __FILE__: map the build and
+		# the tools directory to fixed names, so that objtool and
+		# resolve_btfids do not hold a path of the build host.
+		cflags="-O2 -ffile-prefix-map=$b=/build -ffile-prefix-map=$t=/podos/tools"
 		f="$(fetch "$ZLIB_URL" "$ZLIB_SHA256")" && tar -xJf "$f" -C "$b/zlib" --strip-components=1
-		(cd "$b/zlib" && CC="$cc" CFLAGS=-O2 AR="$t/llvm/bin/llvm-ar" RANLIB="$t/llvm/bin/llvm-ranlib" \
+		(cd "$b/zlib" && CC="$cc" CFLAGS="$cflags" AR="$t/llvm/bin/llvm-ar" RANLIB="$t/llvm/bin/llvm-ranlib" \
 			./configure --static --prefix=/usr && make -j"${JOBS:-4}" libz.a &&
 			make install DESTDIR="$hs.tmp") >"$b/zlib.log" 2>&1 || die "the zlib build failed (log: $b/zlib.log)"
 		f="$(fetch "$ELFUTILS_URL" "$ELFUTILS_SHA256")" && tar -xjf "$f" -C "$b/eu" --strip-components=1
@@ -239,7 +243,7 @@ ensure_host_sysroot() {
 		# configure script checks for the programs of elfutils.
 		(cd "$b/eu-build" && ac_cv_search_argp_parse="none required" ac_cv_search_fts_close="none required" \
 			ac_cv_search__obstack_free="none required" "$b/eu/configure" --host="$host" CC="$cc" \
-			CFLAGS=-O2 AR="$t/llvm/bin/llvm-ar" RANLIB="$t/llvm/bin/llvm-ranlib" --disable-debuginfod \
+			CFLAGS="$cflags" AR="$t/llvm/bin/llvm-ar" RANLIB="$t/llvm/bin/llvm-ranlib" --disable-debuginfod \
 			--disable-libdebuginfod --without-zstd --without-bzlib --without-lzma --disable-demangler \
 			--disable-nls --disable-shared --prefix=/usr && make -C libelf -j"${JOBS:-4}" libelf.a &&
 			make -C lib eu-search.o) >"$b/eu.log" 2>&1 || die "the libelf build failed (log: $b/eu.log)"

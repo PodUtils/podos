@@ -2228,6 +2228,44 @@ these local builds of `native-x86_64`, `native-arm64` and `pvm-host`.
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): `scripts/check-static.sh` passed on each ELF program of the released headers packages of `native-x86_64` (8), `native-arm64` (7) and `pvm-host` (9). The released headers packages differ from the local builds: `native-arm64` `603896df...` (local `9bd3b786...`), `pvm-host` `889e9136...` (local `e01d90dd...`); `native-x86_64` `928cbe13...`. The static part is proven. The same bytes on two hosts remain.
 
+2026-12-08, the cause of the difference. The released `native-x86_64`
+headers package and a local build of `main` (the kernel inputs of
+`native-x86_64` are the same as at `766fa28`) differ only in
+`tools/objtool/objtool` and `tools/bpf/resolve_btfids/resolve_btfids`,
+and in `DEBIAN/md5sums`, which follows from them. The file list, the
+modes, the times, the other 7622 files and the linux-image package
+(`7e426a52...`) are the same. The `assert()` calls of libelf hold
+`__FILE__`, the absolute path of the libelf build directory of
+`ensure_host_sysroot` (CI:
+`/home/runner/work/_temp/linux/tools/sysroot-host-amd64.tmp.build/eu/libelf/elf_begin.c`).
+Each program that links libelf holds 8 such strings, and their length
+changes the layout of the string sections. The released `pvm-host`
+(objtool, resolve_btfids) and `native-arm64` (resolve_btfids) packages
+hold the same CI paths. The fix: `ensure_host_sysroot` builds zlib and
+libelf with `-ffile-prefix-map=BUILD=/build` and
+`-ffile-prefix-map=TOOLS=/podos/tools` (stamp `recipe 2`, so each host
+builds the sysroot again). Measured on the session host:
+
+* `kernels/linux/build.sh native-x86_64 dist` after the fix, and then
+  `kernels/linux/build.sh native-x86_64 all` from empty `src`, `build`,
+  `tools` and `out` directories, give the same sums: headers package
+  `b227c54260ca591615111b11e4f12b17ea4d008cba085b57e318923ec2afbcd3`,
+  linux-image package `7e426a52...` (the same as the release), bzImage
+  `afe844ac...`. No path of the build host is in an ELF program of the
+  package.
+* `ensure_host_sysroot` in a second tools directory at another path gives
+  the same `libelf.a` (`29218af6...`) and `libz.a` (`d3698770...`).
+
+Remains: the next release. The lead runs, for each of `native-x86_64`,
+`native-arm64` and `pvm-host`, `kernels/linux/build.sh TARGET all` from
+the release commit and compares the sha256 of the local
+`linux-headers-*.deb` with the sha256 of the asset of the same name in
+the `SHA256SUMS` of the release. For `native-x86_64` from a tree with
+the kernel inputs of `main` at this fix, the expected sum is
+`b227c542...` above. If the sums differ, unpack both packages
+(`dpkg-deb -R`), compare the sha256 list of each file, and run
+`strings -a` on each differing ELF program.
+
 
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
 
