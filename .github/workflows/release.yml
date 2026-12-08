@@ -112,7 +112,9 @@ jobs:
             # The published pairs: the unkernel image (Zstd) and the image of
             # this run (LZ4) must mount and run.
             kernels/linux/boot/erofs-check.sh "$k" dl/unkernel/alpine.erofs "$w"
-            kernels/linux/boot/erofs-check.sh "$k" dl/image-agent-box-amd64/agent-box-amd64.erofs "$w"
+            kernels/linux/boot/erofs-check.sh "$k" dl/image-agent-box-amd64/agent-box-amd64.erofs "$w" >"$w/pass.txt"
+            # The pass line is the rung line of the pair (kernels/sets.py).
+            cat "$w/pass.txt" && tail -n 1 "$w/pass.txt" >"rungs/agent-box-amd64-erofs-$t.txt"
             rc=0
             kernels/linux/boot/erofs-check.sh "$k" "$w/deflate.erofs" "$w" || rc=$?
             [ "$rc" = 3 ] || { echo "erofs check $t: the DEFLATE fixture gave exit $rc, not 3" >&2; exit 1; }
@@ -122,14 +124,83 @@ jobs:
           name: rungs-${{ matrix.image }}
           path: rungs
 
+  # The opt-in Incus profile (T-048, images/README.md): one bundle per base
+  # image and arch, made from the images of this run. host gets no bundle:
+  # the profile is for the untrusted agent guest, and the trusted host
+  # image gets no container runtime. agent-box-dev gets its own bundle,
+  # because a bundle is bound to the package set of one base.
+  incus:
+    needs: [kernels, images]
+    if: inputs.from_run == ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [agent-box, agent-box-dev]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      IMAGE: ${{ matrix.image }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+          pattern: "{kernel-native-x86_64,image-${{ matrix.image }}-${{ matrix.arch }}}"
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mmdebstrap debian-archive-keyring e2fsprogs zstd
+          # KVM on GitHub's runners: let this user open /dev/kvm.
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - name: The bundle
+        run: |
+          set -eu
+          b="$RUNNER_TEMP/$IMAGE-$ARCH.ext4"
+          zstd -q -d -f "dl/image-$IMAGE-$ARCH/$IMAGE-$ARCH.ext4.zst" -o "$b"
+          # The sqv of Ubuntu 24.04 has no --cleartext: closure.sh runs in a
+          # Debian 13 chroot of the pinned snapshot.
+          sudo env PODOS_WORK="$RUNNER_TEMP/incus" images/incus/chroot.sh "$b" "$IMAGE" "$ARCH" "$RUNNER_TEMP/incus-out"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/incus-out"
+          mkdir -p incus
+          cp "$RUNNER_TEMP/incus-out/incus-$IMAGE-$ARCH.erofs" "$RUNNER_TEMP/incus-out/incus-$IMAGE-$ARCH.manifest" incus/
+      - name: The KVM canary
+        run: |
+          set -eu
+          # The KVM test is qualified on amd64 only. A failed case fails the
+          # release; TCG and arm64 are unqualified (T-048).
+          r="incus/incus-$IMAGE-$ARCH.kvm.txt"
+          if [ "$ARCH" = amd64 ] && [ -w /dev/kvm ]; then
+            images/incus/kvm-test.sh dl/kernel-native-x86_64/bzImage "$RUNNER_TEMP/$IMAGE-$ARCH.ext4" \
+              "incus/incus-$IMAGE-$ARCH.erofs" "$RUNNER_TEMP/incus-kvm"
+            cp "$RUNNER_TEMP/incus-kvm/incus.txt" "$r"
+          else
+            why="no /dev/kvm"
+            [ "$ARCH" = amd64 ] || why="no qualified KVM test on $ARCH"
+            echo "PODOS-INCUS-RESULT unqualified ($why)" | tee "$r"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: incus-${{ matrix.image }}-${{ matrix.arch }}
+          path: incus
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
-    needs: [kernels, images, rungs, hypervisors]
+    needs: [kernels, images, rungs, incus, hypervisors]
     # With from_run the build jobs are skipped and the artifacts come from
     # that run; else each build job must pass.
     if: >-
       always() && (inputs.from_run != '' || (needs.kernels.result == 'success' &&
       needs.images.result == 'success' && needs.rungs.result == 'success' &&
-      needs.hypervisors.result == 'success'))
+      needs.incus.result == 'success' && needs.hypervisors.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -187,11 +258,16 @@ jobs:
           kernels/release-assets.sh dl assets
           hypervisors/release-assets.sh dl assets
           python3 -I hypervisors/artifact.py assets "$tag"
-          for d in dl/image-* dl/rungs-*; do
+          for d in dl/image-* dl/rungs-* dl/incus-*; do
+            # A run of from_run before T-048 has no incus-* artifacts.
+            [ -d "$d" ] || continue
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
             done
           done
+          # The image manifests and the set descriptors (T-044) go into SHA256SUMS.
+          python3 -I images/artifact.py assets "$tag" ${{ inputs.ghcr && '--ghcr ghcr.io/podutils/podos' || '' }}
+          python3 -I kernels/sets.py assets "$tag"
           (cd assets && for f in *; do
             case "$f" in SHA256SUMS | RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac
           done >"$RUNNER_TEMP/sums" && mv "$RUNNER_TEMP/sums" SHA256SUMS)
@@ -202,6 +278,10 @@ jobs:
             echo "Each image passed its trust check, its smoke test and the cross-rung check"
             echo "(container, TCG, KVM where the runner has it, and UML on amd64; TCG on arm64)."
             echo "The *-rung.json files hold the verify line of each rung."
+            echo
+            echo "## The Incus profile (opt-in)"
+            echo
+            echo "incus-IMAGE-ARCH.erofs is the offline bundle of the Incus container profile for one base image (images/README.md): the Debian package closure of incus-base and incus-client, checked against the signed index of the pinned snapshot, and bound to the package set of the base. incus-IMAGE-ARCH.manifest is a copy of its MANIFEST. incus-IMAGE-ARCH.kvm.txt holds the result of the KVM canary (amd64), or unqualified."
             echo
             echo "## Hypervisors"
             echo
@@ -287,7 +367,11 @@ jobs:
           for i in agent-box agent-box-dev host; do
             case "$i" in agent-box-dev) n=agent-box p=dev- ;; *) n=$i p= ;; esac
             for a in amd64 arm64; do
-              skopeo copy --all "oci-archive:assets/$i-$a.oci.tar" "docker://$repo/$n:${p}debian13-$a"
+              skopeo copy --all --preserve-digests "oci-archive:assets/$i-$a.oci.tar" "docker://$repo/$n:${p}debian13-$a"
+              # The tag must have the digest of IMAGE-ARCH-artifact.json.
+              want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["oci"]["manifest_digest"])' "assets/$i-$a-artifact.json")
+              got="sha256:$(skopeo inspect --raw "docker://$repo/$n:${p}debian13-$a" | sha256sum | cut -c1-64)"
+              [ "$got" = "$want" ] || { echo "ghcr: $n:${p}debian13-$a has $got, the manifest names $want" >&2; exit 1; }
             done
             docker buildx imagetools create -t "$repo/$n:${p}debian13" -t "$repo/$n:$p$TAG" \
               "$repo/$n:${p}debian13-amd64" "$repo/$n:${p}debian13-arm64"
