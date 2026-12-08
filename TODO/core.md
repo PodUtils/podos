@@ -3722,3 +3722,42 @@ openssl speed -seconds 2 sha256            # prints a finite rate
 a locked-down host": requirements 1 to 5 with their symptoms and remedies,
 and the table of items 7 and 8 (measured by a user on one host).
 `sh scripts/check.sh all` passes. Steps 2 to 4 remain.
+
+2026-12-08. Approach step 2, measured with the release kernel
+`uml-smp-linux` of `podos-20261208-766fa28` and the `agent-box` ext4 (COW
+overlay, `init=/bin/sh`, commands through the console). A static C program
+runs a busy loop until a 0.5 s `setitimer(ITIMER_REAL)` `SIGALRM`:
+
+| Mode | `CLOCK_MONOTONIC` | `CLOCK_PROCESS_CPUTIME_ID` | `times()` utime / stime (ticks, 100 Hz) | `getrusage` utime / stime |
+| --- | --- | --- | --- | --- |
+| `seccomp=on ncpus=2` | 0.500 s | 0.510 s | 0 / 51 | 0 / 0.51 s |
+| `seccomp=off ncpus=1` (ptrace) | 0.501 s | 0.500 s | 0 / 50 | 0 / 0.51 s |
+
+`openssl speed -seconds 1 sha256` (OpenSSL 3.0.13) prints `infk` for each
+block size in both modes. `openssl speed -elapsed -seconds 1 sha256`
+prints finite rates (seccomp: 74.6 MB/s at 16 bytes, 1313 MB/s at 16 KiB;
+ptrace: 70.1 and 1257 MB/s). `ITIMER_REAL`, `SIGALRM`, wall clocks and
+the total process CPU time are correct. The fault is not specific to
+seccomp mode: no guest process has a user time.
+
+Cause (linux 7.3.7, sha256 verified): `user_mode(regs)` is
+`UPT_IS_USER(&regs->regs)` (`arch/x86/um/asm/ptrace.h`). The tick handler
+`timer_real_alarm_handler()` in `arch/um/os-Linux/signal.c` runs on the
+host thread of the kernel CPU, while guest user code runs in a stub
+process. It builds `uml_pt_regs` from the kernel thread (`is_user` is 0,
+or all zero when `mc` is NULL) and calls `timer_handler()`
+(`arch/um/kernel/time.c`), then `do_IRQ()`. `update_process_times()` and
+`account_process_tick()` see kernel mode and charge each tick as system
+time. `userspace()` in `arch/um/os-Linux/skas/process.c` is the only
+place that knows the guest runs in user mode (`regs->is_user = 1` is set
+only after a stop).
+
+Approach (not built, not tested): keep a `__thread` flag in
+`arch/um/os-Linux/skas/process.c`, set it before `userspace()` waits for
+the stub and clear it after the stop. In `timer_real_alarm_handler()` set
+`regs.is_user` from the flag. Add this as patch 0006 with a reproducer:
+the program above must print a user time above 0 and `openssl speed` must
+print a finite rate. Check that the RCU quiescent-state and scheduler
+paths accept `user_mode()` true in the timer interrupt. Step 3 remains
+open until the kernel build holds the patch. The README names the
+workaround `-elapsed`. Steps 3 and 4 remain.
