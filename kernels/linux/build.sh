@@ -275,6 +275,7 @@ step_dist() {
 		inputs=("targets/$target.env")
 		for f in $FRAGMENTS; do inputs+=("fragments/$f"); done
 		for f in ${PATCHES:-}; do inputs+=("patches/$f"); done
+		[ -z "${HOST_NOTES:-}" ] || inputs+=("targets/$HOST_NOTES")
 		(cd "$here" && sha256sum "${inputs[@]}")
 		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | head -1; else "$tools/llvm/bin/clang" --version | head -1; fi
 		echo "pahole ${PAHOLE_URL##*/} sha256 $PAHOLE_SHA256"
@@ -286,7 +287,7 @@ step_dist() {
 	} >"$out/BUILDINFO.txt"
 	# The manifest of the target (roles, hashes, linking, vCPU limit,
 	# tuning); the release lists its own hash in SHA256SUMS.
-	python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
+	HOST_NOTES="${HOST_NOTES:+$here/targets/$HOST_NOTES}" python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
 		"${BOOT_IMAGE##*/}" "$([ -n "${STATIC_IMAGES:-}" ] && echo static || echo none)" "$TARGET_DESC" ||
 		die "cannot write artifact.json"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

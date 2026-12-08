@@ -56,12 +56,26 @@ signed `SHA256SUMS` into `qemu.env`.
 1. `config`: each option of a podos fragment (`linux/fragments/`) must be
    in the final `.config` as written. Kconfig drops an option whose
    dependencies are not met without a word; the check stops the build with
-   exit code 3.
+   exit code 3. Then `linux/check-builtin.sh` checks the rules of
+   `linux/builtin.list` (exit code 3): the guest drivers of podvm (9p,
+   virtiofs, overlay, fuse, vsock with virtio, erofs with its decoders,
+   ext4, virtio-blk, virtio-net, virtio-console) `=y` on `native-*`,
+   `pvm-guest` and `tcg-*`; `IKCONFIG_PROC=y` on these and `pvm-host`;
+   the VPS boot drivers (e1000, e1000e, ahci, sd_mod, nvme; ata_piix on
+   x86) `=y` on `native-*` and `pvm-host`; overlay, fuse, vsock, virtiofs
+   and erofs `=y` on `pvm-host`; zswap with zstd, and `bbr` with `fq` by
+   default on each target. A rule also holds where a base config, not a
+   fragment, sets the option. `scripts/check.sh kernel` checks the same
+   rules against the fragments on each push, and fails when a file but
+   Markdown sets `zswap.zpool` or `ipv6.disable` on a command line.
 2. `boot`: QEMU boots the image under TCG with a static `/init`
    (`linux/boot/init.c`). It checks the file systems (9p, ext4, overlay,
    squashfs, erofs, tmpfs, fuse, cgroup2) and the virtio drivers (blk, net,
    9p, console, vsock) and the built-in tuning (zswap on with zstd, BBR,
-   fq, THP `madvise`, MGLRU), prints `PODOS-BOOT-OK`, and powers off. A
+   fq, THP `madvise`, MGLRU), and `/proc/config.gz`. The initramfs holds
+   no module, and `/proc/modules` must be empty: each file system and
+   driver that `/init` finds is built in. Then it prints `PODOS-BOOT-OK`
+   and powers off. A
    UML target runs as a process with a list of its own (`/checks`: no
    virtio, no THP, `vec0` on a `bess` Unix socket). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
@@ -114,6 +128,7 @@ release names it `TARGET-artifact.json` and lists its SHA-256 in
 | `vcpus_max` | `CONFIG_NR_CPUS` with SMP, else 1: a launcher refuses more CPUs |
 | `tuning` | `CONFIG_HZ`, the default TCP congestion control (`bbr` is BBR v1), the zswap compressor and whether zswap is on |
 | `uml` | UML only: the modes, the default (`ptrace`), and `mode_line` |
+| `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the CPU features, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
 
 A UML kernel prints one fixed line in the kernel log (patch
 `linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
@@ -148,11 +163,11 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 
 | Fragment | Targets | What |
 | --- | --- | --- |
-| `host.config` | `pvm-host`, `native-*` | what a host kernel has on every architecture: modules, KVM-host needs, cgroups, namespaces, the built-in tuning |
-| `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
+| `host.config` | `pvm-host`, `native-*` | what a host kernel has on every architecture: modules, KVM-host needs, cgroups, namespaces, `/proc/config.gz`, the VPS boot drivers (e1000, e1000e, ahci, sd_mod, nvme), overlay, fuse, vsock, virtiofs and erofs built in, the built-in tuning |
+| `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules, ata_piix and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
 | `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest |
-| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, no audit |
+| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
