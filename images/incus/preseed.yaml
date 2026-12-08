@@ -1,0 +1,19 @@
+# The preseed of the Incus profile of podos (incus-offline install): one
+# dir storage pool and a default profile with a root disk and no NIC. No
+# network, and no core.https_address: the daemon listens only on its
+# local unix socket.
+config: {}
+networks: []
+storage_pools:
+  - name: default
+    driver: dir
+    config: {}
+profiles:
+  - name: default
+    description: podos Incus profile (no NIC)
+    config: {}
+    devices:
+      root:
+        type: disk
+        path: /
+        pool: default

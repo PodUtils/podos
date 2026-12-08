@@ -1,0 +1,27 @@
+{
+ "about": "The host constraints of pvm-host, from the kvm_pvm source of the pinned tree (arch/x86/kvm/pvm/pvm.c, hardware_cap_check) and kernels/linux/PVM-SECURITY.md.",
+ "module": "kvm-pvm",
+ "module_conflicts": ["kvm-intel", "kvm-amd"],
+ "kvm_sub_modules": "kvm-amd,kvm-intel,kvm-pvm",
+ "cpu_features": ["fsgsbase", "rdtscp", "cx16"],
+ "cmdline": [
+  {
+   "option": "pti=off",
+   "when": "/sys/devices/system/cpu/vulnerabilities/meltdown reads 'Mitigation: PTI' (an Intel CPU with Meltdown)",
+   "why": "kvm_pvm does not load while the host uses KPTI. The option removes the Meltdown mitigation of the host: record this choice for each host."
+  },
+  {
+   "option": "fred=off",
+   "when": "/proc/cpuinfo lists the flag fred",
+   "why": "kvm_pvm does not load while the host uses FRED. This kernel has X86_FRED=y and uses FRED where the CPU has it."
+  }
+ ],
+ "cmdline_not_needed": [
+  {
+   "option": "nokaslr",
+   "why": "No check of kvm_pvm reads the KASLR state of the host. A PVM guest skips KASLR in its decompressor and moves into the address range that the host gives (MSR_PVM_LINEAR_ADDRESS_RANGE). Set it only where a measurement shows the need."
+  }
+ ],
+ "grade": "pvm_vm",
+ "security": "kernels/linux/PVM-SECURITY.md"
+}

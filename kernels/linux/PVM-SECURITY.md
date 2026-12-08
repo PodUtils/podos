@@ -22,10 +22,24 @@ answer.
 * On an Intel host that reports `Mitigation: PTI`, `kvm_pvm` needs
   `pti=off` on the host command line. That removes the Meltdown
   mitigation of the host. Record this choice per host.
+* On a host CPU with FRED (`fred` in `/proc/cpuinfo`), `kvm_pvm` needs
+  `fred=off` on the host command line. The kernel has `X86_FRED=y` and
+  uses FRED where the CPU has it.
+* `kvm_pvm` needs the CPU features `fsgsbase`, `rdtscp` and `cx16`. It
+  does not load beside `kvm_intel` or `kvm_amd`: unload them first.
+* `nokaslr` is not necessary. No check of `kvm_pvm` reads the KASLR state
+  of the host, and a PVM guest skips KASLR in its decompressor. Add it
+  only where a measurement shows the need.
 * Grade a PVM run `pvm_vm`, never `hardware_vm` (`/sys/module/kvm_pvm`).
+* `pvm-host-artifact.json` gives these constraints in `host_notes`
+  (`kernels/linux/targets/pvm-host.host.json`).
 
 ## Sources
 
 * `PodUtils/podvm#715`: the measurements, the grep result and the host
   `WARNING`.
 * `PodUtils/podos#1`: the fleet kernel and its fragment.
+* `hardware_cap_check` in `arch/x86/kvm/pvm/pvm.c` of `pvm-730`: the
+  checks of KPTI, FRED and the CPU features.
+* `virt-pvm/misc`, `pvm-get-started-with-kata.md`: `pti=off`, and no
+  `kvm_intel` or `kvm_amd` beside `kvm_pvm`.

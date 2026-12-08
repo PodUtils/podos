@@ -2814,7 +2814,7 @@ T-044 and T-045 are done.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2887,6 +2887,63 @@ grep -c '^CONFIG_IKCONFIG_PROC=y' .work/linux/out/*/config
 sh scripts/check.sh all
 ```
 
+## Done
+
+2026-12-08. New `kernels/linux/builtin.list` (the rules: target globs and
+the options that must be as written) and `kernels/linux/check-builtin.sh`
+(`config TARGET CONFIG` at the config step of `build.sh`, exit 3;
+`fragments` in the new `scripts/check.sh kernel`, which also fails when a
+file but Markdown sets `zswap.zpool=` or `ipv6.disable=`). The rules:
+the guest drivers (9p, 9pnet_virtio, virtiofs, overlay, fuse, vsock with
+virtio, erofs with LZMA and Zstd, ext4, virtio-blk, virtio-net,
+virtio-console) `=y` on `native-*`, `pvm-guest`, `tcg-*`; `IKCONFIG` and
+`IKCONFIG_PROC` on these and `pvm-host` (one rule for each host kernel:
+the cost is the compressed config only); `E1000`, `E1000E`, `ATA`,
+`SATA_AHCI`, `SCSI`, `BLK_DEV_SD`, `BLK_DEV_NVME` on `native-*` and
+`pvm-host`; `ATA_PIIX` on `native-x86_64` and `pvm-host`
+(`host-x86.config`; Kconfig offers it on arm64 too, `depends on PCI`,
+but it drives an Intel chipset only, so `native-arm64` leaves it unset);
+`OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_VSOCKETS`, `VIRTIO_FS`,
+`EROFS_FS` with the decoders on `pvm-host` (`host.config`; 9p stays off
+on the host); zswap with zstd, `DEFAULT_TCP_CONG="bbr"`,
+`DEFAULT_NET_SCH="fq"` on each target. `boot/init.c` now fails without
+`/proc/config.gz`, and in a guest when `/proc/modules` is not empty (the
+initramfs holds no module, so each file system and driver it finds is
+built in). `pvm-host.env` sets `HOST_NOTES=pvm-host.host.json`;
+`artifact.py` writes it as `host_notes` of `pvm-host-artifact.json`:
+`kvm-pvm`, no `kvm-intel` or `kvm-amd` beside it, CPU features
+`fsgsbase`, `rdtscp`, `cx16`, `pti=off` with `Mitigation: PTI`,
+`fred=off` on a FRED CPU (`hardware_cap_check` of `pvm-730` refuses host
+KPTI and host FRED; the config has `X86_FRED=y`), and `nokaslr` as not
+necessary (no check of `kvm_pvm` reads it; a PVM guest skips KASLR in its
+decompressor). `PVM-SECURITY.md` and `kernels/README.md` state the same.
+
+Measured on the session host (`build.sh TARGET config`):
+
+| Target | Result |
+| --- | --- |
+| `native-x86_64` | 35 rules hold; `IKCONFIG_PROC`, `E1000`, `E1000E`, `ATA_PIIX`, `DUMMY` `=y` |
+| `native-arm64` | 34 rules hold; `E1000`, `E1000E` `=y` (were `=m`); `ATA_PIIX` not set |
+| `pvm-guest` | 27 rules hold; `IKCONFIG_PROC=y` |
+| `tcg-arm64` | 27 rules hold; `IKCONFIG_PROC=y` |
+| `pvm-host` | 27 rules hold; `OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_VSOCKETS`, `VIRTIO_FS`, `EROFS_FS` `=y`; `VHOST_VSOCK=m`, `KVM_PVM=m` |
+| `uml` | 10 rules hold |
+
+Negative cases: `CONFIG_E1000E=m` and no `IKCONFIG_PROC` in a copy of the
+`native-x86_64` `.config` give exit 3 with both lines; `VIRTIO_FS=m` in
+`guest.config` fails `scripts/check.sh kernel` for each guest target; a
+tracked file with `ipv6.disable=1` fails it too.
+
+Study (item 6): a static shim of the size of `boot/init.c` (zig cc,
+musl, `-Os -s`: 49824 bytes, 28492 bytes with gzip) in
+`INITRAMFS_SOURCE` can mount an erofs root read-only, a tmpfs upper
+layer and overlay, then `switch_root`. An external initrd of podvm is
+unpacked over the built-in one, so its `/init` still wins. Not built.
+
+Remains: the full builds of each target in `kernels.yml` (the boot check
+with the new `init.c`, the package step and the module load check of
+`pvm-host`).
+
 # T-048: An opt-in Incus container profile with an offline payload (GitHub #23)
 
 **Source:** GitHub #23 (Azathothas)
@@ -2894,7 +2951,7 @@ sh scripts/check.sh all
 **Milestone:** M2
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2952,15 +3009,59 @@ the release of 2026-12-05), and arm64.
 ## Prove
 
 ```sh
-# on a KVM test machine (scripts/test-machine.sh)
-images/build.sh agent-box amd64 all
-# the add-on canary: pass; bad digest, other arch, missing .deb and
-# no signature: each fails with its diagnostic
+# on a KVM test machine (scripts/test-machine.sh), with the release assets
+# agent-box-amd64.ext4.zst and native-x86_64-bzImage of one release
+zstd -d agent-box-amd64.ext4.zst
+images/incus/closure.sh agent-box-amd64.ext4 agent-box amd64 out
+images/incus/kvm-test.sh native-x86_64-bzImage agent-box-amd64.ext4 out/incus-agent-box-amd64.erofs work
+# the last line is "PODOS-INCUS-RESULT pass": the canary passes, and bad
+# digest, other arch, other image, missing .deb and no signature each fail
+# with their diagnostic before any change
 ```
 
-## Start condition
+## Done
 
-T-042 is done, and a KVM test machine is free (`docs/maintenance.md`).
+2026-12-08 (partial). New `images/incus/`: `closure.sh` (the build side),
+`incus-offline` (the guest side, in the bundle: `verify`, `install`,
+`check`, `canary`), `preseed.yaml`, `kvm-test.sh` and `guest-test.sh`;
+the profile, the `MANIFEST` format and the exit codes are in
+`images/README.md`. The default `agent-box` does not change.
+
+Measured on a fleet KVM machine (Debian 13, 2 vCPU) with
+`podos-20261205-1ba8863` (`native-x86_64-bzImage` `65f204bf...`,
+`agent-box-amd64.ext4.zst` `90d1235d...`, decompressed `edfd3c4e...`):
+
+* The closure of `incus-base incus-client` against the base and the
+  snapshot `20261201T000000Z`: 16 packages, 24969512 bytes, as in the
+  issue except `libsubid5` and `uidmap` `1:4.17.4-2+deb13u1` (a security
+  update of the snapshot). The fixture `busybox-static` `1:1.37.0-6+b9`
+  adds 955316 bytes. `base-packages-sha256` is `d7ce867c...`, equal to
+  `packages_sha256` of `agent-box-amd64-kvm.json` of the release. A
+  second run gives the same bytes (`incus-agent-box-amd64.erofs`
+  `3941ffd9...`, 36 MB). A base of another image or arch fails with
+  exit 3.
+* `kvm-test.sh` with the static QEMU 11.1.3 of the release, KVM,
+  1.5 GiB, `-nic none`: `PODOS-INCUS-RESULT pass` in 72 s. Negative
+  cases, each before any change: no bundle, no index, a bad signature
+  of `InRelease` (exit 10); a changed byte in `incus-base`, and the same
+  with the changed sum in `MANIFEST` ("not in the signed index") (11);
+  `arch arm64`, `image host`, another `base-packages-sha256` (12); no
+  `libraft0` .deb (13). After them `incus-base` is not installed and
+  `dpkg --audit` is empty. Then `install`: 16 packages unpacked and
+  configured, empty audit, client and server 6.0.4, pool `default`
+  (`dir`), profile with a root disk and no NIC, no TCP listener of
+  `incusd`. The canary: the marker, `uid_map` `0 1000000 1000000000`,
+  only `lo`, `7.3.7-podos`, `security.privileged` false, the instance
+  and the image deleted. A second `install` passes. No QEMU process
+  remains.
+
+Remaining: (1) the release wiring: a job after `images` and `rungs` that
+runs `closure.sh` for each base image and arch, publishes
+`incus-IMAGE-ARCH.erofs` and `.manifest` under `SHA256SUMS` and its
+signature, and runs `kvm-test.sh` when the runner has `/dev/kvm` (the
+runner needs `sqv` and `erofs-utils`); (2) arm64 (no arm64 KVM machine
+was used); (3) the tuple record of T-044 with KVM `qualified` and TCG
+`unqualified`.
 
 # T-049: Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011)
 
@@ -3053,7 +3154,7 @@ Prove commands. The cargo-nextest question goes with T-043.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -3089,6 +3190,22 @@ kernels/linux/build.sh native-x86_64 config
 grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
 # the pod-lab test lab passes in a guest of the next release (podvm)
 ```
+
+## Done
+
+2026-12-08. `pod-lab` of podcrates (`f4f40e6`, `PodUtils/podcrates:crates/pod-lab`) makes
+one link kind, `dummy` (`PodUtils/podcrates:crates/pod-lab/src/net/link.rs`, `RTM_NEWLINK` with
+`IFLA_INFO_KIND` `dummy`), with an IPv6 address and route. It makes no
+qdisc and no other link kind; its `tun` rows check that `/dev/net/tun`
+is absent. `netfilter.config` (used by `native-*`, `pvm-guest`, `tcg-*`,
+`uml*`) sets `CONFIG_DUMMY=y`; the rule `native-*,pvm-guest,tcg-*,uml*
+DUMMY` of `kernels/linux/builtin.list` locks it (config step and
+`scripts/check.sh kernel`). Measured with `build.sh TARGET config`:
+`CONFIG_DUMMY=y` on `native-x86_64`, `native-arm64`, `pvm-guest`,
+`tcg-arm64` and `uml`; `pvm-host` (no guest fragment) keeps it unset.
+Remains: Approach step 3 (amend `PodUtils/podvm#790` through a COORD
+issue with the release that carries `DUMMY`), the full builds in
+`kernels.yml`, and the pod-lab test in a guest (podvm).
 
 # T-051: The build-id of msm.ko changes between two builds of native-arm64
 

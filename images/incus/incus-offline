@@ -1,0 +1,198 @@
+#!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# The guest side of the Incus profile of podos (images/README.md, "The
+# Incus profile"). It installs the Debian package closure of the bundle
+# offline, checks that the daemon is ready, and runs the container canary.
+# It never uses the network and never makes a privileged container.
+#
+#   incus-offline verify  [BUNDLE]   check the bundle against this guest
+#   incus-offline install [BUNDLE]   verify, install, preseed, check
+#   incus-offline check              the readiness check and the versions
+#   incus-offline canary  [BUNDLE]   run and delete the BusyBox canary
+#
+#   BUNDLE  the podos-incus directory of the mounted bundle (default: the
+#           directory of this script)
+#
+# The trust: each .deb must have the SHA-256 of the MANIFEST and of the
+# Packages index of the Debian snapshot, and each InRelease must have a
+# valid signature for the Debian archive keyring of this guest.
+# Exit codes: 0 done, 1 a command failed, 10 no signed payload source,
+# 11 a bad digest, 12 the image or the arch does not match, 13 a missing
+# package, 14 dpkg failed, 15 the daemon is not ready, 16 the canary
+# failed, 64 usage.
+set -u -o pipefail
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+die() { echo "incus-offline: $1" >&2; exit "${2:-1}"; }
+say() { echo "incus-offline: $*"; }
+keyring=/usr/share/keyrings/debian-archive-keyring.pgp
+cmd="${1:-}"
+b="${2:-$(cd "$(dirname "$0")" && pwd)}"
+tmp=""
+trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
+mkt() { [ -n "$tmp" ] || tmp="$(mktemp -d /var/tmp/incus-offline.XXXXXX)" || die "cannot make a temporary directory"; }
+sum() { sha256sum <"$1" | cut -c1-64; }
+field() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$b/MANIFEST"; }
+
+# installed: 0 when each deb of the MANIFEST is installed at its version.
+installed() {
+	local p v got
+	while read -r p v; do
+		got="$(dpkg-query -W -f '${db:Status-Abbrev}${Version}' "$p" 2>/dev/null)" || return 1
+		[ "$got" = "ii $v" ] || return 1
+	done < <(awk '$1 == "deb" { print $2, $3 }' "$b/MANIFEST")
+}
+
+verify() {
+	local name isum psum want size got p v a z h f
+	[ -d "$b" ] || die "no signed payload source: no bundle directory $b" 10
+	[ -f "$b/MANIFEST" ] || die "no signed payload source: no MANIFEST in $b" 10
+	[ "$(head -n 1 "$b/MANIFEST")" = "podos-incus-manifest 1" ] ||
+		die "no signed payload source: $b/MANIFEST is not a podos-incus-manifest 1" 10
+	got="$(tr -d '\n' </etc/podos-image 2>/dev/null)"
+	[ "$got" = "$(field image)" ] || die "image mismatch: this guest is ${got:-unknown}, the bundle is for $(field image)" 12
+	got="$(dpkg --print-architecture)"
+	[ "$got" = "$(field arch)" ] || die "arch mismatch: this guest is $got, the bundle is for $(field arch)" 12
+	if ! installed; then
+		got="$(dpkg-query -W -f '${Package} ${Version}\n' | sort | sha256sum | cut -c1-64)"
+		[ "$got" = "$(field base-packages-sha256)" ] ||
+			die "image mismatch: the package set of this guest ($got) is not the base of the bundle ($(field base-packages-sha256))" 12
+	fi
+	[ -r "$keyring" ] || die "no signed payload source: no $keyring" 10
+	mkt
+	: >"$tmp/signed.txt"
+	grep -q '^index ' "$b/MANIFEST" || die "no signed payload source: the MANIFEST names no index" 10
+	while read -r _ name isum psum; do
+		[ -f "$b/index/$name/InRelease" ] && [ -f "$b/index/$name/Packages.xz" ] ||
+			die "no signed payload source: no index/$name/InRelease or Packages.xz" 10
+		got="$(sum "$b/index/$name/InRelease")"
+		[ "$got" = "$isum" ] || die "bad digest: index/$name/InRelease: sha256 $got, MANIFEST $isum" 11
+		sqv --keyring "$keyring" --cleartext --output "$tmp/$name.Release" "$b/index/$name/InRelease" >/dev/null 2>&1 ||
+			die "no signed payload source: the signature of index/$name/InRelease is not valid for $keyring" 10
+		read -r want size < <(awk -v f="main/binary-$(field arch)/Packages.xz" \
+			'/^SHA256:/ { s = 1; next } /^[^ ]/ { s = 0 } s && $3 == f { print $1, $2; exit }' "$tmp/$name.Release")
+		got="$(sum "$b/index/$name/Packages.xz")"
+		[ "$got" = "$psum" ] && [ "$got" = "${want:-}" ] && [ "$(stat -c %s "$b/index/$name/Packages.xz")" = "${size:-}" ] ||
+			die "bad digest: index/$name/Packages.xz: sha256 $got, MANIFEST $psum, InRelease ${want:-none}" 11
+		xz -dc "$b/index/$name/Packages.xz" | awk -v n="$name" '
+			/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^Architecture:/ { a = $2 }
+			/^Size:/ { z = $2 } /^SHA256:/ { h = $2 }
+			/^$/ { if (p != "") print n, p, v, a, z, h; p = "" }' >>"$tmp/signed.txt" ||
+			die "no signed payload source: cannot read index/$name/Packages.xz" 10
+	done < <(grep '^index ' "$b/MANIFEST")
+	grep -q '^deb ' "$b/MANIFEST" || die "missing package: the MANIFEST names no deb" 13
+	while read -r _ p v a z h f name; do
+		[ -f "$b/$f" ] || die "missing package: $p $v ($f)" 13
+		got="$(sum "$b/$f")"
+		[ "$got" = "$h" ] || die "bad digest: $f: sha256 $got, MANIFEST $h" 11
+		[ "$(stat -c %s "$b/$f")" = "$z" ] || die "bad digest: $f: size $(stat -c %s "$b/$f"), MANIFEST $z" 11
+		awk -v n="$name" -v p="$p" -v v="$v" -v a="$a" -v z="$z" -v h="$h" \
+			'$1 == n && $2 == p && $3 == v && $4 == a && $5 == z && $6 == h { f = 1; exit } END { exit !f }' "$tmp/signed.txt" ||
+			die "bad digest: $f is not in the signed index $name of the snapshot" 11
+	done < <(grep -E '^(deb|fixture) ' "$b/MANIFEST")
+	while read -r _ h f; do
+		[ -f "$b/$f" ] || die "missing package: the file $f" 13
+		got="$(sum "$b/$f")"
+		[ "$got" = "$h" ] || die "bad digest: $f: sha256 $got, MANIFEST $h" 11
+	done < <(grep '^file ' "$b/MANIFEST")
+	say "verify: pass: $(grep -c '^deb ' "$b/MANIFEST") packages for $(field image) $(field arch), snapshot $(field snapshot)"
+}
+
+ready() {
+	local v pool out
+	systemctl start incus.service >/dev/null 2>&1 || die "not ready: systemctl start incus.service failed" 15
+	timeout 30 incus admin waitready --timeout=20 >/dev/null 2>&1 || die "not ready: incus admin waitready --timeout=20 failed" 15
+	v="$(incus version 2>/dev/null | tr '\n' ' ')"
+	case "$v" in *"Server version: "[0-9]*) ;; *) die "not ready: incus version: $v" 15 ;; esac
+	pool="$(incus storage show default 2>/dev/null | awk '$1 == "driver:" { print $2 }')"
+	[ "$pool" = dir ] || die "not ready: the storage pool default is not dir (${pool:-none})" 15
+	out="$(incus profile show default 2>/dev/null)" || die "not ready: no default profile" 15
+	! grep -q 'type: nic' <<<"$out" || die "not ready: the default profile has a NIC" 15
+	grep -q 'type: disk' <<<"$out" || die "not ready: the default profile has no root disk" 15
+	[ -z "$(incus config get core.https_address 2>/dev/null)" ] || die "not ready: core.https_address is set" 15
+	! ss -Hltnp 2>/dev/null | grep -q incusd || die "not ready: incusd listens on TCP" 15
+	[ "$(incus network list -f csv 2>/dev/null | awk -F, '$3 == "YES"' | wc -l)" = 0 ] ||
+		die "not ready: a managed network exists" 15
+	say "ready: ${v% }; storage default (dir); profile default (root disk, no NIC); no TCP listener"
+}
+
+install_closure() {
+	local debs
+	if installed; then
+		say "install: the closure is already installed"
+	else
+		mapfile -t debs < <(awk -v b="$b" '$1 == "deb" { print b "/" $7 }' "$b/MANIFEST")
+		dpkg --unpack "${debs[@]}" >/var/log/incus-offline-dpkg.log 2>&1 ||
+			die "dpkg failed: dpkg --unpack (see /var/log/incus-offline-dpkg.log)" 14
+		dpkg --configure -a >>/var/log/incus-offline-dpkg.log 2>&1 ||
+			die "dpkg failed: dpkg --configure -a (see /var/log/incus-offline-dpkg.log)" 14
+		say "install: ${#debs[@]} packages unpacked and configured"
+	fi
+	[ -z "$(dpkg --audit 2>&1)" ] || die "dpkg failed: dpkg --audit is not empty" 14
+	systemctl start incus.service >/dev/null 2>&1 || die "not ready: systemctl start incus.service failed" 15
+	timeout 30 incus admin waitready --timeout=20 >/dev/null 2>&1 || die "not ready: incus admin waitready --timeout=20 failed" 15
+	if ! incus storage show default >/dev/null 2>&1; then
+		incus admin init --preseed <"$b/preseed.yaml" >/dev/null 2>&1 || die "not ready: the preseed failed" 15
+	fi
+}
+
+canary() {
+	local f arch name=podos-canary marker out kern
+	command -v incus >/dev/null || die "canary failed: incus is not installed" 16
+	f="$(awk '$1 == "fixture" && $2 == "busybox-static" { print $7 }' "$b/MANIFEST")"
+	[ -n "$f" ] && [ -f "$b/$f" ] || die "missing package: the busybox-static fixture" 13
+	case "$(field arch)" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) die "arch mismatch: $(field arch)" 12 ;; esac
+	mkt
+	marker="podos-canary-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+	dpkg-deb -x "$b/$f" "$tmp/x" || die "canary failed: cannot unpack $f" 16
+	r="$tmp/img/rootfs"
+	mkdir -p "$r/bin" "$r/sbin" "$r/proc" "$r/sys" "$r/dev" "$r/tmp" "$r/etc" "$r/root" "$r/run"
+	cp "$tmp/x/usr/bin/busybox" "$r/bin/busybox" || die "canary failed: no usr/bin/busybox in $f" 16
+	ln -s busybox "$r/bin/sh"
+	# A bounded init: the canary stops by itself after 10 minutes.
+	printf '#!/bin/sh\nexec /bin/busybox sleep 600\n' >"$r/sbin/init"
+	chmod 0755 "$r/sbin/init"
+	echo "$marker" >"$r/marker"
+	printf 'architecture: %s\ncreation_date: %s\nproperties:\n  description: podos Incus canary\n  os: busybox\n' \
+		"$arch" "$(date +%s)" >"$tmp/img/metadata.yaml"
+	tar -C "$tmp/img" --numeric-owner --owner=0 --group=0 -czf "$tmp/canary.tar.gz" metadata.yaml rootfs ||
+		die "canary failed: tar" 16
+	incus delete -f "$name" >/dev/null 2>&1 || true
+	incus image delete "$name" >/dev/null 2>&1 || true
+	incus image import "$tmp/canary.tar.gz" --alias "$name" >/dev/null 2>&1 || die "canary failed: incus image import" 16
+	incus init "$name" "$name" -c security.privileged=false >/dev/null 2>&1 || { cleanup "$name"; die "canary failed: incus init" 16; }
+	[ "$(incus config get "$name" security.privileged)" = false ] || { cleanup "$name"; die "canary failed: security.privileged is not false" 16; }
+	incus start "$name" >/dev/null 2>&1 || { cleanup "$name"; die "canary failed: incus start" 16; }
+	x() { timeout 30 incus exec "$name" -- /bin/busybox "$@" 2>/dev/null; }
+	out="$(x cat /marker)"
+	[ "$out" = "$marker" ] || { cleanup "$name"; die "canary failed: the marker is '$out'" 16; }
+	say "canary: marker: $out"
+	out="$(x cat /proc/self/uid_map | awk 'NR == 1 { print $1, $2, $3 }')"
+	read -r inner outer count <<<"$out"
+	[ "${inner:-}" = 0 ] && [ "${outer:-0}" -gt 0 ] && [ "${count:-0}" -ge 65536 ] &&
+		[ $((outer + count)) -le 4294967295 ] || { cleanup "$name"; die "canary failed: uid_map '$out'" 16; }
+	say "canary: uid_map: $inner $outer $count (inner 0 is outer $outer)"
+	out="$(x ls /sys/class/net | tr '\n' ' ')"
+	[ "$out" = "lo " ] || { cleanup "$name"; die "canary failed: the interfaces are '$out', not lo only" 16; }
+	say "canary: interfaces: ${out% }"
+	kern="$(uname -r)" out="$(x uname -r)"
+	[ "$out" = "$kern" ] || { cleanup "$name"; die "canary failed: uname -r is '$out', the guest is $kern" 16; }
+	say "canary: kernel: $out"
+	say "canary: security.privileged: $(incus config get "$name" security.privileged)"
+	cleanup "$name"
+	[ -z "$(incus list -f csv -c n 2>/dev/null)" ] && [ -z "$(incus image list -f csv -c l 2>/dev/null)" ] ||
+		die "canary failed: an instance or an image remains" 16
+	say "canary: pass: the instance and the image are deleted"
+}
+cleanup() {
+	incus delete -f "$1" >/dev/null 2>&1
+	incus image delete "$1" >/dev/null 2>&1
+}
+
+case "$cmd" in
+verify) verify ;;
+install) verify; install_closure; ready ;;
+check) command -v incus >/dev/null || die "not ready: incus is not installed" 15; ready ;;
+canary) [ -f "$b/MANIFEST" ] || die "no signed payload source: no MANIFEST in $b" 10; canary ;;
+*) echo "usage: incus-offline verify|install|check|canary [BUNDLE]" >&2; exit 64 ;;
+esac

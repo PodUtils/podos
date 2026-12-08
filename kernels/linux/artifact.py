@@ -10,7 +10,9 @@ Each file gets a role and the name of its release asset
 kernel (the boot image), kernel_elf (a vmlinux beside it), kconfig,
 package (a .deb), buildinfo; for LKL library (liblkl.a) and headers.
 LINKING is "static" for code that runs on the host (a UML binary, LKL)
-and "none" for a kernel image.
+and "none" for a kernel image. With HOST_NOTES (the environment) naming a
+JSON object (targets/TARGET.host.json), the manifest holds it as
+host_notes: the command line, module and CPU constraints of a host kernel.
 Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
 """
 
@@ -107,6 +109,15 @@ def main(argv):
             "seccomp_note": "seccomp=on is for trusted images only (the kernel help of seccomp=)",
             "mode_line": UML_MODE_LINE,
         }
+    notes = os.environ.get("HOST_NOTES", "")
+    if notes:
+        try:
+            with open(notes, encoding="utf-8") as f:
+                doc["host_notes"] = json.load(f)
+        except (OSError, ValueError) as e:
+            die(f"cannot read the host notes {notes}: {e}")
+        if not isinstance(doc["host_notes"], dict):
+            die(f"the host notes {notes} are not a JSON object")
     with open(os.path.join(out, "artifact.json.tmp"), "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1, sort_keys=True)
         f.write("\n")
