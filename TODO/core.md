@@ -3354,3 +3354,49 @@ the msm driver) changes between the builds. The headers package and
 kernels/linux/build.sh native-arm64 all   # two times, empty build trees
 sha256sum .work/linux/out/native-arm64/linux-image-*.deb
 ```
+
+# T-052: A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795)
+
+**Source:** `PodUtils/podvm#795` (COORD-320 of podvm, to podos)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A guest on the user-mode network of QEMU (`-nic user`, libslirp) reaches
+each TCP service on the loopback of the host through the gateway
+`10.0.2.2`. On a shared host this exposes the sshd and other local
+services of the host to an untrusted guest (`PodUtils/podvm@T-2283`,
+P1). libslirp has `SlirpConfig.disable_host_loopback`, but QEMU 11.1
+has no option that sets it. podvm takes its QEMU from podos.
+
+## Premise
+
+`hypervisors/qemu/pin.env` pins QEMU v11.1.3 and libslirp v4.9.7. The
+field `disable_host_loopback` exists in libslirp 4.7 and later.
+`net/slirp.c` and `qapi/net.json` of QEMU v11.1.3 have no option for it.
+`hypervisors/qemu/patches/` holds one patch (0001).
+
+## Approach
+
+1. A QEMU patch (0002) adds the bool option `host-loopback` to
+   `NetdevUserOptions` (`qapi/net.json`, default `on`), and `net/slirp.c`
+   sets `cfg.disable_host_loopback = !host_loopback`. The patch header
+   gives a reproducer (vendoring ruling).
+2. Apply it in each build that has the system emulators (`qemu`,
+   `qemu-pcache`, `qemu-pcid`).
+3. A check: a guest with `host-loopback=off` cannot connect to a listener
+   on `127.0.0.1` of the host through `10.0.2.2`, and with the default it
+   can.
+4. Answer podvm by a COORD issue with the release and the libslirp
+   version of each build.
+
+## Prove
+
+```sh
+hypervisors/qemu/build.sh ...   # see hypervisors/README.md
+qemu-system-x86_64 -netdev user,id=n,host-loopback=off ...   # the check of step 3
+```
