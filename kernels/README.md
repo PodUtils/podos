@@ -70,6 +70,32 @@ signed `SHA256SUMS` into `qemu.env`.
    `/sys/bus/pci/devices` (the PCI bus of the device tree). A UML target must also print its user-space mode
    in the kernel log (below). A failure stops the build with exit code 4.
 
+## The EROFS mount check of a UML kernel
+
+Each EROFS target (`guest.config`, `uml.config`) decodes LZ4, LZMA and
+Zstd. `images/build.sh` makes `IMAGE-ARCH.erofs` with LZ4; the unkernel
+images `alpine.erofs` and `debian.erofs` use Zstd. DEFLATE stays off: no
+published image uses it. An `erofs` line in `/proc/filesystems` does not
+prove a decoder. `linux/boot/erofs-check.sh` proves it on a UML kernel:
+
+```sh
+kernels/linux/boot/erofs-check.sh UML IMAGE.erofs WORKDIR [ZIG]
+```
+
+UML gets the image read-only (`ubd0r=`) and an initramfs whose static
+`/init` (`linux/boot/erofs-init.c`) mounts it as erofs, puts a tmpfs
+upper over it in an overlay, reads `/etc/os-release`, writes a marker to
+the upper layer, and runs `/bin/sh` of the image in a chroot. The check
+passes when `/init` prints `PODOS-EROFS-OK`, UML powers off within
+`BOOT_TIMEOUT` seconds (default 120), the image keeps its SHA-256, and no
+UML process of the run stays. When the kernel logs `algorithm N isn't
+enabled`, the check prints `fail: missing decoder: the kernel lacks EROFS
+algorithm N (NAME)` and exits with code 3. Without `ZIG` the script
+fetches the pinned Zig. The `rungs` job of `release.yml` runs the check
+for `uml`, `uml-smp` and `uml-smp-bbr3` on `alpine.erofs` (Zstd) and
+`agent-box-amd64.erofs` (LZ4), and expects exit code 3 for a DEFLATE
+fixture.
+
 ## The manifest of each Linux target
 
 `kernels/linux/artifact.py` writes `artifact.json` beside the outputs; the
@@ -123,11 +149,11 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
 | `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest |
-| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the built-in tuning of PodUtils/podos#1, no audit |
+| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
-| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images, containers (cgroups, namespaces, seccomp, Landlock) |
+| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups, namespaces, seccomp, Landlock) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |
