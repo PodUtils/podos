@@ -61,8 +61,8 @@ each sibling issue addressed to podos, with its state.
    proves the new checks of `release.yml`.
 6. T-051 (P2, M1): The build-id of msm.ko changes between two builds of
    `native-arm64`.
-7. T-043 (P2, M2): The dev profile of agent-box (GitHub #21). It starts
-   after T-042.
+7. T-043 (P2, M2, partial): The dev profile of agent-box (GitHub #21).
+   amd64 passed on a test machine; arm64 and the release remain.
 8. T-044 (P2, M3): Image manifests, a release index and per-arch set
    digests (GitHub #22). It waits for the schema of
    `PodUtils/podcrates#308`.
