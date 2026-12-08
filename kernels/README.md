@@ -113,9 +113,13 @@ machine).
 | awk loop, 30M iterations | not measured | 1,095 ms (72% of native) | 790 ms |
 | `sha256sum` of 512 MiB | not measured | 341 MB/s | 1,091 MB/s |
 
-`openssl speed` prints `inf` for each block size under `uml-smp` in
-seccomp mode. The cause is under study in T-055. A measure with
-`date +%s%N` around the workload is correct.
+`openssl speed` prints `inf` for each block size in a UML guest, in both
+modes. The guest kernel counts all CPU time of a process as system time:
+`times()` and `getrusage()` return a user time of zero. `openssl speed`
+divides by the user time, so it divides by zero. Use `openssl speed
+-elapsed` (wall-clock time). Wall-clock measures, `date +%s%N`,
+`CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct. T-055 holds
+the cause.
 
 ## The EROFS mount check of a UML kernel
 
