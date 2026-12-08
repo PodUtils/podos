@@ -66,11 +66,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dl
-          pattern: "{kernel-native-x86_64,kernel-native-arm64,kernel-uml,image-${{ matrix.image }}-*}"
+          pattern: "{kernel-native-x86_64,kernel-native-arm64,kernel-uml,kernel-uml-smp,kernel-uml-smp-bbr3,unkernel,image-${{ matrix.image }}-*}"
       - name: Host packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends e2fsprogs zstd
+          sudo apt-get install -y -q --no-install-recommends e2fsprogs zstd erofs-utils cpio
           # KVM on GitHub's runners: let this user open /dev/kvm.
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Cross-rung check
@@ -98,6 +98,25 @@ jobs:
           python3 -I images/boot/compare.py "$r64"/*.json
           mkdir -p rungs && for f in "$r"/*.json; do cp "$f" "rungs/$IMAGE-amd64-$(basename "$f")"; done
           cp "$r64/tcg.json" "rungs/$IMAGE-arm64-tcg.json"
+      - name: EROFS mount check of the UML kernels (T-041)
+        if: matrix.image == 'agent-box'
+        run: |
+          set -eu
+          w="$RUNNER_TEMP/erofs"
+          # The negative fixture: DEFLATE, which no podos kernel decodes.
+          mkdir -p "$w/fx/etc" && echo ID=podos-fixture >"$w/fx/etc/os-release" && seq 1 100000 >"$w/fx/pad"
+          mkfs.erofs --quiet -zdeflate -T0 --all-root "$w/deflate.erofs" "$w/fx"
+          for t in uml uml-smp uml-smp-bbr3; do
+            k="dl/kernel-$t/linux"
+            chmod +x "$k"
+            # The published pairs: the unkernel image (Zstd) and the image of
+            # this run (LZ4) must mount and run.
+            kernels/linux/boot/erofs-check.sh "$k" dl/unkernel/alpine.erofs "$w"
+            kernels/linux/boot/erofs-check.sh "$k" dl/image-agent-box-amd64/agent-box-amd64.erofs "$w"
+            rc=0
+            kernels/linux/boot/erofs-check.sh "$k" "$w/deflate.erofs" "$w" || rc=$?
+            [ "$rc" = 3 ] || { echo "erofs check $t: the DEFLATE fixture gave exit $rc, not 3" >&2; exit 1; }
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rungs-${{ matrix.image }}

@@ -2197,10 +2197,34 @@ architecture of the target, not of the build host. The deb step fails
 when an ELF file of the headers package is not static. Measured on the
 session host: `kernels/linux/build.sh native-x86_64 all` passed, the 8
 programs pass `scripts/check-static.sh`, and the bzImage and the image
-package keep their sha256 (`65f204bf...`, `ccd67d8b...`). Not run:
-`native-arm64` (a cross build: its headers package held x86-64 programs
-before this patch) and `pvm-host`. Next: build both, then compare the
-headers package of the next release with a local build.
+package keep their sha256 (`65f204bf...`, `ccd67d8b...`).
+
+2026-12-08: the `native-arm64` cross build stopped in `binary-headers`
+with `.extmod-tools/tools/bpf/resolve_btfids/libbpf/staticobjs//fixdep:
+Exec format error` (also CI run 47983435195). The tools build runs its
+own fixdep, and `EXTMOD_HOSTCC` built it for the target. Patch `0008`
+(`pvm-730/0004`) now gives the tools build a wrapper as HOSTCC: it
+builds `fixdep.c` and `fixdep-in.o` with the HOSTCC of kbuild (for the
+build host; this fixdep is not in the package) and all else with
+`EXTMOD_HOSTCC`. `HOSTARCH=$SRCARCH` gives the uapi headers of the
+target to objtool and resolve_btfids. Measured on the session host:
+
+* `kernels/linux/build.sh pvm-host all` passed (boot check, `kvm-pvm.ko`
+  loaded). `scripts/check-static.sh` passed on 9 programs:
+  mdp, modpost, tracepoint-update, sorttable, kallsyms, asn1_compiler,
+  fixdep, objtool and resolve_btfids.
+  `linux-headers-7.3.6-podos-pvm_7.3.6-podos-pvm-1_amd64.deb`: sha256
+  `e01d90ddf41e3bbedd6443735627eda27f5b80ee2d6601737f01372c5836cece`.
+* `kernels/linux/build.sh native-arm64 all` from an empty build tree
+  passed. `scripts/check-static.sh` passed on 7 aarch64 programs (the
+  list above without mdp and objtool; arm64 has no objtool).
+  `linux-headers-7.3.7-podos_7.3.7-podos-1_arm64.deb`: sha256
+  `9bd3b786f983af383c0263a7413e73fadd4692c7f5654882c07eee7ae62cf899`.
+  An earlier build of the same tree on the same host gave the same
+  sha256 for the headers package and for `Image` (`cac52000...`).
+
+Remains: compare the headers packages of the next release (CI) with
+these local builds of `native-x86_64`, `native-arm64` and `pvm-host`.
 
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
 
@@ -2209,7 +2233,7 @@ headers package of the next release with a local build.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -2275,6 +2299,57 @@ grep CONFIG_EROFS_FS_ZIP_ZSTD=y .work/linux/out/*/config
 # the UML mount check: alpine.erofs and agent-box-amd64.erofs pass, the
 # DEFLATE fixture fails with the named diagnostic
 ```
+
+## Correction
+
+2026-12-08. `alpine.erofs` and `debian.erofs` of the unkernel bundle are
+arm64 images: `/bin/sh` of `alpine.erofs` is ELF machine 183 (aarch64).
+An x86_64 UML kernel cannot run a program from them. The mount check
+reads all of `/bin/sh` from such an image (each compressed extent goes
+through the decoder) and does not run it; it runs `/bin/sh` of an amd64
+image (`agent-box-amd64.erofs`).
+
+## Done
+
+2026-12-08. `guest.config` and `uml.config` set `EROFS_FS_ZIP_LZMA=y`,
+`EROFS_FS_ZIP_ZSTD=y` and `EROFS_FS_ZIP_DEFLATE=n`; `check_config` locks
+the values on each target that uses the fragments (`tcg-*` now get LZMA
+from `guest.config`). New `kernels/linux/boot/erofs-check.sh` and
+`erofs-init.c`: the UML mount check (exit 3 and the line `fail: missing
+decoder: the kernel lacks EROFS algorithm N (NAME)` when the kernel logs
+`algorithm N isn't enabled`; a `pgrep` of the run finds no UML process).
+The `rungs` job of `release.yml` runs it for `uml`, `uml-smp` and
+`uml-smp-bbr3` on `alpine.erofs`, `agent-box-amd64.erofs` and a DEFLATE
+fixture (exit 3 expected). `kernels/README.md` documents it.
+
+Measured on the session host:
+
+```sh
+kernels/linux/build.sh uml-smp-bbr3 all   # config: every podos option is set; boot check pass
+kernels/linux/build.sh native-x86_64 all  # config: every podos option is set; boot check pass
+grep CONFIG_EROFS_FS_ZIP_ZSTD=y .work/linux/out/*/config   # both targets
+kernels/linux/boot/erofs-check.sh UML IMAGE.erofs WORKDIR
+```
+
+| Kernel | Image (algorithm) | Result |
+| --- | --- | --- |
+| new `uml-smp-bbr3` | `alpine.erofs` `fe5516e8...` (Zstd) | pass in 280 ms; os-release `ID=alpine`; read 919304 bytes of `/bin/sh`, no exec: ELF machine 183 |
+| new, `seccomp=on ncpus=2` | `alpine.erofs` (Zstd) | pass in 376 ms |
+| new | `agent-box-amd64.erofs` `205254af...` (LZ4) | pass in 294 ms; `ID=debian`; ran `/bin/sh` of the image |
+| new | fixtures of `mkfs.erofs` 1.7.1, LZ4 and LZMA | pass |
+| new | fixture, DEFLATE | exit 3: `the kernel lacks EROFS algorithm 2 (DEFLATE)` |
+| published `uml-smp-bbr3-linux` `fea91dde...` | `alpine.erofs` (Zstd) | exit 3: `the kernel lacks EROFS algorithm 3 (Zstd)` |
+| published | `agent-box-amd64.erofs` (LZ4), LZMA fixture | pass |
+| published | DEFLATE fixture | exit 3 |
+
+Each image kept its SHA-256; no UML process stayed after a run. The
+config of each new build differs from the config of
+`podos-20261205-1ba8863` in `EROFS_FS_ZIP_ZSTD` only (`ZSTD_DECOMPRESS`
+was set already for squashfs and zswap). Size: the UML binary of
+`uml-smp-bbr3` 16667096 bytes (release) to 16684424 bytes (+17328, +0.1
+%); the `bzImage` of `native-x86_64` 19436544 bytes before and after.
+Not run: the new `release.yml` step on GitHub, and the builds of
+`pvm-guest`, `tcg-*`, `uml` and `uml-smp` with the new fragments.
 
 # T-042: The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21)
 
@@ -2924,9 +2999,133 @@ need one zig version. static-pkgs did not build the siblings with zig
    write the cause here, and tell static-pkgs by a COORD issue.
 4. Answer the cargo-nextest question with T-043.
 
+## Decision
+
+Measured on 2026-12-08 on a Debian 13 x86_64 test machine. Zig 0.17.1 is
+`https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz`,
+SHA-256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`
+(the download index and a local download agree). The pin stays at 0.16.0
+because the upstream unkernel tree does not build with 0.17.1.
+
+`KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all` with zig 0.17.1 fails in
+three steps. The patched LLVM and the kernel stage pass in each run.
+
+1. `./setup.sh --check` of the unkernel tree fails with
+   `zig  MISSING: need 0.16.x, have 0.17.1`
+   (`setup.sh`, `case "$v" in 0.16.*)`).
+2. With that check relaxed locally, `build.zig` fails with
+   `build.zig:27:148: error: no field named 'ReleaseFast' in enum 'lang.Optimize'`.
+   Zig 0.17 renames the enum fields to `debug`, `safe`, `fast`, `small`.
+   Deprecated declarations `Optimize.ReleaseFast` and the others remain,
+   but the enum literals `.ReleaseFast`, `.ReleaseSafe` and `.Debug` of
+   `build.zig` (lines 27, 36, 108, 130, 183, 195, 297, 303) do not resolve.
+   `std.builtin.OptimizeMode.ReleaseFast` works in 0.16 and 0.17.
+3. With that fixed, the next error is
+   `build.zig:173:21: error: no field or member function named 'getInstallPath' in 'Build'`
+   (`b.getInstallPath(.prefix, "")`). Zig stops at the first errors, so
+   more can follow.
+
+The boot check of `tcg-arm64` was not run: it needs the same pin and the
+unkernel build is the blocker.
+
+The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
+zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
+
 ## Prove
 
 ```sh
 KW_VK=0 KW_VA=0 kernels/unkernel/build.sh all
 kernels/linux/build.sh tcg-arm64 all
+```
+
+## Start condition
+
+The pinned upstream unkernel tree builds with zig 0.17 (its `setup.sh`
+accepts 0.17 and its `build.zig` uses the 0.17 API), or another podos
+build needs zig 0.17. Zig 0.16.0 has no defect for podos now, so a port
+patch of `build.zig` would only add upkeep. Then move the pin and run the
+Prove commands. The cargo-nextest question goes with T-043.
+
+# T-050: The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790)
+
+**Source:** `PodUtils/podvm#790` (COORD-317 of podvm, to podos)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The `native-x86_64` kernel of `podos-20261205-1ba8863` has
+`# CONFIG_DUMMY is not set`. The test `lab` of `pod-lab` of podcrates
+(`PodUtils/podcrates:crates/pod-lab/tests/lab.rs`, the row `ipv6-only`) makes a dummy
+interface and fails in a podvm guest with
+`RTM_NEWLINK dummy lab0: EOPNOTSUPP (95)`. The pinned guest kernel of
+podvm passes the same test. Ruling Q3: a missing kernel feature that a
+consumer needs is a defect of podos.
+
+## Premise
+
+`kernels/linux/fragments/netfilter.config` sets `BRIDGE`, `VETH` and
+`TUN` as `=y`. No fragment sets `DUMMY`. The labs of `pod-lab` can use
+other link kinds too (macvlan, ipvlan, vxlan, wireguard, vrf, ifb); they
+are not measured.
+
+## Approach
+
+1. Read the link kinds and the qdiscs that `pod-lab` makes (the source of
+   podcrates, `PodUtils/podcrates:crates/pod-lab`), and the kernel options each needs.
+2. Set each of them `=y` in the fragment of the guest kernels
+   (`native-*`, `pvm-guest`, `tcg-*`, and the UML kernels where the
+   option applies), and lock them in the config check.
+3. Amend `PodUtils/podvm#790` through a COORD issue of podos with the
+   options and the release that carries them.
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-x86_64 config
+grep -E 'CONFIG_DUMMY=y' .work/linux/build/native-x86_64/.config
+# the pod-lab test lab passes in a guest of the next release (podvm)
+```
+
+# T-051: The build-id of msm.ko changes between two builds of native-arm64
+
+**Source:** the T-040 builds of `native-arm64` on the session host
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Two builds of `native-arm64` from the same tree on the same host give two
+`linux-image` packages (`4b4160d5...` and `12905d5d...`). The kernel
+build must give the same bytes each time (T-006).
+
+## Premise
+
+Measured on 2026-12-08: only `msm.ko` differs, and only in its 20-byte
+`.note.gnu.build-id`. The stripped module is the same in other bytes.
+The build-id hashes the module before the strip, so an input of its
+debug data (a path that no prefix map covers, or a generated header of
+the msm driver) changes between the builds. The headers package and
+`Image` are the same in both builds.
+
+## Approach
+
+1. Build `native-arm64` two times and keep the unstripped
+   `drivers/gpu/drm/msm/msm.ko` of each.
+2. Compare their `.debug_str`, `.debug_line` and `.debug_info`
+   (`llvm-dwarfdump`, `diffoscope`), and find the input that changes.
+3. Fix it with a prefix map or a kernel patch (vendoring ruling: fix
+   locally, with a reproducer in the patch header).
+
+## Prove
+
+```sh
+kernels/linux/build.sh native-arm64 all   # two times, empty build trees
+sha256sum .work/linux/out/native-arm64/linux-image-*.deb
 ```
