@@ -2488,6 +2488,9 @@ scripts/verify-release.sh TAG
 
 `PodUtils/podcrates#308` fixes the schema of the image manifest, the
 index and the sets in a tagged release of podcrates.
+A tagged `pod-release` also accepts the signer
+`release.yml@refs/heads/main` with the commit of the tag in
+`Index::signed_as` (T-045; GitHub #26, COORD-012).
 
 # T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
 

@@ -30,3 +30,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #23 | report | Qualify an opt-in Incus container profile with an offline payload | open | T-048 |
 | #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | open | T-041, T-044 |
 | #25 | tracker | Meta: open issues of podos and of the siblings addressed to podos (2026-12-08) | open | T-026, T-038, T-040, T-041, T-042, T-043, T-044, T-045, T-046, T-047, T-048 |
+| #26 | coord | COORD-012: podos signs at main and binds the commit of the tag; Index::signed_as and the set schema of #308 (to podcrates) | open (asks `PodUtils/podcrates#308`) | T-044, T-045, T-046 |
