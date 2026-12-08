@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**52 entries: 7 open, 4 partial, 0 blocked, 41 done.**
+**55 entries: 9 open, 5 partial, 0 blocked, 41 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 1 | 0 | 20 | 21 |
-| P2 | 2 | 3 | 0 | 16 | 21 |
-| P3 | 5 | 0 | 0 | 5 | 10 |
-| **All** | 7 | 4 | 0 | 41 | 52 |
+| P1 | 1 | 1 | 0 | 20 | 22 |
+| P2 | 3 | 3 | 0 | 16 | 22 |
+| P3 | 5 | 1 | 0 | 5 | 11 |
+| **All** | 9 | 5 | 0 | 41 | 55 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -92,3 +92,6 @@ There is no `XL`: split larger work into two entries.
 | [T-050](core.md) | P1 | S | M1 | defect | done | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
 | [T-051](core.md) | P2 | S | M1 | defect | done | The build-id of msm.ko changes between two builds of native-arm64 |
 | [T-052](core.md) | P1 | M | M1 | feature | partial | A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795) |
+| [T-053](core.md) | P1 | M | M1 | defect | open | The UML kernels panic in vector_net_open on the tap transport (GitHub #32) |
+| [T-054](core.md) | P2 | M | M2 | defect | open | agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33) |
+| [T-055](core.md) | P3 | M | M1 | docs | partial | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |

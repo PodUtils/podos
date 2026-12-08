@@ -84,6 +84,37 @@ signed `SHA256SUMS` into `qemu.env`.
    `/sys/bus/pci/devices` (the PCI bus of the device tree). A UML target must also print its user-space mode
    in the kernel log (below). A failure stops the build with exit code 4.
 
+## UML on a locked-down host
+
+A UML kernel is a host process. These five conditions of the host must
+hold. Each one failed a boot on a Google Colab CPU runtime (a Docker
+container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
+
+| # | Requirement | Symptom | Remedy |
+| --- | --- | --- | --- |
+| 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
+| 2 | `HOME` or `uml_dir=` is writable | `Failed to mkdir '/root/.uml/': Permission denied`, then `Kernel panic - not syncing: Segfault with no mm` | Set `HOME`, or pass `uml_dir=DIR` with a writable `DIR`. |
+| 3 | The working directory is enterable | `absolutize : Can't cd to '/root' - errno = 13`, then `Failed to open 'COW', errno = 22` | `ubd0=COW,BACKING` resolves `BACKING` against the working directory. Run the kernel from a directory that the process can enter, or give absolute paths. |
+| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. |
+| 5 | The kernel process calls `setsid()` | A supervisor that kills its session misses the kernel and its stubs, and the machine keeps running | Give the kernel `umid=NAME` and find its processes by that name, then stop them. |
+
+Measured by a user on one host (a Google Colab CPU runtime, a Docker
+container on a Container-Optimized OS VM, no KVM) on 2026-12-08, with
+`podos-20261208-766fa28`. podos did not measure these numbers. They show
+the cost of the two modes (T-055 holds the plan to measure them on a fleet
+machine).
+
+| Measure | ptrace (`uml`) | seccomp (`uml-smp`, `ncpus=4`) | Native |
+| --- | --- | --- | --- |
+| 1,000 fork+exec | 26 s | 5.4 s | 0.85 s |
+| Boot to systemd | about 80 s | 7.3 s | not applicable |
+| awk loop, 30M iterations | not measured | 1,095 ms (72% of native) | 790 ms |
+| `sha256sum` of 512 MiB | not measured | 341 MB/s | 1,091 MB/s |
+
+`openssl speed` prints `inf` for each block size under `uml-smp` in
+seccomp mode. The cause is under study in T-055. A measure with
+`date +%s%N` around the workload is correct.
+
 ## The EROFS mount check of a UML kernel
 
 Each EROFS target (`guest.config`, `uml.config`) decodes LZ4, LZMA and

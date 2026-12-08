@@ -3481,3 +3481,244 @@ Results on a fleet container (Debian 13, x86_64, 4 CPUs, docker):
 
 Steps 1 to 3 are done. Step 4 remains: the answer to podvm (a COORD issue)
 names the first release that holds patch 0002; then the entry is done.
+
+
+# T-053: The UML kernels panic in vector_net_open on the tap transport (GitHub #32)
+
+**Source:** GitHub #32 (Azathothas)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The report (2026-12-08, release `podos-20261208-766fa28`): both UML kernels
+panic when the guest opens a vector interface on the `tap` transport.
+
+```text
+uml-vector uml-vector.0 vec0: tap: using vnet headers for tso and tx/rx checksum
+Kernel panic - not syncing: Kernel mode fault at addr 0x18, ip 0x600ddc70
+ [<600e7b78>] ? vector_net_open+0x348/0x4a9
+```
+
+It happens with `uml-smp-linux` (`seccomp=on ncpus=4`) and in ptrace mode,
+as an unprivileged uid that owns the tap and as root of a user namespace,
+with a persistent tap (`ip tuntap add umltap0 mode tap`, with and without
+`vnet_hdr`), and with `vec0:transport=tap,ifname=umltap0` with and without
+`depth=128,gro=0`. The host is a Google Colab CPU runtime (Docker on a
+Container-Optimized OS VM, kernel 6.6.159+, no KVM). The tap is in a user
+and network namespace made with `unshare --map-auto --map-root-user -nm`.
+The transport `bess` works: a relay on a Unix `SOCK_SEQPACKET` socket
+copies frames to the same tap. The reporter asks for a fix or a release
+note, a shipped or documented `bess` peer (`slirp4netns
+--target-type=bess` exists), and a check that moves one packet.
+
+## Premise
+
+Read in the tree: `kernels/linux/fragments/uml.config` sets
+`CONFIG_UML_NET_VECTOR=y` and no other transport option. Patch
+`kernels/linux/patches/linux-7.3.7/0002-um-let-the-vector-network-driver-link-statically.patch`
+only removes `select MAY_HAVE_RUNTIME_DEPS` from the Kconfig; patches 0004
+and 0005 touch the stub and the mode line. No podos patch changes the C
+code of the vector driver, so the fault is in mainline 7.3.7 or in the
+build (static glibc, clang 22). The boot check
+(`kernels/linux/boot/check.sh`) uses a `bess` peer that only accepts a
+connection and sleeps: it opens `vec0` but moves no packet and never uses
+`tap`. `images/boot/check.sh` boots the uml rung with no network at all.
+Not measured: the faulting source line, upstream master behaviour, a
+reproduction on a fleet host. The fault address 0x18 reads as a null
+pointer plus a field offset in the open path after the `tap` set-up.
+
+## Approach
+
+1. Reproduce on a test machine (`scripts/test-machine.sh`): make a tap in a
+   user and network namespace, boot `uml` and `uml-smp` with
+   `vec0:transport=tap,ifname=TAP`, and keep the panic log.
+2. Map `vector_net_open+0x348` to a source line with the `vmlinux` of the
+   release (`addr2line`), in arch/um/drivers/vector_kern.c and
+   vector_user.c of 7.3.7. Compare with upstream master.
+3. Fix it with a kernel patch in `kernels/linux/patches/linux-7.3.7/` with a
+   header and a reproducer command (AGENTS.md, section 6).
+4. Ship a `bess` peer: a small static relay (tap or `slirp4netns
+   --target-type=bess`) under `kernels/linux/boot/`, and document the
+   `vec0:transport=bess` command line in `kernels/README.md`. Until the
+   fix, say in `kernels/README.md` that only `bess` works.
+5. Make the boot check move one packet: the peer answers an ARP or ping
+   from the guest on `vec0`, for each UML target, and the release runs it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp
+kernels/linux/boot/check.sh uml-smp        # moves one packet on vec0 (bess)
+# a tap in a user and network namespace: no panic on vec0:transport=tap
+unshare --map-root-user -nm sh -c 'ip tuntap add umltap0 mode tap && \
+  .work/linux/build/uml-smp/linux ubd0=IMAGE vec0:transport=tap,ifname=umltap0'
+```
+
+
+# T-054: agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33)
+
+**Source:** GitHub #33 (Azathothas)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The report (2026-12-08): `agent-box-amd64.ext4` of `podos-20261208-766fa28`
+boots under `uml-smp-linux` (seccomp, 4 CPUs) with no KVM; systemd reaches
+`running` in 7.3 s with no failed unit. Findings:
+
+1. `user@0.service` fails after each login that goes through PAM (SSH,
+   Tailscale SSH). It exits with status 1 and no journal message, and the
+   system is `degraded`. `systemd --user` by hand as root shows no error.
+2. The image has no identity or network seed: the hostname is `podos`,
+   `/etc/resolv.conf` has no usable resolver, and nothing configures
+   `vec0`. The reporter edited a copy with `debugfs`: a `.network` file
+   for `vec0`, a static `resolv.conf`, and a oneshot unit that reads
+   `umlm.seed=`, `umlm.name=` and `umlm.ttl=` from `/proc/cmdline` and
+   mounts a seed directory (`mount -t hostfs -o hostfs=PATH none
+   /run/seed`) for the hostname, a tailscale join, and a timed power-off.
+3. `/etc/hosts` has no line `127.0.1.1 HOSTNAME` after the hostname
+   changes, so sudo warns "unable to resolve host".
+
+Asks: find why `user@0.service` fails; a standard seed (command-line keys
+or a hostfs or 9p directory) for the hostname, `/etc/hosts`, the network on
+`vec0`, SSH keys, and an optional join command; a `.network` file that
+matches `vec*`, possibly DHCP; a README note on UML with a network.
+
+## Premise
+
+Read in the tree: `images/hooks/customize.sh` (step `base`) writes
+`/etc/hostname` as `podos`, `/etc/hosts` with `127.0.1.1	podos`, and a
+`resolv.conf` that holds one comment line (the runtime writes it).
+`images/files/` holds no `.network` file, no seed unit and no motd; the
+base files are `podos-ssh-keys.service` (host keys at first boot),
+`podos-verify.service`, and sysctl. `images/layers/base.list` lists
+`systemd`, `openssh-server`, `iproute2` and `sudo`; it does not list
+`systemd-resolved` or `libpam-systemd`. The `podos.verify` command-line key
+(`images/boot/check.sh`) is the only boot key of the image. The 127.0.1.1
+line names `podos`, so a changed hostname breaks it. Not measured: the
+cause of the `user@0.service` failure. The unit may fail on a missing
+cgroup, a missing `/run/user/0` mount option, or a PAM module; the UML
+kernel config (`kernels/linux/fragments/uml.config`) is a candidate cause
+too. The `bess` or `tap` transport that carries the network is T-053.
+
+## Approach
+
+1. Reproduce on a test machine: boot the agent-box ext4 under `uml-smp`,
+   log in over PAM, and read `systemctl status user@0` with the debug level
+   of the user manager (`SYSTEMD_LOG_LEVEL=debug` in a drop-in). Fix the
+   cause in the image or the kernel config.
+2. Design one seed: command-line keys `podos.seed=`, `podos.name=` and
+   `podos.ttl=`, and a hostfs or 9p seed directory that holds the
+   authorized keys, an optional `join` command, and a key file that the
+   unit deletes after use. Write one oneshot unit and one script under
+   `images/files/base/`. Record the design in `docs/decisions.md` if it
+   changes a ruling.
+3. Make the hostname unit rewrite `/etc/hosts` with `127.0.1.1 HOSTNAME`.
+4. Add images/files/base/etc/systemd/network/ with a `.network` file for
+   `Name=vec*` (DHCP and a static fallback) and a `resolv.conf` that points
+   at the resolver of the network; add the package that is necessary.
+5. Add a section on UML with a network (transport, address, DNS, seed) to
+   `images/README.md`.
+
+## Prove
+
+```sh
+images/build.sh agent-box amd64 OUT
+images/boot/check.sh uml amd64 OUT        # systemd is running, no failed unit
+# SSH login under UML, then: systemctl is-system-running   # prints running
+# a seed with name=box1: hostname prints box1 and sudo prints no warning
+```
+
+
+# T-055: The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34)
+
+**Source:** GitHub #34 (Azathothas)
+**Category:** docs
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The report (2026-12-08) lists facts from a run of the UML kernels of
+`podos-20261208-766fa28`, unprivileged, on a Google Colab CPU runtime (no
+KVM, no `CAP_NET_ADMIN`, `/dev/shm` `noexec`, AppArmor denies a fresh
+procfs mount). UML works there in both modes. Requirements, each found by a
+failed boot:
+
+1. `TMPDIR` must allow exec: on a `noexec` `/dev/shm` UML stops with
+   "Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted".
+2. `HOME` or `uml_dir=` must be writable: else "Failed to mkdir
+   '/root/.uml/': Permission denied", then "Kernel panic - not syncing:
+   Segfault with no mm".
+3. The working directory must be enterable: `ubd0=COW,BACKING` resolves the
+   backing file against it; else "absolutize : Can't cd to '/root' - errno
+   = 13", then "Failed to open 'COW', errno = 22".
+4. hostfs takes `-o hostfs=PATH` on 7.3; `-o PATH` gives "hostfs: Unknown
+   parameter".
+5. The UML kernel process calls `setsid()`: a supervisor that kills the
+   session misses the kernel and its stubs. Find it by `umid=`.
+6. `openssl speed` prints `inf` for each block size under `uml-smp-linux` in
+   seccomp mode; `date +%s%N` around a workload is correct.
+7. ptrace mode is slow: 1,000 fork+exec take 26 s (ptrace), 5.4 s (seccomp,
+   `ncpus=4`) and 0.85 s native; boot to systemd takes about 80 s against
+   7.3 s.
+8. Seccomp mode compute: a 30M-iteration awk loop takes 1,095 ms against
+   790 ms native (72%); 512 MiB through `sha256sum` reaches 341 MB/s
+   against 1,091 MB/s native.
+
+Asks: document items 1 to 5 on the release page or in the kernels README;
+look into item 6; publish items 7 and 8 or a similar table.
+
+## Premise
+
+Read in the tree: `kernels/README.md` has no section on the host
+requirements of a UML kernel; it names the mode line (patch 0005 of
+`kernels/linux/patches/linux-7.3.7/`) and calls `uml` "untrusted images
+inside an outer sandbox". `kernels/linux/fragments/uml.config` sets
+`CONFIG_HOSTFS=y`. The numbers of items 7 and 8 are one user's
+measurements on one host type; podos did not measure them. Item 6: the
+kernel config has no option that names the timer path; the cause is not
+known. The UML timer is a host itimer (`SIGALRM`) in ptrace mode; in
+seccomp mode, signal and time handling of the stubs differ. A wrong clock
+read in the guest (`clock_gettime` or the `ITIMER_REAL` count) would give
+zero elapsed time. Not measured: which of these applies.
+
+## Approach
+
+1. Done: the section "UML on a locked-down host" in `kernels/README.md`
+   (items 1 to 5 with symptom and remedy; the table of items 7 and 8).
+2. Reproduce item 6 on a test machine: boot `uml-smp` with `seccomp=on` and
+   an image with `openssl`; run `openssl speed -seconds 2 sha256`, a
+   program that calls `setitimer(ITIMER_REAL)` and waits for `SIGALRM`, and
+   `clock_gettime` in a loop. Find which clock or timer reads zero.
+3. Fix it with a kernel patch with a reproducer, or record the cause in
+   `kernels/README.md` when it is in the host.
+4. Measure items 7 and 8 on a fleet machine with the release kernels
+   (fork+exec, boot time, awk loop, `sha256sum`) in ptrace and seccomp
+   mode, and replace the user table with these numbers.
+
+## Prove
+
+```sh
+grep -n 'UML on a locked-down host' kernels/README.md
+sh scripts/check.sh all
+# in a uml-smp guest with seccomp=on, after the fix:
+openssl speed -seconds 2 sha256            # prints a finite rate
+```
+
+## Done
+
+2026-12-08. Approach step 1: `kernels/README.md` holds the section "UML on
+a locked-down host": requirements 1 to 5 with their symptoms and remedies,
+and the table of items 7 and 8 (measured by a user on one host).
+`sh scripts/check.sh all` passes. Steps 2 to 4 remain.
