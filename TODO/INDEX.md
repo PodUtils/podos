@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**51 entries: 13 open, 3 partial, 0 blocked, 35 done.**
+**51 entries: 11 open, 5 partial, 0 blocked, 35 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 1 | 0 | 18 | 20 |
-| P2 | 7 | 2 | 0 | 12 | 21 |
+| P1 | 0 | 2 | 0 | 18 | 20 |
+| P2 | 6 | 3 | 0 | 12 | 21 |
 | P3 | 5 | 0 | 0 | 5 | 10 |
-| **All** | 13 | 3 | 0 | 35 | 51 |
+| **All** | 11 | 5 | 0 | 35 | 51 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -86,8 +86,8 @@ There is no `XL`: split larger work into two entries.
 | [T-044](core.md) | P2 | L | M3 | release | open | Image manifests, a release index and per-arch set digests (GitHub #22) |
 | [T-045](core.md) | P2 | S | M3 | release | partial | The signature of SHA256SUMS at the ref of the release tag (GitHub #22) |
 | [T-046](core.md) | P2 | S | M3 | release | open | A latest index pointer at a fixed URL (GitHub #22) |
-| [T-047](core.md) | P2 | M | M1 | defect | open | Kernel built-in guarantees and the VPS boot drivers (GitHub #22) |
+| [T-047](core.md) | P2 | M | M1 | defect | partial | Kernel built-in guarantees and the VPS boot drivers (GitHub #22) |
 | [T-048](core.md) | P2 | L | M2 | feature | open | An opt-in Incus container profile with an offline payload (GitHub #23) |
 | [T-049](core.md) | P3 | S | M1 | chore | open | Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011) |
-| [T-050](core.md) | P1 | S | M1 | defect | open | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
+| [T-050](core.md) | P1 | S | M1 | defect | partial | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
 | [T-051](core.md) | P2 | S | M1 | defect | open | The build-id of msm.ko changes between two builds of native-arm64 |
