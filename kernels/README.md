@@ -146,7 +146,12 @@ host`. `uml_free_report=0` turns it off. The guest kernel parameter
 `page_reporting.page_reporting_order=N` changes the smallest block
 (order N, 4 KiB << N). The `freerep` step of the boot check frees 256
 MiB in the guest and requires that the file shrinks by at least 192
-MiB.
+MiB. Measured on a host of 4 vCPUs (`uml-smp`, `/dev/shm`): the file
+went from 341 MiB to 97 MiB 0.6 s after the free; without the patch it
+stayed at 332 MiB. The cost: a guest that uses a reported block again
+gets new host pages. To touch 256 MiB again after the free took 118 to
+147 ms, and 79 to 89 ms with `uml_free_report=0`. The bench of the boot
+check did not change beyond its spread.
 
 Measured by a user on one host (a Google Colab CPU runtime, a Docker
 container on a Container-Optimized OS VM, no KVM) on 2026-12-08, with
