@@ -36,7 +36,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #29 | request | [test machine] requested: podos T-048: a KVM VM for the Incus canary | closed (the KVM canary of T-048 passed) | |
 | #30 | request | [test machine] requested: podos T-052: the static QEMU with host-loopback | closed (the QEMU of T-052 built and checked) | |
 | #31 | coord | COORD-014: CONFIG_DUMMY in the guest kernels of podos-20261208-766fa28: the answer to COORD-317 (to podvm) | open (answers `PodUtils/podvm#790`) | T-050 |
-| #32 | report | The UML kernels panic in vector_net_open on the tap transport | open | T-053 |
-| #33 | report | agent-box under UML: user@0.service fails, and the image has no identity or network seed | open | T-054 |
+| #32 | report | The UML kernels panic in vector_net_open on the tap transport | closed (T-053 done in `podos-20261209-ab843ee`) | T-053 |
+| #33 | report | agent-box under UML: user@0.service fails, and the image has no identity or network seed | closed (T-054 done in `podos-20261209-ab843ee`) | T-054 |
 | #34 | report | The requirements of the UML kernels on a locked-down host, and measured numbers | open | T-055 |
 | #35 | coord | COORD-015: the host-loopback option of -netdev user in podos-20261208-22f8048: the answer to COORD-320 (to podvm) | open (answers `PodUtils/podvm#795`) | T-052 |

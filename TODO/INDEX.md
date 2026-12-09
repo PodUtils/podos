@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**57 entries: 6 open, 6 partial, 0 blocked, 45 done.**
+**57 entries: 6 open, 3 partial, 0 blocked, 48 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 1 | 0 | 21 | 22 |
-| P2 | 1 | 4 | 0 | 19 | 24 |
+| P1 | 0 | 0 | 0 | 22 | 22 |
+| P2 | 1 | 2 | 0 | 21 | 24 |
 | P3 | 5 | 1 | 0 | 5 | 11 |
-| **All** | 6 | 6 | 0 | 45 | 57 |
+| **All** | 6 | 3 | 0 | 48 | 57 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -79,7 +79,7 @@ There is no `XL`: split larger work into two entries.
 | [T-037](core.md) | P2 | S | M1 | defect | done | The system clock from the RTC in the tcg-* guests |
 | [T-038](core.md) | P3 | M | M2 | feature | open | The operator items of the host image layer (GitHub #3) |
 | [T-039](core.md) | P3 | M | M1 | defect | done | The clock of tcg-loongarch64 from the ls7a RTC of QEMU |
-| [T-040](core.md) | P2 | M | M1 | defect | partial | Static host tools in the linux-headers packages |
+| [T-040](core.md) | P2 | M | M1 | defect | done | Static host tools in the linux-headers packages |
 | [T-041](core.md) | P1 | M | M1 | defect | done | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
 | [T-042](core.md) | P1 | M | M2 | defect | done | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
 | [T-043](core.md) | P2 | L | M2 | feature | done | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
@@ -92,8 +92,8 @@ There is no `XL`: split larger work into two entries.
 | [T-050](core.md) | P1 | S | M1 | defect | done | The virtual network devices of the pod-lab labs in the guest kernels (PodUtils/podvm#790) |
 | [T-051](core.md) | P2 | S | M1 | defect | done | The build-id of msm.ko changes between two builds of native-arm64 |
 | [T-052](core.md) | P1 | M | M1 | feature | done | A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795) |
-| [T-053](core.md) | P1 | M | M1 | defect | partial | The UML kernels panic in vector_net_open on the tap transport (GitHub #32) |
-| [T-054](core.md) | P2 | M | M2 | defect | partial | agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33) |
+| [T-053](core.md) | P1 | M | M1 | defect | done | The UML kernels panic in vector_net_open on the tap transport (GitHub #32) |
+| [T-054](core.md) | P2 | M | M2 | defect | done | agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33) |
 | [T-055](core.md) | P3 | M | M1 | docs | partial | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |
 | [T-056](core.md) | P2 | S | M1 | defect | done | The other mainline fixes of the UML vector driver |
 | [T-057](core.md) | P2 | S | M1 | chore | done | Take podcrates v0.91.0 (watchers, issue-sync, the record checker) |

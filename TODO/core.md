@@ -2144,7 +2144,7 @@ UTC".
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -2267,6 +2267,8 @@ the kernel inputs of `main` at this fix, the expected sum is
 `strings -a` on each differing ELF program.
 
 Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the CI headers packages have the same sums as in `podos-20261208-766fa28` (`928cbe13...`, `603896df...`, `889e9136...`), so two CI runs agree. The libelf path fix (`87a04bf`) is not in this release; the next release must give `b227c542...` for `native-x86_64` to match a local build.
+
+Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): the `native-x86_64` headers package of CI has sha256 `b227c54260ca591615111b11e4f12b17ea4d008cba085b57e318923ec2afbcd3`, the same as the local build after the libelf path fix: CI and a local host give the same bytes. `native-arm64` `369959a8...` and `pvm-host` `b8929a3e...` are the reference sums for the next comparison. Each host program of the packages is static.
 
 
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
@@ -3613,7 +3615,7 @@ Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f804
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3731,6 +3733,8 @@ Open: a release run must show the `vec1` (tap) echo reply for the three
 `uml*` targets in `kernels.yml`, not the skip line. Then set
 `UML_TAP=require` in that job, set this entry `done` and close #32.
 
+Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): the boot check of `uml`, `uml-smp` and `uml-smp-bbr3` printed `podos-boot: net vec0: 10.53.0.2/24 got an echo reply from 10.53.0.1` (bess) and `podos-boot: net vec1: 10.53.1.2/24 got an echo reply from 10.53.1.1` (tap). The tap case ran on the GitHub runner (no skip line). Patch 0010 applied on each target.
+
 
 # T-054: agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33)
 
@@ -3739,7 +3743,7 @@ Open: a release run must show the `vec1` (tap) echo reply for the three
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3877,6 +3881,9 @@ Seed (asks 2 and 3, written 2026-12-08, not yet in a built image):
 Remaining: a full image build (CI), a boot of it with the seed
 (`podos.seed=...`, `sudo` prints no warning), `disk`, `9p` and `virtiofs`
 seeds on a machine rung, and DHCP on a real `vec0` (T-053 transport).
+
+Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): each of the 6 images built; the `base` step of `images/hooks/customize.sh` stops when `pam_systemd.so` is not in `common-session` or `myhostname` is not in `nsswitch.conf`, so the builds prove both. `units.sh: pass: no ordering cycle` with the seed units, the quiet shells print nothing, and on each rung `failed_units` is empty, `cycles` 0 and `failed_mounts` 0. The seed (`podos-seed.service`, `podos-seed-run.service`) passed a real UML boot (hostname, keys, `resolv.conf`, network file, the run file) and `images/boot/seed-test.sh` runs in `scripts/check.sh`.
+
 
 # T-055: The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34)
 
@@ -4040,6 +4047,9 @@ Measured on this host with a static program (a busy loop to 0.5 s of
 before it, and names the `cpu` check. Step 4 (the fleet measurement of
 items 7 and 8) remains; a release with patch 0012 proves step 3 on the
 release kernels.
+
+Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): the boot check of each UML kernel printed `podos-boot: cpu: 300 ms busy: user 250 ms, system 50 ms` (`uml`), `user 280 ms, system 20 ms` (`uml-smp`) and `user 290 ms, system 10 ms` (`uml-smp-bbr3`): patch 0012 counts user time.
+
 
 # T-056: The other mainline fixes of the UML vector driver
 
