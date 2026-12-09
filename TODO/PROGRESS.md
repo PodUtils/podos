@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 57 entries: 6 open, 3 partial, 0 blocked, 48 done.
+`TODO/INDEX.md` holds 57 entries: 6 open, 1 partial, 0 blocked, 50 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -50,23 +50,17 @@ each sibling issue addressed to podos, with its state.
 1. T-055 (P3, M1, partial): UML on a locked-down host (GitHub #34). The
    documentation and patch 0012 (user time) are done; a release proves
    0012, and the numbers of items 7 and 8 need a fleet machine.
-2. T-044 (P2, M3, partial): Image manifests, a release index and per-arch
-   set digests (GitHub #22). `release-index.json` is wired; the next
-   release proves it. `pod_release::manifest` must read the image and set
-   manifests (ask 3 of GitHub #26).
-3. T-046 (P2, M3, partial): A latest index pointer (GitHub #22): each release
-   is the latest release of GitHub. The next release proves it.
-4. T-020 (P2, M3): A post-quantum co-signature of the release
+2. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-5. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+3. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-6. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+4. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-7. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+5. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-8. T-038 (P3, M2): The operator items of the host image layer. It waits
+6. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-9. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+7. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**57 entries: 6 open, 3 partial, 0 blocked, 48 done.**
+**57 entries: 6 open, 1 partial, 0 blocked, 50 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 0 | 0 | 22 | 22 |
-| P2 | 1 | 2 | 0 | 21 | 24 |
+| P2 | 1 | 0 | 0 | 23 | 24 |
 | P3 | 5 | 1 | 0 | 5 | 11 |
-| **All** | 6 | 3 | 0 | 48 | 57 |
+| **All** | 6 | 1 | 0 | 50 | 57 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -83,9 +83,9 @@ There is no `XL`: split larger work into two entries.
 | [T-041](core.md) | P1 | M | M1 | defect | done | The EROFS Zstd decoder in the UML and guest kernels (GitHub #24) |
 | [T-042](core.md) | P1 | M | M2 | defect | done | The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21) |
 | [T-043](core.md) | P2 | L | M2 | feature | done | The dev profile of agent-box with the check tools of PodUtils (GitHub #21) |
-| [T-044](core.md) | P2 | L | M3 | release | partial | Image manifests, a release index and per-arch set digests (GitHub #22) |
+| [T-044](core.md) | P2 | L | M3 | release | done | Image manifests, a release index and per-arch set digests (GitHub #22) |
 | [T-045](core.md) | P2 | S | M3 | release | done | The signature of SHA256SUMS at the ref of the release tag (GitHub #22) |
-| [T-046](core.md) | P2 | S | M3 | release | partial | A latest index pointer at a fixed URL (GitHub #22) |
+| [T-046](core.md) | P2 | S | M3 | release | done | A latest index pointer at a fixed URL (GitHub #22) |
 | [T-047](core.md) | P2 | M | M1 | defect | done | Kernel built-in guarantees and the VPS boot drivers (GitHub #22) |
 | [T-048](core.md) | P2 | L | M2 | feature | done | An opt-in Incus container profile with an offline payload (GitHub #23) |
 | [T-049](core.md) | P3 | S | M1 | chore | open | Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011) |

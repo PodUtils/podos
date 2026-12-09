@@ -26,9 +26,9 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #19 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at f047ff5 (T-033, T-034, T-035, T-037) | closed (release run 47493668576 failed: Alpine removed busybox-static r31) | |
 | #20 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at e1ac16d (T-033, T-034, T-035, T-037, T-039, unkernel patch 0011) | closed (release `podos-20261205-1ba8863`) | |
 | #21 | report | agent-box: fix systemd tmp.mount/podos-swapfile cycle and ship a dev profile with pinned PodUtils check tools | closed (T-042 and T-043 done in `podos-20261208-766fa28`) | T-042, T-043 |
-| #22 | report | Unified per-arch kernel+image set digests, latest release index, and kernel built-in / host-driver hardening | open (supersedes `PodUtils/podcrates#307`) | T-044, T-045, T-046, T-047 |
+| #22 | report | Unified per-arch kernel+image set digests, latest release index, and kernel built-in / host-driver hardening | closed (T-044 to T-047 done; `release-index.json` and the latest release in `podos-20261209-1fe6766`) | T-044, T-045, T-046, T-047 |
 | #23 | report | Qualify an opt-in Incus container profile with an offline payload | closed (T-048 done in `podos-20261208-22f8048`) | T-048 |
-| #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | open | T-041, T-044 |
+| #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | closed (T-041 and T-044 done) | T-041, T-044 |
 | #25 | tracker | Meta: open issues of podos and of the siblings addressed to podos (2026-12-08) | open | T-026, T-038, T-040, T-041, T-042, T-043, T-044, T-045, T-046, T-047, T-048 |
 | #26 | coord | COORD-012: podos signs at main and binds the commit of the tag; Index::signed_as and the set schema of #308 (to podcrates) | open (asks `PodUtils/podcrates#308`) | T-044, T-045, T-046 |
 | #27 | request | [test machine] requested: podos T-043 and T-040: image and kernel builds | closed (T-043 and T-049 ran on it) | |

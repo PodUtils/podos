@@ -2660,7 +2660,7 @@ Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa2
 **Milestone:** M3
 **Priority:** P2
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -2820,6 +2820,8 @@ Remains: the image manifests and the set descriptors need the kinds
 `image` and `set` in `pod_release::manifest` (ask 3 of GitHub #26):
 v0.91.0 knows only `Kernel` and `Build`.
 
+Release `podos-20261209-1fe6766` (`release.yml` run 48227498778, main at `1fe6766`): `scripts/verify-release.sh` prints `release-index: podos-20261209-1fe6766 commit 1fe67668c522865ec4b4ded8e1d5c02ba7e613eb: 252 files agree with SHA256SUMS`. `pod-release` v0.91.0 (`pod-release verify --repo PodUtils/podos --branch main --commit 1fe67668c522865ec4b4ded8e1d5c02ba7e613eb DIR release-index.json`, exit 0) prints `ok release-index.json (PodUtils/podos podos-20261209-1fe6766, 252 files)` and `signed by .../release.yml@refs/heads/main ... at the commit 1fe67668...`. The podos part is done. The reader of the image and set manifests in `pod_release::manifest` is the work of podcrates (ask 3 of GitHub #26).
+
 
 # T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
 
@@ -2954,7 +2956,7 @@ Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa2
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3032,6 +3034,9 @@ The release notes and `docs/maintenance.md` ("A release") give the URL
 and the rule. Today no release of podos is latest: each one before this
 change is a prerelease, and the URL gives HTTP 404. The next release of
 `release.yml` proves it.
+
+Release `podos-20261209-1fe6766` (`release.yml` run 48227498778, main at `1fe6766`) is the latest release of GitHub. `https://github.com/PodUtils/podos/releases/latest/download/release-index.json` gives the index of that tag (sha256 `e4fcd434...`, the same as its line in the signed `SHA256SUMS`).
+
 
 # T-047: Kernel built-in guarantees and the VPS boot drivers (GitHub #22)
 
