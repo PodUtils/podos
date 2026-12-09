@@ -1,0 +1,2 @@
+echo SHELL-UP; systemctl is-system-running; uname -a; mount | head -20; ls /sys/fs/cgroup | head; docker --version; dockerd --version; containerd --version
+(containerd --log-level debug >/tmp/containerd.log 2>&1 &) ; sleep 5; tail -30 /tmp/containerd.log
