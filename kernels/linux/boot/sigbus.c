@@ -28,8 +28,10 @@ static void *volatile bus_addr;
 static void bus_handler(int sig, siginfo_t *si, void *uc)
 {
 	(void)uc;
+#if defined(__x86_64__)
 	// The handler can run with the flag set: clear it first.
 	__asm__ volatile("pushfq; andq %0, (%%rsp); popfq" : : "i"(~AC_FLAG) : "memory", "cc");
+#endif
 	bus_sig = sig;
 	bus_code = si->si_code;
 	bus_addr = si->si_addr;
@@ -73,6 +75,10 @@ static int truncated_map(void)
 // 2 when the flag gives no SIGBUS (no alignment check on this CPU).
 static int alignment_check(void)
 {
+#if !defined(__x86_64__)
+	// init.c is built for each target; only x86 has EFLAGS.AC.
+	return 2;
+#else
 	static char buf[16] __attribute__((aligned(16)));
 	uint32_t v;
 
@@ -93,6 +99,7 @@ static int alignment_check(void)
 		return 1;
 	}
 	return 0;
+#endif
 }
 
 static int child(void)
