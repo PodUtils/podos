@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**57 entries: 6 open, 3 partial, 0 blocked, 48 done.**
+**59 entries: 6 open, 5 partial, 0 blocked, 48 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 0 | 0 | 22 | 22 |
-| P2 | 1 | 2 | 0 | 21 | 24 |
+| P1 | 0 | 1 | 0 | 22 | 23 |
+| P2 | 1 | 3 | 0 | 21 | 25 |
 | P3 | 5 | 1 | 0 | 5 | 11 |
-| **All** | 6 | 3 | 0 | 48 | 57 |
+| **All** | 6 | 5 | 0 | 48 | 59 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -97,3 +97,5 @@ There is no `XL`: split larger work into two entries.
 | [T-055](core.md) | P3 | M | M1 | docs | partial | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |
 | [T-056](core.md) | P2 | S | M1 | defect | done | The other mainline fixes of the UML vector driver |
 | [T-057](core.md) | P2 | S | M1 | chore | done | Take podcrates v0.91.0 (watchers, issue-sync, the record checker) |
+| [T-058](core.md) | P2 | M | M1 | feature | partial | The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36) |
+| [T-059](core.md) | P1 | S | M1 | defect | partial | An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37) |

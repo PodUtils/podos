@@ -4196,3 +4196,151 @@ Proved: `cargo todo counts`, `cargo todo check` and `sh scripts/check.sh all`
 pass. The `fetch_watcher` steps of `scripts/session-start.sh` ran in this
 worktree with the new digests, and `watch.py --self-test` and
 `runs.py --self-test` print "passed" (exit 0).
+
+# T-058: The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36)
+
+**Source:** GitHub #36 (Azathothas)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The report (2026-12-09, target `uml-smp`, podos `ee24a7c`) gives ten kernel
+patches (p0 to p9, one in each comment of #36, as `git format-patch`
+output against the tree of `build.sh uml-smp source`). On a 2-vCPU Google
+Colab host with one UML CPU, against release `podos-20261208-766fa28`:
+
+| per operation | release | patched | |
+| --- | --- | --- | --- |
+| system call (`getppid`) | 19.2 us | 2.9 us | 6.6x |
+| `clock_gettime` | 16.7 us | 53 ns | 315x |
+| page fault | 41.1 us | 11.4 us | 3.6x |
+| `fork`+`wait` | 1.96 ms | 0.35 ms | 5.5x |
+| `fork`+`wait` of a 64 MiB process | 67.9 ms | 3.5 ms | 19.6x |
+| `fork`+`exec /bin/true` | 7.91 ms | 2.25 ms | 3.5x |
+| pipe ping-pong | 51.5 us | 27.5 us | 1.9x |
+
+The host system calls per guest operation (`perf trace -s`): four futex
+calls and 2.5 `rt_sigprocmask` per trap; `sendmsg`, `recvmsg` and `close`
+per page fault (the physical-memory FD goes to the stub with each batch);
+`clone` and `execveat` of a new stub per fork and exec, and a `SIGKILL`
+and `waitpid` at exit; a full trap per `clock_gettime`; one host `mmap`
+per page of a forked child, because an old PTE maps exec-only.
+
+The patches, in the order of the issue:
+
+| | subject | effect |
+| --- | --- | --- |
+| p0 | um: link the stub without `-n` | ld.bfd 2.42 and ld.lld put a LOAD segment at a file offset not congruent with its address with `-Wl,-n`: `execveat()` of the stub fails |
+| p1 | um: smp: mask the IPI signal lazily | the IPI handler defers itself while signals are off; no host `rt_sigprocmask` on the hot path |
+| p2 | um: seccomp: the stub keeps the physical memory FD | fd 3 in the stub; `recvmsg` only for a batch with other FDs |
+| p3 | um: seccomp: spin before the futex hand-off, wake only a sleeper | `uml_spin=N`; `FUTEX_WAKE` only when the other side sleeps (a seq_cst Dekker pair) |
+| p4 | um: a present PTE without access is unmapped, not mapped `PROT_NONE` | unmaps merge |
+| p5 | um: seccomp: a switched-out process's stub sleeps instead of spinning | `sleep_hint` in the stub data |
+| p6 | um: seccomp: recycle the stub processes of destroyed MMs | a pool of 8 stubs |
+| p9 | um: an old PTE gives no host access, exec included | a fork of a 64 MiB process: 41 ms to 1.7 ms |
+| p8 | um: seccomp: adaptive spinning | back-off after 3 spins that ran out; default `uml_spin=1000` when the host has as many CPUs as UML |
+| p7 | um: x86_64: a vDSO that reads the host clock through the host vDSO | `lib/vdso`; the stub records the host `__vdso_clock_gettime`; `vdso_hostclock=off` |
+
+Asks: (1) take the series for `uml-smp` (p0 to p7) and for `uml` (p0, p2,
+p4, p6 and p7 "in spirit", tested only in seccomp mode); (2) a boot check
+that measures and keeps the numbers per release; (3) open items: GitHub #37
+(T-059), and `set_ptes()` steps the PFN by `nr << PFN_PTE_SHIFT` with `nr`
+counting down, wrong for `nr > 2`, unreachable while UML has no large
+folios. The checks of the issue: `clock_gettime` of REALTIME, MONOTONIC,
+BOOTTIME, MONOTONIC_RAW and REALTIME_COARSE from the vDSO brackets the
+system call; MONOTONIC never steps back; a 0.5 s sleep measures the same
+through both.
+
+## Premise
+
+Read on 2026-12-09: the ten comments of #36 (author MEMBER). In the order
+of the issue, p8 does not apply after p9 without p7: its hunk in
+`stub-data.h` has the line of p7 as context. The `git format-patch` order
+(p0 to p9) applies with no fuzz. Each patch has the header
+`From: Claude <noreply@anthropic.com>`, which `AGENTS.md` (section 3)
+does not allow in a file. Mainline (2026-12-09) has the same `set_ptes()`.
+Not measured before the work: the numbers on this host.
+
+## Approach
+
+1. Take the patches as numbers 0014 to 0023 of
+   `kernels/linux/patches/linux-7.3.7/`, in the order of the issue, with a podos header each (source, effect,
+   review notes, reproducer). Rebase the `stub-data.h` hunk of p8.
+2. Review each patch; fix a clear defect in the patch and record it here.
+3. Fix `set_ptes()` in its own patch.
+4. Add `kernels/linux/boot/bench.c`: the boot check of each UML target
+   runs a vDSO check (fails on a wrong value) and a bench (prints only),
+   and `build.sh dist` keeps the bench lines as the asset
+   `TARGET-bench.txt` (role `bench`).
+5. Apply the series to `uml-smp`, `uml-smp-bbr3` and to `uml` where a
+   patch applies and the boot check of `uml` passes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all    # boot check: bess, tap, cpu, vdso, bench
+kernels/linux/build.sh uml all
+kernels/linux/boot/check.sh uml-smp RELEASED-uml-smp-linux WORK ZIG   # the numbers before
+UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
+```
+
+# T-059: An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37)
+
+**Source:** GitHub #37 (Azathothas)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The report (2026-12-09): `uml-smp-linux` of `podos-20261208-766fa28`
+(`ncpus=4 seccomp=on mem=4G`, `agent-box` at `multi-user.target`, an
+8-vCPU host). A SIGTERM to the UML process while CPU 0 is idle does not
+shut UML down. The console shows `bad: scheduling from the idle thread!`
+and a warning of `kernel/sched/core.c:6755` (`__schedule`) again and
+again; only SIGKILL ends the process. The trace goes from
+`os_idle_sleep` through `__restore_rt`, `last_ditch_exit`, `uml_cleanup`,
+`do_uml_exitcalls`, `console_exit`, `close_lines`, `um_free_irq`,
+`free_irq`, `__synchronize_irq`, `irq_work_sync` and `synchronize_rcu` to
+`schedule()`. Asks: (1) do not run sleeping exitcalls in signal context:
+defer an orderly power-off to a kernel thread, or with SMP kill the stubs
+and exit; (2) until then, document that an SMP UML stops with SIGKILL or
+a `poweroff` inside.
+
+## Premise
+
+Read in linux 7.3.7 and mainline (2026-12-09): `arch/um/os-Linux/main.c`
+installs `last_ditch_exit()` for SIGINT and SIGTERM with
+`SA_RESETHAND | SA_NODEFER`; it calls `uml_cleanup()` (all exitcalls,
+then a kill of each stub) and `exit(1)` in signal context, on the thread
+that takes the signal. Mainline has the same code (its last change of
+`main.c`, `2f88f5689de1`, moves the exit path to `os_exit()` and does not
+touch the handler). SIGHUP is ignored (`init_new_thread_signals()`), so
+it does not come to this handler. Each stub has `PR_SET_PDEATHSIG`
+(SIGKILL). `orderly_poweroff()` only schedules a work item.
+
+## Approach
+
+1. Kernel patch `0013`: the handler writes one byte to a socket pair and
+   returns; the IRQ of the socket pair calls `orderly_poweroff(true)`
+   (the guest's `poweroff_cmd`, else sync and `kernel_power_off()`) and
+   arms a delayed work item that ends UML with `_exit()` after 30 s.
+   `SA_RESETHAND` stays: a second signal ends UML at once.
+2. Prove with an idle initramfs on `uml-smp` with `ncpus=4`.
+
+## Prove
+
+The steps: boot `uml-smp` with `mem=512M ncpus=4 seccomp=on` and an
+initramfs whose `/init` calls `pause()`, wait 3 s, `kill -TERM` the UML
+process, and wait up to 20 s:
+
+```sh
+LINUX mem=512M ncpus=4 seccomp=on initrd=idle.cpio.gz con0=fd:0,fd:1 con=null uml_dir=DIR umid=tt &
+kill -TERM $!; timeout 20 tail --pid=$! -f /dev/null   # exits, no stub stays
+```
