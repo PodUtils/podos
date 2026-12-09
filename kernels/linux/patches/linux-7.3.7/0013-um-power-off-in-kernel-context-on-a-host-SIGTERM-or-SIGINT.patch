@@ -1,0 +1,196 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: power off in kernel context on a host SIGTERM or SIGINT
+
+The handler of SIGTERM and SIGINT of the host process,
+last_ditch_exit(), ran uml_cleanup() in signal context on the thread
+that took the signal. With SMP that is often the idle thread of a CPU in
+os_idle_sleep(). The exitcalls sleep: console_exit() frees IRQs, and
+free_irq() waits for RCU. The kernel prints "bad: scheduling from the
+idle thread!" and a warning of __schedule() again and again, and UML
+does not exit; or a later wake-up panics with "Segfault with no mm".
+Only SIGKILL ends it.
+
+Now the handler writes one byte to a socket pair (write() is
+async-signal-safe) and returns. The IRQ of the socket pair runs
+orderly_poweroff(true) in kernel context: a work item starts
+poweroff_cmd in the guest (systemd shuts down in order); if that fails,
+it syncs and calls kernel_power_off(). If the power-off does not end in
+30 s, a delayed work item kills and reaps the stub processes and ends
+UML with _exit(1). SA_RESETHAND stays: a second signal of the same
+number ends UML at once (the stubs die by their parent-death signal).
+Before the IRQ is registered (early boot), the handler works as before.
+SIGHUP is ignored by init_new_thread_signals() and does not come to this
+handler.
+
+Origin: podos (GitHub #37). Linux mainline (2026-12-09) has the same
+last_ditch_exit().
+
+Reproducer: boot uml-smp with "mem=512M ncpus=4 seccomp=on", an
+initramfs whose /init prints a line and then calls pause(), and
+"con0=fd:0,fd:1 con=null". Wait 3 s after the line and send SIGTERM to
+the UML process. Without the patch the process is still alive after
+20 s (most runs) or aborts with a panic, and the console shows "bad:
+scheduling from the idle thread!". With the patch it exits with code 0
+in less than 1 s, and no stub process stays. With a /sbin/poweroff that
+never returns, the process exits with code 1 after 30 s, and no stub
+process stays.
+---
+ arch/um/include/shared/kern_util.h |  1 +
+ arch/um/include/shared/os.h        |  3 ++
+ arch/um/kernel/reboot.c            | 78 ++++++++++++++++++++++++++++++
+ arch/um/os-Linux/main.c            | 19 ++++++++
+ 4 files changed, 101 insertions(+)
+
+diff --git a/arch/um/include/shared/kern_util.h b/arch/um/include/shared/kern_util.h
+index 9812efd..f4802dd 100644
+--- a/arch/um/include/shared/kern_util.h
++++ b/arch/um/include/shared/kern_util.h
+@@ -40,6 +40,7 @@ extern void uml_pm_wake(void);
+ extern int start_uml(void);
+ 
+ extern void uml_cleanup(void);
++extern int uml_power_off_request(void);
+ extern void do_uml_exitcalls(void);
+ 
+ /*
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index b26e942..2230f98 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -255,6 +255,9 @@ extern void block_signals_hard(void);
+ extern void unblock_signals_hard(void);
+ extern void mark_sigio_pending(void);
+ 
++/* main.c */
++extern void os_hard_exit(int code) __attribute__ ((noreturn));
++
+ /* util.c */
+ extern void stack_protections(unsigned long address);
+ extern int raw(int fd);
+diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
+index 680bce4..db5b2ce 100644
+--- a/arch/um/kernel/reboot.c
++++ b/arch/um/kernel/reboot.c
+@@ -10,6 +10,9 @@
+ #include <linux/slab.h>
+ #include <linux/oom.h>
+ #include <linux/reboot.h>
++#include <linux/interrupt.h>
++#include <linux/workqueue.h>
++#include <irq_kern.h>
+ #include <kern_util.h>
+ #include <os.h>
+ #include <skas.h>
+@@ -74,3 +77,78 @@ static int register_power_off(void)
+ 	return 0;
+ }
+ __initcall(register_power_off);
++
++/*
++ * A SIGTERM or SIGINT of the host process asks for an orderly power-off
++ * (last_ditch_exit() in os-Linux/main.c). The signal handler only writes
++ * one byte to a pipe: write() is async-signal-safe. The IRQ of the pipe
++ * then runs orderly_poweroff() in kernel context. It starts poweroff_cmd
++ * in the guest from a work item; if that fails, it syncs and calls
++ * kernel_power_off(). If the power-off does not end in
++ * POWER_OFF_TIMEOUT_S seconds, UML kills and reaps the stub processes
++ * and exits at once.
++ */
++#define POWER_OFF_TIMEOUT_S 30
++
++static int power_off_fds[2] = { -1, -1 };
++static int power_off_ready;
++static atomic_t power_off_asked = ATOMIC_INIT(0);
++
++static void power_off_timeout(struct work_struct *work)
++{
++	pr_emerg("The power-off for a host signal did not end in %d s: UML exits now\n",
++		 POWER_OFF_TIMEOUT_S);
++	kill_off_processes();
++	os_hard_exit(1);
++}
++static DECLARE_DELAYED_WORK(power_off_timeout_work, power_off_timeout);
++
++static irqreturn_t power_off_interrupt(int irq, void *dev_id)
++{
++	char buf[16];
++
++	while (os_read_file(power_off_fds[0], buf, sizeof(buf)) > 0)
++		;
++	if (atomic_xchg(&power_off_asked, 1))
++		return IRQ_HANDLED;
++	pr_info("A host signal asks for a power-off\n");
++	schedule_delayed_work(&power_off_timeout_work, POWER_OFF_TIMEOUT_S * HZ);
++	orderly_poweroff(true);
++	return IRQ_HANDLED;
++}
++
++/* Called in a host signal handler: 1 when the IRQ takes the request. */
++int uml_power_off_request(void)
++{
++	if (!READ_ONCE(power_off_ready))
++		return 0;
++	return os_write_file(power_off_fds[1], "T", 1) == 1 ||
++	       atomic_read(&power_off_asked);
++}
++
++static int __init power_off_signal_init(void)
++{
++	int err;
++
++	err = os_pipe(power_off_fds, 1, 1);
++	if (err < 0)
++		goto fail;
++	err = os_set_fd_block(power_off_fds[0], 0);
++	if (!err)
++		err = os_set_fd_block(power_off_fds[1], 0);
++	if (!err)
++		err = um_request_irq(UM_IRQ_ALLOC, power_off_fds[0], IRQ_READ,
++				     power_off_interrupt, 0, "power-off-signal",
++				     NULL);
++	if (err < 0) {
++		os_close_file(power_off_fds[0]);
++		os_close_file(power_off_fds[1]);
++		goto fail;
++	}
++	WRITE_ONCE(power_off_ready, 1);
++	return 0;
++fail:
++	pr_warn("No orderly power-off on a host signal: error %d\n", err);
++	return 0;
++}
++late_initcall(power_off_signal_init);
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+index 7e11486..5800d44 100644
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -40,10 +40,29 @@ static void __init set_stklim(void)
+ 
+ static void last_ditch_exit(int sig)
+ {
++	int err = errno;
++
++	/*
++	 * This handler can interrupt any code of any CPU thread, also the
++	 * idle loop or a section with a spin lock. The exitcalls can sleep
++	 * (console_exit frees IRQs, which waits for RCU), so do not run them
++	 * here. When the kernel can take the request, it powers off from a
++	 * work item, as for a power button. SA_RESETHAND gives the default
++	 * action to a second signal of this number: it ends UML at once.
++	 */
++	if (uml_power_off_request()) {
++		errno = err;
++		return;
++	}
+ 	uml_cleanup();
+ 	exit(1);
+ }
+ 
++void os_hard_exit(int code)
++{
++	_exit(code);
++}
++
+ static void __init install_fatal_handler(int sig)
+ {
+ 	struct sigaction action;
