@@ -26,8 +26,9 @@
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
 # "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode; in
-# ptrace mode no stub may map the host [stack], and only uml with the
-# host clock (patch 0041) may map the host [vdso] and [vvar].
+# ptrace mode no stub may map the host [stack] or an anonymous page, and
+# only uml with the host clock (patch 0041) may map the host [vdso] and
+# [vvar].
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). For uml-smp
@@ -261,7 +262,10 @@ fi
 # $timeout_s; it ends early when the UML process ends. It also writes
 # the Seccomp: value of each stub to $dir/stubsec.txt (T-062), and to
 # $dir/stubmaps.txt the memory files (DIR/vm_file-* or, with O_TMPFILE,
-# DIR/#INODE) and the host [vdso], [vvar] and [stack] that each stub maps;
+# DIR/#INODE) and the host [vdso], [vvar], [vvar_vclock] and [stack] that
+# each stub maps, and [anon] for a mapping with no name: the rest of the
+# start stack of the stub (the host names it [stack] only while it holds
+# the start of the stack, which the stub pages replace);
 # $dir/umlvm.txt gets the memory file of the UML process.
 stub_fds() {
 	local out="$dir/stubfd.txt" uml="" i p c pp f t fds
@@ -284,7 +288,7 @@ stub_fds() {
 			echo "$i ${p#/proc/}$fds" >>"$out"
 			# The seccomp mode of the stub: 2 (a filter) in both modes.
 			echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$p/status" 2>/dev/null)" >>"$dir/stubsec.txt"
-			echo "$i ${p#/proc/} $(awk '$6 ~ /\/(vm_file-|#[0-9]+$)|^\[(vdso|vvar|vvar_vclock|stack)\]$/ { m[$6] = 1 }
+			echo "$i ${p#/proc/} $(awk '$6 ~ /\/(vm_file-|#[0-9]+$)|^\[(vdso|vvar|vvar_vclock|stack)\]$/ { m[$6] = 1 } NF < 6 { m["[anon]"] = 1 }
 				END { for (k in m) printf " %s", k }' "$p/maps" 2>/dev/null)" >>"$dir/stubmaps.txt"
 		done
 		sleep 0.4
@@ -294,7 +298,7 @@ stub_fds() {
 # uml_maps_check: after the reboot of the guest (init.c), a stub that maps
 # a memory file other than that of the UML process is a stub of the first
 # boot (T-074). In ptrace mode the guest code runs in the stub: it must not
-# map the host [stack]; it maps the host [vdso] and [vvar] only for the
+# map the host [stack] or [anon]; it maps the host [vdso] and [vvar] only for the
 # host clock of uml (patch 0041, T-060), and then each stub must.
 uml_maps_check() {
 	local cur stale hostmaps pin1 pin2
@@ -322,10 +326,10 @@ uml_maps_check() {
 	hc=0; [ "$target" != uml ] || ! grep -aq "vDSO clock: the host's" "$dir/boot2.log" || hc=1
 	hostmaps="$(awk -v hc=$hc '{ v = 0; for (i = 3; i <= NF; i++) { if ($i == "[vdso]") v = 1; if ($i ~ /^\[/ && !(hc && $i ~ /^\[(vdso|vvar|vvar_vclock)\]$/)) print "stub " $2 " maps " $i }
 		if (hc && !v) print "stub " $2 " has no [vdso]" }' "$dir/stubmaps.txt" | sort -u)"
-	echo "boot check $target: ptrace mode: host mappings in the stubs (host clock $hc): $(awk '{ $1 = $2 = ""; print }' "$dir/stubmaps.txt" | tr ' ' '\n' | grep '^\[' | sort | uniq -c | tr -s ' \n' ' ')${hostmaps:+; fault: $hostmaps}" | tr '\n' ' '
-	echo
+	hm="$(awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^\[/) n[$i]++ } END { for (k in n) { printf "%s%s x%s", s, k, n[k]; s = ", " } }' "$dir/stubmaps.txt")"
+	echo "boot check $target: ptrace mode: host mappings in the stubs (host clock $hc): ${hm:-none}${hostmaps:+; fault: ${hostmaps//$'\n'/, }}"
 	if [ -n "$hostmaps" ]; then
-		echo "boot check $target: fail: in ptrace mode a stub maps the host [stack], or a host [vdso] or [vvar] without the host clock of uml" >&2
+		echo "boot check $target: fail: in ptrace mode a stub maps the host [stack] or [anon], or a host [vdso] or [vvar] without the host clock of uml" >&2
 		exit 1
 	fi
 }
