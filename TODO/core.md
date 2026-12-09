@@ -4814,15 +4814,15 @@ kernels/linux/build.sh uml-smp-bbr3 all
   `TMPDIR=WORKDIR/tmp` and requires the line of the choice (`tmpdir`).
   `kernels/README.md` ("The memory file of a UML kernel") and
   `images/README.md` say where the file goes.
-* `build.sh TARGET all` passed for `uml-smp` (7 s), `uml` (19 s) and
-  `uml-smp-bbr3` (7 s). Each boot check printed `tmpdir: kernel log: UML:
+* `build.sh TARGET all` passed for `uml-smp` (boot check 7 s), `uml`
+  (20 s) and `uml-smp-bbr3` (6 s), with the final text of the patch. Each boot check printed `tmpdir: kernel log: UML:
   the tempdir .../boot/TARGET/tmp is not on tmpfs; the memory file goes
   to /dev/shm (tmpfs)`.
 * agent-box (the ext4 of `podos-20261209-fdc1262`, a sparse copy,
   `mem=2G`, `TMPDIR` on ext4, a pipe console), the new kernels:
-  `uml-smp` (`seccomp=on ncpus=4`): `docker.service` started at 4.0 s
-  (4.1 s in an earlier build of the patch), `graphical.target` at 4.0 s;
-  `uml` (ptrace): `docker.service` and `graphical.target` at 15.5 s.
+  `uml-smp` (`seccomp=on ncpus=4`): `docker.service` and
+  `graphical.target` at 4.6 s (4.0 s and 4.1 s with earlier texts of the
+  patch); `uml` (ptrace): both at 14.2 s (15.5 s earlier).
 * `uml_tmpdir=DIR` with `DIR` on ext4: the kernel uses `DIR` and prints
   "Warning: tempdir DIR is not on tmpfs".
 * Not proven: that the memory file on ext4 caused the stall of this
