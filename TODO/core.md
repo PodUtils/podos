@@ -6135,7 +6135,7 @@ call clock). Open: a release that runs these checks.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6167,3 +6167,55 @@ program that prints `si_addr`. Upstream has the same code.
 kernels/linux/build.sh uml all       # hostvdso: si_addr of each SIGBUS is the read page
 kernels/linux/build.sh uml-smp all
 ```
+
+## Done
+
+2026-12-09, on the local branch `t080` (no release yet).
+
+Patch `linux-7.3.7/0043` for `uml`, `uml-smp` and `uml-smp-bbr3` (the
+same code path: `uml-smp` with `seccomp=off` uses `userspace()` of
+ptrace mode). It applies to both trees with offsets only.
+
+* `relay_signal()` gives the guest the `si_addr` of the host siginfo of
+  the stub (`PTRACE_GETSIGINFO` in ptrace mode, the signal frame in
+  seccomp mode), not `FAULT_ADDRESS()` of the fault data. This also
+  fixes `SIGILL`, `SIGFPE`, `SIGTRAP` and the `SIGBUS` of the alignment
+  check (`BUS_ADRALN`, `si_addr` NULL) in both modes: the fault data
+  held an earlier page fault there.
+* Ptrace mode: `get_skas_faultinfo()` takes the signal, and the kernel
+  reads the fault data for `SIGBUS` as for `SIGSEGV`, so the guest
+  signal frame gets the cr2, error code and trap number of the `SIGBUS`.
+  The stub handles `SIGBUS` with its `SIGSEGV` handler (exit code 23 if
+  `rt_sigaction()` fails). The call runs before the filter of `0026`,
+  and the handler makes no system call.
+* Ptrace mode: `PTRACE_GETSIGINFO` runs before the stub handler. Before,
+  for `SIGSEGV` it read the `SIGTRAP` of the handler.
+
+The boot check of each UML target: `sigbus` (`linux/boot/sigbus.c`): a
+read past the end of a truncated file mapping gives `SIGBUS`
+(`BUS_ADRERR`) at the address read (the guest kernel path); an
+unaligned read with `EFLAGS.AC` gives `SIGBUS` (`BUS_ADRALN`) with
+`si_addr` NULL, as on the host. `hostvdso 1` also checks that each
+`SIGBUS` has its `si_addr` in the page read.
+
+Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18):
+
+* `kernels/linux/build.sh uml all` passes: `hostvdso: ... 3 give
+  SIGBUS, 0 of them with a wrong si_addr`; `sigbus: a read past the end
+  of a file mapping gives SIGBUS at the address read; an unaligned read
+  with the alignment check gives SIGBUS at (nil)`; stub filter 25 cases
+  pass.
+* `kernels/linux/build.sh uml-smp all` passes with the same `hostvdso`
+  and `sigbus` lines; stub filter 42 cases pass.
+* Negative control: `uml` of `main` (`c1877a2`) with the new checks
+  fails: `hostvdso: SIGBUS of a read at 0x7ffff7ff8000 has si_addr
+  0x7ffff7ff6000` (3 of 3 wrong), and `sigbus: an unaligned read with
+  the alignment check gave signal 7 code 1 at 0x40011018`. The file
+  mapping case passes on `main`: the guest kernel gives that `SIGBUS`.
+* Bench of `uml`, one run each, `main` to `0043`: `page_fault` 88.3 to
+  87.1 us, `fork_wait` 1.08 to 1.10 ms. No change beyond the noise.
+
+Not proven: `uml-smp-bbr3` (the same patch list plus BBRv3); `uml-smp`
+of `main` with the new checks; `UML_EXTRA="seccomp=off"` for `uml-smp`
+(no host `[vvar]` page there, so only `sigbus` applies). Open: a
+release that runs these checks.

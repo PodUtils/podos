@@ -110,7 +110,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c" "$here/sigbus.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -141,7 +141,9 @@ uml*)
 	# processes (T-061).
 	# hostvdso (T-060, T-079): guest code reaches the host vDSO of the
 	# stub only for the clock, and no other host page above TASK_SIZE.
-	printf '%s\n' "vdso" "hostvdso 1" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# sigbus (T-080): a SIGBUS of guest code has the fault address of the
+	# host (patch 0043; sigbus.c).
+	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.

@@ -1,0 +1,133 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: ptrace: a SIGBUS of the guest gets its own fault address
+
+relay_signal() gave the guest process the address of the fault data in
+the registers (regs->faultinfo). In ptrace mode the kernel reads the
+fault data from the stub for SIGSEGV only. For SIGBUS the fault data was
+of the last SIGSEGV, and the guest got SIGBUS with a wrong si_addr. For
+SIGILL, SIGFPE, SIGTRAP and the SIGBUS of an alignment check the fault
+data holds no address of the signal in either mode. This patch:
+
+- Gives the guest the si_addr of the host siginfo (relay_signal()). The
+  stub has the address space of the guest process, so the host address
+  is the guest address. In ptrace mode the siginfo comes from
+  PTRACE_GETSIGINFO, in seccomp mode from the signal frame of the stub.
+- In ptrace mode, reads the fault data for SIGBUS as for SIGSEGV
+  (get_skas_faultinfo()): the guest signal frame gets the cr2, the error
+  code and the trap number of the SIGBUS. The stub handles SIGBUS with
+  the SIGSEGV handler (exit code 23 if rt_sigaction() fails). The
+  handler makes no system call, and rt_sigaction() runs before the stub
+  filter of ptrace mode (patch 0026).
+- In ptrace mode, reads the siginfo before the stub handler runs. Before
+  this patch PTRACE_GETSIGINFO for SIGSEGV read the SIGTRAP of the
+  handler.
+
+Reproducer: kernels/linux/build.sh uml all, and uml-smp all. The boot
+check runs "sigbus" (sigbus.c): a read past the end of a truncated file
+mapping gives SIGBUS (BUS_ADRERR) at the address read; an unaligned read
+with the alignment check flag gives SIGBUS (BUS_ADRALN) with si_addr
+NULL, as on the host; and "hostvdso 1" checks that each SIGBUS of a host
+[vvar] page has its si_addr in the page read. Before this patch the
+alignment check gave a stale address in both modes, and in ptrace mode
+the SIGBUS of a [vvar] page gave the address of the last SIGSEGV.
+---
+ arch/um/kernel/skas/stub_exe.c  | 10 ++++++++++
+ arch/um/kernel/trap.c           |  8 +++++++-
+ arch/um/os-Linux/skas/process.c | 27 +++++++++++++++++++++------
+ 3 files changed, 38 insertions(+), 7 deletions(-)
+
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index 30b45c4..0860203 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -331,6 +331,16 @@ noinline static void real_init(void)
+ 				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
+ 		if (res != 0)
+ 			stub_syscall1(__NR_exit, 14);
++
++		/*
++		 * The kernel reads the fault data of a SIGBUS through the
++		 * same handler (get_skas_faultinfo()). This runs before the
++		 * filter of ptrace mode: the handler makes no system call.
++		 */
++		res = stub_syscall4(__NR_rt_sigaction, SIGBUS,
++				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
++		if (res != 0)
++			stub_syscall1(__NR_exit, 23);
+ 	} else {
+ 		/* SECCOMP mode uses rt_sigreturn, need to mask all signals */
+ 		sa.sa_mask = ~0ULL;
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index c91b8ad..666c737 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -479,7 +479,13 @@ void relay_signal(int sig, struct siginfo *si, struct uml_pt_regs *regs,
+ 	if ((err == 0) && (siginfo_layout(sig, code) == SIL_FAULT)) {
+ 		struct faultinfo *fi = UPT_FAULTINFO(regs);
+ 		current->thread.arch.faultinfo = *fi;
+-		force_sig_fault(sig, code, (void __user *)FAULT_ADDRESS(*fi));
++		/*
++		 * The address comes from the host siginfo of the stub: the
++		 * stub has the address space of the guest process. For
++		 * SIGILL, SIGFPE, SIGTRAP and the SIGBUS of an alignment
++		 * check the fault data is of an earlier page fault.
++		 */
++		force_sig_fault(sig, code, si->si_addr);
+ 	} else {
+ 		printk(KERN_ERR "Attempted to relay unknown signal %d (si_code = %d) with errno %d\n",
+ 		       sig, code, err);
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index adb307d..4b941e2 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -261,11 +261,15 @@ out_kill:
+ 
+ extern unsigned long current_stub_stack(void);
+ 
+-static void get_skas_faultinfo(int pid, struct faultinfo *fi)
++/*
++ * The stub handler of SIG (SIGSEGV or SIGBUS) writes the fault data of
++ * the host signal frame to the stub stack page and stops with SIGTRAP.
++ */
++static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
+ {
+ 	int err;
+ 
+-	err = ptrace(PTRACE_CONT, pid, 0, SIGSEGV);
++	err = ptrace(PTRACE_CONT, pid, 0, sig);
+ 	if (err) {
+ 		printk(UM_KERN_ERR "Failed to continue stub, pid = %d, "
+ 		       "errno = %d\n", pid, errno);
+@@ -862,17 +866,28 @@ void userspace(struct uml_pt_regs *regs)
+ 				 */
+ 				switch (sig) {
+ 				case SIGSEGV:
+-					get_skas_faultinfo(pid,
+-							   &regs->faultinfo);
+-					fallthrough;
++				case SIGBUS:
+ 				case SIGTRAP:
+ 				case SIGILL:
+-				case SIGBUS:
+ 				case SIGFPE:
+ 				case SIGWINCH:
++					/*
++					 * Read the siginfo before the stub
++					 * handler runs: then the stub stops
++					 * with SIGTRAP.
++					 */
+ 					ptrace(PTRACE_GETSIGINFO, pid, 0,
+ 					       (struct siginfo *)&si_local);
+ 					si = &si_local;
++					/*
++					 * relay_signal() puts the fault data
++					 * of a SIGBUS in the guest signal
++					 * frame: else it is of the last
++					 * SIGSEGV.
++					 */
++					if (sig == SIGSEGV || sig == SIGBUS)
++						get_skas_faultinfo(pid, sig,
++								   &regs->faultinfo);
+ 					break;
+ 				default:
+ 					si = NULL;

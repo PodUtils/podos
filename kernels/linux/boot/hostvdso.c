@@ -17,8 +17,9 @@
 //    code page. Each readable page must lie within 64 KiB of the host
 //    function (the host [vvar] and [vdso]); a readable page elsewhere
 //    (the start stack of the stub) fails the check. A host [vvar] page
-//    with no backing gives SIGBUS: the guest must get it, and the stub
-//    must live (patch 0042 for seccomp mode, T-079).
+//    with no backing gives SIGBUS: the guest must get it with si_addr in
+//    the page read, and the stub must live (patch 0042 for seccomp mode,
+//    T-079; patch 0043 for the address in ptrace mode, T-080).
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -33,11 +34,15 @@ typedef long (*host_fn)(long, struct timespec *);
 
 static sigjmp_buf probe_env;
 static volatile long n_bus;
+static volatile uintptr_t bus_addr;
 
-static void probe_sig(int sig)
+static void probe_sig(int sig, siginfo_t *si, void *uc)
 {
-	if (sig == SIGBUS)
+	(void)uc;
+	if (sig == SIGBUS) {
 		n_bus++;
+		bus_addr = (uintptr_t)si->si_addr;
+	}
 	siglongjmp(probe_env, sig);
 }
 
@@ -72,11 +77,11 @@ static uintptr_t host_field(void)
 
 static int child(int strict)
 {
-	struct sigaction sa = {.sa_handler = probe_sig};
+	struct sigaction sa = {.sa_sigaction = probe_sig, .sa_flags = SA_SIGINFO};
 	struct timespec h, s;
 	uintptr_t field, fn, lo, hi, p, top;
 	uint64_t v;
-	long rc, n_near = 0, n_far = 0;
+	long rc, n_near = 0, n_far = 0, n_bad_addr = 0, bus;
 	int sig;
 
 	sigaction(SIGSEGV, &sa, NULL);
@@ -115,8 +120,18 @@ static int child(int strict)
 	n_bus = 0;
 	lo = (fn & ~4095UL) - (1UL << 20);
 	for (p = lo; p < top; p += 4096) {
-		if (!peek(p, &v))
+		bus = n_bus;
+		bus_addr = 0;
+		if (!peek(p, &v)) {
+			// The guest must get the address that it read (T-080).
+			if (n_bus != bus && bus_addr != p) {
+				if (!n_bad_addr)
+					printf("podos-boot: hostvdso: SIGBUS of a read at %#lx has si_addr %#lx\n",
+					       (unsigned long)p, (unsigned long)bus_addr);
+				n_bad_addr++;
+			}
 			continue;
+		}
 		hi = p > fn ? p - fn : fn - p;
 		if (hi < (64UL << 10))
 			n_near++;
@@ -125,8 +140,9 @@ static int child(int strict)
 	}
 	printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
 	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere, "
-	       "%ld give SIGBUS\n", (long long)h.tv_sec, h.tv_nsec, (long)((top - lo) / 4096), n_near, n_far, n_bus);
-	return n_far ? 1 : 0;
+	       "%ld give SIGBUS, %ld of them with a wrong si_addr\n", (long long)h.tv_sec, h.tv_nsec,
+	       (long)((top - lo) / 4096), n_near, n_far, n_bus, n_bad_addr);
+	return n_far || n_bad_addr ? 1 : 0;
 }
 
 // 0 when the host vDSO gives guest code no more than the clock.

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**80 entries: 11 open, 12 partial, 0 blocked, 57 done.**
+**80 entries: 10 open, 13 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 24 | 26 |
 | P2 | 2 | 6 | 0 | 27 | 35 |
-| P3 | 9 | 4 | 0 | 6 | 19 |
-| **All** | 11 | 12 | 0 | 57 | 80 |
+| P3 | 8 | 5 | 0 | 6 | 19 |
+| **All** | 10 | 13 | 0 | 57 | 80 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -119,4 +119,4 @@ There is no `XL`: split larger work into two entries.
 | [T-077](core.md) | P2 | M | M2 | defect | partial | user_page() of UML uses a guest page with no reference |
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
 | [T-079](core.md) | P3 | S | M2 | defect | partial | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
-| [T-080](core.md) | P3 | S | M2 | defect | open | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
+| [T-080](core.md) | P3 | S | M2 | defect | partial | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
