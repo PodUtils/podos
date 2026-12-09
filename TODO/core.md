@@ -5064,3 +5064,297 @@ Open: approach step 2 (the bench over several boots with the spread in
 the release asset) and step 3 (the residual system call cost per
 release) need the release workflow; the bench lines of each boot check
 already hold `syscall_getppid` and the pin state.
+
+
+# T-067: A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39)
+
+**Source:** GitHub #39 (Azathothas, 2026-12-09)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+On SMP UML, `flush_tlb_range()` and the other flush calls only mark a
+range for a later sync (`um_tlb_mark_sync()`). The stub of an MM that runs
+guest user code on another UML CPU keeps its host mappings until that CPU
+enters the kernel again. Generic mm code expects a flush to be complete
+when it returns, before it copies or frees a page: migration and
+compaction, reclaim and zswap, `munmap()` or `mprotect()` by a second
+thread, and since patch 0030 (THP `always`) the collapse of khugepaged
+and the THP splits. In that window a thread on another UML CPU can read
+an old page or write to a page that was copied away or freed.
+
+## Premise
+
+Read on 2026-12-09: the issue (author MEMBER). The fault is in upstream
+SMP UML (Linux 7.3.7), not in the series of #36; THP makes it more
+likely. A test of the issue (`ncpus=2`, THP `always`, khugepaged every
+1 ms, 87,967 collapses and 87,957 splits) lost 0 writes: the hazard is
+not reproduced, it is a design risk from the code. The vendoring ruling
+(2026-11-25) does not allow an upstream report: podos fixes it here.
+
+## Approach
+
+1. Write a sharper test first: pin the writer and khugepaged (or a
+   second thread that calls `mprotect()` and `munmap()`) on different UML
+   CPUs, and check each page with a pattern; run it in the boot check of
+   `uml-smp` under a time bound. Try to make it fail on the current
+   kernel.
+2. For an MM that runs on other UML CPUs (`mm_cpumask`), make each
+   `flush_tlb_*` send an IPI to those CPUs and wait until each one syncs
+   the host mappings of its stub before guest code goes on, as x86 does.
+   An MM that runs on no other CPU pays nothing.
+3. Until the fix is in a release, write the risk in the `uml-smp` notes of
+   `kernels/README.md`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the cross-CPU flush check passes
+# the same check against the kernel before the fix: it fails, or the
+# entry records that it did not fail in N runs
+```
+
+
+# T-068: Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40)
+
+**Source:** GitHub #40 (Azathothas, 2026-12-09)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Since patch 0016 each seccomp-mode stub holds the whole guest memory file
+open as FD 3 for its whole life. Guest user code runs in that host
+process, and the seccomp filter of the stub allows `mmap` from the stub
+code page. Guest code that reaches that `mmap` with FD 3 maps all guest
+memory, the guest kernel too. This matters when a `uml-smp` guest is
+shared by users who do not trust each other.
+
+## Premise
+
+Read on 2026-12-09: the issue (author MEMBER). `uml` (ptrace mode) does
+not have the fault: patch 0025 removes the FD between batches and patch
+0026 filters the host system calls of the stub. T-058 already recorded
+that seccomp mode is not a boundary against code that jumps into the stub
+code. The issue asks: (1) document it; (2) a filter with no run-time cost
+that allows an `mmap` from the stub page only with `MAP_SHARED|MAP_FIXED`
+and an address below `TASK_SIZE`; (3) if a seccomp guest serves more than
+one tenant, measure the way of 0025 in seccomp mode as a boot option.
+
+## Approach
+
+1. Write in `kernels/README.md` (the `uml-smp` notes) and in the release
+   notes: inside a `uml-smp` guest, each local user is root to the guest;
+   use `uml` or a VM for users who do not trust each other.
+2. Narrow the seccomp filter of the stub in seccomp mode as patch 0026
+   does for ptrace mode (flags, an address below the stub, FD 3 only),
+   in a new patch for `uml-smp` and `uml-smp-bbr3`.
+3. Extend `kernels/linux/boot/stubfilter.c` (or a second table) with the
+   seccomp-mode cases.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the filter cases of seccomp mode pass
+```
+
+
+# T-069: Free page reporting of a UML guest to the host (GitHub #41, item 1)
+
+**Source:** GitHub #41 (Azathothas, 2026-12-09)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A UML guest never gives memory back to the host: the memory file keeps
+each page that the guest used once. A guest that used 10 GiB once holds
+10 GiB of host tmpfs (on Colab, of the RAM of the runtime).
+
+## Premise
+
+Read on 2026-12-09: item 1 of the issue (author MEMBER), not measured.
+The buddy allocator reports free high-order blocks through
+`page_reporting`; UML can then `fallocate(FALLOC_FL_PUNCH_HOLE)` them in
+the memory file. A stub that still maps such a block reads zeros, which
+is correct for free memory.
+
+## Approach
+
+1. Enable `PAGE_REPORTING` for UML with a small reporting device that
+   punches each reported block out of the memory file.
+2. Add a boot check: the guest touches and frees a large block; the
+   allocated size of the memory file on the host goes down.
+3. Measure the cost with the bench of the boot check.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the memory file shrinks after the free
+```
+
+
+# T-070: Fewer host mappings for UML guest memory (GitHub #41, item 7)
+
+**Source:** GitHub #41 (Azathothas, 2026-12-09)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Each guest page that is not next to its neighbour is a host mapping of
+its own. This costs a host call for each fault and brings a guest to the
+host `vm.max_map_count` (65,530 on Colab), where patch 0027 evicts all
+mappings of the process.
+
+## Premise
+
+Read on 2026-12-09: item 7 of the issue, not measured. The issue
+proposes to map guest memory in runs aligned to 2 MiB also without THP,
+and to merge operations that are not next to each other in `map()`.
+
+## Approach
+
+1. Count the host mappings of a stub under the `maplimit` check and the
+   bench, with and without THP.
+2. Try the 2 MiB runs in the page allocator of UML and the merge in
+   `map()`; keep the change only if the bench and the count improve.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # fewer host mappings in the maplimit check
+```
+
+
+# T-071: The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10)
+
+**Source:** GitHub #41 (Azathothas, 2026-12-09)
+**Category:** research
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+GitHub #41 lists ideas for UML after the series of #36, none of them
+done or measured: (2) copy the xstate only when it changed; (3) rseq for
+UML, or a vDSO `getcpu`; (4) UMWAIT or TPAUSE in the spin of the
+hand-off; (5) ubd with io_uring; (6) huge pages for the kernel text; (8)
+a stub stack for each thread; (9) a watchdog for a stub that does not
+report; (10) the tap transport of the vector driver. It also names paths
+that no measurement covers: `ncpus` above 2, swap and zswap with THP,
+`mremap()` or `mprotect()` of part of a huge page, `userfaultfd` and FUSE
+beside the check of patch 0028, and the stub pool after a burst of forks.
+
+## Premise
+
+Read on 2026-12-09: the issue (author MEMBER). It rejects
+`SECCOMP_USER_NOTIF`, `futex_waitv` and `NO_HZ_FULL` with reasons. Items
+1 and 7 are T-069 and T-070.
+
+## Approach
+
+1. Add boot checks for the paths that no measurement covers (`ncpus=4`,
+   swap and zswap with THP, a partial `mprotect()` of a huge page).
+2. Take the items in the order of gain and risk of the issue (2, 4, 9
+   first), each as its own entry and patch, with an A/B of the bench.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the new checks pass
+```
+
+
+# T-072: CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42)
+
+**Source:** GitHub #42 (Azathothas, 2026-12-09)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Incus in a `uml-smp` guest reports that the kernel lacks
+`CONFIG_CPUSETS` (no CPU pinning), `CONFIG_CFS_BANDWIDTH` (no `cpu.max`:
+CPU time limits are ignored), `CONFIG_FANOTIFY`, and bridge VLAN
+filtering (`BRIDGE_VLAN_FILTERING`, `VLAN_8021Q`). Docker `--cpus` and
+`--cpuset-cpus` and systemd `CPUQuota=` need the first two. The ruling
+Q3 (2026-12-05) makes a missing kernel feature a defect of podos.
+
+## Premise
+
+Read on 2026-12-09: the issue (author MEMBER) and the `uml-smp-config`
+of `podos-20261209-1fe6766` (T-063): `CPUSETS`, `CFS_BANDWIDTH` and
+`FANOTIFY` are not set. Not read: the guest and native configs.
+
+## Approach
+
+1. Set the four options in the UML fragments (`uml.config`), and check
+   the guest and native fragments for the same options; set each that is
+   missing.
+2. Add the options to the boot check (read `/proc/config.gz` or the
+   cgroup files `cpuset.cpus` and `cpu.max` in the guest).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # cpuset.cpus and cpu.max exist in the guest
+kernels/linux/build.sh uml all
+```
+
+
+# T-073: Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42)
+
+**Source:** GitHub #42 (Azathothas, 2026-12-09)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Incus system containers run in a `uml-smp` guest, but `apt-get install
+incus` fills the 3.1 GB root of `agent-box` (it pulls QEMU, which cannot
+run without KVM), and Docker sets the FORWARD policy to DROP, so the
+traffic of `incusbr0` is not forwarded.
+
+## Premise
+
+Read on 2026-12-09: the issue (author MEMBER). With
+`--no-install-recommends incus-base` and two `DOCKER-USER` rules (accept
+from `incusbr0`, and related or established traffic to it), four
+containers ran and reached HTTPS. Incus VMs need KVM.
+
+## Approach
+
+1. Decide between a larger root of `agent-box` and an opt-in Incus layer
+   (as the Incus profile of T-048): Incus with `--no-install-recommends`,
+   its storage on a second disk or a tmpfs.
+2. Ship the two `DOCKER-USER` rules as a drop-in of the Incus layer.
+3. Document the use in `images/README.md`.
+
+## Prove
+
+```sh
+# agent-box with the Incus layer under uml-smp: incus launch of a
+# container reaches running, and the container fetches an HTTPS URL
+```

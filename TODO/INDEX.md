@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**66 entries: 7 open, 4 partial, 0 blocked, 55 done.**
+**73 entries: 14 open, 4 partial, 0 blocked, 55 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 1 | 0 | 23 | 24 |
-| P2 | 1 | 3 | 0 | 26 | 30 |
-| P3 | 6 | 0 | 0 | 6 | 12 |
-| **All** | 7 | 4 | 0 | 55 | 66 |
+| P1 | 1 | 1 | 0 | 23 | 25 |
+| P2 | 4 | 3 | 0 | 26 | 33 |
+| P3 | 9 | 0 | 0 | 6 | 15 |
+| **All** | 14 | 4 | 0 | 55 | 73 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -106,3 +106,10 @@ There is no `XL`: split larger work into two entries.
 | [T-064](core.md) | P1 | S | M1 | defect | partial | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
 | [T-065](core.md) | P2 | M | M1 | feature | partial | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
+| [T-067](core.md) | P1 | M | M1 | defect | open | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
+| [T-068](core.md) | P2 | S | M1 | defect | open | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
+| [T-069](core.md) | P2 | M | M1 | feature | open | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
+| [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
+| [T-071](core.md) | P3 | M | M1 | research | open | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
+| [T-072](core.md) | P2 | S | M1 | defect | open | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
+| [T-073](core.md) | P3 | M | M2 | feature | open | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
