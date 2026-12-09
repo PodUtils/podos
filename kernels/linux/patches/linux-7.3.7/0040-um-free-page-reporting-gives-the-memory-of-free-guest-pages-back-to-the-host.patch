@@ -49,13 +49,18 @@ Review:
   (page_reporting_unregister() waits for the report work).
 * The cost is in the background: the first pass after the boot punches
   each free block once (about 250 host calls for mem=1G), later passes
-  only blocks that were freed again.
+  only blocks that were freed again. A guest that uses a reported block
+  again pays a host page fault and a zeroed host page: to touch 256 MiB
+  again after the free took 118 to 147 ms with the patch and 79 to 89 ms
+  with uml_free_report=0 (uml-smp, the memory file on /dev/shm, 4 vCPUs).
 
 Reproducer: kernels/linux/build.sh uml-smp all (and uml, uml-smp-bbr3).
 The freerep step of the boot check touches and frees 256 MiB in the
 guest; the allocated size of the memory file on the host must drop by
-at least 192 MiB in 30 s. Without the patch the size does not drop, and
-with UML_EXTRA=uml_free_report=0 it must not drop.
+at least 192 MiB in 30 s. Measured on a host of 4 vCPUs (uml-smp): with
+the patch 341 MiB to 97 MiB in 0.6 s; without it 329 MiB to 332 MiB
+after 30 s, and the check fails. With UML_EXTRA=uml_free_report=0 the
+size must not drop (369 MiB to 369 MiB), and the check passes.
 ---
  arch/um/kernel/Makefile      |    1 
  arch/um/kernel/free_report.c |  135 ++++++++++++++++++++++++++++++++++++++++++

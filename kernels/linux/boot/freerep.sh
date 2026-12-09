@@ -30,12 +30,14 @@ wait_file() {
 }
 
 # memfd PID: the /proc/PID/fd/N of the memory file (vm_file-* or, with
-# O_TMPFILE, #INODE in the tempdir), matched by its inode.
+# O_TMPFILE, #INODE in the tempdir), matched by its path and its inode.
+# The inode alone is not unique: each tmpfs counts its own inodes.
 memfd() {
-	local ino f
-	ino="$(awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { print $5; exit }' "/proc/$1/maps" 2>/dev/null)"
-	[ -n "$ino" ] || return 1
+	local ino path f
+	read -r ino path < <(awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { print $5, $6; exit }' "/proc/$1/maps" 2>/dev/null)
+	[ -n "$path" ] || return 1
 	for f in "/proc/$1/fd/"*; do
+		case "$(readlink "$f")" in "$path" | "$path (deleted)") ;; *) continue ;; esac
 		[ "$(stat -L -c %i "$f" 2>/dev/null)" = "$ino" ] && { echo "$f"; return 0; }
 	done
 	return 1

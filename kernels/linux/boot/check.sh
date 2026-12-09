@@ -131,7 +131,8 @@ uml*)
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
-	[ "$target" = uml ] || echo "tlbsmp ${UML_TLBSMP_S:-10}" >>"$dir/root/checks"
+	# It needs 2 UML CPUs: not with ncpus=1 in UML_EXTRA.
+	case "$target ${UML_EXTRA:-} " in uml\ * | *" ncpus=1 "*) ;; *) echo "tlbsmp ${UML_TLBSMP_S:-10}" >>"$dir/root/checks" ;; esac
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
