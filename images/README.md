@@ -187,6 +187,11 @@ uml-smp-linux seccomp=on ncpus=4 mem=2G umid=box1 ubd0=box1.cow,agent-box-amd64.
 	podos.seed=hostfs:/srv/seed podos.hostname=box1
 ```
 
+Memory. UML keeps `mem=` in a file. Keep that file on a tmpfs: on a disk
+the guest stalls, and `docker.service` does not finish its start
+(`kernels/README.md`, "The memory file of a UML kernel"). The kernels with
+patch `0034` move the file to `/dev/shm` when `TMPDIR` is on a disk.
+
 `images/boot/seed-test.sh` tests the parser of the command line and the
 early steps (`scripts/check.sh seed`).
 

@@ -97,11 +97,39 @@ container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
 
 | # | Requirement | Symptom | Remedy |
 | --- | --- | --- | --- |
-| 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
+| 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Patch `0034` does not use a `noexec` tmpfs (the kernel log says `/dev/shm is mounted noexec: not used`). With an older kernel, set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
 | 2 | `HOME` or `uml_dir=` is writable | `Failed to mkdir '/root/.uml/': Permission denied`, then `Kernel panic - not syncing: Segfault with no mm` | Set `HOME`, or pass `uml_dir=DIR` with a writable `DIR`. |
 | 3 | The working directory is enterable | `absolutize : Can't cd to '/root' - errno = 13`, then `Failed to open 'COW', errno = 22` | `ubd0=COW,BACKING` resolves `BACKING` against the working directory. Run the kernel from a directory that the process can enter, or give absolute paths. |
 | 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. |
 | 5 | The kernel process calls `setsid()` | A supervisor that kills its session misses the kernel and its stubs, and the machine keeps running | Give the kernel `umid=NAME` and find its processes by that name, then stop them. |
+
+### The memory file of a UML kernel
+
+UML keeps the memory of the guest (`mem=`) in a `MAP_SHARED` file. Put
+this file on a tmpfs. On a disk the host writes back the dirty pages of
+the guest memory, and the guest stalls (T-063). Measured on 2026-12-09 on
+a cloud container (host kernel 6.18, `/tmp` on ext4), `agent-box` under
+`uml-smp-linux` of `podos-20261209-fdc1262`: with `TMPDIR` on ext4,
+`docker.service` did not finish its start in 240 s; with
+`TMPDIR=/dev/shm` it started 5 s after the kernel start.
+
+Patch `0034` (each UML target) chooses the directory of the file:
+
+1. `uml_tmpdir=DIR` on the command line: `DIR`, a tmpfs or not.
+2. The first of `TMPDIR`, `TMP` and `TEMP` that is set, when it is on a
+   tmpfs. A `huge=always` tmpfs (below) goes here.
+3. `/dev/shm`, then `/tmp`: the first that is a tmpfs, is not mounted
+   `noexec` and has free space for `mem=`. When step 2 found a directory
+   that is not on tmpfs, the kernel log says `UML: the tempdir DIR is not
+   on tmpfs; the memory file goes to /dev/shm (tmpfs), ...`.
+4. Else the directory of step 2, or `/tmp`, with the line `Warning:
+   tempdir DIR is not on tmpfs`. Then give the guest a tmpfs: for
+   example `mount -t tmpfs -o size=SIZE tmpfs DIR` as root, with SIZE at
+   least `mem=`, and `TMPDIR=DIR`.
+
+The boot check runs each UML target with `TMPDIR` on a directory of the
+work directory. When that is not a tmpfs, it requires the line of step 3
+(or of step 4 when the host has no usable tmpfs).
 
 Measured by a user on one host (a Google Colab CPU runtime, a Docker
 container on a Container-Optimized OS VM, no KVM) on 2026-12-08, with
@@ -140,7 +168,8 @@ modes; the cost is in system calls and process creation (fork+exec,
 pipes). The boot time of the full image is not reached on this host:
 `docker.service` does not finish its start in 15 minutes (ptrace) or in 2
 minutes (seccomp), so the table masks `docker.service`, `docker.socket`
-and `containerd.service`. Another job can share this host; its load
+and `containerd.service`. The cause is the memory file on ext4 (`TMPDIR`
+of the host on a disk; "The memory file of a UML kernel", above). Another job can share this host; its load
 changes timing by a few percent.
 
 User time: guest user code runs in a stub process, and the UML kernel of
@@ -296,10 +325,11 @@ the report measured no gain.
 Notes for users of a UML kernel:
 
 * Put the memory file of UML on a tmpfs mounted with `huge=always`, then
-  the host can back each 2 MiB of the guest with a huge page. UML makes
-  the file in `TMPDIR` (else `/dev/shm`, else `/tmp`):
+  the host can back each 2 MiB of the guest with a huge page. A
+  `TMPDIR` on tmpfs holds the file (above):
   `mount -t tmpfs -o huge=always,size=SIZE tmpfs DIR` as root, then start
-  UML with `TMPDIR=DIR`. Give SIZE at least the `mem=` of the guest.
+  UML with `TMPDIR=DIR` (or `uml_tmpdir=DIR`). Give SIZE at least the
+  `mem=` of the guest.
 * Each guest page that is not next to its neighbour in guest memory is
   a host mapping of its own. A guest with a large scattered working set
   can pass the host `vm.max_map_count` (65530 by default). Then the
