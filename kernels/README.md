@@ -155,13 +155,19 @@ lazily, the stub keeps the physical memory FD, each side of the hand-off
 spins before it sleeps, destroyed stubs go to a pool of 8, an old PTE
 gives no host access, and the vDSO reads the host clock through the host
 vDSO. `uml` takes the parts that apply to ptrace mode on their own
-(`0014`, `0016`, `0018`, `0021`); each UML target takes `0024`. Kernel
+(`0014`, `0018`, `0021`); each UML target takes `0024`. Kernel
 parameters of the series:
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
 | `uml_spin=N` | 1000 when the process may use at least as many host CPUs as UML has, else 0 | iterations of PAUSE that each side of the seccomp hand-off spins before it sleeps; give `uml_spin=0` on a host with a small CPU quota |
 | `vdso_hostclock=off` | on | each `clock_gettime()` traps into the UML kernel; the kernel log says `vDSO clock: system call` |
+
+`uml-smp` and `uml-smp-bbr3` carry `0016` (p2): the stub keeps the
+physical memory FD open, so a guest process that jumps into the stub
+code can map all memory of the UML kernel. This is one reason why
+`uml-smp` is for trusted images only. `uml`, the target for untrusted
+images, does not carry `0016`.
 
 The vDSO uses the host clock only when the host clocksource is `tsc`,
 `kvm-clock`, `hyperv_clocksource_tsc_page` or `arch_sys_counter`; the

@@ -4299,7 +4299,7 @@ the source, the effect, the review notes and a reproducer):
 | --- | --- | --- | --- |
 | `0014` | p0 | taken | taken |
 | `0015` | p1 | taken | not taken: SMP only |
-| `0016` | p2 | taken | taken (no effect in ptrace mode; it is used with `seccomp=on`) |
+| `0016` | p2 | taken | not taken: a guest process could reach the physical memory FD through the stub code; `uml` is for untrusted images |
 | `0017` | p3 | taken | not taken: seccomp hand-off only |
 | `0018` | p4 | taken | taken |
 | `0019` | p5 | taken | not taken: seccomp hand-off only |
@@ -4329,7 +4329,10 @@ Review concerns and fixes:
 * p2: guest user code runs in the stub process; with FD 3 open, code that
   jumps into the stub code can map all guest memory. Seccomp mode was
   not a boundary against such code before (`uml-smp` is for trusted
-  images). No effect in ptrace mode.
+  images). `uml` (untrusted images) does not take p2; `kernels/README.md`
+  says so. `uml` with 0014, 0018, 0021 and 0024 and without 0016 builds
+  and passes its boot check. In ptrace mode the released `uml-linux`
+  already keeps the FD open in the stub (T-061).
 * p3: the Dekker pair is correct on x86 (a seq_cst store is a locked
   instruction; each wait stores its word again first; a stale word only
   gives one more wake). The SIGCHLD path still wakes without a check.
@@ -4488,4 +4491,52 @@ patch.
 ```sh
 kernels/linux/build.sh uml all   # vdso check passes; bench: clock_gettime in ns, not us
 UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml BUILT-linux WORK ZIG
+```
+
+# T-061: The stub of a ptrace-mode UML keeps the physical memory FD open
+
+**Source:** the review of GitHub #36 (T-058)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml` is the target for untrusted images inside an outer sandbox. In
+ptrace mode the host process that runs guest user code (the stub,
+`uml-userspace`) has the physical memory file of the UML kernel open as
+FD 3. Guest code that makes one host system call (a defect of
+`PTRACE_SYSEMU` handling, or of the host kernel) can then map all memory
+of the UML kernel. The seccomp mode had the same FD in the stub with
+patch p2 of GitHub #36, which `uml` does not take for this reason.
+
+## Premise
+
+Measured on 2026-12-09 with `uml-linux` of `podos-20261209-1fe6766` and
+with the `uml` build of T-058: boot with an initramfs whose `/init`
+calls `pause()`; `ls -l /proc/STUB/fd` of the child `uml-userspace` of
+the UML process shows only `3 -> /tmp/#NNN (deleted)`, the physical
+memory file (the UML process has the same file as its FD 3). In ptrace
+mode `get_stub_fd()` gives the FD of the kernel unchanged: the stub
+inherits the FD table at `clone()` and calls `mmap()` on that FD number
+when the kernel runs its system calls. So the FD is needed by the
+current design. Not measured: an exploit.
+
+## Approach
+
+1. Give ptrace mode the FD passing of seccomp mode: the stub keeps only
+   the FDs that a batch of `mmap()` calls needs, and closes each after the
+   batch; or open the physical memory FD in the stub only for the length
+   of a batch.
+2. Close each other inherited FD in the stub in ptrace mode
+   (`close_range` as in seccomp mode).
+3. Measure the cost with the bench of the boot check (`page_fault`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # the bench: page_fault cost
+# boot uml with an idle /init; ls -l /proc/STUB/fd shows no physical memory file
 ```
