@@ -15,7 +15,9 @@
 # For a UML target, UML_EXTRA adds words to the UML command line (for
 # example vdso_hostclock=off), and the check writes the lines of the bench
 # (init.c, bench.c) and the vDSO clock line of the kernel to
-# WORKDIR/TARGET/bench.txt.
+# WORKDIR/TARGET/bench.txt. The maplimit check of a UML target needs a host
+# vm.max_map_count of at most 80000 (UML_MAPLIMIT=require: else fail);
+# UML_MAPLIMIT_S is its bound in seconds (default 120).
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). Without
@@ -79,7 +81,7 @@ add_modules() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c" "$here/bench.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -98,6 +100,19 @@ uml*)
 	# "idle": /init sleeps while stub_fds lists the FDs of the stub
 	# processes (T-061).
 	printf '%s\n' "vdso" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# maplimit (T-064): 4096 scattered guest pages more than the host
+	# vm.max_map_count allows must make progress in UML_MAPLIMIT_S
+	# seconds. A host limit above 80000 needs more than the 512 MiB of
+	# the guest: the check skips, and UML_MAPLIMIT=require makes that a
+	# failure (CI sets the limit to 65530).
+	maplim="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"
+	if [ "$maplim" -gt 0 ] && [ "$maplim" -le 80000 ]; then
+		echo "maplimit $((maplim + 4096)) ${UML_MAPLIMIT_S:-120}" >>"$dir/root/checks"
+	elif [ "${UML_MAPLIMIT:-}" = require ]; then
+		echo "check.sh: UML_MAPLIMIT=require, but the host vm.max_map_count is $maplim (not 1 to 80000)" >&2; exit 1
+	else
+		echo "boot check $target: maplimit: skipped: the host vm.max_map_count is $maplim (not 1 to 80000)"
+	fi
 	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
 	[ "$target" != uml-smp-bbr3 ] ||
 		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
@@ -248,6 +263,9 @@ if [ "${target%%-*}" = uml ]; then
 		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 	} >"$dir/bench.txt"
 	sed 's/^/boot check bench: /' "$dir/bench.txt"
+fi
+if grep -aq 'podos-boot: maplimit' "$dir/console.log"; then
+	echo "boot check $target: maplimit: kernel log: $(grep -a 'the host refused a mapping' "$dir/console.log" | sed 's/^.*UML: //' | head -n 1 || true)"
 fi
 if [ "${target%%-*}" = uml ]; then
 	# A stub that holds an FD other than 0 (the socket) in each sample

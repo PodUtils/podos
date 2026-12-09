@@ -4767,7 +4767,7 @@ Work in progress (2026-12-09), on branch `wip/t063-docker-uml`: `.wip/t063/` hol
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4808,6 +4808,47 @@ ptrace-mode path of `uml` at the same limit.
 kernels/linux/build.sh uml-smp all   # the max_map_count check finishes
 kernels/linux/build.sh uml all
 ```
+
+## Done
+
+2026-12-09, on the local branch `uml64` (no release yet).
+
+* Patch `linux-7.3.7/0027` (p15 with podos changes) and `0028` (p15b),
+  for `uml`, `uml-smp` and `uml-smp-bbr3`. ENOMEM from the host evicts
+  each host mapping of the process (one `munmap()` below `TASK_SIZE`); a
+  spurious fault maps its page again. The kernel logs one line at the
+  first eviction.
+* The ptrace mode (`uml`) did not loop: `syscall_stub_flush()` returned
+  ENOMEM, and the kernel killed the guest process with `SIGSEGV`. `0027`
+  evicts there too. The filter of `0026` permits the `munmap()` (stub
+  code page, any range), and the `uml` boot check passes with it.
+* Review fixes in `0027`: p15 did `continue` in the loop of
+  `userspace()` with the turnstile mutex held, and the next
+  `enter_turnstile()` of the same thread waits for ever (found by
+  reading, not run); now `exit_turnstile()` comes first. A full batch
+  that failed in `do_syscall_stub()` left a negative length, which
+  seccomp mode passed to the stub (it ran nothing): now that also evicts.
+* Boot check `maplimit PAGES 120` (`linux/boot/umlmem.c`, `check.sh`):
+  PAGES is the host `vm.max_map_count` plus 4096, each page a host
+  mapping of its own, THP off for the range. It skips above a host limit
+  of 80,000 (`UML_MAPLIMIT=require` fails then). The CI job of each UML
+  target sets `vm.max_map_count=65530` and requires the check.
+
+Proof on this host (4 vCPUs, `vm.max_map_count` 65530, another session's
+work on the host):
+
+* Without the patches (`build.sh uml-smp all` and `uml all` of main at
+  `48fd9ea`, then `check.sh` with the new check): `uml-smp`: "maplimit:
+  fail: the child ended with signal 11 after 65520 of 139252 page
+  writes"; `uml`: "UML ran out of memory on the host side!", "fail: the
+  child ended with signal 11 after 65523 of 139252 page writes". Both
+  print `PODOS-BOOT-FAIL`. On this host the seccomp mode gave a
+  `SIGSEGV` at a wrong address, not the fault loop of the report.
+* With the patches: `build.sh uml-smp all`: "maplimit: 69626 scattered
+  pages, 2 passes in 1405 ms", kernel log "the host refused a mapping
+  (vm.max_map_count?); evicting host mappings on demand", pass in 6 s.
+  `build.sh uml all`: "2 passes in 12622 ms", the same kernel-log line,
+  stub filter 25 cases, `stub seccomp: 2 x3`, pass in 19 s.
 
 
 # T-065: The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto

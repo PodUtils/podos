@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021` and `0024` to `0026` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus the same patches | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0028` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` and `0028` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -177,6 +177,19 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   keeps the lines as `TARGET-bench.txt` (role `bench` in
   `TARGET-artifact.json`), so a regression shows from one release to the
   next. The numbers depend on the host: compare them on one host.
+* `maplimit PAGES 120` (T-064): a child process writes twice to PAGES
+  anonymous pages with a free page between each two and huge pages off
+  (`MADV_NOHUGEPAGE`), so each page is a host mapping of its own in the
+  stub. `check.sh` sets PAGES to the host `vm.max_map_count` plus 4096.
+  The host refuses a mapping; the kernel must evict the host mappings of
+  the process and map the pages again (patches `linux-7.3.7/0027` and
+  `0028`, each UML target). The check fails when the child does not end
+  in 120 s (`UML_MAPLIMIT_S`) or ends on a signal. Without the patches the
+  child gets `SIGSEGV` after about 65,520 writes; a release kernel of the
+  report looped on the fault. A host limit above 80,000 needs more than
+  the 512 MiB of the guest: the check skips, and `UML_MAPLIMIT=require`
+  makes that a failure. The CI job of a UML target sets
+  `vm.max_map_count` to 65530 (the Linux default) and requires the check.
 
 `UML_EXTRA` adds words to the UML command line of the check, for example
 `UML_EXTRA=vdso_hostclock=off` or `UML_EXTRA=uml_spin=0`.

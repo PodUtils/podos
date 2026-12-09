@@ -13,7 +13,9 @@
 // the cost of a few operations, never fails) or "vdso" (the vDSO clocks
 // agree with the system call): bench.c, or "idle MS" (print a line and
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
-// never fails). "/init -exit" exits at once: the exec of the bench.
+// never fails) or "maplimit PAGES S" (scattered pages past the host
+// mapping limit make progress: umlmem.c). "/init -exit" exits at once:
+// the exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -46,6 +48,7 @@ static int exists(const char *path);
 int net_check(const char *ifname, const char *cidr, const char *peer);
 void bench_run(int ms);
 int vdso_check(void);
+int maplimit_check(long pages, int secs);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -338,6 +341,7 @@ static int list_check(void)
 	char line[320], a[256], b[64], c[64];
 	FILE *f = fopen("/checks", "r");
 	int bad = 0, ms;
+	long pages;
 
 	if (!f)
 		return -1;
@@ -359,6 +363,8 @@ static int list_check(void)
 			bench_run(ms > 0 ? ms : 1);
 		else if (strncmp(line, "vdso", 4) == 0)
 			ok = !vdso_check();
+		else if (sscanf(line, "maplimit %ld %d", &pages, &ms) == 2)
+			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "idle %d", &ms) == 1 && ms > 0) {
 			printf("podos-boot: idle %d ms\n", ms);
 			fflush(stdout);

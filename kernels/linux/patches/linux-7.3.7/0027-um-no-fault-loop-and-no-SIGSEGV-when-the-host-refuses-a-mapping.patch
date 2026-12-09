@@ -1,0 +1,166 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: no fault loop and no SIGSEGV when the host refuses a mapping
+
+Each guest page that is not next to its neighbour in physical memory is
+a host mapping of its own in the stub process. Past the host limit
+vm.max_map_count (65530 by default; a container cannot change it) the
+mmap() of the stub fails with ENOMEM. In seccomp mode the stub then
+reports SIGSYS with its error set, and userspace() read the error only
+for SIGTRAP: the error was lost, the PTEs said "mapped", and the access
+faulted again and again. In ptrace mode syscall_stub_flush() returned
+ENOMEM, and the kernel killed the guest process with SIGSEGV.
+
+Now ENOMEM from the host evicts each host mapping of the process (one
+munmap() of the range below TASK_SIZE) and resumes the process. A fault
+on a page whose PTE still allows the access then marks the PTE for a
+sync, and the page is mapped again on the way back to the process. The
+kernel logs one line at the first eviction: "UML: the host refused a
+mapping (vm.max_map_count?); evicting host mappings on demand". A working
+set above the host limit still faults often; THP (patch 0030) maps 2 MiB
+with one host mapping and keeps a guest below the limit.
+
+Origin: GitHub #36 (p15). podos changes: the ptrace-mode path (the same
+eviction for an ENOMEM of syscall_stub_flush(); the filter of patch 0026
+permits the munmap() of the stub code page); exit_turnstile() before
+each "continue" of the loop (p15 kept the turnstile mutex locked, and
+the next enter_turnstile() of the same thread waited for ever); and a
+full batch that failed in do_syscall_stub() before userspace() (seccomp
+mode passed the negative length to the stub, which ran nothing).
+
+Review: the eviction unmaps the whole range, also the pages that the
+host mapped before the failed call; each such page costs one more fault.
+The rest of the failed batch is dropped; its PTEs stay marked as synced,
+and patch 0028 maps them again on their first fault.
+
+Reproducer: kernels/linux/build.sh uml-smp all and uml all with the host
+vm.max_map_count at 65530. The maplimit check of the boot check writes
+to 69626 scattered pages twice. Without the patch the child process gets
+SIGSEGV after about 65520 writes (uml-smp and uml); with it the check
+passes.
+---
+ arch/um/kernel/trap.c           | 26 +++++++++++++++++
+ arch/um/os-Linux/skas/process.c | 52 ++++++++++++++++++++++++++++++---
+ 2 files changed, 74 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index 1776158..69cae25 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -207,6 +207,32 @@ retry:
+ 		pte = pte_offset_kernel(pmd, address);
+ 	} while (!pte_present(*pte));
+ 	err = 0;
++
++	/*
++	 * The host faulted although the guest mapping may already allow the
++	 * access: its host mapping is gone (evicted after ENOMEM from the
++	 * host, see userspace()). Map the page again on the way back.
++	 */
++	if (is_user) {
++		spinlock_t *ptl;
++
++		pmd = pmd_off(mm, address);
++		if (pmd_leaf(*pmd)) {
++			ptl = pmd_lockptr(mm, pmd);
++			spin_lock(ptl);
++			*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
++			spin_unlock(ptl);
++			um_tlb_mark_sync(mm, address & PMD_MASK, (address & PMD_MASK) + PMD_SIZE);
++		} else if (pmd_present(*pmd)) {
++			ptl = pte_lockptr(mm, pmd);
++			spin_lock(ptl);
++			pte = pte_offset_kernel(pmd, address);
++			if (pte_present(*pte))
++				*pte = pte_mkneedsync(*pte);
++			spin_unlock(ptl);
++			um_tlb_mark_sync(mm, address & PAGE_MASK, (address & PAGE_MASK) + PAGE_SIZE);
++		}
++	}
+ 	/*
+ 	 * The below warning was added in place of
+ 	 *	pte_mkyoung(); if (is_write) pte_mkdirty();
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index e35d805..2db29e0 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -654,6 +654,28 @@ static int unscheduled_userspace_iterations;
+ __thread int userspace_wait;
+ extern unsigned long tt_extra_sched_jiffies;
+ 
++/*
++ * The host refused a mapping of the last batch of stub calls (ENOMEM: the
++ * host limit vm.max_map_count, or host memory). Drop the rest of the
++ * batch and unmap each host mapping of the process. The PTEs still allow
++ * the access, so a fault on such a page is spurious and maps it again
++ * (handle_page_fault()): the process makes progress instead of a fault
++ * loop (seccomp mode) or a SIGSEGV (ptrace mode).
++ */
++static void evict_host_mappings(struct mm_id *mm_id)
++{
++	extern unsigned long task_size;
++	static int told;
++
++	if (!told) {
++		told = 1;
++		printk(UM_KERN_INFO "UML: the host refused a mapping (vm.max_map_count?); evicting host mappings on demand\n");
++	}
++	mm_id->syscall_data_len = 0;
++	mm_id->syscall_fd_num = 0;
++	unmap(mm_id, 0, task_size);
++}
++
+ void userspace(struct uml_pt_regs *regs)
+ {
+ 	int err, status, op;
+@@ -704,6 +726,13 @@ void userspace(struct uml_pt_regs *regs)
+ 		if (using_seccomp) {
+ 			struct stub_data *proc_data = (void *) mm_id->stack;
+ 
++			/* A full batch failed in do_syscall_stub() already */
++			if (mm_id->syscall_data_len == -ENOMEM) {
++				evict_host_mappings(mm_id);
++				exit_turnstile(mm_id);
++				continue;
++			}
++
+ 			err = set_stub_state(regs, proc_data, singlestepping());
+ 			if (err) {
+ 				printk(UM_KERN_ERR "%s - failed to set regs: %d",
+@@ -725,7 +754,19 @@ void userspace(struct uml_pt_regs *regs)
+ 
+ 			sig = proc_data->signal;
+ 
+-			if (sig == SIGTRAP && proc_data->err != 0) {
++			/*
++			 * The stub reports SIGSYS, not SIGTRAP, when a batch
++			 * fails before user code runs: check the error for each
++			 * signal.
++			 */
++			if (proc_data->err == -ENOMEM) {
++				proc_data->err = 0;
++				evict_host_mappings(mm_id);
++				/* the loop enters the turnstile again */
++				exit_turnstile(mm_id);
++				continue;
++			}
++			if (proc_data->err != 0) {
+ 				printk(UM_KERN_ERR "%s - Error flushing stub syscalls",
+ 				       __func__);
+ 				syscall_stub_dump_error(mm_id);
+@@ -763,10 +804,13 @@ void userspace(struct uml_pt_regs *regs)
+ 
+ 			/* Flush out any pending syscalls */
+ 			err = syscall_stub_flush(mm_id);
++			if (err == -ENOMEM) {
++				evict_host_mappings(mm_id);
++				/* the loop enters the turnstile again */
++				exit_turnstile(mm_id);
++				continue;
++			}
+ 			if (err) {
+-				if (err == -ENOMEM)
+-					report_enomem();
+-
+ 				printk(UM_KERN_ERR "%s - Error flushing stub syscalls: %d",
+ 					__func__, -err);
+ 				fatal_sigsegv();

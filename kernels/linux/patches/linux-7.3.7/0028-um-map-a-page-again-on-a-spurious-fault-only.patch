@@ -1,0 +1,89 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: map a page again on a spurious fault only
+
+Patch 0027 marks the PTE of each user fault for a sync, so that a page
+whose host mapping was evicted is mapped again. That also gives a host
+mmap() for each ordinary fault whose PTE handle_mm_fault() changed
+anyway. Now handle_page_fault() reads the PTE (or the huge PMD) before
+handle_mm_fault(): only when it was present and young, and for a write
+also writable and dirty, is the fault spurious, and only then does the
+kernel mark the PTE for a sync.
+
+Origin: GitHub #36 (p15b). podos applies it to each UML target after
+0027; it touches only arch/um/kernel/trap.c, which both modes use.
+
+Review: the check reads the page tables under the mmap read lock, as
+the code after handle_mm_fault() does. A huge PMD is read as one PTE
+(patch 0030).
+
+Reproducer: as for 0027 (the maplimit check of the boot check).
+---
+ arch/um/kernel/trap.c | 38 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index 69cae25..58b093e 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -137,9 +137,28 @@ fail:
+  * Note this is constrained to return 0, -EFAULT, -EACCES, -ENOMEM by
+  * segv().
+  */
++/* The PMD for address if every level above it exists, else NULL */
++static pmd_t *um_existing_pmd(struct mm_struct *mm, unsigned long address)
++{
++	pgd_t *pgd = pgd_offset(mm, address);
++	p4d_t *p4d;
++	pud_t *pud;
++
++	if (!pgd_present(*pgd))
++		return NULL;
++	p4d = p4d_offset(pgd, address);
++	if (!p4d_present(*p4d))
++		return NULL;
++	pud = pud_offset(p4d, address);
++	if (!pud_present(*pud))
++		return NULL;
++	return pmd_offset(pud, address);
++}
++
+ int handle_page_fault(unsigned long address, unsigned long ip,
+ 		      int is_write, int is_user, int *code_out)
+ {
++	bool spurious = false;
+ 	struct mm_struct *mm = current->mm;
+ 	struct vm_area_struct *vma;
+ 	pmd_t *pmd;
+@@ -174,6 +193,23 @@ retry:
+ 			goto out;
+ 	}
+ 
++	/*
++	 * A host fault on a page whose guest mapping already allowed the
++	 * access is spurious from the guest's view: its host mapping is gone
++	 * (evicted after ENOMEM from the host, see userspace()).
++	 */
++	if (is_user && (pmd = um_existing_pmd(mm, address))) {
++		if (pmd_leaf(*pmd)) {
++			pte_t huge = __pte(pmd_val(*pmd));
++
++			spurious = pte_young(huge) && (!is_write || (pte_write(huge) && pte_dirty(huge)));
++		} else if (pmd_present(*pmd)) {
++			pte = pte_offset_kernel(pmd, address);
++			spurious = pte_present(*pte) && pte_young(*pte) &&
++				   (!is_write || (pte_write(*pte) && pte_dirty(*pte)));
++		}
++	}
++
+ 	do {
+ 		vm_fault_t fault;
+ 
+@@ -213,7 +249,7 @@ retry:
+ 	 * access: its host mapping is gone (evicted after ENOMEM from the
+ 	 * host, see userspace()). Map the page again on the way back.
+ 	 */
+-	if (is_user) {
++	if (spurious) {
+ 		spinlock_t *ptl;
+ 
+ 		pmd = pmd_off(mm, address);
