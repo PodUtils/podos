@@ -6508,7 +6508,7 @@ kernels/linux/build.sh tcg-arm64 all
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6539,3 +6539,14 @@ riscv64, powerpc64le, s390x, loongarch64) takes seconds.
 ```sh
 sh scripts/check.sh boot   # six triples build; a planted x86 asm line fails it
 ```
+
+## Done
+
+2026-12-09. Step 1: `scripts/check.sh boot` builds `/init` of the boot
+check for the six triples (x86_64, aarch64, riscv64, powerpc64le, s390x,
+loongarch64) with the pinned zig, `-static -Os -Werror`. It takes the file
+list from the `"$zig" cc` line of `kernels/linux/boot/check.sh`. The zig is
+`$PODOS_WORK/tools/zig/zig` (default `.work/linux`); when it is absent, the
+check prints one skip line and passes. All current files build without a
+warning. A planted x86 `asm` line makes the check fail and name each
+triple but x86_64. Step 2 (the zig in `ci.yml`) stays open.

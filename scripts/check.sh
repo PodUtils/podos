@@ -3,7 +3,7 @@
 # The gate of podos: the checks that CI runs on each push (ci.yml), and that
 # a session runs before a push. Each check prints one line per fault.
 #
-#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|commits|record] [REV...]
+#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1)
 #   shell    shellcheck (warning level) on each shell script
@@ -17,6 +17,9 @@
 #            (scripts/manifests-test.py: image manifests, set descriptors)
 #   seed     the table tests of the machine seed (images/boot/seed-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
+#   boot     /init of the boot check (kernels/linux/boot/check.sh) builds with
+#            the pinned zig, -static -Os -Werror, for each of six triples;
+#            skips when the zig is absent (PODOS_WORK, kernels/linux/build.sh)
 #   commits  .githooks/commit-msg --self-test, and --range REV... when REV
 #            is given (CI gives the pushed range)
 #   record   cargo todo check (TODO/RULES.md)
@@ -113,6 +116,26 @@ check_dropin() {
 	sh images/boot/dropin-test.sh >/dev/null || bad "the drop-in test failed (images/boot/dropin-test.sh)"
 }
 
+# The file list is that of the "$zig" cc line of check.sh, so that the two
+# never drift. A source that holds code of one architecture without an
+# #if fails here, for the triple named.
+check_boot() {
+	zig="${PODOS_WORK:-$root/.work/linux}/tools/zig/zig"
+	[ -x "$zig" ] || { echo "check: boot: skip: no pinned zig at $zig (kernels/linux/build.sh TARGET source installs it)"; return; }
+	b=kernels/linux/boot
+	files=$(sed -n 's|.*"\$zig" cc .* -o "\$dir/root/init" ||p' $b/check.sh | grep -o '"\$here/[^"]*"' | sed 's|"\$here/||; s|"$||')
+	[ -n "$files" ] || { bad "boot: no source file in the zig cc line of $b/check.sh"; return; }
+	tmp=$(mktemp -d) || { bad "boot: no temporary directory"; return; }
+	for t in x86_64 aarch64 riscv64 powerpc64le s390x loongarch64; do
+		srcs=""
+		for f in $files; do srcs="$srcs $b/$f"; done
+		# shellcheck disable=SC2086
+		"$zig" cc -target "$t-linux-musl" -static -Os -Werror -o "$tmp/init" $srcs >"$tmp/log" 2>&1 ||
+			{ head -n 5 "$tmp/log" >&2; bad "boot: $t-linux-musl: /init does not build"; }
+	done
+	rm -rf "$tmp"
+}
+
 check_commits() {
 	sh .githooks/commit-msg --self-test >/dev/null || bad "the self-test of .githooks/commit-msg failed"
 	if [ "$#" -gt 0 ]; then
@@ -128,7 +151,7 @@ check_record() {
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_dropin; check_commits "$@"; check_record ;;
+all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_dropin; check_boot; check_commits "$@"; check_record ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;
@@ -137,9 +160,10 @@ kernel) check_kernel ;;
 manifests) check_manifests ;;
 seed) check_seed ;;
 dropin) check_dropin ;;
+boot) check_boot ;;
 commits) check_commits "$@" ;;
 record) check_record ;;
-*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|commits|record] [REV...]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]" >&2; exit 64 ;;
 esac
 [ "$fail" = 0 ] && echo "check: $what: pass"
 exit "$fail"
