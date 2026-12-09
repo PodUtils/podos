@@ -1,0 +1,598 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: the fixes of a review: drain the stub pool, clean a reused stub, no host vDSO in ptrace mode, the CPU pairing
+
+An independent review of the series of GitHub #36 found these faults in
+the seccomp patches (0016 to 0033):
+
+1. A reboot executes UML again and kills no child. The stubs in the
+   pool of patch 0020 stay, and each holds the guest memory file of the
+   previous boot (FD 3 and its mappings). Now kill_off_processes()
+   first kills the pooled stubs (kill_off_stubs()) on a reboot, a
+   power-off and an exit.
+2. With seccomp=off on uml-smp (ptrace mode), the unmap of a new MM of
+   patch 0023 stopped at TASK_SIZE: the stubs kept the host [vdso],
+   [vvar] and [stack], and guest code runs in the stub in that mode.
+   Now the unmap stops at TASK_SIZE in seccomp mode only, the vDSO
+   clock is "system call" in ptrace mode, and start_userspace() gives
+   no host clock function in ptrace mode.
+3. A stub from the pool kept the last batch of the previous process
+   (syscall_data) and, in its signal frame, the siginfo and the
+   mcontext fields that set_stub_state() does not write (ERR, TRAPNO,
+   CR2, OLDMASK). Now stub_pool_get() clears the batch, and userspace()
+   clears the siginfo and those fields before the first resume
+   (stub_clear_reused()). The rest of the frame stays: the stub waits
+   on it.
+6. Two CPUs that ran the first start_userspace() at the same time could
+   both build the pairing table of patch 0033, or read it half built.
+7. Helper processes and threads (run_helper(), run_helper_thread(),
+   os_run_helper_thread()) that a pinned UML CPU thread starts inherit
+   its pin to one host CPU. Now the caller has the affinity of the
+   process around the clone.
+8. The spin default of patch 0022 did not count a cgroup v2 CPU quota.
+   Now cpu.max of the cgroup of the process and of each parent caps the
+   CPU count.
+
+Origin: GitHub #36, the review of 2026-12-09 and its patch
+"0034-um-seccomp-fixes-from-a-review-of-the-series.patch" (tested by the
+reviewer on podos main b74ca73, before podos patch 0034). Parts 4 and 9
+of it apply to each UML target: patch 0036. Part 5 is not taken.
+
+podos changes:
+- Part 1: with the drain of the review, 1 of 3 stubs still mapped the
+  memory file of the first boot after a reboot (the boot check below):
+  the stub of an MM that no task has, because another CPU keeps it as
+  its lazy active_mm. kill_off_processes() finds the stubs through the
+  tasks only. Now kill_off_stubs() also kills the stub of each MM on
+  mm_list. Under mm_list_lock it only sends SIGKILL (os_sigkill(): no
+  waitpid(), no change of the signal state, which
+  os_kill_ptraced_process() does) and sets the pid of each MM to -1
+  (dead), so that the loop over the tasks after it kills no pid that the
+  host gave again after a reap. After the lock it reaps the first 32
+  stubs; the others stay zombies with no mappings and no FDs. It frees
+  no stub data pages: on an exit it
+  runs in a host signal handler, which can interrupt the page allocator
+  on the same thread, and the process image goes anyway. The trylock of
+  mm_list_lock tries up to 100000 times, not one time: another CPU can
+  hold the lock for a short time during a reboot. The prototype is in
+  skas.h.
+- Part 2: start_userspace() also sets host_clock_gettime to 0 in ptrace
+  mode.
+- Part 6: the review made each later caller spin until the table was
+  built. That spin can last for ever: printk() in pair_init() can
+  schedule (PREEMPT_VOLUNTARY), and a task on the same UML CPU then spins
+  with no preemption point. Now one caller builds the table with a local
+  count and publishes it with a release store of pair_n; the readers use
+  an acquire load (pair_on()). A caller that comes before the
+  publication pins nothing; a later resume pins.
+- Part 8: the review read /sys/fs/cgroup/cpu.max only. That is the cgroup
+  of the process only in a cgroup namespace; outside one, it is the root,
+  which has no cpu.max. Now the path is from the "0::" line of
+  /proc/self/cgroup, and each parent counts. strtol(), not sscanf()
+  (the UML kernel also defines sscanf()). The buffers are on the heap
+  and cpu_quota_cap() is not inlined: start_userspace() runs on a kernel
+  stack (clang warned of a 2392-byte frame).
+- New: the CPU 0 thread of patch 0033 is pinned to one host CPU, and a
+  reboot executes UML from it: the next boot inherited that pin, saw one
+  host CPU, and ran without pairing and without spinning. Now
+  os_pair_restore() gives the thread the affinity of the process before
+  the exec.
+- Part 5 is not taken: it added IPI_SIGNAL to the sa_mask of the other
+  UML signal handlers. That defers an IPI until the host handler
+  returns, and the timer handler runs softirqs. A CPU that holds a lock
+  with spin_lock_bh() and waits in smp_call_function() for this CPU then
+  deadlocks with a softirq here that takes the same lock; native x86
+  takes hard interrupts in softirqs. The nesting that part 5 stops is one
+  level deep (the IPI handler blocks each signal) on the THREAD_SIZE
+  signal stack, as a hard interrupt nests on a softirq on native x86.
+
+Review: kill_off_stubs() also kills the stubs of MMs that tasks still
+use, before the loop of kill_off_processes() over the tasks, which then
+finds pid -1 and kills nothing. A CPU that resumes such an MM during the
+reboot sees a dead stub, as with the loop before. When the 100000
+trylocks fail, the stubs stay, as before this patch. stub_clear_reused() runs once per reused stub, before
+set_stub_state(), on a frame that the stub wrote (si_offset and
+mctx_offset are checked against the signal stack). The helper widening
+uses the CPU of the calling thread, which does not change between the
+two calls: a host clone() does not schedule in UML.
+
+Reproducer: kernels/linux/build.sh uml-smp all. The boot check reboots
+the guest once (init.c "reboot"): after the reboot no stub may map the
+memory file of the first boot, and the pairing must be "on" for as many
+CPUs as in the first boot. Without this patch 9 of 11 stubs mapped the
+old memory file, and the second boot said "UML CPU pinning: off". With "UML_EXTRA=seccomp=off ncpus=1" the check runs
+uml-smp in ptrace mode, and no stub may map [vdso], [vvar] or [stack].
+---
+ arch/um/include/shared/os.h             |    6 +
+ arch/um/include/shared/skas/skas.h      |    1 
+ arch/um/include/shared/skas/stub-data.h |    2 
+ arch/um/kernel/reboot.c                 |    3 
+ arch/um/kernel/skas/mmu.c               |   59 +++++++++
+ arch/um/kernel/time.c                   |    2 
+ arch/um/os-Linux/helper.c               |    6 +
+ arch/um/os-Linux/main.c                 |    1 
+ arch/um/os-Linux/skas/process.c         |  202 ++++++++++++++++++++++++++++---
+ 9 files changed, 263 insertions(+), 19 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -259,6 +259,12 @@ extern void mark_sigio_pending(void);
+ /* main.c */
+ extern void os_hard_exit(int code) __attribute__ ((noreturn));
+ 
++/* skas/process.c */
++extern void os_sigkill(int pid);
++extern void os_pair_unpin_begin(void);
++extern void os_pair_unpin_end(void);
++extern void os_pair_restore(void);
++
+ /* util.c */
+ extern void stack_protections(unsigned long address);
+ extern int raw(int fd);
+diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
+--- a/arch/um/include/shared/skas/skas.h
++++ b/arch/um/include/shared/skas/skas.h
+@@ -17,5 +17,6 @@ extern struct mm_id *current_mm_id(void)
+ extern void current_mm_sync(void);
+ void initial_jmpbuf_lock(void);
+ void initial_jmpbuf_unlock(void);
++void kill_off_stubs(void);
+ 
+ #endif
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -96,6 +96,8 @@ struct stub_data {
+ 	unsigned int spin_misses;
+ 	/* the host's __vdso_clock_gettime in this stub (0: none); the guest vDSO calls it */
+ 	unsigned long host_clock_gettime;
++	/* taken from the pool: clear what the previous process left, then resume */
++	unsigned int from_pool;
+ 	unsigned int futex;
+ 	int signal;
+ 	unsigned short si_offset;
+diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
+--- a/arch/um/kernel/reboot.c
++++ b/arch/um/kernel/reboot.c
+@@ -25,6 +25,9 @@ static void kill_off_processes(void)
+ 	struct task_struct *p;
+ 	int pid;
+ 
++	/* each stub, the stubs without a task too; their pids become -1 */
++	kill_off_stubs();
++
+ 	read_lock(&tasklist_lock);
+ 	for_each_process(p) {
+ 		struct task_struct *t;
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -61,9 +61,64 @@ static bool stub_pool_get(struct mm_id *
+ 	sd->syscall_data_len = 0;
+ 	sd->restart_wait = 0;
+ 	sd->sleep_hint = 0;
++	/*
++	 * Nothing of the last batch of the previous process. The signal stack
++	 * holds the live frame that the pooled stub waits on: userspace()
++	 * clears its siginfo and the mcontext fields that set_stub_state()
++	 * does not write, before the first resume.
++	 */
++	memset(sd->syscall_data, 0, sizeof(sd->syscall_data));
++	sd->from_pool = 1;
+ 	return true;
+ }
+ 
++/*
++ * Kill each stub before a reboot or an exit: a reboot executes UML again,
++ * which kills no child, and each stub maps the guest memory file and holds
++ * it (FD 3). kill_off_processes() finds the stubs through the tasks only;
++ * the pooled stubs and the stub of an MM that a CPU keeps as its lazy
++ * active_mm have no task. Under the lock only SIGKILL, and the pid of each
++ * MM becomes -1 (dead), so that no later kill reaches a pid that the host
++ * gave again. The first 32 are reaped after the lock: no zombies in the
++ * next boot.
++ *
++ * This also runs on the exit paths in a host signal handler, which can
++ * interrupt a holder of mm_list_lock on this thread: a bounded trylock,
++ * and the stub data pages are not freed (the process image goes).
++ */
++void kill_off_stubs(void)
++{
++	struct mm_context *ctx;
++	unsigned long flags;
++	int pids[32], n = 0, tries = 0;
++
++	while (!spin_trylock_irqsave(&mm_list_lock, flags)) {
++		if (++tries > 100000)
++			return;
++		cpu_relax();
++	}
++	list_for_each_entry(ctx, &mm_list, list) {
++		if (ctx->id.pid <= 0)
++			continue;
++		os_sigkill(ctx->id.pid);
++		if (n < ARRAY_SIZE(pids))
++			pids[n++] = ctx->id.pid;
++		ctx->id.pid = -1;
++	}
++	while (stub_pool_n) {
++		struct mm_id *id = &stub_pool[--stub_pool_n];
++
++		os_sigkill(id->pid);
++		os_close_file(id->sock);
++		if (id->pid > 0 && n < ARRAY_SIZE(pids))
++			pids[n++] = id->pid;
++	}
++	spin_unlock_irqrestore(&mm_list_lock, flags);
++
++	while (n)
++		os_kill_ptraced_process(pids[--n], 1);
++}
++
+ /* Called with mm_list_lock held */
+ static bool stub_pool_put(struct mm_id *id)
+ {
+@@ -136,8 +191,10 @@ int init_new_context(struct task_struct
+ 	 * Ensure the new MM is clean and nothing unwanted is mapped. The
+ 	 * guest range ends at TASK_SIZE: above it the stub keeps what the
+ 	 * host mapped for it, its vDSO among them (the guest vDSO calls it).
++	 * Only in seccomp mode: in ptrace mode (seccomp=off) nothing of the
++	 * host stays mapped, as without the host vDSO.
+ 	 */
+-	unmap(new_id, 0, TASK_SIZE);
++	unmap(new_id, 0, using_seccomp ? TASK_SIZE : STUB_START);
+ 
+ 	return 0;
+ 
+diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
+--- a/arch/um/kernel/time.c
++++ b/arch/um/kernel/time.c
+@@ -967,7 +967,7 @@ static void __init um_timer_init(void)
+ #ifdef CONFIG_GENERIC_GETTIMEOFDAY
+ 	vdso_k_arch_data->host_clock_gettime =
+ 		STUB_DATA + offsetof(struct stub_data, host_clock_gettime);
+-	if (time_travel_mode == TT_MODE_OFF && um_vdso_hostclock &&
++	if (using_seccomp && time_travel_mode == TT_MODE_OFF && um_vdso_hostclock &&
+ 	    os_host_clock_in_vdso())
+ 		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
+ 	pr_info("vDSO clock: %s\n",
+diff --git a/arch/um/os-Linux/helper.c b/arch/um/os-Linux/helper.c
+--- a/arch/um/os-Linux/helper.c
++++ b/arch/um/os-Linux/helper.c
+@@ -73,7 +73,9 @@ int run_helper(void (*pre_exec)(void *),
+ 	data.fd = fds[1];
+ 	data.buf = __uml_cant_sleep() ? uml_kmalloc(PATH_MAX, UM_GFP_ATOMIC) :
+ 					uml_kmalloc(PATH_MAX, UM_GFP_KERNEL);
++	os_pair_unpin_begin();
+ 	pid = clone(helper_child, (void *) sp, CLONE_VM, &data);
++	os_pair_unpin_end();
+ 	if (pid < 0) {
+ 		ret = -errno;
+ 		printk(UM_KERN_ERR "run_helper : clone failed, errno = %d\n",
+@@ -131,7 +133,9 @@ int run_helper_thread(int (*proc)(void *
+ 		return -ENOMEM;
+ 
+ 	sp = stack + UM_KERN_PAGE_SIZE;
++	os_pair_unpin_begin();
+ 	pid = clone(proc, (void *) sp, flags, arg);
++	os_pair_unpin_end();
+ 	if (pid < 0) {
+ 		err = -errno;
+ 		printk(UM_KERN_ERR "run_helper_thread : clone failed, "
+@@ -196,7 +200,9 @@ int os_run_helper_thread(struct os_helpe
+ 		return err;
+ 	}
+ 
++	os_pair_unpin_begin();
+ 	err = pthread_create(&td->handle, NULL, routine, arg);
++	os_pair_unpin_end();
+ 
+ 	if (sigprocmask(SIG_SETMASK, &oset, NULL) < 0)
+ 		panic("Failed to restore the signal mask: %d", errno);
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -203,6 +203,7 @@ int __init main(int argc, char **argv, c
+ 	os_info("\n");
+ 	/* Reboot */
+ 	if (ret) {
++		os_pair_restore();
+ 		execvp(new_argv[0], new_argv);
+ 		perror("Failed to exec kernel");
+ 		ret = 1;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -9,6 +9,7 @@
+ #include <stdbool.h>
+ #include <unistd.h>
+ #include <sched.h>
++#include <signal.h>
+ #include <errno.h>
+ #include <string.h>
+ #include <fcntl.h>
+@@ -22,6 +23,7 @@
+ #include <init.h>
+ #include <kern_util.h>
+ #include <mem.h>
++#include <um_malloc.h>
+ #include <os.h>
+ #include <ptrace_user.h>
+ #include <registers.h>
+@@ -504,30 +506,169 @@ __uml_setup("uml_pin=", uml_pin_setup,
+ "    their own (default: when the host has two CPUs per UML CPU).\n\n"
+ );
+ 
++/* The affinity set of the process before any pin (pair_saved_n bytes) */
++static unsigned long pair_saved[16];
++static long pair_saved_n;
++
++/* set in a UML CPU thread once pair_pin_self() pinned it */
++static __thread int pair_pinned;
++
++/*
++ * The table is published by the release store of pair_n, so a CPU thread
++ * that reads pair_n != 0 (acquire) also sees the table. A thread that comes
++ * before the publication sees 0 and pins nothing yet; it pins at a later
++ * resume.
++ */
++static int pair_on(void)
++{
++	return __atomic_load_n(&pair_n, __ATOMIC_ACQUIRE);
++}
++
++/* Called once, by the first start_userspace() in seccomp mode */
+ static void pair_init(void)
+ {
+ 	unsigned long mask[16] = { 0 };
+ 	long n;
+-	int c;
++	int c, k = 0;
+ 
+-	pair_n = 0;
+ 	if (uml_pin == 0) {
+ 		printk(UM_KERN_INFO "UML CPU pinning: off (uml_pin=0)\n");
+ 		return;
+ 	}
+ 	/* raw: glibc's wrappers clear the tail of the set, which faults here */
+ 	n = syscall(__NR_sched_getaffinity, 0, sizeof(mask), mask);
+-	for (c = 0; c < (int)(n * 8) && pair_n < 2 * uml_ncpus; c++)
++	for (c = 0; c < (int)(n * 8) && k < 2 * uml_ncpus; c++)
+ 		if (mask[c / 64] & (1UL << (c % 64)))
+-			pair_cpu[pair_n++] = c;
+-	if (pair_n < 2 * uml_ncpus) {
+-		pair_n = 0;
++			pair_cpu[k++] = c;
++	if (k < 2 * uml_ncpus) {
+ 		printk(UM_KERN_INFO "UML CPU pinning: off (fewer than 2 host CPUs for each UML CPU)\n");
+ 		return;
+ 	}
++	memcpy(pair_saved, mask, sizeof(mask));
++	pair_saved_n = n;
+ 	for (c = 0; c < uml_ncpus; c++)
+ 		printk(UM_KERN_INFO "UML CPU pinning: on, UML CPU %d on host CPU %d, its stubs on host CPU %d\n",
+ 		       c, pair_cpu[2 * c], pair_cpu[2 * c + 1]);
++	__atomic_store_n(&pair_n, k, __ATOMIC_RELEASE);
++}
++
++/*
++ * Around the creation of a helper process or thread by a pinned UML CPU
++ * thread: the helper would inherit the pin to one host CPU. Widen the caller
++ * to the set of the process meanwhile.
++ */
++void os_pair_unpin_begin(void)
++{
++	if (pair_pinned)
++		syscall(__NR_sched_setaffinity, 0, pair_saved_n, pair_saved);
++}
++
++void os_pair_unpin_end(void)
++{
++	unsigned long mask[16] = { 0 };
++	int cpu;
++
++	if (!pair_pinned)
++		return;
++	cpu = pair_cpu[2 * uml_curr_cpu()];
++	mask[cpu / 64] = 1UL << (cpu % 64);
++	syscall(__NR_sched_setaffinity, 0, sizeof(mask), mask);
++}
++
++/* SIGKILL to a stub, nothing else: callers can hold a spinlock */
++void os_sigkill(int pid)
++{
++	if (pid > 0)
++		kill(pid, SIGKILL);
++}
++
++/*
++ * Before the exec of a reboot: the next boot inherits the affinity of this
++ * thread (CPU 0, pinned to one host CPU), and would then see one host CPU.
++ */
++void os_pair_restore(void)
++{
++	if (pair_on())
++		syscall(__NR_sched_setaffinity, 0, pair_saved_n, pair_saved);
++}
++
++/* Read a small file into buf (NUL-terminated); the length, or -1 */
++static int read_small(const char *path, char *buf, int size)
++{
++	int fd = open(path, O_RDONLY | O_CLOEXEC);
++	int r;
++
++	if (fd < 0)
++		return -1;
++	r = read(fd, buf, size - 1);
++	close(fd);
++	if (r < 0)
++		return -1;
++	buf[r] = 0;
++	return r;
++}
++
++/*
++ * A cgroup v2 CPU quota caps the CPUs that the process may use: cpu.max
++ * ("QUOTA PERIOD", or "max PERIOD") of its cgroup and of each parent. The
++ * path is from the "0::" line of /proc/self/cgroup ("/" in a cgroup
++ * namespace, where the root of /sys/fs/cgroup is the cgroup of the process).
++ * The buffers are on the heap: this runs on a kernel stack.
++ */
++#define CG_MAX 1024
++static noinline long cpu_quota_cap(long cpus)
++{
++	static const char root[] = "/sys/fs/cgroup";
++	char *cg, *path, *p, *e, val[64];
++	size_t len;
++
++	cg = uml_kmalloc(2 * CG_MAX + sizeof(root) + 16, UM_GFP_KERNEL);
++	if (!cg)
++		return cpus;
++	path = cg + CG_MAX;
++	if (read_small("/proc/self/cgroup", cg, CG_MAX) <= 0)
++		goto out;
++	p = cg;
++	while (strncmp(p, "0::", 3)) {
++		p = strchr(p, '\n');
++		if (!p++)
++			goto out;
++	}
++	p += 3;
++	e = strchr(p, '\n');
++	if (e)
++		*e = 0;
++	len = strlen(p);
++	if (*p != '/')
++		goto out;
++	memcpy(path, root, sizeof(root) - 1);
++	memcpy(path + sizeof(root) - 1, p, len + 1);
++	len += sizeof(root) - 1;
++	while (path[len - 1] == '/')
++		path[--len] = 0;
++	for (;;) {
++		memcpy(path + len, "/cpu.max", sizeof("/cpu.max"));
++		if (read_small(path, val, sizeof(val)) > 0 && val[0] != 'm') {
++			long quota = strtol(val, &e, 10);
++			long period = *e == ' ' ? strtol(e + 1, NULL, 10) : 0;
++
++			if (quota > 0 && period > 0) {
++				long q = (quota + period - 1) / period;
++
++				if (q < cpus)
++					cpus = q;
++			}
++		}
++		path[len] = 0;
++		if (len <= sizeof(root) - 1)
++			break;
++		while (len > sizeof(root) - 1 && path[len] != '/')
++			len--;
++		path[len] = 0;
++	}
++out:
++	kfree(cg);
++	return cpus;
+ }
+ 
+ /* Pin a host thread or process to one host CPU */
+@@ -542,11 +683,9 @@ static void pair_pin(int pid, int cpu)
+ /* Pin the calling UML CPU thread (once per thread) */
+ static void pair_pin_self(void)
+ {
+-	static __thread int pinned;
+-
+-	if (pinned || !pair_n)
++	if (pair_pinned || !pair_on())
+ 		return;
+-	pinned = 1;
++	pair_pinned = 1;
+ 	pair_pin(0, pair_cpu[2 * uml_curr_cpu()]);
+ }
+ 
+@@ -555,7 +694,7 @@ static void pair_pin_stub(struct mm_id *
+ {
+ 	int cpu = uml_curr_cpu();
+ 
+-	if (!pair_n || mm_id->pair_cpu == cpu + 1)
++	if (!pair_on() || mm_id->pair_cpu == cpu + 1)
+ 		return;
+ 	mm_id->pair_cpu = cpu + 1;
+ 	pair_pin(mm_id->pid, pair_cpu[2 * cpu + 1]);
+@@ -625,10 +764,13 @@ int start_userspace(struct mm_id *mm_id)
+ 		{
+ 			static int paired;
+ 
+-			if (!paired) {
+-				paired = 1;
++			/*
++			 * One caller builds the table. The others do not wait:
++			 * a wait can spin for ever on the UML CPU of a builder
++			 * that was switched out (printk() can schedule).
++			 */
++			if (!__atomic_exchange_n(&paired, 1, __ATOMIC_RELAXED))
+ 				pair_init();
+-			}
+ 		}
+ 		if (uml_spin == ~0U) {
+ 			long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+@@ -642,6 +784,7 @@ int start_userspace(struct mm_id *mm_id)
+ 			if (syscall(__NR_sched_getaffinity, 0, sizeof(allowed),
+ 				    &allowed) > 0)
+ 				cpus = CPU_COUNT(&allowed);
++			cpus = cpu_quota_cap(cpus);
+ 
+ 			/*
+ 			 * Spin unless the host has fewer CPUs than UML: measured
+@@ -699,10 +842,12 @@ int start_userspace(struct mm_id *mm_id)
+ 
+ 	/*
+ 	 * The guest vDSO calls the host vDSO of the stub. Only the range from
+-	 * TASK_SIZE to the stub pages stays mapped for the stub, and the host
+-	 * vDSO puts its data pages below its code: else use the system call.
++	 * TASK_SIZE to the stub pages stays mapped for the stub (seccomp mode
++	 * only), and the host vDSO puts its data pages below its code: else
++	 * use the system call.
+ 	 */
+-	if (proc_data->host_clock_gettime < task_size + HOST_VDSO_GAP ||
++	if (!using_seccomp ||
++	    proc_data->host_clock_gettime < task_size + HOST_VDSO_GAP ||
+ 	    proc_data->host_clock_gettime >= STUB_START)
+ 		proc_data->host_clock_gettime = 0;
+ 
+@@ -732,6 +877,27 @@ out_close:
+ 	return err;
+ }
+ 
++/*
++ * A stub from the pool: clear what the previous process left in the siginfo
++ * and in the mcontext fields that set_stub_state() does not write
++ * (rt_sigreturn ignores them). The rest of the frame stays: the stub waits
++ * on it, and set_stub_state() writes the registers.
++ */
++static void stub_clear_reused(struct stub_data *d)
++{
++	mcontext_t *mc = (void *)&d->sigstack[d->mctx_offset];
++
++	if (d->si_offset <= sizeof(d->sigstack) - sizeof(siginfo_t))
++		memset(&d->sigstack[d->si_offset], 0, sizeof(siginfo_t));
++	if (d->mctx_offset <= sizeof(d->sigstack) - sizeof(mcontext_t)) {
++		mc->gregs[REG_ERR] = 0;
++		mc->gregs[REG_TRAPNO] = 0;
++		mc->gregs[REG_CR2] = 0;
++		mc->gregs[REG_OLDMASK] = 0;
++	}
++	d->from_pool = 0;
++}
++
+ static int unscheduled_userspace_iterations;
+ 
+ /*
+@@ -823,6 +989,8 @@ void userspace(struct uml_pt_regs *regs)
+ 				continue;
+ 			}
+ 
++			if (proc_data->from_pool)
++				stub_clear_reused(proc_data);
+ 			err = set_stub_state(regs, proc_data, singlestepping());
+ 			if (err) {
+ 				printk(UM_KERN_ERR "%s - failed to set regs: %d",

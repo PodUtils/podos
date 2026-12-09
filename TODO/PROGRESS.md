@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 76 entries: 15 open, 6 partial, 0 blocked, 55 done.
+`TODO/INDEX.md` holds 77 entries: 14 open, 8 partial, 0 blocked, 55 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -51,35 +51,38 @@ each sibling issue addressed to podos, with its state.
    release proves it; steps 2 and 3 (the spread of the bench) stay.
 4. T-063 (P2, M2, partial): The memory file of UML goes to a tmpfs
    (patch 0034, the `tmpdir` check). A release proves it.
-5. T-074 (P1, M1): The fixes of the independent review of GitHub #36
-   (patch 0035 for `uml-smp`; the reboot drain of the stub pool).
-6. T-076 (P3, M2): The words `uml_spin=` and `uml_pin=` go on to the
-   init of the guest (with T-074, the same patches).
+5. T-074 (P1, M1, partial): The fixes of the independent review of GitHub
+   #36 (patches 0035 and 0036; the reboot and `seccomp=off` checks). A
+   release proves it.
+6. T-076 (P3, M2, partial): The boot words of UML do not go on to the init
+   of the guest (the `noarg` check). A release proves it.
 7. T-067 (P1, M1): A TLB flush of SMP UML does not reach the stubs on
    other UML CPUs (GitHub #39): a sharper test, then an IPI flush.
-8. T-072 (P2, M1, partial): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge
+8. T-077 (P2, M2): `user_page()` of UML uses a guest page with no
+    reference (from the review of T-074).
+9. T-072 (P2, M1, partial): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge
    VLAN filtering in the kernels (GitHub #42). A release proves it.
-9. T-068 (P2, M1): The FD 3 of the seccomp stub: the note and a narrower
+10. T-068 (P2, M1): The FD 3 of the seccomp stub: the note and a narrower
    filter (GitHub #40).
-10. T-069 (P2, M1): Free page reporting of a UML guest (GitHub #41).
-11. T-075 (P2, M2): docker.service does not finish its start under UML
+11. T-069 (P2, M1): Free page reporting of a UML guest (GitHub #41).
+12. T-075 (P2, M2): docker.service does not finish its start under UML
     when the host CPUs are busy.
-12. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
-13. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
-14. T-071 (P3, M1): The rest of the UML backlog of GitHub #41.
-15. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
+13. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
+14. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
+15. T-071 (P3, M1): The rest of the UML backlog of GitHub #41.
+16. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
     rules and the note are in; the root size or an Incus layer stays.
-16. T-020 (P2, M3): A post-quantum co-signature of the release
+17. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-17. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+18. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-18. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+19. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-19. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+20. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-20. T-038 (P3, M2): The operator items of the host image layer. It waits
+21. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-21. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+22. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 

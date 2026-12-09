@@ -5456,7 +5456,7 @@ Prove (no image build and no boot ran).
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5502,6 +5502,49 @@ three host mappings, and agent-box with Docker `running`. Patch number
 kernels/linux/build.sh uml-smp all       # the boot check passes
 UML_EXTRA=seccomp=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
 ```
+
+## Done
+
+2026-12-09, on the local branch `t074` (no release yet).
+
+* Patch `linux-7.3.7/0035` (`uml-smp`, `uml-smp-bbr3`): parts 1, 2, 3,
+  6, 7 and 8 of the review, with podos fixes. Patch `0036` (each UML
+  target): parts 4 and 9. Part 5 (the IPI signal in the `sa_mask` of
+  the other handlers) is not taken: it can deadlock a CPU that waits in
+  `smp_call_function()` for a softirq that the timer handler runs. The
+  headers of the patches give the verdict of each part.
+* Faults that the review did not find, fixed in `0035`: after a reboot,
+  1 of 3 stubs still mapped the old memory file with the drain of the
+  review (the stub of a lazy `active_mm`, which no task has); the next
+  boot inherited the pin of CPU 0 to one host CPU and said
+  `UML CPU pinning: off`; the pairing table of the review made later
+  callers spin, which can last for ever; `cpu.max` was read at the root
+  of `/sys/fs/cgroup` only; `cpu_quota_cap()` put 2392 bytes on a
+  kernel stack.
+* `0032`: `sha256_blocks_phe()` is `__maybe_unused`; no `unused
+  function` warning in the builds of `uml` and `uml-smp`.
+* The boot check of each UML target reboots the guest once (`init.c`
+  `reboot DIR`, a hostfs mark) and fails when a stub maps the memory
+  file of the first boot, or when the pairing differs after the reboot.
+  In ptrace mode it fails when a stub maps `[vdso]`, `[vvar]` or
+  `[stack]`. `UML_EXTRA="seccomp=off ncpus=1"` runs `uml-smp` in ptrace
+  mode.
+* `build.sh TARGET all` passed: `uml-smp` ("reboot: 2 stubs; ... stubs
+  of the first boot: none", 7 s), `uml` (20 s, "ptrace mode: host
+  mappings in the stubs: none"), `uml-smp-bbr3` (7 s, no stub of the first boot).
+  `UML_EXTRA="seccomp=off ncpus=1" check.sh uml-smp` passed: "vDSO
+  clock: system call", "host mappings in the stubs: none".
+* Without the fixes (a `uml-smp` kernel with `0033`, before `0034`):
+  the reboot check failed with 9 of 11 stubs on the memory file of the
+  first boot and `UML CPU pinning: off` in the second boot; with
+  `seccomp=off ncpus=1` it failed with `[vdso]` and `[vvar]` in the
+  stub.
+* Bench of `uml-smp` (one boot each, this host): `syscall_getppid` 1.7
+  to 4.8 us, `clock_gettime` 54 ns, `fork_wait` 0.19 to 0.24 ms,
+  `pointer_chase_64m` 117 to 131 ns: within the spread of earlier runs.
+* Not verified: the helper widening (part 7) and the `cpu.max` walk
+  (part 8) on a host with a quota; part 3 has no check. T-077 records a
+  fault of `user_page()` that `0036` does not fix.
 
 
 
@@ -5563,7 +5606,7 @@ T-063 (one boot, 240 s) can be this fault with other work on the host.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5589,4 +5632,70 @@ return without `*add = 0`. `set_uml_dir()` and `uml_tmpdir=` (patch
 ```sh
 UML_EXTRA="uml_spin=0 uml_pin=0" kernels/linux/build.sh uml-smp boot
 # the console log has no line "Unknown kernel command line parameters"
+```
+
+## Done
+
+2026-12-09, on the local branch `t074` (no release yet).
+
+* `*add = 0` in `uml_spin_setup()` (patch `0017`),
+  `um_vdso_hostclock_setup()` (`0023`) and `uml_pin_setup()` (`0033`),
+  in the patches that add them. `uml_tmpdir=` (`0034`), `seccomp=`,
+  `ncpus=` and `uml_dir=` set it already.
+* The boot check gives `uml-smp` and `uml-smp-bbr3` the words
+  `uml_pin=1 uml_spin=auto vdso_hostclock=on` (the defaults), and
+  `/init` checks `noarg uml_` (each UML target) and `noarg
+  vdso_hostclock`: no word of its argv or environment may start with
+  them (the kernel gives a word with `=` to init as a variable).
+* Without the fix (the `uml-smp` build of T-074): the check failed with
+  `noarg: init got "uml_pin=1"`, `"uml_spin=auto"` and
+  `"vdso_hostclock=on"`. With it: `build.sh uml-smp all` passed (7 s),
+  `build.sh uml all` passed (20 s, `uml_dir=` checked), and
+  `UML_EXTRA="uml_spin=0 uml_pin=0" check.sh uml-smp` passed with
+  `UML CPU pinning: off (uml_pin=0)` and no line `Unknown kernel command
+  line parameters`. `uml-smp-bbr3`: the source and config steps passed.
+
+
+# T-077: user_page() of UML uses a guest page with no reference
+
+**Source:** the review of patch 0036 (T-074, 2026-12-09)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`user_page()` in `arch/um/kernel/skas/uaccess.c` finds the page of a
+guest address from the page tables, with no lock of the MM and no page
+reference. `do_op_one_page()` then copies to or from that page. On SMP
+(`uml-smp`), a second thread of the same guest process can `munmap()`
+the range on another CPU between the lookup and the copy: the page goes
+back to the allocator, and the kernel copies into a page that has a new
+owner. A THP collapse or split (patch `0030`) can also free the PTE
+table that the lookup read.
+
+## Premise
+
+Read on 2026-12-09 in the tree of `uml-smp` (Linux 7.3.7 with patches
+`0002` to `0036`): `user_page()` and `maybe_map()` take no reference;
+`buffer_op()` holds no `mmap_lock`. Not reproduced. Upstream UML has the
+same code; podos patches `0029` and `0030` keep it.
+
+## Approach
+
+1. Write a guest test: one thread `read()`s a file into a buffer in a
+   loop, a second thread `munmap()`s and `mmap()`s the buffer; a third
+   process checks its own pages for foreign data.
+2. Take a reference in `user_page()` (`try_get_page()` on a page read
+   under RCU, as lockless GUP does) and drop it after the copy, or take
+   `mmap_read_lock()` around `buffer_op()`.
+3. Measure the `syscall_getppid` and `page_fault` lines of the bench
+   before and after.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the new guest test passes
 ```

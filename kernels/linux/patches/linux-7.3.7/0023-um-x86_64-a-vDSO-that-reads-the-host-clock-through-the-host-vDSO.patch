@@ -411,7 +411,7 @@ index b344a36..08beadf 100644
  #include <linux/um_timetravel.h>
  #include <shared/init.h>
  
-@@ -904,6 +907,23 @@ static u64 timer_read(struct clocksource *cs)
+@@ -904,6 +907,24 @@ static u64 timer_read(struct clocksource *cs)
  	return os_nsecs() / TIMER_MULTIPLIER;
  }
  
@@ -420,6 +420,7 @@ index b344a36..08beadf 100644
 +
 +static int __init um_vdso_hostclock_setup(char *line, int *add)
 +{
++	*add = 0;
 +	um_vdso_hostclock = !(line[0] == '0' || line[0] == 'n' ||
 +			      !strcmp(line, "off"));
 +	return 0;

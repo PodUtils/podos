@@ -8,7 +8,8 @@ lib/crc and lib/crypto. cpu_has_xfeatures() answers from the CPU flags
 that UML read from the host: the host lists a feature only when it
 enabled its state component. poly1305 uses AVX2, not AVX-512 (UML does
 not know the host CPU model), and sha256 does not use the Zhaoxin PHE
-code (UML does not know the CPU family).
+code (UML does not know the CPU family); the PHE function is
+__maybe_unused on UML.
 
 Origin: GitHub #36 (p14). The report measured ext4 metadata create 1.7
 times and unlink 2.9 times faster, and checksums written by the SIMD code
@@ -37,8 +38,8 @@ made with mkfs.ext4, and e2fsck of the host must find no fault in it.
  lib/crypto/Kconfig               | 18 ++++++++----
  lib/crypto/Makefile              | 50 +++++++++++++++++---------------
  lib/crypto/x86/poly1305.h        |  5 ++++
- lib/crypto/x86/sha256.h          |  2 ++
- 8 files changed, 104 insertions(+), 39 deletions(-)
+ lib/crypto/x86/sha256.h          |  6 ++++--
+ 8 files changed, 106 insertions(+), 41 deletions(-)
  create mode 100644 arch/um/include/asm/fpu/xstate.h
 
 diff --git a/arch/um/include/asm/fpu/api.h b/arch/um/include/asm/fpu/api.h
@@ -534,6 +535,17 @@ diff --git a/lib/crypto/x86/sha256.h b/lib/crypto/x86/sha256.h
 index 0ee69d8..e671ba8 100644
 --- a/lib/crypto/x86/sha256.h
 +++ b/lib/crypto/x86/sha256.h
+@@ -32,8 +32,8 @@ DEFINE_X86_SHA256_FN(sha256_blocks_avx2, sha256_transform_rorx);
+ DEFINE_X86_SHA256_FN(sha256_blocks_ni, sha256_ni_transform);
+ 
+ #define PHE_ALIGNMENT 16
+-static void sha256_blocks_phe(struct sha256_block_state *state,
+-			      const u8 *data, size_t nblocks)
++static __maybe_unused void sha256_blocks_phe(struct sha256_block_state *state,
++					     const u8 *data, size_t nblocks)
+ {
+ 	/*
+ 	 * On Zhaoxin processors, XSHA256 requires the %rdi register
 @@ -100,10 +100,12 @@ static void sha256_mod_init_arch(void)
  	if (boot_cpu_has(X86_FEATURE_SHA_NI)) {
  		static_call_update(sha256_blocks_x86, sha256_blocks_ni);

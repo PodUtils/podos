@@ -15,8 +15,11 @@
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
 // never fails) or "maplimit PAGES S" (scattered pages past the host
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
-// ext4 on DEV: umlmem.c). "/init -exit" exits at once: the exec of the
-// bench.
+// ext4 on DEV: umlmem.c) or "noarg PREFIX" (no word of the argv or the
+// environment of init starts with PREFIX) or "reboot DIR" (the first boot
+// starts 12 processes, ends them, and reboots; the hostfs directory DIR
+// holds the mark of the second boot). "/init -exit" exits at once: the
+// exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -39,13 +42,15 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "kcheck.h"
 
 static const char *fs[] = {"9p", "virtiofs", "ext4", "overlay", "squashfs", "erofs", "tmpfs", "fuse", "cgroup2",
 			   NULL};
 static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_console",
 			    "vmw_vsock_virtio_transport", NULL};
 
-static int exists(const char *path);
+extern char **environ;
+static char **init_argv;
 int net_check(const char *ifname, const char *cidr, const char *peer);
 void bench_run(int ms);
 int vdso_check(void);
@@ -126,7 +131,7 @@ static int has_drv(const char *want)
 	return exists(path);
 }
 
-static int exists(const char *path)
+int exists(const char *path)
 {
 	struct stat st;
 
@@ -165,7 +170,6 @@ static int host_check(void)
 	return bad ? -1 : 1;
 }
 
-static int file_has(const char *path, const char *want);
 
 // With /need-pci: 1 when /sys/bus/pci/devices lists no virtio device.
 static int pci_check(void)
@@ -190,118 +194,6 @@ static int pci_check(void)
 		closedir(d);
 	printf("podos-boot: pci: %d devices, %d virtio\n", n, virtio);
 	return virtio == 0;
-}
-
-static int file_has(const char *path, const char *want)
-{
-	char buf[256];
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof(buf) - 1);
-
-	if (fd >= 0)
-		close(fd);
-	buf[n < 0 ? 0 : n] = 0;
-	return strstr(buf, want) != NULL;
-}
-
-// 1 when bpf(2) cannot query the BPF_CGROUP_DEVICE programs of the root
-// cgroup (no BPF_SYSCALL: ENOSYS; no CGROUP_BPF: EINVAL).
-static int bpf_check(void)
-{
-	union bpf_attr a;
-	int fd, r;
-
-	mkdir("/sys/fs/cgroup", 0755);
-	mount("cgroup2", "/sys/fs/cgroup", "cgroup2", 0, NULL);
-	fd = open("/sys/fs/cgroup", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (fd < 0) {
-		printf("podos-boot: no cgroup2 root: %s\n", strerror(errno));
-		return 1;
-	}
-	memset(&a, 0, sizeof(a));
-	a.query.target_fd = fd;
-	a.query.attach_type = BPF_CGROUP_DEVICE;
-	r = syscall(SYS_bpf, BPF_PROG_QUERY, &a, sizeof(a));
-	if (r != 0)
-		printf("podos-boot: bpf(BPF_PROG_QUERY, BPF_CGROUP_DEVICE): %s\n", strerror(errno));
-	close(fd);
-	return r != 0;
-}
-
-// 1 when the file holds the word (separated by blanks or line ends).
-static int file_has_word(const char *path, const char *word)
-{
-	char buf[256], *t, *save = NULL;
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof(buf) - 1);
-
-	if (fd >= 0)
-		close(fd);
-	buf[n < 0 ? 0 : n] = 0;
-	for (t = strtok_r(buf, " \n", &save); t; t = strtok_r(NULL, " \n", &save))
-		if (!strcmp(t, word))
-			return 1;
-	return 0;
-}
-
-// 1 when the cgroup v2 root lacks the cpu controller (CFS_BANDWIDTH: cpu.max)
-// or, on an SMP kernel, the cpuset controller (cpuset.cpus). bpf_check mounts it.
-static int cgroup_check(void)
-{
-	int bad = 0;
-
-	if (!file_has_word("/sys/fs/cgroup/cgroup.controllers", "cpu")) {
-		printf("podos-boot: no cpu cgroup controller\n");
-		bad = 1;
-	}
-	if (file_has("/sys/devices/system/cpu/possible", "-") &&
-	    !file_has_word("/sys/fs/cgroup/cgroup.controllers", "cpuset")) {
-		printf("podos-boot: no cpuset cgroup controller\n");
-		bad = 1;
-	}
-	return bad;
-}
-
-// 1 when the clock still reads 1970: the kernel did not read the RTC.
-static int clock_check(void)
-{
-	time_t t = time(NULL);
-	struct tm tm;
-
-	if (exists("/no-rtc"))
-		return 0;
-	gmtime_r(&t, &tm);
-	if (tm.tm_year + 1900 > 1970)
-		return 0;
-	printf("podos-boot: the clock reads %d: no RTC_HCTOSYS\n", tm.tm_year + 1900);
-	return 1;
-}
-
-// 1 when the BPF JIT is not on for good (BPF_JIT_ALWAYS_ON gives 1).
-static int jit_check(void)
-{
-	if (file_has("/proc/sys/net/core/bpf_jit_enable", "1"))
-		return 0;
-	printf("podos-boot: the BPF JIT is not always on\n");
-	return 1;
-}
-
-static int btf_check(void)
-{
-	if (exists("/sys/kernel/btf/vmlinux"))
-		return 0;
-	printf("podos-boot: no BTF: /sys/kernel/btf/vmlinux is missing\n");
-	return 1;
-}
-
-// 1 when /proc/config.gz (IKCONFIG_PROC) is missing: pod-guest reads the
-// config of a lone kernel file there.
-static int ikconfig_check(void)
-{
-	if (exists("/proc/config.gz"))
-		return 0;
-	printf("podos-boot: no /proc/config.gz (IKCONFIG_PROC)\n");
-	return 1;
 }
 
 // 1 when a module is loaded. The initramfs of a guest check holds no
@@ -371,6 +263,61 @@ static int cpu_check(int ms)
 	return user >= ms / 2;
 }
 
+// 1 when a word of argv or of the environment starts with prefix: the
+// kernel gives init each word of its command line that no handler took.
+static int noarg_check(const char *prefix)
+{
+	char **v[] = {init_argv, environ};
+	int bad = 0;
+
+	for (int k = 0; k < 2; k++)
+		for (char **w = v[k]; w && *w; w++)
+			if (strncmp(*w, prefix, strlen(prefix)) == 0) {
+				printf("podos-boot: noarg: init got \"%s\"\n", *w);
+				bad = 1;
+			}
+	return bad;
+}
+
+// The first boot (no mark in the hostfs directory dir): 12 processes live
+// at once and end (the stubs of their MMs go to the stub pool of seccomp
+// mode), then a reboot. The second boot returns 0.
+static int reboot_check(const char *dir)
+{
+	int fds[2];
+
+	mkdir("/rb", 0755);
+	if (mount("none", "/rb", "hostfs", 0, dir) != 0) {
+		printf("podos-boot: reboot: cannot mount hostfs %s: %s\n", dir, strerror(errno));
+		return 1;
+	}
+	if (exists("/rb/second")) {
+		printf("podos-boot: reboot: second boot\n");
+		umount("/rb");
+		return 0;
+	}
+	close(open("/rb/second", O_CREAT | O_WRONLY | O_CLOEXEC, 0644));
+	umount("/rb");
+	if (pipe(fds) != 0)
+		return 1;
+	for (int i = 0; i < 12; i++)
+		if (fork() == 0) {
+			char c;
+
+			close(fds[1]);
+			_exit(read(fds[0], &c, 1) < 0);
+		}
+	close(fds[0]);
+	close(fds[1]);
+	while (wait(NULL) > 0)
+		;
+	printf("podos-boot: reboot: first boot, 12 processes ended, reboot\n");
+	fflush(stdout);
+	sync();
+	reboot(RB_AUTOBOOT);
+	return 1;
+}
+
 // Run the checks of /checks; -1 when there is no such file.
 static int list_check(void)
 {
@@ -403,6 +350,10 @@ static int list_check(void)
 			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
 			ok = !ext4_check(a, ms);
+		else if (sscanf(line, "noarg %255s", a) == 1)
+			ok = !noarg_check(a);
+		else if (sscanf(line, "reboot %255s", a) == 1)
+			ok = !reboot_check(a);
 		else if (sscanf(line, "idle %d", &ms) == 1 && ms > 0) {
 			printf("podos-boot: idle %d ms\n", ms);
 			fflush(stdout);
@@ -428,6 +379,7 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
+	init_argv = argv;
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
 	mount("proc", "/proc", "proc", 0, NULL);

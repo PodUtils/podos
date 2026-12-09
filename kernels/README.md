@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0033` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034` and `0036` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0036` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -253,7 +253,7 @@ parameters of the series:
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
-| `uml_spin=N` | 1000 when the process may use at least as many host CPUs as UML has, else 0 | iterations of PAUSE that each side of the seccomp hand-off spins before it sleeps; give `uml_spin=0` on a host with a small CPU quota |
+| `uml_spin=N` | 1000 when the process may use at least as many host CPUs as UML has (its affinity, capped by the cgroup v2 `cpu.max` of its cgroup and each parent), else 0 | iterations of PAUSE that each side of the seccomp hand-off spins before it sleeps; give `uml_spin=0` on a host with a small CPU quota |
 | `uml_pin=0\|1` | on when the process may use at least two host CPUs for each UML CPU | seccomp mode: pin each UML CPU thread to a host CPU and the stubs that it resumes to a second host CPU (patch `0033`, T-066); the kernel log and the bench lines say `UML CPU pinning: on, ...` or `off (...)`; give `uml_pin=0` when other work uses the same host CPUs |
 | `vdso_hostclock=off` | on | each `clock_gettime()` traps into the UML kernel; the kernel log says `vDSO clock: system call` |
 
@@ -374,6 +374,19 @@ alternated boot checks each of `uml-smp` with `ncpus=2`: with
 the gain on a 2-vCPU host with `ncpus=1`. With 3 host CPUs
 (`taskset -c 0-2`) the kernel log says `UML CPU pinning: off (fewer than
 2 host CPUs for each UML CPU)`.
+
+`uml-smp` and `uml-smp-bbr3` carry `0035` (T-074), the fixes of an
+independent review of the series: a reboot or an exit kills the stubs of
+the pool, which held the memory file of the previous boot; a reboot
+gives the next boot the CPU affinity of the process, not the pin of CPU
+0; `seccomp=off` (ptrace mode) keeps no host `[vdso]`, `[vvar]` or
+`[stack]` in the stubs and uses the system call for the vDSO clock; a
+stub from the pool keeps nothing of the previous process; helper
+processes do not inherit the pin of a CPU. Each UML target carries
+`0036`: one read of the PMD and the PTE in `user_page()`, and one stub
+error dump at the host mapping limit. The boot check of each UML target
+reboots the guest once and fails when a stub maps the memory file of the
+first boot.
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the

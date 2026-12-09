@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: 0BSD
+// The checks of the kernel features of the boot check (kcheck.c), for
+// init.c. Each check prints its fault and gives 1, else 0.
+#ifndef PODOS_KCHECK_H
+#define PODOS_KCHECK_H
+int exists(const char *path);
+int file_has(const char *path, const char *want);
+int file_has_word(const char *path, const char *word);
+int bpf_check(void);
+int cgroup_check(void);
+int clock_check(void);
+int jit_check(void);
+int btf_check(void);
+int ikconfig_check(void);
+#endif
