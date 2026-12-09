@@ -91,7 +91,9 @@ uml*)
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
-	printf '%s\n' "vdso" "bench 300" >>"$dir/root/checks"
+	# "idle": /init sleeps while stub_fds lists the FDs of the stub
+	# processes (T-061).
+	printf '%s\n' "vdso" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
 	[ "$target" != uml-smp-bbr3 ] ||
 		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
@@ -126,6 +128,33 @@ if [ "$target" = pvm-host ]; then
 fi
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
 
+# stub_fds: when /init prints its "idle" line, list the FDs of each stub
+# process (uml-userspace, a child of the UML process) three times, 0.4 s
+# apart, into $dir/stubfd.txt: "SAMPLE STUBPID FD:TARGET ...". Bounded by
+# $timeout_s; it ends early when the UML process ends.
+stub_fds() {
+	local out="$dir/stubfd.txt" uml="" i p c pp f t fds
+	for _ in $(seq $((timeout_s * 10))); do
+		grep -aq 'podos-boot: idle' "$dir/console.log" 2>/dev/null && break
+		if [ -z "$uml" ]; then uml="$(cat "$dir/uml/boot/pid" 2>/dev/null)"
+		elif ! [ -d "/proc/$uml" ]; then return 0; fi
+		sleep 0.1
+	done
+	uml="$(cat "$dir/uml/boot/pid" 2>/dev/null)" || return 0
+	for i in 1 2 3; do
+		for p in /proc/[0-9]*; do
+			read -r _ c _ pp _ <"$p/stat" 2>/dev/null || continue
+			if [ "$c" != "(uml-userspace)" ] || [ "$pp" != "$uml" ]; then continue; fi
+			fds=""
+			for f in "$p"/fd/*; do
+				if [ -L "$f" ]; then t="$(readlink "$f")"; fds="$fds ${f##*/}:${t// /_}"; fi
+			done
+			echo "$i ${p#/proc/}$fds" >>"$out"
+		done
+		sleep 0.4
+	done
+}
+
 echo "boot check $target: ${qemu[*]:-} $image"
 set +e
 t0=$(date +%s)
@@ -149,6 +178,9 @@ if [ "${target%%-*}" = uml ]; then
 	fi
 fi
 case "$target" in
+uml*) : >"$dir/stubfd.txt"; stub_fds & mon=$! ;;
+esac
+case "$target" in
 uml) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=512M initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
 	"${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 uml-smp | uml-smp-bbr3) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=512M ncpus=2 seccomp=on \
@@ -160,6 +192,7 @@ esac
 rc=$?
 secs=$(( $(date +%s) - t0 ))
 [ -z "${peer:-}" ] || kill "$peer" 2>/dev/null
+[ -z "${mon:-}" ] || { kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null; }
 # A UML kernel that panics leaves its umid directory.
 rm -rf "$dir/uml" "$dir/bess.sock" "$dir/bess-l.sock"
 set -e
@@ -188,6 +221,19 @@ if [ "${target%%-*}" = uml ]; then
 		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 	} >"$dir/bench.txt"
 	sed 's/^/boot check bench: /' "$dir/bench.txt"
+fi
+if [ "${target%%-*}" = uml ]; then
+	# A stub that holds an FD other than 0 (the socket) in each sample
+	# holds it between batches. For uml this fails the check (T-061);
+	# uml-smp keeps the physical memory FD on purpose (patch 0016).
+	held="$(awk '{ n[$2]++; for (i = 3; i <= NF; i++) if ($i !~ /^0:/) h[$2 " " $i]++ }
+		END { for (k in h) { split(k, a, " "); if (h[k] == n[a[1]] && n[a[1]] == 3) print "stub " a[1] " FD " a[2] } }' "$dir/stubfd.txt" | sort)"
+	nstub="$(awk '$1 == 1' "$dir/stubfd.txt" | wc -l)"
+	echo "boot check $target: stub FDs ($nstub stubs):$(awk '$1 == 1 { $1 = ""; printf " [stub%s]", $0 }' "$dir/stubfd.txt")"
+	if [ "$target" = uml ] && { [ "$nstub" = 0 ] || [ -n "$held" ]; }; then
+		echo "boot check $target: fail: a stub process holds an FD of the kernel between batches, or no stub found: ${held:-no stub}" >&2
+		exit 1
+	fi
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"

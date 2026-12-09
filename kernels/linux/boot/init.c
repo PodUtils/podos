@@ -11,8 +11,9 @@
 // echo request: net.c) or "cpu MS" (a busy child gets at least half of MS
 // ms as user time: on UML, patch linux-7.3.7/0012), "bench MS" (print
 // the cost of a few operations, never fails) or "vdso" (the vDSO clocks
-// agree with the system call): bench.c. "/init -exit" exits at once: the
-// exec of the bench.
+// agree with the system call): bench.c, or "idle MS" (print a line and
+// sleep MS ms; check.sh lists the FDs of the UML stub processes then,
+// never fails). "/init -exit" exits at once: the exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -358,6 +359,11 @@ static int list_check(void)
 			bench_run(ms > 0 ? ms : 1);
 		else if (strncmp(line, "vdso", 4) == 0)
 			ok = !vdso_check();
+		else if (sscanf(line, "idle %d", &ms) == 1 && ms > 0) {
+			printf("podos-boot: idle %d ms\n", ms);
+			fflush(stdout);
+			usleep(ms * 1000);
+		}
 		else
 			continue;
 		if (!ok) {
