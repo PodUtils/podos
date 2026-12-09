@@ -25,6 +25,7 @@
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
 // hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
 // exec of the bench.
+// A file /extra adds checks of the /checks format to the default lists.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -331,11 +332,11 @@ static int reboot_check(const char *dir)
 	return 1;
 }
 
-// Run the checks of /checks; -1 when there is no such file.
-static int list_check(void)
+// Run the checks of the list file path; -1 when there is no such file.
+static int list_check(const char *path)
 {
 	char line[320], a[256], b[64], c[64];
-	FILE *f = fopen("/checks", "r");
+	FILE *f = fopen(path, "r");
 	int bad = 0, ms;
 	long pages;
 
@@ -395,7 +396,7 @@ static int list_check(void)
 	}
 	fclose(f);
 	if (!bad)
-		printf("podos-boot: every check of /checks passed\n");
+		printf("podos-boot: every check of %s passed\n", path);
 	return bad;
 }
 
@@ -414,7 +415,7 @@ int main(int argc, char **argv)
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
 	bad = bpf_check() | cgroup_check() | clock_check() | btf_check();
-	if ((r = list_check()) >= 0) {
+	if ((r = list_check("/checks")) >= 0) {
 		bad |= r;
 		goto out;
 	}
@@ -435,6 +436,10 @@ int main(int argc, char **argv)
 			bad = 1;
 		}
 	bad |= pci_check();
+	// /extra: checks of the list format after the default lists (a QEMU
+	// target: swapthp on a second virtio disk).
+	if ((r = list_check("/extra")) > 0)
+		bad = 1;
 out:
 	printf(bad ? "PODOS-BOOT-FAIL\n" : "PODOS-BOOT-OK\n");
 	fflush(stdout);

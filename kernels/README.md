@@ -7,17 +7,17 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | `kholia/linux` `pvm-730` (7.3.6) | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
-| `tcg-arm64` | Linux 7.3.7 (kernel.org) | `Image` | QEMU `virt` under TCG |
-| `tcg-riscv64` | Linux 7.3.7 | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0001` | `vmlinux` | QEMU `virt` under TCG |
-| `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
-| `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
-| `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `pvm-guest` | `kholia/linux` `pvm-730` (7.3.6) plus `linux/patches/linux-7.3.7/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.3.7 (kernel.org) plus `linux/patches/linux-7.3.7/0044` | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.3.7 plus `0044` | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0001`, `0006` and `0044` | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.3.7 plus `0044` | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.3.7 plus `0044` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.3.7 plus `0003`, `0007` or `0009`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043` and `0044` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
-| `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
+| `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` and `linux-7.3.7/0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
 
@@ -501,9 +501,11 @@ boots a second time with `ncpus=4` for `thpsplit`, `tlbsmp` and
 that does not compress as it is and charges it to the memory cgroup: a
 cgroup at `memory.max` then fills with such pages and gets an OOM kill
 while the swap device has room. The shrinker writes some of them back,
-not always in time. Each UML target carries `0044`: zswap rejects such a
-page, and the kernel writes it to the swap device. The other targets do
-not carry it yet (T-081).
+not always in time. Each kernel target carries `0044` (`mm/zswap.c`, the
+`pvm-730` tree too): zswap rejects such a page, and the kernel writes it
+to the swap device. The boot check of `native-x86_64`, `native-arm64`,
+`pvm-guest` and `tcg-arm64` runs `swapthp` too: 96 MiB under a
+`memory.max` of 32 MiB, with swap on a second virtio disk.
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the

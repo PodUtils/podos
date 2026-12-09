@@ -1,0 +1,107 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: a stub unmaps the guest range when it goes to the stub pool
+
+Patch 0020 puts the stub of a destroyed MM into the stub pool of
+seccomp mode (8 stubs), and the stub unmapped the guest range only when
+a new MM took it from the pool. Until then the stub kept each host
+mapping of the memory file that the old MM had: host VMAs, host page
+tables, and host mappings of guest pages that the guest gave to other
+processes since. After a large process ended, one pooled stub held 2639
+mappings of the memory file.
+
+Now destroy_context() runs the unmap of the guest range (0 to
+TASK_SIZE, the range of 0020) in the stub before the stub goes to the
+pool (stub_pool_clean()), and init_new_context() queues no unmap for a
+stub from the pool. The host does the same work as before, earlier.
+The unmap runs while the MM is still on mm_list: a stub that dies in
+it gets pid -1 from the SIGCHLD IRQ, and stub_pool_put() refuses it.
+The queued batch of the old MM is dropped: the unmap covers it. When
+the pool is full, the stub gets no unmap: it is killed.
+
+podos change, T-082. Not sent upstream (the vendoring ruling).
+
+Review: the unmap is one munmap() below STUB_START from the stub code
+page, which the filter of 0039 permits. stub_pool_get() and
+stub_clear_reused() of 0035 do not change: the stub runs one batch in
+the frame that it waits on, and returns to FUTEX_IN_KERN, as
+stub_pool_put() requires. destroy_context() can run with preemption
+off (the drop of a lazy MM in finish_task_switch()); the batch waits
+on the host futex of the stub, as each stub call does, and does not
+schedule.
+
+Reproducer: kernels/linux/build.sh uml-smp all. The forkburst check
+(cover.sh) prints the memory-file mappings of the stubs after a burst
+of forks. Not yet run with this patch (T-082).
+---
+ arch/um/kernel/skas/mmu.c | 36 ++++++++++++++++++++++++++++++-----
+ 1 file changed, 31 insertions(+), 5 deletions(-)
+
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -119,6 +119,32 @@
+ 		os_kill_ptraced_process(pids[--n], 1);
+ }
+ 
++/*
++ * Unmap the guest range of a stub that can go to the pool, before it goes
++ * there: else the pooled stub keeps each host mapping of the memory file
++ * that the destroyed MM had (host VMAs and page tables), until a new MM
++ * takes it (T-082). The MM is still on mm_list: a stub that dies now sets
++ * its pid to -1, and stub_pool_put() refuses it. The batch of the old MM
++ * is dropped: the unmap covers it. A full pool takes no stub: no unmap.
++ */
++static bool stub_pool_clean(struct mm_id *id)
++{
++	struct stub_data *sd = (void *)id->stack;
++
++	if (!using_seccomp || id->pid <= 0 || !id->sock ||
++	    READ_ONCE(stub_pool_n) >= STUB_POOL_MAX)
++		return false;
++
++	if (id->syscall_data_len < 0 || sd->err < 0 ||
++	    READ_ONCE(sd->futex) != FUTEX_IN_KERN)
++		return false;
++
++	id->syscall_data_len = 0;
++	id->syscall_fd_num = 0;
++	unmap(id, 0, TASK_SIZE);
++	return syscall_stub_flush(id) == 0;
++}
++
+ /* Called with mm_list_lock held */
+ static bool stub_pool_put(struct mm_id *id)
+ {
+@@ -166,11 +192,9 @@
+ 	mm->context.stub_seq = 0;
+ 	mm->context.stub_cpu = 0;
+ 
+-	if (stub_pool_get(new_id, &mm->context.list)) {
+-		/* Clean: nothing of the previous MM stays mapped */
+-		unmap(new_id, 0, TASK_SIZE);
++	/* stub_pool_clean() unmapped the guest range of a pooled stub */
++	if (stub_pool_get(new_id, &mm->context.list))
+ 		return 0;
+-	}
+ 
+ 	stack = __get_free_pages(GFP_KERNEL | __GFP_ZERO, ilog2(STUB_DATA_PAGES));
+ 	if (stack == 0)
+@@ -216,6 +240,7 @@
+ void destroy_context(struct mm_struct *mm)
+ {
+ 	struct mm_context *mmu = &mm->context;
++	bool clean;
+ 
+ 	/*
+ 	 * If init_new_context wasn't called, this will be
+@@ -231,9 +256,10 @@
+ 		return;
+ 	}
+ 
++	clean = stub_pool_clean(&mmu->id);
+ 	scoped_guard(spinlock_irqsave, &mm_list_lock) {
+ 		list_del(&mm->context.list);
+-		if (stub_pool_put(&mmu->id)) {
++		if (clean && stub_pool_put(&mmu->id)) {
+ 			mmu->id.pid = -1;
+ 			return;
+ 		}

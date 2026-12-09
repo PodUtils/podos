@@ -6409,6 +6409,32 @@ kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
 
 Open: step 4 (the guest, native and `pvm-*` targets do not carry `0044`
 and run no `swapthp`); a release.
+
+Work in progress: 2026-12-09, on the local branch `t081` (no release
+yet). Step 4, in part.
+
+* Each target file lists `0044`: `native-x86_64`, `native-arm64`,
+  `pvm-guest`, `pvm-host` (the `pvm-730` tree), and the five `tcg-*`.
+  The `source` and `config` steps of `native-x86_64`, `native-arm64`,
+  `pvm-guest`, `pvm-host`, `tcg-loongarch64`, `tcg-ppc64le`,
+  `tcg-riscv64` and `tcg-s390x` pass (0044 applies to both trees; the
+  hunk of `mm/zswap.c` is the same in `pvm-730`).
+* `init.c` runs the list file `/extra` after the default lists of a
+  guest. `check.sh` gives each QEMU target but `pvm-host` a 128 MiB
+  swap disk (`swap=`: `virtio-blk-pci`, `virtio-blk-ccw` on s390x) and
+  `swapthp /dev/vda 96 32` in `/extra`.
+* `kernels/linux/build.sh tcg-arm64 all` passes in 4 min: `swapthp: 96
+  MiB of THP memory under memory.max 32 MiB: pswpout 32856, zswpout
+  8280, zswpwb 0, ... peak 32 MiB, oom_kill 0; each word read back`;
+  the boot takes 4 s.
+* `/init` builds for the six triples with the file list of `check.sh`.
+
+Next step: `kernels/linux/build.sh native-x86_64 all` (debhelper is now
+installed on this host) and `all` of `tcg-riscv64`, `tcg-loongarch64`,
+`tcg-ppc64le`, `tcg-s390x` (the device of the swap disk is not yet
+proven there: on a fault, take `swap=` off that target and record it);
+`uml-smp all` for the `/checks` change of `init.c`; `sh scripts/check.sh
+all`.
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -6416,7 +6442,7 @@ and run no `swapthp`); a release.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6453,6 +6479,26 @@ cost of an unmap at the put.
 ```sh
 kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory file
 ```
+
+## Done
+
+Work in progress: 2026-12-09, on the local branch `t081`. Patch
+`linux-7.3.7/0045-um-seccomp-a-stub-unmaps-the-guest-range-when-it-goes-to-the-stub-pool.patch`
+is written, not built and not in a target file. `destroy_context()`
+runs `stub_pool_clean()` before the stub goes to the pool: it drops the
+batch of the old MM, queues `unmap(id, 0, TASK_SIZE)` and flushes it
+while the MM is still on `mm_list` (a stub that dies then gets pid -1,
+and `stub_pool_put()` refuses it). A full pool gets no unmap.
+`init_new_context()` queues no unmap for a pooled stub.
+`stub_clear_reused()` of `0035` does not change. It applies with
+`patch --dry-run` to `mmu.c` after the patches of `uml-smp`.
+
+Next step: build `uml-smp all` without `0045` and run the `boot` step
+two more times (forkburst mappings, `fork_exec` and `fork_wait`, median
+of 3); add `0045` after `0044` to `uml-smp.env` and
+`uml-smp-bbr3.env`, run the same; keep it when the pooled stubs hold 0
+mappings and `fork_exec` does not get slower than the noise; then
+let `cover.sh` fail when a pooled stub maps the memory file.
 
 
 # T-083: userfaultfd is off in each kernel target but s390x

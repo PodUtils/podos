@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // The coverage checks of the UML boot check (T-071; init.c reads them
-// from /checks). Each test runs in a child, so that a fault kills the
+// from /checks) and of some QEMU targets (swapthp only, from /extra). Each test runs in a child, so that a fault kills the
 // child and fails the check, not init.
 //
 //   "thpsplit": a 4 MiB region of two huge pages gets an mprotect() of
