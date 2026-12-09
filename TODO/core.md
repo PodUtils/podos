@@ -5288,7 +5288,7 @@ kernels/linux/build.sh uml-smp all   # the new checks pass
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5319,6 +5319,28 @@ of `podos-20261209-1fe6766` (T-063): `CPUSETS`, `CFS_BANDWIDTH` and
 kernels/linux/build.sh uml-smp all   # cpuset.cpus and cpu.max exist in the guest
 kernels/linux/build.sh uml all
 ```
+
+## Done
+
+Config part, 2026-12-09:
+
+* `uml.config` (`uml`, `uml-smp`, `uml-smp-bbr3`): `CGROUP_SCHED`,
+  `FAIR_GROUP_SCHED`, `CFS_BANDWIDTH`, `FANOTIFY`.
+* `uml-smp.config`: `CPUSETS` (it depends on `SMP`, so `uml` has none).
+* `netfilter.config` (every target but `pvm-host`): `VLAN_8021Q=y`,
+  `BRIDGE_VLAN_FILTERING=y` beside `BRIDGE=y`.
+* `guest.config` (`native-*`, `pvm-guest`, `tcg-*`): `FAIR_GROUP_SCHED`,
+  `CFS_BANDWIDTH`, `CPUSETS`, `FANOTIFY`.
+* `host.config` (`pvm-host`, `native-*`): `CGROUP_SCHED`,
+  `FAIR_GROUP_SCHED`, `CFS_BANDWIDTH`, `CPUSETS`, `FANOTIFY`,
+  `VLAN_8021Q=m`, `BRIDGE_VLAN_FILTERING=y`.
+* `boot/init.c`: `cgroup_check` needs the `cpu` controller and, on an SMP
+  kernel, the `cpuset` controller in `cgroup.controllers`.
+
+Proof: `kernels/linux/build.sh TARGET source` and `config` pass for each
+changed target (every fragment option is in `.config` as written).
+Not proved: a kernel build and a boot (the lead runs the Prove commands).
+
 
 
 # T-073: Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42)

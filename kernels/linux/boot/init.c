@@ -228,6 +228,24 @@ static int bpf_check(void)
 	return r != 0;
 }
 
+// 1 when the cgroup v2 root lacks the cpu controller (CFS_BANDWIDTH: cpu.max)
+// or, on an SMP kernel, the cpuset controller (cpuset.cpus). bpf_check mounts it.
+static int cgroup_check(void)
+{
+	int bad = 0;
+
+	if (!file_has("/sys/fs/cgroup/cgroup.controllers", "cpu")) {
+		printf("podos-boot: no cpu cgroup controller\n");
+		bad = 1;
+	}
+	if (file_has("/sys/devices/system/cpu/possible", "-") &&
+	    !file_has("/sys/fs/cgroup/cgroup.controllers", "cpuset")) {
+		printf("podos-boot: no cpuset cgroup controller\n");
+		bad = 1;
+	}
+	return bad;
+}
+
 // 1 when the clock still reads 1970: the kernel did not read the RTC.
 static int clock_check(void)
 {
@@ -400,7 +418,7 @@ int main(int argc, char **argv)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
-	bad = bpf_check() | clock_check() | btf_check();
+	bad = bpf_check() | cgroup_check() | clock_check() | btf_check();
 	if ((r = list_check()) >= 0) {
 		bad |= r;
 		goto out;
