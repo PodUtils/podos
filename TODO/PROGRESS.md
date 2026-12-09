@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 80 entries: 11 open, 12 partial, 0 blocked, 57 done.
+`TODO/INDEX.md` holds 80 entries: 10 open, 13 partial, 0 blocked, 57 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -76,7 +76,8 @@ each sibling issue addressed to podos, with its state.
     the stub between batches (GitHub #40, ask 3).
 16. T-079 (P3, M1, partial): The seccomp stub keeps only the host vDSO, and
     a SIGBUS goes to the guest (patch 0042). A release proves it.
-17. T-080 (P3, M2): A SIGBUS of ptrace mode has a stale fault address.
+17. T-080 (P3, M2, partial): A SIGBUS of the guest gets its fault address
+    (patch 0043, the `sigbus` check). A release proves it.
 18. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
 19. T-026 (P3, M1): A static LKL runner. It waits for a project that asks

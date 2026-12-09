@@ -18,8 +18,9 @@
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
-// the stub only for the clock: hostvdso.c) or "noarg PREFIX" (no word
-// of the argv or the environment of init starts with PREFIX) or "reboot
+// the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
+// guest code has the fault address of the host: sigbus.c) or "noarg
+// PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
 // hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
 // exec of the bench.
@@ -58,6 +59,7 @@ int net_check(const char *ifname, const char *cidr, const char *peer);
 void bench_run(int ms);
 int vdso_check(void);
 int hostvdso_check(int strict);
+int sigbus_check(void);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -360,6 +362,8 @@ static int list_check(void)
 			ok = !freerep_check(pages, a, ms);
 		else if (sscanf(line, "hostvdso %d", &ms) == 1)
 			ok = !hostvdso_check(ms);
+		else if (strncmp(line, "sigbus", 6) == 0)
+			ok = !sigbus_check();
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "noarg %255s", a) == 1)
