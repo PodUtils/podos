@@ -13,10 +13,12 @@
 //    trap it (the result is the guest CPU time of the process); on the
 //    host the seccomp filter of the stub would kill the stub.
 //  - a bad pointer to the host function gives the guest SIGSEGV.
-//  - the pages from 1 MiB below the host function to the stub data: each
-//    readable page must lie within 64 KiB of the host function (the host
-//    [vvar] and [vdso]). With STRICT 1 a readable page elsewhere (the
-//    start stack of the stub) fails the check.
+//  - STRICT 1 (uml, ptrace mode): the pages from 1 MiB below the host
+//    function to the stub code page. Each readable page must lie within
+//    64 KiB of the host function (the host [vvar] and [vdso]); a readable
+//    page elsewhere (the start stack of the stub) fails the check. Not in
+//    seccomp mode: there the stub keeps that range, and a host [vvar]
+//    page with no backing gives SIGBUS, which kills the stub (T-079).
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -100,6 +102,11 @@ static int child(int strict)
 		printf("podos-boot: hostvdso: a bad pointer to the host vDSO gave signal %d, not SIGSEGV\n", sig);
 		return 1;
 	}
+	if (!strict) {
+		printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
+		       "a bad pointer gives SIGSEGV\n", (long long)h.tv_sec, h.tv_nsec);
+		return 0;
+	}
 	// The stub code page is one page below the stub data page.
 	top = (field & ~4095UL) - 4096;
 	lo = (fn & ~4095UL) - (1UL << 20);
@@ -115,7 +122,7 @@ static int child(int strict)
 	printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
 	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere\n",
 	       (long long)h.tv_sec, h.tv_nsec, (long)((top - lo) / 4096), n_near, n_far);
-	return strict && n_far ? 1 : 0;
+	return n_far ? 1 : 0;
 }
 
 // 0 when the host vDSO gives guest code no more than the clock.

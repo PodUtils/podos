@@ -18,10 +18,10 @@
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
-// the stub only for the clock: hostvdso.c) or "noarg PREFIX" (no word of the argv or the
-// environment of init starts with PREFIX) or "reboot DIR" (the first boot
-// starts 12 processes, ends them, and reboots; the hostfs directory DIR
-// holds the mark of the second boot). "/init -exit" exits at once: the
+// the stub only for the clock: hostvdso.c) or "noarg PREFIX" (no word
+// of the argv or the environment of init starts with PREFIX) or "reboot
+// DIR" (the first boot starts 12 processes, ends them, and reboots; the
+// hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
 // exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
