@@ -4793,7 +4793,7 @@ Work in progress (2026-12-09), on branch `wip/t063-docker-uml`: `.wip/t063/` hol
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4835,6 +4835,47 @@ kernels/linux/build.sh uml-smp all   # the max_map_count check finishes
 kernels/linux/build.sh uml all
 ```
 
+## Done
+
+2026-12-09, on the local branch `uml64` (no release yet).
+
+* Patch `linux-7.3.7/0027` (p15 with podos changes) and `0028` (p15b),
+  for `uml`, `uml-smp` and `uml-smp-bbr3`. ENOMEM from the host evicts
+  each host mapping of the process (one `munmap()` below `TASK_SIZE`); a
+  spurious fault maps its page again. The kernel logs one line at the
+  first eviction.
+* The ptrace mode (`uml`) did not loop: `syscall_stub_flush()` returned
+  ENOMEM, and the kernel killed the guest process with `SIGSEGV`. `0027`
+  evicts there too. The filter of `0026` permits the `munmap()` (stub
+  code page, any range), and the `uml` boot check passes with it.
+* Review fixes in `0027`: p15 did `continue` in the loop of
+  `userspace()` with the turnstile mutex held, and the next
+  `enter_turnstile()` of the same thread waits for ever (found by
+  reading, not run); now `exit_turnstile()` comes first. A full batch
+  that failed in `do_syscall_stub()` left a negative length, which
+  seccomp mode passed to the stub (it ran nothing): now that also evicts.
+* Boot check `maplimit PAGES 120` (`linux/boot/umlmem.c`, `check.sh`):
+  PAGES is the host `vm.max_map_count` plus 4096, each page a host
+  mapping of its own, THP off for the range. It skips above a host limit
+  of 80,000 (`UML_MAPLIMIT=require` fails then). The CI job of each UML
+  target sets `vm.max_map_count=65530` and requires the check.
+
+Proof on this host (4 vCPUs, `vm.max_map_count` 65530, another session's
+work on the host):
+
+* Without the patches (`build.sh uml-smp all` and `uml all` of main at
+  `48fd9ea`, then `check.sh` with the new check): `uml-smp`: "maplimit:
+  fail: the child ended with signal 11 after 65520 of 139252 page
+  writes"; `uml`: "UML ran out of memory on the host side!", "fail: the
+  child ended with signal 11 after 65523 of 139252 page writes". Both
+  print `PODOS-BOOT-FAIL`. On this host the seccomp mode gave a
+  `SIGSEGV` at a wrong address, not the fault loop of the report.
+* With the patches: `build.sh uml-smp all`: "maplimit: 69626 scattered
+  pages, 2 passes in 1405 ms", kernel log "the host refused a mapping
+  (vm.max_map_count?); evicting host mappings on demand", pass in 6 s.
+  `build.sh uml all`: "2 passes in 12622 ms", the same kernel-log line,
+  stub filter 25 cases, `stub seccomp: 2 x3`, pass in 19 s.
+
 
 # T-065: The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto
 
@@ -4843,7 +4884,7 @@ kernels/linux/build.sh uml all
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4898,6 +4939,56 @@ kernels/linux/build.sh uml-smp all   # boot check: vdso, bench, crc32c agreement
 kernels/linux/build.sh uml all
 ```
 
+## Done
+
+2026-12-09, on the local branch `uml64` (no release yet).
+
+* Patches `linux-7.3.7/0029` (p10), `0030` (p11), `0031` (p12) and
+  `0032` (p14), each with a podos header, for `uml`, `uml-smp` and
+  `uml-smp-bbr3`. p13 is not taken. `uml.config` sets
+  `CONFIG_TRANSPARENT_HUGEPAGE=y` and `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y`.
+* `uml` takes each of them: `0030` puts its `select
+  HAVE_ARCH_TRANSPARENT_HUGEPAGE if 64BIT` in `UML_X86` instead of
+  `X86_64`, whose context in p11 holds the select lines of `0023`. The
+  `set_ptes()` hunk of p11 is not there (`0024`). The `uml` boot check
+  passes (ptrace mode with THP, the stub filter of `0026`).
+* Review of p14: kernel FPU use needs no save of guest state (the guest
+  FPU state is in the stub processes; an interrupt is a host signal, and
+  the host saves the vector registers around it). A task switch of UML
+  does not save them: `kernel_fpu_begin()` now disables preemption (the
+  targets use `PREEMPT_VOLUNTARY`, so this is for a later
+  `CONFIG_PREEMPT`). Also fixed: the SPDX line stays the first line of
+  the two Makefiles. `CONFIG_CRC32_ARCH`, `CRC_OPTIMIZATIONS`,
+  `CRYPTO_LIB_SHA256_ARCH` and `CRYPTO_LIB_CHACHA_ARCH` are `y` in the
+  `.config` of both targets; the host CPU has `sse4_2`, `pclmulqdq`,
+  `avx2` and `erms`.
+* `bench.c`: the THP mode, `first_touch_64m`, `fork_wait_64m` and
+  `pointer_chase_64m`. Boot check `ext4rw` (`umlmem.c`, `check.sh`): an
+  ext4 with `metadata_csum` from `mkfs.ext4` of the host, written by the
+  guest, then `e2fsck -fn` of the host: the crc32c agreement in both
+  directions. The UML targets now check THP `[always]`.
+* Finding, fixed in `check.sh`: Linux turns THP off in a guest with
+  less than 512 MiB of RAM (`hugepage_init()`); the boot check gave
+  `mem=512M` (499,264 KiB) and read `[never]`. The check now gives
+  `mem=1G`.
+* User notes (tmpfs `huge=always` and `TMPDIR`, the host
+  `vm.max_map_count`) and the measured table: `kernels/README.md`.
+
+Proof on this host (4 vCPUs, host kernel 6.18, other sessions' work on
+the host): `build.sh uml all` passes ("ext4rw: e2fsck -fn of the host
+finds no fault", maplimit 12763 ms, pass in 20 s); `build.sh uml-smp
+all` passed after the `mem=1G` fix (`build.sh uml-smp boot`: "thp
+always", ext4rw, maplimit 1156 ms, pass in 6 s). The median of 3
+alternated boot checks, before (main at `48fd9ea`) and after:
+`uml-smp` first touch 13.0 us to 3.4 us, `fork`+`wait` of a 64 MiB
+process 1.84 ms to 0.36 ms, pointer chase 203 ns to 211 ns, system call
+4.9 us to 5.5 us (run spread 3.8 to 5.7 us); `uml` first touch 104.3 us
+to 3.5 us, `fork`+`wait` of 64 MiB 2.07 ms to 1.36 ms, the rest within
+the spread. With the memory file on a `huge=always` tmpfs the first
+touch of `uml-smp` is 1.4 to 2.7 us, but the pointer chase stays 187 to
+195 ns: this host is a virtual machine. Not measured: the ext4 metadata
+numbers of the report, and the cost of `0031` alone.
+
 
 # T-066: Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36)
 
@@ -4906,7 +4997,7 @@ kernels/linux/build.sh uml all
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4942,3 +5033,34 @@ two slow boots is not known.
 ```sh
 kernels/linux/build.sh uml-smp all   # boot check passes with uml_pin=1 and uml_pin=0
 ```
+
+## Done
+
+2026-12-09, on the local branch `uml64` (no release yet).
+
+* Patch `linux-7.3.7/0033` (p16), for `uml-smp` and `uml-smp-bbr3`,
+  after `0032`. podos change: the kernel log tells the pin state ("UML
+  CPU pinning: on, UML CPU N on host CPU A, its stubs on host CPU B", or
+  "off (uml_pin=0)", or "off (fewer than 2 host CPUs for each UML
+  CPU)"), and `check.sh` copies these lines into `bench.txt`.
+* Review: the affinity calls are raw system calls (in a static UML,
+  `memset()` of the glibc wrapper is the one of the UML kernel). The
+  first call of `pair_init()` has no lock; it runs at the start of the
+  first process, before a second CPU starts a process. A stub from the
+  pool of `0020` gets `pair_cpu = 0` and is pinned again.
+
+Proof on this host (4 vCPUs, other sessions' work on the host):
+`kernels/linux/build.sh uml-smp all` and `uml-smp-bbr3 all` pass (pin
+on: UML CPU 0 on host CPU 0, stubs on 1; UML CPU 1 on 2, stubs on 3;
+ext4rw and maplimit pass). Five alternated boot checks each with
+`UML_EXTRA=uml_pin=1` and `UML_EXTRA=uml_pin=0` pass: system call 3.9
+to 4.2 us (pin) and 1.7 to 4.9 us (no pin); `fork`+`wait` 0.21 to 0.23
+ms and 0.20 to 0.22 ms. With `taskset -c 0-2` the log says "off (fewer
+than 2 host CPUs for each UML CPU)" and the check passes. On this host
+the pairing makes the cost steady, not lower; the bimodal 2-vCPU case of
+the report is not reproduced here (no 2-vCPU host).
+
+Open: approach step 2 (the bench over several boots with the spread in
+the release asset) and step 3 (the residual system call cost per
+release) need the release workflow; the bench lines of each boot check
+already hold `syscall_getppid` and the pin state.

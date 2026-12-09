@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 66 entries: 10 open, 1 partial, 0 blocked, 55 done.
+`TODO/INDEX.md` holds 66 entries: 7 open, 4 partial, 0 blocked, 55 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -43,11 +43,12 @@ then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first. GitHub #25 lists every open issue of podos and
 each sibling issue addressed to podos, with its state.
 
-1. T-064 (P1, M1): A UML guest livelocks at the host `vm.max_map_count`
-   (p15 and p15b of GitHub #36).
-2. T-065 (P2, M1): The compute series of GitHub #36 (p10, p11, p12, p14)
-   and THP for the UML targets.
-3. T-066 (P2, M1): The CPU pairing of p16 of GitHub #36 (`uml_pin`).
+1. T-064 (P1, M1, partial): A UML guest at the host `vm.max_map_count`
+   (patches 0027 and 0028, the `maplimit` check). A release proves it.
+2. T-065 (P2, M1, partial): The compute series of GitHub #36 and THP
+   (patches 0029 to 0032, the `ext4rw` check). A release proves it.
+3. T-066 (P2, M1, partial): The CPU pairing `uml_pin` (patch 0033). A
+   release proves it; steps 2 and 3 (the spread of the bench) stay.
 4. T-063 (P2, M2, partial): docker.service under UML on a cloud container
    (`wip/t063-docker-uml`).
 5. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.

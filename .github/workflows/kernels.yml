@@ -81,10 +81,16 @@ jobs:
         # of a UML target makes one for a tap (kernels/README.md).
         if: startsWith(matrix.target, 'uml')
         run: if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+      - name: The default host mapping limit for the maplimit check of UML
+        # The check maps more scattered guest pages than the host allows
+        # (T-064); the Linux default is 65530, the runner can have more.
+        if: startsWith(matrix.target, 'uml')
+        run: sudo sysctl -w vm.max_map_count=65530
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
           PODOS_WORK: ${{ runner.temp }}/linux
+          UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-${{ matrix.target }}

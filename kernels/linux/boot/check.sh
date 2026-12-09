@@ -15,7 +15,10 @@
 # For a UML target, UML_EXTRA adds words to the UML command line (for
 # example vdso_hostclock=off), and the check writes the lines of the bench
 # (init.c, bench.c) and the vDSO clock line of the kernel to
-# WORKDIR/TARGET/bench.txt.
+# WORKDIR/TARGET/bench.txt. The maplimit check of a UML target needs a host
+# vm.max_map_count of at most 80000 (UML_MAPLIMIT=require: else fail);
+# UML_MAPLIMIT_S is its bound in seconds (default 120). The ext4rw check
+# of a UML target needs mkfs.ext4 and e2fsck on the host (else it skips).
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). Without
@@ -37,7 +40,7 @@ native-x86_64) triple=x86_64-linux-musl
 native-arm64) triple=aarch64-linux-musl
 	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
 uml | uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
-	# UML runs as an ordinary process: no QEMU, no virtio, no THP.
+	# UML runs as an ordinary process: no QEMU, no virtio.
 	qemu=() console= ;;
 pvm-host) triple=x86_64-linux-musl
 	# kvm_pvm refuses to load with KPTI on.
@@ -79,7 +82,7 @@ add_modules() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c" "$here/bench.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -91,6 +94,7 @@ uml*)
 		"file /sys/module/zswap/parameters/compressor zstd" \
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
+		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \
 		>"$dir/root/checks"
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
@@ -98,6 +102,30 @@ uml*)
 	# "idle": /init sleeps while stub_fds lists the FDs of the stub
 	# processes (T-061).
 	printf '%s\n' "vdso" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# maplimit (T-064): 4096 scattered guest pages more than the host
+	# vm.max_map_count allows must make progress in UML_MAPLIMIT_S
+	# seconds. A host limit above 80000 needs more memory than the guest
+	# has (1 GiB): the check skips, and UML_MAPLIMIT=require makes that a
+	# failure (CI sets the limit to 65530).
+	# ext4rw (T-065): the guest writes to an ext4 (metadata_csum) that
+	# mkfs.ext4 of the host made; e2fsck of the host reads it after the
+	# run. The crc32c of the kernel and of e2fsprogs must agree.
+	rm -f "$dir/ext4.img"
+	if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null &&
+		truncate -s 64M "$dir/ext4.img" && mkfs.ext4 -q -F -O metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 "$dir/ext4.img"; then
+		echo "ext4rw /dev/ubda 2000" >>"$dir/root/checks"
+	else
+		rm -f "$dir/ext4.img"
+		echo "boot check $target: ext4rw: skipped: no mkfs.ext4 or e2fsck on the host"
+	fi
+	maplim="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"
+	if [ "$maplim" -gt 0 ] && [ "$maplim" -le 80000 ]; then
+		echo "maplimit $((maplim + 4096)) ${UML_MAPLIMIT_S:-120}" >>"$dir/root/checks"
+	elif [ "${UML_MAPLIMIT:-}" = require ]; then
+		echo "check.sh: UML_MAPLIMIT=require, but the host vm.max_map_count is $maplim (not 1 to 80000)" >&2; exit 1
+	else
+		echo "boot check $target: maplimit: skipped: the host vm.max_map_count is $maplim (not 1 to 80000)"
+	fi
 	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
 	[ "$target" != uml-smp-bbr3 ] ||
 		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
@@ -197,6 +225,7 @@ if [ "${target%%-*}" = uml ]; then
 	peer=$!
 	for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
 	vec=("vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" uml_dir="$dir/uml" umid=boot)
+	[ ! -f "$dir/ext4.img" ] || vec+=("ubd0=$dir/ext4.img")
 	# shellcheck disable=SC2206 # UML_EXTRA is a list of words.
 	vec+=(${UML_EXTRA:-})
 	if [ "${#ns[@]}" -gt 0 ]; then
@@ -208,9 +237,9 @@ case "$target" in
 uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; stub_fds & mon=$! ;;
 esac
 case "$target" in
-uml) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=512M initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
+uml) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=1G initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
 	"${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
-uml-smp | uml-smp-bbr3) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=512M ncpus=2 seccomp=on \
+uml-smp | uml-smp-bbr3) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=1G ncpus=2 seccomp=on \
 	initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null "${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 *) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
@@ -245,9 +274,22 @@ if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
 		grep -a 'vDSO clock:' "$dir/console.log" | sed 's/^.*\(vDSO clock:\)/\1/' || echo "vDSO clock: system call (no kernel-log line)"
+		# The CPU pairing of seccomp mode (patch 0033, T-066).
+		grep -a 'UML CPU pinning:' "$dir/console.log" | sed 's/^.*\(UML CPU pinning:\)/\1/' || true
 		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 	} >"$dir/bench.txt"
 	sed 's/^/boot check bench: /' "$dir/bench.txt"
+fi
+if [ -f "$dir/ext4.img" ] && grep -aq 'podos-boot: ext4rw: .* unmounted' "$dir/console.log"; then
+	if ! e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1; then
+		sed 's/^/boot check: e2fsck: /' "$dir/e2fsck.txt" >&2
+		echo "boot check $target: fail: e2fsck finds faults in the ext4 that the guest wrote (crc32c?)" >&2
+		exit 1
+	fi
+	echo "boot check $target: ext4rw: e2fsck -fn of the host finds no fault in the ext4 that the guest wrote (metadata_csum)"
+fi
+if grep -aq 'podos-boot: maplimit' "$dir/console.log"; then
+	echo "boot check $target: maplimit: kernel log: $(grep -a 'the host refused a mapping' "$dir/console.log" | sed 's/^.*UML: //' | head -n 1 || true)"
 fi
 if [ "${target%%-*}" = uml ]; then
 	# A stub that holds an FD other than 0 (the socket) in each sample

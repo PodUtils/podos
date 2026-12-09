@@ -4,6 +4,8 @@
 //   "bench MS": print the cost of each operation of a short list, one line
 //   "podos-bench: NAME VALUE UNIT" each. Each operation runs for about MS ms
 //   (at least one batch). It never fails: a slow runner gives large numbers.
+//   The memory part (first touch, fork of a 64 MiB process, pointer chase)
+//   also prints the THP mode of the guest.
 //   check.sh keeps the lines in bench.txt, a release asset (TARGET-bench.txt).
 //
 //   "vdso": the clocks of the vDSO agree with the system call. For each
@@ -119,6 +121,85 @@ static long long measure(enum op op, int ms)
 	return (t - t0) / count;
 }
 
+static volatile size_t chase_end;
+
+// The THP mode of the guest: the word in brackets, or "none".
+static void thp_mode(char *out, size_t len)
+{
+	char buf[128], *a, *b;
+	FILE *f = fopen("/sys/kernel/mm/transparent_hugepage/enabled", "r");
+
+	snprintf(out, len, "none");
+	if (!f)
+		return;
+	if (fgets(buf, sizeof(buf), f) && (a = strchr(buf, '[')) && (b = strchr(a, ']'))) {
+		*b = 0;
+		snprintf(out, len, "%s", a + 1);
+	}
+	fclose(f);
+}
+
+// The memory bench on 64 MiB (GitHub #36, p10 to p14): the first write to
+// each page, a pointer chase over a random cycle of its 64-byte lines,
+// and fork+wait of a process with that heap. With THP the first write
+// to each 2 MiB maps all of it.
+static void bench_mem(int ms)
+{
+	size_t len = 64UL << 20, pg = sysconf(_SC_PAGESIZE), n = len / 64, i, j, k, steps = 0;
+	unsigned long long x = 88172645463325252ULL;
+	long long t0, t, count = 0;
+	size_t *line;
+	char *p, thp[32];
+	int st;
+
+	thp_mode(thp, sizeof(thp));
+	printf("podos-bench: thp %s\n", thp);
+	p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED) {
+		printf("podos-bench: first_touch_64m error %s\n", strerror(errno));
+		return;
+	}
+	t0 = sys_ns(CLOCK_MONOTONIC);
+	for (i = 0; i < len; i += pg)
+		p[i] = 1;
+	printf("podos-bench: first_touch_64m %lld ns\n", (sys_ns(CLOCK_MONOTONIC) - t0) / (long long)(len / pg));
+	// Sattolo: line[8 * i] is the next line of a single cycle.
+	line = (size_t *)p;
+	for (i = 0; i < n; i++)
+		line[8 * i] = i;
+	for (i = n - 1; i > 0; i--) {
+		x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+		j = x % i;
+		k = line[8 * i], line[8 * i] = line[8 * j], line[8 * j] = k;
+	}
+	t0 = sys_ns(CLOCK_MONOTONIC);
+	do {
+		pid_t c = fork();
+
+		if (c == 0)
+			_exit(0);
+		if (c < 0 || waitpid(c, &st, 0) != c)
+			break;
+		count++;
+		t = sys_ns(CLOCK_MONOTONIC);
+	} while (t - t0 < ms * 1000000LL);
+	if (count)
+		printf("podos-bench: fork_wait_64m %lld ns\n", (t - t0) / count);
+	else
+		printf("podos-bench: fork_wait_64m error %s\n", strerror(errno));
+	t0 = sys_ns(CLOCK_MONOTONIC);
+	k = 0;
+	do {
+		for (i = 0; i < 100000; i++)
+			k = line[8 * k];
+		steps += 100000;
+		t = sys_ns(CLOCK_MONOTONIC);
+	} while (t - t0 < ms * 1000000LL);
+	chase_end = k;	// the compiler must not remove the chase
+	printf("podos-bench: pointer_chase_64m %lld ns\n", (t - t0) / (long long)steps);
+	munmap(p, len);
+}
+
 void bench_run(int ms)
 {
 	long long t0 = sys_ns(CLOCK_MONOTONIC);
@@ -131,6 +212,8 @@ void bench_run(int ms)
 		else
 			printf("podos-bench: %s %lld ns\n", ops[op].name, ns);
 	}
+	fflush(stdout);
+	bench_mem(ms);
 	printf("podos-bench: total %lld ms\n", (sys_ns(CLOCK_MONOTONIC) - t0) / 1000000);
 	fflush(stdout);
 }
