@@ -19,12 +19,18 @@ cd "$root" || exit 1
 fail=0
 
 head_ok() { # head_ok URL: 0 when the URL answers 200 after redirects
-	code=$(curl -qsS -o /dev/null -w '%{http_code}' -I -L --retry 3 --max-time 60 "$1") || code=000
-	[ "$code" = 200 ] && return 0
-	# Some stores sign a redirect for GET only (the assets of a release on
-	# objects.githubusercontent.com refuse HEAD with 401): get one byte.
-	code=$(curl -qsS -o /dev/null -w '%{http_code}' -r 0-0 -L --retry 3 --max-time 60 "$1") || code=000
-	[ "$code" = 200 ] || [ "$code" = 206 ]
+	# A store can refuse a request for a short time (sourceware.org did, with
+	# a code that curl does not retry): try the whole probe three times.
+	for try in 1 2 3; do
+		code=$(curl -qsS -o /dev/null -w '%{http_code}' -I -L --retry 3 --max-time 60 "$1") || code=000
+		[ "$code" = 200 ] && return 0
+		# Some stores sign a redirect for GET only (the assets of a release on
+		# objects.githubusercontent.com refuse HEAD with 401): get one byte.
+		code=$(curl -qsS -o /dev/null -w '%{http_code}' -r 0-0 -L --retry 3 --max-time 60 "$1") || code=000
+		{ [ "$code" = 200 ] || [ "$code" = 206 ]; } && return 0
+		[ "$try" = 3 ] || sleep $((try * 10))
+	done
+	return 1
 }
 
 # url_ok URL: head_ok, but a GitHub archive of a tag or a commit is checked
