@@ -25,8 +25,10 @@ immediately.
   files. `wip/t062-stub-filter` is merged into `main` (T-062 done); it
   can be deleted.
 * Releases (`release.yml`), newest first:
-  * `podos-20261209-fdc1262` (run 48261428796): the latest release of
-    GitHub. The UML series of T-058, the SIGTERM fix of T-059 and patch
+  * `podos-20261209-20df62d` (run 48287292046): the latest release of
+    GitHub. Patch 0026 (T-062) and patches 0027 to 0033 (T-064, T-065,
+    T-066). `verify-release.sh TAG --all --hypervisors` passes.
+  * `podos-20261209-fdc1262` (run 48261428796): The UML series of T-058, the SIGTERM fix of T-059 and patch
     0025 of T-061, with the bench assets `uml*-bench.txt`.
     `scripts/verify-release.sh TAG --all --hypervisors` passes (cosign
     v3.1.6 from the sigstore release, checked with its checksum file).

@@ -4836,7 +4836,7 @@ kernels/linux/build.sh uml-smp-bbr3 all
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4919,6 +4919,12 @@ work on the host):
   `build.sh uml all`: "2 passes in 12622 ms", the same kernel-log line,
   stub filter 25 cases, `stub seccomp: 2 x3`, pass in 19 s.
 
+Release `podos-20261209-20df62d` (run 48287292046) proves it in CI: the kernels jobs of `uml`, `uml-smp` and `uml-smp-bbr3` set the
+runner to `vm.max_map_count = 65530`, log "the host refused a mapping
+(vm.max_map_count?); evicting host mappings on demand", and pass the
+`maplimit` check. `scripts/verify-release.sh TAG --all --hypervisors`
+passes.
+
 
 # T-065: The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto
 
@@ -4927,7 +4933,7 @@ work on the host):
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5032,6 +5038,11 @@ touch of `uml-smp` is 1.4 to 2.7 us, but the pointer chase stays 187 to
 195 ns: this host is a virtual machine. Not measured: the ext4 metadata
 numbers of the report, and the cost of `0031` alone.
 
+Release `podos-20261209-20df62d` (run 48287292046) proves it in CI: each UML kernels job passes `ext4rw` (`e2fsck -fn` of the host
+finds no fault) and reads `thp always`; the bench of `uml-smp` gives
+`first_touch_64m` 4367 ns and `fork_wait_64m` 0.32 ms (CI runner, 4
+CPUs).
+
 
 # T-066: Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36)
 
@@ -5107,6 +5118,12 @@ Open: approach step 2 (the bench over several boots with the spread in
 the release asset) and step 3 (the residual system call cost per
 release) need the release workflow; the bench lines of each boot check
 already hold `syscall_getppid` and the pin state.
+
+Release `podos-20261209-20df62d` (run 48287292046) proves it in CI: the bench of `uml-smp` and `uml-smp-bbr3` prints "UML CPU pinning: on,
+UML CPU 0 on host CPU 0, its stubs on host CPU 1" and the line of CPU 1.
+Steps 2 and 3 (the spread over several boots, the cost in each release)
+stay open.
+
 
 # T-067: A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39)
 

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**77 entries: 12 open, 10 partial, 0 blocked, 55 done.**
+**77 entries: 12 open, 8 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 3 | 0 | 23 | 26 |
-| P2 | 4 | 5 | 0 | 26 | 35 |
+| P1 | 0 | 2 | 0 | 24 | 26 |
+| P2 | 4 | 4 | 0 | 27 | 35 |
 | P3 | 8 | 2 | 0 | 6 | 16 |
-| **All** | 12 | 10 | 0 | 55 | 77 |
+| **All** | 12 | 8 | 0 | 57 | 77 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -103,8 +103,8 @@ There is no `XL`: split larger work into two entries.
 | [T-061](core.md) | P2 | S | M1 | defect | done | The stub of a ptrace-mode UML keeps the physical memory FD open |
 | [T-062](core.md) | P2 | M | M1 | defect | done | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |
 | [T-063](core.md) | P2 | M | M2 | defect | partial | docker.service does not finish its start under UML on a cloud container |
-| [T-064](core.md) | P1 | S | M1 | defect | partial | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
-| [T-065](core.md) | P2 | M | M1 | feature | partial | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
+| [T-064](core.md) | P1 | S | M1 | defect | done | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
+| [T-065](core.md) | P2 | M | M1 | feature | done | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
 | [T-067](core.md) | P1 | M | M1 | defect | partial | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
 | [T-068](core.md) | P2 | S | M1 | defect | open | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
