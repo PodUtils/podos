@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0028` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` and `0028` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0033` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -173,7 +173,11 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
 * `bench 300`: the mean cost of a system call (`getppid`),
   `clock_gettime()` (the vDSO, then the system call), a page fault
   (first write to an anonymous page), `fork`+`wait` and `fork`+`exec` of
-  a static program, about 300 ms each. It never fails. `build.sh dist`
+  a static program, about 300 ms each; then the THP mode, the first
+  write to each page of 64 MiB, `fork`+`wait` of a process with that
+  heap and a pointer chase over it (T-065). `bench.txt` also holds the
+  vDSO clock line and the CPU pairing lines of the kernel log. It never
+  fails. `build.sh dist`
   keeps the lines as `TARGET-bench.txt` (role `bench` in
   `TARGET-artifact.json`), so a regression shows from one release to the
   next. The numbers depend on the host: compare them on one host.
@@ -217,6 +221,7 @@ parameters of the series:
 | Parameter | Default | Effect |
 | --- | --- | --- |
 | `uml_spin=N` | 1000 when the process may use at least as many host CPUs as UML has, else 0 | iterations of PAUSE that each side of the seccomp hand-off spins before it sleeps; give `uml_spin=0` on a host with a small CPU quota |
+| `uml_pin=0\|1` | on when the process may use at least two host CPUs for each UML CPU | seccomp mode: pin each UML CPU thread to a host CPU and the stubs that it resumes to a second host CPU (patch `0033`, T-066); the kernel log and the bench lines say `UML CPU pinning: on, ...` or `off (...)`; give `uml_pin=0` when other work uses the same host CPUs |
 | `vdso_hostclock=off` | on | each `clock_gettime()` traps into the UML kernel; the kernel log says `vDSO clock: system call` |
 
 `uml-smp` and `uml-smp-bbr3` carry `0016` (p2): the stub keeps the
@@ -325,6 +330,16 @@ chase 187 to 195 ns (before: 203 to 211 ns). This host is a virtual
 machine; the report saw the pointer chase drop from 131 ns to 55 ns on
 its host. The system call varies by 2x from run to run on this host
 (the spin of `0017` and `0022`, T-066).
+
+`uml-smp` and `uml-smp-bbr3` carry `0033` (p16, T-066), the CPU pairing
+of seccomp mode (`uml_pin`, above). Measured on the same host, 5
+alternated boot checks each of `uml-smp` with `ncpus=2`: with
+`uml_pin=1` the system call costs 3.9 to 4.2 us, with `uml_pin=0` 1.7 to
+4.9 us; `fork`+`wait` 0.21 to 0.23 ms and 0.20 to 0.22 ms. On this
+4-vCPU host the pairing makes the cost steady, not lower. The report saw
+the gain on a 2-vCPU host with `ncpus=1`. With 3 host CPUs
+(`taskset -c 0-2`) the kernel log says `UML CPU pinning: off (fewer than
+2 host CPUs for each UML CPU)`.
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the

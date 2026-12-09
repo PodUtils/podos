@@ -274,6 +274,8 @@ if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
 		grep -a 'vDSO clock:' "$dir/console.log" | sed 's/^.*\(vDSO clock:\)/\1/' || echo "vDSO clock: system call (no kernel-log line)"
+		# The CPU pairing of seccomp mode (patch 0033, T-066).
+		grep -a 'UML CPU pinning:' "$dir/console.log" | sed 's/^.*\(UML CPU pinning:\)/\1/' || true
 		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 	} >"$dir/bench.txt"
 	sed 's/^/boot check bench: /' "$dir/bench.txt"

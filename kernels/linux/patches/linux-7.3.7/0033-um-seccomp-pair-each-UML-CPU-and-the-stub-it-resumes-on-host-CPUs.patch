@@ -1,0 +1,185 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: pair each UML CPU and the stub it resumes on host CPUs of their own
+
+On a 2-vCPU host the guest system call of a spinning kernel (patches
+0017 and 0022) was bimodal across boots: about 2 us, or 10 to 17 us in
+about one boot of three. In a slow boot the UML CPU thread and its stub
+share a host CPU: each spin runs out, the adaptive back-off stops the
+spin, and the futex wake affinity keeps the two together.
+
+Now seccomp mode pins UML CPU i to the host CPU pair_cpu[2i] and the
+stub that it resumes to pair_cpu[2i + 1], from the CPUs of the affinity
+mask of the process, when the mask has two CPUs for each UML CPU. A
+stub is pinned again only when a UML CPU other than the last one
+resumes it. "uml_pin=0" turns it off, "uml_pin=1" asks for it. The
+kernel log tells the result: "UML CPU pinning: on, UML CPU N on host CPU
+A, its stubs on host CPU B" for each UML CPU, or "UML CPU pinning: off
+(...)" with the reason.
+
+Origin: GitHub #36 (p16). Over 2 x 8 boots on a 2-vCPU host the report
+measured two slow boots of 16 (at most 2.6 times) instead of six (up to
+8 times); the cause of the two slow boots is not known. podos changes:
+the kernel-log lines.
+
+Review: the affinity calls are raw system calls: the wrappers of glibc
+clear the tail of the CPU set with memset(), which is the memset() of
+the UML kernel in a static UML. A host CPU that other work uses is not
+avoided; then give "uml_pin=0". The pins take effect for the
+UML CPU threads at the first entry to userspace(), so the boot
+threads before init are not pinned.
+
+Reproducer: kernels/linux/boot/check.sh uml-smp with "UML_EXTRA=uml_pin=1"
+and "UML_EXTRA=uml_pin=0"; the bench lines give the pin state.
+---
+ arch/um/include/shared/skas/mm_id.h |  1 +
+ arch/um/kernel/skas/mmu.c           |  2 +
+ arch/um/os-Linux/skas/process.c     | 90 +++++++++++++++++++++++++++++
+ 3 files changed, 93 insertions(+)
+
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index 9f17754..48da9cf 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -25,6 +25,7 @@ struct mm_id {
+ 
+ 	/* Only used with SECCOMP mode */
+ 	int sock;
++	int pair_cpu;	/* UML CPU + 1 the stub is pinned for, 0: none */
+ 	int syscall_fd_num;
+ 	int syscall_fd_map[STUB_MAX_FDS];
+ };
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 9948f84..8c5d232 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -56,6 +56,7 @@ static bool stub_pool_get(struct mm_id *id, struct list_head *list)
+ 	sd = (void *)id->stack;
+ 	id->syscall_data_len = 0;
+ 	id->syscall_fd_num = 0;
++	id->pair_cpu = 0;
+ 	sd->err = 0;
+ 	sd->syscall_data_len = 0;
+ 	sd->restart_wait = 0;
+@@ -120,6 +121,7 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	new_id->stack = stack;
+ 	new_id->syscall_data_len = 0;
+ 	new_id->syscall_fd_num = 0;
++	new_id->pair_cpu = 0;
+ 
+ 	scoped_guard(spinlock_irqsave, &mm_list_lock) {
+ 		/* Insert into list, used for lookups when the child dies */
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 2db29e0..9beb55c 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -482,6 +482,85 @@ extern unsigned long task_size;
+  */
+ unsigned int uml_spin = ~0U;
+ 
++/*
++ * CPU pairing (seccomp mode): UML CPU i runs on host CPU pair_cpu[2i] and the
++ * stub it resumes on pair_cpu[2i + 1], from the CPUs this process may use,
++ * when there are at least two per UML CPU. Otherwise (or uml_pin=0) the host
++ * scheduler places them.
++ */
++static int uml_pin = -1;
++static int pair_n;
++static int pair_cpu[2 * CONFIG_NR_CPUS];
++
++static int __init uml_pin_setup(char *line, int *add)
++{
++	uml_pin = !(line[0] == '0' || line[0] == 'n');
++	return 0;
++}
++
++__uml_setup("uml_pin=", uml_pin_setup,
++"uml_pin=<0|1>\n"
++"    seccomp mode: run each UML CPU and the stub it resumes on two host CPUs of\n"
++"    their own (default: when the host has two CPUs per UML CPU).\n\n"
++);
++
++static void pair_init(void)
++{
++	unsigned long mask[16] = { 0 };
++	long n;
++	int c;
++
++	pair_n = 0;
++	if (uml_pin == 0) {
++		printk(UM_KERN_INFO "UML CPU pinning: off (uml_pin=0)\n");
++		return;
++	}
++	/* raw: glibc's wrappers clear the tail of the set, which faults here */
++	n = syscall(__NR_sched_getaffinity, 0, sizeof(mask), mask);
++	for (c = 0; c < (int)(n * 8) && pair_n < 2 * uml_ncpus; c++)
++		if (mask[c / 64] & (1UL << (c % 64)))
++			pair_cpu[pair_n++] = c;
++	if (pair_n < 2 * uml_ncpus) {
++		pair_n = 0;
++		printk(UM_KERN_INFO "UML CPU pinning: off (fewer than 2 host CPUs for each UML CPU)\n");
++		return;
++	}
++	for (c = 0; c < uml_ncpus; c++)
++		printk(UM_KERN_INFO "UML CPU pinning: on, UML CPU %d on host CPU %d, its stubs on host CPU %d\n",
++		       c, pair_cpu[2 * c], pair_cpu[2 * c + 1]);
++}
++
++/* Pin a host thread or process to one host CPU */
++static void pair_pin(int pid, int cpu)
++{
++	unsigned long mask[16] = { 0 };
++
++	mask[cpu / 64] = 1UL << (cpu % 64);
++	syscall(__NR_sched_setaffinity, pid, sizeof(mask), mask);
++}
++
++/* Pin the calling UML CPU thread (once per thread) */
++static void pair_pin_self(void)
++{
++	static __thread int pinned;
++
++	if (pinned || !pair_n)
++		return;
++	pinned = 1;
++	pair_pin(0, pair_cpu[2 * uml_curr_cpu()]);
++}
++
++/* Pin the stub to the partner of the UML CPU that resumes it, when that changes */
++static void pair_pin_stub(struct mm_id *mm_id)
++{
++	int cpu = uml_curr_cpu();
++
++	if (!pair_n || mm_id->pair_cpu == cpu + 1)
++		return;
++	mm_id->pair_cpu = cpu + 1;
++	pair_pin(mm_id->pid, pair_cpu[2 * cpu + 1]);
++}
++
+ static int __init uml_spin_setup(char *line, int *add)
+ {
+ 	char *end;
+@@ -543,6 +622,14 @@ int start_userspace(struct mm_id *mm_id)
+ 	}
+ 
+ 	if (using_seccomp) {
++		{
++			static int paired;
++
++			if (!paired) {
++				paired = 1;
++				pair_init();
++			}
++		}
+ 		if (uml_spin == ~0U) {
+ 			long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+ 			cpu_set_t allowed;
+@@ -726,6 +813,9 @@ void userspace(struct uml_pt_regs *regs)
+ 		if (using_seccomp) {
+ 			struct stub_data *proc_data = (void *) mm_id->stack;
+ 
++			pair_pin_self();
++			pair_pin_stub(mm_id);
++
+ 			/* A full batch failed in do_syscall_stub() already */
+ 			if (mm_id->syscall_data_len == -ENOMEM) {
+ 				evict_host_mappings(mm_id);

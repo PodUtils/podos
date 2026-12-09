@@ -4971,7 +4971,7 @@ numbers of the report, and the cost of `0031` alone.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5007,3 +5007,34 @@ two slow boots is not known.
 ```sh
 kernels/linux/build.sh uml-smp all   # boot check passes with uml_pin=1 and uml_pin=0
 ```
+
+## Done
+
+2026-12-09, on the local branch `uml64` (no release yet).
+
+* Patch `linux-7.3.7/0033` (p16), for `uml-smp` and `uml-smp-bbr3`,
+  after `0032`. podos change: the kernel log tells the pin state ("UML
+  CPU pinning: on, UML CPU N on host CPU A, its stubs on host CPU B", or
+  "off (uml_pin=0)", or "off (fewer than 2 host CPUs for each UML
+  CPU)"), and `check.sh` copies these lines into `bench.txt`.
+* Review: the affinity calls are raw system calls (in a static UML,
+  `memset()` of the glibc wrapper is the one of the UML kernel). The
+  first call of `pair_init()` has no lock; it runs at the start of the
+  first process, before a second CPU starts a process. A stub from the
+  pool of `0020` gets `pair_cpu = 0` and is pinned again.
+
+Proof on this host (4 vCPUs, other sessions' work on the host):
+`kernels/linux/build.sh uml-smp all` and `uml-smp-bbr3 all` pass (pin
+on: UML CPU 0 on host CPU 0, stubs on 1; UML CPU 1 on 2, stubs on 3;
+ext4rw and maplimit pass). Five alternated boot checks each with
+`UML_EXTRA=uml_pin=1` and `UML_EXTRA=uml_pin=0` pass: system call 3.9
+to 4.2 us (pin) and 1.7 to 4.9 us (no pin); `fork`+`wait` 0.21 to 0.23
+ms and 0.20 to 0.22 ms. With `taskset -c 0-2` the log says "off (fewer
+than 2 host CPUs for each UML CPU)" and the check passes. On this host
+the pairing makes the cost steady, not lower; the bimodal 2-vCPU case of
+the report is not reproduced here (no 2-vCPU host).
+
+Open: approach step 2 (the bench over several boots with the spread in
+the release asset) and step 3 (the residual system call cost per
+release) need the release workflow; the bench lines of each boot check
+already hold `syscall_getppid` and the pin state.
