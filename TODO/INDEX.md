@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**77 entries: 14 open, 8 partial, 0 blocked, 55 done.**
+**77 entries: 12 open, 10 partial, 0 blocked, 55 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 2 | 0 | 23 | 26 |
-| P2 | 5 | 4 | 0 | 26 | 35 |
+| P1 | 0 | 3 | 0 | 23 | 26 |
+| P2 | 4 | 5 | 0 | 26 | 35 |
 | P3 | 8 | 2 | 0 | 6 | 16 |
-| **All** | 14 | 8 | 0 | 55 | 77 |
+| **All** | 12 | 10 | 0 | 55 | 77 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ There is no `XL`: split larger work into two entries.
 | [T-064](core.md) | P1 | S | M1 | defect | partial | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
 | [T-065](core.md) | P2 | M | M1 | feature | partial | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
-| [T-067](core.md) | P1 | M | M1 | defect | open | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
+| [T-067](core.md) | P1 | M | M1 | defect | partial | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
 | [T-068](core.md) | P2 | S | M1 | defect | open | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
 | [T-069](core.md) | P2 | M | M1 | feature | open | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
 | [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
@@ -116,4 +116,4 @@ There is no `XL`: split larger work into two entries.
 | [T-074](core.md) | P1 | S | M1 | defect | partial | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
 | [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
 | [T-076](core.md) | P3 | S | M2 | defect | partial | The words uml_spin= and uml_pin= go on to the init of the guest |
-| [T-077](core.md) | P2 | M | M2 | defect | open | user_page() of UML uses a guest page with no reference |
+| [T-077](core.md) | P2 | M | M2 | defect | partial | user_page() of UML uses a guest page with no reference |
