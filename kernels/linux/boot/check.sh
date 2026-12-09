@@ -19,6 +19,10 @@
 # vm.max_map_count of at most 80000 (UML_MAPLIMIT=require: else fail);
 # UML_MAPLIMIT_S is its bound in seconds (default 120). The ext4rw check
 # of a UML target needs mkfs.ext4 and e2fsck on the host (else it skips).
+# The reboot check of a UML target reboots the guest once (init.c): after
+# it, no stub process may map the memory file of the first boot. With
+# "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode; in
+# ptrace mode no stub may map the host [vdso], [vvar] or [stack].
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). Without
@@ -103,7 +107,9 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
 uml*)
-	# The checks of a UML guest (init.c, /checks).
+	# The checks of a UML guest (init.c, /checks). The reboot comes first.
+	mkdir -p "$dir/reboot"
+	echo "reboot $dir/reboot" >"$dir/root/checks"
 	printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" \
 		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" \
 		"file /sys/module/zswap/parameters/enabled Y" \
@@ -111,7 +117,7 @@ uml*)
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \
-		>"$dir/root/checks"
+		>>"$dir/root/checks"
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
@@ -206,7 +212,10 @@ fi
 # process (uml-userspace, a child of the UML process) three times, 0.4 s
 # apart, into $dir/stubfd.txt: "SAMPLE STUBPID FD:TARGET ...". Bounded by
 # $timeout_s; it ends early when the UML process ends. It also writes
-# the Seccomp: value of each stub to $dir/stubsec.txt (T-062).
+# the Seccomp: value of each stub to $dir/stubsec.txt (T-062), and to
+# $dir/stubmaps.txt the memory files (DIR/vm_file-* or, with O_TMPFILE,
+# DIR/#INODE) and the host [vdso], [vvar] and [stack] that each stub maps;
+# $dir/umlvm.txt gets the memory file of the UML process.
 stub_fds() {
 	local out="$dir/stubfd.txt" uml="" i p c pp f t fds
 	for _ in $(seq $((timeout_s * 10))); do
@@ -216,6 +225,7 @@ stub_fds() {
 		sleep 0.1
 	done
 	uml="$(cat "$dir/uml/boot/pid" 2>/dev/null)" || return 0
+	awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { print $6; exit }' "/proc/$uml/maps" >"$dir/umlvm.txt" 2>/dev/null
 	for i in 1 2 3; do
 		for p in /proc/[0-9]*; do
 			read -r _ c _ pp _ <"$p/stat" 2>/dev/null || continue
@@ -227,9 +237,47 @@ stub_fds() {
 			echo "$i ${p#/proc/}$fds" >>"$out"
 			# The seccomp mode of the stub: 2 (a filter) in both modes.
 			echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$p/status" 2>/dev/null)" >>"$dir/stubsec.txt"
+			echo "$i ${p#/proc/} $(awk '$6 ~ /\/(vm_file-|#[0-9]+$)|^\[(vdso|vvar|stack)\]$/ { m[$6] = 1 }
+				END { for (k in m) printf " %s", k }' "$p/maps" 2>/dev/null)" >>"$dir/stubmaps.txt"
 		done
 		sleep 0.4
 	done
+}
+
+# uml_maps_check: after the reboot of the guest (init.c), a stub that maps
+# a memory file other than that of the UML process is a stub of the first
+# boot (T-074). In ptrace mode, a stub must not map the host [vdso], [vvar]
+# or [stack]: the guest code runs in it.
+uml_maps_check() {
+	local cur stale hostmaps pin1 pin2
+	if ! grep -aq 'podos-boot: reboot: second boot' "$dir/console.log"; then
+		echo "boot check $target: fail: the guest did not boot a second time after its reboot" >&2
+		exit 1
+	fi
+	cur="$(cat "$dir/umlvm.txt")"
+	stale="$(awk -v cur="$cur" '{ for (i = 3; i <= NF; i++) if ($i !~ /^\[/ && $i != cur) print "stub " $2 " maps " $i }' \
+		"$dir/stubmaps.txt" | sort -u)"
+	echo "boot check $target: reboot: $(awk '$1 == 1' "$dir/stubmaps.txt" | wc -l) stubs; memory file ${cur:-none}; stubs of the first boot: ${stale:-none}" | tr '\n' ' '
+	echo
+	if [ -z "$cur" ] || [ -n "$stale" ]; then
+		echo "boot check $target: fail: after the reboot, a stub maps the memory file of the first boot, or no memory file found" >&2
+		exit 1
+	fi
+	# The pin of CPU 0 (patch 0033) must not go on to the next boot.
+	pin2="$(grep -ac 'UML CPU pinning: on' "$dir/boot2.log" || true)"
+	pin1=$(( $(grep -ac 'UML CPU pinning: on' "$dir/console.log" || true) - pin2 ))
+	if [ "$pin1" != "$pin2" ]; then
+		echo "boot check $target: fail: UML CPU pinning: $pin1 CPUs on in the first boot, $pin2 after the reboot" >&2
+		exit 1
+	fi
+	grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || return 0
+	hostmaps="$(awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^\[/) print "stub " $2 " maps " $i }' "$dir/stubmaps.txt" | sort -u)"
+	echo "boot check $target: ptrace mode: host mappings in the stubs: ${hostmaps:-none}" | tr '\n' ' '
+	echo
+	if [ -n "$hostmaps" ]; then
+		echo "boot check $target: fail: in ptrace mode a stub maps the host [vdso], [vvar] or [stack]" >&2
+		exit 1
+	fi
 }
 
 echo "boot check $target: ${qemu[*]:-} $image"
@@ -256,7 +304,8 @@ if [ "${target%%-*}" = uml ]; then
 	fi
 fi
 case "$target" in
-uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; stub_fds & mon=$! ;;
+uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; : >"$dir/stubmaps.txt"; : >"$dir/umlvm.txt"
+	stub_fds & mon=$! ;;
 esac
 case "$target" in
 uml) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
@@ -275,6 +324,11 @@ secs=$(( $(date +%s) - t0 ))
 rm -rf "$dir/uml" "$dir/bess.sock" "$dir/bess-l.sock"
 set -e
 grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
+# boot2.log: the console after the last "reboot: Restarting system", the
+# boot after the reboot of a UML guest (the whole console for one boot).
+# UML prints the choice of its memory file before the kernel banner.
+last="$(grep -an 'reboot: Restarting system' "$dir/console.log" | tail -n 1 | cut -d: -f1)"
+tail -n +"$((${last:-0} + 1))" "$dir/console.log" >"$dir/boot2.log"
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
 	# podvm ends a machine when the guest powers off: the kernel must do it.
 	echo "boot check $target: fail: /init passed, but the guest did not power off (qemu stopped by timeout after ${secs} s)" >&2
@@ -284,10 +338,14 @@ fi
 # (patch linux-7.3.7/0005); podvm reads it from /dev/kmsg.
 case "$target" in
 uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
-uml-smp | uml-smp-bbr3) mode_line="UML userspace mode: seccomp, ncpus 2" ;;
+uml-smp | uml-smp-bbr3)
+	case " ${UML_EXTRA:-} " in
+	*" seccomp=off "*) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
+	*) mode_line="UML userspace mode: seccomp, ncpus 2" ;;
+	esac ;;
 *) mode_line="" ;;
 esac
-if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/console.log"; then
+if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
 	echo "boot check $target: fail: no kernel-log line \"$mode_line\"" >&2
 	exit 1
 fi
@@ -295,19 +353,19 @@ fi
 if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
-		grep -a 'vDSO clock:' "$dir/console.log" | sed 's/^.*\(vDSO clock:\)/\1/' || echo "vDSO clock: system call (no kernel-log line)"
+		grep -a 'vDSO clock:' "$dir/boot2.log" | sed 's/^.*\(vDSO clock:\)/\1/' || echo "vDSO clock: system call (no kernel-log line)"
 		# The CPU pairing of seccomp mode (patch 0033, T-066).
-		grep -a 'UML CPU pinning:' "$dir/console.log" | sed 's/^.*\(UML CPU pinning:\)/\1/' || true
+		grep -a 'UML CPU pinning:' "$dir/boot2.log" | sed 's/^.*\(UML CPU pinning:\)/\1/' || true
 		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 	} >"$dir/bench.txt"
 	sed 's/^/boot check bench: /' "$dir/bench.txt"
 fi
 if [ -n "${tmp_expect:-}" ]; then
-	if ! grep -aqF "$tmp_expect" "$dir/console.log"; then
+	if ! grep -aqF "$tmp_expect" "$dir/boot2.log"; then
 		echo "boot check $target: fail: TMPDIR=$dir/tmp: no kernel-log line \"$tmp_expect\"" >&2
 		exit 1
 	fi
-	echo "boot check $target: tmpdir: kernel log: $(grep -aF "$tmp_expect" "$dir/console.log" | head -n 1)"
+	echo "boot check $target: tmpdir: kernel log: $(grep -aF "$tmp_expect" "$dir/boot2.log" | head -n 1)"
 fi
 if [ -f "$dir/ext4.img" ] && grep -aq 'podos-boot: ext4rw: .* unmounted' "$dir/console.log"; then
 	if ! e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1; then
@@ -341,6 +399,7 @@ if [ "${target%%-*}" = uml ]; then
 		echo "boot check $target: fail: a stub runs without a seccomp filter: $nofilter" >&2
 		exit 1
 	fi
+	uml_maps_check
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"

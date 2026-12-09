@@ -1,0 +1,104 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: user_page() reads the PMD and the PTE one time; one stub error dump at the host mapping limit
+
+Two parts of the review of the series of GitHub #36 that apply to each
+UML target (patches 0027 and 0030 are in uml, uml-smp and
+uml-smp-bbr3):
+
+4. user_page() read the PMD more than one time: the present check, the
+   huge-page check, the PFN and the PTE table could each see a different
+   value when THP (patch 0030) splits or collapses the range. Now it
+   decides from one pmdp_get_lockless() value, and from one ptep_get()
+   value of the PTE.
+9. At the host mapping limit (vm.max_map_count) each failed batch of stub
+   calls printed the full stub error dump: a flood of the console. Now
+   do_syscall_stub() dumps the first ENOMEM error only; userspace()
+   evicts and logs it one time (patch 0027). Other errors dump each time.
+
+Origin: GitHub #36, the review of 2026-12-09, parts 4 and 9 of its patch
+"0034-um-seccomp-fixes-from-a-review-of-the-series.patch". The other
+parts are in patch 0035 (seccomp mode only).
+
+podos changes: part 4 also reads the PTE one time (the review read *pte
+two or three times).
+
+Review: user_page() takes no reference on the page, as before; a page
+that a parallel collapse frees between the read and the use is a risk
+that this patch does not change. The told_enomem flag is a plain static
+int: two CPUs can both dump the first ENOMEM, which is harmless.
+
+Reproducer: kernels/linux/build.sh uml-smp all and uml all. The maplimit
+check of the boot check (a host vm.max_map_count of at most 80000) walks
+more pages than the host limit allows: the console has one stub error
+dump, and the ext4rw and bench checks read user pages through
+user_page() with THP "always".
+---
+ arch/um/kernel/skas/uaccess.c |   22 ++++++++++++----------
+ arch/um/os-Linux/skas/mem.c   |    9 ++++++++-
+ 2 files changed, 20 insertions(+), 11 deletions(-)
+
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -54,8 +54,8 @@ static struct page *user_page(unsigned l
+ 	pgd_t *pgd;
+ 	p4d_t *p4d;
+ 	pud_t *pud;
+-	pmd_t *pmd;
+-	pte_t *pte;
++	pmd_t *pmd, pmdv;
++	pte_t pte;
+ 
+ 	if (mm == NULL)
+ 		return NULL;
+@@ -69,21 +69,23 @@ static struct page *user_page(unsigned l
+ 	if (!pud_present(*pud))
+ 		return NULL;
+ 	pmd = pmd_offset(pud, addr);
+-	if (!pmd_present(*pmd))
++	/* Decide from one read of the PMD and of the PTE: THP can change them */
++	pmdv = pmdp_get_lockless(pmd);
++	if (!pmd_present(pmdv))
+ 		return NULL;
+ 
+-	if (pmd_val(*pmd) & _PAGE_PSE) {
+-		pte_t huge = __pte(pmd_val(*pmd));
++	if (pmd_val(pmdv) & _PAGE_PSE) {
++		pte_t huge = __pte(pmd_val(pmdv));
+ 
+-		if (!(pmd_val(*pmd) & _PAGE_PRESENT) || (is_write && !pte_write(huge)))
++		if (!(pmd_val(pmdv) & _PAGE_PRESENT) || (is_write && !pte_write(huge)))
+ 			return NULL;
+-		return pfn_to_page(pmd_pfn(*pmd) + ((addr & ~PMD_MASK) >> PAGE_SHIFT));
++		return pfn_to_page(pmd_pfn(pmdv) + ((addr & ~PMD_MASK) >> PAGE_SHIFT));
+ 	}
+ 
+-	pte = pte_offset_kernel(pmd, addr);
+-	if (!pte_present(*pte) || (is_write && !pte_write(*pte)))
++	pte = ptep_get(pte_offset_kernel(&pmdv, addr));
++	if (!pte_present(pte) || (is_write && !pte_write(pte)))
+ 		return NULL;
+-	return pte_page(*pte);
++	return pte_page(pte);
+ }
+ 
+ static struct page *maybe_map(unsigned long virt, int is_write)
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -121,7 +121,14 @@ static inline long do_syscall_stub(struc
+ 	 * otherwise it will be zero (but we do not need to rely on that).
+ 	 */
+ 	if (proc_data->err < 0) {
+-		syscall_stub_dump_error(mm_idp);
++		/* at the host mapping limit this repeats: dump it once (userspace() evicts) */
++		static int told_enomem;
++
++		if (proc_data->err != -ENOMEM || !told_enomem) {
++			syscall_stub_dump_error(mm_idp);
++			if (proc_data->err == -ENOMEM)
++				told_enomem = 1;
++		}
+ 
+ 		/* Store error code in case someone tries to add more syscalls */
+ 		mm_idp->syscall_data_len = proc_data->err;

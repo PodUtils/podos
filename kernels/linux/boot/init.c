@@ -15,7 +15,9 @@
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
 // never fails) or "maplimit PAGES S" (scattered pages past the host
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
-// ext4 on DEV: umlmem.c). "/init -exit" exits at once: the exec of the
+// ext4 on DEV: umlmem.c) or "reboot DIR" (the first boot starts 12
+// processes, ends them, and reboots; the hostfs directory DIR holds the
+// mark of the second boot). "/init -exit" exits at once: the exec of the
 // bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
@@ -337,6 +339,45 @@ static int cpu_check(int ms)
 	return user >= ms / 2;
 }
 
+// The first boot (no mark in the hostfs directory dir): 12 processes live
+// at once and end (the stubs of their MMs go to the stub pool of seccomp
+// mode), then a reboot. The second boot returns 0.
+static int reboot_check(const char *dir)
+{
+	int fds[2];
+
+	mkdir("/rb", 0755);
+	if (mount("none", "/rb", "hostfs", 0, dir) != 0) {
+		printf("podos-boot: reboot: cannot mount hostfs %s: %s\n", dir, strerror(errno));
+		return 1;
+	}
+	if (exists("/rb/second")) {
+		printf("podos-boot: reboot: second boot\n");
+		umount("/rb");
+		return 0;
+	}
+	close(open("/rb/second", O_CREAT | O_WRONLY | O_CLOEXEC, 0644));
+	umount("/rb");
+	if (pipe(fds) != 0)
+		return 1;
+	for (int i = 0; i < 12; i++)
+		if (fork() == 0) {
+			char c;
+
+			close(fds[1]);
+			_exit(read(fds[0], &c, 1) < 0);
+		}
+	close(fds[0]);
+	close(fds[1]);
+	while (wait(NULL) > 0)
+		;
+	printf("podos-boot: reboot: first boot, 12 processes ended, reboot\n");
+	fflush(stdout);
+	sync();
+	reboot(RB_AUTOBOOT);
+	return 1;
+}
+
 // Run the checks of /checks; -1 when there is no such file.
 static int list_check(void)
 {
@@ -369,6 +410,8 @@ static int list_check(void)
 			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
 			ok = !ext4_check(a, ms);
+		else if (sscanf(line, "reboot %255s", a) == 1)
+			ok = !reboot_check(a);
 		else if (sscanf(line, "idle %d", &ms) == 1 && ms > 0) {
 			printf("podos-boot: idle %d ms\n", ms);
 			fflush(stdout);
