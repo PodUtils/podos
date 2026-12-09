@@ -17,10 +17,11 @@
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
-// tlbsmp.c) or "noarg PREFIX" (no word of the argv or the
-// environment of init starts with PREFIX) or "reboot DIR" (the first boot
-// starts 12 processes, ends them, and reboots; the hostfs directory DIR
-// holds the mark of the second boot). "/init -exit" exits at once: the
+// tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
+// the stub only for the clock: hostvdso.c) or "noarg PREFIX" (no word
+// of the argv or the environment of init starts with PREFIX) or "reboot
+// DIR" (the first boot starts 12 processes, ends them, and reboots; the
+// hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
 // exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
@@ -56,6 +57,7 @@ static char **init_argv;
 int net_check(const char *ifname, const char *cidr, const char *peer);
 void bench_run(int ms);
 int vdso_check(void);
+int hostvdso_check(int strict);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -356,6 +358,8 @@ static int list_check(void)
 			ok = !ext4_check(a, ms);
 		else if (sscanf(line, "freerep %ld %255s %d", &pages, a, &ms) == 3)
 			ok = !freerep_check(pages, a, ms);
+		else if (sscanf(line, "hostvdso %d", &ms) == 1)
+			ok = !hostvdso_check(ms);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "noarg %255s", a) == 1)
