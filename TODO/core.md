@@ -4687,6 +4687,13 @@ The cause is not measured: it can be the host (the epoll of the UML
 kernel on a host fd that the host refuses), a kernel feature that the
 UML config lacks (cgroup, overlay, nftables), or the image.
 
+Read on 2026-12-09: the `uml-smp-config` assets of `podos-20261208-766fa28`
+(Docker ran on Colab, GitHub #33) and `podos-20261209-1fe6766` are the same
+bytes. The config has the namespaces, cgroups, memcg, veth, bridge,
+`br_netfilter`, overlay, seccomp, `nft_nat`, `nft_masq`, `nft_compat`, the
+`xt` MASQUERADE, addrtype and conntrack. It lacks `CPUSETS`, `KEYS` and the
+legacy `ip_tables` tables. So the host or the image changed, not the config.
+
 ## Approach
 
 1. Boot agent-box under `uml-smp` with `systemd.log_level=debug`, start
