@@ -79,8 +79,8 @@ each sibling issue addressed to podos, with its state.
     a SIGBUS goes to the guest (patch 0042). A release proves it.
 17. T-080 (P3, M2, partial): A SIGBUS of the guest gets its fault address
     (patch 0043, the `sigbus` check). A release proves it.
-18. T-084 (P2, M3): The gate builds the /init of the boot check for each
-    architecture (after the release run).
+18. T-084 (P2, M3, partial): The gate builds the /init of the boot check for
+    each architecture; step 2 (the zig in `ci.yml`) after the release run.
 19. T-081 (P2, M1, partial): zswap and a page that does not compress
     (patch 0044 for UML); step 4 (the other targets) stays.
 20. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
