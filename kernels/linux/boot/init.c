@@ -76,6 +76,7 @@ static const struct {
 } tune[] = {
 	{"/sys/module/zswap/parameters/enabled", "Y"},
 	{"/sys/module/zswap/parameters/compressor", "zstd"},
+	{"/sys/module/zswap/parameters/shrinker_enabled", "Y"},
 	{"/proc/sys/net/ipv4/tcp_congestion_control", "bbr"},
 	{"/proc/sys/net/core/default_qdisc", "fq"},
 	{"/sys/kernel/mm/transparent_hugepage/enabled", "[madvise]"},
@@ -112,7 +113,7 @@ static int tuning_check(void)
 		}
 	}
 	if (!bad)
-		printf("podos-boot: tuning: zswap zstd, bbr, fq, thp madvise where offered, mglru\n");
+		printf("podos-boot: tuning: zswap zstd with the shrinker, bbr, fq, thp madvise where offered, mglru\n");
 	return bad;
 }
 

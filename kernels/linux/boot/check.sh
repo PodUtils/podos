@@ -127,6 +127,7 @@ uml*)
 		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" \
 		"file /sys/module/zswap/parameters/enabled Y" \
 		"file /sys/module/zswap/parameters/compressor zstd" \
+		"file /sys/module/zswap/parameters/shrinker_enabled Y" \
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \

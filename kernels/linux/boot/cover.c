@@ -41,6 +41,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "kcheck.h"
 
 #define PG 4096UL
 #define HUGE (2UL << 20)
@@ -235,6 +236,12 @@ static int thpsplit(void *arg)
 	printf("podos-boot: thpsplit: AnonHugePages %ld kB after the fill; mprotect, mremap, MADV_DONTNEED, munmap of parts of huge pages, fork: %s\n",
 	       kb, bad ? "fault" : "contents as expected");
 	fflush(stdout);
+	// With THP on, a region with no huge page tests no split.
+	if (kb == 0 && exists("/sys/kernel/mm/transparent_hugepage") &&
+	    !file_has("/sys/kernel/mm/transparent_hugepage/enabled", "[never]")) {
+		printf("podos-boot: thpsplit: THP is on, but the region got no huge page\n");
+		bad++;
+	}
 	return bad != 0 || kb < 0;
 }
 
@@ -372,9 +379,10 @@ int swapthp_check(const char *dev, long mib, long limit)
 	bad = in_child("swapthp", swapthp, NULL, 180);
 	out1 = stat_of("/proc/vmstat", "pswpout") - out0;
 	zout1 = stat_of("/proc/vmstat", "zswpout") - zout0;
-	printf("podos-boot: swapthp: %ld MiB of THP memory under memory.max %ld MiB: pswpout %ld, zswpout %ld, thp_split_page %ld, peak %ld MiB; %s\n",
+	printf("podos-boot: swapthp: %ld MiB of THP memory under memory.max %ld MiB: pswpout %ld, zswpout %ld, thp_split_page %ld, peak %ld MiB, oom_kill %ld; %s\n",
 	       mib, limit, out1, zout1, stat_of("/proc/vmstat", "thp_split_page") - split0,
-	       read_long("/sys/fs/cgroup/swapthp/memory.peak") >> 20, bad ? "fault" : "each word read back");
+	       read_long("/sys/fs/cgroup/swapthp/memory.peak") >> 20,
+	       stat_of("/sys/fs/cgroup/swapthp/memory.events", "oom_kill"), bad ? "fault" : "each word read back");
 	if (!bad && out1 <= 0 && zout1 <= 0) {
 		printf("podos-boot: swapthp: the kernel did not swap out\n");
 		bad = 1;

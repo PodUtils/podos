@@ -13,7 +13,8 @@ pool_watch() {
 	: >"$out"
 	for _ in $(seq $((timeout_s * 10))); do
 		grep -aq 'podos-boot: forkburst:' "$con" 2>/dev/null && break
-		if [ -z "$uml" ]; then uml="$(cat "$pidf" 2>/dev/null)"
+		# The caller can run under set -e: no pid file yet is no fault.
+		if [ -z "$uml" ]; then uml="$(cat "$pidf" 2>/dev/null || true)"
 		elif ! [ -d "/proc/$uml" ]; then return 0; fi
 		sleep 0.1
 	done
