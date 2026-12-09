@@ -67,7 +67,8 @@ each sibling issue addressed to podos, with its state.
 12. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
 13. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
 14. T-071 (P3, M1): The rest of the UML backlog of GitHub #41.
-15. T-073 (P3, M2): Incus in agent-box (GitHub #42).
+15. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
+    rules and the note are in; the root size or an Incus layer stays.
 16. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
 17. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
