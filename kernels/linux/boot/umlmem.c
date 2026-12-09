@@ -23,12 +23,12 @@
 //   it. check.sh reads the allocated size of the memory file of the UML
 //   process on the host after each step; the hostfs directory DIR holds
 //   the marks of the hand-off ("touched", "go", "freed", "done"). S
-//   bounds each wait in seconds. The host decides pass or fail.
+//   bounds each wait of the host in seconds (the guest waits 15 s more).
+//   The host decides pass or fail.
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -169,11 +169,28 @@ static void put_mark(const char *path)
 		close(fd);
 }
 
+// Touch len bytes at a new mapping, one write per page; the time in ms,
+// or -1. The data is not zero, so that no page stays the zero page.
+static long long touch_ms(size_t len, char **out)
+{
+	long long t0 = mono_ms();
+	char *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	size_t i;
+
+	if (p == MAP_FAILED)
+		return -1;
+	for (i = 0; i < len; i += 4096)
+		p[i] = (char)(i >> 12 | 1);
+	*out = p;
+	return mono_ms() - t0;
+}
+
 // 1 only when a step fails in the guest; the host compares the sizes.
+// The touch after the free shows the cost of the host faults again.
 int freerep_check(long mib, const char *dir, int secs)
 {
-	size_t len = (size_t)mib << 20, i;
-	long long t0;
+	size_t len = (size_t)mib << 20;
+	long long t0, ms1, ms2;
 	char *p;
 	int bad = 0;
 
@@ -182,16 +199,12 @@ int freerep_check(long mib, const char *dir, int secs)
 		printf("podos-boot: freerep: cannot mount hostfs %s: %s\n", dir, strerror(errno));
 		return 1;
 	}
-	p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (p == MAP_FAILED) {
+	if ((ms1 = touch_ms(len, &p)) < 0) {
 		printf("podos-boot: freerep: mmap %ld MiB: %s\n", mib, strerror(errno));
 		umount("/fr");
 		return 1;
 	}
-	// Data that is not zero, so that no page can stay the zero page.
-	for (i = 0; i < len; i += 4096)
-		p[i] = (char)(i >> 12 | 1);
-	printf("podos-boot: freerep: %ld MiB touched\n", mib);
+	printf("podos-boot: freerep: %ld MiB touched in %lld ms\n", mib, ms1);
 	fflush(stdout);
 	put_mark("/fr/touched");
 	if (wait_mark("/fr/go", secs)) {
@@ -201,13 +214,19 @@ int freerep_check(long mib, const char *dir, int secs)
 	munmap(p, len);
 	t0 = mono_ms();
 	put_mark("/fr/freed");
-	if (!bad && wait_mark("/fr/done", secs)) {
-		printf("podos-boot: freerep: fail: no mark \"done\" from the host in %d s\n", secs);
+	// The host waits up to secs seconds for the drop, then writes "done".
+	if (!bad && wait_mark("/fr/done", secs + 15)) {
+		printf("podos-boot: freerep: fail: no mark \"done\" from the host in %d s\n", secs + 15);
 		bad = 1;
 	}
-	if (!bad)
-		printf("podos-boot: freerep: %ld MiB freed; the host saw the result after %lld ms\n", mib,
-		       mono_ms() - t0);
 	umount("/fr");
-	return bad;
+	if (bad)
+		return 1;
+	t0 = mono_ms() - t0;
+	ms2 = touch_ms(len, &p);
+	if (ms2 >= 0)
+		munmap(p, len);
+	printf("podos-boot: freerep: %ld MiB freed; the host saw the result after %lld ms; touched again in %lld ms\n",
+	       mib, t0, ms2);
+	return 0;
 }

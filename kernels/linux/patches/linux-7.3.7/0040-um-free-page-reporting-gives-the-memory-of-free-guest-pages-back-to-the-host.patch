@@ -58,8 +58,8 @@ at least 192 MiB in 30 s. Without the patch the size does not drop, and
 with UML_EXTRA=uml_free_report=0 it must not drop.
 ---
  arch/um/kernel/Makefile      |    1 
- arch/um/kernel/free_report.c |  134 ++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 135 insertions(+)
+ arch/um/kernel/free_report.c |  135 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 136 insertions(+)
 
 --- a/arch/um/kernel/Makefile
 +++ b/arch/um/kernel/Makefile
@@ -73,7 +73,7 @@ with UML_EXTRA=uml_free_report=0 it must not drop.
  
 --- /dev/null
 +++ b/arch/um/kernel/free_report.c
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,135 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Free page reporting for UML: give the host memory of free guest pages
@@ -99,6 +99,7 @@ with UML_EXTRA=uml_free_report=0 it must not drop.
 +
 +#include <linux/init.h>
 +#include <linux/kstrtox.h>
++#include <linux/memblock.h>
 +#include <linux/mm.h>
 +#include <linux/page_reporting.h>
 +#include <linux/pfn.h>
