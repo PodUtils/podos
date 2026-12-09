@@ -6502,7 +6502,7 @@ kernels/linux/build.sh tcg-arm64 all
 
 ## Done
 
-Partial. `CONFIG_USERFAULTFD=y` is in `guest.config`, `host.config`
+Partial (2026-12-09). `CONFIG_USERFAULTFD=y` is in `guest.config`, `host.config`
 and `uml.config`. `kcheck.c` has `userfaultfd_check()` (ENOSYS fails,
 EPERM passes), called from `init.c`. The config stage passed for the nine
 targets `native-*`, `pvm-*` and `tcg-*`. Not run: the config stage of
