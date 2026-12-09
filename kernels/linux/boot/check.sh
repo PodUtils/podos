@@ -314,7 +314,9 @@ grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
 # boot2.log: the console after the last "reboot: Restarting system", the
 # boot after the reboot of a UML guest (the whole console for one boot).
 # UML prints the choice of its memory file before the kernel banner.
-last="$(grep -an 'reboot: Restarting system' "$dir/console.log" | tail -n 1 | cut -d: -f1)"
+# A guest that never reboots (each target but UML) has no such line: grep
+# then exits 1, which pipefail and set -e must not take as a fault.
+last="$({ grep -an 'reboot: Restarting system' "$dir/console.log" || true; } | tail -n 1 | cut -d: -f1)"
 tail -n +"$((${last:-0} + 1))" "$dir/console.log" >"$dir/boot2.log"
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
 	# podvm ends a machine when the guest powers off: the kernel must do it.
