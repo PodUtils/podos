@@ -4657,8 +4657,51 @@ kernels/linux/build.sh uml all   # the boot check passes; the bench cost
 
 ## Done
 
+Done on 2026-12-09. Patch `linux-7.3.7/0026` (target `uml` only, after
+`0025`) installs a seccomp filter in the stub of ptrace mode, after
+`PTRACE_TRACEME` and before its `SIGSTOP` (`ptrace_filter_install()` in
+`stub_exe.c`). It permits `recvmsg()` on FD 0, `close()`, `munmap()` and
+`mmap()` (`MAP_SHARED | MAP_FIXED`, below the stub) from the stub code
+page, and `kill(own PID, SIGSTOP)`, `exit_group()`, `time()`,
+`gettimeofday()` and `getcpu()` from any address. Each other call, and
+each call of the i386 ABI, kills the stub (`SECCOMP_RET_KILL_PROCESS`).
+The kernel then sees a dead stub, and the guest process gets `SIGSEGV`.
 
-Work in progress (2026-12-09), on branch `wip/t062-stub-filter`: `.wip/t062/filter.c` is a draft of the host seccomp filter of the ptrace stub, not built and not in a patch; `kernels/linux/boot/check.sh` has a draft check of the `Seccomp:` line of the stub. Next: make the filter patch 0026 for `uml.env`, rename its `PT_` macros (they clash with the `PT_` macros of glibc), build `uml`, and prove that an injected `remap_file_pages` kills the stub.
+The boot check of `uml` has two new checks (`kernels/README.md`):
+`stubfilter.c` runs the filter of the patched tree (`STUB_SRC`) in a
+host test program with 25 table cases, and the `idle` step reads the
+`Seccomp:` line of each stub (`stubsec.txt`; `uml` fails without 2).
+`kernels/linux/boot/stub-inject.sh` is a manual reproducer on a real
+stub: it writes a system call over `stub_syscall_handler()` in the
+memory file while `/init` sleeps.
+
+Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18):
+
+* `kernels/linux/build.sh uml all` passes: `stub filter: 25 cases pass`,
+  `stub seccomp: 2 x3`, `stub FDs (1 stubs): [stub NNN 0:socket:[NNN]]`,
+  `pass in 7 s`. The guest boots, and its programs run (`fork`, `exec`,
+  the network, the bench): `PTRACE_SYSEMU` still traps each guest
+  system call, because a guest call that reached the filter would kill
+  the stub. The `SYSEMU` case of `stubfilter.c` shows the same on the
+  host directly.
+* `check.sh uml` with the `uml` binary without `0026`: `stub seccomp: 0
+  x3`; the check fails. `stubfilter.c` with an empty filter: 16 cases
+  fail.
+* `stub-inject.sh IMAGE INIT 216 DIR` (`remap_file_pages`) and `... 25
+  DIR` (`mremap`) with `0026`: the host log shows `comm="uml-userspace"
+  ... sig=31 ... syscall=216` (and `syscall=25`), the console shows
+  `wait_stub_done : failed to wait for SIGTRAP ... status = 0x1f`, and
+  the guest init dies. Without `0026`: no seccomp line; the stub runs
+  the call on the host and goes on.
+* The cost, `uml` without and with `0026`, 3 runs each, alternated
+  (median): system call 32.0 us and 29.5 us, page fault 104.7 us and
+  91.3 us, `fork`+`wait` 1.19 ms and 1.10 ms, `fork`+`exec` 1.93 ms and
+  1.79 ms. The spread of the runs (page fault 88 to 107 us) is larger
+  than the difference: no cost shows on this host.
+
+Open: a release that runs these checks on `uml`. Not proven: an escape
+of `PTRACE_SYSEMU` on a real host kernel (none is known); the injection
+runs the call from the stub code page under `PTRACE_CONT`.
 
 
 # T-063: docker.service does not finish its start under UML on a cloud container

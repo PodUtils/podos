@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` and `0025` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021` and `0024` to `0026` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus the same patches | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -206,11 +206,31 @@ UML kernel between batches. It keeps only FD 0, a socket to the kernel.
 Before each batch with an `mmap()` the kernel sends the physical memory
 FD over that socket (`SCM_RIGHTS`), as in seccomp mode, and the stub
 closes it after the batch. The stub pages and the guest pages stay
-shared mappings of the physical memory file: a host system call of
-guest code can still remap them (T-062). The `idle` check of the boot
-check lists the FDs of each stub process while `/init` sleeps; for
+shared mappings of the physical memory file. The `idle` check of the
+boot check lists the FDs of each stub process while `/init` sleeps; for
 `uml` a stub that holds an FD other than 0 fails the check. `uml-smp`
 shows FD 3 there, on purpose (`0016`).
+
+`uml` carries `0026` (T-062): in ptrace mode the stub also installs a
+seccomp filter, so a host system call of guest code that escapes
+`PTRACE_SYSEMU` cannot remap the physical memory file
+(`remap_file_pages()`, `mremap()`). The host stops a `PTRACE_SYSEMU`
+call before seccomp runs, so guest system calls do not run the filter.
+The filter permits `recvmsg()` on FD 0, `close()`, `munmap()` and
+`mmap()` (`MAP_SHARED | MAP_FIXED`, below the stub) from the stub code
+page, and `kill(own PID, SIGSTOP)`, `exit_group()`, `time()`,
+`gettimeofday()` and `getcpu()` from any address. Each other call kills
+the stub. The boot check of `uml` makes two checks of it:
+
+* It cuts the filter out of the patched `stub_exe.c` (`STUB_SRC`, set by
+  `build.sh`) and runs it in a host test program
+  (`linux/boot/stubfilter.c`): `remap_file_pages()`, a growing
+  `mremap()` and each other call outside the list kill the process, the
+  calls of the stub pass, and a call that `PTRACE_SYSEMU` traps does not
+  reach the filter.
+* The `idle` check reads the `Seccomp:` line of each stub process into
+  `stubsec.txt`. For `uml` a stub without a filter (`Seccomp:` other
+  than 2) fails the check.
 
 The vDSO uses the host clock only when the host clocksource is `tsc`,
 `kvm-clock`, `hyperv_clocksource_tsc_page` or `arch_sys_counter`; the

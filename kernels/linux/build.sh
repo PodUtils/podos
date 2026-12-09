@@ -212,7 +212,7 @@ step_kernel() {
 step_boot() {
 	ensure_tools "$tools"
 	ensure_sysroot
-	MODDIR="$kout/modinst" "$here/boot/check.sh" "$target" "$kout/$BOOT_IMAGE" "$work/boot" "$tools/zig/zig" || exit 4
+	MODDIR="$kout/modinst" STUB_SRC="$ksrc/arch/um/kernel/skas/stub_exe.c" "$here/boot/check.sh" "$target" "$kout/$BOOT_IMAGE" "$work/boot" "$tools/zig/zig" || exit 4
 }
 
 step_dist() {
