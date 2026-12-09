@@ -5358,3 +5358,58 @@ containers ran and reached HTTPS. Incus VMs need KVM.
 # agent-box with the Incus layer under uml-smp: incus launch of a
 # container reaches running, and the container fetches an HTTPS URL
 ```
+
+
+# T-074: The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035)
+
+**Source:** GitHub #36, comments of 2026-12-09 11:2x UTC (Azathothas)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+An independent review of p0 to p16 found faults that the podos patches
+0014 to 0033 do not fix yet. Two are demonstrated: (1) a reboot runs UML
+again and kills no child, so pooled stubs of the previous boot survive
+and hold its guest memory file (FD 3): 1 to 3 such stubs in 4 of 4 runs;
+(2) with `seccomp=off` the stubs keep the host `[vvar]`, `[vdso]` and the
+host stack of the stub mapped, in the mode that is the boundary. The
+others are from reading: a stub taken from the pool keeps the last batch
+and the `CR2` and siginfo of the previous process; `user_page()` reads
+the PMD more than one time; the IPI signal can nest in other UML signal
+handlers; the CPU pairing table of patch 0033 has a race at its build;
+helper threads take the pin of a CPU thread; the spin default does not
+count a cgroup v2 `cpu.max` quota; the stub error dump at the host
+mapping limit comes for each failed batch. Patch 0032 also leaves
+`sha256_blocks_phe()` unused on UML (a compiler warning).
+
+## Premise
+
+Read on 2026-12-09: the review comment and the patch comment
+`0034-um-seccomp-fixes-from-a-review-of-the-series.patch` (author
+MEMBER; `From: Claude` header, which podos replaces). The patch applies
+after 0033 of `uml-smp`; it was tested on `main` at `b74ca73` on an
+8-vCPU KVM host: the bench within noise, 0 bad pages, 0 steps back of
+MONOTONIC, the maplimit walk with THP `always`, `seccomp=off` without the
+three host mappings, and agent-box with Docker `running`. Patch number
+0034 is taken by T-063, so this patch is 0035.
+
+## Approach
+
+1. Take the patch as 0035 for `uml-smp` and `uml-smp-bbr3`, with a podos
+   header (source, effect, review notes, reproducer); review each of the
+   nine parts.
+2. Add `__maybe_unused` to `sha256_blocks_phe()` in patch 0032.
+3. Add a boot check for the reboot drain if it is cheap (a guest reboot,
+   then no stub of the first boot holds the old memory file), and one for
+   `seccomp=off` (no `[vdso]` and `[vvar]` in a stub).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all       # the boot check passes
+UML_EXTRA=seccomp=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
+```

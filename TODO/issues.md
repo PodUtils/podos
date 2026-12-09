@@ -40,7 +40,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #33 | report | agent-box under UML: user@0.service fails, and the image has no identity or network seed | closed (T-054 done in `podos-20261209-ab843ee`) | T-054 |
 | #34 | report | The requirements of the UML kernels on a locked-down host, and measured numbers | closed (T-055 done: the docs, patch 0012 and the numbers) | T-055 |
 | #35 | coord | COORD-015: the host-loopback option of -netdev user in podos-20261208-22f8048: the answer to COORD-320 (to podvm) | open (answers `PodUtils/podvm#795`) | T-052 |
-| #36 | report | uml-smp: ten patches that cut seccomp-mode overhead, and a boot check that measures | open | T-058, T-064, T-065, T-066 |
+| #36 | report | uml-smp: ten patches that cut seccomp-mode overhead, and a boot check that measures | open | T-058, T-064, T-065, T-066, T-074 |
 | #37 | report | SMP UML hangs on SIGTERM while CPU 0 is idle: last_ditch_exit runs blocking exitcalls on the idle thread | closed (T-059 done in `podos-20261209-fdc1262`) | T-059 |
 | #38 | request | [test machine] requested: T-063, Docker under UML | closed (released) | |
 | #39 | report | uml-smp: a TLB flush does not reach other UML CPUs, so a stub running there keeps stale host mappings; THP (0030) makes khugepaged and compaction rely on it | open | T-067 |
