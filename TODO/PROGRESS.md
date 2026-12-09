@@ -56,10 +56,11 @@ each sibling issue addressed to podos, with its state.
    release proves it.
 6. T-076 (P3, M2, partial): The boot words of UML do not go on to the init
    of the guest (the `noarg` check). A release proves it.
-7. T-067 (P1, M1): A TLB flush of SMP UML does not reach the stubs on
-   other UML CPUs (GitHub #39): a sharper test, then an IPI flush.
-8. T-077 (P2, M2): `user_page()` of UML uses a guest page with no
-    reference (from the review of T-074).
+7. T-067 (P1, M1, partial): A TLB flush of SMP UML waits for the other
+   CPUs of the MM (patches 0037 and 0038, the `tlbsmp` check; GitHub #39).
+   A release proves it.
+8. T-077 (P2, M2, partial): `user_page()` and the futex operations of UML
+   (patch 0037). A release proves it.
 9. T-072 (P2, M1, partial): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge
    VLAN filtering in the kernels (GitHub #42). A release proves it.
 10. T-068 (P2, M1): The FD 3 of the seccomp stub: the note and a narrower
