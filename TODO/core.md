@@ -4708,3 +4708,161 @@ UML config lacks (cgroup, overlay, nftables), or the image.
 
 
 Work in progress (2026-12-09), on branch `wip/t063-docker-uml`: `.wip/t063/` holds the console logs of agent-box under `uml-linux` and `uml-smp-linux` of `podos-20261209-1fe6766`. The lines `epollctl add err fd 1/3/8, Operation not permitted` name fd 1, the console of the test driver: a console that is not a pipe gives this error (T-055), so these lines may not be the cause. Next: a pipe console, `containerd` and `dockerd --debug` by hand, and the `check-config.sh` of moby against `uml-smp-config`.
+
+
+# T-064: A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36)
+
+**Source:** GitHub #36, comments p15 and p15b (Azathothas, 2026-12-09)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Each guest page that is not next to its neighbour in physical memory is a
+host mapping of its own. Past the host `vm.max_map_count` (65,530 by
+default, not settable in a container such as a Colab runtime) the `mmap`
+of the stub fails with ENOMEM. In seccomp mode the stub reports SIGSYS
+with its error set, and `userspace()` reads the error only for SIGTRAP:
+the error is lost, the PTEs say "mapped", and the access faults forever.
+The report measured a 512 MiB random walk: 15 million faults in 300 s with
+no progress, also on the release kernel.
+
+## Premise
+
+Read on 2026-12-09: the comments of p15 and p15b on #36 (author
+COLLABORATOR), as `git format-patch` output after p0 to p9 (podos patches
+0014 to 0024). p15: ENOMEM evicts the host mappings of the process; p15b:
+a spurious fault resyncs the page whose PTE is present. A working set
+larger than the limit still thrashes; with THP (T-065) the same walk
+completes at the default limit (169 ns for each access). Not measured: the
+ptrace-mode path of `uml` at the same limit.
+
+## Approach
+
+1. Take p15 and p15b as the next free patch numbers of
+   `kernels/linux/patches/linux-7.3.7/`, with a podos header each (source,
+   effect, review notes, reproducer) and no `From: Claude` line.
+2. Read the ptrace-mode path (`uml`): find if a failed `mmap` of the stub
+   is also lost there; fix it in the same patch or in its own patch.
+3. Add a boot check: a guest program maps and touches more scattered pages
+   than a low host limit allows (run the guest under a host
+   `vm.max_map_count` set low where the host allows it, else under
+   `prlimit`-free mapping pressure) and must finish in a time bound.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the max_map_count check finishes
+kernels/linux/build.sh uml all
+```
+
+
+# T-065: The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto
+
+**Source:** GitHub #36, comments p10 to p14 (Azathothas, 2026-12-09)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+On the same CPU, a UML guest is slower than native for memory and guest
+kernel work. The report measured, against p9 (podos patches 0014 to
+0024): a pointer chase of 64 MiB 131 ns (native 123 to 160 ns, patched
+55 to 75 ns), the first touch of a page 10.8 us (native 1.7 to 2.0 us,
+patched 1.5 to 1.7 us), a fork of a process with a 64 MiB heap 1.7 to
+3.3 ms (patched 0.26 to 0.55 ms), and ext4 metadata create and unlink of
+20,000 files 1.26 s and 0.76 s (patched 0.73 s and 0.26 s).
+
+## Premise
+
+Read on 2026-12-09: the comments p10 to p14 of #36 (author COLLABORATOR).
+
+| | subject | effect |
+| --- | --- | --- |
+| p10 | um: x86_64: string instructions for clear_page, copy_page and user copies | UML has no alternatives patching; `rep stosq`, `rep movsq` and `rep movsb` (ERMS) |
+| p11 | um: x86_64: transparent huge pages (PMD THP, mTHP, large folios) | a 2 MiB leaf PMD is one host mmap; it also carries a `set_ptes()` PFN fix that podos has as patch 0024 |
+| p12 | um: x86_64: the small code model for a static UML without modules | 121,242 `movabs` calls to 2,062; kernel paths 4 to 11 percent |
+| p13 | um: build with Clang LTO | builds; measured neutral; not proposed for the fragment |
+| p14 | um: x86_64: the x86 SIMD CRC and crypto library code | crc32c, sha, chacha, poly1305 and blake2s with SIMD; ext4 create 1.7x, unlink 2.9x |
+
+The asks: `CONFIG_TRANSPARENT_HUGEPAGE=y` for the UML targets with
+`ALWAYS`, not `MADVISE` (2 MiB mappings also keep a guest under the host
+mapping limit, T-064); and a document for UML users: `TMPDIR` on a tmpfs
+mounted `huge=always`, and the host `vm.max_map_count` (or THP) for large
+scattered working sets. p11 needs the memory file on a `huge=always`
+tmpfs for host huge pages. Not measured on this host: each number.
+
+## Approach
+
+1. Take p10, p11 (without its `set_ptes()` hunk, which patch 0024 holds),
+   p12 and p14 as the next free patch numbers, after T-064, with a podos
+   header each. Do not take p13 (no gain). Review p14 for the FPU state
+   rule of UML and the checksum agreement between SIMD and generic code.
+2. Set `CONFIG_TRANSPARENT_HUGEPAGE=y` and
+   `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y` in `uml.config`.
+3. Apply each patch to `uml` too where the boot check of `uml` passes
+   (p10, p12 and p14 do not touch the stub); record which patches `uml`
+   does not take, and why.
+4. Extend `kernels/linux/boot/bench.c` with the first touch of a page, a
+   fork of a 64 MiB process and a pointer chase, and add a crc32c
+   agreement check.
+5. Write the user notes (tmpfs `huge=always`, `vm.max_map_count`) in
+   `kernels/README.md`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # boot check: vdso, bench, crc32c agreement
+kernels/linux/build.sh uml all
+```
+
+
+# T-066: Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36)
+
+**Source:** GitHub #36, comment p16 (Azathothas, 2026-12-09)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+On a 2-vCPU Colab runtime the guest system call of a spinning kernel
+(patches 0017 and 0022) is bimodal across boots: 2.1 us, or 10 to 17 us
+in about one boot in three. In a slow boot the UML CPU thread and its stub
+share a host CPU: each spin runs out, the adaptive back-off stops the spin,
+and the futex wake affinity keeps the two together. A guest system call
+also stays at 2.5 to 3.5 us against 0.2 us native (the signal and futex
+hand-off); the report does not solve it.
+
+## Premise
+
+Read on 2026-12-09: the comment p16 of #36 (author COLLABORATOR), after
+p15b. p16 pins each UML CPU thread to a host CPU and the stub it resumes
+to a partner CPU when the host has two CPUs for each UML CPU
+(`uml_pin=0|1`), with raw system calls (the affinity wrappers of glibc
+fault in the kernel context of UML). Over 2 x 8 boots it gives two slow
+boots of 16 (at most 2.6x) instead of six (up to 8x). The cause of the
+two slow boots is not known.
+
+## Approach
+
+1. Take p16 after T-064 and T-065, with a podos header, for `uml-smp`
+   and `uml-smp-bbr3` (seccomp mode only).
+2. Report the pin state in the boot log and in the bench lines; run the
+   bench of the boot check over several boots and print the spread.
+3. Record the residual cost of a guest system call as a measurement in
+   the bench asset of each release.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # boot check passes with uml_pin=1 and uml_pin=0
+```
