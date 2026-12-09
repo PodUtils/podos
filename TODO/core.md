@@ -4041,6 +4041,32 @@ before it, and names the `cpu` check. Step 4 (the fleet measurement of
 items 7 and 8) remains; a release with patch 0012 proves step 3 on the
 release kernels.
 
+2026-12-09. Approach step 4, items 7 and 8, measured on a cloud container
+(4 CPUs, Intel Xeon Processor @ 2.10GHz, no `/dev/kvm`) with the kernels
+and `agent-box-amd64.ext4` of `podos-20261209-ab843ee` (patch 0012
+included); 3 runs each, median. The table is in `kernels/README.md`
+("UML on a locked-down host"). Short form (ptrace / seccomp `ncpus=4` /
+native): 1,000 fork+exec 7.32 s / 5.10 s / 1.17 s; awk 30M 0.69 s / 0.74 s
+/ 0.74 s; `sha256sum` 512 MiB 54 / 63 / 1,027 MB/s; boot to
+`graphical.target` with docker masked 12.9 s / 4.5 s. `openssl speed
+-seconds 1 sha256` in seccomp mode prints 106.2 MB/s at 16 bytes and
+1,577 MB/s at 16 KiB (finite; patch 0012 proved on the release kernel).
+These values differ from the user numbers (26 s, 5.4 s, 0.85 s fork+exec;
+awk 72% of native): the user table is not a podos result and stays above
+the new one as the report of the user.
+
+Observation, not fixed: with the default units, `docker.service` does not
+finish its start under UML (ptrace: more than 15 minutes; seccomp: more
+than 2 minutes, `epollctl add err ... Operation not permitted` in the
+console), so `systemctl is-system-running --wait` does not return. The
+cause is not known (a nested sandbox of this host is a candidate). A
+follow-up entry must find it: boot `uml-smp-linux` with the image and read
+`journalctl -u docker` over the `con9` debug shell.
+
+Items 1 to 8 of T-055 are done (docs, cause and patch 0012, numbers). The
+status stays `partial` because the work order of `TODO/PROGRESS.md` names
+T-055; the lead closes it and removes that line.
+
 # T-056: The other mainline fixes of the UML vector driver
 
 **Source:** the T-053 study of `arch/um/drivers/vector_kern.c`
