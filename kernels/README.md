@@ -113,7 +113,7 @@ on 2026-12-09 on a cloud container (host kernel 6.18, `/tmp` on ext4),
 boot with `TMPDIR` on ext4, `docker.service` did not finish its start in
 240 s; with `TMPDIR=/dev/shm` it started 5 s after the kernel start.
 Later boots with the file on ext4 started it in 5 s, and busy host CPUs
-stalled it also with the file on a tmpfs (T-063, T-080).
+stalled it also with the file on a tmpfs (T-063, T-075).
 
 Patch `0034` (each UML target) chooses the directory of the file:
 
@@ -172,7 +172,7 @@ pipes). The boot time of the full image is not reached on this host:
 minutes (seccomp), so the table masks `docker.service`, `docker.socket`
 and `containerd.service`. The cause is not proven: the memory file on
 ext4 (the host `TMPDIR`) and busy host CPUs are measured candidates
-("The memory file of a UML kernel", above; T-063, T-080). Another job can share this host; its load
+("The memory file of a UML kernel", above; T-063, T-075). Another job can share this host; its load
 changes timing by a few percent.
 
 User time: guest user code runs in a stub process, and the UML kernel of

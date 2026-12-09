@@ -4781,7 +4781,7 @@ beside the guest, `docker.service` did not finish its start in 60 s:
 with the old kernel and the file on ext4 (containerd did not start), and
 with the kernel of patch `0034` and the file on `/dev/shm` (also with
 `uml_spin=0`). So host CPU contention is a cause that is measured; the
-memory file on a disk is not proven (T-080).
+memory file on a disk is not proven (T-075).
 
 ## Approach
 
@@ -4792,7 +4792,7 @@ memory file on a disk is not proven (T-080).
    host `vm.dirty_ratio`).
 2. The boot check runs each UML target with `TMPDIR` in the work
    directory and requires the kernel-log line of the choice.
-3. Find why the guest stalls under host CPU contention (T-080).
+3. Find why the guest stalls under host CPU contention (T-075).
 
 ## Prove
 
@@ -4826,7 +4826,7 @@ kernels/linux/build.sh uml-smp-bbr3 all
 * `uml_tmpdir=DIR` with `DIR` on ext4: the kernel uses `DIR` and prints
   "Warning: tempdir DIR is not on tmpfs".
 * Not proven: that the memory file on ext4 caused the stall of this
-  entry (above; T-080).
+  entry (above; T-075).
 
 
 # T-064: A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36)
@@ -5109,7 +5109,7 @@ release) need the release workflow; the bench lines of each boot check
 already hold `syscall_getppid` and the pin state.
 
 
-# T-080: docker.service does not finish its start under UML when the host CPUs are busy
+# T-075: docker.service does not finish its start under UML when the host CPUs are busy
 
 **Source:** the T-063 measurements on a cloud container (2026-12-09)
 **Category:** defect
@@ -5160,7 +5160,7 @@ T-063 (one boot, 240 s) can be this fault with other work on the host.
 ```
 
 
-# T-081: The words uml_spin= and uml_pin= go on to the init of the guest
+# T-076: The words uml_spin= and uml_pin= go on to the init of the guest
 
 **Source:** the T-063 measurements (2026-12-09)
 **Category:** defect

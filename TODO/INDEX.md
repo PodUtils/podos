@@ -106,5 +106,5 @@ There is no `XL`: split larger work into two entries.
 | [T-064](core.md) | P1 | S | M1 | defect | partial | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
 | [T-065](core.md) | P2 | M | M1 | feature | partial | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
-| [T-080](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
-| [T-081](core.md) | P3 | S | M2 | defect | open | The words uml_spin= and uml_pin= go on to the init of the guest |
+| [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
+| [T-076](core.md) | P3 | S | M2 | defect | open | The words uml_spin= and uml_pin= go on to the init of the guest |

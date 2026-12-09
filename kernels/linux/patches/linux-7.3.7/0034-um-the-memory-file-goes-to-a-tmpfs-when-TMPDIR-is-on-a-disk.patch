@@ -11,7 +11,7 @@ not apply to the guest memory. On a cloud container (host kernel 6.18,
 with TMPDIR on ext4 did not finish the start of docker.service in 240 s,
 and one with TMPDIR=/dev/shm started it in 5 s (T-063). Later boots on
 the same host with the file on ext4 started it in 5 s; the stall came
-back with the host CPUs busy, also with the file on a tmpfs (T-080). So
+back with the host CPUs busy, also with the file on a tmpfs (T-075). So
 this patch removes a possible cause of guest stalls; it is not proven to be
 the cause of that stall.
 
