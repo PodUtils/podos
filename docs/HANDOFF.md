@@ -3,18 +3,20 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-08)
+## Current state (2026-12-09)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
   `uml-smp` and `uml-smp-bbr3`, and the LKL library (`kernels/lkl/`).
   `kernels/README.md` describes the targets, the checks and
   the patch series. Every guest kernel builds netfilter in.
-* `images/` builds the `agent-box` and `host` images (Debian 13 from a
-  pinned snapshot) as OCI, erofs and ext4 (`ext4.zst`), with a trust check,
+* `images/` builds the `agent-box`, `agent-box-dev` (T-043) and `host`
+  images (Debian 13 from a pinned snapshot) as OCI, erofs and ext4 (`ext4.zst`), with a trust check,
   a smoke test, and the cross-rung check (`images/boot/check.sh`,
   `compare.py`). `images/README.md` describes them. Two builds give the
-  same bytes, also between CI and another Ubuntu 24.04 host.
+  same bytes, also between CI and another Ubuntu 24.04 host. The opt-in
+  Incus profile (`images/incus/`, T-048) is a release bundle per image and
+  arch, not a part of the default image.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
 * Branches `wip/t033-bpf` and `wip/t035-btf` are stale: `main` holds their
@@ -22,6 +24,17 @@ immediately.
   delete a branch (HTTP 403).
 * Branches `wip/t039-t040` and `wip/t040-static-hostprogs` are stale too:
   `main` holds their changes.
+* Releases (`release.yml`):
+  * `podos-20261208-766fa28`: T-040 static headers (`native-x86_64`),
+    T-041, T-042, T-043 (`agent-box-dev`), T-045, T-047 and T-050.
+  * `podos-20261208-22f8048`: adds T-044 part 1 (set descriptors and
+    image manifests), the T-048 `incus` job, T-051 and T-052 (QEMU
+    `host-loopback` of `-netdev user`).
+  * Run 48211170396 (at `ab843ee`) is in progress: the T-040 libelf path
+    fix, T-053 (UML tap fix, packet check), T-054 (`libpam-systemd`, the
+    seed), T-055 (patch 0012, user time), T-056 (patch 0011, vector
+    driver) and unkernel patch 0012 (a download tries again after an
+    empty body).
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -69,30 +82,39 @@ issue addressed to podos, with its state and who owes what.
 | #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-023, T-024 |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
 | #14 | COORD-009: static r64m and arm64emu-user (to podvm) | T-029, T-030 |
-| #21 | agent-box: the systemd cycle and a dev profile | T-042, T-043 |
 | #22 | Set digests, a release index, a latest pointer, kernel built-ins | T-044 to T-047 |
 | #23 | An opt-in Incus container profile | T-048 |
 | #24 | The UML kernel cannot mount the unkernel Zstd EROFS image | T-041, T-044 |
 | #25 | Meta: the open issues of podos and of the siblings | tracker |
+| #26 | COORD-012: podos signs at main; the set schema of `podcrates#308` (to podcrates) | T-044, T-045, T-046 |
+| #31 | COORD-014: CONFIG_DUMMY in the guest kernels, the answer to `podvm#790` (to podvm) | T-050 |
+| #32 | The UML kernels panic in `vector_net_open` on the tap transport | T-053 |
+| #33 | agent-box under UML: `user@0.service` and a seed | T-054 |
+| #34 | The requirements of the UML kernels on a locked-down host | T-055 |
 
 ## Next steps (in this order)
 
 1. Answer each new ask of podvm (#2, #7, #14), podinit (#3) and podcrates
    first. Close #14 when `PodUtils/podvm#750` closes, #2 when
-   `PodUtils/podvm#717` closes, and #7 when `PodUtils/podvm#739` closes;
-   amend #5 for each sibling answer.
-2. Release run 48057252993 of `release.yml` (main at `766fa28`) holds
-   T-040 to T-043, T-045, T-047, T-048 (scripts only) and T-050. After it:
-   run `scripts/verify-release.sh TAG --all --hypervisors`; compare its
-   headers packages with the local sums in T-040; close T-041, T-042,
-   T-045, T-047 and T-050 when the release proves them; open a COORD to
-   podvm for `PodUtils/podvm#790` (`CONFIG_DUMMY`); amend #21, #22, #24.
-   Then merge the release wiring of T-048 (branch `t048w`, after the run).
-   T-051 (the build-id of msm.ko) runs on branch `t051`.
-3. T-020, T-026, T-032, T-036, T-038, T-044, T-046 and T-049 wait for
-   their start conditions (`TODO/PROGRESS.md`).
-4. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
+   `PodUtils/podvm#717` closes, #7 when `PodUtils/podvm#739` closes and
+   #31 when `PodUtils/podvm#790` closes; amend #5 for each sibling answer.
+2. When run 48211170396 ends: run
+   `scripts/verify-release.sh TAG --all --hypervisors` on the new release.
+3. Close T-053, T-054 and T-055 when the release proves them. Items 7 and
+   8 of T-055 (the numbers) need a fleet machine. Close #32, #33 and #34
+   with them.
+4. Close T-040: compare the headers packages of the release with local
+   builds. `native-x86_64` must show headers `b227c542...`.
+5. Close T-052: send the COORD answer to `PodUtils/podvm#795`.
+6. T-044 and T-046 wait for `PodUtils/podcrates#308`. T-048 needs an arm64
+   KVM host. T-020, T-026, T-032, T-036, T-038 and T-049 wait for their
+   start conditions (`TODO/PROGRESS.md`).
+7. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling, and answer each ask first.
+8. Operational facts: `gh release` is refused (use `gh api` REST and
+   asset URLs). The git.kernel.org snapshot can answer 200 with an empty
+   body (unkernel patch 0012 retries). The scratchpad is shared between
+   workers: each worker uses its own subdirectory.
 
 Local build trees (`.work/linux`, `.work/lkl` and `.work/hypervisors`) use
 about 40 GB. When the disk is low, remove `.work/lkl` and
