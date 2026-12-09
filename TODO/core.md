@@ -4749,6 +4749,20 @@ bytes. The config has the namespaces, cgroups, memcg, veth, bridge,
 `xt` MASQUERADE, addrtype and conntrack. It lacks `CPUSETS`, `KEYS` and the
 legacy `ip_tables` tables. So the host or the image changed, not the config.
 
+Measured on 2026-12-09 on a fleet container (GitHub #38: Debian 13,
+host kernel 6.12.121, 4 CPUs, `vm.max_map_count` 65530), the agent-box
+ext4 and the kernels of `podos-20261209-fdc1262`, a pipe console
+(`con0=fd:0,fd:1`, stdout through a pipe): `docker.service` starts 5 s
+after the kernel start under `uml-smp-linux` (`seccomp=on ncpus=4`, 3 of
+3 boots) and 9 s under `uml-linux` (ptrace, 2 of 2 boots). The kernels
+and image of `podos-20261209-1fe6766` also start Docker there (7 s and
+8 s). `docker info`: overlay2 on extfs, cgroup v2, the systemd cgroup
+driver; iptables 1.8.11 (nf_tables) writes the DOCKER chains; `docker
+run` makes the bridge and the veth. The `epollctl add err` lines come
+also there, so they are not the cause. The fault is of the host class of
+the cloud container (a Firecracker guest, host kernel 6.18.44), where the
+temporary directory of the memory file was not a tmpfs.
+
 ## Approach
 
 1. Boot agent-box under `uml-smp` with `systemd.log_level=debug`, start
