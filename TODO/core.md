@@ -6462,7 +6462,7 @@ kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6499,6 +6499,18 @@ the `.config` of the other targets. The kernel default of
 kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
 kernels/linux/build.sh tcg-arm64 all
 ```
+
+## Done
+
+Partial. `CONFIG_USERFAULTFD=y` is in `guest.config`, `host.config`
+and `uml.config`. `kcheck.c` has `userfaultfd_check()` (ENOSYS fails,
+EPERM passes), called from `init.c`. The config stage passed for the nine
+targets `native-*`, `pvm-*` and `tcg-*`. Not run: the config stage of
+`uml`, `uml-smp` and `uml-smp-bbr3`, `sh scripts/check.sh all` and
+`kernels/linux/build.sh uml all`. The `Kconfig` of 7.3.7 needs only
+`MMU` for `USERFAULTFD`, so UML can select it. Next step: run these
+commands, then the `uffd` check of Approach item 2.
+
 
 
 # T-084: The gate builds the /init of the boot check for each architecture

@@ -418,7 +418,8 @@ int main(int argc, char **argv)
 		bad |= r;
 		goto out;
 	}
-	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check();
+	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check() |
+	       userfaultfd_check();
 	if (exists("/modules.order")) {
 		bad |= host_check() != 1;
 		goto out;

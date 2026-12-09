@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: 0BSD
 // The checks of the kernel features of the boot check: BPF of the cgroup
 // root, the cgroup controllers, the RTC clock, the BPF JIT, BTF and
-// /proc/config.gz. init.c runs them; kcheck.h declares them.
+// /proc/config.gz and userfaultfd. init.c runs them; kcheck.h declares them.
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/userfaultfd.h>
 #include <linux/bpf.h>
 #include <stdio.h>
 #include <string.h>
@@ -123,5 +124,25 @@ int ikconfig_check(void)
 	if (exists("/proc/config.gz"))
 		return 0;
 	printf("podos-boot: no /proc/config.gz (IKCONFIG_PROC)\n");
+	return 1;
+}
+
+#ifndef UFFD_USER_MODE_ONLY
+#define UFFD_USER_MODE_ONLY 1
+#endif
+
+// 1 when userfaultfd() gives ENOSYS (USERFAULTFD is off). EPERM is fine:
+// the call exists and the sysctl or the user forbids it.
+int userfaultfd_check(void)
+{
+	int fd = syscall(SYS_userfaultfd, O_CLOEXEC | UFFD_USER_MODE_ONLY);
+
+	if (fd >= 0) {
+		close(fd);
+		return 0;
+	}
+	if (errno != ENOSYS)
+		return 0;
+	printf("podos-boot: no userfaultfd (USERFAULTFD)\n");
 	return 1;
 }

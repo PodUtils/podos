@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**84 entries: 11 open, 16 partial, 0 blocked, 57 done.**
+**84 entries: 10 open, 17 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 24 | 26 |
 | P2 | 2 | 8 | 0 | 27 | 37 |
-| P3 | 9 | 6 | 0 | 6 | 21 |
-| **All** | 11 | 16 | 0 | 57 | 84 |
+| P3 | 8 | 7 | 0 | 6 | 21 |
+| **All** | 10 | 17 | 0 | 57 | 84 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -122,5 +122,5 @@ There is no `XL`: split larger work into two entries.
 | [T-080](core.md) | P3 | S | M2 | defect | partial | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
 | [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
 | [T-082](core.md) | P3 | S | M2 | research | open | A pooled stub keeps the host mappings of the MM it served |
-| [T-083](core.md) | P3 | S | M2 | defect | open | userfaultfd is off in each kernel target but s390x |
+| [T-083](core.md) | P3 | S | M2 | defect | partial | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |

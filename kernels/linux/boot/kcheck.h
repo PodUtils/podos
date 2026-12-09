@@ -12,4 +12,5 @@ int clock_check(void);
 int jit_check(void);
 int btf_check(void);
 int ikconfig_check(void);
+int userfaultfd_check(void);
 #endif
