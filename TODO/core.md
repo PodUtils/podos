@@ -2266,6 +2266,8 @@ the kernel inputs of `main` at this fix, the expected sum is
 (`dpkg-deb -R`), compare the sha256 list of each file, and run
 `strings -a` on each differing ELF program.
 
+Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the CI headers packages have the same sums as in `podos-20261208-766fa28` (`928cbe13...`, `603896df...`, `889e9136...`), so two CI runs agree. The libelf path fix (`87a04bf`) is not in this release; the next release must give `b227c542...` for `native-x86_64` to match a local build.
+
 
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
 
@@ -2777,6 +2779,9 @@ for each UML kernel and `pvm-guest` (no Zstd decoder), and exit code 3
 with a rung line. `images/boot/compare.py` accepts a rung line of a
 release before T-042 (no `cycles`, `failed_mounts`, `devpts`) with a note.
 
+Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): `sets.py: 33 manifests checked against SHA256SUMS, 2 set descriptors, 0 faults`. `set-amd64` digest `b4f06a6d...` (21 tuples: 12 qualified, 9 unqualified, 0 incompatible), `set-arm64` digest `fbe9e10f...` (6 tuples: 3 qualified, 3 unqualified). The image manifests carry the trust class, the EROFS algorithm and the rungs. `release-index.json` still waits (Start condition).
+
+
 # T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
 
 **Source:** GitHub #22 (Azathothas)
@@ -3101,7 +3106,7 @@ Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa2
 **Milestone:** M2
 **Priority:** P2
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3226,6 +3231,9 @@ Remaining: (1) a release run that proves the job (the bundles of
 `agent-box-dev` and of arm64 were not made before); (2) arm64 under KVM;
 (3) the tuple record of T-044 with KVM `qualified` and TCG
 `unqualified`.
+
+Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the `incus` job made `incus-agent-box-{amd64,arm64}` and `incus-agent-box-dev-{amd64,arm64}` (erofs about 33 to 36 MB, each with a manifest of 17 packages bound to its base). On amd64 with KVM each `.kvm.txt` says `PODOS-INCUS-RESULT pass`, with the negative cases (exit 10, 11, 12, 13) and a second install. arm64 says `PODOS-INCUS-RESULT unqualified (no qualified KVM test on arm64)`, and TCG stays unqualified, as GitHub #23 asks. An arm64 KVM host can qualify arm64 later with `images/incus/kvm-test.sh`.
+
 
 # T-049: Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011)
 
@@ -3436,6 +3444,9 @@ packages.
 - `linux-image`: `03c61635757d3b0ac2647723b06554f07967822f8e2cffcf0698aeb19bc9d052`
 - `linux-headers`: `f00c6aabd1ee28df3b95c8ecc571d6cb9476ac54136499245d56536f0ca1e6be`
 
+Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the `native-arm64` linux-image package of CI has sha256 `d0925c5b...`; the two local builds gave `03c61635...`. CI builds agree with each other; the difference between CI and a local host is the open part of T-040.
+
+
 # T-052: A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795)
 
 **Source:** `PodUtils/podvm#795` (COORD-320 of podvm, to podos)
@@ -3443,7 +3454,7 @@ packages.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -3519,6 +3530,8 @@ Results on a fleet container (Debian 13, x86_64, 4 CPUs, docker):
 
 Steps 1 to 3 are done. Step 4 remains: the answer to podvm (a COORD issue)
 names the first release that holds patch 0002; then the entry is done.
+
+Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the `hypervisors / qemu (amd64)` job applied patch 0002 and its loopback check printed `loopback: off: pass: 10.0.2.2:40757 does not reach 127.0.0.1:40757 of the host; hostfwd works` and `loopback: on: pass: 10.0.2.2:54023 reaches 127.0.0.1:54023 of the host`. The released `qemu-system-x86_64` accepts `-netdev user,host-loopback=on|off`. Every QEMU build links libslirp 4.9.7. GitHub #35 (COORD-015) answers podvm.
 
 
 # T-053: The UML kernels panic in vector_net_open on the tap transport (GitHub #32)

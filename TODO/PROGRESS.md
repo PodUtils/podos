@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 56 entries: 7 open, 7 partial, 0 blocked, 42 done.
+`TODO/INDEX.md` holds 56 entries: 7 open, 5 partial, 0 blocked, 44 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -47,41 +47,35 @@ then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first. GitHub #25 lists every open issue of podos and
 each sibling issue addressed to podos, with its state.
 
-1. T-052 (P1, M1, partial): A host-loopback option of -netdev user in the
-   QEMU of podos (`PodUtils/podvm#795`). The build and the loopback check
-   passed; the next release and the COORD answer to podvm remain.
-2. T-053 (P1, M1, partial): The UML kernels panic in `vector_net_open` on the
+1. T-053 (P1, M1, partial): The UML kernels panic in `vector_net_open` on the
    tap transport (GitHub #32). Patch 0010 and the packet check pass
    locally; a release must show the tap echo on each `uml*` target.
-3. T-054 (P2, M2, partial): agent-box under UML: `user@0.service` and a
+2. T-054 (P2, M2, partial): agent-box under UML: `user@0.service` and a
    seed for the identity and the network (GitHub #33). Both are fixed;
    an image build in CI proves them.
-4. T-055 (P3, M1, partial): UML on a locked-down host (GitHub #34). The
+3. T-055 (P3, M1, partial): UML on a locked-down host (GitHub #34). The
    documentation and patch 0012 (user time) are done; a release proves
    0012, and the numbers of items 7 and 8 need a fleet machine.
-5. T-040 (P2, M1, partial): Static host tools in the linux-headers
+4. T-040 (P2, M1, partial): Static host tools in the linux-headers
    packages. `native-x86_64` passed; build `native-arm64` and `pvm-host`,
    then compare the headers package of the next release.
-6. T-044 (P2, M3, partial): Image manifests, a release index and per-arch
+5. T-044 (P2, M3, partial): Image manifests, a release index and per-arch
    set digests (GitHub #22). The image manifests and the set descriptors
    are done; `release-index.json` waits for the schema of
    `PodUtils/podcrates#308`.
-7. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
+6. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
    T-044.
-8. T-048 (P2, M2, partial): An opt-in Incus container profile (GitHub #23).
-   The KVM canary passed on amd64; the release job (`incus`) is wired.
-   The next release and an arm64 KVM test remain.
-9. T-020 (P2, M3): A post-quantum co-signature of the release
+7. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-10. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+8. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-11. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+9. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-12. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+10. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-13. T-038 (P3, M2): The operator items of the host image layer. It waits
+11. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-14. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+12. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 

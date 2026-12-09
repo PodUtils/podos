@@ -27,7 +27,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #20 | request | [gh action] requested: ci.yml, issue-sync.yml and a full release.yml of main at e1ac16d (T-033, T-034, T-035, T-037, T-039, unkernel patch 0011) | closed (release `podos-20261205-1ba8863`) | |
 | #21 | report | agent-box: fix systemd tmp.mount/podos-swapfile cycle and ship a dev profile with pinned PodUtils check tools | closed (T-042 and T-043 done in `podos-20261208-766fa28`) | T-042, T-043 |
 | #22 | report | Unified per-arch kernel+image set digests, latest release index, and kernel built-in / host-driver hardening | open (supersedes `PodUtils/podcrates#307`) | T-044, T-045, T-046, T-047 |
-| #23 | report | Qualify an opt-in Incus container profile with an offline payload | open | T-048 |
+| #23 | report | Qualify an opt-in Incus container profile with an offline payload | closed (T-048 done in `podos-20261208-22f8048`) | T-048 |
 | #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | open | T-041, T-044 |
 | #25 | tracker | Meta: open issues of podos and of the siblings addressed to podos (2026-12-08) | open | T-026, T-038, T-040, T-041, T-042, T-043, T-044, T-045, T-046, T-047, T-048 |
 | #26 | coord | COORD-012: podos signs at main and binds the commit of the tag; Index::signed_as and the set schema of #308 (to podcrates) | open (asks `PodUtils/podcrates#308`) | T-044, T-045, T-046 |
@@ -39,3 +39,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #32 | report | The UML kernels panic in vector_net_open on the tap transport | open | T-053 |
 | #33 | report | agent-box under UML: user@0.service fails, and the image has no identity or network seed | open | T-054 |
 | #34 | report | The requirements of the UML kernels on a locked-down host, and measured numbers | open | T-055 |
+| #35 | coord | COORD-015: the host-loopback option of -netdev user in podos-20261208-22f8048: the answer to COORD-320 (to podvm) | open (answers `PodUtils/podvm#795`) | T-052 |
