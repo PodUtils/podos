@@ -5523,6 +5523,36 @@ Read on 2026-12-09: item 7 of the issue, not measured. The issue
 proposes to map guest memory in runs aligned to 2 MiB also without THP,
 and to merge operations that are not next to each other in `map()`.
 
+Step 1, measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18,
+`vm.max_map_count` 65530), branch `t080` (`0043`): the maximum line
+count of `/proc/STUB/maps` of any stub, sampled each 10 ms on the host,
+per check of one boot check. THP off: `UML_EXTRA=transparent_hugepage=never`.
+
+| Check | `uml-smp` THP | `uml-smp` no THP | `uml` THP | `uml` no THP |
+| --- | --- | --- | --- | --- |
+| bench `first_touch_64m` (64 MiB, one pass) | 40 | 180 | 25 | 50 |
+| bench `fork_wait_64m` | 40 | 180 | 25 | 50 |
+| bench, other items | 21 to 77 | 21 to 180 | 20 to 85 | 20 to 98 |
+| `maplimit` (69626 scattered pages, `MADV_NOHUGEPAGE`) | 65532 | 65532 | 65532 | 65532 |
+| `maplimit` time | 1470 ms | 1163 ms | 12039 ms | 11628 ms |
+| `first_touch_64m` per page | 2.6 us | 8.9 us | 2.1 us | 83.0 us |
+
+* A sequential touch gives few host mappings also without THP: the
+  host merges the mappings of adjacent guest pages that lie adjacent in
+  the memory file. 64 MiB costs at most 180 mappings, far below the
+  limit.
+* Only scattered pages reach the limit, by design of `maplimit` (one
+  page in two, no THP); patch `0027` evicts then, and the check passes.
+  2 MiB runs do not help there: each page is its own run.
+* Without THP the cost of a first touch is the fault, not the mapping
+  count: one host `mmap()` for each 4 KiB page (8.9 us in seccomp mode,
+  83 us in ptrace mode), against one for each 2 MiB with THP.
+
+So step 2 gives no clear gain for the mapping count. A gain is possible
+for the fault count without THP (map a run of present guest pages at
+one fault), but THP is on by default
+(`[always]`) and gives that already.
+
 ## Approach
 
 1. Count the host mappings of a stub under the `maplimit` check and the
