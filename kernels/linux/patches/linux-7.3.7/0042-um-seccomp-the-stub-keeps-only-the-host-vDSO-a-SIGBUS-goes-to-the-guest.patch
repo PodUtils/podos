@@ -1,0 +1,283 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: the stub keeps only the host vDSO, a SIGBUS goes to the guest
+
+In seccomp mode (patches 0023 and 0035) the unmap of a new MM stopped at
+TASK_SIZE: the stub kept all of the range from TASK_SIZE to the stub
+pages. Guest code runs in the stub and could read the rest of the start
+stack of the stub (its auxiliary vector with AT_RANDOM). Also, a guest
+read of a host [vvar] page with no backing (the time namespace page)
+gave the stub SIGBUS. The seccomp stub had no handler for SIGBUS, so the
+stub died, and the process got SIGSEGV ("wait_stub_done_seccomp : failed
+to wait for stub"). This patch:
+
+- Takes stub_host_vdso() of patch 0041 (uml) into seccomp mode.
+  start_userspace() reads /proc/PID/maps of each new stub and keeps only
+  the host [vvar], [vvar_vclock] and [vdso] mappings, and only if they
+  are adjacent, lie between TASK_SIZE and the stub pages, and the [vdso]
+  holds the function that the stub found. init_new_context() then
+  unmaps all else below the stub pages. Both unmaps end at or below the
+  stub pages, so the stub filter of patch 0039 permits them. A maps file
+  that does not fit in one page, or any other fault, gives no host
+  clock, and the unmap stops at the stub pages.
+- Gives the stub no host function when the vDSO clock is the system
+  call (um_host_clock: vdso_hostclock=off, time travel, a host
+  clocksource that the host vDSO does not read) or in ptrace mode
+  (seccomp=off). Then the stub keeps no host mapping.
+- Removes HOST_VDSO_GAP: the maps file gives the range.
+- Adds SIGBUS to the signals that the seccomp stub handles. The kernel
+  relays it to the guest process (relay_signal()), as in ptrace mode,
+  with the fault address from the signal frame.
+
+A stub from the pool keeps its host_vdso_start and host_vdso_end; its
+range below TASK_SIZE is unmapped again, as before.
+
+Reproducer: kernels/linux/build.sh uml-smp all. The boot check runs
+"hostvdso 1" (hostvdso.c): from 1 MiB below the host function to the
+stub pages, only the pages of the host vDSO are readable, and the child
+lives. Before this patch the child died by signal 11. The maps check
+finds [vdso] in each stub and no [stack] and no [anon].
+---
+ arch/um/include/shared/os.h         |  2 +
+ arch/um/include/shared/skas/mm_id.h |  6 +++
+ arch/um/kernel/skas/mmu.c           | 18 +++++---
+ arch/um/kernel/skas/stub_exe.c      | 10 +++++
+ arch/um/kernel/time.c               |  6 ++-
+ arch/um/os-Linux/skas/process.c     | 90 ++++++++++++++++++++++++++++++++-----
+ 6 files changed, 114 insertions(+), 18 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index fc6a220..07cd341 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -250,6 +250,8 @@ extern int um_get_signals(void);
+ extern int um_set_signals(int enable);
+ extern int um_set_signals_trace(int enable);
+ extern int os_host_clock_in_vdso(void);
++/* 1: the guest vDSO reads the host clock through the host vDSO (time.c) */
++extern int um_host_clock;
+ extern void deliver_alarm(void);
+ extern void register_pm_wake_signal(void);
+ extern void block_signals_hard(void);
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index 48da9cf..bd25b4c 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -28,6 +28,12 @@ struct mm_id {
+ 	int pair_cpu;	/* UML CPU + 1 the stub is pinned for, 0: none */
+ 	int syscall_fd_num;
+ 	int syscall_fd_map[STUB_MAX_FDS];
++
++	/*
++	 * The host vDSO and its data pages in the stub, which stay mapped
++	 * above TASK_SIZE for the guest vDSO (0 and 0: none).
++	 */
++	unsigned long host_vdso_start, host_vdso_end;
+ };
+ 
+ struct mutex *__get_turnstile(struct mm_id *mm_id);
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 6fd2e97..44f734f 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -191,13 +191,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 		goto out_free;
+ 
+ 	/*
+-	 * Ensure the new MM is clean and nothing unwanted is mapped. The
+-	 * guest range ends at TASK_SIZE: above it the stub keeps what the
+-	 * host mapped for it, its vDSO among them (the guest vDSO calls it).
+-	 * Only in seccomp mode: in ptrace mode (seccomp=off) nothing of the
+-	 * host stays mapped, as without the host vDSO.
++	 * Ensure the new MM is clean and nothing unwanted is mapped: below
++	 * the stub pages only the host vDSO and its data pages stay, for the
++	 * guest vDSO (seccomp mode only, start_userspace()). The start stack
++	 * of the stub goes (its auxiliary vector with AT_RANDOM). Both ranges
++	 * end at or below the stub pages, as the stub filter requires.
+ 	 */
+-	unmap(new_id, 0, using_seccomp ? TASK_SIZE : STUB_START);
++	if (new_id->host_vdso_end) {
++		unmap(new_id, 0, new_id->host_vdso_start);
++		unmap(new_id, new_id->host_vdso_end,
++		      STUB_START - new_id->host_vdso_end);
++	} else {
++		unmap(new_id, 0, STUB_START);
++	}
+ 
+ 	return 0;
+ 
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index 9c64aea..fafe848 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -453,6 +453,16 @@ noinline static void real_init(void)
+ 				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
+ 		if (res != 0)
+ 			stub_syscall1(__NR_exit, 20);
++
++		/*
++		 * A guest read of a host page with no backing (a [vvar] page
++		 * of the host vDSO) gives SIGBUS: the kernel relays it to the
++		 * guest process. Without the handler the stub dies.
++		 */
++		res = stub_syscall4(__NR_rt_sigaction, SIGBUS,
++				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
++		if (res != 0)
++			stub_syscall1(__NR_exit, 22);
+ 	}
+ 
+ 	/*
+diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
+index 67db02b..3849019 100644
+--- a/arch/um/kernel/time.c
++++ b/arch/um/kernel/time.c
+@@ -907,6 +907,8 @@ static u64 timer_read(struct clocksource *cs)
+ 	return os_nsecs() / TIMER_MULTIPLIER;
+ }
+ 
++int um_host_clock;
++
+ #ifdef CONFIG_GENERIC_GETTIMEOFDAY
+ static int um_vdso_hostclock = 1;
+ 
+@@ -969,8 +971,10 @@ static void __init um_timer_init(void)
+ 	vdso_k_arch_data->host_clock_gettime =
+ 		STUB_DATA + offsetof(struct stub_data, host_clock_gettime);
+ 	if (using_seccomp && time_travel_mode == TT_MODE_OFF && um_vdso_hostclock &&
+-	    os_host_clock_in_vdso())
++	    os_host_clock_in_vdso()) {
+ 		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
++		um_host_clock = 1;
++	}
+ 	pr_info("vDSO clock: %s\n",
+ 		timer_clocksource.vdso_clock_mode == VDSO_CLOCKMODE_UMLHOST ?
+ 		"the host's, no trap" : "system call");
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index cd4aaec..8946201 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -5,6 +5,7 @@
+  * Copyright (C) 2002- 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+  */
+ 
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <stdbool.h>
+ #include <unistd.h>
+@@ -476,8 +477,6 @@ __initcall(init_stub_exe_fd);
+ int using_seccomp;
+ 
+ extern unsigned long task_size;
+-/* Room for the data pages of the host vDSO below its code */
+-#define HOST_VDSO_GAP (1UL << 20)
+ 
+ /*
+  * Iterations of PAUSE that each side of the seccomp hand-off spins for
+@@ -733,6 +732,79 @@ __uml_setup("uml_spin=", uml_spin_setup,
+  *         when negative: an error number.
+  * FIXME: can PIDs become negative?!
+  */
++static int is_host_vdso_name(const char *name)
++{
++	return !strcmp(name, "[vvar]") || !strcmp(name, "[vvar_vclock]") ||
++	       !strcmp(name, "[vdso]");
++}
++
++/*
++ * The host vDSO of a new stub, for the guest vDSO (seccomp mode and
++ * um_host_clock only). Keep the host [vvar], [vvar_vclock] and [vdso]
++ * mappings only if they are adjacent, lie between TASK_SIZE and the stub
++ * pages, and the [vdso] holds the function that the stub found. Else the
++ * guest vDSO makes the system call. init_new_context() unmaps all else
++ * below the stub pages: the start stack of the stub (its auxiliary vector
++ * with AT_RANDOM) goes. BUF (SIZE bytes) holds the maps file of the stub.
++ */
++static void stub_host_vdso(struct mm_id *mm_id, struct stub_data *proc_data,
++			   char *buf, int size)
++{
++	unsigned long fn = proc_data->host_clock_gettime;
++	unsigned long start = 0, end = 0, lo, hi;
++	char path[32], *p, *nl, *e, *name;
++	int fd, n = 0, r = 0, in_vdso = 0;
++
++	mm_id->host_vdso_start = 0;
++	mm_id->host_vdso_end = 0;
++	proc_data->host_clock_gettime = 0;
++	if (!using_seccomp || !um_host_clock || !fn)
++		return;
++
++	snprintf(path, sizeof(path), "/proc/%d/maps", mm_id->pid);
++	fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
++		return;
++	while (n < size - 1) {
++		CATCH_EINTR(r = read(fd, buf + n, size - 1 - n));
++		if (r <= 0)
++			break;
++		n += r;
++	}
++	close(fd);
++	/* A full buffer can hide a line: no host clock then */
++	if (r < 0 || n <= 0 || n >= size - 1)
++		return;
++	buf[n] = 0;
++
++	for (p = buf; *p; p = nl + 1) {
++		nl = strchr(p, '\n');
++		if (!nl)
++			return;
++		*nl = 0;
++		lo = strtoul(p, &e, 16);
++		if (*e != '-')
++			return;
++		hi = strtoul(e + 1, &e, 16);
++		name = strrchr(e, ' ');
++		if (!name || !is_host_vdso_name(name + 1))
++			continue;
++		if (end && lo != end)
++			return;
++		if (!end)
++			start = lo;
++		end = hi;
++		if (!strcmp(name + 1, "[vdso]") && fn >= lo && fn < hi)
++			in_vdso = 1;
++	}
++	if (!in_vdso || start < task_size || end > STUB_START)
++		return;
++
++	mm_id->host_vdso_start = start;
++	mm_id->host_vdso_end = end;
++	proc_data->host_clock_gettime = fn;
++}
++
+ int start_userspace(struct mm_id *mm_id)
+ {
+ 	struct stub_data *proc_data = (void *)mm_id->stack;
+@@ -846,15 +918,10 @@ int start_userspace(struct mm_id *mm_id)
+ 	}
+ 
+ 	/*
+-	 * The guest vDSO calls the host vDSO of the stub. Only the range from
+-	 * TASK_SIZE to the stub pages stays mapped for the stub (seccomp mode
+-	 * only), and the host vDSO puts its data pages below its code: else
+-	 * use the system call.
++	 * The guest vDSO calls the host vDSO of the stub (seccomp mode only).
++	 * The child left the temporary stack at its exec.
+ 	 */
+-	if (!using_seccomp ||
+-	    proc_data->host_clock_gettime < task_size + HOST_VDSO_GAP ||
+-	    proc_data->host_clock_gettime >= STUB_START)
+-		proc_data->host_clock_gettime = 0;
++	stub_host_vdso(mm_id, proc_data, stack, UM_KERN_PAGE_SIZE);
+ 
+ 	if (munmap(stack, UM_KERN_PAGE_SIZE) < 0) {
+ 		err = -errno;
+@@ -1067,7 +1134,8 @@ void userspace(struct uml_pt_regs *regs)
+ 
+ 			/* Fill in ORIG_RAX and extract fault information */
+ 			PT_SYSCALL_NR(regs->gp) = si->si_syscall;
+-			if (sig == SIGSEGV) {
++			/* SIGBUS: relay_signal() takes the address from it */
++			if (sig == SIGSEGV || sig == SIGBUS) {
+ 				mcontext_t *mcontext = (void *)&proc_data->sigstack[proc_data->mctx_offset];
+ 
+ 				GET_FAULTINFO_FROM_MC(regs->faultinfo, mcontext);

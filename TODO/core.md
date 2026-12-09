@@ -6035,7 +6035,7 @@ UML_EXTRA=uml_stubfd=0 kernels/linux/build.sh uml-smp all   # stub FDs: 0 only
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6071,4 +6071,99 @@ line above. In ptrace mode (`uml`) the same probe passes: UML relays the
 
 ```sh
 kernels/linux/build.sh uml-smp all   # hostvdso 1 passes: 0 readable pages outside the host vDSO
+```
+
+## Done
+
+2026-12-09, on the local branch `t079` (no release yet).
+
+Patch `linux-7.3.7/0042` (`uml-smp`, `uml-smp-bbr3`), a new patch after
+`0040`, not an edit of `0023` or `0035`: `0036` to `0040` use the context
+of those two patches, and `0041` is the same change for `uml`.
+
+* `start_userspace()` calls `stub_host_vdso()` of `0041` (seccomp mode
+  and `um_host_clock` only): the stub keeps the host `[vvar]`,
+  `[vvar_vclock]` and `[vdso]` only if they are adjacent, lie between
+  `TASK_SIZE` and the stub pages, and the `[vdso]` holds the host
+  function. `init_new_context()` unmaps all else below the stub pages
+  (two unmaps that end at or below the stub pages: the filter of `0039`
+  permits them). `HOST_VDSO_GAP` goes. In ptrace mode, with the system
+  call clock or on any fault, the stub keeps no host page.
+* The seccomp stub handles `SIGBUS` (exit code 22 if `rt_sigaction()`
+  fails); the kernel takes the fault address from the signal frame and
+  relays `SIGBUS` to the guest process, as in ptrace mode.
+
+The boot check: `hostvdso 1` for each UML target; `hostvdso.c` also
+counts the pages that give `SIGBUS`. `stub_fds` and `uml_maps_check`
+move to `kernels/linux/boot/umlstubs.sh` (`check.sh`: 485 to 410 lines).
+The maps check now runs in both modes: no stub may map `[stack]` or
+`[anon]`, and with the host clock each stub must map `[vdso]`.
+
+Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18, `tsc`):
+
+* `kernels/linux/build.sh uml-smp all` passes: `vdso: 6 clocks in
+  order with the system call, MONOTONIC 1000000 reads with no step
+  back, a sleep of 0.5 s agrees`; `hostvdso: ... 33023 pages up to the
+  stub: 5 readable at the host vDSO, 0 elsewhere, 3 give SIGBUS`;
+  `seccomp mode: host mappings in the stubs (host clock 1): [vdso] x12,
+  [vvar] x12, [vvar_vclock] x12`; stub filter 42 cases pass.
+* `kernels/linux/build.sh uml-smp-bbr3 all` passes with the same
+  `hostvdso` and maps lines; `clock_gettime` 52 ns.
+* `UML_EXTRA="seccomp=off ncpus=1"` (`uml-smp`) passes: `hostvdso: the
+  stub gives no host function`, `ptrace mode: host mappings in the
+  stubs (host clock 0): none`, `clock_gettime` 29.0 us.
+  `UML_EXTRA=vdso_hostclock=off` passes: seccomp mode, host clock 0, no
+  host mapping, `clock_gettime` 4.3 us.
+* `kernels/linux/build.sh uml all` passes with the new check
+  (`hostvdso`: 3 pages give `SIGBUS`; `[vdso] x3`).
+* Negative control: the `uml-smp` build of `main` (`2031894`) with the
+  new check fails: `hostvdso: the child died by signal 11 (a dead
+  stub?)`, and `host mappings in the stubs: ... [anon] x9`.
+* Bench of `uml-smp`, median of 3 interleaved boot checks, `main` to
+  `0042`: `clock_gettime` 54 to 54 ns, `fork_wait` 214 to 208 us,
+  `fork_exec` 333 to 333 us, `page_fault` 6.9 to 7.1 us. No change
+  beyond the noise between runs.
+
+Not proven: a host whose host vDSO data pages are not adjacent to its
+`[vdso]` (then the stub keeps no host page and the guest uses the system
+call clock). Open: a release that runs these checks.
+
+# T-080: UML relays a SIGBUS of guest code in ptrace mode with a stale fault address
+
+**Source:** the work on T-079
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In ptrace mode (`uml`, and `uml-smp` with `seccomp=off`) `userspace()`
+reads the fault data of the stub (`get_skas_faultinfo()`) for `SIGSEGV`
+only. For `SIGBUS` it reads the siginfo with `PTRACE_GETSIGINFO`, but
+`relay_signal()` takes the address from `regs->faultinfo`, which holds
+the last `SIGSEGV`. The guest process gets `SIGBUS` with a wrong
+`si_addr`. Patch `0042` fixes this for seccomp mode only (it reads the
+fault data from the signal frame).
+
+## Premise
+
+Read on 2026-12-09 in `arch/um/os-Linux/skas/process.c` and
+`arch/um/kernel/trap.c` of the `uml-smp` tree. Not measured: a guest
+program that prints `si_addr`. Upstream has the same code.
+
+## Approach
+
+1. For `SIGBUS` in ptrace mode, take the address from `si_addr` of the
+   siginfo of `PTRACE_GETSIGINFO` (or read the fault data as for
+   `SIGSEGV`).
+2. Make `hostvdso.c` check that `si_addr` of each `SIGBUS` lies in the
+   page that it read.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all       # hostvdso: si_addr of each SIGBUS is the read page
+kernels/linux/build.sh uml-smp all
 ```

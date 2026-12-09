@@ -15,7 +15,7 @@ each with its SHA-256).
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040` and `0041` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0040` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040` and `0042` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -346,13 +346,25 @@ each guest system call, so the filter of `0026` needs no change. The boot
 check of each UML target runs `hostvdso` (`linux/boot/hostvdso.c`):
 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` through the host function
 gives the guest CPU time and the stub lives; a bad pointer gives
-`SIGSEGV`. For `uml` it also reads each page from 1 MiB below the host
-function to the stub: only the pages of the host vDSO may be readable.
-In ptrace mode each stub must map no `[stack]` and no page without a
-name; `uml` with the host clock must map `[vdso]`. Measured on
+`SIGSEGV`. It also reads each page from 1 MiB below the host function to
+the stub: only the pages of the host vDSO may be readable. Each stub must
+map no `[stack]` and no page without a name; with the host clock each
+stub must map `[vdso]`. Measured on
 2026-12-09 on one host (4 vCPUs, host kernel 6.18, `tsc`): the
 `clock_gettime` of the `uml` bench costs 53 to 59 ns (the system call
 26.7 to 32.5 us), and 27.0 us with `vdso_hostclock=off`.
+
+`uml-smp` and `uml-smp-bbr3` carry `0042` (T-079): `stub_host_vdso()` of
+`0041` for seccomp mode. Each stub keeps only the host `[vvar]`,
+`[vvar_vclock]` and `[vdso]` above `TASK_SIZE`; its start stack (with
+`AT_RANDOM`) goes. Both unmaps end at or below the stub pages, so the
+filter of `0039` permits them. In ptrace mode (`seccomp=off`) or with the
+system call clock the stub keeps no host page. The seccomp stub also
+handles `SIGBUS`: a guest read of a host `[vvar]` page with no backing
+gives the guest `SIGBUS`, and the stub lives. Before `0042` the stub
+died, and the process got `SIGSEGV`. The boot check of each UML target
+runs `hostvdso 1`, and the maps check (`linux/boot/umlstubs.sh`) runs in
+both modes.
 
 The vDSO uses the host clock only when the host clocksource is `tsc`,
 `kvm-clock`, `hyperv_clocksource_tsc_page` or `arch_sys_counter`; the

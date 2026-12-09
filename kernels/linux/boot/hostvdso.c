@@ -13,12 +13,12 @@
 //    trap it (the result is the guest CPU time of the process); on the
 //    host the seccomp filter of the stub would kill the stub.
 //  - a bad pointer to the host function gives the guest SIGSEGV.
-//  - STRICT 1 (uml, ptrace mode): the pages from 1 MiB below the host
-//    function to the stub code page. Each readable page must lie within
-//    64 KiB of the host function (the host [vvar] and [vdso]); a readable
-//    page elsewhere (the start stack of the stub) fails the check. Not in
-//    seccomp mode: there the stub keeps that range, and a host [vvar]
-//    page with no backing gives SIGBUS, which kills the stub (T-079).
+//  - STRICT 1: the pages from 1 MiB below the host function to the stub
+//    code page. Each readable page must lie within 64 KiB of the host
+//    function (the host [vvar] and [vdso]); a readable page elsewhere
+//    (the start stack of the stub) fails the check. A host [vvar] page
+//    with no backing gives SIGBUS: the guest must get it, and the stub
+//    must live (patch 0042 for seccomp mode, T-079).
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -32,9 +32,12 @@
 typedef long (*host_fn)(long, struct timespec *);
 
 static sigjmp_buf probe_env;
+static volatile long n_bus;
 
 static void probe_sig(int sig)
 {
+	if (sig == SIGBUS)
+		n_bus++;
 	siglongjmp(probe_env, sig);
 }
 
@@ -109,6 +112,7 @@ static int child(int strict)
 	}
 	// The stub code page is one page below the stub data page.
 	top = (field & ~4095UL) - 4096;
+	n_bus = 0;
 	lo = (fn & ~4095UL) - (1UL << 20);
 	for (p = lo; p < top; p += 4096) {
 		if (!peek(p, &v))
@@ -120,8 +124,8 @@ static int child(int strict)
 			n_far++;
 	}
 	printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
-	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere\n",
-	       (long long)h.tv_sec, h.tv_nsec, (long)((top - lo) / 4096), n_near, n_far);
+	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere, "
+	       "%ld give SIGBUS\n", (long long)h.tv_sec, h.tv_nsec, (long)((top - lo) / 4096), n_near, n_far, n_bus);
 	return n_far ? 1 : 0;
 }
 

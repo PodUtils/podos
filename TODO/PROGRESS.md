@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 79 entries: 11 open, 11 partial, 0 blocked, 57 done.
+`TODO/INDEX.md` holds 80 entries: 11 open, 12 partial, 0 blocked, 57 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -74,19 +74,20 @@ each sibling issue addressed to podos, with its state.
     rules and the note are in; the root size or an Incus layer stays.
 15. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
     the stub between batches (GitHub #40, ask 3).
-16. T-079 (P3, M1): The seccomp stub of `uml-smp` keeps its start stack
-    and the range above `TASK_SIZE`.
-17. T-020 (P2, M3): A post-quantum co-signature of the release
+16. T-079 (P3, M1, partial): The seccomp stub keeps only the host vDSO, and
+    a SIGBUS goes to the guest (patch 0042). A release proves it.
+17. T-080 (P3, M2): A SIGBUS of ptrace mode has a stale fault address.
+18. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-18. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+19. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-19. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+20. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-20. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+21. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-21. T-038 (P3, M2): The operator items of the host image layer. It waits
+22. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-22. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+23. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 
