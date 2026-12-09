@@ -6249,3 +6249,144 @@ Not proven: `uml-smp-bbr3` (the same patch list plus BBRv3); `uml-smp`
 of `main` with the new checks; `UML_EXTRA="seccomp=off"` for `uml-smp`
 (no host `[vvar]` page there, so only `sigbus` applies). Open: a
 release that runs these checks.
+
+
+# T-081: zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap
+
+**Source:** the work on T-071
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+zswap of 7.3 keeps a page that does not compress as it is, and charges
+each zswap page to the memory cgroup of the page. Only the zswap shrinker
+(`zswap.shrinker_enabled`) or the global pool limit writes zswap pages
+to the swap device. The UML and guest fragments set `CONFIG_ZSWAP` but
+not `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON` (the host fragment sets it). A
+process in a cgroup with `memory.max` below its working set then fills
+the cgroup with zswap pages, and the OOM killer of the cgroup ends it,
+while the swap device stays empty. Containers with a memory limit (Docker
+`--memory`, systemd `MemoryMax=`) are such processes.
+
+## Premise
+
+Measured on 2026-12-09 with the `swapthp` check of T-071 on `uml-smp`
+(`main` 58690de config): 192 MiB of THP memory, half of the pages random
+words, under `memory.max` 64 MiB with a 256 MiB swap ubd:
+`pswpout 0, zswpout 32440, ... oom_kill 1`. The same run with
+`zswap.shrinker_enabled=1` on the command line of `uml` read back each
+word (`pswpout 75089, zswpout 89067, oom_kill 0`). Read in
+`mm/zswap.c`: `zswap_stored_incompressible_pages`, and
+`zswap_shrinker_count()` returns 0 when the shrinker is off. Not
+measured: a guest target under QEMU.
+
+## Approach
+
+1. Set `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON=y` in `uml.config` and
+   `guest.config`, as in `host.config`.
+2. Check `/sys/module/zswap/parameters/shrinker_enabled` in the boot
+   check of each target (the UML `/checks` list and `tune[]` of
+   `init.c`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # swapthp: oom_kill 0, each word read back
+kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
+```
+
+
+# T-082: A pooled stub keeps the host mappings of the MM it served
+
+**Source:** the work on T-071
+**Category:** research
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Patch `0020` puts the stub of a destroyed MM into the stub pool of
+seccomp mode (8 stubs). The stub unmaps the guest range only when a new
+MM takes it from the pool. Until then the stub keeps each host mapping
+of the memory file that the old MM had: host VMAs and host page tables,
+and host mappings of guest pages that the guest gave to other processes
+since. Only stub code runs in a pooled stub, so no guest code reads
+these pages; the cost is host memory and host VMAs.
+
+## Premise
+
+Measured on 2026-12-09 with the `forkburst` check of T-071 on `uml-smp`
+(after the `swapthp` check, whose child mapped 192 MiB): 11 stubs, 3186
+mappings of the memory file in total, 2639 in one stub. After a burst
+of 64 small children only, with `ncpus=4`: 12 stubs, 287 mappings, at
+most 71 in one stub. The patch header of `0020` names this behaviour.
+Not measured: the host page-table memory of the pooled stubs, and the
+cost of an unmap at the put.
+
+## Approach
+
+1. Measure `VmPTE` and the number of VMAs of each pooled stub after
+   `swapthp`, then queue the unmap of the guest range in
+   `stub_pool_put()` (one stub run) and measure `fork_exec` and
+   `fork_wait` of the bench before and after.
+2. Keep the change only if the bench does not get slower by more than
+   the noise; then let `cover.sh` fail when a stub of the pool maps the
+   memory file.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory file
+```
+
+
+# T-083: userfaultfd is off in each kernel target but s390x
+
+**Source:** the work on T-071
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+No podos fragment sets `CONFIG_USERFAULTFD`, and the `x86_64` and
+`arm64` defconfigs do not set it. The kernels do not have
+`userfaultfd()` or `/dev/userfaultfd`. CRIU lazy restore and the
+post-copy migration of QEMU and Firecracker snapshots need it. The ruling
+Q3 (2026-12-05) makes a missing kernel feature that a consumer needs a
+defect. The UML check of T-071 for a fault that `userfaultfd` resolves
+beside patch `0028` is not possible without it.
+
+## Premise
+
+Read on 2026-12-09: `# CONFIG_USERFAULTFD is not set` in the `.config`
+of `uml` and `uml-smp`; `arch/s390/configs/defconfig` sets it. Not read:
+the `.config` of the other targets. The kernel default of
+`vm.unprivileged_userfaultfd` is 0: an unprivileged process gets
+`userfaultfd()` only with `UFFD_USER_MODE_ONLY` or through the
+`/dev/userfaultfd` permissions.
+
+## Approach
+
+1. Set `CONFIG_USERFAULTFD=y` in `guest.config`, `host.config` and
+   `uml.config`; keep `vm.unprivileged_userfaultfd` at 0.
+2. Add a `uffd` check to `cover.c`: a thread resolves a missing-page
+   fault of a second thread with `UFFDIO_COPY`, also on a huge-page
+   region and after a spurious fault of `0028` (UML).
+3. On UML, check that the fault of the stub reaches the guest kernel
+   and that a page that `UFFDIO_COPY` fills gets its host mapping.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
+kernels/linux/build.sh tcg-arm64 all
+```

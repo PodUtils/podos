@@ -120,3 +120,6 @@ There is no `XL`: split larger work into two entries.
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
 | [T-079](core.md) | P3 | S | M2 | defect | partial | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
 | [T-080](core.md) | P3 | S | M2 | defect | partial | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
+| [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
+| [T-082](core.md) | P3 | S | M2 | research | open | A pooled stub keeps the host mappings of the MM it served |
+| [T-083](core.md) | P3 | S | M2 | defect | open | userfaultfd is off in each kernel target but s390x |

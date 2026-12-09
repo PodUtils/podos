@@ -487,6 +487,20 @@ before these patches lose writes of multi-threaded guest programs on
 `uml-smp` under memory compaction or THP collapse: run such programs on
 `ncpus=1` there.
 
+The coverage checks of each UML target (T-071; `boot/cover.c`,
+`boot/cover.sh`): `thpsplit` changes parts of huge pages with
+`mprotect()`, `mremap()`, `MADV_DONTNEED` and `munmap()` and checks each
+word, also in a forked child; `swapthp` writes 192 MiB of THP memory in
+a memory cgroup with `memory.max` 64 MiB and swap on a second ubd, and
+reads each word back; `forkburst` runs 64 children at once, and the host
+then counts the stub processes (at most the guest processes, one lazy
+MM for each CPU, and the stub pool of 8 in seccomp mode). `uml-smp`
+boots a second time with `ncpus=4` for `thpsplit`, `tlbsmp` and
+`forkburst`. Each kernel target turns the zswap shrinker on
+(`CONFIG_ZSWAP_SHRINKER_DEFAULT_ON`, T-081): without it, a cgroup at
+`memory.max` fills with zswap pages that do not compress and gets an
+OOM kill, while the swap device stays empty.
+
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the
 guest's `poweroff_cmd` (systemd shuts down in order), or, without one,

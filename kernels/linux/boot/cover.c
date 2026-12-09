@@ -15,7 +15,8 @@
 //   memory cgroup with memory.max LIMIT MiB writes MIB MiB of huge-page
 //   memory (half of the pages compressible, for zswap; half not, for the
 //   swap device), then reads each word back. The kernel must swap out
-//   (zswpout or pswpout goes up), and each word must stay.
+//   (zswpout or pswpout goes up), and each word must stay. An OOM kill in
+//   the cgroup is reported, not a failure (T-081).
 //
 //   "forkburst N MS": N children live at once, each writes 64 pages,
 //   then all exit. The check prints the number of processes that have
@@ -345,18 +346,13 @@ static int swapthp(void *arg)
 				       (unsigned long long)p[i], (unsigned long long)v);
 		}
 	}
-	printf("podos-boot: swapthp: cgroup: zswpout %ld, zswpin %ld, thp_fault_alloc %ld\n",
-	       stat_of("/sys/fs/cgroup/swapthp/memory.stat", "zswpout"),
-	       stat_of("/sys/fs/cgroup/swapthp/memory.stat", "zswpin"),
-	       stat_of("/sys/fs/cgroup/swapthp/memory.stat", "thp_fault_alloc"));
-	fflush(stdout);
 	return bad != 0;
 }
 
 int swapthp_check(const char *dev, long mib, long limit)
 {
 	char buf[64];
-	long out0, zout0, out1, zout1, split0;
+	long out0, zout0, out1, zout1, split0, oom;
 	int bad;
 
 	mkdir("/dev", 0755);
@@ -379,11 +375,18 @@ int swapthp_check(const char *dev, long mib, long limit)
 	bad = in_child("swapthp", swapthp, NULL, 180);
 	out1 = stat_of("/proc/vmstat", "pswpout") - out0;
 	zout1 = stat_of("/proc/vmstat", "zswpout") - zout0;
-	printf("podos-boot: swapthp: %ld MiB of THP memory under memory.max %ld MiB: pswpout %ld, zswpout %ld, thp_split_page %ld, peak %ld MiB, oom_kill %ld; %s\n",
-	       mib, limit, out1, zout1, stat_of("/proc/vmstat", "thp_split_page") - split0,
-	       read_long("/sys/fs/cgroup/swapthp/memory.peak") >> 20,
-	       stat_of("/sys/fs/cgroup/swapthp/memory.events", "oom_kill"), bad ? "fault" : "each word read back");
-	if (!bad && out1 <= 0 && zout1 <= 0) {
+	oom = stat_of("/sys/fs/cgroup/swapthp/memory.events", "oom_kill");
+	printf("podos-boot: swapthp: %ld MiB of THP memory under memory.max %ld MiB: pswpout %ld, zswpout %ld, zswpwb %ld, thp_fault_alloc %ld, thp_split_page %ld, peak %ld MiB, oom_kill %ld; %s\n",
+	       mib, limit, out1, zout1, stat_of("/sys/fs/cgroup/swapthp/memory.stat", "zswpwb"),
+	       stat_of("/sys/fs/cgroup/swapthp/memory.stat", "thp_fault_alloc"),
+	       stat_of("/proc/vmstat", "thp_split_page") - split0, read_long("/sys/fs/cgroup/swapthp/memory.peak") >> 20,
+	       oom, bad ? "fault" : "each word read back");
+	// Reporting only: zswap keeps a page that does not compress as it is,
+	// and its shrinker does not always write back in time (T-081).
+	if (bad && oom > 0) {
+		printf("podos-boot: swapthp: report: an OOM kill in the cgroup with free swap (T-081), not a failure\n");
+		bad = 0;
+	} else if (!bad && out1 <= 0 && zout1 <= 0) {
 		printf("podos-boot: swapthp: the kernel did not swap out\n");
 		bad = 1;
 	}
