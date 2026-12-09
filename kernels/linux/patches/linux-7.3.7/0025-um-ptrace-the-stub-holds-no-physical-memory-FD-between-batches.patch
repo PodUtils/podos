@@ -1,0 +1,454 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: ptrace: the stub holds no physical memory FD between batches
+
+In ptrace mode the stub process (uml-userspace) kept the physical memory
+FD of the kernel open (FD 3) for its life: get_stub_fd() gave the FD of
+the kernel unchanged, and the stub called mmap() on that FD number for
+each batch. Guest user code runs in the stub process. Guest code that
+makes one host system call (a defect of PTRACE_SYSEMU or of the host
+kernel) could thus map all memory of the UML kernel.
+
+Now ptrace mode passes FDs as seccomp mode does. The stub keeps the
+socket of start_userspace() as FD 0 in both modes and closes each other
+FD (close_range) after it maps its code and data. Before each batch with
+an mmap(), the kernel sends the FDs of the batch with SCM_RIGHTS
+(send_stub_fds(), shared by both modes). The stub receives them with
+recvmsg(), runs the batch, and closes them (run_batch(), shared by both
+modes). Between batches the stub holds only FD 0, the socket.
+
+Cost: one sendmsg() in the kernel, one recvmsg() and one close() in the
+stub for each batch, and a batch without an mmap() has one recvmsg()
+that gives EAGAIN. The kernel keeps one host socket for each guest MM,
+as seccomp mode does.
+
+This removes the FD, not every path to the file: the guest memory and
+the stub pages stay MAP_SHARED mappings of the physical memory file, and
+a host mremap() or remap_file_pages() on such a mapping can reach other
+offsets of the file. A host seccomp filter for the stub in ptrace mode
+closes that path (podos T-062).
+
+Origin: podos T-061, the review of GitHub #36. Not in Linux mainline
+(2026-12-09). Seccomp mode does not change in behavior. podos applies
+this patch to the target uml only: uml-smp takes 0016 (p2 of #36), which
+keeps the FD in the seccomp stub on purpose.
+
+Reproducer: boot uml with an /init that sleeps; list the FDs of the
+child uml-userspace of the UML process (PID from UMLDIR/UMID/pid):
+
+  for p in /proc/[0-9]*; do
+    read -r _ c _ pp _ <"$p/stat" 2>/dev/null || continue
+    [ "$c" = "(uml-userspace)" ] && [ "$pp" = "$(cat UMLDIR/UMID/pid)" ] &&
+      ls -l "$p/fd"
+  done
+
+Without the patch: 3 -> /tmp/#NNN (deleted). With it: only 0 ->
+socket:[NNN]. kernels/linux/boot/check.sh uml runs this check ("idle"
+in /checks) and fails when a stub holds an FD other than 0.
+---
+ arch/um/include/shared/skas/mm_id.h |  2 +-
+ arch/um/kernel/skas/mmu.c           |  2 +-
+ arch/um/kernel/skas/stub.c          | 91 ++++++++++++++++-------------
+ arch/um/kernel/skas/stub_exe.c      | 24 ++++----
+ arch/um/os-Linux/internal.h         |  1 +
+ arch/um/os-Linux/skas/mem.c         | 29 ++++-----
+ arch/um/os-Linux/skas/process.c     | 81 +++++++++++++------------
+ 7 files changed, 123 insertions(+), 107 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index 18c0621..f6b49f2 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -15,7 +15,7 @@ struct mm_id {
+ 	unsigned long stack;
+ 	int syscall_data_len;
+ 
+-	/* Only used with SECCOMP mode */
++	/* The socket to the stub and the FDs of the next batch */
+ 	int sock;
+ 	int syscall_fd_num;
+ 	int syscall_fd_map[STUB_MAX_FDS];
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index b501709..3b6eec3 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -103,7 +103,7 @@ void destroy_context(struct mm_struct *mm)
+ 		mmu->id.pid = -1;
+ 	}
+ 
+-	if (using_seccomp && mmu->id.sock)
++	if (mmu->id.sock)
+ 		os_close_file(mmu->id.sock);
+ 
+ 	free_pages(mmu->id.stack, ilog2(STUB_DATA_PAGES));
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index e09216a..e664e52 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -16,6 +16,7 @@
+  * permitted by the stub. As we will return afterwards, it can do
+  * whatever it likes, including:
+  * - Tricking the kernel into handing out the memory FD
++ *   (the kernel passes it for each batch, the stub closes it after)
+  * - Using this memory FD to read/write all physical memory
+  * - Running in parallel to the kernel processing a syscall
+  *   (possibly creating data races?)
+@@ -43,10 +44,7 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
+ 
+ 		switch (sc->syscall) {
+ 		case STUB_SYSCALL_MMAP:
+-			if (fd_map)
+-				fd = fd_map[sc->mem.fd];
+-			else
+-				fd = sc->mem.fd;
++			fd = fd_map[sc->mem.fd];
+ 
+ 			res = stub_syscall6(STUB_MMAP_NR,
+ 					    sc->mem.addr, sc->mem.length,
+@@ -81,18 +79,13 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
+ 	return 0;
+ }
+ 
+-void __section(".__syscall_stub")
+-stub_syscall_handler(void)
+-{
+-	syscall_handler(NULL);
+-
+-	trap_myself();
+-}
+-
+-void __section(".__syscall_stub")
+-stub_signal_interrupt(int sig, siginfo_t *info, void *p)
++/*
++ * Run the queued syscalls with the FDs that the kernel passed for this
++ * batch, then close these FDs. Thus between batches the stub holds no FD
++ * of the kernel but the socket (FD 0), in both modes.
++ */
++static __always_inline long run_batch(void)
+ {
+-	struct stub_data *d = get_stub_data();
+ 	char rcv_data;
+ 	union {
+ 		char data[CMSG_SPACE(sizeof(int) * STUB_MAX_FDS)];
+@@ -108,12 +101,51 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 		.msg_control = &ctrl,
+ 		.msg_controllen = sizeof(ctrl),
+ 	};
+-	ucontext_t *uc = p;
+ 	struct cmsghdr *fd_msg;
+ 	int *fd_map;
+ 	int num_fds;
+ 	long res;
+ 
++	/* Read passed FDs (if any) */
++	do {
++		res = stub_syscall3(__NR_recvmsg, 0, (unsigned long)&msghdr, 0);
++	} while (res == -EINTR);
++
++	/* We should never have a receive error (other than -EAGAIN) */
++	if (res < 0 && res != -EAGAIN)
++		stub_syscall1(__NR_exit_group, 1);
++
++	/* Receive the FDs */
++	num_fds = 0;
++	fd_msg = msghdr.msg_control;
++	fd_map = (void *)CMSG_DATA(fd_msg);
++	if (res == iov.iov_len && msghdr.msg_controllen > sizeof(struct cmsghdr))
++		num_fds = (fd_msg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++
++	/* Try running queued syscalls. */
++	res = syscall_handler(fd_map);
++
++	while (num_fds)
++		stub_syscall2(__NR_close, fd_map[--num_fds], 0);
++
++	return res;
++}
++
++void __section(".__syscall_stub")
++stub_syscall_handler(void)
++{
++	run_batch();
++
++	trap_myself();
++}
++
++void __section(".__syscall_stub")
++stub_signal_interrupt(int sig, siginfo_t *info, void *p)
++{
++	struct stub_data *d = get_stub_data();
++	ucontext_t *uc = p;
++	long res;
++
+ 	d->signal = sig;
+ 	d->si_offset = (unsigned long)info - (unsigned long)&d->sigstack[0];
+ 	d->mctx_offset = (unsigned long)&uc->uc_mcontext - (unsigned long)&d->sigstack[0];
+@@ -133,31 +165,10 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 	if (res < 0 && res != -EAGAIN)
+ 		stub_syscall1(__NR_exit_group, 1);
+ 
+-	if (d->syscall_data_len) {
+-		/* Read passed FDs (if any) */
+-		do {
+-			res = stub_syscall3(__NR_recvmsg, 0, (unsigned long)&msghdr, 0);
+-		} while (res == -EINTR);
+-
+-		/* We should never have a receive error (other than -EAGAIN) */
+-		if (res < 0 && res != -EAGAIN)
+-			stub_syscall1(__NR_exit_group, 1);
+-
+-		/* Receive the FDs */
+-		num_fds = 0;
+-		fd_msg = msghdr.msg_control;
+-		fd_map = (void *)CMSG_DATA(fd_msg);
+-		if (res == iov.iov_len && msghdr.msg_controllen > sizeof(struct cmsghdr))
+-			num_fds = (fd_msg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+-
+-		/* Try running queued syscalls. */
+-		res = syscall_handler(fd_map);
+-
+-		while (num_fds)
+-			stub_syscall2(__NR_close, fd_map[--num_fds], 0);
+-	} else {
++	if (d->syscall_data_len)
++		res = run_batch();
++	else
+ 		res = 0;
+-	}
+ 
+ 	if (res < 0 || d->restart_wait) {
+ 		/* Report SIGSYS if we restart. */
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index cbafaa6..86224e8 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -46,11 +46,11 @@ noinline static void real_init(void)
+ 	if (res != sizeof(init_data))
+ 		stub_syscall1(__NR_exit, 10);
+ 
+-	/* In SECCOMP mode, FD 0 is a socket and is later used for FD passing */
+-	if (!init_data.seccomp)
+-		stub_syscall1(__NR_close, 0);
+-	else
+-		stub_syscall3(__NR_fcntl, 0, F_SETFL, O_NONBLOCK);
++	/*
++	 * FD 0 is a socket. In both modes the kernel passes the FDs of a
++	 * batch over it, and the stub closes them after the batch.
++	 */
++	stub_syscall3(__NR_fcntl, 0, F_SETFL, O_NONBLOCK);
+ 
+ 	/* map stub code + data */
+ 	res = stub_syscall6(STUB_MMAP_NR,
+@@ -68,12 +68,14 @@ noinline static void real_init(void)
+ 	if (res != init_data.stub_start + UM_KERN_PAGE_SIZE)
+ 		stub_syscall1(__NR_exit, 12);
+ 
+-	/* In SECCOMP mode, we only need the signalling FD from now on */
+-	if (init_data.seccomp) {
+-		res = stub_syscall3(__NR_close_range, 1, ~0U, 0);
+-		if (res != 0)
+-			stub_syscall1(__NR_exit, 13);
+-	}
++	/*
++	 * From now on we only need the socket (FD 0). In ptrace mode too:
++	 * guest code runs in this process, and the memory FD gives access
++	 * to all memory of the kernel.
++	 */
++	res = stub_syscall3(__NR_close_range, 1, ~0U, 0);
++	if (res != 0)
++		stub_syscall1(__NR_exit, 13);
+ 
+ 	/* setup signal stack inside stub data */
+ 	stack.ss_sp = (void *)init_data.stub_start + UM_KERN_PAGE_SIZE;
+diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
+index 5754705..2b4c9b1 100644
+--- a/arch/um/os-Linux/internal.h
++++ b/arch/um/os-Linux/internal.h
+@@ -27,6 +27,7 @@ int timer_alarm_pending(void);
+  */
+ extern __thread int userspace_wait;
+ void wait_stub_done(int pid);
++void send_stub_fds(struct mm_id *mm_idp);
+ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys);
+ 
+ /*
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 8b9921a..b1c1fd2 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -44,15 +44,13 @@ void syscall_stub_dump_error(struct mm_id *mm_idp)
+ 	print_hex_dump(UM_KERN_ERR, "    syscall data: ", 0,
+ 		       16, 4, sc, sizeof(*sc), 0);
+ 
+-	if (using_seccomp) {
+-		printk(UM_KERN_ERR "%s: FD map num: %d", __func__,
+-		       mm_idp->syscall_fd_num);
+-		print_hex_dump(UM_KERN_ERR,
+-				"    FD map: ", 0, 16,
+-				sizeof(mm_idp->syscall_fd_map[0]),
+-				mm_idp->syscall_fd_map,
+-				sizeof(mm_idp->syscall_fd_map), 0);
+-	}
++	printk(UM_KERN_ERR "%s: FD map num: %d", __func__,
++	       mm_idp->syscall_fd_num);
++	print_hex_dump(UM_KERN_ERR,
++			"    FD map: ", 0, 16,
++			sizeof(mm_idp->syscall_fd_map[0]),
++			mm_idp->syscall_fd_map,
++			sizeof(mm_idp->syscall_fd_map), 0);
+ }
+ 
+ static inline unsigned long *check_init_stack(struct mm_id * mm_idp,
+@@ -106,6 +104,8 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+ 			      __func__, -n);
+ 		}
+ 
++		send_stub_fds(mm_idp);
++
+ 		err = ptrace(PTRACE_CONT, pid, 0, 0);
+ 		if (err)
+ 			panic("Failed to continue stub, pid = %d, errno = %d\n",
+@@ -128,8 +128,7 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+ 		mm_idp->syscall_data_len = 0;
+ 	}
+ 
+-	if (using_seccomp)
+-		mm_idp->syscall_fd_num = 0;
++	mm_idp->syscall_fd_num = 0;
+ 
+ 	return mm_idp->syscall_data_len;
+ }
+@@ -198,9 +197,6 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
+ 	int i;
+ 
+ 	/* Find an FD slot (or flush and use first) */
+-	if (!using_seccomp)
+-		return fd;
+-
+ 	/* Already crashed, value does not matter */
+ 	if (mm_idp->syscall_data_len < 0)
+ 		return 0;
+@@ -240,10 +236,7 @@ int map(struct mm_id *mm_idp, unsigned long virt, unsigned long len, int prot,
+ 	sc = syscall_stub_get_previous(mm_idp, STUB_SYSCALL_MMAP, virt);
+ 	if (sc && sc->mem.prot == prot &&
+ 	    sc->mem.offset == MMAP_OFFSET(offset - sc->mem.length)) {
+-		int prev_fd = sc->mem.fd;
+-
+-		if (using_seccomp)
+-			prev_fd = mm_idp->syscall_fd_map[sc->mem.fd];
++		int prev_fd = mm_idp->syscall_fd_map[sc->mem.fd];
+ 
+ 		if (phys_fd == prev_fd) {
+ 			sc->mem.length += len;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index bd9a369..176a4a5 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -147,44 +147,55 @@ void wait_stub_done(int pid)
+ 	fatal_sigsegv();
+ }
+ 
++/*
++ * Pass the FDs of the next batch to the stub over its socket. The stub
++ * closes them after the batch, so between batches it holds no FD of the
++ * kernel but the socket. Both modes use this.
++ */
++void send_stub_fds(struct mm_id *mm_idp)
++{
++	const char byte = 0;
++	struct iovec iov = {
++		.iov_base = (void *)&byte,
++		.iov_len = sizeof(byte),
++	};
++	union {
++		char data[CMSG_SPACE(sizeof(mm_idp->syscall_fd_map))];
++		struct cmsghdr align;
++	} ctrl;
++	struct msghdr msgh = {
++		.msg_iov = &iov,
++		.msg_iovlen = 1,
++	};
++	unsigned int fds_size = sizeof(int) * mm_idp->syscall_fd_num;
++	struct cmsghdr *cmsg;
++	int n;
++
++	if (!mm_idp->syscall_fd_num)
++		return;
++
++	msgh.msg_control = ctrl.data;
++	msgh.msg_controllen = CMSG_SPACE(fds_size);
++	cmsg = CMSG_FIRSTHDR(&msgh);
++	cmsg->cmsg_level = SOL_SOCKET;
++	cmsg->cmsg_type = SCM_RIGHTS;
++	cmsg->cmsg_len = CMSG_LEN(fds_size);
++	memcpy(CMSG_DATA(cmsg), mm_idp->syscall_fd_map, fds_size);
++
++	CATCH_EINTR(n = syscall(__NR_sendmsg, mm_idp->sock, &msgh, 0));
++	if (n != sizeof(byte))
++		printk(UM_KERN_ERR "%s : sendmsg failed, errno = %d\n",
++		       __func__, errno);
++}
++
+ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ {
+ 	struct stub_data *data = (void *)mm_idp->stack;
+ 	int ret;
+ 
+ 	do {
+-		const char byte = 0;
+-		struct iovec iov = {
+-			.iov_base = (void *)&byte,
+-			.iov_len = sizeof(byte),
+-		};
+-		union {
+-			char data[CMSG_SPACE(sizeof(mm_idp->syscall_fd_map))];
+-			struct cmsghdr align;
+-		} ctrl;
+-		struct msghdr msgh = {
+-			.msg_iov = &iov,
+-			.msg_iovlen = 1,
+-		};
+-
+ 		if (!running) {
+-			if (mm_idp->syscall_fd_num) {
+-				unsigned int fds_size =
+-					sizeof(int) * mm_idp->syscall_fd_num;
+-				struct cmsghdr *cmsg;
+-
+-				msgh.msg_control = ctrl.data;
+-				msgh.msg_controllen = CMSG_SPACE(fds_size);
+-				cmsg = CMSG_FIRSTHDR(&msgh);
+-				cmsg->cmsg_level = SOL_SOCKET;
+-				cmsg->cmsg_type = SCM_RIGHTS;
+-				cmsg->cmsg_len = CMSG_LEN(fds_size);
+-				memcpy(CMSG_DATA(cmsg), mm_idp->syscall_fd_map,
+-				       fds_size);
+-
+-				CATCH_EINTR(syscall(__NR_sendmsg, mm_idp->sock,
+-						&msgh, 0));
+-			}
++			send_stub_fds(mm_idp);
+ 
+ 			data->signal = 0;
+ 			data->futex = FUTEX_IN_CHILD;
+@@ -464,7 +475,7 @@ int start_userspace(struct mm_id *mm_id)
+ 	/* set stack pointer to the end of the stack page, so it can grow downwards */
+ 	sp = (unsigned long)stack + UM_KERN_PAGE_SIZE;
+ 
+-	/* socket pair for init data and SECCOMP FD passing (no CLOEXEC here) */
++	/* socket pair for init data and FD passing (no CLOEXEC here) */
+ 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, tramp_data.sockpair)) {
+ 		err = -errno;
+ 		printk(UM_KERN_ERR "%s : socketpair failed, errno = %d\n",
+@@ -523,10 +534,8 @@ int start_userspace(struct mm_id *mm_id)
+ 	}
+ 
+ 	close(tramp_data.sockpair[0]);
+-	if (using_seccomp)
+-		mm_id->sock = tramp_data.sockpair[1];
+-	else
+-		close(tramp_data.sockpair[1]);
++	/* Both modes pass the FDs of a batch over this socket. */
++	mm_id->sock = tramp_data.sockpair[1];
+ 
+ 	return 0;
+ 

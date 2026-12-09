@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**61 entries: 8 open, 3 partial, 0 blocked, 50 done.**
+**62 entries: 8 open, 4 partial, 0 blocked, 50 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 1 | 0 | 22 | 23 |
-| P2 | 2 | 1 | 0 | 23 | 26 |
+| P2 | 2 | 2 | 0 | 23 | 27 |
 | P3 | 6 | 1 | 0 | 5 | 12 |
-| **All** | 8 | 3 | 0 | 50 | 61 |
+| **All** | 8 | 4 | 0 | 50 | 62 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -100,4 +100,5 @@ There is no `XL`: split larger work into two entries.
 | [T-058](core.md) | P2 | M | M1 | feature | partial | The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36) |
 | [T-059](core.md) | P1 | S | M1 | defect | partial | An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37) |
 | [T-060](core.md) | P3 | S | M1 | feature | open | The vDSO with the host clock for uml (ptrace mode) |
-| [T-061](core.md) | P2 | S | M1 | defect | open | The stub of a ptrace-mode UML keeps the physical memory FD open |
+| [T-061](core.md) | P2 | S | M1 | defect | partial | The stub of a ptrace-mode UML keeps the physical memory FD open |
+| [T-062](core.md) | P2 | M | M1 | defect | open | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |

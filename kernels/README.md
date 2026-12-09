@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010`, `0011` and `0012` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` and `0025` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus the same patches | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -130,14 +130,19 @@ busy process gets less than half of its CPU time as user time.
 
 ## The speed of a UML kernel, and its stop
 
-The boot check of each UML target (`linux/boot/check.sh`) runs two more
-checks of `linux/boot/bench.c`:
+The boot check of each UML target (`linux/boot/check.sh`) runs three more
+checks (`linux/boot/bench.c`, `linux/boot/init.c`):
 
 * `vdso`: `clock_gettime()` of REALTIME, MONOTONIC, BOOTTIME,
   MONOTONIC_RAW, REALTIME_COARSE and MONOTONIC_COARSE through the vDSO
   brackets the system call; MONOTONIC from the vDSO does not step back
   over up to 1,000,000 reads (2 s at most); a sleep of 0.5 s measures the
   same through both. A wrong value fails the check.
+* `idle 1500`: `/init` prints a line and sleeps 1.5 s. Meanwhile
+  `check.sh` lists the FDs of each stub process (`uml-userspace`, a
+  child of the UML process) three times into `stubfd.txt`. For `uml`
+  the check fails when no stub is found or a stub holds an FD other
+  than 0 in each sample (T-061).
 * `bench 300`: the mean cost of a system call (`getppid`),
   `clock_gettime()` (the vDSO, then the system call), a page fault
   (first write to an anonymous page), `fork`+`wait` and `fork`+`exec` of
@@ -168,6 +173,17 @@ physical memory FD open, so a guest process that jumps into the stub
 code can map all memory of the UML kernel. This is one reason why
 `uml-smp` is for trusted images only. `uml`, the target for untrusted
 images, does not carry `0016`.
+
+`uml` carries `0025` (T-061): in ptrace mode the stub holds no FD of the
+UML kernel between batches. It keeps only FD 0, a socket to the kernel.
+Before each batch with an `mmap()` the kernel sends the physical memory
+FD over that socket (`SCM_RIGHTS`), as in seccomp mode, and the stub
+closes it after the batch. The stub pages and the guest pages stay
+shared mappings of the physical memory file: a host system call of
+guest code can still remap them (T-062). The `idle` check of the boot
+check lists the FDs of each stub process while `/init` sleeps; for
+`uml` a stub that holds an FD other than 0 fails the check. `uml-smp`
+shows FD 3 there, on purpose (`0016`).
 
 The vDSO uses the host clock only when the host clocksource is `tsc`,
 `kvm-clock`, `hyperv_clocksource_tsc_page` or `arch_sys_counter`; the

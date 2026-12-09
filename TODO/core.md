@@ -4505,7 +4505,7 @@ UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml BUILT-linux WORK ZI
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4544,4 +4544,91 @@ current design. Not measured: an exploit.
 ```sh
 kernels/linux/build.sh uml all   # the bench: page_fault cost
 # boot uml with an idle /init; ls -l /proc/STUB/fd shows no physical memory file
+```
+
+## Done
+
+Patch `linux-7.3.7/0025` (target `uml` only) gives ptrace mode the FD
+passing of seccomp mode. The stub keeps the socket of
+`start_userspace()` as FD 0 and closes each other FD (`close_range`)
+after it maps its code and data. Before each batch with an `mmap()`, the
+kernel sends the FDs of the batch with `SCM_RIGHTS` (`send_stub_fds()`,
+shared by both modes); the stub receives them, runs the batch and closes
+them (`run_batch()` in `stub.c`, shared by both modes). This is the
+smallest change: the code of seccomp mode already does each step. An
+open of the memory file for each batch is not possible: the file is
+deleted, and `/proc/PPID/fd` needs ptrace rights over the kernel.
+`uml-smp` does not take `0025`: it takes `0016` (p2), which keeps FD 3
+in the seccomp stub on purpose.
+
+The boot check has a new step `idle 1500` (`init.c`, `check.sh`): while
+`/init` sleeps, `check.sh` lists the FDs of each stub process three
+times into `stubfd.txt`. For `uml` it fails when no stub is found or a
+stub holds an FD other than 0 in each sample.
+
+Measured on 2026-12-09 on one host (4 vCPUs, another UML guest running):
+
+* `kernels/linux/build.sh uml all` passes (bess, tap, cpu, vdso, idle,
+  bench). Stub FDs: `0 -> socket:[NNN]` only.
+* `check.sh uml` with `uml-linux` of `podos-20261209-1fe6766`: the stub
+  holds `3 -> /tmp/#NNN (deleted)` in each sample; the check fails.
+* The cost, `uml` without and with `0025` from one tree, 3 runs each,
+  alternated (median): page fault 109.0 us and 98.9 us, `fork`+`wait`
+  1.38 ms and 1.33 ms, `fork`+`exec` 2.21 ms and 2.54 ms, system call
+  32.8 us and 34.3 us. The spread of the runs (page fault 99.9 to
+  129.9 us) is larger than the difference: no cost shows on this host.
+
+Open: a release that runs the `idle` check on `uml`. T-062 holds the
+path that stays: the stub and guest pages are shared mappings of the
+memory file, which a host system call can remap.
+
+
+# T-062: A host system call of guest code in a ptrace-mode UML can remap the physical memory file
+
+**Source:** the work on T-061
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+In ptrace mode guest user code runs in the stub process, and each guest
+page is a `MAP_SHARED` mapping of the physical memory file of the UML
+kernel. Patch `linux-7.3.7/0025` (T-061) removes the FD of that file
+from the stub between batches. But guest code that makes one host
+system call can still call `remap_file_pages()` on the mapping of one
+of its own pages and give any page offset of the file, or grow the
+mapping with `mremap()`. Both reach all memory of the UML kernel without
+an FD.
+
+## Premise
+
+Read on 2026-12-09 in Linux 7.3.7: `remap_file_pages()` (`mm/mmap.c`)
+needs only a `VM_SHARED` VMA with a file and maps the file again at the
+new `pgoff`. `syscall_trace_enter()` (`kernel/entry/syscall-common.c`)
+returns at a `PTRACE_SYSEMU` stop before it runs seccomp: a seccomp
+filter in the stub does not see the guest system calls that UML traps,
+only the system calls of the stub code itself (under `PTRACE_CONT`) and
+a system call that escapes `PTRACE_SYSEMU`. Not measured: an exploit.
+
+## Approach
+
+1. In ptrace mode, install a seccomp filter in `stub_exe.c` after
+   `PTRACE_TRACEME`, as seccomp mode does: allow a system call only from
+   the stub code page and only the calls of the ptrace stub (`mmap`,
+   `munmap`, `recvmsg`, `close`, and those of `stub_segv_handler`);
+   kill the process for each other call.
+2. Check that `PTRACE_SYSEMU` still reports each guest system call to
+   UML (the filter must not see it).
+3. Add a boot check: a guest program that UML cannot trap is not
+   available, so test the filter with a host test program that runs the
+   stub filter and calls `remap_file_pages()`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # the boot check passes; the bench cost
+# a host test: remap_file_pages() in a process with the stub filter is killed
 ```
