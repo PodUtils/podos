@@ -119,6 +119,9 @@ issue addressed to podos, with its state and who owes what.
    container restart stops the background commands and monitors of the
    session: start them again. The gate needs `shellcheck`; a kernel build
    needs the host packages of `kernels/README.md`.
+   `kernels/linux/boot/check.sh` runs under `set -euo pipefail` for each
+   target: after an edit, run the boot check of one non-UML target too
+   (a `grep` with no match in a pipeline stops the check with no line).
 
 Local build trees (`.work/linux`, `.work/lkl` and `.work/hypervisors`) use
 about 40 GB. When the disk is low, remove `.work/lkl` and
