@@ -3897,7 +3897,7 @@ Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843e
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4054,6 +4054,28 @@ items 7 and 8) remains; a release with patch 0012 proves step 3 on the
 release kernels.
 
 Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): the boot check of each UML kernel printed `podos-boot: cpu: 300 ms busy: user 250 ms, system 50 ms` (`uml`), `user 280 ms, system 20 ms` (`uml-smp`) and `user 290 ms, system 10 ms` (`uml-smp-bbr3`): patch 0012 counts user time.
+
+2026-12-09. Approach step 4, items 7 and 8, measured on a cloud container
+(4 CPUs, Intel Xeon Processor @ 2.10GHz, no `/dev/kvm`) with the kernels
+and `agent-box-amd64.ext4` of `podos-20261209-ab843ee` (patch 0012
+included); 3 runs each, median. The table is in `kernels/README.md`
+("UML on a locked-down host"). Short form (ptrace / seccomp `ncpus=4` /
+native): 1,000 fork+exec 7.32 s / 5.10 s / 1.17 s; awk 30M 0.69 s / 0.74 s
+/ 0.74 s; `sha256sum` 512 MiB 54 / 63 / 1,027 MB/s; boot to
+`graphical.target` with docker masked 12.9 s / 4.5 s. `openssl speed
+-seconds 1 sha256` in seccomp mode prints 106.2 MB/s at 16 bytes and
+1,577 MB/s at 16 KiB (finite; patch 0012 proved on the release kernel).
+These values differ from the user numbers (26 s, 5.4 s, 0.85 s fork+exec;
+awk 72% of native): the user table is not a podos result and stays above
+the new one as the report of the user.
+
+Observation, not fixed: with the default units, `docker.service` does not
+finish its start under UML (ptrace: more than 15 minutes; seccomp: more
+than 2 minutes, `epollctl add err ... Operation not permitted` in the
+console), so `systemctl is-system-running --wait` does not return. The
+cause is not known (a nested sandbox of this host is a candidate). A
+follow-up entry must find it: boot `uml-smp-linux` with the image and read
+`journalctl -u docker` over the `con9` debug shell.
 
 
 # T-056: The other mainline fixes of the UML vector driver

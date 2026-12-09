@@ -38,7 +38,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #31 | coord | COORD-014: CONFIG_DUMMY in the guest kernels of podos-20261208-766fa28: the answer to COORD-317 (to podvm) | open (answers `PodUtils/podvm#790`) | T-050 |
 | #32 | report | The UML kernels panic in vector_net_open on the tap transport | closed (T-053 done in `podos-20261209-ab843ee`) | T-053 |
 | #33 | report | agent-box under UML: user@0.service fails, and the image has no identity or network seed | closed (T-054 done in `podos-20261209-ab843ee`) | T-054 |
-| #34 | report | The requirements of the UML kernels on a locked-down host, and measured numbers | open | T-055 |
+| #34 | report | The requirements of the UML kernels on a locked-down host, and measured numbers | closed (T-055 done: the docs, patch 0012 and the numbers) | T-055 |
 | #35 | coord | COORD-015: the host-loopback option of -netdev user in podos-20261208-22f8048: the answer to COORD-320 (to podvm) | open (answers `PodUtils/podvm#795`) | T-052 |
 | #36 | report | uml-smp: ten patches that cut seccomp-mode overhead, and a boot check that measures | open | T-058 |
 | #37 | report | SMP UML hangs on SIGTERM while CPU 0 is idle: last_ditch_exit runs blocking exitcalls on the idle thread | open | T-059 |

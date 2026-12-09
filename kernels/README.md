@@ -116,6 +116,33 @@ machine).
 | awk loop, 30M iterations | not measured | 1,095 ms (72% of native) | 790 ms |
 | `sha256sum` of 512 MiB | not measured | 341 MB/s | 1,091 MB/s |
 
+Measured by podos on a cloud container (4 CPUs, Intel Xeon Processor
+@ 2.10GHz, no KVM), release `podos-20261209-ab843ee`, 2026-12-09. Each
+value is the median of 3 runs. The guest is `agent-box-amd64.ext4` (COW
+overlay, `mem=1G`, `init=/bin/sh`, commands through the console, wall time
+measured by the host). The native column runs the same commands in the
+host shell (dash).
+
+| Measure | ptrace (`uml-linux`, `seccomp=off`, one CPU) | seccomp (`uml-smp-linux`, `seccomp=on ncpus=4`) | Native |
+| --- | --- | --- | --- |
+| 1,000 fork+exec of `/bin/true` | 7.32 s | 5.10 s | 1.17 s |
+| Boot to `graphical.target` (docker and containerd masked) | 12.9 s | 4.5 s | not applicable |
+| awk loop, 30M iterations | 0.69 s (107% of native) | 0.74 s (100% of native) | 0.74 s |
+| `sha256sum` of 512 MiB from `/dev/zero` | 9.95 s, 54 MB/s | 8.5 s, 63 MB/s | 0.52 s, 1,027 MB/s |
+
+`openssl speed -seconds 1 sha256` (no `-elapsed`, OpenSSL 3.0.13) under
+`uml-smp-linux` in seccomp mode, median of 3 runs: 106.2 MB/s at 16 bytes
+and 1,577 MB/s at 16 KiB (native: 139.8 and 1,647 MB/s). All rates are
+finite, which proves patch `0012` on the release kernel.
+
+Notes on these numbers: CPU-bound user code runs at host speed in both
+modes; the cost is in system calls and process creation (fork+exec,
+pipes). The boot time of the full image is not reached on this host:
+`docker.service` does not finish its start in 15 minutes (ptrace) or in 2
+minutes (seccomp), so the table masks `docker.service`, `docker.socket`
+and `containerd.service`. Another job can share this host; its load
+changes timing by a few percent.
+
 User time: guest user code runs in a stub process, and the UML kernel of
 `podos-20261208-766fa28` and before counts each timer tick as system time.
 On these kernels `times()` and `getrusage()` give a user time of zero, and

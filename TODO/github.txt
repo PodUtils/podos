@@ -34,7 +34,7 @@
 31 issue open
 32 issue closed
 33 issue closed
-34 issue open
+34 issue closed
 35 issue open
 36 issue open
 37 issue open

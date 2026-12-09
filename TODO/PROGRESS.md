@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 61 entries: 8 open, 3 partial, 0 blocked, 50 done.
+`TODO/INDEX.md` holds 61 entries: 8 open, 2 partial, 0 blocked, 51 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -53,23 +53,20 @@ each sibling issue addressed to podos, with its state.
     `uml` target (ptrace mode).
 3. T-058 (P2, M1, partial): The seccomp-mode overhead series of `uml-smp`
     (GitHub #36). The next release proves it.
-4. T-055 (P3, M1, partial): UML on a locked-down host (GitHub #34). The
-   documentation and patch 0012 (user time) are done; a release proves
-   0012, and the numbers of items 7 and 8 need a fleet machine.
-5. T-020 (P2, M3): A post-quantum co-signature of the release
+4. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-6. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+5. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-7. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+6. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-8. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+7. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-9. T-038 (P3, M2): The operator items of the host image layer. It waits
+8. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-10. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+9. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
-11. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
+10. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

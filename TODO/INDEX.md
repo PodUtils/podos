@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**61 entries: 8 open, 3 partial, 0 blocked, 50 done.**
+**61 entries: 8 open, 2 partial, 0 blocked, 51 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 1 | 0 | 22 | 23 |
 | P2 | 2 | 1 | 0 | 23 | 26 |
-| P3 | 6 | 1 | 0 | 5 | 12 |
-| **All** | 8 | 3 | 0 | 50 | 61 |
+| P3 | 6 | 0 | 0 | 6 | 12 |
+| **All** | 8 | 2 | 0 | 51 | 61 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ There is no `XL`: split larger work into two entries.
 | [T-052](core.md) | P1 | M | M1 | feature | done | A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795) |
 | [T-053](core.md) | P1 | M | M1 | defect | done | The UML kernels panic in vector_net_open on the tap transport (GitHub #32) |
 | [T-054](core.md) | P2 | M | M2 | defect | done | agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33) |
-| [T-055](core.md) | P3 | M | M1 | docs | partial | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |
+| [T-055](core.md) | P3 | M | M1 | docs | done | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |
 | [T-056](core.md) | P2 | S | M1 | defect | done | The other mainline fixes of the UML vector driver |
 | [T-057](core.md) | P2 | S | M1 | chore | done | Take podcrates v0.91.0 (watchers, issue-sync, the record checker) |
 | [T-058](core.md) | P2 | M | M1 | feature | partial | The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36) |
