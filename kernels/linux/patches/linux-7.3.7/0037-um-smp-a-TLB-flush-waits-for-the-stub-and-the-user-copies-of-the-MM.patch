@@ -1,0 +1,420 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: smp: a TLB flush waits for the stub and the user copies of the MM on the other CPUs
+
+On SMP UML a flush_tlb_*() of a user MM only marked a range: the stub
+synced its host mappings at its next entry to guest code. The stub of an
+MM that ran guest code on another CPU kept the old host mappings until
+that CPU entered the kernel again (up to one tick). Generic mm code frees
+or copies a page when the flush returns (munmap, fork, THP collapse,
+compaction and migration, reclaim). So guest code wrote to a page that
+was copied away (a lost write) or freed (a write into the page of another
+owner). The same is true for a user copy of the kernel on another CPU:
+user_page() found the page in the page tables with no reference, and the
+copy went on after the flush (T-077).
+
+Now a flush of a user MM (flush_tlb_page(), flush_tlb_range(),
+flush_tlb_mm()) waits, as a TLB shootdown of x86 does:
+
+1. The turnstile lets one CPU at a time run guest code of an MM. The
+   holder syncs the host mappings, then makes stub_seq of the MM odd and
+   reads the marked range again; it makes stub_seq even when the stub
+   stops (or dies), or before it syncs again for a range that came after
+   the sync. A flusher that sees stub_seq odd sends SIGALRM to the stub
+   (the stub stops and hands over to its CPU, as on a timer tick) and
+   waits until stub_seq changes or the stub dies. It sends SIGALRM again
+   after about 1 ms of waiting.
+2. A user copy (do_op_one_page() and the two futex operations) records
+   its MM in a slot of its CPU, with preemption off, from before the walk
+   of the page tables to the end of the copy. A flusher waits for each
+   other CPU whose slot holds the MM.
+
+Each side writes its state, then a full barrier, then reads the other
+side: either the flusher sees the state, or the other CPU sees the new
+page tables or the marked range. An MM that no other CPU uses costs one
+barrier and a read of each CPU slot. The init MM does not wait (its
+flush is a host munmap of the shared address space).
+
+Deadlocks: the flusher can hold the page table locks (pmd_lock() is the
+page_table_lock on UML), and can run with interrupts off. A CPU that it
+waits for takes no lock: the stub stop is a futex wake of the host; the
+CPU only returns from its futex wait (wait_stub_done_seccomp()); a user
+copy is a lockless walk and a memcpy. A CPU that finds a new range after
+it made stub_seq odd makes it even before it syncs (and takes the
+page_table_lock), so a flusher that holds that lock does not wait for it.
+A flusher in an interrupt of the CPU that waits for the stub cannot wait
+for it: WARN_ON_ONCE() (no such caller is known). The seccomp hand-off
+spin (patches 0017, 0022) does not change: a SIGALRM that comes while the
+stub waits in its handler (all signals masked) stays pending, and the
+stub stops at once when it resumes guest code.
+
+Origin: podos, T-067 (GitHub #39) and T-077.
+
+Reproducer: kernels/linux/build.sh uml-smp all. The tlbsmp check of the
+boot check (kernels/linux/boot/tlbsmp.c) runs a writer thread on UML
+CPU 1 and THP collapses, compactions, forks and frees on CPU 0. Without
+this patch it counts lost writes (8,158 in the first run of 10 s).
+---
+ arch/um/include/asm/mmu.h          |   8 ++
+ arch/um/include/asm/tlbflush.h     |  18 ++++
+ arch/um/include/shared/skas/skas.h |   2 +
+ arch/um/kernel/skas/mmu.c          |   3 +
+ arch/um/kernel/skas/uaccess.c      |  22 ++++-
+ arch/um/kernel/tlb.c               | 133 +++++++++++++++++++++++++++++
+ arch/um/os-Linux/skas/process.c    |  17 +++-
+ 7 files changed, 200 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -21,6 +21,14 @@ typedef struct mm_context {
+ 	spinlock_t sync_tlb_lock;
+ 	unsigned long sync_tlb_range_from;
+ 	unsigned long sync_tlb_range_to;
++
++	/*
++	 * SMP, seccomp mode: odd while the stub may run guest code with its
++	 * host mappings as they are, and the CPU (+ 1) of the last run. Only
++	 * the holder of the turnstile writes them (um_tlb_stub_enter/exit()).
++	 */
++	unsigned long stub_seq;
++	int stub_cpu;
+ } mm_context_t;
+ 
+ #define INIT_MM_CONTEXT(mm)						\
+diff --git a/arch/um/include/asm/tlbflush.h b/arch/um/include/asm/tlbflush.h
+--- a/arch/um/include/asm/tlbflush.h
++++ b/arch/um/include/asm/tlbflush.h
+@@ -23,6 +23,12 @@
+  * case. In contrast, in the set_ptes case we can wait for the next kernel
+  * segfault before we do the synchornization.
+  *
++ * SMP: generic mm code frees or copies a page when a flush returns. So a
++ * flush of a user MM also stops the guest code of the MM that runs in its
++ * stub on another CPU, and waits for each other CPU that reads the page
++ * tables of the MM for a user copy (um_tlb_flush_wait()). The next entry
++ * to the stub syncs the host mappings first.
++ *
+  *  - flush_tlb_all() flushes all processes TLBs
+  *  - flush_tlb_mm(mm) flushes the specified mm context TLB's
+  *  - flush_tlb_page(vma, vmaddr) flushes one page
+@@ -32,6 +38,16 @@
+ 
+ extern int um_tlb_sync(struct mm_struct *mm);
+ 
++#ifdef CONFIG_SMP
++extern void um_tlb_flush_wait(struct mm_struct *mm);
++extern void um_uaccess_begin(struct mm_struct *mm);
++extern void um_uaccess_end(void);
++#else
++static inline void um_tlb_flush_wait(struct mm_struct *mm) { }
++static inline void um_uaccess_begin(struct mm_struct *mm) { }
++static inline void um_uaccess_end(void) { }
++#endif
++
+ extern void flush_tlb_all(void);
+ extern void flush_tlb_mm(struct mm_struct *mm);
+ 
+@@ -39,12 +55,14 @@ static inline void flush_tlb_page(struct vm_area_struct *vma,
+ 				  unsigned long address)
+ {
+ 	um_tlb_mark_sync(vma->vm_mm, address, address + PAGE_SIZE);
++	um_tlb_flush_wait(vma->vm_mm);
+ }
+ 
+ static inline void flush_tlb_range(struct vm_area_struct *vma,
+ 				   unsigned long start, unsigned long end)
+ {
+ 	um_tlb_mark_sync(vma->vm_mm, start, end);
++	um_tlb_flush_wait(vma->vm_mm);
+ }
+ 
+ static inline void flush_tlb_kernel_range(unsigned long start,
+diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
+--- a/arch/um/include/shared/skas/skas.h
++++ b/arch/um/include/shared/skas/skas.h
+@@ -15,6 +15,8 @@ extern void handle_syscall(struct uml_pt_regs *regs);
+ extern unsigned long current_stub_stack(void);
+ extern struct mm_id *current_mm_id(void);
+ extern void current_mm_sync(void);
++extern void um_tlb_stub_enter(struct mm_id *mm_id);
++extern void um_tlb_stub_exit(struct mm_id *mm_id);
+ void initial_jmpbuf_lock(void);
+ void initial_jmpbuf_unlock(void);
+ void kill_off_stubs(void);
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -162,6 +162,9 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 
+ 	mutex_init(&mm->context.turnstile);
+ 	spin_lock_init(&mm->context.sync_tlb_lock);
++	/* dup_mm() copied the values of the old MM */
++	mm->context.stub_seq = 0;
++	mm->context.stub_cpu = 0;
+ 
+ 	if (stub_pool_get(new_id, &mm->context.list)) {
+ 		/* Clean: nothing of the previous MM stays mapped */
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -88,21 +88,38 @@ static struct page *user_page(unsigned long addr, int is_write)
+ 	return pte_page(pte);
+ }
+ 
++/*
++ * The page that virt maps to, after a fault if needed. On success the
++ * caller uses the page until maybe_map_end(): a TLB flush of the MM on
++ * another CPU waits until then (um_uaccess_begin()), so the page is not
++ * freed or copied away while the caller uses it.
++ */
+ static struct page *maybe_map(unsigned long virt, int is_write)
+ {
+-	struct page *page = user_page(virt, is_write);
++	struct page *page;
+ 	int err, dummy_code;
+ 
++	um_uaccess_begin(current->mm);
++	page = user_page(virt, is_write);
+ 	if (page == NULL) {
++		um_uaccess_end();
+ 		err = handle_page_fault(virt, 0, is_write, 1, &dummy_code);
+ 		if (err)
+ 			return NULL;
++		um_uaccess_begin(current->mm);
+ 		page = user_page(virt, is_write);
++		if (page == NULL)
++			um_uaccess_end();
+ 	}
+ 
+ 	return page;
+ }
+ 
++static void maybe_map_end(void)
++{
++	um_uaccess_end();
++}
++
+ static int do_op_one_page(unsigned long addr, int len, int is_write,
+ 		 int (*op)(unsigned long addr, int len, void *arg), void *arg)
+ {
+@@ -128,6 +145,7 @@ static int do_op_one_page(unsigned long addr, int len, int is_write,
+ #else
+ 	kunmap_atomic((void *)addr);
+ #endif
++	maybe_map_end();
+ 
+ 	return n;
+ }
+@@ -364,6 +382,7 @@ int arch_futex_atomic_op_inuser(int op, u32 oparg, int *oval, u32 __user *uaddr)
+ #else
+ 	kunmap_atomic((void *)addr);
+ #endif
++	maybe_map_end();
+ 
+ out_inuser:
+ 	preempt_enable();
+@@ -420,6 +439,7 @@ int futex_atomic_cmpxchg_inatomic(u32 *uval, u32 __user *uaddr,
+ #else
+ 	kunmap_atomic(uaddr);
+ #endif
++	maybe_map_end();
+ 	ret = 0;
+ 
+ out_inatomic:
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -275,4 +275,137 @@ void flush_tlb_mm(struct mm_struct *mm)
+ 
+ 	for_each_vma(vmi, vma)
+ 		um_tlb_mark_sync(mm, vma->vm_start, vma->vm_end);
++	um_tlb_flush_wait(mm);
+ }
++
++#ifdef CONFIG_SMP
++/*
++ * A flush only marks a range: the stub syncs its host mappings when it
++ * next enters guest code. A stub that runs guest code on another CPU keeps
++ * the old mappings until that CPU enters the kernel again, and a CPU that
++ * copies to or from a user page found the page in the page tables before
++ * the flush. Generic mm code frees or copies the page when the flush
++ * returns (munmap, fork, THP collapse, migration, reclaim), so the flush
++ * must wait for both, as a TLB shootdown of x86 does.
++ *
++ * The turnstile lets one CPU at a time run guest code of an MM. stub_seq
++ * of the MM is odd while that CPU may run guest code with the host
++ * mappings as they are: from after its sync to the stop of the stub. A
++ * user copy records its MM in a slot of its CPU. Each side writes its
++ * state before it reads the other side, with a full barrier in between:
++ * the flusher changes the page tables and marks the range before it reads
++ * stub_seq and the slots, so either the flusher sees the state, or the
++ * other CPU sees the new page tables (or the marked range).
++ *
++ * The flusher can hold the page table locks while it waits. So a CPU that
++ * it waits for takes no lock: the stub stops on SIGALRM and its CPU only
++ * returns from the futex wait; a user copy is a walk of the page tables
++ * without locks and a memcpy. A CPU that finds a marked range after it
++ * made stub_seq odd makes it even again before it syncs.
++ */
++struct um_uaccess_slot {
++	struct mm_struct *mm;
++	unsigned long gen;
++};
++static DEFINE_PER_CPU_SHARED_ALIGNED(struct um_uaccess_slot, um_uaccess_slot);
++
++/* A user copy on this CPU reads the page tables of mm from now on. */
++void um_uaccess_begin(struct mm_struct *mm)
++{
++	preempt_disable();
++	WRITE_ONCE(this_cpu_ptr(&um_uaccess_slot)->mm, mm);
++	smp_mb(); /* the slot before the reads of the page tables */
++}
++
++void um_uaccess_end(void)
++{
++	struct um_uaccess_slot *s = this_cpu_ptr(&um_uaccess_slot);
++
++	WRITE_ONCE(s->gen, s->gen + 1);
++	smp_store_release(&s->mm, NULL); /* after the copy */
++	preempt_enable();
++}
++
++/*
++ * seccomp mode, the holder of the turnstile: sync the host mappings, then
++ * make stub_seq odd. The stub may then run guest code.
++ */
++void um_tlb_stub_enter(struct mm_id *mm_id)
++{
++	struct mm_context *ctx = container_of(mm_id, struct mm_context, id);
++	struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
++
++	WRITE_ONCE(ctx->stub_cpu, raw_smp_processor_id() + 1);
++	for (;;) {
++		um_tlb_sync(mm);
++		WRITE_ONCE(ctx->stub_seq, ctx->stub_seq + 1);
++		smp_mb(); /* odd before the read of the range */
++		if (!READ_ONCE(ctx->sync_tlb_range_to))
++			break;
++		/* A flush came after the sync: a flusher waits for this */
++		smp_store_release(&ctx->stub_seq, ctx->stub_seq + 1);
++	}
++}
++
++/* The stub stopped (or died): no guest code of the MM runs now. */
++void um_tlb_stub_exit(struct mm_id *mm_id)
++{
++	struct mm_context *ctx = container_of(mm_id, struct mm_context, id);
++
++	if (READ_ONCE(ctx->stub_seq) & 1)
++		smp_store_release(&ctx->stub_seq, ctx->stub_seq + 1);
++}
++
++/* About 1 ms of spinning between two signals to a stub */
++#define UM_TLB_KICK_SPINS (1UL << 16)
++
++void um_tlb_flush_wait(struct mm_struct *mm)
++{
++	struct mm_context *ctx = &mm->context;
++	unsigned long seq, gen, n;
++	int cpu, self;
++
++	if (mm == &init_mm || num_online_cpus() < 2)
++		return;
++	guard(preempt)();
++	self = smp_processor_id();
++	smp_mb(); /* the new page tables and the mark before the reads below */
++
++	seq = READ_ONCE(ctx->stub_seq);
++	if (seq & 1) {
++		/*
++		 * An interrupt on the CPU that waits for the stub cannot wait
++		 * for it. No such caller is known.
++		 */
++		if (WARN_ON_ONCE(READ_ONCE(ctx->stub_cpu) == self + 1))
++			return;
++		/* The stub stops on SIGALRM and hands over to its CPU */
++		os_alarm_process(ctx->id.pid);
++		for (n = 1; READ_ONCE(ctx->stub_seq) == seq &&
++		     READ_ONCE(ctx->id.pid) > 0; n++) {
++			cpu_relax();
++			if (!(n % UM_TLB_KICK_SPINS))
++				os_alarm_process(ctx->id.pid);
++		}
++	}
++
++	for_each_online_cpu(cpu) {
++		struct um_uaccess_slot *s = per_cpu_ptr(&um_uaccess_slot, cpu);
++
++		if (cpu == self || READ_ONCE(s->mm) != mm)
++			continue;
++		gen = READ_ONCE(s->gen);
++		while (READ_ONCE(s->mm) == mm && READ_ONCE(s->gen) == gen)
++			cpu_relax();
++	}
++}
++#else
++void um_tlb_stub_enter(struct mm_id *mm_id)
++{
++	current_mm_sync();
++}
++
++void um_tlb_stub_exit(struct mm_id *mm_id)
++{
++}
++#endif
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -286,8 +286,11 @@ out_kill:
+ 	printk(UM_KERN_ERR "%s : failed to wait for stub, pid = %d, errno = %d\n",
+ 	       __func__, mm_idp->pid, errno);
+ 	/* This is not true inside start_userspace */
+-	if (current_mm_id() == mm_idp)
++	if (current_mm_id() == mm_idp) {
++		/* No guest code runs: a TLB flush must not wait for it */
++		um_tlb_stub_exit(mm_idp);
+ 		fatal_sigsegv();
++	}
+ }
+ 
+ extern unsigned long current_stub_stack(void);
+@@ -976,7 +979,14 @@ void userspace(struct uml_pt_regs *regs)
+ 
+ 		time_travel_print_bc_msg();
+ 
+-		current_mm_sync();
++		/*
++		 * seccomp mode: also tell a TLB flush on another CPU that the
++		 * stub runs guest code from now on (um_tlb_stub_enter()).
++		 */
++		if (using_seccomp)
++			um_tlb_stub_enter(mm_id);
++		else
++			current_mm_sync();
+ 
+ 		if (using_seccomp) {
+ 			struct stub_data *proc_data = (void *) mm_id->stack;
+@@ -987,6 +997,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			/* A full batch failed in do_syscall_stub() already */
+ 			if (mm_id->syscall_data_len == -ENOMEM) {
+ 				evict_host_mappings(mm_id);
++				um_tlb_stub_exit(mm_id);
+ 				exit_turnstile(mm_id);
+ 				continue;
+ 			}
+@@ -997,6 +1008,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (err) {
+ 				printk(UM_KERN_ERR "%s - failed to set regs: %d",
+ 				       __func__, err);
++				um_tlb_stub_exit(mm_id);
+ 				fatal_sigsegv();
+ 			}
+ 
+@@ -1011,6 +1023,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			userspace_wait = 1;
+ 			wait_stub_done_seccomp(mm_id, 0, 0);
+ 			userspace_wait = 0;
++			um_tlb_stub_exit(mm_id);
+ 
+ 			sig = proc_data->signal;
+ 

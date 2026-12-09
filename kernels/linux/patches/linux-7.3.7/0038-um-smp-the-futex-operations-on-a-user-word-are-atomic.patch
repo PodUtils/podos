@@ -1,0 +1,103 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: smp: the futex operations on a user word are atomic
+
+arch_futex_atomic_op_inuser() read the futex word, changed it and wrote
+it back with plain accesses. On SMP UML guest code on another CPU (a
+lock prefix in its stub) or a futex operation of another CPU can change
+the word in between: that change went lost. Now each operation is a
+cmpxchg() loop, as the lock prefix of x86 does it.
+
+futex_atomic_cmpxchg_inatomic() read *uval before the cmpxchg(): when
+the word changed in between, *uval held the old value and the futex code
+took the exchange as done. Now *uval is the value that cmpxchg() read.
+
+Origin: podos, found with the tlbsmp check of T-067.
+
+Reproducer: kernels/linux/build.sh uml-smp all. The tlbsmp check adds 1
+to a shared word with a locked instruction in a thread on UML CPU 1 and
+with FUTEX_WAKE_OP in a process on CPU 0. Without this patch (with patch
+0037) it lost 36,812 of 184,000 additions in 10 s.
+---
+ arch/um/kernel/skas/uaccess.c | 54 +++++++++++++++++++----------------
+ 1 file changed, 30 insertions(+), 24 deletions(-)
+
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -334,6 +334,7 @@ EXPORT_SYMBOL(strnlen_user);
+ int arch_futex_atomic_op_inuser(int op, u32 oparg, int *oval, u32 __user *uaddr)
+ {
+ 	int oldval, ret;
++	u32 newval = 0;
+ 	struct page *page;
+ 	unsigned long addr = (unsigned long) uaddr;
+ 
+@@ -354,29 +355,35 @@ int arch_futex_atomic_op_inuser(int op, u32 oparg, int *oval, u32 __user *uaddr)
+ 		((unsigned long) addr & ~PAGE_MASK);
+ #endif
+ 	uaddr = (u32 *) addr;
+-	oldval = *uaddr;
+ 
++	/*
++	 * SMP: guest code on another CPU can change the word at any time. A
++	 * read, a change and a write would lose its change: compare and
++	 * exchange, as the lock prefix of x86 does.
++	 */
+ 	ret = 0;
+-
+-	switch (op) {
+-	case FUTEX_OP_SET:
+-		*uaddr = oparg;
+-		break;
+-	case FUTEX_OP_ADD:
+-		*uaddr += oparg;
+-		break;
+-	case FUTEX_OP_OR:
+-		*uaddr |= oparg;
+-		break;
+-	case FUTEX_OP_ANDN:
+-		*uaddr &= ~oparg;
+-		break;
+-	case FUTEX_OP_XOR:
+-		*uaddr ^= oparg;
+-		break;
+-	default:
+-		ret = -ENOSYS;
+-	}
++	do {
++		oldval = READ_ONCE(*uaddr);
++		switch (op) {
++		case FUTEX_OP_SET:
++			newval = oparg;
++			break;
++		case FUTEX_OP_ADD:
++			newval = oldval + oparg;
++			break;
++		case FUTEX_OP_OR:
++			newval = oldval | oparg;
++			break;
++		case FUTEX_OP_ANDN:
++			newval = oldval & ~oparg;
++			break;
++		case FUTEX_OP_XOR:
++			newval = oldval ^ oparg;
++			break;
++		default:
++			ret = -ENOSYS;
++		}
++	} while (!ret && cmpxchg(uaddr, (u32)oldval, newval) != (u32)oldval);
+ #ifdef CONFIG_64BIT
+ 	pagefault_enable();
+ #else
+@@ -430,9 +437,8 @@ int futex_atomic_cmpxchg_inatomic(u32 *uval, u32 __user *uaddr,
+ 	uaddr = kmap_atomic(page) + ((unsigned long) uaddr & ~PAGE_MASK);
+ #endif
+ 
+-	*uval = *uaddr;
+-
+-	ret = cmpxchg(uaddr, oldval, newval);
++	/* The value that the exchange compared: guest code can change it */
++	*uval = cmpxchg(uaddr, oldval, newval);
+ 
+ #ifdef CONFIG_64BIT
+ 	pagefault_enable();
