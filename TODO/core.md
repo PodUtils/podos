@@ -5942,6 +5942,28 @@ each stub in `futex_wait`. So a wake event of the guest is lost under
 host CPU contention. The earlier reading "a slow start" is wrong. Patch
 0037 is not in that release.
 
+Correction (2026-12-09, later, on the same fleet container, `uml` with 4
+loops): the "hang" can be lost console output, not a guest hang. In a
+boot whose console stopped after "Starting docker.service", the guest
+at 60 s of uptime gave `systemctl is-active docker containerd`: active,
+`is-system-running`: running, no pending job; its journal has dockerd
+"Daemon has completed initialization" and "Started docker.service" about
+8 s after containerd. Lines that a seed script wrote to `/dev/console`
+came through; only the status lines of PID 1 stopped, after a similar
+number of console lines (269 to 273), with the console on a pipe or on a
+file. In 8 such boots Docker was active by about 48 s of guest uptime.
+So the counts in the table above were judged by console lines, and can
+be console loss. Not known: whether the futex waits of the earlier
+`sysrq t` dumps were a real stall. No goroutine dump of a stalled
+dockerd was taken (SIGQUIT ends dockerd; systemd starts it again).
+
+Next: judge each boot by a guest-side marker on hostfs ("docker active
+at uptime X"), with an unseeded load run and a seeded no-load run; if
+Docker is active while the console is silent, look at the UML console
+path (`con0=fd:0,fd:1`, the console write and its SIGIO, the
+`epollctl add err` lines) and compare `/proc/interrupts` of a good and
+a bad boot.
+
 ## Approach
 
 1. Boot with the busy loops and `ncpus=1`, `2`, `4`; measure the time to

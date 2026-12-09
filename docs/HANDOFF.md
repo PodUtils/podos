@@ -3,7 +3,7 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-09, later)
+## Current state (2026-12-09, end of the session)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
@@ -19,11 +19,25 @@ immediately.
   arch, not a part of the default image.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
-* Branch `wip/t063-docker-uml` holds the unfinished work of T-063 (console
-  logs of the Docker diagnosis under UML) with a `.wip/T-063/README.md`.
-  Merge the work onto `main` when it is done; do not merge the `.wip/`
-  files. `wip/t062-stub-filter` is merged into `main` (T-062 done); it
-  can be deleted.
+* The UML patch series is `kernels/linux/patches/linux-7.3.7/0001` to
+  `0044` (the last number in use on `main`); `kernels/README.md` has a
+  row for each. Two `wip/` branches hold unfinished work (see "Next
+  steps"): `wip/t081-zswap-pool` (0044 for every target, a swap check in
+  the QEMU boot checks, patch 0045 of T-082 written and not built) and
+  `wip/t083-userfaultfd` (`CONFIG_USERFAULTFD=y`, a `userfaultfd_check()`
+  in `kcheck.c`). Merge each onto `main` when its proof passes.
+  `wip/t062-stub-filter` and `wip/t063-docker-uml` are merged or
+  replaced on `main`: delete them.
+* Release run 48342178705 (`release.yml` at `main` `73c4326`) was in
+  progress at the end of the session. It carries patches 0034 to 0043
+  (T-063, T-074, T-076, T-067, T-077, T-068, T-069, T-060, T-079, T-080),
+  the options of T-072, the Incus rules of T-073 and the fixes of the
+  boot check (`58690de`, `73c4326`). Two earlier runs (48311879299,
+  48333677405) were stopped on purpose: `check.sh` stopped with no line
+  on each target but UML (a `grep` under `pipefail`), then `sigbus.c`
+  held x86 assembly that the other architectures cannot build. Both are
+  fixed; `scripts/check.sh boot` (T-084 step 1) now builds `/init` for
+  the six architectures in the gate.
 * Releases (`release.yml`), newest first:
   * `podos-20261209-20df62d` (run 48287292046): the latest release of
     GitHub. Patch 0026 (T-062) and patches 0027 to 0033 (T-064, T-065,
@@ -91,37 +105,66 @@ issue addressed to podos, with its state and who owes what.
 | #25 | Meta: the open issues of podos and of the siblings | tracker |
 | #26 | COORD-012: the signer at main; ask 3: `pod_release::manifest` reads the image and set manifests (to podcrates) | T-044 to T-046 (done) |
 | #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
-| #36 | uml-smp: the seccomp-mode overhead series, and the patches p10 to p16 | T-058 (done), T-064, T-065, T-066 |
+| #36 | uml-smp: the seccomp-mode series and its follow-ups | T-058, T-064, T-065 (done), T-066, T-074 |
+| #39 | uml-smp: the TLB flush does not reach other UML CPUs | T-067 |
+| #40 | uml-smp: FD 3 in each seccomp stub | T-068, T-078 |
+| #41 | The UML performance backlog | T-069, T-070, T-071 |
+| #42 | Incus in a uml-smp guest | T-072, T-073 |
+| #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
 
 ## Next steps (in this order)
 
 1. Answer each new ask of a sibling first. Close #2, #7, #14 and #31
-   when podvm closes `PodUtils/podvm#717`, `#739`, `#750` and `#790`; amend #5 for each sibling answer.
-2. T-064, T-065 and T-066: the patches p10 to p16 of GitHub #36 (the
-   livelock at the host `vm.max_map_count`, the compute series and THP,
-   the CPU pairing `uml_pin`). Patch 0026 (T-062) is the last patch
-   number in use.
-3. Then a release (it carries 0026 and the series); verify it with
-   `scripts/verify-release.sh TAG --all --hypervisors`.
-4. T-063 (`wip/t063-docker-uml`): find why `docker.service` does not
-   finish its start under UML on a cloud container. The `uml-smp` config
-   did not change between the release that ran Docker on Colab and the
-   release that does not (the entry).
-5. T-060 (the vDSO of the host clock for `uml`). T-020, T-026, T-032,
-   T-036, T-038 and T-049 wait for their start conditions
-   (`TODO/PROGRESS.md`).
-6. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
+   when podvm closes `PodUtils/podvm#717`, `#739`, `#750` and `#790`;
+   amend #5 for each sibling answer.
+2. Release run 48342178705: when it ends, run `scripts/verify-release.sh
+   TAG --all --hypervisors` (install `cosign` first if it is missing:
+   the sigstore release binary, checked with its checksum file). Read
+   the boot check lines of each UML kernels job (tmpdir, reboot, noarg,
+   hostvdso, sigbus, tlbsmp, freerep, stub filter cases) and of one
+   non-UML job. Then close the entries that the release proves (each is
+   `partial` with "A release proves it" in `TODO/PROGRESS.md`). If the
+   run failed, read the failed job log first; do not re-dispatch blind.
+3. T-085 (P1, a sibling ask): `boot_requirements` in each kernel
+   manifest (`kernels/linux/artifact.py`), then amend #44 with the exact
+   shape and the first release tag. The proposed design: `cpu_isa_level`
+   from the config (a closed list for each architecture; the default
+   targets are the baseline of their architecture, call C4); `mode` (the
+   default mode) and `modes` (a list of `{mode, isolation_grade}`) with
+   the modes `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`,
+   `uml-ptrace`, `uml-seccomp` and the grades `untrusted`, `trusted`,
+   `none`; `ncpus_verified` from a target value that `check.sh` also
+   uses; `static_release_compliant`.
+4. T-084 step 2: give `ci.yml` the pinned zig so that `scripts/check.sh
+   boot` runs on each push (no release may run while `ci.yml` changes).
+5. `wip/t081-zswap-pool` (T-081 step 4, T-082): run `build.sh
+   native-x86_64 all` and the four other `tcg-*` with `all` (their swap
+   disk is untested; `virtio-blk-ccw` on s390x), `uml-smp all`; then add
+   0045 to `uml-smp.env` and `uml-smp-bbr3.env` and compare the
+   `forkburst` mapping counts and the `fork_exec` bench before and after.
+   The commit text and the entries give the state.
+6. `wip/t083-userfaultfd` (T-083): run the config stage of the three UML
+   targets and `build.sh uml all` (the `userfaultfd` check), then merge.
+7. T-075: the "hang" of Docker under host CPU load can be lost console
+   output (the entry, "Correction"): judge each boot by a guest marker on
+   hostfs, then look at the UML console path. A fleet test machine
+   (`scripts/test-machine.sh`) keeps the load off this host.
+8. The rest of the work order of `TODO/PROGRESS.md`: T-066 steps 2 and
+   3, T-070, T-071 items, T-078, T-073 (the root size or an Incus layer).
+9. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
    `(to all)` issues of every sibling.
-7. Operational facts: `gh release` is refused (use `gh api` REST and
-   asset URLs). Push no change of `.github/workflows` while a release runs:
-   keep it on a local branch and push it after the run. The scratchpad is
-   shared between workers: each worker uses its own subdirectory. A
-   container restart stops the background commands and monitors of the
-   session: start them again. The gate needs `shellcheck`; a kernel build
-   needs the host packages of `kernels/README.md`.
-   `kernels/linux/boot/check.sh` runs under `set -euo pipefail` for each
-   target: after an edit, run the boot check of one non-UML target too
-   (a `grep` with no match in a pipeline stops the check with no line).
+10. Operational facts: `gh release` is refused (use `gh api` REST and
+   asset URLs). Push no change of `.github/workflows` while a release
+   runs. The scratchpad is shared between workers: each worker uses its
+   own subdirectory. A container restart stops the background commands
+   and monitors of the session: start them again. The gate needs
+   `shellcheck` (`pip install shellcheck-py`); a kernel build needs the
+   host packages of `kernels/README.md` (`debhelper` for a `.deb`
+   target). `kernels/linux/boot/check.sh` runs under `set -euo pipefail`
+   for each target: after an edit of it or of a boot C file, run
+   `scripts/check.sh boot` and the boot check of one non-UML target too.
+   Workers prove a change only on the targets they build: the lead runs
+   one non-UML boot check before each release.
 
 Local build trees (`.work/linux`, `.work/lkl` and `.work/hypervisors`) use
 about 40 GB. When the disk is low, remove `.work/lkl` and

@@ -21,9 +21,12 @@ the current state only; git keeps the history.
   pairing). `scripts/verify-release.sh TAG --all --hypervisors` passes on
   it (it needs `cosign`). Earlier: `podos-20261209-fdc1262` (T-058,
   T-059, T-061).
-* `main` after that release holds patches 0034 to 0038 (T-063, T-074,
-  T-076, T-067, T-077), the kernel options of T-072 and the Incus forward
-  rules of T-073; the next release carries them.
+* `main` holds patches 0034 to 0044 (T-063, T-067, T-068, T-069, T-060,
+  T-074, T-076, T-077, T-079, T-080, T-081), the options of T-072 and
+  T-073, the coverage checks of T-071 and the gate check `boot` (T-084).
+  Release run 48342178705 (`main` at `73c4326`: all but T-071, T-081 and
+  T-084) was in progress at the end of the session of 2026-12-09; verify
+  it, then close the `partial` entries that it proves.
 * GitHub #25 lists the open issues of podos and the sibling issues
   addressed to podos. #2, #7, #14 and #31 close when podvm closes
   `PodUtils/podvm#717`, `#739`, `#750` and `#790` (#35 closed). #26 waits for
@@ -31,10 +34,12 @@ the current state only; git keeps the history.
   waits for podinit, #5 for podvm, podinit and podnode.
 * The `PodUtils/podcrates` pins (watchers with `ghread.py`,
   `issue-sync.yml`, `pod-todo`) are at `v0.91.0` (T-057).
-* Branch `wip/t063-docker-uml` holds the unfinished work of T-063.
-  `wip/t062-stub-filter` is merged (T-062 done); delete it.
-* GitHub #36 stays open for T-064, T-065 and T-066 (the patches p10 to
-  p16 of its comments of 2026-12-09).
+* `wip/t062-stub-filter` and `wip/t063-docker-uml` are merged or
+  replaced on `main`; delete them.
+* Branches `wip/t081-zswap-pool` (T-081 step 4, T-082) and
+  `wip/t083-userfaultfd` (T-083) hold unfinished work (`docs/HANDOFF.md`).
+* GitHub #44 (COORD-016) answers `PodUtils/podcrates#327`: T-085 owes the
+  exact shape of `boot_requirements`.
 
 ## Work order
 
