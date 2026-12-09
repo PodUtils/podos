@@ -5866,6 +5866,32 @@ Not measured: `ncpus=1` and `ncpus=2`, the `uml` (ptrace) kernel, which
 guest task waits, and whether the guest moves on after 60 s. The stall of
 T-063 (one boot, 240 s) can be this fault with other work on the host.
 
+Measured on 2026-12-09 on a fleet container (GitHub #43: Debian 13, host
+kernel 6.12, 4 CPUs) with the kernels and agent-box of
+`podos-20261209-20df62d`, `TMPDIR=/dev/shm`, `mem=2G`, and busy loops
+pinned to host CPUs (`taskset -c X`):
+
+| Kernel | Load | Options | Result |
+| --- | --- | --- | --- |
+| `uml-smp` | none | `seccomp=on ncpus=4` | docker.service at 4.4 s |
+| `uml-smp` | 1 to 4 loops, nice 0 | default | 6.0 to 9.4 s; 14 of 14 more boots with 4 loops start |
+| `uml-smp` | 4 loops | `uml_spin=0` | 4 of 9 boots hang (no start in 90 to 600 s) |
+| `uml-smp` | 4 loops | `uml_spin=0 ncpus=1` or `2` | start in about 10 s |
+| `uml` | none | default | 10.0 to 10.6 s |
+| `uml` | 4 loops, nice 0 | default | 5 of 11 boots hang, the others 15 to 18 s |
+| `uml` | 4 loops at nice 19 | default | 5 of 5 start, 11 to 12 s |
+| `uml` | 4 loops, UML at nice -10 | default | 10 of 10 hang |
+
+A hang is permanent, not slow: after 600 s the guest is alive and idle
+(uptime follows host time, about 70 context switches each second, the
+timers of `proc timer_list` fire every 10 ms, no task in state R or D,
+no RCU, hung-task or watchdog line). Each thread of dockerd and
+containerd sleeps in `futex_wait` (`sysrq t` through mconsole); no thread
+is in `epoll_wait`. On the host each UML CPU thread sleeps in `poll` and
+each stub in `futex_wait`. So a wake event of the guest is lost under
+host CPU contention. The earlier reading "a slow start" is wrong. Patch
+0037 is not in that release.
+
 ## Approach
 
 1. Boot with the busy loops and `ncpus=1`, `2`, `4`; measure the time to
