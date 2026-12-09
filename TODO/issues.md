@@ -47,3 +47,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #40 | report | uml-smp: every seccomp stub holds the guest memory file as FD 3 (0016): document that a guest is not a boundary between its users, and narrow the stub's mmap filter | open | T-068, T-078 |
 | #41 | report | UML performance backlog after the seccomp series: free page reporting, xstate copy on change, rseq, UMWAIT, io_uring ubd, huge kernel text, fewer host mappings | open | T-069, T-070, T-071 |
 | #42 | report | Incus inside a uml-smp guest works; agent-box's 3.1 GB root, CPUSETS, CFS_BANDWIDTH, FANOTIFY and Docker's FORWARD DROP get in the way | open | T-072, T-073 |
+| #43 | request | [test machine] requested: T-075, Docker under UML with busy host CPUs | open | |
