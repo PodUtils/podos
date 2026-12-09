@@ -150,6 +150,8 @@ stub_fds() {
 				if [ -L "$f" ]; then t="$(readlink "$f")"; fds="$fds ${f##*/}:${t// /_}"; fi
 			done
 			echo "$i ${p#/proc/}$fds" >>"$out"
+			# The seccomp mode of the stub: 2 (a filter) in both modes.
+			echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$p/status" 2>/dev/null)" >>"$dir/stubsec.txt"
 		done
 		sleep 0.4
 	done
@@ -178,7 +180,7 @@ if [ "${target%%-*}" = uml ]; then
 	fi
 fi
 case "$target" in
-uml*) : >"$dir/stubfd.txt"; stub_fds & mon=$! ;;
+uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; stub_fds & mon=$! ;;
 esac
 case "$target" in
 uml) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=512M initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
@@ -232,6 +234,15 @@ if [ "${target%%-*}" = uml ]; then
 	echo "boot check $target: stub FDs ($nstub stubs):$(awk '$1 == 1 { $1 = ""; printf " [stub%s]", $0 }' "$dir/stubfd.txt")"
 	if [ "$target" = uml ] && { [ "$nstub" = 0 ] || [ -n "$held" ]; }; then
 		echo "boot check $target: fail: a stub process holds an FD of the kernel between batches, or no stub found: ${held:-no stub}" >&2
+		exit 1
+	fi
+	# Each stub runs under a seccomp filter (Seccomp: 2): in seccomp
+	# mode the filter of the hand-off, in ptrace mode the filter of patch
+	# 0026 (T-062), which kills the stub on an escaped host call.
+	nofilter="$(awk '$3 != 2 { print "stub " $2 " Seccomp: " ($3 == "" ? "none" : $3) }' "$dir/stubsec.txt" | sort -u)"
+	echo "boot check $target: stub seccomp: $(awk '{ print $3 }' "$dir/stubsec.txt" | sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')"
+	if [ "$target" = uml ] && [ -n "$nofilter" ]; then
+		echo "boot check $target: fail: a stub runs without a seccomp filter: $nofilter" >&2
 		exit 1
 	fi
 fi
