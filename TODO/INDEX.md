@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**80 entries: 10 open, 13 partial, 0 blocked, 57 done.**
+**83 entries: 11 open, 15 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 24 | 26 |
-| P2 | 2 | 6 | 0 | 27 | 35 |
-| P3 | 8 | 5 | 0 | 6 | 19 |
-| **All** | 10 | 13 | 0 | 57 | 80 |
+| P2 | 2 | 7 | 0 | 27 | 36 |
+| P3 | 9 | 6 | 0 | 6 | 21 |
+| **All** | 11 | 15 | 0 | 57 | 83 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ There is no `XL`: split larger work into two entries.
 | [T-068](core.md) | P2 | S | M1 | defect | partial | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
 | [T-069](core.md) | P2 | M | M1 | feature | partial | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
 | [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
-| [T-071](core.md) | P3 | M | M1 | research | open | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
+| [T-071](core.md) | P3 | M | M1 | research | partial | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
 | [T-072](core.md) | P2 | S | M1 | defect | partial | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
 | [T-073](core.md) | P3 | M | M2 | feature | partial | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
 | [T-074](core.md) | P1 | S | M1 | defect | partial | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |

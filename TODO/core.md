@@ -5574,7 +5574,7 @@ kernels/linux/build.sh uml-smp all   # fewer host mappings in the maplimit check
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5606,6 +5606,56 @@ Read on 2026-12-09: the issue (author MEMBER). It rejects
 ```sh
 kernels/linux/build.sh uml-smp all   # the new checks pass
 ```
+
+## Done
+
+2026-12-09, on the local branch `t071` (no release yet). Step 1: the
+boot checks for the paths of the issue that no measurement covered
+(`kernels/linux/boot/cover.c`, `cover.sh`; each UML target):
+
+* `thpsplit`: `mprotect()` of 16 KiB in a huge page (a write there gives
+  `SIGSEGV`, the pages next to it stay writable), `mremap()` of 128 KiB
+  of a huge page to a new address and a growth, `MADV_DONTNEED` and
+  `munmap()` of parts of a huge page, then a fork; each word is checked
+  after each step. It fails when THP is on and the region gets no huge
+  page.
+* `swapthp /dev/ubdb 192 64`: swap on a second ubd (`swap.img`, 256 MiB
+  on the disk of the work directory), zswap, THP, and a memory cgroup
+  with `memory.max` 64 MiB (T-081).
+* `forkburst 64 1500`: 64 children at once, each writes 64 pages; then
+  the host counts the stub processes: at most the guest processes, one
+  lazy MM for each CPU, and the pool (8 in seccomp mode).
+* `uml-smp` boots a second time with `ncpus=4` for `thpsplit`, `tlbsmp`
+  and `forkburst` (not with `ncpus=` or `seccomp=off` in `UML_EXTRA`,
+  or with `UML_SMP4=off`).
+* `userfaultfd`: no check: `CONFIG_USERFAULTFD` is off (T-083). FUSE
+  beside `0028`: no check yet.
+
+Results on 2026-12-09 (one host, 4 vCPUs, host kernel 6.18):
+
+* `thpsplit`: `AnonHugePages 4096 kB after the fill; ... contents as
+  expected` on `uml`, `uml-smp`, `uml-smp-bbr3` and with `ncpus=4`.
+* `tlbsmp` with `ncpus=4`: `lost 0, fork 0, foreign 0, futex 0, other
+  0` (48 collapses, 47 compactions).
+* `forkburst`: `uml` 1 stub (bound 2); `uml-smp` 10 stubs (bound 11);
+  with `ncpus=4` 12 stubs (bound 13). A pooled stub keeps the mappings
+  of the MM it served (T-082).
+* `swapthp`: a defect: an OOM kill with free swap (T-081). Fixed for the
+  UML targets with the zswap shrinker and patch `0044`.
+* Each target of `main` that is not `x86_64` failed its boot check:
+  `sigbus.c` (T-080) has x86 assembly, and `check.sh` builds `/init`
+  for each target from the same files. Fixed in place (`#if
+  defined(__x86_64__)`).
+
+Prove: `kernels/linux/build.sh uml-smp all` passes in 26 s (and the
+`ncpus=4` boot in 12 s); `uml all` and `uml-smp-bbr3 all` pass;
+`tcg-arm64 all` passes. CI time: about 5 s more for each UML boot
+(`swapthp` and the 1.5 s sample of `forkburst`), and about 12 s more for
+`uml-smp`.
+
+Open: items 2 to 6 and 8 to 10 of the issue; the FUSE case beside
+`0028`; a `uffd` check after T-083.
+
 
 
 # T-072: CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42)
@@ -6316,6 +6366,23 @@ kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
 
 ## Done
 
+2026-12-09, on the local branch `t071` (no release yet). Steps 1 to 3.
+
+* `uml.config` and `guest.config` set `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON=y`.
+  The UML `/checks` list and `tune[]` of `init.c` check
+  `/sys/module/zswap/parameters/shrinker_enabled`.
+* Patch `linux-7.3.7/0044` (`uml`, `uml-smp`, `uml-smp-bbr3`):
+  `zswap_compress()` rejects a page that does not compress, and
+  `swap_writeout()` writes it to the swap device.
+* `kernels/linux/build.sh uml-smp all` passes: `swapthp: ... pswpout
+  41117, zswpout 41119, zswpwb 0, ... peak 64 MiB, oom_kill 0; each word
+  read back`. `uml` and `uml-smp-bbr3` pass with the same line (pswpout
+  41196 and 41068).
+* `kernels/linux/build.sh tcg-arm64 all` passes: `tuning: zswap zstd
+  with the shrinker, bbr, fq, thp madvise where offered, mglru`.
+
+Open: step 4 (the guest, native and `pvm-*` targets do not carry `0044`
+and run no `swapthp`); a release.
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -6384,7 +6451,7 @@ beside patch `0028` is not possible without it.
 ## Premise
 
 Read on 2026-12-09: `# CONFIG_USERFAULTFD is not set` in the `.config`
-of `uml` and `uml-smp`; `arch/s390/configs/defconfig` sets it. Not read:
+of `uml`, `uml-smp` and `tcg-arm64`; `arch/s390/configs/defconfig` sets it. Not read:
 the `.config` of the other targets. The kernel default of
 `vm.unprivileged_userfaultfd` is 0: an unprivileged process gets
 `userfaultfd()` only with `UFFD_USER_MODE_ONLY` or through the
