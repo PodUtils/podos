@@ -4288,6 +4288,80 @@ kernels/linux/boot/check.sh uml-smp RELEASED-uml-smp-linux WORK ZIG   # the numb
 UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
 ```
 
+## Done
+
+2026-12-09, on the local branch `uml58` (no release yet).
+
+Taken, in the order of the issue (the podos header of each patch gives
+the source, the effect, the review notes and a reproducer):
+
+| Patch | Issue | `uml-smp`, `uml-smp-bbr3` | `uml` |
+| --- | --- | --- | --- |
+| `0014` | p0 | taken | taken |
+| `0015` | p1 | taken | not taken: SMP only |
+| `0016` | p2 | taken | taken (no effect in ptrace mode; it is used with `seccomp=on`) |
+| `0017` | p3 | taken | not taken: seccomp hand-off only |
+| `0018` | p4 | taken | taken |
+| `0019` | p5 | taken | not taken: seccomp hand-off only |
+| `0020` | p6 | taken, with a fix | not taken: it resets `sleep_hint` of p5 and does not build without it; the pool is seccomp only |
+| `0021` | p9 | taken | taken |
+| `0022` | p8 | taken, rebased and with a fix | not taken: seccomp hand-off only |
+| `0023` | p7 | taken, with a fix | not taken: its hunks need p3, p5 and p8 (T-060) |
+| `0024` | item 3 | taken | taken |
+
+Review concerns and fixes:
+
+* p8 after p9 without p7: the hunk of `stub-data.h` was rebased; p7 then
+  applies with an offset, and both orders give the same tree.
+* p6 (fixed): `init_new_context()` took a stub from the pool and added the
+  mm to `mm_list` under two holds of `mm_list_lock`. A stub that died in
+  between was in neither list; the SIGCHLD IRQ did not mark it dead, and
+  the mm waited for it for ever. Now one hold does both.
+* p7 (fixed): the guest vDSO called the host function at any address that
+  the stub recorded. The host places its vDSO by its own rules; below
+  `TASK_SIZE` the unmap of the guest range removes it. `start_userspace()`
+  now keeps the address only from `TASK_SIZE` + 1 MiB up to `STUB_START`.
+* p8 (fixed): the default counted all online host CPUs. It now counts the
+  CPUs of the affinity mask of the process, with the raw system call:
+  `sched_getaffinity()` is also a function of the UML kernel, and the
+  first build called it and panicked ("Segfault with no mm"). A CPU quota
+  is still not seen: give `uml_spin=0` there.
+* p2: guest user code runs in the stub process; with FD 3 open, code that
+  jumps into the stub code can map all guest memory. Seccomp mode was
+  not a boundary against such code before (`uml-smp` is for trusted
+  images). No effect in ptrace mode.
+* p3: the Dekker pair is correct on x86 (a seq_cst store is a locked
+  instruction; each wait stores its word again first; a stale word only
+  gives one more wake). The SIGCHLD path still wakes without a check.
+* p1: a deferred IPI runs like a deferred SIGIO; host calls in sections
+  with signals off can now get EINTR from the IPI signal, as they can
+  from SIGIO and SIGALRM.
+* p5: two threads of one process on two CPUs share one stub data: a hint
+  of one can make the stub sleep for the other (time, not correctness).
+* p7: the range from `TASK_SIZE` to the stub pages stays mapped in each
+  process (the host vDSO and its data pages, the start stack of the stub
+  with its auxiliary vector and no environment). The fallback depends on
+  guest time being less than host time, which holds.
+* Item 3: `set_ptes()` added `nr << PFN_PTE_SHIFT` with `nr` counting
+  down; `0024` adds one page each time. No path reaches it today.
+
+The boot checks passed (`vec0` on bess, `vec1` on tap, `cpu`, `vdso`):
+`kernels/linux/build.sh uml-smp all`, `uml all` and `uml-smp-bbr3 all`.
+The released kernels of `podos-20261209-1fe6766` also pass the new
+checks. The measured table (the median of 3 boot checks on a 4-vCPU
+host with another UML guest running) is in `kernels/README.md`: for
+`uml-smp`, system call 29.3 us to 4.8 us, `clock_gettime` 28.5 us to
+74 ns, page fault 44.6 us to 7.8 us, `fork`+`wait` 1.06 ms to 0.29 ms,
+`fork`+`exec` 1.87 ms to 0.54 ms. `uml` does not change (within 10%).
+`UML_EXTRA=vdso_hostclock=off`: the kernel log says "vDSO clock: system
+call", the `vdso` check passes, and `clock_gettime` costs 4.7 us, as the
+system call. `UML_EXTRA=uml_spin=0`: system call 30.0 us. The agent-box
+ext4 of `podos-20261209-1fe6766` boots on the new `uml-smp`
+(`ncpus=4 seccomp=on`) to `multi-user.target` in 4.9 s with 0 failed
+units.
+
+Open: a release that runs these checks and keeps `uml-smp-bench.txt`.
+
 # T-059: An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37)
 
 **Source:** GitHub #37 (Azathothas)
@@ -4343,4 +4417,75 @@ process, and wait up to 20 s:
 ```sh
 LINUX mem=512M ncpus=4 seccomp=on initrd=idle.cpio.gz con0=fd:0,fd:1 con=null uml_dir=DIR umid=tt &
 kill -TERM $!; timeout 20 tail --pid=$! -f /dev/null   # exits, no stub stays
+```
+
+## Done
+
+2026-12-09, on the local branch `uml58` (no release yet). Patch
+`linux-7.3.7/0013` in `uml`, `uml-smp` and `uml-smp-bbr3`. Measured on a
+4-vCPU host with the idle initramfs (`/init` calls `pause()`):
+
+| Kernel | SIGTERM after idle | Children after |
+| --- | --- | --- |
+| `uml-smp-linux` of `podos-20261209-1fe6766` | still alive after 20 s in 4 of 5 runs, a panic ("Segfault with no mm", exit 134) in 1; 24 to 1,334 lines "bad: scheduling from the idle thread!" | none after SIGKILL |
+| `uml-smp` with `0013` (and with the series) | exit 0 after 0.1 to 0.2 s in 8 of 8 runs, "reboot: Power down" | none |
+| `uml` with `0013` | exit 0 after 0.12 s | none |
+| `uml-smp`, a `/sbin/poweroff` that never returns | exit 1 after 30.3 s ("did not end in 30 s") | none |
+| the same, a second SIGTERM after 2 s | ends 0.1 s after the second signal (status 143) | dead |
+
+With the agent-box ext4 of `podos-20261209-1fe6766` (systemd, `ncpus=4
+seccomp=on`): the new `uml-smp` stops in order in 1.6 s (systemd "System
+Power Off", exit 0, none of 20 children alive); the released kernel
+aborts after 0.6 s (exit -6) with 652 lines "bad: scheduling from the
+idle thread!". `kernels/README.md` documents the stop.
+
+On the 30 s path the umid directory stays (its removal is an exitcall).
+Dead stubs of that path and of a second signal stay zombies until PID 1
+of the host namespace reaps them.
+
+Open: a release that carries `0013`.
+
+# T-060: The vDSO with the host clock for uml (ptrace mode)
+
+**Source:** the review of GitHub #36 (T-058)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+T-058 gives `uml-smp` a vDSO that reads the host clock (patch
+`linux-7.3.7/0023`, p7 of GitHub #36): `clock_gettime` 28.5 us to 74 ns.
+`uml` (ptrace mode, for untrusted images) does not take it: the hunks of
+the patch need the seccomp patches p3, p5 and p8 as context. In ptrace
+mode `clock_gettime` costs 32 us, a full trap. The issue says that p7
+applies to ptrace mode "in spirit" and was tested only in seccomp mode.
+
+## Premise
+
+Read on 2026-12-09: the stub records the host function in both modes
+(`stub_exe.c` runs before `PTRACE_TRACEME`), and a host system call of
+the host vDSO in ptrace mode stops at `PTRACE_SYSEMU` like any other.
+The patch leaves the range from `TASK_SIZE` to the stub pages mapped in
+each process: the host vDSO and its data pages, and the start stack of
+the stub (its auxiliary vector, no environment). For `uml` this range is
+then readable by untrusted guest code. Not measured: ptrace mode with the
+patch.
+
+## Approach
+
+1. Rebase the parts of `0023` that do not need p3, p5 and p8 into a patch
+   for `uml`.
+2. Review what the range above `TASK_SIZE` exposes to an untrusted guest
+   (the auxiliary vector, `AT_RANDOM` of the stub, the host clock data);
+   unmap the start stack of the stub if it is not needed.
+3. Run the boot check of `uml` (`vdso` and the bench).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # vdso check passes; bench: clock_gettime in ns, not us
+UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml BUILT-linux WORK ZIG
 ```

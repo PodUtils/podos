@@ -1,0 +1,43 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: an old PTE gives no host access, exec included
+
+pte_exec() is true for each user page, so an old PTE (no read, no
+write) became an exec-only host mapping. On x86 such a mapping is
+readable: reads of an old page did not fault, the young bit stayed
+clear, and page reclaim saw the page as not used. A fork also mapped
+each page of the child one host mmap() at a time (4,466 calls for a
+64 MiB heap with scattered pages). An old PTE now gives no access at
+all.
+
+Origin: GitHub #36 (p9). A fork of a 64 MiB process: 41 ms to 1.7 ms.
+
+Reproducer (not run by podos): in uml-smp, read a page, clear its young bit (for example
+through /proc/self/clear_refs: echo 1), read it again and look at the
+"Referenced" line of /proc/self/smaps: without the patch it stays 0 kB.
+---
+ arch/um/kernel/tlb.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index c987d42..a0f968c 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -69,8 +69,18 @@ static inline int update_pte_range(pmd_t *pmd, unsigned long addr,
+ 			w = pte_write(*pte);
+ 			x = pte_exec(*pte);
+ 			if (!pte_young(*pte)) {
++				/*
++				 * No access at all, exec included: pte_exec() is
++				 * true for every user page, and an exec-only host
++				 * mapping is readable on x86. So old pages could
++				 * be read without a fault (the young bit stayed
++				 * clear), and a fork mapped every page of the
++				 * child one host mmap at a time (old PTEs of
++				 * scattered pages), 4,466 for a 64 MiB heap.
++				 */
+ 				r = 0;
+ 				w = 0;
++				x = 0;
+ 			} else if (!pte_dirty(*pte))
+ 				w = 0;
+ 

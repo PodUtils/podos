@@ -1,0 +1,37 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: a present PTE without access is unmapped, not mapped PROT_NONE
+
+A present PTE that gives no access (an old PTE) became a host mmap()
+with PROT_NONE. A fork makes the PTEs of the child old: each scattered
+page of the child was one host mapping, and these mappings do not
+merge. Unmap such a page instead. The first touch faults in the same
+way (SEGV_MAPERR instead of SEGV_ACCERR; the UML fault handler does not
+use si_code) and maps the page.
+
+Origin: GitHub #36 (p4).
+
+Reproducer (not run by podos): in uml-smp or uml, a process with 64 MiB of scattered heap
+pages forks: "perf trace -s" counts one host mmap per page of the child
+without the patch and few munmap calls with it.
+---
+ arch/um/kernel/tlb.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 1f17571..c987d42 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -78,8 +78,11 @@ static inline int update_pte_range(pmd_t *pmd, unsigned long addr,
+ 			       (w ? UM_PROT_WRITE : 0) |
+ 			       (x ? UM_PROT_EXEC : 0);
+ 
+-			ret = ops->mmap(ops->mm_idp, addr, PAGE_SIZE,
+-					prot, fd, offset);
++			if (prot)
++				ret = ops->mmap(ops->mm_idp, addr, PAGE_SIZE,
++						prot, fd, offset);
++			else
++				ret = ops->unmap(ops->mm_idp, addr, PAGE_SIZE);
+ 		} else
+ 			ret = ops->unmap(ops->mm_idp, addr, PAGE_SIZE);
+ 

@@ -1,0 +1,238 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: the stub keeps the physical memory FD
+
+In seccomp mode the kernel sent the physical memory FD to the stub with
+sendmsg() for each batch of mmap() calls, and the stub received it with
+recvmsg() and closed it: three host system calls per page fault. Now the
+stub keeps the FD of its stub data (the physical memory FD) as FD 3. An
+mmap() of guest memory names it with the index STUB_FD_PHYSMEM, and the
+stub calls recvmsg() only when a batch carries other FDs
+(syscall_fd_num).
+
+Origin: GitHub #36 (p2).
+
+Review: guest user code runs in the stub process. With FD 3 open, guest
+code that jumps into the stub code with its own registers can map all
+guest physical memory. Seccomp mode was not a boundary against such
+code before this patch either (the kernel help of seccomp=; podos ships
+uml-smp for trusted images only). In ptrace mode the patch changes
+nothing: get_stub_fd() gives the FD unchanged and the ptrace stub has
+its own copy of the FD table.
+
+Reproducer (not run by podos): "perf trace -s" of uml-smp ("seccomp=on") while a guest
+process touches new pages: without the patch each page fault has a
+sendmsg, a recvmsg and a close; with it, none. The "page_fault" line of
+the bench of kernels/linux/boot/check.sh uml-smp gives the cost.
+---
+ arch/um/include/shared/mem.h            |  1 +
+ arch/um/include/shared/skas/mm_id.h     |  8 ++++++
+ arch/um/include/shared/skas/stub-data.h |  4 +++
+ arch/um/kernel/physmem.c                |  5 ++++
+ arch/um/kernel/skas/stub.c              | 35 ++++++++++++++-----------
+ arch/um/kernel/skas/stub_exe.c          | 16 +++++++++--
+ arch/um/os-Linux/skas/mem.c             |  9 ++++++-
+ arch/um/os-Linux/skas/process.c         |  5 +++-
+ 8 files changed, 64 insertions(+), 19 deletions(-)
+
+diff --git a/arch/um/include/shared/mem.h b/arch/um/include/shared/mem.h
+index 98aacd5..ad28e1d 100644
+--- a/arch/um/include/shared/mem.h
++++ b/arch/um/include/shared/mem.h
+@@ -7,6 +7,7 @@
+ #define __MEM_H__
+ 
+ extern int phys_mapping(unsigned long phys, unsigned long long *offset_out);
++extern int physmem_fd_get(void);
+ 
+ extern unsigned long uml_physmem;
+ static inline unsigned long uml_to_phys(void *virt)
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index 18c0621..9f17754 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -10,6 +10,14 @@
+ 
+ #define STUB_MAX_FDS 4
+ 
++/*
++ * seccomp mode: the stub keeps the physical memory FD open as this FD, and
++ * an mmap() of guest memory names it with the index STUB_FD_PHYSMEM instead
++ * of an entry of the FDs passed with the batch.
++ */
++#define STUB_PHYSMEM_FD 3
++#define STUB_FD_PHYSMEM STUB_MAX_FDS
++
+ struct mm_id {
+ 	int pid;
+ 	unsigned long stack;
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 1230a32..b82fd91 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -70,6 +70,10 @@ struct stub_data {
+ 
+ 	/* data shared with signal handler (only used in seccomp mode) */
+ 	short restart_wait;
++	/* FDs sent with this batch: the stub reads the socket only if some */
++	short syscall_fd_num;
++	/* seccomp mode: STUB_PHYSMEM_FD is the physical memory FD */
++	short seccomp_physmem;
+ 	unsigned int futex;
+ 	int signal;
+ 	unsigned short si_offset;
+diff --git a/arch/um/kernel/physmem.c b/arch/um/kernel/physmem.c
+index ae6ca37..0a36c73 100644
+--- a/arch/um/kernel/physmem.c
++++ b/arch/um/kernel/physmem.c
+@@ -97,6 +97,11 @@ void __init setup_physmem(unsigned long start, unsigned long reserve_end,
+ 	max_low_pfn = min_low_pfn + (map_size >> PAGE_SHIFT);
+ }
+ 
++int physmem_fd_get(void)
++{
++	return physmem_fd;
++}
++
+ int phys_mapping(unsigned long phys, unsigned long long *offset_out)
+ {
+ 	int fd = -1;
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index e09216a..8c0ac46 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -43,7 +43,9 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
+ 
+ 		switch (sc->syscall) {
+ 		case STUB_SYSCALL_MMAP:
+-			if (fd_map)
++			if (d->seccomp_physmem && sc->mem.fd == STUB_FD_PHYSMEM)
++				fd = STUB_PHYSMEM_FD;
++			else if (fd_map)
+ 				fd = fd_map[sc->mem.fd];
+ 			else
+ 				fd = sc->mem.fd;
+@@ -134,21 +136,24 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 		stub_syscall1(__NR_exit_group, 1);
+ 
+ 	if (d->syscall_data_len) {
+-		/* Read passed FDs (if any) */
+-		do {
+-			res = stub_syscall3(__NR_recvmsg, 0, (unsigned long)&msghdr, 0);
+-		} while (res == -EINTR);
+-
+-		/* We should never have a receive error (other than -EAGAIN) */
+-		if (res < 0 && res != -EAGAIN)
+-			stub_syscall1(__NR_exit_group, 1);
+-
+-		/* Receive the FDs */
+ 		num_fds = 0;
+-		fd_msg = msghdr.msg_control;
+-		fd_map = (void *)CMSG_DATA(fd_msg);
+-		if (res == iov.iov_len && msghdr.msg_controllen > sizeof(struct cmsghdr))
+-			num_fds = (fd_msg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++		fd_map = NULL;
++		if (d->syscall_fd_num) {
++			/* Read passed FDs */
++			do {
++				res = stub_syscall3(__NR_recvmsg, 0, (unsigned long)&msghdr, 0);
++			} while (res == -EINTR);
++
++			/* We should never have a receive error (other than -EAGAIN) */
++			if (res < 0 && res != -EAGAIN)
++				stub_syscall1(__NR_exit_group, 1);
++
++			/* Receive the FDs */
++			fd_msg = msghdr.msg_control;
++			fd_map = (void *)CMSG_DATA(fd_msg);
++			if (res == iov.iov_len && msghdr.msg_controllen > sizeof(struct cmsghdr))
++				num_fds = (fd_msg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++		}
+ 
+ 		/* Try running queued syscalls. */
+ 		res = syscall_handler(fd_map);
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index cbafaa6..d56b929 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -68,9 +68,21 @@ noinline static void real_init(void)
+ 	if (res != init_data.stub_start + UM_KERN_PAGE_SIZE)
+ 		stub_syscall1(__NR_exit, 12);
+ 
+-	/* In SECCOMP mode, we only need the signalling FD from now on */
++	/*
++	 * In SECCOMP mode, we only need the signalling FD and the physical
++	 * memory FD (the FD of the stub data) from now on.
++	 */
+ 	if (init_data.seccomp) {
+-		res = stub_syscall3(__NR_close_range, 1, ~0U, 0);
++		if (init_data.stub_data_fd != STUB_PHYSMEM_FD) {
++			res = stub_syscall2(__NR_dup2, init_data.stub_data_fd,
++					    STUB_PHYSMEM_FD);
++			if (res != STUB_PHYSMEM_FD)
++				stub_syscall1(__NR_exit, 13);
++		}
++		res = stub_syscall3(__NR_close_range, 1, STUB_PHYSMEM_FD - 1, 0);
++		if (res != 0)
++			stub_syscall1(__NR_exit, 13);
++		res = stub_syscall3(__NR_close_range, STUB_PHYSMEM_FD + 1, ~0U, 0);
+ 		if (res != 0)
+ 			stub_syscall1(__NR_exit, 13);
+ 	}
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 8b9921a..797d912 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -12,6 +12,7 @@
+ #include <init.h>
+ #include <as-layout.h>
+ #include <mm_id.h>
++#include <mem.h>
+ #include <os.h>
+ #include <ptrace_user.h>
+ #include <registers.h>
+@@ -201,6 +202,10 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
+ 	if (!using_seccomp)
+ 		return fd;
+ 
++	/* The stub holds the physical memory FD: nothing to send */
++	if (fd == physmem_fd_get())
++		return STUB_FD_PHYSMEM;
++
+ 	/* Already crashed, value does not matter */
+ 	if (mm_idp->syscall_data_len < 0)
+ 		return 0;
+@@ -243,7 +248,9 @@ int map(struct mm_id *mm_idp, unsigned long virt, unsigned long len, int prot,
+ 		int prev_fd = sc->mem.fd;
+ 
+ 		if (using_seccomp)
+-			prev_fd = mm_idp->syscall_fd_map[sc->mem.fd];
++			prev_fd = sc->mem.fd == STUB_FD_PHYSMEM ?
++				  physmem_fd_get() :
++				  mm_idp->syscall_fd_map[sc->mem.fd];
+ 
+ 		if (phys_fd == prev_fd) {
+ 			sc->mem.length += len;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index bd9a369..8b8829b 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -186,6 +186,7 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 						&msgh, 0));
+ 			}
+ 
++			data->syscall_fd_num = mm_idp->syscall_fd_num;
+ 			data->signal = 0;
+ 			data->futex = FUTEX_IN_CHILD;
+ 			CATCH_EINTR(syscall(__NR_futex, &data->futex,
+@@ -472,8 +473,10 @@ int start_userspace(struct mm_id *mm_id)
+ 		return err;
+ 	}
+ 
+-	if (using_seccomp)
++	if (using_seccomp) {
+ 		proc_data->futex = FUTEX_IN_CHILD;
++		proc_data->seccomp_physmem = 1;
++	}
+ 
+ 	mm_id->pid = clone(userspace_tramp, (void *) sp,
+ 		    CLONE_VFORK | CLONE_VM | SIGCHLD,

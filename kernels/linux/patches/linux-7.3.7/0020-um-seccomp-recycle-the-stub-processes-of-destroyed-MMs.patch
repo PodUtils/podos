@@ -1,0 +1,149 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: recycle the stub processes of destroyed MMs
+
+Each new mm cost a host clone() and execveat() of a stub, and each
+destroyed mm a SIGKILL and a waitpid() for the teardown of all its
+mappings: a guest fork() and execve() each made one and later destroyed
+one. destroy_context() now keeps up to 8 stubs that wait for the kernel
+with no error in a pool, and init_new_context() takes one from it. The
+unmap of the whole guest range, which init_new_context() already
+queues, runs in the stub before any user code. The SIGCHLD IRQ drops a
+pooled stub that dies.
+
+Origin: GitHub #36 (p6). podos change: take a stub from the pool and add
+the mm to mm_list under one hold of mm_list_lock. In the original, a
+stub that died between the two was in neither list: the SIGCHLD IRQ did
+not mark it dead, and the new mm waited for it for ever.
+
+Review: a pooled stub keeps host mappings of the pages of the old mm
+until the unmap runs; only the stub code runs in that time. The stub
+data pages stay with the stub. A pending SIGALRM of a pooled stub comes
+as a timer signal on its next run, which userspace() handles. In ptrace
+mode the pool is not used. Pooled stubs die with UML by their
+parent-death signal.
+
+Reproducer (not run by podos): "perf trace -s" of uml-smp ("seccomp=on") while a guest
+shell runs "/bin/true" 1000 times: without the patch, one clone,
+execveat, kill and wait4 per process; with it, almost none. The
+"fork_wait" and "fork_exec" lines of the bench of
+kernels/linux/boot/check.sh uml-smp give the cost.
+---
+ arch/um/kernel/skas/mmu.c | 83 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 82 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index b501709..f4394f9 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -23,6 +23,64 @@ static_assert(sizeof(struct stub_data) == STUB_DATA_PAGES * UM_KERN_PAGE_SIZE);
+ static spinlock_t mm_list_lock;
+ static struct list_head mm_list;
+ 
++/*
++ * seccomp mode: stub processes of destroyed MMs, kept for the next MMs
++ * (under mm_list_lock). Creating a stub costs a host clone and execveat,
++ * and destroying one a SIGKILL and a waitpid for the teardown of all its
++ * mappings: a fork() and an execve() in the guest each made and later
++ * destroyed one. A pooled stub waits in its futex, like a new one.
++ */
++#define STUB_POOL_MAX 8
++static struct mm_id stub_pool[STUB_POOL_MAX];
++static int stub_pool_n;
++
++/*
++ * Take a pooled stub for the MM and put the MM on mm_list under one hold of
++ * mm_list_lock: else a stub that dies in between is in neither list, the
++ * SIGCHLD IRQ does not mark it dead, and the MM waits for it for ever.
++ */
++static bool stub_pool_get(struct mm_id *id, struct list_head *list)
++{
++	struct stub_data *sd;
++
++	if (!using_seccomp)
++		return false;
++
++	scoped_guard(spinlock_irqsave, &mm_list_lock) {
++		if (!stub_pool_n)
++			return false;
++		*id = stub_pool[--stub_pool_n];
++		list_add(list, &mm_list);
++	}
++
++	sd = (void *)id->stack;
++	id->syscall_data_len = 0;
++	id->syscall_fd_num = 0;
++	sd->err = 0;
++	sd->syscall_data_len = 0;
++	sd->restart_wait = 0;
++	sd->sleep_hint = 0;
++	return true;
++}
++
++/* Called with mm_list_lock held */
++static bool stub_pool_put(struct mm_id *id)
++{
++	struct stub_data *sd = (void *)id->stack;
++
++	if (!using_seccomp || id->pid <= 0 || !id->sock ||
++	    stub_pool_n >= STUB_POOL_MAX)
++		return false;
++
++	/* Only a stub that waits for the kernel and reported no error */
++	if (id->syscall_data_len < 0 || sd->err < 0 ||
++	    READ_ONCE(sd->futex) != FUTEX_IN_KERN)
++		return false;
++
++	stub_pool[stub_pool_n++] = *id;
++	return true;
++}
++
+ struct mutex *__get_turnstile(struct mm_id *mm_id)
+ {
+ 	struct mm_context *ctx = container_of(mm_id, struct mm_context, id);
+@@ -49,6 +107,12 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	mutex_init(&mm->context.turnstile);
+ 	spin_lock_init(&mm->context.sync_tlb_lock);
+ 
++	if (stub_pool_get(new_id, &mm->context.list)) {
++		/* Clean: nothing of the previous MM stays mapped */
++		unmap(new_id, 0, STUB_START);
++		return 0;
++	}
++
+ 	stack = __get_free_pages(GFP_KERNEL | __GFP_ZERO, ilog2(STUB_DATA_PAGES));
+ 	if (stack == 0)
+ 		goto out;
+@@ -95,8 +159,13 @@ void destroy_context(struct mm_struct *mm)
+ 		return;
+ 	}
+ 
+-	scoped_guard(spinlock_irqsave, &mm_list_lock)
++	scoped_guard(spinlock_irqsave, &mm_list_lock) {
+ 		list_del(&mm->context.list);
++		if (stub_pool_put(&mmu->id)) {
++			mmu->id.pid = -1;
++			return;
++		}
++	}
+ 
+ 	if (mmu->id.pid > 0) {
+ 		os_kill_ptraced_process(mmu->id.pid, 1);
+@@ -123,6 +192,18 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+ 		*
+ 		* See wait_stub_done_seccomp for more details.
+ 		*/
++		/* A pooled stub that died is dropped from the pool */
++		for (int i = 0; i < stub_pool_n; i++) {
++			if (stub_pool[i].pid == pid) {
++				struct mm_id dead = stub_pool[i];
++
++				stub_pool[i] = stub_pool[--stub_pool_n];
++				os_close_file(dead.sock);
++				free_pages(dead.stack, ilog2(STUB_DATA_PAGES));
++				break;
++			}
++		}
++
+ 		list_for_each_entry(mm_context, &mm_list, list) {
+ 			if (mm_context->id.pid == pid) {
+ 				struct stub_data *stub_data;

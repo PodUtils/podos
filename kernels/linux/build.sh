@@ -229,6 +229,8 @@ step_dist() {
 		fi
 	done
 	cp "$kout/.config" "$out/config"
+	# The numbers of the bench of a UML boot check (boot/check.sh).
+	[ ! -f "$work/boot/$target/bench.txt" ] || cp "$work/boot/$target/bench.txt" "$out/bench.txt"
 	for i in ${STATIC_IMAGES:-}; do
 		READELF="$tools/llvm/bin/llvm-readelf" "$repo/scripts/check-static.sh" "$out/$i" ||
 			die "$i is not static"

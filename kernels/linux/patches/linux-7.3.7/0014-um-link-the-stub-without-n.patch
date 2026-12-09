@@ -1,0 +1,36 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: link the stub without -n
+
+With -Wl,-n, ld.bfd 2.42 (the one of ubuntu:24.04) and ld.lld can put a
+LOAD segment of the stub at a file offset that is not congruent with its
+address modulo the page size. execveat() of the stub then fails with
+EINVAL, and each boot stops with "Unexpectedly lost MM child". Link the
+stub without -n and with a page size of 4096.
+
+Origin: GitHub #36 (p0).
+
+Review: the stub has no relocations and runs from its own fixed
+address; only the file layout changes.
+
+Reproducer (not run by podos): build uml-smp with ld.bfd 2.42 (ubuntu:24.04) and boot it
+with "seccomp=on": without the patch, "llvm-readelf -l
+arch/um/kernel/skas/stub_exe" shows a LOAD segment whose offset and
+address differ modulo 4096, and the boot stops with "Unexpectedly lost
+MM child". kernels/linux/build.sh uml-smp all (LLVM) must pass.
+---
+ arch/um/kernel/skas/Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/um/kernel/skas/Makefile b/arch/um/kernel/skas/Makefile
+index 52be58f..7da66b6 100644
+--- a/arch/um/kernel/skas/Makefile
++++ b/arch/um/kernel/skas/Makefile
+@@ -27,7 +27,7 @@ quiet_cmd_stub_exe = STUB_EXE $@
+ 			   $(filter-out $(UM_GPROF_OPT) $(UM_GCOV_OPT),$(KBUILD_CFLAGS)) $(STUB_EXE_LDFLAGS) \
+ 			   $(filter %.o,$^)
+ 
+-STUB_EXE_LDFLAGS = -Wl,-n -static
++STUB_EXE_LDFLAGS = -static -Wl,-z,max-page-size=4096
+ 
+ targets += stub_exe.dbg stub_exe $(stub_exe_objs-y)
+ 

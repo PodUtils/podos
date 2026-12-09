@@ -1,0 +1,31 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: set_ptes() steps the PFN by one page
+
+set_ptes() added "nr << PFN_PTE_SHIFT" to the PTE for each next page,
+with nr counting down: for nr > 2 the second PTE skipped nr - 2 pages.
+Add one page each time, as pte_next_pfn() does.
+
+Origin: GitHub #36 (item 3). Linux mainline (2026-12-09) has the same
+code. UML has no large folios (no TRANSPARENT_HUGEPAGE), so no caller
+gives nr > 1 today.
+
+Reproducer: none on a kernel of podos: no path calls set_ptes() with
+nr > 2. Read set_ptes() in arch/um/include/asm/pgtable.h against
+pte_advance_pfn() in include/linux/pgtable.h.
+---
+ arch/um/include/asm/pgtable.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
+index 88ea843..dc429b7 100644
+--- a/arch/um/include/asm/pgtable.h
++++ b/arch/um/include/asm/pgtable.h
+@@ -242,7 +242,7 @@ static inline void set_ptes(struct mm_struct *mm, unsigned long addr,
+ 		if (--nr == 0)
+ 			break;
+ 		ptep++;
+-		pte = __pte(pte_val(pte) + (nr << PFN_PTE_SHIFT));
++		pte = __pte(pte_val(pte) + (1UL << PFN_PTE_SHIFT));
+ 	}
+ 
+ 	um_tlb_mark_sync(mm, addr, addr + length);
