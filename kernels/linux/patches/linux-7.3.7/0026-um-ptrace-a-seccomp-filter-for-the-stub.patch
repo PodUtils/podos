@@ -1,0 +1,239 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: ptrace: a seccomp filter for the stub
+
+In ptrace mode guest user code runs in the stub process (uml-userspace),
+and each guest page and each stub page is a MAP_SHARED mapping of the
+physical memory file of the kernel. Patch 0025 removes the FD of that
+file from the stub between batches. But guest code that makes one host
+system call (a defect of PTRACE_SYSEMU or of the host kernel) can still
+call remap_file_pages() on the mapping of one of its pages with any page
+offset of the file, or grow such a mapping with mremap(). Both reach all
+memory of the kernel without an FD.
+
+Now the stub installs a seccomp filter in ptrace mode too, after
+PTRACE_TRACEME and before its SIGSTOP. The host stops a PTRACE_SYSEMU
+system call before seccomp runs (syscall_trace_enter()), so the filter
+does not see the guest system calls that the kernel traps. It sees only
+the calls of the stub code under PTRACE_CONT and a call that escapes
+PTRACE_SYSEMU. It permits:
+ - from the stub code page: recvmsg() on FD 0, close(), munmap(), and
+   mmap() below the stub with the flags MAP_SHARED | MAP_FIXED only;
+ - from any address: kill(own PID, SIGSTOP), exit_group(), and time(),
+   gettimeofday() and getcpu() (the host emulates these three for a
+   guest that calls the legacy vsyscall page).
+Each other call, and each call of another ABI, kills the stub process
+(SECCOMP_RET_KILL_PROCESS). The kernel then sees a dead stub, as for a
+SIGKILL, and the guest process gets SIGSEGV.
+
+Cost: one filter run of about 20 BPF instructions for each system call of
+the stub code (the recvmsg(), mmap(), munmap() and close() calls of a
+batch). Guest system calls do not run the filter.
+
+Origin: podos T-062. Not in Linux mainline (2026-12-09). Seccomp mode
+does not change. podos applies this patch to the target uml only, after
+0025.
+
+Reproducer: kernels/linux/build.sh uml all. The boot check reads the
+Seccomp: line of /proc/STUB/status of each stub (2: a filter), and runs
+the filter of this file in a host test program (boot/stubfilter.c):
+remap_file_pages() and an mremap() that grows a mapping kill the process,
+and a call that PTRACE_SYSEMU traps does not reach the filter. Without
+the patch the stub shows Seccomp: 0.
+---
+ arch/um/kernel/skas/stub_exe.c | 169 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 167 insertions(+), 2 deletions(-)
+
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -10,6 +10,161 @@
+ 
+ void _start(void);
+ 
++/*
++ * The seccomp filter of the stub in ptrace mode.
++ *
++ * In ptrace mode the kernel runs each guest system call through
++ * PTRACE_SYSEMU: the host stops the call before seccomp runs, and the
++ * call never runs on the host. So this filter sees only the system calls
++ * of the stub code itself (under PTRACE_CONT) and a call that escapes
++ * PTRACE_SYSEMU (a defect of the host kernel, or a legacy vsyscall that
++ * the host emulates).
++ *
++ * The guest pages and the stub pages are MAP_SHARED mappings of the
++ * physical memory file. An escaped remap_file_pages() or mremap() on such
++ * a mapping, an open() of /proc/self/map_files and so on would reach all
++ * memory of the kernel. The filter permits only:
++ *  - from the stub code page: recvmsg() on FD 0, close(), munmap() and
++ *    mmap() below the stub with the flags MAP_SHARED | MAP_FIXED only
++ *    (the calls of run_batch());
++ *  - from any address: kill(own PID, SIGSTOP) (the last call of
++ *    real_init()), exit_group() (run_batch() on a receive error), and
++ *    time(), gettimeofday() and getcpu() (they only read, and the host
++ *    emulates them for a guest that calls the legacy vsyscall page).
++ * Each other call kills the process. The kernel then sees a dead stub,
++ * and the guest process gets SIGSEGV.
++ */
++enum {
++	SPF_ARCH, SPF_ARCH_OK, SPF_ARCH_KILL,
++	SPF_NR, SPF_EXIT_GROUP, SPF_TIME, SPF_GETTIMEOFDAY, SPF_GETCPU,
++	SPF_KILL, SPF_KILL_PID, SPF_KILL_PID_OK, SPF_KILL_SIG, SPF_KILL_SIG_OK,
++#if __BITS_PER_LONG > 32
++	SPF_IP_HI, SPF_IP_HI_OK,
++#endif
++	SPF_IP, SPF_IP_PAGE, SPF_IP_OK,
++	SPF_NR_STUB, SPF_RECVMSG, SPF_CLOSE, SPF_MUNMAP, SPF_MMAP,
++	SPF_FLAGS, SPF_FLAGS_OK,
++#if __BITS_PER_LONG > 32
++	SPF_FLAGS_HI, SPF_FLAGS_HI_OK,
++	SPF_ADDR_HI, SPF_ADDR_HI_ABOVE, SPF_ADDR_HI_SAME,
++#endif
++	SPF_ADDR, SPF_ADDR_OK,
++	SPF_RECV_FD, SPF_RECV_FD_OK,
++	SPF_DENY, SPF_ALLOW, SPF_LEN
++};
++
++#if __BITS_PER_LONG > 32
++#define SPF_IP_FIRST SPF_IP_HI
++#define SPF_FLAGS_NEXT SPF_FLAGS_HI
++#define SPF_ADDR_FIRST SPF_ADDR_HI
++#else
++#define SPF_IP_FIRST SPF_IP
++#define SPF_FLAGS_NEXT SPF_ADDR
++#define SPF_ADDR_FIRST SPF_ADDR
++#endif
++
++/* The relative offset of a BPF jump from instruction FROM to TO */
++#define SPF_J(from, to) ((to) - (from) - 1)
++#define SPF_LD(off) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (off))
++#define SPF_ARG(n, hi) (offsetof(struct seccomp_data, args[n]) + 4 * (hi))
++#define SPF_JEQ(at, k, yes, no) \
++	BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (k), SPF_J(at, yes), SPF_J(at, no))
++
++static __always_inline long ptrace_filter_install(unsigned long stub_start,
++						  unsigned long pid)
++{
++	struct sock_filter filter[SPF_LEN] = {
++		[SPF_ARCH] = SPF_LD(offsetof(struct seccomp_data, arch)),
++		[SPF_ARCH_OK] = SPF_JEQ(SPF_ARCH_OK, UM_SECCOMP_ARCH_NATIVE,
++					SPF_NR, SPF_ARCH_KILL),
++		[SPF_ARCH_KILL] = BPF_STMT(BPF_RET | BPF_K,
++					   SECCOMP_RET_KILL_PROCESS),
++
++		[SPF_NR] = SPF_LD(offsetof(struct seccomp_data, nr)),
++		[SPF_EXIT_GROUP] = SPF_JEQ(SPF_EXIT_GROUP, __NR_exit_group,
++					   SPF_ALLOW, SPF_TIME),
++		[SPF_TIME] = SPF_JEQ(SPF_TIME, __NR_time,
++				     SPF_ALLOW, SPF_GETTIMEOFDAY),
++		[SPF_GETTIMEOFDAY] = SPF_JEQ(SPF_GETTIMEOFDAY,
++					     __NR_gettimeofday,
++					     SPF_ALLOW, SPF_GETCPU),
++		[SPF_GETCPU] = SPF_JEQ(SPF_GETCPU, __NR_getcpu,
++				       SPF_ALLOW, SPF_KILL),
++		[SPF_KILL] = SPF_JEQ(SPF_KILL, __NR_kill,
++				     SPF_KILL_PID, SPF_IP_FIRST),
++		[SPF_KILL_PID] = SPF_LD(SPF_ARG(0, 0)),
++		[SPF_KILL_PID_OK] = SPF_JEQ(SPF_KILL_PID_OK, pid,
++					    SPF_KILL_SIG, SPF_DENY),
++		[SPF_KILL_SIG] = SPF_LD(SPF_ARG(1, 0)),
++		[SPF_KILL_SIG_OK] = SPF_JEQ(SPF_KILL_SIG_OK, SIGSTOP,
++					    SPF_ALLOW, SPF_DENY),
++
++		/* Each other call must come from the stub code page */
++#if __BITS_PER_LONG > 32
++		[SPF_IP_HI] = SPF_LD(offsetof(struct seccomp_data,
++					      instruction_pointer) + 4),
++		[SPF_IP_HI_OK] = SPF_JEQ(SPF_IP_HI_OK, stub_start >> 32,
++					 SPF_IP, SPF_DENY),
++#endif
++		[SPF_IP] = SPF_LD(offsetof(struct seccomp_data,
++					   instruction_pointer)),
++		[SPF_IP_PAGE] = BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xfffff000),
++		[SPF_IP_OK] = SPF_JEQ(SPF_IP_OK, stub_start & 0xfffff000,
++				      SPF_NR_STUB, SPF_DENY),
++
++		[SPF_NR_STUB] = SPF_LD(offsetof(struct seccomp_data, nr)),
++		[SPF_RECVMSG] = SPF_JEQ(SPF_RECVMSG, __NR_recvmsg,
++					SPF_RECV_FD, SPF_CLOSE),
++		[SPF_CLOSE] = SPF_JEQ(SPF_CLOSE, __NR_close,
++				      SPF_ALLOW, SPF_MUNMAP),
++		[SPF_MUNMAP] = SPF_JEQ(SPF_MUNMAP, __NR_munmap,
++				       SPF_ADDR_FIRST, SPF_MMAP),
++		[SPF_MMAP] = SPF_JEQ(SPF_MMAP, STUB_MMAP_NR,
++				     SPF_FLAGS, SPF_DENY),
++
++		/* mmap(): MAP_SHARED | MAP_FIXED, no other flag */
++		[SPF_FLAGS] = SPF_LD(SPF_ARG(3, 0)),
++		[SPF_FLAGS_OK] = SPF_JEQ(SPF_FLAGS_OK, MAP_SHARED | MAP_FIXED,
++					 SPF_FLAGS_NEXT, SPF_DENY),
++#if __BITS_PER_LONG > 32
++		[SPF_FLAGS_HI] = SPF_LD(SPF_ARG(3, 1)),
++		[SPF_FLAGS_HI_OK] = SPF_JEQ(SPF_FLAGS_HI_OK, 0,
++					    SPF_ADDR_HI, SPF_DENY),
++
++		/* mmap() and munmap(): the address is below the stub */
++		[SPF_ADDR_HI] = SPF_LD(SPF_ARG(0, 1)),
++		[SPF_ADDR_HI_ABOVE] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K,
++					       stub_start >> 32,
++					       SPF_J(SPF_ADDR_HI_ABOVE,
++						     SPF_DENY), 0),
++		[SPF_ADDR_HI_SAME] = SPF_JEQ(SPF_ADDR_HI_SAME,
++					     stub_start >> 32,
++					     SPF_ADDR, SPF_ALLOW),
++#endif
++		[SPF_ADDR] = SPF_LD(SPF_ARG(0, 0)),
++		[SPF_ADDR_OK] = BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K,
++					 (unsigned int)stub_start,
++					 SPF_J(SPF_ADDR_OK, SPF_DENY),
++					 SPF_J(SPF_ADDR_OK, SPF_ALLOW)),
++
++		/* recvmsg(): FD 0, the socket to the kernel */
++		[SPF_RECV_FD] = SPF_LD(SPF_ARG(0, 0)),
++		[SPF_RECV_FD_OK] = SPF_JEQ(SPF_RECV_FD_OK, 0,
++					   SPF_ALLOW, SPF_DENY),
++
++		[SPF_DENY] = BPF_STMT(BPF_RET | BPF_K,
++				      SECCOMP_RET_KILL_PROCESS),
++		[SPF_ALLOW] = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++	};
++	struct sock_fprog prog = {
++		.len = SPF_LEN,
++		.filter = filter,
++	};
++
++	return stub_syscall3(__NR_seccomp, SECCOMP_SET_MODE_FILTER, 0,
++			     (unsigned long)&prog);
++}
++
+ noinline static void real_init(void)
+ {
+ 	struct stub_init_data init_data;
+@@ -129,7 +284,8 @@
+ 
+ 	/*
+ 	 * If in seccomp mode, install the SECCOMP filter and trigger a syscall.
+-	 * Otherwise set PTRACE_TRACEME and do a SIGSTOP.
++	 * Otherwise set PTRACE_TRACEME, install the filter of ptrace mode and
++	 * do a SIGSTOP.
+ 	 */
+ 	if (init_data.seccomp) {
+ 		struct sock_filter filter[] = {
+@@ -206,9 +362,18 @@
+ 
+ 		/* Fall through, the exit syscall will cause SIGSYS */
+ 	} else {
++		unsigned long pid = stub_syscall0(__NR_getpid);
++
+ 		stub_syscall4(__NR_ptrace, PTRACE_TRACEME, 0, 0, 0);
+ 
+-		stub_syscall2(__NR_kill, stub_syscall0(__NR_getpid), SIGSTOP);
++		/*
++		 * Guest code runs in this process: a host system call that
++		 * escapes PTRACE_SYSEMU must not reach the memory file.
++		 */
++		if (ptrace_filter_install(init_data.stub_start, pid) != 0)
++			stub_syscall1(__NR_exit, 22);
++
++		stub_syscall2(__NR_kill, pid, SIGSTOP);
+ 	}
+ 
+ 	stub_syscall1(__NR_exit, 30);

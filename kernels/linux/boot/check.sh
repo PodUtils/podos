@@ -16,6 +16,10 @@
 # example vdso_hostclock=off), and the check writes the lines of the bench
 # (init.c, bench.c) and the vDSO clock line of the kernel to
 # WORKDIR/TARGET/bench.txt.
+# For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
+# the check cuts the seccomp filter of the ptrace stub (patch 0026) out
+# of it and runs it in a host test program (stubfilter.c). Without
+# STUB_SRC the check skips that test.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -119,6 +123,26 @@ uml*)
 	fi
 	;;
 esac
+# The seccomp filter of the ptrace stub (T-062): a host test program
+# with the filter code of the tree. It must kill remap_file_pages() and
+# a growing mremap(), and must not see a call that PTRACE_SYSEMU traps.
+if [ "$target" = uml ] && [ -n "${STUB_SRC:-}" ]; then
+	mkdir -p "$dir/stubfilter"
+	awk '/^enum \{$/ { getline n; if (n ~ /SPF_ARCH,/) { on = 1; print; print n; next } }
+		on { print } on && f && /^}$/ { exit } /^static __always_inline long ptrace_filter_install/ { f = 1 }' \
+		"$STUB_SRC" >"$dir/stubfilter/spf.inc"
+	grep -q 'ptrace_filter_install' "$dir/stubfilter/spf.inc" ||
+		{ echo "boot check $target: fail: no ptrace_filter_install() in $STUB_SRC (patch 0026)" >&2; exit 1; }
+	"$zig" cc -target x86_64-linux-musl -static -O2 -I"$dir/stubfilter" -o "$dir/stubfilter/stubfilter" "$here/stubfilter.c"
+	if ! timeout 60 "$dir/stubfilter/stubfilter" >"$dir/stubfilter/log.txt" 2>&1; then
+		sed 's/^/boot check: /' "$dir/stubfilter/log.txt" >&2
+		echo "boot check $target: fail: the seccomp filter of the ptrace stub (stubfilter.c)" >&2
+		exit 1
+	fi
+	echo "boot check $target: stub filter: $(grep -c '^stubfilter: pass' "$dir/stubfilter/log.txt") cases pass (remap_file_pages, mremap growth: killed; PTRACE_SYSEMU: not filtered)"
+elif [ "$target" = uml ]; then
+	echo "boot check $target: stub filter: skipped: no STUB_SRC"
+fi
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
 # The ls7a RTC of QEMU keeps its interrupt high once its counter runs, so
 # tcg-loongarch64 does not read it (T-039): no clock check there.
@@ -131,7 +155,8 @@ fi
 # stub_fds: when /init prints its "idle" line, list the FDs of each stub
 # process (uml-userspace, a child of the UML process) three times, 0.4 s
 # apart, into $dir/stubfd.txt: "SAMPLE STUBPID FD:TARGET ...". Bounded by
-# $timeout_s; it ends early when the UML process ends.
+# $timeout_s; it ends early when the UML process ends. It also writes
+# the Seccomp: value of each stub to $dir/stubsec.txt (T-062).
 stub_fds() {
 	local out="$dir/stubfd.txt" uml="" i p c pp f t fds
 	for _ in $(seq $((timeout_s * 10))); do
@@ -150,6 +175,8 @@ stub_fds() {
 				if [ -L "$f" ]; then t="$(readlink "$f")"; fds="$fds ${f##*/}:${t// /_}"; fi
 			done
 			echo "$i ${p#/proc/}$fds" >>"$out"
+			# The seccomp mode of the stub: 2 (a filter) in both modes.
+			echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$p/status" 2>/dev/null)" >>"$dir/stubsec.txt"
 		done
 		sleep 0.4
 	done
@@ -178,7 +205,7 @@ if [ "${target%%-*}" = uml ]; then
 	fi
 fi
 case "$target" in
-uml*) : >"$dir/stubfd.txt"; stub_fds & mon=$! ;;
+uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; stub_fds & mon=$! ;;
 esac
 case "$target" in
 uml) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=512M initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
@@ -232,6 +259,15 @@ if [ "${target%%-*}" = uml ]; then
 	echo "boot check $target: stub FDs ($nstub stubs):$(awk '$1 == 1 { $1 = ""; printf " [stub%s]", $0 }' "$dir/stubfd.txt")"
 	if [ "$target" = uml ] && { [ "$nstub" = 0 ] || [ -n "$held" ]; }; then
 		echo "boot check $target: fail: a stub process holds an FD of the kernel between batches, or no stub found: ${held:-no stub}" >&2
+		exit 1
+	fi
+	# Each stub runs under a seccomp filter (Seccomp: 2): in seccomp
+	# mode the filter of the hand-off, in ptrace mode the filter of patch
+	# 0026 (T-062), which kills the stub on an escaped host call.
+	nofilter="$(awk '$3 != 2 { print "stub " $2 " Seccomp: " ($3 == "" ? "none" : $3) }' "$dir/stubsec.txt" | sort -u)"
+	echo "boot check $target: stub seccomp: $(awk '{ print $3 }' "$dir/stubsec.txt" | sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')"
+	if [ "$target" = uml ] && [ -n "$nofilter" ]; then
+		echo "boot check $target: fail: a stub runs without a seccomp filter: $nofilter" >&2
 		exit 1
 	fi
 fi
