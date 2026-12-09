@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**78 entries: 11 open, 10 partial, 0 blocked, 57 done.**
+**79 entries: 11 open, 11 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 24 | 26 |
 | P2 | 2 | 6 | 0 | 27 | 35 |
-| P3 | 9 | 2 | 0 | 6 | 17 |
-| **All** | 11 | 10 | 0 | 57 | 78 |
+| P3 | 9 | 3 | 0 | 6 | 18 |
+| **All** | 11 | 11 | 0 | 57 | 79 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ There is no `XL`: split larger work into two entries.
 | [T-057](core.md) | P2 | S | M1 | chore | done | Take podcrates v0.91.0 (watchers, issue-sync, the record checker) |
 | [T-058](core.md) | P2 | M | M1 | feature | done | The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36) |
 | [T-059](core.md) | P1 | S | M1 | defect | done | An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37) |
-| [T-060](core.md) | P3 | S | M1 | feature | open | The vDSO with the host clock for uml (ptrace mode) |
+| [T-060](core.md) | P3 | S | M1 | feature | partial | The vDSO with the host clock for uml (ptrace mode) |
 | [T-061](core.md) | P2 | S | M1 | defect | done | The stub of a ptrace-mode UML keeps the physical memory FD open |
 | [T-062](core.md) | P2 | M | M1 | defect | done | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |
 | [T-063](core.md) | P2 | M | M2 | defect | partial | docker.service does not finish its start under UML on a cloud container |
@@ -118,3 +118,4 @@ There is no `XL`: split larger work into two entries.
 | [T-076](core.md) | P3 | S | M2 | defect | partial | The words uml_spin= and uml_pin= go on to the init of the guest |
 | [T-077](core.md) | P2 | M | M2 | defect | partial | user_page() of UML uses a guest page with no reference |
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
+| [T-079](core.md) | P3 | S | M2 | defect | open | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |

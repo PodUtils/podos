@@ -4493,7 +4493,7 @@ alive 20 s after SIGTERM.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4530,6 +4530,82 @@ patch.
 kernels/linux/build.sh uml all   # vdso check passes; bench: clock_gettime in ns, not us
 UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml BUILT-linux WORK ZIG
 ```
+
+## Done
+
+2026-12-09, on the local branch `t060` (no release yet).
+
+Decision: `uml` takes the host clock. The reasons:
+
+* Guest code can read the host `[vvar]` pages (the host clock data: the
+  boot time of the host and the parameters of its clocksource) and run
+  the host vDSO code. Each host process outside UML reads the same data,
+  and guest code reads the TSC already (UML does not trap `RDTSC`).
+* A system call of the host vDSO code (the fallback for a clock that the
+  host vDSO does not read) stops at `PTRACE_SYSEMU` like each other guest
+  system call: the host stops it before seccomp, and UML runs it as a
+  guest system call (`handle_trap()` treats a trap outside the stub page
+  as a guest call). The filter of `0026` needs no change and needs no
+  `clock_gettime`: a call that escapes `PTRACE_SYSEMU` still kills the
+  stub. Proof: `hostvdso` below; a `clock_gettime` that ran on the host
+  would hit that filter and kill the stub.
+* The stub keeps no other host page: patch `0041` unmaps the start stack
+  of the stub (its auxiliary vector with `AT_RANDOM`, and the copy of
+  `/proc/self/auxv` that the stub read).
+* The guest vDSO reads the address of the host function from the stub
+  data, which guest code can write. A changed value makes only that
+  process call another of its own addresses.
+
+Patch `linux-7.3.7/0041` (`uml` only): `0023` without the seccomp
+context. `start_userspace()` reads `/proc/PID/maps` of each new stub
+(`stub_host_vdso()`) and keeps the host `[vvar]`, `[vvar_vclock]` and
+`[vdso]` only if they are adjacent, lie between `TASK_SIZE` and the stub
+pages, and the `[vdso]` holds the function that the stub found;
+`init_new_context()` unmaps all else below the stub pages. With the
+system call clock (`vdso_hostclock=off`, time travel, another host
+clocksource) or on any fault the stub keeps no host page.
+`vdso_hostclock=` sets `*add = 0` (T-076).
+
+The boot check: `uml` gets `vdso_hostclock=on` and `noarg
+vdso_hostclock`. New check `hostvdso` (`kernels/linux/boot/hostvdso.c`,
+each UML target): `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` through the
+host function gives the guest CPU time and the stub lives; a bad pointer
+gives `SIGSEGV`; for `uml` (`hostvdso 1`) each page from 1 MiB below the
+host function to the stub is read, and a readable page outside 64 KiB of
+the host function fails. The maps check of a ptrace-mode stub now also
+finds a mapping with no name (`[anon]`): the host names the rest of the
+start stack `[stack]` only while it holds the start of the stack, which
+the stub pages replace, so the `[stack]` check of T-074 could not see it.
+In ptrace mode a stub must map no `[stack]` and no `[anon]`; `uml` with
+the host clock must map `[vdso]`, other cases no host page.
+
+Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18, `tsc`):
+
+* `kernels/linux/build.sh uml all` passes: `vdso: 6 clocks in order with
+  the system call, MONOTONIC 1000000 reads with no step back, a sleep of
+  0.5 s agrees`; `hostvdso: the host vDSO system call is trapped
+  (CPUTIME 0.05 s), a bad pointer gives SIGSEGV; 33023 pages up to the
+  stub: 5 readable at the host vDSO, 0 elsewhere`; `host mappings in the
+  stubs (host clock 1): [vdso] x3, [vvar] x3, [vvar_vclock] x3`; the
+  stub filter (25 cases), `stub seccomp: 2 x3` and the noarg check pass.
+* Bench of `uml`, `clock_gettime`: 28.4 us before (the `uml` build of
+  `main` on the same host), 53 to 59 ns with `0041` in 3 boot checks
+  (the system call 26.7 to 32.5 us). `UML_EXTRA=vdso_hostclock=off`:
+  `vDSO clock: system call`, `clock_gettime` 27.0 us, the system call
+  26.8 us, `hostvdso: the stub gives no host function`, no host mapping
+  in the stub; the check passes.
+* Without the unmap of the start stack (a test build): `hostvdso` finds
+  2048 readable pages outside the host vDSO, and the maps check finds
+  `[anon]`; the check fails both ways.
+* `kernels/linux/build.sh uml-smp all` passes (`hostvdso 0`,
+  `clock_gettime` 56 ns), and `UML_EXTRA="seccomp=off ncpus=1"` for
+  `uml-smp` passes with no host mapping in the stubs.
+
+Not proven: a host with a clocksource that the host vDSO does not read
+(the fallback path then runs for each call; `vdso` covers it by the
+check of `cycle_last`). The probe of `hostvdso 1` assumes ptrace mode:
+`uml` with `seccomp=on` would fail it (T-079). Open: a release that runs
+these checks.
 
 # T-061: The stub of a ptrace-mode UML keeps the physical memory FD open
 
@@ -5949,4 +6025,50 @@ offered to more than one tenant.
 
 ```sh
 UML_EXTRA=uml_stubfd=0 kernels/linux/build.sh uml-smp all   # stub FDs: 0 only
+```
+
+
+# T-079: Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS
+
+**Source:** the work on T-060
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In seccomp mode (`uml-smp`, `uml-smp-bbr3`) the unmap of a new MM stops
+at `TASK_SIZE` (patches `0023`, `0035`): the stub keeps all of the range
+from `TASK_SIZE` to the stub pages, also the rest of its start stack (the
+copy of `/proc/self/auxv` with `AT_RANDOM`). Guest code runs in the stub
+and can read it. Also, a read of a host `[vvar]` page with no backing
+(for example the time namespace page) gives the stub `SIGBUS`. The stub
+of seccomp mode has no handler for `SIGBUS`, so the stub dies, and the
+process gets `SIGSEGV` from UML (`wait_stub_done_seccomp : failed to
+wait for stub`). Only that process is hit; `uml-smp` is for trusted
+images.
+
+## Premise
+
+Seen on 2026-12-09 with the `hostvdso` probe of T-060 on `uml-smp`
+(`seccomp=on`): the child that read the pages from 1 MiB below the host
+vDSO died by signal 11 within the first 259 pages, after the console
+line above. In ptrace mode (`uml`) the same probe passes: UML relays the
+`SIGBUS` to the guest. Not measured: which page.
+
+## Approach
+
+1. Take `stub_host_vdso()` of patch `0041` into `0023` for seccomp mode:
+   keep only the host `[vvar]`, `[vvar_vclock]` and `[vdso]`, and unmap
+   the start stack.
+2. Add `SIGBUS` to the signals that the seccomp stub handles, or make
+   UML give the guest `SIGBUS` for such a fault.
+3. Run `hostvdso 1` for `uml-smp` too.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # hostvdso 1 passes: 0 readable pages outside the host vDSO
 ```
