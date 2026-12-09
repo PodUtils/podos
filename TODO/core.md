@@ -4612,7 +4612,7 @@ memory file, which a host system call can remap.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 

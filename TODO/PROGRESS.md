@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 66 entries: 10 open, 5 partial, 0 blocked, 51 done.
+`TODO/INDEX.md` holds 66 entries: 10 open, 4 partial, 0 blocked, 52 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -48,27 +48,25 @@ each sibling issue addressed to podos, with its state.
    untrusted `uml` target (ptrace mode). Patch 0025; a release proves it.
 3. T-058 (P2, M1, partial): The seccomp-mode overhead series of `uml-smp`
     (GitHub #36). The next release proves it.
-4. T-062 (P2, M1, partial): A host seccomp filter in the ptrace stub of
-   `uml` (patch 0026).
-5. T-064 (P1, M1): A UML guest livelocks at the host `vm.max_map_count`
+4. T-064 (P1, M1): A UML guest livelocks at the host `vm.max_map_count`
    (p15 and p15b of GitHub #36).
-6. T-065 (P2, M1): The compute series of GitHub #36 (p10, p11, p12, p14)
+5. T-065 (P2, M1): The compute series of GitHub #36 (p10, p11, p12, p14)
    and THP for the UML targets.
-7. T-066 (P2, M1): The CPU pairing of p16 of GitHub #36 (`uml_pin`).
-8. T-063 (P2, M2, partial): docker.service under UML on a cloud container
+6. T-066 (P2, M1): The CPU pairing of p16 of GitHub #36 (`uml_pin`).
+7. T-063 (P2, M2, partial): docker.service under UML on a cloud container
    (`wip/t063-docker-uml`).
-9. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
-10. T-020 (P2, M3): A post-quantum co-signature of the release
+8. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.
+9. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-11. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+10. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-12. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+11. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-13. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+12. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-14. T-038 (P3, M2): The operator items of the host image layer. It waits
+13. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-15. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+14. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 
