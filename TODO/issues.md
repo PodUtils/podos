@@ -44,6 +44,6 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #37 | report | SMP UML hangs on SIGTERM while CPU 0 is idle: last_ditch_exit runs blocking exitcalls on the idle thread | closed (T-059 done in `podos-20261209-fdc1262`) | T-059 |
 | #38 | request | [test machine] requested: T-063, Docker under UML | closed (released) | |
 | #39 | report | uml-smp: a TLB flush does not reach other UML CPUs, so a stub running there keeps stale host mappings; THP (0030) makes khugepaged and compaction rely on it | open | T-067 |
-| #40 | report | uml-smp: every seccomp stub holds the guest memory file as FD 3 (0016): document that a guest is not a boundary between its users, and narrow the stub's mmap filter | open | T-068 |
+| #40 | report | uml-smp: every seccomp stub holds the guest memory file as FD 3 (0016): document that a guest is not a boundary between its users, and narrow the stub's mmap filter | open | T-068, T-078 |
 | #41 | report | UML performance backlog after the seccomp series: free page reporting, xstate copy on change, rseq, UMWAIT, io_uring ubd, huge kernel text, fewer host mappings | open | T-069, T-070, T-071 |
 | #42 | report | Incus inside a uml-smp guest works; agent-box's 3.1 GB root, CPUSETS, CFS_BANDWIDTH, FANOTIFY and Docker's FORWARD DROP get in the way | open | T-072, T-073 |

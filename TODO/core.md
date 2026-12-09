@@ -5220,7 +5220,7 @@ kernels/linux/build.sh uml-smp all   # the cross-CPU flush check passes
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5259,6 +5259,52 @@ one tenant, measure the way of 0025 in seccomp mode as a boot option.
 kernels/linux/build.sh uml-smp all   # the filter cases of seccomp mode pass
 ```
 
+## Done
+
+2026-12-09, on the local branch `t068` (no release yet).
+
+* `kernels/README.md` (the `uml-smp` notes and the mode line) and the
+  kernel release notes (`kernels/release-assets.sh`, when a `uml-smp`
+  kernel is in the release) say: inside a `uml-smp` guest each local
+  user is root to the guest; use a `uml-smp` guest for one agent or one
+  job; for users who do not trust each other use `uml` (`0025`, `0026`)
+  or a VM.
+* Patch `linux-7.3.7/0039` (`uml-smp`, `uml-smp-bbr3`, after `0038`)
+  replaces the filter of the seccomp stub (`seccomp_filter_install()` in
+  `stub_exe.c`). A call from outside the stub code page is trapped as
+  before (6 instructions). From the stub code page it permits only:
+  `rt_sigreturn()`; `futex()` with `FUTEX_WAIT` or `FUTEX_WAKE`;
+  `mmap()` with `MAP_SHARED | MAP_FIXED` (both words) on FD 3 and
+  `munmap()`, each with addr + length at or below the stub start (a
+  64-bit sum in 32-bit words with the carry); `arch_prctl()` with
+  `ARCH_SET_FS` or `ARCH_SET_GS`; `recvmsg()` on FD 0; `close()`. Each
+  other call kills the stub. The stub calls read for it: `stub.c`
+  (`syscall_handler()`, `stub_signal_interrupt()`,
+  `stub_signal_restorer()`), `stub_seccomp_restore_state()`; `0019`,
+  `0020`, `0023`, `0033` and `0035` add no call from the stub code page,
+  and each `map()` and `unmap()` of the kernel in seccomp mode stays
+  below `TASK_SIZE` with FD 3 (`phys_mapping()` gives only the memory
+  file). The `exit_group()` of an error path was killed before and
+  still is.
+* `kernels/linux/boot/stubfilter-seccomp.c`: 42 table cases run the
+  filter of the patched tree in a host program (`check.sh`, `uml-smp`
+  and `uml-smp-bbr3`). Without the carry step one case fails.
+* `kernels/linux/build.sh uml-smp all` and `uml-smp-bbr3 all` pass:
+  `stub filter: 42 cases pass`, `tlbsmp: ... lost 0, fork 0, foreign 0,
+  futex 0`, vDSO, maplimit, ext4rw, `stub seccomp: 2 x12`, reboot
+  `stubs of the first boot: none`.
+* The cost, `uml-smp` without and with `0039` (the same tree), 6
+  alternated boot checks each on a host of 4 vCPUs with a load of about
+  2 (median): `syscall_getppid` 4080 and 4480 ns, `page_fault` 7098 and
+  6968 ns, `fork_wait` 254 and 235 us, `fork_exec` 461 and 428 us,
+  `fork_wait_64m` 339 and 323 us. The runs are bimodal (system call 3.0
+  or 5.0 us in both builds): no cost shows. A guest system call runs the
+  same instructions of the filter as before.
+
+Not proven: a real guest program that jumps into the stub code page (the
+host test runs the filter on a copied trampoline). The filter does not
+close the path of the issue: an `mmap()` of FD 3 below the stub stays
+possible (T-078).
 
 # T-069: Free page reporting of a UML guest to the host (GitHub #41, item 1)
 
@@ -5773,3 +5819,53 @@ kernels/linux/build.sh uml-smp all   # the new guest test passes
   turnstile, and its frees found no foreign data on main in 4 runs. The
   checks of T-067 pass with the slot (lost 0, foreign 0).
 * `uml` (one CPU) does not need it and does not carry it.
+
+
+# T-078: Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3)
+
+**Source:** GitHub #40 (Azathothas, 2026-12-09), ask 3; T-068
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+In seccomp mode (`uml-smp`, `uml-smp-bbr3`) each stub holds the guest
+memory file as FD 3 for its whole life (patch `0016`). Guest user code
+runs in the stub process, so it can reach all guest memory with an
+`mmap()` of FD 3 from the stub code page. Patch `0039` (T-068) narrows
+the filter, but it cannot forbid that `mmap()`: the kernel maps guest
+pages with the same call and any file offset. Thus a `uml-smp` guest is
+not a boundary between its local users.
+
+## Premise
+
+Read on 2026-12-09 in the tree of `uml-smp` (patches up to `0039`):
+before `0016` the stub received the FD with `recvmsg()` for each batch
+that maps and closed it after the batch, as `0025` does in ptrace mode.
+Guest code does not run in the stub process during a batch: the threads
+of one MM take the turnstile of the MM in turn. Guest code can write the
+stub data pages; a fix must not let it take the FD from a batch that it
+prepared. The issue asks for this only if a seccomp-mode guest is ever
+offered to more than one tenant.
+
+## Approach
+
+1. Add a boot option (for example `uml_stubfd=0`) that sets
+   `seccomp_physmem = 0` in the stub data and makes `get_stub_fd()` send
+   the memory FD for each batch that maps, as before `0016`.
+2. In that mode, let the filter of `0039` permit an `mmap()` with an FD
+   that `recvmsg()` gives (the lowest free numbers, at most
+   `STUB_MAX_FDS`), and check that no FD stays after a batch.
+3. Measure the bench (`page_fault`, `fork_wait`, `fork_exec`) with and
+   without the option, the median of 3 alternated runs.
+4. Check in the `idle` step that no stub holds an FD other than 0 with
+   the option.
+
+## Prove
+
+```sh
+UML_EXTRA=uml_stubfd=0 kernels/linux/build.sh uml-smp all   # stub FDs: 0 only
+```
