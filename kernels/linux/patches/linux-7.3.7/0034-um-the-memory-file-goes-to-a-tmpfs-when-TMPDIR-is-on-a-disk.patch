@@ -4,17 +4,23 @@ Subject: [PATCH] um: the memory file goes to a tmpfs when TMPDIR is on a disk
 UML maps its physical memory from a MAP_SHARED file in a tempdir. It
 took the first of TMPDIR, TMP and TEMP that is set, also when that
 directory is not on tmpfs, and only printed "Warning: tempdir DIR is
-not on tmpfs". With the file on a disk the host writes back the dirty
-pages of the guest memory, and the guest stalls: on a cloud container
-(host kernel 6.18, /tmp on ext4) docker.service of the agent-box image
-did not finish its start in 240 s with TMPDIR on ext4, and started 5 s
-after the kernel start with TMPDIR=/dev/shm (T-063).
+not on tmpfs". The code itself wants a tmpfs, so that the host
+vm.dirty_ratio and the writeback of the dirty guest pages to a disk do
+not apply to the guest memory. On a cloud container (host kernel 6.18,
+/tmp on ext4, the host TMPDIR=/tmp) one boot of the agent-box image
+with TMPDIR on ext4 did not finish the start of docker.service in 240 s,
+and one with TMPDIR=/dev/shm started it in 5 s (T-063). Later boots on
+the same host with the file on ext4 started it in 5 s; the stall came
+back with the host CPUs busy, also with the file on a tmpfs (T-080). So
+this patch removes a possible cause of guest stalls; it is not proven to be
+the cause of that stall.
 
 Now a tempdir from the environment that is not on tmpfs is used only
 when no usable tmpfs is found. UML tries /dev/shm, then /tmp, and
 prints two lines: "UML: the tempdir DIR is not on tmpfs; the memory
-file goes to /dev/shm (tmpfs)" and "UML: the host writeback of a memory
-file on a disk stalls the guest; uml_tmpdir=DIR forces a directory".
+file goes to /dev/shm (tmpfs)" and "UML: the host writes back a memory
+file on a disk, which can stall the guest; uml_tmpdir=DIR forces a
+directory".
 The path has an os_warn() call of its own: os_warn() writes at most 255
 bytes, and a long path cut the end of the line. A usable tmpfs allows
 PROT_EXEC mappings (check_tmpexec() exits without them) and has free
@@ -40,8 +46,8 @@ work directory and requires the line "the memory file goes to /dev/shm"
 in the kernel log. Without the patch the kernel log says "Warning:
 tempdir DIR is not on tmpfs", and the check fails.
 ---
- arch/um/os-Linux/mem.c | 95 +++++++++++++++++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 86 insertions(+), 9 deletions(-)
+ arch/um/os-Linux/mem.c | 94 +++++++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 85 insertions(+), 9 deletions(-)
 
 --- a/arch/um/os-Linux/mem.c
 +++ b/arch/um/os-Linux/mem.c
@@ -55,7 +61,7 @@ tempdir DIR is not on tmpfs", and the check fails.
  #include <init.h>
  #include <kern_util.h>
  #include <os.h>
-@@ -74,10 +76,65 @@
+@@ -74,10 +76,64 @@
  }
  
  /*
@@ -116,15 +122,14 @@ tempdir DIR is not on tmpfs", and the check fails.
 - * environment, we use that even if it's not on tmpfs, but we warn the user.
 - * Otherwise, we try common tmpfs locations, and if no tmpfs directory is found
 + * not subject to the host's vm.dirty_ratio: the host writes back each dirty
-+ * page of a MAP_SHARED file on a disk, and the guest stalls (a systemd boot
-+ * with Docker did not finish in 240 s). So a tempdir from the environment
-+ * that is not on tmpfs is used only when no usable tmpfs is found;
-+ * uml_tmpdir= forces a directory. Without a tempdir in the environment, we
++ * page of a MAP_SHARED file on a disk, and the guest can stall on it. So a
++ * tempdir from the environment that is not on tmpfs is used only when no
++ * usable tmpfs is found; uml_tmpdir= forces a directory. Without a tempdir in the environment, we
 + * try common tmpfs locations, and if no usable tmpfs directory is found
   * then we fall back to /tmp.
   */
  static char * __init choose_tempdir(void)
-@@ -95,7 +152,15 @@
+@@ -95,7 +151,15 @@
  		NULL
  	};
  	int i;
@@ -141,7 +146,7 @@ tempdir DIR is not on tmpfs", and the check fails.
  
  	os_info("Checking environment variables for a tempdir...");
  	for (i = 0; vars[i]; i++) {
-@@ -104,19 +169,31 @@
+@@ -104,19 +168,31 @@
  			os_info("%s\n", dir);
  			if (check_tmpfs(dir) >= 0)
  				goto done;
@@ -167,7 +172,7 @@ tempdir DIR is not on tmpfs", and the check fails.
 +				os_warn("UML: the tempdir %s", env_dir);
 +				os_warn(" is not on tmpfs; the memory file goes to %s (tmpfs)\n",
 +					dir);
-+				os_warn("UML: the host writeback of a memory file on a disk stalls the guest; uml_tmpdir=DIR forces a directory\n");
++				os_warn("UML: the host writes back a memory file on a disk, which can stall the guest; uml_tmpdir=DIR forces a directory\n");
 +			}
  			goto done;
 +		}

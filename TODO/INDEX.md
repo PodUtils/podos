@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**66 entries: 7 open, 4 partial, 0 blocked, 55 done.**
+**68 entries: 9 open, 4 partial, 0 blocked, 55 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 1 | 0 | 23 | 24 |
-| P2 | 1 | 3 | 0 | 26 | 30 |
-| P3 | 6 | 0 | 0 | 6 | 12 |
-| **All** | 7 | 4 | 0 | 55 | 66 |
+| P2 | 2 | 3 | 0 | 26 | 31 |
+| P3 | 7 | 0 | 0 | 6 | 13 |
+| **All** | 9 | 4 | 0 | 55 | 68 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -106,3 +106,5 @@ There is no `XL`: split larger work into two entries.
 | [T-064](core.md) | P1 | S | M1 | defect | partial | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
 | [T-065](core.md) | P2 | M | M1 | feature | partial | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
+| [T-080](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
+| [T-081](core.md) | P3 | S | M2 | defect | open | The words uml_spin= and uml_pin= go on to the init of the guest |
