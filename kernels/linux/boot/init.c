@@ -228,18 +228,34 @@ static int bpf_check(void)
 	return r != 0;
 }
 
+// 1 when the file holds the word (separated by blanks or line ends).
+static int file_has_word(const char *path, const char *word)
+{
+	char buf[256], *t, *save = NULL;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof(buf) - 1);
+
+	if (fd >= 0)
+		close(fd);
+	buf[n < 0 ? 0 : n] = 0;
+	for (t = strtok_r(buf, " \n", &save); t; t = strtok_r(NULL, " \n", &save))
+		if (!strcmp(t, word))
+			return 1;
+	return 0;
+}
+
 // 1 when the cgroup v2 root lacks the cpu controller (CFS_BANDWIDTH: cpu.max)
 // or, on an SMP kernel, the cpuset controller (cpuset.cpus). bpf_check mounts it.
 static int cgroup_check(void)
 {
 	int bad = 0;
 
-	if (!file_has("/sys/fs/cgroup/cgroup.controllers", "cpu")) {
+	if (!file_has_word("/sys/fs/cgroup/cgroup.controllers", "cpu")) {
 		printf("podos-boot: no cpu cgroup controller\n");
 		bad = 1;
 	}
 	if (file_has("/sys/devices/system/cpu/possible", "-") &&
-	    !file_has("/sys/fs/cgroup/cgroup.controllers", "cpuset")) {
+	    !file_has_word("/sys/fs/cgroup/cgroup.controllers", "cpuset")) {
 		printf("podos-boot: no cpuset cgroup controller\n");
 		bad = 1;
 	}

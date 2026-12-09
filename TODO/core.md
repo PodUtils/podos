@@ -5341,6 +5341,13 @@ Proof: `kernels/linux/build.sh TARGET source` and `config` pass for each
 changed target (every fragment option is in `.config` as written).
 Not proved: a kernel build and a boot (the lead runs the Prove commands).
 
+The config stage (`build.sh TARGET source`, then `config`) passes on
+each of the 12 targets: `uml`, `uml-smp`, `uml-smp-bbr3`,
+`native-x86_64`, `native-arm64`, `pvm-host`, `pvm-guest` and the five
+`tcg-*` ("every podos option is set", the rules of `builtin.list`
+hold). `cgroup_check()` matches each controller as a word: `cpu` does
+not match `cpuset`. Open: a release that compiles and boots each target
+with the check.
 
 
 # T-073: Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42)
