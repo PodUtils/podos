@@ -121,7 +121,7 @@ Patch `0034` (each UML target) chooses the directory of the file:
 3. `/dev/shm`, then `/tmp`: the first that is a tmpfs, is not mounted
    `noexec` and has free space for `mem=`. When step 2 found a directory
    that is not on tmpfs, the kernel log says `UML: the tempdir DIR is not
-   on tmpfs; the memory file goes to /dev/shm (tmpfs), ...`.
+   on tmpfs; the memory file goes to /dev/shm (tmpfs)`.
 4. Else the directory of step 2, or `/tmp`, with the line `Warning:
    tempdir DIR is not on tmpfs`. Then give the guest a tmpfs: for
    example `mount -t tmpfs -o size=SIZE tmpfs DIR` as root, with SIZE at

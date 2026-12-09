@@ -12,9 +12,11 @@ after the kernel start with TMPDIR=/dev/shm (T-063).
 
 Now a tempdir from the environment that is not on tmpfs is used only
 when no usable tmpfs is found. UML tries /dev/shm, then /tmp, and
-prints one line: "UML: the tempdir DIR is not on tmpfs; the memory file
-goes to /dev/shm (tmpfs), because the host writeback of a file on a
-disk stalls the guest (uml_tmpdir=DIR keeps it)". A usable tmpfs allows
+prints two lines: "UML: the tempdir DIR is not on tmpfs; the memory
+file goes to /dev/shm (tmpfs)" and "UML: the host writeback of a memory
+file on a disk stalls the guest; uml_tmpdir=DIR forces a directory".
+The path has an os_warn() call of its own: os_warn() writes at most 255
+bytes, and a long path cut the end of the line. A usable tmpfs allows
 PROT_EXEC mappings (check_tmpexec() exits without them) and has free
 space for mem= (a smaller tmpfs, such as the 64 MiB /dev/shm of Docker,
 gives SIGBUS when the guest touches the memory that does not fit). The
@@ -38,8 +40,8 @@ work directory and requires the line "the memory file goes to /dev/shm"
 in the kernel log. Without the patch the kernel log says "Warning:
 tempdir DIR is not on tmpfs", and the check fails.
 ---
- arch/um/os-Linux/mem.c | 88 +++++++++++++++++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 79 insertions(+), 9 deletions(-)
+ arch/um/os-Linux/mem.c | 95 +++++++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 86 insertions(+), 9 deletions(-)
 
 --- a/arch/um/os-Linux/mem.c
 +++ b/arch/um/os-Linux/mem.c
@@ -139,7 +141,7 @@ tempdir DIR is not on tmpfs", and the check fails.
  
  	os_info("Checking environment variables for a tempdir...");
  	for (i = 0; vars[i]; i++) {
-@@ -104,19 +169,24 @@
+@@ -104,19 +169,31 @@
  			os_info("%s\n", dir);
  			if (check_tmpfs(dir) >= 0)
  				goto done;
@@ -157,9 +159,16 @@ tempdir DIR is not on tmpfs", and the check fails.
  		dir = tmpfs_dirs[i];
 -		if (check_tmpfs(dir) >= 0)
 +		if (tmpfs_usable(dir) >= 0) {
-+			if (env_dir != NULL)
-+				os_warn("UML: the tempdir %s is not on tmpfs; the memory file goes to %s (tmpfs), because the host writeback of a file on a disk stalls the guest (uml_tmpdir=%s keeps it)\n",
-+					env_dir, dir, env_dir);
++			/*
++			 * os_warn() writes at most 255 bytes: give the
++			 * path a call of its own, so the line keeps its end.
++			 */
++			if (env_dir != NULL) {
++				os_warn("UML: the tempdir %s", env_dir);
++				os_warn(" is not on tmpfs; the memory file goes to %s (tmpfs)\n",
++					dir);
++				os_warn("UML: the host writeback of a memory file on a disk stalls the guest; uml_tmpdir=DIR forces a directory\n");
++			}
  			goto done;
 +		}
  	}
