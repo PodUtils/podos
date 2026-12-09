@@ -4760,30 +4760,73 @@ and image of `podos-20261209-1fe6766` also start Docker there (7 s and
 driver; iptables 1.8.11 (nf_tables) writes the DOCKER chains; `docker
 run` makes the bridge and the veth. The `epollctl add err` lines come
 also there, so they are not the cause. The fault is of the host class of
-the cloud container (a Firecracker guest, host kernel 6.18.44), where the
-temporary directory of the memory file was not a tmpfs.
+the cloud container (a Firecracker guest, host kernel 6.18.44).
+
+Measured on 2026-12-09 on the cloud container (4 vCPUs, `/tmp` and `/` on
+ext4, `/dev/shm` a 16 GB tmpfs, host `TMPDIR=/tmp`), `uml-smp-linux` of
+`podos-20261209-fdc1262` (`mem=2G seccomp=on ncpus=4`, a pipe console),
+one boot each: with `TMPDIR` on ext4 the kernel says "Warning: tempdir
+DIR is not on tmpfs", containerd starts at 6 s, and `docker.service` does
+not finish its start in 240 s; with `TMPDIR=/dev/shm` `docker.service`
+starts at 5 s. UML puts its memory file (`MAP_SHARED`) in the first of
+`TMPDIR`, `TMP` and `TEMP` that is set, also when it is not a tmpfs
+(`arch/um/os-Linux/mem.c`, `choose_tempdir()`), and the host writes back
+its dirty pages.
+
+The same day, the same kernel and image, `TMPDIR` on ext4, did not
+reproduce the stall: `docker.service` started at 4.3 to 4.5 s in 4 of 4
+boots, and at 5.5 s with `dd` writing 4 GiB beside it (host `Dirty` up to
+1.4 GB, no stall). With 4 busy host loops (`sh -c 'while :; do :; done'`)
+beside the guest, `docker.service` did not finish its start in 60 s:
+with the old kernel and the file on ext4 (containerd did not start), and
+with the kernel of patch `0034` and the file on `/dev/shm` (also with
+`uml_spin=0`). So host CPU contention is a cause that is measured; the
+memory file on a disk is not proven (T-075).
 
 ## Approach
 
-1. Boot agent-box under `uml-smp` with `systemd.log_level=debug`, start
-   `containerd` and `dockerd --debug` by hand, and find the step that
-   blocks; map the `epollctl` error to the UML driver (`arch/um/os-Linux/
-   irq.c`) and the host fd it adds.
-2. Compare with a Colab-type host and with the kvm rung.
-3. Fix it in the kernel config, a UML patch or the image; or document the
-   limit with the remedy.
+1. Patch `linux-7.3.7/0034` (each UML target): a tempdir from the
+   environment that is not on tmpfs is used only when no usable tmpfs
+   (no `noexec`, free space for `mem=`) is found; `uml_tmpdir=DIR` forces
+   a directory. This follows the reason of `choose_tempdir()` itself (the
+   host `vm.dirty_ratio`).
+2. The boot check runs each UML target with `TMPDIR` in the work
+   directory and requires the kernel-log line of the choice.
+3. Find why the guest stalls under host CPU contention (T-075).
 
 ## Prove
 
 ```sh
-# agent-box under uml-smp reaches running with docker.service active, and
-# docker run hello-world prints its text, on a cloud container
+# The boot check of each UML target passes with TMPDIR on a disk and
+# prints "the memory file goes to /dev/shm (tmpfs)".
+kernels/linux/build.sh uml-smp all; kernels/linux/build.sh uml all
+kernels/linux/build.sh uml-smp-bbr3 all
+# agent-box with TMPDIR on ext4: docker.service active in 30 s, and
+# graphical.target, under uml-smp and uml.
 ```
 
 ## Done
 
+2026-12-09, on the local branch `t063` (no release yet).
 
-Work in progress (2026-12-09), on branch `wip/t063-docker-uml`: `.wip/t063/` holds the console logs of agent-box under `uml-linux` and `uml-smp-linux` of `podos-20261209-1fe6766`. The lines `epollctl add err fd 1/3/8, Operation not permitted` name fd 1, the console of the test driver: a console that is not a pipe gives this error (T-055), so these lines may not be the cause. Next: a pipe console, `containerd` and `dockerd --debug` by hand, and the `check-config.sh` of moby against `uml-smp-config`.
+* Patch `linux-7.3.7/0034` in `uml.env`, `uml-smp.env`,
+  `uml-smp-bbr3.env`. `kernels/linux/boot/check.sh` gives the guest
+  `TMPDIR=WORKDIR/tmp` and requires the line of the choice (`tmpdir`).
+  `kernels/README.md` ("The memory file of a UML kernel") and
+  `images/README.md` say where the file goes.
+* `build.sh TARGET all` passed for `uml-smp` (boot check 7 s), `uml`
+  (20 s) and `uml-smp-bbr3` (6 s), with the final text of the patch. Each boot check printed `tmpdir: kernel log: UML:
+  the tempdir .../boot/TARGET/tmp is not on tmpfs; the memory file goes
+  to /dev/shm (tmpfs)`.
+* agent-box (the ext4 of `podos-20261209-fdc1262`, a sparse copy,
+  `mem=2G`, `TMPDIR` on ext4, a pipe console), the new kernels:
+  `uml-smp` (`seccomp=on ncpus=4`): `docker.service` and
+  `graphical.target` at 4.6 s (4.0 s and 4.1 s with earlier texts of the
+  patch); `uml` (ptrace): both at 14.2 s (15.5 s earlier).
+* `uml_tmpdir=DIR` with `DIR` on ext4: the kernel uses `DIR` and prints
+  "Warning: tempdir DIR is not on tmpfs".
+* Not proven: that the memory file on ext4 caused the stall of this
+  entry (above; T-075).
 
 
 # T-064: A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36)
@@ -5064,7 +5107,6 @@ Open: approach step 2 (the bench over several boots with the spread in
 the release asset) and step 3 (the residual system call cost per
 release) need the release workflow; the bench lines of each boot check
 already hold `syscall_getppid` and the pin state.
-
 
 # T-067: A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39)
 
@@ -5412,4 +5454,92 @@ three host mappings, and agent-box with Docker `running`. Patch number
 ```sh
 kernels/linux/build.sh uml-smp all       # the boot check passes
 UML_EXTRA=seccomp=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
+```
+
+
+
+# T-075: docker.service does not finish its start under UML when the host CPUs are busy
+
+**Source:** the T-063 measurements on a cloud container (2026-12-09)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+With 4 busy host loops on a 4-vCPU host, agent-box under `uml-smp`
+(`seccomp=on ncpus=4`, `mem=2G`) does not finish the start of
+`docker.service` in 60 s. On the idle host it starts in 4 to 5 s. A guest
+that is 50 times slower with the host CPUs shared 2 to 1 is not a fair
+share of the CPU.
+
+## Premise
+
+Measured on 2026-12-09 on the cloud container (Firecracker guest, host
+kernel 6.18.44), the ext4 of `podos-20261209-fdc1262`, one boot each,
+4 loops of `sh -c 'while :; do :; done'` beside the guest:
+
+* `uml-smp-linux` of the release, memory file on ext4: `docker.socket`
+  at 4.0 s, containerd does not start in 60 s.
+* `uml-smp` with patch `0034`, memory file on `/dev/shm` (tmpfs): docker
+  starts at 5.5 s and does not finish in 60 s; with `uml_spin=0` too
+  (containerd at 5.8 s). The kernel log says `UML CPU pinning: off`.
+
+Not measured: `ncpus=1` and `ncpus=2`, the `uml` (ptrace) kernel, which
+guest task waits, and whether the guest moves on after 60 s. The stall of
+T-063 (one boot, 240 s) can be this fault with other work on the host.
+
+## Approach
+
+1. Boot with the busy loops and `ncpus=1`, `2`, `4`; measure the time to
+   `docker.service` for each, and under `uml`.
+2. Read the host state of the UML threads and stubs during the stall
+   (`/proc/PID/task/*/stat`, `wchan`, `perf sched` if present) and the
+   guest state (`sysrq` through the console: `t`, `l`).
+3. Fix the kernel (the hand-off of patches `0017` and `0022`, the IPI of
+   `0015`, the timer) or document the limit with the remedy.
+
+## Prove
+
+```sh
+# With 4 busy host loops on a 4-vCPU host, agent-box under uml-smp
+# (ncpus=4) has docker.service active in at most 4 times the idle time.
+```
+
+
+# T-076: The words uml_spin= and uml_pin= go on to the init of the guest
+
+**Source:** the T-063 measurements (2026-12-09)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+With `uml_spin=0` on the command line, the kernel log of `uml-smp` says
+`Unknown kernel command line parameters "uml_spin=0", will be passed to
+user space.` The kernel uses the value, but init gets the word too.
+
+## Premise
+
+Read on 2026-12-09: `uml_spin_setup()` (patches `0017` and `0022`) and
+`uml_pin_setup()` (patch `0033`) in `arch/um/os-Linux/skas/process.c`
+return without `*add = 0`. `set_uml_dir()` and `uml_tmpdir=` (patch
+`0034`) set it.
+
+## Approach
+
+1. Set `*add = 0` in both setup functions, in the patch that adds each.
+2. The boot check gives `uml_spin=` and `uml_pin=` in `UML_EXTRA` once
+   and requires no `Unknown kernel command line parameters` line.
+
+## Prove
+
+```sh
+UML_EXTRA="uml_spin=0 uml_pin=0" kernels/linux/build.sh uml-smp boot
+# the console log has no line "Unknown kernel command line parameters"
 ```
