@@ -1,0 +1,125 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: x86_64: string instructions for clear_page, copy_page and user copies
+
+UML has no alternatives patching, so memset() and memcpy() always ran
+the fallback loops (memset_orig, memcpy_orig). Native x86 clears and
+copies a page with "rep stosq" and "rep movsq", and copies user memory
+with "rep movsb" on a CPU with ERMS. Now x86_64 UML does the same:
+clear_page() and copy_page() use "rep stosq" and "rep movsq"; a user
+copy or clear of 64 bytes or more uses "rep movsb" or "rep stosb" when
+the host CPU has ERMS (the flags that UML reads from the host at boot).
+
+Origin: GitHub #36 (p10). The report measured a cached read 12 percent
+and a pipe 14 percent faster.
+
+Review: the instructions change only RDI, RSI and RCX (and memory); the
+constraints name each of them. A copy below 64 bytes stays memcpy().
+
+Reproducer: kernels/linux/build.sh uml-smp all; compare the bench lines
+(fork_wait_64m, page_fault) with and without the patch.
+---
+ arch/um/include/asm/page.h    | 20 ++++++++++++++++++++
+ arch/um/kernel/skas/uaccess.c | 32 +++++++++++++++++++++++++++++---
+ 2 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/include/asm/page.h b/arch/um/include/asm/page.h
+index e348ff4..89c7559 100644
+--- a/arch/um/include/asm/page.h
++++ b/arch/um/include/asm/page.h
+@@ -23,8 +23,28 @@ struct page;
+  * These are used to make use of C type-checking..
+  */
+ 
++#ifdef CONFIG_X86_64
++/* As native x86 (clear_page_rep, copy_page): string instructions, not the
++ * memset/memcpy fallback loops UML runs without alternatives patching. */
++static inline void um_clear_page(void *page)
++{
++	unsigned long cnt = PAGE_SIZE / 8;
++
++	asm volatile("rep stosq" : "+D" (page), "+c" (cnt) : "a" (0UL) : "memory");
++}
++
++static inline void um_copy_page(void *to, const void *from)
++{
++	unsigned long cnt = PAGE_SIZE / 8;
++
++	asm volatile("rep movsq" : "+D" (to), "+S" (from), "+c" (cnt) : : "memory");
++}
++#define clear_page(page)	um_clear_page((void *)(page))
++#define copy_page(to,from)	um_copy_page((void *)(to), (const void *)(from))
++#else
+ #define clear_page(page)	memset((void *)(page), 0, PAGE_SIZE)
+ #define copy_page(to,from)	memcpy((void *)(to), (void *)(from), PAGE_SIZE)
++#endif
+ 
+ #define copy_user_page(to, from, vaddr, pg)	copy_page(to, from)
+ 
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+index caef1de..1507f4b 100644
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <linux/err.h>
++#include <asm/cpufeature.h>
+ #include <linux/highmem.h>
+ #include <linux/mm.h>
+ #include <linux/module.h>
+@@ -135,11 +136,36 @@ static long buffer_op(unsigned long addr, int len, int is_write,
+ 	return remain;
+ }
+ 
++#ifdef CONFIG_X86_64
++/*
++ * User copies as native x86 does them on a CPU with ERMS (copy_user_generic):
++ * rep movsb, which beats the memcpy fallback loop for all but tiny copies.
++ */
++static __always_inline void um_user_copy(void *to, const void *from, unsigned long len)
++{
++	if (len >= 64 && boot_cpu_has(X86_FEATURE_ERMS))
++		asm volatile("rep movsb" : "+D" (to), "+S" (from), "+c" (len) : : "memory");
++	else
++		memcpy(to, from, len);
++}
++
++static __always_inline void um_user_clear(void *to, unsigned long len)
++{
++	if (len >= 64 && boot_cpu_has(X86_FEATURE_ERMS))
++		asm volatile("rep stosb" : "+D" (to), "+c" (len) : "a" (0) : "memory");
++	else
++		memset(to, 0, len);
++}
++#else
++#define um_user_copy(to, from, len)	memcpy(to, from, len)
++#define um_user_clear(to, len)		memset(to, 0, len)
++#endif
++
+ static int copy_chunk_from_user(unsigned long from, int len, void *arg)
+ {
+ 	unsigned long *to_ptr = arg, to = *to_ptr;
+ 
+-	memcpy((void *) to, (void *) from, len);
++	um_user_copy((void *) to, (void *) from, len);
+ 	*to_ptr += len;
+ 	return 0;
+ }
+@@ -154,7 +180,7 @@ static int copy_chunk_to_user(unsigned long to, int len, void *arg)
+ {
+ 	unsigned long *from_ptr = arg, from = *from_ptr;
+ 
+-	memcpy((void *) to, (void *) from, len);
++	um_user_copy((void *) to, (void *) from, len);
+ 	*from_ptr += len;
+ 	return 0;
+ }
+@@ -196,7 +222,7 @@ EXPORT_SYMBOL(strncpy_from_user);
+ 
+ static int clear_chunk(unsigned long addr, int len, void *unused)
+ {
+-	memset((void *) addr, 0, len);
++	um_user_clear((void *) addr, len);
+ 	return 0;
+ }
+ 

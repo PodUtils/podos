@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// A memory check of the UML boot check (init.c reads it from /checks):
+// Two memory checks of the UML boot check (init.c reads them from /checks):
 //
 //   "maplimit PAGES S": a child process writes to PAGES anonymous pages
 //   with a free page between each two, then reads and writes each page
@@ -10,11 +10,21 @@
 //   process and map the pages again (patch linux-7.3.7/0027, T-064). The
 //   check fails when the child does not end in S seconds (a fault loop),
 //   ends on a signal (SIGSEGV) or reads a wrong value.
+//
+//   "ext4rw DEV N": mount the ext4 file system on DEV (check.sh makes it
+//   with mkfs.ext4 and metadata_csum), write N files, remove each second
+//   file, and unmount. The mount reads the checksums of e2fsprogs; then
+//   check.sh runs e2fsck on the image, which reads the checksums of the
+//   kernel. The crc32c of the kernel (SIMD with patch 0032) and the
+//   generic crc32c of e2fsprogs must agree.
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -92,3 +102,40 @@ int maplimit_check(long pages, int secs)
 	return 0;
 }
 
+// 0 when the ext4 file system on dev mounts, takes n files and unmounts.
+int ext4_check(const char *dev, int n)
+{
+	char path[64], data[512];
+	int i, fd, bad = 0;
+
+	mkdir("/dev", 0755);
+	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);	// EBUSY when mounted
+	mkdir("/mnt", 0755);
+	if (mount(dev, "/mnt", "ext4", 0, NULL) != 0) {
+		printf("podos-boot: ext4rw: mount %s: %s\n", dev, strerror(errno));
+		return 1;
+	}
+	mkdir("/mnt/d", 0755);
+	for (i = 0; i < n && !bad; i++) {
+		snprintf(path, sizeof(path), "/mnt/d/f%d", i);
+		memset(data, 'a' + i % 26, sizeof(data));
+		fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+		bad = fd < 0 || write(fd, data, sizeof(data)) != (ssize_t)sizeof(data);
+		if (fd >= 0)
+			close(fd);
+	}
+	for (i = 1; i < n && !bad; i += 2) {
+		snprintf(path, sizeof(path), "/mnt/d/f%d", i);
+		bad = unlink(path) != 0;
+	}
+	if (bad)
+		printf("podos-boot: ext4rw: %s: %s\n", path, strerror(errno));
+	sync();
+	if (umount("/mnt") != 0) {
+		printf("podos-boot: ext4rw: umount: %s\n", strerror(errno));
+		return 1;
+	}
+	if (!bad)
+		printf("podos-boot: ext4rw: %d files written, %d removed, unmounted\n", n, n / 2);
+	return bad;
+}

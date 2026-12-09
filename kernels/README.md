@@ -79,7 +79,7 @@ signed `SHA256SUMS` into `qemu.env`.
    driver that `/init` finds is built in. Then it prints `PODOS-BOOT-OK`
    and powers off. A
    UML target runs as a process with a list of its own (`/checks`: no
-   virtio, no THP) and moves packets on two transports: `vec0` on `bess`
+   virtio, THP `always`) and moves packets on two transports: `vec0` on `bess`
    and `vec1` on `tap` must each get an ICMP echo reply (below). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
    `/dev/kvm` appears. For `tcg-loongarch64`, QEMU adds a
@@ -186,10 +186,21 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   `0028`, each UML target). The check fails when the child does not end
   in 120 s (`UML_MAPLIMIT_S`) or ends on a signal. Without the patches the
   child gets `SIGSEGV` after about 65,520 writes; a release kernel of the
-  report looped on the fault. A host limit above 80,000 needs more than
-  the 512 MiB of the guest: the check skips, and `UML_MAPLIMIT=require`
+  report looped on the fault. A host limit above 80,000 needs more memory than
+  the guest has (1 GiB): the check skips, and `UML_MAPLIMIT=require`
   makes that a failure. The CI job of a UML target sets
   `vm.max_map_count` to 65530 (the Linux default) and requires the check.
+* `ext4rw /dev/ubda 2000` (T-065): `check.sh` makes a 64 MiB ext4 with
+  `metadata_csum` (`mkfs.ext4` of the host) and gives it to UML as
+  `ubd0`. The guest mounts it (the kernel reads the checksums of
+  e2fsprogs), writes 2,000 files, removes 1,000 and unmounts. Then
+  `e2fsck -fn` of the host must find no fault (e2fsprogs reads the
+  checksums of the kernel). The crc32c of the kernel is the SIMD code of
+  patch `linux-7.3.7/0032`. Without `mkfs.ext4` and `e2fsck` the check
+  skips.
+
+The guest of the check has 1 GiB (`mem=1G`): Linux turns THP off in a
+guest with less than 512 MiB of RAM.
 
 `UML_EXTRA` adds words to the UML command line of the check, for example
 `UML_EXTRA=vdso_hostclock=off` or `UML_EXTRA=uml_spin=0`.
@@ -267,6 +278,53 @@ With `uml_spin=0` the system call of `uml-smp` costs 30.0 us and
 `fork`+`exec` 1.0 ms: on this host most of the gain of the system call
 comes from the spin. With `vdso_hostclock=off`, `clock_gettime` costs
 4.7 us, as the system call.
+
+Each UML target carries the compute series of GitHub #36 (T-065):
+`0029` (p10: `rep stosq` and `rep movsq` for pages, `rep movsb` for user
+copies with ERMS), `0030` (p11: THP, a 2 MiB leaf is one host mapping),
+`0031` (p12: `-mcmodel=small` for a static UML without modules) and
+`0032` (p14: the x86 SIMD code of `lib/crc` and `lib/crypto`;
+`kernel_fpu_begin()` disables preemption). `uml.config` sets
+`CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y`. p13 (Clang LTO) is not taken:
+the report measured no gain.
+
+Notes for users of a UML kernel:
+
+* Put the memory file of UML on a tmpfs mounted with `huge=always`, then
+  the host can back each 2 MiB of the guest with a huge page. UML makes
+  the file in `TMPDIR` (else `/dev/shm`, else `/tmp`):
+  `mount -t tmpfs -o huge=always,size=SIZE tmpfs DIR` as root, then start
+  UML with `TMPDIR=DIR`. Give SIZE at least the `mem=` of the guest.
+* Each guest page that is not next to its neighbour in guest memory is
+  a host mapping of its own. A guest with a large scattered working set
+  can pass the host `vm.max_map_count` (65530 by default). Then the
+  kernel evicts the host mappings of the process and maps the pages
+  again (patch `0027`, T-064): the guest goes on, but slowly. THP (2 MiB
+  mappings) keeps most guests below the limit. On a host where you are
+  root you can also raise it: `sysctl -w vm.max_map_count=1048576`.
+  A container cannot change it.
+
+Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18, other
+sessions' work on the host), the median of 3 alternated boot checks
+(`check.sh` of T-065 for both), before (main at `48fd9ea`) and after
+patches `0027` to `0032`, the memory file in `/tmp` (ext4):
+
+| Per operation | `uml-smp` before | `uml-smp` after | `uml` before | `uml` after |
+| --- | --- | --- | --- | --- |
+| system call (`getppid`) | 4.9 us | 5.5 us | 32.9 us | 31.5 us |
+| page fault | 9.1 us | 8.8 us | 99.7 us | 102.3 us |
+| `fork`+`wait` | 0.29 ms | 0.29 ms | 1.28 ms | 1.27 ms |
+| `fork`+`exec` | 0.48 ms | 0.44 ms | 2.10 ms | 2.17 ms |
+| first touch of a page (64 MiB) | 13.0 us | 3.4 us | 104.3 us | 3.5 us |
+| `fork`+`wait`, 64 MiB heap | 1.84 ms | 0.36 ms | 2.07 ms | 1.36 ms |
+| pointer chase, 64 MiB | 203 ns | 211 ns | 191 ns | 201 ns |
+
+With the memory file on a `huge=always` tmpfs (`uml-smp`, 3 runs): first
+touch 1.4 to 2.7 us, `fork`+`wait` of 64 MiB 0.31 to 0.37 ms, pointer
+chase 187 to 195 ns (before: 203 to 211 ns). This host is a virtual
+machine; the report saw the pointer chase drop from 131 ns to 55 ns on
+its host. The system call varies by 2x from run to run on this host
+(the spin of `0017` and `0022`, T-066).
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the
@@ -493,7 +551,7 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
-| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups, namespaces, seccomp, Landlock) |
+| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups, namespaces, seccomp, Landlock), THP `always` (patch `linux-7.3.7/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |

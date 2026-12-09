@@ -1,0 +1,399 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: x86_64: transparent huge pages (PMD THP, mTHP, large folios)
+
+A PMD with _PAGE_PSE is a 2 MiB leaf. Its guest memory is physically
+contiguous, so the TLB sync maps the 2 MiB with one host mmap() of the
+physical memory file. When that file is on a tmpfs mounted with
+huge=always, the host can back it with a huge page too. The fault
+handler and the page lookup of the user copies accept a huge PMD.
+x86_64 UML now selects HAVE_ARCH_TRANSPARENT_HUGEPAGE.
+
+Origin: GitHub #36 (p11). The report measured, with
+transparent_hugepage=always and the memory file on a huge=always tmpfs,
+the first touch of a page 10.8 us to 1.5 us, a fork of a process with a
+64 MiB heap 1.7 ms to 0.3 ms, and a pointer chase of 64 MiB 131 ns to
+55 ns. podos changes: the set_ptes() hunk of p11 is not here (patch
+0024 has the same fix); the select is in UML_X86 ("if 64BIT"), so that
+the patch applies to uml, which does not take patch 0023.
+
+Review: a huge PMD that is PROT_NONE or invalidated (pmdp_invalidate())
+stays pmd_present() and gives a host munmap(). An old huge PMD gives no
+host access, a clean one no write access (as patch 0021 does for a PTE).
+pmd_same() ignores _PAGE_NEEDSYNC.
+
+Reproducer: kernels/linux/build.sh uml-smp all and uml all with
+CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y (uml.config). The bench line "thp
+always" shows the mode; first_touch_64m and fork_wait_64m drop.
+---
+ arch/um/include/asm/pgtable.h | 117 +++++++++++++++++++++++++++++++++-
+ arch/um/kernel/skas/uaccess.c |  75 ++++++++++++++++------
+ arch/um/kernel/tlb.c          |  42 +++++++++++-
+ arch/um/kernel/trap.c         |   2 +
+ arch/x86/um/Kconfig           |   1 +
+ 5 files changed, 214 insertions(+), 23 deletions(-)
+
+diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
+index dc429b7..0e77f7a 100644
+--- a/arch/um/include/asm/pgtable.h
++++ b/arch/um/include/asm/pgtable.h
+@@ -23,6 +23,8 @@
+ 
+ /* We borrow bit 10 to store the exclusive marker in swap PTEs. */
+ #define _PAGE_SWP_EXCLUSIVE	0x400
++/* in a PMD: a huge leaf (2 MiB), not a pointer to a page table */
++#define _PAGE_PSE	0x200
+ 
+ #if CONFIG_PGTABLE_LEVELS == 4
+ #include <asm/pgtable-4level.h>
+@@ -76,7 +78,8 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
+ #define pmd_none(x)	(!((unsigned long)pmd_val(x) & ~_PAGE_NEEDSYNC))
+ #define	pmd_bad(x)	((pmd_val(x) & (~PAGE_MASK & ~_PAGE_USER)) != _KERNPG_TABLE)
+ 
+-#define pmd_present(x)	(pmd_val(x) & _PAGE_PRESENT)
++/* a huge leaf is present while PROT_NONE or invalidated (pmdp_invalidate) too */
++#define pmd_present(x)	(pmd_val(x) & (_PAGE_PRESENT | _PAGE_PROTNONE | _PAGE_PSE))
+ #define pmd_clear(xp)	do { pmd_val(*(xp)) = _PAGE_NEEDSYNC; } while (0)
+ 
+ #define pmd_needsync(x)   (pmd_val(x) & _PAGE_NEEDSYNC)
+@@ -248,6 +251,118 @@ static inline void set_ptes(struct mm_struct *mm, unsigned long addr,
+ 	um_tlb_mark_sync(mm, addr, addr + length);
+ }
+ 
++#define pmd_leaf(pmd)	((pmd_val(pmd) & _PAGE_PSE) && pmd_present(pmd))
++
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++static inline int pmd_trans_huge(pmd_t pmd)
++{
++	return !!(pmd_val(pmd) & _PAGE_PSE);
++}
++
++static inline int has_transparent_hugepage(void)
++{
++	return 1;
++}
++#define has_transparent_hugepage has_transparent_hugepage
++
++static inline int pmd_young(pmd_t pmd)
++{
++	return !!(pmd_val(pmd) & _PAGE_ACCESSED);
++}
++#define pmd_young pmd_young
++
++static inline int pmd_dirty(pmd_t pmd)
++{
++	return !!(pmd_val(pmd) & _PAGE_DIRTY);
++}
++#define pmd_dirty pmd_dirty
++
++static inline int pmd_write(pmd_t pmd)
++{
++	return (pmd_val(pmd) & _PAGE_RW) && !(pmd_val(pmd) & _PAGE_PROTNONE);
++}
++#define pmd_write pmd_write
++
++static inline pmd_t pmd_mkold(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) & ~_PAGE_ACCESSED);
++}
++
++static inline pmd_t pmd_mkyoung(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) | _PAGE_ACCESSED);
++}
++
++static inline pmd_t pmd_mkclean(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) & ~_PAGE_DIRTY);
++}
++
++static inline pmd_t pmd_mkdirty(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) | _PAGE_DIRTY);
++}
++
++static inline pmd_t pmd_wrprotect(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) & ~_PAGE_RW);
++}
++
++static inline pmd_t pmd_mkwrite_novma(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) | _PAGE_RW);
++}
++
++static inline pmd_t pmd_mkhuge(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) | _PAGE_PSE);
++}
++
++static inline pmd_t pmd_mkinvalid(pmd_t pmd)
++{
++	return __pmd(pmd_val(pmd) & ~(_PAGE_PRESENT | _PAGE_PROTNONE));
++}
++
++static inline pmd_t pmd_modify(pmd_t pmd, pgprot_t newprot)
++{
++	return __pmd((pmd_val(pmd) & (_PAGE_CHG_MASK | _PAGE_PSE)) | pgprot_val(newprot));
++}
++
++static inline pgprot_t pmd_pgprot(pmd_t pmd)
++{
++	return __pgprot(pmd_val(pmd) & ~(PAGE_MASK | _PAGE_PSE | _PAGE_NEEDSYNC));
++}
++#define pmd_pgprot pmd_pgprot
++
++#define __HAVE_ARCH_PMD_SAME
++static inline int pmd_same(pmd_t pmd_a, pmd_t pmd_b)
++{
++	return !((pmd_val(pmd_a) ^ pmd_val(pmd_b)) & ~_PAGE_NEEDSYNC);
++}
++
++static inline void set_pmd_at(struct mm_struct *mm, unsigned long addr,
++			      pmd_t *pmdp, pmd_t pmd)
++{
++	*pmdp = __pmd(pmd_val(pmd) | _PAGE_NEEDSYNC);
++	um_tlb_mark_sync(mm, addr & PMD_MASK, (addr & PMD_MASK) + PMD_SIZE);
++}
++
++#define update_mmu_cache_pmd(vma, addr, pmd) do { } while (0)
++
++static inline pmd_t pmdp_establish(struct vm_area_struct *vma,
++				   unsigned long address, pmd_t *pmdp, pmd_t pmd)
++{
++	pmd_t old = *pmdp;
++
++	set_pmd_at(vma->vm_mm, address, pmdp, pmd);
++	return old;
++}
++
++#define HPAGE_SHIFT	PMD_SHIFT
++#define HPAGE_SIZE	(_AC(1, UL) << HPAGE_SHIFT)
++#define HPAGE_MASK	(~(HPAGE_SIZE - 1))
++#endif /* CONFIG_TRANSPARENT_HUGEPAGE */
++
+ #define __HAVE_ARCH_PTE_SAME
+ static inline int pte_same(pte_t pte_a, pte_t pte_b)
+ {
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+index 1507f4b..bc49d3e 100644
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -38,42 +38,79 @@ pte_t *virt_to_pte(struct mm_struct *mm, unsigned long addr)
+ 		return NULL;
+ 
+ 	pmd = pmd_offset(pud, addr);
+-	if (!pmd_present(*pmd))
++	if (!pmd_present(*pmd) || (pmd_val(*pmd) & _PAGE_PSE))
+ 		return NULL;
+ 
+ 	return pte_offset_kernel(pmd, addr);
+ }
+ 
+-static pte_t *maybe_map(unsigned long virt, int is_write)
++/*
++ * The page that addr maps to in the current MM, if it is mapped (and
++ * writable, for a write); a page of a huge PMD too.
++ */
++static struct page *user_page(unsigned long addr, int is_write)
+ {
+-	pte_t *pte = virt_to_pte(current->mm, virt);
++	struct mm_struct *mm = current->mm;
++	pgd_t *pgd;
++	p4d_t *p4d;
++	pud_t *pud;
++	pmd_t *pmd;
++	pte_t *pte;
++
++	if (mm == NULL)
++		return NULL;
++	pgd = pgd_offset(mm, addr);
++	if (!pgd_present(*pgd))
++		return NULL;
++	p4d = p4d_offset(pgd, addr);
++	if (!p4d_present(*p4d))
++		return NULL;
++	pud = pud_offset(p4d, addr);
++	if (!pud_present(*pud))
++		return NULL;
++	pmd = pmd_offset(pud, addr);
++	if (!pmd_present(*pmd))
++		return NULL;
++
++	if (pmd_val(*pmd) & _PAGE_PSE) {
++		pte_t huge = __pte(pmd_val(*pmd));
++
++		if (!(pmd_val(*pmd) & _PAGE_PRESENT) || (is_write && !pte_write(huge)))
++			return NULL;
++		return pfn_to_page(pmd_pfn(*pmd) + ((addr & ~PMD_MASK) >> PAGE_SHIFT));
++	}
++
++	pte = pte_offset_kernel(pmd, addr);
++	if (!pte_present(*pte) || (is_write && !pte_write(*pte)))
++		return NULL;
++	return pte_page(*pte);
++}
++
++static struct page *maybe_map(unsigned long virt, int is_write)
++{
++	struct page *page = user_page(virt, is_write);
+ 	int err, dummy_code;
+ 
+-	if ((pte == NULL) || !pte_present(*pte) ||
+-	    (is_write && !pte_write(*pte))) {
++	if (page == NULL) {
+ 		err = handle_page_fault(virt, 0, is_write, 1, &dummy_code);
+ 		if (err)
+ 			return NULL;
+-		pte = virt_to_pte(current->mm, virt);
++		page = user_page(virt, is_write);
+ 	}
+-	if (!pte_present(*pte))
+-		pte = NULL;
+ 
+-	return pte;
++	return page;
+ }
+ 
+ static int do_op_one_page(unsigned long addr, int len, int is_write,
+ 		 int (*op)(unsigned long addr, int len, void *arg), void *arg)
+ {
+ 	struct page *page;
+-	pte_t *pte;
+ 	int n;
+ 
+-	pte = maybe_map(addr, is_write);
+-	if (pte == NULL)
++	page = maybe_map(addr, is_write);
++	if (page == NULL)
+ 		return -1;
+ 
+-	page = pte_page(*pte);
+ #ifdef CONFIG_64BIT
+ 	pagefault_disable();
+ 	addr = (unsigned long) page_address(page) +
+@@ -279,17 +316,15 @@ int arch_futex_atomic_op_inuser(int op, u32 oparg, int *oval, u32 __user *uaddr)
+ 	int oldval, ret;
+ 	struct page *page;
+ 	unsigned long addr = (unsigned long) uaddr;
+-	pte_t *pte;
+ 
+ 	ret = -EFAULT;
+ 	if (!access_ok(uaddr, sizeof(*uaddr)))
+ 		return -EFAULT;
+ 	preempt_disable();
+-	pte = maybe_map(addr, 1);
+-	if (pte == NULL)
++	page = maybe_map(addr, 1);
++	if (page == NULL)
+ 		goto out_inuser;
+ 
+-	page = pte_page(*pte);
+ #ifdef CONFIG_64BIT
+ 	pagefault_disable();
+ 	addr = (unsigned long) page_address(page) +
+@@ -357,18 +392,16 @@ int futex_atomic_cmpxchg_inatomic(u32 *uval, u32 __user *uaddr,
+ 			      u32 oldval, u32 newval)
+ {
+ 	struct page *page;
+-	pte_t *pte;
+ 	int ret = -EFAULT;
+ 
+ 	if (!access_ok(uaddr, sizeof(*uaddr)))
+ 		return -EFAULT;
+ 
+ 	preempt_disable();
+-	pte = maybe_map((unsigned long) uaddr, 1);
+-	if (pte == NULL)
++	page = maybe_map((unsigned long) uaddr, 1);
++	if (page == NULL)
+ 		goto out_inatomic;
+ 
+-	page = pte_page(*pte);
+ #ifdef CONFIG_64BIT
+ 	pagefault_disable();
+ 	uaddr = page_address(page) + (((unsigned long) uaddr) & ~PAGE_MASK);
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index a0f968c..2f8a786 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -101,6 +101,41 @@ static inline int update_pte_range(pmd_t *pmd, unsigned long addr,
+ 	return ret;
+ }
+ 
++/*
++ * A huge PMD: its 2 MiB of guest memory are physically contiguous, so the
++ * part [addr, end) is one host mapping (or one unmap).
++ */
++static inline int update_huge_pmd(pmd_t *pmd, unsigned long addr,
++				  unsigned long end, struct vm_ops *ops)
++{
++	unsigned long v = pmd_val(*pmd);
++	unsigned long phys = (v & PMD_MASK) + (addr & ~PMD_MASK);
++	pte_t huge = __pte(v);
++	__u64 offset;
++	int fd, r, w, x, prot;
++
++	if (!(v & _PAGE_PRESENT))	/* PROT_NONE, or invalidated */
++		return ops->unmap(ops->mm_idp, addr, end - addr);
++
++	r = pte_read(huge);
++	w = pte_write(huge);
++	x = pte_exec(huge);
++	if (!pte_young(huge)) {
++		r = 0;
++		w = 0;
++		x = 0;
++	} else if (!pte_dirty(huge)) {
++		w = 0;
++	}
++	prot = (r ? UM_PROT_READ : 0) | (w ? UM_PROT_WRITE : 0) |
++	       (x ? UM_PROT_EXEC : 0);
++	if (!prot)
++		return ops->unmap(ops->mm_idp, addr, end - addr);
++
++	fd = phys_mapping(phys, &offset);
++	return ops->mmap(ops->mm_idp, addr, end - addr, prot, fd, offset);
++}
++
+ static inline int update_pmd_range(pud_t *pud, unsigned long addr,
+ 				   unsigned long end,
+ 				   struct vm_ops *ops)
+@@ -112,7 +147,12 @@ static inline int update_pmd_range(pud_t *pud, unsigned long addr,
+ 	pmd = pmd_offset(pud, addr);
+ 	do {
+ 		next = pmd_addr_end(addr, end);
+-		if (!pmd_present(*pmd)) {
++		if (pmd_val(*pmd) & _PAGE_PSE) {
++			if (pmd_needsync(*pmd)) {
++				ret = update_huge_pmd(pmd, addr, next, ops);
++				pmd_mkuptodate(*pmd);
++			}
++		} else if (!pmd_present(*pmd)) {
+ 			if (pmd_needsync(*pmd)) {
+ 				ret = ops->unmap(ops->mm_idp, addr,
+ 						 next - addr);
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index 58b093e..c91b8ad 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -240,6 +240,8 @@ retry:
+ 		}
+ 
+ 		pmd = pmd_off(mm, address);
++		if (pmd_leaf(*pmd))	/* a huge page now maps the address */
++			break;
+ 		pte = pte_offset_kernel(pmd, address);
+ 	} while (!pte_present(*pte));
+ 	err = 0;
+diff --git a/arch/x86/um/Kconfig b/arch/x86/um/Kconfig
+index 82baac8..4eff01d 100644
+--- a/arch/x86/um/Kconfig
++++ b/arch/x86/um/Kconfig
+@@ -14,6 +14,7 @@ config UML_X86
+ 	select DCACHE_WORD_ACCESS
+ 	select HAVE_EFFICIENT_UNALIGNED_ACCESS
+ 	select UML_SUBARCH_SUPPORTS_SMP if X86_CX8
++	select HAVE_ARCH_TRANSPARENT_HUGEPAGE if 64BIT
+ 
+ config 64BIT
+ 	bool "64-bit kernel" if "$(SUBARCH)" = "x86"

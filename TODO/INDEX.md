@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**66 entries: 9 open, 5 partial, 0 blocked, 52 done.**
+**66 entries: 8 open, 6 partial, 0 blocked, 52 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 22 | 24 |
-| P2 | 3 | 3 | 0 | 24 | 30 |
+| P2 | 2 | 4 | 0 | 24 | 30 |
 | P3 | 6 | 0 | 0 | 6 | 12 |
-| **All** | 9 | 5 | 0 | 52 | 66 |
+| **All** | 8 | 6 | 0 | 52 | 66 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -104,5 +104,5 @@ There is no `XL`: split larger work into two entries.
 | [T-062](core.md) | P2 | M | M1 | defect | done | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |
 | [T-063](core.md) | P2 | M | M2 | defect | partial | docker.service does not finish its start under UML on a cloud container |
 | [T-064](core.md) | P1 | S | M1 | defect | partial | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
-| [T-065](core.md) | P2 | M | M1 | feature | open | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
+| [T-065](core.md) | P2 | M | M1 | feature | partial | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | open | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |

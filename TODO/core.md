@@ -4858,7 +4858,7 @@ work on the host):
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4912,6 +4912,56 @@ tmpfs for host huge pages. Not measured on this host: each number.
 kernels/linux/build.sh uml-smp all   # boot check: vdso, bench, crc32c agreement
 kernels/linux/build.sh uml all
 ```
+
+## Done
+
+2026-12-09, on the local branch `uml64` (no release yet).
+
+* Patches `linux-7.3.7/0029` (p10), `0030` (p11), `0031` (p12) and
+  `0032` (p14), each with a podos header, for `uml`, `uml-smp` and
+  `uml-smp-bbr3`. p13 is not taken. `uml.config` sets
+  `CONFIG_TRANSPARENT_HUGEPAGE=y` and `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y`.
+* `uml` takes each of them: `0030` puts its `select
+  HAVE_ARCH_TRANSPARENT_HUGEPAGE if 64BIT` in `UML_X86` instead of
+  `X86_64`, whose context in p11 holds the select lines of `0023`. The
+  `set_ptes()` hunk of p11 is not there (`0024`). The `uml` boot check
+  passes (ptrace mode with THP, the stub filter of `0026`).
+* Review of p14: kernel FPU use needs no save of guest state (the guest
+  FPU state is in the stub processes; an interrupt is a host signal, and
+  the host saves the vector registers around it). A task switch of UML
+  does not save them: `kernel_fpu_begin()` now disables preemption (the
+  targets use `PREEMPT_VOLUNTARY`, so this is for a later
+  `CONFIG_PREEMPT`). Also fixed: the SPDX line stays the first line of
+  the two Makefiles. `CONFIG_CRC32_ARCH`, `CRC_OPTIMIZATIONS`,
+  `CRYPTO_LIB_SHA256_ARCH` and `CRYPTO_LIB_CHACHA_ARCH` are `y` in the
+  `.config` of both targets; the host CPU has `sse4_2`, `pclmulqdq`,
+  `avx2` and `erms`.
+* `bench.c`: the THP mode, `first_touch_64m`, `fork_wait_64m` and
+  `pointer_chase_64m`. Boot check `ext4rw` (`umlmem.c`, `check.sh`): an
+  ext4 with `metadata_csum` from `mkfs.ext4` of the host, written by the
+  guest, then `e2fsck -fn` of the host: the crc32c agreement in both
+  directions. The UML targets now check THP `[always]`.
+* Finding, fixed in `check.sh`: Linux turns THP off in a guest with
+  less than 512 MiB of RAM (`hugepage_init()`); the boot check gave
+  `mem=512M` (499,264 KiB) and read `[never]`. The check now gives
+  `mem=1G`.
+* User notes (tmpfs `huge=always` and `TMPDIR`, the host
+  `vm.max_map_count`) and the measured table: `kernels/README.md`.
+
+Proof on this host (4 vCPUs, host kernel 6.18, other sessions' work on
+the host): `build.sh uml all` passes ("ext4rw: e2fsck -fn of the host
+finds no fault", maplimit 12763 ms, pass in 20 s); `build.sh uml-smp
+all` passed after the `mem=1G` fix (`build.sh uml-smp boot`: "thp
+always", ext4rw, maplimit 1156 ms, pass in 6 s). The median of 3
+alternated boot checks, before (main at `48fd9ea`) and after:
+`uml-smp` first touch 13.0 us to 3.4 us, `fork`+`wait` of a 64 MiB
+process 1.84 ms to 0.36 ms, pointer chase 203 ns to 211 ns, system call
+4.9 us to 5.5 us (run spread 3.8 to 5.7 us); `uml` first touch 104.3 us
+to 3.5 us, `fork`+`wait` of 64 MiB 2.07 ms to 1.36 ms, the rest within
+the spread. With the memory file on a `huge=always` tmpfs the first
+touch of `uml-smp` is 1.4 to 2.7 us, but the pointer chase stays 187 to
+195 ns: this host is a virtual machine. Not measured: the ext4 metadata
+numbers of the report, and the cost of `0031` alone.
 
 
 # T-066: Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36)

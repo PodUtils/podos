@@ -1,0 +1,41 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: x86_64: the small code model for a static UML without modules
+
+x86_64 UML builds with -mcmodel=large, so each call of the kernel is a
+movabs and an indirect call (121,242 of them). A static UML without
+modules is linked at 0x60000000, below 2 GiB, and reaches guest memory
+and vmalloc space only through pointers. Then -mcmodel=small works, and
+the calls are direct (2,062 indirect calls stay).
+
+Origin: GitHub #36 (p12). The report measured kernel paths 4 to 11
+percent faster.
+
+Review: the condition is CONFIG_STATIC_LINK=y and CONFIG_MODULES unset
+(each podos UML target). A dynamic UML or one with modules keeps the
+large model.
+
+Reproducer: kernels/linux/build.sh uml-smp all; the boot check passes.
+---
+ arch/um/Makefile | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/arch/um/Makefile b/arch/um/Makefile
+index 937639e..e0f0c25 100644
+--- a/arch/um/Makefile
++++ b/arch/um/Makefile
+@@ -31,8 +31,15 @@ ifneq ($(filter $(SUBARCH),x86 x86_64 i386),)
+ endif
+ 
+ ifdef CONFIG_64BIT
++# A static UML without modules lies below 2 GiB (linked at 0x60000000; guest
++# memory and vmalloc are reached through pointers only): the small code model
++# then works, and calls are direct instead of movabs + indirect call.
++ifeq ($(CONFIG_STATIC_LINK)$(CONFIG_MODULES),y)
++	KBUILD_CFLAGS += -mcmodel=small
++else
+ 	KBUILD_CFLAGS += -mcmodel=large
+ endif
++endif
+ 
+ HOST_DIR := arch/$(HEADER_ARCH)
+ 
