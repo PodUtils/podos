@@ -3,7 +3,7 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-09)
+## Current state (2026-12-09, later)
 
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
@@ -19,18 +19,19 @@ immediately.
   arch, not a part of the default image.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
-* Branches `wip/t062-stub-filter` and `wip/t063-docker-uml` hold the
-  unfinished work of T-062 (a draft host seccomp filter of the ptrace
-  stub) and T-063 (console logs of the Docker diagnosis under UML). Each
-  has a `.wip/T-NNN/README.md` with the next step. Merge the work onto
-  `main` when it is done; do not merge the `.wip/` files. Older `wip/`
-  branches are gone.
+* Branch `wip/t063-docker-uml` holds the unfinished work of T-063 (console
+  logs of the Docker diagnosis under UML) with a `.wip/T-063/README.md`.
+  Merge the work onto `main` when it is done; do not merge the `.wip/`
+  files. `wip/t062-stub-filter` is merged into `main` (T-062 done); it
+  can be deleted.
 * Releases (`release.yml`), newest first:
-  * Run 48261428796 (main at `fdc1262`) was queued when the session of
-    2026-12-09 ended: the UML series of T-058, the SIGTERM fix of T-059,
-    and patch 0025 of T-061.
-  * `podos-20261209-1fe6766`: the latest release of GitHub (call C6),
-    the first with `release-index.json` (T-044, T-046).
+  * `podos-20261209-fdc1262` (run 48261428796): the latest release of
+    GitHub. The UML series of T-058, the SIGTERM fix of T-059 and patch
+    0025 of T-061, with the bench assets `uml*-bench.txt`.
+    `scripts/verify-release.sh TAG --all --hypervisors` passes (cosign
+    v3.1.6 from the sigstore release, checked with its checksum file).
+  * `podos-20261209-1fe6766`: the first release of GitHub (call C6)
+    that is the latest release, the first with `release-index.json` (T-044, T-046).
     `pod-release verify --repo PodUtils/podos --branch main --commit SHA
     DIR release-index.json` of podcrates v0.91.0 passes on it.
   * `podos-20261209-ab843ee`: T-040 (the same headers bytes in CI and on
@@ -89,24 +90,23 @@ issue addressed to podos, with its state and who owes what.
 | #26 | COORD-012: the signer at main; ask 3: `pod_release::manifest` reads the image and set manifests (to podcrates) | T-044 to T-046 (done) |
 | #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
 | #35 | COORD-015: `host-loopback`, the answer to `podvm#795` (to podvm) | T-052 (done) |
-| #36 | uml-smp: the seccomp-mode overhead series | T-058 |
-| #37 | An SMP UML hangs on SIGTERM | T-059 |
+| #36 | uml-smp: the seccomp-mode overhead series, and the patches p10 to p16 | T-058 (done), T-064, T-065, T-066 |
 
 ## Next steps (in this order)
 
 1. Answer each new ask of a sibling first. Close #2, #7, #14, #31 and #35
    when podvm closes `PodUtils/podvm#717`, `#739`, `#750`, `#790` and
    `#795`; amend #5 for each sibling answer.
-2. When run 48261428796 ends: run `scripts/verify-release.sh TAG --all
-   --hypervisors` on the new release. Check in the kernels job logs the
-   boot check lines of `uml-smp` (the `vdso` check and the bench) and of
-   `uml` (the `idle` and `stubfd` check). Then close T-058, T-059 and
-   T-061, and #36 and #37. If the run failed, read the failed job log; a
-   short fault of an upstream host can need `rerun-failed-jobs`.
-3. T-062 (`wip/t062-stub-filter`): finish the host seccomp filter of the
-   ptrace stub as patch 0026 for `uml`.
+2. T-064, T-065 and T-066: the patches p10 to p16 of GitHub #36 (the
+   livelock at the host `vm.max_map_count`, the compute series and THP,
+   the CPU pairing `uml_pin`). Patch 0026 (T-062) is the last patch
+   number in use.
+3. Then a release (it carries 0026 and the series); verify it with
+   `scripts/verify-release.sh TAG --all --hypervisors`.
 4. T-063 (`wip/t063-docker-uml`): find why `docker.service` does not
-   finish its start under UML on a cloud container.
+   finish its start under UML on a cloud container. The `uml-smp` config
+   did not change between the release that ran Docker on Colab and the
+   release that does not (the entry).
 5. T-060 (the vDSO of the host clock for `uml`). T-020, T-026, T-032,
    T-036, T-038 and T-049 wait for their start conditions
    (`TODO/PROGRESS.md`).
@@ -117,7 +117,8 @@ issue addressed to podos, with its state and who owes what.
    keep it on a local branch and push it after the run. The scratchpad is
    shared between workers: each worker uses its own subdirectory. A
    container restart stops the background commands and monitors of the
-   session: start them again.
+   session: start them again. The gate needs `shellcheck`; a kernel build
+   needs the host packages of `kernels/README.md`.
 
 Local build trees (`.work/linux`, `.work/lkl` and `.work/hypervisors`) use
 about 40 GB. When the disk is low, remove `.work/lkl` and

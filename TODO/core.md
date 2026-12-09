@@ -4231,7 +4231,7 @@ worktree with the new digests, and `watch.py --self-test` and
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4390,7 +4390,14 @@ ext4 of `podos-20261209-1fe6766` boots on the new `uml-smp`
 (`ncpus=4 seccomp=on`) to `multi-user.target` in 4.9 s with 0 failed
 units.
 
-Open: a release that runs these checks and keeps `uml-smp-bench.txt`.
+Release `podos-20261209-fdc1262` (run 48261428796) proves it: the kernels jobs
+of `uml-smp`, `uml-smp-bbr3` and `uml` pass the `vdso` check, and the
+release keeps `uml-smp-bench.txt`, `uml-smp-bbr3-bench.txt` and
+`uml-bench.txt`. CI numbers of `uml-smp` (4 host CPUs): system call
+3124 ns, `clock_gettime` 52 ns (the host vDSO, no trap), page fault
+6276 ns, `fork`+`wait` 0.15 ms, `fork`+`exec` 0.31 ms. `uml`: system
+call 16361 ns, `clock_gettime` 15400 ns (a system call). GitHub #36
+stays open for T-064, T-065 and T-066.
 
 # T-059: An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37)
 
@@ -4399,7 +4406,7 @@ Open: a release that runs these checks and keeps `uml-smp-bench.txt`.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4473,7 +4480,11 @@ On the 30 s path the umid directory stays (its removal is an exitcall).
 Dead stubs of that path and of a second signal stay zombies until PID 1
 of the host namespace reaps them.
 
-Open: a release that carries `0013`.
+Release `podos-20261209-fdc1262` carries `0013`. Its `uml-smp-linux`, booted on a
+4-vCPU host with `mem=512M ncpus=4 seccomp=on` and the idle initramfs,
+exits 1.0 s after SIGTERM in 3 of 3 runs, with no UML process left. The
+`uml-smp-linux` of `podos-20261209-1fe6766` on the same host is still
+alive 20 s after SIGTERM.
 
 # T-060: The vDSO with the host clock for uml (ptrace mode)
 
@@ -4527,7 +4538,7 @@ UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml BUILT-linux WORK ZI
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4600,9 +4611,10 @@ Measured on 2026-12-09 on one host (4 vCPUs, another UML guest running):
   32.8 us and 34.3 us. The spread of the runs (page fault 99.9 to
   129.9 us) is larger than the difference: no cost shows on this host.
 
-Open: a release that runs the `idle` check on `uml`. T-062 holds the
-path that stays: the stub and guest pages are shared mappings of the
-memory file, which a host system call can remap.
+Release `podos-20261209-fdc1262` proves it: the kernels job of `uml` passes the
+`idle` check with `stub FDs (1 stubs): [stub NNN 0:socket:[NNN]]`.
+T-062 (patch 0026) closes the path that stayed: a host system call of
+guest code that remaps the memory file.
 
 
 # T-062: A host system call of guest code in a ptrace-mode UML can remap the physical memory file
