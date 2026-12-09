@@ -4201,3 +4201,347 @@ Proved: `cargo todo counts`, `cargo todo check` and `sh scripts/check.sh all`
 pass. The `fetch_watcher` steps of `scripts/session-start.sh` ran in this
 worktree with the new digests, and `watch.py --self-test` and
 `runs.py --self-test` print "passed" (exit 0).
+
+# T-058: The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36)
+
+**Source:** GitHub #36 (Azathothas)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The report (2026-12-09, target `uml-smp`, podos `ee24a7c`) gives ten kernel
+patches (p0 to p9, one in each comment of #36, as `git format-patch`
+output against the tree of `build.sh uml-smp source`). On a 2-vCPU Google
+Colab host with one UML CPU, against release `podos-20261208-766fa28`:
+
+| per operation | release | patched | |
+| --- | --- | --- | --- |
+| system call (`getppid`) | 19.2 us | 2.9 us | 6.6x |
+| `clock_gettime` | 16.7 us | 53 ns | 315x |
+| page fault | 41.1 us | 11.4 us | 3.6x |
+| `fork`+`wait` | 1.96 ms | 0.35 ms | 5.5x |
+| `fork`+`wait` of a 64 MiB process | 67.9 ms | 3.5 ms | 19.6x |
+| `fork`+`exec /bin/true` | 7.91 ms | 2.25 ms | 3.5x |
+| pipe ping-pong | 51.5 us | 27.5 us | 1.9x |
+
+The host system calls per guest operation (`perf trace -s`): four futex
+calls and 2.5 `rt_sigprocmask` per trap; `sendmsg`, `recvmsg` and `close`
+per page fault (the physical-memory FD goes to the stub with each batch);
+`clone` and `execveat` of a new stub per fork and exec, and a `SIGKILL`
+and `waitpid` at exit; a full trap per `clock_gettime`; one host `mmap`
+per page of a forked child, because an old PTE maps exec-only.
+
+The patches, in the order of the issue:
+
+| | subject | effect |
+| --- | --- | --- |
+| p0 | um: link the stub without `-n` | ld.bfd 2.42 and ld.lld put a LOAD segment at a file offset not congruent with its address with `-Wl,-n`: `execveat()` of the stub fails |
+| p1 | um: smp: mask the IPI signal lazily | the IPI handler defers itself while signals are off; no host `rt_sigprocmask` on the hot path |
+| p2 | um: seccomp: the stub keeps the physical memory FD | fd 3 in the stub; `recvmsg` only for a batch with other FDs |
+| p3 | um: seccomp: spin before the futex hand-off, wake only a sleeper | `uml_spin=N`; `FUTEX_WAKE` only when the other side sleeps (a seq_cst Dekker pair) |
+| p4 | um: a present PTE without access is unmapped, not mapped `PROT_NONE` | unmaps merge |
+| p5 | um: seccomp: a switched-out process's stub sleeps instead of spinning | `sleep_hint` in the stub data |
+| p6 | um: seccomp: recycle the stub processes of destroyed MMs | a pool of 8 stubs |
+| p9 | um: an old PTE gives no host access, exec included | a fork of a 64 MiB process: 41 ms to 1.7 ms |
+| p8 | um: seccomp: adaptive spinning | back-off after 3 spins that ran out; default `uml_spin=1000` when the host has as many CPUs as UML |
+| p7 | um: x86_64: a vDSO that reads the host clock through the host vDSO | `lib/vdso`; the stub records the host `__vdso_clock_gettime`; `vdso_hostclock=off` |
+
+Asks: (1) take the series for `uml-smp` (p0 to p7) and for `uml` (p0, p2,
+p4, p6 and p7 "in spirit", tested only in seccomp mode); (2) a boot check
+that measures and keeps the numbers per release; (3) open items: GitHub #37
+(T-059), and `set_ptes()` steps the PFN by `nr << PFN_PTE_SHIFT` with `nr`
+counting down, wrong for `nr > 2`, unreachable while UML has no large
+folios. The checks of the issue: `clock_gettime` of REALTIME, MONOTONIC,
+BOOTTIME, MONOTONIC_RAW and REALTIME_COARSE from the vDSO brackets the
+system call; MONOTONIC never steps back; a 0.5 s sleep measures the same
+through both.
+
+## Premise
+
+Read on 2026-12-09: the ten comments of #36 (author MEMBER). In the order
+of the issue, p8 does not apply after p9 without p7: its hunk in
+`stub-data.h` has the line of p7 as context. The `git format-patch` order
+(p0 to p9) applies with no fuzz. Each patch has the header
+`From: Claude <noreply@anthropic.com>`, which `AGENTS.md` (section 3)
+does not allow in a file. Mainline (2026-12-09) has the same `set_ptes()`.
+Not measured before the work: the numbers on this host.
+
+## Approach
+
+1. Take the patches as numbers 0014 to 0023 of
+   `kernels/linux/patches/linux-7.3.7/`, in the order of the issue, with a podos header each (source, effect,
+   review notes, reproducer). Rebase the `stub-data.h` hunk of p8.
+2. Review each patch; fix a clear defect in the patch and record it here.
+3. Fix `set_ptes()` in its own patch.
+4. Add `kernels/linux/boot/bench.c`: the boot check of each UML target
+   runs a vDSO check (fails on a wrong value) and a bench (prints only),
+   and `build.sh dist` keeps the bench lines as the asset
+   `TARGET-bench.txt` (role `bench`).
+5. Apply the series to `uml-smp`, `uml-smp-bbr3` and to `uml` where a
+   patch applies and the boot check of `uml` passes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all    # boot check: bess, tap, cpu, vdso, bench
+kernels/linux/build.sh uml all
+kernels/linux/boot/check.sh uml-smp RELEASED-uml-smp-linux WORK ZIG   # the numbers before
+UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
+```
+
+## Done
+
+2026-12-09, on the local branch `uml58` (no release yet).
+
+Taken, in the order of the issue (the podos header of each patch gives
+the source, the effect, the review notes and a reproducer):
+
+| Patch | Issue | `uml-smp`, `uml-smp-bbr3` | `uml` |
+| --- | --- | --- | --- |
+| `0014` | p0 | taken | taken |
+| `0015` | p1 | taken | not taken: SMP only |
+| `0016` | p2 | taken | not taken: a guest process could reach the physical memory FD through the stub code; `uml` is for untrusted images |
+| `0017` | p3 | taken | not taken: seccomp hand-off only |
+| `0018` | p4 | taken | taken |
+| `0019` | p5 | taken | not taken: seccomp hand-off only |
+| `0020` | p6 | taken, with a fix | not taken: it resets `sleep_hint` of p5 and does not build without it; the pool is seccomp only |
+| `0021` | p9 | taken | taken |
+| `0022` | p8 | taken, rebased and with a fix | not taken: seccomp hand-off only |
+| `0023` | p7 | taken, with a fix | not taken: its hunks need p3, p5 and p8 (T-060) |
+| `0024` | item 3 | taken | taken |
+
+Review concerns and fixes:
+
+* p8 after p9 without p7: the hunk of `stub-data.h` was rebased; p7 then
+  applies with an offset, and both orders give the same tree.
+* p6 (fixed): `init_new_context()` took a stub from the pool and added the
+  mm to `mm_list` under two holds of `mm_list_lock`. A stub that died in
+  between was in neither list; the SIGCHLD IRQ did not mark it dead, and
+  the mm waited for it for ever. Now one hold does both.
+* p7 (fixed): the guest vDSO called the host function at any address that
+  the stub recorded. The host places its vDSO by its own rules; below
+  `TASK_SIZE` the unmap of the guest range removes it. `start_userspace()`
+  now keeps the address only from `TASK_SIZE` + 1 MiB up to `STUB_START`.
+* p8 (fixed): the default counted all online host CPUs. It now counts the
+  CPUs of the affinity mask of the process, with the raw system call:
+  `sched_getaffinity()` is also a function of the UML kernel, and the
+  first build called it and panicked ("Segfault with no mm"). A CPU quota
+  is still not seen: give `uml_spin=0` there.
+* p2: guest user code runs in the stub process; with FD 3 open, code that
+  jumps into the stub code can map all guest memory. Seccomp mode was
+  not a boundary against such code before (`uml-smp` is for trusted
+  images). `uml` (untrusted images) does not take p2; `kernels/README.md`
+  says so. `uml` with 0014, 0018, 0021 and 0024 and without 0016 builds
+  and passes its boot check. In ptrace mode the released `uml-linux`
+  already keeps the FD open in the stub (T-061).
+* p3: the Dekker pair is correct on x86 (a seq_cst store is a locked
+  instruction; each wait stores its word again first; a stale word only
+  gives one more wake). The SIGCHLD path still wakes without a check.
+* p1: a deferred IPI runs like a deferred SIGIO; host calls in sections
+  with signals off can now get EINTR from the IPI signal, as they can
+  from SIGIO and SIGALRM.
+* p5: two threads of one process on two CPUs share one stub data: a hint
+  of one can make the stub sleep for the other (time, not correctness).
+* p7: the range from `TASK_SIZE` to the stub pages stays mapped in each
+  process (the host vDSO and its data pages, the start stack of the stub
+  with its auxiliary vector and no environment). The fallback depends on
+  guest time being less than host time, which holds.
+* Item 3: `set_ptes()` added `nr << PFN_PTE_SHIFT` with `nr` counting
+  down; `0024` adds one page each time. No path reaches it today.
+
+The boot checks passed (`vec0` on bess, `vec1` on tap, `cpu`, `vdso`):
+`kernels/linux/build.sh uml-smp all`, `uml all` and `uml-smp-bbr3 all`.
+The released kernels of `podos-20261209-1fe6766` also pass the new
+checks. The measured table (the median of 3 boot checks on a 4-vCPU
+host with another UML guest running) is in `kernels/README.md`: for
+`uml-smp`, system call 29.3 us to 4.8 us, `clock_gettime` 28.5 us to
+74 ns, page fault 44.6 us to 7.8 us, `fork`+`wait` 1.06 ms to 0.29 ms,
+`fork`+`exec` 1.87 ms to 0.54 ms. `uml` does not change (within 10%).
+`UML_EXTRA=vdso_hostclock=off`: the kernel log says "vDSO clock: system
+call", the `vdso` check passes, and `clock_gettime` costs 4.7 us, as the
+system call. `UML_EXTRA=uml_spin=0`: system call 30.0 us. The agent-box
+ext4 of `podos-20261209-1fe6766` boots on the new `uml-smp`
+(`ncpus=4 seccomp=on`) to `multi-user.target` in 4.9 s with 0 failed
+units.
+
+Open: a release that runs these checks and keeps `uml-smp-bench.txt`.
+
+# T-059: An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37)
+
+**Source:** GitHub #37 (Azathothas)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The report (2026-12-09): `uml-smp-linux` of `podos-20261208-766fa28`
+(`ncpus=4 seccomp=on mem=4G`, `agent-box` at `multi-user.target`, an
+8-vCPU host). A SIGTERM to the UML process while CPU 0 is idle does not
+shut UML down. The console shows `bad: scheduling from the idle thread!`
+and a warning of `kernel/sched/core.c:6755` (`__schedule`) again and
+again; only SIGKILL ends the process. The trace goes from
+`os_idle_sleep` through `__restore_rt`, `last_ditch_exit`, `uml_cleanup`,
+`do_uml_exitcalls`, `console_exit`, `close_lines`, `um_free_irq`,
+`free_irq`, `__synchronize_irq`, `irq_work_sync` and `synchronize_rcu` to
+`schedule()`. Asks: (1) do not run sleeping exitcalls in signal context:
+defer an orderly power-off to a kernel thread, or with SMP kill the stubs
+and exit; (2) until then, document that an SMP UML stops with SIGKILL or
+a `poweroff` inside.
+
+## Premise
+
+Read in linux 7.3.7 and mainline (2026-12-09): `arch/um/os-Linux/main.c`
+installs `last_ditch_exit()` for SIGINT and SIGTERM with
+`SA_RESETHAND | SA_NODEFER`; it calls `uml_cleanup()` (all exitcalls,
+then a kill of each stub) and `exit(1)` in signal context, on the thread
+that takes the signal. Mainline has the same code (its last change of
+`main.c`, `2f88f5689de1`, moves the exit path to `os_exit()` and does not
+touch the handler). SIGHUP is ignored (`init_new_thread_signals()`), so
+it does not come to this handler. Each stub has `PR_SET_PDEATHSIG`
+(SIGKILL). `orderly_poweroff()` only schedules a work item.
+
+## Approach
+
+1. Kernel patch `0013`: the handler writes one byte to a socket pair and
+   returns; the IRQ of the socket pair calls `orderly_poweroff(true)`
+   (the guest's `poweroff_cmd`, else sync and `kernel_power_off()`) and
+   arms a delayed work item that ends UML with `_exit()` after 30 s.
+   `SA_RESETHAND` stays: a second signal ends UML at once.
+2. Prove with an idle initramfs on `uml-smp` with `ncpus=4`.
+
+## Prove
+
+The steps: boot `uml-smp` with `mem=512M ncpus=4 seccomp=on` and an
+initramfs whose `/init` calls `pause()`, wait 3 s, `kill -TERM` the UML
+process, and wait up to 20 s:
+
+```sh
+LINUX mem=512M ncpus=4 seccomp=on initrd=idle.cpio.gz con0=fd:0,fd:1 con=null uml_dir=DIR umid=tt &
+kill -TERM $!; timeout 20 tail --pid=$! -f /dev/null   # exits, no stub stays
+```
+
+## Done
+
+2026-12-09, on the local branch `uml58` (no release yet). Patch
+`linux-7.3.7/0013` in `uml`, `uml-smp` and `uml-smp-bbr3`. Measured on a
+4-vCPU host with the idle initramfs (`/init` calls `pause()`):
+
+| Kernel | SIGTERM after idle | Children after |
+| --- | --- | --- |
+| `uml-smp-linux` of `podos-20261209-1fe6766` | still alive after 20 s in 4 of 5 runs, a panic ("Segfault with no mm", exit 134) in 1; 24 to 1,334 lines "bad: scheduling from the idle thread!" | none after SIGKILL |
+| `uml-smp` with `0013` (and with the series) | exit 0 after 0.1 to 0.2 s in 8 of 8 runs, "reboot: Power down" | none |
+| `uml` with `0013` | exit 0 after 0.12 s | none |
+| `uml-smp`, a `/sbin/poweroff` that never returns | exit 1 after 30.3 s ("did not end in 30 s") | none |
+| the same, a second SIGTERM after 2 s | ends 0.1 s after the second signal (status 143) | dead |
+
+With the agent-box ext4 of `podos-20261209-1fe6766` (systemd, `ncpus=4
+seccomp=on`): the new `uml-smp` stops in order in 1.6 s (systemd "System
+Power Off", exit 0, none of 20 children alive); the released kernel
+aborts after 0.6 s (exit -6) with 652 lines "bad: scheduling from the
+idle thread!". `kernels/README.md` documents the stop.
+
+On the 30 s path the umid directory stays (its removal is an exitcall).
+Dead stubs of that path and of a second signal stay zombies until PID 1
+of the host namespace reaps them.
+
+Open: a release that carries `0013`.
+
+# T-060: The vDSO with the host clock for uml (ptrace mode)
+
+**Source:** the review of GitHub #36 (T-058)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+T-058 gives `uml-smp` a vDSO that reads the host clock (patch
+`linux-7.3.7/0023`, p7 of GitHub #36): `clock_gettime` 28.5 us to 74 ns.
+`uml` (ptrace mode, for untrusted images) does not take it: the hunks of
+the patch need the seccomp patches p3, p5 and p8 as context. In ptrace
+mode `clock_gettime` costs 32 us, a full trap. The issue says that p7
+applies to ptrace mode "in spirit" and was tested only in seccomp mode.
+
+## Premise
+
+Read on 2026-12-09: the stub records the host function in both modes
+(`stub_exe.c` runs before `PTRACE_TRACEME`), and a host system call of
+the host vDSO in ptrace mode stops at `PTRACE_SYSEMU` like any other.
+The patch leaves the range from `TASK_SIZE` to the stub pages mapped in
+each process: the host vDSO and its data pages, and the start stack of
+the stub (its auxiliary vector, no environment). For `uml` this range is
+then readable by untrusted guest code. Not measured: ptrace mode with the
+patch.
+
+## Approach
+
+1. Rebase the parts of `0023` that do not need p3, p5 and p8 into a patch
+   for `uml`.
+2. Review what the range above `TASK_SIZE` exposes to an untrusted guest
+   (the auxiliary vector, `AT_RANDOM` of the stub, the host clock data);
+   unmap the start stack of the stub if it is not needed.
+3. Run the boot check of `uml` (`vdso` and the bench).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # vdso check passes; bench: clock_gettime in ns, not us
+UML_EXTRA=vdso_hostclock=off kernels/linux/boot/check.sh uml BUILT-linux WORK ZIG
+```
+
+# T-061: The stub of a ptrace-mode UML keeps the physical memory FD open
+
+**Source:** the review of GitHub #36 (T-058)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml` is the target for untrusted images inside an outer sandbox. In
+ptrace mode the host process that runs guest user code (the stub,
+`uml-userspace`) has the physical memory file of the UML kernel open as
+FD 3. Guest code that makes one host system call (a defect of
+`PTRACE_SYSEMU` handling, or of the host kernel) can then map all memory
+of the UML kernel. The seccomp mode had the same FD in the stub with
+patch p2 of GitHub #36, which `uml` does not take for this reason.
+
+## Premise
+
+Measured on 2026-12-09 with `uml-linux` of `podos-20261209-1fe6766` and
+with the `uml` build of T-058: boot with an initramfs whose `/init`
+calls `pause()`; `ls -l /proc/STUB/fd` of the child `uml-userspace` of
+the UML process shows only `3 -> /tmp/#NNN (deleted)`, the physical
+memory file (the UML process has the same file as its FD 3). In ptrace
+mode `get_stub_fd()` gives the FD of the kernel unchanged: the stub
+inherits the FD table at `clone()` and calls `mmap()` on that FD number
+when the kernel runs its system calls. So the FD is needed by the
+current design. Not measured: an exploit.
+
+## Approach
+
+1. Give ptrace mode the FD passing of seccomp mode: the stub keeps only
+   the FDs that a batch of `mmap()` calls needs, and closes each after the
+   batch; or open the physical memory FD in the stub only for the length
+   of a batch.
+2. Close each other inherited FD in the stub in ptrace mode
+   (`close_range` as in seccomp mode).
+3. Measure the cost with the bench of the boot check (`page_fault`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # the bench: page_fault cost
+# boot uml with an idle /init; ls -l /proc/STUB/fd shows no physical memory file
+```

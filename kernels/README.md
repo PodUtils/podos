@@ -85,7 +85,9 @@ signed `SHA256SUMS` into `qemu.env`.
    `/dev/kvm` appears. For `tcg-loongarch64`, QEMU adds a
    `virtio-rng-pci` device, and `/init` must find a virtio device in
    `/sys/bus/pci/devices` (the PCI bus of the device tree). A UML target must also print its user-space mode
-   in the kernel log (below). A failure stops the build with exit code 4.
+   in the kernel log (below). A UML target also runs the `vdso` check and
+   the bench of `linux/boot/bench.c` (below). A failure stops the build
+   with exit code 4.
 
 ## UML on a locked-down host
 
@@ -125,6 +127,78 @@ rates without `-elapsed`. Wall-clock measures, `date +%s%N`,
 `CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct on each
 release. The boot check (`cpu 300` in `linux/boot/check.sh`) fails when a
 busy process gets less than half of its CPU time as user time.
+
+## The speed of a UML kernel, and its stop
+
+The boot check of each UML target (`linux/boot/check.sh`) runs two more
+checks of `linux/boot/bench.c`:
+
+* `vdso`: `clock_gettime()` of REALTIME, MONOTONIC, BOOTTIME,
+  MONOTONIC_RAW, REALTIME_COARSE and MONOTONIC_COARSE through the vDSO
+  brackets the system call; MONOTONIC from the vDSO does not step back
+  over up to 1,000,000 reads (2 s at most); a sleep of 0.5 s measures the
+  same through both. A wrong value fails the check.
+* `bench 300`: the mean cost of a system call (`getppid`),
+  `clock_gettime()` (the vDSO, then the system call), a page fault
+  (first write to an anonymous page), `fork`+`wait` and `fork`+`exec` of
+  a static program, about 300 ms each. It never fails. `build.sh dist`
+  keeps the lines as `TARGET-bench.txt` (role `bench` in
+  `TARGET-artifact.json`), so a regression shows from one release to the
+  next. The numbers depend on the host: compare them on one host.
+
+`UML_EXTRA` adds words to the UML command line of the check, for example
+`UML_EXTRA=vdso_hostclock=off` or `UML_EXTRA=uml_spin=0`.
+
+`uml-smp` and `uml-smp-bbr3` carry the seccomp-mode series of GitHub #36
+(patches `linux-7.3.7/0014` to `0023`, T-058): the IPI signal is masked
+lazily, the stub keeps the physical memory FD, each side of the hand-off
+spins before it sleeps, destroyed stubs go to a pool of 8, an old PTE
+gives no host access, and the vDSO reads the host clock through the host
+vDSO. `uml` takes the parts that apply to ptrace mode on their own
+(`0014`, `0018`, `0021`); each UML target takes `0024`. Kernel
+parameters of the series:
+
+| Parameter | Default | Effect |
+| --- | --- | --- |
+| `uml_spin=N` | 1000 when the process may use at least as many host CPUs as UML has, else 0 | iterations of PAUSE that each side of the seccomp hand-off spins before it sleeps; give `uml_spin=0` on a host with a small CPU quota |
+| `vdso_hostclock=off` | on | each `clock_gettime()` traps into the UML kernel; the kernel log says `vDSO clock: system call` |
+
+`uml-smp` and `uml-smp-bbr3` carry `0016` (p2): the stub keeps the
+physical memory FD open, so a guest process that jumps into the stub
+code can map all memory of the UML kernel. This is one reason why
+`uml-smp` is for trusted images only. `uml`, the target for untrusted
+images, does not carry `0016`.
+
+The vDSO uses the host clock only when the host clocksource is `tsc`,
+`kvm-clock`, `hyperv_clocksource_tsc_page` or `arch_sys_counter`; the
+kernel log says `vDSO clock: the host's, no trap`.
+
+Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18, another
+UML guest running), the median of 3 boot checks, `uml-smp` with
+`ncpus=2 seccomp=on`, against `uml-smp-linux` of
+`podos-20261209-1fe6766`:
+
+| Per operation | `uml-smp` 1fe6766 | `uml-smp` with T-058 | | `uml` 1fe6766 | `uml` with T-058 |
+| --- | --- | --- | --- | --- | --- |
+| system call (`getppid`) | 29.3 us | 4.8 us | 6.1x | 30.6 us | 29.4 us |
+| `clock_gettime` | 28.5 us | 74 ns | 386x | 32.2 us | 31.9 us |
+| `clock_gettime` system call | 29.6 us | 4.4 us | 6.7x | 32.6 us | 31.1 us |
+| page fault | 44.6 us | 7.8 us | 5.7x | 93.6 us | 91.1 us |
+| `fork`+`wait` | 1.06 ms | 0.29 ms | 3.7x | 1.21 ms | 1.25 ms |
+| `fork`+`exec` | 1.87 ms | 0.54 ms | 3.5x | 1.94 ms | 2.10 ms |
+
+With `uml_spin=0` the system call of `uml-smp` costs 30.0 us and
+`fork`+`exec` 1.0 ms: on this host most of the gain of the system call
+comes from the spin. With `vdso_hostclock=off`, `clock_gettime` costs
+4.7 us, as the system call.
+
+Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
+orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the
+guest's `poweroff_cmd` (systemd shuts down in order), or, without one,
+syncs and powers off. If the power-off does not end in 30 s, UML kills
+its stubs and exits with code 1. A second signal of the same number ends
+UML at once. SIGHUP is ignored. Releases before T-059 hang or panic on
+SIGTERM with SMP: stop them with SIGKILL or a `poweroff` in the guest.
 
 ## The network of a UML kernel
 

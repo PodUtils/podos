@@ -1,0 +1,199 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: spin before the futex hand-off, wake only a sleeper
+
+Each hand-off between the kernel and the stub cost an unconditional
+FUTEX_WAKE and a FUTEX_WAIT on each side. Now each side spins up to
+uml_spin= iterations of PAUSE for the other before it sleeps, says that
+it sleeps in its word (kern_sleeping, child_sleeping), and calls
+FUTEX_WAKE only when the other side sleeps.
+
+The pair is a Dekker pair with seq_cst on both sides: the waker stores
+the futex state, then loads the sleeper's word; the sleeper stores its
+word, then FUTEX_WAIT compares the futex state in the host kernel. One
+of the two sees the other's store, so a wake is never lost.
+
+Origin: GitHub #36 (p3).
+
+Review: on x86 a seq_cst store is a locked instruction, so the store
+of each side is visible before its load. A stale "sleeping" word only
+gives one more FUTEX_WAKE. Each wait stores the word again first. Only
+one CPU uses a stub at a time (the turnstile mutex). The SIGCHLD path
+(mm_sigchld_irq) still wakes the futex without a check. The spin is
+bounded, and the pid check comes before each FUTEX_WAIT.
+
+Reproducer: kernels/linux/boot/check.sh uml-smp, the lines
+"syscall_getppid" and "fork_wait" of the bench, with "UML_EXTRA=uml_spin=0"
+and without it.
+---
+ arch/um/include/shared/skas/stub-data.h | 11 +++++
+ arch/um/kernel/skas/stub.c              | 27 +++++++++---
+ arch/um/os-Linux/skas/process.c         | 58 +++++++++++++++++++++++--
+ 3 files changed, 86 insertions(+), 10 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index b82fd91..9531044 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -74,6 +74,17 @@ struct stub_data {
+ 	short syscall_fd_num;
+ 	/* seccomp mode: STUB_PHYSMEM_FD is the physical memory FD */
+ 	short seccomp_physmem;
++	/*
++	 * The hand-off on futex: each side spins up to spin iterations for
++	 * the other before it sleeps in FUTEX_WAIT, and says so in its
++	 * *_sleeping word; the other side calls FUTEX_WAKE only then. With
++	 * seq_cst on both sides (a Dekker pair: store the state, then load
++	 * the other's word; store the word, then FUTEX_WAIT compares the
++	 * state), a wake is never lost.
++	 */
++	unsigned int spin;
++	unsigned int kern_sleeping;
++	unsigned int child_sleeping;
+ 	unsigned int futex;
+ 	int signal;
+ 	unsigned short si_offset;
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 8c0ac46..37b215c 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -121,16 +121,29 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 	d->mctx_offset = (unsigned long)&uc->uc_mcontext - (unsigned long)&d->sigstack[0];
+ 
+ restart_wait:
+-	d->futex = FUTEX_IN_KERN;
+-	do {
+-		res = stub_syscall3(__NR_futex, (unsigned long)&d->futex,
+-				    FUTEX_WAKE, 1);
+-	} while (res == -EINTR);
++	__atomic_store_n(&d->futex, FUTEX_IN_KERN, __ATOMIC_SEQ_CST);
++	res = 0;
++	if (__atomic_load_n(&d->kern_sleeping, __ATOMIC_SEQ_CST)) {
++		do {
++			res = stub_syscall3(__NR_futex, (unsigned long)&d->futex,
++					    FUTEX_WAKE, 1);
++		} while (res == -EINTR);
++	}
++
++	for (unsigned int i = 0; i < d->spin &&
++	     __atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN; i++)
++		__builtin_ia32_pause();
+ 
+-	do {
++	while (__atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN) {
++		__atomic_store_n(&d->child_sleeping, 1, __ATOMIC_SEQ_CST);
+ 		res = stub_syscall4(__NR_futex, (unsigned long)&d->futex,
+ 				    FUTEX_WAIT, FUTEX_IN_KERN, 0);
+-	} while (res == -EINTR || d->futex == FUTEX_IN_KERN);
++		__atomic_store_n(&d->child_sleeping, 0, __ATOMIC_RELAXED);
++		if (res < 0 && res != -EAGAIN && res != -EINTR)
++			break;
++	}
++	if (res == -EINTR)
++		res = 0;
+ 
+ 	if (res < 0 && res != -EAGAIN)
+ 		stub_syscall1(__NR_exit_group, 1);
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 8b8829b..f5c4354 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -33,6 +33,9 @@
+ #include <timetravel.h>
+ #include <asm-generic/rwonce.h>
+ #include "../internal.h"
++#include <smp.h>
++
++extern unsigned int uml_spin;
+ 
+ int is_skas_winch(int pid, int fd, void *data)
+ {
+@@ -188,11 +191,19 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 
+ 			data->syscall_fd_num = mm_idp->syscall_fd_num;
+ 			data->signal = 0;
+-			data->futex = FUTEX_IN_CHILD;
+-			CATCH_EINTR(syscall(__NR_futex, &data->futex,
+-					    FUTEX_WAKE, 1, NULL, NULL, 0));
++			__atomic_store_n(&data->futex, FUTEX_IN_CHILD,
++					 __ATOMIC_SEQ_CST);
++			if (__atomic_load_n(&data->child_sleeping,
++					    __ATOMIC_SEQ_CST))
++				CATCH_EINTR(syscall(__NR_futex, &data->futex,
++						    FUTEX_WAKE, 1, NULL, NULL, 0));
+ 		}
+ 
++		for (unsigned int i = 0; i < uml_spin &&
++		     __atomic_load_n(&data->futex, __ATOMIC_ACQUIRE) ==
++		     FUTEX_IN_CHILD; i++)
++			__builtin_ia32_pause();
++
+ 		do {
+ 			/*
+ 			 * We need to check whether the child is still alive
+@@ -208,9 +219,17 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 			if (__READ_ONCE(mm_idp->pid) < 0)
+ 				goto out_kill;
+ 
++			if (__atomic_load_n(&data->futex, __ATOMIC_ACQUIRE) !=
++			    FUTEX_IN_CHILD)
++				break;
++
++			__atomic_store_n(&data->kern_sleeping, 1,
++					 __ATOMIC_SEQ_CST);
+ 			ret = syscall(__NR_futex, &data->futex,
+ 				      FUTEX_WAIT, FUTEX_IN_CHILD,
+ 				      NULL, NULL, 0);
++			__atomic_store_n(&data->kern_sleeping, 0,
++					 __ATOMIC_RELAXED);
+ 			if (ret < 0 && errno != EINTR && errno != EAGAIN) {
+ 				printk(UM_KERN_ERR "%s : FUTEX_WAIT failed, errno = %d\n",
+ 				       __func__, errno);
+@@ -430,6 +449,31 @@ __initcall(init_stub_exe_fd);
+ 
+ int using_seccomp;
+ 
++/*
++ * Iterations of PAUSE that each side of the seccomp hand-off spins for
++ * the other before it sleeps: a sleep and a wake cost two host context
++ * switches, often more than the work in between. 0 turns spinning off.
++ * The default spins only when the host has a spare CPU for each side.
++ */
++unsigned int uml_spin = ~0U;
++
++static int __init uml_spin_setup(char *line, int *add)
++{
++	char *end;
++	unsigned long v = strtoul(line, &end, 0);
++
++	if (end != line)
++		uml_spin = v;
++	return 0;
++}
++
++__uml_setup("uml_spin=", uml_spin_setup,
++"uml_spin=<n>\n"
++"    Iterations of PAUSE each side of the seccomp hand-off spins before it\n"
++"    sleeps (default: 2000 if the host has at least 2 CPUs per UML CPU,\n"
++"    else 0).\n\n"
++);
++
+ /**
+  * start_userspace() - prepare a new userspace process
+  * @mm_id: The corresponding struct mm_id
+@@ -474,8 +518,16 @@ int start_userspace(struct mm_id *mm_id)
+ 	}
+ 
+ 	if (using_seccomp) {
++		if (uml_spin == ~0U) {
++			long cpus = sysconf(_SC_NPROCESSORS_ONLN);
++
++			uml_spin = cpus >= 2L * uml_ncpus ? 2000 : 0;
++		}
+ 		proc_data->futex = FUTEX_IN_CHILD;
+ 		proc_data->seccomp_physmem = 1;
++		proc_data->spin = uml_spin;
++		proc_data->kern_sleeping = 0;
++		proc_data->child_sleeping = 0;
+ 	}
+ 
+ 	mm_id->pid = clone(userspace_tramp, (void *) sp,

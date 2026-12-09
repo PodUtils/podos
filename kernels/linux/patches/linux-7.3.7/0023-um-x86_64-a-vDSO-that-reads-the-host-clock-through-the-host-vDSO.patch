@@ -1,0 +1,746 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: x86_64: a vDSO that reads the host clock through the host vDSO
+
+The UML vDSO only made the system call: each clock_gettime() was a full
+trap into the UML kernel. Now the vDSO uses lib/vdso for
+clock_gettime(), gettimeofday(), time() and clock_getres(). The
+clocksource counts host CLOCK_MONOTONIC / 256. Each stub records the
+host's __vdso_clock_gettime (AT_SYSINFO_EHDR, then DT_HASH) in its stub
+data before its seccomp filter; the vDSO arch data holds the address of
+that field, the same in each process; the guest vDSO calls the host
+function. The unmap of a new mm now stops at TASK_SIZE, so the stub
+keeps the host vDSO, which lies in the gap below the stub pages. The
+vvar pages (4) and the vDSO (up to 4 pages) are at the top of the guest
+range, and STACK_TOP moves below them.
+
+The host clock is used only when the host clocksource is one that the
+host vDSO reads (tsc, kvm-clock, hyperv_clocksource_tsc_page,
+arch_sys_counter), with no time travel, and not with
+"vdso_hostclock=off". A stub with no host vDSO uses the system call. A
+reading below the cycle_last of the timekeeper (what a system call of
+the host vDSO gives, answered with guest time) uses the system call.
+The kernel log tells the mode: "vDSO clock: the host's, no trap" or
+"vDSO clock: system call".
+
+Origin: GitHub #36 (p7). podos change: start_userspace() uses the host
+function only if it lies at least 1 MiB above TASK_SIZE and below the
+stub pages. The host places its vDSO by its own rules; if it lies below
+TASK_SIZE, the unmap of the guest range removes it, and a call from the
+guest vDSO would fault.
+
+Review: the range from TASK_SIZE to the stub pages now stays mapped in
+each process: the host vDSO and its data pages, and the stack pages of
+the stub's start (its auxiliary vector, no environment). In ptrace mode
+guest code cannot make host system calls there either. The fallback
+check depends on guest time being less than host time, which is true
+because the UML clock is host time minus its value at boot.
+
+Reproducer: kernels/linux/boot/check.sh uml-smp: the "vdso" check
+(clock_gettime of 6 clocks through the vDSO brackets the system call,
+MONOTONIC does not step back over up to 1,000,000 reads, a 0.5 s sleep
+agrees) and the "clock_gettime" line of the bench. With
+"UML_EXTRA=vdso_hostclock=off" the kernel log says "vDSO clock: system
+call", the vdso check passes, and clock_gettime costs as much as
+clock_gettime_syscall.
+---
+ arch/um/include/asm/processor-generic.h |  3 +-
+ arch/um/include/asm/vdso/arch_data.h    | 16 +++++
+ arch/um/include/asm/vdso/clocksource.h  |  9 +++
+ arch/um/include/asm/vdso/gettimeofday.h | 79 ++++++++++++++++++++++++
+ arch/um/include/asm/vdso/processor.h    | 18 ++++++
+ arch/um/include/asm/vdso/vsyscall.h     | 12 ++++
+ arch/um/include/shared/os.h             |  1 +
+ arch/um/include/shared/skas/stub-data.h |  2 +
+ arch/um/kernel/skas/mmu.c               | 10 ++-
+ arch/um/kernel/skas/stub_exe.c          | 81 +++++++++++++++++++++++++
+ arch/um/kernel/time.c                   | 31 ++++++++++
+ arch/um/os-Linux/skas/process.c         | 13 ++++
+ arch/um/os-Linux/time.c                 | 31 ++++++++++
+ arch/x86/um/Kconfig                     |  2 +
+ arch/x86/um/vdso/um_vdso.c              | 47 ++++++--------
+ arch/x86/um/vdso/vdso-layout.lds.S      |  4 ++
+ arch/x86/um/vdso/vdso.lds.S             |  5 ++
+ arch/x86/um/vdso/vma.c                  | 41 ++++++++++---
+ 18 files changed, 365 insertions(+), 40 deletions(-)
+
+diff --git a/arch/um/include/asm/processor-generic.h b/arch/um/include/asm/processor-generic.h
+index 7854d51..8cd7469 100644
+--- a/arch/um/include/asm/processor-generic.h
++++ b/arch/um/include/asm/processor-generic.h
+@@ -58,7 +58,8 @@ extern unsigned long task_size;
+ extern unsigned long stacksizelim;
+ 
+ #define STACK_ROOM	(stacksizelim)
+-#define STACK_TOP	(TASK_SIZE - 2 * PAGE_SIZE)
++/* Below the vvar pages and the vDSO (arch/x86/um/vdso/vma.c) */
++#define STACK_TOP	(TASK_SIZE - 16 * PAGE_SIZE)
+ #define STACK_TOP_MAX	STACK_TOP
+ 
+ /* This decides where the kernel will search for a free chunk of vm
+diff --git a/arch/um/include/asm/vdso/arch_data.h b/arch/um/include/asm/vdso/arch_data.h
+new file mode 100644
+index 0000000..54cc7d0
+--- /dev/null
++++ b/arch/um/include/asm/vdso/arch_data.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __ASM_UM_VDSO_ARCH_DATA_H
++#define __ASM_UM_VDSO_ARCH_DATA_H
++
++#include <linux/types.h>
++
++struct vdso_arch_data {
++	/*
++	 * Where every process finds the address of the host's
++	 * __vdso_clock_gettime: a field of its stub data, at the same
++	 * address in each process. The stub fills it in (0: none).
++	 */
++	__u64 host_clock_gettime;
++};
++
++#endif /* __ASM_UM_VDSO_ARCH_DATA_H */
+diff --git a/arch/um/include/asm/vdso/clocksource.h b/arch/um/include/asm/vdso/clocksource.h
+new file mode 100644
+index 0000000..702614d
+--- /dev/null
++++ b/arch/um/include/asm/vdso/clocksource.h
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __ASM_UM_VDSO_CLOCKSOURCE_H
++#define __ASM_UM_VDSO_CLOCKSOURCE_H
++
++/* The clocksource is the host's CLOCK_MONOTONIC, read through the host vDSO */
++#define VDSO_ARCH_CLOCKMODES	\
++	VDSO_CLOCKMODE_UMLHOST
++
++#endif /* __ASM_UM_VDSO_CLOCKSOURCE_H */
+diff --git a/arch/um/include/asm/vdso/gettimeofday.h b/arch/um/include/asm/vdso/gettimeofday.h
+new file mode 100644
+index 0000000..59e05cc
+--- /dev/null
++++ b/arch/um/include/asm/vdso/gettimeofday.h
+@@ -0,0 +1,79 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __ASM_UM_VDSO_GETTIMEOFDAY_H
++#define __ASM_UM_VDSO_GETTIMEOFDAY_H
++
++#ifndef __ASSEMBLER__
++
++#include <uapi/linux/time.h>
++#include <asm/unistd.h>
++#include <vdso/datapage.h>
++
++#define VDSO_HAS_CLOCK_GETRES 1
++#define VDSO_HAS_TIME 1
++
++/* UML's clocksource counts host nanoseconds / TIMER_MULTIPLIER (256) */
++#define UM_VDSO_TIMER_SHIFT 8
++
++static __always_inline long um_vdso_syscall2(long nr, long a, long b)
++{
++	long ret;
++
++	asm volatile("syscall" : "=a" (ret) : "0" (nr), "D" (a), "S" (b)
++		     : "rcx", "r11", "memory");
++	return ret;
++}
++
++static __always_inline
++long clock_gettime_fallback(clockid_t clock, struct __kernel_timespec *ts)
++{
++	return um_vdso_syscall2(__NR_clock_gettime, clock, (long)ts);
++}
++
++static __always_inline
++long gettimeofday_fallback(struct __kernel_old_timeval *tv, struct timezone *tz)
++{
++	return um_vdso_syscall2(__NR_gettimeofday, (long)tv, (long)tz);
++}
++
++static __always_inline
++long clock_getres_fallback(clockid_t clock, struct __kernel_timespec *ts)
++{
++	return um_vdso_syscall2(__NR_clock_getres, clock, (long)ts);
++}
++
++static __always_inline u64 __arch_get_hw_counter(s32 clock_mode,
++						 const struct vdso_time_data *vd)
++{
++	long (*host)(long, struct __kernel_timespec *);
++	struct __kernel_timespec ts;
++	u64 cycles;
++
++	if (clock_mode != VDSO_CLOCKMODE_UMLHOST || !vdso_u_arch_data.host_clock_gettime)
++		return U64_MAX;
++
++	host = (void *)*(volatile u64 *)vdso_u_arch_data.host_clock_gettime;
++	if (!host || host(CLOCK_MONOTONIC, &ts))
++		return U64_MAX;
++
++	cycles = ((u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec) >> UM_VDSO_TIMER_SHIFT;
++
++	/*
++	 * Host time never runs behind the timekeeper's last reading. If it
++	 * does, the host vDSO made a system call, which the UML kernel
++	 * answered with guest time: use the guest's system call instead.
++	 */
++	if (cycles < vd->clock_data[CS_HRES_COARSE].cycle_last)
++		return U64_MAX;
++
++	return cycles;
++}
++
++static __always_inline bool um_vdso_cycles_ok(u64 cycles)
++{
++	return cycles != U64_MAX;
++}
++#define vdso_cycles_ok um_vdso_cycles_ok
++
++#endif /* !__ASSEMBLER__ */
++
++#endif /* __ASM_UM_VDSO_GETTIMEOFDAY_H */
+diff --git a/arch/um/include/asm/vdso/processor.h b/arch/um/include/asm/vdso/processor.h
+new file mode 100644
+index 0000000..a0ab2e9
+--- /dev/null
++++ b/arch/um/include/asm/vdso/processor.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __ASM_UM_VDSO_PROCESSOR_H
++#define __ASM_UM_VDSO_PROCESSOR_H
++
++#ifndef __ASSEMBLER__
++
++#ifdef UM_VDSO
++static __always_inline void cpu_relax(void)
++{
++	asm volatile("rep; nop" ::: "memory");
++}
++#else
++#include <asm/processor.h>
++#endif
++
++#endif /* !__ASSEMBLER__ */
++
++#endif /* __ASM_UM_VDSO_PROCESSOR_H */
+diff --git a/arch/um/include/asm/vdso/vsyscall.h b/arch/um/include/asm/vdso/vsyscall.h
+new file mode 100644
+index 0000000..bf9e423
+--- /dev/null
++++ b/arch/um/include/asm/vdso/vsyscall.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __ASM_UM_VDSO_VSYSCALL_H
++#define __ASM_UM_VDSO_VSYSCALL_H
++
++#define __VDSO_PAGES	4
++
++#ifndef __ASSEMBLER__
++#include <vdso/datapage.h>
++#include <asm-generic/vdso/vsyscall.h>
++#endif /* !__ASSEMBLER__ */
++
++#endif /* __ASM_UM_VDSO_VSYSCALL_H */
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 2230f98..7e0780c 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -249,6 +249,7 @@ extern void unblock_signals(void);
+ extern int um_get_signals(void);
+ extern int um_set_signals(int enable);
+ extern int um_set_signals_trace(int enable);
++extern int os_host_clock_in_vdso(void);
+ extern void deliver_alarm(void);
+ extern void register_pm_wake_signal(void);
+ extern void block_signals_hard(void);
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 8494dcc..9836994 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -94,6 +94,8 @@ struct stub_data {
+ 	/* waits the stub skips spinning for, after spins that ran out */
+ 	unsigned int spin_backoff;
+ 	unsigned int spin_misses;
++	/* the host's __vdso_clock_gettime in this stub (0: none); the guest vDSO calls it */
++	unsigned long host_clock_gettime;
+ 	unsigned int futex;
+ 	int signal;
+ 	unsigned short si_offset;
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index f4394f9..9948f84 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -109,7 +109,7 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 
+ 	if (stub_pool_get(new_id, &mm->context.list)) {
+ 		/* Clean: nothing of the previous MM stays mapped */
+-		unmap(new_id, 0, STUB_START);
++		unmap(new_id, 0, TASK_SIZE);
+ 		return 0;
+ 	}
+ 
+@@ -130,8 +130,12 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	if (ret < 0)
+ 		goto out_free;
+ 
+-	/* Ensure the new MM is clean and nothing unwanted is mapped */
+-	unmap(new_id, 0, STUB_START);
++	/*
++	 * Ensure the new MM is clean and nothing unwanted is mapped. The
++	 * guest range ends at TASK_SIZE: above it the stub keeps what the
++	 * host mapped for it, its vDSO among them (the guest vDSO calls it).
++	 */
++	unmap(new_id, 0, TASK_SIZE);
+ 
+ 	return 0;
+ 
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index d56b929..d88c09a 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -6,10 +6,87 @@
+ #include <stub-data.h>
+ #include <linux/filter.h>
+ #include <linux/seccomp.h>
++#include <linux/elf.h>
++#include <linux/auxvec.h>
+ #include <generated/asm-offsets.h>
+ 
+ void _start(void);
+ 
++/*
++ * The host vDSO's __vdso_clock_gettime, or 0: AT_SYSINFO_EHDR from
++ * /proc/self/auxv, then the dynamic symbols (DT_HASH) of that image.
++ */
++static unsigned long host_vdso_clock_gettime(void)
++{
++	static const char want[] = "__vdso_clock_gettime";
++	unsigned long auxv[96], base = 0, load = 0, *hash = 0;
++	const Elf64_Sym *sym = 0;
++	const char *str = 0;
++	const Elf64_Ehdr *eh;
++	const Elf64_Phdr *ph;
++	const Elf64_Dyn *dyn = 0;
++	long fd, n, i;
++	int have_load = 0;
++
++	fd = stub_syscall3(__NR_open, (unsigned long)"/proc/self/auxv", O_RDONLY, 0);
++	if (fd < 0)
++		return 0;
++	n = stub_syscall3(__NR_read, fd, (unsigned long)auxv, sizeof(auxv));
++	stub_syscall1(__NR_close, fd);
++	for (i = 0; i + 1 < n / (long)sizeof(long); i += 2) {
++		if (auxv[i] == AT_NULL)
++			break;
++		if (auxv[i] == AT_SYSINFO_EHDR)
++			base = auxv[i + 1];
++	}
++	if (!base)
++		return 0;
++
++	eh = (void *)base;
++	if (eh->e_ident[EI_MAG0] != ELFMAG0 || eh->e_ident[EI_MAG1] != ELFMAG1 ||
++	    eh->e_ident[EI_MAG2] != ELFMAG2 || eh->e_ident[EI_MAG3] != ELFMAG3 ||
++	    eh->e_ident[EI_CLASS] != ELFCLASS64)
++		return 0;
++
++	ph = (void *)(base + eh->e_phoff);
++	for (i = 0; i < eh->e_phnum; i++) {
++		if (ph[i].p_type == PT_LOAD && !have_load) {
++			load = base + ph[i].p_offset - ph[i].p_vaddr;
++			have_load = 1;
++		} else if (ph[i].p_type == PT_DYNAMIC) {
++			dyn = (void *)(base + ph[i].p_offset);
++		}
++	}
++	if (!have_load || !dyn)
++		return 0;
++
++	for (; dyn->d_tag != DT_NULL; dyn++) {
++		if (dyn->d_tag == DT_SYMTAB)
++			sym = (void *)(load + dyn->d_un.d_ptr);
++		else if (dyn->d_tag == DT_STRTAB)
++			str = (void *)(load + dyn->d_un.d_ptr);
++		else if (dyn->d_tag == DT_HASH)
++			hash = (void *)(load + dyn->d_un.d_ptr);
++	}
++	if (!sym || !str || !hash)
++		return 0;
++
++	/* DT_HASH: nbucket, nchain; nchain is the number of symbols */
++	n = ((unsigned int *)hash)[1];
++	for (i = 0; i < n; i++) {
++		const char *s = str + sym[i].st_name;
++		unsigned int k;
++
++		if (ELF64_ST_TYPE(sym[i].st_info) != STT_FUNC || sym[i].st_shndx == SHN_UNDEF)
++			continue;
++		for (k = 0; want[k] && s[k] == want[k]; k++)
++			;
++		if (!want[k] && !s[k])
++			return load + sym[i].st_value;
++	}
++	return 0;
++}
++
+ noinline static void real_init(void)
+ {
+ 	struct stub_init_data init_data;
+@@ -68,6 +145,10 @@ noinline static void real_init(void)
+ 	if (res != init_data.stub_start + UM_KERN_PAGE_SIZE)
+ 		stub_syscall1(__NR_exit, 12);
+ 
++	/* For the guest vDSO (no system call is allowed later) */
++	((struct stub_data *)(init_data.stub_start + UM_KERN_PAGE_SIZE))->host_clock_gettime =
++		host_vdso_clock_gettime();
++
+ 	/*
+ 	 * In SECCOMP mode, we only need the signalling FD and the physical
+ 	 * memory FD (the FD of the stub data) from now on.
+diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
+index b344a36..08beadf 100644
+--- a/arch/um/kernel/time.c
++++ b/arch/um/kernel/time.c
+@@ -21,6 +21,9 @@
+ #include <os.h>
+ #include <linux/delay.h>
+ #include <linux/time-internal.h>
++#include <as-layout.h>
++#include <stub-data.h>
++#include <vdso/datapage.h>
+ #include <linux/um_timetravel.h>
+ #include <shared/init.h>
+ 
+@@ -904,6 +907,23 @@ static u64 timer_read(struct clocksource *cs)
+ 	return os_nsecs() / TIMER_MULTIPLIER;
+ }
+ 
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++static int um_vdso_hostclock = 1;
++
++static int __init um_vdso_hostclock_setup(char *line, int *add)
++{
++	um_vdso_hostclock = !(line[0] == '0' || line[0] == 'n' ||
++			      !strcmp(line, "off"));
++	return 0;
++}
++__uml_setup("vdso_hostclock=", um_vdso_hostclock_setup,
++"vdso_hostclock=<on|off>\n"
++"    Let the vDSO read the host's clock through the host's vDSO (default\n"
++"    on, when the host clocksource allows it). off: every clock_gettime()\n"
++"    traps into the UML kernel.\n\n"
++);
++#endif
++
+ static struct clocksource timer_clocksource = {
+ 	.name		= "timer",
+ 	.rating		= 300,
+@@ -944,6 +964,17 @@ static void __init um_timer_init(void)
+ 		return;
+ 	}
+ 
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++	vdso_k_arch_data->host_clock_gettime =
++		STUB_DATA + offsetof(struct stub_data, host_clock_gettime);
++	if (time_travel_mode == TT_MODE_OFF && um_vdso_hostclock &&
++	    os_host_clock_in_vdso())
++		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
++	pr_info("vDSO clock: %s\n",
++		timer_clocksource.vdso_clock_mode == VDSO_CLOCKMODE_UMLHOST ?
++		"the host's, no trap" : "system call");
++#endif
++
+ 	err = clocksource_register_hz(&timer_clocksource, NSEC_PER_SEC/TIMER_MULTIPLIER);
+ 	if (err) {
+ 		printk(KERN_ERR "clocksource_register_hz returned %d\n", err);
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index d704faf..e35d805 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -470,6 +470,10 @@ __initcall(init_stub_exe_fd);
+ 
+ int using_seccomp;
+ 
++extern unsigned long task_size;
++/* Room for the data pages of the host vDSO below its code */
++#define HOST_VDSO_GAP (1UL << 20)
++
+ /*
+  * Iterations of PAUSE that each side of the seccomp hand-off spins for
+  * the other before it sleeps: a sleep and a wake cost two host context
+@@ -606,6 +610,15 @@ int start_userspace(struct mm_id *mm_id)
+ 		}
+ 	}
+ 
++	/*
++	 * The guest vDSO calls the host vDSO of the stub. Only the range from
++	 * TASK_SIZE to the stub pages stays mapped for the stub, and the host
++	 * vDSO puts its data pages below its code: else use the system call.
++	 */
++	if (proc_data->host_clock_gettime < task_size + HOST_VDSO_GAP ||
++	    proc_data->host_clock_gettime >= STUB_START)
++		proc_data->host_clock_gettime = 0;
++
+ 	if (munmap(stack, UM_KERN_PAGE_SIZE) < 0) {
+ 		err = -errno;
+ 		printk(UM_KERN_ERR "%s : munmap failed, errno = %d\n",
+diff --git a/arch/um/os-Linux/time.c b/arch/um/os-Linux/time.c
+index 893eeec..989aa93 100644
+--- a/arch/um/os-Linux/time.c
++++ b/arch/um/os-Linux/time.c
+@@ -9,6 +9,8 @@
+ #include <stddef.h>
+ #include <unistd.h>
+ #include <errno.h>
++#include <fcntl.h>
++#include <string.h>
+ #include <signal.h>
+ #include <time.h>
+ #include <sys/signalfd.h>
+@@ -108,6 +110,35 @@ long long os_nsecs(void)
+ 	return timespec_to_ns(&ts);
+ }
+ 
++/*
++ * Whether the host's clock_gettime(CLOCK_MONOTONIC) works in its vDSO, with
++ * no system call: the host clocksource is one the host vDSO reads.
++ */
++int os_host_clock_in_vdso(void)
++{
++	static const char *const ok[] = {
++		"tsc", "kvm-clock", "hyperv_clocksource_tsc_page", "arch_sys_counter",
++	};
++	char buf[64];
++	int fd, n, i;
++
++	fd = open("/sys/devices/system/clocksource/clocksource0/current_clocksource",
++		  O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
++		return 0;
++	n = read(fd, buf, sizeof(buf) - 1);
++	close(fd);
++	if (n <= 0)
++		return 0;
++	buf[n] = 0;
++	if (buf[n - 1] == '\n')
++		buf[n - 1] = 0;
++	for (i = 0; i < (int)(sizeof(ok) / sizeof(ok[0])); i++)
++		if (!strcmp(buf, ok[i]))
++			return 1;
++	return 0;
++}
++
+ static __thread int wake_signals;
+ 
+ void os_idle_prepare(void)
+diff --git a/arch/x86/um/Kconfig b/arch/x86/um/Kconfig
+index 44b12e4..82baac8 100644
+--- a/arch/x86/um/Kconfig
++++ b/arch/x86/um/Kconfig
+@@ -31,6 +31,8 @@ config X86_32
+ config X86_64
+ 	def_bool 64BIT
+ 	select MODULES_USE_ELF_RELA
++	select GENERIC_GETTIMEOFDAY
++	select ARCH_HAS_VDSO_ARCH_DATA
+ 
+ config ARCH_HAS_SC_SIGNALS
+ 	def_bool !64BIT
+diff --git a/arch/x86/um/vdso/um_vdso.c b/arch/x86/um/vdso/um_vdso.c
+index ca14688..e7ea89c 100644
+--- a/arch/x86/um/vdso/um_vdso.c
++++ b/arch/x86/um/vdso/um_vdso.c
+@@ -2,53 +2,46 @@
+ /*
+  * Copyright (C) 2011 Richard Weinberger <richrd@nod.at>
+  *
+- * This vDSO turns all calls into a syscall so that UML can trap them.
++ * clock_gettime(), gettimeofday(), time() and clock_getres() with no trap
++ * into the UML kernel (lib/vdso; asm/vdso/gettimeofday.h reads the host's
++ * clock through the host vDSO). Clocks the vDSO cannot serve use the
++ * system call, which UML traps.
+  */
+ 
+-
+ /* Disable profiling for userspace code */
+ #define DISABLE_BRANCH_PROFILING
++#define UM_VDSO 1
+ 
+-#include <vdso/gettime.h>
+ #include <linux/time.h>
+-#include <asm/unistd.h>
++#include <linux/kernel.h>
++#include <linux/types.h>
++#include <vdso/gettime.h>
++
++#include "../../../../lib/vdso/gettimeofday.c"
+ 
+ int __vdso_clock_gettime(clockid_t clock, struct __kernel_timespec *ts)
+ {
+-	long ret;
+-
+-	asm("syscall"
+-		: "=a" (ret)
+-		: "0" (__NR_clock_gettime), "D" (clock), "S" (ts)
+-		: "rcx", "r11", "memory");
+-
+-	return ret;
++	return __cvdso_clock_gettime(clock, ts);
+ }
+ int clock_gettime(clockid_t, struct __kernel_timespec *)
+ 	__attribute__((weak, alias("__vdso_clock_gettime")));
+ 
+ int __vdso_gettimeofday(struct __kernel_old_timeval *tv, struct timezone *tz)
+ {
+-	long ret;
+-
+-	asm("syscall"
+-		: "=a" (ret)
+-		: "0" (__NR_gettimeofday), "D" (tv), "S" (tz)
+-		: "rcx", "r11", "memory");
+-
+-	return ret;
++	return __cvdso_gettimeofday(tv, tz);
+ }
+ int gettimeofday(struct __kernel_old_timeval *, struct timezone *)
+ 	__attribute__((weak, alias("__vdso_gettimeofday")));
+ 
+ __kernel_old_time_t __vdso_time(__kernel_old_time_t *t)
+ {
+-	long secs;
+-
+-	asm volatile("syscall"
+-		: "=a" (secs)
+-		: "0" (__NR_time), "D" (t) : "cc", "r11", "cx", "memory");
+-
+-	return secs;
++	return __cvdso_time(t);
+ }
+ __kernel_old_time_t time(__kernel_old_time_t *t) __attribute__((weak, alias("__vdso_time")));
++
++int __vdso_clock_getres(clockid_t clock, struct __kernel_timespec *res)
++{
++	return __cvdso_clock_getres(clock, res);
++}
++int clock_getres(clockid_t, struct __kernel_timespec *)
++	__attribute__((weak, alias("__vdso_clock_getres")));
+diff --git a/arch/x86/um/vdso/vdso-layout.lds.S b/arch/x86/um/vdso/vdso-layout.lds.S
+index 439b790..0753164 100644
+--- a/arch/x86/um/vdso/vdso-layout.lds.S
++++ b/arch/x86/um/vdso/vdso-layout.lds.S
+@@ -7,6 +7,10 @@
+ 
+ SECTIONS
+ {
++	/* The vvar pages (lib/vdso/datastore.c) are just below the vDSO */
++	. = VDSO_PRELINK;
++	VDSO_VVAR_SYMS
++
+ 	. = VDSO_PRELINK + SIZEOF_HEADERS;
+ 
+ 	.hash		: { *(.hash) }			:text
+diff --git a/arch/x86/um/vdso/vdso.lds.S b/arch/x86/um/vdso/vdso.lds.S
+index 401600e..bfd904e 100644
+--- a/arch/x86/um/vdso/vdso.lds.S
++++ b/arch/x86/um/vdso/vdso.lds.S
+@@ -10,6 +10,9 @@
+  */
+ 
+ #define VDSO_PRELINK 0xffffffffff700000
++#include <vdso/page.h>
++#include <asm/vdso/vsyscall.h>
++#include <vdso/datapage.h>
+ #include "vdso-layout.lds.S"
+ 
+ /*
+@@ -24,6 +27,8 @@ VERSION {
+ 		__vdso_gettimeofday;
+ 		time;
+ 		__vdso_time;
++		clock_getres;
++		__vdso_clock_getres;
+ 	local: *;
+ 	};
+ }
+diff --git a/arch/x86/um/vdso/vma.c b/arch/x86/um/vdso/vma.c
+index 51a2b9f..9694ce8 100644
+--- a/arch/x86/um/vdso/vma.c
++++ b/arch/x86/um/vdso/vma.c
+@@ -6,27 +6,43 @@
+ #include <linux/slab.h>
+ #include <linux/sched.h>
+ #include <linux/mm.h>
++#include <linux/vdso_datastore.h>
++#include <vdso/datapage.h>
+ #include <asm/page.h>
+ #include <asm/elf.h>
+ #include <linux/init.h>
+ 
++/*
++ * The top of the address space: the vvar pages, then the vDSO (up to
++ * UM_VDSO_PAGES pages); STACK_TOP is below both.
++ */
++#define UM_VDSO_PAGES 4
++
+ unsigned long um_vdso_addr;
+-static struct page *um_vdso;
++static struct page *um_vdso_pages[UM_VDSO_PAGES];
++static unsigned int um_vdso_npages;
+ 
+ extern unsigned long task_size;
+ extern char vdso_start[], vdso_end[];
+ 
+ static int __init init_vdso(void)
+ {
+-	BUG_ON(vdso_end - vdso_start > PAGE_SIZE);
++	unsigned long size = vdso_end - vdso_start;
++	unsigned int i;
+ 
+-	um_vdso_addr = task_size - PAGE_SIZE;
++	um_vdso_npages = DIV_ROUND_UP(size, PAGE_SIZE);
++	BUG_ON(um_vdso_npages > UM_VDSO_PAGES);
+ 
+-	um_vdso = alloc_page(GFP_KERNEL);
+-	if (!um_vdso)
+-		panic("Cannot allocate vdso\n");
++	um_vdso_addr = task_size - UM_VDSO_PAGES * PAGE_SIZE;
+ 
+-	copy_page(page_address(um_vdso), vdso_start);
++	for (i = 0; i < um_vdso_npages; i++) {
++		unsigned long n = min_t(unsigned long, PAGE_SIZE, size - i * PAGE_SIZE);
++
++		um_vdso_pages[i] = alloc_page(GFP_KERNEL | __GFP_ZERO);
++		if (!um_vdso_pages[i])
++			panic("Cannot allocate vdso\n");
++		memcpy(page_address(um_vdso_pages[i]), vdso_start + i * PAGE_SIZE, n);
++	}
+ 
+ 	return 0;
+ }
+@@ -38,17 +54,24 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+ 	struct mm_struct *mm = current->mm;
+ 	static struct vm_special_mapping vdso_mapping = {
+ 		.name = "[vdso]",
+-		.pages = &um_vdso,
++		.pages = um_vdso_pages,
+ 	};
+ 
+ 	if (mmap_write_lock_killable(mm))
+ 		return -EINTR;
+ 
+-	vma = _install_special_mapping(mm, um_vdso_addr, PAGE_SIZE,
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++	vma = vdso_install_vvar_mapping(mm, um_vdso_addr - VDSO_NR_PAGES * PAGE_SIZE);
++	if (IS_ERR(vma))
++		goto out;
++#endif
++
++	vma = _install_special_mapping(mm, um_vdso_addr, um_vdso_npages * PAGE_SIZE,
+ 		VM_READ|VM_EXEC|
+ 		VM_MAYREAD|VM_MAYWRITE|VM_MAYEXEC,
+ 		&vdso_mapping);
+ 
++out:
+ 	mmap_write_unlock(mm);
+ 
+ 	return IS_ERR(vma) ? PTR_ERR(vma) : 0;

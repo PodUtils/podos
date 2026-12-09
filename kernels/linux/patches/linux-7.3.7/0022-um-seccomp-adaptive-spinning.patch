@@ -1,0 +1,159 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: adaptive spinning; spin when the host has as many CPUs as UML
+
+A side whose spin ran out 3 times in a row does not spin for its next 8
+waits (the kernel always spins while it waits for a batch of stub
+calls). The default of uml_spin= is now 1000 when the host gives the
+UML process at least as many CPUs as UML has, else 0.
+
+Origin: GitHub #36 (p8). On a 2-vCPU host, ncpus=2 with spinning was
+faster than ncpus=2 without it and than ncpus=1 with it. podos change:
+count the CPUs of the affinity mask of the process (sched_getaffinity),
+not all online CPUs of the host: a container can allow fewer.
+
+Review: the back-off state of the kernel side is per CPU thread, that of
+the stub per stub. A CPU quota (cgroup cpu.max) is not seen: on a host
+with a small quota, use "uml_spin=0".
+
+Reproducer: kernels/linux/boot/check.sh uml-smp with
+"UML_EXTRA=uml_spin=0" and without it; compare the bench lines.
+---
+ arch/um/include/shared/skas/stub-data.h |  7 ++++
+ arch/um/kernel/skas/stub.c              | 24 ++++++++++---
+ arch/um/os-Linux/skas/process.c         | 48 +++++++++++++++++++++----
+ 3 files changed, 69 insertions(+), 10 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index bcd5da5..8494dcc 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -26,6 +26,10 @@
+ #define FUTEX_IN_CHILD 0
+ #define FUTEX_IN_KERN 1
+ 
++/* after UML_SPIN_MISSES spins in a row ran out, UML_SPIN_BACKOFF waits without */
++#define UML_SPIN_MISSES 3
++#define UML_SPIN_BACKOFF 8
++
+ struct stub_init_data {
+ 	int seccomp;
+ 
+@@ -87,6 +91,9 @@ struct stub_data {
+ 	unsigned int child_sleeping;
+ 	/* set while the process is switched out: the stub sleeps at once */
+ 	unsigned int sleep_hint;
++	/* waits the stub skips spinning for, after spins that ran out */
++	unsigned int spin_backoff;
++	unsigned int spin_misses;
+ 	unsigned int futex;
+ 	int signal;
+ 	unsigned short si_offset;
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index f9f46db..48cfa32 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -130,10 +130,26 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 		} while (res == -EINTR);
+ 	}
+ 
+-	for (unsigned int i = 0; i < d->spin &&
+-	     __atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN &&
+-	     !__atomic_load_n(&d->sleep_hint, __ATOMIC_RELAXED); i++)
+-		__builtin_ia32_pause();
++	{
++		unsigned int limit = d->spin, i = 0;
++
++		if (d->spin_backoff) {
++			d->spin_backoff--;
++			limit = 0;
++		}
++		for (; i < limit &&
++		     __atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN &&
++		     !__atomic_load_n(&d->sleep_hint, __ATOMIC_RELAXED); i++)
++			__builtin_ia32_pause();
++		if (limit) {
++			if (i < limit)
++				d->spin_misses = 0;
++			else if (++d->spin_misses >= UML_SPIN_MISSES) {
++				d->spin_backoff = UML_SPIN_BACKOFF;
++				d->spin_misses = 0;
++			}
++		}
++	}
+ 
+ 	while (__atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN) {
+ 		__atomic_store_n(&d->child_sleeping, 1, __ATOMIC_SEQ_CST);
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 3137718..d704faf 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -199,10 +199,31 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 						    FUTEX_WAKE, 1, NULL, NULL, 0));
+ 		}
+ 
+-		for (unsigned int i = 0; i < uml_spin &&
+-		     __atomic_load_n(&data->futex, __ATOMIC_ACQUIRE) ==
+-		     FUTEX_IN_CHILD; i++)
+-			__builtin_ia32_pause();
++		{
++			/*
++			 * While user code runs (no SIGSYS awaited), spin
++			 * only while recent runs were shorter than the spin.
++			 */
++			static __thread unsigned int spin_backoff, spin_misses;
++			unsigned int limit = uml_spin, i = 0;
++
++			if (!wait_sigsys && spin_backoff) {
++				spin_backoff--;
++				limit = 0;
++			}
++			for (; i < limit &&
++			     __atomic_load_n(&data->futex, __ATOMIC_ACQUIRE) ==
++			     FUTEX_IN_CHILD; i++)
++				__builtin_ia32_pause();
++			if (!wait_sigsys && limit) {
++				if (i < limit)
++					spin_misses = 0;
++				else if (++spin_misses >= UML_SPIN_MISSES) {
++					spin_backoff = UML_SPIN_BACKOFF;
++					spin_misses = 0;
++				}
++			}
++		}
+ 
+ 		do {
+ 			/*
+@@ -470,7 +491,7 @@ static int __init uml_spin_setup(char *line, int *add)
+ __uml_setup("uml_spin=", uml_spin_setup,
+ "uml_spin=<n>\n"
+ "    Iterations of PAUSE each side of the seccomp hand-off spins before it\n"
+-"    sleeps (default: 2000 if the host has at least 2 CPUs per UML CPU,\n"
++"    sleeps (default: 1000 if the host has at least as many CPUs as UML,\n"
+ "    else 0).\n\n"
+ );
+ 
+@@ -520,8 +541,23 @@ int start_userspace(struct mm_id *mm_id)
+ 	if (using_seccomp) {
+ 		if (uml_spin == ~0U) {
+ 			long cpus = sysconf(_SC_NPROCESSORS_ONLN);
++			cpu_set_t allowed;
++
++			/*
++			 * The CPUs this process may use (a container may give
++			 * fewer). The raw system call: sched_getaffinity() is
++			 * also a function of the UML kernel.
++			 */
++			if (syscall(__NR_sched_getaffinity, 0, sizeof(allowed),
++				    &allowed) > 0)
++				cpus = CPU_COUNT(&allowed);
+ 
+-			uml_spin = cpus >= 2L * uml_ncpus ? 2000 : 0;
++			/*
++			 * Spin unless the host has fewer CPUs than UML: measured
++			 * on a 2-vCPU host, ncpus=2 with spinning beat both
++			 * ncpus=2 without it and ncpus=1 with it.
++			 */
++			uml_spin = cpus >= uml_ncpus ? 1000 : 0;
+ 		}
+ 		proc_data->futex = FUTEX_IN_CHILD;
+ 		proc_data->seccomp_physmem = 1;

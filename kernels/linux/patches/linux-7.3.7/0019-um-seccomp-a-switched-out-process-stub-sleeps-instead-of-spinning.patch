@@ -1,0 +1,99 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: a switched-out process stub sleeps instead of spinning
+
+A process that is switched out blocked in the kernel. Its stub spins
+(patch "spin before the futex hand-off") for the end of a system call
+that does not come soon, and takes a host CPU from the stub that runs
+next. __switch_to() now sets sleep_hint in the stub data of the process
+that it switches out (when the next task has another mm), and the stub
+stops its spin. userspace() clears the hint before it gives the stub
+the next run.
+
+Origin: GitHub #36 (p5). On a 2-vCPU host, pipe ping-pong without this
+patch was 0.74 of the speed of the release.
+
+Review: the stub data of the outgoing mm stays valid in __switch_to()
+(the task still holds its mm). Two threads of one process on two CPUs
+share one stub data: a hint from one only makes the stub sleep at once
+for the other, which costs time, not correctness.
+
+Reproducer (not run by podos): a guest pipe ping-pong between two processes on uml-smp
+with "seccomp=on ncpus=2" on a 2-vCPU host: compare the round-trip time
+with and without the patch.
+---
+ arch/um/include/shared/skas/stub-data.h |  2 ++
+ arch/um/kernel/process.c                | 13 +++++++++++++
+ arch/um/kernel/skas/stub.c              |  3 ++-
+ arch/um/os-Linux/skas/process.c         |  1 +
+ 4 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 9531044..bcd5da5 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -85,6 +85,8 @@ struct stub_data {
+ 	unsigned int spin;
+ 	unsigned int kern_sleeping;
+ 	unsigned int child_sleeping;
++	/* set while the process is switched out: the stub sleeps at once */
++	unsigned int sleep_hint;
+ 	unsigned int futex;
+ 	int signal;
+ 	unsigned short si_offset;
+diff --git a/arch/um/kernel/process.c b/arch/um/kernel/process.c
+index 63b38a3..2d2522f 100644
+--- a/arch/um/kernel/process.c
++++ b/arch/um/kernel/process.c
+@@ -37,6 +37,7 @@
+ #include <registers.h>
+ #include <linux/time-internal.h>
+ #include <linux/elfcore.h>
++#include <stub-data.h>
+ 
+ /*
+  * This is a per-cpu array.  A processor only modifies its entry and it only
+@@ -72,6 +73,18 @@ static inline void set_current(struct task_struct *task)
+ 
+ struct task_struct *__switch_to(struct task_struct *from, struct task_struct *to)
+ {
++	/*
++	 * A process switched out waits in the kernel (it blocked): its
++	 * stub, spinning for the end of the system call, should sleep
++	 * instead of taking a host CPU from the stub that runs next.
++	 */
++	if (using_seccomp && from->mm && from->mm != to->mm) {
++		struct stub_data *sd = (void *)from->mm->context.id.stack;
++
++		if (sd)
++			WRITE_ONCE(sd->sleep_hint, 1);
++	}
++
+ 	to->thread.prev_sched = from;
+ 	set_current(to);
+ 
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 37b215c..f9f46db 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -131,7 +131,8 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 	}
+ 
+ 	for (unsigned int i = 0; i < d->spin &&
+-	     __atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN; i++)
++	     __atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN &&
++	     !__atomic_load_n(&d->sleep_hint, __ATOMIC_RELAXED); i++)
+ 		__builtin_ia32_pause();
+ 
+ 	while (__atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN) {
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index f5c4354..3137718 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -668,6 +668,7 @@ void userspace(struct uml_pt_regs *regs)
+ 
+ 			/* Mark pending syscalls for flushing */
+ 			proc_data->syscall_data_len = mm_id->syscall_data_len;
++			__atomic_store_n(&proc_data->sleep_hint, 0, __ATOMIC_RELAXED);
+ 
+ 			userspace_wait = 1;
+ 			wait_stub_done_seccomp(mm_id, 0, 0);

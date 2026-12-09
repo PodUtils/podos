@@ -12,6 +12,10 @@
 # WORKDIR by the pins of qemu.env), not the QEMU of the host. The check
 # passes when the console shows PODOS-BOOT-OK and QEMU stops on the
 # guest's power-off within $BOOT_TIMEOUT seconds (default 300).
+# For a UML target, UML_EXTRA adds words to the UML command line (for
+# example vdso_hostclock=off), and the check writes the lines of the bench
+# (init.c, bench.c) and the vDSO clock line of the kernel to
+# WORKDIR/TARGET/bench.txt.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -71,7 +75,7 @@ add_modules() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c" "$here/bench.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -84,6 +88,10 @@ uml*)
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		>"$dir/root/checks"
+	# The vDSO clocks agree with the system call; then the bench (bench.c)
+	# prints the cost of a few operations, about 300 ms each. Its lines go
+	# to bench.txt, which build.sh dist keeps as an asset.
+	printf '%s\n' "vdso" "bench 300" >>"$dir/root/checks"
 	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
 	[ "$target" != uml-smp-bbr3 ] ||
 		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
@@ -133,6 +141,8 @@ if [ "${target%%-*}" = uml ]; then
 	peer=$!
 	for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
 	vec=("vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" uml_dir="$dir/uml" umid=boot)
+	# shellcheck disable=SC2206 # UML_EXTRA is a list of words.
+	vec+=(${UML_EXTRA:-})
 	if [ "${#ns[@]}" -gt 0 ]; then
 		vec+=("vec1:transport=tap,ifname=podostap0")
 		run=("${ns[@]}" sh -c 'python3 -I "$0" tap podostap0 10.53.1.1/24 && exec "$@"' "$here/uml-net.py")
@@ -171,6 +181,14 @@ if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/console.log"; then
 	exit 1
 fi
 [ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
+if [ "${target%%-*}" = uml ]; then
+	{
+		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
+		grep -a 'vDSO clock:' "$dir/console.log" | sed 's/^.*\(vDSO clock:\)/\1/' || echo "vDSO clock: system call (no kernel-log line)"
+		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
+	} >"$dir/bench.txt"
+	sed 's/^/boot check bench: /' "$dir/bench.txt"
+fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0

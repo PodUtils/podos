@@ -9,7 +9,10 @@
 // "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT) or
 // "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP
 // echo request: net.c) or "cpu MS" (a busy child gets at least half of MS
-// ms as user time: on UML, patch linux-7.3.7/0012).
+// ms as user time: on UML, patch linux-7.3.7/0012), "bench MS" (print
+// the cost of a few operations, never fails) or "vdso" (the vDSO clocks
+// agree with the system call): bench.c. "/init -exit" exits at once: the
+// exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -40,6 +43,8 @@ static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_
 
 static int exists(const char *path);
 int net_check(const char *ifname, const char *cidr, const char *peer);
+void bench_run(int ms);
+int vdso_check(void);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -349,6 +354,10 @@ static int list_check(void)
 			ok = !net_check(a, b, c);
 		else if (sscanf(line, "cpu %d", &ms) == 1)
 			ok = ms > 0 && cpu_check(ms);
+		else if (sscanf(line, "bench %d", &ms) == 1)
+			bench_run(ms > 0 ? ms : 1);
+		else if (strncmp(line, "vdso", 4) == 0)
+			ok = !vdso_check();
 		else
 			continue;
 		if (!ok) {
@@ -362,11 +371,13 @@ static int list_check(void)
 	return bad;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	struct utsname u;
 	int bad = 0, i, r;
 
+	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
+		return 0;
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
 	mount("proc", "/proc", "proc", 0, NULL);

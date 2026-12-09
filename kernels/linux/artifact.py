@@ -8,7 +8,8 @@ OUT is the output directory of the target; its .config copy is OUT/config.
 Each file gets a role and the name of its release asset
 (kernels/release-assets.sh: TARGET-NAME, a .deb keeps its name). Roles:
 kernel (the boot image), kernel_elf (a vmlinux beside it), kconfig,
-package (a .deb), buildinfo; for LKL library (liblkl.a) and headers.
+package (a .deb), buildinfo, bench (the numbers of the UML boot
+check); for LKL library (liblkl.a) and headers.
 LINKING is "static" for code that runs on the host (a UML binary, LKL)
 and "none" for a kernel image. With HOST_NOTES (the environment) naming a
 JSON object (targets/TARGET.host.json), the manifest holds it as
@@ -62,6 +63,8 @@ def role(name, boot):
         return "kconfig"
     if name == "BUILDINFO.txt":
         return "buildinfo"
+    if name == "bench.txt":
+        return "bench"
     if name.endswith(".deb"):
         return "package"
     return None

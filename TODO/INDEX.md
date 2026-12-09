@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**57 entries: 6 open, 1 partial, 0 blocked, 50 done.**
+**61 entries: 8 open, 3 partial, 0 blocked, 50 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 0 | 0 | 22 | 22 |
-| P2 | 1 | 0 | 0 | 23 | 24 |
-| P3 | 5 | 1 | 0 | 5 | 11 |
-| **All** | 6 | 1 | 0 | 50 | 57 |
+| P1 | 0 | 1 | 0 | 22 | 23 |
+| P2 | 2 | 1 | 0 | 23 | 26 |
+| P3 | 6 | 1 | 0 | 5 | 12 |
+| **All** | 8 | 3 | 0 | 50 | 61 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -97,3 +97,7 @@ There is no `XL`: split larger work into two entries.
 | [T-055](core.md) | P3 | M | M1 | docs | partial | The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34) |
 | [T-056](core.md) | P2 | S | M1 | defect | done | The other mainline fixes of the UML vector driver |
 | [T-057](core.md) | P2 | S | M1 | chore | done | Take podcrates v0.91.0 (watchers, issue-sync, the record checker) |
+| [T-058](core.md) | P2 | M | M1 | feature | partial | The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36) |
+| [T-059](core.md) | P1 | S | M1 | defect | partial | An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37) |
+| [T-060](core.md) | P3 | S | M1 | feature | open | The vDSO with the host clock for uml (ptrace mode) |
+| [T-061](core.md) | P2 | S | M1 | defect | open | The stub of a ptrace-mode UML keeps the physical memory FD open |
