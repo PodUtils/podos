@@ -15,7 +15,7 @@ each with its SHA-256).
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034` and `0036` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0036` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0038` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -387,6 +387,21 @@ processes do not inherit the pin of a CPU. Each UML target carries
 error dump at the host mapping limit. The boot check of each UML target
 reboots the guest once and fails when a stub maps the memory file of the
 first boot.
+
+`uml-smp` and `uml-smp-bbr3` carry `0037` (T-067, GitHub #39, and
+T-077): a TLB flush of a user MM stops the stub that runs guest code of
+the MM on another UML CPU (SIGALRM) and waits for it, and waits for each
+other CPU that copies to or from a page of the MM, as a TLB shootdown of
+x86 does. Before it, a thread on another CPU wrote to pages that a THP
+collapse or a compaction had copied away (lost writes), up to one tick
+after the flush. They also carry `0038`: the futex operations of the
+kernel on a user word are atomic against guest code on another CPU.
+The `tlbsmp` check of the boot check (`boot/tlbsmp.c`) runs a writer
+thread on CPU 1 against THP collapses, compactions, forks, frees and
+`FUTEX_WAKE_OP` on CPU 0, and fails on a lost write or addition. Releases
+before these patches lose writes of multi-threaded guest programs on
+`uml-smp` under memory compaction or THP collapse: run such programs on
+`ncpus=1` there.
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the

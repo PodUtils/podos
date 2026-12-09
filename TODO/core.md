@@ -5115,7 +5115,7 @@ already hold `syscall_getppid` and the pin state.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5159,6 +5159,58 @@ kernels/linux/build.sh uml-smp all   # the cross-CPU flush check passes
 # the same check against the kernel before the fix: it fails, or the
 # entry records that it did not fail in N runs
 ```
+
+## Done
+
+2026-12-09, on the local branch `t067` (no release yet).
+
+* The test first: the `tlbsmp` check (`kernels/linux/boot/tlbsmp.c`,
+  in the `/checks` list of `uml-smp` and `uml-smp-bbr3`, 10 s,
+  `UML_TLBSMP_S`). A writer thread pinned to UML CPU 1 writes a counter
+  to each of 1024 pages (THP region) and checks its last value; a
+  second thread on CPU 0 forks (the child checks that its copy does not
+  change), frees pages (`MADV_DONTNEED`), collapses THP
+  (`MADV_COLLAPSE`) and compacts memory; a checker process on CPU 0
+  looks for the mark of the writer in its own pages and adds to a shared
+  word with `FUTEX_WAKE_OP` while the writer adds with a locked
+  instruction.
+* On the kernel of main (`0002` to `0036`), 4 of 4 runs failed: lost
+  writes 8158, 8738, 6888, 20781; fork-copy changes 0, 0, 200, 300;
+  futex additions lost 11168, 2802, 6596 (the futex part was not in the
+  first run); foreign marks 0 in each run.
+* Patch `linux-7.3.7/0037` (`uml-smp`, `uml-smp-bbr3`): a flush of a user
+  MM stops the stub that runs guest code of the MM on another CPU
+  (SIGALRM) and waits until it stopped (`stub_seq` of the MM odd while
+  it may run), and waits for each other CPU that walks the page tables
+  of the MM for a user copy (a per-CPU slot). The header of the patch
+  gives the ordering and the deadlock analysis: the waited-for CPU
+  takes no lock; a CPU that sees a new range after it made `stub_seq`
+  odd makes it even before it syncs, so a flusher that holds the
+  `page_table_lock` does not wait for it.
+* Patch `0038`: the futex operations of the kernel on a user word are
+  atomic (a `cmpxchg()` loop; `futex_atomic_cmpxchg_inatomic()` returns
+  the value that the exchange compared). With `0037` only, the check
+  lost 36,812 of 184,000 futex additions in one run.
+* With `0037` only, 2 of 2 runs had lost 0, fork 0, foreign 0. With
+  `0037` and `0038`, 6 of 6 runs passed: lost 0, fork 0, foreign 0,
+  futex 0 (61 to 92 rounds of each operation per run).
+* Bench (`check.sh uml-smp`, 3 alternated runs each, median before /
+  after; the host had no other build then, 4 vCPUs): `syscall_getppid`
+  2.84 / 3.00 us (spread 1.7 to 3.8), `clock_gettime_syscall` 3.07 /
+  3.25 us, `page_fault` 5.71 / 5.61 us, `fork_wait` 0.175 / 0.173 ms,
+  `fork_exec` 0.282 / 0.281 ms, `first_touch_64m` 1.81 / 1.99 us,
+  `fork_wait_64m` 0.216 / 0.224 ms, `pointer_chase_64m` 143 / 132 ns:
+  within the spread of the runs.
+* `build.sh uml-smp all` passed ("tlbsmp: ... 91 collapses, 91
+  compactions, 213200 futex ops; lost 0, fork 0, foreign 0, futex 0",
+  17 s); `build.sh uml-smp-bbr3 all` passed (74 collapses, lost 0, 18 s).
+  No `WARNING:` or `BUG:` line in the console logs.
+* Not verified: a flush from an interrupt of the CPU that waits for the
+  stub (`WARN_ON_ONCE`, no caller known); reclaim and zswap paths (the
+  boot check has no swap); `ncpus` above 2; a kernel with `CONFIG_PREEMPT`
+  (the UML targets use `PREEMPT_VOLUNTARY`: no preemption between the
+  sync and the run of the stub). The `foreign` part of the check (a
+  write into a freed page) did not fail on main in 4 runs.
 
 
 # T-068: Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40)
@@ -5663,7 +5715,7 @@ UML_EXTRA="uml_spin=0 uml_pin=0" kernels/linux/build.sh uml-smp boot
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5699,3 +5751,25 @@ same code; podos patches `0029` and `0030` keep it.
 ```sh
 kernels/linux/build.sh uml-smp all   # the new guest test passes
 ```
+
+## Done
+
+2026-12-09, on the local branch `t067` (no release yet), in patch
+`linux-7.3.7/0037` of T-067 (`uml-smp`, `uml-smp-bbr3`).
+
+* The bug is real on SMP: a user copy walks the page tables of the MM
+  with no lock and no reference, and a flush on another CPU did not
+  wait for it. Approach 2 of this entry is not taken: a reference
+  (`try_get_page()`) alone does not keep a PTE table that a collapse
+  frees, and `mmap_read_lock()` around each copy costs each system call.
+* Instead the copy is a reader of the TLB, as on x86: `maybe_map()`
+  records the MM in a per-CPU slot (preemption off) from before the walk
+  to the end of the copy (`do_op_one_page()` and the two futex
+  operations), and `um_tlb_flush_wait()` waits for each other CPU whose
+  slot holds the MM. munmap, a THP collapse or split and migration free
+  or copy the page (and a collapse the PTE table) only after the flush.
+* No check makes the fault of this entry fail: the `tlbsmp` check of
+  T-067 runs the second thread in the same MM, which waits for the
+  turnstile, and its frees found no foreign data on main in 4 runs. The
+  checks of T-067 pass with the slot (lost 0, foreign 0).
+* `uml` (one CPU) does not need it and does not carry it.

@@ -17,7 +17,8 @@
 # (init.c, bench.c) and the vDSO clock line of the kernel to
 # WORKDIR/TARGET/bench.txt. The maplimit check of a UML target needs a host
 # vm.max_map_count of at most 80000 (UML_MAPLIMIT=require: else fail);
-# UML_MAPLIMIT_S is its bound in seconds (default 120). The ext4rw check
+# UML_MAPLIMIT_S is its bound in seconds (default 120). The tlbsmp check
+# of uml-smp runs UML_TLBSMP_S seconds (default 10). The ext4rw check
 # of a UML target needs mkfs.ext4 and e2fsck on the host (else it skips).
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
@@ -102,7 +103,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -122,6 +123,10 @@ uml*)
 	# not give it to init as an argument or a variable (T-076).
 	echo "noarg uml_" >>"$dir/root/checks"
 	[ "$target" = uml ] || echo "noarg vdso_hostclock" >>"$dir/root/checks"
+	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
+	# of the same MM on the other CPU before it returns (patch 0037).
+	# UML_TLBSMP_S is its time in seconds (default 10).
+	[ "$target" = uml ] || echo "tlbsmp ${UML_TLBSMP_S:-10}" >>"$dir/root/checks"
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
