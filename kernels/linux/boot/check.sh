@@ -81,6 +81,22 @@ add_modules() {
 	done
 }
 
+# tmpdir_expect: the kernel-log line of patch 0034 for TMPDIR=$dir/tmp,
+# or nothing when $dir/tmp is a tmpfs. The kernel takes the first of
+# /dev/shm and /tmp that is a tmpfs without noexec with space for mem=.
+tmpdir_expect() {
+	local d
+	[ "$(stat -f -c %T "$dir/tmp")" != tmpfs ] || return 0
+	for d in /dev/shm /tmp; do
+		[ "$(stat -f -c %T "$d" 2>/dev/null)" = tmpfs ] || continue
+		! findmnt -no OPTIONS -T "$d" | tr , '\n' | grep -qx noexec || continue
+		[ "$(df -B1M --output=avail "$d" | tail -n 1)" -ge $((${mem%G} * 1024)) ] || continue
+		echo "the memory file goes to $d (tmpfs)"
+		return 0
+	done
+	echo "Warning: tempdir $dir/tmp is not on tmpfs"
+}
+
 rm -rf "$dir" && mkdir -p "$dir/root"
 "$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
@@ -126,6 +142,12 @@ uml*)
 	else
 		echo "boot check $target: maplimit: skipped: the host vm.max_map_count is $maplim (not 1 to 80000)"
 	fi
+	# tmpdir (T-063): the guest runs with TMPDIR in WORKDIR. When that is
+	# not a tmpfs, the kernel must put its memory file on a usable tmpfs
+	# (patch 0034): a file on a disk makes the guest stall.
+	mkdir -p "$dir/tmp"
+	tmp_expect="$(tmpdir_expect)"
+	[ -n "$tmp_expect" ] || echo "boot check $target: tmpdir: skipped: $dir/tmp is a tmpfs"
 	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
 	[ "$target" != uml-smp-bbr3 ] ||
 		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
@@ -237,9 +259,9 @@ case "$target" in
 uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; stub_fds & mon=$! ;;
 esac
 case "$target" in
-uml) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=1G initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
+uml) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
 	"${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
-uml-smp | uml-smp-bbr3) "${run[@]}" timeout -k 10 "$timeout_s" "$image" mem=1G ncpus=2 seccomp=on \
+uml-smp | uml-smp-bbr3) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G ncpus=2 seccomp=on \
 	initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null "${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 *) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
@@ -279,6 +301,13 @@ if [ "${target%%-*}" = uml ]; then
 		grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 	} >"$dir/bench.txt"
 	sed 's/^/boot check bench: /' "$dir/bench.txt"
+fi
+if [ -n "${tmp_expect:-}" ]; then
+	if ! grep -aqF "$tmp_expect" "$dir/console.log"; then
+		echo "boot check $target: fail: TMPDIR=$dir/tmp: no kernel-log line \"$tmp_expect\"" >&2
+		exit 1
+	fi
+	echo "boot check $target: tmpdir: kernel log: $(grep -aF "$tmp_expect" "$dir/console.log" | head -n 1)"
 fi
 if [ -f "$dir/ext4.img" ] && grep -aq 'podos-boot: ext4rw: .* unmounted' "$dir/console.log"; then
 	if ! e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1; then
