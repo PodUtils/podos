@@ -148,7 +148,7 @@ index 8b8829b..f5c4354 100644
  			if (ret < 0 && errno != EINTR && errno != EAGAIN) {
  				printk(UM_KERN_ERR "%s : FUTEX_WAIT failed, errno = %d\n",
  				       __func__, errno);
-@@ -430,6 +449,31 @@ __initcall(init_stub_exe_fd);
+@@ -430,6 +449,32 @@ __initcall(init_stub_exe_fd);
  
  int using_seccomp;
  
@@ -165,6 +165,7 @@ index 8b8829b..f5c4354 100644
 +	char *end;
 +	unsigned long v = strtoul(line, &end, 0);
 +
++	*add = 0;
 +	if (end != line)
 +		uml_spin = v;
 +	return 0;

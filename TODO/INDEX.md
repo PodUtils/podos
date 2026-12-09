@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**77 entries: 17 open, 5 partial, 0 blocked, 55 done.**
+**77 entries: 16 open, 6 partial, 0 blocked, 55 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 2 | 0 | 23 | 26 |
 | P2 | 6 | 3 | 0 | 26 | 35 |
-| P3 | 10 | 0 | 0 | 6 | 16 |
-| **All** | 17 | 5 | 0 | 55 | 77 |
+| P3 | 9 | 1 | 0 | 6 | 16 |
+| **All** | 16 | 6 | 0 | 55 | 77 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -115,5 +115,5 @@ There is no `XL`: split larger work into two entries.
 | [T-073](core.md) | P3 | M | M2 | feature | open | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
 | [T-074](core.md) | P1 | S | M1 | defect | partial | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
 | [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
-| [T-076](core.md) | P3 | S | M2 | defect | open | The words uml_spin= and uml_pin= go on to the init of the guest |
+| [T-076](core.md) | P3 | S | M2 | defect | partial | The words uml_spin= and uml_pin= go on to the init of the guest |
 | [T-077](core.md) | P2 | M | M2 | defect | open | user_page() of UML uses a guest page with no reference |

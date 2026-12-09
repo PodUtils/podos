@@ -15,10 +15,11 @@
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
 // never fails) or "maplimit PAGES S" (scattered pages past the host
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
-// ext4 on DEV: umlmem.c) or "reboot DIR" (the first boot starts 12
-// processes, ends them, and reboots; the hostfs directory DIR holds the
-// mark of the second boot). "/init -exit" exits at once: the exec of the
-// bench.
+// ext4 on DEV: umlmem.c) or "noarg PREFIX" (no word of the argv or the
+// environment of init starts with PREFIX) or "reboot DIR" (the first boot
+// starts 12 processes, ends them, and reboots; the hostfs directory DIR
+// holds the mark of the second boot). "/init -exit" exits at once: the
+// exec of the bench.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -48,6 +49,8 @@ static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_
 			    "vmw_vsock_virtio_transport", NULL};
 
 static int exists(const char *path);
+extern char **environ;
+static char **init_argv;
 int net_check(const char *ifname, const char *cidr, const char *peer);
 void bench_run(int ms);
 int vdso_check(void);
@@ -339,6 +342,22 @@ static int cpu_check(int ms)
 	return user >= ms / 2;
 }
 
+// 1 when a word of argv or of the environment starts with prefix: the
+// kernel gives init each word of its command line that no handler took.
+static int noarg_check(const char *prefix)
+{
+	char **v[] = {init_argv, environ};
+	int bad = 0;
+
+	for (int k = 0; k < 2; k++)
+		for (char **w = v[k]; w && *w; w++)
+			if (strncmp(*w, prefix, strlen(prefix)) == 0) {
+				printf("podos-boot: noarg: init got \"%s\"\n", *w);
+				bad = 1;
+			}
+	return bad;
+}
+
 // The first boot (no mark in the hostfs directory dir): 12 processes live
 // at once and end (the stubs of their MMs go to the stub pool of seccomp
 // mode), then a reboot. The second boot returns 0.
@@ -410,6 +429,8 @@ static int list_check(void)
 			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
 			ok = !ext4_check(a, ms);
+		else if (sscanf(line, "noarg %255s", a) == 1)
+			ok = !noarg_check(a);
 		else if (sscanf(line, "reboot %255s", a) == 1)
 			ok = !reboot_check(a);
 		else if (sscanf(line, "idle %d", &ms) == 1 && ms > 0) {
@@ -437,6 +458,7 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
+	init_argv = argv;
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
 	mount("proc", "/proc", "proc", 0, NULL);

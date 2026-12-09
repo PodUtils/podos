@@ -118,6 +118,10 @@ uml*)
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \
 		>>"$dir/root/checks"
+	# The kernel must take each word of the UML command line that it uses,
+	# not give it to init as an argument or a variable (T-076).
+	echo "noarg uml_" >>"$dir/root/checks"
+	[ "$target" = uml ] || echo "noarg vdso_hostclock" >>"$dir/root/checks"
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
@@ -295,6 +299,9 @@ if [ "${target%%-*}" = uml ]; then
 	peer=$!
 	for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
 	vec=("vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" uml_dir="$dir/uml" umid=boot)
+	# The words of the podos patches, with their defaults (a uml_spin=
+	# that is not a number keeps the default), for the noarg check.
+	[ "$target" = uml ] || vec+=(uml_pin=1 uml_spin=auto vdso_hostclock=on)
 	[ ! -f "$dir/ext4.img" ] || vec+=("ubd0=$dir/ext4.img")
 	# shellcheck disable=SC2206 # UML_EXTRA is a list of words.
 	vec+=(${UML_EXTRA:-})

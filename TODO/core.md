@@ -5559,7 +5559,7 @@ T-063 (one boot, 240 s) can be this fault with other work on the host.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5586,6 +5586,27 @@ return without `*add = 0`. `set_uml_dir()` and `uml_tmpdir=` (patch
 UML_EXTRA="uml_spin=0 uml_pin=0" kernels/linux/build.sh uml-smp boot
 # the console log has no line "Unknown kernel command line parameters"
 ```
+
+## Done
+
+2026-12-09, on the local branch `t074` (no release yet).
+
+* `*add = 0` in `uml_spin_setup()` (patch `0017`),
+  `um_vdso_hostclock_setup()` (`0023`) and `uml_pin_setup()` (`0033`),
+  in the patches that add them. `uml_tmpdir=` (`0034`), `seccomp=`,
+  `ncpus=` and `uml_dir=` set it already.
+* The boot check gives `uml-smp` and `uml-smp-bbr3` the words
+  `uml_pin=1 uml_spin=auto vdso_hostclock=on` (the defaults), and
+  `/init` checks `noarg uml_` (each UML target) and `noarg
+  vdso_hostclock`: no word of its argv or environment may start with
+  them (the kernel gives a word with `=` to init as a variable).
+* Without the fix (the `uml-smp` build of T-074): the check failed with
+  `noarg: init got "uml_pin=1"`, `"uml_spin=auto"` and
+  `"vdso_hostclock=on"`. With it: `build.sh uml-smp all` passed (7 s),
+  `build.sh uml all` passed (20 s, `uml_dir=` checked), and
+  `UML_EXTRA="uml_spin=0 uml_pin=0" check.sh uml-smp` passed with
+  `UML CPU pinning: off (uml_pin=0)` and no line `Unknown kernel command
+  line parameters`. `uml-smp-bbr3`: the source and config steps passed.
 
 
 # T-077: user_page() of UML uses a guest page with no reference

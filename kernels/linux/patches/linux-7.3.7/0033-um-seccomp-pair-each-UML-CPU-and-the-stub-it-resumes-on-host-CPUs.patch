@@ -72,7 +72,7 @@ diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
 index 2db29e0..9beb55c 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -482,6 +482,85 @@ extern unsigned long task_size;
+@@ -482,6 +482,86 @@ extern unsigned long task_size;
   */
  unsigned int uml_spin = ~0U;
  
@@ -88,6 +88,7 @@ index 2db29e0..9beb55c 100644
 +
 +static int __init uml_pin_setup(char *line, int *add)
 +{
++	*add = 0;
 +	uml_pin = !(line[0] == '0' || line[0] == 'n');
 +	return 0;
 +}
