@@ -14,7 +14,7 @@ arm64.
 | --- | --- |
 | `base` | `layers/base.list` (systemd, OpenSSH server, nftables, iptables, WireGuard tools, sudo, earlyoom, curl, git, PyYAML (`python3-yaml`), the apt lists) and `files/base/` (TCP defaults per network namespace, SSH host keys made at first boot) |
 | `build` | `layers/build.list` (build-essential, CMake, Ninja, Python, Docker with `docker-cli`, shellcheck) and Rust from the pinned tarball in `/usr/local` |
-| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM and ordered before `swap.target` without a cycle with `tmp.mount`; `vm.swappiness=100` and `vm.page-cluster=0`; `/tmp` a tmpfs of at most 25% of the RAM, so put the target directory of a large build in `/workspace`) |
+| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM and ordered before `swap.target` without a cycle with `tmp.mount`; `vm.swappiness=100` and `vm.page-cluster=0`; `/tmp` a tmpfs of at most 25% of the RAM, so put the target directory of a large build in `/workspace`; a `docker.service.d` drop-in with the two `DOCKER-USER` rules of `incusbr0`, see Incus in the guest) |
 | `host` | podssh from its pinned release in `/usr/local/bin` |
 | `dev` | `layers/dev.list` (groff, mandoc, dash, busybox-static, cpio, clang, lld, musl-tools, openssl, tmux, qemu-utils for `qemu-img`, PyYAML), `files/dev/`, and the static programs of `pin.env` in `/usr/local` (below) |
 
@@ -52,6 +52,24 @@ sudoers rule of the operator, no podssh or podnode, no fleet configuration
 of podinit or podnode, no credential file of cargo, git, gh, docker or npm,
 and no PEM private key outside the documentation and test data of packages
 (`tools/trustcheck.py`).
+
+## Incus in the guest
+
+Incus system containers run in an `agent-box` guest under `uml-smp`
+(GitHub #42). Incus VMs do not run: the guest has no KVM.
+
+```sh
+apt-get install --no-install-recommends incus-base   # no QEMU
+mount -t tmpfs -o size=3G tmpfs /srv/incus           # or a second disk
+incus storage create default dir source=/srv/incus   # the 3.1 GB root is too small
+```
+
+Then run `incus admin init` (or a preseed) with a bridge `incusbr0`.
+Docker sets the FORWARD policy to DROP. The image holds the fix:
+`files/agent/etc/systemd/system/docker.service.d/podos-incus.conf` adds two
+`DOCKER-USER` rules when `docker.service` starts. One accepts traffic from
+`incusbr0`. One accepts related and established traffic to `incusbr0`. No
+other interface opens. `images/boot/dropin-test.sh` checks the file.
 
 ## Build
 
