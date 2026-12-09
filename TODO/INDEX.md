@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**77 entries: 12 open, 8 partial, 0 blocked, 57 done.**
+**78 entries: 12 open, 9 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 2 | 0 | 24 | 26 |
-| P2 | 4 | 4 | 0 | 27 | 35 |
-| P3 | 8 | 2 | 0 | 6 | 16 |
-| **All** | 12 | 8 | 0 | 57 | 77 |
+| P2 | 3 | 5 | 0 | 27 | 35 |
+| P3 | 9 | 2 | 0 | 6 | 17 |
+| **All** | 12 | 9 | 0 | 57 | 78 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ There is no `XL`: split larger work into two entries.
 | [T-065](core.md) | P2 | M | M1 | feature | done | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
 | [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
 | [T-067](core.md) | P1 | M | M1 | defect | partial | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
-| [T-068](core.md) | P2 | S | M1 | defect | open | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
+| [T-068](core.md) | P2 | S | M1 | defect | partial | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
 | [T-069](core.md) | P2 | M | M1 | feature | open | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
 | [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
 | [T-071](core.md) | P3 | M | M1 | research | open | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
@@ -117,3 +117,4 @@ There is no `XL`: split larger work into two entries.
 | [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
 | [T-076](core.md) | P3 | S | M2 | defect | partial | The words uml_spin= and uml_pin= go on to the init of the guest |
 | [T-077](core.md) | P2 | M | M2 | defect | partial | user_page() of UML uses a guest page with no reference |
+| [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |

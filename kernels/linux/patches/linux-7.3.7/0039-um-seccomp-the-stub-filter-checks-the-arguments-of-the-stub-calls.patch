@@ -1,0 +1,383 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: the stub filter checks the arguments of the stub calls
+
+In seccomp mode guest user code runs in the stub process, and since
+patch 0016 the stub holds the physical memory file as FD 3 for its whole
+life. The seccomp filter of the stub trapped each call from outside the
+stub code page, but permitted futex(), recvmsg(), close(), mmap(),
+munmap(), arch_prctl() and rt_sigreturn() from the stub code page with
+any arguments. Guest code that jumps into the stub code page could so
+map FD 3 over the stub pages, unmap the stub, call each futex operation
+(PI and requeue included), or call arch_prctl() with each code.
+
+Now the filter permits from the stub code page only:
+ - rt_sigreturn() (stub_signal_restorer());
+ - futex() with FUTEX_WAIT or FUTEX_WAKE (stub_signal_interrupt());
+ - mmap() with the flags MAP_SHARED | MAP_FIXED only (both words of the
+   argument), on FD 3 only, and munmap(): addr + length must be at or
+   below the stub start (syscall_handler()). The check adds the two
+   64-bit arguments in 32-bit words with the carry;
+ - arch_prctl() with ARCH_SET_FS or ARCH_SET_GS
+   (stub_seccomp_restore_state()); set_thread_area() on i386;
+ - recvmsg() on FD 0 and close() (stub_signal_interrupt()).
+Each other call from the stub code page kills the process, as before.
+A call from outside the stub code page is trapped as before, with the
+same five or six instructions: the guest system calls do not change.
+
+This is not a boundary between the guest kernel and guest user code.
+An mmap() of FD 3 below the stub with any file offset stays possible
+(the kernel maps guest pages so), and guest code can write the stub data
+pages. Inside a seccomp-mode guest each local user can be root to the
+guest; ptrace mode (patches 0025 and 0026) is the mode for users who do
+not trust each other.
+
+Cost: about 30 more BPF instructions for an mmap() or a munmap() of a
+batch, 3 to 5 for the other stub calls.
+
+Origin: podos T-068 (GitHub #40). Not in Linux mainline (2026-12-09).
+podos applies this patch to the targets uml-smp and uml-smp-bbr3, after
+0038.
+
+Reproducer: kernels/linux/build.sh uml-smp all. The boot check runs the
+filter of this file in a host test program
+(boot/stubfilter-seccomp.c): an mmap() or a munmap() that reaches the
+stub, an mmap() with another FD or other flags, mprotect(), a futex()
+PI or requeue operation and arch_prctl(ARCH_GET_FS) from the stub code
+page kill the process; the calls of the stub pass; a call from
+outside the stub code page is trapped. Without the patch the test
+finds no seccomp_filter_install().
+---
+ arch/um/kernel/skas/stub_exe.c | 308 ++++++++++++++++++++++++++++++++++++++++++++++--------------
+ 1 file changed, 238 insertions(+), 70 deletions(-)
+
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -6,6 +6,7 @@
+ #include <stub-data.h>
+ #include <linux/filter.h>
+ #include <linux/seccomp.h>
++#include <linux/futex.h>
+ #include <linux/elf.h>
+ #include <linux/auxvec.h>
+ #include <generated/asm-offsets.h>
+@@ -87,6 +88,242 @@
+ 	return 0;
+ }
+ 
++/*
++ * The seccomp filter of the stub in seccomp mode.
++ *
++ * Guest user code runs in this process, and the stub holds the physical
++ * memory file as FD STUB_PHYSMEM_FD (3) for its whole life. A system call
++ * from an address outside the stub code page is a guest system call: the
++ * filter traps it (SIGSYS), and the kernel runs it. A call from the stub
++ * code page runs on the host. Guest code can jump into the stub code page,
++ * so the filter checks the arguments of each such call against what the
++ * stub code makes. It permits only:
++ *  - rt_sigreturn() (stub_signal_restorer());
++ *  - futex() with FUTEX_WAIT or FUTEX_WAKE (the hand-off with the kernel);
++ *  - mmap() with the flags MAP_SHARED | MAP_FIXED only, on FD
++ *    STUB_PHYSMEM_FD, and munmap(): the range must end at or below the
++ *    stub, so no call can map over or remove the stub pages;
++ *  - arch_prctl() with ARCH_SET_FS or ARCH_SET_GS (set_thread_area() on
++ *    i386) (stub_seccomp_restore_state());
++ *  - recvmsg() on FD 0, the socket to the kernel, and close().
++ * Each other call from the stub code page, and each call of another ABI
++ * from it, kills the process. The kernel then sees a dead stub, and the
++ * guest process gets SIGSEGV.
++ *
++ * This is not a boundary between the guest kernel and guest user code:
++ * an mmap() of FD 3 below the stub with any file offset stays possible
++ * (the kernel maps guest pages so), and guest code can write the stub
++ * data pages. It removes the other host system calls and the other forms
++ * of the permitted calls. A guest system call runs at most six
++ * instructions of the filter, as before.
++ */
++enum {
++#if __BITS_PER_LONG > 32
++	SSF_IP_HI, SSF_IP_HI_OK,
++#endif
++	SSF_IP, SSF_IP_PAGE, SSF_IP_OK, SSF_TRAP,
++	SSF_ARCH, SSF_ARCH_OK,
++	SSF_NR, SSF_SIGRETURN, SSF_FUTEX, SSF_MMAP, SSF_MUNMAP, SSF_TLS,
++	SSF_RECVMSG, SSF_CLOSE,
++	SSF_FUTEX_OP, SSF_FUTEX_WAIT, SSF_FUTEX_WAKE,
++#ifndef __i386__
++	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
++#endif
++	SSF_RECV_FD, SSF_RECV_FD_OK,
++	SSF_FLAGS, SSF_FLAGS_OK,
++#if __BITS_PER_LONG > 32
++	SSF_FLAGS_HI, SSF_FLAGS_HI_OK,
++#endif
++	SSF_FD, SSF_FD_OK,
++#if __BITS_PER_LONG > 32
++	SSF_ADDR_HI, SSF_ADDR_HI_OK, SSF_ADDR_HI_ST,
++	SSF_LEN_HI, SSF_LEN_HI_OK, SSF_LEN_HI_X,
++	SSF_END_HI, SSF_END_HI_ADD, SSF_END_HI_ST,
++	SSF_LEN_LO, SSF_LEN_LO_X, SSF_ADDR_LO, SSF_END_LO, SSF_END_LO_ST,
++	SSF_CARRY, SSF_CARRY_LD, SSF_CARRY_ADD, SSF_CARRY_JA, SSF_NO_CARRY,
++	SSF_END_HI_GT, SSF_END_HI_EQ, SSF_END_LO_LD, SSF_END_LO_OK,
++#else
++	SSF_ADDR, SSF_ADDR_OK, SSF_ROOM_NEG, SSF_ROOM, SSF_ROOM_X,
++	SSF_LEN, SSF_LEN_OK,
++#endif
++	SSF_DENY, SSF_ALLOW, SSF_LEN_ALL
++};
++
++#if __BITS_PER_LONG > 32
++#define SSF_IP_FIRST SSF_IP_HI
++#define SSF_FLAGS_NEXT SSF_FLAGS_HI
++#define SSF_RANGE SSF_ADDR_HI
++#else
++#define SSF_IP_FIRST SSF_IP
++#define SSF_FLAGS_NEXT SSF_FD
++#define SSF_RANGE SSF_ADDR
++#endif
++#ifdef __i386__
++#define SSF_NR_TLS __NR_set_thread_area
++#define SSF_TLS_NEXT SSF_ALLOW
++#else
++#define SSF_NR_TLS __NR_arch_prctl
++#define SSF_TLS_NEXT SSF_TLS_CODE
++#endif
++
++/* The relative offset of a BPF jump from instruction FROM to TO */
++#define SSF_J(from, to) ((to) - (from) - 1)
++#define SSF_LD(off) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (off))
++#define SSF_ARG(n, hi) (offsetof(struct seccomp_data, args[n]) + 4 * (hi))
++#define SSF_JEQ(at, k, yes, no) \
++	BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (k), SSF_J(at, yes), SSF_J(at, no))
++/* If A > K jump to SSF_DENY, else to NO */
++#define SSF_JGT_DENY(at, k, no) \
++	BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, (k), SSF_J(at, SSF_DENY), \
++		 SSF_J(at, no))
++
++static __always_inline long seccomp_filter_install(unsigned long stub_start)
++{
++	struct sock_filter filter[SSF_LEN_ALL] = {
++		/* A call from outside the stub code page is a guest call */
++#if __BITS_PER_LONG > 32
++		[SSF_IP_HI] = SSF_LD(offsetof(struct seccomp_data,
++					      instruction_pointer) + 4),
++		[SSF_IP_HI_OK] = SSF_JEQ(SSF_IP_HI_OK, stub_start >> 32,
++					 SSF_IP, SSF_TRAP),
++#endif
++		[SSF_IP] = SSF_LD(offsetof(struct seccomp_data,
++					   instruction_pointer)),
++		[SSF_IP_PAGE] = BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xfffff000),
++		[SSF_IP_OK] = SSF_JEQ(SSF_IP_OK, stub_start & 0xfffff000,
++				      SSF_ARCH, SSF_TRAP),
++		[SSF_TRAP] = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
++
++		[SSF_ARCH] = SSF_LD(offsetof(struct seccomp_data, arch)),
++		[SSF_ARCH_OK] = SSF_JEQ(SSF_ARCH_OK, UM_SECCOMP_ARCH_NATIVE,
++					SSF_NR, SSF_DENY),
++
++		/* The most frequent calls first */
++		[SSF_NR] = SSF_LD(offsetof(struct seccomp_data, nr)),
++		[SSF_SIGRETURN] = SSF_JEQ(SSF_SIGRETURN, __NR_rt_sigreturn,
++					  SSF_ALLOW, SSF_FUTEX),
++		[SSF_FUTEX] = SSF_JEQ(SSF_FUTEX, __NR_futex,
++				      SSF_FUTEX_OP, SSF_MMAP),
++		[SSF_MMAP] = SSF_JEQ(SSF_MMAP, STUB_MMAP_NR,
++				     SSF_FLAGS, SSF_MUNMAP),
++		[SSF_MUNMAP] = SSF_JEQ(SSF_MUNMAP, __NR_munmap,
++				       SSF_RANGE, SSF_TLS),
++		[SSF_TLS] = SSF_JEQ(SSF_TLS, SSF_NR_TLS,
++				    SSF_TLS_NEXT, SSF_RECVMSG),
++		[SSF_RECVMSG] = SSF_JEQ(SSF_RECVMSG, __NR_recvmsg,
++					SSF_RECV_FD, SSF_CLOSE),
++		[SSF_CLOSE] = SSF_JEQ(SSF_CLOSE, __NR_close,
++				      SSF_ALLOW, SSF_DENY),
++
++		/* futex(): the operations of stub_signal_interrupt() only */
++		[SSF_FUTEX_OP] = SSF_LD(SSF_ARG(1, 0)),
++		[SSF_FUTEX_WAIT] = SSF_JEQ(SSF_FUTEX_WAIT, FUTEX_WAIT,
++					   SSF_ALLOW, SSF_FUTEX_WAKE),
++		[SSF_FUTEX_WAKE] = SSF_JEQ(SSF_FUTEX_WAKE, FUTEX_WAKE,
++					   SSF_ALLOW, SSF_DENY),
++
++#ifndef __i386__
++		/* arch_prctl(): the two calls of stub_seccomp_restore_state() */
++		[SSF_TLS_CODE] = SSF_LD(SSF_ARG(0, 0)),
++		[SSF_TLS_FS] = SSF_JEQ(SSF_TLS_FS, ARCH_SET_FS,
++				       SSF_ALLOW, SSF_TLS_GS),
++		[SSF_TLS_GS] = SSF_JEQ(SSF_TLS_GS, ARCH_SET_GS,
++				       SSF_ALLOW, SSF_DENY),
++#endif
++
++		/* recvmsg(): FD 0, the socket to the kernel */
++		[SSF_RECV_FD] = SSF_LD(SSF_ARG(0, 0)),
++		[SSF_RECV_FD_OK] = SSF_JEQ(SSF_RECV_FD_OK, 0,
++					   SSF_ALLOW, SSF_DENY),
++
++		/* mmap(): MAP_SHARED | MAP_FIXED, no other flag */
++		[SSF_FLAGS] = SSF_LD(SSF_ARG(3, 0)),
++		[SSF_FLAGS_OK] = SSF_JEQ(SSF_FLAGS_OK, MAP_SHARED | MAP_FIXED,
++					 SSF_FLAGS_NEXT, SSF_DENY),
++#if __BITS_PER_LONG > 32
++		[SSF_FLAGS_HI] = SSF_LD(SSF_ARG(3, 1)),
++		[SSF_FLAGS_HI_OK] = SSF_JEQ(SSF_FLAGS_HI_OK, 0,
++					    SSF_FD, SSF_DENY),
++#endif
++		/*
++		 * mmap(): the physical memory FD only. The host uses the low
++		 * 32 bits of the FD argument.
++		 */
++		[SSF_FD] = SSF_LD(SSF_ARG(4, 0)),
++		[SSF_FD_OK] = SSF_JEQ(SSF_FD_OK, STUB_PHYSMEM_FD,
++				      SSF_RANGE, SSF_DENY),
++
++		/*
++		 * mmap() and munmap(): addr + length <= stub_start. The
++		 * guest range ends at TASK_SIZE, below the stub.
++		 */
++#if __BITS_PER_LONG > 32
++		/*
++		 * Both high words are at most that of stub_start (below
++		 * 2^31), so the high word of the sum cannot overflow.
++		 * M[0]: the high word of the end, M[1]: the low word.
++		 */
++		[SSF_ADDR_HI] = SSF_LD(SSF_ARG(0, 1)),
++		[SSF_ADDR_HI_OK] = SSF_JGT_DENY(SSF_ADDR_HI_OK,
++						stub_start >> 32,
++						SSF_ADDR_HI_ST),
++		[SSF_ADDR_HI_ST] = BPF_STMT(BPF_ST, 0),
++		[SSF_LEN_HI] = SSF_LD(SSF_ARG(1, 1)),
++		[SSF_LEN_HI_OK] = SSF_JGT_DENY(SSF_LEN_HI_OK, stub_start >> 32,
++					       SSF_LEN_HI_X),
++		[SSF_LEN_HI_X] = BPF_STMT(BPF_MISC | BPF_TAX, 0),
++		[SSF_END_HI] = BPF_STMT(BPF_LD | BPF_MEM, 0),
++		[SSF_END_HI_ADD] = BPF_STMT(BPF_ALU | BPF_ADD | BPF_X, 0),
++		[SSF_END_HI_ST] = BPF_STMT(BPF_ST, 0),
++		[SSF_LEN_LO] = SSF_LD(SSF_ARG(1, 0)),
++		[SSF_LEN_LO_X] = BPF_STMT(BPF_MISC | BPF_TAX, 0),
++		[SSF_ADDR_LO] = SSF_LD(SSF_ARG(0, 0)),
++		[SSF_END_LO] = BPF_STMT(BPF_ALU | BPF_ADD | BPF_X, 0),
++		[SSF_END_LO_ST] = BPF_STMT(BPF_ST, 1),
++		/* A carry out of the low word: the sum is below the length */
++		[SSF_CARRY] = BPF_JUMP(BPF_JMP | BPF_JGE | BPF_X, 0,
++				       SSF_J(SSF_CARRY, SSF_NO_CARRY),
++				       SSF_J(SSF_CARRY, SSF_CARRY_LD)),
++		[SSF_CARRY_LD] = BPF_STMT(BPF_LD | BPF_MEM, 0),
++		[SSF_CARRY_ADD] = BPF_STMT(BPF_ALU | BPF_ADD | BPF_K, 1),
++		[SSF_CARRY_JA] = BPF_STMT(BPF_JMP | BPF_JA,
++					  SSF_J(SSF_CARRY_JA, SSF_END_HI_GT)),
++		[SSF_NO_CARRY] = BPF_STMT(BPF_LD | BPF_MEM, 0),
++		[SSF_END_HI_GT] = SSF_JGT_DENY(SSF_END_HI_GT, stub_start >> 32,
++					       SSF_END_HI_EQ),
++		[SSF_END_HI_EQ] = SSF_JEQ(SSF_END_HI_EQ, stub_start >> 32,
++					  SSF_END_LO_LD, SSF_ALLOW),
++		[SSF_END_LO_LD] = BPF_STMT(BPF_LD | BPF_MEM, 1),
++		[SSF_END_LO_OK] = SSF_JGT_DENY(SSF_END_LO_OK,
++					       (unsigned int)stub_start,
++					       SSF_ALLOW),
++#else
++		/* addr <= stub_start, then length <= stub_start - addr */
++		[SSF_ADDR] = SSF_LD(SSF_ARG(0, 0)),
++		[SSF_ADDR_OK] = SSF_JGT_DENY(SSF_ADDR_OK, stub_start,
++					     SSF_ROOM_NEG),
++		[SSF_ROOM_NEG] = BPF_STMT(BPF_ALU | BPF_NEG, 0),
++		[SSF_ROOM] = BPF_STMT(BPF_ALU | BPF_ADD | BPF_K, stub_start),
++		[SSF_ROOM_X] = BPF_STMT(BPF_MISC | BPF_TAX, 0),
++		[SSF_LEN] = SSF_LD(SSF_ARG(1, 0)),
++		[SSF_LEN_OK] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_X, 0,
++					SSF_J(SSF_LEN_OK, SSF_DENY),
++					SSF_J(SSF_LEN_OK, SSF_ALLOW)),
++#endif
++
++		[SSF_DENY] = BPF_STMT(BPF_RET | BPF_K,
++				      SECCOMP_RET_KILL_PROCESS),
++		[SSF_ALLOW] = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++	};
++	struct sock_fprog prog = {
++		.len = SSF_LEN_ALL,
++		.filter = filter,
++	};
++
++	return stub_syscall3(__NR_seccomp, SECCOMP_SET_MODE_FILTER,
++			     SECCOMP_FILTER_FLAG_TSYNC, (unsigned long)&prog);
++}
++
+ noinline static void real_init(void)
+ {
+ 	struct stub_init_data init_data;
+@@ -223,76 +460,7 @@
+ 	 * Otherwise set PTRACE_TRACEME and do a SIGSTOP.
+ 	 */
+ 	if (init_data.seccomp) {
+-		struct sock_filter filter[] = {
+-#if __BITS_PER_LONG > 32
+-			/* [0] Load upper 32bit of instruction pointer from seccomp_data */
+-			BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+-				 (offsetof(struct seccomp_data, instruction_pointer) + 4)),
+-
+-			/* [1] Jump forward 3 instructions if the upper address is not identical */
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (init_data.stub_start) >> 32, 0, 3),
+-#endif
+-			/* [2] Load lower 32bit of instruction pointer from seccomp_data */
+-			BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+-				 (offsetof(struct seccomp_data, instruction_pointer))),
+-
+-			/* [3] Mask out lower bits */
+-			BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xfffff000),
+-
+-			/* [4] Jump to [6] if the lower bits are not on the expected page */
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (init_data.stub_start) & 0xfffff000, 1, 0),
+-
+-			/* [5] Trap call, allow */
+-			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+-
+-			/* [6,7] Check architecture */
+-			BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+-				 offsetof(struct seccomp_data, arch)),
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+-				 UM_SECCOMP_ARCH_NATIVE, 1, 0),
+-
+-			/* [8] Kill (for architecture check) */
+-			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+-
+-			/* [9] Load syscall number */
+-			BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+-				 offsetof(struct seccomp_data, nr)),
+-
+-			/* [10-16] Check against permitted syscalls */
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_futex,
+-				 7, 0),
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,__NR_recvmsg,
+-				 6, 0),
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,__NR_close,
+-				 5, 0),
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, STUB_MMAP_NR,
+-				 4, 0),
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_munmap,
+-				 3, 0),
+-#ifdef __i386__
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_set_thread_area,
+-				 2, 0),
+-#else
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_arch_prctl,
+-				 2, 0),
+-#endif
+-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigreturn,
+-				 1, 0),
+-
+-			/* [17] Not one of the permitted syscalls */
+-			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+-
+-			/* [18] Permitted call for the stub */
+-			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+-		};
+-		struct sock_fprog prog = {
+-			.len = sizeof(filter) / sizeof(filter[0]),
+-			.filter = filter,
+-		};
+-
+-		if (stub_syscall3(__NR_seccomp, SECCOMP_SET_MODE_FILTER,
+-				  SECCOMP_FILTER_FLAG_TSYNC,
+-				  (unsigned long)&prog) != 0)
++		if (seccomp_filter_install(init_data.stub_start) != 0)
+ 			stub_syscall1(__NR_exit, 21);
+ 
+ 		/* Fall through, the exit syscall will cause SIGSYS */

@@ -15,7 +15,7 @@ each with its SHA-256).
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034` and `0036` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0038` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0039` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -262,6 +262,28 @@ physical memory FD open, so a guest process that jumps into the stub
 code can map all memory of the UML kernel. This is one reason why
 `uml-smp` is for trusted images only. `uml`, the target for untrusted
 images, does not carry `0016`.
+
+Trust inside a `uml-smp` guest (T-068, GitHub #40): guest user code runs
+in the host process of its stub, and in seccomp mode that process holds
+the guest memory file as FD 3. Thus each local user of a `uml-smp` guest
+can read and write all guest memory, the guest kernel too: each local
+user is root to the guest. Use a `uml-smp` guest for one agent or one
+job. For users who do not trust each other, use `uml` (ptrace mode,
+patches `0025` and `0026`) or a VM.
+
+`uml-smp` and `uml-smp-bbr3` carry `0039` (T-068): the seccomp filter of
+the stub checks the arguments of each call from the stub code page. It
+permits `rt_sigreturn()`, `futex()` with `FUTEX_WAIT` or `FUTEX_WAKE`,
+`mmap()` with `MAP_SHARED | MAP_FIXED` only on FD 3, `munmap()`,
+`arch_prctl()` with `ARCH_SET_FS` or `ARCH_SET_GS`, `recvmsg()` on FD 0
+and `close()`. The range of an `mmap()` or a `munmap()` must end at or
+below the stub, so guest code cannot map over or remove the stub pages.
+Each other call from the stub code page kills the stub. A call from
+another address is a guest system call: the filter traps it, as before.
+The filter does not make a boundary: an `mmap()` of FD 3 below the stub
+stays possible. The boot check cuts the filter out of the patched
+`stub_exe.c` and runs it in a host test program
+(`linux/boot/stubfilter-seccomp.c`, 42 cases).
 
 `uml` carries `0025` (T-061): in ptrace mode the stub holds no FD of the
 UML kernel between batches. It keeps only FD 0, a socket to the kernel.
@@ -526,7 +548,8 @@ A UML kernel prints one fixed line in the kernel log (patch
 `linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
 `UML userspace mode: MODE, ncpus N`, with MODE `ptrace` or `seccomp`.
 Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
-`seccomp=on`, which is for trusted images only.
+`seccomp=on`, which is for trusted images only: inside a seccomp-mode
+guest each local user is root to the guest.
 
 ## The manifest of each image
 

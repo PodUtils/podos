@@ -26,8 +26,10 @@
 # ptrace mode no stub may map the host [vdso], [vvar] or [stack].
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
-# of it and runs it in a host test program (stubfilter.c). Without
-# STUB_SRC the check skips that test.
+# of it and runs it in a host test program (stubfilter.c). For uml-smp
+# and uml-smp-bbr3 it does the same with the filter of the seccomp stub
+# (patch 0039, stubfilter-seccomp.c). Without STUB_SRC the check skips
+# that test.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -208,6 +210,31 @@ if [ "$target" = uml ] && [ -n "${STUB_SRC:-}" ]; then
 elif [ "$target" = uml ]; then
 	echo "boot check $target: stub filter: skipped: no STUB_SRC"
 fi
+# The seccomp filter of the seccomp stub (T-068): a host test program
+# with the filter code of the tree. An mmap() or a munmap() from the stub
+# code page must keep below the stub, an mmap() must use FD 3 and
+# MAP_SHARED | MAP_FIXED, and a guest call must be trapped, not killed.
+case "$target" in
+uml-smp | uml-smp-bbr3)
+	if [ -n "${STUB_SRC:-}" ]; then
+		mkdir -p "$dir/stubfilter"
+		awk '/^ \* The seccomp filter of the stub in seccomp mode\.$/ { c = 1 } c && /^enum \{$/ { on = 1 }
+			on { print } on && f && /^}$/ { exit } /^static __always_inline long seccomp_filter_install/ { f = 1 }' \
+			"$STUB_SRC" >"$dir/stubfilter/ssf.inc"
+		grep -q 'seccomp_filter_install' "$dir/stubfilter/ssf.inc" ||
+			{ echo "boot check $target: fail: no seccomp_filter_install() in $STUB_SRC (patch 0039)" >&2; exit 1; }
+		"$zig" cc -target x86_64-linux-musl -static -O2 -I"$dir/stubfilter" -o "$dir/stubfilter/stubfilter-seccomp" "$here/stubfilter-seccomp.c"
+		if ! timeout 60 "$dir/stubfilter/stubfilter-seccomp" >"$dir/stubfilter/log.txt" 2>&1; then
+			sed 's/^/boot check: /' "$dir/stubfilter/log.txt" >&2
+			echo "boot check $target: fail: the seccomp filter of the seccomp stub (stubfilter-seccomp.c)" >&2
+			exit 1
+		fi
+		echo "boot check $target: stub filter: $(grep -c '^stubfilter-seccomp: pass' "$dir/stubfilter/log.txt") cases pass (mmap, munmap over the stub or with another FD or flags: killed; guest calls: trapped)"
+	else
+		echo "boot check $target: stub filter: skipped: no STUB_SRC"
+	fi
+	;;
+esac
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
 # The ls7a RTC of QEMU keeps its interrupt high once its counter runs, so
 # tcg-loongarch64 does not read it (T-039): no clock check there.
