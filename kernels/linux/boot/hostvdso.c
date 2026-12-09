@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: 0BSD
+// "hostvdso STRICT" of the UML boot check (init.c, T-060): what guest code
+// reaches of the host vDSO that the vDSO of a UML guest calls (patch
+// linux-7.3.7/0023 for uml-smp, 0041 for uml). It runs in a child, so that
+// a dead stub fails the check and not init.
+//
+// The guest finds the host function through its own vvar pages: the
+// arch data holds the address of a field of the stub data (below the stub
+// code page plus one page), and that field holds the host function (0:
+// none). Then:
+//  - clock_gettime(CLOCK_PROCESS_CPUTIME_ID) through the host function:
+//    the host vDSO has no such clock and makes the system call. UML must
+//    trap it (the result is the guest CPU time of the process); on the
+//    host the seccomp filter of the stub would kill the stub.
+//  - a bad pointer to the host function gives the guest SIGSEGV.
+//  - the pages from 1 MiB below the host function to the stub data: each
+//    readable page must lie within 64 KiB of the host function (the host
+//    [vvar] and [vdso]). With STRICT 1 a readable page elsewhere (the
+//    start stack of the stub) fails the check.
+#include <setjmp.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/auxv.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef long (*host_fn)(long, struct timespec *);
+
+static sigjmp_buf probe_env;
+
+static void probe_sig(int sig)
+{
+	siglongjmp(probe_env, sig);
+}
+
+// 1 when the 8 bytes at P can be read; *V gets them.
+static int peek(uintptr_t p, uint64_t *v)
+{
+	if (sigsetjmp(probe_env, 1))
+		return 0;
+	*v = *(volatile uint64_t *)p;
+	return 1;
+}
+
+// The field of the stub data that the arch data of the guest vvar names.
+static uintptr_t host_field(void)
+{
+	uintptr_t vdso = getauxval(AT_SYSINFO_EHDR), p;
+	uint64_t v, f;
+
+	if (!vdso)
+		return 0;
+	for (p = vdso - 16 * 4096; p < vdso; p += 8) {
+		if (!peek(p, &v)) {
+			p |= 4095;	// the page is not readable: the next page
+			p -= 7;
+			continue;
+		}
+		if (v >= 0x7f0000000000ULL && v < 0x800000000000ULL && !(v & 7) && peek(v, &f))
+			return v;
+	}
+	return 0;
+}
+
+static int child(int strict)
+{
+	struct sigaction sa = {.sa_handler = probe_sig};
+	struct timespec h, s;
+	uintptr_t field, fn, lo, hi, p, top;
+	uint64_t v;
+	long rc, n_near = 0, n_far = 0;
+	int sig;
+
+	sigaction(SIGSEGV, &sa, NULL);
+	sigaction(SIGBUS, &sa, NULL);
+	field = host_field();
+	if (!field || !peek(field, &v)) {
+		printf("podos-boot: hostvdso: no host clock field in the vvar of the guest\n");
+		return 1;
+	}
+	fn = v;
+	if (!fn) {
+		printf("podos-boot: hostvdso: the stub gives no host function (the system call clock)\n");
+		return 0;
+	}
+	rc = ((host_fn)fn)(CLOCK_PROCESS_CPUTIME_ID, &h);
+	syscall(SYS_clock_gettime, CLOCK_PROCESS_CPUTIME_ID, &s);
+	if (rc != 0 || s.tv_sec - h.tv_sec > 1 || h.tv_sec > s.tv_sec) {
+		printf("podos-boot: hostvdso: CPUTIME through the host vDSO: rc %ld, %lld.%09ld s; system call %lld.%09ld s\n",
+		       rc, (long long)h.tv_sec, h.tv_nsec, (long long)s.tv_sec, s.tv_nsec);
+		return 1;
+	}
+	sig = sigsetjmp(probe_env, 1);
+	if (!sig)
+		((host_fn)fn)(CLOCK_MONOTONIC, (struct timespec *)8);
+	if (sig != SIGSEGV) {
+		printf("podos-boot: hostvdso: a bad pointer to the host vDSO gave signal %d, not SIGSEGV\n", sig);
+		return 1;
+	}
+	// The stub code page is one page below the stub data page.
+	top = (field & ~4095UL) - 4096;
+	lo = (fn & ~4095UL) - (1UL << 20);
+	for (p = lo; p < top; p += 4096) {
+		if (!peek(p, &v))
+			continue;
+		hi = p > fn ? p - fn : fn - p;
+		if (hi < (64UL << 10))
+			n_near++;
+		else
+			n_far++;
+	}
+	printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
+	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere\n",
+	       (long long)h.tv_sec, h.tv_nsec, (long)((top - lo) / 4096), n_near, n_far);
+	return strict && n_far ? 1 : 0;
+}
+
+// 0 when the host vDSO gives guest code no more than the clock.
+int hostvdso_check(int strict)
+{
+	int st;
+	pid_t c;
+
+	fflush(stdout);
+	c = fork();
+	if (c < 0)
+		return 1;
+	if (c == 0)
+		_exit(child(strict));
+	if (waitpid(c, &st, 0) != c)
+		return 1;
+	if (!WIFEXITED(st)) {
+		printf("podos-boot: hostvdso: the child died by signal %d (a dead stub?)\n",
+		       WIFSIGNALED(st) ? WTERMSIG(st) : -1);
+		return 1;
+	}
+	return WEXITSTATUS(st);
+}

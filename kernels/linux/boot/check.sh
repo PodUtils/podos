@@ -26,7 +26,8 @@
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
 # "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode; in
-# ptrace mode no stub may map the host [vdso], [vvar] or [stack].
+# ptrace mode no stub may map the host [stack], and only uml with the
+# host clock (patch 0041) may map the host [vdso] and [vvar].
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). For uml-smp
@@ -108,7 +109,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -126,8 +127,7 @@ uml*)
 		>>"$dir/root/checks"
 	# The kernel must take each word of the UML command line that it uses,
 	# not give it to init as an argument or a variable (T-076).
-	echo "noarg uml_" >>"$dir/root/checks"
-	[ "$target" = uml ] || echo "noarg vdso_hostclock" >>"$dir/root/checks"
+	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
@@ -138,7 +138,9 @@ uml*)
 	# to bench.txt, which build.sh dist keeps as an asset.
 	# "idle": /init sleeps while stub_fds lists the FDs of the stub
 	# processes (T-061).
-	printf '%s\n' "vdso" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# hostvdso (T-060): guest code reaches the host vDSO of the stub only
+	# for the clock; for uml no other host page above TASK_SIZE.
+	printf '%s\n' "vdso" "hostvdso $([ "$target" = uml ] && echo 1 || echo 0)" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -282,7 +284,7 @@ stub_fds() {
 			echo "$i ${p#/proc/}$fds" >>"$out"
 			# The seccomp mode of the stub: 2 (a filter) in both modes.
 			echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$p/status" 2>/dev/null)" >>"$dir/stubsec.txt"
-			echo "$i ${p#/proc/} $(awk '$6 ~ /\/(vm_file-|#[0-9]+$)|^\[(vdso|vvar|stack)\]$/ { m[$6] = 1 }
+			echo "$i ${p#/proc/} $(awk '$6 ~ /\/(vm_file-|#[0-9]+$)|^\[(vdso|vvar|vvar_vclock|stack)\]$/ { m[$6] = 1 }
 				END { for (k in m) printf " %s", k }' "$p/maps" 2>/dev/null)" >>"$dir/stubmaps.txt"
 		done
 		sleep 0.4
@@ -291,8 +293,9 @@ stub_fds() {
 
 # uml_maps_check: after the reboot of the guest (init.c), a stub that maps
 # a memory file other than that of the UML process is a stub of the first
-# boot (T-074). In ptrace mode, a stub must not map the host [vdso], [vvar]
-# or [stack]: the guest code runs in it.
+# boot (T-074). In ptrace mode the guest code runs in the stub: it must not
+# map the host [stack]; it maps the host [vdso] and [vvar] only for the
+# host clock of uml (patch 0041, T-060), and then each stub must.
 uml_maps_check() {
 	local cur stale hostmaps pin1 pin2
 	if ! grep -aq 'podos-boot: reboot: second boot' "$dir/console.log"; then
@@ -316,11 +319,13 @@ uml_maps_check() {
 		exit 1
 	fi
 	grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || return 0
-	hostmaps="$(awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^\[/) print "stub " $2 " maps " $i }' "$dir/stubmaps.txt" | sort -u)"
-	echo "boot check $target: ptrace mode: host mappings in the stubs: ${hostmaps:-none}" | tr '\n' ' '
+	hc=0; [ "$target" != uml ] || ! grep -aq "vDSO clock: the host's" "$dir/boot2.log" || hc=1
+	hostmaps="$(awk -v hc=$hc '{ v = 0; for (i = 3; i <= NF; i++) { if ($i == "[vdso]") v = 1; if ($i ~ /^\[/ && !(hc && $i ~ /^\[(vdso|vvar|vvar_vclock)\]$/)) print "stub " $2 " maps " $i }
+		if (hc && !v) print "stub " $2 " has no [vdso]" }' "$dir/stubmaps.txt" | sort -u)"
+	echo "boot check $target: ptrace mode: host mappings in the stubs (host clock $hc): $(awk '{ $1 = $2 = ""; print }' "$dir/stubmaps.txt" | tr ' ' '\n' | grep '^\[' | sort | uniq -c | tr -s ' \n' ' ')${hostmaps:+; fault: $hostmaps}" | tr '\n' ' '
 	echo
 	if [ -n "$hostmaps" ]; then
-		echo "boot check $target: fail: in ptrace mode a stub maps the host [vdso], [vvar] or [stack]" >&2
+		echo "boot check $target: fail: in ptrace mode a stub maps the host [stack], or a host [vdso] or [vvar] without the host clock of uml" >&2
 		exit 1
 	fi
 }
@@ -342,7 +347,8 @@ if [ "${target%%-*}" = uml ]; then
 	vec=("vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" uml_dir="$dir/uml" umid=boot)
 	# The words of the podos patches, with their defaults (a uml_spin=
 	# that is not a number keeps the default), for the noarg check.
-	[ "$target" = uml ] || vec+=(uml_pin=1 uml_spin=auto vdso_hostclock=on)
+	vec+=(vdso_hostclock=on)
+	[ "$target" = uml ] || vec+=(uml_pin=1 uml_spin=auto)
 	[ ! -f "$dir/ext4.img" ] || vec+=("ubd0=$dir/ext4.img")
 	# shellcheck disable=SC2206 # UML_EXTRA is a list of words.
 	vec+=(${UML_EXTRA:-})
