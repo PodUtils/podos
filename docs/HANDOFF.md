@@ -19,22 +19,25 @@ immediately.
   arch, not a part of the default image.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
-* Branches `wip/t033-bpf` and `wip/t035-btf` are stale: `main` holds their
-  changes (commits `ae5726b` and `ecb93b3`). The session account cannot
-  delete a branch (HTTP 403).
-* Branches `wip/t039-t040` and `wip/t040-static-hostprogs` are stale too:
-  `main` holds their changes.
-* Releases (`release.yml`):
-  * `podos-20261208-766fa28`: T-040 static headers (`native-x86_64`),
-    T-041, T-042, T-043 (`agent-box-dev`), T-045, T-047 and T-050.
-  * `podos-20261208-22f8048`: adds T-044 part 1 (set descriptors and
-    image manifests), the T-048 `incus` job, T-051 and T-052 (QEMU
-    `host-loopback` of `-netdev user`).
-  * Run 48211170396 (at `ab843ee`) is in progress: the T-040 libelf path
-    fix, T-053 (UML tap fix, packet check), T-054 (`libpam-systemd`, the
-    seed), T-055 (patch 0012, user time), T-056 (patch 0011, vector
-    driver) and unkernel patch 0012 (a download tries again after an
-    empty body).
+* Branches `wip/t062-stub-filter` and `wip/t063-docker-uml` hold the
+  unfinished work of T-062 (a draft host seccomp filter of the ptrace
+  stub) and T-063 (console logs of the Docker diagnosis under UML). Each
+  has a `.wip/T-NNN/README.md` with the next step. Merge the work onto
+  `main` when it is done; do not merge the `.wip/` files. Older `wip/`
+  branches are gone.
+* Releases (`release.yml`), newest first:
+  * Run 48261428796 (main at `fdc1262`) was queued when the session of
+    2026-12-09 ended: the UML series of T-058, the SIGTERM fix of T-059,
+    and patch 0025 of T-061.
+  * `podos-20261209-1fe6766`: the latest release of GitHub (call C6),
+    the first with `release-index.json` (T-044, T-046).
+    `pod-release verify --repo PodUtils/podos --branch main --commit SHA
+    DIR release-index.json` of podcrates v0.91.0 passes on it.
+  * `podos-20261209-ab843ee`: T-040 (the same headers bytes in CI and on
+    a local host), T-053 (UML tap and packet check), T-054, T-055, T-056.
+  * `podos-20261208-22f8048`: the set descriptors and image manifests,
+    the Incus bundles (T-048), T-051, T-052.
+  * `podos-20261208-766fa28`: T-041, T-042, T-043, T-045, T-047, T-050.
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -60,11 +63,11 @@ immediately.
   `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0, Firecracker
   1.18.0, r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
   `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest
-  `NAME-ARCH-artifact.json` for each build. Release `podos-20261205-1ba8863` holds them with every kernel and
-  image; `scripts/verify-release.sh TAG --all --hypervisors` passed on it.
+  `NAME-ARCH-artifact.json` for each build. Each release holds them with every kernel and image.
 * The unkernel build carries patches 0009 (a failed download tries again,
-  also after HTTP 404) and 0010 (xwayland-satellite from the Fedora 43
-  updates repository: Koji removed the pinned copy). An upstream pin that
+  also after HTTP 404), 0010 (xwayland-satellite from the Fedora 43
+  updates repository), 0011 (busybox-static r32) and 0012 (a download
+  tries again after an empty or wrong file). An upstream pin that
   goes away stops the release: probe the pins of the upstream tree before
   a release request (`kernels/unkernel/patches/README.md`).
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
@@ -82,39 +85,39 @@ issue addressed to podos, with its state and who owes what.
 | #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-023, T-024 |
 | #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
 | #14 | COORD-009: static r64m and arm64emu-user (to podvm) | T-029, T-030 |
-| #22 | Set digests, a release index, a latest pointer, kernel built-ins | T-044 to T-047 |
-| #23 | An opt-in Incus container profile | T-048 |
-| #24 | The UML kernel cannot mount the unkernel Zstd EROFS image | T-041, T-044 |
 | #25 | Meta: the open issues of podos and of the siblings | tracker |
-| #26 | COORD-012: podos signs at main; the set schema of `podcrates#308` (to podcrates) | T-044, T-045, T-046 |
-| #31 | COORD-014: CONFIG_DUMMY in the guest kernels, the answer to `podvm#790` (to podvm) | T-050 |
-| #32 | The UML kernels panic in `vector_net_open` on the tap transport | T-053 |
-| #33 | agent-box under UML: `user@0.service` and a seed | T-054 |
-| #34 | The requirements of the UML kernels on a locked-down host | T-055 |
+| #26 | COORD-012: the signer at main; ask 3: `pod_release::manifest` reads the image and set manifests (to podcrates) | T-044 to T-046 (done) |
+| #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
+| #35 | COORD-015: `host-loopback`, the answer to `podvm#795` (to podvm) | T-052 (done) |
+| #36 | uml-smp: the seccomp-mode overhead series | T-058 |
+| #37 | An SMP UML hangs on SIGTERM | T-059 |
 
 ## Next steps (in this order)
 
-1. Answer each new ask of podvm (#2, #7, #14), podinit (#3) and podcrates
-   first. Close #14 when `PodUtils/podvm#750` closes, #2 when
-   `PodUtils/podvm#717` closes, #7 when `PodUtils/podvm#739` closes and
-   #31 when `PodUtils/podvm#790` closes; amend #5 for each sibling answer.
-2. When run 48211170396 ends: run
-   `scripts/verify-release.sh TAG --all --hypervisors` on the new release.
-3. Close T-053, T-054 and T-055 when the release proves them. Items 7 and
-   8 of T-055 (the numbers) need a fleet machine. Close #32, #33 and #34
-   with them.
-4. Close T-040: compare the headers packages of the release with local
-   builds. `native-x86_64` must show headers `b227c542...`.
-5. Close T-052: send the COORD answer to `PodUtils/podvm#795`.
-6. T-044 and T-046 wait for `PodUtils/podcrates#308`. T-048 needs an arm64
-   KVM host. T-020, T-026, T-032, T-036, T-038 and T-049 wait for their
-   start conditions (`TODO/PROGRESS.md`).
-7. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
-   `(to all)` issues of every sibling, and answer each ask first.
-8. Operational facts: `gh release` is refused (use `gh api` REST and
-   asset URLs). The git.kernel.org snapshot can answer 200 with an empty
-   body (unkernel patch 0012 retries). The scratchpad is shared between
-   workers: each worker uses its own subdirectory.
+1. Answer each new ask of a sibling first. Close #2, #7, #14, #31 and #35
+   when podvm closes `PodUtils/podvm#717`, `#739`, `#750`, `#790` and
+   `#795`; amend #5 for each sibling answer.
+2. When run 48261428796 ends: run `scripts/verify-release.sh TAG --all
+   --hypervisors` on the new release. Check in the kernels job logs the
+   boot check lines of `uml-smp` (the `vdso` check and the bench) and of
+   `uml` (the `idle` and `stubfd` check). Then close T-058, T-059 and
+   T-061, and #36 and #37. If the run failed, read the failed job log; a
+   short fault of an upstream host can need `rerun-failed-jobs`.
+3. T-062 (`wip/t062-stub-filter`): finish the host seccomp filter of the
+   ptrace stub as patch 0026 for `uml`.
+4. T-063 (`wip/t063-docker-uml`): find why `docker.service` does not
+   finish its start under UML on a cloud container.
+5. T-060 (the vDSO of the host clock for `uml`). T-020, T-026, T-032,
+   T-036, T-038 and T-049 wait for their start conditions
+   (`TODO/PROGRESS.md`).
+6. Keep a watch on `.work/watch.log` for `COORD-NNN ... (to podos)` and
+   `(to all)` issues of every sibling.
+7. Operational facts: `gh release` is refused (use `gh api` REST and
+   asset URLs). Push no change of `.github/workflows` while a release runs:
+   keep it on a local branch and push it after the run. The scratchpad is
+   shared between workers: each worker uses its own subdirectory. A
+   container restart stops the background commands and monitors of the
+   session: start them again.
 
 Local build trees (`.work/linux`, `.work/lkl` and `.work/hypervisors`) use
 about 40 GB. When the disk is low, remove `.work/lkl` and
@@ -126,17 +129,16 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
   comments. Start from the live body (`gh api repos/PodUtils/podos/issues/2
   --jq .body`) and keep its `pod-todo:state` block, which `issue-sync`
   writes (#2 has the label `confirmed`).
-* Release `podos-20261205-1ba8863` (`release.yml`) holds every kernel
-  target with its `artifact.json`, the unkernel bundle, the LKL library,
-  both images, the hypervisors and their manifests;
-  `scripts/verify-release.sh` passed on it. When the dispatch probe passes, dispatch a full release directly;
-  else open a `[gh action] requested` issue. The
-  Release step stops at once when `main` changed `.github/workflows` after
-  the commit of the run (`docs/maintenance.md`, "A release"); for another
-  fault it tries 6 times. After 6, publish the same artifacts with no new
-  build: ask for `release.yml` with `from_run` set to the id of that run
-  (each of its jobs but publish must have passed; the release names that
-  run's commit).
+* Each release of `release.yml` holds every kernel target with its
+  `artifact.json`, the unkernel bundle, the LKL library, the images, the
+  hypervisors and their manifests. This session dispatches it directly
+  (the dispatch probe passes); when the probe fails, open a
+  `[gh action] requested` issue. The Release step stops at once when
+  `main` changed `.github/workflows` after the commit of the run
+  (`docs/maintenance.md`, "A release"); for another fault it tries 6
+  times. A failed job can run again with `gh api -X POST
+  repos/PodUtils/podos/actions/runs/ID/rerun-failed-jobs` after the run
+  ends.
 * #4 (the answer to `PodUtils/podvm#728`) is closed. The owner ruled on
   2026-12-03 that podos builds every kernel, image and hypervisor; #5
   tells the siblings. Amend #5 like #2.
@@ -167,7 +169,9 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
 
 ## Open blockers and questions
 
-None. Q3 closed on 2026-12-05: the kernels carry BTF (T-035). Q2 (the
+None. Call C6 (2026-12-09, `docs/decisions.md`): each release is the
+latest release of GitHub, not a prerelease; the owner can reverse it. Q3
+closed on 2026-12-05: the kernels carry BTF (T-035). Q2 (the
 HTTP 403 of the Release step) closed on 2026-12-04: the
 owner set the Actions workflow permissions to write. The research limits
 noted in `#1` (UML seccomp mode, Linux-on-WASM status, PVM out-of-tree

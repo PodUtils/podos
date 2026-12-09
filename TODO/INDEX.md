@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**63 entries: 9 open, 3 partial, 0 blocked, 51 done.**
+**63 entries: 7 open, 5 partial, 0 blocked, 51 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 1 | 0 | 22 | 23 |
-| P2 | 3 | 2 | 0 | 23 | 28 |
+| P2 | 1 | 4 | 0 | 23 | 28 |
 | P3 | 6 | 0 | 0 | 6 | 12 |
-| **All** | 9 | 3 | 0 | 51 | 63 |
+| **All** | 7 | 5 | 0 | 51 | 63 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -101,5 +101,5 @@ There is no `XL`: split larger work into two entries.
 | [T-059](core.md) | P1 | S | M1 | defect | partial | An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37) |
 | [T-060](core.md) | P3 | S | M1 | feature | open | The vDSO with the host clock for uml (ptrace mode) |
 | [T-061](core.md) | P2 | S | M1 | defect | partial | The stub of a ptrace-mode UML keeps the physical memory FD open |
-| [T-062](core.md) | P2 | M | M1 | defect | open | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |
-| [T-063](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML on a cloud container |
+| [T-062](core.md) | P2 | M | M1 | defect | partial | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |
+| [T-063](core.md) | P2 | M | M2 | defect | partial | docker.service does not finish its start under UML on a cloud container |

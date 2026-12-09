@@ -4612,7 +4612,7 @@ memory file, which a host system call can remap.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4655,6 +4655,12 @@ kernels/linux/build.sh uml all   # the boot check passes; the bench cost
 # a host test: remap_file_pages() in a process with the stub filter is killed
 ```
 
+## Done
+
+
+Work in progress (2026-12-09), on branch `wip/t062-stub-filter`: `.wip/t062/filter.c` is a draft of the host seccomp filter of the ptrace stub, not built and not in a patch; `kernels/linux/boot/check.sh` has a draft check of the `Seccomp:` line of the stub. Next: make the filter patch 0026 for `uml.env`, rename its `PT_` macros (they clash with the `PT_` macros of glibc), build `uml`, and prove that an injected `remap_file_pages` kills the stub.
+
+
 # T-063: docker.service does not finish its start under UML on a cloud container
 
 **Source:** the T-055 measurements on a cloud container (2026-12-09)
@@ -4662,7 +4668,7 @@ kernels/linux/build.sh uml all   # the boot check passes; the bench cost
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -4697,3 +4703,8 @@ UML config lacks (cgroup, overlay, nftables), or the image.
 # agent-box under uml-smp reaches running with docker.service active, and
 # docker run hello-world prints its text, on a cloud container
 ```
+
+## Done
+
+
+Work in progress (2026-12-09), on branch `wip/t063-docker-uml`: `.wip/t063/` holds the console logs of agent-box under `uml-linux` and `uml-smp-linux` of `podos-20261209-1fe6766`. The lines `epollctl add err fd 1/3/8, Operation not permitted` name fd 1, the console of the test driver: a console that is not a pipe gives this error (T-055), so these lines may not be the cause. Next: a pipe console, `containerd` and `dockerd --debug` by hand, and the `check-config.sh` of moby against `uml-smp-config`.

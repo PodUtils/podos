@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 63 entries: 9 open, 3 partial, 0 blocked, 51 done.
+`TODO/INDEX.md` holds 63 entries: 7 open, 5 partial, 0 blocked, 51 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -8,37 +8,32 @@ the current state only; git keeps the history.
 
 ## State
 
-* `kernels/` builds the kernel targets (unkernel bundle, `pvm-guest`,
-  `tcg-*`, `pvm-host`, `native-*`, `uml`, `uml-smp`). `ci.yml` runs the
-  gate (`scripts/check.sh`) and the pin check on each push. `images/`
-  builds the `agent-box` and `host` images (T-005). `release.yml`
-  publishes one release of everything with the cross-rung check (T-006):
-  `podos-20261205-1ba8863` (the latest: every kernel with BPF, the JIT,
-  BTF, sched_ext and the BPF LSM of T-033 to T-035, both images, the
-  hypervisors with the QEMU patch of T-039, and a manifest for each
-  build), images on `ghcr.io/podutils/podos`. `main` holds T-039 and
-  part of T-040 after that release.
-* GitHub #1 (transferred from `PodUtils/podcrates#278`) is closed: T-002
-  through T-006, T-013 and T-014 are done. `docs/design.md` holds the
-  design (T-002). GitHub #3
-  (COORD-002 to podinit) asks podinit to confirm the image layout (T-005).
-* The owner ruled on 2026-12-03 that every kernel, image and hypervisor
-  of PodUtils belongs to podos. GitHub #5 (COORD-004 to all) tells the
-  siblings. T-022 to T-024 are done: the release holds QEMU, its variants,
-  Cloud Hypervisor and Firecracker. The boot checks use that QEMU (T-021).
-* GitHub #14 (COORD-009 to podvm) answers `PodUtils/podvm#750` (T-029,
-  T-030, done). GitHub #16 (COORD-010 to podcrates) announces the new
-  items of `podos-artifact-1` in the hypervisor manifests (T-028, done).
-* GitHub #18 (COORD-011 to podvm, closed) answered `PodUtils/podvm#763`: no new
-  kwemu patch; `mkfifo` fails on kw9p, and a tmpfs on `/tmp` is the remedy
-  of podvm (T-032).
-* GitHub #13 (COORD-008 to podvm) answered `PodUtils/podvm#747` (T-027,
-  done) and is closed.
-* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.91.0`.
-* GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
-  to T-007 through T-012, T-015 and T-016, all done. GitHub #4 (COORD-003
-  to podvm, the answer to `PodUtils/podvm#728`) is closed: T-017 to
-  T-019 are done.
+* `kernels/` builds every kernel target (the unkernel bundle, `pvm-guest`,
+  five `tcg-*`, `pvm-host`, `native-*`, `uml`, `uml-smp`,
+  `uml-smp-bbr3`, LKL). `images/` builds `agent-box`, `agent-box-dev`
+  and `host` as OCI, erofs and ext4. `hypervisors/` builds QEMU (with the
+  `host-loopback` option of T-052), Cloud Hypervisor, Firecracker, r64m
+  and arm64emu-user. `ci.yml` runs the gate and the pin check on each
+  push.
+* The latest release is `podos-20261209-1fe6766`: the latest release of
+  GitHub, with `release-index.json` (T-044, T-046), the set descriptors
+  and image manifests, the Incus bundles (T-048), and a signature that
+  `pod-release` v0.91.0 verifies at `main` and the commit of the tag
+  (T-045). `scripts/verify-release.sh TAG --all --hypervisors` checks a
+  release.
+* Release run 48261428796 (main at `fdc1262`) was queued at the end of
+  the session of 2026-12-09: it carries the UML series of T-058, the
+  SIGTERM fix of T-059 and patch 0025 of T-061. Verify it, then close
+  T-058, T-059 and T-061 and GitHub #36 and #37.
+* GitHub #25 lists the open issues of podos and the sibling issues
+  addressed to podos. #2, #7, #14, #31 and #35 close when podvm closes
+  `PodUtils/podvm#717`, `#739`, `#750`, `#790` and `#795`. #26 waits for
+  ask 3 (`pod_release::manifest` reads the image and set manifests). #3
+  waits for podinit, #5 for podvm, podinit and podnode.
+* The `PodUtils/podcrates` pins (watchers with `ghread.py`,
+  `issue-sync.yml`, `pod-todo`) are at `v0.91.0` (T-057).
+* Branches `wip/t062-stub-filter` and `wip/t063-docker-uml` hold the
+  unfinished work of T-062 and T-063 (`docs/HANDOFF.md`).
 
 ## Work order
 
@@ -51,8 +46,10 @@ each sibling issue addressed to podos, with its state.
     The next release proves it.
 2. T-061 (P2, M1, partial): The physical-memory FD in the stub of the
    untrusted `uml` target (ptrace mode). Patch 0025; a release proves it.
-3. T-062 (P2, M1): A host seccomp filter in the ptrace stub of `uml`.
-4. T-063 (P2, M2): docker.service under UML on a cloud container.
+3. T-062 (P2, M1, partial): A host seccomp filter in the ptrace stub of
+   `uml` (`wip/t062-stub-filter`).
+4. T-063 (P2, M2, partial): docker.service under UML on a cloud container
+   (`wip/t063-docker-uml`).
 5. T-058 (P2, M1, partial): The seccomp-mode overhead series of `uml-smp`
     (GitHub #36). The next release proves it.
 6. T-020 (P2, M3): A post-quantum co-signature of the release
