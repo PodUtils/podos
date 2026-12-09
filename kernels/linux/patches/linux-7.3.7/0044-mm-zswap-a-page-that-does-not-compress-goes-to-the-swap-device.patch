@@ -1,0 +1,66 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] mm: zswap: a page that does not compress goes to the swap device
+
+zswap of 7.3 keeps a page that does not compress to less than PAGE_SIZE
+as it is, and charges it to the memory cgroup of the page. Such a page
+saves no memory. A process in a cgroup with memory.max below its working
+set fills the cgroup with these pages, and the OOM killer of the cgroup
+ends it while the swap device has room. The zswap shrinker
+(CONFIG_ZSWAP_SHRINKER_DEFAULT_ON, T-081) writes some of them back, but
+not in time: the first such run after other memory load still got an
+OOM kill. Now zswap rejects the page, and swap_writeout() writes it to
+the swap device, as older zswap did. With writeback disabled for
+the cgroup, the page goes back to the active LRU list, as before.
+
+podos change, T-081. Not sent upstream (the vendoring ruling).
+
+Review: the decompress path still reads an entry of PAGE_SIZE as it is;
+no new entry has that size. The counter zswap_reject_compress_fail
+counts the rejected pages; stored_incompressible_pages stays 0.
+
+Reproducer: kernels/linux/boot/check.sh of uml-smp: the swapthp check
+(boot/cover.c) after tlbsmp and thpsplit writes 192 MiB, half of the
+pages random words, in a cgroup with memory.max 64 MiB and a swap ubd.
+Without the patch: "zswpout 32440, zswpwb 6472, ... oom_kill 1". With
+it: "pswpout 41093, zswpout 41089, ... peak 64 MiB, oom_kill 0; each
+word read back", 5 of 5 runs.
+---
+ mm/zswap.c | 25 ++++++++-----------------
+ 1 file changed, 8 insertions(+), 17 deletions(-)
+
+--- a/mm/zswap.c
++++ b/mm/zswap.c
+@@ -877,25 +877,16 @@
+ 	dlen = acomp_ctx->req->dlen;
+ 
+ 	/*
+-	 * If a page cannot be compressed into a size smaller than PAGE_SIZE,
+-	 * save the content as is without a compression, to keep the LRU order
+-	 * of writebacks.  If writeback is disabled, reject the page since it
+-	 * only adds metadata overhead.  swap_writeout() will put the page back
+-	 * to the active LRU list in the case.
++	 * Reject a page that cannot be compressed into a size smaller than
++	 * PAGE_SIZE: swap_writeout() writes it to the swap device, or, when
++	 * writeback is disabled, puts it back to the active LRU list. Kept
++	 * as it is, the page saves no memory but is charged to the memory
++	 * cgroup: a cgroup at memory.max then fills with such pages and its
++	 * OOM killer runs while the swap device has room.
+ 	 */
+ 	if (comp_ret || !dlen || dlen >= PAGE_SIZE) {
+-		rcu_read_lock();
+-		if (!mem_cgroup_zswap_writeback_enabled(
+-					folio_memcg(page_folio(page)))) {
+-			rcu_read_unlock();
+-			comp_ret = comp_ret ? comp_ret : -EINVAL;
+-			goto unlock;
+-		}
+-		rcu_read_unlock();
+-		comp_ret = 0;
+-		dlen = PAGE_SIZE;
+-		dst = kmap_local_page(page);
+-		mapped = true;
++		comp_ret = comp_ret ? comp_ret : -EINVAL;
++		goto unlock;
+ 	}
+ 
+ 	gfp = GFP_NOWAIT | __GFP_NORETRY | __GFP_HIGHMEM | __GFP_MOVABLE;

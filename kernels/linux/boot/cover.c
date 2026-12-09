@@ -15,8 +15,8 @@
 //   memory cgroup with memory.max LIMIT MiB writes MIB MiB of huge-page
 //   memory (half of the pages compressible, for zswap; half not, for the
 //   swap device), then reads each word back. The kernel must swap out
-//   (zswpout or pswpout goes up), and each word must stay. An OOM kill in
-//   the cgroup is reported, not a failure (T-081).
+//   (zswpout or pswpout goes up), and each word must stay, with no OOM
+//   kill in the cgroup (T-081, patch linux-7.3.7/0044).
 //
 //   "forkburst N MS": N children live at once, each writes 64 pages,
 //   then all exit. The check prints the number of processes that have
@@ -381,11 +381,11 @@ int swapthp_check(const char *dev, long mib, long limit)
 	       stat_of("/sys/fs/cgroup/swapthp/memory.stat", "thp_fault_alloc"),
 	       stat_of("/proc/vmstat", "thp_split_page") - split0, read_long("/sys/fs/cgroup/swapthp/memory.peak") >> 20,
 	       oom, bad ? "fault" : "each word read back");
-	// Reporting only: zswap keeps a page that does not compress as it is,
-	// and its shrinker does not always write back in time (T-081).
-	if (bad && oom > 0) {
-		printf("podos-boot: swapthp: report: an OOM kill in the cgroup with free swap (T-081), not a failure\n");
-		bad = 0;
+	// An OOM kill with free swap: zswap kept the pages that do not
+	// compress (T-081, patch 0044).
+	if (oom > 0) {
+		printf("podos-boot: swapthp: an OOM kill in the cgroup with free swap\n");
+		bad = 1;
 	} else if (!bad && out1 <= 0 && zout1 <= 0) {
 		printf("podos-boot: swapthp: the kernel did not swap out\n");
 		bad = 1;
