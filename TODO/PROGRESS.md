@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 78 entries: 12 open, 9 partial, 0 blocked, 57 done.
+`TODO/INDEX.md` holds 78 entries: 11 open, 10 partial, 0 blocked, 57 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -62,7 +62,8 @@ each sibling issue addressed to podos, with its state.
 8. T-068 (P2, M1, partial): The FD 3 of the seccomp stub: the trust note
     and the argument checks of the stub filter (patch 0039). A release
     proves it.
-9. T-069 (P2, M1): Free page reporting of a UML guest (GitHub #41).
+9. T-069 (P2, M1, partial): Free page reporting of a UML guest (patch 0040,
+   the `freerep` check; GitHub #41). A release proves it.
 10. T-075 (P2, M2): docker.service does not finish its start under UML
     when the host CPUs are busy.
 11. T-060 (P3, M1): The vDSO of the host clock for the `uml` target.

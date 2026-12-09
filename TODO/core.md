@@ -5330,7 +5330,7 @@ possible (T-078).
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5359,6 +5359,70 @@ is correct for free memory.
 ```sh
 kernels/linux/build.sh uml-smp all   # the memory file shrinks after the free
 ```
+
+## Done
+
+2026-12-09, on the local branch `t069` (no release yet).
+
+* Patch `linux-7.3.7/0040` (`uml`, `uml-smp`, `uml-smp-bbr3`; ptrace
+  mode uses the same memory file) adds `arch/um/kernel/free_report.c`:
+  a `page_reporting` device whose `report()` punches each reported
+  block out of the memory file (`os_falloc_punch()`:
+  `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`). `uml.config` sets
+  `CONFIG_PAGE_REPORTING=y`. The order is `pageblock_order` (2 MiB with
+  THP). `uml_free_report=0` turns it off (`*add = 0`, the `noarg uml_`
+  check passes). With page poisoning it stays off. A failed punch other
+  than EINTR unregisters the device in a separate work.
+* The safety argument (in the header of the patch): `page_reporting`
+  isolates the blocks from the free lists during `report()`; a free page
+  has no defined contents, and a punched page reads zeros (also correct
+  for `init_on_free`). A stale host mapping of a free block in a stub
+  gets zeros or a new page, and no guest data. The file offset is the
+  physical address; a buddy block is aligned to its size, so a 2 MiB
+  block frees a whole huge page of a `huge=always` tmpfs. The stub code
+  page of the file is below `min_low_pfn`, which `report()` never
+  punches.
+* Boot check `freerep 256 DIR 30` (`umlmem.c`, `init.c`) with the host
+  side `kernels/linux/boot/freerep.sh` (`check.sh`): the guest touches
+  and frees 256 MiB, hostfs marks give the hand-off, and the host reads
+  the allocated size of the memory file through the FD of the UML
+  process (matched by the path and the inode in `/proc/PID/maps`). The
+  size must drop by 192 MiB in 30 s; with `uml_free_report=0` in
+  `UML_EXTRA` it must not drop by 64 MiB.
+* Found and fixed in place: the match by inode alone took an FD on
+  another tmpfs (each tmpfs counts its own inodes; "touched 0" with the
+  file on a new `huge=always` tmpfs). `check.sh` gave `tlbsmp` also to
+  `UML_EXTRA="seccomp=off ncpus=1"`, which then failed ("needs 2
+  CPUs"); it now skips `tlbsmp` with `ncpus=1`.
+
+Proof on this host (4 vCPUs, host kernel 6.18, the memory file on
+`/dev/shm`):
+
+* `build.sh uml-smp all`, `uml all` and `uml-smp-bbr3 all` pass. The
+  memory file after the touch and after the free: `uml-smp` 341 to 97
+  MiB in 618 ms; `uml` (ptrace) 286 to 38 MiB in 1028 ms;
+  `uml-smp-bbr3` 345 to 107 MiB in 1024 ms. `UML_EXTRA="seccomp=off
+  ncpus=1"` (`uml-smp` in ptrace mode): 287 to 69 MiB, pass. No
+  `WARNING:` or `BUG:` line in the console logs.
+* The kernel of main (`0f6a21c`, no `0040`) with the new check: 329 to
+  332, 341 to 344 and 337 to 338 MiB after 30 s; the check fails.
+  `UML_EXTRA=uml_free_report=0`: 369 to 369 MiB, pass, kernel log
+  `UML: free page reporting: off (uml_free_report=0)`.
+* A `huge=always` tmpfs (`uml_tmpdir=`): 350 to 112 MiB in 819 ms
+  (the `tmpdir` step fails there by design: it expects `/dev/shm`).
+* Bench of `uml-smp`, 3 alternated boot checks each, median before /
+  after: `syscall_getppid` 4137 / 3958 ns, `clock_gettime_syscall` 4598
+  / 4548 ns, `page_fault` 7105 / 7197 ns, `fork_wait` 217 / 221 us,
+  `fork_exec` 349 / 358 us, `first_touch_64m` 2274 / 2378 ns (+5 %, all
+  3 runs after above all 3 before), `fork_wait_64m` 342 / 272 us,
+  `pointer_chase_64m` 175 / 178 ns. The touch of 256 MiB again after the
+  free: 118 to 147 ms with reporting, 79 to 89 ms without: the host
+  faults the punched blocks in again.
+
+Not verified: a memory file on a file system without hole punch (the
+unregister path); page poisoning; a long run with alternating large
+allocations and frees (the cost of the host faults again); `ncpus`
+above 2.
 
 
 # T-070: Fewer host mappings for UML guest memory (GitHub #41, item 7)

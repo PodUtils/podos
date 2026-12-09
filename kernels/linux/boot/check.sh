@@ -20,6 +20,9 @@
 # UML_MAPLIMIT_S is its bound in seconds (default 120). The tlbsmp check
 # of uml-smp runs UML_TLBSMP_S seconds (default 10). The ext4rw check
 # of a UML target needs mkfs.ext4 and e2fsck on the host (else it skips).
+# The freerep check of a UML target frees 256 MiB in the guest: the memory
+# file of the UML process must shrink (freerep.sh; uml_free_report=0 in
+# UML_EXTRA: it must not).
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
 # "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode; in
@@ -128,13 +131,19 @@ uml*)
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
-	[ "$target" = uml ] || echo "tlbsmp ${UML_TLBSMP_S:-10}" >>"$dir/root/checks"
+	# It needs 2 UML CPUs: not with ncpus=1 in UML_EXTRA.
+	case "$target ${UML_EXTRA:-} " in uml\ * | *" ncpus=1 "*) ;; *) echo "tlbsmp ${UML_TLBSMP_S:-10}" >>"$dir/root/checks" ;; esac
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
 	# "idle": /init sleeps while stub_fds lists the FDs of the stub
 	# processes (T-061).
 	printf '%s\n' "vdso" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# freerep (T-069): the guest touches and frees 256 MiB; the memory
+	# file of the UML process on the host must shrink by 3/4 of it in 30 s
+	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
+	rm -rf "$dir/freerep" && mkdir -p "$dir/freerep"
+	echo "freerep 256 $dir/freerep 30" >>"$dir/root/checks"
 	# maplimit (T-064): 4096 scattered guest pages more than the host
 	# vm.max_map_count allows must make progress in UML_MAPLIMIT_S
 	# seconds. A host limit above 80000 needs more memory than the guest
@@ -344,7 +353,8 @@ if [ "${target%%-*}" = uml ]; then
 fi
 case "$target" in
 uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; : >"$dir/stubmaps.txt"; : >"$dir/umlvm.txt"
-	stub_fds & mon=$! ;;
+	stub_fds & mon=$!
+	"$here/freerep.sh" "$dir/freerep" "$dir/uml/boot/pid" 256 30 "$dir/freerep.txt" & frm=$! ;;
 esac
 case "$target" in
 uml) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
@@ -359,6 +369,7 @@ rc=$?
 secs=$(( $(date +%s) - t0 ))
 [ -z "${peer:-}" ] || kill "$peer" 2>/dev/null
 [ -z "${mon:-}" ] || { kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null; }
+[ -z "${frm:-}" ] || { kill "$frm" 2>/dev/null; wait "$frm" 2>/dev/null; }
 # A UML kernel that panics leaves its umid directory.
 rm -rf "$dir/uml" "$dir/bess.sock" "$dir/bess-l.sock"
 set -e
@@ -418,6 +429,21 @@ if grep -aq 'podos-boot: maplimit' "$dir/console.log"; then
 	echo "boot check $target: maplimit: kernel log: $(grep -a 'the host refused a mapping' "$dir/console.log" | sed 's/^.*UML: //' | head -n 1 || true)"
 fi
 if [ "${target%%-*}" = uml ]; then
+	# freerep: the drop of the allocated size of the memory file.
+	read -r _ a < <(grep '^touched ' "$dir/freerep.txt") || a=""
+	read -r _ b ms < <(grep '^freed ' "$dir/freerep.txt") || b=""
+	if ! grep -aq 'podos-boot: freerep' "$dir/console.log"; then :
+	elif [ -z "$a" ] || [ -z "$b" ]; then
+		echo "boot check $target: fail: freerep: no result: $(grep '^error' "$dir/freerep.txt" | tr '\n' ' ')" >&2
+		exit 1
+	else
+		off=0; case " ${UML_EXTRA:-} " in *" uml_free_report=0 "*) off=1 ;; esac
+		echo "boot check $target: freerep: memory file $((a >> 20)) MiB after the touch of 256 MiB, $((b >> 20)) MiB ${ms} ms after the free$([ "$off" = 0 ] || echo " (uml_free_report=0)")"
+		if { [ "$off" = 0 ] && [ $((a - b)) -lt $((192 << 20)) ]; } || { [ "$off" = 1 ] && [ $((a - b)) -ge $((64 << 20)) ]; }; then
+			echo "boot check $target: fail: freerep: the memory file shrank by $(((a - b) >> 20)) MiB" >&2
+			exit 1
+		fi
+	fi
 	# A stub that holds an FD other than 0 (the socket) in each sample
 	# holds it between batches. For uml this fails the check (T-061);
 	# uml-smp keeps the physical memory FD on purpose (patch 0016).

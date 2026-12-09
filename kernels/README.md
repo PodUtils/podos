@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034` and `0036` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0039` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036` and `0040` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024` and `0027` to `0040` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -133,6 +133,25 @@ Patch `0034` (each UML target) chooses the directory of the file:
 The boot check runs each UML target with `TMPDIR` on a directory of the
 work directory. When that is not a tmpfs, it requires the line of step 3
 (or of step 4 when the host has no usable tmpfs).
+
+The host gets the memory of free guest pages back (patch `0040`, each
+UML target, T-069). The kernel reports free blocks of 2 MiB and more
+(`page_reporting`, about 2 s after a large free) and punches them out
+of the memory file (`fallocate(FALLOC_FL_PUNCH_HOLE)`). Thus the
+allocated size of the file follows the memory that the guest uses, not
+the most memory that it used once. A guest page that the kernel uses
+again gets a new zero page of the file. The kernel log says `UML: free
+page reporting: on, free blocks of 2048 KiB and more go back to the
+host`. `uml_free_report=0` turns it off. The guest kernel parameter
+`page_reporting.page_reporting_order=N` changes the smallest block
+(order N, 4 KiB << N). The `freerep` step of the boot check frees 256
+MiB in the guest and requires that the file shrinks by at least 192
+MiB. Measured on a host of 4 vCPUs (`uml-smp`, `/dev/shm`): the file
+went from 341 MiB to 97 MiB 0.6 s after the free; without the patch it
+stayed at 332 MiB. The cost: a guest that uses a reported block again
+gets new host pages. To touch 256 MiB again after the free took 118 to
+147 ms, and 79 to 89 ms with `uml_free_report=0`. The bench of the boot
+check did not change beyond its spread.
 
 Measured by a user on one host (a Google Colab CPU runtime, a Docker
 container on a Container-Optimized OS VM, no KVM) on 2026-12-08, with

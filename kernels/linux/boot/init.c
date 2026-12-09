@@ -15,8 +15,9 @@
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
 // never fails) or "maplimit PAGES S" (scattered pages past the host
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
-// ext4 on DEV: umlmem.c) or "tlbsmp S" (a TLB flush reaches guest code
-// on the other CPU: tlbsmp.c) or "noarg PREFIX" (no word of the argv or the
+// ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
+// or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
+// tlbsmp.c) or "noarg PREFIX" (no word of the argv or the
 // environment of init starts with PREFIX) or "reboot DIR" (the first boot
 // starts 12 processes, ends them, and reboots; the hostfs directory DIR
 // holds the mark of the second boot). "/init -exit" exits at once: the
@@ -58,6 +59,7 @@ int vdso_check(void);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
+int freerep_check(long mib, const char *dir, int secs);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -352,6 +354,8 @@ static int list_check(void)
 			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
 			ok = !ext4_check(a, ms);
+		else if (sscanf(line, "freerep %ld %255s %d", &pages, a, &ms) == 3)
+			ok = !freerep_check(pages, a, ms);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "noarg %255s", a) == 1)

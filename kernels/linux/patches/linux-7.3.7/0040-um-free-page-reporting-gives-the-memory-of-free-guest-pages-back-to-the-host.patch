@@ -1,0 +1,216 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: free page reporting gives the memory of free guest pages back to the host
+
+The physical memory of UML is a MAP_SHARED file on the host. The host
+keeps each page of the file that the guest touched once: a guest that
+used 10 GiB once holds 10 GiB of host tmpfs until it stops. UML has no
+virtio-balloon.
+
+Now UML registers a page_reporting device (CONFIG_PAGE_REPORTING). The
+buddy allocator gives free blocks of at least page_reporting_order
+(default pageblock_order: 2 MiB with THP) to report() in a work of
+system_freezable_wq, about 2 s after a large free. report() punches
+each block out of the memory file with fallocate(FALLOC_FL_PUNCH_HOLE |
+FALLOC_FL_KEEP_SIZE) (os_falloc_punch(), which ubd discard also uses).
+The host frees the pages and removes them from each host mapping of the
+file. The kernel log says "UML: free page reporting: on, free blocks of
+2048 KiB and more go back to the host". The word uml_free_report=0
+turns it off; the kernel takes the word (*add = 0).
+
+Origin: podos (T-069, GitHub #41 item 1).
+
+Review:
+* page_reporting takes the blocks off the free lists before report()
+  and puts them back after it (page_reporting_cycle(),
+  page_reporting_drain()): no task uses a block while it is punched.
+  report() runs in process context with no zone lock and can sleep; it
+  calls cond_resched() after each block. The host call blocks only the
+  UML CPU that runs the work.
+* A free page has no defined contents. A later read of a punched page
+  gets a new zero page of the file (tmpfs, ext4). That is also correct
+  with init_on_free. Page poisoning expects its pattern in free pages:
+  with it, reporting stays off (as virtio-balloon without
+  VIRTIO_BALLOON_F_PAGE_POISON).
+* A stub process (seccomp or ptrace mode, a pooled stub, the stub of
+  another UML CPU) that still maps a block of the file loses the host
+  pages of the mapping. A free block has no guest PTE; the flush of the
+  guest PTE comes before the free (patch 0037 on SMP). A late access by
+  a stale host mapping gets zeros or puts a new page in the file: no
+  guest data is lost, and the next report punches it again.
+* The file offset of a page is its physical address (phys_mapping()).
+  A buddy block is aligned to its size, so a 2 MiB block frees a whole
+  huge page of a huge=always tmpfs (patch 0030). The stub code page of
+  the file is below min_low_pfn, which the buddy allocator never holds;
+  report() skips a block below min_low_pfn or outside the file with a
+  warning.
+* EINTR from the host (a UML signal) repeats the call. Another error
+  (a file system without hole punch, for uml_tmpdir= on such a file
+  system) prints one line and unregisters the device in a separate work
+  (page_reporting_unregister() waits for the report work).
+* The cost is in the background: the first pass after the boot punches
+  each free block once (about 250 host calls for mem=1G), later passes
+  only blocks that were freed again. A guest that uses a reported block
+  again pays a host page fault and a zeroed host page: to touch 256 MiB
+  again after the free took 118 to 147 ms with the patch and 79 to 89 ms
+  with uml_free_report=0 (uml-smp, the memory file on /dev/shm, 4 vCPUs).
+
+Reproducer: kernels/linux/build.sh uml-smp all (and uml, uml-smp-bbr3).
+The freerep step of the boot check touches and frees 256 MiB in the
+guest; the allocated size of the memory file on the host must drop by
+at least 192 MiB in 30 s. Measured on a host of 4 vCPUs (uml-smp): with
+the patch 341 MiB to 97 MiB in 0.6 s; without it 329 MiB to 332 MiB
+after 30 s, and the check fails. With UML_EXTRA=uml_free_report=0 the
+size must not drop (369 MiB to 369 MiB), and the check passes.
+---
+ arch/um/kernel/Makefile      |    1 
+ arch/um/kernel/free_report.c |  135 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 136 insertions(+)
+
+--- a/arch/um/kernel/Makefile
++++ b/arch/um/kernel/Makefile
+@@ -26,6 +26,7 @@
+ obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
+ obj-$(CONFIG_STACKTRACE) += stacktrace.o
+ obj-$(CONFIG_SMP) += smp.o
++obj-$(CONFIG_PAGE_REPORTING) += free_report.o
+ 
+ USER_OBJS := config.o
+ 
+--- /dev/null
++++ b/arch/um/kernel/free_report.c
+@@ -0,0 +1,135 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Free page reporting for UML: give the host memory of free guest pages
++ * back to the host.
++ *
++ * The guest memory is a MAP_SHARED file on the host. The host keeps each
++ * page of the file that the guest touched once. page_reporting gives
++ * free blocks of the buddy allocator of at least page_reporting_order
++ * (default pageblock_order: 2 MiB with THP) to report(), and report()
++ * punches each block out of the file (FALLOC_FL_PUNCH_HOLE). The host
++ * frees the pages and removes them from each host mapping of the file:
++ * the kernel and each stub process. The next access to the block gets a
++ * new zero page of the file.
++ *
++ * page_reporting takes the blocks off the free lists before report() and
++ * puts them back after it, so no task uses a block while it is punched.
++ * A free page has no defined contents, and a punched page reads zeros,
++ * which is also correct with init_on_free. Page poisoning expects its
++ * pattern in free pages: then reporting stays off.
++ *
++ * The word uml_free_report=0 turns reporting off.
++ */
++
++#include <linux/init.h>
++#include <linux/kstrtox.h>
++#include <linux/memblock.h>
++#include <linux/mm.h>
++#include <linux/page_reporting.h>
++#include <linux/pfn.h>
++#include <linux/printk.h>
++#include <linux/sched.h>
++#include <linux/scatterlist.h>
++#include <linux/workqueue.h>
++#include <as-layout.h>
++#include <init.h>
++#include <mem.h>
++#include <os.h>
++
++/* mm/page_reporting.h is internal to mm; the symbol is exported. */
++extern unsigned int page_reporting_order;
++
++static bool free_report_on __initdata = true;
++
++static int uml_free_report(struct page_reporting_dev_info *prdev,
++			   struct scatterlist *sgl, unsigned int nents);
++
++static struct page_reporting_dev_info uml_pr_dev = {
++	.report = uml_free_report,
++	.order = PAGE_REPORTING_ORDER_UNSPECIFIED,
++};
++
++/*
++ * A failed punch is not transient (the file system of the memory file
++ * has no FALLOC_FL_PUNCH_HOLE, or an I/O fault): stop reporting. The
++ * unregister waits for the report work, so it runs in another work.
++ */
++static void uml_free_report_off(struct work_struct *work)
++{
++	page_reporting_unregister(&uml_pr_dev);
++}
++static DECLARE_WORK(uml_free_report_off_work, uml_free_report_off);
++
++static int uml_free_report(struct page_reporting_dev_info *prdev,
++			   struct scatterlist *sgl, unsigned int nents)
++{
++	struct scatterlist *sg;
++	unsigned long long offset;
++	unsigned long phys;
++	unsigned int i;
++	int fd, err;
++
++	for_each_sg(sgl, sg, nents, i) {
++		phys = page_to_phys(sg_page(sg));
++		/*
++		 * Each page of the buddy allocator is above the kernel image
++		 * (min_low_pfn) and in the memory file at its physical
++		 * address. The stub code page of the file is below
++		 * min_low_pfn: never punch there.
++		 */
++		fd = phys_mapping(phys, &offset);
++		if (WARN_ON_ONCE(phys < PFN_PHYS(min_low_pfn) || fd < 0 ||
++				 phys + sg->length > physmem_size))
++			continue;
++		do {
++			err = os_falloc_punch(fd, offset, sg->length);
++		} while (err == -EINTR);
++		if (err < 0) {
++			pr_warn("UML: free page reporting: off: the host refused to punch a hole in the memory file (%d)\n",
++				err);
++			schedule_work(&uml_free_report_off_work);
++			return err;
++		}
++		cond_resched();
++	}
++	return 0;
++}
++
++static int __init uml_free_report_init(void)
++{
++	int err;
++
++	if (!free_report_on) {
++		pr_info("UML: free page reporting: off (uml_free_report=0)\n");
++		return 0;
++	}
++	if (page_poisoning_enabled_static()) {
++		pr_info("UML: free page reporting: off (page poisoning)\n");
++		return 0;
++	}
++	err = page_reporting_register(&uml_pr_dev);
++	if (err) {
++		pr_warn("UML: free page reporting: off: register error %d\n", err);
++		return 0;
++	}
++	pr_info("UML: free page reporting: on, free blocks of %lu KiB and more go back to the host\n",
++		(PAGE_SIZE << page_reporting_order) >> 10);
++	return 0;
++}
++device_initcall(uml_free_report_init);
++
++static int __init uml_free_report_setup(char *line, int *add)
++{
++	bool on;
++
++	*add = 0;
++	if (kstrtobool(line, &on) == 0)
++		free_report_on = on;
++	return 0;
++}
++__uml_setup("uml_free_report=", uml_free_report_setup,
++"uml_free_report=0\n"
++"    Do not give the memory of free guest pages back to the host. By\n"
++"    default UML punches free blocks of guest memory out of its memory\n"
++"    file, so the host can use that memory again.\n\n"
++);
