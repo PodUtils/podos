@@ -18,6 +18,7 @@ in="$1" out="$2"
 rm -rf "$out" && mkdir -p "$out"
 notes="$out/RELEASE-NOTES.md"
 found=0
+uml_smp=0
 
 {
 	echo "Kernels of podos, built by kernels/linux/build.sh and kernels/unkernel/build.sh."
@@ -31,6 +32,7 @@ for d in "$in"/*/; do
 	case "$name" in
 	kernel-*)
 		t="${name#kernel-}"
+		case "$t" in uml-smp*) uml_smp=1 ;; esac
 		for f in "$d"/*; do
 			b="${f##*/}"
 			case "$b" in
@@ -72,6 +74,15 @@ for d in "$in"/*/; do
 	fi
 done
 [ "$found" = 1 ] || { echo "release-assets.sh: no build output in $in" >&2; exit 1; }
+# The trust note of seccomp mode (T-068, kernels/README.md).
+if [ "$uml_smp" = 1 ]; then
+	{
+		echo "## Trust inside a uml-smp guest"
+		echo
+		echo "uml-smp and uml-smp-bbr3 run in seccomp mode: guest user code runs in a host process that holds the guest memory file. Each local user of such a guest is root to the guest. Use a uml-smp guest for one agent or one job. For users who do not trust each other, use uml (ptrace mode) or a VM."
+		echo
+	} >>"$notes"
+fi
 (
 	cd "$out"
 	for f in *; do
