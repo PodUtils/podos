@@ -5399,7 +5399,7 @@ with the check.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5429,6 +5429,24 @@ containers ran and reached HTTPS. Incus VMs need KVM.
 # agent-box with the Incus layer under uml-smp: incus launch of a
 # container reaches running, and the container fetches an HTTPS URL
 ```
+
+## Done
+
+2026-12-09. Part done.
+
+* The two `DOCKER-USER` rules of `incusbr0` are in the image as
+  `images/files/agent/etc/systemd/system/docker.service.d/podos-incus.conf`
+  (`agent-box` and `agent-box-dev`; `ExecStartPost=-`, so a failed insert
+  does not fail `docker.service`).
+* `images/README.md`, section Incus in the guest: `incus-base` without
+  recommends, a `dir` pool on a tmpfs or a second disk, and the rules.
+* `images/boot/dropin-test.sh` (`scripts/check.sh dropin`): the rules name
+  only `incusbr0`, and `systemd-analyze verify` loads the drop-in without
+  a warning.
+
+Stays: step 1 of the Approach (a larger root or an Incus layer), and the
+Prove (no image build and no boot ran).
+
 
 
 # T-074: The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035)

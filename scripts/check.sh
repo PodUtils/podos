@@ -3,7 +3,7 @@
 # The gate of podos: the checks that CI runs on each push (ci.yml), and that
 # a session runs before a push. Each check prints one line per fault.
 #
-#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|commits|record] [REV...]
+#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|commits|record] [REV...]
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1)
 #   shell    shellcheck (warning level) on each shell script
@@ -16,6 +16,7 @@
 #   manifests  the table tests of the release manifests
 #            (scripts/manifests-test.py: image manifests, set descriptors)
 #   seed     the table tests of the machine seed (images/boot/seed-test.sh)
+#   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
 #   commits  .githooks/commit-msg --self-test, and --range REV... when REV
 #            is given (CI gives the pushed range)
 #   record   cargo todo check (TODO/RULES.md)
@@ -108,6 +109,10 @@ check_seed() {
 	sh images/boot/seed-test.sh >/dev/null || bad "the seed tests failed (images/boot/seed-test.sh)"
 }
 
+check_dropin() {
+	sh images/boot/dropin-test.sh >/dev/null || bad "the drop-in test failed (images/boot/dropin-test.sh)"
+}
+
 check_commits() {
 	sh .githooks/commit-msg --self-test >/dev/null || bad "the self-test of .githooks/commit-msg failed"
 	if [ "$#" -gt 0 ]; then
@@ -123,7 +128,7 @@ check_record() {
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_commits "$@"; check_record ;;
+all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_dropin; check_commits "$@"; check_record ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;
@@ -131,9 +136,10 @@ pins) check_pins ;;
 kernel) check_kernel ;;
 manifests) check_manifests ;;
 seed) check_seed ;;
+dropin) check_dropin ;;
 commits) check_commits "$@" ;;
 record) check_record ;;
-*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|commits|record] [REV...]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|commits|record] [REV...]" >&2; exit 64 ;;
 esac
 [ "$fail" = 0 ] && echo "check: $what: pass"
 exit "$fail"
