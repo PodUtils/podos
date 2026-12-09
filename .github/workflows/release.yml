@@ -1,7 +1,7 @@
 # One release of podos (T-006): every kernel target, every image format and
 # every hypervisor from one commit, the cross-rung check of each image, then
-# one GitHub release (SHA256SUMS, its keyless cosign signature, build
-# provenance) and the images on ghcr.io/podutils/podos.
+# one GitHub release (SHA256SUMS, release-index.json, the keyless cosign
+# signature, build provenance) and the images on ghcr.io/podutils/podos.
 name: release
 on:
   workflow_dispatch:
@@ -253,7 +253,9 @@ jobs:
         run: |
           set -eu
           # The tag, here once: the notes name it in each URL.
-          tag="podos-$(date -u +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
+          # One time for the tag and the date of release-index.json.
+          now=$(date -u +%s)
+          tag="podos-$(date -u -d "@$now" +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
           echo "TAG=$tag" >>"$GITHUB_ENV"
           kernels/release-assets.sh dl assets
           hypervisors/release-assets.sh dl assets
@@ -268,9 +270,13 @@ jobs:
           # The image manifests and the set descriptors (T-044) go into SHA256SUMS.
           python3 -I images/artifact.py assets "$tag" ${{ inputs.ghcr && '--ghcr ghcr.io/podutils/podos' || '' }}
           python3 -I kernels/sets.py assets "$tag"
+          # The release index (T-044) names each file above; its own line in
+          # SHA256SUMS makes the signature of SHA256SUMS sign it too.
+          python3 -I scripts/release-index.py assets "$tag" --commit "$SRC_SHA" --date "$now"
           (cd assets && for f in *; do
             case "$f" in SHA256SUMS | RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac
           done >"$RUNNER_TEMP/sums" && mv "$RUNNER_TEMP/sums" SHA256SUMS)
+          python3 -I scripts/release-index.py --verify assets --commit "$SRC_SHA"
           {
             echo
             echo "## Images"
@@ -296,6 +302,8 @@ jobs:
             echo "pod-release verify --repo $GITHUB_REPOSITORY --branch main --commit $SRC_SHA DIR"
             echo "scripts/verify-release.sh $tag"
             echo '```'
+            echo
+            echo "release-index.json (the schema of pod_release::index::Index v1) names the version, the commit $SRC_SHA, the signer and the SHA-256 and the size of each file of SHA256SUMS. SHA256SUMS holds its line. The newest release of podos is at the fixed URL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/release-index.json; read its version, then download the files from that tag."
             echo
             echo "## Manifests and the UML and LKL assets"
             echo
@@ -341,7 +349,10 @@ jobs:
           wf=$(gh api "repos/$GITHUB_REPOSITORY/compare/$SRC_SHA...main" \
             --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | join(" ")') || wf=""
           n=1
-          until gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC_SHA" --prerelease \
+          # Each release is GitHub's "latest" release (T-046): the URL
+          # releases/latest/download/release-index.json names the newest
+          # signed release. GitHub never marks a prerelease as latest.
+          until gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC_SHA" --latest \
             --title "$TAG" --notes-file assets/RELEASE-NOTES.md assets/*; do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber assets/* && break
@@ -354,6 +365,9 @@ jobs:
             sleep $((n * 120))
             n=$((n + 1))
           done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest >/dev/null ||
+            { echo "release: cannot mark $TAG as the latest release" >&2; exit 1; }
+          echo "release: $TAG is the latest release"
       - name: Images on ghcr.io
         if: inputs.ghcr
         env:
