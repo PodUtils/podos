@@ -35,6 +35,11 @@
 # and uml-smp-bbr3 it does the same with the filter of the seccomp stub
 # (patch 0039, stubfilter-seccomp.c). Without STUB_SRC the check skips
 # that test.
+# The coverage checks of a UML target (T-071; cover.c, cover.sh): splits
+# of huge pages, swap and zswap with THP on a second ubd (swap.img), and
+# a burst of forks, after which the host counts the stub processes. For
+# uml-smp a second, short boot runs with ncpus=4 (not with ncpus= or
+# seccomp=off in UML_EXTRA, or with UML_SMP4=off).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -110,7 +115,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c" "$here/sigbus.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/cover.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -149,6 +154,11 @@ uml*)
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
 	rm -rf "$dir/freerep" && mkdir -p "$dir/freerep"
 	echo "freerep 256 $dir/freerep 30" >>"$dir/root/checks"
+	# T-071 (cover.c): splits of huge pages; 192 MiB of THP memory under a
+	# memory.max of 64 MiB with swap on the second ubd; 64 forks, then
+	# the host counts the stubs (cover.sh).
+	rm -f "$dir/swap.img" && truncate -s 256M "$dir/swap.img"
+	printf '%s\n' "thpsplit" "swapthp /dev/ubdb 192 64" "forkburst 64 1500" >>"$dir/root/checks"
 	# maplimit (T-064): 4096 scattered guest pages more than the host
 	# vm.max_map_count allows must make progress in UML_MAPLIMIT_S
 	# seconds. A host limit above 80000 needs more memory than the guest
@@ -260,6 +270,7 @@ fi
 
 # stub_fds and uml_maps_check: the stub processes of a UML target.
 . "$here/umlstubs.sh"
+. "$here/cover.sh"
 
 echo "boot check $target: ${qemu[*]:-} $image"
 set +e
@@ -281,6 +292,7 @@ if [ "${target%%-*}" = uml ]; then
 	vec+=(vdso_hostclock=on)
 	[ "$target" = uml ] || vec+=(uml_pin=1 uml_spin=auto)
 	[ ! -f "$dir/ext4.img" ] || vec+=("ubd0=$dir/ext4.img")
+	vec+=("ubd1=$dir/swap.img")
 	# shellcheck disable=SC2206 # UML_EXTRA is a list of words.
 	vec+=(${UML_EXTRA:-})
 	if [ "${#ns[@]}" -gt 0 ]; then
@@ -291,6 +303,7 @@ fi
 case "$target" in
 uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; : >"$dir/stubmaps.txt"; : >"$dir/umlvm.txt"
 	stub_fds & mon=$!
+	pool_watch "$dir/console.log" "$dir/uml/boot/pid" "$dir/pool.txt" & pw=$!
 	"$here/freerep.sh" "$dir/freerep" "$dir/uml/boot/pid" 256 30 "$dir/freerep.txt" & frm=$! ;;
 esac
 case "$target" in
@@ -307,6 +320,7 @@ secs=$(( $(date +%s) - t0 ))
 [ -z "${peer:-}" ] || kill "$peer" 2>/dev/null
 [ -z "${mon:-}" ] || { kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null; }
 [ -z "${frm:-}" ] || { kill "$frm" 2>/dev/null; wait "$frm" 2>/dev/null; }
+[ -z "${pw:-}" ] || { kill "$pw" 2>/dev/null; wait "$pw" 2>/dev/null; }
 # A UML kernel that panics leaves its umid directory.
 rm -rf "$dir/uml" "$dir/bess.sock" "$dir/bess-l.sock"
 set -e
@@ -404,6 +418,12 @@ if [ "${target%%-*}" = uml ]; then
 		exit 1
 	fi
 	uml_maps_check
+	pool_check "$dir/console.log" "$dir/pool.txt" "$md"
+	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in
+	uml-smp\ *ncpus=* | uml-smp\ *seccomp=off* | uml-smp\ *off) echo "boot check $target: ncpus=4: skipped (UML_EXTRA or UML_SMP4)" ;;
+	uml-smp\ *) grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && smp4_boot ;;
+	esac
+	rm -f "$dir/swap.img"
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
