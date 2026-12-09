@@ -74,7 +74,8 @@ signed `SHA256SUMS` into `qemu.env`.
    (`linux/boot/init.c`). It checks the file systems (9p, ext4, overlay,
    squashfs, erofs, tmpfs, fuse, cgroup2) and the virtio drivers (blk, net,
    9p, console, vsock) and the built-in tuning (zswap on with zstd, BBR,
-   fq, THP `madvise`, MGLRU), and `/proc/config.gz`. The initramfs holds
+   fq, THP `madvise`, MGLRU), the `cpu` and (on SMP) `cpuset` controllers of
+   the cgroup v2 root, and `/proc/config.gz`. The initramfs holds
    no module, and `/proc/modules` must be empty: each file system and
    driver that `/init` finds is built in. Then it prints `PODOS-BOOT-OK`
    and powers off. A
@@ -599,7 +600,7 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
-| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups, namespaces, seccomp, Landlock), THP `always` (patch `linux-7.3.7/0030`) |
+| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.3.7/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |

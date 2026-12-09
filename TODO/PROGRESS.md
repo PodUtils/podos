@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 76 entries: 17 open, 4 partial, 0 blocked, 55 done.
+`TODO/INDEX.md` holds 76 entries: 16 open, 5 partial, 0 blocked, 55 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -57,8 +57,8 @@ each sibling issue addressed to podos, with its state.
    init of the guest (with T-074, the same patches).
 7. T-067 (P1, M1): A TLB flush of SMP UML does not reach the stubs on
    other UML CPUs (GitHub #39): a sharper test, then an IPI flush.
-8. T-072 (P2, M1): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN
-   filtering in the UML kernels (GitHub #42).
+8. T-072 (P2, M1, partial): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge
+   VLAN filtering in the kernels (GitHub #42). A release proves it.
 9. T-068 (P2, M1): The FD 3 of the seccomp stub: the note and a narrower
    filter (GitHub #40).
 10. T-069 (P2, M1): Free page reporting of a UML guest (GitHub #41).

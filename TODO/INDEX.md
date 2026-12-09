@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**76 entries: 17 open, 4 partial, 0 blocked, 55 done.**
+**76 entries: 16 open, 5 partial, 0 blocked, 55 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 2 | 1 | 0 | 23 | 26 |
-| P2 | 5 | 3 | 0 | 26 | 34 |
+| P2 | 4 | 4 | 0 | 26 | 34 |
 | P3 | 10 | 0 | 0 | 6 | 16 |
-| **All** | 17 | 4 | 0 | 55 | 76 |
+| **All** | 16 | 5 | 0 | 55 | 76 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ There is no `XL`: split larger work into two entries.
 | [T-069](core.md) | P2 | M | M1 | feature | open | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
 | [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
 | [T-071](core.md) | P3 | M | M1 | research | open | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
-| [T-072](core.md) | P2 | S | M1 | defect | open | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
+| [T-072](core.md) | P2 | S | M1 | defect | partial | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
 | [T-073](core.md) | P3 | M | M2 | feature | open | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
 | [T-074](core.md) | P1 | S | M1 | defect | open | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
 | [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
