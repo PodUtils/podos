@@ -68,7 +68,7 @@ immediately.
   goes away stops the release: probe the pins of the upstream tree before
   a release request (`kernels/unkernel/patches/README.md`).
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:
-  `v0.89.0` (commit `8d47a4cec6dc98db8fe13110025427caad09e035`).
+  `v0.91.0` (commit `f688116c71154f00d832db298d0c1f5c3ef68dba`).
 
 ## Open GitHub issues
 
@@ -159,7 +159,7 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
 
 ## Relevant upstream crates and sibling references
 
-* `PodUtils/podcrates` (`v0.89.0`): `pod-todo`, `pod-release` (Sigstore
+* `PodUtils/podcrates` (`v0.91.0`): `pod-todo`, `pod-release` (Sigstore
   `SHA256SUMS.sigstore.json` verification), `pod-lab`.
 * `PodUtils/podvm#715`: proposed `--podvm-tier host` and rung benchmarks.
 * `PodUtils/podinit#4`, `#5`, `#6`, `#7`: host convergence, tuning formulas,

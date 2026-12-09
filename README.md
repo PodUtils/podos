@@ -45,7 +45,7 @@ holds the open work.
 ## Relationship to PodUtils
 
 * `PodUtils/podcrates`: shared tooling, installer core, release verification
-  (`pod-release`), and the pinned watchers (`v0.89.0`).
+  (`pod-release`), and the pinned watchers (`v0.91.0`).
 * `PodUtils/podvm`: selects the execution rung (native host rung, KVM, UML,
   TCG, unkernel) to run `podos` artifacts. It pins the releases of podos.
 * `PodUtils/podinit`: installs `podos` on root hosts via `podinit adopt` and

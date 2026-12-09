@@ -46,10 +46,11 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 
 umask 077
-pin=8d47a4cec6dc98db8fe13110025427caad09e035
-watch_sha=f3a1ab33dad40e155d329f73cd0684476cf1a4ecfed5558e35170ba1abdf4556
-watch_test_sha=a2fb02626906be7de3af08aa4a76617299f2d1cee2cc063f2556e9fed421ae62
-runs_sha=80754a64ba6281d7b0e03d59932bf6a7fe93aaab956bda907315854d81d13d36
+pin=f688116c71154f00d832db298d0c1f5c3ef68dba
+watch_sha=9ee2ce5258d3887096aceef6bed2637034246062991d4e8958731f0d2bd4b433
+ghread_sha=7239d751209580e8b0ed5bcbd31a8e3121e3f82b244cc20860a452a3f361b5b4
+watch_test_sha=c5caafd2f934127b7409280b3fb3ade037b3fed87ffa025b25b5897c92ece46d
+runs_sha=711cabb447208aba322fea8d106f6410e430b09cc2f4873849407e3c45ee41b7
 watcher_dir=.work/podcrates-agent/$pin
 
 fetch_watcher() (
@@ -92,10 +93,13 @@ if [ "$mode" = run-watcher ]; then
     mkdir -p "$watcher_dir"
     case "$watcher_name" in
         watch)
+            fetch_watcher ghread.py "$ghread_sha"
             fetch_watcher watch.py "$watch_sha"
             run_watcher_fg watch podos --state .work/agent
             ;;
         runs)
+            fetch_watcher ghread.py "$ghread_sha"
+            fetch_watcher watch.py "$watch_sha"
             fetch_watcher runs.py "$runs_sha"
             run_watcher_fg runs --repo PodUtils/podos --branch main --every 120
             ;;
@@ -149,6 +153,7 @@ flock -w 30 9
 
 status=0
 sync_main || status=1
+fetch_watcher ghread.py "$ghread_sha"
 fetch_watcher watch.py "$watch_sha"
 fetch_watcher watch_test.py "$watch_test_sha"
 fetch_watcher runs.py "$runs_sha"

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """Table tests of the release manifests: images/artifact.py (image
-manifests) and kernels/sets.py (EROFS decoders, IKCONFIG, set
-descriptors, set digest, --verify). No third-party
+manifests), kernels/sets.py (EROFS decoders, IKCONFIG, set
+descriptors, set digest, --verify) and scripts/release-index.py (the
+release index of pod_release::index v1). No third-party
 module; scripts/check.sh runs it (check manifests).
 
     python3 -I scripts/manifests-test.py
@@ -34,6 +35,7 @@ def load(name, rel):
 
 IMG = load("iart", "images/artifact.py")
 SETS = load("sets", "kernels/sets.py")
+RIDX = load("ridx", "scripts/release-index.py")
 KCONF = {name: opt for name, opt in SETS.EROFS_DECODERS}
 failed = []
 
@@ -272,9 +274,65 @@ def test_incompatible(lz4):
         case("no LZ4 decoder", (t["status"], t["erofs"]["missing"]), ("incompatible", ["lz4"]))
 
 
+COMMIT = "22f80486970272f07b0aacd924b87015aaf5bd4b"
+
+
+def index_dir(d, edit=None, sums_edit=None):
+    """A release of two files with its index and SHA256SUMS; `edit` changes
+    the index, `sums_edit` the lines of SHA256SUMS."""
+    for n in os.listdir(d):
+        os.remove(os.path.join(d, n))
+    put(d, "a-artifact.json", b"{}\n")
+    put(d, "agent-box-amd64.erofs", b"erofs")
+    put(d, "RELEASE-NOTES.md", b"notes")
+    doc = RIDX.build(RIDX.files_of(d), "podos-20261208-22f8048", COMMIT, 1796740521)
+    if edit:
+        edit(doc)
+    body = RIDX.text(doc).encode()
+    put(d, RIDX.FILE, body)
+    lines = [f"{sha(open(os.path.join(d, n), 'rb').read())}  {n}" for n in sorted(os.listdir(d)) if n != "RELEASE-NOTES.md"]
+    if sums_edit:
+        lines = sums_edit(lines)
+    put(d, "SHA256SUMS", ("\n".join(lines) + "\n").encode())
+    return doc
+
+
+def test_release_index(d):
+    doc = index_dir(d)
+    case("index names", [f["name"] for f in doc["files"]], ["a-artifact.json", "agent-box-amd64.erofs"])
+    case("index signer", doc["signature"]["identity"], RIDX.IDENTITY)
+    case("index date", doc["date"], "2026-12-08T14:35:21Z")
+    case("index holds", RIDX.verify(d, COMMIT[:7])["commit"], COMMIT)
+    case("index target", RIDX.entry("pod-release-x86_64-unknown-linux-musl", "0" * 64, 1)["target"],
+         "x86_64-unknown-linux-musl")
+    raises("index: bad tag", RIDX.Fault, RIDX.build, [], "podos-2026-x", COMMIT, 0)
+    raises("index: commit of another tag", RIDX.Fault, RIDX.build, [("a", "0" * 64, 1)], "podos-20261208-1ba8863", COMMIT, 0)
+    raises("index: short commit", RIDX.Fault, RIDX.build, [("a", "0" * 64, 1)], "podos-20261208-22f8048", COMMIT[:7], 0)
+    raises("index: other commit", RIDX.Fault, RIDX.verify, d, "1ba8863")
+    faults = {
+        "unknown field": (lambda x: x.update(extra=1), None),
+        "unknown file field": (lambda x: x["files"][0].update(mode=1), None),
+        "schema 2": (lambda x: x.update(schema=2), None),
+        "branch signer of a tag": (lambda x: x["signature"].update(identity=RIDX.IDENTITY.replace("heads/main", "tags/x")), None),
+        "no commit": (lambda x: x.pop("commit"), None),
+        "another project": (lambda x: x.update(project="PodUtils/podvm"), None),
+        "unsorted": (lambda x: x["files"].reverse(), None),
+        "a file twice": (lambda x: x["files"].append(dict(x["files"][0])), None),
+        "a bool size": (lambda x: x["files"][0].update(size=True), None),
+        "a changed sum": (lambda x: x["files"][0].update(sha256="0" * 64), None),
+        "no line of the index": (None, lambda ls: [x for x in ls if not x.endswith(RIDX.FILE)]),
+        "a file not indexed": (None, lambda ls: ls + ["0" * 64 + "  extra.txt"]),
+    }
+    for name, (edit, sums_edit) in faults.items():
+        index_dir(d, edit, sums_edit)
+        raises(f"index: {name}", RIDX.Fault, RIDX.verify, d, COMMIT)
+
+
 def main():
     test_erofs()
     test_kconfig()
+    with tempfile.TemporaryDirectory() as d:
+        test_release_index(d)
     with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
         test_image_and_sets()
     print("".join(x for x in out.getvalue().splitlines(True) if x.startswith("FAIL")), end="")

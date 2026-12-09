@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 56 entries: 7 open, 5 partial, 0 blocked, 44 done.
+`TODO/INDEX.md` holds 57 entries: 6 open, 6 partial, 0 blocked, 45 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -34,7 +34,7 @@ the current state only; git keeps the history.
   of podvm (T-032).
 * GitHub #13 (COORD-008 to podvm) answered `PodUtils/podvm#747` (T-027,
   done) and is closed.
-* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.89.0`.
+* `PodUtils/podcrates` watcher and `issue-sync.yml` pins are at `v0.91.0`.
 * GitHub #2 (COORD-001 to podvm, the answer to `PodUtils/podvm#717`) maps
   to T-007 through T-012, T-015 and T-016, all done. GitHub #4 (COORD-003
   to podvm, the answer to `PodUtils/podvm#728`) is closed: T-017 to
@@ -60,11 +60,11 @@ each sibling issue addressed to podos, with its state.
    packages. `native-x86_64` passed; build `native-arm64` and `pvm-host`,
    then compare the headers package of the next release.
 5. T-044 (P2, M3, partial): Image manifests, a release index and per-arch
-   set digests (GitHub #22). The image manifests and the set descriptors
-   are done; `release-index.json` waits for the schema of
-   `PodUtils/podcrates#308`.
-6. T-046 (P2, M3): A latest index pointer (GitHub #22). It starts after
-   T-044.
+   set digests (GitHub #22). `release-index.json` is wired; the next
+   release proves it. `pod_release::manifest` must read the image and set
+   manifests (ask 3 of GitHub #26).
+6. T-046 (P2, M3, partial): A latest index pointer (GitHub #22): each release
+   is the latest release of GitHub. The next release proves it.
 7. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
 8. T-026 (P3, M1): A static LKL runner. It waits for a project that asks

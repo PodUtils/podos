@@ -2718,21 +2718,13 @@ python3 -I scripts/manifests-test.py
 python3 -I images/artifact.py DIR TAG --ghcr ghcr.io/podutils/podos
 python3 -I kernels/sets.py DIR TAG
 python3 -I kernels/sets.py --verify DIR
+python3 -I scripts/release-index.py DIR TAG --commit SHA --date EPOCH
+python3 -I scripts/release-index.py --verify DIR --commit SHA
 # on a release: verify release-index.json with pod-release of the pinned
 # podcrates tag, and recompute each set digest
+pod-release verify --repo PodUtils/podos --branch main --commit SHA DIR
 scripts/verify-release.sh TAG
 ```
-
-## Start condition
-
-Only the rest (`release-index.json`) waits:
-`PodUtils/podcrates#308` fixes the schema of the index in a tagged
-release of podcrates, and a tagged `pod-release` also accepts the signer
-`release.yml@refs/heads/main` with the commit of the tag in
-`Index::signed_as` (T-045; GitHub #26, COORD-012). The image manifests
-and the set descriptors need a `pod-release` that reads the kind `image`
-and `set` (a COORD to podcrates). The kernel capabilities can move into
-the kernel manifests after such a `pod-release`.
 
 ## Done
 
@@ -2779,7 +2771,52 @@ for each UML kernel and `pvm-guest` (no Zstd decoder), and exit code 3
 with a rung line. `images/boot/compare.py` accepts a rung line of a
 release before T-042 (no `cycles`, `failed_mounts`, `devpts`) with a note.
 
-Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): `sets.py: 33 manifests checked against SHA256SUMS, 2 set descriptors, 0 faults`. `set-amd64` digest `b4f06a6d...` (21 tuples: 12 qualified, 9 unqualified, 0 incompatible), `set-arm64` digest `fbe9e10f...` (6 tuples: 3 qualified, 3 unqualified). The image manifests carry the trust class, the EROFS algorithm and the rungs. `release-index.json` still waits (Start condition).
+Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): `sets.py: 33 manifests checked against SHA256SUMS, 2 set descriptors, 0 faults`. `set-amd64` digest `b4f06a6d...` (21 tuples: 12 qualified, 9 unqualified, 0 incompatible), `set-arm64` digest `fbe9e10f...` (6 tuples: 3 qualified, 3 unqualified). The image manifests carry the trust class, the EROFS algorithm and the rungs. `release-index.json` waited for podcrates (part 2 below).
+
+2026-12-09, part 2 (`release-index.json`, branch `t044b`). podcrates
+v0.91.0 (`PodUtils/podcrates#321`, COORD-178) accepts the signer
+`release.yml@refs/heads/main` in `Index::signed_as`, bound by
+`Index::of_commit`: the `commit` of the index starts with the commit of
+the certificate, and the version `podos-YYYYMMDD-SHORT` ends with its
+start. Read in v0.91.0 (`f688116`):
+`PodUtils/podcrates:crates/pod-release/src/index.rs`,
+`PodUtils/podcrates:crates/pod-release/src/verify.rs` (the index is a
+file of `SHA256SUMS`, with no bundle of its own: `index_of`, `agrees`),
+`PodUtils/podcrates:schemas/release-index.v1.schema.json`, and
+`PodUtils/podcrates:scripts/release-index.py` (its identity is only at
+`refs/tags/`, so podos does not copy it).
+
+* `scripts/release-index.py` writes `release-index.json` (schema 1:
+  `schema`, `project`, `version`, `date`, `commit`, `signature`
+  {`sums`, `bundle`, `identity`, `issuer`}, `files` [{`name`, `sha256`,
+  `size`, `target` when the name ends with a triple}], sorted by name) of
+  each file of the release but `SHA256SUMS`, its bundle, the index and
+  `RELEASE-NOTES.md`. `--verify` applies the rules of `Index::check`
+  (no unknown field), `agrees`, the line of the index in `SHA256SUMS`,
+  and `signed_as` for the branch signer and the commit.
+* `release.yml`: one time gives the tag and the `date`; the index is
+  written after `kernels/sets.py` and before `SHA256SUMS`, which holds its
+  line; `--verify` runs after `SHA256SUMS`. The notes describe it.
+* `scripts/verify-release.sh`: step 5 runs `--verify` with the commit
+  of the tag when `SHA256SUMS` names the index.
+* `scripts/manifests-test.py`: table tests of the index (12 faults).
+
+Measured on the assets of `podos-20261208-22f8048` (`SHA256SUMS`, the
+33 manifests, the sizes from the API), with the index line added to a
+copy of `SHA256SUMS`: 252 files; `release-index.py --verify` "252 files
+agree", exit 0, and exit 1 with `--commit 1ba8863`. `pod-release`
+0.91.0 (SHA-256 checked against the signed `SHA256SUMS` of podcrates
+v0.91.0, which `pod-release verify --tag v0.91.0` verifies): `index`
+writes 252 lines; `sums DIR` "ok release-index.json (PodUtils/podos
+podos-20261208-22f8048, 252 files)", exit 0; an unknown field gives
+exit 77; an index that `SHA256SUMS` does not name is refused. The JSON
+is valid against `release-index.v1.schema.json` (jsonschema, draft
+2020-12). Not measured: `signed_as` in `pod-release verify`, which needs
+a signed release with the index. The next release proves it.
+
+Remains: the image manifests and the set descriptors need the kinds
+`image` and `set` in `pod_release::manifest` (ask 3 of GitHub #26):
+v0.91.0 knows only `Kernel` and `Build`.
 
 
 # T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
@@ -2915,7 +2952,7 @@ Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa2
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -2948,16 +2985,51 @@ a resolver of a fixed `latest` pointer.
    the named release verifies and that the index SHA-256 and the set
    digests agree.
 
+## Decision
+
+2026-12-09: the pointer is GitHub's "latest" release, not a floating tag
+`latest` with a `latest.json`. `release.yml` makes each release with
+`--latest` (no `--prerelease`), and `kernels.yml` and `images.yml` keep
+their prereleases, which GitHub never marks as latest. The fixed URL is
+`https://github.com/PodUtils/podos/releases/latest/download/release-index.json`.
+
+Reasons:
+
+* `pod-release` v0.91.0 has no resolver for podos: `update::newest` and
+  `version::newest` take only semver tags `vX.Y.Z` (from the API or the
+  Atom feed), and `podos-YYYYMMDD-SHORT` is not one. No `latest` channel
+  and no pointer file exist in `pod-release`.
+* The index is signed through `SHA256SUMS`. It names the tag
+  (`version`), the commit and the SHA-256 of each file, so of each
+  `set-ARCH-artifact.json`, whose `set_digest` it holds. A `latest.json`
+  that names the SHA-256 of the index cannot be in `SHA256SUMS` (the
+  index lists each file of `SHA256SUMS`), so it would be one more file
+  with no signature. The fixed URL gives a signed file, needs no new
+  service, no floating tag and no second upload.
+* A consumer takes only `version` from the URL, then downloads and
+  verifies the files of that tag (`docs/maintenance.md`, "A release"):
+  a new release between two downloads cannot mix two releases.
+
+This Decision replaces Approach steps 1 and 2. Step 3: a consumer runs
+`scripts/verify-release.sh TAG` with the `version` of the index.
+
 ## Prove
 
 ```sh
-curl -qfsSL https://github.com/PodUtils/podos/releases/download/latest/latest.json
-scripts/verify-release.sh latest
+curl -qfsSL https://github.com/PodUtils/podos/releases/latest/download/release-index.json
+gh api repos/PodUtils/podos/releases/latest --jq .tag_name
+scripts/verify-release.sh TAG --all --hypervisors    # TAG: the version of that index
 ```
 
-## Start condition
+## Done
 
-T-044 and T-045 are done.
+2026-12-09, branch `t044b` (with T-044 part 2): `release.yml` creates the
+release with `--latest`, then runs `gh release edit --prerelease=false
+--latest` (a retry can upload into a release that an earlier try made).
+The release notes and `docs/maintenance.md` ("A release") give the URL
+and the rule. Today no release of podos is latest: each one before this
+change is a prerelease, and the URL gives HTTP 404. The next release of
+`release.yml` proves it.
 
 # T-047: Kernel built-in guarantees and the VPS boot drivers (GitHub #22)
 
@@ -4038,3 +4110,79 @@ reply on `bess` (vec0) and on `tap` (vec1) and prints "every check of
 
 Proved locally. The status stays `partial` while `TODO/PROGRESS.md` names
 T-056 in the work order (`cargo todo check` refuses `done` there).
+
+# T-057: Take podcrates v0.91.0 (watchers, issue-sync, the record checker)
+
+**Source:** PodUtils/podcrates#321 (COORD-178)
+**Category:** chore
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+`PodUtils/podcrates#321` says that podcrates `v0.91.0` is out, at commit
+`f688116c71154f00d832db298d0c1f5c3ef68dba`. It asks each consumer to name
+`tag = "v0.91.0"`. podos pins `v0.89.0` for the watchers, `issue-sync.yml`
+and `pod-todo`.
+
+## Premise
+
+Measured on 2026-12-09. The pins are in `scripts/session-start.sh` (commit
+and the SHA-256 of `watch.py`, `watch_test.py` and `runs.py`),
+`.github/workflows/issue-sync.yml` (the workflow tag and `podcrates_ref`),
+`crates/podos-todo/Cargo.toml` and `Cargo.lock` (`pod-todo`), and the
+text of `AGENTS.md`, `README.md`, `docs/hosted-sessions.md`,
+`docs/maintenance.md`, `docs/HANDOFF.md` and `TODO/PROGRESS.md`. The
+"Breaking changes" of the notes of v0.90.0 and v0.91.0 name no change of
+`pod-todo`, `watch.py`, `runs.py` or the reusable sync workflow. The
+section for podos in #321 gives `podos-kernels` `podos-20261208-766fa28`
+and `Index::signed_as` (PodUtils/podos#26); it asks for no change in podos.
+
+## Approach
+
+1. Move each pin to `v0.91.0` and recompute the SHA-256 of the three
+   watcher files at the commit of the tag.
+2. Run `cargo update -p pod-todo`, `cargo todo check` and
+   `sh scripts/check.sh all`.
+3. Run `sh scripts/session-start.sh --no-watchers` in a worktree and the
+   self-test of each watcher.
+4. Keep `scripts/test-machine.sh` and its pin. A new pin comes from a
+   COORD of podcrates.
+
+## Prove
+
+* `grep -rn 'v0.89.0' . --exclude-dir=.git --exclude-dir=target` finds only
+  the history rows of `TODO/` files.
+* `cargo todo check` and `sh scripts/check.sh all` pass.
+* `sh scripts/session-start.sh --no-watchers` passes with the new SHA-256
+  values.
+
+## Done
+
+2026-12-09. Pins moved from `v0.89.0` (`8d47a4cec6dc98db8fe13110025427caad09e035`)
+to `v0.91.0` (`f688116c71154f00d832db298d0c1f5c3ef68dba`, the commit of the
+annotated tag `7e23370ed2670696af0299f28371666cea382b89`):
+
+* `scripts/session-start.sh`: `pin`, `watch_sha`
+  (`f3a1ab33...` to `9ee2ce52...`), `watch_test_sha` (`a2fb0262...` to
+  `c5caafd2...`), `runs_sha` (`80754a64...` to `711cabb4...`).
+* `.github/workflows/issue-sync.yml`: the workflow tag and `podcrates_ref`.
+* `crates/podos-todo/Cargo.toml` (`tag`) and `Cargo.lock` (`pod-todo`,
+  `cargo update -p pod-todo`; no other package changed).
+* The text in `AGENTS.md`, `README.md`, `docs/hosted-sessions.md`,
+  `docs/maintenance.md`, `docs/HANDOFF.md` and `TODO/PROGRESS.md`.
+
+The watchers of v0.91.0 import `ghread.py`, which the notes do not name in
+"Breaking changes". `scripts/session-start.sh` now fetches it with its
+SHA-256 (`7239d751...`) before `watch.py` and `runs.py` in each mode.
+`cargo todo check` needed no change in the record: the checker of v0.91.0
+accepts it. `scripts/test-machine.sh` is unchanged: the file at v0.91.0
+differs from the pin (`166e7821...` to `272c7602...`); a new pin needs a
+COORD of podcrates.
+
+Proved: `cargo todo counts`, `cargo todo check` and `sh scripts/check.sh all`
+pass. The `fetch_watcher` steps of `scripts/session-start.sh` ran in this
+worktree with the new digests, and `watch.py --self-test` and
+`runs.py --self-test` print "passed" (exit 0).

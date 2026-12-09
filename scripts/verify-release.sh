@@ -17,7 +17,10 @@
 # 4. Each file of each manifest (*-artifact.json) has the sum of
 #    SHA256SUMS, and the digest of each set descriptor (set-ARCH-artifact.json)
 #    recomputes (kernels/sets.py --verify).
-# 5. With --hypervisors: SHA256SUMS names each hypervisor asset that
+# 5. The release index release-index.json (T-044): its fields, its files
+#    against SHA256SUMS, the signer and the commit of the tag
+#    (scripts/release-index.py --verify). Releases before T-044 have none.
+# 6. With --hypervisors: SHA256SUMS names each hypervisor asset that
 #    hypervisors.yml builds (QEMU, its variants, Cloud Hypervisor,
 #    Firecracker and arm64emu-user for each host architecture, r64m for
 #    arm64, and the manifest of each, hypervisors/artifact.py). Releases before T-021 have none, and
@@ -125,6 +128,14 @@ done
 # The manifests: each file of each *-artifact.json has its sum in
 # SHA256SUMS, and each set digest recomputes (kernels/sets.py).
 python3 -I "$root/kernels/sets.py" --verify "$dir" || fail=1
+
+# The release index: in SHA256SUMS (so the signature covers it), and
+# bound to the commit of the tag.
+if awk '$2 == "release-index.json" { f = 1 } END { exit !f }' "$dir/SHA256SUMS"; then
+	python3 -I "$root/scripts/release-index.py" --verify "$dir" --commit "$commit" || fail=1
+else
+	echo "verify-release: $tag has no release-index.json (a release before T-044)"
+fi
 
 # The hypervisor assets: one pattern per asset that hypervisors.yml makes
 # (its matrix: pcache only on amd64 hosts, r64m only on arm64 hosts).

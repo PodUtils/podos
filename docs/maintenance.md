@@ -46,7 +46,7 @@ curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/actions/r
    in `TODO/issues.md`, and add its number in `TODO/github.txt` in the same
    commit.
 4. `.github/workflows/issue-sync.yml` calls the reusable sync workflow from
-   `PodUtils/podcrates` at `v0.89.0`. Never edit the `<!-- pod-todo:state -->`
+   `PodUtils/podcrates` at `v0.91.0`. Never edit the `<!-- pod-todo:state -->`
    block by hand, and never post issue status in comments: update `TODO/` and
    let the workflow synchronize GitHub.
 5. Never reopen an issue that the owner closed by hand (ruling "A close by
@@ -101,7 +101,8 @@ and no entry, and add its number to `TODO/github.txt`.
 `.github/workflows/release.yml` builds every kernel target, the LKL
 library, the unkernel bundle, both images and every hypervisor from one
 commit. It runs the cross-rung check of each image, then publishes one
-GitHub prerelease and the images on `ghcr.io/podutils/podos`. It publishes
+GitHub release, marks it as the latest release, and pushes the images to
+`ghcr.io/podutils/podos`. It publishes
 only when every build, check and rung passes. Its inputs: `ghcr` (push the
 images, default true) and `from_run` (the id of an earlier run of
 `release.yml` whose jobs but `publish` all passed: publish its artifacts and
@@ -126,6 +127,42 @@ from another ref, and in a `from_run` of another commit. The tag
 
 The release notes give the full commit and these commands.
 
+The release index `release-index.json` (T-044) has the form of
+`pod_release::index::Index` v1 (podcrates v0.91.0,
+`schemas/release-index.v1.schema.json`). `scripts/release-index.py`
+writes it before `SHA256SUMS`, and `SHA256SUMS` holds its line, so the
+signature of `SHA256SUMS` signs it too. Its fields:
+
+* `schema` 1, `project` `PodUtils/podos`, `version` (the tag
+  `podos-YYYYMMDD-SHORT`), `date` (UTC), `commit` (the 40 hex digits of
+  the commit of the tag).
+* `signature`: `sums` `SHA256SUMS`, `bundle` `SHA256SUMS.sigstore.json`,
+  `identity` (release.yml at `refs/heads/main`), `issuer`.
+* `files`: each file of `SHA256SUMS` but the index (name, `sha256`,
+  `size`), sorted by name. `RELEASE-NOTES.md` is not in `SHA256SUMS`.
+
+`pod-release verify --repo PodUtils/podos --branch main --commit SHA DIR`
+reads the index when `DIR` holds it (`Index::signed_as`: the commit of
+the index starts with `SHA`, and the version ends with its start).
+`scripts/release-index.py --verify DIR` applies the same rules with no
+signature.
+
+The latest release (T-046): `release.yml` marks each release as the latest
+release of GitHub, and `kernels.yml` and `images.yml` make prereleases,
+which GitHub never marks as latest. So this fixed URL gives the index of
+the newest release of `release.yml`:
+
+```sh
+curl -qfsSL https://github.com/PodUtils/podos/releases/latest/download/release-index.json
+```
+
+Take only the tag (`version`) from it. Then download `SHA256SUMS`, its
+bundle, the index and the files from
+`https://github.com/PodUtils/podos/releases/download/TAG/` and verify
+them: a new release can come between two downloads from `latest`. The
+SHA-256 of the index is its line in `SHA256SUMS`; the set digests are
+`set_digest` of `set-ARCH-artifact.json`.
+
 Before a release request:
 
 1. Check that the gate (`scripts/check.sh all`) and `ci.yml` pass on the
@@ -146,12 +183,13 @@ scripts/verify-release.sh TAG --all --hypervisors
 
 The check covers `SHA256SUMS`, its cosign signature at the commit of the
 tag (from `git ls-remote`, or from `--commit SHA`), each asset, the
+release index (when the release has one), the
 agreement of the rung lines of each image, and each hypervisor asset. State
 in the release notes whether each claim was proven in CI, proven on a host
 as a user, or not run.
 
 Every release attaches the kernel, image and hypervisor artifacts, a
-manifest `NAME-artifact.json` for each build, `SHA256SUMS`,
+manifest `NAME-artifact.json` for each build, `release-index.json`, `SHA256SUMS`,
 `SHA256SUMS.sigstore.json` (the cosign bundle), and the source archives of
 the copyleft components that the hypervisor binaries link.
 

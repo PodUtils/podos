@@ -95,8 +95,8 @@ The facts of each host:
 
 ## The watchers
 
-`scripts/session-start.sh` fetches `watch.py` and `runs.py` from
-`PodUtils/podcrates` at commit `8d47a4cec6dc98db8fe13110025427caad09e035` (`v0.89.0`), verifies their
+`scripts/session-start.sh` fetches `watch.py`, `runs.py` and their helper `ghread.py` from
+`PodUtils/podcrates` at commit `f688116c71154f00d832db298d0c1f5c3ef68dba` (`v0.91.0`), verifies their
 SHA-256 digests, and writes their logs to `.work/watch.log` and
 `.work/runs.log`.
 
