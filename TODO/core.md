@@ -6550,3 +6550,51 @@ list from the `"$zig" cc` line of `kernels/linux/boot/check.sh`. The zig is
 check prints one skip line and passes. All current files build without a
 warning. A planted x86 `asm` line makes the check fail and name each
 triple but x86_64. Step 2 (the zig in `ci.yml`) stays open.
+
+
+# T-085: boot_requirements in each kernel manifest (PodUtils/podcrates#327)
+
+**Source:** `PodUtils/podcrates#327` (COORD-182, from `PodUtils/podvm#814`)
+**Category:** feature
+**Milestone:** M3
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+podvm needs to know, before a boot, what a kernel of podos asks of the
+host and what it gives: the CPU ISA level, the mode (how it runs), the
+grade of isolation, the CPU counts that the boot check proved, and that
+the release is static. No `*-artifact.json` (schema `podos-artifact-1`)
+carries these facts; podvm and podcrates cannot read them, and the reader
+of podcrates refuses a field that it does not know.
+
+## Premise
+
+Read on 2026-12-09: `PodUtils/podcrates#327` (author COLLABORATOR). The
+kernel manifests of `podos-20261209-20df62d` have `arch`, `linking`,
+`tuning`, `vcpus_max`, `uml` (modes, the mode line) and, for `pvm-host`,
+`host_notes`. A default target builds for the baseline of its
+architecture (call C4).
+
+## Approach
+
+1. Define `boot_requirements` in the kernel manifests with a closed list
+   of values for each field, and write it from the target files (each
+   target states its own values; no guess at build time):
+   `cpu_isa_level` (per architecture), `mode` (each mode the kernel
+   boots in), `isolation_grade` (per mode), `ncpus_verified` (the CPU
+   counts of the boot checks of the release), `static_release_compliant`
+   (each shipped program is static: `linking` and `check-static.sh`).
+2. Document the shape in `kernels/README.md` (the manifest section),
+   with the type of each field and the closed lists.
+3. Answer COORD-016 with the exact shape and the first release that
+   has it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml dist   # uml-artifact.json has boot_requirements with values of the closed lists
+python3 kernels/sets.py --verify DIR   # the set digests still verify
+```

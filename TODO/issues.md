@@ -48,3 +48,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #41 | report | UML performance backlog after the seccomp series: free page reporting, xstate copy on change, rseq, UMWAIT, io_uring ubd, huge kernel text, fewer host mappings | open | T-069, T-070, T-071 |
 | #42 | report | Incus inside a uml-smp guest works; agent-box's 3.1 GB root, CPUSETS, CFS_BANDWIDTH, FANOTIFY and Docker's FORWARD DROP get in the way | open | T-072, T-073 |
 | #43 | request | [test machine] requested: T-075, Docker under UML with busy host CPUs | open | |
+| #44 | coord | COORD-016: boot_requirements and the roles of the PVM kernels: the answer to COORD-182 (to podcrates) | open (answers `PodUtils/podcrates#327`) | T-085 |
