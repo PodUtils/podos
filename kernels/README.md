@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041` and `0043` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` and `0043` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043` and `0044` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -486,6 +486,24 @@ thread on CPU 1 against THP collapses, compactions, forks, frees and
 before these patches lose writes of multi-threaded guest programs on
 `uml-smp` under memory compaction or THP collapse: run such programs on
 `ncpus=1` there.
+
+The coverage checks of each UML target (T-071; `boot/cover.c`,
+`boot/cover.sh`): `thpsplit` changes parts of huge pages with
+`mprotect()`, `mremap()`, `MADV_DONTNEED` and `munmap()` and checks each
+word, also in a forked child; `swapthp` writes 192 MiB of THP memory in
+a memory cgroup with `memory.max` 64 MiB and swap on a second ubd, and
+reads each word back; `forkburst` runs 64 children at once, and the host
+then counts the stub processes (at most the guest processes, one lazy
+MM for each CPU, and the stub pool of 8 in seccomp mode). `uml-smp`
+boots a second time with `ncpus=4` for `thpsplit`, `tlbsmp` and
+`forkburst`. Each kernel target turns the zswap shrinker on
+(`CONFIG_ZSWAP_SHRINKER_DEFAULT_ON`, T-081). zswap of 7.3 keeps a page
+that does not compress as it is and charges it to the memory cgroup: a
+cgroup at `memory.max` then fills with such pages and gets an OOM kill
+while the swap device has room. The shrinker writes some of them back,
+not always in time. Each UML target carries `0044`: zswap rejects such a
+page, and the kernel writes it to the swap device. The other targets do
+not carry it yet (T-081).
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the

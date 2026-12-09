@@ -19,7 +19,8 @@
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
-// guest code has the fault address of the host: sigbus.c) or "noarg
+// guest code has the fault address of the host: sigbus.c) or "thpsplit",
+// "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
 // hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
@@ -64,6 +65,9 @@ int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int freerep_check(long mib, const char *dir, int secs);
+int thpsplit_check(void);
+int swapthp_check(const char *dev, long mib, long limit);
+int forkburst_check(int n, int ms);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -72,6 +76,7 @@ static const struct {
 } tune[] = {
 	{"/sys/module/zswap/parameters/enabled", "Y"},
 	{"/sys/module/zswap/parameters/compressor", "zstd"},
+	{"/sys/module/zswap/parameters/shrinker_enabled", "Y"},
 	{"/proc/sys/net/ipv4/tcp_congestion_control", "bbr"},
 	{"/proc/sys/net/core/default_qdisc", "fq"},
 	{"/sys/kernel/mm/transparent_hugepage/enabled", "[madvise]"},
@@ -108,7 +113,7 @@ static int tuning_check(void)
 		}
 	}
 	if (!bad)
-		printf("podos-boot: tuning: zswap zstd, bbr, fq, thp madvise where offered, mglru\n");
+		printf("podos-boot: tuning: zswap zstd with the shrinker, bbr, fq, thp madvise where offered, mglru\n");
 	return bad;
 }
 
@@ -364,6 +369,12 @@ static int list_check(void)
 			ok = !hostvdso_check(ms);
 		else if (strncmp(line, "sigbus", 6) == 0)
 			ok = !sigbus_check();
+		else if (strncmp(line, "thpsplit", 8) == 0)
+			ok = !thpsplit_check();
+		else if (sscanf(line, "swapthp %255s %ld %d", a, &pages, &ms) == 3)
+			ok = !swapthp_check(a, pages, ms);
+		else if (sscanf(line, "forkburst %ld %d", &pages, &ms) == 2)
+			ok = !forkburst_check(pages, ms);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "noarg %255s", a) == 1)

@@ -5574,7 +5574,7 @@ kernels/linux/build.sh uml-smp all   # fewer host mappings in the maplimit check
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -5606,6 +5606,56 @@ Read on 2026-12-09: the issue (author MEMBER). It rejects
 ```sh
 kernels/linux/build.sh uml-smp all   # the new checks pass
 ```
+
+## Done
+
+2026-12-09, on the local branch `t071` (no release yet). Step 1: the
+boot checks for the paths of the issue that no measurement covered
+(`kernels/linux/boot/cover.c`, `cover.sh`; each UML target):
+
+* `thpsplit`: `mprotect()` of 16 KiB in a huge page (a write there gives
+  `SIGSEGV`, the pages next to it stay writable), `mremap()` of 128 KiB
+  of a huge page to a new address and a growth, `MADV_DONTNEED` and
+  `munmap()` of parts of a huge page, then a fork; each word is checked
+  after each step. It fails when THP is on and the region gets no huge
+  page.
+* `swapthp /dev/ubdb 192 64`: swap on a second ubd (`swap.img`, 256 MiB
+  on the disk of the work directory), zswap, THP, and a memory cgroup
+  with `memory.max` 64 MiB (T-081).
+* `forkburst 64 1500`: 64 children at once, each writes 64 pages; then
+  the host counts the stub processes: at most the guest processes, one
+  lazy MM for each CPU, and the pool (8 in seccomp mode).
+* `uml-smp` boots a second time with `ncpus=4` for `thpsplit`, `tlbsmp`
+  and `forkburst` (not with `ncpus=` or `seccomp=off` in `UML_EXTRA`,
+  or with `UML_SMP4=off`).
+* `userfaultfd`: no check: `CONFIG_USERFAULTFD` is off (T-083). FUSE
+  beside `0028`: no check yet.
+
+Results on 2026-12-09 (one host, 4 vCPUs, host kernel 6.18):
+
+* `thpsplit`: `AnonHugePages 4096 kB after the fill; ... contents as
+  expected` on `uml`, `uml-smp`, `uml-smp-bbr3` and with `ncpus=4`.
+* `tlbsmp` with `ncpus=4`: `lost 0, fork 0, foreign 0, futex 0, other
+  0` (48 collapses, 47 compactions).
+* `forkburst`: `uml` 1 stub (bound 2); `uml-smp` 10 stubs (bound 11);
+  with `ncpus=4` 12 stubs (bound 13). A pooled stub keeps the mappings
+  of the MM it served (T-082).
+* `swapthp`: a defect: an OOM kill with free swap (T-081). Fixed for the
+  UML targets with the zswap shrinker and patch `0044`.
+* Each target of `main` that is not `x86_64` failed its boot check:
+  `sigbus.c` (T-080) has x86 assembly, and `check.sh` builds `/init`
+  for each target from the same files. Fixed in place (`#if
+  defined(__x86_64__)`).
+
+Prove: `kernels/linux/build.sh uml-smp all` passes in 26 s (and the
+`ncpus=4` boot in 12 s); `uml all` and `uml-smp-bbr3 all` pass;
+`tcg-arm64 all` passes. CI time: about 5 s more for each UML boot
+(`swapthp` and the 1.5 s sample of `forkburst`), and about 12 s more for
+`uml-smp`.
+
+Open: items 2 to 6 and 8 to 10 of the issue; the FUSE case beside
+`0028`; a `uffd` check after T-083.
+
 
 
 # T-072: CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42)
@@ -6275,3 +6325,177 @@ Not proven: `uml-smp-bbr3` (the same patch list plus BBRv3); `uml-smp`
 of `main` with the new checks; `UML_EXTRA="seccomp=off"` for `uml-smp`
 (no host `[vvar]` page there, so only `sigbus` applies). Open: a
 release that runs these checks.
+
+
+# T-081: zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap
+
+**Source:** the work on T-071
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+zswap of 7.3 keeps a page that does not compress as it is, and charges
+each zswap page to the memory cgroup of the page. Only the zswap shrinker
+(`zswap.shrinker_enabled`) or the global pool limit writes zswap pages
+to the swap device. The UML and guest fragments set `CONFIG_ZSWAP` but
+not `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON` (the host fragment sets it). A
+process in a cgroup with `memory.max` below its working set then fills
+the cgroup with zswap pages, and the OOM killer of the cgroup ends it,
+while the swap device stays empty. Containers with a memory limit (Docker
+`--memory`, systemd `MemoryMax=`) are such processes.
+
+## Premise
+
+Measured on 2026-12-09 with the `swapthp` check of T-071 on `uml-smp`
+(192 MiB of THP memory, half of the pages random words, `memory.max`
+64 MiB, a 256 MiB swap ubd); a boot runs `tlbsmp 10`, `thpsplit`, then
+`swapthp` two or three times:
+
+* Shrinker off (the config of `main` 58690de): 3 of 3 runs `pswpout 0,
+  zswpout 32440, ... oom_kill 1`.
+* Shrinker on: the first run of each boot `zswpout 32440, zswpwb 6472,
+  ... oom_kill 1` (3 of 3 boots), each later run passes (`zswpwb`
+  about 74000, peak 87 MiB, above `memory.max`). Without `tlbsmp` and
+  `thpsplit` before it, 5 of 5 runs pass.
+* `zswap.enabled=0`: 2 of 2 pass (peak 64 MiB). `transparent_hugepage=
+  never`: the same OOM kill: THP is not the cause.
+* Shrinker on and zswap rejects a page that does not compress (patch
+  `0044`): 5 of 5 pass (`pswpout` about 41090, peak 64 MiB).
+
+Read in `mm/zswap.c`: `zswap_compress()` stores such a page with
+`dlen = PAGE_SIZE`; `zswap_shrinker_count()` returns 0 when the shrinker
+is off. Not measured: a guest target under QEMU (the `swapthp` check runs
+on the UML targets only).
+
+## Approach
+
+1. Set `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON=y` in `uml.config` and
+   `guest.config`, as in `host.config`.
+2. Check `/sys/module/zswap/parameters/shrinker_enabled` in the boot
+   check of each target (the UML `/checks` list and `tune[]` of
+   `init.c`).
+3. Patch `0044` for the UML targets: zswap rejects a page that does not
+   compress, and `swap_writeout()` writes it to the swap device.
+4. Add `0044` to the guest, native and `pvm-*` targets, and run
+   `swapthp` in their boot check (it needs a swap disk under QEMU).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # swapthp: oom_kill 0, each word read back
+kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
+```
+
+## Done
+
+2026-12-09, on the local branch `t071` (no release yet). Steps 1 to 3.
+
+* `uml.config` and `guest.config` set `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON=y`.
+  The UML `/checks` list and `tune[]` of `init.c` check
+  `/sys/module/zswap/parameters/shrinker_enabled`.
+* Patch `linux-7.3.7/0044` (`uml`, `uml-smp`, `uml-smp-bbr3`):
+  `zswap_compress()` rejects a page that does not compress, and
+  `swap_writeout()` writes it to the swap device.
+* `kernels/linux/build.sh uml-smp all` passes: `swapthp: ... pswpout
+  41117, zswpout 41119, zswpwb 0, ... peak 64 MiB, oom_kill 0; each word
+  read back`. `uml` and `uml-smp-bbr3` pass with the same line (pswpout
+  41196 and 41068).
+* `kernels/linux/build.sh tcg-arm64 all` passes: `tuning: zswap zstd
+  with the shrinker, bbr, fq, thp madvise where offered, mglru`.
+
+Open: step 4 (the guest, native and `pvm-*` targets do not carry `0044`
+and run no `swapthp`); a release.
+# T-082: A pooled stub keeps the host mappings of the MM it served
+
+**Source:** the work on T-071
+**Category:** research
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Patch `0020` puts the stub of a destroyed MM into the stub pool of
+seccomp mode (8 stubs). The stub unmaps the guest range only when a new
+MM takes it from the pool. Until then the stub keeps each host mapping
+of the memory file that the old MM had: host VMAs and host page tables,
+and host mappings of guest pages that the guest gave to other processes
+since. Only stub code runs in a pooled stub, so no guest code reads
+these pages; the cost is host memory and host VMAs.
+
+## Premise
+
+Measured on 2026-12-09 with the `forkburst` check of T-071 on `uml-smp`
+(after the `swapthp` check, whose child mapped 192 MiB): 11 stubs, 3186
+mappings of the memory file in total, 2639 in one stub. After a burst
+of 64 small children only, with `ncpus=4`: 12 stubs, 287 mappings, at
+most 71 in one stub. The patch header of `0020` names this behaviour.
+Not measured: the host page-table memory of the pooled stubs, and the
+cost of an unmap at the put.
+
+## Approach
+
+1. Measure `VmPTE` and the number of VMAs of each pooled stub after
+   `swapthp`, then queue the unmap of the guest range in
+   `stub_pool_put()` (one stub run) and measure `fork_exec` and
+   `fork_wait` of the bench before and after.
+2. Keep the change only if the bench does not get slower by more than
+   the noise; then let `cover.sh` fail when a stub of the pool maps the
+   memory file.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory file
+```
+
+
+# T-083: userfaultfd is off in each kernel target but s390x
+
+**Source:** the work on T-071
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+No podos fragment sets `CONFIG_USERFAULTFD`, and the `x86_64` and
+`arm64` defconfigs do not set it. The kernels do not have
+`userfaultfd()` or `/dev/userfaultfd`. CRIU lazy restore and the
+post-copy migration of QEMU and Firecracker snapshots need it. The ruling
+Q3 (2026-12-05) makes a missing kernel feature that a consumer needs a
+defect. The UML check of T-071 for a fault that `userfaultfd` resolves
+beside patch `0028` is not possible without it.
+
+## Premise
+
+Read on 2026-12-09: `# CONFIG_USERFAULTFD is not set` in the `.config`
+of `uml`, `uml-smp` and `tcg-arm64`; `arch/s390/configs/defconfig` sets it. Not read:
+the `.config` of the other targets. The kernel default of
+`vm.unprivileged_userfaultfd` is 0: an unprivileged process gets
+`userfaultfd()` only with `UFFD_USER_MODE_ONLY` or through the
+`/dev/userfaultfd` permissions.
+
+## Approach
+
+1. Set `CONFIG_USERFAULTFD=y` in `guest.config`, `host.config` and
+   `uml.config`; keep `vm.unprivileged_userfaultfd` at 0.
+2. Add a `uffd` check to `cover.c`: a thread resolves a missing-page
+   fault of a second thread with `UFFDIO_COPY`, also on a huge-page
+   region and after a spurious fault of `0028` (UML).
+3. On UML, check that the fault of the stub reaches the guest kernel
+   and that a page that `UFFDIO_COPY` fills gets its host mapping.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
+kernels/linux/build.sh tcg-arm64 all
+```
