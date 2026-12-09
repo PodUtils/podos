@@ -16,11 +16,14 @@
 //   copy-on-write.
 //   foreign: the checker process finds the mark of the writer in its own
 //   pages: the writer wrote to pages that MADV_DONTNEED freed.
+//   futex: the writer adds 1 to a shared word with a locked instruction,
+//   the checker process adds 1 with FUTEX_WAKE_OP; an addition went lost.
 //
 // The check runs S seconds and fails when a counter is not 0 or when the
 // test does not end in S + 30 seconds.
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -51,6 +54,8 @@ struct tlbsmp {
 	volatile long lost, fork, foreign, other, wpass, cpass;
 	volatile long forks, dontneeds, collapses, compacts;
 	volatile long lost_k, lost_v, lost_want;
+	volatile long wincs, fops, futex;
+	uint32_t fword, fwake;
 };
 
 static struct tlbsmp *sh;
@@ -103,6 +108,9 @@ static void *writer(void *arg)
 		}
 		for (k = 0; k < NU; k++)
 			unm[k * PG / 8] = MARK | (n & 0xffffffffUL);
+		for (k = 0; k < 1024; k++)
+			__atomic_fetch_add(&sh->fword, 1, __ATOMIC_RELAXED);
+		sh->wincs += 1024;
 		sh->wpass++;
 	}
 	return NULL;
@@ -152,6 +160,11 @@ static void checker(void)
 					sh->other++;
 				b[k * PG / 8] = CPAT | k;
 			}
+		// Not this MM: no wait for the turnstile of the writer.
+		for (k = 0; k < 200; k++)
+			if (syscall(SYS_futex, &sh->fwake, FUTEX_WAKE_OP, 0, NULL, &sh->fword,
+				    FUTEX_OP(FUTEX_OP_ADD, 1, FUTEX_OP_CMP_EQ, 0)) >= 0)
+				sh->fops++;
 		sh->cpass++;
 	}
 	_exit(0);
@@ -250,10 +263,11 @@ int tlbsmp_check(int secs)
 	}
 	sh->stop = 1;
 	waitpid(c, &cst, 0);
+	sh->futex = (uint32_t)(sh->wincs + sh->fops - sh->fword);
 	printf("podos-boot: tlbsmp: %lld ms: %ld writer passes, %ld checker passes; %ld forks, %ld frees, "
-	       "%ld collapses, %ld compactions; lost %ld, fork %ld, foreign %ld, other %ld\n",
+	       "%ld collapses, %ld compactions, %ld futex ops; lost %ld, fork %ld, foreign %ld, futex %ld, other %ld\n",
 	       now_ms() - t0, sh->wpass, sh->cpass, sh->forks, sh->dontneeds, sh->collapses, sh->compacts,
-	       sh->lost, sh->fork, sh->foreign, sh->other);
+	       sh->fops, sh->lost, sh->fork, sh->foreign, sh->futex, sh->other);
 	if (sh->lost)
 		printf("podos-boot: tlbsmp: first lost write: page %ld has %#lx, not %#lx\n",
 		       sh->lost_k, (unsigned long)sh->lost_v, (unsigned long)sh->lost_want);
@@ -261,8 +275,8 @@ int tlbsmp_check(int secs)
 		printf("podos-boot: tlbsmp: fail: the test did not end in order (status %#x, checker %#x)\n", st, cst);
 		return 1;
 	}
-	if (sh->lost || sh->fork || sh->foreign || sh->other || !sh->forks || !sh->wpass) {
-		printf("podos-boot: tlbsmp: fail: a TLB flush did not reach the writer on the other CPU\n");
+	if (sh->lost || sh->fork || sh->foreign || sh->futex || sh->other || !sh->forks || !sh->wpass) {
+		printf("podos-boot: tlbsmp: fail: a TLB flush or a futex operation did not reach the writer on the other CPU\n");
 		return 1;
 	}
 	return 0;
