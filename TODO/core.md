@@ -6499,3 +6499,43 @@ the `.config` of the other targets. The kernel default of
 kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
 kernels/linux/build.sh tcg-arm64 all
 ```
+
+
+# T-084: The gate builds the /init of the boot check for each architecture
+
+**Source:** the release runs 48311879299 and 48333677405 (2026-12-09)
+**Category:** chore
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Two release runs failed late for a fault of the boot check that the
+gate does not see. Run 48311879299: `check.sh` stopped with no line on
+each target but UML (a `grep` with no match under `set -euo pipefail`).
+Run 48333677405 would fail on each target but x86_64: `sigbus.c` held
+x86 assembly, and `check.sh` builds `/init` from the same files for each
+architecture. The workers proved their changes on the UML targets only.
+
+## Premise
+
+`ci.yml` runs `scripts/check.sh all` (line cap, shellcheck, pins, record)
+and builds no C file of `kernels/linux/boot/`. A local proof that builds
+`/init` with the pinned zig for the six triples (x86_64, aarch64,
+riscv64, powerpc64le, s390x, loongarch64) takes seconds.
+
+## Approach
+
+1. Add a check `boot` to `scripts/check.sh`: when the pinned zig is
+   present, build `/init` (the file list of `check.sh`) for each of the six
+   triples with `-Werror`; when it is absent, say so in one line.
+2. Give `ci.yml` the pinned zig (the tools cache of `kernels/`) so that
+   the check runs on each push. Change `ci.yml` only when no release runs.
+
+## Prove
+
+```sh
+sh scripts/check.sh boot   # six triples build; a planted x86 asm line fails it
+```

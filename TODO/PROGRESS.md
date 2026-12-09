@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 83 entries: 11 open, 15 partial, 0 blocked, 57 done.
+`TODO/INDEX.md` holds 84 entries: 12 open, 15 partial, 0 blocked, 57 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -69,7 +69,8 @@ each sibling issue addressed to podos, with its state.
 11. T-060 (P3, M1, partial): The vDSO of the host clock for the `uml` target
     (patch 0041, the `hostvdso` check). A release proves it.
 12. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
-13. T-071 (P3, M1): The rest of the UML backlog of GitHub #41.
+13. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
+    coverage checks) is in; items 2 to 6 and 8 to 10 stay.
 14. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
     rules and the note are in; the root size or an Incus layer stays.
 15. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
@@ -78,17 +79,23 @@ each sibling issue addressed to podos, with its state.
     a SIGBUS goes to the guest (patch 0042). A release proves it.
 17. T-080 (P3, M2, partial): A SIGBUS of the guest gets its fault address
     (patch 0043, the `sigbus` check). A release proves it.
-18. T-020 (P2, M3): A post-quantum co-signature of the release
+18. T-084 (P2, M3): The gate builds the /init of the boot check for each
+    architecture (after the release run).
+19. T-081 (P2, M1, partial): zswap and a page that does not compress
+    (patch 0044 for UML); step 4 (the other targets) stays.
+20. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
+21. T-083 (P3, M1): userfaultfd in the kernels.
+22. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-19. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+23. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-20. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+24. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-21. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+25. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-22. T-038 (P3, M2): The operator items of the host image layer. It waits
+26. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-23. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+27. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 
