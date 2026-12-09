@@ -6275,14 +6275,25 @@ while the swap device stays empty. Containers with a memory limit (Docker
 ## Premise
 
 Measured on 2026-12-09 with the `swapthp` check of T-071 on `uml-smp`
-(`main` 58690de config): 192 MiB of THP memory, half of the pages random
-words, under `memory.max` 64 MiB with a 256 MiB swap ubd:
-`pswpout 0, zswpout 32440, ... oom_kill 1`. The same run with
-`zswap.shrinker_enabled=1` on the command line of `uml` read back each
-word (`pswpout 75089, zswpout 89067, oom_kill 0`). Read in
-`mm/zswap.c`: `zswap_stored_incompressible_pages`, and
-`zswap_shrinker_count()` returns 0 when the shrinker is off. Not
-measured: a guest target under QEMU.
+(192 MiB of THP memory, half of the pages random words, `memory.max`
+64 MiB, a 256 MiB swap ubd); a boot runs `tlbsmp 10`, `thpsplit`, then
+`swapthp` two or three times:
+
+* Shrinker off (the config of `main` 58690de): 3 of 3 runs `pswpout 0,
+  zswpout 32440, ... oom_kill 1`.
+* Shrinker on: the first run of each boot `zswpout 32440, zswpwb 6472,
+  ... oom_kill 1` (3 of 3 boots), each later run passes (`zswpwb`
+  about 74000, peak 87 MiB, above `memory.max`). Without `tlbsmp` and
+  `thpsplit` before it, 5 of 5 runs pass.
+* `zswap.enabled=0`: 2 of 2 pass (peak 64 MiB). `transparent_hugepage=
+  never`: the same OOM kill: THP is not the cause.
+* Shrinker on and zswap rejects a page that does not compress (patch
+  `0044`): 5 of 5 pass (`pswpout` about 41090, peak 64 MiB).
+
+Read in `mm/zswap.c`: `zswap_compress()` stores such a page with
+`dlen = PAGE_SIZE`; `zswap_shrinker_count()` returns 0 when the shrinker
+is off. Not measured: a guest target under QEMU (the `swapthp` check runs
+on the UML targets only).
 
 ## Approach
 
@@ -6291,6 +6302,10 @@ measured: a guest target under QEMU.
 2. Check `/sys/module/zswap/parameters/shrinker_enabled` in the boot
    check of each target (the UML `/checks` list and `tune[]` of
    `init.c`).
+3. Patch `0044` for the UML targets: zswap rejects a page that does not
+   compress, and `swap_writeout()` writes it to the swap device.
+4. Add `0044` to the guest, native and `pvm-*` targets, and run
+   `swapthp` in their boot check (it needs a swap disk under QEMU).
 
 ## Prove
 
@@ -6299,6 +6314,7 @@ kernels/linux/build.sh uml-smp all   # swapthp: oom_kill 0, each word read back
 kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
 ```
 
+## Done
 
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
