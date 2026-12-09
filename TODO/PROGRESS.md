@@ -25,8 +25,8 @@ the current state only; git keeps the history.
 * `main` after the release holds patch 0026 of T-062 (the seccomp filter
   of the ptrace stub of `uml`); the next release carries it.
 * GitHub #25 lists the open issues of podos and the sibling issues
-  addressed to podos. #2, #7, #14, #31 and #35 close when podvm closes
-  `PodUtils/podvm#717`, `#739`, `#750`, `#790` and `#795`. #26 waits for
+  addressed to podos. #2, #7, #14 and #31 close when podvm closes
+  `PodUtils/podvm#717`, `#739`, `#750` and `#790` (#35 closed). #26 waits for
   ask 3 (`pod_release::manifest` reads the image and set manifests). #3
   waits for podinit, #5 for podvm, podinit and podnode.
 * The `PodUtils/podcrates` pins (watchers with `ghread.py`,

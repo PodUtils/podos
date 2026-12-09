@@ -89,14 +89,12 @@ issue addressed to podos, with its state and who owes what.
 | #25 | Meta: the open issues of podos and of the siblings | tracker |
 | #26 | COORD-012: the signer at main; ask 3: `pod_release::manifest` reads the image and set manifests (to podcrates) | T-044 to T-046 (done) |
 | #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
-| #35 | COORD-015: `host-loopback`, the answer to `podvm#795` (to podvm) | T-052 (done) |
 | #36 | uml-smp: the seccomp-mode overhead series, and the patches p10 to p16 | T-058 (done), T-064, T-065, T-066 |
 
 ## Next steps (in this order)
 
-1. Answer each new ask of a sibling first. Close #2, #7, #14, #31 and #35
-   when podvm closes `PodUtils/podvm#717`, `#739`, `#750`, `#790` and
-   `#795`; amend #5 for each sibling answer.
+1. Answer each new ask of a sibling first. Close #2, #7, #14 and #31
+   when podvm closes `PodUtils/podvm#717`, `#739`, `#750` and `#790`; amend #5 for each sibling answer.
 2. T-064, T-065 and T-066: the patches p10 to p16 of GitHub #36 (the
    livelock at the host `vm.max_map_count`, the compute series and THP,
    the CPU pairing `uml_pin`). Patch 0026 (T-062) is the last patch
