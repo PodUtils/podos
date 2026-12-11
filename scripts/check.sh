@@ -106,6 +106,7 @@ check_kernel() {
 
 check_manifests() {
 	python3 -I scripts/manifests-test.py >/dev/null || bad "the table tests of the manifests failed (scripts/manifests-test.py)"
+	python3 -I images/boot/uml-base-test.py || bad "the UML base preparation tests failed"
 }
 
 check_seed() {

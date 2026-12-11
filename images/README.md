@@ -108,6 +108,51 @@ owner 0 and no owner names, gzip with no name and time. The bytes of
 The OCI tar, the erofs image and the decompressed ext4 are equal between
 a GitHub runner and another Ubuntu 24.04 host.
 
+## Prepare a read-only base for UML
+
+Use the same unmodified release bytes on each host. The UML COW header
+records the backing size, mtime (whole seconds), and path, not a hash of
+the backing contents. Supply both paths in `ubd0=machine.cow,BASE` when
+the path changes. Two different backing files can have the same size and
+mtime. Do not rely on the header alone.
+
+First authenticate `SHA256SUMS` for the release tag and commit with
+`scripts/verify-release.sh TAG DIR`. Stop if it fails. Obtain the manifest
+pin below from that verified file, not from a digest of a local download.
+Put the release's image manifest, BUILDINFO and compressed image in `DIR`.
+Use a directory controlled by your account for both inputs and output.
+The repository helper needs Linux, Python 3.11 or later, and zstd.
+
+```sh
+image=agent-box-amd64
+manifest="$image-artifact.json"
+pin=$(awk -v name="$manifest" '$2 == name { print $1 }' "$DIR/SHA256SUMS")
+python3 -I images/uml-base.py prepare "$DIR/$manifest" "$DIR/$image.ext4" --manifest-sha256 "$pin"
+python3 -I images/uml-base.py verify "$DIR/$manifest" "$DIR/$image.ext4" --manifest-sha256 "$pin"
+```
+
+`prepare` verifies the manifest pin, its entries for BUILDINFO and the
+compressed image, and the decompressed SHA-256 from BUILDINFO. It sets the
+mtime to the image's `SOURCE_DATE_EPOCH` from the same BUILDINFO. It
+exposes the file read-only (0444) after verification. It never replaces
+an existing destination. Read-only permissions do not prevent the owner
+from changing the file. Use `verify` before accepting a backed machine.
+This mode reads the base without changing its bytes, mtime or mode. Both
+commands print the raw size, SHA-256, mtime, manifest pin and release in
+JSON. Neither command signs inputs or changes the signed manifest format.
+
+Keep machine identity and SSH keys in the seed, not in the base.
+Do not edit the base with `debugfs`, even if the edit uses a fixed time.
+Keep a writable data disk separate from the system backing image and
+the COW. To check a proposed `ubd1` file, add `--data-disk PATH`.
+This checks that the path names a distinct, nonempty regular file; it
+does not format, mount, validate its file system, or enable a guest
+`podos.data` seed key. The existing `podos.seed=disk:LABEL` is a
+read-only seed, not that writable disk. These checks establish base
+identity only. They do not establish that the COW is consistent or that
+a checkpoint is portable ([#45](https://github.com/PodUtils/podos/issues/45),
+[#46](https://github.com/PodUtils/podos/issues/46)).
+
 ## Cross-rung check
 
 `images/boot/check.sh IMAGE.ext4 ARCH RUNG KERNEL WORKDIR` boots the ext4
