@@ -5213,7 +5213,13 @@ The medians differ by at most 15 ns. The spread does not support a
 change to the default. A one-CPU run correctly omitted the pin-on
 case (five unpinned boots; median 19286 ns). These are measurements
 of the indicated binaries, not a release of the new bench asset.
-Keep T-066 partial until a release has that asset.
+Keep T-066 partial until a release has that asset. The operation bench also
+requires a successful child exit. A 2026-12-11 control on the same
+SMP artifact removed the guest's `/init` file after PID 1 started:
+the old check reported a false `fork_exec 365077 ns` and passed.
+The corrected check reported the failed exec and `PODOS-BOOT-FAIL`,
+without a latency. With the executable present it reported 317674 ns
+and `PODOS-BOOT-OK`. A slow successful operation still passes.
 
 
 # T-067: A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39)

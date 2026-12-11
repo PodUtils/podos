@@ -126,6 +126,10 @@ check_boot() {
 	files=$(sed -n 's|.*"\$zig" cc .* -o "\$dir/root/init" ||p' $b/check.sh | grep -o '"\$here/[^"]*"' | sed 's|"\$here/||; s|"$||')
 	[ -n "$files" ] || { bad "boot: no source file in the zig cc line of $b/check.sh"; return; }
 	tmp=$(mktemp -d) || { bad "boot: no temporary directory"; return; }
+	# Run the native child controls before cross-compiling the guest init.
+	"$zig" cc -target native-linux-musl -static -Os -Werror -o "$tmp/bench-child-test" "$b/bench-child-test.c" &&
+		"$tmp/bench-child-test" >"$tmp/child.log" 2>&1 ||
+		{ cat "$tmp/child.log" 2>/dev/null >&2; bad "boot: fork/exec benchmark controls"; }
 	for t in x86_64 aarch64 riscv64 powerpc64le s390x loongarch64; do
 		srcs=""
 		for f in $files; do srcs="$srcs $b/$f"; done
