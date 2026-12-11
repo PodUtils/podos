@@ -1,0 +1,45 @@
+name: UML checkpoint
+on:
+  pull_request:
+    paths:
+      - 'kernels/checkpoint/**'
+      - '.github/workflows/uml-checkpoint.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare verified release fixtures and a disposable reflink volume
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          curl -qfsSL --retry 3 --max-time 90 -o uml-linux \
+            https://github.com/PodUtils/podos/releases/download/podos-20261209-20df62d/uml-linux
+          curl -qfsSL --retry 3 --max-time 90 -o utilities.tar.gz \
+            https://github.com/PodUtils/static-pkgs/releases/download/uml-utilities-20070815/uml-utilities-20070815-linux-amd64.tar.gz
+          echo '0ae9607c837f4be049bd1d7e5ebb27ea2e96523e5692c004e048c26604a90b63  uml-linux' | sha256sum -c -
+          echo '1e840371afd8cdd0d88b37333153fb12a034d47f7c6c504665e3cbc0e6ff0290  utilities.tar.gz' | sha256sum -c -
+          mkdir utilities reflink
+          tar xzf utilities.tar.gz -C utilities
+          chmod 755 uml-linux
+          command -v mkfs.btrfs >/dev/null || sudo apt-get install -y --no-install-recommends btrfs-progs
+          truncate -s 256M reflink.img
+          mkfs.btrfs -q reflink.img
+          sudo mount -o loop,nosuid,nodev,noexec reflink.img reflink
+          sudo chown "$(id -u):$(id -g)" reflink
+      - name: Check a live disk as an ordinary user
+        run: |
+          python3 -I kernels/checkpoint/test.py
+          timeout -k 5 190 sh kernels/checkpoint/check.sh "$RUNNER_TEMP/uml-linux" "$RUNNER_TEMP/utilities/bin" "$RUNNER_TEMP/reflink"
+      - name: Unmount the test volume
+        if: always()
+        run: |
+          if mountpoint -q "$RUNNER_TEMP/reflink"; then sudo umount "$RUNNER_TEMP/reflink"; fi
