@@ -92,6 +92,9 @@ signed `SHA256SUMS` into `qemu.env`.
 
 ## UML on a locked-down host
 
+For a non-destructive copy of one running machine’s disk, see the
+[host-side UML COW copy procedure](checkpoint/README.md).
+
 A UML kernel is a host process. These five conditions of the host must
 hold. Each one failed a boot on a Google Colab CPU runtime (a Docker
 container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
