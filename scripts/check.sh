@@ -110,6 +110,7 @@ check_manifests() {
 
 check_seed() {
 	sh images/boot/seed-test.sh >/dev/null || bad "the seed tests failed (images/boot/seed-test.sh)"
+	sh images/boot/data-disk-test.sh || bad "the data disk seed tests failed"
 }
 
 check_dropin() {
