@@ -9,7 +9,7 @@ of its host architecture; `release.yml` publishes it.
 
 | Directory | What | Entry |
 | --- | --- | --- |
-| `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, the firmware data | T-021 |
+| `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, `qemu-nbd`, `qemu-storage-daemon`, the firmware data | T-021 |
 | `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002) | T-039, T-052 |
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
@@ -144,7 +144,7 @@ digest) and then `check.sh` on the host. `container.sh`:
 2. downloads the release tarball and checks its SHA-256 and its signature
    (`qemu/keys/`), and that each file of the pinned commit is in it with
    the same bytes;
-3. builds glib, libslirp and libaio from pinned sources (the `DEP_*` pins);
+3. builds glib, libslirp, libaio, and (base QEMU only) libfuse3 from pinned sources (the `DEP_*` pins);
 4. configures QEMU `--static` with KVM, curses, linux-aio, io_uring and
    slirp, and with no GUI, audio, VNC, SPICE, docs or guest agent;
 5. strips each binary, checks that it is static and reports the version,
@@ -196,9 +196,18 @@ For each host ARCH (`amd64`, `arm64`) and RELEASE (`11.1.3`, or `11.1.3.N`):
 | `qemu-system-GUEST-RELEASE-linux-ARCH.tar.gz` | `./bin/qemu-system-GUEST`, GUEST: `x86_64`, `aarch64`, `riscv64`, `loongarch64`, `ppc64`, `s390x` |
 | `qemu-TARGET-RELEASE-linux-ARCH.tar.gz` | `./bin/qemu-TARGET`, TARGET: `aarch64`, `arm`, `riscv64`, `loongarch64`, `ppc64le`, `ppc64`, `s390x`, `i386`, `x86_64` |
 | `qemu-img-RELEASE-linux-ARCH.tar.gz` | `./bin/qemu-img` |
+| `qemu-nbd-RELEASE-linux-ARCH.tar.gz`, `qemu-storage-daemon-RELEASE-linux-ARCH.tar.gz` | `./bin/qemu-nbd`, `./bin/qemu-storage-daemon` (base QEMU only) |
 | `qemu-data-RELEASE-linux-ARCH.tar.gz` | `./share/qemu/...`: the firmware, option ROMs and keymaps |
 | `qemu-RELEASE-linux-ARCH.components.txt`, `qemu-RELEASE-linux-ARCH.linked.txt` | the packages of the build; the inputs of each link |
-| `qemu-11.1.3.tar.xz` and `.sig`, `qemu-11.1.3-subprojects.tar.xz`, `libslirp-4.9.7.tar.xz`, `glib-2.88.4.tar.xz`, `libaio-0.3.113.tar.xz` | the source of each part of the binaries |
+| `qemu-11.1.3.tar.xz` and `.sig`, `qemu-11.1.3-subprojects.tar.xz`, `libslirp-4.9.7.tar.xz`, `glib-2.88.4.tar.xz`, `libaio-0.3.113.tar.xz`, `libfuse-3.18.3.tar.xz` (base QEMU only) | the source of each part of the binaries |
+
+Use `qemu-nbd -k SOCKET` to serve a disk or a raw range over a private Unix
+socket. No kernel NBD or loop device is needed. Use `qemu-storage-daemon`
+with a `type=fuse` export to expose the same bytes as a regular file. The
+host must permit access to `/dev/fuse`. Non-root callers need a working
+`fusermount3` on PATH or in /usr/bin. Root can mount directly when the host
+permits it. Set `allow-other=off` for owner-only access; this does not need
+`user_allow_other`. `--export help` lists the supported export types.
 
 Unpack the binary archives and the data archive into one directory: each
 emulator finds its data at `bin/../share/qemu`.

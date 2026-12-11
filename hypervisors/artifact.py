@@ -79,7 +79,7 @@ def products():
             f"libaio-{q['DEP_LIBAIO_VERSION']}.tar.xz"]
     # The patches of each build (PKG_BASE_PATCHES) are source assets too.
     qsrc += [os.path.basename(p) for p in q.get("PKG_BASE_PATCHES", "").split(",") if p]
-    out = {"qemu": (v, qsrc)}
+    out = {"qemu": (v, qsrc + [q["DEP_LIBFUSE_ASSET"]])}
     for env in sorted(glob.glob(os.path.join(HERE, "qemu", "variants", "*.env"))):
         name = pins(env)["PKG_NAME"]
         variant = os.path.basename(env)[:-4]
@@ -125,17 +125,24 @@ def manifest(d, release, name, version, sources, arch):
     """The manifest of NAME for host ARCH, or None when DIR has no build of it."""
     # The longest names first, so that qemu does not take qemu-pcache-*.
     others = [n for n in products() if n != name and n.startswith(name + "-")]
-    pat = re.compile(rf"^{re.escape(name)}-(?:(.+)-)?{re.escape(version)}-linux-{arch}\.tar\.gz$")
+    # A QEMU rebuild has an asset version VERSION.N. Do not mix two builds.
+    revision = r"(?:\.[1-9][0-9]*)?" if name == "qemu" or name.startswith("qemu-") else ""
+    pat = re.compile(rf"^{re.escape(name)}-(?:(.+)-)?({re.escape(version)}{revision})-linux-{arch}\.tar\.gz$")
+    versions = set()
     files = []
     for f in sorted(os.listdir(d)):
         m = pat.match(f)
         if not m or any(f.startswith(o + "-") for o in others):
             continue
+        versions.add(m.group(2))
         files.append(entry(d, f, "data" if m.group(1) == "data" else "binary"))
     if not files:
         return None
+    if len(versions) != 1:
+        die(f"{name}: mixed archive versions for {arch}: {sorted(versions)}")
+    asset_version = versions.pop()
     for suffix, role in (("components.txt", "components"), ("linked.txt", "linked")):
-        f = f"{name}-{version}-linux-{arch}.{suffix}"
+        f = f"{name}-{asset_version}-linux-{arch}.{suffix}"
         if os.path.isfile(os.path.join(d, f)):
             files.append(entry(d, f, role))
     f = f"{name}-{arch}-BUILDINFO.txt"
