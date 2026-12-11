@@ -20,6 +20,7 @@
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
 // guest code has the fault address of the host: sigbus.c) or "thpsplit",
+// "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
@@ -65,6 +66,7 @@ int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int freerep_check(long mib, const char *dir, int secs);
+int fusemap_check(void);
 int thpsplit_check(void);
 int swapthp_check(const char *dev, long mib, long limit);
 int forkburst_check(int n, int ms);
@@ -369,6 +371,8 @@ static int list_check(void)
 			ok = !hostvdso_check(ms);
 		else if (strncmp(line, "sigbus", 6) == 0)
 			ok = !sigbus_check();
+		else if (strcmp(line, "fusemap\n") == 0)
+			ok = !fusemap_check();
 		else if (strncmp(line, "thpsplit", 8) == 0)
 			ok = !thpsplit_check();
 		else if (sscanf(line, "swapthp %255s %ld %d", a, &pages, &ms) == 3)

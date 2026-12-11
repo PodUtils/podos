@@ -496,7 +496,11 @@ reads each word back; `forkburst` runs 64 children at once, and the host
 then counts the stub processes (at most the guest processes, one lazy
 MM for each CPU, and the stub pool of 8 in seccomp mode). `uml-smp`
 boots a second time with `ncpus=4` for `thpsplit`, `tlbsmp` and
-`forkburst`. Each kernel target turns the zswap shrinker on
+`forkburst`. The standard UML check also runs `fusemap`: a reader
+maps a file on a new read-only FUSE mount inside the guest. The server
+delays the read reply. The reader must find all 4096 expected bytes.
+A wrong byte, a missing read, or a timeout fails the check. The check
+needs no host FUSE mount or helper. Each kernel target turns the zswap shrinker on
 (`CONFIG_ZSWAP_SHRINKER_DEFAULT_ON`, T-081). zswap of 7.3 keeps a page
 that does not compress as it is and charges it to the memory cgroup: a
 cgroup at `memory.max` then fills with such pages and gets an OOM kill
