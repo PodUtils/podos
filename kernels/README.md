@@ -459,6 +459,17 @@ the gain on a 2-vCPU host with `ncpus=1`. With 3 host CPUs
 (`taskset -c 0-2`) the kernel log says `UML CPU pinning: off (fewer than
 2 host CPUs for each UML CPU)`.
 
+The standard boot check of each SMP target appends `pin-spread` to
+`bench.txt`. It uses one UML CPU and the first two host CPUs in the
+allowed set. Five fresh boots run with pairing off and five with it on.
+The first mode alternates between pairs. Each pair also runs the same
+static `getppid` loop on the host. The summary gives the minimum, median
+and maximum in ns per call, and the paired guest-minus-native cost.
+With only one allowed CPU, the check measures the unpinned case and
+marks pairing unavailable. It does not set a speed threshold or change
+the default pairing policy. A restricted CPU set is not a dedicated
+two-CPU machine. A custom `UML_EXTRA` run keeps its own bench only.
+
 `uml-smp` and `uml-smp-bbr3` carry `0035` (T-074), the fixes of an
 independent review of the series: a reboot or an exit kills the stubs of
 the pool, which held the memory file of the previous boot; a reboot

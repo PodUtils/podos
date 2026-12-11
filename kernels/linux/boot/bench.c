@@ -3,7 +3,7 @@
 //
 //   "bench MS": print the cost of each operation of a short list, one line
 //   "podos-bench: NAME VALUE UNIT" each. Each operation runs for about MS ms
-//   (at least one batch). It never fails: a slow runner gives large numbers.
+//   (at least one batch). An operation must succeed. Slow runners give large numbers.
 //   The memory part (first touch, fork of a 64 MiB process, pointer chase)
 //   also prints the THP mode of the guest.
 //   check.sh keeps the lines in bench.txt, a release asset (TARGET-bench.txt).
@@ -56,11 +56,40 @@ static const struct {
 	[OP_EXEC] = {"fork_exec", 5},
 };
 
+// Count a fork or fork+exec only after the requested child exits with 0.
+static int bench_child(const char *exe)
+{
+	pid_t child = fork(), done;
+	int st;
+
+	if (child < 0)
+		return -1;
+	if (child == 0) {
+		if (exe) {
+			char *argv[] = {(char *)exe, "-exit", NULL};
+			execv(exe, argv);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	do {
+		done = waitpid(child, &st, 0);
+	} while (done < 0 && errno == EINTR);
+	if (done < 0)
+		return -1;
+	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+		fprintf(stderr, "podos-bench: child did not exit with 0 (wait status %#x)\n", st);
+		errno = EIO;
+		return -1;
+	}
+	return 0;
+}
+
 // One batch of the operation; 0 when it worked.
 static int run_batch(enum op op, int n)
 {
 	struct timespec t;
-	int i, st;
+	int i;
 
 	switch (op) {
 	case OP_SYSCALL:
@@ -88,20 +117,9 @@ static int run_batch(enum op op, int n)
 	}
 	case OP_FORK:
 	case OP_EXEC:
-		for (i = 0; i < n; i++) {
-			pid_t p = fork();
-
-			if (p == 0) {
-				if (op == OP_EXEC) {
-					char *argv[] = {"/init", "-exit", NULL};
-
-					execv("/init", argv);
-				}
-				_exit(0);
-			}
-			if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+		for (i = 0; i < n; i++)
+			if (bench_child(op == OP_EXEC ? "/init" : NULL) != 0)
 				return -1;
-		}
 		return 0;
 	}
 	return -1;
@@ -143,21 +161,21 @@ static void thp_mode(char *out, size_t len)
 // each page, a pointer chase over a random cycle of its 64-byte lines,
 // and fork+wait of a process with that heap. With THP the first write
 // to each 2 MiB maps all of it.
-static void bench_mem(int ms)
+static int bench_mem(int ms)
 {
 	size_t len = 64UL << 20, pg = sysconf(_SC_PAGESIZE), n = len / 64, i, j, k, steps = 0;
 	unsigned long long x = 88172645463325252ULL;
 	long long t0, t, count = 0;
 	size_t *line;
 	char *p, thp[32];
-	int st;
+	int bad = 0;
 
 	thp_mode(thp, sizeof(thp));
 	printf("podos-bench: thp %s\n", thp);
 	p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (p == MAP_FAILED) {
 		printf("podos-bench: first_touch_64m error %s\n", strerror(errno));
-		return;
+		return 1;
 	}
 	t0 = sys_ns(CLOCK_MONOTONIC);
 	for (i = 0; i < len; i += pg)
@@ -174,12 +192,12 @@ static void bench_mem(int ms)
 	}
 	t0 = sys_ns(CLOCK_MONOTONIC);
 	do {
-		pid_t c = fork();
-
-		if (c == 0)
-			_exit(0);
-		if (c < 0 || waitpid(c, &st, 0) != c)
+		if (bench_child(NULL) != 0) {
+			// Do not publish a partial mean if a later child failed.
+			count = 0;
+			bad = 1;
 			break;
+		}
 		count++;
 		t = sys_ns(CLOCK_MONOTONIC);
 	} while (t - t0 < ms * 1000000LL);
@@ -198,24 +216,28 @@ static void bench_mem(int ms)
 	chase_end = k;	// the compiler must not remove the chase
 	printf("podos-bench: pointer_chase_64m %lld ns\n", (t - t0) / (long long)steps);
 	munmap(p, len);
+	return bad;
 }
 
-void bench_run(int ms)
+int bench_run(int ms)
 {
 	long long t0 = sys_ns(CLOCK_MONOTONIC);
+	int bad = 0;
 
 	for (enum op op = OP_SYSCALL; op <= OP_EXEC; op++) {
 		long long ns = measure(op, ms);
 
-		if (ns < 0)
+		if (ns < 0) {
 			printf("podos-bench: %s error %s\n", ops[op].name, strerror(errno));
-		else
+			bad = 1;
+		} else
 			printf("podos-bench: %s %lld ns\n", ops[op].name, ns);
 	}
 	fflush(stdout);
-	bench_mem(ms);
+	bad |= bench_mem(ms);
 	printf("podos-bench: total %lld ms\n", (sys_ns(CLOCK_MONOTONIC) - t0) / 1000000);
 	fflush(stdout);
+	return bad;
 }
 
 // 0 when each vDSO clock agrees with the system call.

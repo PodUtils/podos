@@ -5197,8 +5197,29 @@ already hold `syscall_getppid` and the pin state.
 
 Release `podos-20261209-20df62d` (run 48287292046) proves it in CI: the bench of `uml-smp` and `uml-smp-bbr3` prints "UML CPU pinning: on,
 UML CPU 0 on host CPU 0, its stubs on host CPU 1" and the line of CPU 1.
-Steps 2 and 3 (the spread over several boots, the cost in each release)
-stay open.
+The standard boot checks now collect steps 2 and 3 in the bench asset.
+Test of the measurement code, 2026-12-11, x86_64, two allowed host
+CPUs, one UML CPU, with the pinned static Zig 0.16.0 build of `pin-init.c`:
+`python3 kernels/linux/boot/pin-spread.py KERNEL PIN_INIT NEW_DIR`.
+Each row has five native samples and ten clean guest power-offs. The
+values are min / median / max in ns per `getppid`.
+
+| Kernel | Native | No pin | Pin |
+| --- | --- | --- | --- |
+| `uml-smp`, run 48342178705, artifact 16306559920 | 57 / 60 / 68 | 2297 / 2407 / 3832 | 2299 / 2392 / 2410 |
+| `uml-smp-bbr3`, signed tag `podos-20261209-20df62d` | 58 / 59 / 61 | 2247 / 2576 / 2755 | 2257 / 2571 / 3583 |
+
+The medians differ by at most 15 ns. The spread does not support a
+change to the default. A one-CPU run correctly omitted the pin-on
+case (five unpinned boots; median 19286 ns). These are measurements
+of the indicated binaries, not a release of the new bench asset.
+Keep T-066 partial until a release has that asset. The operation bench also
+requires a successful child exit. A 2026-12-11 control on the same
+SMP artifact removed the guest's `/init` file after PID 1 started:
+the old check reported a false `fork_exec 365077 ns` and passed.
+The corrected check reported the failed exec and `PODOS-BOOT-FAIL`,
+without a latency. With the executable present it reported 317674 ns
+and `PODOS-BOOT-OK`. A slow successful operation still passes.
 
 
 # T-067: A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39)

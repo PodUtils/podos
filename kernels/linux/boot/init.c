@@ -10,7 +10,7 @@
 // "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP
 // echo request: net.c) or "cpu MS" (a busy child gets at least half of MS
 // ms as user time: on UML, patch linux-7.3.7/0012), "bench MS" (print
-// the cost of a few operations, never fails) or "vdso" (the vDSO clocks
+// the cost of successful operations, no speed threshold) or "vdso" (the vDSO clocks
 // agree with the system call): bench.c, or "idle MS" (print a line and
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
 // never fails) or "maplimit PAGES S" (scattered pages past the host
@@ -57,7 +57,7 @@ static const char *drv[] = {"virtio_blk", "virtio_net", "9pnet_virtio", "virtio_
 extern char **environ;
 static char **init_argv;
 int net_check(const char *ifname, const char *cidr, const char *peer);
-void bench_run(int ms);
+int bench_run(int ms);
 int vdso_check(void);
 int hostvdso_check(int strict);
 int sigbus_check(void);
@@ -356,7 +356,7 @@ static int list_check(void)
 		else if (sscanf(line, "cpu %d", &ms) == 1)
 			ok = ms > 0 && cpu_check(ms);
 		else if (sscanf(line, "bench %d", &ms) == 1)
-			bench_run(ms > 0 ? ms : 1);
+			ok = !bench_run(ms > 0 ? ms : 1);
 		else if (strncmp(line, "vdso", 4) == 0)
 			ok = !vdso_check();
 		else if (sscanf(line, "maplimit %ld %d", &pages, &ms) == 2)
