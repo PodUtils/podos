@@ -4,6 +4,7 @@ root=${CLAUDE_PROJECT_DIR:-"$(dirname -- "$0")/.."}
 root=$(CDPATH='' cd -- "$root" && pwd -P) || exit 1
 if ! sh "$root/scripts/session-start.sh"; then
     echo "session-start: see docs/hosted-sessions.md and run sh scripts/session-start.sh again" >&2
+    exit 1
 fi
 if [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
     quoted_root=$(printf '%s' "$root" | sed "s/'/'\\\\''/g")

@@ -18,9 +18,11 @@ fetch() {
 	# Two releases can name an asset the same: a cached file with another
 	# sum is downloaded again.
 	if [ -f "$f" ] && ! echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+		[[ ${PODOS_OFFLINE:-0} != 1 ]] || die "offline: cached SHA-256 differs: $f" 2
 		rm -f "$f"
 	fi
 	if [ ! -f "$f" ]; then
+		[[ ${PODOS_OFFLINE:-0} != 1 ]] || die "offline: missing cached $f"
 		curl -qfsSL --retry 4 --retry-delay 5 -o "$f.part" "$url" || die "download failed: $url"
 		mv "$f.part" "$f"
 	fi
