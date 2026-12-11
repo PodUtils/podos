@@ -51,7 +51,8 @@ each sibling issue addressed to podos, with its state.
 1. T-085 (P1, M3): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 2. T-066 (P2, M1, partial): The CPU pairing `uml_pin` (patch 0033), in
-   `podos-20261209-20df62d`; steps 2 and 3 (the spread of the bench) stay.
+   `podos-20261209-20df62d`; the default SMP check records the spread and native cost.
+   A release with that bench asset remains.
 3. T-063 (P2, M2, partial): The memory file of UML goes to a tmpfs
    (patch 0034, the `tmpdir` check). A release proves it.
 4. T-074 (P1, M1, partial): The fixes of the independent review of GitHub
