@@ -6674,6 +6674,26 @@ of the report) to run. Not measured on Colab.
 4. Prove it: the same workload with `ubd.pipe_sndbuf=1` on a kernel with
    `0046` only and on a kernel with `0046` and `0047`.
 
+Steps 1 to 4 are done (2026-12-11, commit `9a4b6c5`, an Ubuntu 22.04 test
+machine with 8 vCPUs). The workload on a new COW of `agent-box-amd64.ext4`
+of `podos-20261208-766fa28`: 150 files of 1 MiB, 5000 small files, 12000
+random 4 KiB writes, a SQLite WAL database, a git repository of 300
+files, then `systemctl poweroff`; then `cowcheck.py`, `e2fsck -fn` of a
+merge, and a second boot that checks 5480 SHA-256 sums, `PRAGMA
+integrity_check` and `git fsck`.
+
+| Kernel | Boot words | requeues | cow_unmapped | Bad blocks | e2fsck | Second boot |
+| --- | --- | --- | --- | --- | --- | --- |
+| release `uml-smp` | `seccomp=on ncpus=4` | not counted | not counted | 0 of 68282 | clean | all pass |
+| `uml-smp`, `0046` only | `seccomp=on ncpus=4 ubd.pipe_sndbuf=1` | 4541 | not counted | 8564 of 68985 | errors | 5480 sums fail, `iget: checksum invalid` |
+| `uml-smp`, `0046` and `0047` | `seccomp=on ncpus=4 ubd.pipe_sndbuf=1` | 4836 | 4542 | 0 of 68195 | clean | all pass |
+| `uml-smp`, `0046` and `0047` | `seccomp=on ncpus=4` | 0 | 0 | 0 of 67944 | clean | all pass |
+| `uml`, `0046` and `0047` | `ncpus=1 ubd.pipe_sndbuf=1` | 4877 | 4562 | 0 of 67903 | clean | all pass |
+
+The requeue path is the cause: forced, it gives the symptom of the report;
+with `0047` it runs and leaves no bad block. With the default send buffer
+of this host the path does not run. A release proves the entry.
+
 ## Prove
 
 ```sh
