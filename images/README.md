@@ -140,6 +140,56 @@ builds to a static program with `cargo build`, `cargo zigbuild` and
 `kvm` when the runner has KVM, `uml`) and on arm64 (`tcg`) and publishes each
 line as `IMAGE-ARCH-RUNG.json`.
 
+## A separate data disk for an agent-box UML guest
+
+Give each machine its own trusted, writable ext4 data disk in slot
+`ubd1`. Select it with `podos.data=disk:LABEL`. The system disk stays
+in `ubd0`. This opt-in applies to `agent-box` and `agent-box-dev`, not
+the host image. It is independent of the existing read-only
+`podos.seed=disk:LABEL` identity seed and needs a different label.
+Without `podos.data` the image uses its usual root-volume directories.
+
+To make a new sparse file without replacing an existing file:
+
+```sh
+dir=$(mktemp -d) || exit 1
+truncate -s 8G "$dir/data.ext4" && mkfs.ext4 -q -L PODOS_STATE "$dir/data.ext4"
+# Add these arguments to the UML invocation:
+# ubd1=/absolute/path/to/data.ext4 podos.data=disk:PODOS_STATE
+```
+
+The label must be unique on attached disks and at most 16 ASCII letters,
+digits, dots, hyphens or underscores. The guest accepts only the whole
+second UML disk (`/dev/ubdb`). It refuses a partition, another disk, a
+disk already in use, a duplicate label, and a disk without ext4. It does
+not format a disk, move existing root files, or resize an image.
+
+On an empty filesystem the guest creates `home/agent`, `docker`, and
+`workspace` with the image's numeric owners. It bind-mounts `home/`
+on `/home`, `docker/` on `/var/lib/docker`, and `workspace/` on
+`/workspace`. Existing top-level directories must be real directories
+with the expected owner, not links. Home contents on the system root
+are hidden rather than copied. Use the identity seed for new keys.
+A requested disk is a requirement of Docker, SSH, user sessions, the
+identity seed and local filesystems. A bad request must not silently
+write new state onto the system disk. Inspect
+`journalctl -u podos-data.service` to find the cause.
+
+Attach the disk to **one** guest at a time. Treat its contents as trusted
+machine state. This is not a backup of running containers or a guarantee
+of a consistent live snapshot. Stop the guest before moving the disk.
+The UML COW issue [#45](https://github.com/PodUtils/podos/issues/45)
+is separate.
+
+Use `images/boot/data-disk-boot.sh KERNEL KERNEL_SHA256 IMAGE.ext4
+IMAGE_SHA256 NEW_DIR` on an amd64 Linux host with e2fsprogs and free
+space for two disposable image copies. Start with an agent-box image
+that contains the data-disk unit. The check verifies the input digests,
+uses no root privileges on the host, and runs with no COW. It opens
+fresh system-disk copies for each boot. It keeps the same independent
+data disk to test persistence. Set `UML_MCONSOLE` to the absolute path
+of the static client for an optional bounded, read-only version check.
+
 ## Run agent-box under UML with a network
 
 `agent-box` and `agent-box-dev` hold one seed (GitHub #33). The caller gives

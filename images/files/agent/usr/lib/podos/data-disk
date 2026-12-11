@@ -1,0 +1,86 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Guest-only. Attach a preformatted second UML disk. Do not format a disk.
+set -eu
+die() { printf 'podos-data: %s\n' "$*" >&2; exit 1; }
+select_label() {
+	label=
+	found=0
+	set -f
+	for word in $1; do
+		case "$word" in
+		podos.data|podos.data=*)
+			[ "$found" = 0 ] || die "more than one podos.data key"
+			found=1
+			case "$word" in podos.data=disk:*) label=${word#podos.data=disk:} ;; esac
+			;;
+		esac
+	done
+	set +f
+	[ "$found" = 1 ] || return 0
+	case "$label" in ''|*[!a-zA-Z0-9._-]*) die "expected podos.data=disk:LABEL" ;; esac
+	[ "${#label}" -le 16 ] || die "ext4 label exceeds 16 bytes"
+}
+if [ "${1:-}" = --parse ] && [ "$#" = 2 ]; then
+	select_label "$2"; printf '%s\n' "$label"; exit 0
+fi
+[ "$#" = 0 ] || die "usage: data-disk [--parse CMDLINE]"
+select_label "$(cat /proc/cmdline)"
+[ -n "$label" ] || exit 0
+
+# Never select the root, a partition, or another disk by accident.
+dev=/dev/ubdb
+udevadm settle --timeout=12 || die "device discovery did not finish"
+[ -b "$dev" ] || die "second UML disk is absent"
+matches=$(blkid -c /dev/null -t "LABEL=$label" -o device) || die "no disk with label $label"
+[ "$matches" = "$dev" ] || die "label $label is ambiguous or does not select $dev"
+[ "$(blkid -p -s TYPE -o value "$dev")" = ext4 ] || die "$dev is not ext4"
+majmin=$(cat /sys/class/block/ubdb/dev)
+mounted=$(findmnt -rn -o MAJ:MIN) || die "cannot read current mounts"
+if printf '%s\n' "$mounted" | grep -Fxq "$majmin"; then die "$dev is already mounted"; fi
+src=/run/podos/data
+[ ! -L /run/podos ] && [ ! -L "$src" ] || die "unsafe data mount point"
+if [ ! -e "$src" ]; then install -d -m 0700 "$src"; fi
+for target in "$src" /home /var/lib/docker /workspace; do
+	[ -d "$target" ] && [ ! -L "$target" ] || die "$target is not a plain directory"
+	if mountpoint -q "$target"; then die "$target is already mounted"; fi
+done
+mounted_here=''
+undo() {
+	rc=$?
+	trap - EXIT
+	if [ "$rc" != 0 ]; then
+		for m in $mounted_here; do umount "$m" || printf 'podos-data: cannot unmount %s\n' "$m" >&2; done
+	fi
+	exit "$rc"
+}
+trap undo EXIT
+trap 'exit 1' HUP INT TERM
+mount -t ext4 "$dev" "$src"
+mounted_here=$src
+# Only initialize absent directories. Do not copy or recursively chown old state.
+slot() {
+	path=$src/$1
+	[ ! -L "$path" ] || die "refuse a symbolic link at $1"
+	if [ ! -e "$path" ]; then install -d -m "$2" -o "$3" -g "$4" "$path"; fi
+	[ -d "$path" ] && [ "$(stat -c '%u:%g' "$path")" = "$3:$4" ] ||
+		die "wrong type or owner at $1"
+}
+protected() {
+	mode=$(stat -c %a "$1") || die "cannot read data directory mode"
+	[ "$(stat -c %u "$1")" = 0 ] && [ $((0$mode & 022)) -eq 0 ] ||
+		die "data root and service directories must be root-owned and protected"
+}
+protected "$src"
+slot home 0755 0 0
+protected "$src/home"
+slot home/agent 0700 1000 1000
+slot docker 0710 0 0
+protected "$src/docker"
+slot workspace 0755 1000 1000
+for pair in home:/home docker:/var/lib/docker workspace:/workspace; do
+	target=${pair#*:}
+	mount --bind "$src/${pair%%:*}" "$target"
+	mounted_here="$target $mounted_here"
+done
+printf 'podos-data: %s supplies /home, /var/lib/docker and /workspace\n' "$dev"

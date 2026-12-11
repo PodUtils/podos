@@ -1,0 +1,12 @@
+[Unit]
+Description=podos: mount the selected UML data disk before state consumers
+DefaultDependencies=no
+ConditionKernelCommandLine=podos.data
+After=systemd-remount-fs.service systemd-udev-trigger.service
+Before=local-fs.target podos-seed.service docker.service systemd-user-sessions.service ssh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=30
+ExecStart=/usr/lib/podos/data-disk

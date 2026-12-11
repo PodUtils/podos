@@ -104,6 +104,35 @@ container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
 | 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. |
 | 5 | The kernel process calls `setsid()` | A supervisor that kills its session misses the kernel and its stubs, and the machine keeps running | Give the kernel `umid=NAME` and find its processes by that name, then stop them. |
 
+### UML management console utilities
+
+Use the [static-pkgs UML utilities release](https://github.com/PodUtils/static-pkgs/releases/tag/uml-utilities-20070815).
+It supplies `uml_mconsole`, `uml_moo` and `uml_mkcow`; podos does not ship a
+second copy. Verify the release sums and Sigstore bundle before using
+the archive for your host architecture.
+
+For a read-only connectivity check, run the following in the same
+network namespace as the UML process. The server has a filesystem socket;
+the client uses a Unix datagram reply address. Seeing the server path is
+not enough when the network namespaces differ.
+
+```sh
+dir="$HOME/.uml/$UMID"
+pid=$(cat "$dir/pid") || exit 1
+test "/proc/$pid/ns/net" -ef /proc/self/ns/net || {
+	echo 'mconsole: run in the network namespace of this UML process' >&2; exit 1;
+}
+test -S "$dir/mconsole" || exit 1
+timeout --kill-after=1s 4s uml_mconsole "$dir/mconsole" version
+```
+
+A timeout is not a successful response. Check the UML startup log for
+management-console initialization, the server path, Unix datagram
+support and the client's network namespace. Do not infer filesystem or
+checkpoint consistency from `version`, a pause or an in-guest freeze.
+The standalone-data-disk test is in
+[the image guide](../images/README.md#a-separate-data-disk-for-an-agent-box-uml-guest).
+
 ### The memory file of a UML kernel
 
 UML keeps the memory of the guest (`mem=`) in a `MAP_SHARED` file. Put
