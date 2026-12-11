@@ -55,21 +55,39 @@ and no PEM private key outside the documentation and test data of packages
 
 ## Incus in the guest
 
-Incus system containers run in an `agent-box` guest under `uml-smp`
-(GitHub #42). Incus VMs do not run: the guest has no KVM.
+Keep the base `agent-box` root at its normal size. Use the optional
+[Incus bundle](#the-incus-profile-opt-in) for system containers.
+It installs the client, the container daemon and `dnsmasq-base` for an
+opt-in bridge. It does not install QEMU. An Incus VM needs KVM; an Incus
+system container does not.
+
+For a **fresh guest**, mount a separate filesystem at `/var/lib/incus`
+before the first install. For persistent state, use an existing formatted
+data disk. Set its mount in the guest's `/etc/fstab` by UUID. For a
+throwaway guest, a tmpfs is enough:
 
 ```sh
-apt-get install --no-install-recommends incus-base   # no QEMU
-mount -t tmpfs -o size=3G tmpfs /srv/incus           # or a second disk
-incus storage create default dir source=/srv/incus   # the 3.1 GB root is too small
+mkdir -p /var/lib/incus
+mount -t tmpfs -o size=3G,mode=0711 tmpfs /var/lib/incus
+mount -t erofs -o ro /dev/ubdb /mnt     # UML bundle disk; /dev/vdb on virtio
+/mnt/podos-incus/incus-offline install-external
 ```
 
-Then run `incus admin init` (or a preseed) with a bridge `incusbr0`.
-Docker sets the FORWARD policy to DROP. The image holds the fix:
-`files/agent/etc/systemd/system/docker.service.d/podos-incus.conf` adds two
-`DOCKER-USER` rules when `docker.service` starts. One accepts traffic from
-`incusbr0`. One accepts related and established traffic to `incusbr0`. No
-other interface opens. `images/boot/dropin-test.sh` checks the file.
+Choose the tmpfs limit for the guest RAM. The base root holds the
+packages; the external filesystem holds **all** Incus state, including
+the database, certificates, images and instances. A tmpfs loses this
+state at shutdown. Do not mount over an existing Incus installation:
+this command does not migrate it. `install-external` rejects a missing
+or same-filesystem mount. It adds a guest systemd guard so the daemon
+does not write to the base root if the mount is absent after a reboot.
+Mount a new tmpfs and run `install-external` again to initialize a fresh
+ephemeral store. Use `install` instead only if state on the root is wanted.
+
+The default Incus profile has no NIC. For a networked container, create
+a bridge named `incusbr0` and attach that bridge to its instance. Docker
+sets the FORWARD policy to DROP. The image drop-in accepts traffic from
+`incusbr0` and related or established traffic to it. It does not open
+other bridges. See [the isolated UML test](#the-uml-test).
 
 ## Build
 
@@ -232,7 +250,7 @@ pinned snapshot.
 | File | Use |
 | --- | --- |
 | `incus/closure.sh` | the build side: resolve, download, check and bundle the closure |
-| `incus/incus-offline` | the guest side, in the bundle: `verify`, `install`, `check`, `canary` |
+| `incus/incus-offline` | the guest side: `verify`, `install`, `install-external`, `check`, `canary` |
 | `incus/preseed.yaml` | in the bundle: a `dir` pool `default`, a `default` profile with a root disk and no NIC, no TCP address |
 | `incus/chroot.sh` | runs `closure.sh` in a Debian 13 chroot of the pinned snapshot (for hosts such as Ubuntu 24.04, whose `sqv` has no `--cleartext`) |
 | `incus/kvm-test.sh`, `incus/guest-test.sh` | the KVM test: the negative cases, install, check and canary in a guest with no NIC |
@@ -249,7 +267,7 @@ sudo images/incus/closure.sh agent-box-amd64.ext4 agent-box amd64 out
 `debugfs` (no mount). It checks the `InRelease` of `trixie`,
 `trixie-updates` and `trixie-security` at the snapshot of `pin.env` with
 the keyring of the base (`sqv`), and each `Packages.xz` against its
-`InRelease`. APT then resolves `incus-base` and `incus-client` with the
+`InRelease`. APT then resolves `incus-base`, `incus-client` and `dnsmasq-base` with the
 dpkg status of the base and no recommends. Each `.deb` must have the size
 and SHA-256 of the signed index. The outputs are
 `incus-IMAGE-ARCH.erofs` (deterministic), `incus-IMAGE-ARCH.manifest`
@@ -299,8 +317,9 @@ a `default` profile with a disk and no NIC, no `core.https_address`, no
 TCP listener of `incusd` and no managed network. `canary` imports a
 tarball image (`metadata.yaml`, a static BusyBox `rootfs/`, a marker),
 starts it with `security.privileged=false`, and requires the marker, an
-`uid_map` from 0 to a nonzero outer UID with at least 65536 IDs, only
-`lo`, and the `uname -r` of the guest. The script never uses the network,
+`uid_map` from 0 to a nonzero outer UID with at least 65536 IDs, no
+attached NIC, and the `uname -r` of the guest. A kernel can also create an
+inactive `sit0` fallback. The canary checks its type, flags and addresses. The script never uses the network,
 never calls APT and never makes a privileged container.
 
 | Exit | Diagnostic |
@@ -312,6 +331,7 @@ never calls APT and never makes a privileged container.
 | 14 | `dpkg failed: ...` |
 | 15 | `not ready: ...` |
 | 16 | `canary failed: ...` |
+| 17 | Missing or invalid external state mount or guard |
 | 64 | usage |
 
 ### The KVM test
@@ -326,6 +346,28 @@ the negative cases first, then `verify`, `install`, `check`, `canary` and
 a second `install`. The last line must be `PODOS-INCUS-RESULT pass`. The
 profile is qualified on KVM amd64 only. TCG and arm64 are `unqualified`
 until the same test passes on them.
+
+### The UML test
+
+Use the matching base and bundle. Verify the kernel and release assets
+before the test. The kernel runs on the host. The container fixture is a
+trusted BusyBox image made from the signed package in the bundle.
+
+```sh
+images/incus/uml-test.sh ./uml-smp-linux agent-box-amd64.ext4 incus-agent-box-amd64.erofs incus-uml.log
+```
+
+The test runs on x86_64 with no KVM and no host network interface. It
+needs `debugfs`, room for a disposable copy of the base, and 2 GiB guest
+RAM. It puts the source Docker drop-in on the copy. It does not change
+the input root or host firewall. It checks the actual cgroup quota and
+CPU set, increasing throttle counts under load, and removal of the quota.
+It checks a real fanotify event and active bridge VLAN filtering.
+The unprivileged container must get a DHCP lease, resolve a name and
+complete a certificate-verified HTTPS request before and after a Docker
+restart. A different bridge must fail to reach the same peer. A reboot
+with the external state missing must not start Incus on the base root.
+A run passes only on `PODOS-INCUS-UML RESULT 0` and guest poweroff.
 
 ### In a release
 

@@ -79,7 +79,8 @@ each sibling issue addressed to podos, with its state.
 14. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
     coverage checks) is in; items 2 to 6 and 8 to 10 stay.
 15. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
-    rules and the note are in; the root size or an Incus layer stays.
+    rules and external state mount passed the two-CPU UML check; the
+   release is not qualified here.
 16. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
     the stub between batches (GitHub #40, ask 3).
 17. T-079 (P3, M1, partial): The seccomp stub keeps only the host vDSO, and

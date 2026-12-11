@@ -5727,6 +5727,17 @@ not match `cpuset`. Open: a release that compiles and boots each target
 with the check.
 
 
+A separate x86_64 UML boot qualified the `uml-smp` controls on the
+artifact of run 48342178705 (commit `73c4326`, kernel SHA-256
+`0ab2abedfc72997d1ac747e6a058672dbf1576ac2aa479fcba3c1c7a56719473`).
+An unprivileged Incus container under two guest CPUs read back an
+effective CPU set of 0 and `cpu.max` of `20000 100000`. A bounded load
+increased `nr_throttled` from 4 to 34. Removing the allowance changed
+the quota to `max`. A real file open delivered a fanotify event. A
+separate bridge accepted VLAN filtering and reported it active.
+`images/incus/uml-test.sh` repeats the checks. This does not qualify all
+targets or a new release.
+
 # T-073: Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42)
 
 **Source:** GitHub #42 (Azathothas, 2026-12-09)
@@ -5779,8 +5790,24 @@ containers ran and reached HTTPS. Incus VMs need KVM.
   only `incusbr0`, and `systemd-analyze verify` loads the drop-in without
   a warning.
 
-Stays: step 1 of the Approach (a larger root or an Incus layer), and the
-Prove (no image build and no boot ran).
+The base root stays at its standard size. The opt-in Incus bundle adds
+`dnsmasq-base` for managed bridges. `install-external` requires a
+separate filesystem at `/var/lib/incus` and guards the daemon when the
+filesystem is absent. The no-NIC canary accepts the UML kernel's
+inactive, unaddressed SIT fallback, but no attached NIC.
+
+The x86_64 `uml-smp` check of T-072 used the signed
+`podos-20261209-20df62d` agent-box root and a freshly built 17-package
+amd64 closure of Debian snapshot `20261201T000000Z`. It used no host
+network interface. The container got a DHCP lease and resolved the name
+of a TLS peer on another guest link. It fetched an HTTPS page using its
+test CA before and after Docker restarted. The two rules each occurred
+once. The default FORWARD policy stayed DROP. An unrelated bridge had
+a working local link but its HTTPS request timed out; the permitted
+container still succeeded. After reboot with the tmpfs absent, systemd
+refused a daemon start and left no Incus database on the base root.
+The test ended with `PODOS-INCUS-UML RESULT 0` and powered off.
+No new release or arm64 qualification is recorded here.
 
 
 

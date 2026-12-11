@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: 0BSD
 # Make the offline bundle of the Incus container profile for one base
 # image and one architecture (images/README.md, "The Incus profile"). This
-# builds no Incus: it resolves the Debian package closure of incus-base and
-# incus-client against the dpkg state of the base image and the Debian
+# builds no Incus: it resolves the Debian package closure of incus-base,
+# incus-client and dnsmasq-base against the dpkg state of the base image and the Debian
 # snapshot of images/pin.env, checks each .deb against the signed index of
 # the snapshot, and writes a manifest bound to the base image.
 #
@@ -19,7 +19,7 @@
 #
 # Needs root (apt-get with a private state directory), apt, sqv, curl,
 # debugfs, dpkg-deb, xz and mkfs.erofs. INCUS_ROOTS replaces the root
-# packages ("incus-base incus-client"). PODOS_WORK holds the downloads
+# packages ("incus-base incus-client dnsmasq-base"). PODOS_WORK holds the downloads
 # (default .work/incus).
 # Exit codes: 0 done, 1 a step failed, 2 a hash or a signature is wrong,
 # 3 the base image is not IMAGE ARCH, 64 usage.
@@ -40,7 +40,7 @@ esac
 for t in apt-get sqv curl debugfs dpkg-deb xz mkfs.erofs sha256sum; do
 	command -v "$t" >/dev/null || die "the tool $t is not installed"
 done
-roots="${INCUS_ROOTS:-incus-base incus-client}"
+roots="${INCUS_ROOTS:-incus-base incus-client dnsmasq-base}"
 fixture=busybox-static
 work="${PODOS_WORK:-$repo/.work/incus}/$image-$arch"
 snap="https://snapshot.debian.org/archive"
@@ -75,14 +75,14 @@ sources=("trixie $snap/debian/$DEBIAN_SNAPSHOT/dists/$DEBIAN_SUITE"
 	"trixie-updates $snap/debian/$DEBIAN_SNAPSHOT/dists/$DEBIAN_SUITE-updates"
 	"trixie-security $snap/debian-security/$DEBIAN_SNAPSHOT/dists/$DEBIAN_SUITE-security")
 index() {
-	local name="$1" url="$2" d="$work/dl/$1" want size got
+	local name="$1" url="$2" d="$work/dl/$1" verified="$work/base/$1.Release" want size got
 	mkdir -p "$d"
 	log "index $name: $url"
 	curl -qfsSL --retry 4 --retry-delay 5 -o "$d/InRelease" "$url/InRelease" || die "download failed: $url/InRelease"
-	sqv --keyring "$work/base/keyring.pgp" --cleartext --output "$d/Release" "$d/InRelease" >/dev/null 2>&1 ||
+	sqv --keyring "$work/base/keyring.pgp" --cleartext --output "$verified" "$d/InRelease" >/dev/null 2>&1 ||
 		die "the signature of $url/InRelease is not valid for the keyring of the base" 2
 	read -r want size < <(awk -v f="main/binary-$arch/Packages.xz" \
-		'/^SHA256:/ { s = 1; next } /^[^ ]/ { s = 0 } s && $3 == f { print $1, $2; exit }' "$d/Release")
+		'/^SHA256:/ { s = 1; next } /^[^ ]/ { s = 0 } s && $3 == f { print $1, $2; exit }' "$verified")
 	[ -n "${want:-}" ] || die "no main/binary-$arch/Packages.xz in $url/InRelease" 2
 	curl -qfsSL --retry 4 --retry-delay 5 -o "$d/Packages.xz" "$url/main/binary-$arch/Packages.xz" ||
 		die "download failed: $url/main/binary-$arch/Packages.xz"
