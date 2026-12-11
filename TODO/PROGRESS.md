@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 85 entries: 12 open, 16 partial, 0 blocked, 57 done.
+`TODO/INDEX.md` holds 87 entries: 13 open, 17 partial, 0 blocked, 57 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -48,61 +48,64 @@ then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first. GitHub #25 lists every open issue of podos and
 each sibling issue addressed to podos, with its state.
 
-1. T-085 (P1, M3): boot_requirements in each kernel manifest (GitHub
+1. T-086 (P1, M1, partial): The ubd COW bitmap (GitHub #45, patches
+   0046 and 0047, branch `ra-ubd-cow`). Merge it, then a release proves it.
+2. T-087 (P2, M1): A COW check in the UML boot checks (GitHub #45, ask 4).
+3. T-085 (P1, M3): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
-2. T-066 (P2, M1, partial): The CPU pairing `uml_pin` (patch 0033), in
+4. T-066 (P2, M1, partial): The CPU pairing `uml_pin` (patch 0033), in
    `podos-20261209-20df62d`; steps 2 and 3 (the spread of the bench) stay.
-3. T-063 (P2, M2, partial): The memory file of UML goes to a tmpfs
+5. T-063 (P2, M2, partial): The memory file of UML goes to a tmpfs
    (patch 0034, the `tmpdir` check). A release proves it.
-4. T-074 (P1, M1, partial): The fixes of the independent review of GitHub
+6. T-074 (P1, M1, partial): The fixes of the independent review of GitHub
    #36 (patches 0035 and 0036; the reboot and `seccomp=off` checks). A
    release proves it.
-5. T-076 (P3, M2, partial): The boot words of UML do not go on to the init
+7. T-076 (P3, M2, partial): The boot words of UML do not go on to the init
    of the guest (the `noarg` check). A release proves it.
-6. T-067 (P1, M1, partial): A TLB flush of SMP UML waits for the other
+8. T-067 (P1, M1, partial): A TLB flush of SMP UML waits for the other
    CPUs of the MM (patches 0037 and 0038, the `tlbsmp` check; GitHub #39).
    A release proves it.
-7. T-077 (P2, M2, partial): `user_page()` and the futex operations of UML
+9. T-077 (P2, M2, partial): `user_page()` and the futex operations of UML
    (patch 0037). A release proves it.
-8. T-072 (P2, M1, partial): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge
+10. T-072 (P2, M1, partial): CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge
    VLAN filtering in the kernels (GitHub #42). A release proves it.
-9. T-068 (P2, M1, partial): The FD 3 of the seccomp stub: the trust note
+11. T-068 (P2, M1, partial): The FD 3 of the seccomp stub: the trust note
     and the argument checks of the stub filter (patch 0039). A release
     proves it.
-10. T-069 (P2, M1, partial): Free page reporting of a UML guest (patch 0040,
+12. T-069 (P2, M1, partial): Free page reporting of a UML guest (patch 0040,
    the `freerep` check; GitHub #41). A release proves it.
-11. T-075 (P2, M2): docker.service does not finish its start under UML
+13. T-075 (P2, M2): docker.service does not finish its start under UML
     when the host CPUs are busy.
-12. T-060 (P3, M1, partial): The vDSO of the host clock for the `uml` target
+14. T-060 (P3, M1, partial): The vDSO of the host clock for the `uml` target
     (patch 0041, the `hostvdso` check). A release proves it.
-13. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
-14. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
+15. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
+16. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
     coverage checks) is in; items 2 to 6 and 8 to 10 stay.
-15. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
+17. T-073 (P3, M2, partial): Incus in agent-box (GitHub #42): the forward
     rules and the note are in; the root size or an Incus layer stays.
-16. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
+18. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
     the stub between batches (GitHub #40, ask 3).
-17. T-079 (P3, M1, partial): The seccomp stub keeps only the host vDSO, and
+19. T-079 (P3, M1, partial): The seccomp stub keeps only the host vDSO, and
     a SIGBUS goes to the guest (patch 0042). A release proves it.
-18. T-080 (P3, M2, partial): A SIGBUS of the guest gets its fault address
+20. T-080 (P3, M2, partial): A SIGBUS of the guest gets its fault address
     (patch 0043, the `sigbus` check). A release proves it.
-19. T-084 (P2, M3, partial): The gate builds the /init of the boot check for
+21. T-084 (P2, M3, partial): The gate builds the /init of the boot check for
     each architecture; step 2 (the zig in `ci.yml`) after the release run.
-20. T-081 (P2, M1, partial): zswap and a page that does not compress
+22. T-081 (P2, M1, partial): zswap and a page that does not compress
     (patch 0044 for UML); step 4 (the other targets) stays.
-21. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
-22. T-083 (P3, M1): userfaultfd in the kernels.
-23. T-020 (P2, M3): A post-quantum co-signature of the release
+23. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
+24. T-083 (P3, M1): userfaultfd in the kernels.
+25. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-24. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+26. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-25. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+27. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-26. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+28. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-27. T-038 (P3, M2): The operator items of the host image layer. It waits
+29. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-28. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+30. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
 

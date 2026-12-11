@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**85 entries: 12 open, 16 partial, 0 blocked, 57 done.**
+**87 entries: 13 open, 17 partial, 0 blocked, 57 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 2 | 0 | 24 | 27 |
-| P2 | 2 | 8 | 0 | 27 | 37 |
+| P1 | 1 | 3 | 0 | 24 | 28 |
+| P2 | 3 | 8 | 0 | 27 | 38 |
 | P3 | 9 | 6 | 0 | 6 | 21 |
-| **All** | 12 | 16 | 0 | 57 | 85 |
+| **All** | 13 | 17 | 0 | 57 | 87 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -125,3 +125,5 @@ There is no `XL`: split larger work into two entries.
 | [T-083](core.md) | P3 | S | M2 | defect | open | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |
 | [T-085](core.md) | P1 | S | M3 | feature | open | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
+| [T-086](core.md) | P1 | S | M1 | defect | partial | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
+| [T-087](core.md) | P2 | S | M1 | feature | open | A COW check in the UML boot checks (GitHub #45, ask 4) |

@@ -6620,3 +6620,106 @@ architecture (call C4).
 kernels/linux/build.sh uml dist   # uml-artifact.json has boot_requirements with values of the closed lists
 python3 kernels/sets.py --verify DIR   # the set digests still verify
 ```
+
+# T-086: The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45)
+
+**Source:** GitHub #45
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A `uml-smp` guest on a COW file (`ubd0=COW,agent-box-amd64.ext4`) powered
+off cleanly with data blocks in the COW file whose bits in the bitmap on
+disk were clear: 38 of 51,620 allocated 4 KiB blocks after `apt-get
+install`, `docker pull`, a git repository and SQLite, on a Google Colab CPU
+runtime. The running guest uses the bitmap in memory and sees no fault.
+The next boot of the COW reads those blocks from the backing file, and
+ext4 reports `iget: checksum invalid`. The issue reads three paths in
+`arch/um/drivers/ubd_kern.c`: the requeue path of `ubd_submit_request()`
+(bits set in memory, the request freed after a failed write to the I/O
+thread pipe, the resubmitted request writes no bitmap words), the data
+write error path before `update_bitmap()`, and `req->offset += len` in
+`do_io()`, which adds the length of the last run only. Asks: prove the
+cause, fix it in a podos patch, fix `req->offset`, a test (T-087), and a
+COW section in `kernels/README.md`.
+
+## Premise
+
+Read on 2026-12-11: `ubd_kern.c` and `ubd_user.c` of Linux 7.3.7 with the
+UML patches of podos (none touched the ubd driver). The pipe is an
+`AF_UNIX` stream socket pair, non-blocking at both ends. The queue depth
+of a ubd device is 64. With the default send buffer of a Linux host
+(`net.core.wmem_default` 212992) 64 pointers do not fill it, so the
+requeue path needs a smaller buffer or another host (the Colab runtime
+of the report) to run. Not measured on Colab.
+
+## Approach
+
+1. Patch `linux-7.3.7/0046` (test aid): the boot option
+   `ubd.pipe_sndbuf=BYTES` and the counter
+   `/sys/module/ubd/parameters/requeues`.
+2. Patch `linux-7.3.7/0047` (fix): each segment records the bits that it
+   set (`new_mask`), and `ubd_unmap_req()` clears them under `dev->lock`
+   when the I/O thread does not take the request. The I/O thread writes
+   the bitmap words of each segment of a failed request. `do_io()` adds
+   the segment length to `req->offset`, and a short read goes on at the
+   offset after it. The counter `cow_unmapped` counts the cleared
+   requests.
+3. Each UML target carries both patches. `kernels/README.md` gets a COW
+   section and `kernels/linux/boot/cowcheck.py`.
+4. Prove it: the same workload with `ubd.pipe_sndbuf=1` on a kernel with
+   `0046` only and on a kernel with `0046` and `0047`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all && kernels/linux/build.sh uml all
+# boot agent-box on a new COW with ubd.pipe_sndbuf=1, write 200 MiB of files,
+# a git repository and a SQLite database, poweroff, then:
+python3 -I kernels/linux/boot/cowcheck.py box.cow   # bad=0 with 0047; bad>0 with 0046 only
+# boot the COW a second time: each checksum, PRAGMA integrity_check, e2fsck -fn of a merge
+```
+
+# T-087: A COW check in the UML boot checks (GitHub #45, ask 4)
+
+**Source:** GitHub #45
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+No boot check of the UML targets boots a COW file two times. A defect that
+leaves the bitmap on disk wrong (T-086) passes every check. GitHub #45 asks
+for a check: boot on a COW, write a known tree (files with checksums, a
+SQLite WAL database), power off, check the bitmap against the data, boot
+the COW a second time and verify every checksum, `e2fsck -fn` on a merge
+and `PRAGMA integrity_check`; with `ncpus=1` and `ncpus=4`, in seccomp and
+ptrace mode, and one time with a small pipe buffer.
+
+## Premise
+
+`kernels/linux/boot/check.sh` boots each UML target with a static `/init`
+and a small ext4 (`ext4rw`), not on a COW file. `kernels/linux/boot/cowcheck.py`
+(T-086) checks a COW file. Patch `0046` gives `ubd.pipe_sndbuf=`.
+
+## Approach
+
+1. In `kernels/linux/boot/check.sh`, for each UML target: make a small
+   ext4 backing file, boot `/init` with `cowwrite` on
+   `ubd0=COW,BACKING ubd.pipe_sndbuf=1`, run `cowcheck.py`, boot
+   again with `cowread`, which verifies the checksums.
+2. Run it with `ncpus=1` and `ncpus=4` for `uml-smp`, and in ptrace mode.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # the COW check passes
+kernels/linux/build.sh uml boot
+```

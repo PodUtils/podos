@@ -1,0 +1,244 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: ubd: the COW bitmap on disk gets the bits of a requeued or failed write
+
+A UML guest on a COW file (ubd0=COW,BACKING) can power off cleanly with
+data blocks in the COW file whose bits in the bitmap of the COW file are
+clear. The running guest reads them correctly, because it uses the bitmap
+in memory. The next boot of the COW file reads those blocks from the
+backing file, and ext4 finds checksum errors (GitHub #45).
+
+cowify_bitmap() sets the bits of a write in the in-memory bitmap when
+ubd_map_req() maps the request, under dev->lock. Only when it sets a new
+bit does it copy the two bitmap words into the request, and the I/O
+thread writes them to the COW file after the data. This patch fixes
+three paths:
+
+- The requeue path. When the write of the request to the I/O thread
+  fails (EAGAIN, or ENOMEM of the host), ubd_submit_request() frees the
+  request, and blk-mq sends it again. The second time cowify_bitmap()
+  finds the bits set, it copies no words, and the I/O thread writes the
+  data but not the bitmap. Each segment now records the bits that it set
+  (new_mask), and ubd_unmap_req() clears them again before the request
+  is freed. The caller holds dev->lock, so no other request saw them. The
+  read-only counter /sys/module/ubd/parameters/cow_unmapped counts these
+  requests.
+- The error path. When the data write of a segment fails, do_io()
+  returns before update_bitmap(), and the I/O thread skips the other
+  segments of the request. Their bits are set in memory and not on disk.
+  The I/O thread now writes the bitmap words of each segment of a failed
+  request. The request still fails, and the next boot reads these
+  sectors from the COW file, as this boot does. A clear of the bits at
+  completion is not safe: a later write to the same sectors can have
+  found them set and written no bitmap words.
+- The offset of a segment. After the runs of a segment, do_io() added
+  the length of the last run to req->offset, not the length of the
+  segment. A read segment with sectors in the COW file and in the backing
+  file has several runs, and the next segment of the request was read at
+  a wrong offset. The read loop also read a short read again at the same
+  file offset. do_io() now adds the segment length, and a short read goes
+  on at the offset after it.
+
+Reproducer: kernels/linux/build.sh uml-smp all. Boot agent-box on a new
+COW file with "seccomp=on ncpus=4 ubd.pipe_sndbuf=1
+ubd0=box.cow,agent-box-amd64.ext4", write 200 MiB of files and a git
+repository, sync, and power off. Then count the allocated, non-zero
+4 KiB blocks of the COW file whose 8 bitmap bits are not all set (the
+cowfix.py --dry-run check of GitHub #45). With patch 0046 alone the
+count is above 0; with this patch it is 0, and
+/sys/module/ubd/parameters/cow_unmapped was above 0.
+---
+ arch/um/drivers/ubd_kern.c | 101 ++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 88 insertions(+), 13 deletions(-)
+
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -51,6 +51,12 @@ struct io_desc {
+ 	char *buffer;
+ 	unsigned long length;
+ 	unsigned long sector_mask;
++	/*
++	 * The sectors of this segment whose bit this request set in the
++	 * in-memory COW bitmap. ubd_unmap_req() clears them again if the
++	 * I/O thread does not take the request.
++	 */
++	unsigned long new_mask;
+ 	unsigned long long cow_offset;
+ 	unsigned long bitmap_words[2];
+ };
+@@ -100,6 +106,11 @@ static inline void ubd_set_bit(__u64 bit, unsigned char *data)
+ 	off = bit % bits;
+ 	data[n] |= (1 << off);
+ }
++
++static inline void ubd_clear_bit(__u64 bit, unsigned char *data)
++{
++	data[bit / 8] &= ~(1 << (bit % 8));
++}
+ /*End stuff from ubd_user.h*/
+ 
+ #define DRIVER_NAME "uml-blkdev"
+@@ -406,6 +417,10 @@ static unsigned long requeues;
+ module_param(requeues, ulong, 0444);
+ MODULE_PARM_DESC(requeues, "requests that the I/O thread did not take and that blk-mq sends again");
+ 
++static unsigned long cow_unmapped;
++module_param(cow_unmapped, ulong, 0444);
++MODULE_PARM_DESC(cow_unmapped, "requeued writes whose new COW bitmap bits were cleared again");
++
+ /* Function to read several request pointers at a time
+ * handling fractional reads if (and as) needed
+ */
+@@ -1141,6 +1156,7 @@ static int __init ubd_driver_init(void)
+ device_initcall(ubd_driver_init);
+ 
+ static void cowify_bitmap(__u64 io_offset, int length, unsigned long *cow_mask,
++			  unsigned long *new_mask,
+ 			  __u64 *cow_offset, unsigned long *bitmap,
+ 			  __u64 bitmap_offset, unsigned long *bitmap_words,
+ 			  __u64 bitmap_len)
+@@ -1156,6 +1172,7 @@ static void cowify_bitmap(__u64 io_offset, int length, unsigned long *cow_mask,
+ 
+ 		update_bitmap = 1;
+ 		ubd_set_bit(sector + i, (unsigned char *) bitmap);
++		ubd_set_bit(i, (unsigned char *) new_mask);
+ 	}
+ 
+ 	if(!update_bitmap)
+@@ -1197,8 +1214,9 @@ static void cowify_req(struct io_thread_req *req, struct io_desc *segment,
+ 		}
+ 	} else {
+ 		cowify_bitmap(offset, segment->length, &segment->sector_mask,
+-			      &segment->cow_offset, bitmap, bitmap_offset,
+-			      segment->bitmap_words, bitmap_len);
++			      &segment->new_mask, &segment->cow_offset,
++			      bitmap, bitmap_offset, segment->bitmap_words,
++			      bitmap_len);
+ 	}
+ }
+ 
+@@ -1235,6 +1253,37 @@ static void ubd_map_req(struct ubd *dev, struct io_thread_req *io_req,
+ 	}
+ }
+ 
++/*
++ * The I/O thread did not take the request, and blk-mq sends it again.
++ * Clear the bits that ubd_map_req() set in the in-memory COW bitmap.
++ * Else the request finds its bits set when it comes again, it writes no
++ * bitmap words, and the bitmap in the COW file does not get these
++ * sectors: the next boot reads them from the backing file. The caller
++ * holds dev->lock, as for ubd_map_req(), so no other request saw the bits.
++ */
++static void ubd_unmap_req(struct ubd *dev, struct io_thread_req *io_req)
++{
++	__u64 sector = io_req->offset >> SECTOR_SHIFT;
++	bool cleared = false;
++	int i, j;
++
++	if (!dev->cow.file)
++		return;
++	for (i = 0; i < io_req->desc_cnt; i++) {
++		struct io_desc *segment = &io_req->io_desc[i];
++
++		for (j = 0; j < segment->length >> SECTOR_SHIFT; j++) {
++			if (!ubd_test_bit(j, (unsigned char *) &segment->new_mask))
++				continue;
++			ubd_clear_bit(sector + j, (unsigned char *) dev->cow.bitmap);
++			cleared = true;
++		}
++		sector += segment->length >> SECTOR_SHIFT;
++	}
++	if (cleared)
++		cow_unmapped++;
++}
++
+ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+ 					   int desc_cnt)
+ {
+@@ -1261,6 +1310,7 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+ 
+ 	for (i = 0 ; i < desc_cnt; i++) {
+ 		io_req->io_desc[i].sector_mask = 0;
++		io_req->io_desc[i].new_mask = 0;
+ 		io_req->io_desc[i].cow_offset = -1;
+ 	}
+ 
+@@ -1294,6 +1344,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+ 		if (ret != -EAGAIN)
+ 			pr_err("write to io thread failed: %d\n", -ret);
+ 		requeues++;
++		ubd_unmap_req(dev, io_req);
+ 		kfree(io_req);
+ 	}
+ 	return ret;
+@@ -1450,19 +1501,25 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+ 			buf = &desc->buffer[start * req->sectorsize];
+ 
+ 		switch (req_op(req->req)) {
+-		case REQ_OP_READ:
+-			n = 0;
+-			do {
+-				buf = &buf[n];
+-				len -= n;
+-				n = os_pread_file(req->fds[bit], buf, len, off);
++		case REQ_OP_READ: {
++			/* A short read goes on at the offset after it. */
++			unsigned long done = 0;
++
++			while (done < len) {
++				n = os_pread_file(req->fds[bit], buf + done,
++						  len - done, off + done);
+ 				if (n < 0) {
+ 					req->error = map_error(-n);
+ 					return;
+ 				}
+-			} while((n < len) && (n != 0));
+-			if (n < len) memset(&buf[n], 0, len - n);
++				if (n == 0)
++					break;
++				done += n;
++			}
++			if (done < len)
++				memset(buf + done, 0, len - done);
+ 			break;
++		}
+ 		case REQ_OP_WRITE:
+ 			n = os_pwrite_file(req->fds[bit], buf, len, off);
+ 			if(n != len){
+@@ -1493,7 +1550,12 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+ 		start = end;
+ 	} while(start < nsectors);
+ 
+-	req->offset += len;
++	/*
++	 * The next segment starts after all of this one. len is the length
++	 * of the last run only: a read segment with sectors in the COW file
++	 * and in the backing file has several runs.
++	 */
++	req->offset += desc->length;
+ 	req->error = update_bitmap(req, desc);
+ }
+ 
+@@ -1531,8 +1593,21 @@ void *io_thread(void *arg)
+ 			int i;
+ 
+ 			io_count++;
+-			for (i = 0; !req->error && i < req->desc_cnt; i++)
+-				do_io(req, &(req->io_desc[i]));
++			for (i = 0; i < req->desc_cnt; i++) {
++				if (!req->error)
++					do_io(req, &(req->io_desc[i]));
++				/*
++				 * The request failed: in this segment or in
++				 * one before it. ubd_map_req() set the bits of
++				 * every segment in the in-memory bitmap, so
++				 * write them to the COW file too. The next
++				 * boot then reads these sectors from where
++				 * this boot reads them. update_bitmap() writes
++				 * nothing for a segment without new bits.
++				 */
++				if (req->error)
++					update_bitmap(req, &(req->io_desc[i]));
++			}
+ 
+ 		}
+ 
