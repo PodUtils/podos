@@ -4,7 +4,7 @@
 # section 4): roots by mmdebstrap from a pinned Debian snapshot, OCI layers
 # by a deterministic tar diff, and the formats OCI, erofs and ext4.
 #
-#   images/build.sh IMAGE ARCH [all|roots|layers|formats|check|smoke|dist]
+#   images/build.sh IMAGE ARCH [all|roots|layers|formats|check|smoke|dist|profile]
 #
 #   IMAGE  agent-box, agent-box-dev (agent-box with the dev layer) or host
 #   ARCH   amd64 or arm64 (the host must run the architecture: natively, or
@@ -35,7 +35,7 @@ repo="$(cd "$here/.." && pwd)"
 image="${1:-}" arch="${2:-}" step="${3:-all}"
 case "$image:$arch" in
 agent-box:amd64 | agent-box:arm64 | agent-box-dev:amd64 | agent-box-dev:arm64 | host:amd64 | host:arm64) ;;
-*) echo "usage: $0 agent-box|agent-box-dev|host amd64|arm64 [all|roots|layers|formats|check|smoke|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 agent-box|agent-box-dev|host amd64|arm64 [all|roots|layers|formats|check|smoke|dist|profile]" >&2; exit 64 ;;
 esac
 work="${PODOS_WORK:-$repo/.work/images}"
 . "$repo/kernels/lib.sh"
@@ -91,6 +91,43 @@ mmdebstrap_root() {
 
 # pinned NAME: fetch NAME_URL_ARCH with NAME_SHA256_ARCH of pin.env.
 pinned() { local u="${1}_URL_$arch" s="${1}_SHA256_$arch"; fetch "${!u}" "${!s}"; }
+
+# Stage only the dev profile's compiler and runtime. Use the same archives
+# and layout as hooks/customize.sh. Never use Zig from the kernel profile.
+step_profile() {
+	local d="$w/profile-tools" p upper f dir version expected
+	for p in zig node; do
+		upper=${p^^}
+		dir="$d/$p"
+		if [[ ! -x "$dir/bin/$p" ]]; then
+			f=$(pinned "$upper")
+			mkdir -p "$d"
+			local stage
+			stage=$(mktemp -d "$d/$p.XXXXXXXX")
+			tar --no-same-owner -xzf "$f" -C "$stage" || { rm -rf "$stage"; die "cannot extract $p"; }
+			[[ ! -e "$dir" ]] || { rm -rf "$stage"; die "incomplete image profile: $dir"; }
+			mv -T "$stage" "$dir" || { rm -rf "$stage"; die "cannot install $p"; }
+		fi
+		if [[ $p == zig ]]; then
+			expected=$ZIG_VERSION
+			version=$("$dir/bin/$p" version) || die "image: cannot run $p"
+		else
+			expected=v$NODE_VERSION
+			version=$("$dir/bin/$p" --version) || die "image: cannot run $p"
+		fi
+		[[ $version == "$expected" ]] || die "image: expected $p $expected, got $version" 2
+	done
+	if [[ ${PODOS_PROFILE_SMOKE:-0} == 1 ]]; then
+		local tmp
+		tmp=$(mktemp -d)
+		( trap 'rm -rf "$tmp"' EXIT
+		  printf '%s\n' 'int main(void) { return 0; }' >"$tmp/test.c"
+		  timeout 60 "$d/zig/bin/zig" cc -static "$tmp/test.c" -o "$tmp/test"
+		  timeout 5 "$tmp/test"
+		  timeout 5 "$d/node/bin/node" --eval 'if (1 + 1 !== 2) process.exit(1)'
+		)
+	fi
+}
 
 # link SRC DST: a hard link, or a copy across file systems.
 link() { ln -f "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
@@ -275,6 +312,7 @@ step_dist() {
 }
 
 case "$step" in
+profile) [[ $image == agent-box-dev ]] || die "profile requires agent-box-dev" 64; step_profile ;;
 all) step_roots; step_layers; step_formats; step_check; step_smoke; step_dist ;;
 roots) step_roots ;;
 layers) step_layers ;;
@@ -282,5 +320,5 @@ formats) step_formats ;;
 check) step_check ;;
 smoke) step_smoke ;;
 dist) step_dist ;;
-*) echo "usage: $0 IMAGE ARCH [all|roots|layers|formats|check|smoke|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 IMAGE ARCH [all|roots|layers|formats|check|smoke|dist|profile]" >&2; exit 64 ;;
 esac

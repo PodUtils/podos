@@ -135,6 +135,8 @@ curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/issues?n=
 1. Follow `docs/hosted-sessions.md`. Run `sh scripts/session-start.sh` (or
    `--no-watchers` plus `--run-watcher watch` and `--run-watcher runs` daemon
    tasks on Gemini / Antigravity Cloud) and source `. ./scripts/cloud-env.sh`.
+   This checks the session profile. Select a distribution profile explicitly
+   with `bash scripts/cloud-setup.sh kernel|image|hypervisor` before its build.
 2. Read `docs/HANDOFF.md`, `TODO/PROGRESS.md`, `docs/decisions.md`,
    `docs/hosted-sessions.md`, and `docs/maintenance.md`.
 3. Check `git status` and `git log --oneline -5`.
