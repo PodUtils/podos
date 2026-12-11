@@ -35,17 +35,26 @@ names=$(echo "$PKG_TARGETS" | tr , '\n' | sed -n \
 	-e 's/^\(.*\)-softmmu$/qemu-system-\1/p' -e 's/^\(.*\)-linux-user$/qemu-\1/p')
 [ "$(echo "$names" | wc -l)" = "$(echo "$PKG_TARGETS" | tr , '\n' | wc -l)" ] ||
 	die "a target of PKG_TARGETS is not NAME-softmmu or NAME-linux-user"
-for name in $names qemu-img; do
+tools=qemu-img
+[ "$PKG_NAME" != qemu ] || tools="$tools qemu-storage-daemon qemu-nbd"
+for name in $names $tools; do
 	a=$dist/$name-$release-linux-$arch.tar.gz
 	[ -f "$a" ] || die "no asset $a"
 	members=$(tar -tzf "$a" | grep -v '/$')
 	[ "$members" = "./bin/$name" ] || die "$a holds $members, not ./bin/$name"
 	tar -xzf "$a" -C "$work"
 	sh "$root/scripts/check-static.sh" "$work/bin/$name" >/dev/null || die "$name is not static"
-	line=$("$work/bin/$name" --version | head -1)
-	echo "$line" | grep -Eq "version $version_re([^0-9.]|\$)" || die "$name reports '$line', not $PKG_VERSION"
-	echo "check: $name: $line"
+	sh "$here/tool-version.sh" "$work/bin/$name" "$PKG_VERSION" || die "wrong version of $name"
 done
+
+if [ "$PKG_NAME" = qemu ]; then
+	for name in qemu-nbd qemu-storage-daemon; do
+		re=${READELF:-readelf}
+		"$re" -h "$work/bin/$name" | grep -Eq 'Type:[[:space:]]+DYN' || die "$name is not PIE"
+		if "$re" -SW "$work/bin/$name" | grep -q '[.]symtab[[:space:]]'; then die "$name is not stripped"; fi
+	done
+	timeout 60 python3 -I "$here/storage-check.py" "$work/bin" || die "disk export check failed"
+fi
 
 data=$dist/qemu-data-$release-linux-$arch.tar.gz
 [ -f "$data" ] || die "no asset $data"
