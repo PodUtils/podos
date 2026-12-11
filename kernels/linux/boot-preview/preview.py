@@ -187,11 +187,14 @@ def boot(args, cwd):
         )
         return bytes(buf)
     finally:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        p.wait()
+        # Only kill while we still own the child PID. After wait() reaps it
+        # the number can refer to another process group on a busy host.
+        if p.returncode is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
         p.stdout.close()
 
 

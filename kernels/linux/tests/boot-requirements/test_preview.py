@@ -127,6 +127,24 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bad kernel digest"):
             preview.execute(self.a)
 
+    def test_foreign_completed_run(self):
+        self.passed()
+        first = self.runpath
+        self.a.command = "probe"
+        self.a.run = "b" * 32
+        self.runpath = self.state / self.a.run
+        self.passed()
+        # Two valid attempts of the very same target, mode, count and pin.
+        for name in ("passed.json", "console.log"):
+            (self.runpath / name).write_bytes((first / name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "stale"):
+            preview.execute(self.a)
+        # Swapping the whole directory's contents still cannot change the
+        # caller's independent run ID into that of the replayed request.
+        (self.runpath / "request.json").write_bytes((first / "request.json").read_bytes())
+        with self.assertRaisesRegex(ValueError, "run context mismatch"):
+            preview.execute(self.a)
+
     def test_mode_count_and_proof(self):
         ctx = {"mode": "seccomp", "cpus": 2, "max": 8, "challenge": "c" * 32}
         good = f"UML userspace mode: seccomp, ncpus 2\nPODOS-PREVIEW-OK {ctx['challenge']} online=0-1\nreboot: Power down\n"
