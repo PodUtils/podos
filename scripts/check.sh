@@ -105,6 +105,7 @@ check_kernel() {
 }
 
 check_manifests() {
+	python3 -I scripts/uml-trust-test.py || bad "the UML trust contract failed"
 	python3 -I scripts/manifests-test.py >/dev/null || bad "the table tests of the manifests failed (scripts/manifests-test.py)"
 }
 

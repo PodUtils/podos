@@ -109,7 +109,11 @@ def main(argv):
         doc["uml"] = {
             "default_mode": "ptrace",
             "modes": ["ptrace", "seccomp"] if conf.get("CONFIG_SECCOMP") == "y" else ["ptrace"],
-            "seccomp_note": "seccomp=on is for trusted images only (the kernel help of seccomp=)",
+            "seccomp_note": (
+                "seccomp=on requires one trust domain: trust the image and all code and users in the guest. "
+                "Each guest user must be trusted as guest root. Do not share the guest between tenants. "
+                "For untrusted code use the one-CPU uml target in ptrace mode inside an outer sandbox, or use a VM."
+            ),
             "mode_line": UML_MODE_LINE,
         }
     notes = os.environ.get("HOST_NOTES", "")
