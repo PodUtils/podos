@@ -22,6 +22,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "vdso-elapsed.h"
+
 // The time of the system call, so that the vDSO does not measure itself.
 static long long sys_ns(clockid_t c)
 {
@@ -218,6 +220,55 @@ void bench_run(int ms)
 	fflush(stdout);
 }
 
+/* Choose by system-call width, never by agreement with the vDSO. */
+static int vdso_window_read(struct vdso_window *best)
+{
+	struct vdso_window last = {0}, w;
+	for (int i = 0; i < 3; i++) {
+		w.before = sys_ns(CLOCK_MONOTONIC);
+		w.vdso = lib_ns(CLOCK_MONOTONIC);
+		w.after = sys_ns(CLOCK_MONOTONIC);
+		if (w.before < 0 || w.vdso < 0 || w.after < w.before ||
+		    (i && (w.before < last.after || w.vdso < last.vdso))) {
+			printf("podos-boot: vdso: bad MONOTONIC sample: %lld, vDSO %lld, %lld ns\n",
+			       w.before, w.vdso, w.after);
+			return -1;
+		}
+		if (!i || w.after - w.before < best->after - best->before)
+			*best = w;
+		last = w;
+	}
+	return 0;
+}
+
+static int vdso_sleep_check(void)
+{
+	const struct timespec half = {0, VDSO_SLEEP_NS};
+	struct vdso_window start, end;
+	enum vdso_elapsed rc;
+	static const char *const why[] = {
+		[VDSO_INVALID] = "clock moved back",
+		[VDSO_SHORT] = "short sleep",
+		[VDSO_DRIFT] = "clocks disagree",
+		[VDSO_UNCERTAIN] = "measurement inconclusive",
+	};
+	if (vdso_window_read(&start))
+		return 1;
+	if (nanosleep(&half, NULL)) {
+		printf("podos-boot: vdso: nanosleep failed: %s\n", strerror(errno));
+		return 1;
+	}
+	if (vdso_window_read(&end))
+		return 1;
+	rc = vdso_elapsed_check(start, end);
+	if (rc != VDSO_AGREES) {
+		printf("podos-boot: vdso: %s: start %lld/%lld/%lld, end %lld/%lld/%lld ns (sys/vDSO/sys)\n",
+		       why[rc], start.before, start.vdso, start.after, end.before, end.vdso, end.after);
+		return 1;
+	}
+	return 0;
+}
+
 // 0 when each vDSO clock agrees with the system call.
 int vdso_check(void)
 {
@@ -232,8 +283,7 @@ int vdso_check(void)
 		{CLOCK_REALTIME_COARSE, "REALTIME_COARSE"},
 		{CLOCK_MONOTONIC_COARSE, "MONOTONIC_COARSE"},
 	};
-	long long a, b, c, prev, now, t0, d_lib, d_sys, n;
-	struct timespec half = {0, 500000000};
+	long long a, b, c, prev, now, t0, n;
 	int bad = 0;
 
 	for (unsigned i = 0; i < sizeof(clk) / sizeof(clk[0]); i++) {
@@ -263,16 +313,8 @@ int vdso_check(void)
 		if (!(n & 1023) && sys_ns(CLOCK_MONOTONIC) - t0 > 2000000000LL)
 			break;
 	}
-	a = lib_ns(CLOCK_MONOTONIC);
-	b = sys_ns(CLOCK_MONOTONIC);
-	nanosleep(&half, NULL);
-	d_lib = lib_ns(CLOCK_MONOTONIC) - a;
-	d_sys = sys_ns(CLOCK_MONOTONIC) - b;
-	if (d_lib < 500000000LL || d_sys < 500000000LL || d_lib - d_sys > 1000000 || d_sys - d_lib > 1000000) {
-		printf("podos-boot: vdso: a sleep of 0.5 s: %lld ns through the vDSO, %lld ns through the system call\n",
-		       d_lib, d_sys);
+	if (vdso_sleep_check())
 		bad = 1;
-	}
 	if (!bad)
 		printf("podos-boot: vdso: 6 clocks in order with the system call, MONOTONIC %lld reads with no step back, "
 		       "a sleep of 0.5 s agrees\n", n);

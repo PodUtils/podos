@@ -1,0 +1,56 @@
+# The clock check needs a real fast-path kernel, not a syscall fallback.
+name: uml-clock
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/uml-clock.yml'
+      - 'kernels/linux/boot/bench.c'
+      - 'kernels/linux/boot/vdso-elapsed.h'
+      - 'kernels/linux/boot/tests/vdso*'
+permissions:
+  contents: read
+concurrency:
+  group: uml-clock-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  clock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [uml-smp, uml-smp-bbr3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check host and classifier
+        run: |
+          git rev-parse HEAD
+          uname -srmo
+          cat /sys/devices/system/clocksource/clocksource0/current_clocksource
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined \
+            kernels/linux/boot/tests/vdso-elapsed.c -o "$RUNNER_TEMP/classifier"
+          "$RUNNER_TEMP/classifier"
+      - name: Build packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev \
+            libssl-dev pkg-config cmake libdw-dev
+      - name: Build the selected kernel
+        env:
+          TARGET: ${{ matrix.target }}
+          PODOS_WORK: ${{ runner.temp }}/linux
+          JOBS: 4
+        run: |
+          for step in source config kernel; do
+            kernels/linux/build.sh "$TARGET" "$step"
+          done
+      - name: Three independent fast-clock boots
+        env:
+          TARGET: ${{ matrix.target }}
+          PODOS_WORK: ${{ runner.temp }}/linux
+        run: |
+          ZIG="$PODOS_WORK/tools/zig/zig" bash kernels/linux/boot/tests/vdso-fast.sh \
+            "$PODOS_WORK/build/$TARGET/linux" "$RUNNER_TEMP/clock"
