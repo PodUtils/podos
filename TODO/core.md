@@ -5495,10 +5495,17 @@ Proof on this host (4 vCPUs, host kernel 6.18, the memory file on
   free: 118 to 147 ms with reporting, 79 to 89 ms without: the host
   faults the punched blocks in again.
 
+2026-12-11, four UML CPUs on the exact `uml-smp` artifact 16306559920:
+the same guest ran three `freerep 256 DIR 12` cycles, with a separate
+host watcher per cycle. The host memory file shrank by 236, 242 and
+242 MiB in 415, 1448 and 1661 ms. With `uml_free_report=0` the file
+did not shrink in 5081 ms (296484864 to 296534016 bytes). The check
+used the existing `umlmem.c` and `freerep.sh`. Both guests powered off
+with `PODOS-BOOT-OK`. Three cycles do not prove long-uptime behaviour.
+
 Not verified: a memory file on a file system without hole punch (the
 unregister path); page poisoning; a long run with alternating large
-allocations and frees (the cost of the host faults again); `ncpus`
-above 2.
+allocations and frees. A signed release with patch 0040 is pending.
 
 
 # T-070: Fewer host mappings for UML guest memory (GitHub #41, item 7)
@@ -5653,8 +5660,25 @@ Prove: `kernels/linux/build.sh uml-smp all` passes in 26 s (and the
 (`swapthp` and the 1.5 s sample of `forkburst`), and about 12 s more for
 `uml-smp`.
 
-Open: items 2 to 6 and 8 to 10 of the issue; the FUSE case beside
-`0028`; a `uffd` check after T-083.
+2026-12-11: the normal UML boot check now runs `fusemap`. It mounts a
+read-only FUSE file system inside the guest. A child reads a mapped
+file. The server delays its reply. The check fails if it sees no
+data request, a byte differs, or the reader does not finish in 10 s.
+There is no host FUSE mount and no external daemon.
+
+Test: compile the standard boot `/init` with pinned Zig 0.16.0, put
+`fusemap` in `/checks`, and boot the `uml-smp` kernel of run 48342178705
+(artifact 16306559920) in seccomp mode with `ncpus=2` and `ncpus=4`.
+Both runs reported one delayed read, all 4096 bytes correct and
+`PODOS-BOOT-OK`. A shifted data pattern and an unanswered read each
+failed the check and the guest powered off. The six-target static
+`/init` gate passed (`PODOS_WORK=WORK scripts/check.sh boot`).
+The signed older BBR3 also passed the isolated FUSE check; the full
+init on that binary failed the separate cpuset requirement. The test
+host denied ptrace before the ptrace guest could start.
+
+Open: items 2 to 6 and 8 to 10 of the issue; the userfaultfd fault test
+after T-083; a release of the updated boot check.
 
 
 
