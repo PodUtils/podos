@@ -1,84 +1,75 @@
-# T-085: proposed wire fixture, not release metadata
+# T-085: wire contract for a private preview
 
-This directory proposes a reader contract for PodOS #44, Podcrates #327 and
-Podvm #814. Nothing imports it at build, dist or publish time. The example
-CPU counts, isolation policy and static checks are synthetic; do not use
-them to qualify a real kernel. No tag implements this contract.
+[PodOS #44](https://github.com/PodUtils/podos/issues/44),
+[Podcrates #327](https://github.com/PodUtils/podcrates/issues/327),
+[Podvm #814](https://github.com/PodUtils/podvm/issues/814).
+No release tag carries the new object yet. The
+[local producer](../../boot-preview/README.md) can emit it on stdout for
+a verified UML run. The other targets here are **contract fixtures**,
+not runtime evidence or code that writes a released manifest.
 
-## Shape and scope
+## Shape
 
-Add an object `boot_requirements` only to bootable Linux target manifests
-that contain the `kernel` role, not to LKL (a library that uses the same
-writer), hypervisor/tool builds, images, unkernel bundles or set descriptors.
-Existing fields, roles, host notes and asset names do not change. In
-particular, use the target plus `kernel` for each PVM image, and the
-`linux-image-` or `linux-headers-` file with role `package` for L1.
-There is no new PVM role. The three UML targets retain `bench`.
+`boot_requirements` is optional for a legacy manifest. When present it
+is a non-null object only on a bootable Linux kernel, with exactly the
+six required keys below. No LKL (despite its shared writer), image,
+hypervisor, unkernel or set manifest carries it. Keep the existing arch,
+target, file names, roles and PVM host notes. Determine PVM L1 and L2 by
+target plus `kernel`; distinguish the L1 image and header `package` by
+file name. All three UML targets keep the existing `bench` role.
 
-| Field | Wire meaning |
+| Key | Wire type and interpretation |
 | --- | --- |
-| `cpu_isa_level` | String. Minimum ISA of the processor executing the kernel, not the CPU of the machine running the build. This fixture covers only today's baseline x86 (`x86-64-v1`, including `arch=um`) and AArch64 (`armv8-a`) candidates. Keep kernel `arch` values unchanged. |
-| `mode` | String. The default declared launch mode; never replace it with the mode used by a convenient smoke test. |
-| `modes` | Nonempty array, each mode once: `{mode, isolation_grade, ncpus_verified}`. The closed labels are `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`, `uml-ptrace`, `uml-seccomp`. Listing a mode says it is intended, not that this release tested it. |
-| `isolation_grade` | String. The default mode's grade; the per-mode grades are authoritative for other modes. `none`: no guest boundary (host); `trusted`: use only for trusted workloads; `untrusted`: eligible for untrusted workloads only under an independently enforced launcher policy. Do not upgrade a workload from this label alone. |
-| `ncpus_verified` | Array of strictly increasing positive integers bounded by the existing `vcpus_max`. Identical to the default mode's counts, **not** a union or a range. For any other mode use its row. `[]` means the release supplies no count evidence for that mode, not that it boots zero CPUs. |
-| `static_release_compliant` | Boolean. Only true after applicable checks on the finished target's release payload pass. False is valid metadata but a refusal for podvm; an old manifest without the object is unknown, not implicitly compliant. |
+| `cpu_isa_level` | String. Closed across this preview: `unknown`; `x86-64-v1` on x86/um only; `armv8-a` on arm64 only. It refers to the processor executing the kernel (guest CPU under TCG), not the physical TCG host. Unknown means a reader **must not declare an ISA fit**. The local producer emits unknown, not an inferred minimum. |
+| `mode` | String, the target's declared default. Not the mode used by a convenient boot test. Closed labels: `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`, `uml-ptrace`, `uml-seccomp`. Target/arch combinations appear in `schema.json`; the allowed modes and defaults are in `boot-preview/contract.py`. |
+| `modes` | Nonempty array with at most one row per mode. Each row has exactly `mode`, `isolation_grade`, `ncpus_verified` with the same types as the top-level fields. The default must be present. Membership declares a supported mode, **not** a successful boot. |
+| `isolation_grade` | String: `none` (host; no guest boundary), `trusted` (trusted workloads only), or `untrusted` (eligible only under an independently enforced launcher policy). Must equal the default row. Neither PVM nor this bare UML launch qualifies as an untrusted sandbox. |
+| `ncpus_verified` | Strictly increasing array of distinct positive integer observed online counts, each at most the original `vcpus_max`. Same as the default row; never a union or a range. An empty list means no evidence in this preview for that mode. |
+| `static_release_compliant` | Boolean. True only after checking the applicable shipped target programs. False is a valid producer value but a consumer refusal. An old manifest without the object is unknown, not compliant by default. |
 
-Reject unknown keys inside this object and its mode rows, duplicate modes,
-conflicting default values, out-of-range counts, unexpected target/arch
-pairs and unrecognised enum values. The executable fixture checks
-cross-field rules not expressible by JSON Schema. `schema.json` is an
-overlay for manifests **with** the object; it does not replace validation
-of the base schema or provide a complete host-fit policy.
+Reject unknown keys in the object and its rows, duplicate modes, mismatched
+default aliases, impossible counts and unknown enum/target combinations.
+The JSON Schema validates the overlay; the executable tests exercise its
+cross-field rules. Base-manifest and signed-payload validation remain
+necessary. Field values in `examples.json` are synthetic.
 
-The x86 and AArch64 names above are proposed wire labels, not a measurement
-of the exact ISA of an existing binary. The four other TCG targets
-(`riscv64`, `loongarch64`, `ppc64le`, `s390x`) deliberately fail this
-preview. Record and review their actual ABI/ISA floors from the target's
-merged configuration and compiler flags before extending the closed table.
-Do not turn an emulator's test CPU (such as POWER9) into the minimum, or
-compare an emulated guest ISA against the physical host CPU. The host's
-additional PVM requirements still live in `host_notes`.
+The signed configs from [podos-20261209-fdc1262](https://github.com/PodUtils/podos/releases/tag/podos-20261209-fdc1262)
+record POWER8 and z196 compiler targets, generic LoongArch64 with a
+soft-float kernel ABI, and RISC-V generic C `rv64imac` versus assembly
+`rv64imafdc`. They do not establish a runtime minimum for a complete
+image. These four TCG targets accept **only unknown** in this contract.
+Keep target-specific host constraints, including `pvm-host.host_notes`.
 
-## What is missing before a release
+## Compatibility and rollout
 
-1. Agree on the default-row aliases and per-mode counts with the reader;
-   agree on the policies and CPU floor for every target. In particular an
-   untrusted UML workload needs an outer sandbox. The conservative examples
-   do **not** promise isolation for ptrace by itself. Retain trusted-only
-   handling of UML seccomp and PVM. A TCG boot of the PVM L2 image does not
-   qualify a PVM guest; loading the L1 module is not an L2 boot.
-2. Add a boot receipt at the end of each successful release check. Bind target,
-   kernel identity, actual mode and observed online guest CPU count to the
-   released image. `all` boots before dist, but `dist` alone does not.
-   Dist strips ELF files: bind the checked and shipped identities across
-   that transformation, not just the target name. Ignore absent, stale,
-   skipped and failed checks. A requested `-smp 2`, `CONFIG_NR_CPUS` or
-   optional UML four-CPU test is not a receipt. A standalone dist without
-   current proof must not populate counts from old work directories.
-3. The dist checks of host-executable UML and header-package programs are
-   evidence for static compliance. For a kernel image `linking: none` is
-   normal, not a failed static test or by itself proof for a whole package.
-   Use the actual dist results for the shipped file set, including packages.
-4. Once schema and target policies are agreed, give podcrates a candidate
-   example for the strict reader, test old and new fixtures, then coordinate
-   the pinned consumer and first publishing tag. Add the actual tag to #44
-   only after published assets verify. Do not retag old releases.
+Podvm beta.45 and main at e7fa911 pin podcrates v0.93.0 (0868436). That
+reader checks the manifest pin, rejects unknown fields during deserialization,
+then checks its kind and file roles. The original Rust reader accepted
+all 13 signed Linux/LKL manifests of podos-20261209-fdc1262, and refused
+both `boot_requirements: null` and a populated example. Podvm's adjacent
+manifest search can skip an unparseable file instead of surfacing that
+as the reason for an unknown driver set.
 
-## Reproduce (no network or boot)
+Before publishing: implement the strict optional object in podcrates
+(including unknown ISA and per-mode eligibility), test acceptance of old
+and private previews and refusal of malformed ones, update the podvm pin
+and test its caller. After that, integrate **trusted, attempt-bound**
+evidence at release packaging for each supported mode and static policy.
+A PVM L2 image tested under TCG is not a PVM boot. A host module load is
+not an L2 CPU receipt. Give #44 a first tag only after a real signed
+release is verified; neither merging this slice nor a local pass is one.
 
-Run from the repository root with Python 3 and the test-only Python
-`jsonschema >=4.18` package available:
+## Tests
 
 ```sh
-python3 kernels/linux/tests/boot-requirements/test_contract.py -v
+sh scripts/check.sh manifests
 ```
 
-With a local copy of podcrates v0.93.0's
-`schemas/podos-artifact.v1.schema.json`, set `POD_RELEASE_LEGACY_SCHEMA`
-to that file to additionally check that unmodified manifests pass the
-released schema while the new field is rejected. The tests run the actual
-PodOS manifest writer, release-asset flattener and set generator/verifier
-on temporary synthetic files. They check roles and SHA256SUMS, including
-a tamper rejection. They do not run a kernel, prove isolation or check CPU
-performance. No other repository needs to change to run the fixtures.
+Requires Python 3, readelf and a static-capable C compiler. The standard-library
+reference reader and all receipt tests run unconditionally. With `python3-jsonschema`,
+the same tests additionally validate against the independent Draft 2020-12 overlay. Set `POD_RELEASE_LEGACY_SCHEMA` to the local v0.93.0
+`schemas/podos-artifact.v1.schema.json` for additional legacy-schema
+checks. Tests run the actual manifest writer, release asset flattener and
+set generator/verifier on temporary data. The gate does not need a kernel,
+network, root, or a host that permits UML; the boot is simulated there.
+Use the private producer instructions for the independent live check.

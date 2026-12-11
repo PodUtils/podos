@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "T-085 fixture: candidate boot_requirements on a bootable Linux kernel",
+  "title": "T-085: private preview of a bootable PodOS Linux kernel",
   "description": "Test overlay for a manifest that has the field, not a release schema or a complete manifest validator.",
   "type": "object",
   "required": ["schema","target","arch","files","vcpus_max","boot_requirements"],
@@ -33,23 +33,27 @@
       "properties": {
         "arch": {"const":"um"},
         "target": {"enum":["uml","uml-smp","uml-smp-bbr3"]},
-        "boot_requirements": {"properties":{"cpu_isa_level":{"const":"x86-64-v1"}}}
+        "boot_requirements": {"properties":{"cpu_isa_level":{"enum":["unknown","x86-64-v1"]}}}
       }
     },
     {
       "properties": {
         "arch": {"const":"x86"},
         "target": {"enum":["native-x86_64","pvm-host","pvm-guest"]},
-        "boot_requirements": {"properties":{"cpu_isa_level":{"const":"x86-64-v1"}}}
+        "boot_requirements": {"properties":{"cpu_isa_level":{"enum":["unknown","x86-64-v1"]}}}
       }
     },
     {
       "properties": {
         "arch": {"const":"arm64"},
         "target": {"enum":["native-arm64","tcg-arm64"]},
-        "boot_requirements": {"properties":{"cpu_isa_level":{"const":"armv8-a"}}}
+        "boot_requirements": {"properties":{"cpu_isa_level":{"enum":["unknown","armv8-a"]}}}
       }
-    }
+    },
+    {"properties":{"arch":{"const":"riscv"},"target":{"const":"tcg-riscv64"},"boot_requirements":{"properties":{"cpu_isa_level":{"const":"unknown"}}}}},
+    {"properties":{"arch":{"const":"loongarch"},"target":{"const":"tcg-loongarch64"},"boot_requirements":{"properties":{"cpu_isa_level":{"const":"unknown"}}}}},
+    {"properties":{"arch":{"const":"powerpc"},"target":{"const":"tcg-ppc64le"},"boot_requirements":{"properties":{"cpu_isa_level":{"const":"unknown"}}}}},
+    {"properties":{"arch":{"const":"s390"},"target":{"const":"tcg-s390x"},"boot_requirements":{"properties":{"cpu_isa_level":{"const":"unknown"}}}}}
   ],
   "$defs": {
     "mode": {"enum":["host","kvm-guest","pvm-guest","tcg-guest","uml-ptrace","uml-seccomp"]},

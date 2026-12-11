@@ -631,6 +631,8 @@ Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
 `seccomp=on`, which is for trusted images only: inside a seccomp-mode
 guest each local user is root to the guest.
 
+An optional [private boot metadata probe](linux/boot-preview/README.md) verifies a finished UML target and produces a candidate manifest outside dist. Default manifests and signed releases do not change.
+
 ## The manifest of each image
 
 `images/artifact.py DIR RELEASE [--ghcr REPO]` writes

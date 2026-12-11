@@ -80,5 +80,9 @@
     "ncpus_verified": [2],
     "modes": [{"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[2]}],
     "static_release_compliant": true
-  }
+  },
+  "tcg-riscv64": {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[],"modes":[{"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[]}],"cpu_isa_level":"unknown","static_release_compliant":false},
+  "tcg-loongarch64": {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[],"modes":[{"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[]}],"cpu_isa_level":"unknown","static_release_compliant":false},
+  "tcg-ppc64le": {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[],"modes":[{"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[]}],"cpu_isa_level":"unknown","static_release_compliant":false},
+  "tcg-s390x": {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[],"modes":[{"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[]}],"cpu_isa_level":"unknown","static_release_compliant":false}
 }

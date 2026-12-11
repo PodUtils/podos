@@ -106,6 +106,9 @@ check_kernel() {
 
 check_manifests() {
 	python3 -I scripts/manifests-test.py >/dev/null || bad "the table tests of the manifests failed (scripts/manifests-test.py)"
+	for suite in test_contract.py test_preview.py; do
+		python3 -I "kernels/linux/tests/boot-requirements/$suite" || bad "$suite failed"
+	done
 }
 
 check_seed() {

@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Offline T-085 proposal tests. Run with Python 3 and jsonschema >= 4.18."""
+"""T-085 contract tests. The independent JSON Schema validator is optional."""
 import copy
 import hashlib
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 
-from jsonschema import Draft202012Validator
+try:
+    from jsonschema import Draft202012Validator
+except ImportError:
+    Draft202012Validator = None
 
 HERE = Path(__file__).resolve().parent
 KERNELS = HERE.parents[2]
 SCHEMA = json.loads((HERE / "schema.json").read_text())
 EXAMPLES = json.loads((HERE / "examples.json").read_text())
-VALIDATOR = Draft202012Validator(SCHEMA)
+VALIDATOR = Draft202012Validator(SCHEMA) if Draft202012Validator else None
+VALIDATE = runpy.run_path(str(KERNELS/"linux/boot-preview/contract.py"))["validate"]
 # See README: these payloads are samples, not binaries, boot receipts or release checks.
 TARGETS = {
     "uml": ("um", "linux"), "uml-smp": ("um", "linux"), "uml-smp-bbr3": ("um", "linux"),
@@ -34,31 +39,12 @@ def run(*args, env=None):
 
 
 def candidate(doc):
-    """The JSON shape plus cross-field checks JSON Schema alone cannot express."""
-    if not VALIDATOR.is_valid(doc):
+    """Exercise the same reader as the live preview; also check the independent schema when installed."""
+    try:
+        VALIDATE(doc)
+        return VALIDATOR is None or VALIDATOR.is_valid(doc)
+    except (KeyError,TypeError,ValueError):
         return False
-    req = doc["boot_requirements"]
-    modes = {entry["mode"]: entry for entry in req["modes"]}
-    if len(modes) != len(req["modes"]) or req["mode"] not in modes:
-        return False
-    default = modes[req["mode"]]
-    if any(default[key] != req[key] for key in ("ncpus_verified", "isolation_grade")):
-        return False
-    # Distinct target policies. No other mode is implied by an architecture or role.
-    policy = EXAMPLES[doc["target"]]
-    if req["mode"] != policy["mode"]:
-        return False
-    allowed = {e["mode"] for e in policy["modes"]}
-    for mode, entry in modes.items():
-        counts, grade = entry["ncpus_verified"], entry["isolation_grade"]
-        if mode not in allowed or counts != sorted(counts) or any(n > doc["vcpus_max"] for n in counts):
-            return False
-        if (mode == "host") != (grade == "none"):
-            return False
-        # No isolated/untrusted claim for a userspace process alone or for PVM.
-        if mode in ("uml-ptrace", "uml-seccomp", "pvm-guest") and grade != "trusted":
-            return False
-    return True
 
 
 def put(path, data):
@@ -95,8 +81,11 @@ def produce(base, target):
 class Contract(unittest.TestCase):
     def test_legacy_and_candidate(self):
         schema = os.getenv("POD_RELEASE_LEGACY_SCHEMA")
+        if schema and not Draft202012Validator:
+            self.fail("POD_RELEASE_LEGACY_SCHEMA requires python3-jsonschema")
         legacy = Draft202012Validator(json.loads(Path(schema).read_text())) if schema else None
-        Draft202012Validator.check_schema(SCHEMA)
+        if Draft202012Validator:
+            Draft202012Validator.check_schema(SCHEMA)
         with tempfile.TemporaryDirectory() as tmp:
             for target in TARGETS:
                 with self.subTest(target=target):
@@ -105,7 +94,7 @@ class Contract(unittest.TestCase):
                     if legacy:
                         legacy.validate(doc)
                     if target not in EXAMPLES:
-                        # LKL and every TCG architecture with no agreed ISA floor stay out.
+                        # LKL shares the writer but is not bootable.
                         doc["boot_requirements"] = EXAMPLES["tcg-arm64"]
                         self.assertFalse(candidate(doc))
                         continue
