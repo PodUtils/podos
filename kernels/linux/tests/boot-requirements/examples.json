@@ -1,0 +1,84 @@
+{
+  "uml": {
+    "cpu_isa_level": "x86-64-v1",
+    "mode": "uml-ptrace",
+    "isolation_grade": "trusted",
+    "ncpus_verified": [1],
+    "modes": [{"mode":"uml-ptrace","isolation_grade":"trusted","ncpus_verified":[1]}],
+    "static_release_compliant": true
+  },
+  "uml-smp": {
+    "cpu_isa_level": "x86-64-v1",
+    "mode": "uml-ptrace",
+    "isolation_grade": "trusted",
+    "ncpus_verified": [],
+    "modes": [
+      {"mode":"uml-ptrace","isolation_grade":"trusted","ncpus_verified":[]},
+      {"mode":"uml-seccomp","isolation_grade":"trusted","ncpus_verified":[2,4]}
+    ],
+    "static_release_compliant": true
+  },
+  "uml-smp-bbr3": {
+    "cpu_isa_level": "x86-64-v1",
+    "mode": "uml-ptrace",
+    "isolation_grade": "trusted",
+    "ncpus_verified": [],
+    "modes": [
+      {"mode":"uml-ptrace","isolation_grade":"trusted","ncpus_verified":[]},
+      {"mode":"uml-seccomp","isolation_grade":"trusted","ncpus_verified":[2]}
+    ],
+    "static_release_compliant": true
+  },
+  "native-x86_64": {
+    "cpu_isa_level": "x86-64-v1",
+    "mode": "host",
+    "isolation_grade": "none",
+    "ncpus_verified": [],
+    "modes": [
+      {"mode":"host","isolation_grade":"none","ncpus_verified":[]},
+      {"mode":"kvm-guest","isolation_grade":"trusted","ncpus_verified":[]},
+      {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[2]}
+    ],
+    "static_release_compliant": true
+  },
+  "native-arm64": {
+    "cpu_isa_level": "armv8-a",
+    "mode": "host",
+    "isolation_grade": "none",
+    "ncpus_verified": [],
+    "modes": [
+      {"mode":"host","isolation_grade":"none","ncpus_verified":[]},
+      {"mode":"kvm-guest","isolation_grade":"trusted","ncpus_verified":[]},
+      {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[2]}
+    ],
+    "static_release_compliant": true
+  },
+  "pvm-host": {
+    "cpu_isa_level": "x86-64-v1",
+    "mode": "host",
+    "isolation_grade": "none",
+    "ncpus_verified": [],
+    "modes": [{"mode":"host","isolation_grade":"none","ncpus_verified":[]}],
+    "static_release_compliant": true
+  },
+  "pvm-guest": {
+    "cpu_isa_level": "x86-64-v1",
+    "mode": "pvm-guest",
+    "isolation_grade": "trusted",
+    "ncpus_verified": [],
+    "modes": [
+      {"mode":"pvm-guest","isolation_grade":"trusted","ncpus_verified":[]},
+      {"mode":"kvm-guest","isolation_grade":"trusted","ncpus_verified":[]},
+      {"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[2]}
+    ],
+    "static_release_compliant": true
+  },
+  "tcg-arm64": {
+    "cpu_isa_level": "armv8-a",
+    "mode": "tcg-guest",
+    "isolation_grade": "trusted",
+    "ncpus_verified": [2],
+    "modes": [{"mode":"tcg-guest","isolation_grade":"trusted","ncpus_verified":[2]}],
+    "static_release_compliant": true
+  }
+}

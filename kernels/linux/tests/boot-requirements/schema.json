@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "T-085 fixture: candidate boot_requirements on a bootable Linux kernel",
+  "description": "Test overlay for a manifest that has the field, not a release schema or a complete manifest validator.",
+  "type": "object",
+  "required": ["schema","target","arch","files","vcpus_max","boot_requirements"],
+  "not": {"anyOf":[{"required":["kind"]},{"required":["version"]}]},
+  "properties": {
+    "schema": {"const":"podos-artifact-1"},
+    "files": {
+      "type": "array",
+      "contains": {"type":"object","required":["role"],"properties":{"role":{"const":"kernel"}}},
+      "minContains": 1,
+      "maxContains": 1
+    },
+    "vcpus_max": {"type":"integer","minimum":1},
+    "boot_requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu_isa_level": {"type":"string"},
+        "mode": {"$ref":"#/$defs/mode"},
+        "isolation_grade": {"$ref":"#/$defs/grade"},
+        "ncpus_verified": {"$ref":"#/$defs/counts"},
+        "modes": {"type":"array","minItems":1,"items":{"$ref":"#/$defs/perMode"}},
+        "static_release_compliant": {"type":"boolean"}
+      },
+      "required": ["cpu_isa_level","mode","isolation_grade","ncpus_verified","modes","static_release_compliant"]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "arch": {"const":"um"},
+        "target": {"enum":["uml","uml-smp","uml-smp-bbr3"]},
+        "boot_requirements": {"properties":{"cpu_isa_level":{"const":"x86-64-v1"}}}
+      }
+    },
+    {
+      "properties": {
+        "arch": {"const":"x86"},
+        "target": {"enum":["native-x86_64","pvm-host","pvm-guest"]},
+        "boot_requirements": {"properties":{"cpu_isa_level":{"const":"x86-64-v1"}}}
+      }
+    },
+    {
+      "properties": {
+        "arch": {"const":"arm64"},
+        "target": {"enum":["native-arm64","tcg-arm64"]},
+        "boot_requirements": {"properties":{"cpu_isa_level":{"const":"armv8-a"}}}
+      }
+    }
+  ],
+  "$defs": {
+    "mode": {"enum":["host","kvm-guest","pvm-guest","tcg-guest","uml-ptrace","uml-seccomp"]},
+    "grade": {"enum":["untrusted","trusted","none"]},
+    "counts": {"type":"array","items":{"type":"integer","minimum":1},"uniqueItems":true},
+    "perMode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"$ref":"#/$defs/mode"},
+        "isolation_grade": {"$ref":"#/$defs/grade"},
+        "ncpus_verified": {"$ref":"#/$defs/counts"}
+      },
+      "required": ["mode","isolation_grade","ncpus_verified"]
+    }
+  }
+}
