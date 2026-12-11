@@ -1,0 +1,106 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: ubd: a small pipe buffer as a test aid, and a counter of requeued requests
+
+ubd_submit_request() writes each request to the I/O thread through a
+non-blocking socket pair. When the write fails (EAGAIN: the send buffer
+is full), it frees the request, and blk-mq sends it again later. With
+the default send buffer of a Linux host and a queue depth of 64 this
+path almost never runs, so a defect in it does not show. This patch:
+
+- Adds ubd.pipe_sndbuf=BYTES (a boot option, 0: the default of the
+  host). The I/O thread sets SO_SNDBUF of the kernel end of the socket
+  pair to this value. A small value makes the requeue path run often.
+- Adds the read-only counter /sys/module/ubd/parameters/requeues: the
+  requests that the I/O thread did not take and that blk-mq sends again.
+  Each ubd device has its own lock, so with several devices under load
+  the count can be low by a few.
+
+The patch changes no I/O. Patch 0047 fixes the COW bitmap on the
+requeue path, and its reproducer uses this option.
+
+Reproducer: boot a UML target with "ubd.pipe_sndbuf=1
+ubd0=box.cow,BACKING", write some files, and read
+/sys/module/ubd/parameters/requeues in the guest. The count is above 0.
+---
+ arch/um/drivers/ubd.h      | 2 +-
+ arch/um/drivers/ubd_kern.c | 17 ++++++++++++++++-
+ arch/um/drivers/ubd_user.c | 10 +++++++++-
+ 3 files changed, 26 insertions(+), 3 deletions(-)
+
+--- a/arch/um/drivers/ubd.h
++++ b/arch/um/drivers/ubd.h
+@@ -9,7 +9,7 @@
+ 
+ #include <os.h>
+ 
+-int start_io_thread(struct os_helper_thread **td_out, int *fd_out);
++int start_io_thread(struct os_helper_thread **td_out, int *fd_out, int sndbuf);
+ void *io_thread(void *arg);
+ extern int kernel_fd;
+ 
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -392,6 +392,20 @@ __uml_help(udb_setup,
+ /* Only changed by ubd_init, which is an initcall. */
+ static int thread_fd = -1;
+ 
++/*
++ * ubd.pipe_sndbuf=BYTES: the send buffer of the pipe to the I/O thread
++ * (0: the default of the host). A small buffer is a test aid: the write of
++ * a request to the I/O thread then fails with EAGAIN often, and blk-mq
++ * sends the request again. ubd.requeues counts these requests.
++ */
++static int pipe_sndbuf;
++module_param(pipe_sndbuf, int, 0444);
++MODULE_PARM_DESC(pipe_sndbuf, "send buffer of the I/O thread pipe in bytes, 0: host default (test aid)");
++
++static unsigned long requeues;
++module_param(requeues, ulong, 0444);
++MODULE_PARM_DESC(requeues, "requests that the I/O thread did not take and that blk-mq sends again");
++
+ /* Function to read several request pointers at a time
+ * handling fractional reads if (and as) needed
+ */
+@@ -1110,7 +1124,7 @@ static int __init ubd_driver_init(void)
+ 		/* Letting ubd=sync be like using ubd#s= instead of ubd#= is
+ 		 * enough. So use anyway the io thread. */
+ 	}
+-	err = start_io_thread(&io_td, &thread_fd);
++	err = start_io_thread(&io_td, &thread_fd, pipe_sndbuf);
+ 	if (err < 0) {
+ 		printk(KERN_ERR
+ 		       "ubd : Failed to start I/O thread (errno = %d) - "
+@@ -1279,6 +1293,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+ 	if (ret != sizeof(io_req)) {
+ 		if (ret != -EAGAIN)
+ 			pr_err("write to io thread failed: %d\n", -ret);
++		requeues++;
+ 		kfree(io_req);
+ 	}
+ 	return ret;
+--- a/arch/um/drivers/ubd_user.c
++++ b/arch/um/drivers/ubd_user.c
+@@ -25,7 +25,7 @@
+ 
+ static struct pollfd kernel_pollfd;
+ 
+-int start_io_thread(struct os_helper_thread **td_out, int *fd_out)
++int start_io_thread(struct os_helper_thread **td_out, int *fd_out, int sndbuf)
+ {
+ 	int fds[2], err;
+ 
+@@ -47,6 +47,14 @@ int start_io_thread(struct os_helper_thread **td_out, int *fd_out)
+ 		goto out_close;
+ 	}
+ 
++	/* A test aid (ubd.pipe_sndbuf): the host doubles the value. */
++	if (sndbuf > 0 &&
++	    setsockopt(*fd_out, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf)) < 0) {
++		err = -errno;
++		printk("start_io_thread - cannot set the send buffer, err = %d\n", -err);
++		goto out_close;
++	}
++
+ 	err = os_run_helper_thread(td_out, io_thread, NULL);
+ 	if (err < 0) {
+ 		printk("%s - failed to run helper thread, err = %d\n",

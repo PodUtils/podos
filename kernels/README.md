@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043` and `0044` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` and `0047` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0046` and `0047` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -512,6 +512,45 @@ syncs and powers off. If the power-off does not end in 30 s, UML kills
 its stubs and exits with code 1. A second signal of the same number ends
 UML at once. SIGHUP is ignored. Releases before T-059 hang or panic on
 SIGTERM with SMP: stop them with SIGKILL or a `poweroff` in the guest.
+
+## The COW file of a UML disk
+
+`ubd0=COW,BACKING` opens `BACKING` read-only and writes each change of
+the guest to `COW`. The kernel makes `COW` (version 3) at the first boot:
+
+| Part | Offset | Content |
+| --- | --- | --- |
+| Header | 0 | `struct cow_header_v3`, 4128 bytes, big-endian: magic `0x4f4f4f4d`, version 3, the `mtime` (u32) and the size (u64) of `BACKING`, the sector size (512), the alignment (4096), the format, the path of `BACKING` |
+| Bitmap | 4128 rounded up to the alignment (8192) | one bit for each sector of `BACKING`, bit `s % 8` of byte `s / 8`: set means the sector is in `COW` |
+| Data | the end of the bitmap rounded up to the alignment | sector `s` at data offset plus `s * 512`; a sparse file |
+
+* The bitmap on disk is the truth for the next boot. The running kernel
+  reads the bitmap one time and then uses its copy in memory. A sector
+  with data in `COW` and a clear bit on disk reads correctly until the
+  power-off, and from `BACKING` after it. ext4 then finds checksum errors.
+  Patch `linux-7.3.7/0047` (T-086) fixes the three paths that left bits
+  clear on disk: a request that the I/O thread did not take, a failed
+  write, and the offset of a read segment (GitHub #45).
+* A `COW` is valid only against the same bytes of `BACKING`. The kernel
+  compares the `mtime` and the size in the header with `BACKING` and
+  refuses a difference. A changed `BACKING` with the same `mtime` and size
+  is not found. GitHub #46 covers the move of a `COW` between hosts.
+* Check a `COW` after a power-off, before the next boot:
+
+```sh
+python3 -I kernels/linux/boot/cowcheck.py box.cow   # exit 0: "bad=0"; exit 1: bad blocks
+```
+
+  `cowcheck.py` counts each allocated, non-zero 4 KiB block of the data
+  whose 8 sector bits are not all set. It cannot see a block of zeros. To
+  check the file system, merge `COW` into a copy of `BACKING`
+  (`uml_moo`, or a copy of each set sector) and run `e2fsck -fn` on it.
+* Test aids of patch `0046`: the boot option `ubd.pipe_sndbuf=BYTES` makes
+  the send buffer of the pipe to the I/O thread small, so that the
+  requeue path runs. `/sys/module/ubd/parameters/requeues` counts the
+  requests that blk-mq sent again, and `cow_unmapped` (patch `0047`) the
+  writes whose new bits were cleared again. The COW check of the boot
+  check is T-087.
 
 ## The network of a UML kernel
 
