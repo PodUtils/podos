@@ -19,6 +19,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -339,6 +340,11 @@ def main():
     if failed:
         print(f"manifests-test: {len(failed)} cases failed")
         sys.exit(1)
+    # Keep the boot metadata suites in the existing manifests gate, without
+    # coupling other independent check.sh hooks to their order.
+    for suite in ("test_contract.py", "test_preview.py"):
+        path = os.path.join(ROOT, "kernels/linux/tests/boot-requirements", suite)
+        subprocess.run([sys.executable, "-I", path], check=True)
     print("manifests-test: pass")
 
 
