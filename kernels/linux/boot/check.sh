@@ -36,7 +36,7 @@
 # (patch 0039, stubfilter-seccomp.c). Without STUB_SRC the check skips
 # that test.
 # The coverage checks of a UML target (T-071; cover.c, cover.sh): splits
-# of huge pages, swap and zswap with THP on a second ubd (swap.img), and
+# of huge pages, a fault on a mapped FUSE file, swap and zswap on a second ubd, and
 # a burst of forks, after which the host counts the stub processes. For
 # uml-smp a second, short boot runs with ncpus=4 (not with ncpus= or
 # seccomp=off in UML_EXTRA, or with UML_SMP4=off).
@@ -115,7 +115,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/cover.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -155,11 +155,11 @@ uml*)
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
 	rm -rf "$dir/freerep" && mkdir -p "$dir/freerep"
 	echo "freerep 256 $dir/freerep 30" >>"$dir/root/checks"
-	# T-071 (cover.c): splits of huge pages; 192 MiB of THP memory under a
+	# T-071 (cover.c, fusemap.c): a FUSE file fault; splits of huge pages; 192 MiB of THP memory under a
 	# memory.max of 64 MiB with swap on the second ubd; 64 forks, then
 	# the host counts the stubs (cover.sh).
 	rm -f "$dir/swap.img" && truncate -s 256M "$dir/swap.img"
-	printf '%s\n' "thpsplit" "swapthp /dev/ubdb 192 64" "forkburst 64 1500" >>"$dir/root/checks"
+	printf '%s\n' "fusemap" "thpsplit" "swapthp /dev/ubdb 192 64" "forkburst 64 1500" >>"$dir/root/checks"
 	# maplimit (T-064): 4096 scattered guest pages more than the host
 	# vm.max_map_count allows must make progress in UML_MAPLIMIT_S
 	# seconds. A host limit above 80000 needs more memory than the guest
