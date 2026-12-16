@@ -1,0 +1,35 @@
+# Measure a pinned release with the test code of this pull request.
+name: uml-getcpu
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/uml-getcpu.yml'
+      - 'kernels/tests/getcpu/**'
+permissions:
+  contents: read
+concurrency:
+  group: uml-getcpu-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check the report and the CPU lookup
+        run: |
+          set -eu
+          python3 -I kernels/tests/getcpu/report_test.py
+          d=$RUNNER_TEMP/getcpu
+          mkdir "$d"
+          tag=podos-20261209-20df62d
+          curl -qfsSL --retry 3 --max-time 90 -o "$d/linux" \
+            "https://github.com/PodUtils/podos/releases/download/$tag/uml-smp-linux"
+          echo "15a0329c4bfdff453ced0f9211f03fcc274a2631afe949413ea982cef9eb9957  $d/linux" | sha256sum -c -
+          chmod 700 "$d/linux"
+          bash kernels/tests/getcpu/run.sh "$d/linux" "$d/results"
+          cat "$d/results/kernel-and-probe.sha256" "$d/results/stale.log"
+          grep '^getcpu:' "$d/results/guest-2.log"
