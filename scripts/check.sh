@@ -13,8 +13,8 @@
 #   kernel   the podos fragments of each kernel target set each NAME=y
 #            rule of kernels/linux/builtin.list, and no file but Markdown
 #            sets zswap.zpool or ipv6.disable on a command line
-#   manifests  the table tests of the release manifests
-#            (scripts/manifests-test.py: image manifests, set descriptors)
+#   manifests  the table tests: the release manifests, the UML trust
+#            note, the UML base and checkpoint tools, the vDSO clock fixture
 #   seed     the table tests of the machine seed (images/boot/seed-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
 #   boot     /init of the boot check (kernels/linux/boot/check.sh) builds with
@@ -104,10 +104,18 @@ check_kernel() {
 	[ -z "$out" ] || { echo "$out" | sed 's/^/check: a command line option that podos does not use: /' >&2; fail=1; }
 }
 
+# The table tests in Python: each uses only files that it makes. The
+# fixture of vdso-elapsed.h (the clock check of bench.c) needs a host cc.
 check_manifests() {
-	python3 -I scripts/uml-trust-test.py || bad "the UML trust contract failed"
-	python3 -I scripts/manifests-test.py >/dev/null || bad "the table tests of the manifests failed (scripts/manifests-test.py)"
-	python3 -I images/boot/uml-base-test.py || bad "the UML base preparation tests failed"
+	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
+		kernels/checkpoint/test.py; do
+		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
+	done
+	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }
+	tmp=$(mktemp -d) || { bad "manifests: no temporary directory"; return; }
+	{ cc -std=c11 -Wall -Wextra -Werror kernels/linux/boot/tests/vdso-elapsed.c -o "$tmp/t" && "$tmp/t"; } >"$tmp/log" 2>&1 ||
+		{ cat "$tmp/log" >&2; bad "the vDSO clock fixture failed (kernels/linux/boot/tests/vdso-elapsed.c)"; }
+	rm -rf "$tmp"
 }
 
 check_seed() {

@@ -222,6 +222,8 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   same through both. At each end, two system calls bracket one vDSO read.
   The check uses the narrowest of three samples at each end. It fails if
   the samples cannot prove both 0.5 s elapsed and agreement within 1 ms.
+  `linux/boot/tests/vdso-fast.sh KERNEL NEW_DIR` repeats only this check in
+  three boots with the host clock.
 * `idle 1500`: `/init` prints a line and sleeps 1.5 s. Meanwhile
   `check.sh` lists the FDs of each stub process (`uml-userspace`, a
   child of the UML process) three times into `stubfd.txt`. For `uml`
