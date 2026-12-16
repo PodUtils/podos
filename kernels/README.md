@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` and `0047` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0046` and `0047` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044` and `0046` to `0048` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` and `0046` to `0048` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -535,6 +535,13 @@ thread on CPU 1 against THP collapses, compactions, forks, frees and
 before these patches lose writes of multi-threaded guest programs on
 `uml-smp` under memory compaction or THP collapse: run such programs on
 `ncpus=1` there.
+
+Each UML target also carries `0048` (T-096): the sync of the host mappings
+takes its mark out of a page table entry with an atomic operation. Before
+it, a plain store could put an entry back that another CPU had just
+changed. The check `unmap2` (`boot/unmap2.c`) unmaps a file range while
+another thread gives memory back: the range must then give SIGSEGV, and
+private memory that is mapped there must stay.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with

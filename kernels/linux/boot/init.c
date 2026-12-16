@@ -16,6 +16,7 @@
 // never fails) or "maplimit PAGES S" (scattered pages past the host
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
+// or "unmap2 S" (two threads unmap at once: unmap2.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
@@ -65,6 +66,7 @@ int sigbus_check(void);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
+int unmap2_check(int secs);
 int freerep_check(long mib, const char *dir, int secs);
 int fusemap_check(void);
 int thpsplit_check(void);
@@ -381,6 +383,8 @@ static int list_check(void)
 			ok = !forkburst_check(pages, ms);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
+		else if (sscanf(line, "unmap2 %d", &ms) == 1)
+			ok = !unmap2_check(ms);
 		else if (sscanf(line, "noarg %255s", a) == 1)
 			ok = !noarg_check(a);
 		else if (sscanf(line, "reboot %255s", a) == 1)

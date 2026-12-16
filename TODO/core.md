@@ -7164,7 +7164,7 @@ is for use only after its author releases it with these fixes.
 ## Approach
 
 1. Split the series into patches with one behaviour each
-   (`kernels/linux/patches/linux-7.3.7/inproc/`).
+   (the directory `inproc` beside the other patches).
 2. The target `uml-inproc` with the pinned clang, and a fragment `vm.config`
    with what Docker, Incus, kind and snap need.
 3. The boot checks of `uml-smp` that fit, and the memory tests: two unmaps
@@ -7179,41 +7179,43 @@ kernels/linux/build.sh uml-inproc all
 vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 ```
 
-# T-096: flush_tlb_mm() of UML does not reach a range that two threads unmap at once
+# T-096: The TLB sync of UML can undo a change of a page table entry
 
 **Source:** The review of T-095 (2026-12-16)
 **Category:** defect
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
-`tlb_finish_mmu()` calls `flush_tlb_mm()` when two threads change the page
-tables of one MM at the same time. `flush_tlb_mm()` of `arch/um` marks the
-VMAs that exist. The range that one thread has just unmapped belongs to no
-VMA, so the host mapping of its pages stays in the stub, and the kernel
-frees the pages. A program that touches the unmapped range then reads or
-writes memory of another program, and gets no SIGSEGV.
+`um_tlb_sync()` read an entry, changed the host mapping and wrote the entry
+back without `_PAGE_NEEDSYNC`, with a plain store and without the lock of
+the page table. Another CPU can change the entry between the two. The write
+then puts the old entry back: the page table points to a page that is free,
+or a new page table is lost.
 
 ## Premise
 
-Read in `arch/um/kernel/tlb.c` and `mm/mmu_gather.c` of 7.3.7. In the
-in-process kernel (T-095) the same code loses private memory; a test shows
-it there in each run. Not yet shown on `uml-smp`.
+Read in `arch/um/kernel/tlb.c` with the patches of `uml-smp`. Not shown: the
+window is some ns, and `tlbsmp` did not meet it. The lost result of T-092
+can have this cause.
+
+A second fault of the review is not here: in `uml-inproc`, `flush_tlb_mm()`
+leaves out a range that two threads unmap at once, and private memory is
+lost. The check `unmap2` shows it there in each run. In `uml-smp` the first
+flush of the unmap covers the pages (`tlb_end_vma()`), and the check passes
+on the release `podos-20261209-20df62d` without a patch.
 
 ## Approach
 
-1. Mark the whole user address space in one call. The walk skips empty
-   upper entries.
-2. Clear `_PAGE_NEEDSYNC` in the upper entries with an atomic operation:
-   another CPU can put a page table there at that moment.
-3. A check in the boot check: two threads unmap at once, then the first
-   touches its old range and must get SIGSEGV.
+1. Patch 0048: read the entry one time, take the mark out with `cmpxchg()`,
+   and with an atomic `and` in an upper entry.
+2. The check `unmap2` in the boot check of each SMP target.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-smp all   # the new check fails without the patch
+kernels/linux/build.sh uml-smp all   # tlbsmp and unmap2 pass
 ```

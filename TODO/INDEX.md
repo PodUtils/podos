@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 18 open, 20 partial, 0 blocked, 58 done.**
+**96 entries: 17 open, 21 partial, 0 blocked, 58 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 3 | 4 | 0 | 24 | 31 |
+| P1 | 2 | 5 | 0 | 24 | 31 |
 | P2 | 6 | 9 | 0 | 28 | 43 |
 | P3 | 9 | 7 | 0 | 6 | 22 |
-| **All** | 18 | 20 | 0 | 58 | 96 |
+| **All** | 17 | 21 | 0 | 58 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -135,4 +135,4 @@ There is no `XL`: split larger work into two entries.
 | [T-093](core.md) | P2 | S | M1 | defect | open | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | open | uml-inproc: the guest kernel in the process of its guest |
-| [T-096](core.md) | P1 | S | M1 | defect | open | flush_tlb_mm() of UML does not reach a range that two threads unmap at once |
+| [T-096](core.md) | P1 | S | M1 | defect | partial | The TLB sync of UML can undo a change of a page table entry |

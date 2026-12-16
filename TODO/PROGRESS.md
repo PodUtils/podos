@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 96 entries: 18 open, 20 partial, 0 blocked, 58 done.
+`TODO/INDEX.md` holds 96 entries: 17 open, 21 partial, 0 blocked, 58 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -52,7 +52,8 @@ each sibling issue addressed to podos, with its state.
    (`vm/`): the Ubuntu disk and passt.
 2. T-095 (P1, M1): The kernel target `uml-inproc`. It waits for the release
    of its author for use; the split and the checks do not wait.
-3. T-096 (P1, M1): `flush_tlb_mm()` of UML and two unmaps at once.
+3. T-096 (P1, M1, partial): The TLB sync of UML can undo a change of a page
+   table entry (patch 0048).
 4. T-086 (P1, M1, partial): The ubd COW bitmap (GitHub #45, patches
    0046 and 0047). A release proves it.
 5. T-087 (P2, M1): A COW check in the UML boot checks (GitHub #45, ask 4).
