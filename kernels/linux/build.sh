@@ -229,6 +229,8 @@ step_dist() {
 		fi
 	done
 	cp "$kout/.config" "$out/config"
+	# Other files of the build that a host needs (EXTRA_DIST of the target).
+	for i in ${EXTRA_DIST:-}; do cp "$kout/$i" "$out/${i##*/}"; done
 	# The numbers of the bench of a UML boot check (boot/check.sh).
 	[ ! -f "$work/boot/$target/bench.txt" ] || cp "$work/boot/$target/bench.txt" "$out/bench.txt"
 	for i in ${STATIC_IMAGES:-}; do

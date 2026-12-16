@@ -7,7 +7,7 @@ container of a hosted notebook.
 
 | Part | Asset | Source |
 | --- | --- | --- |
-| the kernel | `uml-smp-linux` (`kernels/README.md`) | `kernels/linux/` |
+| the kernel | `uml-inproc-linux` when its target is not on hold, else `uml-smp-linux` of a podos release (`kernels/README.md`) | `kernels/linux/` |
 | the disk | `ubuntu-vm-amd64.ext4.zst` | `vm/image/` |
 | the network | `passt-linux-amd64`, `passt-linux-arm64` | `vm/passt/` |
 
@@ -51,8 +51,8 @@ Zig). Two builds give the same bytes.
 Ubuntu 24.04 server from a pinned point in time of `snapshot.ubuntu.com`
 (`pin.env`, `packages.list`), with Docker, Tailscale and Node.js from their
 own archives, each package pinned by SHA-256. One ext4 file system with no
-partition table, 8 GiB, sparse; `resize2fs` makes it larger. Two builds give
-the same ext4. `ubuntu-vm-amd64-artifact.json` holds the SHA-256, the size
+partition table, 8 GiB, sparse; `resize2fs` makes it larger. Two builds with
+the same `mke2fs` give the same ext4. `ubuntu-vm-amd64-artifact.json` holds the SHA-256, the size
 and the mtime of the unpacked disk: a COW file is valid against exactly
 these bytes.
 

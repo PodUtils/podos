@@ -41,3 +41,8 @@ apt-get clean
 : >/etc/machine-id
 # The day of the last change of each password: the day of the build else.
 sed -i -E "s/^([^:]*:[^:]*):[0-9]*:/\1:$((SOURCE_DATE_EPOCH / 86400)):/" /etc/shadow
+
+# update-info-dir takes the info files in the order of the directory, which
+# differs between two build hosts. Take them in the order of their names.
+rm -f /usr/share/info/dir /usr/share/info/dir.old
+for f in /usr/share/info/*.info.gz; do install-info "$f" /usr/share/info/dir; done

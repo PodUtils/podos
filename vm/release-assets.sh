@@ -13,6 +13,8 @@ mkdir -p "$out"
 for f in "$in"/vm-*/*; do
 	b=${f##*/}
 	[ "$b" != SHA256SUMS ] || continue
+	# The kernel has the names of a full release: TARGET-NAME.
+	case "$f" in "$in"/vm-kernel/*) b="uml-inproc-$b" ;; esac
 	# The source of passt comes from each architecture: the same bytes.
 	if [ -e "$out/$b" ]; then cmp -s "$f" "$out/$b" || { echo "vm assets: $b differs between two builds" >&2; exit 1; }; fi
 	cp "$f" "$out/$b"
@@ -27,7 +29,13 @@ done
 	echo "* \`ubuntu-vm-amd64.ext4.zst\`: the root disk, Ubuntu 24.04 server with Docker, Podman, Tailscale and Node.js. Unpack it with \`zstd -d --long=27\`. It holds no key, no machine id and no state of any machine (vm/image/audit.sh)."
 	echo "* \`passt-linux-ARCH\`: its network, one static program, with the patches of vm/passt/patches. \`passt-*.tar.xz\` is its source."
 	echo
-	echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
+	if [ -f "$out/uml-inproc-linux" ]; then
+		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc)."
+		echo
+		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
+	else
+		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
+	fi
 	echo
 	echo '```text'
 	cat "$out/SHA256SUMS"
