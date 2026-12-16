@@ -1,0 +1,102 @@
+# vm/
+
+The parts of a VM that is an ordinary process. It needs no `/dev/kvm`, no
+root, no namespace, no tap and no capability: a UML kernel, one disk and one
+network program. It is for hosts that refuse all of these, such as a
+container of a hosted notebook.
+
+| Part | Asset | Source |
+| --- | --- | --- |
+| the kernel | `uml-smp-linux` (`kernels/README.md`) | `kernels/linux/` |
+| the disk | `ubuntu-vm-amd64.ext4.zst` | `vm/image/` |
+| the network | `passt-linux-amd64`, `passt-linux-arm64` | `vm/passt/` |
+
+`.github/workflows/vm.yml` builds the disk and the network program, boots
+them together (`vm/boot/check.sh`) and, with the input `release`, publishes
+the release `vm-DATE-SHA` with `SHA256SUMS` and its signature. The asset
+names do not change: a consumer pins a tag and the sums.
+
+## Use
+
+```sh
+zstd -d --long=27 ubuntu-vm-amd64.ext4.zst -o disk && truncate -s 100G disk && e2fsck -fp disk; resize2fs disk
+passt-linux-amd64 -f -s net.sock --seqpacket --no-namespaces --fence -4 -a 192.168.127.2 -n 255.255.255.0 \
+  -g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t 127.0.0.1/2022:22 &
+uml-smp-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
+  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs=$PWD podos.hostseed=/seed
+ssh -p 2022 agent@127.0.0.1
+```
+
+`seed/authorized_keys` must hold a key: the image has no password and no key.
+
+## The network program (`vm/passt/`)
+
+passt turns the frames of the guest into sockets of the host. The patches of
+`vm/passt/patches/` add what a UML guest on a locked-down host needs:
+
+| Patch | What |
+| --- | --- |
+| `0001` | `--seqpacket`: one frame for each message, as the vector driver of UML sends them (`transport=bess`) |
+| `0002` | `--no-namespaces`: run where `unshare()` is refused. The seccomp filter and the drop of all capabilities stay |
+| `0003` | `traceroute -I`: the TTL of an echo request, and the ICMP errors of the routers |
+| `0004` | a reset acknowledges the SYN, so that a refused connection ends at once |
+| `0005` | `--fence`: no way to private, shared, link-local, loopback and multicast addresses. Only the resolver of `--dns-forward` answers |
+
+`vm/passt/check.py PASST` plays the guest and checks these cases, with no
+network and no privilege. The program is one static file (musl, the pinned
+Zig). Two builds give the same bytes.
+
+## The disk (`vm/image/`)
+
+Ubuntu 24.04 server from a pinned point in time of `snapshot.ubuntu.com`
+(`pin.env`, `packages.list`), with Docker, Tailscale and Node.js from their
+own archives, each package pinned by SHA-256. One ext4 file system with no
+partition table, 8 GiB, sparse; `resize2fs` makes it larger. Two builds give
+the same ext4. `ubuntu-vm-amd64-artifact.json` holds the SHA-256, the size
+and the mtime of the unpacked disk: a COW file is valid against exactly
+these bytes.
+
+* The account is `agent` (uid 1000, sudo without a password, the group
+  `docker`). Passwords are off. OpenSSH listens on 22 and 8022.
+* The network is fixed: `192.168.127.2/24` behind `192.168.127.1`, for the
+  interface with the MAC address `5a:94:ef:e4:0c:ee`. There is no DHCP.
+* `/etc/fstab` sets no `barrier=`: the host chooses with `rootflags=`. With
+  `barrier=0` a flush of the guest does not wait for the disk of the host.
+  Then a crash of the host, not of the guest, can damage the file system.
+* Docker asks `mirror.gcr.io` before Docker Hub (`/etc/docker/daemon.json`).
+* No unattended upgrade and no package timer runs.
+
+`vm/image/audit.sh` stops the build when the root holds an SSH key, a
+machine id, a password, a log, a token, a tailnet address, or state of
+Tailscale, Docker, containerd or snapd. It looks at each file that no
+package brought and at each file that the build changed. `AUDIT_WORDS`
+names a file of words that must not occur either.
+
+### The seed
+
+`podos.hostseed=DIR` on the kernel command line names a directory of the
+host (below `hostfs=`). `/usr/lib/podos/vm-seed` reads it at each boot,
+before the network and SSH. Only `rw/` is written. Each file is optional.
+
+| File | What |
+| --- | --- |
+| `hostname` | the name of the machine |
+| `authorized_keys` | each line is added one time for root and agent |
+| `mounts` | lines `DIRECTORY PLACE`: hostfs mounts of the host |
+| `mirror` | the package mirror, one time for each machine |
+| `modules/modules.builtin*` | what is built into the kernel, so that `modprobe NAME` succeeds |
+| `rw/ts-key` | a Tailscale key: the machine joins the tailnet, then deletes the file |
+| `rw/tailnet-ip` | written: the address on the tailnet |
+| `rw/alive` | written every 10 s: a supervisor can restart a machine that hangs |
+| `rw/end` | written last in a shutdown: `reboot`, `poweroff` or `halt` |
+
+`colab.seed=DIR`, `colab-firstboot` and `colab-tailnet.service` are other
+names of the same, for a supervisor that uses them.
+
+## The boot test (`vm/boot/`)
+
+`check.sh KERNEL PASST IMAGE WORKDIR` boots the machine as uid 1000 with no
+capability and logs in with SSH. `guest.sh` checks in the guest: systemd with
+no failed unit, the seed, the capabilities of files, DNS, HTTPS, the fence,
+Docker and Podman with an image made in the guest, a compiler, Python and
+Node.js. Then the machine powers off, and the host checks its file system.

@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 4 Dec 2026 23:54:33 +0000
+Subject: [PATCH] passt: --no-namespaces: run where unshare() is refused
+
+A container host can refuse each new namespace. With --no-namespaces passt
+makes none. Its seccomp filter and the drop of all capabilities stay.
+---
+ conf.c      |  1 +
+ isolation.c | 10 ++++++++++
+ passt.h     |  2 ++
+ 3 files changed, 13 insertions(+)
+
+diff --git a/conf.c b/conf.c
+index ad1817e..f137f39 100644
+--- a/conf.c
++++ b/conf.c
+@@ -1578,6 +1578,7 @@ void conf(struct ctx *c, int argc, char **argv)
+ 		{"freebind",	no_argument,		&c->freebind,	1 },
+ 		{"no-map-gw",	no_argument,		&no_map_gw,	1 },
+ 		{"seqpacket",	no_argument,		&c->seqpacket,	1 },
++		{"no-namespaces", no_argument,		&c->no_namespaces, 1 },
+ 		{"ipv4-only",	no_argument,		NULL,		'4' },
+ 		{"ipv6-only",	no_argument,		NULL,		'6' },
+ 		{"one-off",	no_argument,		NULL,		'1' },
+diff --git a/isolation.c b/isolation.c
+index 9cd299f..0bb8a24 100644
+--- a/isolation.c
++++ b/isolation.c
+@@ -396,6 +396,9 @@ void isolate_user(const struct ctx *c, uid_t uid, gid_t gid, bool use_userns,
+ {
+ 	uint64_t ns_caps = 0;
+ 
++	if (c->no_namespaces)
++		use_userns = false;
++
+ 	/* First set our UID & GID in the original namespace */
+ 	if (setgroups(0, NULL)) {
+ 		/* If we don't have CAP_SETGID, this will EPERM */
+@@ -499,6 +502,13 @@ int isolate_prefork(struct ctx *c)
+ 	if (!c->foreground || c->mode != MODE_PASTA)
+ 		flags |= CLONE_NEWPID;
+ 
++	if (c->no_namespaces) {	/* refused there anyway: seccomp and no capabilities */
++		conf_resolv_watch(c);
++		clamp_caps();
++		drop_caps_ep_except(0);
++		return 0;
++	}
++
+ 	if (unshare(flags)) {
+ 		err_perror("Failed to detach isolating namespaces");
+ 		return -errno;
+diff --git a/passt.h b/passt.h
+index 0e8527f..ca2ceec 100644
+--- a/passt.h
++++ b/passt.h
+@@ -241,6 +241,7 @@ struct ip6_ctx {
+  * @freebind:		Allow binding of non-local addresses for forwarding
+  * @chroot_fallback:	Use chroot() in case pivot_root() fails
+  * @seqpacket:		Guest on SOCK_SEQPACKET: one frame per message, no length
++ * @no_namespaces:	Run where unshare() is refused, with seccomp and no caps
+  * @low_wmem:		Low probed net.core.wmem_max
+  * @low_rmem:		Low probed net.core.rmem_max
+  * @no_bindtodevice:	Unprivileged SO_BINDTODEVICE not available
+@@ -334,6 +335,7 @@ struct ctx {
+ 	int freebind;
+ 	bool chroot_fallback;
+ 	int seqpacket;
++	int no_namespaces;
+ 
+ 	int low_wmem;
+ 	int low_rmem;

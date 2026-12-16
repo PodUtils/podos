@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 4 Dec 2026 23:54:33 +0000
+Subject: [PATCH] tcp: count SYN and FIN in the ACK number of a reset
+
+The reset for a segment that belongs to no connection acknowledged only the
+data of the segment. For a SYN the number was one too low, the guest took
+the reset for an old one, and a refused connection timed out.
+---
+ tcp.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/tcp.c b/tcp.c
+index 5dca2b1..9bdc103 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2289,7 +2289,10 @@ static void tcp_rst_no_conn(const struct ctx *c, int af,
+ 		rsth->seq = th->ack_seq;
+ 	} else {
+ 		size_t dlen = l4len - th->doff * 4UL;
+-		uint32_t ack = ntohl(th->seq) + dlen;
++		/* SYN and FIN take a sequence number, too: without it the
++		 * other side takes our RST for an old one
++		 */
++		uint32_t ack = ntohl(th->seq) + dlen + th->syn + th->fin;
+ 
+ 		rsth->ack_seq = htonl(ack);
+ 		rsth->ack = 1;

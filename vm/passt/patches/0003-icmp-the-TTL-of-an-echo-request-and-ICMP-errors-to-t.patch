@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 4 Dec 2026 23:54:33 +0000
+Subject: [PATCH] icmp: the TTL of an echo request, and ICMP errors to the
+ guest
+
+traceroute -I needs both. passt sets the TTL of the guest's packet on the
+ping socket, and gives the guest the ICMP errors that the host got for it
+(IP_RECVERR).
+---
+ icmp.c      | 100 +++++++++++++++++++++++++++++++++++++++++++++++++++-
+ icmp.h      |   1 +
+ icmp_flow.h |   1 +
+ tap.c       |   4 +--
+ 4 files changed, 103 insertions(+), 3 deletions(-)
+
+diff --git a/icmp.c b/icmp.c
+index aeeb039..3a8a8d1 100644
+--- a/icmp.c
++++ b/icmp.c
+@@ -17,6 +17,7 @@
+ #include <net/if.h>
+ #include <netinet/ip.h>
+ #include <netinet/ip_icmp.h>
++#include <linux/errqueue.h>
+ #include <stdio.h>
+ #include <limits.h>
+ #include <stdint.h>
+@@ -62,6 +63,79 @@ static struct icmp_ping_flow *ping_at_sidx(flow_sidx_t sidx)
+ 	return &flow->ping;
+ }
+ 
++/**
++ * icmp_sock_error() - Pass ICMP errors about our echo requests to the guest
++ * @c:		Execution context
++ * @s:		Ping socket
++ * @pingf:	Ping flow of this socket
++ *
++ * Return: number of errors read from the queue
++ *
++ * #syscalls recvmsg setsockopt
++ */
++static int icmp_sock_error(const struct ctx *c, int s,
++			   const struct icmp_ping_flow *pingf)
++{
++	const struct flowside *ini = &pingf->f.side[INISIDE];
++	const struct in_addr *dst = inany_v4(&ini->oaddr);
++	const struct in_addr *guest = inany_v4(&ini->eaddr);
++	struct {
++		struct icmphdr icmp4h;
++		struct iphdr ip4h;
++		char data[548];
++	} __attribute__((packed, aligned(__alignof__(max_align_t)))) msg;
++	int count = 0;
++
++	if (!dst || !guest)
++		return 0;
++
++	while (1) {
++		char ctl[CMSG_SPACE(sizeof(struct sock_extended_err) +
++				    sizeof(struct sockaddr_in6)) + 64];
++		struct iovec iov = { msg.data, sizeof(msg.data) };
++		struct msghdr mh = {
++			.msg_iov = &iov, .msg_iovlen = 1,
++			.msg_control = ctl, .msg_controllen = sizeof(ctl),
++		};
++		const struct sock_extended_err *ee = NULL;
++		const struct sockaddr_in *from;
++		struct cmsghdr *h;
++		ssize_t n;
++
++		n = recvmsg(s, &mh, MSG_ERRQUEUE | MSG_DONTWAIT);
++		if (n < 0)
++			return count;
++		count++;
++
++		for (h = CMSG_FIRSTHDR(&mh); h; h = CMSG_NXTHDR(&mh, h)) {
++			if (h->cmsg_level == IPPROTO_IP &&
++			    h->cmsg_type == IP_RECVERR)
++				ee = (void *)CMSG_DATA(h);
++		}
++
++		if (!ee || ee->ee_origin != SO_EE_ORIGIN_ICMP ||
++		    (size_t)n < sizeof(struct icmphdr))
++			continue;
++
++		from = (const void *)SO_EE_OFFENDER(ee);
++		if (from->sin_family != AF_INET)
++			continue;
++
++		memset(&msg.icmp4h, 0, sizeof(msg.icmp4h));
++		msg.icmp4h.type = ee->ee_type;
++		msg.icmp4h.code = ee->ee_code;
++		if (ee->ee_type == ICMP_DEST_UNREACH &&
++		    ee->ee_code == ICMP_FRAG_NEEDED)
++			msg.icmp4h.un.frag.mtu = htons(ee->ee_info);
++
++		tap_push_ip4h(&msg.ip4h, *guest, *dst, n, IPPROTO_ICMP);
++		((struct icmphdr *)msg.data)->un.echo.id = htons(ini->eport);
++		tap_icmp4_send(c, from->sin_addr, *guest, &msg,
++			       pingf->f.tap_omac,
++			       sizeof(msg) - sizeof(msg.data) + n);
++	}
++}
++
+ /**
+  * icmp_sock_handler() - Handle new data from ICMP or ICMPv6 socket
+  * @c:		Execution context
+@@ -86,6 +160,12 @@ void icmp_sock_handler(const struct ctx *c, union epoll_ref ref,
+ 
+ 	n = recvfrom(ref.fd, buf, sizeof(buf), 0, &sr.sa, &sl);
+ 	if (n < 0) {
++		int e = errno;
++
++		if (icmp_sock_error(c, ref.fd, pingf) || e == EHOSTUNREACH)
++			return;
++
++		errno = e;
+ 		flow_perror_ratelimit(pingf, now, "recvfrom() error");
+ 		return;
+ 	}
+@@ -204,6 +284,7 @@ static struct icmp_ping_flow *icmp_ping_new(const struct ctx *c,
+ 	pingf = FLOW_SET_TYPE(flow, flowtype, ping);
+ 
+ 	pingf->seq = -1;
++	pingf->ttl = 0;
+ 
+ 	pingf->sock = flowside_sock_l4(c, EPOLL_TYPE_PING, PIF_HOST, tgt, false);
+ 
+@@ -217,6 +298,12 @@ static struct icmp_ping_flow *icmp_ping_new(const struct ctx *c,
+ 	if (pingf->sock > FD_REF_MAX)
+ 		goto cancel;
+ 
++	/* For traceroute: what a router on the way says about our packets */
++	if (af == AF_INET &&
++	    setsockopt(pingf->sock, IPPROTO_IP, IP_RECVERR, &((int){ 1 }),
++		       sizeof(int)))
++		debug_perror("ping: no IP_RECVERR");
++
+ 	flow_epollid_set(&pingf->f, EPOLLFD_ID_DEFAULT);
+ 	if (flow_epoll_set(&pingf->f, EPOLL_CTL_ADD, EPOLLIN, pingf->sock,
+ 			   TGTSIDE) < 0) {
+@@ -245,12 +332,14 @@ cancel:
+  * @saddr:	Source address
+  * @daddr:	Destination address
+  * @data:	Single packet with ICMP/ICMPv6 header
++ * @ttl:	TTL or hop limit of the packet
+  * @now:	Current timestamp
+  *
+  * Return: count of consumed packets (always 1, even if malformed)
+  */
+ unsigned int icmp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 			      const void *saddr, const void *daddr,
++			      uint8_t ttl,
+ 			      struct iov_tail *data,
+ 			      const struct timespec *now)
+ {
+@@ -325,7 +414,16 @@ unsigned int icmp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 	msh.msg_controllen = 0;
+ 	msh.msg_flags = 0;
+ 
+-	if (sendmsg(pingf->sock, &msh, MSG_NOSIGNAL) < 0) {
++	if (af == AF_INET && ttl && ttl != pingf->ttl) {
++		if (setsockopt(pingf->sock, IPPROTO_IP, IP_TTL,
++			       &((int){ ttl }), sizeof(int)))
++			debug_perror("ping: no IP_TTL");
++		pingf->ttl = ttl;
++	}
++
++	/* An error about an earlier packet fails this call, too: once more */
++	if (sendmsg(pingf->sock, &msh, MSG_NOSIGNAL) < 0 &&
++	    sendmsg(pingf->sock, &msh, MSG_NOSIGNAL) < 0) {
+ 		flow_warn_perror_ratelimit(pingf, now,
+ 					   "failed to relay request to socket");
+ 	} else {
+diff --git a/icmp.h b/icmp.h
+index 55569c2..dba8241 100644
+--- a/icmp.h
++++ b/icmp.h
+@@ -17,6 +17,7 @@ void icmp_sock_handler(const struct ctx *c, union epoll_ref ref,
+ 		       const struct timespec *now);
+ unsigned int icmp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 			      const void *saddr, const void *daddr,
++			      uint8_t ttl,
+ 			      struct iov_tail *data,
+ 			      const struct timespec *now);
+ void icmp_init(void);
+diff --git a/icmp_flow.h b/icmp_flow.h
+index 3af98be..914f6d3 100644
+--- a/icmp_flow.h
++++ b/icmp_flow.h
+@@ -21,6 +21,7 @@ struct icmp_ping_flow {
+ 	struct flow_common f;
+ 
+ 	int seq;
++	uint8_t ttl;	/* as last set on the socket, 0: not yet */
+ 	int sock;
+ 	time_t ts;
+ };
+diff --git a/tap.c b/tap.c
+index ac6db8b..12dd081 100644
+--- a/tap.c
++++ b/tap.c
+@@ -854,7 +854,7 @@ resume:
+ 			tap_packet_debug(iph, NULL, NULL, 0, NULL, 1);
+ 
+ 			icmp_tap_handler(c, PIF_TAP, AF_INET,
+-					 &iph->saddr, &iph->daddr,
++					 &iph->saddr, &iph->daddr, iph->ttl,
+ 					 &data, now);
+ 			continue;
+ 		}
+@@ -1123,7 +1123,7 @@ resume:
+ 			tap_packet_debug(NULL, ip6h, NULL, proto, NULL, 1);
+ 
+ 			icmp_tap_handler(c, PIF_TAP, AF_INET6,
+-					 saddr, daddr, &data, now);
++					 saddr, daddr, 0, &data, now);
+ 			continue;
+ 		}
+ 

@@ -31,6 +31,18 @@ fetch() {
 	printf '%s\n' "$f"
 }
 
+# ensure_zig DIR: the pinned Zig in DIR/zig.
+ensure_zig() {
+	local t="$1" f version
+	if [ ! -x "$t/zig/zig" ]; then
+		log "Zig $ZIG_VERSION"
+		f="$(fetch "$ZIG_URL" "$ZIG_SHA256")"
+		rm -rf "$t/zig" && mkdir -p "$t/zig"
+		tar -xJf "$f" -C "$t/zig" --strip-components=1
+	fi
+	version=$("$t/zig/zig" version) && [[ $version == "$ZIG_VERSION" ]] || die "expected Zig $ZIG_VERSION in $t/zig" 2
+}
+
 # ensure_tools DIR: clang (LLVM), Zig and Node from the pins, in DIR.
 ensure_tools() {
 	local t="$1" f
@@ -42,12 +54,7 @@ ensure_tools() {
 		# about 9 GB, and no build here needs its libraries or headers.
 		tar -xJf "$f" -C "$t/llvm" --strip-components=1 --wildcards '*/bin/*' '*/lib/clang/*'
 	fi
-	if [ ! -x "$t/zig/zig" ]; then
-		log "Zig $ZIG_VERSION"
-		f="$(fetch "$ZIG_URL" "$ZIG_SHA256")"
-		rm -rf "$t/zig" && mkdir -p "$t/zig"
-		tar -xJf "$f" -C "$t/zig" --strip-components=1
-	fi
+	ensure_zig "$t"
 	if [ ! -x "$t/node/bin/node" ]; then
 		log "Node $NODE_VERSION"
 		f="$(fetch "$NODE_URL" "$NODE_SHA256")"
@@ -61,7 +68,6 @@ ensure_tools() {
 	"clang version $LLVM_VERSION "*) ;;
 	*) die "expected clang $LLVM_VERSION in $t/llvm" 2 ;;
 	esac
-	version=$("$t/zig/zig" version) && [[ $version == "$ZIG_VERSION" ]] || die "expected Zig $ZIG_VERSION in $t/zig" 2
 	version=$("$t/node/bin/node" --version) && [[ $version == "v$NODE_VERSION" ]] || die "expected Node $NODE_VERSION in $t/node" 2
 }
 

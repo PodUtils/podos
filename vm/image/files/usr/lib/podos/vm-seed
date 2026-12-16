@@ -1,0 +1,102 @@
+#!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# The seed of the host (vm/README.md, "The seed"): a directory of the host,
+# read through hostfs. The kernel command line names it:
+# podos.hostseed=DIR (colab.seed=DIR is the same).
+#
+#   vm-seed [boot]   the name, the keys, the mounts, the package mirror;
+#                    the first boot also makes the SSH host keys
+#   vm-seed keys     add the keys of stdin for root and agent
+#   vm-seed tailnet  join the tailnet with rw/ts-key and delete that file
+#   vm-seed alive    write the time to rw/alive every 10 s
+set -uo pipefail
+seed=$(sed -nE 's/.*\b(podos\.hostseed|colab\.seed)=([^ ]*).*/\2/p' /proc/cmdline)
+
+# A key that is there stays, a new one is added one time.
+keys() {
+	local k h
+	while read -r k; do
+		[ -n "$k" ] || continue
+		for h in /root /home/agent; do
+			grep -qxF "$k" "$h/.ssh/authorized_keys" 2>/dev/null && continue
+			install -d -m 700 "$h/.ssh"
+			echo "$k" >>"$h/.ssh/authorized_keys"
+		done
+	done
+	chmod 600 /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys
+	chown -R agent:agent /home/agent/.ssh
+}
+
+boot() {
+	local s=/run/podos-vm-seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
+	mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s" || return 0
+	if [ -s "$s/hostname" ]; then
+		n=$(cat "$s/hostname")
+		[ "$(cat /etc/hostname 2>/dev/null)" = "$n" ] || echo "$n" >/etc/hostname
+		hostname "$n"
+		if ! grep -qE "^127\.0\.1\.1[[:space:]]+$n( |\$)" /etc/hosts; then
+			sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts
+			echo "127.0.1.1 $n" >>/etc/hosts
+		fi
+	fi
+	# What is built into the kernel, so that "modprobe overlay" succeeds.
+	mods=/lib/modules/$(uname -r)
+	if [ -s "$s/modules/modules.builtin" ] && ! cmp -s "$s/modules/modules.builtin" "$mods/modules.builtin"; then
+		mkdir -p "$mods" && cp "$s"/modules/modules.builtin* "$mods/" && : >"$mods/modules.order" && depmod "$(uname -r)"
+	fi
+	# The mirror one time: later the file belongs to the owner of the machine.
+	if [ -s "$s/mirror" ] && [ -f "$apt" ] && [ ! -e /etc/apt/.podos-vm-mirror ]; then
+		m=$(cat "$s/mirror")
+		sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu/?#$m#g" "$apt"
+		touch /etc/apt/.podos-vm-mirror
+	fi
+	[ ! -s "$s/authorized_keys" ] || keys <"$s/authorized_keys"
+	if [ -s "$s/mounts" ]; then
+		while read -r n m; do
+			[ -n "$m" ] || continue
+			mkdir -p "$m"
+			mountpoint -q "$m" || mount -t hostfs -o "$n" none "$m"
+		done <"$s/mounts"
+	fi
+	umount "$s"
+}
+
+tailnet() {
+	local s=/run/podos-vm-seed-rw rc=0
+	mkdir -p "$s" && mount -t hostfs -o "$seed/rw" none "$s" || return 1
+	if [ -s "$s/ts-key" ]; then
+		for _ in 1 2 3; do
+			rc=0
+			tailscale up --auth-key="file:$s/ts-key" --ssh --hostname="$(hostname)" --accept-dns=false --timeout=60s && break
+			rc=1
+			sleep 3
+		done
+		rm -f "$s/ts-key"
+	fi
+	tailscale ip -4 >"$s/tailnet-ip" 2>/dev/null || rm -f "$s/tailnet-ip"
+	umount "$s"
+	return "$rc"
+}
+
+alive() {
+	local s=/run/podos-vm-alive w
+	mkdir -p "$s"
+	mountpoint -q "$s" || mount -t hostfs -o "$seed/rw" none "$s" || return 1
+	# read from a pipe that nobody writes: a sleep without a process
+	exec {w}<> <(:)
+	while :; do
+		echo "$EPOCHSECONDS" >"$s/alive"
+		read -r -t 10 -u "$w" _ || true
+	done
+}
+
+case "${1:-boot}" in
+keys) keys ;;
+boot)
+	[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null
+	[ -z "$seed" ] || boot
+	;;
+tailnet) tailnet ;;
+alive) alive ;;
+*) echo "usage: $0 [boot|keys|tailnet|alive]" >&2; exit 64 ;;
+esac

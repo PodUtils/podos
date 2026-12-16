@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: 0BSD
+# The checks inside the VM (vm/boot/check.sh sends this file to bash there).
+# shellcheck shell=bash
+set -u
+fail=0
+ok() { echo "vm check: pass: $*"; }
+bad() { echo "vm check: FAIL: $*"; fail=1; }
+t() { local n=$1; shift; if out=$("$@" 2>&1); then ok "$n"; else bad "$n: $(tail -n 3 <<<"$out" | tr '\n' '|' | cut -c1-300)"; fi; }
+
+timeout 120 systemctl is-system-running --wait >/dev/null
+s=$(systemctl is-system-running)
+[ "$s" = running ] && ok "systemd: running" || bad "systemd: $s: $(systemctl --failed --plain --no-legend | tr '\n' ' ')"
+[ "$(hostname)" = vm-check ] && getent hosts vm-check >/dev/null && ok "name from the seed" || bad "name: $(hostname)"
+[ -s /run/../etc/machine-id ] && [ -s /etc/ssh/ssh_host_ed25519_key ] && ok "machine id and host keys of its own" || bad "machine id or host keys"
+[ "$(id -u agent)" = 1000 ] && ok "agent is uid 1000" || bad agent
+t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
+t "root mounted with discard" sh -c 'findmnt -no OPTIONS / | grep discard'
+t "DNS of the host" getent ahosts localhost
+t "no way to a server of the host" sh -c "! timeout 5 bash -c 'echo GET >/dev/tcp/127.0.0.1/$HOST_PORT' && ! timeout 5 bash -c 'echo GET >/dev/tcp/192.168.127.1/$HOST_PORT'"
+t "no way to the metadata address" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80'"
+if [ -z "${VM_OFFLINE:-}" ]; then
+	t "HTTPS by name" curl -fsS -m 30 -o /dev/null https://archive.ubuntu.com/ubuntu/dists/noble/Release
+	# The mirrors of Ubuntu can be in the middle of an update, with files that
+	# do not match: that is no fault of the machine, so it is only a line.
+	for _ in 1 2 3 4; do timeout 120 apt-get -qq update >/tmp/apt 2>&1 && break; sleep 10; done
+	if [ -s /tmp/apt ]; then echo "vm check: note: apt-get update: $(tail -n 1 /tmp/apt | cut -c1-200)"; else ok "apt-get update"; fi
+	rm -f /tmp/apt
+fi
+# Containers, with an image made here: no registry is asked.
+d=$(mktemp -d) && mkdir "$d/bin" && cp /usr/bin/busybox "$d/bin/" && for a in sh ls cat nc; do ln -s busybox "$d/bin/$a"; done
+t "docker: import" sh -c "tar -C $d -c . | docker import - local/busybox"
+t "docker: run" sh -c 'docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
+t "podman: run" sh -c "tar -C $d -c . | podman import -q - local/busybox && podman run --rm localhost/local/busybox /bin/sh -c 'echo in' | grep -x in"
+t "a compiler" sh -c 'cd /tmp && echo "int main(void){return 0;}" >a.c && gcc a.c -o a && ./a'
+t "python venv" python3 -m venv /tmp/venv
+t "node" node -e 'process.exit(1 + 1 === 2 ? 0 : 1)'
+t "fstrim" fstrim /
+rm -rf "$d" /tmp/a.c /tmp/a /tmp/venv
+exit "$fail"

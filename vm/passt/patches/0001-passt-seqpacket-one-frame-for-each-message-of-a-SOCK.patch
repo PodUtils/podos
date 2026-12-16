@@ -1,0 +1,299 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 4 Dec 2026 23:54:33 +0000
+Subject: [PATCH] passt: --seqpacket: one frame for each message of a
+ SOCK_SEQPACKET socket
+
+The vector driver of User-Mode Linux (transport=bess) sends each Ethernet
+frame as one message of a SOCK_SEQPACKET socket, with no length before it.
+With --seqpacket, passt listens on such a socket, reads the frames with
+recvmmsg() and sends them with sendmmsg().
+---
+ conf.c  |  10 +++--
+ passt.h |   2 +
+ tap.c   | 113 ++++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ tap.h   |   3 +-
+ util.c  |   6 +--
+ util.h  |   2 +-
+ 6 files changed, 124 insertions(+), 12 deletions(-)
+
+diff --git a/conf.c b/conf.c
+index 51bfb5a..ad1817e 100644
+--- a/conf.c
++++ b/conf.c
+@@ -1377,7 +1377,9 @@ static void conf_nat(const char *arg, struct in_addr *addr4,
+ static void conf_open_files(struct ctx *c)
+ {
+ 	if (c->mode != MODE_PASTA && c->fd_tap == -1) {
+-		c->fd_tap_listen = sock_unix(c->sock_path);
++		c->fd_tap_listen = sock_unix(c->sock_path,
++					     c->seqpacket ? SOCK_SEQPACKET :
++							    SOCK_STREAM);
+ 
+ 		if (c->mode == MODE_VU && strcmp(c->repair_path, "none")) {
+ 			if (!*c->repair_path &&
+@@ -1388,7 +1390,8 @@ static void conf_open_files(struct ctx *c)
+ 				     c->repair_path);
+ 				c->fd_repair_listen = -1;
+ 			} else {
+-				c->fd_repair_listen = sock_unix(c->repair_path);
++				c->fd_repair_listen = sock_unix(c->repair_path,
++								SOCK_STREAM);
+ 			}
+ 		} else {
+ 			c->fd_repair_listen = -1;
+@@ -1404,7 +1407,7 @@ static void conf_open_files(struct ctx *c)
+ 
+ 	c->fd_control = -1;
+ 	if (*c->control_path) {
+-		c->fd_control_listen = sock_unix(c->control_path);
++		c->fd_control_listen = sock_unix(c->control_path, SOCK_STREAM);
+ 		if (c->fd_control_listen < 0) {
+ 			die_perror("Couldn't open control socket %s",
+ 				   c->control_path);
+@@ -1574,6 +1577,7 @@ void conf(struct ctx *c, int argc, char **argv)
+ 		{"splice-only",	no_argument,		&c->splice_only, 1 },
+ 		{"freebind",	no_argument,		&c->freebind,	1 },
+ 		{"no-map-gw",	no_argument,		&no_map_gw,	1 },
++		{"seqpacket",	no_argument,		&c->seqpacket,	1 },
+ 		{"ipv4-only",	no_argument,		NULL,		'4' },
+ 		{"ipv6-only",	no_argument,		NULL,		'6' },
+ 		{"one-off",	no_argument,		NULL,		'1' },
+diff --git a/passt.h b/passt.h
+index f98daca..0e8527f 100644
+--- a/passt.h
++++ b/passt.h
+@@ -240,6 +240,7 @@ struct ip6_ctx {
+  * @host_lo_to_ns_lo:	Map host loopback addresses to ns loopback addresses
+  * @freebind:		Allow binding of non-local addresses for forwarding
+  * @chroot_fallback:	Use chroot() in case pivot_root() fails
++ * @seqpacket:		Guest on SOCK_SEQPACKET: one frame per message, no length
+  * @low_wmem:		Low probed net.core.wmem_max
+  * @low_rmem:		Low probed net.core.rmem_max
+  * @no_bindtodevice:	Unprivileged SO_BINDTODEVICE not available
+@@ -332,6 +333,7 @@ struct ctx {
+ 	int host_lo_to_ns_lo;
+ 	int freebind;
+ 	bool chroot_fallback;
++	int seqpacket;
+ 
+ 	int low_wmem;
+ 	int low_rmem;
+diff --git a/tap.c b/tap.c
+index 235b2f5..ac6db8b 100644
+--- a/tap.c
++++ b/tap.c
+@@ -100,6 +100,8 @@ static PACKET_POOL_NOINIT(pool_tap6, TAP_MSGS_IP6);
+ 
+ #define TAP_SEQS		128 /* Different L4 tuples in one batch */
+ 
++#define SEQPACKET_ROOM		(65536UL + 64) /* For one frame of any size */
++
+ /**
+  * tap_l2_max_len() - Maximum frame size (including L2 header) for current mode
+  * @c:		Execution context
+@@ -145,6 +147,8 @@ void tap_send_single(const struct ctx *c, const void *data, size_t l2len)
+ 	switch (c->mode) {
+ 	case MODE_PASST:
+ 		iov[iovcnt] = IOV_OF_LVALUE(vnet_len);
++		if (c->seqpacket)
++			iov[iovcnt].iov_len = 0;
+ 		iovcnt++;
+ 		/* fall through */
+ 	case MODE_PASTA:
+@@ -495,6 +499,45 @@ static size_t tap_send_frames_passt(const struct ctx *c,
+ 	return i / bufs_per_frame;
+ }
+ 
++/**
++ * tap_send_frames_seqpacket() - Send frames to the guest, one message for each
++ * @c:			Execution context
++ * @iov:		Array of buffers, each containing one frame
++ * @bufs_per_frame:	Number of buffers (iovec entries) per frame
++ * @nframes:		Number of frames to send
++ *
++ * Return: number of frames successfully sent
++ *
++ * #syscalls:passt sendmmsg
++ */
++static size_t tap_send_frames_seqpacket(const struct ctx *c,
++					const struct iovec *iov,
++					size_t bufs_per_frame, size_t nframes)
++{
++	static struct mmsghdr mm[UIO_MAXIOV];
++	size_t done = 0;
++
++	while (done < nframes) {
++		size_t n = MIN(nframes - done, (size_t)UIO_MAXIOV), i;
++		int rc;
++
++		for (i = 0; i < n; i++) {
++			mm[i].msg_hdr = (struct msghdr){
++				.msg_iov = (void *)(iov + (done + i) *
++						    bufs_per_frame),
++				.msg_iovlen = bufs_per_frame,
++			};
++		}
++
++		rc = sendmmsg(c->fd_tap, mm, n, MSG_NOSIGNAL | MSG_DONTWAIT);
++		if (rc <= 0)
++			break;
++		done += rc;
++	}
++
++	return done;
++}
++
+ /**
+  * tap_send_frames() - Send out multiple prepared frames
+  * @c:			Execution context
+@@ -523,7 +566,12 @@ size_t tap_send_frames(const struct ctx *c, const struct iovec *iov,
+ 		m = tap_send_frames_pasta(c, iov, bufs_per_frame, nframes);
+ 		break;
+ 	case MODE_PASST:
+-		m = tap_send_frames_passt(c, iov, bufs_per_frame, nframes);
++		if (c->seqpacket)
++			m = tap_send_frames_seqpacket(c, iov, bufs_per_frame,
++						      nframes);
++		else
++			m = tap_send_frames_passt(c, iov, bufs_per_frame,
++						  nframes);
+ 		break;
+ 	case MODE_VU:
+ 		/* fall through */
+@@ -536,7 +584,8 @@ size_t tap_send_frames(const struct ctx *c, const struct iovec *iov,
+ 		      nframes - m, nframes);
+ 
+ 	pcap_multiple(iov, bufs_per_frame, m,
+-		      c->mode == MODE_PASST ? sizeof(uint32_t) : 0);
++		      c->mode == MODE_PASST && !c->seqpacket ?
++		      sizeof(uint32_t) : 0);
+ 
+ 	return m;
+ }
+@@ -1263,6 +1312,58 @@ void tap_sock_reset(struct ctx *c)
+ 		vu_cleanup(c->vdev);
+ }
+ 
++/**
++ * tap_seqpacket_input() - Handler for frames on a SOCK_SEQPACKET socket
++ * @c:		Execution context
++ * @now:	Current timestamp
++ *
++ * #syscalls:passt recvmmsg
++ */
++static void tap_seqpacket_input(struct ctx *c, const struct timespec *now)
++{
++	static struct mmsghdr mm[sizeof(pkt_buf) / SEQPACKET_ROOM];
++	static struct iovec iov[ARRAY_SIZE(mm)];
++	int n, i;
++
++	tap_flush_pools();
++
++	for (i = 0; i < (int)ARRAY_SIZE(mm); i++) {
++		iov[i].iov_base = pkt_buf + i * SEQPACKET_ROOM;
++		iov[i].iov_len = SEQPACKET_ROOM;
++		mm[i].msg_hdr = (struct msghdr){ .msg_iov = &iov[i],
++						 .msg_iovlen = 1 };
++	}
++
++	do {
++		n = recvmmsg(c->fd_tap, mm, ARRAY_SIZE(mm), MSG_DONTWAIT, NULL);
++	} while ((n < 0) && errno == EINTR);
++
++	if (n < 0) {
++		if (errno != EAGAIN && errno != EWOULDBLOCK) {
++			err_perror("Receive error on guest connection, reset");
++			tap_sock_reset(c);
++		}
++		return;
++	}
++
++	for (i = 0; i < n; i++) {
++		struct iov_tail data;
++
++		if (!mm[i].msg_len) {	/* the other end is gone */
++			tap_sock_reset(c);
++			return;
++		}
++
++		if (mm[i].msg_len < sizeof(struct ethhdr))
++			continue;
++
++		data = IOV_TAIL_FROM_BUF(iov[i].iov_base, mm[i].msg_len, 0);
++		tap_add_packet(c, &data, now);
++	}
++
++	tap_handler(c, now);
++}
++
+ /**
+  * tap_passt_input() - Handler for new data on the socket to qemu
+  * @c:		Execution context
+@@ -1345,8 +1446,12 @@ void tap_handler_passt(struct ctx *c, uint32_t events,
+ 		return;
+ 	}
+ 
+-	if (events & EPOLLIN)
+-		tap_passt_input(c, now);
++	if (events & EPOLLIN) {
++		if (c->seqpacket)
++			tap_seqpacket_input(c, now);
++		else
++			tap_passt_input(c, now);
++	}
+ }
+ 
+ /**
+diff --git a/tap.h b/tap.h
+index b335933..fb0544e 100644
+--- a/tap.h
++++ b/tap.h
+@@ -59,7 +59,8 @@ static inline struct iovec tap_hdr_iov(const struct ctx *c,
+ {
+ 	return (struct iovec){
+ 		.iov_base = thdr,
+-		.iov_len = c->mode == MODE_PASST ? sizeof(*thdr) : 0,
++		.iov_len = c->mode == MODE_PASST && !c->seqpacket ?
++			   sizeof(*thdr) : 0,
+ 	};
+ }
+ 
+diff --git a/util.c b/util.c
+index 053dd80..5e55ad2 100644
+--- a/util.c
++++ b/util.c
+@@ -229,9 +229,9 @@ int sock_l4_dualstack_any(const struct ctx *c, enum epoll_type type,
+  *
+  * Return: socket descriptor on success, won't return on failure
+  */
+-int sock_unix(char *sock_path)
++int sock_unix(char *sock_path, int type)
+ {
+-	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++	int fd = socket(AF_UNIX, type | SOCK_CLOEXEC, 0);
+ 	struct sockaddr_un addr = {
+ 		.sun_family = AF_UNIX,
+ 	};
+@@ -250,7 +250,7 @@ int sock_unix(char *sock_path)
+ 					UNIX_SOCK_PATH, i))
+ 			die_perror("Can't build UNIX domain socket path");
+ 
+-		ex = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
++		ex = socket(AF_UNIX, type | SOCK_NONBLOCK | SOCK_CLOEXEC,
+ 			    0);
+ 		if (ex < 0)
+ 			die_perror("Failed to check for UNIX domain conflicts");
+diff --git a/util.h b/util.h
+index 0f187ad..843616d 100644
+--- a/util.h
++++ b/util.h
+@@ -151,7 +151,7 @@ int sock_l4(const struct ctx *c, enum epoll_type type,
+ 	    bool exclusive);
+ int sock_l4_dualstack_any(const struct ctx *c, enum epoll_type type,
+ 			  in_port_t port, const char *ifname);
+-int sock_unix(char *sock_path);
++int sock_unix(char *sock_path, int type);
+ void sock_probe_features(struct ctx *c);
+ long timespec_diff_ms(const struct timespec *a, const struct timespec *b);
+ int64_t timespec_diff_us(const struct timespec *a, const struct timespec *b);

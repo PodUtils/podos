@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 4 Dec 2026 23:54:33 +0000
+Subject: [PATCH] passt: --fence: no way to private, shared, link-local and
+ multicast addresses
+
+With --fence the guest reaches global unicast addresses only. Each other
+destination gives a reset (TCP) or nothing (UDP, ICMP). The resolver of
+--dns-forward is exempt. It keeps a guest away from the services around the
+host, such as a metadata server.
+---
+ conf.c       |  1 +
+ flow.c       | 47 +++++++++++++++++++++++++++++++++++++++++++++++
+ flow_table.h |  2 ++
+ passt.h      |  2 ++
+ tcp.c        |  8 +++++++-
+ udp.c        |  3 +++
+ 6 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/conf.c b/conf.c
+index f137f39..85fb18d 100644
+--- a/conf.c
++++ b/conf.c
+@@ -1579,6 +1579,7 @@ void conf(struct ctx *c, int argc, char **argv)
+ 		{"no-map-gw",	no_argument,		&no_map_gw,	1 },
+ 		{"seqpacket",	no_argument,		&c->seqpacket,	1 },
+ 		{"no-namespaces", no_argument,		&c->no_namespaces, 1 },
++		{"fence",	no_argument,		&c->fence,	1 },
+ 		{"ipv4-only",	no_argument,		NULL,		'4' },
+ 		{"ipv6-only",	no_argument,		NULL,		'6' },
+ 		{"one-off",	no_argument,		NULL,		'1' },
+diff --git a/flow.c b/flow.c
+index 91cabfc..51b3c70 100644
+--- a/flow.c
++++ b/flow.c
+@@ -507,6 +507,49 @@ struct flowside *flow_initiate_sa(union flow *flow, uint8_t pif,
+ 	return ini;
+ }
+ 
++/**
++ * fence_closed() - Is this destination one that the guest must not reach?
++ * @c:		Execution context
++ * @proto:	Protocol (IP L4 protocol number)
++ * @ini:	Flow address information of the initiating side
++ *
++ * The private, shared, link-local, loopback and multicast ranges: what lies
++ * around the host (a Colab runtime: Jupyter, the metadata server), not behind
++ * it. Only the resolver (--dns-forward) is exempt.
++ */
++bool fence_closed(const struct ctx *c, uint8_t proto,
++		  const struct flowside *ini)
++{
++	static const struct { uint32_t net; uint8_t bits; } v4[] = {
++		{ 0x00000000,  8 }, { 0x0a000000,  8 }, { 0x64400000, 10 },
++		{ 0x7f000000,  8 }, { 0xa9fe0000, 16 }, { 0xac100000, 12 },
++		{ 0xc0000000, 24 }, { 0xc0a80000, 16 }, { 0xc6120000, 15 },
++		{ 0xe0000000,  3 },
++	};
++	const struct in_addr *a4 = inany_v4(&ini->oaddr);
++	const uint8_t *a6 = ini->oaddr.a6.s6_addr;
++	unsigned int i;
++	uint32_t a;
++
++	if ((proto == IPPROTO_UDP || proto == IPPROTO_TCP) &&
++	    ini->oport == 53 &&
++	    (inany_equals4(&ini->oaddr, &c->ip4.dns_match) ||
++	     inany_equals6(&ini->oaddr, &c->ip6.dns_match)))
++		return false;
++
++	if (!a4)	/* global unicast only, without 64:ff9b:: and 6to4 */
++		return (a6[0] & 0xe0) != 0x20 ||
++		       (a6[0] == 0x20 && a6[1] == 0x02);
++
++	a = ntohl(a4->s_addr);
++	for (i = 0; i < ARRAY_SIZE(v4); i++) {
++		if (!((a ^ v4[i].net) >> (32 - v4[i].bits)))
++			return true;
++	}
++
++	return false;
++}
++
+ /**
+  * flow_target() - Determine where flow should forward to, and move to TGT
+  * @c:		Execution context
+@@ -539,6 +582,10 @@ struct flowside *flow_target(const struct ctx *c, union flow *flow,
+ 
+ 	switch (f->pif[INISIDE]) {
+ 	case PIF_TAP:
++		if (c->fence && fence_closed(c, proto, ini)) {
++			flow_dbg(flow, "Closed by the fence");
++			return NULL;
++		}
+ 		memcpy(f->tap_omac, MAC_UNDEF, ETH_ALEN);
+ 		tgtpif = fwd_nat_from_tap(c, proto, ini, tgt);
+ 		break;
+diff --git a/flow_table.h b/flow_table.h
+index e4ff6f7..dbf8a79 100644
+--- a/flow_table.h
++++ b/flow_table.h
+@@ -211,6 +211,8 @@ const struct flowside *flow_target_af(union flow *flow, uint8_t pif,
+ 				      sa_family_t af,
+ 				      const void *saddr, in_port_t sport,
+ 				      const void *daddr, in_port_t dport);
++bool fence_closed(const struct ctx *c, uint8_t proto,
++		  const struct flowside *ini);
+ struct flowside *flow_target(const struct ctx *c, union flow *flow,
+ 			     int rule_hint, uint8_t proto);
+ 
+diff --git a/passt.h b/passt.h
+index ca2ceec..2b93ea4 100644
+--- a/passt.h
++++ b/passt.h
+@@ -242,6 +242,7 @@ struct ip6_ctx {
+  * @chroot_fallback:	Use chroot() in case pivot_root() fails
+  * @seqpacket:		Guest on SOCK_SEQPACKET: one frame per message, no length
+  * @no_namespaces:	Run where unshare() is refused, with seccomp and no caps
++ * @fence:		Guest can't reach private, shared, link-local addresses
+  * @low_wmem:		Low probed net.core.wmem_max
+  * @low_rmem:		Low probed net.core.rmem_max
+  * @no_bindtodevice:	Unprivileged SO_BINDTODEVICE not available
+@@ -336,6 +337,7 @@ struct ctx {
+ 	bool chroot_fallback;
+ 	int seqpacket;
+ 	int no_namespaces;
++	int fence;
+ 
+ 	int low_wmem;
+ 	int low_rmem;
+diff --git a/tcp.c b/tcp.c
+index 9bdc103..90b43c4 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2356,7 +2356,13 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 
+ 	/* New connection from tap */
+ 	if (!flow) {
+-		if (opts && th->syn && !th->ack)
++		struct flowside to = { .oport = ntohs(th->dest) };
++
++		if (c->fence)
++			inany_from_af(&to.oaddr, af, daddr);
++
++		if (opts && th->syn && !th->ack &&
++		    !(c->fence && fence_closed(c, IPPROTO_TCP, &to)))
+ 			tcp_conn_from_tap(c, af, saddr, daddr, th,
+ 					  opts, optlen, now);
+ 		else
+diff --git a/udp.c b/udp.c
+index bfac8bf..318c361 100644
+--- a/udp.c
++++ b/udp.c
+@@ -1070,6 +1070,9 @@ unsigned int udp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 	if (!(uflow = udp_at_sidx(tosidx))) {
+ 		char sstr[INET6_ADDRSTRLEN], dstr[INET6_ADDRSTRLEN];
+ 
++		if (c->fence)	/* each thing the guest looks for around it */
++			return 1;
++
+ 		warn_ratelimit(now, "Dropping datagram with no flow %s %s:%hu -> %s:%hu",
+ 			       pif_name(pif),
+ 			       inet_ntop(af, saddr, sstr, sizeof(sstr)), src,

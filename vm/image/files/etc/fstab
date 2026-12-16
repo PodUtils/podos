@@ -1,0 +1,3 @@
+# / is a sparse file of the host: what is deleted here goes back there
+# (discard). The mount options of the kernel command line (rootflags=) stay.
+LABEL=podos-vm  /  ext4  defaults,discard,errors=remount-ro  0  1

@@ -7102,3 +7102,118 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
 ```sh
 kernels/unkernel/build.sh all   # with git.kernel.org blocked: the second source gives the file
 ```
+
+# T-094: The parts of a VM that is an ordinary process: an Ubuntu disk and passt
+
+**Source:** The operator, 2026-12-16 (machines on hosted notebooks with no KVM, no root and no namespace)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A UML kernel boots `agent-box`, but a person expects an Ubuntu server with
+Docker, snap and SSH, and a network that needs no tap and no namespace. The
+parts existed outside podos, with no pins and no CI.
+
+## Premise
+
+Measured outside podos on 2026-12-16: an Ubuntu 24.04 disk on a UML kernel,
+with a patched passt, does 130 of 132 things that a VM does.
+
+## Approach
+
+1. `vm/passt/`: passt, static, five patches, a check that plays the guest.
+2. `vm/image/`: the disk from a pinned Ubuntu snapshot, with an audit for
+   keys and state, the same bytes in two builds.
+3. `vm/boot/`: both boot together; `vm.yml` builds, boots and publishes them.
+4. `release.yml` carries the parts, after the kernel target of T-095 is in.
+
+## Prove
+
+```sh
+vm/passt/build.sh amd64 && python3 -I vm/passt/check.py .work/vm/passt/amd64/passt-linux-amd64
+sudo vm/image/build.sh all
+sudo vm/boot/check.sh KERNEL PASST .work/vm/out/ubuntu-vm-amd64/ubuntu-vm-amd64.ext4.zst .work
+```
+
+# T-095: uml-inproc: the guest kernel in the process of its guest
+
+**Source:** The operator, 2026-12-16
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** open
+
+## Problem
+
+In `uml-smp` a system call is a trap and a switch between two processes: 2.3
+us, and fork and exec cost several times the native time. The new mode
+`CONFIG_UML_INPROC` runs the guest kernel in each guest process: a system
+call is a jump (23 ns), private memory is memory of the host.
+
+## Premise
+
+The kernel exists outside podos as a series on the patches of `uml-smp`. A
+review on 2026-12-16 found faults that lose the memory of programs; a kernel
+is for use only after its author releases it with these fixes.
+
+## Approach
+
+1. Split the series into patches with one behaviour each
+   (`kernels/linux/patches/linux-7.3.7/inproc/`).
+2. The target `uml-inproc` with the pinned clang, and a fragment `vm.config`
+   with what Docker, Incus, kind and snap need.
+3. The boot checks of `uml-smp` that fit, and the memory tests: two unmaps
+   at once, compaction, `mprotect()` after a fork, memory shared by a fork.
+4. The manifest and the notes say: guest programs and the guest kernel are
+   not protected from each other.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc all
+vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
+```
+
+# T-096: flush_tlb_mm() of UML does not reach a range that two threads unmap at once
+
+**Source:** The review of T-095 (2026-12-16)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`tlb_finish_mmu()` calls `flush_tlb_mm()` when two threads change the page
+tables of one MM at the same time. `flush_tlb_mm()` of `arch/um` marks the
+VMAs that exist. The range that one thread has just unmapped belongs to no
+VMA, so the host mapping of its pages stays in the stub, and the kernel
+frees the pages. A program that touches the unmapped range then reads or
+writes memory of another program, and gets no SIGSEGV.
+
+## Premise
+
+Read in `arch/um/kernel/tlb.c` and `mm/mmu_gather.c` of 7.3.7. In the
+in-process kernel (T-095) the same code loses private memory; a test shows
+it there in each run. Not yet shown on `uml-smp`.
+
+## Approach
+
+1. Mark the whole user address space in one call. The walk skips empty
+   upper entries.
+2. Clear `_PAGE_NEEDSYNC` in the upper entries with an atomic operation:
+   another CPU can put a page table there at that moment.
+3. A check in the boot check: two threads unmap at once, then the first
+   touches its old range and must get SIGSEGV.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # the new check fails without the patch
+```

@@ -1,0 +1,15 @@
+[Unit]
+Description=Take the name, the keys and the mounts from the seed of the host
+Documentation=file:/usr/lib/podos/vm-seed
+DefaultDependencies=no
+After=local-fs.target systemd-remount-fs.service
+Before=sysinit.target ssh.service systemd-networkd.service docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/podos/vm-seed boot
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

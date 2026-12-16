@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The last step of a shutdown: write reboot, poweroff or halt to rw/end of
+# the seed, so that the host starts the machine again after a reboot only.
+d=$(sed -nE 's/.*\b(podos\.hostseed|colab\.seed)=([^ ]*).*/\2/p' /proc/cmdline)
+[ -n "$d" ] || exit 0
+mkdir -p /run/podos-vm-end && mount -t hostfs -o "$d/rw" none /run/podos-vm-end && echo "$1" >/run/podos-vm-end/end
+exit 0

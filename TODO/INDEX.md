@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**93 entries: 16 open, 19 partial, 0 blocked, 58 done.**
+**96 entries: 18 open, 20 partial, 0 blocked, 58 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 3 | 0 | 24 | 28 |
+| P1 | 3 | 4 | 0 | 24 | 31 |
 | P2 | 6 | 9 | 0 | 28 | 43 |
 | P3 | 9 | 7 | 0 | 6 | 22 |
-| **All** | 16 | 19 | 0 | 58 | 93 |
+| **All** | 18 | 20 | 0 | 58 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -133,3 +133,6 @@ There is no `XL`: split larger work into two entries.
 | [T-091](core.md) | P2 | S | M1 | defect | open | A flush of the guest does not sync the ubd file of the host |
 | [T-092](core.md) | P2 | S | M1 | defect | open | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
 | [T-093](core.md) | P2 | S | M1 | defect | open | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
+| [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
+| [T-095](core.md) | P1 | L | M1 | feature | open | uml-inproc: the guest kernel in the process of its guest |
+| [T-096](core.md) | P1 | S | M1 | defect | open | flush_tlb_mm() of UML does not reach a range that two threads unmap at once |

@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Check a build of passt (vm/passt/build.sh) on its host.
+
+    check.py PASST
+
+It starts PASST as an ordinary user would, and plays the guest on the
+SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
+  arp      the gateway answers ARP
+  tcp      a connection to the gateway reaches a listener of this host (no
+           --fence, with the map of the gateway), and its data comes back
+  refused  a closed port gives a reset that acknowledges the SYN (seq + 1)
+  forward  a port of the host (-t) reaches the guest
+  fence    with --fence a SYN to a private address and to the metadata
+           address gives a reset, and the listener gets no connection
+No case needs the network of the host, a namespace or root.
+Exit codes: 0 every case passes, 1 a case fails, 64 usage.
+"""
+
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+GUEST, GW = "192.168.127.2", "192.168.127.1"
+MAC = bytes.fromhex("5a94efe40cee")
+SYN, RST, PSH, ACK, FIN = 2, 4, 8, 16, 1
+
+
+def csum(b):
+    if len(b) % 2:
+        b += b"\0"
+    s = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    s = (s >> 16) + (s & 0xFFFF)
+    return ~(s + (s >> 16)) & 0xFFFF
+
+
+class Guest:
+    def __init__(self, path):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.s.settimeout(5)
+        for _ in range(100):
+            try:
+                self.s.connect(path)
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise SystemExit("check: passt gave no socket")
+        self.gwmac = None
+
+    def arp(self):
+        a = struct.pack("!HHBBH", 1, 0x800, 6, 4, 1) + MAC + socket.inet_aton(GUEST) + bytes(6) + socket.inet_aton(GW)
+        self.s.send(b"\xff" * 6 + MAC + b"\x08\x06" + a)
+        while True:
+            f = self.s.recv(65536)
+            if f[12:14] == b"\x08\x06" and f[20:22] == b"\0\2" and f[28:32] == socket.inet_aton(GW):
+                self.gwmac = f[22:28]
+                return
+
+    def send(self, dst, sport, dport, flags, seq, ack=0, data=b""):
+        opt = b"\x02\x04\x05\xb4" if flags & SYN else b""
+        t = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, (20 + len(opt)) // 4 << 4, flags, 65535, 0, 0) + opt + data
+        ph = socket.inet_aton(GUEST) + socket.inet_aton(dst) + struct.pack("!BBH", 0, 6, len(t))
+        t = t[:16] + struct.pack("!H", csum(ph + t)) + t[18:]
+        ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(t), 1, 0, 64, 6, 0) + socket.inet_aton(GUEST) + socket.inet_aton(dst)
+        ip = ip[:10] + struct.pack("!H", csum(ip)) + ip[12:]
+        self.s.send(self.gwmac + MAC + b"\x08\x00" + ip + t)
+
+    def recv(self, port):
+        """The next TCP segment to a port of the guest: flags, seq, ack, data, source port."""
+        end = time.time() + 5
+        while time.time() < end:
+            f = self.s.recv(65536)
+            if f[12:14] != b"\x08\x00" or f[23] != 6:
+                continue
+            h = 14 + (f[14] & 15) * 4
+            sp, dp, seq, ack, off, fl = struct.unpack("!HHIIBB", f[h:h + 14])
+            if dp == port:
+                return fl, seq, ack, f[h + (off >> 4) * 4:14 + struct.unpack("!H", f[16:18])[0]], sp
+        raise SystemExit(f"check: no TCP segment for port {port}")
+
+
+def listener():
+    s = socket.create_server(("127.0.0.1", 0))
+    got = []
+
+    def run():
+        while True:
+            try:
+                c, _ = s.accept()
+            except OSError:
+                return
+            got.append(1)
+            c.sendall(b"hello " + c.recv(100))
+            c.close()
+    threading.Thread(target=run, daemon=True).start()
+    return s.getsockname()[1], got
+
+
+def start(passt, d, *args):
+    path = os.path.join(d, "net.sock")
+    if os.path.exists(path):
+        os.unlink(path)
+    p = subprocess.Popen([passt, "-f", "-s", path, "--seqpacket", "--no-namespaces", "-4", "-a", GUEST, "-n", "255.255.255.0",
+                          "-g", GW, "--no-dhcp", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    g = Guest(path)
+    g.arp()
+    return p, g
+
+
+def need(ok, what):
+    if not ok:
+        raise SystemExit(f"check: fail: {what}")
+    print(f"passt check: pass: {what}")
+
+
+def main(argv):
+    if len(argv) != 2 or not os.access(argv[1], os.X_OK):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 64
+    passt = os.path.abspath(argv[1])
+    d = tempfile.mkdtemp(prefix="passt-check-")
+    if os.geteuid() == 0:  # passt drops root to nobody
+        os.chmod(d, 0o777)
+    p = None
+    try:
+        port, got = listener()
+        free = socket.create_server(("127.0.0.1", 0))
+        closed = free.getsockname()[1]
+        free.close()
+        fwd = socket.create_server(("127.0.0.1", 0))
+        hport = fwd.getsockname()[1]
+        fwd.close()
+
+        p, g = start(passt, d, "-t", f"127.0.0.1/{hport}:22")
+        need(g.gwmac, "arp: the gateway answers")
+        g.send(GW, 4001, port, SYN, 1000)
+        fl, seq, ack, _, _ = g.recv(4001)
+        need(fl & SYN and fl & ACK and ack == 1001, "tcp: the listener of the host accepts")
+        g.send(GW, 4001, port, ACK | PSH, 1001, seq + 1, b"guest")
+        data = b""
+        while len(data) < 11:
+            data += g.recv(4001)[3]
+        need(data == b"hello guest" and got, "tcp: data both ways")
+        g.send(GW, 4002, closed, SYN, 5000)
+        fl, _, ack, _, _ = g.recv(4002)
+        need(fl & RST and ack == 5001, f"refused: a reset that acknowledges the SYN (flags {fl:#x}, ack {ack})")
+
+        c = socket.socket()
+        c.setblocking(False)
+        c.connect_ex(("127.0.0.1", hport))
+        fl, seq, _, _, sp = g.recv(22)
+        need(fl & SYN, "forward: a connection of the host reaches port 22 of the guest")
+        p.terminate()
+        p.wait(5)
+
+        p, g = start(passt, d, "--fence", "--no-map-gw")
+        for dst in ("10.1.2.3", "169.254.169.254", "127.0.0.1", GW):
+            before = len(got)
+            g.send(dst, 4100, port, SYN, 7000)
+            if dst.startswith("127."):  # no packet with this address gets an answer
+                g.s.settimeout(1)
+                try:
+                    fl = g.recv(4100)[0]
+                except TimeoutError:
+                    fl = RST
+                g.s.settimeout(5)
+                need(not fl & SYN and len(got) == before, f"fence: {dst} is closed")
+                continue
+            fl, _, ack, _, _ = g.recv(4100)
+            need(fl & RST and ack == 7001 and len(got) == before, f"fence: {dst} is closed")
+        need(p.poll() is None, "passt still runs")
+    finally:
+        if p and p.poll() is None:
+            p.terminate()
+        shutil.rmtree(d, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

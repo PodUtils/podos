@@ -38,6 +38,9 @@ holds the open work.
 * Hypervisors and emulators (`hypervisors/`): static QEMU with the
   variants `qemu-pcache` and `qemu-pcid`, Cloud Hypervisor, Firecracker, and
   the user-mode emulators r64m and arm64emu-user.
+* The parts of a VM that is an ordinary process (`vm/`): an Ubuntu 24.04
+  disk and a static passt as its network, for hosts with no `/dev/kvm`, no
+  root and no namespace.
 * A release (`.github/workflows/release.yml`) builds all of the above from
   one commit, runs the cross-rung check of each image, and publishes one
   signed release.
@@ -63,6 +66,7 @@ holds the open work.
 * [kernels/README.md](kernels/README.md)
 * [images/README.md](images/README.md)
 * [hypervisors/README.md](hypervisors/README.md)
+* [vm/README.md](vm/README.md)
 * [kernels/unkernel/patches/README.md](kernels/unkernel/patches/README.md)
 * [kernels/linux/PVM-SECURITY.md](kernels/linux/PVM-SECURITY.md)
 * [docs/HANDOFF.md](docs/HANDOFF.md)

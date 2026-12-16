@@ -1,0 +1,13 @@
+[Unit]
+Description=Tell the host that this machine runs (it can restart one that hangs)
+After=podos-vm-seed.service
+ConditionKernelCommandLine=|podos.hostseed
+ConditionKernelCommandLine=|colab.seed
+
+[Service]
+ExecStart=/usr/lib/podos/vm-seed alive
+Restart=always
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=sysinit.target

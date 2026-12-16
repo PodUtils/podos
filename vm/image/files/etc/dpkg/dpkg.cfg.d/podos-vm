@@ -1,0 +1,3 @@
+# No flush for each file, as in container images: a package installs in half
+# the time. The risk is a half-written package when the host dies then.
+force-unsafe-io
