@@ -19,10 +19,11 @@ the kernel, the real contents in a core dump.
  mm/mmap.c               |  7 +++++++
  mm/mprotect.c           |  7 +++++++
  mm/mremap.c             | 14 ++++++++++++++
+ mm/oom_kill.c           |  3 ++-
  mm/show_mem.c           |  9 +++++++++
  mm/vma.c                | 27 +++++++++++++++++++++++++++
  mm/vma.h                |  3 +++
- 15 files changed, 208 insertions(+), 4 deletions(-)
+ 16 files changed, 210 insertions(+), 5 deletions(-)
 
 diff --git a/fs/coredump.c b/fs/coredump.c
 index 98f72f23331a03e0d5cc93ddc8814e48fc5e0eec..248c00ccc9ab51b1763648e8c067632eb9376290 100644
@@ -447,6 +448,27 @@ index 23498d0783c432595f84cc4883494ce3e9ee05c5..d024feaae45cb61ebdd7e7d7ecc19fa2
 +#endif
  
  	vrm_stat_account(vrm, vrm->delta);
+ 
+diff --git a/mm/oom_kill.c b/mm/oom_kill.c
+index 5f372f6e26fa329d3152fac961a7bdb82d7f06cd..699dfb78ca499e49d2cba50ebdfc58aeff63e4a1 100644
+--- a/mm/oom_kill.c
++++ b/mm/oom_kill.c
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include <linux/oom.h>
++#include <linux/sched/stat.h>
+ #include <linux/mm.h>
+ #include <linux/err.h>
+ #include <linux/gfp.h>
+@@ -470,7 +471,7 @@ static void dump_header(struct oom_control *oc)
+ 			dump_unreclaimable_slab();
+ 	}
+ 	mem_cgroup_show_protected_memory(oc->memcg);
+-	if (sysctl_oom_dump_tasks)
++	if (sysctl_oom_dump_tasks && (!IS_ENABLED(CONFIG_UML_INPROC) || nr_threads <= 500))
+ 		dump_tasks(oc);
+ }
  
 diff --git a/mm/show_mem.c b/mm/show_mem.c
 index b938cbcd774a1e2ec732f8c3703cae0dbe57d488..1288acc305c8813cd74042d2d6a52f107f57945c 100644

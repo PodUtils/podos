@@ -11,10 +11,10 @@ I/O error would end the journal of the guest. A discard covers up to 1 GiB.
  1 file changed, 223 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb3928ab8c 100644
+index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357e528f214 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
-@@ -41,6 +41,16 @@
+@@ -42,6 +42,16 @@
  #include <init.h>
  #include <irq_kern.h>
  #include "ubd.h"
@@ -31,7 +31,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  #include <os.h>
  #include "cow.h"
  
-@@ -63,6 +73,11 @@ struct io_thread_req {
+@@ -64,6 +74,11 @@ struct io_thread_req {
  	int sectorsize;
  	int error;
  
@@ -43,7 +43,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  	int desc_cnt;
  	/* io_desc has to be the last element of the struct */
  	struct io_desc io_desc[];
-@@ -843,8 +858,9 @@ static int ubd_add(int n, char **error_out)
+@@ -845,8 +860,9 @@ static int ubd_add(int n, char **error_out)
  	if (ubd_dev->cow.file)
  		lim.max_hw_sectors = 8 * sizeof(long);
  	if (!ubd_dev->no_trim) {
@@ -55,7 +55,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  	}
  
  	err = ubd_file_size(ubd_dev, &ubd_dev->size);
-@@ -1110,6 +1126,9 @@ static int __init ubd_driver_init(void)
+@@ -1114,6 +1130,9 @@ static int __init ubd_driver_init(void)
  		/* Letting ubd=sync be like using ubd#s= instead of ubd#= is
  		 * enough. So use anyway the io thread. */
  	}
@@ -65,7 +65,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  	err = start_io_thread(&io_td, &thread_fd);
  	if (err < 0) {
  		printk(KERN_ERR
-@@ -1253,6 +1272,143 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+@@ -1257,6 +1276,143 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
  	return io_req;
  }
  
@@ -209,7 +209,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  static int ubd_submit_request(struct ubd *dev, struct request *req)
  {
  	int segs = 0;
-@@ -1275,6 +1431,10 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+@@ -1280,6 +1436,10 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
  	if (segs)
  		ubd_map_req(dev, io_req, req);
  
@@ -220,7 +220,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  	ret = os_write_file(thread_fd, &io_req, sizeof(io_req));
  	if (ret != sizeof(io_req)) {
  		if (ret != -EAGAIN)
-@@ -1293,6 +1453,12 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1298,6 +1458,12 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
  
  	blk_mq_start_request(req);
  
@@ -233,7 +233,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  	spin_lock_irq(&ubd_dev->lock);
  
  	switch (req_op(req)) {
-@@ -1404,6 +1570,58 @@ static int update_bitmap(struct io_thread_req *req, struct io_desc *segment)
+@@ -1409,6 +1575,58 @@ static int update_bitmap(struct io_thread_req *req, struct io_desc *segment)
  	return map_error(0);
  }
  
@@ -292,7 +292,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  static void do_io(struct io_thread_req *req, struct io_desc *desc)
  {
  	char *buf = NULL;
-@@ -1449,8 +1667,8 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1454,8 +1672,8 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  			if (n < len) memset(&buf[n], 0, len - n);
  			break;
  		case REQ_OP_WRITE:
@@ -303,7 +303,7 @@ index 20fc33300a955376aede1f96b3e61ec7c5a1797d..a240902a25ecc3d4cae3af696e8aabeb
  				req->error = map_error(-n);
  				return;
  			}
-@@ -1463,7 +1681,7 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1468,7 +1686,7 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  			}
  			break;
  		case REQ_OP_WRITE_ZEROES:

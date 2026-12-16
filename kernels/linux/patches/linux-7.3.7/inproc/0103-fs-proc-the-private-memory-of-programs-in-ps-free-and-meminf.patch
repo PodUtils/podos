@@ -4,9 +4,9 @@ The numbers of /proc must hold the memory that the host has for the guest,
 else each program shows an RSS near zero.
 ---
  fs/proc/array.c    |  7 ++++++-
- fs/proc/meminfo.c  | 11 +++++++++--
+ fs/proc/meminfo.c  | 13 +++++++++++--
  fs/proc/task_mmu.c |  7 +++++++
- 3 files changed, 22 insertions(+), 3 deletions(-)
+ 3 files changed, 24 insertions(+), 3 deletions(-)
 
 diff --git a/fs/proc/array.c b/fs/proc/array.c
 index f6f75d206762ac6f1452b1c8f6269a4cb15a9b58..992131fa7f4fca9431e24921517db2a9f98f520e 100644
@@ -34,10 +34,10 @@ index f6f75d206762ac6f1452b1c8f6269a4cb15a9b58..992131fa7f4fca9431e24921517db2a9
  	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->start_code : 1) : 0);
  	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->end_code : 1) : 0);
 diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
-index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2891c0276720037c9ff57a62d798d190010ba7a0 100644
+index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2d1c25c5e1b2461ce5a8d88692116d04672259d9 100644
 --- a/fs/proc/meminfo.c
 +++ b/fs/proc/meminfo.c
-@@ -20,6 +20,13 @@
+@@ -20,6 +20,14 @@
  #include <linux/zswap.h>
  #include <asm/page.h>
  #include "internal.h"
@@ -46,12 +46,21 @@ index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2891c0276720037c9ff57a62d798d190
 +#define um_image_held() atomic_long_read(&um_image_pages)
 +#else
 +#define um_private_pages() 0
++#define um_private_refresh() do { } while (0)
 +#define um_image_held() 0
 +#endif
  
  void __attribute__((weak)) arch_report_meminfo(struct seq_file *m)
  {
-@@ -61,7 +68,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+@@ -41,6 +49,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 	unsigned long sreclaimable, sunreclaim;
+ 	int lru;
+ 
++	um_private_refresh();
+ 	si_meminfo(&i);
+ 	si_swapinfo(&i);
+ 	committed = vm_memory_committed();
+@@ -61,7 +70,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
  	show_val_kb(m, "MemFree:        ", i.freeram);
  	show_val_kb(m, "MemAvailable:   ", available);
  	show_val_kb(m, "Buffers:        ", i.bufferram);
@@ -60,7 +69,7 @@ index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2891c0276720037c9ff57a62d798d190
  	show_val_kb(m, "SwapCached:     ", total_swapcache_pages());
  	show_val_kb(m, "Active:         ", pages[LRU_ACTIVE_ANON] +
  					   pages[LRU_ACTIVE_FILE]);
-@@ -99,7 +106,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+@@ -99,7 +108,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
  	show_val_kb(m, "Writeback:      ",
  		    global_node_page_state(NR_WRITEBACK));
  	show_val_kb(m, "AnonPages:      ",

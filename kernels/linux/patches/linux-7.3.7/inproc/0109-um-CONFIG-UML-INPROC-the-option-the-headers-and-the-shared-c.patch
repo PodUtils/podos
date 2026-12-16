@@ -14,14 +14,14 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 303 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 304 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
- arch/um/include/asm/mmu.h               |  29 +++
+ arch/um/include/asm/mmu.h               |  35 ++++
  arch/um/include/asm/mmu_context.h       |  13 ++
  arch/um/include/asm/page.h              |   2 +-
  arch/um/include/asm/perf_event.h        |  17 ++
  arch/um/include/asm/pgtable.h           |  26 +++
- arch/um/include/asm/processor-generic.h |  27 ++-
+ arch/um/include/asm/processor-generic.h |  29 ++-
  arch/um/include/asm/syscall-generic.h   |   3 +-
  arch/um/include/asm/tlbflush.h          |  25 +++
  arch/um/include/asm/topology.h          |  28 +++
@@ -37,7 +37,7 @@ arch/um/inproc must do differently.
  arch/um/kernel/reboot.c                 |   6 +
  arch/um/kernel/signal.c                 |   7 +
  arch/um/kernel/time.c                   |  16 +-
- arch/um/kernel/um_arch.c                |  41 ++++
+ arch/um/kernel/um_arch.c                |  60 ++++++
  arch/um/os-Linux/Makefile               |   9 +-
  arch/um/os-Linux/file.c                 |   4 +
  arch/um/os-Linux/irq.c                  |   8 +
@@ -55,7 +55,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 48 files changed, 1024 insertions(+), 18 deletions(-)
+ 48 files changed, 1052 insertions(+), 18 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -230,10 +230,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5c8e694d49a714f5d627d0e00a8f5e994b16307
+index 0000000000000000000000000000000000000000..c3719f17a8a11c4bb338cab985eaa8745d67823b
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,304 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -432,7 +432,7 @@ index 0000000000000000000000000000000000000000..f5c8e694d49a714f5d627d0e00a8f5e9
 +
 +/* memory.c */
 +bool um_memcg_limited(void);
-+extern bool um_memory_full;
++extern int um_memory_full;
 +void um_memory_wait(void);
 +void um_mm_count_host(struct mm_struct *mm);
 +void um_mm_uncount_host(struct mm_struct *mm);
@@ -440,6 +440,7 @@ index 0000000000000000000000000000000000000000..f5c8e694d49a714f5d627d0e00a8f5e9
 +unsigned long um_memcg_host_pages(struct mem_cgroup *memcg);
 +unsigned long um_host_free_pages(void);
 +unsigned long um_private_pages(void);
++void um_private_refresh(void);
 +unsigned long um_really_free(unsigned long pages);
 +unsigned long um_really_available(unsigned long pages);
 +extern atomic_long_t um_image_pages;
@@ -599,10 +600,10 @@ index 31e49e0894c5e7ccf842ae81f9bfbe0af5958f49..444260acd02f5bb83add8a04ea4dc3ab
  #define ARCH_IRQ_DISABLED	0
  
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index c04b684d7136bd0011073e36a0896dc9748fb409..47ee00f5961840f27651e3a163233302d05ec03b 100644
+index c04b684d7136bd0011073e36a0896dc9748fb409..85e2064c74fba79cd9f15e5ac235a5446263c5bf 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
-@@ -6,6 +6,34 @@
+@@ -6,6 +6,40 @@
  #ifndef __ARCH_UM_MMU_H
  #define __ARCH_UM_MMU_H
  
@@ -616,8 +617,14 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..47ee00f5961840f27651e3a163233302
 +typedef struct mm_context {
 +	struct um_hproc *hp;		/* the host process; none before the first use */
 +	bool dead;			/* no user mapping is wanted any more */
++	bool forked;			/* since its exec: pages may be shared with a parent or a child (um_private_look()) */
 +	bool lost;			/* the host has ended its process, and the private memory is gone: its tasks end */
 +	bool guest_mem;			/* its private memory is guest pages: it runs under a memory limit (memory.c) */
++	/* the guard of the memory (um_private_look(), um_must_wait()) */
++	u32 pages;			/* private pages at the last count */
++	u32 counted;			/* and at the one from which its growth is reckoned, and one; 0: not counted yet */
++	u64 seen, ran;			/* how long it had run at these two, ns */
++	bool steady;			/* it has run since and has not grown */
 +	long host_pages;		/* private pages of the host that MM_ANONPAGES counts now */
 +	bool exec;			/* a new program, whose stack is not in place yet: nothing is mapped */
 +	struct mutex map_lock;		/* holes in host memory are filled one at a time */
@@ -637,7 +644,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..47ee00f5961840f27651e3a163233302
  #include "linux/types.h"
  #include <linux/mutex.h>
  #include <linux/spinlock.h>
-@@ -36,5 +64,6 @@ typedef struct mm_context {
+@@ -36,5 +70,6 @@ typedef struct mm_context {
  		.turnstile = __MUTEX_INITIALIZER(mm.context.turnstile),	\
  		.sync_tlb_lock = __SPIN_LOCK_INITIALIZER(mm.context.sync_tlb_lock), \
  	}
@@ -769,15 +776,17 @@ index 0e77f7a076581482bbef394ba2c2bdc5261c9999..e9498b9d6646f7f1a04a05520c962a93
 +
  #endif
 diff --git a/arch/um/include/asm/processor-generic.h b/arch/um/include/asm/processor-generic.h
-index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..5170e89744a9ee6964743aaac5f1a14bc67dde9f 100644
+index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..a4e76b0e67abcfa0b4b5d4c0e8e9be952b7c0885 100644
 --- a/arch/um/include/asm/processor-generic.h
 +++ b/arch/um/include/asm/processor-generic.h
-@@ -33,16 +33,36 @@ struct thread_struct {
+@@ -33,16 +33,38 @@ struct thread_struct {
  
  	void *segv_continue;
  
 +#ifdef CONFIG_UML_INPROC
 +	int fp_in_mem;			/* the vector registers are in regs.fp, not in the host thread */
++	unsigned long stop_seq;		/* the stop for which stop_cpu is what this task had run when it began (um_memory_wait()) */
++	u64 stop_cpu;
 +	u32 way3_seq;			/* um_way3_seq when this task last looked where it goes on (patch.c) */
 +	int fault_count;		/* how often the last host page has faulted */
 +	unsigned long fault_addr;
@@ -810,7 +819,7 @@ index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..5170e89744a9ee6964743aaac5f1a14b
  }
  
  /*
-@@ -65,7 +85,12 @@ extern unsigned long stacksizelim;
+@@ -65,7 +87,12 @@ extern unsigned long stacksizelim;
  /* This decides where the kernel will search for a free chunk of vm
   * space during mmap's.
   */
@@ -1434,20 +1443,29 @@ index 38490195e64370f04d833930f8206e4492f1c060..38a6ac28c1711380494c078d483414e9
  		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
  		um_host_clock = 1;
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
-index e4ee693961e4e70addfb107faa490f189c2f29af..d0b375ece4cc3e97a7643802485b6a97d42bacfa 100644
+index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ededf7fc85 100644
 --- a/arch/um/kernel/um_arch.c
 +++ b/arch/um/kernel/um_arch.c
-@@ -35,6 +35,9 @@
+@@ -20,6 +20,7 @@
+ #include <linux/suspend.h>
+ #include <linux/random.h>
+ #include <linux/smp-internal.h>
++#include <linux/stacktrace.h>
+ 
+ #include <asm/processor.h>
+ #include <asm/cpufeature.h>
+@@ -35,6 +36,10 @@
  #include <os.h>
  
  #include "um_arch.h"
 +#ifdef CONFIG_UML_INPROC
 +void um_early_init(void);
++unsigned long um_host_vdso_base(void);
 +#endif
  
  #define DEFAULT_COMMAND_LINE_ROOT "root=98:0"
  #define DEFAULT_COMMAND_LINE_CONSOLE "console=tty0"
-@@ -68,8 +71,17 @@ EXPORT_SYMBOL(boot_cpu_data);
+@@ -68,8 +73,17 @@ EXPORT_SYMBOL(boot_cpu_data);
  /* Changed in setup_arch, which is called in early boot */
  static char host_info[(__NEW_UTS_LEN + 1) * 5];
  
@@ -1465,18 +1483,37 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d0b375ece4cc3e97a7643802485b6a97
  	int i = 0;
  
  #if IS_ENABLED(CONFIG_SMP)
-@@ -123,6 +135,10 @@ const struct seq_operations cpuinfo_op = {
+@@ -123,6 +137,12 @@ const struct seq_operations cpuinfo_op = {
  
  /* Set in linux_main */
  unsigned long uml_physmem;
 +#ifdef CONFIG_UML_INPROC
 +unsigned long um_low_end;		/* of the kernel image at the address that it is linked for */
 +unsigned long um_find_direct_map(unsigned long len);
++unsigned long um_image_end(void);
++void um_hprintf(const char *fmt, ...) __printf(1, 2);
 +#endif
  EXPORT_SYMBOL(uml_physmem);
  
  unsigned long uml_reserved; /* Also modified in mem_init */
-@@ -312,6 +328,9 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -231,6 +251,16 @@ static void __init uml_postsetup(void)
+ static int panic_exit(struct notifier_block *self, unsigned long unused1,
+ 		      void *unused2)
+ {
++#ifdef CONFIG_UML_INPROC
++	/* the console may be in the hands of another CPU, and this is the end: the reason, and from where, to the host's log itself */
++	unsigned long calls[16];
++	int i, n = stack_trace_save(calls, ARRAY_SIZE(calls), 1);
++
++	um_hprintf("um: the kernel of the guest has panicked: %s (CPU %d, %s[%d])\n", unused2 ? (char *)unused2 : "", raw_smp_processor_id(),
++		   current->comm, current->pid);
++	for (i = 0; i < n; i++)
++		um_hprintf("um:   %pS\n", (void *)calls[i]);
++#endif
+ 	kmsg_dump(KMSG_DUMP_PANIC);
+ 	bust_spinlocks(1);
+ 	bust_spinlocks(0);
+@@ -312,6 +342,9 @@ int __init linux_main(int argc, char **argv, char **envp)
  	unsigned int i;
  	int add;
  
@@ -1486,20 +1523,32 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d0b375ece4cc3e97a7643802485b6a97
  	for (i = 1; i < argc; i++) {
  		if ((i == 1) && (argv[i][0] == ' '))
  			continue;
-@@ -347,7 +366,12 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -327,6 +360,11 @@ int __init linux_main(int argc, char **argv, char **envp)
+ 		add_arg(DEFAULT_COMMAND_LINE_CONSOLE);
+ 
+ 	host_task_size = get_top_address(envp);
++#ifdef CONFIG_UML_INPROC
++	/* the vDSO of the host stays mapped in every process: it must not lie where the programs are */
++	if (um_host_vdso_base() && um_host_vdso_base() - SZ_1M < host_task_size)
++		host_task_size = um_host_vdso_base() - SZ_1M;
++#endif
+ 	/* reserve a few pages for the stubs */
+ 	stub_start = host_task_size - STUB_SIZE;
+ 	host_task_size = stub_start;
+@@ -347,7 +385,12 @@ int __init linux_main(int argc, char **argv, char **envp)
  
  	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
  
 +#ifdef CONFIG_UML_INPROC
-+	/* the heap is in the image (inproc/user.c) */
-+	brk_start = PAGE_ALIGN((unsigned long)&_end);
++	/* the heap is in the image (inproc/user.c), but not what the C library took before */
++	brk_start = um_image_end();
 +#else
  	brk_start = (unsigned long) sbrk(0);
 +#endif
  
  	/*
  	 * Increase physical memory size for exec-shield users
-@@ -369,13 +393,22 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -369,13 +412,22 @@ int __init linux_main(int argc, char **argv, char **envp)
  	setup_machinename(init_utsname()->machine);
  
  	physmem_size = PAGE_ALIGN(physmem_size);
@@ -1522,7 +1571,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d0b375ece4cc3e97a7643802485b6a97
  	high_physmem = uml_physmem + physmem_size;
  
  	start_vm = VMALLOC_START;
-@@ -386,6 +419,10 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -386,6 +438,10 @@ int __init linux_main(int argc, char **argv, char **envp)
  	avail = stack - start_vm;
  	if (physmem_size > avail)
  		virtmem_size = avail;
@@ -1533,7 +1582,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d0b375ece4cc3e97a7643802485b6a97
  	end_vm = start_vm + virtmem_size;
  
  	if (virtmem_size < physmem_size)
-@@ -409,7 +446,11 @@ void __init setup_arch(char **cmdline_p)
+@@ -409,7 +465,11 @@ void __init setup_arch(char **cmdline_p)
  	u8 rng_seed[32];
  
  	stack_protections((unsigned long) init_task.stack);

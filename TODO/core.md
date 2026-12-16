@@ -6918,7 +6918,7 @@ refuses a field that it does not know. The release
    release carries `vm-state`. Then the same on two runtimes of Colab.
 
 Step 6 ran on 2026-12-16 (Debian 13, 8 CPUs) with `uml-smp` and with
-`uml-inproc`, which needs patch `inproc/0118`: without it a stop of its
+`uml-inproc`, which needed a fix (in candidate 5): without it a stop of its
 processes ends the machine. Each passes 6 of 6 runs. A `vm-state` that leaves
 out the last look at the map fails 1 of 3 runs: a write must fall into the last
 milliseconds of the save. The exact proof is a copy of the
@@ -7258,14 +7258,19 @@ host reads its bitmap into memory of `vmalloc()` that is not mapped yet and
 answers `errno = 14`. A `memset()` of the bitmap before the read fixes it
 (`cow.sh` passes 3 of 3). The series also lacks patches 0046 and 0047.
 
-Found after that, each with a check in `check-inproc.sh` (`stopgo`):
+Since 2026-12-16 22:40Z the series is candidate 5 of the author, the tree
+`b5b3070879eafc1639d9f6141d41544d20eb7b9d` of `arch/um` and the rest, with
+patch 0049 in front. `HOLD` stays until these hold: the kernel of CI has the
+SHA-256 of the one that the author tests, its short tests pass, and the tests of
+the whole machine pass.
+
+Found before that, each with a check in `check-inproc.sh` (`stopgo`), and fixed
+in candidate 5:
 
 * The first page of guest memory is the storage of the first host thread, so a
-  stop of the processes damages it or ends the machine (`0118`, `0119`). The
-  author has another form of `0119` for a host that keeps its random
-  addresses: take that one, not `0119`.
+  stop of the processes damages it or ends the machine.
 * A host that refuses `personality(ADDR_NO_RANDOMIZE)` and puts its vDSO into
-  the mmap area (Linux 6.12) ended 9 of 24 starts. With `0120`: 0 of 24. `uml`
+  the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
   and `uml-smp` have no such fault in 36 starts.
 
 ## Prove

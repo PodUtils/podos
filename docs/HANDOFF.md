@@ -127,9 +127,9 @@ issue addressed to podos, with its state and who owes what.
    kernel tree, cut it with `kernels/linux/inproc-split.py`, run
    `build.sh uml-inproc all` and `vm/boot/check.sh`, remove `HOLD`, and
    dispatch `vm.yml` with `release`. `vm.yml` and `kernels.yml` take the
-   kernel as soon as `HOLD` is gone. Keep patches `0049` and, when the
-   author has not taken them, `inproc/0118` to `0120` (T-095): a save (T-088) stops the
-   processes of the machine, and without them that can end or damage it.
+   kernel as soon as `HOLD` is gone. Keep patch `0049` in front of
+   the series (the base of `inproc-split.py` has it): a save of a running
+   machine (T-088) needs it.
 3. T-085 (P1, a sibling ask): `boot_requirements` in each kernel
    manifest (`kernels/linux/artifact.py`), then amend #44 with the exact
    shape and the first release tag. The proposed design: `cpu_isa_level`

@@ -7,15 +7,15 @@ signals. A system call is a jump from a rewritten instruction, or a SIGSYS.
 When the host kills a process, its guest CPU goes on and the program ends.
 ---
  arch/um/inproc/Makefile   |   13 +
- arch/um/inproc/cpu.c      |  795 +++++++++++++++++++++++++
+ arch/um/inproc/cpu.c      |  832 ++++++++++++++++++++++++++
  arch/um/inproc/entry.S    |  297 ++++++++++
  arch/um/inproc/fault.c    |  198 +++++++
- arch/um/inproc/host.c     | 1296 +++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/host.c     | 1298 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 +++
  arch/um/inproc/trap.c     |  650 +++++++++++++++++++++
- arch/um/inproc/user.c     |  301 ++++++++++
+ arch/um/inproc/user.c     |  315 ++++++++++
  arch/um/inproc/user.h     |   35 ++
- 9 files changed, 3677 insertions(+)
+ 9 files changed, 3730 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -38,10 +38,10 @@ index 0000000000000000000000000000000000000000..6042bd7d8758a0dbdcdfe46e31b8be05
 +include $(srctree)/arch/um/scripts/Makefile.rules
 diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..66b05bdd261f6b7c5953c4a8a764eafaed2a7400
+index 0000000000000000000000000000000000000000..ce065e9f82e2f4d54ab83c7abe3977ca7498645c
 --- /dev/null
 +++ b/arch/um/inproc/cpu.c
-@@ -0,0 +1,795 @@
+@@ -0,0 +1,832 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Guest CPUs of CONFIG_UML_INPROC: requests between them, idling, the timer, and the start of the kernel and of the
@@ -214,6 +214,12 @@ index 0000000000000000000000000000000000000000..66b05bdd261f6b7c5953c4a8a764eafa
 +		bool busy = false;
 +		int cpu;
 +
++		/*
++		 * Until it is known when this thread looks next: a CPU that sets its timer or wakes from idle during the scan must
++		 * kick it, for the scan may have passed that CPU. Else its timer comes up to half a second late.
++		 */
++		WRITE_ONCE(um_timer_wake, U64_MAX);
++		smp_mb();
 +		if (now >= watch) {
 +			um_watch();
 +			watch = now + 50 * NSEC_PER_MSEC;
@@ -673,6 +679,45 @@ index 0000000000000000000000000000000000000000..66b05bdd261f6b7c5953c4a8a764eafa
 +	exec_regs[HOST_EFLAGS] = 0x202;
 +}
 +
++static char um_maps[64 << 10] __initdata;
++
++/* The host's list of what is mapped, in the order of the addresses */
++static char *__init um_read_maps(void)
++{
++	int fd, n, used = 0;
++
++	fd = hsys(__NR_openat, -100 /* AT_FDCWD */, "/proc/self/maps", 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0);
++	while (fd >= 0 && used < sizeof(um_maps) - 1 && (n = hsys3(__NR_read, fd, um_maps + used, sizeof(um_maps) - 1 - used)) > 0)
++		used += n;
++	um_maps[used] = 0;
++	hsys3(__NR_close, fd, 0, 0);
++	return um_maps;
++}
++
++/*
++ * Where the memory of the guest can begin behind the image. The C library took the storage of the first thread before there
++ * was a heap in the image, at the break of the program: where the host lets us switch off the random addresses, that is the
++ * page after the image. The host writes there when that thread returns from a stop (rseq), so it must not be the guest's
++ * (found by podos). Where the host refuses that (Docker's filter, Colab), the break is up to a GiB higher, outside of what is
++ * mapped over, and does not matter. So: after whatever lies where the low memory of the guest will be.
++ */
++unsigned long __init um_image_end(void)
++{
++	unsigned long from = PAGE_ALIGN((unsigned long)&_end), at = from;
++	char *p = um_read_maps();
++
++	while (*p) {
++		unsigned long start = simple_strtoul(p, &p, 16), end = *p == '-' ? simple_strtoul(p + 1, &p, 16) : 0;
++
++		/* as linux_main() rounds it */
++		if (end > at && start < round_up(round_down(at + SZ_4M, SZ_4M) + SZ_4M, PMD_SIZE))
++			at = end;
++		while (*p && *p++ != '\n')
++			;
++	}
++	return at;
++}
++
 +/*
 + * A place for the direct map and the vmalloc area, len bytes: above the address space of the programs, where the host has
 + * mapped nothing (its stack and vDSO are somewhere there). Programs, sanitizers and runtimes with fixed addresses have the
@@ -680,17 +725,9 @@ index 0000000000000000000000000000000000000000..66b05bdd261f6b7c5953c4a8a764eafa
 + */
 +unsigned long __init um_find_direct_map(unsigned long len)
 +{
-+	static char buf[64 << 10] __initdata;
 +	unsigned long at = round_up(TASK_SIZE + SZ_4G, SZ_1G);
-+	int fd, n, used = 0;
-+	char *p = buf;
++	char *p = um_read_maps();
 +
-+	fd = hsys(__NR_openat, -100 /* AT_FDCWD */, "/proc/self/maps", 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0);
-+	while (fd >= 0 && used < sizeof(buf) - 1 && (n = hsys3(__NR_read, fd, buf + used, sizeof(buf) - 1 - used)) > 0)
-+		used += n;
-+	buf[used] = 0;
-+	hsys3(__NR_close, fd, 0, 0);
-+	/* the lines are in the order of the addresses */
 +	while (*p) {
 +		unsigned long start = simple_strtoul(p, &p, 16), end = *p == '-' ? simple_strtoul(p + 1, &p, 16) : 0;
 +
@@ -1346,10 +1383,10 @@ index 0000000000000000000000000000000000000000..eb60842ef9ff9fb5f0439539792639ca
 +}
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5e85b9cf8f434a207bbffbd11917c1105781547
+index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa80254e6c
 --- /dev/null
 +++ b/arch/um/inproc/host.c
-@@ -0,0 +1,1296 @@
+@@ -0,0 +1,1298 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The host side of CONFIG_UML_INPROC: processes (one for each guest address space), their threads, and how a guest
@@ -2343,6 +2380,8 @@ index 0000000000000000000000000000000000000000..e5e85b9cf8f434a207bbffbd11917c11
 +		goto fail;
 +	}
 +	ht->tid = ht->pid = hp->pid = pid;
++	WRITE_ONCE(oldmm->context.forked, true);
++	WRITE_ONCE(mm->context.forked, true);
 +	if (big) {
 +		while (!smp_load_acquire(&hp->ready) && (++spins % 1000000 || hsys3(__NR_kill, pid, 0, 0) != -ESRCH))
 +			cpu_relax();
@@ -3402,10 +3441,10 @@ index 0000000000000000000000000000000000000000..19d17b9008c6d4c9782045cf545e14cb
 +}
 diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171af237845
+index 0000000000000000000000000000000000000000..66874a6340eddc9e8315866753790b4a6cef0d92
 --- /dev/null
 +++ b/arch/um/inproc/user.c
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,315 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* What CONFIG_UML_INPROC needs of the C library: threads with thread-local storage, epoll, the host vDSO */
 +#define _GNU_SOURCE
@@ -3430,6 +3469,21 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +#include "user.h"
 +
 +unsigned char um_init_xstate[UM_XSTATE_MAX] __attribute__((aligned(64)));
++
++/*
++ * The C library registers an area in the thread-local storage of each thread with the host (rseq), and the host reads and
++ * writes it whenever the thread returns to user code after it was moved, preempted, stopped or frozen. Here that storage is
++ * memory which all processes share, and a child would inherit the registration. So no thread keeps it: least of all the first
++ * one, which only waits, and whose area holds other data by the time that somebody stops the guest and lets it go on: the host
++ * took that for a critical section and ended everything. (Found by podos.)
++ */
++void um_stop_rseq(void)
++{
++#ifdef RSEQ_SIG
++	if (__rseq_size)
++		syscall(SYS_rseq, (char *)__builtin_thread_pointer() + __rseq_offset, 32, 1 /* UNREGISTER */, RSEQ_SIG);
++#endif
++}
 +
 +/* Guest CPU n runs on the n-th CPU that this process may use */
 +int um_host_cpu(int cpu)
@@ -3458,6 +3512,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +{
 +	struct vcpu_arg a = *(struct vcpu_arg *)p;
 +
++	um_stop_rseq();
 +	free(p);
 +	um_vcpu_thread(a.cpu, a.block);
 +	return NULL;
@@ -3485,6 +3540,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +
 +static void *timer_fn(void *unused)
 +{
++	um_stop_rseq();
 +	um_timer_thread();
 +	return NULL;
 +}
@@ -3505,6 +3561,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +{
 +	struct pollfd p = { .events = POLLIN };
 +
++	um_stop_rseq();
 +	for (;;) {
 +		int seen;
 +
@@ -3538,6 +3595,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +
 +static void *ubd_fn(void *unused)
 +{
++	um_stop_rseq();
 +	ubd_worker();
 +	return NULL;
 +}
@@ -3549,6 +3607,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +
 +static void *profile_fn(void *unused)
 +{
++	um_stop_rseq();
 +	um_profile_thread();
 +	return NULL;
 +}
@@ -3606,6 +3665,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +	main_argc = argc;
 +	main_argv = argv;
 +	main_envp = envp;
++	um_stop_rseq();
 +	pthread_attr_init(&attr);
 +	pthread_attr_setstack(&attr, main_stack, sizeof(main_stack));
 +	if (pthread_create(&t, &attr, main_thread, NULL))
@@ -3620,14 +3680,7 @@ index 0000000000000000000000000000000000000000..f27ec6eb0dca072cb11c767637df1171
 +	mallopt(M_ARENA_MAX, 1);
 +}
 +
-+/* On the kernel's thread, before it makes a process: a child would inherit the registration without the memory */
-+void um_stop_rseq(void)
-+{
-+#ifdef RSEQ_SIG
-+	if (__rseq_size)
-+		syscall(SYS_rseq, (char *)__builtin_thread_pointer() + __rseq_offset, 32, 1 /* UNREGISTER */, RSEQ_SIG);
-+#endif
-+}
++unsigned long um_host_vdso_base(void) { return getauxval(AT_SYSINFO_EHDR); }
 +
 +/* __vdso_clock_gettime of the host, which is mapped at the same address in every process */
 +unsigned long um_host_vdso_clock_gettime(void)
