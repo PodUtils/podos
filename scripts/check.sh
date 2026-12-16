@@ -17,7 +17,8 @@
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
 #            the vDSO clock fixture
-#   seed     the table tests of the machine seed (images/boot/seed-test.sh)
+#   seed     the table tests of the machine seed and the data disk key
+#            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
 #   boot     /init of the boot check (kernels/linux/boot/check.sh) builds with
 #            the pinned zig, -static -Os -Werror, for each of six triples;
