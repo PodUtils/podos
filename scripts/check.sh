@@ -14,7 +14,8 @@
 #            rule of kernels/linux/builtin.list, and no file but Markdown
 #            sets zswap.zpool or ipv6.disable on a command line
 #   manifests  the table tests: the release manifests, the UML trust
-#            note, the UML base and checkpoint tools, the vDSO clock fixture
+#            note, the UML base and checkpoint tools, the pin-spread parser,
+#            the vDSO clock fixture
 #   seed     the table tests of the machine seed (images/boot/seed-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
 #   boot     /init of the boot check (kernels/linux/boot/check.sh) builds with
@@ -108,7 +109,7 @@ check_kernel() {
 # fixture of vdso-elapsed.h (the clock check of bench.c) needs a host cc.
 check_manifests() {
 	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
-		kernels/checkpoint/test.py; do
+		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
 	done
 	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }

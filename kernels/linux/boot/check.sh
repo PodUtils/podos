@@ -430,9 +430,10 @@ fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	case "$target:${UML_EXTRA:-}" in
 	uml-smp:|uml-smp-bbr3:)
+		# A measurement: its fault goes to bench.txt and does not fail the check.
 		"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/pin-init" "$here/pin-init.c"
-		python3 "$here/pin-spread.py" "$image" "$dir/pin-init" "$dir/pin-spread" |
-			tee -a "$dir/bench.txt"
+		python3 -I "$here/pin-spread.py" "$image" "$dir/pin-init" "$dir/pin-spread" 2>&1 |
+			tee -a "$dir/bench.txt" || echo "pin-spread: no complete result" | tee -a "$dir/bench.txt"
 		;;
 	esac
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"

@@ -476,6 +476,8 @@ With only one allowed CPU, the check measures the unpinned case and
 marks pairing unavailable. It does not set a speed threshold or change
 the default pairing policy. A restricted CPU set is not a dedicated
 two-CPU machine. A custom `UML_EXTRA` run keeps its own bench only.
+A fault of this measurement gives the line `pin-spread: no complete
+result` in `bench.txt` and does not fail the boot check.
 
 `uml-smp` and `uml-smp-bbr3` carry `0035` (T-074), the fixes of an
 independent review of the series: a reboot or an exit kills the stubs of
