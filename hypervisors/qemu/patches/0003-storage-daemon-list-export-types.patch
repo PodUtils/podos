@@ -1,0 +1,31 @@
+Subject: [PATCH] storage-daemon: list compiled exports with --export help
+
+Use the generated QAPI enum. It omits disabled backends.
+Reproducer: qemu-storage-daemon --export help | grep -Fx fuse
+
+diff --git a/storage-daemon/qemu-storage-daemon.c b/storage-daemon/qemu-storage-daemon.c
+index 50dbfbd..cef5b22 100644
+--- a/storage-daemon/qemu-storage-daemon.c
++++ b/storage-daemon/qemu-storage-daemon.c
+@@ -99,6 +99,7 @@ static void help(void)
+ "  --daemonize            daemonize the process, and have the parent exit\n"
+ "                         once startup is complete\n"
+ "\n"
++"  --export help          list the export types in this build\n"
+ "  --export [type=]nbd,id=<id>,node-name=<node-name>[,name=<export-name>]\n"
+ "           [,writable=on|off][,bitmap=<name>]\n"
+ "                         export the specified block node over NBD\n"
+@@ -311,6 +312,13 @@ static void process_options(int argc, char *argv[], bool pre_init_pass)
+                 Visitor *v;
+                 BlockExportOptions *export;
+ 
++                if (is_help_option(optarg)) {
++                    for (int i = 0; i < BLOCK_EXPORT_TYPE__MAX; i++) {
++                        puts(BlockExportType_str(i));
++                    }
++                    exit(EXIT_SUCCESS);
++                }
++
+                 v = qobject_input_visitor_new_str(optarg, "type", &error_fatal);
+                 visit_type_BlockExportOptions(v, NULL, &export, &error_fatal);
+                 visit_free(v);

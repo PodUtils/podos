@@ -1,0 +1,38 @@
+# Read-only native QEMU build. Release uses this same checked job.
+name: qemu-base
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - 'hypervisors/qemu/**'
+      - '.github/workflows/qemu-base.yml'
+permissions:
+  contents: read
+jobs:
+  qemu:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the storage manifest contract
+        run: python3 -I hypervisors/qemu/storage-manifest-test.py
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build and check
+        run: hypervisors/qemu/build.sh "${{ matrix.arch }}" "$RUNNER_TEMP/qemu"
+        env:
+          PODOS_REQUIRE_FUSE: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypervisor-qemu-${{ matrix.arch }}
+          path: ${{ runner.temp }}/qemu
+          if-no-files-found: error
+          compression-level: 0

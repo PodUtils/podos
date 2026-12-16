@@ -144,6 +144,8 @@ if [ "$hyp" = 1 ]; then
 	for p in qemu-system-x86_64-*-linux-amd64.tar.gz qemu-system-x86_64-*-linux-arm64.tar.gz \
 		qemu-x86_64-*-linux-amd64.tar.gz qemu-aarch64-*-linux-arm64.tar.gz \
 		qemu-img-*-linux-amd64.tar.gz qemu-img-*-linux-arm64.tar.gz \
+		qemu-storage-daemon-*-linux-amd64.tar.gz qemu-storage-daemon-*-linux-arm64.tar.gz \
+		qemu-nbd-*-linux-amd64.tar.gz qemu-nbd-*-linux-arm64.tar.gz libfuse-*.tar.xz \
 		qemu-data-*-linux-amd64.tar.gz qemu-data-*-linux-arm64.tar.gz \
 		qemu-pcache-riscv64-*-linux-amd64.tar.gz \
 		qemu-pcid-system-x86_64-*-linux-amd64.tar.gz qemu-pcid-system-x86_64-*-linux-arm64.tar.gz \
@@ -162,6 +164,6 @@ if [ "$hyp" = 1 ]; then
 			fail=1
 		fi
 	done
-	echo "verify-release: $m hypervisor assets of 30 are in SHA256SUMS"
+	echo "verify-release: $m hypervisor assets of 35 are in SHA256SUMS"
 fi
 exit "$fail"

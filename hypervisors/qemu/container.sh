@@ -111,6 +111,9 @@ binaries() {
         esac
     done
     echo qemu-img
+    if [ "$PKG_NAME" = qemu ]; then
+        printf '%s\n' qemu-nbd qemu-storage-daemon
+    fi
 }
 
 # The source asset of a dep.
@@ -118,6 +121,7 @@ dep_asset() {
     case $1 in
         libslirp) echo "$DEP_LIBSLIRP_ASSET" ;;
         glib) echo "$DEP_GLIB_ASSET" ;;
+        libfuse) echo "$DEP_LIBFUSE_ASSET" ;;
         libaio) echo "$DEP_LIBAIO_ASSET" ;;
         *) die "no source asset of the dep $1" ;;
     esac
@@ -288,6 +292,20 @@ rm -f /work/deps/libaio/lib/libaio.so*
 [ -f /work/deps/libaio/lib/libaio.a ] || die "no static libaio.a"
 
 export PKG_CONFIG_PATH=/work/deps/libslirp/lib/pkgconfig:/work/deps/glib/lib/pkgconfig
+fuse_flag=--disable-fuse
+if [ "$PKG_NAME" = qemu ]; then
+    fetch "$DEP_LIBFUSE_REPO" "$DEP_LIBFUSE_REF" "$DEP_LIBFUSE_COMMIT" "$src/libfuse"
+    git_source "$src/libfuse" "libfuse-$DEP_LIBFUSE_VERSION" "$DEP_LIBFUSE_COMMIT" "/out/source/$DEP_LIBFUSE_ASSET"
+    meson setup /work/out/libfuse "$src/libfuse" --prefix=/work/deps/libfuse --bindir=/usr/bin \
+        --libdir=lib --default-library=static --buildtype=release --wrap-mode=nodownload \
+        -Dutils=false -Dexamples=false -Dtests=false -Duseroot=false \
+        -Ddisable-libc-symbol-version=true -Denable-io-uring=false
+    meson compile -C /work/out/libfuse
+    meson install -C /work/out/libfuse
+    [ -f /work/deps/libfuse/lib/libfuse3.a ] || die "no static libfuse3.a"
+    PKG_CONFIG_PATH=/work/deps/libfuse/lib/pkgconfig:$PKG_CONFIG_PATH
+    fuse_flag=--enable-fuse
+fi
 # libaio has no pkg-config file: gcc (and find_library of meson, which
 # asks gcc for its search directories) finds it by these.
 export C_INCLUDE_PATH=/work/deps/libaio/include LIBRARY_PATH=/work/deps/libaio/lib
@@ -301,7 +319,7 @@ cd /work/out/qemu
     --disable-spice --disable-pa --disable-jack --disable-oss --disable-alsa \
     --disable-brlapi --disable-dbus-display --enable-linux-aio \
     --enable-linux-io-uring --enable-system --enable-kvm --enable-linux-user \
-    --enable-tools --enable-slirp --extra-ldflags=-Wl,-Map=/work/maps/
+    --enable-pie "$fuse_flag" --enable-tools --enable-slirp --extra-ldflags=-Wl,-Map=/work/maps/
 make -j"$(nproc)"
 make -j"$(nproc)" install
 cd /
@@ -323,7 +341,6 @@ if [ -n "$added" ]; then
 fi
 
 suffix=$PKG_RELEASE-linux-$PKG_ARCH
-version_re=$(echo "$PKG_VERSION" | sed 's/\./\\./g')
 names=$(binaries)
 for name in $names; do
     stage=/work/stage/$name
@@ -333,8 +350,7 @@ for name in $names; do
     strip "$stage/bin/$name"
     static_elf "$stage/bin/$name"
     file "$stage/bin/$name"
-    "$stage/bin/$name" --version | head -1 | grep -Eq "version $version_re([^0-9.]|\$)" ||
-        die "$name does not report the version $PKG_VERSION"
+    sh /recipe/tool-version.sh "$stage/bin/$name" "$PKG_VERSION"
     archive "$stage" "/out/dist/$name-$suffix.tar.gz"
 done
 [ -d "$dst/share/qemu" ] || die "no share/qemu"
@@ -343,6 +359,10 @@ cp -a "$dst/share/qemu" /work/stage/data/share/qemu
 archive /work/stage/data "/out/dist/qemu-data-$suffix.tar.gz"
 
 # shellcheck disable=SC2086 # names is a list of words.
+if [ "$PKG_NAME" = qemu ]; then
+    link_inputs qemu-storage-daemon > /work/qsd-inputs
+    grep -Fxq /work/deps/libfuse/lib/libfuse3.a /work/qsd-inputs || die "storage daemon did not link the pinned libfuse3"
+fi
 linked_list $names > "/out/dist/$PKG_NAME-$suffix.linked.txt"
 
 # Each package of the build, with its version and its licence.
