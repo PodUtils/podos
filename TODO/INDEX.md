@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**92 entries: 15 open, 20 partial, 0 blocked, 57 done.**
+**92 entries: 15 open, 19 partial, 0 blocked, 58 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 3 | 0 | 24 | 28 |
-| P2 | 5 | 10 | 0 | 27 | 42 |
+| P2 | 5 | 9 | 0 | 28 | 42 |
 | P3 | 9 | 7 | 0 | 6 | 22 |
-| **All** | 15 | 20 | 0 | 57 | 92 |
+| **All** | 15 | 19 | 0 | 58 | 92 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -128,7 +128,7 @@ There is no `XL`: split larger work into two entries.
 | [T-086](core.md) | P1 | S | M1 | defect | partial | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
 | [T-087](core.md) | P2 | S | M1 | feature | open | A COW check in the UML boot checks (GitHub #45, ask 4) |
 | [T-088](core.md) | P2 | M | M1 | feature | partial | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |
-| [T-089](core.md) | P2 | S | M1 | feature | partial | qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47) |
+| [T-089](core.md) | P2 | S | M1 | feature | done | qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47) |
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |
 | [T-091](core.md) | P2 | S | M1 | defect | open | A flush of the guest does not sync the ubd file of the host |
 | [T-092](core.md) | P2 | S | M1 | defect | open | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |

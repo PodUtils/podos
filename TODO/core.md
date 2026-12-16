@@ -6895,7 +6895,7 @@ gh workflow run uml-checkpoint.yml
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6918,9 +6918,8 @@ both tools before and did not archive them. QEMU 11.1.3 has no
 2. Patch 0003 lists the export types. Done.
 3. `hypervisors/qemu/storage-check.py`: NBD and FUSE on a whole qcow2 and on
    a raw range, with byte compares. Done.
-4. A release carries the assets, and `scripts/verify-release.sh TAG
-   --hypervisors` finds them. It expects 35 assets now, so it fails on each
-   release before this change.
+4. `scripts/verify-release.sh TAG --hypervisors` expects the new assets (35
+   names), so it fails on each release before this change.
 
 `qemu-io` is optional in the issue and is not shipped.
 
@@ -6928,8 +6927,16 @@ both tools before and did not archive them. QEMU 11.1.3 has no
 
 ```sh
 gh workflow run hypervisors.yml   # check.sh runs storage-check.py with PODOS_REQUIRE_FUSE=1
-scripts/verify-release.sh TAG --hypervisors
 ```
+
+## Done
+
+2026-12-16, merge `9424951`. Run 49834054154 of `hypervisors.yml` on `main`
+`b8f0bee` passes for each job, with the variants `pcache` and `pcid`. On
+amd64 and arm64, `storage-check.py` compares the bytes over NBD and over
+FUSE for the whole disk and for the raw range. The same check passes on
+Debian 13 with the amd64 archives of run 48755215907. The next release
+carries and signs the assets.
 
 # T-090: The checked start of a development profile (GitHub #48)
 

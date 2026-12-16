@@ -114,7 +114,6 @@ issue addressed to podos, with its state and who owes what.
 | #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
 | #45 | uml, uml-smp: the ubd COW file loses bitmap bits | T-086, T-087 |
 | #46 | Persistent UML machines: a COW that moves between hosts | T-086, T-087, T-088 |
-| #47 | `qemu-storage-daemon` and `qemu-nbd` beside `qemu-img` | T-089 |
 | #48 | Checked cold-start profiles | T-090 |
 
 ## Next steps (in this order)

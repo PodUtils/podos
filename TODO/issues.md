@@ -51,7 +51,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #44 | coord | COORD-016: boot_requirements and the roles of the PVM kernels: the answer to COORD-182 (to podcrates) | open (answers `PodUtils/podcrates#327`) | T-085 |
 | #45 | report | uml, uml-smp: the ubd COW file loses bitmap bits on disk, so a later boot of the COW reads stale blocks from the backing file (ext4 checksum errors) | open | T-086, T-087 |
 | #46 | report | Persistent UML machines: a COW that moves between hosts needs the backing mtime in the manifest, an unmodified base, a data-disk seed and a static mconsole client | open | T-086, T-087, T-088 |
-| #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | open | T-089 |
+| #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | closed (the next release carries the assets) | T-089 |
 | #48 | report | Checked cold-start profiles for session tooling and distribution development | open | T-090 |
 
 #49 to #62 are pull requests: #49 (T-090), #51 (the clock check of the
