@@ -7068,3 +7068,37 @@ not known. Patches 0046 and 0047 change the ubd driver only.
 ```sh
 for i in $(seq 100); do kernels/linux/build.sh uml-smp boot || break; done   # 100 passes on a busy host
 ```
+
+# T-093: The unkernel build stops when git.kernel.org gives an empty file for some minutes
+
+**Source:** Run 49834046410 of `kernels.yml` (2026-12-16)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The job `unkernel` failed after 35 minutes. git.kernel.org answered the
+snapshot `erofs-utils-1.9.4.tar.gz` with an empty body at each try of patch
+0012 (the last waits were 20, 40, 60 and 80 s). A release run stops at the
+same fault.
+
+## Premise
+
+Measured on 2026-12-16: the log shows the SHA-256 of an empty file at each
+try. Some minutes after the failure, the same URL gave the pinned bytes
+(`7d135aa2...`) to two hosts. The fault is not in the commits of that day.
+
+## Approach
+
+1. Fetch each download of the unkernel build before the LLVM build, so that
+   a fault stops the job in the first minutes.
+2. Give each git.kernel.org file a second source with the same SHA-256.
+
+## Prove
+
+```sh
+kernels/unkernel/build.sh all   # with git.kernel.org blocked: the second source gives the file
+```

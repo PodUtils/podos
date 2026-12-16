@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**92 entries: 15 open, 19 partial, 0 blocked, 58 done.**
+**93 entries: 16 open, 19 partial, 0 blocked, 58 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 3 | 0 | 24 | 28 |
-| P2 | 5 | 9 | 0 | 28 | 42 |
+| P2 | 6 | 9 | 0 | 28 | 43 |
 | P3 | 9 | 7 | 0 | 6 | 22 |
-| **All** | 15 | 19 | 0 | 58 | 92 |
+| **All** | 16 | 19 | 0 | 58 | 93 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -132,3 +132,4 @@ There is no `XL`: split larger work into two entries.
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |
 | [T-091](core.md) | P2 | S | M1 | defect | open | A flush of the guest does not sync the ubd file of the host |
 | [T-092](core.md) | P2 | S | M1 | defect | open | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
+| [T-093](core.md) | P2 | S | M1 | defect | open | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
