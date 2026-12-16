@@ -93,6 +93,12 @@ agent)
 	copy_files agent
 	chmod 440 "$root/etc/sudoers.d/agent"
 	enable_unit podos-swapfile.service swap.target
+	# A failed requested disk must not redirect state to the system root.
+	for unit in local-fs.target podos-seed.service docker.service systemd-user-sessions.service ssh.service; do
+		d="$root/etc/systemd/system/$unit.requires"
+		install -d -m 755 "$d"
+		ln -sf ../podos-data.service "$d/podos-data.service"
+	done
 	echo agent-box >"$root/etc/podos-image"
 	chroot "$root" useradd --create-home --uid 1000 --user-group --shell /bin/bash \
 		--groups sudo,docker agent
