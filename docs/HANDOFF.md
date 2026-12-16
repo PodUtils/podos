@@ -3,8 +3,22 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-09, end of the session)
+## Current state (2026-12-16)
 
+* `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
+  that is an ordinary process of a host with no KVM, no root and no
+  namespace. `vm.yml` builds, boots and publishes them. The first release is
+  `vm-20261216-b1afa09` (run 49861353494): each asset was downloaded, its
+  signature checked, and the machine booted from it. A tag `vm-*` is never
+  the "latest" release.
+* The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
+  `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
+  may use a build of it. The series of its author is in
+  `patches/linux-7.3.7/inproc/`. Its author releases it after one hour of
+  load under memory pressure ("rel4").
+* The target list and the series of 2026-12-16 are on `main`: #49 and #51 to
+  #62 are merged, #50 is closed. Run 49834046410 of `kernels.yml` passes for
+  each target.
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
   `uml-smp` and `uml-smp-bbr3`, and the LKL library (`kernels/lkl/`).
@@ -20,25 +34,15 @@ immediately.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
 * The UML patch series is `kernels/linux/patches/linux-7.3.7/0001` to
-  `0044`, `0046` and `0047` (the last number in use on `main`; `0045` is on
-  `wip/t081-zswap-pool`); `kernels/README.md` has a
-  row for each. Two `wip/` branches hold unfinished work (see "Next
-  steps"): `wip/t081-zswap-pool` (0044 for every target, a swap check in
-  the QEMU boot checks, patch 0045 of T-082 written and not built) and
-  `wip/t083-userfaultfd` (`CONFIG_USERFAULTFD=y`, a `userfaultfd_check()`
-  in `kcheck.c`). Merge each onto `main` when its proof passes.
-  `wip/t062-stub-filter` and `wip/t063-docker-uml` are merged or
-  replaced on `main`: delete them.
-* Release run 48342178705 (`release.yml` at `main` `73c4326`) was in
-  progress at the end of the session. It carries patches 0034 to 0043
-  (T-063, T-074, T-076, T-067, T-077, T-068, T-069, T-060, T-079, T-080),
-  the options of T-072, the Incus rules of T-073 and the fixes of the
-  boot check (`58690de`, `73c4326`). Two earlier runs (48311879299,
-  48333677405) were stopped on purpose: `check.sh` stopped with no line
-  on each target but UML (a `grep` under `pipefail`), then `sigbus.c`
-  held x86 assembly that the other architectures cannot build. Both are
-  fixed; `scripts/check.sh boot` (T-084 step 1) now builds `/init` for
-  the six architectures in the gate.
+  `0044` and `0046` to `0048` (`0045` is on `wip/t081-zswap-pool`);
+  `kernels/README.md` has a row for each. Two `wip/` branches hold
+  unfinished work (see "Next steps"): `wip/t081-zswap-pool` (0044 for every
+  target, a swap check in the QEMU boot checks, patch 0045 of T-082 written
+  and not built) and `wip/t083-userfaultfd` (`CONFIG_USERFAULTFD=y`, a
+  `userfaultfd_check()` in `kcheck.c`). Merge each onto `main` when its
+  proof passes.
+* Release run 48342178705 failed (`uml-smp-bbr3`), so no release carries the
+  patches from 0034 on. The next run of `release.yml` is the first.
 * Releases (`release.yml`), newest first:
   * `podos-20261209-20df62d` (run 48287292046): the latest release of
     GitHub. Patch 0026 (T-062) and patches 0027 to 0033 (T-064, T-065,
@@ -112,8 +116,8 @@ issue addressed to podos, with its state and who owes what.
 | #41 | The UML performance backlog | T-069, T-070, T-071 |
 | #42 | Incus in a uml-smp guest | T-072, T-073 |
 | #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
-| #45 | uml, uml-smp: the ubd COW file loses bitmap bits | T-086, T-087 |
-| #46 | Persistent UML machines: a COW that moves between hosts | T-086, T-087, T-088 |
+| #45 | uml, uml-smp: the ubd COW file loses bitmap bits | T-086, T-087 (done) |
+| #46 | Persistent UML machines: a state that moves between hosts | T-088, the design in `vm/STATE.md` |
 | #48 | Checked cold-start profiles | T-090 |
 
 ## Next steps (in this order)
@@ -121,14 +125,19 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2, #7, #14 and #31
    when podvm closes `PodUtils/podvm#717`, `#739`, `#750` and `#790`;
    amend #5 for each sibling answer.
-2. Release run 48342178705: when it ends, run `scripts/verify-release.sh
+2. A run of `release.yml`: when it ends, run `scripts/verify-release.sh
    TAG --all --hypervisors` (install `cosign` first if it is missing:
-   the sigstore release binary, checked with its checksum file). Read
-   the boot check lines of each UML kernels job (tmpdir, reboot, noarg,
-   hostvdso, sigbus, tlbsmp, freerep, stub filter cases) and of one
-   non-UML job. Then close the entries that the release proves (each is
-   `partial` with "A release proves it" in `TODO/PROGRESS.md`). If the
-   run failed, read the failed job log first; do not re-dispatch blind.
+   the sigstore release binary, checked with its checksum file). Then close
+   the entries that the release proves (each is `partial` with "A release
+   proves it" in `TODO/PROGRESS.md`), and #36, #39 and #45. Then put the new
+   `uml-smp` into `vm/boot/kernel.env` and remove `UML_SMP_SKIP`. If the run
+   failed, read the log of the failed job first; do not dispatch it blind.
+   Then, when the author of `uml-inproc` releases the series: apply it to a
+   kernel tree, cut it with `kernels/linux/inproc-split.py`, run
+   `build.sh uml-inproc all` and `vm/boot/check.sh`, remove `HOLD`, and
+   dispatch `vm.yml` with `release`. `vm.yml` and `kernels.yml` take the
+   kernel as soon as `HOLD` is gone. Then T-088: `ubd.dirty=` and
+   `vm-state` (`vm/STATE.md`, "Order of work").
 3. T-085 (P1, a sibling ask): `boot_requirements` in each kernel
    manifest (`kernels/linux/artifact.py`), then amend #44 with the exact
    shape and the first release tag. The proposed design: `cpu_isa_level`

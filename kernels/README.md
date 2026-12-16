@@ -604,14 +604,18 @@ python3 -I kernels/linux/boot/cowcheck.py box.cow   # exit 0: "bad=0"; exit 1: b
 
   `cowcheck.py` counts each allocated, non-zero 4 KiB block of the data
   whose 8 sector bits are not all set. It cannot see a block of zeros. To
-  check the file system, merge `COW` into a copy of `BACKING`
-  (`uml_moo`, or a copy of each set sector) and run `e2fsck -fn` on it.
+  check the file system, copy `BACKING` to `COPY`, run `cowcheck.py COW COPY`,
+  which merges `COW` into `COPY`, and run `e2fsck -fn COPY`.
 * Test aids of patch `0046`: the boot option `ubd.pipe_sndbuf=BYTES` makes
   the send buffer of the pipe to the I/O thread small, so that the
   requeue path runs. `/sys/module/ubd/parameters/requeues` counts the
   requests that blk-mq sent again, and `cow_unmapped` (patch `0047`) the
-  writes whose new bits were cleared again. The COW check of the boot
-  check is T-087.
+  writes whose new bits were cleared again.
+* The boot check of each UML target runs `kernels/linux/boot/cow.sh`: three
+  boots of one COW file with a small pipe buffer, `cowcheck.py` and
+  `e2fsck` after each boot, and a comparison of each file. A kernel without
+  patch `0047` fails it.
+* `uml-inproc` cannot make a COW file yet (`errno = 14`, T-095).
 
 ## The network of a UML kernel
 

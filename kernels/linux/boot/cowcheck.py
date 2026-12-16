@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""cowcheck.py COW: check the bitmap of a UML COW file (version 3) against its data.
+"""cowcheck.py COW [COPY]: check the bitmap of a UML COW file (version 3) against its data.
 
 Each allocated (SEEK_DATA), non-zero 4 KiB block of the data area must have
 its 8 sector bits set in the bitmap on disk: the next boot reads a sector
 with a clear bit from the backing file (GitHub #45). The check cannot see a
 block that holds zeros or a hole.
+
+With COPY, a copy of the backing file, it also writes each sector that is set
+in the bitmap into COPY: COPY is then the disk that the next boot sees.
 
 Output: the header fields, then "blocks=N bad=M". Exit codes: 0 no bad
 block, 1 bad blocks, 2 not a COW file of version 3, 64 usage.
@@ -24,7 +27,7 @@ def round_up(n, a):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         return 64
     fd = os.open(sys.argv[1], os.O_RDONLY)
@@ -68,6 +71,14 @@ def main():
                     bad += 1
             p += BLOCK
         off = h
+    if len(sys.argv) == 3:
+        out = os.open(sys.argv[2], os.O_WRONLY)
+        for s in range(sectors):
+            if bm[s // 8] >> (s % 8) & 1:
+                n = min(sectorsize, size - s * sectorsize)
+                # A sector past the end of the file is a hole: zeros.
+                os.pwrite(out, os.pread(fd, n, data_off + s * sectorsize).ljust(n, b"\0"), s * sectorsize)
+        os.close(out)
     print(f"blocks={blocks} bad={bad}")
     return 1 if bad else 0
 

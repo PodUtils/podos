@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 16 open, 22 partial, 0 blocked, 58 done.**
+**96 entries: 15 open, 22 partial, 0 blocked, 59 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 6 | 0 | 24 | 31 |
-| P2 | 6 | 9 | 0 | 28 | 43 |
+| P2 | 5 | 9 | 0 | 29 | 43 |
 | P3 | 9 | 7 | 0 | 6 | 22 |
-| **All** | 16 | 22 | 0 | 58 | 96 |
+| **All** | 15 | 22 | 0 | 59 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ There is no `XL`: split larger work into two entries.
 | [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |
 | [T-085](core.md) | P1 | S | M3 | feature | open | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
 | [T-086](core.md) | P1 | S | M1 | defect | partial | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
-| [T-087](core.md) | P2 | S | M1 | feature | open | A COW check in the UML boot checks (GitHub #45, ask 4) |
+| [T-087](core.md) | P2 | S | M1 | feature | done | A COW check in the UML boot checks (GitHub #45, ask 4) |
 | [T-088](core.md) | P2 | M | M1 | feature | partial | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |
 | [T-089](core.md) | P2 | S | M1 | feature | done | qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47) |
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |

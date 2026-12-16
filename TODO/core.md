@@ -6797,7 +6797,7 @@ python3 -I kernels/linux/boot/cowcheck.py box.cow   # bad=0 with 0047; bad>0 wit
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -6823,12 +6823,24 @@ and a small ext4 (`ext4rw`), not on a COW file. `kernels/linux/boot/cowcheck.py`
    again with `cowread`, which verifies the checksums.
 2. Run it with `ncpus=1` and `ncpus=4` for `uml-smp`, and in ptrace mode.
 
+It is a script of its own, `cow.sh` with `cow-init.c`. A log file with
+`fsync()` after each piece stands for the SQLite database, so the check needs
+no more source.
+
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-smp boot   # the COW check passes
 kernels/linux/build.sh uml boot
 ```
+
+## Done
+
+2026-12-16. `cow.sh` boots one COW file three times. After each boot it runs
+`cowcheck.py` and `e2fsck -fn` on the merged disk, and the next boot compares
+each file. `uml-smp` passes with `ncpus=1` (73 requeues), `ncpus=4` (98) and
+`seccomp=off` (68), with no bad block. The same kernel without patch 0047
+fails 3 of 3 runs after the first boot, with 173 to 209 bad blocks.
 
 # T-088: A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46)
 
@@ -7129,7 +7141,12 @@ with a patched passt, does 130 of 132 things that a VM does.
 2. `vm/image/`: the disk from a pinned Ubuntu snapshot, with an audit for
    keys and state, the same bytes in two builds.
 3. `vm/boot/`: both boot together; `vm.yml` builds, boots and publishes them.
-4. `release.yml` carries the parts, after the kernel target of T-095 is in.
+4. The kernel of T-095 becomes a part of the same release.
+
+Steps 1 to 3 are done: release `vm-20261216-b1afa09`. Its image has the same
+45,848 of 45,850 files as a build on another host. The two others are the
+index of the info pages, which followed the order of a directory;
+`settings.sh` now makes it in the order of the names.
 
 ## Prove
 
@@ -7174,9 +7191,10 @@ is for use only after its author releases it with these fixes.
 
 Done on 2026-12-16: steps 1 to 4 for the last candidate of the author with
 two fixes of podos (`kernels/linux/inproc-split.py` cuts the series). The
-target file has `HOLD`: no release carries the kernel. Left: the released
-series of the author, then remove `HOLD` and add the target to `vm.yml` and
-`release.yml`.
+target file has `HOLD`: no release carries the kernel. `vm.yml` builds, boots
+and publishes it when `HOLD` is gone. Left: the released series of the
+author. Known and open: a COW file (`ubd0=COW,BACKING`) cannot be made, the
+host answers `errno = 14` to the write of its header.
 
 ## Prove
 

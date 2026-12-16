@@ -430,6 +430,14 @@ if [ "${target%%-*}" = uml ]; then
 	rm -f "$dir/swap.img"
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
+	# The COW file of ubd: three boots, the bitmap, e2fsck (cow.sh, T-087).
+	case "$target:${UML_EXTRA:-}" in
+	uml: | uml-smp-bbr3:) "$here/cow.sh" "$target" "$image" "$dir" "$zig" ;;
+	uml-smp:) for w in "ncpus=1 seccomp=on" "ncpus=4 seccomp=on" "seccomp=off"; do
+			# shellcheck disable=SC2086 # $w is a list of words.
+			"$here/cow.sh" "$target" "$image" "$dir" "$zig" $w
+		done ;;
+	esac
 	case "$target:${UML_EXTRA:-}" in
 	uml-smp:|uml-smp-bbr3:)
 		# A measurement: its fault goes to bench.txt and does not fail the check.
