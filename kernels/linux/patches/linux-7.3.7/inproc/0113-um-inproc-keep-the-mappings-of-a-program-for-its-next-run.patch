@@ -4,15 +4,15 @@ The host process of an ended program serves the next exec of the same file,
 with its mappings and page tables. Its private pages get their first
 contents back.
 ---
- arch/um/inproc/keep.c | 475 ++++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 475 insertions(+)
+ arch/um/inproc/keep.c | 494 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 494 insertions(+)
 
 diff --git a/arch/um/inproc/keep.c b/arch/um/inproc/keep.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b478587405a1a
+index 0000000000000000000000000000000000000000..2a530c9b3345cff77c64575d208ca12d5cbb6abb
 --- /dev/null
 +++ b/arch/um/inproc/keep.c
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,494 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host mappings that outlive their program (CONFIG_UML_INPROC).
@@ -25,7 +25,8 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 + * A segment that the running program has not asked for yet is KEPT. The loader reserves the range of a library with one
 + * read-only mapping and puts the segments over it one by one; what differs in that range stays until the next call for
 + * another range (hp->resv). Anything that this file does not follow (mremap, huge page advice, too many segments) makes
-+ * hp->nr_seg -1, and the process is emptied as a whole at its end.
++ * hp->nr_seg -1, and the process is emptied as a whole at its end. What was KEPT goes before that: a mapping that nobody
++ * knows of would show through wherever the program has something mapped that comes by faults.
 + */
 +#include <linux/mm.h>
 +#include <linux/mman.h>
@@ -60,9 +61,21 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 +	return i;		/* the first that ends behind addr */
 +}
 +
++static void seg_drop(struct um_hproc *hp);
++
++/* Before any change: is there room for it? Else nothing stays of the last program, and if that is not enough, no list. */
++static void seg_room(struct um_hproc *hp)
++{
++	if (hp->nr_seg <= UM_SEG_MAX - UM_SEG_ROOM)
++		return;
++	seg_drop(hp);
++	if (hp->nr_seg > UM_SEG_MAX - UM_SEG_ROOM)
++		hp->nr_seg = -1;
++}
++
 +static bool seg_insert(struct um_hproc *hp, int i, struct um_seg s)
 +{
-+	if (hp->nr_seg >= UM_SEG_MAX) {
++	if (WARN_ON_ONCE(hp->nr_seg >= UM_SEG_MAX)) {	/* seg_room() */
 +		hp->nr_seg = -1;
 +		return false;
 +	}
@@ -78,6 +91,8 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 +	int i = seg_find(hp, addr);
 +	struct um_seg s;
 +
++	if (hp->nr_seg < 0)
++		return false;
 +	if (i == hp->nr_seg || hp->seg[i].start >= addr)
 +		return true;
 +	s = hp->seg[i];
@@ -136,6 +151,7 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 +	if (READ_ONCE(hp->nr_seg) < 0)
 +		return;
 +	seg_lock(hp, flags);
++	seg_room(hp);
 +	if (kind)
 +		seg_new(hp, start, end, kind, prot, off, base);
 +	else
@@ -195,6 +211,7 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 +		return ret < 0 && ret > -4096 ? ret : 0;
 +	}
 +	seg_lock(hp, flags);
++	seg_room(hp);
 +	if (hp->resv_end && !in_resv(hp, start, end))
 +		seg_settle(hp);
 +	if (kind == UM_SEG_IMG && !(prot & PROT_WRITE) && hp->loading && !in_load(hp, start, end)) {
@@ -356,6 +373,7 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 +		return;
 +	}
 +	seg_lock(hp, flags);
++	seg_room(hp);
 +	if (hp->resv_end && start > hp->resv_start && end == hp->resv_end)
 +		hp->resv_end = start;
 +	else if (hp->resv_end)
@@ -391,6 +409,7 @@ index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b4785
 +	if (READ_ONCE(hp->nr_seg) < 0)
 +		return;
 +	seg_lock(hp, flags);
++	seg_room(hp);
 +	if (hp->resv_end)
 +		seg_settle(hp);
 +	if (seg_split(hp, start) && seg_split(hp, end)) {

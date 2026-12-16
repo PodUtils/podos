@@ -57,6 +57,10 @@ that enters a time namespace needs another page.""",
     ("zram: no device until somebody asks for one",
      """The driver is built in. A machine shows no zram0 that nobody has made.""",
      ["drivers/block/zram/zram_drv.c"]),
+    ("um: hostfs: keep the vector registers of the program in a directory listing",
+     """The string functions of the C library use vector registers. In the process of
+the guest they hold values of the program.""",
+     ["fs/hostfs/*"]),
     ("um: CONFIG_UML_INPROC: the option, the headers and the shared code",
      """The guest kernel runs in the host process of its guest. Kernel image and
 guest memory are one shared file, mapped at the same address in each host

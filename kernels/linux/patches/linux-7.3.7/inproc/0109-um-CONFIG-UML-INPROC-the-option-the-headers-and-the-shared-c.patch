@@ -12,16 +12,16 @@ arch/um/inproc must do differently.
  arch/um/Makefile                        |   5 +
  arch/um/include/asm/Kbuild              |   1 -
  arch/um/include/asm/cacheflush.h        |   6 +
- arch/um/include/asm/current.h           |  11 ++
+ arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 296 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 303 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  29 +++
  arch/um/include/asm/mmu_context.h       |  13 ++
  arch/um/include/asm/page.h              |   2 +-
  arch/um/include/asm/perf_event.h        |  17 ++
  arch/um/include/asm/pgtable.h           |  26 +++
- arch/um/include/asm/processor-generic.h |  26 ++-
+ arch/um/include/asm/processor-generic.h |  27 ++-
  arch/um/include/asm/syscall-generic.h   |   3 +-
  arch/um/include/asm/tlbflush.h          |  25 +++
  arch/um/include/asm/topology.h          |  28 +++
@@ -53,8 +53,9 @@ arch/um/inproc must do differently.
  arch/x86/um/ptrace.c                    |   5 +
  arch/x86/um/shared/sysdep/ptrace.h      |   2 +-
  arch/x86/um/signal.c                    |  10 +
+ arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 47 files changed, 1003 insertions(+), 18 deletions(-)
+ 48 files changed, 1024 insertions(+), 18 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -229,10 +230,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6bb6ddf7f90ff6cfb58cd0ba092f309564a675d1
+index 0000000000000000000000000000000000000000..f5c8e694d49a714f5d627d0e00a8f5e994b16307
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,303 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -335,7 +336,8 @@ index 0000000000000000000000000000000000000000..6bb6ddf7f90ff6cfb58cd0ba092f3095
 +#define UM_SEG_ANON	1
 +#define UM_SEG_IMG	2
 +#define UM_SEG_GUEST	3	/* guest pages */
-+#define UM_SEG_MAX	56
++#define UM_SEG_MAX	96
++#define UM_SEG_ROOM	12	/* what one change can add: two splits, and um_seg_map() up to eight pieces */
 +struct um_seg {
 +	unsigned long start, end;
 +	u64 off;		/* in the image file */
@@ -430,6 +432,8 @@ index 0000000000000000000000000000000000000000..6bb6ddf7f90ff6cfb58cd0ba092f3095
 +
 +/* memory.c */
 +bool um_memcg_limited(void);
++extern bool um_memory_full;
++void um_memory_wait(void);
 +void um_mm_count_host(struct mm_struct *mm);
 +void um_mm_uncount_host(struct mm_struct *mm);
 +struct mem_cgroup;
@@ -469,6 +473,7 @@ index 0000000000000000000000000000000000000000..6bb6ddf7f90ff6cfb58cd0ba092f3095
 +void um_hp_detach(struct um_hproc *hp);
 +void um_run_in(struct um_hproc *hp, void (*fn)(void *), void *arg);
 +int um_host_prealloc(int threads);
++int um_ended_pids(int *pids, int max);
 +void um_kick(int cpu, u32 why);
 +void um_vmalloc_flush(void);
 +bool um_vmalloc_fault(unsigned long addr);
@@ -485,7 +490,6 @@ index 0000000000000000000000000000000000000000..6bb6ddf7f90ff6cfb58cd0ba092f3095
 +/* fpu.c parts */
 +void um_fpu_save(struct task_struct *t);
 +extern u64 um_xmask;
-+extern void *um_init_fpstate;
 +
 +/* mm.c */
 +bool um_vma_is_host(struct vm_area_struct *vma);
@@ -509,6 +513,10 @@ index 0000000000000000000000000000000000000000..6bb6ddf7f90ff6cfb58cd0ba092f3095
 +void um_map_vdso(unsigned long vvar, void *vvar_data, int nr_vvar, unsigned long vdso, void *vdso_data, int nr_vdso);
 +void um_unmap_vdso(void);
 +pmd_t *um_find_pmd(struct mm_struct *mm, unsigned long addr);
++
++/* patch.c */
++extern u32 um_way3_seq;
++void um_patch_middle(unsigned long *gp);
 +
 +/* trap.c */
 +void um_do_pending(struct uml_pt_regs *regs);
@@ -761,15 +769,16 @@ index 0e77f7a076581482bbef394ba2c2bdc5261c9999..e9498b9d6646f7f1a04a05520c962a93
 +
  #endif
 diff --git a/arch/um/include/asm/processor-generic.h b/arch/um/include/asm/processor-generic.h
-index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..affea991c815a0466aaf32842fbe562b1570fd2b 100644
+index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..5170e89744a9ee6964743aaac5f1a14bc67dde9f 100644
 --- a/arch/um/include/asm/processor-generic.h
 +++ b/arch/um/include/asm/processor-generic.h
-@@ -33,16 +33,35 @@ struct thread_struct {
+@@ -33,16 +33,36 @@ struct thread_struct {
  
  	void *segv_continue;
  
 +#ifdef CONFIG_UML_INPROC
 +	int fp_in_mem;			/* the vector registers are in regs.fp, not in the host thread */
++	u32 way3_seq;			/* um_way3_seq when this task last looked where it goes on (patch.c) */
 +	int fault_count;		/* how often the last host page has faulted */
 +	unsigned long fault_addr;
 +	u64 fork_tsc, sync_tsc;		/* sched.c: the last fork and the last synchronous wake-up, 0: slept since */
@@ -801,7 +810,7 @@ index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..affea991c815a0466aaf32842fbe562b
  }
  
  /*
-@@ -65,7 +84,12 @@ extern unsigned long stacksizelim;
+@@ -65,7 +85,12 @@ extern unsigned long stacksizelim;
  /* This decides where the kernel will search for a free chunk of vm
   * space during mmap's.
   */
@@ -1982,6 +1991,37 @@ index 2934e170b0fe0b2c6a2ef16374003a0a38dc867e..241524803b5f359b2672aa6bb40f9dff
  
  	/* Avoid ERESTART handling */
  	PT_REGS_SYSCALL_NR(&current->thread.regs) = -1;
+diff --git a/arch/x86/um/syscalls_64.c b/arch/x86/um/syscalls_64.c
+index 6a00a28c9cca77ff2124c8718dcae84b8dae24b5..180deb0ab2ae6c23ac565ec2a334913f79f31c89 100644
+--- a/arch/x86/um/syscalls_64.c
++++ b/arch/x86/um/syscalls_64.c
+@@ -7,6 +7,7 @@
+ 
+ #include <linux/sched.h>
+ #include <linux/sched/mm.h>
++#include <linux/sched/signal.h>
+ #include <linux/syscalls.h>
+ #include <linux/uaccess.h>
+ #include <asm/prctl.h> /* XXX This should get the constants from libc */
+@@ -25,6 +26,18 @@ long arch_prctl(struct task_struct *task, int option,
+ 		ret = 0;
+ 		break;
+ 	case ARCH_SET_GS:
++#ifdef CONFIG_UML_INPROC
++		/*
++		 * %gs is the guest CPU's while a program runs. The program would write into the kernel with its next access
++		 * through it, also one that does not look at an error from here: so it ends now.
++		 */
++		if (arg2) {
++			pr_warn_once("%s[%d] wants to use %%gs, which this kernel needs itself: ended\n", current->comm,
++				     task_pid_nr(current));
++			force_fatal_sig(SIGSYS);
++			break;
++		}
++#endif
+ 		current->thread.regs.regs.gp[GS_BASE / sizeof(unsigned long)] =
+ 			(unsigned long) arg2;
+ 		ret = 0;
 diff --git a/arch/x86/um/vdso/vma.c b/arch/x86/um/vdso/vma.c
 index 9694ce8c075d717891b2c5f59e16059767ade3e5..66ea4ab8aa1ecb4a45251560924e863ed3168b50 100644
 --- a/arch/x86/um/vdso/vma.c

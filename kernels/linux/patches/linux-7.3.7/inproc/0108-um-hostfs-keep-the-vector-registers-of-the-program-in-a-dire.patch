@@ -1,0 +1,32 @@
+Subject: [PATCH] um: hostfs: keep the vector registers of the program in a directory listing
+
+The string functions of the C library use vector registers. In the process of
+the guest they hold values of the program.
+---
+ fs/hostfs/hostfs_kern.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index 7add056d47d8f0c08be2ba80204d9d054a16bba3..9b8fd106a9ec7da3410fe27f77f6152b886ebf71 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -20,6 +20,9 @@
+ #include <linux/fs_parser.h>
+ #include <linux/namei.h>
+ #include "hostfs.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include <init.h>
+ #include <kern.h>
+ 
+@@ -275,6 +278,9 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
+ 	int error, len;
+ 	unsigned int type;
+ 
++#ifdef CONFIG_UML_INPROC
++	um_fpu_save(current);
++#endif
+ 	name = dentry_name(file->f_path.dentry);
+ 	if (name == NULL)
+ 		return -ENOMEM;

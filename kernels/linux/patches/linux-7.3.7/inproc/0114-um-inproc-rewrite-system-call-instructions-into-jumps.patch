@@ -4,15 +4,15 @@ The first run of a syscall instruction raises SIGSYS. The kernel then puts a
 jump to a stub into the copy of the program file, when it can prove that
 nothing else uses the bytes. All other instructions keep their trap.
 ---
- arch/um/inproc/patch.c | 840 +++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 840 insertions(+)
+ arch/um/inproc/patch.c | 879 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 879 insertions(+)
 
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..33eaac3a99ec0e4d3faf725ebecd86c000e1082a
+index 0000000000000000000000000000000000000000..ce892e6c1891a7c1b0d05c343dcd965cfd24905c
 --- /dev/null
 +++ b/arch/um/inproc/patch.c
-@@ -0,0 +1,840 @@
+@@ -0,0 +1,879 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Rewriting system calls of guest programs into jumps (CONFIG_UML_INPROC).
@@ -66,6 +66,7 @@ index 0000000000000000000000000000000000000000..33eaac3a99ec0e4d3faf725ebecd86c0
 +	u8 way, n;
 +} um_done[2048];
 +static atomic_t um_nr_done = ATOMIC_INIT(0);
++u32 um_way3_seq;		/* counts the sites of way 3 (um_exit_work()) */
 +
 +static int um_sites_show(struct seq_file *m, void *unused)
 +{
@@ -485,6 +486,8 @@ index 0000000000000000000000000000000000000000..33eaac3a99ec0e4d3faf725ebecd86c0
 +		return false;
 +	if (op == 0xcc && !atomic_read(&um_int3_active))
 +		return false;		/* a debugger's */
++	if (op == 0x03 && !__get_user(op, (u8 __user *)(gp[HOST_IP] - 2)) && op == 0xcd)
++		return false;		/* the long form, int $3 as CD 03: never ours */
 +	gp[HOST_IP]--;
 +	cond_resched();
 +	return true;
@@ -686,8 +689,11 @@ index 0000000000000000000000000000000000000000..33eaac3a99ec0e4d3faf725ebecd86c0
 +			put32(jmp + 1, at - (pos + 5));
 +			memset(b, 0x90, sizeof(b));
 +			memcpy(b, jmp, 5);
-+			if (!um_poke(img, at, stub, n, false) && !um_poke(img, pos, b, i, true))
++			if (!um_poke(img, at, stub, n, false) && !um_poke(img, pos, b, i, true)) {
 +				way = 3;
++				smp_wmb();
++				__atomic_add_fetch(&um_way3_seq, 1, __ATOMIC_SEQ_CST);
++			}
 +		} else {
 +			why = "no room left";
 +		}
@@ -751,6 +757,39 @@ index 0000000000000000000000000000000000000000..33eaac3a99ec0e4d3faf725ebecd86c0
 +	    !um_is_entry_jmp(b + 7) || b[14] != 0xeb || b[15] != 0xf0)
 +		return;
 +	gp[HOST_IP] = at + 16;
++}
++
++/*
++ * A task that was interrupted between the instructions that way 3 has moved (a tick there, with the old bytes) would go on in
++ * the middle of the new jump, or in the NOPs behind it and leave them out. It goes on with the same instruction in the stub.
++ */
++void um_patch_middle(unsigned long *gp)
++{
++	unsigned long ip = gp[HOST_IP], site, at;
++	int back, k, n;
++	struct insn in;
++	u8 b[48];
++
++	um_patch_return(gp);
++	if (gp[HOST_IP] != ip)
++		return;
++	for (back = 3; back < 24; back++) {
++		site = ip - back;
++		if (!um_read_code(b, site, 5) || b[0] != 0xe9)
++			continue;
++		at = site + 5 + get_unaligned((s32 *)(b + 1));
++		if (!um_read_code(b, at, sizeof(b)) || b[0] != 0x48 || b[1] != 0x8d || get_unaligned((s32 *)(b + 3)) != 9 ||
++		    !um_is_entry_jmp(b + 7) || b[14] != 0xeb || b[15] != 0xf0)
++			continue;
++		for (n = 16, k = 2; n < 16 + 23 && b[n] != 0xe9; n += in.length, k += in.length) {
++			if (k == back) {
++				gp[HOST_IP] = at + n;
++				return;
++			}
++			if (insn_decode(&in, b + n, sizeof(b) - n, INSN_MODE_64))
++				break;
++		}
++	}
 +}
 +
 +/*

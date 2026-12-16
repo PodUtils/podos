@@ -3,16 +3,16 @@ Subject: [PATCH] um: inproc: program files are mapped from a copy in one host fi
 Each segment of a program is one private mapping of the host. The copies are
 counted, and the kernel gives back those that nobody maps.
 ---
- arch/um/inproc/image.c | 436 +++++++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/image.h |  61 +++++++
- 2 files changed, 497 insertions(+)
+ arch/um/inproc/image.c | 515 +++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/image.h |  63 ++++++
+ 2 files changed, 578 insertions(+)
 
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aefdf8b5b4b
+index 0000000000000000000000000000000000000000..4f995680e851b8ea4c590fbde925f05605568c2c
 --- /dev/null
 +++ b/arch/um/inproc/image.c
-@@ -0,0 +1,436 @@
+@@ -0,0 +1,515 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Program images of CONFIG_UML_INPROC: a copy of each program file and library, contiguous in one host file, so that a
@@ -33,6 +33,7 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +#include <linux/shrinker.h>
 +#include <linux/slab.h>
 +#include <linux/stat.h>
++#include <linux/xxhash.h>
 +#include <asm/inproc.h>
 +#include <as-layout.h>
 +#include "hostcall.h"
@@ -65,6 +66,26 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +}
 +
 +/*
++ * A copy of a file stays in memory as long as it is mapped, which is right for programs. A model of 7 GB that somebody maps
++ * privately and writable (torch.load(mmap=True)) is data: page cache, and a guest page for each page that is written.
++ */
++static bool um_is_program(struct file *file, struct inode *inode)
++{
++	struct address_space *mapping = inode->i_mapping;
++	struct folio *folio;
++	bool elf;
++
++	if (i_size_read(inode) <= SZ_16M)
++		return true;
++	folio = shmem_mapping(mapping) ? shmem_read_folio(mapping, 0) : read_mapping_folio(mapping, 0, file);
++	if (IS_ERR(folio))
++		return false;
++	elf = !memcmp(folio_address(folio), "\177ELF", 4);
++	folio_put(folio);
++	return elf;
++}
++
++/*
 + * The flags of a new private file mapping: program text and writable data come from the image, and so does the rest of
 + * a file that has one. Other private mappings (a data file, read only) are page cache, which follows later writes.
 + */
@@ -77,7 +98,7 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +	inode = d_real_inode(file->f_path.dentry);
 +	if (!um_image_possible(inode))
 +		return vm_flags;
-+	if ((vm_flags & (VM_EXEC | VM_WRITE)) || READ_ONCE(inode->i_um_image))
++	if (READ_ONCE(inode->i_um_image) || (vm_flags & VM_EXEC) || ((vm_flags & VM_WRITE) && um_is_program(file, inode)))
 +		vm_flags |= VM_UMIMG;
 +	return vm_flags;
 +}
@@ -145,6 +166,7 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +{
 +	unsigned long chunks;
 +	unsigned long *filled;
++	u64 *sums;
 +	loff_t size;
 +
 +	img->size = -1;			/* until all of this has worked */
@@ -165,10 +187,16 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +	size = i_size_read(inode);
 +	chunks = DIV_ROUND_UP(max_t(loff_t, size, 1), UM_CHUNK_SIZE);
 +	filled = kvcalloc(BITS_TO_LONGS(chunks), sizeof(long), GFP_KERNEL);
-+	if (!filled)
++	sums = kvcalloc(chunks, sizeof(*sums), GFP_KERNEL);
++	if (!filled || !sums) {
++		kvfree(filled);
++		kvfree(sums);
 +		return -ENOMEM;
++	}
 +	kvfree(img->filled);
++	kvfree(img->sums);
 +	img->filled = filled;
++	img->sums = sums;
 +	img->nr_chunks = chunks;
 +	/* 64 KiB of nothing after each: text at the end of one never runs into another */
 +	img->base = atomic64_fetch_add(chunks * UM_CHUNK_SIZE + SZ_64K, &um_image_next);
@@ -231,8 +259,9 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +	mutex_unlock(&img->lock);
 +	um_fail_free(img);
 +	kvfree(img->filled);
++	kvfree(img->sums);
 +	kvfree(img->caves);
-+	kfree(img);
++	kfree_rcu(img, rcu);		/* um_image_shrink() may still be on its way out of the mutex */
 +}
 +
 +/* Give back about so many pages of copies that nobody has mapped, the ones unused for longest first */
@@ -260,7 +289,9 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +			got += um_image_drop(img);
 +			img->size = -1;		/* the next mapping makes a new copy (um_image_map()) */
 +		}
++		rcu_read_lock();
 +		mutex_unlock(&img->lock);
++		rcu_read_unlock();
 +		cond_resched();
 +	}
 +	return got;
@@ -291,12 +322,21 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +}
 +late_initcall(um_image_shrinker_init);
 +
++/* Page by page: the folios of the page cache are not always of the same size */
++static u64 um_image_sum(const void *p, size_t n, u64 sum)
++{
++	for (; n; p += min(n, PAGE_SIZE), n -= min(n, PAGE_SIZE))
++		sum = xxh64(p, min(n, PAGE_SIZE), sum);
++	return sum;
++}
++
 +/* Copy one chunk of the file into the image. img->lock is held. */
 +int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk)
 +{
 +	struct address_space *mapping = file->f_mapping;
 +	loff_t pos = (loff_t)chunk << UM_CHUNK_SHIFT, end = min_t(loff_t, pos + UM_CHUNK_SIZE, img->size);
 +	bool shmem = shmem_mapping(mapping);
++	u64 sum = 0;
 +
 +	if (img->size < 0)		/* um_image_reset() has failed */
 +		return -ENOMEM;
@@ -316,6 +356,7 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +			return PTR_ERR(folio);
 +		off = offset_in_folio(folio, pos);
 +		n = min_t(loff_t, folio_size(folio) - off, end - pos);
++		sum = um_image_sum(folio_address(folio) + off, n, sum);
 +		ret = hsys(__NR_pwrite64, um_image_fd, folio_address(folio) + off, n, img->base + pos, 0, 0);
 +		folio_put(folio);
 +		if (ret != n)
@@ -323,11 +364,47 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +		pos += n;
 +		cond_resched();
 +	}
++	img->sums[chunk] = sum;
 +	set_bit(chunk, img->filled);
 +	pos = (loff_t)chunk << UM_CHUNK_SHIFT;
 +	img->pages += DIV_ROUND_UP(end - pos, PAGE_SIZE);
 +	atomic_long_add(DIV_ROUND_UP(end - pos, PAGE_SIZE), &um_image_pages);
 +	return 0;
++}
++
++/*
++ * The file has another ctime, and the same size. Is it another file? Mostly not: chmod, chown, one more hard link. Then the
++ * copy stays. A new one would mean that a process which has not touched all parts of its program yet gets the rest from a
++ * copy with other rewritten system calls: what it has jumps into stubs that the new copy does not have there.
++ */
++static bool um_image_same(struct um_image *img, struct file *file)
++{
++	struct address_space *mapping = file->f_mapping;
++	bool shmem = shmem_mapping(mapping);
++	unsigned long chunk;
++
++	for_each_set_bit(chunk, img->filled, img->nr_chunks) {
++		loff_t pos = (loff_t)chunk << UM_CHUNK_SHIFT, end = min_t(loff_t, pos + UM_CHUNK_SIZE, img->size);
++		u64 sum = 0;
++
++		while (pos < end) {
++			pgoff_t index = pos >> PAGE_SHIFT;
++			struct folio *folio = shmem ? shmem_read_folio(mapping, index) : read_mapping_folio(mapping, index, file);
++			size_t off, n;
++
++			if (IS_ERR(folio))
++				return false;
++			off = offset_in_folio(folio, pos);
++			n = min_t(loff_t, folio_size(folio) - off, end - pos);
++			sum = um_image_sum(folio_address(folio) + off, n, sum);
++			folio_put(folio);
++			pos += n;
++			cond_resched();
++		}
++		if (sum != img->sums[chunk])
++			return false;
++	}
++	return true;
 +}
 +
 +static u64 um_vma_pos(struct vm_area_struct *vma, unsigned long addr)
@@ -400,6 +477,8 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +		struct timespec64 now;
 +
 +		um_image_stamp(inode, &now);
++		if (img->size == i_size_read(inode) && !timespec64_equal(&now, &img->ctime) && um_image_same(img, vma->vm_file))
++			img->ctime = now;
 +		if (!timespec64_equal(&now, &img->ctime) || img->size != i_size_read(inode))
 +			err = um_image_reset(img, inode, start == vma->vm_start && end == vma->vm_end ? vma : NULL);
 +		if (err)
@@ -451,10 +530,10 @@ index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aef
 +}
 diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..68a6f8bba51a271c308d68220148f636fa2bd734
+index 0000000000000000000000000000000000000000..61575a97d440c34d6db7614dfd561debab4f0b30
 --- /dev/null
 +++ b/arch/um/inproc/image.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,63 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __UM_INPROC_IMAGE_H
 +#define __UM_INPROC_IMAGE_H
@@ -492,6 +571,8 @@ index 0000000000000000000000000000000000000000..68a6f8bba51a271c308d68220148f636
 +	u64 base;			/* in the image file */
 +	unsigned long nr_chunks;
 +	unsigned long *filled;
++	u64 *sums;			/* of each part, as the file had it */
++	struct rcu_head rcu;
 +	/* system call sites (patch.c): where stubs go, from the ELF program header of the text */
 +	int elf;			/* 0 not looked at, 1 known, -1 not usable */
 +	bool fixed;			/* the program has a fixed address: its stubs are in kernel memory */

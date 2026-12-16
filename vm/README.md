@@ -93,6 +93,11 @@ before the network and SSH. Only `rw/` is written. Each file is optional.
 `colab.seed=DIR`, `colab-firstboot` and `colab-tailnet.service` are other
 names of the same, for a supervisor that uses them.
 
+## A machine that moves between hosts
+
+`STATE.md` is the design for a state that outlives its host (GitHub #46). It
+is not built yet.
+
 ## The boot test (`vm/boot/`)
 
 `check.sh KERNEL PASST IMAGE WORKDIR` boots the machine as uid 1000 with no
