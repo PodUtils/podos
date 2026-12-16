@@ -19,7 +19,7 @@ for f in "$in"/vm-*/*; do
 	if [ -e "$out/$b" ]; then cmp -s "$f" "$out/$b" || { echo "vm assets: $b differs between two builds" >&2; exit 1; }; fi
 	cp "$f" "$out/$b"
 done
-for b in passt-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json; do
+for b in passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json; do
 	[ -s "$out/$b" ] || { echo "vm assets: no $b in $in" >&2; exit 1; }
 done
 (cd "$out" && rm -f SHA256SUMS && for f in *; do case $f in RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac; done >../vm-sums && mv ../vm-sums SHA256SUMS)
@@ -28,6 +28,7 @@ done
 	echo
 	echo "* \`ubuntu-vm-amd64.ext4.zst\`: the root disk, Ubuntu 24.04 server with Docker, Podman, Tailscale and Node.js. Unpack it with \`zstd -d --long=27\`. It holds no key, no machine id and no state of any machine (vm/image/audit.sh)."
 	echo "* \`passt-linux-ARCH\`: its network, one static program, with the patches of vm/passt/patches. \`passt-*.tar.xz\` is its source."
+	echo "* \`vm-state-linux-ARCH\`: saves the disk of a running machine as a directory, and restores it on another host (vm/STATE.md)."
 	echo
 	if [ -f "$out/uml-inproc-linux" ]; then
 		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc)."

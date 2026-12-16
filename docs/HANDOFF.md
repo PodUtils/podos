@@ -34,15 +34,17 @@ immediately.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
 * The UML patch series is `kernels/linux/patches/linux-7.3.7/0001` to
-  `0044` and `0046` to `0049` (`0045` is on `wip/t081-zswap-pool`);
+  `0044` and `0046` to `0050` (`0045` is on `wip/t081-zswap-pool`);
   `kernels/README.md` has a row for each. Two `wip/` branches hold
   unfinished work (see "Next steps"): `wip/t081-zswap-pool` (0044 for every
   target, a swap check in the QEMU boot checks, patch 0045 of T-082 written
   and not built) and `wip/t083-userfaultfd` (`CONFIG_USERFAULTFD=y`, a
   `userfaultfd_check()` in `kcheck.c`). Merge each onto `main` when its
   proof passes.
-* Release run 48342178705 failed (`uml-smp-bbr3`), so no release carries the
-  patches from 0034 on. The next run of `release.yml` is the first.
+* `podos-20261216-ad0aa94` (run 49869377304) is the latest release, the first
+  with patches 0034 to 0048. It has no `0049` and no `0050`.
+  `verify-release.sh TAG --hypervisors` passes. Left: the same with `--all`
+  (it needs 20 GB of disk), then the rest of step 2 of "Next steps".
 * Releases (`release.yml`), newest first:
   * `podos-20261209-20df62d` (run 48287292046): the latest release of
     GitHub. Patch 0026 (T-062) and patches 0027 to 0033 (T-064, T-065,

@@ -1,0 +1,72 @@
+From a0571cf531f70b69c13a909fe2e3049c8a6f8ee0 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 16 Dec 2026 20:13:22 +0000
+Subject: [PATCH] um: ubd: a flush of the guest syncs the file of the host
+
+The I/O thread calls do_io() one time for each segment of a request. A
+flush has no segment, so os_sync_file() never ran, and an fsync() of the
+guest returned before the data was on the disk of the host. A power loss
+of the host could then lose or reorder writes that the file system of the
+guest believed to be safe. A guest did 5200 fdatasync() in a second on a
+disk that does 600.
+
+Handle the flush before the segments, and sync the file that is written:
+with a COW file that is fds[1], not the backing file.
+
+ubd.flush=0 gives the old speed to a guest whose disk is thrown away.
+---
+ arch/um/drivers/ubd_kern.c | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index 3616406..f88dc16 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -853,6 +853,14 @@ static const struct attribute_group *ubd_attr_groups[] = {
+ 
+ #define ROUND_BLOCK(n) ((n + (SECTOR_SIZE - 1)) & (-SECTOR_SIZE))
+ 
++/*
++ * ubd.flush=0: a flush of the guest does not wait for the disk of the host.
++ * For a guest whose disk is thrown away when the host ends.
++ */
++static bool flush = true;
++module_param(flush, bool, 0444);
++MODULE_PARM_DESC(flush, "0: a flush of the guest does not sync the file of the host");
++
+ static const struct blk_mq_ops ubd_mq_ops = {
+ 	.queue_rq = ubd_queue_rq,
+ };
+@@ -863,7 +871,7 @@ static int ubd_add(int n, char **error_out)
+ 	struct queue_limits lim = {
+ 		.max_segments		= MAX_SG,
+ 		.seg_boundary_mask	= PAGE_SIZE - 1,
+-		.features		= BLK_FEAT_WRITE_CACHE,
++		.features		= flush ? BLK_FEAT_WRITE_CACHE : 0,
+ 	};
+ 	struct gendisk *disk;
+ 	int err = 0;
+@@ -1485,8 +1493,8 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+ 	/* FLUSH is really a special case, we cannot "case" it with others */
+ 
+ 	if (req_op(req->req) == REQ_OP_FLUSH) {
+-		/* fds[0] is always either the rw image or our cow file */
+-		req->error = map_error(-os_sync_file(req->fds[0]));
++		/* fds[1] is the file that is written, with a COW file and without */
++		req->error = map_error(-os_sync_file(req->fds[1]));
+ 		return;
+ 	}
+ 
+@@ -1598,6 +1606,9 @@ void *io_thread(void *arg)
+ 			int i;
+ 
+ 			io_count++;
++			/* a flush has no segment */
++			if (req_op(req->req) == REQ_OP_FLUSH)
++				do_io(req, NULL);
+ 			for (i = 0; i < req->desc_cnt; i++) {
+ 				if (!req->error)
+ 					do_io(req, &(req->io_desc[i]));
+-- 
+2.47.3
+

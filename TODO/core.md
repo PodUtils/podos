@@ -7008,7 +7008,7 @@ bash scripts/cloud-setup.sh session && bash scripts/cloud-setup.sh session --off
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7035,6 +7035,12 @@ measured. `ubd_add()` sets `BLK_FEAT_WRITE_CACHE`, so the block layer sends
    and syncs the writable file (`fds[1]` with a COW file, else `fds[0]`).
 3. Measure the cost (SQLite commits, `apt-get install`) and give a boot
    option for a throwaway guest if the cost is high.
+
+Steps 2 and 3 are done on 2026-12-16 (patch 0050, `uml-smp`). On a host that
+does 520 to 610 `fdatasync()` in a second, a guest did 5200 before the patch
+and 520 with it; SQLite commits fell from 3000 to 220. `ubd.flush=0` gives the
+old speed. `uml-inproc` syncs already when the disk has no COW file. Left: a
+full boot check of `uml`, and a release.
 
 ## Prove
 

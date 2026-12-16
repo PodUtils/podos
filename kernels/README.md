@@ -548,6 +548,11 @@ Each UML target also carries `0049` (T-088): `ubd.dirty=FILE` keeps a map of
 the parts of `ubda` that the guest changed, for `vm-state` (`vm/STATE.md`).
 `vm/state/check.sh` tests it. It does not work with a COW file.
 
+`uml`, `uml-smp` and `uml-smp-bbr3` also carry `0050` (T-091): an `fsync()` of
+the guest waits for the disk of the host. Before it, a power loss of the host
+could lose what the guest believed to be safe. For a guest whose disk is thrown
+away, `ubd.flush=0` gives the old speed.
+
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
 `mprotect()`, `mremap()`, `MADV_DONTNEED` and `munmap()` and checks each
