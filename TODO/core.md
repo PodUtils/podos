@@ -7193,8 +7193,10 @@ Done on 2026-12-16: steps 1 to 4 for the last candidate of the author with
 two fixes of podos (`kernels/linux/inproc-split.py` cuts the series). The
 target file has `HOLD`: no release carries the kernel. `vm.yml` builds, boots
 and publishes it when `HOLD` is gone. Left: the released series of the
-author. Known and open: a COW file (`ubd0=COW,BACKING`) cannot be made, the
-host answers `errno = 14` to the write of its header.
+author. Known and open: a COW file (`ubd0=COW,BACKING`) does not open. The
+host reads its bitmap into memory of `vmalloc()` that is not mapped yet and
+answers `errno = 14`. A `memset()` of the bitmap before the read fixes it
+(`cow.sh` passes 3 of 3). The series also lacks patches 0046 and 0047.
 
 ## Prove
 

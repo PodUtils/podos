@@ -615,7 +615,7 @@ python3 -I kernels/linux/boot/cowcheck.py box.cow   # exit 0: "bad=0"; exit 1: b
   boots of one COW file with a small pipe buffer, `cowcheck.py` and
   `e2fsck` after each boot, and a comparison of each file. A kernel without
   patch `0047` fails it.
-* `uml-inproc` cannot make a COW file yet (`errno = 14`, T-095).
+* `uml-inproc` opens no COW file yet (`errno = 14`, T-095).
 
 ## The network of a UML kernel
 
