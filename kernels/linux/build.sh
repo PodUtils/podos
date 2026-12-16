@@ -73,11 +73,26 @@ ensure_sysroot() {
 	printf '%s' "$sums" >"$sysroot/.podos-sums"
 }
 
+# use_openssl: Kconfig asks the openssl of the host what it can sign with
+# (CONFIG_OPENSSL_SUPPORTS_ML_DSA). The answer goes into the configuration
+# and, with CONFIG_IKCONFIG, into the kernel: two hosts then give two
+# kernels. This openssl answers no list, and does all else as that of the host.
+use_openssl() {
+	local d="$work/openssl" real
+	case ":$PATH:" in *":$d:"*) return ;; esac
+	real="$(command -v openssl)" || return 0
+	mkdir -p "$d"
+	printf '#!/bin/sh\n[ "${1:-}" != list ] || exit 1\nexec "%s" "$@"\n' "$real" >"$d/openssl.new"
+	chmod 755 "$d/openssl.new" && mv "$d/openssl.new" "$d/openssl"
+	PATH="$d:$PATH"
+}
+
 # use_pahole: the pinned pahole first in PATH, for Kconfig (PAHOLE_VERSION)
 # and for the BTF step of the link. merge_config.sh runs its own make, so
 # PATH and not a PAHOLE= argument carries it.
 use_pahole() {
 	local p
+	use_openssl
 	p="$(ensure_pahole "$tools")"
 	case ":$PATH:" in *":${p%/*}:"*) ;; *) PATH="${p%/*}:$PATH" ;; esac
 	[ "$(pahole --version)" = "v$PAHOLE_VERSION" ] || die "pahole in PATH is not $PAHOLE_VERSION"
