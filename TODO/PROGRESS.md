@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 96 entries: 13 open, 10 partial, 0 blocked, 73 done.
+`TODO/INDEX.md` holds 96 entries: 12 open, 11 partial, 0 blocked, 73 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -67,7 +67,7 @@ each sibling issue addressed to podos, with its state.
 11. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
 12. T-083 (P3, M1): userfaultfd in the kernels.
 13. T-092 (P2, M1): The `hostvdso` check failed one time in 11 on a busy host.
-14. T-093 (P2, M1): The unkernel build and an empty download of git.kernel.org.
+14. T-093 (P2, M1, partial): The unkernel build and an empty download of git.kernel.org.
 15. T-091 (P2, M1): A flush of the guest does not sync the ubd file of the host.
 16. T-088 (P2, M1, partial): A COW that moves between hosts (GitHub #46):
     the base, checkpoint and data disk tools are in; the manifest fields and

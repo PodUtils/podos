@@ -5,7 +5,7 @@
 A disk of 96 MiB changes at random between saves: writes, zeros, parts that
 go back to the image, a larger disk. Each state must restore to the same
 bytes. A save that is killed at a random moment must leave the state before
-it or the new one. A damaged state, another image and a second program at
+it or the new one, and so must one on a full disk. A damaged state, another image and a second program at
 the same time must be refused. Exit codes: 0 pass, 1 fail, 64 usage.
 """
 import fcntl
@@ -131,6 +131,34 @@ def main():
             assert "another vm-state" in run("verify", st, want=1)
         run("verify", st)
         print("vm-state check: damage, another image and a second program are refused")
+
+        # A full disk of the host: the save fails, the old state holds.
+        small = f"{d}/small"
+        os.mkdir(small)
+        if subprocess.run(["mount", "-t", "tmpfs", "-o", "size=60m", "small", small], capture_output=True).returncode:
+            print("vm-state check: a full disk of the host: skipped (no right to mount)")
+        else:
+            try:
+                st = f"{small}/state"
+                shutil.copyfile(image, disk)
+                run("init", image, st, "test-image")
+                change(8)
+                run("save", disk, st)
+                old = digest(disk)
+                with open(disk, "r+b") as f:
+                    for p in range(90):
+                        f.seek(p * MIB)
+                        f.write(rnd.randbytes(MIB))
+                assert "space" in run("save", disk, st, want=1)
+                run("verify", st)
+                assert restored() == old, "a save on a full disk changed the state"
+                shutil.copyfile(image, disk)
+                change(3)
+                run("save", disk, st)
+                assert restored() == digest(disk), "the save after a full disk is wrong"
+            finally:
+                subprocess.run(["umount", small], check=True)
+            print("vm-state check: a full disk of the host: the save fails, the old state holds, the next save is right")
     finally:
         shutil.rmtree(d)
     print("vm-state check: pass")

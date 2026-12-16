@@ -12,7 +12,7 @@ die() { echo "${0##*/}: $*" >&2; exit "${2:-1}"; }
 # fetch URL SHA256: download into the cache once, check the sum each time,
 # and print the path. Exit 2 on a wrong sum.
 fetch() {
-	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f
+	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f wait
 	f="$dl/${url##*/}"
 	mkdir -p "$dl"
 	# Two releases can name an asset the same: a cached file with another
@@ -23,8 +23,17 @@ fetch() {
 	fi
 	if [ ! -f "$f" ]; then
 		[[ ${PODOS_OFFLINE:-0} != 1 ]] || die "offline: missing cached $f"
-		curl -qfsSL --retry 4 --retry-delay 5 -o "$f.part" "$url" || die "download failed: $url"
-		mv "$f.part" "$f"
+		# A server can refuse a connection or send an empty file for some
+		# minutes (T-093): try for about five, and take only the right bytes.
+		for wait in 5 10 20 40 60 80 80 0; do
+			if curl -qfsSL --retry 2 --retry-delay 5 -o "$f.part" "$url" && echo "$sum  $f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+				mv "$f.part" "$f"
+				break
+			fi
+			[ "$wait" = 0 ] || { log "no right bytes from $url, the next try in $wait s" >&2; sleep "${PODOS_FETCH_WAIT:-$wait}"; }
+		done
+		[ -f "$f" ] || [ ! -s "$f.part" ] || die "sha256 of $url is not $sum" 2
+		[ -f "$f" ] || die "download failed: $url"
 	fi
 	echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1 ||
 		die "sha256 of $f is not $sum" 2

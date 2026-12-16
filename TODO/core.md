@@ -7132,7 +7132,7 @@ for i in $(seq 100); do kernels/linux/build.sh uml-smp boot || break; done   # 1
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7152,6 +7152,11 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
 1. Fetch each download of the unkernel build before the LLVM build, so that
    a fault stops the job in the first minutes.
 2. Give each git.kernel.org file a second source with the same SHA-256.
+
+The same fault stopped a job of release run 49869377304 on 2026-12-16: one
+refused connection of fedorapeople.org (pahole). `fetch()` of `kernels/lib.sh`
+now tries for about five minutes and takes only the pinned bytes. Left: steps 1
+and 2 for the downloads of the unkernel build itself.
 
 ## Prove
 

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 13 open, 10 partial, 0 blocked, 73 done.**
+**96 entries: 12 open, 11 partial, 0 blocked, 73 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 3 | 0 | 28 | 31 |
-| P2 | 4 | 4 | 0 | 35 | 43 |
+| P2 | 3 | 5 | 0 | 35 | 43 |
 | P3 | 9 | 3 | 0 | 10 | 22 |
-| **All** | 13 | 10 | 0 | 73 | 96 |
+| **All** | 12 | 11 | 0 | 73 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ There is no `XL`: split larger work into two entries.
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |
 | [T-091](core.md) | P2 | S | M1 | defect | partial | A flush of the guest does not sync the ubd file of the host |
 | [T-092](core.md) | P2 | S | M1 | defect | open | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
-| [T-093](core.md) | P2 | S | M1 | defect | open | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
+| [T-093](core.md) | P2 | S | M1 | defect | partial | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
