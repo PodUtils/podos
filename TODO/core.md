@@ -7008,3 +7008,56 @@ measured. `ubd_add()` sets `BLK_FEAT_WRITE_CACHE`, so the block layer sends
 kernels/linux/build.sh uml-smp all
 strace -f -e trace=fsync,fdatasync -o trace ./linux ubd0=box.cow,BACKING ...   # one sync for each flush of the guest
 ```
+
+# T-092: The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time
+
+**Source:** A boot check of `uml-smp` on 2026-12-16, after the merge of #58
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`kernels/linux/boot/check.sh uml-smp` failed one time with
+`hostvdso: CPUTIME through the host vDSO: rc 0,
+140187732463504.140187732473856 s; system call 0.010000000 s`. The call of
+the host vDSO returned 0, but the `struct timespec` of the caller held the
+old bytes of the stack. The next direct system call wrote its time
+correctly. Either the write of the kernel to guest memory was lost, or the
+trapped system call did not run. The first case is data loss in the guest.
+The second can also fail a release run.
+
+## Premise
+
+Measured on 2026-12-16 (Debian 13, host kernel 6.12.121, 8 busy CPUs,
+`uml-smp` of `main` with patches 0046 and 0047, `seccomp=on ncpus=2`):
+
+* 1 failure in 11 full boot checks. `hostvdso` runs after `tlbsmp 10` and
+  `vdso`.
+* No failure in boots with only `hostvdso` (60 times in a boot), or with
+  `tlbsmp 4` and `vdso` before it.
+* No lost result in 2.9 million calls through the host vDSO and 2.9 million
+  direct calls, from 3 processes that fork a new child for each 20 calls,
+  with and without `compact_memory` and khugepaged at full speed.
+
+Not measured: a kernel before patch 0046, `uml`, another host. The cause is
+not known. Patches 0046 and 0047 change the ubd driver only.
+
+## Approach
+
+1. Fill the `struct timespec` in `hostvdso.c` with a known pattern before
+   the call, and print it, the address and the PTE (`/proc/self/pagemap`)
+   at a fault. Do not add a second try that hides the fault.
+2. Run the full check in a loop on busy hosts, also with the kernel of
+   `podos-20261209-20df62d`, and find which check before it is necessary.
+3. Read the path of a `SIGSYS` with a pending `SIGALRM` or IPI in the
+   seccomp stub, and the user copy against a page that `tlbsmp` moved
+   (patches 0037 and 0038).
+
+## Prove
+
+```sh
+for i in $(seq 100); do kernels/linux/build.sh uml-smp boot || break; done   # 100 passes on a busy host
+```
