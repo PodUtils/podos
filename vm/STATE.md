@@ -2,111 +2,117 @@
 
 A host of a hosted notebook ends after some hours, often with no warning.
 The machine of a person must go on at another host, with its files, its
-packages and its containers. This page is the design for `vm/`. It replaces
-the COW file of the first report for this machine.
+packages and its containers.
 
-The design is written. No part of it is built yet.
+`vm-state` (`crates/vm-state`, one static program for each architecture)
+keeps the state of the disk in a directory of the host while the machine
+runs, and puts it back on a fresh image. Who runs the machine copies this
+directory to a store, with a tool for backups such as restic.
 
-## What must hold
+## What holds
 
-1. After any end of a host, the next host has the state of the last
-   checkpoint: at most five minutes old, and as after a power cut. The
-   journal of ext4 repairs the rest.
-2. A checkpoint costs what changed, not what the disk holds, and stops the
-   machine for less than a second.
-3. A half-written or damaged checkpoint is never taken for a good one.
-4. Two hosts never go on from the same state without somebody seeing it.
-5. The store can be read by others: the state is encrypted before it leaves
-   the host. It holds the keys of the machine.
-6. It needs no kernel block device, no FUSE, no root and no reflink.
+1. The directory holds one complete state at each moment: the last save,
+   as after a power cut. The journal of ext4 repairs the rest.
+2. A save costs what changed. The machine stands still only while the last
+   changed parts are read, and no longer than 20 s.
+3. A save that was cut off leaves the state before it. A damaged part is
+   found, and a disk made from it cannot start.
+4. It needs no kernel block device, no FUSE, no root and no reflink.
 
-## Why not a COW file
+## Use
 
-`ubd0=COW,BASE` keeps the changes in one file. But the file has no history:
-a checkpoint copies all changes each time. Its bitmap is one more thing that
-must be right (#45), each request of a disk with a COW file goes through one
-helper thread, and the header pins the mtime of the base. A disk with no COW
-file is faster and simpler, and the base can be recognised by content.
+```sh
+zstd -d --long=27 --sparse ubuntu-vm-amd64.ext4.zst -o disk
+vm-state init disk STATE vm-20261216-b1afa09   # before anything writes to the disk
+truncate -s 30G disk && e2fsck -fp disk && resize2fs disk
+./linux ubd0=disk ubd.dirty=RUN/dirty ...      # the machine
+vm-state save disk STATE --map RUN/dirty --program ./linux   # each few minutes
+restic backup STATE                            # or another tool
 
-## The design
+# on another host
+restic restore latest --target .
+zstd -d --long=27 --sparse ubuntu-vm-amd64.ext4.zst -o disk  # the image that "vm-state show STATE" names
+vm-state restore STATE disk                    # sets the size too: no resize2fs
+```
 
-**The disk** is the unpacked image, a sparse file, as today.
+* `init` takes a name for the image: the release tag. A restore needs the
+  same image and refuses each other disk.
+* `save` without `--map` and `--program` reads the whole disk. Use it after
+  the machine has powered off, and for a kernel with no `ubd.dirty=`, but
+  then only while the machine does not run.
+* The first save after each start of the kernel also reads the whole disk:
+  a new map knows nothing of the writes before it. Two seconds for some GB.
+* One `vm-state` works on a directory at a time. Copy the directory when no
+  save runs.
+* `vm-state` runs as the user of the machine. It stops each process that runs
+  the file `--program`, so each machine needs its own copy of the kernel.
 
-**Chunks.** The disk is cut into chunks of 1 MiB. The name of a chunk is a
-keyed BLAKE3 hash of its contents. A chunk of zeros has no object. A chunk
-that the published image holds at any place has no object either: the list of
-the hashes of the image is part of the image release, and each host has the
-image. So a new machine stores nothing but its own changes.
+| Exit code | What |
+| --- | --- |
+| 0 | done |
+| 1 | a fault, for example no guest runs with this map |
+| 2 | the state is damaged, or the disk is not the unmodified image |
+| 64 | usage |
 
-**Dirty chunks.** The ubd driver sets one bit for each chunk that it writes,
-discards or zeroes, in a file that the host maps too: `ubd.dirty=FILE`. It
-sets the bit before it starts the write. A request costs one atomic
-operation. With no such file (another kernel) the tool hashes every allocated
-chunk: about 5 s for 10 GB.
+## How it works
 
-**A checkpoint** (`vm-state save`):
+**Parts.** The disk is cut into parts of 1 MiB. The directory has one file for
+each part that differs from the image, and a manifest with the BLAKE3 hash of
+each. So a new machine holds only its own changes. A part of zeros has no
+file. `fstrim` in the guest makes freed space zeros.
 
-1. Take the bits and clear them. Read, hash, compress, encrypt and upload
-   these chunks while the machine runs.
-2. Stop all host processes of the machine (SIGSTOP). A finished write is in
-   the file; the disk is now as after a power cut at this moment.
-3. Take the bits again: what was written since step 1, some hundred chunks at
-   most. Copy these chunks to a local file. Let the machine go on (SIGCONT).
-   This is the whole pause.
-4. Upload them. Then write the manifest: the list of chunks, the size, the
-   image it builds on, the number of the generation, the hash of the manifest
-   before it, the name of the host.
-5. Read the manifest back, then move `current` to it. Only now the
-   checkpoint counts.
+**The map.** The kernel sets a byte for each part before and after it writes,
+discards or zeroes (`ubd.dirty=`, patch 0049 of the UML series). The map is in
+guest memory, so a mark is no system call. The driver writes its place to the
+file. The comment in `arch/um/drivers/ubd_dirty.c` says why no write is lost.
 
-When a step fails, the bits of its chunks are set again, and `current` stays.
+**A save:**
 
-**A restore** (`vm-state restore`): read `current`, check the manifest and
-its chain, unpack the image, write the chunks over it, check each hash. The
-machine can start before all chunks are there only with a kernel that waits
-for them: not in the first version.
+1. Take the marks and copy these parts while the machine runs. Repeat while
+   that makes the rest smaller.
+2. Stop all host processes of the machine, and look again until no new one is
+   there. Take the last marks, read these parts into memory, let the machine
+   go on. A second process lets it go on when `vm-state` is killed.
+3. Write the manifest, then rename the new parts into place. A rename of one
+   directory decides: before it the old state holds, after it the new one,
+   and the next command finishes the work.
 
-**One owner at a time.** A lease in the store names the host and an end time.
-A save renews it. A restore with a lease that is still valid stops and says
-who has it; `--take-over` goes on. A save of a host that has lost its lease
-writes its generation beside `current` and does not move it: nothing is
-overwritten, and a person decides.
+**Why not a COW file.** A COW file has no history, so each copy has all
+changes. Its bitmap is one more thing that must be right (#45), and each
+request goes through one helper thread.
 
-**The store** is a directory with whole files that are written one time and
-then renamed: a mounted drive, or any remote that `rclone` serves. Nothing in
-it is changed in place but `current` and the lease. Old generations stay: the
-last 12, then one for each hour of a day, then one for each day of a week.
-A chunk that no manifest names goes after two days.
+## The store
 
-**Encryption.** One key for each machine, made at its first save and kept by
-its owner, not in the store. XChaCha20-Poly1305 for each object; the hash of
-a chunk is keyed, so that the names tell nothing about the contents.
+`vm-state` has no store, no encryption and no lease: a tool for backups has
+them, and one tool can serve machines of other kinds too. Do not give it the
+disk file itself. Measured with restic 0.20.0 on 8 CPUs, a disk of 30 GB with
+1.8 GB in it, a store on the same host:
 
-## What is whose
+| | the disk file | the directory |
+| --- | --- | --- |
+| first save | 32 s | 6 s |
+| again | 34 s | 1 s |
+| the machine stands still | all the time, or the copy is of no one moment | not at all |
 
-* podos: the bitmap in the ubd driver, the hash list in the image release, the
-  static program `vm-state`, and the test across two hosts.
-* The supervisor of a host: when to save (a timer, and the moment that the
-  host says that it ends), where the store is, and the key.
+The state holds the keys of the machine. Encrypt it before it leaves the host.
+Two hosts must not go on from the same state: whoever runs the machines claims
+its name in the store first.
 
-The generic part (chunks, manifest, lease) belongs into a crate of
-`PodUtils/podcrates` when podvm wants the same for its other tiers.
+## The checks
 
-## Order of work
+* `vm/state/check.py VM-STATE`: no guest. Random changes, 80 saves that are
+  killed, damage, another image, two programs at once.
+* `vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR`: host A runs a
+  database, files and a container under load while it saves ten times. All its
+  processes are killed and its disk is deleted. Host B restores and boots:
+  each transfer that was done before the save is there, the sum of the
+  accounts is right, each synced file is right, the container goes on.
 
-1. `ubd.dirty=` in `uml-inproc`, with a check: write, zero and discard at
-   random, and compare the bits with the chunks that differ.
-2. `vm-state save|restore|verify|list` with a directory as the store.
-3. The hash list of the image as a release asset.
-4. The test in `vm.yml`: one runner boots, installs a package, pulls an image
-   into Docker, writes a database under load, and is cut off after a save. A
-   second runner restores, boots, and checks every file, the database, the
-   packages and Docker. Then the same with a damaged chunk, a missing chunk,
-   an old `current`, and two hosts at once: each must be refused.
-5. The supervisor calls it.
+Measured with them on 8 CPUs, the disk on an SSD: a save of about 100 changed
+parts takes 110 ms, and the machine stands still for 4 to 25 ms. A restore
+takes 0.5 s after the image is unpacked.
 
-## Numbers to check it against
+## Open
 
-Measured on 2026-12-08 by the report of #46 with a COW file: 193 to 202 MiB
-of changes after `apt-get install`, a `docker pull`, a repository and a
-database; 53 to 75 MB packed; a pause of 0.13 to 0.85 s; 23 s for a restore.
+* The same test across two real hosts of a notebook service.
+* The machine can start only after all parts are there.

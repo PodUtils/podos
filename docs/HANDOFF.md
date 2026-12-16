@@ -34,7 +34,7 @@ immediately.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
 * The UML patch series is `kernels/linux/patches/linux-7.3.7/0001` to
-  `0044` and `0046` to `0048` (`0045` is on `wip/t081-zswap-pool`);
+  `0044` and `0046` to `0049` (`0045` is on `wip/t081-zswap-pool`);
   `kernels/README.md` has a row for each. Two `wip/` branches hold
   unfinished work (see "Next steps"): `wip/t081-zswap-pool` (0044 for every
   target, a swap check in the QEMU boot checks, patch 0045 of T-082 written
@@ -136,8 +136,8 @@ issue addressed to podos, with its state and who owes what.
    kernel tree, cut it with `kernels/linux/inproc-split.py`, run
    `build.sh uml-inproc all` and `vm/boot/check.sh`, remove `HOLD`, and
    dispatch `vm.yml` with `release`. `vm.yml` and `kernels.yml` take the
-   kernel as soon as `HOLD` is gone. Then T-088: `ubd.dirty=` and
-   `vm-state` (`vm/STATE.md`, "Order of work").
+   kernel as soon as `HOLD` is gone. Keep patches `0049` and, when the
+   author has not taken it, `inproc/0118`: `vm-state` (T-088) needs both.
 3. T-085 (P1, a sibling ask): `boot_requirements` in each kernel
    manifest (`kernels/linux/artifact.py`), then amend #44 with the exact
    shape and the first release tag. The proposed design: `cpu_isa_level`

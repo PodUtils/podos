@@ -1,8 +1,8 @@
-# The Rust workspace of podos. Its only member is the record checker; the
+# The Rust workspace of podos: the record checker, and vm-state (vm/). The
 # kernel targets build with the scripts of kernels/.
 [workspace]
 resolver = "3"
-members = ["crates/podos-todo"]
+members = ["crates/podos-todo", "crates/vm-state"]
 
 [workspace.package]
 version = "0.1.0"

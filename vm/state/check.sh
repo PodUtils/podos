@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# The state of a machine goes from one host to another (vm/STATE.md). Two
+# directories of this host play the two hosts.
+#
+#   vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR
+#
+# Host A boots the machine with ubd.dirty=. A database, files and a container
+# write without end (guest-load.py) while vm-state saves again and again. Then
+# all its processes are killed and its disk is deleted. Host B restores the
+# last save onto a fresh image and boots it: what was done before that save
+# must be there and right. B changes the machine, powers it off and saves
+# without a guest. That state restores to the same bytes.
+# Variables: those of vm/boot/machine.sh, SAVES (default 10), STILL_MS (the
+# longest pause that passes, default 1000).
+# Exit codes: 0 pass, 1 fail, 64 usage.
+# shellcheck disable=SC1091,SC2034,SC2154 # machine.sh gives and takes variables.
+set -euo pipefail
+[ $# -eq 5 ] || { echo "usage: $0 KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR" >&2; exit 64; }
+kernel=$(realpath "$1") passt=$(realpath "$2") image=$(realpath "$3") tool=$(realpath "$4")
+here="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p "$5" && top="$(realpath "$5")"
+what="vm state check" w="$top/host-a"
+. "$here/../boot/machine.sh"
+PATH="$PATH:/usr/sbin:/sbin"
+st="$top/state"
+rm -rf "${st:?}" "$top/host-b" && mkdir -p "$st"
+fresh() { rm -f "$1" && zstd -dcq --long=27 "$image" | dd of="$1" bs=1M conv=sparse iflag=fullblock status=none; own "$1"; }
+state() { "${as[@]}" "$w/vm-state" "$@"; }
+host() { machine "$1" && cp "$tool" "$w/vm-state" && chmod 755 "$w/vm-state" && own "$st" && fresh "$w/disk"; }
+
+host machine-one
+r=$(state init "$w/disk" "$st" "$(basename "$image" .ext4.zst)") || die init
+log "host A: $r"
+truncate -s 12G "$w/disk" && e2fsck -fp "$w/disk" >/dev/null && resize2fs "$w/disk" >/dev/null 2>&1
+VM_WORDS="${VM_WORDS:-} ubd.dirty=$w/run/dirty"
+start
+g 'mkdir -p /var/lib/load && cat >/var/lib/load/load.py' <"$here/guest-load.py"
+g 'set -e; d=$(mktemp -d); mkdir $d/bin; cp /usr/bin/busybox $d/bin/; ln -s busybox $d/bin/sh; tar -C $d -c . | docker import - local/busybox >/dev/null
+	docker run -d --name keep --restart always -v keep:/data local/busybox /bin/sh -c "while :; do echo x >>/data/log; /bin/busybox sleep 0.1; done" >/dev/null
+	systemd-run -q --unit load python3 /var/lib/load/load.py run'
+sleep 3
+ack=0
+for n in $(seq "${SAVES:-10}"); do
+	ack=$(g cat /run/ack)
+	r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux") || die "save $n"
+	log "save $n: ${r#vm-state: }"
+	still=$(sed -n 's/.*stood still \([0-9]*\).*/\1/p' <<<"$r")
+	[ "${still:-9999}" -le "${STILL_MS:-1000}" ] || die "the machine stood still for $still ms"
+	case "$n:$r" in 1:*"read all"* | [2-9]*:*"by the map"* | 1?*:*"by the map"*) ;; *) die "save $n did not use the map as it should" ;; esac
+	[ -z "$(pgrep -f "^$w/linux " | xargs -r -I{} sh -c 'grep -l "^State:.*T (stopped)" /proc/{}/status 2>/dev/null')" ] || die "a process still stands"
+	sleep 1
+done
+g 'systemctl is-active -q load && docker ps -q --filter name=keep | grep -q .' || die "the load ended"
+[ "$(g cat /run/ack)" -gt "$ack" ] || die "the database stands still"
+log "host A: all processes are killed, the disk is deleted"
+cleanup; wait 2>/dev/null || true
+grep -aE 'BUG:|Oops|WARNING: CPU|rcu: INFO' "$w/console" | head -n 5 | grep . && die "a fault in the kernel log"
+rm -rf "${w:?}"
+
+w="$top/host-b" pids=()
+host machine-one
+r=$(state restore "$st" "$w/disk") || die restore
+log "host B: $r"
+VM_WORDS="${VM_WORDS% ubd.dirty=*} ubd.dirty=$w/run/dirty"
+start
+r=$(g python3 /var/lib/load/load.py look "$ack" 2>&1) || die "the state is not right: $(tail -n 3 <<<"$r")"
+log "host B: $r"
+g 'dpkg --audit && for i in $(seq 50); do docker ps -q --filter name=keep | grep -q . && break; sleep 0.5; done; a=$(docker exec keep /bin/busybox wc -l /data/log); sleep 1; [ "$(docker exec keep /bin/busybox wc -l /data/log)" != "$a" ]' || die "the container does not go on"
+g 'echo second >/root/second; sync'
+r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux") || die "a save on host B"
+log "host B: $r"
+g systemctl poweroff 2>/dev/null || true
+for _ in $(seq 600); do [ -d "/proc/$vm" ] || break; sleep 0.2; done
+[ ! -d "/proc/$vm" ] || die "no power-off"
+if state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" 2>/dev/null; then die "a save with the map of a guest that is gone"; fi
+r=$(state save "$w/disk" "$st") || die "a save after the power-off"
+log "host B, powered off: $r"
+e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
+fresh "$w/again"
+state restore "$st" "$w/again" >/dev/null
+cmp "$w/disk" "$w/again" || die "the restored disk differs"
+log "pass: the state of $(du -sh "$st" | cut -f1) restores to the same bytes"
+rm -rf "${w:?}" "${st:?}"

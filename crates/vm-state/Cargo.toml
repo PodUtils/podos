@@ -1,0 +1,13 @@
+[package]
+name = "vm-state"
+description = "Keep the state of a running VM disk as a directory of 1 MiB parts, and put it back on a fresh image (vm/STATE.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+blake3 = { version = "1", features = ["pure"] }
+rustix = { version = "1", features = ["fs", "process"] }

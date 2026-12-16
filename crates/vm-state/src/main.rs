@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: 0BSD
+//! Keep the state of a running VM disk as a directory of parts, and put it
+//! back on a fresh image (`vm/STATE.md`).
+mod disk;
+mod map;
+mod state;
+mod stop;
+
+use disk::{Hash, ZERO, each, hash, scan};
+use map::Map;
+use state::{Manifest, Parts, State};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::process::ExitCode;
+use std::time::{Duration, Instant, SystemTime};
+
+const USAGE: &str = "usage:
+  vm-state init IMAGE STATE NAME        STATE is of this unpacked, unmodified image, with a NAME for messages
+  vm-state save DISK STATE [--map FILE --program KERNEL]
+                                        bring STATE up to date. FILE is that of ubd.dirty=, KERNEL the program
+                                        that runs the guest. Without both, nothing may write to DISK
+  vm-state restore STATE DISK           DISK, the same unmodified image, becomes the disk of STATE
+  vm-state verify STATE                 read each part and compare its hash
+  vm-state show STATE                   the facts of STATE
+exit codes: 0 done, 1 a fault, 2 the state is damaged or the image is another one, 64 usage";
+
+/// As many parts as one pause copies into memory.
+const FEW: usize = 64;
+
+struct Save<'a> {
+    disk: File,
+    size: u64,
+    state: &'a State,
+    base: Parts,
+    old: Parts,
+    /// What this save has seen: each part that it read, and its hash.
+    seen: BTreeMap<u64, Hash>,
+}
+
+impl Save<'_> {
+    /// The hash of part `i` in the state as it was before this save.
+    fn before(&self, i: u64) -> Hash {
+        *self.old.get(&i).or_else(|| self.base.get(&i)).unwrap_or(&ZERO)
+    }
+
+    /// Take the contents of one part into the new state.
+    fn keep(&self, i: u64, data: &[u8]) -> io::Result<(u64, Hash)> {
+        let h = hash(data);
+        if h == self.before(i) || h == ZERO || Some(&h) == self.base.get(&i) {
+            self.state.unstage(i)?; // an earlier pass can have put it there
+        } else {
+            self.state.stage(i, data)?;
+        }
+        Ok((i, h))
+    }
+
+    fn copy(&mut self, v: &[u64]) -> io::Result<()> {
+        let r = each(v, |i| self.keep(i, &disk::read(&self.disk, self.size, i)?))?;
+        self.seen.extend(r);
+        Ok(())
+    }
+
+    /// Every part that can differ: those with data, and those that had data.
+    fn all(&self) -> Vec<u64> {
+        let mut s: BTreeSet<u64> = disk::with_data(&self.disk, self.size).into_iter().collect();
+        s.extend(self.base.keys().chain(self.old.keys()).filter(|i| **i < disk::parts(self.size)));
+        s.into_iter().collect()
+    }
+
+    /// The parts that differ from the image, after this save.
+    fn parts(&self) -> Parts {
+        let mut p = self.old.clone();
+        p.extend(&self.seen);
+        p.retain(|i, h| *i < disk::parts(self.size) && self.base.get(i).unwrap_or(&ZERO) != h);
+        p
+    }
+}
+
+fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<String> {
+    let t0 = Instant::now();
+    let state = State::open(dir)?;
+    let (image, _, base, list) = state.base()?;
+    let old = state.manifest()?;
+    let file = File::open(disk)?;
+    let size = file.metadata()?.len();
+    let last = old.clone().unwrap_or_default();
+    let mut s = Save { disk: file, size, state: &state, base, old: last.parts.clone(), seen: BTreeMap::new() };
+    let map = match &live {
+        Some((m, _)) => {
+            Map::open(m, size)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
+        }
+        None => None::<Map>,
+    };
+    let lost = state.begin()?;
+    let mut stood = Duration::ZERO;
+    let mut how = "read all";
+    if let (Some(map), Some((_, program))) = (&map, &live) {
+        let first = map.take()?;
+        // The map knows all changes only since its guest started.
+        if !lost && old.is_some() && map.nonce == last.nonce && size == last.size {
+            how = "by the map";
+            s.copy(&first)?;
+        } else {
+            s.copy(&s.all())?;
+        }
+        let mut before = usize::MAX;
+        for _ in 0..8 {
+            let n = map.count()?;
+            if n <= FEW / 2 || n >= before {
+                break;
+            }
+            before = n;
+            s.copy(&map.take()?)?;
+        }
+        let still = stop::Stopped::new(program)?;
+        let v = map.take()?;
+        let (few, many) = v.split_at(v.len().min(FEW));
+        let held = each(few, |i| Ok((i, disk::read(&s.disk, size, i)?)))?;
+        s.copy(many)?;
+        stood = still.go()?;
+        for (i, data) in held {
+            let r = s.keep(i, &data)?;
+            s.seen.insert(r.0, r.1);
+        }
+    } else {
+        s.copy(&s.all())?;
+    }
+    let changed = s.seen.iter().filter(|(i, h)| s.before(**i) != **h).count();
+    let m = Manifest {
+        size,
+        image,
+        base: list,
+        generation: last.generation + 1,
+        time: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        nonce: map.map_or("-".into(), |m| m.nonce),
+        parts: s.parts(),
+    };
+    if changed == 0 && size == last.size && m.nonce == last.nonce && old.is_some() {
+        state.abandon()?;
+        return Ok(format!("generation {}: nothing changed, {} ms", last.generation, t0.elapsed().as_millis()));
+    }
+    state.commit(&m)?;
+    Ok(format!(
+        "generation {}: {changed} parts changed ({how}), {} differ from the image, stood still {:.1} ms, {} ms in all",
+        m.generation,
+        m.parts.len(),
+        stood.as_secs_f64() * 1e3,
+        t0.elapsed().as_millis()
+    ))
+}
+
+fn complete(state: &State) -> io::Result<Manifest> {
+    state.manifest()?.ok_or_else(|| io::Error::other("there is no complete save"))
+}
+
+fn restore(dir: &str, path: &str) -> io::Result<String> {
+    let t0 = Instant::now();
+    let state = State::open(dir)?;
+    let m = complete(&state)?;
+    let (image, size, base, list) = state.base()?;
+    let refuse = |w: String| io::Error::new(ErrorKind::InvalidData, w);
+    if list != m.base {
+        return Err(refuse("the manifest and the list of the image do not belong together".into()));
+    }
+    let disk = OpenOptions::new().read(true).write(true).open(path)?;
+    if disk.metadata()?.len() != size || scan(&disk, size)?.into_iter().collect::<Parts>() != base {
+        return Err(refuse(format!("{path} is not the unmodified image {image}")));
+    }
+    let put = || {
+        disk.set_len(m.size)?;
+        let v: Vec<u64> = m.parts.keys().copied().collect();
+        each(&v, |i| match &m.parts[&i] {
+            &ZERO => disk::clear(&disk, m.size, i),
+            h => disk::write(&disk, m.size, i, &state.read(i, h)?),
+        })
+    };
+    if let Err(e) = put() {
+        // Half a state must not start.
+        disk.set_len(0)?;
+        return Err(io::Error::new(e.kind(), format!("{e}; {path} is empty now")));
+    }
+    Ok(format!(
+        "generation {}: {} parts on the image {image}, {} ms",
+        m.generation,
+        m.parts.len(),
+        t0.elapsed().as_millis()
+    ))
+}
+
+fn init(image: &str, dir: &str, name: &str) -> io::Result<String> {
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err(io::Error::other("NAME must be one word"));
+    }
+    let f = File::open(image)?;
+    let size = f.metadata()?.len();
+    let parts: Parts = scan(&f, size)?.into_iter().collect();
+    State::init(dir, name, size, &parts)?;
+    Ok(format!("{dir}: the image {name} has {} parts with data", parts.len()))
+}
+
+fn show(dir: &str) -> io::Result<String> {
+    let m = complete(&State::open(dir)?)?;
+    let n = m.parts.values().filter(|h| **h != ZERO).count();
+    Ok(format!(
+        "generation {}\ntime {}\nimage {}\nsize {}\nparts {} ({n} with data)",
+        m.generation,
+        m.time,
+        m.image,
+        m.size,
+        m.parts.len()
+    ))
+}
+
+fn run(a: &[&str]) -> Option<io::Result<String>> {
+    Some(match a {
+        ["init", image, dir, name] => init(image, dir, name),
+        ["save", disk, dir] => save(disk, dir, None),
+        ["save", disk, dir, "--map", m, "--program", p] => save(disk, dir, Some((m.to_string(), p.to_string()))),
+        ["restore", dir, disk] => restore(dir, disk),
+        ["verify", dir] => State::open(dir).and_then(|s| {
+            let m = complete(&s)?;
+            Ok(format!("generation {}: {} bytes in {} parts are right", m.generation, s.verify(&m)?, m.parts.len()))
+        }),
+        ["show", dir] => show(dir),
+        _ => return None,
+    })
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    if a == ["guard"] {
+        stop::guard();
+        return ExitCode::SUCCESS;
+    }
+    match run(&a) {
+        Some(Ok(s)) => {
+            println!("vm-state: {s}");
+            ExitCode::SUCCESS
+        }
+        Some(Err(e)) => {
+            eprintln!("vm-state: {e}");
+            ExitCode::from(if e.kind() == ErrorKind::InvalidData { 2 } else { 1 })
+        }
+        None => {
+            eprintln!("{USAGE}");
+            ExitCode::from(64)
+        }
+    }
+}

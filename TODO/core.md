@@ -6884,6 +6884,16 @@ refuses a field that it does not know. The release
    `IMAGE-ARCH-artifact.json` when the reader of podcrates accepts them
    (with the fields of T-085).
 5. Boot one COW on two hosts, each with its own prepared base.
+6. For the machine of `vm/`, a state with no COW file (`vm/STATE.md`): the map
+   `ubd.dirty=` (patch 0049), the program `vm-state`, and the test with two
+   hosts `vm/state/check.sh`. Done.
+7. `vm.yml` runs that test when a kernel with the map is a part of it, and a
+   release carries `vm-state`. Then the same on two runtimes of Colab.
+
+Step 6 ran on 2026-12-16 (Debian 13, 8 CPUs) with `uml-smp` and with
+`uml-inproc`, which needs patch `inproc/0118`: without it a stop of its
+processes ends the machine. A `vm-state` that leaves out the last look at the
+map fails the test.
 
 Steps 1 to 3 ran on 2026-12-16 (Debian 13, 8 CPUs, `uml-smp` of `main` with
 T-086, agent-box of `podos-20261209-20df62d`): `uml-base.py prepare` and
@@ -6898,6 +6908,8 @@ with `podos-data.service` ran.
 python3 -I images/uml-base.py prepare IMAGE-artifact.json IMAGE.ext4 --manifest-sha256 PIN
 images/boot/data-disk-boot.sh KERNEL SHA256 IMAGE.ext4 SHA256 NEW_DIR   # an image of the release
 gh workflow run uml-checkpoint.yml
+python3 -I vm/state/check.py VM-STATE
+sudo vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR
 ```
 
 # T-089: qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47)

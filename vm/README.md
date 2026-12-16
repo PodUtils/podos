@@ -10,6 +10,7 @@ container of a hosted notebook.
 | the kernel | `uml-inproc-linux` when its target is not on hold, else `uml-smp-linux` of a podos release (`kernels/README.md`) | `kernels/linux/` |
 | the disk | `ubuntu-vm-amd64.ext4.zst` | `vm/image/` |
 | the network | `passt-linux-amd64`, `passt-linux-arm64` | `vm/passt/` |
+| the state on another host | `vm-state-linux-amd64`, `vm-state-linux-arm64` | `crates/vm-state/`, `vm/state/` |
 
 `.github/workflows/vm.yml` builds the disk and the network program, boots
 them together (`vm/boot/check.sh`) and, with the input `release`, publishes
@@ -95,8 +96,9 @@ names of the same, for a supervisor that uses them.
 
 ## A machine that moves between hosts
 
-`STATE.md` is the design for a state that outlives its host (GitHub #46). It
-is not built yet.
+`vm-state` keeps the state of the disk in a directory while the machine runs,
+and puts it back on a fresh image on another host (`STATE.md`, GitHub #46).
+Its kernel needs `ubd.dirty=`: patch 0049, in no release yet.
 
 ## The boot test (`vm/boot/`)
 
