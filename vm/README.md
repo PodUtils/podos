@@ -86,8 +86,12 @@ before the network and SSH. Only `rw/` is written. Each file is optional.
 | `mounts` | lines `DIRECTORY PLACE`: hostfs mounts of the host |
 | `mirror` | the package mirror, one time for each machine |
 | `modules/modules.builtin*` | what is built into the kernel, so that `modprobe NAME` succeeds |
+| `expires` | the time at which the machine ends, as `date -d` reads it: the login shows how long it has left |
+| `notice` | more text for the login |
+| `rw/expires`, `rw/notice` | the same, read at each login: the host can change them at any moment |
+| `rw/saved` | one line for the login: what the host saved last (`STATE.md`) |
 | `rw/ts-key` | a Tailscale key: the machine joins the tailnet, then deletes the file |
-| `rw/tailnet-ip` | written: the address on the tailnet |
+| `rw/tailnet-ip` | written: the address on the tailnet. It is moved into place, so it is never half a file |
 | `rw/alive` | written every 10 s: a supervisor can restart a machine that hangs |
 | `rw/end` | written last in a shutdown: `reboot`, `poweroff` or `halt` |
 

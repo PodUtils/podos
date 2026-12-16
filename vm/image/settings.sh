@@ -21,6 +21,10 @@ install -d -m 700 -o agent -g agent /home/agent/.ssh
 install -d -m 700 /root/.ssh
 chmod 440 /etc/sudoers.d/90-agent
 chmod 600 /etc/netplan/50-podos-vm.yaml
+chmod 755 /etc/update-motd.d/55-podos-vm
+# The place where a supervisor of the host can look for the end time.
+ln -sfn podos-vm /etc/colab-machine
+install -d -m 755 /etc/podos-vm
 # The old name of vm-seed, which a supervisor of the host can call.
 ln -sfn /usr/lib/podos/vm-seed /usr/local/sbin/colab-firstboot
 

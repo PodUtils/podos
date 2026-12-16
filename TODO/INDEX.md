@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 14 open, 23 partial, 0 blocked, 59 done.**
+**96 entries: 14 open, 9 partial, 0 blocked, 73 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 6 | 0 | 24 | 31 |
-| P2 | 4 | 10 | 0 | 29 | 43 |
-| P3 | 9 | 7 | 0 | 6 | 22 |
-| **All** | 14 | 23 | 0 | 59 | 96 |
+| P1 | 1 | 2 | 0 | 28 | 31 |
+| P2 | 4 | 4 | 0 | 35 | 43 |
+| P3 | 9 | 3 | 0 | 10 | 22 |
+| **All** | 14 | 9 | 0 | 73 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -99,33 +99,33 @@ There is no `XL`: split larger work into two entries.
 | [T-057](core.md) | P2 | S | M1 | chore | done | Take podcrates v0.91.0 (watchers, issue-sync, the record checker) |
 | [T-058](core.md) | P2 | M | M1 | feature | done | The seccomp-mode overhead series of uml-smp, and a boot check that measures (GitHub #36) |
 | [T-059](core.md) | P1 | S | M1 | defect | done | An SMP UML hangs on SIGTERM in last_ditch_exit (GitHub #37) |
-| [T-060](core.md) | P3 | S | M1 | feature | partial | The vDSO with the host clock for uml (ptrace mode) |
+| [T-060](core.md) | P3 | S | M1 | feature | done | The vDSO with the host clock for uml (ptrace mode) |
 | [T-061](core.md) | P2 | S | M1 | defect | done | The stub of a ptrace-mode UML keeps the physical memory FD open |
 | [T-062](core.md) | P2 | M | M1 | defect | done | A host system call of guest code in a ptrace-mode UML can remap the physical memory file |
-| [T-063](core.md) | P2 | M | M2 | defect | partial | docker.service does not finish its start under UML on a cloud container |
+| [T-063](core.md) | P2 | M | M2 | defect | done | docker.service does not finish its start under UML on a cloud container |
 | [T-064](core.md) | P1 | S | M1 | defect | done | A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36) |
 | [T-065](core.md) | P2 | M | M1 | feature | done | The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto |
-| [T-066](core.md) | P2 | S | M1 | feature | partial | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
-| [T-067](core.md) | P1 | M | M1 | defect | partial | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
-| [T-068](core.md) | P2 | S | M1 | defect | partial | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
-| [T-069](core.md) | P2 | M | M1 | feature | partial | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
+| [T-066](core.md) | P2 | S | M1 | feature | done | Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36) |
+| [T-067](core.md) | P1 | M | M1 | defect | done | A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39) |
+| [T-068](core.md) | P2 | S | M1 | defect | done | Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40) |
+| [T-069](core.md) | P2 | M | M1 | feature | done | Free page reporting of a UML guest to the host (GitHub #41, item 1) |
 | [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
 | [T-071](core.md) | P3 | M | M1 | research | partial | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
-| [T-072](core.md) | P2 | S | M1 | defect | partial | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
+| [T-072](core.md) | P2 | S | M1 | defect | done | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
 | [T-073](core.md) | P3 | M | M2 | feature | partial | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
-| [T-074](core.md) | P1 | S | M1 | defect | partial | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
+| [T-074](core.md) | P1 | S | M1 | defect | done | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
 | [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
-| [T-076](core.md) | P3 | S | M2 | defect | partial | The words uml_spin= and uml_pin= go on to the init of the guest |
-| [T-077](core.md) | P2 | M | M2 | defect | partial | user_page() of UML uses a guest page with no reference |
+| [T-076](core.md) | P3 | S | M2 | defect | done | The words uml_spin= and uml_pin= go on to the init of the guest |
+| [T-077](core.md) | P2 | M | M2 | defect | done | user_page() of UML uses a guest page with no reference |
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
-| [T-079](core.md) | P3 | S | M2 | defect | partial | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
-| [T-080](core.md) | P3 | S | M2 | defect | partial | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
+| [T-079](core.md) | P3 | S | M2 | defect | done | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
+| [T-080](core.md) | P3 | S | M2 | defect | done | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
 | [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
 | [T-082](core.md) | P3 | S | M2 | research | open | A pooled stub keeps the host mappings of the MM it served |
 | [T-083](core.md) | P3 | S | M2 | defect | open | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |
 | [T-085](core.md) | P1 | S | M3 | feature | open | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
-| [T-086](core.md) | P1 | S | M1 | defect | partial | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
+| [T-086](core.md) | P1 | S | M1 | defect | done | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
 | [T-087](core.md) | P2 | S | M1 | feature | done | A COW check in the UML boot checks (GitHub #45, ask 4) |
 | [T-088](core.md) | P2 | M | M1 | feature | partial | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |
 | [T-089](core.md) | P2 | S | M1 | feature | done | qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47) |
@@ -135,4 +135,4 @@ There is no `XL`: split larger work into two entries.
 | [T-093](core.md) | P2 | S | M1 | defect | open | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
-| [T-096](core.md) | P1 | S | M1 | defect | partial | The TLB sync of UML can undo a change of a page table entry |
+| [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |

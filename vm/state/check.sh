@@ -45,12 +45,14 @@ for n in $(seq "${SAVES:-10}"); do
 	ack=$(g cat /run/ack)
 	r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux") || die "save $n"
 	log "save $n: ${r#vm-state: }"
-	still=$(sed -n 's/.*stood still \([0-9]*\).*/\1/p' <<<"$r")
+	still=$(sed -n 's/.*stood still for \([0-9]*\) ms.*/\1/p' <<<"$r")
 	[ "${still:-9999}" -le "${STILL_MS:-1000}" ] || die "the machine stood still for $still ms"
 	case "$n:$r" in 1:*"read all"* | [2-9]*:*"by the map"* | 1?*:*"by the map"*) ;; *) die "save $n did not use the map as it should" ;; esac
 	[ -z "$(pgrep -f "^$w/linux " | xargs -r -I{} sh -c 'grep -l "^State:.*T (stopped)" /proc/{}/status 2>/dev/null')" ] || die "a process still stands"
+	echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 	sleep 1
 done
+g 'run-parts /etc/update-motd.d' | grep -F "Saved: ${r#vm-state: saved }" || die "the login does not name the last save"
 g 'systemctl is-active -q load && docker ps -q --filter name=keep | grep -q .' || die "the load ended"
 [ "$(g cat /run/ack)" -gt "$ack" ] || die "the database stands still"
 log "host A: all processes are killed, the disk is deleted"

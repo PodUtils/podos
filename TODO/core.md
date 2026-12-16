@@ -4493,7 +4493,7 @@ alive 20 s after SIGTERM.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4606,6 +4606,8 @@ Not proven: a host with a clocksource that the host vDSO does not read
 check of `cycle_last`). The probe of `hostvdso 1` assumes ptrace mode:
 `uml` with `seccomp=on` would fail it (T-079). Open: a release that runs
 these checks.
+
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): the `hostvdso` check passes for `uml`.
 
 # T-061: The stub of a ptrace-mode UML keeps the physical memory FD open
 
@@ -4799,7 +4801,7 @@ runs the call from the stub code page under `PTRACE_CONT`.
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -4904,6 +4906,7 @@ kernels/linux/build.sh uml-smp-bbr3 all
 * Not proven: that the memory file on ext4 caused the stall of this
   entry (above; T-075).
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): the `tmpdir` check passes: the memory file goes to `/dev/shm`.
 
 # T-064: A UML guest livelocks when the host refuses a mapping at vm.max_map_count (GitHub #36)
 
@@ -5127,7 +5130,7 @@ CPUs).
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5221,6 +5224,7 @@ The corrected check reported the failed exec and `PODOS-BOOT-FAIL`,
 without a latency. With the executable present it reported 317674 ns
 and `PODOS-BOOT-OK`. A slow successful operation still passes.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): the asset `uml-smp-bench.txt` has the pin spread.
 
 # T-067: A TLB flush of SMP UML does not reach the stubs that run on other UML CPUs (GitHub #39)
 
@@ -5229,7 +5233,7 @@ and `PODOS-BOOT-OK`. A slow successful operation still passes.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5326,6 +5330,7 @@ kernels/linux/build.sh uml-smp all   # the cross-CPU flush check passes
   sync and the run of the stub). The `foreign` part of the check (a
   write into a freed page) did not fail on main in 4 runs.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `tlbsmp` passes with 2 and 4 CPUs: nothing lost, forked or foreign.
 
 # T-068: Each seccomp stub of uml-smp holds the guest memory file as FD 3; document it and narrow the mmap filter (GitHub #40)
 
@@ -5334,7 +5339,7 @@ kernels/linux/build.sh uml-smp all   # the cross-CPU flush check passes
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5420,6 +5425,8 @@ host test runs the filter on a copied trampoline). The filter does not
 close the path of the issue: an `mmap()` of FD 3 below the stub stays
 possible (T-078).
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `stub filter: 42 cases pass`.
+
 # T-069: Free page reporting of a UML guest to the host (GitHub #41, item 1)
 
 **Source:** GitHub #41 (Azathothas, 2026-12-09)
@@ -5427,7 +5434,7 @@ possible (T-078).
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5528,6 +5535,7 @@ Not verified: a memory file on a file system without hole punch (the
 unregister path); page poisoning; a long run with alternating large
 allocations and frees. A signed release with patch 0040 is pending.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `freerep` passes: the memory file falls from 350 to 128 MiB in 623 ms.
 
 # T-070: Fewer host mappings for UML guest memory (GitHub #41, item 7)
 
@@ -5710,7 +5718,7 @@ after T-083; a release of the updated boot check.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5782,6 +5790,8 @@ the quota to `max`. A real file open delivered a fanotify event. A
 separate bridge accepted VLAN filtering and reported it active.
 `images/incus/uml-test.sh` repeats the checks. This does not qualify all
 targets or a new release.
+
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): each kernel job passes with the options in its configuration check.
 
 # T-073: Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42)
 
@@ -5863,7 +5873,7 @@ No new release or arm64 qualification is recorded here.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5953,7 +5963,7 @@ UML_EXTRA=seccomp=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
   (part 8) on a host with a quota; part 3 has no check. T-077 records a
   fault of `user_page()` that `0036` does not fix.
 
-
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): the reboot check finds no stub of the first boot.
 
 # T-075: docker.service does not finish its start under UML when the host CPUs are busy
 
@@ -6061,7 +6071,7 @@ a bad boot.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6110,6 +6120,7 @@ UML_EXTRA="uml_spin=0 uml_pin=0" kernels/linux/build.sh uml-smp boot
   `UML CPU pinning: off (uml_pin=0)` and no line `Unknown kernel command
   line parameters`. `uml-smp-bbr3`: the source and config steps passed.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): the `noarg` check passes.
 
 # T-077: user_page() of UML uses a guest page with no reference
 
@@ -6118,7 +6129,7 @@ UML_EXTRA="uml_spin=0 uml_pin=0" kernels/linux/build.sh uml-smp boot
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6177,6 +6188,7 @@ kernels/linux/build.sh uml-smp all   # the new guest test passes
   checks of T-067 pass with the slot (lost 0, foreign 0).
 * `uml` (one CPU) does not need it and does not carry it.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `tlbsmp` passes with the futex operations.
 
 # T-078: Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3)
 
@@ -6235,7 +6247,7 @@ UML_EXTRA=uml_stubfd=0 kernels/linux/build.sh uml-smp all   # stub FDs: 0 only
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6328,6 +6340,8 @@ Not proven: a host whose host vDSO data pages are not adjacent to its
 `[vdso]` (then the stub keeps no host page and the guest uses the system
 call clock). Open: a release that runs these checks.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `hostvdso` and `sigbus` pass in seccomp mode.
+
 # T-080: UML relays a SIGBUS of guest code in ptrace mode with a stale fault address
 
 **Source:** the work on T-079
@@ -6335,7 +6349,7 @@ call clock). Open: a release that runs these checks.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6420,6 +6434,7 @@ of `main` with the new checks; `UML_EXTRA="seccomp=off"` for `uml-smp`
 (no host `[vvar]` page there, so only `sigbus` applies). Open: a
 release that runs these checks.
 
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): the `sigbus` check passes for `uml`, `uml-smp` and `uml-smp-bbr3`.
 
 # T-081: zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap
 
@@ -6706,7 +6721,7 @@ python3 kernels/sets.py --verify DIR   # the set digests still verify
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6789,6 +6804,10 @@ kernels/linux/build.sh uml-smp all && kernels/linux/build.sh uml all
 python3 -I kernels/linux/boot/cowcheck.py box.cow   # bad=0 with 0047; bad>0 with 0046 only
 # boot the COW a second time: each checksum, PRAGMA integrity_check, e2fsck -fn of a merge
 ```
+
+## Done
+
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `cow.sh` (T-087) passes for each UML target with more than 100 requeues and no bad block.
 
 # T-087: A COW check in the UML boot checks (GitHub #45, ask 4)
 
@@ -7233,7 +7252,7 @@ vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7266,3 +7285,7 @@ on the release `podos-20261209-20df62d` without a patch.
 ```sh
 kernels/linux/build.sh uml-smp all   # tlbsmp and unmap2 pass
 ```
+
+## Done
+
+2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `unmap2` and `tlbsmp` pass: no range stays readable, no memory is lost.

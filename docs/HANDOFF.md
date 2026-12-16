@@ -112,13 +112,10 @@ issue addressed to podos, with its state and who owes what.
 | #25 | Meta: the open issues of podos and of the siblings | tracker |
 | #26 | COORD-012: the signer at main; ask 3: `pod_release::manifest` reads the image and set manifests (to podcrates) | T-044 to T-046 (done) |
 | #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
-| #36 | uml-smp: the seccomp-mode series and its follow-ups | T-058, T-064, T-065 (done), T-066, T-074 |
-| #39 | uml-smp: the TLB flush does not reach other UML CPUs | T-067 |
 | #40 | uml-smp: FD 3 in each seccomp stub | T-068, T-078 |
 | #41 | The UML performance backlog | T-069, T-070, T-071 |
 | #42 | Incus in a uml-smp guest | T-072, T-073 |
 | #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
-| #45 | uml, uml-smp: the ubd COW file loses bitmap bits | T-086, T-087 (done) |
 | #46 | Persistent UML machines: a state that moves between hosts | T-088, the design in `vm/STATE.md` |
 | #48 | Checked cold-start profiles | T-090 |
 
@@ -127,19 +124,13 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2, #7, #14 and #31
    when podvm closes `PodUtils/podvm#717`, `#739`, `#750` and `#790`;
    amend #5 for each sibling answer.
-2. A run of `release.yml`: when it ends, run `scripts/verify-release.sh
-   TAG --all --hypervisors` (install `cosign` first if it is missing:
-   the sigstore release binary, checked with its checksum file). Then close
-   the entries that the release proves (each is `partial` with "A release
-   proves it" in `TODO/PROGRESS.md`), and #36, #39 and #45. Then put the new
-   `uml-smp` into `vm/boot/kernel.env` and remove `UML_SMP_SKIP`. If the run
-   failed, read the log of the failed job first; do not dispatch it blind.
-   Then, when the author of `uml-inproc` releases the series: apply it to a
+2. When the author of `uml-inproc` releases the series: apply it to a
    kernel tree, cut it with `kernels/linux/inproc-split.py`, run
    `build.sh uml-inproc all` and `vm/boot/check.sh`, remove `HOLD`, and
    dispatch `vm.yml` with `release`. `vm.yml` and `kernels.yml` take the
    kernel as soon as `HOLD` is gone. Keep patches `0049` and, when the
-   author has not taken it, `inproc/0118`: `vm-state` (T-088) needs both.
+   author has not taken them, `inproc/0118` and `0119`: a save (T-088) stops the
+   processes of the machine, and without them that can end or damage it.
 3. T-085 (P1, a sibling ask): `boot_requirements` in each kernel
    manifest (`kernels/linux/artifact.py`), then amend #44 with the exact
    shape and the first release tag. The proposed design: `cpu_isa_level`

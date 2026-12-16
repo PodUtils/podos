@@ -51,6 +51,10 @@ boot() {
 		touch /etc/apt/.podos-vm-mirror
 	fi
 	[ ! -s "$s/authorized_keys" ] || keys <"$s/authorized_keys"
+	# For the notice at login (/etc/update-motd.d/55-podos-vm).
+	for n in expires notice; do
+		[ ! -s "$s/$n" ] || install -D -m 644 "$s/$n" "/etc/podos-vm/$n"
+	done
 	if [ -s "$s/mounts" ]; then
 		while read -r n m; do
 			[ -n "$m" ] || continue
@@ -73,7 +77,12 @@ tailnet() {
 		done
 		rm -f "$s/ts-key"
 	fi
-	tailscale ip -4 >"$s/tailnet-ip" 2>/dev/null || rm -f "$s/tailnet-ip"
+	# The host reads the file at any moment: it must never be empty.
+	if tailscale ip -4 >"$s/tailnet-ip.new" 2>/dev/null && [ -s "$s/tailnet-ip.new" ]; then
+		mv "$s/tailnet-ip.new" "$s/tailnet-ip"
+	else
+		rm -f "$s/tailnet-ip" "$s/tailnet-ip.new"
+	fi
 	umount "$s"
 	return "$rc"
 }
@@ -85,7 +94,7 @@ alive() {
 	# read from a pipe that nobody writes: a sleep without a process
 	exec {w}<> <(:)
 	while :; do
-		echo "$EPOCHSECONDS" >"$s/alive"
+		echo "$EPOCHSECONDS" >"$s/alive.new" && mv "$s/alive.new" "$s/alive"
 		read -r -t 10 -u "$w" _ || true
 	done
 }

@@ -1,0 +1,31 @@
+#!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# The notice at login: how long the machine has left, and what outlives it
+# (vm/README.md, "The seed"). Only the host knows this. It writes the files
+# to rw/ of the seed at any moment, or the machine has them in /etc/podos-vm.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+fact() {
+	local f
+	for f in "/run/podos-vm-alive/$1" "/etc/podos-vm/$1"; do
+		# Text of the host: a few lines, and no control character.
+		[ -s "$f" ] && head -c 1000 "$f" | tr -d '\000-\010\013-\037\177' && return
+	done
+	return 1
+}
+now=$(date +%s)
+echo
+if t=$(fact expires) && end=$(date -u -d "$(head -n 1 <<<"$t")" +%s 2>/dev/null); then
+	at=$(date -u -d "@$end" '+%Y-%m-%d %H:%M UTC') left=$((end - now))
+	if [ "$left" -gt 0 ]; then
+		echo " $(hostname): $((left / 3600))h $((left % 3600 / 60))m left. It ends at $at."
+	else
+		echo " $(hostname): its planned end was $at. It can go at any moment."
+	fi
+	if t=$(fact saved); then
+		echo " Saved: $(head -n 1 <<<"$t")"
+	else
+		echo " Nothing on it survives the end: push your work."
+	fi
+fi
+! t=$(fact notice) || sed 's/^/ /' <<<"$t"
+echo

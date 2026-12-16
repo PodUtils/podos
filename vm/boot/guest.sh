@@ -14,6 +14,8 @@ s=$(systemctl is-system-running)
 [ "$(hostname)" = vm-check ] && getent hosts vm-check >/dev/null && ok "name from the seed" || bad "name: $(hostname)"
 [ -s /run/../etc/machine-id ] && [ -s /etc/ssh/ssh_host_ed25519_key ] && ok "machine id and host keys of its own" || bad "machine id or host keys"
 [ "$(id -u agent)" = 1000 ] && ok "agent is uid 1000" || bad agent
+t "the notice at login" sh -c 'run-parts /etc/update-motd.d | grep -q "h [0-9]*m left"'
+t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -p MainPID --value tailscaled)/oom_score_adj"
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
 t "root mounted with discard" sh -c 'findmnt -no OPTIONS / | grep discard'
 t "DNS of the host" getent ahosts localhost

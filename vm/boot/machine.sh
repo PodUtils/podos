@@ -18,6 +18,7 @@ machine() {
 	ssh-keygen -q -t ed25519 -N '' -C "$1" -f "$w/key"
 	cp "$w/key.pub" "$w/seed/authorized_keys"
 	echo "$1" >"$w/seed/hostname"
+	date -u -d "+5 hours" +%FT%TZ >"$w/seed/expires"
 	cp "$kernel" "$w/linux" && cp "$passt" "$w/passt" && chmod 755 "$w/linux" "$w/passt"
 	if [ "$(id -u)" = 0 ]; then
 		as=(setpriv --reuid 1000 --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)

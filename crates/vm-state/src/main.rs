@@ -127,27 +127,54 @@ fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<Str
         s.copy(&s.all())?;
     }
     let changed = s.seen.iter().filter(|(i, h)| s.before(**i) != **h).count();
-    let m = Manifest {
-        size,
-        image,
-        base: list,
-        generation: last.generation + 1,
-        time: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-        nonce: map.map_or("-".into(), |m| m.nonce),
-        parts: s.parts(),
-    };
-    if changed == 0 && size == last.size && m.nonce == last.nonce && old.is_some() {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let parts = s.parts();
+    let held = parts.values().filter(|h| **h != ZERO).count();
+    let nonce = map.map_or("-".into(), |m| m.nonce);
+    let generation = if changed == 0 && size == last.size && nonce == last.nonce && old.is_some() {
         state.abandon()?;
-        return Ok(format!("generation {}: nothing changed, {} ms", last.generation, t0.elapsed().as_millis()));
-    }
-    state.commit(&m)?;
+        last.generation
+    } else {
+        let generation = last.generation + 1;
+        state.commit(&Manifest { size, image, base: list, generation, time: now, nonce, parts })?;
+        generation
+    };
     Ok(format!(
-        "generation {}: {changed} parts changed ({how}), {} differ from the image, stood still {:.1} ms, {} ms in all",
-        m.generation,
-        m.parts.len(),
-        stood.as_secs_f64() * 1e3,
+        "saved {}: {changed} MiB changed, {held} MiB held, the machine stood still for {:.0} ms \
+         (generation {generation}, {how}, {} ms in all)",
+        utc(now),
+        (stood.as_secs_f64() * 1e3).ceil(),
         t0.elapsed().as_millis()
     ))
+}
+
+/// A time as `2026-12-16 21:20 UTC`.
+fn utc(t: u64) -> String {
+    // The days to a date in the Gregorian calendar, with years from March on.
+    let z = t / 86400 + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + u64::from(m <= 2);
+    format!("{y}-{m:02}-{d:02} {:02}:{:02} UTC", t / 3600 % 24, t / 60 % 60)
+}
+
+#[cfg(test)]
+#[test]
+fn dates() {
+    for (t, s) in [
+        (0, "1970-01-01 00:00 UTC"),
+        (951_782_399, "2000-02-28 23:59 UTC"),
+        (951_782_400, "2000-02-29 00:00 UTC"),
+        (951_868_800, "2000-03-01 00:00 UTC"),
+        (1_798_761_540, "2026-12-31 23:59 UTC"),
+        (1_798_761_600, "2027-01-01 00:00 UTC"),
+    ] {
+        assert_eq!(utc(t), s);
+    }
 }
 
 fn complete(state: &State) -> io::Result<Manifest> {
@@ -203,9 +230,10 @@ fn show(dir: &str) -> io::Result<String> {
     let m = complete(&State::open(dir)?)?;
     let n = m.parts.values().filter(|h| **h != ZERO).count();
     Ok(format!(
-        "generation {}\ntime {}\nimage {}\nsize {}\nparts {} ({n} with data)",
+        "generation {}\ntime {} ({})\nimage {}\nsize {}\nparts {} ({n} with data)",
         m.generation,
         m.time,
+        utc(m.time),
         m.image,
         m.size,
         m.parts.len()

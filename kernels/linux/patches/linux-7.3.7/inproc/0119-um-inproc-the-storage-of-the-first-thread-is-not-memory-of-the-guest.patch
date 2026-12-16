@@ -1,0 +1,54 @@
+From 4f2e9fa777cb2fcfc7125f6233eed1eb37025b55 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 16 Dec 2026 21:35:28 +0000
+Subject: [PATCH] um: inproc: the storage of the first thread is not memory of
+ the guest
+
+The heap of the C library is an array in the kernel image. But a static
+glibc takes the thread-local storage of the first thread before that, with
+brk(2) itself: it lies at the break of the program, just after _end. The
+memory of the guest began at _end, so the guest got this page and used it
+for anything, for example for a page of a program file.
+
+The host writes to the page too: the first thread has its rseq area there.
+Each stop and continue of the process (SIGSTOP, a frozen container) makes
+the host write CPU numbers into the page of the guest, and end the machine
+with SIGSEGV when the page holds what is no valid rseq_cs.
+
+Start the memory of the guest after the break.
+---
+ arch/um/kernel/um_arch.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
+index d0b375ece..87911071b 100644
+--- a/arch/um/kernel/um_arch.c
++++ b/arch/um/kernel/um_arch.c
+@@ -34,6 +34,9 @@
+ #include <mem_user.h>
+ #include <os.h>
+ 
++#ifdef CONFIG_UML_INPROC
++#include "../inproc/hostcall.h"
++#endif
+ #include "um_arch.h"
+ #ifdef CONFIG_UML_INPROC
+ void um_early_init(void);
+@@ -367,8 +370,12 @@ int __init linux_main(int argc, char **argv, char **envp)
+ 	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
+ 
+ #ifdef CONFIG_UML_INPROC
+-	/* the heap is in the image (inproc/user.c) */
+-	brk_start = PAGE_ALIGN((unsigned long)&_end);
++	/*
++	 * The heap is in the image (inproc/user.c). But the C library takes the
++	 * storage of the first thread from the host before that, at the break of
++	 * the program: the memory of the guest starts after it.
++	 */
++	brk_start = max(PAGE_ALIGN((unsigned long)&_end), PAGE_ALIGN((unsigned long)hsys(__NR_brk, 0, 0, 0, 0, 0, 0)));
+ #else
+ 	brk_start = (unsigned long) sbrk(0);
+ #endif
+-- 
+2.47.3
+

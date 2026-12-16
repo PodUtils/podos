@@ -150,7 +150,7 @@ jobs:
           curl -fsSL --retry 4 -o linux "$UML_SMP_URL"
           echo "$UML_SMP_SHA256  linux" | sha256sum -c -
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android
-          sudo env VM_SKIP="$UML_SMP_SKIP" vm/boot/check.sh linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm
+          sudo vm/boot/check.sh linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm
           if [ -f dl/vm-kernel/linux ]; then
             sudo env VM_REBOOT_EXITS=1 vm/boot/check.sh dl/vm-kernel/linux dl/vm-passt-amd64/passt-linux-amd64 \
               dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm

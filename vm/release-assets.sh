@@ -35,6 +35,8 @@ done
 		echo
 		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
 	else
+		echo "\`vm-state\` saves a *running* machine only with a kernel that has \`ubd.dirty=\` (patch 0049). No release has one yet. With another kernel, save after the machine has powered off."
+		echo
 		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
 	fi
 	echo

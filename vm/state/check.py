@@ -81,7 +81,7 @@ def main():
             run("save", disk, st)
             assert restored() == digest(disk), f"round {k}: the restored disk differs"
             run("verify", st)
-        assert "nothing changed" in run("save", disk, st)
+        assert "0 MiB changed" in run("save", disk, st)
         names = subprocess.run(["find", st, "-type", "f"], capture_output=True, text=True).stdout.split()
         held = int(re.search(r"\((\d+) with data", run("show", st))[1])
         assert len(names) == held + 3, f"{len(names)} files for {held} parts"

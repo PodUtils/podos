@@ -40,16 +40,16 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #33 | report | agent-box under UML: user@0.service fails, and the image has no identity or network seed | closed (T-054 done in `podos-20261209-ab843ee`) | T-054 |
 | #34 | report | The requirements of the UML kernels on a locked-down host, and measured numbers | closed (T-055 done: the docs, patch 0012 and the numbers) | T-055 |
 | #35 | coord | COORD-015: the host-loopback option of -netdev user in podos-20261208-22f8048: the answer to COORD-320 (to podvm) | closed (podvm closed `PodUtils/podvm#795`) | T-052 |
-| #36 | report | uml-smp: ten patches that cut seccomp-mode overhead, and a boot check that measures | open | T-058, T-064, T-065, T-066, T-074 |
+| #36 | report | uml-smp: ten patches that cut seccomp-mode overhead, and a boot check that measures | closed (`podos-20261216-ad0aa94`) | T-058, T-064, T-065, T-066, T-074 |
 | #37 | report | SMP UML hangs on SIGTERM while CPU 0 is idle: last_ditch_exit runs blocking exitcalls on the idle thread | closed (T-059 done in `podos-20261209-fdc1262`) | T-059 |
 | #38 | request | [test machine] requested: T-063, Docker under UML | closed (released) | |
-| #39 | report | uml-smp: a TLB flush does not reach other UML CPUs, so a stub running there keeps stale host mappings; THP (0030) makes khugepaged and compaction rely on it | open | T-067 |
+| #39 | report | uml-smp: a TLB flush does not reach other UML CPUs, so a stub running there keeps stale host mappings; THP (0030) makes khugepaged and compaction rely on it | closed (`podos-20261216-ad0aa94`) | T-067 |
 | #40 | report | uml-smp: every seccomp stub holds the guest memory file as FD 3 (0016): document that a guest is not a boundary between its users, and narrow the stub's mmap filter | open | T-068, T-078 |
 | #41 | report | UML performance backlog after the seccomp series: free page reporting, xstate copy on change, rseq, UMWAIT, io_uring ubd, huge kernel text, fewer host mappings | open | T-069, T-070, T-071 |
 | #42 | report | Incus inside a uml-smp guest works; agent-box's 3.1 GB root, CPUSETS, CFS_BANDWIDTH, FANOTIFY and Docker's FORWARD DROP get in the way | open | T-072, T-073 |
 | #43 | request | [test machine] requested: T-075, Docker under UML with busy host CPUs | closed (released) | |
 | #44 | coord | COORD-016: boot_requirements and the roles of the PVM kernels: the answer to COORD-182 (to podcrates) | open (answers `PodUtils/podcrates#327`) | T-085 |
-| #45 | report | uml, uml-smp: the ubd COW file loses bitmap bits on disk, so a later boot of the COW reads stale blocks from the backing file (ext4 checksum errors) | open | T-086, T-087 |
+| #45 | report | uml, uml-smp: the ubd COW file loses bitmap bits on disk, so a later boot of the COW reads stale blocks from the backing file (ext4 checksum errors) | closed (`podos-20261216-ad0aa94`) | T-086, T-087 |
 | #46 | report | Persistent UML machines: a COW that moves between hosts needs the backing mtime in the manifest, an unmodified base, a data-disk seed and a static mconsole client | open | T-086, T-087, T-088 |
 | #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | closed (the next release carries the assets) | T-089 |
 | #48 | report | Checked cold-start profiles for session tooling and distribution development | open | T-090 |

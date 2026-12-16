@@ -44,6 +44,9 @@ vm-state restore STATE disk                    # sets the size too: no resize2fs
   a new map knows nothing of the writes before it. Two seconds for some GB.
 * One `vm-state` works on a directory at a time. Copy the directory when no
   save runs.
+* A save prints one line for people: the time, what changed, what the directory
+  holds, how long the machine stood still. Write it to `rw/saved` of the seed,
+  and each login shows it.
 * `vm-state` runs as the user of the machine. It stops each process that runs
   the file `--program`, so each machine needs its own copy of the kernel.
 
@@ -115,4 +118,6 @@ takes 0.5 s after the image is unpacked.
 ## Open
 
 * The same test across two real hosts of a notebook service.
-* The machine can start only after all parts are there.
+* The machine can start only after all parts are there. A part that is not
+  there yet would read as that of the image, which is wrong data and not a
+  wait. An early start needs a disk driver that lets a read wait for its part.
