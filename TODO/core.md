@@ -7269,6 +7269,11 @@ in candidate 5:
 
 * The first page of guest memory is the storage of the first host thread, so a
   stop of the processes damages it or ends the machine.
+* Each thread gave up its rseq area with a length of 32 bytes. A host with a 7.x
+  kernel names 33 and refuses that: forked processes and then the machine ended
+  with SIGSEGV on the runner of CI (7.0.0-1020-azure, run 49922220417). Patch
+  `0118`, on top of candidate 5, passes there (run 49926457647). The kernel of
+  that run and of a Debian 13 host is the same file, `8c89b444...`.
 * A host that refuses `personality(ADDR_NO_RANDOMIZE)` and puts its vDSO into
   the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
   and `uml-smp` have no such fault in 36 starts.
