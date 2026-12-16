@@ -112,7 +112,6 @@ issue addressed to podos, with its state and who owes what.
 | #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
 | #40 | uml-smp: FD 3 in each seccomp stub | T-068, T-078 |
 | #41 | The UML performance backlog | T-069, T-070, T-071 |
-| #42 | Incus in a uml-smp guest | T-072, T-073 |
 | #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
 | #46 | Persistent UML machines: a state that moves between hosts | T-088, the design in `vm/STATE.md` |
 | #63 | COORD-017: the tag `vm-*` in the state blocks (to podcrates) | |

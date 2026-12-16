@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 12 open, 11 partial, 0 blocked, 73 done.**
+**96 entries: 12 open, 10 partial, 0 blocked, 74 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 3 | 0 | 28 | 31 |
 | P2 | 3 | 5 | 0 | 35 | 43 |
-| P3 | 9 | 3 | 0 | 10 | 22 |
-| **All** | 12 | 11 | 0 | 73 | 96 |
+| P3 | 9 | 2 | 0 | 11 | 22 |
+| **All** | 12 | 10 | 0 | 74 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -112,7 +112,7 @@ There is no `XL`: split larger work into two entries.
 | [T-070](core.md) | P3 | M | M1 | feature | open | Fewer host mappings for UML guest memory (GitHub #41, item 7) |
 | [T-071](core.md) | P3 | M | M1 | research | partial | The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10) |
 | [T-072](core.md) | P2 | S | M1 | defect | done | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
-| [T-073](core.md) | P3 | M | M2 | feature | partial | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
+| [T-073](core.md) | P3 | M | M2 | feature | done | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
 | [T-074](core.md) | P1 | S | M1 | defect | done | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
 | [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
 | [T-076](core.md) | P3 | S | M2 | defect | done | The words uml_spin= and uml_pin= go on to the init of the guest |

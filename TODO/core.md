@@ -5800,7 +5800,7 @@ targets or a new release.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -5862,7 +5862,11 @@ a working local link but its HTTPS request timed out; the permitted
 container still succeeded. After reboot with the tmpfs absent, systemd
 refused a daemon start and left no Incus database on the base root.
 The test ended with `PODOS-INCUS-UML RESULT 0` and powered off.
-No new release or arm64 qualification is recorded here.
+
+2026-12-16, release `podos-20261216-ad0aa94`: `images/incus/uml-test.sh` passes
+(`PODOS-INCUS-UML RESULT 0`) with its `uml-smp-linux`, its
+`agent-box-amd64.ext4.zst` and its `incus-agent-box-amd64.erofs`. The release run
+tests the four bundles, amd64 and arm64. The test in UML is amd64 only.
 
 
 
