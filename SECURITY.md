@@ -15,6 +15,18 @@ The maintainer replies in the report. A fix comes in a new version of
 podos, and the report becomes a public advisory after the release. The
 maintainer notifies each sibling repository that depends on podos.
 
+## UML guest isolation
+
+With `seccomp=on`, use one guest for one trust domain. Trust the image
+and all code and users in the guest as guest root. A trusted base image
+does not make untrusted workloads safe to mix. Do not use a shared
+`uml-smp` or `uml-smp-bbr3` guest for separate tenants. A more
+restrictive stub filter does not change this rule.
+
+For untrusted code, use the one-CPU `uml` target in ptrace mode inside
+an outer sandbox, or use a VM. Check the kernel mode line at boot. A
+target name alone does not prove which runtime mode started.
+
 ## Supported versions
 
 Only the latest release and `main` get fixes. The latest release is

@@ -79,7 +79,9 @@ if [ "$uml_smp" = 1 ]; then
 	{
 		echo "## Trust inside a uml-smp guest"
 		echo
-		echo "uml-smp and uml-smp-bbr3 run in seccomp mode: guest user code runs in a host process that holds the guest memory file. Each local user of such a guest is root to the guest. Use a uml-smp guest for one agent or one job. For users who do not trust each other, use uml (ptrace mode) or a VM."
+		echo "With seccomp=on, uml-smp and uml-smp-bbr3 require one trust domain."
+		echo "Trust the image and all code and users in the guest as guest root. Do not share the guest between tenants."
+		echo "For untrusted code use the one-CPU uml target in ptrace mode inside an outer sandbox, or use a VM."
 		echo
 	} >>"$notes"
 fi
