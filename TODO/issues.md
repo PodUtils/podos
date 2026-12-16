@@ -49,3 +49,4 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #42 | report | Incus inside a uml-smp guest works; agent-box's 3.1 GB root, CPUSETS, CFS_BANDWIDTH, FANOTIFY and Docker's FORWARD DROP get in the way | open | T-072, T-073 |
 | #43 | request | [test machine] requested: T-075, Docker under UML with busy host CPUs | closed (released) | |
 | #44 | coord | COORD-016: boot_requirements and the roles of the PVM kernels: the answer to COORD-182 (to podcrates) | open (answers `PodUtils/podcrates#327`) | T-085 |
+| #45 | report | uml, uml-smp: the ubd COW file loses bitmap bits on disk, so a later boot of the COW reads stale blocks from the backing file (ext4 checksum errors) | open | T-086, T-087 |
