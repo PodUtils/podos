@@ -20,7 +20,8 @@ immediately.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
 * The UML patch series is `kernels/linux/patches/linux-7.3.7/0001` to
-  `0044` (the last number in use on `main`); `kernels/README.md` has a
+  `0044`, `0046` and `0047` (the last number in use on `main`; `0045` is on
+  `wip/t081-zswap-pool`); `kernels/README.md` has a
   row for each. Two `wip/` branches hold unfinished work (see "Next
   steps"): `wip/t081-zswap-pool` (0044 for every target, a swap check in
   the QEMU boot checks, patch 0045 of T-082 written and not built) and
@@ -111,6 +112,10 @@ issue addressed to podos, with its state and who owes what.
 | #41 | The UML performance backlog | T-069, T-070, T-071 |
 | #42 | Incus in a uml-smp guest | T-072, T-073 |
 | #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
+| #45 | uml, uml-smp: the ubd COW file loses bitmap bits | T-086, T-087 |
+| #46 | Persistent UML machines: a COW that moves between hosts | T-086, T-087, T-088 |
+| #47 | `qemu-storage-daemon` and `qemu-nbd` beside `qemu-img` | T-089 |
+| #48 | Checked cold-start profiles | T-090 |
 
 ## Next steps (in this order)
 
