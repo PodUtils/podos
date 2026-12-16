@@ -6668,7 +6668,7 @@ triple but x86_64. Step 2 (the zig in `ci.yml`) stays open.
 **Milestone:** M3
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6706,6 +6706,10 @@ architecture (call C4).
    podvm pins, refuses an unknown field. podcrates must accept
    `boot_requirements` before a release writes it. One boot does not prove a
    minimum CPU ISA, and a count belongs to the mode that the check booted.
+
+Step 1 and 3 are done on 2026-12-16: GitHub #44 holds the exact shape, from the
+contract of that branch, with the mode `uml-inproc`. Left: podcrates accepts
+the field (its entry in `PodUtils/podcrates#327`), then step 2 and the code in `artifact.py`.
 
 ## Prove
 

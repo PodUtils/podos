@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 96 entries: 14 open, 9 partial, 0 blocked, 73 done.
+`TODO/INDEX.md` holds 96 entries: 13 open, 10 partial, 0 blocked, 73 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -23,8 +23,8 @@ the current state only; git keeps the history.
 * `vm-20261216-b1afa09` is the first release of `vm/` (T-094): an Ubuntu disk
   and passt. The kernel `uml-inproc` (T-095) is on hold.
 * GitHub #25 lists the open issues of podos and the sibling issues
-  addressed to podos. #2, #7, #14 and #31 close when podvm closes
-  `PodUtils/podvm#717`, `#739`, `#750` and `#790` (#35 closed). #26 waits for
+  addressed to podos. #2 and #31 close when podvm closes
+  `PodUtils/podvm#717` and `#790`. #26 waits for
   ask 3 (`pod_release::manifest` reads the image and set manifests). #3
   waits for podinit, #5 for podvm, podinit and podnode.
 * The `PodUtils/podcrates` pins (watchers with `ghread.py`,
@@ -47,7 +47,7 @@ each sibling issue addressed to podos, with its state.
    (`vm/`): the Ubuntu disk and passt.
 2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. It waits for the release
    of its author for use; the split and the checks do not wait.
-3. T-085 (P1, M3): boot_requirements in each kernel manifest (GitHub
+3. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 4. T-075 (P2, M2): docker.service does not finish its start under UML
     when the host CPUs are busy.

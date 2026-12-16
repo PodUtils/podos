@@ -43,8 +43,8 @@ immediately.
   proof passes.
 * `podos-20261216-ad0aa94` (run 49869377304) is the latest release, the first
   with patches 0034 to 0048. It has no `0049` and no `0050`.
-  `verify-release.sh TAG --hypervisors` passes. Left: the same with `--all`
-  (it needs 20 GB of disk), then the rest of step 2 of "Next steps".
+  `verify-release.sh TAG --hypervisors` passes, and each of the 262 assets
+  has the sum of `SHA256SUMS`.
 * Releases (`release.yml`), newest first:
   * `podos-20261209-20df62d` (run 48287292046): the latest release of
     GitHub. Patch 0026 (T-062) and patches 0027 to 0033 (T-064, T-065,
@@ -107,8 +107,6 @@ issue addressed to podos, with its state and who owes what.
 | #2 | COORD-001: kernels and the unkernel bundle for podvm's rungs (to podvm) | T-007 to T-012, T-015, T-016 (done) |
 | #3 | COORD-002: the podos images for podinit (to podinit) | T-005, T-038 |
 | #5 | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | T-021, T-023, T-024 |
-| #7 | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest (to podvm) | T-022, T-025 |
-| #14 | COORD-009: static r64m and arm64emu-user (to podvm) | T-029, T-030 |
 | #25 | Meta: the open issues of podos and of the siblings | tracker |
 | #26 | COORD-012: the signer at main; ask 3: `pod_release::manifest` reads the image and set manifests (to podcrates) | T-044 to T-046 (done) |
 | #31 | COORD-014: `CONFIG_DUMMY`, the answer to `podvm#790` (to podvm) | T-050 (done) |
@@ -117,12 +115,13 @@ issue addressed to podos, with its state and who owes what.
 | #42 | Incus in a uml-smp guest | T-072, T-073 |
 | #44 | COORD-016: boot_requirements and the PVM roles, the answer to COORD-182 (to podcrates) | T-085 |
 | #46 | Persistent UML machines: a state that moves between hosts | T-088, the design in `vm/STATE.md` |
+| #63 | COORD-017: the tag `vm-*` in the state blocks (to podcrates) | |
 | #48 | Checked cold-start profiles | T-090 |
 
 ## Next steps (in this order)
 
-1. Answer each new ask of a sibling first. Close #2, #7, #14 and #31
-   when podvm closes `PodUtils/podvm#717`, `#739`, `#750` and `#790`;
+1. Answer each new ask of a sibling first. Close #2 and #31
+   when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
 2. When the author of `uml-inproc` releases the series: apply it to a
    kernel tree, cut it with `kernels/linux/inproc-split.py`, run

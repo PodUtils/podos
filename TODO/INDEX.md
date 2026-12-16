@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 14 open, 9 partial, 0 blocked, 73 done.**
+**96 entries: 13 open, 10 partial, 0 blocked, 73 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 2 | 0 | 28 | 31 |
+| P1 | 0 | 3 | 0 | 28 | 31 |
 | P2 | 4 | 4 | 0 | 35 | 43 |
 | P3 | 9 | 3 | 0 | 10 | 22 |
-| **All** | 14 | 9 | 0 | 73 | 96 |
+| **All** | 13 | 10 | 0 | 73 | 96 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ There is no `XL`: split larger work into two entries.
 | [T-082](core.md) | P3 | S | M2 | research | open | A pooled stub keeps the host mappings of the MM it served |
 | [T-083](core.md) | P3 | S | M2 | defect | open | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |
-| [T-085](core.md) | P1 | S | M3 | feature | open | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
+| [T-085](core.md) | P1 | S | M3 | feature | partial | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
 | [T-086](core.md) | P1 | S | M1 | defect | done | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
 | [T-087](core.md) | P2 | S | M1 | feature | done | A COW check in the UML boot checks (GitHub #45, ask 4) |
 | [T-088](core.md) | P2 | M | M1 | feature | partial | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |

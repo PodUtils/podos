@@ -11,10 +11,10 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #4 | coord | COORD-003: manifests, the UML mode line, BBRv3 and LKL for podvm (to podvm) | closed (answers `PodUtils/podvm#728`) | T-017, T-018, T-019 |
 | #5 | coord | COORD-004: every kernel, image and hypervisor of PodUtils is built by podos (to all) | open (the ruling of 2026-12-03) | T-021, T-023, T-024 |
 | #6 | coord | COORD-005: podos took the test-machine client of COORD-161 (to podcrates) | closed (podos adopted the client at `5def3ef`) | |
-| #7 | coord | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest: the answer to COORD-292 (to podvm) | open (answers `PodUtils/podvm#739`) | T-022, T-025 |
+| #7 | coord | COORD-006: qemu-pcache, qemu-pcid and the kernel of a podvm guest: the answer to COORD-292 (to podvm) | closed (`PodUtils/podvm#739` is closed) | T-022, T-025 |
 | #8 | coord | COORD-007: the podos manifest, the release notes and the hypervisor release: the answer to COORD-165 (to podcrates) | closed (every ask answered; T-026 keeps the LKL runner) | T-026, T-028 |
 | #13 | coord | COORD-008: PCI on tcg-loongarch64 and no 8250 IRQ probe in pvm-guest: the answer to COORD-300 (to podvm) | closed (podvm closed `PodUtils/podvm#747`) | T-027 |
-| #14 | coord | COORD-009: static r64m and arm64emu-user: the answer to COORD-303 (to podvm) | open (answers `PodUtils/podvm#750`) | T-029, T-030 |
+| #14 | coord | COORD-009: static r64m and arm64emu-user: the answer to COORD-303 (to podvm) | closed (`PodUtils/podvm#750` is closed) | T-029, T-030 |
 | #9 | request | [gh action] requested: ci.yml on main, release.yml from run 47143203967 | closed | |
 | #10 | request | [gh action] requested: ci.yml and a full release.yml of main at 2158162 (T-027) | closed | |
 | #11 | request | [gh action] requested: re-run the failed jobs of release run 47254201053 | closed | |
@@ -53,6 +53,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #46 | report | Persistent UML machines: a COW that moves between hosts needs the backing mtime in the manifest, an unmodified base, a data-disk seed and a static mconsole client | open | T-086, T-087, T-088 |
 | #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | closed (the next release carries the assets) | T-089 |
 | #48 | report | Checked cold-start profiles for session tooling and distribution development | open | T-090 |
+| #63 | coord | COORD-017: pod-todo takes the tag vm-DATE-SHA for a numbered release (to podcrates) | open | |
 
 #49 to #62 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),
