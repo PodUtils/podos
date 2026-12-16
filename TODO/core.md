@@ -6892,8 +6892,11 @@ refuses a field that it does not know. The release
 
 Step 6 ran on 2026-12-16 (Debian 13, 8 CPUs) with `uml-smp` and with
 `uml-inproc`, which needs patch `inproc/0118`: without it a stop of its
-processes ends the machine. A `vm-state` that leaves out the last look at the
-map fails the test.
+processes ends the machine. Each passes 6 of 6 runs. A `vm-state` that leaves
+out the last look at the map fails 1 of 3 runs: a write must fall into the last
+milliseconds of the save. The exact proof is a copy of the
+disk made during the pause: the restored disk had 0 blocks of difference in 3
+of 3 runs.
 
 Steps 1 to 3 ran on 2026-12-16 (Debian 13, 8 CPUs, `uml-smp` of `main` with
 T-086, agent-box of `podos-20261209-20df62d`): `uml-base.py prepare` and

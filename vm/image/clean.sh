@@ -14,7 +14,9 @@ drop etc/ssh/ssh_host_* etc/iscsi/initiatorname.iscsi etc/.resolv.conf.systemd-r
 drop etc/passwd- etc/shadow- etc/group- etc/gshadow- etc/subuid- etc/subgid-
 drop etc/update-motd.d/10-help-text etc/update-motd.d/50-motd-news etc/update-motd.d/91-release-upgrade
 drop var/lib/apt/lists/* var/lib/dpkg/*-old var/lib/systemd/random-seed var/lib/dbus/machine-id
-drop var/cache/man/* var/cache/ldconfig/* var/cache/apparmor/* var/cache/debconf/*-old
+drop var/cache/man/* var/cache/ldconfig/* var/cache/apparmor/* var/cache/debconf/*-old var/cache/debconf/tmp.ci
+# A build host with AppArmor fills the cache, and one without it does not.
+touch -d "@${SOURCE_DATE_EPOCH:?}" var/cache/apparmor
 drop var/log/* var/tmp/* tmp/* run/* boot/* root/.bash_history
 install -d -m 755 var/log/journal	# systemd-tmpfiles sets its group at boot
 ln -sfn ../run/systemd/resolve/stub-resolv.conf etc/resolv.conf

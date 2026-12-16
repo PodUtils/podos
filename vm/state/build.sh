@@ -24,7 +24,8 @@ cd "$repo"
 rustup target add "$triple" >/dev/null 2>&1 || { echo "vm-state: no Rust for $triple" >&2; exit 1; }
 # Fixed names for the paths of this host, and no build id.
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-export RUSTFLAGS="-C linker=rust-lld -C target-feature=+crt-static -C strip=symbols --remap-path-prefix=$repo=/podos --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$(rustc --print sysroot)=/rust"
+sysroot=$(rustc --print sysroot)
+export RUSTFLAGS="-C linker=rust-lld -C target-feature=+crt-static -C strip=symbols --remap-path-prefix=$repo=/podos --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$sysroot=/rust"
 CARGO_INCREMENTAL=0 cargo build -q --release --locked -p vm-state --target "$triple"
 rm -rf "${out:?}" && mkdir -p "$out"
 cp "${CARGO_TARGET_DIR:-$repo/target}/$triple/release/vm-state" "$out/vm-state-linux-$arch"
