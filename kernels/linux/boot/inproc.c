@@ -12,6 +12,9 @@
 //   badframe      a signal frame with a bad vector state or a return
 //                 address that is not canonical, and a write through %gs:
 //                 the program ends, the machine goes on
+//   fill S        nearly all free memory of the guest (a tmpfs file) keeps
+//                 its contents for S seconds, while the host stops and
+//                 continues the machine: no page is also used by the host
 #define _GNU_SOURCE
 int inproc_check(const char *line);
 #ifndef __x86_64__
@@ -28,11 +31,14 @@ int inproc_check(const char *line)	// the target is x86_64 only
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/sysinfo.h>
+#include <time.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -272,6 +278,40 @@ static int badframe(void)
 	return bad;
 }
 
+static int fill(int secs)
+{
+	static unsigned long w[512];
+	struct sysinfo si;
+	unsigned long n, bad = 0, first = 0;
+	int fd;
+
+	mkdir("/fill", 0755);
+	if (mount("fill", "/fill", "tmpfs", 0, "size=100%") || sysinfo(&si) ||
+	    (fd = open("/fill/f", O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0)
+		return 1;
+	n = si.freeram / 4096 * 9 / 10;
+	for (unsigned long p = 0; p < n; p++) {
+		for (int i = 0; i < 512; i++)
+			w[i] = ~(p << 12 | (unsigned long)i);
+		if (write(fd, w, 4096) != 4096)
+			return 1;
+	}
+	for (time_t end = time(0) + secs; time(0) < end;)
+		usleep(1000);
+	lseek(fd, 0, SEEK_SET);
+	for (unsigned long p = 0; p < n; p++) {
+		if (read(fd, w, 4096) != 4096)
+			return 1;
+		for (int i = 0; i < 512; i++)
+			if (w[i] != ~(p << 12 | (unsigned long)i) && !bad++)
+				first = w[i];
+	}
+	printf("podos-boot: fill: %lu MiB, %lu wrong words (the first: %#lx)\n", n / 256, bad, first);
+	close(fd);
+	umount("/fill");
+	return !!bad;
+}
+
 int inproc_check(const char *line)
 {
 	int a = 0, b = 0, st = 0;
@@ -287,6 +327,8 @@ int inproc_check(const char *line)
 			st = cowprot(a);
 		else if (sscanf(line, "forkcow %d %d", &a, &b) == 2)
 			st = forkcow(a, b);
+		else if (sscanf(line, "fill %d", &a) == 1)
+			st = fill(a);
 		else if (!strncmp(line, "badframe", 8))
 			st = badframe();
 		fflush(stdout);

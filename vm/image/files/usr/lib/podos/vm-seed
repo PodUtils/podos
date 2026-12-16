@@ -65,9 +65,28 @@ boot() {
 	umount "$s"
 }
 
+# known: wait until tailscaled is on the tailnet, at most 60 s. After a boot it
+# first reads its state. 1: it does not belong to a tailnet, or the time is over.
+known() {
+	local out=0
+	systemctl -q is-active tailscaled || return 1
+	for _ in $(seq 120); do
+		case "$(tailscale status --json --peers=false 2>/dev/null | sed -n 's/.*"BackendState": *"\([A-Za-z]*\)".*/\1/p')" in
+		Running) return 0 ;;
+		# It can say this for a moment before it has read its state.
+		NeedsLogin | Stopped) out=$((out + 1)); [ "$out" -lt 6 ] || return 1 ;;
+		*) out=0 ;;
+		esac
+		sleep 0.5
+	done
+	return 1
+}
+
 tailnet() {
 	local s=/run/podos-vm-seed-rw rc=0
 	mkdir -p "$s" && mount -t hostfs -o "$seed/rw" none "$s" || return 1
+	# The address of the last boot says nothing about this one.
+	rm -f "$s/tailnet-ip" "$s/tailnet-ip.new"
 	if [ -s "$s/ts-key" ]; then
 		for _ in 1 2 3; do
 			rc=0
@@ -78,7 +97,7 @@ tailnet() {
 		rm -f "$s/ts-key"
 	fi
 	# The host reads the file at any moment: it must never be empty.
-	if tailscale ip -4 >"$s/tailnet-ip.new" 2>/dev/null && [ -s "$s/tailnet-ip.new" ]; then
+	if known && tailscale ip -4 >"$s/tailnet-ip.new" 2>/dev/null && [ -s "$s/tailnet-ip.new" ]; then
 		mv "$s/tailnet-ip.new" "$s/tailnet-ip"
 	else
 		rm -f "$s/tailnet-ip" "$s/tailnet-ip.new"

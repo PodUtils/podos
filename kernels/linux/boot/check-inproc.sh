@@ -10,7 +10,7 @@
 # The checks: the file systems, the network (bess), the tuning, the vDSO
 # clocks, the memory tests that each found a fault of this kernel (inproc.c,
 # unmap2.c, tlbsmp.c), a file system that the guest writes and the host
-# checks, the bench, and the power-off. UML_EXTRA adds words to the command
+# checks, the bench, the power-off, and stops of all its processes. UML_EXTRA adds words to the command
 # line. BOOT_TIMEOUT (default 300) is in seconds.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
@@ -68,6 +68,31 @@ if [ "${#disk[@]}" -gt 0 ]; then
 	e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1 || { cat "$dir/e2fsck.txt" >&2; fail "e2fsck finds faults in the ext4 that the guest wrote"; }
 	echo "boot check $target: ext4rw: e2fsck of the host finds no fault"
 fi
+# stopgo (T-095): all processes of the guest stop and go on, many times, as
+# for a save of vm-state or in a container that its host freezes. A fault here
+# ended the machine, or wrote numbers of the host into a page of the guest. It
+# depends on where the break of the program lies: so one boot where the kernel
+# switches off the random addresses of the host, and one where the host refuses.
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/noperso" "$here/noperso.c" && chmod 755 "$dir/noperso"
+printf '%s\n' vdso "fill 5" "guestpages 4" "cowprot 4" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/stopgo.cpio.gz"
+for how in env "$dir/noperso"; do
+	log="$dir/stopgo-${how##*/}.log" rc=0 n=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$how" "$dir/linux" mem=1G ncpus=2 \
+		initrd="$dir/stopgo.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=stopgo panic=-1 </dev/null >"$log" 2>&1 &
+	k=$!
+	while sleep 0.15 && kill -0 "$k" 2>/dev/null; do
+		pkill -STOP -f "^$dir/linux " && n=$((n + 1)) || true
+		sleep 0.03
+		pkill -CONT -f "^$dir/linux " || true
+	done
+	wait "$k" || rc=$?
+	if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
+		tail -n 12 "$log" | cut -c1-200 >&2
+		fail "stopgo (${how##*/}): exit $rc after $n stops"
+	fi
+	echo "boot check $target: stopgo (${how##*/}): $n stops, the checks pass"
+done
 # No process of the guest outlives its kernel.
 sleep 1
 ! pgrep -f "^$dir/linux " >/dev/null || fail "a process of the guest is left"

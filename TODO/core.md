@@ -7258,6 +7258,16 @@ host reads its bitmap into memory of `vmalloc()` that is not mapped yet and
 answers `errno = 14`. A `memset()` of the bitmap before the read fixes it
 (`cow.sh` passes 3 of 3). The series also lacks patches 0046 and 0047.
 
+Found after that, each with a check in `check-inproc.sh` (`stopgo`):
+
+* The first page of guest memory is the storage of the first host thread, so a
+  stop of the processes damages it or ends the machine (`0118`, `0119`). The
+  author has another form of `0119` for a host that keeps its random
+  addresses: take that one, not `0119`.
+* A host that refuses `personality(ADDR_NO_RANDOMIZE)` and puts its vDSO into
+  the mmap area (Linux 6.12) ended 9 of 24 starts. With `0120`: 0 of 24. `uml`
+  and `uml-smp` have no such fault in 36 starts.
+
 ## Prove
 
 ```sh

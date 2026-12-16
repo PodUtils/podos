@@ -901,5 +901,6 @@ fault of this kernel that lost memory or ended the machine:
 | `unmap2` | two threads that unmap at once lose no private memory |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
+| `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.
