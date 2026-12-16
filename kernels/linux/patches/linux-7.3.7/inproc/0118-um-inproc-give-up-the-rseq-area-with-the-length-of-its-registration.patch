@@ -1,0 +1,40 @@
+From afc709cdf22d90795ff38780e82d852fe00af95b Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 16 Dec 2026 22:57:34 +0000
+Subject: [PATCH] um: inproc: give up the rseq area with the length of its
+ registration
+
+The C library registers an rseq area for each thread, as long as the host
+kernel names it (AT_RSEQ_FEATURE_SIZE), but at least 32 bytes.
+um_stop_rseq() named 32 bytes. A host kernel with more fields refuses that
+with EINVAL, and nobody looked at the result: each thread stayed
+registered, and each process that it forked inherited the registration
+with an area that holds other data there. A change of the CPU then ended
+the process, or the machine, with SIGSEGV.
+
+Use the length of the registration, and say it when the host refuses.
+---
+ arch/um/inproc/user.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
+index 66874a634..e928372e7 100644
+--- a/arch/um/inproc/user.c
++++ b/arch/um/inproc/user.c
+@@ -33,8 +33,11 @@ unsigned char um_init_xstate[UM_XSTATE_MAX] __attribute__((aligned(64)));
+ void um_stop_rseq(void)
+ {
+ #ifdef RSEQ_SIG
+-	if (__rseq_size)
+-		syscall(SYS_rseq, (char *)__builtin_thread_pointer() + __rseq_offset, 32, 1 /* UNREGISTER */, RSEQ_SIG);
++	/* the length must be that of the registration: what the host kernel names, but at least 32 */
++	unsigned int len = __rseq_size > 32 ? __rseq_size : 32;
++
++	if (__rseq_size && syscall(SYS_rseq, (char *)__builtin_thread_pointer() + __rseq_offset, len, 1 /* UNREGISTER */, RSEQ_SIG))
++		um_hprintf("um: the host keeps the rseq area of a thread (%u bytes, errno %d): a fault can follow\n", len, errno);
+ #endif
+ }
+ 
+-- 
+2.47.3
+

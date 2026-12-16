@@ -50,6 +50,8 @@ fi
 "${as[@]}" python3 -I "$here/uml-net.py" bess "$dir/bess.sock" 10.53.0.1 "$timeout_s" 2>"$dir/peer.log" &
 peer=$!
 for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
+# The faults of this kernel depend on the host: name it.
+echo "boot check $target: host $(uname -r), $(LD_SHOW_AUXV=1 /bin/true 2>/dev/null | grep -i rseq | tr -s ' \n' ' ')uid $(id -u), $(nproc) CPUs"
 t0=$SECONDS rc=0
 # shellcheck disable=SC2086 # UML_EXTRA is a list of words.
 "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$dir/linux" mem=1G ncpus=2 \
