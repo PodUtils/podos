@@ -7066,8 +7066,8 @@ measured. `ubd_add()` sets `BLK_FEAT_WRITE_CACHE`, so the block layer sends
 Steps 2 and 3 are done on 2026-12-16 (patch 0050, `uml-smp`). On a host that
 does 520 to 610 `fdatasync()` in a second, a guest did 5200 before the patch
 and 520 with it; SQLite commits fell from 3000 to 220. `ubd.flush=0` gives the
-old speed. `uml-inproc` syncs already when the disk has no COW file. Left: a
-full boot check of `uml`, and a release.
+old speed. `uml-inproc` syncs already when the disk has no COW file. The full
+boot checks of `uml` and `uml-smp` pass with it. Left: a release.
 
 ## Prove
 
@@ -7200,6 +7200,13 @@ Steps 1 to 3 are done: release `vm-20261216-b1afa09`. Its image has the same
 45,848 of 45,850 files as a build on another host. The two others are the
 index of the info pages, which followed the order of a directory;
 `settings.sh` now makes it in the order of the names.
+
+Release `vm-20261216-726714d` (run 49912539671) carries `vm-state` too, the end
+time and the last save at login, and an OOM score for tailscaled. Its
+`root.tar` is the same file as that of a Debian 13 host (`97ea3b46...`), and so
+is `vm-state-linux-amd64`. The ext4 differs: `mke2fs` is 1.47.0 in CI and 1.47.2
+there. The release was downloaded, its signature checked, and
+`vm/boot/check.sh` and `vm/state/check.sh` pass on its files. Left: step 4.
 
 ## Prove
 

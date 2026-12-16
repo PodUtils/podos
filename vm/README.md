@@ -52,8 +52,9 @@ Zig). Two builds give the same bytes.
 Ubuntu 24.04 server from a pinned point in time of `snapshot.ubuntu.com`
 (`pin.env`, `packages.list`), with Docker, Tailscale and Node.js from their
 own archives, each package pinned by SHA-256. One ext4 file system with no
-partition table, 8 GiB, sparse; `resize2fs` makes it larger. Two builds with
-the same `mke2fs` give the same ext4. `ubuntu-vm-amd64-artifact.json` holds the SHA-256, the size
+partition table, 8 GiB, sparse; `resize2fs` makes it larger. Two build hosts
+give the same root (`root.tar`, its SHA-256 is in the log of the build), and with
+the same `mke2fs` the same ext4. `ubuntu-vm-amd64-artifact.json` holds the SHA-256, the size
 and the mtime of the unpacked disk: a COW file is valid against exactly
 these bytes.
 
@@ -102,7 +103,8 @@ names of the same, for a supervisor that uses them.
 
 `vm-state` keeps the state of the disk in a directory while the machine runs,
 and puts it back on a fresh image on another host (`STATE.md`, GitHub #46).
-Its kernel needs `ubd.dirty=`: patch 0049, in no release yet.
+To save a running machine, its kernel needs `ubd.dirty=`: patch 0049, in no
+release yet (2026-12-16, T-095). A machine that is off needs no such kernel.
 
 ## The boot test (`vm/boot/`)
 

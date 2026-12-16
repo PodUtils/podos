@@ -20,8 +20,8 @@ the current state only; git keeps the history.
   and the storage tools of QEMU. Its boot checks prove fourteen entries.
 * `main` holds two patches more: 0049 (the map for `vm-state`, T-088) and 0050
   (a flush reaches the disk of the host, T-091).
-* `vm-20261216-b1afa09` is the first release of `vm/` (T-094): an Ubuntu disk
-  and passt. The kernel `uml-inproc` (T-095) is on hold.
+* `vm-20261216-726714d` is the newest release of `vm/` (T-094): an Ubuntu disk,
+  passt and `vm-state`. The kernel `uml-inproc` (T-095) is on hold.
 * GitHub #25 lists the open issues of podos and the sibling issues
   addressed to podos. #2 and #31 close when podvm closes
   `PodUtils/podvm#717` and `#790`. #26 waits for

@@ -7,9 +7,10 @@ immediately.
 
 * `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
   that is an ordinary process of a host with no KVM, no root and no
-  namespace. `vm.yml` builds, boots and publishes them. The first release is
-  `vm-20261216-b1afa09` (run 49861353494): each asset was downloaded, its
-  signature checked, and the machine booted from it. A tag `vm-*` is never
+  namespace. `vm.yml` builds, boots and publishes them. The newest release is
+  `vm-20261216-726714d` (run 49912539671), the first with `vm-state` (T-088): each
+  asset was downloaded, its signature checked, and the machine booted from it
+  and went on at a second host. A tag `vm-*` is never
   the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
