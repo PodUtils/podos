@@ -13,7 +13,9 @@
 # stays, the exit code says reboot), a file system check on the host, and a
 # power-off.
 # Variables: VM_MEM (default 3G), VM_CPUS (default: at most 4), VM_OFFLINE=1
-# (no check that needs the internet), VM_WORDS (more words for the kernel).
+# (no check that needs the internet), VM_WORDS (more words for the kernel),
+# VM_SKIP (names of checks, with commas), VM_REBOOT_EXITS=1 (the kernel ends
+# at a reboot with the code 10, as uml-inproc does: check that too).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 [ $# -eq 4 ] || { echo "usage: $0 KERNEL PASST IMAGE.ext4.zst WORKDIR" >&2; exit 64; }
@@ -36,6 +38,7 @@ as=()
 if [ "$(id -u)" = 0 ]; then
 	chown -R 1000:1000 "$w/disk" "$w/seed" "$w/run"
 	as=(setpriv --reuid 1000 --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)
+	"${as[@]}" test -x "$w/run" || die "uid 1000 cannot enter $w: give a WORKDIR that others can enter"
 fi
 for port in $(seq 2300 2400); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || break; done
 # A server of the host that the guest must not reach.
@@ -83,7 +86,7 @@ stop() {
 
 log "kernel $(basename "$kernel"), mem=${VM_MEM:-3G}, $cpus CPUs"
 start
-g "VM_OFFLINE=${VM_OFFLINE:-} HOST_PORT=$((port + 200)) bash -s" <"$here/guest.sh" || die "a check in the guest"
+g "VM_OFFLINE=${VM_OFFLINE:-} VM_SKIP='${VM_SKIP:-}' HOST_PORT=$((port + 200)) bash -s" <"$here/guest.sh" || die "a check in the guest"
 VM_USER=agent g 'sudo -n true && docker ps >/dev/null && echo "vm check: pass: agent: sudo and docker"' || die "agent: sudo or docker"
 g 'echo kept >/root/kept; sync'
 if grep -q GET "$w/http.log"; then die "the guest reached a server of the host"; fi

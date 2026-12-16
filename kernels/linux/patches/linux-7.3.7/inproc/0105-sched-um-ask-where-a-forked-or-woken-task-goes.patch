@@ -1,0 +1,37 @@
+Subject: [PATCH] sched: um: ask where a forked or woken task goes
+
+A wake-up of another CPU costs the host an interrupt. The hook lets
+arch/um/inproc/sched.c keep a task on the CPU of its parent or waker.
+---
+ kernel/sched/fair.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index d1ea0e53f1657e4debc79094d017c237b033ffc8..ec5249db667147fefff7c1de07448f8e94aaba97 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -58,6 +58,9 @@
+ #include <uapi/linux/sched/types.h>
+ 
+ #include "sched.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include "stats.h"
+ #include "autogroup.h"
+ 
+@@ -9939,6 +9942,14 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
+ 	 * required for stable ->cpus_allowed
+ 	 */
+ 	lockdep_assert_held(&p->pi_lock);
++#ifdef CONFIG_UML_INPROC
++	{
++		int stay = um_sched_stay(p, this_rq()->nr_running, wake_flags & WF_FORK, wake_flags & WF_EXEC, wake_flags & WF_SYNC);
++
++		if (stay >= 0)
++			return stay;
++	}
++#endif
+ 	if (wake_flags & WF_TTWU) {
+ 		record_wakee(p);
+ 

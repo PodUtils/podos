@@ -105,7 +105,19 @@ def main(argv):
         },
         "files": files,
     }
-    if karch == "um":
+    if conf.get("CONFIG_UML_INPROC") == "y":
+        doc["uml"] = {
+            "default_mode": "inproc",
+            "modes": ["inproc"],
+            "trust_note": (
+                "Guest programs and the guest kernel share one address space: each program in the guest can read and "
+                "write the guest kernel and each other program. It acts with the rights of the host user that runs the "
+                "kernel. One trust domain: one person, one agent or one job. Run it as a user with no other rights. "
+                "The guest has no address space randomization."
+            ),
+            "mode_line": "UML userspace mode: in the kernel's process, ncpus {ncpus}",
+        }
+    elif karch == "um":
         doc["uml"] = {
             "default_mode": "ptrace",
             "modes": ["ptrace", "seccomp"] if conf.get("CONFIG_SECCOMP") == "y" else ["ptrace"],

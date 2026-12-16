@@ -1,0 +1,578 @@
+Subject: [PATCH] mm: hooks for private memory that the host manages
+
+With CONFIG_UML_INPROC the private memory of a program is memory of its host
+process, and the guest has no page table entry for it. Generic code tells
+the architecture about each new, moved, removed or protected range, gives
+it the advice of madvise(), and does not take an empty entry for a page of
+zeros: no collapse into a huge page, a real page for the first touch by
+the kernel, the real contents in a core dump.
+---
+ fs/coredump.c           | 33 +++++++++++++++++++++++++++++++++
+ fs/exec.c               |  7 +++++++
+ include/linux/huge_mm.h |  6 ++++++
+ include/linux/mm.h      |  3 +++
+ mm/Kconfig              |  4 ++--
+ mm/gup.c                | 11 +++++++++++
+ mm/madvise.c            | 45 +++++++++++++++++++++++++++++++++++++++++++++
+ mm/memcontrol.c         |  7 +++++++
+ mm/memory.c             | 29 +++++++++++++++++++++++++++--
+ mm/mmap.c               |  7 +++++++
+ mm/mprotect.c           |  7 +++++++
+ mm/mremap.c             | 14 ++++++++++++++
+ mm/show_mem.c           |  9 +++++++++
+ mm/vma.c                | 27 +++++++++++++++++++++++++++
+ mm/vma.h                |  3 +++
+ 15 files changed, 208 insertions(+), 4 deletions(-)
+
+diff --git a/fs/coredump.c b/fs/coredump.c
+index 98f72f23331a03e0d5cc93ddc8814e48fc5e0eec..248c00ccc9ab51b1763648e8c067632eb9376290 100644
+--- a/fs/coredump.c
++++ b/fs/coredump.c
+@@ -18,6 +18,9 @@
+ #include <linux/personality.h>
+ #include <linux/binfmts.h>
+ #include <linux/coredump.h>
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include <linux/sort.h>
+ #include <linux/sched/coredump.h>
+ #include <linux/sched/signal.h>
+@@ -1336,11 +1339,21 @@ int dump_user_range(struct coredump_params *cprm, unsigned long start,
+ {
+ 	unsigned long addr;
+ 	struct page *dump_page;
++#ifdef CONFIG_UML_INPROC
++	void *um_page;
++#endif
+ 	int locked, ret;
+ 
+ 	dump_page = dump_page_alloc();
+ 	if (!dump_page)
+ 		return 0;
++#ifdef CONFIG_UML_INPROC
++	um_page = (void *)__get_free_page(GFP_KERNEL);
++	if (!um_page) {
++		dump_page_free(dump_page);
++		return 0;
++	}
++#endif
+ 
+ 	ret = 0;
+ 	locked = 0;
+@@ -1360,6 +1373,23 @@ int dump_user_range(struct coredump_params *cprm, unsigned long start,
+ 		 * NULL when encountering an empty page table entry that would
+ 		 * otherwise have been filled with the zero page.
+ 		 */
++#ifdef CONFIG_UML_INPROC
++		{
++			int have = um_dump_host(addr, um_page);
++
++			if (have > 0) {
++				mmap_read_unlock(current->mm);
++				locked = 0;
++				if (!dump_emit(cprm, um_page, PAGE_SIZE))
++					goto out;
++				continue;
++			}
++			if (!have) {
++				dump_skip(cprm, PAGE_SIZE);
++				continue;
++			}
++		}
++#endif
+ 		page = get_dump_page(addr, &locked);
+ 		if (page) {
+ 			if (locked) {
+@@ -1391,6 +1421,9 @@ int dump_user_range(struct coredump_params *cprm, unsigned long start,
+ 		mmap_read_unlock(current->mm);
+ 
+ 	dump_page_free(dump_page);
++#ifdef CONFIG_UML_INPROC
++	free_page((unsigned long)um_page);
++#endif
+ 	return ret;
+ }
+ #endif
+diff --git a/fs/exec.c b/fs/exec.c
+index e738144cee6bac432090813c54e54d0afbfa072a..7624a04cb47b1a41e92ab73d300172048611d67f 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -73,6 +73,9 @@
+ 
+ #include <linux/uaccess.h>
+ #include <asm/mmu_context.h>
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include <asm/tlb.h>
+ 
+ #include <trace/events/task.h>
+@@ -719,6 +722,10 @@ int setup_arg_pages(struct linux_binprm *bprm,
+ 	ret = expand_stack_locked(vma, stack_base);
+ 	if (ret)
+ 		ret = -EFAULT;
++#ifdef CONFIG_UML_INPROC
++	else
++		um_exec_stack(vma);
++#endif
+ 
+ out_unlock:
+ 	mmap_write_unlock(mm);
+diff --git a/include/linux/huge_mm.h b/include/linux/huge_mm.h
+index fac05120ab7744832adcd3d512d2b41e551e9c28..96a69b575721701bf5dd829bd1217ea08af4346e 100644
+--- a/include/linux/huge_mm.h
++++ b/include/linux/huge_mm.h
+@@ -321,6 +321,12 @@ unsigned long thp_vma_allowable_orders(struct vm_area_struct *vma,
+ 				       enum tva_type type,
+ 				       unsigned long orders)
+ {
++#ifdef CONFIG_UML_INPROC
++	extern bool um_vma_is_host(struct vm_area_struct *vma);
++
++	if (um_vma_is_host(vma))
++		return 0;
++#endif
+ 	/*
+ 	 * Optimization to check if required orders are enabled early. Only
+ 	 * forced collapse ignores sysfs configs.
+diff --git a/include/linux/mm.h b/include/linux/mm.h
+index cfdf0e303956366537e802372bb3deedc1cd3ebd..6aa10f02e2613bff1350556e7eafd6fd95fe6b4b 100644
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -428,6 +428,9 @@ enum {
+ #define VM_HUGETLB	INIT_VM_FLAG(HUGETLB)
+ #define VM_SYNC		INIT_VM_FLAG(SYNC)
+ #define VM_ARCH_1	INIT_VM_FLAG(ARCH_1)
++#ifdef CONFIG_UML_INPROC
++#define VM_UMIMG	VM_ARCH_1	/* the host maps it from the image of the file */
++#endif
+ #define VM_WIPEONFORK	INIT_VM_FLAG(WIPEONFORK)
+ #define VM_DONTDUMP	INIT_VM_FLAG(DONTDUMP)
+ #ifdef CONFIG_MEM_SOFT_DIRTY
+diff --git a/mm/Kconfig b/mm/Kconfig
+index 604c58199acbf87fa555d52d8a0309e79b203641..4ae8d731c34626dc50affdc8be0b9a1010a62f85 100644
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -1037,7 +1037,7 @@ config ARCH_MODULE_NEEDS_WEAK_PER_CPU
+ # UP and nommu archs use km based percpu allocator
+ #
+ config NEED_PER_CPU_KM
+-	depends on !SMP || !MMU
++	depends on !SMP || !MMU || UML_INPROC
+ 	bool
+ 	default y
+ 
+@@ -1482,7 +1482,7 @@ config HAVE_ARCH_TLB_REMOVE_TABLE
+ 
+ config PT_RECLAIM
+ 	def_bool y
+-	depends on MMU_GATHER_RCU_TABLE_FREE && !HAVE_ARCH_TLB_REMOVE_TABLE
++	depends on MMU_GATHER_RCU_TABLE_FREE && !HAVE_ARCH_TLB_REMOVE_TABLE && !UML_INPROC
+ 	help
+ 	  Try to reclaim empty user page table pages in paths other than munmap
+ 	  and exit_mmap path.
+diff --git a/mm/gup.c b/mm/gup.c
+index 9a387ed1e5f528f5945cae0b78936b4f14610e84..7fd6ba5c1caad8f8a1af38c5ea3547827d817b74 100644
+--- a/mm/gup.c
++++ b/mm/gup.c
+@@ -26,6 +26,11 @@
+ #include <asm/tlbflush.h>
+ 
+ #include "internal.h"
++
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
++#include <linux/mman.h>
+ #include "swap.h"
+ 
+ static inline void sanity_check_pinned_pages(struct page **pages,
+@@ -1829,6 +1834,12 @@ long populate_vma_page_range(struct vm_area_struct *vma,
+ 	VM_WARN_ON_ONCE_VMA(end   > vma->vm_end, vma);
+ 	mmap_assert_locked(mm);
+ 
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vma)) {	/* MAP_POPULATE, mlock(): the host's pages */
++		um_vma_advise(vma, start, end, (vma->vm_flags & VM_WRITE) ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
++		return nr_pages;
++	}
++#endif
+ 	/*
+ 	 * Rightly or wrongly, the VM_LOCKONFAULT case has never used
+ 	 * faultin_page() to break COW, so it has no work to do here.
+diff --git a/mm/madvise.c b/mm/madvise.c
+index 7291d03d66928ad449543c7b03e3c5ff772ed061..68c21b84efb03af23b625735b0f12731d4856a4c 100644
+--- a/mm/madvise.c
++++ b/mm/madvise.c
+@@ -37,6 +37,10 @@
+ #include <asm/tlb.h>
+ 
+ #include "internal.h"
++
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include "swap.h"
+ 
+ #define __MADV_SET_ANON_VMA_NAME (-1)
+@@ -1205,6 +1209,9 @@ static long madvise_guard_install(struct madvise_behavior *madv_behavior)
+ 				PHYS_PFN(range->end - range->start);
+ 
+ 			VM_WARN_ON(nr_pages != nr_expected_pages);
++#ifdef CONFIG_UML_INPROC
++			flush_tlb_range(vma, range->start, range->end);
++#endif
+ 			return 0;
+ 		}
+ 
+@@ -1355,7 +1362,45 @@ static bool can_madvise_modify(struct madvise_behavior *madv_behavior)
+  * will handle splitting a vm area into separate areas, each area with its own
+  * behavior.
+  */
++static int __madvise_vma_behavior(struct madvise_behavior *madv_behavior);
++
++#ifdef CONFIG_UML_INPROC
++/* The host has the pages of a private mapping: it gets the advice too */
+ static int madvise_vma_behavior(struct madvise_behavior *madv_behavior)
++{
++	struct vm_area_struct *vma = madv_behavior->vma;
++	unsigned long start = madv_behavior->range.start, end = madv_behavior->range.end;
++	int behavior = madv_behavior->behavior, error;
++	bool host = um_vma_is_host(vma);
++
++	if (host && (behavior == MADV_COLD || behavior == MADV_PAGEOUT || behavior == MADV_COLLAPSE ||
++		     behavior == MADV_POPULATE_READ || behavior == MADV_POPULATE_WRITE || behavior == MADV_WILLNEED)) {
++		if (!can_madvise_modify(madv_behavior))
++			return -EPERM;
++		return um_vma_advise(vma, start, end, behavior);
++	}
++	error = __madvise_vma_behavior(madv_behavior);
++	if (error || !host)
++		return error;
++	switch (behavior) {
++	case MADV_DONTNEED_LOCKED:
++		behavior = MADV_DONTNEED;
++		fallthrough;
++	case MADV_DONTNEED:
++	case MADV_FREE:
++	case MADV_HUGEPAGE:
++	case MADV_NOHUGEPAGE:
++	case MADV_WIPEONFORK:
++	case MADV_KEEPONFORK:
++		return um_vma_advise(madv_behavior->vma, start, end, behavior);
++	}
++	return 0;
++}
++#else
++#define __madvise_vma_behavior madvise_vma_behavior
++#endif
++
++static int __madvise_vma_behavior(struct madvise_behavior *madv_behavior)
+ {
+ 	int behavior = madv_behavior->behavior;
+ 	struct vm_area_struct *vma = madv_behavior->vma;
+diff --git a/mm/memcontrol.c b/mm/memcontrol.c
+index b303bfc6b46eaec1dcadc11d5a36fc361aa1bca1..a781e759af6253a9cc2b5a889cec3f8cebca69d0 100644
+--- a/mm/memcontrol.c
++++ b/mm/memcontrol.c
+@@ -28,6 +28,9 @@
+ #include <linux/cgroup-defs.h>
+ #include <linux/page_counter.h>
+ #include <linux/memcontrol.h>
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include <linux/cgroup.h>
+ #include <linux/cpuset.h>
+ #include <linux/sched/mm.h>
+@@ -4716,7 +4719,11 @@ static u64 memory_current_read(struct cgroup_subsys_state *css,
+ {
+ 	struct mem_cgroup *memcg = mem_cgroup_from_css(css);
+ 
++#ifdef CONFIG_UML_INPROC
++	return (u64)(page_counter_read(&memcg->memory) + um_memcg_host_pages(memcg)) * PAGE_SIZE;
++#else
+ 	return (u64)page_counter_read(&memcg->memory) * PAGE_SIZE;
++#endif
+ }
+ 
+ #define OFP_PEAK_UNSET (((-1UL)))
+diff --git a/mm/memory.c b/mm/memory.c
+index 77e0a9bf6321181f29bf699f866dbd0c4e0c4c83..e55d73c6755e534d2d7942caaa46a6e023d70249 100644
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -88,6 +88,10 @@
+ 
+ #include "pgalloc-track.h"
+ #include "internal.h"
++
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include "swap.h"
+ 
+ #if defined(LAST_CPUPID_NOT_IN_PAGE_FLAGS) && !defined(CONFIG_COMPILE_TEST)
+@@ -4709,6 +4713,10 @@ static vm_fault_t pte_marker_clear(struct vm_fault *vmf)
+ 
+ static vm_fault_t do_pte_missing(struct vm_fault *vmf)
+ {
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vmf->vma) && !(vmf->vma->vm_flags & VM_SHARED))
++		return um_host_page_to_guest(vmf);
++#endif
+ 	if (vma_is_anonymous(vmf->vma))
+ 		return do_anonymous_page(vmf);
+ 	else
+@@ -5479,6 +5487,10 @@ static vm_fault_t do_anonymous_page(struct vm_fault *vmf)
+ 	/* File mapping without ->vm_ops ? */
+ 	if (vma->vm_flags & VM_SHARED)
+ 		return VM_FAULT_SIGBUS;
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vma))
++		return um_host_page_to_guest(vmf);
++#endif
+ 
+ 	/*
+ 	 * Use pte_alloc() instead of pte_alloc_map(), so that OOM can
+@@ -7294,8 +7306,21 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
+ 		void *maddr;
+ 		struct folio *folio;
+ 		struct vm_area_struct *vma = NULL;
+-		struct page *page = get_user_page_vma_remote(mm, addr,
+-							     gup_flags, &vma);
++		struct page *page;
++
++#ifdef CONFIG_UML_INPROC
++		vma = vma_lookup(mm, addr);
++		bytes = vma && ((gup_flags & FOLL_FORCE) || (vma->vm_flags & (write ? VM_WRITE : VM_READ))) ?
++			um_access_host(mm, vma, addr, buf, len, write) : 0;
++		if (bytes > 0) {
++			len -= bytes;
++			buf += bytes;
++			addr += bytes;
++			continue;
++		}
++		vma = NULL;
++#endif
++		page = get_user_page_vma_remote(mm, addr, gup_flags, &vma);
+ 
+ 		if (IS_ERR(page)) {
+ 			/* We might need to expand the stack to access it */
+diff --git a/mm/mmap.c b/mm/mmap.c
+index 6f22cd76be4f38a287fc6ab975dc8bdf6edeee98..387ef3d0e665249845823751b08e7b961b5c5e7d 100644
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -59,6 +59,10 @@
+ 
+ #include "internal.h"
+ 
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
++
+ #ifndef arch_mmap_check
+ #define arch_mmap_check(addr, len, flags)	(0)
+ #endif
+@@ -570,6 +574,9 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
+ 			vma_flags_set(&vma_flags, VMA_NORESERVE_BIT);
+ 	}
+ 
++#ifdef CONFIG_UML_INPROC
++	vma_flags = legacy_to_vma_flags(um_vm_flags(file, vma_flags_to_legacy(vma_flags), flags));
++#endif
+ 	addr = mmap_region(file, addr, len, vma_flags, pgoff, uf);
+ 	if (!IS_ERR_VALUE(addr) &&
+ 	    (vma_flags_test(&vma_flags, VMA_LOCKED_BIT) ||
+diff --git a/mm/mprotect.c b/mm/mprotect.c
+index e923a3bf4f6801eb872fd4413a1605e2b0e07a4d..8555cd32cea141db3fe2fdee88d0d6cc7dfe0fd2 100644
+--- a/mm/mprotect.c
++++ b/mm/mprotect.c
+@@ -38,6 +38,10 @@
+ 
+ #include "internal.h"
+ 
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
++
+ static bool maybe_change_pte_writable(struct vm_area_struct *vma, pte_t pte)
+ {
+ 	if (WARN_ON_ONCE(!vma_test(vma, VMA_WRITE_BIT)))
+@@ -840,6 +844,9 @@ mprotect_fixup(struct vma_iterator *vmi, struct mmu_gather *tlb,
+ 	vma_set_page_prot(vma);
+ 
+ 	change_protection(tlb, vma, start, end, mm_cp_flags);
++#ifdef CONFIG_UML_INPROC
++	um_vma_protect(vma, start, end);
++#endif
+ 
+ 	if (vma_flags_test(&old_vma_flags, VMA_ACCOUNT_BIT) &&
+ 	    !vma_flags_test(&new_vma_flags, VMA_ACCOUNT_BIT))
+diff --git a/mm/mremap.c b/mm/mremap.c
+index 23498d0783c432595f84cc4883494ce3e9ee05c5..d024feaae45cb61ebdd7e7d7ecc19fa283add634 100644
+--- a/mm/mremap.c
++++ b/mm/mremap.c
+@@ -32,6 +32,10 @@
+ 
+ #include "internal.h"
+ 
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
++
+ /* Classify the kind of remap operation being performed. */
+ enum mremap_type {
+ 	MREMAP_INVALID,		/* Initial state. */
+@@ -1306,6 +1310,13 @@ static int copy_vma_and_data(struct vma_remap_struct *vrm,
+ 	pmc.old = vma;
+ 	pmc.new = new_vma;
+ 
++#ifdef CONFIG_UML_INPROC
++	um_vma_move(vma, new_vma, vrm->addr, vrm->new_addr, vrm->old_len);
++	if (vrm->new_len > vrm->old_len)
++		um_vma_map(new_vma, vrm->new_addr + vrm->old_len, vrm->new_addr + vrm->new_len, false);
++	if (vrm->flags & MREMAP_DONTUNMAP)
++		um_vma_map(vma, vrm->addr, vrm->addr + vrm->old_len, false);
++#endif
+ 	moved_len = move_page_tables(&pmc);
+ 	if (moved_len < vrm->old_len)
+ 		err = -ENOMEM;
+@@ -1603,6 +1614,9 @@ static unsigned long expand_vma_in_place(struct vma_remap_struct *vrm)
+ 		return -ENOMEM;
+ 	}
+ 	vrm->vma = vma;
++#ifdef CONFIG_UML_INPROC
++	um_vma_map(vma, vrm->addr + vrm->old_len, vrm->addr + vrm->new_len, false);
++#endif
+ 
+ 	vrm_stat_account(vrm, vrm->delta);
+ 
+diff --git a/mm/show_mem.c b/mm/show_mem.c
+index b938cbcd774a1e2ec732f8c3703cae0dbe57d488..1288acc305c8813cd74042d2d6a52f107f57945c 100644
+--- a/mm/show_mem.c
++++ b/mm/show_mem.c
+@@ -16,6 +16,9 @@
+ #include <linux/vmstat.h>
+ 
+ #include "internal.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include "page_alloc.h"
+ #include "swap.h"
+ 
+@@ -69,6 +72,9 @@ long si_mem_available(void)
+ 
+ 	if (available < 0)
+ 		available = 0;
++#ifdef CONFIG_UML_INPROC
++	available = um_really_available(max(available, 0L));
++#endif
+ 	return available;
+ }
+ EXPORT_SYMBOL_GPL(si_mem_available);
+@@ -78,6 +84,9 @@ void si_meminfo(struct sysinfo *val)
+ 	val->totalram = totalram_pages();
+ 	val->sharedram = global_node_page_state(NR_SHMEM);
+ 	val->freeram = global_zone_page_state(NR_FREE_PAGES);
++#ifdef CONFIG_UML_INPROC
++	val->freeram = um_really_free(val->freeram);
++#endif
+ 	val->bufferram = nr_blockdev_pages();
+ 	val->totalhigh = totalhigh_pages();
+ 	val->freehigh = nr_free_highpages();
+diff --git a/mm/vma.c b/mm/vma.c
+index a9ebccea27190b86487b2cd675692eed4eecf9ee..29da1ebf6dbe201815104362f2415f8f16e0af60 100644
+--- a/mm/vma.c
++++ b/mm/vma.c
+@@ -11,6 +11,10 @@
+ #include "vma_internal.h"
+ #include "vma.h"
+ 
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
++
+ struct mmap_state {
+ 	struct mm_struct *mm;
+ 	struct vma_iterator *vmi;
+@@ -1451,6 +1455,13 @@ static void vms_complete_munmap_vmas(struct vma_munmap_struct *vms,
+ 	if (!vms->nr_pages)
+ 		return;
+ 
++#ifdef CONFIG_UML_INPROC
++	if (!vms->um_replaced) {
++		mas_set(mas_detach, 0);
++		mas_for_each(mas_detach, vma, ULONG_MAX)
++			um_vma_unmap(vma, vma->vm_start, vma->vm_end);
++	}
++#endif
+ 	vms_clear_ptes(vms, mas_detach, !vms->unlock);
+ 	/* Update high watermark before we lower total_vm */
+ 	update_hiwater_vm(mm);
+@@ -1657,6 +1668,9 @@ static void init_vma_munmap(struct vma_munmap_struct *vms,
+ 		unsigned long start, unsigned long end, struct list_head *uf,
+ 		bool unlock)
+ {
++#ifdef CONFIG_UML_INPROC
++	vms->um_replaced = false;
++#endif
+ 	vms->vmi = vmi;
+ 	vms->vma = vma;
+ 	if (vma) {
+@@ -2958,6 +2972,10 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ 	if (have_mmap_prepare && allocated_new)
+ 		set_vma_user_defined_fields(vma, &map);
+ 
++#ifdef CONFIG_UML_INPROC
++	/* the new mapping replaces the old ones at the host in one call */
++	map.vms.um_replaced = um_vma_is_host(vma);
++#endif
+ 	__mmap_complete(&map, vma);
+ 
+ 	if (have_mmap_prepare && allocated_new) {
+@@ -2966,6 +2984,9 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ 		if (error)
+ 			return error;
+ 	}
++#ifdef CONFIG_UML_INPROC
++	um_vma_map(vma, addr, addr + len, false);
++#endif
+ 
+ 	return addr;
+ 
+@@ -3117,6 +3138,9 @@ int do_brk_flags(struct vma_iterator *vmi, struct vm_area_struct *vma,
+ 	mm->map_count++;
+ 	validate_mm(mm);
+ out:
++#ifdef CONFIG_UML_INPROC
++	um_vma_map(vma, addr, addr + len, false);
++#endif
+ 	perf_event_mmap(vma);
+ 	mm->total_vm += len >> PAGE_SHIFT;
+ 	mm->data_vm += len >> PAGE_SHIFT;
+@@ -3441,6 +3465,9 @@ int expand_downwards(struct vm_area_struct *vma, unsigned long address)
+ 				vma_iter_store_overwrite(&vmi, vma);
+ 				anon_rmap_tree_post_update_vma(vma);
+ 
++#ifdef CONFIG_UML_INPROC
++				um_vma_map(vma, address, address + (grow << PAGE_SHIFT), false);
++#endif
+ 				perf_event_mmap(vma);
+ 			}
+ 		}
+diff --git a/mm/vma.h b/mm/vma.h
+index 36973abaa015a8747001e7b55930f444019c4d3b..2317606602a5d3b1e487ad59ef62322ea1cc1e1f 100644
+--- a/mm/vma.h
++++ b/mm/vma.h
+@@ -39,6 +39,9 @@ struct unlink_vma_file_batch {
+  * vma munmap operation
+  */
+ struct vma_munmap_struct {
++#ifdef CONFIG_UML_INPROC
++	bool um_replaced;		/* a new host mapping covers all of it */
++#endif
+ 	struct vma_iterator *vmi;
+ 	struct vm_area_struct *vma;     /* The first vma to munmap */
+ 	struct vm_area_struct *prev;    /* vma before the munmap area */

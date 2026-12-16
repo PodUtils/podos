@@ -53,7 +53,9 @@ jobs:
           WANT: ${{ inputs.targets }}
         run: |
           all="$(cd kernels/linux/targets && ls -- *.env | sed 's/\.env$//')"
-          [ -z "$WANT" ] || [ "$WANT" = all ] && WANT="$all"
+          # HOLD= in a target file: build it by name only, in no release.
+          rel="$(cd kernels/linux/targets && grep -L '^HOLD=' -- *.env | sed 's/\.env$//')"
+          [ -z "$WANT" ] || [ "$WANT" = all ] && WANT="$rel"
           for t in $WANT; do
             echo "$all" | grep -qx "$t" || { echo "unknown target $t" >&2; exit 64; }
           done

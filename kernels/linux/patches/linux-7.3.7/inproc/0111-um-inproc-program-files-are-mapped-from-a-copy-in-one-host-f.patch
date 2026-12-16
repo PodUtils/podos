@@ -1,0 +1,518 @@
+Subject: [PATCH] um: inproc: program files are mapped from a copy in one host file
+
+Each segment of a program is one private mapping of the host. The copies are
+counted, and the kernel gives back those that nobody maps.
+---
+ arch/um/inproc/image.c | 436 +++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/image.h |  61 +++++++
+ 2 files changed, 497 insertions(+)
+
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..3296d85072d1baf8ae08db106baa0aefdf8b5b4b
+--- /dev/null
++++ b/arch/um/inproc/image.c
+@@ -0,0 +1,436 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Program images of CONFIG_UML_INPROC: a copy of each program file and library, contiguous in one host file, so that a
++ * segment is one private host mapping, with the host's page faults and copy on write. The copy belongs to the inode.
++ * It may differ from the file: rewritten system calls (patch.c). read() never sees it.
++ *
++ * The copies are memory of the host that no page of the guest stands for, so they are counted here (um_image_pages) and
++ * given back here: the copy of a file that has changed as soon as nobody has it mapped, and any copy that nobody has mapped
++ * when memory is short (a shrinker, and um_memory_thread()). It is made again when the program is started again.
++ */
++#include <linux/fs.h>
++#include <linux/highmem.h>
++#include <linux/mm.h>
++#include <linux/mman.h>
++#include <linux/pagemap.h>
++#include <linux/sched.h>
++#include <linux/shmem_fs.h>
++#include <linux/shrinker.h>
++#include <linux/slab.h>
++#include <linux/stat.h>
++#include <asm/inproc.h>
++#include <as-layout.h>
++#include "hostcall.h"
++#include "image.h"
++
++#define UM_IMAGE_SPACE	(1ULL << 60)	/* a range is never used twice (keep.c): 2^41 files */
++
++int um_image_fd = -1;
++static atomic64_t um_image_next;
++static DEFINE_MUTEX(um_image_new_lock);
++atomic_long_t um_image_pages;
++static LIST_HEAD(um_image_lru);		/* the last one mapped at the end */
++static DEFINE_SPINLOCK(um_image_lru_lock);
++
++int __init um_image_init(void)
++{
++	um_image_fd = hsys3(__NR_memfd_create, "um-image", 1 /* MFD_CLOEXEC */, 0);
++	if (um_image_fd < 0)
++		return um_image_fd;
++	return hsys3(__NR_ftruncate, um_image_fd, UM_IMAGE_SPACE, 0);
++}
++
++static bool um_image_possible(struct inode *inode)
++{
++	struct address_space *mapping = inode->i_mapping;
++
++	if (um_image_fd < 0 || !S_ISREG(inode->i_mode) || IS_DAX(inode) || !mapping || !mapping->a_ops)
++		return false;
++	return shmem_mapping(mapping) || mapping->a_ops->read_folio;
++}
++
++/*
++ * The flags of a new private file mapping: program text and writable data come from the image, and so does the rest of
++ * a file that has one. Other private mappings (a data file, read only) are page cache, which follows later writes.
++ */
++unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags)
++{
++	struct inode *inode;
++
++	if (!file || (vm_flags & (VM_SHARED | VM_HUGETLB)))
++		return vm_flags;
++	inode = d_real_inode(file->f_path.dentry);
++	if (!um_image_possible(inode))
++		return vm_flags;
++	if ((vm_flags & (VM_EXEC | VM_WRITE)) || READ_ONCE(inode->i_um_image))
++		vm_flags |= VM_UMIMG;
++	return vm_flags;
++}
++
++static void um_image_stamp(struct inode *inode, struct timespec64 *ctime)
++{
++	if (is_mgtime(inode)) {
++		struct kstat st = { };
++
++		/* the next change gives the inode a later time, however soon it comes */
++		fill_mg_cmtime(&st, STATX_CTIME | STATX_MTIME, inode);
++		*ctime = st.ctime;
++	} else {
++		*ctime = inode_get_ctime(inode);
++	}
++}
++
++static void um_image_punch(u64 base, u64 len, unsigned long pages)
++{
++	hsys(__NR_fallocate, um_image_fd, 3 /* PUNCH_HOLE | KEEP_SIZE */, base, len, 0, 0);
++	atomic_long_sub(pages, &um_image_pages);
++}
++
++/* Has any process a part of the image mapped, apart from self? When in doubt, yes. */
++static bool um_image_mapped(struct um_image *img, struct vm_area_struct *self)
++{
++	struct address_space *mapping = img->mapping;
++	struct vm_area_struct *vma;
++	bool mapped = false;
++
++	if (!i_mmap_trylock_read(mapping))
++		return true;
++	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX)
++		if (vma != self && (vma->vm_flags & VM_UMIMG)) {
++			mapped = true;
++			break;
++		}
++	i_mmap_unlock_read(mapping);
++	return mapped;
++}
++
++/* Nobody uses the copy any more, nor those before it. Returns how many pages of the host that gives back. */
++static unsigned long um_image_drop(struct um_image *img)
++{
++	struct um_old_copy *o;
++	unsigned long n = img->pages;
++
++	if (n)
++		um_image_punch(img->base, img->nr_chunks * UM_CHUNK_SIZE, n);
++	img->pages = 0;
++	while ((o = img->old)) {
++		img->old = o->next;
++		n += o->pages;
++		um_image_punch(o->base, o->len, o->pages);
++		kfree(o);
++	}
++	return n;
++}
++
++/*
++ * A fresh copy of a file that is new or has changed. The old one goes, or if somebody has it mapped, it stays until the next
++ * change that finds nobody, or until the inode goes. self: a VMA that has nothing of the old one.
++ */
++static int um_image_reset(struct um_image *img, struct inode *inode, struct vm_area_struct *self)
++{
++	unsigned long chunks;
++	unsigned long *filled;
++	loff_t size;
++
++	img->size = -1;			/* until all of this has worked */
++	if (img->pages || img->old) {
++		if (!um_image_mapped(img, self)) {
++			um_image_drop(img);
++		} else if (img->pages) {
++			struct um_old_copy *o = kmalloc(sizeof(*o), GFP_KERNEL);
++
++			if (!o)
++				return -ENOMEM;
++			*o = (struct um_old_copy){ img->old, img->base, img->nr_chunks * UM_CHUNK_SIZE, img->pages };
++			img->old = o;
++			img->pages = 0;
++		}
++	}
++	um_image_stamp(inode, &img->ctime);
++	size = i_size_read(inode);
++	chunks = DIV_ROUND_UP(max_t(loff_t, size, 1), UM_CHUNK_SIZE);
++	filled = kvcalloc(BITS_TO_LONGS(chunks), sizeof(long), GFP_KERNEL);
++	if (!filled)
++		return -ENOMEM;
++	kvfree(img->filled);
++	img->filled = filled;
++	img->nr_chunks = chunks;
++	/* 64 KiB of nothing after each: text at the end of one never runs into another */
++	img->base = atomic64_fetch_add(chunks * UM_CHUNK_SIZE + SZ_64K, &um_image_next);
++	if (img->base + chunks * UM_CHUNK_SIZE > UM_IMAGE_SPACE)
++		return -ENOSPC;
++	img->size = size;
++	img->elf = 0;
++	kvfree(img->caves);
++	img->caves = NULL;
++	img->nr_caves = 0;
++	img->fixed = false;
++	img->cc_chunk = 0;
++	um_fail_free(img);
++	return 0;
++}
++
++struct um_image *um_image_of(struct vm_area_struct *vma)
++{
++	struct inode *inode = file_inode(vma->vm_file);
++	struct um_image *img = smp_load_acquire(&inode->i_um_image);
++
++	if (img)
++		return img;
++	mutex_lock(&um_image_new_lock);
++	img = inode->i_um_image;
++	if (!img) {
++		img = kzalloc(sizeof(*img), GFP_KERNEL);
++		if (img) {
++			mutex_init(&img->lock);
++			img->mapping = inode->i_mapping;
++			img->used = jiffies;
++			if (um_image_reset(img, inode, NULL)) {
++				kfree(img);
++				img = NULL;
++			} else {
++				smp_store_release(&inode->i_um_image, img);
++				spin_lock(&um_image_lru_lock);
++				list_add_tail(&img->lru, &um_image_lru);
++				spin_unlock(&um_image_lru_lock);
++			}
++		}
++	}
++	mutex_unlock(&um_image_new_lock);
++	return img;
++}
++
++/* The inode goes: no mapping of it is left */
++void um_image_free(struct inode *inode)
++{
++	struct um_image *img = inode->i_um_image;
++
++	if (!img)
++		return;
++	inode->i_um_image = NULL;
++	spin_lock(&um_image_lru_lock);
++	list_del(&img->lru);
++	spin_unlock(&um_image_lru_lock);
++	mutex_lock(&img->lock);		/* um_image_shrink() may have it */
++	um_image_drop(img);
++	mutex_unlock(&img->lock);
++	um_fail_free(img);
++	kvfree(img->filled);
++	kvfree(img->caves);
++	kfree(img);
++}
++
++/* Give back about so many pages of copies that nobody has mapped, the ones unused for longest first */
++unsigned long um_image_shrink(unsigned long want)
++{
++	unsigned long got = 0;
++	struct um_image *img;
++	int left = 4096;
++
++	while (got < want && left-- > 0) {
++		spin_lock(&um_image_lru_lock);
++		img = list_first_entry_or_null(&um_image_lru, struct um_image, lru);
++		if (!img) {
++			spin_unlock(&um_image_lru_lock);
++			break;
++		}
++		list_move_tail(&img->lru, &um_image_lru);
++		if (!(READ_ONCE(img->pages) || READ_ONCE(img->old)) || time_before(jiffies, READ_ONCE(img->used) + HZ) ||
++		    !mutex_trylock(&img->lock)) {
++			spin_unlock(&um_image_lru_lock);
++			continue;
++		}
++		spin_unlock(&um_image_lru_lock);
++		if (!um_image_mapped(img, NULL)) {
++			got += um_image_drop(img);
++			img->size = -1;		/* the next mapping makes a new copy (um_image_map()) */
++		}
++		mutex_unlock(&img->lock);
++		cond_resched();
++	}
++	return got;
++}
++
++static unsigned long um_image_count(struct shrinker *s, struct shrink_control *sc)
++{
++	return atomic_long_read(&um_image_pages) ?: SHRINK_EMPTY;
++}
++
++static unsigned long um_image_scan(struct shrinker *s, struct shrink_control *sc)
++{
++	unsigned long got = um_image_shrink(sc->nr_to_scan);
++
++	return got ?: SHRINK_STOP;
++}
++
++static int __init um_image_shrinker_init(void)
++{
++	struct shrinker *s = shrinker_alloc(0, "um-image");
++
++	if (!s)
++		return -ENOMEM;
++	s->count_objects = um_image_count;
++	s->scan_objects = um_image_scan;
++	shrinker_register(s);
++	return 0;
++}
++late_initcall(um_image_shrinker_init);
++
++/* Copy one chunk of the file into the image. img->lock is held. */
++int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk)
++{
++	struct address_space *mapping = file->f_mapping;
++	loff_t pos = (loff_t)chunk << UM_CHUNK_SHIFT, end = min_t(loff_t, pos + UM_CHUNK_SIZE, img->size);
++	bool shmem = shmem_mapping(mapping);
++
++	if (img->size < 0)		/* um_image_reset() has failed */
++		return -ENOMEM;
++	if (chunk >= img->nr_chunks)
++		return -EINVAL;
++	if (test_bit(chunk, img->filled))
++		return 0;
++	if (!shmem && end > pos)
++		page_cache_sync_readahead(mapping, &file->f_ra, file, pos >> PAGE_SHIFT, DIV_ROUND_UP(end - pos, PAGE_SIZE));
++	while (pos < end) {
++		pgoff_t index = pos >> PAGE_SHIFT;
++		struct folio *folio = shmem ? shmem_read_folio(mapping, index) : read_mapping_folio(mapping, index, file);
++		size_t off, n;
++		long ret;
++
++		if (IS_ERR(folio))
++			return PTR_ERR(folio);
++		off = offset_in_folio(folio, pos);
++		n = min_t(loff_t, folio_size(folio) - off, end - pos);
++		ret = hsys(__NR_pwrite64, um_image_fd, folio_address(folio) + off, n, img->base + pos, 0, 0);
++		folio_put(folio);
++		if (ret != n)
++			return ret < 0 ? ret : -EIO;
++		pos += n;
++		cond_resched();
++	}
++	set_bit(chunk, img->filled);
++	pos = (loff_t)chunk << UM_CHUNK_SHIFT;
++	img->pages += DIV_ROUND_UP(end - pos, PAGE_SIZE);
++	atomic_long_add(DIV_ROUND_UP(end - pos, PAGE_SIZE), &um_image_pages);
++	return 0;
++}
++
++static u64 um_vma_pos(struct vm_area_struct *vma, unsigned long addr)
++{
++	return ((u64)vma->vm_pgoff << PAGE_SHIFT) + (addr - vma->vm_start);
++}
++
++unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr)
++{
++	u64 pos = um_vma_pos(vma, addr);
++
++	return addr + (round_down(pos, UM_CHUNK_SIZE) + UM_CHUNK_SIZE - pos);
++}
++
++static int um_prot(struct vm_area_struct *vma)
++{
++	return (vma->vm_flags & VM_READ ? PROT_READ : 0) | (vma->vm_flags & VM_WRITE ? PROT_WRITE : 0) |
++	       (vma->vm_flags & VM_EXEC ? PROT_EXEC : 0);
++}
++
++/*
++ * Map [start, end) of vma from its image. A new mapping copies at most 4 MiB of the file now; what is missing stays
++ * unmapped until its first access (fault), which maps the whole chunk, or only the page if the rest is mapped already:
++ * the process may have written to it.
++ */
++int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool fault)
++{
++	struct um_image *img = um_image_of(vma);
++	struct inode *inode = file_inode(vma->vm_file);
++	unsigned long addr, next, run = start;
++	int budget = 16, err = 0, prot = um_prot(vma);
++	struct um_hproc *hp = vma->vm_mm->context.hp;
++	unsigned long flags;
++	long ret;
++
++	if (!img)
++		return -ENOMEM;
++	mutex_lock(&img->lock);
++	WRITE_ONCE(img->used, jiffies);
++	if (fault) {
++		u64 pos = um_vma_pos(vma, start);
++		unsigned long chunk = pos >> UM_CHUNK_SHIFT, lo, hi;
++
++		if (chunk >= img->nr_chunks) {
++			err = -EFAULT;
++			goto out;
++		}
++		err = um_image_fill(img, vma->vm_file, chunk);
++		if (err)
++			goto out;
++		hi = min(vma->vm_end, um_image_chunk_end(vma, start));
++		lo = start - min_t(u64, start - vma->vm_start, pos & (UM_CHUNK_SIZE - 1));
++		um_map_begin(vma->vm_mm, lo, hi, &flags);
++		ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
++			     img->base + um_vma_pos(vma, lo));
++		if (ret != (long)lo) {
++			ret = h_mmap(start, end - start, prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, um_image_fd,
++				     img->base + pos);
++			um_seg_note(hp, start, end, UM_SEG_IMG, prot, img->base + pos, img->base);
++		} else {
++			um_seg_note(hp, lo, hi, UM_SEG_IMG, prot, img->base + um_vma_pos(vma, lo), img->base);
++		}
++		um_map_end(vma->vm_mm, flags);
++		if (ret < 0 && ret > -4096)
++			err = ret;
++		goto out;
++	}
++
++	{
++		struct timespec64 now;
++
++		um_image_stamp(inode, &now);
++		if (!timespec64_equal(&now, &img->ctime) || img->size != i_size_read(inode))
++			err = um_image_reset(img, inode, start == vma->vm_start && end == vma->vm_end ? vma : NULL);
++		if (err)
++			goto out;
++	}
++	for (addr = start; addr < end; addr = next) {
++		unsigned long chunk = um_vma_pos(vma, addr) >> UM_CHUNK_SHIFT;
++		bool have = chunk < img->nr_chunks && test_bit(chunk, img->filled);
++
++		next = min(end, um_image_chunk_end(vma, addr));
++		if (!have && chunk < img->nr_chunks && budget > 0) {
++			budget--;
++			have = !um_image_fill(img, vma->vm_file, chunk);
++		}
++		if (have && next < end)
++			continue;
++		if (have)
++			addr = next;
++		if (addr > run) {
++			um_map_begin(vma->vm_mm, run, addr, &flags);
++			ret = um_seg_map(hp, run, addr, UM_SEG_IMG, prot, img->base + um_vma_pos(vma, run), img->base);
++			um_map_end(vma->vm_mm, flags);
++			if (ret < 0)
++				err = ret;
++		}
++		if (!have)
++			um_seg_unmap(hp, addr, next, false);
++		run = next;
++	}
++out:
++	mutex_unlock(&img->lock);
++	return err;
++}
++
++/* One page of the file as the process would see it before any write */
++int um_image_read(struct vm_area_struct *vma, unsigned long addr, void *buf)
++{
++	struct um_image *img = um_image_of(vma);
++	u64 pos = um_vma_pos(vma, addr);
++	long ret = -EFAULT;
++
++	if (!img)
++		return -ENOMEM;
++	mutex_lock(&img->lock);
++	if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT))
++		ret = hsys(__NR_pread64, um_image_fd, buf, PAGE_SIZE, img->base + pos, 0, 0);
++	mutex_unlock(&img->lock);
++	return ret == PAGE_SIZE ? 0 : -EFAULT;
++}
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..68a6f8bba51a271c308d68220148f636fa2bd734
+--- /dev/null
++++ b/arch/um/inproc/image.h
+@@ -0,0 +1,61 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __UM_INPROC_IMAGE_H
++#define __UM_INPROC_IMAGE_H
++
++#include <linux/mm_types.h>
++#include <linux/mutex.h>
++#include <linux/time64.h>
++
++#define UM_CHUNK_SHIFT	18	/* a program file is copied 256 KiB at a time */
++#define UM_CHUNK_SIZE	(1UL << UM_CHUNK_SHIFT)
++
++/* sites that cannot be rewritten: a table of file positions, read without a lock, replaced by a larger one when half full */
++struct um_fail {
++	struct rcu_head rcu;
++	u32 mask, n;
++	u32 e[];
++};
++
++/* a range of the image file with a copy that is out of date, and that some process may still have mapped */
++struct um_old_copy {
++	struct um_old_copy *next;
++	u64 base, len;
++	unsigned long pages;
++};
++
++struct um_image {
++	struct mutex lock;
++	struct list_head lru;		/* all images */
++	struct address_space *mapping;
++	struct um_old_copy *old;
++	unsigned long pages;		/* of the host, for the copy that is in use */
++	unsigned long used;		/* jiffies: when it was mapped last */
++	loff_t size;
++	struct timespec64 ctime;
++	u64 base;			/* in the image file */
++	unsigned long nr_chunks;
++	unsigned long *filled;
++	/* system call sites (patch.c): where stubs go, from the ELF program header of the text */
++	int elf;			/* 0 not looked at, 1 known, -1 not usable */
++	bool fixed;			/* the program has a fixed address: its stubs are in kernel memory */
++	u64 bias;			/* if so: address minus position in the file */
++	u64 text_start, text_end;
++	struct um_cave {		/* unused bytes of the text, for stubs */
++		u32 pos, len;
++	} *caves;
++	int nr_caves;
++	unsigned long cc_chunk;		/* 1 + the last part searched for padding of breakpoints */
++	struct um_fail __rcu *failed;
++};
++
++extern int um_image_fd;
++
++int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool fault);
++int um_image_read(struct vm_area_struct *vma, unsigned long addr, void *buf);
++unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr);
++struct um_image *um_image_of(struct vm_area_struct *vma);
++int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
++int um_image_init(void);
++void um_fail_free(struct um_image *img);
++
++#endif

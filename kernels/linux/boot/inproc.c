@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: 0BSD
+// The checks of uml-inproc (T-095; init.c reads them from /checks). Each
+// one found a fault of that kernel that lost memory or ended the machine.
+//
+//   guestpages S  pages of private memory that the kernel took over (a
+//                 shared futex) keep their contents while memory is
+//                 compacted all the time, also in a forked child
+//   cowprot S     a write of the parent during mprotect() does not reach
+//                 the copy of a forked child
+//   forkcow MB N  a program with MB MiB and N children that only read it:
+//                 nobody is killed, the memory is there one time
+//   badframe      a signal frame with a bad vector state or a return
+//                 address that is not canonical, and a write through %gs:
+//                 the program ends, the machine goes on
+#define _GNU_SOURCE
+int inproc_check(const char *line);
+#ifndef __x86_64__
+int inproc_check(const char *line)	// the target is x86_64 only
+{
+	(void)line;
+	return 1;
+}
+#else
+#include <asm/prctl.h>
+#include <fcntl.h>
+#include <linux/futex.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+#define N 256
+#define WORDS 1024	// of 4 bytes in a page
+static volatile int *pg;
+static volatile int stop, turn, done;
+static long checks, wrong;
+
+static void take(volatile int *p)	// the kernel takes the page over
+{
+	syscall(SYS_futex, p, FUTEX_WAKE, 1, 0, 0, 0);
+}
+
+static volatile int *pages(int n)
+{
+	volatile int *p = mmap(0, n * 4096L, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	return p == MAP_FAILED ? NULL : p;
+}
+
+static void *compact(void *arg)
+{
+	int fd = open("/proc/sys/vm/compact_memory", O_WRONLY);
+
+	(void)arg;
+	while (!stop)
+		if (pwrite(fd, "1", 1, 0) < 0)
+			usleep(1000);
+	close(fd);
+	return NULL;
+}
+
+static void *reader(void *arg)
+{
+	long c = 0;
+
+	(void)arg;
+	while (!stop)
+		for (int i = 0; i < N; i++, c++)
+			if (pg[i * WORDS] != 1000 + i) {
+				__atomic_add_fetch(&wrong, 1, 0);
+				pg[i * WORDS] = 1000 + i;
+			}
+	__atomic_add_fetch(&checks, c, 0);
+	return NULL;
+}
+
+static int guestpages(int secs)
+{
+	time_t end = time(0) + secs;
+	pthread_t t[3];
+	long forks = 0;
+	int st;
+
+	pg = pages(N);
+	if (!pg)
+		return 1;
+	for (int i = 0; i < N; i++) {
+		pg[i * WORDS] = 1000 + i;
+		take(&pg[i * WORDS]);
+	}
+	pthread_create(&t[0], 0, compact, 0);
+	pthread_create(&t[1], 0, reader, 0);
+	pthread_create(&t[2], 0, reader, 0);
+	while (time(0) < end) {
+		volatile int *p = pages(128);
+		pid_t k;
+
+		for (int i = 0; i < 64; i++) {
+			p[i * 2 * WORDS] = i + 1;
+			take(&p[i * 2 * WORDS]);
+		}
+		k = fork();
+		for (int i = 0; i < 64; i++)
+			if (p[i * 2 * WORDS] != i + 1) {
+				if (!k)
+					_exit(1);
+				__atomic_add_fetch(&wrong, 1, 0);
+			}
+		if (!k)
+			_exit(0);
+		waitpid(k, &st, 0);
+		if (st)
+			__atomic_add_fetch(&wrong, 1, 0);
+		munmap((void *)p, 128 * 4096L);
+		forks++;
+	}
+	stop = 1;
+	for (int i = 0; i < 3; i++)
+		pthread_join(t[i], 0);
+	printf("podos-boot: guestpages: %ld checks, %ld forks, %ld wrong\n", checks, forks, wrong);
+	return wrong || !checks;
+}
+
+static void again(int s) { (void)s; }
+
+static void *writer(void *arg)
+{
+	int seen = 0;
+
+	(void)arg;
+	for (;;) {
+		while (turn == seen)
+			if (stop)
+				return NULL;
+		seen = turn;
+		for (int i = 63; i >= 0; i--)	// SIGSEGV until the mprotect() of the other thread
+			pg[i * WORDS] = -seen;
+		__atomic_store_n(&done, seen, __ATOMIC_SEQ_CST);
+	}
+}
+
+static int cowprot(int secs)
+{
+	struct sigaction sa = { .sa_handler = again, .sa_flags = SA_NODEFER };
+	time_t end = time(0) + secs;
+	long rounds = 0, bad = 0;
+	pthread_t w;
+	int st;
+
+	sigaction(SIGSEGV, &sa, 0);
+	pthread_create(&w, 0, writer, 0);
+	while (time(0) < end) {
+		int p[2];
+		pid_t k;
+		char c;
+
+		pg = pages(64);
+		for (int i = 0; i < 64; i++) {
+			pg[i * WORDS] = 7;
+			take(&pg[i * WORDS]);
+		}
+		mprotect((void *)pg, 64 * 4096L, PROT_READ);
+		if (pipe(p))
+			return 1;
+		k = fork();
+		if (!k) {
+			int b = 0;
+
+			close(p[1]);
+			if (read(p[0], &c, 1))
+				_exit(99);
+			for (int i = 0; i < 64; i++)
+				b += pg[i * WORDS] != 7;
+			_exit(b);
+		}
+		turn = ++rounds;
+		usleep(30);
+		mprotect((void *)pg, 64 * 4096L, PROT_READ | PROT_WRITE);
+		while (done != rounds)
+			;
+		close(p[0]);
+		close(p[1]);
+		waitpid(k, &st, 0);
+		bad += WIFSIGNALED(st) ? 64 : WEXITSTATUS(st);
+		munmap((void *)pg, 64 * 4096L);
+	}
+	stop = 1;
+	pthread_join(w, 0);
+	printf("podos-boot: cowprot: %ld forks, %ld pages of the child changed by the parent\n", rounds, bad);
+	return bad || rounds < 10;
+}
+
+static int forkcow(long mb, int n)
+{
+	char *a = mmap(0, mb << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	int st, killed = 0;
+	pid_t k[32];
+
+	if (a == MAP_FAILED || n > 32)
+		return 1;
+	memset(a, 7, mb << 20);
+	for (int i = 0; i < n; i++) {
+		k[i] = fork();
+		if (!k[i]) {
+			for (int r = 0; r < 4; r++) {
+				for (long j = 0; j < mb << 20; j += 4096)
+					if (a[j] != 7)
+						_exit(1);
+				sleep(1);
+			}
+			_exit(0);
+		}
+	}
+	for (int i = 0; i < n; i++)
+		if (k[i] < 0 || waitpid(k[i], &st, 0) != k[i] || st)
+			killed++;
+	printf("podos-boot: forkcow: %ld MiB shared by %d processes: %d did not end well\n", mb, n + 1, killed);
+	return killed;
+}
+
+static int mode;
+static void spoil(int s, siginfo_t *i, void *p)
+{
+	ucontext_t *u = p;
+
+	(void)s;
+	(void)i;
+	if (mode == 0)	// reserved bits of MXCSR
+		((unsigned *)u->uc_mcontext.fpregs)[6] = 0xffffffff;
+	if (mode == 1)	// a state component that no CPU has
+		((unsigned long *)((char *)u->uc_mcontext.fpregs + 512))[0] |= 1ul << 62;
+	if (mode == 2)
+		u->uc_mcontext.gregs[REG_RIP] = (long long)(1ull << 63);
+}
+
+static int badframe(void)
+{
+	static const char *const what[] = { "MXCSR", "XSTATE_BV", "return address", "%gs" };
+	static unsigned long area[64];
+	int bad = 0, st;
+
+	for (mode = 0; mode < 4; mode++) {
+		pid_t k = fork();
+
+		if (!k) {
+			struct sigaction sa = { .sa_sigaction = spoil, .sa_flags = SA_SIGINFO };
+
+			if (mode == 3) {
+				if (syscall(SYS_arch_prctl, ARCH_SET_GS, area))
+					_exit(0);	// refused: the program knows
+				__asm__ volatile("movq $0x1234, %%gs:64" ::: "memory");
+				_exit(area[8] == 0x1234 ? 0 : 9);
+			}
+			sigaction(SIGUSR1, &sa, 0);
+			raise(SIGUSR1);
+			_exit(9);
+		}
+		waitpid(k, &st, 0);
+		// A repaired vector state is fine too. The other two must end the
+		// program or, for %gs, give what was written.
+		if (mode == 2 ? !WIFSIGNALED(st) : mode == 3 && st && !WIFSIGNALED(st))
+			bad++;
+		printf("podos-boot: badframe: %s: status %#x\n", what[mode], st);
+	}
+	return bad;
+}
+
+int inproc_check(const char *line)
+{
+	int a = 0, b = 0, st = 0;
+	pid_t k;
+
+	fflush(stdout);
+	k = fork();
+	if (!k) {
+		st = 1;
+		if (sscanf(line, "guestpages %d", &a) == 1)
+			st = guestpages(a);
+		else if (sscanf(line, "cowprot %d", &a) == 1)
+			st = cowprot(a);
+		else if (sscanf(line, "forkcow %d %d", &a, &b) == 2)
+			st = forkcow(a, b);
+		else if (!strncmp(line, "badframe", 8))
+			st = badframe();
+		fflush(stdout);
+		_exit(!!st);
+	}
+	if (k < 0 || waitpid(k, &st, 0) != k || st) {
+		printf("podos-boot: fail: %.40s (status %#x)\n", line, st);
+		return 1;
+	}
+	return 0;
+}
+#endif

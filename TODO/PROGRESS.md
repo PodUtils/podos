@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 96 entries: 17 open, 21 partial, 0 blocked, 58 done.
+`TODO/INDEX.md` holds 96 entries: 16 open, 22 partial, 0 blocked, 58 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -50,7 +50,7 @@ each sibling issue addressed to podos, with its state.
 
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
-2. T-095 (P1, M1): The kernel target `uml-inproc`. It waits for the release
+2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. It waits for the release
    of its author for use; the split and the checks do not wait.
 3. T-096 (P1, M1, partial): The TLB sync of UML can undo a change of a page
    table entry (patch 0048).

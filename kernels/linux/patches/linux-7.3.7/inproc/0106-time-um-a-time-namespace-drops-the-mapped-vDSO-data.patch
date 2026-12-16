@@ -1,0 +1,33 @@
+Subject: [PATCH] time: um: a time namespace drops the mapped vDSO data
+
+The data pages of the vDSO stay mapped from one program to the next. A task
+that enters a time namespace needs another page.
+---
+ kernel/time/namespace_vdso.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/kernel/time/namespace_vdso.c b/kernel/time/namespace_vdso.c
+index 5ac7b6a6d3a87ec5cb088ecf2ab326c822b7be2a..feed581c73a2b58153357af9dbfdfa1583e5979b 100644
+--- a/kernel/time/namespace_vdso.c
++++ b/kernel/time/namespace_vdso.c
+@@ -122,6 +122,10 @@ static void timens_set_vvar_page(struct task_struct *task,
+  * corresponding layout.
+  * See also the comment near timens_setup_vdso_clock_data() for details.
+  */
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
++
+ static int vdso_join_timens(struct task_struct *task, struct time_namespace *ns)
+ {
+ 	struct mm_struct *mm = task->mm;
+@@ -140,6 +144,9 @@ void timens_commit(struct task_struct *tsk, struct time_namespace *ns)
+ {
+ 	timens_set_vvar_page(tsk, ns);
+ 	vdso_join_timens(tsk, ns);
++#ifdef CONFIG_UML_INPROC
++	um_unmap_vdso();
++#endif
+ }
+ 
+ int timens_vdso_alloc_vvar_page(struct time_namespace *ns)

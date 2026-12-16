@@ -1,0 +1,490 @@
+Subject: [PATCH] um: inproc: keep the mappings of a program for its next run
+
+The host process of an ended program serves the next exec of the same file,
+with its mappings and page tables. Its private pages get their first
+contents back.
+---
+ arch/um/inproc/keep.c | 475 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 475 insertions(+)
+
+diff --git a/arch/um/inproc/keep.c b/arch/um/inproc/keep.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3274b688488bd8bf4400ab52a7b478587405a1a
+--- /dev/null
++++ b/arch/um/inproc/keep.c
+@@ -0,0 +1,475 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Host mappings that outlive their program (CONFIG_UML_INPROC).
++ *
++ * A process that has ended is used again for the next exec, and that is often the same program: a shell loop, a build.
++ * It maps the same files at the same addresses (there is no address randomisation here: the guest can read the kernel
++ * anyway). So the process keeps its mappings. Each one is known in hp->seg; when the program has ended, its private pages
++ * get their first content back in place, and what the next program then maps is there already, page tables included.
++ *
++ * A segment that the running program has not asked for yet is KEPT. The loader reserves the range of a library with one
++ * read-only mapping and puts the segments over it one by one; what differs in that range stays until the next call for
++ * another range (hp->resv). Anything that this file does not follow (mremap, huge page advice, too many segments) makes
++ * hp->nr_seg -1, and the process is emptied as a whole at its end.
++ */
++#include <linux/mm.h>
++#include <linux/mman.h>
++#include <linux/sched.h>
++#include <linux/jiffies.h>
++#include <asm/inproc.h>
++#include <as-layout.h>
++#include "hostcall.h"
++#include "image.h"
++
++#define UM_KEEP_PAGES	512		/* private pages that are worth a reset in place */
++
++unsigned long um_nr_kept, um_nr_mapped, um_nr_reset;
++
++/* Guest CPUs, and at the end a host thread without one: no spinlock_t */
++#define seg_lock(hp, flags) do {							\
++	local_irq_save(flags);								\
++	while (!arch_spin_trylock(&(hp)->seg_lock))					\
++		cpu_relax();								\
++} while (0)
++#define seg_unlock(hp, flags) do {							\
++	arch_spin_unlock(&(hp)->seg_lock);						\
++	local_irq_restore(flags);							\
++} while (0)
++
++static int seg_find(struct um_hproc *hp, unsigned long addr)
++{
++	int i;
++
++	for (i = 0; i < hp->nr_seg && hp->seg[i].end <= addr; i++)
++		;
++	return i;		/* the first that ends behind addr */
++}
++
++static bool seg_insert(struct um_hproc *hp, int i, struct um_seg s)
++{
++	if (hp->nr_seg >= UM_SEG_MAX) {
++		hp->nr_seg = -1;
++		return false;
++	}
++	memmove(&hp->seg[i + 1], &hp->seg[i], (hp->nr_seg - i) * sizeof(s));
++	hp->seg[i] = s;
++	hp->nr_seg++;
++	return true;
++}
++
++/* Make addr a boundary. False: no room, nothing is followed any more. */
++static bool seg_split(struct um_hproc *hp, unsigned long addr)
++{
++	int i = seg_find(hp, addr);
++	struct um_seg s;
++
++	if (i == hp->nr_seg || hp->seg[i].start >= addr)
++		return true;
++	s = hp->seg[i];
++	hp->seg[i].end = addr;
++	s.off += addr - s.start;
++	s.start = addr;
++	return seg_insert(hp, i + 1, s);
++}
++
++/* Forget [start, end). Returns where a new segment for it goes, -1 if nothing is followed. */
++static int seg_cut(struct um_hproc *hp, unsigned long start, unsigned long end)
++{
++	int i, n;
++
++	if (hp->nr_seg < 0 || !seg_split(hp, start) || !seg_split(hp, end))
++		return -1;
++	i = seg_find(hp, start);
++	for (n = i; n < hp->nr_seg && hp->seg[n].end <= end; n++)
++		;
++	memmove(&hp->seg[i], &hp->seg[n], (hp->nr_seg - n) * sizeof(hp->seg[0]));
++	hp->nr_seg -= n - i;
++	return i;
++}
++
++static bool in_resv(struct um_hproc *hp, unsigned long start, unsigned long end)
++{
++	return hp->resv_end && start >= hp->resv_start && end <= hp->resv_end;
++}
++
++static bool in_load(struct um_hproc *hp, unsigned long start, unsigned long end)
++{
++	return hp->loading && start >= hp->load_start && end <= hp->load_end;
++}
++
++static void seg_new(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base)
++{
++	int i = seg_cut(hp, start, end);
++
++	if (i < 0)
++		return;
++	if (kind == UM_SEG_GUEST && i && hp->seg[i - 1].kind == kind && hp->seg[i - 1].end == start) {
++		hp->seg[i - 1].end = end;
++		return;
++	}
++	seg_insert(hp, i, (struct um_seg){ .load = in_load(hp, start, end) ? hp->load_start : 0,
++					   .load_base = in_load(hp, start, end) ? hp->load_base : 0,
++					   .start = start, .end = end, .off = off, .base = base, .kind = kind, .prot = prot,
++					   .prot0 = prot, .cow = !!(prot & PROT_WRITE) });
++}
++
++/* A host mapping was made behind the back of the functions below, or removed (kind 0) */
++void um_seg_note(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base)
++{
++	unsigned long flags;
++
++	if (READ_ONCE(hp->nr_seg) < 0)
++		return;
++	seg_lock(hp, flags);
++	if (kind)
++		seg_new(hp, start, end, kind, prot, off, base);
++	else
++		seg_cut(hp, start, end);
++	seg_unlock(hp, flags);
++}
++
++static long seg_mmap(unsigned long start, unsigned long end, int kind, int prot, u64 off)
++{
++	um_nr_mapped++;
++	UM_TRACE("hostmap", start);
++	return h_mmap(start, end - start, prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE | (kind == UM_SEG_ANON ? MAP_ANONYMOUS : 0),
++		      kind == UM_SEG_ANON ? -1 : um_image_fd, off);
++}
++
++/* The reserved range is not going to be filled: what differs there becomes what was asked for */
++static void seg_settle(struct um_hproc *hp)
++{
++	unsigned long start = hp->resv_start, end = hp->resv_end;
++	int i;
++
++	hp->resv_end = 0;
++	for (i = 0; hp->nr_seg > 0 && i < hp->nr_seg; i++) {
++		struct um_seg *s = &hp->seg[i];
++
++		if (!s->kept || s->start < start || s->end > end)
++			continue;
++		if (s->kind == UM_SEG_IMG && s->prot == hp->resv_prot && s->base == hp->resv_base &&
++		    s->off == hp->resv_off + (s->start - start)) {
++			s->kept = 0;
++			continue;
++		}
++		s->kind = UM_SEG_IMG;
++		s->off = hp->resv_off + (s->start - start);
++		s->base = hp->resv_base;
++		s->prot = s->prot0 = hp->resv_prot;
++		s->cow = 0;
++		s->kept = 0;
++		seg_mmap(s->start, s->end, s->kind, s->prot, s->off);
++	}
++}
++
++/*
++ * Map [start, end) privately: memory, or the image at off. What is there already from the last program is taken as it is.
++ * Returns an error of the host.
++ */
++long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base)
++{
++	struct um_range need[8];
++	unsigned long flags, at, todo = start;
++	bool resv = false, fresh = false;
++	long ret = 0, err = 0;
++	int i, n = 0;
++
++	if (READ_ONCE(hp->nr_seg) < 0) {
++		ret = seg_mmap(start, end, kind, prot, off);
++		return ret < 0 && ret > -4096 ? ret : 0;
++	}
++	seg_lock(hp, flags);
++	if (hp->resv_end && !in_resv(hp, start, end))
++		seg_settle(hp);
++	if (kind == UM_SEG_IMG && !(prot & PROT_WRITE) && hp->loading && !in_load(hp, start, end)) {
++		/* the loader begins with a file: a read-only mapping over the whole range */
++		hp->load_start = start;
++		hp->load_end = end;
++		hp->load_base = base;
++		fresh = true;
++	}
++	if (!hp->keeping || !seg_split(hp, start) || !seg_split(hp, end))
++		goto all;
++	/*
++	 * Segments that the loader had put over the same range for the same file, at this very address, will be put there
++	 * again, and stay until they are asked for. Not if the first one is another: the loader reads the symbols there and
++	 * maps it only once. And the address matters: the same library a page further on has other bytes everywhere.
++	 */
++	i = seg_find(hp, start);
++	if (fresh && i < hp->nr_seg && hp->seg[i].start == start && hp->seg[i].kept && hp->seg[i].kind == kind &&
++	    hp->seg[i].prot == prot && hp->seg[i].base == base && hp->seg[i].off == off && hp->seg[i].load == start)
++		for (i++; i < hp->nr_seg && hp->seg[i].start < end; i++)
++			if (hp->seg[i].kept && hp->seg[i].load == start && hp->seg[i].load_base == base)
++				resv = true;
++	for (i = seg_find(hp, start), at = start; at < end; ) {
++		struct um_seg *s = i < hp->nr_seg ? &hp->seg[i] : NULL;
++
++		if (!s || s->start > at) {		/* nothing is mapped here */
++			at = s ? min(end, s->start) : end;
++			continue;
++		}
++		if (s->kept && s->kind == kind && s->prot == prot && (kind == UM_SEG_ANON || s->off == off + (at - start)) &&
++		    (!resv || at == start)) {
++			s->kept = 0;
++			um_nr_kept++;
++		} else if (s->kept && resv && s->load == start && s->load_base == base) {
++			/* stays */
++		} else {
++			at = s->end;
++			i++;
++			continue;
++		}
++		if (todo < at) {
++			if (n == ARRAY_SIZE(need))
++				goto all;
++			need[n++] = (struct um_range){ todo, at - todo };
++		}
++		at = todo = s->end;
++		i++;
++	}
++	if (todo < end) {
++		if (n == ARRAY_SIZE(need))
++			goto all;
++		need[n++] = (struct um_range){ todo, end - todo };
++	}
++	if (resv) {
++		hp->resv_start = start;
++		hp->resv_end = end;
++		hp->resv_off = off;
++		hp->resv_base = base;
++		hp->resv_prot = prot;
++	}
++	for (i = 0; i < n; i++) {
++		ret = seg_mmap(need[i].start, need[i].start + need[i].len, kind, prot, off + (need[i].start - start));
++		if (ret < 0 && ret > -4096)
++			err = ret;
++		seg_new(hp, need[i].start, need[i].start + need[i].len, kind, prot, off + (need[i].start - start), base);
++	}
++	seg_unlock(hp, flags);
++	return err;
++all:
++	ret = seg_mmap(start, end, kind, prot, off);
++	seg_new(hp, start, end, kind, prot, off, base);
++	seg_unlock(hp, flags);
++	return ret < 0 && ret > -4096 ? ret : 0;
++}
++
++/* Nothing of the last program stays that this one has not asked for */
++static void seg_drop(struct um_hproc *hp)
++{
++	int i, k;
++
++	if (hp->resv_end)
++		seg_settle(hp);
++	for (i = k = 0; i < hp->nr_seg; i++) {
++		if (hp->seg[i].kept)
++			h_munmap(hp->seg[i].start, hp->seg[i].end - hp->seg[i].start);
++		else
++			hp->seg[k++] = hp->seg[i];
++	}
++	if (hp->nr_seg > 0)
++		hp->nr_seg = k;
++	hp->keeping = false;
++}
++
++void um_seg_drop(struct um_hproc *hp)
++{
++	unsigned long flags;
++
++	if (!READ_ONCE(hp->keeping))
++		return;
++	seg_lock(hp, flags);
++	seg_drop(hp);
++	seg_unlock(hp, flags);
++}
++
++/*
++ * Nothing of the last program stays in [start, end). Below the stack above all: the stack would grow into it without a
++ * fault, the guest would not know, and um_seg_drop() would take pages that are in use.
++ */
++void um_seg_drop_range(struct um_hproc *hp, unsigned long start, unsigned long end)
++{
++	unsigned long flags;
++	int i, k;
++
++	if (!READ_ONCE(hp->keeping))
++		return;
++	seg_lock(hp, flags);
++	for (i = k = 0; i < hp->nr_seg; i++) {
++		struct um_seg *s = &hp->seg[i];
++
++		if (s->kept && s->end > start && s->start < end)
++			h_munmap(s->start, s->end - s->start);
++		else
++			hp->seg[k++] = *s;
++	}
++	if (hp->nr_seg > 0)
++		hp->nr_seg = k;
++	seg_unlock(hp, flags);
++}
++
++/* Something happens that is not followed */
++void um_seg_lose(struct um_hproc *hp)
++{
++	unsigned long flags;
++
++	if (READ_ONCE(hp->nr_seg) < 0)
++		return;
++	seg_lock(hp, flags);
++	seg_drop(hp);
++	hp->nr_seg = -1;
++	seg_unlock(hp, flags);
++}
++
++/*
++ * Unmap [start, end). While the kernel loads a program (exec) it cuts off the end of its own reservation, and maps the
++ * segments there next: what is kept in the range stays.
++ */
++void um_seg_unmap(struct um_hproc *hp, unsigned long start, unsigned long end, bool exec)
++{
++	unsigned long flags, at = start;
++	int i;
++
++	if (READ_ONCE(hp->nr_seg) < 0 || !exec || !hp->keeping) {
++		if (!exec) {
++			um_seg_drop(hp);
++			hp->loading = false;
++		}
++		h_munmap(start, end - start);
++		um_seg_note(hp, start, end, 0, 0, 0, 0);
++		return;
++	}
++	seg_lock(hp, flags);
++	if (hp->resv_end && start > hp->resv_start && end == hp->resv_end)
++		hp->resv_end = start;
++	else if (hp->resv_end)
++		seg_settle(hp);
++	if (!seg_split(hp, start) || !seg_split(hp, end)) {
++		h_munmap(start, end - start);
++		goto out;
++	}
++	for (i = seg_find(hp, start); at < end; i++) {
++		struct um_seg *s = i < hp->nr_seg && hp->seg[i].start < end ? &hp->seg[i] : NULL;
++
++		/* nothing is mapped between segments */
++		if (!s)
++			break;
++		at = s->end;
++		if (s->kept)
++			continue;
++		h_munmap(s->start, s->end - s->start);
++		memmove(s, s + 1, (hp->nr_seg - i - 1) * sizeof(*s));
++		hp->nr_seg--;
++		i--;
++	}
++out:
++	seg_unlock(hp, flags);
++}
++
++/* The protection of [start, end) is about to change at the host */
++void um_seg_protect(struct um_hproc *hp, unsigned long start, unsigned long end, int prot)
++{
++	unsigned long flags;
++	int i;
++
++	if (READ_ONCE(hp->nr_seg) < 0)
++		return;
++	seg_lock(hp, flags);
++	if (hp->resv_end)
++		seg_settle(hp);
++	if (seg_split(hp, start) && seg_split(hp, end)) {
++		for (i = seg_find(hp, start); i < hp->nr_seg && hp->seg[i].end <= end; i++) {
++			if (hp->seg[i].kept)
++				continue;
++			hp->seg[i].prot = prot;
++			hp->seg[i].cow |= !!(prot & PROT_WRITE);
++		}
++	}
++	seg_unlock(hp, flags);
++}
++
++/* ---- on a host thread without a guest CPU: the program has ended ---- */
++
++static int um_pagemap_fd(void)
++{
++	return hsys(__NR_openat, -100 /* AT_FDCWD */, "/proc/self/pagemap", 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0);
++}
++
++/* Private pages of s get their first content. False: rather not. */
++static bool seg_reset(struct um_seg *s, int fd, int *budget)
++{
++	unsigned long addr = s->start, run = 0;
++	u64 e[64];
++	int i, n;
++
++	if (s->prot != s->prot0 || !(s->prot & PROT_WRITE)) {
++		if (h_mprotect(s->start, s->end - s->start, s->prot0 | PROT_WRITE))
++			return false;
++	}
++	while (addr < s->end) {
++		n = min_t(unsigned long, ARRAY_SIZE(e), (s->end - addr) >> PAGE_SHIFT);
++		if (hsys(__NR_pread64, fd, e, n * 8, (addr >> PAGE_SHIFT) * 8, 0, 0) != n * 8)
++			return false;
++		for (i = 0; i <= n; i++) {
++			/* present, or in the swap; and no page of the file */
++			bool mine = i < n && (e[i] >> 62) && !(e[i] & (1ULL << 61));
++
++			if (mine) {
++				if (--*budget < 0)
++					return false;
++				run += PAGE_SIZE;
++				continue;
++			}
++			if (run) {
++				unsigned long from = addr + i * PAGE_SIZE - run;
++
++				if (s->kind == UM_SEG_ANON)
++					memset((void *)from, 0, run);
++				else if (hsys(__NR_pread64, um_image_fd, from, run, s->off + (from - s->start), 0, 0) != run)
++					return false;
++				run = 0;
++			}
++		}
++		addr += n * PAGE_SIZE;
++	}
++	if (!(s->prot0 & PROT_WRITE) && h_mprotect(s->start, s->end - s->start, s->prot0))
++		return false;
++	s->prot = s->prot0;
++	return true;
++}
++
++/* Make hp ready for the same program again. False: it has to be emptied. */
++bool um_seg_recycle(struct um_hproc *hp)
++{
++	int i, k, fd, budget = UM_KEEP_PAGES;
++	bool ok = true;
++
++	hp->resv_end = 0;
++	hp->load_end = 0;
++	if (hp->nr_seg <= 0 || !hp->key)
++		return false;
++	fd = um_pagemap_fd();
++	if (fd < 0)
++		return false;
++	for (i = k = 0; i < hp->nr_seg && ok; i++) {
++		struct um_seg *s = &hp->seg[i];
++
++		if (s->kept || s->kind == UM_SEG_GUEST || s->end - s->start > SZ_16M) {
++			h_munmap(s->start, s->end - s->start);
++			continue;
++		}
++		if (s->cow || s->prot != s->prot0)
++			ok = seg_reset(s, fd, &budget);
++		s->cow = !!(s->prot0 & PROT_WRITE);
++		s->kept = 1;
++		hp->seg[k++] = *s;
++	}
++	hsys3(__NR_close, fd, 0, 0);
++	if (!ok || !k)
++		return false;
++	hp->nr_seg = k;
++	hp->keeping = true;
++	um_nr_reset++;
++	return true;
++}

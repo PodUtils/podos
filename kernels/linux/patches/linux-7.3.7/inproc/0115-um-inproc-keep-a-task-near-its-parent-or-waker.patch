@@ -1,0 +1,122 @@
+Subject: [PATCH] um: inproc: keep a task near its parent or waker
+
+A shell that forks and waits is faster on one CPU. Whether a task sleeps soon
+after a fork or a wake-up is measured for each task.
+---
+ arch/um/inproc/sched.c | 108 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 108 insertions(+)
+
+diff --git a/arch/um/inproc/sched.c b/arch/um/inproc/sched.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..5452e9444101c17d3d6604c08e33523394c4ac0c
+--- /dev/null
++++ b/arch/um/inproc/sched.c
+@@ -0,0 +1,108 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Where a task goes when it wakes or starts (CONFIG_UML_INPROC).
++ *
++ * In a virtual machine it takes 20 to 50 us until a sleeping CPU runs what another one has given to it. The scheduler
++ * likes to use an idle CPU for a task that wakes, also when the waker is about to sleep: a shell that forks and waits, a
++ * client that asks and waits. Such a pair is faster on one CPU. Whether a task sleeps soon after it has forked or has woken
++ * somebody "synchronously" is a habit: it is measured for each task, and the task is taken at its word only then.
++ */
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/moduleparam.h>
++#include <linux/mm_types.h>
++#include <linux/sched.h>
++#include <linux/sched/idle.h>
++#include <linux/sched/signal.h>
++#include <linux/smp.h>
++#include <asm/inproc.h>
++#include <os.h>
++#include "hostcall.h"
++
++static int um_stay = 1;
++static u64 um_tsc_mhz = 2500;
++
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++module_param_named(stay, um_stay, int, 0644);
++
++#define UM_FORK_US	300	/* from a fork to the sleep of the parent */
++#define UM_SYNC_US	30	/* from a wake-up to the sleep of the waker */
++
++static void um_learn(u8 *habit, bool yes)
++{
++	if (yes)
++		*habit += *habit < 3;
++	else
++		*habit -= *habit > 0;
++}
++
++/* t is switched out because it sleeps */
++void um_sched_sleeps(struct task_struct *t)
++{
++	struct thread_struct *th = &t->thread;
++	u64 now;
++
++	if (likely(!th->fork_tsc && !th->sync_tsc))
++		return;
++	now = __builtin_ia32_rdtsc();
++	if (th->fork_tsc) {
++		um_learn(&th->fork_habit, now - th->fork_tsc < UM_FORK_US * um_tsc_mhz);
++		th->fork_tsc = 0;
++	}
++	if (th->sync_tsc) {
++		um_learn(&th->sync_habit, now - th->sync_tsc < UM_SYNC_US * um_tsc_mhz);
++		th->sync_tsc = 0;
++	}
++}
++
++/* Before the host clones the process: will the child stay on this CPU? */
++bool um_sched_fork_stays(void)
++{
++	return um_stay && current->thread.fork_habit >= 2;
++}
++
++/*
++ * p starts (fork), loads a program (exec) or is woken by somebody who says that he will sleep (sync). nr: the tasks that
++ * run on this CPU. Returns this CPU, or -1: as the scheduler likes.
++ */
++int um_sched_stay(struct task_struct *p, unsigned int nr, bool fork, bool exec, bool sync)
++{
++	struct task_struct *t = current;
++	int cpu = smp_processor_id();
++
++	if (!um_stay || in_hardirq() || is_idle_task(t) || !cpumask_test_cpu(cpu, p->cpus_ptr))
++		return -1;
++	if (exec)
++		return nr <= 1 ? cpu : -1;		/* alone here: nothing to gain elsewhere */
++	if (fork) {
++		struct um_hproc *hp = p->mm && p->mm != t->mm ? p->mm->context.hp : NULL;
++
++		if (p->vfork_done)
++			return cpu;			/* the parent sleeps at once */
++		if (!hp)
++			return -1;
++		if (t->thread.fork_tsc)
++			um_learn(&t->thread.fork_habit, false);
++		t->thread.fork_tsc = __builtin_ia32_rdtsc();
++		return hp->stay == cpu ? cpu : -1;
++	}
++	if (!sync)
++		return -1;
++	if (t->flags & PF_EXITING)
++		return nr <= 1 ? cpu : -1;
++	if (!t->thread.sync_tsc)
++		t->thread.sync_tsc = __builtin_ia32_rdtsc();
++	return nr <= 1 && t->thread.sync_habit >= 2 ? cpu : -1;
++}
++
++static int __init um_sched_init(void)
++{
++	u64 n0 = os_nsecs(), t0 = __builtin_ia32_rdtsc(), n;
++
++	while ((n = os_nsecs()) < n0 + 2000000)
++		cpu_relax();
++	um_tsc_mhz = max((__builtin_ia32_rdtsc() - t0) * 1000 / (n - n0), 100ULL);
++	return 0;
++}
++late_initcall(um_sched_init);

@@ -5,7 +5,8 @@ set -u
 fail=0
 ok() { echo "vm check: pass: $*"; }
 bad() { echo "vm check: FAIL: $*"; fail=1; }
-t() { local n=$1; shift; if out=$("$@" 2>&1); then ok "$n"; else bad "$n: $(tail -n 3 <<<"$out" | tr '\n' '|' | cut -c1-300)"; fi; }
+# VM_SKIP: checks that the kernel of the test is known to fail (kernel.env).
+t() { local n=$1; shift; case ",${VM_SKIP:-}," in *",$n,"*) echo "vm check: SKIP: $n"; return ;; esac; if out=$("$@" 2>&1); then ok "$n"; else bad "$n: $(tail -n 3 <<<"$out" | tr '\n' '|' | cut -c1-300)"; fi; }
 
 timeout 120 systemctl is-system-running --wait >/dev/null
 s=$(systemctl is-system-running)

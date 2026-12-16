@@ -1,0 +1,441 @@
+Subject: [PATCH] um: inproc: memory limits, true numbers and the OOM killer
+
+The host has the private memory of the programs, so the guest counts it. A
+program that starts below a memory limit gets guest pages. The sum of
+programs, guest pages and program copies must fit into mem=: the page cache
+goes first, then the OOM killer of the guest ends a program.
+---
+ arch/um/inproc/memory.c | 425 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 425 insertions(+)
+
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..64dda158c8f459b46cce31b72cbbbf2112a59ed3
+--- /dev/null
++++ b/arch/um/inproc/memory.c
+@@ -0,0 +1,425 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
++ *
++ * The private memory of a program belongs to its host process: the host faults, copies and frees it, which is what makes
++ * fork and malloc as fast as without a guest. But no cgroup of the guest sees it. So:
++ *  - a program that starts in a cgroup with a memory limit gets guest pages instead (mm_context.guest_mem), charged and
++ *    limited as anywhere, in folios of up to 64 KiB, because each fault is a signal;
++ *  - who asks for numbers gets the host's: ps, top and the OOM killer (MM_ANONPAGES is brought up to date when somebody
++ *    looks), memory.current of a cgroup, free (no more is free than the host has);
++ *  - when the host runs low, the guest gives back its page cache, and ends the largest program before the host does it.
++ */
++#include <linux/freezer.h>
++#include <linux/init.h>
++#include <linux/kthread.h>
++#include <linux/memcontrol.h>
++#include <linux/mm.h>
++#include <linux/moduleparam.h>
++#include <linux/oom.h>
++#include <linux/proc_fs.h>
++#include <linux/sched.h>
++#include <linux/seq_file.h>
++#include <linux/sched/mm.h>
++#include <linux/sched/signal.h>
++#include <linux/swap.h>
++#include <asm/inproc.h>
++#include "hostcall.h"
++#include "../../../mm/internal.h"
++
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++
++bool um_memcg_limited(void)
++{
++#ifdef CONFIG_MEMCG
++	struct mem_cgroup *memcg;
++	bool limited = false;
++
++	rcu_read_lock();
++	for (memcg = mem_cgroup_from_task(current); memcg && !mem_cgroup_is_root(memcg); memcg = parent_mem_cgroup(memcg))
++		if (READ_ONCE(memcg->memory.max) != PAGE_COUNTER_MAX || READ_ONCE(memcg->memory.high) != PAGE_COUNTER_MAX) {
++			limited = true;
++			break;
++		}
++	rcu_read_unlock();
++	return limited;
++#else
++	return false;
++#endif
++}
++
++/* A small file of the host, read in one go. Returns its length, with a 0 behind it. */
++static int um_host_file(const char *path, char *buf, int size)
++{
++	int fd = hsys(__NR_openat, -100 /* AT_FDCWD */, path, 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0), n;
++
++	if (fd < 0)
++		return fd;
++	n = hsys3(__NR_read, fd, buf, size - 1);
++	hsys3(__NR_close, fd, 0, 0);
++	buf[max(n, 0)] = 0;
++	return n;
++}
++
++/* Pages that only the host process of mm has: resident minus shared (the kernel, guest pages, program images) */
++static long um_mm_host_pages(struct mm_struct *mm)
++{
++	struct um_hproc *hp = READ_ONCE(mm->context.hp);
++	char path[32], buf[96], *p = buf;
++	unsigned long rss, shared;
++
++	if (!hp || mm->context.dead || mm->context.guest_mem)
++		return 0;
++	snprintf(path, sizeof(path), "/proc/%d/statm", READ_ONCE(hp->pid));
++	if (um_host_file(path, buf, sizeof(buf)) <= 0)
++		return 0;
++	simple_strtoul(p, &p, 10);
++	rss = simple_strtoul(skip_spaces(p), &p, 10);
++	shared = simple_strtoul(skip_spaces(p), &p, 10);
++	return rss > shared ? rss - shared : 0;
++}
++
++#define UM_HOST_GONE	LONG_MIN	/* the mm ends: its count is closed */
++
++/* The caller holds a user of mm, so that it does not end meanwhile */
++void um_mm_count_host(struct mm_struct *mm)
++{
++	long now, old;
++
++	if (!mm || mm == &init_mm)
++		return;
++	now = um_mm_host_pages(mm);
++	old = READ_ONCE(mm->context.host_pages);
++	do {
++		if (old == UM_HOST_GONE)
++			return;
++	} while (!try_cmpxchg(&mm->context.host_pages, &old, now));
++	add_mm_counter(mm, MM_ANONPAGES, now - old);
++}
++
++void um_mm_uncount_host(struct mm_struct *mm)
++{
++	long old = xchg(&mm->context.host_pages, UM_HOST_GONE);
++
++	if (old != UM_HOST_GONE)
++		add_mm_counter(mm, MM_ANONPAGES, -old);
++}
++
++#ifdef CONFIG_MEMCG
++static int um_add_task(struct task_struct *t, void *arg)
++{
++	struct mm_struct *mm = get_task_mm(t);
++
++	if (mm) {
++		*(unsigned long *)arg += um_mm_host_pages(mm);
++		mmput(mm);
++	}
++	return 0;
++}
++
++unsigned long um_memcg_host_pages(struct mem_cgroup *memcg)
++{
++	unsigned long pages = 0;
++
++	if (!mem_cgroup_is_root(memcg))
++		mem_cgroup_scan_tasks(memcg, um_add_task, &pages);
++	return pages;
++}
++#endif
++
++/* ---- the host's memory ---- */
++
++static unsigned long um_host_avail, um_host_total, um_host_seen;
++
++static void um_host_look(void)
++{
++	char buf[512], *p;
++
++	if (um_host_file("/proc/meminfo", buf, sizeof(buf)) <= 0)
++		return;
++	p = strstr(buf, "MemTotal:");
++	if (p)
++		um_host_total = simple_strtoul(skip_spaces(p + 9), NULL, 10) >> (PAGE_SHIFT - 10);
++	p = strstr(buf, "MemAvailable:");
++	if (p)
++		WRITE_ONCE(um_host_avail, simple_strtoul(skip_spaces(p + 13), NULL, 10) >> (PAGE_SHIFT - 10));
++	WRITE_ONCE(um_host_seen, jiffies);
++}
++
++/* What the host could still give. Not older than a tenth of a second. */
++unsigned long um_host_free_pages(void)
++{
++	if (!um_host_total || time_after(jiffies, READ_ONCE(um_host_seen) + HZ / 10))
++		um_host_look();
++	return um_host_total ? READ_ONCE(um_host_avail) : ULONG_MAX;
++}
++
++/*
++ * The private memory of all programs: it is in use, though no page of the guest is. For free, top and /proc/meminfo, and
++ * for the guard below. Walks all processes; who comes while somebody does, or within max_age, gets the last sum.
++ *
++ * statm is cheap, but counts a page that is shared since a fork once for each process: a database that saves itself in a child,
++ * a parent with workers. So the sum is only an upper bound. When it comes near the limit the host is asked for the shares (Pss_Anon),
++ * which takes it a walk over the page tables of the process, and what the sum is too large by is taken off until the next time.
++ */
++static unsigned long um_private_sum, um_private_seen;
++static u64 um_private_cost;	/* ns, of the last walk */
++static unsigned long um_shared_less, um_shared_seen, um_nr_shares;
++static u64 um_shared_cost;
++
++#define UM_SHARE_PAGES	(SZ_16M >> PAGE_SHIFT)	/* what is smaller counts as it is */
++#define UM_SHARE_MAX	1024
++static struct um_share {
++	int pid;
++	unsigned long pages;
++} um_shares[UM_SHARE_MAX];
++
++/* By how much the sum is too large. Only under the lock of um_private_look(). */
++static unsigned long um_shared_look(int nr)
++{
++	static char buf[2048];
++	unsigned long less = 0, share;
++	char path[40], *p;
++	int i;
++
++	for (i = 0; i < nr; i++) {
++		snprintf(path, sizeof(path), "/proc/%d/smaps_rollup", um_shares[i].pid);
++		if (um_host_file(path, buf, sizeof(buf)) <= 0)
++			continue;
++		p = strstr(buf, "Pss_Anon:");
++		if (!p)
++			continue;
++		share = simple_strtoul(skip_spaces(p + 9), NULL, 10) >> (PAGE_SHIFT - 10);
++		if (share < um_shares[i].pages)
++			less += um_shares[i].pages - share;
++	}
++	return less;
++}
++
++/* exact: ask the host for the shares now, if they matter at all */
++static unsigned long __um_private_look(unsigned long max_age, bool exact)
++{
++	static DEFINE_SPINLOCK(lock);
++	struct task_struct *t;
++
++	if (system_state < SYSTEM_SCHEDULING)	/* no clock yet, and no programs */
++		return 0;
++	if (READ_ONCE(um_private_seen) && time_before(jiffies, READ_ONCE(um_private_seen) + max_age))
++		return READ_ONCE(um_private_sum);
++	if (spin_trylock(&lock)) {
++		u64 start = ktime_get_ns();
++		unsigned long n = 0, total = totalram_pages();
++		int nr = 0;
++
++		rcu_read_lock();
++		for_each_process(t) {
++			struct task_struct *p = find_lock_task_mm(t);
++			long pages;
++
++			if (!p)
++				continue;
++			/* a child that has not loaded its program yet (vfork) has the memory of its parent */
++			if (p->mm != READ_ONCE(rcu_dereference(p->real_parent)->mm)) {
++				pages = um_mm_host_pages(p->mm);
++				n += pages;
++				if (pages >= UM_SHARE_PAGES && nr < UM_SHARE_MAX && READ_ONCE(p->mm->context.hp))
++					um_shares[nr++] = (struct um_share){ p->mm->context.hp->pid, pages };
++			}
++			task_unlock(p);
++		}
++		rcu_read_unlock();
++		WRITE_ONCE(um_private_cost, ktime_get_ns() - start);
++		if (n + total - min(total, global_zone_page_state(NR_FREE_PAGES)) < total / 4 * 3) {
++			um_shared_less = 0;
++		} else if (exact || !um_shared_seen || time_after(jiffies, um_shared_seen + max(HZ / 5UL, nsecs_to_jiffies(um_shared_cost * 10)))) {
++			start = ktime_get_ns();
++			um_shared_less = um_shared_look(nr);
++			um_shared_cost = ktime_get_ns() - start;
++			um_shared_seen = jiffies | 1;
++			um_nr_shares++;
++		}
++		n -= min(n, um_shared_less);
++		WRITE_ONCE(um_private_sum, n);
++		WRITE_ONCE(um_private_seen, jiffies | 1);
++		spin_unlock(&lock);
++	}
++	return READ_ONCE(um_private_sum);
++}
++
++static unsigned long um_private_look(unsigned long max_age)
++{
++	return __um_private_look(max_age, false);
++}
++
++unsigned long um_private_pages(void)
++{
++	return um_private_look(HZ / 10);
++}
++
++/* Of so many free pages of the guest, how many a program could really get */
++unsigned long um_really_free(unsigned long pages)
++{
++	unsigned long used = um_private_pages() + atomic_long_read(&um_image_pages);
++
++	return min(pages > used ? pages - used : 0, um_host_free_pages());
++}
++
++/* The copies of program files count as cache: most of them can go */
++unsigned long um_really_available(unsigned long pages)
++{
++	unsigned long used = um_private_pages();
++
++	return min(pages > used ? pages - used : 0, um_host_free_pages());
++}
++
++/*
++ * The guard: on a machine, programs and page cache share the memory, and when it is full the kernel takes back cache, then
++ * ends a program. Here programs take theirs from the host, unseen. So this thread keeps the total: private memory plus the
++ * used pages of the guest must fit into the guest's memory ("total" in free), and the host must have some left. It looks
++ * the more often the nearer the limit is: programs fill up to about 8 GiB/s.
++ */
++static bool um_guard = true;
++module_param_named(guard_memory, um_guard, bool, 0644);	/* um.guard_memory=0: for tests of what comes after */
++
++#define UM_FILL_PAGES	(8UL << (30 - PAGE_SHIFT))	/* a second */
++
++static unsigned long um_nr_looks, um_nr_reclaims, um_nr_ooms, um_max_total;
++
++/* Pages in use: of the guest, and of the host for the guest */
++static unsigned long um_memory_used(unsigned long total)
++{
++	return total - min(total, global_zone_page_state(NR_FREE_PAGES)) + um_private_look(0) + atomic_long_read(&um_image_pages);
++}
++
++/* the same with the last sum */
++static unsigned long um_memory_used_now(unsigned long total)
++{
++	return total - min(total, global_zone_page_state(NR_FREE_PAGES)) + READ_ONCE(um_private_sum) + atomic_long_read(&um_image_pages);
++}
++
++static void um_memory_oom(unsigned long over)
++{
++	struct oom_control oc = { .gfp_mask = GFP_KERNEL };
++	unsigned long before;
++	struct task_struct *t;
++	int i;
++
++	/* what each program really has, for the choice and for the report */
++	rcu_read_lock();
++	for_each_process(t) {
++		struct task_struct *p = find_lock_task_mm(t);
++
++		if (p) {
++			um_mm_count_host(p->mm);
++			task_unlock(p);
++		}
++	}
++	rcu_read_unlock();
++	before = um_private_look(0);
++	um_nr_ooms++;
++	mutex_lock(&oom_lock);
++	out_of_memory(&oc);
++	mutex_unlock(&oom_lock);
++	/* its memory goes back to the host when its process ends: not another one before that */
++	for (i = 0; i < HZ * 3 && um_private_look(0) + min(over, before / 8) > before; i++)
++		schedule_timeout_interruptible(1);
++}
++
++/* The requests that wait for room on the host's disk (ubd_write_all()): its threads cannot write to the log themselves */
++static void um_say_disk_full(void)
++{
++#ifdef CONFIG_BLK_DEV_UBD
++	static bool said;
++	bool full = READ_ONCE(ubd_waiting) > 0;
++
++	if (full != said) {
++		said = full;
++		if (full)
++			pr_warn("ubd: no room left on the disk of the host: writes wait until there is some\n");
++		else
++			pr_warn("ubd: there is room again on the disk of the host: writes go on\n");
++	}
++#endif
++}
++
++static int um_memory_thread(void *unused)
++{
++	int hungry = 0;
++
++	set_freezable();
++	sched_set_fifo_low(current);
++	while (!kthread_should_stop()) {
++		unsigned long total = totalram_pages(), used, limit = total - total / 64, avail, low = um_host_total / 32;
++		unsigned long over = 0, left, wait;
++
++		um_say_disk_full();
++		if (!READ_ONCE(um_guard) || !um_host_total) {
++			schedule_timeout_interruptible(HZ);
++			continue;
++		}
++		um_nr_looks++;
++		used = um_memory_used(total);
++		um_max_total = max(um_max_total, used);
++		um_host_look();
++		avail = um_host_avail;
++		if (used > limit) {
++			/* before anything is taken from anybody: is it true? */
++			__um_private_look(0, true);
++			used = um_memory_used_now(total);
++		}
++		if (used > limit)
++			over = used - limit;
++		if (avail < low)
++			over = max(over, low - avail);
++		if (over) {
++			unsigned long got;
++
++			/* copies of programs that nobody runs, then the page cache; that goes to the host (page reporting) */
++			um_nr_reclaims++;
++			got = um_image_shrink(over);
++			if (got < over)
++				got += try_to_free_mem_cgroup_pages(root_mem_cgroup, over - got, GFP_KERNEL,
++								    MEMCG_RECLAIM_MAY_SWAP | MEMCG_RECLAIM_PROACTIVE, NULL);
++			hungry = got < over / 2 ? hungry + 1 : 0;
++			if (hungry > 2) {
++				um_memory_oom(over);
++				hungry = 0;
++			}
++			schedule_timeout_interruptible(1);
++			continue;
++		}
++		hungry = 0;
++		/* half of the time that the rest lasts, and at most a twentieth of a CPU for the look */
++		left = min(limit - used, avail - low);
++		wait = max(left * HZ / UM_FILL_PAGES / 2, nsecs_to_jiffies(um_private_cost * 20));
++		schedule_timeout_interruptible(clamp(wait, 1UL, (unsigned long)HZ));
++		try_to_freeze();
++	}
++	return 0;
++}
++
++static int um_memory_show(struct seq_file *m, void *unused)
++{
++	seq_printf(m, "private memory of programs: %lu MiB, looked up in %llu us; largest total %lu of %lu MiB\n",
++		   um_private_look(0) >> (20 - PAGE_SHIFT), um_private_cost / 1000, um_max_total >> (20 - PAGE_SHIFT),
++		   totalram_pages() >> (20 - PAGE_SHIFT));
++	seq_printf(m, "copies of program files: %lu MiB\n", atomic_long_read(&um_image_pages) >> (20 - PAGE_SHIFT));
++	seq_printf(m, "shared since a fork, counted once: %lu MiB; asked the host %lu times, the last time %llu us\n",
++		   um_shared_less >> (20 - PAGE_SHIFT), um_nr_shares, um_shared_cost / 1000);
++	seq_printf(m, "looks %lu, reclaims %lu, programs ended %lu; the host has %lu of %lu MiB\n", um_nr_looks, um_nr_reclaims,
++		   um_nr_ooms, um_host_avail >> (20 - PAGE_SHIFT), um_host_total >> (20 - PAGE_SHIFT));
++	return 0;
++}
++
++static int __init um_memory_init(void)
++{
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++	/* for programs under a limit: 16, 32 or 64 KiB at each fault */
++	huge_anon_orders_always |= BIT(2) | BIT(3) | BIT(4);
++#endif
++	um_host_look();
++	proc_create_single("inproc_memory", 0444, NULL, um_memory_show);
++	return PTR_ERR_OR_ZERO(kthread_run(um_memory_thread, NULL, "um-memory"));
++}
++late_initcall(um_memory_init);

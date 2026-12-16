@@ -7146,7 +7146,7 @@ sudo vm/boot/check.sh KERNEL PASST .work/vm/out/ubuntu-vm-amd64/ubuntu-vm-amd64.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7171,6 +7171,12 @@ is for use only after its author releases it with these fixes.
    at once, compaction, `mprotect()` after a fork, memory shared by a fork.
 4. The manifest and the notes say: guest programs and the guest kernel are
    not protected from each other.
+
+Done on 2026-12-16: steps 1 to 4 for the last candidate of the author with
+two fixes of podos (`kernels/linux/inproc-split.py` cuts the series). The
+target file has `HOLD`: no release carries the kernel. Left: the released
+series of the author, then remove `HOLD` and add the target to `vm.yml` and
+`release.yml`.
 
 ## Prove
 

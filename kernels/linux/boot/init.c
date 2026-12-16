@@ -67,6 +67,7 @@ int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
+int inproc_check(const char *line);
 int freerep_check(long mib, const char *dir, int secs);
 int fusemap_check(void);
 int thpsplit_check(void);
@@ -385,6 +386,9 @@ static int list_check(void)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
 			ok = !unmap2_check(ms);
+		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
+			 !strncmp(line, "badframe", 8))
+			ok = !inproc_check(line);	// inproc.c
 		else if (sscanf(line, "noarg %255s", a) == 1)
 			ok = !noarg_check(a);
 		else if (sscanf(line, "reboot %255s", a) == 1)

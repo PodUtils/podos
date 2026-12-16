@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Boot check of uml-inproc (T-095): check.sh starts it for this target, with
+# the same arguments, and the same static /init reads the list of checks.
+# The kernel runs as an ordinary process, with no capability when the caller
+# is root.
+#
+#   kernels/linux/boot/check-inproc.sh uml-inproc IMAGE WORKDIR ZIG
+#
+# The checks: the file systems, the network (bess), the tuning, the vDSO
+# clocks, the memory tests that each found a fault of this kernel (inproc.c,
+# unmap2.c, tlbsmp.c), a file system that the guest writes and the host
+# checks, the bench, and the power-off. UML_EXTRA adds words to the command
+# line. BOOT_TIMEOUT (default 300) is in seconds.
+# Exit codes: 0 pass, 1 fail, 64 usage.
+set -euo pipefail
+[ $# -eq 4 ] || { echo "usage: $0 uml-inproc IMAGE WORKDIR ZIG" >&2; exit 64; }
+target="$1" image="$(realpath "$2")" dir="$3/$1" zig="$4"
+here="$(cd "$(dirname "$0")" && pwd)"
+timeout_s="${BOOT_TIMEOUT:-300}"
+fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
+[ -f "$image" ] || fail "no image $image"
+
+rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
+dir="$(realpath "$dir")"
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,inproc,hostvdso,sigbus,cover,fusemap}.c
+READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
+printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
+	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
+	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" \
+	"tlbsmp ${UML_TLBSMP_S:-10}" "forkcow 250 8" "bench 300" "badframe" >"$dir/root/checks"
+PATH="$PATH:/usr/sbin:/sbin"
+if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
+	truncate -s 64M "$dir/ext4.img"
+	mkfs.ext4 -q -F -O metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 "$dir/ext4.img"
+	sed -i 's|^bench |ext4rw /dev/ubda 2000\nbench |' "$dir/root/checks"
+	disk=("ubd0=$dir/ext4.img")
+else
+	disk=()
+	echo "boot check $target: ext4rw: skipped: no mkfs.ext4 or e2fsck on the host"
+fi
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
+cp "$image" "$dir/linux" && chmod 755 "$dir/linux"
+
+as=()
+if [ "$(id -u)" = 0 ] && setpriv --reuid 1000 true 2>/dev/null; then
+	chmod 755 "$3" "$dir" && chown -R 1000:1000 "$dir"
+	as=(setpriv --reuid 1000 --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)
+fi
+"${as[@]}" python3 -I "$here/uml-net.py" bess "$dir/bess.sock" 10.53.0.1 "$timeout_s" 2>"$dir/peer.log" &
+peer=$!
+for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
+t0=$SECONDS rc=0
+# shellcheck disable=SC2086 # UML_EXTRA is a list of words.
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$dir/linux" mem=1G ncpus=2 \
+	"${disk[@]}" initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=boot \
+	"vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" ${UML_EXTRA:-} panic=-1 </dev/null >"$dir/console.log" 2>&1 || rc=$?
+kill "$peer" 2>/dev/null || true
+grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
+mode="UML userspace mode: in the kernel's process, ncpus 2"
+if ! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || [ "$rc" != 0 ]; then
+	tail -n 25 "$dir/console.log" | cut -c1-200 >&2
+	fail "exit $rc after $((SECONDS - t0)) s"
+fi
+grep -aqF "$mode" "$dir/console.log" || fail "no kernel-log line \"$mode\""
+if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | head -n 5 | grep . >&2; then fail "a fault in the kernel log"; fi
+if [ "${#disk[@]}" -gt 0 ]; then
+	e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1 || { cat "$dir/e2fsck.txt" >&2; fail "e2fsck finds faults in the ext4 that the guest wrote"; }
+	echo "boot check $target: ext4rw: e2fsck of the host finds no fault"
+fi
+# No process of the guest outlives its kernel.
+sleep 1
+! pgrep -f "^$dir/linux " >/dev/null || fail "a process of the guest is left"
+{
+	echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
+	grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
+} >"$dir/bench.txt"
+echo "boot check $target: pass ($((SECONDS - t0)) s)"
