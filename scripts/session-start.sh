@@ -60,6 +60,10 @@ fetch_watcher() (
     if printf '%s  %s\n' "$sum" "$file" | sha256sum --check --status 2>/dev/null; then
         exit 0
     fi
+    if [ "${PODOS_OFFLINE:-0}" = 1 ]; then
+        printf 'session-start: missing or unverified watcher %s (offline)\n' "$file" >&2
+        exit 1
+    fi
     stage=$(mktemp "$file.XXXXXXXX")
     trap 'rm -f -- "$stage"' EXIT
     url=https://raw.githubusercontent.com/PodUtils/podcrates/$pin/scripts/agent/$file
@@ -86,6 +90,7 @@ run_watcher_fg() {
 }
 
 if [ "$mode" = run-watcher ]; then
+    [ "${PODOS_OFFLINE:-0}" != 1 ] || { echo "session-start: watcher needs network" >&2; exit 1; }
     if [ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]; then
         echo "session-start: the lead checkout owns the watchers"
         exit 0
@@ -110,6 +115,8 @@ if [ "$mode" = run-watcher ]; then
     esac
 fi
 
+bash "$root/scripts/cloud-setup.sh" session
+
 git config --local user.name Azathothas
 git config --local user.email ajamx101@gmail.com
 git config --local core.hooksPath .githooks
@@ -121,6 +128,10 @@ if [ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=abs
 fi
 
 sync_main() {
+    if [ "${PODOS_OFFLINE:-0}" = 1 ]; then
+        echo "session-start: offline; keep checkout and skip watchers"
+        return 0
+    fi
     tree_status=$(git status --porcelain) || return 1
     if [ -n "$tree_status" ]; then
         return 0
@@ -160,6 +171,7 @@ fetch_watcher runs.py "$runs_sha"
 timeout 20 python3 -I "$watcher_dir/watch.py" --self-test </dev/null >/dev/null
 timeout 20 python3 -I "$watcher_dir/runs.py" --self-test </dev/null >/dev/null
 
+[ "${PODOS_OFFLINE:-0}" != 1 ] || no_watchers=1
 if [ "$no_watchers" = auto ]; then
     if [ -n "${JULES_SESSION_ID:-}${ANTIGRAVITY_APP_DATA_DIR:-}" ]; then
         echo "session-start: on this host, start watchers as daemon tasks so they survive past the turn"

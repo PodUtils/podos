@@ -1,0 +1,54 @@
+# Exercise each optional bootstrap only when a pull request changes its contract.
+name: development-profiles
+on:
+  pull_request:
+    paths:
+      - 'scripts/cloud-*.sh'
+      - 'scripts/session-start.sh'
+      - 'scripts/profile-test.sh'
+      - '.claude/session-start.sh'
+      - '.agents/environment.json'
+      - 'images/build.sh'
+      - 'images/pin.env'
+      - 'kernels/lib.sh'
+      - 'kernels/toolchain.env'
+      - 'kernels/unkernel/toolchain-test.sh'
+      - '.github/workflows/development-profiles.yml'
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [session, kernel, image, hypervisor]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the selected kernel build prerequisites
+        if: matrix.profile == 'kernel'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends flex bison bc m4 cmake ninja-build cpio autoconf automake libtool pkg-config libelf-dev libssl-dev liblz4-dev libzstd-dev uuid-dev zlib1g-dev zstd
+      - name: Install the selected image build prerequisites
+        if: matrix.profile == 'image'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mmdebstrap debian-archive-keyring erofs-utils e2fsprogs zstd
+      - name: Check the selected profile, then repeat offline
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          run() {
+            if [ "$PROFILE" = image ]; then
+              sudo bash scripts/cloud-setup.sh image --smoke "$@"
+            else
+              bash scripts/cloud-setup.sh "$PROFILE" --smoke "$@"
+            fi
+          }
+          run
+          run --offline
+      - name: Check negative cases
+        if: matrix.profile == 'session'
+        run: bash scripts/profile-test.sh

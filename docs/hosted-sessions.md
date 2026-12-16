@@ -41,6 +41,39 @@ sh scripts/session-start.sh
   * With no flag, a host setting `ANTIGRAVITY_APP_DATA_DIR` or
     `JULES_SESSION_ID` behaves like `--no-watchers`. Set `PODOS_NO_WATCHERS=1` to
     skip watchers or `PODOS_NO_WATCHERS=0` to force detached watchers.
+* Manual startup, the Claude hook and the environment install command all use
+  `session-start.sh`. Each calls `bash scripts/cloud-setup.sh session` before it
+  starts watchers. This checks local Python and the locked record checker with
+  Cargo and Rust from `rust-toolchain.toml`. A watcher is not a build check.
+
+### Check a development profile
+
+Run `bash scripts/cloud-setup.sh PROFILE [--offline] [--smoke]` from the
+checkout. Each command checks only the selected profile. Startup selects
+`session` only. No profile cleans the host, restarts a service, or enrolls
+credentials. No profile installs host packages. Install missing host packages
+as a separate operator decision.
+
+| Profile | What the command checks |
+| --- | --- |
+| `session` | Python 3.11+ and its TOML reader; the effective Rust and Cargo versions; the actual TODO record using the locked workspace dependency. On a supported Linux host with neither Cargo nor rustup, it bootstraps a local rustup from the pinned installer in `images/pin.env`. Source `. ./scripts/cloud-env.sh` for later shells. |
+| `kernel` | The unkernel build host (Linux x86-64), host build utilities and development libraries. It calls `kernels/unkernel/build.sh toolchain`, which verifies the selected LLVM, Zig and Node. `--smoke` compiles a C object, builds and runs a static executable with Zig, and instantiates a WASM module with Node. It does not build a kernel. |
+| `image` | The native `agent-box-dev` build host: root, private mount/UTS/network namespaces, image creation tools, Debian keyring, and the actual image Zig and Node. It uses the same pinned archives and installed layout as the dev image. `--smoke` compiles and runs a static executable, runs Node, and makes small EROFS and ext4 images. Run on a disposable image builder, not on an operator workstation. |
+| `hypervisor` | The native base QEMU builder: host utilities, Docker daemon, and its exact Alpine image digest, architecture and release. The probe starts a read-only container without network or capabilities. `--smoke` also checks the recipe from a read-only bind mount. It does not build QEMU or test KVM. |
+
+`--offline` forbids cold downloads and image pulls. A missing cache entry
+or incorrect effective version fails the command. Set `PODOS_OFFLINE=1` also
+for offline session startup: it skips the Git fetch and watcher processes
+and checks the cached watcher files in the lead checkout. Prepare those
+files with an online startup first. The distribution and session caches
+are separate: the kernel uses its `PODOS_WORK/tools`; the image checks
+`PODOS_WORK/ARCH/profile-tools`; the session uses
+`PODOS_PROFILE_WORK` (default `.work/profiles`) when it needs local Rust.
+Do not point a profile to an unrelated toolchain directory.
+The bounded probes do not replace the native distribution build and boot gates.
+
+## Repository checks
+
 * Before a push, run `sh scripts/check.sh all`: it
   checks the line cap, shellcheck, the action pins, the kernel pin formats,
   the commit messages and the work record (it prints `check: all: pass`).
