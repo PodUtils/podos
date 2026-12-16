@@ -6685,6 +6685,12 @@ architecture (call C4).
    with the type of each field and the closed lists.
 3. Answer COORD-016 with the exact shape and the first release that
    has it.
+4. Read pull request #50 (branch `wip/t085-boot-requirements-contract`,
+   not merged) first. It holds a candidate contract with tests. Its result
+   for this entry: the schema `podos-artifact.v1` of podcrates v0.93.0, which
+   podvm pins, refuses an unknown field. podcrates must accept
+   `boot_requirements` before a release writes it. One boot does not prove a
+   minimum CPU ISA, and a count belongs to the mode that the check booted.
 
 ## Prove
 
@@ -6766,6 +6772,14 @@ The requeue path is the cause: forced, it gives the symptom of the report;
 with `0047` it runs and leaves no bad block. With the default send buffer
 of this host the path does not run. A release proves the entry.
 
+A second run on 2026-12-16 at the merge of #58 (Debian 13, 8 CPUs, the
+`uml-smp` of `kernels/linux/build.sh uml-smp all`, a base of
+`images/uml-base.py`, `seccomp=on ncpus=4`): with `ubd.pipe_sndbuf=1`
+1939 requeues, 1938 `cow_unmapped`, 0 bad of 37163 blocks; with the default
+buffer 0 requeues, 0 bad of 37163. In both, the second boot found 6061 right
+SHA-256 sums, `PRAGMA integrity_check` ok, `git fsck` clean and no ext4
+error.
+
 ## Prove
 
 ```sh
@@ -6814,4 +6828,183 @@ and a small ext4 (`ext4rw`), not on a COW file. `kernels/linux/boot/cowcheck.py`
 ```sh
 kernels/linux/build.sh uml-smp boot   # the COW check passes
 kernels/linux/build.sh uml boot
+```
+
+# T-088: A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46)
+
+**Source:** GitHub #46
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The state of a UML machine is its COW file. A second host refused the COW
+(`mtime mismatch ... of COW header vs backing file`), because each host
+gives the decompressed ext4 its own mtime. The issue has six asks: the
+mtime and the SHA-256 of the decompressed ext4 in `IMAGE-ARCH-artifact.json`
+and a helper that prepares the base; a text that a COW needs the unmodified
+base; the bitmap fix (T-086); a seed key for a data disk; the checkpoint of
+a live machine with a static `uml_mconsole`; a check that boots a COW two
+times (T-087).
+
+## Premise
+
+Read on 2026-12-16: the issue and the pull requests #52, #59 and #61. The
+COW header holds the mtime, the size and the path of the base, not a hash.
+`BUILDINFO.txt` gives `SOURCE_DATE_EPOCH` and the SHA-256 of the
+decompressed ext4. The schema `podos-artifact.v1` of podcrates v0.93.0
+refuses a field that it does not know. The release
+`uml-utilities-20070815` of static-pkgs has `uml_mconsole`, `uml_moo` and
+`uml_mkcow`.
+
+## Approach
+
+1. `images/uml-base.py prepare|verify`: decompress, check the SHA-256, set
+   the mtime of `BUILDINFO.txt`, make the base read-only (#52). Done.
+2. `podos.data=disk:LABEL` mounts the ext4 of `ubd1` for `/home`,
+   `/var/lib/docker` and `/workspace` (#59). Done.
+3. `kernels/checkpoint/capture.py` copies a live COW by reflink, and
+   `kernels/checkpoint/README.md` gives the steps (#61). Done.
+4. Put the mtime and the SHA-256 of the decompressed ext4 in
+   `IMAGE-ARCH-artifact.json` when the reader of podcrates accepts them
+   (with the fields of T-085).
+5. Boot one COW on two hosts, each with its own prepared base.
+
+Steps 1 to 3 ran on 2026-12-16 (Debian 13, 8 CPUs, `uml-smp` of `main` with
+T-086, agent-box of `podos-20261209-20df62d`): `uml-base.py prepare` and
+`verify` pass on the release files; `images/boot/data-disk-boot.sh` passes
+its five boots with the files of #59 put into a copy of that image;
+the workflow run 49828544850 passes the live copy on Btrfs. No image build
+with `podos-data.service` ran.
+
+## Prove
+
+```sh
+python3 -I images/uml-base.py prepare IMAGE-artifact.json IMAGE.ext4 --manifest-sha256 PIN
+images/boot/data-disk-boot.sh KERNEL SHA256 IMAGE.ext4 SHA256 NEW_DIR   # an image of the release
+gh workflow run uml-checkpoint.yml
+```
+
+# T-089: qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47)
+
+**Source:** GitHub #47
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A host with no loop device, no nbd device and no root cannot open a guest
+disk with `qemu-img` alone. The issue asks for static
+`qemu-storage-daemon` (with `--enable-fuse`) and `qemu-nbd` archives for
+amd64 and arm64, each in `SHA256SUMS` and `linked.txt`, with the source of
+libfuse3, checks of both and a text in `hypervisors/README.md`.
+
+## Premise
+
+Read on 2026-12-16: the issue and pull request #55. `container.sh` built
+both tools before and did not archive them. QEMU 11.1.3 has no
+`--export help`.
+
+## Approach
+
+1. Build the pinned libfuse 3.18.3 as a static archive, base QEMU only, and
+   archive both tools. Done (#55).
+2. Patch 0003 lists the export types. Done.
+3. `hypervisors/qemu/storage-check.py`: NBD and FUSE on a whole qcow2 and on
+   a raw range, with byte compares. Done.
+4. A release carries the assets, and `scripts/verify-release.sh TAG
+   --hypervisors` finds them. It expects 35 assets now, so it fails on each
+   release before this change.
+
+`qemu-io` is optional in the issue and is not shipped.
+
+## Prove
+
+```sh
+gh workflow run hypervisors.yml   # check.sh runs storage-check.py with PODOS_REQUIRE_FUSE=1
+scripts/verify-release.sh TAG --hypervisors
+```
+
+# T-090: The checked start of a development profile (GitHub #48)
+
+**Source:** GitHub #48
+**Category:** chore
+**Milestone:** M3
+**Priority:** P3
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`scripts/cloud-env.sh` named a setup script that did not exist. A new
+session had no checked path that tells the light record tools from the
+tools of a kernel, image or hypervisor build.
+
+## Premise
+
+Read on 2026-12-16: the issue and pull request #49.
+
+## Approach
+
+1. `scripts/cloud-setup.sh session|kernel|image|hypervisor [--offline]
+   [--smoke]` checks one profile with the pins that the builds use. Done
+   (#49).
+2. `scripts/session-start.sh` runs the `session` profile after the sync of
+   `main`. A fault gives exit code 1 and does not stop the watchers. Done.
+3. Run the cold start in each hosted harness of `docs/hosted-sessions.md`
+   one time: the first start now builds the record checker.
+
+## Prove
+
+```sh
+bash scripts/profile-test.sh
+bash scripts/cloud-setup.sh session && bash scripts/cloud-setup.sh session --offline
+```
+
+# T-091: A flush of the guest does not sync the ubd file of the host
+
+**Source:** The review of `drivers/ubd_kern.c` for T-086 (2026-12-16)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+An `fsync()` in a UML guest returns before the data is on the disk of the
+host. A crash or a power loss of the host can then lose or reorder writes
+that the guest file system believes are durable, also the bitmap and the
+data of a COW file. A clean power-off of the guest is not affected.
+
+## Premise
+
+Read on 2026-12-16 in Linux 7.3.7 with the patches of `uml-smp`, not
+measured. `ubd_add()` sets `BLK_FEAT_WRITE_CACHE`, so the block layer sends
+`REQ_OP_FLUSH`. `ubd_submit_request()` gives a flush zero segments, and
+`io_thread()` calls `do_io()` one time for each segment: the
+`os_sync_file()` branch of `do_io()` never runs. That branch also syncs
+`fds[0]`, which is the backing file when the disk has a COW file
+(`ubd_alloc_req()`). `ubd0s=` (synchronous open) is not affected.
+
+## Approach
+
+1. Count the `fsync`/`fdatasync` calls of the I/O thread on the host
+   (`strace -f`) while the guest runs `dd conv=fsync`.
+2. Patch: the I/O thread handles a flush before the loop over the segments
+   and syncs the writable file (`fds[1]` with a COW file, else `fds[0]`).
+3. Measure the cost (SQLite commits, `apt-get install`) and give a boot
+   option for a throwaway guest if the cost is high.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all
+strace -f -e trace=fsync,fdatasync -o trace ./linux ubd0=box.cow,BACKING ...   # one sync for each flush of the guest
 ```
