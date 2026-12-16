@@ -31,7 +31,7 @@ done
 	echo "* \`vm-state-linux-ARCH\`: saves the disk of a running machine as a directory, and restores it on another host (vm/STATE.md)."
 	echo
 	if [ -f "$out/uml-inproc-linux" ]; then
-		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc)."
+		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It is new. ${KERNEL_STATE:-Its long run under load is still going: it is not marked as ready for use.}"
 		echo
 		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
 	else
