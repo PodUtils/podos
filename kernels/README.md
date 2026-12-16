@@ -216,7 +216,9 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   MONOTONIC_RAW, REALTIME_COARSE and MONOTONIC_COARSE through the vDSO
   brackets the system call; MONOTONIC from the vDSO does not step back
   over up to 1,000,000 reads (2 s at most); a sleep of 0.5 s measures the
-  same through both. A wrong value fails the check.
+  same through both. At each end, two system calls bracket one vDSO read.
+  The check uses the narrowest of three samples at each end. It fails if
+  the samples cannot prove both 0.5 s elapsed and agreement within 1 ms.
 * `idle 1500`: `/init` prints a line and sleeps 1.5 s. Meanwhile
   `check.sh` lists the FDs of each stub process (`uml-userspace`, a
   child of the UML process) three times into `stubfd.txt`. For `uml`
