@@ -51,7 +51,8 @@ fi
 peer=$!
 for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
 # The faults of this kernel depend on the host: name it.
-echo "boot check $target: host $(uname -r), $(LD_SHOW_AUXV=1 /bin/true 2>/dev/null | grep -i rseq | tr -s ' \n' ' ')uid $(id -u), $(nproc) CPUs"
+rseq="$(python3 -I -c 'import struct; d = open("/proc/self/auxv", "rb").read(); print(dict(struct.iter_unpack("QQ", d)).get(27, 0))')"
+echo "boot check $target: host $(uname -r), rseq size $rseq, randomize_va_space $(cat /proc/sys/kernel/randomize_va_space), personality $(setarch -R true 2>/dev/null && echo allowed || echo refused), uid $(id -u), $(nproc) CPUs"
 t0=$SECONDS rc=0
 # shellcheck disable=SC2086 # UML_EXTRA is a list of words.
 "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$dir/linux" mem=1G ncpus=2 \

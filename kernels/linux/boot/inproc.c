@@ -46,7 +46,7 @@ int inproc_check(const char *line)	// the target is x86_64 only
 #define WORDS 1024	// of 4 bytes in a page
 static volatile int *pg;
 static volatile int stop, turn, done;
-static long checks, wrong;
+static long checks, wrong;	// wrong: pages with other contents
 
 static void take(volatile int *p)	// the kernel takes the page over
 {
@@ -91,7 +91,8 @@ static int guestpages(int secs)
 {
 	time_t end = time(0) + secs;
 	pthread_t t[3];
-	long forks = 0;
+	long forks = 0, ended = 0, longest = 0;	// ended: children that did not exit by themselves
+	struct timespec a, b;
 	int st;
 
 	pg = pages(N);
@@ -112,6 +113,7 @@ static int guestpages(int secs)
 			p[i * 2 * WORDS] = i + 1;
 			take(&p[i * 2 * WORDS]);
 		}
+		clock_gettime(CLOCK_MONOTONIC, &a);
 		k = fork();
 		for (int i = 0; i < 64; i++)
 			if (p[i * 2 * WORDS] != i + 1) {
@@ -122,7 +124,12 @@ static int guestpages(int secs)
 		if (!k)
 			_exit(0);
 		waitpid(k, &st, 0);
-		if (st)
+		clock_gettime(CLOCK_MONOTONIC, &b);
+		if ((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 > longest)
+			longest = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+		if (WIFSIGNALED(st))
+			ended++;
+		else if (st)
 			__atomic_add_fetch(&wrong, 1, 0);
 		munmap((void *)p, 128 * 4096L);
 		forks++;
@@ -130,8 +137,9 @@ static int guestpages(int secs)
 	stop = 1;
 	for (int i = 0; i < 3; i++)
 		pthread_join(t[i], 0);
-	printf("podos-boot: guestpages: %ld checks, %ld forks, %ld wrong\n", checks, forks, wrong);
-	return wrong || !checks;
+	printf("podos-boot: guestpages: %ld checks, %ld forks, %ld pages wrong, %ld children ended, the longest fork %ld ms\n",
+	       checks, forks, wrong, ended, longest);
+	return wrong || ended || !checks;
 }
 
 static void again(int s) { (void)s; }
