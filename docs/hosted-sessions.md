@@ -42,8 +42,9 @@ sh scripts/session-start.sh
     `JULES_SESSION_ID` behaves like `--no-watchers`. Set `PODOS_NO_WATCHERS=1` to
     skip watchers or `PODOS_NO_WATCHERS=0` to force detached watchers.
 * Manual startup, the Claude hook and the environment install command all use
-  `session-start.sh`. Each calls `bash scripts/cloud-setup.sh session` before it
-  starts watchers. This checks local Python and the locked record checker with
+  `session-start.sh`. Each calls `bash scripts/cloud-setup.sh session` after the
+  sync of `main`. A fault gives exit code 1 and does not stop the watchers. This
+  checks local Python and the locked record checker with
   Cargo and Rust from `rust-toolchain.toml`. A watcher is not a build check.
 
 ### Check a development profile

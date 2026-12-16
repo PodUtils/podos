@@ -115,8 +115,6 @@ if [ "$mode" = run-watcher ]; then
     esac
 fi
 
-bash "$root/scripts/cloud-setup.sh" session
-
 git config --local user.name Azathothas
 git config --local user.email ajamx101@gmail.com
 git config --local core.hooksPath .githooks
@@ -164,6 +162,12 @@ flock -w 30 9
 
 status=0
 sync_main || status=1
+# After the sync, so that it reads the new record. A fault gives exit code 1
+# but does not stop the watchers or the setup of Git.
+bash "$root/scripts/cloud-setup.sh" session 9>&- || {
+    echo "session-start: the session profile failed: run bash scripts/cloud-setup.sh session" >&2
+    status=1
+}
 fetch_watcher ghread.py "$ghread_sha"
 fetch_watcher watch.py "$watch_sha"
 fetch_watcher watch_test.py "$watch_test_sha"
