@@ -7,6 +7,7 @@
 #
 #   incus-offline verify  [BUNDLE]   check the bundle against this guest
 #   incus-offline install [BUNDLE]   verify, install, preseed, check
+#   incus-offline install-external [BUNDLE]  install with a separate state mount
 #   incus-offline check              the readiness check and the versions
 #   incus-offline canary  [BUNDLE]   run and delete the BusyBox canary
 #
@@ -19,7 +20,7 @@
 # Exit codes: 0 done, 1 a command failed, 10 no signed payload source,
 # 11 a bad digest, 12 the image or the arch does not match, 13 a missing
 # package, 14 dpkg failed, 15 the daemon is not ready, 16 the canary
-# failed, 64 usage.
+# failed, 17 a state mount or its guard is missing, 64 usage.
 set -u -o pipefail
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -116,6 +117,28 @@ ready() {
 	say "ready: ${v% }; storage default (dir); profile default (root disk, no NIC); no TCP listener"
 }
 
+# Keep the Incus database, images and containers off the base root. Do
+# not format or mount anything here. A missing disk must fail closed on
+# a later boot, including a start from incus.socket.
+state_mount() {
+	local root=/var/lib/incus unit=/etc/systemd/system/incus.service.d
+	[ "$(realpath -e "$root" 2>/dev/null)" = "$root" ] &&
+		mountpoint -q "$root" && [ "$(stat -c %d "$root")" != "$(stat -c %d /)" ] ||
+		die "no separate state filesystem mounted at $root" 17
+	local guard="$unit/50-podos-state-mount.conf" new
+	if [ ! -e "$guard" ] && systemctl is-active --quiet incus.service; then
+		die "existing Incus daemon: stop it before selecting a state mount" 17
+	fi
+	mkdir -p "$unit" || die "cannot make $unit" 17
+	new="$(mktemp "$unit/.state-mount.XXXXXX")" || die "cannot stage the mount guard" 17
+	printf '%s\n' '[Unit]' "RequiresMountsFor=$root" "ConditionPathIsMountPoint=$root" >"$new" &&
+		chmod 0644 "$new" || { rm -f "$new"; die "cannot write the mount guard" 17; }
+	if [ -e "$guard" ] && ! cmp -s "$new" "$guard"; then
+		rm -f "$new"; die "a different mount guard exists at $guard" 17
+	fi
+	mv -f "$new" "$guard" && systemctl daemon-reload || die "cannot activate the mount guard" 17
+}
+
 install_closure() {
 	local debs
 	if installed; then
@@ -173,8 +196,22 @@ canary() {
 		[ $((outer + count)) -le 4294967295 ] || { cleanup "$name"; die "canary failed: uid_map '$out'" 16; }
 	say "canary: uid_map: $inner $outer $count (inner 0 is outer $outer)"
 	out="$(x ls /sys/class/net | tr '\n' ' ')"
-	[ "$out" = "lo " ] || { cleanup "$name"; die "canary failed: the interfaces are '$out', not lo only" 16; }
-	say "canary: interfaces: ${out% }"
+	case "$out" in
+	"lo ") ;;
+	"lo sit0 ")
+		# CONFIG_IPV6_SIT=y creates the tunnel fallback in each new netns.
+		# Accept only the real fallback, with IFF_UP clear and no address.
+		local ty flags addr
+		ty="$(x cat /sys/class/net/sit0/type)" &&
+			flags="$(x cat /sys/class/net/sit0/flags)" &&
+			addr="$(x ip addr show dev sit0)" &&
+			[ "$ty" = 776 ] && [[ "$flags" =~ ^0x[[:xdigit:]]+$ ]] &&
+			(( (flags & 1) == 0 )) && ! grep -Eq '^[[:space:]]+inet6? ' <<<"$addr" ||
+			{ cleanup "$name"; die "canary failed: sit0 is not an inactive SIT fallback" 16; }
+		;;
+	*) cleanup "$name"; die "canary failed: unexpected interfaces: '$out'" 16 ;;
+	esac
+	say "canary: interfaces: ${out% } (no attached NIC)"
 	kern="$(uname -r)" out="$(x uname -r)"
 	[ "$out" = "$kern" ] || { cleanup "$name"; die "canary failed: uname -r is '$out', the guest is $kern" 16; }
 	say "canary: kernel: $out"
@@ -192,7 +229,8 @@ cleanup() {
 case "$cmd" in
 verify) verify ;;
 install) verify; install_closure; ready ;;
+install-external) mountpoint -q /var/lib/incus || die "no separate state filesystem mounted at /var/lib/incus" 17; verify; state_mount; install_closure; ready ;;
 check) command -v incus >/dev/null || die "not ready: incus is not installed" 15; ready ;;
 canary) [ -f "$b/MANIFEST" ] || die "no signed payload source: no MANIFEST in $b" 10; canary ;;
-*) echo "usage: incus-offline verify|install|check|canary [BUNDLE]" >&2; exit 64 ;;
+*) echo "usage: incus-offline verify|install|install-external|check|canary [BUNDLE]" >&2; exit 64 ;;
 esac
