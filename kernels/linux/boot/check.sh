@@ -428,6 +428,13 @@ if [ "${target%%-*}" = uml ]; then
 	rm -f "$dir/swap.img"
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
+	case "$target:${UML_EXTRA:-}" in
+	uml-smp:|uml-smp-bbr3:)
+		"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/pin-init" "$here/pin-init.c"
+		python3 "$here/pin-spread.py" "$image" "$dir/pin-init" "$dir/pin-spread" |
+			tee -a "$dir/bench.txt"
+		;;
+	esac
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi
