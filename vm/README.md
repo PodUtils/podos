@@ -82,6 +82,10 @@ these bytes.
 * `/etc/fstab` sets no `barrier=`: the host chooses with `rootflags=`. With
   `barrier=0` a flush of the guest does not wait for the disk of the host.
   Then a crash of the host, not of the guest, can damage the file system.
+  Without it each flush is an `fdatasync()` of the disk file. `nobarrier` in
+  `/proc/mounts` shows that flushes do not wait. `barrier=1` in `/etc/fstab`,
+  or `mount -o remount,barrier=1 /`, wins over the command line (measured
+  2026-12-17 with `uml-inproc`).
 * `mount -t hostfs` also works where the kernel has no hostfs, such as in
   QEMU: `/usr/sbin/mount.hostfs` then takes the directory over 9p, from the
   share with the tag of its first name (`/seed/rw` is `rw` in the share
