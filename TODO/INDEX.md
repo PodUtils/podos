@@ -34,9 +34,9 @@ There is no `XL`: split larger work into two entries.
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 3 | 0 | 28 | 31 |
-| P2 | 4 | 5 | 0 | 35 | 44 |
+| P2 | 5 | 5 | 0 | 35 | 45 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| **All** | 13 | 10 | 0 | 74 | 97 |
+| All | 14 | 10 | 0 | 74 | 98 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
