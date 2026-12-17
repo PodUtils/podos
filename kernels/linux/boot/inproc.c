@@ -15,6 +15,10 @@
 //   stacks        the kernel stack of a thread of another process can be
 //                 read (/proc/PID/stack, SysRq-T): the kernel must not take
 //                 the stack pointer of the program for its own
+//   aged DEV MB P the free memory of the guest is in pieces of 64 KiB (two
+//                 files of MB MiB are written in turns, and one is deleted);
+//                 then a program takes P MiB. The host looks whether the
+//                 machine stays within its mem= (host-memory.py)
 //   fill S        nearly all free memory of the guest (a tmpfs file) keeps
 //                 its contents for S seconds, while the host stops and
 //                 continues the machine: no page is also used by the host
@@ -340,6 +344,47 @@ static int stacks(void)
 	return n < 2 || good != n || fd < 0;
 }
 
+static int aged(const char *dev, int mb, int take_mb)
+{
+	static char b[65536];
+	int f[2], st;
+	pid_t k;
+
+	mkdir("/aged", 0755);
+	mkdir("/dev", 0755);
+	mount("dev", "/dev", "devtmpfs", 0, NULL);
+	if (mount(dev, "/aged", "ext4", 0, NULL) || (f[0] = open("/aged/a", O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0 ||
+	    (f[1] = open("/aged/b", O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0) {
+		printf("podos-boot: aged: no file on %s: %s\n", dev, strerror(errno));
+		return 1;
+	}
+	memset(b, 7, sizeof(b));
+	for (int i = 0; i < mb * 16 * 2; i++)
+		if (write(f[i & 1], b, sizeof(b)) != sizeof(b))
+			return 1;
+	fsync(f[0]);
+	fsync(f[1]);
+	close(f[1]);
+	unlink("/aged/b");
+	sleep(3);	// free page reporting gives back what is in large pieces
+	k = fork();
+	if (!k) {
+		char *p = mmap(0, (size_t)take_mb << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		if (p == MAP_FAILED)
+			_exit(1);
+		for (long i = 0; i < (long)take_mb << 20; i += 4096)
+			p[i] = 1;
+		sleep(3);
+		_exit(0);
+	}
+	waitpid(k, &st, 0);
+	close(f[0]);
+	umount("/aged");
+	printf("podos-boot: aged: a program of %d MiB ended with %#x\n", take_mb, st);
+	return st != 0;
+}
+
 static int fill(int secs)
 {
 	static unsigned long w[512];
@@ -384,6 +429,7 @@ static int fill(int secs)
 int inproc_check(const char *line)
 {
 	int a = 0, b = 0, st = 0;
+	char dev[32];
 	pid_t k;
 
 	fflush(stdout);
@@ -396,6 +442,8 @@ int inproc_check(const char *line)
 			st = cowprot(a);
 		else if (sscanf(line, "forkcow %d %d", &a, &b) == 2)
 			st = forkcow(a, b);
+		else if (sscanf(line, "aged %31s %d %d", dev, &a, &b) == 3)
+			st = aged(dev, a, b);
 		else if (!strncmp(line, "stacks", 6))
 			st = stacks();
 		else if (sscanf(line, "fill %d", &a) == 1)

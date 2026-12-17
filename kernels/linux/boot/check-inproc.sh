@@ -111,6 +111,32 @@ for how in env "$dir/noperso"; do
 	fi
 	echo "boot check $target: stopgo (${how##*/}): $n stops, the checks pass"
 done
+# aged (T-095): all that the machine takes from the host fits into its mem=,
+# also when its free memory is in pieces that are not given back one by one.
+# More than that, and a small host ends programs of the guest. The limit is mem=
+# and a sixteenth: the kernel of each process and what is on its way.
+if [ "${#disk[@]}" -gt 0 ]; then
+	truncate -s 1200M "$dir/aged.img"
+	mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0 "$dir/aged.img"
+	[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/aged.img"
+	cp "$here/host-memory.py" "$dir/" && chmod 644 "$dir/host-memory.py"
+	echo "aged /dev/ubda 330 440" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/aged.cpio.gz"
+	log="$dir/aged.log" rc=0 r=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 180 "$dir/linux" mem=1G ncpus=2 "ubd0=$dir/aged.img" \
+		initrd="$dir/aged.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=aged panic=-1 </dev/null >"$log" 2>&1 &
+	k=$!
+	sleep 1
+	took="$("${as[@]}" python3 -I "$dir/host-memory.py" "$dir/linux" 1088)" || r=$?
+	wait "$k" || rc=$?
+	if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
+		tail -n 12 "$log" | cut -c1-200 >&2
+		fail "aged: exit $rc"
+	fi
+	[ "$r" = 0 ] || fail "aged: mem=1G, and the machine took more from the host: $took"
+	echo "boot check $target: aged: mem=1G, $took"
+	rm -f "$dir/aged.img"
+fi
 # No process of the guest outlives its kernel.
 sleep 1
 ! pgrep -f "^$dir/linux " >/dev/null || fail "a process of the guest is left"
