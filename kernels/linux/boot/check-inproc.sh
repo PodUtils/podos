@@ -89,8 +89,15 @@ for how in env "$dir/noperso"; do
 	# GLIBC_TUNABLES is not set here on purpose: the kernel itself must give
 	# the area of each thread back to the host (vm/README.md, "Use").
 	if [ "${how##*/}" = env ] && kill -0 "$k" 2>/dev/null; then
-		look="$("${as[@]}" python3 -I "$dir/rseq-look.py" "$dir/linux")" || { pkill -KILL -f "^$dir/linux " || true; fail "rseq: ${look:-no thread could be asked}"; }
-		echo "boot check $target: rseq: $look"
+		r=0 ask=("${as[@]}" python3 -I "$dir/rseq-look.py" "$dir/linux")
+		look="$("${ask[@]}")" || r=$?
+		# The host can keep ptrace for root (Ubuntu: yama).
+		if [ "$r" = 2 ] && sudo -n true 2>/dev/null; then r=0 && look="$(sudo -n "${ask[@]}")" || r=$?; fi
+		case $r in
+		0) echo "boot check $target: rseq: $look" ;;
+		2) echo "boot check $target: rseq: skipped: the host lets nobody ask (kernel.yama.ptrace_scope)" ;;
+		*) pkill -KILL -f "^$dir/linux " || true; fail "rseq: $look" ;;
+		esac
 	fi
 	while sleep 0.15 && kill -0 "$k" 2>/dev/null; do
 		pkill -STOP -f "^$dir/linux " && n=$((n + 1)) || true

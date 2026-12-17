@@ -6,8 +6,8 @@ of each process that runs PROGRAM (PTRACE_GET_RSEQ_CONFIGURATION).
 The host writes to the rseq area of a thread when the thread changes its CPU
 or goes on after a stop. In uml-inproc the memory of such an area can belong to
 the guest by then, so no thread of the kernel may have one (check-inproc.sh).
-Exit codes: 0 no thread is registered, 1 a thread is, or none could be asked,
-64 usage.
+Exit codes: 0 no thread is registered, 1 a thread is, 2 no thread could be
+asked (a host with kernel.yama.ptrace_scope=1 allows it only to root), 64 usage.
 """
 import ctypes
 import glob
@@ -46,7 +46,7 @@ def main():
         signal = 0 if status >> 16 == EVENT_STOP else os.WSTOPSIG(status)
         ptrace(DETACH, tid, None, ctypes.c_void_p(signal))
     print(f"{asked} host threads, {registered} with an rseq area")
-    return 1 if registered or not asked else 0
+    return 2 if not asked else 1 if registered else 0
 
 
 if __name__ == "__main__":
