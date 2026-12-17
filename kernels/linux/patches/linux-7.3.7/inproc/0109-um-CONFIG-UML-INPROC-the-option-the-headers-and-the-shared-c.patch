@@ -14,7 +14,7 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 308 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 309 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  36 ++++
  arch/um/include/asm/mmu_context.h       |  13 ++
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1109 insertions(+), 27 deletions(-)
+ 52 files changed, 1110 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ee8c7cdfda0587770bff3ba8f3038b352affb953
+index 0000000000000000000000000000000000000000..5a774862224be0a48d80fbd2f08d49231cdce546
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,309 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -446,6 +446,7 @@ index 0000000000000000000000000000000000000000..ee8c7cdfda0587770bff3ba8f3038b35
 +unsigned long um_memcg_host_pages(struct mem_cgroup *memcg);
 +unsigned long um_host_free_pages(void);
 +unsigned long um_private_pages(void);
++extern atomic_long_t um_forked_pages;
 +void um_private_refresh(void);
 +unsigned long um_really_free(unsigned long pages);
 +unsigned long um_really_available(unsigned long pages);

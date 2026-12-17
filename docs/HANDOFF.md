@@ -15,7 +15,7 @@ immediately.
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
-  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8l of
+  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8p of
   its author, the kernel of the next `vm-*` release. T-095 gives the history
   of each candidate and what podos still owes. Keep `HOLD` until the author's
   side gives its word.
@@ -111,7 +111,7 @@ issue addressed to podos, with its state and who owes what.
    amend #5 for each sibling answer.
 2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
    grows, and the host runs dry. Do not publish run 50027298477 or 50068165703.
-   The author makes the next version. Then make a new candidate with `vm.yml`,
+   Candidate 8p has the cures. Make a new candidate with `vm.yml`,
    with `kernel_sha256`. When the
    author's side gives its word: remove `HOLD`, push, and run `vm.yml` with
    `publish_run` and `sums_sha256` of the new candidate

@@ -7249,11 +7249,10 @@ Guest programs and the guest kernel are not protected from each other.
 
 Steps 1 to 4 are done. Step 5 waits. The state:
 
-* `inproc/` holds candidate 8l on patch 0049 (tree
-  `e404b7b399b093253de234921400e93e728cddf0`). SHA-256 of `linux`:
-  `e8ead32c4f727280ce40bb532a9a548c88bf0885e3d31ce70082736e69fe13ad`.
-  It is 8g with cures for two faults below, and a log buffer of 256 KiB.
-  It is withdrawn too: see the fork fault below. The author makes a new one.
+* `inproc/` holds candidate 8p on patch 0049 (tree
+  `cd07b3face64e64a760104a892d6f0948a4b2a81`). SHA-256 of `linux`:
+  `1e81108d072e1b363bdf9c53c805dc060bb3d537a660caaada696fecaa8be56d`.
+  It is 8g with cures for the three faults below, and a log buffer of 256 KiB.
 * `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
   the word of the author's side.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
@@ -7332,10 +7331,25 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   too high: a program of 1,200 MiB forked, the child wrote to all of it, and
   the guard ended nobody in 3 of 5 rounds (the mark went from 1,395 to 2,595
   MiB). When a child ends, the number is too low: the guard ended a large
-  program that had not grown in 1 of 4 rounds. 8g has the same code. A cure
-  in test makes an exact look before the mark when the host has less than two
-  times its reserve: 9 of 9 and 4 of 4 rounds are right. The author also saw a
-  storm of 20,000 processes run the host dry with 8l.
+  program that had not grown in 1 of 4 rounds. 8g has the same code. The
+  author also saw a storm of 20,000 processes run the host dry with 8l: there
+  the quick number was 42,021 MiB and the exact one 15,099.
+* Version 8p: a mark comes only from an exact look, or from a sum that is near
+  the last one when little was forked since. Near the line and below it an
+  exact look comes after 4 times its cost, and who grows waits for it. Only the
+  thread of the guard writes what the guard reads. A reader of `/proc/meminfo`
+  makes a sum of its own, not older than 0.1 s or 4 times its cost.
+  A small forked program is read for its exact number in a sample of 256, always
+  the same ones.
+
+  Rounds without swap, 1,000 MiB left on the host, with 0, 2 and 50 reads of
+  `/proc/meminfo` in a second and with earlyoom: a program that takes memory
+  between the steps of the clock, 4 of 4 right (654 to 666 MiB at the lowest);
+  a child that writes after a fork, 8 of 8 (666 to 714 MiB); short-lived
+  children while somebody outside takes the memory, 6 of 6 end nobody; 21
+  workers beside a fast program, 4 of 4; 600 children of mixed size of which 20
+  change in a second, 3 of 3 end nobody, and the exact number is at most 117 MiB
+  from the truth.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7343,8 +7357,7 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. The next version of the author, with a mark from exact looks only. Read it,
-   and run all rounds without swap. CI must give the same SHA-256 of `linux`.
+1. CI must give the same SHA-256 of `linux` for 8p.
 2. A new run of `vm.yml` makes the candidate of the release with it. Its
    checks must pass.
 3. The release, on the word of the author's side: the same SHA-256 from the
@@ -7465,7 +7478,7 @@ kernels/linux/build.sh uml-smp all
 
 # T-098: A guest can end a program while its free memory goes back to the host
 
-**Source:** A boot check of `uml-inproc`, 2026-12-17
+**Source:** A boot check of `uml-inproc`, 2026-12-17 (GitHub #66)
 **Category:** defect
 **Milestone:** M1
 **Priority:** P2

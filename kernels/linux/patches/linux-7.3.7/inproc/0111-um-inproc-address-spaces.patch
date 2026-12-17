@@ -6,8 +6,8 @@ um_tlb_sync() brings the host mappings up to date before a guest page is
 freed.
 ---
  arch/um/inproc/futex.c |   83 +++
- arch/um/inproc/mm.c    | 1195 ++++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 1278 insertions(+)
+ arch/um/inproc/mm.c    | 1196 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 1279 insertions(+)
 
 diff --git a/arch/um/inproc/futex.c b/arch/um/inproc/futex.c
 new file mode 100644
@@ -100,10 +100,10 @@ index 0000000000000000000000000000000000000000..ec2480dd4878fd1ca4544fc9a1783bc8
 +}
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8f45c4e7e9a8f7c46d50d0d84af4a1bee86eb75
+index 0000000000000000000000000000000000000000..20ecee7983c0a00e5828bc748d99d170adb834f2
 --- /dev/null
 +++ b/arch/um/inproc/mm.c
-@@ -0,0 +1,1195 @@
+@@ -0,0 +1,1196 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Address spaces of CONFIG_UML_INPROC.
@@ -181,6 +181,7 @@ index 0000000000000000000000000000000000000000..e8f45c4e7e9a8f7c46d50d0d84af4a1b
 +		return PTR_ERR(hp);
 +	mm->context.hp = hp;
 +	mm->context.at_mark = READ_ONCE(oldmm->context.at_mark);	/* it has what its parent has */
++	atomic_long_add(READ_ONCE(oldmm->context.pages), &um_forked_pages);
 +	return 0;
 +}
 +

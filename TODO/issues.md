@@ -54,6 +54,9 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | closed (the next release carries the assets) | T-089 |
 | #48 | report | Checked cold-start profiles for session tooling and distribution development | open | T-090 |
 | #63 | coord | COORD-017: pod-todo takes the tag vm-DATE-SHA for a numbered release (to podcrates) | open | |
+| #64 | report | vm-state save: let the caller limit how long the machine stands still | open | T-088 |
+| #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | open | T-088, T-091 |
+| #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | open | T-098 |
 
 #49 to #62 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),
