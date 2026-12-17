@@ -7200,7 +7200,11 @@ login text, an OOM score of 0 for the sessions of systemd, `mount -t hostfs`
 over 9p where the kernel has no hostfs, and a passt that runs where the host
 refuses seccomp filters (only with `--no-namespaces`).
 
-Left: step 4, which waits for T-095.
+Left: step 4, which waits for T-095. For the release after it: a drop-in for
+`docker.service` with `OOMScoreAdjust=0` in the image, and a check in
+`vm/boot/guest.sh`. BuildKit gives each step of `docker build` the score of
+`dockerd`, -500, and the guard of `uml-inproc` can then end smaller programs
+first (measured 2026-12-17: `docker run` and `podman build` have 0).
 
 ## Prove
 
