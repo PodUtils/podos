@@ -7252,7 +7252,8 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 * `inproc/` holds candidate 8l on patch 0049 (tree
   `e404b7b399b093253de234921400e93e728cddf0`). SHA-256 of `linux`:
   `e8ead32c4f727280ce40bb532a9a548c88bf0885e3d31ce70082736e69fe13ad`.
-  It is 8g with cures for the two faults below, and a log buffer of 256 KiB.
+  It is 8g with cures for two faults below, and a log buffer of 256 KiB.
+  It is withdrawn too: see the fork fault below. The author makes a new one.
 * `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
   the word of the author's side.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
@@ -7325,6 +7326,16 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
   A host with swap does not show the fault: the swap takes what the program
   writes. A test of a short host must run with `MemorySwapMax=0`.
+* Version 8l (`e8ead32c...`, run 50068165703, CI gives the same SHA-256) is
+  withdrawn. After a fork the quick number of a count has the shared memory
+  two times, until the next exact look. A mark for growth from this number is
+  too high: a program of 1,200 MiB forked, the child wrote to all of it, and
+  the guard ended nobody in 3 of 5 rounds (the mark went from 1,395 to 2,595
+  MiB). When a child ends, the number is too low: the guard ended a large
+  program that had not grown in 1 of 4 rounds. 8g has the same code. A cure
+  in test makes an exact look before the mark when the host has less than two
+  times its reserve: 9 of 9 and 4 of 4 rounds are right. The author also saw a
+  storm of 20,000 processes run the host dry with 8l.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7332,8 +7343,9 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. CI must give the same SHA-256 of `linux` for 8l.
-2. A new run of `vm.yml` makes the candidate of the release with 8l. Its
+1. The next version of the author, with a mark from exact looks only. Read it,
+   and run all rounds without swap. CI must give the same SHA-256 of `linux`.
+2. A new run of `vm.yml` makes the candidate of the release with it. Its
    checks must pass.
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, remove `HOLD`, then publish the files of the
@@ -7449,4 +7461,41 @@ With the kernel `uml-smp` Docker cannot make a network with IPv6:
 
 ```sh
 kernels/linux/build.sh uml-smp all
+```
+
+# T-098: A guest can end a program while its free memory goes back to the host
+
+**Source:** A boot check of `uml-inproc`, 2026-12-17
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The check `stopgo` fills nearly all free memory of a guest with `mem=1G`. One
+time the OOM killer of the guest ended the test, with 16 MiB free, although
+the same test fits in all other runs. The report accounts for all pages but
+some 137 MiB.
+
+## Premise
+
+Read, not shown: free page reporting takes up to 32 blocks of 2 or 4 MiB from
+the free lists (`PAGE_REPORTING_CAPACITY`), and gives them back when the host
+has punched the holes. Until then no one can allocate these up to 128 MiB, and
+the allocator does not wait for them. The check stops all processes of the
+guest for 30 ms at a time, which makes that time longer.
+
+## Approach
+
+1. Count how often the check fails in a loop.
+2. Show the cause: the number of pages in a report at the time of the OOM.
+3. Make the report smaller when less than, for example, 256 MiB are free, or
+   let the OOM killer wait for a report that is on its way.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # stopgo passes 50 times
 ```

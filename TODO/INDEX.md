@@ -28,7 +28,7 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**97 entries: 13 open, 10 partial, 0 blocked, 74 done.**
+**98 entries: 14 open, 10 partial, 0 blocked, 74 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
@@ -137,3 +137,4 @@ There is no `XL`: split larger work into two entries.
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
 | [T-097](core.md) | P2 | S | M1 | defect | open | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
+| [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |

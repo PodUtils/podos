@@ -10,8 +10,8 @@ immediately.
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
   `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
   kernel `uml-smp`. Run 50027298477 (commit `0f2b899`) built
-  a candidate of the next one, with `uml-inproc` 8g (T-094, T-095). It is
-  withdrawn: do not publish it. A tag
+  a candidate of the next one, with `uml-inproc` 8g (T-094, T-095), and run
+  50068165703 one with 8l. Both are withdrawn: do not publish them. A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
@@ -109,9 +109,10 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: candidate 8l is the next one for the release. Candidate 8g has a
-   fault: a reader of `/proc/meminfo` in the guest can make the host run dry.
-   Do not publish run 50027298477. Make a new candidate with `vm.yml`. When the
+2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
+   grows, and the host runs dry. Do not publish run 50027298477 or 50068165703.
+   The author makes the next version. Then make a new candidate with `vm.yml`,
+   with `kernel_sha256`. When the
    author's side gives its word: remove `HOLD`, push, and run `vm.yml` with
    `publish_run` and `sums_sha256` of the new candidate
    (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
