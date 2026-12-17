@@ -77,13 +77,21 @@ fi
 # depends on where the break of the program lies: so one boot where the kernel
 # switches off the random addresses of the host, and one where the host refuses.
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/noperso" "$here/noperso.c" && chmod 755 "$dir/noperso"
-printf '%s\n' vdso "fill 5" "guestpages 4" "cowprot 4" >"$dir/root/checks"
+cp "$here/rseq-look.py" "$dir/" && chmod 644 "$dir/rseq-look.py"
+printf '%s\n' vdso "fill 7" "guestpages 4" "cowprot 4" >"$dir/root/checks"
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/stopgo.cpio.gz"
 for how in env "$dir/noperso"; do
 	log="$dir/stopgo-${how##*/}.log" rc=0 n=0
 	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$how" "$dir/linux" mem=1G ncpus=2 \
 		initrd="$dir/stopgo.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=stopgo panic=-1 </dev/null >"$log" 2>&1 &
-	k=$!
+	k=$! look=""
+	sleep 2
+	# GLIBC_TUNABLES is not set here on purpose: the kernel itself must give
+	# the area of each thread back to the host (vm/README.md, "Use").
+	if [ "${how##*/}" = env ] && kill -0 "$k" 2>/dev/null; then
+		look="$("${as[@]}" python3 -I "$dir/rseq-look.py" "$dir/linux")" || { pkill -KILL -f "^$dir/linux " || true; fail "rseq: ${look:-no thread could be asked}"; }
+		echo "boot check $target: rseq: $look"
+	fi
 	while sleep 0.15 && kill -0 "$k" 2>/dev/null; do
 		pkill -STOP -f "^$dir/linux " && n=$((n + 1)) || true
 		sleep 0.03

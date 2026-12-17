@@ -25,6 +25,7 @@ int inproc_check(const char *line)	// the target is x86_64 only
 }
 #else
 #include <asm/prctl.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <pthread.h>
@@ -291,6 +292,7 @@ static int fill(int secs)
 	static unsigned long w[512];
 	struct sysinfo si;
 	unsigned long n, bad = 0, first = 0;
+	ssize_t r;
 	int fd;
 
 	mkdir("/fill", 0755);
@@ -301,8 +303,14 @@ static int fill(int secs)
 	for (unsigned long p = 0; p < n; p++) {
 		for (int i = 0; i < 512; i++)
 			w[i] = ~(p << 12 | (unsigned long)i);
-		if (write(fd, w, 4096) != 4096)
+		if ((r = write(fd, w, 4096)) != 4096) {
+			int e = r < 0 ? errno : 0;
+
+			sysinfo(&si);
+			printf("podos-boot: fill: page %lu of %lu: write gave %zd (%s), %lu MiB free\n", p, n, r, strerror(e),
+			       si.freeram >> 20);
 			return 1;
+		}
 	}
 	for (time_t end = time(0) + secs; time(0) < end;)
 		usleep(1000);

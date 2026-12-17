@@ -53,7 +53,8 @@ if grep -q GET "$w/http.log"; then die "the guest reached a server of the host";
 # UML without the in-process mode starts again by itself: then 0 is the end.
 if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then
 	stop reboot 10
-	start
+	# This life has no GLIBC_TUNABLES: people start the kernel without it too.
+	VM_ENV="" start
 	g 'grep -qx kept /root/kept && [ "$(hostname)" = vm-check ]' || die "the state after a reboot"
 	log "pass: reboot: the state stays"
 fi

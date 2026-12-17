@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: 0BSD
 # One VM as an ordinary process of this host, for the tests of vm/. Sourced,
 # with $w (its directory), $kernel and $passt set. VM_WRAP: a program that
-# starts the kernel (kernels/linux/boot/noperso.c).
+# starts the kernel (kernels/linux/boot/noperso.c). VM_ENV: its environment; by
+# default the C library registers no rseq area (vm/README.md, "Use").
 # shellcheck shell=bash disable=SC2154,SC2034 # The tests set and read these.
 cpus=${VM_CPUS:-$(($(nproc) > 4 ? 4 : $(nproc)))}
 what=${what:-vm check}
@@ -39,7 +40,7 @@ start() {
 	for _ in $(seq 100); do [ -S "$w/run/net.sock" ] && break; sleep 0.05; done
 	[ -S "$w/run/net.sock" ] || { cat "$w/passt.log" >&2; die "passt gave no socket"; }
 	# shellcheck disable=SC2086 # VM_WORDS is a list of words.
-	(cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
+	(cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_ENV-GLIBC_TUNABLES=glibc.pthread.rseq=0} ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
 		"ubd0=$w/disk" root=/dev/ubda rw rootflags=noinit_itable "uml_dir=$w/run" umid=vm con0=null,fd:1 con=null \
 		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs=$w" podos.hostseed=/seed ${VM_WORDS:-}) \
 		>>"$w/console" 2>&1 </dev/null &

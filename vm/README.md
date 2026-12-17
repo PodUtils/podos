@@ -23,12 +23,17 @@ names do not change: a consumer pins a tag and the sums.
 zstd -d --long=27 ubuntu-vm-amd64.ext4.zst -o disk && truncate -s 100G disk && e2fsck -fp disk; resize2fs disk
 passt-linux-amd64 -f -s net.sock --seqpacket --no-namespaces --fence -4 -a 192.168.127.2 -n 255.255.255.0 \
   -g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t 127.0.0.1/2022:22 &
-uml-smp-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
+GLIBC_TUNABLES=glibc.pthread.rseq=0 uml-inproc-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
   vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs=$PWD podos.hostseed=/seed
 ssh -p 2022 agent@127.0.0.1
 ```
 
 `seed/authorized_keys` must hold a key: the image has no password and no key.
+
+`uml-smp-linux` starts in the same way. `GLIBC_TUNABLES` is for `uml-inproc-linux`:
+the C library in it then registers no `rseq` area with the host. The kernel gives
+such an area back by itself, so this is a second guard. The guest does not see the
+variable.
 
 ## The network program (`vm/passt/`)
 

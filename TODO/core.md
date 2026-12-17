@@ -7270,10 +7270,16 @@ in candidate 5:
 * The first page of guest memory is the storage of the first host thread, so a
   stop of the processes damages it or ends the machine.
 * Each thread gave up its rseq area with a length of 32 bytes. A host with a 7.x
-  kernel names 33 and refuses that: forked processes and then the machine ended
-  with SIGSEGV on the runner of CI (7.0.0-1020-azure, run 49922220417). Patch
-  `0118`, on top of candidate 5, passes there (run 49926457647). The kernel of
-  that run and of a Debian 13 host is the same file, `8c89b444...`.
+  kernel names 33 and refuses that, so forked processes and then the machine
+  ended with SIGSEGV (the runner of CI, 7.0.0-1020-azure). On a host with Linux
+  7.3.7, candidate 5 passes 1 of 25 starts and 20 of its 28 threads keep an
+  area; with patch `0118` it is 25 of 25 and none. 54 of 54 runs pass on the
+  runner. The kernel is the same file in CI and on a Debian 13 host,
+  `8c89b444...`.
+  With `0118`, each host prints "the host keeps the rseq area of a thread" some
+  ten times at the start. This is false: the C library registers no later
+  thread once the first one has given up its area, so there is nothing to give
+  back. Correct the text after the first release.
 * A host that refuses `personality(ADDR_NO_RANDOMIZE)` and puts its vDSO into
   the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
   and `uml-smp` have no such fault in 36 starts.

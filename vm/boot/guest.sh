@@ -16,6 +16,8 @@ s=$(systemctl is-system-running)
 [ "$(id -u agent)" = 1000 ] && ok "agent is uid 1000" || bad agent
 t "the notice at login" sh -c 'run-parts /etc/update-motd.d | grep -q "h [0-9]*m left"'
 t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -p MainPID --value tailscaled)/oom_score_adj"
+t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -qx "DefaultOOMScoreAdjust=0"'
+t "no variable of the host" sh -c '! tr "\0" "\n" </proc/1/environ | grep TUNABLES'
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
 t "root mounted with discard" sh -c 'findmnt -no OPTIONS / | grep discard'
 t "DNS of the host" getent ahosts localhost
