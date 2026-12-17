@@ -35,6 +35,16 @@ the C library in it then registers no `rseq` area with the host. The kernel give
 such an area back by itself, so this is a second guard. The guest does not see the
 variable.
 
+On a host with a slow disk (some 10 MB/s), add these words to the command line:
+
+```text
+sysctl.vm.dirty_bytes=209715200 sysctl.vm.dirty_background_bytes=52428800
+```
+
+Without them, one program that writes a gigabyte makes all others wait until it is
+on the disk. Measured on a hosted notebook: a login fell from 16 s to half a
+second, `docker stop` from 30 s to 5 to 10 s. Builds took the same time.
+
 ## The network program (`vm/passt/`)
 
 passt turns the frames of the guest into sockets of the host. The patches of
