@@ -47,6 +47,9 @@ if [ "$(id -u)" = 0 ] && setpriv --reuid 1000 true 2>/dev/null; then
 	chmod 755 "$3" "$dir" && chown -R 1000:1000 "$dir"
 	as=(setpriv --reuid 1000 --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)
 fi
+# The state of a running machine can move only with the map of the changed
+# parts of its disk (ubd.dirty=, patch 0049; vm/STATE.md).
+[ "${#disk[@]}" = 0 ] || disk+=("ubd.dirty=$dir/run/dirty")
 "${as[@]}" python3 -I "$here/uml-net.py" bess "$dir/bess.sock" 10.53.0.1 "$timeout_s" 2>"$dir/peer.log" &
 peer=$!
 for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
@@ -70,6 +73,8 @@ if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | head -n 5 | 
 if [ "${#disk[@]}" -gt 0 ]; then
 	e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1 || { cat "$dir/e2fsck.txt" >&2; fail "e2fsck finds faults in the ext4 that the guest wrote"; }
 	echo "boot check $target: ext4rw: e2fsck of the host finds no fault"
+	[ -s "$dir/run/dirty" ] && grep -aq 'ubd.dirty: 64 parts of 1 MiB' "$dir/console.log" || fail "no map of ubd.dirty= (patch 0049): vm-state cannot save"
+	echo "boot check $target: ubd.dirty: the map has 64 parts"
 fi
 # stopgo (T-095): all processes of the guest stop and go on, many times, as
 # for a save of vm-state or in a container that its host freezes. A fault here

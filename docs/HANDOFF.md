@@ -109,8 +109,8 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: read candidate 8g, build it, run the round of T-095 with it on a
-   host with Linux 7.3.7 and `/dev/shm` with `huge=always` (8e passes there,
+2. T-095: read candidate 8h, build it, run the round of T-095 with it on a
+   host with Linux 7.3.7 and `/dev/shm` with `huge=always` (8g passes there,
    8f passes on 6.12 and 6.18), then compare `HZ=250` with `HZ=100` (for the
    release after). When the author's side
    gives its word: apply the series to a kernel tree, cut it with

@@ -48,7 +48,7 @@ each sibling issue addressed to podos, with its state.
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
 2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Next: the review of
-   candidate 8g, its checks on a host with Linux 7.3.7 and `huge=always`, then
+   candidate 8h, its checks on a host with Linux 7.3.7 and `huge=always`, then
    the release on the word of the author's side; `HZ=250` after it.
 3. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).

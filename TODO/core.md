@@ -7195,7 +7195,9 @@ of `podos-20261216-ad0aa94`. Its `root.tar` and `vm-state` have the same bytes
 as a build on a Debian 13 host; the ext4 differs only by the version of
 `mke2fs`. `main` has more image changes for the next release: `vm-seed` shows
 the end time of the machine and waits for the address of tailscaled, the
-login text, and an OOM score of 0 for the sessions of systemd.
+login text, an OOM score of 0 for the sessions of systemd, `mount -t hostfs`
+over 9p where the kernel has no hostfs, and a passt that runs where the host
+refuses seccomp filters (only with `--no-namespaces`).
 
 Left: step 4, which waits for T-095.
 
@@ -7252,7 +7254,8 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   length, the stack of another task (`stacks`), the vDSO place on a host
   without `personality()`, memory that stays within its limit after an hour
   of use (`aged`), and a host that stays short of memory (`short`, with
-  `um.host_low`). Each failed on an earlier candidate.
+  `um.host_low`). Each failed on an earlier candidate. It also checks that
+  `ubd.dirty=` gives a map (patch 0049), which `vm-state` needs.
 * Candidate 8 (the guard of the memory counts what the host holds; its rules
   are in `BEHAVIOURS.md` of the author's tree) is in review. Version 8d
   passes `aged` and `short` on a host with Linux 6.12, 12 GB and `/dev/shm`
@@ -7276,9 +7279,19 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   passes on hosts with Linux 6.12.122 and 6.18.68, with the same `/dev/shm`.
   The image of `main` (run 49998756494) boots, starts again, powers off and
   restores its state with it.
-* Version 8g is in work at its author: the OOM score of the guest sets that
-  of the host, the trim runs each second when the host is short, and the
-  guard ends the program that grew, not the largest one.
+* Version 8g: the OOM score of the guest sets that of the host, the trim runs
+  each second when the host is short, and the guard ends the program that
+  grew, not the largest one. The first 8g ended a small service first when a
+  program grew after a fork (3 of 4 runs): the count of a process does not
+  show that growth. It is withdrawn. In the second one (tree
+  `30c906789ebd5886bca40751eb79697733e2933b`, `linux` `756bdcef...`) growth
+  decides only when it explains a quarter of the shortage, else the size. It
+  passes the round on Linux 7.3.7, the checks of the image, the fork case
+  (7 of 7) and the case of a server with an OOM score of -500 that grows (10
+  of 10; 8f ended 9 others first). Its author saw that last case fail in 1 of
+  4 runs, when a program of the guest reads `/proc/meminfo` all the time.
+* Version 8h is in test at its author: the mark of each program moves with
+  the mark of the guard.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7286,9 +7299,9 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. Read the difference of 8g to 8f, build it, and compare the tree and the
-   SHA-256 with its author.
-2. Run the same round with 8g on a host with Linux 7.3.7 and `/dev/shm`
+1. Read the difference of 8h to 8g, build it, and compare the tree and the
+   SHA-256 with its author. 8g stays the kernel of the release if 8h fails.
+2. Run the same round with it on a host with Linux 7.3.7 and `/dev/shm`
    mounted with `huge=always`, then `vm/boot/check.sh` and
    `vm/state/check.sh` with the image of `main`.
 3. The release, on the word of the author's side: the same SHA-256 from the
