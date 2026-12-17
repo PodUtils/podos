@@ -7263,8 +7263,22 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   from an earlier shortage, so a later growth ends a program without waiting;
   rule 2a gives no free pieces back when the cold cache is below 256 MiB.
 * Version 8e (the main process drops its mapping of guest memory; programs
-  get an OOM score of 500, init and the main process 0 to 100) is not
-  reviewed.
+  get an OOM score of 500, init and the main process 0 to 100) is read:
+  the reading found no race and no loss of data. A host with Linux 7.3.7, 8 GB, 4 CPUs and
+  `/dev/shm` with `huge=always` passes the whole round: `aged` holds at most
+  1,010 of 1,088 MiB, `short` ends nobody, 8 rounds with 650 MiB available
+  end nobody, a machine started then lives in 4 of 4 starts, and of a program
+  of 2,000 MiB and its neighbours only that program ends. The trim has no
+  cost that three pairs of runs can show.
+* Version 8f closes the open points of 8d. Its tree
+  (`60992bb171cd426b2a34abfdef28199869e1a12a`) and the SHA-256 of `linux`
+  (`37815d65...`) are the same from its author and from podos. The round
+  passes on hosts with Linux 6.12.122 and 6.18.68, with the same `/dev/shm`.
+  The image of `main` (run 49998756494) boots, starts again, powers off and
+  restores its state with it.
+* Version 8g is in work at its author: the OOM score of the guest sets that
+  of the host, the trim runs each second when the host is short, and the
+  guard ends the program that grew, not the largest one.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7272,12 +7286,11 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. Read the trim of 8e: what the kernel touches again and what that costs,
-   a race with a guest CPU that uses such a page, a trim while the guard
-   needs the pages.
-2. Run `check-inproc.sh`, the host-short case and the start under shortage on
-   a host with Linux 7.3.7 and `/dev/shm` mounted with `huge=always`, as on
-   Colab.
+1. Read the difference of 8g to 8f, build it, and compare the tree and the
+   SHA-256 with its author.
+2. Run the same round with 8g on a host with Linux 7.3.7 and `/dev/shm`
+   mounted with `huge=always`, then `vm/boot/check.sh` and
+   `vm/state/check.sh` with the image of `main`.
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, `vm/boot/check.sh`, remove `HOLD`, then
    `gh workflow run vm.yml -f release=true -f kernel_sha256=SUM`.

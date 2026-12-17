@@ -9,7 +9,8 @@ immediately.
   that is an ordinary process of a host with no KVM, no root and no
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
   `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
-  kernel `uml-smp`. `main` has image changes for the next one (T-094). A tag
+  kernel `uml-smp`. `main` has image changes for the next one (T-094): run
+  49998756494 built and checked them with no release. A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
@@ -108,9 +109,10 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: read the trim of candidate 8e, run the checks of `uml-inproc` on a
-   host with Linux 7.3.7 and `/dev/shm` with `huge=always`, then compare
-   `HZ=250` with `HZ=100` (for the release after). When the author's side
+2. T-095: read candidate 8g, build it, run the round of T-095 with it on a
+   host with Linux 7.3.7 and `/dev/shm` with `huge=always` (8e passes there,
+   8f passes on 6.12 and 6.18), then compare `HZ=250` with `HZ=100` (for the
+   release after). When the author's side
    gives its word: apply the series to a kernel tree, cut it with
    `kernels/linux/inproc-split.py`, run `build.sh uml-inproc all` and
    `vm/boot/check.sh`, remove `HOLD`, and dispatch `vm.yml` with `release`
