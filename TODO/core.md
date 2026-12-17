@@ -7320,6 +7320,15 @@ Left, in this order:
      idle program of 500 MiB first (8 of 8 rounds with 8g).
    * A step of `docker build` has the score -500 of `dockerd`. The score must
      count in proportion to what a program has.
+   * After a kill for the host, the first look below the line ends the next
+     program, also for 9 MiB. The guard must try to take memory back before
+     each further kill.
+   * Measured again on 2026-12-17 with the counters of the kernel, 8g, the
+     files of run 50027298477. `docker build` with the score 0 and -500: 5 of 5
+     and 5 of 5 ended only the build step. `cow.sh` and `prot.sh`: 6 of 6. With
+     a reader of `/proc/meminfo` 50 times in a second: 3 of 6 ended the right
+     program, 3 ended nobody, and the host kept 446 MiB or more. A program that wants
+     2,500 MiB of 1,000: 6 of 6 right, the host kept 389 MiB or more.
    * `LOG_BUF_SHIFT` is 14: `dmesg` holds only the last one or two reports of
      an ended program. Make it 17. Until then a test must count with
      `programs ended` in `/proc/inproc_memory` or with the console.
