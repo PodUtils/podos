@@ -88,6 +88,9 @@ these bytes.
   `seed`). With a UML kernel it changes nothing.
 * Docker asks `mirror.gcr.io` before Docker Hub (`/etc/docker/daemon.json`).
 * No unattended upgrade and no package timer runs.
+* No earlyoom and no systemd-oomd, and `audit.sh` refuses them. `MemAvailable`
+  of the guest is what the host has left. When others on the host take it, such
+  a program ends one program of the guest after the other and gets nothing.
 
 `vm/image/audit.sh` stops the build when the root holds an SSH key, a
 machine id, a password, a log, a token, a tailnet address, or state of

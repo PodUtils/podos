@@ -25,6 +25,13 @@ for p in etc/ssh/ssh_host_* root/.ssh/* home/*/.ssh/* var/lib/tailscale/* var/li
 	etc/iscsi/initiatorname.iscsi; do
 	{ [ ! -e "$p" ] && [ ! -L "$p" ]; } || bad "/$p exists"
 done
+# An ender of programs looks at MemAvailable. In this VM that is what the host
+# has left, so it ends one program after the other for memory of others.
+for p in earlyoom systemd-oomd nohang oomd rclone; do
+	r=$(find usr etc opt -xdev \( -name "$p" -o -name "$p.service" \) 2>/dev/null | head -n 1)
+	[ -z "$r" ] || bad "/$r: $p does not belong in this image"
+done
+[ "$(stat -c '%a %u %g %F' usr/sbin/mount.hostfs 2>&1)" = "755 0 0 regular file" ] || bad "/usr/sbin/mount.hostfs is not a program of root with mode 755"
 [ ! -s etc/machine-id ] || bad "/etc/machine-id is set"
 [ "$(cat etc/hostname)" = ubuntu-vm ] || bad "/etc/hostname is $(cat etc/hostname)"
 [ "$(readlink etc/resolv.conf)" = ../run/systemd/resolve/stub-resolv.conf ] || bad "/etc/resolv.conf is of the build host"

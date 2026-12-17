@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**96 entries: 12 open, 10 partial, 0 blocked, 74 done.**
+**97 entries: 13 open, 10 partial, 0 blocked, 74 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 3 | 0 | 28 | 31 |
-| P2 | 3 | 5 | 0 | 35 | 43 |
+| P2 | 4 | 5 | 0 | 35 | 44 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| **All** | 12 | 10 | 0 | 74 | 96 |
+| **All** | 13 | 10 | 0 | 74 | 97 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -136,3 +136,4 @@ There is no `XL`: split larger work into two entries.
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
+| [T-097](core.md) | P2 | S | M1 | defect | open | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |

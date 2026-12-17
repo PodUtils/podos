@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 96 entries: 12 open, 10 partial, 0 blocked, 74 done.
+`TODO/INDEX.md` holds 97 entries: 13 open, 10 partial, 0 blocked, 74 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -86,6 +86,8 @@ each sibling issue addressed to podos, with its state.
 22. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
+23. T-097 (P2, M1): IPv6 NAT in `uml` and `uml-smp`. Do it after the `vm-*`
+    release: it changes a configuration that `uml-inproc` shares.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

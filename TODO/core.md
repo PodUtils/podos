@@ -6922,8 +6922,9 @@ Steps 1 to 3 and 6 are done, and step 7 for `uml-smp`: the release
 files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
-Left: step 4 (with the fields of T-085), step 5, and step 7 on two runtimes
-of Colab, also with `uml-inproc` when T-095 is released.
+Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
+of Colab, also with `uml-inproc` when T-095 is released, and GitHub #64: a
+limit for the time that the machine stands still (`save --still MS`).
 
 ## Prove
 
@@ -7366,3 +7367,36 @@ kernels/linux/build.sh uml-smp all   # tlbsmp and unmap2 pass
 ## Done
 
 2026-12-16, release `podos-20261216-ad0aa94` (run 49869377304): `unmap2` and `tlbsmp` pass: no range stays readable, no memory is lost.
+
+# T-097: uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6
+
+**Source:** The operator's side, 2026-12-17 (a VM of `vm/` on `uml-smp`)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+With the kernel `uml-smp` Docker cannot make a network with IPv6:
+`ip6tables: No chain/target/match by that name`. `uml-inproc` can.
+
+## Premise
+
+`vm.config`, which only `uml-inproc` has, sets the options `IP6_NF_*`.
+`netfilter.config`, which each guest kernel has, sets none of them.
+
+## Approach
+
+1. Find the options of `vm.config` that `ip6tables -t nat` with MASQUERADE
+   needs, and move them to `netfilter.config`.
+2. `uml-inproc` must keep its configuration: compare its `config` before and
+   after.
+3. The boot check of `uml` and `uml-smp` makes a MASQUERADE rule for IPv6.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all
+```

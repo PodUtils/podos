@@ -203,6 +203,31 @@ release of the old commit fails the same way. The step stops at once in
 that case. For another fault it tries again up to 6 times, and when an
 earlier try made the release, it uploads the missing assets.
 
+### A candidate of vm.yml
+
+A `vm-*` release can publish files that people have tested before, with no
+second build:
+
+1. `gh workflow run vm.yml -f candidate=true -f kernel_sha256=SUM` builds,
+   checks and signs all files, also `uml-inproc` while its target has `HOLD`.
+   It publishes nothing. The artifact `assets` of the run holds the files of
+   the release. The log of its job `assets` ends with the SHA-256 of
+   `SHA256SUMS`.
+2. Test these files.
+3. Remove `HOLD`, then run `gh workflow run vm.yml -f publish_run=RUN -f
+   sums_sha256=SUM`. It builds nothing. It stops when the run did not pass, when
+   one file differs, when the signature does not name the commit of that run,
+   or when the kernel is still on hold. The tag is at the commit of that run.
+
+Push no change of `.github/workflows` between the steps 1 and 3: GitHub then
+refuses the tag (see above). The artifacts of a run stay 90 days.
+
+A signature says which commit built a file. Only a release says that it is for
+use.
+
+Delete no `vm-*` release that has an image: a saved machine needs the exact
+image that it was made from (`vm/STATE.md`).
+
 ## A test machine of the fleet
 
 A test machine is a throwaway Debian 13 x86_64 container or VM of the
