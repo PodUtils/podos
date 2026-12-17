@@ -137,6 +137,20 @@ if [ "${#disk[@]}" -gt 0 ]; then
 	echo "boot check $target: aged: mem=1G, $took"
 	rm -f "$dir/aged.img"
 fi
+# short (T-095): the host has too little memory left all the time, because
+# somebody else has it (um.host_low: from how little on the host counts as short).
+# A guest that has little loses nobody, and one that has ended a large program goes
+# on: its guard once ended every program, and then the machine.
+printf '%s\n' "takes 100 6 live" "takes 750 1 any" "takes 100 4 live" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/short.cpio.gz"
+log="$dir/short.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=1G ncpus=2 um.host_low=1000000 \
+	initrd="$dir/short.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=short panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
+	grep -a 'takes:\|Killed process\|not syncing' "$log" | tail -n 12 | cut -c1-150 >&2
+	fail "short: exit $rc"
+fi
+echo "boot check $target: short: $(grep -a 'takes:' "$log" | sed 's/.*takes: //' | paste -sd';' | sed 's/;/; /g')"
 # No process of the guest outlives its kernel.
 sleep 1
 ! pgrep -f "^$dir/linux " >/dev/null || fail "a process of the guest is left"

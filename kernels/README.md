@@ -903,6 +903,7 @@ fault of this kernel that lost memory or ended the machine:
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `aged` | all that the machine takes from its host fits into `mem=`, also with its free memory in pieces of 64 KiB (`host-memory.py`) |
+| `short` | a host that stays short of memory: the guest loses no small program, and the machine goes on |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
 

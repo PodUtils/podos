@@ -7280,6 +7280,13 @@ Found before that, each with a check in `check-inproc.sh`, and fixed:
   the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
   and `uml-smp` have no such fault in 36 starts.
 
+Candidate 7 is not released: after an hour of use more than a GiB of free memory
+lies in pieces that do not go back to the host, and a small host ends programs
+(the check `aged`). The first candidate 8 cured this, but its guard ended every
+program and then the machine when somebody else held the memory of the host (the
+check `short`). The author writes the rules of the guard down first
+(`BEHAVIOURS.md` of his tree), then the code.
+
 For the release after the first:
 
 * A seal of a new memfd (`F_ADD_SEALS`) can give EBUSY under heavy memory

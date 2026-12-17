@@ -19,6 +19,8 @@
 //                 files of MB MiB are written in turns, and one is deleted);
 //                 then a program takes P MiB. The host looks whether the
 //                 machine stays within its mem= (host-memory.py)
+//   takes MB N K  N programs, one after the other, take MB MiB each. K is
+//                 "live" when none may be ended, or "any"
 //   fill S        nearly all free memory of the guest (a tmpfs file) keeps
 //                 its contents for S seconds, while the host stops and
 //                 continues the machine: no page is also used by the host
@@ -385,6 +387,29 @@ static int aged(const char *dev, int mb, int take_mb)
 	return st != 0;
 }
 
+static int takes(int mb, int n, const char *must)
+{
+	int ended = 0, st;
+
+	for (int i = 0; i < n; i++) {
+		pid_t k = fork();
+
+		if (!k) {
+			char *p = mmap(0, (size_t)mb << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+			for (long j = 0; p != MAP_FAILED && j < (long)mb << 20; j += 4096)
+				p[j] = 1;
+			usleep(300000);
+			_exit(0);
+		}
+		waitpid(k, &st, 0);
+		ended += st != 0;
+		usleep(300000);
+	}
+	printf("podos-boot: takes: %d of %d programs of %d MiB were ended\n", ended, n, mb);
+	return ended && !strcmp(must, "live");
+}
+
 static int fill(int secs)
 {
 	static unsigned long w[512];
@@ -444,6 +469,8 @@ int inproc_check(const char *line)
 			st = forkcow(a, b);
 		else if (sscanf(line, "aged %31s %d %d", dev, &a, &b) == 3)
 			st = aged(dev, a, b);
+		else if (sscanf(line, "takes %d %d %31s", &a, &b, dev) == 3)
+			st = takes(a, b, dev);
 		else if (!strncmp(line, "stacks", 6))
 			st = stacks();
 		else if (sscanf(line, "fill %d", &a) == 1)
