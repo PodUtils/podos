@@ -11,7 +11,8 @@ immediately.
   `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
   kernel `uml-smp`. Run 50027298477 (commit `0f2b899`) built
   a candidate of the next one, with `uml-inproc` 8g (T-094, T-095), and run
-  50068165703 one with 8l. Both are withdrawn: do not publish them. A tag
+  50068165703 one with 8l, and run 50099167645 one with 8p. All are withdrawn:
+  do not publish them. A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
@@ -110,11 +111,12 @@ issue addressed to podos, with its state and who owes what.
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
 2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
-   grows, and the host runs dry. Do not publish run 50027298477 or 50068165703.
-   Candidate 8p has the cures. Run 50099167645 (commit `e6707c0`) is the
-   candidate of the release, and its files are in test. When the
-   author's side gives its word: remove `HOLD`, push, and run
-   `gh workflow run vm.yml --ref main -f publish_run=50099167645 -f sums_sha256=f53a39b51609c1d9e74e60eafc1b7994aed50f3140f2d76788e48ef3925b7213`
+   grows, and the host runs dry. Candidate 8p can stand still for ever in a
+   storm of processes. Do not publish run 50027298477, 50068165703 or
+   50099167645. Candidate 8r has the cures and is in test. Make a new candidate
+   with `vm.yml`, with `kernel_sha256`. When the author's side gives its word:
+   remove `HOLD`, push, and run `vm.yml` with `publish_run` and `sums_sha256`
+   of that candidate
    (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
    of `.github/workflows`. After it, say in `kernels/README.md`,
    `vm/README.md`, `vm/STATE.md` and T-095 which release has the kernel. For a new version of
