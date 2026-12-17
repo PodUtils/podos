@@ -7303,11 +7303,13 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. Compare the SHA-256 of `linux` of 8g in CI (`kernels.yml` by name).
-2. `vm/boot/check.sh` and `vm/state/check.sh` with the image of `main`.
+1. Done: CI gives the same SHA-256 of `linux` (runs 50026242857 and
+   50027298477).
+2. Done: `vm/boot/check.sh` and `vm/state/check.sh` pass with the image of
+   `main` in run 50027298477, the candidate of the release.
 3. The release, on the word of the author's side: the same SHA-256 from the
-   author, podos and CI, `vm/boot/check.sh`, remove `HOLD`, then
-   `gh workflow run vm.yml -f release=true -f kernel_sha256=SUM`.
+   author, podos and CI, remove `HOLD`, then publish the files of the
+   candidate (`docs/HANDOFF.md`, Next steps 2).
 4. For the release after: the rule of 8i, where a reader can ask the guard for
    a new count (it must be at most 0.1 s old). Compare `HZ=250` with `HZ=100`. A seal of a new
    memfd (`F_ADD_SEALS`) can give EBUSY under pressure with 2 CPUs; one round

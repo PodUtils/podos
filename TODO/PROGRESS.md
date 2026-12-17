@@ -21,9 +21,9 @@ the current state only; git keeps the history.
 * `main` holds two patches more: 0049 (the map for `vm-state`, T-088) and 0050
   (a flush reaches the disk of the host, T-091).
 * `vm-20261216-726714d` is the newest release of `vm/` (T-094): an Ubuntu disk,
-  passt and `vm-state`. The kernel `uml-inproc` (T-095) is on hold: candidate 8
-  of its author is in review, and the release waits for the word of the
-  author's side.
+  passt and `vm-state`. The kernel `uml-inproc` (T-095) is on hold:
+  run 50027298477 built the candidate of its release, and the release waits for
+  the word of the author's side.
 * GitHub #25 lists the open issues of podos and the sibling issues
   addressed to podos. #2 and #31 close when podvm closes
   `PodUtils/podvm#717` and `#790`. #26 waits for
@@ -48,7 +48,8 @@ each sibling issue addressed to podos, with its state.
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
 2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Next: the
-   same SHA-256 of candidate 8g in CI, then the release on the word of the author's side; `HZ=250` after it.
+   release of run 50027298477 on the word of the author's side
+   (`docs/HANDOFF.md`); `HZ=250` after it.
 3. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 4. T-075 (P2, M2): docker.service does not finish its start under UML

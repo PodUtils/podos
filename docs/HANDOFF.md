@@ -9,8 +9,8 @@ immediately.
   that is an ordinary process of a host with no KVM, no root and no
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
   `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
-  kernel `uml-smp`. `main` has image changes for the next one (T-094): run
-  49998756494 built and checked them with no release. A tag
+  kernel `uml-smp`. Run 50027298477 (commit `0f2b899`) built
+  the candidate of the next one, with `uml-inproc` (T-094, T-095). A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
@@ -110,8 +110,13 @@ issue addressed to podos, with its state and who owes what.
    amend #5 for each sibling answer.
 2. T-095: candidate 8g is the kernel of the next release. It passes the
    round of T-095 on hosts with Linux 6.12, 6.18 and 7.3.7, and its series is
-   on `main`. When the author's side gives its word: remove `HOLD`, and
-   dispatch `vm.yml` with `release` and `kernel_sha256`. For a new version of
+   on `main`. CI gives the same SHA-256. Run 50027298477 is the candidate, and
+   its files are in test. When the author's side gives its word: remove `HOLD`,
+   push, and run
+   `gh workflow run vm.yml --ref main -f publish_run=50027298477 -f sums_sha256=95592ff72254082176d317727b029c5df32f14c1ed8a4e6896d80849b86b76f6`
+   (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
+   of `.github/workflows`. After it, say in `kernels/README.md`,
+   `vm/README.md`, `vm/STATE.md` and T-095 which release has the kernel. For a new version of
    the series: apply it to a kernel tree, cut it with
    `kernels/linux/inproc-split.py`, and run `build.sh uml-inproc all`. Then
    T-088 step 7 and #46: the state test on two
