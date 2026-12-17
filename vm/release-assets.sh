@@ -31,8 +31,9 @@ done
 	echo "* \`vm-state-linux-ARCH\`: saves the disk of a running machine as a directory, and restores it on another host (vm/STATE.md)."
 	echo
 	if [ -f "$out/uml-inproc-linux" ]; then
-		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It is new. ${KERNEL_STATE:-Its long run under load is still going: it is not marked as ready for use.}"
+		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It is new. It passes its checks on hosts with Linux 6.12, 6.18 and 7.3 (TODO/core.md, T-095). \`vm-state\` can save it while it runs."
 		echo "  Known: a program that seals a new memfd while memory is very short can get EBUSY. An old runc (1.1) then fails to start a container: start it again. The runc of this image does not do this."
+		echo "  Known: while the host is short of memory and a program of the guest reads /proc/meminfo some 50 times in a second, the kernel can end another program than the one that takes the memory."
 		echo "  Start it with \`GLIBC_TUNABLES=glibc.pthread.rseq=0\` in its environment (vm/README.md, Use)."
 		echo
 		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
