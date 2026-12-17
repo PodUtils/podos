@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1273 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1273 insertions(+)
+ arch/um/inproc/memory.c | 1301 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1301 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4764d4c87
+index 0000000000000000000000000000000000000000..de7eb5448ca729335a0d4c51561569d5d4243624
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1273 @@
+@@ -0,0 +1,1301 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -196,7 +196,7 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +
 +static struct um_look {
 +	struct mm_struct *mm;
-+	u64 ran;
++	u64 ran, stamp;
 +	int pid;
 +	u32 pages : 30, forked : 1, runs : 1;
 +} um_looks[UM_LOOK_MAX];
@@ -206,7 +206,12 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +static unsigned long um_limited_sum;	/* the anonymous guest pages of programs under a memory limit, by the last count */
 +
 +static unsigned long um_count_avail, um_count_guest;	/* when the last count began: what the host could give, what the guest used */
++/*
++ * The guard's own, written by no reader: when it counted last, and from where it reckons what has gone since. With a clock that
++ * each reader of /proc/meminfo set back, the guard of a guest with a monitor did not count, and did not see that programs grow.
++ */
 +static u64 um_counted;
++static unsigned long um_own_avail, um_own_guest;
 +static unsigned long um_memory_beat;			/* when the guard last did something */
 +
 +/*
@@ -286,21 +291,32 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +	return alone + (quick ? mult_frac(all, exact, quick) : all);
 +}
 +
-+/* How long all threads of a program have run, those that have ended with them, and is one of them running? Under RCU. */
++/*
++ * How long all threads of a program have run, with those that have ended, and may it have run since the last look? Under RCU.
++ * The time alone does not tell: sched_clock() goes in ticks here, and who takes 1 MiB and sleeps before the next tick has run for
++ * 0 ns, however often. So with it, in one number that only grows: how often they have left a CPU. Who is on one now runs; who is
++ * off by then has been counted. And when others than its threads use its memory (vfork, CLONE_VM), they may have: it counts as running.
++ */
 +static void um_ran(struct task_struct *p, struct um_look *l)
 +{
 +	struct task_struct *t;
 +
-+	l->ran = READ_ONCE(p->signal->sum_sched_runtime);
-+	for_each_thread(p, t) {
-+		l->ran += READ_ONCE(t->se.sum_exec_runtime);
++	l->runs = atomic_read(&p->mm->mm_users) > p->signal->nr_threads;
++	for_each_thread(p, t)
 +		if (READ_ONCE(t->on_cpu))
 +			l->runs = 1;
++	smp_rmb();
++	l->ran = READ_ONCE(p->signal->sum_sched_runtime);
++	l->stamp = READ_ONCE(p->signal->nvcsw) + READ_ONCE(p->signal->nivcsw);
++	for_each_thread(p, t) {
++		l->ran += READ_ONCE(t->se.sum_exec_runtime);
++		l->stamp += READ_ONCE(t->nvcsw) + READ_ONCE(t->nivcsw);
 +	}
++	l->stamp += l->ran;
 +}
 +
 +/* Does this program take memory? 1 MiB since the count from which it is reckoned: yes. 3 ms of a CPU without that: no. */
-+static void um_count_one(mm_context_t *c, u32 pages, u64 ran)
++static void um_count_one(mm_context_t *c, u32 pages, u64 ran, u64 stamp)
 +{
 +	if (!c->counted || pages + 1 >= c->counted + (SZ_1M >> PAGE_SHIFT))
 +		WRITE_ONCE(c->steady, false);
@@ -312,19 +328,23 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +	c->ran = ran;
 +out:
 +	c->pages = pages;
-+	c->seen = ran;
++	c->seen = stamp;
 +}
 +
 +static unsigned long um_host_low(void);
 +
++/*
++ * max_age 0: the guard, from um_memory_used() and um_memory_thread(); no other caller may. A reader's count makes the sum new, no
++ * more: clock, cost of a count, marks of the programs are the guard's. (One who waits for a CPU would make a count look dear.)
++ */
 +static unsigned long um_private_look(unsigned long max_age, bool want_exact)
 +{
 +	static DEFINE_MUTEX(lock);
 +	static int ended[320];
 +	struct task_struct *t;
-+	unsigned long n = 0, guest, limited = 0;
++	unsigned long n = 0, avail, guest, limited = 0;
 +	int i, nr = 0, more, left_out = 0;
-+	bool enough;
++	bool own = !max_age, enough;
 +	u64 start, now;
 +
 +	if (system_state < SYSTEM_SCHEDULING)	/* no clock yet, and no programs */
@@ -340,10 +360,9 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +
 +	start = ktime_get_ns();
 +	um_host_look();
-+	enough = um_host_avail >= um_host_low();
++	avail = READ_ONCE(um_host_avail);
++	enough = own && avail >= um_host_low();
 +	guest = um_guest_used();
-+	WRITE_ONCE(um_count_avail, um_host_avail);
-+	WRITE_ONCE(um_count_guest, guest);
 +	more = um_ended_pids(ended, ARRAY_SIZE(ended), true);
 +	for (i = 0; i < more; i++)
 +		um_looks[nr++] = (struct um_look){ .pid = ended[i] };
@@ -377,14 +396,14 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +	for (i = 0; i < nr; i++) {
 +		struct mm_struct *mm = um_looks[i].mm;
 +
-+		/* who has not run since the last count has what he had: of a crowd, most sleep or wait */
-+		if (mm && !um_looks[i].runs && mm->context.counted && mm->context.seen == um_looks[i].ran)
++		/* who has not run since the last count has what he had: of a crowd, most sleep or wait. A large one is looked at each time */
++		if (mm && !um_looks[i].runs && mm->context.counted && mm->context.pages < UM_LOOK_LARGE && mm->context.seen == um_looks[i].stamp)
 +			um_looks[i].pages = mm->context.pages;
 +		else
 +			um_looks[i].pages = min(um_pid_pages(um_looks[i].pid, false), (1UL << 30) - 1);
 +		n += um_looks[i].pages;
 +		if (mm) {
-+			um_count_one(&mm->context, um_looks[i].pages, um_looks[i].ran);
++			um_count_one(&mm->context, um_looks[i].pages, um_looks[i].ran, um_looks[i].stamp);
 +			if (enough)
 +				WRITE_ONCE(mm->context.at_mark, um_looks[i].pages + get_mm_counter(mm, MM_SWAPENTS));
 +			um_looks[i].mm = NULL;
@@ -398,8 +417,12 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +	if (left_out)		/* they have as much as the others */
 +		n += mult_frac(n, left_out, nr);
 +	now = ktime_get_ns();
-+	WRITE_ONCE(um_private_cost, now - start);
-+	WRITE_ONCE(um_counted, start);
++	if (own) {
++		um_private_cost = now - start;
++		um_counted = start;
++		um_own_avail = avail;
++		um_own_guest = guest;
++	}
 +
 +	/* for numbers that somebody reads not more than a twentieth of the time */
 +	if (n && (want_exact || now - um_exact_seen > max_t(u64, um_exact_cost * 20, NSEC_PER_SEC))) {
@@ -412,6 +435,8 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +		n = um_exact_sum + (n - um_exact_quick);
 +	else if (um_exact_quick)
 +		n = mult_frac(n, um_exact_sum, um_exact_quick);
++	WRITE_ONCE(um_count_avail, avail);	/* with the sum that it belongs to, not before */
++	WRITE_ONCE(um_count_guest, guest);
 +	WRITE_ONCE(um_private_sum, n);
 +	WRITE_ONCE(um_limited_sum, limited);
 +	WRITE_ONCE(um_private_seen, jiffies | 1);
@@ -1036,7 +1061,7 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +	current->flags |= PF_MEMALLOC;		/* it never waits for the memory that it is to make */
 +	while (!kthread_should_stop()) {
 +		unsigned long total = totalram_pages(), limit = total - total / 64, low = um_host_low();
-+		unsigned long over, lack, guest, grown, used, most, left, wait, age, got, progs;
++		unsigned long over, lack, guest, grown, took, used, most, left, wait, age, got, progs;
 +		bool count;
 +		u64 now;
 +
@@ -1076,10 +1101,13 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +		grown = um_grown(guest, true);
 +		used = guest + READ_ONCE(um_private_sum) + grown;
 +		most = guest + READ_ONCE(um_private_sum) + um_grown(guest, false);
-+		age = nsecs_to_jiffies(now - READ_ONCE(um_counted));
++		/* when to count: by what has gone since its own last count, whoever has read a number meanwhile */
++		took = um_own_avail - min(um_own_avail, um_host_avail);
++		took -= min(took, guest - min(guest, um_own_guest));
++		age = nsecs_to_jiffies(now - um_counted);
 +		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
-+			((most > limit || (um_host_avail < low && (grew || grown > low / 16))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
-+			grown > max(rest / 2, total / 512);
++			((most > limit || (um_host_avail < low && (grew || took > low / 16))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
++			took > max(rest / 2, total / 512);
 +		if (count) {
 +			/* what the programs take until the count is done */
 +			unsigned long soon = div64_u64((u64)speed * (um_private_cost + 2 * TICK_NSEC), NSEC_PER_SEC);
@@ -1249,7 +1277,7 @@ index 0000000000000000000000000000000000000000..212e5c7fdc8152d0ea1b27b9e20399d4
 +static int um_memory_show(struct seq_file *m, void *unused)
 +{
 +	seq_printf(m, "private memory of programs: %lu MiB, looked up in %llu us; largest total %lu of %lu MiB\n",
-+		   um_private_look(0, false) >> (20 - PAGE_SHIFT), um_private_cost / 1000, um_max_total >> (20 - PAGE_SHIFT),
++		   um_private_look(HZ / 10, false) >> (20 - PAGE_SHIFT), um_private_cost / 1000, um_max_total >> (20 - PAGE_SHIFT),
 +		   totalram_pages() >> (20 - PAGE_SHIFT));
 +	seq_printf(m, "shared after forks: the last exact look found %lu of %lu MiB, in %llu us\n",
 +		   um_exact_sum >> (20 - PAGE_SHIFT), um_exact_quick >> (20 - PAGE_SHIFT), um_exact_cost / 1000);

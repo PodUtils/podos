@@ -7249,10 +7249,10 @@ Guest programs and the guest kernel are not protected from each other.
 
 Steps 1 to 4 are done. Step 5 waits. The state:
 
-* `inproc/` holds candidate 8g (its second version) on patch 0049 (tree
-  `30c906789ebd5886bca40751eb79697733e2933b`). SHA-256 of `linux`:
-  `756bdcef76f89d5b376410828ce231aee4a5fe332c1ab8c39eeb6135026caff7`.
-  It is the kernel of the next release (the author's side, 2026-12-17).
+* `inproc/` holds candidate 8l on patch 0049 (tree
+  `e404b7b399b093253de234921400e93e728cddf0`). SHA-256 of `linux`:
+  `e8ead32c4f727280ce40bb532a9a548c88bf0885e3d31ce70082736e69fe13ad`.
+  It is 8g with cures for the two faults below, and a log buffer of 256 KiB.
 * `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
   the word of the author's side.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
@@ -7300,6 +7300,31 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   of `/proc/meminfo` gets its last sum. After a large program has ended this
   sum is old for 0.6 s, and earlyoom then ended an idle program and small
   services (5 of 6 rounds; 8g: 0 of 6).
+* Version 8g (`756bdcef...`, run 50027298477) is withdrawn. While a program
+  grew by less than some 100 MB in a second, the guard could miss it, and the
+  host ran dry. There were two causes:
+  1. Each reader of `/proc/meminfo` set the clock of the guard back. With one
+     read in a second or more, the guard did not count. Now only the guard
+     writes its clock, its start values and the marks of the programs. A
+     reader still gets a new sum.
+  2. A count used the old number again for a program whose run time was the
+     same. The clock of the scheduler has steps of 10 ms, so a program that
+     takes memory for a short time and sleeps has a run time of 0. Now the
+     count also looks at the context switches of each thread, and always
+     looks at a program of 16 MiB or more.
+
+  The test: the host has 1,000 MiB left and no swap, and a program of the
+  guest takes 2,500 MiB with 40 MB in a second.
+
+  | reads in a second | 8g: lowest on the host, end | 8l: lowest on the host, end |
+  | --- | --- | --- |
+  | 0 | 673 MiB, the guard ends the program | 669 to 673 MiB, the guard ends the program |
+  | 2 | 108 MiB, the guard ends the program | 666 to 674 MiB, the guard ends the program |
+  | 50 | below 47 MiB, the host ends a process | 667 to 672 MiB, the guard ends the program |
+  | 0, 2 and 50, aimed between the steps of the clock | not run; with cure 1 only, 223 MiB in 1 of 2 | 650 to 668 MiB, the guard ends the program (12 of 12) |
+
+  A host with swap does not show the fault: the swap takes what the program
+  writes. A test of a short host must run with `MemorySwapMax=0`.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7307,10 +7332,9 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. Done: CI gives the same SHA-256 of `linux` (runs 50026242857 and
-   50027298477).
-2. Done: `vm/boot/check.sh` and `vm/state/check.sh` pass with the image of
-   `main` in run 50027298477, the candidate of the release.
+1. CI must give the same SHA-256 of `linux` for 8l.
+2. A new run of `vm.yml` makes the candidate of the release with 8l. Its
+   checks must pass.
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, remove `HOLD`, then publish the files of the
    candidate (`docs/HANDOFF.md`, Next steps 2).
@@ -7327,11 +7351,13 @@ Left, in this order:
      files of run 50027298477. `docker build` with the score 0 and -500: 5 of 5
      and 5 of 5 ended only the build step. `cow.sh` and `prot.sh`: 6 of 6. With
      a reader of `/proc/meminfo` 50 times in a second: 3 of 6 ended the right
-     program, 3 ended nobody, and the host kept 446 MiB or more. A program that wants
-     2,500 MiB of 1,000: 6 of 6 right, the host kept 389 MiB or more.
-   * `LOG_BUF_SHIFT` is 14: `dmesg` holds only the last one or two reports of
-     an ended program. Make it 17. Until then a test must count with
-     `programs ended` in `/proc/inproc_memory` or with the console.
+     program, 3 ended nobody. This was the fault of 8g above. The host of these
+     rounds had swap.
+   * `steady`, which says who goes on when only growing programs are stopped,
+     is still written by the count of a reader. With 10 reads in a second, a
+     program that grows slowly is not stopped. Nobody is ended for it.
+   * A process whose first thread has ended and that shares its memory with
+     another process (`CLONE_VM`) can pass as not running, below 16 MiB.
 5. For the release after: the rule of 8i, where a reader can ask the guard for
    a new count (it must be at most 0.1 s old). Compare `HZ=250` with `HZ=100`. A seal of a new
    memfd (`F_ADD_SEALS`) can give EBUSY under pressure with 2 CPUs; one round

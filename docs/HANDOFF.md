@@ -10,11 +10,12 @@ immediately.
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
   `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
   kernel `uml-smp`. Run 50027298477 (commit `0f2b899`) built
-  the candidate of the next one, with `uml-inproc` (T-094, T-095). A tag
+  a candidate of the next one, with `uml-inproc` 8g (T-094, T-095). It is
+  withdrawn: do not publish it. A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
-  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8g of
+  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8l of
   its author, the kernel of the next `vm-*` release. T-095 gives the history
   of each candidate and what podos still owes. Keep `HOLD` until the author's
   side gives its word.
@@ -108,12 +109,11 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: candidate 8g is the kernel of the next release. It passes the
-   round of T-095 on hosts with Linux 6.12, 6.18 and 7.3.7, and its series is
-   on `main`. CI gives the same SHA-256. Run 50027298477 is the candidate, and
-   its files are in test. When the author's side gives its word: remove `HOLD`,
-   push, and run
-   `gh workflow run vm.yml --ref main -f publish_run=50027298477 -f sums_sha256=95592ff72254082176d317727b029c5df32f14c1ed8a4e6896d80849b86b76f6`
+2. T-095: candidate 8l is the next one for the release. Candidate 8g has a
+   fault: a reader of `/proc/meminfo` in the guest can make the host run dry.
+   Do not publish run 50027298477. Make a new candidate with `vm.yml`. When the
+   author's side gives its word: remove `HOLD`, push, and run `vm.yml` with
+   `publish_run` and `sums_sha256` of the new candidate
    (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
    of `.github/workflows`. After it, say in `kernels/README.md`,
    `vm/README.md`, `vm/STATE.md` and T-095 which release has the kernel. For a new version of

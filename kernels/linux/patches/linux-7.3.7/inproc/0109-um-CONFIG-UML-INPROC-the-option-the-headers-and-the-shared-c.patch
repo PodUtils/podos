@@ -608,7 +608,7 @@ index 31e49e0894c5e7ccf842ae81f9bfbe0af5958f49..444260acd02f5bb83add8a04ea4dc3ab
  #define ARCH_IRQ_DISABLED	0
  
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index c04b684d7136bd0011073e36a0896dc9748fb409..287ae7b11918668bf0b847f7b6b3e4813c0ff853 100644
+index c04b684d7136bd0011073e36a0896dc9748fb409..862b574960bea7ff387b797f806ecfd1c13e25ff 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
 @@ -6,6 +6,41 @@
@@ -632,7 +632,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..287ae7b11918668bf0b847f7b6b3e481
 +	u32 pages;			/* private pages at the last count */
 +	u32 at_mark;			/* and when the host last had its reserve: what is more has grown since */
 +	u32 counted;			/* and at the one from which its growth is reckoned, and one; 0: not counted yet */
-+	u64 seen, ran;			/* how long it had run at these two, ns */
++	u64 seen, ran;			/* the stamp of the last look (um_ran()); how long it had run at the one from which it is reckoned, ns */
 +	bool steady;			/* it has run since and has not grown */
 +	long host_pages;		/* private pages of the host that MM_ANONPAGES counts now */
 +	bool exec;			/* a new program, whose stack is not in place yet: nothing is mapped */
