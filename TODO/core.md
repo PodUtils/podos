@@ -7314,7 +7314,16 @@ Left, in this order:
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, remove `HOLD`, then publish the files of the
    candidate (`docs/HANDOFF.md`, Next steps 2).
-4. For the release after: the rule of 8i, where a reader can ask the guard for
+4. For the release after, whom the guard ends while the host is short:
+   * A crowd that grows together (8 programs of 160 MiB, as `make -j8`): no
+     program has a quarter of the growth, so the guard goes by size and ends an
+     idle program of 500 MiB first (4 of 4 rounds with 8g).
+   * A step of `docker build` has the score -500 of `dockerd`. The score must
+     count in proportion to what a program has.
+   * `LOG_BUF_SHIFT` is 14: `dmesg` holds only the last one or two reports of
+     an ended program. Make it 17. Until then a test must count with
+     `programs ended` in `/proc/inproc_memory` or with the console.
+5. For the release after: the rule of 8i, where a reader can ask the guard for
    a new count (it must be at most 0.1 s old). Compare `HZ=250` with `HZ=100`. A seal of a new
    memfd (`F_ADD_SEALS`) can give EBUSY under pressure with 2 CPUs; one round
    of `HZ=100` gave 1 EBUSY in 10,415 seals, idle 940 ms of CPU in 60 s, and
