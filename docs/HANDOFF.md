@@ -111,10 +111,10 @@ issue addressed to podos, with its state and who owes what.
    amend #5 for each sibling answer.
 2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
    grows, and the host runs dry. Do not publish run 50027298477 or 50068165703.
-   Candidate 8p has the cures. Make a new candidate with `vm.yml`,
-   with `kernel_sha256`. When the
-   author's side gives its word: remove `HOLD`, push, and run `vm.yml` with
-   `publish_run` and `sums_sha256` of the new candidate
+   Candidate 8p has the cures. Run 50099167645 (commit `e6707c0`) is the
+   candidate of the release, and its files are in test. When the
+   author's side gives its word: remove `HOLD`, push, and run
+   `gh workflow run vm.yml --ref main -f publish_run=50099167645 -f sums_sha256=f53a39b51609c1d9e74e60eafc1b7994aed50f3140f2d76788e48ef3925b7213`
    (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
    of `.github/workflows`. After it, say in `kernels/README.md`,
    `vm/README.md`, `vm/STATE.md` and T-095 which release has the kernel. For a new version of

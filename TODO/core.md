@@ -7357,9 +7357,8 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. CI must give the same SHA-256 of `linux` for 8p.
-2. A new run of `vm.yml` makes the candidate of the release with it. Its
-   checks must pass.
+1. Done: CI gives the same SHA-256 of `linux` for 8p (run 50099167645).
+2. Done: that run is the candidate of the release, and its checks pass.
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, remove `HOLD`, then publish the files of the
    candidate (`docs/HANDOFF.md`, Next steps 2).
