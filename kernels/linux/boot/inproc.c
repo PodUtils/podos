@@ -12,6 +12,9 @@
 //   badframe      a signal frame with a bad vector state or a return
 //                 address that is not canonical, and a write through %gs:
 //                 the program ends, the machine goes on
+//   stacks        the kernel stack of a thread of another process can be
+//                 read (/proc/PID/stack, SysRq-T): the kernel must not take
+//                 the stack pointer of the program for its own
 //   fill S        nearly all free memory of the guest (a tmpfs file) keeps
 //                 its contents for S seconds, while the host stops and
 //                 continues the machine: no page is also used by the host
@@ -287,6 +290,56 @@ static int badframe(void)
 	return bad;
 }
 
+static void *sleeper(void *arg)
+{
+	write(*(int *)arg, "x", 1);
+	for (;;)
+		pause();
+	return NULL;
+}
+
+static int stacks(void)
+{
+	char path[80], buf[2000] = "";
+	int p[2], fd, n = 0, good = 0, st;
+	pid_t k;
+
+	if (pipe(p))
+		return 1;
+	k = fork();
+	if (!k) {	// the stack of the thread is at an address that the parent has not mapped
+		pthread_t t;
+
+		mmap(0, 64 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		pthread_create(&t, 0, sleeper, &p[1]);
+		pthread_join(t, 0);
+		_exit(0);
+	}
+	if (k < 0 || read(p[0], buf, 1) != 1)
+		return 1;
+	usleep(50000);
+	for (pid_t t = k; t < k + 4; t++) {	// the process and its thread
+		ssize_t r;
+
+		snprintf(path, sizeof(path), "/proc/%d/task/%d/stack", k, t);
+		if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+			continue;
+		n++;
+		r = read(fd, buf, sizeof(buf) - 1);
+		buf[r > 0 ? r : 0] = 0;
+		close(fd);
+		good += strstr(buf, "schedule") != NULL;
+	}
+	if ((fd = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC)) >= 0) {
+		write(fd, "t", 1);
+		close(fd);
+	}
+	printf("podos-boot: stacks: %d of %d tasks of another process show where they sleep, SysRq-T is done\n", good, n);
+	kill(k, SIGKILL);
+	waitpid(k, &st, 0);
+	return n < 2 || good != n || fd < 0;
+}
+
 static int fill(int secs)
 {
 	static unsigned long w[512];
@@ -343,6 +396,8 @@ int inproc_check(const char *line)
 			st = cowprot(a);
 		else if (sscanf(line, "forkcow %d %d", &a, &b) == 2)
 			st = forkcow(a, b);
+		else if (!strncmp(line, "stacks", 6))
+			st = stacks();
 		else if (sscanf(line, "fill %d", &a) == 1)
 			st = fill(a);
 		else if (!strncmp(line, "badframe", 8))

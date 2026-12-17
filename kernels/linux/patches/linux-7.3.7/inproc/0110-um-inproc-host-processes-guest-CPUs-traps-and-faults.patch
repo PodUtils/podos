@@ -13,9 +13,9 @@ When the host kills a process, its guest CPU goes on and the program ends.
  arch/um/inproc/host.c     | 1298 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 +++
  arch/um/inproc/trap.c     |  650 +++++++++++++++++++++
- arch/um/inproc/user.c     |  315 ++++++++++
+ arch/um/inproc/user.c     |  323 ++++++++++
  arch/um/inproc/user.h     |   35 ++
- 9 files changed, 3730 insertions(+)
+ 9 files changed, 3738 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -3441,10 +3441,10 @@ index 0000000000000000000000000000000000000000..19d17b9008c6d4c9782045cf545e14cb
 +}
 diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..66874a6340eddc9e8315866753790b4a6cef0d92
+index 0000000000000000000000000000000000000000..8ec160233cced27f6bf904ccbfc9a5408d2e683f
 --- /dev/null
 +++ b/arch/um/inproc/user.c
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,323 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* What CONFIG_UML_INPROC needs of the C library: threads with thread-local storage, epoll, the host vDSO */
 +#define _GNU_SOURCE
@@ -3480,8 +3480,16 @@ index 0000000000000000000000000000000000000000..66874a6340eddc9e8315866753790b4a
 +void um_stop_rseq(void)
 +{
 +#ifdef RSEQ_SIG
-+	if (__rseq_size)
-+		syscall(SYS_rseq, (char *)__builtin_thread_pointer() + __rseq_offset, 32, 1 /* UNREGISTER */, RSEQ_SIG);
++	/* the length must be that of the registration: what the host kernel names, but at least 32 */
++	unsigned int len = __rseq_size > 32 ? __rseq_size : 32;
++	char *area = (char *)__builtin_thread_pointer() + __rseq_offset;
++
++	/*
++	 * Only where there is one: a thread gets it only if the one that makes it has one, so after the first thread nobody does,
++	 * and cpu_id, the second word, is negative.
++	 */
++	if (__rseq_size && *(volatile int *)(area + 4) >= 0 && syscall(SYS_rseq, area, len, 1 /* UNREGISTER */, RSEQ_SIG))
++		um_hprintf("um: the host keeps the rseq area of a thread (%u bytes, errno %d): a fault can follow\n", len, errno);
 +#endif
 +}
 +

@@ -22,6 +22,7 @@ arch/um/inproc must do differently.
  arch/um/include/asm/perf_event.h        |  17 ++
  arch/um/include/asm/pgtable.h           |  26 +++
  arch/um/include/asm/processor-generic.h |  29 ++-
+ arch/um/include/asm/stacktrace.h        |   3 +-
  arch/um/include/asm/syscall-generic.h   |   3 +-
  arch/um/include/asm/tlbflush.h          |  25 +++
  arch/um/include/asm/topology.h          |  28 +++
@@ -33,9 +34,11 @@ arch/um/inproc must do differently.
  arch/um/kernel/exec.c                   |   3 +
  arch/um/kernel/mem.c                    |  14 +-
  arch/um/kernel/physmem.c                |   8 +
- arch/um/kernel/process.c                |  24 +++
+ arch/um/kernel/process.c                |  44 +++-
  arch/um/kernel/reboot.c                 |   6 +
  arch/um/kernel/signal.c                 |   7 +
+ arch/um/kernel/stacktrace.c             |   9 +
+ arch/um/kernel/sysrq.c                  |   7 +
  arch/um/kernel/time.c                   |  16 +-
  arch/um/kernel/um_arch.c                |  60 ++++++
  arch/um/os-Linux/Makefile               |   9 +-
@@ -55,7 +58,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 48 files changed, 1052 insertions(+), 18 deletions(-)
+ 51 files changed, 1082 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -832,6 +835,20 @@ index 8cd7469ca0bc281886cc9142d0ad63706282c8ed..a4e76b0e67abcfa0b4b5d4c0e8e9be95
  
  extern void start_thread(struct pt_regs *regs, unsigned long entry, 
  			 unsigned long stack);
+diff --git a/arch/um/include/asm/stacktrace.h b/arch/um/include/asm/stacktrace.h
+index 436b55952c3a518dce95a9a69782cbfc8d5b4f02..8c91d1a8b2c88600084507dab1782f4de4d98937 100644
+--- a/arch/um/include/asm/stacktrace.h
++++ b/arch/um/include/asm/stacktrace.h
+@@ -35,7 +35,8 @@ static inline unsigned long
+ {
+ 	if (!task || task == current)
+ 		return segv_regs ? (unsigned long *)PT_REGS_SP(segv_regs) : current_sp();
+-	return (unsigned long *)KSTK_ESP(task);
++	/* where it went to sleep in the kernel; KSTK_ESP() may be the stack of the program (CONFIG_UML_INPROC) */
++	return (unsigned long *)KSTK_REG(task, HOST_SP);
+ }
+ 
+ void dump_trace(struct task_struct *tsk, const struct stacktrace_ops *ops, void *data);
 diff --git a/arch/um/include/asm/syscall-generic.h b/arch/um/include/asm/syscall-generic.h
 index bcd73bcfe5771e955ea0082493808bf3361ff844..a87e22673a5c3f692e21eccb510b5ba6e7c6f6f2 100644
 --- a/arch/um/include/asm/syscall-generic.h
@@ -1257,7 +1274,7 @@ index 0a36c733252265896e05fda03845a7e505b2c3e4..8b0abf8263b05b6ca1cd6f73bfa98a08
  	memblock_add(__pa(start), len);
  	memblock_reserve(__pa(start), reserve);
 diff --git a/arch/um/kernel/process.c b/arch/um/kernel/process.c
-index 2d2522fbb080fc0c13e58a573d11ff0566951d1d..7af90bd28608156fa5dc1a44388585eb4a143f5c 100644
+index 2d2522fbb080fc0c13e58a573d11ff0566951d1d..47bd68530a89f52cf0fddd22283828094e293b18 100644
 --- a/arch/um/kernel/process.c
 +++ b/arch/um/kernel/process.c
 @@ -38,6 +38,11 @@
@@ -1336,6 +1353,51 @@ index 2d2522fbb080fc0c13e58a573d11ff0566951d1d..7af90bd28608156fa5dc1a44388585eb
  
  int __uml_cant_sleep(void) {
  	return in_atomic() || irqs_disabled() || in_interrupt();
+@@ -291,13 +315,13 @@ unsigned long arch_align_stack(unsigned long sp)
+ 
+ unsigned long __get_wchan(struct task_struct *p)
+ {
+-	unsigned long stack_page, sp, ip;
++	unsigned long stack_page, sp, ip, ret = 0;
+ 	bool seen_sched = 0;
+ 
+-	stack_page = (unsigned long) task_stack_page(p);
+-	/* Bail if the process has no kernel stack for some reason */
+-	if (stack_page == 0)
++	/* Bail if the process has no kernel stack any more, and keep it meanwhile */
++	if (!try_get_task_stack(p))
+ 		return 0;
++	stack_page = (unsigned long) task_stack_page(p);
+ 
+ 	sp = p->thread.switch_buf->JB_SP;
+ 	/*
+@@ -305,18 +329,22 @@ unsigned long __get_wchan(struct task_struct *p)
+ 	 * stack for some reason
+ 	 */
+ 	if (sp < stack_page)
+-		return 0;
++		goto out;
+ 
+ 	while (sp < stack_page + THREAD_SIZE) {
+ 		ip = *((unsigned long *) sp);
+ 		if (in_sched_functions(ip))
+ 			/* Ignore everything until we're above the scheduler */
+ 			seen_sched = 1;
+-		else if (kernel_text_address(ip) && seen_sched)
+-			return ip;
++		else if (kernel_text_address(ip) && seen_sched) {
++			ret = ip;
++			break;
++		}
+ 
+ 		sp += sizeof(unsigned long);
+ 	}
+ 
+-	return 0;
++out:
++	put_task_stack(p);
++	return ret;
+ }
 diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
 index f37e4d45d8801d93b4b2e4101de116d3d6be781c..ac30c7ec116bf01f26d0c6f3f9c90c4a920d885c 100644
 --- a/arch/um/kernel/reboot.c
@@ -1395,6 +1457,74 @@ index a56b44522766fec85a945ad8788b2b3019b4673b..656169ae0990be92d75442fa40bdf4dc
  	sp = PT_REGS_SP(regs);
  	if ((ksig->ka.sa.sa_flags & SA_ONSTACK) && (sas_ss_flags(sp) == 0))
  		sp = current->sas_ss_sp + current->sas_ss_size;
+diff --git a/arch/um/kernel/stacktrace.c b/arch/um/kernel/stacktrace.c
+index fd3b61b3d4d2bd836e354d0e4c42dcc82c1c1c40..1eb5e974be532ba1c75f45a786531d41f9611e09 100644
+--- a/arch/um/kernel/stacktrace.c
++++ b/arch/um/kernel/stacktrace.c
+@@ -8,6 +8,7 @@
+ #include <linux/kallsyms.h>
+ #include <linux/kernel.h>
+ #include <linux/sched.h>
++#include <linux/sched/task_stack.h>
+ #include <linux/stacktrace.h>
+ #include <linux/module.h>
+ #include <linux/uaccess.h>
+@@ -22,8 +23,13 @@ void dump_trace(struct task_struct *tsk,
+ 	struct pt_regs *segv_regs = tsk->thread.segv_regs;
+ 	struct stack_frame *frame;
+ 
++	/* the stack of another task may be freed at any time, and what it has saved is old while it runs */
++	if (tsk != current && !try_get_task_stack(tsk))
++		return;
+ 	bp = get_frame_pointer(tsk, segv_regs);
+ 	sp = get_stack_pointer(tsk, segv_regs);
++	if (tsk != current && (unsigned long)sp - (unsigned long)task_stack_page(tsk) >= THREAD_SIZE)
++		goto out;
+ 
+ 	frame = (struct stack_frame *)bp;
+ 	while (((long) sp & (THREAD_SIZE-1)) != 0) {
+@@ -39,6 +45,9 @@ void dump_trace(struct task_struct *tsk,
+ 		}
+ 		sp++;
+ 	}
++out:
++	if (tsk != current)
++		put_task_stack(tsk);
+ }
+ 
+ static void save_addr(void *data, unsigned long address, int reliable)
+diff --git a/arch/um/kernel/sysrq.c b/arch/um/kernel/sysrq.c
+index 13ee5666668dd450ed377289a3c222b566467c16..637bcfbd5aa9cfed41fd24e0dd1eaec30b0c0924 100644
+--- a/arch/um/kernel/sysrq.c
++++ b/arch/um/kernel/sysrq.c
+@@ -30,8 +30,11 @@ void show_stack(struct task_struct *task, unsigned long *stack,
+ 		       const char *loglvl)
+ {
+ 	struct pt_regs *segv_regs = current->thread.segv_regs;
++	bool other = task && task != current;
+ 	int i;
+ 
++	if (other && !try_get_task_stack(task))
++		return;
+ 	if (!stack)
+ 		stack = get_stack_pointer(task, segv_regs);
+ 
+@@ -39,6 +42,8 @@ void show_stack(struct task_struct *task, unsigned long *stack,
+ 	for (i = 0; i < 3 * STACKSLOTS_PER_LINE; i++) {
+ 		if (kstack_end(stack))
+ 			break;
++		if (other && (unsigned long)stack - (unsigned long)task_stack_page(task) >= THREAD_SIZE)
++			break;
+ 		if (i && ((i % STACKSLOTS_PER_LINE) == 0))
+ 			pr_cont("\n");
+ 		pr_cont(" %08lx", READ_ONCE_NOCHECK(*stack));
+@@ -47,4 +52,6 @@ void show_stack(struct task_struct *task, unsigned long *stack,
+ 
+ 	printk("%sCall Trace:\n", loglvl);
+ 	dump_trace(task ?: current, &stackops, (void *)loglvl);
++	if (other)
++		put_task_stack(task);
+ }
 diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
 index 38490195e64370f04d833930f8206e4492f1c060..38a6ac28c1711380494c078d483414e9b19e9b12 100644
 --- a/arch/um/kernel/time.c

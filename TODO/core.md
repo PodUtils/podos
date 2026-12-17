@@ -7258,28 +7258,24 @@ host reads its bitmap into memory of `vmalloc()` that is not mapped yet and
 answers `errno = 14`. A `memset()` of the bitmap before the read fixes it
 (`cow.sh` passes 3 of 3). The series also lacks patches 0046 and 0047.
 
-Since 2026-12-16 22:40Z the series is candidate 5 of the author, the tree
-`b5b3070879eafc1639d9f6141d41544d20eb7b9d` of `arch/um` and the rest, with
-patch 0049 in front. `HOLD` stays until these hold: the kernel of CI has the
+Since 2026-12-17 the series is candidate 7 of the author, the tree
+`bd96704829610c3ff341f44a05996315a9c90a25`, with patch 0049 in front. `HOLD` stays until these hold: the kernel of CI has the
 SHA-256 of the one that the author tests, its short tests pass, and the tests of
 the whole machine pass.
 
-Found before that, each with a check in `check-inproc.sh` (`stopgo`), and fixed
-in candidate 5:
+Found before that, each with a check in `check-inproc.sh`, and fixed:
 
 * The first page of guest memory is the storage of the first host thread, so a
   stop of the processes damages it or ends the machine.
 * Each thread gave up its rseq area with a length of 32 bytes. A host with a 7.x
   kernel names 33 and refuses that, so forked processes and then the machine
-  ended with SIGSEGV (the runner of CI, 7.0.0-1020-azure). On a host with Linux
-  7.3.7, candidate 5 passes 1 of 25 starts and 20 of its 28 threads keep an
-  area; with patch `0118` it is 25 of 25 and none. 54 of 54 runs pass on the
-  runner. The kernel is the same file in CI and on a Debian 13 host,
-  `8c89b444...`.
-  With `0118`, each host prints "the host keeps the rseq area of a thread" some
-  ten times at the start. This is false: the C library registers no later
-  thread once the first one has given up its area, so there is nothing to give
-  back. Correct the text after the first release.
+  ended with SIGSEGV. On a host with Linux 7.3.7, candidate 5 passes 1 of 25
+  starts and 20 of its 28 threads keep an area; with the length right it is 25
+  of 25 and none. On the runner of CI (7.0.0-1020-azure): 6 of 36 without, 36 of
+  36 with it.
+* A read of `/proc/PID/stack` by root, or SysRq-T, ended the machine: the kernel
+  took the stack pointer of the program for its own (candidate 6; the check
+  `stacks`).
 * A host that refuses `personality(ADDR_NO_RANDOMIZE)` and puts its vDSO into
   the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
   and `uml-smp` have no such fault in 36 starts.

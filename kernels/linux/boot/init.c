@@ -387,7 +387,7 @@ static int list_check(void)
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
 			ok = !unmap2_check(ms);
 		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
-			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5))
+			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5) || !strncmp(line, "stacks", 6))
 			ok = !inproc_check(line);	// inproc.c
 		else if (sscanf(line, "noarg %255s", a) == 1)
 			ok = !noarg_check(a);
