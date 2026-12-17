@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**98 entries: 14 open, 10 partial, 0 blocked, 74 done.**
+**99 entries: 15 open, 10 partial, 0 blocked, 74 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 3 | 0 | 28 | 31 |
-| P2 | 5 | 5 | 0 | 35 | 45 |
+| P2 | 6 | 5 | 0 | 35 | 46 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| All | 14 | 10 | 0 | 74 | 98 |
+| All | 15 | 10 | 0 | 74 | 99 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -138,3 +138,4 @@ There is no `XL`: split larger work into two entries.
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
 | [T-097](core.md) | P2 | S | M1 | defect | open | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
+| [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |

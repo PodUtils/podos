@@ -57,6 +57,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #64 | report | vm-state save: let the caller limit how long the machine stands still | open | T-088 |
 | #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | open | T-088, T-091 |
 | #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | open | T-098 |
+| #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | open | T-099 |
 
 #49 to #62 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),

@@ -14,10 +14,10 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 309 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 310 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  36 ++++
- arch/um/include/asm/mmu_context.h       |  13 ++
+ arch/um/include/asm/mmu_context.h       |  22 ++
  arch/um/include/asm/page.h              |   2 +-
  arch/um/include/asm/perf_event.h        |  17 ++
  arch/um/include/asm/pgtable.h           |  26 +++
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1110 insertions(+), 27 deletions(-)
+ 52 files changed, 1120 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a774862224be0a48d80fbd2f08d49231cdce546
+index 0000000000000000000000000000000000000000..6fb59ba9b66d5dc5b5c8223dbe383258e2f51e98
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,310 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -483,6 +483,7 @@ index 0000000000000000000000000000000000000000..5a774862224be0a48d80fbd2f08d4923
 +void um_hp_detach(struct um_hproc *hp);
 +void um_run_in(struct um_hproc *hp, void (*fn)(void *), void *arg);
 +int um_host_prealloc(int threads);
++void um_host_refill(void);
 +int um_ended_pids(int *pids, int max, bool pool);
 +void um_kick(int cpu, u32 why);
 +void um_vmalloc_flush(void);
@@ -662,10 +663,10 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..862b574960bea7ff387b797f806ecfd1
  
  #endif
 diff --git a/arch/um/include/asm/mmu_context.h b/arch/um/include/asm/mmu_context.h
-index c727e56ba116ce47cde3a36223d3a7f102b54de6..c624fc6fbde526c3f59bcc01adbfff1bf25a2779 100644
+index c727e56ba116ce47cde3a36223d3a7f102b54de6..367212a58a3a26b7f725a1957d3c5e7ef577e25b 100644
 --- a/arch/um/include/asm/mmu_context.h
 +++ b/arch/um/include/asm/mmu_context.h
-@@ -10,12 +10,25 @@
+@@ -10,12 +10,34 @@
  #include <linux/mm_types.h>
  #include <linux/mmap_lock.h>
  
@@ -677,6 +678,15 @@ index c727e56ba116ce47cde3a36223d3a7f102b54de6..c624fc6fbde526c3f59bcc01adbfff1b
 +	return true;
 +}
 +extern void um_switch_mm(struct mm_struct *next);
++extern int um_nr_ht, um_ht_low;
++extern void um_leave_if_short(void);
++/* From the scheduler only: exit_mm() and others call it for the running task, which goes on in its process */
++#define enter_lazy_tlb enter_lazy_tlb
++static inline void enter_lazy_tlb(struct mm_struct *mm, struct task_struct *tsk)
++{
++	if (unlikely(READ_ONCE(um_nr_ht) <= READ_ONCE(um_ht_low)) && tsk != current)
++		um_leave_if_short();
++}
 +#else
  #include <asm/mm_hooks.h>
 +#endif

@@ -7249,10 +7249,10 @@ Guest programs and the guest kernel are not protected from each other.
 
 Steps 1 to 4 are done. Step 5 waits. The state:
 
-* `inproc/` holds candidate 8p on patch 0049 (tree
-  `cd07b3face64e64a760104a892d6f0948a4b2a81`). SHA-256 of `linux`:
-  `1e81108d072e1b363bdf9c53c805dc060bb3d537a660caaada696fecaa8be56d`.
-  It is 8g with cures for the three faults below, and a log buffer of 256 KiB.
+* `inproc/` holds candidate 8w on patch 0049 (tree
+  `b4faad88db77dde95e765041096d1237d953ecb6`). SHA-256 of `linux`:
+  `d4b36e3e73ae7bc6434766747b08e165aac5e058c27c40b7d31ce96157bb1f12`.
+  It is 8g with cures for the six faults below, and a log buffer of 256 KiB.
 * `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
   the word of the author's side.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
@@ -7334,7 +7334,7 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   program that had not grown in 1 of 4 rounds. 8g has the same code. The
   author also saw a storm of 20,000 processes run the host dry with 8l: there
   the quick number was 42,021 MiB and the exact one 15,099.
-* Version 8p: a mark comes only from an exact look, or from a sum that is near
+* Version 8p (`46a2ddea...`, run 50099167645): a mark comes only from an exact look, or from a sum that is near
   the last one when little was forked since. Near the line and below it an
   exact look comes after 4 times its cost, and who grows waits for it. Only the
   thread of the guard writes what the guard reads. A reader of `/proc/meminfo`
@@ -7350,6 +7350,47 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   workers beside a fast program, 4 of 4; 600 children of mixed size of which 20
   change in a second, 3 of 3 end nobody, and the exact number is at most 117 MiB
   from the truth.
+* Version 8p is withdrawn. A storm of 20,000 processes on 8 CPUs stopped the
+  guest for ever. A CPU switched to a program, with the lock of its run queue
+  held, and waited in `um_claim()` for a thread of its host process. The only
+  thread ran another CPU, which wanted that lock. A second thread needs a block
+  of a stock, and the stock was empty: only a fork, an exec or a new thread
+  filled it, and the guard had stopped all programs. 8g has the same code. A
+  test that takes the blocks away from outside hangs 8g and 8p in 2 s.
+* Version 8r: the thread of the guard also fills the stock, forks and the
+  zygote leave a reserve for `um_claim()`, a CPU with no program leaves the
+  process when blocks are short, and `um_claim()` takes a block with
+  `alloc_pages_nolock()` when there is none. The same test: 3 of 3 right, the
+  longest standstill is 0.05 s. Open: the host refuses the thread (T-099).
+* Version 8r (`c4315ae9...`) is not released. In a storm of 6,000 programs of
+  4 MiB the guard let all waiting programs go on at once, with the host just
+  below its reserve. To wake 2,400 programs takes 0.3 s, the guard does not
+  look in that time, and the host went from 873 to 192 MiB.
+* Version 8t: the guard wakes 32 programs in a tick, the longest waiting first,
+  looks at the host, and stops the others again when the host has lost a
+  sixteenth of its reserve. While all stand still, one exact look is enough for
+  all endings. Who waits looks every 30 s, not every 5 s, at the guard: the
+  wakes cost page tables. (8s had an error in this and is void.)
+* An exact look reads `smaps_rollup`, and the host walks all that a process has
+  mapped, also the memory of the guest. After 2 h of work the 256 reads took up
+  to 3.4 s. The guard saw nothing in that time, and the host ended a notebook.
+  In version 8w the number of programs that a look reads follows their cost (50
+  ms for each part). A look is broken off only when the host is near its reserve
+  and falls by a quarter of it. Nobody is ended without a look that came to its
+  end, and while all stand still the third look always does. Versions 8u and 8v
+  broke looks off also when the host had gigabytes left, and ended programs that
+  had not grown: they are void. Open, for the next series: when a program grows
+  by gigabytes and the host gets short in the same second, the mark is from
+  before that growth.
+
+  Rounds on 8w with no swap. A server of 7 GiB with six workers forks, and
+  somebody outside takes all but 1,000 MiB: 10 of 10 end nobody. Then a program
+  takes memory: 8 of 8 end only that one. The same while somebody outside takes
+  and gives 300 MiB again and again: 4 of 4. The test that empties the stock of
+  thread blocks: 3 of 3. 100, 400 and 850 programs of three threads that wake
+  all the time: no hang. 6,000
+  programs of 4 MiB at once: 12 of 12, the host keeps 513 MiB or more, and ends
+  nothing.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7357,8 +7398,9 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. Done: CI gives the same SHA-256 of `linux` for 8p (run 50099167645).
-2. Done: that run is the candidate of the release, and its checks pass.
+1. CI must give the same SHA-256 of `linux` for 8w.
+2. A new run of `vm.yml` makes the candidate of the release with it. Its
+   checks must pass.
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, remove `HOLD`, then publish the files of the
    candidate (`docs/HANDOFF.md`, Next steps 2).
@@ -7510,4 +7552,39 @@ guest for 30 ms at a time, which makes that time longer.
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # stopgo passes 50 times
+```
+
+# T-099: uml-inproc stands still while the host refuses one more thread
+
+**Source:** The hang of 8p, 2026-12-17 (GitHub #67)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+When the host refuses a new thread (`pids.max`, `TasksMax=`, `ulimit -u`, or
+no memory), all guest CPUs can spin. The guest goes on when the host has room
+again. Shown with 12 programs of 8 threads and a unit that is at its limit.
+
+## Premise
+
+`um_claim()` waits for a thread of the host process with the lock of a run
+queue held. `um_spawn_thread()` gets an error from `clone()` and is asked
+again. The CPU that uses the only thread can want that lock. `um_hp_new()`
+waits for the zygote in the same way.
+
+## Approach
+
+1. Give each host process a second thread before it is needed, or let a CPU
+   that cannot enter a process run something else.
+2. Until then set `kernel.threads-max` of the guest below the limit of the
+   host at the start, and say in `vm/README.md` what room the guest needs.
+
+## Prove
+
+```sh
+vm/boot/check.sh KERNEL PASST IMAGE .work   # with a unit at its limit of tasks
 ```

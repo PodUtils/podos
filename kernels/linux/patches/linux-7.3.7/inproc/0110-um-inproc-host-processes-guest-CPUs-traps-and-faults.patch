@@ -7,15 +7,15 @@ signals. A system call is a jump from a rewritten instruction, or a SIGSYS.
 When the host kills a process, its guest CPU goes on and the program ends.
 ---
  arch/um/inproc/Makefile   |   13 +
- arch/um/inproc/cpu.c      |  832 ++++++++++++++++++++++++
- arch/um/inproc/entry.S    |  297 +++++++++
+ arch/um/inproc/cpu.c      |  832 +++++++++++++++++++++++
+ arch/um/inproc/entry.S    |  297 ++++++++
  arch/um/inproc/fault.c    |  198 ++++++
- arch/um/inproc/host.c     | 1443 +++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/host.c     | 1496 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 +++
- arch/um/inproc/trap.c     |  650 +++++++++++++++++++
- arch/um/inproc/user.c     |  325 ++++++++++
+ arch/um/inproc/trap.c     |  650 ++++++++++++++++++
+ arch/um/inproc/user.c     |  325 +++++++++
  arch/um/inproc/user.h     |   35 +
- 9 files changed, 3885 insertions(+)
+ 9 files changed, 3938 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -38,7 +38,7 @@ index 0000000000000000000000000000000000000000..6042bd7d8758a0dbdcdfe46e31b8be05
 +include $(srctree)/arch/um/scripts/Makefile.rules
 diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce065e9f82e2f4d54ab83c7abe3977ca7498645c
+index 0000000000000000000000000000000000000000..c1f8ef16841540152de20eaaf8b3044f600fc85e
 --- /dev/null
 +++ b/arch/um/inproc/cpu.c
 @@ -0,0 +1,832 @@
@@ -360,9 +360,9 @@ index 0000000000000000000000000000000000000000..ce065e9f82e2f4d54ab83c7abe3977ca
 +
 +	/*
 +	 * The last program on this CPU has ended, and the CPU is still in its process. Leave it now: the next program
-+	 * would have to wait for that.
++	 * would have to wait for that. The same when blocks for more threads are short (um_leave_if_short()).
 +	 */
-+	if (unlikely(READ_ONCE(v->ht->hp->detached)))
++	if (unlikely(READ_ONCE(v->ht->hp->detached) || READ_ONCE(um_nr_ht) <= READ_ONCE(um_ht_low)))
 +		um_hp_enter(init_mm.context.hp);
 +
 +	um_checkpointed(um_idle_wait, v);
@@ -1383,10 +1383,10 @@ index 0000000000000000000000000000000000000000..eb60842ef9ff9fb5f0439539792639ca
 +}
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99efea6723f
+index 0000000000000000000000000000000000000000..3ad785a1f38ce1c1710cfac0080d0ba02dad423b
 --- /dev/null
 +++ b/arch/um/inproc/host.c
-@@ -0,0 +1,1443 @@
+@@ -0,0 +1,1496 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The host side of CONFIG_UML_INPROC: processes (one for each guest address space), their threads, and how a guest
@@ -1435,7 +1435,16 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +static arch_spinlock_t um_list_lock = __ARCH_SPIN_LOCK_UNLOCKED;
 +static struct um_hthread *um_ht_free;
 +static struct um_hproc *um_hp_free, *um_hp_pool, *um_hp_limbo;
-+static int um_nr_ht, um_nr_hp, um_nr_pool, um_nr_clean;
++static int um_nr_hp, um_nr_pool, um_nr_clean;
++/*
++ * The stock of blocks for host threads (um_ht_free). They are taken where nothing can be allocated, and a guest CPU that enters a
++ * process while another one is in it waits for one with its runqueue locked: without a block for ever, and all others for its lock. So
++ * a fork takes none of the last um_ht_low, and the zygote none of the last um_ht_reserve: these are for um_claim(). Below um_ht_low
++ * a CPU that runs no program leaves the process of the last one, so that nobody has to wait for it (um_leave_if_short()).
++ */
++int um_nr_ht, um_ht_low;
++static int um_ht_reserve, um_ht_more = 24;	/* as many above um_ht_low when it is filled */
++#define UM_HP_LOW	(UM_POOL_LOW + 3)	/* of the blocks for processes: for the zygote */
 +static u32 um_zyg_seq;
 +static int um_nr_zygote_made;
 +static unsigned long um_nr_fork, um_nr_zyg, um_nr_recycled, um_nr_exited;
@@ -1552,12 +1561,13 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +	list_unlock();
 +}
 +
-+static struct um_hthread *um_ht_get(void)
++/* Not one of the last "keep" */
++static struct um_hthread *um_ht_get(int keep)
 +{
 +	struct um_hthread *ht;
 +
 +	list_lock();
-+	ht = um_ht_free;
++	ht = um_nr_ht > keep ? um_ht_free : NULL;
 +	if (ht) {
 +		um_ht_free = ht->next;
 +		um_nr_ht--;
@@ -1581,12 +1591,21 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +	ht->next = NULL;
 +}
 +
-+static struct um_hproc *um_hp_get(void)
++static void um_hp_put(struct um_hproc *hp)
++{
++	list_lock();
++	hp->next = um_hp_free;
++	um_hp_free = hp;
++	um_nr_hp++;
++	list_unlock();
++}
++
++static struct um_hproc *um_hp_get(int keep)
 +{
 +	struct um_hproc *hp;
 +
 +	list_lock();
-+	hp = um_hp_free;
++	hp = um_nr_hp > keep ? um_hp_free : NULL;
 +	if (hp) {
 +		um_hp_free = hp->next;
 +		um_nr_hp--;
@@ -1656,11 +1675,7 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +				um_ht_put(hp->slot[i]);
 +		if (hp->spare)
 +			um_ht_put(hp->spare);
-+		list_lock();
-+		hp->next = um_hp_free;
-+		um_hp_free = hp;
-+		um_nr_hp++;
-+		list_unlock();
++		um_hp_put(hp);
 +	}
 +	if (keep) {
 +		for (hp = keep; hp->next; hp = hp->next)
@@ -1678,21 +1693,21 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +{
 +	unsigned long flags;
 +
++	if (unlikely(!um_ht_low)) {
++		um_ht_reserve = max(8, 2 * (int)num_possible_cpus());
++		WRITE_ONCE(um_ht_low, um_ht_reserve + UM_POOL_LOW + 3);
++	}
 +	um_reap_limbo();
-+	while (READ_ONCE(um_nr_hp) < 16) {
++	while (READ_ONCE(um_nr_hp) < 16 + UM_HP_LOW) {
 +		struct um_hproc *hp = kzalloc(sizeof(*hp), GFP_KERNEL);
 +
 +		if (!hp)
 +			return -ENOMEM;
 +		local_irq_save(flags);
-+		list_lock();
-+		hp->next = um_hp_free;
-+		um_hp_free = hp;
-+		um_nr_hp++;
-+		list_unlock();
++		um_hp_put(hp);
 +		local_irq_restore(flags);
 +	}
-+	while (READ_ONCE(um_nr_ht) < 24 + threads) {
++	while (READ_ONCE(um_nr_ht) < um_ht_low + um_ht_more + threads) {
 +		struct um_hthread *ht = (void *)__get_free_pages(GFP_KERNEL, UM_HT_SHIFT - PAGE_SHIFT);
 +
 +		if (!ht)
@@ -1702,6 +1717,48 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +		local_irq_restore(flags);
 +	}
 +	return 0;
++}
++
++/*
++ * The guard, while it makes the programs wait: nobody forks then, so nobody fills the stock, and all who wait wake up every five
++ * seconds. Seen: 5200 of them, the stock at 0, the machine stood still for good.
++ */
++void um_host_refill(void)
++{
++	if (READ_ONCE(um_nr_ht) < um_ht_low + um_ht_more / 2)
++		um_host_prealloc(0);
++}
++
++/* The last resort, where nothing may sleep and a runqueue may be locked: it only tries the locks, and can fail. Try again then. */
++static void *um_block_now(unsigned int order)
++{
++	struct page *page = alloc_pages_nolock(0, NUMA_NO_NODE, order);
++
++	return page ? page_address(page) : NULL;
++}
++
++/* No clean process is there, and the zygote may lack the blocks for one */
++static void um_stock_now(void)
++{
++	struct um_hproc *hp;
++	struct um_hthread *ht;
++	int n;
++
++	if (!READ_ONCE(um_nr_hp) && (hp = um_block_now(get_order(sizeof(*hp)))))
++		um_hp_put(hp);
++	for (n = 0; READ_ONCE(um_nr_ht) <= um_ht_reserve && n < 8 && (ht = um_block_now(UM_HT_SHIFT - PAGE_SHIFT)); n++)
++		um_ht_put(ht);
++}
++
++/*
++ * The scheduler goes from a program to a kernel thread or to idle. This CPU stays in the process of the program, which will often
++ * run here next; but if it runs elsewhere first, the process needs one more thread for that. Not while blocks for these are short.
++ * The runqueue is locked and interrupts are off, as for um_switch_mm(); the thread in the first process is there and never waited for.
++ */
++void um_leave_if_short(void)
++{
++	if (!um_hp_is_here(&um_hp0))
++		um_hp_enter(&um_hp0);
 +}
 +
 +/*
@@ -2058,18 +2115,13 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +	for (;;) {
 +		seq = READ_ONCE(um_zyg_seq);
 +		while (READ_ONCE(um_nr_clean) < UM_POOL_LOW + 3) {
-+			struct um_hproc *hp = um_hp_get();
-+			struct um_hthread *ht = um_ht_get();
++			struct um_hproc *hp = um_hp_get(0);
++			struct um_hthread *ht = um_ht_get(um_ht_reserve);
 +			int n = READ_ONCE(um_nr_zygote_made), t;
 +
 +			if (!hp || !ht) {
-+				if (hp) {
-+					list_lock();
-+					hp->next = um_hp_free;
-+					um_hp_free = hp;
-+					um_nr_hp++;
-+					list_unlock();
-+				}
++				if (hp)
++					um_hp_put(hp);
 +				if (ht)
 +					um_ht_put(ht);
 +				break;
@@ -2080,11 +2132,7 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +			um_nr_zyg++;
 +			if (um_clone(CLONE_FILES | CLONE_FS | CLONE_PARENT | SIGCHLD, ht) < 0) {
 +				um_ht_put(ht);
-+				list_lock();
-+				hp->next = um_hp_free;
-+				um_hp_free = hp;
-+				um_nr_hp++;
-+				list_unlock();
++				um_hp_put(hp);
 +				break;
 +			}
 +			for (t = 0; t < 100000 && READ_ONCE(um_nr_zygote_made) == n; t++)
@@ -2238,7 +2286,8 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +		if (smp_load_acquire(&hp->ready) && !(spins++ % 2000)) {
 +			int want = min(atomic_read(&hp->users) - (READ_ONCE(hp->detached) ? 0 : 1), UM_HP_SLOTS);
 +
-+			if (atomic_inc_return(&hp->coming) + atomic_read(&hp->nslots) <= want && (ht = um_ht_get())) {
++			if (atomic_inc_return(&hp->coming) + atomic_read(&hp->nslots) <= want &&
++			    ((ht = um_ht_get(0)) || (ht = um_block_now(UM_HT_SHIFT - PAGE_SHIFT)))) {
 +				um_ht_init(ht);
 +				if (cmpxchg(&hp->spare, NULL, ht)) {
 +					um_ht_put(ht);
@@ -2385,6 +2434,8 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +		}
 +		list_unlock();
 +		if (READ_ONCE(um_nr_clean) < UM_POOL_LOW && !(spins++ % 100000)) {
++			if (!hp)
++				um_stock_now();
 +			__atomic_add_fetch(&um_zyg_seq, 1, __ATOMIC_SEQ_CST);
 +			h_futex_wake(&um_zyg_seq);
 +		}
@@ -2435,14 +2486,20 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +	for_each_vma(vmi, vma)
 +		if (!um_child_keeps(vma) && vma->vm_start < STACK_TOP)
 +			max++;
-+	if (um_host_prealloc(2))
-+		return ERR_PTR(-ENOMEM);
-+	local_irq_save(flags);
-+	hp = um_hp_get();
-+	ht = um_ht_get();
-+	local_irq_restore(flags);
-+	if (WARN_ON_ONCE(!hp || !ht || !um_hp_is_here(ohp)))
-+		return ERR_PTR(-ENOMEM);
++	/* others take from what it has filled in: hundreds can fork at once */
++	do {
++		if (um_host_prealloc(2) || n++ > 100)
++			return ERR_PTR(-ENOMEM);
++		local_irq_save(flags);
++		hp = um_hp_get(UM_HP_LOW);
++		ht = hp ? um_ht_get(um_ht_low) : NULL;
++		if (hp && !ht)
++			um_hp_put(hp);
++		local_irq_restore(flags);
++	} while (!ht);
++	n = 0;
++	if (WARN_ON_ONCE(!um_hp_is_here(ohp)))
++		goto fail;
 +	um_seg_drop(ohp);
 +	um_ht_init(ht);
 +	um_hp_init(hp, ht);
@@ -2517,11 +2574,7 @@ index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99e
 +	kvfree(big);
 +	local_irq_save(flags);
 +	um_ht_put(ht);
-+	list_lock();
-+	hp->next = um_hp_free;
-+	um_hp_free = hp;
-+	um_nr_hp++;
-+	list_unlock();
++	um_hp_put(hp);
 +	local_irq_restore(flags);
 +	return ERR_PTR(-EAGAIN);
 +}
