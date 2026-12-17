@@ -32,6 +32,8 @@ done
 	echo
 	if [ -f "$out/uml-inproc-linux" ]; then
 		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It is new. ${KERNEL_STATE:-Its long run under load is still going: it is not marked as ready for use.}"
+		echo "  Known: a program that seals a new memfd while memory is very short can get EBUSY. An old runc (1.1) then fails to start a container: start it again. The runc of this image does not do this."
+		echo "  Start it with \`GLIBC_TUNABLES=glibc.pthread.rseq=0\` in its environment (vm/README.md, Use)."
 		echo
 		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
 	else

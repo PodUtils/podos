@@ -7280,6 +7280,15 @@ Found before that, each with a check in `check-inproc.sh`, and fixed:
   the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
   and `uml-smp` have no such fault in 36 starts.
 
+For the release after the first:
+
+* A seal of a new memfd (`F_ADD_SEALS`) can give EBUSY under heavy memory
+  pressure with 2 CPUs. The task that holds the page is runnable and waits for a
+  CPU for up to 451 ms. Test `HZ=250` against the `HZ=100` of now.
+* A program under a limit of 64 MiB is killed too early when huge pages are on
+  `always`: 18 of 21 rounds with 2 CPUs and 8 GB. With the
+  default, `never`, the author saw 0 of 2470.
+
 ## Prove
 
 ```sh
