@@ -3,16 +3,16 @@ Subject: [PATCH] um: inproc: program files are mapped from a copy in one host fi
 Each segment of a program is one private mapping of the host. The copies are
 counted, and the kernel gives back those that nobody maps.
 ---
- arch/um/inproc/image.c | 515 +++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/image.c | 518 +++++++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/image.h |  63 ++++++
- 2 files changed, 578 insertions(+)
+ 2 files changed, 581 insertions(+)
 
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f995680e851b8ea4c590fbde925f05605568c2c
+index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d05579767011
 --- /dev/null
 +++ b/arch/um/inproc/image.c
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,518 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Program images of CONFIG_UML_INPROC: a copy of each program file and library, contiguous in one host file, so that a
@@ -36,6 +36,7 @@ index 0000000000000000000000000000000000000000..4f995680e851b8ea4c590fbde925f056
 +#include <linux/xxhash.h>
 +#include <asm/inproc.h>
 +#include <as-layout.h>
++#include <os.h>
 +#include "hostcall.h"
 +#include "image.h"
 +
@@ -51,6 +52,8 @@ index 0000000000000000000000000000000000000000..4f995680e851b8ea4c590fbde925f056
 +int __init um_image_init(void)
 +{
 +	um_image_fd = hsys3(__NR_memfd_create, "um-image", 1 /* MFD_CLOEXEC */, 0);
++	if (um_image_fd < 0)	/* as the memory file: one in the directory for it */
++		um_image_fd = create_mem_file(PAGE_SIZE);
 +	if (um_image_fd < 0)
 +		return um_image_fd;
 +	return hsys3(__NR_ftruncate, um_image_fd, UM_IMAGE_SPACE, 0);

@@ -14,11 +14,10 @@ immediately.
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
-  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 7 of
-  its author. Candidate 8 (a new guard of the memory) is in review: T-095
-  gives the history of each candidate and what podos still owes. The boot
-  check has the cases `aged` and `short` for it. Keep `HOLD` until the
-  author's side gives its word.
+  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8g of
+  its author, the kernel of the next `vm-*` release. T-095 gives the history
+  of each candidate and what podos still owes. Keep `HOLD` until the author's
+  side gives its word.
 * Run 49834046410 of `kernels.yml` passes for each target of `main` but
   `uml-inproc`, which builds only without `HOLD` or by name.
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
@@ -109,14 +108,13 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: read candidate 8h, build it, run the round of T-095 with it on a
-   host with Linux 7.3.7 and `/dev/shm` with `huge=always` (8g passes there,
-   8f passes on 6.12 and 6.18), then compare `HZ=250` with `HZ=100` (for the
-   release after). When the author's side
-   gives its word: apply the series to a kernel tree, cut it with
-   `kernels/linux/inproc-split.py`, run `build.sh uml-inproc all` and
-   `vm/boot/check.sh`, remove `HOLD`, and dispatch `vm.yml` with `release`
-   and `kernel_sha256`. Then T-088 step 7 and #46: the state test on two
+2. T-095: candidate 8g is the kernel of the next release. It passes the
+   round of T-095 on hosts with Linux 6.12, 6.18 and 7.3.7, and its series is
+   on `main`. When the author's side gives its word: remove `HOLD`, and
+   dispatch `vm.yml` with `release` and `kernel_sha256`. For a new version of
+   the series: apply it to a kernel tree, cut it with
+   `kernels/linux/inproc-split.py`, and run `build.sh uml-inproc all`. Then
+   T-088 step 7 and #46: the state test on two
    runtimes. `vm.yml` and `kernels.yml` take the
    kernel as soon as `HOLD` is gone. Keep patch `0049` in front of
    the series (the base of `inproc-split.py` has it): a save of a running

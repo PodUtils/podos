@@ -4,9 +4,10 @@ The numbers of /proc must hold the memory that the host has for the guest,
 else each program shows an RSS near zero.
 ---
  fs/proc/array.c    |  7 ++++++-
+ fs/proc/base.c     |  6 ++++++
  fs/proc/meminfo.c  | 13 +++++++++++--
  fs/proc/task_mmu.c |  7 +++++++
- 3 files changed, 24 insertions(+), 3 deletions(-)
+ 4 files changed, 30 insertions(+), 3 deletions(-)
 
 diff --git a/fs/proc/array.c b/fs/proc/array.c
 index f6f75d206762ac6f1452b1c8f6269a4cb15a9b58..992131fa7f4fca9431e24921517db2a9f98f520e 100644
@@ -33,6 +34,30 @@ index f6f75d206762ac6f1452b1c8f6269a4cb15a9b58..992131fa7f4fca9431e24921517db2a9
  	seq_put_decimal_ull(m, " ", rsslim);
  	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->start_code : 1) : 0);
  	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->end_code : 1) : 0);
+diff --git a/fs/proc/base.c b/fs/proc/base.c
+index 1455de58e53cf0446e1674cdbfd096cfdf2acaa9..69497529c31539e1814c1a851349aeb150a6944d 100644
+--- a/fs/proc/base.c
++++ b/fs/proc/base.c
+@@ -101,6 +101,9 @@
+ #include <uapi/linux/lsm.h>
+ #include <trace/events/oom.h>
+ #include "internal.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include "fd.h"
+ 
+ #include "../../lib/kstrtox.h"
+@@ -1156,6 +1159,9 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
+ 	if (!legacy && has_capability_noaudit(current, CAP_SYS_RESOURCE))
+ 		task->signal->oom_score_adj_min = (short)oom_adj;
+ 	trace_oom_score_adj_update(task);
++#ifdef CONFIG_UML_INPROC
++	um_score_changed(task);
++#endif
+ 
+ 	if (mm) {
+ 		struct task_struct *p;
 diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
 index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2d1c25c5e1b2461ce5a8d88692116d04672259d9 100644
 --- a/fs/proc/meminfo.c

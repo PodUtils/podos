@@ -7,23 +7,24 @@ it the advice of madvise(), and does not take an empty entry for a page of
 zeros: no collapse into a huge page, a real page for the first touch by
 the kernel, the real contents in a core dump.
 ---
- fs/coredump.c           | 33 +++++++++++++++++++++++++++++++++
- fs/exec.c               |  7 +++++++
- include/linux/huge_mm.h |  6 ++++++
- include/linux/mm.h      |  3 +++
- mm/Kconfig              |  4 ++--
- mm/gup.c                | 11 +++++++++++
- mm/madvise.c            | 45 +++++++++++++++++++++++++++++++++++++++++++++
- mm/memcontrol.c         |  7 +++++++
- mm/memory.c             | 29 +++++++++++++++++++++++++++--
- mm/mmap.c               |  7 +++++++
- mm/mprotect.c           |  7 +++++++
- mm/mremap.c             | 14 ++++++++++++++
- mm/oom_kill.c           |  3 ++-
- mm/show_mem.c           |  9 +++++++++
- mm/vma.c                | 27 +++++++++++++++++++++++++++
- mm/vma.h                |  3 +++
- 16 files changed, 210 insertions(+), 5 deletions(-)
+ fs/coredump.c           | 33 +++++++++++++++++
+ fs/exec.c               |  7 ++++
+ include/linux/huge_mm.h |  6 ++++
+ include/linux/mm.h      |  3 ++
+ mm/Kconfig              |  4 +--
+ mm/gup.c                | 11 ++++++
+ mm/madvise.c            | 45 +++++++++++++++++++++++
+ mm/memcontrol.c         |  7 ++++
+ mm/memory.c             | 29 +++++++++++++--
+ mm/mmap.c               |  7 ++++
+ mm/mprotect.c           |  7 ++++
+ mm/mremap.c             | 14 ++++++++
+ mm/oom_kill.c           | 32 +++++++++++++++--
+ mm/page_reporting.c     | 88 ++++++++++++++++++++++++++++++++++++++++++++-
+ mm/show_mem.c           |  9 +++++
+ mm/vma.c                | 27 ++++++++++++++
+ mm/vma.h                |  3 ++
+ 17 files changed, 325 insertions(+), 7 deletions(-)
 
 diff --git a/fs/coredump.c b/fs/coredump.c
 index 98f72f23331a03e0d5cc93ddc8814e48fc5e0eec..248c00ccc9ab51b1763648e8c067632eb9376290 100644
@@ -450,18 +451,70 @@ index 23498d0783c432595f84cc4883494ce3e9ee05c5..d024feaae45cb61ebdd7e7d7ecc19fa2
  	vrm_stat_account(vrm, vrm->delta);
  
 diff --git a/mm/oom_kill.c b/mm/oom_kill.c
-index 5f372f6e26fa329d3152fac961a7bdb82d7f06cd..699dfb78ca499e49d2cba50ebdfc58aeff63e4a1 100644
+index 5f372f6e26fa329d3152fac961a7bdb82d7f06cd..19ad9e76effddd1b74c5ff04e3f1815abcfe0808 100644
 --- a/mm/oom_kill.c
 +++ b/mm/oom_kill.c
-@@ -19,6 +19,7 @@
+@@ -19,6 +19,14 @@
   */
  
  #include <linux/oom.h>
 +#include <linux/sched/stat.h>
++#ifdef CONFIG_UML_INPROC
++extern bool um_oom_asks;
++long um_oom_points(struct mm_struct *mm, long points);
++#else
++#define um_oom_asks false
++#define um_oom_points(mm, points) (points)
++#endif
  #include <linux/mm.h>
  #include <linux/err.h>
  #include <linux/gfp.h>
-@@ -470,7 +471,7 @@ static void dump_header(struct oom_control *oc)
+@@ -227,10 +235,20 @@ long oom_badness(struct task_struct *p, unsigned long totalpages)
+ 	 */
+ 	points = get_mm_rss_sum(p->mm) + get_mm_counter_sum(p->mm, MM_SWAPENTS) +
+ 		mm_pgtables_bytes(p->mm) / PAGE_SIZE;
++	if (um_oom_asks)
++		points = um_oom_points(p->mm, points);
+ 	task_unlock(p);
++	if (points == LONG_MIN)
++		return points;
+ 
+ 	/* Normalize to oom_score_adj units */
+ 	adj *= totalpages / 1000;
++	/*
++	 * The guard of the memory ends programs while a machine would have memory left. There a manager of a session with 2 MB and
++	 * 100 went before a program with 600 MB, and gave nothing back: what a program has counts at most twice.
++	 */
++	if (um_oom_asks && adj > 0)
++		adj = min(adj, max(points, 0L));
+ 	points += adj;
+ 
+ 	return points;
+@@ -303,6 +321,10 @@ static enum oom_constraint constrained_alloc(struct oom_control *oc)
+ 	return CONSTRAINT_NONE;
+ }
+ 
++#ifdef CONFIG_UML_INPROC
++long um_oom_size;	/* what the chosen one really has, without its oom_score_adj */
++#endif
++
+ static int oom_evaluate_task(struct task_struct *task, void *arg)
+ {
+ 	struct oom_control *oc = arg;
+@@ -346,6 +368,12 @@ static int oom_evaluate_task(struct task_struct *task, void *arg)
+ 	get_task_struct(task);
+ 	oc->chosen = task;
+ 	oc->chosen_points = points;
++#ifdef CONFIG_UML_INPROC
++	um_oom_size = (long)task->signal->oom_score_adj * (long)(oc->totalpages / 1000);
++	if (um_oom_asks && um_oom_size > points / 2)	/* as in oom_badness() */
++		um_oom_size = points / 2;
++	um_oom_size = points - um_oom_size;
++#endif
+ next:
+ 	return 0;
+ abort:
+@@ -470,7 +498,7 @@ static void dump_header(struct oom_control *oc)
  			dump_unreclaimable_slab();
  	}
  	mem_cgroup_show_protected_memory(oc->memcg);
@@ -470,6 +523,141 @@ index 5f372f6e26fa329d3152fac961a7bdb82d7f06cd..699dfb78ca499e49d2cba50ebdfc58ae
  		dump_tasks(oc);
  }
  
+@@ -1162,7 +1190,7 @@ bool out_of_memory(struct oom_control *oc)
+ 		 * system level, we cannot survive this and will enter
+ 		 * an endless loop in the allocator. Bail out now.
+ 		 */
+-		if (!is_sysrq_oom(oc) && !is_memcg_oom(oc))
++		if (!is_sysrq_oom(oc) && !is_memcg_oom(oc) && !um_oom_asks)
+ 			panic("System is deadlocked on memory\n");
+ 	}
+ 	if (oc->chosen && oc->chosen != (void *)-1UL)
+diff --git a/mm/page_reporting.c b/mm/page_reporting.c
+index de587be178010af1b371133291a99ebadf0dfdca..fc5672f54252bd51f21b79a110b06db2eb8272a0 100644
+--- a/mm/page_reporting.c
++++ b/mm/page_reporting.c
+@@ -264,6 +264,12 @@ page_reporting_cycle(struct page_reporting_dev_info *prdev, struct zone *zone,
+ 	return err;
+ }
+ 
++#ifdef CONFIG_UML_INPROC
++static unsigned int page_reporting_top;
++#else
++#define page_reporting_top NR_PAGE_ORDERS
++#endif
++
+ static int
+ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
+ 			    struct scatterlist *sgl, struct zone *zone)
+@@ -284,7 +290,7 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
+ 		return err;
+ 
+ 	/* Process each free list starting from lowest order/mt */
+-	for (order = page_reporting_order; order < NR_PAGE_ORDERS; order++) {
++	for (order = page_reporting_order; order < NR_PAGE_ORDERS && order <= page_reporting_top; order++) {
+ 		for (mt = 0; mt < MIGRATE_TYPES; mt++) {
+ 			/* We do not pull pages from the isolate free list */
+ 			if (is_migrate_isolate(mt))
+@@ -312,6 +318,80 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
+ 	return err;
+ }
+ 
++#ifdef CONFIG_UML_INPROC
++static DEFINE_MUTEX(page_reporting_run);
++
++/*
++ * Report the free pieces of these orders now, in this task. The worker does the large ones only, and may wait for a CPU with the
++ * lock held: it is asked to end (um_holes_until). False: it did not, and nothing was done. A pass takes a sixteenth of each list,
++ * so there are some of them. report() says when it is enough.
++ */
++static unsigned int page_reporting_top = NR_PAGE_ORDERS;	/* only under the lock */
++extern u64 um_holes_until;
++
++bool page_reporting_now(unsigned int order, unsigned int top)
++{
++	u64 until = um_holes_until;
++	static struct scatterlist sgl[PAGE_REPORTING_CAPACITY];
++	struct page_reporting_dev_info *prdev;
++	unsigned int old, i;
++	struct zone *zone;
++	int err;
++
++	if (!mutex_trylock(&page_reporting_run)) {
++		WRITE_ONCE(um_holes_until, 1);
++		for (i = 0; i < HZ / 10 && !mutex_trylock(&page_reporting_run); i++)
++			schedule_timeout_uninterruptible(1);
++		WRITE_ONCE(um_holes_until, until);
++		if (i == HZ / 10)
++			return false;
++	}
++	prdev = rcu_dereference_protected(pr_dev_info, true);
++	if (prdev) {
++		old = page_reporting_order;
++		WRITE_ONCE(page_reporting_order, min(old, order));
++		page_reporting_top = top;
++		for (i = 0; i < 24; i++) {
++			atomic_set(&prdev->state, PAGE_REPORTING_ACTIVE);
++			sg_init_table(sgl, prdev->capacity);
++			err = 0;
++			for_each_zone(zone)
++				err = err ?: page_reporting_process_zone(prdev, sgl, zone);
++			if (err || atomic_read(&prdev->state) == PAGE_REPORTING_ACTIVE)
++				break;
++		}
++		WRITE_ONCE(page_reporting_order, old);
++		page_reporting_top = NR_PAGE_ORDERS;
++		if (atomic_cmpxchg(&prdev->state, PAGE_REPORTING_ACTIVE, PAGE_REPORTING_IDLE) == PAGE_REPORTING_REQUESTED)
++			page_reporting_schedule_work(prdev);
++	}
++	mutex_unlock(&page_reporting_run);
++	return true;
++}
++
++/*
++ * Offer again what was reported: the host may have filled holes by itself. Its khugepaged puts the pieces of a large page of the
++ * memory file together again, with one page of it left or with five hundred.
++ */
++void page_reporting_forget(unsigned int order)
++{
++	struct zone *zone;
++	struct page *page;
++	unsigned int o, mt;
++
++	for_each_populated_zone(zone) {
++		for (o = order; o < NR_PAGE_ORDERS; o++) {
++			spin_lock_irq(&zone->lock);
++			for (mt = 0; mt < MIGRATE_TYPES; mt++)
++				list_for_each_entry(page, &zone->free_area[o].free_list[mt], lru)
++					if (PageReported(page))
++						__ClearPageReported(page);
++			spin_unlock_irq(&zone->lock);
++		}
++	}
++}
++#endif
++
+ static void page_reporting_process(struct work_struct *work)
+ {
+ 	struct delayed_work *d_work = to_delayed_work(work);
+@@ -336,12 +416,18 @@ static void page_reporting_process(struct work_struct *work)
+ 
+ 	sg_init_table(sgl, prdev->capacity);
+ 
++#ifdef CONFIG_UML_INPROC
++	mutex_lock(&page_reporting_run);
++#endif
+ 	for_each_zone(zone) {
+ 		err = page_reporting_process_zone(prdev, sgl, zone);
+ 		if (err)
+ 			break;
+ 	}
+ 
++#ifdef CONFIG_UML_INPROC
++	mutex_unlock(&page_reporting_run);
++#endif
+ 	kfree(sgl);
+ err_out:
+ 	/*
 diff --git a/mm/show_mem.c b/mm/show_mem.c
 index b938cbcd774a1e2ec732f8c3703cae0dbe57d488..1288acc305c8813cd74042d2d6a52f107f57945c 100644
 --- a/mm/show_mem.c

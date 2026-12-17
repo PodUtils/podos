@@ -902,9 +902,30 @@ fault of this kernel that lost memory or ended the machine:
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
+| `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`) |
 | `aged` | all that the machine takes from its host fits into `mem=`, also with its free memory in pieces of 64 KiB (`host-memory.py`) |
 | `short` | a host that stays short of memory: the guest loses no small program, and the machine goes on |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
+
+**Memory.** The kernel thread `um-memory` keeps all that the machine takes
+from its host within `mem=`, and it gives memory back when the host gets
+short: free pages, then page cache. It leaves an eighth of the host's memory
+free, at most 900 MiB (`um.host_low=MIB` sets another value). When nothing
+more goes back, it ends one program at a time. If the host is short, this is
+the program that has grown since the host had enough, else the largest one.
+When only others on the host take the memory, the guest gives what it can.
+`/proc/inproc_memory` shows the numbers.
+
+* The `oom_score_adj` of a program also sets that of its host process: 0 is
+  500 (`um.oom_score_adj=N` sets another value), -1000 is 50, 1000 is 1000.
+  Init and the first process keep the one that the kernel was started with.
+* Known limit: while the host is short and a program of the guest reads
+  `/proc/meminfo` some 50 times in a second, the guard can end another
+  program than the one that takes the memory.
+
+`hostfs_owner=ID` shows each file of a hostfs as owned by this user and group
+of the guest. `chown` there succeeds and changes nothing. With `hostfs=DIR` a
+mount with `..` in its path is refused.
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.

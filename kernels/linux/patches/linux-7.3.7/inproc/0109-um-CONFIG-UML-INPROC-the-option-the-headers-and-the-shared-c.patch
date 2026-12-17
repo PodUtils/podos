@@ -14,9 +14,9 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 304 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 308 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
- arch/um/include/asm/mmu.h               |  35 ++++
+ arch/um/include/asm/mmu.h               |  36 ++++
  arch/um/include/asm/mmu_context.h       |  13 ++
  arch/um/include/asm/page.h              |   2 +-
  arch/um/include/asm/perf_event.h        |  17 ++
@@ -32,6 +32,7 @@ arch/um/inproc must do differently.
  arch/um/include/shared/smp.h            |  10 +
  arch/um/kernel/Makefile                 |  13 +-
  arch/um/kernel/exec.c                   |   3 +
+ arch/um/kernel/free_report.c            |  22 ++
  arch/um/kernel/mem.c                    |  14 +-
  arch/um/kernel/physmem.c                |   8 +
  arch/um/kernel/process.c                |  44 +++-
@@ -58,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 51 files changed, 1082 insertions(+), 27 deletions(-)
+ 52 files changed, 1109 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -233,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3719f17a8a11c4bb338cab985eaa8745d67823b
+index 0000000000000000000000000000000000000000..ee8c7cdfda0587770bff3ba8f3038b352affb953
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,308 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -385,6 +386,8 @@ index 0000000000000000000000000000000000000000..c3719f17a8a11c4bb338cab985eaa874
 +	unsigned long load_start, load_end;	/* the file that it loads now */
 +	u64 load_base;
 +	struct um_seg seg[UM_SEG_MAX];
++	int score;			/* its oom_score_adj on the host (um_host_score()) */
++	bool rescore;			/* forked from one with another: the child sets it */
 +};
 +
 +void um_seg_note(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base);
@@ -469,6 +472,8 @@ index 0000000000000000000000000000000000000000..c3719f17a8a11c4bb338cab985eaa874
 +
 +/* host.c */
 +struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm);
++void um_score_task(struct task_struct *p);
++void um_score_changed(struct task_struct *task);
 +bool um_hp_enter(struct um_hproc *hp);
 +void um_mm_lost(struct mm_struct *mm);
 +void um_watch(void);
@@ -477,7 +482,7 @@ index 0000000000000000000000000000000000000000..c3719f17a8a11c4bb338cab985eaa874
 +void um_hp_detach(struct um_hproc *hp);
 +void um_run_in(struct um_hproc *hp, void (*fn)(void *), void *arg);
 +int um_host_prealloc(int threads);
-+int um_ended_pids(int *pids, int max);
++int um_ended_pids(int *pids, int max, bool pool);
 +void um_kick(int cpu, u32 why);
 +void um_vmalloc_flush(void);
 +bool um_vmalloc_fault(unsigned long addr);
@@ -603,10 +608,10 @@ index 31e49e0894c5e7ccf842ae81f9bfbe0af5958f49..444260acd02f5bb83add8a04ea4dc3ab
  #define ARCH_IRQ_DISABLED	0
  
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index c04b684d7136bd0011073e36a0896dc9748fb409..85e2064c74fba79cd9f15e5ac235a5446263c5bf 100644
+index c04b684d7136bd0011073e36a0896dc9748fb409..287ae7b11918668bf0b847f7b6b3e4813c0ff853 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
-@@ -6,6 +6,40 @@
+@@ -6,6 +6,41 @@
  #ifndef __ARCH_UM_MMU_H
  #define __ARCH_UM_MMU_H
  
@@ -625,6 +630,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..85e2064c74fba79cd9f15e5ac235a544
 +	bool guest_mem;			/* its private memory is guest pages: it runs under a memory limit (memory.c) */
 +	/* the guard of the memory (um_private_look(), um_must_wait()) */
 +	u32 pages;			/* private pages at the last count */
++	u32 at_mark;			/* and when the host last had its reserve: what is more has grown since */
 +	u32 counted;			/* and at the one from which its growth is reckoned, and one; 0: not counted yet */
 +	u64 seen, ran;			/* how long it had run at these two, ns */
 +	bool steady;			/* it has run since and has not grown */
@@ -647,7 +653,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..85e2064c74fba79cd9f15e5ac235a544
  #include "linux/types.h"
  #include <linux/mutex.h>
  #include <linux/spinlock.h>
-@@ -36,5 +70,6 @@ typedef struct mm_context {
+@@ -36,5 +71,6 @@ typedef struct mm_context {
  		.turnstile = __MUTEX_INITIALIZER(mm.context.turnstile),	\
  		.sync_tlb_lock = __SPIN_LOCK_INITIALIZER(mm.context.sync_tlb_lock), \
  	}
@@ -1200,6 +1206,81 @@ index 13812fa97eeea1a8f52646be3b4375fa8cb0ceac..d44dbbc7f2da5e7ad33465edc710e6ab
  }
  
  void start_thread(struct pt_regs *regs, unsigned long eip, unsigned long esp)
+diff --git a/arch/um/kernel/free_report.c b/arch/um/kernel/free_report.c
+index 602a94fdecc7962bb09c382503595b1aa4ef91d1..9c96832c37b8624f24b02b0ea884285e8e7cd026 100644
+--- a/arch/um/kernel/free_report.c
++++ b/arch/um/kernel/free_report.c
+@@ -23,6 +23,7 @@
+ 
+ #include <linux/init.h>
+ #include <linux/kstrtox.h>
++#include <linux/ktime.h>
+ #include <linux/memblock.h>
+ #include <linux/mm.h>
+ #include <linux/page_reporting.h>
+@@ -40,6 +41,7 @@
+ extern unsigned int page_reporting_order;
+ 
+ static bool free_report_on __initdata = true;
++bool um_reporting;			/* what is free here goes back to the host */
+ 
+ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 			   struct scatterlist *sgl, unsigned int nents);
+@@ -56,13 +58,24 @@ static struct page_reporting_dev_info uml_pr_dev = {
+  */
+ static void uml_free_report_off(struct work_struct *work)
+ {
++	WRITE_ONCE(um_reporting, false);
+ 	page_reporting_unregister(&uml_pr_dev);
+ }
+ static DECLARE_WORK(uml_free_report_off_work, uml_free_report_off);
+ 
++/*
++ * What one hole costs the host, in ns: it looks at every process that has the memory file mapped. 13 us with 50 of them, 59 with
++ * 300, 516 with 2000, about the same for 16 KiB as for 64. And the time when page_reporting_now() is to end: 0, no such end.
++ */
++unsigned long um_hole_ns = 10000;
++unsigned long um_hole_when = INITIAL_JIFFIES;	/* when that was measured */
++u64 um_holes_until;
++unsigned long um_nr_holes;
++
+ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 			   struct scatterlist *sgl, unsigned int nents)
+ {
++	u64 start = ktime_get_ns(), until = READ_ONCE(um_holes_until);
+ 	struct scatterlist *sg;
+ 	unsigned long long offset;
+ 	unsigned long phys;
+@@ -70,6 +83,8 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 	int fd, err;
+ 
+ 	for_each_sg(sgl, sg, nents, i) {
++		if (until && ktime_get_ns() > until)
++			return -EAGAIN;		/* the rest is not reported */
+ 		phys = page_to_phys(sg_page(sg));
+ 		/*
+ 		 * Each page of the buddy allocator is above the kernel image
+@@ -92,6 +107,12 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 		}
+ 		cond_resched();
+ 	}
++	um_nr_holes += nents;
++	if (nents) {
++		/* a ms at most: with that all small pieces are too dear already, and a host that stood still once is soon forgotten */
++		WRITE_ONCE(um_hole_ns, (3 * um_hole_ns + min((unsigned long)(ktime_get_ns() - start) / nents, 1000000UL)) / 4);
++		WRITE_ONCE(um_hole_when, jiffies);
++	}
+ 	return 0;
+ }
+ 
+@@ -112,6 +133,7 @@ static int __init uml_free_report_init(void)
+ 		pr_warn("UML: free page reporting: off: register error %d\n", err);
+ 		return 0;
+ 	}
++	WRITE_ONCE(um_reporting, true);
+ 	pr_info("UML: free page reporting: on, free blocks of %lu KiB and more go back to the host\n",
+ 		(PAGE_SIZE << page_reporting_order) >> 10);
+ 	return 0;
 diff --git a/arch/um/kernel/mem.c b/arch/um/kernel/mem.c
 index 1eef0e42ef5dba4b3cbc5ec4ddf1189c16c6d3d8..f1e4c8d3c7e59b1a9f2ec8122213ae9bbb9f349b 100644
 --- a/arch/um/kernel/mem.c

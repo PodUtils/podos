@@ -7,15 +7,15 @@ signals. A system call is a jump from a rewritten instruction, or a SIGSYS.
 When the host kills a process, its guest CPU goes on and the program ends.
 ---
  arch/um/inproc/Makefile   |   13 +
- arch/um/inproc/cpu.c      |  832 ++++++++++++++++++++++++++
- arch/um/inproc/entry.S    |  297 ++++++++++
- arch/um/inproc/fault.c    |  198 +++++++
- arch/um/inproc/host.c     | 1298 +++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/cpu.c      |  832 ++++++++++++++++++++++++
+ arch/um/inproc/entry.S    |  297 +++++++++
+ arch/um/inproc/fault.c    |  198 ++++++
+ arch/um/inproc/host.c     | 1443 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 +++
- arch/um/inproc/trap.c     |  650 +++++++++++++++++++++
- arch/um/inproc/user.c     |  323 ++++++++++
- arch/um/inproc/user.h     |   35 ++
- 9 files changed, 3738 insertions(+)
+ arch/um/inproc/trap.c     |  650 +++++++++++++++++++
+ arch/um/inproc/user.c     |  325 ++++++++++
+ arch/um/inproc/user.h     |   35 +
+ 9 files changed, 3885 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -1383,10 +1383,10 @@ index 0000000000000000000000000000000000000000..eb60842ef9ff9fb5f0439539792639ca
 +}
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa80254e6c
+index 0000000000000000000000000000000000000000..5a0f3eeba1b6cf4bb1636abccf6ae99efea6723f
 --- /dev/null
 +++ b/arch/um/inproc/host.c
-@@ -0,0 +1,1298 @@
+@@ -0,0 +1,1443 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The host side of CONFIG_UML_INPROC: processes (one for each guest address space), their threads, and how a guest
@@ -1395,6 +1395,8 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 + * Code that runs on a host thread without a guest CPU (um_child(), um_park() and what they call) must not touch
 + * %gs or %fs: no current, no spinlock_t, no per-CPU data, no printk. Its lists are under arch_spinlock_t.
 + */
++#include <linux/moduleparam.h>
++#include <linux/oom.h>
 +#include <linux/mm.h>
 +#include <linux/sched.h>
 +#include <linux/sched/mm.h>
@@ -1458,16 +1460,87 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	hsys3(__NR_write, 2, buf, n);
 +}
 +
++static int um_list_holder;		/* the host thread that has the lock, for um_watch(); 0: nobody */
++
 +/* The lock is taken with interrupts off, and never in a signal handler that could interrupt its holder */
 +static __always_inline void list_lock(void)
 +{
++	int tid = hsys3(__NR_gettid, 0, 0, 0);
++
 +	while (!arch_spin_trylock(&um_list_lock))
 +		asm volatile("pause");
++	WRITE_ONCE(um_list_holder, tid);
 +}
 +
 +static __always_inline void list_unlock(void)
 +{
++	WRITE_ONCE(um_list_holder, 0);
 +	arch_spin_unlock(&um_list_lock);
++}
++
++/*
++ * The oom_score_adj of the processes of programs. The host's OOM killer chooses by memory in thousandths of its RAM plus this:
++ * 500 puts a program of the guest before a notebook of up to 6 GB on 12.7 GB, but a notebook that asks for more than there is
++ * before the guest's programs (podvm and the parent, 2026-12-17). That is for a program with oom_score_adj 0 in the guest. What has a
++ * lower one there has a lower one here, in a straight line down to 50 at -1000, so that the host does not take dockerd (-500) for a
++ * small shortage while it spares a program that nobody misses; a higher one, up to 1000. Never below that of the first process, which
++ * goes last, with init: to lower the score down to what the first process was started with needs no right.
++ */
++#define UM_SCORE_LEAST	50
++int um_first_score = -2000;	/* the oom_score_adj that the first process was started with */
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++static int um_prog_score = 500;
++module_param_named(oom_score_adj, um_prog_score, int, 0444);	/* um.oom_score_adj=N */
++
++static int um_host_score(int guest, bool init)
++{
++	int base = clamp(um_prog_score, -1000, 1000), least = min(max(UM_SCORE_LEAST, um_first_score), base);
++
++	if (init && um_first_score >= -1000)
++		return um_first_score;
++	return guest < 0 ? base + (base - least) * guest / 1000 : base + (1000 - base) * guest / 1000;
++}
++
++/* pid 0: this process */
++static void um_write_score(int pid, int score)
++{
++	char path[40], buf[16];
++	int fd, n = scnprintf(buf, sizeof(buf), "%d", score);
++
++	if (pid)
++		snprintf(path, sizeof(path), "/proc/%d/oom_score_adj", pid);
++	else
++		strscpy(path, "/proc/self/oom_score_adj");
++	fd = hsys(__NR_openat, -100 /* AT_FDCWD */, path, 02000001 /* O_WRONLY | O_CLOEXEC */, 0, 0, 0);
++
++	if (fd >= 0) {
++		hsys3(__NR_write, fd, buf, n);
++		hsys3(__NR_close, fd, 0, 0);
++	}
++}
++
++/* The process of p gets the score that p has in the guest. The caller holds the mm of p. For an exec (um_switch_mm()), and: */
++void um_score_task(struct task_struct *p)
++{
++	struct um_hproc *hp = READ_ONCE(p->mm->context.hp);
++	int score = um_host_score(READ_ONCE(p->signal->oom_score_adj), is_global_init(p));
++
++	if (!hp || READ_ONCE(hp->score) == score)
++		return;
++	WRITE_ONCE(hp->score, score);
++	um_write_score(hp->pid, score);
++}
++
++/* Somebody has written to /proc/PID/oom_score_adj of the guest. A child between vfork and exec still has the process of its parent. */
++void um_score_changed(struct task_struct *task)
++{
++	struct task_struct *p = task->vfork_done ? NULL : find_lock_task_mm(task);
++
++	if (p) {
++		um_score_task(p);
++		task_unlock(p);
++	}
 +}
 +
 +static void um_ht_put(struct um_hthread *ht)
@@ -1551,6 +1624,8 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	hp->resv_end = 0;
 +	hp->loading = false;
 +	hp->load_start = hp->load_end = 0;
++	hp->score = um_host_score(0, false);
++	hp->rescore = false;
 +	ht->hp = hp;
 +	hp->slot[0] = ht;
 +}
@@ -1723,8 +1798,16 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	ht->pid = hsys3(__NR_getpid, 0, 0, 0);
 +	hsys3(__NR_sigaltstack, &ss, 0, 0);
 +	/* a system call from outside the kernel image raises SIGSYS */
-+	hsys(__NR_prctl, PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, UM_IMAGE_START,
-+	     (unsigned long)_end - UM_IMAGE_START, 0, 0);
++	if (hsys(__NR_prctl, PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, UM_IMAGE_START,
++		 (unsigned long)_end - UM_IMAGE_START, 0, 0) < 0) {
++		static const char no[] = "um: the host refuses prctl(PR_SET_SYSCALL_USER_DISPATCH): this kernel cannot run here\n";
++
++		/* without it the system calls of programs go to the host */
++		hsys3(__NR_write, 2, no, sizeof(no) - 1);
++		if (ht->pid != um_main_pid)
++			hsys3(__NR_kill, um_main_pid, SIGKILL, 0);
++		h_exit_group(1);
++	}
 +	um_block_host_signals(false);		/* um_hp_fork() */
 +}
 +
@@ -1780,7 +1863,7 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +			return;
 +}
 +
-+int um_ended_pids(int *pids, int max)
++int um_ended_pids(int *pids, int max, bool pool)
 +{
 +	struct um_hproc *hp;
 +	unsigned long flags;
@@ -1796,6 +1879,8 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +		else
 +			pids[n++] = pid;
 +	}
++	if (!pool)	/* those that are kept with the mappings of their program: they have a little, and stay */
++		return n;
 +	local_irq_save(flags);
 +	list_lock();
 +	for (hp = um_hp_pool; hp && n < max; hp = hp->next)
@@ -1815,6 +1900,10 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	struct um_hproc *old;
 +
 +	UM_TRACE("recycle", hp->pid);
++	if (hp->score != um_host_score(0, false)) {
++		hp->score = um_host_score(0, false);
++		um_write_score(0, hp->score);
++	}
 +	if (hp->sample) {
 +		hp->sample = false;
 +		um_hot_sample();
@@ -1930,6 +2019,10 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	um_thread_setup(ht);
 +	if (hp->slot[0] == ht) {
 +		hsys3(__NR_prctl, PR_SET_PDEATHSIG, SIGKILL, 0);
++		if (hp->rescore) {
++			hp->rescore = false;
++			um_write_score(0, hp->score);
++		}
 +		for (i = 0; i < hp->nwork; i++)
 +			h_munmap(hp->work[i].start, hp->work[i].len);
 +		smp_store_release(&hp->nwork, 0);
@@ -2003,21 +2096,30 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +
 +/*
 + * Should the host run out of memory all the same, it is to take a program, which the guest survives (um_rescue()), and not
-+ * the first process, with which everything would go. All processes of programs come from here and inherit it.
++ * the first process, with which everything would go. All processes of programs come from here and inherit it. A high score
++ * because what the first process has mapped of the guest's memory counts as its own, gigabytes after some hours, up to all of
++ * mem=. So it must also be started with a low one (below 1000 less the share of mem= in the host's memory).
 + */
 +static void um_zygote_score(void)
 +{
 +	static const char path[] = "/proc/self/oom_score_adj";
-+	int fd = hsys(__NR_openat, -100 /* AT_FDCWD */, path, 02000002 /* O_RDWR | O_CLOEXEC */, 0, 0, 0), n, score;
-+	char buf[16];
++	int fd = hsys(__NR_openat, -100 /* AT_FDCWD */, path, 02000002 /* O_RDWR | O_CLOEXEC */, 0, 0, 0);
 +
 +	if (fd < 0)
 +		return;
-+	n = hsys3(__NR_read, fd, buf, sizeof(buf) - 1);
-+	if (n > 0) {
-+		buf[n] = 0;
-+		score = min(simple_strtol(buf, NULL, 10) + 300, 1000L);
-+		n = scnprintf(buf, sizeof(buf), "%d", score);
++	if (um_first_score == -2000) {
++		char buf[16];
++		int n = hsys3(__NR_read, fd, buf, sizeof(buf) - 1);
++
++		if (n > 0) {
++			buf[n] = 0;
++			um_first_score = simple_strtol(buf, NULL, 10);
++		}
++	}
++	{
++		char buf[16];
++		int n = scnprintf(buf, sizeof(buf), "%d", clamp(um_prog_score, -1000, 1000));
++
 +		hsys(__NR_pwrite64, fd, buf, n, 0, 0, 0);
 +	}
 +	hsys3(__NR_close, fd, 0, 0);
@@ -2209,6 +2311,26 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	return here;
 +}
 +
++static void um_drop_first(void *range)
++{
++	unsigned long *r = range;
++
++	h_madvise(r[0], r[1], MADV_DONTNEED);
++}
++
++/*
++ * What the first process has mapped of the guest's memory counts as its own for the host's OOM killer: gigabytes after some file
++ * work, and then it would go before the guest's programs, and everything with it. Its mapping of free and used guest pages can be
++ * dropped: they stay in the memory file, and what it touches again comes back on the next use, without the guest noticing. Only
++ * above the kernel image: there every page is the memory file's.
++ */
++void um_trim_first(unsigned long start, unsigned long len)
++{
++	unsigned long r[2] = { start, len };
++
++	um_run_in(&um_hp0, um_drop_first, r);
++}
++
 +/* Run fn in the process hp, then come back. fn does not sleep. */
 +void um_run_in(struct um_hproc *hp, void (*fn)(void *), void *arg)
 +{
@@ -2346,6 +2468,9 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	}
 +	hp->vm_gen = ohp->vm_gen;
 +	hp->vdso = ohp->vdso;
++	/* the child has the score of its parent in the guest, and this process that on the host: unless it is init, or a race */
++	hp->score = um_host_score(READ_ONCE(current->signal->oom_score_adj), false);
++	hp->rescore = hp->score != READ_ONCE(ohp->score);
 +	hp->nwork = n;
 +	hp->work = work;
 +	hp->sample = !(um_nr_fork++ & 31);
@@ -2502,15 +2627,21 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +/* On the timer's host thread, 20 times a second: is there still a thread behind each guest CPU? */
 +void um_watch(void)
 +{
-+	static int locked;
-+	int cpu;
++	static int locked, was;
++	int cpu, holder = READ_ONCE(um_list_holder);
 +
-+	/* held for some ten nanoseconds each time; 40 looks in a row means that its holder is gone, and every CPU will wait for it */
-+	locked = arch_spin_is_locked(&um_list_lock) ? locked + 1 : 0;
-+	if (locked > 40) {
++	/*
++	 * Held for some ten nanoseconds each time. If its holder is gone, every CPU will wait for it for ever. Not if it only takes
++	 * long: the host can let a thread wait for seconds in a page fault.
++	 */
++	locked = holder && holder == was ? locked + 1 : 0;
++	was = holder;
++	if (locked > 2 && hsys3(__NR_tkill, holder, 0, 0) == -ESRCH && READ_ONCE(um_list_holder) == holder) {
 +		um_hprintf("um: the host has ended a process (no memory left?) that held a lock of the kernel: the guest ends\n");
 +		hsys3(__NR_kill, um_main_pid, SIGKILL, 0);
 +	}
++	if (locked && !(locked % 40))
++		um_hprintf("um: host thread %d has held a lock of the kernel for %d s\n", holder, locked / 20);
 +
 +	for (cpu = 0; cpu < uml_ncpus; cpu++) {
 +		struct um_vcpu *v = &um_vcpus[cpu];
@@ -2674,6 +2805,20 @@ index 0000000000000000000000000000000000000000..19163a56dbd048eb3f4c890f3e468efa
 +	return um_host_prealloc(8);
 +}
 +late_initcall(um_stats_init);
++
++/* Read here too: the zygote, from which all programs get it, is made before the parameters are read */
++static int __init um_prog_score_setup(char *line, int *add)
++{
++	long n;
++
++	if (!kstrtol(line, 10, &n))
++		um_prog_score = clamp(n, -1000L, 1000L);
++	return 0;
++}
++__uml_setup("um.oom_score_adj=", um_prog_score_setup,
++"um.oom_score_adj=N\n"
++"    The oom_score_adj on the host of a program that has 0 in the guest (default 500).\n\n"
++);
 +
 +static int __init um_pin_setup(char *line, int *add)
 +{
@@ -3441,10 +3586,10 @@ index 0000000000000000000000000000000000000000..19d17b9008c6d4c9782045cf545e14cb
 +}
 diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ec160233cced27f6bf904ccbfc9a5408d2e683f
+index 0000000000000000000000000000000000000000..5f691347fc6d89d3669c75d3a91b440e5ad42a3e
 --- /dev/null
 +++ b/arch/um/inproc/user.c
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,325 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* What CONFIG_UML_INPROC needs of the C library: threads with thread-local storage, epoll, the host vDSO */
 +#define _GNU_SOURCE
@@ -3597,6 +3742,8 @@ index 0000000000000000000000000000000000000000..8ec160233cced27f6bf904ccbfc9a540
 +	pthread_attr_init(&attr);
 +	pthread_attr_setaffinity_np(&attr, sizeof(all), &all);
 +	err = pthread_create(&t, &attr, fn, NULL);
++	if (err)	/* a host that refuses sched_setaffinity() */
++		err = pthread_create(&t, NULL, fn, NULL);
 +	pthread_attr_destroy(&attr);
 +	return -err;
 +}

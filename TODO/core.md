@@ -7244,10 +7244,10 @@ Guest programs and the guest kernel are not protected from each other.
 
 Steps 1 to 4 are done. Step 5 waits. The state:
 
-* `inproc/` holds candidate 7 on patch 0049 (tree
-  `bd96704829610c3ff341f44a05996315a9c90a25`). Its SHA-256 of `linux`,
-  `1291ec4a...`, is the same from its author, from podos and from CI. It is
-  not for release: the check `aged` fails.
+* `inproc/` holds candidate 8g (its second version) on patch 0049 (tree
+  `30c906789ebd5886bca40751eb79697733e2933b`). SHA-256 of `linux`:
+  `756bdcef76f89d5b376410828ce231aee4a5fe332c1ab8c39eeb6135026caff7`.
+  It is the kernel of the next release (the author's side, 2026-12-17).
 * `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
   the word of the author's side.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
@@ -7290,8 +7290,11 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   (7 of 7) and the case of a server with an OOM score of -500 that grows (10
   of 10; 8f ended 9 others first). Its author saw that last case fail in 1 of
   4 runs, when a program of the guest reads `/proc/meminfo` all the time.
-* Version 8h is in test at its author: the mark of each program moves with
-  the mark of the guard.
+  It also passes the round on Linux 6.12.122 and 6.18.68.
+* Versions 8h and 8i are stopped. In 8i only the guard counts, and a reader
+  of `/proc/meminfo` gets its last sum. After a large program has ended this
+  sum is old for 0.6 s, and earlyoom then ended an idle program and small
+  services (5 of 6 rounds; 8g: 0 of 6).
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7299,15 +7302,13 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. Read the difference of 8h to 8g, build it, and compare the tree and the
-   SHA-256 with its author. 8g stays the kernel of the release if 8h fails.
-2. Run the same round with it on a host with Linux 7.3.7 and `/dev/shm`
-   mounted with `huge=always`, then `vm/boot/check.sh` and
-   `vm/state/check.sh` with the image of `main`.
+1. Compare the SHA-256 of `linux` of 8g in CI (`kernels.yml` by name).
+2. `vm/boot/check.sh` and `vm/state/check.sh` with the image of `main`.
 3. The release, on the word of the author's side: the same SHA-256 from the
    author, podos and CI, `vm/boot/check.sh`, remove `HOLD`, then
    `gh workflow run vm.yml -f release=true -f kernel_sha256=SUM`.
-4. For the release after: compare `HZ=250` with `HZ=100`. A seal of a new
+4. For the release after: the rule of 8i, where a reader can ask the guard for
+   a new count (it must be at most 0.1 s old). Compare `HZ=250` with `HZ=100`. A seal of a new
    memfd (`F_ADD_SEALS`) can give EBUSY under pressure with 2 CPUs; one round
    of `HZ=100` gave 1 EBUSY in 10,415 seals, idle 940 ms of CPU in 60 s, and
    builds of 13.8 to 15.2 s. Also: a program under a limit of 64 MiB is

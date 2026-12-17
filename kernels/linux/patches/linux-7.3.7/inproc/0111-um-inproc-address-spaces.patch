@@ -6,8 +6,8 @@ um_tlb_sync() brings the host mappings up to date before a guest page is
 freed.
 ---
  arch/um/inproc/futex.c |   83 +++
- arch/um/inproc/mm.c    | 1192 ++++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 1275 insertions(+)
+ arch/um/inproc/mm.c    | 1195 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 1278 insertions(+)
 
 diff --git a/arch/um/inproc/futex.c b/arch/um/inproc/futex.c
 new file mode 100644
@@ -100,10 +100,10 @@ index 0000000000000000000000000000000000000000..ec2480dd4878fd1ca4544fc9a1783bc8
 +}
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..66508baaa3b5b27a3d737ff85f36bf36b84ad85b
+index 0000000000000000000000000000000000000000..e8f45c4e7e9a8f7c46d50d0d84af4a1bee86eb75
 --- /dev/null
 +++ b/arch/um/inproc/mm.c
-@@ -0,0 +1,1192 @@
+@@ -0,0 +1,1195 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Address spaces of CONFIG_UML_INPROC.
@@ -180,6 +180,7 @@ index 0000000000000000000000000000000000000000..66508baaa3b5b27a3d737ff85f36bf36
 +	if (IS_ERR(hp))
 +		return PTR_ERR(hp);
 +	mm->context.hp = hp;
++	mm->context.at_mark = READ_ONCE(oldmm->context.at_mark);	/* it has what its parent has */
 +	return 0;
 +}
 +
@@ -193,6 +194,8 @@ index 0000000000000000000000000000000000000000..66508baaa3b5b27a3d737ff85f36bf36
 +		/* kept mappings are host memory: not under a limit */
 +		ctx->hp = um_hp_new(next->exe_file && !ctx->guest_mem ? file_inode(rcu_access_pointer(next->exe_file)) : NULL);
 +		ctx->exec = true;
++		if (current->mm == next)
++			um_score_task(current);
 +	}
 +	if (ctx->hp) {
 +		if (unlikely(!um_hp_enter(ctx->hp)))
