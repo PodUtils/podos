@@ -21,7 +21,9 @@ the current state only; git keeps the history.
 * `main` holds two patches more: 0049 (the map for `vm-state`, T-088) and 0050
   (a flush reaches the disk of the host, T-091).
 * `vm-20261216-726714d` is the newest release of `vm/` (T-094): an Ubuntu disk,
-  passt and `vm-state`. The kernel `uml-inproc` (T-095) is on hold.
+  passt and `vm-state`. The kernel `uml-inproc` (T-095) is on hold: candidate 8
+  of its author is in review, and the release waits for the word of the
+  author's side.
 * GitHub #25 lists the open issues of podos and the sibling issues
   addressed to podos. #2 and #31 close when podvm closes
   `PodUtils/podvm#717` and `#790`. #26 waits for
@@ -45,8 +47,9 @@ each sibling issue addressed to podos, with its state.
 
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
-2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. It waits for the release
-   of its author for use; the split and the checks do not wait.
+2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Next: the review of
+   candidate 8e, its checks on a host with Linux 7.3.7 and `huge=always`, then
+   the release on the word of the author's side; `HZ=250` after it.
 3. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 4. T-075 (P2, M2): docker.service does not finish its start under UML
@@ -66,9 +69,9 @@ each sibling issue addressed to podos, with its state.
 12. T-092 (P2, M1): The `hostvdso` check failed one time in 11 on a busy host.
 13. T-093 (P2, M1, partial): The unkernel build and an empty download of git.kernel.org.
 14. T-091 (P2, M1): A flush of the guest does not sync the ubd file of the host.
-15. T-088 (P2, M1, partial): A COW that moves between hosts (GitHub #46):
-    the base, checkpoint and data disk tools are in; the manifest fields and
-    a check across two hosts stay.
+15. T-088 (P2, M1, partial): A state that moves between hosts (GitHub #46):
+    `vm-state` and its test with two hosts are released; the manifest fields,
+    a COW on two hosts, and the test on two runtimes of Colab stay.
 16. T-090 (P3, M3, partial): The checked start of a development profile
     (GitHub #48).
 17. T-020 (P2, M3): A post-quantum co-signature of the release

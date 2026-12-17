@@ -6917,20 +6917,13 @@ refuses a field that it does not know. The release
 7. `vm.yml` runs that test when a kernel with the map is a part of it, and a
    release carries `vm-state`. Then the same on two runtimes of Colab.
 
-Step 6 ran on 2026-12-16 (Debian 13, 8 CPUs) with `uml-smp` and with
-`uml-inproc`, which needed a fix (in candidate 5): without it a stop of its
-processes ends the machine. Each passes 6 of 6 runs. A `vm-state` that leaves
-out the last look at the map fails 1 of 3 runs: a write must fall into the last
-milliseconds of the save. The exact proof is a copy of the
-disk made during the pause: the restored disk had 0 blocks of difference in 3
-of 3 runs.
+Steps 1 to 3 and 6 are done, and step 7 for `uml-smp`: the release
+`vm-20261216-726714d` carries `vm-state`, and `vm/state/check.sh` passes on its
+files (a save at one host, a restore at a second; the restored disk has 0
+blocks of difference). The same test passes with `uml-inproc`.
 
-Steps 1 to 3 ran on 2026-12-16 (Debian 13, 8 CPUs, `uml-smp` of `main` with
-T-086, agent-box of `podos-20261209-20df62d`): `uml-base.py prepare` and
-`verify` pass on the release files; `images/boot/data-disk-boot.sh` passes
-its five boots with the files of #59 put into a copy of that image;
-the workflow run 49828544850 passes the live copy on Btrfs. No image build
-with `podos-data.service` ran.
+Left: step 4 (with the fields of T-085), step 5, and step 7 on two runtimes
+of Colab, also with `uml-inproc` when T-095 is released.
 
 ## Prove
 
@@ -7196,17 +7189,15 @@ with a patched passt, does 130 of 132 things that a VM does.
 3. `vm/boot/`: both boot together; `vm.yml` builds, boots and publishes them.
 4. The kernel of T-095 becomes a part of the same release.
 
-Steps 1 to 3 are done: release `vm-20261216-b1afa09`. Its image has the same
-45,848 of 45,850 files as a build on another host. The two others are the
-index of the info pages, which followed the order of a directory;
-`settings.sh` now makes it in the order of the names.
+Steps 1 to 3 are done. The newest release is `vm-20261216-726714d`
+(run 49912539671): the disk, passt and `vm-state`, with the kernel `uml-smp`
+of `podos-20261216-ad0aa94`. Its `root.tar` and `vm-state` have the same bytes
+as a build on a Debian 13 host; the ext4 differs only by the version of
+`mke2fs`. `main` has more image changes for the next release: `vm-seed` shows
+the end time of the machine and waits for the address of tailscaled, the
+login text, and an OOM score of 0 for the sessions of systemd.
 
-Release `vm-20261216-726714d` (run 49912539671) carries `vm-state` too, the end
-time and the last save at login, and an OOM score for tailscaled. Its
-`root.tar` is the same file as that of a Debian 13 host (`97ea3b46...`), and so
-is `vm-state-linux-amd64`. The ext4 differs: `mke2fs` is 1.47.0 in CI and 1.47.2
-there. The release was downloaded, its signature checked, and
-`vm/boot/check.sh` and `vm/state/check.sh` pass on its files. Left: step 4.
+Left: step 4, which waits for T-095.
 
 ## Prove
 
@@ -7228,78 +7219,79 @@ sudo vm/boot/check.sh KERNEL PASST .work/vm/out/ubuntu-vm-amd64/ubuntu-vm-amd64.
 ## Problem
 
 In `uml-smp` a system call is a trap and a switch between two processes: 2.3
-us, and fork and exec cost several times the native time. The new mode
+us, and fork and exec cost several times the native time. The mode
 `CONFIG_UML_INPROC` runs the guest kernel in each guest process: a system
-call is a jump (23 ns), private memory is memory of the host.
+call is a jump (23 ns), and private memory is memory of the host.
 
 ## Premise
 
-The kernel exists outside podos as a series on the patches of `uml-smp`. A
-review on 2026-12-16 found faults that lose the memory of programs; a kernel
-is for use only after its author releases it with these fixes.
+The kernel is a series of its author on the patches of `uml-smp`, outside
+podos. A kernel is for use only when its author's side gives its word.
+Guest programs and the guest kernel are not protected from each other.
 
 ## Approach
 
 1. Split the series into patches with one behaviour each
-   (the directory `inproc` beside the other patches).
-2. The target `uml-inproc` with the pinned clang, and a fragment `vm.config`
-   with what Docker, Incus, kind and snap need.
-3. The boot checks of `uml-smp` that fit, and the memory tests: two unmaps
-   at once, compaction, `mprotect()` after a fork, memory shared by a fork.
-4. The manifest and the notes say: guest programs and the guest kernel are
-   not protected from each other.
+   (`kernels/linux/patches/linux-7.3.7/inproc/`, cut with
+   `kernels/linux/inproc-split.py TREE BASE HEAD OUT`; BASE is the tree with
+   patch 0049).
+2. The target `uml-inproc` with the pinned clang, and the fragment `vm.config`.
+3. The boot checks of `uml-smp` that fit, and `check-inproc.sh`.
+4. The manifest and the release notes name the trust boundary.
+5. A release of `vm.yml` with the kernel, when `HOLD` is gone.
 
-Done on 2026-12-16: steps 1 to 4 for the last candidate of the author with
-two fixes of podos (`kernels/linux/inproc-split.py` cuts the series). The
-target file has `HOLD`: no release carries the kernel. `vm.yml` builds, boots
-and publishes it when `HOLD` is gone. Left: the released series of the
-author. Known and open: a COW file (`ubd0=COW,BACKING`) does not open. The
-host reads its bitmap into memory of `vmalloc()` that is not mapped yet and
-answers `errno = 14`. A `memset()` of the bitmap before the read fixes it
-(`cow.sh` passes 3 of 3). The series also lacks patches 0046 and 0047.
+Steps 1 to 4 are done. Step 5 waits. The state:
 
-Since 2026-12-17 the series is candidate 7 of the author, the tree
-`bd96704829610c3ff341f44a05996315a9c90a25`, with patch 0049 in front. `HOLD` stays until these hold: the kernel of CI has the
-SHA-256 of the one that the author tests, its short tests pass, and the tests of
-the whole machine pass.
+* `inproc/` holds candidate 7 on patch 0049 (tree
+  `bd96704829610c3ff341f44a05996315a9c90a25`). Its SHA-256 of `linux`,
+  `1291ec4a...`, is the same from its author, from podos and from CI. It is
+  not for release: the check `aged` fails.
+* `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
+  the word of the author's side.
+* `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
+  length, the stack of another task (`stacks`), the vDSO place on a host
+  without `personality()`, memory that stays within its limit after an hour
+  of use (`aged`), and a host that stays short of memory (`short`, with
+  `um.host_low`). Each failed on an earlier candidate.
+* Candidate 8 (the guard of the memory counts what the host holds; its rules
+  are in `BEHAVIOURS.md` of the author's tree) is in review. Version 8d
+  passes `aged` and `short` on a host with Linux 6.12, 12 GB and `/dev/shm`
+  without huge pages. With another process that keeps 650 MiB available on
+  the host: 8 rounds of 3 programs of 120 MiB end nobody, and a machine
+  started then lives in 10 of 10 starts (candidate 7: a panic in 3 of 3). A program of 2,000 MiB is the only
+  one ended. Open in 8d, found by reading: the time of the last blame stays
+  from an earlier shortage, so a later growth ends a program without waiting;
+  rule 2a gives no free pieces back when the cold cache is below 256 MiB.
+* Version 8e (the main process drops its mapping of guest memory; programs
+  get an OOM score of 500, init and the main process 0 to 100) is not
+  reviewed.
+* A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
+  into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
+  `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
+  series lacks patches 0046 and 0047.
 
-Found before that, each with a check in `check-inproc.sh`, and fixed:
+Left, in this order:
 
-* The first page of guest memory is the storage of the first host thread, so a
-  stop of the processes damages it or ends the machine.
-* Each thread gave up its rseq area with a length of 32 bytes. A host with a 7.x
-  kernel names 33 and refuses that, so forked processes and then the machine
-  ended with SIGSEGV. On a host with Linux 7.3.7, candidate 5 passes 1 of 25
-  starts and 20 of its 28 threads keep an area; with the length right it is 25
-  of 25 and none. On the runner of CI (7.0.0-1020-azure): 6 of 36 without, 36 of
-  36 with it.
-* A read of `/proc/PID/stack` by root, or SysRq-T, ended the machine: the kernel
-  took the stack pointer of the program for its own (candidate 6; the check
-  `stacks`).
-* A host that refuses `personality(ADDR_NO_RANDOMIZE)` and puts its vDSO into
-  the mmap area (Linux 6.12) ended 9 of 24 starts. With the fix: 0 of 24. `uml`
-  and `uml-smp` have no such fault in 36 starts.
-
-Candidate 7 is not released: after an hour of use more than a GiB of free memory
-lies in pieces that do not go back to the host, and a small host ends programs
-(the check `aged`). The first candidate 8 cured this, but its guard ended every
-program and then the machine when somebody else held the memory of the host (the
-check `short`). The author writes the rules of the guard down first
-(`BEHAVIOURS.md` of his tree), then the code.
-
-For the release after the first:
-
-* A seal of a new memfd (`F_ADD_SEALS`) can give EBUSY under heavy memory
-  pressure with 2 CPUs. The task that holds the page is runnable and waits for a
-  CPU for up to 451 ms. Test `HZ=250` against the `HZ=100` of now.
-* A program under a limit of 64 MiB is killed too early when huge pages are on
-  `always`: 18 of 21 rounds with 2 CPUs and 8 GB. With the
-  default, `never`, the author saw 0 of 2470.
+1. Read the trim of 8e: what the kernel touches again and what that costs,
+   a race with a guest CPU that uses such a page, a trim while the guard
+   needs the pages.
+2. Run `check-inproc.sh`, the host-short case and the start under shortage on
+   a host with Linux 7.3.7 and `/dev/shm` mounted with `huge=always`, as on
+   Colab.
+3. The release, on the word of the author's side: the same SHA-256 from the
+   author, podos and CI, `vm/boot/check.sh`, remove `HOLD`, then
+   `gh workflow run vm.yml -f release=true -f kernel_sha256=SUM`.
+4. For the release after: compare `HZ=250` with `HZ=100`. A seal of a new
+   memfd (`F_ADD_SEALS`) can give EBUSY under pressure with 2 CPUs; one round
+   of `HZ=100` gave 1 EBUSY in 10,415 seals, idle 940 ms of CPU in 60 s, and
+   builds of 13.8 to 15.2 s. Also: a program under a limit of 64 MiB is
+   killed too early when huge pages are `always` (18 of 21 rounds), and
+   patches 0046 and 0047 and the COW fix go into the series.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc all
+kernels/linux/build.sh uml-inproc all   # runs check-inproc.sh
 vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 ```
 

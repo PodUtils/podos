@@ -3,23 +3,23 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
 * `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
   that is an ordinary process of a host with no KVM, no root and no
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
-  `vm-20261216-726714d` (run 49912539671), the first with `vm-state` (T-088): each
-  asset was downloaded, its signature checked, and the machine booted from it
-  and went on at a second host. A tag `vm-*` is never
-  the "latest" release.
+  `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
+  kernel `uml-smp`. `main` has image changes for the next one (T-094). A tag
+  `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
-  may use a build of it. The series of its author is in
-  `patches/linux-7.3.7/inproc/`. Its author releases it after one hour of
-  load under memory pressure ("rel4").
-* The target list and the series of 2026-12-16 are on `main`: #49 and #51 to
-  #62 are merged, #50 is closed. Run 49834046410 of `kernels.yml` passes for
-  each target.
+  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 7 of
+  its author. Candidate 8 (a new guard of the memory) is in review: T-095
+  gives the history of each candidate and what podos still owes. The boot
+  check has the cases `aged` and `short` for it. Keep `HOLD` until the
+  author's side gives its word.
+* Run 49834046410 of `kernels.yml` passes for each target of `main` but
+  `uml-inproc`, which builds only without `HOLD` or by name.
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
   `uml-smp` and `uml-smp-bbr3`, and the LKL library (`kernels/lkl/`).
@@ -46,23 +46,8 @@ immediately.
   with patches 0034 to 0048. It has no `0049` and no `0050`.
   `verify-release.sh TAG --hypervisors` passes, and each of the 262 assets
   has the sum of `SHA256SUMS`.
-* Releases (`release.yml`), newest first:
-  * `podos-20261209-20df62d` (run 48287292046): the latest release of
-    GitHub. Patch 0026 (T-062) and patches 0027 to 0033 (T-064, T-065,
-    T-066). `verify-release.sh TAG --all --hypervisors` passes.
-  * `podos-20261209-fdc1262` (run 48261428796): The UML series of T-058, the SIGTERM fix of T-059 and patch
-    0025 of T-061, with the bench assets `uml*-bench.txt`.
-    `scripts/verify-release.sh TAG --all --hypervisors` passes (cosign
-    v3.1.6 from the sigstore release, checked with its checksum file).
-  * `podos-20261209-1fe6766`: the first release of GitHub (call C6)
-    that is the latest release, the first with `release-index.json` (T-044, T-046).
-    `pod-release verify --repo PodUtils/podos --branch main --commit SHA
-    DIR release-index.json` of podcrates v0.91.0 passes on it.
-  * `podos-20261209-ab843ee`: T-040 (the same headers bytes in CI and on
-    a local host), T-053 (UML tap and packet check), T-054, T-055, T-056.
-  * `podos-20261208-22f8048`: the set descriptors and image manifests,
-    the Incus bundles (T-048), T-051, T-052.
-  * `podos-20261208-766fa28`: T-041, T-042, T-043, T-045, T-047, T-050.
+* Older releases: `gh api repos/PodUtils/podos/releases --jq '.[].tag_name'`.
+  `scripts/verify-release.sh TAG --all --hypervisors` checks each of them.
 * Workflows: `ci.yml` (the gate, on each push), `kernels.yml`,
   `images.yml` (each also callable), and `release.yml` (everything, the
   cross-rung check, one signed release, the images on
@@ -123,10 +108,14 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. When the author of `uml-inproc` releases the series: apply it to a
-   kernel tree, cut it with `kernels/linux/inproc-split.py`, run
-   `build.sh uml-inproc all` and `vm/boot/check.sh`, remove `HOLD`, and
-   dispatch `vm.yml` with `release`. `vm.yml` and `kernels.yml` take the
+2. T-095: read the trim of candidate 8e, run the checks of `uml-inproc` on a
+   host with Linux 7.3.7 and `/dev/shm` with `huge=always`, then compare
+   `HZ=250` with `HZ=100` (for the release after). When the author's side
+   gives its word: apply the series to a kernel tree, cut it with
+   `kernels/linux/inproc-split.py`, run `build.sh uml-inproc all` and
+   `vm/boot/check.sh`, remove `HOLD`, and dispatch `vm.yml` with `release`
+   and `kernel_sha256`. Then T-088 step 7 and #46: the state test on two
+   runtimes. `vm.yml` and `kernels.yml` take the
    kernel as soon as `HOLD` is gone. Keep patch `0049` in front of
    the series (the base of `inproc-split.py` has it): a save of a running
    machine (T-088) needs it.
