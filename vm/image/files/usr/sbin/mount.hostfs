@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# mount -t hostfs -o [ro,]/NAME[/DIR] none PLACE, also where the kernel has no
+# hostfs. mount(8) starts this file by itself. On User-Mode Linux it hands on
+# to the kernel and changes nothing. In QEMU the directory NAME of the host
+# comes over 9p, as the share with the tag NAME.
+while read -r a b; do [ "${b:-$a}" != hostfs ] || exec mount -i -t hostfs "$@"; done </proc/filesystems
+p=$2 o='' ro=''
+while [ $# -gt 0 ]; do [ "$1" != -o ] || o=$2; shift; done
+case ,$o, in *,ro,*) ro=1 ;; esac
+d=$(printf '%s\n' "$o" | tr , '\n' | grep -m 1 '^/') || exit 1
+d=${d#/}
+n=${d%%/*}
+h=/run/hostfs/$n
+mkdir -p "$h"
+mountpoint -q "$h" || mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144,cache=mmap "$n" "$h" || exit 1
+mount --bind "$h${d#"$n"}" "$p" || exit 1
+[ -z "$ro" ] || mount -o remount,bind,ro "$p"

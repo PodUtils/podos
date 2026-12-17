@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 17 Dec 2026 09:00:00 +0000
+Subject: [PATCH] passt: --no-namespaces: run where seccomp filters are refused
+
+A platform that refuses each namespace can also refuse seccomp filters, and
+close_range(). With --no-namespaces passt then goes on with a warning. Without
+this option it still ends: nobody loses the filter without asking.
+---
+ isolation.c | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/isolation.c b/isolation.c
+index 0bb8a24..5f5a703 100644
+--- a/isolation.c
++++ b/isolation.c
+@@ -289,7 +289,8 @@ void isolate_fds(struct ctx *c, int argc, char **argv)
+ 
+ 		/* Close leaked file descriptors */
+ 		if (close_range(close_from, ~0U, CLOSE_RANGE_UNSHARE)) {
+-			if (errno == ENOSYS || errno == EINVAL) {
++			if (errno == ENOSYS || errno == EINVAL ||
++			    errno == EPERM) {
+ 				/* This probably means close_range() or the
+ 				 * CLOSE_RANGE_UNSHARE flag is not supported by
+ 				 * the kernel.  Not much we can do here except
+@@ -600,7 +601,17 @@ void isolate_postfork(const struct ctx *c)
+ 		assert(0);
+ 	}
+ 
+-	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+-	    prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog))
+-		die_perror("Failed to apply seccomp filter");
++	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
++		die_perror("Failed to set PR_SET_NO_NEW_PRIVS");
++
++	if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
++		/* With --no-namespaces: the platform can refuse filters
++		 * (EPERM) or have none (EINVAL, ENOSYS). --fence does not
++		 * depend on the filter: it is in flow_target()
++		 */
++		if (!c->no_namespaces ||
++		    (errno != EPERM && errno != EINVAL && errno != ENOSYS))
++			die_perror("Failed to apply seccomp filter");
++		warn_perror("Running without the seccomp filter");
++	}
+ }

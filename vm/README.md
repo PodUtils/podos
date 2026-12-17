@@ -57,6 +57,8 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0003` | `traceroute -I`: the TTL of an echo request, and the ICMP errors of the routers |
 | `0004` | a reset acknowledges the SYN, so that a refused connection ends at once |
 | `0005` | `--fence`: no way to private, shared, link-local, loopback and multicast addresses. Only the resolver of `--dns-forward` answers |
+| `0006` | gVisor: some versions accept `SO_PEEK_OFF` for TCP and ignore it, and then data goes over two times. passt asks whether the option reads back |
+| `0007` | with `--no-namespaces` only: a host that refuses seccomp filters or `close_range()` gives a warning, not an end. `--fence` is not a part of the filter |
 
 `vm/passt/check.py PASST` plays the guest and checks these cases, with no
 network and no privilege. The program is one static file (musl, the pinned
@@ -80,6 +82,10 @@ these bytes.
 * `/etc/fstab` sets no `barrier=`: the host chooses with `rootflags=`. With
   `barrier=0` a flush of the guest does not wait for the disk of the host.
   Then a crash of the host, not of the guest, can damage the file system.
+* `mount -t hostfs` also works where the kernel has no hostfs, such as in
+  QEMU: `/usr/sbin/mount.hostfs` then takes the directory over 9p, from the
+  share with the tag of its first name (`/seed/rw` is `rw` in the share
+  `seed`). With a UML kernel it changes nothing.
 * Docker asks `mirror.gcr.io` before Docker Hub (`/etc/docker/daemon.json`).
 * No unattended upgrade and no package timer runs.
 

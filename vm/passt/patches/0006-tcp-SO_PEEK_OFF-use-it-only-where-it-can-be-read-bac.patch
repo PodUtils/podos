@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 17 Dec 2026 09:00:00 +0000
+Subject: [PATCH] tcp: SO_PEEK_OFF: use it only where it can be read back
+
+gVisor before google/gvisor aaf7ff4ba8 accepts SO_PEEK_OFF for a TCP socket
+and ignores it. passt then sends the first block of each read two times. It
+refuses to read the option back, and Linux does not: so ask for that too.
+---
+ tcp.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/tcp.c b/tcp.c
+index 90b43c4..1f30d95 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2903,7 +2903,13 @@ static bool tcp_probe_peek_offset_cap(sa_family_t af)
+ 	if (s < 0) {
+ 		warn_perror("Temporary TCP socket creation failed");
+ 	} else {
+-		if (!setsockopt(s, SOL_SOCKET, SO_PEEK_OFF, &optv, sizeof(int)))
++		socklen_t sl = sizeof(optv);
++
++		/* gVisor before aaf7ff4ba8 accepts the option for TCP and ignores
++		 * it, but refuses to read it back
++		 */
++		if (!setsockopt(s, SOL_SOCKET, SO_PEEK_OFF, &optv, sizeof(int)) &&
++		    !getsockopt(s, SOL_SOCKET, SO_PEEK_OFF, &optv, &sl))
+ 			ret = true;
+ 		close(s);
+ 	}

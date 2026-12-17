@@ -49,7 +49,7 @@ inputs() {
 	# A checkout can have other modes: 0755 for directories and programs.
 	find "$t" -type d -exec chmod 755 {} +
 	find "$t" -type f -exec chmod 644 {} +
-	chmod 755 "$t/usr/lib/podos/vm-seed" "$t/usr/lib/systemd/system-shutdown/podos-vm"
+	chmod 755 "$t/usr/lib/podos/vm-seed" "$t/usr/sbin/mount.hostfs" "$t/usr/lib/systemd/system-shutdown/podos-vm"
 	f="$(fetch "$DOCKER_KEY_URL" "$DOCKER_KEY_SHA256")"
 	install -D -m 644 "$f" "$t/etc/apt/keyrings/docker.asc"
 	f="$(fetch "$NODE_KEY_URL" "$NODE_KEY_SHA256")"

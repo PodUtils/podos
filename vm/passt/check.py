@@ -13,11 +13,16 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   forward  a port of the host (-t) reaches the guest
   fence    with --fence a SYN to a private address and to the metadata
            address gives a reset, and the listener gets no connection
+  filter   passt has its seccomp filter and no capability. On a host that
+           refuses filters and close_range() it runs with a warning, and only
+           with --no-namespaces
 No case needs the network of the host, a namespace or root.
 Exit codes: 0 every case passes, 1 a case fails, 64 usage.
 """
 
+import ctypes
 import os
+import platform
 import shutil
 import socket
 import struct
@@ -103,12 +108,32 @@ def listener():
     return s.getsockname()[1], got
 
 
-def start(passt, d, *args):
+def refuse():
+    """In the child: from now on the kernel refuses seccomp filters and close_range() with EPERM."""
+    prctl, close_range = {"x86_64": (157, 436), "aarch64": (167, 436)}[platform.machine()]
+    ld, jeq, ret, eperm, allow = 0x20, 0x15, 0x06, 0x00050001, 0x7FFF0000
+    rows = [(ld, 0, 0, 0), (jeq, 4, 0, close_range), (jeq, 0, 2, prctl),
+            (ld, 0, 0, 16), (jeq, 1, 0, 22),  # args[0] == PR_SET_SECCOMP
+            (ret, 0, 0, allow), (ret, 0, 0, eperm)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *r) for r in rows))
+    prog = ctypes.create_string_buffer(struct.pack("@HP", len(rows), ctypes.addressof(code)))
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, prog, 0, 0):
+        raise OSError(ctypes.get_errno(), "seccomp")
+
+
+def status(pid, name):
+    with open(f"/proc/{pid}/status", encoding="ascii") as f:
+        return next(line.split()[1] for line in f if line.startswith(name + ":"))
+
+
+def start(passt, d, *args, before=None):
     path = os.path.join(d, "net.sock")
     if os.path.exists(path):
         os.unlink(path)
     p = subprocess.Popen([passt, "-f", "-s", path, "--seqpacket", "--no-namespaces", "-4", "-a", GUEST, "-n", "255.255.255.0",
-                          "-g", GW, "--no-dhcp", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                          "-g", GW, "--no-dhcp", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         preexec_fn=before)
     g = Guest(path)
     g.arp()
     return p, g
@@ -131,6 +156,7 @@ def main(argv):
     p = None
     try:
         port, got = listener()
+        own = str(int(status("self", "Seccomp_filters")) + 1)
         free = socket.create_server(("127.0.0.1", 0))
         closed = free.getsockname()[1]
         free.close()
@@ -140,6 +166,8 @@ def main(argv):
 
         p, g = start(passt, d, "-t", f"127.0.0.1/{hport}:22")
         need(g.gwmac, "arp: the gateway answers")
+        need(status(p.pid, "Seccomp") == "2" and status(p.pid, "Seccomp_filters") == own and int(status(p.pid, "CapEff"), 16) == 0,
+             "filter: passt has its seccomp filter and no capability")
         g.send(GW, 4001, port, SYN, 1000)
         fl, seq, ack, _, _ = g.recv(4001)
         need(fl & SYN and fl & ACK and ack == 1001, "tcp: the listener of the host accepts")
@@ -176,6 +204,18 @@ def main(argv):
             fl, _, ack, _, _ = g.recv(4100)
             need(fl & RST and ack == 7001 and len(got) == before, f"fence: {dst} is closed")
         need(p.poll() is None, "passt still runs")
+        p.terminate()
+        p.wait(5)
+
+        p, g = start(passt, d, "--fence", "--no-map-gw", before=refuse)
+        g.send("10.1.2.3", 4200, port, SYN, 9000)
+        fl, _, ack, _, _ = g.recv(4200)
+        need(fl & RST and ack == 9001, "filter: refused by the host: passt runs, and the fence holds")
+        p.terminate()
+        need("without the seccomp filter" in p.communicate(timeout=5)[0], "filter: refused by the host: passt says so")
+        r = subprocess.run([passt, "-f", "-s", os.path.join(d, "no.sock"), "-4", "-a", GUEST, "-n", "255.255.255.0", "-g", GW, "--no-dhcp"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10, preexec_fn=refuse)
+        need(r.returncode and "without the seccomp filter" not in r.stdout, "filter: refused by the host: without --no-namespaces passt ends")
     finally:
         if p and p.poll() is None:
             p.terminate()
