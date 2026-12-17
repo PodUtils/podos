@@ -110,6 +110,9 @@ its name in the store first.
   processes are killed and its disk is deleted. Host B restores and boots:
   each transfer that was done before the save is there, the sum of the
   accounts is right, each synced file is right, the container goes on.
+  With `save` as the last word it stops after host A and leaves `state` and
+  `ack` in WORKDIR. With `restore` it does the part of host B from them: so
+  the two hosts can be two machines.
 
 Measured with them on 8 CPUs, the disk on an SSD: a save of about 100 changed
 parts takes 110 ms, and the machine stands still for 4 to 25 ms. A restore

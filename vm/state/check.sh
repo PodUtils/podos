@@ -3,7 +3,7 @@
 # The state of a machine goes from one host to another (vm/STATE.md). Two
 # directories of this host play the two hosts.
 #
-#   vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR
+#   vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR [save | restore]
 #
 # Host A boots the machine with ubd.dirty=. A database, files and a container
 # write without end (guest-load.py) while vm-state saves again and again. Then
@@ -11,29 +11,37 @@
 # last save onto a fresh image and boots it: what was done before that save
 # must be there and right. B changes the machine, powers it off and saves
 # without a guest. That state restores to the same bytes.
+# For two real hosts: "save" does the part of host A and leaves WORKDIR/state
+# and WORKDIR/ack. Copy both into the WORKDIR of the second host. "restore"
+# does the part of host B there.
 # Variables: those of vm/boot/machine.sh, SAVES (default 10), STILL_MS (the
 # longest pause that passes, default 1000).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 # shellcheck disable=SC1091,SC2034,SC2154 # machine.sh gives and takes variables.
 set -euo pipefail
-[ $# -eq 5 ] || { echo "usage: $0 KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR" >&2; exit 64; }
+usage() { echo "usage: $0 KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR [save | restore]" >&2; exit 64; }
+[ $# -eq 5 ] || [ $# -eq 6 ] || usage
+part=${6:-both}
+case $part in both | save | restore) ;; *) usage ;; esac
 kernel=$(realpath "$1") passt=$(realpath "$2") image=$(realpath "$3") tool=$(realpath "$4")
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$5" && top="$(realpath "$5")"
 what="vm state check" w="$top/host-a"
 . "$here/../boot/machine.sh"
 PATH="$PATH:/usr/sbin:/sbin"
-st="$top/state"
-rm -rf "${st:?}" "$top/host-b" && mkdir -p "$st"
+st="$top/state" VM_WORDS=${VM_WORDS:-}
+rm -rf "$top/host-b"
 fresh() { rm -f "$1" && zstd -dcq --long=27 "$image" | dd of="$1" bs=1M conv=sparse iflag=fullblock status=none; own "$1"; }
 state() { "${as[@]}" "$w/vm-state" "$@"; }
 host() { machine "$1" && cp "$tool" "$w/vm-state" && chmod 755 "$w/vm-state" && own "$st" && fresh "$w/disk"; }
 
+if [ "$part" != restore ]; then
+rm -rf "${st:?}" && mkdir -p "$st"
 host machine-one
 r=$(state init "$w/disk" "$st" "$(basename "$image" .ext4.zst)") || die init
 log "host A: $r"
 truncate -s 12G "$w/disk" && e2fsck -fp "$w/disk" >/dev/null && resize2fs "$w/disk" >/dev/null 2>&1
-VM_WORDS="${VM_WORDS:-} ubd.dirty=$w/run/dirty"
+VM_WORDS="$VM_WORDS ubd.dirty=$w/run/dirty"
 start
 g 'mkdir -p /var/lib/load && cat >/var/lib/load/load.py' <"$here/guest-load.py"
 g 'set -e; d=$(mktemp -d); mkdir $d/bin; cp /usr/bin/busybox $d/bin/; ln -s busybox $d/bin/sh; tar -C $d -c . | docker import - local/busybox >/dev/null
@@ -59,7 +67,11 @@ log "host A: all processes are killed, the disk is deleted"
 cleanup; wait 2>/dev/null || true
 grep -aE 'BUG:|Oops|WARNING: CPU|rcu: INFO' "$w/console" | head -n 5 | grep . && die "a fault in the kernel log"
 rm -rf "${w:?}"
+echo "$ack" >"$top/ack"
+fi
+[ "$part" != save ] || { log "pass: the state of host A is in $st"; exit 0; }
 
+[ -d "$st" ] && ack=$(cat "$top/ack") || die "no state of host A in $top"
 w="$top/host-b" pids=()
 host machine-one
 r=$(state restore "$st" "$w/disk") || die restore
