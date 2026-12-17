@@ -7317,7 +7317,7 @@ Left, in this order:
 4. For the release after, whom the guard ends while the host is short:
    * A crowd that grows together (8 programs of 160 MiB, as `make -j8`): no
      program has a quarter of the growth, so the guard goes by size and ends an
-     idle program of 500 MiB first (4 of 4 rounds with 8g).
+     idle program of 500 MiB first (8 of 8 rounds with 8g).
    * A step of `docker build` has the score -500 of `dockerd`. The score must
      count in proportion to what a program has.
    * `LOG_BUF_SHIFT` is 14: `dmesg` holds only the last one or two reports of
