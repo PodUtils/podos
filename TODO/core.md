@@ -7545,6 +7545,13 @@ time the OOM killer of the guest ended the test, with 16 MiB free, although
 the same test fits in all other runs. The report accounts for all pages but
 some 137 MiB.
 
+On the released kernel `6c05c6b5` (`vm-20261218-b15ffec`), on a host of 8
+CPUs that runs in an Incus container, `stopgo` failed in 4 of 20 starts while
+the host stopped and continued the guest about 5 times a second. Each time
+the OOM killer of the guest ended `init` with 15 to 17 MiB free (min 22 MiB),
+and 0 blocks of 2 MiB were free. An earlier version failed in 0 of 40 starts
+on another host. The same loop on `d4b36e3e` on the same host follows.
+
 ## Premise
 
 Read, not shown: free page reporting takes up to 32 blocks of 2 or 4 MiB from
