@@ -23,7 +23,7 @@ directory to a store, with a tool for backups such as restic.
 
 ```sh
 zstd -d --long=27 --sparse ubuntu-vm-amd64.ext4.zst -o disk
-vm-state init disk STATE vm-20261216-b1afa09   # before anything writes to the disk
+vm-state init disk STATE vm-20261218-b15ffec   # before anything writes to the disk
 truncate -s 30G disk && e2fsck -fp disk && resize2fs disk
 ./linux ubd0=disk ubd.dirty=RUN/dirty ...      # the machine
 vm-state save disk STATE --map RUN/dirty --program ./linux   # each few minutes
@@ -35,6 +35,9 @@ zstd -d --long=27 --sparse ubuntu-vm-amd64.ext4.zst -o disk  # the image that "v
 vm-state restore STATE disk                    # sets the size too: no resize2fs
 ```
 
+* A save while the machine runs needs a kernel with `ubd.dirty=`:
+  `uml-inproc-linux` of `vm-20261218-b15ffec` and later. `uml-smp` has it in no
+  release yet (#65).
 * `init` takes a name for the image: the release tag. A restore needs the
   same image and refuses each other disk.
 * `save` without `--map` and `--program` reads the whole disk. Use it after

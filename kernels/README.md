@@ -16,7 +16,7 @@ each with its SHA-256).
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044` and `0046` to `0049` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` and `0046` to `0049` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
-| `uml-inproc` | Linux 7.3.7 plus the patches of `uml-smp` up to `0044`, `0049` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. On hold: no release carries it (T-095) |
+| `uml-inproc` | Linux 7.3.7 plus the patches of `uml-smp` up to `0044`, `0049` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec`, version 9 of its series (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -883,9 +883,12 @@ one guest for one person, one agent or one job, and run it as a user with no
 other rights. The guest has no address space randomization. The manifest
 says this in `uml.trust_note`.
 
-`HOLD=` in `linux/targets/uml-inproc.env` keeps the target out of `all` in
-`kernels.yml`, and so out of each release. A build by name works:
-`kernels/linux/build.sh uml-inproc all`.
+The release `vm-20261218-b15ffec` has the kernel of version 9 of the series
+(SHA-256 `6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161`).
+Its notes give the tests and the known limits. A `HOLD=` line in
+`linux/targets/uml-inproc.env` keeps the target out of `all` in
+`kernels.yml`, and so out of each release. The target has no `HOLD=` now. A
+build by name works: `kernels/linux/build.sh uml-inproc all`.
 
 `linux/inproc-split.py TREE BASE HEAD OUT` cuts the finished tree into the
 patches of `inproc/`, one for each part, and checks that they give the same

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**102 entries: 17 open, 11 partial, 0 blocked, 74 done.**
+**102 entries: 17 open, 10 partial, 0 blocked, 75 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 4 | 0 | 28 | 33 |
+| P1 | 1 | 3 | 0 | 29 | 33 |
 | P2 | 7 | 5 | 0 | 35 | 47 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| All | 17 | 11 | 0 | 74 | 102 |
+| All | 17 | 10 | 0 | 75 | 102 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -139,6 +139,6 @@ There is no `XL`: split larger work into two entries.
 | [T-097](core.md) | P2 | S | M1 | defect | open | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |
-| [T-100](core.md) | P1 | S | M1 | defect | partial | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
+| [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
 | [T-101](core.md) | P2 | S | M1 | feature | open | vm.yml can take the image of an earlier run |
 | [T-102](core.md) | P1 | S | M1 | defect | open | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |

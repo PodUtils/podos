@@ -6923,7 +6923,7 @@ files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
 Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
-of Colab, also with `uml-inproc` when T-095 is released, and GitHub #64: a
+of Colab, also with `uml-inproc` (`vm-20261218-b15ffec`), and GitHub #64: a
 limit for the time that the machine stands still (`save --still MS`).
 
 ## Prove
@@ -7200,7 +7200,9 @@ login text, an OOM score of 0 for the sessions of systemd, `mount -t hostfs`
 over 9p where the kernel has no hostfs, and a passt that runs where the host
 refuses seccomp filters (only with `--no-namespaces`).
 
-Left: step 4, which waits for T-095. For the release after it: a drop-in for
+Step 4 is done: `vm-20261218-b15ffec` has the kernel `uml-inproc-linux`.
+
+Left for the next release: a drop-in for
 `docker.service` with `OOMScoreAdjust=0` in the image, and a check in
 `vm/boot/guest.sh`. BuildKit gives each step of `docker build` the score of
 `dockerd`, -500, and the guard of `uml-inproc` can then end smaller programs
@@ -7247,7 +7249,9 @@ Guest programs and the guest kernel are not protected from each other.
 4. The manifest and the release notes name the trust boundary.
 5. A release of `vm.yml` with the kernel, when `HOLD` is gone.
 
-Steps 1 to 4 are done. Step 5 waits. The state:
+Steps 1 to 5 are done: the release `vm-20261218-b15ffec` (run 50268893847 published
+the files of run 50199435141) has the kernel of version 9. Left: `HZ=250`,
+and version 10 with the fix of T-102. The state:
 
 * `inproc/` holds candidate 9 (the author's 0001 to 0009) on patch 0049 (tree
   `76035d4f9e4e1d6cfa8ab497b880cdb2a95e9ae7`). SHA-256 of `linux`:
@@ -7255,8 +7259,9 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   It is 8w with the cure of T-100 (0008), and 0009: the page cache goes back
   before the line when the host would be dry in less than 15 s at the speed
   that the others take memory.
-* `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
-  the word of the author's side.
+* `HOLD` is not set in `kernels/linux/targets/uml-inproc.env`: the author's
+  side released version 9. Set it again for a version that is not released
+  for use.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
   length, the stack of another task (`stacks`), the vDSO place on a host
   without `personality()`, memory that stays within its limit after an hour
@@ -7604,7 +7609,7 @@ vm/boot/check.sh KERNEL PASST IMAGE .work   # with a unit at its limit of tasks
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7643,9 +7648,9 @@ processes held such a page.
 Steps 1 and 2 are in patch 0008 of the author (candidate 9 of T-095), in
 another form: `um_hp_fork()` marks the child of a fork into another time
 namespace, and the child empties its own top in `um_child()`.
-`um_map_vdso()` empties the top first. Step 3 waits for the release. When it
-is out, open an issue: a program could read a freed page of the guest, which
-can hold the data of another program or container.
+`um_map_vdso()` empties the top first. Step 3 is done: `vm-20261218-b15ffec` has
+the cure. GitHub #68 tells that a program could read a freed page of the
+guest, which can hold the data of another program or container.
 
 A draft of steps 1 and 2 on `d4b36e3e` (kernel `51931ac1`) passes: `tns`
 ran 900 s on 8 CPUs and 600 s on 2 CPUs with no hit, and `tnstime` gives

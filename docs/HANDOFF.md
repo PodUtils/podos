@@ -3,30 +3,25 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Current state (2026-12-17)
+## Current state (2026-12-18)
 
 * `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
   that is an ordinary process of a host with no KVM, no root and no
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
-  `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
-  kernel `uml-smp`. Run 50027298477 (commit `0f2b899`) built
-  a candidate of the next one, with `uml-inproc` 8g (T-094, T-095), and run
-  50068165703 one with 8l, run 50099167645 one with 8p, and run 50160031051
-  one with 8w (its image job failed: the Ubuntu snapshot server gave 503).
-  All are withdrawn: do not publish them. Run 50199435141 (commit
-  `b15ffec`) built the candidate with version 9: it passed, and the SHA-256
-  of its `SHA256SUMS` is
-  `5677af771d328407a42d14d1d0ed0f5192af8be1e6ebdd142e933fb1de2f1486`. A tag
-  `vm-*` is never the "latest" release.
-* The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
-  `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
-  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 9 of
-  its author, with the cure of T-100 (8w has that fault: a program in a time
-  namespace can spin for ever in the vDSO). T-095 gives the history
-  of each candidate and what podos still owes. Keep `HOLD` until the author's
-  side gives its word.
+  `vm-20261218-b15ffec` (run 50268893847 published the files of run
+  50199435141, commit `b15ffec`): the disk, passt, `vm-state` and the first
+  kernel `uml-inproc`, version 9 of its series (T-094, T-095). The SHA-256 of
+  its `SHA256SUMS` is
+  `5677af771d328407a42d14d1d0ed0f5192af8be1e6ebdd142e933fb1de2f1486`. Runs
+  50027298477, 50068165703, 50099167645 and 50160031051 are withdrawn: do not
+  publish them. A tag `vm-*` is never the "latest" release.
+* The target `uml-inproc` (T-095) has no `HOLD`: the author's side released
+  version 9. `patches/linux-7.3.7/inproc/` holds it, with the cure of T-100
+  (GitHub #68). T-095 gives the history of each version and what podos still
+  owes. T-102 (a wrapped `MemAvailable` of lxcfs) goes into version 10. Set
+  `HOLD` again for a version that its author has not released for use.
 * Run 49834046410 of `kernels.yml` passes for each target of `main` but
-  `uml-inproc`, which builds only without `HOLD` or by name.
+  `uml-inproc`, which had `HOLD` then.
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
   five `tcg-*` guests, `pvm-host`, `native-x86_64`, `native-arm64`, `uml`,
   `uml-smp` and `uml-smp-bbr3`, and the LKL library (`kernels/lkl/`).
@@ -115,19 +110,13 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
-   grows, and the host runs dry. Candidate 8p can stand still for ever in a
-   storm of processes. Do not publish run 50027298477, 50068165703,
-   50099167645 or 50160031051. Candidate 8w has the fault of T-100.
-   Candidate 9 has the cures; run 50199435141 is its candidate. When the
-   author's side gives its word:
-   remove `HOLD`, push, and run `vm.yml` with `publish_run` and `sums_sha256`
-   of that candidate
-   (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
-   of `.github/workflows`. After it, say in `kernels/README.md`,
-   `vm/README.md`, `vm/STATE.md` and T-095 which release has the kernel. For a new version of
-   the series: apply it to a kernel tree, cut it with
-   `kernels/linux/inproc-split.py`, and run `build.sh uml-inproc all`. Then
+2. T-095: version 9 is released (`vm-20261218-b15ffec`). Do not publish run
+   50027298477, 50068165703, 50099167645 or 50160031051. For version 10
+   (with the fix of T-102): apply it to a kernel tree, cut it with
+   `kernels/linux/inproc-split.py`, and run `build.sh uml-inproc all`. Set
+   `HOLD` until its author releases it, build a candidate with `vm.yml`, and
+   publish it with `publish_run` and `sums_sha256`
+   (`docs/maintenance.md`, "A candidate of vm.yml"). Then
    T-088 step 7 and #46: the state test on two
    runtimes. `vm.yml` and `kernels.yml` take the
    kernel as soon as `HOLD` is gone. Keep patch `0049` in front of
