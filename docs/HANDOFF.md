@@ -13,7 +13,10 @@ immediately.
   a candidate of the next one, with `uml-inproc` 8g (T-094, T-095), and run
   50068165703 one with 8l, run 50099167645 one with 8p, and run 50160031051
   one with 8w (its image job failed: the Ubuntu snapshot server gave 503).
-  All are withdrawn: do not publish them. A tag
+  All are withdrawn: do not publish them. Run 50199435141 (commit
+  `b15ffec`) built the candidate with version 9: it passed, and the SHA-256
+  of its `SHA256SUMS` is
+  `5677af771d328407a42d14d1d0ed0f5192af8be1e6ebdd142e933fb1de2f1486`. A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
@@ -116,8 +119,8 @@ issue addressed to podos, with its state and who owes what.
    grows, and the host runs dry. Candidate 8p can stand still for ever in a
    storm of processes. Do not publish run 50027298477, 50068165703,
    50099167645 or 50160031051. Candidate 8w has the fault of T-100.
-   Candidate 9 has the cures. Make a new candidate
-   with `vm.yml`, with `kernel_sha256`. When the author's side gives its word:
+   Candidate 9 has the cures; run 50199435141 is its candidate. When the
+   author's side gives its word:
    remove `HOLD`, push, and run `vm.yml` with `publish_run` and `sums_sha256`
    of that candidate
    (`docs/maintenance.md`, "A candidate of vm.yml"). Until then push no change
