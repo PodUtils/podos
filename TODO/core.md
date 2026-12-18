@@ -7551,7 +7551,9 @@ the host stopped and continued the guest about 5 times a second. Each time
 the OOM killer of the guest ended `init` with 15 to 17 MiB free (min 22 MiB),
 and the free lists held 0 blocks of 2 MiB and 3 of 4 MiB. An earlier version
 failed in 0 of 40 starts
-on another host. The same loop on `d4b36e3e` on the same host follows.
+on another host. On the same host later: `6c05c6b5` 0 of 20 more (so 4 of 40),
+`d4b36e3e` 1 of 14, and 0001-0012 (`ee8373f5`, with the author's 0012 for
+this fault) 0 of 20. The fault is old, and it comes in bursts.
 
 ## Premise
 
