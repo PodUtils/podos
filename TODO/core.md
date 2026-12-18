@@ -7804,3 +7804,41 @@ for a host process of the guest that does not end.
 # in the guest: echo c >/proc/sysrq-trigger; on the host the kernel ends within 5 s
 timeout 30 ./linux mem=1G panic=-1 ...; echo $?    # not 124 or 137
 ```
+
+# T-104: The link of a UML kernel uses the GNU ld of the host
+
+**Source:** A build of `uml-inproc` on an Ubuntu 22.04 host, 2026-12-18
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`kernels/linux/build.sh uml-inproc all` failed on Ubuntu 22.04 (GNU ld 2.38)
+in the last link of `vmlinux`: `/usr/bin/ld: DWARF error: invalid or
+unhandled FORM value: 0x22`, then `llvm-objcopy: error: Link field value 53
+in section .rela.plt is not a symbol table`. The same recipe passes on
+Ubuntu 24.04 (CI) and Debian 13 (GNU ld 2.44). So the link of a UML kernel
+uses a tool that podos does not pin, and the result can depend on the host.
+
+## Premise
+
+Not shown: a UML kernel is a host program, and `arch/um` links it with
+`$(CC)`. The pinned clang has no `-fuse-ld=lld` for that link, so it takes
+`ld` from `PATH`.
+
+## Approach
+
+1. Find which link of `arch/um` calls the host `ld`
+   (`make V=1` in the last step).
+2. Make it use the pinned `ld.lld`, or check the version of the host `ld`
+   in `build.sh` and stop with a one-line error.
+3. Build `uml-inproc` on Ubuntu 22.04 and on Debian 13: the same SHA-256.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
+```

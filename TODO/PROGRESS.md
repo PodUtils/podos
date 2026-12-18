@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 103 entries: 18 open, 10 partial, 0 blocked, 75 done.
+`TODO/INDEX.md` holds 104 entries: 19 open, 10 partial, 0 blocked, 75 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -98,6 +98,8 @@ each sibling issue addressed to podos, with its state.
     after the `vm-*` release: it changes the release workflow.
 28. T-103 (P2, M1): After a panic of a `uml-inproc` guest, the host process
     does not end. Find why, and give the fix to the author of the series.
+29. T-104 (P2, M1): The link of a UML kernel uses the GNU ld of the host;
+    Ubuntu 22.04 fails. Pin it, or check the version.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

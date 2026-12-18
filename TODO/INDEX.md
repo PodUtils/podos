@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**103 entries: 18 open, 10 partial, 0 blocked, 75 done.**
+**104 entries: 19 open, 10 partial, 0 blocked, 75 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 3 | 0 | 29 | 33 |
-| P2 | 8 | 5 | 0 | 35 | 48 |
+| P2 | 9 | 5 | 0 | 35 | 49 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| All | 18 | 10 | 0 | 75 | 103 |
+| All | 19 | 10 | 0 | 75 | 104 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -143,3 +143,4 @@ There is no `XL`: split larger work into two entries.
 | [T-101](core.md) | P2 | S | M1 | feature | open | vm.yml can take the image of an earlier run |
 | [T-102](core.md) | P1 | S | M1 | defect | open | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | open | uml-inproc: after a panic of the guest, the host process does not end |
+| [T-104](core.md) | P2 | S | M1 | defect | open | The link of a UML kernel uses the GNU ld of the host |
