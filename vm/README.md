@@ -7,7 +7,7 @@ container of a hosted notebook.
 
 | Part | Asset | Source |
 | --- | --- | --- |
-| the kernel | `uml-inproc-linux`, first in `vm-20261218-b15ffec`, or `uml-smp-linux` of a podos release (`kernels/README.md`) | `kernels/linux/` |
+| the kernel | `uml-inproc-linux`, first in `vm-20261218-b15ffec`, version 10 in `vm-20261218-b1258e1`, or `uml-smp-linux` of a podos release (`kernels/README.md`) | `kernels/linux/` |
 | the disk | `ubuntu-vm-amd64.ext4.zst` | `vm/image/` |
 | the network | `passt-linux-amd64`, `passt-linux-arm64` | `vm/passt/` |
 | the state on another host | `vm-state-linux-amd64`, `vm-state-linux-arm64` | `crates/vm-state/`, `vm/state/` |
@@ -131,8 +131,9 @@ names of the same, for a supervisor that uses them.
 
 `vm-state` keeps the state of the disk in a directory while the machine runs,
 and puts it back on a fresh image on another host (`STATE.md`, GitHub #46).
-To save a running machine, its kernel needs `ubd.dirty=`: patch 0049, in no
-release yet (2026-12-16, T-095). A machine that is off needs no such kernel.
+To save a running machine, its kernel needs `ubd.dirty=` (patch 0049):
+`uml-inproc-linux` of `vm-20261218-b15ffec` and later. A machine that is off
+needs no such kernel.
 
 ## The boot test (`vm/boot/`)
 

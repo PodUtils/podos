@@ -20,9 +20,10 @@ the current state only; git keeps the history.
   and the storage tools of QEMU. Its boot checks prove fourteen entries.
 * `main` holds two patches more: 0049 (the map for `vm-state`, T-088) and 0050
   (a flush reaches the disk of the host, T-091).
-* `vm-20261218-b15ffec` is the newest release of `vm/` (T-094): an Ubuntu
-  disk, passt, `vm-state` and the first kernel `uml-inproc` (T-095, version 9
-  of its series). A `vm-*` release is never the "latest" release.
+* `vm-20261218-b1258e1` is the newest release of `vm/` (T-094): an Ubuntu
+  disk, passt, `vm-state` and the kernel `uml-inproc` (T-095, version 10 of
+  its series). `vm-20261218-b15ffec` has the same disk, passt and `vm-state`
+  and version 9. A `vm-*` release is never the "latest" release.
 * GitHub #25 lists the open issues of podos and the sibling issues
   addressed to podos. #2 and #31 close when podvm closes
   `PodUtils/podvm#717` and `#790`. #26 waits for
@@ -46,13 +47,13 @@ each sibling issue addressed to podos, with its state.
 
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
-2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Version 9 is
-   released in `vm-20261218-b15ffec`. Candidate 0001-0012 (`ee8373f5`, with
-   the fix of T-102) is in `inproc/` with `HOLD` set. Next: its candidate run
-   of `vm.yml` and the word of its author; `HZ=250`.
+2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Version 10
+   (0001-0012, `ee8373f5`, with the fix of T-102) is released in
+   `vm-20261218-b1258e1`, with no `HOLD`. Next: `HZ=250` and the other items
+   of its steps 4 and 5.
 3. T-102 (P1, M1, partial): The guard of `uml-inproc` takes a wrapped
-   `MemAvailable` of lxcfs as a large host. The fix is in 0011 of candidate
-   0001-0012. Prove it on a wrapped value of lxcfs.
+   `MemAvailable` of lxcfs as a large host. The fix (0011) is released in
+   `vm-20261218-b1258e1`. Prove it on a wrapped value of lxcfs (step 3).
 4. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 5. T-075 (P2, M2): docker.service does not finish its start under UML

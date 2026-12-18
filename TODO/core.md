@@ -6923,7 +6923,7 @@ files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
 Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
-of Colab, also with `uml-inproc` (`vm-20261218-b15ffec`), and GitHub #64: a
+of Colab, also with `uml-inproc` (`vm-20261218-b1258e1`), and GitHub #64: a
 limit for the time that the machine stands still (`save --still MS`).
 
 ## Prove
@@ -7190,17 +7190,19 @@ with a patched passt, does 130 of 132 things that a VM does.
 3. `vm/boot/`: both boot together; `vm.yml` builds, boots and publishes them.
 4. The kernel of T-095 becomes a part of the same release.
 
-Steps 1 to 3 are done. The newest release is `vm-20261216-726714d`
+Steps 1 to 3 are done. The first release is `vm-20261216-726714d`
 (run 49912539671): the disk, passt and `vm-state`, with the kernel `uml-smp`
 of `podos-20261216-ad0aa94`. Its `root.tar` and `vm-state` have the same bytes
 as a build on a Debian 13 host; the ext4 differs only by the version of
-`mke2fs`. `main` has more image changes for the next release: `vm-seed` shows
+`mke2fs`. The image of `vm-20261218-b15ffec` adds more changes: `vm-seed` shows
 the end time of the machine and waits for the address of tailscaled, the
 login text, an OOM score of 0 for the sessions of systemd, `mount -t hostfs`
 over 9p where the kernel has no hostfs, and a passt that runs where the host
 refuses seccomp filters (only with `--no-namespaces`).
 
 Step 4 is done: `vm-20261218-b15ffec` has the kernel `uml-inproc-linux`.
+The newest release is `vm-20261218-b1258e1`: version 10 of that kernel, and
+the disk, passt and `vm-state` of `vm-20261218-b15ffec` with the same bytes.
 
 Left for the next release: a drop-in for
 `docker.service` with `OOMScoreAdjust=0` in the image, and a check in
@@ -7249,28 +7251,35 @@ Guest programs and the guest kernel are not protected from each other.
 4. The manifest and the release notes name the trust boundary.
 5. A release of `vm.yml` with the kernel, when `HOLD` is gone.
 
-Steps 1 to 5 are done: the release `vm-20261218-b15ffec` (run 50268893847 published
-the files of run 50199435141) has the kernel of version 9. Left: `HZ=250`,
-and the release of candidate 0001-0012 (with the fix of T-102). The state:
+Steps 1 to 5 are done. The release `vm-20261218-b15ffec` (run 50268893847
+published the files of run 50199435141) has the kernel of version 9. The
+release `vm-20261218-b1258e1` (run 50372038308 published the files of the
+candidate run 50337094060, `main` at `b1258e1`) has version 10. Left: steps
+4 and 5 of the list below, with `HZ=250`. The state:
 
-* `inproc/` holds candidate 0001-0012 (the author's 0001 to 0012) on patch
-  0049 (tree `6d18e13ce83967289f99d144076314e90cc0f21b`). SHA-256 of `linux`:
+* `inproc/` holds version 10, the author's 0001 to 0012, on patch 0049 (tree
+  `6d18e13ce83967289f99d144076314e90cc0f21b`). SHA-256 of `linux`:
   `ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e`. Only
-  0102 and 0115 change against version 9. 0010: no piece is too dear while
-  the host is short. 0011: a call of reclaim above the line asks for 16 MiB at
-  most, a wrapped `MemAvailable` reads as 0 (T-102), and "soon" is computed
-  before the guard runs. 0012: free page reporting keeps the watermark margin
-  for the largest pieces (T-098, a cure by reading).
+  0102 and 0115 change against version 9. 0010: while the host is short, the
+  machine gives back all its free memory, also the small pieces. 0011: each
+  call that gives back page cache asks for 16 MiB at most while the host
+  still has its reserve (shorter calls, but no limit in time for one call), a
+  wrapped `MemAvailable` of lxcfs reads as 0 (T-102), and "soon" is computed
+  before the guard decides. 0012: free page reporting keeps the reserve plus
+  one batch for each order (T-098, a cure by reading).
 * Version 9 (`6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161`,
   tree `76035d4f9e4e1d6cfa8ab497b880cdb2a95e9ae7`) is in `vm-20261218-b15ffec`.
   It is 8w with the cure of T-100 (0008), and 0009: the page cache goes back
   before the line when the host would be dry in less than 15 s at the speed
   that the others take memory.
-* `HOLD` is set again in `kernels/linux/targets/uml-inproc.env`: the author's
-  side has not released 0001-0012 for use. The candidate run 50337094060 of
-  `vm.yml` (main at `b1258e1`) built the same `linux` and passed. The
-  SHA-256 of its `SHA256SUMS` is
-  `e038ad0a97a4169e4333bcbff8d148c5eebcb02390c18c3ab2e51d17723d8934`.
+* `kernels/linux/targets/uml-inproc.env` has no `HOLD`: the author's side
+  released 0001-0012 for use as version 10. CI, a local build and the tests
+  give the same SHA-256 of `linux`. The candidate run 50337094060 of `vm.yml`
+  passed, and run 50372038308 published its 20 files as
+  `vm-20261218-b1258e1` (`SHA256SUMS`
+  `e038ad0a97a4169e4333bcbff8d148c5eebcb02390c18c3ab2e51d17723d8934`). Only
+  the files of `uml-inproc` are new; the image, passt and `vm-state` have the
+  bytes of `vm-20261218-b15ffec`.
 * 0001-0012 on a test container (8 CPUs, 12 GiB, Debian 13) gives the results
   of version 9 within their spread: `tns` and `tnstime` no hit (8 and 2 CPUs),
   `work4`, `work3`, the storm, `thr`, redis, earlyoom, the docker build (11
@@ -7278,6 +7287,15 @@ and the release of candidate 0001-0012 (with the fix of T-102). The state:
   rounds with a holder of 4 GiB: lowest 170, 27 and 33 MiB available on the
   host, no kill by the host, the longest round of the guard 300 to 340 ms
   (version 9: 31 to 103 MiB, 540 to 600 ms).
+* Version 10 for six hours on a standard Colab runtime: one life of the
+  machine, 5,474 of 5,474 synced numbers, 0 errors, 82 builds, 40 of 40
+  notebooks kept (the notebooks of 6 GB kept at least 1,827 MiB). The
+  longest round of the guard was 2,080 ms, and 10 rounds took more than 1 s
+  (version 9: 2,220 ms, 27). The longest call that gives back page cache
+  took 1,573 ms, and 168 calls took longer than their round (version 9: one
+  call of 2,130 ms). A short pass on Colab: 132 of 132 things that people do
+  on a VM pass. A notebook that asks for 10 to 15 GB: in 15 of 15 runs only
+  the notebook ended.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
   length, the stack of another task (`stacks`), the vDSO place on a host
   without `personality()`, memory that stays within its limit after an hour
@@ -7429,9 +7447,8 @@ Left, in this order:
 1. Done: CI gives the same SHA-256 of `linux` for 9 (run 50199435141).
 2. Done: run 50199435141 of `vm.yml` (commit `b15ffec`) made the candidate
    of the release. Its checks pass. `SHA256SUMS`: `5677af77...`.
-3. The release, on the word of the author's side: the same SHA-256 from the
-   author, podos and CI, remove `HOLD`, then publish the files of the
-   candidate (`docs/HANDOFF.md`, Next steps 2).
+3. Done: the release, on the word of the author's side: version 9 in
+   `vm-20261218-b15ffec`, version 10 in `vm-20261218-b1258e1`.
 4. For the release after, whom the guard ends while the host is short:
    * A crowd that grows together (8 programs of 160 MiB, as `make -j8`): no
      program has a quarter of the growth, so the guard goes by size and ends an
@@ -7570,7 +7587,9 @@ failed in 0 of 40 starts
 on another host. On the same host later: `6c05c6b5` 0 of 20 more (so 4 of 40),
 `d4b36e3e` 1 of 14, and 0001-0012 (`ee8373f5`, with the author's 0012 for
 this fault) 0 of 20. The fault is old, and it comes in bursts: 0 of 20 does
-not prove 0012, which is a cure by reading.
+not prove 0012, which is a cure by reading. 0012 is released in version 10
+(`vm-20261218-b1258e1`, T-095): free page reporting keeps the reserve plus
+one batch for each order. The Prove below is not met yet.
 
 ## Premise
 
@@ -7776,10 +7795,11 @@ limit without lxcfs.
 3. Count how often lxcfs prints such a value: a 0.05 s log of the raw line
    beside `memory.current` and `memory.max` during rounds at the limit.
 
-Step 1 is in the author's 0011 (candidate 0001-0012, `ee8373f5`, T-095). The
-guard of 0001-0012 saw no wrapped value in 3 aged rounds at the limit. lxcfs
-printed none in three later 0.05 s logs (12,047 lines), so the fix has no
-proof on a wrapped value yet.
+Steps 1 and 2 are done: the fix is the author's 0011, released in version 10
+(0001-0012, `ee8373f5`, `vm-20261218-b1258e1`, T-095). The guard of
+0001-0012 saw no wrapped value in 3 aged rounds at the limit. lxcfs printed
+none in three later 0.05 s logs (12,047 lines) and in no later test log of
+version 10, so the fix has no proof on a wrapped value yet. Left: step 3.
 
 ## Prove
 

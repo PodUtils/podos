@@ -8,19 +8,20 @@ immediately.
 * `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
   that is an ordinary process of a host with no KVM, no root and no
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
+  `vm-20261218-b1258e1` (run 50372038308 published the files of run
+  50337094060, commit `b1258e1`): the kernel `uml-inproc`, version 10 of its
+  series (T-095), and the disk, passt and `vm-state` of `vm-20261218-b15ffec`
+  with the same bytes. The SHA-256 of its `SHA256SUMS` is
+  `e038ad0a97a4169e4333bcbff8d148c5eebcb02390c18c3ab2e51d17723d8934`.
   `vm-20261218-b15ffec` (run 50268893847 published the files of run
-  50199435141, commit `b15ffec`): the disk, passt, `vm-state` and the first
-  kernel `uml-inproc`, version 9 of its series (T-094, T-095). The SHA-256 of
-  its `SHA256SUMS` is
-  `5677af771d328407a42d14d1d0ed0f5192af8be1e6ebdd142e933fb1de2f1486`. Runs
-  50027298477, 50068165703, 50099167645 and 50160031051 are withdrawn: do not
-  publish them. A tag `vm-*` is never the "latest" release.
-* The target `uml-inproc` (T-095) has `HOLD` again: `patches/linux-7.3.7/inproc/`
-  holds candidate 0001-0012 (`ee8373f5`), which its author has not released
-  for use. It has the fix of T-102 (0011) and a cure by reading of T-098
-  (0012). Version 9 (`6c05c6b5`, with the cure of T-100, GitHub #68) is in
-  `vm-20261218-b15ffec`. T-095 gives the history of each version and what
-  podos still owes.
+  50199435141) has version 9. Runs 50027298477, 50068165703, 50099167645 and
+  50160031051 are withdrawn: do not publish them. A tag `vm-*` is never the
+  "latest" release.
+* The target `uml-inproc` (T-095) has no `HOLD`: `patches/linux-7.3.7/inproc/`
+  holds version 10, the author's 0001-0012 (`ee8373f5`). It has the fix of
+  T-102 (0011) and a cure by reading of T-098 (0012). Version 9 (`6c05c6b5`,
+  with the cure of T-100, GitHub #68) stays in `vm-20261218-b15ffec`. T-095
+  gives the history of each version and what podos still owes.
 * Run 49834046410 of `kernels.yml` passes for each target of `main` but
   `uml-inproc`, which had `HOLD` then.
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
@@ -111,18 +112,13 @@ issue addressed to podos, with its state and who owes what.
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
-2. T-095: version 9 is released (`vm-20261218-b15ffec`). Do not publish run
-   50027298477, 50068165703, 50099167645 or 50160031051. Candidate
-   0001-0012 is in `inproc/` with `HOLD`. Its candidate run 50337094060
-   passed (`SHA256SUMS` `e038ad0a97a4169e4333bcbff8d148c5eebcb02390c18c3ab2e51d17723d8934`).
-   When its author releases it, remove `HOLD` and publish that run with
-   `publish_run` and `sums_sha256`
-   (`docs/maintenance.md`, "A candidate of vm.yml"). Then
-   T-088 step 7 and #46: the state test on two
-   runtimes. `vm.yml` and `kernels.yml` take the
-   kernel as soon as `HOLD` is gone. Keep patch `0049` in front of
-   the series (the base of `inproc-split.py` has it): a save of a running
-   machine (T-088) needs it.
+2. T-095: version 10 is released (`vm-20261218-b1258e1`). Do not publish run
+   50027298477, 50068165703, 50099167645 or 50160031051. Next: T-088 step 7
+   and #46, the state test on two runtimes; T-102 step 3, a proof on a
+   wrapped value of lxcfs; then `HZ=250` and the other items of T-095 steps
+   4 and 5. `vm.yml` and `kernels.yml` take the kernel, because the target
+   has no `HOLD`. Keep patch `0049` in front of the series (the base of
+   `inproc-split.py` has it): a save of a running machine (T-088) needs it.
 3. T-085 (P1, a sibling ask): `boot_requirements` in each kernel
    manifest (`kernels/linux/artifact.py`), then amend #44 with the exact
    shape and the first release tag. The proposed design: `cpu_isa_level`
