@@ -7764,3 +7764,43 @@ limit without lxcfs.
 grep -c ODD /work/mavail.txt        # lxcfs printed a wrapped value
 grep -c 'sees 18014398' /work/o4-*.gw  # 0 with the fix
 ```
+
+# T-103: uml-inproc: after a panic of the guest, the host process does not end
+
+**Source:** The `stopgo` loop on the released kernel `6c05c6b5`, 2026-12-18 (GitHub #66)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In 2 of 20 starts of `stopgo` (`mem=1G ncpus=2 panic=-1`), PID 1 of the
+guest found no program to end (`Out of memory and no killable processes`),
+and the guest panicked (`System is deadlocked on memory`). The console ends
+with `um: the guest has panicked, its processes end`. The host process did not
+end: `timeout 120` ended it (exit 137). The loop that stops and continues the
+guest found its processes only one time in those 2 starts, against about 75
+times in the others. A host that waits for the machine to end waits for ever.
+
+## Premise
+
+Not shown: with `panic=-1` the kernel reboots at once. A reboot of
+`uml-inproc` can start the kernel again with another command line, or wait
+for a host process of the guest that does not end.
+
+## Approach
+
+1. Make a guest panic on purpose (`echo c >/proc/sysrq-trigger`) with
+   `panic=-1` and with `panic=0`, and look at the host processes and their
+   command lines after the panic.
+2. Make the host process end after a panic, with the exit code that the
+   reboot or the halt gives; give the fix to the author of the series.
+
+## Prove
+
+```sh
+# in the guest: echo c >/proc/sysrq-trigger; on the host the kernel ends within 5 s
+timeout 30 ./linux mem=1G panic=-1 ...; echo $?    # not 124 or 137
+```
