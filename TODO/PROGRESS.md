@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 100 entries: 15 open, 11 partial, 0 blocked, 74 done.
+`TODO/INDEX.md` holds 101 entries: 16 open, 11 partial, 0 blocked, 74 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -96,6 +96,8 @@ each sibling issue addressed to podos, with its state.
     moment, and its OOM killer does not wait. First count how often.
 26. T-099 (P2, M1): `uml-inproc` stands still while the host refuses one more
     thread. Do it in the next series, with its author.
+27. T-101 (P2, M1): `vm.yml` can take the image of an earlier run. Do it
+    after the `vm-*` release: it changes the release workflow.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

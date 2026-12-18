@@ -7659,3 +7659,46 @@ The tests are `tns.c` and `tnstime.c` (review folder of the operator).
 ./tns 900 1 & ./tns 900 2 & ... ./tns 900 6   # in the guest; no count stands still for 20 s
 ./tnstime 1000                                # prints "0 of 1000 rounds disagree"
 ```
+
+# T-101: vm.yml can take the image of an earlier run
+
+**Source:** The image jobs of run 50160031051, 2026-12-17: the Ubuntu
+snapshot server hung for 55 min, then answered 503.
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The image job of `vm.yml` downloads each package from the Ubuntu snapshot
+server. When that server is slow or down, no candidate of a `vm-*` release
+can be made, although the image would be the same bytes as before.
+
+## Premise
+
+The snapshot and the recipe in `vm/image/` are pinned. Two runs with the
+same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
+2026-12-17 and 2026-12-18). The artifacts of a run stay 90 days.
+
+## Approach
+
+1. A new input of `vm.yml`, `image_run`. Empty is the default, and then
+   nothing changes.
+2. With it, the image job does not build. It takes the artifact `vm-image`
+   of that run. It stops unless `vm/image/` of that run's commit and of
+   `HEAD` are the same, and unless the file has the SHA-256 in that run's
+   sums.
+3. The summary of the run, a line beside `SHA256SUMS`, and the release notes
+   name the run that the image comes from. `HOLD` and the boot job stay as
+   now.
+4. Later, for image builds outside `vm.yml` too: a mirror of the packages of
+   the snapshot that podos keeps.
+
+## Prove
+
+```sh
+gh workflow run vm.yml -f candidate=true -f kernel_sha256=SUM -f image_run=RUN
+# the image in its SHA256SUMS is the one of RUN; a changed vm/image/ stops it
+```

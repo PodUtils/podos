@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**100 entries: 15 open, 11 partial, 0 blocked, 74 done.**
+**101 entries: 16 open, 11 partial, 0 blocked, 74 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 4 | 0 | 28 | 32 |
-| P2 | 6 | 5 | 0 | 35 | 46 |
+| P2 | 7 | 5 | 0 | 35 | 47 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| All | 15 | 11 | 0 | 74 | 100 |
+| All | 16 | 11 | 0 | 74 | 101 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -140,3 +140,4 @@ There is no `XL`: split larger work into two entries.
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | partial | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
+| [T-101](core.md) | P2 | S | M1 | feature | open | vm.yml can take the image of an earlier run |
