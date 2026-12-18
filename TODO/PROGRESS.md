@@ -47,10 +47,12 @@ each sibling issue addressed to podos, with its state.
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
 2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Version 9 is
-   released in `vm-20261218-b15ffec`. Next: version 10 with the fix of T-102;
-   `HZ=250`.
-3. T-102 (P1, M1): The guard of `uml-inproc` takes a wrapped `MemAvailable`
-   of lxcfs as a large host. Give the fix to version 10, or add a patch.
+   released in `vm-20261218-b15ffec`. Candidate 0001-0012 (`ee8373f5`, with
+   the fix of T-102) is in `inproc/` with `HOLD` set. Next: its candidate run
+   of `vm.yml` and the word of its author; `HZ=250`.
+3. T-102 (P1, M1, partial): The guard of `uml-inproc` takes a wrapped
+   `MemAvailable` of lxcfs as a large host. The fix is in 0011 of candidate
+   0001-0012. Prove it on a wrapped value of lxcfs.
 4. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 5. T-075 (P2, M2): docker.service does not finish its start under UML

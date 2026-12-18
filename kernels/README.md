@@ -887,8 +887,11 @@ The release `vm-20261218-b15ffec` has the kernel of version 9 of the series
 (SHA-256 `6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161`).
 Its notes give the tests and the known limits. A `HOLD=` line in
 `linux/targets/uml-inproc.env` keeps the target out of `all` in
-`kernels.yml`, and so out of each release. The target has no `HOLD=` now. A
-build by name works: `kernels/linux/build.sh uml-inproc all`.
+`kernels.yml`, and so out of each release. `inproc/` now holds candidate
+0001-0012 (SHA-256 of `linux`
+`ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e`), and the
+target has `HOLD=` until its author releases it. A build by name works:
+`kernels/linux/build.sh uml-inproc all`.
 
 `linux/inproc-split.py TREE BASE HEAD OUT` cuts the finished tree into the
 patches of `inproc/`, one for each part, and checks that they give the same

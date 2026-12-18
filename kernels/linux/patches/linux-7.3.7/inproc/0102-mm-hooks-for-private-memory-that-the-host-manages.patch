@@ -7,24 +7,24 @@ it the advice of madvise(), and does not take an empty entry for a page of
 zeros: no collapse into a huge page, a real page for the first touch by
 the kernel, the real contents in a core dump.
 ---
- fs/coredump.c           | 33 +++++++++++++++++
+ fs/coredump.c           | 33 +++++++++++++++
  fs/exec.c               |  7 ++++
- include/linux/huge_mm.h |  6 ++++
+ include/linux/huge_mm.h |  6 +++
  include/linux/mm.h      |  3 ++
- mm/Kconfig              |  4 +--
- mm/gup.c                | 11 ++++++
- mm/madvise.c            | 45 +++++++++++++++++++++++
+ mm/Kconfig              |  4 +-
+ mm/gup.c                | 11 +++++
+ mm/madvise.c            | 45 +++++++++++++++++++++
  mm/memcontrol.c         |  7 ++++
- mm/memory.c             | 29 +++++++++++++--
+ mm/memory.c             | 29 +++++++++++++-
  mm/mmap.c               |  7 ++++
  mm/mprotect.c           |  7 ++++
- mm/mremap.c             | 14 ++++++++
- mm/oom_kill.c           | 32 +++++++++++++++--
- mm/page_reporting.c     | 88 ++++++++++++++++++++++++++++++++++++++++++++-
+ mm/mremap.c             | 14 +++++++
+ mm/oom_kill.c           | 32 ++++++++++++++-
+ mm/page_reporting.c     | 97 ++++++++++++++++++++++++++++++++++++++++++++-
  mm/show_mem.c           |  9 +++++
- mm/vma.c                | 27 ++++++++++++++
+ mm/vma.c                | 27 +++++++++++++
  mm/vma.h                |  3 ++
- 17 files changed, 325 insertions(+), 7 deletions(-)
+ 17 files changed, 334 insertions(+), 7 deletions(-)
 
 diff --git a/fs/coredump.c b/fs/coredump.c
 index 98f72f23331a03e0d5cc93ddc8814e48fc5e0eec..248c00ccc9ab51b1763648e8c067632eb9376290 100644
@@ -533,7 +533,7 @@ index 5f372f6e26fa329d3152fac961a7bdb82d7f06cd..19ad9e76effddd1b74c5ff04e3f1815a
  	}
  	if (oc->chosen && oc->chosen != (void *)-1UL)
 diff --git a/mm/page_reporting.c b/mm/page_reporting.c
-index de587be178010af1b371133291a99ebadf0dfdca..fc5672f54252bd51f21b79a110b06db2eb8272a0 100644
+index de587be178010af1b371133291a99ebadf0dfdca..168e71f3199cd5ee5a0f3990b035d4c9b8232166 100644
 --- a/mm/page_reporting.c
 +++ b/mm/page_reporting.c
 @@ -264,6 +264,12 @@ page_reporting_cycle(struct page_reporting_dev_info *prdev, struct zone *zone,
@@ -549,16 +549,25 @@ index de587be178010af1b371133291a99ebadf0dfdca..fc5672f54252bd51f21b79a110b06db2
  static int
  page_reporting_process_zone(struct page_reporting_dev_info *prdev,
  			    struct scatterlist *sgl, struct zone *zone)
-@@ -284,7 +290,7 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
+@@ -284,7 +290,16 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
  		return err;
  
  	/* Process each free list starting from lowest order/mt */
 -	for (order = page_reporting_order; order < NR_PAGE_ORDERS; order++) {
 +	for (order = page_reporting_order; order < NR_PAGE_ORDERS && order <= page_reporting_top; order++) {
++#ifdef CONFIG_UML_INPROC
++		/*
++		 * A pass takes up to capacity pieces of this order off the free lists while their holes are made, and a guest that the host
++		 * stops meanwhile keeps them out. The margin above was reckoned for the smallest order: for 2 MiB pieces it is 64 MiB, less
++		 * what is out already (podos: free under min in a guest of 1 GB, and Linux's OOM killer).
++		 */
++		if (!zone_watermark_ok(zone, 0, low_wmark_pages(zone) + (prdev->capacity << order), 0, ALLOC_CMA))
++			break;
++#endif
  		for (mt = 0; mt < MIGRATE_TYPES; mt++) {
  			/* We do not pull pages from the isolate free list */
  			if (is_migrate_isolate(mt))
-@@ -312,6 +318,80 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
+@@ -312,6 +327,80 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
  	return err;
  }
  
@@ -639,7 +648,7 @@ index de587be178010af1b371133291a99ebadf0dfdca..fc5672f54252bd51f21b79a110b06db2
  static void page_reporting_process(struct work_struct *work)
  {
  	struct delayed_work *d_work = to_delayed_work(work);
-@@ -336,12 +416,18 @@ static void page_reporting_process(struct work_struct *work)
+@@ -336,12 +425,18 @@ static void page_reporting_process(struct work_struct *work)
  
  	sg_init_table(sgl, prdev->capacity);
  

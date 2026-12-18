@@ -7251,17 +7251,30 @@ Guest programs and the guest kernel are not protected from each other.
 
 Steps 1 to 5 are done: the release `vm-20261218-b15ffec` (run 50268893847 published
 the files of run 50199435141) has the kernel of version 9. Left: `HZ=250`,
-and version 10 with the fix of T-102. The state:
+and the release of candidate 0001-0012 (with the fix of T-102). The state:
 
-* `inproc/` holds candidate 9 (the author's 0001 to 0009) on patch 0049 (tree
-  `76035d4f9e4e1d6cfa8ab497b880cdb2a95e9ae7`). SHA-256 of `linux`:
-  `6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161`.
+* `inproc/` holds candidate 0001-0012 (the author's 0001 to 0012) on patch
+  0049 (tree `6d18e13ce83967289f99d144076314e90cc0f21b`). SHA-256 of `linux`:
+  `ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e`. Only
+  0102 and 0115 change against version 9. 0010: no piece is too dear while
+  the host is short. 0011: a call of reclaim above the line asks for 16 MiB at
+  most, a wrapped `MemAvailable` reads as 0 (T-102), and "soon" is computed
+  before the guard runs. 0012: free page reporting keeps the watermark margin
+  for the largest pieces (T-098, a cure by reading).
+* Version 9 (`6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161`,
+  tree `76035d4f9e4e1d6cfa8ab497b880cdb2a95e9ae7`) is in `vm-20261218-b15ffec`.
   It is 8w with the cure of T-100 (0008), and 0009: the page cache goes back
   before the line when the host would be dry in less than 15 s at the speed
   that the others take memory.
-* `HOLD` is not set in `kernels/linux/targets/uml-inproc.env`: the author's
-  side released version 9. Set it again for a version that is not released
-  for use.
+* `HOLD` is set again in `kernels/linux/targets/uml-inproc.env`: the author's
+  side has not released 0001-0012 for use.
+* 0001-0012 on a test container (8 CPUs, 12 GiB, Debian 13) gives the results
+  of version 9 within their spread: `tns` and `tnstime` no hit (8 and 2 CPUs),
+  `work4`, `work3`, the storm, `thr`, redis, earlyoom, the docker build (11
+  of 11: only the build step ended), the crowd and the hang test. Three aged
+  rounds with a holder of 4 GiB: lowest 170, 27 and 33 MiB available on the
+  host, no kill by the host, the longest round of the guard 300 to 340 ms
+  (version 9: 31 to 103 MiB, 540 to 600 ms).
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
   length, the stack of another task (`stacks`), the vDSO place on a host
   without `personality()`, memory that stays within its limit after an hour
@@ -7553,7 +7566,8 @@ and the free lists held 0 blocks of 2 MiB and 3 of 4 MiB. An earlier version
 failed in 0 of 40 starts
 on another host. On the same host later: `6c05c6b5` 0 of 20 more (so 4 of 40),
 `d4b36e3e` 1 of 14, and 0001-0012 (`ee8373f5`, with the author's 0012 for
-this fault) 0 of 20. The fault is old, and it comes in bursts.
+this fault) 0 of 20. The fault is old, and it comes in bursts: 0 of 20 does
+not prove 0012, which is a cure by reading.
 
 ## Premise
 
@@ -7726,7 +7740,7 @@ container where `/proc/meminfo` is a mount of lxcfs.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7758,6 +7772,11 @@ limit without lxcfs.
    does not have it, add it as a podos patch with this reproducer.
 3. Count how often lxcfs prints such a value: a 0.05 s log of the raw line
    beside `memory.current` and `memory.max` during rounds at the limit.
+
+Step 1 is in the author's 0011 (candidate 0001-0012, `ee8373f5`, T-095). The
+guard of 0001-0012 saw no wrapped value in 3 aged rounds at the limit. lxcfs
+printed none in three later 0.05 s logs (12,047 lines), so the fix has no
+proof on a wrapped value yet.
 
 ## Prove
 

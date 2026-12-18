@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1662 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1662 insertions(+)
+ arch/um/inproc/memory.c | 1701 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1701 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1bfe69a9b1
+index 0000000000000000000000000000000000000000..716c40686f376a78ae22a5ba89cd5ea04bd48a1c
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1662 @@
+@@ -0,0 +1,1701 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -164,8 +164,17 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +	if (p)
 +		WRITE_ONCE(*total, simple_strtoul(skip_spaces(p + 9), NULL, 10) >> (PAGE_SHIFT - 10));
 +	p = strstr(buf, "MemAvailable:");
-+	if (p)
-+		WRITE_ONCE(*avail, simple_strtoul(skip_spaces(p + 13), NULL, 10) >> (PAGE_SHIFT - 10));
++	if (p) {
++		unsigned long a;
++
++		/*
++		 * In a container whose /proc/meminfo is lxcfs's, a container over its limit has a negative MemAvailable, printed as an
++		 * unsigned number: 16 EiB, at the moment the host is dry (podos). What does not fit counts as nothing left.
++		 */
++		p = skip_spaces(p + 13);
++		a = *p == '-' ? 0 : simple_strtoul(p, NULL, 10) >> (PAGE_SHIFT - 10);
++		WRITE_ONCE(*avail, *total && a > *total ? 0 : a);
++	}
 +	return true;
 +}
 +
@@ -1166,7 +1175,13 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +		WRITE_ONCE(um_hole_ns, max(um_hole_ns >> min(aged, 20UL), 10000UL));
 +		WRITE_ONCE(um_hole_when, jiffies);
 +	}
-+	if (order < pageblock_order && (PAGE_SIZE << order) * (NSEC_PER_SEC >> 20) / 100 < READ_ONCE(um_hole_ns)) {
++	/*
++	 * While the host is short, no piece is too dear: the cost only falls by time, ten seconds without a hole, and on a guest that has
++	 * been at work for an hour the cache goes back in small pieces only. With them all too dear the guard gave nothing for 9 s under
++	 * the line, while a notebook took the rest (podos). A hole made now also measures the cost again.
++	 */
++	if (order < pageblock_order && READ_ONCE(um_host_avail) >= um_host_low() &&
++	    (PAGE_SIZE << order) * (NSEC_PER_SEC >> 20) / 100 < READ_ONCE(um_hole_ns)) {
 +		um_nr_dear++;
 +		return true;
 +	}
@@ -1195,10 +1210,21 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +/* How much page cache stays: none when the guest itself needs the memory, um.keep_cache when others do; or only what is free goes */
 +enum { UM_KEEP_NONE, UM_KEEP_SOME, UM_KEEP_ALL };
 +
++/* Calls of reclaim that took longer than the round's time for itself, and the longest one, in ms: a call has no end of its own */
++static unsigned long um_nr_cache_late, um_cache_most;
++
++static void um_cache_took(u64 since, unsigned int ms)
++{
++	unsigned long t = (ktime_get_ns() - since) / NSEC_PER_MSEC;
++
++	um_nr_cache_late += t > ms;
++	um_cache_most = max(um_cache_most, t);
++}
++
 +static unsigned long um_memory_reclaim(unsigned long want, bool swap, int keep, unsigned int ms)
 +{
 +	static unsigned long offered, offer_pause = HZ;
-+	u64 until = ktime_get_ns() + ms * NSEC_PER_MSEC;
++	u64 until = ktime_get_ns() + ms * NSEC_PER_MSEC, took;
 +	unsigned long had = um_held(), held, end = jiffies + max(msecs_to_jiffies(ms), 1UL), n, used;
 +	unsigned long images = keep == UM_KEEP_ALL ? 0 : um_image_shrink(want);
 +	int order;
@@ -1234,10 +1260,16 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +			return n;
 +		um_nr_steps++;
 +		um_step("cache");
-+		/* some more than is missing: not all of it will be in one piece */
++		/*
++		 * Some more than is missing: not all of it will be in one piece. One call has no end in time: after builds one took 2.1 s
++		 * (podvm). So while the host has its reserve, 16 MiB a call, and the end of the round is looked at four times as often.
++		 */
++		took = ktime_get_ns();
 +		if ((keep == UM_KEEP_SOME && um_soft() < (unsigned long)um_keep_mib << (20 - PAGE_SHIFT)) ||
-+		    !try_to_free_mem_cgroup_pages(root_mem_cgroup, clamp((want - n) * 5 / 4, SWAP_CLUSTER_MAX, SZ_64M >> PAGE_SHIFT), GFP_KERNEL,
-+						  (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
++		    !try_to_free_mem_cgroup_pages(root_mem_cgroup, clamp((want - n) * 5 / 4, SWAP_CLUSTER_MAX,
++								 (READ_ONCE(um_host_avail) >= um_host_low() ? SZ_16M : SZ_64M) >> PAGE_SHIFT),
++						  GFP_KERNEL, (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
++			um_cache_took(took, ms);
 +			um_nr_nothing++;
 +			um_give_back(um_small, NR_PAGE_ORDERS, until);
 +			held = um_held();
@@ -1247,6 +1279,7 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +				um_nothing_left = true;
 +			return images + had - min(had, held);
 +		}
++		um_cache_took(took, ms);
 +	}
 +}
 +
@@ -1558,7 +1591,13 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +		hungry = 0;
 +		pause = 0;
 +		blamed = 0;
-+		if (um_memory_go(false)) {
++		/*
++		 * The host would be at its reserve in less than UM_SOFT_SOON s: the page cache goes back now, also in a round that let
++		 * programs go on. Else a fast fall, in which every count stops the programs and the next round lets them go, never came to
++		 * the giving back before the line (a holder outside at full speed, the host from 1.4 GB to nothing in 3 s, on Colab).
++		 */
++		soon = speed && um_host_avail - min(um_host_avail, low) < speed * UM_SOFT_SOON;
++		if (um_memory_go(false) && !soon) {
 +			um_nap(1);
 +			continue;
 +		}
@@ -1573,7 +1612,6 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +		wait = clamp(left * HZ / UM_FILL_PAGES / 2, 1UL, (unsigned long)HZ);
 +		lack = um_host_soft();
 +		/* how much the host has to have now to last UM_SOFT_SOON s at this speed: more than the softer limit when it goes fast */
-+		soon = speed && um_host_avail - min(um_host_avail, low) < speed * UM_SOFT_SOON;
 +		if (soon) {
 +			lack = max(lack, low + speed * UM_SOFT_SOON);
 +			um_nr_soon++;
@@ -1652,6 +1690,7 @@ index 0000000000000000000000000000000000000000..c2b1bd053b9e593c081389f9ec540b1b
 +		   jiffies_to_msecs(um_step_most), um_step_worst);
 +	seq_printf(m, "cold page cache goes back below %lu MiB on the host: %lu times, %lu MiB, %lu times it was read again soon; the first process dropped what it had mapped %lu times\n",
 +		   um_host_soft() >> (20 - PAGE_SHIFT), um_nr_soft, um_soft_given >> (20 - PAGE_SHIFT), um_nr_circles, um_nr_trims);
++	seq_printf(m, "reclaim calls over the round's time: %lu, the longest %lu ms\n", um_nr_cache_late, um_cache_most);
 +	seq_printf(m, "soft: waits %ld s more for circles, the pause %lu s; %lu rounds with the host dry in less than %d s\n",
 +		   time_after(READ_ONCE(um_soft_held), jiffies) ? (long)(READ_ONCE(um_soft_held) - jiffies) / HZ : 0L, READ_ONCE(um_soft_pause_now) / HZ,
 +		   um_nr_soon, UM_SOFT_SOON);

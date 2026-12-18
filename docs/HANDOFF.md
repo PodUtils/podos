@@ -15,11 +15,12 @@ immediately.
   `5677af771d328407a42d14d1d0ed0f5192af8be1e6ebdd142e933fb1de2f1486`. Runs
   50027298477, 50068165703, 50099167645 and 50160031051 are withdrawn: do not
   publish them. A tag `vm-*` is never the "latest" release.
-* The target `uml-inproc` (T-095) has no `HOLD`: the author's side released
-  version 9. `patches/linux-7.3.7/inproc/` holds it, with the cure of T-100
-  (GitHub #68). T-095 gives the history of each version and what podos still
-  owes. T-102 (a wrapped `MemAvailable` of lxcfs) goes into version 10. Set
-  `HOLD` again for a version that its author has not released for use.
+* The target `uml-inproc` (T-095) has `HOLD` again: `patches/linux-7.3.7/inproc/`
+  holds candidate 0001-0012 (`ee8373f5`), which its author has not released
+  for use. It has the fix of T-102 (0011) and a cure by reading of T-098
+  (0012). Version 9 (`6c05c6b5`, with the cure of T-100, GitHub #68) is in
+  `vm-20261218-b15ffec`. T-095 gives the history of each version and what
+  podos still owes.
 * Run 49834046410 of `kernels.yml` passes for each target of `main` but
   `uml-inproc`, which had `HOLD` then.
 * `kernels/` builds the kernel targets: the unkernel bundle, `pvm-guest`,
@@ -111,11 +112,10 @@ issue addressed to podos, with its state and who owes what.
    when podvm closes `PodUtils/podvm#717` and `#790`;
    amend #5 for each sibling answer.
 2. T-095: version 9 is released (`vm-20261218-b15ffec`). Do not publish run
-   50027298477, 50068165703, 50099167645 or 50160031051. For version 10
-   (with the fix of T-102): apply it to a kernel tree, cut it with
-   `kernels/linux/inproc-split.py`, and run `build.sh uml-inproc all`. Set
-   `HOLD` until its author releases it, build a candidate with `vm.yml`, and
-   publish it with `publish_run` and `sums_sha256`
+   50027298477, 50068165703, 50099167645 or 50160031051. Candidate
+   0001-0012 is in `inproc/` with `HOLD`. Build it with `vm.yml`
+   (`candidate`, `kernel_sha256` `ee8373f5...`). When its author releases it,
+   remove `HOLD` and publish the run with `publish_run` and `sums_sha256`
    (`docs/maintenance.md`, "A candidate of vm.yml"). Then
    T-088 step 7 and #46: the state test on two
    runtimes. `vm.yml` and `kernels.yml` take the
