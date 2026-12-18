@@ -7702,3 +7702,52 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
 gh workflow run vm.yml -f candidate=true -f kernel_sha256=SUM -f image_run=RUN
 # the image in its SHA256SUMS is the one of RUN; a changed vm/image/ stops it
 ```
+
+# T-102: uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host
+
+**Source:** The aged rounds with a holder of 4 GiB, 2026-12-18, on a fleet
+container where `/proc/meminfo` is a mount of lxcfs.
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The guard of `uml-inproc` reads the host's `MemAvailable` from
+`/proc/meminfo` with `simple_strtoul()` (`um_host_read()`). In a container,
+lxcfs computes this value from the cgroup. When the container is at its
+limit, lxcfs can print a value below zero as an unsigned number near 2^64 kB.
+The guard then sees about 16 EiB of host memory. At the edge of the host it
+gives nothing back and blames no program, and the host's OOM killer ends a
+program.
+
+One read is recorded: in round f1 of candidate 9 (`6c05c6b5`), `um_host_avail`
+held `0x3fffffffffffd5` MiB (2^54 - 43) from the host's freeze at 31 MiB until
+after the host's kill, about 4 s. A wrap in the guard's own page arithmetic
+would give about 2^56, not 2^54. The defect is in both kernels: the code is the
+same in `d4b36e3e`.
+
+## Premise
+
+Colab runtimes and the fleet's containers mount lxcfs on `/proc/meminfo`. The
+cgroup files `memory.max`, `memory.current` and `memory.stat` give the same
+limit without lxcfs.
+
+## Approach
+
+1. In `um_host_read()`, take a `MemAvailable` above `MemTotal` as 0, and
+   parse a leading minus sign as 0.
+2. Give the fix to the author of the series for version 10. If version 10
+   does not have it, add it as a podos patch with this reproducer.
+3. Count how often lxcfs prints such a value: a 0.05 s log of the raw line
+   beside `memory.current` and `memory.max` during rounds at the limit.
+
+## Prove
+
+```sh
+# on a container with lxcfs, an aged 7G guest, a holder of 4 GiB at full speed:
+grep -c ODD /work/mavail.txt        # lxcfs printed a wrapped value
+grep -c 'sees 18014398' /work/o4-*.gw  # 0 with the fix
+```
