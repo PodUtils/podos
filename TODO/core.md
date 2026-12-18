@@ -7588,3 +7588,60 @@ waits for the zygote in the same way.
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a unit at its limit of tasks
 ```
+
+# T-100: uml-inproc: a program in a time namespace can spin for ever in the vDSO
+
+**Source:** podvm, 2026-12-17: `iptables` of docker in docker spun in
+`clock_gettime` on `d4b36e3e`.
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program in its own time namespace can read the clock from a page that is
+not its own. The page can be any page of the guest. The program then spins
+in the vDSO, all in user mode, and does not stop. Its clock can also be
+wrong by the offset of its namespace. The test below hits on `d4b36e3e`
+within 80 s (2 of 2 runs). In each of those guests up to 6 idle host
+processes held such a page.
+
+## Premise
+
+1. In a time namespace the vDSO reads the data page of the namespace. The
+   host process maps that page into its top, above `STACK_TOP`.
+2. `um_hp_recycle()` keeps the top of a host process for the next program,
+   because the top is the same in each process (`um_map_vdso()`). It is not
+   the same after a time namespace. The namespace can go, and its page can be
+   used again for other data.
+3. The next program in a time namespace that gets this process does not
+   unmap the top: `um_unmap_vdso()` returns when `hp->vdso` is false. No
+   fault comes, so the stale page stays.
+4. `timens_commit()` called `um_unmap_vdso()`, which works on `current`. For
+   the child of a fork, `current` is the parent. The child reads the clock of
+   the root namespace until its next `exec`.
+
+## Approach
+
+1. `um_hp_recycle()`: unmap the top when `hp->vdso` is false.
+2. `um_timens_vdso(tsk)` replaces the call in `timens_commit()`. It works
+   on the host process of `tsk`. For the child of a fork, it marks the top
+   as stale, and `um_tlb_sync()` unmaps it in the child's own process. No
+   page table entry of the guest maps the pages of `um_map_vdso()`, so the
+   zap of `vdso_join_timens()` alone does not reach the host.
+3. Put the cure into the series with its author, and build a new candidate.
+
+A draft of steps 1 and 2 on `d4b36e3e` (kernel `51931ac1`) passes: `tns`
+ran 900 s on 8 CPUs and 600 s on 2 CPUs with no hit, and `tnstime` gives
+0 of 1000. Afterwards no idle host process holds a foreign page.
+
+## Prove
+
+The tests are `tns.c` and `tnstime.c` (review folder of the operator).
+
+```sh
+./tns 900 1 & ./tns 900 2 & ... ./tns 900 6   # in the guest; no count stands still for 20 s
+./tnstime 1000                                # prints "0 of 1000 rounds disagree"
+```

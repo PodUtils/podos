@@ -11,13 +11,15 @@ immediately.
   `vm-20261216-726714d` (run 49912539671), with `vm-state` (T-088) and the
   kernel `uml-smp`. Run 50027298477 (commit `0f2b899`) built
   a candidate of the next one, with `uml-inproc` 8g (T-094, T-095), and run
-  50068165703 one with 8l, and run 50099167645 one with 8p. All are withdrawn:
-  do not publish them. A tag
+  50068165703 one with 8l, run 50099167645 one with 8p, and run 50160031051
+  one with 8w (its image job failed: the Ubuntu snapshot server gave 503).
+  All are withdrawn: do not publish them. A tag
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
   may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8w of
-  its author, the kernel of the next `vm-*` release. T-095 gives the history
+  its author. 8w has the fault of T-100: a program in a time namespace can
+  spin for ever in the vDSO. The next candidate needs its cure. T-095 gives the history
   of each candidate and what podos still owes. Keep `HOLD` until the author's
   side gives its word.
 * Run 49834046410 of `kernels.yml` passes for each target of `main` but
@@ -112,8 +114,9 @@ issue addressed to podos, with its state and who owes what.
    amend #5 for each sibling answer.
 2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
    grows, and the host runs dry. Candidate 8p can stand still for ever in a
-   storm of processes. Do not publish run 50027298477, 50068165703 or
-   50099167645. Candidate 8w has the cures. Make a new candidate
+   storm of processes. Do not publish run 50027298477, 50068165703,
+   50099167645 or 50160031051. Candidate 8w has the cures but has the fault
+   of T-100. Put the cure of T-100 into the series. Then make a new candidate
    with `vm.yml`, with `kernel_sha256`. When the author's side gives its word:
    remove `HOLD`, push, and run `vm.yml` with `publish_run` and `sums_sha256`
    of that candidate
