@@ -17,9 +17,9 @@ immediately.
   `vm-*` is never the "latest" release.
 * The target `uml-inproc` (T-095) is new and on hold: `HOLD` in
   `kernels/linux/targets/uml-inproc.env`. No release carries it, and no one
-  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 8w of
-  its author. 8w has the fault of T-100: a program in a time namespace can
-  spin for ever in the vDSO. The next candidate needs its cure. T-095 gives the history
+  may use a build of it. `patches/linux-7.3.7/inproc/` holds candidate 9 of
+  its author, with the cure of T-100 (8w has that fault: a program in a time
+  namespace can spin for ever in the vDSO). T-095 gives the history
   of each candidate and what podos still owes. Keep `HOLD` until the author's
   side gives its word.
 * Run 49834046410 of `kernels.yml` passes for each target of `main` but
@@ -115,8 +115,8 @@ issue addressed to podos, with its state and who owes what.
 2. T-095: candidates 8g and 8l have faults: the guard can miss a program that
    grows, and the host runs dry. Candidate 8p can stand still for ever in a
    storm of processes. Do not publish run 50027298477, 50068165703,
-   50099167645 or 50160031051. Candidate 8w has the cures but has the fault
-   of T-100. Put the cure of T-100 into the series. Then make a new candidate
+   50099167645 or 50160031051. Candidate 8w has the fault of T-100.
+   Candidate 9 has the cures. Make a new candidate
    with `vm.yml`, with `kernel_sha256`. When the author's side gives its word:
    remove `HOLD`, push, and run `vm.yml` with `publish_run` and `sums_sha256`
    of that candidate

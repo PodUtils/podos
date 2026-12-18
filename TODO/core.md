@@ -7249,10 +7249,12 @@ Guest programs and the guest kernel are not protected from each other.
 
 Steps 1 to 4 are done. Step 5 waits. The state:
 
-* `inproc/` holds candidate 8w on patch 0049 (tree
-  `b4faad88db77dde95e765041096d1237d953ecb6`). SHA-256 of `linux`:
-  `d4b36e3e73ae7bc6434766747b08e165aac5e058c27c40b7d31ce96157bb1f12`.
-  It is 8g with cures for the six faults below, and a log buffer of 256 KiB.
+* `inproc/` holds candidate 9 (the author's 0001 to 0009) on patch 0049 (tree
+  `76035d4f9e4e1d6cfa8ab497b880cdb2a95e9ae7`). SHA-256 of `linux`:
+  `6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161`.
+  It is 8w with the cure of T-100 (0008), and 0009: the page cache goes back
+  before the line when the host would be dry in less than 15 s at the speed
+  that the others take memory.
 * `HOLD` is set in `kernels/linux/targets/uml-inproc.env`. Remove it only on
   the word of the author's side.
 * `check-inproc.sh` checks: the first thread's storage (`stopgo`), the rseq
@@ -7391,6 +7393,11 @@ Steps 1 to 4 are done. Step 5 waits. The state:
   all the time: no hang. 6,000
   programs of 4 MiB at once: 12 of 12, the host keeps 513 MiB or more, and ends
   nothing.
+
+  Rounds on 9, the same machine. `tns` 15 min on 8 and on 2 CPUs: no hit,
+  where 8w burns in less than a minute. `tnstime`: 0 of 1000. The first
+  rounds above: 10 of 10, 6 of 6, 2 of 2, 4 of 4, 3 of 3, no hang with 100,
+  400 and 850 programs, the storm 12 of 12 with 622 MiB or more.
 * A COW file (`ubd0=COW,BACKING`) does not open: the host reads its bitmap
   into `vmalloc()` memory that is not mapped yet (`errno = 14`). A
   `memset()` of the bitmap before the read fixes it (`cow.sh`, 3 of 3). The
@@ -7398,7 +7405,7 @@ Steps 1 to 4 are done. Step 5 waits. The state:
 
 Left, in this order:
 
-1. CI must give the same SHA-256 of `linux` for 8w.
+1. CI must give the same SHA-256 of `linux` for 9.
 2. A new run of `vm.yml` makes the candidate of the release with it. Its
    checks must pass.
 3. The release, on the word of the author's side: the same SHA-256 from the
@@ -7597,7 +7604,7 @@ vm/boot/check.sh KERNEL PASST IMAGE .work   # with a unit at its limit of tasks
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7632,6 +7639,13 @@ processes held such a page.
    page table entry of the guest maps the pages of `um_map_vdso()`, so the
    zap of `vdso_join_timens()` alone does not reach the host.
 3. Put the cure into the series with its author, and build a new candidate.
+
+Steps 1 and 2 are in patch 0008 of the author (candidate 9 of T-095), in
+another form: `um_hp_fork()` marks the child of a fork into another time
+namespace, and the child empties its own top in `um_child()`.
+`um_map_vdso()` empties the top first. Step 3 waits for the release. When it
+is out, open an issue: a program could read a freed page of the guest, which
+can hold the data of another program or container.
 
 A draft of steps 1 and 2 on `d4b36e3e` (kernel `51931ac1`) passes: `tns`
 ran 900 s on 8 CPUs and 600 s on 2 CPUs with no hit, and `tnstime` gives

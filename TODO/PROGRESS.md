@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 100 entries: 16 open, 10 partial, 0 blocked, 74 done.
+`TODO/INDEX.md` holds 100 entries: 15 open, 11 partial, 0 blocked, 74 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -47,11 +47,12 @@ each sibling issue addressed to podos, with its state.
 
 1. T-094 (P1, M2, partial): The parts of a VM that is an ordinary process
    (`vm/`): the Ubuntu disk and passt.
-2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Next: a
-   candidate with the cure of T-100, then the release on the word of the
-   author's side (`docs/HANDOFF.md`); `HZ=250` after it.
-3. T-100 (P1, M1): A program in a time namespace can spin for ever in the
-   vDSO of `uml-inproc`. It stops the `vm-*` release.
+2. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Next: the
+   candidate run of version 9, then the release on the word of the author's
+   side (`docs/HANDOFF.md`); `HZ=250` after it.
+3. T-100 (P1, M1, partial): A program in a time namespace could spin for
+   ever in the vDSO of `uml-inproc`. The cure is in version 9. Open the
+   issue after the release.
 4. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
 5. T-075 (P2, M2): docker.service does not finish its start under UML

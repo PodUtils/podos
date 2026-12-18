@@ -3,11 +3,11 @@ Subject: [PATCH] time: um: a time namespace drops the mapped vDSO data
 The data pages of the vDSO stay mapped from one program to the next. A task
 that enters a time namespace needs another page.
 ---
- kernel/time/namespace_vdso.c | 7 +++++++
- 1 file changed, 7 insertions(+)
+ kernel/time/namespace_vdso.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
 
 diff --git a/kernel/time/namespace_vdso.c b/kernel/time/namespace_vdso.c
-index 5ac7b6a6d3a87ec5cb088ecf2ab326c822b7be2a..feed581c73a2b58153357af9dbfdfa1583e5979b 100644
+index 5ac7b6a6d3a87ec5cb088ecf2ab326c822b7be2a..f7222227ae04ebafd234e62d428e1695af177a81 100644
 --- a/kernel/time/namespace_vdso.c
 +++ b/kernel/time/namespace_vdso.c
 @@ -122,6 +122,10 @@ static void timens_set_vvar_page(struct task_struct *task,
@@ -21,12 +21,13 @@ index 5ac7b6a6d3a87ec5cb088ecf2ab326c822b7be2a..feed581c73a2b58153357af9dbfdfa15
  static int vdso_join_timens(struct task_struct *task, struct time_namespace *ns)
  {
  	struct mm_struct *mm = task->mm;
-@@ -140,6 +144,9 @@ void timens_commit(struct task_struct *tsk, struct time_namespace *ns)
+@@ -140,6 +144,10 @@ void timens_commit(struct task_struct *tsk, struct time_namespace *ns)
  {
  	timens_set_vvar_page(tsk, ns);
  	vdso_join_timens(tsk, ns);
 +#ifdef CONFIG_UML_INPROC
-+	um_unmap_vdso();
++	if (tsk == current)	/* an exec; a fork child: um_hp_fork() */
++		um_unmap_vdso(tsk->mm);
 +#endif
  }
  

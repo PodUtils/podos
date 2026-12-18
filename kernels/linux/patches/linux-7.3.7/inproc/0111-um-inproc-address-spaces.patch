@@ -6,8 +6,8 @@ um_tlb_sync() brings the host mappings up to date before a guest page is
 freed.
 ---
  arch/um/inproc/futex.c |   83 +++
- arch/um/inproc/mm.c    | 1196 ++++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 1279 insertions(+)
+ arch/um/inproc/mm.c    | 1209 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 1292 insertions(+)
 
 diff --git a/arch/um/inproc/futex.c b/arch/um/inproc/futex.c
 new file mode 100644
@@ -100,10 +100,10 @@ index 0000000000000000000000000000000000000000..ec2480dd4878fd1ca4544fc9a1783bc8
 +}
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..20ecee7983c0a00e5828bc748d99d170adb834f2
+index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b9aa7f291
 --- /dev/null
 +++ b/arch/um/inproc/mm.c
-@@ -0,0 +1,1196 @@
+@@ -0,0 +1,1209 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Address spaces of CONFIG_UML_INPROC.
@@ -969,28 +969,41 @@ index 0000000000000000000000000000000000000000..20ecee7983c0a00e5828bc748d99d170
 +	}
 +}
 +
-+/* The vDSO and its data stay mapped in a process from one program to the next */
++/*
++ * The top of a host process, above STACK_TOP: the vDSO and its data. For a program of the root time namespace they stay mapped from
++ * one program to the next (hp->vdso). A program in a time namespace of its own sees another data page, its namespace's: that comes by
++ * faults like any page, and must go with the program, for it is freed with the namespace. It did not: a kept process showed the
++ * next program a freed page, a block of a directory by then, and its clock loop waited for ever (podos, podvm). So the top is emptied
++ * whenever it is not the real pages, when a program of a time namespace begins, and when the process goes to the pool.
++ */
++void um_drop_top(void *unused)
++{
++	h_munmap(STACK_TOP, TASK_SIZE - STACK_TOP);
++}
++
 +void um_map_vdso(unsigned long vvar, void *vvar_data, int nr_vvar, unsigned long vdso, void *vdso_data, int nr_vdso)
 +{
 +	struct um_hproc *hp = current->mm->context.hp;
 +
 +	if (hp->vdso)
 +		return;
-+	h_mmap(vvar, nr_vvar * PAGE_SIZE, PROT_READ, MAP_SHARED | MAP_FIXED | MAP_POPULATE, um_physmem_fd, __pa(vvar_data));
-+	h_mmap(vdso, nr_vdso * PAGE_SIZE, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED | MAP_POPULATE, um_physmem_fd,
-+	       __pa(vdso_data));
-+	hp->vdso = true;
++	um_drop_top(NULL);
++	/* If the host refuses, faults bring the pages one at a time */
++	hp->vdso = h_mmap(vvar, nr_vvar * PAGE_SIZE, PROT_READ, MAP_SHARED | MAP_FIXED | MAP_POPULATE, um_physmem_fd, __pa(vvar_data)) == vvar &&
++		   h_mmap(vdso, nr_vdso * PAGE_SIZE, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED | MAP_POPULATE, um_physmem_fd, __pa(vdso_data)) == vdso;
++	if (!hp->vdso)
++		um_drop_top(NULL);
 +}
 +
-+/* A task has got its own time namespace: its data page is another one */
-+void um_unmap_vdso(void)
++/* The program of mm is in a time namespace of its own: in its host process, which need not be the one of current (a fork) */
++void um_unmap_vdso(struct mm_struct *mm)
 +{
-+	struct um_hproc *hp = current->mm ? current->mm->context.hp : NULL;
++	struct um_hproc *hp = mm ? READ_ONCE(mm->context.hp) : NULL;
 +
-+	if (!hp || !hp->vdso)
++	if (!hp)
 +		return;
-+	h_munmap(STACK_TOP, TASK_SIZE - STACK_TOP);
 +	hp->vdso = false;
++	um_run_in(hp, um_drop_top, NULL);
 +}
 +
 +/* ---- faults in host memory ---- */

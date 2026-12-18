@@ -14,7 +14,7 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 310 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 312 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  36 ++++
  arch/um/include/asm/mmu_context.h       |  22 ++
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1120 insertions(+), 27 deletions(-)
+ 52 files changed, 1122 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6fb59ba9b66d5dc5b5c8223dbe383258e2f51e98
+index 0000000000000000000000000000000000000000..e2a13d8139a765bc399a0b7580be0d74ed365cd4
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,312 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -388,6 +388,7 @@ index 0000000000000000000000000000000000000000..6fb59ba9b66d5dc5b5c8223dbe383258
 +	struct um_seg seg[UM_SEG_MAX];
 +	int score;			/* its oom_score_adj on the host (um_host_score()) */
 +	bool rescore;			/* forked from one with another: the child sets it */
++	bool drop_top;			/* the child goes into another time namespace: its top is emptied (um_drop_top()) */
 +};
 +
 +void um_seg_note(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base);
@@ -522,7 +523,8 @@ index 0000000000000000000000000000000000000000..6fb59ba9b66d5dc5b5c8223dbe383258
 +int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write);
 +void um_exec_stack(struct vm_area_struct *vma);
 +void um_map_vdso(unsigned long vvar, void *vvar_data, int nr_vvar, unsigned long vdso, void *vdso_data, int nr_vdso);
-+void um_unmap_vdso(void);
++void um_unmap_vdso(struct mm_struct *mm);
++void um_drop_top(void *unused);
 +pmd_t *um_find_pmd(struct mm_struct *mm, unsigned long addr);
 +
 +/* patch.c */
@@ -2294,7 +2296,7 @@ index 6a00a28c9cca77ff2124c8718dcae84b8dae24b5..180deb0ab2ae6c23ac565ec2a334913f
  			(unsigned long) arg2;
  		ret = 0;
 diff --git a/arch/x86/um/vdso/vma.c b/arch/x86/um/vdso/vma.c
-index 9694ce8c075d717891b2c5f59e16059767ade3e5..66ea4ab8aa1ecb4a45251560924e863ed3168b50 100644
+index 9694ce8c075d717891b2c5f59e16059767ade3e5..3abda842ebce390d02a9fab66e13c55e99d07341 100644
 --- a/arch/x86/um/vdso/vma.c
 +++ b/arch/x86/um/vdso/vma.c
 @@ -11,6 +11,9 @@
@@ -2339,7 +2341,7 @@ index 9694ce8c075d717891b2c5f59e16059767ade3e5..66ea4ab8aa1ecb4a45251560924e863e
 +	if (!IS_ERR(vma)) {
 +#ifdef CONFIG_TIME_NS
 +		if (current->nsproxy->time_ns != &init_time_ns)
-+			um_unmap_vdso();
++			um_unmap_vdso(mm);
 +		else
 +#endif
 +			um_map_vdso(um_vdso_addr - VDSO_NR_PAGES * PAGE_SIZE,
