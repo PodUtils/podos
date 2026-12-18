@@ -7267,7 +7267,10 @@ and the release of candidate 0001-0012 (with the fix of T-102). The state:
   before the line when the host would be dry in less than 15 s at the speed
   that the others take memory.
 * `HOLD` is set again in `kernels/linux/targets/uml-inproc.env`: the author's
-  side has not released 0001-0012 for use.
+  side has not released 0001-0012 for use. The candidate run 50337094060 of
+  `vm.yml` (main at `b1258e1`) built the same `linux` and passed. The
+  SHA-256 of its `SHA256SUMS` is
+  `e038ad0a97a4169e4333bcbff8d148c5eebcb02390c18c3ab2e51d17723d8934`.
 * 0001-0012 on a test container (8 CPUs, 12 GiB, Debian 13) gives the results
   of version 9 within their spread: `tns` and `tnstime` no hit (8 and 2 CPUs),
   `work4`, `work3`, the storm, `thr`, redis, earlyoom, the docker build (11

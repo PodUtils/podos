@@ -113,9 +113,10 @@ issue addressed to podos, with its state and who owes what.
    amend #5 for each sibling answer.
 2. T-095: version 9 is released (`vm-20261218-b15ffec`). Do not publish run
    50027298477, 50068165703, 50099167645 or 50160031051. Candidate
-   0001-0012 is in `inproc/` with `HOLD`. Build it with `vm.yml`
-   (`candidate`, `kernel_sha256` `ee8373f5...`). When its author releases it,
-   remove `HOLD` and publish the run with `publish_run` and `sums_sha256`
+   0001-0012 is in `inproc/` with `HOLD`. Its candidate run 50337094060
+   passed (`SHA256SUMS` `e038ad0a97a4169e4333bcbff8d148c5eebcb02390c18c3ab2e51d17723d8934`).
+   When its author releases it, remove `HOLD` and publish that run with
+   `publish_run` and `sums_sha256`
    (`docs/maintenance.md`, "A candidate of vm.yml"). Then
    T-088 step 7 and #46: the state test on two
    runtimes. `vm.yml` and `kernels.yml` take the
