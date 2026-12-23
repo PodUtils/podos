@@ -26,6 +26,9 @@
 #               JSON: m the memory in bytes, s the programs that are stopped
 #               or traced, d drop the clean page cache, f FREE as `space`.
 #               m, s and d start no program. The end of the input ends it
+#   settings, install, remove, check, try
+#               the setup of a machine: guest-settings and guest-packages. For
+#               them the limit of the descriptor is the longest silence
 #   maintain    the work of each day (cleaning, backups), if it is due. A boot
 #               and a resume start it by themselves
 #   template    the build of the golden snapshot, before it: stop what holds
@@ -47,7 +50,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template" >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -75,6 +78,18 @@ while :; do
 	esac
 done
 op=${1:-}
+# The words for the setup of a machine have programs of their own. The one for
+# packages belongs to the distribution.
+case $op in
+settings)
+	shift
+	exec /usr/lib/podos/guest-settings "$@"
+	;;
+install | remove | check | try)
+	[ -x /usr/lib/podos/guest-packages ] || usage
+	exec /usr/lib/podos/guest-packages "$@"
+	;;
+esac
 
 # space FREE|none|boot: set the reserve of ext4 that also root cannot use
 # (reserved_clusters), and set $more to the numbers of the file system. The

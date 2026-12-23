@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: 0BSD
+// Check 17: the words of the guest program for the setup of a machine.
+import { PACKAGES } from "./11-containers.mjs";
+export default {
+	title: "setup: settings, install, check, try and remove, with codes for the faults",
+	async run({ t, cfg, host, Machine }) {
+		if (!cfg.packages) throw new Error("this check needs --packages (images/web/system/packages.sh)");
+		const m = await Machine.start(host, { disk: "setup", packages: true });
+		await m.booted();
+		const say = async (words) => {
+			const r = await m.sh(`${cfg.machine.agent.path} ${words}`, { timeout: 900000 });
+			const lines = r.out.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
+			return { ...lines.at(-1), steps: lines.slice(0, -1), code: r.code };
+		};
+		const set = await say("settings --host lab-7 --name 'Ada L' --zone Europe/Berlin --keyboard de");
+		t.ok("settings: host name, full name, time zone, keyboard", set.ok && (await m.sh("hostname; cat /etc/hostname; getent hosts lab-7 >/dev/null && echo found; getent passwd @USER@ | cut -d: -f5; date +%Z; . /etc/default/keyboard; echo $XKBLAYOUT")).out.replace(/CES?T/, "CET") === "lab-7\nlab-7\nfound\nAda L\nCET\nde", JSON.stringify(set));
+		t.ok("settings: a name that is not valid is refused", (await m.sh(`${cfg.machine.agent.path} settings --host 'a b'`)).code === 64);
+		// The packages come from the package disk.
+		await m.sh(`${PACKAGES} true 2>/dev/null; mkdir -p /etc/apt/off; mv /etc/apt/sources.list.d/debian.sources /etc/apt/off/; apt-get -q update >/dev/null 2>&1`);
+		const inst = await say("install cron");
+		t.ok("install: progress, the version, and the service runs", inst.ok && inst.steps.length > 2 && /^cron=/.test(inst.packages?.[0]) && (await m.sh("systemctl is-active cron")).out === "active", JSON.stringify(inst).slice(0, 600));
+		const none = await say("install no-such-package-7");
+		t.ok("install: an unknown name has the code name", !none.ok && none.faults[0]?.code === "name", JSON.stringify(none));
+		await m.mustOp("space 1048576");
+		const full = await say("install podman");
+		t.ok("install: a full disk has the code full", !full.ok && full.faults[0]?.code === "full", JSON.stringify(full).slice(0, 400));
+		await m.mustOp("space none");
+		t.ok("check: the packages are whole and the home can be written", (await say("check")).ok);
+		t.ok("try: a program of the user starts, and one that fails is a fault", (await say("try true")).ok && !(await say("try false")).ok);
+		t.ok("remove: the package is gone", (await say("remove cron")).ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok);
+		await m.kill();
+	},
+};

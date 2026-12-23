@@ -9,7 +9,7 @@ it must pass, and gives the account, the console and the guest program:
 | --- | --- | --- |
 | `general` | g1 to g7: start and stop, disk, network, save and resume, identity, a limit for the disk, no write of a machine with nobody at the keyboard (12 minutes) | each system. It needs a POSIX shell, `ip` and the guest program, and knows no systemd |
 | `systemd` | 1 to 10, 13 and 16 | each system with systemd: the proof that it is a real one |
-| `debian` | 11, 12, 14, 15: containers, apt, an upgrade of an old machine, a full disk | Debian and its relatives |
+| `debian` | 11, 12, 14, 15, 17: containers, apt, an upgrade of an old machine, a full disk, the setup of a machine | Debian and its relatives |
 
 The checks 3, 4, 6, 7, 10 and 13 need `python3` in the image.
 
@@ -31,7 +31,7 @@ The Chromium host needs no bundler: `lib/server.mjs` strips the types of the
 SDK. Each machine has a tab of its own, its disk is in OPFS, and a killed
 machine is a closed tab. The network of a page has no server behind it: the
 lease, the DNS answers and the loopback work, and the packages of the checks
-11, 12, 14 and 15 come from the package disk.
+11, 12, 14, 15 and 17 come from the package disk.
 
 ## States
 
