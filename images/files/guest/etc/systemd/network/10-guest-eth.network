@@ -12,12 +12,17 @@ IPv6AcceptRA=yes
 KeepConfiguration=dhcp
 
 [DHCPv4]
-# Not from the machine id: networkd runs in the template, which has none.
+# Not from the machine id: networkd runs in the template, which has none, and
+# a link fails there without this.
 ClientIdentifier=mac
+DUIDType=link-layer
 # The link is virtual and has one client: no probe for a second user of the
 # address, which delays the start by some seconds.
 SendDecline=no
 UseMTU=yes
+
+[DHCPv6]
+DUIDType=link-layer
 
 [Link]
 RequiredForOnline=routable

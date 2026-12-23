@@ -56,7 +56,7 @@ files tell it what it needs:
 | File | Schema | From | What |
 | --- | --- | --- | --- |
 | `unkernel-artifact.json` | `podos-artifact-1` | `kernels/unkernel/artifact.py` | the variants of the kernel bundle: width and limit of the memory, the most CPUs, SHA-256 |
-| `web-arm64.kwroot.json` | `podos-machine-1` | `kwroot.sh` | the engine, the guest CPU, the root with its SHA-256, the label of each disk role, the kernel command line, the console, the account, the path, the version and the time limits of the guest program, the parts of the checks |
+| `web-arm64.kwroot.json` | `podos-machine-1` | `kwroot.sh` | the engine, the guest CPU, the root with its SHA-256, the label of each disk role, the kernel command line, the console, the account, the place for folders of the PC (`folders`), the path, the version and the time limits of the guest program, the parts of the checks |
 | `web-set.json` | `podos-set-1` | `describe.py` | the two above, and each golden snapshot with its kernel, memory, CPUs, devices and restore ABI |
 
 A name like `web-arm64` is a label. The SHA-256 is the identity.
@@ -88,13 +88,13 @@ runs it as root (`vm.exec(PATH, ["--limit", SECONDS, OPERATION], { user:
 | Operation | When | What | After a fault |
 | --- | --- | --- | --- |
 | `ready` | after a cold start | waits for the end of the boot; the result has `state` (of systemd), `kernel`, `cpus` and `memoryMiB`: what really started | `degraded`: a unit has failed, the machine runs |
-| `checkpoint` | before a snapshot after which the machine goes on | `guest-checkpoint.target`, sync of the journal and the disk | the machine goes on; do not store |
+| `checkpoint` | before a snapshot after which the machine goes on | `guest-checkpoint.target`, sync of the journal, the disk and the folders of the PC (`"folders":"late"`: a folder did not take all in 3 s) | the machine goes on; do not store |
 | `suspend` | before a snapshot after which the machine stops | the `system-sleep` programs with `pre hibernate`, `guest-suspend.target`, sync | the program has undone its steps; the machine goes on; do not store |
 | `resume` | after each restore, and after a `suspend` when the machine goes on after all (then with `--same-network`: no new lease) | a new lease, an empty DNS cache, `guest-resume.target`, the `system-sleep` programs with `post hibernate` | the machine runs; tell the user |
 | `identity` | after the first restore of a copy of the golden snapshot | a new machine id, boot id, host name and SSH host keys (when SSH is on), with `--mac ADDRESS` another address of the Ethernet link, `guest-identity.target`; then the console, a new journal and what `resume` does. The network goes on with its address, and networkd asks for a lease with the new address of the link | there is no console: throw the copy away and boot cold, or try again |
 | `space FREE` | when the host has a limit for the disk | programs can use FREE more bytes, then they get "no space left", root too; `none` ends the limit; at a boot `bunix.free=BYTES` on the kernel command line does it before the login. The result has `avail` and `used`. It writes nothing to the disk | the limit of the host itself holds |
 | `serve` | while the machine runs | stays, and answers each line of the input with a line of JSON: `m` the memory in bytes, `s` the stopped programs, `d` drops the clean page cache, `f FREE` as `space` | start it again |
-| `stop` | at the end | a power off, with a clean disk | stop the machine from outside |
+| `stop` | at the end | unmounts the folders of the PC (9p; some seconds at most for each), then a power off, with a clean disk | stop the machine from outside |
 | `template` | once, in the build of the golden snapshot | refuses a machine with a failed unit; stops the console and the sessions; removes the machine id, the SSH host keys, the host name and the journal, and starts PID 1 and networkd again with no machine id in their memory; at the end it checks that nothing came back | the build stops |
 
 The descriptor has a limit for each operation that the system knows. An
