@@ -1,0 +1,22 @@
+# The packages of the Alpine image, without their dependencies (lock.sh
+# finds those). alpine-base is what Alpine calls an Alpine system. No
+# desktop, no glibc: apk installs the rest.
+alpine-base
+openrc
+busybox-openrc
+mdevd
+mdevd-openrc
+sudo
+ca-certificates
+curl
+git
+nano
+less
+file
+htop
+iproute2
+e2fsprogs
+openssh-server
+openssh-keygen
+openssh-client-default
+tzdata

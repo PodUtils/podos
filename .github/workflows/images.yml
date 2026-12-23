@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       images:
-        description: "Images, space-separated (agent-box agent-box-dev host web)"
+        description: "Images, space-separated (agent-box agent-box-dev host web; ubuntu arch alpine debian-features)"
         default: "agent-box agent-box-dev host web"
       release:
         description: "Publish a release with the images (tag images-DATE-SHA)"
@@ -40,7 +40,15 @@ jobs:
           set -eu
           inc=""
           for i in $WANT; do
-            case "$i" in agent-box | agent-box-dev | host | web) ;; *) echo "unknown image $i" >&2; exit 64 ;; esac
+            case "$i" in
+            agent-box | agent-box-dev | host | web) ;;
+            # images/systems: for the unkernel bundle, so arm64 only.
+            ubuntu | arch | alpine | debian-features)
+              inc="$inc{\"image\":\"$i\",\"arch\":\"arm64\",\"runner\":\"ubuntu-24.04-arm\"},"
+              continue
+              ;;
+            *) echo "unknown image $i" >&2; exit 64 ;;
+            esac
             inc="$inc{\"image\":\"$i\",\"arch\":\"amd64\",\"runner\":\"ubuntu-24.04\"},"
             inc="$inc{\"image\":\"$i\",\"arch\":\"arm64\",\"runner\":\"ubuntu-24.04-arm\"},"
           done
@@ -62,7 +70,15 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends mmdebstrap debian-archive-keyring \
             erofs-utils e2fsprogs python3 xz-utils zstd
       - name: Build, check and smoke-test
-        run: sudo env PODOS_WORK="$RUNNER_TEMP/images" images/build.sh "${{ matrix.image }}" "${{ matrix.arch }}" all
+        env:
+          IMAGE: ${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          export PODOS_WORK="$RUNNER_TEMP/images"
+          case "$IMAGE" in
+          ubuntu | arch | alpine | debian-features) images/systems/ci.sh "$IMAGE" ;;
+          *) sudo env PODOS_WORK="$PODOS_WORK" images/build.sh "$IMAGE" "$ARCH" all ;;
+          esac
       - name: Owner of the output
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/images/out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

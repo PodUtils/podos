@@ -1,0 +1,10 @@
+{
+	"format": 1,
+	"id": "dev",
+	"title": "Programming tools",
+	"line": "Compilers for C and C++, make, a debugger and git.",
+	"needs": [],
+	"layer": 20,
+	"memoryMiB": 512,
+	"caches": []
+}
