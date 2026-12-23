@@ -1,9 +1,11 @@
 # shellcheck shell=sh disable=SC2154 # log: guest-packages
 # SPDX-License-Identifier: 0BSD
 # guest-packages with apt (Debian, Ubuntu). The rules are those of the setup.
+# A question about an edited configuration file keeps the file of the user.
 export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true APT_LISTCHANGES_FRONTEND=none
 
-apt() { run status apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 "$@"; }
+apt() { run status apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 \
+	-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef "$@"; }
 # KIND:PACKAGE:PERCENT:TEXT. The download is the first 40 of 100.
 apt_progress() {
 	while IFS=: read -r what name part _; do
@@ -24,7 +26,7 @@ why() {
 # does nothing.
 repair() {
 	[ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] || return 0
-	run status cat dpkg --configure -a || apt -f install || { rc=$?; fault repair "$(why)" $rc; return 1; }
+	run status cat dpkg --force-confold --force-confdef --configure -a || apt -f install || { rc=$?; fault repair "$(why)" $rc; return 1; }
 }
 tool_install() {
 	repair || return
@@ -37,7 +39,8 @@ tool_install() {
 	apt-get clean
 }
 tool_versions() { dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null; }
-tool_remove() { repair && { apt --auto-remove purge "$@" || fault remove "$(why)" 1; }; }
+# Not purge: what the user has edited in /etc stays for the next install.
+tool_remove() { repair && { apt --auto-remove remove "$@" || fault remove "$(why)" 1; }; }
 tool_check() {
 	[ -z "$(dpkg --audit 2>&1)" ] || fault audit exit 1
 	run status cat apt-get check || fault depends exit $?

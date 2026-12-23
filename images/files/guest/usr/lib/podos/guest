@@ -337,10 +337,11 @@ settle() {
 # in the result says that the host did not take all of it.
 write_out() {
 	step sync sync -f /data
-	settle
 	late=''
 	folders sync -f
 	[ -z "$late" ] || more="$more,\"folders\":\"late\""
+	# The last step: what comes before it can start more work of the disk.
+	settle
 }
 
 hooks() {
@@ -368,7 +369,9 @@ ready)
 	more=",\"state\":\"$(systemctl is-system-running)\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
 	;;
 stop)
+	late=''
 	folders umount
+	[ -z "$late" ] || more=",\"folders\":\"late\""
 	# What is left does not answer.
 	folders umount -l
 	step poweroff systemctl poweroff --no-block
@@ -390,10 +393,9 @@ suspend)
 	if [ -n "$faults" ]; then
 		# The machine goes on: undo, with time of its own. The resume target
 		# stops the other one, and each unit that is a part of it.
-		kept=$faults limit=$((limit + 30))
+		limit=$((limit + 30))
 		step guest-resume.target systemctl restart guest-resume.target
 		hooks post
-		faults=$kept
 	fi
 	;;
 maintain)

@@ -63,7 +63,7 @@ A name like `web-arm64` is a label. The SHA-256 is the identity.
 
 These are a part of the disk of a user, and must not change:
 
-* `root.name` (`web`): the changes of a machine are in
+* `root.name` (`debian`): the changes of a machine are in
   `/data/distros/NAME/` of its disk.
 * The labels `kwroot` and `kwdata`: the base initramfs finds the disks by
   label, not by their order. In the guest `/dev/disk/by-role/` has `base`,
