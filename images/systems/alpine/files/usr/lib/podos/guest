@@ -248,7 +248,8 @@ of_user() {
 	done 2>/dev/null <"$1/status"
 	read -r group 2>/dev/null <"$1/cgroup" || return 1
 	group=${group#0::/} group=${group%%/*}
-	[ -n "$group" ] || return 1
+	# init and the sessions of the host are in the cgroup `openrc` itself.
+	case $group in "" | openrc) return 1 ;; esac
 	case $known in *" ${group#openrc.} "*) return 1 ;; esac
 }
 
