@@ -5,7 +5,7 @@
 // manager can remove, install and upgrade over the layers, also when a kill
 // cuts the upgrade.
 //
-//   images/systems/features-test.mjs SRC BUNDLE IMAGE.erofs SELECTION.json
+//   images/systems/features-test.mjs SRC BUNDLE IMAGE.erofs SELECTION.json [--checks-only]
 //
 // SRC is the upstream checkout (its js/ is the SDK). The layers lie beside
 // SELECTION.json. It needs the internet, and works for Debian and Ubuntu.
@@ -15,8 +15,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const [src, bundle, image, selection] = process.argv.slice(2);
-if (!selection) {
+const [src, bundle, image, selection, mode] = process.argv.slice(2);
+if (!selection || (mode && mode !== "--checks-only")) {
 	console.error("usage: features-test.mjs SRC BUNDLE IMAGE.erofs SELECTION.json");
 	process.exit(64);
 }
@@ -40,6 +40,26 @@ const apt = "DEBIAN_FRONTEND=noninteractive apt-get -y -q";
 let g = await start();
 say(g.ready.ok && g.ready.state === "running", `ready with ${sel.layers.length} layers, ${g.ms} ms`, JSON.stringify(g.ready));
 console.log("info  " + (await g.sh("sed -n s/^image=//p /run/kw-base; free -m | sed -n 2p")).out.replace("\n", "; "));
+if (mode === "--checks-only") {
+	const catalog = read(new URL(`./${sel.system}/features.json`, import.meta.url));
+	const quote = (word) => "'" + word.replaceAll("'", "'\\''") + "'";
+	try {
+		for (const name of sel.features) {
+			const command = catalog[name]?.check;
+			if (!Array.isArray(command) || !command.length) throw new Error(`no check for ${name}`);
+			const result = await g.sh(`${m.agent.path} try ${command.map(quote).join(" ")}`);
+			say(result.ok && JSON.parse(result.out.split("\n").at(-1)).ok, name, result.err);
+		}
+		const manual = await g.sh(`${m.agent.path} manual`);
+		const inventory = JSON.parse(manual.out.split("\n").at(-1));
+		say(manual.ok && inventory.ok && inventory.packages?.length === 0, "fresh selection has no user packages", manual.out);
+	} finally {
+		await g.kill();
+		rmSync(dir, { recursive: true, force: true });
+	}
+	console.log(failed ? `${failed} FAILED` : "all pass");
+	process.exit(failed ? 1 : 0);
+}
 await ok(g, "dpkg --audit says nothing", "dpkg --audit", "");
 await ok(g, "each file of each package is as the package says", "dpkg --verify | grep -v ' c /'", "");
 await ok(g, "apt-get check", "apt-get check");

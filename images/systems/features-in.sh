@@ -36,6 +36,17 @@ apt_install() {
 	mkdir -p "$root/tmp/apt/lists/partial" "$root/tmp/apt/cache/archives/partial"
 	printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
 	chmod 755 "$root/usr/sbin/policy-rc.d"
+	local sum url deb pkg i
+	if [ -f "$feature/debs.$system" ]; then
+		while read -r sum url; do
+			deb=$(fetch "$url" "$sum") || return 1
+			cp "$deb" "$root/tmp/" || return 1
+			pkg=$(dpkg-deb -f "$deb" Package) || return 1
+			for i in "${!packages[@]}"; do
+				[ "${packages[i]}" != "$pkg" ] || packages[i]="/tmp/${deb##*/}"
+			done
+		done <"$feature/debs.$system"
+	fi
 	in_root "${apt[@]}" update && in_root "${apt[@]}" install --no-install-recommends "${packages[@]}" || return 1
 	rm "$root/usr/sbin/policy-rc.d"
 	find "$root/var/log/apt" -mindepth 1 -delete
