@@ -70,6 +70,12 @@ if (strip.exitCode !== 0) {
 	console.error(`golden: guest template: exit ${strip.exitCode}\n${strip.stdout}${strip.stderr}`);
 	process.exit(1);
 }
+// Each copy would have what is left here. Ask again, whatever `template` said.
+const blank = await run(path.posix.join(path.posix.dirname(machine.agent.path), "guest-identity"), ["blank"]);
+if (blank.exitCode !== 0 || !/"op":"template","ok":true/.test(strip.stdout)) {
+	console.error(`golden: the machine is no template: ${blank.stderr}${strip.stdout}`);
+	process.exit(1);
+}
 const snap = await vm.snapshot({ stop: true });
 await vm.exited;
 mkdirSync(opt.out, { recursive: true });

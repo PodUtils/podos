@@ -96,11 +96,18 @@ runs it as root (`vm.exec(PATH, ["--limit", SECONDS, OPERATION], { user:
 | `resume` | after each restore, and after a `suspend` when the machine goes on after all (then with `--same-network`: no new lease) | a new lease, an empty DNS cache, `guest-resume.target`, the `system-sleep` programs with `post hibernate` | the machine runs; tell the user |
 | `identity` | after the first restore of a copy of the golden snapshot | a new machine id, boot id, host name and SSH host keys (when SSH is on), with `--mac ADDRESS` another address of the Ethernet link, `guest-identity.target`; then the console, a new journal and what `resume` does. The network goes on with its address, and networkd asks for a lease with the new address of the link | there is no console: throw the copy away and boot cold, or try again |
 | `space FREE` | when the host has a limit for the disk | programs can use FREE more bytes, then they get "no space left", root too; `none` ends the limit; at a boot `bunix.free=BYTES` on the kernel command line does it before the login. The result has `avail` and `used`. It writes nothing to the disk | the limit of the host itself holds |
-| `serve` | while the machine runs | stays, and answers each line of the input with a line of JSON: `m` the memory in bytes, `s` the stopped programs, `j` the work of the user that must not stop (`{"jobs":[{"pid":9,"name":"make","why":"running"}]}`; the others are `network` and `timer`), `d` drops the clean page cache, `f FREE` as `space` | start it again |
+| `serve` | while the machine runs | stays, and answers each line of the input with a line of JSON: `m` the memory in bytes, `s` the stopped programs, `j` the work of the user that must not stop (`{"jobs":[{"pid":9,"name":"make","why":"running"}]}`; the others are `network` and `timer`), `d` drops the clean page cache, `c MS` sets the clock (ms since 1970), `f FREE` as `space` | start it again |
 | `settings`, `install`, `remove`, `check`, `try` | the setup of a machine | `guest-settings` (host name, full name, time zone, language, keyboard) and `guest-packages` (apt), which print a line of progress `{"at":40,"of":100,"what":"python3"}` before the result. Their limit in the descriptor is the longest silence, not the whole time | the code of the fault is `network`, `full`, `name` or `exit`; a second `install` repairs what a cut left |
 | `maintain` | a boot and a resume call it | the work of each day (cleaning, the backup of the package database), if it is due. `guest-maintenance.target` has it, in place of timers: a write at another time makes a stored machine old | the next boot or resume tries again |
 | `stop` | at the end | unmounts the folders of the PC (9p; some seconds at most for each), then a power off, with a clean disk | stop the machine from outside |
-| `template` | once, in the build of the golden snapshot | refuses a machine with a failed unit; stops the console and the sessions; removes the machine id, the SSH host keys, the host name and the journal, and starts PID 1 and networkd again with no machine id in their memory; at the end it checks that nothing came back | the build stops |
+| `template` | once, in the build of the golden snapshot | refuses a machine with a failed unit; stops the console and the sessions; removes the machine id, the SSH host keys, the host name and the journal, and starts PID 1 and networkd again with no machine id in their memory; at the end it checks that nothing came back, and the disk has the mark of a template | the build stops |
+
+Two machines never share an identity in silence. `identity` ends with a fault
+(step `identity`, exit 2 or 3) on a disk without the mark of a template, and
+when the template still has a machine id. `guest-identity blank` names what is
+left of an identity: the machine id, the host name, the random seed, SSH host
+keys, state of DHCP, the journal. `template` and `golden.mjs` both ask it, and a
+host must not store a template whose result is not `"ok":true`.
 
 The descriptor has a limit for each operation that the system knows. An
 operation with no limit there is not an ability of the system, and a host must

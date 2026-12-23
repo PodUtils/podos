@@ -5,7 +5,10 @@
 #   guest-identity first-boot   a cold first boot: PID 1 made the machine id;
 #                             name the machine after it
 #   guest-identity strip        the build of the golden snapshot: remove each
-#                             file that must differ between two machines
+#                             file that must differ between two machines, and
+#                             mark the disk as a template
+#   guest-identity blank        before the template is stored: nothing of an
+#                             identity is there. The error output names the rest
 #   guest-identity new          the first start of a golden snapshot: a new
 #                             machine id, boot id and host name, and new SSH
 #                             host keys if SSH is enabled
@@ -14,8 +17,13 @@
 # a hash of the machine id, so it does not give the machine id away. A name
 # that the user chose stays: only the name of the image or a name of this
 # script is replaced.
-# Exit codes: 0 done, 1 a file could not be written, 64 usage.
+# Exit codes: 0 done, 1 a file could not be written, or `blank` found something;
+# `new`: 2 the disk has no mark of a template, 3 the template has a machine id,
+# which each copy would share; 64 usage.
 set -eu
+
+# The mark of a template, and the machine id that a copy made for itself.
+template=/var/lib/podos/template made=/var/lib/podos/made-id
 
 # The base initramfs reads the same file for the directory of the changes.
 system=
@@ -41,21 +49,48 @@ set_name() {
 case "${1:-}" in
 first-boot)
 	set_name
+	# A cold boot of a copy: PID 1 has made its machine id.
+	if [ -e $template ]; then
+		cat /etc/machine-id >$made
+		rm -f $template
+	fi
 	: >/var/lib/podos/named
 	;;
 strip)
 	rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
 		/var/lib/systemd/random-seed /var/lib/systemd/credential.secret
 	# A cold boot of a copy that has no identity yet names it, as a first boot.
-	rm -f /var/lib/podos/named
+	rm -f /var/lib/podos/named $made
 	echo podos >/etc/hostname
+	echo podos >/proc/sys/kernel/hostname
 	: >/etc/machine-id
+	: >$template
+	;;
+blank)
+	rest=
+	[ -e $template ] || rest="$rest no-mark"
+	[ "$(cat /etc/hostname /proc/sys/kernel/hostname)" = "podos
+podos" ] || rest="$rest hostname"
+	for f in /etc/machine-id /var/lib/dbus/machine-id $made /var/lib/podos/named /var/lib/systemd/random-seed \
+		/var/lib/systemd/credential.secret /etc/ssh/ssh_host_* /var/lib/systemd/network/* /var/lib/dhcp/* \
+		/var/log/journal/*; do
+		case $f in
+		"$made" | */named | */journal/*) [ ! -e "$f" ] || rest="$rest $f" ;;
+		*) [ ! -s "$f" ] || rest="$rest $f" ;;
+		esac
+	done
+	[ -z "$rest" ] || { echo "guest-identity: not blank:$rest" >&2; exit 1; }
 	;;
 new)
-	# A second call after a fault goes on with the ids of the first one.
-	if [ ! -s /etc/machine-id ]; then
+	# A second call after a fault goes on with the ids of the first one. An id
+	# that no call made here is that of the template: a fault, not a success.
+	if [ -s /etc/machine-id ]; then
+		[ "$(cat /etc/machine-id)" = "$(cat $made 2>/dev/null)" ] || exit 3
+	else
+		[ -e $template ] || exit 2
 		id=$(tr -d - </proc/sys/kernel/random/uuid)
 		[ ${#id} = 32 ] || exit 1
+		printf '%s\n' "$id" >$made
 		# In place: the file can be a mount point.
 		printf '%s\n' "$id" >/etc/machine-id
 		rm -f /run/podos/booted
@@ -75,6 +110,7 @@ new)
 	: >/run/podos/booted
 	set_name
 	: >/var/lib/podos/named
+	rm -f $template
 	# ssh is the name of Debian, sshd that of others.
 	for u in sockets.target.wants/ssh.socket sockets.target.wants/sshd.socket \
 		multi-user.target.wants/ssh.service multi-user.target.wants/sshd.service; do
@@ -82,7 +118,7 @@ new)
 	done
 	;;
 *)
-	echo "usage: guest-identity first-boot|strip|new" >&2
+	echo "usage: guest-identity first-boot|strip|blank|new" >&2
 	exit 64
 	;;
 esac

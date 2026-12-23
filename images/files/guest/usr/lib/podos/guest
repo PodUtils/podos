@@ -243,6 +243,9 @@ serve() {
 		d)
 			if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
 			;;
+		c)
+			if number "$value" && date -s "@${value%???}.${value#"${value%???}"}" >/dev/null; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
+			;;
 		f)
 			if space "$value"; then echo "{\"ok\":true$more}"; else echo '{"ok":false}'; fi
 			;;
@@ -484,10 +487,10 @@ template)
 	# session from another boot. The first login starts it again.
 	step logind systemctl stop systemd-logind.service
 	step sync sync
-	# The last step: nothing came back.
-	step empty test -z "$(ls /var/log/journal)"
 	step running systemctl is-system-running
 	step quiet test "$(systemctl is-active "$console")" = inactive
+	# The last step: nothing came back.
+	step blank /usr/lib/podos/guest-identity blank
 	;;
 *) usage ;;
 esac
