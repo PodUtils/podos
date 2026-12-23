@@ -77,8 +77,8 @@ run() {
 # as_user COMMAND...: as the user of the console, with their home. The su of
 # util-linux and that of busybox take these words.
 as_user() {
-	user=$(id -nu @UID@)
-	home=$(awk -F: -v u="$user" '$1 == u { print $6 }' /etc/passwd)
+	user=$(awk -F: '$3 == "@UID@" { print $1; exit }' /etc/passwd)
+	home=$(awk -F: '$3 == "@UID@" { print $6; exit }' /etc/passwd)
 	su -s /bin/sh -c 'cd && exec "$@"' -- "$user" sh env HOME="$home" XDG_RUNTIME_DIR=/run/user/@UID@ "$@"
 }
 

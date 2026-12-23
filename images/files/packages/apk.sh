@@ -25,5 +25,6 @@ tool_install() { apk_run add --update-cache "$@" || fault install "$(why)" 1; }
 tool_versions() { for p; do apk list --installed "$p" 2>/dev/null | awk -v p="$p" '{ v = substr($1, length(p) + 2); print p "=" v }'; done; }
 tool_remove() { apk_run del "$@" || fault remove "$(why)" 1; }
 tool_check() {
-	run cat apk add --simulate --no-network || fault depends exit $?
+	# Without the indexes of the repositories, which take 4 s to read.
+	run cat apk --repositories-file /dev/null --no-network add --simulate || fault depends exit $?
 }
