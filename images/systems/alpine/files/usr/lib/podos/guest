@@ -19,8 +19,8 @@
 #   settings, install, remove, check, try
 #               the setup of a machine: guest-settings and guest-packages
 #   template    the build of the golden snapshot, before it
-#   serve       stays, and answers each line m, s, d or `f FREE` with one line
-#               of JSON
+#   serve       stays, and answers each line m, s, j, d or `f FREE` with one
+#               line of JSON
 #   space FREE  programs can use FREE more bytes of the disk; none: no limit;
 #               boot: bunix.free= of the kernel command line
 #
@@ -109,6 +109,48 @@ hooks() { # hooks OPERATION
 	done
 }
 
+# folders COMMAND...: run it on each folder of the PC (9p), 3 s at most for
+# each, and not after the limit. A host that does not answer must not hold up
+# a save or a stop.
+folders() {
+	while read -r _ dir type _; do
+		[ "$type" = 9p ] || continue
+		now
+		[ $((t - begin)) -lt $((limit * 100 - 300)) ] || { late=1; continue; }
+		# The dot keeps a line feed at the end of a name.
+		dir=$(printf '%b.' "$dir")
+		timeout -k 1 3 "$@" "${dir%.}" >>$log 2>&1 || late=1
+	done </proc/mounts
+}
+
+# settle: wait until the disk has done its work, but not longer than the limit.
+# After a sync ext4 discards the blocks of removed files, and a slow disk of
+# the host takes seconds for a flush. A thread of the kernel that waits for the
+# disk for 2 s refuses a snapshot.
+settle() {
+	disk=
+	while read -r d m _; do [ "$m" != /data ] || disk=/sys/class/block/${d##*/}/inflight; done </proc/mounts
+	[ -r "$disk" ] || return 0
+	calm=0
+	while now && [ $((t - begin)) -lt $((limit * 100 - 100)) ]; do
+		read -r reads writes <"$disk"
+		if [ "$reads" = 0 ] && [ "$writes" = 0 ]; then calm=$((calm + 1)); else calm=0; fi
+		[ $calm -lt 3 ] || return 0
+		sleep 0.03
+	done
+}
+
+# The disk of the machine must be written. A folder of the PC should be: "late"
+# in the result says that the host did not take all of it.
+write_out() {
+	step sync sync -f /data
+	late=''
+	folders sync -f
+	[ -z "$late" ] || more="$more,\"folders\":\"late\""
+	# The last step: what comes before it can start more work of the disk.
+	settle
+}
+
 # services: running, or degraded when OpenRC has a service that did not start or
 # that has ended.
 services() {
@@ -161,6 +203,90 @@ space() {
 	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
 }
 
+# clean NAME: $clean is a name with no character that JSON escapes.
+clean() {
+	clean=$1
+	while :; do
+		case $clean in *[!A-Za-z0-9\ ._:/@+-]*) clean=${clean%%[!A-Za-z0-9 ._:/@+-]*}_${clean#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
+	done
+}
+
+# connected PID: does the process hold an established TCP connection?
+connected() {
+	inodes=' '
+	for table in /proc/"$1"/net/tcp /proc/"$1"/net/tcp6; do
+		[ -r "$table" ] || continue
+		while read -r _ _ _ tcp _ _ _ _ _ inode _; do
+			[ "$tcp" != 01 ] || inodes="$inodes$inode "
+		done <"$table"
+	done
+	[ "$inodes" != ' ' ] || return 1
+	for fd in /proc/"$1"/fd/*; do
+		[ -S "$fd" ] || continue
+		while read -r key value; do
+			[ "$key" != ino: ] || case $inodes in *" $value "*) return 0 ;; esac
+		done <"/proc/$1/fdinfo/${fd##*/}"
+	done
+	return 1
+}
+
+# of_user DIRECTORY: is this process of /proc the work of the user? Yes for a
+# program on a terminal, for one of an account of a person, and for one in a
+# cgroup of its own: a container, or a service that the image does not start
+# (OpenRC puts each service in the cgroup openrc.NAME).
+of_user() {
+	line='' part=''
+	while IFS= read -r part; do line="$line$part"; done 2>/dev/null <"$1/stat"
+	# shellcheck disable=SC2086 # state, parent, group, session, terminal
+	set -- "$1" ${line##*) }
+	[ $# -gt 6 ] || return 1
+	[ "$6" = 0 ] || return 0
+	while read -r key uid _; do
+		[ "$key" = Uid: ] || continue
+		[ "$uid" -lt 1000 ] || [ "$uid" = 65534 ] || return 0
+		break
+	done 2>/dev/null <"$1/status"
+	read -r group 2>/dev/null <"$1/cgroup" || return 1
+	group=${group#0::/} group=${group%%/*}
+	[ -n "$group" ] || return 1
+	case $known in *" ${group#openrc.} "*) return 1 ;; esac
+}
+
+# jobs: $list is the work of the user that a host must not freeze: programs of
+# a session, of a container, and of a service that the image does not have
+# (image-services). What a thread does is the number of its system call
+# (/proc/PID/syscall, the numbers of arm64). In doubt a program is in the list.
+jobs_of_user() {
+	list=
+	[ -n "${known:-}" ] || {
+		known=' '
+		while read -r line; do known="$known$line "; done </usr/lib/podos/image-services
+	}
+	for p in /proc/[0-9]*; do
+		of_user "$p" || continue
+		why=
+		for thread in "$p"/task/*; do
+			read -r call arg _ 2>/dev/null <"$thread/syscall" || continue
+			case $call in
+			# nanosleep, clock_nanosleep
+			101 | 115) why=${why:-timer} ;;
+			# A child, a signal, a lock: another thread or program does the work.
+			95 | 98 | 133 | 137 | 260) ;;
+			# epoll_pwait, epoll_pwait2, pselect6, ppoll, accept, accept4,
+			# recvfrom, recvmsg, recvmmsg
+			22 | 441 | 72 | 73 | 202 | 242 | 207 | 212 | 243) [ -n "$why" ] || ! connected "${p##*/}" || why=network ;;
+			# read, readv: a terminal, a pipe, or a connection
+			63 | 65) [ -n "$why" ] || [ ! -S "$p/fd/$((arg))" ] || ! connected "${p##*/}" || why=network ;;
+			*) why=running ;;
+			esac
+		done
+		[ -n "$why" ] || continue
+		read -r name 2>/dev/null <"$p/comm" || continue
+		clean "$name"
+		list="$list${list:+,}{\"pid\":${p##*/},\"name\":\"$clean\",\"why\":\"$why\"}"
+	done
+}
+
 # serve: builtins only (but for f), so that a request takes no memory itself.
 serve() {
 	while read -r ask value; do
@@ -191,13 +317,14 @@ serve() {
 				[ -n "$line" ] || continue
 				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
 				name=${line#*(} name=${name%)*}
-				# A name can hold anything: no character that JSON escapes.
-				while :; do
-					case $name in *[!A-Za-z0-9\ ._:/@+-]*) name=${name%%[!A-Za-z0-9 ._:/@+-]*}_${name#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
-				done
-				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$name\"}"
+				clean "$name"
+				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$clean\"}"
 			done
 			printf '{"stopped":[%s]}\n' "$list"
+			;;
+		j)
+			jobs_of_user
+			printf '{"jobs":[%s]}\n' "$list"
 			;;
 		d)
 			if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
@@ -220,22 +347,28 @@ ready)
 	read -r _ kib _ </proc/meminfo
 	more=",\"state\":\"$state\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
 	;;
-stop) step poweroff poweroff ;;
+stop)
+	late=''
+	folders umount
+	[ -z "$late" ] || more=",\"folders\":\"late\""
+	# What is left does not answer.
+	folders umount -l
+	step poweroff poweroff
+	;;
 space)
 	space "${2:-}" 2>>$log || fault space exit $?
 	;;
 checkpoint)
 	hooks checkpoint
-	step sync sync
+	write_out
 	;;
 suspend)
 	hooks suspend
-	step sync sync
+	write_out
 	if [ -n "$faults" ]; then
 		# The machine goes on: undo, with time of its own.
-		kept=$faults limit=$((limit + 30))
+		limit=$((limit + 30))
 		hooks resume
-		faults=$kept
 	fi
 	;;
 resume)
