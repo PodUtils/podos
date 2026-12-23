@@ -19,8 +19,8 @@
 #   settings, install, remove, check, try
 #               the setup of a machine: guest-settings and guest-packages
 #   template    the build of the golden snapshot, before it
-#   serve       stays, and answers each line m, s, j, d or `f FREE` with one
-#               line of JSON
+#   serve       stays, and answers each line m, s, j, d, `f FREE` or
+#               `c UNIX_MS` (the clock) with one line of JSON
 #   space FREE  programs can use FREE more bytes of the disk; none: no limit;
 #               boot: bunix.free= of the kernel command line
 #
@@ -233,6 +233,14 @@ connected() {
 	return 1
 }
 
+# clock UNIX_MS: busybox sets whole seconds, so wait until the next one begins.
+clock() {
+	number "$1" && [ "$1" -gt 0 ] || return 1
+	s=$(($1 / 1000)) rest=$((1000 - $1 % 1000))
+	[ $rest = 1000 ] || { rest=$((rest + 1000)); sleep "0.${rest#1}" && s=$((s + 1)); }
+	date -s "@$s" >/dev/null
+}
+
 # of_user DIRECTORY: is this process of /proc the work of the user? Yes for a
 # program on a terminal, for one of an account of a person, and for one in a
 # cgroup of its own: a container, or a service that the image does not start
@@ -291,7 +299,7 @@ jobs_of_user() {
 	done
 }
 
-# serve: builtins only (but for f), so that a request takes no memory itself.
+# serve: builtins only (but for f and c), so that a request takes no memory itself.
 serve() {
 	while read -r ask value; do
 		case $ask in
@@ -335,6 +343,9 @@ serve() {
 			;;
 		f)
 			if space "$value"; then echo "{\"ok\":true$more}"; else echo '{"ok":false}'; fi
+			;;
+		c)
+			if clock "$value"; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
 			;;
 		*) echo '{"ok":false}' ;;
 		esac
@@ -436,8 +447,9 @@ template)
 	find /var/log -type f -exec sh -c ': >"$1"' _ {} \;
 	rm -f /home/*/.ash_history /root/.ash_history
 	step sync sync
-	# The last step: nothing came back.
+	# The last steps: nothing came back.
 	step quiet test -e $hold
+	step blank /usr/lib/podos/guest-identity blank
 	;;
 *) usage ;;
 esac

@@ -10,6 +10,8 @@ images/systems/build.sh alpine                      # packages, root, image
 images/systems/build.sh alpine record unkernel.wasm # the files that a boot reads
 images/systems/features.sh debian FEATURES code desktop desktop+code
 images/web/system/run.mjs --image alpine-arm64.kwroot.erofs ...   # the checks
+images/systems/features-test.mjs SRC unkernel.wasm IMAGE.erofs code.json   # a selection, in a machine
+images/systems/terminal.mjs SRC unkernel.wasm IMAGE.erofs OUT   # what a new user sees
 ```
 
 ## A system
