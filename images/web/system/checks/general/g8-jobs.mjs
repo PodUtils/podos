@@ -58,6 +58,24 @@ export default {
 					t.ok(`${timer} leaves the list after stop`, !now.some((j) => j.name === timer), JSON.stringify(now));
 				}
 
+				const timerDir = "/run/user/@UID@/systemd/user";
+				const template = timerDir + "/g8-instance@";
+				const instance = "g8-instance@work.timer";
+				await m.must(`set -e
+${user}mkdir -p ${timerDir}
+printf '%s\n' '[Timer]' 'OnActiveSec=600s' | ${user}tee ${template}.timer >/dev/null
+printf '%s\n' '[Service]' 'ExecStart=/bin/true' | ${user}tee ${template}.service >/dev/null
+${user}systemctl --user daemon-reload
+${user}systemctl --user start ${instance}`);
+				const substate = await m.must(`${user}systemctl --user show ${instance} -p SubState --value`);
+				if (substate !== "waiting") throw new Error(`${instance} entered ${substate}`);
+				now = await jobs();
+				t.ok("a runtime user timer template reports its waiting instance", has(now.filter((j) => j.pid === 0), instance, "timer"), JSON.stringify(now));
+				await m.must(`${user}systemctl --user stop ${instance}`);
+				now = await jobs();
+				t.ok("the stopped instance leaves the list while its template exists", !now.some((j) => j.name === instance), JSON.stringify(now));
+				await m.must(`${user}rm ${template}.timer ${template}.service && ${user}systemctl --user daemon-reload`);
+
 				for (const [unit, script, why] of [
 					["g8-long", "import asyncio; asyncio.run(asyncio.sleep(600))", "timer"],
 					["g8-udp", "import socket; s=socket.socket(type=socket.SOCK_DGRAM); s.bind((\"127.0.0.1\",0)); s.recvfrom(1)", "network"],
