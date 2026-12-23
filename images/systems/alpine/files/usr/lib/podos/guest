@@ -31,7 +31,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|maintain|template|serve|space FREE" >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -72,7 +72,10 @@ settings)
 	shift
 	exec /usr/lib/podos/guest-settings "$@"
 	;;
-install | remove | check | try) exec /usr/lib/podos/guest-packages "$@" ;;
+install | remove | check | try)
+	[ -x /usr/lib/podos/guest-packages ] || usage
+	exec /usr/lib/podos/guest-packages "$@"
+	;;
 esac
 now
 begin=$t
@@ -248,7 +251,8 @@ of_user() {
 	done 2>/dev/null <"$1/status"
 	read -r group 2>/dev/null <"$1/cgroup" || return 1
 	group=${group#0::/} group=${group%%/*}
-	[ -n "$group" ] || return 1
+	# init and the sessions of the host are in the cgroup `openrc` itself.
+	case $group in "" | openrc) return 1 ;; esac
 	case $known in *" ${group#openrc.} "*) return 1 ;; esac
 }
 
