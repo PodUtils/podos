@@ -4,6 +4,9 @@
 
     lock.py MIRROR PACKAGES.list KEYRING CACHE >packages.lock
 
+With a list that joins packages.list and those of all features it writes
+features.lock. Make both on the same day.
+
 It reads the databases core, extra and alarm of the mirror, takes the closure
 of the list over the dependencies, downloads each package to CACHE and checks
 its SHA-256 (from the database) and its signature (with the keyring of Arch

@@ -21,6 +21,10 @@ in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C SOURCE_DATE_EPOCH
 	sed -e "s/@USER@/$WEB_USER/g" "$here/files/$f" >"$root/$f"
 	chmod $m "$root/$f"
 done
+d="$here/../../files/packages"
+sed -e "s/@UID@/$WEB_UID/g" "$d/guest-packages" >"$root/usr/lib/podos/guest-packages"
+chmod 755 "$root/usr/lib/podos/guest-packages"
+install -m 644 "$d/apk.sh" "$root/usr/lib/podos/packages-tool"
 for d in checkpoint suspend resume identity; do install -d -m 755 "$root/etc/podos/$d.d"; done
 in_root visudo -cq || die "the sudoers files are not valid"
 

@@ -9,6 +9,7 @@
 #                                               and apply the presets of the image
 #
 # WEB_USER and WEB_UID (web/settings.env) replace @USER@ and @UID@ in the files.
+# WEB_PACKAGES names the package tool: apt (default) or pacman.
 # The account must be there before `units`. Exit codes: 0 done, 1 a step failed,
 # 64 usage.
 set -euo pipefail
@@ -44,6 +45,10 @@ case "$step" in
 files)
 	install_tree "$here/files/guest"
 	for tree in "$@"; do install_tree "$tree"; done
+	# The package operations: one common part, and a file for the tool.
+	d="$here/files/packages"
+	sed -e "s/@UID@/$WEB_UID/g" "$d/guest-packages" | install -m 755 /dev/stdin "$root/usr/lib/podos/guest-packages"
+	install -m 644 "$d/${WEB_PACKAGES:-apt}.sh" "$root/usr/lib/podos/packages-tool"
 	;;
 units)
 	grep -v -e '^#' -e '^$' "$1" | while read -r kind name _; do

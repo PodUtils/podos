@@ -4,7 +4,7 @@
 #
 #   images/systems/features.sh SYSTEM FEATURES SELECTION...
 #
-#   SYSTEM     debian or ubuntu
+#   SYSTEM     debian, ubuntu, arch or alpine
 #   FEATURES   a directory with one directory for each feature: feature.json,
 #              packages.SYSTEM, files/ and hook.sh (both optional)
 #   SELECTION  names of features with "+" between them, for example

@@ -16,6 +16,8 @@
 #   identity    after the first restore of a copy of the template
 #   maintain    the work of each day (/etc/periodic/daily), if it is due. A
 #               boot and a resume start it
+#   install NAME..., remove NAME..., check, try COMMAND...
+#               the packages (guest-packages, next to this file)
 #   template    the build of the golden snapshot, before it
 #   serve       stays, and answers each line m, s, d or `f FREE` with one line
 #               of JSON
@@ -63,6 +65,9 @@ while :; do
 	esac
 done
 op=${1:-}
+# The packages are for a program of their own: it follows the package tool, and
+# this one the init.
+case $op in install | remove | check | try) exec "${0%/*}/guest-packages" "$@" ;; esac
 now
 begin=$t
 mkdir -p /run/podos
