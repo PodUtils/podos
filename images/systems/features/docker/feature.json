@@ -1,0 +1,10 @@
+{
+	"format": 1,
+	"id": "docker",
+	"title": "Docker Engine",
+	"line": "Run Docker Engine, build images and use Compose.",
+	"needs": [],
+	"layer": 81,
+	"memoryMiB": 1024,
+	"caches": []
+}

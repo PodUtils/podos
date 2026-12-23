@@ -24,6 +24,8 @@
 #               space left", root too. `none` ends the limit, `boot` takes
 #               bunix.free=BYTES of the kernel command line. Nothing is
 #               written to the disk. The result has "avail" and "used"
+#   container-ports  list the published ports of running containers of root
+#               and the login user. A stopped engine stays stopped.
 #   serve       stay, and answer each line of the input with one line of
 #               JSON: m the memory in bytes, s the programs that are stopped
 #               or traced, j the work of the user that must not stop, d
@@ -53,7 +55,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -257,6 +259,65 @@ stop)
 	;;
 space)
 	space "${2:-}" 2>>$log || faults="{\"step\":\"space\",\"code\":\"exit\",\"exit\":$?}"
+	;;
+container-ports)
+	# The Podman API can omit host ports. Read the native inspect data.
+	active=$(ps -C conmon,dockerd -o uid=,comm= 2>>"$log")
+	rc=$?
+	if [ "$rc" = 1 ] && [ -z "$active" ]; then
+		more=',"ports":[]'
+	elif [ "$rc" != 0 ]; then
+		faults="{\"step\":\"container-ports\",\"code\":\"exit\",\"exit\":$rc}"
+	elif [ "$limit" = 0 ]; then
+		faults='{"step":"container-ports","code":"timeout"}'
+	elif ports=$(timeout -k 1 "$limit" python3 -I - "$active" 2>>"$log" <<'PYPORTS'
+import ipaddress
+import json
+import pwd
+import subprocess
+import sys
+
+ports = []
+for owner, process in sorted({tuple(line.split()) for line in sys.argv[1].splitlines()}):
+    uid = int(owner)
+    if uid not in (0, @UID@):
+        continue
+    account = pwd.getpwuid(uid)
+    runtime = f"/run/user/{uid}"
+    prefix = ["runuser", "-u", account.pw_name, "--", "env", f"XDG_RUNTIME_DIR={runtime}"] if uid else []
+    engine = {"conmon": "podman", "dockerd": "docker"}[process]
+    cli = prefix + [engine]
+    if engine == "docker":
+        socket = f"{runtime}/docker.sock" if uid else "/run/docker.sock"
+        cli += ["--host", "unix://" + socket]
+    def query(*args):
+        return subprocess.check_output(cli + list(args), cwd=account.pw_dir, text=True)
+    ids = query("ps", "--no-trunc", "-q").split()
+    for start in range(0, len(ids), 64):
+        rows = query("inspect", "--type", "container", "--format", "{{json .NetworkSettings.Ports}}", *ids[start:start + 64])
+        for row in rows.splitlines():
+            for key, bindings in (json.loads(row) or {}).items():
+                target, protocol = key.split("/")
+                for binding in bindings or []:
+                    address = binding["HostIp"]
+                    if address:
+                        ipaddress.ip_address(address)
+                    port = int(binding["HostPort"])
+                    if not (0 < port <= 65535 and 0 < int(target) <= 65535):
+                        raise ValueError("invalid port")
+                    ports.append(dict(engine=engine, uid=uid, address=address, port=port,
+                                      protocol=protocol, containerPort=int(target)))
+print(json.dumps(ports, separators=(",", ":")))
+PYPORTS
+	); then
+		more=",\"ports\":$ports"
+	else
+		rc=$?
+		case $rc in
+		124 | 137) faults='{"step":"container-ports","code":"timeout"}' ;;
+		*) faults="{\"step\":\"container-ports\",\"code\":\"exit\",\"exit\":$rc}" ;;
+		esac
+	fi
 	;;
 checkpoint)
 	# A restart: the target is still active from the last time.
