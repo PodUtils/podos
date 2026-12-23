@@ -36,6 +36,17 @@ apt_install() {
 	mkdir -p "$root/tmp/apt/lists/partial" "$root/tmp/apt/cache/archives/partial"
 	printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
 	chmod 755 "$root/usr/sbin/policy-rc.d"
+	local sum url deb pkg i
+	if [ -f "$feature/debs.$system" ]; then
+		while read -r sum url; do
+			deb=$(fetch "$url" "$sum") || return 1
+			cp "$deb" "$root/tmp/" || return 1
+			pkg=$(dpkg-deb -f "$deb" Package) || return 1
+			for i in "${!packages[@]}"; do
+				[ "${packages[i]}" != "$pkg" ] || packages[i]="/tmp/${deb##*/}"
+			done
+		done <"$feature/debs.$system"
+	fi
 	in_root "${apt[@]}" update && in_root "${apt[@]}" install --no-install-recommends "${packages[@]}" || return 1
 	rm "$root/usr/sbin/policy-rc.d"
 	find "$root/var/log/apt" -mindepth 1 -delete
@@ -98,6 +109,11 @@ fi
 if [ -f "$feature/hook.sh" ]; then
 	SYSTEM="$system" bash "$feature/hook.sh" "$root" >>"$log" 2>&1 || { tail -n 30 "$log" >&2; die "the hook of ${feature##*/} failed"; }
 fi
+
+# A setup file needs only the packages added after the machine was made.
+in_root sh -ec '. /usr/lib/podos/packages-tool; tool_list' >"$t/packages"
+LC_ALL=C sort -u "$t/packages" >"$root/usr/lib/podos/selection-packages"
+[ -s "$root/usr/lib/podos/selection-packages" ] || die "the selection has no packages"
 
 # No state of the build.
 find "$root/run" "$root/tmp" -mindepth 1 -delete

@@ -48,3 +48,4 @@ tool_check() {
 	[ -z "$(dpkg --audit 2>&1)" ] || fault audit exit 1
 	run status cat apt-get check || fault depends exit $?
 }
+tool_manual() { apt-mark showmanual; }

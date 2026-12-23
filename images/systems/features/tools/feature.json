@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "tools",
+  "title": "Daily tools",
+  "line": "Browse files and inspect processes.",
+  "needs": [],
+  "layer": 61,
+  "memoryMiB": 512,
+  "caches": []
+}

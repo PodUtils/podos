@@ -9,6 +9,15 @@ depend() {
 	keyword -prefix
 }
 start() {
+	checkpath -d -m 0755 /run/user || return 1
+	checkpath -d -m 0700 -o @USER@ /run/user/@UID@ || return 1
+	if grep -q ' /data ' /proc/mounts; then
+		checkpath -d -m 0755 /data/lib || return 1
+		checkpath -d -m 0700 -o @USER@ /data/lib/user-containers || return 1
+		checkpath -d -m 0700 /data/lib/containers || return 1
+		checkpath -d -m 0710 /data/lib/docker || return 1
+		checkpath -d -m 0711 /data/lib/containerd || return 1
+	fi
 	ebegin "Naming this machine, and the limit of its disk"
 	/usr/lib/podos/guest space boot >/dev/null && /usr/lib/podos/guest-identity first-boot
 	eend $?

@@ -18,6 +18,7 @@ compares each path. The output is the same for the same input.
 Exit codes: 0 done, 1 the merged tree is not UPPER, 64 usage.
 """
 import copy
+from contextlib import ExitStack
 import hashlib
 import io
 import sys
@@ -35,11 +36,11 @@ def key(e):
     i, data = e[:2]
     x = tuple(sorted((k, v) for k, v in i.pax_headers.items() if k.startswith(XATTR)))
     return (i.type, i.mode, i.uid, i.gid, int(i.mtime), i.linkname, i.devmajor, i.devminor, x,
-            hashlib.sha256(data).digest() if data is not None else None)
+            data)
 
 
 def read(path):
-    """path -> (TarInfo, content or None, file). Each name of a hard link has the
+    """path -> (TarInfo, SHA-256 or None, file). Each name of a hard link has the
     content, and the names of one file have the same `file`: this tar and the
     first name. Times are whole seconds."""
     out = {}
@@ -55,7 +56,11 @@ def read(path):
                 i.name = n
                 out[n] = (i, *target[1:])
             elif n:
-                out[n] = (i, t.extractfile(i).read() if i.isfile() else None, (path, n))
+                digest = None
+                if i.isfile():
+                    with t.extractfile(i) as content:
+                        digest = hashlib.file_digest(content, "sha256").digest()
+                out[n] = (i, digest, (path, n))
     return out
 
 
@@ -124,9 +129,11 @@ def write(path, entries, number, name, tree):
             entries[d] = (i, None, d)
     i, data = tarfile.TarInfo(label), (name + "\n").encode()
     i.mode, i.size, i.mtime = 0o644, len(data), epoch
-    entries[label] = (i, data, label)
+    entries[label] = (i, hashlib.sha256(data).digest(), label)
+    marker = data
     first = {}
-    with tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as t:
+    with ExitStack() as stack, tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as t:
+        sources = {}
         for n in sorted(entries):
             src, data, file = entries[n]
             i = copy.copy(src)
@@ -136,7 +143,16 @@ def write(path, entries, number, name, tree):
                 i.type, i.linkname, i.size, i.pax_headers, data = tarfile.LNKTYPE, first[file], 0, {}, None
             elif data is not None:
                 first[file] = n
-            t.addfile(i, io.BytesIO(data) if data is not None else None)
+            if data is None:
+                t.addfile(i)
+            elif n == label:
+                t.addfile(i, io.BytesIO(marker))
+            else:
+                archive = file[0]
+                if archive not in sources:
+                    sources[archive] = stack.enter_context(tarfile.open(archive))
+                with sources[archive].extractfile(src) as content:
+                    t.addfile(i, content)
 
 
 def main(argv):
@@ -181,7 +197,7 @@ def main(argv):
         if bad:
             print(f"layers.py: {len(bad)} paths are not as in {upper_p}: {bad[:10]}", file=sys.stderr)
             return 1
-    size = sum(len(d) for _, d, _ in entries.values() if d is not None)
+    size = sum(i.size for i, d, _ in entries.values() if d is not None)
     gone = sum(whiteout(i) for i, _, _ in entries.values())
     print(f"layers.py: {name}: {len(entries)} entries, {size >> 20} MiB, {gone} whiteouts")
     return 0
