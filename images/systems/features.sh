@@ -17,7 +17,8 @@
 # (the files that it adds) and one small layer for the selection: the package
 # database, the caches, the users, and whatever else depends on all of it.
 # Output in $PODOS_WORK/systems/SYSTEM/layers: NAME.erofs (label kwlayer-NN)
-# and SELECTION.json, which names the layers with their SHA-256 in order.
+# and SELECTION.json, which names the layers with their SHA-256 in order, and in
+# `base` the hash of the root: the id of an image ends with its first 16 digits.
 # Variables: PODOS_WORK, BASE (the root tar of the system; default that of
 # build.sh). Exit codes: 0 done, 1 a step failed, 64 usage.
 set -euo pipefail
@@ -135,13 +136,13 @@ for s in "$@"; do
 	layer "$all.select" 99 rest "$system-$all" "$r" "$base" "${layers[@]}"
 	log "$system: $all: the mounted files against the reference"
 	"$repo/images/systems/layers-mount.sh" "$r" "$w" "$all.select" "${names[@]}" "$base"
-	python3 -I - "$w" "$system" "$all" "${names[@]}" "$all.select" <<'PY'
+	python3 -I - "$w" "$system" "$all" "$(cut -c1-64 "$base.sum")" "${names[@]}" "$all.select" <<'PY'
 import hashlib, json, os, sys
-w, system, name, *layers = sys.argv[1:]
+w, system, name, base, *layers = sys.argv[1:]
 def about(n):
     b = open(f"{w}/{n}.erofs", "rb").read()
     return {"name": n, "sha256": hashlib.sha256(b).hexdigest(), "size": len(b)}
-json.dump({"schema": "podos-selection-1", "system": system, "features": name.split("+"),
+json.dump({"schema": "podos-selection-1", "system": system, "base": base, "features": name.split("+"),
            "layers": [about(n) for n in layers]}, open(f"{w}/{name}.json", "w"), indent=1)
 PY
 done
