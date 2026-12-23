@@ -1,0 +1,23 @@
+# podos web: SSH is off until the user turns it on (systemctl enable --now
+# ssh.socket). The page is the console, and the guest has no inbound network.
+disable ssh.service
+disable ssh.socket
+disable podos-ssh-keys.service
+# The seed of podos configures a machine of a fleet from the kernel command
+# line. It also pulls in network-online.target, for which a boot would wait.
+disable podos-seed.service
+disable podos-seed-run.service
+# It reads ip= and the like from the kernel command line.
+disable systemd-network-generator.service
+# No RAID, LVM or SMART hardware; the disk of the page discards on delete.
+disable e2scrub_all.timer
+disable e2scrub_reap.service
+disable fstrim.timer
+# Background downloads cost data and battery: apt update runs on request.
+disable apt-daily.timer
+disable apt-daily-upgrade.timer
+enable systemd-networkd.service
+enable systemd-resolved.service
+enable web-host-sessions.service
+enable web-clean-disk.service
+enable web-identity.service

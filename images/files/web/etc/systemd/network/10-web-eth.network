@@ -1,0 +1,18 @@
+# The Ethernet device of the page (kwnet): DHCP and IPv6 router
+# advertisements from the network stack of the host side.
+[Match]
+Type=ether
+Name=eth* en*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+
+[DHCPv4]
+# The link is virtual and has one client: no probe for a second user of the
+# address, which delays the start by some seconds.
+SendDecline=no
+UseMTU=yes
+
+[Link]
+RequiredForOnline=routable

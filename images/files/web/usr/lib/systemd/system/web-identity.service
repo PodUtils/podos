@@ -1,0 +1,20 @@
+# The name of a new machine: once, at its first cold boot. A start from the
+# golden snapshot does the same in web-restored (usr/lib/podos/web-restored).
+[Unit]
+Description=Name of this machine
+DefaultDependencies=no
+ConditionPathExists=!/var/lib/podos/named
+ConditionVirtualization=!container
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=network-pre.target sysinit.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=podos
+ExecStart=/usr/lib/podos/web-identity first-boot
+
+[Install]
+WantedBy=sysinit.target

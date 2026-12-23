@@ -1,0 +1,6 @@
+# Active from the call of `web-snapshot pre` to the restore. A unit that has
+# work to do before the machine is stored: WantedBy=web-presnapshot.target
+# and Before=web-presnapshot.target.
+[Unit]
+Description=The host page stores this machine
+Conflicts=web-restored.target

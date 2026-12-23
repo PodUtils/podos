@@ -1,0 +1,20 @@
+# The writable layer of the root lives on the persistent disk (/data), so
+# systemd-shutdown cannot unmount that disk while it runs from the root. As
+# systemd documents it, the last step goes back to an initramfs: at power
+# off this makes /run/initramfs, and systemd-shutdown runs its /shutdown,
+# which unmounts the old root and leaves the disk clean.
+[Unit]
+Description=Unmount the persistent disk at the end of the shutdown
+DefaultDependencies=no
+ConditionPathExists=/run/kw-lower/bin/busybox
+ConditionVirtualization=!container
+Conflicts=umount.target
+Before=umount.target shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStop=/usr/lib/podos/web-exitrd
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,19 @@
+# Sessions that the host page opens (vm.exec, vm.spawn, 9p mounts): the
+# session server of the base initramfs on vsock port 1022. Only the host
+# (CID 2) can connect. The server keeps itself from the out-of-memory killer,
+# not its children (kernels/unkernel/patches/unkernel/0008).
+[Unit]
+Description=Sessions of the host page (vsock port 1022)
+ConditionPathExists=/dev/vsock
+ConditionPathExists=/usr/bin/kwbox
+After=systemd-user-sessions.service
+
+[Service]
+ExecStart=/usr/bin/kwbox tty serve
+Restart=always
+RestartSec=1
+KillMode=process
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target
