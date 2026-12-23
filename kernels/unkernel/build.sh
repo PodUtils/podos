@@ -4,7 +4,7 @@
 # with the kwemu aarch64 CPU) and the arm64 distro images, from the pinned
 # upstream commit (pin.env) plus the podos patch series (patches/).
 #
-#   kernels/unkernel/build.sh [all|toolchain|source|kernel|bundle|smoke|dist]  (default: all)
+#   kernels/unkernel/build.sh [all|toolchain|source|kernel|bundle|smoke|forms|dist]  (default: all)
 #
 # Steps:
 #   toolchain  fetch clang (LLVM release), Zig and Node (kernels/toolchain.env)
@@ -14,7 +14,9 @@
 #   bundle     the kernels, the data disk template and the bundle only: no
 #              distro images (for work on the kernel)
 #   smoke      boot the bundle with the Debian image under Node and check the
-#              release, kwemu top-byte-ignore and the 9p lag (smoke/smoke.sh)
+#              release, kwemu top-byte-ignore and the 9p lag (smoke/smoke.sh);
+#              boot each form of the kernel (smoke/forms.sh)
+#   forms      the second part of smoke alone
 #   dist       copy the artifacts to $OUT and write SHA256SUMS
 #
 # Variables:
@@ -100,6 +102,7 @@ step_kernel() {
 	export KW_EXTRA_FRAGS="$here/fragments/podos.config" KW_RELEASE=1
 	log "kernel/build.sh all (JOBS=$JOBS)"
 	KW_SMP=1 kernel/build.sh all
+	bundle64
 }
 
 step_bundle() {
@@ -112,6 +115,15 @@ step_bundle() {
 	kernel/build.sh smp
 	kernel/build.sh datadisk
 	KW_SMP=1 kernel/build.sh base
+	bundle64
+}
+
+# The bundle with a 64-bit memory, for a guest of more than 4 GiB. The bundle
+# of upstream has the 32-bit kernels, which are smaller and faster.
+bundle64() {
+	local b="$src/vendor/build"
+	node "$src/kernel/tools/bundle.mjs" "$b/kernel/vmlinux" "$b/initramfs/base.cpio" -o "$b/bundle/unkernel64.wasm" \
+		--datadisk "$b/disk/kwdata.kwsparse.gz" --smp "$b/kernel-smp/vmlinux"
 }
 
 step_smoke() {
@@ -119,12 +131,19 @@ step_smoke() {
 	local b="$src/vendor/build"
 	"$here/smoke/smoke.sh" "$src" "$b/bundle/unkernel.wasm" "$b/distro/debian.erofs" \
 		"$tools/zig/zig" "$work" | tee "$work/smoke.txt"
+	step_forms | tee -a "$work/smoke.txt"
+}
+
+step_forms() {
+	use_toolchain
+	[ -f "$src/vendor/build/bundle/unkernel64.wasm" ] || bundle64 >&2
+	"$here/smoke/forms.sh" "$src" "$src/vendor/build/bundle"
 }
 
 step_dist() {
 	local b="$src/vendor/build" f
 	rm -rf "$out" && mkdir -p "$out"
-	cp "$b/bundle/unkernel.wasm" "$out/"
+	cp "$b/bundle/unkernel.wasm" "$b/bundle/unkernel64.wasm" "$out/"
 	for f in "$b"/distro/*.erofs "$b"/distro/*.id "$b"/distro/distros.json; do
 		[ -e "$f" ] && cp "$f" "$out/"
 	done
@@ -153,6 +172,7 @@ source) step_source ;;
 kernel) step_kernel ;;
 bundle) step_bundle ;;
 smoke) step_smoke ;;
+forms) step_forms ;;
 dist) use_toolchain; step_dist ;;
-*) echo "usage: $0 [all|toolchain|source|kernel|bundle|smoke|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|toolchain|source|kernel|bundle|smoke|forms|dist]" >&2; exit 64 ;;
 esac

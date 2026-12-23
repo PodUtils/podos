@@ -38,11 +38,15 @@ Dropped with the pin `0f20c071`:
 
 ## fragments/podos.config
 
-The `net.config` and `netfilter.config` fragments of
-`johnhenry/unkernel-kernels` `vad23026` in one file: cgroup v2 controllers
-(memory, cpu, cpuset), `BPF_CGDEV_ONLY`, keyrings, legacy iptables,
-`REDIRECT` and bridge netfilter. `LOCALVERSION` is `-podos`. The SMP kernel
-(`kw_smp.config`) gets the same fragment.
+What a container host and a distribution with systemd need and upstream's
+one-CPU kernel lacks: cgroup v2 controllers (memory, cpu with `cpu.max`,
+cpuset, io with limits), `bpf(2)` with cgroup programs, keyrings, IPv6,
+`fq_codel`, HID, the zswap shrinker, and the netfilter options of Docker,
+podman, ufw and kube-proxy. The base is the `net.config` and
+`netfilter.config` fragments of `johnhenry/unkernel-kernels` `vad23026`.
+`LOCALVERSION` is `-podos`. The SMP kernel (`kw_smp.config`) gets the same
+fragment. `../OPTIONS.md` has the size and the memory of each group, and the
+options that were measured and left out.
 
 ## A patch from podvm
 
