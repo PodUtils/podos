@@ -125,6 +125,7 @@ install)
 remove)
 	names "$@"
 	# The build of the image wrote this list (images/hooks/guest.sh).
+	[ -s /usr/lib/podos/image-packages ] || { fault remove image-packages 1; result; }
 	rest='' kept=''
 	for p; do
 		if grep -qxF "${p%%:*}" /usr/lib/podos/image-packages 2>/dev/null; then kept="$kept${kept:+,}\"$p\""; else rest="$rest $p"; fi

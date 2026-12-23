@@ -25,6 +25,10 @@ d="$here/../../files/packages"
 sed -e "s/@UID@/$WEB_UID/g" "$d/guest-packages" >"$root/usr/lib/podos/guest-packages"
 chmod 755 "$root/usr/lib/podos/guest-packages"
 install -m 644 "$d/apk.sh" "$root/usr/lib/podos/packages-tool"
+in_root sh -ec '. /usr/lib/podos/packages-tool; tool_keep; tool_list' >"$root/tmp/image-packages"
+LC_ALL=C sort -u "$root/tmp/image-packages" >"$root/usr/lib/podos/image-packages"
+[ -s "$root/usr/lib/podos/image-packages" ] || die "apk names no installed packages"
+install -D -m 644 "$here/../../files/guest/etc/sysctl.d/99-guest-console.conf" "$root/etc/sysctl.d/99-guest-console.conf"
 for d in checkpoint suspend resume identity; do install -d -m 755 "$root/etc/podos/$d.d"; done
 in_root visudo -cq || die "the sudoers files are not valid"
 

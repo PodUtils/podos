@@ -27,7 +27,7 @@ tool_remove() { apk_run del "$@" || fault remove "$(why)" 1; }
 # For the build of the image. /etc/apk/world has what the image wants, so apk
 # keeps it and what it needs.
 tool_list() { apk info; }
-tool_keep() { :; }
+tool_keep() { apk info | xargs apk --no-network --repositories-file /dev/null add >&2; }
 tool_check() {
 	# Without the indexes of the repositories, which take 4 s to read.
 	run status cat apk --repositories-file /dev/null --no-network add --simulate || fault depends exit $?
