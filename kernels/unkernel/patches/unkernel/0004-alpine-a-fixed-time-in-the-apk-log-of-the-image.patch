@@ -32,6 +32,3 @@ index 4c53a74..9b1e2ee 100755
  	rm -f "$distro_out/$gen".{erofs,tar,id,pkgs.tar,gone}
  fi
  
--- 
-2.43.0
-

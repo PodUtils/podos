@@ -1,4 +1,4 @@
-From 44faf65fe8f1ac76b55649341d4d293dbc6d42fd Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: unk8s <unk8s@localhost>
 Date: Tue, 17 Nov 2026 08:23:57 +0100
 Subject: [PATCH] kconfig: allow CPUSETS on uniprocessor kernels
@@ -16,10 +16,10 @@ stubs it out otherwise.
  1 file changed, 1 insertion(+), 2 deletions(-)
 
 diff --git a/init/Kconfig b/init/Kconfig
-index ad592fdf2..1d828a047 100644
+index dd317cfca..87c1dca1e 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
-@@ -1313,9 +1313,8 @@ config CGROUP_HUGETLB
+@@ -1335,9 +1335,8 @@ config CGROUP_HUGETLB
  
  config CPUSETS
  	bool "Cpuset controller"
