@@ -49,6 +49,21 @@ files)
 	d="$here/files/packages"
 	sed -e "s/@UID@/$WEB_UID/g" "$d/guest-packages" | install -m 755 /dev/stdin "$root/usr/lib/podos/guest-packages"
 	install -m 644 "$d/${WEB_PACKAGES:-apt}.sh" "$root/usr/lib/podos/packages-tool"
+	# The first words that a new user sees: one line and the prompt. The text of
+	# the distribution at each login goes; /usr/share/podos/first-steps names it.
+	legal=/usr/share/doc
+	[ ! -e "$root/usr/share/base-files/motd" ] || legal=/usr/share/base-files/motd
+	case ${WEB_PACKAGES:-apt} in pacman) get='sudo pacman -S tree' ;; *) get='sudo apt install tree' ;; esac
+	sed -i -e "s|@INSTALL@|$get|" -e "s|@FOLDERS@|${WEB_FOLDERS:-PC}|" -e "s|@LEGAL@|$legal|" "$root/usr/share/podos/first-steps"
+	: >"$root/etc/motd"
+	if [ -d "$root/etc/update-motd.d" ]; then
+		(cd "$root" && find etc/update-motd.d -type f) | while read -r f; do
+			in_root dpkg-statoverride --update --add root root 0644 "/$f"
+		done
+	fi
+	if [ -f "$root/etc/bash.bashrc" ]; then
+		printf '\n%s\n' '[ ! -r /usr/share/podos/help.sh ] || . /usr/share/podos/help.sh' >>"$root/etc/bash.bashrc"
+	fi
 	;;
 units)
 	grep -v -e '^#' -e '^$' "$1" | while read -r kind name _; do
@@ -59,6 +74,8 @@ units)
 		*) die "$1: unknown kind $kind" ;;
 		esac
 	done
+	# No line about the last login, and none about sudo.
+	in_root install -o "$WEB_UID" -g "$WEB_UID" -m 644 /dev/null "/home/$WEB_USER/.hushlogin"
 	# The units of the image: another one is of the user (guest serve, line j).
 	(cd "$root" && ls usr/lib/systemd/system etc/systemd/system) | grep '\.service$' | LC_ALL=C sort -u >"$root/usr/lib/podos/image-units"
 	# First what is on, then what is off: Also= of networkd turns other units on.
