@@ -22,21 +22,25 @@ const INSTALL = { debian: "sudo apt install -y tree", ubuntu: "sudo apt install 
 const sdk = await import(resolve(src, "js/node.ts")), about = JSON.parse(readFileSync(image.replace(/erofs$/, "json"), "utf8")), system = about.root.name;
 const bytes = readFileSync(bundle), dir = mkdtempSync(join(tmpdir(), "terminal-")), disk = join(dir, "disk.img");
 await sdk.createImageFromKwsparse(disk, sdk.bundledBoot(await WebAssembly.compile(bytes)).datadisk);
-const chunks = [], dec = new TextDecoder();
+const COLS = 100, ROWS = 30, chunks = [], dec = new TextDecoder();
 let text = "", n = 0;
 const vm = await sdk.createKernel({
 	worker: true, kernel: bytes, distro: { kind: "file", path: image, readOnly: true }, disks: [{ kind: "file", path: disk }], memoryMiB: 512,
-	net: { kind: "net", backend: { kind: "direct" } }, cmdline: about.cmdline, consoleSize: { cols: 100, rows: 30 }, log: () => {},
+	net: { kind: "net", backend: { kind: "direct" } }, cmdline: about.cmdline, consoleSize: { cols: COLS, rows: ROWS }, log: () => {},
 	onOutput: (b) => {
 		chunks.push(Buffer.from(b));
 		n += b.length;
 		const s = dec.decode(b, { stream: true });
 		text += s;
-		// The shell of busybox asks for the place of the cursor, and draws its line from there.
-		if (s.includes("\x1b[6n")) vm.write(`\x1b[${Math.min(30, plain().split("\n").length)};${plain().split("\n").at(-1).length + 1}R`);
+		// Answer as a terminal does where the cursor is. systemd sends it to the last
+		// corner first, to learn the size, and then back to where it was.
+		for (let at = -1; (at = s.indexOf("\x1b[6n", at + 1)) >= 0;) {
+			const before = plain(text.slice(0, text.length - s.length + at)).split("\n"), corner = /\x1b\[\d{3,};\d{3,}H$/.test(s.slice(0, at));
+			vm.write(corner ? `\x1b[${ROWS};${COLS}R` : `\x1b[${Math.min(ROWS, before.length)};${Math.min(COLS, before.at(-1).length + 1)}R`);
+		}
 	},
 });
-const plain = () => text.replace(/\x1bP[^\x1b]*\x1b\\|\x1b[78=>]|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]|\r/g, ""), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const plain = (t = text) => t.replace(/\x1bP[^\x1b]*\x1b\\|\x1b[78=>]|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]|\r/g, ""), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function prompt(what, ms) {
 	for (const end = Date.now() + ms; ;) {
 		const before = n;
@@ -60,7 +64,7 @@ for (const command of ["head -3 /etc/os-release", "ls /", INSTALL[system]].filte
 	await prompt(command, 600_000);
 }
 writeFileSync(`${out}.raw`, Buffer.concat(chunks));
-writeFileSync(`${out}.json`, `${JSON.stringify({ system, image: about.root.id, cols: 100, rows: 30, bytes: n, marks }, null, 1)}\n`);
+writeFileSync(`${out}.json`, `${JSON.stringify({ system, image: about.root.id, cols: COLS, rows: ROWS, bytes: n, marks }, null, 1)}\n`);
 console.log(plain().slice(-2500));
 vm.stop({ reason: "done" });
 await Promise.race([vm.exited, sleep(5000)]);
