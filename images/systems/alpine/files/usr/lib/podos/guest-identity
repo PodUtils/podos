@@ -16,7 +16,7 @@
 # The host name is that of the system and six digits of a hash of the machine
 # id. A name that the user chose stays. Exit codes: 0 done, 1 a file could not
 # be written, or the machine is not blank, 2 `new` on a machine that is no copy
-# of a template, 3 the copy has the id of another machine, 64 usage.
+# of a template, 3 it has an id that no call made here, 64 usage.
 set -eu
 mark=/var/lib/podos/template made=/var/lib/podos/made-id
 system=$(cat /usr/lib/kw-distro 2>/dev/null || echo alpine)
@@ -24,13 +24,10 @@ system=$(cat /usr/lib/kw-distro 2>/dev/null || echo alpine)
 new_id() {
 	id=$(tr -d - </proc/sys/kernel/random/uuid)
 	[ ${#id} = 32 ]
-	# First the note, then the id: an id with no note is that of another machine.
-	mkdir -p /var/lib/podos
-	printf '%s\n' "$id" >$made
+	# A copy first notes the id: one with no note is that of the template.
+	[ ! -e $mark ] || printf '%s\n' "$id" >$made
 	printf '%s\n' "$id" >/etc/machine-id
 }
-# own: the machine has the id that this program made for it
-own() { [ -s /etc/machine-id ] && [ -s $made ] && [ "$(cat /etc/machine-id)" = "$(cat $made)" ]; }
 set_name() {
 	case $(cat /etc/hostname 2>/dev/null || true) in
 	'' | localhost | "$system" | "$system"-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
@@ -70,9 +67,10 @@ blank)
 	[ -z "$left" ] || { echo "not blank:$left" >&2; exit 1; }
 	;;
 new)
-	if ! own; then
+	if [ -s /etc/machine-id ]; then
+		[ "$(cat /etc/machine-id)" = "$(cat $made 2>/dev/null)" ] || { echo "this is not the id of a copy" >&2; exit 3; }
+	else
 		[ -e $mark ] || { echo "no copy of a template" >&2; exit 2; }
-		[ ! -s /etc/machine-id ] || { echo "the copy has the id of another machine" >&2; exit 3; }
 		new_id
 		rm -f /run/podos/booted
 	fi

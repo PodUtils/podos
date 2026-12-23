@@ -11,6 +11,8 @@ export default {
 		const early = await g.op("identity");
 		t.ok("identity is a fault on a machine that is no copy of a template", !early.ok && early.faults[0]?.step === "identity" && (await g.must("cat /etc/machine-id", sh)) === id, JSON.stringify(early));
 		await g.mustOp("template");
+		// Where a system keeps them: systemd, or OpenRC with seedrng and syslogd.
+		const [seed, seedFile, logs] = cfg.machine.checks.includes("systemd") ? ["/var/lib/systemd", "random-seed", "/var/log/journal"] : ["/var/lib/seedrng", "seed.credit", "/var/log"];
 		const left = async (plant, undo) => {
 			await g.must(plant, sh);
 			const r = await g.sh(`${tool} blank`, sh);
@@ -20,9 +22,9 @@ export default {
 		t.ok("a template with a machine id, a host name, a random seed, a host key or a journal is not blank", (await g.sh(`${tool} blank`, sh)).ok
 			&& await left("echo 0123456789abcdef0123456789abcdef >/etc/machine-id", ": >/etc/machine-id")
 			&& await left("cp /etc/hostname /run/h; echo lab >/etc/hostname", "cat /run/h >/etc/hostname; rm /run/h")
-			&& await left("echo x >/var/lib/systemd/random-seed", "rm /var/lib/systemd/random-seed")
+			&& await left(`mkdir -p ${seed}; echo x >${seed}/${seedFile}`, `rm ${seed}/${seedFile}`)
 			&& await left("echo x >/etc/ssh/ssh_host_x_key", "rm /etc/ssh/ssh_host_x_key")
-			&& await left("mkdir /var/log/journal/x", "rmdir /var/log/journal/x"));
+			&& await left(`mkdir ${logs}/x; echo x >${logs}/x/y`, `rm -r ${logs}/x`));
 		await g.must("echo 0123456789abcdef0123456789abcdef >/etc/machine-id", sh);
 		const kept = await g.op("identity");
 		t.ok("identity is a fault when the template has a machine id", !kept.ok && kept.faults[0]?.step === "identity", JSON.stringify(kept));
