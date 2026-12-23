@@ -316,10 +316,28 @@ folders() {
 	done </proc/mounts
 }
 
+# settle: wait until the disk has done its work, but not longer than the limit.
+# After a sync ext4 discards the blocks of removed files, and a slow disk of
+# the host takes seconds for a flush. A thread of the kernel that waits for the
+# disk for 2 s refuses a snapshot.
+settle() {
+	disk=
+	while read -r d m _; do [ "$m" != /data ] || disk=/sys/class/block/${d##*/}/inflight; done </proc/mounts
+	[ -r "$disk" ] || return 0
+	calm=0
+	while now && [ $((now - begin)) -lt $((limit * 1000 - 1000)) ]; do
+		read -r reads writes <"$disk"
+		if [ "$reads" = 0 ] && [ "$writes" = 0 ]; then calm=$((calm + 1)); else calm=0; fi
+		[ $calm -lt 3 ] || return 0
+		sleep 0.03
+	done
+}
+
 # The disk of the machine must be written. A folder of the PC should be: "late"
 # in the result says that the host did not take all of it.
 write_out() {
 	step sync sync -f /data
+	settle
 	late=''
 	folders sync -f
 	[ -z "$late" ] || more="$more,\"folders\":\"late\""
