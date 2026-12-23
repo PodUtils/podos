@@ -261,9 +261,16 @@ space)
 	space "${2:-}" 2>>$log || faults="{\"step\":\"space\",\"code\":\"exit\",\"exit\":$?}"
 	;;
 container-ports)
-	step container-ports /usr/lib/podos/guest-ports /run/podos/ports
-	[ -n "$faults" ] || read -r ports </run/podos/ports
-	[ -n "$faults" ] || more=",\"ports\":$ports"
+	# Several page requests can ask at the same time.
+	reply=/run/podos/ports.$$
+	trap 'rm -f "$reply"' EXIT
+	if step container-ports /usr/lib/podos/guest-ports "$reply"; then
+		if IFS= read -r ports <"$reply" && [ -n "$ports" ]; then
+			more=",\"ports\":$ports"
+		else
+			faults='{"step":"container-ports","code":"exit","exit":1}'
+		fi
+	fi
 	;;
 checkpoint)
 	# A restart: the target is still active from the last time.
