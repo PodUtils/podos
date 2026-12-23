@@ -3,7 +3,7 @@
 # What the host asks of the guest. The host runs this as root over its session
 # channel (guest-sessions.service), and reads the result before it goes on.
 #
-#   guest [--limit SECONDS] [--same-network] [--mac ADDRESS] OPERATION
+#   guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] OPERATION
 #
 #   ready       wait for the end of the boot. The result also has "state",
 #               "kernel", "cpus" and "memoryMiB": what really started
@@ -12,7 +12,9 @@
 #               fault the machine goes on as if nobody had called this
 #   resume      after each restore of such a snapshot, and after a suspend
 #               when the machine goes on after all. With --same-network the
-#               network is the one from before: no new lease
+#               network is the one from before: no new lease. With --new-link
+#               the host has lost the connections of before: they end now, and
+#               the result has their number in "ended"
 #   stop        power off; the result comes before the end of the machine
 #   identity    after the first restore of a copy of the template: a new
 #               identity, then the console. After a fault there is no
@@ -51,14 +53,14 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
 number() {
 	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
 }
-limit=60 network=new mac="" more=""
+limit=60 network=new link=same mac="" more=""
 while :; do
 	case ${1:-} in
 	--limit)
@@ -68,6 +70,10 @@ while :; do
 		;;
 	--same-network)
 		network=same
+		shift
+		;;
+	--new-link)
+		link=new
 		shift
 		;;
 	--mac)
@@ -286,6 +292,9 @@ resume)
 		done
 		# The cache is from before; the host can have a new network.
 		step names timeout 5 resolvectl flush-caches
+	fi
+	if [ $link = new ]; then
+		if ended=$(timeout 10 /usr/lib/podos/guest-links 2>>$log); then more=",\"ended\":$ended"; else fault links exit 1; fi
 	fi
 	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
