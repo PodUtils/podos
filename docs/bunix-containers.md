@@ -100,3 +100,33 @@ example, rootless Podman published nginx with this record:
 Docker can report two records for one port when both IP families bind it.
 The guest checks for engine processes before it calls the native CLI.
 Podman can publish a port through NAT without a guest listening socket.
+
+## Layer size and first pull
+
+On the Debian 13.8 arm64 base, the zstd EROFS layers had these sizes.
+Each total includes the feature and the package database selection layer.
+Rootless Podman and rootful Docker used the compressed layers for the
+workload above, including the check after an abrupt kill.
+
+| Feature | Feature bytes | Selection bytes | Total bytes |
+| --- | ---: | ---: | ---: |
+| Podman with Docker CLI | 80,920,576 | 73,728 | 80,994,304 |
+| Docker Engine | 120,119,296 | 126,976 | 120,246,272 |
+
+The first pull used a guest-local registry and a fresh data disk in a
+one-CPU Node guest. The image had one 104,889,745-byte compressed layer.
+Each engine checked the same manifest digest. Elapsed time covers the
+pull command. Disk growth is the difference in used bytes from
+`df -B1 --output=used /data` after `sync` before and after the pull.
+
+| Engine | Account | Elapsed, ms | Disk growth, bytes |
+| --- | --- | ---: | ---: |
+| Podman | root | 8,191 | 105,259,008 |
+| Podman | login user | 7,526 | 104,976,384 |
+| Docker | root | 5,088 | 105,000,960 |
+| Docker | login user | 4,967 | 105,000,960 |
+
+Each row is one observation on the shared host. For rootless Docker,
+the test started the registry in the daemon's network namespace so that
+its loopback address reached the registry. These times exclude transfer
+from an external registry.
