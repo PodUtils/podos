@@ -33,6 +33,7 @@ host (about 35 ms): no group has a boot cost that this test can see.
 | bpf | `BPF_SYSCALL`, `CGROUP_BPF` | +932,044 | +332,465 | -144 |
 | blkcg | `BLK_CGROUP`, `BLK_DEV_THROTTLING` | +47,988 | +15,775 | -28 |
 | **all of the above** | the kernel of the bundle | +1,863,152 | +665,052 | -1,844 |
+| containers and netdev | what netavark, Docker, compose, swarm, kube-proxy and fail2ban ask for; macvlan, ipvlan, vxlan, VLAN, WireGuard | +1,047,517 | +331,890 | -124 |
 
 Measured and left out (`options/`):
 
@@ -41,6 +42,10 @@ Measured and left out (`options/`):
 | `IOSCHED_BFQ` with groups (on top of blkcg) | +60,743 | +21,707 | `IOWeight=` shares one disk between units by weight. A page has one disk queue and one user; the limits of blkcg work without it |
 | `BPF_CGDEV_ONLY` | +13,188 | +4,684 | `BPF_SYSCALL` excludes it, see below |
 | `IO_URING` | +225,950 | +86,285 | each program that uses it has another way; it is a large part of the kernel to expose to a program |
+
+The row `containers and netdev` is the difference of two bundles of CI (runs
+51326775944 and 51382368216), not a run of `measure.sh`. Not measured yet:
+`bfq`, ip6tables, `SYN_COOKIES` and `INET_DIAG_DESTROY`.
 
 ## BPF
 
