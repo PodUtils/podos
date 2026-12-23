@@ -16,8 +16,8 @@
 #   identity    after the first restore of a copy of the template
 #   maintain    the work of each day (/etc/periodic/daily), if it is due. A
 #               boot and a resume start it
-#   install NAME..., remove NAME..., check, try COMMAND...
-#               the packages (guest-packages, next to this file)
+#   settings, install, remove, check, try
+#               the setup of a machine: guest-settings and guest-packages
 #   template    the build of the golden snapshot, before it
 #   serve       stays, and answers each line m, s, d or `f FREE` with one line
 #               of JSON
@@ -41,7 +41,7 @@ number() {
 # now: hundredths of a second, with no process
 now() {
 	read -r t _ </proc/uptime
-	t=${t%.*}${t#*.}
+	t=$((${t%.*} * 100 + 1${t#*.} - 100))
 }
 limit=60 network=new mac='' more=''
 while :; do
@@ -67,7 +67,13 @@ done
 op=${1:-}
 # The packages are for a program of their own: it follows the package tool, and
 # this one the init.
-case $op in install | remove | check | try) exec "${0%/*}/guest-packages" "$@" ;; esac
+case $op in
+settings)
+	shift
+	exec /usr/lib/podos/guest-settings "$@"
+	;;
+install | remove | check | try) exec /usr/lib/podos/guest-packages "$@" ;;
+esac
 now
 begin=$t
 mkdir -p /run/podos

@@ -18,7 +18,7 @@ in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C SOURCE_DATE_EPOCH
 	m=644
 	case $f in ./usr/lib/podos/* | ./etc/init.d/*) m=755 ;; ./etc/sudoers.d/*) m=440 ;; esac
 	install -D -m 644 /dev/null "$root/$f"
-	sed -e "s/@USER@/$WEB_USER/g" "$here/files/$f" >"$root/$f"
+	sed -e "s/@USER@/$WEB_USER/g" -e "s/@UID@/$WEB_UID/g" "$here/files/$f" >"$root/$f"
 	chmod $m "$root/$f"
 done
 d="$here/../../files/packages"
