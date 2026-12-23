@@ -38,7 +38,7 @@ import { Machine, Results } from "./lib/machine.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PARTS = {
-	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space", "g7-quiet", "g8-jobs"],
+	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space", "g7-quiet", "g8-jobs", "g9-saves"],
 	systemd: ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
 		"08-sessions", "09-journal", "10-devices", "13-snapshot", "16-copies"],
 	debian: ["11-containers", "12-packages", "14-upgrade", "15-full", "17-setup"],
