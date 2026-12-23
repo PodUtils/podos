@@ -160,6 +160,7 @@ step_dist() {
 		zig version
 		node --version
 	} >"$out/BUILDINFO.txt" 2>/dev/null
+	python3 -I "$here/artifact.py" "$out"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 	log "artifacts in $out"
 	cat "$out/SHA256SUMS"
