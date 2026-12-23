@@ -32,6 +32,7 @@ mapfile -t packages < <(grep -v -e '^#' -e '^$' "$feature/packages.$system")
 # A list, a cache and a resolver of their own: the image keeps its own.
 apt_install() {
 	local apt=(apt-get -q -y -o Acquire::Retries=8 -o APT::Sandbox::User=root -o Dir::Etc::sourcelist=/tmp/sources -o Dir::Etc::sourceparts=/nonexistent
+		-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
 		-o Dir::State::lists=/tmp/apt/lists -o Dir::Cache=/tmp/apt/cache -o Dpkg::Use-Pty=0)
 	mkdir -p "$root/tmp/apt/lists/partial" "$root/tmp/apt/cache/archives/partial"
 	printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
