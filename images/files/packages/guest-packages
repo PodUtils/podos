@@ -7,6 +7,8 @@
 #   guest-packages install NAME...   install packages, or finish what a cut left
 #   guest-packages remove NAME...    remove them, and what only they needed. A
 #                                    package of the image stays: "kept":["git"]
+#                                    When a program that the user installed needs
+#                                    one, all stay: "needed":["my-tool"]
 #   guest-packages manual            list packages the user added to this selection
 #   guest-packages check             the home can be written, and all packages are whole
 #   guest-packages try COMMAND...    run a program as the user of the console: does it start?
@@ -15,7 +17,8 @@
 # The last line is the result:
 #   {"op":"install","ok":true,"ms":9120,"faults":[],"packages":["python3=3.13.5-1"]}
 # The code of a fault says what the host can do: "network" (try again later),
-# "full" (the disk has no room), "name" (there is no such package), "exit".
+# "full" (the disk has no room), "name" (there is no such package), "needed"
+# (another program needs it), "exit".
 # What the tools say goes to the error output, line by line.
 # Exit codes: 0 done, 1 a fault, 64 usage.
 set -u
@@ -135,6 +138,7 @@ remove)
 	# shellcheck disable=SC2086
 	[ -z "$rest" ] || tool_remove $rest
 	more=",\"kept\":[$kept]"
+	[ ! -s "$run/needed" ] || more="$more,\"needed\":[$(sed 's/.*/"&"/' "$run/needed" | paste -sd , -)]"
 	sync
 	;;
 manual)

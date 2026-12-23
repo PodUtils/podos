@@ -49,7 +49,20 @@ tool_install() {
 }
 tool_versions() { dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null; }
 # Not purge: what the user has edited in /etc stays for the next install.
-tool_remove() { repair && { apt --auto-remove remove "$@" || fault remove "$(why)" 1; }; }
+# apt takes along each package that needs a removed one, also a program that the
+# user has installed by hand. Then nothing is removed, and the result has the
+# names of those programs ("needed"). pacman and apk keep them by themselves.
+tool_remove() {
+	repair || return
+	apt-get -s --auto-remove remove "$@" 2>/dev/null | awk '$1 == "Remv" { print $2 }' | bare >"$run/plan"
+	apt-mark showmanual | bare >"$run/manual"
+	printf '%s\n' "$@" | bare >"$run/asked"
+	LC_ALL=C comm -12 "$run/plan" "$run/manual" | LC_ALL=C comm -23 - "$run/asked" >"$run/needed"
+	[ ! -s "$run/needed" ] || { fault remove needed 1; return; }
+	apt --auto-remove remove "$@" || fault remove "$(why)" 1
+}
+# Names without the architecture, in the order that comm wants.
+bare() { sed 's/:.*//' | LC_ALL=C sort -u; }
 # For the build of the image: its packages, and none of them goes with another one.
 tool_list() { dpkg-query -W -f '${Package}\n'; }
 tool_keep() { tool_list | xargs apt-mark manual >/dev/null; }
