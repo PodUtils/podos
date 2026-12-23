@@ -42,7 +42,9 @@ the EROFS selection. The offline check does not build that selection.
 The fixture builder uses the apt package versions and SHA-256 values from
 the image. It copies three arm64 images by manifest digest. The guest loads
 the archives from a read-only disk. The check runs hello-world, builds a new
-nginx page, and reads the page on a published port. A Compose client writes
+nginx page, and reads the page on a published port. It matches the guest PID
+of a sleeping container to the job list and checks that it leaves after stop.
+A Compose client writes
 to Redis by service name. Redis uses a named volume with appendfsync set to
 always. The check reads the page and the key after park and restore. It also
 checks a new write across each cold boot and abrupt kill.

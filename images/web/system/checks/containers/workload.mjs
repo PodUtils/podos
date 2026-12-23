@@ -71,6 +71,19 @@ YAML`);
 		await run(`${engine} run -d --name row7-web -p ${port}:80 localhost/row7:check`);
 		await page();
 		pass("nginx served the built file on the published port");
+		await run(`${engine} run --pull=never -d --name row7-timer --entrypoint sleep localhost/row7:check 600`);
+		const pid = Number(await run(`${engine} inspect --format '{{.State.Pid}}' row7-timer`));
+		if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("the container has no guest PID");
+		if (!await m.until(`grep -Eq '^(101|115) ' /proc/${pid}/syscall`, 30000)) {
+			throw new Error("the container did not enter its sleep syscall");
+		}
+		const jobs = async () => JSON.parse(await sh("echo j | /usr/lib/podos/guest serve")).jobs;
+		if (!(await jobs()).some((job) => job.pid === pid && job.why === "timer")) {
+			throw new Error("the guest job list missed the container timer");
+		}
+		await run(`${engine} rm -f row7-timer`);
+		if ((await jobs()).some((job) => job.pid === pid)) throw new Error("the stopped container is still in the job list");
+		pass("the guest listed the container timer until it stopped");
 		await run(`${compose} up -d --pull never`);
 		const query = `${compose} exec -T client redis-cli -h db`;
 		if (!await m.until(`${account}${query} ping | grep -qx PONG`, 90000)) throw new Error("Redis did not answer by service name");
