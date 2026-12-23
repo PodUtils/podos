@@ -76,7 +76,7 @@ in_root() {
 }
 
 kwroot() {
-	KWROOT_NAME="$system" KWROOT_DIR="$here/$system" KWROOT_VERSION="$SYSTEM_VERSION" KWROOT_CHECKS="$SYSTEM_CHECKS" \
+	KWROOT_NAME="$system" KWROOT_DIR="$here/$system" KWROOT_VERSION="$SYSTEM_VERSION" KWROOT_CHECKS="$SYSTEM_CHECKS" KWROOT_FOLDERS="${SYSTEM_FOLDERS-$WEB_FOLDERS}" \
 		"$repo/images/web/kwroot.sh" "$@"
 }
 

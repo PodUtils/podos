@@ -14,6 +14,8 @@
 #               on after all (--same-network: keep the lease)
 #   stop        power off; the result comes before the end of the machine
 #   identity    after the first restore of a copy of the template
+#   maintain    the work of each day (/etc/periodic/daily), if it is due. A
+#               boot and a resume start it
 #   template    the build of the golden snapshot, before it
 #   serve       stays, and answers each line m, s, d or `f FREE` with one line
 #               of JSON
@@ -27,8 +29,12 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|template|serve|space FREE" >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|maintain|template|serve|space FREE" >&2
 	exit 64
+}
+# number TEXT: digits that the shell takes as a decimal number.
+number() {
+	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
 }
 # now: hundredths of a second, with no process
 now() {
@@ -40,7 +46,7 @@ while :; do
 	case ${1:-} in
 	--limit)
 		limit=${2:-}
-		case $limit in '' | *[!0-9]*) usage ;; esac
+		number "$limit" || usage
 		shift 2
 		;;
 	--mac)
@@ -111,7 +117,7 @@ space() {
 		case " $line " in *" bunix.free="*) ;; *) return 0 ;; esac
 		want=${line##*bunix.free=} want=${want%% *}
 	fi
-	case $want in none) ;; '' | *[!0-9]*) return 2 ;; esac
+	[ "$want" = none ] || number "$want" || return 2
 	while read -r d m t _; do
 		[ "$m" != /data ] || [ "$t" != ext4 ] || dev=${d##*/}
 	done </proc/mounts
@@ -159,7 +165,10 @@ serve() {
 		s)
 			list=
 			for stat in /proc/[0-9]*/stat; do
-				read -r line 2>/dev/null <"$stat" || continue
+				# A name can hold a line feed: the state is after the last ")".
+				line='' part=''
+				while IFS= read -r part; do line="$line${line:+_}$part"; done 2>/dev/null <"$stat"
+				[ -n "$line" ] || continue
 				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
 				name=${line#*(} name=${name%)*}
 				# A name can hold anything: no character that JSON escapes.
@@ -217,6 +226,7 @@ resume)
 		[ -z "$pid" ] || { kill -USR2 $pid; kill -USR1 $pid; } 2>>$log
 	fi
 	hooks resume
+	[ $network = same ] || /usr/lib/podos/guest maintain >/dev/null 2>&1 &
 	;;
 identity)
 	if [ -n "$mac" ]; then
@@ -224,18 +234,22 @@ identity)
 	fi
 	step identity /usr/lib/podos/guest-identity new || result
 	hooks identity
-	[ -z "$faults" ] || result
 	# syslogd keeps the host name of its start.
 	step syslog rc-service -q syslog restart
-	# Now the console: guest-login waits at this FIFO.
-	if [ -p $hold ]; then
-		mv $hold $hold.open
-		step console sh -c "echo go >$hold.open"
-		rm -f $hold.open
-	fi
-	step network rc-service -q networking start
+	step network rc-service -q networking restart
 	hooks resume
+	[ -z "$faults" ] || result
+	# The console is the last step: guest-login waits at this FIFO.
+	[ ! -p $hold ] || step console sh -c "echo go >$hold && rm $hold" || result
 	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
+	;;
+maintain)
+	# The work of each day, if it is due: crond is off, because a write at any
+	# time makes the stored machine of the host old.
+	if [ -z "$(find /var/lib/podos/maintained -mmin -1440 2>/dev/null)" ]; then
+		mkdir -p /var/lib/podos
+		step periodic run-parts /etc/periodic/daily && : >/var/lib/podos/maintained
+	fi
 	;;
 template)
 	# Each copy would show a service that has failed here.
@@ -253,6 +267,8 @@ template)
 	find /var/log -type f -exec sh -c ': >"$1"' _ {} \;
 	rm -f /home/*/.ash_history /root/.ash_history
 	step sync sync
+	# The last step: nothing came back.
+	step quiet test -p $hold
 	;;
 *) usage ;;
 esac
