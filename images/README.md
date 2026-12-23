@@ -16,7 +16,7 @@ arm64.
 | `base` | `layers/base.list` (systemd, OpenSSH server, nftables, iptables, WireGuard tools, sudo, earlyoom, curl, git, PyYAML (`python3-yaml`), the apt lists) and `files/base/` (TCP defaults per network namespace, SSH host keys made at first boot) |
 | `build` | `layers/build.list` (build-essential, CMake, Ninja, Python, Docker with `docker-cli`, shellcheck) and Rust from the pinned tarball in `/usr/local` |
 | `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM and ordered before `swap.target` without a cycle with `tmp.mount`; `vm.swappiness=100` and `vm.page-cluster=0`; `/tmp` a tmpfs of at most 25% of the RAM, so put the target directory of a large build in `/workspace`; a `docker.service.d` drop-in with the two `DOCKER-USER` rules of `incusbr0`, see Incus in the guest) |
-| `web` | `layers/web.list` (resolved, the user D-Bus, some tools), `files/web/` and `hooks/web.sh`: the user `user` (uid 1000) with sudo and no password, networkd, a console login, a persistent and small journal, SSH off, the package lists of the live archive |
+| `web` | `layers/web.list` (resolved, the user D-Bus, some tools), `files/guest/` (the contract with the host, for each system with systemd), `files/web/`, `hooks/guest.sh` and `hooks/web.sh`: the user `user` (uid 1000) with sudo and no password, networkd, a console login, a persistent and small journal, SSH off, the package lists of the live archive |
 | `host` | podssh from its pinned release in `/usr/local/bin` |
 | `dev` | `layers/dev.list` (groff, mandoc, dash, busybox-static, cpio, clang, lld, musl-tools, openssl, tmux, qemu-utils for `qemu-img`, PyYAML), `files/dev/`, and the static programs of `pin.env` in `/usr/local` (below) |
 
@@ -126,7 +126,7 @@ of a user namespace, so the table of the host does not change.
 | `IMAGE-ARCH.oci.tar` | an OCI image layout (one gzip layer per podos layer) in a tar; `skopeo copy oci-archive:IMAGE-ARCH.oci.tar ...` or `podman load` reads it |
 | `IMAGE-ARCH.erofs` | the root as erofs (lz4hc), for the machine, uml and unkernel rungs |
 | `IMAGE-ARCH.ext4.zst` | the root as ext4 (zstd-compressed: a release asset is at most 2 GiB), for rungs without erofs and for the cross-rung check |
-| `web-arm64.kwroot.erofs` | the root of `web` for the unkernel bundle (`web/kwroot.sh`): erofs with zstd, the label `kwroot` and the files of a boot first; `web-arm64.kwroot.id` is its id, `web-arm64.kwroot.cmdline` the kernel command line |
+| `web-arm64.kwroot.erofs` | the root of `web` for the unkernel bundle (`web/kwroot.sh`): erofs with zstd, the label `kwroot` and the files of a boot first; `web-arm64.kwroot.json` describes it for a host |
 | `IMAGE-ARCH.packages.txt` | each Debian package and its version |
 | `IMAGE-ARCH.BUILDINFO.txt` | the pins, the hashes of the inputs, the OCI manifest digest and the smoke result |
 

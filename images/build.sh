@@ -52,7 +52,7 @@ case "$image" in
 agent-box) leaves="agent" below=build ;;
 agent-box-dev) leaves="agent dev" below=agent-box ;;
 host) leaves="host" below=build user="" ;;
-web) stack="base" leaves="web" below=base user=user ;;
+web) stack="base" leaves="web" below=base user="$(. "$here/web/settings.env" && echo "$WEB_USER")" ;;
 esac
 w="$work/$arch"
 out="${OUT:-$work/out/$image-$arch}"
@@ -245,7 +245,7 @@ step_smoke() {
 	case "$image" in
 	agent-box) cmds='id agent; rustc --version; cargo --version; docker --version; nft --version; wg --version; sudo -V | head -1; test -x /usr/lib/podos/swapfile' ;;
 	host) cmds='podssh --version; rustc --version; nft --version' ;;
-	web) cmds='id user; sudo -V | head -1; systemctl --version | head -1; networkctl --version | head -1; resolvectl --version | head -1; test -s /usr/lib/udev/hwdb.bin; apt-cache policy nginx | grep Candidate' ;;
+	web) cmds="id $user"'; sudo -V | head -1; systemctl --version | head -1; networkctl --version | head -1; resolvectl --version | head -1; test -s /usr/lib/udev/hwdb.bin; apt-cache policy nginx | grep Candidate' ;;
 	agent-box-dev)
 		install -m 755 "$here/boot/devsmoke.sh" "$tree/tmp/podos-devsmoke.sh"
 		cmds="id agent; test -x /usr/lib/podos/swapfile; su - agent -c 'sh /tmp/podos-devsmoke.sh ${triple/-gnu/-musl} $RUST_VERSION'"
@@ -300,8 +300,7 @@ step_dist() {
 	rm -rf "$out" && mkdir -p "$out"
 	for f in oci.tar erofs; do mv "$w/$id.$f" "$out/"; done
 	if [ "$id" = web-arm64 ]; then
-		for f in kwroot.erofs kwroot.id kwroot.json; do mv "$w/$id.$f" "$out/"; done
-		cp "$here/web/cmdline" "$out/$id.kwroot.cmdline"
+		for f in kwroot.erofs kwroot.json; do mv "$w/$id.$f" "$out/"; done
 	fi
 	# The ext4 image is mostly free space, and a release asset is at most
 	# 2 GiB: publish it compressed (zstd, one thread, the same bytes each

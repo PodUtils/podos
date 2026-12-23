@@ -4,8 +4,7 @@
 # web: an erofs file system with the label kwroot, which the base initramfs
 # of the bundle mounts under a writable overlay.
 #
-#   images/web/kwroot.sh build ROOT.tar OUT      write OUT.erofs, OUT.id and
-#                                                OUT.json
+#   images/web/kwroot.sh build ROOT.tar OUT      write OUT.erofs and OUT.json
 #   images/web/kwroot.sh record ROOT.tar BUNDLE  boot it on the kernel bundle
 #                                                and write boot-files.arm64
 #
@@ -13,13 +12,18 @@
 # kernels/unkernel/pin.env): zstd, all inodes first, then the files that a
 # boot reads (boot-files.arm64), then the rest, and a header that says how
 # much of the image a page fetches ahead. OUT.json says what a host must know
-# of the system (README.md, "The descriptor"). The tools of upstream come from a
+# of the system (README.md, "The descriptions"). The tools of upstream come from a
 # sparse checkout with the podos patches of kernels/unkernel for them; zig
 # builds mkfs.erofs (upstream pins zig for x86_64 and aarch64 hosts).
 # `record` also needs node 24.20 or later on PATH; do it after a change of
 # what a boot runs.
 #
-# Variables: PODOS_WORK (default .work/images). KW_EROFS_COMPRESS and
+# Variables, for another system than web: KWROOT_NAME (letters and digits; the
+# name of the directory with the changes on the disk of a user), KWROOT_DIR
+# (with cmdline and boot-files.ARCH), KWROOT_VERSION (the default is
+# /etc/debian_version of the root), KWROOT_CHECKS (the parts of system/run.mjs,
+# general,systemd,debian), WEB_UID, SOURCE_DATE_EPOCH.
+# PODOS_WORK (default .work/images). KW_EROFS_COMPRESS and
 # KW_EROFS_OPTS of upstream give a fast build for a test
 # (zstd,level=1 and -C65536).
 # Exit codes: 0 done, 1 a step failed, 2 a pin is wrong, 64 usage.
@@ -33,11 +37,16 @@ mode="${1:-}"
 	exit 64
 }
 tar="$(realpath "$2")" arg="$(realpath -m "$3")"
+epoch="${SOURCE_DATE_EPOCH:-}" uid="${WEB_UID:-}"
 . "$repo/kernels/lib.sh"
 . "$repo/kernels/unkernel/pin.env"
 . "$repo/images/pin.env"
+. "$here/settings.env"
+SOURCE_DATE_EPOCH="${epoch:-$SOURCE_DATE_EPOCH}" WEB_UID="${uid:-$WEB_UID}"
+dir="$(realpath "${KWROOT_DIR:-$here}")"
 work="${PODOS_WORK:-$repo/.work/images}/kwroot"
-src="$work/unkernel" name=web
+src="$work/unkernel" name="${KWROOT_NAME:-web}"
+case $name in *[!a-z0-9]*) die "KWROOT_NAME $name: letters and digits only" 64 ;; esac
 
 # The sources of upstream at the pin, with the patches for the image tools.
 sources() {
@@ -61,15 +70,16 @@ sources() {
 # The image id, and the two files that the base initramfs and the SDK read
 # (usr/lib/kw-distro, usr/lib/kw-image), added to a copy of the tar.
 tag_tar() {
-	python3 -I - "$1" "$2" "$name" "$SOURCE_DATE_EPOCH" <<'PY'
+	python3 -I - "$1" "$2" "$name" "$SOURCE_DATE_EPOCH" "${KWROOT_VERSION:-}" <<'PY'
 import hashlib, io, shutil, sys, tarfile
-src, dst, name, epoch = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+src, dst, name, epoch, version = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
 h = hashlib.sha256()
 with open(src, "rb") as f:
     while block := f.read(1 << 20):
         h.update(block)
-with tarfile.open(src) as t:
-    version = t.extractfile("./etc/debian_version").read().decode().strip()
+if not version:
+    with tarfile.open(src) as t:
+        version = t.extractfile("./etc/debian_version").read().decode().strip()
 image = f"{name}-{version}-{h.hexdigest()[:16]}"
 shutil.copyfile(src, dst)
 with tarfile.open(dst, "a", format=tarfile.PAX_FORMAT) as t:
@@ -84,25 +94,27 @@ PY
 
 # The descriptor of OUT.erofs.
 descriptor() {
-	python3 -I - "$1" "$2" "$name" "$here/cmdline" "$3" <<'PY'
+	python3 -I - "$1" "$2" "$name" "$dir/cmdline" "$3" "$WEB_UID" "${KWROOT_CHECKS:-general,systemd,debian}" <<'PY'
 import hashlib, json, os, re, sys, tarfile
-out, image, name, cmdline, tar = sys.argv[1:]
+out, image, name, cmdline, tar, uid, checks = sys.argv[1:]
 h = hashlib.sha256()
 with open(out + ".erofs", "rb") as f:
     while block := f.read(1 << 20):
         h.update(block)
 with tarfile.open(tar) as t:
     users = t.extractfile("./etc/passwd").read().decode().splitlines()
-user = next(u.split(":") for u in users if u.split(":")[2] == "1000")
+user = next(u.split(":") for u in users if u.split(":")[2] == uid)
 words = open(cmdline).read().strip()
 json.dump({
     "schema": "podos-machine-1", "engine": "unkernel", "arch": "arm64",
     "root": {"asset": os.path.basename(out) + ".erofs", "size": os.path.getsize(out + ".erofs"),
-             "sha256": h.hexdigest(), "id": image, "label": "kwroot", "name": name},
-    "data": {"label": "kwdata"},
+             "sha256": h.hexdigest(), "id": image, "name": name},
+    "disks": {"base": {"label": "kwroot"}, "changes": {"label": "kwdata"}, "packages": {"label": "webpkgs"}},
     "cmdline": words, "console": re.search(r"console=(\S+)", words).group(1),
     "user": {"name": user[0], "uid": int(user[2]), "home": user[5]},
-    "agent": {"path": "/usr/lib/podos/web-snapshot", "version": 1, "verbs": ["pre", "post", "golden", "new"]},
+    "agent": {"path": "/usr/lib/podos/guest", "version": 2,
+              "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0}},
+    "checks": checks.split(","),
 }, open(out + ".json", "w"), indent=1)
 PY
 }
@@ -110,7 +122,7 @@ PY
 sources
 export KW_DISTRO_OUT="$work/out" KW_DISTRO_DIR="$work/layout" KW_BASE_OUT="$work/base"
 mkdir -p "$KW_DISTRO_OUT" "$KW_DISTRO_DIR" "$KW_BASE_OUT"
-cp "$here/boot-files.arm64" "$KW_DISTRO_DIR/boot-files"
+cp "$dir/boot-files.arm64" "$KW_DISTRO_DIR/boot-files"
 if [ "$mode" = record ]; then
 	export KW_DISTRO_TRACE=1
 	cp "$arg" "$KW_BASE_OUT/unkernel.wasm"
@@ -121,9 +133,9 @@ fi
 . "$src/guest/lib/image.sh"
 # The functions of upstream read these.
 # shellcheck disable=SC2034
-KW_TRACE_BOOT=(--net --mem 512 --append "$(cat "$here/cmdline")")
+KW_TRACE_BOOT=(--net --mem 512 --append "$(cat "$dir/cmdline")")
 # shellcheck disable=SC2034
-KW_BOOT_SCRIPT='systemctl is-system-running --wait' KW_BOOT_FILES=usr/share/terminfo/x/xterm-256color
+KW_BOOT_SCRIPT='/usr/lib/podos/guest ready' KW_BOOT_FILES=usr/share/terminfo/x/xterm-256color
 mzblocks=0
 id=$(tag_tar "$tar" "$KW_DISTRO_OUT/$name.tar")
 uuid=$(printf '%s' "$id" | sha256sum | sed -E 's/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*/\1-\2-4\3-8\4-\5/')
@@ -141,11 +153,10 @@ if [ "$mode" = record ]; then
 		echo "# the prompt: the image has them first, and a page fetches them in one"
 		echo "# request. Recorded by images/web/kwroot.sh record; do not edit by hand."
 		grep -v '^#' "$KW_DISTRO_DIR/boot-files"
-	} >"$here/boot-files.arm64"
-	log "recorded $here/boot-files.arm64"
+	} >"$dir/boot-files.arm64"
+	log "recorded $dir/boot-files.arm64"
 else
 	mv "$tmp" "$arg.erofs"
-	printf '%s\n' "$id" >"$arg.id"
 	descriptor "$arg" "$id" "$tar"
 fi
 rm -f "${KW_DISTRO_OUT:?}/${name:?}.erofs.tmp" "${KW_DISTRO_OUT:?}/${name:?}.tar" \

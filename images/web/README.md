@@ -14,7 +14,7 @@ images/tools/container.sh arm64 images/build.sh web arm64       # on any host wi
 `web-arm64.kwroot.erofs` is the root for the unkernel bundle
 (`kernels/unkernel/`): the base initramfs of the bundle mounts it read-only
 under a writable overlay, whose upper layer is on the persistent disk of the
-host page. `web-arm64.kwroot.cmdline` is the kernel command line.
+host page. `web-arm64.kwroot.json` tells the host how to start it.
 
 ## What the leaf does
 
@@ -22,20 +22,21 @@ host page. `web-arm64.kwroot.cmdline` is the kernel command line.
 | --- | --- | --- |
 | Packages | `images/layers/web.list`, `drop.list` | adds resolved, `libnss-systemd`, the user D-Bus, bash completion and some tools; purges earlyoom |
 | Units that cannot work, or that cost a process for nothing | `masks.list` | each line has the reason; `systemctl unmask` brings a unit back |
-| Generators | `/usr/lib/systemd/system-generators/web-generator` | runs the generators for `/etc/rc.local`, `/etc/init.d`, offline updates and `systemd.*` of the kernel command line only when there is one |
+| Generators | `/usr/lib/systemd/system-generators/guest-generator` | runs the generators for `/etc/rc.local`, `/etc/init.d`, offline updates and `systemd.*` of the kernel command line only when there is one |
 | Presets | `/etc/systemd/system-preset/`, `user-preset/` | networkd and resolved on; SSH, the seed of podos, background downloads and the sockets of gpg off |
-| Network | `/etc/systemd/network/10-web-eth.network` | DHCP and IPv6 router advertisements on `eth*` and `en*` |
+| Network | `/etc/systemd/network/10-guest-eth.network` | DHCP and IPv6 router advertisements on `eth*` and `en*` |
 | Journal | `/etc/systemd/journald.conf.d/` | persistent, at most 64 MiB |
 | Console | `/etc/systemd/system/serial-getty@.service.d/` | the terminal of the host logs `user` in; `console=` on the kernel command line picks the terminal |
-| User | `images/hooks/web.sh`, `/etc/sudoers.d/web-user` | `user` (uid 1000) with sudo and no password |
-| Disks | `/usr/lib/udev/rules.d/61-web-kwblk.rules` | `/dev/disk/by-*` links for the disks of the unkernel host (`wd*`), so `LABEL=` works in `/etc/fstab` |
-| Power off | `web-clean-disk.service` | unmounts the root from an initramfs, so the persistent disk is clean |
-| Host sessions | `web-host-sessions.service` | the session server of the base initramfs (`vm.exec` of the SDK), on vsock from the host only |
+| User | `settings.env`, `images/hooks/web.sh`, `/etc/sudoers.d/guest-user` | `user` (uid 1000) with sudo and no password; name, uid and language have one place |
+| Disks | `/usr/lib/udev/rules.d/61-guest-kwblk.rules`, `62-guest-role.rules` | `/dev/disk/by-*` links for the disks of the unkernel host (`wd*`), so `LABEL=` works in `/etc/fstab`; `/dev/disk/by-role/` on each engine |
+| Power off | `guest-clean-disk.service` | unmounts the root from an initramfs, so the persistent disk is clean |
+| Host sessions | `guest-sessions.service` | the session server of the base initramfs (`vm.exec` of the SDK), on vsock from the host only |
 | apt | `images/hooks/web.sh` | the live archive of Debian, with the package lists of the snapshot and the parsed cache of apt, so that the first `apt install` needs no `apt update` |
-| Containers | `/usr/lib/tmpfiles.d/web-state.conf` | the stores of podman, docker and containerd are on the persistent disk, not on the overlay |
+| Containers | `/usr/lib/tmpfiles.d/guest-state.conf` | the stores of podman, docker and containerd are on the persistent disk, not on the overlay |
 | Swap | `cmdline` | `kw.zram=50%`: the base initramfs swaps on zram before systemd starts |
 
-The files are in `images/files/web/`. No file of systemd changes: drop-ins,
+The files are in `images/files/web/` (this Debian) and `images/files/guest/` (what
+each system with systemd can use; `images/hooks/guest.sh` installs them). No file of systemd changes: drop-ins,
 masks, presets and rules are the interfaces that systemd gives a distribution
 for this. The leaf takes a first boot from 27 starts of `systemd-executor` to
 15, and from 1,836 to 1,469 million user instructions up to the prompt.
@@ -47,61 +48,86 @@ that is behind costs a few more requests, nothing else.
 Address space layout randomisation is off in the guest by default, a choice
 of the base initramfs (`kernels/unkernel/OPTIONS.md` has the cost).
 
-## The descriptor
+## The descriptions
 
-`web-arm64.kwroot.json` (schema `podos-machine-1`) tells a host what it needs,
-so that no name or number of this image is in the code of the host: the
-engine, the architecture, the file of the root with its SHA-256, the labels of
-the two disks, the kernel command line, the console, the user (uid 1000), and
-the path, the version and the verbs of the snapshot program in the guest.
+A host must have no name and no number of this image in its code. Three JSON
+files tell it what it needs:
+
+| File | Schema | From | What |
+| --- | --- | --- | --- |
+| `unkernel-artifact.json` | `podos-artifact-1` | `kernels/unkernel/artifact.py` | the variants of the kernel bundle: width and limit of the memory, the most CPUs, SHA-256 |
+| `web-arm64.kwroot.json` | `podos-machine-1` | `kwroot.sh` | the engine, the guest CPU, the root with its SHA-256, the label of each disk role, the kernel command line, the console, the account, the path, the version and the time limits of the guest program, the parts of the checks |
+| `web-set.json` | `podos-set-1` | `describe.py` | the two above, and each golden snapshot with its kernel, memory, CPUs, devices and restore ABI |
+
+A name like `web-arm64` is a label. The SHA-256 is the identity.
 
 Three things are a part of the disk of a user, and must not change:
 
 * `root.name` (`web`): the changes of a machine are in
   `/data/distros/NAME/` of its disk.
 * The labels `kwroot` and `kwdata`: the base initramfs finds the disks by
-  label, not by their order.
+  label, not by their order. In the guest `/dev/disk/by-role/` has `base`,
+  `changes` and `packages`.
 * The image of a machine. The upper layer of the disk has the package database
   of that image, so a machine keeps the image that it started with, by
-  SHA-256, and gets new packages with `apt upgrade`. A new image is for new
-  machines. The kernel bundle can change at each cold boot.
+  SHA-256, and gets new packages with `apt`. A new image is for new machines.
+  The kernel bundle can change at each cold boot. Check 14 upgrades an old
+  machine that its user has changed.
 
 ## Snapshots
 
 The host stores a machine with `vm.snapshot()` of the SDK and starts it again
-later. The guest side is `/usr/lib/podos/web-snapshot`, which the host runs
-as root (`vm.exec("/usr/lib/podos/web-snapshot", [VERB], { user: "root" })`)
-and waits for:
+later. The guest side is one program, `agent.path` of the descriptor. The host
+runs it as root (`vm.exec(PATH, ["--limit", SECONDS, OPERATION], { user:
+"root" })`), waits for its end, and reads the last line of the output:
 
-| Verb | When | What |
-| --- | --- | --- |
-| `pre` | before each snapshot | the `system-sleep` programs with `pre hibernate`, `web-presnapshot.target`, sync of the journal and the disk |
-| `post` | after each restore | a new lease, an empty DNS cache, `web-restored.target`, the `system-sleep` programs with `post hibernate` |
-| `golden` | once, in the build of the golden snapshot | stops the console, the sessions and networkd; removes the machine id, the SSH host keys, the host name and the journal, and starts PID 1 again with no machine id in its memory |
-| `new` | after the first restore of the golden snapshot | a new machine id, boot id, host name and SSH host keys (when SSH is on), then the console, a new journal and networkd, `web-restored.target` and the `system-sleep` programs with `post hibernate` |
+```json
+{"op":"suspend","ok":false,"ms":812,"faults":[{"step":"sleep/backup","code":"exit","exit":1}]}
+```
 
-A unit joins with `WantedBy=web-presnapshot.target` or
-`WantedBy=web-restored.target`. The kernel does the rest of a restore by
-itself: it sets the clock, gives new random numbers, wipes the random state
-of programs (`MADV_WIPEONFORK`) and resets connections.
+| Operation | When | What | After a fault |
+| --- | --- | --- | --- |
+| `ready` | after a cold start | waits for the end of the boot; the result has `state` (of systemd), `kernel`, `cpus` and `memoryMiB`: what really started | `degraded`: a unit has failed, the machine runs |
+| `checkpoint` | before a snapshot after which the machine goes on | `guest-checkpoint.target`, sync of the journal and the disk | the machine goes on; do not store |
+| `suspend` | before a snapshot after which the machine stops | the `system-sleep` programs with `pre hibernate`, `guest-suspend.target`, sync | the program has undone its steps; the machine goes on; do not store |
+| `resume` | after each restore, and after a `suspend` when the machine goes on after all (then with `--same-network`: no new lease) | a new lease, an empty DNS cache, `guest-resume.target`, the `system-sleep` programs with `post hibernate` | the machine runs; tell the user |
+| `identity` | after the first restore of a copy of the golden snapshot | a new machine id, boot id, host name and SSH host keys (when SSH is on), with `--mac ADDRESS` another address of the Ethernet link, `guest-identity.target`; then the console, a new journal, networkd and what `resume` does | there is no console: throw the copy away and boot cold, or try again |
+| `space FREE` | when the host has a limit for the disk | programs can use FREE more bytes, then they get "no space left", root too; `none` ends the limit; at a boot `bunix.free=BYTES` on the kernel command line does it before the login. The result has `avail` and `used`. It writes nothing to the disk | the limit of the host itself holds |
+| `serve` | while the machine runs | stays, and answers each line of the input with a line of JSON: `m` the memory in bytes, `s` the stopped programs, `d` drops the clean page cache, `f FREE` as `space` | start it again |
+| `stop` | at the end | a power off, with a clean disk | stop the machine from outside |
+| `template` | once, in the build of the golden snapshot | refuses a machine with a failed unit; stops the console, the sessions and networkd; removes the machine id, the SSH host keys, the host name and the journal, and starts PID 1 again with no machine id in its memory | the build stops |
+
+The descriptor has a limit for each operation that the system knows. An
+operation with no limit there is not an ability of the system, and a host must
+work without it. The limit of `serve` is 0: it stays.
+
+A fault has the code `exit` or `timeout`. The limit is for all steps of the
+operation; the undo of `suspend` has 30 s more. The host must have a limit of
+its own on top, because a guest can hang.
+
+A unit joins with `WantedBy=` one of the targets (its fault does not count) or
+`RequiredBy=` (it does). The kernel does the rest of a restore by itself: it
+sets the clock, gives new random numbers, wipes the random state of programs
+(`MADV_WIPEONFORK`) and resets connections.
 
 `golden.mjs` makes the golden snapshot and its disk from a bundle and a
 `kwroot` image. Rules for the host:
 
 1. Store the golden snapshot and its disk together, and give each user a copy
-   of both. Show the terminal only after `new` ends with 0.
+   of both. Show the terminal only after `identity` ends with `"ok":true`. The
+   result has the new host name (`host`).
 2. A snapshot is valid only with the generation of the disk that it was made
    with. The SDK refuses another one. Then delete the snapshot and boot from
    the disk.
 3. Any write after a restore makes the stored snapshot stale. So a crash is a
    cold boot; the journal of ext4 brings the disk back.
-4. The snapshot belongs to one kernel build, image, memory size, CPU count and
-   device set (`golden.json` names them). A new kernel is a cold boot. Make one
-   golden snapshot for each set that the host offers (`golden.mjs --name`), and
-   start any other set cold: a snapshot is a cache, never the only way to
-   start.
+4. Store the restore ABI (`restore-abi.mjs`) with each snapshot: one id for the
+   kernel bundle, the state that the SDK stores of its devices, and the set of
+   devices. With another id, boot cold. Compare memory size, CPU count and
+   disks one by one.
+5. A snapshot is a cache, never the only way to start. Make one golden snapshot
+   for each profile that the host offers (`golden.mjs --name`), and start any
+   other profile cold.
 
-The memory layout of the services that `golden` does not stop is the same in
-each copy of the golden snapshot. So is the boot id of the kernel: `new`
-mounts another one over `/proc/sys/kernel/random/boot_id`, and a program with
-a `/proc` of its own (a container) sees that of the kernel.
+The memory layout of the services that `template` does not stop is the same in
+each copy of the golden snapshot.

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Write set.json: one description of a set of files that start together, so
+that a host has no name and no number of them in its code.
+
+    describe.py OUT.json unkernel-artifact.json KWROOT.json [GOLDEN.json...]
+
+The parts come from kernels/unkernel/artifact.py, images/web/kwroot.sh and
+images/web/golden.mjs. `profiles` lists what a host can start: the guest
+CPU, the image, the variant of the kernel with its memory width, and the
+memory, the CPUs and the restore ABI of each golden snapshot. A start with
+other values is a cold boot. The file names are labels: a host knows a file by
+its SHA-256. Exit codes: 0 written, 1 the parts do not fit, 64 usage.
+"""
+import hashlib
+import json
+import os
+import sys
+
+
+def main(argv):
+    if len(argv) < 4:
+        print("usage: describe.py OUT.json unkernel-artifact.json KWROOT.json [GOLDEN.json...]", file=sys.stderr)
+        return 64
+    docs = []
+    for p in argv[2:]:
+        with open(p, encoding="utf-8") as f:
+            docs.append(json.load(f))
+    kernel, machine, golden = docs[0], docs[1], docs[2:]
+    faults = []
+    if kernel.get("engine") != machine.get("engine") or kernel.get("arch") != machine.get("arch"):
+        faults.append("the kernel and the image are for another engine or guest CPU")
+    by_sum = {v["sha256"]: v for v in kernel["variants"]}
+    copies = []
+    for path, g in zip(argv[4:], golden):
+        v = by_sum.get(g["kernel"]["sha256"])
+        if v is None or g["image"]["sha256"] != machine["root"]["sha256"]:
+            faults.append(f"{path} is of another kernel or image")
+            continue
+        files = {}
+        for role in ("snapshot", "disk"):
+            p = os.path.join(os.path.dirname(path), g[role])
+            with open(p, "rb") as f:
+                files[role] = {"asset": g[role], "size": os.path.getsize(p), "sha256": hashlib.sha256(f.read()).hexdigest()}
+        copies.append({"kernel": v["name"], "memory_mib": g["memoryMiB"], "cpus": g["cpus"], "devices": g["devices"],
+                       "restore_abi": g["restore_abi"], "sdk_state": g["sdk_state"], **files})
+    if faults:
+        for f in faults:
+            print(f"describe.py: {f}", file=sys.stderr)
+        return 1
+    doc = {"schema": "podos-set-1", "engine": machine["engine"], "guest_cpu": machine["arch"], "linux": kernel["linux"],
+           "kernels": kernel["variants"], "machine": machine, "golden": copies,
+           "default": {"kernel": "wasm32", "memory_mib": 512, "cpus": 1}}
+    with open(argv[1], "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
