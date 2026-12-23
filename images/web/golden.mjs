@@ -77,17 +77,22 @@ mkdirSync(opt.out, { recursive: true });
 // only.
 snap.disks = snap.disks.map((d) => ({ ...d, name: d.identity.startsWith("distro ") ? "base" : "changes" }));
 const raw = sdk.encodeSnapshot(snap);
+// A reader starts at NAME.json. It goes first and comes back last, so that a
+// build that ends in between leaves no old description of new files.
+rmSync(path.join(opt.out, `${opt.name}.json`), { force: true });
 writeFileSync(path.join(opt.out, `${opt.name}.snap.gz`), gzipSync(raw, { level: 9 }));
 const sparse = path.join(opt.out, `${opt.name}.disk.kwsparse.gz`);
 execFileSync(process.execPath, [path.resolve(opt.src, "kernel/tools/kwsparse.mjs"), "encode", disk, "-o", sparse], { stdio: "ignore" });
 renameSync(sparse, path.join(opt.out, `${opt.name}.disk.gz`));
 const devices = deviceSet(snap), sdkId = await sdkState(opt.src), kernel = sha256(bundle);
-writeFileSync(path.join(opt.out, `${opt.name}.json`), `${JSON.stringify({
+const about = path.join(opt.out, `${opt.name}.json`);
+writeFileSync(`${about}.new`, `${JSON.stringify({
 	schema: "podos-golden-1", snapshot: `${opt.name}.snap.gz`, disk: `${opt.name}.disk.gz`,
 	restore_abi: await restoreAbi({ kernel, sdkState: sdkId, devices }), sdk_state: sdkId,
 	kernel: { sha256: kernel, fingerprint: snap.fingerprint, address_bits: snap.memory64 ? 64 : 32 }, image, cmdline,
 	memoryMiB: Number(opt.mem), cpus: Number(opt.cpus), devices, disks: snap.disks, encodedBytes: raw.length,
 }, null, 1)}\n`);
+renameSync(`${about}.new`, about);
 rmSync(dir, { recursive: true, force: true });
 console.log(`golden: ${(raw.length / 1048576).toFixed(1)} MiB encoded, in ${opt.out}`);
 process.exit(0);

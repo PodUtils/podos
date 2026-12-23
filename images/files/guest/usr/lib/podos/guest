@@ -26,15 +26,6 @@
 #               JSON: m the memory in bytes, s the programs that are stopped
 #               or traced, d drop the clean page cache, f FREE as `space`.
 #               m, s and d start no program. The end of the input ends it
-#   stop        power off; the result comes before the end of the machine
-#   identity    after the first restore of a copy of the template: a new
-#               identity, then the console. After a fault there is no
-#               console, and a second call tries again. --mac gives the
-#               Ethernet link another address, before the network starts
-#   memory      stay, and answer each line of the input with one line of
-#               JSON: m the memory in bytes, s the programs that are stopped
-#               or traced, d drop the clean page cache. A request starts no
-#               program. The end of the input ends it
 #   maintain    the work of each day (cleaning, backups), if it is due. A boot
 #               and a resume start it by themselves
 #   template    the build of the golden snapshot, before it: stop what holds
@@ -144,7 +135,10 @@ serve() {
 		s)
 			list=
 			for stat in /proc/[0-9]*/stat; do
-				read -r line 2>/dev/null <"$stat" || continue
+				# A name can hold a line feed: the state is after the last ")".
+				line='' part=''
+				while IFS= read -r part; do line="$line${line:+_}$part"; done 2>/dev/null <"$stat"
+				[ -n "$line" ] || continue
 				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
 				name=${line#*(} name=${name%)*}
 				# A name can hold anything: no character that JSON escapes.
@@ -257,8 +251,9 @@ result() {
 : >$log
 case $op in
 ready)
-	# A machine with a failed unit is ready too; the host can say so.
-	step running systemctl is-system-running --wait
+	# A machine with a failed unit is ready too; the host can say so with the
+	# state. No end of the boot within the limit is a fault.
+	step running sh -c 'case $(systemctl is-system-running --wait) in running | degraded) ;; *) exit 1 ;; esac'
 	read -r release </proc/sys/kernel/osrelease
 	read -r _ kib _ </proc/meminfo
 	more=",\"state\":\"$(systemctl is-system-running)\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
@@ -303,10 +298,10 @@ maintain)
 resume)
 	if [ $network = new ]; then
 		for l in $(networkctl list --no-legend --no-pager | awk '$5 != "unmanaged" { print $2 }'); do
-			timeout 5 networkctl reconfigure "$l" >>$log 2>&1
+			step network timeout 5 networkctl reconfigure "$l"
 		done
 		# The cache is from before; the host can have a new network.
-		timeout 5 resolvectl flush-caches >>$log 2>&1
+		step names timeout 5 resolvectl flush-caches
 	fi
 	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
@@ -361,7 +356,11 @@ template)
 	# does not wait for it. Lingering keeps it with no session.
 	step linger loginctl enable-linger "$user"
 	for _ in $(seq 100); do systemctl -q is-active user@@UID@.service && break; sleep 0.1; done
-	step online /usr/lib/systemd/systemd-networkd-wait-online --timeout=30
+	# With no Ethernet link (no network of the host) there is nothing to wait for.
+	for l in /sys/class/net/*; do
+		read -r type <"$l/type"
+		[ "$type" != 1 ] || { step online /usr/lib/systemd/systemd-networkd-wait-online --timeout=30; break; }
+	done
 	# journald writes to /run until its next start, whatever comes, and the
 	# journal of the build goes. The mark makes the next one start in /var.
 	mkdir -p "${volatile%/*}"

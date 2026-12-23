@@ -51,8 +51,9 @@ git_podos() {
 		-c commit.gpgsign=false "$@"
 }
 
-# The name of the branch of the series: a changed patch gives a new branch.
-series_id() { cat "$here"/patches/unkernel/*.patch "$here"/patches/linux/*.patch | sha256sum | cut -c1-12; }
+# The name of the branch of the series: a changed patch or pin gives a new
+# branch.
+series_id() { { echo "$UNKERNEL_COMMIT"; cat "$here"/patches/unkernel/*.patch "$here"/patches/linux/*.patch; } | sha256sum | cut -c1-12; }
 
 step_source() {
 	local p n ksrc="$src/vendor/src/linux-wasm-kernel" branch
@@ -68,7 +69,12 @@ step_source() {
 	fi
 	if [ "$(git -C "$src" symbolic-ref -q --short HEAD)" != "$branch" ]; then
 		[ -z "$(git -C "$src" status --porcelain --untracked-files=no)" ] || die "$src has local changes"
-		git_podos checkout -q -B "$branch" "$UNKERNEL_COMMIT" || die "$src does not have $UNKERNEL_COMMIT" 2
+		git -C "$src" cat-file -e "$UNKERNEL_COMMIT^{commit}" 2>/dev/null ||
+			git -C "$src" fetch -q --depth 1 origin "$UNKERNEL_COMMIT" || die "cannot fetch $UNKERNEL_COMMIT" 2
+		# The branch gets its name when all patches are on it: a run that
+		# failed in between starts again.
+		rm -rf "$src/.git/rebase-apply"
+		git_podos checkout -q -f --detach "$UNKERNEL_COMMIT" || die "$src does not have $UNKERNEL_COMMIT" 2
 		for p in "$here"/patches/unkernel/*.patch; do
 			[ -e "$p" ] || continue
 			git_podos am -q --committer-date-is-author-date "$p" || die "patch does not apply: $p"
@@ -91,6 +97,7 @@ step_source() {
 			git -C "$ksrc" clean -fdq arch/wasm/configs
 			git -C "$ksrc" branch -D kw-arm64-user >/dev/null 2>&1 || true
 		fi
+		git_podos checkout -q -B "$branch"
 	fi
 	log "source: $(git -C "$src" rev-parse --short HEAD) on $UNKERNEL_COMMIT"
 }
