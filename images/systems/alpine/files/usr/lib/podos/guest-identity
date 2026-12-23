@@ -4,22 +4,33 @@
 #
 #   guest-identity first-boot   each cold boot: a machine id and a name, if they are
 #                               not there or a kill came between them
-#   guest-identity strip        the template: remove what must differ
+#   guest-identity strip        the template: remove what must differ, and leave
+#                               the mark /var/lib/podos/template
+#   guest-identity blank        is all of it gone? What is left goes to the error output
 #   guest-identity new          a copy of the template: a new machine id, boot
-#                               id and host name. sshd makes its own keys
+#                               id and host name. sshd makes its own keys.
+#                               /var/lib/podos/made-id has the id, so a second
+#                               call after a fault goes on with it
 #   guest-identity mac ADDRESS  the address of the Ethernet link
 #
 # The host name is that of the system and six digits of a hash of the machine
 # id. A name that the user chose stays. Exit codes: 0 done, 1 a file could not
-# be written, 64 usage.
+# be written, or the machine is not blank, 2 `new` on a machine that is no copy
+# of a template, 3 the copy has the id of another machine, 64 usage.
 set -eu
+mark=/var/lib/podos/template made=/var/lib/podos/made-id
 system=$(cat /usr/lib/kw-distro 2>/dev/null || echo alpine)
 
 new_id() {
 	id=$(tr -d - </proc/sys/kernel/random/uuid)
 	[ ${#id} = 32 ]
+	# First the note, then the id: an id with no note is that of another machine.
+	mkdir -p /var/lib/podos
+	printf '%s\n' "$id" >$made
 	printf '%s\n' "$id" >/etc/machine-id
 }
+# own: the machine has the id that this program made for it
+own() { [ -s /etc/machine-id ] && [ -s $made ] && [ "$(cat /etc/machine-id)" = "$(cat $made)" ]; }
 set_name() {
 	case $(cat /etc/hostname 2>/dev/null || true) in
 	'' | localhost | "$system" | "$system"-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
@@ -34,16 +45,34 @@ case ${1:-} in
 first-boot)
 	[ -s /etc/machine-id ] || new_id
 	set_name
+	rm -f $mark
 	;;
 strip)
-	rm -f /etc/ssh/ssh_host_* /var/lib/seedrng/*
+	rm -f /etc/ssh/ssh_host_* /var/lib/seedrng/* $made
 	echo "$system" >/etc/hostname
 	hostname "$system"
 	: >/etc/machine-id
+	mkdir -p /var/lib/podos
+	: >$mark
+	;;
+blank)
+	left=
+	[ ! -s /etc/machine-id ] || left="$left machine-id"
+	[ ! -s $made ] || left="$left made-id"
+	[ -e $mark ] || left="$left no-mark"
+	[ "$(cat /etc/hostname)" = "$system" ] && [ "$(hostname)" = "$system" ] || left="$left host-name"
+	for f in /etc/ssh/ssh_host_* /var/lib/seedrng/* /var/lib/dhcp*/* /var/lib/udhcpc/*; do
+		[ ! -s "$f" ] || left="$left $f"
+	done
+	! pidof udhcpc >/dev/null || left="$left udhcpc"
+	logs=$(find /var/log -type f -size +0 | tr "\n" " ")
+	left="$left${logs:+ $logs}"
+	[ -z "$left" ] || { echo "not blank:$left" >&2; exit 1; }
 	;;
 new)
-	# A second call after a fault goes on with the ids of the first one.
-	if [ ! -s /etc/machine-id ]; then
+	if ! own; then
+		[ -e $mark ] || { echo "no copy of a template" >&2; exit 2; }
+		[ ! -s /etc/machine-id ] || { echo "the copy has the id of another machine" >&2; exit 3; }
 		new_id
 		rm -f /run/podos/booted
 	fi
@@ -58,6 +87,7 @@ new)
 	fi
 	: >/run/podos/booted
 	set_name
+	rm -f $mark
 	;;
 mac)
 	# The first Ethernet link; there is no bridge in a template.
@@ -74,7 +104,7 @@ mac)
 	exit 1
 	;;
 *)
-	echo "usage: guest-identity first-boot|strip|new|mac ADDRESS" >&2
+	echo "usage: guest-identity first-boot|strip|blank|new|mac ADDRESS" >&2
 	exit 64
 	;;
 esac
