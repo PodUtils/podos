@@ -20,7 +20,7 @@ ubuntu | arch | alpine) exec "$here/build.sh" "$name" ;;
 debian-features) shift ;;
 *) sed -n '3,12s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac
-[ $# -gt 0 ] || set -- code
+[ $# -gt 0 ] || set -- code containers docker
 out="$PODOS_WORK/out/debian-features-arm64" root="$PODOS_WORK/arm64/root-web.tar"
 "$repo/images/tools/container.sh" arm64 "$repo/images/build.sh" web arm64 roots
 mkdir -p "$out" "$PODOS_WORK/systems/debian"
