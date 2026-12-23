@@ -33,6 +33,19 @@ def prepare(system, tree):
             for name in ("menu", "toolbar"):
                 path = files / "etc/X11/icewm" / name
                 path.write_text(path.read_text().replace("firefox-esr", "firefox"))
+        if system == "arch":
+            unit = files / "usr/lib/systemd/user/web-desktop-x.service"
+            unit.write_text(unit.read_text().replace("/usr/lib/xorg/Xorg", "/usr/lib/Xorg"))
+        if system == "alpine":
+            shutil.rmtree(files / "usr/lib/systemd", ignore_errors=True)
+            shutil.copytree(here / "alpine/desktop", files, dirs_exist_ok=True)
+            for name in ("menu", "toolbar", "preferences"):
+                path = files / "etc/X11/icewm" / name
+                text = path.read_text().replace("l3afpad", "mousepad")
+                text = text.replace("/usr/bin/systemctl --user stop web-desktop.target", "sudo -n /usr/lib/podos/web-desktop stop")
+                path.write_text(text.replace("systemctl --user stop web-desktop.target", "sudo -n /usr/lib/podos/web-desktop stop"))
+        if system in ("alpine", "arch"):
+            shutil.copytree(files / "etc/X11/icewm", files / "etc/icewm", dirs_exist_ok=True)
     if system == "ubuntu" and (tree / "firefox").exists():
         shutil.copyfile(here / system / "firefox.deb.lock", tree / "firefox/debs.ubuntu")
         dest = tree / "firefox/files/etc/apt/preferences.d"

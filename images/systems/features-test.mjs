@@ -28,7 +28,7 @@ let failed = 0;
 const say = (ok, name, detail = "") => { if (!ok) failed++; console.log(`${ok ? "pass" : "FAIL"}  ${name}${ok && !process.env.LONG ? "" : `: ${String(detail).slice(0, 1200)}`}`); };
 async function start() {
 	const dec = new TextDecoder(), t0 = performance.now(); let text = "";
-	const vm = await sdk.createKernel({ worker: true, kernel: bytes, distro: ro(image), disks: [{ kind: "file", path: disk }, ...sel.layers.map((x) => ro(join(dirname(selection), `${x.name}.erofs`)))], memoryMiB: Number(process.env.MEM ?? 768),
+	const vm = await sdk.createKernel({ worker: true, kernel: bytes, ...(has("desktop") ? { gpu: true, display: { width: 1280, height: 720, dpi: 96 } } : {}), distro: ro(image), disks: [{ kind: "file", path: disk }, ...sel.layers.map((x) => ro(join(dirname(selection), `${x.name}.erofs`)))], memoryMiB: Number(process.env.MEM ?? 768),
 		net: { kind: "net", backend: { kind: "direct" } }, cmdline: m.cmdline, consoleSize: { cols: 120, rows: 40 }, log: () => {},
 		onOutput: (b) => { const s = dec.decode(b, { stream: true }); text += s; if (s.includes("\x1b[6n")) vm.write("\x1b[40;120R"); } });
 	const sh = async (c, o = {}) => { for (const end = Date.now() + 120000; ;) { const r = await vm.exec("/bin/sh", ["-c", c], { user: o.user ?? "root", timeout: o.timeout ?? 900000 }).catch((e) => ({ err: e })); if (!r.err) return { ok: r.exitCode === 0, out: r.stdout.trim(), err: r.stderr.trim() }; if (Date.now() > end) throw new Error(`no answer: ${r.err}\n${text.slice(-2000)}`); } };
