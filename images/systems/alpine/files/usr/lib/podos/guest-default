@@ -1,8 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: 0BSD
 # The runlevel `default` (/etc/inittab), then the mark for guest-booted, then the
-# work of the day.
+# work of the day. The terminal has the prompt of the user already, so what the
+# services say, as the DHCP client does, goes to a file.
 mkdir -p /run/podos
-/sbin/openrc default
+exec </dev/null >/run/podos/boot.log 2>&1
+/sbin/openrc -q default
 : >/run/podos/booted-default
 exec /usr/lib/podos/guest maintain </dev/null >/dev/null 2>&1
