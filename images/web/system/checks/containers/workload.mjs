@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: 0BSD
+// Run against one feature and account on a disposable machine.
+const hello = "docker.io/library/hello-world:linux";
+const nginx = "docker.io/library/nginx:1.28-alpine";
+const redis = "docker.io/library/redis:7.4-alpine";
+const long = { timeout: 240000 };
+
+export async function workload({ m, feature, user, disk, pass }) {
+	const engine = feature === "docker" ? "docker" : "podman";
+	const account = user ? "cd @HOME@ && runuser -u @USER@ -- env XDG_RUNTIME_DIR=/run/user/@UID@ " : "";
+	const sh = (script) => m.must(script, long);
+	const run = (command) => sh(account + command);
+	const project = user ? "/home/@USER@/row7" : "/root/row7";
+	const compose = `docker compose -p row7 -f ${project}/compose.yaml`;
+	const port = user ? 18081 : 18080;
+	async function ready() {
+		await m.mustOp("ready");
+		if (user && !await m.until("test -S /run/user/@UID@/bus", 30000)) {
+			throw new Error("the login user's bus did not start");
+		}
+		if (user && engine === "docker") await run("systemctl --user start docker.service");
+	}
+	async function page() {
+		if (!await m.until(`curl -fsS --max-time 2 http://127.0.0.1:${port}/ | grep -qx container-page`, 45000)) {
+			throw new Error(`published port ${port} did not serve the built image`);
+		}
+	}
+	try {
+		await ready();
+		const rootless = engine === "podman"
+			? (await run("podman info --format '{{.Host.Security.Rootless}}'")) === "true"
+			: (await run("docker info --format '{{json .SecurityOptions}}'")).includes("name=rootless");
+		if (rootless !== user) throw new Error("the engine runs with the wrong privileges");
+		pass(user ? "rootless engine" : "system engine");
+		await sh("mkdir -p /run/row7 && mount -o ro /dev/disk/by-label/webpkgs /run/row7");
+		for (const name of ["hello-world", "nginx", "redis"]) await run(`${engine} load -i /run/row7/oci/${name}.tar`);
+		for (const cli of new Set([engine, "docker"])) {
+			const out = await run(`${cli} run --pull=never --rm ${hello}`);
+			if (!out.includes("Hello from Docker!")) throw new Error(out);
+			pass(`${cli} ran hello-world`);
+		}
+		await run(`mkdir -p ${project}`);
+		await sh(`printf '%s\\n' 'FROM ${nginx}' 'COPY index.html /usr/share/nginx/html/index.html' >${project}/Dockerfile
+echo container-page >${project}/index.html
+cat >${project}/compose.yaml <<'YAML'
+services:
+  db:
+    image: ${redis}
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    volumes: ["records:/data"]
+  client:
+    image: ${redis}
+    command: ["sleep", "infinity"]
+volumes:
+  records: {}
+YAML`);
+		await run(`${engine} build -t localhost/row7:check ${project}`);
+		await run(`${engine} run -d --name row7-web -p ${port}:80 localhost/row7:check`);
+		await page();
+		pass("nginx served the built file on the published port");
+		await run(`${compose} up -d --pull never`);
+		const query = `${compose} exec -T client redis-cli -h db`;
+		if (!await m.until(`${account}${query} ping | grep -qx PONG`, 90000)) throw new Error("Redis did not answer by service name");
+		await run(`${query} SET row7 kept | grep -qx OK`);
+		pass("a compose client wrote to Redis by service name");
+		await m.mustOp("suspend");
+		await m.snapshot(disk);
+		m = await m.again({ restore: disk });
+		await m.mustOp("resume");
+		await page();
+		if (await run(`${query} GET row7`) !== "kept") throw new Error("Redis lost the saved value");
+		pass("the web service and database resumed");
+		for (const operation of ["power off", "kill"]) {
+			const value = operation === "power off" ? "before-stop" : "before-kill";
+			if (await run(`${query} SET row7 ${value}`) !== "OK") throw new Error("Redis did not acknowledge the write");
+			if (operation === "power off") await m.powerOff();
+			else await m.kill();
+			m = await m.again();
+			await ready();
+			await run(`${compose} up -d --pull never`);
+			if (!await m.until(`${account}${query} GET row7 | grep -qx ${value}`, 90000)) throw new Error(`the volume lost the value after ${operation}`);
+			await run(`${engine} start row7-web`);
+			await page();
+			pass(`the image and database volume survived ${operation}`);
+		}
+	} finally {
+		await m.kill();
+	}
+}
