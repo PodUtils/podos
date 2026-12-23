@@ -24,6 +24,7 @@ tar -xpf "$below" --numeric-owner --xattrs --xattrs-include='*' -C "$root"
 mount -t proc proc "$root/proc"
 mount --rbind /dev "$root/dev"
 in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" chroot "$root" "$@"; }
+[ -f "$feature/packages.$system" ] || die "no $feature/packages.$system"
 mapfile -t packages < <(grep -v -e '^#' -e '^$' "$feature/packages.$system")
 
 # apt_install: `packages` with apt and the sources in /tmp/sources of the root.

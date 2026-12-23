@@ -17,25 +17,26 @@ pacman_progress() {
 		esac
 	done
 }
-pac() { run pacman_progress sh -c '{ pacman --noconfirm --noprogressbar --color never "$@"; echo $? >/run/podos/packages.pac; } 2>&1 | tee /dev/fd/3; exit "$(cat /run/podos/packages.pac)"' - "$@"; }
+pac() { run words pacman_progress pacman --noconfirm --noprogressbar --color never "$@"; }
 why() {
-	if grep -qi 'no space left\|not enough free disk space' $log; then echo full
-	elif grep -qi 'target not found' $log; then echo name
-	elif grep -qi 'could not resolve\|failed retrieving file\|failed to synchronize\|connection timed out\|could not connect\|failed to connect' $log; then echo network
+	if grep -qi 'no space left\|not enough free disk space' "$log"; then echo full
+	elif grep -qi 'target not found' "$log"; then echo name
+	elif grep -qi 'could not resolve\|failed retrieving file\|failed to synchronize\|connection timed out\|could not connect\|failed to connect' "$log"; then echo network
 	else echo exit; fi
 }
 
 tool_install() {
 	cut=
 	# The lock of a pacman that a cut has ended. What it unpacked is there, and
-	# its database does not know it yet.
+	# its database does not know it yet. Only where packages put their files: a
+	# file of the user anywhere else still stops pacman.
 	if [ -e /var/lib/pacman/db.lck ] && ! pidof pacman >/dev/null; then
 		rm /var/lib/pacman/db.lck
-		cut='--overwrite=*'
+		cut='--overwrite=usr/bin/*,usr/lib/*,usr/share/*,usr/include/*'
 	fi
 	pac -Syu --needed ${cut:+"$cut"} "$@" || fault install "$(why)" 1
 	find /var/cache/pacman/pkg -mindepth 1 -delete
 }
 tool_versions() { pacman -Q "$@" 2>/dev/null | tr ' ' '='; }
 tool_remove() { pac -Rns "$@" || fault remove "$(why)" 1; }
-tool_check() { run cat pacman -Dk || fault depends exit $?; }
+tool_check() { run status cat pacman -Dk || fault depends exit $?; }

@@ -3,7 +3,7 @@
 # guest-packages with apt (Debian, Ubuntu). The rules are those of the setup.
 export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true APT_LISTCHANGES_FRONTEND=none
 
-apt() { run apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 "$@"; }
+apt() { run status apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 "$@"; }
 # KIND:PACKAGE:PERCENT:TEXT. The download is the first 40 of 100.
 apt_progress() {
 	while IFS=: read -r what name part _; do
@@ -14,29 +14,31 @@ apt_progress() {
 	done
 }
 why() {
-	if grep -qi 'no space left\|enough free space' $log; then echo full
-	elif grep -qi 'unable to locate package\|no installation candidate' $log; then echo name
-	elif grep -qi 'could not resolve\|temporary failure\|could not connect\|cannot initiate the connection\|connection timed out\|connection failed\|connection reset\|unable to connect\|unable to fetch\|failed to fetch\|error reading from server' $log; then echo network
+	if grep -qi 'no space left\|enough free space' "$log"; then echo full
+	elif grep -qi 'unable to locate package\|no installation candidate' "$log"; then echo name
+	elif grep -qi 'could not resolve\|temporary failure\|could not connect\|cannot initiate the connection\|connection timed out\|connection failed\|connection reset\|unable to connect\|unable to fetch\|failed to fetch\|error reading from server' "$log"; then echo network
 	else echo exit; fi
 }
 
+# A cut can leave packages that are unpacked and not set up. Without a cut this
+# does nothing.
+repair() {
+	[ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] || return 0
+	run status cat dpkg --configure -a || apt -f install || { rc=$?; fault repair "$(why)" $rc; return 1; }
+}
 tool_install() {
-	# A cut can leave packages that are unpacked and not set up. Without a cut
-	# this does nothing.
-	if [ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ]; then
-		run cat dpkg --configure -a || apt -f install || { rc=$?; fault repair "$(why)" $rc; return; }
-	fi
+	repair || return
 	apt --no-install-recommends install "$@" || {
 		[ "$(why)" != full ] || { fault install full 1; return; }
 		# The lists of the image can be older than the archive.
-		run cat apt-get update || { fault update "$(why)" 1; return; }
+		run status cat apt-get update || { fault update "$(why)" 1; return; }
 		apt --no-install-recommends install "$@" || fault install "$(why)" 1
 	}
 	apt-get clean
 }
 tool_versions() { dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null; }
-tool_remove() { apt --auto-remove purge "$@" || fault remove "$(why)" 1; }
+tool_remove() { repair && { apt --auto-remove purge "$@" || fault remove "$(why)" 1; }; }
 tool_check() {
 	[ -z "$(dpkg --audit 2>&1)" ] || fault audit exit 1
-	run cat apt-get check || fault depends exit $?
+	run status cat apt-get check || fault depends exit $?
 }

@@ -11,9 +11,6 @@ rest  what is still different between UPPER, a root that a real package
       changed files, and a whiteout for each path that UPPER has not. With this
       layer on top, the merged tree is UPPER
 
-Two names of one file stay one file inside a layer. If they are in two layers,
-they are two files with the same content, which no package manager minds.
-
 A whiteout is a character device 0:0, as overlayfs has it. A layer also has
 the directories above its files, and /usr/lib/kw-layer/id-NN with ID and a hash of the
 layer, for the initramfs. `rest` checks its own result: it merges all layers again and
@@ -43,18 +40,22 @@ def key(e):
 
 def read(path):
     """path -> (TarInfo, content or None, file). Each name of a hard link has the
-    content, and the names of one file have the same `file`."""
+    content, and the names of one file have the same `file`: this tar and the
+    first name. Times are whole seconds."""
     out = {}
     with tarfile.open(path) as t:
         for i in t:
             n = i.name = norm(i.name)
+            # These would hide or move files of the layers below.
+            if any(k.startswith((XATTR + "trusted.overlay.", XATTR + "user.overlay.")) for k in i.pax_headers):
+                raise SystemExit(f"layers.py: {path}: {n} has an attribute of overlayfs")
             if i.islnk():
                 target = out[norm(i.linkname)]
                 i = copy.copy(target[0])
                 i.name = n
                 out[n] = (i, *target[1:])
             elif n:
-                out[n] = (i, t.extractfile(i).read() if i.isfile() else None, n)
+                out[n] = (i, t.extractfile(i).read() if i.isfile() else None, (path, n))
     return out
 
 
@@ -76,6 +77,21 @@ def merge(lower, layer):
     return out
 
 
+def groups(tree):
+    """path -> all names of the same file, for each file with more than one."""
+    names = {}
+    for n, e in tree.items():
+        if e[1] is not None:
+            names.setdefault(e[2], set()).add(n)
+    return {n: frozenset(g) for g in names.values() if len(g) > 1 for n in g}
+
+
+def differ(want, have):
+    """The paths of `want` that `have` lacks or has in another way."""
+    a, b = groups(want), groups(have)
+    return [n for n in want if n not in have or key(want[n]) != key(have[n]) or a.get(n) != b.get(n)]
+
+
 def pick(names, tree):
     """The entries `names` of `tree`, with their parents."""
     want = set(names)
@@ -89,9 +105,9 @@ def pick(names, tree):
 def write(path, entries, number, name, tree):
     # The name of a layer has its content in it: the initramfs refuses the
     # changes of a machine that was made with another one.
-    h = hashlib.sha256()
+    h, links = hashlib.sha256(), groups(entries)
     for n in sorted(entries):
-        h.update(repr((n, key(entries[n]))).encode())
+        h.update(repr((n, key(entries[n]), sorted(links.get(n, ())))).encode())
     name = f"{name}-{h.hexdigest()[:16]}"
     label = f"usr/lib/kw-layer/id-{number}"
     epoch = max(int(i.mtime) for i, _, _ in entries.values()) if entries else 0
@@ -138,13 +154,15 @@ def main(argv):
         for p in argv[7:]:
             merged = merge(merged, read(p))
         own = {n for n in merged if n == "usr/lib/kw-layer" or n.startswith("usr/lib/kw-layer/")}
-        names = [n for n in upper if n not in merged or key(upper[n]) != key(merged[n])]
+        names = differ(upper, merged)
         # All names of a changed file with hard links, so that they stay one file.
         files = {upper[n][2] for n in names if upper[n][1] is not None}
         names += [n for n, e in upper.items() if e[1] is not None and e[2] in files]
         entries = pick(set(names), upper)
         for n in sorted(merged):
-            if n not in upper and n not in own and (n.rpartition("/")[0] in upper or "/" not in n):
+            parent = n.rpartition("/")[0]
+            # Below a path that is gone, or no directory any more, nothing shows.
+            if n not in upper and n not in own and (not parent or parent in upper and upper[parent][0].isdir()):
                 i = tarfile.TarInfo(n)
                 i.type, i.mode = tarfile.CHRTYPE, 0
                 entries[n] = (i, None, n)
@@ -154,8 +172,8 @@ def main(argv):
                     p = p.rpartition("/")[0]
         write(out_p, entries, number, name, upper)
         last = merge(merged, read(out_p))
-        bad = [n for n in upper if n not in last or key(upper[n]) != key(last[n])]
-        bad += [n for n in last if n not in upper and not n.startswith("usr/lib/kw-layer")]
+        bad = differ(upper, last)
+        bad += [n for n in last if n not in upper and n != "usr/lib/kw-layer" and not n.startswith("usr/lib/kw-layer/")]
         if bad:
             print(f"layers.py: {len(bad)} paths are not as in {upper_p}: {bad[:10]}", file=sys.stderr)
             return 1

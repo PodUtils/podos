@@ -11,11 +11,11 @@ apk_progress() {
 		line $((${n# } * 100 / of)) "${l%% *}"
 	done
 }
-apk_run() { run apk_progress sh -c '{ apk --no-progress "$@"; echo $? >/run/podos/packages.pac; } 2>&1 | tee /dev/fd/3; exit "$(cat /run/podos/packages.pac)"' - "$@"; }
+apk_run() { run words apk_progress apk --no-progress "$@"; }
 why() {
-	if grep -qi 'no space left' $log; then echo full
-	elif grep -qi 'no such package' $log; then echo name
-	elif grep -qi 'temporary error\|network error\|dns\|could not connect\|connection\|timed out\|unable to fetch\|remote server' $log; then echo network
+	if grep -qi 'no space left' "$log"; then echo full
+	elif grep -qi 'no such package' "$log"; then echo name
+	elif grep -qi 'temporary error\|network error\|dns\|could not connect\|connection\|timed out\|unable to fetch\|remote server' "$log"; then echo network
 	else echo exit; fi
 }
 
@@ -26,5 +26,5 @@ tool_versions() { for p; do apk list --installed "$p" 2>/dev/null | awk -v p="$p
 tool_remove() { apk_run del "$@" || fault remove "$(why)" 1; }
 tool_check() {
 	# Without the indexes of the repositories, which take 4 s to read.
-	run cat apk --repositories-file /dev/null --no-network add --simulate || fault depends exit $?
+	run status cat apk --repositories-file /dev/null --no-network add --simulate || fault depends exit $?
 }

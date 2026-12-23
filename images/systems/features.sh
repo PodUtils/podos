@@ -51,10 +51,32 @@ sorted() {
 		seen="$seen$f "
 		todo="$todo $(field "$f" needs)"
 	done
-	for f in $seen; do n=$(field "$f" layer); [ -n "$n" ] || die "$f has no number (layer in feature.json)"; echo "$n $f"; done | sort -n | cut -d' ' -f2 | paste -sd+ -
+	for f in $seen; do echo "$(field "$f" layer) $f"; done | sort -n | cut -d' ' -f2 | paste -sd+ -
 }
+# numbers: each feature has two digits of its own below 99, and what it needs
+# has a lower number. The initramfs takes nothing else.
+numbers() {
+	local f n x used=' '
+	for f in "$features"/*/; do
+		f=$(basename "$f") n=$(field "$f" layer)
+		case $n in 99 | *[!0-9]*) n='' ;; [0-9][0-9]) ;; *) n='' ;; esac
+		[ -n "$n" ] || die "$f: layer in feature.json must have two digits, below 99" 64
+		case $used in *" $n "*) die "$f: the number $n is taken" 64 ;; esac
+		used="$used$n "
+		for x in $(field "$f" needs); do [ "$(field "$x" layer)" -lt "$n" ] || die "$f needs $x, which has a higher number" 64; done
+	done
+}
+numbers
 # inputs PARENT.tar FEATURE: what the root of a feature depends on
-inputs() { { sha256sum <"$1"; cat "$here/features-in.sh"; (cd "$features/$2" && find . -type f | LC_ALL=C sort | xargs sha256sum); } | sha256sum | cut -c1-64; }
+inputs() {
+	{
+		cat "$1.sum" "$here/features-in.sh" "$repo/images/pin.env" "$repo/images/tools/Dockerfile"
+		for f in system.env features.lock; do [ ! -f "$here/$system/$f" ] || cat "$here/$system/$f"; done
+		tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C "$features/$2" .
+	} | sha256sum | cut -c1-64
+}
+# sum FILE: its hash in FILE.sum, made again when the file is newer
+sum() { [ "$1.sum" -nt "$1" ] || sha256sum <"$1" >"$1.sum"; }
 
 # root SELECTION: make its reference root, from that of the selection without
 # the last feature. Sets $r.
@@ -68,18 +90,34 @@ root() {
 		rm -rf "$w/in" && mkdir -p "$w/in"
 		cp -r "$features/$last" "$w/in/$last"
 		"$repo/images/tools/container.sh" arm64 "$here/features-in.sh" "$system" "$below" "$w/in/$last" "$r"
+		sum "$r"
 		echo "$want" >"$r.inputs"
 	fi
 }
+# layer NAME NN MODE ID UPPER.tar LOWER.tar [LAYER.tar...]: NAME.tar with layers.py, and
+# NAME.erofs from it, when an input has changed.
+layer() {
+	local name=$1 number=$2 f want
+	shift 2
+	want=$({ cat "$here/layers.py"; echo "$number $* $z"; shift 2; for f; do sum "$f"; cat "$f.sum"; done; } | sha256sum | cut -c1-64)
+	[ "$(cat "$w/$name.inputs" 2>/dev/null)" != "$want" ] || [ ! -f "$w/$name.erofs" ] || return 0
+	python3 -I "$here/layers.py" "$1" "$number" "$2" "$3" "$w/$name.tar" "${@:4}"
+	layer_erofs "$name" "$number"
+	echo "$want" >"$w/$name.inputs"
+}
+z="-z${KW_EROFS_COMPRESS:-zstd,level=15} ${KW_EROFS_OPTS:--C131072 -Efragments}"
 layer_erofs() { # layer_erofs NAME NN
 	local id
 	id=$(sha256sum <"$w/$1.tar" | cut -c1-32)
+	rm -f "$w/$1.erofs"
+	# shellcheck disable=SC2086 # options
 	"$PODOS_WORK/kwroot/unkernel/vendor/toolchain/erofs-utils/bin/mkfs.erofs" --quiet --tar=f -L "kwlayer-$2" \
 		-U "${id:0:8}-${id:8:4}-4${id:13:3}-8${id:17:3}-${id:20:12}" -T "$SOURCE_DATE_EPOCH" --mkfs-time --preserve-mtime \
-		"-z${KW_EROFS_COMPRESS:-zstd,level=15}" ${KW_EROFS_OPTS:--C131072 -Efragments} "$w/$1.erofs" "$w/$1.tar"
+		$z "$w/$1.erofs" "$w/$1.tar"
 	log "$system: $1.erofs, $(($(stat -c %s "$w/$1.erofs") >> 10)) KiB"
 }
 
+sum "$base"
 for s in "$@"; do
 	all=$(sorted "$s")
 	layers=() names=()
@@ -89,15 +127,13 @@ for s in "$@"; do
 		own=$(sorted "$f") under=$base
 		root "$own"; upper=$r
 		[ "$own" = "$f" ] || { root "${own%+*}"; under=$r; }
-		if [ "$upper" -nt "$w/$f.erofs" ] || [ ! -f "$w/$f.erofs" ]; then
-			python3 -I "$here/layers.py" new "$(field "$f" layer)" "$system-$f" "$upper" "$w/$f.tar" "$under"
-			layer_erofs "$f" "$(field "$f" layer)"
-		fi
+		layer "$f" "$(field "$f" layer)" new "$system-$f" "$upper" "$under"
 		layers+=("$w/$f.tar") names+=("$f")
 	done
 	root "$all"
-	python3 -I "$here/layers.py" rest 99 "$system-$all" "$r" "$w/$all.select.tar" "$base" "${layers[@]}"
-	layer_erofs "$all.select" 99
+	layer "$all.select" 99 rest "$system-$all" "$r" "$base" "${layers[@]}"
+	log "$system: $all: the mounted files against the reference"
+	"$repo/images/systems/layers-mount.sh" "$r" "$w" "$all.select" "${names[@]}" "$base"
 	python3 -I - "$w" "$system" "$all" "${names[@]}" "$all.select" <<'PY'
 import hashlib, json, os, sys
 w, system, name, *layers = sys.argv[1:]

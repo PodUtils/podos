@@ -27,12 +27,15 @@ usage() {
 # now: hundredths of a second since the start of the kernel, with no process
 now() {
 	read -r t _ </proc/uptime
-	t=${t%.*}${t#*.}
+	t=$((${t%.*} * 100 + 1${t#*.} - 100))
 }
 now
 begin=$t
+# Each call has its own files: two can run at the same time.
 mkdir -p /run/podos
-log=/run/podos/packages.log
+run=$(mktemp -d /run/podos/packages.XXXXXX) || exit 1
+trap 'rm -rf "$run"' EXIT
+log=$run/log
 faults='' more=''
 export LC_ALL=C
 
@@ -48,7 +51,8 @@ result() {
 }
 names() {
 	[ $# -gt 0 ] || usage
-	for n; do case $n in '' | -* | *[!A-Za-z0-9.+:_@/-]*) usage ;; esac; done
+	# apt removes NAME for "NAME-", and takes a path as a file.
+	for n; do case $n in '' | -* | *- | *[!A-Za-z0-9.+:_@-]*) usage ;; esac; done
 }
 # line AT WHAT: say how far it is, once for each step
 line() {
@@ -57,23 +61,38 @@ line() {
 	last="$1 $2"
 }
 
-# run FILTER COMMAND...: run a package tool. Its words go to the error output and
-# to $log; the function FILTER of packages-tool reads them (or the descriptor 3 of
-# the tool) and calls `line`.
+# run KIND FILTER COMMAND...: run a package tool. Its words go to the error output
+# and to $log, for why(). The function FILTER of packages-tool reads its progress
+# and calls `line`: from the descriptor 3 of the tool (KIND status) or from its
+# words (KIND words).
+# A program that the tool has started can keep the pipes open after the end of the
+# tool. So a line of ours ends the readers, not the end of a pipe.
+end=---end-of-the-package-tool---
 run() {
-	filter=$1
-	shift
-	: >$log
-	rm -f $log.fifo $log.rc
-	mkfifo $log.fifo
-	tee $log <$log.fifo >&2 &
-	words=$!
-	{ "$@" 3>&1 >$log.fifo 2>&1; echo $? >$log.rc; } | $filter
-	# All words are in $log now, for why().
-	wait $words
-	read -r rc <$log.rc
+	kind=$1 filter=$2
+	shift 2
+	: >"$log"
+	rm -f "$run/words"
+	mkfifo "$run/words"
+	case $kind in
+	words) words <"$run/words" | $filter & filter=cat ;;
+	*) words <"$run/words" >/dev/null & ;;
+	esac
+	reader=$!
+	{ "$@" 3>&1 >"$run/words" 2>&1; echo $? >"$run/rc"; echo "$end"; echo "$end" >"$run/words"; } | until_end | $filter
+	wait $reader
+	read -r rc <"$run/rc"
 	return "$rc"
 }
+until_end() { while IFS= read -r l && [ "$l" != "$end" ]; do printf '%s\n' "$l"; done; }
+words() {
+	until_end | while IFS= read -r l; do
+		printf '%s\n' "$l"
+		printf '%s\n' "$l" >&2
+		printf '%s\n' "$l" >>"$log"
+	done
+}
+
 # as_user COMMAND...: as the user of the console, with their home. The su of
 # util-linux and that of busybox take these words.
 as_user() {
@@ -91,6 +110,7 @@ install)
 	[ -z "$faults" ] || result
 	list=
 	for p in $(tool_versions "$@"); do list="$list${list:+,}\"$p\""; done
+	[ -n "$list" ] || fault versions exit 1
 	more=",\"packages\":[$list]"
 	sync
 	;;
