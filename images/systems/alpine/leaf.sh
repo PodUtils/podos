@@ -38,17 +38,25 @@ sed -i -E "s/^($WEB_USER:\*:)[0-9]*/\1$((SOURCE_DATE_EPOCH / 86400))/" "$root/et
 rc() { in_root rc-update -q add "$1" "$2"; }
 rc devfs sysinit
 rc dmesg sysinit
-rc mdev sysinit
+rc mdevd sysinit
+rc mdevd-init sysinit
 rc cgroups sysinit
 rc sysctl boot
 rc guest boot
 rc hostname boot
 rc bootmisc boot
 rc syslog boot
-rc networking boot
+rc networking default
 rc killprocs shutdown
 rc savecache shutdown
+# The dependencies of the services, as savecache would store them at the first
+# power off: without them the first boot takes 3 s more.
 in_root rc-update --update
+install -d -m 755 "$root/var/cache/rc"
+for f in deptree depconfig; do
+	[ -s "$root/run/openrc/$f" ] || die "rc-update made no $f"
+	cp "$root/run/openrc/$f" "$root/var/cache/rc/"
+done
 
 # --- repositories ---------------------------------------------------------------
 # Plain HTTP: apk checks the signature of each index and package, and a TLS

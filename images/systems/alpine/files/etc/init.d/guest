@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: 0BSD
 description="The guest side of the page: a name at the first boot, the limit of the disk"
 depend() {
-	need localmount
-	before hostname syslog networking
+	# The host sets the clock of the kernel, so no service reads a clock of
+	# the hardware (hwclock would, and there is none).
+	provide clock
+	before hostname sysctl bootmisc syslog
 	keyword -prefix
 }
 start() {

@@ -4,6 +4,8 @@
 alpine-base
 openrc
 busybox-openrc
+mdevd
+mdevd-openrc
 sudo
 ca-certificates
 curl

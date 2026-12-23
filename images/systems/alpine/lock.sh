@@ -20,9 +20,13 @@ trap 'rm -r "${t:?}"' EXIT
 tar -xzf "$(fetch "$APK_URL" "$APK_SHA256")" -C "$t" sbin/apk.static 2>/dev/null
 tar -xzf "$(fetch "$ALPINE_ROOTFS_URL" "$ALPINE_ROOTFS_SHA256")" -C "$t" ./usr/share/apk/keys
 mapfile -t want < <(grep -v -e '^#' -e '^$' "$here/packages.list")
-"$t/sbin/apk.static" --arch aarch64 --root "$t/root" --initdb --keys-dir "$t/usr/share/apk/keys/aarch64" \
-	-X "$ALPINE_MIRROR/main" -X "$ALPINE_MIRROR/community" fetch --quiet --simulate --url --recursive "${want[@]}" |
-	LC_ALL=C sort >"$t/urls"
+apk() {
+	"$t/sbin/apk.static" --arch aarch64 --root "$t/root" --keys-dir "$t/usr/share/apk/keys/aarch64" \
+		-X "$ALPINE_MIRROR/main" -X "$ALPINE_MIRROR/community" "$@"
+}
+apk add --quiet --initdb --usermode
+# With --quiet it prints no address.
+apk fetch --simulate --url --recursive "${want[@]}" | grep '^https\?:' | LC_ALL=C sort >"$t/urls"
 [ -s "$t/urls" ] || die "apk names no package"
 while read -r url; do
 	f="$cache/${url##*/}"
