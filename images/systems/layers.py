@@ -103,6 +103,10 @@ def pick(names, tree):
 
 
 def write(path, entries, number, name, tree):
+    # Without an entry for the root, mkfs.erofs gives it the owner and the mode
+    # of some directory of the build host.
+    if "." in tree:
+        entries.setdefault(".", tree["."])
     # The name of a layer has its content in it: the initramfs refuses the
     # changes of a machine that was made with another one.
     h, links = hashlib.sha256(), groups(entries)
