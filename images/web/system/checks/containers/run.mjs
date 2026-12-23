@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Machine } from "../../lib/machine.mjs";
 import { PACKAGES } from "../debian/11-containers.mjs";
-import { workload } from "./workload.mjs";
+import { powerOff, workload } from "./workload.mjs";
 
 const [src, bundle, image, packagesDisk, feature, account, runtime = "node"] = process.argv.slice(2);
 if (!["containers", "docker"].includes(feature) || !["root", "user"].includes(account) || !["node", "chromium"].includes(runtime)) {
@@ -42,7 +42,7 @@ try {
 	}
 	await install("hook.sh", "/tmp/feature-hook");
 	await m.must("bash /tmp/feature-hook /");
-	await m.powerOff();
+	await powerOff(m);
 	const cold = await m.again();
 	await cold.mustOp("ready");
 	await cold.must("! pgrep -x dockerd && ! pgrep -x containerd && ! pgrep -x podman");

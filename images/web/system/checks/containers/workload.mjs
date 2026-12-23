@@ -5,6 +5,13 @@ const nginx = "docker.io/library/nginx:1.28-alpine";
 const redis = "docker.io/library/redis:7.4-alpine";
 const long = { timeout: 240000 };
 
+export async function powerOff(m) {
+	await m.mustOp("stop");
+	const exit = await m.port.exited(90000);
+	if (!exit) throw new Error(`guest stop timed out\n${(await m.console()).slice(-1200)}`);
+	if (exit !== "halt") throw new Error(`guest stop ended with ${exit}`);
+}
+
 export async function workload({ m, feature, user, disk, pass }) {
 	const engine = feature === "docker" ? "docker" : "podman";
 	const account = user ? "cd @HOME@ && runuser -u @USER@ -- env XDG_RUNTIME_DIR=/run/user/@UID@ " : "";
@@ -55,6 +62,12 @@ volumes:
   records: {}
 YAML`);
 		await run(`${engine} build -t localhost/row7:check ${project}`);
+		if (engine === "podman") {
+			await run(`docker build -t localhost/row7:api ${project}`);
+			const content = await run("podman run --pull=never --rm --entrypoint cat localhost/row7:api /usr/share/nginx/html/index.html");
+			if (content !== "container-page") throw new Error("the Docker CLI build has the wrong content");
+			pass("Podman ran the image built with the Docker CLI");
+		}
 		await run(`${engine} run -d --name row7-web -p ${port}:80 localhost/row7:check`);
 		await page();
 		pass("nginx served the built file on the published port");
@@ -62,6 +75,10 @@ YAML`);
 		const query = `${compose} exec -T client redis-cli -h db`;
 		if (!await m.until(`${account}${query} ping | grep -qx PONG`, 90000)) throw new Error("Redis did not answer by service name");
 		await run(`${query} SET row7 kept | grep -qx OK`);
+		if (engine === "podman") {
+			const value = await run(`podman compose -p row7 -f ${project}/compose.yaml exec -T client redis-cli -h db GET row7`);
+			if (value !== "kept") throw new Error("Podman Compose could not read the Docker Compose project");
+		}
 		pass("a compose client wrote to Redis by service name");
 		await m.mustOp("suspend");
 		await m.snapshot(disk);
@@ -73,7 +90,7 @@ YAML`);
 		for (const operation of ["power off", "kill"]) {
 			const value = operation === "power off" ? "before-stop" : "before-kill";
 			if (await run(`${query} SET row7 ${value}`) !== "OK") throw new Error("Redis did not acknowledge the write");
-			if (operation === "power off") await m.powerOff();
+			if (operation === "power off") await powerOff(m);
 			else await m.kill();
 			m = await m.again();
 			await ready();
