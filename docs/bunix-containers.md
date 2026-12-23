@@ -81,3 +81,22 @@ Each median uses five boots, alternating between the two builds.
 Both builds ran on a shared machine. The timing ranges overlap. These
 measurements give the joint cost of the three groups. They do not assign
 a size or a time to a single option.
+
+## Published ports
+
+Run `/usr/lib/podos/guest --limit 30 container-ports` as root in the
+Debian guest. A successful response has `ok: true` and a `ports` array.
+An empty array means the query found no published ports. On failure,
+check the fault in the response and retry discovery.
+
+Each record gives the engine, the account UID, the guest address and
+port, the transport protocol, and the port inside the container. For
+example, rootless Podman published nginx with this record:
+
+```json
+{"engine":"podman","uid":1000,"address":"0.0.0.0","port":18081,"protocol":"tcp","containerPort":80}
+```
+
+Docker can report two records for one port when both IP families bind it.
+The guest checks for engine processes before it calls the native CLI.
+Podman can publish a port through NAT without a guest listening socket.
