@@ -52,7 +52,8 @@ case "$image" in
 agent-box) leaves="agent" below=build ;;
 agent-box-dev) leaves="agent dev" below=agent-box ;;
 host) leaves="host" below=build user="" ;;
-web) stack="base" leaves="web" below=base user="$(. "$here/web/settings.env" && echo "$WEB_USER")" ;;
+web) stack="base" leaves="web" below=base user="$(. "$here/web/settings.env" && echo "$WEB_USER")"
+	components="$(. "$here/web/settings.env" && echo "$WEB_COMPONENTS")" ;;
 esac
 w="$work/$arch"
 out="${OUT:-$work/out/$image-$arch}"
@@ -69,7 +70,7 @@ hook="$here/hooks/customize.sh"
 # mmdebstrap_root OUT LAYER...: a root tar with the packages and the hooks
 # of each LAYER, in order.
 mmdebstrap_root() {
-	local outtar="$1" inc="" l p
+	local outtar="$1" inc="" parts=main l p
 	shift
 	local hooks=()
 	for l in "$@"; do
@@ -80,7 +81,7 @@ mmdebstrap_root() {
 		build) hooks+=(--customize-hook="\"$hook\" build \"\$1\" \"$rust\" $triple") ;;
 		agent) hooks+=(--customize-hook="\"$hook\" agent \"\$1\"") ;;
 		host) hooks+=(--customize-hook="\"$hook\" host \"\$1\" \"$podssh\"") ;;
-		web) hooks+=(--customize-hook="\"$hook\" web \"\$1\"") ;;
+		web) hooks+=(--customize-hook="\"$hook\" web \"\$1\"") parts="$components" ;;
 		dev) hooks+=(--customize-hook="\"$hook\" dev \"\$1\" \"$devin\" $triple $RUST_VERSION \"$RUST_MUSL_TARGETS\"") ;;
 		esac
 	done
@@ -89,9 +90,9 @@ mmdebstrap_root() {
 		--keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
 		--aptopt='Acquire::Check-Valid-Until "false"' --skip=output/dev --skip=cleanup/apt/lists \
 		"${hooks[@]}" "$DEBIAN_SUITE" "$outtar.tmp.tar" \
-		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE main" \
-		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates main" \
-		"deb [check-valid-until=no] $snap/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security main" \
+		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE $parts" \
+		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates $parts" \
+		"deb [check-valid-until=no] $snap/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security $parts" \
 		>"$outtar.log" 2>&1 || { tail -n 30 "$outtar.log" >&2; die "mmdebstrap failed ($*)"; }
 	mv "$outtar.tmp.tar" "$outtar"
 }

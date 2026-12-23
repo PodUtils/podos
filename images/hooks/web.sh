@@ -73,13 +73,13 @@ cat >"$root/etc/apt/sources.list.d/debian.sources" <<SOURCES
 Types: deb
 URIs: http://deb.debian.org/debian
 Suites: $DEBIAN_SUITE $DEBIAN_SUITE-updates
-Components: main
+Components: $WEB_COMPONENTS
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 
 Types: deb
 URIs: http://deb.debian.org/debian-security
 Suites: $DEBIAN_SUITE-security
-Components: main
+Components: $WEB_COMPONENTS
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 SOURCES
 lists="$root/var/lib/apt/lists"
