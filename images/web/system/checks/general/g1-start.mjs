@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: 0BSD
+// General check 1: the machine starts, says that it is ready, and gives a
+// shell on the console. The general checks know no program of the system but
+// a POSIX shell and what the descriptor of the image names: each system for
+// the page must pass them.
+export default {
+	title: "start: the guest says that it is ready, and the console has a shell of the user",
+	async run({ t, cfg, host, Machine }) {
+		const m = await Machine.start(host, { disk: "g-start" });
+		const r = await m.ready();
+		t.ok("the operation ready ends well", r.ok, JSON.stringify(r));
+		t.ok("its result says what really started", r.kernel === (await m.must("uname -r", { shell: "sh" })) && r.cpus === cfg.cpus && r.memoryMiB > cfg.mem * 0.8 && r.memoryMiB <= cfg.mem, JSON.stringify(r));
+		t.info("from the start to that answer", `${m.ready_ms} ms`);
+		const text = await m.type("echo u-$(id -u) a-$((40 + 2))", /u-\d+ a-42/, 60000);
+		t.ok("the console answers as the user of the descriptor", text !== null && text.includes(`u-${cfg.machine.user.uid} a-42`), (await m.console()).slice(-400));
+		t.ok("the clock is that of the host", Math.abs(Number(await m.must("date +%s", { shell: "sh" })) - Date.now() / 1000) < 3);
+		t.ok("the user can become root", (await m.sh("sudo -n id -u", { shell: "sh", user: "@USER@" })).out === "0");
+		await m.must("sleep 600 >/dev/null 2>&1 & p=$!; sleep 1; kill -STOP $p", { shell: "sh" });
+		const [mem, stopped, drop, other] = (await m.must(`printf 'm\\ns\\nd\\nx\\n' | ${cfg.machine.agent.path} serve`, { shell: "sh" })).split("\n").map((x) => JSON.parse(x));
+		t.ok("serve: m gives the memory in bytes", mem.total > cfg.mem * 0.8 * 1048576 && mem.available > 0 && mem.available < mem.total && ["free", "cached", "shmem", "swapTotal", "swapFree"].every((k) => mem[k] >= 0), JSON.stringify(mem));
+		t.ok("serve: s names a stopped program, d drops the cache, another word is refused", stopped.stopped.some((p) => p.name === "sleep" && p.pid > 1) && drop.ok && !other.ok, JSON.stringify([stopped, drop, other]));
+		const s = await m.op("stop");
+		const kind = await m.port.exited(90000);
+		t.ok("the operation stop ends the machine", s.ok && kind !== null, `${JSON.stringify(s)} ${kind}`);
+		if (kind === null) await m.kill();
+	},
+};

@@ -1,15 +1,25 @@
 # The system checks of the image web
 
-The proof that the web system is a real systemd: 13 checks on a booted
-machine, the same in Node and in Chromium, against any kernel bundle and
-image. bunix (`PodUtils/bunix`) runs the same checks on its page.
+Checks on a booted machine, the same in Node and in Chromium, against any
+kernel bundle and image. bunix (`PodUtils/bunix`) runs the same checks on its
+page. The descriptor of the image (`web-arm64.kwroot.json`) says which parts
+it must pass, and gives the account, the console and the guest program:
+
+| Part | Checks | For |
+| --- | --- | --- |
+| `general` | g1 to g6: start and stop, disk, network, save and resume, identity, a limit for the disk | each system. It needs a POSIX shell, `ip` and the guest program, and knows no systemd |
+| `systemd` | 1 to 10 and 13 | each system with systemd: the proof that it is a real one |
+| `debian` | 11, 12, 14, 15: containers, apt, an upgrade of an old machine, a full disk | Debian and its relatives |
+
+A script of a check has the words `@USER@`, `@UID@`, `@HOME@` and
+`@CONSOLE@`; `lib/machine.mjs` fills them in.
 
 ```sh
 . images/web/system/env.sh; web_env .work/web           # the pinned node, and SRC
 images/web/system/packages.sh arm64 .work/images/arm64/root-web.tar webpkgs.ext4   # once: the package disk
 images/web/system/run.mjs --list
 images/web/system/run.mjs --src SRC --bundle unkernel.wasm --image web-arm64.kwroot.erofs \
-    --packages webpkgs.ext4 --golden golden/ [--cpus 2] [--only 6,7] [--json out.json]
+    --packages webpkgs.ext4 --golden golden/golden.json [--cpus 2] [--parts general] [--only g4,6] [--json out.json]
 CHROMIUM=/path/to/chrome images/web/system/run.mjs --host chromium ...
 ```
 
@@ -19,7 +29,7 @@ The Chromium host needs no bundler: `lib/server.mjs` strips the types of the
 SDK. Each machine has a tab of its own, its disk is in OPFS, and a killed
 machine is a closed tab. The network of a page has no server behind it: the
 lease, the DNS answers and the loopback work, and the packages of the checks
-11 and 12 come from the package disk.
+11, 12, 14 and 15 come from the package disk.
 
 ## States
 

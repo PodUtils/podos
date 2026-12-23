@@ -2,9 +2,13 @@
 // Check 10: udev, networkd and resolved.
 export default {
 	title: "devices and network: udev, a USB plug, a HID device, networkd, resolved",
-	async run({ t, shared }) {
+	async run({ t, cfg, shared }) {
 		const m = await shared();
-		t.ok("udev has made the device units of the disks, and the links by label", (await m.sh("systemctl is-active dev-wda.device dev-wdb.device 'dev-disk-by\\x2dlabel-kwdata.device' && test /dev/disk/by-label/kwdata -ef /dev/wdb")).ok, (await m.sh("ls -l /dev/disk/by-label; udevadm info /dev/wdb")).out);
+		// The host may give the disks in another order: only the role counts.
+		const disks = await m.sh(`for r in base changes; do d=$(readlink -f /dev/disk/by-role/$r); systemctl is-active "dev-$(basename $d).device" "$(systemd-escape -p --suffix=device /dev/disk/by-role/$r)"; blkid -o value -s LABEL $d; done; findmnt -no SOURCE /data; readlink -f /dev/disk/by-role/changes`);
+		const [a1, a2, base, c1, c2, changes, mounted, dev] = disks.out.split("\n");
+		const roles = cfg.machine.disks;
+		t.ok("udev has made the units and the links of the disks by role", [a1, a2, c1, c2].every((x) => x === "active") && base === roles.base.label && changes === roles.changes.label && mounted === dev, `${disks.out}\n${(await m.sh("ls -l /dev/disk/*; cat /proc/partitions")).out}`);
 		await m.must("systemd-run -q --unit=t10-mon -p StandardOutput=file:/run/t10-mon udevadm monitor --udev --subsystem-match=usb --subsystem-match=hidraw --subsystem-match=input");
 		await m.until("grep -q 'will print' /run/t10-mon", 15000);
 		await m.port.usbPlug();

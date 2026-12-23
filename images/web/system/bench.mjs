@@ -5,7 +5,7 @@
 //
 //   images/web/system/bench.mjs --src DIR --bundle FILE --image FILE [OPTION...]
 //
-//   --host node|chromium, --cpus N, --mem MiB, --cmdline FILE   as run.mjs
+//   --host node|chromium, --cpus N, --mem MiB, --machine JSON, --cmdline FILE   as run.mjs
 //   --append TEXT    add to the kernel command line
 //   --compare TEXT   boot each kind a second time with TEXT on the command
 //                    line, in turns with the first
@@ -13,8 +13,8 @@
 //   --rest S         seconds of rest before the memory is read (default 5)
 //   --runs N         boots of each kind (default 5)
 //   --kinds LIST     first,later,golden (default first,later); golden is a
-//                    start from the golden snapshot in --golden DIR, and its
-//                    `running` includes the new identity (web-snapshot new)
+//                    start from the golden snapshot --golden JSON, and its
+//                    `running` includes the new identity (guest identity)
 //   --insns FILE     the static program of insns.c: count user instructions
 //   --json FILE      write each run
 //
@@ -25,8 +25,9 @@
 // HTTP cache. Hold the lock of the host for timed runs.
 // Exit codes: 0 done, 1 a boot failed, 64 usage.
 import { createHash } from "node:crypto";
-import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
+import { goldenFiles } from "./lib/files.mjs";
 import path from "node:path";
 import { Machine } from "./lib/machine.mjs";
 
@@ -37,20 +38,21 @@ if (!opt.src || !opt.bundle || !opt.image) {
 	console.error("usage: bench.mjs --src DIR --bundle FILE --image FILE [--host node|chromium] [--runs N] [--kinds first,later,golden]");
 	process.exit(64);
 }
-opt.cmdline ??= opt.image.replace(/\.erofs$/, ".cmdline");
+const machine = JSON.parse(readFileSync(opt.machine ?? opt.image.replace(/\.erofs$/, ".json"), "utf8"));
 const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image),
 	workdir: mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "web-bench-")),
-	cmdline: existsSync(opt.cmdline) ? readFileSync(opt.cmdline, "utf8").trim() : "console=hvc0 rdinit=/init",
-	cpus: Number(opt.cpus), mem: Number(opt.mem), golden: opt.golden && path.resolve(opt.golden),
+	machine, cmdline: opt.cmdline ? readFileSync(opt.cmdline, "utf8").trim() : machine.cmdline,
+	cpus: Number(opt.cpus), mem: Number(opt.mem), golden: opt.golden && goldenFiles(opt.golden),
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
 const host = await (await import(`./lib/${opt.host}.mjs`))[`${opt.host}Host`](cfg);
+host.machine = machine;
 const insns = opt.insns ? readFileSync(opt.insns).toString("base64") : null;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function measure(m, golden) {
-	if (golden) await m.must("/usr/lib/podos/web-snapshot new");
+	if (golden) await m.mustOp("identity");
 	const ready = Math.round(performance.now() - m.started);
 	const row = { state: await m.booted(), running: golden ? ready : m.ready_ms };
 	for (let i = 0; i < 100 && (await m.port.marks()).prompt === null; i++) await sleep(100);

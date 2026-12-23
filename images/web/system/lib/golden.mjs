@@ -6,8 +6,8 @@
 // takes the place of the old one. Never do this for a disk that a guest has
 // written: the check of the generation is what protects its data.
 export function bindGolden(snapshot, state) {
-	const i = snapshot.disks.findIndex((d) => d.name === "golden");
-	if (i < 0) throw new Error("the snapshot has no disk of golden.mjs");
+	const i = snapshot.disks.findIndex((d) => d.name === "changes");
+	if (i < 0) throw new Error("the snapshot has no disk with the role changes");
 	const disks = [...snapshot.disks];
 	disks[i] = { name: state.name, identity: state.identity, gen: state.gen, ...(state.stamp === undefined ? {} : { stamp: state.stamp }) };
 	return { ...snapshot, disks };

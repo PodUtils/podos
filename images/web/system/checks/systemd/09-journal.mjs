@@ -8,7 +8,7 @@ export default {
 		const a = await Machine.start(host, { disk: "journal" });
 		await a.booted();
 		const id = await a.must("cat /etc/machine-id");
-		await a.must("logger -t t9 first-$(( 6 * 7 )); echo kept >/home/user/t9; sync");
+		await a.must("logger -t t9 first-$(( 6 * 7 )); echo kept >@HOME@/t9; sync");
 		t.ok("the journal is on the disk", (await a.sh("ls /var/log/journal/$(cat /etc/machine-id)/system.journal")).ok);
 		await a.powerOff();
 		const b = await a.again();
@@ -27,7 +27,7 @@ export default {
 		const c = await b.again();
 		t.ok("the boot after a kill reaches running", (await c.booted()) === "running", (await c.sh("systemctl --failed --no-legend; journalctl -b -p err --no-pager | tail")).out);
 		t.ok("an entry of 8 s before the kill is there", (await c.sh("journalctl -b -1 -t t9 -o cat --no-pager")).out.includes("second-42"), (await c.sh("journalctl --list-boots --no-pager; journalctl -b 0 -u systemd-journald --no-pager")).out);
-		t.ok("a file of the user is there", (await c.sh("cat /home/user/t9")).out === "kept");
+		t.ok("a file of the user is there", (await c.sh("cat @HOME@/t9")).out === "kept");
 		// Of the file that journald writes to, --verify sees a half-written
 		// entry now and then. After the rotation each entry up to here is in a
 		// file that nothing writes to, and those must all pass.

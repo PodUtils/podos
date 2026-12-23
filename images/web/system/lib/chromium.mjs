@@ -42,7 +42,7 @@ export async function chromiumHost(cfg) {
 	const exe = process.env.CHROMIUM;
 	if (!exe || !existsSync(exe)) throw new Error("set CHROMIUM to the browser");
 	const server = await serve(cfg.src, { "/unkernel.wasm": cfg.bundle, "/image.erofs": cfg.image, ...(cfg.packages ? { "/packages.ext4": cfg.packages } : {}),
-		...(cfg.golden ? { "/golden/golden.snap.gz": path.join(cfg.golden, "golden.snap.gz"), "/golden/golden.disk.gz": path.join(cfg.golden, "golden.disk.gz") } : {}) });
+		...(cfg.golden ? { "/golden/golden.snap.gz": cfg.golden.snapshot, "/golden/golden.disk.gz": cfg.golden.disk } : {}) });
 	const profile = path.join(cfg.workdir, "profile");
 	mkdirSync(profile, { recursive: true });
 	const child = spawn(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",

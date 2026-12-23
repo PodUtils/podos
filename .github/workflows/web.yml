@@ -48,7 +48,9 @@ jobs:
           web_env "$RUNNER_TEMP/web"
           mkdir web
           node images/web/golden.mjs --src "$SRC" --bundle dl/unkernel/unkernel.wasm \
-            --image dl/image/web-arm64.kwroot.erofs --out web
+            --image dl/image/web-arm64.kwroot.erofs --out web --name web-golden
+          python3 -I images/web/describe.py web/web-set.json dl/unkernel/unkernel-artifact.json \
+            dl/image/web-arm64.kwroot.json web/web-golden.json
       - name: The system checks
         run: |
           set -eu
@@ -58,14 +60,9 @@ jobs:
           PODOS_WORK="$RUNNER_TEMP/web/images" images/web/system/packages.sh arm64 \
             "$RUNNER_TEMP/web/root/var/lib/dpkg/status" "$RUNNER_TEMP/web/webpkgs.ext4"
           set -- --src "$SRC" --bundle dl/unkernel/unkernel.wasm --image dl/image/web-arm64.kwroot.erofs \
-            --packages "$RUNNER_TEMP/web/webpkgs.ext4" --golden web
-          node images/web/system/run.mjs "$@" --json web/checks-node.json
-          CHROMIUM="$(command -v google-chrome)" node images/web/system/run.mjs "$@" --host chromium --json web/checks-chromium.json
-      - name: Names of the assets
-        run: |
-          set -eu
-          cd web
-          for f in *; do mv "$f" "web-$f"; done
+            --packages "$RUNNER_TEMP/web/webpkgs.ext4" --golden web/web-golden.json
+          node images/web/system/run.mjs "$@" --json web/web-checks-node.json
+          CHROMIUM="$(command -v google-chrome)" node images/web/system/run.mjs "$@" --host chromium --json web/web-checks-chromium.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web

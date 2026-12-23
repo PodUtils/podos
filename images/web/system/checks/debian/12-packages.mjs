@@ -2,10 +2,23 @@
 // Check 12: apt installs a package with a service, and PID 1 can replace
 // itself.
 import { PACKAGES } from "./11-containers.mjs";
+
+/** The systemd of the image is that of the packages, and podos finds no fault. */
+async function stock(t, m) {
+	// dpkg -V compares each file with the package; a line ending in " c FILE"
+	// is a configuration file, which a user may change.
+	const changed = await m.must("dpkg -V systemd systemd-sysv libsystemd0 libsystemd-shared udev dbus libpam-systemd systemd-resolved | grep -v ' c /etc/' || true");
+	t.ok("the files of systemd are those of the packages of Debian", changed === "", changed);
+	const v = JSON.parse(await m.must("/usr/lib/podos/verify"));
+	t.ok("podos verify: no failed unit or mount, no ordering cycle, /dev/pts works",
+		v.rung.failed_units === "" && v.rung.failed_mounts === 0 && v.rung.cycles === 0 && v.rung.devpts === true, JSON.stringify(v.rung));
+}
+
 export default {
 	title: "packages: apt install enables and starts a service, then daemon-reexec",
 	async run({ t, cfg, shared, host, Machine }) {
 		const m0 = await shared();
+		await stock(t, m0);
 		t.ok("the package lists are in the image: apt-cache finds a package with no update", (await m0.sh("apt-cache policy nginx | grep -q 'Candidate: [0-9]'")).ok);
 		if (!cfg.packages) throw new Error("this check needs --packages (images/web/system/packages.sh)");
 		const m = await Machine.start(host, { disk: "packages", packages: true });

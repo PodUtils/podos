@@ -20,9 +20,15 @@ export class Machine {
 		return m;
 	}
 
+	/** The words of the descriptor in a script: @USER@, @UID@, @HOME@, @CONSOLE@. */
+	words(text) {
+		const { user, console: tty } = this.host.machine;
+		return text.replaceAll("@USER@", user.name).replaceAll("@UID@", user.uid).replaceAll("@HOME@", user.home).replaceAll("@CONSOLE@", tty);
+	}
+
 	/** Run a shell script as root (or as `user`); never throws for its exit code. */
 	async sh(script, o = {}) {
-		const r = await this.port.exec("bash", ["-c", script], { user: o.user ?? "root", timeout: o.timeout ?? 120000 });
+		const r = await this.port.exec(o.shell ?? "bash", ["-c", this.words(script)], { user: this.words(o.user ?? "root"), timeout: o.timeout ?? 120000 });
 		return { ...r, out: r.out.trim(), err: r.err.trim(), ok: r.code === 0 };
 	}
 
@@ -31,6 +37,40 @@ export class Machine {
 		const r = await this.sh(script, o);
 		if (!r.ok) throw new Error(`exit ${r.code ?? r.signal} of: ${script.trim().slice(0, 200)}\n${(r.err || r.out).slice(-800)}`);
 		return r.out;
+	}
+
+	/** An operation of the guest program that the descriptor names: its result, with the exit code. */
+	async op(name, limit) {
+		const { path, limits } = this.host.machine.agent;
+		const s = limit ?? limits[name.split(" ").at(-1)] ?? 60;
+		const r = await this.sh(`${path} --limit ${s} ${name}`, { shell: "sh", timeout: (s + 60) * 1000 });
+		try { return { code: r.code, ...JSON.parse(r.out.split("\n").at(-1)) }; } catch { throw new Error(`operation ${name}: exit ${r.code}, no result: ${r.out} ${r.err}`); }
+	}
+
+	async mustOp(name) {
+		const r = await this.op(name);
+		if (!r.ok || r.code !== 0) throw new Error(`operation ${name}: ${JSON.stringify(r)}\n${(await this.sh("cat /run/podos/guest.log")).out}`);
+		return r;
+	}
+
+	/** Wait until the guest answers and says that it is ready; the result of the operation. */
+	async ready(timeout = 300000) {
+		for (const end = performance.now() + timeout; ; await sleep(200)) {
+			const r = await this.op("ready").catch(() => null);
+			if (r) { this.ready_ms = Math.round(performance.now() - this.started); return r; }
+			if (performance.now() > end) throw new Error(`the guest is not ready; the end of the console:\n${(await this.port.console()).slice(-1500)}`);
+		}
+	}
+
+	/** Type a line on the console, and wait for a text in the answer. */
+	async type(line, answer, timeout = 30000) {
+		const from = (await this.port.console()).length;
+		await this.port.write(`${line}\r`);
+		for (const end = performance.now() + timeout; performance.now() < end; await sleep(200)) {
+			const text = (await this.port.console()).slice(from).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?!]*[A-Za-z]/g, "").replaceAll("\r", "");
+			if (answer.test(text)) return text;
+		}
+		return null;
 	}
 
 	/** Wait for the end of the boot; the state of systemd. */

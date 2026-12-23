@@ -89,12 +89,12 @@ export async function nodeHost(cfg) {
 		makeDisk,
 		hasDisk: (name) => existsSync(diskFile(name)),
 		/** Make the disk NAME and the snapshot NAME from the golden files. */
-		async installGolden(dir, name) {
-			await makeDisk(name, null, readFileSync(path.join(dir, "golden.disk.gz")));
+		async installGolden(golden, name) {
+			await makeDisk(name, null, readFileSync(golden.disk));
 			const disk = await sdk.openDisk(diskFile(name));
 			const state = disk.snapshotState();
 			await disk.close?.();
-			snapshots.set(name, sdk.encodeSnapshot(bindGolden(sdk.decodeSnapshot(gunzipSync(readFileSync(path.join(dir, "golden.snap.gz")))), state)));
+			snapshots.set(name, sdk.encodeSnapshot(bindGolden(sdk.decodeSnapshot(gunzipSync(readFileSync(golden.snapshot))), state)));
 		},
 		async close() { for (const p of live) await p.kill().catch(() => {}); },
 	};

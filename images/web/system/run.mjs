@@ -1,19 +1,24 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: 0BSD
-// The "real systemd" checks of the web system: 13 checks on a booted image,
-// the same in Node and in Chromium.
+// The checks of a system for the page, on a booted image, the same in Node and
+// in Chromium. Three parts: `general` for each system (start, disk, network,
+// save, identity, space), `systemd` (the proof that it is a real systemd), and
+// `debian` (apt, dpkg, containers). The descriptor of the image names its
+// parts, its account, its console and its disks.
 //
 //   images/web/system/run.mjs --src DIR --bundle FILE --image FILE [OPTION...]
 //
 //   --src DIR        the upstream checkout (its js/ is the SDK)
 //   --bundle FILE    the kernel bundle (unkernel.wasm)
 //   --image FILE     the image (web-arm64.kwroot.erofs)
-//   --cmdline FILE   the kernel command line (default: IMAGE with .cmdline)
+//   --machine JSON   the descriptor (default: IMAGE with .json)
+//   --cmdline FILE   another kernel command line than that of the descriptor
+//   --parts LIST     general,systemd,debian (default: those of the descriptor)
 //   --host NAME      node (default) or chromium
 //   --packages FILE  the package disk of the checks (packages.sh)
-//   --golden DIR     the golden snapshot (images/web/golden.mjs), for check 13
+//   --golden JSON    the golden snapshot (images/web/golden.mjs), for check 13
 //   --cpus N, --mem MiB   the machine (default 1 and 512)
-//   --only N,N       run only these checks
+//   --only ID,ID     run only these checks (g1, 6)
 //   --json FILE      write each result
 //   --list           print the checks
 //
@@ -22,15 +27,20 @@
 // limit because it fails: the check file names each limit.
 // Exit codes: 0 no check failed, 1 a check failed, 64 usage.
 import { createHash } from "node:crypto";
-import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { goldenFiles } from "./lib/files.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Machine, Results } from "./lib/machine.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const FILES = ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
-	"08-sessions", "09-journal", "10-devices", "11-containers", "12-packages", "13-snapshot"];
+const PARTS = {
+	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space"],
+	systemd: ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
+		"08-sessions", "09-journal", "10-devices", "13-snapshot"],
+	debian: ["11-containers", "12-packages", "14-upgrade", "15-full"],
+};
 const opt = { host: "node", cpus: "1", mem: "512" };
 const args = process.argv.slice(2);
 while (args.length) {
@@ -39,27 +49,29 @@ while (args.length) {
 	else opt[a] = args.shift();
 }
 const checks = [];
-for (const f of FILES) checks.push({ id: f.slice(0, 2), file: f, ...(await import(path.join(here, "checks", `${f}.mjs`))).default });
+for (const [part, files] of Object.entries(PARTS))
+	for (const f of files) checks.push({ id: f.slice(0, 2), part, ...(await import(path.join(here, "checks", part, `${f}.mjs`))).default });
 if (opt.list) {
-	for (const c of checks) console.log(`${c.id} ${c.title}`);
+	for (const c of checks) console.log(`${c.id} ${c.part}: ${c.title}`);
 	process.exit(0);
 }
 if (!opt.src || !opt.bundle || !opt.image) {
 	console.error("usage: run.mjs --src DIR --bundle FILE --image FILE [--host node|chromium] [--only N,N] [--json FILE] [--list]");
 	process.exit(64);
 }
-opt.cmdline ??= opt.image.replace(/\.erofs$/, ".cmdline");
+const machine = JSON.parse(readFileSync(opt.machine ?? opt.image.replace(/\.erofs$/, ".json"), "utf8"));
+const parts = (opt.parts?.split(",") ?? machine.checks);
 const workdir = mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "web-system-"));
 const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image), workdir,
-	cmdline: existsSync(opt.cmdline) ? readFileSync(opt.cmdline, "utf8").trim() : "console=hvc0 rdinit=/init",
+	machine, cmdline: opt.cmdline ? readFileSync(opt.cmdline, "utf8").trim() : machine.cmdline,
 	cpus: Number(opt.cpus), mem: Number(opt.mem), packages: opt.packages && path.resolve(opt.packages),
-	golden: opt.golden && path.resolve(opt.golden),
+	golden: opt.golden && goldenFiles(opt.golden),
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
 if (cfg.golden) {
 	// A golden snapshot belongs to one kernel, image, memory size and CPU count.
-	const g = JSON.parse(readFileSync(path.join(cfg.golden, "golden.json"), "utf8"));
+	const g = cfg.golden.about;
 	const bundle = createHash("sha256").update(readFileSync(cfg.bundle)).digest("hex");
 	const other = [["kernel", g.kernel.sha256, bundle], ["image", g.image.sha256, cfg.imageSha256], ["memory", g.memoryMiB, cfg.mem], ["CPUs", g.cpus, cfg.cpus]].filter(([, x, y]) => x !== y).map(([n]) => n);
 	if (other.length) {
@@ -70,8 +82,10 @@ if (cfg.golden) {
 const lib = { node: "nodeHost", chromium: "chromiumHost" }[opt.host];
 if (!lib) { console.error(`no host ${opt.host}`); process.exit(64); }
 const host = await (await import(`./lib/${opt.host}.mjs`))[lib](cfg);
+host.machine = machine;
 
 const only = opt.only?.split(",").map((x) => x.padStart(2, "0"));
+for (const x of only ?? []) if (!checks.some((c) => c.id === x)) { console.error(`run.mjs: no check ${x}`); process.exit(64); }
 const report = { host: host.name, bundle: opt.bundle, image: opt.image, cpus: cfg.cpus, mem: cfg.mem, checks: [] };
 console.log(`host ${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB`);
 // The checks share one booted machine, and a check that needs another
@@ -85,7 +99,7 @@ async function shared() {
 	return ctx.shared;
 }
 for (const c of checks) {
-	if (only && !only.includes(c.id)) continue;
+	if (only ? !only.includes(c.id) : !parts.includes(c.part)) continue;
 	const t = new Results(), start = performance.now();
 	try {
 		await c.run({ t, host, cfg, shared, sharedState: () => ctx.sharedState, Machine });
@@ -98,9 +112,9 @@ for (const c of checks) {
 		}
 	}
 	const s = Math.round((performance.now() - start) / 100) / 10;
-	console.log(`\n${t.state.toUpperCase()} ${c.id} ${c.title} (${s} s)`);
+	console.log(`\n${t.state.toUpperCase()} ${c.id} ${c.part}: ${c.title} (${s} s)`);
 	for (const r of t.rows) console.log(`  ${r.state.padEnd(5)} ${r.name}${r.detail ? `: ${r.detail.replaceAll("\n", "\n          ")}` : ""}`);
-	report.checks.push({ id: c.id, title: c.title, state: t.state, seconds: s, rows: t.rows });
+	report.checks.push({ id: c.id, part: c.part, title: c.title, state: t.state, seconds: s, rows: t.rows });
 }
 const count = (s) => report.checks.filter((c) => c.state === s).length;
 console.log(`\n${report.checks.length} checks: ${count("pass")} pass, ${count("limit")} with a known limit, ${count("fail")} fail`);

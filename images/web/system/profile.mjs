@@ -26,7 +26,7 @@ if (!opt.src || !opt.bundle || !opt.image) {
 	console.error("usage: profile.mjs --src DIR --bundle FILE --image FILE [--append TEXT] [--disk FILE] [--top N]");
 	process.exit(64);
 }
-opt.cmdline ??= opt.image.replace(/\.erofs$/, ".cmdline");
+const machine = JSON.parse(readFileSync(opt.image.replace(/\.erofs$/, ".json"), "utf8"));
 const sdk = await import(pathToFileURL(path.resolve(opt.src, "js/node.ts")).href);
 const bytes = readFileSync(opt.bundle);
 const dir = mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "web-profile-"));
@@ -37,7 +37,7 @@ const dec = new TextDecoder(), clock = promptClock(performance.now(), (s) => vm.
 const vm = await sdk.createKernel({
 	worker: true, kernel: bytes, distro: { kind: "file", path: path.resolve(opt.image), readOnly: true }, disks: [{ kind: "file", path: disk }],
 	memoryMiB: 512, net: { kind: "net", backend: { kind: "direct" } }, consoleSize: { cols: 120, rows: 40 },
-	cmdline: [readFileSync(opt.cmdline, "utf8").trim(), opt.append].filter(Boolean).join(" "), profile: { insns: EVERY, hz: 0 }, log: () => {}, onOutput: (b) => clock.see(dec.decode(b, { stream: true })),
+	cmdline: [opt.cmdline ? readFileSync(opt.cmdline, "utf8").trim() : machine.cmdline, opt.append].filter(Boolean).join(" "), profile: { insns: EVERY, hz: 0 }, log: () => {}, onOutput: (b) => clock.see(dec.decode(b, { stream: true })),
 });
 const run = (s) => vm.exec("bash", ["-c", s], { user: "root", timeout: 300000 });
 for (;;) if ((await run("systemctl is-system-running --wait").catch(() => null))?.stdout) break;
