@@ -94,6 +94,8 @@ find "$lists" "$root/etc/apt" "$root/var/lib/dpkg" -newermt "@$SOURCE_DATE_EPOCH
 in_root apt-cache -o Dir::Cache::pkgcache= gencaches >/dev/null
 rm -f "$root/var/cache/apt/pkgcache.bin"
 [ -s "$root/var/cache/apt/srcpkgcache.bin" ] || die "apt made no source cache"
+# The packages of the build itself: 68 MB that nobody reads.
+find "$root/var/cache/apt/archives" -name '*.deb' -delete
 
 # --- state of the build ----------------------------------------------------
 : >"$root/etc/machine-id"
