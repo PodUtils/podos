@@ -2,15 +2,20 @@
 # SPDX-License-Identifier: 0BSD
 set -eu
 root=${1:?image root}
+# The systemctl of the image: the container of the build has none.
+units() { chroot "$root" systemctl "$@"; }
 # Each socket starts Podman on demand. The API exits after its idle timeout.
-systemctl --root="$root" enable podman.socket
-systemctl --root="$root" --global enable podman.socket
-systemctl --root="$root" disable podman-auto-update.timer podman-restart.service
-systemctl --root="$root" --global disable podman-auto-update.timer
+units enable podman.socket
+units --global enable podman.socket
+units disable podman-auto-update.timer podman-restart.service
+units --global disable podman-auto-update.timer
+# The proxy for macvlan with DHCP starts from its socket, not at each boot.
+units disable netavark-dhcp-proxy.service
+units enable netavark-dhcp-proxy.socket
 # Ubuntu ships the client and daemon in one package. Keep the daemon off
 # until the Docker Engine feature configures its socket.
 if [ "${SYSTEM:-}" = ubuntu ]; then
-	systemctl --root="$root" disable docker.service docker.socket containerd.service
+	units disable docker.service docker.socket containerd.service
 fi
 # The command also runs when Docker Engine and Podman share a selection.
 if [ "${SYSTEM:-}" = ubuntu ] || { [ ! -x "$root/usr/sbin/dockerd" ] && [ ! -x "$root/usr/bin/dockerd" ]; }; then
