@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: 0BSD
 set -eu
 root=${1:?image root}
+# The systemctl of the image: the container of the build has none.
+units() { chroot "$root" systemctl "$@"; }
 # The first client starts the system daemon. The user daemon starts on request.
-systemctl --root="$root" disable docker.service containerd.service
-systemctl --root="$root" enable docker.socket
+units disable docker.service containerd.service
+units enable docker.socket
 test -x "$root/usr/share/docker.io/contrib/dockerd-rootless.sh"
 chroot "$root" sh -eu -c '
 	user=$(getent passwd 1000 | cut -d: -f1)
