@@ -5,7 +5,9 @@ runtime libraries. Use it for a Linux command-line tool that has no arm64
 build. For example, the x86-64 RAR 7.11 tool created an archive in the browser.
 As the normal login user it produced the same 55,737 archive bytes as native
 x86-64 RAR for two test files. It extracted both files and returned checksum
-error 3 for a truncated archive.
+error 3 for a truncated archive. A separate libarchive 3.7.2 reader
+rejected a block header in the native reference archive. Use RAR 7.11
+for the verified round trip.
 
 ## Run a program
 
@@ -47,8 +49,8 @@ specific to this release file. Check the digest before using it.
 sudo apt-get install squashfs-tools
 echo "7a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a  nvim-linux-x86_64.appimage" |
     sha256sum -c - &&
-    unsquashfs -processors 1 -offset 944632 -d nvim-app nvim-linux-x86_64.appimage
-./nvim-app/AppRun --headless -u NONE -i NONE -n note.txt '+call append(0, "hello")' '+wq'
+    unsquashfs -processors 1 -offset 944632 -d nvim-app nvim-linux-x86_64.appimage &&
+    ./nvim-app/AppRun --headless -u NONE -i NONE -n note.txt '+call append(0, "hello")' '+wq'
 ```
 
 In the test, the login user edited and saved a file three times on one boot
@@ -64,6 +66,20 @@ native extraction for both archives.
 The edit time includes starting the editor. These results support batch
 editing. Interactive typing and redraw speed still need measurements.
 
+A second test ran the same extracted x86-64 editor binary with each
+translator. FEX and QEMU used the amd64 runtime on the comparison disk.
+Three edits per translator produced the expected bytes on each host.
+
+| Translator | Median edit, Node / Chromium (s) | Median peak, Node / Chromium (KiB) |
+| --- | ---: | ---: |
+| Box64 | 7.21 / 8.34 | 55,752 / 55,684 |
+| FEX | 8.54 / 7.97 | 29,920 / 30,136 |
+| QEMU user mode | 12.53 / 17.72 | 29,444 / 29,340 |
+
+Box64 and FEX traded places between hosts on this test. FEX used less
+guest process memory on both. For frequent short editor commands, the
+arm64 executable has a much lower startup cost.
+
 ## Translator trial
 
 The guest was set5 Debian 13.8 with one CPU, 512 MiB of RAM and 4 KiB
@@ -76,7 +92,11 @@ The feature installs only the Debian translator and its dependencies.
 Each time is the median elapsed time in seconds from three fresh guest
 boots per host. Each cell gives **Node / Chromium**. The timed command
 includes translator startup. The RAR column measures archive creation.
-A separate extraction checked every byte. The same Debian version of gzip
+A separate extraction checked every byte. The installed-feature test also
+compares an archive with one made by the pinned RAR on a native x86-64
+machine. The two members are the trial input and the Debian amd64 gzip
+executable named `tool copy`. Both have mode 0644. The test normalizes
+the file times and uses `-cfg- -ep -m1 -mt1 -ts-`. The same Debian version of gzip
 compressed the same 1,048,678 bytes on both architectures. All runs produced
 the same compressed bytes. The static loop did 500,000 updates and returned
 42 only for the expected result.
@@ -115,6 +135,50 @@ cost in gzip time. FEX had the lowest RAR time. QEMU had the lowest
 translated loop time. Neither comparison establishes a speed for an
 untested program.
 
+## Cost of selecting the feature
+
+On set5 the local test build added 9,162,752 bytes for layer 85 and
+81,920 bytes for layer 99. Together they added 8.82 MiB, or 5.64% of the
+base EROFS size. The published selection can have a different compressed
+size. An unselected machine loads neither layer. The base control ran arm64
+gzip and returned an executable-format error for the x86-64 loop.
+
+Four fresh machines per configuration ran on each shared host. The order
+of base and feature boots alternated. The time below starts before the
+test host starts the VM and ends at the guest ready response. It includes
+browser launch for Chromium. Guest memory is MemTotal minus MemAvailable
+at that response. Neither value measures a saved machine returning to the
+product page.
+
+| Host | Time to ready, base / feature | Guest memory, base / feature | First arm64 gzip, base / feature |
+| --- | ---: | ---: | ---: |
+| Node | 10.73 / 11.37 s | 37,960 / 38,268 KiB | 0.150 / 0.195 s |
+| Chromium | 13.39 / 14.19 s | 38,430 / 39,606 KiB | 0.365 / 0.505 s |
+
+The first gzip timings are short. For example, base Chromium ranged from
+0.30 to 0.66 s across the four boots. A second comparison restricted each
+host to the same two host CPUs and kept one guest CPU. It used 16 copies of
+the input and ran arm64 gzip three times per boot. Each result below is
+the median of four boot medians. Both configurations produced the same
+compressed bytes. Peak gzip RSS was 1,596 KiB in all 48 runs.
+
+| Host | Elapsed time, base / feature | Guest CPU time, base / feature |
+| --- | ---: | ---: |
+| Node | 0.980 / 1.005 s | 0.420 / 0.430 s |
+| Chromium | 0.990 / 1.050 s | 0.480 / 0.505 s |
+
+The longer native workload took 2.6% more elapsed time in Node and 6.1%
+more in Chromium in this sample. Add `--measure` to either layer command
+to collect these longer timings. The short native check also runs without
+that option.
+
+A final control kept both layers on one guest and switched the Box64 rule
+on and off between native gzip commands. Each state had six runs per host.
+Median elapsed time with the rule enabled and disabled was 0.405 and 0.525 s
+in Node, and 0.530 and 0.420 s in Chromium. The direction changed between
+hosts. These measurements cannot assign a fixed native gzip penalty to the
+rule.
+
 ## A decoder in kwemu
 
 A direct decoder could remove the translation from x86-64 to arm64. Some
@@ -137,14 +201,14 @@ The package list uses Debian cross libraries so apt can resolve all packages
 on arm64 without adding a foreign architecture. The test disk holds RAR.
 The feature layers do not distribute it. The optional AppImage check uses
 a 160 MiB fixture disk in place of the 128 MiB CLI fixture. It adds no
-packages to the published feature recipe.
+packages to the feature recipe.
 
 The following commands use a Node 24 SDK host with the set5 code-pack
 imports and a Chromium binary in `CHROMIUM`. Set `SDK`, `KERNEL`, `IMAGE`
 and `WORK` to the SDK directory, kernel bundle, EROFS image and scratch
 directory. Keep the machine JSON beside the EROFS image. The disk build
 uses Clang, LLD, the Debian package tools, Python 3 and mke2fs. The Chromium
-layer check also uses the Node package `playwright-core`.
+layer check also uses the Node package `playwright-core` (tested with 1.66.1).
 
 ```sh
 checks=images/web/system/checks/x86
