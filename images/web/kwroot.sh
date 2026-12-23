@@ -104,10 +104,15 @@ with open(out + ".erofs", "rb") as f:
         h.update(block)
 with tarfile.open(tar) as t:
     users = t.extractfile("./etc/passwd").read().decode().splitlines()
+    names = set(t.getnames())
 user = next(u.split(":") for u in users if u.split(":")[2] == uid)
 words = open(cmdline).read().strip()
 # Where the host mounts folders of the PC (9p, as root). No field: no such place.
 place = {"folders": {"path": f"{user[5]}/{folders}", "uid": int(user[2]), "gid": int(user[3])}} if folders else {}
+# The longest silence of the words for the setup, if the root has them.
+setup = {"settings": 300} if "./usr/lib/podos/guest-settings" in names else {}
+if "./usr/lib/podos/guest-packages" in names:
+    setup.update({"install": 900, "remove": 600, "check": 180, "try": 150})
 json.dump({
     "schema": "podos-machine-1", "engine": "unkernel", "arch": "arm64",
     "root": {"asset": os.path.basename(out) + ".erofs", "size": os.path.getsize(out + ".erofs"),
@@ -117,7 +122,7 @@ json.dump({
     "cmdline": words, "console": re.search(r"console=(\S+)", words).group(1),
     "user": {"name": user[0], "uid": int(user[2]), "home": user[5]},
     "agent": {"path": "/usr/lib/podos/guest", "version": 2,
-              "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0, "maintain": 600}},
+              "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0, "maintain": 600, **setup}},
     **place, "checks": checks.split(","),
 }, open(out + ".json", "w"), indent=1)
 PY
