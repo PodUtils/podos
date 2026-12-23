@@ -270,7 +270,9 @@ step_smoke() {
 		fi
 	done <<<"${quiet//;/$'\n'}"
 	umount "$tree/proc"
-	umount -R "$tree/dev"
+	# In a user namespace (tools/container.sh) the mounts below /dev are one
+	# locked group: umount takes them only together with the top one.
+	umount -R "$tree/dev" 2>/dev/null || umount -l "$tree/dev"
 	rm -f "$tree/tmp/podos-devsmoke.sh"
 	# No ordering cycle in the units of the image, and the cycle fixture
 	# must make the unit check fail.

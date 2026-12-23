@@ -103,6 +103,20 @@ of mmdebstrap fails there), set `PODOS_MMDEBSTRAP_MODE=unshare`. `.github/workfl
 native runner of each architecture and, with input `release`, publishes a
 release.
 
+### In a container
+
+`images/tools/container.sh ARCH COMMAND` runs a command as root in a
+container with the tools of the build (`images/tools/Dockerfile`, from the
+pinned snapshot):
+
+```sh
+images/tools/container.sh arm64 images/build.sh host arm64     # also on an x86_64 host
+```
+
+It needs docker (or `DOCKER=podman` as root) and Linux 6.7 or later on the
+host. `images/tools/arch-ns.py` registers qemu-user in the binfmt_misc table
+of a user namespace, so the table of the host does not change.
+
 ## Outputs
 
 | File | Format |
