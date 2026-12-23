@@ -12,8 +12,13 @@ units --global disable podman-auto-update.timer
 # The proxy for macvlan with DHCP starts from its socket, not at each boot.
 units disable netavark-dhcp-proxy.service
 units enable netavark-dhcp-proxy.socket
+# Ubuntu ships the client and daemon in one package. Keep the daemon off
+# until the Docker Engine feature configures its socket.
+if [ "${SYSTEM:-}" = ubuntu ]; then
+	units disable docker.service docker.socket containerd.service
+fi
 # The command also runs when Docker Engine and Podman share a selection.
-if [ ! -x "$root/usr/sbin/dockerd" ] && [ ! -x "$root/usr/bin/dockerd" ]; then
+if [ "${SYSTEM:-}" = ubuntu ] || { [ ! -x "$root/usr/sbin/dockerd" ] && [ ! -x "$root/usr/bin/dockerd" ]; }; then
 	chroot "$root" sh -eu -c '
 		user=$(getent passwd 1000 | cut -d: -f1)
 		test -n "$user"
