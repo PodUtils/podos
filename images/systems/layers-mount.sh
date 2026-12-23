@@ -43,7 +43,8 @@ import layers
 want, root = layers.read(sys.argv[2]), sys.argv[3]
 bad, seen, inodes = [], set(), {}
 for d, dirs, files in os.walk(root):
-    for f in dirs + files:
+    # The root itself is in no list of os.walk.
+    for f in dirs + files + ([""] if d == root else []):
         p = os.path.join(d, f)
         n, s = os.path.relpath(p, root), os.lstat(p)
         if n == "usr/lib/kw-layer" or n.startswith("usr/lib/kw-layer/"):
