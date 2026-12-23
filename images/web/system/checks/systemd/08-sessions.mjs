@@ -7,8 +7,8 @@ export default {
 		// What a new user sees first: the kernel says nothing, then one line, then the prompt.
 		const n = await Machine.start(host, { disk: "first-login" });
 		await n.ready();
-		const hello = "Welcome to your Linux\\. Type help for a few first steps\\.\\n\\S*[$]";
-		const plain = async () => (await n.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?!]*[a-zA-Z]/g, "").replaceAll("\r", "").trim();
+		const hello = "Welcome to your Linux\\. Type help for a few first steps\\.\\n[^\\n]*[$]";
+		const plain = async () => (await n.console()).replace(/\x1b[\]P][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?!]*[a-zA-Z]|\x1b[78]/g, "").replaceAll("\r", "").trim();
 		const shows = async (from, re) => {
 			let x = "";
 			for (let i = 0; i < 120 && !re.test(x); i++) { x = (await plain()).slice(from).trim(); await new Promise((r) => setTimeout(r, 250)); }
