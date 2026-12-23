@@ -21,6 +21,12 @@ licence of each file).
 | `0010-js-core-the-host-side-of-packs.patch` | podos | 0BSD (`js/core/pack.ts`), the licence of each other file | Boot with `createKernel({ packs: { packs: [module] } })`: `stats().packs.active` is 1. With `cpus: 2` it is 0, the error code is `abi`, and the guest runs as without the pack. |
 | `0011-base-initramfs-more-than-one-read-only-layer-under-the-root.patch` | podos: features of a system as files that a host attaches (each erofs with the label `kwlayer-NN`), and no installation in the guest. 0009 and 0010 are for the packs of kwemu | GPL-2.0-or-later | Attach two erofs images with the labels `kwlayer-10` and `kwlayer-20`: their files are in the root, and those of 20 hide those of 10. Start the same disk without one of them: safe mode, and the changes of the user stay |
 
+A kernel that is built with `KWEMU_PACK=1` (the default of patch 0010) imports
+three `kw_host_pack_*` functions, so its host needs the `js/core` of the same
+patch series, also when no pack is loaded. `KWEMU_PACK=0` builds a kernel
+without these imports. Without a pack such a kernel is not slower: a boot to
+`running` took 4,298 ms against 4,302 ms (6 pairs in turns, 2026-12-23).
+
 Dropped with the pin `0f20c071`:
 
 | Patch of the series on `f06079e9` | Why |
