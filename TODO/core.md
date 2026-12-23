@@ -7711,6 +7711,13 @@ The tests are `tns.c` and `tnstime.c` (review folder of the operator).
 ./tnstime 1000                                # prints "0 of 1000 rounds disagree"
 ```
 
+## Done
+
+2026-12-18, `ee8373f5` and before it `6c05c6b5`: patch 0008 of the series has
+the cure, and `vm-20261218-b15ffec` is the first release with it. The commands
+of Prove passed on the draft (`51931ac1`): `tns` 900 s on 8 CPUs and 600 s on
+2 CPUs with no hit, `tnstime` 0 of 1000.
+
 # T-101: vm.yml can take the image of an earlier run
 
 **Source:** The image jobs of run 50160031051, 2026-12-17: the Ubuntu
@@ -7885,4 +7892,153 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 
 ```sh
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
+```
+
+# T-105: The unkernel bundle for a distribution with systemd
+
+**Source:** The operator, 2026-12-23 (`PodUtils/bunix`: a Linux system in a browser tab)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`PodUtils/bunix` runs the unkernel bundle in a tab, with a Debian that has a
+stock systemd. The one-CPU kernel had no IPv6, `fq_codel`, HID, io controller
+or `bpf(2)`, so units lost `IPAddressDeny=`, `IOWriteBandwidthMax=` and
+others. A program that the user stopped with Ctrl-Z made each snapshot fail
+with EBUSY. The OOM killer could take the session server of the host. The pin
+was 172 commits behind.
+
+## Premise
+
+Measured on 2026-12-23: `kernels/unkernel/OPTIONS.md` has the size, the memory
+and the boot time of each option. The new pin has its own `kw.cache=MiB`, so
+two patches of podos go.
+
+## Approach
+
+1. Move the pin to `0f20c071` and rebase the series.
+2. Two patches: a stopped task parks (`patches/linux/0005`), and kwtty is safe
+   from the OOM killer (`patches/unkernel/0008`).
+3. Add the options, with `measure.sh` to measure each group alone.
+4. Build `unkernel64.wasm` too, and boot each form in the smoke test.
+5. Run `kernels.yml` with this commit, and release it.
+
+## Prove
+
+```sh
+kernels/unkernel/build.sh all        # the smoke test and the four forms pass
+kernels/unkernel/measure.sh table
+```
+
+# T-106: Build each image in a container, for both architectures
+
+**Source:** T-107: an arm64 image on an x86_64 host with no root and no qemu-user
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`images/build.sh` needs the packages of Debian or Ubuntu and root on the
+host, and qemu-user in the binfmt_misc table of the host for the other
+architecture.
+
+## Premise
+
+Measured on 2026-12-23: a user namespace has a binfmt_misc table of its own
+since Linux 6.7. mmdebstrap works as root of such a namespace in a docker
+container, and the table of the host stays as it is.
+
+## Approach
+
+1. `images/tools/container.sh ARCH COMMAND`, with `Dockerfile` from the pinned
+   snapshot and `arch-ns.py` for the namespace.
+2. Compare the files of a build in the container with those of `images.yml`.
+
+## Prove
+
+```sh
+images/tools/container.sh arm64 images/build.sh web arm64
+```
+
+# T-107: The image web: a stock systemd for a browser tab
+
+**Source:** The operator, 2026-12-23 (`PodUtils/bunix`)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The unkernel bundle has images of upstream with an init of its own. The
+browser product needs a Debian whose PID 1 is the systemd of Debian: units,
+timers, sockets, cgroups, `systemctl --user`, a journal that survives, `apt
+install`. A boot in a tab must be short, and a power off must leave a clean
+disk.
+
+## Premise
+
+Measured on 2026-12-23: with `systemd-sysv` alone a boot waits 90 s for
+`dev-hvc0.device`, because no udevd makes the device unit; with `udev` it
+reaches `running`. Each start of a unit costs about 25 million instructions of
+1,800 million, so the count of processes sets the time of a boot.
+
+## Approach
+
+1. The leaf `web` on `base` (`images/layers/web.list`, `images/files/web/`,
+   `images/hooks/web.sh`), with no change of a file of systemd.
+2. `images/web/kwroot.sh`: the root for the bundle, the files of a boot first.
+3. Build it with `images.yml` for both architectures, and compare two builds.
+4. Run the cross-rung check with it (`release.yml`, job `rungs`).
+
+## Prove
+
+```sh
+images/build.sh web arm64 && images/build.sh web amd64
+```
+
+# T-108: The golden snapshot and the system checks of the image web in each release
+
+**Source:** T-107
+**Category:** feature
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A cold boot takes seconds, and a copy of a running machine starts in less. But
+two copies must not share the machine id, the boot id, the SSH host keys or a
+random state. And only a test on a booted machine shows that systemd works as
+on other hosts.
+
+## Premise
+
+Measured on 2026-12-23, one CPU, 512 MiB, x86_64 host: from the golden
+snapshot to a ready machine 1.9 s in Node; a first boot to `running` takes
+4.2 s. 12 of 13 checks pass in Node and in Chromium. The check of cgroups has
+one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
+
+## Approach
+
+1. `images/web/golden.mjs` makes the snapshot; `/usr/lib/podos/web-snapshot`
+   gives each copy its identity.
+2. `images/web/system/`: 13 checks, in Node and in Chromium.
+3. `web.yml` runs both on the artifacts of a run, and `release.yml` calls it.
+4. Run `web.yml` on the first runs of `kernels.yml` and `images.yml` with
+   T-105 and T-107.
+
+## Prove
+
+```sh
+gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
 ```

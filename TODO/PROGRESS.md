@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 104 entries: 19 open, 10 partial, 0 blocked, 75 done.
+`TODO/INDEX.md` holds 108 entries: 18 open, 15 partial, 0 blocked, 75 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -10,14 +10,17 @@ the current state only; git keeps the history.
 
 * `kernels/` builds every kernel target (the unkernel bundle, `pvm-guest`,
   five `tcg-*`, `pvm-host`, `native-*`, `uml`, `uml-smp`,
-  `uml-smp-bbr3`, LKL). `images/` builds `agent-box`, `agent-box-dev`
-  and `host` as OCI, erofs and ext4. `hypervisors/` builds QEMU (with the
+  `uml-smp-bbr3`, LKL). `images/` builds `agent-box`, `agent-box-dev`,
+  `host` and `web` as OCI, erofs and ext4. `hypervisors/` builds QEMU (with the
   `host-loopback` option of T-052), Cloud Hypervisor, Firecracker, r64m
   and arm64emu-user. `ci.yml` runs the gate and the pin check on each
   push.
 * The latest release is `podos-20261216-ad0aa94` (run 49869377304): the first
   with patches 0034 to 0048, the new options of the UML kernels, the COW check
   and the storage tools of QEMU. Its boot checks prove fourteen entries.
+* The kernel, the image `web`, its golden snapshot and its system checks for
+  `PodUtils/bunix` (T-105 to T-108) came in one pull request (2026-12-23). No
+  release has them.
 * `main` holds two patches more: 0049 (the map for `vm-state`, T-088) and 0050
   (a flush reaches the disk of the host, T-091).
 * `vm-20261218-b1258e1` is the newest release of `vm/` (T-094): an Ubuntu
@@ -56,52 +59,60 @@ each sibling issue addressed to podos, with its state.
    `vm-20261218-b1258e1`. Prove it on a wrapped value of lxcfs (step 3).
 4. T-085 (P1, M3, partial): boot_requirements in each kernel manifest (GitHub
    #44, the answer to `PodUtils/podcrates#327`).
-5. T-075 (P2, M2): docker.service does not finish its start under UML
+5. T-105 (P1, M1, partial): The unkernel bundle on `0f20c071` with the options
+   of systemd. Next: a run of `kernels.yml`.
+6. T-107 (P1, M2, partial): The image `web`. Next: a run of `images.yml`, and
+   the rungs of `release.yml`.
+7. T-108 (P1, M3, partial): The golden snapshot and the system checks. Next: a
+   run of `web.yml` on the two runs above, then a release.
+8. T-106 (P2, M2, partial): The build container of the images. Next: compare
+   its files with those of `images.yml`.
+9. T-075 (P2, M2): docker.service does not finish its start under UML
    when the host CPUs are busy.
-6. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
-7. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
-   coverage checks, with a delayed FUSE read) is in; items 2 to 6 and 8
-   to 10 stay.
-8. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
-   the stub between batches (GitHub #40, ask 3).
-9. T-084 (P2, M3, partial): The gate builds the /init of the boot check for
+10. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
+11. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
+    coverage checks, with a delayed FUSE read) is in; items 2 to 6 and 8
+    to 10 stay.
+12. T-078 (P3, M2): A boot option of seccomp mode with no memory FD in
+    the stub between batches (GitHub #40, ask 3).
+13. T-084 (P2, M3, partial): The gate builds the /init of the boot check for
     each architecture; step 2 (the zig in `ci.yml`) after the release run.
-10. T-081 (P2, M1, partial): zswap and a page that does not compress
+14. T-081 (P2, M1, partial): zswap and a page that does not compress
     (patch 0044 for UML); step 4 (the other targets) stays.
-11. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
-12. T-083 (P3, M1): userfaultfd in the kernels.
-13. T-092 (P2, M1): The `hostvdso` check failed one time in 11 on a busy host.
-14. T-093 (P2, M1, partial): The unkernel build and an empty download of git.kernel.org.
-15. T-091 (P2, M1): A flush of the guest does not sync the ubd file of the host.
-16. T-088 (P2, M1, partial): A state that moves between hosts (GitHub #46):
+15. T-082 (P3, M1): A pooled stub keeps the host mappings of its last MM.
+16. T-083 (P3, M1): userfaultfd in the kernels.
+17. T-092 (P2, M1): The `hostvdso` check failed one time in 11 on a busy host.
+18. T-093 (P2, M1, partial): The unkernel build and an empty download of git.kernel.org.
+19. T-091 (P2, M1): A flush of the guest does not sync the ubd file of the host.
+20. T-088 (P2, M1, partial): A state that moves between hosts (GitHub #46):
     `vm-state` and its test with two hosts are released; the manifest fields,
     a COW on two hosts, and the test on two runtimes of Colab stay.
-17. T-090 (P3, M3, partial): The checked start of a development profile
+21. T-090 (P3, M3, partial): The checked start of a development profile
     (GitHub #48).
-18. T-020 (P2, M3): A post-quantum co-signature of the release
+22. T-020 (P2, M3): A post-quantum co-signature of the release
     `SHA256SUMS`. It waits for a `pod-release` that verifies it.
-19. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
+23. T-026 (P3, M1): A static LKL runner. It waits for a project that asks
     to use it.
-20. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
+24. T-032 (P3, M1): FIFO and socket nodes on kw9p (GitHub #18). It waits
     for podvm to name a program that needs them outside `/tmp`.
-21. T-036 (P3, M3): A second study of ebpfos. It waits for its start
+25. T-036 (P3, M3): A second study of ebpfos. It waits for its start
     condition.
-22. T-038 (P3, M2): The operator items of the host image layer. It waits
+26. T-038 (P3, M2): The operator items of the host image layer. It waits
     for podinit to answer question 3 on GitHub #3.
-23. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
+27. T-049 (P3, M1): Zig 0.17.1 in the pinned toolchain of the kernels
     (`PodUtils/static-pkgs#32`, GitHub #28). It waits for the unkernel
     tree to build with zig 0.17.
-24. T-097 (P2, M1): IPv6 NAT in `uml` and `uml-smp`. Do it after the `vm-*`
+28. T-097 (P2, M1): IPv6 NAT in `uml` and `uml-smp`. Do it after the `vm-*`
     release: it changes a configuration that `uml-inproc` shares.
-25. T-098 (P2, M1): Free page reporting hides up to 128 MiB of a guest for a
+29. T-098 (P2, M1): Free page reporting hides up to 128 MiB of a guest for a
     moment, and its OOM killer does not wait. First count how often.
-26. T-099 (P2, M1): `uml-inproc` stands still while the host refuses one more
+30. T-099 (P2, M1): `uml-inproc` stands still while the host refuses one more
     thread. Do it in the next series, with its author.
-27. T-101 (P2, M1): `vm.yml` can take the image of an earlier run. Do it
+31. T-101 (P2, M1): `vm.yml` can take the image of an earlier run. Do it
     after the `vm-*` release: it changes the release workflow.
-28. T-103 (P2, M1): After a panic of a `uml-inproc` guest, the host process
+32. T-103 (P2, M1): After a panic of a `uml-inproc` guest, the host process
     does not end. Find why, and give the fix to the author of the series.
-29. T-104 (P2, M1): The link of a UML kernel uses the GNU ld of the host;
+33. T-104 (P2, M1): The link of a UML kernel uses the GNU ld of the host;
     Ubuntu 22.04 fails. Pin it, or check the version.
 
 New asks of podvm (#2) and podinit (#3) come first.

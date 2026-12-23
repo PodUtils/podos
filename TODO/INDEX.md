@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**104 entries: 18 open, 11 partial, 0 blocked, 75 done.**
+**108 entries: 18 open, 15 partial, 0 blocked, 75 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 4 | 0 | 29 | 33 |
-| P2 | 9 | 5 | 0 | 35 | 49 |
+| P1 | 0 | 7 | 0 | 29 | 36 |
+| P2 | 9 | 6 | 0 | 35 | 50 |
 | P3 | 9 | 2 | 0 | 11 | 22 |
-| All | 18 | 11 | 0 | 75 | 104 |
+| **All** | 18 | 15 | 0 | 75 | 108 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -144,3 +144,7 @@ There is no `XL`: split larger work into two entries.
 | [T-102](core.md) | P1 | S | M1 | defect | partial | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | open | uml-inproc: after a panic of the guest, the host process does not end |
 | [T-104](core.md) | P2 | S | M1 | defect | open | The link of a UML kernel uses the GNU ld of the host |
+| [T-105](core.md) | P1 | M | M1 | feature | partial | The unkernel bundle for a distribution with systemd |
+| [T-106](core.md) | P2 | S | M2 | feature | partial | Build each image in a container, for both architectures |
+| [T-107](core.md) | P1 | M | M2 | feature | partial | The image web: a stock systemd for a browser tab |
+| [T-108](core.md) | P1 | M | M3 | feature | partial | The golden snapshot and the system checks of the image web in each release |

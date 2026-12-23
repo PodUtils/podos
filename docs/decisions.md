@@ -50,6 +50,7 @@ Each call stays in force until the owner rules otherwise.
 | 2026-12-03 | C4 | A default kernel target builds for the baseline of its architecture (no `-march=x86-64-v3`). A changed congestion control (BBRv3) or ISA level comes only as an opt-in variant target, until podvm measures it on a constrained host. |
 | 2026-12-03 | C5 | Under the ruling "Ownership of the distribution", a hypervisor is a virtual machine monitor or an emulator that runs a guest (QEMU, Cloud Hypervisor, Firecracker). A manager that drives one (Incus) and a device back end (virtiofsd, passt) are tools: they stay with static-pkgs. |
 | 2026-12-09 | C6 | Each release of `release.yml` is the latest release of GitHub, not a prerelease (T-046, GitHub #22): `https://github.com/PodUtils/podos/releases/latest/download/release-index.json` is the fixed URL of the newest signed index, because `pod-release` v0.91.0 resolves only semver tags and a separate pointer file would carry no signature. `kernels.yml` and `images.yml` still make prereleases. |
+| 2026-12-23 | C7 | The kernel bundle, the image `web`, its golden snapshot and its system checks belong to podos (the ruling "Ownership of the distribution"); `PodUtils/bunix` holds the page and pins a release. The image is a leaf of `images/`, not a tree of its own, so one build, one trust check and one release serve each image. This work came as a pull request, which the owner allowed for the projects of PodUtils on 2026-12-23. |
 
 ## Superseded
 
