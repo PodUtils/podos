@@ -46,7 +46,8 @@ nginx page, and reads the page on a published port. It matches the guest PID
 of a sleeping container to the job list and checks that it leaves after stop.
 A Compose client writes
 to Redis by service name. Redis uses a named volume with appendfsync set to
-always. The check reads the page and the key after park and restore. It also
+always. The check reads the page and the key after a live save. It writes a new
+value, parks the guest and reads that value after restore. It also
 checks a new write across each cold boot and abrupt kill.
 
 ## Kernel requirements
