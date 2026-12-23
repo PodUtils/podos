@@ -2,22 +2,29 @@
 // Check 8: sessions of users: the console of the page and SSH.
 export default {
 	title: "sessions: the console login, loginctl, systemctl --user, sudo, SSH",
-	async run({ t, cfg, shared }) {
+	async run({ t, cfg, host, Machine, shared }) {
 		const { user: account, console: tty } = cfg.machine;
+		// What a new user sees first: the kernel says nothing, then one line, then the prompt.
+		const n = await Machine.start(host, { disk: "first-login" });
+		await n.ready();
+		const hello = "Welcome to your Linux\\. Type help for a few first steps\\.\\n\\S*[$]";
+		const plain = async () => (await n.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?!]*[a-zA-Z]/g, "").replaceAll("\r", "").trim();
+		const shows = async (from, re) => {
+			let x = "";
+			for (let i = 0; i < 120 && !re.test(x); i++) { x = (await plain()).slice(from).trim(); await new Promise((r) => setTimeout(r, 250)); }
+			return x;
+		};
+		const first = await shows(0, /[$]$/);
+		t.ok("the terminal shows one friendly line and the prompt", new RegExp(`^${hello}$`).test(first), JSON.stringify(first.slice(0, 600)));
+		await n.port.write("exit\r");
+		const next = await shows((await plain()).length > first.length ? first.length : 0, /logout\n[^]*[$]$/);
+		t.ok("the next login shows the same, and not when the last one was", new RegExp(`logout\\s+${hello}$`).test(next), JSON.stringify(next.slice(0, 600)));
+		const steps = await n.sh("bash -ic help 2>/dev/null; bash -ic 'help cd' 2>/dev/null | head -1", { user: "@USER@" });
+		t.ok("help shows the first steps, and help NAME a command of bash", steps.out.startsWith("First steps") && /\ncd: cd /.test(steps.out) && !/@[A-Z]+@/.test(steps.out), steps.out.slice(-600));
+		await n.kill();
 		const m = await shared();
 		const user = "XDG_RUNTIME_DIR=/run/user/@UID@ ";
 		t.ok("the console logs the user in", await m.until("loginctl list-sessions --no-legend | grep -q ' @USER@ .*@CONSOLE@'", 60000), (await m.console()).slice(-500));
-		// What a new user sees first: the kernel says nothing, then one line, then the prompt.
-		const plain = async () => (await m.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[a-zA-Z]/g, "").replaceAll("\r", "").trim();
-		const first = await plain();
-		t.ok("the terminal shows one friendly line and the prompt", /^Welcome to your Linux\. Type help for a few first steps\.\n\S*[$] ?$/.test(first), JSON.stringify(first.slice(0, 600)));
-		await m.port.write("exit\r");
-		let next = "";
-		for (let i = 0; i < 80 && !/logout\n[^]*[$]$/.test(next); i++) { next = (await plain()).slice(first.length); await new Promise((r) => setTimeout(r, 250)); }
-		t.ok("the next login shows the same, and not when the last one was", /logout\s+Welcome to your Linux\. Type help for a few first steps\.\n\S*[$]$/.test(next), JSON.stringify(next.slice(0, 600)));
-		t.ok("the console logs the user in again", await m.until("loginctl list-sessions --no-legend | grep -q ' @USER@ .*@CONSOLE@'", 60000));
-		const steps = await m.sh("bash -ic help 2>/dev/null; bash -ic 'help cd' 2>/dev/null | head -1", { user: "@USER@" });
-		t.ok("help shows the first steps, and help NAME a command of bash", steps.out.startsWith("First steps") && /\ncd: cd /.test(steps.out) && !/@[A-Z]+@/.test(steps.out), steps.out.slice(-600));
 		await m.port.write("tty; id -un; echo m-$((40 + 2))\r");
 		await m.until("false", 1500);
 		let text = "";
