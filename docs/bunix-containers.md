@@ -178,3 +178,21 @@ Each row is one observation on the shared host. For rootless Docker,
 the test started the registry in the daemon's network namespace so that
 its loopback address reached the registry. These times exclude transfer
 from an external registry.
+
+## Offline Arch and Alpine packages
+
+The native fixture builder takes a local copy of the distribution mirror.
+Keep the official repository indexes from the package lock date. Keep the
+arm64 packages for both features and their dependencies. Use the same paths
+as in the distribution's `features.lock`. For Arch, include each archive's
+detached signature and the core, extra and alarm databases. For Alpine,
+include the main and community arm64 indexes. The builder checks each
+package against the lock before adding it to the disk.
+
+```sh
+python3 -I images/web/system/checks/containers/native-disk.py arch "$ARCH_MIRROR_DIR" arch.ext4
+python3 -I images/web/system/checks/containers/native-disk.py alpine "$ALPINE_MIRROR_DIR" alpine.ext4
+```
+
+Each disk includes the same arm64 workload images as the Debian check.
+The Arch disk also contains the pinned rootless launcher for Docker.
