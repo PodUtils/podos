@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: 0BSD
 // The checks of a system for the page, on a booted image, the same in Node and
 // in Chromium. Three parts: `general` for each system (start, disk, network,
-// save, identity, space), `systemd` (the proof that it is a real systemd), and
+// save, identity, space, a quiet disk), `systemd` (the proof that it is a real systemd), and
 // `debian` (apt, dpkg, containers). The descriptor of the image names its
 // parts, its account, its console and its disks.
 //
@@ -18,6 +18,7 @@
 //   --packages FILE  the package disk of the checks (packages.sh)
 //   --golden JSON    the golden snapshot (images/web/golden.mjs), for check 13
 //   --copies N       the copies of check 16 (default 20)
+//   --quiet N        the seconds of check g7 (default 600)
 //   --cpus N, --mem MiB   the machine (default 1 and 512)
 //   --only ID,ID     run only these checks (g1, 6)
 //   --json FILE      write each result
@@ -37,7 +38,7 @@ import { Machine, Results } from "./lib/machine.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PARTS = {
-	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space"],
+	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space", "g7-quiet"],
 	systemd: ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
 		"08-sessions", "09-journal", "10-devices", "13-snapshot", "16-copies"],
 	debian: ["11-containers", "12-packages", "14-upgrade", "15-full"],
@@ -67,7 +68,7 @@ const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image), workdir,
 	machine, cmdline: opt.cmdline ? readFileSync(opt.cmdline, "utf8").trim() : machine.cmdline,
 	cpus: Number(opt.cpus), mem: Number(opt.mem), packages: opt.packages && path.resolve(opt.packages),
-	golden: opt.golden && goldenFiles(opt.golden), copies: opt.copies && Number(opt.copies),
+	golden: opt.golden && goldenFiles(opt.golden), copies: opt.copies && Number(opt.copies), quiet: opt.quiet && Number(opt.quiet),
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
 if (cfg.golden) {

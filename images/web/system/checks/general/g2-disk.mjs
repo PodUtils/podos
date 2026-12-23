@@ -16,12 +16,15 @@ export default {
 		// no sync. Then another program syncs a file of its own, and the
 		// rename is on the disk. After a kill the file has the old or the new
 		// text, never none.
-		await m.must("for f in /etc/services /etc/protocols /etc/passwd /etc/group /etc/profile; do [ ! -s $f ] || { cat $f >$f.g2; echo '# g2' >>$f.g2; mv $f.g2 $f; }; done; dd if=/dev/zero of=/var/tmp/g2 bs=1 count=1 conv=fsync 2>/dev/null", sh);
+		const list = "for f in /etc/services /etc/protocols /etc/passwd /etc/group /etc/profile; do";
+		const old = (await m.must(`${list} [ ! -s $f ] || cksum $f; done`, sh)).split("\n");
+		await m.must(`${list} [ ! -s $f ] || { cat $f >$f.g2; echo '# g2' >>$f.g2; mv $f.g2 $f; }; done`, sh);
+		const now = (await m.must(`${list} [ ! -s $f ] || cksum $f; done; dd if=/dev/zero of=/var/tmp/g2 bs=1 count=1 conv=fsync 2>/dev/null`, sh)).split("\n");
 		await m.kill();
 		m = await m.again();
 		await m.ready();
-		const empty = await m.sh("for f in /etc/services /etc/protocols /etc/passwd /etc/group /etc/profile; do [ ! -e $f ] || [ -s $f ] || echo $f; done", sh);
-		t.ok("after a kill: a file of the image that a rename has replaced is not empty", empty.ok && empty.out === "", empty.out);
+		const after = (await m.sh(`${list} cksum $f 2>&1; done`, sh)).out.split("\n").filter((l) => !/No such/.test(l) || old.some((o) => l.includes(o.split(" ")[2])));
+		t.ok("after a kill: a file of the image that a rename has replaced has all of its old or its new text", after.length >= old.length && after.every((l) => old.includes(l) || now.includes(l)), `${old.join("; ")}\n${after.join("; ")}`);
 		await m.must("echo three >@HOME@/g2", sh);
 		await m.mustOp("checkpoint");
 		await m.kill();

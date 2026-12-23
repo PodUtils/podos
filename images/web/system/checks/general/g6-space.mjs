@@ -22,7 +22,7 @@ export default {
 		// the file system must have room for its own blocks.
 		await m.must("rm -f @HOME@/g6 /root/g6; sync", sh);
 		await m.mustOp("space 4194304");
-		const small = await m.sh("mkdir /root/g6d; i=0; while [ $i -lt 3000 ]; do i=$((i + 1)); echo $i-abcdefghijklmnop >/root/g6d/$i || break; done 2>/dev/null; echo $i; sync; echo sync-$?; bad=0; for f in /root/g6d/*; do n=${f##*/}; [ ! -s $f ] || [ \"$(cat $f)\" = $n-abcdefghijklmnop ] || bad=$((bad + 1)); done; echo bad-$bad", { shell: "sh", timeout: 240000 });
+		const small = await m.sh("mkdir /root/g6d; i=0; while [ $i -lt 3000 ]; do i=$((i + 1)); echo $i-abcdefghijklmnop >/root/g6d/$i || break; done 2>/dev/null; echo $i; sync; echo sync-$?; bad=0; for f in /root/g6d/*; do n=${f##*/}; [ \"$(cat $f)\" = $n-abcdefghijklmnop ] || [ $n = $i ] || bad=$((bad + 1)); done; echo bad-$bad", { shell: "sh", timeout: 240000 });
 		t.ok("small files until the limit, then a sync: what a program could write is whole", /sync-0/.test(small.out) && /bad-0/.test(small.out) && Number(small.out.split("\n")[0]) < 3000, small.out);
 		const state = "grep -E ' (/data|/) ' /proc/mounts | cut -d' ' -f4 | cut -d, -f1; dmesg | grep -iE 'EXT4-fs (error|warning)|delayed block allocation failed|I/O error' | head -5; cat /sys/fs/ext4/*/errors_count";
 		const s = await m.sh(state, sh);

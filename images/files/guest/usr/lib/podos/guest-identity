@@ -30,7 +30,7 @@ name() {
 
 set_name() {
 	case $(cat /etc/hostname 2>/dev/null || true) in
-	'' | podos | localhost | "$system" | "$system"-??????) ;;
+	'' | podos | localhost | "$system" | "$system"-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
 	*) return 0 ;;
 	esac
 	n=$(name)
@@ -46,25 +46,35 @@ first-boot)
 strip)
 	rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
 		/var/lib/systemd/random-seed /var/lib/systemd/credential.secret
+	# A cold boot of a copy that has no identity yet names it, as a first boot.
+	rm -f /var/lib/podos/named
 	echo podos >/etc/hostname
 	: >/etc/machine-id
 	;;
 new)
-	id=$(tr -d - </proc/sys/kernel/random/uuid)
-	[ ${#id} = 32 ] || exit 1
-	# In place: the file can be a mount point.
-	printf '%s\n' "$id" >/etc/machine-id
+	# A second call after a fault goes on with the ids of the first one.
+	if [ ! -s /etc/machine-id ]; then
+		id=$(tr -d - </proc/sys/kernel/random/uuid)
+		[ ${#id} = 32 ] || exit 1
+		# In place: the file can be a mount point.
+		printf '%s\n' "$id" >/etc/machine-id
+		rm -f /run/podos/booted
+	fi
 	# The kernel makes the id of the boot once, so each copy of the golden
 	# snapshot has the same one. The kernel of podos takes a new one at a
 	# write. On another kernel a new one goes over it, as systemd-nspawn does
 	# for a container; then a program with a /proc of its own sees the old one.
-	if ! { echo new >/proc/sys/kernel/random/boot_id; } 2>/dev/null; then
+	if [ -e /run/podos/booted ]; then
+		:
+	elif ! { echo new >/proc/sys/kernel/random/boot_id; } 2>/dev/null; then
 		mkdir -p /run/podos
 		cat /proc/sys/kernel/random/uuid >/run/podos/boot_id
 		chmod 444 /run/podos/boot_id
 		mount --bind /run/podos/boot_id /proc/sys/kernel/random/boot_id
 	fi
+	: >/run/podos/booted
 	set_name
+	: >/var/lib/podos/named
 	# ssh is the name of Debian, sshd that of others.
 	for u in sockets.target.wants/ssh.socket sockets.target.wants/sshd.socket \
 		multi-user.target.wants/ssh.service multi-user.target.wants/sshd.service; do
