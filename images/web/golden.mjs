@@ -65,7 +65,7 @@ if (state !== "running") {
 	console.error(`golden: the state is "${state}"; the end of the console:\n${text.slice(-1500)}`);
 	process.exit(1);
 }
-const strip = await run(machine.agent.path, ["--limit", "90", "template"]);
+const strip = await run(machine.agent.path, ["--limit", String(machine.agent.limits.template), "template"]);
 if (strip.exitCode !== 0) {
 	console.error(`golden: guest template: exit ${strip.exitCode}\n${strip.stdout}${strip.stderr}`);
 	process.exit(1);

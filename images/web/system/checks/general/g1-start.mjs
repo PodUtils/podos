@@ -11,6 +11,11 @@ export default {
 		t.ok("the operation ready ends well", r.ok, JSON.stringify(r));
 		t.ok("its result says what really started", r.kernel === (await m.must("uname -r", { shell: "sh" })) && r.cpus === cfg.cpus && r.memoryMiB > cfg.mem * 0.8 && r.memoryMiB <= cfg.mem, JSON.stringify(r));
 		t.info("from the start to that answer", `${m.ready_ms} ms`);
+		// A host takes an operation without a limit as one that the system does not have.
+		const usage = (await m.sh(cfg.machine.agent.path, { shell: "sh" })).err;
+		const words = usage.slice(usage.lastIndexOf("] ") + 2).split("|").map((w) => w.split(" ")[0]);
+		const none = words.filter((w) => !(w in cfg.machine.agent.limits)), more = Object.keys(cfg.machine.agent.limits).filter((w) => !words.includes(w));
+		t.ok("the descriptor has a limit for each operation of the guest program, and no other", words.length > 5 && !none.length && !more.length, `no limit: ${none}; no operation: ${more}; ${usage}`);
 		const text = await m.type("echo u-$(id -u) a-$((40 + 2))", /u-\d+ a-42/, 60000);
 		t.ok("the console answers as the user of the descriptor", text !== null && text.includes(`u-${cfg.machine.user.uid} a-42`), (await m.console()).slice(-400));
 		t.ok("the clock is that of the host", Math.abs(Number(await m.must("date +%s", { shell: "sh" })) - Date.now() / 1000) < 3);

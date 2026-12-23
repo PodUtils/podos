@@ -39,10 +39,15 @@ export class Machine {
 		return r.out;
 	}
 
-	/** An operation of the guest program that the descriptor names: its result, with the exit code. */
+	/**
+	 * An operation of the guest program that the descriptor names: its result, with the exit code.
+	 * A host does not call an operation that has no limit there, so the checks do not either.
+	 */
 	async op(name, limit) {
 		const { path, limits } = this.host.machine.agent;
-		const s = limit ?? limits[name.split(" ").at(-1)] ?? 60;
+		const word = name.split(" ").find((w) => w in limits);
+		if (!word) throw new Error(`the descriptor has no limit for the operation ${name}`);
+		const s = limit ?? limits[word];
 		const r = await this.sh(`${path} --limit ${s} ${name}`, { shell: "sh", timeout: (s + 60) * 1000 });
 		try { return { code: r.code, ...JSON.parse(r.out.split("\n").at(-1)) }; } catch { throw new Error(`operation ${name}: exit ${r.code}, no result: ${r.out} ${r.err}`); }
 	}
