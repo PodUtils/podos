@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: 0BSD
 # The identity of a machine with OpenRC.
 #
-#   guest-identity first-boot   the first cold boot: a machine id and a name
+#   guest-identity first-boot   each cold boot: a machine id and a name, if they are
+#                               not there or a kill came between them
 #   guest-identity strip        the template: remove what must differ
 #   guest-identity new          a copy of the template: a new machine id, boot
 #                               id and host name. sshd makes its own keys
@@ -21,11 +22,11 @@ new_id() {
 }
 set_name() {
 	case $(cat /etc/hostname 2>/dev/null || true) in
-	'' | localhost | "$system" | "$system"-??????) ;;
+	'' | localhost | "$system" | "$system"-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
 	*) return 0 ;;
 	esac
 	n=$system-$(sha256sum </etc/machine-id | cut -c1-6)
-	printf '%s\n' "$n" >/etc/hostname
+	[ "$(cat /etc/hostname 2>/dev/null)" = "$n" ] || printf '%s\n' "$n" >/etc/hostname
 	hostname "$n"
 }
 

@@ -42,8 +42,7 @@ while [ $# -gt 0 ]; do
 		case $value in *[:,\\]*) usage ;; esac
 		# There is no usermod. Only the fifth field of the account changes.
 		awk -F: -v OFS=: -v name="$value" '$3 == "@UID@" { $5 = name } { print }' /etc/passwd >/etc/passwd.new &&
-			[ -s /etc/passwd.new ] && cat /etc/passwd.new >/etc/passwd || fault name $?
-		rm -f /etc/passwd.new
+			[ -s /etc/passwd.new ] && chmod 644 /etc/passwd.new && sync /etc/passwd.new && mv /etc/passwd.new /etc/passwd || fault name $?
 		;;
 	--zone)
 		case $value in '' | /* | *..* | *[!A-Za-z0-9/_+-]*) usage ;; esac

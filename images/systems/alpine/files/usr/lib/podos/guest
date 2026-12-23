@@ -109,6 +109,15 @@ hooks() { # hooks OPERATION
 	done
 }
 
+# services: running, or degraded when OpenRC has a service that did not start or
+# that has ended.
+services() {
+	for f in /run/openrc/failed/*; do
+		if [ -e "$f" ] || [ -L "$f" ]; then echo degraded; return; fi
+	done
+	if rc-status --crashed >>$log 2>&1; then echo degraded; else echo running; fi
+}
+
 result() {
 	now
 	ok=true rc=0
@@ -206,8 +215,7 @@ serve() {
 case $op in
 ready)
 	step running /usr/lib/podos/guest-booted
-	state=running
-	rc-status --crashed >>$log 2>&1 && state=degraded
+	state=$(services)
 	read -r release </proc/sys/kernel/osrelease
 	read -r _ kib _ </proc/meminfo
 	more=",\"state\":\"$state\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
@@ -234,10 +242,14 @@ resume)
 	if [ $network = new ]; then
 		# Give the lease back, and ask for a new one.
 		pid=$(cat /run/udhcpc.*.pid 2>/dev/null)
-		[ -z "$pid" ] || { kill -USR2 $pid; kill -USR1 $pid; } 2>>$log
+		if [ -n "$pid" ] && kill -USR2 $pid 2>>$log; then
+			kill -USR1 $pid 2>>$log
+		else
+			step network rc-service -q networking restart
+		fi
 	fi
 	hooks resume
-	[ $network = same ] || /usr/lib/podos/guest maintain >/dev/null 2>&1 &
+	/usr/lib/podos/guest maintain </dev/null >/dev/null 2>&1 &
 	;;
 identity)
 	if [ -n "$mac" ]; then
@@ -245,41 +257,50 @@ identity)
 	fi
 	step identity /usr/lib/podos/guest-identity new || result
 	hooks identity
-	# syslogd keeps the host name of its start.
 	step syslog rc-service -q syslog restart
 	step network rc-service -q networking restart
+	# sshd makes its own keys at its start.
+	[ ! -L /etc/runlevels/default/sshd ] || step sshd rc-service -q sshd start
 	hooks resume
 	[ -z "$faults" ] || result
-	# The console is the last step: guest-login waits at this FIFO.
-	[ ! -p $hold ] || step console sh -c "echo go >$hold && rm $hold" || result
+	# The console is the last step: guest-login waits for the end of this file.
+	# Without a login in time it is closed again.
+	tty=$(cat /sys/class/tty/console/active)
+	step console rm -f $hold && step session /usr/lib/podos/guest-hangup up "${tty##* }" || {
+		: >$hold
+		/usr/lib/podos/guest-hangup "${tty##* }" >>$log 2>&1
+		result
+	}
 	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
 	;;
 maintain)
 	# The work of each day, if it is due: crond is off, because a write at any
 	# time makes the stored machine of the host old.
-	if [ -z "$(find /var/lib/podos/maintained -mmin -1440 2>/dev/null)" ]; then
+	# The directory is the lock: one at a time.
+	if [ -z "$(find /var/lib/podos/maintained -mmin -1440 2>/dev/null)" ] && mkdir /run/podos/maintaining 2>/dev/null; then
 		mkdir -p /var/lib/podos
 		step periodic run-parts /etc/periodic/daily && : >/var/lib/podos/maintained
+		rmdir /run/podos/maintaining
 	fi
 	;;
 template)
 	# Each copy would show a service that has failed here.
-	if rc-status --crashed >>$log 2>&1; then
-		fault running exit 1
-		result
-	fi
+	step running /usr/lib/podos/guest-booted || result
+	[ "$(services)" = running ] || { fault running exit 1; result; }
 	rc-service -q sshd stop >>$log 2>&1
-	[ -p $hold ] || mkfifo -m 600 $hold
+	step hold touch $hold || result
 	# The shell of the console ends, init starts guest-login again, and that waits.
 	tty=$(cat /sys/class/tty/console/active)
 	step console /usr/lib/podos/guest-hangup "${tty##* }"
 	step network rc-service -q networking stop
+	# syslogd has the name of this machine, and writes to /var/log.
+	step syslog rc-service -q syslog stop
 	step identity /usr/lib/podos/guest-identity strip
 	find /var/log -type f -exec sh -c ': >"$1"' _ {} \;
 	rm -f /home/*/.ash_history /root/.ash_history
 	step sync sync
 	# The last step: nothing came back.
-	step quiet test -p $hold
+	step quiet test -e $hold
 	;;
 *) usage ;;
 esac

@@ -5,7 +5,7 @@
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 # Not `wait`: the prompt does not wait for the network and the services.
-::once:/sbin/openrc default
+::once:/usr/lib/podos/guest-default
 
 hvc0::respawn:/sbin/getty -n -l /usr/lib/podos/guest-login 0 hvc0 xterm-256color
 ::respawn:/usr/bin/kwbox tty serve

@@ -9,9 +9,7 @@ depend() {
 	keyword -prefix
 }
 start() {
-	/usr/lib/podos/guest space boot >/dev/null
-	[ -s /etc/machine-id ] && return 0
-	ebegin "Naming this machine"
-	/usr/lib/podos/guest-identity first-boot
+	ebegin "Naming this machine, and the limit of its disk"
+	/usr/lib/podos/guest space boot >/dev/null && /usr/lib/podos/guest-identity first-boot
 	eend $?
 }

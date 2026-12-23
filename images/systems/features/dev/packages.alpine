@@ -1,0 +1,5 @@
+# C and C++ programs from source.
+build-base
+gdb
+pkgconf
+git
