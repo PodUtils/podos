@@ -21,8 +21,9 @@ export default {
 		t.ok("the clock is that of the host", Math.abs(Number(await m.must("date +%s", { shell: "sh" })) - Date.now() / 1000) < 3);
 		t.ok("the user can become root", (await m.sh("sudo -n id -u", { shell: "sh", user: "@USER@" })).out === "0");
 		await m.must("sleep 600 >/dev/null 2>&1 & p=$!; sleep 1; kill -STOP $p", { shell: "sh" });
-		const [mem, stopped, drop, other] = (await m.must(`printf 'm\\ns\\nd\\nx\\n' | ${cfg.machine.agent.path} serve`, { shell: "sh" })).split("\n").map((x) => JSON.parse(x));
+		const [mem, stopped, drop, clock, other] = (await m.must(`printf 'm\\ns\\nd\\nc ${Date.now()}\\nx\\n' | ${cfg.machine.agent.path} serve`, { shell: "sh" })).split("\n").map((x) => JSON.parse(x));
 		t.ok("serve: m gives the memory in bytes", mem.total > cfg.mem * 0.8 * 1048576 && mem.available > 0 && mem.available < mem.total && ["free", "cached", "shmem", "swapTotal", "swapFree"].every((k) => mem[k] >= 0), JSON.stringify(mem));
+		t.ok("serve: c sets the clock", clock.ok && Math.abs(Number(await m.must("date +%s", { shell: "sh" })) - Date.now() / 1000) < 3, JSON.stringify(clock));
 		t.ok("serve: s names a stopped program, d drops the cache, another word is refused", stopped.stopped.some((p) => p.name === "sleep" && p.pid > 1) && drop.ok && !other.ok, JSON.stringify([stopped, drop, other]));
 		const s = await m.op("stop");
 		const kind = await m.port.exited(90000);
