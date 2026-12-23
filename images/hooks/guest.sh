@@ -54,6 +54,8 @@ units)
 		*) die "$1: unknown kind $kind" ;;
 		esac
 	done
+	# The units of the image: another one is of the user (guest serve, line j).
+	(cd "$root" && ls usr/lib/systemd/system etc/systemd/system) | grep '\.service$' | LC_ALL=C sort -u >"$root/usr/lib/podos/image-units"
 	# First what is on, then what is off: Also= of networkd turns other units on.
 	for verb in enable disable; do
 		cat "$root"/etc/systemd/system-preset/*.preset | sed -n "s/^$verb //p" | while read -r u; do
