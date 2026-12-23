@@ -17,6 +17,7 @@
 //   --host NAME      node (default) or chromium
 //   --packages FILE  the package disk of the checks (packages.sh)
 //   --golden JSON    the golden snapshot (images/web/golden.mjs), for check 13
+//   --copies N       the copies of check 16 (default 20)
 //   --cpus N, --mem MiB   the machine (default 1 and 512)
 //   --only ID,ID     run only these checks (g1, 6)
 //   --json FILE      write each result
@@ -38,7 +39,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PARTS = {
 	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space"],
 	systemd: ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
-		"08-sessions", "09-journal", "10-devices", "13-snapshot"],
+		"08-sessions", "09-journal", "10-devices", "13-snapshot", "16-copies"],
 	debian: ["11-containers", "12-packages", "14-upgrade", "15-full"],
 };
 const opt = { host: "node", cpus: "1", mem: "512" };
@@ -66,7 +67,7 @@ const cfg = {
 	src: path.resolve(opt.src), bundle: path.resolve(opt.bundle), image: path.resolve(opt.image), workdir,
 	machine, cmdline: opt.cmdline ? readFileSync(opt.cmdline, "utf8").trim() : machine.cmdline,
 	cpus: Number(opt.cpus), mem: Number(opt.mem), packages: opt.packages && path.resolve(opt.packages),
-	golden: opt.golden && goldenFiles(opt.golden),
+	golden: opt.golden && goldenFiles(opt.golden), copies: opt.copies && Number(opt.copies),
 	imageSha256: createHash("sha256").update(readFileSync(opt.image)).digest("hex"),
 };
 if (cfg.golden) {

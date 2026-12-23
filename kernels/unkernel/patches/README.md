@@ -39,6 +39,7 @@ Dropped with the pin `0f20c071`:
 | `0005-signal-wasm-let-a-stopped-task-leave-its-group-stop-for-a-park-cycle.patch` | podos, a program that is stopped with Ctrl-Z blocked each snapshot | GPL-2.0-only | In a session, `sleep 100 & kill -STOP $!; echo 1 >/proc/kwpark; sleep 3; cat /proc/kwpark`: with the patch `result 0`; without it `result -16` and the blocker is `sleep`. |
 | `0006-random-let-root-replace-the-boot-id.patch` | podos: two copies of one snapshot had the same boot id, and a container in each of them showed it in spite of a bind mount | GPL-2.0 | As root in a guest: `cat /proc/sys/kernel/random/boot_id`, `echo new >/proc/sys/kernel/random/boot_id`, `cat` again: another id; `unshare --mount --pid --fork --mount-proc cat /proc/sys/kernel/random/boot_id` gives the same new id |
 | `0007-ovl-start-the-write-of-a-file-that-replaces-a-lower-one.patch` | podos: `/etc/bash.bashrc` was empty after a kill in the middle of an upgrade on an overlay root | GPL-2.0 | On an overlay with ext4 as the upper layer: `cp /etc/services /etc/s && mv /etc/s /etc/services`, wait 8 s, kill the machine: after the next boot the file has its data (`images/web/system/checks/general/g2-disk.mjs`) |
+| `0008-kwnet-take-a-new-address-while-the-link-is-up.patch` | podos: a copy of a stored machine lost its routes for 1 s when it got its own address | GPL-2.0 | As root in a guest: `ip link set dev eth0 address 02:00:00:00:00:01` ends with 0 while the link is up, and `ip route` still has the default route |
 
 ## fragments/podos.config
 
