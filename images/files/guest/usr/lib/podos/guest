@@ -79,13 +79,14 @@ while :; do
 	esac
 done
 op=${1:-}
-# The words for the setup of a machine have programs of their own. The one for
-# packages belongs to the distribution.
+# serve and the words for the setup of a machine have programs of their own.
+# The one for packages belongs to the distribution.
 case $op in
 settings)
 	shift
 	exec /usr/lib/podos/guest-settings "$@"
 	;;
+serve) exec /usr/lib/podos/guest-serve ;;
 install | remove | check | try)
 	[ -x /usr/lib/podos/guest-packages ] || usage
 	exec /usr/lib/podos/guest-packages "$@"
@@ -127,138 +128,6 @@ space() {
 	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
 }
 
-# clean NAME: $clean is a name with no character that JSON escapes.
-clean() {
-	clean=$1
-	while :; do
-		case $clean in *[!A-Za-z0-9\ ._:/@+-]*) clean=${clean%%[!A-Za-z0-9 ._:/@+-]*}_${clean#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
-	done
-}
-
-# connected PID: does the process hold an established TCP connection?
-connected() {
-	inodes=' '
-	for table in /proc/"$1"/net/tcp /proc/"$1"/net/tcp6; do
-		[ -r "$table" ] || continue
-		while read -r _ _ _ tcp _ _ _ _ _ inode _; do
-			[ "$tcp" != 01 ] || inodes="$inodes$inode "
-		done <"$table"
-	done
-	[ "$inodes" != ' ' ] || return 1
-	for fd in /proc/"$1"/fd/*; do
-		[ -S "$fd" ] || continue
-		while read -r key value; do
-			[ "$key" != ino: ] || case $inodes in *" $value "*) return 0 ;; esac
-		done <"/proc/$1/fdinfo/${fd##*/}"
-	done
-	return 1
-}
-
-# jobs: $list is the work of the user that a host must not freeze: programs of
-# a session, of a container, and of a service that the image does not have
-# (image-units). What a thread does is the number of its system call
-# (/proc/PID/syscall, the numbers of arm64). In doubt a program is in the list.
-jobs_of_user() {
-	list=
-	[ -n "${units:-}" ] || {
-		units=' '
-		while read -r line; do units="$units$line "; done </usr/lib/podos/image-units
-	}
-	for p in /proc/[0-9]*; do
-		read -r group 2>/dev/null <"$p/cgroup" || continue
-		group=${group#0::}
-		case $group in
-		/ | /init.scope) continue ;;
-		/user.slice/*/init.scope | /user.slice/*/dbus.service | /user.slice/*/dbus.socket) continue ;;
-		/system.slice/*.service*)
-			unit=${group#/system.slice/}
-			case $unit in system-*.slice/*) unit=${unit#*/} ;; esac
-			unit=${unit%%/*}
-			case $unit in *@*) unit=${unit%%@*}@.service ;; esac
-			case $units in *" $unit "*) continue ;; esac
-			;;
-		esac
-		why=
-		for thread in "$p"/task/*; do
-			read -r call arg _ 2>/dev/null <"$thread/syscall" || continue
-			case $call in
-			# nanosleep, clock_nanosleep
-			101 | 115) why=${why:-timer} ;;
-			# A child, a signal, a lock: another thread or program does the work.
-			95 | 98 | 133 | 137 | 260) ;;
-			# epoll_pwait, epoll_pwait2, pselect6, ppoll, accept, accept4,
-			# recvfrom, recvmsg, recvmmsg
-			22 | 441 | 72 | 73 | 202 | 242 | 207 | 212 | 243) [ -n "$why" ] || ! connected "${p##*/}" || why=network ;;
-			# read, readv, splice (the cat of newer systems): a terminal, a pipe, or a
-			# connection
-			63 | 65 | 76) [ -n "$why" ] || [ ! -S "$p/fd/$((arg))" ] || ! connected "${p##*/}" || why=network ;;
-			*) why=running ;;
-			esac
-		done
-		[ -n "$why" ] || continue
-		read -r name 2>/dev/null <"$p/comm" || continue
-		clean "$name"
-		list="$list${list:+,}{\"pid\":${p##*/},\"name\":\"$clean\",\"why\":\"$why\"}"
-	done
-}
-
-# serve: builtins only (but for f), so that a request takes no memory itself.
-serve() {
-	while read -r ask value; do
-		case $ask in
-		m)
-			total=0 free=0 avail=0 cached=0 shmem=0 stotal=0 sfree=0
-			while read -r key value _; do
-				case $key in
-				MemTotal:) total=$value ;;
-				MemFree:) free=$value ;;
-				MemAvailable:) avail=$value ;;
-				Buffers: | Cached:) cached=$((cached + value)) ;;
-				Shmem:) shmem=$value ;;
-				SwapTotal:) stotal=$value ;;
-				SwapFree:) sfree=$value ;;
-				esac
-			done </proc/meminfo
-			printf '{"total":%d,"free":%d,"available":%d,"cached":%d,"shmem":%d,"swapTotal":%d,"swapFree":%d}\n' \
-				$((total * 1024)) $((free * 1024)) $((avail * 1024)) $(((cached - shmem) * 1024)) $((shmem * 1024)) \
-				$((stotal * 1024)) $((sfree * 1024))
-			;;
-		s)
-			list=
-			for stat in /proc/[0-9]*/stat; do
-				# A name can hold a line feed: the state is after the last ")".
-				line='' part=''
-				while IFS= read -r part; do line="$line${line:+_}$part"; done 2>/dev/null <"$stat"
-				[ -n "$line" ] || continue
-				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
-				name=${line#*(} name=${name%)*}
-				clean "$name"
-				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$clean\"}"
-			done
-			printf '{"stopped":[%s]}\n' "$list"
-			;;
-		j)
-			jobs_of_user
-			printf '{"jobs":[%s]}\n' "$list"
-			;;
-		d)
-			if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
-			;;
-		c)
-			if number "$value" && date -s "@${value%???}.${value#"${value%???}"}" >/dev/null; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
-			;;
-		f)
-			if space "$value"; then echo "{\"ok\":true$more}"; else echo '{"ok":false}'; fi
-			;;
-		*) echo '{"ok":false}' ;;
-		esac
-	done 2>/dev/null
-}
-if [ "$op" = serve ]; then
-	mkdir -p /run/podos
-	serve
-	exit 0
-fi
 # now: $now is the time since the boot in ms, which no clock change moves.
 now() {
 	read -r now _ </proc/uptime
