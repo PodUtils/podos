@@ -16,12 +16,15 @@ root=$stage/root
 mkdir -p "$root"/{arm,amd64,packages}
 fetch_package() {
     local sha=$1 url=$2 file=dl/${2##*/}
-    if ! test -f "$file"; then
+    if ! { test -f "$file" && echo "$sha  $file" | sha256sum --check --status; }; then
         curl -qfLsS --retry 2 --max-time 180 "$url" -o "$stage/package"
-        echo "$sha  $stage/package" | sha256sum --check --status
+        echo "$sha  $stage/package" | sha256sum --check --status || {
+            echo "wrong SHA-256 for ${url##*/}" >&2
+            return 1
+        }
         mv "$stage/package" "$file"
     fi
-    echo "$sha  $file" | sha256sum --check
+    echo "$file: OK"
 }
 while read -r sha url; do
     fetch_package "$sha" "$url"
