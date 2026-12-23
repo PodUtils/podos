@@ -39,7 +39,9 @@ The list includes the base first, then the image layers from bottom to top,
 then the bunix integration layer. Attach the first volume as the root.
 It carries the label `kwroot` and the identity files that the initramfs reads
 before it mounts the overlay. The other volumes carry ordered labels
-`kwlayer-NN`. Keep the full list with the machine.
+`kwlayer-NN`. Keep the full list with the machine. The SDK accepts 16 disks. The maker
+combines the oldest input layers when there are more than 13. Reserve one
+disk for writable data. Each additional attached disk needs a free slot.
 
 On failure the maker exits with a nonzero status. Its last line has the shape
 `{"ok":false,"code":"architecture","detail":"The image has no arm64 Linux system."}`.
