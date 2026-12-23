@@ -30,6 +30,10 @@ export default {
 		t.ok("try: a program of the user starts, and one that fails is a fault", (await say("try true")).ok && !(await say("try false")).ok);
 		const gone = await say("remove cron");
 		t.ok("remove: the package is gone", gone.ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok, JSON.stringify(gone).slice(0, 400));
+		const two = await say("install podman"), needs = await say("remove conmon");
+		t.ok("remove: a package that a program of the user needs stays, and the result names the program", two.ok && !needs.ok && needs.faults[0]?.code === "needed" && needs.needed?.join() === "podman" && (await m.sh("command -v podman conmon")).ok, `${JSON.stringify(two).slice(0, 300)} ${JSON.stringify(needs).slice(0, 300)}`);
+		const both = await say("remove podman conmon");
+		t.ok("remove: both together go", both.ok && !(await m.sh("command -v podman || command -v conmon")).ok, JSON.stringify(both).slice(0, 300));
 		const own = await say("remove bash nano");
 		t.ok("remove: a package of the image stays, and the result names it", own.ok && own.kept?.join() === "bash,nano" && (await m.sh("dpkg-query -W -f '\${db:Status-Status}' nano")).out === "installed", JSON.stringify(own).slice(0, 400));
 		t.ok("no package of the image goes with another one", (await m.sh("apt-get -s autoremove | grep -c ^Remv")).out === "0", (await m.sh("apt-get -s autoremove")).out.slice(-400));
