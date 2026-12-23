@@ -10,6 +10,8 @@ and mv removed the source of a file that nobody has.
 
 Add flush(): the last close of a file that is open for writes sends what is in
 the cache and a Tfsync, and gives the error to the program.
+
+Ability: close-errors
 ---
  fs/9p/vfs_file.c | 15 +++++++++++++++
  1 file changed, 15 insertions(+)

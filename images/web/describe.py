@@ -67,6 +67,7 @@ def main(argv):
             print(f"describe.py: {f}", file=sys.stderr)
         return 1
     doc = {"schema": "podos-set-1", "engine": machine["engine"], "guest_cpu": machine["arch"], "linux": kernel["linux"],
+           "kernel": {"release": kernel["release"], "abilities": kernel.get("abilities", [])},
            "kernels": kernel["variants"], "machine": machine, "golden": copies, "packs": packs,
            "default": {"kernel": "wasm32", "memory_mib": 512, "cpus": 1}}
     with open(argv[1], "w", encoding="utf-8") as f:
