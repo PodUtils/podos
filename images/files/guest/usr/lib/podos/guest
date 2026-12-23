@@ -35,6 +35,8 @@
 #               JSON: m the memory in bytes, s the programs that are stopped
 #               or traced, d drop the clean page cache. A request starts no
 #               program. The end of the input ends it
+#   maintain    the work of each day (cleaning, backups), if it is due. A boot
+#               and a resume start it by themselves
 #   template    the build of the golden snapshot, before it: stop what holds
 #               the identity of the machine and remove that identity
 #
@@ -54,15 +56,19 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|template" >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template" >&2
 	exit 64
+}
+# number TEXT: digits that the shell takes as a decimal number.
+number() {
+	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
 }
 limit=60 network=new mac="" more=""
 while :; do
 	case ${1:-} in
 	--limit)
 		limit=${2:-}
-		case $limit in '' | *[!0-9]*) usage ;; esac
+		number "$limit" || usage
 		shift 2
 		;;
 	--same-network)
@@ -90,7 +96,7 @@ space() {
 		case " $line " in *" bunix.free="*) ;; *) return 0 ;; esac
 		want=${line##*bunix.free=} want=${want%% *}
 	fi
-	case $want in none) ;; '' | *[!0-9]*) return 2 ;; esac
+	[ "$want" = none ] || number "$want" || return 2
 	while read -r d m t _; do
 		[ "$m" != /data ] || [ "$t" != ext4 ] || dev=${d##*/}
 	done </proc/mounts
@@ -164,7 +170,13 @@ if [ "$op" = serve ]; then
 	serve
 	exit 0
 fi
-begin=$(date +%s%3N)
+# now: $now is the time since the boot in ms, which no clock change moves.
+now() {
+	read -r now _ </proc/uptime
+	now=${now%.*}${now#*.}0
+}
+now
+begin=$now
 mkdir -p /run/podos
 log=/run/podos/guest.log
 faults=
@@ -189,7 +201,8 @@ user=$(id -nu @UID@)
 step() {
 	name=$1
 	shift
-	left=$((limit * 1000 - ($(date +%s%3N) - begin)))
+	now
+	left=$((limit * 1000 - (now - begin)))
 	rc=124
 	if [ "$left" -gt 0 ]; then
 		timeout -k 1 "$((left / 1000)).$(printf %03d $((left % 1000)))" "$@" >>$log 2>&1
@@ -205,11 +218,16 @@ step() {
 }
 
 # folders COMMAND...: run it on each folder of the PC (9p), 3 s at most for
-# each. A host that does not answer must not hold up a save or a stop.
+# each, and not after the limit. A host that does not answer must not hold up
+# a save or a stop.
 folders() {
 	while read -r _ dir type _; do
 		[ "$type" = 9p ] || continue
-		timeout -k 1 3 "$@" "$(printf '%b' "$dir")" >>$log 2>&1 || late=1
+		now
+		[ $((now - begin)) -lt $((limit * 1000 - 3000)) ] || { late=1; continue; }
+		# The dot keeps a line feed at the end of a name.
+		dir=$(printf '%b.' "$dir")
+		timeout -k 1 3 "$@" "${dir%.}" >>$log 2>&1 || late=1
 	done </proc/mounts
 }
 
@@ -231,7 +249,8 @@ hooks() {
 result() {
 	ok=true rc=0
 	[ -z "$faults" ] || ok=false rc=1
-	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $(($(date +%s%3N) - begin)) "$faults" "$more"
+	now
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $((now - begin)) "$faults" "$more"
 	exit $rc
 }
 
@@ -265,23 +284,33 @@ suspend)
 	step journal journalctl --sync
 	write_out
 	if [ -n "$faults" ]; then
-		# The machine goes on: undo, with time of its own.
+		# The machine goes on: undo, with time of its own. The resume target
+		# stops the other one, and each unit that is a part of it.
 		kept=$faults limit=$((limit + 30))
-		systemctl stop --no-block guest-suspend.target
+		step guest-resume.target systemctl restart guest-resume.target
 		hooks post
 		faults=$kept
+	fi
+	;;
+maintain)
+	# Once a day, in one group, and not at any time: a write to the disk makes
+	# the stored machine of the host old. guest-maintenance.target has the work.
+	if [ -z "$(find /var/lib/podos/maintained -mmin -1440 2>/dev/null)" ]; then
+		step guest-maintenance.target systemctl start guest-maintenance.target &&
+			: >/var/lib/podos/maintained
 	fi
 	;;
 resume)
 	if [ $network = new ]; then
 		for l in $(networkctl list --no-legend --no-pager | awk '$5 != "unmanaged" { print $2 }'); do
-			networkctl reconfigure "$l" >>$log 2>&1
+			timeout 5 networkctl reconfigure "$l" >>$log 2>&1
 		done
 		# The cache is from before; the host can have a new network.
-		resolvectl flush-caches >>$log 2>&1
+		timeout 5 resolvectl flush-caches >>$log 2>&1
 	fi
 	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
+	systemctl start --no-block guest-maintenance.service >>$log 2>&1
 	;;
 identity)
 	if [ -n "$mac" ]; then
@@ -294,25 +323,27 @@ identity)
 			read -r type <"$l/type"
 			[ "$type" != 1 ] || [ -n "$link" ] || link=${l##*/}
 		done
-		if ! ip link set dev "${link:-none}" address "$mac" 2>>$log; then
+		if ! ip link set dev "${link:-none}" up address "$mac" 2>>$log; then
 			step mac ip link set dev "${link:-none}" down || result
-			step mac ip link set dev "${link:-none}" address "$mac" || result
-			step mac ip link set dev "$link" up || result
+			step mac ip link set dev "${link:-none}" up address "$mac" || result
 		fi
 	fi
 	step identity /usr/lib/podos/guest-identity new || result
 	step guest-identity.target systemctl restart guest-identity.target || result
-	# The journal of the template goes, and the next journald is not volatile.
-	# Now the console: ready is a session on it. Then the manager of the user
-	# has a session and needs no lingering.
-	step journal rm -rf /run/log/journal "$volatile"
-	step console systemctl restart --no-block "$console" systemd-journald.service
-	# NAME.ref is a FIFO: a read of it would wait. No session within the limit
-	# is a fault, and the manager of the user stays.
-	step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || result
-	step linger loginctl disable-linger "$user"
-	step guest-resume.target systemctl start --no-block guest-resume.target
+	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
+	# The journal of the template goes, and the next journald is not volatile.
+	step journal rm -rf /run/log/journal "$volatile"
+	[ -z "$faults" ] || result
+	# The console is the last step: ready is a session on it. NAME.ref is a
+	# FIFO: a read of it would wait. Then the manager of the user has a session
+	# and needs no lingering.
+	step console systemctl restart --no-block "$console" systemd-journald.service &&
+		step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || {
+		systemctl stop "$console" >>$log 2>&1
+		result
+	}
+	timeout 5 loginctl disable-linger "$user" >>$log 2>&1
 	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
 	;;
 template)
@@ -342,11 +373,11 @@ template)
 	# logind keeps the id of the boot, and from systemd 258 on it refuses a
 	# session from another boot. The first login starts it again.
 	step logind systemctl stop systemd-logind.service
-	# The last step: nothing came back.
-	step quiet test "$(systemctl is-active "$console")" = inactive
-	step running systemctl is-system-running
-	step empty test -z "$(ls /var/log/journal)"
 	step sync sync
+	# The last step: nothing came back.
+	step empty test -z "$(ls /var/log/journal)"
+	step running systemctl is-system-running
+	step quiet test "$(systemctl is-active "$console")" = inactive
 	;;
 *) usage ;;
 esac

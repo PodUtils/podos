@@ -7,3 +7,4 @@ enable guest-sessions.service
 enable guest-clean-disk.service
 enable guest-identity.service
 enable guest-space.service
+enable guest-maintenance.timer
