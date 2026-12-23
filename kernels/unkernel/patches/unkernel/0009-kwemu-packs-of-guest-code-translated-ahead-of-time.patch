@@ -1,0 +1,898 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kwemu: packs of guest code translated ahead of time
+ (-Dkwemu-pack)
+
+A pack is a wasm module that the host gives to the kernel: guest functions
+that an offline translator (web/aot of podos) made from the ELF files of an
+image. kwemu finds them by the hash of each 4 KiB code page, so a page with
+other bytes never runs code of a pack. The code uses the data TLB of kwemu
+and leaves with exact registers at each system call, fault, interrupt and
+end of the budget. The rules that already protect decoded blocks (code
+marks, TLB generations) also end the use of a page of a pack.
+
+pack.abi_text has all that a pack has built in, from the real layout. The
+host leaves out a pack with another text.
+
+The option is off in build.zig and on in kernel/build.sh (KWEMU_PACK=0:
+off). A kernel with it imports three functions kw_host_pack_* from the host,
+so it needs the js/core of the next patch, also without a pack.
+---
+ build.zig         |   8 +-
+ kernel/build.sh   |  10 +-
+ src/a64/tier.zig  |  73 +++++++-
+ src/emu/kwemu.zig |  90 +++++++++-
+ src/emu/pack.zig  | 441 ++++++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 607 insertions(+), 15 deletions(-)
+ create mode 100644 src/emu/pack.zig
+
+diff --git a/build.zig b/build.zig
+index 19217b0..d0c4774 100644
+--- a/build.zig
++++ b/build.zig
+@@ -59,9 +59,10 @@ pub fn build(b: *std.Build) void {
+     // in `zig build test`, and the first seed.
+     const a64_fuzz = b.option(u32, "kwemu-a64-fuzz", "kwemu: programs in the A64 tier-vs-reference block fuzz of zig build test (default: 0 = 300)") orelse 0;
+     const a64_fuzz_seed = b.option(u64, "kwemu-a64-fuzz-seed", "kwemu: first seed of the A64 block fuzz (default: 1)") orelse 1;
++    const pack = b.option(bool, "kwemu-pack", "kwemu: run guest functions translated ahead of time (packs); needs the JIT and the unkernel.kw_host_pack_* host imports (default: false)") orelse false;
+     const cache_grow_after = b.option(u32, "kwemu-cache-grow-after", "kwemu, for tests: caches that can grow do so after this many compiles, whatever they dropped (default: 0 = never)") orelse 0;
+-    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, jit_chain_grow_shift, cache_grow_after, a64_ref, a64_fuzz, a64_fuzz_seed);
+-    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, jit_chain_grow_shift, cache_grow_after, a64_ref, a64_fuzz, a64_fuzz_seed);
++    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, jit_chain_grow_shift, pack, cache_grow_after, a64_ref, a64_fuzz, a64_fuzz_seed);
++    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, jit_chain_grow_shift, pack, cache_grow_after, a64_ref, a64_fuzz, a64_fuzz_seed);
+     const wasm64 = b.resolveTargetQuery(.{
+         .cpu_arch = .wasm64,
+         .os_tag = .freestanding,
+@@ -254,7 +255,7 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&a64_e2e.step);
+ }
+ 
+-fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, jit_chain_grow_shift: u32, cache_grow_after: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64) *std.Build.Module {
++fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, jit_chain_grow_shift: u32, pack: bool, cache_grow_after: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64) *std.Build.Module {
+     const o = b.addOptions();
+     o.addOption(bool, "a64_ref", a64_ref);
+     o.addOption(u32, "a64_fuzz", a64_fuzz);
+@@ -265,6 +266,7 @@ fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow
+     o.addOption(u32, "jit_grow", jit_grow);
+     o.addOption(u32, "cache_grow_after", cache_grow_after);
+     o.addOption(u32, "jit_chain_grow_shift", jit_chain_grow_shift);
++    o.addOption(bool, "pack", pack);
+     return o.createModule();
+ }
+ 
+diff --git a/kernel/build.sh b/kernel/build.sh
+index d206b2d..01e5317 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -253,6 +253,12 @@ kwemu_jit_flag() {
+ 	if [ "${KWEMU_JIT:-1}" = 0 ]; then echo -Dkwemu-jit=false; else echo -Dkwemu-jit=true; fi
+ }
+ 
++# The option for packs (src/emu/pack.zig), on unless KWEMU_PACK=0. A host
++# without packs answers kw_host_pack_init() with 0.
++kwemu_pack_flag() {
++	if [ "${KWEMU_PACK:-1}" = 0 ]; then echo -Dkwemu-pack=false; else echo -Dkwemu-pack=true; fi
++}
++
+ # kwemu_obj up|smp: the kwemu library to link into that kernel (empty for
+ # the stub). The SMP kernel's is built with atomics (kernel.md, SMP), into
+ # its own prefix, as a stats library is, so zig-out keeps the normal one.
+@@ -274,7 +280,7 @@ kwemu_obj() {
+ 		# Always run it: zig build is incremental and keeps libkwemu.a current
+ 		# (also after a `zig build` or `zig build test` without the JIT option).
+ 		need_zig
+-		(cd "$root" && "$zig" build "$(kwemu_jit_flag)" "${flags[@]}" --prefix "$prefix" >&2) || return 1
++		(cd "$root" && "$zig" build "$(kwemu_jit_flag)" "$(kwemu_pack_flag)" "${flags[@]}" --prefix "$prefix" >&2) || return 1
+ 		k="$prefix/lib/libkwemu.a"
+ 	fi
+ 	if [ ! -f "$k" ]; then
+@@ -312,7 +318,7 @@ kernel_stamps() {
+ 			git -C "$ksrc" --no-optional-locks diff --binary HEAD
+ 			(cd "$ksrc" && git --no-optional-locks ls-files -z -o --exclude-standard | xargs -0r sha256sum)
+ 			digest_files "$root" src include build.zig build.zig.zon kernel/patches/llvm kernel/tools/fake-llvm
+-			echo "zig $("$zig" version 2>/dev/null || echo "$ZIG_VERSION") jit ${KWEMU_JIT:-1} stats ${KWEMU_STATS:-0}"
++			echo "zig $("$zig" version 2>/dev/null || echo "$ZIG_VERSION") jit ${KWEMU_JIT:-1} pack ${KWEMU_PACK:-1} stats ${KWEMU_STATS:-0}"
+ 		} | sha256sum | cut -c1-12
+ 	)"
+ 	when="$({
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index c7076f5..08de7e8 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -26,6 +26,7 @@ const core = @import("../cpu/core.zig");
+ const kwemu = @import("../emu/kwemu.zig");
+ const jc = @import("../emu/jitcore.zig");
+ const jit = @import("jit/emit.zig");
++const pack = @import("../emu/pack.zig");
+ const Op = ops.Op;
+ const Cpu = kwemu.Cpu;
+ const Block = kwemu.Block;
+@@ -84,7 +85,9 @@ pub const Blocks = struct {
+             // and direct branches that stay in this page, except towards
+             // the block's own start: those end it, so a loop re-enters it
+             // without a lookup (see `run`).
+-            if (end and n + 1 < max_block) {
++            // Not while the host records a profile for packs: it must see
++            // each basic block.
++            if (end and n + 1 < max_block and !(pack.enabled and cpu.priv.pk.on == 2)) {
+                 if (ops.sideExit(d.h())) |hx| {
+                     if (d.imm != pc) {
+                         d.lo = (d.lo & ~@as(u64, 0xff)) | @intFromEnum(hx);
+@@ -301,8 +304,43 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+     // from which block, for jit.C.countNext.
+     var xk: u32 = 0;
+     var xb: *const Block = undefined;
++    // Packs: the block at this pc must run in the tiers below first.
++    var forced = false;
++    // A host that records: the last block, and `left` before it.
++    var last_pc: u64 = 1;
++    var last_left = left;
++    defer if (pack.enabled and last_pc != 1) pack.count(cpu, last_pc, last_left - left);
+     while (true) {
+         if (left == 0) return stopEvent(cpu, .budget, .budget, 0);
++        if (pack.enabled and cpu.priv.pk.on == 2) {
++            if (last_pc != 1) pack.count(cpu, last_pc, last_left - left);
++            last_pc = regs.pc;
++            last_left = left;
++        } else if (pack.enabled and cpu.priv.pk.on != 0) {
++            if (cpu.priv.pk.on == 3) pack.late(cpu);
++            if (forced) {
++                pack.force(cpu, regs.pc);
++                forced = false;
++            } else if (pack.probe(cpu, regs.pc)) {
++                const r = pack.enter(cpu, x, regs.pc, left);
++                left = r >> 8;
++                left_region = false;
++                if (cpu.priv.pk.fk != 0) regs.nzcv = packFlags(cpu);
++                cpu.priv.smc = 0;
++                switch (@as(pack.Exit, @enumFromInt(r & 0xff))) {
++                    .syscall => {
++                        h.trap = .syscall;
++                        return event(cpu, .syscall, 0, 0, 0);
++                    },
++                    .irq => return stopEvent(cpu, .interrupt, .compiled, 0),
++                    .interp, .budget => forced = true,
++                    else => {},
++                }
++                if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, 0);
++                _ = epochCheck(cpu);
++                continue;
++            }
++        }
+         const b = cpu.lookupIn(Blocks, regs.pc) catch |e| return switch (e) {
+             error.Misaligned => event(cpu, .misaligned, 0, regs.pc, 0),
+             error.PageFault => event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0),
+@@ -480,6 +518,39 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+     }
+ }
+ 
++/// NZCV from what translated code left (pack.State.fk): 1, 2 SUBS W, X;
++/// 3, 4 ADDS W, X; 5, 6 N and Z of a W, X result; 7 the packed value.
++noinline fn packFlags(cpu: *Cpu) u32 {
++    if (!pack.enabled) return 0;
++    const k = &cpu.priv.pk;
++    const kind = k.fk;
++    k.fk = 0;
++    if (kind == 7) return @truncate(k.fa);
++    const sh: u6 = if (kind & 1 == 0) 0 else 32;
++    const a = k.fa << sh;
++    const b = k.fb << sh;
++    const r = switch (kind) {
++        1, 2 => a -% b,
++        3, 4 => a +% b,
++        else => a,
++    };
++    var f: u32 = 0;
++    if (r >> 63 != 0) f |= 1 << 31;
++    if (r == 0) f |= 1 << 30;
++    switch (kind) {
++        1, 2 => {
++            if (a >= b) f |= 1 << 29;
++            if (((a ^ b) & (a ^ r)) >> 63 != 0) f |= 1 << 28;
++        },
++        3, 4 => {
++            if (r < a) f |= 1 << 29;
++            if (((a ^ r) & (b ^ r)) >> 63 != 0) f |= 1 << 28;
++        },
++        else => {},
++    }
++    return f;
++}
++
+ /// -Dkwemu-stats: a pass of b (and `passes` further self-loop instructions)
+ /// ran interpreted while b counts down: its instructions by the progress
+ /// b has made (kwemu.Gx.cd_hist + log2 of it), and the blocks whose
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index fbb5aff..2bfad0a 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -92,7 +92,7 @@ const tbi_mask: u64 = (1 << 56) - 1;
+ const tbi_vpn_mask: u64 = tbi_mask >> page_shift;
+ 
+ /// Data TLB entry: host address = va +% add.
+-const Tlb = extern struct { tag: u64, add: u64 };
++pub const Tlb = extern struct { tag: u64, add: u64 };
+ /// Exec TLB entry. `gen` is unique per fill (0 = invalid); a block is only
+ /// trusted on the fast path while the exec entry for its page still has
+ /// the generation the block was validated under. The exec TLB is 2-way set
+@@ -100,7 +100,9 @@ const Tlb = extern struct { tag: u64, add: u64 };
+ /// first): hot code pages whose vpns collide would otherwise refill each
+ /// other, and every refill gets a new generation, so all their blocks would
+ /// be revalidated again and again.
+-const XTlb = extern struct { tag: u64, add: u64, gen: u64, _pad: u64 = 0 };
++/// `pk`: what pack.zig knows of the page under this generation (0: nothing
++/// yet, 1: no pack has it, else its page id + 2).
++pub const XTlb = extern struct { tag: u64, add: u64, gen: u64, pk: u64 = 0 };
+ 
+ const pte_v: u64 = 1 << 0;
+ const pte_r: u64 = 1 << 1;
+@@ -161,10 +163,13 @@ const nsets_default: u32 = 8192;
+ /// compiled (`tenure`). A full nursery is reset without touching compiled
+ /// code (`resetNursery`); the tenured part is a ring whose oldest blocks
+ /// make room (their code is dropped).
+-const nops_default = 448 * 1024 - dtlb_extra_ops - xfer_extra_ops - fp_extra_ops - iv_extra_ops - pool_extra_ops - xtlb_extra_ops - members_extra_ops;
++const nops_default = 448 * 1024 - pk_extra_ops - dtlb_extra_ops - xfer_extra_ops - fp_extra_ops - iv_extra_ops - pool_extra_ops - xtlb_extra_ops - members_extra_ops;
+ /// Ops given up for the exec TLB beyond 256 sets and its fill log (48.3
+ /// KiB: 3K ops), so that KW_CPU_SIZE stays. The nursery shrinks by as much.
+ const xtlb_extra_ops = (2 * (tlb_n - 256) * @sizeOf(XTlb) + @sizeOf(XLog) + @sizeOf(Slot) - 1) / @sizeOf(Slot);
++/// Ops given up for the state of the packs (pack.zig), so that KW_CPU_SIZE
++/// stays.
++const pk_extra_ops = @sizeOf(pack.State) / @sizeOf(Slot);
+ /// Ops given up for region members as 32-bit block indexes instead of 16-bit
+ /// ones (jitcore.zig `PoolEntry.members`), so `KW_CPU_SIZE` stays unchanged.
+ const members_extra_ops = if (jc.enabled) jc.npool_default * jc.max_members * 2 / @sizeOf(Slot) else 0;
+@@ -215,6 +220,7 @@ const a64_tier = @import("../a64/tier.zig");
+ pub const Slot = extern struct { lo: u64, hi: u64 };
+ /// The ISA-neutral JIT core (block state, slots, cache hooks).
+ const jc = @import("jitcore.zig");
++const pack = @import("pack.zig");
+ 
+ pub const Block = extern struct {
+     pc: u64,
+@@ -398,6 +404,9 @@ const Priv = extern struct {
+     ten_mask: u64,
+     /// Counters, maintained only with -Dkwemu-stats (see `Stats`).
+     stats: Stats,
++    /// Packs (-Dkwemu-pack); empty otherwise. Translated code finds the data
++    /// TLBs at a fixed distance from it.
++    pk: pack.State align(8),
+     tlb_r: [dtlb_n]Tlb,
+     tlb_w: [dtlb_n]Tlb,
+     dlog: DLog,
+@@ -599,6 +608,7 @@ pub const Cpu = extern struct {
+         }
+         xl.n = 0;
+         if (jc.enabled) jc.clearXfer(self);
++        pack.dropAll(self);
+         if (rmap_check) {
+             self.rmapCheck();
+             for (&self.priv.tlb_x) |*x| if (x.tag != invalid_tag or x.gen != 0) @panic("flushAll: an exec-TLB entry outside the logged sets");
+@@ -632,6 +642,7 @@ pub const Cpu = extern struct {
+             if (vpn == last) break;
+         }
+         if (xhit and jc.enabled) jc.clearXfer(self);
++        pack.dropRange(self, first, last);
+         if (rmap_check) self.rmapCheck();
+     }
+ 
+@@ -642,9 +653,10 @@ pub const Cpu = extern struct {
+     pub fn retireAll(self: *Cpu) void {
+         gx(self, Gx.retire_all, 1);
+         for (&self.priv.tlb_x) |*e| {
+-            if (e.gen != 0) e.gen = self.newGen();
++            if (e.gen != 0) self.retire(e);
+         }
+         if (jc.enabled) jc.clearXfer(self);
++        pack.dropAll(self);
+     }
+ 
+     /// A64 IC IVAU (by VA, to the point of unification; the I-cache is PIPT
+@@ -661,7 +673,7 @@ pub const Cpu = extern struct {
+         var xhit = false;
+         for (self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2]) |*e| {
+             if (e.tag == vpn and e.gen != 0) {
+-                e.gen = self.newGen();
++                self.retire(e);
+                 xhit = true;
+             }
+         }
+@@ -669,8 +681,9 @@ pub const Cpu = extern struct {
+             if (self.isMarked(page)) {
+                 xhit = true;
+                 for (&self.priv.tlb_x) |*e| {
+-                    if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) e.gen = self.newGen();
++                    if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) self.retire(e);
+                 }
++                pack.dropHost(self, page);
+             }
+         }
+         if (xhit and jc.enabled) jc.clearXfer(self);
+@@ -720,6 +733,12 @@ pub const Cpu = extern struct {
+         hostStore(T, addr, v);
+     }
+ 
++    /// A new generation for a live exec-TLB entry: its page may have changed.
++    inline fn retire(self: *Cpu, e: *XTlb) void {
++        e.gen = self.newGen();
++        e.pk = 0;
++    }
++
+     inline fn newGen(self: *Cpu) u64 {
+         self.priv.gen += 1;
+         return self.priv.gen;
+@@ -833,6 +852,40 @@ pub const Cpu = extern struct {
+         return if (x[0].tag == vpn) x[0].gen else if (x[1].tag == vpn) x[1].gen else 0;
+     }
+ 
++    /// The live exec-TLB entry of pc's page.
++    pub inline fn xEntry(self: *Cpu, pc: u64) ?*XTlb {
++        const vpn = pc >> page_shift;
++        for (self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2]) |*x| if (x.tag == vpn and x.gen != 0) return x;
++        return null;
++    }
++
++    /// Whether the block table has a trusted block at pc (`lookupIn`).
++    pub inline fn hasBlock(self: *Cpu, pc: u64) bool {
++        const set = self.blockSet(pc);
++        inline for (0..block_ways) |way| {
++            const b = &self.blocks().ptr[set + way];
++            if (b.pc == pc) {
++                const x = self.priv.tlb_x[2 * @as(usize, @intCast((pc >> page_shift) & (tlb_n - 1))) ..][0..2];
++                return b.tgen == x[0].gen or b.tgen == x[1].gen;
++            }
++        }
++        return false;
++    }
++
++    /// A data-TLB fill for translated code (pack.zig): false for a fault or a
++    /// store to a page with decoded code.
++    pub fn packFill(self: *Cpu, va: u64, write: bool) bool {
++        if (!write) {
++            _ = self.readHost(va) catch return false;
++            return true;
++        }
++        const vpn = va >> page_shift;
++        const e = &self.priv.tlb_w[@intCast(vpn & (dtlb_n - 1))];
++        if (e.tag == vpn) return true;
++        if (e.tag != vpn | code_flag) _ = self.translate(va, .write) catch return false;
++        return e.tag == vpn;
++    }
++
+     /// Generation of the exec-TLB entry of pc's page (0 if it has none).
+     pub fn execGenOf(self: *Cpu, pc: u64) u64 {
+         return self.execGen(pc);
+@@ -949,7 +1002,7 @@ pub const Cpu = extern struct {
+     /// Record that `mask` chunks of `page` hold decoded code; stores to a
+     /// page that gets its first marked chunk take the slow path from now on
+     /// (its write-TLB entries are found through the reverse map, `WRmap`).
+-    fn markCode(self: *Cpu, page: u64, mask: u64) void {
++    pub fn markCode(self: *Cpu, page: u64, mask: u64) void {
+         if (!self.markChunks(page, mask)) return;
+         self.rmapFlag(page);
+         if (rmap_check) self.rmapCheck();
+@@ -966,7 +1019,7 @@ pub const Cpu = extern struct {
+     /// hashed to it, as before 2026-12-01, flagged the stores of every page
+     /// of the slot, and one of them that hit a shared chunk retired every
+     /// exec-TLB generation: ~180K times per run of Firefox's page load.)
+-    fn markChunks(self: *Cpu, page: u64, mask: u64) bool {
++    pub fn markChunks(self: *Cpu, page: u64, mask: u64) bool {
+         const set = self.markSet(page);
+         const key = page | 1;
+         var free: ?*Mark = null;
+@@ -996,9 +1049,10 @@ pub const Cpu = extern struct {
+         for (&self.priv.tlb_x) |*e| {
+             if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) {
+                 gx(self, Gx.cs_retired, 1);
+-                e.gen = self.newGen();
++                self.retire(e);
+             }
+         }
++        pack.dropHost(self, page);
+         // Unconditional: the transfer cache may name blocks of this page
+         // whose exec-TLB entry was already evicted.
+         if (jc.enabled) jc.clearXfer(self);
+@@ -1051,6 +1105,10 @@ pub const Cpu = extern struct {
+                 return;
+             }
+         }
++        if (pack.mapsHost(self, page)) {
++            m.key &= ~miss_bits;
++            return;
++        }
+         gx(self, Gx.mark_drops, 1);
+         m.* = .{ .key = 0, .mask = 0 };
+         if (jc.enabled) jc.clearXfer(self);
+@@ -1167,6 +1225,11 @@ pub const Cpu = extern struct {
+             bs[i].tgen = no_tgen;
+         }
+         self.clearMarks();
++        // A page without marks must not stay valid.
++        if (pack.enabled) {
++            pack.dropAll(self);
++            for (&self.priv.tlb_x) |*e| e.pk = 0;
++        }
+         self.priv.ops_used = 0;
+         self.priv.ten_head = self.priv.nursery;
+         self.priv.ten_tail = self.priv.nursery;
+@@ -1212,6 +1275,7 @@ pub const Cpu = extern struct {
+                 _ = self.markChunks(bs[i].host & ~page_mask, bs[i].mask);
+             }
+         }
++        pack.markAgain(self);
+         // Stores into the marked pages take the slow path (markCode does
+         // this per page).
+         for (&self.priv.marks) |*m| {
+@@ -1610,6 +1674,7 @@ pub fn cpuInit(cpu: *Cpu, size: usize) void {
+     cpu.flushAll();
+     cpu.resetCache();
+     if (jc.enabled) jc.init(cpu);
++    pack.init(cpu);
+ }
+ 
+ pub fn setPgd(cpu: *Cpu, pgd: u64) void {
+@@ -1628,6 +1693,7 @@ pub fn clearReservation(cpu: *Cpu) void {
+ pub fn hostReset(cpu: *Cpu) void {
+     if (jc.enabled) jc.forgetHost(cpu);
+     cpu.resetCache();
++    pack.init(cpu);
+ }
+ 
+ /// -Dkwemu-stats with the JIT only (not part of the ABI): the struct kw_cpu
+@@ -1657,3 +1723,9 @@ test "a64 jit: kw_debug_cpu_of_jit_buf finds the cpu of its emit buffer" {
+     defer std.testing.allocator.destroy(cpu);
+     try std.testing.expectEqual(@intFromPtr(cpu), kw_debug_cpu_of_jit_buf(@intFromPtr(&cpu.priv.jit.buf)));
+ }
++
++comptime {
++    // The distances that translated code has built in.
++    if (pack.enabled) std.debug.assert(@offsetOf(Priv, "tlb_r") - @offsetOf(Priv, "pk") == pack.tlb_at);
++    if (pack.enabled) std.debug.assert(@offsetOf(Priv, "tlb_w") - @offsetOf(Priv, "tlb_r") == dtlb_n * @sizeOf(Tlb));
++}
+diff --git a/src/emu/pack.zig b/src/emu/pack.zig
+new file mode 100644
+index 0000000..bb10481
+--- /dev/null
++++ b/src/emu/pack.zig
+@@ -0,0 +1,441 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//! Packs (-Dkwemu-pack): guest functions translated to wasm ahead of time.
++//!
++//! A pack is a wasm module and an index: the hash of each 4 KiB page of
++//! guest code -> a page id, and (page id, offset) -> function, entry number.
++//! The key is the content of the page, so a pack needs no trust in a path
++//! and serves each process that maps the same bytes, at any address.
++//!
++//! Rules:
++//!  - A page is hashed at the first lookup under an exec-TLB fill. The result
++//!    lives in that entry (`XTlb.pk`) and goes when the entry or its
++//!    generation goes.
++//!  - `valid[id]` holds the image base + 1 while page `id` is mapped at its
++//!    place in that image. Translated code compares it before it goes to a
++//!    page that it did not check yet. Every event that retires a generation
++//!    clears it (`drop*`).
++//!  - A valid page has all its chunks marked as code. A guest store to it
++//!    takes the slow path and clears `valid`.
++//!  - Translated code nests guest calls on the wasm stack. While it runs,
++//!    nothing flushes a TLB, marks a page or clears `valid`: helpers that
++//!    would do so refuse, and the code returns to `run`, which unwinds the
++//!    whole wasm stack. All guest state is in kw_regs at each call.
++
++const std = @import("std");
++const options = @import("kwemu_options");
++const kwemu = @import("kwemu.zig");
++const jc = @import("jitcore.zig");
++const core = @import("../cpu/core.zig");
++const Cpu = kwemu.Cpu;
++
++pub const enabled = jc.enabled and options.pack;
++
++/// Version of the layout below, the function types and the exit codes.
++pub const abi = 1;
++pub const max_pages = 8192;
++pub const xfer_n = 2048;
++const log_n = 512;
++const hash_n = 1024;
++const redo_n = 256;
++const known_n = 4096;
++/// Bytes from the state to the read TLB: the write TLB follows it. The pack
++/// compiler has the same number (web/aot/a64aot/abi.py).
++pub const tlb_at = 0x40000;
++
++/// An indirect-branch target. An empty slot holds a pc of another slot.
++pub const Xfer = extern struct { pc: u64, base1: u64, fnum: u32, entry: u32, _: u64 = 0 };
++const Valid = extern struct { vpn: u64, host: u64, id: u32, _: u32 = 0 };
++/// An answer of kw_host_pack_entry: `key` is (page id << 12 | offset) + 1.
++const Known = extern struct { key: u32, fnum: u16, entry: u16 };
++const Hash = extern struct { h0: u64, h1: u64, id: u32, _: u32 = 0 };
++
++pub const Exit = enum(u32) {
++    none = 0,
++    /// Go on at regs.pc.
++    pc = 1,
++    /// The other tiers run at least one block at regs.pc first.
++    interp = 2,
++    /// SVC retired, pc is past it.
++    syscall = 3,
++    irq = 4,
++    /// The budget does not cover the way to the next check.
++    budget = 5,
++    _,
++};
++
++const end_used = 128 + 8 * max_pages + 32 * xfer_n + 4 * max_pages + 8 + 24 * log_n + 2 * log_n + 24 * hash_n + 8 * redo_n + 8 * known_n;
++pub const State = if (enabled) extern struct {
++    n: i32,
++    code: u32,
++    /// Budget beyond `n`.
++    reserve: u64,
++    /// Lazy NZCV of translated code: kind (0: regs.nzcv is current) and operands.
++    fk: u32,
++    on: u32,
++    fa: u64,
++    fb: u64,
++    irqp: u64,
++    cpu: u64,
++    /// Counters (js/core/pack.ts reads them): entries from `run`,
++    /// instructions, pages hashed, host lookups, exits by `Exit`.
++    entries: u64,
++    insns: u64,
++    hashed: u64,
++    asked: u64,
++    exits: [6]u32,
++    _pad: [2]u64,
++    valid: [max_pages]u64,
++    xfer: [xfer_n]Xfer,
++    /// Page number of each page in its image.
++    pageno: [max_pages]u32,
++    nlog: u32,
++    nxlog: u32,
++    log: [log_n]Valid,
++    xlog: [log_n]u16,
++    hash: [hash_n]Hash,
++    redo: [redo_n]u64,
++    /// Every flush clears `xfer`. This cache stays, so that the same
++    /// questions do not go to the host again.
++    known: [known_n]Known,
++    _end: [tlb_at - end_used]u8,
++} else extern struct {};
++
++comptime {
++    if (enabled) {
++        std.debug.assert(@offsetOf(State, "valid") == 128);
++        std.debug.assert(@offsetOf(State, "xfer") == 128 + 8 * max_pages);
++        std.debug.assert(@sizeOf(State) == tlb_at);
++    }
++}
++
++/// What the host needs to connect a pack: table indexes of kwemu functions.
++/// Then addresses: `State.on`, the counters (`State.entries` and on), and
++/// `abi_text`: the host leaves out each pack that was made for another text.
++const Desc = extern struct { abi: u32, enter: u32, fill: u32, find: u32, generic: u32, fp: u32, on: u32, counters: u32, text: u32 };
++
++/// All that a pack has built in, from the real layout. The pack compiler
++/// writes the same text from its own numbers (web/aot/a64aot/abi.py). Raise
++/// the number after `helpers` or `calls` when their meaning changes: the
++/// arguments and results of the helpers above, or the rules for nested
++/// guest calls at the top of this file.
++pub const abi_text: [:0]const u8 = blk: {
++    @setEvalBranchQuota(20000);
++    const R = @import("kw_h").struct_kw_regs;
++    const T = kwemu.Tlb;
++    const f = std.fmt.comptimePrint;
++    break :blk f("kwpack={d} cpu=a64 mode=el0 page=4096 smp={d}", .{ abi, @intFromBool(core.smp) }) ++
++        f(" regs=x{d},sp{d},pc{d},nzcv{d},fpcr{d},fpsr{d},tpidr{d},v{d}", .{
++            @offsetOf(R, "x"),    @offsetOf(R, "sp"),        @offsetOf(R, "pc"), @offsetOf(R, "nzcv"), @offsetOf(R, "fpcr"),
++            @offsetOf(R, "fpsr"), @offsetOf(R, "tpidr_el0"), @offsetOf(R, "v"),
++        }) ++
++        f(" state=code{d},reserve{d},fk{d},fa{d},fb{d},irqp{d},cpu{d},valid{d}*{d},xfer{d}*{d}", .{
++            @offsetOf(State, "code"), @offsetOf(State, "reserve"), @offsetOf(State, "fk"),    @offsetOf(State, "fa"), @offsetOf(State, "fb"),
++            @offsetOf(State, "irqp"), @offsetOf(State, "cpu"),     @offsetOf(State, "valid"), max_pages,              @offsetOf(State, "xfer"),
++            xfer_n,
++        }) ++
++        f(" slot=pc{d},base{d},fn{d},entry{d}/{d}", .{
++            @offsetOf(Xfer, "pc"), @offsetOf(Xfer, "base1"), @offsetOf(Xfer, "fnum"), @offsetOf(Xfer, "entry"), @sizeOf(Xfer),
++        }) ++
++        f(" dtlb={d},{d}*{d}:tag{d},add{d}/{d}", .{
++            tlb_at, tlb_at + kwemu.dtlb_n * @sizeOf(T), kwemu.dtlb_n, @offsetOf(T, "tag"), @offsetOf(T, "add"), @sizeOf(T),
++        }) ++
++        f(" exits={d},{d},{d},{d},{d} flags=1 helpers=1 calls=1", .{
++            @intFromEnum(Exit.pc),  @intFromEnum(Exit.interp), @intFromEnum(Exit.syscall),
++            @intFromEnum(Exit.irq), @intFromEnum(Exit.budget),
++        });
++};
++/// Returns 1 if the host has packs. It puts its entry function into `enter`.
++/// A host whose packs come later returns 0, and sets `State.on` to 3 then,
++/// while the kernel waits in the host.
++/// 2: it has none, and wants to see all lookups: a profile for web/aot.
++extern "unkernel" fn kw_host_pack_init(d: *const Desc) u32;
++/// Page id | page number in the image << 32 for a page hash, or maxInt.
++extern "unkernel" fn kw_host_pack_page(h0: u64, h1: u64) u64;
++/// Function | entry << 32 of (page id, byte offset), or maxInt. While the host
++/// records, `off` also has a number of instructions << 12 that ran from there.
++extern "unkernel" fn kw_host_pack_entry(id: u32, off: u32) u64;
++const none = std.math.maxInt(u64);
++
++const EnterFn = *const fn (x: u64, k: u64, pc: u64, left: u64) callconv(.c) u64;
++fn enterStub(x: u64, k: u64, pc: u64, left: u64) callconv(.c) u64 {
++    _ = x;
++    _ = pc;
++    const st: *volatile State = @ptrFromInt(@as(usize, @intCast(k)));
++    st.on = 0;
++    return left << 8 | @intFromEnum(Exit.interp);
++}
++/// Read through a volatile pointer, so that the call stays indirect.
++var enter_ptr: EnterFn = &enterStub;
++
++inline fn state(cpu: *Cpu) *State {
++    return &cpu.priv.pk;
++}
++
++pub fn init(cpu: *Cpu) void {
++    if (!enabled) return;
++    const words: [*]volatile u64 = @ptrCast(state(cpu));
++    for (0..@sizeOf(State) / 8) |i| words[i] = 0;
++    const st = state(cpu);
++    st.xfer[0].pc = 4;
++    st.cpu = @intFromPtr(cpu);
++    const opexec = @import("../a64/opexec.zig");
++    var d: Desc = undefined;
++    d.abi = abi;
++    d.enter = @intCast(@intFromPtr(&enterStub));
++    d.fill = @intCast(@intFromPtr(&packFill));
++    d.find = @intCast(@intFromPtr(&packFind));
++    d.generic = @intCast(@intFromPtr(&opexec.jitGeneric));
++    d.fp = @intCast(@intFromPtr(&opexec.jitFp));
++    d.on = @truncate(@intFromPtr(&st.on));
++    d.counters = @truncate(@intFromPtr(&st.entries));
++    d.text = @truncate(@intFromPtr(abi_text.ptr));
++    st.on = kw_host_pack_init(&d);
++}
++
++// ---- lookup ------------------------------------------------------------------------
++
++inline fn slotOf(st: *State, pc: u64) *Xfer {
++    return &st.xfer[@intCast(((pc >> 2) ^ (pc >> 13)) & (xfer_n - 1))];
++}
++inline fn redoOf(st: *State, pc: u64) *u64 {
++    return &st.redo[@intCast(((pc >> 2) ^ (pc >> 10)) & (redo_n - 1))];
++}
++
++/// Whether translated code starts at pc now (then its slot is filled).
++pub inline fn probe(cpu: *Cpu, pc: u64) bool {
++    const st = state(cpu);
++    if (slotOf(st, pc).pc == pc) return true;
++    // A valid decoded block: pc has no entry, unless `force` decoded it.
++    if (cpu.hasBlock(pc) and redoOf(st, pc).* != pc) return false;
++    return find(cpu, pc, false);
++}
++
++/// The host connected its packs after the start (`on` was 3): forget what was
++/// not in a pack, and all decoded blocks, which would hide the packs.
++pub noinline fn late(cpu: *Cpu) void {
++    const st = state(cpu);
++    for (&st.known) |*k| k.key = 0;
++    for (&st.hash) |*h| h.id = 0;
++    st.on = 1;
++    cpu.retireAll();
++}
++
++/// The host records: n instructions ran from pc on.
++pub noinline fn count(cpu: *Cpu, pc: u64, n: u64) void {
++    const st = state(cpu);
++    const e = cpu.xEntry(pc) orelse return;
++    if (e.pk == 0) e.pk = classify(st, (pc & ~@as(u64, 4095)) +% e.add);
++    if (e.pk == 1) return;
++    const some: u32 = @intCast(@min(n, (1 << 20) - 1));
++    _ = kw_host_pack_entry(@intCast(e.pk - 2), some << 12 | @as(u32, @intCast(pc & 4095)));
++}
++
++/// The next block at pc must run in the other tiers.
++pub inline fn force(cpu: *Cpu, pc: u64) void {
++    redoOf(state(cpu), pc).* = pc;
++}
++
++noinline fn find(cpu: *Cpu, pc: u64, nested: bool) bool {
++    const st = state(cpu);
++    if (pc & 3 != 0) return false;
++    const e = cpu.xEntry(pc) orelse blk: {
++        if (nested) return false;
++        _ = cpu.fetch(pc) catch return false;
++        break :blk cpu.xEntry(pc) orelse return false;
++    };
++    const va = pc & ~@as(u64, 4095);
++    if (e.pk == 0) {
++        if (nested) return false;
++        e.pk = classify(st, va +% e.add);
++    }
++    if (e.pk == 1) return false;
++    const id: u32 = @intCast(e.pk - 2);
++    const base1 = va -% (@as(u64, st.pageno[id]) << 12) +% 1;
++    if (st.valid[id] != base1) {
++        if (nested) return false;
++        setValid(cpu, id, pc >> 12, va +% e.add, base1);
++    }
++    const t = entryOf(st, id, @intCast(pc & 4095));
++    if (t.fnum == 0) return false;
++    const s = slotOf(st, pc);
++    if (st.nxlog < log_n) st.xlog[st.nxlog] = @intCast((@intFromPtr(s) - @intFromPtr(&st.xfer)) / @sizeOf(Xfer));
++    if (st.nxlog <= log_n) st.nxlog += 1;
++    s.base1 = base1;
++    s.fnum = t.fnum;
++    s.entry = t.entry;
++    s.pc = pc;
++    return true;
++}
++
++/// Function and entry number of a word; function 0: none.
++inline fn entryOf(st: *State, id: u32, off: u32) Known {
++    const key = (id << 12 | off) + 1;
++    const c = &st.known[(off >> 2 ^ id *% 613) & (known_n - 1)];
++    if (c.key != key) {
++        st.asked += 1;
++        const t = kw_host_pack_entry(id, off);
++        const far = t >> 48 != 0 or t & 0xffff0000 != 0;
++        c.* = if (far) .{ .key = key, .fnum = 0, .entry = 0 } else .{ .key = key, .fnum = @truncate(t), .entry = @truncate(t >> 32) };
++    }
++    return c.*;
++}
++
++/// 1: no pack has the page, else id + 2.
++fn classify(st: *State, host: u64) u64 {
++    const h = pageHash(host);
++    st.hashed += 1;
++    const c = &st.hash[@intCast(h[0] & (hash_n - 1))];
++    if (c.id == 0 or c.h0 != h[0] or c.h1 != h[1]) {
++        const r = kw_host_pack_page(h[0], h[1]);
++        c.h0 = h[0];
++        c.h1 = h[1];
++        c.id = 1;
++        if (r != none and @as(u32, @truncate(r)) < max_pages) {
++            c.id = @as(u32, @truncate(r)) + 2;
++            st.pageno[c.id - 2] = @truncate(r >> 32);
++        }
++    }
++    return c.id;
++}
++
++/// 128-bit hash of a page: four multiply-rotate lanes. It is a content key,
++/// not a security boundary: a page that collides on purpose only changes
++/// what the process that made it runs.
++pub fn pageHash(host: u64) [2]u64 {
++    const p = [4]u64{ 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9, 0xd6e8feb86659fd93 };
++    var l = [4]u64{ p[3], p[2], p[1], p[0] };
++    var a = host;
++    while (a != host + 4096) : (a += 32) {
++        inline for (0..4) |i| l[i] = std.math.rotl(u64, (l[i] ^ Cpu.hostRead(u64, a + 8 * i)) *% p[i], 29);
++    }
++    var h0: u64 = 0;
++    var h1: u64 = 1;
++    inline for (0..4) |i| {
++        h0 = mix((h0 ^ l[i]) *% p[i]);
++        h1 = mix((h1 +% l[i]) *% p[3 - i]);
++    }
++    return .{ h0, h1 };
++}
++inline fn mix(v: u64) u64 {
++    return v ^ (v >> 32);
++}
++
++// ---- coherence ---------------------------------------------------------------------
++
++fn setValid(cpu: *Cpu, id: u32, vpn: u64, host: u64, base1: u64) void {
++    const st = state(cpu);
++    if (st.valid[id] != 0) dropWhere(st, .id, id, id);
++    if (st.nlog == log_n) dropAll(cpu);
++    // This may retire the marks of another page, and so its `valid`.
++    cpu.markCode(host, std.math.maxInt(u64));
++    const v = &st.log[st.nlog];
++    v.vpn = vpn;
++    v.host = host;
++    v.id = id;
++    st.nlog += 1;
++    st.valid[id] = base1;
++}
++
++fn clearXfer(st: *State) void {
++    const xs: [*]volatile Xfer = &st.xfer;
++    if (st.nxlog <= log_n) {
++        for (st.xlog[0..st.nxlog]) |i| xs[i].pc = 0;
++    } else for (0..xfer_n) |i| {
++        xs[i].pc = 0;
++    }
++    xs[0].pc = 4;
++    st.nxlog = 0;
++}
++
++/// Every valid page goes (flushAll, retireAll, a cache reset).
++pub fn dropAll(cpu: *Cpu) void {
++    if (!enabled) return;
++    const st = state(cpu);
++    for (st.log[0..st.nlog]) |*v| st.valid[v.id] = 0;
++    st.nlog = 0;
++    clearXfer(st);
++}
++
++const Key = enum { id, vpn, host };
++fn dropWhere(st: *State, comptime key: Key, lo: u64, hi: u64) void {
++    var i: u32 = 0;
++    var hit = false;
++    while (i < st.nlog) {
++        const v = &st.log[i];
++        const k: u64 = switch (key) {
++            .id => v.id,
++            .vpn => v.vpn,
++            .host => v.host,
++        };
++        if (k < lo or k > hi) {
++            i += 1;
++            continue;
++        }
++        st.valid[v.id] = 0;
++        st.nlog -= 1;
++        const l = &st.log[st.nlog];
++        v.vpn = l.vpn;
++        v.host = l.host;
++        v.id = l.id;
++        hit = true;
++    }
++    if (hit) clearXfer(st);
++}
++
++pub fn dropRange(cpu: *Cpu, first: u64, last: u64) void {
++    if (enabled) dropWhere(state(cpu), .vpn, first, last);
++}
++pub fn dropHost(cpu: *Cpu, page: u64) void {
++    if (enabled) dropWhere(state(cpu), .host, page, page);
++}
++pub fn mapsHost(cpu: *Cpu, page: u64) bool {
++    if (!enabled) return false;
++    const st = state(cpu);
++    for (st.log[0..st.nlog]) |*v| if (v.host == page) return true;
++    return false;
++}
++/// Mark the valid pages again after the marks were cleared.
++pub fn markAgain(cpu: *Cpu) void {
++    if (!enabled) return;
++    const st = state(cpu);
++    var i: u32 = 0;
++    // A full mark set drops a page from the log: start again then.
++    while (i < st.nlog) {
++        const n = st.nlog;
++        _ = cpu.markChunks(st.log[i].host, std.math.maxInt(u64));
++        if (st.nlog == n) i += 1 else i = 0;
++    }
++}
++
++// ---- run ---------------------------------------------------------------------------
++
++/// Run translated code from pc (`probe` said yes): left << 8 | Exit.
++pub noinline fn enter(cpu: *Cpu, x: [*]u64, pc: u64, left: u64) u64 {
++    const st = state(cpu);
++    st.entries += 1;
++    st.irqp = if (cpu.irq_pending) |p| @intFromPtr(p) else @intFromPtr(&cpu.priv.jit.zero);
++    st.fk = 0;
++    const l = @min(left, jc.max_jl);
++    const f: *const volatile EnterFn = &enter_ptr;
++    const r = f.*(@intFromPtr(x), @intFromPtr(st), pc, l);
++    st.insns += l - (r >> 8);
++    const code: u32 = @intCast(r & 0xff);
++    if (code < st.exits.len) st.exits[code] +%= 1;
++    return r + ((left - l) << 8);
++}
++
++/// Fill the data TLB for an access at va within one page (a store if
++/// `req & 0x10000`): 1 if translated code may use the entry. 0 for a fault or
++/// a store to a page with code.
++fn packFill(x: u64, cpu_: u64, va: u64, req: u64) callconv(.c) u64 {
++    _ = x;
++    const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_)));
++    return @intFromBool(cpu.packFill(va, req & 0x10000 != 0));
++}
++
++/// Fill the transfer slot of pc from translated code: 1 if it has an entry.
++fn packFind(x: u64, cpu_: u64, pc: u64, _: u64) callconv(.c) u64 {
++    _ = x;
++    const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_)));
++    return @intFromBool(find(cpu, pc, true));
++}
