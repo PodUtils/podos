@@ -31,7 +31,7 @@ systemd-run -q --unit=t10-hid python3 -I /run/t10-hid.py`);
 		await m.sh("systemctl stop t10-hid t10-mon; rm -f /run/t10-*");
 		t.ok("networkd has a lease: the link is routable", await m.until("networkctl status eth0 --no-pager | grep -q 'State: routable'", 30000), (await m.sh("networkctl status eth0 --no-pager")).out);
 		t.info("the address", await m.must("ip -4 -br addr show eth0"));
-		t.ok("resolved answers for the name of the machine", (await m.sh("resolvectl query $(hostname)")).ok);
+		t.ok("resolved answers for the name of the machine", (await m.sh("resolvectl query $(uname -n)")).ok);
 		t.ok("resolved has the DNS server of the lease, and /etc/resolv.conf names resolved", (await m.sh("resolvectl dns eth0 | grep -q 10.0.2.3 && grep -q 127.0.0.53 /etc/resolv.conf")).ok, (await m.sh("resolvectl dns; cat /etc/resolv.conf")).out);
 		const name = await m.sh("getent ahostsv4 deb.debian.org | head -1", { timeout: 30000 });
 		t.ok("a name of the Internet resolves through the host", /^\d+\./.test(name.out), name.err);

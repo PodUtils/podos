@@ -1,3 +1,4 @@
+# shellcheck shell=sh disable=SC2154 # clean: guest-serve
 # SPDX-License-Identifier: 0BSD
 # Find work that needs the guest to keep running between visits.
 
@@ -51,7 +52,7 @@ timer_jobs() {
 		esac
 		while read -r unit _; do
 			case $unit in *.timer) ;; *) continue ;; esac
-			name= rest=$unit
+			name='' rest=$unit
 			while [ "$rest" != "${rest#*\\}" ]; do
 				clean "${rest%%\\*}"
 				name=$name$clean'\\' rest=${rest#*\\}
@@ -88,7 +89,7 @@ jobs_of_user() {
 			case $units in *" $unit "*) continue ;; esac
 			;;
 		esac
-		why= sockets= udp=
+		why='' sockets='' udp=''
 		for thread in "$p"/task/*; do
 			read -r call arg _ _ fourth _ 2>/dev/null <"$thread/syscall" || continue
 			# epoll_pwait gives milliseconds. Short waits often refresh the screen.
