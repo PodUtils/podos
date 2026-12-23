@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: a claimed CPU sleeps until it gets a kick
+
+A host can keep a machine with several CPUs at the consistent point for
+minutes: a page that is hidden. Each CPU that CPU 0 had claimed woke every
+millisecond to look at the round, about 4000 times in 5 s, and the machine
+took a fifth of a core while it did nothing.
+
+Sleep without a time limit when the CPU is claimed and no interrupt is
+pending. The end of the round raises a kick already; giving a claimed CPU back
+does it now too.
+---
+ arch/wasm/kernel/park.c | 23 ++++++++++++++++++-----
+ 1 file changed, 18 insertions(+), 5 deletions(-)
+
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index c5697b1..33d39a6 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -826,16 +826,19 @@ static void kw_park_release(void)
+ /*
+  * Something needs doing before the consistent point (an interrupt for CPU
+  * 0, a wakeup queued on a held CPU): give back the claimed CPUs, which
+- * stay held for this round but leave on an IPI or their timer again.
+- * Only CPU 0 writes a claimed slot.
++ * stay held for this round but leave on an IPI or their timer again. A
++ * claimed CPU sleeps without a time limit, so wake it: first the slot, then
++ * the kick. Only CPU 0 writes a claimed slot.
+  */
+ static void kw_park_unclaim(u32 round)
+ {
+ 	int cpu;
+ 
+ 	for_each_online_cpu(cpu)
+-		if (cpu && READ_ONCE(kw_park_slots[cpu].round) == (round | KW_PARK_CLAIMED))
++		if (cpu && READ_ONCE(kw_park_slots[cpu].round) == (round | KW_PARK_CLAIMED)) {
+ 			__atomic_store_n(&kw_park_slots[cpu].round, round, __ATOMIC_SEQ_CST);
++			kw_irq_raise(cpu, BIT(KW_IPI_KICK));
++		}
+ }
+ 
+ /*
+@@ -869,7 +872,7 @@ static bool kw_park_hold(int cpu)
+ 	irqentry_state_t state;
+ 	u32 *word = kw_irq_word_of(cpu);
+ 	u32 *slot = &kw_park_slots[cpu].round;
+-	u32 round = smp_load_acquire(&kw_park_round), cur;
++	u32 round = smp_load_acquire(&kw_park_round), cur, now;
+ 	long long wait, timer;
+ 
+ 	/* Interrupts first, its timer among them (a held CPU does not take it). */
+@@ -908,9 +911,19 @@ static bool kw_park_hold(int cpu)
+ 		/*
+ 		 * Unclaimed, the timer too: CPU 0 waits as long as it takes for
+ 		 * the others to check in, and does not end the round for it.
++		 *
++		 * Claimed, with no interrupt pending: sleep until CPU 0 ends the
++		 * round or gives this CPU back. A host can keep a machine at the
++		 * consistent point for minutes. Both write their word first and
++		 * raise the kick after it, and the kick was cleared above before
++		 * the words were read: one that comes from now on changes *word,
++		 * so the wait ends at once.
+ 		 */
+ 		wait = KW_PARK_POLL_NS;
+-		if (READ_ONCE(*slot) == round) {
++		now = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
++		if (now == (round | KW_PARK_CLAIMED) && !cur) {
++			wait = -1;
++		} else if (now == round) {
+ 			timer = wasm_timer_timeout();
+ 			if (!timer && cmpxchg(slot, round, 0) == round)
+ 				return false;
