@@ -25,9 +25,11 @@ export default {
 		const full = await say("install podman");
 		t.ok("install: a full disk has the code full", !full.ok && full.faults[0]?.code === "full", JSON.stringify(full).slice(0, 400));
 		await m.mustOp("space none");
-		t.ok("check: the packages are whole and the home can be written", (await say("check")).ok);
+		const whole = await say("check");
+		t.ok("check: the packages are whole and the home can be written", whole.ok, JSON.stringify(whole).slice(0, 400));
 		t.ok("try: a program of the user starts, and one that fails is a fault", (await say("try true")).ok && !(await say("try false")).ok);
-		t.ok("remove: the package is gone", (await say("remove cron")).ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok);
+		const gone = await say("remove cron");
+		t.ok("remove: the package is gone", gone.ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok, JSON.stringify(gone).slice(0, 400));
 		await m.kill();
 	},
 };
