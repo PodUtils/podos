@@ -12,6 +12,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const [src, bundle, image, out] = process.argv.slice(2);
 if (!out) {
@@ -19,7 +20,7 @@ if (!out) {
 	process.exit(64);
 }
 const INSTALL = { debian: "sudo apt install -y tree", ubuntu: "sudo apt install -y tree", arch: "sudo pacman -Syu --noconfirm tree", alpine: "sudo apk add tree" };
-const sdk = await import(resolve(src, "js/node.ts")), about = JSON.parse(readFileSync(image.replace(/erofs$/, "json"), "utf8")), system = about.root.name;
+const sdk = await import(pathToFileURL(resolve(src, "js/node.ts")).href), about = JSON.parse(readFileSync(image.replace(/erofs$/, "json"), "utf8")), system = about.root.name;
 const bytes = readFileSync(bundle), dir = mkdtempSync(join(tmpdir(), "terminal-")), disk = join(dir, "disk.img");
 await sdk.createImageFromKwsparse(disk, sdk.bundledBoot(await WebAssembly.compile(bytes)).datadisk);
 const COLS = 100, ROWS = 30, chunks = [], dec = new TextDecoder();
