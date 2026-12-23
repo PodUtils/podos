@@ -74,6 +74,7 @@ run() {
 	: >"$log"
 	rm -f "$run/words"
 	mkfifo "$run/words"
+	# shellcheck disable=SC2209 # the program cat
 	case $kind in
 	words) words <"$run/words" | $filter & filter=cat ;;
 	*) words <"$run/words" >/dev/null & ;;

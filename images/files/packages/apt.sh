@@ -1,4 +1,4 @@
-# shellcheck shell=sh
+# shellcheck shell=sh disable=SC2154 # log: guest-packages
 # SPDX-License-Identifier: 0BSD
 # guest-packages with apt (Debian, Ubuntu). The rules are those of the setup.
 export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true APT_LISTCHANGES_FRONTEND=none

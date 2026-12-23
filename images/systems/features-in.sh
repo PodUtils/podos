@@ -15,6 +15,7 @@ repo="$(cd "$here/../.." && pwd)"
 system=$1 below=$2 feature=$3 out=$4
 . "$repo/kernels/lib.sh"
 . "$repo/images/pin.env"
+# shellcheck source=images/systems/alpine/system.env
 [ ! -f "$here/$system/system.env" ] || . "$here/$system/system.env"
 export SOURCE_DATE_EPOCH
 t=$(mktemp -d)

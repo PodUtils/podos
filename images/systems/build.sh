@@ -29,6 +29,7 @@ out="${OUT:-$PODOS_WORK/out/$system-arm64}"
 . "$repo/kernels/lib.sh"
 set -a
 . "$repo/images/web/settings.env"
+# shellcheck source=images/systems/alpine/system.env
 . "$here/$system/system.env"
 PODOS_DL="${PODOS_DL:-$PODOS_WORK/dl}"
 set +a

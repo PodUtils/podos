@@ -30,7 +30,7 @@ sed -E 's/:[0-9]+:$/:6:/' "$root$keys/archlinuxarm-trusted" >"$root/tmp/trust"
 g --import-ownertrust /tmp/trust
 rm "$root/tmp/trust"
 g --check-trustdb
-g --list-keys --with-colons | grep -q '^pub:u:' || die "the build key is not trusted"
+[ -n "$(g --list-keys --with-colons | grep '^pub:u:')" ] || die "the build key is not trusted"
 in_root gpgconf --homedir $gpg --kill all
 find "$root$gpg" -name '*~' -delete
 find "$root$gpg" \( -name 'S.*' -o -name '*.lock' -o -name random_seed \) -delete

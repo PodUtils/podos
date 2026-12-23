@@ -1,4 +1,4 @@
-# shellcheck shell=sh
+# shellcheck shell=sh disable=SC2154 # log: guest-packages
 # SPDX-License-Identifier: 0BSD
 # guest-packages with pacman (Arch). Arch does not support a partial update, so
 # an installation always brings all packages to the newest version.
@@ -6,7 +6,7 @@
 # "Packages (3) a-1 b-2 c-3", then "a-1 downloading..." and "installing a...".
 pacman_progress() {
 	all=1 got=0 put=0
-	while read -r a b c _; do
+	while read -r a b _; do
 		case "$a $b" in
 		"Packages ("*) all=${b#(} all=${all%)} ;;
 		*" downloading...") got=$((got + 1)); [ $got -gt $all ] || line $((got * 40 / all)) "$a" ;;

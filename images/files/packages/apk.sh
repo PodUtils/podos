@@ -1,4 +1,4 @@
-# shellcheck shell=sh
+# shellcheck shell=sh disable=SC2154 # log: guest-packages
 # SPDX-License-Identifier: 0BSD
 # guest-packages with apk (Alpine).
 

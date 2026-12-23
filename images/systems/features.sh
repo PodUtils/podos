@@ -31,7 +31,8 @@ export PODOS_WORK="${PODOS_WORK:-$repo/.work/images}"
 w="$PODOS_WORK/systems/$system/layers"
 . "$repo/kernels/lib.sh"
 . "$repo/images/pin.env"
-if [ -f "$here/$system/system.env" ]; then . "$here/$system/system.env"; fi
+# shellcheck source=images/systems/alpine/system.env
+[ ! -f "$here/$system/system.env" ] || . "$here/$system/system.env"
 export SOURCE_DATE_EPOCH
 base="${BASE:-$PODOS_WORK/systems/$system/root.tar}"
 [ -f "$base" ] || die "no root of $system: $base"
@@ -88,7 +89,7 @@ root() {
 	if [ "$(cat "$r.inputs" 2>/dev/null)" != "$want" ]; then
 		log "$system: $1"
 		rm -rf "$w/in" && mkdir -p "$w/in"
-		cp -r "$features/$last" "$w/in/$last"
+		cp -R "$features/$last" "$w/in/$last"
 		"$repo/images/tools/container.sh" arm64 "$here/features-in.sh" "$system" "$below" "$w/in/$last" "$r"
 		sum "$r"
 		echo "$want" >"$r.inputs"
