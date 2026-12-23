@@ -25,7 +25,7 @@ export default {
 			const s = await u.sh(`systemctl is-system-running; systemctl is-active systemd-networkd; ls /var/log/journal | wc -l; test "$(ls /var/log/journal)" = "$(cat /etc/machine-id)" && echo id; cat /sys/class/net/e*/address; ip -4 route | grep -c ^default; journalctl -b -p err --no-pager -q -o cat -t systemd | head -3`);
 			const console_ = (await u.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)|\x1b\[[0-9;?!]*[A-Za-z]/g, "");
 			const noise = console_.split(/\r?\n/).filter((l) => /\[ *(OK|FAILED|DEPEND|TIME|INFO) *\]|systemd|Starting |Stopping /.test(l));
-			if (!r.ok || !name || s.out !== `running\nactive\n1\nid\n${mac}\n1` || noise.length) bad.push(`copy ${i + 1}: ${JSON.stringify(r)} name ${name}\n${s.out}\n${noise.join("\n")}`);
+			if (!r.ok || !name || s.out !== `running\nactive\n1\nid\n${mac}\n1` || noise.length) bad.push(`copy ${i + 1}: ${JSON.stringify(r)} name ${name}\n${s.out}\n${noise.join("\n")}\n${(await u.sh("cat /etc/machine-id; ls -R /var/log/journal; systemctl --failed --no-legend")).out}`);
 			await u.kill();
 		}
 		const mid = (x) => [...x].sort((a, b) => a - b)[x.length >> 1];

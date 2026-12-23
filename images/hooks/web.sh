@@ -38,6 +38,7 @@ echo "LANG=$WEB_LOCALE" >"$root/etc/default/locale"
 install -d -m 755 "$root/usr/share/podos"
 in_root useradd --create-home --uid "$WEB_UID" --user-group --shell /bin/bash \
 	--groups adm,audio,dialout,input,plugdev,render,sudo,systemd-journal,users,video "$WEB_USER"
+install -d -m 755 -o "$WEB_UID" -g "$WEB_UID" "$root/home/$WEB_USER/$WEB_FOLDERS"
 (cd "$root/etc" && rm -f passwd- group- shadow- gshadow- subuid- subgid-)
 
 # --- units ---------------------------------------------------------------

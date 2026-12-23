@@ -22,7 +22,8 @@
 # name of the directory with the changes on the disk of a user), KWROOT_DIR
 # (with cmdline and boot-files.ARCH), KWROOT_VERSION (the default is
 # /etc/debian_version of the root), KWROOT_CHECKS (the parts of system/run.mjs,
-# general,systemd,debian), WEB_UID, SOURCE_DATE_EPOCH.
+# general,systemd,debian), KWROOT_FOLDERS (a directory in the home of the
+# account, empty for none), WEB_UID, SOURCE_DATE_EPOCH.
 # PODOS_WORK (default .work/images). KW_EROFS_COMPRESS and
 # KW_EROFS_OPTS of upstream give a fast build for a test
 # (zstd,level=1 and -C65536).
@@ -94,9 +95,9 @@ PY
 
 # The descriptor of OUT.erofs.
 descriptor() {
-	python3 -I - "$1" "$2" "$name" "$dir/cmdline" "$3" "$WEB_UID" "${KWROOT_CHECKS:-general,systemd,debian}" <<'PY'
+	python3 -I - "$1" "$2" "$name" "$dir/cmdline" "$3" "$WEB_UID" "${KWROOT_CHECKS:-general,systemd,debian}" "${KWROOT_FOLDERS-$WEB_FOLDERS}" <<'PY'
 import hashlib, json, os, re, sys, tarfile
-out, image, name, cmdline, tar, uid, checks = sys.argv[1:]
+out, image, name, cmdline, tar, uid, checks, folders = sys.argv[1:]
 h = hashlib.sha256()
 with open(out + ".erofs", "rb") as f:
     while block := f.read(1 << 20):
@@ -105,6 +106,8 @@ with tarfile.open(tar) as t:
     users = t.extractfile("./etc/passwd").read().decode().splitlines()
 user = next(u.split(":") for u in users if u.split(":")[2] == uid)
 words = open(cmdline).read().strip()
+# Where the host mounts folders of the PC (9p, as root). No field: no such place.
+place = {"folders": {"path": f"{user[5]}/{folders}", "uid": int(user[2]), "gid": int(user[3])}} if folders else {}
 json.dump({
     "schema": "podos-machine-1", "engine": "unkernel", "arch": "arm64",
     "root": {"asset": os.path.basename(out) + ".erofs", "size": os.path.getsize(out + ".erofs"),
@@ -114,7 +117,7 @@ json.dump({
     "user": {"name": user[0], "uid": int(user[2]), "home": user[5]},
     "agent": {"path": "/usr/lib/podos/guest", "version": 2,
               "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0}},
-    "checks": checks.split(","),
+    **place, "checks": checks.split(","),
 }, open(out + ".json", "w"), indent=1)
 PY
 }

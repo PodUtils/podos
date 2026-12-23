@@ -174,13 +174,14 @@ faults=
 # so PID 1 and networkd start again after the id was removed. networkd needs no
 # id (its DHCP identity is the address of the link), so it runs in the
 # template with its lease, and a copy has a network and names from its first
-# moment. journald runs too, with its files in /run, and starts again in the
-# copy: a restart keeps the streams of the services. D-Bus, logind, resolved
+# moment. journald runs too, with its files in /run (volatile), and starts
+# again in the copy: a restart keeps the streams of the services. D-Bus, logind, resolved
 # and udevd do not use the id. A unit that `template` would only stop is no
 # answer: a start of any unit starts again what sockets.target wants.
 read -r tty </sys/class/tty/console/active
 tty=${tty##* }
 console="serial-getty@$tty.service"
+volatile=/run/systemd/journald.conf.d/90-template.conf
 # The user of the console has this id, whatever the name.
 user=$(id -nu @UID@)
 
@@ -201,6 +202,24 @@ step() {
 	esac
 	faults="$faults${faults:+,}$fault"
 	return 1
+}
+
+# folders COMMAND...: run it on each folder of the PC (9p), 3 s at most for
+# each. A host that does not answer must not hold up a save or a stop.
+folders() {
+	while read -r _ dir type _; do
+		[ "$type" = 9p ] || continue
+		timeout -k 1 3 "$@" "$(printf '%b' "$dir")" >>$log 2>&1 || late=1
+	done </proc/mounts
+}
+
+# The disk of the machine must be written. A folder of the PC should be: "late"
+# in the result says that the host did not take all of it.
+write_out() {
+	step sync sync -f /data
+	late=''
+	folders sync -f
+	[ -z "$late" ] || more="$more,\"folders\":\"late\""
 }
 
 hooks() {
@@ -226,6 +245,9 @@ ready)
 	more=",\"state\":\"$(systemctl is-system-running)\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
 	;;
 stop)
+	folders umount
+	# What is left does not answer.
+	folders umount -l
 	step poweroff systemctl poweroff --no-block
 	;;
 space)
@@ -235,13 +257,13 @@ checkpoint)
 	# A restart: the target is still active from the last time.
 	step guest-checkpoint.target systemctl restart guest-checkpoint.target
 	step journal journalctl --sync
-	step sync sync
+	write_out
 	;;
 suspend)
 	hooks pre
 	step guest-suspend.target systemctl restart guest-suspend.target
 	step journal journalctl --sync
-	step sync sync
+	write_out
 	if [ -n "$faults" ]; then
 		# The machine goes on: undo, with time of its own.
 		kept=$faults limit=$((limit + 30))
@@ -280,9 +302,10 @@ identity)
 	fi
 	step identity /usr/lib/podos/guest-identity new || result
 	step guest-identity.target systemctl restart guest-identity.target || result
-	# The journal of the template goes. Now the console: ready is a session on
-	# it. Then the manager of the user has a session and needs no lingering.
-	step journal rm -rf /run/log/journal
+	# The journal of the template goes, and the next journald is not volatile.
+	# Now the console: ready is a session on it. Then the manager of the user
+	# has a session and needs no lingering.
+	step journal rm -rf /run/log/journal "$volatile"
 	step console systemctl restart --no-block "$console" systemd-journald.service
 	for _ in $(seq 200); do
 		# NAME.ref is a FIFO: a read of it would wait.
@@ -310,9 +333,11 @@ template)
 	step linger loginctl enable-linger "$user"
 	for _ in $(seq 100); do systemctl -q is-active user@@UID@.service && break; sleep 0.1; done
 	step online /usr/lib/systemd/systemd-networkd-wait-online --timeout=30
-	# journald writes to /run from here, and the journal of the build goes.
-	# With the mark, journald writes to /var from its next start.
-	step journald journalctl --relinquish-var
+	# journald writes to /run until its next start, whatever comes, and the
+	# journal of the build goes. The mark makes the next one start in /var.
+	mkdir -p "${volatile%/*}"
+	printf '[Journal]\nStorage=volatile\n' >"$volatile"
+	step journald systemctl restart systemd-journald.service
 	find /var/log/journal -mindepth 1 -delete 2>>$log
 	step flushed touch /run/systemd/journal/flushed
 	systemctl reset-failed >>$log 2>&1
