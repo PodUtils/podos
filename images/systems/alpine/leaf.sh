@@ -64,6 +64,14 @@ for f in deptree depconfig; do
 	cp "$root/run/openrc/$f" "$root/var/cache/rc/"
 done
 
+# --- the first words that a new user sees: one line and the prompt ------------------
+guest="$here/../../files/guest"
+install -m 644 "$guest/etc/profile.d/10-guest-welcome.sh" "$root/etc/profile.d/40-guest-welcome.sh"
+sed -e 's|@INSTALL@|sudo apk add tree|' -e "s|@FOLDERS@|$WEB_FOLDERS|" -e 's|@LEGAL@|each package: apk info --license NAME|' \
+	-e 's|^  help cd   .*|  help ls                 Explain a command, here "ls".|' "$guest/usr/share/podos/first-steps" >"$root/usr/share/podos/first-steps"
+! grep -q '@[A-Z]*@' "$root/usr/share/podos/first-steps" || die "a word of the first steps is not filled in"
+: >"$root/etc/motd"
+
 # --- repositories ---------------------------------------------------------------
 # Plain HTTP: apk checks the signature of each index and package, and a TLS
 # connection costs CPU that is emulated.

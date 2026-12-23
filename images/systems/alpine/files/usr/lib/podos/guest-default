@@ -3,6 +3,6 @@
 # The runlevel `default` (/etc/inittab), then the mark for guest-booted, then the
 # work of the day.
 mkdir -p /run/podos
-/sbin/openrc default
+/sbin/openrc -q default
 : >/run/podos/booted-default
 exec /usr/lib/podos/guest maintain </dev/null >/dev/null 2>&1
