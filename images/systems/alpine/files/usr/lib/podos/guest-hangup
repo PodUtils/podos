@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# End what runs on a terminal, and wait until init has started the login of the
+# console again.
+#
+#   guest-hangup TTY
+on() { for p in /proc/[0-9]*; do [ "$(readlink "$p/fd/0" 2>/dev/null)" != "/dev/$1" ] || echo "${p##*/}"; done; }
+old=$(on "$1")
+[ -z "$old" ] || kill -HUP $old 2>/dev/null
+for p in $old; do
+	n=0
+	while kill -0 "$p" 2>/dev/null; do
+		n=$((n + 1))
+		[ $n != 20 ] || kill -KILL "$p"
+		sleep 0.1
+	done
+done
+until [ -n "$(on "$1")" ]; do sleep 0.1; done

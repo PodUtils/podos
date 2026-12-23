@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: 0BSD
+description="The guest side of the page: a name at the first boot, the limit of the disk"
+depend() {
+	need localmount
+	before hostname syslog networking
+	keyword -prefix
+}
+start() {
+	/usr/lib/podos/guest space boot >/dev/null
+	[ -s /etc/machine-id ] && return 0
+	ebegin "Naming this machine"
+	/usr/lib/podos/guest-identity first-boot
+	eend $?
+}

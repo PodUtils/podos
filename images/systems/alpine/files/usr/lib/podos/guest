@@ -1,0 +1,259 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# What the host asks of the guest, for a system with OpenRC and busybox: the
+# same operations, options and results as images/files/guest/usr/lib/podos/guest,
+# which is the one for systemd. The contract is in images/web/README.md.
+#
+#   guest [--limit SECONDS] [--same-network] [--mac ADDRESS] OPERATION
+#
+#   ready       wait for the end of the boot
+#   checkpoint  before a snapshot after which the machine goes on
+#   suspend     before a snapshot after which the machine stops. After a
+#               fault the machine goes on as if nobody had called this
+#   resume      after each restore, and after a suspend when the machine goes
+#               on after all (--same-network: keep the lease)
+#   stop        power off; the result comes before the end of the machine
+#   identity    after the first restore of a copy of the template
+#   template    the build of the golden snapshot, before it
+#   serve       stays, and answers each line m, s, d or `f FREE` with one line
+#               of JSON
+#   space FREE  programs can use FREE more bytes of the disk; none: no limit;
+#               boot: bunix.free= of the kernel command line
+#
+# A package joins with a program in /etc/podos/OPERATION.d/ (checkpoint,
+# suspend, resume, identity). A fault of one counts. The last line of the
+# output is the result; the messages of the steps are in /run/podos/guest.log.
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+
+usage() {
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|template|serve|space FREE" >&2
+	exit 64
+}
+# now: hundredths of a second, with no process
+now() {
+	read -r t _ </proc/uptime
+	t=${t%.*}${t#*.}
+}
+limit=60 network=new mac='' more=''
+while :; do
+	case ${1:-} in
+	--limit)
+		limit=${2:-}
+		case $limit in '' | *[!0-9]*) usage ;; esac
+		shift 2
+		;;
+	--mac)
+		mac=${2:-}
+		case $mac in ??:??:??:??:??:??) ;; *) usage ;; esac
+		case $mac in *[!0-9a-f:]*) usage ;; esac
+		shift 2
+		;;
+	--same-network)
+		network=same
+		shift
+		;;
+	*) break ;;
+	esac
+done
+op=${1:-}
+now
+begin=$t
+mkdir -p /run/podos
+log=/run/podos/guest.log
+hold=/run/podos/hold
+faults=
+
+fault() { # fault STEP CODE [EXIT]
+	faults="$faults${faults:+,}{\"step\":\"$1\",\"code\":\"$2\"${3:+,\"exit\":$3}}"
+}
+
+# step NAME COMMAND...: run a program in what is left of the time limit.
+step() {
+	name=$1
+	shift
+	now
+	left=$((limit * 100 - t + begin))
+	[ "$left" -gt 0 ] || { fault "$name" timeout; return 1; }
+	timeout -k 1 "$(((left + 99) / 100))" "$@" >>$log 2>&1
+	rc=$?
+	case $rc in
+	0) return 0 ;;
+	# busybox timeout ends with the signal that it sent.
+	124 | 137 | 143) fault "$name" timeout ;;
+	*) fault "$name" exit $rc ;;
+	esac
+	return 1
+}
+
+hooks() { # hooks OPERATION
+	for h in /etc/podos/"$1".d/*; do
+		[ ! -x "$h" ] || step "$1/$(printf %s "${h##*/}" | tr -cd 'A-Za-z0-9._-')" "$h"
+	done
+}
+
+result() {
+	now
+	ok=true rc=0
+	[ -z "$faults" ] || ok=false rc=1
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $(((t - begin) * 10)) "$faults" "$more"
+	exit $rc
+}
+
+# space FREE|none|boot: set the reserve of ext4 that also root cannot use
+# (reserved_clusters), and set $more to the numbers of the file system. The
+# kernel can still use the reserve for its own blocks when it writes what
+# programs have in the cache, so a full disk is no error of the file system.
+space() {
+	more='' want=$1 dev=''
+	if [ "$want" = boot ]; then
+		read -r line </proc/cmdline
+		case " $line " in *" bunix.free="*) ;; *) return 0 ;; esac
+		want=${line##*bunix.free=} want=${want%% *}
+	fi
+	case $want in none) ;; '' | *[!0-9]*) return 2 ;; esac
+	while read -r d m t _; do
+		[ "$m" != /data ] || [ "$t" != ext4 ] || dev=${d##*/}
+	done </proc/mounts
+	knob=/sys/fs/ext4/$dev/reserved_clusters
+	[ -n "$dev" ] && [ -w "$knob" ] || return 3
+	# The value of the kernel from the mount; /run is not on the disk.
+	[ -e /run/podos/space ] || { read -r first <"$knob" && echo "$first" >/run/podos/space; }
+	read -r first </run/podos/space
+	numbers=$(stat -f -c '%S %f %b' /data) || return 4
+	size=${numbers%% *} numbers=${numbers#* }
+	free=${numbers% *} blocks=${numbers#* }
+	keep=$first
+	if [ "$want" != none ]; then
+		keep=$((free - want / size))
+		[ "$keep" -gt "$first" ] || keep=$first
+		[ "$keep" -lt "$blocks" ] || keep=$((blocks - 1))
+	fi
+	echo "$keep" >"$knob" || return 5
+	left=$(((free - keep) * size))
+	[ "$left" -ge 0 ] || left=0
+	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
+}
+
+# serve: builtins only (but for f), so that a request takes no memory itself.
+serve() {
+	while read -r ask value; do
+		case $ask in
+		m)
+			total=0 free=0 avail=0 cached=0 shmem=0 stotal=0 sfree=0
+			while read -r key value _; do
+				case $key in
+				MemTotal:) total=$value ;;
+				MemFree:) free=$value ;;
+				MemAvailable:) avail=$value ;;
+				Buffers: | Cached:) cached=$((cached + value)) ;;
+				Shmem:) shmem=$value ;;
+				SwapTotal:) stotal=$value ;;
+				SwapFree:) sfree=$value ;;
+				esac
+			done </proc/meminfo
+			printf '{"total":%d,"free":%d,"available":%d,"cached":%d,"shmem":%d,"swapTotal":%d,"swapFree":%d}\n' \
+				$((total * 1024)) $((free * 1024)) $((avail * 1024)) $(((cached - shmem) * 1024)) $((shmem * 1024)) \
+				$((stotal * 1024)) $((sfree * 1024))
+			;;
+		s)
+			list=
+			for stat in /proc/[0-9]*/stat; do
+				read -r line 2>/dev/null <"$stat" || continue
+				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
+				name=${line#*(} name=${name%)*}
+				# A name can hold anything: no character that JSON escapes.
+				while :; do
+					case $name in *[!A-Za-z0-9\ ._:/@+-]*) name=${name%%[!A-Za-z0-9 ._:/@+-]*}_${name#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
+				done
+				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$name\"}"
+			done
+			printf '{"stopped":[%s]}\n' "$list"
+			;;
+		d)
+			if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
+			;;
+		f)
+			if space "$value"; then echo "{\"ok\":true$more}"; else echo '{"ok":false}'; fi
+			;;
+		*) echo '{"ok":false}' ;;
+		esac
+	done 2>/dev/null
+}
+
+[ "$op" != serve ] || { serve; exit 0; }
+: >$log
+case $op in
+ready)
+	step running /usr/lib/podos/guest-booted
+	state=running
+	rc-status --crashed >>$log 2>&1 && state=degraded
+	read -r release </proc/sys/kernel/osrelease
+	read -r _ kib _ </proc/meminfo
+	more=",\"state\":\"$state\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
+	;;
+stop) step poweroff poweroff ;;
+space)
+	space "${2:-}" 2>>$log || fault space exit $?
+	;;
+checkpoint)
+	hooks checkpoint
+	step sync sync
+	;;
+suspend)
+	hooks suspend
+	step sync sync
+	if [ -n "$faults" ]; then
+		# The machine goes on: undo, with time of its own.
+		kept=$faults limit=$((limit + 30))
+		hooks resume
+		faults=$kept
+	fi
+	;;
+resume)
+	if [ $network = new ]; then
+		# Give the lease back, and ask for a new one.
+		pid=$(cat /run/udhcpc.*.pid 2>/dev/null)
+		[ -z "$pid" ] || { kill -USR2 $pid; kill -USR1 $pid; } 2>>$log
+	fi
+	hooks resume
+	;;
+identity)
+	if [ -n "$mac" ]; then
+		step mac /usr/lib/podos/guest-identity mac "$mac" || result
+	fi
+	step identity /usr/lib/podos/guest-identity new || result
+	hooks identity
+	[ -z "$faults" ] || result
+	# syslogd keeps the host name of its start.
+	step syslog rc-service -q syslog restart
+	# Now the console: guest-login waits at this FIFO.
+	if [ -p $hold ]; then
+		mv $hold $hold.open
+		step console sh -c "echo go >$hold.open"
+		rm -f $hold.open
+	fi
+	step network rc-service -q networking start
+	hooks resume
+	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
+	;;
+template)
+	# Each copy would show a service that has failed here.
+	if rc-status --crashed >>$log 2>&1; then
+		fault running exit 1
+		result
+	fi
+	rc-service -q sshd stop >>$log 2>&1
+	[ -p $hold ] || mkfifo -m 600 $hold
+	# The shell of the console ends, init starts guest-login again, and that waits.
+	tty=$(cat /sys/class/tty/console/active)
+	step console /usr/lib/podos/guest-hangup "${tty##* }"
+	step network rc-service -q networking stop
+	step identity /usr/lib/podos/guest-identity strip
+	find /var/log -type f -exec sh -c ': >"$1"' _ {} \;
+	rm -f /home/*/.ash_history /root/.ash_history
+	step sync sync
+	;;
+*) usage ;;
+esac
+result

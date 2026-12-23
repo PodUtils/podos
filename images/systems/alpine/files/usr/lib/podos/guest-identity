@@ -1,0 +1,70 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The identity of a machine with OpenRC.
+#
+#   guest-identity first-boot   the first cold boot: a machine id and a name
+#   guest-identity strip        the template: remove what must differ
+#   guest-identity new          a copy of the template: a new machine id, boot
+#                               id and host name. sshd makes its own keys
+#   guest-identity mac ADDRESS  the address of the Ethernet link
+#
+# The host name is that of the system and six digits of a hash of the machine
+# id. A name that the user chose stays. Exit codes: 0 done, 1 a file could not
+# be written, 64 usage.
+set -eu
+system=$(cat /usr/lib/kw-distro 2>/dev/null || echo alpine)
+
+new_id() {
+	id=$(tr -d - </proc/sys/kernel/random/uuid)
+	[ ${#id} = 32 ]
+	printf '%s\n' "$id" >/etc/machine-id
+}
+set_name() {
+	case $(cat /etc/hostname 2>/dev/null || true) in
+	'' | localhost | "$system" | "$system"-??????) ;;
+	*) return 0 ;;
+	esac
+	n=$system-$(sha256sum </etc/machine-id | cut -c1-6)
+	printf '%s\n' "$n" >/etc/hostname
+	hostname "$n"
+}
+
+case ${1:-} in
+first-boot)
+	[ -s /etc/machine-id ] || new_id
+	set_name
+	;;
+strip)
+	rm -f /etc/ssh/ssh_host_* /var/lib/seedrng/*
+	echo "$system" >/etc/hostname
+	hostname "$system"
+	: >/etc/machine-id
+	;;
+new)
+	new_id
+	# The kernel of podos takes a new boot id at a write.
+	if ! { echo new >/proc/sys/kernel/random/boot_id; } 2>/dev/null; then
+		mkdir -p /run/podos
+		cat /proc/sys/kernel/random/uuid >/run/podos/boot_id
+		chmod 444 /run/podos/boot_id
+		mount --bind /run/podos/boot_id /proc/sys/kernel/random/boot_id
+	fi
+	set_name
+	;;
+mac)
+	# The first Ethernet link; there is no bridge in a template.
+	for l in /sys/class/net/*; do
+		read -r type <"$l/type"
+		[ "$type" = 1 ] || continue
+		# The driver takes an address only while the link is down.
+		ip link set dev "${l##*/}" down
+		ip link set dev "${l##*/}" address "${2:?}"
+		exit 0
+	done
+	exit 1
+	;;
+*)
+	echo "usage: guest-identity first-boot|strip|new|mac ADDRESS" >&2
+	exit 64
+	;;
+esac
