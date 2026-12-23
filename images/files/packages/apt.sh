@@ -22,11 +22,20 @@ why() {
 	else echo exit; fi
 }
 
-# A cut can leave packages that are unpacked and not set up. Without a cut this
-# does nothing.
+# A cut can leave packages that are unpacked and not set up, and one whose files
+# dpkg was replacing just then ("reinstreq"). Only a new unpacking heals that
+# one, and until then apt refuses everything. dpkg goes first: with its journal
+# in /var/lib/dpkg/updates apt does nothing. Without a cut this does nothing.
+configure() { run status cat dpkg --force-confold --force-confdef --configure -a; }
 repair() {
 	[ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] || return 0
-	run status cat dpkg --force-confold --force-confdef --configure -a || apt -f install || { rc=$?; fault repair "$(why)" $rc; return 1; }
+	configure
+	torn=$(dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' 2>/dev/null | sed -n 's/^reinstreq //p')
+	# shellcheck disable=SC2086 # names of packages
+	[ -z "$torn" ] || apt --reinstall install $torn ||
+		{ run status cat apt-get update && apt --reinstall install $torn; } ||
+		{ rc=$?; fault repair "$(why)" $rc; return 1; }
+	configure || apt -f install || { rc=$?; fault repair "$(why)" $rc; return 1; }
 }
 tool_install() {
 	repair || return

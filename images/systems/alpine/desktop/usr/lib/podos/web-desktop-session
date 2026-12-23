@@ -30,4 +30,5 @@ children="$children $!"
 /usr/lib/podos/web-desktop-agent serve /usr/lib/podos/web-desktop-set &
 children="$children $!"
 # BusyBox ash supports wait -n. End the session if a member exits.
+# shellcheck disable=SC3045 # the ash of busybox has wait -n
 wait -n
