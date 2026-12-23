@@ -1,0 +1,275 @@
+Subject: [PATCH] um: hostdev: pinned memory in few mappings of the host
+
+On a host with vm.max_map_count 65530 (a Colab runtime, a plain Linux host),
+pinning memory for CUDA failed with "operating system error" once files had
+filled the guest's memory: the free pieces are 16 or 32 KiB then, and 512 MiB
+took 65104 mappings in the stub. What a program registers with the device now
+moves into huge pages first, for at most 10 s.
+
+When the mappings did run out, the stub's were all thrown away, but the page
+tables went on saying that the pages were there, and the call was made on
+memory that the host did not have. The driver's calls now map again what they
+work on after such an eviction, and a call that the stub did not make, because
+the host refused a mapping in front of it, is made again.
+
+A Tesla T4 with 9 GB for the guest, files in all of it, 512 MiB at a time:
+failed after 1 to 4 GB, now after 7.5 GB, by the guest's own OOM killer.
+---
+ arch/um/drivers/hostdev_kern.c   | 100 ++++++++++++++++++++++++++++++++++++++-
+ arch/um/include/asm/mmu.h        |   1 +
+ arch/um/include/shared/hostdev.h |   1 +
+ arch/um/kernel/skas/mmu.c        |   1 +
+ arch/um/kernel/trap.c            |  37 +++++++++++++++
+ 5 files changed, 139 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
+index 40a7c25d8..9abaef120 100644
+--- a/arch/um/drivers/hostdev_kern.c
++++ b/arch/um/drivers/hostdev_kern.c
+@@ -310,6 +310,7 @@ void um_evict_mappings(struct mm_id *id, unsigned long top)
+ 	struct hostdev_map *p, *low;
+ 	unsigned long at = 0;
+ 
++	WRITE_ONCE(mm_id_context(id)->evictions, mm_id_context(id)->evictions + 1);
+ 	while (at < top) {
+ 		unsigned long start = top, end = top;
+ 
+@@ -395,6 +396,19 @@ static bool hostdev_ready(struct hostdev_uses *u)
+ 	return true;
+ }
+ 
++/*
++ * After an eviction (um_evict_mappings()) the page tables still say that a page is
++ * there. A program brings its host mapping back with a page fault; the host, which
++ * works on the memory by itself, says EFAULT.
++ */
++static void hostdev_uses_remap(struct hostdev_uses *u)
++{
++	int i;
++
++	for (i = 0; i < u->n; i++)
++		um_host_remap(u->use[i].addr, u->use[i].len);
++}
++
+ static void hostdev_uses_again(struct hostdev_uses *u)
+ {
+ 	int i;
+@@ -460,6 +474,70 @@ static void hostdev_unpin(struct hostdev_pin *p)
+ 	kfree(p);
+ }
+ 
++/*
++ * The host makes a mapping of its own for each piece of a range that does not lie
++ * in one piece in the guest's memory, and a process there has 65530 of them
++ * (vm.max_map_count). Once files have filled the memory, a free piece is 16 or 32
++ * KiB: 512 MiB of pinned memory took 65104, and the call failed with EFAULT. So
++ * what the device is to keep moves into huge pages first, as MADV_COLLAPSE does
++ * it. What cannot (no free memory, pinned already) stays where it is.
++ */
++#define COLLAPSE_TIME	(10 * HZ)
++
++static void hostdev_collapse(unsigned long addr, unsigned long end)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	bool dropped, whole = true;
++	unsigned long stop, late = jiffies + COLLAPSE_TIME;
++	int err;
++
++	addr = ALIGN(addr, HPAGE_PMD_SIZE);
++	/* CUDA hands over memory that nobody has used yet, and what is empty does not collapse: a page of each piece */
++	for (stop = addr; stop + HPAGE_PMD_SIZE <= end; stop += HPAGE_PMD_SIZE) {
++		struct page *page;
++
++		if (get_user_pages_fast(stop, 1, FOLL_WRITE, &page) != 1)
++			break;
++		put_page(page);
++	}
++	while (addr + HPAGE_PMD_SIZE <= end && time_before(jiffies, late) && !fatal_signal_pending(current)) {
++		if (!whole) {
++			/* a collapse gives up early when no huge page is free: make one free */
++			struct page *room = alloc_pages(GFP_HIGHUSER_MOVABLE | __GFP_COMP | __GFP_NOWARN |
++							__GFP_RETRY_MAYFAIL, HPAGE_PMD_ORDER);
++
++			if (room)
++				__free_pages(room, HPAGE_PMD_ORDER);
++		}
++		mmap_read_lock(mm);
++		vma = vma_lookup(mm, addr);
++		if (!vma) {
++			mmap_read_unlock(mm);
++			return;
++		}
++		stop = min(end, vma->vm_end);
++		if ((vma->vm_flags & VM_PFNMAP) || stop - addr < HPAGE_PMD_SIZE) {
++			mmap_read_unlock(mm);
++			addr = ALIGN(stop, HPAGE_PMD_SIZE);
++			continue;
++		}
++		/* all of it with one call; when that ended early, piece by piece: each one saves up to 512 mappings */
++		if (!whole)
++			stop = addr + HPAGE_PMD_SIZE;
++		dropped = false;
++		err = madvise_collapse(vma, addr, stop, &dropped);
++		mmap_read_unlock(mm);
++		if (err && whole) {
++			whole = false;
++			continue;
++		}
++		addr = ALIGN(stop, HPAGE_PMD_SIZE);
++		if (stop & ~HPAGE_PMD_MASK)
++			whole = true;
++	}
++}
++
+ static struct hostdev_pin *hostdev_pin_range(struct hostdev_uses *u, unsigned long addr, unsigned long len)
+ {
+ 	struct hostdev_pin *p;
+@@ -476,6 +554,7 @@ static struct hostdev_pin *hostdev_pin_range(struct hostdev_uses *u, unsigned lo
+ 	p->pages = kvcalloc(n, sizeof(*p->pages), GFP_KERNEL);
+ 	if (!p->pages)
+ 		goto out;
++	hostdev_collapse(addr, addr + (n << PAGE_SHIFT));
+ 	while (got < n) {
+ 		long r = pin_user_pages_fast(addr + (got << PAGE_SHIFT),
+ 					     min(n - got, 512UL),
+@@ -486,6 +565,13 @@ static struct hostdev_pin *hostdev_pin_range(struct hostdev_uses *u, unsigned lo
+ 		got += r;
+ 	}
+ 	p->n = n;
++	if (hostdev_trace) {
++		unsigned long i, pieces = 1;
++
++		for (i = 1; i < n; i++)
++			pieces += page_to_pfn(p->pages[i]) != page_to_pfn(p->pages[i - 1]) + 1;
++		pr_info("hostdev: %lu KiB at %lx stay for the device, in %lu pieces\n", n << (PAGE_SHIFT - 10), addr, pieces);
++	}
+ 	if (!um_fault_in(addr, n << PAGE_SHIFT) && u->n < USES_MAX) {
+ 		u->use[u->n].addr = addr;
+ 		u->use[u->n].len = n << PAGE_SHIFT;
+@@ -599,6 +685,7 @@ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg
+ 	bool ready = false;
+ 	int tries = 0;
+ 	struct mm_id *id;
++	unsigned int evictions;
+ 	u32 h[3];
+ 	long ret = -EFAULT;
+ 	int fd;
+@@ -627,6 +714,9 @@ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg
+ 		return -ENOMEM;
+ 	}
+ again:
++	evictions = READ_ONCE(mm->context.evictions);
++	if (evictions)
++		hostdev_uses_remap(u);
+ 	id = um_stub_get();
+ 	mutex_lock(&hm->lock);
+ 	fd = hostdev_stub_fd(id, hf);
+@@ -639,11 +729,19 @@ again:
+ 		ret = -ESRCH;
+ 	} else {
+ 		um_tlb_stub_enter(id);
+-		ready = hostdev_ready(u);
++		ready = hostdev_ready(u) && READ_ONCE(mm->context.evictions) == evictions;
+ 		if (ready || tries >= 50)
+ 			ret = stub_host_syscall(id, __NR_ioctl, fd, cmd, arg, 0, 0, 0);
+ 		else if (um_more_slots(id))
+ 			syscall_stub_flush(id);	/* nobody waits for what is queued (stub_data.batch) */
++		if (id->syscall_data_len < 0) {
++			/* The host refused a mapping in front of the call, and the call was not made */
++			ready = false;
++			if (!um_more_slots(id)) {	/* else __um_tlb_stub_enter() does it */
++				id->syscall_data_len = 0;
++				um_evict_mappings(id, TASK_SIZE);
++			}
++		}
+ 		um_tlb_stub_exit(id);
+ 	}
+ 	if (fd == STUB_TMP_FD)
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index 849c88e86..7e90f0cb2 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -34,6 +34,7 @@ typedef struct mm_context {
+ 	unsigned long sync_tlb_range_to;
+ 
+ 	struct hostdev_mm *hostdev;	/* hostdev_kern.c: NULL without open host devices */
++	unsigned int evictions;		/* how often um_evict_mappings() was called */
+ } mm_context_t;
+ 
+ #define mm_id_context(ID) \
+diff --git a/arch/um/include/shared/hostdev.h b/arch/um/include/shared/hostdev.h
+index 8a00fa66f..923731891 100644
+--- a/arch/um/include/shared/hostdev.h
++++ b/arch/um/include/shared/hostdev.h
+@@ -22,6 +22,7 @@ extern int stub_send_fd(struct mm_id *mm_idp, int fd, int to);
+ 
+ extern int um_fault_in(unsigned long addr, unsigned long len);
+ extern _Bool um_host_mapped(unsigned long addr, unsigned long len, _Bool write);
++extern void um_host_remap(unsigned long addr, unsigned long len);
+ #ifdef CONFIG_UML_HOSTDEV
+ extern void hostdev_exit_mm(struct mm_struct *mm);
+ extern void um_evict_mappings(struct mm_id *id, unsigned long top);
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 5e1b192b0..c27e329bb 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -182,6 +182,7 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	new_id->slot = 0;
+ 	new_id->first = NULL;
+ 	mm->context.hostdev = NULL;
++	mm->context.evictions = 0;
+ 
+ 	if (stub_pool_get(new_id, &mm->context.list)) {
+ 		/* Clean: nothing of the previous MM stays mapped */
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index 6ca0bab01..6d0dede39 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -155,6 +155,43 @@ static pmd_t *um_existing_pmd(struct mm_struct *mm, unsigned long address)
+ 	return pmd_offset(pud, address);
+ }
+ 
++#ifdef CONFIG_UML_HOSTDEV
++/* The next sync of current's MM maps what is present in [addr, addr + len) again (hostdev_kern.c) */
++void um_host_remap(unsigned long addr, unsigned long len)
++{
++	unsigned long end = PAGE_ALIGN(addr + len), next, a;
++	struct mm_struct *mm = current->mm;
++	spinlock_t *ptl;
++	pmd_t *pmd;
++	pte_t *pte;
++
++	mmap_read_lock(mm);
++	for (addr &= PAGE_MASK; addr < end; addr = next) {
++		next = min(end, (addr & PMD_MASK) + PMD_SIZE);
++		pmd = um_existing_pmd(mm, addr);
++		if (!pmd || !pmd_present(*pmd))
++			continue;
++		ptl = pmd_lock(mm, pmd);
++		if (pmd_leaf(*pmd)) {
++			*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
++			spin_unlock(ptl);
++			um_tlb_mark_sync(mm, addr & PMD_MASK, (addr & PMD_MASK) + PMD_SIZE);
++			continue;
++		}
++		spin_unlock(ptl);
++		pte = pte_offset_map_lock(mm, pmd, addr, &ptl);
++		if (!pte)
++			continue;
++		for (a = addr; a < next; a += PAGE_SIZE)
++			if (pte_present(pte[(a - addr) >> PAGE_SHIFT]))
++				pte[(a - addr) >> PAGE_SHIFT] = pte_mkneedsync(pte[(a - addr) >> PAGE_SHIFT]);
++		pte_unmap_unlock(pte, ptl);
++		um_tlb_mark_sync(mm, addr, next);
++	}
++	mmap_read_unlock(mm);
++}
++#endif
++
+ int handle_page_fault(unsigned long address, unsigned long ip,
+ 		      int is_write, int is_user, int *code_out)
+ {
+-- 
+2.43.0
+

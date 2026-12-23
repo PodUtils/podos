@@ -1,0 +1,110 @@
+Subject: [PATCH] um: a memfd for the guest memory, and fewer page faults
+
+Without a usable tmpfs the guest memory was a file on a disk. The host
+writes that back, and a device cannot keep its pages: Linux refuses a
+long-term pin of file pages of a disk. A memfd needs no directory.
+
+A page fault in UML costs several switches between host processes. The
+fault-around window for mapped files is 1 MiB in place of 64 KiB: importing
+PyTorch on gVisor makes 20,000 faults in place of 26,000. Also: no
+MFD_EXEC for the stub where the host does not know it.
+---
+ arch/um/os-Linux/mem.c          | 39 ++++++++++++++++++++++++++++++++-
+ arch/um/os-Linux/skas/process.c |  5 +++++
+ mm/memory.c                     |  3 ++-
+ 3 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
+index 027f9d130..7792653b8 100644
+--- a/arch/um/os-Linux/mem.c
++++ b/arch/um/os-Linux/mem.c
+@@ -19,6 +19,7 @@
+ #include <init.h>
+ #include <kern_util.h>
+ #include <os.h>
++#include <asm/unistd.h>
+ #include "internal.h"
+ 
+ /*
+@@ -285,11 +286,47 @@ static int __init create_tmp_file(unsigned long long len)
+ 	return fd;
+ }
+ 
++#ifndef MFD_EXEC
++#define MFD_EXEC 0x0010U
++#endif
++
++/*
++ * The tempdir is on no tmpfs: a memfd needs no directory and is memory. A file
++ * on a disk is written back by the host, and a device cannot keep its pages
++ * (hostdev_kern.c): Linux refuses a long-term pin of pages of a file on a disk.
++ */
++static int __init create_mem_memfd(unsigned long long len)
++{
++	struct statfs st;
++	void *p;
++	int fd;
++
++	if (uml_tmpdir != NULL || (tempdir != NULL && statfs(tempdir, &st) == 0 && st.f_type == TMPFS_MAGIC))
++		return -1;
++	fd = syscall(__NR_memfd_create, "uml-physmem", 1 /* MFD_CLOEXEC */ | MFD_EXEC);
++	if (fd < 0)
++		fd = syscall(__NR_memfd_create, "uml-physmem", 1);
++	if (fd < 0)
++		return -1;
++	p = MAP_FAILED;
++	if (ftruncate(fd, len) == 0)
++		p = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, fd, 0);
++	if (p == MAP_FAILED) {
++		close(fd);
++		return -1;
++	}
++	munmap(p, UM_KERN_PAGE_SIZE);
++	os_info("The memory file is a memfd\n");
++	return fd;
++}
++
+ int __init create_mem_file(unsigned long long len)
+ {
+ 	int err, fd;
+ 
+-	fd = create_tmp_file(len);
++	fd = create_mem_memfd(len);
++	if (fd < 0)
++		fd = create_tmp_file(len);
+ 
+ 	err = os_set_exec_close(fd);
+ 	if (err < 0) {
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 48ac03f21..2a7b94369 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -421,6 +421,11 @@ static int __init init_stub_exe_fd(void)
+ 	stub_exe_fd = memfd_create("uml-userspace",
+ 				   MFD_EXEC | MFD_CLOEXEC | MFD_ALLOW_SEALING);
+ 
++	/* An older host, and gVisor, know no MFD_EXEC: a memfd is executable there */
++	if (stub_exe_fd < 0 && errno == EINVAL)
++		stub_exe_fd = memfd_create("uml-userspace",
++					   MFD_CLOEXEC | MFD_ALLOW_SEALING);
++
+ 	if (stub_exe_fd < 0) {
+ 		printk(UM_KERN_INFO "Could not create executable memfd, using temporary file!");
+ 
+diff --git a/mm/memory.c b/mm/memory.c
+index 77e0a9bf6..2552e8f40 100644
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -5915,7 +5915,8 @@ vm_fault_t finish_fault(struct vm_fault *vmf)
+ }
+ 
+ static unsigned long fault_around_pages __read_mostly =
+-	65536 >> PAGE_SHIFT;
++	/* UML: a page fault costs several switches of host processes */
++	(IS_ENABLED(CONFIG_UML) ? 1048576 : 65536) >> PAGE_SHIFT;
+ 
+ #ifdef CONFIG_DEBUG_FS
+ static int fault_around_bytes_get(void *data, u64 *val)
+-- 
+2.43.0
+

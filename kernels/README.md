@@ -18,6 +18,7 @@ each with its SHA-256).
 | `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` and `0046` to `0049` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus the patches of `uml-smp` up to `0044`, `0049` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
+| `uml-gpu` | `uml-smp` with `vm.config` plus the patches `0201` to `0211` of `linux/patches/linux-7.3.7/gpu/` | `linux` (static, the same sysroot) | the VM of `uml-inproc` where the host is gVisor or has a GPU: `hostdev=` gives the guest character devices of the host. In no release (`HOLD=`); one trust domain only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
@@ -936,3 +937,33 @@ of the guest. `chown` there succeeds and changes nothing. With `hostfs=DIR` a
 mount with `..` in its path is refused.
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.
+
+## `uml-gpu`: devices of the host, and a gVisor host
+
+`uml-gpu` is `uml-smp` with `vm.config` and the patches of
+`linux/patches/linux-7.3.7/gpu/`. It is for two hosts where `uml-inproc` does
+not help: a gVisor sandbox, where the released UML kernels end at their first
+program, and a host with a GPU. The patches apply in this order, as one series:
+
+| Patch | What it does |
+| --- | --- |
+| `0201` | gVisor gives a signal handler no trap number and no error code of a page fault: they come from `si_code` |
+| `0202` | guest memory in a memfd where no tmpfs is usable, so that a device can pin it; a fault-around window of 1 MiB |
+| `0203` | `hostdev=/dev/A,/dev/B`: character devices of the host. `ioctl()` and `mmap()` run in the host process of the guest program |
+| `0204` | the threads of one guest program run side by side. `uml_threads=1`: one at a time, as in `uml-smp` |
+| `0205` | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
+| `0206` | `hostdev=`: the memory of a call is mapped when the call is made |
+| `0207` | `/proc/cpuinfo` shows the model, the clock and the flags of the host CPU |
+| `0208` | the host fills larger mappings of written memory at once (`MAP_POPULATE`) |
+| `0209` | `hostdev=`: pinned memory needs few mappings of the host |
+| `0210` | `um_host_free=MB`: free pages and page cache go back while the host has less memory than this. Off by default |
+| `0211` | `hostfs_owner=ID`, as in `inproc/0108` |
+
+`hostdev=` is not a boundary: root in the guest can do with these devices all
+that the host user of the kernel can do. A GPU also needs the files of the
+driver of the host in the guest, in the version of the host. No driver interface
+is copied into the kernel, except what a call pins.
+
+`HOLD=` keeps the target out of `all` and out of each release until
+`boot/check.sh` knows it. A build by name works:
+`kernels/linux/build.sh uml-gpu source`, then `config` and `kernel`.

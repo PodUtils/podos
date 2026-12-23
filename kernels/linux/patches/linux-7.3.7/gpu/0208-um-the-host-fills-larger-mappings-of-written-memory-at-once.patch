@@ -1,0 +1,77 @@
+Subject: [PATCH] um: the host fills larger mappings of written memory at once
+
+A page fault in the guest maps up to 2 MiB with one mmap() in the stub. The
+host then took a fault for each 4 KiB of it when the program used it. On gVisor
+that was most of the time: a program wrote new memory at 1.8 GB/s and wrote it
+again at 2 to 4 GB/s, where the host does 19.
+
+Mappings of 64 KiB and more that can be written get MAP_POPULATE: the second
+pass is as fast as on the host. Not for mappings that are only read, mostly
+files, of which a program uses a few pages.
+---
+ arch/um/include/shared/skas/stub-data.h | 8 ++++++++
+ arch/um/kernel/skas/stub.c              | 4 +++-
+ arch/um/kernel/skas/stub_exe.c          | 5 +++--
+ 3 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 40834d873..975cd37bd 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -57,6 +57,14 @@ struct stub_init_data {
+ #define STUB_NEXT_SYSCALL(s) \
+ 	((struct stub_syscall *) (((unsigned long) s) + (s)->cmd_len))
+ 
++/*
++ * A mapping of this size and more that a program writes to: the host fills it at
++ * once (MAP_POPULATE). Else
++ * it takes a fault for each 4 KiB of it, and on gVisor that is most of the time
++ * that a program needs to use new memory.
++ */
++#define STUB_POPULATE_MIN (64UL << 10)
++
+ enum stub_syscall_type {
+ 	STUB_SYSCALL_UNSET = 0,
+ 	STUB_SYSCALL_MMAP,
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 71f36162d..2422296ee 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -52,7 +52,9 @@ static __always_inline int syscall_handler(struct stub_data *d, int fd_map[STUB_
+ 			res = stub_syscall6(STUB_MMAP_NR,
+ 					    sc->mem.addr, sc->mem.length,
+ 					    sc->mem.prot,
+-					    MAP_SHARED | MAP_FIXED,
++					    MAP_SHARED | MAP_FIXED |
++					    (sc->mem.length >= STUB_POPULATE_MIN &&
++					     (sc->mem.prot & PROT_WRITE) ? MAP_POPULATE : 0),
+ 					    fd, sc->mem.offset);
+ 			if (res != sc->mem.addr) {
+ 				d->err = res;
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index 12e4c5759..6a829715a 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -134,7 +134,7 @@ enum {
+ 	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
+ #endif
+ 	SSF_RECV_FD, SSF_RECV_FD_OK,
+-	SSF_FLAGS, SSF_FLAGS_OK,
++	SSF_FLAGS, SSF_FLAGS_MASK, SSF_FLAGS_OK,
+ #if __BITS_PER_LONG > 32
+ 	SSF_FLAGS_HI, SSF_FLAGS_HI_OK,
+ #endif
+@@ -264,8 +264,9 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start, int
+ 		[SSF_RECV_FD_OK] = SSF_JEQ(SSF_RECV_FD_OK, STUB_SOCK_FD,
+ 					   SSF_ALLOW, SSF_DENY),
+ 
+-		/* mmap(): MAP_SHARED | MAP_FIXED, no other flag */
++		/* mmap(): MAP_SHARED | MAP_FIXED, and MAP_POPULATE or not */
+ 		[SSF_FLAGS] = SSF_LD(SSF_ARG(3, 0)),
++		[SSF_FLAGS_MASK] = BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~MAP_POPULATE),
+ 		[SSF_FLAGS_OK] = SSF_JEQ(SSF_FLAGS_OK, MAP_SHARED | MAP_FIXED,
+ 					 SSF_FLAGS_NEXT, SSF_DENY),
+ #if __BITS_PER_LONG > 32
+-- 
+2.43.0
+

@@ -1,0 +1,118 @@
+Subject: [PATCH] um: /proc/cpuinfo shows the CPU of the host
+
+Programs run on it as it is. kubelet did not start without a clock speed there
+("could not detect clock speed from output"), and many programs look for the
+flags. gVisor calls the model "unknown"; the name comes from the CPU then.
+---
+ arch/um/kernel/um_arch.c | 88 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 88 insertions(+)
+
+diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
+index e4ee69396..7f4cf70ad 100644
+--- a/arch/um/kernel/um_arch.c
++++ b/arch/um/kernel/um_arch.c
+@@ -68,6 +68,89 @@ EXPORT_SYMBOL(boot_cpu_data);
+ /* Changed in setup_arch, which is called in early boot */
+ static char host_info[(__NEW_UTS_LEN + 1) * 5];
+ 
++/*
++ * Programs run on the CPU of the host as it is. So /proc/cpuinfo has the host's
++ * lines of its first CPU, with our numbers: kubelet looks for the clock there,
++ * and many programs for the flags.
++ */
++static char *host_cpuinfo;
++
++static int __init host_cpuinfo_init(void)
++{
++	const int size = 16384;
++	int fd = os_open_file("/proc/cpuinfo", of_read(OPENFLAGS()), 0), n = 0, r;
++	char *b, *end;
++
++	if (fd < 0)
++		return 0;
++	b = kmalloc(size, GFP_KERNEL);
++	while (b && n < size - 1 && (r = os_read_file(fd, b + n, size - 1 - n)) > 0)
++		n += r;
++	os_close_file(fd);
++	if (!b)
++		return 0;
++	b[n] = 0;
++	end = strstr(b, "\n\n");
++	if (end)
++		end[1] = 0;
++	if (end && strstr(b, "\nflags"))
++		host_cpuinfo = b;
++	else
++		kfree(b);
++	return 0;
++}
++early_initcall(host_cpuinfo_init);
++
++static bool cpuinfo_key(const char *line, const char *key)
++{
++	int n = strlen(key);
++
++	return !strncmp(line, key, n) && (line[n] == '\t' || line[n] == ' ' || line[n] == ':');
++}
++
++static void show_host_cpuinfo(struct seq_file *m, int cpu)
++{
++	bool mhz = false;
++	const char *p, *nl;
++
++	for (p = host_cpuinfo; (nl = strchr(p, '\n')); p = nl + 1) {
++		if (cpuinfo_key(p, "processor")) {
++			seq_printf(m, "processor\t: %d\n", cpu);
++		} else if (cpuinfo_key(p, "physical id")) {
++			seq_puts(m, "physical id\t: 0\n");
++		} else if (cpuinfo_key(p, "siblings")) {
++			seq_printf(m, "siblings\t: %d\n", num_online_cpus());
++		} else if (cpuinfo_key(p, "cpu cores")) {
++			seq_printf(m, "cpu cores\t: %d\n", num_online_cpus());
++		} else if (cpuinfo_key(p, "core id")) {
++			seq_printf(m, "core id\t\t: %d\n", cpu);
++		} else if (cpuinfo_key(p, "apicid")) {
++			seq_printf(m, "apicid\t\t: %d\n", cpu);
++		} else if (cpuinfo_key(p, "initial apicid")) {
++			seq_printf(m, "initial apicid\t: %d\n", cpu);
++		} else if (cpuinfo_key(p, "model name") && strnstr(p, "unknown", nl - p)) {
++			/* gVisor does not know the name; the CPU does */
++			u32 brand[13] = { 0 }, a = 0x80000000, b, c = 0, d;
++			int i;
++
++			asm volatile("cpuid" : "+a" (a), "=b" (b), "+c" (c), "=d" (d));
++			for (i = 0; a >= 0x80000004 && i < 3; i++) {
++				brand[4 * i] = 0x80000002 + i;
++				brand[4 * i + 2] = 0;
++				asm volatile("cpuid" : "+a" (brand[4 * i]), "=b" (brand[4 * i + 1]),
++					     "+c" (brand[4 * i + 2]), "=d" (brand[4 * i + 3]));
++			}
++			seq_printf(m, "model name\t: %s\n", brand[0] ? strim((char *)brand) : "unknown");
++		} else {
++			mhz |= cpuinfo_key(p, "cpu MHz");
++			seq_write(m, p, nl - p + 1);
++		}
++	}
++	if (!mhz)
++		seq_printf(m, "cpu MHz\t\t: %lu.000\n", loops_per_jiffy / (500000 / HZ) / 2);
++	seq_putc(m, '\n');
++}
++
+ static int show_cpuinfo(struct seq_file *m, void *v)
+ {
+ 	int i = 0;
+@@ -78,6 +161,11 @@ static int show_cpuinfo(struct seq_file *m, void *v)
+ 		return 0;
+ #endif
+ 
++	if (host_cpuinfo) {
++		show_host_cpuinfo(m, i);
++		return 0;
++	}
++
+ 	seq_printf(m, "processor\t: %d\n", i);
+ 	seq_printf(m, "vendor_id\t: User Mode Linux\n");
+ 	seq_printf(m, "model name\t: UML\n");
+-- 
+2.43.0
+

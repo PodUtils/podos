@@ -1,0 +1,60 @@
+Subject: [PATCH] um: a seccomp trap tells the number and the address of the call
+
+The SIGSYS handler of a program finds the number of the call in the register
+of the result, and seccomp gives it the address of the program. UML gave the
+result -ENOSYS and an address in the kernel. Chrome checks both in its
+sandbox and ended: "Sanity checks are failing after receiving SIGSYS".
+(The same change as in the CONFIG_UML_INPROC series.)
+---
+ arch/um/include/asm/stacktrace.h      | 3 ++-
+ arch/um/include/asm/syscall-generic.h | 3 ++-
+ arch/x86/um/asm/processor.h           | 5 +++--
+ 3 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/include/asm/stacktrace.h b/arch/um/include/asm/stacktrace.h
+index 436b55952..521a402ca 100644
+--- a/arch/um/include/asm/stacktrace.h
++++ b/arch/um/include/asm/stacktrace.h
+@@ -35,7 +35,8 @@ static inline unsigned long
+ {
+ 	if (!task || task == current)
+ 		return segv_regs ? (unsigned long *)PT_REGS_SP(segv_regs) : current_sp();
+-	return (unsigned long *)KSTK_ESP(task);
++	/* where it went to sleep in the kernel; KSTK_ESP() is the stack of the program */
++	return (unsigned long *)KSTK_REG(task, HOST_SP);
+ }
+ 
+ void dump_trace(struct task_struct *tsk, const struct stacktrace_ops *ops, void *data);
+diff --git a/arch/um/include/asm/syscall-generic.h b/arch/um/include/asm/syscall-generic.h
+index bcd73bcfe..a87e22673 100644
+--- a/arch/um/include/asm/syscall-generic.h
++++ b/arch/um/include/asm/syscall-generic.h
+@@ -29,7 +29,8 @@ static inline void syscall_set_nr(struct task_struct *task, struct pt_regs *regs
+ static inline void syscall_rollback(struct task_struct *task,
+ 				    struct pt_regs *regs)
+ {
+-	/* do nothing */
++	/* the handler of a seccomp trap expects the number of the call in the register of the result */
++	PT_REGS_SET_SYSCALL_RETURN(regs, PT_REGS_SYSCALL_NR(regs));
+ }
+ 
+ static inline long syscall_get_error(struct task_struct *task,
+diff --git a/arch/x86/um/asm/processor.h b/arch/x86/um/asm/processor.h
+index e222d2ae2..e18b740f5 100644
+--- a/arch/x86/um/asm/processor.h
++++ b/arch/x86/um/asm/processor.h
+@@ -12,8 +12,9 @@
+ # include "processor_64.h"
+ #endif
+ 
+-#define KSTK_EIP(tsk) KSTK_REG(tsk, HOST_IP)
+-#define KSTK_ESP(tsk) KSTK_REG(tsk, HOST_SP)
++/* the registers of the program (seccomp compares the address, /proc shows it), not of the last switch in the kernel */
++#define KSTK_EIP(tsk) ((tsk)->thread.regs.regs.gp[HOST_IP])
++#define KSTK_ESP(tsk) ((tsk)->thread.regs.regs.gp[HOST_SP])
+ #define KSTK_EBP(tsk) KSTK_REG(tsk, HOST_BP)
+ 
+ #define ARCH_IS_STACKGROW(address) \
+-- 
+2.43.0
+

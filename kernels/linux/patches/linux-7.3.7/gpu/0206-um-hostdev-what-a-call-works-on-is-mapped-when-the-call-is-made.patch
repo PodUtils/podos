@@ -1,0 +1,256 @@
+Subject: [PATCH] um: hostdev=: what a call works on is mapped when the call is made
+
+The pages were faulted in, then the call was made. In between the guest could
+reclaim a page or mark it old, and an old page has no host mapping: the host's
+driver got EFAULT. Seen as CUDA's "OS call failed or operation not supported
+on this OS", once, in a guest with its memory full of page cache.
+
+Now they are looked at again after the slot is marked as running, when a TLB
+flush has to wait for it, and faulted in again when one is missing.
+---
+ arch/um/drivers/hostdev_kern.c   | 100 ++++++++++++++++++++++++++-----
+ arch/um/include/shared/hostdev.h |   1 +
+ arch/um/kernel/skas/uaccess.c    |  15 +++++
+ 3 files changed, 100 insertions(+), 16 deletions(-)
+
+diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
+index a05b7c1e4..40a7c25d8 100644
+--- a/arch/um/drivers/hostdev_kern.c
++++ b/arch/um/drivers/hostdev_kern.c
+@@ -369,10 +369,42 @@ void hostdev_exit_mm(struct mm_struct *mm)
+ #define SCAN_BYTES	4096UL
+ #define PLAIN_BYTES	(16UL << 10)	/* a command that does not tell its size (UVM) */
+ 
+-static void hostdev_prepare(unsigned long addr, unsigned long len, int depth);
++/*
++ * What a call works on. Between the faults and the call the guest can take a page
++ * back (reclaim) or mark it old, and then it has no host mapping: the host would
++ * say EFAULT. So hostdev_ready() looks again when nothing can change any more.
++ */
++#define USES_MAX	96
++struct hostdev_uses {
++	int n;
++	struct {
++		unsigned long addr, len;
++		bool write;
++	} use[USES_MAX];
++};
++
++static void hostdev_prepare(struct hostdev_uses *u, unsigned long addr, unsigned long len, int depth);
++
++static bool hostdev_ready(struct hostdev_uses *u)
++{
++	int i;
++
++	for (i = 0; i < u->n; i++)
++		if (!um_host_mapped(u->use[i].addr, u->use[i].len, u->use[i].write))
++			return false;
++	return true;
++}
++
++static void hostdev_uses_again(struct hostdev_uses *u)
++{
++	int i;
++
++	for (i = 0; i < u->n; i++)
++		um_fault_in(u->use[i].addr, u->use[i].len);
++}
+ 
+ /* LEN bytes at ADDR are there: what looks like a pointer into the memory of the process may be one */
+-static void hostdev_scan(unsigned long addr, unsigned long len, int depth)
++static void hostdev_scan(struct hostdev_uses *u, unsigned long addr, unsigned long len, int depth)
+ {
+ 	unsigned long v[32], n, i, end = addr + min(len, SCAN_BYTES);
+ 
+@@ -382,27 +414,32 @@ static void hostdev_scan(unsigned long addr, unsigned long len, int depth)
+ 			return;
+ 		for (i = 0; i < n / 8; i++)
+ 			if (v[i] >= 16 * PAGE_SIZE && v[i] < TASK_SIZE - PAGE_SIZE)
+-				hostdev_prepare(v[i], NESTED_BYTES, depth + 1);
++				hostdev_prepare(u, v[i], NESTED_BYTES, depth + 1);
+ 	}
+ }
+ 
+ /* The part of [addr, addr + len) that lies in the VMA of addr; what cannot be had is left */
+-static void hostdev_prepare(unsigned long addr, unsigned long len, int depth)
++static void hostdev_prepare(struct hostdev_uses *u, unsigned long addr, unsigned long len, int depth)
+ {
+ 	struct vm_area_struct *vma;
+ 	unsigned long end = 0;
++	bool write = false;
+ 
+ 	mmap_read_lock(current->mm);
+ 	vma = vma_lookup(current->mm, addr);
+ 	if (vma && !(vma->vm_flags & VM_PFNMAP) && (vma->vm_flags & VM_READ))
+-		end = vma->vm_end;
++		end = vma->vm_end, write = vma->vm_flags & VM_WRITE;
+ 	mmap_read_unlock(current->mm);
+ 	if (!end)
+ 		return;
+ 	len = min(len, end - addr);
+-	um_fault_in(addr, len);
++	if (!um_fault_in(addr, len) && u->n < USES_MAX) {
++		u->use[u->n].addr = addr;
++		u->use[u->n].len = len;
++		u->use[u->n++].write = write;
++	}
+ 	if (depth < 2)
+-		hostdev_scan(addr, len, depth);
++		hostdev_scan(u, addr, len, depth);
+ }
+ 
+ /* ---- memory of the process that the device keeps ------------------------ */
+@@ -423,7 +460,7 @@ static void hostdev_unpin(struct hostdev_pin *p)
+ 	kfree(p);
+ }
+ 
+-static struct hostdev_pin *hostdev_pin_range(unsigned long addr, unsigned long len)
++static struct hostdev_pin *hostdev_pin_range(struct hostdev_uses *u, unsigned long addr, unsigned long len)
+ {
+ 	struct hostdev_pin *p;
+ 	unsigned long n, got = 0;
+@@ -449,7 +486,11 @@ static struct hostdev_pin *hostdev_pin_range(unsigned long addr, unsigned long l
+ 		got += r;
+ 	}
+ 	p->n = n;
+-	um_fault_in(addr, n << PAGE_SHIFT);
++	if (!um_fault_in(addr, n << PAGE_SHIFT) && u->n < USES_MAX) {
++		u->use[u->n].addr = addr;
++		u->use[u->n].len = n << PAGE_SHIFT;
++		u->use[u->n++].write = true;
++	}
+ 	return p;
+ 
+ out_unpin:
+@@ -465,7 +506,7 @@ static struct hostdev_pin *hostdev_pin_range(unsigned long addr, unsigned long l
+  * like) are written by the device until the object is freed. Three calls make
+  * one. The host pins its pages; the guest has to keep them where they are.
+  */
+-static struct hostdev_pin *hostdev_pin_for(unsigned int cmd, unsigned long arg)
++static struct hostdev_pin *hostdev_pin_for(struct hostdev_uses *u, unsigned int cmd, unsigned long arg)
+ {
+ 	struct hostdev_pin *p;
+ 	u32 w[24];
+@@ -498,7 +539,7 @@ static struct hostdev_pin *hostdev_pin_for(unsigned int cmd, unsigned long arg)
+ 	default:
+ 		return NULL;
+ 	}
+-	p = hostdev_pin_range(addr, limit + 1);
++	p = hostdev_pin_range(u, addr, limit + 1);
+ 	if (p)
+ 		p->client = client, p->handle = handle;
+ 	else
+@@ -552,40 +593,67 @@ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg
+ 	struct hostdev_file *hf = file->private_data;
+ 	struct mm_struct *mm = current->mm;
+ 	unsigned long size = _IOC_SIZE(cmd) ?: PLAIN_BYTES;
++	struct hostdev_uses *u;
+ 	struct hostdev_pin *pin;
+ 	struct hostdev_mm *hm;
++	bool ready = false;
++	int tries = 0;
+ 	struct mm_id *id;
+ 	u32 h[3];
+-	long ret;
++	long ret = -EFAULT;
+ 	int fd;
+ 
+ 	if (!mm || !using_seccomp)
+ 		return -ENXIO;
+-	hostdev_prepare(arg, size, 0);
+-	pin = hostdev_pin_for(cmd, arg);
++	u = kmalloc(sizeof(*u), GFP_KERNEL);
++	if (!u)
++		return -ENOMEM;
++	u->n = 0;
++	/* the range of a pin first: it must not fall out of a full list */
++	pin = hostdev_pin_for(u, cmd, arg);
++	hostdev_prepare(u, arg, size, 0);
+ 	if (_IOC_TYPE(cmd) == NV_IOCTL_MAGIC && _IOC_NR(cmd) == NV_ESC_RM_CONTROL) {
+ 		u64 q[4];	/* NVOS54: client object cmd flags params paramsSize */
+ 
+ 		if (!copy_from_user(q, (void __user *)arg, sizeof(q)) && (u32)q[3] > NESTED_BYTES)
+-			hostdev_prepare(q[2], (u32)q[3], 1);
++			hostdev_prepare(u, q[2], (u32)q[3], 1);
+ 	}
+ 
+ 	hm = hostdev_mm(mm);
+ 	if (!hm) {
+ 		if (pin)
+ 			hostdev_unpin(pin);
++		kfree(u);
+ 		return -ENOMEM;
+ 	}
++again:
+ 	id = um_stub_get();
+ 	mutex_lock(&hm->lock);
+ 	fd = hostdev_stub_fd(id, hf);
+ 	/* The calls of several threads go side by side; only the one number without an owner is lent */
+ 	if (fd != STUB_TMP_FD)
+ 		mutex_unlock(&hm->lock);
+-	ret = fd < 0 ? fd : host_call(id, __NR_ioctl, fd, cmd, arg, 0, 0, 0);
++	if (fd < 0) {
++		ret = fd;
++	} else if (READ_ONCE(id->pid) <= 0) {
++		ret = -ESRCH;
++	} else {
++		um_tlb_stub_enter(id);
++		ready = hostdev_ready(u);
++		if (ready || tries >= 50)
++			ret = stub_host_syscall(id, __NR_ioctl, fd, cmd, arg, 0, 0, 0);
++		else if (um_more_slots(id))
++			syscall_stub_flush(id);	/* nobody waits for what is queued (stub_data.batch) */
++		um_tlb_stub_exit(id);
++	}
+ 	if (fd == STUB_TMP_FD)
+ 		mutex_unlock(&hm->lock);
+ 	exit_turnstile(id);
++	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
++		hostdev_uses_again(u);
++		goto again;
++	}
++	kfree(u);
+ 
+ 	if (hostdev_trace)
+ 		pr_info("hostdev: %s[%d] ioctl(%s fd %d, %x, %lx) = %ld\n", current->comm,
+diff --git a/arch/um/include/shared/hostdev.h b/arch/um/include/shared/hostdev.h
+index 57348fc2a..8a00fa66f 100644
+--- a/arch/um/include/shared/hostdev.h
++++ b/arch/um/include/shared/hostdev.h
+@@ -21,6 +21,7 @@ extern long stub_host_syscall(struct mm_id *mm_idp, long nr, long a1, long a2,
+ extern int stub_send_fd(struct mm_id *mm_idp, int fd, int to);
+ 
+ extern int um_fault_in(unsigned long addr, unsigned long len);
++extern _Bool um_host_mapped(unsigned long addr, unsigned long len, _Bool write);
+ #ifdef CONFIG_UML_HOSTDEV
+ extern void hostdev_exit_mm(struct mm_struct *mm);
+ extern void um_evict_mappings(struct mm_id *id, unsigned long top);
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+index c6ac7f80e..457a12de8 100644
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -144,6 +144,21 @@ static bool host_mapped(unsigned long addr, bool write)
+ 	return pte_present(v) && pte_young(v) && (!write || (pte_write(v) && pte_dirty(v)));
+ }
+ 
++/*
++ * Is [addr, addr + len), which um_fault_in() has had, mapped for the host? The
++ * caller has made its slot odd (um_tlb_stub_enter()): what is true stays true
++ * until um_tlb_stub_exit(), because a TLB flush waits for that.
++ */
++bool um_host_mapped(unsigned long addr, unsigned long len, bool write)
++{
++	unsigned long end = PAGE_ALIGN(addr + len);
++
++	for (addr &= PAGE_MASK; addr < end; addr += PAGE_SIZE)
++		if (!host_mapped(addr, write))
++			return false;
++	return true;
++}
++
+ /*
+  * The host is about to work on this memory by itself (hostdev_kern.c): each
+  * page of it gets a mapping that allows what the VMA allows.
+-- 
+2.43.0
+
