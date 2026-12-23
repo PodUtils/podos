@@ -287,8 +287,9 @@ jobs_of_user() {
 			# epoll_pwait, epoll_pwait2, pselect6, ppoll, accept, accept4,
 			# recvfrom, recvmsg, recvmmsg
 			22 | 441 | 72 | 73 | 202 | 242 | 207 | 212 | 243) [ -n "$why" ] || ! connected "${p##*/}" || why=network ;;
-			# read, readv: a terminal, a pipe, or a connection
-			63 | 65) [ -n "$why" ] || [ ! -S "$p/fd/$((arg))" ] || ! connected "${p##*/}" || why=network ;;
+			# read, readv, splice (the cat of newer systems): a terminal, a pipe, or a
+			# connection
+			63 | 65 | 76) [ -n "$why" ] || [ ! -S "$p/fd/$((arg))" ] || ! connected "${p##*/}" || why=network ;;
 			*) why=running ;;
 			esac
 		done

@@ -32,6 +32,7 @@ nano
 file
 htop
 unzip
+whiptail
 xz-utils
 zstd
 kmod
