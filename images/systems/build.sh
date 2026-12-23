@@ -45,8 +45,8 @@ inputs() {
 in_packages() {
 	[ "$(cat "$w/packages.inputs" 2>/dev/null)" != "$(inputs)" ] || return 0
 	rm -f "$w/packages.tar" "$w/packages.inputs"
-	"$here/$system/packages.sh" "$w/packages.tar.new"
-	mv "$w/packages.tar.new" "$w/packages.tar"
+	"$here/$system/packages.sh" "$w/packages.new.tar"
+	mv "$w/packages.new.tar" "$w/packages.tar"
 	inputs >"$w/packages.inputs"
 	log "$system: the packages take $(($(stat -c %s "$w/packages.tar") >> 20)) MiB"
 }
@@ -69,8 +69,8 @@ in_root() {
 	d=$(printf '%s\n' "$(uname -n)" "$PODOS_WORK" "$repo" $d | grep -rlF -f - "$t/etc" "$t/var" "$t/root" "$t/home" 2>/dev/null || true)
 	[ -z "$d" ] || die "a file names the build host: $d"
 	tar --sort=name --format=posix --mtime="@$SOURCE_DATE_EPOCH" --clamp-mtime --numeric-owner --xattrs --xattrs-include='*' \
-		--pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' -C "$t" -cf "$w/root.tar.new" .
-	mv "$w/root.tar.new" "$w/root.tar"
+		--pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' -C "$t" -cf "$w/root.new.tar" .
+	mv "$w/root.new.tar" "$w/root.tar"
 	rm -r "${t:?}"
 	log "$system: $(sha256sum <"$w/root.tar" | cut -c1-16) root.tar, $(($(stat -c %s "$w/root.tar") >> 20)) MiB"
 }
