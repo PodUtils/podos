@@ -122,7 +122,7 @@ json.dump({
     "cmdline": words, "console": re.search(r"console=(\S+)", words).group(1),
     "user": {"name": user[0], "uid": int(user[2]), "home": user[5]},
     "agent": {"path": "/usr/lib/podos/guest", "version": 2,
-              "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0, "maintain": 600, **setup}},
+              "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0, "maintain": 600, "template": 300, **setup}},
     **place, "checks": checks.split(","),
 }, open(out + ".json", "w"), indent=1)
 PY
