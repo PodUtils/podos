@@ -175,8 +175,8 @@ faults=
 # id (its DHCP identity is the address of the link), so it runs in the
 # template with its lease, and a copy has a network and names from its first
 # moment. journald runs too, with its files in /run (volatile), and starts
-# again in the copy: a restart keeps the streams of the services. D-Bus, logind, resolved
-# and udevd do not use the id. A unit that `template` would only stop is no
+# again in the copy: a restart keeps the streams of the services. D-Bus, resolved and
+# udevd do not use the id. A unit that `template` would only stop is no
 # answer: a start of any unit starts again what sockets.target wants.
 read -r tty </sys/class/tty/console/active
 tty=${tty##* }
@@ -307,11 +307,9 @@ identity)
 	# has a session and needs no lingering.
 	step journal rm -rf /run/log/journal "$volatile"
 	step console systemctl restart --no-block "$console" systemd-journald.service
-	for _ in $(seq 200); do
-		# NAME.ref is a FIFO: a read of it would wait.
-		! grep -qs "^TTY=$tty" /run/systemd/sessions/*[0-9] || break
-		sleep 0.05
-	done
+	# NAME.ref is a FIFO: a read of it would wait. No session within the limit
+	# is a fault, and the manager of the user stays.
+	step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || result
 	step linger loginctl disable-linger "$user"
 	step guest-resume.target systemctl start --no-block guest-resume.target
 	hooks post
@@ -341,6 +339,9 @@ template)
 	find /var/log/journal -mindepth 1 -delete 2>>$log
 	step flushed touch /run/systemd/journal/flushed
 	systemctl reset-failed >>$log 2>&1
+	# logind keeps the id of the boot, and from systemd 258 on it refuses a
+	# session from another boot. The first login starts it again.
+	step logind systemctl stop systemd-logind.service
 	# The last step: nothing came back.
 	step quiet test "$(systemctl is-active "$console")" = inactive
 	step running systemctl is-system-running

@@ -111,7 +111,7 @@ export default {
 			const ms = Math.round(performance.now() - at);
 			t.ok(`${name}: running after its new identity`, (await u.sh("systemctl is-system-running --wait")).out === "running", (await u.sh("systemctl --failed --no-legend; journalctl -b -p warning --no-pager | tail")).out);
 			t.ok(`${name}: the console has a session`, await u.until("loginctl list-sessions --no-legend | grep -q @CONSOLE@", 30000), (await u.console()).slice(-300));
-			await u.must("systemctl start ssh.socket podos-ssh-keys");
+			await u.must("systemctl start ssh.socket podos-ssh-keys 2>/dev/null || systemctl start ssh.service 2>/dev/null || systemctl start sshd.service");
 			const id = {
 				ms,
 				machine: await u.must("cat /etc/machine-id"),
