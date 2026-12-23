@@ -308,8 +308,10 @@ identity)
 		fi
 	fi
 	step identity /usr/lib/podos/guest-identity new || result
-	# The login waits for logind, so it starts now, beside the next steps.
-	systemctl start --no-block systemd-logind.service >>$log 2>&1
+	# The login waits for logind, so it starts now, beside the next steps. A
+	# restart: one that runs already has the id of the boot of the template, and
+	# from systemd 258 on it refuses each login with another one.
+	systemctl restart --no-block systemd-logind.service >>$log 2>&1
 	step guest-identity.target systemctl restart guest-identity.target || result
 	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
