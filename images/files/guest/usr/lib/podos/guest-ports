@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: 0BSD
+"""The published ports of the running containers of root and of the user of the
+console, as one line of JSON in the file OUT:
+
+    guest-ports OUT
+
+`guest container-ports` calls it. The API of Podman can leave out the port of
+the host, so this reads what the engine itself tells. An engine that is stopped
+stays stopped. Exit codes: 0 done, 1 an engine does not answer.
+"""
+import ipaddress
+import json
+import pwd
+import subprocess
+import sys
+
+active = subprocess.run(["ps", "-C", "conmon,dockerd", "-o", "uid=,comm="], capture_output=True, text=True).stdout
+ports = []
+for owner, process in sorted({tuple(line.split()) for line in active.splitlines()}):
+    uid = int(owner)
+    if uid not in (0, @UID@):
+        continue
+    account = pwd.getpwuid(uid)
+    runtime = f"/run/user/{uid}"
+    prefix = ["runuser", "-u", account.pw_name, "--", "env", f"XDG_RUNTIME_DIR={runtime}"] if uid else []
+    engine = {"conmon": "podman", "dockerd": "docker"}[process]
+    cli = prefix + [engine]
+    if engine == "docker":
+        socket = f"{runtime}/docker.sock" if uid else "/run/docker.sock"
+        cli += ["--host", "unix://" + socket]
+    def query(*args):
+        return subprocess.check_output(cli + list(args), cwd=account.pw_dir, text=True)
+    ids = query("ps", "--no-trunc", "-q").split()
+    for start in range(0, len(ids), 64):
+        rows = query("inspect", "--type", "container", "--format", "{{json .NetworkSettings.Ports}}", *ids[start:start + 64])
+        for row in rows.splitlines():
+            for key, bindings in (json.loads(row) or {}).items():
+                target, protocol = key.split("/")
+                for binding in bindings or []:
+                    address = binding["HostIp"]
+                    if address:
+                        ipaddress.ip_address(address)
+                    port = int(binding["HostPort"])
+                    if not (0 < port <= 65535 and 0 < int(target) <= 65535):
+                        raise ValueError("invalid port")
+                    ports.append(dict(engine=engine, uid=uid, address=address, port=port,
+                                      protocol=protocol, containerPort=int(target)))
+with open(sys.argv[1], "w") as f:
+    print(json.dumps(ports, separators=(",", ":")), file=f)
