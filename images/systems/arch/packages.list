@@ -10,6 +10,8 @@ wget
 nano
 less
 file
+diffutils
+python
 htop
 unzip
 bash-completion
