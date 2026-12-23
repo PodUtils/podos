@@ -9,7 +9,7 @@ immediately.
   to podos are new (T-105 to T-108, 2026-12-23, one pull request):
   the unkernel bundle at `0f20c071` with the options of a distribution with
   systemd (`kernels/unkernel/OPTIONS.md`), `unkernel64.wasm`, the image `web`
-  (`images/web/README.md`), its golden snapshot and 13 system checks
+  (`images/web/README.md`), its golden snapshot and its system checks
   (`images/web/system/`), `web.yml`, and a container for the image build
   (`images/tools/container.sh`). bunix holds the page, the disk, the memory,
   the network and the desktop, and pins a release of podos.

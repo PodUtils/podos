@@ -7921,8 +7921,11 @@ two patches of podos go.
 ## Approach
 
 1. Move the pin to `0f20c071` and rebase the series.
-2. Two patches: a stopped task parks (`patches/linux/0005`), and kwtty is safe
-   from the OOM killer (`patches/unkernel/0008`).
+2. Four patches: a stopped task parks (`patches/linux/0005`), root can
+   replace the boot id (`patches/linux/0006`, for a copy of a snapshot), a
+   rename over a file of the lower layer of an overlay leaves no empty file
+   after a crash (`patches/linux/0007`), and kwtty is safe from the OOM killer
+   (`patches/unkernel/0008`).
 3. Add the options, with `measure.sh` to measure each group alone.
 4. Build `unkernel64.wasm` too, and boot each form in the smoke test.
 5. Run `kernels.yml` with this commit, and release it.
@@ -7994,7 +7997,8 @@ reaches `running`. Each start of a unit costs about 25 million instructions of
 ## Approach
 
 1. The leaf `web` on `base` (`images/layers/web.list`, `images/files/web/`,
-   `images/hooks/web.sh`), with no change of a file of systemd.
+   `images/files/guest/`, `images/hooks/web.sh`, `images/hooks/guest.sh`), with
+   no change of a file of systemd.
 2. `images/web/kwroot.sh`: the root for the bundle, the files of a boot first.
 3. Build it with `images.yml` for both architectures, and compare two builds.
 4. Run the cross-rung check with it (`release.yml`, job `rungs`).
@@ -8025,16 +8029,21 @@ on other hosts.
 
 Measured on 2026-12-23, one CPU, 512 MiB, x86_64 host: from the golden
 snapshot to a ready machine 1.9 s in Node; a first boot to `running` takes
-4.2 s. 12 of 13 checks pass in Node and in Chromium. The check of cgroups has
+4.2 s. 12 of 13 checks passed in Node and in Chromium. The check of cgroups has
 one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
 
 ## Approach
 
-1. `images/web/golden.mjs` makes the snapshot; `/usr/lib/podos/web-snapshot`
-   gives each copy its identity.
-2. `images/web/system/`: 13 checks, in Node and in Chromium.
-3. `web.yml` runs both on the artifacts of a run, and `release.yml` calls it.
-4. Run `web.yml` on the first runs of `kernels.yml` and `images.yml` with
+1. `images/web/golden.mjs` makes the snapshot; `/usr/lib/podos/guest`
+   gives each copy its identity. Its operations have hooks, a time limit and a
+   result that the host reads.
+2. `images/web/system/`: checks in three parts (general, systemd, debian), in
+   Node and in Chromium. The general part knows no systemd, for other systems.
+   Check 14 upgrades an old machine that its user has changed.
+3. `web-set.json` describes the kernel variants, the image and the golden
+   snapshots, so that bunix has none of these facts in its code.
+4. `web.yml` runs both on the artifacts of a run, and `release.yml` calls it.
+5. Run `web.yml` on the first runs of `kernels.yml` and `images.yml` with
    T-105 and T-107.
 
 ## Prove
