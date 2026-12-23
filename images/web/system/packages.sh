@@ -18,7 +18,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 export PODOS_WORK="${PODOS_WORK:-$repo/.work/images}"
-packages="cron systemd-container podman crun"
+packages="cron systemd-container podman crun netavark aardvark-dns nftables iptables busybox-static docker.io docker-cli docker-buildx docker-compose"
 sources="glibc systemd bash sudo"
 
 case "${1:-}" in
