@@ -1,0 +1,3 @@
+# As in Alpine, but no mark in the log each 20 minutes: a write to the disk makes
+# the stored machine of the host old.
+SYSLOGD_OPTS="-t -m 0"

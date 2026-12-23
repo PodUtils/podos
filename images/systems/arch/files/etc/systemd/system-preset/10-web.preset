@@ -1,0 +1,13 @@
+# SSH is off until the user turns it on (systemctl enable --now sshd). The
+# page is the console, and the guest has no inbound network.
+disable sshd.service
+# No RAID, LVM or SMART hardware; the disk of the page discards on delete.
+disable fstrim.timer
+# Work that is of no use here, or that costs battery.
+disable systemd-homed.service
+disable systemd-userdbd.socket
+disable systemd-boot-update.service
+disable systemd-timesyncd.service
+disable remote-fs.target
+disable getty@.service
+disable systemd-network-generator.service

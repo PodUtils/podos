@@ -1,0 +1,15 @@
+# /etc/inittab of the Alpine image of bunix: Alpine's own, with the console of
+# the page in place of the terminals of a PC, and the session server of the
+# host. That is the one of the base initramfs on vsock; only the host can
+# connect.
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+# Not `wait`: the prompt does not wait for the network and the services.
+::once:/usr/lib/podos/guest-default
+
+hvc0::respawn:/sbin/getty -n -l /usr/lib/podos/guest-login 0 hvc0 xterm-256color
+::respawn:/usr/bin/kwbox tty serve
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown
+::shutdown:/usr/lib/podos/guest-exit

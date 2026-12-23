@@ -1,0 +1,139 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The packages of a machine, for the host. The program `guest` calls it, so the
+# host knows one path only. packages-tool, next to it, has what differs between
+# the package managers (images/files/packages/TOOL.sh).
+#
+#   guest-packages install NAME...   install packages, or finish what a cut left
+#   guest-packages remove NAME...    remove them, and what only they needed
+#   guest-packages check             the home can be written, and all packages are whole
+#   guest-packages try COMMAND...    run a program as the user of the console: does it start?
+#
+# The output has lines of JSON. While it works: {"at":40,"of":100,"what":"python3"}.
+# The last line is the result:
+#   {"op":"install","ok":true,"ms":9120,"faults":[],"packages":["python3=3.13.5-1"]}
+# The code of a fault says what the host can do: "network" (try again later),
+# "full" (the disk has no room), "name" (there is no such package), "exit".
+# What the tools say goes to the error output, line by line.
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+
+op=${1:-}
+[ $# = 0 ] || shift
+usage() {
+	echo "usage: guest-packages install NAME...|remove NAME...|check|try COMMAND..." >&2
+	exit 64
+}
+# now: hundredths of a second since the start of the kernel, with no process
+now() {
+	read -r t _ </proc/uptime
+	t=$((${t%.*} * 100 + 1${t#*.} - 100))
+}
+now
+begin=$t
+# Each call has its own files: two can run at the same time.
+mkdir -p /run/podos
+run=$(mktemp -d /run/podos/packages.XXXXXX) || exit 1
+trap 'rm -rf "$run"' EXIT
+log=$run/log
+faults='' more=''
+export LC_ALL=C
+
+fault() { # fault STEP CODE EXIT
+	faults="$faults${faults:+,}{\"step\":\"$1\",\"code\":\"$2\",\"exit\":$3}"
+}
+result() {
+	now
+	ok=true rc=0
+	[ -z "$faults" ] || ok=false rc=1
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $(((t - begin) * 10)) "$faults" "$more"
+	exit $rc
+}
+names() {
+	[ $# -gt 0 ] || usage
+	# apt removes NAME for "NAME-", and takes a path as a file.
+	for n; do case $n in '' | -* | *- | *[!A-Za-z0-9.+:_@-]*) usage ;; esac; done
+}
+# line AT WHAT: say how far it is, once for each step
+line() {
+	case $2 in *[!A-Za-z0-9.+:_@/-]*) set -- "$1" '' ;; esac
+	[ "$1 $2" = "${last:-}" ] || printf '{"at":%d,"of":100,"what":"%s"}\n' "$1" "$2"
+	last="$1 $2"
+}
+
+# run KIND FILTER COMMAND...: run a package tool. Its words go to the error output
+# and to $log, for why(). The function FILTER of packages-tool reads its progress
+# and calls `line`: from the descriptor 3 of the tool (KIND status) or from its
+# words (KIND words).
+# A program that the tool has started can keep the pipes open after the end of the
+# tool. So a line of ours ends the readers, not the end of a pipe.
+end=---end-of-the-package-tool---
+run() {
+	kind=$1 filter=$2
+	shift 2
+	: >"$log"
+	rm -f "$run/words"
+	mkfifo "$run/words"
+	# shellcheck disable=SC2209 # the program cat
+	case $kind in
+	words) words <"$run/words" | $filter & filter=cat ;;
+	*) words <"$run/words" >/dev/null & ;;
+	esac
+	reader=$!
+	# The descriptor 4 keeps the pipe open until our line is in it.
+	{
+		"$@" 3>&1 >&4 2>&1 4>&-
+		echo $? >"$run/rc"
+		echo "$end"
+		echo "$end" >&4
+	} 4>"$run/words" | until_end | $filter
+	wait $reader
+	read -r rc <"$run/rc"
+	return "$rc"
+}
+until_end() { while IFS= read -r l && [ "$l" != "$end" ]; do printf '%s\n' "$l"; done; }
+words() {
+	until_end | while IFS= read -r l; do
+		printf '%s\n' "$l"
+		printf '%s\n' "$l" >&2
+		printf '%s\n' "$l" >>"$log"
+	done
+}
+
+# as_user COMMAND...: as the user of the console, with their home. The su of
+# util-linux and that of busybox take these words.
+as_user() {
+	user=$(awk -F: '$3 == "@UID@" { print $1; exit }' /etc/passwd)
+	home=$(awk -F: '$3 == "@UID@" { print $6; exit }' /etc/passwd)
+	su -s /bin/sh -c 'cd && exec "$@"' -- "$user" sh env HOME="$home" XDG_RUNTIME_DIR=/run/user/@UID@ "$@"
+}
+
+. "${0%/*}/packages-tool"
+
+case $op in
+install)
+	names "$@"
+	tool_install "$@"
+	[ -z "$faults" ] || result
+	list=
+	for p in $(tool_versions "$@"); do list="$list${list:+,}\"$p\""; done
+	[ -n "$list" ] || fault versions exit 1
+	more=",\"packages\":[$list]"
+	sync
+	;;
+remove)
+	names "$@"
+	tool_remove "$@"
+	sync
+	;;
+check)
+	tool_check
+	as_user sh -c 'f=$(mktemp ./.setup-XXXXXX) && echo good >"$f" && [ "$(cat "$f")" = good ] && rm "$f"' >&2 || fault home exit $?
+	;;
+try)
+	[ $# -gt 0 ] || usage
+	as_user timeout -k 5 120 "$@" >&2 </dev/null || fault try exit $?
+	;;
+*) usage ;;
+esac
+result

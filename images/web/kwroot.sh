@@ -18,7 +18,7 @@
 # `record` also needs node 24.20 or later on PATH; do it after a change of
 # what a boot runs.
 #
-# Variables, for another system than web: KWROOT_NAME (letters and digits; the
+# Variables, for another system than this Debian: KWROOT_NAME (letters and digits; the
 # name of the directory with the changes on the disk of a user), KWROOT_DIR
 # (with cmdline and boot-files.ARCH), KWROOT_VERSION (the default is
 # /etc/debian_version of the root), KWROOT_CHECKS (the parts of system/run.mjs,
@@ -46,7 +46,7 @@ epoch="${SOURCE_DATE_EPOCH:-}" uid="${WEB_UID:-}"
 SOURCE_DATE_EPOCH="${epoch:-$SOURCE_DATE_EPOCH}" WEB_UID="${uid:-$WEB_UID}"
 dir="$(realpath "${KWROOT_DIR:-$here}")"
 work="${PODOS_WORK:-$repo/.work/images}/kwroot"
-src="$work/unkernel" name="${KWROOT_NAME:-web}"
+src="$work/unkernel" name="${KWROOT_NAME:-debian}"
 case $name in *[!a-z0-9]*) die "KWROOT_NAME $name: letters and digits only" 64 ;; esac
 
 # The sources of upstream at the pin, with the patches for the image tools.
