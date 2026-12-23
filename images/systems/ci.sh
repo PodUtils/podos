@@ -42,7 +42,7 @@ find "$all" -type f -size +0 | while read -r f; do
 	[ -n "$(head -c 4096 "$f" | tr -d '\0' | head -c 1)" ] || { echo "ci.sh: only zeros in $f" >&2; exit 1; }
 done
 "$here/features.sh" "$system" "$all" "$@"
-cp "$w"/layers/*.erofs "$w"/layers/*.json "$out/"
+cp "$w"/layers/*.erofs "$w"/layers/*.json "$w"/layers/*.sizes.tsv "$out/"
 # The root, for tests of more selections on another machine.
 zstd -q -T3 -10 -f "$root" -o "$out/$system-root.tar.zst"
 (cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS && cat SHA256SUMS)
