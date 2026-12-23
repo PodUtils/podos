@@ -33,7 +33,6 @@ all_names() { echo base; group_names; (cd "$here/options" && ls *.config | sed '
 
 build_one() {
 	local p x g="$1" d="$m/$1" frag="$m/frag/measure.config"
-	[ ! -f "$d/size" ] || return 0
 	mkdir -p "$d" "$m/frag"
 	{
 		group base
@@ -46,6 +45,10 @@ build_one() {
 		done
 	} >"$frag"
 	grep -q '^CONFIG_\|^# CONFIG_' "$frag" || die "no group $g" 64
+	# The result of the same options stays; changed options are a new build.
+	if [ -f "$d/size" ] && cmp -s "$frag" "$d/fragment"; then return 0; fi
+	rm -f "$d/size" "$d/boot.jsonl"
+	cp "$frag" "$d/fragment"
 	# Start from the objects of the base build.
 	[ -d "$d/kernel" ] || { mkdir -p "$d/kernel"; [ ! -d "$m/base/kernel/arch" ] || cp -a "$m/base/kernel/." "$d/kernel/"; }
 	rm -f "$d/kernel/.config"
