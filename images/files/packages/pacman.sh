@@ -38,5 +38,6 @@ tool_install() {
 	find /var/cache/pacman/pkg -mindepth 1 -delete
 }
 tool_versions() { pacman -Q "$@" 2>/dev/null | tr ' ' '='; }
-tool_remove() { pac -Rns "$@" || fault remove "$(why)" 1; }
+# Not -n: what the user has edited in /etc stays, as NAME.pacsave.
+tool_remove() { pac -Rs "$@" || fault remove "$(why)" 1; }
 tool_check() { run status cat pacman -Dk || fault depends exit $?; }

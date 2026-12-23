@@ -30,15 +30,8 @@ for f in "$(printf '%s\n' "${files[@]}" | grep '/filesystem-')" "${files[@]}"; d
 done
 mount -t proc proc "$root/proc"
 mount --rbind /dev "$root/dev"
-# The documents of the packages stay out, as in the container image of Arch.
-cp "$root/etc/pacman.conf" "$t/pacman.conf"
-cat "$here/noextract.conf" >"$t/noextract"
-sed -i -e "/^\[options\]/r $t/noextract" "$root/etc/pacman.conf"
 sed -E 's/^(CheckSpace|DownloadUser)/#&/' "$root/etc/pacman.conf" >"$root/tmp/pacman.conf"
 in_root() { env -i PATH=/usr/sbin:/usr/bin LC_ALL=C.UTF-8 HOME=/root SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" chroot "$root" "$@"; }
-# What was only unpacked goes first: pacman does not remove a file of
-# NoExtract that is there already.
-(cd "$root" && rm -rf usr/share/doc usr/share/gtk-doc usr/share/help usr/share/info)
 in_root sh -c 'pacman -U --config /tmp/pacman.conf --noconfirm --overwrite "*" /var/cache/pacman/pkg/*.pkg.tar.*' >"$work/packages.log" 2>&1 ||
 	{ tail -n 30 "$work/packages.log" >&2; die "pacman failed (log: $work/packages.log)"; }
 # Only what the list names is wanted by the user; the rest are dependencies.

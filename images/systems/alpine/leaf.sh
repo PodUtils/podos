@@ -53,6 +53,8 @@ rc syslog boot
 rc networking default
 rc killprocs shutdown
 rc savecache shutdown
+# What the image starts: another service is of the user (guest serve, line j).
+(cd "$root/etc/runlevels" && ls sysinit boot default) | grep -v -e ':$' -e '^$' | LC_ALL=C sort -u >"$root/usr/lib/podos/image-services"
 # The dependencies of the services, as savecache would store them at the first
 # power off: without them the first boot takes 3 s more.
 in_root rc-update --update
