@@ -32,16 +32,16 @@ const vm = await sdk.createKernel({
 		n += b.length;
 		const s = dec.decode(b, { stream: true });
 		text += s;
-		// The shell asks for the place of the cursor.
-		if (s.includes("\x1b[6n")) vm.write("\x1b[30;100R");
+		// The shell of busybox asks for the place of the cursor, and draws its line from there.
+		if (s.includes("\x1b[6n")) vm.write(`\x1b[${Math.min(30, plain().split("\n").length)};${plain().split("\n").at(-1).length + 1}R`);
 	},
 });
-const plain = () => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]|\r/g, ""), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const plain = () => text.replace(/\x1bP[^\x1b]*\x1b\\|\x1b[78=>]|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]|\r/g, ""), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function prompt(what, ms) {
 	for (const end = Date.now() + ms; ;) {
 		const before = n;
 		await sleep(700);
-		if (before === n && /[$#%] ?$/.test(plain())) return;
+		if (before === n && /[$#] ?$/.test(plain())) return;
 		if (Date.now() < end) continue;
 		console.error(`terminal: no prompt after ${what}:\n${plain().slice(-1500)}`);
 		process.exit(1);
