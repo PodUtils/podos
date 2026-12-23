@@ -8,7 +8,7 @@ layers. The host knows no system: it reads `NAME.kwroot.json` (images/web/README
 ```sh
 images/systems/build.sh alpine                      # packages, root, image
 images/systems/build.sh alpine record unkernel.wasm # the files that a boot reads
-images/systems/features.sh debian FEATURES dev desktop desktop+dev
+images/systems/features.sh debian FEATURES code desktop desktop+code
 images/web/system/run.mjs --image alpine-arm64.kwroot.erofs ...   # the checks
 ```
 

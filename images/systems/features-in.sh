@@ -69,8 +69,9 @@ apk_install() {
 case $system in
 debian)
 	s="https://snapshot.debian.org/archive" k=/usr/share/keyrings/debian-archive-keyring.gpg
-	printf "deb [check-valid-until=no signed-by=$k] %s\n" "$s/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE main" \
-		"$s/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates main" "$s/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security main" >"$root/tmp/sources"
+	parts=$(. "$repo/images/web/settings.env" && echo "$WEB_COMPONENTS")
+	printf "deb [check-valid-until=no signed-by=$k] %s\n" "$s/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE $parts" \
+		"$s/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates $parts" "$s/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security $parts" >"$root/tmp/sources"
 	;;
 ubuntu)
 	for s in "$UBUNTU_SUITE" "$UBUNTU_SUITE-updates" "$UBUNTU_SUITE-security"; do
