@@ -28,6 +28,15 @@ connected() {
 	return 1
 }
 
+# int32 HEX: $int is the low half of a register, as an unsigned number. A Go
+# program gives -1 as 0xffffffffffffffff, and dash ends a script that computes
+# with a number above 63 bits.
+int32() {
+	int=${1#0x}
+	while [ ${#int} -gt 8 ]; do int=${int#?}; done
+	int=$((0x${int:-0}))
+}
+
 # Query the manager only when it has a local timer file. A waiting
 # timer can have a fragment and no invocation link.
 timer_jobs() {
@@ -99,8 +108,8 @@ jobs_of_user() {
 			# epoll_pwait gives milliseconds. Short waits often refresh the screen.
 			# epoll_pwait2, pselect6 and ppoll give only an address, so their limit is unknown.
 			if [ "$call" = 22 ]; then
-				ms=$((fourth & 0xffffffff))
-				[ "$ms" -ge 30000 ] && [ "$ms" -le 2147483647 ] && why=${why:-timer}
+				int32 "$fourth"
+				[ $int -ge 30000 ] && [ $int -le 2147483647 ] && why=${why:-timer}
 			fi
 			case $call in
 			# nanosleep, clock_nanosleep
@@ -112,7 +121,10 @@ jobs_of_user() {
 			# accept, accept4
 			202 | 242) sockets=1 ;;
 			# read, readv, splice: a terminal, a pipe, or a connection
-			63 | 65 | 76) [ ! -S "$p/fd/$((arg))" ] || sockets=1 ;;
+			63 | 65 | 76)
+				int32 "$arg"
+				[ ! -S "$p/fd/$int" ] || sockets=1
+				;;
 			*) why=running; break ;;
 			esac
 		done

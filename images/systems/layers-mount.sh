@@ -66,7 +66,7 @@ for d, dirs, files in os.walk(root):
         elif data is not None:
             inodes.setdefault((s.st_dev, s.st_ino), set()).add(n)
             with open(p, "rb") as f:
-                if hashlib.sha256(f.read()).digest() != hashlib.sha256(data).digest():
+                if hashlib.file_digest(f, "sha256").digest() != data:
                     bad.append(f"{n}: other content")
 bad += [f"{n}: missing" for n in want if n not in seen]
 have, need = {frozenset(g) for g in inodes.values() if len(g) > 1}, set(layers.groups(want).values())

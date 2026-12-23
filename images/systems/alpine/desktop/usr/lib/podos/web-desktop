@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+set -eu
+operation=${1:-}
+[ $# = 0 ] || shift
+if [ "$operation" = menu ]; then
+    mkdir -p /var/lib/podos
+    file=$(mktemp /var/lib/podos/web-menu.XXXXXX)
+    trap 'rm -f "$file"' EXIT
+    icewm-menu-fdo --no-sep-others >"$file"
+    chmod 644 "$file"
+    mv "$file" /var/lib/podos/web-menu
+    exit 0
+fi
+account=$(awk -F: '$3 == 1000 { print $1 }' /etc/passwd)
+case ${1:-} in ''|--) ;; *) [ "$1" = "$account" ] || exit 64; shift ;; esac
+as_user() {
+    setpriv --reuid="$account" --regid="$(id -g "$account")" --init-groups env -i \
+        HOME="$(awk -F: '$3 == 1000 { print $6 }' /etc/passwd)" USER="$account" LOGNAME="$account" \
+        PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0 \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/web-desktop-bus "$@"
+}
+case "$operation" in
+start)
+    rc-service web-desktop start
+    as_user timeout 60 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -Eq "window id # 0x0*[1-9a-fA-F]"; do sleep 1; done'
+    ;;
+stop) rc-service web-desktop stop ;;
+status)
+    if rc-service web-desktop status >/dev/null; then echo active; else echo inactive; exit 3; fi
+    ;;
+run)
+    [ "${1:-}" = -- ] || exit 64
+    shift
+    [ $# -gt 0 ] || exit 64
+    as_user "$@"
+    ;;
+*) echo "usage: web-desktop start|stop|status|run [USER] -- COMMAND|menu" >&2; exit 64 ;;
+esac

@@ -140,9 +140,14 @@ for s in "$@"; do
 import hashlib, json, os, sys
 w, system, name, base, *layers = sys.argv[1:]
 def about(n):
-    b = open(f"{w}/{n}.erofs", "rb").read()
-    return {"name": n, "sha256": hashlib.sha256(b).hexdigest(), "size": len(b)}
+    path = f"{w}/{n}.erofs"
+    with open(path, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    return {"name": n, "sha256": digest, "size": os.stat(path).st_size}
 json.dump({"schema": "podos-selection-1", "system": system, "base": base, "features": name.split("+"),
            "layers": [about(n) for n in layers]}, open(f"{w}/{name}.json", "w"), indent=1)
 PY
+	boot="$here/$system/boot-files.arm64"
+	[ "$system" != debian ] || boot="$repo/images/web/boot-files.arm64"
+	python3 -I "$here/layer-sizes.py" "$w/$all.json" "$boot" >"$w/$all.sizes.tsv"
 done

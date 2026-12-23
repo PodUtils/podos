@@ -7,6 +7,7 @@
 #   guest-packages install NAME...   install packages, or finish what a cut left
 #   guest-packages remove NAME...    remove them, and what only they needed. A
 #                                    package of the image stays: "kept":["git"]
+#   guest-packages manual            list packages the user added to this selection
 #   guest-packages check             the home can be written, and all packages are whole
 #   guest-packages try COMMAND...    run a program as the user of the console: does it start?
 #
@@ -22,7 +23,7 @@ set -u
 op=${1:-}
 [ $# = 0 ] || shift
 usage() {
-	echo "usage: guest-packages install NAME...|remove NAME...|check|try COMMAND..." >&2
+	echo "usage: guest-packages install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
 	exit 64
 }
 # now: hundredths of a second since the start of the kernel, with no process
@@ -125,6 +126,7 @@ install)
 remove)
 	names "$@"
 	# The build of the image wrote this list (images/hooks/guest.sh).
+	[ -s /usr/lib/podos/image-packages ] || { fault remove image-packages 1; result; }
 	rest='' kept=''
 	for p; do
 		if grep -qxF "${p%%:*}" /usr/lib/podos/image-packages 2>/dev/null; then kept="$kept${kept:+,}\"$p\""; else rest="$rest $p"; fi
@@ -134,6 +136,22 @@ remove)
 	[ -z "$rest" ] || tool_remove $rest
 	more=",\"kept\":[$kept]"
 	sync
+	;;
+manual)
+	[ $# = 0 ] || usage
+	base=/usr/lib/podos/image-packages
+	selection=/usr/lib/podos/selection-packages
+	[ -s "$base" ] || { fault manual image-packages 1; result; }
+	tool_manual >"$run/manual" || { fault manual exit $?; result; }
+	set -- "$base"
+	[ ! -e "$selection" ] || set -- "$@" "$selection"
+	LC_ALL=C sort -u "$run/manual" >"$run/sorted" || { fault manual exit $?; result; }
+	list=$(awk 'FILENAME != ARGV[ARGC-1] { seen[$0]=1; next }
+		!($0 in seen) {
+			if ($0 !~ /^[A-Za-z0-9@+_.:-]+$/) exit 1
+			printf "%s\"%s\"", sep, $0; sep=","
+		}' "$@" "$run/sorted") || { fault manual exit $?; result; }
+	more=",\"packages\":[$list]"
 	;;
 check)
 	tool_check
