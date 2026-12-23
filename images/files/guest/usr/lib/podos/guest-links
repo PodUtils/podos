@@ -20,8 +20,8 @@ for l in /sys/class/net/*; do
 	case $(ip -d -o link show dev "${l##*/}" 2>/dev/null) in *' veth '* | *' bridge '* | *' vxlan '* | *' macvlan '* | *' ipvlan '* | *' dummy '* | *' wireguard '* | *' tun '*) continue ;; esac
 	[ "$type" != 1 ] || outer="$outer ${l##*/} "
 done
-stay='not dst 127.0.0.0/8 and not dst [::1] and not dst [::ffff:127.0.0.0]/104'
-hold() { case $1 in *:*) stay="$stay and not dst [${1%/*}]/${1#*/}" ;; *) stay="$stay and not dst $1" ;; esac; }
+stay='not dst 127.0.0.0/8 and not dst [::1]'
+hold() { case $1 in *:*) stay="$stay and not dst [$1]" ;; *) stay="$stay and not dst $1" ;; esac; }
 for a in $(ip -o addr show | awk '$3 ~ /^inet/ { sub("/.*", "", $4); print $4 }'); do
 	case $a in 127.* | ::1) ;; *:*) hold "$a/128" ;; *) hold "$a/32" ;; esac
 done
@@ -35,7 +35,7 @@ for p in /proc/[0-9]*; do
 	ns=$(readlink "$p/ns/net" 2>/dev/null) || continue
 	case $seen in *" $ns "*) continue ;; esac
 	seen="$seen $ns "
-	gone=$(nsenter --net="$p/ns/net" ss -K -H -t state connected "( $stay )" 2>/dev/null) || { [ "$p" != /proc/1 ] || exit 1; continue; }
+	gone=$(nsenter --net="$p/ns/net" ss -K -H -t state connected "( $stay )") || { [ "$p" != /proc/1 ] || exit 1; continue; }
 	[ -z "$gone" ] || all=$((all + $(printf '%s\n' "$gone" | wc -l)))
 done
 echo $all
