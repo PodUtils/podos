@@ -13,7 +13,10 @@ on:
         type: boolean
         default: false
       kernels_run:
-        description: "Check ubuntu, arch and alpine with the bundle of this run of kernels.yml (empty: no checks)"
+        description: "Check the systems with the bundle of this run of kernels.yml (empty: no checks)"
+        default: ""
+      web_run:
+        description: "With kernels_run: check the image web of this run of images.yml (this: of the new run)"
         default: ""
   # release.yml builds the images through this workflow.
   workflow_call:
@@ -45,6 +48,7 @@ jobs:
           inc="" checks=""
           for i in $WANT; do
             case "$i" in
+            none) continue ;; # only the checks of web_run
             agent-box | agent-box-dev | host | web) ;;
             # images/systems: for the unkernel bundle, so arm64 only.
             ubuntu | arch | alpine | debian-features)
@@ -62,6 +66,7 @@ jobs:
 
   build:
     needs: plan
+    if: needs.plan.outputs.matrix != '{"include":[]}'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -104,6 +109,17 @@ jobs:
             ${{ runner.temp }}/images/out/${{ matrix.image }}-${{ matrix.arch }}/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+
+  web:
+    needs: [plan, build]
+    if: ${{ !cancelled() && !failure() && inputs.kernels_run != '' && inputs.web_run != '' }}
+    uses: ./.github/workflows/web.yml
+    with:
+      kernels_run: ${{ inputs.kernels_run }}
+      images_run: ${{ inputs.web_run == 'this' && github.run_id || inputs.web_run }}
+    permissions:
+      contents: read
+      actions: read
 
   # images/web/system on each system of images/systems. The bundle must come from
   # a commit with the same patches of the SDK as this one.
