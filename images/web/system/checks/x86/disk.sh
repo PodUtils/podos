@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: 0BSD
 # Build the read-only test disk in the specified work directory.
 set -euo pipefail
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && $2 != --appimages ]]; then
+    echo "usage: disk.sh WORK [--appimages]" >&2
+    exit 64
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "${1:?usage: disk.sh WORK}"
 cd "$1"
@@ -10,14 +14,18 @@ stage=$(mktemp -d "$PWD/stage.XXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 root=$stage/root
 mkdir -p "$root"/{arm,amd64,packages}
-while read -r sha url; do
-    file=dl/${url##*/}
+fetch_package() {
+    local sha=$1 url=$2 file=dl/${2##*/}
     if ! test -f "$file"; then
         curl -qfLsS --retry 2 --max-time 180 "$url" -o "$stage/package"
         echo "$sha  $stage/package" | sha256sum --check --status
         mv "$stage/package" "$file"
     fi
     echo "$sha  $file" | sha256sum --check
+}
+while read -r sha url; do
+    fetch_package "$sha" "$url"
+    file=dl/${url##*/}
     case "$file" in
         */box64_*|*_all.deb) cp "$file" "$root/packages/" ;;
     esac
@@ -39,10 +47,20 @@ done
 mkdir "$root/linked"
 clang --target=x86_64-linux-gnu -fuse-ld=lld -shared -fPIC -nostdlib -O2 \
     "$here/loop.c" -o "$root/linked/libtrial.so"
-clang --target=x86_64-linux-gnu -fuse-ld=lld -nostdlib -Wl,-rpath,'$ORIGIN' \
+clang --target=x86_64-linux-gnu -fuse-ld=lld -nostdlib -Wl,-rpath,\$ORIGIN \
     -Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2 \
     "$here/start.S" -L"$root/linked" -ltrial -o "$root/linked/probe"
 python3 -c 'import sys; sys.stdout.buffer.write(bytes(range(251))*4178)' > "$root/input"
-truncate -s 128M "$stage/disk"
+size=128M
+if [[ ${2:-} == --appimages ]]; then
+    mkdir "$root/appimages"
+    while read -r sha url; do
+        fetch_package "$sha" "$url"
+        cp "dl/${url##*/}" "$root/appimages/"
+    done < "$here/appimages.lock"
+    cp "$here/edit.sh" "$root/appimages/"
+    size=160M
+fi
+truncate -s "$size" "$stage/disk"
 mke2fs -q -t ext4 -L x86trial -d "$root" -F "$stage/disk"
 mv "$stage/disk" trial.ext4

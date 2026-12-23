@@ -32,9 +32,37 @@ to a new directory made Box64 report the missing library and exit with 255.
 FEX and QEMU reported the same library and exited with 127. Supplying the
 library directory to Box64 restored the expected result.
 
-The tests cover Linux command-line programs. AppImage mounting, desktop
-graphics, printer hardware, Windows executables and 32-bit x86 programs
-have no coverage here. Use an arm64 build when one is available.
+The tests cover Linux command-line programs and the extracted editor below.
+Use an arm64 build when one is available. Desktop graphics, printer hardware,
+Windows executables and 32-bit x86 programs have no coverage here.
+
+## Neovim AppImage
+
+The Neovim 0.11.5 x86-64 AppImage exited with status 139 on a direct launch
+and with `--appimage-extract` in the set5 Node guest. Its editor runs after a
+one-time extraction with Debian's arm64 `unsquashfs`. The offset below is
+specific to this release file. Check the digest before using it.
+
+```sh
+sudo apt-get install squashfs-tools
+echo "7a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a  nvim-linux-x86_64.appimage" |
+    sha256sum -c - &&
+    unsquashfs -processors 1 -offset 944632 -d nvim-app nvim-linux-x86_64.appimage
+./nvim-app/AppRun --headless -u NONE -i NONE -n note.txt '+call append(0, "hello")' '+wq'
+```
+
+In the test, the login user edited and saved a file three times on one boot
+per host. Each run produced the expected two lines. The arm64 release of
+this AppImage has a 32-bit ARM launcher and an arm64 editor. The trial used
+native extraction for both archives.
+
+| Host | Unpack x86-64 once | Median edit on arm64 | Median edit with Box64 | Peak KiB for edit, arm64 / Box64 |
+| --- | ---: | ---: | ---: | ---: |
+| Node | 1.67 s | 0.22 s | 7.55 s | 9,092 / 55,928 |
+| Chromium | 2.89 s | 0.16 s | 7.05 s | 9,088 / 55,928 |
+
+The edit time includes starting the editor. These results support batch
+editing. Interactive typing and redraw speed still need measurements.
 
 ## Translator trial
 
@@ -107,7 +135,9 @@ Build the Debian selection with `images/systems/ci.sh debian-features x86`.
 Layer 85 contains the feature. Layer 99 contains the selection state.
 The package list uses Debian cross libraries so apt can resolve all packages
 on arm64 without adding a foreign architecture. The test disk holds RAR.
-The feature layers do not distribute it.
+The feature layers do not distribute it. The optional AppImage check uses
+a 160 MiB fixture disk in place of the 128 MiB CLI fixture. It adds no
+packages to the published feature recipe.
 
 The following commands use a Node 24 SDK host with the set5 code-pack
 imports and a Chromium binary in `CHROMIUM`. Set `SDK`, `KERNEL`, `IMAGE`
@@ -141,3 +171,10 @@ layer IDs, package database and active rule. It copies the programs to a
 directory with spaces in the login user's home, then unmounts the test disk.
 The installed libraries must suffice. The base control checks that arm64
 gzip works and the x86-64 executable gets an executable-format error.
+
+For the Neovim check, build the extended fixture with
+`"$checks/disk.sh" "$WORK" --appimages`. Add `--appimages` to the layer
+command that names the two EROFS files. The check installs the two native
+extraction packages in the test guest. It copies the pinned AppImages into
+the user's home, unmounts the fixture disk, then extracts and runs both
+editors.
