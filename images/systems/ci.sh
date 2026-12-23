@@ -4,7 +4,7 @@
 # docker. What a host needs is in $PODOS_WORK/out/NAME-arm64 at the end.
 #
 #   images/systems/ci.sh ubuntu|arch|alpine
-#   images/systems/ci.sh debian-features [SELECTION...]    (default: code)
+#   images/systems/ci.sh debian-features [SELECTION...]    (default: code containers docker)
 #
 # Variables: PODOS_WORK; FEATURES, a directory with more features beside those of
 # this one, for example the desktop of a host page.

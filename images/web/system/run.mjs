@@ -88,7 +88,7 @@ host.machine = machine;
 
 const only = opt.only?.split(",").map((x) => x.padStart(2, "0"));
 for (const x of only ?? []) if (!checks.some((c) => c.id === x)) { console.error(`run.mjs: no check ${x}`); process.exit(64); }
-const report = { host: host.name, bundle: opt.bundle, image: opt.image, cpus: cfg.cpus, mem: cfg.mem, checks: [] };
+const report = { host: host.name, bundle: opt.bundle, bundle_sha256: createHash("sha256").update(readFileSync(opt.bundle)).digest("hex"), image: opt.image, image_sha256: cfg.imageSha256, cpus: cfg.cpus, mem: cfg.mem, checks: [] };
 console.log(`host ${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB`);
 // The checks share one booted machine, and a check that needs another
 // machine (a reboot, a kill, a snapshot) starts its own.
