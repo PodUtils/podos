@@ -15,8 +15,8 @@ Two names of one file stay one file inside a layer. If they are in two layers,
 they are two files with the same content, which no package manager minds.
 
 A whiteout is a character device 0:0, as overlayfs has it. A layer also has
-the directories above its files, and /usr/lib/kw-layer/id-NN with ID, for the
-initramfs. `rest` checks its own result: it merges all layers again and
+the directories above its files, and /usr/lib/kw-layer/id-NN with ID and a hash of the
+layer, for the initramfs. `rest` checks its own result: it merges all layers again and
 compares each path. The output is the same for the same input.
 Exit codes: 0 done, 1 the merged tree is not UPPER, 64 usage.
 """
@@ -87,6 +87,12 @@ def pick(names, tree):
 
 
 def write(path, entries, number, name, tree):
+    # The name of a layer has its content in it: the initramfs refuses the
+    # changes of a machine that was made with another one.
+    h = hashlib.sha256()
+    for n in sorted(entries):
+        h.update(repr((n, key(entries[n]))).encode())
+    name = f"{name}-{h.hexdigest()[:16]}"
     label = f"usr/lib/kw-layer/id-{number}"
     epoch = max(int(i.mtime) for i, _, _ in entries.values()) if entries else 0
     for d in ("usr", "usr/lib", "usr/lib/kw-layer"):
