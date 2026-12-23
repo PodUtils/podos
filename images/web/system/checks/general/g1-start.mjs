@@ -23,6 +23,11 @@ export default {
 			first = (await m.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b[78]|\x1b\[[0-9;?!]*[a-zA-Z]/g, "").replaceAll("\r", "").trim();
 		}
 		t.ok("the terminal shows one friendly line and the prompt", /^Welcome to your Linux\. Type help for a few first steps\.\n[^\n]*[$] ?$/.test(first), JSON.stringify(first.slice(0, 600)));
+		const keep = await m.op("remove git");
+		t.ok("remove keeps the image copy of git", keep.ok && keep.kept?.includes("git") && (await m.sh("git --version", { shell: "sh" })).ok, JSON.stringify(keep));
+		const printk = await m.must("cat /proc/sys/kernel/printk", { shell: "sh" });
+		const consoleLevel = Number(printk.split(/\s+/)[0]);
+		t.ok("kernel errors stay in the log and critical messages reach the console", consoleLevel === 3, printk);
 		const steps = await m.type("help", /First steps[^]*Your files stay[^]*[$] ?$/, 60000);
 		t.ok("help shows the first steps", steps !== null && !/@[A-Z]+@/.test(steps), (await m.console()).slice(-600));
 		const text = await m.type("echo u-$(id -u) a-$((40 + 2))", /u-\d+ a-42/, 60000);
