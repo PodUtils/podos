@@ -28,15 +28,17 @@ export default {
 			if (cfg.machine.checks.includes("systemd")) {
 				// epoll_pwait with the limit -1 in a whole register, as Go programs call it.
 				await m.must("systemd-run -q --unit=g8-minus python3 -I -c 'import ctypes, select; e = select.epoll(); b = ctypes.create_string_buffer(64); ctypes.CDLL(None).syscall(22, e.fileno(), b, 1, ctypes.c_long(-1), None, 8)'");
-				await m.until("false", 2000, sh);
+				const minusPid = Number(await m.must("systemctl show -p MainPID --value g8-minus"));
+				if (!await m.until(`grep -q '^22 ' /proc/${minusPid}/syscall`, 60000, sh)) throw new Error("g8-minus did not enter epoll_pwait");
 				const call = (await m.must("cat /proc/$(systemctl show -p MainPID --value g8-minus)/syscall", sh)).split(" ");
 				now = await jobs();
 				t.ok("a time limit of -1 in 64 bits does not end the answer", call[0] === "22" && call[4] === "0xffffffffffffffff" && now.length === 0, `${call} ${JSON.stringify(now)}`);
 				await m.must("systemctl stop g8-minus");
 				await m.must("systemd-run -q --unit=g8-own sleep 600 && systemd-run -q --unit=g8-net python3 -I -c 'import socket; s=socket.socket(); s.bind((\"127.0.0.1\",7801)); s.listen(); c=socket.create_connection((\"127.0.0.1\",7801)); a,_=s.accept(); a.recv(1)'");
-				await m.until("false", 2500, sh);
+				const netPid = Number(await m.must("systemctl show -p MainPID --value g8-net"));
+				if (!await m.until(`grep -q '^207 ' /proc/${netPid}/syscall`, 60000, sh)) throw new Error("g8-net did not enter recvfrom");
 				now = await jobs();
-				t.ok("a service that the user added counts, also when it waits for a connection", has(now, "sleep", "timer") && has(now, "python3", "network"), JSON.stringify(now));
+				t.ok("a service that the user added counts, also when it waits for a connection", has(now, "sleep", "timer") && now.some((j) => j.pid === netPid && j.why === "network"), JSON.stringify(now));
 				await m.must("systemctl stop g8-own g8-net");
 				now = await jobs();
 				t.ok("the services of the image do not count", now.length === 0, JSON.stringify(now));
