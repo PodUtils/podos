@@ -61,9 +61,6 @@ files)
 			in_root dpkg-statoverride --update --add root root 0644 "/$f"
 		done
 	fi
-	if [ -f "$root/etc/bash.bashrc" ]; then
-		printf '\n%s\n' '[ ! -r /usr/share/podos/help.sh ] || . /usr/share/podos/help.sh' >>"$root/etc/bash.bashrc"
-	fi
 	;;
 units)
 	grep -v -e '^#' -e '^$' "$1" | while read -r kind name _; do
@@ -76,6 +73,10 @@ units)
 	done
 	# No line about the last login, and none about sudo.
 	in_root install -o "$WEB_UID" -g "$WEB_UID" -m 644 /dev/null "/home/$WEB_USER/.hushlogin"
+	# In the file of the user: /etc/bash.bashrc is of the package bash, and an
+	# upgrade asks about each edit there.
+	printf '\n%s\n%s\n' '# help with no word shows the first steps.' \
+		'[ ! -r /usr/share/podos/help.sh ] || . /usr/share/podos/help.sh' >>"$root/home/$WEB_USER/.bashrc"
 	# The units of the image: another one is of the user (guest serve, line j).
 	(cd "$root" && ls usr/lib/systemd/system etc/systemd/system) | grep '\.service$' | LC_ALL=C sort -u >"$root/usr/lib/podos/image-units"
 	# First what is on, then what is off: Also= of networkd turns other units on.
