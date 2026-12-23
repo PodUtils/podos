@@ -37,6 +37,17 @@ in_root adduser -D -u "$WEB_UID" -s /bin/sh "$WEB_USER"
 IFS=,
 for g in $USER_GROUPS; do in_root addgroup "$WEB_USER" "$g"; done
 unset IFS
+# The image has one login account. Give its rootless containers a full range.
+for file in subuid subgid; do
+	touch "$root/etc/$file"
+	if ! grep -q "^$WEB_USER:" "$root/etc/$file"; then
+		awk -F: '$2 < 165536 && $2+$3 > 100000 { exit 1 }' "$root/etc/$file" || die "overlapping range in $file"
+		echo "$WEB_USER:100000:65536" >>"$root/etc/$file"
+	fi
+done
+install -d -m 0700 -o "$WEB_UID" -g "$(in_root id -g "$WEB_USER")" "$root/home/$WEB_USER/.local" "$root/home/$WEB_USER/.local/share"
+ln -s /data/lib/user-containers "$root/home/$WEB_USER/.local/share/containers"
+for name in containers docker containerd; do ln -s "/data/lib/$name" "$root/var/lib/$name"; done
 sed -i "s/^$WEB_USER:!:/$WEB_USER:*:/" "$root/etc/shadow"
 # The day of the last password change is the day of the build.
 sed -i -E "s/^($WEB_USER:\*:)[0-9]*/\1$((SOURCE_DATE_EPOCH / 86400))/" "$root/etc/shadow"

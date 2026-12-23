@@ -5,9 +5,18 @@
 
 # "Packages (3) a-1 b-2 c-3", then "a-1 downloading..." and "installing a...".
 pacman_progress() {
-	all=1 got=0 put=0
-	while read -r a b _; do
+	all=1 got=0 put=0 download="0 B" space=""
+	while read -r a b rest; do
 		case "$a $b" in
+		"Total Download") download=${rest#Size:} ;;
+		"Total Installed" | "Net Upgrade") space=${rest#Size:} ;;
+		":: Proceed")
+			if [ -n "$space" ]; then
+				printf '%s\n' "$download" "$space" | awk '
+					BEGIN { u["B"]=1; u["KiB"]=1024; u["MiB"]=1024^2; u["GiB"]=1024^3 }
+					$2 in u { printf "%s %.0f B\n", (NR==1 ? "Download size:" : "Space needed:"), ($1>0 ? $1*u[$2] : 0) }' >&2
+			fi
+			;;
 		"Packages ("*) all=${b#(} all=${all%)} ;;
 		*" downloading...") got=$((got + 1)); [ $got -gt $all ] || line $((got * 40 / all)) "$a" ;;
 		"installing "* | "upgrading "* | "reinstalling "* | "removing "*)
