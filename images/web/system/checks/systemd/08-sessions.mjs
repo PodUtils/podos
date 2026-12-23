@@ -11,7 +11,7 @@ export default {
 		await m.until("false", 1500);
 		let text = "";
 		for (let i = 0; i < 40 && !/m-42/.test(text); i++) { text = await m.console(); await new Promise((r) => setTimeout(r, 250)); }
-		t.ok("the shell of the console answers, as the user on it", new RegExp(`/dev/${tty}\\s+${account.name}\\s+m-42`).test(text.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").replaceAll("\r", "")), text.slice(-500));
+		t.ok("the shell of the console answers, as the user on it", new RegExp(`/dev/${tty}\\s*${account.name}\\s+m-42`).test(text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[a-zA-Z]/g, "").replaceAll("\r", "")), text.slice(-500));
 		const s = await m.must("loginctl show-session $(loginctl list-sessions --no-legend | awk '$3 == \"@USER@\" && /@CONSOLE@/ { print $1; exit }') -p Name -p TTY -p State -p Type -p Service");
 		await m.port.write("systemctl restart systemd-jour\t");
 		// The bell of an ambiguous completion comes before the text.
@@ -33,11 +33,11 @@ export default {
 			(await m.sh("echo $(cat /proc/$(pgrep -o kwtty)/oom_score_adj) $(cat /proc/self/oom_score_adj)")).out === "-1000 0", (await m.sh("pgrep -a kwtty; cat /proc/$(pgrep -o kwtty)/oom_score_adj /proc/self/oom_score_adj")).out);
 		t.ok("sudo gives root", (await m.sh("sudo -n id -un", { user: "@USER@" })).out === "root");
 		t.ok("SSH does not listen", !(await m.sh("ss -Hltn 'sport = :22' | grep -q .")).ok);
-		await m.must("ls /etc/ssh/ssh_host_* 2>/dev/null && exit 1; systemctl start ssh.socket");
+		await m.must("ls /etc/ssh/ssh_host_* 2>/dev/null && exit 1; systemctl start ssh.socket 2>/dev/null || systemctl start sshd.service");
 		await m.must("mkdir -p -m 700 ~/.ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/t8 && cat ~/.ssh/t8.pub >>~/.ssh/authorized_keys", { user: "@USER@" });
 		const ssh = await m.sh("ssh -q -i ~/.ssh/t8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null @USER@@127.0.0.1 'loginctl show-session $XDG_SESSION_ID -p Service -p Remote --value | paste -sd,'", { user: "@USER@" });
-		t.ok("ssh.socket: a login over SSH is a session", /sshd/.test(ssh.out) && /yes/.test(ssh.out), ssh.err || ssh.out);
+		t.ok("SSH: a login over SSH is a session", /sshd/.test(ssh.out) && /yes/.test(ssh.out), ssh.err || ssh.out);
 		t.ok("the host keys were made at the first start of SSH", (await m.sh("ls /etc/ssh/ssh_host_ed25519_key")).ok);
-		await m.sh("systemctl stop ssh.socket ssh.service; rm -rf @HOME@/.ssh; rm -f /etc/ssh/ssh_host_*");
+		await m.sh("systemctl stop ssh.socket ssh.service sshd.service 2>/dev/null; rm -rf @HOME@/.ssh; rm -f /etc/ssh/ssh_host_*");
 	},
 };

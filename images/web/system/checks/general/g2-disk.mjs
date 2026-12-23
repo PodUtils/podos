@@ -33,7 +33,7 @@ export default {
 		if (!(await m.port.exited(90000))) await m.kill();
 		m = await m.again();
 		await m.ready();
-		t.ok("16 MiB of random data come back", (await m.sh("cksum <@HOME@/g2-big | cmp - @HOME@/g2-sum && echo same", sh)).out === "same");
+		t.ok("16 MiB of random data come back", (await m.sh("test \"$(cksum <@HOME@/g2-big)\" = \"$(cat @HOME@/g2-sum)\" && echo same", sh)).out === "same");
 		await m.kill();
 	},
 };

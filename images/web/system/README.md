@@ -11,6 +11,8 @@ it must pass, and gives the account, the console and the guest program:
 | `systemd` | 1 to 10, 13 and 16 | each system with systemd: the proof that it is a real one |
 | `debian` | 11, 12, 14, 15: containers, apt, an upgrade of an old machine, a full disk | Debian and its relatives |
 
+The checks 3, 4, 6, 7, 10 and 13 need `python3` in the image.
+
 A script of a check has the words `@USER@`, `@UID@`, `@HOME@` and
 `@CONSOLE@`; `lib/machine.mjs` fills them in.
 
