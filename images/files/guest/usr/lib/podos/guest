@@ -31,7 +31,7 @@
 #               or traced, j the work of the user that must not stop, d
 #               drop the clean page cache, f FREE as `space`. Only f starts a
 #               program. The end of the input ends it
-#   settings, install, remove, check, try
+#   settings, install, remove, manual, check, try
 #               the setup of a machine: guest-settings and guest-packages. For
 #               them the limit of the descriptor is the longest silence
 #   maintain    the work of each day (cleaning, backups), if it is due. A boot
@@ -55,7 +55,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -95,7 +95,7 @@ settings)
 	exec /usr/lib/podos/guest-settings "$@"
 	;;
 serve) exec /usr/lib/podos/guest-serve ;;
-install | remove | check | try)
+install | remove | manual | check | try)
 	[ -x /usr/lib/podos/guest-packages ] || usage
 	exec /usr/lib/podos/guest-packages "$@"
 	;;

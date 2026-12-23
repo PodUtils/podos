@@ -32,3 +32,4 @@ tool_check() {
 	# Without the indexes of the repositories, which take 4 s to read.
 	run status cat apk --repositories-file /dev/null --no-network add --simulate || fault depends exit $?
 }
+tool_manual() { sed -E 's/[@<>=~].*$//' /etc/apk/world; }

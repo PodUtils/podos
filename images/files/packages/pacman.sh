@@ -44,3 +44,4 @@ tool_remove() { pac -Rs "$@" || fault remove "$(why)" 1; }
 tool_list() { pacman -Qq; }
 tool_keep() { tool_list | xargs pacman -D --asexplicit >/dev/null; }
 tool_check() { run status cat pacman -Dk || fault depends exit $?; }
+tool_manual() { pacman -Qqe; }

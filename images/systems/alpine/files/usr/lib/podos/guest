@@ -16,7 +16,7 @@
 #   identity    after the first restore of a copy of the template
 #   maintain    the work of each day (/etc/periodic/daily), if it is due. A
 #               boot and a resume start it
-#   settings, install, remove, check, try
+#   settings, install, remove, manual, check, try
 #               the setup of a machine: guest-settings and guest-packages
 #   template    the build of the golden snapshot, before it
 #   serve       stays, and answers each line m, s, j, d, `f FREE` or
@@ -31,7 +31,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -72,7 +72,7 @@ settings)
 	shift
 	exec /usr/lib/podos/guest-settings "$@"
 	;;
-install | remove | check | try)
+install | remove | manual | check | try)
 	[ -x /usr/lib/podos/guest-packages ] || usage
 	exec /usr/lib/podos/guest-packages "$@"
 	;;

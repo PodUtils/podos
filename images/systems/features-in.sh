@@ -99,6 +99,11 @@ if [ -f "$feature/hook.sh" ]; then
 	SYSTEM="$system" bash "$feature/hook.sh" "$root" >>"$log" 2>&1 || { tail -n 30 "$log" >&2; die "the hook of ${feature##*/} failed"; }
 fi
 
+# A setup file needs only the packages added after the machine was made.
+in_root sh -ec '. /usr/lib/podos/packages-tool; tool_list' >"$t/packages"
+LC_ALL=C sort -u "$t/packages" >"$root/usr/lib/podos/selection-packages"
+[ -s "$root/usr/lib/podos/selection-packages" ] || die "the selection has no packages"
+
 # No state of the build.
 find "$root/run" "$root/tmp" -mindepth 1 -delete
 rm -f "$root/var/cache/ldconfig/aux-cache"
