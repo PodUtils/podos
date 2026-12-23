@@ -20,7 +20,7 @@ export default {
 		let first = "";
 		for (let i = 0; i < 80 && !/[$] ?$/.test(first); i++) {
 			await new Promise((r) => setTimeout(r, 250));
-			first = (await m.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[a-zA-Z]/g, "").replaceAll("\r", "").trim();
+			first = (await m.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b[78]|\x1b\[[0-9;?!]*[a-zA-Z]/g, "").replaceAll("\r", "").trim();
 		}
 		t.ok("the terminal shows one friendly line and the prompt", /^Welcome to your Linux\. Type help for a few first steps\.\n[^\n]*[$] ?$/.test(first), JSON.stringify(first.slice(0, 600)));
 		const steps = await m.type("help", /First steps[^]*Your files stay[^]*[$] ?$/, 60000);

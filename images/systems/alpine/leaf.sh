@@ -71,6 +71,13 @@ sed -e 's|@INSTALL@|sudo apk add tree|' -e "s|@FOLDERS@|$WEB_FOLDERS|" -e 's|@LE
 	-e 's|^  help cd   .*|  help ls                 Explain a command, here "ls".|' "$guest/usr/share/podos/first-steps" >"$root/usr/share/podos/first-steps"
 ! grep -q '@[A-Z]*@' "$root/usr/share/podos/first-steps" || die "a word of the first steps is not filled in"
 : >"$root/etc/motd"
+# The kernel has no SYN cookies, and the error about it would be the first line. A
+# file of the same name in /etc takes the place of that of the package.
+{
+	echo "# /usr/lib/sysctl.d/00-alpine.conf without the keys that this kernel does not have."
+	grep -v '^net\.ipv4\.tcp_syncookies' "$root/usr/lib/sysctl.d/00-alpine.conf"
+} >"$root/etc/sysctl.d/00-alpine.conf"
+[ "$(wc -l <"$root/etc/sysctl.d/00-alpine.conf")" = "$(wc -l <"$root/usr/lib/sysctl.d/00-alpine.conf")" ] || die "00-alpine.conf has another form now"
 
 # --- repositories ---------------------------------------------------------------
 # Plain HTTP: apk checks the signature of each index and package, and a TLS
