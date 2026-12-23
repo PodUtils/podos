@@ -196,3 +196,15 @@ python3 -I images/web/system/checks/containers/native-disk.py alpine "$ALPINE_MI
 
 Each disk includes the same arm64 workload images as the Debian check.
 The Arch disk also contains the pinned rootless launcher for Docker.
+
+## Start Docker Engine
+
+On Debian, Ubuntu and Arch, the system socket starts the root engine on
+the first request. For the login account, run `systemctl --user start
+docker.service` before the first Docker command after a cold boot.
+
+On Alpine, run `sudo rc-service docker-user start` as the login user,
+then run `docker info`. For the root engine, run `rc-service docker
+start` as root. Use the corresponding OpenRC service to stop the engine.
+Neither engine is in the boot runlevel. The two Docker contexts use
+separate Unix sockets and separate stores on the persistent disk.
