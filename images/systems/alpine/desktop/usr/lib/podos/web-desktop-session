@@ -23,6 +23,8 @@ for server in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/lib/Xorg /usr/bin/Xorg; 
 done
 "$server" "$DISPLAY" -auth "$HOME/.Xauthority" -configdir web-desktop.conf.d -nolisten tcp -noreset -keeptty -novtswitch -background none &
 children="$children $!"
+# The static agent connects as a local user. Allow only this account.
+timeout 30 sh -c 'until xhost "+si:localuser:$(id -un)" >/dev/null 2>&1; do sleep 1; done'
 /usr/lib/podos/web-desktop-agent ready "$DISPLAY"
 xsetroot -solid '#2b5a84'
 icewm --replace &
