@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       images:
-        description: "Images, space-separated (agent-box agent-box-dev host web; ubuntu arch alpine debian-features)"
+        description: "Images, space-separated (agent-box agent-box-dev host web; ubuntu arch alpine, SYSTEM-features)"
         default: "agent-box agent-box-dev host web"
       release:
         description: "Publish a release with the images (tag images-DATE-SHA)"
@@ -17,6 +17,12 @@ on:
         default: ""
       web_run:
         description: "With kernels_run: check the image web of this run of images.yml (this: of the new run)"
+        default: ""
+      selections:
+        description: "For SYSTEM-features: names with + between them, separated by spaces (empty: the default of images/systems/ci.sh)"
+        default: ""
+      gui_ref:
+        description: "For SYSTEM-features: a branch or commit of PodUtils/bunix whose desktop features join those of podos"
         default: ""
   # release.yml builds the images through this workflow.
   workflow_call:
@@ -51,9 +57,9 @@ jobs:
             none) continue ;; # only the checks of web_run
             agent-box | agent-box-dev | host | web) ;;
             # images/systems: for the unkernel bundle, so arm64 only.
-            ubuntu | arch | alpine | debian-features)
+            ubuntu | arch | alpine | debian-features | ubuntu-features | arch-features | alpine-features)
               inc="$inc{\"image\":\"$i\",\"arch\":\"arm64\",\"runner\":\"ubuntu-24.04-arm\"},"
-              case "$i" in debian-features) checks="$checks{\"system\":\"$i\",\"host\":\"node\"}," ;; *) for h in node chromium quiet; do checks="$checks{\"system\":\"$i\",\"host\":\"$h\"},"; done ;; esac
+              case "$i" in *-features) checks="$checks{\"system\":\"$i\",\"host\":\"node\"}," ;; *) for h in node chromium quiet; do checks="$checks{\"system\":\"$i\",\"host\":\"$h\"},"; done ;; esac
               continue
               ;;
             *) echo "unknown image $i" >&2; exit 64 ;;
@@ -64,9 +70,40 @@ jobs:
           echo "matrix={\"include\":[${inc%,}]}" >>"$GITHUB_OUTPUT"
           echo "checks={\"include\":[${checks%,}]}" >>"$GITHUB_OUTPUT"
 
-  build:
+  # The desktop of bunix as features. Zig has the cross compiler for the agent.
+  gui:
     needs: plan
-    if: needs.plan.outputs.matrix != '{"include":[]}'
+    if: inputs.gui_ref != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: PodUtils/bunix
+          ref: ${{ inputs.gui_ref }}
+          path: gui
+      - run: |
+          set -eu
+          . kernels/toolchain.env
+          curl -fsSL --retry 5 -o zig.tar.xz "$ZIG_URL"
+          echo "$ZIG_SHA256  zig.tar.xz" | sha256sum -c -
+          mkdir zig && tar -xJf zig.tar.xz -C zig --strip-components=1
+          export PATH="$PWD/zig:$PATH"
+          mkdir -p gui/node_modules
+          OUT="$PWD/out" ARCH=arm64 NODE_PATH_DIR="$PWD/gui/node_modules" gui/desktop/build.sh features
+          ls out/features
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gui-features
+          path: out/features
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    needs: [plan, gui]
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.matrix != '{"include":[]}' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -80,14 +117,30 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends mmdebstrap debian-archive-keyring \
             erofs-utils e2fsprogs python3 xz-utils zstd
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.gui_ref != '' && endsWith(matrix.image, '-features')
+        with:
+          name: gui-features
+          path: gui-features
       - name: Build, check and smoke-test
         env:
+          SELECTIONS: ${{ inputs.selections }}
           IMAGE: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
         run: |
           export PODOS_WORK="$RUNNER_TEMP/images"
           case "$IMAGE" in
-          ubuntu | arch | alpine | debian-features) images/systems/ci.sh "$IMAGE" ;;
+          ubuntu | arch | alpine) images/systems/ci.sh "$IMAGE" ;;
+          *-features)
+            if [ -d gui-features ]; then
+              # An artifact keeps no modes: programs and scripts are what they say.
+              grep -rlIE '^#!' gui-features | xargs -r chmod 755
+              grep -rlaP '^\x7fELF' gui-features | xargs -r chmod 755
+              export FEATURES="$PWD/gui-features"
+            fi
+            # shellcheck disable=SC2086 # names with spaces between them
+            images/systems/ci.sh "$IMAGE" $SELECTIONS
+            ;;
           *) sudo env PODOS_WORK="$PODOS_WORK" images/build.sh "$IMAGE" "$ARCH" all ;;
           esac
       - name: Owner of the output
@@ -155,11 +208,14 @@ jobs:
           . images/web/system/env.sh
           web_env "$RUNNER_TEMP/web"
           mkdir -p out
-          if [ "$SYSTEM" = debian-features ]; then
+          if [ "$SYSTEM" != "${SYSTEM%-features}" ]; then
+            image="dl/image/${SYSTEM%-features}-arm64.kwroot.erofs"
+            [ -f "$image" ] || image=dl/image/web-arm64.kwroot.erofs
+            export MEM=2048
             for f in dl/image/*.json; do
               case "$f" in *.kwroot.json) continue ;; esac
               echo "=== $f"
-              node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm dl/image/web-arm64.kwroot.erofs "$f" 2>&1 | tee "out/${f##*/}.txt" || touch out/failed
+              node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm "$image" "$f" 2>&1 | tee "out/${f##*/}.txt" || touch out/failed
             done
             [ ! -e out/failed ]
             exit

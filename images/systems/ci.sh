@@ -4,7 +4,8 @@
 # docker. What a host needs is in $PODOS_WORK/out/NAME-arm64 at the end.
 #
 #   images/systems/ci.sh ubuntu|arch|alpine
-#   images/systems/ci.sh SYSTEM-features [SELECTION...]    (default: code containers docker)
+#   images/systems/ci.sh SYSTEM-features [SELECTION...]    (default: code containers docker,
+#                                                    and x86 for debian)
 #
 # Variables: PODOS_WORK; FEATURES, a directory with more features beside those of
 # this one, for example the desktop of a host page.
@@ -20,7 +21,7 @@ ubuntu | arch | alpine) exec "$here/build.sh" "$name" ;;
 debian-features | ubuntu-features | arch-features | alpine-features) system=${name%-features}; shift ;;
 *) sed -n '3,12s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac
-[ $# -gt 0 ] || set -- code containers docker
+[ $# -gt 0 ] || { [ "$system" != debian ] || set -- x86; set -- code containers docker "$@"; }
 out="$PODOS_WORK/out/$name-arm64"
 w="$PODOS_WORK/systems/$system"
 mkdir -p "$out" "$w"

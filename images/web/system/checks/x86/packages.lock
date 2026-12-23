@@ -1,0 +1,14 @@
+1ab649e3642e8bb1e3041b3fd29627f303ffc9375d71bfd5c05444c103ece1f1 https://deb.debian.org/debian/pool/main/b/box64/box64_0.3.4+dfsg-1_arm64.deb
+02f83e5b4351ab4caa54f0405a334943dcd4986fdce740072bbda7b3c844e1f6 https://deb.debian.org/debian/pool/main/g/gzip/gzip_1.13-1+deb13u1_arm64.deb
+c73711af02b97cd5e2667e735d9c06890c57165517110ca4e646c95a7083158d https://deb.debian.org/debian/pool/main/q/qemu/qemu-user_10.0.13+ds-0+deb13u1_arm64.deb
+67e984c547cb1bbf6cde8abf7aaf53621560cf859c4e487a188b6b4a881e3ca6 https://deb.debian.org/debian/pool/main/t/time/time_1.9-0.2+b1_arm64.deb
+3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150 https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb
+ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0 https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb
+b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb
+74cf12212beee4ab8d473bdc0107abf9e8cef737492198e2f4944a19f142b0ac https://deb.debian.org/debian/pool/main/g/gzip/gzip_1.13-1+deb13u1_amd64.deb
+a62255795a923db9d8be1cf5f1dbe498ad750d368018b0271c32d36b821bf5a5 https://deb.debian.org/debian/pool/non-free/r/rar/rar_7.11-1_amd64.deb
+30c2d1e2a3e22937b7003a002761c8c786a4b0d1069f12f4b3d7af9d2292b487 https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu/pool/main/f/fex-emu-armv8.0/fex-emu-armv8.0_2612.1-1~n_arm64.deb
+b0e7cce4eb4029b5f23a67c439f0e13b5b8418be949390fd22ebc67e30a659aa https://deb.debian.org/debian/pool/main/c/cross-toolchain-base/libc6-amd64-cross_2.41-11cross1_all.deb
+a6c277ad0961c1e69bebd2509151733961ea49bb53ff64aa1dac72b5929babf0 https://deb.debian.org/debian/pool/main/g/gcc-14-cross/gcc-14-cross-base_14.2.0-19cross1_all.deb
+b319ad73d3233bfe2ac72896a7a921208035c39ea27795377c9522c728846e53 https://deb.debian.org/debian/pool/main/g/gcc-14-cross/libgcc-s1-amd64-cross_14.2.0-19cross1_all.deb
+3f129c30e478ef19694e6b3c796e90796316cc698395de98ecd52b1f91494912 https://deb.debian.org/debian/pool/main/g/gcc-14-cross/libstdc++6-amd64-cross_14.2.0-19cross1_all.deb
