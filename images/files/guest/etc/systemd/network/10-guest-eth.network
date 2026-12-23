@@ -7,8 +7,13 @@ Name=eth* en*
 [Network]
 DHCP=yes
 IPv6AcceptRA=yes
+# The network belongs to this machine alone, and its address stays the same:
+# keep it while networkd asks again (a new address of the link, a restart).
+KeepConfiguration=dhcp
 
 [DHCPv4]
+# Not from the machine id: networkd runs in the template, which has none.
+ClientIdentifier=mac
 # The link is virtual and has one client: no probe for a second user of the
 # address, which delays the start by some seconds.
 SendDecline=no
