@@ -1,0 +1,122 @@
+# shellcheck shell=sh disable=SC2154 # clean: guest-serve
+# SPDX-License-Identifier: 0BSD
+# Find work that needs the guest to keep running between visits.
+
+# connected PID [udp]: does the process hold an established TCP connection?
+# A receive wait can also use a UDP socket with a local port.
+connected() {
+	inodes=' '
+	for fd in /proc/"$1"/fd/*; do
+		[ -S "$fd" ] || continue
+		while read -r key value; do
+			[ "$key" != ino: ] || { inodes="$inodes$value "; break; }
+		done <"/proc/$1/fdinfo/${fd##*/}"
+	done
+	[ "$inodes" != ' ' ] || return 1
+	for proto in tcp ${2:-}; do
+		for table in "/proc/$1/net/$proto" "/proc/$1/net/${proto}6"; do
+			[ -r "$table" ] || continue
+			while read -r _ addr _ state _ _ _ _ _ inode _; do
+				case $proto/$state/${addr##*:} in
+				tcp/01/* | udp/01/*) ;;
+				tcp/* | udp/*/0000) continue ;;
+				esac
+				case $inodes in *" $inode "*) return 0 ;; esac
+			done <"$table"
+		done
+	done
+	return 1
+}
+
+# Query the manager only when it has a local timer file. A waiting
+# timer can have a fragment and no invocation link.
+timer_jobs() {
+	for manager in /run/systemd /run/user/@UID@/systemd; do
+		[ -d "$manager" ] || continue
+		case $manager in
+		/run/systemd) set -- "$manager/transient" /etc/systemd/system /run/systemd/system ;;
+		*) set -- "$manager/transient" /etc/systemd/user /run/systemd/user "/home/@USER@/.config/systemd/user" ;;
+		esac
+		dirs="$*"
+		set --
+		for dir in $dirs; do
+			for file in "$dir"/*.timer; do
+				[ -f "$file" ] && [ ! -L "$file" ] || continue
+				set -- "$@" "${file##*/}"
+			done
+		done
+		[ "$#" -gt 0 ] || continue
+		case $manager in
+		/run/systemd) waiting=$(systemctl list-units --no-legend --plain --state=waiting -- "$@") ;;
+		*) waiting=$(runuser -u @USER@ -- env XDG_RUNTIME_DIR=/run/user/@UID@ systemctl --user list-units --no-legend --plain --state=waiting -- "$@") ;;
+		esac
+		while read -r unit _; do
+			case $unit in *.timer) ;; *) continue ;; esac
+			name='' rest=$unit
+			while [ "$rest" != "${rest#*\\}" ]; do
+				clean "${rest%%\\*}"
+				name=$name$clean'\\' rest=${rest#*\\}
+			done
+			clean "$rest"
+			list="$list${list:+,}{\"pid\":0,\"name\":\"$name$clean\",\"why\":\"timer\"}"
+		done <<EOF
+$waiting
+EOF
+	done
+}
+
+# jobs: $list is the work of the user that a host must not freeze: programs of
+# a session, of a container, and of a service that the image does not have
+# (image-units). What a thread does is the number of its system call
+# (/proc/PID/syscall, the numbers of arm64). In doubt a program is in the list.
+jobs_of_user() {
+	list=
+	[ -n "${units:-}" ] || {
+		units=' '
+		while read -r line; do units="$units$line "; done </usr/lib/podos/image-units
+	}
+	for p in /proc/[0-9]*; do
+		read -r group 2>/dev/null <"$p/cgroup" || continue
+		group=${group#0::}
+		case $group in
+		/ | /init.scope) continue ;;
+		/user.slice/*/init.scope | /user.slice/*/dbus.service | /user.slice/*/dbus.socket) continue ;;
+		/system.slice/*.service*)
+			unit=${group#/system.slice/}
+			case $unit in system-*.slice/*) unit=${unit#*/} ;; esac
+			unit=${unit%%/*}
+			case $unit in *@*) unit=${unit%%@*}@.service ;; esac
+			case $units in *" $unit "*) continue ;; esac
+			;;
+		esac
+		why='' sockets='' udp=''
+		for thread in "$p"/task/*; do
+			read -r call arg _ _ fourth _ 2>/dev/null <"$thread/syscall" || continue
+			# epoll_pwait gives milliseconds. Short waits often refresh the screen.
+			# epoll_pwait2, pselect6 and ppoll give only an address, so their limit is unknown.
+			if [ "$call" = 22 ]; then
+				ms=$((fourth & 0xffffffff))
+				[ "$ms" -ge 30000 ] && [ "$ms" -le 2147483647 ] && why=${why:-timer}
+			fi
+			case $call in
+			# nanosleep, clock_nanosleep
+			101 | 115) why=${why:-timer} ;;
+			# A child, a signal, a lock: another thread or program does the work.
+			95 | 98 | 133 | 137 | 260) ;;
+			# epoll_pwait, epoll_pwait2, pselect6, ppoll, recvfrom, recvmsg, recvmmsg
+			22 | 441 | 72 | 73 | 207 | 212 | 243) sockets=1 udp=udp ;;
+			# accept, accept4
+			202 | 242) sockets=1 ;;
+			# read, readv, splice: a terminal, a pipe, or a connection
+			63 | 65 | 76) [ ! -S "$p/fd/$((arg))" ] || sockets=1 ;;
+			*) why=running; break ;;
+			esac
+		done
+		if [ "$why" != running ] && [ -n "$sockets" ] && connected "${p##*/}" "$udp"; then why=network; fi
+		[ -n "$why" ] || continue
+		read -r name 2>/dev/null <"$p/comm" || continue
+		clean "$name"
+		list="$list${list:+,}{\"pid\":${p##*/},\"name\":\"$clean\",\"why\":\"$why\"}"
+	done
+	timer_jobs
+}

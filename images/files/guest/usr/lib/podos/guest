@@ -24,6 +24,8 @@
 #               space left", root too. `none` ends the limit, `boot` takes
 #               bunix.free=BYTES of the kernel command line. Nothing is
 #               written to the disk. The result has "avail" and "used"
+#   container-ports  list the published ports of running containers of root
+#               and the login user. A stopped engine stays stopped.
 #   serve       stay, and answer each line of the input with one line of
 #               JSON: m the memory in bytes, s the programs that are stopped
 #               or traced, j the work of the user that must not stop, d
@@ -53,7 +55,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -257,6 +259,11 @@ stop)
 	;;
 space)
 	space "${2:-}" 2>>$log || faults="{\"step\":\"space\",\"code\":\"exit\",\"exit\":$?}"
+	;;
+container-ports)
+	step container-ports /usr/lib/podos/guest-ports /run/podos/ports
+	[ -n "$faults" ] || read -r ports </run/podos/ports
+	[ -n "$faults" ] || more=",\"ports\":$ports"
 	;;
 checkpoint)
 	# A restart: the target is still active from the last time.
