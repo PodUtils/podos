@@ -9,6 +9,9 @@ OUT holds the files of kernels/unkernel/build.sh dist. Each entry of
 `variants` is one bundle: the width of its memory, the most memory (null: the
 limit of the browser), and the most CPUs. A bundle has the kernel for one CPU
 and the kernel for more, and the host gives the count at the start.
+`abilities` has what this kernel can do and an older one cannot, as words for a
+host. Each word comes from a line "Ability: WORD" in the message of a patch of
+the series, so a kernel without the patch does not have it.
 Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
 """
 import hashlib
@@ -31,6 +34,16 @@ def entry(out, name, role):
     # The names of the assets of a release (kernels/release-assets.sh).
     asset = f"unkernel-{name}" if name.startswith("config-") or name in ("BUILDINFO.txt", "smoke.txt") else name
     return {"role": role, "asset": asset, "size": os.path.getsize(path), "sha256": h.hexdigest()}
+
+
+def abilities():
+    words, base = set(), os.path.join(os.path.dirname(os.path.abspath(__file__)), "patches")
+    for where, _, names in os.walk(base):
+        for n in names:
+            if n.endswith(".patch"):
+                with open(os.path.join(where, n), encoding="utf-8") as f:
+                    words.update(re.findall(r"^Ability: ([a-z0-9-]+)$", f.read().split("\n---\n")[0], re.M))
+    return sorted(words)
 
 
 def main(argv):
@@ -60,7 +73,7 @@ def main(argv):
         return 1
     doc = {"schema": "podos-artifact-1", "target": "unkernel", "release": release, "linking": "none",
            "description": "Linux as WebAssembly with the kwemu CPU", "engine": "unkernel", "arch": "arm64",
-           "linux": linux, "vcpus_max": cpus, "variants": variants, "files": files}
+           "linux": linux, "vcpus_max": cpus, "abilities": abilities(), "variants": variants, "files": files}
     path = os.path.join(out, "unkernel-artifact.json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1, sort_keys=True)
