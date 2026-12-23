@@ -71,7 +71,10 @@ In the guest a layer is like the image: `apt purge` of a package of a layer hide
 files and frees no space. Two names of one file in a layer are one file until a
 program writes to one of them.
 
-## Names
+## Names and what is in an image
 
-The files here are made from the packages of the projects and are not made or
-approved by them. A host shows them under a name of its own.
+A system has the name of its project: `bunix-ubuntu-26.04-terminal`. Beside it a
+host says in one line that the packages come from the project, and that bunix is not
+made by it. An image has all parts of the archive that a normal installation has
+(Ubuntu: main, restricted, universe, multiverse), and the documents and languages of
+its packages. What an image does not have is in its `packages.list`, with the reason.

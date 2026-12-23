@@ -18,7 +18,12 @@ out="$1" work="$(dirname "$1")"
 t=$(mktemp -d)
 root="$t/root"
 mkdir -p "$root/dev" "$root/proc"
-tar -xzf "$(fetch "$APK_URL" "$APK_SHA256")" -C "$t" sbin/apk.static 2>/dev/null
+case $(dpkg --print-architecture) in
+amd64) apk=$(fetch "$APK_URL_AMD64" "$APK_SHA256_AMD64") ;;
+arm64) apk=$(fetch "$APK_URL_ARM64" "$APK_SHA256_ARM64") ;;
+*) die "no static apk for this machine" ;;
+esac
+tar -xzf "$apk" -C "$t" sbin/apk.static 2>/dev/null
 tar -xzf "$(fetch "$ALPINE_ROOTFS_URL" "$ALPINE_ROOTFS_SHA256")" -C "$t" ./usr/share/apk/keys
 files=()
 while read -r sum path; do files+=("$(fetch "$ALPINE_MIRROR/$path" "$sum")"); done <"$here/packages.lock"

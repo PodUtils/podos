@@ -5,7 +5,7 @@
 # and checks the signature of the index; the build checks that of each
 # package again. Keep CACHE with the lock: the mirror removes old packages.
 #
-#   images/systems/alpine/lock.sh CACHE >packages.lock      (x86_64 host)
+#   images/systems/alpine/lock.sh CACHE >packages.lock      (a host with dpkg)
 #
 # Exit codes: 0 done, 1 a step failed, 2 a checksum is wrong.
 set -euo pipefail
@@ -17,7 +17,12 @@ cache="$(realpath -m "$1")"
 export PODOS_DL="$cache"
 t=$(mktemp -d)
 trap 'rm -r "${t:?}"' EXIT
-tar -xzf "$(fetch "$APK_URL" "$APK_SHA256")" -C "$t" sbin/apk.static 2>/dev/null
+case $(dpkg --print-architecture) in
+amd64) apk=$(fetch "$APK_URL_AMD64" "$APK_SHA256_AMD64") ;;
+arm64) apk=$(fetch "$APK_URL_ARM64" "$APK_SHA256_ARM64") ;;
+*) die "no static apk for this machine" ;;
+esac
+tar -xzf "$apk" -C "$t" sbin/apk.static 2>/dev/null
 tar -xzf "$(fetch "$ALPINE_ROOTFS_URL" "$ALPINE_ROOTFS_SHA256")" -C "$t" ./usr/share/apk/keys
 mapfile -t want < <(grep -v -e '^#' -e '^$' "$here/packages.list")
 apk() {

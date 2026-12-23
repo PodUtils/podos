@@ -31,11 +31,15 @@ while [ $# -gt 0 ]; do
 	case $key in
 	--host)
 		case $value in '' | -* | *- | *[!a-z0-9-]*) usage ;; esac
+		[ ${#value} -le 63 ] || usage
 		printf '%s\n' "$value" >/etc/hostname && hostname "$value" || fault host $?
 		# Without a line of its own, a program that looks the name up waits for the network.
-		grep -v '^127\.0\.1\.1' /etc/hosts >/etc/hosts.new
-		printf '127.0.1.1\t%s\n' "$value" >>/etc/hosts.new
-		mv /etc/hosts.new /etc/hosts || fault hosts $?
+		# Other names of this address stay.
+		if grep -q '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+			sed -i "s/^\(127\.0\.1\.1[[:space:]]\{1,\}\)[^[:space:]]*/\1$value/" /etc/hosts
+		else
+			printf '127.0.1.1\t%s\n' "$value" >>/etc/hosts
+		fi || fault hosts $?
 		rc-service -q syslog restart >/dev/null 2>&1
 		;;
 	--name)
