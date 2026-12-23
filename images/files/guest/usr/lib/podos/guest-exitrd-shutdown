@@ -1,7 +1,7 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: 0BSD
 # shellcheck shell=dash
-# /shutdown of the initramfs that web-exitrd makes: systemd-shutdown runs it
+# /shutdown of the initramfs that guest-exitrd makes: systemd-shutdown runs it
 # as PID 1 with the old root at /oldroot and the verb as the argument.
 PATH=/bin
 busybox swapoff -a 2>/dev/null

@@ -1,0 +1,18 @@
+# The limit of the host for the disk, before any program of the user can write
+# much: bunix.free=BYTES on the kernel command line (`guest space boot`).
+[Unit]
+Description=Limit of the disk from the host
+DefaultDependencies=no
+ConditionKernelCommandLine=bunix.free
+ConditionVirtualization=!container
+After=local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/podos/guest space boot
+
+[Install]
+WantedBy=sysinit.target

@@ -1,5 +1,0 @@
-# Active after a restore of a stored machine. A unit that has work to do then:
-# WantedBy=web-restored.target.
-[Unit]
-Description=The host page restored this machine
-Conflicts=web-presnapshot.target

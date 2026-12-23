@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# The guest side of the contract between the host and a system with systemd
+# (web/README.md), for the hook of each image that has it. Nothing here knows
+# a distribution: no package manager, no package name.
+#
+#   images/hooks/guest.sh ROOT files [DIR...]   install files/guest, then each DIR
+#   images/hooks/guest.sh ROOT units MASKS      mask the units of the list MASKS,
+#                                               and apply the presets of the image
+#
+# WEB_USER and WEB_UID (web/settings.env) replace @USER@ and @UID@ in the files.
+# The account must be there before `units`. Exit codes: 0 done, 1 a step failed,
+# 64 usage.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+root="${1:-}" step="${2:-}"
+[ -d "$root" ] && [ -n "$step" ] || { echo "usage: $0 ROOT files [DIR...] | ROOT units MASKS" >&2; exit 64; }
+root=$(cd "$root" && pwd -P)
+[ "$root" != / ] || { echo "$0: the root of the host is not an image" >&2; exit 64; }
+shift 2
+die() { echo "guest.sh: $*" >&2; exit 1; }
+in_root() { env -i PATH=/usr/sbin:/usr/bin LC_ALL=C SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" chroot "$root" "$@"; }
+
+install_tree() {
+	local d f m
+	(cd "$1" && find . -mindepth 1 -type d | sort) | while read -r d; do
+		install -d -m 755 "$root/$d"
+	done
+	(cd "$1" && find . -type f | sort) | while read -r f; do
+		if [ -x "$1/$f" ]; then m=755; else m=644; fi
+		case $f in ./etc/sudoers.d/*) m=440 ;; esac
+		sed -e "s/@USER@/$WEB_USER/g" -e "s/@UID@/$WEB_UID/g" "$1/$f" | install -m "$m" /dev/stdin "$root/$f"
+	done
+}
+
+mask() { # mask KIND NAME DIRECTORY: a link to /dev/null in /etc
+	[ -e "$root/usr/lib/$3/$2" ] || die "no $1 $2 in the image"
+	install -d -m 755 "$root/etc/$3"
+	ln -sf /dev/null "$root/etc/$3/$2"
+}
+
+case "$step" in
+files)
+	install_tree "$here/files/guest"
+	for tree in "$@"; do install_tree "$tree"; done
+	;;
+units)
+	grep -v -e '^#' -e '^$' "$1" | while read -r kind name _; do
+		case $kind in
+		unit) mask unit "$name" systemd/system ;;
+		generator) mask generator "$name" systemd/system-generators ;;
+		tmpfiles) mask tmpfiles "$name" tmpfiles.d ;;
+		*) die "$1: unknown kind $kind" ;;
+		esac
+	done
+	# First what is on, then what is off: Also= of networkd turns other units on.
+	for verb in enable disable; do
+		cat "$root"/etc/systemd/system-preset/*.preset | sed -n "s/^$verb //p" | while read -r u; do
+			in_root systemctl preset "$u" >/dev/null 2>&1 || die "systemctl preset $u failed"
+		done
+	done
+	for f in "$root"/etc/systemd/user-preset/*.preset; do [ ! -e "$f" ] || cat "$f"; done |
+		sed -nE 's/^(enable|disable) //p' | sort | while read -r u; do
+		in_root systemctl --global preset "$u" >/dev/null 2>&1 || die "systemctl --global preset $u failed"
+	done
+	;;
+*) die "unknown step $step" ;;
+esac

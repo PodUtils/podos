@@ -1,0 +1,78 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The identity of a machine of the web image.
+#
+#   guest-identity first-boot   a cold first boot: PID 1 made the machine id;
+#                             name the machine after it
+#   guest-identity strip        the build of the golden snapshot: remove each
+#                             file that must differ between two machines
+#   guest-identity new          the first start of a golden snapshot: a new
+#                             machine id, boot id and host name, and new SSH
+#                             host keys if SSH is enabled
+#
+# The host name is the name of the system (web, ubuntu, ...) and six digits of
+# a hash of the machine id, so it does not give the machine id away. A name
+# that the user chose stays: only the name of the image or a name of this
+# script is replaced.
+# Exit codes: 0 done, 1 a file could not be written, 64 usage.
+set -eu
+
+# The base initramfs reads the same file for the directory of the changes.
+system=
+for f in /usr/lib/kw-distro /etc/podos-image; do
+	[ -n "$system" ] || [ ! -r "$f" ] || read -r system <"$f" || true
+done
+system=${system:-linux}
+
+name() {
+	printf '%s-%s\n' "$system" "$(sha256sum </etc/machine-id | cut -c1-6)"
+}
+
+set_name() {
+	case $(cat /etc/hostname 2>/dev/null || true) in
+	'' | podos | localhost | "$system" | "$system"-??????) ;;
+	*) return 0 ;;
+	esac
+	n=$(name)
+	printf '%s\n' "$n" >/etc/hostname
+	printf '%s\n' "$n" >/proc/sys/kernel/hostname
+}
+
+case "${1:-}" in
+first-boot)
+	set_name
+	: >/var/lib/podos/named
+	;;
+strip)
+	rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
+		/var/lib/systemd/random-seed /var/lib/systemd/credential.secret
+	echo podos >/etc/hostname
+	: >/etc/machine-id
+	;;
+new)
+	id=$(tr -d - </proc/sys/kernel/random/uuid)
+	[ ${#id} = 32 ] || exit 1
+	# In place: the file can be a mount point.
+	printf '%s\n' "$id" >/etc/machine-id
+	# The kernel makes the id of the boot once, so each copy of the golden
+	# snapshot has the same one. The kernel of podos takes a new one at a
+	# write. On another kernel a new one goes over it, as systemd-nspawn does
+	# for a container; then a program with a /proc of its own sees the old one.
+	if ! { echo new >/proc/sys/kernel/random/boot_id; } 2>/dev/null; then
+		mkdir -p /run/podos
+		cat /proc/sys/kernel/random/uuid >/run/podos/boot_id
+		chmod 444 /run/podos/boot_id
+		mount --bind /run/podos/boot_id /proc/sys/kernel/random/boot_id
+	fi
+	set_name
+	# ssh is the name of Debian, sshd that of others.
+	for u in sockets.target.wants/ssh.socket sockets.target.wants/sshd.socket \
+		multi-user.target.wants/ssh.service multi-user.target.wants/sshd.service; do
+		[ ! -L "/etc/systemd/system/$u" ] || { ssh-keygen -q -A; break; }
+	done
+	;;
+*)
+	echo "usage: guest-identity first-boot|strip|new" >&2
+	exit 64
+	;;
+esac

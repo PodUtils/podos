@@ -49,7 +49,7 @@ etc/systemd/journald.conf
 etc/systemd/journald.conf.d/10-web.conf
 etc/systemd/logind.conf
 etc/systemd/network/10-podos-vec.network
-etc/systemd/network/10-web-eth.network
+etc/systemd/network/10-guest-eth.network
 etc/systemd/networkd.conf
 etc/systemd/resolved.conf
 etc/systemd/system/serial-getty@.service.d/10-web.conf
@@ -147,7 +147,7 @@ usr/lib/modprobe.d/fbdev-blacklist.conf
 usr/lib/modprobe.d/systemd.conf
 usr/lib/os-release
 usr/lib/pam.d/systemd-user
-usr/lib/podos/web-identity
+usr/lib/podos/guest-identity
 usr/lib/sysctl.d/10-coredump-debian.conf
 usr/lib/sysctl.d/50-pid-max.conf
 usr/lib/systemd/journald.conf.d/syslog.conf
@@ -289,12 +289,12 @@ usr/lib/systemd/system/user-runtime-dir@.service
 usr/lib/systemd/system/user.slice
 usr/lib/systemd/system/user@.service
 usr/lib/systemd/system/user@.service.d/10-login-barrier.conf
-usr/lib/systemd/system/web-clean-disk.service
-usr/lib/systemd/system/web-host-sessions.service
-usr/lib/systemd/system/web-identity.service
+usr/lib/systemd/system/guest-clean-disk.service
+usr/lib/systemd/system/guest-sessions.service
+usr/lib/systemd/system/guest-identity.service
 usr/lib/systemd/system-generators/systemd-fstab-generator
 usr/lib/systemd/system-generators/systemd-getty-generator
-usr/lib/systemd/system-generators/web-generator
+usr/lib/systemd/system-generators/guest-generator
 usr/lib/systemd/system.conf.d/10-coredump-debian.conf
 usr/lib/systemd/systemd
 usr/lib/systemd/systemd-executor
@@ -344,7 +344,7 @@ usr/lib/tmpfiles.d/systemd-tmp.conf
 usr/lib/tmpfiles.d/systemd.conf
 usr/lib/tmpfiles.d/tmp.conf
 usr/lib/tmpfiles.d/var.conf
-usr/lib/tmpfiles.d/web-state.conf
+usr/lib/tmpfiles.d/guest-state.conf
 usr/lib/tmpfiles.d/x11.conf
 usr/lib/udev/hwdb.bin
 usr/lib/udev/rules.d/50-firmware.rules
@@ -366,7 +366,7 @@ usr/lib/udev/rules.d/60-persistent-storage.rules
 usr/lib/udev/rules.d/60-persistent-v4l.rules
 usr/lib/udev/rules.d/60-sensor.rules
 usr/lib/udev/rules.d/60-serial.rules
-usr/lib/udev/rules.d/61-web-kwblk.rules
+usr/lib/udev/rules.d/61-guest-kwblk.rules
 usr/lib/udev/rules.d/64-btrfs.rules
 usr/lib/udev/rules.d/64-ext4.rules
 usr/lib/udev/rules.d/70-camera.rules

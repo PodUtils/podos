@@ -14,7 +14,7 @@ Before=umount.target shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStop=/usr/lib/podos/web-exitrd
+ExecStop=/usr/lib/podos/guest-exitrd
 
 [Install]
 WantedBy=sysinit.target

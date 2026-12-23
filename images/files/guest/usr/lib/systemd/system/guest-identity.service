@@ -1,5 +1,5 @@
 # The name of a new machine: once, at its first cold boot. A start from the
-# golden snapshot does the same in web-restored (usr/lib/podos/web-restored).
+# golden snapshot does the same in `guest identity`.
 [Unit]
 Description=Name of this machine
 DefaultDependencies=no
@@ -14,7 +14,7 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 StateDirectory=podos
-ExecStart=/usr/lib/podos/web-identity first-boot
+ExecStart=/usr/lib/podos/guest-identity first-boot
 
 [Install]
 WantedBy=sysinit.target

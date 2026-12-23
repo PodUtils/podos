@@ -18,15 +18,15 @@ unit dev-mqueue.mount POSIX message queues work without the mount
 unit systemd-remount-fs.service the base initramfs mounts the root, and /etc/fstab has no line for it
 unit systemd-tmpfiles-setup-dev-early.service systemd-tmpfiles-setup-dev.service makes the same nodes, also before udev; the early one is for a boot that adds users first
 unit run-lock.mount /run/lock is a directory of /run, which is a tmpfs; tmpfiles makes it with the same mode
-unit systemd-journal-flush.service /var is writable before systemd starts, so journald opens the persistent journal at once (web-generator)
+unit systemd-journal-flush.service /var is writable before systemd starts, so journald opens the persistent journal at once (guest-generator)
 unit systemd-networkd-persistent-storage.service the same: a drop-in of networkd says that its state directory is ready
 unit systemd-user-sessions.service it holds logins back until the end of the boot; the one user is at the console
 tmpfiles systemd-nologin.conf systemd-user-sessions.service would remove the file that this makes
-generator systemd-debug-generator web-generator runs it when the kernel command line asks for it
-generator systemd-rc-local-generator web-generator runs it when there is an /etc/rc.local
-generator systemd-run-generator web-generator runs it when the kernel command line asks for it
-generator systemd-system-update-generator web-generator runs it when there is an update to install
-generator systemd-sysv-generator web-generator runs it when a script of /etc/init.d has no unit
+generator systemd-debug-generator guest-generator runs it when the kernel command line asks for it
+generator systemd-rc-local-generator guest-generator runs it when there is an /etc/rc.local
+generator systemd-run-generator guest-generator runs it when the kernel command line asks for it
+generator systemd-system-update-generator guest-generator runs it when there is an update to install
+generator systemd-sysv-generator guest-generator runs it when a script of /etc/init.d has no unit
 generator systemd-gpt-auto-generator the root is an overlay, not a GPT partition
 generator systemd-hibernate-resume-generator no hibernation; the host page restores the snapshot
 generator systemd-tpm2-generator no TPM

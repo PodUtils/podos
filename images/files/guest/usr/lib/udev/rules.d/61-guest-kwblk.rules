@@ -1,15 +1,15 @@
 # The disks of the host page (kwblk, wd*). The rules of systemd name the
 # drivers that they probe for a file system, and kwblk is not one of them:
 # without this, LABEL= and UUID= in /etc/fstab wait for a device that never
-# comes. The first disk is the image of the system: a probe would read
-# pieces of it over the network, and nothing needs its links.
-SUBSYSTEM!="block", GOTO="web_kwblk_end"
-KERNEL!="wd[b-z]*", GOTO="web_kwblk_end"
-ACTION=="remove", GOTO="web_kwblk_end"
+# comes. --noraid: no read at the end of the image, which the host fetches
+# over the network.
+SUBSYSTEM!="block", GOTO="guest_kwblk_end"
+KERNEL!="wd*", GOTO="guest_kwblk_end"
+ACTION=="remove", GOTO="guest_kwblk_end"
 ENV{DEVTYPE}=="partition", IMPORT{parent}="ID_PART_TABLE_*"
-IMPORT{builtin}="blkid"
+IMPORT{builtin}="blkid --noraid"
 ENV{ID_FS_USAGE}=="filesystem|other|crypto", ENV{ID_FS_UUID_ENC}=="?*", SYMLINK+="disk/by-uuid/$env{ID_FS_UUID_ENC}"
 ENV{ID_FS_USAGE}=="filesystem|other|crypto", ENV{ID_FS_LABEL_ENC}=="?*", SYMLINK+="disk/by-label/$env{ID_FS_LABEL_ENC}"
 ENV{ID_PART_ENTRY_UUID}=="?*", SYMLINK+="disk/by-partuuid/$env{ID_PART_ENTRY_UUID}"
 ENV{ID_PART_ENTRY_NAME}=="?*", SYMLINK+="disk/by-partlabel/$env{ID_PART_ENTRY_NAME}"
-LABEL="web_kwblk_end"
+LABEL="guest_kwblk_end"

@@ -17,9 +17,9 @@ root=$(cd "$root" && pwd -P)
 [ "$root" != / ] || { echo "$0: the root of the host is not an image" >&2; exit 64; }
 die() { echo "web: $*" >&2; exit 1; }
 in_root() { env -i PATH=/usr/sbin:/usr/bin LC_ALL=C SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" chroot "$root" "$@"; }
-# The name of the user of the page: the files of files/web/ say @USER@. A host
-# reads it from the descriptor of the image (web/README.md).
-user=user
+. "$here/pin.env"
+. "$here/web/settings.env"
+export WEB_USER WEB_UID
 list() { grep -v -e '^#' -e '^$' "$1" || true; }
 # empty DIR: remove what a directory of the image holds.
 empty() { find "${root:?}/$1" -mindepth 1 -delete; }
@@ -29,53 +29,19 @@ empty() { find "${root:?}/$1" -mindepth 1 -delete; }
 in_root dpkg --purge $(list "$here/web/drop.list") >/dev/null
 
 # --- files ---------------------------------------------------------------
-(cd "$here/files/web" && find . -mindepth 1 -type d | sort) | while read -r d; do
-	install -d -m 755 "$root/$d"
-done
-(cd "$here/files/web" && find . -type f | sort) | while read -r f; do
-	if [ -x "$here/files/web/$f" ]; then m=755; else m=644; fi
-	install -m "$m" "$here/files/web/$f" "$root/$f"
-done
-(cd "$here/files/web" && grep -rl '@USER@' .) | while read -r f; do sed -i "s/@USER@/$user/g" "$root/$f"; done
-chmod 440 "$root/etc/sudoers.d/web-user"
+"$here/hooks/guest.sh" "$root" files "$here/files/web"
 in_root visudo -cq || die "the sudoers files are not valid"
 echo web >"$root/etc/podos-image"
-echo 'LANG=C.UTF-8' >"$root/etc/default/locale"
+echo "LANG=$WEB_LOCALE" >"$root/etc/default/locale"
 
 # --- the user of the page ------------------------------------------------
 install -d -m 755 "$root/usr/share/podos"
-in_root useradd --create-home --uid 1000 --user-group --shell /bin/bash \
-	--groups adm,audio,dialout,input,plugdev,render,sudo,systemd-journal,users,video "$user"
+in_root useradd --create-home --uid "$WEB_UID" --user-group --shell /bin/bash \
+	--groups adm,audio,dialout,input,plugdev,render,sudo,systemd-journal,users,video "$WEB_USER"
 (cd "$root/etc" && rm -f passwd- group- shadow- gshadow- subuid- subgid-)
 
 # --- units ---------------------------------------------------------------
-install -d -m 755 "$root/etc/systemd/system-generators" "$root/etc/tmpfiles.d"
-list "$here/web/masks.list" | while read -r kind unit _; do
-	case $kind in
-	unit)
-		[ -e "$root/usr/lib/systemd/system/$unit" ] || die "masks.list: no unit $unit"
-		ln -sf /dev/null "$root/etc/systemd/system/$unit"
-		;;
-	generator)
-		[ -e "$root/usr/lib/systemd/system-generators/$unit" ] || die "masks.list: no generator $unit"
-		ln -sf /dev/null "$root/etc/systemd/system-generators/$unit"
-		;;
-	tmpfiles)
-		[ -e "$root/usr/lib/tmpfiles.d/$unit" ] || die "masks.list: no tmpfiles.d file $unit"
-		ln -sf /dev/null "$root/etc/tmpfiles.d/$unit"
-		;;
-	*) die "masks.list: unknown kind $kind" ;;
-	esac
-done
-# First what is on, then what is off: Also= of networkd turns other units on.
-for verb in enable disable; do
-	sed -n "s/^$verb //p" "$root/etc/systemd/system-preset/10-web.preset" | while read -r u; do
-		in_root systemctl preset "$u" >/dev/null 2>&1 || die "systemctl preset $u failed"
-	done
-done
-sed -nE 's/^(enable|disable) //p' "$root/etc/systemd/user-preset/10-web.preset" | sort | while read -r u; do
-	in_root systemctl --global preset "$u" >/dev/null 2>&1 || die "systemctl --global preset $u failed"
-done
+"$here/hooks/guest.sh" "$root" units "$here/web/masks.list"
 # Python registers .pyc files with binfmt_misc, and for that one file each
 # boot runs systemd-binfmt. A package that adds a format (qemu-user-binfmt)
 # still makes the service run.
@@ -102,16 +68,16 @@ install -d -m 2755 -g "$(awk -F: '$1 == "systemd-journal" { print $3 }' "$root/e
 # `apt install` needs no `apt update`.
 rm -f "$root/etc/apt/sources.list"
 empty etc/apt/sources.list.d
-cat >"$root/etc/apt/sources.list.d/debian.sources" <<'SOURCES'
+cat >"$root/etc/apt/sources.list.d/debian.sources" <<SOURCES
 Types: deb
 URIs: http://deb.debian.org/debian
-Suites: trixie trixie-updates
+Suites: $DEBIAN_SUITE $DEBIAN_SUITE-updates
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 
 Types: deb
 URIs: http://deb.debian.org/debian-security
-Suites: trixie-security
+Suites: $DEBIAN_SUITE-security
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 SOURCES
