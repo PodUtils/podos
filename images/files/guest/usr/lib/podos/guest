@@ -275,7 +275,9 @@ identity)
 	step guest-identity.target systemctl restart guest-identity.target || result
 	# Now the console: ready is a session on it. Then the manager of the
 	# user has a session again and needs no lingering.
-	# A restart: a message can have started journald with the old ids.
+	# A message can have started journald with no id of a machine: its file is
+	# then in no directory of a machine. A restart gives it the new ids.
+	rm -f /var/log/journal/*.journal
 	step console systemctl restart --no-block "$console" systemd-journald.service
 	for _ in $(seq 200); do
 		# NAME.ref is a FIFO: a read of it would wait.

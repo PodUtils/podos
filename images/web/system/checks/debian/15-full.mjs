@@ -18,7 +18,9 @@ export default {
 		t.ok("dpkg ends with an error", /exit-[12]/.test(dpkg.out), dpkg.out.slice(-400));
 		await m.sh("for i in $(seq 200); do logger -t t15 line-$i; done; journalctl --sync");
 		t.ok("journald runs, and the state of the machine is running", (await m.sh("systemctl is-active systemd-journald; systemctl is-system-running")).out === "active\nrunning", (await m.sh("systemctl --failed --no-legend")).out);
-		t.ok("the file system has no error", (await m.sh("dmesg | grep -iE 'EXT4-fs (error|warning)|delayed block' ; cat /sys/fs/ext4/*/errors_count")).out === "0");
+		// The package disk is ext4 too: each file system has a count.
+		const errors = await m.sh("dmesg | grep -iE 'EXT4-fs (error|warning)|delayed block|remount' ; cat /sys/fs/ext4/*/errors_count | sort -u");
+		t.ok("the file system has no error, and no block of the cache was lost", errors.out === "0", errors.out);
 		await m.must("rm /var/tmp/fill; sync");
 		await m.mustOp("space none");
 		const yes = await m.sh(`dpkg --configure -a; apt-get -y -f install >/dev/null 2>&1; ${PACKAGES} podman crun 2>&1 | tail -4; dpkg --audit; dpkg-query -W -f '\${db:Status-Status}\\n' podman crun`, { timeout: 900000 });
