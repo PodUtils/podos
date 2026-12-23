@@ -48,6 +48,7 @@ Dropped with the pin `0f20c071`:
 | `0007-ovl-start-the-write-of-a-file-that-replaces-a-lower-one.patch` | podos: `/etc/bash.bashrc` was empty after a kill in the middle of an upgrade on an overlay root | GPL-2.0 | On an overlay with ext4 as the upper layer: `cp /etc/services /etc/s && mv /etc/s /etc/services`, wait 8 s, kill the machine: after the next boot the file has its data (`images/web/system/checks/general/g2-disk.mjs`) |
 | `0008-kwnet-take-a-new-address-while-the-link-is-up.patch` | podos: a copy of a stored machine lost its routes for 1 s when it got its own address | GPL-2.0 | As root in a guest: `ip link set dev eth0 address 02:00:00:00:00:01` ends with 0 while the link is up, and `ip route` still has the default route |
 | `0009-9p-close-of-a-written-file-tells-if-the-server-kept-it.patch` | podos, for the folders of the PC in `PodUtils/bunix`: `mv` to a full drive removed the source, because the host finds out only at the end of the file | GPL-2.0 | A 9p host whose fsync answers ENOSPC: `cp a /mnt/b` ends with 1 and "No space left on device", `mv a /mnt/b` keeps `a`, and `(exec 5>/mnt/log; for i in 1 2 3; do sh -c 'echo x >&5'; done)` sends one Tfsync |
+| `0010-park-wasm-drop-the-caches-before-the-wait-for-the-work.patch` | podos: a save of the machine failed after 2 s with `kworker/0:1:D did not park` | GPL-2.0 | In Chromium, with a second machine beside it: a cold boot, the work of the day, `guest suspend`, a snapshot. 4 of 23 failed without the patch |
 
 ## fragments/podos.config
 
