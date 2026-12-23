@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kwtty: keep the session server from the out-of-memory killer
+
+A full tmpfs on a small machine made the kernel kill kwtty, and the host
+lost every session. The server and the handlers of its sessions now run
+with oom_score_adj -1000, and each program that they start gets 0 again.
+---
+ guest/src/kwtty.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/guest/src/kwtty.c b/guest/src/kwtty.c
+index bcc253c..db15fb1 100644
+--- a/guest/src/kwtty.c
++++ b/guest/src/kwtty.c
+@@ -632,6 +632,23 @@ static void default_signals(void)
+ 	sigprocmask(SIG_SETMASK, &none, NULL);
+ }
+ 
++/*
++ * The out-of-memory killer never takes the session server and its handlers:
++ * with them the host loses every session of the machine. Each program that
++ * they start gets the normal score again (as root, so that it cannot lower
++ * it itself).
++ */
++static void oom_score_adj(const char *v)
++{
++	int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
++
++	if (fd < 0)
++		return;
++	if (write(fd, v, strlen(v)) < 0)
++		;	/* Not root (a test): the score stays. */
++	close(fd);
++}
++
+ /* The program, in the child: the pty or the pipes are its stdio already. */
+ static void __attribute__((noreturn))
+ shell_child(int ep, const struct account *a, const char *file, char **argv, char **env)
+@@ -639,6 +656,7 @@ shell_child(int ep, const struct account *a, const char *file, char **argv, char
+ 	struct termios t;
+ 	int e;
+ 
++	oom_score_adj("0");
+ 	/* A negative number on the error pipe: becoming the account failed. */
+ 	e = become(a);
+ 	if (e) {
+@@ -2072,6 +2090,7 @@ int main(int argc, char **argv)
+ 		idle();
+ 
+ 	wait_cpus();
++	oom_score_adj("-1000");
+ 	sigaction(SIGCHLD, &sa, NULL);	/* sessions reap themselves */
+ 	signal(SIGPIPE, SIG_IGN);
+ 	l = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
