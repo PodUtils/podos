@@ -61,13 +61,16 @@ files tell it what it needs:
 
 A name like `web-arm64` is a label. The SHA-256 is the identity.
 
-Three things are a part of the disk of a user, and must not change:
+These are a part of the disk of a user, and must not change:
 
 * `root.name` (`web`): the changes of a machine are in
   `/data/distros/NAME/` of its disk.
 * The labels `kwroot` and `kwdata`: the base initramfs finds the disks by
   label, not by their order. In the guest `/dev/disk/by-role/` has `base`,
   `changes` and `packages`.
+* The layers of a machine: each erofs with the label `kwlayer-NN` that the host
+  attaches lies between the image and the changes. With other layers than those
+  that a machine was made with, it starts without its changes (safe mode).
 * The image of a machine. The upper layer of the disk has the package database
   of that image, so a machine keeps the image that it started with, by
   SHA-256, and gets new packages with `apt`. A new image is for new machines.
