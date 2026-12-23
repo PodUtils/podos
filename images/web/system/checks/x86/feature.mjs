@@ -18,7 +18,8 @@ export async function featureCheck(m) {
         for p in ${packages.join(" ")}; do
             test "$(dpkg-query -W -f='\${db:Status-Status}' "$p")" = installed
         done
-        apt-get check && test -z "$(dpkg --audit)"`);
+        apt-get check
+        audit=$(dpkg --audit) && test -z "$audit"`);
     await m.mustOp("stop");
     if (await m.port.exited(90000) !== "halt") throw Error("guest did not halt");
     const cold = await m.again();
@@ -30,24 +31,47 @@ export async function featureCheck(m) {
 export async function checkInstalled(m) {
     const rule = await m.must("cat /proc/sys/fs/binfmt_misc/box64");
     if (!rule.startsWith("enabled\ninterpreter /usr/bin/box64\n")) throw Error(rule);
+    const user = { user: "@USER@" };
+    await m.must(`set -eu
+        cd "@HOME@"
+        mkdir "x86 trial tools"
+        cd "x86 trial tools"
+        cp /mnt/trial/loop-x86_64 /mnt/trial/amd64/usr/bin/{gzip,rar} /mnt/trial/input .
+        cp -R /mnt/trial/linked .`, user);
+    await m.must("umount /mnt/trial && ! mountpoint -q /mnt/trial");
     await m.must(`set -eu -o pipefail
         trap 'echo "x86 check failed on guest shell line $LINENO" >&2' ERR
-        cd "$(mktemp -d)"
-        test "$(id -u)" -ne 0
+        cd "@HOME@/x86 trial tools"
+        test "$(id -u)" -eq @UID@
         code=0
-        /mnt/trial/loop-x86_64 || code=$?
+        ./loop-x86_64 || code=$?
         test "$code" -eq 42
-        /mnt/trial/amd64/usr/bin/gzip -nc /mnt/trial/input >input.gz
-        gzip -dc input.gz | cmp - /mnt/trial/input
-        /mnt/trial/amd64/usr/bin/rar a -idq -ep -m1 input.rar /mnt/trial/input
-        /mnt/trial/amd64/usr/bin/rar p -inul input.rar input | cmp - /mnt/trial/input
+        ./gzip -nc input >input.gz
+        gzip -dc input.gz | cmp - input
+
+        cp gzip 'tool copy'
+        chmod 644 input 'tool copy'
+        touch -d @1000000000 input 'tool copy'
+        export LC_ALL=C TZ=UTC
+        ./rar a -cfg- -idq -ep -m1 -mt1 -ts- sample.rar input 'tool copy'
+        echo "d6d766c9c814cfc42a24f73d6ffcdebab281a4d3c2465c7d33574f7e4b32ec5c  sample.rar" | sha256sum -c --status
+        ./rar p -inul sample.rar input | cmp - input
+        ./rar p -inul sample.rar 'tool copy' | cmp - 'tool copy'
+        head -c 32768 sample.rar >incomplete.rar
         code=0
-        /mnt/trial/linked/probe || code=$?
+        ./rar t -cfg- -idq incomplete.rar >damage.log 2>&1 || code=$?
+        test "$code" -eq 3
+
+        code=0
+        ./linked/probe || code=$?
         test "$code" -eq 42
-        cp /mnt/trial/linked/probe ./probe
+        cp linked/probe .
         code=0
         BOX64_LOG=1 ./probe >diagnostic 2>&1 || code=$?
-        test "$code" -ne 0 && test "$code" -ne 42 || exit 1
-        grep -Fq libtrial.so diagnostic || { cat diagnostic; exit 1; }`, { user: "@USER@" });
-    console.log("pass  Box64 registration and direct execution as the login user (loop, gzip, RAR, private library and missing library)");
+        test "$code" -eq 255
+        grep -Fq libtrial.so diagnostic || { cat diagnostic; exit 1; }
+        code=0
+        BOX64_LD_LIBRARY_PATH=./linked box64 ./probe || code=$?
+        test "$code" -eq 42`, user);
+    console.log("pass  login user, fixture disk unmounted, loop, gzip, native RAR bytes, damaged archive and library recovery");
 }

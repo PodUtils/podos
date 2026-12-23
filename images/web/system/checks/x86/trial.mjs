@@ -63,7 +63,7 @@ async function compare(m) {
                 rm -f /tmp/sample.rar /tmp/output /tmp/timing
                 timeout -k 2 30 ${arm}/time -o /tmp/timing -f '%e %M' ${invocation} >/tmp/output
                 code=$?
-                cat /tmp/timing
+                grep -Ex '[0-9]+[.][0-9]+ [1-9][0-9]*' /tmp/timing || exit 1
                 if [ "$code" -ne ${expected} ]; then head -c 240 /tmp/output; exit 1; fi
                 ${verify[job]}`;
             const r = await m.sh(script, { timeout: 85000 });
@@ -81,8 +81,8 @@ async function compare(m) {
             bad=$?
             echo "with library $good, without library $bad"
             grep -F libtrial.so /tmp/negative | tail -2
-            test "$good" = 42 && test "$bad" != 0 && test "$bad" != 42 &&
-                test "$bad" != 124 && grep -Fq libtrial.so /tmp/negative`, { timeout: 75000 });
+            test "$good" = 42 && test "$bad" = ${["box", "interpreter"].includes(name) ? 255 : 127} &&
+                grep -Fq libtrial.so /tmp/negative`, { timeout: 75000 });
         console.log(JSON.stringify({ name, job: "private library", pass: r.ok, out: r.out, err: r.err }));
         if (!r.ok) failed = true;
     }

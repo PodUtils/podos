@@ -3,7 +3,9 @@
 The optional `x86` feature installs Debian Box64 and the x86-64 C and C++
 runtime libraries. Use it for a Linux command-line tool that has no arm64
 build. For example, the x86-64 RAR 7.11 tool created an archive in the browser.
-It extracted the original bytes as the normal login user.
+As the normal login user it produced the same 55,737 archive bytes as native
+x86-64 RAR for two test files. It extracted both files and returned checksum
+error 3 for a truncated archive.
 
 ## Run a program
 
@@ -27,7 +29,8 @@ distribution. For a private library directory, use
 `BOX64_LD_LIBRARY_PATH=./lib box64 ./tool`. In the test, a program loaded its
 library from the directory of the executable. Copying only the executable
 to a new directory made Box64 report the missing library and exit with 255.
-FEX and QEMU reported the same library and exited with 127.
+FEX and QEMU reported the same library and exited with 127. Supplying the
+library directory to Box64 restored the expected result.
 
 The tests cover Linux command-line programs. AppImage mounting, desktop
 graphics, printer hardware, Windows executables and 32-bit x86 programs
@@ -110,7 +113,8 @@ The following commands use a Node 24 SDK host with the set5 code-pack
 imports and a Chromium binary in `CHROMIUM`. Set `SDK`, `KERNEL`, `IMAGE`
 and `WORK` to the SDK directory, kernel bundle, EROFS image and scratch
 directory. Keep the machine JSON beside the EROFS image. The disk build
-uses Clang, LLD, the Debian package tools, Python 3 and mke2fs.
+uses Clang, LLD, the Debian package tools, Python 3 and mke2fs. The Chromium
+layer check also uses the Node package `playwright-core`.
 
 ```sh
 checks=images/web/system/checks/x86
@@ -121,12 +125,19 @@ for host in node chromium; do
             "$KERNEL" "$IMAGE" "$WORK/trial.ext4" "$mode" || exit 1
     done
 done
-node --experimental-wasm-jspi "$checks/layers.mjs" "$SDK" "$KERNEL" \
-    "$IMAGE" "$WORK/trial.ext4" "$LAYERS/x86.erofs" "$LAYERS/x86.select.erofs"
+for host in node chromium; do
+    node --experimental-wasm-jspi "$checks/layers.mjs" --host "$host" "$SDK" "$KERNEL" \
+        "$IMAGE" "$WORK/trial.ext4" --base || exit 1
+    node --experimental-wasm-jspi "$checks/layers.mjs" --host "$host" "$SDK" "$KERNEL" \
+        "$IMAGE" "$WORK/trial.ext4" "$LAYERS/x86.erofs" "$LAYERS/x86.select.erofs" || exit 1
+done
 ```
 
 Set `LAYERS` to the build output directory. The comparison runs the
 translators explicitly. The feature check installs the recipe with apt,
 shuts down the guest and runs the binaries directly after a cold boot.
 The layer check boots a fresh disk with both EROFS layers. It checks the
-layer IDs, package database, active rule and the same login-user workload.
+layer IDs, package database and active rule. It copies the programs to a
+directory with spaces in the login user's home, then unmounts the test disk.
+The installed libraries must suffice. The base control checks that arm64
+gzip works and the x86-64 executable gets an executable-format error.
