@@ -13,8 +13,14 @@ export default {
 		if (!cfg.packages) throw new Error("this check needs --packages (images/web/system/packages.sh)");
 		const m = await Machine.start(host, { disk: "containers", packages: true, mem: Math.max(cfg.mem, 768) });
 		t.ok("the machine is running", (await m.booted()) === "running");
-		const inst = await m.sh(`${PACKAGES} systemd-container podman crun 2>&1 | tail -5`, { timeout: 900000 });
-		t.ok("apt installs systemd-container, podman and crun", (await m.sh("command -v systemd-nspawn podman crun")).ok, inst.out);
+		const inst = await m.sh(`set -e
+${PACKAGES} systemd-container podman crun
+for program in systemd-nspawn podman crun; do command -v "$program" >/dev/null; done`, { timeout: 900000 });
+		t.ok("apt installs systemd-container, podman and crun", inst.ok, (inst.out + "\n" + inst.err).trim().slice(-900));
+		if (!inst.ok) {
+			await m.kill();
+			return;
+		}
 		await m.must(`systemd-run -q --unit=t11-ns -p Delegate=yes systemd-nspawn --quiet --keep-unit --register=yes --machine=t11 --directory=${IMAGE} --volatile=overlay --boot --private-network --console=pipe`);
 		const up = await m.until("machinectl show t11 -p State --value | grep -qx running && systemctl -M t11 is-system-running 2>/dev/null | grep -E 'running|degraded'", 240000);
 		const state = await m.sh("systemctl -M t11 is-system-running; systemctl -M t11 --failed --no-legend --plain");
