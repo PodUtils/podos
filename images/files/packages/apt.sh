@@ -41,6 +41,9 @@ tool_install() {
 tool_versions() { dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null; }
 # Not purge: what the user has edited in /etc stays for the next install.
 tool_remove() { repair && { apt --auto-remove remove "$@" || fault remove "$(why)" 1; }; }
+# For the build of the image: its packages, and none of them goes with another one.
+tool_list() { dpkg-query -W -f '${Package}\n'; }
+tool_keep() { tool_list | xargs apt-mark manual >/dev/null; }
 tool_check() {
 	[ -z "$(dpkg --audit 2>&1)" ] || fault audit exit 1
 	run status cat apt-get check || fault depends exit $?

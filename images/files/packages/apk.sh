@@ -24,6 +24,10 @@ why() {
 tool_install() { apk_run add --update-cache "$@" || fault install "$(why)" 1; }
 tool_versions() { for p; do apk list --installed "$p" 2>/dev/null | awk -v p="$p" '{ v = substr($1, length(p) + 2); print p "=" v }'; done; }
 tool_remove() { apk_run del "$@" || fault remove "$(why)" 1; }
+# For the build of the image. /etc/apk/world has what the image wants, so apk
+# keeps it and what it needs.
+tool_list() { apk info; }
+tool_keep() { :; }
 tool_check() {
 	# Without the indexes of the repositories, which take 4 s to read.
 	run status cat apk --repositories-file /dev/null --no-network add --simulate || fault depends exit $?

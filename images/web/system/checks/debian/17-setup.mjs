@@ -30,6 +30,9 @@ export default {
 		t.ok("try: a program of the user starts, and one that fails is a fault", (await say("try true")).ok && !(await say("try false")).ok);
 		const gone = await say("remove cron");
 		t.ok("remove: the package is gone", gone.ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok, JSON.stringify(gone).slice(0, 400));
+		const own = await say("remove bash nano");
+		t.ok("remove: a package of the image stays, and the result names it", own.ok && own.kept?.join() === "bash,nano" && (await m.sh("dpkg-query -W -f '\${db:Status-Status}' nano")).out === "installed", JSON.stringify(own).slice(0, 400));
+		t.ok("no package of the image goes with another one", (await m.sh("apt-get -s autoremove | grep -c ^Remv")).out === "0", (await m.sh("apt-get -s autoremove")).out.slice(-400));
 		await m.kill();
 	},
 };
