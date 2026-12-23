@@ -19,7 +19,7 @@ data in `/data/lib/user-containers/docker`.
 
 ## Offline system check
 
-Use the kernel bundle, the Debian image, its machine JSON and a matching SDK.
+Use the kernel bundle, a Debian or Ubuntu image, its machine JSON and a matching SDK.
 The SDK for a kernel with code packs must implement its pack imports.
 Set `SRC`, `BUNDLE`, and `IMAGE` to those inputs. Node 24, curl, skopeo,
 dpkg-scanpackages and mkfs.ext4 must be available on the build host.
@@ -39,8 +39,9 @@ Set `CHROMIUM` to the browser executable and replace the last argument with
 applies the feature hook in a fresh guest. Use the release image builder for
 the EROFS selection. The offline check does not build that selection.
 
-The fixture builder uses the apt package versions and SHA-256 values from
-the image. It copies three arm64 images by manifest digest. The guest loads
+The fixture builder uses the package list for the selected system. It reads
+apt versions and SHA-256 values from that image. If the current mirror no
+longer has a package, it checks the distribution archive for the same file. It copies three arm64 images by manifest digest. The guest loads
 the archives from a read-only disk. The check runs hello-world, builds a new
 nginx page, and reads the page on a published port. It matches the guest PID
 of a sleeping container to the job list and checks that it leaves after stop.

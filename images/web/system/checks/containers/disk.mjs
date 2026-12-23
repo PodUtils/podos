@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Build the offline fixture disk from the package indexes in the Debian image.
+// Build the offline fixture disk from the package indexes in the guest image.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, truncateSync } from "node:fs";
@@ -20,18 +20,20 @@ mkdirSync(files);
 let host;
 try {
 	const machine = JSON.parse(readFileSync(image.replace(/\.erofs$/, ".json"), "utf8"));
+	const system = machine.root.name;
+	if (!["debian", "ubuntu"].includes(system)) throw new Error("expected a Debian or Ubuntu image");
+	const catalog = JSON.parse(readFileSync(path.join(here, "../../../../systems", system, "features.json"), "utf8"));
 	host = await nodeHost({ src: path.resolve(src), bundle, image: path.resolve(image), imageSha256: machine.root.sha256,
 		machine, cmdline: machine.cmdline, cpus: 1, mem: 768, workdir: dir });
 	host.machine = machine;
 	const m = await Machine.start(host, { disk: "resolver" });
 	await m.mustOp("ready");
-	const packages = ["containers", "docker"].flatMap((id) =>
-		readFileSync(path.join(here, "../../../../systems/features", id, "packages.debian"), "utf8").trim().split(/\s+/));
+	const packages = [...new Set([...catalog.containers.packages, ...catalog.docker.packages])];
 	const plan = await m.must(`apt-get -qq --print-uris -y --no-install-recommends -o Acquire::ForceHash=SHA256 install ${packages.join(" ")}`);
 	await m.kill();
 	for (const line of plan.split("\n")) {
 		if (!line.startsWith("'")) continue;
-		const row = /^'(https?:\/\/deb\.debian\.org\/[^']+)' ([^ /]+\.deb) (\d+) SHA256:([a-f0-9]{64})$/.exec(line);
+		const row = /^'(https?:\/\/(?:deb\.debian\.org|ports\.ubuntu\.com)\/[^']+)' ([^ /]+\.deb) (\d+) SHA256:([a-f0-9]{64})$/.exec(line);
 		if (!row) throw new Error("unexpected apt download record");
 		const [, uri, escaped, size, expected] = row;
 		const name = decodeURIComponent(escaped);
@@ -41,12 +43,18 @@ try {
 		try {
 			execFileSync("curl", [...curl, uri.replace(/^http:/, "https:"), "-o", dest]);
 		} catch {
-			const [pkg, version, arch] = name.slice(0, -4).split("_");
-			const address = `https://snapshot.debian.org/mr/binary/${encodeURIComponent(pkg)}/${encodeURIComponent(version)}/binfiles`;
-			const hits = JSON.parse(execFileSync("curl", [...curl, address])).result;
-			const hit = hits.find((entry) => entry.architecture === arch);
-			if (!hit || !/^[a-f0-9]{40}$/.test(hit.hash)) throw new Error(`archive has no ${name}`);
-			execFileSync("curl", [...curl, "https://snapshot.debian.org/file/" + hit.hash, "-o", dest]);
+			let archive;
+			if (system === "ubuntu") {
+				archive = "https://launchpad.net/ubuntu/+archive/primary/+files/" + new URL(uri).pathname.split("/").at(-1);
+			} else {
+				const [pkg, version, arch] = name.slice(0, -4).split("_");
+				const address = `https://snapshot.debian.org/mr/binary/${encodeURIComponent(pkg)}/${encodeURIComponent(version)}/binfiles`;
+				const hits = JSON.parse(execFileSync("curl", [...curl, address])).result;
+				const hit = hits.find((entry) => entry.architecture === arch);
+				if (!hit || !/^[a-f0-9]{40}$/.test(hit.hash)) throw new Error(`archive has no ${name}`);
+				archive = "https://snapshot.debian.org/file/" + hit.hash;
+			}
+			execFileSync("curl", [...curl, archive, "-o", dest]);
 		}
 		const hash = createHash("sha256");
 		for await (const chunk of createReadStream(dest)) hash.update(chunk);
