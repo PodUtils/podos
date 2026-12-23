@@ -5,7 +5,8 @@
 # the package managers (images/files/packages/TOOL.sh).
 #
 #   guest-packages install NAME...   install packages, or finish what a cut left
-#   guest-packages remove NAME...    remove them, and what only they needed
+#   guest-packages remove NAME...    remove them, and what only they needed. A
+#                                    package of the image stays: "kept":["git"]
 #   guest-packages check             the home can be written, and all packages are whole
 #   guest-packages try COMMAND...    run a program as the user of the console: does it start?
 #
@@ -123,7 +124,15 @@ install)
 	;;
 remove)
 	names "$@"
-	tool_remove "$@"
+	# The build of the image wrote this list (images/hooks/guest.sh).
+	rest='' kept=''
+	for p; do
+		if grep -qxF "${p%%:*}" /usr/lib/podos/image-packages 2>/dev/null; then kept="$kept${kept:+,}\"$p\""; else rest="$rest $p"; fi
+	done
+	# names() lets no character through that the shell would expand.
+	# shellcheck disable=SC2086
+	[ -z "$rest" ] || tool_remove $rest
+	more=",\"kept\":[$kept]"
 	sync
 	;;
 check)

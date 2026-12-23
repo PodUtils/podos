@@ -40,4 +40,7 @@ tool_install() {
 tool_versions() { pacman -Q "$@" 2>/dev/null | tr ' ' '='; }
 # Not -n: what the user has edited in /etc stays, as NAME.pacsave.
 tool_remove() { pac -Rs "$@" || fault remove "$(why)" 1; }
+# For the build of the image: its packages, and none of them goes with another one.
+tool_list() { pacman -Qq; }
+tool_keep() { tool_list | xargs pacman -D --asexplicit >/dev/null; }
 tool_check() { run status cat pacman -Dk || fault depends exit $?; }

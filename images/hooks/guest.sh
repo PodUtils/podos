@@ -77,6 +77,9 @@ units)
 	# upgrade asks about each edit there.
 	printf '\n%s\n%s\n' '# help with no word shows the first steps.' \
 		'[ ! -r /usr/share/podos/help.sh ] || . /usr/share/podos/help.sh' >>"$root/home/$WEB_USER/.bashrc"
+	# The packages of the image, which `guest remove` leaves alone.
+	in_root sh -c '. /usr/lib/podos/packages-tool && tool_keep && tool_list' | LC_ALL=C sort -u >"$root/usr/lib/podos/image-packages"
+	[ -s "$root/usr/lib/podos/image-packages" ] || die "the package tool names no package"
 	# The units of the image: another one is of the user (guest serve, line j).
 	(cd "$root" && ls usr/lib/systemd/system etc/systemd/system) | grep '\.service$' | LC_ALL=C sort -u >"$root/usr/lib/podos/image-units"
 	# First what is on, then what is off: Also= of networkd turns other units on.
