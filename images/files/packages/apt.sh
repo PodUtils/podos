@@ -25,17 +25,26 @@ why() {
 # A cut can leave packages that are unpacked and not set up, and one whose files
 # dpkg was replacing just then ("reinstreq"). Only a new unpacking heals that
 # one, and until then apt refuses everything. dpkg goes first: with its journal
-# in /var/lib/dpkg/updates apt does nothing. Without a cut this does nothing.
+# in /var/lib/dpkg/updates apt does nothing. `apt -f install` with no name
+# unpacks a torn package again and brings what it needs; with a name apt
+# refuses while something that it needs is not there. Without a cut this does
+# nothing.
 configure() { run status cat dpkg --force-confold --force-confdef --configure -a; }
+torn() { dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' 2>/dev/null | sed -n 's/^reinstreq //p'; }
+broken() { [ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ]; }
 repair() {
-	[ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] || return 0
+	broken || return 0
 	configure
-	torn=$(dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' 2>/dev/null | sed -n 's/^reinstreq //p')
-	# shellcheck disable=SC2086 # names of packages
-	[ -z "$torn" ] || apt --reinstall install $torn ||
-		{ run status cat apt-get update && apt --reinstall install $torn; } ||
-		{ rc=$?; fault repair "$(why)" $rc; return 1; }
-	configure || apt -f install || { rc=$?; fault repair "$(why)" $rc; return 1; }
+	if [ -n "$(torn)" ]; then
+		# The lists of the image can be older than the archive.
+		apt -f install || { run status cat apt-get update && apt -f install; }
+		# shellcheck disable=SC2046 # names of packages
+		[ -z "$(torn)" ] || apt --reinstall install $(torn)
+	fi
+	configure || apt -f install
+	broken || return 0
+	fault repair "$(why)" 1
+	return 1
 }
 tool_install() {
 	repair || return

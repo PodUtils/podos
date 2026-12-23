@@ -9,7 +9,10 @@ export default {
 		t.ok("MemoryMax=64M: a program that takes 200 MiB is killed (oom-kill)", mem.out.includes("oom-kill") && !mem.out.includes("209715200"), mem.out + mem.err);
 		const small = await m.sh(`systemd-run -q --wait --pipe -p MemoryMax=64M python3 -I -c 'b=bytearray(20<<20); print(len(b))'`);
 		t.ok("MemoryMax=64M: a program that takes 20 MiB runs", small.out === "20971520", small.err);
-		t.ok("zswap is off, and there is swap on zram", (await m.must("cat /sys/module/zswap/parameters/enabled; swapon --show=NAME --noheadings")) === "N\n/dev/zram0");
+		// One device for each GiB: half of the memory, whatever the size of the machine.
+		const zram = await m.must("cat /sys/module/zswap/parameters/enabled; awk '/^MemTotal/ { print $2 }' /proc/meminfo; swapon --show=NAME,SIZE --bytes --noheadings");
+		const [zswap, total, ...swaps] = zram.split("\n"), part = swaps.reduce((n, l) => n + Number(l.trim().split(/\s+/)[1]), 0) / 1024 / Number(total);
+		t.ok("zswap is off, and all swap is zram, half as large as the memory", zswap === "N" && swaps.length > 0 && swaps.every((l) => l.startsWith("/dev/zram")) && part > 0.45 && part < 0.55, `${part} ${zram}`);
 		const swap = await m.sh(`systemd-run -q --wait --pipe -p MemoryMax=64M python3 -I -c 'b=bytearray(b"x")*(120<<20); print(len(b), sum(b[::4096]))'; swapon --show=NAME,SIZE,USED --noheadings`, { timeout: 180000 });
 		t.ok("MemoryMax=64M with swap: a program that takes 120 MiB is swapped and ends by itself", swap.out.startsWith("125829120 3686400"), swap.out + swap.err);
 		const quota = await m.sh(`s=$(date +%s%N); systemd-run -q --wait -p CPUQuota=20% --unit=t6-cpu -p RemainAfterExit=no sh -c 'timeout 6 sh -c "while :; do :; done"; cat /sys/fs/cgroup/system.slice/t6-cpu.service/cpu.stat >/run/t6-cpu'; e=$(date +%s%N)
