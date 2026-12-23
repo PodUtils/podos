@@ -308,7 +308,7 @@ resume)
 		step names timeout 5 resolvectl flush-caches
 	fi
 	if [ $link = new ]; then
-		if ended=$(timeout 10 /usr/lib/podos/guest-links 2>>$log); then more=",\"ended\":$ended"; else fault links exit 1; fi
+		if ended=$(timeout 10 /usr/lib/podos/guest-links 2>>$log); then more=",\"ended\":$ended"; else faults="$faults${faults:+,}{\"step\":\"links\",\"code\":\"exit\",\"exit\":1}"; fi
 	fi
 	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
