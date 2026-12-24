@@ -2,7 +2,8 @@
 # One VM as an ordinary process of this host, for the tests of vm/. Sourced,
 # with $w (its directory), $kernel and $passt set. VM_WRAP: a program that
 # starts the kernel (kernels/linux/boot/noperso.c). VM_ENV: its environment; by
-# default the C library registers no rseq area (vm/README.md, "Use").
+# default the C library registers no rseq area (vm/README.md, "Use"). VM_SEED:
+# the word that names the seed. VM_PASST: more options for passt.
 # shellcheck shell=bash disable=SC2154,SC2034 # The tests set and read these.
 cpus=${VM_CPUS:-$(($(nproc) > 4 ? 4 : $(nproc)))}
 what=${what:-vm check}
@@ -34,17 +35,23 @@ machine() {
 # start: one life of the machine from $w/disk; $vm is the kernel.
 start() {
 	rm -f "$w/run/net.sock" "$w/seed/rw/alive" "$w/seed/rw/end"
-	"${as[@]}" "$w/passt" -f -q -s "$w/run/net.sock" --seqpacket --no-namespaces --fence -4 -a 192.168.127.2 -n 255.255.255.0 \
-		-g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t "127.0.0.1/$port:22" >>"$w/passt.log" 2>&1 &
+	# shellcheck disable=SC2086 # VM_PASST is a list of words.
+	"${as[@]}" "$w/passt" -f -q -s "$w/run/net.sock" --seqpacket --no-namespaces --fence -a 192.168.127.2 -n 255.255.255.0 \
+		-g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t "127.0.0.1/$port:22" ${VM_PASST:--4} >>"$w/passt.log" 2>&1 &
 	net=$! pids+=("$!")
 	for _ in $(seq 100); do [ -S "$w/run/net.sock" ] && break; sleep 0.05; done
 	[ -S "$w/run/net.sock" ] || { cat "$w/passt.log" >&2; die "passt gave no socket"; }
 	# shellcheck disable=SC2086 # VM_WORDS is a list of words.
 	(cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_ENV-GLIBC_TUNABLES=glibc.pthread.rseq=0} ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
 		"ubd0=$w/disk" root=/dev/ubda rw rootflags=noinit_itable "uml_dir=$w/run" umid=vm con0=null,fd:1 con=null \
-		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs=$w" podos.hostseed=/seed ${VM_WORDS:-}) \
+		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs=$w" "${VM_SEED:-podos.hostseed}=/seed" ${VM_WORDS:-}) \
 		>>"$w/console" 2>&1 </dev/null &
 	vm=$! pids+=("$!")
+	login
+}
+
+# login: wait until the machine lets us in.
+login() {
 	local t=$SECONDS
 	until g true 2>/dev/null; do
 		[ -d "/proc/$vm" ] || die "the kernel ended before the login worked"

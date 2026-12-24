@@ -2,6 +2,7 @@
 Description=Tell the host that this machine runs (it can restart one that hangs)
 After=podos-vm-seed.service
 ConditionKernelCommandLine=|podos.hostseed
+ConditionKernelCommandLine=|podos-vm.seed
 ConditionKernelCommandLine=|colab.seed
 
 [Service]

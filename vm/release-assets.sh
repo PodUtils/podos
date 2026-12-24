@@ -5,6 +5,8 @@
 #
 #   vm/release-assets.sh IN OUT
 #
+# IMAGE_RUN (environment): the run of vm.yml that made the image, when it was
+# not this one. The notes name it.
 # Exit codes: 0 done, 1 an input is missing or two copies differ, 64 usage.
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 IN OUT" >&2; exit 64; }
@@ -42,6 +44,7 @@ done
 		echo
 		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
 	fi
+	[ -z "${IMAGE_RUN:-}" ] || printf '\nThe image comes from run %s of vm.yml: \`vm/image/\` is the same there and here.\n' "$IMAGE_RUN"
 	echo
 	echo '```text'
 	cat "$out/SHA256SUMS"
