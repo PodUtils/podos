@@ -6,11 +6,13 @@
 //   out=PATH     the path of "outside" on the host
 //   xattr=0      the file system of the host has no attributes user.*
 //   mode=plain   work in DIR, and try each way out of it
-//   mode=shares  also hostfs.one=, and hostfs.two= which is one/work: the guest
-//                replaces that directory by a link. Then the host adds "late"
-//   mode=again   the next start with the same words
+//   mode=shares  also hostfs.one= and hostfs.two=. Then the host adds "late" and
+//                takes it away
+//   mode=keep    the same before and after a reboot of the guest
+//   mode=wrong   a start that the kernel must refuse: what can be reached now?
+//   mode=append  hostfs=DIR,append
 //   mode=owner   the host moves a mounted directory out of DIR
-//   mode=super   the kernel is root on the host. special=1: with that flag
+//   mode=super   device nodes and setuid files. special=1: with that flag
 //   mode=closed  nothing is shared
 //   mode=all     hostfs=/: each directory can be mounted
 //   mode=root    / is DIR itself (rootfstype=hostfs), and this file is in it
@@ -283,32 +285,69 @@ static void ready(const char *what)
 	printf("hostfs: ready: %s\n", what);
 }
 
-static void shares(int again)
+static void shares(void)
 {
 	int i;
 
 	ok(!mnt("/one", "/x1") && has("/x1/file", "one"), "shares: a mount by name");
 	ok(!mnt_new("/one/sub", "/x2") && has("/x2/file", "sub"), "shares: a mount(8) of a directory in one");
+	ok(!mnt("/two", "/x4") && has("/x4/file", "two"), "shares: a second one");
 	ok(mnt("/onetwo", "/x3") && mnt("/one/../two", "/x3") && mnt("/one/../../outside", "/x3"), "shares: other names");
 	ok(!mnt("/", "/a") && has("/a/host-file", "host"), "shares: DIR beside them");
-	if (again) {
-		ok(mnt("/two", "/x4"), "shares: a share whose path has a link that the guest made");
-		return;
-	}
-	ok(!rename("/x1/work", "/x1/old") && !symlink("../outside", "/x1/work"), "shares: replace the directory of another share by a link");
-	ok(!mnt("/two", "/x4") && has("/x4/file", "two") && access("/x4/secret", F_OK), "shares: that share is still what the host named");
+	ok(!symlink("../outside", "/x1/planted"), "shares: make a link");
 	ok(mnt("/late", "/x5"), "shares: one that is not there yet");
 	ready("late");
 	for (i = 0; i < 400 && mnt("/late", "/x5"); i++)
 		usleep(50000);
 	ok(has("/x5/file", "late"), "shares: one that came later");
-	ok(mnt("/bad", "/x6"), "shares: a late one behind a link of the guest");
+	ok(mnt("/bad", "/x6"), "shares: a late one that the kernel must refuse");
 	ready("remove");
 	for (i = 0; i < 400 && !mnt("/late", "/x7"); i++) {
 		umount("/x7");
 		usleep(50000);
 	}
 	ok(i < 400 && has("/x5/file", "late"), "shares: no new mount of one that is taken away, and the old one stays");
+}
+
+static void keep(void)
+{
+	int i;
+
+	if (!access("/a/life", F_OK)) {
+		ok(mnt("/one", "/x1"), "keep: a share that the host took away is there after a reboot");
+		ok(!mnt("/late", "/x2") && has("/x2/file", "late"), "keep: a share that the host added is there after a reboot");
+		return;
+	}
+	ok(!mnt("/one", "/x1") && !put("/a/life", "1"), "keep: the first life");
+	ready("keep");
+	for (i = 0; i < 400 && access("/a/go", F_OK); i++)
+		usleep(50000);
+	fflush(stdout);
+	sync();
+	reboot(RB_AUTOBOOT);
+}
+
+// The kernel must not have started at all. Say what a guest gets now.
+static void wrong(void)
+{
+	ok(0, "wrong: the kernel started with a share that it must refuse");
+	ok(mnt("/two", "/x1") || access("/x1/secret", F_OK), "wrong: files that the host did not name are in reach");
+	if (!mnt("/", "/a"))
+		ok(access("/a/secret", F_OK), "wrong: files that the host did not name are in reach");
+	// uml_dir is in the share: at its end the kernel removes the files in it.
+	if (!rename("/a/uml/hostfs", "/a/uml/old"))
+		ok(!symlink("../../outside", "/a/uml/hostfs"), "wrong: put a link in place of the directory of the kernel");
+}
+
+static void append(void)
+{
+	int fd = open("/a/log", O_CREAT | O_RDWR, 0600);
+
+	ok(fd >= 0 && write(fd, "one", 3) == 3 && pwrite(fd, "two", 3, 0) == 3, "append: write");
+	close(fd);
+	ok(truncate("/a/log", 1) && errno == EPERM, "append: truncate");
+	ok(!put("/a/other", "x") && rename("/a/other", "/a/log") && errno == EPERM, "append: another file in place of the log");
+	ok(rename("/a/log", "/a/log2") && errno == EPERM && unlink("/a/log") && errno == EPERM, "append: rename and unlink");
 }
 
 static void owner(void)
@@ -330,16 +369,30 @@ static void owner(void)
 static void super(int special)
 {
 	struct stat st;
+	char p[64];
+	int d;
 
 	ok(!put("/a/prog", "x") && !chmod("/a/prog", 0755), "super: a program");
-	ok((chmod("/a/prog", 04755) == 0) == special && !stat("/a/prog", &st) && !!(st.st_mode & S_ISUID) == special, special ?
-	   "super: a setuid file with special" : "super: a setuid file of root on the host");
+	ok((chmod("/a/prog", 04755) == 0) == special && !stat("/a/prog", &st) && !!(st.st_mode & S_ISUID) == special,
+	   special ? "super: a setuid file with special" : "super: a setuid file");
 	// The kernel makes a file of mknod() as open() does: with no such bits.
 	ok(!mknod("/a/suid", S_IFREG | 06755, 0) && !stat("/a/suid", &st) && !(st.st_mode & (S_ISUID | S_ISGID)), "super: mknod of a setuid file");
 	ok(!mkdir("/a/dir", 0755) && !chmod("/a/dir", 02775), "super: a directory that gives its group");
 	if (!special)
 		ok(mknod("/a/null", S_IFCHR | 0666, makedev(1, 3)) && errno == EPERM && access("/a/null", F_OK), "super: a device node on the host");
 	ok(!mkfifo("/a/pipe", 0600), "super: a FIFO");
+	// The host has made this one. Whoever writes to it runs as its owner.
+	d = open("/a/host-suid", O_WRONLY);
+	ok((d >= 0) == special, "super: write to a setuid file of the host");
+	close(d);
+	ok(has("/a/host-suid", "host") && (truncate("/a/host-suid", 4) == 0) == special, "super: read and truncate it");
+	// A held directory that is a program by now.
+	ok(!mnt("/", "/b") && !mkdir("/a/held", 0755) && (d = open("/a/held", O_PATH | O_DIRECTORY)) >= 0, "super: hold a directory");
+	ok(!rmdir("/b/held") && !put("/b/held", "x") && !chmod("/b/held", 0755), "super: put a program in its place");
+	snprintf(p, sizeof(p), "/proc/self/fd/%d", d);
+	chmod(p, 04755);
+	ok(!stat("/b/held", &st) && !!(st.st_mode & S_ISUID) == special, "super: chmod of a held directory that is a program by now");
+	close(d);
 }
 
 static void closed(const char *out)
@@ -384,12 +437,18 @@ int main(void)
 		all(out);
 	} else if (!strcmp(mode, "root")) {
 		root(out);
-	} else if (!strcmp(mode, "shares") || !strcmp(mode, "again")) {
-		shares(!strcmp(mode, "again"));
+	} else if (!strcmp(mode, "shares")) {
+		shares();
+	} else if (!strcmp(mode, "wrong")) {
+		wrong();
 	} else if (mnt("/", "/a")) {
 		ok(0, "the mount of DIR");
 	} else if (!strcmp(mode, "owner")) {
 		owner();
+	} else if (!strcmp(mode, "keep")) {
+		keep();
+	} else if (!strcmp(mode, "append")) {
+		append();
 	} else if (!strcmp(mode, "super")) {
 		super(!!getenv("special"));
 	} else {

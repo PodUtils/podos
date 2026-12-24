@@ -8,10 +8,13 @@
 #
 # NAME is a label for the lines. The WORDs go to the kernel. The boots:
 #   plain, walk   hostfs=DIR, on a host with openat2() and on one without it
-#   shares        hostfs.NAME=, shares in each other, and mconsole
-#   again         the next start, after the guest has put a link in a path
+#   wrong         shares with which the kernel must not start
+#   shares        hostfs.NAME=, and mconsole
+#   keep          what mconsole changed holds after a reboot of the guest
+#   append        hostfs=DIR,append
 #   owner         the host moves a mounted directory out of DIR
-#   super         the kernel runs as root on the host (needs root or sudo)
+#   super         device nodes and setuid files, also with a kernel that is root
+#                 on the host (needs root or sudo)
 #   closed, all   no hostfs= at all, and hostfs=/
 #   root          DIR as the root file system, and the same with no hostfs=
 # HOSTFS_ROOT=require makes a missing root a failure.
@@ -33,10 +36,10 @@ w="$d/w" words=("$@")
 
 # fresh: new directories. outside: what a guest must not see or change, as text.
 fresh() {
-	rm -rf "$w" && mkdir -p "$w/share" "$w/outside/dir" "$w/one/work" "$w/one/sub" "$w/late"
+	rm -rf "$w" && mkdir -p "$w/share" "$w/outside/dir" "$w/one/sub" "$w/two" "$w/late"
 	printf secret >"$w/outside/secret" && printf secret2 >"$w/outside/secret2" && printf victim >"$w/outside/victim"
-	printf host >"$w/share/host-file" && ln -s ../outside "$w/share/up.host" && ln -s share "$w/share-link"
-	printf one >"$w/one/file" && printf two >"$w/one/work/file" && printf sub >"$w/one/sub/file" && printf late >"$w/late/file"
+	printf host >"$w/share/host-file" && ln -s ../outside "$w/share/up.host" && ln -s outside "$w/planted"
+	printf one >"$w/one/file" && printf two >"$w/two/file" && printf sub >"$w/one/sub/file" && printf late >"$w/late/file"
 	x=1
 	python3 -I -c 'import os, sys; os.setxattr(sys.argv[1], "user.host", b"host")' "$w/share/host-file" 2>/dev/null || x=0
 }
@@ -49,10 +52,25 @@ start() { # start LABEL WORDS...: one guest, in the background
 		con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=hostfs panic=-1 </dev/null >"$log" 2>&1 &
 	kernel=$!
 }
+# refused TEXT WORDS...: the kernel does not start, and says why.
+refused() {
+	local rc=0 why="$1"
+	start wrong "$initrd" "${@:2}"
+	wait "$kernel" || rc=$?
+	kernel=""
+	[ "$(outside)" = "$before" ] || { diff <(echo "$before") <(outside) >&2 || true; fail "wrong: the guest changed files that are not shared: ${*:2}"; }
+	{ [ "$rc" != 0 ] && grep -aqF "$why" "$log" && ! grep -aq 'PODOS-BOOT' "$log"; } && return 0
+	grep -a '^hostfs: ' "$log" >&2 || tail -n 5 "$log" | cut -c1-200 >&2
+	fail "wrong: the kernel started, or did not say '$why': ${*:2}"
+}
 ends() { # ends LABEL: the guest has passed, and outside is as before
 	local rc=0
 	wait "$kernel" || rc=$?
 	kernel=""
+	if [ "$1:$rc" = keep:10 ]; then
+		echo "boot check $name: hostfs (keep): skipped: this kernel ends at a reboot, and the launcher gives the words again"
+		return 0
+	fi
 	grep -a '^hostfs: ' "$log" | tr -d '\r' | grep -v 'hostfs: ready' | sed "s/^hostfs: /boot check $name: hostfs ($1): /" || true
 	[ "$(outside)" = "$before" ] || { diff <(echo "$before") <(outside) >&2 || true; fail "$1: the guest changed files that are not shared"; }
 	if ! grep -aq 'PODOS-BOOT-OK' "$log" || [ "$rc" != 0 ]; then
@@ -81,7 +99,7 @@ for label in plain walk; do
 	(while [ ! -p "$w/share/last" ]; do sleep 0.1; done; timeout 15 sh -c 'exec 3<"$1" && : >"$2"' sh "$w/share/last" "$d/fifo-$label") 2>/dev/null &
 	reader=$!
 	trap 'kill "$reader" 2>/dev/null || true' EXIT
-	start "$label" "$initrd" "hostfs=$w/share-link"	# DIR itself may be a link
+	start "$label" "$initrd" "hostfs=$w/share"
 	ends "$label"
 	run=()
 	sleep 1
@@ -94,46 +112,85 @@ for label in plain walk; do
 	fi
 done
 
+# What a guest can write to must not decide what a share is at the next start.
 fresh
 before="$(outside)"
-named=("$initrd" "hostfs=$w/share" "hostfs.one=$w/one" "hostfs.two=$w/one/work")
-start shares "${named[@]}"
+for why in "" with; do
+	run=(${why:+"$d/no-openat2"})
+	refused 'symbolic link' "hostfs=$w/planted"
+	refused 'symbolic link' "hostfs.two=$w/planted"
+done
+run=()
+refused 'in another one' "hostfs.one=$w/one" "hostfs.two=$w/one/sub"
+refused 'in another one' "hostfs.two=$w/one/sub" "hostfs=$w/one"
+refused 'in another one' hostfs=/ "hostfs.one=$w/one"
+refused 'cannot open the directory' "hostfs=$w/share" "hostfs.two=$w/none"
+refused 'the flags are' "hostfs=$w/share,links"
+refused 'uml_dir is in this share' "hostfs=$w/share" "uml_dir=$w/share/uml"
+refused 'uml_dir is in this share' "hostfs=$w/share" "uml_dir=$w/share/uml/deep"
+[ ! -e "$w/share/uml" ] || fail "wrong: the kernel made its directory in a share"
+echo "boot check $name: hostfs (wrong): the kernel refuses to start with 11 wrong sets of shares"
+
+fresh
+before="$(outside)"
+start shares "$initrd" "hostfs=$w/share" "hostfs.one=$w/one" "hostfs.two=$w/two"
 ready late
 mconsole "config hostfs.late=$w/late" >/dev/null || fail "shares: mconsole refuses a new share"
-! mconsole "config hostfs.bad=$w/one/work" >"$d/answer" || fail "shares: mconsole takes a path with a link of the guest"
-! mconsole "config hostfs.one=$w/late" >"$d/answer" || fail "shares: mconsole replaces a share"
+for bad in "bad=$w/one/planted" "bad=$w/one/sub" "bad=$w" "bad=$w/none" "bad=/" "bad=$d/uml/hostfs" "one=$w/tmp"; do
+	! mconsole "config hostfs.$bad" >"$d/answer" || fail "shares: mconsole takes hostfs.$bad"
+done
 ready remove
 mconsole "remove hostfs.late" >/dev/null || fail "shares: mconsole does not take a share away"
 ends shares
-start again "${named[@]}"
-ends again
-grep -aq 'hostfs.two: cannot open the directory: .*symbolic link' "$log" || fail "again: no line in the kernel log about the share with a link in its path"
+
+fresh
+before="$(outside)"
+start keep "$initrd" "hostfs=$w/share" "hostfs.one=$w/one"
+ready keep
+mconsole "remove hostfs.one" >/dev/null && mconsole "config hostfs.late=$w/late" >/dev/null || fail "keep: mconsole"
+: >"$w/share/go"
+ends keep
+
+fresh
+before="$(outside)"
+start append "$initrd" "hostfs=$w/share,append"
+ends append
+[ "$(cat "$w/share/log")" = onetwo ] || fail "append: the log has '$(cat "$w/share/log")'"
 
 fresh
 before="$(outside)"
 start owner "$initrd" "hostfs=$w/share" hostfs_owner=1000
 ready move
 mv "$w/share/sub" "$w/away"
+# At its end the kernel removes the files of its own directory, and no others.
+mv "$d/uml/hostfs" "$d/uml/old" && ln -s "$w/outside" "$d/uml/hostfs"
 ends owner
+rm -rf "$d/uml"
 [ ! -e "$w/away/after" ] || fail "owner: the guest wrote to a directory that is no longer in DIR"
 
-if [ "$(id -u)" = 0 ]; then root=(); elif sudo -n true 2>/dev/null; then root=(sudo -n); else root=(false); fi
-if [ "${root[0]:-}" != false ]; then
+if [ "$(id -u)" = 0 ]; then root=(env); elif sudo -n true 2>/dev/null; then root=(sudo -n); else root=(); fi
+for as in user root; do
+	if [ "$as" = user ]; then
+		run=()
+	elif [ "${#root[@]}" != 0 ]; then
+		run=("${root[@]}")
+	elif [ "${HOSTFS_ROOT:-}" = require ]; then
+		fail "HOSTFS_ROOT=require, but there is no root and no sudo"
+	else
+		echo "boot check $name: hostfs (super): as root: skipped: not root, and no sudo"
+		continue
+	fi
 	for special in "" ,special; do
 		fresh
 		before="$(outside)"
-		run=("${root[@]}")
+		printf host >"$w/share/host-suid" && chmod 4755 "$w/share/host-suid"
 		start super "$initrd" "hostfs=$w/share$special" ${special:+special=1}
 		ends super
-		run=()
-		[ -z "$(find "$w/share" ! -type l -perm /6000 ! -type d)" ] || [ -n "$special" ] || fail "super: a setuid file is in the share"
-		"${root[@]}" rm -rf "$w" "$d/uml"
+		[ -n "$special" ] || [ "$(cd "$w/share" && "${run[@]}" find . -type f -perm /6000)" = ./host-suid ] || fail "super: a setuid file is in the share"
+		"${run[@]}" rm -rf "$w" "$d/uml"
 	done
-elif [ "${HOSTFS_ROOT:-}" = require ]; then
-	fail "HOSTFS_ROOT=require, but there is no root and no sudo"
-else
-	echo "boot check $name: hostfs (super): skipped: not root, and no sudo"
-fi
+done
+run=()
 
 closed='hostfs: the kernel command line has no hostfs=DIR and no hostfs.NAME=DIR: no directory of the host can be mounted'
 fresh
