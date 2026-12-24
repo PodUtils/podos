@@ -14,7 +14,7 @@ directory to a store, with a tool for backups such as restic.
 1. The directory holds one complete state at each moment: the last save,
    as after a power cut. The journal of ext4 repairs the rest.
 2. A save costs what changed. The machine stands still only while the last
-   changed parts are read, and no longer than 20 s.
+   changed parts are read, and no longer than 20 s, or `--still MS`.
 3. A save that was cut off leaves the state before it. A damaged part is
    found, and a disk made from it cannot start.
 4. It needs no kernel block device, no FUSE, no root and no reflink.
@@ -48,6 +48,12 @@ vm-state restore STATE disk                    # sets the size too: no resize2fs
 * The disk can grow while the machine runs (`kernels/README.md`, patch `0086`).
   The save after that reads the whole disk. A save takes the size that the guest
   knows, not that of the file.
+* `--still MS` limits how long the machine stands still (#64). `save` knows how
+  long a part took in the pass before. When the rest would take longer, or when
+  the time is over, it saves nothing: the state is that of the save before, and
+  the next save copies what this one left. The exit code is 3. Try again with a
+  larger limit, or with none: a machine that is always busy has to be saved some
+  time.
 * One `vm-state` works on a directory at a time. Copy the directory when no
   save runs.
 * A save prints one line for people: the time, what changed, what the directory
@@ -61,6 +67,7 @@ vm-state restore STATE disk                    # sets the size too: no resize2fs
 | 0 | done |
 | 1 | a fault, for example no guest runs with this map |
 | 2 | the state is damaged, or the disk is not the unmodified image |
+| 3 | nothing is saved: the machine would stand still for longer than `--still` |
 | 64 | usage |
 
 ## How it works

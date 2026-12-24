@@ -77,6 +77,11 @@ impl Stopped {
         Ok(s)
     }
 
+    /// The time that they stand still by now.
+    pub fn so_far(&self) -> Duration {
+        self.since.elapsed()
+    }
+
     /// Let them go on. The time that they stood still.
     pub fn go(mut self) -> io::Result<Duration> {
         let t = self.since.elapsed();

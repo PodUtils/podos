@@ -58,6 +58,11 @@ impl Map {
         Ok(v)
     }
 
+    /// Mark these parts again: a save that ends early has not kept them.
+    pub fn put_back(&self, parts: impl IntoIterator<Item = u64>) -> io::Result<()> {
+        parts.into_iter().try_for_each(|i| self.memory.write_all_at(&[1], self.at + i))
+    }
+
     pub fn count(&self) -> io::Result<usize> {
         let mut b = vec![0; self.len];
         self.memory.read_exact_at(&mut b, self.at)?;
