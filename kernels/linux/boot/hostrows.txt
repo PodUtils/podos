@@ -45,7 +45,7 @@ seccomp        | - | seccomp-filter | - | ok | 14:seccomp-filter | ok | 14:secco
 dispatch       | - | syscall-user-dispatch | - | 14:syscall-user-dispatch | ok | ok | ok
 wx-memory      | - | wx-memory | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
 mdwe           | - | mdwe | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
-memfd          | - | memfd | - | ok | ok | ok | ok
+memfd          | - | memfd | - | 14:memfd | ok | ok | ok
 no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
 execveat       | - | execveat | - | ok | 14:execveat | 14:execveat | 14:execveat
 close-range    | - | close-range | - | ok | 14:close-range | ok | 14:close-range

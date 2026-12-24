@@ -60,7 +60,7 @@ form:
 um: host: NEED: what is refused; what to do
 ```
 
-`NEED` is `processes`, `cpu`, `wx-memory`, `memory-file`,
+`NEED` is `processes`, `cpu`, `wx-memory`, `memory-file`, `memfd`,
 `syscall-user-dispatch`, `seccomp-filter`, `ptrace`, `execveat` or `close-range`.
 
 ## The defaults follow the host

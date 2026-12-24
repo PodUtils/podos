@@ -119,10 +119,10 @@ index f8d672d..bed7bca 100644
  
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 new file mode 100644
-index 0000000..766aab3
+index 0000000..74b6201
 --- /dev/null
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,677 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -540,6 +540,23 @@ index 0000000..766aab3
 +		       strerror(errno));
 +}
 +
++/* UML_INPROC keeps the program files in one file with room for all of them (um_image_init()) */
++static int __init need_image_file(void)
++{
++	int fd = memfd_create("um-image", MFD_CLOEXEC), err = errno;
++
++	if (fd < 0)
++		fd = os_exec_tempfile();
++	if (fd >= 0 && !ftruncate(fd, 1LL << 60)) {
++		close(fd);
++		return 0;
++	}
++	if (fd >= 0)
++		close(fd);
++	return refused("memfd_create(): %s, and TMPDIR is on no tmpfs; allow memfd_create(), or give TMPDIR a tmpfs without noexec",
++		       strerror(err));
++}
++
 +static int __init need_close_range(void)
 +{
 +	if (syscall(__NR_close_range, ~0U - 1, ~0U, 0))
@@ -607,6 +624,7 @@ index 0000000..766aab3
 +	{ "cpu", MODE_INPROC, need_cpu },
 +	{ "wx-memory", MODE_ALL, need_wx },
 +	{ "memory-file", MODE_ALL, need_memory_file },
++	{ "memfd", MODE_INPROC, need_image_file },
 +	{ "syscall-user-dispatch", MODE_INPROC, need_dispatch },
 +	{ "seccomp-filter", MODE_STUB_FILTER, need_seccomp },
 +	{ "ptrace", MODE_PTRACE, need_ptrace },
