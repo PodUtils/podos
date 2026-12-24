@@ -10,9 +10,10 @@ programs use it.
 - The full way out loads the base last.
 - The way in from a rewritten system call cannot look at %gs. The stubs jump
   through a pointer in memory: a host process whose program has a base gets a
-  private copy of that page, and there the pointer leads to an instruction
-  that traps. A system call of such a program costs what one costs that is not
-  rewritten, about 1.3 us. For all others nothing changes.
+  private copy of that page, and there the pointer leads to code
+  that goes back to the syscall instruction, which traps. A system call of such
+  a program costs what one costs that is not rewritten, about 1.3 us. For all
+  others nothing changes.
 
 A program that writes the base with the instruction wrgsbase and never calls
 arch_prctl() is not covered: the auxiliary vector of the guest does not offer
@@ -21,15 +22,15 @@ the instruction.
 Reproducer: the check "segbase" (kernels/linux/boot/segbase.c).
 ---
  arch/um/include/asm/inproc.h |  5 +++-
- arch/um/inproc/entry.S       | 11 ++++++++-
+ arch/um/inproc/entry.S       | 24 ++++++++++++++++++-
  arch/um/inproc/host.c        |  6 ++++-
  arch/um/inproc/patch.c       | 43 ++++++++++++++++++++++++++++++++--
  arch/um/inproc/trap.c        | 56 +++++++++++++++++++++++++++++++++++++++-----
  arch/x86/um/syscalls_64.c    | 16 +++----------
- 6 files changed, 113 insertions(+), 24 deletions(-)
+ 6 files changed, 126 insertions(+), 24 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 4ae3efd..62638d3 100644
+index 4ae3efd..6b96e85 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -135,6 +135,7 @@ struct um_hproc {
@@ -54,12 +55,12 @@ index 4ae3efd..62638d3 100644
  
  /* entry.S */
 -extern char um_crit_start[], um_crit_end[], um_exit_again[], um_entry_start[], um_entry_end[];
-+extern char um_crit_start[], um_crit_end[], um_exit_again[], um_entry_start[], um_entry_end[], um_entry_gs[];
++extern char um_crit_start[], um_crit_end[], um_exit_again[], um_entry_start[], um_entry_end[], um_entry_gs[], um_entry_gs_end[];
  extern char __binary_start[], _end[];
  
  #endif /* !__ASSEMBLER__ */
 diff --git a/arch/um/inproc/entry.S b/arch/um/inproc/entry.S
-index b6fbcd8..03047e7 100644
+index b6fbcd8..d455254 100644
 --- a/arch/um/inproc/entry.S
 +++ b/arch/um/inproc/entry.S
 @@ -100,7 +100,11 @@ SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
@@ -75,12 +76,25 @@ index b6fbcd8..03047e7 100644
  	popq	%r14
  	popq	%r13
  	popq	%r12
-@@ -145,6 +149,11 @@ SYM_INNER_LABEL(um_exit_again, SYM_L_GLOBAL)
+@@ -145,6 +149,24 @@ SYM_INNER_LABEL(um_exit_again, SYM_L_GLOBAL)
  	jmp	um_exit_full
  SYM_CODE_END(um_entry_start)
  
-+/* The way in for a program with a base of %gs (um_gs_begin()): the handler of the signal finds the guest CPU by its stack */
++/*
++ * The way in for a program with a base of %gs (um_gs_begin()): a trap, for the handler of the signal finds the guest CPU by its stack.
++ * Before the return address there is still the syscall instruction, in most sites: go back to it. In the others it is a short jump
++ * now, and ud2 has to do. No flag changes here, and %r11 is lost in a system call anyway.
++ */
 +SYM_CODE_START(um_entry_gs)
++	movzwl	-2(%rcx), %r11d
++	leaq	-0x050f(%r11), %r11
++	xchgq	%rcx, %r11
++	jrcxz	1f
++	xchgq	%rcx, %r11
++	ud2
++1:	leaq	-2(%r11), %rcx
++	jmp	*%rcx
++SYM_INNER_LABEL(um_entry_gs_end, SYM_L_GLOBAL)
 +	ud2
 +SYM_CODE_END(um_entry_gs)
 +
@@ -173,7 +187,7 @@ index 3bfbe3c..92e6d01 100644
  static struct um_left {
  	char name[24];
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
-index bb9a1f2..15d1643 100644
+index bb9a1f2..e261284 100644
 --- a/arch/um/inproc/trap.c
 +++ b/arch/um/inproc/trap.c
 @@ -311,6 +311,11 @@ again:
@@ -222,7 +236,7 @@ index bb9a1f2..15d1643 100644
  	struct um_vcpu *v;
  	struct um_kframe *f;
  	u32 used = (unsigned long)ht + UM_HT_SIZE - (unsigned long)uc;
-+	bool gs_call = sc->ip == (unsigned long)um_entry_gs;
++	bool gs_call = sc->ip >= (unsigned long)um_entry_gs && sc->ip < (unsigned long)um_entry_gs_end;
  
 -	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
 -	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
@@ -252,7 +266,7 @@ index bb9a1f2..15d1643 100644
  			v->current_task->thread.trap.code = si->si_code;
  			v->current_task->thread.trap.addr = (unsigned long)si->si_addr;
  			fn = sig == SIGSEGV && sc->trapno == 14 ? um_user_fault : um_user_exception;
-+			if (unlikely(gs_call) && sig == SIGILL)
++			if (unlikely(gs_call))	/* ud2, or text that the program cannot read: %rcx is as it came */
 +				fn = um_user_gs_call;
  		}
  		um_kicks_on(sig);

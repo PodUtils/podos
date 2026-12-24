@@ -10365,6 +10365,16 @@ kernels/linux/build.sh uml boot   # segbase: as on a native kernel
 2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
 `pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
 
+## Correction
+
+2026-12-25. Step 3: `inproc/0138`. A program of `uml-inproc` can have a base of `%gs`, and
+`segbase` is in the list of its boot check. A first form lost the base when four
+threads set the first one of their process at the same moment; `segbase` tests that
+now. With 1, 2 and 4 CPUs, 40 programs of 4 threads under timer signals and forks had
+0 wrong reads. `getppid()` on a leased machine: 1.1 us with a base, 0.9 us not
+rewritten, 0.06 us for a normal program. Not covered: a program that uses the
+instruction `wrgsbase` and never calls `arch_prctl()`.
+
 # T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
 
 **Source:** the work on T-161, 2026-12-24
