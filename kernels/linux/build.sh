@@ -151,9 +151,12 @@ step_source() {
 		esac
 		for p in ${PATCHES:-}; do
 			log "patch $p"
-			patch -d "$ksrc.tmp" -p1 --forward --quiet <"$here/patches/$p" ||
-				die "patch does not apply: $p"
+			# -F0: patch would else put a hunk whose context differs at a
+			# place that it guesses, and say nothing.
+			patch -d "$ksrc.tmp" -p1 -F0 --forward --quiet <"$here/patches/$p" >"$ksrc.tmp/.podos-patch.log" 2>&1 ||
+				die "patch does not apply with its exact context: $p: $(grep -m1 . "$ksrc.tmp/.podos-patch.log")"
 		done
+		rm -f "$ksrc.tmp/.podos-patch.log"
 		printf '%s\n' "$sums" >"$ksrc.tmp/.podos-patches"
 		mv "$ksrc.tmp" "$ksrc"
 	fi

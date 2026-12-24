@@ -105,23 +105,22 @@ uml_maps_check() {
 # boot the kernel must use the host clock, and the stubs must map no start
 # stack: the stub pages are above both (patch 0054). Without the patch about
 # half of the boots fail.
-# A newer host puts the vDSO of such a program among its other mappings: in
-# about half of the programs below the end of the guest addresses
-# (0x7f8000000000). There the stubs must move it (patch 0057), and the kernel
-# log of at least one boot must say so. "vdso" and "badexec" read the clock.
+# Each stub must move its host vDSO to the same address (patch 0057), and the
+# kernel log of each boot must say so: a newer host puts the vDSO of half of
+# the programs below the end of the guest addresses (0x7f8000000000), and a
+# child that is forked in the vDSO needs it at the address of its parent
+# ("forksig"). "vdso" and "badexec" read the clock.
 noperso_boots() {
-	local d="$dir/noperso" k w l="boot check $target: noperso" words=() low=0 moved=0
+	local d="$dir/noperso" k w l="boot check $target: noperso" words=() moved=0
 	rm -rf "$d" && mkdir -p "$d/root" "$d/tmp"
 	"$zig" cc -target x86_64-linux-musl -static -Os -o "$d/noperso" "$here/noperso.c"
-	cp "$dir/root/init" "$d/root/init" && printf '%s\n' "vdso" "hostvdso 0" "badexec 3000" >"$d/root/checks"
+	cp "$dir/root/init" "$d/root/init" && printf '%s\n' "vdso" "hostvdso 0" "forksig 2" "badexec 3000" >"$d/root/checks"
 	(cd "$d/root" && printf 'checks\ninit\n' | cpio -o -H newc --quiet) >"$d/init.cpio"
 	[ "$target" = uml ] || words=(ncpus=2 seccomp=on)
-	for k in $(seq 30); do
-		"$d/noperso" /bin/cat /proc/self/maps | awk '$6 == "[vdso]" { exit !(length($1) == 25 && $1 < "7f8000000000") }' && low=$((low + 1))
-	done
 	for k in $(seq "$1"); do
 		rm -rf "$d/uml" && mkdir -p "$d/uml"
 		: >"$d/stubfd.txt"; : >"$d/stubsec.txt"; : >"$d/stubmaps.txt"; : >"$d/umlvm.txt"
+		: >"$d/console.log"	# else stub_fds can see the "idle" of the last boot
 		dir="$d" timeout_s=60 stub_fds & w=$!
 		env TMPDIR="$d/tmp" timeout -k 5 60 "$d/noperso" "$image" mem=512M "${words[@]}" initrd="$d/init.cpio" con0=fd:0,fd:1 con=null \
 			uml_dir="$d/uml" umid=boot panic=-1 </dev/null >"$d/console.log" 2>&1 || true
@@ -136,9 +135,12 @@ noperso_boots() {
 		if grep -aq "vDSO clock: the host's" "$d/console.log" && ! grep -aq 'hostvdso: the host vDSO system call is trapped' "$d/console.log"; then
 			echo "$l: fail: boot $k: the kernel has the host clock, but the stub gives no host function" >&2; exit 1
 		fi
+		if grep -aq "vDSO clock: the host's" "$d/console.log" && grep -aq 'forksig: 0 forks' "$d/console.log"; then
+			echo "$l: fail: boot $k: forksig made no fork inside the host clock function: it tested nothing" >&2; exit 1
+		fi
 	done
-	echo "$l: $1 boots pass with random stub addresses; $moved with a moved vDSO; the host gave $low of 30 programs a vDSO below the end of the guest addresses"
-	if [ "$low" -gt 3 ] && [ "$moved" = 0 ] && grep -aq "vDSO clock: the host's" "$d/console.log"; then
-		echo "$l: fail: no stub moved its vDSO on such a host" >&2; exit 1
+	echo "$l: $1 boots pass with random stub addresses; $moved with a moved vDSO"
+	if [ "$moved" != "$1" ] && grep -aq "vDSO clock: the host's" "$d/console.log"; then
+		echo "$l: fail: the stubs did not move their vDSO to one address in each boot" >&2; exit 1
 	fi
 }
