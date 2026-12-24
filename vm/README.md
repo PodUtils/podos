@@ -61,6 +61,9 @@ The host needs no `resize2fs`. A machine that runs looks at the size of the file
 each 10 s and lets `/` grow. A machine with no seed does it at its next boot, or
 when the host calls `vm-seed grow`. A disk cannot get smaller.
 
+`uml-smp-linux` also starts in a gVisor sandbox, where `uml-inproc-linux` cannot
+run.
+
 IPv6: leave `-4` out, add `-a ADDRESS -g fe80::1`, and write
 `ADDRESS/64 fe80::1` to the file `ipv6` of the seed. passt then opens IPv6
 connections as the host does. With `--fence` only global addresses are open.
@@ -71,8 +74,8 @@ Services of the host at its own global addresses are not closed, as with IPv4.
 A launcher needs the kernel, the disk, passt, a seed directory and the command
 line of "Use". With each new kernel file it also renews `modules/` in the seed
 (`SEED.md`) from `TARGET-modules.builtin*` of the same release: the machine cannot
-know what is built into its kernel (T-203). It starts passt and the kernel, and it starts them again when the
-exit code says so. All else is in the image, the kernel or passt. podos has no
+know what is built into its kernel (T-203). It starts passt and the kernel, and it
+starts them again when the exit code says so. All else is in the image, the kernel or passt. podos has no
 launcher: `PodUtils/podvm` starts machines.
 
 ### The words of the command line
@@ -97,7 +100,9 @@ These words change a default:
 | `ubd.dirty=FILE` | all | `vm-state` saves a machine that runs (`STATE.md`) | a save only after a power-off |
 | `noreboot` | `uml-smp`, `uml` | the kernel ends at a reboot, for a launcher that wants other words then | it starts again in place, and passt keeps the network. `uml-inproc` always ends |
 | `page_reporting.page_reporting_order=4` | `uml-smp`, `uml` | free memory goes back to the host in pieces of 64 KiB. After hours of work few pieces of 2 MiB are left | pieces of 2 MiB. `uml-inproc` has its own guard |
-| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | `uml-inproc` | none of 13 unused interfaces (T-146) | `bond0`, `ifb0`, `tunl0` and ten more. `uml-smp` and `uml` have only `dummy0` and `sit0` |
+| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | `uml-inproc` | none of 13 unused interfaces (T-146) | `bond0`, `ifb0`, `tunl0` and ten more. For `uml-smp` and `uml` these values are the default: `ip tunnel add` needs `fb_tunnels=initns` there, and `ip link add NAME type ipip` does not |
+| `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
+| `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
 | `sysctl.kernel.threads-max=N` | all | the host limits processes: each thread of the machine can take one thread of the host for each CPU. 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. At the limit of the host `uml-inproc` stands still (T-099) |
 | `sysctl.NAME=VALUE` | all | wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the image. `/etc/sysctl.d` in the machine wins over both | the image: `vm.dirty_bytes` 200 MB, forwarding on |
@@ -126,9 +131,10 @@ left. Start no machine while the result is below 1 GB.
   `uml-inproc` has given memory back when they take it. With a reserve of 1 GB on 8
   CPUs, a thousand small programs emptied a host in 18 s (GitHub #76, not measured
   again).
-* `uml-smp` and `uml` give no page cache back (GitHub #74): after some hours they
-  have all of `mem=`. When other programs of the host will need more later, take
-  that off `free` too.
+* Each kernel gives memory back when the host gets short: `uml-inproc` by its
+  guard, `uml-smp` and `uml` by `um_host_free=`. A `uml-smp` or `uml` of a release
+  before that word gives no page cache back (GitHub #74): take 1 GB more off `free`
+  there.
 
 ### The end of a life
 
@@ -277,6 +283,43 @@ the host (T-202).
 
 `SEED.md`: what the host tells the machine, and what the machine tells the host.
 
+## A GPU of the host (`vm/gpu/`)
+
+`uml-smp-linux` gives the guest an NVIDIA GPU of the host (no other maker) with `hostdev=`
+(`kernels/README.md`, read the limits there). The host user needs the right to
+open the devices, and nothing else: no root, no `/dev/kvm`. A gVisor sandbox
+with a GPU works in the same way.
+
+| File | What |
+| --- | --- |
+| `devices.sh` | prints the value of `hostdev=`: each NVIDIA device that this user can open |
+| `driver-files.sh DIR` | copies the user-space part of the driver of the host. The programs of the guest need it in exactly the version of the kernel module of the host |
+| `cuda.py` | a CUDA test with the library of the driver alone |
+| `pins.env` | the versions and digests of what the test downloads |
+
+`kernels/linux/boot/gpu-test.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` is the whole
+test with no person in it: PASS or FAIL as the last line, each step in
+`WORKDIR/result.tsv`.
+
+The steps, as that test does them:
+
+1. Host: `hostdev=$(sh vm/gpu/devices.sh)` goes to the command line of the kernel,
+   with `seccomp=on`. `uml_threads=8` lets the threads of a program run side by
+   side, which a loader of training data needs (`kernels/README.md`, "Threads").
+2. Host: `sh vm/gpu/driver-files.sh driver`, at each start: the driver of a hosted
+   machine can change between two starts.
+3. Guest: `driver/` goes to `/usr/local/nvidia`, its `lib` into
+   `/etc/ld.so.conf.d/`, then `ldconfig`.
+4. Guest, for containers: the NVIDIA container toolkit, `nvidia-ctk cdi generate
+   --library-search-path /usr/local/nvidia/lib`, then
+   `docker run --device nvidia.com/gpu=all`.
+
+For a start with no step by hand, the disk still needs two parts, which podos
+does not ship yet (T-153): the toolkit as a pinned package in the image, and a
+unit that takes `driver/` from the seed at each boot and writes the CDI file.
+The start of the kernel itself with the right words is the work of the launcher
+of the consumer.
+
 ## A machine that moves between hosts
 
 `vm-state` keeps the state of the disk in a directory while the machine runs,
@@ -292,7 +335,8 @@ capability and logs in with SSH. `guest.sh` checks in the guest: systemd with
 no failed unit, the seed and its names, the capabilities of files, DNS, HTTPS,
 the fence, Docker and Podman with an image made in the guest, a compiler, Python
 and Node.js. Two more lives check the reboot, the proxy, a full disk that grows
-and IPv6 (`VM_IPV6`). The last one follows an end with no shutdown. `VM_INCUS=1` checks Incus beside Docker (`guest-incus.sh`).
+and IPv6 (`VM_IPV6`). The last one follows an end with no shutdown. `VM_INCUS=1`
+checks Incus beside Docker (`guest-incus.sh`).
 Then the machine powers off, and the host checks its file system. `latency.sh`
 measures logins ("A busy machine").
 

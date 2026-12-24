@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: an irq_work does not wait for the timer tick
+
+UML had no interrupt of a CPU for itself (arch_irq_work_raise()), so each
+irq_work waited for the next tick of the timer: up to 10 ms. A grace period of
+SRCU starts with one. At boot nbd made its 16 devices one after the other, each
+with such a wait: 150 ms, half of the time to /init.
+
+Now the CPU marks the work in signals_pending, as it does for a signal that comes
+while IRQs are disabled. It runs when they go on again, or at once. The idle loop
+does not sleep over it: it looks at each bit of signals_pending.
+
+unblock_signals() left the signals off when it ran inside the timer handler, also
+for a caller that had them on. That was rare before, and each irq_work in a timer
+would do it. It turns them on now.
+
+Found by reading (block/elevator.c, kernel/rcu/srcutree.c, kernel/irq_work.c) after
+initcall_debug had shown the time of nbd_init().
+
+Reproducer: "slow-nbd" in kernels/linux/boot/umlmodes.sh. A self test at boot says
+"UML irq_work: self test passed".
+---
+ arch/um/include/asm/Kbuild         |  1 -
+ arch/um/include/asm/irq_work.h     | 12 ++++++++++
+ arch/um/include/shared/kern_util.h |  1 +
+ arch/um/include/shared/os.h        |  1 +
+ arch/um/kernel/irq.c               | 47 ++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/signal.c          | 28 +++++++++++++++++++++--
+ 6 files changed, 87 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/include/asm/Kbuild b/arch/um/include/asm/Kbuild
+index 8fdc0bd..d2f4bec 100644
+--- a/arch/um/include/asm/Kbuild
++++ b/arch/um/include/asm/Kbuild
+@@ -8,7 +8,6 @@ generic-y += exec.h
+ generic-y += ftrace.h
+ generic-y += hw_irq.h
+ generic-y += irq_regs.h
+-generic-y += irq_work.h
+ generic-y += kdebug.h
+ generic-y += mcs_spinlock.h
+ generic-y += mmiowb.h
+diff --git a/arch/um/include/asm/irq_work.h b/arch/um/include/asm/irq_work.h
+new file mode 100644
+index 0000000..ae91e9d
+--- /dev/null
++++ b/arch/um/include/asm/irq_work.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __ASM_UM_IRQ_WORK_H
++#define __ASM_UM_IRQ_WORK_H
++
++/* arch/um/kernel/irq.c */
++static inline bool arch_irq_work_has_interrupt(void)
++{
++	return true;
++}
++void arch_irq_work_raise(void);
++
++#endif
+diff --git a/arch/um/include/shared/kern_util.h b/arch/um/include/shared/kern_util.h
+index 71e830d..565e383 100644
+--- a/arch/um/include/shared/kern_util.h
++++ b/arch/um/include/shared/kern_util.h
+@@ -40,6 +40,7 @@ extern unsigned int do_IRQ(int irq, struct uml_pt_regs *regs);
+ extern void initial_thread_cb(void (*proc)(void *), void *arg);
+ 
+ extern void timer_handler(int sig, struct siginfo *unused_si, struct uml_pt_regs *regs);
++void um_irq_work_handler(void);
+ 
+ extern void uml_pm_wake(void);
+ 
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 6f53f9d..7d41ba6 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -375,6 +375,7 @@ extern int get_pty(void);
+ long syscall(long number, ...);
+ 
+ /* irqflags tracing */
++void os_raise_irq_work(void);
+ extern void block_signals_trace(void);
+ extern void unblock_signals_trace(void);
+ extern void um_trace_signals_on(void);
+diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
+index ddfd6e9..40bef05 100644
+--- a/arch/um/kernel/irq.c
++++ b/arch/um/kernel/irq.c
+@@ -10,6 +10,8 @@
+ #include <linux/cpumask.h>
+ #include <linux/hardirq.h>
+ #include <linux/interrupt.h>
++#include <linux/irq_work.h>
++#include <linux/timer.h>
+ #include <linux/kernel_stat.h>
+ #include <linux/module.h>
+ #include <linux/sched.h>
+@@ -705,6 +707,51 @@ void sigchld_handler(int sig, struct siginfo *unused_si,
+ 	do_IRQ(SIGCHLD_IRQ, regs);
+ }
+ 
++/*
++ * Without an interrupt of its own an irq_work waits for the next tick of the
++ * timer, 10 ms. Each grace period of SRCU starts with one.
++ */
++void arch_irq_work_raise(void)
++{
++	os_raise_irq_work();
++}
++
++/* A self test: an irq_work queued in a timer (softirq) leaves the interrupts on */
++static void test_work_fn(struct irq_work *work)
++{
++}
++static DEFINE_IRQ_WORK(test_work, test_work_fn);
++
++static void test_timer_fn(struct timer_list *unused)
++{
++	bool before = irqs_disabled(), after;
++
++	irq_work_queue(&test_work);
++	after = irqs_disabled();
++	if (after && !before)
++		local_irq_enable();
++	pr_info("UML irq_work: self test %s\n", after == before ? "passed" : "failed: interrupts are off after it");
++}
++static DEFINE_TIMER(test_timer, test_timer_fn);
++
++static int __init irq_work_selftest(void)
++{
++	mod_timer(&test_timer, jiffies + 1);
++	return 0;
++}
++late_initcall(irq_work_selftest);
++
++void um_irq_work_handler(void)
++{
++	struct uml_pt_regs regs = { .is_user = 0 };
++	struct pt_regs *old_regs = set_irq_regs((struct pt_regs *)&regs);
++
++	irq_enter();
++	irq_work_run();
++	irq_exit();
++	set_irq_regs(old_regs);
++}
++
+ /*
+  * /proc/interrupts printing for arch specific interrupts
+  */
+diff --git a/arch/um/os-Linux/signal.c b/arch/um/os-Linux/signal.c
+index 45e684a..d896b65 100644
+--- a/arch/um/os-Linux/signal.c
++++ b/arch/um/os-Linux/signal.c
+@@ -70,6 +70,9 @@ static void sig_handler_common(int sig, struct siginfo *si, mcontext_t *mc)
+ #define SIGIO_BIT 0
+ #define SIGIO_MASK (1 << SIGIO_BIT)
+ 
++/* No signal of the host: this CPU has queued an irq_work for itself */
++#define IRQ_WORK_MASK (1 << 8)
++
+ #define SIGALRM_BIT 1
+ #define SIGALRM_MASK (1 << SIGALRM_BIT)
+ 
+@@ -192,6 +195,20 @@ int os_signals_pending(void)
+ 	return !!signals_pending;
+ }
+ 
++/*
++ * An interrupt of this CPU for itself. The caller cannot move to another one.
++ * With IRQs disabled it comes when they go on again, else now.
++ */
++void os_raise_irq_work(void)
++{
++	signals_pending |= IRQ_WORK_MASK;
++	barrier();
++	if (signals_enabled) {
++		block_signals_trace();
++		unblock_signals_trace();
++	}
++}
++
+ void set_sigstack(void *sig_stack, int size)
+ {
+ 	stack_t stack = {
+@@ -379,6 +396,9 @@ void unblock_signals(void)
+ 		if (save_pending & SIGIO_MASK)
+ 			sig_handler_common(SIGIO, NULL, NULL);
+ 
++		if (save_pending & IRQ_WORK_MASK)
++			um_irq_work_handler();
++
+ 		if (save_pending & SIGCHLD_MASK) {
+ 			struct uml_pt_regs regs = {};
+ 
+@@ -395,10 +415,14 @@ void unblock_signals(void)
+ 		if ((save_pending & SIGALRM_MASK) && (!(signals_active & SIGALRM_MASK)))
+ 			timer_real_alarm_handler(NULL);
+ 
+-		/* Rerun the loop only if there is still pending SIGIO and not in TIMER handler */
++		/* In the timer handler rerun the loop only for something else than its own signal */
+ 
+-		if (!(signals_pending & SIGIO_MASK) && (signals_active & SIGALRM_MASK))
++		if (!(signals_pending & ~SIGALRM_MASK) && (signals_active & SIGALRM_MASK)) {
++			/* The caller asked for signals on. The rest waits for the end of the timer */
++			um_trace_signals_on();
++			__unblock_signals();
+ 			return;
++		}
+ 
+ 		/* Re-enable signals and trace that we're doing so. */
+ 		um_trace_signals_on();
