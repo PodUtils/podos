@@ -688,6 +688,11 @@ second guest thread has to wait for it. A host with a limit of processes
 (`pids.max`) counts each of them. When the host refuses one, the program goes on
 with those that it has, and the kernel asks again after a second.
 
+Give the guest no more CPUs than the host has. With `ncpus=8` on a host with 4
+CPUs a program that maps and unmaps memory in 16 threads took 3 to 5 times as
+long as with `ncpus=4`, with `uml_threads=1` too: a CPU of the guest that holds a
+lock waits for a CPU of the host.
+
 Measured on a GitHub runner with 4 CPUs (2026-12-24, `ncpus=4`, median of 11
 runs in turn with the same kernel without `0060` to `0073`, time for one operation
 of all threads together):
