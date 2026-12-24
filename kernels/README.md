@@ -157,8 +157,9 @@ on 2026-12-09 on a cloud container (host kernel 6.18, `/tmp` on ext4),
 `agent-box` under `uml-smp-linux` of `podos-20261209-fdc1262`: in one
 boot with `TMPDIR` on ext4, `docker.service` did not finish its start in
 240 s; with `TMPDIR=/dev/shm` it started 5 s after the kernel start.
-Later boots with the file on ext4 started it in 5 s, and busy host CPUs
-stalled it also with the file on a tmpfs (T-063, T-075).
+Later boots with the file on ext4 started it in 5 s (T-063). These boots were
+judged by the console, and on a busy host systemd prints no line for a unit that
+starts after the login prompt: ask `systemctl is-active` (T-075).
 
 Patch `0034` (each UML target) chooses the directory of the file:
 
@@ -234,9 +235,8 @@ modes; the cost is in system calls and process creation (fork+exec,
 pipes). The boot time of the full image is not reached on this host:
 `docker.service` does not finish its start in 15 minutes (ptrace) or in 2
 minutes (seccomp), so the table masks `docker.service`, `docker.socket`
-and `containerd.service`. The cause is not proven: the memory file on
-ext4 (the host `TMPDIR`) and busy host CPUs are measured candidates
-("The memory file of a UML kernel", above; T-063, T-075). Another job can share this host; its load
+and `containerd.service`. That was judged by the console, which can miss the line
+(T-075); it is not measured again. Another job can share this host; its load
 changes timing by a few percent.
 
 User time: guest user code runs in a stub process, and the UML kernel of

@@ -5941,7 +5941,7 @@ UML_EXTRA=seccomp=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -6031,6 +6031,31 @@ a bad boot.
 # With 4 busy host loops on a 4-vCPU host, agent-box under uml-smp
 # (ncpus=4) has docker.service active in at most 4 times the idle time.
 ```
+
+## Done
+
+2026-12-24. The kernel is not at fault: docker starts, and only its console line is
+missing. Each boot below ran `agent-box` of `podos-20261216-ad0aa94` on 4 host CPUs
+with 4 busy loops, Linux 7.4 (the kernels of run 51639828304 and of `wip/perf`). A
+unit in the guest waited for `docker.service` and wrote to `/dev/console`:
+
+| Kernel | Options | docker active, no job left | "Started docker.service" on the console |
+| --- | --- | --- | --- |
+| `uml` | default | 6 of 6, at 69 to 116 s | 0 of 6 |
+| `uml-smp` | `ncpus=4 uml_spin=0` | 6 of 6, at 13 to 27 s | 0 of 6 |
+| `uml-smp` | `ncpus=4` | 3 of 3, at 15 to 20 s | 0 of 3 |
+| `uml` | `systemd.mask=getty@tty1.service` | 4 of 4 | 4 of 4 |
+
+PID 1 stops its status lines itself. `getty@tty1` has `Type=idle`: it waits at
+most 5 s for the other jobs. When it gives up, `manager_dispatch_idle_pipe_fd()` of
+systemd 257 sets `no_console_output`, so that the lines do not spill into the
+login prompt, and `manager_should_show_status()` prints none from then on. On a busy
+host docker needs more than these 5 s. The lines come back at the stop, when the
+getty has ended.
+
+The `futex_wait` of all threads of dockerd in the first report is what an idle
+dockerd looks like. A test must not judge a unit by the console: ask `systemctl
+is-active`, or mask the getty.
 
 # T-076: The words uml_spin= and uml_pin= go on to the init of the guest
 
