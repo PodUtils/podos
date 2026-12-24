@@ -9292,3 +9292,44 @@ of the disk does nothing else in that time.
 ```sh
 VM_DISK_MBS=40 vm/boot/latency.sh KERNEL PASST IMAGE.ext4.zst WORKDIR   # each sync below 30 s, each login below 10 s
 ```
+
+# T-203: A UML kernel does not tell its guest what is built into it
+
+**Source:** The first machine that got `uml-inproc` 7.4 in place of 7.3.7, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`modprobe NAME` succeeds for a built-in driver only when
+`/lib/modules/RELEASE/modules.builtin` has its name. The host gives this file by the
+seed (`modules/`), and it belongs to one kernel file. An operator who changed the
+kernel only had to copy the files by hand. The machine cannot see that a list is of
+another kernel. `uml` and `uml-smp` have no such file in a release at all: only
+`uml-inproc.env` has `EXTRA_DIST`.
+
+## Premise
+
+Read and measured on 2026-12-24: `modules.builtin.modinfo` of `uml-inproc` has the
+section `.modinfo` of the kernel, and 739 of its entries are `NAME.file=PATH`, from
+which Kbuild makes `modules.builtin` (733 lines) too. So one block of data in the
+kernel is enough for both files. Today the link leaves this section out of the
+program.
+
+## Approach
+
+1. A patch for the UML targets keeps `.modinfo` in the read-only data and shows it
+   as `/sys/kernel/modules.builtin.modinfo`. It costs 175 kB.
+2. `vm-seed boot` writes both files from it and calls `depmod`, when they differ.
+3. `modules/` goes out of the seed, `EXTRA_DIST` out of `uml-inproc.env`, and the
+   line on `modules/` out of `vm/README.md`.
+
+## Prove
+
+```sh
+# in a machine with no modules/ in its seed, with each of the three kernels
+modprobe overlay && modprobe br_netfilter; echo $?   # 0
+```
