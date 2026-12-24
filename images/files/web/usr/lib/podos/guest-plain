@@ -1,5 +1,6 @@
 #!/run/kw-lower/bin/busybox sh
 # SPDX-License-Identifier: 0BSD
+# shellcheck shell=dash
 # What the host asks of an imported Linux, whatever its init and its programs
 # are. It needs only the busybox of the initramfs; with systemd it asks that
 # for the end of the boot and for the power off. guest-import puts it in the

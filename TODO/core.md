@@ -8191,7 +8191,7 @@ Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
 
 # T-130: unkernel: a save is refused while a program is traced or its vfork parent waits
 
-**Source:** `PodUtils/bunix`, and the message of `kernels/unkernel/patches/linux/0005`
+**Source:** `PodUtils/bunix`, and the message of the podos patch linux/0005 of the unkernel
 **Category:** defect
 **Milestone:** M2
 **Priority:** P2
