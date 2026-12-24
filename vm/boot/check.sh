@@ -12,7 +12,9 @@
 #      disk longer while the machine writes. Then a reboot
 #   2  the state stays, what the owner of the machine changed stays, a proxy
 #      in the seed. The machine fills its disk and powers off
-#   3  the host makes the disk longer: there is room again. No proxy any more
+#   3  the host makes the disk longer: there is room again. No proxy any more.
+#      Then the host kills the kernel
+#   4  the machine says that its last life ended without a shutdown
 # Then a file system check on the host.
 # Variables: VM_MEM (default 3G), VM_CPUS (default: at most 4), VM_OFFLINE=1
 # (no check that needs the internet), VM_WORDS (more words for the kernel),
@@ -61,6 +63,18 @@ own "$w/seed"
 # has KEY: does this key open the machine?
 has() { ssh -F none -q -i "$1" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 true; }
 pass() { log "pass: $*"; }
+# fact NAME: a line of rw/state, what a launcher reads.
+fact() { sed -n "s/^$1=//p" "$w/seed/rw/state" 2>/dev/null; }
+# state LINE...: within 60 s rw/state has all of these lines, and is not older than 25 s.
+state() {
+	local l t=$SECONDS ok=""
+	until [ -n "$ok" ]; do
+		ok=1
+		for l in "$@"; do grep -qxF -- "$l" "$w/seed/rw/state" 2>/dev/null || ok=""; done
+		[ $(($(date +%s) - $(fact time))) -le 25 ] || ok=""
+		[ -n "$ok" ] || { [ $((SECONDS - t)) -lt 60 ] || die "rw/state has not: $*: $(paste -sd' ' "$w/seed/rw/state")"; sleep 0.3; }
+	done
+}
 
 # stop WORD CODE: the guest ends with WORD; the kernel must exit with CODE.
 stop() {
@@ -69,7 +83,7 @@ stop() {
 	while [ -d "/proc/$vm" ]; do [ $((SECONDS - t)) -lt 120 ] || die "$1 did not end the kernel in 120 s"; sleep 0.2; done
 	wait "$vm" || rc=$?
 	case " $2 " in *" $rc "*) ;; *) die "$1: the kernel ended with $rc, not $2" ;; esac
-	[ "$(cat "$w/seed/rw/end" 2>/dev/null)" = "$1" ] || die "$1: the guest wrote '$(cat "$w/seed/rw/end" 2>/dev/null)' to the seed"
+	[ "$(fact state)" = "$1" ] || die "$1: the guest wrote state=$(fact state)"
 	kill "$net" 2>/dev/null || true
 	log "$1: exit $rc after $((SECONDS - t)) s"
 }
@@ -79,7 +93,7 @@ again() {
 	local id t=$SECONDS
 	id=$(g cat /proc/sys/kernel/random/boot_id)
 	g systemctl reboot 2>/dev/null || true
-	until [ "$(cat "$w/seed/rw/end" 2>/dev/null)" = reboot ]; do [ $((SECONDS - t)) -lt 120 ] || die "reboot: no word in 120 s"; sleep 0.2; done
+	until [ "$(fact state)" = reboot ]; do [ $((SECONDS - t)) -lt 120 ] || die "reboot: no word in 120 s"; sleep 0.2; done
 	login
 	[ -d "/proc/$net" ] && [ "$(g cat /proc/sys/kernel/random/boot_id)" != "$id" ] || die "reboot in place"
 	pass "reboot in place: the same kernel process and passt, and the network is there"
@@ -91,14 +105,23 @@ VM_WORDS="$words sysctl.vm.dirty_background_bytes=41943040"
 start
 sed "s/^/[127.0.0.1]:$port /" "$w/seed/rw/ssh-host-keys" >"$w/known"
 ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$w/known" root@127.0.0.1 true || die "rw/ssh-host-keys: SSH does not take them"
-[ "$(cat "$w/seed/rw/version")" = 2 ] || die "rw/version"
+[ "$(fact seed)" = 2 ] && [ "$(fact boot)" = "$(g cat /proc/sys/kernel/random/boot_id)" ] || die "rw/state: $(cat "$w/seed/rw/state")"
+state last=unknown
 [ "$(wc -l <"$w/seed/rw/problems")" = 1 ] && grep -q '^ca/bad.crt: ' "$w/seed/rw/problems" || die "rw/problems: $(cat "$w/seed/rw/problems")"
 has "$w/key-once" && has "$w/key-gone" || die "the keys of once/"
-pass "the seed: host keys, version, problems, once"
+pass "the seed: host keys, state, problems, once"
 g "VM_OFFLINE=${VM_OFFLINE:-} VM_SKIP='${VM_SKIP:-}' HOST_PORT=$((port + 200)) bash -s" <"$here/guest.sh" || die "a check in the guest"
 VM_USER=agent g 'sudo -n true && docker ps >/dev/null && echo "vm check: pass: agent: sudo and docker"' || die "agent: sudo or docker"
 VM_USER=agent g '[ "$NODE_EXTRA_CA_CERTS" = /etc/ssl/certs/ca-certificates.crt ] && [ -z "${https_proxy:-}" ]' || die "agent: the variables of the CA"
 if [ -n "${VM_INCUS:-}" ]; then g "VM_SKIP='${VM_SKIP:-}' bash -s" <"$here/guest-incus.sh" || die "Incus beside Docker"; fi
+# What a supervisor reads: ready, a unit that failed, a root that is read-only.
+state state=running failed= root=rw
+g 'systemd-run -q --unit bad false; sleep 1; systemctl is-failed bad' >/dev/null || die "a unit that fails"
+state state=degraded failed=bad.service
+g 'systemctl reset-failed bad'
+state state=running failed=
+if g 'test -r /proc/inproc_memory'; then state host_short=0; [ "$(fact host_free_mb)" -gt 0 ] || die "rw/state: host_free_mb"; fi
+pass "rw/state: running, degraded with the name of the unit, running"
 # An address on the tailnet that comes after the machine has looked for it.
 [ ! -e "$w/seed/rw/tailnet-ip" ] || die "rw/tailnet-ip without a tailnet"
 g 'ip addr add 100.64.0.9/32 dev tailscale0'
@@ -124,6 +147,9 @@ case ",${VM_SKIP:-}," in
 	pass "more room at once: / went from $had to $(room) MiB while the machine wrote ($t s by itself, then vm-seed grow)"
 	;;
 esac
+# A container that does not listen to SIGTERM, as a shell that is process 1 does:
+# it must not hold up a power-off, and it is there again in the next life.
+g 'docker run -d --name keep --restart always local/busybox /bin/sh -c "while :; do /bin/busybox sleep 1; done"' >/dev/null || die "a container that goes on"
 # The owner of the machine takes a key out.
 g 'echo kept >/root/kept; sed -i "/ gone\$/d" /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys; sync'
 if grep -q GET "$w/http.log"; then die "the guest reached a server of the host"; fi
@@ -138,11 +164,13 @@ fi
 rm "$w/seed/hostname" && echo vm-second >"$w/seed/once/hostname"
 printf '%s\n' https_proxy=http://proxy.invalid:3128 http_proxy=http://proxy.invalid:3128 no_proxy=localhost,127.0.0.1 'https_proxy=$(id)' >"$w/seed/proxy"
 own "$w/seed"
-# This life has no GLIBC_TUNABLES: people start the kernel without it too.
 VM_WORDS="$words$([ "${VM_REBOOT_EXITS:-}" = 1 ] || echo " noreboot")"
-VM_ENV="" start
+start
 g 'grep -qx kept /root/kept && [ "$(hostname)" = vm-second ]' || die "the state after a reboot"
-pass "reboot: the state stays"
+state "last=$([ "${VM_REBOOT_EXITS:-}" = 1 ] && echo reboot || echo poweroff)"
+pass "reboot: the state stays, and the machine says how its last life ended"
+g 'for i in $(seq 60); do docker ps -q --filter name=keep --filter status=running | grep -q . && exit; sleep 1; done; exit 1' || die "a container with --restart always is not there after a reboot"
+pass "reboot: the container goes on"
 has "$w/key-once" && ! has "$w/key-gone" || die "once/: a key that the owner has taken out is there again"
 grep -q '^proxy: ' "$w/seed/rw/problems" || die "proxy: a wrong line is no problem"
 g '[ "$https_proxy$HTTPS_PROXY" = http://proxy.invalid:3128http://proxy.invalid:3128 ] && [ "$no_proxy" = localhost,127.0.0.1 ] &&
@@ -171,6 +199,14 @@ g '[ "$(df -m --output=avail / | tail -n 1)" -gt 700 ] && dd if=/dev/zero of=/ro
 pass "a full disk that grows has room"
 g '[ "$(hostname)" = vm-owner ] && [ -z "${https_proxy:-}" ] && ! grep -rqs proxy.invalid /etc/environment /etc/apt/apt.conf.d /run/podos-vm' || die "the name of the owner, or a proxy that is no longer in the seed"
 pass "the name that the owner gave stays; the proxy is gone with its file"
+# The host ends the machine with no word.
+kill -KILL "$vm"
+wait "$vm" 2>/dev/null || true
+pkill -KILL -f "^$w/linux " || true
+kill "$net" 2>/dev/null || true
+start
+state last=lost root=rw
+pass "after an end without a shutdown the machine says last=lost"
 stop poweroff 0
 e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
 if grep -aE 'BUG:|Kernel panic|Oops|WARNING: CPU|segfault at' "$w/console" | head -n 5 | grep .; then die "a fault in the kernel log"; fi

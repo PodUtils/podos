@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: 0BSD
-# The seed of the host (vm/SEED.md): a directory of the host, read through
-# hostfs. The kernel command line names it: podos.hostseed=DIR
+# The seed of the host (vm/SEED.md): the directory that the host shares as /seed,
+# with hostfs.seed=DIR on the kernel command line.
 #
 #   vm-seed grow     the disk takes the size of its file on the host, and the file
 #                    system of / takes all of the disk
@@ -9,15 +9,37 @@
 #                    the command line, then all files of the seed
 #   vm-seed keys     add the keys of stdin for root and agent
 #   vm-seed tailnet  join the tailnet with rw/ts-key and delete that file
-#   vm-seed alive    write the time to rw/alive every 10 s, and grow when the host
-#                    has made the disk longer
-#   vm-seed path     print the directory of the seed, or nothing
+#   vm-seed alive    write rw/state every 10 s, and grow when the host has made the
+#                    disk longer
+#   vm-seed end WORD write WORD to rw/state: the last step of a shutdown
 set -uo pipefail
 VERSION=2 # of the seed (vm/SEED.md)
 own=/var/lib/podos-vm           # what this machine has taken already
 run=/run/podos-vm               # what the seed says in this life
 bundle=/etc/ssl/certs/ca-certificates.crt
-seed=$(sed -nE 's/^(.* )?podos\.hostseed=([^ ]*).*/\2/p' /proc/cmdline)
+
+# rw_dir DIR: rw/ of the seed at DIR.
+rw_dir() { mkdir -p "$1" && { mountpoint -q "$1" || mount -t hostfs -o /seed/rw none "$1"; }; }
+
+# move FILE < CONTENT: the host never reads half a file.
+move() { cat >"$1.new" 2>/dev/null && mv "$1.new" "$1"; }
+
+# fact FILE NAME: the value of the line NAME=VALUE.
+fact() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+
+# tell DIR STATE [LINE...]: rw/state. "last" is how the life before this one
+# ended, from the file that it left.
+tell() {
+	local to=$1 state=$2 id
+	shift 2
+	read -r id </proc/sys/kernel/random/boot_id
+	if [ -z "${last:-}" ] && [ "$(fact "$to/state" boot)" = "$id" ]; then last=$(fact "$to/state" last); fi
+	if [ -z "${last:-}" ]; then
+		last=$(fact "$to/state" state)
+		case $last in '') last=unknown ;; reboot | poweroff | halt) ;; *) last=lost ;; esac
+	fi
+	printf '%s\n' "state=$state" "time=$EPOCHSECONDS" "boot=$id" "last=$last" "seed=$VERSION" "$@" | move "$to/state"
+}
 
 # A finding for the host: the journal and rw/problems.
 problem() { echo "vm-seed: $*" >&2; mkdir -p "$run" && echo "$*" >>"$run/problems"; }
@@ -166,25 +188,25 @@ ipaddress.IPv6Interface(sys.argv[1]); assert "/" in sys.argv[1]
 	} | put "$d/50-podos-vm-seed.conf"
 }
 
-# What the host reads: the version of the seed that this image takes, the
-# public host keys, and what was wrong. All of it is there before sshd starts.
+# What the host reads: the state, the public host keys, and what was wrong. All
+# of it is there before sshd starts.
 publish() {
 	local s=$run/rw
-	mkdir -p "$s" && mount -t hostfs -o "$seed/rw" none "$s" 2>/dev/null || return 0
-	if echo "$VERSION" >"$s/version.new" 2>/dev/null; then
-		mv "$s/version.new" "$s/version"
-		cat /etc/ssh/ssh_host_*_key.pub >"$s/ssh-host-keys.new" && mv "$s/ssh-host-keys.new" "$s/ssh-host-keys"
-		if [ -s "$run/problems" ]; then cp "$run/problems" "$s/problems.new" && mv "$s/problems.new" "$s/problems"; else rm -f "$s/problems"; fi
+	rw_dir "$s" 2>/dev/null || return 0
+	if tell "$s" starting; then
+		cat /etc/ssh/ssh_host_*_key.pub | move "$s/ssh-host-keys"
+		if [ -s "$run/problems" ]; then move "$s/problems" <"$run/problems"; else rm -f "$s/problems"; fi
 	fi
 	umount "$s"
 }
 
 boot() {
 	local s=$run/seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
-	if ! { mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s"; }; then
-		echo "vm-seed: the host does not share $seed: the kernel command line needs hostfs.${seed#/}=DIR, and a kernel that knows it" | tee /dev/console >&2
+	if ! { mkdir -p "$s" && mount -t hostfs -o ro,/seed none "$s"; }; then
+		echo "vm-seed: no seed: hostfs.seed=DIR is not on the kernel command line, DIR does not exist, or the kernel does not know the word" | tee /dev/console >&2
 		return 0
 	fi
+	: >"$run/seeded" # the condition of podos-vm-alive and podos-vm-tailnet
 	rm -f "$run/problems"
 	if [ -s "$s/version" ]; then
 		n=$(head -n 1 "$s/version")
@@ -249,7 +271,7 @@ known() {
 
 tailnet() {
 	local s=/run/podos-vm-seed-rw rc=0
-	mkdir -p "$s" && mount -t hostfs -o "$seed/rw" none "$s" || return 1
+	rw_dir "$s" || return 1
 	# The address of the last boot says nothing about this one.
 	rm -f "$s/tailnet-ip" "$s/tailnet-ip.new"
 	if [ -s "$s/ts-key" ]; then
@@ -271,29 +293,57 @@ tailnet() {
 	return "$rc"
 }
 
-alive() {
-	local s=/run/podos-vm-alive w a disk was=0 now
-	mkdir -p "$s"
-	mountpoint -q "$s" || mount -t hostfs -o "$seed/rw" none "$s" || return 1
-	# read from a pipe that nobody writes: a sleep without a process
-	exec {w}<> <(:)
+# look: what systemd, the disk and the memory guard of uml-inproc say, for
+# rw/state. It can wait for a busy PID 1, so it is a process of its own.
+look() {
+	local l
+	{
+		l=$(timeout 60 systemctl is-system-running 2>/dev/null)
+		echo "${l:-starting}"
+		echo "failed=$(timeout 60 systemctl list-units --failed --plain --no-legend 2>/dev/null | awk '{ printf "%s%s", s, $1; s = " " }')"
+		# errors=remount-ro of /etc/fstab: the machine runs, and stores nothing.
+		case ,$(findmnt -nro OPTIONS /), in *,ro,*) echo root=ro ;; *) echo root=rw ;; esac
+		[ ! -r /proc/inproc_memory ] || sed -nE 's/.* it is short below ([0-9]+) MiB.*/low \1/p; s/.*; the host has ([0-9]+) of [0-9]+ MiB$/free \1/p' /proc/inproc_memory |
+			awk '{ v[$1] = $2 } END { if ("free" in v && "low" in v) printf "host_free_mb=%d\nhost_short=%d\n", v["free"], v["free"] < v["low"] }'
+	} | move "$run/look"
+}
+
+# more: more room for a machine that runs. No process, as long as nothing changed.
+more() {
+	local disk was=0 now
 	disk=/sys/class/block/$(basename "$(findmnt -nro SOURCE /)")
-	[ -e "$disk/rescan" ] && read -r was <"$disk/size" || disk=""
-	while :; do
-		# More room for a machine that runs. No process, as long as nothing changed.
-		if [ -n "$disk" ]; then
-			rescan "$disk" || disk=""
-			now=$was && [ -z "$disk" ] || read -r now <"$disk/size"
-			[ "$now" = "$was" ] || { was=$now; grow || problem "grow: / does not take the new size of the disk"; }
+	[ -e "$disk/rescan" ] && read -r was <"$disk/size" || return 0
+	while rescan "$disk"; do
+		read -r now <"$disk/size"
+		if [ "$now" != "$was" ]; then
+			was=$now
+			grow || { problem "grow: / does not take the new size of the disk"; move "$1/problems" <"$run/problems"; }
 		fi
-		echo "$EPOCHSECONDS" >"$s/alive.new" && mv "$s/alive.new" "$s/alive"
+		pause 10
+	done
+}
+
+# pause SECONDS: read from a pipe that nobody writes: a sleep without a process.
+pause() { read -r -t "$1" -u "$quiet" _ || true; }
+
+alive() {
+	local s=/run/podos-vm-alive a l=() job=""
+	rw_dir "$s" || { echo "vm-seed: the seed has no rw/: the host gets no state" | tee /dev/console >&2; return 0; }
+	exec {quiet}<> <(:)
+	rm -f "$run/look"
+	trap 'tell "$s" stopping "${l[@]:1}"; exit 0' TERM
+	more "$s" &
+	while :; do
+		if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then look & job=$!; fi
+		[ ! -s "$run/look" ] || mapfile -t l <"$run/look"
+		tell "$s" "${l[0]:-starting}" "${l[@]:1}"
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.
 		if [ ! -s "$s/tailnet-ip" ] && [ -e /sys/class/net/tailscale0 ]; then
 			a=$(ip -4 -o addr show dev tailscale0 2>/dev/null | sed -nE 's/.* inet ([0-9.]+).*/\1/p')
-			[ -z "$a" ] || { echo "$a" >"$s/tailnet-ip.alive" && mv "$s/tailnet-ip.alive" "$s/tailnet-ip"; }
+			[ -z "$a" ] || move "$s/tailnet-ip" <<<"$a"
 		fi
-		read -r -t 10 -u "$w" _ || true
+		case ${l[0]:-starting} in starting | initializing) pause 1 ;; *) pause 10 ;; esac
 	done
 }
 
@@ -304,10 +354,10 @@ boot)
 	mkdir -p "$run"
 	words
 	[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null
-	[ -z "$seed" ] || boot
+	boot
 	;;
 tailnet) tailnet ;;
 alive) alive ;;
-path) echo "$seed" ;;
-*) echo "usage: $0 [grow|boot|keys|tailnet|alive|path]" >&2; exit 64 ;;
+end) [ ! -e "$run/seeded" ] || { rw_dir "$run-end" && tell "$run-end" "${2:?}"; } ;;
+*) echo "usage: $0 [grow|boot|keys|tailnet|alive|end WORD]" >&2; exit 64 ;;
 esac

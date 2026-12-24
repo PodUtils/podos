@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: 0BSD
 # One VM as an ordinary process of this host, for the tests of vm/. Sourced,
 # with $w (its directory), $kernel and $passt set. VM_WRAP: a program that
-# starts the kernel (kernels/linux/boot/noperso.c). VM_ENV: its environment; by
-# default the C library registers no rseq area (vm/README.md, "Use"). VM_PASST:
-# more options for passt.
+# starts the kernel (kernels/linux/boot/noperso.c). VM_ENV: more variables for it.
+# VM_WORDS: more words for the kernel; the kernel uml needs seccomp=off (T-160).
+# VM_PASST: more options for passt. VM_CGROUP: the cgroup of the host for the kernel.
 # shellcheck shell=bash disable=SC2154,SC2034 # The tests set and read these.
 cpus=${VM_CPUS:-$(($(nproc) > 4 ? 4 : $(nproc)))}
 what=${what:-vm check}
 as=() pids=()
 log() { printf '=== [%s] %s: %s\n' "$(date -u +%H:%M:%S)" "$what" "$*"; }
-die() { echo "$what: fail: $*" >&2; tail -n 30 "$w/console" 2>/dev/null | cut -c1-200 >&2; exit 1; }
+die() { echo "$what: fail: $*" >&2; tail -n 30 "$w/console" 2>/dev/null | cut -c1-200 >&2; echo "$what: the disk and the logs stay in $w" >&2; exit 1; }
 own() { [ "${#as[@]}" = 0 ] || chown -R 1000:1000 "$@"; }
-g() { ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "${VM_USER:-root}@127.0.0.1" "$@"; }
+g() { ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o "ConnectTimeout=${VM_WAIT:-30}" "${VM_USER:-root}@127.0.0.1" "$@"; }
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; pkill -KILL -f "^$w/linux " 2>/dev/null || true; }
 
 # machine NAME: an empty directory $w for a machine, its seed and its port.
@@ -33,11 +33,12 @@ machine() {
 	fi
 	for port in $(seq 2300 2400); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || break; done
 	trap cleanup EXIT
+	trap 'echo "$what: line $LINENO ended with $?: $BASH_COMMAND" >&2' ERR
 }
 
 # start: one life of the machine from $w/disk; $vm is the kernel.
 start() {
-	rm -f "$w/run/net.sock" "$w/seed/rw/alive" "$w/seed/rw/end"
+	rm -f "$w/run/net.sock" 
 	# shellcheck disable=SC2086 # VM_PASST is a list of words.
 	"${as[@]}" "$w/passt" -f -q -s "$w/run/net.sock" --seqpacket --no-namespaces --fence -a 192.168.127.2 -n 255.255.255.0 \
 		-g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t "127.0.0.1/$port:22" ${VM_PASST:--4} >>"$w/passt.log" 2>&1 &
@@ -45,9 +46,10 @@ start() {
 	for _ in $(seq 100); do [ -S "$w/run/net.sock" ] && break; sleep 0.05; done
 	[ -S "$w/run/net.sock" ] || { cat "$w/passt.log" >&2; die "passt gave no socket"; }
 	# shellcheck disable=SC2086 # VM_WORDS is a list of words.
-	(cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_ENV-GLIBC_TUNABLES=glibc.pthread.rseq=0} ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
-		"ubd0=$w/disk" root=/dev/ubda rw rootflags=noinit_itable "uml_dir=$w/run" umid=vm con0=null,fd:1 con=null \
-		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs.seed=$w/seed" podos.hostseed=/seed ${VM_WORDS:-}) \
+	([ -z "${VM_CGROUP:-}" ] || echo "$BASHPID" >"$VM_CGROUP/cgroup.procs"
+	cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_ENV:-} ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
+		"ubd0=$w/disk" rw "uml_dir=$w/run" umid=vm con0=null,fd:1 con=null \
+		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs.seed=$w/seed" ${VM_WORDS:-}) \
 		>>"$w/console" 2>&1 </dev/null &
 	vm=$! pids+=("$!")
 	login
@@ -56,7 +58,7 @@ start() {
 # login: wait until the machine lets us in.
 login() {
 	local t=$SECONDS
-	until g true 2>/dev/null; do
+	until VM_WAIT=3 g true 2>/dev/null; do
 		[ -d "/proc/$vm" ] || die "the kernel ended before the login worked"
 		[ $((SECONDS - t)) -lt 180 ] || die "no login after 180 s"
 		sleep 0.3

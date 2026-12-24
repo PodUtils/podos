@@ -13,6 +13,10 @@ drop() { local p; for p in "$@"; do rm -rf --one-file-system -- "${tree:?}/${p:?
 drop etc/ssh/ssh_host_* etc/iscsi/initiatorname.iscsi etc/.resolv.conf.systemd-resolved.bak etc/.pwd.lock
 drop etc/passwd- etc/shadow- etc/group- etc/gshadow- etc/subuid- etc/subgid-
 drop etc/update-motd.d/10-help-text etc/update-motd.d/50-motd-news etc/update-motd.d/91-release-upgrade
+# Each login waits for these programs, also "ssh HOST COMMAND": no updates by
+# themselves and no Ubuntu Pro on this machine, so they have nothing to say.
+# 55-podos-vm prints the line of 00-header.
+drop etc/update-motd.d/00-header etc/update-motd.d/91-contract-ua-esm-status etc/update-motd.d/92-unattended-upgrades
 drop var/lib/apt/lists/* var/lib/dpkg/*-old var/lib/systemd/random-seed var/lib/dbus/machine-id
 drop var/cache/man/* var/cache/ldconfig/* var/cache/apparmor/* var/cache/debconf/*-old var/cache/debconf/tmp.ci
 # A build host with AppArmor fills the cache, and one without it does not.

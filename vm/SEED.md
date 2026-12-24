@@ -1,16 +1,15 @@
 # The seed: what the host tells the machine
 
-The seed is a directory of the host. `podos.hostseed=DIR` on the kernel
-command line names it, below the `hostfs.NAME=` of its first name:
-`hostfs.seed=/host/path podos.hostseed=/seed` (in QEMU: below the 9p share with
-the tag of that name). `/usr/lib/podos/vm-seed` in the image reads it at each
-boot, before the network, SSH and Docker. A machine without a seed boots too.
+The seed is the directory of the host that the machine sees as `/seed`:
+`hostfs.seed=/host/path` on the kernel command line, or in QEMU the 9p share with
+the tag `seed`. No other word is needed. `/usr/lib/podos/vm-seed` in the image
+reads it at each boot, before the network, SSH and Docker. A machine without a
+seed boots too, and says so on the console.
 
 ## Versions
 
 This text is version 2. `ubuntu-vm-amd64-artifact.json` holds the version that
-an image takes (`seed.version`), and the machine writes it to `rw/version` at
-each boot. An image takes one version: a host writes for the image that it
+an image takes (`seed.version`), and the machine writes it to `rw/state`. An image takes one version: a host writes for the image that it
 starts.
 
 * Each file is optional. An image ignores a file that it does not know.
@@ -55,9 +54,10 @@ next boot takes the setting back. Other lines of `/etc/environment` stay.
 
 ## `rw/`: both sides
 
-The machine can write only to `rw/`. A file is moved into place, so the host
-never reads half of one. Delete what a machine wrote before you start it again,
-so that an old file does not pass as a new one.
+The machine can write only to `rw/`, a directory that the host makes. A file is
+moved into place, so the host never reads half of one. The machine writes its
+files again at each boot. A file that is older than the start of the kernel is of
+the life before.
 
 | File | Version | Who writes | What |
 | --- | --- | --- | --- |
@@ -65,11 +65,28 @@ so that an old file does not pass as a new one.
 | `rw/saved` | 1 | host | one line for the login: what the host saved last (`STATE.md`) |
 | `rw/ts-key` | 1 | host | a Tailscale key: the machine joins the tailnet, then deletes the file |
 | `rw/tailnet-ip` | 1 | machine | the address on the tailnet. Also when tailscaled gets it later, within 10 s |
-| `rw/alive` | 1 | machine | the time, every 10 s: a supervisor can restart a machine that hangs |
-| `rw/end` | 1 | machine | last in a shutdown: `reboot`, `poweroff` or `halt`. Without it, the machine did not shut down |
-| `rw/version` | 2 | machine | the version of the seed that the image takes |
+| `rw/state` | 2 | machine | how the machine is: "`rw/state`" below |
 | `rw/ssh-host-keys` | 2 | machine | the public SSH host keys, one on each line, before sshd starts |
 | `rw/problems` | 2 | machine | one line for each file of the seed that the machine did not take, with the reason. No file: no problem |
+
+### `rw/state`
+
+Lines `NAME=VALUE`, for a launcher that reads them with `sed` or in a program. The
+machine writes the file before sshd starts, then each second until the boot is
+over, then each 10 s, and one last time at the end of a shutdown. A busy disk
+does not stop it: the file is not on the disk of the machine. A reader ignores a
+name that it does not know.
+
+| Line | Value |
+| --- | --- |
+| `state=` | `starting`; `running`: all units are up; `degraded`: some failed; `stopping`; at the end `reboot`, `poweroff` or `halt`. Other words of `systemctl is-system-running` can come too |
+| `time=` | when the machine wrote the file, in seconds since 1970, by the clock of the machine |
+| `boot=` | the boot id of this life |
+| `last=` | how the life before ended: `reboot`, `poweroff`, `halt`, or `lost`: with no shutdown. `unknown`: the file of that life is not there |
+| `seed=` | the version of the seed that the image takes |
+| `failed=` | the units that failed, with spaces between them |
+| `root=` | `rw`, or `ro` after a fault of the disk: the machine then stores nothing |
+| `host_free_mb=`, `host_short=` | `uml-inproc` only: the memory that the host has left, and `1` when that is less than the machine leaves to others. It then gives memory back |
 
 The host keys as a `known_hosts` file, for a login that trusts nothing else:
 
