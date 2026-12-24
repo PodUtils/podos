@@ -170,7 +170,7 @@ start
 g 'grep -qx kept /root/kept && [ "$(hostname)" = vm-second ]' || die "the state after a reboot"
 state "last=$([ "${VM_REBOOT_EXITS:-}" = 1 ] && echo reboot || echo poweroff)"
 pass "reboot: the state stays, and the machine says how its last life ended"
-g 'for i in $(seq 60); do docker ps -q --filter name=keep --filter status=running | grep -q . && exit; sleep 1; done; exit 1' || die "a container with --restart always is not there after a reboot"
+g 'for i in $(seq 60); do [ -z "$(docker ps -q --filter name=keep --filter status=running)" ] || exit 0; sleep 1; done; exit 1' || die "a container with --restart always is not there after a reboot"
 pass "reboot: the container goes on"
 has "$w/key-once" && ! has "$w/key-gone" || die "once/: a key that the owner has taken out is there again"
 grep -q '^proxy: ' "$w/seed/rw/problems" || die "proxy: a wrong line is no problem"

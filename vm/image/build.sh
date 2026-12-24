@@ -103,7 +103,7 @@ step_disk() {
 	# of the host stays small. A default of the disk, not a word for each launcher.
 	echo "ssv mount_opts noinit_itable" >>"$w/times"
 	E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" debugfs -w -f "$w/times" "$img" >/dev/null 2>"$w/times.log"
-	dumpe2fs -h "$img" 2>/dev/null | grep -q "^Mount options: *noinit_itable" || die "debugfs did not set the mount options"
+	grep -q "^Mount options: *noinit_itable" < <(dumpe2fs -h "$img" 2>/dev/null) || die "debugfs did not set the mount options"
 	e2fsck -fn "$img" >"$w/e2fsck.log" 2>&1 || { cat "$w/e2fsck.log" >&2; die "e2fsck: the image is not clean"; }
 	rm -rf "${tree:?}"
 }

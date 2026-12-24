@@ -46,10 +46,11 @@ g 'systemctl is-system-running --wait' >/dev/null || true
 [ -z "${VM_BEFORE:-}" ] || g "$VM_BEFORE" || die "VM_BEFORE"
 
 ms() { echo $((${EPOCHREALTIME/./} / 1000)); }
-# line NAME < times: the numbers of a phase.
+# line NAME FILE: the numbers of a phase, from its times in FILE.
 line() {
-	sort -n | awk -v n="$1" -v w="$what" '{ v[NR] = $1 } END { if (!NR) { print w ": " n ": nothing measured"; exit 1 }
-		m = int((NR + 1) / 2); p = int(NR * 0.9 + 0.999); printf "%s: %-6s n=%-3d median %5d  p90 %5d  max %5d ms\n", w, n, NR, v[m], v[p], v[NR] }'
+	[ -s "$2" ] || { echo "$what: $1: nothing measured"; return 1; }
+	sort -n "$2" | awk -v n="$1" -v w="$what" '{ v[NR] = $1 } END { m = int((NR + 1) / 2); p = int(NR * 0.9 + 0.999)
+		printf "%s: %-6s n=%-3d median %5d  p90 %5d  max %5d ms\n", w, n, NR, v[m], v[p], v[NR] }'
 }
 # logins NAME WHILE: log in once a second as long as WHILE is true.
 logins() {
@@ -67,7 +68,7 @@ logins() {
 		[ "$b" -le "$max" ] || { echo "$what: $name: a login took $b ms, more than $max"; bad=1; }
 		[ "$b" -ge 1000 ] || sleep "$(printf '0.%03d' $((1000 - b)))"
 	done
-	line "$name" <"$f" || bad=1
+	line "$name" "$f" || bad=1
 }
 # why MS: where a login of MS stood: the last lines of ssh, of the machine for
 # that time, and of passt.
@@ -81,7 +82,7 @@ for_secs() { [ "$SECONDS" -lt "$end" ]; }
 writes() { [ ! -e "$w/seed/rw/wrote" ]; }
 syncs() {
 	g 'systemctl stop syncs; cat /run/syncs; rm -f /run/syncs /root/big*; sync' >"$w/syncs"
-	line sync <"$w/syncs" || bad=1
+	line sync "$w/syncs" || bad=1
 	[ "$(sort -n "$w/syncs" | tail -n 1)" -le "${VM_SYNC_MAX_MS:-30000}" ] || { echo "$what: a sync took too long"; bad=1; }
 }
 # The writer tells the host by hostfs that it is done: no login is needed.

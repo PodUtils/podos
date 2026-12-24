@@ -25,7 +25,7 @@ rw_dir() { mkdir -p "$1" && { mountpoint -q "$1" || mount -t hostfs -o /seed/rw 
 move() { cat >"$1.new" 2>/dev/null && mv "$1.new" "$1"; }
 
 # fact FILE NAME: the value of the line NAME=VALUE.
-fact() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+fact() { sed -n "/^$2=/{s///p;q}" "$1" 2>/dev/null; }
 
 # tell DIR STATE [LINE...]: rw/state. "last" is how the life before this one
 # ended, from the file that it left.
