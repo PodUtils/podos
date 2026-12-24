@@ -10,16 +10,10 @@
 // as it does on a native kernel, and its CPU is free.
 // MADV_POPULATE_WRITE must not take much longer than MAP_POPULATE: it once took
 // each page over into the memory of the guest (patch inproc/0133).
-//
-// The check "forkcost": a new host process maps some blocks of 2 MiB of the
-// kernel at once, those that a fork needs. A fork must use most pages of these
-// blocks. When it used one page in each, a fork took twice as long, and which
-// blocks these were was a matter of chance (patch inproc/0134).
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
-#include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -132,36 +126,4 @@ int bigrange_check(void)
 		_exit(st);
 	}
 	return k < 0 || waitpid(k, &st, 0) != k || st;
-}
-
-int forkcost_check(void)
-{
-	char line[200];
-	unsigned long blocks = 0, ranges, used = 0, pages = 0, samples = 0;
-	long t = usec();
-	FILE *f;
-
-	for (int i = 0; i < 600; i++) {
-		pid_t k = fork();
-
-		if (!k)
-			_exit(0);
-		if (k < 0 || waitpid(k, NULL, 0) != k)
-			return 1;
-	}
-	t = usec() - t;
-	f = fopen("/proc/inproc", "r");
-	while (f && fgets(line, sizeof(line), f))
-		if (sscanf(line, "busy kernel memory: %lu blocks in %lu ranges, %lu of %lu pages used, %lu samples", &blocks, &ranges,
-			   &used, &pages, &samples) == 5)
-			break;
-	if (f)
-		fclose(f);
-	printf("podos-boot: forkcost: fork and wait %ld us; %lu blocks, %lu of %lu pages used, %lu samples\n", t / 600, blocks, used,
-	       pages, samples);
-	if (samples < 4 || used * 2 < pages) {
-		printf("podos-boot: forkcost: fail: %s\n", samples < 4 ? "no sample" : "each fork maps pages that it does not use");
-		return 1;
-	}
-	return 0;
 }

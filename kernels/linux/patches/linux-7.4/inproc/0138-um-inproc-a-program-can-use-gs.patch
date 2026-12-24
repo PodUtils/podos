@@ -29,7 +29,7 @@ Reproducer: the check "segbase" (kernels/linux/boot/segbase.c).
  6 files changed, 104 insertions(+), 24 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 986e7a1..c142ef2 100644
+index 4ae3efd..767071c 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -135,6 +135,7 @@ struct um_hproc {
@@ -38,9 +38,9 @@ index 986e7a1..c142ef2 100644
  	bool vdso;		/* the vDSO is mapped */
 +	bool gs;		/* its program has a %gs of its own: um_gs_begin() */
  	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
- 	bool sample;		/* it started without the busy blocks, to see which it needs */
  	struct um_hthread *slot[UM_HP_SLOTS];
-@@ -317,6 +318,8 @@ void um_exec_stack(struct vm_area_struct *vma);
+ 	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
+@@ -316,6 +317,8 @@ void um_exec_stack(struct vm_area_struct *vma);
  void um_map_vdso(unsigned long vvar, void *vvar_data, int nr_vvar, unsigned long vdso, void *vdso_data, int nr_vdso);
  void um_unmap_vdso(struct mm_struct *mm);
  void um_drop_top(void *unused);
@@ -49,7 +49,7 @@ index 986e7a1..c142ef2 100644
  pmd_t *um_find_pmd(struct mm_struct *mm, unsigned long addr);
  
  /* patch.c */
-@@ -336,7 +339,7 @@ void um_patch_hide(unsigned long *gp);
+@@ -335,7 +338,7 @@ void um_patch_hide(unsigned long *gp);
  bool um_patch_breakpoint(unsigned long *gp);
  
  /* entry.S */
@@ -88,7 +88,7 @@ index b6fbcd8..03047e7 100644
  SYM_CODE_START(um_user_trap)
  	movl	$UM_IN_KERNEL, %gs:VC_MODE
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 1140979..273f380 100644
+index e050c6f..47d6519 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -268,6 +268,7 @@ static void um_hp_init(struct um_hproc *hp, struct um_hthread *ht)
@@ -99,9 +99,9 @@ index 1140979..273f380 100644
  	hp->drop_top = false;
  	for (i = 0; i < UM_HP_SLOTS; i++)
  		hp->slot[i] = NULL;
-@@ -636,7 +637,9 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
- 		hp->sample = false;
- 		um_hot_sample();
+@@ -546,7 +547,9 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 		hp->score = um_host_score(0, false);
+ 		um_write_score(0, hp->score);
  	}
 -	if (um_hp_reusable(hp)) {
 +	if (hp->gs)
@@ -110,7 +110,7 @@ index 1140979..273f380 100644
  		if (!hp->vdso)		/* pages of a time namespace that may be gone: um_drop_top() */
  			um_drop_top(NULL);
  		if (!hp->clean && (empty || !um_seg_recycle(hp))) {
-@@ -1275,6 +1278,7 @@ struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm)
+@@ -1182,6 +1185,7 @@ struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm)
  	hp->loose = false;
  	hp->vm_gen = ohp->vm_gen;
  	hp->vdso = ohp->vdso;

@@ -18,7 +18,7 @@
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO only for the clock: hostvdso.c) or
 // "sigbus" (its fault address: sigbus.c) or "nxjump [limit]", "pgtables N" or "badexec MS" (nxjump.c) or
 // "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6" (feat.c), "nat" (nat.c), "oddflags S"
-// (oddflags.c), "segbase" (segbase.c), "bigrange" or "forkcost" (bigrange.c), "vecnet IF PEER" (vecnet.c),
+// (oddflags.c), "segbase" (segbase.c), "bigrange" (bigrange.c), "vecnet IF PEER" (vecnet.c),
 // "sigload DEV" (writes until the host sends a signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or
 // "forkburst N MS" (cover.c), a line of umlthreads.c or "noarg PREFIX" (no word of the argv or the
 // environment of init starts with PREFIX) or "reboot DIR" (the first boot starts 12 processes, ends them,
@@ -349,7 +349,7 @@ static const struct {
 } plain[] = {
 	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check}, {"nxjump limit\n", nxlimit_check},
 	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
-	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"forkcost\n", forkcost_check}, {NULL, NULL},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {NULL, NULL},
 };
 
 // Run the checks of the list file path; -1 when there is no such file.
