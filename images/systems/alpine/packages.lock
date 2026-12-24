@@ -5,7 +5,7 @@ cfe2c48d1a18e10aea7341f941d9bf61fabfad07b24db896bdcf0a9287cfb7db community/aarch
 61f7cba1289505a6a71b5dcaa1f28a4924be489ef80bdb0ebd884c791fca8bf7 main/aarch64/alpine-conf-3.23.0-r0.apk
 10cfb313ba016bab63c3f1bbe82562835489c466ff3f72672dbb2ae2c114ef9c main/aarch64/alpine-keys-2.6-r0.apk
 5decb69faf5d37080d1d91df75c0132000408872ba6529bf6b8f7bc23856098c main/aarch64/alpine-release-3.25.1-r0.apk
-f5fe7c4733cc363196f6f82ac20a9675c052a139b1e591562f71eaacf4aa8f63 main/aarch64/apk-tools-3.0.14-r0.apk
+ab030c83627e2b056b48a001dab9ed483f4906a7d88b3eac475ffc3d8933d165 main/aarch64/apk-tools-3.0.15-r0.apk
 67197df1344fd4d90b38dd8169d8eb49b753edac6fb313c5cda834b7de3698c3 main/aarch64/bridge-1.5-r5.apk
 9f485a46db3e67d0a624f0c5962af08766726cab2c88df7faa0efdfd2f619ac3 main/aarch64/brotli-libs-1.2.1-r0.apk
 ddae26ba793cbfcea0a9617e116537aa0d79c297b87cf3a9bdf4c56a89e2ff8e main/aarch64/busybox-1.38.0-r13.apk
@@ -30,7 +30,7 @@ c1500852f4cefc6308201cc6afb0ff1e84479aa7c5cc3f504562f404b2dca1c4 main/aarch64/ip
 8b22216c3eb65b813e82932bdf87072f95f1c5079a41518c8b82971ad09b6093 main/aarch64/iproute2-ss-7.3.0-r0.apk
 a2df5995a81ecbe36cc60ae8833f1a92b04b5c4715ad7d05dfa34821836b5020 main/aarch64/iproute2-tc-7.3.0-r0.apk
 95e3df6799bc79f4f6da4d8b63c21d33f21d6a1e69448153e3c0cba14fc71cfe main/aarch64/less-710-r0.apk
-54e6a9b37584cefd1e03ac02d118e9626866098fc256fad40ef00a79991cf7ab main/aarch64/libapk-3.0.14-r0.apk
+d962ed9361bbdac5a72024870c3ec3214e46f96b69543d82566aae2398499c62 main/aarch64/libapk-3.0.15-r0.apk
 6533b671a5eaa5c2ff6403c3ebaf4ee58edfda3ac2dff2273aa201103b89be14 main/aarch64/libblkid-2.42.4-r3.apk
 341fad50d0bf53b22e178590bf56b8c71f5c3500f90968351b34fb6a8a10a0d4 main/aarch64/libcap2-2.78-r1.apk
 423e33ca0772f9a0b889b3d566e5a4f197518580fe315b99e5d4ea4cd84ae266 main/aarch64/libcom_err-1.47.4-r0.apk

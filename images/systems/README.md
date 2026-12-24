@@ -41,7 +41,8 @@ for apt, pacman and apk.
 
 A new pin: run `arch/lock.py` or `alpine/lock.sh` with an empty cache, build, run the
 checks, and keep the cache with the release. `fetch` takes a file from `$PODOS_DL`
-before it asks the mirror. The new image is for new machines. A machine keeps its
+before it asks the mirror. The workflow keeps the files of its last good build, which
+GitHub deletes after a week with no build. The new image is for new machines. A machine keeps its
 image, and updates with its own package manager (`pacman -Syu` for Arch, which does
 not support the update of a part).
 
