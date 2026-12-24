@@ -7886,3 +7886,102 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 ```sh
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
 ```
+
+# T-127: uml-inproc: a program that reads, copies or cuts its own code meets the jumps
+
+**Source:** `PodUtils/podnet#1029`, and the review of patch `0114`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The kernel rewrites `syscall` instructions in its copy of a program. Up to
+`vm-20261218-b1258e1` it also overwrote the bytes after them, and programs
+crashed. Patch `0114` does not do that any more, and `textpatch` checks it.
+These limits stay, on the released kernel too:
+
+1. A program that reads its own text in memory finds a jump in place of one
+   instruction before a hot `syscall`: a check sum over its own code differs.
+2. A program that copies such a function to other memory and runs it there
+   jumps to a wrong address: the jump is relative.
+3. A shared library or PIE that unmaps the end of its own text, and then makes
+   a system call, ends with SIGSEGV: the stubs lie in the last page. The guest
+   goes on.
+4. `rt_sigreturn` keeps its trap (about 2 us for each signal), because
+   unwinders compare the 9 bytes of that call.
+
+## Premise
+
+Shown for 3: a case that maps the file, unmaps all but the first page and
+calls the site gives signal 11 for ET_DYN and the right result for ET_EXEC,
+the same on the released kernel. 1 and 2 follow from the design and were not
+run. No program that does 1, 2 or 3 is known.
+
+## Approach
+
+1. A switch for one program, for example a `prctl()` before `exec`, that maps
+   the text from the file. `um_image_hidden()` of patch `0118` can already
+   give a mapping its own pages.
+2. For 3: give the rest of the text its own pages when a part is unmapped.
+3. For 4: look for a way that leaves the 9 bytes as they are.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # textpatch has a case for each point
+```
+
+# T-128: uml-inproc: a mapping that only reads a program shows changed bytes
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A private mapping of a program that had run in the guest, and a shared mapping
+of a file that is open to read only, showed the jumps of patch `0114`. A tool
+that reads through `mmap()` stored them: `git hash-object -w` of a used
+busybox made an object with other contents than the file.
+
+## Approach
+
+Patch `0118`: only a mapping that runs the program sees the changed bytes.
+
+## Prove
+
+`textpatch`, cases `views` and `twice`: red on `vm-20261218-b1258e1`, green with
+the patch.
+
+# T-129: uml-inproc: one single step of a debugger ends the machine
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+`PTRACE_SINGLESTEP` through a rewritten system call entered the kernel with the
+trap flag set: `Kernel panic - not syncing: a fault in the kernel at
+um_entry_start`. Each user of a guest can trace an own child, so each user
+could end the machine. A breakpoint behind a rewritten call broke the program.
+
+## Approach
+
+Patch `0119`: a step runs the copy of the instruction and ends in the program. A
+trap flag in the kernel is dropped. A debugger reads the bytes of the file, and
+its write puts the rewritten sites of that page back for this process.
+
+## Prove
+
+`textpatch`, cases `step` and `debugger`: red on `vm-20261218-b1258e1` (`step`
+ends the guest), green with the patch.
