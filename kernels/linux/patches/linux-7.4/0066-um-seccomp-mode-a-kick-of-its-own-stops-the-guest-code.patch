@@ -31,11 +31,11 @@ which stub it runs. ptrace mode stays as it was.
  11 files changed, 97 insertions(+), 12 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index de0bb73..9bcad8e 100644
+index d57bb7e..587b58d 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -218,6 +218,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
- /* process.c */
+@@ -219,6 +219,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
+ extern int os_stub_gone(struct mm_id *mm_id);
  pid_t os_reap_child(void);
  extern void os_alarm_process(int pid);
 +extern void os_kick_stub(struct mm_id *mm_id);
@@ -56,7 +56,7 @@ index 8653891..b653421 100644
  void initial_jmpbuf_unlock(void);
  void kill_off_stubs(void);
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index 1a6157b..665b535 100644
+index 5aad2e0..2f523a7 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -23,6 +23,15 @@
@@ -75,7 +75,7 @@ index 1a6157b..665b535 100644
  #define FUTEX_IN_CHILD 0
  #define FUTEX_IN_KERN 1
  
-@@ -94,6 +103,8 @@ struct stub_data {
+@@ -98,6 +107,8 @@ struct stub_data {
  	 */
  	unsigned int spin;
  	unsigned int kern_sleeping;
@@ -128,10 +128,10 @@ index 48cfa32..d3e3efe 100644
  	d->si_offset = (unsigned long)info - (unsigned long)&d->sigstack[0];
  	d->mctx_offset = (unsigned long)&uc->uc_mcontext - (unsigned long)&d->sigstack[0];
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index b4aca9a..7590080 100644
+index ace9871..5b6c180 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -557,6 +557,11 @@ noinline static void real_init(void)
+@@ -565,6 +565,11 @@ noinline static void real_init(void)
  		if (res != 0)
  			stub_syscall1(__NR_exit, 17);
  
@@ -171,10 +171,10 @@ index ac8b8a1..d0798f9 100644
  	evt->event_handler(evt);
  
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index d6e6091..9aff0ad 100644
+index 5c2a5cf..517b677 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
-@@ -305,6 +305,24 @@ void flush_tlb_mm(struct mm_struct *mm)
+@@ -302,6 +302,24 @@ void flush_tlb_mm(struct mm_struct *mm)
  	um_tlb_flush_wait(mm);
  }
  
@@ -199,7 +199,7 @@ index d6e6091..9aff0ad 100644
  #ifdef CONFIG_SMP
  /*
   * A flush only marks a range: the stub syncs its host mappings when it
-@@ -325,7 +343,7 @@ void flush_tlb_mm(struct mm_struct *mm)
+@@ -322,7 +340,7 @@ void flush_tlb_mm(struct mm_struct *mm)
   * other CPU sees the new page tables (or the marked range).
   *
   * The flusher can hold the page table locks while it waits. So a CPU that
@@ -208,7 +208,7 @@ index d6e6091..9aff0ad 100644
   * returns from the futex wait; a user copy is a walk of the page tables
   * without locks and a memcpy. A CPU that finds a marked range after it
   * made stub_seq odd makes it even again before it syncs.
-@@ -363,6 +381,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+@@ -360,6 +378,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
  	struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
  
  	WRITE_ONCE(ctx->stub_cpu, raw_smp_processor_id() + 1);
@@ -216,7 +216,7 @@ index d6e6091..9aff0ad 100644
  	for (;;) {
  		um_tlb_sync(mm);
  		WRITE_ONCE(ctx->stub_seq, ctx->stub_seq + 1);
-@@ -381,9 +400,10 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
+@@ -378,9 +397,10 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
  
  	if (READ_ONCE(ctx->stub_seq) & 1)
  		smp_store_release(&ctx->stub_seq, ctx->stub_seq + 1);
@@ -228,7 +228,7 @@ index d6e6091..9aff0ad 100644
  #define UM_TLB_KICK_SPINS (1UL << 16)
  
  void um_tlb_flush_wait(struct mm_struct *mm)
-@@ -406,13 +426,13 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -403,13 +423,13 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  		 */
  		if (WARN_ON_ONCE(READ_ONCE(ctx->stub_cpu) == self + 1))
  			return;
@@ -245,7 +245,7 @@ index d6e6091..9aff0ad 100644
  		}
  	}
  
-@@ -429,10 +449,12 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -426,10 +446,12 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  #else
  void um_tlb_stub_enter(struct mm_id *mm_id)
  {
@@ -259,7 +259,7 @@ index d6e6091..9aff0ad 100644
  }
  #endif
 diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
-index 3a2a84a..1072889 100644
+index fe38e61..2c8be12 100644
 --- a/arch/um/os-Linux/process.c
 +++ b/arch/um/os-Linux/process.c
 @@ -17,11 +17,34 @@
@@ -298,10 +298,10 @@ index 3a2a84a..1072889 100644
  {
  	if (pid <= 0)
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 141b0b0..7bc5acf 100644
+index 448f245..1036760 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -1101,10 +1101,22 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1124,10 +1124,22 @@ void userspace(struct uml_pt_regs *regs)
  		 * seccomp mode: also tell a TLB flush on another CPU that the
  		 * stub runs guest code from now on (um_tlb_stub_enter()).
  		 */
