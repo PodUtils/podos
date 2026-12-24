@@ -22,7 +22,7 @@ mode_boot() {
 		uml_dir="$d/uml" umid=mode panic=-1 $words </dev/null >"$d/console.log" 2>&1
 	rc=$?
 	set -e
-	rm -rf "$d/uml" "$d/root"
+	rm -rf "${d:?}/uml" "${d:?}/root"
 	grep -a 'podos-boot' "$d/console.log" | sed "s/^/boot check $n: /" || true
 	if ! grep -aq 'PODOS-BOOT-OK' "$d/console.log"; then
 		echo "boot check $target: fail: $n: exit $rc after $(($(date +%s) - s)) s; the last console lines:" >&2
@@ -160,7 +160,7 @@ dead_batch() {
 
 # dead_start: the host ends new stubs at their start.
 dead_start() {
-	local n uml end r c pp
+	local n uml end r pp
 	mkdir -p "$dir/mode-dead-start" && : >"$dir/mode-dead-start/console.log"
 	(
 		for _ in $(seq 200); do grep -aq 'forkstorm: started' "$dir/mode-dead-start/console.log" && break; sleep 0.1; done
@@ -172,7 +172,7 @@ dead_start() {
 		end=$((SECONDS + 7)) r=0
 		while [ "$SECONDS" -lt "$end" ] && [ -e "/proc/$uml" ]; do
 			read -r _ _ _ _ n </proc/loadavg
-			{ read -r _ c _ pp _ <"/proc/$n/stat"; } 2>/dev/null || continue
+			{ read -r _ _ _ pp _ <"/proc/$n/stat"; } 2>/dev/null || continue
 			[ "$pp" = "$uml" ] || continue
 			! kill -9 "$n" 2>/dev/null || r=$((r + 1))
 			[ $((r % 4)) != 0 ] || sleep 0.01
