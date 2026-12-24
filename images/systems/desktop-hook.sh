@@ -36,8 +36,11 @@ schema=$(tool glib-compile-schemas "$lib/glib-2.0/glib-compile-schemas")
 in_root "$schema" /usr/share/glib-2.0/schemas
 must usr/share/glib-2.0/schemas/gschemas.compiled
 pixbuf=$(tool gdk-pixbuf-query-loaders "$lib/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders")
-in_root "$pixbuf" --update-cache
-must "$lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+# Some builds have no external loader modules.
+if [ -d "$root$lib/gdk-pixbuf-2.0/2.10.0/loaders" ]; then
+    in_root "$pixbuf" --update-cache
+    must "$lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+fi
 gtk=$(tool gtk-query-immodules-3.0 "$lib/libgtk-3-0t64/gtk-query-immodules-3.0" "$lib/libgtk-3-0/gtk-query-immodules-3.0" "$lib/gtk-3.0/gtk-query-immodules-3.0")
 in_root "$gtk" --update-cache
 must "$lib/gtk-3.0/3.0.0/immodules.cache"
