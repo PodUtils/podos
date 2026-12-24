@@ -7912,6 +7912,12 @@ These limits stay, on the released kernel too:
    goes on.
 4. `rt_sigreturn` keeps its trap (about 2 us for each signal), because
    unwinders compare the 9 bytes of that call.
+5. While a process has its own copy of the last page of a text (it made the
+   page writable), no process gets new stubs there: sites that are not
+   rewritten yet keep their trap. No program gets a wrong result.
+6. The proof that an instruction begins at an address looks at the bytes before
+   it. 15 bytes or more of data right before a function, whose first bytes
+   decode in another step, could defeat it. No such program is known.
 
 ## Premise
 
@@ -7922,9 +7928,8 @@ run. No program that does 1, 2 or 3 is known.
 
 ## Approach
 
-1. A switch for one program, for example a `prctl()` before `exec`, that maps
-   the text from the file. `um_image_hidden()` of patch `0118` can already
-   give a mapping its own pages.
+1. A switch for one program, for example a `prctl()` before `exec`, that gives
+   its mappings the unchanged text (`VM_UMFILE` of patch `0118`).
 2. For 3: give the rest of the text its own pages when a part is unmapped.
 3. For 4: look for a way that leaves the 9 bytes as they are.
 
@@ -7950,14 +7955,27 @@ of a file that is open to read only, showed the jumps of patch `0114`. A tool
 that reads through `mmap()` stored them: `git hash-object -w` of a used
 busybox made an object with other contents than the file.
 
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
 ## Approach
 
 Patch `0118`: only a mapping that runs the program sees the changed bytes.
 
 ## Prove
 
-`textpatch`, cases `views` and `twice`: red on `vm-20261218-b1258e1`, green with
-the patch.
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, case `views`: red on `vm-20261218-b1258e1`, green with the patch.
+Cases `dontneed` and `emulator`: red on the first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0118`. The full boot check passes, and `git hash-object -w` of a used
+busybox gives the object of the file.
 
 # T-129: uml-inproc: one single step of a debugger ends the machine
 
@@ -7975,6 +7993,10 @@ trap flag set: `Kernel panic - not syncing: a fault in the kernel at
 um_entry_start`. Each user of a guest can trace an own child, so each user
 could end the machine. A breakpoint behind a rewritten call broke the program.
 
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
 ## Approach
 
 Patch `0119`: a step runs the copy of the instruction and ends in the program. A
@@ -7983,5 +8005,14 @@ its write puts the rewritten sites of that page back for this process.
 
 ## Prove
 
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
 `textpatch`, cases `step` and `debugger`: red on `vm-20261218-b1258e1` (`step`
-ends the guest), green with the patch.
+ends the guest), green with the patch. Case `nesting`: ends the guest with the
+first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0119`. The full boot check passes.

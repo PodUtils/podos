@@ -17,18 +17,50 @@ that the program has, and mapped by the kernel or by a program that has a
 dynamic loader. Each other one gets a second copy of the text that never
 changes, and keeps it. If system calls trap in such a mapping after all, it
 gets the changed text then.
+
+The loader maps a whole library to read before it maps its text. The text is a
+hole in that mapping, and the kept mappings of the last run of the program stay
+in use (keep.c), so that a start of a program does not get slower.
 ---
- arch/um/include/asm/inproc.h |   2 +
- arch/um/inproc/image.c       | 214 +++++++++++++++++++++++++++++++++++++++++++++++++++------------
- arch/um/inproc/image.h       |   5 +-
- arch/um/inproc/patch.c       |  56 +++++++++++------
- 4 files changed, 218 insertions(+), 59 deletions(-)
+ arch/um/include/asm/inproc.h |   7 +-
+ arch/um/inproc/image.c       | 239 ++++++++++++++++++++++++++++++++++++++++++++++++++++-----------
+ arch/um/inproc/image.h       |   6 +-
+ arch/um/inproc/keep.c        |  67 ++++++++++++++----
+ arch/um/inproc/mm.c          |   4 +-
+ arch/um/inproc/patch.c       |  56 ++++++++++-----
+ 6 files changed, 305 insertions(+), 74 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index e2a13d8..453d23f 100644
+index e2a13d8..9edd7bc 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
-@@ -278,6 +278,8 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
+@@ -112,6 +112,7 @@ struct um_seg {
+ 	u8 prot, prot0;		/* now, and when it was mapped */
+ 	u8 cow;			/* it may have pages of its own */
+ 	u8 kept;		/* from the last program, and not asked for yet */
++	u8 hidden;		/* kept inside of a hole (um_seg_map()): no access until it is asked for */
+ };
+ 
+ struct um_hproc {
+@@ -141,6 +142,7 @@ struct um_hproc {
+ 	unsigned long started;		/* jiffies */
+ 	unsigned long resv_start, resv_end;
+ 	u64 resv_off, resv_base;
++	unsigned long resv_hole, resv_hole_end;
+ 	int resv_prot;
+ 	bool loading;			/* the loader is at work: no munmap() by the program yet */
+ 	unsigned long load_start, load_end;	/* the file that it loads now */
+@@ -152,7 +154,8 @@ struct um_hproc {
+ };
+ 
+ void um_seg_note(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base);
+-long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base);
++long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base,
++		unsigned long hole, unsigned long hole_end);
+ void um_seg_drop_range(struct um_hproc *hp, unsigned long start, unsigned long end);
+ void um_seg_unmap(struct um_hproc *hp, unsigned long start, unsigned long end, bool exec);
+ void um_seg_protect(struct um_hproc *hp, unsigned long start, unsigned long end, int prot);
+@@ -278,6 +281,8 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
  vm_fault_t um_host_page_to_guest(struct vm_fault *vmf);
  unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags);
  void um_image_free(struct inode *inode);
@@ -38,7 +70,7 @@ index e2a13d8..453d23f 100644
  int um_dump_host(unsigned long addr, void *buf);
  int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write);
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
-index 56c72c0..2bd37ae 100644
+index 56c72c0..1fb3fd1 100644
 --- a/arch/um/inproc/image.c
 +++ b/arch/um/inproc/image.c
 @@ -2,7 +2,10 @@
@@ -218,7 +250,7 @@ index 56c72c0..2bd37ae 100644
  		while (pos < end) {
  			pgoff_t index = pos >> PAGE_SHIFT;
  			struct folio *folio = shmem ? shmem_read_folio(mapping, index) : read_mapping_folio(mapping, index, file);
-@@ -419,6 +438,119 @@ static int um_prot(struct vm_area_struct *vma)
+@@ -419,6 +438,136 @@ static int um_prot(struct vm_area_struct *vma)
  	       (vma->vm_flags & VM_EXEC ? PROT_EXEC : 0);
  }
  
@@ -335,18 +367,37 @@ index 56c72c0..2bd37ae 100644
 +	return p;
 +}
 +
++/* Is addr in the part of vma that has the second copy of the text? A kept mapping of the text may lie there, hidden. */
++bool um_image_hole(struct vm_area_struct *vma, unsigned long addr)
++{
++	struct um_image *img;
++	bool hole;
++
++	if (!(vma->vm_flags & VM_UMFILE))
++		return false;
++	img = um_image_of(vma);
++	if (!img)
++		return false;
++	mutex_lock(&img->lock);
++	hole = um_image_place(img, vma, um_vma_pos(vma, addr)).base == img->orig;
++	mutex_unlock(&img->lock);
++	return hole;
++}
++
  /*
   * Map [start, end) of vma from its image. A new mapping copies at most 4 MiB of the file now; what is missing stays
   * unmapped until its first access (fault), which maps the whole chunk, or only the page if the rest is mapped already:
-@@ -432,6 +564,7 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+@@ -431,7 +580,8 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 	unsigned long addr, next, run = start;
  	int budget = 16, err = 0, prot = um_prot(vma);
  	struct um_hproc *hp = vma->vm_mm->context.hp;
- 	unsigned long flags;
+-	unsigned long flags;
++	unsigned long flags, hole = 0, hole_end = 0;
 +	struct um_place p;
  	long ret;
  
  	if (!img)
-@@ -446,20 +579,22 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+@@ -446,20 +596,22 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
  			err = -EFAULT;
  			goto out;
  		}
@@ -375,7 +426,7 @@ index 56c72c0..2bd37ae 100644
  		}
  		um_map_end(vma->vm_mm, flags);
  		if (ret < 0 && ret > -4096)
-@@ -467,33 +602,30 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+@@ -467,33 +619,38 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
  		goto out;
  	}
  
@@ -396,33 +447,40 @@ index 56c72c0..2bd37ae 100644
  	for (addr = start; addr < end; addr = next) {
 -		unsigned long chunk = um_vma_pos(vma, addr) >> UM_CHUNK_SHIFT;
 -		bool have = chunk < img->nr_chunks && test_bit(chunk, img->filled);
+-
 +		u64 pos = um_vma_pos(vma, addr);
 +		unsigned long chunk = pos >> UM_CHUNK_SHIFT;
 +		bool have;
- 
++
 +		p = um_image_place(img, vma, pos);
++		if (p.base == img->orig) {
++			/* made on faults only: a loader maps the whole file to read first, and then the text over it */
++			hole = addr;
++			hole_end = next = min_t(u64, end - addr, p.to - pos) + addr;
++			have = true;
++			goto done;
++		}
 +		have = chunk < img->nr_chunks && test_bit(chunk, p.filled);
  		next = min(end, um_image_chunk_end(vma, addr));
--		if (!have && chunk < img->nr_chunks && budget > 0) {
 +		next = min_t(u64, next - addr, p.to - pos) + addr;
-+		/* the second copy is made on faults only: a loader maps the whole file to read first, and then the text over it */
-+		if (!have && p.base == img->base && chunk < img->nr_chunks && budget > 0) {
+ 		if (!have && chunk < img->nr_chunks && budget > 0) {
  			budget--;
  			have = !um_image_fill(img, vma->vm_file, chunk);
  		}
--		if (have && next < end)
-+		if (have && next < end && um_vma_pos(vma, next) != p.to)
++done:
+ 		if (have && next < end)
  			continue;
  		if (have)
  			addr = next;
  		if (addr > run) {
  			um_map_begin(vma->vm_mm, run, addr, &flags);
 -			ret = um_seg_map(hp, run, addr, UM_SEG_IMG, prot, img->base + um_vma_pos(vma, run), img->base);
-+			ret = um_seg_map(hp, run, addr, UM_SEG_IMG, prot, p.base + um_vma_pos(vma, run), p.base);
++			ret = um_seg_map(hp, run, addr, UM_SEG_IMG, prot, img->base + um_vma_pos(vma, run), img->base,
++					 hole, hole_end);
  			um_map_end(vma->vm_mm, flags);
  			if (ret < 0)
  				err = ret;
-@@ -512,13 +644,15 @@ int um_image_read(struct vm_area_struct *vma, unsigned long addr, void *buf)
+@@ -512,13 +669,15 @@ int um_image_read(struct vm_area_struct *vma, unsigned long addr, void *buf)
  {
  	struct um_image *img = um_image_of(vma);
  	u64 pos = um_vma_pos(vma, addr);
@@ -441,7 +499,7 @@ index 56c72c0..2bd37ae 100644
  	return ret == PAGE_SIZE ? 0 : -EFAULT;
  }
 diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
-index 6264713..f62d693 100644
+index 6264713..be2304b 100644
 --- a/arch/um/inproc/image.h
 +++ b/arch/um/inproc/image.h
 @@ -26,7 +26,7 @@ struct um_stub_room {
@@ -462,14 +520,163 @@ index 6264713..f62d693 100644
  	u64 *sums;			/* of each part, as the file had it */
  	struct rcu_head rcu;
  	/* system call sites (patch.c): where stubs go, from the ELF program header of the text */
-@@ -68,6 +70,7 @@ unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr)
+@@ -68,6 +70,8 @@ unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr)
  struct um_image *um_image_of(struct vm_area_struct *vma);
  int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
  int um_image_init(void);
++bool um_image_hole(struct vm_area_struct *vma, unsigned long addr);
 +bool um_image_promote(struct vm_area_struct *vma);
  void um_fail_free(struct um_image *img);
  void um_stub_free(struct um_stub_room *room);
  void um_image_elf(struct um_image *img, struct file *file);
+diff --git a/arch/um/inproc/keep.c b/arch/um/inproc/keep.c
+index 2a530c9..f97665c 100644
+--- a/arch/um/inproc/keep.c
++++ b/arch/um/inproc/keep.c
+@@ -152,6 +152,33 @@ static long seg_mmap(unsigned long start, unsigned long end, int kind, int prot,
+ 		      kind == UM_SEG_ANON ? -1 : um_image_fd, off);
+ }
+ 
++/* As seg_mmap(), and note it. Nothing is mapped in the hole: its first access is a fault. */
++static long seg_put(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base,
++		    unsigned long hole, unsigned long hole_end)
++{
++	unsigned long at[4] = { start, clamp(hole, start, end), clamp(hole_end, start, end), end };
++	long ret, err = 0;
++	int i;
++
++	if (at[1] >= at[2])
++		at[1] = at[2] = end;
++	for (i = 0; i < 4 - 1; i += 2) {
++		if (at[i] == at[i + 1])
++			continue;
++		ret = seg_mmap(at[i], at[i + 1], kind, prot, off + (at[i] - start));
++		if (ret < 0 && ret > -4096)
++			err = ret;
++		if (READ_ONCE(hp->nr_seg) >= 0)
++			seg_new(hp, at[i], at[i + 1], kind, prot, off + (at[i] - start), base);
++	}
++	if (at[1] < at[2]) {
++		h_munmap(at[1], at[2] - at[1]);
++		if (READ_ONCE(hp->nr_seg) >= 0)
++			seg_cut(hp, at[1], at[2]);
++	}
++	return err;
++}
++
+ /* The reserved range is not going to be filled: what differs there becomes what was asked for */
+ static void seg_settle(struct um_hproc *hp)
+ {
+@@ -164,6 +191,13 @@ static void seg_settle(struct um_hproc *hp)
+ 
+ 		if (!s->kept || s->start < start || s->end > end)
+ 			continue;
++		if (s->start < hp->resv_hole_end && s->end > hp->resv_hole) {
++			h_munmap(s->start, s->end - s->start);
++			memmove(s, s + 1, (hp->nr_seg - i - 1) * sizeof(*s));
++			hp->nr_seg--;
++			i--;
++			continue;
++		}
+ 		if (s->kind == UM_SEG_IMG && s->prot == hp->resv_prot && s->base == hp->resv_base &&
+ 		    s->off == hp->resv_off + (s->start - start)) {
+ 			s->kept = 0;
+@@ -181,9 +215,12 @@ static void seg_settle(struct um_hproc *hp)
+ 
+ /*
+  * Map [start, end) privately: memory, or the image at off. What is there already from the last program is taken as it is.
+- * Returns an error of the host.
++ * Not in the hole: that part of the file has other bytes for this mapping (VM_UMFILE), which come with a fault. The loader
++ * maps a whole library to read first, with the text as the hole, and then the text over it. So the text of the last program
++ * stays there too, without access. Returns an error of the host.
+  */
+-long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base)
++long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base,
++		unsigned long hole, unsigned long hole_end)
+ {
+ 	struct um_range need[8];
+ 	unsigned long flags, at, todo = start;
+@@ -191,10 +228,8 @@ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int
+ 	long ret = 0, err = 0;
+ 	int i, n = 0;
+ 
+-	if (READ_ONCE(hp->nr_seg) < 0) {
+-		ret = seg_mmap(start, end, kind, prot, off);
+-		return ret < 0 && ret > -4096 ? ret : 0;
+-	}
++	if (READ_ONCE(hp->nr_seg) < 0)
++		return seg_put(hp, start, end, kind, prot, off, base, hole, hole_end);
+ 	seg_lock(hp, flags);
+ 	seg_room(hp);
+ 	if (hp->resv_end && !in_resv(hp, start, end))
+@@ -228,10 +263,18 @@ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int
+ 		}
+ 		if (s->kept && s->kind == kind && s->prot == prot && (kind == UM_SEG_ANON || s->off == off + (at - start)) &&
+ 		    (!resv || at == start)) {
++			if (s->hidden) {
++				h_mprotect(s->start, s->end - s->start, s->prot);
++				s->hidden = 0;
++			}
+ 			s->kept = 0;
+ 			um_nr_kept++;
+ 		} else if (s->kept && resv && s->load == start && s->load_base == base) {
+ 			/* stays */
++			if (s->start < hole_end && s->end > hole && !s->hidden) {
++				h_mprotect(s->start, s->end - s->start, PROT_NONE);
++				s->hidden = 1;
++			}
+ 		} else {
+ 			at = s->end;
+ 			i++;
+@@ -256,20 +299,20 @@ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int
+ 		hp->resv_off = off;
+ 		hp->resv_base = base;
+ 		hp->resv_prot = prot;
++		hp->resv_hole = hole;
++		hp->resv_hole_end = hole_end;
+ 	}
+ 	for (i = 0; i < n; i++) {
+-		ret = seg_mmap(need[i].start, need[i].start + need[i].len, kind, prot, off + (need[i].start - start));
+-		if (ret < 0 && ret > -4096)
++		ret = seg_put(hp, need[i].start, need[i].start + need[i].len, kind, prot, off + (need[i].start - start), base, hole, hole_end);
++		if (ret)
+ 			err = ret;
+-		seg_new(hp, need[i].start, need[i].start + need[i].len, kind, prot, off + (need[i].start - start), base);
+ 	}
+ 	seg_unlock(hp, flags);
+ 	return err;
+ all:
+-	ret = seg_mmap(start, end, kind, prot, off);
+-	seg_new(hp, start, end, kind, prot, off, base);
++	ret = seg_put(hp, start, end, kind, prot, off, base, hole, hole_end);
+ 	seg_unlock(hp, flags);
+-	return ret < 0 && ret > -4096 ? ret : 0;
++	return ret;
+ }
+ 
+ /* Nothing of the last program stays that this one has not asked for */
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index a795d08..99cc11b 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -499,7 +499,7 @@ static void um_map_anon(void *p)
+ 
+ 	um_map_begin(a->vma->vm_mm, a->start, a->end, &flags);
+ 	if (!a->flags && !(f & (VM_HUGEPAGE | VM_NOHUGEPAGE | VM_WIPEONFORK))) {
+-		um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0);
++		um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0, 0, 0);
+ 		goto out;
+ 	}
+ 	um_seg_lose(hp);
+@@ -975,7 +975,7 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+ 		mutex_unlock(&mm->context.map_lock);
+ 		return false;
+ 	}
+-	if (um_host_mapped(page)) {
++	if (um_host_mapped(page) && !(um_image_hole(vma, page) && !(vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))) {
+ 		if (t->fault_addr != page) {
+ 			t->fault_addr = page;
+ 			t->fault_count = 0;
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
 index 93706ec..a3e7277 100644
 --- a/arch/um/inproc/patch.c

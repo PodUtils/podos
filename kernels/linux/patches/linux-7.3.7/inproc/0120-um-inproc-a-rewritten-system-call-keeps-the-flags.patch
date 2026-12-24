@@ -2,13 +2,15 @@ Subject: [PATCH] um: inproc: a rewritten system call keeps the flags
 
 The syscall instruction keeps the flags and leaves them in %r11. The jump into
 the kernel changed the arithmetic flags. Compilers may count on them: the
-rustix crate says preserves_flags for its system calls.
+rustix crate says preserves_flags for its system calls. The way out loads them
+with sahf, because popfq is slow; popfq is for the rare ones (direction,
+alignment check). It costs 3 to 5 ns for each call.
 ---
- arch/um/inproc/entry.S | 16 ++++++++++------
- 1 file changed, 10 insertions(+), 6 deletions(-)
+ arch/um/inproc/entry.S | 36 +++++++++++++++++++++++++++++++-----
+ 1 file changed, 31 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/inproc/entry.S b/arch/um/inproc/entry.S
-index 2b917c1..630df88 100644
+index 2b917c1..d520072 100644
 --- a/arch/um/inproc/entry.S
 +++ b/arch/um/inproc/entry.S
 @@ -15,16 +15,18 @@
@@ -42,16 +44,50 @@ index 2b917c1..630df88 100644
  	pushq	%rbx
  	pushq	%rbp
  	pushq	%r12
-@@ -71,8 +73,10 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
+@@ -63,6 +65,17 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
+ 	movq	%gs:VC_GP, %rsp
+ 	movq	GP(21)(%rsp), %rcx
+ 	wrfsbase %rcx
++	movq	GP(18)(%rsp), %r11
++	testl	$0x254500, %r11d	/* TF, DF, NT, RF, AC, ID: rare, and popfq is slow */
++	jnz	um_exit_flags
++	movl	%r11d, %eax		/* the overflow flag, and then the other arithmetic flags */
++	shrl	$11, %eax
++	andl	$1, %eax
++	addb	$0x7f, %al
++	movl	%r11d, %ecx
++	movb	%cl, %ah
++	sahf
++	/* no flag changes from here on */
+ 	movq	GP(10)(%rsp), %rax
+ 	movq	GP(7)(%rsp), %r10
+ 	movq	GP(8)(%rsp), %r9
+@@ -71,7 +84,6 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
  	movq	GP(13)(%rsp), %rsi
  	movq	GP(14)(%rsp), %rdi
  	movq	GP(16)(%rsp), %rcx
 -	movl	$0x202, %r11d
--	movq	GP(19)(%rsp), %rsp
-+	movq	GP(18)(%rsp), %r11
+ 	movq	GP(19)(%rsp), %rsp
+ 	jmp	*%rcx
+ 
+@@ -101,6 +113,20 @@ SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
+ 	popq	%rdi
+ 	addq	$8, %rsp
+ 	iretq
++
++SYM_INNER_LABEL(um_exit_flags, SYM_L_LOCAL)
++	movq	GP(10)(%rsp), %rax
++	movq	GP(7)(%rsp), %r10
++	movq	GP(8)(%rsp), %r9
++	movq	GP(9)(%rsp), %r8
++	movq	GP(12)(%rsp), %rdx
++	movq	GP(13)(%rsp), %rsi
++	movq	GP(14)(%rsp), %rdi
++	movq	GP(16)(%rsp), %rcx
 +	leaq	GP(18)(%rsp), %rsp
 +	popfq
 +	movq	(%rsp), %rsp
- 	jmp	*%rcx
++	jmp	*%rcx
+ SYM_INNER_LABEL(um_crit_end, SYM_L_GLOBAL)
  
- SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
+ SYM_INNER_LABEL(um_exit_again, SYM_L_GLOBAL)

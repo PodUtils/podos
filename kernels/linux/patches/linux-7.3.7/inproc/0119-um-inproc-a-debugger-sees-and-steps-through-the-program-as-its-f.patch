@@ -20,7 +20,7 @@ written to gets no new stubs.
  5 files changed, 277 insertions(+), 7 deletions(-)
 
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
-index 2bd37ae..6151eca 100644
+index 1fb3fd1..afdffcd 100644
 --- a/arch/um/inproc/image.c
 +++ b/arch/um/inproc/image.c
 @@ -515,7 +515,7 @@ bool um_image_promote(struct vm_area_struct *vma)
@@ -33,7 +33,7 @@ index 2bd37ae..6151eca 100644
  	mutex_unlock(&img->lock);
  	if (!good)
 diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
-index f62d693..bf3d511 100644
+index be2304b..9bdeb90 100644
 --- a/arch/um/inproc/image.h
 +++ b/arch/um/inproc/image.h
 @@ -60,6 +60,13 @@ struct um_image {
@@ -50,10 +50,10 @@ index f62d693..bf3d511 100644
  };
  
  extern int um_image_fd;
-@@ -70,6 +77,10 @@ unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr)
- struct um_image *um_image_of(struct vm_area_struct *vma);
+@@ -71,6 +78,10 @@ struct um_image *um_image_of(struct vm_area_struct *vma);
  int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
  int um_image_init(void);
+ bool um_image_hole(struct vm_area_struct *vma, unsigned long addr);
 +bool um_site_bytes(struct um_image *img, int i, u64 *pos, int *len, u8 *now, u8 *was);
 +void um_image_poked(struct um_image *img, u64 from, u64 to);
 +void um_patch_int3(int active);
@@ -62,7 +62,7 @@ index f62d693..bf3d511 100644
  void um_fail_free(struct um_image *img);
  void um_stub_free(struct um_stub_room *room);
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index a795d08..ed75363 100644
+index 99cc11b..cc468d2 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -484,6 +484,15 @@ void um_map_end(struct mm_struct *mm, unsigned long flags)
@@ -85,7 +85,7 @@ index a795d08..ed75363 100644
  	if (!um_vma_is_host(vma) || vma->vm_mm->context.exec)
  		return;
  	um_in_mm(vma->vm_mm, um_protect_fn, &a);
-+	if (vma->vm_flags & VM_WRITE) {
++	if ((vma->vm_flags & (VM_WRITE | VM_UMIMG | VM_UMFILE)) == (VM_WRITE | VM_UMIMG)) {
 +		mutex_lock(&vma->vm_mm->context.map_lock);
 +		um_debug_sites(vma->vm_mm, vma, start, NULL, end - start, UM_DEBUG_PROTECT);
 +		mutex_unlock(&vma->vm_mm->context.map_lock);
