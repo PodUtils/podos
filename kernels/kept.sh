@@ -11,6 +11,8 @@
 #                                      OUT, for the release TAG, and add its line
 #   kernels/kept.sh check LIST         each file of LIST has a copy with a SHA-256
 #                                      (no network)
+#   kernels/kept.sh same OUT TAG       OUT has each asset of TAG that kept.list names,
+#                                      with the right SHA-256, before it is published
 #   kernels/kept.sh get LIST           fetch each copy, and nothing else, and
 #                                      compare its checksum
 #
@@ -24,11 +26,19 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-}" list="${2:-}" out="${3:-}" tag="${4:-}"
-case "$mode:$#" in put:4 | check:2 | get:2) ;; *) echo "usage: $0 put LIST OUT TAG | check LIST | get LIST" >&2; exit 64 ;; esac
-[ -f "$list" ] || { echo "kept.sh: no $list" >&2; exit 64; }
+case "$mode:$#" in put:4 | check:2 | get:2 | same:3) ;; *) echo "usage: $0 put LIST OUT TAG | check LIST | get LIST | same OUT TAG" >&2; exit 64 ;; esac
 work="${PODOS_WORK:-$repo/.work/kept}"
 . "$repo/kernels/lib.sh"
 index="${KEPT_LIST:-$kernels_dir/kept.list}"
+if [ "$mode" = same ]; then
+	awk -v t="$3/" 'index($2, t) == 1 { print ($3 == "" ? $1 : $3) "  " substr($2, length(t) + 1) }' "$index" >"$2.sums"
+	[ -s "$2.sums" ] || die "$index names no asset of $3"
+	(cd "$2" && sha256sum -c --quiet -) <"$2.sums" || die "$2 is not what $index names" 2
+	log "$(wc -l <"$2.sums") files of $3 are right"
+	rm "$2.sums"
+	exit 0
+fi
+[ -f "$list" ] || { echo "kept.sh: no $list" >&2; exit 64; }
 bad=0
 [ "$mode" != put ] || mkdir -p "$out"
 while read -r key kind licence path url ref; do

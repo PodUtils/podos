@@ -14,7 +14,7 @@ on:
         options: [both, arch, alpine, unkernel]
         default: both
       from_run:
-        description: "Keep the locks of this commit: take the files from the packages-SYSTEM artifacts of this run, then from the mirror"
+        description: "Keep the locks of this commit: take the files from the packages-SYSTEM artifacts of this run, then from the mirror. For unkernel: publish the files of this run, under the tag that kernels/kept.list has"
         default: ""
       publish:
         description: "Publish the prerelease. Without it kept.env names a release that does not exist"
@@ -57,6 +57,11 @@ jobs:
           tag="packages-$(date -u -d "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
           if [ "$SYSTEM" = unkernel ]; then
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+            if [ -n "$FROM" ]; then
+              mv "$RUNNER_TEMP/from" out
+              kernels/kept.sh same out "$(cat out/tag)"
+              exit 0
+            fi
             kernels/kept.sh put kernels/unkernel/sources.list out "$tag"
           elif [ -n "$FROM" ]; then
             mkdir -p "$PODOS_WORK/dl"
@@ -111,6 +116,8 @@ jobs:
             echo "locks: the packages have not changed: no release"
             exit 0
           fi
+          # One artifact alone comes without its directory.
+          if [ -f dl/tag ]; then mv dl one && mkdir dl && mv one dl/packages-one; fi
           tag=$(cat dl/packages-*/tag | sort -u)
           case "$tag" in packages-*[!a-z0-9-]* | "") echo "locks: no single tag: $tag" >&2; exit 1 ;; packages-*) ;; *) exit 1 ;; esac
           mkdir assets

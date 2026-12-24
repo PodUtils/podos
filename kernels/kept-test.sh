@@ -37,6 +37,10 @@ bash "$here/kept.sh" put "$t/sources.list" "$t/store/tag" tag >/dev/null 2>&1
 say "put: the copy and its line" "$sum tag/${sum:0:12}-a" "$(cat "$KEPT_LIST")"
 bash "$here/kept.sh" check "$t/sources.list"
 say "check: each file has a copy" 0 $?
+bash "$here/kept.sh" same "$t/store/tag" tag >/dev/null 2>&1
+say "same: the files of the list" 0 $?
+bash "$here/kept.sh" same "$t/first" tag >/dev/null 2>&1
+say "same: other files" 2 $?
 bash "$here/kept.sh" put "$t/sources.list" "$t/again" tag2 >/dev/null 2>&1
 say "put: a second time adds nothing" "1 " "$(wc -l <"$KEPT_LIST" | tr -d ' ') $(ls "$t/again")"
 say "no first source: the copy" "0 right" "$(get "file://$t/none/a")"
