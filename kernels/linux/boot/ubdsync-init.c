@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,13 +103,13 @@ static void mix(void)
 			if (pwrite(fd, buf, BS, k * BS) != BS)
 				die("write");
 			while (at[1] != k)	// the reader is done with it
-				usleep(1);
+				sched_yield();
 		}
 		_exit(0);
 	}
 	for (long k = 0; k < MIX; k++) {
 		while (at[0] != k)
-			;
+			sched_yield();	// one CPU: the writer must run
 		if (pread(fd, buf, BS, k * BS) != BS)
 			die("read");
 		for (long i = 0; i < BS / 8; i++)
