@@ -8,8 +8,10 @@
 # qemu-x86_64 runs the static qemu-img of the build, and qemu-aarch64 runs
 # an arm64 qemu-img (pinned by its SHA-256), each with QEMU_PCACHE unset,
 # with an empty cache, with the warm cache, and with QEMU_PCACHE_VERIFY=1
-# (translate again and compare). Each run must give the same output, and
-# the cache must hold files after the first run with it.
+# (translate again and compare). Each run must give the same output, the
+# cache must hold files after the first run with it, and the verify mode must
+# find no block that differs and more than 90% in the warm cache. A run with a gdbstub must not use the blocks of
+# the other runs.
 # Exit codes: 0 pass, 1 a check failed, 64 usage.
 set -eu
 [ "$#" -eq 3 ] || { echo "usage: check-pcache.sh DIST RELEASE ARCH" >&2; exit 64; }
@@ -60,12 +62,29 @@ smoke() {
 	[ "$n" -gt 0 ] || die "$(basename "$emu") wrote no file into the cache"
 	size=$(du -sk "$cache" | cut -f 1)
 	QEMU_PCACHE=$cache work_of "$emu" "$img" > "$work/warm.out" || die "$(basename "$emu") with the warm cache fails"
-	QEMU_PCACHE=$cache QEMU_PCACHE_VERIFY=1 work_of "$emu" "$img" > "$work/verify.out" 2> "$work/verify.err" ||
+	stats=$work/stats-$(basename "$emu")
+	QEMU_PCACHE=$cache QEMU_PCACHE_VERIFY=1 QEMU_PCACHE_STATS=$stats work_of "$emu" "$img" > "$work/verify.out" 2> "$work/verify.err" ||
 		{ cat "$work/verify.err" >&2; die "$(basename "$emu") fails in the verify mode"; }
+	# hit: blocks from the cache; vok and vbad: those equal to a new
+	# translation or not. A guest at another address in each process has
+	# almost no hit.
+	read -r hit miss vok vbad err <<EOF
+$(tr ' ' '\n' < "$stats" | awk -F= '{ n[$1] += $2 } END { print n["hit"] + 0, n["miss"] + 0, n["vok"] + 0, n["vbad"] + 0, n["err"] + 0 }')
+EOF
+	[ "$vbad" = 0 ] && [ "$err" = 0 ] && [ "$vok" -gt 0 ] ||
+		{ cat "$stats" >&2; die "$(basename "$emu"): blocks that differ or errors in the verify mode (vok=$vok vbad=$vbad err=$err)"; }
+	[ "$hit" -gt $((miss * 9)) ] || die "$(basename "$emu"): the warm cache gives $hit of $((hit + miss)) blocks only"
 	for m in cold warm verify; do
 		cmp -s "$work/stock.out" "$work/$m.out" || { diff "$work/stock.out" "$work/$m.out" >&2 || true; die "$(basename "$emu"): the output of the $m run is not the output with no cache"; }
 	done
-	echo "check: $(basename "$emu") runs qemu-img with no cache, an empty cache, the warm cache and the verify mode: the same output; the cache holds $n files ($size KiB)"
+	echo "check: $(basename "$emu") runs qemu-img with no cache, an empty cache, the warm cache and the verify mode: the same output; $hit of $((hit + miss)) blocks from the cache, each equal to a new translation; the cache holds $n files ($size KiB)"
+	# With a gdbstub, qemu chains no block across a page, so that no
+	# breakpoint is skipped: the blocks of other runs are not for it.
+	QEMU_PCACHE=$cache "$emu" -g "$work/gdb.sock,suspend=n" "$img" --version > /dev/null ||
+		die "$(basename "$emu") with a gdbstub fails"
+	m=$(find "$cache" -type f | wc -l)
+	[ "$m" -gt "$n" ] || die "$(basename "$emu") with a gdbstub uses the cache file of the runs with none"
+	echo "check: $(basename "$emu") with a gdbstub has its own cache file"
 }
 smoke "$work/bin/qemu-x86_64" "$work/bin/qemu-img"
 smoke "$work/bin/qemu-aarch64" "$work/guest/bin/qemu-img"
