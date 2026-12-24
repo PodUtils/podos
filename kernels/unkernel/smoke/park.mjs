@@ -69,7 +69,9 @@ for (const [mode, what] of [["traced", "programs that a tracer holds"], ["vfork"
 	});
 }
 await test("a disk request that the host has for 5 s: the snapshot waits for it", async (name) => {
-	const disk = new sdk.CowDisk(new sdk.ZeroBase(16 << 20));
+	const base = new sdk.ZeroBase(16 << 20);
+	base.identity = "zero";
+	const disk = new sdk.CowDisk(base);
 	let slow = 0;
 	const write = disk.write.bind(disk);
 	disk.write = async (off, views) => { if (slow) { slow--; await sleep(5000); } return write(off, views); };
