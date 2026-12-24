@@ -799,7 +799,8 @@ With `ncpus=1` `fork()` and wait takes 128 us, now 134 us. The first write to
 64 MiB of new memory became 26 % to 30 % faster (`0069`).
 
 **gVisor.** The guest does not look at the memory of its host there: `/proc/meminfo` of the sandbox
-shows the memory of another computer. A system call costs about 12 us in seccomp
+shows the memory of another computer. gVisor makes no hole in a file, so neither
+free memory nor free disk space goes back to the host. A system call costs about 12 us in seccomp
 mode and 64 us in ptrace mode (runsc 20261221.0 on a GitHub runner).
 
 **A host or a container with less memory than `mem=`.** The page cache of the

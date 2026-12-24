@@ -65,7 +65,8 @@ mkdir "$vm/src" && git -C "$top" archive "$GVISOR_DISK_COMMIT" vm/boot | tar -C 
 sed -i 's|"hostfs=$w" podos.hostseed=/seed|"hostfs.seed=$w/seed" podos.hostseed=/seed|' "$vm/src/vm/boot/machine.sh"
 grep -q 'hostfs.seed=' "$vm/src/vm/boot/machine.sh" || { echo "gvisor check: no hostfs= word in the script of $GVISOR_DISK_COMMIT" >&2; exit 1; }
 rc=0
-"$here/gvisor.sh" "$dir" / 1500 /bin/bash "$vm/src/vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
+# fstrim: fallocate() of gVisor makes no hole in a file, so the disk has no discard.
+"$here/gvisor.sh" "$dir" / 1500 /usr/bin/env VM_SKIP=fstrim /bin/bash "$vm/src/vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
 if [ "$rc" != 0 ]; then
 	echo "gvisor check $target: fail: the Ubuntu disk: exit $rc; the last console lines:" >&2
 	sudo tail -n 5 "$vm/vm-check/passt.log" >&2 || true
