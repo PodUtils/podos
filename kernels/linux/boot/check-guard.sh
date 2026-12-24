@@ -44,9 +44,9 @@ for t in "${names[@]}"; do
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"
 	log="$dir/$t.log" rc=0
-	given="" most=""
+	given="" most="" after=""
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=*) keys+=("$w") ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | stale=*) keys+=("$w") ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
@@ -59,7 +59,12 @@ for t in "${names[@]}"; do
 	least="$(sed -n 's/^host: least=\(-\{0,1\}[0-9]*\) .*/\1/p' <<<"$line")" dry="$(sed -n 's/.* dry=\([0-9]*\) .*/\1/p' <<<"$line")"
 	why=""
 	grep -aq 'guard: end$' "$log" || why="$why the guest did not come to its end (exit $rc);"
-	[ "${dry:-1}" = 0 ] || why="$why the host was dry;"
+	if [ -n "$after" ]; then
+		now="$(sed -n 's/.* least-after=\(-\{0,1\}[0-9]*\) .*/\1/p' <<<"$line")"
+		[ "${now:--1}" -ge "$after" ] || why="$why the host had ${now:-nothing} afterwards, not $after MiB;"
+	else
+		[ "${dry:-1}" = 0 ] || why="$why the host was dry;"
+	fi
 	[ "${least:--1}" -ge "$keep" ] || why="$why the host kept ${least:-nothing}, not $keep MiB;"
 	grep -Eqx -- "${ends//_/ }" <<<"${ended:-nobody}" || why="$why ended: ${ended:-nobody}, right is ${ends//_/ };"
 	if [ -n "$given" ]; then

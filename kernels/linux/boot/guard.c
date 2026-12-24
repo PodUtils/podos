@@ -249,7 +249,8 @@ static void reap(void)
 	while ((p = waitpid(-1, &st, WNOHANG)) > 0)
 		for (int i = 0; i < nr; i++)
 			if (progs[i].pid == p) {
-				printf("guard: ended %s (%d) at %.1f\n", progs[i].name, st, now());
+				if (st)
+					printf("guard: ended %s (%d) at %.1f\n", progs[i].name, st, now());
 				progs[i].pid = 0;
 			}
 	fflush(stdout);
