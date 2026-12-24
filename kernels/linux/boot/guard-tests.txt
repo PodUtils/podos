@@ -27,6 +27,11 @@ sleep 3
 take taker 2400 300 0
 wait taker 20
 sleep 4
+# The guest is full, and the host has room.
+= full 30000 28000 1024 taker 20000 state=ok,full
+take taker 1500 300 0
+wait taker 20
+sleep 3
 # The limit of a cgroup, of the one above it, memory.high, and cgroup v1.
 = v2 3000 2900 4096 taker 100 view=v2
 read 2000

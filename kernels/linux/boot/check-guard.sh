@@ -103,6 +103,15 @@ for t in "${names[@]}"; do
 	fi
 	said="$(sed -n 's/.* states=\([^ ]*\).*/\1/p' <<<"$line")"
 	[ -z "$state" ] || [ "$said" = "$state" ] || why="$why the states were ${said:-none}, right is $state;"
+	# the file for the host says how many the guard has ended, and who was the last
+	told="$(sed -n 's/.*last line of the guard: .* ended=\([0-9]*\) last=\([^ ]*\)$/\1 \2/p' "$log")"
+	if [ -n "$told" ]; then
+		who="${told##*:}"
+		case "$told" in
+		"0 -") [ -z "$ended" ] || why="$why the file for the host says that nobody was ended;" ;;
+		*) [[ " ${ended//+/} " == *" $who "* ]] || why="$why the file for the host says: $told;" ;;
+		esac
+	fi
 	if [ -n "$cpu" ]; then
 		read -r n ran < <(sed -n 's/.*guard: work: \([0-9]*\) programs.* ran for \([0-9]*\) ms.*/\1 \2/p' "$log") || true
 		line="$line programs=${n:-0} guard-ran=${ran:-?}ms"
