@@ -9175,3 +9175,76 @@ detached address.
 against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
 operations of the first two were also slower in that run; this comparison does
 not isolate a regression.
+
+# T-180: uml-smp: a program with the alignment check flag loses its stub
+
+**Source:** The gVisor check of the patches of PR #71 (T-151, T-152), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A guest program that sets EFLAGS.AC dies by SIGSEGV at times, and the kernel prints
+"Unexpectedly lost MM child!". The host starts the signal handler of the stub with
+the flags of the guest code and with all signals blocked. An unaligned access of
+the handler then ends the stub.
+
+## Premise
+
+Read in the binary: the compiler merged the stores to `spin_skip` and `spin_miss`
+into one of 8 bytes at the offset 0xf9c. `linux-7.4/0067` to `0074` moved these
+fields. On `main` they are at a multiple of 8, so the fault is there only for
+another layout. Measured on 2026-12-24 (4 CPUs, 5 rounds of the check `sigbus` with
+8 processes): 40 of 40 processes died without `0076`, 0 of 40 with it. It is no
+fault of gVisor.
+
+## Approach
+
+`linux-7.4/0076`: the handler clears the flag at its start. The return from the
+signal brings back the flags of the guest.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'sigbus:'
+```
+
+# T-181: uml-inproc: a program with the alignment check flag ends the guest
+
+**Source:** The check `sigbus` of T-180 on a kernel of `uml-inproc`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The kernel of `uml-inproc` runs in the process of the guest program. When the
+program has EFLAGS.AC set, the code of the kernel seems to run with that flag:
+the whole guest ends, not only the program. No right is needed for it.
+
+## Premise
+
+Measured on 2026-12-24 with a build of `uml-inproc` on Linux 7.3.7: 8 processes
+with unaligned reads ended the guest in 7 of 7 starts with 1, 2 and 4 CPUs
+("um: signal 11 on an idle host thread", or a segmentation fault of the process). One
+process alone passes. Not measured: the kernels on Linux 7.4, and which access it
+is. `check-inproc.sh` and `record.sh` do not run the check `sigbus` for this target.
+
+## Approach
+
+1. Clear the flag at each entry into the kernel (the signal handlers and
+   `arch/um/inproc/entry.S`), as `linux-7.4/0076` does for the stub. Bring the flags
+   of the guest back at the exit.
+2. Add `sigbus` to the list of `check-inproc.sh`.
+
+## Prove
+
+```sh
+# "sigbus" in /checks of the static init, ncpus=1, 2 and 4: the guest lives
+kernels/linux/boot/check-inproc.sh uml-inproc linux /tmp/w zig | grep 'sigbus:'
+```
