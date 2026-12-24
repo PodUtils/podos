@@ -35,6 +35,7 @@
 int umlhost_check(const char *line);
 int benchthreads_check(const char *line);	// benchthreads.c
 int umltrace_check(const char *line);	// umltrace.c
+int umlreview_check(const char *line);	// umlreview.c
 
 #define FAIL(...) do { \
 	printf("podos-boot: hostdev: "); \
@@ -209,10 +210,13 @@ int umlhost_check(const char *line)
 	if (strncmp(line, "nohostdev", 9) == 0) {
 		// Also /dev/mem of the host, which hostdev= refuses (umlmodes.sh).
 		mount_dev();
-		return access("/dev/zero", F_OK) || access(ZERO, F_OK) == 0 || access("/dev/podos-mem", F_OK) == 0;
+		return access("/dev/zero", F_OK) || access(ZERO, F_OK) == 0 || access("/dev/podos-mem", F_OK) == 0 ||
+		       access("/dev/podos-block", F_OK) == 0;
 	}
 	if (sscanf(line, "hostfree %d %63s %255s %d", &a, dev, dir, &b) == 4)
 		return hostfree(a, dev, dir, b);
 	a = umltrace_check(line);
+	if (a < 0)
+		a = umlreview_check(line);
 	return a >= 0 ? a : benchthreads_check(line);
 }

@@ -83,7 +83,7 @@ things depend on the host, so no file of a release can do them.
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
 | `hostfs_owner=1000` | files of the host belong to `agent` | the same |
-| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | not needed: this is their default |
+| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | not needed: this is their default. `ip tunnel add` needs `fb_tunnels=initns`; `ip link add NAME type ipip` does not |
 | `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
 
 `sysctl.NAME=VALUE` wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the
@@ -220,7 +220,7 @@ names a file of words that must not occur either.
 
 ## A GPU of the host (`vm/gpu/`)
 
-`uml-smp-linux` gives the guest an NVIDIA GPU of the host with `hostdev=`
+`uml-smp-linux` gives the guest an NVIDIA GPU of the host (no other maker) with `hostdev=`
 (`kernels/README.md`, read the limits there). The host user needs the right to
 open the devices, and nothing else: no root, no `/dev/kvm`. A gVisor sandbox
 with a GPU works in the same way.
@@ -230,6 +230,7 @@ with a GPU works in the same way.
 | `devices.sh` | prints the value of `hostdev=`: each NVIDIA device that this user can open |
 | `driver-files.sh DIR` | copies the user-space part of the driver of the host. The programs of the guest need it in exactly the version of the kernel module of the host |
 | `cuda.py` | a CUDA test with the library of the driver alone |
+| `pins.env` | the versions and digests of what the test downloads |
 
 `kernels/linux/boot/gpu-test.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` is the whole
 test with no person in it: PASS or FAIL as the last line, each step in

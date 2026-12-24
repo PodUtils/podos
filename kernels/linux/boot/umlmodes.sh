@@ -65,7 +65,7 @@ mem_file() {
 #                          and a level with the number for "no limit"
 # Before that nothing may go: cache and slab_reclaimable of a cgroup are free.
 host_free() {
-	local d="$dir/hostfree" v uml fd a b i avail
+	local d="$dir/hostfree" v uml fd a b i avail after
 	unshare --map-root-user -m sh -c 'mount --bind /dev/null /proc/meminfo && mount -t tmpfs none /sys/fs/cgroup' 2>/dev/null || {
 		[ "${UML_TAP:-}" != require ] || { echo "check.sh: hostfree needs a user namespace that can mount over /proc/meminfo" >&2; exit 1; }
 		echo "boot check $target: hostfree: skipped: no user namespace that can mount over /proc/meminfo"
@@ -75,12 +75,13 @@ host_free() {
 		rm -rf "$d" && mkdir -p "$d/cg/box/in" "$d/cg/memory"
 		truncate -s 900M "$d/disk.img"
 		printf 'MemTotal: 16000000 kB\nMemFree: 9000000 kB\nMemAvailable: 9000000 kB\n' >"$d/meminfo"
-		avail=9000000
+		avail=9000000 after=()
 		case "$v" in
 		plain) avail=102400 ;;
 		wrapped) avail=18446744073709551573 ;;
 		minus) avail=-43 ;;
-		high) echo 0::/box/in >"$d/cgroup"; echo max | tee "$d/cg/box/memory.max" >"$d/cg/box/in/memory.max"
+		# At memory.high the host ends nobody: a program still gets its memory.
+		high) after=("anon 600"); echo 0::/box/in >"$d/cgroup"; echo max | tee "$d/cg/box/memory.max" >"$d/cg/box/in/memory.max"
 			echo 3000000000 >"$d/cg/box/memory.high"; echo 2900000000 >"$d/cg/box/memory.current"
 			printf 'anon 1\ninactive_file 600000000\nactive_file 500000000\nslab_reclaimable 1500000000\n' >"$d/cg/box/memory.stat" ;;
 		v1) printf '5:cpu:/\n4:memory:/docker/0123\n0::/\n' >"$d/cgroup"
@@ -113,7 +114,7 @@ host_free() {
 			exec timeout -k 10 "\$t" sh -c 'mount --bind "$d/cgroup" /proc/\$\$/cgroup && exec "\$@"' sh "\$@"
 		X
 		mode_boot hostfree 90 "unshare --map-root-user -m sh $d/front.sh" \
-			"mem=1G um_host_free=1000 ubd0=$d/disk.img hostfs.hf=$d $1" "hostfree 800 /dev/ubda /hf 60"
+			"mem=1G um_host_free=1000 ubd0=$d/disk.img hostfs.hf=$d $1" "hostfree 800 /dev/ubda /hf 60" "${after[@]}"
 		wait
 		read -r a b i <"$d/result"
 		echo "boot check $target: hostfree: $v: the memory file went from $a to $b MiB in $i ms"
@@ -123,6 +124,63 @@ host_free() {
 		fi
 	done
 	rm -rf "$d"
+}
+
+# host_free_programs: a reserve that the host does not have ends no program of the
+# guest, and a look at the host that fails (no FD
+# is free for two seconds) does not switch um_host_free= off.
+host_free_programs() {
+	local much
+	much="$(awk '$1 == "MemAvailable:" { print int($2 / 1024) * 4 }' /proc/meminfo)"
+	mode_boot hostfree-program 60 "" "mem=1G um_host_free=$much $1" "idle 2000" "anon 700" "anon 700"
+	mkdir -p "$dir/mode-hostfree-deaf" && : >"$dir/mode-hostfree-deaf/console.log"
+	(
+		for _ in $(seq 200); do grep -aq 'podos-boot: idle' "$dir/mode-hostfree-deaf/console.log" && break; sleep 0.1; done
+		uml="$(cat "$dir/mode-hostfree-deaf/uml/mode/pid")" || exit 0
+		sleep 1; prlimit --pid "$uml" --nofile=3:4096; sleep 2.5; prlimit --pid "$uml" --nofile=1024:4096
+	) &
+	mode_boot hostfree-deaf 60 "prlimit --nofile=1024:4096" "mem=1G um_host_free=$much $1" "idle 6000" \
+		"file /sys/module/kernel/parameters/um_host_free $much"
+	wait
+	grep -aq 'the host does not say what it has' "$dir/mode-hostfree-deaf/console.log" ||
+		{ echo "boot check $target: fail: hostfree-deaf: no look at the host failed: it tested nothing" >&2; exit 1; }
+}
+
+# dead_batch: the host ends a stub in a full batch of host mappings. With one CPU
+# nobody else can see the end of it (os_stub_gone(), patch 0061).
+dead_batch() {
+	local n
+	for n in 1 2 3; do
+		mkdir -p "$dir/mode-dead-batch" && : >"$dir/mode-dead-batch/console.log"
+		(sleep 1; kill_stub "$dir/mode-dead-batch") &
+		mode_boot dead-batch 60 "" "$1" "reap 20 batch 600" "threads 2 4"
+		wait
+	done
+}
+
+# dead_start: the host ends new stubs at their start.
+dead_start() {
+	local n uml end r c pp
+	mkdir -p "$dir/mode-dead-start" && : >"$dir/mode-dead-start/console.log"
+	(
+		for _ in $(seq 200); do grep -aq 'forkstorm: started' "$dir/mode-dead-start/console.log" && break; sleep 0.1; done
+		uml="$(cat "$dir/mode-dead-start/uml/mode/pid")" || exit 0
+		# The process that this host made last, when it is a stub of the guest. No
+		# program starts in this loop: a new stub needs less than 1 ms to its first
+		# wait. /init lets the stubs of its first children go to the pool before.
+		sleep 0.5
+		end=$((SECONDS + 7)) r=0
+		while [ "$SECONDS" -lt "$end" ] && [ -e "/proc/$uml" ]; do
+			read -r _ _ _ _ n </proc/loadavg
+			{ read -r _ c _ pp _ <"/proc/$n/stat"; } 2>/dev/null || continue
+			[ "$pp" = "$uml" ] || continue
+			! kill -9 "$n" 2>/dev/null || r=$((r + 1))
+			[ $((r % 4)) != 0 ] || sleep 0.01
+		done
+		echo "boot check $target: dead-start: the host ended $r new stubs"
+	) &
+	mode_boot dead-start 60 "" "$1" "forkstorm 10"
+	wait
 }
 
 # host_limit: a guest of 1 GiB in a real cgroup with a limit of 800 MiB and no swap
@@ -153,7 +211,7 @@ host_limit() {
 # mode_checks: all of them. A program with threads whose stub dies ends, and
 # its parent gets the status: no thread stays behind a lock (0061, 0072).
 mode_checks() {
-	local on="seccomp=on ncpus=2" us
+	local on="seccomp=on ncpus=2" us n block
 	[ "$target" != uml ] || on=""
 	# ptrace mode: the timer must stop a busy program.
 	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "threadtrace 3" "threadexec 3" nohostdev
@@ -174,7 +232,10 @@ mode_checks() {
 		wait
 	fi
 	host_free "$on"
+	host_free_programs "$on"
 	host_limit "$on"
+	dead_batch "${on/ncpus=2/ncpus=1}"
+	dead_start "${on/ncpus=2/ncpus=1}"
 	# An irq_work waits for no tick of the timer (patch 0075): the start of nbd
 	# had 16 such waits of 10 ms.
 	mode_boot slow-nbd 60 "" "$on initcall_debug ignore_loglevel log_buf_len=4M" trapnr
@@ -189,6 +250,13 @@ mode_checks() {
 		mode_boot memfd 90 "unshare --map-root-user -m env TMPDIR=/dev/shm sh $dir/ro/front.sh" "$on" "threads 3 4"
 		grep -aq 'The memory file is a memfd' "$dir/mode-memfd/console.log" ||
 			{ echo "boot check $target: fail: memfd: the memory file is no memfd" >&2; exit 1; }
+		# The same with a tmpfs that TMPDIR names and that cannot hold the memory.
+		for n in noexec size=64M; do
+			printf '#!/bin/sh\nmount -t tmpfs -o %s none /dev/shm && mount -t tmpfs -o %s none /tmp && exec "$@"\n' "$n" "$n" >"$dir/ro/front.sh"
+			mode_boot "memfd-${n%%=*}" 90 "unshare --map-root-user -m env TMPDIR=/dev/shm sh $dir/ro/front.sh" "$on" "threads 2 4"
+			grep -aq 'The memory file is a memfd' "$dir/mode-memfd-${n%%=*}/console.log" ||
+				{ echo "boot check $target: fail: memfd: $n: the memory file is no memfd" >&2; exit 1; }
+		done
 	elif [ "${UML_TAP:-}" = require ]; then
 		echo "check.sh: memfd needs a user namespace that can mount" >&2; exit 1
 	else
@@ -211,9 +279,14 @@ mode_checks() {
 	mode_boot refused-2 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=r:1" "newthread 40" "threads 5 8"
 	mode_boot refused-3 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=r:2" "threads 5 8"
 	mode_boot dying-stub 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=d:1" "newthread 10" "reap 30 threads 5 8"
-	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8"
+	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8" hostdevpin
+	mode_boot hostdev-fd 60 "" "$on hostdev=/dev/ptmx:podos-ptmx" hostdevfd "threads 2 4"
 	mode_boot hostdev-threads 120 "" "seccomp=on ncpus=4 uml_threads=4 hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 8" "threads 5 8"
 	# A block device and the memory of the host are refused, and a word that is
 	# no device does not stop the boot.
-	mode_boot hostdev-refused 60 "" "$on hostdev=/dev/mem:podos-mem,/etc/passwd:podos-zero,/dev/nothing" nohostdev
+	block="$(find /dev -maxdepth 1 -type b | sed -n 1p)"
+	[ -n "$block" ] || echo "boot check $target: hostdev-refused: a block device: skipped: the host has none in /dev"
+	mode_boot hostdev-refused 60 "" "$on hostdev=/dev/mem:podos-mem,/etc/passwd:podos-zero,/dev/nothing${block:+,$block:podos-block}" nohostdev
+	[ "$(grep -ac 'is no character device of the host\|is the memory of the host' "$dir/mode-hostdev-refused/console.log")" = $((3 + (${#block} > 0))) ] ||
+		{ echo "boot check $target: fail: hostdev-refused: the kernel log does not name each refused device" >&2; exit 1; }
 }

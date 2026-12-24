@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: 0BSD
+// Checks of a UML guest for faults that reviews of the patches linux-7.4/0061
+// to 0077 found (init.c reads each line from /checks):
+//
+//   anon MIB       a program touches MIB of memory and must live
+//   batch S        S seconds of mprotect() over 2048 scattered pages: the stub
+//                  makes one full batch of host mappings after the other. The
+//                  host ends the stub meanwhile ("reap 30 batch 600")
+//   forkstorm S    forks for S seconds while the host ends new stubs: a child may
+//                  die, a fork may fail, init goes on, and a fork works at the end
+//   hostdevpin     memory that a device keeps (the form of an NVIDIA call, on
+//                  /dev/zero of the host): a range that cannot be pinned makes the
+//                  call fail, and memory that is only readable can be pinned
+//   hostdevfd      an ioctl() that makes a FD (TIOCGPTPEER of /dev/ptmx) fails
+//   netdevs        no network device but lo and vec*
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/klog.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define PG 4096UL
+#define SAY(...) (printf("podos-boot: " __VA_ARGS__), printf("\n"), fflush(stdout))
+
+int umlreview_check(const char *line);
+
+static int anon(long mib)
+{
+	int st;
+	pid_t p;
+
+	fflush(stdout);
+	p = fork();
+	if (p == 0) {
+		char *m = mmap(NULL, mib << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		for (long i = 0; m != MAP_FAILED && i < mib << 20; i += PG)
+			m[i] = 1;
+		_exit(m == MAP_FAILED);
+	}
+	if (p < 0 || waitpid(p, &st, 0) != p)
+		return 1;
+	SAY("anon: a program that needs %ld MiB: %s", mib, WIFSIGNALED(st) ? "ended by a signal" : st ? "no memory" : "ok");
+	return st != 0;
+}
+
+static int batch(int secs)
+{
+	time_t end = time(NULL) + secs;
+	size_t n = 4096 * PG;
+	char *m = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	long r = 0;
+
+	if (m == MAP_FAILED || madvise(m, n, MADV_NOHUGEPAGE))
+		return 1;
+	for (size_t i = 0; i < n; i += 2 * PG)
+		m[i] = 1;
+	for (; time(NULL) < end; r++) {
+		if (mprotect(m, n, PROT_READ) || m[0] != 1 || mprotect(m, n, PROT_READ | PROT_WRITE))
+			return 1;
+		m[0] = 1;
+	}
+	SAY("batch: %ld rounds", r);
+	return 0;
+}
+
+// 24 children live at the same time: more than the pool has stubs, so new ones start.
+#define KIDS 24
+
+static int forkstorm(int secs)
+{
+	time_t end = time(NULL) + secs;
+	long ok = 0, dead = 0, refused = 0;
+	int st, hold[2];
+	char c;
+	pid_t p;
+
+	SAY("forkstorm: started");
+	while (time(NULL) < end) {
+		if (pipe(hold))
+			return 1;
+		for (int i = 0; i < KIDS; i++) {
+			p = fork();
+			if (p == 0) {
+				close(hold[1]);
+				_exit(read(hold[0], &c, 1) != 0);
+			}
+			refused += p < 0;
+		}
+		close(hold[1]);
+		close(hold[0]);
+		while ((p = waitpid(-1, &st, 0)) > 0)
+			st ? dead++ : ok++;
+	}
+	usleep(500000);
+	p = fork();
+	if (p == 0)
+		_exit(0);
+	SAY("forkstorm: %ld children ended well, %ld by a signal, %ld forks refused", ok, dead, refused);
+	return p < 0 || waitpid(p, &st, 0) != p || st || !ok;
+}
+
+static void mount_dev(void)
+{
+	struct stat st;
+
+	if (stat("/dev/zero", &st))
+		mount("dev", "/dev", "devtmpfs", 0, NULL);
+}
+
+// NV_ESC_RM_ALLOC_MEMORY with an "OS descriptor": the device keeps the memory. The
+// errno of the call: ENOTTY is that of /dev/zero of the host, which got the call.
+static int descriptor(int fd, void *mem, size_t len, int wrapped)
+{
+	static uint32_t w[12];
+	uint64_t *q = (uint64_t *)w;
+	struct { uint32_t cmd, size; uint64_t ptr; } x = {0x27, sizeof(w), (uintptr_t)w};
+
+	memset(w, 0, sizeof(w));
+	w[0] = 1, w[1] = 2, w[2] = 3, w[3] = 0x71;
+	q[3] = (uintptr_t)mem;
+	q[4] = len - 1;
+	errno = 0;
+	if ((wrapped ? ioctl(fd, _IOWR('F', 211, char[16]), &x) : ioctl(fd, _IOWR('F', 0x27, char[48]), w)) == 0)
+		return 0;
+	return errno;
+}
+
+static int hostdevpin(void)
+{
+	static char log[1 << 18];
+	int z = (mount_dev(), open("/dev/podos-zero", O_RDWR | O_CLOEXEC)), f = open("/init", O_RDONLY | O_CLOEXEC), e[4], n;
+	char *dev = mmap(NULL, 4 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, z, 0);
+	char *ro = mmap(NULL, 4 * PG, PROT_READ, MAP_PRIVATE, f, 0);
+	char *rw = mmap(NULL, 4 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (dev == MAP_FAILED || ro == MAP_FAILED || rw == MAP_FAILED) {
+		SAY("hostdevpin: no mapping: %s", strerror(errno));
+		return 1;
+	}
+	e[0] = descriptor(z, rw, 4 * PG, 0);
+	e[1] = descriptor(z, ro, 4 * PG, 0);
+	n = klogctl(3, log, sizeof(log) - 1);	// SYSLOG_ACTION_READ_ALL
+	log[n > 0 ? n : 0] = 0;
+	// The mapping of a device has no pages that could stay where they are.
+	e[2] = descriptor(z, dev, 4 * PG, 0);
+	e[3] = descriptor(z, dev, 4 * PG, 1);
+	SAY("hostdevpin: writable memory: %s; readable memory: %s%s; no pin possible: %s; the same in another call: %s",
+	    strerror(e[0]), strerror(e[1]), strstr(log, "could not be pinned") ? " and not pinned" : "", strerror(e[2]), strerror(e[3]));
+	return e[0] != ENOTTY || e[1] != ENOTTY || strstr(log, "could not be pinned") || e[2] == ENOTTY || !e[2] || e[3] == ENOTTY || !e[3];
+}
+
+static int hostdevfd(void)
+{
+	int p = (mount_dev(), open("/dev/podos-ptmx", O_RDWR | O_CLOEXEC | O_NOCTTY)), zero = 0, r;
+
+	if (p < 0 || ioctl(p, _IOW('T', 0x31, int), &zero)) {	// TIOCSPTLCK
+		SAY("hostdevfd: /dev/podos-ptmx: %s", strerror(errno));
+		return 1;
+	}
+	for (int i = 0; i < 3; i++) {
+		r = ioctl(p, _IO('T', 0x41), O_RDWR | O_NOCTTY);	// TIOCGPTPEER
+		if (r >= 0 || errno != EOPNOTSUPP) {
+			SAY("hostdevfd: a call that makes a FD gives %d (%s)", r, r < 0 ? strerror(errno) : "a number of another file");
+			return 1;
+		}
+	}
+	SAY("hostdevfd: a call that makes a FD fails");
+	return 0;
+}
+
+static int netdevs(void)
+{
+	DIR *d = opendir("/sys/class/net");
+	struct dirent *e;
+	int bad = !d;
+
+	while (d && (e = readdir(d)))
+		if (e->d_name[0] != '.' && strcmp(e->d_name, "lo") && strncmp(e->d_name, "vec", 3) &&
+		    strcmp(e->d_name, "bonding_masters")) {
+			SAY("netdevs: a device that nobody asked for: %s", e->d_name);
+			bad = 1;
+		}
+	if (d)
+		closedir(d);
+	return bad;
+}
+
+// 0 pass, 1 fail, -1 not a check of this file.
+int umlreview_check(const char *line)
+{
+	long a;
+
+	if (sscanf(line, "anon %ld", &a) == 1)
+		return anon(a);
+	if (sscanf(line, "batch %ld", &a) == 1)
+		return batch(a);
+	if (sscanf(line, "forkstorm %ld", &a) == 1)
+		return forkstorm(a);
+	if (strncmp(line, "hostdevpin", 10) == 0)
+		return hostdevpin();
+	if (strncmp(line, "hostdevfd", 9) == 0)
+		return hostdevfd();
+	if (strncmp(line, "netdevs", 7) == 0)
+		return netdevs();
+	return -1;
+}

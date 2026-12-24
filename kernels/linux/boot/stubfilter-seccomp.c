@@ -11,7 +11,8 @@
 // shared word that the call returned (allowed) or that its SIGSYS handler
 // ran (trapped), and then stops with SIGILL. The parent checks that
 // outcome, or that the child died of SIGSYS (killed). FD 3 is a memfd, as
-// the memory file of the stub. A second table is for a stub with hostdev=.
+// the memory file of the stub. Two more tables are for a stub
+// with uml_threads=N (0078) and with hostdev=.
 // Exit codes: 0 pass, 1 a case failed, 2 the test cannot run.
 #define _GNU_SOURCE
 #include <asm/prctl.h>
@@ -134,14 +135,14 @@ static const struct tcase cases[] = {
 	{ "mmap fd 3, populate", FROM_STUB, ALLOW, __NR_mmap, { BELOW_HI, PG, 3, MAPF | MAP_POPULATE, 3 } },
 	{ "mmap fd 3, populate, at the stub", FROM_STUB, KILL, __NR_mmap, { STUB_ADDR, PG, 3, MAPF | MAP_POPULATE, 3 } },
 	{ "mmap fd 3, locked", FROM_STUB, KILL, __NR_mmap, { BELOW_HI, PG, 3, MAPF | MAP_LOCKED, 3 } },
-	{ "clone of a thread of the stub", FROM_STUB, ANY, __NR_clone, { STUB_THREAD_FLAGS, 0, 0, 0, 0 } },
 	{ "clone of a process", FROM_STUB, KILL, __NR_clone, { SIGCHLD, 0, 0, 0, 0 } },
 	{ "clone of a thread with settid", FROM_STUB, KILL, __NR_clone, { STUB_THREAD_FLAGS | 0x100000, 0, WORD, 0, 0 } },
 	{ "clone3", FROM_STUB, KILL, __NR_clone3, { 0, 0 } },
 	{ "fork", FROM_STUB, KILL, __NR_fork, { 0 } },
-	{ "sigprocmask set", FROM_STUB, ALLOW, __NR_rt_sigprocmask, { SIG_SETMASK, WORD, 0, 8 } },
+	{ "clone of a thread, no uml_threads=", FROM_STUB, KILL, __NR_clone, { STUB_THREAD_FLAGS, 0, 0, 0, 0 } },
+	{ "sigprocmask set, no uml_threads=", FROM_STUB, KILL, __NR_rt_sigprocmask, { SIG_SETMASK, WORD, 0, 8 } },
 	{ "sigprocmask block", FROM_STUB, KILL, __NR_rt_sigprocmask, { SIG_BLOCK, WORD, 0, 8 } },
-	{ "sigaltstack", FROM_STUB, ALLOW, __NR_sigaltstack, { 0, 0 } },
+	{ "sigaltstack, no uml_threads=", FROM_STUB, KILL, __NR_sigaltstack, { 0, 0 } },
 	{ "sigaltstack with the old one", FROM_STUB, KILL, __NR_sigaltstack, { 0, WORD } },
 	{ "ioctl", FROM_STUB, KILL, __NR_ioctl, { 3, 0, 0 } },
 	{ "dup2", FROM_STUB, KILL, __NR_dup2, { 3, 99 } },
@@ -155,6 +156,18 @@ static const struct tcase cases[] = {
 	{ "seccomp", FROM_STUB, KILL, __NR_seccomp, { 0 } },
 	{ "getpid from libc", FROM_LIBC, TRAP, __NR_getpid, { 0 } },
 	{ "futex wake private from libc", FROM_LIBC, TRAP, __NR_futex, { WORD, FUTEX_WAKE_PRIVATE, 1 } },
+};
+
+// A stub with uml_threads=N: the forms of stub_clone_thread(), and no others.
+static const struct tcase thread_cases[] = {
+	{ "threads: clone of a thread of the stub", FROM_STUB, ANY, __NR_clone, { STUB_THREAD_FLAGS, 0, 0, 0, 0 } },
+	{ "threads: clone of a process", FROM_STUB, KILL, __NR_clone, { SIGCHLD, 0, 0, 0, 0 } },
+	{ "threads: clone of a thread with settid", FROM_STUB, KILL, __NR_clone, { STUB_THREAD_FLAGS | 0x100000, 0, WORD, 0, 0 } },
+	{ "threads: sigprocmask set", FROM_STUB, ALLOW, __NR_rt_sigprocmask, { SIG_SETMASK, WORD, 0, 8 } },
+	{ "threads: sigprocmask block", FROM_STUB, KILL, __NR_rt_sigprocmask, { SIG_BLOCK, WORD, 0, 8 } },
+	{ "threads: sigaltstack", FROM_STUB, ALLOW, __NR_sigaltstack, { 0, 0 } },
+	{ "threads: sigaltstack with the old one", FROM_STUB, KILL, __NR_sigaltstack, { 0, WORD } },
+	{ "threads: ioctl", FROM_STUB, KILL, __NR_ioctl, { 3, 0, 0 } },
 };
 
 // A stub with hostdev=: its own FDs are 1022 and 1023, and the calls of
@@ -197,7 +210,7 @@ static void on_sigsys(int sig)
 }
 
 // A child: the filter, then the call, then SIGILL.
-static int run(const struct tcase *c, int hostdev)
+static int run(const struct tcase *c, int hostdev, int threads)
 {
 	long a[5];
 	int st, i;
@@ -213,7 +226,7 @@ static int run(const struct tcase *c, int hostdev)
 		signal(SIGSYS, on_sigsys);
 		for (i = 0; i < 5; i++)
 			a[i] = arg(c->a[i]);
-		if (seccomp_filter_install(STUB_ADDR, hostdev) != 0)
+		if (seccomp_filter_install(STUB_ADDR, hostdev, threads) != 0)
 			_exit(3);
 		if (c->from == FROM_STUB)
 			stub(c->nr, a[0], a[1], a[2], a[3], a[4]);
@@ -245,7 +258,8 @@ int main(void)
 	static const char *const word[] = { "allowed", "trapped", "killed (SIGSYS)", "not killed" };
 	int st, got, ok, fail = 0, sv[2], memfd;
 	const size_t n = sizeof(cases) / sizeof(cases[0]);
-	const size_t all = n + sizeof(hostdev_cases) / sizeof(hostdev_cases[0]);
+	const size_t t = n + sizeof(thread_cases) / sizeof(thread_cases[0]);
+	const size_t all = t + sizeof(hostdev_cases) / sizeof(hostdev_cases[0]);
 	size_t i;
 	void *s;
 
@@ -269,9 +283,9 @@ int main(void)
 	}
 	stub = (tramp_fn)s;
 	for (i = 0; i < all; i++) {
-		const struct tcase *c = i < n ? &cases[i] : &hostdev_cases[i - n];
+		const struct tcase *c = i < n ? &cases[i] : i < t ? &thread_cases[i - n] : &hostdev_cases[i - t];
 
-		st = run(c, i >= n);
+		st = run(c, i >= t, i >= n && i < t);
 		got = outcome(st);
 		ok = c->expect == ANY ? got != -1 && got != KILL : got == c->expect;
 		if (ok) {

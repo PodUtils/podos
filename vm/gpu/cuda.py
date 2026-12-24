@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: 0BSD
 """A CUDA test with the driver library alone: no toolkit and no package.
 
-  cuda.py [SECONDS] [THREADS] [MIB]
+  cuda.py [SECONDS] [THREADS] [MIB] [blocking] [file]
 
 Each thread adds two vectors on the GPU in rounds for SECONDS and compares each
 result with the CPU. The memory of a round is, in turn: ordinary, pinned
 (cuMemHostAlloc), registered (cuMemHostRegister) and unified (cuMemAllocManaged).
-Then it measures the copies. Exit codes: 0 pass, 1 a wrong result or an error of
+With "blocking" the CPU sleeps until the GPU has an event. With "file" the GPU
+reads from a mapped file that the program can only read, again and again, while
+somebody else fills the memory. Then it measures the copies. Exit codes: 0 pass, 1 a wrong result or an error of
 the driver.
 """
-import array, ctypes as C, mmap, sys, threading, time
+import array, ctypes as C, mmap, os, sys, tempfile, threading, time
 
 PTX = b"""
 .version 6.0
@@ -51,6 +53,8 @@ class Gpu:
         ok("cuDeviceTotalMem_v2", C.byref(total), dev)
         ok("cuDriverGetVersion", C.byref(ver))
         self.ctx = P()
+        if "blocking" in sys.argv:
+            ok("cuDevicePrimaryCtxSetFlags_v2", dev, 4)  # CU_CTX_SCHED_BLOCKING_SYNC
         ok("cuDevicePrimaryCtxRetain", C.byref(self.ctx), dev)
         ok("cuCtxSetCurrent", self.ctx)
         mod, self.fn = P(), P()
@@ -63,6 +67,12 @@ def add(gpu, a, b, c, n):
     v = [C.c_ulonglong(x.value) for x in (a, b, c)]
     args = (P * 3)(*[C.cast(C.byref(x), P) for x in v])
     ok("cuLaunchKernel", gpu.fn, (n + 255) // 256, 1, 1, 256, 1, 1, 0, None, args, None)
+    if "blocking" in sys.argv:
+        event = P()
+        ok("cuEventCreate", C.byref(event), 2)  # CU_EVENT_BLOCKING_SYNC
+        ok("cuEventRecord", event, None)
+        ok("cuEventSynchronize", event)
+        ok("cuEventDestroy_v2", event)
     ok("cuCtxSynchronize")
 
 
@@ -108,6 +118,39 @@ def one_round(gpu, r, n):
     return got == want
 
 
+def from_file(until, size=64 << 20):
+    """The GPU reads a file through its read-only mapping. A page that the guest gave
+    to somebody else meanwhile would give other bytes."""
+    with tempfile.NamedTemporaryFile(dir=os.path.expanduser("~")) as f:
+        block = os.urandom(1 << 20)
+        want = b"".join(i.to_bytes(8, "little") + block[8:] for i in range(size >> 20))
+        f.write(want)
+        f.flush()
+        os.fsync(f.fileno())
+        libc = C.CDLL(None, use_errno=True)
+        libc.mmap.restype = P
+        libc.mmap.argtypes = [P, S, C.c_int, C.c_int, C.c_int, C.c_long]
+        host = P(libc.mmap(None, size, 1, 1, f.fileno(), 0))  # PROT_READ, MAP_SHARED
+        dev, back, n = C.c_ulonglong(), C.create_string_buffer(size), 0
+        ok("cuMemAlloc_v2", C.byref(dev), S(size))
+        try:
+            ok("cuMemHostRegister_v2", host, S(size), 8)  # CU_MEMHOSTREGISTER_READ_ONLY
+        except RuntimeError as e:  # a refusal is no wrong data
+            print("cuda: a read-only file: %s" % e, flush=True)
+            ok("cuMemFree_v2", dev)
+            return True
+        same = True
+        while same and (time.monotonic() < until or n < 3):
+            ok("cuMemcpyHtoD_v2", dev, host, S(size))
+            ok("cuMemcpyDtoH_v2", back, dev, S(size))
+            same, n = back.raw == want, n + 1
+            time.sleep(0.5)
+        ok("cuMemHostUnregister", host)
+        ok("cuMemFree_v2", dev)
+        print("cuda: a read-only file: %d reads by the GPU: %s" % (n, "the same bytes" if same else "OTHER BYTES"), flush=True)
+        return same
+
+
 def speeds(size):
     dev, pin = C.c_ulonglong(), P()
     ok("cuMemAlloc_v2", C.byref(dev), S(size))
@@ -147,6 +190,8 @@ def main():
         t.start()
     for t in ts:
         t.join()
+    if not bad and "file" in sys.argv and not from_file(time.monotonic() + secs):
+        bad.append("the GPU read other bytes than the file has")
     if not bad:
         speeds(256 << 20)
     print("cuda: %s: %d rounds in %d threads%s" % ("FAIL" if bad else "ok", sum(rounds), threads, "".join("; " + b for b in bad)), flush=True)

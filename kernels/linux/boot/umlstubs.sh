@@ -84,7 +84,7 @@ uml_maps_check() {
 		exit 1
 	fi
 	cur="$(cat "$dir/umlvm.txt")"
-	stale="$(awk -v cur="$cur" '{ for (i = 3; i <= NF; i++) if ($i ~ /\/(vm_file-|#[0-9]+$)/ && $i != cur) print "stub " $2 " maps " $i }' \
+	stale="$(awk -v cur="$cur" '{ for (i = 3; i <= NF; i++) if ($i ~ /\/(vm_file-|#[0-9]+$|memfd:uml-physmem)/ && $i != cur) print "stub " $2 " maps " $i }' \
 		"$dir/stubmaps.txt" | sort -u)"
 	echo "boot check $target: reboot: $(awk '$1 == 1' "$dir/stubmaps.txt" | wc -l) stubs; memory file ${cur:-none}; stubs of the first boot: ${stale:-none}" | tr '\n' ' '
 	echo

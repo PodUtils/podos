@@ -4,9 +4,9 @@
 # /dev/nvidiactl,/dev/nvidia-uvm,... It makes the nodes of nvidia-uvm first when
 # the host has nvidia-modprobe. Exit codes: 0 done, 1 no usable GPU.
 set -eu
-command -v nvidia-modprobe >/dev/null 2>&1 && nvidia-modprobe -u -c 0 >/dev/null 2>&1 || true
+[ -c /dev/nvidia-uvm ] || nvidia-modprobe -u -c 0 >/dev/null 2>&1 || true
 out="" gpu=0
-for d in /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia-modeset /dev/nvidia[0-9]*; do
+for d in /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-modeset /dev/nvidia[0-9]*; do
 	[ -c "$d" ] || continue
 	(exec 3<>"$d") 2>/dev/null || { echo "devices: $d: no permission" >&2; continue; }
 	out="$out,$d"

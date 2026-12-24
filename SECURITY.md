@@ -34,12 +34,15 @@ guest may have, or in a container that holds only that.
 
 ## Devices of the host in a UML guest
 
-`hostdev=` of `uml-smp` and `uml-smp-bbr3` is off by default. With it, a program
-of the guest that can open the device makes calls into the driver in the kernel
-of the host. This is no boundary: a fault in the driver can give the guest the
-host. Use it only for a guest that may have the same device in a container, and
-run the kernel as a user who can open no other device (`kernels/README.md`,
-"`hostdev=`").
+`hostdev=` of `uml-smp` and `uml-smp-bbr3` is off by default, and made for NVIDIA
+GPUs only. With it, any code in the guest can reach the driver in the kernel of
+the host: the guest is one trust domain, and the node in `/dev` is no boundary in
+it. A fault in the driver can give the guest the host. No fault is needed to hang
+the GPU for all its users, or to start a call that a signal cannot end (T-155).
+Memory that a device writes to can belong to another program of the guest when
+the driver keeps it in a way that this kernel does not know. Use it only for a
+guest that may have the same device in a container, and run the kernel as a user
+who can open no other device (`kernels/README.md`, "`hostdev=`").
 
 ## Released UML kernels
 

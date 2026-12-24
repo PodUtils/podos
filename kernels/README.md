@@ -789,7 +789,7 @@ mode can have: the lines with "both".
 | the data of a trap (`0063`), both | on | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
 | `/proc/cpuinfo` (`0064`), both | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
 | the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
-| network devices (`0071`), both | none | no `dummy0`, `ifb0`, `ifb1`, `bond0`, `tunl0` and the like at boot. `dummy.numdummies=1`, `ifb.numifbs=2`, `bonding.max_bonds=1` and `fb_tunnels=initns` bring them back, and `ip link add` works |
+| network devices (`0071`), both | none | no `dummy0`, `ifb0`, `ifb1`, `bond0`, `tunl0` and the like at boot. `dummy.numdummies=1`, `ifb.numifbs=2`, `bonding.max_bonds=1` and `fb_tunnels=initns` bring them back. `ip link add NAME type ipip` works without them; the old `ip tunnel add` asks `tunl0` and needs `fb_tunnels=initns` |
 
 **Threads.** With `uml_threads=N` the stub process of a program gets one more host
 thread when a second guest thread has to wait for it. A host with a limit of
@@ -838,16 +838,20 @@ the guest program, which has the memory of the program at the same addresses. So
 the pointers in the arguments are right as they are, and the driver sees one
 address space for each program. Read this before you use it:
 
-* **The trust boundary.** `hostdev=` opens the guest to the driver of the host. A
-  program that can open the node makes each `ioctl()` and `mmap()` that it wants,
-  with the rights of the user of the kernel. A fault in the driver is then a way
-  into the kernel of the host, as with a container that has the device. What the
-  device does to memory (DMA) is under the control of the driver only. Give a
-  device to a guest that you would give the same device in a container. Name no
-  device that reaches more than its own work: not a KVM, FUSE, TUN, disk or
-  input device of the host.
-* The node in the guest is the only check between users of the guest. Two guests
-  with the same GPU are separate as two processes of the host are.
+* **NVIDIA only.** The kernel knows which calls of the NVIDIA driver keep memory of
+  the program, and keeps that memory in its place (`cudaHostRegister()` and the
+  like). When it cannot, the call fails. A driver of another maker that writes to
+  memory after its call has ended can write into memory that has a new owner in
+  the guest. `/dev/nvidia-uvm-tools` (for profilers) does that, and is refused.
+* **The trust boundary.** `hostdev=` opens the driver of the host to the whole
+  guest. Guest code in seccomp mode is one trust domain (`SECURITY.md`): think of
+  each program as able to make each `ioctl()` and `mmap()` of the device, with the
+  rights of the user of the kernel. The permission bits of the node do not change
+  that. A fault in the driver is then a way into the kernel of the host, as with a
+  container that has the device. It needs no fault to do harm: a program can hang
+  the GPU for all its users. Give a device only to a guest that you would give the
+  same device in a container, and name no KVM, FUSE, TUN, disk or input device.
+* Two guests with the same GPU are separate as two processes of the host are.
 * Without the word no device is open, no FD of one is in the stub, and the
   filter of the stub refuses `ioctl()` and the other calls that `hostdev=` needs
   (`stubfilter-seccomp.c`, `nohostdev`). So one kernel is enough: there is no
@@ -859,8 +863,9 @@ address space for each program. Read this before you use it:
 * An `ioctl()` that waits for something takes a CPU of the guest while it waits,
   a signal does not interrupt it, and each change of the mappings of that program
   waits for its end. A GPU has no such calls in normal work.
-* A file descriptor that an `ioctl()` makes stays in the host process. The guest
-  does not get it.
+* An `ioctl()` that makes a file descriptor fails with `EOPNOTSUPP`: the file would
+  be in the host process only. So an export of GPU memory as a DMA buffer does not
+  work.
 * `read()` and `write()` of the device are not there, only `ioctl()`, `mmap()`
   and `poll()`.
 * The host needs a limit of 1024 open files or more (`ulimit -Hn`).

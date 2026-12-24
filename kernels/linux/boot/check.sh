@@ -245,6 +245,11 @@ if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$
 	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
 	exit 1
 fi
+# The self test of patch 0075: an irq_work in a timer leaves the interrupts on.
+if [ -n "$mode_line" ] && ! grep -aqF "UML irq_work: self test passed" "$dir/boot2.log"; then
+	echo "boot check $target: fail: no kernel-log line of the self test of the irq_work (patch 0075)" >&2
+	exit 1
+fi
 if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"

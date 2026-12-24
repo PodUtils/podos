@@ -30,7 +30,12 @@ done
 [ -n "$ver" ] || fail "no NVIDIA driver on this host"
 [ -n "$lib" ] || fail "no libnvidia-ml.so.$ver (the version of the kernel module)"
 
-rm -rf "$out" && mkdir -p "$out/lib" "$out/bin" "$out/icd"
+# Only a directory that this script made is replaced.
+if [ -e "$out" ]; then
+	[ -f "$out/.podos-driver-files" ] || fail "$out is there and is not of this script: name another directory"
+	rm -rf "$out"
+fi
+mkdir -p "$out/lib" "$out/bin" "$out/icd" && : >"$out/.podos-driver-files"
 for f in "$lib"/lib*.so."$ver"; do
 	[ -f "$f" ] && cp -L "$f" "$out/lib/"
 done
