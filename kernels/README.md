@@ -678,8 +678,9 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0110` (T-193, `uml`, `uml-smp`, `uml-smp-bbr3`): `arch_prctl()`, `clone()` and
   ptrace refuse a segment base outside the user addresses, as an x86 kernel
   does. Check `segbase` (`boot/segbase.c`).
-* `0111` (T-082, seccomp mode): a stub unmaps the guest range before it goes
-  to the stub pool, not when a new process takes it. Check `forkburst`.
+* `0111` (T-082, seccomp mode): a stub with more than 256 mappings unmaps the
+  guest range before it goes to the stub pool, not when a new process takes it.
+  Check `forkburst`.
 * `0112` (T-190, each target with `programs.config`): a short measurement
   chooses the XOR routine of Btrfs at boot.
 

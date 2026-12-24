@@ -1,0 +1,102 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: a stub of the pool keeps few mappings of its last process
+
+0020 puts the stub of a destroyed MM into the stub pool of seccomp mode (8
+stubs). The stub unmaps the guest range when a new MM takes it, in one batch
+with the first mappings of that MM: this makes fork() and execve() fast. Until
+then it keeps each host mapping of the memory file that the old MM had. After
+a large process that is thousands of host VMAs and their page tables.
+
+Count the mmap() calls of a stub. When the MM of a stub with more than 256 goes
+away, the stub unmaps the guest range before it goes to the pool. A small
+process keeps the fast path. To unmap at each exit made fork_exec slower.
+
+The last drop of a lazy MM comes from finish_task_switch(), with preemption
+off and interrupts on. The batch waits on the host futex of the stub, as each
+stub call does, and does not schedule.
+
+podos change, T-082. Reproducer: the line "forkburst" of
+kernels/linux/build.sh uml-smp boot. Its last child has 1200 mappings; without
+this patch a stub of the pool keeps 1207.
+---
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -28,6 +28,7 @@ struct mm_id {
+ 	int pair_cpu;	/* UML CPU + 1 the stub is pinned for, 0: none */
+ 	int syscall_fd_num;
+ 	int syscall_fd_map[STUB_MAX_FDS];
++	unsigned int nr_maps;	/* the mmap() calls since the last full unmap */
+ 
+ 	/*
+ 	 * The host vDSO and its data pages in the stub, which stay mapped
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -58,6 +58,7 @@ static bool stub_pool_get(struct mm_id *
+ 	id->syscall_data_len = 0;
+ 	id->syscall_fd_num = 0;
+ 	id->pair_cpu = 0;
++	id->nr_maps = 0;
+ 	sd->err = 0;
+ 	sd->syscall_data_len = 0;
+ 	sd->restart_wait = 0;
+@@ -196,6 +197,34 @@ static void unmap_all_but_host_vdso(stru
+ 	}
+ }
+ 
++/*
++ * A stub in the pool keeps the host mappings of its last MM until a new MM
++ * takes it: the unmap then runs in one batch with the first mappings of the
++ * new MM, which makes fork() faster. After a large process that can be
++ * thousands of host VMAs and their page tables for a long time: unmap those
++ * before the stub goes to the pool. The MM is still on mm_list: a stub that
++ * dies now gets the pid -1 from the SIGCHLD IRQ, and stub_pool_put() refuses
++ * it, as it refuses a stub with an error. The batch of the old MM is dropped:
++ * the unmap covers it.
++ */
++#define STUB_POOL_MAPS 256
++static void stub_pool_trim(struct mm_id *id)
++{
++	struct stub_data *sd = (void *)id->stack;
++
++	if (!using_seccomp || id->nr_maps <= STUB_POOL_MAPS || id->pid <= 0 ||
++	    !id->sock || READ_ONCE(stub_pool_n) >= STUB_POOL_MAX)
++		return;
++	if (id->syscall_data_len < 0 || sd->err < 0 ||
++	    READ_ONCE(sd->futex) != FUTEX_IN_KERN)
++		return;
++
++	id->syscall_data_len = 0;
++	id->syscall_fd_num = 0;
++	unmap_all_but_host_vdso(id);
++	syscall_stub_flush(id);
++}
++
+ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ {
+ 	struct mm_id *new_id = &mm->context.id;
+@@ -226,6 +255,7 @@ int init_new_context(struct task_struct
+ 	new_id->syscall_data_len = 0;
+ 	new_id->syscall_fd_num = 0;
+ 	new_id->pair_cpu = 0;
++	new_id->nr_maps = 0;
+ 
+ 	scoped_guard(spinlock_irqsave, &mm_list_lock) {
+ 		/* Insert into list, used for lookups when the child dies */
+@@ -264,6 +294,7 @@ void destroy_context(struct mm_struct *m
+ 		return;
+ 	}
+ 
++	stub_pool_trim(&mmu->id);
+ 	scoped_guard(spinlock_irqsave, &mm_list_lock) {
+ 		list_del(&mm->context.list);
+ 		if (stub_pool_put(&mmu->id)) {
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -267,6 +267,7 @@ int map(struct mm_id *mm_idp, unsigned l
+ 
+ 	phys_fd = get_stub_fd(mm_idp, phys_fd);
+ 
++	mm_idp->nr_maps++;
+ 	sc = syscall_stub_alloc(mm_idp);
+ 	sc->syscall = STUB_SYSCALL_MMAP;
+ 	sc->mem.addr = virt;
