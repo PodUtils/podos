@@ -4,6 +4,7 @@ Documentation=file:/usr/lib/podos/vm-seed
 After=tailscaled.service network-online.target
 Wants=tailscaled.service network-online.target
 ConditionKernelCommandLine=|podos.hostseed
+ConditionKernelCommandLine=|podos-vm.seed
 ConditionKernelCommandLine=|colab.seed
 
 [Service]

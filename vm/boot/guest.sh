@@ -19,6 +19,16 @@ t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -
 t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -qx "DefaultOOMScoreAdjust=0"'
 # mount(8) starts /usr/sbin/mount.hostfs: with a kernel that has hostfs, the kernel mounts.
 t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs -o ro,/seed none /mnt/seed && findmnt -no FSTYPE,OPTIONS /mnt/seed | grep -E "^hostfs +ro" && test "$(cat /mnt/seed/hostname)" = "$(hostname)" && ! touch /mnt/seed/rw/no 2>/dev/null && test ! -e /run/hostfs && umount /mnt/seed'
+# A supervisor takes its prefix P from a P-firstboot: the whole set of P must work.
+for p in $(cd /usr/local/sbin && ls -- *-firstboot); do
+	p=${p%-firstboot}
+	t "the names of $p" sh -c "echo '# no key' | /usr/local/sbin/$p-firstboot keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys && systemctl start $p-tailnet && grep -qF -- '|$p.seed' /etc/systemd/system/podos-vm-alive.service"
+done
+t "colab-firstboot and podos-vm-firstboot" test -x /usr/local/sbin/colab-firstboot -a -x /usr/local/sbin/podos-vm-firstboot
+t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE /)") && b=$(dumpe2fs -h "$(findmnt -nro SOURCE /)" 2>/dev/null | sed -n "s/^Block count: *//p") && test "$((b * 4096))" = "$d" && test "$d" -gt 9000000000'
+t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -qx 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
+t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep -q "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep -q "via fe80::1 dev eth0"'
+t "sysctl: the image, then the command line" sh -c 'test "$(sysctl -n vm.dirty_bytes vm.dirty_background_bytes | paste -sd,)" = 209715200,41943040'
 t "no variable of the host" sh -c '! tr "\0" "\n" </proc/1/environ | grep TUNABLES'
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
 t "root mounted with discard" sh -c 'findmnt -no OPTIONS / | grep discard'
@@ -37,6 +47,11 @@ fi
 d=$(mktemp -d) && mkdir "$d/bin" && cp /usr/bin/busybox "$d/bin/" && for a in sh ls cat nc; do ln -s busybox "$d/bin/$a"; done
 t "docker: import" sh -c "tar -C $d -c . | docker import - local/busybox"
 t "docker: run" sh -c 'docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
+t "docker: forwarding is on, and FORWARD stays open" sh -c 'test "$(sysctl -n net.ipv4.ip_forward)" = 1 && iptables -S FORWARD | grep -x -- "-P FORWARD ACCEPT"'
+t "docker: a build, and its steps have the score -10" sh -c 'cd "$(mktemp -d)" && printf "FROM local/busybox\nRUN [\"/bin/busybox\", \"grep\", \"-qx\", \"--\", \"-10\", \"/proc/self/oom_score_adj\"]\n" >Dockerfile && docker build -q .'
+# The package has 3 starts in 60 s, and then Docker stays down.
+t "docker: it starts again however often it ends" sh -c 'for i in 1 2 3 4 5; do p=$(systemctl show -p MainPID --value docker) && kill -KILL "$p" || exit 1
+	for j in $(seq 100); do n=$(systemctl show -p MainPID --value docker); test "$n" != 0 -a "$n" != "$p" && systemctl -q is-active docker && break; sleep 0.3; done; done; docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
 t "podman: run" sh -c "tar -C $d -c . | podman import -q - local/busybox && podman run --rm localhost/local/busybox /bin/sh -c 'echo in' | grep -x in"
 t "a compiler" sh -c 'cd /tmp && echo "int main(void){return 0;}" >a.c && gcc a.c -o a && ./a'
 t "python venv" python3 -m venv /tmp/venv
