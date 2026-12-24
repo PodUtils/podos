@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**132 entries: 27 open, 24 partial, 0 blocked, 81 done.**
+**137 entries: 31 open, 25 partial, 0 blocked, 81 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 1 | 1 |
 | P1 | 2 | 10 | 0 | 33 | 45 |
-| P2 | 11 | 11 | 0 | 35 | 57 |
-| P3 | 14 | 3 | 0 | 12 | 29 |
-| All | 27 | 24 | 0 | 81 | 132 |
+| P2 | 11 | 12 | 0 | 35 | 58 |
+| P3 | 18 | 3 | 0 | 12 | 33 |
+| All | 31 | 25 | 0 | 81 | 137 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ There is no `XL`: split larger work into two entries.
 | [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
-| [T-130](core.md) | P2 | M | M2 | defect | open | unkernel: a save is refused while a program is traced or its vfork parent waits |
+| [T-130](core.md) | P2 | M | M2 | defect | partial | unkernel: a save is refused while a program is traced or its vfork parent waits |
 | [T-131](core.md) | P3 | L | M2 | feature | open | unkernel: a stored machine starts only with the same count of CPUs |
 | [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
 | [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
@@ -172,3 +172,8 @@ There is no `XL`: split larger work into two entries.
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | open | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
+| [T-185](core.md) | P3 | M | M2 | defect | open | unkernel: a program at an event stop of its tracer still refuses a save |
+| [T-186](core.md) | P2 | M | M2 | feature | open | unkernel: a save writes the code caches of each CPU |
+| [T-187](core.md) | P3 | S | M2 | feature | open | images: resume --new-link ends the connections made since the return too |
+| [T-188](core.md) | P3 | S | M1 | measurement | open | unkernel: the cost of the wheel, of touch and of linux/0013 is not measured |
+| [T-189](core.md) | P3 | M | M2 | defect | open | unkernel: a desktop gets a key before an earlier click with XInput 2 |

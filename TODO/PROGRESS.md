@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 132 entries: 27 open, 24 partial, 0 blocked, 81 done.
+`TODO/INDEX.md` holds 137 entries: 31 open, 25 partial, 0 blocked, 81 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -140,8 +140,8 @@ each sibling issue addressed to podos, with its state.
     loses a process at a SIGBUS.
 46. T-161 (P1, M1): uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does
     not end.
-47. T-130 (P2, M2): unkernel: a save is refused while a program is traced or
-    its vfork parent waits.
+47. T-130 (P2, M2, partial): unkernel: a save is refused while a program is
+    traced or its vfork parent waits.
 48. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
     of CPUs.
 49. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than one
@@ -149,6 +149,15 @@ each sibling issue addressed to podos, with its state.
 50. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot guest
     programs.
 51. T-134 (P2, M3): The feature layers of images/systems as files of a release.
+52. T-185 (P3, M2): unkernel: a program at an event stop of its tracer still
+    refuses a save.
+53. T-186 (P2, M2): unkernel: a save writes the code caches of each CPU.
+54. T-187 (P3, M2): images: resume --new-link ends the connections made since
+    the return too.
+55. T-188 (P3, M1): unkernel: the cost of the wheel, of touch and of linux/0013
+    is not measured.
+56. T-189 (P3, M2): unkernel: a desktop gets a key before an earlier click with
+    XInput 2.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
