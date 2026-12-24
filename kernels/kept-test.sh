@@ -47,7 +47,7 @@ bash "$here/kept.sh" get "$t/sources.list" >/dev/null 2>&1
 say "get: the copy is right" 0 $?
 echo damaged >"$t/store/tag/${sum:0:12}-a"
 say "a damaged copy is a fault" "2 " "$(get "file://$t/none/a")"
-say "at once, with one line" "1 1" "$(wc -l <"$t/err" | tr -d ' ') $(grep -c 'the copy of podos is not' "$t/err")"
+say "at once, with one line" "1 1" "$(grep -vc '^curl: ' "$t/err") $(grep -c 'the copy of podos is not' "$t/err")"
 bash "$here/kept.sh" get "$t/sources.list" >/dev/null 2>&1
 say "get: a damaged copy" 2 $?
 

@@ -221,8 +221,8 @@ To add a file:
    the licence asks for the source code, add that as a line of the kind `source`.
 2. Add a line to `kernels/unkernel/sources.list`, or to a list of the same form for
    another build (`kernels/kept.sh`).
-3. Dispatch `locks.yml` with the system `unkernel`. It keeps only the files that have
-   no copy yet.
+3. Dispatch `locks.yml` with the system `unkernel`. It takes only the files that have
+   no copy.
 4. Apply the patch in the artifact `locks-unkernel`, which adds the lines to
    `kernels/kept.list`. The gate is red until each line has its copy.
 
