@@ -126,9 +126,9 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 case "$target" in
 uml*)
 	# The checks of a UML guest (init.c, /checks). The reboot comes first,
-	# with vec0 up: it must come up in the next boot too (patch 0011).
+	# with vec0 up: it must come up again (patch 0011). /reboot is a share.
 	mkdir -p "$dir/reboot"
-	printf '%s\n' "net vec0 10.53.0.2/24 10.53.0.1" "reboot $dir/reboot" >"$dir/root/checks"
+	printf '%s\n' "net vec0 10.53.0.2/24 10.53.0.1" "reboot /reboot" >"$dir/root/checks"
 	printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" \
 		"fs hostfs" "vecnet vec0 10.53.0.1" "cpu 300" \
 		"file /sys/module/zswap/parameters/enabled Y" \
@@ -164,7 +164,7 @@ uml*)
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
 	rm -rf "$dir/freerep" && mkdir -p "$dir/freerep"
-	echo "freerep 256 $dir/freerep 30" >>"$dir/root/checks"
+	echo "freerep 256 /freerep 30" >>"$dir/root/checks"
 	# T-071 (cover.c, fusemap.c): a FUSE file fault; splits of huge pages; 192 MiB of THP memory under a
 	# memory.max of 64 MiB with swap on the second ubd; 64 forks, then
 	# the host counts the stubs (cover.sh).
@@ -307,7 +307,7 @@ if [ "${target%%-*}" = uml ]; then
 	python3 -I "$here/uml-net.py" bess "$dir/bess.sock" 10.53.0.1 "$timeout_s" 2>"$dir/peer.log" &
 	peer=$!
 	for _ in $(seq 50); do [ -S "$dir/bess.sock" ] && break; sleep 0.1; done
-	vec=("vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" uml_dir="$dir/uml" umid=boot)
+	vec=("vec0:transport=bess,dst=$dir/bess.sock,src=$dir/bess-l.sock" uml_dir="$dir/uml" umid=boot "hostfs.reboot=$dir/reboot" "hostfs.freerep=$dir/freerep")
 	# The words of the podos patches, with their defaults (a uml_spin=
 	# that is not a number keeps the default), for the noarg check.
 	vec+=(vdso_hostclock=on)
@@ -462,6 +462,10 @@ if [ "${target%%-*}" = uml ]; then
 		same_src_boots "${w[@]}"
 		blocked_boot "${w[@]}"
 		power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
+		# Discards of the disk, hostfs (#77), and the growth of the disk.
+		# strace, which counts the discards, and ptrace mode do not go together.
+		[ "$target" != uml ] || export DISCARD_CALLS=off
+		for s in discard hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
 	fi
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
 	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"

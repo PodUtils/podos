@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**118 entries: 19 open, 21 partial, 0 blocked, 78 done.**
+**120 entries: 18 open, 24 partial, 0 blocked, 78 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 8 | 0 | 31 | 40 |
-| P2 | 7 | 10 | 0 | 35 | 52 |
+| P1 | 1 | 10 | 0 | 31 | 42 |
+| P2 | 6 | 11 | 0 | 35 | 52 |
 | P3 | 11 | 3 | 0 | 12 | 26 |
-| All | 19 | 21 | 0 | 78 | 118 |
+| All | 18 | 24 | 0 | 78 | 120 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -155,6 +155,8 @@ There is no `XL`: split larger work into two entries.
 | [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
 | [T-116](core.md) | P1 | L | M1 | defect | open | PVM: a guest can take the host down, and fixes of virt-pvm are missing |
 | [T-117](core.md) | P1 | S | M1 | defect | partial | tcg-riscv64: the first JITed BPF program panics the kernel |
-| [T-145](core.md) | P2 | M | M2 | feature | open | The disk of a UML kernel does not see that its file grew |
+| [T-140](core.md) | P1 | M | M1 | defect | partial | A discard sends the same free area again for each deleted file |
+| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77) |
+| [T-145](core.md) | P2 | M | M2 | feature | partial | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |

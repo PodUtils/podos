@@ -41,11 +41,11 @@ done
 		echo "  Known: while the host is short of memory and a program of the guest reads /proc/meminfo some 50 times in a second, the kernel can end another program than the one that takes the memory."
 		echo "  Start it with \`GLIBC_TUNABLES=glibc.pthread.rseq=0\` in its environment (vm/README.md, Use)."
 		echo
-		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
+		echo "The three parts booted together in this run. The image and passt also booted with uml-smp of the same commit."
 	else
 		echo "\`vm-state\` saves a *running* machine only with a kernel that has \`ubd.dirty=\` (patch 0049). No release has one yet. With another kernel, save after the machine has powered off."
 		echo
-		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
+		echo "The image and passt booted together in this run, with uml-smp of the same commit."
 	fi
 	[ -z "${IMAGE_RUN:-}" ] || printf '\nThe image comes from run %s of vm.yml: `vm/image/` is the same there and here.\n' "$IMAGE_RUN"
 	echo

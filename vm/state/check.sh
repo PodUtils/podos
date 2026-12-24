@@ -60,6 +60,31 @@ for n in $(seq "${SAVES:-10}"); do
 	echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 	sleep 1
 done
+# The disk grows while a save runs (patch 0086 of the UML series, T-145).
+rm -f "$top/grown"
+(until [ -e "$top/grown" ]; do state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" || exit 1; done) >"$top/grow.txt" 2>&1 &
+saves=$!
+truncate -s 13G "$w/disk"
+g 'echo 1 >/sys/block/ubda/rescan && resize2fs /dev/ubda 2>&1 | tail -n 1' || die "the disk did not grow"
+touch "$top/grown"
+wait "$saves" || die "a save while the disk grew: $(tail -n 1 "$top/grow.txt")"
+state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" >/dev/null || die "the save after the growth"
+state show "$st" | grep -qx "size $((13 << 30))" || die "the state has not the new size of the disk"
+grep -q 'read all' "$top/grow.txt" || die "no save read the whole disk after the growth"
+log "the disk grew to 13 GiB during $(wc -l <"$top/grow.txt") saves, $(grep -c 'read all' "$top/grow.txt") of them read all"
+# A limit that is too short saves nothing and loses nothing: the state on host B
+# is that of the save after it. A save with nothing left to read passes with
+# each limit, so try until one is refused.
+for n in $(seq 40); do
+	rc=0; state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" --still 0 || rc=$?
+	[ "$rc" = 0 ] || break
+done
+[ "$rc" = 3 ] || die "save --still 0: exit $rc, not 3"
+ack=$(g cat /run/ack)
+r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" --still "${STILL_MS:-1000}") || die "the save after one with --still 0"
+log "after a save that --still 0 refused: ${r#vm-state: }"
+case "$r" in *"by the map"*) ;; *) die "the save after one with --still 0 did not use the map" ;; esac
+echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 g 'run-parts /etc/update-motd.d' | grep -F "Saved: ${r#vm-state: saved }" || die "the login does not name the last save"
 g 'systemctl is-active -q load && docker ps -q --filter name=keep | grep -q .' || die "the load ended"
 [ "$(g cat /run/ack)" -gt "$ack" ] || die "the database stands still"
@@ -80,6 +105,7 @@ VM_WORDS="${VM_WORDS% ubd.dirty=*} ubd.dirty=$w/run/dirty"
 start
 r=$(g python3 /var/lib/load/load.py look "$ack" 2>&1) || die "the state is not right: $(tail -n 3 <<<"$r")"
 log "host B: $r"
+[ "$(stat -c %s "$w/disk")" = "$(state show "$st" | sed -n 's/^size //p')" ] || die "the disk of host B has another size than the state"
 g 'dpkg --audit && for i in $(seq 50); do docker ps -q --filter name=keep | grep -q . && break; sleep 0.5; done; a=$(docker exec keep /bin/busybox wc -l /data/log); sleep 1; [ "$(docker exec keep /bin/busybox wc -l /data/log)" != "$a" ]' || die "the container does not go on"
 g 'echo second >/root/second; sync'
 r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux") || die "a save on host B"
