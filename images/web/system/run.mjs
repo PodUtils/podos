@@ -88,6 +88,11 @@ host.machine = machine;
 
 const only = opt.only?.split(",").map((x) => x.padStart(2, "0"));
 for (const x of only ?? []) if (!checks.some((c) => c.id === x)) { console.error(`run.mjs: no check ${x}`); process.exit(64); }
+// The page of the Chromium host has no relay, so its machines reach no internet.
+if (opt.host === "chromium") for (const c of checks) if (c.internet) {
+	if (only?.includes(c.id)) { console.error(`run.mjs: check ${c.id} needs the internet, which the host chromium does not have`); process.exit(64); }
+	c.part = "node only";
+}
 const report = { host: host.name, bundle: opt.bundle, bundle_sha256: createHash("sha256").update(readFileSync(opt.bundle)).digest("hex"), image: opt.image, image_sha256: cfg.imageSha256, cpus: cfg.cpus, mem: cfg.mem, checks: [] };
 console.log(`host ${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB`);
 // The checks share one booted machine, and a check that needs another

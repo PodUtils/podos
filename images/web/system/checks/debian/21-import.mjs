@@ -5,6 +5,7 @@ const env = readFileSync(new URL("../../../../systems/alpine/system.env", import
 const pin = (name) => env.match(new RegExp(`^${name}=(\\S+)`, "m"))[1];
 export default {
 	title: "import: a root tar becomes volumes, and a bad one a fault with a code",
+	internet: true,
 	async run({ t, cfg, host, Machine }) {
 		t.ok("the descriptor names the operation", cfg.machine.agent.limits.import > 0);
 		const m = await Machine.start(host, { disk: "import", memoryMiB: 1024 });
