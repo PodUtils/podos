@@ -23,12 +23,12 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile |    3 ++-
  arch/um/inproc/eyes.c   |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h   |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c | 2149 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2157 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c   |   19 +++++++++++++++++++
  arch/um/inproc/user.h   |    2 ++
  mm/page_reporting.c     |   22 ++++++++++++++++++++++
  mm/shmem.c              |    8 ++++++++
- 8 files changed, 2685 insertions(+), 1 deletions(-)
+ 8 files changed, 2693 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -543,10 +543,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220fbc892e29
+index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be30599ee4e
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2149 @@
+@@ -0,0 +1,2157 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -2349,7 +2349,7 @@ index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220f
 +	current->flags |= PF_MEMALLOC;		/* it never waits for the memory that it is to make */
 +	while (!kthread_should_stop()) {
 +		/* limit and total for the sum of what the host has for this guest, with what is free here and still there */
-+		unsigned long extra = um_unreturned(), total = totalram_pages() + extra, limit = total - totalram_pages() / 64, low = um_host_low();
++		unsigned long extra = um_unreturned(), total = totalram_pages() + extra, limit = total - totalram_pages() / 64, low = um_host_low(), fits;
 +		unsigned long over, lack, guest, grown, took, used, most, left, wait, age, got, progs, least;
 +		bool count, last;
 +		u64 now;
@@ -2407,17 +2407,22 @@ index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220f
 +		grown = um_grown(guest, true);
 +		used = guest + READ_ONCE(um_private_sum) + grown;
 +		most = guest + READ_ONCE(um_private_sum) + um_grown(guest, false);
++		/*
++		 * All that the host has for this guest is to fit into mem=. So who takes memory waits while free pieces go back that make it too
++		 * much. But when they do not go, for they are too small, nobody waits and nobody is ended for them.
++		 */
++		fits = extra > (SZ_16M >> PAGE_SHIFT) && time_after_eq(jiffies, pieces_next) ? limit - extra : limit;
 +		/* when to count: by what has gone since the last */
 +		took = um_grown(guest, true);
 +		age = nsecs_to_jiffies(now - um_counted);
 +		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
-+			((most > limit || (um_host_avail < low && (grew || took > min(low / 16, um_host_hard / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
++			((most > fits || (um_host_avail < low && (grew || took > min(low / 16, um_host_hard / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
 +			took > max(rest / 2, totalram_pages() / 512);
 +		if (count) {
 +			/* what the programs take until the count is done. An exact look can take a second more, but um_watch() is awake then */
 +			unsigned long soon = div64_u64((u64)speed * (um_private_cost + 2 * TICK_NSEC), NSEC_PER_SEC);
 +
-+			if (soon > totalram_pages() / 512 && (used + soon > limit || um_host_hard < low + soon))
++			if (soon > totalram_pages() / 512 && (used + soon > fits || um_host_hard < low + soon))
 +				um_memory_stop(um_host_avail < low && grew ? UM_STOP_ALL : max(um_memory_full, UM_STOP_GROWING));
 +			um_nr_counts++;
 +			um_step("count");
@@ -2425,6 +2430,7 @@ index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220f
 +			extra = um_unreturned();	/* a count takes a while */
 +			total = totalram_pages() + extra;
 +			limit = total - totalram_pages() / 64;
++			fits = extra > (SZ_16M >> PAGE_SHIFT) && time_after_eq(jiffies, pieces_next) ? limit - extra : limit;
 +			if (used > limit) {
 +				/*
 +				 * The exact look can take a while, and programs would fill a GiB meanwhile: so they wait, should it be true. If
@@ -2435,7 +2441,7 @@ index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220f
 +				if (um_exact_seen < um_stop_start || ktime_get_ns() - um_exact_seen > NSEC_PER_SEC || um_exact_broken)
 +					used = um_memory_used(true);
 +			}
-+			rest = limit - min(limit, used);
++			rest = fits - min(fits, used);
 +			most = used;
 +			/*
 +			 * The mark does not fall with a program that ends, or is ended: whoever comes in its place would count as growth, and
@@ -2552,6 +2558,16 @@ index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220f
 +		hungry = 0;
 +		pause = 0;
 +		blamed = 0;
++		if (used > fits) {
++			um_memory_stop(max(um_memory_full, UM_STOP_GROWING));
++			lack = min(extra, used - fits);
++			if (um_memory_reclaim(lack, false, UM_KEEP_ALL, 100) < lack / 4)
++				pieces_next = jiffies + 2 * HZ;
++			else
++				um_stopped = jiffies;
++			um_nap(1);
++			continue;
++		}
 +		/*
 +		 * The host would be at its reserve in less than UM_SOFT_SOON s: the page cache goes back now, also in a round that let
 +		 * programs go on. Else a fast fall, in which every count stops the programs and the next round lets them go, never came to
@@ -2575,14 +2591,6 @@ index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220f
 +		/* half of the time that the rest lasts at 8 GiB a second */
 +		left = min(limit - min(limit, most), um_host_avail - min(um_host_avail, low));
 +		wait = clamp(left * HZ / UM_FILL_PAGES / 2, 1UL, (unsigned long)HZ);
-+		/* all together more than mem=, and some of it is free here: that goes back, and nobody waits for it */
-+		if (extra > (SZ_16M >> PAGE_SHIFT) && used > limit - extra && time_after_eq(jiffies, pieces_next)) {
-+			lack = min(extra, used - (limit - extra));
-+			if (um_memory_reclaim(lack, false, UM_KEEP_ALL, 30) < lack / 2)
-+				pieces_next = jiffies + 2 * HZ;
-+			um_nap(1);
-+			continue;
-+		}
 +		lack = um_host_soft();
 +		/* how much the host has to have now to last UM_SOFT_SOON s at this speed: more than the softer limit when it goes fast */
 +		if (soon) {

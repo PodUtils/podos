@@ -8,7 +8,7 @@
 #
 # SOURCES: the release of zstd, whose lib/ is the build. One line for each
 # number: the kernel, the work, the median of the rounds and all rounds, in ms
-# (fork and exec: us for each).
+# (fork, exec and ps, which is one read of /proc/PID/stat: us for each).
 # Exit codes: 0 done, 1 a guest failed, 64 usage.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: $0 WORKDIR SOURCES.tar.gz ROUNDS KERNEL..." >&2; exit 64; }
@@ -56,12 +56,23 @@ def files():
                 f.write("x" * 8192)
 
 
+def ps():
+    for _ in range(20):
+        for p in crowd:
+            with open(f"/proc/{p.pid}/stat") as f:
+                f.read()
+
+
 took("fork", 1e6, forks, 3000)
 took("exec", 1e6, execs, 3000)
 took("build", 1e3, make)
 took("read-disk", 1e3, lambda: read(3000))
 took("read-again", 1e3, lambda: read(1500, 6))
 took("files", 1e3, files)
+crowd = [subprocess.Popen(["sleep", "99"]) for _ in range(200)]
+took("ps", 1e6, ps, 4000)
+for p in crowd:
+    p.kill()
 P
 cat >"$dir/init" <<P
 #!/bin/sh
@@ -83,7 +94,7 @@ for r in $(seq "$rounds"); do
 		grep -aq 'cost: done' "$dir/$n-$r.log" || { echo "guard-cost: $n, round $r: the guest failed"; tail -n 15 "$dir/$n-$r.log"; bad=1; }
 	done
 done
-for w in fork exec build read-disk read-again files; do
+for w in fork exec build read-disk read-again files ps; do
 	for k in "$@"; do
 		n="$(basename "$k")"
 		all="$(tr -d '\r' <<<"$(cat "$dir/$n"-[0-9]*.log)" | sed -n "s/.*cost: $w \([0-9.]*\)$/\1/p" | sort -n | paste -sd' ')"
