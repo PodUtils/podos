@@ -41,12 +41,12 @@ reaper shows the signal stacks of a process that such a signal has ended.
  arch/um/inproc/cpu.c      |  825 +++++++++++++++++
  arch/um/inproc/entry.S    |  297 ++++++
  arch/um/inproc/fault.c    |  198 ++++
- arch/um/inproc/host.c     | 2017 +++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/host.c     | 2021 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 ++
- arch/um/inproc/trap.c     |  695 ++++++++++++++
+ arch/um/inproc/trap.c     |  704 ++++++++++++++
  arch/um/inproc/user.c     |  335 +++++++
  arch/um/inproc/user.h     |   36 +
- 9 files changed, 4508 insertions(+)
+ 9 files changed, 4521 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -1407,10 +1407,10 @@ index 0000000000000000000000000000000000000000..eb60842ef9ff9fb5f0439539792639ca
 +}
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2b50dc679ef2c181b6924c3147b93e390512311
+index 0000000000000000000000000000000000000000..03992f70296a9860f51e9db331065c0866f08f6c
 --- /dev/null
 +++ b/arch/um/inproc/host.c
-@@ -0,0 +1,2017 @@
+@@ -0,0 +1,2021 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The host side of CONFIG_UML_INPROC: processes (one for each guest address space), their threads, and how a guest
@@ -1685,6 +1685,7 @@ index 0000000000000000000000000000000000000000..c2b50dc679ef2c181b6924c3147b93e3
 +	for (i = 0; i < UM_HP_SLOTS; i++)
 +		hp->slot[i] = NULL;
 +	hp->spare = NULL;
++	hp->asked = 0;
 +	hp->next = NULL;
 +	hp->ready = 0;
 +	hp->sample = false;
@@ -2295,8 +2296,11 @@ index 0000000000000000000000000000000000000000..c2b50dc679ef2c181b6924c3147b93e3
 +{
 +	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
 +	struct um_hproc *hp = self->hp;
-+	struct um_hthread *ht = xchg(&hp->spare, NULL);
++	struct um_hthread *ht;
 +
++	/* first: who puts the next spare after this line sends a signal of its own */
++	xchg(&hp->asked, 0);
++	ht = xchg(&hp->spare, NULL);
 +	if (!ht)
 +		return;
 +	ht->hp = hp;
@@ -2410,7 +2414,7 @@ index 0000000000000000000000000000000000000000..c2b50dc679ef2c181b6924c3147b93e3
 +			} else {
 +				atomic_dec(&hp->coming);
 +			}
-+			if (READ_ONCE(hp->spare)) {
++			if (READ_ONCE(hp->spare) && !xchg(&hp->asked, 1)) {	/* one signal for one request */
 +				um_nr_usr2++;
 +				h_tgkill(hp->pid, hp->slot[0]->tid, SIGUSR2);
 +			}
@@ -3528,10 +3532,10 @@ index 0000000000000000000000000000000000000000..f70dd782d2d609437a565bdad3b54618
 +#endif
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..4660bb179413effb6445ab9f6cd5bbf90129b283
+index 0000000000000000000000000000000000000000..fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3
 --- /dev/null
 +++ b/arch/um/inproc/trap.c
-@@ -0,0 +1,695 @@
+@@ -0,0 +1,704 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host signals of CONFIG_UML_INPROC: the interrupts (SIGUSR1), the system calls that are not rewritten (SIGSYS), page
@@ -4054,8 +4058,17 @@ index 0000000000000000000000000000000000000000..4660bb179413effb6445ab9f6cd5bbf9
 +	struct um_kframe *f;
 +	u32 used = (unsigned long)ht + UM_HT_SIZE - (unsigned long)uc;
 +
-+	/* on a helper thread, which has no such stack, "ht" is no block */
++	/*
++	 * At most four frames lie here: a system call or a fault of the program, a fault in its handler, SIGUSR1 (its own handler can let one
++	 * more in, um_kicks_on(), which returns), SIGUSR2. When there is no room for one more like this one, say so while there is a handler:
++	 * the host would end the process without a word. On a helper thread, which has no such stack, "ht" is no block.
++	 */
 +	if (used < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid) {
++		if (unlikely((unsigned long)uc - ((unsigned long)ht + 8192) < 4096)) {
++			um_hprintf("um: the signal stack of thread %d is full: %u bytes, signal %d, ip %lx sp %lx: the guest ends\n", ht->tid, used,
++				   sig, (unsigned long)sc->ip, (unsigned long)sc->sp);
++			um_end_guest(UM_EXIT_LOST);
++		}
 +		if (used > ht->sig_most)
 +			ht->sig_most = used;
 +		if (used > READ_ONCE(um_sig_most))

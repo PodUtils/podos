@@ -8009,12 +8009,20 @@ kernel: the guest ends`. The process lived for less than 0.2 s. No handler ran.
 
 ## Premise
 
-Not shown by the event itself: the signal stack of a thread was full.
-Measured on another host of that kind, 5 guest CPUs with 1.5 host CPUs: a
-thread had 21,568 of 24,576 bytes in use when a handler began. One more frame
-of 3.2 KB does not fit, and the host then ends the process with SIGSEGV. The
-kicks (SIGUSR1, SIGUSR2) had `SA_NODEFER`, so they nest without a limit. With
-the cure below at most 6,144 bytes were in use under the same load.
+The signal stack of a thread was full. The kicks (SIGUSR1, SIGUSR2) had
+`SA_NODEFER`, so they nest without a limit, and the host puts one frame on the
+other before a handler runs its first instruction. A frame has 3.1 KB with
+AVX-512. When the next one does not fit, the host ends the process with
+SIGSEGV. Measured on a host of that kind, 5 guest CPUs with 1.5 host CPUs:
+
+| signal stack | old kicks | with the cure |
+| --- | --- | --- |
+| 24 KB | 21,568 bytes in use in one run, 15,360 in two of 10 min | 6,144 in two of 10 min |
+| 14 KB (test build) | a process of 53 ms is ended by signal 11, in the first run | not run yet |
+
+The reaper showed the stack of the ended process: a page fault, then SIGUSR2,
+SIGUSR1 and SIGUSR2, each nested in the one before, and 2 KB left. The end was
+not seen with 24 KB outside of the two events above.
 
 A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
 
@@ -8022,9 +8030,11 @@ A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
 
 1. A kick holds up the other kicks until its handler is done.
 2. Nothing blocks SIGSEGV, SIGBUS, SIGSYS, SIGTRAP, SIGILL and SIGFPE.
-3. The reaper shows the signal stacks, the age and the last step of a process
+3. `um_claim()` sends one signal for one request, not one each 2,000 spins. A
+   handler that finds no room for one more frame says so and ends the guest.
+4. The reaper shows the signal stacks, the age and the last step of a process
    that such a signal has ended.
-4. Left: a host with AMX, whose frames can have 11 KB (`AT_MINSIGSTKSZ`).
+5. Left: a host with AMX, whose frames can have 11 KB (`AT_MINSIGSTKSZ`).
 
 ## Prove
 

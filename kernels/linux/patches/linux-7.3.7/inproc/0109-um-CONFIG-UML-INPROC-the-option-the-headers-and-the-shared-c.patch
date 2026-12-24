@@ -14,7 +14,7 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 332 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 333 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  38 ++++
  arch/um/include/asm/mmu_context.h       |  22 ++
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1150 insertions(+), 27 deletions(-)
+ 52 files changed, 1151 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a2f67682508a22a844430358bf02b27d9cb6919
+index 0000000000000000000000000000000000000000..c918e3ae5ce856f133de56f81667c9d5fc21e3f7
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,333 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -377,6 +377,7 @@ index 0000000000000000000000000000000000000000..9a2f67682508a22a844430358bf02b27
 +	bool sample;		/* it started without the busy blocks, to see which it needs */
 +	struct um_hthread *slot[UM_HP_SLOTS];
 +	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
++	int asked;		/* 1: the signal for it is on its way */
 +	struct um_hproc *next, *hash, *next_dead;	/* a list that it is in; the table by pid; the reaper's list */
 +	/* what a fork child must not inherit */
 +	int nwork;
