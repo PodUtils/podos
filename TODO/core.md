@@ -7985,7 +7985,7 @@ kernels/linux/build.sh uml-smp boot   # the machine boots; the numbers are in th
 
 ## Done
 
-Windows of 256 writes with a request over 20 ms, before and after: `uml-smp`
+2026-12-24, on a Google Colab runtime. Windows of 256 writes with a request over 20 ms, before and after: `uml-smp`
 52 of 383 and 0 of 702 (one CPU), 48 of 269 and 1 of 322 (four CPUs), `uml` 8
 of 92 and 0 of 108. The boot check does not measure this.
 
@@ -8065,7 +8065,7 @@ kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power
 
 ## Done
 
-50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
+2026-12-24, on a Google Colab runtime. 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
 the disk. The kernels of 7.3.7 fail the same check.
 `uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
 Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
