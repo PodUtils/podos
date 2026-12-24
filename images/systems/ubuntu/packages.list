@@ -1,0 +1,43 @@
+# The packages of the Ubuntu image on top of the essential ones: the same
+# tools as in the image web (images/layers/base.list and web.list). Not here,
+# and one `apt install` away:
+#   snapd       needs AppArmor and squashfs in the kernel; not tested
+#   cloud-init  the host sets the machine up (guest-settings)
+#   netplan.io  networkd has its file already
+#   the desktop is a feature (images/systems/features.sh)
+systemd
+systemd-sysv
+systemd-resolved
+libpam-systemd
+libnss-myhostname
+libnss-resolve
+libnss-systemd
+udev
+dbus
+dbus-user-session
+sudo-rs
+ca-certificates
+curl
+git
+wget
+iproute2
+iputils-ping
+nftables
+iptables
+openssh-server
+gnupg
+procps
+less
+nano
+file
+htop
+unzip
+whiptail
+xz-utils
+zstd
+kmod
+e2fsprogs
+bash-completion
+locales
+tzdata
+python3

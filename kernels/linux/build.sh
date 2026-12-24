@@ -151,9 +151,12 @@ step_source() {
 		esac
 		for p in ${PATCHES:-}; do
 			log "patch $p"
-			patch -d "$ksrc.tmp" -p1 --forward --quiet <"$here/patches/$p" ||
-				die "patch does not apply: $p"
+			# -F0: patch would else put a hunk whose context differs at a
+			# place that it guesses, and say nothing.
+			patch -d "$ksrc.tmp" -p1 -F0 --forward --quiet <"$here/patches/$p" >"$ksrc.tmp/.podos-patch.log" 2>&1 ||
+				die "patch does not apply with its exact context: $p: $(grep -m1 . "$ksrc.tmp/.podos-patch.log")"
 		done
+		rm -f "$ksrc.tmp/.podos-patch.log"
 		printf '%s\n' "$sums" >"$ksrc.tmp/.podos-patches"
 		mv "$ksrc.tmp" "$ksrc"
 	fi
@@ -231,7 +234,8 @@ step_kernel() {
 		cp "$tools/pahole/.podos-sums" "$kout/.podos-pahole"
 	fi
 	log "make $target: $MAKE_TARGETS (JOBS=$jobs)"
-	make_k -s -j"$jobs" $MAKE_TARGETS
+	{ make_k -s -j"$jobs" $MAKE_TARGETS 2>&1 1>&3 | tee "$kout/make.err" >&2; } 3>&1
+	"$here/check-kfunc-btf.sh" "$kout/make.err" >&2 || die "a kfunc has no BTF (kernels/patches/pahole/)"
 	if [ "${PACKAGE:-}" = deb ]; then
 		rm -rf "$kout/modinst"
 		make_k -s modules_install INSTALL_MOD_PATH="$kout/modinst" INSTALL_MOD_STRIP=1

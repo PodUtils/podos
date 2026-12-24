@@ -55,14 +55,14 @@ and of uml-smp; with it all 50 are right. The panic: 29 of 340 power-offs of
 uml on that host without the patch.
 ---
  arch/um/include/shared/os.h      | 14 +++++++++++++
- arch/um/kernel/reboot.c          | 23 +++++++++++++++++++++
- arch/um/os-Linux/main.c          | 44 +++++++++++++++++++++++++++++++++++++++-
+ arch/um/kernel/reboot.c          | 23 ++++++++++++++++++++
+ arch/um/os-Linux/main.c          | 45 +++++++++++++++++++++++++++++++++++++++-
  arch/um/os-Linux/registers.c     |  3 ++-
  arch/um/os-Linux/skas/mem.c      |  2 +-
- arch/um/os-Linux/skas/process.c  | 16 +++++++--------
+ arch/um/os-Linux/skas/process.c  | 16 +++++++-------
  arch/x86/um/os-Linux/registers.c |  9 ++++----
  arch/x86/um/os-Linux/tls.c       |  4 ++--
- 8 files changed, 98 insertions(+), 17 deletions(-)
+ 8 files changed, 99 insertions(+), 17 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index 82134bc..de0bb73 100644
@@ -138,7 +138,7 @@ index f37e4d4..e1fb4c3 100644
  	return 0;
  fail:
 diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
-index 3fcf326..79cba78 100644
+index 3fcf326..e1e4ede 100644
 --- a/arch/um/os-Linux/main.c
 +++ b/arch/um/os-Linux/main.c
 @@ -8,6 +8,8 @@
@@ -212,14 +212,11 @@ index 3fcf326..79cba78 100644
  
  	/* Disable randomization and re-exec if it was changed successfully */
  	ret = personality(PER_LINUX | ADDR_NO_RANDOMIZE);
-@@ -281,6 +322,7 @@ void os_exit(bool reboot)
- 	/* Reboot */
- 	if (reboot) {
- 		os_pair_restore();
+@@ -280,2 +321,4 @@ void os_exit(bool reboot)
+ 	os_info("\n");
++	if (reboot)
 +		close_own_fds_on_exec();
- 		execvp(new_argv[0], new_argv);
- 		perror("Failed to exec kernel");
- 	}
+ 	/* Reboot */
 diff --git a/arch/um/os-Linux/registers.c b/arch/um/os-Linux/registers.c
 index bfba2cb..483978f 100644
 --- a/arch/um/os-Linux/registers.c
@@ -245,15 +242,11 @@ diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
 index 0182075..4edf989 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
-@@ -107,7 +107,7 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
- 			      __func__, -n);
- 		}
+@@ -109,3 +109,3 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
  
 -		err = ptrace(PTRACE_CONT, pid, 0, 0);
 +		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
  		if (err)
- 			panic("Failed to continue stub, pid = %d, errno = %d\n",
- 			      pid, errno);
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
 index bee008d..15d01f5 100644
 --- a/arch/um/os-Linux/skas/process.c

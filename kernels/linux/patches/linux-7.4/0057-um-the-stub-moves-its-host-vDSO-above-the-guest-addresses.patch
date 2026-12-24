@@ -223,15 +223,11 @@ index eaaf118..ace9871 100644
  	if (!base)
  		return 0;
  
-@@ -384,7 +500,7 @@ noinline static void real_init(void)
- 
- 	/* For the guest vDSO (no system call is allowed later) */
+@@ -386,3 +502,3 @@ noinline static void real_init(void)
  	((struct stub_data *)(init_data.stub_start + UM_KERN_PAGE_SIZE))->host_clock_gettime =
 -		host_vdso_clock_gettime();
 +		host_vdso_clock_gettime(&init_data);
  
- 	/*
- 	 * In SECCOMP mode, we only need the signalling FD and the physical
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
 index ca39857..bee008d 100644
 --- a/arch/um/os-Linux/skas/process.c
@@ -278,9 +274,7 @@ index ca39857..bee008d 100644
  	};
  	int ret;
  
-@@ -926,6 +947,14 @@ int start_userspace(struct mm_id *mm_id)
- 	 * The child left the temporary stack at its exec.
- 	 */
+@@ -928,2 +949,10 @@ int start_userspace(struct mm_id *mm_id)
  	stub_host_vdso(mm_id, proc_data, stack, UM_KERN_PAGE_SIZE);
 +	if (proc_data->host_vdso_moved && proc_data->host_clock_gettime) {
 +		static int told;
@@ -291,5 +285,3 @@ index ca39857..bee008d 100644
 +		}
 +	}
  
- 	if (munmap(stack, UM_KERN_PAGE_SIZE) < 0) {
- 		err = -errno;

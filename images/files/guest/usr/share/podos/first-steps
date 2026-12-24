@@ -1,0 +1,15 @@
+First steps in your Linux
+
+  ls                      Look around: show what is in this folder.
+  nano notes.txt          Make a file. Ctrl+O and Enter save it, Ctrl+X ends.
+  @INSTALL@
+                          Install a program. Here it is "tree"; type tree to start it.
+  ls ~/@FOLDERS@
+                          Files of your PC, when you have added a folder in the menu
+                          of the page.
+  Ctrl+C and Ctrl+V       Copy the selected text, and paste. With no text selected,
+                          Ctrl+C stops the program that runs.
+  help cd                 Explain a command of the shell, here "cd".
+
+Your files stay when you close the page. The legal text of this system is in
+@LEGAL@.

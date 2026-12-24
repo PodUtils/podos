@@ -1,0 +1,4 @@
+# The packages of images/layers/base.list that the web leaf purges.
+# earlyoom: a second daemon that polls memory; the kernel has PSI and memcg,
+# and systemd-oomd is one apt install away.
+earlyoom

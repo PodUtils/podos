@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The last step of a power off or a restart (/etc/inittab), after OpenRC has
+# stopped the services: end all programs, and leave the disk of the user clean.
+# data-stop is from the base initramfs: it sets the overlay and the disk under
+# it to read-only.
+kill -TERM -1
+sleep 0.3
+kill -KILL -1
+[ ! -x /usr/lib/kw/data-stop ] || exec /usr/lib/kw/data-stop
+sync

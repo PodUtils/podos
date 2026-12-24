@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 109 entries: 21 open, 13 partial, 0 blocked, 75 done.
+`TODO/INDEX.md` holds 118 entries: 19 open, 21 partial, 0 blocked, 78 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -112,6 +112,19 @@ each sibling issue addressed to podos, with its state.
     0011 fixes.
 34. T-112 (P3, M1): A guest signal handler that interrupts the host clock
     function and forks.
+35. T-105 (P1, M1, partial): The unkernel bundle for a distribution with
+    systemd.
+36. T-106 (P2, M2, partial): Build each image in a container, for both
+    architectures.
+37. T-107 (P1, M2, partial): The image web: a stock systemd for a browser tab.
+38. T-108 (P1, M3, partial): The golden snapshot and the system checks of the
+    image web in each release.
+39. T-115 (P3, M2): The LKL library is on Linux 6.18: its port to 7.4 hangs
+    before init.
+40. T-116 (P1, M1): PVM: a guest can take the host down, and fixes of virt-pvm
+    are missing.
+41. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
+    the kernel.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

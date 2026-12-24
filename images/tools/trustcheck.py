@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: 0BSD
 """Check the trust line of a podos image root (docs/design.md, Layers).
 
-    trustcheck.py ROOT.tar host|agent-box
+    trustcheck.py ROOT.tar host|agent-box|web
 
 Every image: no SSH host key, no machine id, no authorized_keys, no
 private SSH key of a user, no tailnet state. agent-box also: no AGENTS.md,
 no sudoers rule of the operator user `pod`, no podssh or podnode binary,
 no fleet configuration of podinit or podnode, no credential file of a
-tool (cargo, git, gh, docker, npm), and no regular file outside /usr/share/doc and the test data of packages
+tool (cargo, git, gh, docker, npm). agent-box and web: no regular file outside /usr/share/doc and the test data of packages
 that holds a PEM private key.
 
 Prints one line per fault. Exit codes: 0 the root keeps the line, 1 a
@@ -51,8 +51,8 @@ PEM_ALLOWED = ["usr/share/doc/*", "usr/lib/python3*/test/*", "usr/share/*/test*/
 
 
 def main(argv):
-    if len(argv) != 3 or argv[2] not in ("host", "agent-box"):
-        print("usage: trustcheck.py ROOT.tar host|agent-box", file=sys.stderr)
+    if len(argv) != 3 or argv[2] not in ("host", "agent-box", "web"):
+        print("usage: trustcheck.py ROOT.tar host|agent-box|web", file=sys.stderr)
         return 64
     rules = EVERY + (AGENT_BOX if argv[2] == "agent-box" else [])
     faults = []
@@ -64,7 +64,7 @@ def main(argv):
                     faults.append(f"{n}: matches {r}")
             if n == "etc/machine-id" and ti.isfile() and ti.size > 1:
                 faults.append(f"{n}: holds a machine id")
-            if argv[2] == "agent-box" and ti.isfile() and ti.size < 1 << 20:
+            if argv[2] != "host" and ti.isfile() and ti.size < 1 << 20:
                 if any(fnmatch.fnmatchcase(n, a) for a in PEM_ALLOWED):
                     continue
                 data = t.extractfile(ti).read()

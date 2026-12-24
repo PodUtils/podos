@@ -1,4 +1,4 @@
-From e0b2890979bafa73cbb5e6bae49f71ca34c6d27a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: unk8s <unk8s@localhost>
 Date: Tue, 17 Nov 2026 14:20:00 +0100
 Subject: [PATCH] cpuset: define the UP no-op dl_rebuild_rd_accounting()
@@ -21,10 +21,10 @@ rebuild_sched_domains_locked() stub.
  1 file changed, 4 insertions(+)
 
 diff --git a/kernel/cgroup/cpuset.c b/kernel/cgroup/cpuset.c
-index 86b592199..4d3744976 100644
+index b8160978f..a10b38bf3 100644
 --- a/kernel/cgroup/cpuset.c
 +++ b/kernel/cgroup/cpuset.c
-@@ -1078,6 +1078,10 @@ void rebuild_sched_domains_locked(void)
+@@ -1071,6 +1071,10 @@ void rebuild_sched_domains_locked(void)
  void rebuild_sched_domains_locked(void)
  {
  }
@@ -33,8 +33,5 @@ index 86b592199..4d3744976 100644
 +{
 +}
  #endif /* CONFIG_SMP */
-
+ 
  static void rebuild_sched_domains_cpuslocked(void)
---
-2.47.3
-

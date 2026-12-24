@@ -7,18 +7,18 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | `kholia/linux` `pvm-730` (7.3.6) | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
-| `tcg-arm64` | Linux 7.3.7 (kernel.org) | `Image` | QEMU `virt` under TCG |
-| `tcg-riscv64` | Linux 7.3.7 | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0001` | `vmlinux` | QEMU `virt` under TCG |
-| `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
-| `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
-| `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/0001` (PVM of `kholia/linux` `pvm-730`, merged by podos) and `linux/patches/linux-7.4/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044` | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.4 plus `0044` and `0090` | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006` and `0044` | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.4 plus `0044` | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.4 plus `0044` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054` and `0057` to `0059` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057` and `0059` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
-| `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
+| `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
 
@@ -78,13 +78,20 @@ signed `SHA256SUMS` into `qemu.env`.
    fq, THP `madvise`, MGLRU), the `cpu` and (on SMP) `cpuset` controllers of
    the cgroup v2 root, and `/proc/config.gz`. The initramfs holds
    no module, and `/proc/modules` must be empty: each file system and
-   driver that `/init` finds is built in. Then it prints `PODOS-BOOT-OK`
-   and powers off. A
+   driver that `/init` finds is built in. `linux/boot/feat.c` checks what
+   container tools need: `userfaultfd()` resolves a fault of a second
+   thread (T-083), `nf_tables` offers 20 matches and targets of xtables
+   for IPv4 and for IPv6 (T-097), a JITed BPF program calls a helper, and
+   `inotify`, `kcmp`, `/dev/loop-control`, `binfmt_misc` and timers of 1 ns
+   work. A second virtio disk is a swap device for `swapthp` (T-081). Then
+   `/init` prints `PODOS-BOOT-OK` and powers off. A failed check prints the
+   whole console. A
    UML target runs as a process with a list of its own (`/checks`: no
    virtio, THP `always`) and moves packets on two transports: `vec0` on `bess`
    and `vec1` on `tap` must each get an ICMP echo reply (below). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
-   `/dev/kvm` appears. For `tcg-loongarch64`, QEMU adds a
+   `/dev/kvm` appears; then `linux/boot/pvm-nested.sh` boots `pvm-guest` under it
+   in `kernels.yml`. For `tcg-loongarch64`, QEMU adds a
    `virtio-rng-pci` device, and `/init` must find a virtio device in
    `/sys/bus/pci/devices` (the PCI bus of the device tree). A UML target must also print its user-space mode
    in the kernel log (below). A UML target also runs the `vdso` check and
@@ -648,9 +655,10 @@ needs no host FUSE mount or helper. Each kernel target turns the zswap shrinker 
 that does not compress as it is and charges it to the memory cgroup: a
 cgroup at `memory.max` then fills with such pages and gets an OOM kill
 while the swap device has room. The shrinker writes some of them back,
-not always in time. Each UML target carries `0044`: zswap rejects such a
-page, and the kernel writes it to the swap device. The other targets do
-not carry it yet (T-081).
+not always in time. Each kernel target carries `0044`: zswap rejects such
+a page, and the kernel writes it to the swap device. The boot check of each
+QEMU target but `pvm-host` runs `swapthp` too: 96 MiB under a `memory.max`
+of 32 MiB, with swap on a virtio disk.
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
 orderly power-off (patch `linux-7.4/0013`, T-059): the kernel runs the
@@ -918,7 +926,11 @@ boots LKL in the process and calls `getpid` (pid 1). The release has
 `uname -r` ends in `-podos`, that a load through a pointer with a tagged
 top byte works (`smoke/tbi.c`, kwemu top-byte-ignore), and that a file the
 host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
-`negtimeout=0`).
+`negtimeout=0`). Then `unkernel/smoke/forms.sh` boots `unkernel.wasm` (32-bit
+memory) and `unkernel64.wasm` (64-bit memory), each with one CPU and with
+two. `unkernel/OPTIONS.md` has the options of the bundle and what each costs.
+`unkernel-artifact.json` (`unkernel/artifact.py`) names the variants of the
+bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
 
 ## Fragments
 
@@ -927,8 +939,8 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `host.config` | `pvm-host`, `native-*` | what a host kernel has on every architecture: modules, KVM-host needs, cgroups, namespaces, `/proc/config.gz`, the VPS boot drivers (e1000, e1000e, ahci, sd_mod, nvme), overlay, fuse, vsock, virtiofs and erofs built in, the built-in tuning |
 | `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules, ata_piix and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
-| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest |
-| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, no audit |
+| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest: IPv4 and IPv6 rules of xtables on nf_tables and the legacy tables, `ipset`, policy routing, macvlan, ipvlan, vxlan, HTB, TBF and BPF on `clsact` |
+| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, `userfaultfd` and `CHECKPOINT_RESTORE` for CRIU, `inotify`, loop devices, high-resolution timers, 9p over vsock, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |

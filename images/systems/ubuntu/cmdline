@@ -1,0 +1,1 @@
+console=hvc0 rdinit=/init quiet loglevel=3 kw.zram=50%

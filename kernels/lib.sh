@@ -52,6 +52,18 @@ ensure_zig() {
 	version=$("$t/zig/zig" version) && [[ $version == "$ZIG_VERSION" ]] || die "expected Zig $ZIG_VERSION in $t/zig" 2
 }
 
+# ensure_node DIR: the pinned Node in DIR/node.
+ensure_node() {
+	local t="$1" f version work="${work:-$1}"
+	if [ ! -x "$t/node/bin/node" ]; then
+		log "Node $NODE_VERSION"
+		f="$(fetch "$NODE_URL" "$NODE_SHA256")"
+		rm -rf "$t/node" && mkdir -p "$t/node"
+		tar -xJf "$f" -C "$t/node" --strip-components=1
+	fi
+	version=$("$t/node/bin/node" --version) && [[ $version == "v$NODE_VERSION" ]] || die "expected Node $NODE_VERSION in $t/node" 2
+}
+
 # ensure_tools DIR: clang (LLVM), Zig and Node from the pins, in DIR.
 ensure_tools() {
 	local t="$1" f
@@ -64,20 +76,14 @@ ensure_tools() {
 		tar -xJf "$f" -C "$t/llvm" --strip-components=1 --wildcards '*/bin/*' '*/lib/clang/*'
 	fi
 	ensure_zig "$t"
-	if [ ! -x "$t/node/bin/node" ]; then
-		log "Node $NODE_VERSION"
-		f="$(fetch "$NODE_URL" "$NODE_SHA256")"
-		rm -rf "$t/node" && mkdir -p "$t/node"
-		tar -xJf "$f" -C "$t/node" --strip-components=1
-	fi
+	ensure_node "$t"
 	# Check the selected executables on both cold and warm runs.
-	local clang_version version
+	local clang_version
 	clang_version=$("$t/llvm/bin/clang" --version) || die "cannot run clang" 2
 	case "${clang_version%%$'\n'*} " in
 	"clang version $LLVM_VERSION "*) ;;
 	*) die "expected clang $LLVM_VERSION in $t/llvm" 2 ;;
 	esac
-	version=$("$t/node/bin/node" --version) && [[ $version == "v$NODE_VERSION" ]] || die "expected Node $NODE_VERSION in $t/node" 2
 }
 
 # ensure_musl_sysroot DIR ARCH: the headers and libraries of musl for ARCH
@@ -212,7 +218,7 @@ ensure_pahole() {
 		rm -rf "$p" "$p.tmp" && mkdir -p "$p.tmp/src" "$p.tmp/bin"
 		tar -xJf "$f" -C "$p.tmp/src" --strip-components=1
 		for f in "$kernels_dir"/patches/pahole/*.patch; do
-			patch -d "$p.tmp/src" -p1 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
+			patch -d "$p.tmp/src" -p1 -F0 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
 		done
 		b="$p.tmp/build"
 		if ! cmake -S "$p.tmp/src" -B "$b" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \

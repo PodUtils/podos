@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] signal, wasm: let a stopped task leave its group stop for a
+ park cycle
+
+A program that the user stops with Ctrl-Z (or SIGSTOP) sleeps in
+do_signal_stop(), and only SIGCONT and SIGKILL end that sleep. arch/wasm
+parks user tasks at the user-mode boundary, so each park cycle, and so
+each snapshot, ended with -EBUSY and named the stopped program.
+
+While a cycle asks for user tasks, kwparkd turns the stop of such a task
+back into a pending one and wakes it. The pending stop has no
+JOBCTL_STOP_CONSUME, as the one that task_join_group_stop() gives to a new
+thread of a stopped group: the parent gets no second CLD_STOPPED. As a task
+in the trap of the cgroup freezer does, the task then leaves get_signal()
+with no signal, parks, and stops again on its way back to user mode, after
+the cycle, after a cycle that failed and after a restore. The group keeps
+SIGNAL_STOP_STOPPED, so wait() reports it as before. A SIGCONT that comes
+while the task is parked clears the pending stop.
+
+A traced task (it stops in ptrace_stop()) still blocks a cycle, and so does
+a stopped vfork child, whose parent cannot park.
+---
+ arch/wasm/kernel/park.c | 51 ++++++++++++++++++++++++++++++++++-------
+ kernel/signal.c         | 16 +++++++++++++
+ 2 files changed, 59 insertions(+), 8 deletions(-)
+
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index acf43620c..e66d371a5 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -26,7 +26,7 @@
+  * starts a fresh stack (ret_from_fork, then kw_park_resume()), and the host
+  * drops the old one.
+  *
+- * A task that does not park within KW_PARK_TIMEOUT (stopped or traced, in a
++ * A task that does not park within KW_PARK_TIMEOUT (traced, in a
+  * D-state sleep, a kernel thread without a park point, a FUSE request whose
+  * daemon is parked) ends the cycle: everything is resumed and the result is
+  * -EBUSY, naming the task.
+@@ -301,10 +301,12 @@ void kw_park_user(void)
+ 	local_irq_enable();
+ 	/*
+ 	 * A task the cgroup freezer holds left its trap to park here
+-	 * (get_signal()): it traps again on its way back to user mode.
++	 * (get_signal()): it traps again on its way back to user mode. So
++	 * does a task in a group stop (kw_park_unstop()).
+ 	 */
+ 	spin_lock_irq(&sighand->siglock);
+-	if ((current->jobctl & JOBCTL_TRAP_FREEZE) || cgroup_task_frozen(current))
++	if ((current->jobctl & (JOBCTL_TRAP_FREEZE | JOBCTL_STOP_PENDING)) ||
++	    cgroup_task_frozen(current))
+ 		recalc_sigpending();
+ 	spin_unlock_irq(&sighand->siglock);
+ 	kw_park_self(NULL, NULL);
+@@ -420,6 +422,35 @@ static void kw_unpark_all(void)
+ 	rcu_read_unlock();
+ }
+ 
++/*
++ * A task in a group stop (Ctrl-Z, SIGSTOP) sleeps in do_signal_stop(), which
++ * only SIGCONT and SIGKILL end. Turn its stop back into a pending one that
++ * was counted and reported already (no JOBCTL_STOP_CONSUME, as
++ * task_join_group_stop() gives a thread that joins a stopped group), and
++ * wake it: get_signal() then leaves with no signal while the cycle asks
++ * for user tasks, the task parks, and it stops again once resumed, without
++ * a second CLD_STOPPED. The group stays SIGNAL_STOP_STOPPED meanwhile, so
++ * wait() and SIGCONT see a stopped process, and a SIGCONT that comes while
++ * it is parked clears the pending stop. A traced task stops in ptrace_stop()
++ * and still blocks the cycle; so does a vfork child, whose parent cannot
++ * park (get_signal()).
++ */
++static void kw_park_unstop(struct task_struct *t)
++{
++	unsigned long flags;
++
++	if (likely(!(READ_ONCE(t->jobctl) & JOBCTL_STOPPED)) ||
++	    READ_ONCE(t->vfork_done) || !lock_task_sighand(t, &flags))
++		return;
++	if ((t->jobctl & JOBCTL_STOPPED) && !t->ptrace) {
++		t->jobctl &= ~JOBCTL_STOPPED;
++		task_set_jobctl_pending(t, JOBCTL_STOP_PENDING |
++					(t->jobctl & JOBCTL_STOP_SIGMASK));
++		wake_up_state(t, __TASK_STOPPED);
++	}
++	unlock_task_sighand(t, &flags);
++}
++
+ /*
+  * Ask every task of one kind that has not parked to park: user tasks get
+  * TIF_NOTIFY_SIGNAL, kernel threads sleeping interruptibly or idle are woken
+@@ -437,10 +468,12 @@ static int kw_park_kick(bool kthreads)
+ 		    !!(t->flags & PF_KTHREAD) != kthreads ||
+ 		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE)
+ 			continue;
+-		if (kthreads)
++		if (kthreads) {
+ 			wake_up_state(t, TASK_INTERRUPTIBLE | TASK_NOLOAD);
+-		else
++		} else {
+ 			set_notify_signal(t);
++			kw_park_unstop(t);
++		}
+ 		if (!left++)
+ 			kw_park_record(t);
+ 	}
+@@ -459,8 +492,9 @@ static int kw_park_phase(int *flag, bool kthreads, unsigned long deadline)
+ }
+ 
+ /*
+- * A task the cgroup freezer holds left its trap for this cycle with
+- * TIF_SIGPENDING cleared (get_signal()), and only its park sets that again
++ * A task that the cgroup freezer or a group stop holds left its trap or
++ * its stop for this cycle with TIF_SIGPENDING cleared (get_signal()), and
++ * only its park sets that again
+  * (kw_park_user()). One that had not parked yet when the cycle failed
+  * would go on in user mode while counted frozen: set it again, as
+  * cgroup_freeze_task() does, so that it traps on its way out (on SMP, one
+@@ -477,7 +511,8 @@ static void kw_park_retrap_frozen(void)
+ 		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE ||
+ 		    !lock_task_sighand(t, &flags))
+ 			continue;
+-		if ((t->jobctl & JOBCTL_TRAP_FREEZE) || cgroup_task_frozen(t))
++		if ((t->jobctl & (JOBCTL_TRAP_FREEZE | JOBCTL_STOP_PENDING)) ||
++		    cgroup_task_frozen(t))
+ 			signal_wake_up(t, false);
+ 		unlock_task_sighand(t, &flags);
+ 	}
+diff --git a/kernel/signal.c b/kernel/signal.c
+index d86b72738..dc6782d1d 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2957,6 +2957,22 @@ bool get_signal(struct ksignal *ksig)
+ 			goto fatal;
+ 		}
+ 
++		/*
++		 * A park cycle (linux/kw_park.h) waits for this task at its
++		 * user-mode boundary: leave with no signal and with the stop
++		 * still pending. The park sets TIF_SIGPENDING again, so the
++		 * task stops (or stops again) on its way back to user mode. A
++		 * vfork child and a traced task stay, as in the freezer's trap
++		 * below.
++		 */
++		if (unlikely(current->jobctl & JOBCTL_STOP_PENDING) &&
++		    kw_park_users_pending() && !current->ptrace &&
++		    !READ_ONCE(current->vfork_done)) {
++			clear_thread_flag(TIF_SIGPENDING);
++			spin_unlock_irq(&sighand->siglock);
++			return false;
++		}
++
+ 		if (unlikely(current->jobctl & JOBCTL_STOP_PENDING) &&
+ 		    do_signal_stop(0))
+ 			goto relock;
