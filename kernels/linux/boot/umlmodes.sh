@@ -56,8 +56,8 @@ mem_file() {
 }
 
 # host_free: um_host_free= (patch 0070) with files in place of those of the host.
-# The guest fills its memory with page cache: it gives free pages back first, and
-# keeps 384 MiB. Then the host gets short, and the memory file must shrink:
+# The guest fills its memory with page cache. Then the host gets short, and the
+# memory file must shrink:
 #   plain, wrapped, minus  MemAvailable, also as lxcfs prints it over the limit of
 #                          a container (T-102)
 #   high                   memory.high of cgroup v2 in the cgroup above ours
@@ -81,11 +81,11 @@ host_free() {
 		wrapped) avail=18446744073709551573 ;;
 		minus) avail=-43 ;;
 		high) echo 0::/box/in >"$d/cgroup"; echo max | tee "$d/cg/box/memory.max" >"$d/cg/box/in/memory.max"
-			echo 2000000000 >"$d/cg/box/memory.high"; echo 1900000000 >"$d/cg/box/memory.current"
-			printf 'anon 1\ninactive_file 600000000\nactive_file 300000000\nslab_reclaimable 700000000\n' >"$d/cg/box/memory.stat" ;;
+			echo 3000000000 >"$d/cg/box/memory.high"; echo 2900000000 >"$d/cg/box/memory.current"
+			printf 'anon 1\ninactive_file 600000000\nactive_file 500000000\nslab_reclaimable 1500000000\n' >"$d/cg/box/memory.stat" ;;
 		v1) printf '5:cpu:/\n4:memory:/docker/0123\n0::/\n' >"$d/cgroup"
-			echo 2000000000 >"$d/cg/memory/memory.limit_in_bytes"; echo 1900000000 >"$d/cg/memory/memory.usage_in_bytes"
-			printf 'inactive_file 0\ntotal_inactive_file 900000000\ntotal_active_file 700000000\n' >"$d/cg/memory/memory.stat"
+			echo 3000000000 >"$d/cg/memory/memory.limit_in_bytes"; echo 2900000000 >"$d/cg/memory/memory.usage_in_bytes"
+			printf 'inactive_file 0\ntotal_inactive_file 1400000000\ntotal_active_file 1200000000\n' >"$d/cg/memory/memory.stat"
 			mkdir -p "$d/cg/memory/docker" && echo 9223372036854771712 >"$d/cg/memory/docker/memory.limit_in_bytes" ;;
 		esac
 		[ -e "$d/cgroup" ] || printf '0::/\n' >"$d/cgroup"
@@ -95,7 +95,7 @@ host_free() {
 			a="$(stat -L -c %b "$fd")"
 			# In place: the kernel has these files as those of its host.
 			printf 'MemTotal: 16000000 kB\nMemFree: 1000 kB\nMemAvailable: %s kB\n' "$avail" >"$d/meminfo"
-			for i in "$d/cg/box/memory.stat" "$d/cg/memory/memory.stat"; do [ ! -e "$i" ] || echo 'anon 1900000000' >"$i"; done
+			for i in "$d/cg/box/memory.stat" "$d/cg/memory/memory.stat"; do [ ! -e "$i" ] || echo 'anon 2900000000' >"$i"; done
 			b="$a"
 			for i in $(seq 100); do
 				b="$(stat -L -c %b "$fd")"
@@ -126,8 +126,8 @@ host_free() {
 }
 
 # host_limit: a guest of 1 GiB in a real cgroup with a limit of 800 MiB and no swap
-# reads a disk of 900 MiB. The first boot has no um_host_free=: the host must end
-# it, else this limit proves nothing. Then with um_host_free=250 it must go on.
+# reads a disk of 900 MiB. The first boot has um_host_free=0: the host must end
+# it, else this limit proves nothing. Then with no word about memory it must go on.
 host_limit() {
 	local d="$dir/hostlimit" rc=0 run
 	run="sudo -n systemd-run --scope -q --collect -p MemoryMax=800M -p MemorySwapMax=0 -p OOMPolicy=continue --uid=$(id -u) --gid=$(id -g) env TMPDIR=/dev/shm"
@@ -140,20 +140,20 @@ host_limit() {
 	rm -rf "$d" && mkdir -p "$d"
 	truncate -s 900M "$d/disk.img"
 	: >"$d/end"
-	(mode_boot hostlimit 90 "$run" "mem=1G ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5") >"$d/red.log" 2>&1 || rc=$?
+	(mode_boot hostlimit 90 "$run" "mem=1G um_host_free=0 ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5") >"$d/red.log" 2>&1 || rc=$?
 	if [ "$rc" = 0 ] || grep -aq 'in the page cache' "$dir/mode-hostlimit/console.log"; then
-		echo "boot check $target: fail: hostlimit: the limit did not end a guest without um_host_free=" >&2
+		echo "boot check $target: fail: hostlimit: the limit did not end a guest with um_host_free=0" >&2
 		exit 1
 	fi
-	echo "boot check $target: hostlimit: without um_host_free= the host ends the guest: $(grep -a 'fail: hostlimit' "$d/red.log" | cut -c1-120)"
-	mode_boot hostlimit 90 "$run" "mem=1G um_host_free=250 ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5" "threads 3 4"
+	echo "boot check $target: hostlimit: with um_host_free=0 the host ends the guest: $(grep -a 'fail: hostlimit' "$d/red.log" | cut -c1-120)"
+	mode_boot hostlimit 90 "$run" "mem=1G ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5" "threads 3 4"
 	rm -rf "$d"
 }
 
 # mode_checks: all of them. A program with threads whose stub dies ends, and
 # its parent gets the status: no thread stays behind a lock (0061, 0072).
 mode_checks() {
-	local on="seccomp=on ncpus=2"
+	local on="seccomp=on ncpus=2" us
 	[ "$target" != uml ] || on=""
 	# ptrace mode: the timer must stop a busy program.
 	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
@@ -163,6 +163,12 @@ mode_checks() {
 	wait
 	host_free "$on"
 	host_limit "$on"
+	# An irq_work waits for no tick of the timer (patch 0075): the start of nbd
+	# had 16 such waits of 10 ms.
+	mode_boot slow-nbd 60 "" "$on initcall_debug ignore_loglevel log_buf_len=4M" trapnr
+	us="$(sed -n 's/.*initcall nbd_init.* after \([0-9]*\) usecs.*/\1/p' "$dir/mode-slow-nbd/console.log")"
+	echo "boot check $target: slow-nbd: the devices of nbd start in ${us:-?} us"
+	[ "${us:-999999}" -lt 60000 ] || { echo "boot check $target: fail: slow-nbd: an irq_work waits for the timer" >&2; exit 1; }
 	# No tmpfs where this user can make a file: the memory goes to a memfd
 	# (patch 0065), not to a file on a disk, and the kernel starts.
 	if unshare --map-root-user -m true 2>/dev/null; then

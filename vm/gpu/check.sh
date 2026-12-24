@@ -68,7 +68,7 @@ unzstd() { zstd -dcq --long=27 "$image" | dd of="$w/disk" bs=1M conv=sparse ifla
 unzstd || { note disk fail "cannot unpack $image"; fails=1; finish; }
 truncate -s 40G "$w/disk" && e2fsck -fp "$w/disk" >/dev/null 2>&1; resize2fs "$w/disk" >/dev/null 2>&1
 own "$w/disk"
-VM_WORDS="hostdev=$devs um_host_free=1000 page_reporting.page_reporting_order=4"
+VM_WORDS="hostdev=$devs page_reporting.page_reporting_order=4"
 # start() ends this script when no login comes: say FAIL also then.
 die() { note boot fail "$*"; fails=$((fails + 1)); finish; }
 start

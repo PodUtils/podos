@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065` and `0070` to `0073` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` and `0074` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075` and `0100` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0075` and `0100` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -677,7 +677,7 @@ mode can have: the lines with "both".
 | threads side by side (`0066`, `0067`) | on in seccomp mode | the threads of one guest program run at the same time, at most one for each UML CPU. `uml_threads=1`: one after the other. `uml_threads=N`: at most N |
 | a gVisor host (`0062`, `0073`), both | on | the kernel runs in a gVisor sandbox (systrap), in seccomp and in ptrace mode |
 | `hostdev=PATH[:NAME],...` (`0068`) | off | character devices of the host in the guest, such as a GPU. It needs `seccomp=on` |
-| `um_host_free=MB` (`0070`), both | off | free pages and page cache of the guest go back while the host has less than MB left: MemAvailable, and what each memory limit of the cgroup and of those above it leaves (v2: `memory.max`, `memory.high`; v1) |
+| `um_host_free=MB` (`0070`), both | by itself | this much memory of the host stays free: the guest gives free pages and page cache back. Without the word it is 5 % of the smaller of `mem=` and what the host or the limit of its container has, from 128 MB to 1 GB. 0: off |
 | the data of a trap (`0063`), both | on | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
 | `/proc/cpuinfo` (`0064`), both | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
 | the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
@@ -710,15 +710,19 @@ stub runs, the kernel looks once more for work that came meanwhile, and it notes
 which stub this CPU runs. The first write to 64 MiB of new memory became 18 %
 faster (`0069`).
 
-**gVisor.** `um_host_free=` is of no use there: `/proc/meminfo` of the sandbox
+**gVisor.** The guest does not look at the memory of its host there: `/proc/meminfo` of the sandbox
 shows the memory of another computer. A system call costs about 12 us in seccomp
 mode and 64 us in ptrace mode (runsc 20261221.0 on a GitHub runner).
 
-**A container with a memory limit.** Give the word `um_host_free=` there. The page
-cache of the guest fills `mem=` in the end, and the host ends the guest at the
-limit of the container when that is lower. 250 is a good number for a limit of
-800 MiB. The guest keeps 384 MiB for its programs, so a limit below 700 MiB needs
-a smaller `mem=` too.
+**A host or a container with less memory than `mem=`.** The page cache of the
+guest fills `mem=` in the end, and the host then ended the guest. Now the guest
+looks at what the host has left: the MemAvailable of the host, and what each memory
+limit of its cgroup and of those above it leaves (`memory.max` and `memory.high` of
+v2, the limit of v1). It takes free pages of its own out of use until the rest fits
+beside the reserve, and gives page cache back when something else on the host needs
+memory. `free` in the guest shows less then. Swap of the host does not count. When
+the programs of the guest need more than there is, the OOM killer of the guest ends
+one of them.
 
 **`hostdev=`.** `ioctl()` and `mmap()` of the device run in the host process of
 the guest program, which has the memory of the program at the same addresses. So
