@@ -99,6 +99,13 @@ g "VM_OFFLINE=${VM_OFFLINE:-} VM_SKIP='${VM_SKIP:-}' HOST_PORT=$((port + 200)) b
 VM_USER=agent g 'sudo -n true && docker ps >/dev/null && echo "vm check: pass: agent: sudo and docker"' || die "agent: sudo or docker"
 VM_USER=agent g '[ "$NODE_EXTRA_CA_CERTS" = /etc/ssl/certs/ca-certificates.crt ] && [ -z "${https_proxy:-}" ]' || die "agent: the variables of the CA"
 if [ -n "${VM_INCUS:-}" ]; then g "VM_SKIP='${VM_SKIP:-}' bash -s" <"$here/guest-incus.sh" || die "Incus beside Docker"; fi
+# An address on the tailnet that comes after the machine has looked for it.
+[ ! -e "$w/seed/rw/tailnet-ip" ] || die "rw/tailnet-ip without a tailnet"
+g 'ip addr add 100.64.0.9/32 dev tailscale0'
+for _ in $(seq 60); do [ "$(cat "$w/seed/rw/tailnet-ip" 2>/dev/null)" != 100.64.0.9 ] || break; sleep 0.5; done
+[ "$(cat "$w/seed/rw/tailnet-ip" 2>/dev/null)" = 100.64.0.9 ] || die "rw/tailnet-ip: a late address does not come"
+g 'ip addr del 100.64.0.9/32 dev tailscale0'
+pass "rw/tailnet-ip: also an address that comes late"
 # The owner of the machine takes a key out.
 g 'echo kept >/root/kept; sed -i "/ gone\$/d" /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys; sync'
 if grep -q GET "$w/http.log"; then die "the guest reached a server of the host"; fi
