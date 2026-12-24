@@ -77,8 +77,8 @@ boot root "$d/w/share" mode=root "$@"
 [ "$(cat "$d/w/share/from-root")" = guest ] || fail "root: the host does not have the file that the guest made"
 # The same root with no hostfs=, by its full path: no root file system.
 rc=0
-env TMPDIR="$d/tmp" timeout -k 10 60 "$image" mem=256M root=none rootfstype=hostfs "rootflags=$d/w/share" rw init=/init mode=root "$@" noreboot \
-	con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=hostfs-noroot panic=-1 </dev/null >"$d/noroot.log" 2>&1 || rc=$?
+{ ulimit -c 0; env TMPDIR="$d/tmp" timeout -k 10 60 "$image" mem=256M root=none rootfstype=hostfs "rootflags=$d/w/share" rw init=/init mode=root "$@" noreboot \
+	con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=hostfs-noroot panic=-1 </dev/null >"$d/noroot.log" 2>&1; } 2>/dev/null || rc=$?
 { [ "$rc" != 0 ] && grep -aqF "$closed" "$d/noroot.log" && grep -aq 'Unable to mount root fs' "$d/noroot.log" && ! grep -aq PODOS-BOOT "$d/noroot.log"; } ||
 	{ tail -n 12 "$d/noroot.log" | cut -c1-200 >&2; fail "a root file system with no hostfs= (exit $rc)"; }
 echo "boot check $name: hostfs: no way out of the directory of hostfs= (with openat2(): $([ "$walk" = 0 ] && echo yes || echo "the host has none"), without it, with links, as the root), and none is open without it ($((SECONDS - t0)) s)${*:+: $*}"
