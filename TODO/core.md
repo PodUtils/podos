@@ -8568,7 +8568,9 @@ kernels/linux/build.sh uml-inproc boot
 ## Correction
 
 2026-12-25, Linux 7.4. `spawn-burst` (5 guest CPUs, 12 GB) ended the released
-kernel after about 2 minutes on a leased machine. The boot check passes (run 51637018433).
+kernel after about 2 minutes on a leased machine. The new one lived for
+50 minutes on the same machine and lost no program in 51 rounds. The boot check
+passes, and the VM image with it (run 51655717460).
 Open: hours of load on a real machine.
 
 # T-121: uml-inproc warns at the boot with more guest CPUs than host CPUs
@@ -9445,7 +9447,8 @@ vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one wit
 
 ## Done
 
-2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it.
+2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
+green with it, and `vm/state/check.sh` passes (run 51655717460).
 
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
 
