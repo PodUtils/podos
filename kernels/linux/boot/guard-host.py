@@ -36,7 +36,8 @@ KEY=VALUE:
 
 The last line of LOG and of the output: least=MIB (the least that the host had),
 dry=N (samples with nothing left: a real host ends somebody then), and the
-longest time between two samples, how many came after 50 ms or more. Exit code: that of COMMAND.
+longest time between two samples, how many came after 50 ms or more, and the most MiB of page tables that the host had
+for the processes of the guest. Exit code: that of COMMAND.
 """
 import ctypes
 import mmap
@@ -191,7 +192,7 @@ class Guest:
 
     def __init__(self, exe):
         self.exe, self.fds = exe, None      # the files that have no name any more: the memory file, the program copies
-        self.twice, self.page = {}, os.sysconf("SC_PAGESIZE") >> 10
+        self.tables, self.twice, self.page = 0, {}, os.sysconf("SC_PAGESIZE") >> 10
         threading.Thread(target=self.shares, daemon=True).start()
 
     def pids(self):
@@ -212,15 +213,17 @@ class Guest:
 
     def shares(self):
         while True:
-            twice, began = {}, time.time()
+            twice, tables, began = {}, 0, time.time()
             for p in self.pids():
                 try:
                     has = self.quick(p)
                     with open(f"/proc/{p}/smaps_rollup") as f:
                         twice[p] = max(has - int(re.search(r"Pss_Anon:\s+(\d+)", f.read())[1]), 0)
+                    with open(f"/proc/{p}/status") as f:
+                        tables += int(re.search(r"VmPTE:\s+(\d+)", f.read())[1])
                 except (OSError, TypeError):
                     continue
-            self.twice = twice
+            self.twice, self.tables = twice, max(self.tables, tables)
             time.sleep(max(0.02, 2 * (time.time() - began)))    # the CPUs are for the guest
 
     def used(self):
@@ -348,7 +351,7 @@ def main():
     if real:
         dry = real.number("memory.events", "oom_kill ")
     text = " ".join(f"least-{k}={v >> 10}" for k, v in least.items())
-    line = f"host: least={min(least.values()) >> 10} {text} dry={dry} longest-sample={longest * 1000:.0f}ms late-samples={late} states={','.join(state.seen)}"
+    line = f"host: least={min(least.values()) >> 10} {text} dry={dry} longest-sample={longest * 1000:.0f}ms late-samples={late} page-tables={guest.tables >> 10} states={','.join(state.seen)}"
     log.write(f"host: the last line of the guard: {state.last}\n")
     log.write(line + "\n")
     print(line)
