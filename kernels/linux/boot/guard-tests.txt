@@ -1,6 +1,6 @@
 # The tests of check-guard.sh; the lines of a test are for guard.c.
 #
-#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [given=MB] [most=MS] [ext4] [after=MB]
+#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [given=MB] [most=MS] [cpu=MS] [state=S,S] [ext4] [after=MB]
 #   [WORDS OF THE KERNEL]
 #
 # The host has TOTAL MiB and FREE of them left, the guest has mem=MEM. ENDS: who
@@ -9,6 +9,8 @@
 # eighth of TOTAL, at most 900 MiB. given: the most page cache that may go back
 # between two lines "given". most: the longest round of the guard, and the longest
 # call of the reclaim, in ms. ext4: /dev/ubdb is an empty ext4.
+# state: what the file for the host said, each state once, in this order.
+# cpu: the most that the guard may run in "work", in ms.
 # after: the host may be dry, but it has so many MiB after "host mark after".
 #
 # Page cache: a full cache goes back when somebody outside wants the memory.
@@ -17,7 +19,7 @@ read 3400
 host take 3800 400
 sleep 14
 # One large program takes the last of the host. An idle one of the same size stays.
-= large 6000 3600 4096 taker 200
+= large 6000 3600 4096 taker 200 state=ok,grown
 take idle 1200 0 0
 wait idle 20
 sleep 3
@@ -67,7 +69,7 @@ take taker 2700 300 0
 wait taker 20
 sleep 3
 # Page cache of others in the cgroup can go: it is not a shortage.
-= v2stale 6000 5000 3000 nobody 100 view=v2 stale=4500
+= v2stale 6000 5000 3000 nobody 100 view=v2 stale=4500 state=ok
 take one 1500 0 0
 wait one 20
 sleep 3
@@ -194,6 +196,11 @@ host take 2700 90000
 sleep 6
 host mark after
 sleep 2
+# A host with room, as it is nearly always: the guard costs nothing.
+= room 30000 28000 4096 nobody 20000 cpu=100
+work 20
+= roomv2 30000 28000 4096 nobody 20000 cpu=100 view=v2
+work 20
 # Builds: inodes, a cache in small pieces, dirty pages. Then somebody outside
 # takes the memory while they go on. No call and no round of the guard takes long.
 = aged 6000 5200 4096 nobody 100 most=1000 ext4

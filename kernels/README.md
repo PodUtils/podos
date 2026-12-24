@@ -918,11 +918,48 @@ fault of this kernel that lost memory or ended the machine:
 **Memory.** The kernel thread `um-memory` keeps all that the machine takes
 from its host within `mem=`, and it gives memory back when the host gets
 short: free pages, then page cache. It leaves an eighth of the host's memory
-free, at most 900 MiB (`um.host_low=MIB` sets another value). When nothing
-more goes back, it ends one program at a time. If the host is short, this is
-the program that has grown since the host had enough, else the largest one.
-When only others on the host take the memory, the guest gives what it can.
-`/proc/inproc_memory` shows the numbers.
+free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
+
+* What the host has left is the least of `MemAvailable` in `/proc/meminfo` and
+  of what each memory limit of the cgroup leaves, also of the cgroups above it:
+  `memory.max` and `memory.high` (v2), `memory.limit_in_bytes` (v1). Page cache
+  in the cgroup counts as free (`inactive_file`, `active_file`,
+  `slab_reclaimable`). The memory file of the guest on a tmpfs does not. Swap of
+  the host does not count: a guest in the swap of its host stands still.
+* The host ends a program at `memory.max`. At `memory.high` it only slows the
+  guest down: page cache goes back for it, and the guard ends no program.
+* When nothing more goes back, the guard ends one program at a time, and only
+  when the programs of the guest have grown since the host last had its reserve:
+  by a quarter of the reserve, or by half of what the host has left when that is
+  less. It ends the program that has grown. When a child writes to memory that a
+  fork left shared, it ends one of those that forked.
+* A program with a negative `oom_score_adj` counts for less, in proportion to
+  its own size: with -500 for half. A program with -1000 stays.
+* A guest that starts on a host without the reserve has 384 MiB for its
+  services. What its programs take above that is growth.
+* When only others on the host take the memory, the guest gives what it can.
+
+`/proc/inproc_memory` shows the numbers in the guest. For the host, the file
+`UML_DIR/UMID/memory` has one line of 128 characters:
+
+```text
+state=grown host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `ok` | the host has its reserve |
+| `short` | the host is short, and the guest has not grown |
+| `grown` | the host is short, and programs of the guest have grown |
+| `full` | the guest has used all of its `mem=` |
+
+`host_mib` is what the host has left, `ended` the number of programs that the
+guard has ended, and `last` the PID in the guest and the name of the last one.
+
+`boot/check-guard.sh IMAGE WORKDIR ZIG [TEST...]` tests the guard against a host
+of any size: `guard-host.py` puts its own files over `/proc/meminfo` and
+`/sys/fs/cgroup` in a user namespace. `GUARD_REAL=docker` or `cgroup` takes a real
+limit and the OOM killer of the host. `boot/guard-tests.txt` has the tests.
 
 * The `oom_score_adj` of a program also sets that of its host process: 0 is
   500 (`um.oom_score_adj=N` sets another value), -1000 is 50, 1000 is 1000.

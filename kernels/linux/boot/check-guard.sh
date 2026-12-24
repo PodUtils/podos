@@ -62,9 +62,9 @@ for t in "${names[@]}"; do
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"
 	log="$dir/$t.log" rc=0
-	given="" most="" after=""
+	given="" most="" after="" cpu="" state=""
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=*) keys+=("$w") ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | stale=*) keys+=("$w") ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
@@ -98,6 +98,13 @@ for t in "${names[@]}"; do
 		read -r round call < <(sed -n 's/.*the longest round \([0-9]*\) ms.*/\1/p; s/.*time: [0-9]*, the longest \([0-9]*\) ms.*/\1/p' "$log" | tail -n 2 | paste -sd' ') || true
 		line="$line longest-round=$round longest-call=$call"
 		[ "${round:-99999}" -le "$most" ] && [ "${call:-99999}" -le "$most" ] || why="$why a round took ${round:-?} ms, a call ${call:-?} ms, at most $most are right;"
+	fi
+	said="$(sed -n 's/.* states=\([^ ]*\).*/\1/p' <<<"$line")"
+	[ -z "$state" ] || [ "$said" = "$state" ] || why="$why the states were ${said:-none}, right is $state;"
+	if [ -n "$cpu" ]; then
+		read -r n ran < <(sed -n 's/.*guard: work: \([0-9]*\) programs.* ran for \([0-9]*\) ms.*/\1 \2/p' "$log") || true
+		line="$line programs=${n:-0} guard-ran=${ran:-?}ms"
+		[ "${ran:-99999}" -le "$cpu" ] || why="$why the guard ran for ${ran:-?} ms, at most $cpu are right;"
 	fi
 	rm -f "$dir/$t/ext4.img"
 	if [ -z "$why" ]; then r=ok; else r=FAIL bad=$((bad + 1)); fi

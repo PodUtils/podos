@@ -32,7 +32,7 @@ KEY=VALUE:
 
 The last line of LOG and of the output: least=MIB (the least that the host had),
 dry=N (samples with nothing left: a real host ends somebody then), and the
-longest time between two samples, and how many came after 50 ms or more. Exit code: that of COMMAND.
+longest time between two samples, how many came after 50 ms or more. Exit code: that of COMMAND.
 """
 import ctypes
 import mmap
@@ -146,6 +146,26 @@ class Real:
         while len(self.blocks) << 13 < kib:
             self.blocks.append(bytearray(b"x") * (8 << 20))
         del self.blocks[int(kib) >> 13:]
+
+
+class State:
+    """The file in which the guard tells its host how it is"""
+
+    def __init__(self, cmd):
+        words = dict(w.split("=", 1) for w in cmd if "=" in w)
+        self.path, self.seen, self.last = f"{words.get('uml_dir')}/{words.get('umid')}/memory", [], ""
+
+    def look(self):
+        try:
+            with open(self.path) as f:
+                line = f.read()
+        except OSError:
+            return
+        m = re.match(r"state=(\w+) host_mib=\d+ reserve_mib=\d+ guest_mib=\d+ ended=\d+ last=\S+ *\n$", line)
+        state = m[1] if m and len(line) == 128 else "broken"
+        self.last = line.strip()
+        if state not in self.seen:
+            self.seen.append(state)
 
 
 class Guest:
@@ -268,7 +288,9 @@ def main():
     t = threading.Thread(target=console)
     t.start()
     guest, least, dry, longest, late, last, said = Guest(os.path.realpath(sys.argv[cut + 1])), {}, 0, 0.0, 0, time.time(), 0.0
+    state = State(cmd)
     while run.poll() is None:
+        state.look()
         used = guest.used()
         at = time.time()
         step, last = at - last, at
@@ -304,7 +326,8 @@ def main():
     if real:
         dry = real.number("memory.events", "oom_kill ")
     text = " ".join(f"least-{k}={v >> 10}" for k, v in least.items())
-    line = f"host: least={min(least.values()) >> 10} {text} dry={dry} longest-sample={longest * 1000:.0f}ms late-samples={late}"
+    line = f"host: least={min(least.values()) >> 10} {text} dry={dry} longest-sample={longest * 1000:.0f}ms late-samples={late} states={','.join(state.seen)}"
+    log.write(f"host: the last line of the guard: {state.last}\n")
     log.write(line + "\n")
     print(line)
     return run.returncode

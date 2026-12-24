@@ -12,6 +12,8 @@
 //   read MB [again S]       read the disk: page cache of MB MiB; again and again for S s
 //   files N KB S            in the background: N files of KB KiB on /dev/ubdb (ext4) are
 //                           written, read and half of them deleted, for S seconds
+//   work S                  as a build: programs of 4 MiB, two at a time, for S
+//                           seconds. How many, and what the guard took of the CPUs
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
 //   sleep S, wait NAME S    wait until NAME has all of its memory, or has ended
@@ -240,6 +242,52 @@ static void files(int n, int kb, double secs)
 	printf("guard: files: %d rounds of %d\n", round, n);
 }
 
+// ms that the thread um-memory has run
+static double guard_ran(void)
+{
+	static int pid;
+	char path[64], text[64] = "";
+	FILE *f;
+
+	for (int i = 2; !pid && i < 5000; i++) {
+		snprintf(path, sizeof(path), "/proc/%d/comm", i);
+		f = fopen(path, "re");
+		if (f && fgets(text, sizeof(text), f) && !strcmp(text, "um-memory\n"))
+			pid = i;
+		if (f)
+			fclose(f);
+	}
+	snprintf(path, sizeof(path), "/proc/%d/schedstat", pid);
+	f = fopen(path, "re");
+	if (!f || !fgets(text, sizeof(text), f))
+		printf("guard: no %s\n", path);
+	if (f)
+		fclose(f);
+	return atof(text) / 1e6;
+}
+
+static void work(double secs)
+{
+	double t = now(), ran = guard_ran();
+	int n = 0, going = 0;
+
+	while (now() < t + secs || going) {
+		if (going < 2 && now() < t + secs) {
+			pid_t p = fork();
+
+			if (!p) {
+				execl("/init", "init", "once", "work", "0", "4", "0", NULL);
+				_exit(1);
+			}
+			going++;
+			continue;
+		}
+		if (waitpid(-1, NULL, 0) > 0)
+			going--, n++;
+	}
+	printf("guard: work: %d programs in %.1f s, the guard ran for %.0f ms\n", n, now() - t, guard_ran() - ran);
+}
+
 // Who has ended meanwhile, and not by himself?
 static void reap(void)
 {
@@ -326,6 +374,8 @@ static void run(char *line)
 			fflush(stdout);
 			_exit(0);
 		}
+	} else if (!strcmp(w, "work") && sscanf(line, "%*s %lf", &y) == 1) {
+		work(y);
 	} else if (!strcmp(w, "low") && sscanf(line, "%*s %ld", &x) == 1) {
 		snprintf(text, sizeof(text), "%ld", x);
 		put("/sys/module/um/parameters/host_low", text);
@@ -369,6 +419,10 @@ int main(int argc, char **argv)
 	share();
 	if (argc == 6 && getpid() != 1) {
 		prctl(PR_SET_NAME, argv[2]);
+		if (!strcmp(argv[1], "once")) {
+			touch(some(atol(argv[4])), atol(argv[4]), 0, 1);
+			_exit(0);
+		}
 		if (!strcmp(argv[1], "fork"))
 			forks(argv[2], atoi(argv[3]), atol(argv[4]), atof(argv[5]));
 		takes(atoi(argv[3]), atol(argv[4]), atof(argv[5]));
