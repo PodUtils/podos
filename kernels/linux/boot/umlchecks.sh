@@ -24,8 +24,8 @@ uml_checks() {
 	# not give it to init as an argument or a variable (T-076).
 	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
 	# userfaultfd (T-083), the IPv6 rules of Docker (T-097): feat.c. Memory
-	# that was given back is gone (T-169): refill.c.
-	printf '%s\n' "uffd" "xt6" "refill 20" >>"$dir/root/checks"
+	# that was given back is gone (T-169): refill.c, refill_upper.c.
+	printf '%s\n' "uffd" "xt6" "refill 20" "upper 5" "low 5" >>"$dir/root/checks"
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
