@@ -21,7 +21,7 @@ get() { # get URL [VARIABLE=VALUE...]: the exit code of fetch, and what it has
 	local url="$1" out rc
 	shift
 	rm -rf "$t/dl"
-	out=$(env "$@" PODOS_DL="$t/dl" bash -c 'set -euo pipefail; . "$1/lib.sh"; cat "$(fetch "$2" "$3")"' _ "$here" "$url" "$sum" 2>"$t/err")
+	out=$(env "$@" PODOS_DL="$t/dl" bash -c 'set -euo pipefail; . "$1/lib.sh"; f=$(fetch "$2" "$3"); cat "$f"' _ "$here" "$url" "$sum" 2>"$t/err")
 	rc=$?
 	echo "$rc $out"
 }
@@ -30,7 +30,7 @@ get() { # get URL [VARIABLE=VALUE...]: the exit code of fetch, and what it has
 say "the first source is right" "0 right" "$(get "file://$t/first/a")"
 say "no first source and no copy" "1 " "$(get "file://$t/none/a")"
 say "wrong bytes and no copy" "2 " "$(echo wrong >"$t/first/w"; get "file://$t/first/w")"
-printf '%s\n%s\n' "$sum file x file://$t/first/a" "# a comment" >"$t/sources.list"
+printf '%s\n%s\n' "$sum file MIT x file://$t/first/a" "# a comment" >"$t/sources.list"
 bash "$here/kept.sh" check "$t/sources.list" 2>/dev/null
 say "check: a file with no copy" 1 $?
 bash "$here/kept.sh" put "$t/sources.list" "$t/store/tag" tag >/dev/null 2>&1
@@ -40,13 +40,14 @@ say "check: each file has a copy" 0 $?
 bash "$here/kept.sh" put "$t/sources.list" "$t/again" tag2 >/dev/null 2>&1
 say "put: a second time adds nothing" "1 " "$(wc -l <"$KEPT_LIST" | tr -d ' ') $(ls "$t/again")"
 say "no first source: the copy" "0 right" "$(get "file://$t/none/a")"
-say "the log names the copy" 1 "$(grep -c 'the copy of podos' "$t/err")"
+say "one line names the copy" 1 "$(grep -c 'the copy of podos' "$t/err")"
 say "wrong bytes in the first source: the copy" "0 right" "$(get "file://$t/first/w")"
 say "the copy alone" "0 right" "$(get "file://$t/first/w" PODOS_KEPT_ONLY=1)"
 bash "$here/kept.sh" get "$t/sources.list" >/dev/null 2>&1
 say "get: the copy is right" 0 $?
 echo damaged >"$t/store/tag/${sum:0:12}-a"
 say "a damaged copy is a fault" "2 " "$(get "file://$t/none/a")"
+say "at once, with one line" "1 1" "$(wc -l <"$t/err" | tr -d ' ') $(grep -c 'the copy of podos is not' "$t/err")"
 bash "$here/kept.sh" get "$t/sources.list" >/dev/null 2>&1
 say "get: a damaged copy" 2 $?
 
@@ -55,7 +56,7 @@ git init -q "$t/repo" && echo one >"$t/repo/f" && git -C "$t/repo" add f && git 
 echo two >"$t/repo/f" && git -C "$t/repo" commit -q -a -m two
 git -C "$t/repo" config uploadpack.allowAnySHA1InWant true
 c=$(git -C "$t/repo" rev-parse HEAD)
-echo "$c git repo file://$t/repo refs/tags/v1" >"$t/git.list"
+echo "$c git MIT repo file://$t/repo refs/tags/v1" >"$t/git.list"
 commit() { # commit URL: the exit code of fetch_commit, and the file that a shallow, partial clone of it has
 	local rc
 	rm -rf "$t/bare" "$t/clone" "$t/dl"
@@ -70,4 +71,9 @@ bash "$here/kept.sh" put "$t/git.list" "$t/store/tag" tag >/dev/null 2>&1
 say "no repository: the copy" "0 two" "$(commit "file://$t/gone")"
 bash "$here/kept.sh" get "$t/git.list" >/dev/null 2>&1
 say "get: the copy of a commit" 0 $?
+echo more >>"$t/store/tag/git-repo-${c:0:12}.tar"
+say "a damaged copy of a commit" "2 " "$(commit "file://$t/gone")"
+sed -i "s|^\($c [^ ]*\) .*|\1|" "$KEPT_LIST"
+bash "$here/kept.sh" check "$t/git.list" 2>/dev/null
+say "check: a commit whose copy has no SHA-256" 1 $?
 exit "$bad"

@@ -49,8 +49,8 @@ step_toolchain() { ensure_tools "$tools"; }
 
 # listed_git NAME: the bare repository of a git line of sources.list.
 listed_git() {
-	local key kind path url ref
-	while read -r key kind path url ref; do
+	local key kind licence path url ref
+	while read -r key kind licence path url ref; do
 		[ "$kind:$path" = "git:$1" ] || continue
 		fetch_commit "$work/git/$1" "$url" "$key" "${ref:-refs/heads/pin}"
 		return
@@ -61,13 +61,13 @@ listed_git() {
 # Every download of the build, in its place, six at a time. A file that is gone
 # stops the job here, not behind the build of the compiler.
 step_fetch() {
-	local key kind path url ref pids=() p bad=0
-	grep -q "^LINUX_BASE=$(awk '$2 == "git" && $3 == "linux" { print $1 }' "$here/sources.list")$" "$src/kernel/build.sh" ||
+	local key kind licence path url ref pids=() p bad=0
+	grep -q "^LINUX_BASE=$(awk '$2 == "git" && $4 == "linux" { print $1 }' "$here/sources.list")$" "$src/kernel/build.sh" ||
 		die "sources.list has another Linux than $src/kernel/build.sh" 2
-	grep -q "^LLVM_COMMIT=$(awk '$2 == "git" && $3 == "llvm" { print $1 }' "$here/sources.list")$" "$src/kernel/build.sh" ||
+	grep -q "^LLVM_COMMIT=$(awk '$2 == "git" && $4 == "llvm" { print $1 }' "$here/sources.list")$" "$src/kernel/build.sh" ||
 		die "sources.list has another LLVM than $src/kernel/build.sh" 2
 	log "fetch the files of sources.list"
-	while read -r key kind path url ref; do
+	while read -r key kind licence path url ref; do
 		case "$kind" in
 		git) listed_git "$path" & ;;
 		file) fetch_one "$key" "$path" "$url" & ;;
@@ -96,8 +96,8 @@ fetch_one() { # fetch_one SHA256 PATH URL
 # The git of the build takes the repositories of step_fetch in place of the URLs,
 # and the build names each file that it takes.
 use_sources() {
-	local key kind path url ref n=0
-	while read -r key kind path url ref; do
+	local key kind licence path url ref n=0
+	while read -r key kind licence path url ref; do
 		[ "$kind" = git ] && [ -d "$work/git/$path" ] || continue
 		export "GIT_CONFIG_KEY_$n=url.file://$work/git/$path.insteadOf" "GIT_CONFIG_VALUE_$n=$url"
 		n=$((n + 1))
@@ -110,7 +110,7 @@ step_listed() {
 	local bad=0 sum path url
 	[ -s "$work/downloads.log" ] || die "no $work/downloads.log: build first"
 	while read -r sum path url; do
-		grep -q "^$sum file $path " "$here/sources.list" && continue
+		grep -q "^$sum file [^ ]* $path " "$here/sources.list" && continue
 		echo "build.sh: not in sources.list: $sum file $path $url" >&2
 		bad=1
 	done < <(LC_ALL=C sort -u "$work/downloads.log")

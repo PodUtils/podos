@@ -9,12 +9,14 @@
 #
 #   kernels/kept.sh put LIST OUT TAG   put each file of LIST that has no copy into
 #                                      OUT, for the release TAG, and add its line
-#   kernels/kept.sh check LIST         each file of LIST has a copy (no network)
+#   kernels/kept.sh check LIST         each file of LIST has a copy with a SHA-256
+#                                      (no network)
 #   kernels/kept.sh get LIST           fetch each copy, and nothing else, and
 #                                      compare its checksum
 #
-# A LIST (kernels/unkernel/sources.list) has lines "KEY KIND PATH URL [REF]". KIND
-# is `file`, `git`, or `source`: the source code of a file whose licence asks for
+# A LIST (kernels/unkernel/sources.list) has lines "KEY KIND LICENCE PATH URL [REF]".
+# LICENCE is an SPDX expression with _ for a space, or a word that kept-notes.sh
+# explains. Put no file here whose licence forbids a copy. KIND is `file`, `git`, or `source`: the source code of a file whose licence asks for
 # it, which no build takes. locks.yml makes the release.
 # Exit codes: 0 done, 1 a file or a copy is missing, 2 a checksum is wrong, 64 usage.
 set -euo pipefail
@@ -28,7 +30,7 @@ work="${PODOS_WORK:-$repo/.work/kept}"
 index="${KEPT_LIST:-$kernels_dir/kept.list}"
 bad=0
 [ "$mode" != put ] || mkdir -p "$out"
-while read -r key kind path url ref; do
+while read -r key kind licence path url ref; do
 	case "$key" in '' | '#'*) continue ;; esac
 	case "$mode" in
 	check)
@@ -59,7 +61,7 @@ while read -r key kind path url ref; do
 		fi
 		[ "$(stat -c %s "$out/$name")" -lt 2147483648 ] || die "$name: a release takes less than 2 GiB for one file"
 		echo "$key $tag/$name${sum:+ $sum}" >>"$index"
-		echo "$name $kind $url" >>"$out/sources.txt"
+		printf '%s\t%s\t%s\t%s\n' "$name" "$kind" "${licence//_/ }" "$url" >>"$out/sources.txt"
 		;;
 	esac
 done <"$list"

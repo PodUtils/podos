@@ -119,7 +119,7 @@ for f in hypervisors/*/pin.env; do
 done
 # The unkernel build: what its own pin files name, and the files that apt of the
 # Debian image asks for.
-while read -r key kind path url _; do
+while read -r key kind _ path url _; do
 	case "$key" in '' | '#'*) continue ;; esac
 	[ "$path" != tool ] || continue # toolchain.env, above
 	if [ "$kind" = git ]; then

@@ -11,15 +11,17 @@ die() { echo "${0##*/}: $*" >&2; exit "${2:-1}"; }
 
 # kept KEY: the copy that podos keeps of a file (KEY is its SHA-256) or of a
 # commit, as "URL SHA256", from kept.list (kernels/kept.sh). Fails when there is
-# none. KEPT_BASE is another place of the releases (kernels/kept-test.sh).
+# none. A line with no SHA-256 for its asset is no copy (kept.sh check names it).
+# KEPT_BASE is another place of the releases (kernels/kept-test.sh).
 kept() {
 	awk -v k="$1" -v b="${KEPT_BASE:-https://github.com/PodUtils/podos/releases/download}" \
-		'$1 == k { print b "/" $2, ($3 == "" ? $1 : $3); found = 1; exit } END { exit !found }' "${KEPT_LIST:-$kernels_dir/kept.list}" 2>/dev/null
+		'$1 == k { s = $3 == "" ? $1 : $3; if (length(s) == 64) { print b "/" $2, s; found = 1 } exit } END { exit !found }' "${KEPT_LIST:-$kernels_dir/kept.list}" 2>/dev/null
 }
 
 # fetch URL SHA256: download into the cache once, check the sum each time,
 # and print the path. When URL does not give the right bytes, the copy of podos
-# does. PODOS_KEPT_ONLY=1 asks for the copy alone. Exit 2 on a wrong sum.
+# does, and a line says so. A copy with another sum is a fault at once.
+# PODOS_KEPT_ONLY=1 asks for the copy alone. Exit 2 on a wrong sum.
 fetch() {
 	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f wait copy from
 	copy=$(kept "$sum") && copy=${copy% *} || copy=''
@@ -41,8 +43,11 @@ fetch() {
 				[ -n "$from" ] || continue
 				[ "$from" = "$copy" ] || [ "${PODOS_KEPT_ONLY:-0}" != 1 ] || continue
 				curl -qfsSL --retry 2 --retry-delay 5 -o "$f.part" "$from" || continue
-				echo "$sum  $f.part" | sha256sum -c --quiet - >/dev/null 2>&1 || continue
-				[ "$from" != "$copy" ] || log "$url: the copy of podos" >&2
+				if ! echo "$sum  $f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+					[ "$from" != "$copy" ] || die "the copy of podos is not $sum: $copy" 2
+					continue
+				fi
+				[ "$from" != "$copy" ] || log "no right bytes from $url: the copy of podos, $copy" >&2
 				mv "$f.part" "$f"
 				break 2
 			done
@@ -78,8 +83,8 @@ fetch_commit() {
 	done
 	if [ ! -d "$d.tmp" ]; then
 		[ -n "$copy" ] || die "no commit $c from $url, and podos keeps no copy"
-		log "$url: the copy of podos" >&2
-		f=$(fetch "${copy% *}" "${copy#* }")
+		log "no commit $c from $url: the copy of podos, ${copy% *}" >&2
+		f=$(PODOS_KEPT_ONLY=0 fetch "${copy% *}" "${copy#* }")
 		mkdir "$d.tmp"
 		tar -xf "$f" --no-same-owner -C "$d.tmp"
 		git -C "$d.tmp" fsck --no-dangling --no-progress >/dev/null || die "the copy of $c is damaged" 2
