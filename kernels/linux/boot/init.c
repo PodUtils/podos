@@ -23,6 +23,7 @@
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
+// "sigload DEV" (writes until the host sends a signal: sigload.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
@@ -67,6 +68,7 @@ int sigbus_check(void);
 int nxjump_check(void);
 int pgtables_check(int n);
 int badexec_check(int ms);
+int sigload_check(const char *dev);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -394,6 +396,8 @@ static int list_check(void)
 			ok = !swapthp_check(a, pages, ms);
 		else if (sscanf(line, "forkburst %ld %d", &pages, &ms) == 2)
 			ok = !forkburst_check(pages, ms);
+		else if (sscanf(line, "sigload %255s", a) == 1)
+			ok = !sigload_check(a);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)

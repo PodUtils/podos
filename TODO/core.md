@@ -8070,6 +8070,44 @@ patch.
 kernels/linux/build.sh uml-smp boot   # passes with the patch, fails without it
 ```
 
+# T-111: An idle UML kernel loses the wake of a disk request or a packet
+
+**Source:** The comparison of Linux 7.4 with 7.3.7, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+Writes of 128 KiB to `ubd` had a second, slow mode in the comparison. Single
+requests took up to 0.5 s, in one case 18.6 s.
+
+## Premise
+
+Measured: the slow windows hold one long request each. They come with 7.3.7
+and with 7.4, with and without free page reporting. Read: `os_idle_sleep()`
+did not look at a pending `SIGIO` and did not block it before its sleep.
+`uml-inproc` has an idle of its own, which does not have this fault.
+
+## Approach
+
+Block each signal that can wake a CPU before the checks, and permit it in
+`ppoll()` (`linux-7.4/0056` for `uml-smp` and `uml-smp-bbr3`, `0058` for `uml`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # the machine boots; the numbers are in the text of patch 0056
+```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. Windows of 256 writes with a request over 20 ms, before and after: `uml-smp`
+52 of 383 and 0 of 702 (one CPU), 48 of 269 and 1 of 322 (four CPUs), `uml` 8
+of 92 and 0 of 108. The boot check does not measure this.
+
 # T-112: A guest signal handler that interrupts the host clock function and forks
 
 **Source:** The review of patch `linux-7.4/0057`, 2026-12-24
@@ -8108,6 +8146,48 @@ the same address.
 ```sh
 kernels/linux/build.sh uml-smp boot   # the new check fails without the change
 ```
+
+# T-113: A host SIGTERM or SIGINT can cost the last writes of a UML guest
+
+**Source:** The runs of T-111, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A host `SIGTERM` to a busy `uml` guest gave a panic at the signal in 29 of 340
+power-offs. Also with no panic the last writes were not on the disk when the
+guest had no working `/sbin/poweroff`: 50 of 50 power-offs of `uml` and of
+`uml-smp`. The kernels of 7.3.7 have both faults.
+
+## Premise
+
+Traced: `ptrace()` returns `ERESTARTSYS` at the signal, and the handler of
+`SIGTERM` and `SIGINT` had no `SA_RESTART`. Read: `orderly_poweroff()` only
+queues a sync and does not wait for it. `uml-inproc` has the same race: it lost
+the last write in 7 of 24 power-offs with one CPU, and in none of 56 with two
+or four.
+
+## Approach
+
+`linux-7.4/0059`: `SA_RESTART`, a `ptrace()` that ended with `EINTR` is made
+again, and a reboot notifier syncs before the power-off.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power_off_boots: 50 power-offs each
+```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
+the disk. The kernels of 7.3.7 fail the same check.
+`uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
+Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
