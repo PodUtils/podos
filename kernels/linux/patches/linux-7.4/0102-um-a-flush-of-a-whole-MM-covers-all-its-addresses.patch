@@ -1,0 +1,26 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: a flush of a whole MM covers all its addresses
+
+flush_tlb_mm() marked the range from the first to the last VMA. munmap() takes
+its VMA out of the tree before the flush, so a page at the lowest or the highest
+address was not in the range, and its host mapping stayed.
+
+Mark all user addresses. The sync skips tables that are not there.
+
+The hunk has no context lines: the next line differs between uml and uml-smp.
+
+The boot check "low" (refill_upper.c) tests it.
+
+podos change, T-169.
+---
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -300,5 +300,2 @@ void flush_tlb_mm(struct mm_struct *mm)
+-	struct vm_area_struct *vma;
+-	VMA_ITERATOR(vmi, mm, 0);
+-
+-	for_each_vma(vmi, vma)
+-		um_tlb_mark_sync(mm, vma->vm_start, vma->vm_end);
++	/* A detached VMA can still have mappings in the stub. */
++	um_tlb_mark_sync(mm, 0, TASK_SIZE);

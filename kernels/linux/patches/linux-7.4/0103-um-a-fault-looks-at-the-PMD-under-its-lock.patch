@@ -1,0 +1,127 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: a fault looks at the PMD under its lock
+
+handle_page_fault() looked at the PMD and took the lock after that. On SMP a
+page table can come in between. The code then set the mark in the pointer to
+that table, and pmd_bad() is true for it.
+
+Look at the entry under the lock, for the test of a spurious fault and for the
+mark. Refuse a config with HAVE_MOVE_PMD or HAVE_MOVE_PUD: such a move takes
+the entries along with no mark.
+
+podos change, T-169.
+---
+diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
+--- a/arch/um/kernel/trap-mmu.c
++++ b/arch/um/kernel/trap-mmu.c
+@@ -17,6 +17,10 @@
+ #include <os.h>
+ #include <skas.h>
+ 
++#if defined(CONFIG_HAVE_MOVE_PMD) || defined(CONFIG_HAVE_MOVE_PUD)
++#error "UML needs host mapping updates for page table moves"
++#endif
++
+ /*
+  * NOTE: UML does not have exception tables. As such, this is almost a copy
+  * of the code in mm/memory.c, only adjusting the logic to simply check whether
+@@ -155,6 +159,24 @@ static pmd_t *um_existing_pmd(struct mm_struct *mm, unsigned long address)
+ 	return pmd_offset(pud, address);
+ }
+ 
++/* Copy the leaf while the page table lock protects its type and value. */
++static bool um_fault_entry(struct mm_struct *mm, unsigned long address,
++			   pte_t *entry)
++{
++	pmd_t *pmd;
++
++	guard(spinlock_irqsave)(&mm->page_table_lock);
++	pmd = um_existing_pmd(mm, address);
++	if (!pmd || !pmd_present(*pmd))
++		return false;
++	if (pmd_leaf(*pmd)) {
++		*entry = __pte(pmd_val(*pmd));
++		return true;
++	}
++	*entry = *pte_offset_kernel(pmd, address);
++	return pte_present(*entry);
++}
++
+ int handle_page_fault(unsigned long address, unsigned long ip,
+ 		      int is_write, int is_user, int *code_out)
+ {
+@@ -162,7 +184,7 @@ int handle_page_fault(unsigned long address, unsigned long ip,
+ 	struct mm_struct *mm = current->mm;
+ 	struct vm_area_struct *vma;
+ 	pmd_t *pmd;
+-	pte_t *pte;
++	pte_t *pte, entry;
+ 	int err = -EFAULT;
+ 	unsigned int flags = FAULT_FLAG_DEFAULT;
+ 	bool is_exec = is_write == UM_FAULT_EXEC;
+@@ -207,17 +229,9 @@ retry:
+ 	 * access is spurious from the guest's view: its host mapping is gone
+ 	 * (evicted after ENOMEM from the host, see userspace()).
+ 	 */
+-	if (is_user && (pmd = um_existing_pmd(mm, address))) {
+-		if (pmd_leaf(*pmd)) {
+-			pte_t huge = __pte(pmd_val(*pmd));
+-
+-			spurious = pte_young(huge) && (!is_write || (pte_write(huge) && pte_dirty(huge)));
+-		} else if (pmd_present(*pmd)) {
+-			pte = pte_offset_kernel(pmd, address);
+-			spurious = pte_present(*pte) && pte_young(*pte) &&
+-				   (!is_write || (pte_write(*pte) && pte_dirty(*pte)));
+-		}
+-	}
++	spurious = is_user && um_fault_entry(mm, address, &entry) &&
++		   pte_young(entry) &&
++		   (!is_write || (pte_write(entry) && pte_dirty(entry)));
+ 
+ 	do {
+ 		vm_fault_t fault;
+@@ -247,12 +261,7 @@ retry:
+ 
+ 			goto retry;
+ 		}
+-
+-		pmd = pmd_off(mm, address);
+-		if (pmd_leaf(*pmd))	/* a huge page now maps the address */
+-			break;
+-		pte = pte_offset_kernel(pmd, address);
+-	} while (!pte_present(*pte));
++	} while (!um_fault_entry(mm, address, &entry));
+ 	err = 0;
+ 
+ 	/*
+@@ -261,23 +270,18 @@ retry:
+ 	 * host, see userspace()). Map the page again on the way back.
+ 	 */
+ 	if (spurious) {
+-		spinlock_t *ptl;
++		guard(spinlock_irqsave)(&mm->page_table_lock);
+ 
+-		pmd = pmd_off(mm, address);
+-		if (pmd_leaf(*pmd)) {
+-			ptl = pmd_lockptr(mm, pmd);
+-			spin_lock(ptl);
++		pmd = um_existing_pmd(mm, address);
++		if (pmd && pmd_leaf(*pmd)) {
+ 			*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
+-			spin_unlock(ptl);
+ 			um_tlb_mark_sync(mm, address & PMD_MASK, (address & PMD_MASK) + PMD_SIZE);
+-		} else if (pmd_present(*pmd)) {
+-			ptl = pte_lockptr(mm, pmd);
+-			spin_lock(ptl);
++		} else if (pmd && pmd_present(*pmd)) {
+ 			pte = pte_offset_kernel(pmd, address);
+-			if (pte_present(*pte))
++			if (pte_present(*pte)) {
+ 				*pte = pte_mkneedsync(*pte);
+-			spin_unlock(ptl);
+-			um_tlb_mark_sync(mm, address & PAGE_MASK, (address & PAGE_MASK) + PAGE_SIZE);
++				um_tlb_mark_sync(mm, address & PAGE_MASK, (address & PAGE_MASK) + PAGE_SIZE);
++			}
+ 		}
+ 	}
+ 	/*
