@@ -6,8 +6,13 @@
 // returns: the host sends SIGTERM or SIGINT to the UML process. The number
 // on the disk must then not be lower than the last one that was printed
 // before the signal.
+//
+// "sigload -" (no disk): init (PID 1) makes system calls on the last CPU and does not
+// return (slowerr.py): the CPU that exits must stop that CPU first (T-161).
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
@@ -15,11 +20,29 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+static int init_spins(void)
+{
+	cpu_set_t s;
+
+	CPU_ZERO(&s);
+	CPU_SET(sysconf(_SC_NPROCESSORS_ONLN) - 1, &s);
+	if (sched_setaffinity(0, sizeof(s), &s) != 0) {
+		printf("podos-boot: sigload: init %s\n", strerror(errno));
+		return 1;
+	}
+	printf("podos-boot: sigload: init runs\n");
+	fflush(stdout);
+	for (;;)
+		syscall(SYS_getppid);
+}
+
 int sigload_check(const char *dev)
 {
 	char buf[16];
 	int fd;
 
+	if (strcmp(dev, "-") == 0)
+		return init_spins();
 	mkdir("/dev", 0755);
 	mkdir("/sl", 0755);
 	if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) != 0 && errno != EBUSY)

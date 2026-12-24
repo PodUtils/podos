@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 131 entries: 23 open, 23 partial, 0 blocked, 85 done.
+`TODO/INDEX.md` holds 132 entries: 23 open, 23 partial, 0 blocked, 86 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -130,15 +130,15 @@ each sibling issue addressed to podos, with its state.
     skip gVisor.
 41. T-160 (P2, M1): The kernel uml accepts seccomp=on, and its guest then
     loses a process at a SIGBUS.
-42. T-161 (P1, M1): uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does
-    not end.
-43. T-190 (P1, M1, partial): The guest kernels lack options that Docker, k3s,
+42. T-190 (P1, M1, partial): The guest kernels lack options that Docker, k3s,
     Incus, LVM and eBPF tools need.
-44. T-191 (P3, M2): Options that cost much or that change each container:
+43. T-191 (P3, M2): Options that cost much or that change each container:
     IPIP, GRE, AppArmor, SCTP, XFS, NFS.
-45. T-192 (P3, M2): No fentry programs of BPF on tcg-* and pvm-guest.
-46. T-193 (P2, M1, partial): uml and uml-smp take a segment base that an x86
+44. T-192 (P3, M2): No fentry programs of BPF on tcg-* and pvm-guest.
+45. T-193 (P2, M1, partial): uml and uml-smp take a segment base that an x86
     kernel refuses.
+46. T-195 (P2, M1): uml-inproc can stand still when two of its CPUs end the
+    kernel at once.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
