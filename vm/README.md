@@ -40,10 +40,11 @@ The exit code of `uml-inproc-linux`:
 | Code | Meaning |
 | --- | --- |
 | 0 | the guest is off |
+| 1 | the kernel cannot start here, or a power-off for a host signal took more than 30 s |
 | 10 | the guest wants a reboot: start it again |
 | 11 | the kernel of the guest has panicked |
-| 12 | somebody outside ended a host process of the guest while it was in the kernel of the guest. The last `um:` line on stderr names the process and the signal |
-| 137 | somebody outside ended the first process with `SIGKILL` |
+| 12 | a host process of the guest was lost, or its state was wrong. The last `um:` line on stderr says why |
+| 137 | `SIGKILL` to the first process: from outside, or from the guest itself when its first process did not end in 8 s |
 
 When the first process ends, the host ends all other processes of the guest.
 
