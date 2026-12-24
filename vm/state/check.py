@@ -14,6 +14,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,7 +63,7 @@ def live(d, tool, image, run, digest):
     shutil.copy(os.path.realpath(sys.executable), kernel)
     size = os.path.getsize(disk)
     env = {**os.environ, "PYTHONHOME": sys.base_prefix}
-    p = subprocess.Popen([kernel, "-c", GUEST, dirty, str(size), str(size // MIB)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    p = subprocess.Popen([kernel, "-c", GUEST, dirty, str(size), str(size // MIB)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
     words = ["save", disk, st, "--map", dirty, "--program", kernel]
 
     def tell(line):
@@ -124,7 +125,7 @@ def live(d, tool, image, run, digest):
         os.symlink(dirty, f"{d}/link")
         assert "it is no file" in run("save", disk, st, "--map", f"{d}/link", "--program", kernel, want=1)
     finally:
-        p.kill()
+        os.killpg(p.pid, signal.SIGKILL)
         p.wait()
     assert "no guest runs" in run(*words, want=1)
     print("vm-state check: a guest that runs: the map, another start, --still with a process that does not stop, a forged map")
