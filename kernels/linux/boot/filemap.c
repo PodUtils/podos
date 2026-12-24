@@ -42,11 +42,11 @@
 #define WRITERS 3
 #define THREADS 7
 
-int growmap_check(void);
-int around_check(void);
-int chunk_check(int secs);
-int swapped_check(void);
-int hugezap_check(int secs);
+static int growmap_check(void);
+static int around_check(void);
+static int chunk_check(int secs);
+static int swapped_check(void);
+static int hugezap_check(int secs);
 
 static int bad_lines(void)	// what the kernel log has of leaked pages
 {
@@ -86,7 +86,7 @@ static int grow(int file, long from, long to)
 	return !!wrong;
 }
 
-int growmap_check(void)
+static int growmap_check(void)
 {
 	static const long from[] = {1, 11, 16, 31, 100};
 	int before = bad_lines(), failed = 0, st, after;
@@ -118,7 +118,7 @@ int growmap_check(void)
 	return 0;
 }
 
-int around_check(void)
+static int around_check(void)
 {
 	char *low = (char *)0x5f000000, *high = (char *)0x7f000000;
 	int file = memfd_create("around", 0);
@@ -164,7 +164,7 @@ static void *taker(void *arg)
 	return NULL;
 }
 
-int chunk_check(int secs)
+static int chunk_check(int secs)
 {
 	int page[PAGE / sizeof(int)] = {0};
 	pthread_t t[2];
@@ -260,7 +260,7 @@ static int zram_swap(void)	// 64 MiB of swap in compressed memory
 	return n && !swapon(name, 0);
 }
 
-int swapped_check(void)
+static int swapped_check(void)
 {
 	enum { AT = 20 * CHUNK, PAGES = 40 * CHUNK, SPOT = AT + 9 };	// behind the 4 MiB that a new mapping gets at once
 	int page[PAGE / sizeof(int)] = {0}, lost = 0, out = 0;
@@ -325,7 +325,7 @@ static long huge_mapped(void)
 	return n;
 }
 
-int hugezap_check(int secs)
+static int hugezap_check(int secs)
 {
 	long before = huge_mapped(), huge;
 	int failed = 0;
@@ -374,3 +374,18 @@ int main(int argc, char **argv)
 	return growmap_check() | chunk_check(secs) | hugezap_check(secs) | around_check();
 }
 #endif
+
+int filemap_check(const char *line)
+{
+	int secs;
+
+	if (sscanf(line, "chunk %d", &secs) == 1)
+		return chunk_check(secs);
+	if (sscanf(line, "hugezap %d", &secs) == 1)
+		return hugezap_check(secs);
+	if (!strncmp(line, "growmap", 7))
+		return growmap_check();
+	if (!strncmp(line, "around", 6))
+		return around_check();
+	return swapped_check();
+}

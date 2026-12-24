@@ -77,11 +77,7 @@ int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
-int growmap_check(void);
-int around_check(void);
-int chunk_check(int secs);
-int swapped_check(void);
-int hugezap_check(int secs);
+int filemap_check(const char *line);
 int inproc_check(const char *line);
 int textpatch_check(const char *line);
 int freerep_check(long mib, const char *dir, int secs);
@@ -418,16 +414,9 @@ static int list_check(const char *path)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
 			ok = !unmap2_check(ms);
-		else if (strncmp(line, "growmap", 7) == 0)
-			ok = !growmap_check();
-		else if (strncmp(line, "around", 6) == 0)
-			ok = !around_check();
-		else if (strncmp(line, "swapped", 7) == 0)
-			ok = !swapped_check();
-		else if (sscanf(line, "chunk %d", &ms) == 1)
-			ok = !chunk_check(ms);
-		else if (sscanf(line, "hugezap %d", &ms) == 1)
-			ok = !hugezap_check(ms);
+		else if (!strncmp(line, "growmap", 7) || !strncmp(line, "around", 6) || !strncmp(line, "swapped", 7) ||
+			 !strncmp(line, "chunk ", 6) || !strncmp(line, "hugezap ", 8))
+			ok = !filemap_check(line);
 		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
 			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5) || !strncmp(line, "stacks", 6) || !strncmp(line, "aged ", 5) || !strncmp(line, "takes ", 6))
 			ok = !inproc_check(line);	// inproc.c
