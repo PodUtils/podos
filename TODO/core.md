@@ -7951,6 +7951,45 @@ patch.
 kernels/linux/build.sh uml-smp boot   # passes with the patch, fails without it
 ```
 
+# T-112: A guest signal handler that interrupts the host clock function and forks
+
+**Source:** The review of patch `linux-7.4/0057`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Where the host refuses `personality()`, each stub of a UML kernel has its host
+vDSO at another address. A guest process can take a signal while it runs the
+host clock function. When the handler forks, the child has a stub of its own.
+The return from the handler in the child goes to the address in the vDSO of
+the parent, and the stub of the child has nothing there.
+
+## Premise
+
+Read, not run: the guest vDSO takes the address of the host function from the
+data of its stub at each call (`linux-7.4/0023`), so only a call that is
+interrupted has the old address. Patch `0057` moves a vDSO only when it is
+below the end of the guest addresses. With `ADDR_NO_RANDOMIZE` each stub has
+the same address.
+
+## Approach
+
+1. Write a guest program that reads the clock in a loop, forks in the handler
+   of a timer signal, and returns in the child. Run it under `noperso`.
+2. If the child dies: let each stub move its vDSO to the same address when
+   `personality()` is refused, also when it is above the guest addresses.
+3. Compare the time to start a process before and after.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # the new check fails without the change
+```
+
 # T-145: The disk of a UML kernel does not see that its file grew
 
 **Source:** A launcher whose machine filled its disk, 2026-12-24
