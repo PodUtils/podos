@@ -232,7 +232,7 @@ jobs:
             exit
           fi
           set -- --src "$SRC" --bundle dl/unkernel/unkernel.wasm --image "dl/image/$SYSTEM-arm64.kwroot.erofs" --json "out/$SYSTEM-$HOST.json"
-          general=g1,g2,g3,g4,g5,g6,g8 systemd=,1,2,3,4,5,6,7,8,9,10,13,16
+          general=g1,g2,g3,g4,g5,g6,g8,g10 systemd=,1,2,3,4,5,6,7,8,9,10,13,16
           grep -q '"systemd"' "dl/image/$SYSTEM-arm64.kwroot.json" || systemd=
           case "$HOST" in
           node)
