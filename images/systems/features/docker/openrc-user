@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: 0BSD
+description="Run docker for the login user"
+account=$(getent passwd 1000) || exit 1
+command_user=${account%%:*}
+[ -n "$command_user" ] && [ "$(id -u "$command_user")" = 1000 ] || exit 1
+HOME=$(printf '%s\n' "$account" | cut -d: -f6)
+export HOME
+export XDG_RUNTIME_DIR=/run/user/1000
+command=/usr/bin/dockerd-rootless
+command_args="--data-root=/data/lib/user-containers/docker"
+command_background=yes
+pidfile=/run/docker-user.pid
+directory=$HOME
+
+depend() {
+	need guest cgroups
+}

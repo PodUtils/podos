@@ -1,0 +1,10 @@
+{
+	"format": 1,
+	"id": "containers",
+	"title": "Podman containers",
+	"line": "Run and build containers with Podman, the Docker CLI and Compose.",
+	"needs": [],
+	"layer": 80,
+	"memoryMiB": 1024,
+	"caches": []
+}

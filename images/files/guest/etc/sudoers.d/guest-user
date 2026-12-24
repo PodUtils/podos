@@ -1,0 +1,2 @@
+# The user of the page has no password: sudo asks for none.
+@USER@ ALL=(ALL:ALL) NOPASSWD: ALL

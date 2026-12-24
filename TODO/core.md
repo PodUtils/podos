@@ -448,7 +448,7 @@ the podos package on a fleet host.
 ## Approach
 
 `kernels/linux/targets/pvm-host.env`: the patch in
-`kernels/linux/patches/pvm-730/`, `kernels/linux/fragments/pvm-host.config`,
+`kernels/linux/patches/pvm-74/`, `kernels/linux/fragments/pvm-host.config`,
 the config check, a QEMU TCG boot that loads `kvm-pvm.ko` and its
 dependencies and checks `/dev/kvm`, and `bindeb-pkg`.
 `kernels/linux/PVM-SECURITY.md` holds the security notes.
@@ -590,7 +590,7 @@ with `-g` and `-Wa,-gdwarf-2`, and links `vdso.so.dbg` with `--build-id`
 before `objcopy -S` strips the DWARF, which holds the absolute source and
 build directories. The vDSO build ID went into `vmlinux`, and with it the
 build ID of `vmlinux`. Patch
-`kernels/linux/patches/linux-7.3.7/0001-loongarch-vdso-build-without-debug-info.patch`
+`kernels/linux/patches/linux-7.4/0001-loongarch-vdso-build-without-debug-info.patch`
 drops both flags (`kernels/linux/targets/tcg-loongarch64.env`). The Prove
 commands, with the work directories `/workspace/cache/lwa` and
 `/workspace/cache/lwb`: both builds passed the boot check, and both
@@ -6483,8 +6483,18 @@ kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
 * `kernels/linux/build.sh tcg-arm64 all` passes: `tuning: zswap zstd
   with the shrinker, bbr, fq, thp madvise where offered, mglru`.
 
-Open: step 4 (the guest, native and `pvm-*` targets do not carry `0044`
-and run no `swapthp`); a release.
+2026-12-24, on the branch `wip/targets74` (Linux 7.4). Step 4, for the
+`native-*` and `tcg-*` targets: each carries `linux-7.4/0044` (the patch
+ported to 7.4: `zswap_compress()` takes a folio). `init.c` runs the list file
+`/extra` after the default lists, and `check.sh` gives each QEMU target but
+`pvm-host` a 128 MiB swap disk and `swapthp /dev/vda 96 32`. `swapthp` uses
+the page size of the kernel: `swapon` refused a header of 4 KiB on
+`tcg-loongarch64` (16 KiB) and `tcg-ppc64le` (64 KiB), and with 64 KiB pages
+the old pattern had no page that does not compress. Run 51505421653:
+`native-x86_64` pswpout 32842, `tcg-arm64` 32866, `tcg-riscv64` 32834, each
+`peak 32 MiB, oom_kill 0; each word read back`.
+
+Open: a release.
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -6537,7 +6547,7 @@ kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6574,6 +6584,16 @@ the `.config` of the other targets. The kernel default of
 kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
 kernels/linux/build.sh tcg-arm64 all
 ```
+
+## Done
+
+Partial, 2026-12-24, on the branch `wip/targets74`. `guest.config`,
+`host.config` and `uml.config` set `CONFIG_USERFAULTFD=y`, and the guest and
+host fragments `CONFIG_CHECKPOINT_RESTORE=y`, which CRIU also needs.
+`uml-inproc` keeps it off. The check `uffd` (`linux/boot/feat.c`): a second
+thread resolves a read and a write fault with `UFFDIO_COPY`. It passes on
+the six targets of run 51505421653 that T-097 names, and on `uml-smp` (run
+51525511661). Open: `uml`, and Approach item 2 for a huge-page region.
 
 # T-084: The gate builds the /init of the boot check for each architecture
 
@@ -7511,7 +7531,7 @@ kernels/linux/build.sh uml-smp all   # tlbsmp and unmap2 pass
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7536,6 +7556,26 @@ With the kernel `uml-smp` Docker cannot make a network with IPv6:
 ```sh
 kernels/linux/build.sh uml-smp all
 ```
+
+## Correction
+
+2026-12-24. The missing option is `IP6_NF_IPTABLES`, not a NAT option: without
+it `xt_addrtype` registers no match for IPv6. On the released `uml-smp`
+(7.3.7) `ip6tables -t nat -A POSTROUTING ... -j MASQUERADE` works, and
+`ip6tables -t nat -A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER` fails:
+`Extension addrtype is not supported, missing kernel module?`. The same kernel
+has no `REJECT`, `limit`, `LOG`, `TCPMSS`, `CONNMARK`, `statistic`, `recent`
+and `owner`, no `ip rule`, and no vxlan, macvlan or ipvlan link.
+
+## Done
+
+Partial, 2026-12-24, on the branch `wip/targets74`. `netfilter.config` sets
+these options for each guest kernel, UML too. The check `xt6`
+(`linux/boot/feat.c`) asks nf_tables for 20 matches and targets, for IPv4 and
+for IPv6. It passes on `native-x86_64`, `tcg-arm64`, `tcg-riscv64`,
+`tcg-loongarch64`, `tcg-ppc64le` and `tcg-s390x` with Linux 7.4 (run
+51505421653), and on `uml-smp` with Linux 7.3.7 (run 51525511661). Open: a run
+of `uml` and `uml-inproc`, and a Docker network with IPv6 in a guest.
 
 # T-098: A guest can end a program while its free memory goes back to the host
 
@@ -7876,6 +7916,164 @@ boot checks.
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
 ```
 
+# T-105: The unkernel bundle for a distribution with systemd
+
+**Source:** The operator, 2026-12-23 (`PodUtils/bunix`: a Linux system in a browser tab)
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`PodUtils/bunix` runs the unkernel bundle in a tab, with a Debian that has a
+stock systemd. The one-CPU kernel had no IPv6, `fq_codel`, HID, io controller
+or `bpf(2)`, so units lost `IPAddressDeny=`, `IOWriteBandwidthMax=` and
+others. A program that the user stopped with Ctrl-Z made each snapshot fail
+with EBUSY. The OOM killer could take the session server of the host. The pin
+was 172 commits behind.
+
+## Premise
+
+Measured on 2026-12-23: `kernels/unkernel/OPTIONS.md` has the size, the memory
+and the boot time of each option. The new pin has its own `kw.cache=MiB`, so
+two patches of podos go.
+
+## Approach
+
+1. Move the pin to `0f20c071` and rebase the series.
+2. Four patches: a stopped task parks (`patches/linux/0005`), root can
+   replace the boot id (`patches/linux/0006`, for a copy of a snapshot), a
+   rename over a file of the lower layer of an overlay leaves no empty file
+   after a crash (`patches/linux/0007`), and kwtty is safe from the OOM killer
+   (`patches/unkernel/0008`).
+3. Add the options, with `measure.sh` to measure each group alone.
+4. Build `unkernel64.wasm` too, and boot each form in the smoke test.
+5. Run `kernels.yml` with this commit, and release it.
+
+## Prove
+
+```sh
+kernels/unkernel/build.sh all        # the smoke test and the four forms pass
+kernels/unkernel/measure.sh table
+```
+
+# T-106: Build each image in a container, for both architectures
+
+**Source:** T-107: an arm64 image on an x86_64 host with no root and no qemu-user
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`images/build.sh` needs the packages of Debian or Ubuntu and root on the
+host, and qemu-user in the binfmt_misc table of the host for the other
+architecture.
+
+## Premise
+
+Measured on 2026-12-23: a user namespace has a binfmt_misc table of its own
+since Linux 6.7. mmdebstrap works as root of such a namespace in a docker
+container, and the table of the host stays as it is.
+
+## Approach
+
+1. `images/tools/container.sh ARCH COMMAND`, with `Dockerfile` from the pinned
+   snapshot and `arch-ns.py` for the namespace.
+2. Compare the files of a build in the container with those of `images.yml`.
+
+## Prove
+
+```sh
+images/tools/container.sh arm64 images/build.sh web arm64
+```
+
+# T-107: The image web: a stock systemd for a browser tab
+
+**Source:** The operator, 2026-12-23 (`PodUtils/bunix`)
+**Category:** feature
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The unkernel bundle has images of upstream with an init of its own. The
+browser product needs a Debian whose PID 1 is the systemd of Debian: units,
+timers, sockets, cgroups, `systemctl --user`, a journal that survives, `apt
+install`. A boot in a tab must be short, and a power off must leave a clean
+disk.
+
+## Premise
+
+Measured on 2026-12-23: with `systemd-sysv` alone a boot waits 90 s for
+`dev-hvc0.device`, because no udevd makes the device unit; with `udev` it
+reaches `running`. Each start of a unit costs about 25 million instructions of
+1,800 million, so the count of processes sets the time of a boot.
+
+## Approach
+
+1. The leaf `web` on `base` (`images/layers/web.list`, `images/files/web/`,
+   `images/files/guest/`, `images/hooks/web.sh`, `images/hooks/guest.sh`), with
+   no change of a file of systemd.
+2. `images/web/kwroot.sh`: the root for the bundle, the files of a boot first.
+3. Build it with `images.yml` for both architectures, and compare two builds.
+4. Run the cross-rung check with it (`release.yml`, job `rungs`).
+
+## Prove
+
+```sh
+images/build.sh web arm64 && images/build.sh web amd64
+```
+
+# T-108: The golden snapshot and the system checks of the image web in each release
+
+**Source:** T-107
+**Category:** feature
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A cold boot takes seconds, and a copy of a running machine starts in less. But
+two copies must not share the machine id, the boot id, the SSH host keys or a
+random state. And only a test on a booted machine shows that systemd works as
+on other hosts.
+
+## Premise
+
+Measured on 2026-12-23, one CPU, 512 MiB, x86_64 host: from the golden
+snapshot to a ready machine 1.9 s in Node; a first boot to `running` takes
+4.2 s. 12 of 13 checks passed in Node and in Chromium. The check of cgroups has
+one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
+
+## Approach
+
+1. `images/web/golden.mjs` makes the snapshot; `/usr/lib/podos/guest`
+   gives each copy its identity. Its operations have hooks, a time limit and a
+   result that the host reads.
+2. `images/web/system/`: checks in three parts (general, systemd, debian), in
+   Node and in Chromium. The general part knows no systemd, for other systems.
+   Check 14 upgrades an old machine that its user has changed.
+3. `web-set.json` describes the kernel variants, the image and the golden
+   snapshots, so that bunix has none of these facts in its code.
+4. `web.yml` runs both on the artifacts of a run, and `release.yml` calls it.
+5. Run `web.yml` on the first runs of `kernels.yml` and `images.yml` with
+   T-105 and T-107.
+
+## Prove
+
+```sh
+gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
+```
+
 # T-110: No check runs the faults of the vector driver that patch 0011 fixes
 
 **Source:** The move of the UML targets to Linux 7.4, 2026-12-24
@@ -7915,6 +8113,44 @@ patch.
 kernels/linux/build.sh uml-smp boot   # passes with the patch, fails without it
 ```
 
+# T-111: An idle UML kernel loses the wake of a disk request or a packet
+
+**Source:** The comparison of Linux 7.4 with 7.3.7, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+Writes of 128 KiB to `ubd` had a second, slow mode in the comparison. Single
+requests took up to 0.5 s, in one case 18.6 s.
+
+## Premise
+
+Measured: the slow windows hold one long request each. They come with 7.3.7
+and with 7.4, with and without free page reporting. Read: `os_idle_sleep()`
+did not look at a pending `SIGIO` and did not block it before its sleep.
+`uml-inproc` has an idle of its own, which does not have this fault.
+
+## Approach
+
+Block each signal that can wake a CPU before the checks, and permit it in
+`ppoll()` (`linux-7.4/0056` for `uml-smp` and `uml-smp-bbr3`, `0058` for `uml`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # the machine boots; the numbers are in the text of patch 0056
+```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. Windows of 256 writes with a request over 20 ms, before and after: `uml-smp`
+52 of 383 and 0 of 702 (one CPU), 48 of 269 and 1 of 322 (four CPUs), `uml` 8
+of 92 and 0 of 108. The boot check does not measure this.
+
 # T-112: A guest signal handler that interrupts the host clock function and forks
 
 **Source:** The review of patch `linux-7.4/0057`, 2026-12-24
@@ -7952,6 +8188,189 @@ the same address.
 
 ```sh
 kernels/linux/build.sh uml-smp boot   # the new check fails without the change
+```
+
+# T-113: A host SIGTERM or SIGINT can cost the last writes of a UML guest
+
+**Source:** The runs of T-111, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A host `SIGTERM` to a busy `uml` guest gave a panic at the signal in 29 of 340
+power-offs. Also with no panic the last writes were not on the disk when the
+guest had no working `/sbin/poweroff`: 50 of 50 power-offs of `uml` and of
+`uml-smp`. The kernels of 7.3.7 have both faults.
+
+## Premise
+
+Traced: `ptrace()` returns `ERESTARTSYS` at the signal, and the handler of
+`SIGTERM` and `SIGINT` had no `SA_RESTART`. Read: `orderly_poweroff()` only
+queues a sync and does not wait for it. `uml-inproc` has the same race: it lost
+the last write in 7 of 24 power-offs with one CPU, and in none of 56 with two
+or four.
+
+## Approach
+
+`linux-7.4/0059`: `SA_RESTART`, a `ptrace()` that ended with `EINTR` is made
+again, and a reboot notifier syncs before the power-off.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power_off_boots: 50 power-offs each
+```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
+the disk. The kernels of 7.3.7 fail the same check.
+`uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
+Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
+
+# T-115: The LKL library is on Linux 6.18: its port to 7.4 hangs before init
+
+**Source:** The move of the kernel targets to Linux 7.4, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`liblkl.a` is on Linux 6.18.0, and each other kernel of podos is on 7.x.
+`lkl/linux` has no tree after 6.18 (read on 2026-12-24: master `276e63de2375`
+is 6.18.0). A port by podos builds and links on 7.4, but the smoke program
+hangs. The library stays on the pin of `kernels/lkl/pin.env`.
+
+## Premise
+
+The branch `wip/lkl74` holds the port. Its patch `linux-7.4/0001` of LKL is
+`lkl/linux` master merged onto v7.4 (9 conflicts). Its patch `0002` lets the
+kernel program `kallsyms` read a vmlinux of the type `ET_REL`. `LKL_TRIAL=7.4` of
+`kernels/lkl/build.sh` builds it.
+
+Measured in run 51524497569 with `loglevel=8 initcall_debug`: each initcall
+returns, and the last line is `Run /init as init process`. No panic and no
+warning follows. Two stack snapshots, 4 s apart, show the thread of the idle
+task in `do_idle()` (`tick_nohz_next_event()`, `arch_cpu_idle_enter()`), with
+23 s of CPU time. Each other thread waits on a futex. The main thread waits in
+`lkl_start_kernel()` for `init_sem`, which `lkl_run_init()` posts.
+
+So the init task sleeps between `kernel_execve("/init")` and the `sem_up()` of
+`lkl_run_init()`. The idle task spins because `wakeup_idle_host_task()` does
+nothing before `syscalls_init()`. That is a result, not the cause.
+
+Not known: what the init task waits for. 7.4 changed `begin_new_exec()`: it
+closes files and cancels io_uring earlier, `exec_mmap()` allocates a
+`task_exec_state`, and `setup_new_exec()` releases the old address space.
+
+## Approach
+
+1. Print the state and the kernel stack of task 1 from the idle task, or put
+   `lkl_printf()` between the steps of `begin_new_exec()`.
+2. Fix the wait in `arch/lkl`, or drop the port when `lkl/linux` has a tree on
+   7.4 or later.
+
+## Prove
+
+```sh
+LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
+```
+
+# T-116: PVM: a guest can take the host down, and fixes of virt-pvm are missing
+
+**Source:** A review of the PVM port to Linux 7.4, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** open
+
+## Problem
+
+`pvm-host` is on Linux 7.4 with patch `0001` of `kernels/linux/patches/pvm-74/`, a merge of
+`kholia/linux` `pvm-730` (7.3.6) by podos. The review found no fault of the
+merge. It found faults of PVM itself, in `pvm-730` and so in each released
+`pvm-host`:
+
+1. A guest kernel takes the host down with one hypercall
+   (`virt-pvm/linux#42`, `#47`).
+2. On a host with 5-level paging, the code of the switcher can lose its
+   execute permission (`#40`).
+3. The CPUID faulting of a guest can stay on for programs of the host (`#34`).
+4. The switcher has no `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and
+   `CLEAR_CPU_BUFFERS`. No upstream fix is known.
+5. Stale PCIDs: a program of a guest can use memory of another program of the
+   same guest (`#43`, `#44`).
+6. Smaller faults: `#36`, `#37`, `#39`, `#41`, `#45`, `#46`.
+
+## Premise
+
+`pvm-730` is based on the branch `pvm-612` of `virt-pvm/linux` as it was in June
+2026. The fixes are later commits of that branch. Read in the source: with a page
+table outside of the memory slots, `mmu_alloc_shadow_roots()` takes the dummy
+root, `pvm_load_mmu_pgd()` is empty, and `pvm_set_host_cr3_for_guest()` gives
+that root to the switcher.
+
+The nested check hangs on an Intel Xeon Platinum 8370C, with the pair of 7.3.6
+and with the pair of 7.4 (run 51528079905, copy 5).
+
+## Approach
+
+1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
+2. Give the nested check a test for each fault of 1, 2, 3 and 5 that fails
+   without the fix.
+3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
+   clear line.
+4. Remove `HOLD` from `pvm-host.env` after a second review.
+
+## Prove
+
+```sh
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
+```
+
+# T-117: tcg-riscv64: the first JITed BPF program panics the kernel
+
+**Source:** The boot check of `tcg-riscv64` on 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A process of the guest that loads a BPF program panics `tcg-riscv64`:
+`Unable to handle kernel paging request at virtual address ffffffff78000000`,
+in `bpf_fill_ill_insns()`. A process needs `CAP_BPF` for that. Linux 7.3.7 has
+the same code, so the released `tcg-riscv64` kernels must have the fault. That
+is read in the source and not measured.
+
+## Premise
+
+`pgtable_cache_init()` of `arch/riscv/mm/init.c` makes the top-level page table
+entries of the modules region with `CONFIG_MODULES` only. The BPF JIT uses the
+end of that region in each kernel, and the podos guests have no modules. The
+old boot check loaded no BPF program that the JIT compiles.
+
+## Approach
+
+1. Done: `kernels/linux/patches/linux-7.4/0090-riscv-mm-page-tables-of-the-BPF-JIT-region-without-modules.patch`
+   makes the entries of the BPF region also without modules. The check
+   `features` of the boot check loads and runs a JITed program.
+2. A release with the fix.
+
+## Prove
+
+```sh
+gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
 ```
 
 # T-140: A discard sends the same free area again for each deleted file

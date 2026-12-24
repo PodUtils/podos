@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kernel/tools/env.sh: try a failed, empty or wrong download
+ again
+
+curl --retry retries no HTTP 404 and accepts an empty body with HTTP 200;
+snapshot.debian.org and git.kernel.org give both at times. One patch from
+0009 and 0012 of the podos series, rebased on 0f20c071.
+---
+ kernel/tools/env.sh | 23 ++++++++++++++++++-----
+ 1 file changed, 18 insertions(+), 5 deletions(-)
+
+diff --git a/kernel/tools/env.sh b/kernel/tools/env.sh
+index 0535f55..b10e03f 100644
+--- a/kernel/tools/env.sh
++++ b/kernel/tools/env.sh
+@@ -61,12 +61,25 @@ fetch_verified() {
+ 	# The progress meter only in a terminal: in a log it is a wall of \r.
+ 	local quiet=()
+ 	[ -t 2 ] || quiet=(--no-progress-meter)
+-	curl -fL --retry 3 "${quiet[@]}" -o "$file.part" "$url"
+-	if ! echo "$sum  $file.part" | sha256sum -c --status; then
+-		echo "checksum mismatch for $url (expected $sum, got $(sha256sum "$file.part" | cut -d' ' -f1))" >&2
++	# A mirror answers a transient 404 at times (snapshot.debian.org), and
++	# git.kernel.org answers a snapshot with HTTP 200 and an empty body at
++	# times. curl --retry retries neither: try the whole download, and its
++	# checksum, 5 times.
++	local n=1 got
++	while :; do
++		if curl -fL --retry 3 --retry-all-errors "${quiet[@]}" -o "$file.part" "$url"; then
++			got="$(sha256sum "$file.part" | cut -d' ' -f1)"
++			[ "$got" != "$sum" ] || break
++			echo "checksum mismatch for $url (expected $sum, got $got)" >&2
++		else
++			echo "download failed (try $n of 5): $url" >&2
++		fi
+ 		rm -f "$file.part"
+-		return 1
+-	fi
++		[ "$n" -lt 5 ] || return 1
++		echo "the next try in $((n * 20)) s" >&2
++		sleep $((n * 20))
++		n=$((n + 1))
++	done
+ 	mv "$file.part" "$file"
+ }
+ 

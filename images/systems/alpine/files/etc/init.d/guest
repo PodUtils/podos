@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: 0BSD
+description="The guest side of the page: a name at the first boot, the limit of the disk"
+depend() {
+	# The host sets the clock of the kernel, so no service reads a clock of
+	# the hardware (hwclock would, and there is none).
+	provide clock
+	before hostname sysctl bootmisc syslog
+	keyword -prefix
+}
+start() {
+	checkpath -d -m 0755 /run/user || return 1
+	checkpath -d -m 0700 -o @USER@ /run/user/@UID@ || return 1
+	if grep -q ' /data ' /proc/mounts; then
+		checkpath -d -m 0755 /data/lib || return 1
+		checkpath -d -m 0700 -o @USER@ /data/lib/user-containers || return 1
+		checkpath -d -m 0700 /data/lib/containers || return 1
+		checkpath -d -m 0710 /data/lib/docker || return 1
+		checkpath -d -m 0711 /data/lib/containerd || return 1
+	fi
+	ebegin "Naming this machine, and the limit of its disk"
+	/usr/lib/podos/guest space boot >/dev/null && /usr/lib/podos/guest-identity first-boot
+	eend $?
+}

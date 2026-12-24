@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Run the generators of systemd that react to one file or one word of the
+# kernel command line only when it is there. masks.list masks them, because
+# each one costs a process at each boot and at each daemon-reload; this one
+# starts no other program when there is nothing to do.
+d=/usr/lib/systemd/system-generators
+read -r cmdline </proc/cmdline
+case " $cmdline " in
+*" systemd.mask="* | *" systemd.wants="* | *" systemd.debug"* | *" systemd.default_debug_tty="* | *" systemd.break="* | *" rd.systemd."*)
+	$d/systemd-debug-generator "$@" ;;
+esac
+case " $cmdline " in *" systemd.run"*) $d/systemd-run-generator "$@" ;; esac
+[ ! -x /etc/rc.local ] || $d/systemd-rc-local-generator "$@"
+[ ! -L /system-update ] && [ ! -L /etc/system-update ] || $d/systemd-system-update-generator "$@"
+for f in /etc/init.d/*; do
+	[ -x "$f" ] || continue
+	n=${f##*/}
+	[ -e "/usr/lib/systemd/system/$n.service" ] || [ -e "/etc/systemd/system/$n.service" ] || [ -L "/etc/systemd/system/$n.service" ] || {
+		$d/systemd-sysv-generator "$@"
+		break
+	}
+done
+# The mark of systemd-journal-flush.service: with it journald opens the
+# journal in /var from its start. Not in a container, whose /var can come
+# later.
+[ -e /run/systemd/container ] || {
+	[ -d /run/systemd/journal ] || mkdir -p /run/systemd/journal
+	: >/run/systemd/journal/flushed
+}

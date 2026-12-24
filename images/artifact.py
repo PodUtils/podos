@@ -9,7 +9,9 @@ IMAGE-ARCH-artifact.json, schema podos-artifact-1, kind image
 DIR holds the files of images/build.sh (step dist) of each image and the
 rung lines of the release (IMAGE-ARCH-RUNG.json of images/boot/check.sh,
 IMAGE-ARCH-erofs-TARGET.txt of kernels/linux/boot/erofs-check.sh).
-Roles of a file: oci_archive, erofs, ext4_zst, packages, buildinfo, rung.
+Roles of a file: oci_archive, erofs, ext4_zst, packages, buildinfo, rung;
+web-arm64 also has erofs_kwroot and kwroot_descriptor (the root image of the
+unkernel bundle, images/web/kwroot.sh).
 The OCI manifest digest comes from index.json of the OCI archive and must
 equal the "OCI manifest" line of the BUILDINFO. With --ghcr, the manifest
 names the tag of the architecture that release.yml pushes to REPO
@@ -35,6 +37,7 @@ IMAGES = {
                       "agent-box", "dev-"),
     "host": ("trusted_host", "the trusted host image of podinit adopt and replace (layers base, build, host)",
              "host", ""),
+    "web": ("untrusted_sandbox", "the system of a browser tab or another small engine (layers base, web)", "web", ""),
 }
 # The rungs of images/boot/check.sh, in the order of release.yml.
 RUNGS = ("container", "kvm", "tcg", "uml")
@@ -123,6 +126,9 @@ def manifest(d, release, image, arch, ghcr):
         if not os.path.isfile(os.path.join(d, f"{iid}.{suffix}")):
             raise Fault(f"{iid}: no {iid}.{suffix}")
         files.append(entry(d, f"{iid}.{suffix}", role))
+    for suffix, role in (("kwroot.erofs", "erofs_kwroot"), ("kwroot.json", "kwroot_descriptor")):
+        if os.path.isfile(os.path.join(d, f"{iid}.{suffix}")):
+            files.append(entry(d, f"{iid}.{suffix}", role))
     rungs = [r for r in RUNGS if os.path.isfile(os.path.join(d, f"{iid}-{r}.json"))]
     for r in rungs:
         files.append(entry(d, f"{iid}-{r}.json", "rung"))

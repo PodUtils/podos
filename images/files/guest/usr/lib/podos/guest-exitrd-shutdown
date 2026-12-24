@@ -1,0 +1,15 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: 0BSD
+# shellcheck shell=dash
+# /shutdown of the initramfs that guest-exitrd makes: systemd-shutdown runs it
+# as PID 1 with the old root at /oldroot and the verb as the argument.
+PATH=/bin
+busybox swapoff -a 2>/dev/null
+# The deepest mounts first; the last one is the overlay, and with it the
+# writable layer leaves the persistent disk.
+busybox awk "{ print length(\$2), \$2 }" /proc/mounts | busybox sort -rn | while read -r _ m; do
+	case $m in /oldroot | /oldroot/* | /data) busybox umount "$m" 2>/dev/null || busybox umount -l "$m" ;; esac
+done
+busybox sync
+case $1 in reboot | halt) ;; *) set -- poweroff ;; esac
+exec busybox "$1" -f

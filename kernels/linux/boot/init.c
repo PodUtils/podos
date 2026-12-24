@@ -23,11 +23,14 @@
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
+// "uffd" or "xt6" (feat.c),
+// "sigload DEV" (writes until the host sends a signal: sigload.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
 // hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
 // exec of the bench.
+// A file /extra adds checks of the /checks format to the default lists.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
 // query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
@@ -67,6 +70,7 @@ int sigbus_check(void);
 int nxjump_check(void);
 int pgtables_check(int n);
 int badexec_check(int ms);
+int sigload_check(const char *dev);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -342,11 +346,11 @@ static int reboot_check(const char *dir)
 	return 1;
 }
 
-// Run the checks of /checks; -1 when there is no such file.
-static int list_check(void)
+// Run the checks of the list file path; -1 when there is no such file.
+static int list_check(const char *path)
 {
 	char line[320], a[256], b[64], c[64];
-	FILE *f = fopen("/checks", "r");
+	FILE *f = fopen(path, "r");
 	int bad = 0, ms;
 	long pages;
 
@@ -394,6 +398,12 @@ static int list_check(void)
 			ok = !swapthp_check(a, pages, ms);
 		else if (sscanf(line, "forkburst %ld %d", &pages, &ms) == 2)
 			ok = !forkburst_check(pages, ms);
+		else if (strncmp(line, "uffd", 4) == 0)
+			ok = !uffd_check();
+		else if (strncmp(line, "xt6", 3) == 0)
+			ok = !xt6_check();
+		else if (sscanf(line, "sigload %255s", a) == 1)
+			ok = !sigload_check(a);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
@@ -419,7 +429,7 @@ static int list_check(void)
 	}
 	fclose(f);
 	if (!bad)
-		printf("podos-boot: every check of /checks passed\n");
+		printf("podos-boot: every check of %s passed\n", path);
 	return bad;
 }
 
@@ -438,16 +448,16 @@ int main(int argc, char **argv)
 	uname(&u);
 	printf("podos-boot: %s %s %s\n", u.sysname, u.release, u.machine);
 	bad = bpf_check() | cgroup_check() | clock_check() | btf_check();
-	if ((r = list_check()) >= 0) {
+	if ((r = list_check("/checks")) >= 0) {
 		bad |= r;
 		goto out;
 	}
 	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check();
 	if (exists("/modules.order")) {
-		bad |= host_check() != 1;
+		bad |= uffd_check() | (host_check() != 1);
 		goto out;
 	}
-	bad |= modules_check();
+	bad |= modules_check() | features_check();
 	for (i = 0; fs[i]; i++)
 		if (!has_fs(fs[i])) {
 			printf("podos-boot: no file system %s\n", fs[i]);
@@ -459,6 +469,10 @@ int main(int argc, char **argv)
 			bad = 1;
 		}
 	bad |= pci_check();
+	// /extra: checks of the list format after the default lists (a QEMU
+	// target: swapthp on a second virtio disk).
+	if ((r = list_check("/extra")) > 0)
+		bad = 1;
 out:
 	printf(bad ? "PODOS-BOOT-FAIL\n" : "PODOS-BOOT-OK\n");
 	fflush(stdout);

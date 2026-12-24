@@ -231,7 +231,8 @@ step_kernel() {
 		cp "$tools/pahole/.podos-sums" "$kout/.podos-pahole"
 	fi
 	log "make $target: $MAKE_TARGETS (JOBS=$jobs)"
-	make_k -s -j"$jobs" $MAKE_TARGETS
+	{ make_k -s -j"$jobs" $MAKE_TARGETS 2>&1 1>&3 | tee "$kout/make.err" >&2; } 3>&1
+	"$here/check-kfunc-btf.sh" "$kout/make.err" >&2 || die "a kfunc has no BTF (kernels/patches/pahole/)"
 	if [ "${PACKAGE:-}" = deb ]; then
 		rm -rf "$kout/modinst"
 		make_k -s modules_install INSTALL_MOD_PATH="$kout/modinst" INSTALL_MOD_STRIP=1

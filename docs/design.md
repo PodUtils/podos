@@ -33,13 +33,13 @@ describe what exists. The record (`TODO/`) holds the open work.
 
 | Tree | Targets | Why |
 | --- | --- | --- |
-| kernel.org stable 7.3.y (tarball, SHA-256) | `tcg-*`, `native-*`, `uml*` | the newest stable series; SMP UML needs 6.19 or later |
-| `kholia/linux` `pvm-730` (commit) | `pvm-guest`, `pvm-host` | the only PVM tree on a 7.x base; `virt-pvm/linux` `pvm-612` is 6.12 |
+| kernel.org 7.4 (tarball, SHA-256) | `tcg-*`, `native-*`, `pvm-*` | the newest stable series; PVM is a patch on it (`kernels/linux/patches/pvm-74/`) |
+| kernel.org stable 7.3.y (tarball, SHA-256) | `uml*` | SMP UML needs 6.19 or later |
 | `pithings/unkernel` (commit) and its Linux 7.3.4 series | `unkernel` | the only Linux on wasm with an MMU and `fork` |
 | `lkl/linux` (commit; Linux 6.18.0) | the LKL library | the Linux Kernel Library as a static `liblkl.a` for musl |
 
-A move of the PVM targets to a stable base waits for a PVM tree on that
-base. The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
+No PVM tree is on 7.4: podos merged `kholia/linux` `pvm-730` (7.3.6) onto it
+(`kernels/linux/PVM-SECURITY.md`). The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
 17 files, 22 hunks and 377 lines in conflict.
 
 ### Configuration
@@ -108,6 +108,7 @@ package freshness only.
 | `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box`, `agent-box-dev` |
 | `dev` | the check tools of the PodUtils repositories: rustup with the pinned toolchain and the musl targets, zig, cargo-zigbuild, cargo-deny, actionlint, shellcheck, node, clang, lld, musl-tools, groff, mandoc, qemu-img (`images/README.md`) | `agent-box-dev` |
 | `host` | `podssh` from its pinned release (`/usr/local/bin`) | `host` |
+| `web` | on `base` alone: resolved, the user D-Bus, the user `user` (uid 1000) with sudo and no password, networkd, a console login, the units and presets of a machine in a browser tab (`images/web/README.md`) | `web` |
 
 On 2026-12-05 the `host` layer holds `podssh` only. It holds no `podnode`,
 `~/AGENTS.md`, `pod` sudoers rule or host tuning unit.
