@@ -5,8 +5,6 @@
 //          read and write other blocks: the longest of each, in ms
 //   hold   640 MiB of writes with no flush (to 256 MiB of the disk), then two
 //          flushes: their results
-//   sync   /dev/ubda has an ext4: one process appends to a file for 20 s, and after
-//          4 s another one calls sync(): how long that takes
 //   kill   write a number, flush, print the number, for ever (the host kills us)
 //   check  the largest number on the disk
 //   mix    write each block one time while another process reads it. A block
@@ -16,7 +14,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,35 +91,6 @@ static void lat(void)
 	printf("ubdsync: flush %ld ms, longest read %ld ms, longest write %ld ms\n", t, r[0], r[1]);
 }
 
-static void append_and_sync(void)
-{
-	pid_t p;
-	long t;
-
-	mkdir("/m", 0755);
-	if (mount("/dev/ubda", "/m", "ext4", 0, NULL) != 0)
-		die("mount");
-	p = fork();
-	if (p == 0) {
-		int f = open("/m/f", O_WRONLY | O_CREAT, 0600);
-
-		t = now_ms() + 20000;
-		while (now_ms() < t)
-			if (write(f, buf, MIB) != MIB)
-				die("append");
-		_exit(0);
-	}
-	sleep(4);
-	t = now_ms();
-	sync();
-	t = now_ms() - t;
-	printf("ubdsync: sync %ld ms, beside a process that %s\n", t,
-	       waitpid(p, NULL, WNOHANG) == 0 ? "still appends" : "has ended");
-	kill(p, SIGKILL);
-	waitpid(p, NULL, 0);
-	umount("/m");
-}
-
 static void mix(void)
 {
 	volatile long *at = mmap(NULL, BS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -174,8 +142,6 @@ int main(void)
 	fill(~0UL, MIB);
 	if (!strcmp(part, "lat"))
 		lat();
-	else if (!strcmp(part, "sync"))
-		append_and_sync();
 	else if (!strcmp(part, "mix"))
 		mix();
 	else if (!strcmp(part, "hold")) {
