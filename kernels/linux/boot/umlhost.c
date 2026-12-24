@@ -140,7 +140,7 @@ static int hostdev(int threads)
 		FAIL("poll() of a device that is ready");
 	// A part of the mapping goes; the rest keeps its bytes.
 	munmap(d + PG, PG);
-	if (d[2 * PG + 60] != buf[2 * PG + 10] || d[3 * PG] != 0x5a)
+	if (d[2 * PG + 10] != buf[2 * PG - 40] || d[2 * PG + 60] != 0x5a || d[3 * PG] != 0x5a)
 		FAIL("munmap() of a part took more");
 	fflush(stdout);
 	c = fork();

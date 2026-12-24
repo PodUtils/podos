@@ -208,7 +208,8 @@ int stress_check(int secs, int n)
 	for (int i = 0; i < secs * 10 && !stop; i++)
 		usleep(100000);
 	stop = 1;
-	for (int i = 0; i < k; i++)
+	// The thread that sends signals to t[0] first: t[0] must live until then.
+	for (int i = k - 1; i >= 0; i--)
 		pthread_join(t[i], NULL);
 	if (shared != rounds[2])
 		BAD("lock: %ld of %ld", shared, (long)rounds[2]);
