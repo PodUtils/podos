@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# The login of the console (getty -l, /etc/inittab): the person at the page is
+# the user of the machine, so nobody asks for a password. In the template it
+# waits until the copy has its identity (guest identity).
+while [ -e /run/podos/hold ]; do sleep 0.1; done
+exec /bin/login -f @USER@

@@ -1,0 +1,48 @@
+From 7f04e901ff6b192a1bc0a7216e42fbb274dd8cbd Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] base initramfs: swap on zram also for a guest with much
+ memory
+
+kw.zram=50% gave no swap at all to a guest with 4 GiB or more: the table of a
+zram device is one piece of memory, and the kernel has none above 4 MiB, so
+the size of the device was refused. Now each GiB gets a device of its own.
+---
+ guest/base/initramfs/init | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/guest/base/initramfs/init b/guest/base/initramfs/init
+index 027f5ef..fb30ed8 100755
+--- a/guest/base/initramfs/init
++++ b/guest/base/initramfs/init
+@@ -111,12 +111,25 @@ mib() {
+ # kw.zram=SIZE: swap on /dev/zram0, a RAM disk that compresses its pages
+ # (lz4), of SIZE MiB or SIZE% of the memory. It takes memory only for the
+ # pages swapped out, at about half their size; 0: no swap.
++# Each GiB gets a device of its own, all with one priority, so the kernel uses
++# them in turns: the table of a device (16 bytes for a page) must be one piece
++# of memory, and the kernel has none above 4 MiB.
+ zram_swap() {
+ 	mib "$1" || { say "kw-zram: ignoring kw.zram=$1 (MiB, or a percentage of the memory)"; return; }
+ 	[ "$n" -gt 0 ] || return
+ 	[ -e /sys/block/zram0/disksize ] || { say "kw-zram: kw.zram=$1, but this kernel has no zram"; return; }
+-	echo "${n}M" > /sys/block/zram0/disksize && mkswap /dev/zram0 > /dev/null && swapon -p 100 /dev/zram0 ||
+-		say "kw-zram: cannot swap on /dev/zram0 (kw.zram=$1)"
++	zdev=0
++	while :; do
++		part=$n
++		[ "$part" -le 1024 ] || part=1024
++		echo "${part}M" > /sys/block/zram$zdev/disksize && mkswap /dev/zram$zdev > /dev/null && swapon -p 100 /dev/zram$zdev || {
++			say "kw-zram: cannot swap on /dev/zram$zdev (kw.zram=$1)"
++			return
++		}
++		n=$((n - part))
++		[ "$n" -gt 0 ] || return
++		zdev=$(cat /sys/class/zram-control/hot_add) || return
++	done
+ }
+ [ -z "$zram" ] || zram_swap "$zram"
+ 
+-- 
+2.43.0
+

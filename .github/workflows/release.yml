@@ -45,7 +45,7 @@ jobs:
       id-token: write
       attestations: write
     with:
-      images: "agent-box agent-box-dev host"
+      images: "agent-box agent-box-dev host web"
       release: false
 
   hypervisors:
@@ -60,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [agent-box, agent-box-dev, host]
+        image: [agent-box, agent-box-dev, host, web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -123,6 +123,16 @@ jobs:
         with:
           name: rungs-${{ matrix.image }}
           path: rungs
+
+  # The golden snapshot of the image web, and its system checks on the
+  # unkernel bundle in Node and in Chrome (images/web/README.md).
+  web:
+    needs: [kernels, images]
+    if: inputs.from_run == ''
+    uses: ./.github/workflows/web.yml
+    permissions:
+      contents: read
+      actions: read
 
   # The opt-in Incus profile (T-048, images/README.md): one bundle per base
   # image and arch, made from the images of this run. host gets no bundle:
@@ -194,13 +204,13 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [kernels, images, rungs, incus, hypervisors]
+    needs: [kernels, images, rungs, web, incus, hypervisors]
     # With from_run the build jobs are skipped and the artifacts come from
     # that run; else each build job must pass.
     if: >-
       always() && (inputs.from_run != '' || (needs.kernels.result == 'success' &&
       needs.images.result == 'success' && needs.rungs.result == 'success' &&
-      needs.incus.result == 'success' && needs.hypervisors.result == 'success'))
+      needs.web.result == 'success' && needs.incus.result == 'success' && needs.hypervisors.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -260,8 +270,9 @@ jobs:
           kernels/release-assets.sh dl assets
           hypervisors/release-assets.sh dl assets
           python3 -I hypervisors/artifact.py assets "$tag"
-          for d in dl/image-* dl/rungs-* dl/incus-*; do
-            # A run of from_run before T-048 has no incus-* artifacts.
+          for d in dl/image-* dl/rungs-* dl/incus-* dl/web; do
+            # A run of from_run before T-048 has no incus-* artifacts, and
+            # one before T-108 no web.
             [ -d "$d" ] || continue
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
@@ -284,6 +295,8 @@ jobs:
             echo "Each image passed its trust check, its smoke test and the cross-rung check"
             echo "(container, TCG, KVM where the runner has it, and UML on amd64; TCG on arm64)."
             echo "The *-rung.json files hold the verify line of each rung."
+            echo
+            echo "web-arm64.kwroot.erofs is the root of the image web for unkernel.wasm, and web-golden.* its golden snapshot (images/web/README.md): the first start of a new machine. web-checks-node.json and web-checks-chromium.json hold the result of its system checks."
             echo
             echo "## The Incus profile (opt-in)"
             echo
@@ -378,7 +391,7 @@ jobs:
           echo "$TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # agent-box-dev is the dev profile of agent-box: the tags dev-*.
-          for i in agent-box agent-box-dev host; do
+          for i in agent-box agent-box-dev host web; do
             case "$i" in agent-box-dev) n=agent-box p=dev- ;; *) n=$i p= ;; esac
             for a in amd64 arm64; do
               skopeo copy --all --preserve-digests "oci-archive:assets/$i-$a.oci.tar" "docker://$repo/$n:${p}debian13-$a"

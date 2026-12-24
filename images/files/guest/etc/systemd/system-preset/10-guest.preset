@@ -1,0 +1,10 @@
+# The network, and the units between the host and this machine.
+# It reads ip= and the like from the kernel command line.
+disable systemd-network-generator.service
+enable systemd-networkd.service
+enable systemd-resolved.service
+enable guest-sessions.service
+enable guest-clean-disk.service
+enable guest-identity.service
+enable guest-space.service
+enable guest-maintenance.timer

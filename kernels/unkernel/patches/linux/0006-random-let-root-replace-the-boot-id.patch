@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] random: let root replace the boot id
+
+The kernel makes /proc/sys/kernel/random/boot_id once. Each copy of a
+snapshot of a machine that has read it has the same one, so two machines
+that started from one template look like one boot of one machine. A bind
+mount over the file hides that in one mount namespace only: a container has
+a /proc of its own and reads the id of the template.
+
+A write to the file, by root of the first user namespace, replaces the id
+with a new random one. What the writer gives is ignored, so no one can set
+the id of another machine. A restore does not do it by itself: a machine that
+goes on after a snapshot is the same boot, and the journal goes by that id.
+
+A read copies the id under the lock now, because it can change.
+---
+ drivers/char/random.c | 25 ++++++++++++++++++-------
+ 1 file changed, 18 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/char/random.c b/drivers/char/random.c
+index 8e7ef9a..1082599 100644
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -1585,7 +1585,9 @@ const struct file_operations urandom_fops = {
+  * userspace and partly still useful things. They are usually accessible
+  * in /proc/sys/kernel/random/ and are as follows:
+  *
+- * - boot_id - a UUID representing the current boot.
++ * - boot_id - a UUID representing the current boot. A write (of anything)
++ *   replaces it with a new random one: for a copy of a snapshot of a machine,
++ *   which is a boot of its own.
+  *
+  * - uuid - a random UUID, different each time the file is read.
+  *
+@@ -1630,21 +1632,30 @@ static int proc_do_uuid(const struct ctl_table *table, int write, void *buf,
+ 		.data = uuid_string,
+ 		.maxlen = UUID_STRING_LEN
+ 	};
+-
+-	if (write)
+-		return -EPERM;
++	static DEFINE_SPINLOCK(bootid_spinlock);
+ 
+ 	uuid = table->data;
++	if (write) {
++		if (!uuid)
++			return -EPERM;
++		generate_random_uuid(tmp_uuid);
++		spin_lock(&bootid_spinlock);
++		memcpy(uuid, tmp_uuid, UUID_SIZE);
++		spin_unlock(&bootid_spinlock);
++		*ppos += *lenp;
++		return 0;
++	}
++
+ 	if (!uuid) {
+ 		uuid = tmp_uuid;
+ 		generate_random_uuid(uuid);
+ 	} else {
+-		static DEFINE_SPINLOCK(bootid_spinlock);
+-
+ 		spin_lock(&bootid_spinlock);
+ 		if (!uuid[8])
+ 			generate_random_uuid(uuid);
++		memcpy(tmp_uuid, uuid, UUID_SIZE);
+ 		spin_unlock(&bootid_spinlock);
++		uuid = tmp_uuid;
+ 	}
+ 
+ 	snprintf(uuid_string, sizeof(uuid_string), "%pU", uuid);
+@@ -1690,7 +1701,7 @@ static const struct ctl_table random_table[] = {
+ 	{
+ 		.procname	= "boot_id",
+ 		.data		= &sysctl_bootid,
+-		.mode		= 0444,
++		.mode		= 0644,
+ 		.proc_handler	= proc_do_uuid,
+ 	},
+ 	{

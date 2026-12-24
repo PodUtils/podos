@@ -27,14 +27,17 @@ holds the open work.
   * `uml`, `uml-smp` and `uml-smp-bbr3`: User-Mode Linux as a static host
     program;
   * the unkernel bundle (`unkernel.wasm`, Linux on wasm64 with the kwemu
-    CPU, and two erofs distro images);
+    CPU, `unkernel64.wasm` for a guest of more than 4 GiB, and two erofs
+    distro images);
   * the LKL library (`liblkl.a` for musl).
 * Built-in kernel tuning on every target that runs a userland (zswap with
   `zstd` and `zsmalloc`, BBR and `fq`, MGLRU, THP `madvise`). BTF in each
   Linux target, and sched_ext and BPF LSM in each but UML (ruling Q3).
 * Userland images (`images/`): a trusted `host` image and the untrusted
   `agent-box` image, Debian 13 from a pinned snapshot, for amd64 and arm64,
-  in OCI, erofs and ext4 formats.
+  in OCI, erofs and ext4 formats. `web` is the image of a Linux system in a
+  browser tab (`PodUtils/bunix`), with a golden snapshot for the unkernel
+  bundle.
 * Hypervisors and emulators (`hypervisors/`): static QEMU with the
   variants `qemu-pcache` and `qemu-pcid`, Cloud Hypervisor, Firecracker, and
   the user-mode emulators r64m and arm64emu-user.
@@ -54,6 +57,8 @@ holds the open work.
 * `PodUtils/podinit`: installs `podos` on root hosts via `podinit adopt` and
   `podinit replace` (`PodUtils/podinit#7`) and verifies converged state with
   `podinit verify --json`.
+* `PodUtils/bunix`: runs the unkernel bundle and the image `web` in a browser
+  tab. It pins the releases of podos.
 * `PodUtils/podnode`: tracks distribution updates and coordinates fleet
   reboots.
 * `PodUtils/static-pkgs`: builds pinned static third-party binaries, except
@@ -65,6 +70,7 @@ holds the open work.
 * [docs/design.md](docs/design.md)
 * [kernels/README.md](kernels/README.md)
 * [images/README.md](images/README.md)
+* [images/web/README.md](images/web/README.md)
 * [hypervisors/README.md](hypervisors/README.md)
 * [vm/README.md](vm/README.md)
 * [kernels/unkernel/patches/README.md](kernels/unkernel/patches/README.md)

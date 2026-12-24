@@ -1,0 +1,9 @@
+[Unit]
+Description=The work of each day after a boot
+
+[Timer]
+OnBootSec=15
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

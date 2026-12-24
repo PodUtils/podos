@@ -1,0 +1,4 @@
+d0ecda5d55f9d3fade97bb0403b39b437f0ecd5e0fd1a45823f76d15fcf14df1 https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-arm64.appimage
+7a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-x86_64.appimage
+c074f409b735b80ca5dbbf415436aef49a162e2daf148de007ffceabf0332304 https://deb.debian.org/debian/pool/main/s/squashfs-tools/squashfs-tools_4.6.1-1+b1_arm64.deb
+ee0f990bef6693c8249d7a3de4b17f65d549beae84b6d1413421618ac6427914 https://deb.debian.org/debian/pool/main/l/lzo2/liblzo2-2_2.10-3+b1_arm64.deb
