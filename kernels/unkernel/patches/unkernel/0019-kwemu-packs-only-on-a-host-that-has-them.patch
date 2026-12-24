@@ -5,7 +5,7 @@ Subject: [PATCH] kwemu: packs only on a host that has them
 
 The kernel called kw_host_pack_init() on each host. The SDK of upstream has no
 such function, so the kernel ended at its start. Ask only a host that says so
-in kw_host_jit_caps() (0017); on another one the kernel runs without packs.
+in kw_host_jit_caps() (0018); on another one the kernel runs without packs.
 ---
  src/emu/jitcore.zig | 2 ++
  src/emu/pack.zig    | 4 ++++
