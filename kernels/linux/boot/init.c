@@ -68,6 +68,7 @@ int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
 int inproc_check(const char *line);
+int textpatch_check(const char *line);
 int freerep_check(long mib, const char *dir, int secs);
 int fusemap_check(void);
 int thpsplit_check(void);
@@ -389,6 +390,8 @@ static int list_check(void)
 		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
 			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5) || !strncmp(line, "stacks", 6) || !strncmp(line, "aged ", 5) || !strncmp(line, "takes ", 6))
 			ok = !inproc_check(line);	// inproc.c
+		else if (!strncmp(line, "textpatch", 9))
+			ok = !textpatch_check(line);
 		else if (sscanf(line, "noarg %255s", a) == 1)
 			ok = !noarg_check(a);
 		else if (sscanf(line, "reboot %255s", a) == 1)
