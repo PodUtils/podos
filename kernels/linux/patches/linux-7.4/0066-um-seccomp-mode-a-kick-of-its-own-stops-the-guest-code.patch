@@ -43,7 +43,7 @@ index d57bb7e..587b58d 100644
  extern void os_kill_ptraced_process(int pid, int reap_child);
  
 diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
-index 8653891..b653421 100644
+index f3e5472..de9a251 100644
 --- a/arch/um/include/shared/skas/skas.h
 +++ b/arch/um/include/shared/skas/skas.h
 @@ -17,6 +17,8 @@ extern struct mm_id *current_mm_id(void);
@@ -54,7 +54,7 @@ index 8653891..b653421 100644
 +extern int um_work_pending(void);
  void initial_jmpbuf_lock(void);
  void initial_jmpbuf_unlock(void);
- void kill_off_stubs(void);
+ int kill_off_stubs(void);
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
 index 5aad2e0..2f523a7 100644
 --- a/arch/um/include/shared/skas/stub-data.h
@@ -144,10 +144,10 @@ index ace9871..5b6c180 100644
  				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
  		if (res != 0)
 diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
-index 92ea1be..b5d8101 100644
+index 69753bf..890da61 100644
 --- a/arch/um/kernel/smp.c
 +++ b/arch/um/kernel/smp.c
-@@ -66,8 +66,7 @@ static void ipi_handler(int vector, struct uml_pt_regs *regs)
+@@ -78,8 +78,7 @@ static void ipi_handler(int vector, struct uml_pt_regs *regs)
  
  	irq_enter();
  
@@ -259,7 +259,7 @@ index 5c2a5cf..517b677 100644
  }
  #endif
 diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
-index fe38e61..2c8be12 100644
+index 1130864..1a9163e 100644
 --- a/arch/um/os-Linux/process.c
 +++ b/arch/um/os-Linux/process.c
 @@ -17,11 +17,34 @@
