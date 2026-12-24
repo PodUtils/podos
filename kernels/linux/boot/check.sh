@@ -154,7 +154,7 @@ uml*)
 	# host (patch 0043; sigbus.c).
 	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
 	# nxjump.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
+	printf '%s\n' "vdso" "hostvdso 1" "forksig 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -212,6 +212,8 @@ uml*)
 		fi
 	done
 	if [ "${#ns[@]}" -gt 0 ]; then
+		# Up before the reboot too: a tap that stays open is busy after it.
+		sed -i '/^reboot /{h;s/.*/net vec1 10.53.1.2\/24 10.53.1.1/;p;g}' "$dir/root/checks"
 		echo "net vec1 10.53.1.2/24 10.53.1.1" >>"$dir/root/checks"
 	elif [ "${UML_TAP:-}" = require ]; then
 		echo "check.sh: UML_TAP=require, but no network namespace with a tap (unshare -n, unshare -rn)" >&2; exit 1

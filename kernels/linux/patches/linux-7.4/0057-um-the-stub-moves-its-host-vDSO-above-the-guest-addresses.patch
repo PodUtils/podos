@@ -29,8 +29,11 @@ that started before: it has moved its vDSO, and the kernel knows the range.
 When something is not as expected, the stub gives the kernel no host
 function: the clock of its processes is a system call, as before this
 patch, and the kernel unmaps all below the stub pages. That is so when the
-host refuses mremap() of these mappings or the read of /proc/self/maps, or
-has a gap in the range. One case is worse, with and without this patch: a
+host refuses mremap() of these mappings or the read of /proc/self/maps, has
+a gap in the range, or has another mapping at the new place (the start stack,
+in a short address space). On a host that refuses both personality() and
+mremap() all stubs have this slow clock now; before, those with a vDSO above
+the guest addresses had the fast one, with the fault of T-112. One case is worse, with and without this patch: a
 host that seals these mappings refuses the munmap() of a range with them
 too, so the processes of such a stub die.
 
@@ -43,16 +46,16 @@ in the first boot without this patch. On each host "forksig"
 (kernels/linux/boot/forksig.c) fails: 1858 of 1858 children that were forked
 in the host function died, and 0 of 2167 with this patch.
 ---
- arch/um/include/shared/skas/stub-data.h |  10 +++
- arch/um/kernel/skas/stub_exe.c          | 118 +++++++++++++++++++++++++++++++-
+ arch/um/include/shared/skas/stub-data.h |  12 ++++
+ arch/um/kernel/skas/stub_exe.c          | 120 +++++++++++++++++++++++++++++++-
  arch/um/os-Linux/skas/process.c         |  29 ++++++++
- 3 files changed, 155 insertions(+), 2 deletions(-)
+ 3 files changed, 159 insertions(+), 2 deletions(-)
 
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index 295a9a8..3541a34 100644
+index 295a9a8..5aad2e0 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
-@@ -42,8 +42,16 @@ struct stub_init_data {
+@@ -42,8 +42,18 @@ struct stub_init_data {
  
  	unsigned long signal_handler;
  	unsigned long signal_restorer;
@@ -65,11 +68,13 @@ index 295a9a8..3541a34 100644
  
 +/* Room for the data pages of the host vDSO below its code */
 +#define STUB_HOST_VDSO_GAP (1UL << 20)
++/* The most that the host vDSO and its data pages can take (seen: 32 KiB) */
++#define STUB_HOST_VDSO_MAX (1UL << 16)
 +
  #define STUB_NEXT_SYSCALL(s) \
  	((struct stub_syscall *) (((unsigned long) s) + (s)->cmd_len))
  
-@@ -102,6 +110,8 @@ struct stub_data {
+@@ -102,6 +112,8 @@ struct stub_data {
  	int signal;
  	unsigned short si_offset;
  	unsigned short mctx_offset;
@@ -79,10 +84,10 @@ index 295a9a8..3541a34 100644
  	/* seccomp architecture specific state restore */
  	struct stub_data_arch arch_data;
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index eaaf118..d33c7a1 100644
+index eaaf118..ace9871 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -13,11 +13,117 @@
+@@ -13,11 +13,119 @@
  
  void _start(void);
  
@@ -125,11 +130,11 @@ index eaaf118..d33c7a1 100644
 +				     unsigned long max, int same)
 +{
 +	struct host_vma v[4];
-+	unsigned long lo = 0, hi = 0, to;
++	unsigned long lo = 0, hi = 0, to = min + STUB_HOST_VDSO_GAP;
 +	long fd, n, len = 0, i;
 +	char buf[4096];
 +	const char *p;
-+	int nv = 0;
++	int nv = 0, busy = 0;
 +
 +	if (!same && base >= min + STUB_HOST_VDSO_GAP)
 +		return base;
@@ -168,14 +173,16 @@ index eaaf118..d33c7a1 100644
 +			hi = end;
 +			v[nv].start = start;
 +			v[nv++].end = end;
++		} else if (start < to + STUB_HOST_VDSO_MAX && end > to) {
++			busy = 1;	/* the start stack, for example */
 +		}
 +		while (*p && *p != '\n')
 +			p++;
 +		if (!*p)
 +			return 0;
 +	}
-+	to = min + STUB_HOST_VDSO_GAP;
-+	if (!nv || base < lo || base >= hi || to + (hi - lo) > max)
++	if (!nv || busy || base < lo || base >= hi ||
++	    hi - lo > STUB_HOST_VDSO_MAX || to + (hi - lo) > max)
 +		return 0;
 +	/* mremap() cannot move a range over itself */
 +	if (lo < to + (hi - lo) && to < hi)
@@ -201,7 +208,7 @@ index eaaf118..d33c7a1 100644
  {
  	static const char want[] = "__vdso_clock_gettime";
  	unsigned long auxv[96], base = 0, load = 0, *hash = 0;
-@@ -40,6 +146,14 @@ static unsigned long host_vdso_clock_gettime(void)
+@@ -40,6 +148,14 @@ static unsigned long host_vdso_clock_gettime(void)
  		if (auxv[i] == AT_SYSINFO_EHDR)
  			base = auxv[i + 1];
  	}
@@ -216,7 +223,7 @@ index eaaf118..d33c7a1 100644
  	if (!base)
  		return 0;
  
-@@ -384,7 +498,7 @@ noinline static void real_init(void)
+@@ -384,7 +500,7 @@ noinline static void real_init(void)
  
  	/* For the guest vDSO (no system call is allowed later) */
  	((struct stub_data *)(init_data.stub_start + UM_KERN_PAGE_SIZE))->host_clock_gettime =

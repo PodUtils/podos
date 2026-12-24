@@ -134,6 +134,9 @@ noperso_boots() {
 		if grep -aq "vDSO clock: the host's" "$d/console.log" && ! grep -aq 'hostvdso: the host vDSO system call is trapped' "$d/console.log"; then
 			echo "$l: fail: boot $k: the kernel has the host clock, but the stub gives no host function" >&2; exit 1
 		fi
+		if grep -aq "vDSO clock: the host's" "$d/console.log" && grep -aq 'forksig: 0 forks' "$d/console.log"; then
+			echo "$l: fail: boot $k: forksig made no fork inside the host clock function: it tested nothing" >&2; exit 1
+		fi
 	done
 	echo "$l: $1 boots pass with random stub addresses; $moved with a moved vDSO"
 	if [ "$moved" != "$1" ] && grep -aq "vDSO clock: the host's" "$d/console.log"; then
