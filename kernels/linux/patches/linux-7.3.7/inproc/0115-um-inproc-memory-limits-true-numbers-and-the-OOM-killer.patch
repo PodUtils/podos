@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1963 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1963 insertions(+)
+ arch/um/inproc/memory.c | 1964 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1964 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c61d68fe843b6b1ba754ad24e72cef5ef7dce742
+index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec147b5cb269
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1963 @@
+@@ -0,0 +1,1964 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1423,12 +1423,13 @@ index 0000000000000000000000000000000000000000..c61d68fe843b6b1ba754ad24e72cef5e
 +
 +static unsigned int um_keep_mib = 256;	/* page cache that stays when others have taken the memory: the guest has to run on */
 +module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
-+#define UM_FLOOR	(SZ_512M >> PAGE_SHIFT)	/* with less than this nobody is ended for the host */
++#define UM_FLOOR	(SZ_512M >> PAGE_SHIFT)	/* with less than this nobody is ended for the host, but at UM_LAST */
 +#define UM_SERVICES	(384UL << (20 - PAGE_SHIFT))	/* what the programs may have on a host that was short when this machine began */
 +/*
-+ * But not down to nothing: from the moment when somebody is to blame until all stand still they go on for up to a quarter of a second (a
++ * All that holds until the host has nearly nothing: from the moment when somebody is to blame until all stand still they go on for up to a quarter of a second (a
 + * count, and the tick that stops each). So the host has to have as much left as they took in the last one, and UM_LAST: that stays,
-+ * however fast they are. There all that they have is growth, and the largest goes, also when this machine has less than UM_FLOOR.
++ * however fast they are. There a sixteenth of the reserve is growth enough, also when this machine has less than UM_FLOOR; and when the
++ * host never had its reserve, all that they have is growth.
 + */
 +#define UM_WINDOW	((s64)NSEC_PER_SEC / 4)
 +#define UM_LAST		(SZ_32M >> PAGE_SHIFT)
@@ -1669,7 +1670,7 @@ index 0000000000000000000000000000000000000000..c61d68fe843b6b1ba754ad24e72cef5e
 +	while (!kthread_should_stop()) {
 +		unsigned long total = totalram_pages(), limit = total - total / 64, low = um_host_low();
 +		unsigned long over, lack, guest, grown, took, used, most, left, wait, age, got, progs, least;
-+		bool count;
++		bool count, last;
 +		u64 now;
 +
 +		WRITE_ONCE(um_memory_beat, jiffies);
@@ -1762,12 +1763,12 @@ index 0000000000000000000000000000000000000000..c61d68fe843b6b1ba754ad24e72cef5e
 +			 * than a sixteenth of the reserve is missing nobody waits or ends.
 +			 */
 +			least = max(min(low / 4, um_host_hard / 2), low / 16);
-+			if (!um_marked && um_host_hard < UM_LAST + max(taken, 0L)) {
++			last = um_host_hard < UM_LAST + max(taken, 0L);
++			if (last)
++				least = low / 16;
++			if (last && !um_marked)
 +				growth = progs;
-+				grew = growth > low / 16;
-+			} else {
-+				grew = um_host_hard + low / 16 < low && growth > least && guest > UM_FLOOR && um_growth_is_sure(least);
-+			}
++			grew = um_host_hard + low / 16 < low && growth > least && (last || guest > UM_FLOOR) && (!um_marked || um_growth_is_sure(least));
 +		}
 +		um_max_total = max(um_max_total, used);
 +		over = used - min(used, limit);

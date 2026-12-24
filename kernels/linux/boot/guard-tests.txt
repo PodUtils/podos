@@ -21,7 +21,7 @@ sleep 14
 # One large program takes the last of the host. An idle one of the same size stays.
 = large 6000 3600 4096 taker 200 state=ok,short,grown
 take idle 1200 0 0
-wait idle 20
+ready idle 20
 sleep 3
 take taker 2400 300 0
 wait taker 20
@@ -77,7 +77,7 @@ sleep 3
 # reserve: the one that grows goes before the host has nothing left.
 = danger 7200 3000 4096 taker 60
 take idle 600 0 0
-wait idle 20
+ready idle 20
 sleep 2
 host leave 950 1500 4
 sleep 5
@@ -88,10 +88,20 @@ wait taker 20
 sleep 5
 host take 30 30
 sleep 3
+# The same with a small guest: also a program of 250 MiB can be too much.
+= dangersmall 7200 3000 4096 taker 10
+sleep 2
+host leave 950 1500 4
+sleep 5
+host take 720 300
+sleep 4
+take taker 300 40 0
+wait taker 20
+sleep 5
 # The host lacks a few MiB of its reserve: that is no reason to end somebody.
 = nearly 7200 3000 4096 nobody 800
 take idle 500 0 0
-wait idle 20
+ready idle 20
 sleep 2
 host leave 1180 1500 4
 sleep 5
@@ -101,7 +111,7 @@ sleep 5
 # A crowd takes the memory (make -j): those that take it go, not the idle program.
 = crowd 6000 2300 4096 job[0-9]+(_job[0-9]+)* 100
 take idle 500 0 0
-wait idle 20
+ready idle 20
 sleep 3
 crowd job 8 160 80
 sleep 10
@@ -110,7 +120,7 @@ sleep 10
 crowd shell 10 2 0
 take server0 20 0 0
 fork server 1400 300 -500
-wait server 20
+ready server 20
 sleep 3
 go
 sleep 12
@@ -123,15 +133,16 @@ sleep 4
 # A fork whose child writes to all, beside a larger idle program.
 = forkidle 6000 3900 4096 big\+?(_big\+?)? 100
 take idle 1400 0 0
+ready idle 20
 fork big 1200 300 0
-wait big 20
+ready big 20
 sleep 3
 go
 sleep 12
 # The program that takes the memory may not be ended: then one goes that can help.
 = never 6000 2300 4096 idle 100
 take idle 500 0 0
-wait idle 20
+ready idle 20
 sleep 3
 take taker 1500 200 -1000
 wait taker 10
@@ -150,7 +161,7 @@ sleep 8
 # somebody outside takes the memory: nobody goes.
 = sample 7200 4500 4096 nobody 0
 churn kids 100 20 4 45
-wait kids 40
+ready kids 40
 sleep 8
 host leave 700 800 20
 sleep 28

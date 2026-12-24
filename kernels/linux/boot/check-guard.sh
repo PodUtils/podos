@@ -81,6 +81,7 @@ for t in "${names[@]}"; do
 	least="$(sed -n 's/^host: least=\(-\{0,1\}[0-9]*\) .*/\1/p' <<<"$line")" dry="$(sed -n 's/.* dry=\([0-9]*\) .*/\1/p' <<<"$line")"
 	why=""
 	grep -aq 'guard: end$' "$log" || why="$why the guest did not come to its end (exit $rc);"
+	grep -aq 'guard: not prepared' "$log" && why="$why not prepared: this machine was too slow, the test says nothing;"
 	if [ -n "$after" ]; then
 		now="$(sed -n 's/.* least-after=\(-\{0,1\}[0-9]*\) .*/\1/p' <<<"$line")"
 		[ "${now:--1}" -ge "$after" ] || why="$why the host had ${now:-nothing} afterwards, not $after MiB;"

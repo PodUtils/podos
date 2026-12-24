@@ -17,6 +17,7 @@
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
 //   sleep S, wait NAME S    wait until NAME has all of its memory, or has ended
+//   ready NAME S            the same, and without its memory the test says nothing
 //   numbers                 /proc/inproc_memory
 //   given                   how much page cache has gone back so far for others
 // It prints "guard: ended NAME" for each program that a signal ends, and
@@ -383,7 +384,7 @@ static void run(char *line)
 		printf("guard: %s", line);
 	} else if (!strcmp(w, "sleep") && sscanf(line, "%*s %lf", &y) == 1) {
 		sleeps(y);
-	} else if (!strcmp(w, "wait") && sscanf(line, "%*s %15s %lf", a, &y) == 2) {
+	} else if ((!strcmp(w, "wait") || !strcmp(w, "ready")) && sscanf(line, "%*s %15s %lf", a, &y) == 2) {
 		double t = now(), end = t + y;
 		int i;
 
@@ -391,6 +392,8 @@ static void run(char *line)
 		while (now() < end && progs[i].pid && !sh->done[i])
 			sleeps(0.02);
 		printf("guard: %s %s after %.1f s\n", a, !progs[i].pid ? "has ended" : sh->done[i] ? "has it all" : "still takes", now() - t);
+		if (!strcmp(w, "ready") && !sh->done[i])
+			printf("guard: not prepared: %s\n", a);
 	} else if (!strcmp(w, "given")) {
 		given();
 	} else if (!strcmp(w, "numbers")) {
