@@ -56,7 +56,7 @@ for how in rescan mconsole; do
 	wait_for 'grow: ready' || fail "$how: the guest is not ready"
 	grep -q ' 160 20 167772160 ' "$d/dirty" || fail "$how: the map at boot: $(cat "$d/dirty")"
 	truncate -s 700M "$d/disk"
-	[ "$how" = rescan ] || mconsole "config ubd0=rescan" || fail "$how: the guest refused the new size"
+	[ "$how" = rescan ] || mconsole "config ubd0=rescan" >/dev/null || fail "$how: the guest refused the new size"
 	wait_for 'grow: small' || fail "$how: no growth"
 	grep -q ' 700 20 734003200 ' "$d/dirty" || fail "$how: the map of ubd.dirty= after the growth: $(cat "$d/dirty")"
 	[ "$(cat "$d/victim")" = kept ] && [ ! -L "$d/dirty" ] || fail "$how: the kernel followed a link in place of the file of ubd.dirty="

@@ -332,7 +332,7 @@ static void super(int special)
 	struct stat st;
 
 	ok(!put("/a/prog", "x") && !chmod("/a/prog", 0755), "super: a program");
-	ok(!chmod("/a/prog", 04755) == special && !stat("/a/prog", &st) && !!(st.st_mode & S_ISUID) == special, special ?
+	ok((chmod("/a/prog", 04755) == 0) == special && !stat("/a/prog", &st) && !!(st.st_mode & S_ISUID) == special, special ?
 	   "super: a setuid file with special" : "super: a setuid file of root on the host");
 	// The kernel makes a file of mknod() as open() does: with no such bits.
 	ok(!mknod("/a/suid", S_IFREG | 06755, 0) && !stat("/a/suid", &st) && !(st.st_mode & (S_ISUID | S_ISGID)), "super: mknod of a setuid file");
