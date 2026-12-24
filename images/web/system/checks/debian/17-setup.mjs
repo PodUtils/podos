@@ -30,6 +30,7 @@ export default {
 		t.ok("try: a program of the user starts, and one that fails is a fault", (await say("try true")).ok && !(await say("try false")).ok);
 		const gone = await say("remove cron");
 		t.ok("remove: the package is gone", gone.ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok, JSON.stringify(gone).slice(0, 400));
+		t.ok("an installation leaves no archive, and keeps the parsed lists of apt", (await m.sh("ls /var/cache/apt/srcpkgcache.bin && ! ls /var/cache/apt/archives/*.deb 2>/dev/null")).ok, (await m.sh("ls -R /var/cache/apt | head -20")).out);
 		const two = await say("install podman"), needs = await say("remove conmon");
 		t.ok("remove: a package that a program of the user needs stays, and the result names the program", two.ok && !needs.ok && needs.faults[0]?.code === "needed" && needs.needed?.join() === "podman" && (await m.sh("command -v podman conmon")).ok, `${JSON.stringify(two).slice(0, 300)} ${JSON.stringify(needs).slice(0, 300)}`);
 		const both = await say("remove podman conmon");

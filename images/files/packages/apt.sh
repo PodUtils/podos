@@ -59,7 +59,9 @@ tool_install() {
 		run status cat apt-get update || { fault update "$(why)" 1; return; }
 		apt --no-install-recommends install "$@" || fault install "$(why)" 1
 	}
-	apt-get clean
+	# Not `apt-get clean`: it deletes the parsed lists too, and the next command of
+	# apt then takes 19 s in place of 3 s.
+	find /var/cache/apt/archives -type f ! -name lock -delete
 }
 tool_versions() { dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null; }
 # Not purge: what the user has edited in /etc stays for the next install.
