@@ -7,7 +7,7 @@ slow host, and four times the mappings that vm.max_map_count allows. The host
 has private memory, as for MAP_POPULATE: ask it.
 
 MAP_POPULATE and mlock() held the mmap lock over the whole range, so no other
-thread could change a mapping meanwhile. Give it up after each 32 MiB.
+thread could change a mapping meanwhile. Give it up after each 4 MiB.
 
 Reproducer: the check "bigrange" (kernels/linux/boot/bigrange.c).
 ---
@@ -33,7 +33,7 @@ index ee49b97..ddf0160 100644
 +	struct mm_struct *mm = vma->vm_mm;
 +
 +	if (locked)
-+		end = min(end, start + SZ_32M);
++		end = min(end, start + SZ_4M);
 +	um_vma_advise(vma, start, end, write ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
 +	if (locked) {
 +		mmap_read_unlock(mm);

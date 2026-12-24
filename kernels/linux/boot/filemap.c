@@ -250,6 +250,7 @@ static int zram_swap(void)	// 64 MiB of swap in compressed memory
 	FILE *f = fopen("/sys/class/zram-control/hot_add", "r");
 	int n = -1, dev;
 
+	mkdir("/dev", 0755), mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);	// EBUSY when mounted
 	if (!f || fscanf(f, "%d", &n) != 1)
 		return 0;
 	fclose(f);
