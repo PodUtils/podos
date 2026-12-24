@@ -237,7 +237,8 @@ test with no person in it: PASS or FAIL as the last line, each step in
 The steps, as that test does them:
 
 1. Host: `hostdev=$(sh vm/gpu/devices.sh)` goes to the command line of the kernel,
-   with `seccomp=on`.
+   with `seccomp=on`. `uml_threads=8` lets the threads of a program run side by
+   side, which a loader of training data needs (`kernels/README.md`, "Threads").
 2. Host: `sh vm/gpu/driver-files.sh driver`, at each start: the driver of a hosted
    machine can change between two starts.
 3. Guest: `driver/` goes to `/usr/local/nvidia`, its `lib` into
