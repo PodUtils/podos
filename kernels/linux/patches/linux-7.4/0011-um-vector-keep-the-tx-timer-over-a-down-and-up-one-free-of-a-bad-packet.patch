@@ -25,17 +25,23 @@ Linux 7.4 has the fixes of the patches 0010 and 0011 that podos had for
    the pointer is not NULL: "ethtool -S vec0" on a device that is down
    took a lock in freed memory. Clear the pointers.
 
+5. vector_poll() calls napi_complete_done() also when it used the whole
+   budget. The NAPI core then owns the poll, and complains: "vec0: Budget
+   exhausted after napi rescheduled" (seen one time in a boot check of
+   uml). Complete the poll only when budget is left.
+
 Origin: podos. Parts 1 and 2 are the part of patch 0011 for 7.3.7 that
 mainline does not have.
 
 Reproducer: kernels/linux/build.sh uml-smp boot must pass (bess and tap
-move packets). Parts 1 to 4 were found by reading.
+move packets). Parts 1 to 4 were found by reading;
+no run showed them.
 ---
- arch/um/drivers/vector_kern.c | 15 +++++++++++----
- 1 file changed, 11 insertions(+), 4 deletions(-)
+ arch/um/drivers/vector_kern.c | 17 ++++++++++++-----
+ 1 file changed, 12 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
-index 021f147..199254b 100644
+index 021f147..0d83c4a 100644
 --- a/arch/um/drivers/vector_kern.c
 +++ b/arch/um/drivers/vector_kern.c
 @@ -852,7 +852,7 @@ static int vector_legacy_rx(struct vector_private *vp)
@@ -88,3 +94,12 @@ index 021f147..199254b 100644
  	kfree(vp->fds);
  	vp->fds = NULL;
  	vp->in_error = false;
+@@ -1194,7 +1201,7 @@ static int vector_poll(struct napi_struct *napi, int budget)
+ 
+ 	if (tx_enqueued || err > 0)
+ 		napi_schedule(napi);
+-	if (work_done <= budget)
++	if (work_done < budget)
+ 		napi_complete_done(napi, work_done);
+ 	return work_done;
+ }
