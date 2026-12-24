@@ -180,7 +180,7 @@ run=(env -u HOME) uml=""	# no uml_dir at all: that is in no share
 start append "$initrd" "hostfs=$w/share,append"
 ends append
 run=() uml="$d/uml"
-[ "$(tr -d '\0' <"$w/share/log")" = onetwothree ] || fail "append: the log has '$(tr '\0' . <"$w/share/log")'"
+[ "$(tr '\0' . <"$w/share/log")" = onetwothree......... ] || fail "append: the log has '$(tr '\0' . <"$w/share/log")'"
 
 fresh
 before="$(outside)"
