@@ -20,7 +20,7 @@ holds the open work.
   `artifact.json` manifest):
   * `native-x86_64` and `native-arm64`: a host kernel package that also
     boots directly as a KVM guest of podvm's machine tier;
-  * `pvm-guest` and `pvm-host`, from `kholia/linux` `pvm-730`
+  * `pvm-guest` and `pvm-host`: Linux 7.4 with the PVM patches
     (`kernels/linux/PVM-SECURITY.md`);
   * `tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`, `tcg-ppc64le` and
     `tcg-s390x`: guests for QEMU under TCG;

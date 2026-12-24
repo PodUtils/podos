@@ -448,7 +448,7 @@ the podos package on a fleet host.
 ## Approach
 
 `kernels/linux/targets/pvm-host.env`: the patch in
-`kernels/linux/patches/pvm-730/`, `kernels/linux/fragments/pvm-host.config`,
+`kernels/linux/patches/pvm-74/`, `kernels/linux/fragments/pvm-host.config`,
 the config check, a QEMU TCG boot that loads `kvm-pvm.ko` and its
 dependencies and checks `/dev/kvm`, and `bindeb-pkg`.
 `kernels/linux/PVM-SECURITY.md` holds the security notes.
@@ -590,7 +590,7 @@ with `-g` and `-Wa,-gdwarf-2`, and links `vdso.so.dbg` with `--build-id`
 before `objcopy -S` strips the DWARF, which holds the absolute source and
 build directories. The vDSO build ID went into `vmlinux`, and with it the
 build ID of `vmlinux`. Patch
-`kernels/linux/patches/linux-7.3.7/0001-loongarch-vdso-build-without-debug-info.patch`
+`kernels/linux/patches/linux-7.4/0001-loongarch-vdso-build-without-debug-info.patch`
 drops both flags (`kernels/linux/targets/tcg-loongarch64.env`). The Prove
 commands, with the work directories `/workspace/cache/lwa` and
 `/workspace/cache/lwb`: both builds passed the boot check, and both
@@ -6483,8 +6483,18 @@ kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
 * `kernels/linux/build.sh tcg-arm64 all` passes: `tuning: zswap zstd
   with the shrinker, bbr, fq, thp madvise where offered, mglru`.
 
-Open: step 4 (the guest, native and `pvm-*` targets do not carry `0044`
-and run no `swapthp`); a release.
+2026-12-24, on the branch `wip/targets74` (Linux 7.4). Step 4, for the
+`native-*` and `tcg-*` targets: each carries `linux-7.4/0044` (the patch
+ported to 7.4: `zswap_compress()` takes a folio). `init.c` runs the list file
+`/extra` after the default lists, and `check.sh` gives each QEMU target but
+`pvm-host` a 128 MiB swap disk and `swapthp /dev/vda 96 32`. `swapthp` uses
+the page size of the kernel: `swapon` refused a header of 4 KiB on
+`tcg-loongarch64` (16 KiB) and `tcg-ppc64le` (64 KiB), and with 64 KiB pages
+the old pattern had no page that does not compress. Run 51505421653:
+`native-x86_64` pswpout 32842, `tcg-arm64` 32866, `tcg-riscv64` 32834, each
+`peak 32 MiB, oom_kill 0; each word read back`.
+
+Open: a release.
 
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
@@ -6538,7 +6548,7 @@ kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -6575,6 +6585,16 @@ the `.config` of the other targets. The kernel default of
 kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
 kernels/linux/build.sh tcg-arm64 all
 ```
+
+## Done
+
+Partial, 2026-12-24, on the branch `wip/targets74`. `guest.config`,
+`host.config` and `uml.config` set `CONFIG_USERFAULTFD=y`, and the guest and
+host fragments `CONFIG_CHECKPOINT_RESTORE=y`, which CRIU also needs.
+`uml-inproc` keeps it off. The check `uffd` (`linux/boot/feat.c`): a second
+thread resolves a read and a write fault with `UFFDIO_COPY`. It passes on
+the six targets of run 51505421653 that T-097 names, and on `uml-smp` (run
+51525511661). Open: `uml`, and Approach item 2 for a huge-page region.
 
 # T-084: The gate builds the /init of the boot check for each architecture
 
@@ -7508,7 +7528,7 @@ kernels/linux/build.sh uml-smp all   # tlbsmp and unmap2 pass
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7533,6 +7553,26 @@ With the kernel `uml-smp` Docker cannot make a network with IPv6:
 ```sh
 kernels/linux/build.sh uml-smp all
 ```
+
+## Correction
+
+2026-12-24. The missing option is `IP6_NF_IPTABLES`, not a NAT option: without
+it `xt_addrtype` registers no match for IPv6. On the released `uml-smp`
+(7.3.7) `ip6tables -t nat -A POSTROUTING ... -j MASQUERADE` works, and
+`ip6tables -t nat -A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER` fails:
+`Extension addrtype is not supported, missing kernel module?`. The same kernel
+has no `REJECT`, `limit`, `LOG`, `TCPMSS`, `CONNMARK`, `statistic`, `recent`
+and `owner`, no `ip rule`, and no vxlan, macvlan or ipvlan link.
+
+## Done
+
+Partial, 2026-12-24, on the branch `wip/targets74`. `netfilter.config` sets
+these options for each guest kernel, UML too. The check `xt6`
+(`linux/boot/feat.c`) asks nf_tables for 20 matches and targets, for IPv4 and
+for IPv6. It passes on `native-x86_64`, `tcg-arm64`, `tcg-riscv64`,
+`tcg-loongarch64`, `tcg-ppc64le` and `tcg-s390x` with Linux 7.4 (run
+51505421653), and on `uml-smp` with Linux 7.3.7 (run 51525511661). Open: a run
+of `uml` and `uml-inproc`, and a Docker network with IPv6 in a guest.
 
 # T-098: A guest can end a program while its free memory goes back to the host
 
@@ -8188,6 +8228,147 @@ kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power
 the disk. The kernels of 7.3.7 fail the same check.
 `uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
 Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
+
+# T-115: The LKL library is on Linux 6.18: its port to 7.4 hangs before init
+
+**Source:** The move of the kernel targets to Linux 7.4, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`liblkl.a` is on Linux 6.18.0, and each other kernel of podos is on 7.x.
+`lkl/linux` has no tree after 6.18 (read on 2026-12-24: master `276e63de2375`
+is 6.18.0). A port by podos builds and links on 7.4, but the smoke program
+hangs. The library stays on the pin of `kernels/lkl/pin.env`.
+
+## Premise
+
+The branch `wip/lkl74` holds the port. Its patch `linux-7.4/0001` of LKL is
+`lkl/linux` master merged onto v7.4 (9 conflicts). Its patch `0002` lets the
+kernel program `kallsyms` read a vmlinux of the type `ET_REL`. `LKL_TRIAL=7.4` of
+`kernels/lkl/build.sh` builds it.
+
+Measured in run 51524497569 with `loglevel=8 initcall_debug`: each initcall
+returns, and the last line is `Run /init as init process`. No panic and no
+warning follows. Two stack snapshots, 4 s apart, show the thread of the idle
+task in `do_idle()` (`tick_nohz_next_event()`, `arch_cpu_idle_enter()`), with
+23 s of CPU time. Each other thread waits on a futex. The main thread waits in
+`lkl_start_kernel()` for `init_sem`, which `lkl_run_init()` posts.
+
+So the init task sleeps between `kernel_execve("/init")` and the `sem_up()` of
+`lkl_run_init()`. The idle task spins because `wakeup_idle_host_task()` does
+nothing before `syscalls_init()`. That is a result, not the cause.
+
+Not known: what the init task waits for. 7.4 changed `begin_new_exec()`: it
+closes files and cancels io_uring earlier, `exec_mmap()` allocates a
+`task_exec_state`, and `setup_new_exec()` releases the old address space.
+
+## Approach
+
+1. Print the state and the kernel stack of task 1 from the idle task, or put
+   `lkl_printf()` between the steps of `begin_new_exec()`.
+2. Fix the wait in `arch/lkl`, or drop the port when `lkl/linux` has a tree on
+   7.4 or later.
+
+## Prove
+
+```sh
+LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
+```
+
+# T-116: PVM: a guest can take the host down, and fixes of virt-pvm are missing
+
+**Source:** A review of the PVM port to Linux 7.4, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** open
+
+## Problem
+
+`pvm-host` is on Linux 7.4 with patch `0001` of `kernels/linux/patches/pvm-74/`, a merge of
+`kholia/linux` `pvm-730` (7.3.6) by podos. The review found no fault of the
+merge. It found faults of PVM itself, in `pvm-730` and so in each released
+`pvm-host`:
+
+1. A guest kernel takes the host down with one hypercall
+   (`virt-pvm/linux#42`, `#47`).
+2. On a host with 5-level paging, the code of the switcher can lose its
+   execute permission (`#40`).
+3. The CPUID faulting of a guest can stay on for programs of the host (`#34`).
+4. The switcher has no `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and
+   `CLEAR_CPU_BUFFERS`. No upstream fix is known.
+5. Stale PCIDs: a program of a guest can use memory of another program of the
+   same guest (`#43`, `#44`).
+6. Smaller faults: `#36`, `#37`, `#39`, `#41`, `#45`, `#46`.
+
+## Premise
+
+`pvm-730` is based on the branch `pvm-612` of `virt-pvm/linux` as it was in June
+2026. The fixes are later commits of that branch. Read in the source: with a page
+table outside of the memory slots, `mmu_alloc_shadow_roots()` takes the dummy
+root, `pvm_load_mmu_pgd()` is empty, and `pvm_set_host_cr3_for_guest()` gives
+that root to the switcher.
+
+The nested check hangs on an Intel Xeon Platinum 8370C, with the pair of 7.3.6
+and with the pair of 7.4 (run 51528079905, copy 5).
+
+## Approach
+
+1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
+2. Give the nested check a test for each fault of 1, 2, 3 and 5 that fails
+   without the fix.
+3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
+   clear line.
+4. Remove `HOLD` from `pvm-host.env` after a second review.
+
+## Prove
+
+```sh
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
+```
+
+# T-117: tcg-riscv64: the first JITed BPF program panics the kernel
+
+**Source:** The boot check of `tcg-riscv64` on 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A process of the guest that loads a BPF program panics `tcg-riscv64`:
+`Unable to handle kernel paging request at virtual address ffffffff78000000`,
+in `bpf_fill_ill_insns()`. A process needs `CAP_BPF` for that. Linux 7.3.7 has
+the same code, so the released `tcg-riscv64` kernels must have the fault. That
+is read in the source and not measured.
+
+## Premise
+
+`pgtable_cache_init()` of `arch/riscv/mm/init.c` makes the top-level page table
+entries of the modules region with `CONFIG_MODULES` only. The BPF JIT uses the
+end of that region in each kernel, and the podos guests have no modules. The
+old boot check loaded no BPF program that the JIT compiles.
+
+## Approach
+
+1. Done: `kernels/linux/patches/linux-7.4/0090-riscv-mm-page-tables-of-the-BPF-JIT-region-without-modules.patch`
+   makes the entries of the BPF region also without modules. The check
+   `features` of the boot check loads and runs a JITed program.
+2. A release with the fix.
+
+## Prove
+
+```sh
+gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
+```
 
 # T-145: The disk of a UML kernel does not see that its file grew
 

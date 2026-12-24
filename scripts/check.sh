@@ -105,6 +105,7 @@ check_pins() {
 # keeps IPv6 on (GitHub #22). The record (Markdown) may name them.
 check_kernel() {
 	sh kernels/linux/check-builtin.sh fragments >/dev/null || bad "a kernel target breaks a rule of builtin.list"
+	sh kernels/linux/check-kfunc-btf.sh --self-test || bad "the self-test of kernels/linux/check-kfunc-btf.sh failed"
 	sh kernels/linux/check-patches-test.sh || bad "the table test of kernels/linux/check-patches.sh failed"
 	sh kernels/linux/check-patches.sh || bad "the patch files and the lists of the targets disagree"
 	out=$(git grep -n -E 'zswap[.]zpool=|ipv6[.]disable=' -- ':!*.md' || true)

@@ -33,13 +33,13 @@ describe what exists. The record (`TODO/`) holds the open work.
 
 | Tree | Targets | Why |
 | --- | --- | --- |
-| kernel.org stable 7.3.y (tarball, SHA-256) | `tcg-*`, `native-*`, `uml*` | the newest stable series; SMP UML needs 6.19 or later |
-| `kholia/linux` `pvm-730` (commit) | `pvm-guest`, `pvm-host` | the only PVM tree on a 7.x base; `virt-pvm/linux` `pvm-612` is 6.12 |
+| kernel.org 7.4 (tarball, SHA-256) | `tcg-*`, `native-*`, `pvm-*` | the newest stable series; PVM is a patch on it (`kernels/linux/patches/pvm-74/`) |
+| kernel.org stable 7.3.y (tarball, SHA-256) | `uml*` | SMP UML needs 6.19 or later |
 | `pithings/unkernel` (commit) and its Linux 7.3.4 series | `unkernel` | the only Linux on wasm with an MMU and `fork` |
 | `lkl/linux` (commit; Linux 6.18.0) | the LKL library | the Linux Kernel Library as a static `liblkl.a` for musl |
 
-A move of the PVM targets to a stable base waits for a PVM tree on that
-base. The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
+No PVM tree is on 7.4: podos merged `kholia/linux` `pvm-730` (7.3.6) onto it
+(`kernels/linux/PVM-SECURITY.md`). The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at
 17 files, 22 hunks and 377 lines in conflict.
 
 ### Configuration
