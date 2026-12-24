@@ -25,7 +25,7 @@ stub_fds() {
 		sleep 0.1
 	done
 	uml="$(cat "$dir/uml/boot/pid" 2>/dev/null)" || return 0
-	awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { print $6; exit }' "/proc/$uml/maps" >"$dir/umlvm.txt" 2>/dev/null
+	awk '$6 ~ /\/(vm_file-|#[0-9]+$|memfd:uml-physmem)/ { print $6; exit }' "/proc/$uml/maps" >"$dir/umlvm.txt" 2>/dev/null
 	for i in 1 2 3; do
 		for p in /proc/[0-9]*; do
 			{ read -r _ c _ pp _ <"$p/stat"; } 2>/dev/null || continue
@@ -36,7 +36,10 @@ stub_fds() {
 			done
 			echo "$i ${p#/proc/}$fds" >>"$out"
 			# The seccomp mode of the stub: 2 (a filter) in both modes.
-			echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$p/status" 2>/dev/null)" >>"$dir/stubsec.txt"
+			# Each host thread of it (patch 0067) has the filter.
+			for t in "$p"/task/[0-9]*; do
+				echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$t/status" 2>/dev/null)" >>"$dir/stubsec.txt"
+			done
 			echo "$i ${p#/proc/} $(awk '{ n = $6; for (i = 7; i <= NF; i++) if ($i != "(deleted)") n = n "_" $i; m[n == "" ? "[anon]" : n] = 1 }
 				END { for (k in m) printf " %s", k }' "$p/maps" 2>/dev/null)" >>"$dir/stubmaps.txt"
 		done

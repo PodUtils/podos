@@ -45,6 +45,7 @@
 #define MAXT 64
 
 int stress_check(int secs, int n);	// umlstress.c
+int umlhost_check(const char *line);	// umlhost.c
 
 static long long now_us(void)
 {
@@ -425,5 +426,5 @@ int umlthreads_check(const char *line)
 		return trapnr();
 	if (strncmp(line, "cpuinfo", 7) == 0)
 		return cpuinfo();
-	return -1;
+	return umlhost_check(line);
 }

@@ -39,7 +39,9 @@
 # of huge pages, a fault on a mapped FUSE file, swap and zswap on a second ubd, and
 # a burst of forks, after which the host counts the stub processes. For
 # uml-smp a second, short boot runs with ncpus=4 (not with ncpus= or
-# seccomp=off in UML_EXTRA, or with UML_SMP4=off).
+# seccomp=off in UML_EXTRA, or with UML_SMP4=off). Without UML_EXTRA, short
+# boots follow in ptrace mode, with one CPU, with few open files, with a stub
+# that the host ends, on a host short of memory and with hostdev= (umlmodes.sh).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -117,7 +119,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c" "$here/umlthreads.c" "$here/umlstress.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c" "$here/umlthreads.c" "$here/umlstress.c" "$here/umlhost.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -153,7 +155,9 @@ uml*)
 	# host (patch 0043; sigbus.c).
 	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
 	# nxjump.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# trapnr, cpuinfo: what a program sees of a seccomp trap and of the CPU
+	# (patches 0063 and 0064; umlthreads.c).
+	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" trapnr cpuinfo "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -258,7 +262,7 @@ uml-smp | uml-smp-bbr3)
 			echo "boot check $target: fail: the seccomp filter of the seccomp stub (stubfilter-seccomp.c)" >&2
 			exit 1
 		fi
-		echo "boot check $target: stub filter: $(grep -c '^stubfilter-seccomp: pass' "$dir/stubfilter/log.txt") cases pass (mmap, munmap over the stub or with another FD or flags: killed; guest calls: trapped)"
+		echo "boot check $target: stub filter: $(grep -c '^stubfilter-seccomp: pass' "$dir/stubfilter/log.txt") cases pass (mmap, munmap over the stub or with another FD or flags, clone of a process: killed; guest calls: trapped; the calls of hostdev= only with it)"
 	else
 		echo "boot check $target: stub filter: skipped: no STUB_SRC"
 	fi
@@ -276,6 +280,7 @@ fi
 # stub_fds, uml_maps_check and noperso_boots: the stub processes of a UML target.
 . "$here/umlstubs.sh"
 . "$here/cover.sh"
+. "$here/umlmodes.sh"
 
 echo "boot check $target: ${qemu[*]:-} $image"
 set +e
@@ -423,12 +428,18 @@ if [ "${target%%-*}" = uml ]; then
 		echo "boot check $target: fail: a stub process holds an FD of the kernel between batches, or no stub found: ${held:-no stub}" >&2
 		exit 1
 	fi
+	# uml-smp without hostdev=: the socket and the memory file, no other FD.
+	other="$(awk '{ for (i = 3; i <= NF; i++) if ($i !~ /^[03]:/) print "stub " $2 " FD " $i }' "$dir/stubfd.txt" | sort -u)"
+	if [ "$target" != uml ] && [ -n "$other" ]; then
+		echo "boot check $target: fail: a stub holds another FD of the kernel: $other" >&2
+		exit 1
+	fi
 	# Each stub runs under a seccomp filter (Seccomp: 2): in seccomp
 	# mode the filter of the hand-off, in ptrace mode the filter of patch
 	# 0026 (T-062), which kills the stub on an escaped host call.
 	nofilter="$(awk '$3 != 2 { print "stub " $2 " Seccomp: " ($3 == "" ? "none" : $3) }' "$dir/stubsec.txt" | sort -u)"
 	echo "boot check $target: stub seccomp: $(awk '{ print $3 }' "$dir/stubsec.txt" | sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')"
-	if [ "$target" = uml ] && [ -n "$nofilter" ]; then
+	if [ -n "$nofilter" ]; then
 		echo "boot check $target: fail: a stub runs without a seccomp filter: $nofilter" >&2
 		exit 1
 	fi
@@ -440,6 +451,8 @@ if [ "${target%%-*}" = uml ]; then
 	uml-smp\ *ncpus=* | uml-smp\ *seccomp=off* | uml-smp\ *off) echo "boot check $target: ncpus=4: skipped (UML_EXTRA or UML_SMP4)" ;;
 	uml-smp\ *) grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && smp4_boot ;;
 	esac
+	# The other modes and hosts: umlmodes.sh.
+	[ -n "${UML_EXTRA:-}" ] || ! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || mode_checks
 	rm -f "$dir/swap.img"
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Short boots of a UML target in the modes and on the hosts that the long boot
+# of check.sh does not have (sourced; it sets target, image, dir, here and zig).
+# shellcheck shell=bash disable=SC2154
+
+# mode_boot NAME SECS "FRONT" "WORDS" LINE...: boot with LINE... in /checks.
+# FRONT is a command in front of the kernel (or empty), WORDS go to the kernel.
+# Exit 1 with the end of the console when a check fails or the guest hangs.
+mode_boot() {
+	local n="$1" secs="$2" front="$3" words="$4" d rc s
+	shift 4
+	d="$dir/mode-$n"
+	rm -rf "$d" && mkdir -p "$d/uml" "$d/root"
+	cp "$dir/root/init" "$d/root/init"
+	printf '%s\n' "$@" >"$d/root/checks"
+	(cd "$d/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
+	s=$(date +%s)
+	set +e
+	# shellcheck disable=SC2086 # FRONT and WORDS are lists of words.
+	$front timeout -k 10 "$secs" "$image" mem=512M initrd="$d/init.cpio.gz" con0=fd:0,fd:1 con=null \
+		uml_dir="$d/uml" umid=mode panic=-1 $words </dev/null >"$d/console.log" 2>&1
+	rc=$?
+	set -e
+	rm -rf "$d/uml" "$d/root"
+	grep -a 'podos-boot' "$d/console.log" | sed "s/^/boot check $n: /" || true
+	if ! grep -aq 'PODOS-BOOT-OK' "$d/console.log"; then
+		echo "boot check $target: fail: $n: exit $rc after $(($(date +%s) - s)) s; the last console lines:" >&2
+		tail -n 30 "$d/console.log" >&2
+		exit 1
+	fi
+	echo "boot check $target: $n: pass in $(($(date +%s) - s)) s"
+}
+
+# kill_stub PIDFILE: when the guest says that its program runs, wait two
+# seconds and end the stub that has used the most CPU time, as the OOM killer
+# of the host does.
+kill_stub() {
+	local uml p
+	for _ in $(seq 600); do
+		grep -aq 'reap: started' "$1/console.log" 2>/dev/null && break
+		sleep 0.1
+	done
+	sleep 2
+	uml="$(cat "$1/uml/mode/pid" 2>/dev/null)" || return 0
+	p="$(ps -o pid= --ppid "$uml" --sort=-time | head -n 1)"
+	[ -z "$p" ] || kill -9 "$p"
+}
+
+# host_free: um_host_free= (patch 0070). The guest fills its page cache; then
+# the /proc/meminfo that the kernel sees says that the host is short, in the
+# plain way and as lxcfs prints it over the limit of a container (T-102). The
+# memory file must shrink each time.
+host_free() {
+	local d="$dir/hostfree" v uml fd a b i
+	unshare --map-root-user -m true 2>/dev/null || {
+		[ "${UML_TAP:-}" != require ] || { echo "check.sh: hostfree needs a user namespace" >&2; exit 1; }
+		echo "boot check $target: hostfree: skipped: no user namespace"
+		return 0
+	}
+	for v in "102400" "18446744073709551573" "-43"; do
+		rm -rf "$d" && mkdir -p "$d"
+		truncate -s 400M "$d/disk.img"
+		printf 'MemTotal: 16000000 kB\nMemFree: 9000000 kB\nMemAvailable: 9000000 kB\n' >"$d/meminfo"
+		(
+			for _ in $(seq 400); do [ -e "$d/cached" ] && break; sleep 0.1; done
+			uml="$(cat "$dir/mode-hostfree/uml/mode/pid" 2>/dev/null)"
+			fd=""
+			for i in "/proc/$uml/fd/"*; do
+				case "$(readlink "$i")" in */vm_file-* | *"/#"* | */memfd:uml-physmem*) fd="$i" ;; esac
+			done
+			a="$(stat -L -c %b "$fd")"
+			# In place: the kernel has this file as its /proc/meminfo.
+			printf 'MemTotal: 16000000 kB\nMemFree: 1000 kB\nMemAvailable: %s kB\n' "$v" >"$d/meminfo"
+			b="$a"
+			for i in $(seq 100); do
+				b="$(stat -L -c %b "$fd")"
+				[ $(((a - b) / 2048)) -lt 100 ] || break
+				sleep 0.1
+			done
+			echo "$((a / 2048)) $((b / 2048)) $((i * 100))" >"$d/result"
+			: >"$d/end"
+		) &
+		printf '#!/bin/sh\nmount --bind "%s/meminfo" /proc/meminfo && exec "$@"\n' "$d" >"$d/front.sh"
+		mode_boot hostfree 90 "unshare --map-root-user -m sh $d/front.sh" \
+			"mem=1G um_host_free=1000 ubd0=$d/disk.img $1" "hostfree 300 /dev/ubda $d 60"
+		wait
+		read -r a b i <"$d/result"
+		echo "boot check $target: hostfree: MemAvailable $v kB: the memory file went from $a to $b MiB in $i ms"
+		if [ $((a - b)) -lt 100 ]; then
+			echo "boot check $target: fail: hostfree: the page cache did not go back" >&2
+			exit 1
+		fi
+	done
+	rm -rf "$d"
+}
+
+# mode_checks: all of them. A program with threads whose stub dies ends, and
+# its parent gets the status: no thread stays behind a lock (0061, 0072).
+mode_checks() {
+	local on="seccomp=on ncpus=2"
+	[ "$target" != uml ] || on=""
+	# ptrace mode: the timer must stop a busy program.
+	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
+	mkdir -p "$dir/mode-stubkill" && : >"$dir/mode-stubkill/console.log"
+	(sleep 1; kill_stub "$dir/mode-stubkill") &
+	mode_boot stubkill 120 "" "$on" "reap 60 threads 600 8" "threads 3 4"
+	wait
+	host_free "$on"
+	[ "$target" != uml ] || return 0
+	mode_boot one-cpu 90 "" "seccomp=on ncpus=1" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
+	# The stub has no FD above 3 without hostdev= (a host with ulimit -n 256).
+	mode_boot few-files 60 "prlimit --nofile=256" "$on" "threads 3 8"
+	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8" "threads 5 8"
+}
