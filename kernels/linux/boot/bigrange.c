@@ -3,9 +3,11 @@
 // private memory does not hold up the machine. The host does the work there. When
 // the kernel gave it the whole range in one call, its CPU took no interrupt until
 // the end, and a CPU that changed a mapping of the same program waited too
-// (patch inproc/0130). One thread sleeps 1 ms again and again on the CPU of the
-// request, another one maps and unmaps a page on the next CPU. Neither may wait
-// for more than a third of the request, or 100 ms on a fast host.
+// (patch inproc/0130). On each of two CPUs a thread sleeps 1 ms again and again.
+// None may sleep for more than a third of the request, or 100 ms on a fast host. A
+// third thread, on the CPU beside that of the request, maps and unmaps a page.
+// Its longest wait is only printed: it sleeps on the lock of the address space,
+// as it does on a native kernel, and its CPU is free.
 // MADV_POPULATE_WRITE must not take much longer than MAP_POPULATE: it once took
 // each page over into the memory of the guest (patch inproc/0133).
 //
@@ -25,7 +27,7 @@
 #include "kcheck.h"
 
 #define SIZE (384L << 20)
-static volatile long worst[2];
+static volatile long worst[3];	// the sleepers on CPU 0 and 1, the thread that maps
 static volatile int stop;
 
 static long usec(void)
@@ -49,11 +51,11 @@ static void *waiter(void *arg)
 {
 	long i = (long)arg;
 
-	stay_on((int)i);
+	stay_on(i > 0);
 	while (!stop) {
 		long t = usec();
 
-		if (i) {
+		if (i == 2) {
 			char *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 
 			if (p == MAP_FAILED)
@@ -73,21 +75,21 @@ static void *waiter(void *arg)
 static int child(void)
 {
 	static const char *const name[] = {"MAP_POPULATE", "MADV_DONTNEED", "MADV_POPULATE_WRITE", "MADV_DONTNEED", "mlock", "munmap"};
-	pthread_t t[2];
+	pthread_t t[3];
 	char *p = NULL;
 	long first = 0;
 	int bad = 0;
 
 	alarm(120);
 	stay_on(0);
-	for (long i = 0; i < 2; i++)
+	for (long i = 0; i < 3; i++)
 		if (pthread_create(&t[i], NULL, waiter, (void *)i))
 			return 1;
 	for (int i = 0; i < 6; i++) {
 		long took, most, r = 0;
 
 		usleep(20000);
-		worst[0] = worst[1] = 0;
+		worst[0] = worst[1] = worst[2] = 0;
 		took = usec();
 		if (i == 0)
 			r = (p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0)) == MAP_FAILED;
@@ -97,8 +99,8 @@ static int child(void)
 		took = usec() - took;
 		usleep(20000);	// both have come back from a wait
 		most = worst[0] > worst[1] ? worst[0] : worst[1];
-		printf("podos-boot: bigrange: %s of 384 MiB: %ld ms; the longest wait on this CPU %ld us, on the other one %ld us\n",
-		       name[i], took / 1000, worst[0], worst[1]);
+		printf("podos-boot: bigrange: %s of 384 MiB: %ld ms; the longest sleep of 1 ms on this CPU %ld us, on the other one %ld us; a new page %ld us\n",
+		       name[i], took / 1000, worst[0], worst[1], worst[2]);
 		if (r || (most > 100000 && most > took / 3)) {
 			printf("podos-boot: bigrange: fail: %s\n", r ? "the call" : "the whole request was one call of the host");
 			bad = 1;
@@ -112,8 +114,8 @@ static int child(void)
 		}
 	}
 	stop = 1;
-	pthread_join(t[0], NULL);
-	pthread_join(t[1], NULL);
+	for (int i = 0; i < 3; i++)
+		pthread_join(t[i], NULL);
 	return bad;
 }
 
