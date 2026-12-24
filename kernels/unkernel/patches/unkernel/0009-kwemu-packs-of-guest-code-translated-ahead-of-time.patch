@@ -5,7 +5,7 @@ Subject: [PATCH] kwemu: packs of guest code translated ahead of time
  (-Dkwemu-pack)
 
 A pack is a wasm module that the host gives to the kernel: guest functions
-that an offline translator (web/aot of podos) made from the ELF files of an
+that an offline translator (aot of PodUtils/bunix) made from the ELF files of an
 image. kwemu finds them by the hash of each 4 KiB code page, so a page with
 other bytes never runs code of a pack. The code uses the data TLB of kwemu
 and leaves with exact registers at each system call, fault, interrupt and
@@ -496,7 +496,7 @@ index 0000000..bb10481
 +const redo_n = 256;
 +const known_n = 4096;
 +/// Bytes from the state to the read TLB: the write TLB follows it. The pack
-+/// compiler has the same number (web/aot/a64aot/abi.py).
++/// compiler has the same number (aot/a64aot/abi.py of PodUtils/bunix).
 +pub const tlb_at = 0x40000;
 +
 +/// An indirect-branch target. An empty slot holds a pc of another slot.
@@ -571,7 +571,7 @@ index 0000000..bb10481
 +const Desc = extern struct { abi: u32, enter: u32, fill: u32, find: u32, generic: u32, fp: u32, on: u32, counters: u32, text: u32 };
 +
 +/// All that a pack has built in, from the real layout. The pack compiler
-+/// writes the same text from its own numbers (web/aot/a64aot/abi.py). Raise
++/// writes the same text from its own numbers (aot/a64aot/abi.py of PodUtils/bunix). Raise
 +/// the number after `helpers` or `calls` when their meaning changes: the
 +/// arguments and results of the helpers above, or the rules for nested
 +/// guest calls at the top of this file.
@@ -604,7 +604,7 @@ index 0000000..bb10481
 +/// Returns 1 if the host has packs. It puts its entry function into `enter`.
 +/// A host whose packs come later returns 0, and sets `State.on` to 3 then,
 +/// while the kernel waits in the host.
-+/// 2: it has none, and wants to see all lookups: a profile for web/aot.
++/// 2: it has none, and wants to see all lookups: a profile for aot/ of PodUtils/bunix.
 +extern "unkernel" fn kw_host_pack_init(d: *const Desc) u32;
 +/// Page id | page number in the image << 32 for a page hash, or maxInt.
 +extern "unkernel" fn kw_host_pack_page(h0: u64, h1: u64) u64;

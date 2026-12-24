@@ -215,7 +215,7 @@ index 0000000..16a1de0
 +// Host side of kwemu's packs (src/emu/pack.zig): guest functions that were
 +// translated to wasm ahead of time. A pack is one wasm module. Its custom
 +// section "kwemu.about" (JSON, PackAbout) says for which kernels it is, and
-+// "kwemu.pack" is its index (web/aot/a64aot/module.py of podos).
++// "kwemu.pack" is its index (aot/a64aot/module.py of PodUtils/bunix).
 +//
 +// kwemu asks three questions (module "unkernel"):
 +//
