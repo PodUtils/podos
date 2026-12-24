@@ -40,7 +40,7 @@ for round in 1 2 3; do
 	env TMPDIR="$d/tmp" timeout -k 10 180 "$image" mem=256M "$@" "${small[@]}" "ubd0=$d/cow.img,$d/base.img" "podoscow=$round" \
 		initrd="$d/init.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid="cow$round" panic=-1 </dev/null >"$d/console$round.log" 2>&1 || rc=$?
 	if ! grep -aq 'PODOS-COW-OK' "$d/console$round.log" || [ "$rc" != 0 ]; then
-		grep -a 'podos-cow' "$d/console$round.log" | head -n 10 >&2 || true
+		grep -a 'podos-cow' "$d/console$round.log" | sed -n 1,10p >&2 || true
 		tail -n 12 "$d/console$round.log" | cut -c1-200 >&2
 		fail "boot $round: exit $rc"
 	fi

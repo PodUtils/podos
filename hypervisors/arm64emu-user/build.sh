@@ -96,7 +96,7 @@ git -C "$src" archive --prefix="arm64emu-user-$A64_VERSION/" "$A64_COMMIT" | xz 
 	# clang resource directory with compiler-rt), SRC the tree.
 	echo "build-flags: make arm64chroot CC='$cc' CFLAGS='$cflags' LDFLAGS='$ldflags' (the Makefile appends its own CFLAGS and -lm -lpthread); SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 	(cd "$here" && sha256sum pin.env build.sh)
-	"$llvm/bin/clang" --version | head -1
+	"$llvm/bin/clang" --version | sed -n 1p
 	cat "$sr/.podos-sums"; echo " (musl-dev, linux-libc-dev)"
 	echo "compiler-rt: $(cat "$rd/.podos-inputs")"
 	(cd "$rd/lib" && sha256sum -- */*)

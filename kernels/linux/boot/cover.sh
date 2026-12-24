@@ -30,9 +30,10 @@ pool_watch() {
 
 # pool_check CONSOLE OUT MODE: after a burst of forks, the stubs that live
 # (not zombies) are at most the guest processes with memory, one lazy MM
-# for each CPU and the stub pool (8 in seccomp mode, patch 0020).
+# for each CPU and the stub pool (8 in seccomp mode, patch 0020), and no
+# stub keeps the many mappings of a process that ended.
 pool_check() {
-	local con="$1" out="$2" md="$3" line live ncpus pool=0 n z maps b
+	local con="$1" out="$2" md="$3" line live ncpus pool=0 n z maps b big
 	line="$({ grep -a 'podos-boot: forkburst:' "$con" || true; } | tail -n 1)"
 	[ -n "$line" ] || return 0
 	live="$(echo "$line" | sed -n 's/.* live \([0-9]*\) ncpus \([0-9]*\);.*/\1/p')"
@@ -47,6 +48,13 @@ pool_check() {
 	echo "boot check $target: forkburst: $n stubs after 64 forks and exits ($z zombies), bound $b ($live processes, $ncpus CPUs, pool $pool, margin 4); memory-file mappings of the stubs: $maps"
 	if [ -z "$live" ] || [ "$n" = 0 ] || [ "$n" -gt "$b" ]; then
 		echo "boot check $target: fail: forkburst: $n stubs live, more than the bound or none" >&2
+		exit 1
+	fi
+	# The last process had 1200 mappings. Its stub is in the pool, where a stub
+	# keeps at most 256 mappings of the MM that it served (patch 0111).
+	big="$(awk '$2 != "Z" && $3 > 300' "$out" | wc -l)"
+	if [ "$md" != ptrace ] && [ "$big" -gt 0 ]; then
+		echo "boot check $target: fail: forkburst: $big stubs keep the mappings of a process that ended: $(awk '$2 != "Z" { print $3 }' "$out" | sort -n | tr '\n' ' ')" >&2
 		exit 1
 	fi
 }
@@ -67,7 +75,7 @@ smp4_boot() {
 	rc=$?
 	set -e
 	wait "$w" 2>/dev/null || true
-	rm -rf "$d/uml" "$d/root"
+	rm -rf "${d:?}/uml" "${d:?}/root"
 	grep -a 'podos-boot' "$d/console.log" | sed 's/^/boot check ncpus=4: /' || true
 	if ! grep -aq 'PODOS-BOOT-OK' "$d/console.log" || ! grep -aqF 'UML userspace mode: seccomp, ncpus 4' "$d/console.log"; then
 		echo "boot check $target: fail: ncpus=4: exit $rc; the last console lines:" >&2

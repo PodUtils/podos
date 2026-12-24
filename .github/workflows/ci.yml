@@ -20,13 +20,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # The pinned zig builds /init for six triples (check.sh boot). Its cache
+      # holds the musl of each triple, which takes longer than the check.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/linux/tools/zig
+            ~/.cache/zig
+          key: zig-${{ hashFiles('kernels/toolchain.env') }}
       - name: Tools
+        env:
+          PODOS_WORK: ${{ runner.temp }}/linux
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends shellcheck
+          work="$PODOS_WORK"
+          . kernels/lib.sh
+          ensure_zig "$work/tools"
+          . images/pin.env # after the zig: the images pin another one
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$(fetch "$SHELLCHECK_URL_amd64" "$SHELLCHECK_SHA256_amd64")" "$HOME/.local/bin/shellcheck"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
           rustup show active-toolchain || rustup toolchain install
       - name: Gate
         env:
+          PODOS_WORK: ${{ runner.temp }}/linux
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
