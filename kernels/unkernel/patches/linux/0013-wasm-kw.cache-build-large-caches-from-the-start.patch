@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wasm: kw.cache=build, large caches from the start
+
+A runner of builds (podvm) passes kw.cache=build. Take it again: 24 MiB of
+caches on each CPU, all of it from the start, and none of it lent to the
+page allocator. When that is more than half of the free memory, one line says
+so and the default comes in its place.
+---
+ arch/wasm/include/asm/kw_emu.h |  4 +++-
+ arch/wasm/mm/tlb.c             | 44 ++++++++++++++++++++++++++++++------------
+ 2 files changed, 35 insertions(+), 13 deletions(-)
+
+diff --git a/arch/wasm/include/asm/kw_emu.h b/arch/wasm/include/asm/kw_emu.h
+index 2c51e54..4bf021b 100644
+--- a/arch/wasm/include/asm/kw_emu.h
++++ b/arch/wasm/include/asm/kw_emu.h
+@@ -147,6 +147,8 @@ struct kw_event {
+  */
+ #define KW_CPU_SIZE (9 * 1024 * 1024)
+ #define KW_CPU_SIZE_MAX (24 * 1024 * 1024)
++/* Added to the size of kw_cpu_init: the caches have all of it at once. */
++#define KW_CPU_SIZE_FULL 1
+ 
+ /*
+  * Only the leading fields are public. The rest of the bytes (TLBs,
+@@ -176,7 +178,7 @@ struct kw_cpu {
+  * take all of it, once, when the guest keeps compiling code they have just
+  * dropped. Until then kwemu writes only the first KW_CPU_SIZE bytes and
+  * the last 64 KiB; it takes all at once if that holds no more compiled
+- * code (see cache_size).
++ * code (see cache_size), or if the caller adds KW_CPU_SIZE_FULL to size.
+  *
+  * Lending the reserve: a caller may use the bytes kwemu does not write yet
+  * for something else. It sets cache_hold after kw_cpu_init, while
+diff --git a/arch/wasm/mm/tlb.c b/arch/wasm/mm/tlb.c
+index 2f912f1..72c62d7 100644
+--- a/arch/wasm/mm/tlb.c
++++ b/arch/wasm/mm/tlb.c
+@@ -33,6 +33,8 @@
+ 
+ /* 0 until kw_cpu_alloc_boot() when the command line has no kw.cache=. */
+ unsigned long kw_cpu_size;
++/* KW_CPU_SIZE_FULL: the caches have all of it from the start (kw.cache=build). */
++static unsigned long kw_cache_full __ro_after_init;
+ 
+ /*
+  * kw.cache=MiB: the size of each CPU's struct kw_cpu, from KW_CPU_SIZE to
+@@ -40,22 +42,43 @@ unsigned long kw_cpu_size;
+  * decoded and compiled code start with what KW_CPU_SIZE holds and take
+  * what is beyond it when the guest keeps compiling code they dropped
+  * (kw_cpu_init()); until then the guest has it (kw_cache_lend()).
++ *
++ * kw.cache=build: KW_CPU_SIZE_MAX, and all of it from the start, for a guest
++ * that compiles: nothing is lent, and a small guest gets it too.
+  */
+ static int __init kw_cache_param(char *arg)
+ {
+ 	unsigned long mib;
+ 
++	if (arg && !strcmp(arg, "build")) {
++		kw_cpu_size = KW_CPU_SIZE_MAX;
++		kw_cache_full = KW_CPU_SIZE_FULL;
++		return 0;
++	}
+ 	if (!arg || kstrtoul(arg, 10, &mib) || mib < KW_CPU_SIZE >> 20 ||
+ 	    mib > KW_CPU_SIZE_MAX >> 20) {
+-		pr_warn("kw.cache: ignoring '%s': not a size in MiB from %d to %d\n",
++		pr_warn("kw.cache: ignoring '%s': not build, nor a size in MiB from %d to %d\n",
+ 			arg ?: "", KW_CPU_SIZE >> 20, KW_CPU_SIZE_MAX >> 20);
+ 		return 0;
+ 	}
+ 	kw_cpu_size = mib << 20;
++	kw_cache_full = 0;
+ 	return 0;
+ }
+ early_param("kw.cache", kw_cache_param);
+ 
++/* Whether all CPUs' reserves are at most 1/part of the free memory. */
++static bool __init kw_cache_fits(int part)
++{
++	phys_addr_t free = memblock_phys_mem_size() - memblock_reserved_size();
++	int cpus = 1;
++
++#ifdef CONFIG_SMP
++	cpus = min_t(int, wasm_cpu_count(), nr_cpu_ids);
++#endif
++	return (phys_addr_t)(KW_CPU_SIZE_MAX - KW_CPU_SIZE) * cpus <= free / part;
++}
++
+ /*
+  * Without kw.cache=: KW_CPU_SIZE_MAX, since a CPU that never grows costs
+  * the guest one pageblock (kw_cache_lend()). Only movable pages can use
+@@ -64,15 +87,7 @@ early_param("kw.cache", kw_cache_param);
+  */
+ static unsigned long __init kw_cache_default(void)
+ {
+-	phys_addr_t free = memblock_phys_mem_size() - memblock_reserved_size();
+-	int cpus = 1;
+-
+-#ifdef CONFIG_SMP
+-	cpus = min_t(int, wasm_cpu_count(), nr_cpu_ids);
+-#endif
+-	if ((phys_addr_t)(KW_CPU_SIZE_MAX - KW_CPU_SIZE) * cpus > free / 8)
+-		return KW_CPU_SIZE;
+-	return KW_CPU_SIZE_MAX;
++	return kw_cache_fits(8) ? KW_CPU_SIZE_MAX : KW_CPU_SIZE;
+ }
+ 
+ struct kw_cpu *__init kw_cpu_alloc(void)
+@@ -98,6 +113,11 @@ void __init kw_cpu_alloc_boot(void)
+ {
+ 	struct kw_cpu *cpu;
+ 
++	if (kw_cache_full && !kw_cache_fits(2)) {
++		pr_warn("kw.cache=build: more than half of the memory, not used\n");
++		kw_cpu_size = 0;
++		kw_cache_full = 0;
++	}
+ 	if (!kw_cpu_size)
+ 		kw_cpu_size = kw_cache_default();
+ 	cpu = kw_cpu_alloc();
+@@ -189,7 +209,7 @@ static int __init kw_cpu_setup(void)
+ 	if (kw_abi_version() != KW_ABI_VERSION)
+ 		panic("kwemu ABI version %u, kernel expects %u",
+ 		      kw_abi_version(), KW_ABI_VERSION);
+-	kw_cpu_init(cpu, kw_cpu_size);
++	kw_cpu_init(cpu, kw_cpu_size | kw_cache_full);
+ 	/* Every CPU's caches start alike: with all of it, or able to grow. */
+ 	if (cpu->cache_size < kw_cpu_size)
+ 		kw_cache_lend();
+@@ -209,7 +229,7 @@ void kw_cpu_start(void)
+ {
+ 	struct kw_cpu *cpu = wasm_kw_cpu;
+ 
+-	kw_cpu_init(cpu, kw_cpu_size);
++	kw_cpu_init(cpu, kw_cpu_size | kw_cache_full);
+ 	cpu->cache_hold = !!kw_cache_cma[smp_processor_id()];
+ 	kw_set_isa(cpu, kw_isa_enabled());
+ 	cpu->phys_base = 0;
