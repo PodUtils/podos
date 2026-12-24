@@ -600,7 +600,7 @@ the range. The ranges overlap in each row but the clock: no loss is seen.
 `clock_gettime` costs 0.06 us in each boot of `uml-smp` 7.4 (0.17 to 0.41 us
 in `uml`). With 7.3.7 it costs that, or as much as a system call, by the
 random addresses of the boot (`0054`). Writes of 128 KiB to `ubd` have two
-modes on both kernels, about 0.1 ms and 0.3 to 0.8 ms. The slow mode came more
+modes on both kernels, about 0.1 ms (`uml`: 0.3 ms) and 0.3 to 1.8 ms. The slow mode came more
 often with 7.4 (18 of 69 samples, 8 of 69 with 7.3.7); the cause is not known.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
