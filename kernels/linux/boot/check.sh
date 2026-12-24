@@ -358,6 +358,11 @@ if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
 	exit 1
 fi
 [ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
+# pgtables (nxjump.c) makes the kernel report each count below zero.
+if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/console.log")"; then
+	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
+	exit 1
+fi
 # The self test of patch 0051: a wrong fixup panics, no line means no test.
 if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
 	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2

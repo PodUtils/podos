@@ -51,18 +51,19 @@ stub_fds() {
 #   - with the host clock only (patch 0041 for uml, 0042 for seccomp mode;
 #     T-060): the host [vdso], [vvar] and [vvar_vclock]. Then each stub must
 #     have a [vdso].
-# LOG is the console of the boot. The line of the check starts with $label.
+# A stub with an empty list ended between the look at it and the read of its
+# map: it does not count. LOG is the console of the boot. The line of the check starts with $label.
 host_maps_check() {
 	local md hc hm bad
 	md=seccomp; grep -aq 'UML userspace mode: ptrace' "$1" && md=ptrace
 	hc=0; ! grep -aq "vDSO clock: the host's" "$1" || hc=1
-	bad="$(awk -v hc=$hc -v cur="$(cat "$dir/umlvm.txt")" '{ v = 0; for (i = 3; i <= NF; i++) {
+	bad="$(awk -v hc=$hc -v cur="$(cat "$dir/umlvm.txt")" 'NF > 2 { v = 0; for (i = 3; i <= NF; i++) {
 			if ($i == "[vdso]") v = 1
 			if ($i != cur && $i != "[vsyscall]" && !(hc && $i ~ /^\[(vdso|vvar|vvar_vclock)\]$/)) print "stub " $2 " maps " $i }
 		if (hc && !v) print "stub " $2 " has no [vdso]" }' "$dir/stubmaps.txt" | sort -u)"
 	hm="$(awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^\[/) n[$i]++ } END { for (k in n) { printf "%s%s x%s", s, k, n[k]; s = ", " } }' "$dir/stubmaps.txt")"
 	echo "$label: $md mode: host mappings in the stubs (host clock $hc): ${hm:-none}${bad:+; fault: ${bad//$'\n'/, }}"
-	if [ ! -s "$dir/stubmaps.txt" ] || [ -n "$bad" ]; then
+	if ! awk 'NF > 2 { n = 1 } END { exit !n }' "$dir/stubmaps.txt" || [ -n "$bad" ]; then
 		echo "$label: fail: a stub maps something of the host that is not on the list of host_maps_check, or no stub was found" >&2
 		return 1
 	fi
@@ -97,7 +98,8 @@ uml_maps_check() {
 }
 
 # noperso_boots N: N short boots where the host refuses personality(), as a
-# container does (noperso.c). The stubs then have random addresses. In each
+# container does (noperso.c). "badexec" (nxjump.c) also gives the pool stubs
+# that ran nothing (patch 0055). The stubs then have random addresses. In each
 # boot the kernel must use the host clock, and the stubs must map no start
 # stack: the stub pages are above both (patch 0054). Without the patch about
 # half of the boots fail.
@@ -105,7 +107,7 @@ noperso_boots() {
 	local d="$dir/noperso" k w l="boot check $target: noperso" words=()
 	rm -rf "$d" && mkdir -p "$d/root" "$d/tmp"
 	"$zig" cc -target x86_64-linux-musl -static -Os -o "$d/noperso" "$here/noperso.c"
-	cp "$dir/root/init" "$d/root/init" && printf '%s\n' "hostvdso 0" "idle 1300" >"$d/root/checks"
+	cp "$dir/root/init" "$d/root/init" && printf '%s\n' "hostvdso 0" "badexec 3000" >"$d/root/checks"
 	(cd "$d/root" && printf 'checks\ninit\n' | cpio -o -H newc --quiet) >"$d/init.cpio"
 	[ "$target" = uml ] || words=(ncpus=2 seccomp=on)
 	for k in $(seq "$1"); do
