@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 120 entries: 18 open, 24 partial, 0 blocked, 78 done.
+`TODO/INDEX.md` holds 122 entries: 17 open, 24 partial, 0 blocked, 81 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -10,8 +10,10 @@ the current state only; git keeps the history.
 
 * The owner stopped all code work on 2026-12-24. `docs/HANDOFF.md`, "Work
   stopped on 2026-12-24", has each branch, its proof and what is open. The
-  entries T-120 to T-134, T-150 to T-163 and T-167 to T-169 are on those
-  branches only.
+  security fixes are in `main`: T-169 since `747dc03` (patches
+  `linux-7.4/0100` to `0103`), and T-116 since `44dae7a` (`0003` to `0043`;
+  `pvm-host` keeps `HOLD=` for the open points). B needs no patch:
+  `uml-inproc` has no gap for the upper page tables by reading only.
 * `kernels/` builds every kernel target (the unkernel bundle, `pvm-guest`,
   five `tcg-*`, `pvm-host`, `native-*`, `uml`, `uml-smp`,
   `uml-smp-bbr3`, LKL). `images/` builds `agent-box`, `agent-box-dev`
@@ -125,21 +127,15 @@ each sibling issue addressed to podos, with its state.
     before init.
 39. T-116 (P1, M1): PVM: a guest can take the host down, and fixes of virt-pvm
     are missing.
-40. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
-    the kernel.
-41. T-140 (P1, M1, partial): A discard sends the same free area again for each
+40. T-140 (P1, M1, partial): A discard sends the same free area again for each
     deleted file.
-42. T-141 (P1, M1, partial): hostfs lets the guest leave hostfs=DIR, and has
+41. T-141 (P1, M1, partial): hostfs lets the guest leave hostfs=DIR, and has
     no attributes (GitHub #77).
 
 New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
-1. May the work go on, and who does the parts that the assistants refuse? The
-   safeguards of the assistants stopped the work on T-169 and on PVM. The other
-   assistant wrote the kernel fixes, but refused the regression test
-   `boot/refill_upper.c`.
 2. Part of the fault of hostfs (#77) is, by reading, in the code of Linux
    itself. The ruling of 2026-11-25 says: no upstream issues. Does the security
    team of Linux get a report before our advisory?

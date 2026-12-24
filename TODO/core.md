@@ -8304,7 +8304,7 @@ LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -8350,9 +8350,9 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 ```
 
-## Second review, 2026-12-24
+## Correction
 
-An independent review of the whole series found these faults. Each has a patch,
+2026-12-24. An independent review of the whole series found these faults. Each has a patch,
 in the build after `549de14`:
 
 * `0038`: a guest PCID could set the mode bit of the host PCID.
@@ -8362,7 +8362,7 @@ in the build after `549de14`:
 * `0043`: outside of PVM the vmalloc area had a wrong size after KASLR.
   `vmalloc_check()` in `boot/feat.c` tests it.
 
-Open, so `pvm-host` keeps its `HOLD`:
+`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for these open points:
 
 * The PVCS of a running vCPU while its memory slot changes (`PVM-SECURITY.md`).
 * `handle_hc_load_pagetables()` changes the paging mode before it refuses a bad
@@ -8378,7 +8378,7 @@ Open, so `pvm-host` keeps its `HOLD`:
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8408,6 +8408,10 @@ old boot check loaded no BPF program that the JIT compiles.
 gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
 ```
 
+## Done
+
+2026-12-24. Patch `0090` is in `main` since `a56505b`. Run 51549596301 passed for `tcg-riscv64` and every other job.
+
 # T-118: pvm-guest: a BPF program with a per-CPU map panics the guest
 
 **Source:** The nested PVM check with a new test of the BPF JIT, 2026-12-24
@@ -8415,7 +8419,7 @@ gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=fals
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8444,6 +8448,10 @@ TCG or KVM does not move, so its own boot check passes.
 ```sh
 gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 ```
+
+## Done
+
+2026-12-24. `pvm-74/0030` and `0031` are in `main` since `a56505b`. Run 51549596301 passed for `pvm-guest` and `pvm-nested`.
 
 # T-140: A discard sends the same free area again for each deleted file
 
@@ -8663,3 +8671,73 @@ write to `rw/` of the seed (`vm/SEED.md`).
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
 ```
+
+# T-169: uml, uml-smp, uml-smp-bbr3: a program keeps access to memory that it gave back
+
+**Source:** The review of the sync for the `uml-inproc` huge-page fault, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** L
+**Status:** done
+
+## Problem
+
+A program of a UML guest keeps access to memory that it gave back. While a
+second thread uses the range, a new page table at the PMD, PUD or P4D level
+lost the mark of its entry in `arch/um`, and the sync at the host unmapped
+nothing. The guest gives the pages to other programs, and the first program
+can still read and change them. A flush of a whole MM marked only the ranges
+of surviving VMAs.
+
+By reading only, the code is mainline Linux `arch/um`, not a podos change.
+Other User-Mode Linux builds with `CONFIG_PT_RECLAIM=y` have the same logic.
+An upstream build was not tested. The released Linux 7.3.7 kernels keep the
+fault until the next release.
+
+## Premise
+
+The second review of the sync for the `uml-inproc` huge-page fault found the
+upper levels and the flush range (the security handoff review of 0100). Patch `0100` closed
+the lowest level; `0101` to `0103` close the upper levels, the flush and the
+PMD lock for a fault. The boot checks are `refill`, `upper` and `low`
+(`kernels/linux/boot/refill.c`, `refill_upper.c`).
+
+## Approach
+
+1. Patch `linux-7.4/0100`: `pmd_populate()` passes the mark of its PMD to the
+   empty entries of the new table; `um_tlb_sync()` takes the mark of an upper
+   entry for its whole range.
+2. Patch `0101`: `pud_populate()` and `p4d_populate()` pass the mark of the
+   old entry to the new table.
+3. Patch `0102`: `flush_tlb_mm()` marks all user addresses.
+4. Patch `0103`: the fault handler reads the PMD under its lock; a build guard
+   refuses unexpected page-table moves.
+5. The checks `refill`, `upper 5` and `low 5` run in the UML boot check.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot   # refill, upper and low: 0 bad rounds
+```
+
+## Correction
+
+2026-12-24. Shown on a lease with a UML build of Linux 7.4 and the patches:
+with `0101` disabled and `0102` reversed, the boot check failed in `upper`
+(1 round, 1 bad round at the 1 GiB boundary) and printed `PODOS-BOOT-FAIL`.
+With `0100` to `0103` it passed (`upper`: 20 rounds, 0 bad; `low`: 1144
+rounds, 0 bad; `PODOS-BOOT-OK`). `low` passes with `0102` reversed on this
+configuration because `tlb_end_vma()` marks the range of the removed VMA
+before `tlb_finish_mmu()`; `0102` stays as a guard for a full flush of a
+detached address.
+
+## Done
+
+2026-12-24. Merged in `747dc03`. Patches `linux-7.4/0100` to `0103` are on
+`main`, with the checks `refill`, `upper` and `low`. Run 51596361011 passed for
+`uml`, `uml-smp` and `uml-smp-bbr3`. Bench `fork_exec` in that run against run
+51557617841 (4 host CPUs): `uml` 1.75 ms against 1.64 ms, `uml-smp` 0.417 ms
+against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
+operations of the first two were also slower in that run; this comparison does
+not isolate a regression. Red and green boot logs are from lease-3 of that day.

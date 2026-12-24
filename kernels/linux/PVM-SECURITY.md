@@ -23,6 +23,10 @@ guest on it that you do not trust. T-116 lists the other open faults.
 | The PVCS page of a running vCPU while a memory slot changes | Open. A second review on 2026-12-24 read `pvm_vcpu_run()`: its last writes to the PVCS and to the dirty log use the slot with no lock of their own. It is not shown that the slot always outlives them, and no fault was seen. | Read in the source. A test must move and delete the slot of the PVCS while two vCPUs run. |
 | L1D flush before the guest entry | Open. VMX has one for L1TF. `kvm_pvm` has none. | Read in `arch/x86/kvm/pvm/`. |
 | Host `WARNING` from a guest that never enters PVM mode | Seen on the cocoonstack 6.12.33 host kernel only. The 7.3.6 `pvm-730` host kernel reset the same guest with no warning and no taint. | A SeaBIOS guest under QEMU left `kvm_pvm: Inject event in non-PVM mode` and a `WARNING` in `__kvm_gpc_refresh` (taint 512). With `panic_on_warn=1` this is a host crash. |
+| `handle_hc_load_pagetables()` sets `arch.cr4` before it refuses a bad CR3 | Open. | Read in `pvm.c` on 2026-12-24. A test needs a guest with 5-level paging and an illegal PGD. |
+| `SYSRET` on the full entry does not compare CS and SS of the frame | Open. | Read in `entry_64_switcher.S` on 2026-12-24. A test needs a 32-bit guest. |
+| `STAR` accepts a CS whose DS becomes 0 | Open. | Read in `pvm.c` on 2026-12-24. A test writes `STAR` through `/dev/cpu/0/msr`. |
+| The result of the `TSC_AUX` and CPUID faulting MSR writes is lost | Open. | Read in `pvm.c` on 2026-12-24. A CPUID-faulting test needs a host that advertises the feature. |
 
 ## The port to Linux 7.4
 

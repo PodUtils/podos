@@ -49,9 +49,10 @@ the kept access is shown and the step to another program is not. No option avoid
 it. In `uml-inproc` the setting on the release page closes the case of shared
 memory only.
 
-Use one guest for one trust domain, also with `uml`. No released kernel has the
-fix, and `main` does not have it yet (`docs/HANDOFF.md`, T-169). We know of no way
-from this fault alone to the host.
+Use one guest for one trust domain, also with `uml`. `main` has the fix of
+T-169 since `747dc03` (patches `linux-7.4/0100` to `0103`). The released
+kernels keep the fault until the next release. We know of no way from this
+fault alone to the host.
 
 ### Released UML kernels: a guest leaves the shared directory (hostfs)
 
