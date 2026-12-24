@@ -53,6 +53,9 @@ Reproducer: kernels/linux/build.sh uml-smp all. The tlbsmp check of the
 boot check (kernels/linux/boot/tlbsmp.c) runs a writer thread on UML
 CPU 1 and THP collapses, compactions, forks and frees on CPU 0. Without
 this patch it counts lost writes (8,158 in the first run of 10 s).
+
+Linux 7.4: The two futex operations are those of mainline (4099191a6724), which has
+all of patch 0038 for 7.3.7. maybe_map_end() is in their one way out.
 ---
  arch/um/include/asm/mmu.h          |   8 +++
  arch/um/include/asm/tlbflush.h     |  18 +++++

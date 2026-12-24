@@ -49,6 +49,9 @@ the host vDSO are readable), and each stub must map [vdso] and no
 50 ns. With UML_EXTRA=vdso_hostclock=off the kernel log says "vDSO
 clock: system call", the stubs map no host page, and clock_gettime
 costs as much as clock_gettime_syscall.
+
+Linux 7.4: init_vdso() has a branch for CONFIG_MMU=n in 7.4. The vvar pages below the
+vDSO need the page tables, so vma.c now stops the build without CONFIG_MMU.
 ---
  arch/um/include/asm/processor-generic.h |  3 +-
  arch/um/include/asm/vdso/arch_data.h    | 16 +++++++

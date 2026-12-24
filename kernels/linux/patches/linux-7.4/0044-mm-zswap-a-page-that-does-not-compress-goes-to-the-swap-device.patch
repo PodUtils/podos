@@ -24,6 +24,9 @@ pages random words, in a cgroup with memory.max 64 MiB and a swap ubd.
 Without the patch: "zswpout 32440, zswpwb 6472, ... oom_kill 1". With
 it: "pswpout 41093, zswpout 41089, ... peak 64 MiB, oom_kill 0; each
 word read back", 5 of 5 runs.
+
+Linux 7.4: The code around the change reads the zswap pool by its index in 7.4. The
+change is the same.
 ---
  mm/zswap.c | 24 ++++++++----------------
  1 file changed, 8 insertions(+), 16 deletions(-)

@@ -101,6 +101,9 @@ memory file of the first boot, and the pairing must be "on" for as many
 CPUs as in the first boot. Without this patch 9 of 11 stubs mapped the
 old memory file, and the second boot said "UML CPU pinning: off". With "UML_EXTRA=seccomp=off ncpus=1" the check runs
 uml-smp in ptrace mode, and no stub may map [vdso], [vvar] or [stack].
+
+Linux 7.4: main() became main() and os_exit() in 7.4 (2f88f5689): os_pair_restore()
+is in os_exit(), before the new start of the kernel.
 ---
  arch/um/include/shared/os.h             |   6 +
  arch/um/include/shared/skas/skas.h      |   1 +

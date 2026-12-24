@@ -17,6 +17,8 @@ the code after handle_mm_fault() does. A huge PMD is read as one PTE
 (patch 0030).
 
 Reproducer: as for 0027 (the maplimit check of the boot check).
+
+Linux 7.4: handle_page_fault() moved from trap.c to trap-mmu.c.
 ---
  arch/um/kernel/trap-mmu.c | 38 +++++++++++++++++++++++++++++++++++++-
  1 file changed, 37 insertions(+), 1 deletion(-)

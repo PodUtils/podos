@@ -24,6 +24,10 @@ pmd_same() ignores _PAGE_NEEDSYNC.
 Reproducer: kernels/linux/build.sh uml-smp all and uml all with
 CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y (uml.config). The bench line "thp
 always" shows the mode; first_touch_64m and fork_wait_64m drop.
+
+Linux 7.4: handle_page_fault() moved from trap.c to trap-mmu.c, and the two futex
+operations of mainline (4099191a6724) take the page from maybe_map(). The
+exec permission of a huge page comes from _PAGE_EXEC, as for a small page.
 ---
  arch/um/include/asm/pgtable.h | 117 +++++++++++++++++++++++++++++++++++++++++-
  arch/um/kernel/skas/uaccess.c |  75 +++++++++++++++++++--------

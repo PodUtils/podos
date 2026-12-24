@@ -37,6 +37,8 @@ vm.max_map_count at 65530. The maplimit check of the boot check writes
 to 69626 scattered pages twice. Without the patch the child process gets
 SIGSEGV after about 65520 writes (uml-smp and uml); with it the check
 passes.
+
+Linux 7.4: handle_page_fault() moved from trap.c to trap-mmu.c.
 ---
  arch/um/kernel/trap-mmu.c       | 26 +++++++++++++++++++++
  arch/um/os-Linux/skas/process.c | 52 +++++++++++++++++++++++++++++++++++++----

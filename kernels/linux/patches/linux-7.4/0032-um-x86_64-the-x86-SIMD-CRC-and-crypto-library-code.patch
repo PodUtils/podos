@@ -4,9 +4,7 @@ Subject: [PATCH] um: x86_64: the x86 SIMD CRC and crypto library code
 "depends on !UML" and an unset CONFIG_X86 kept crc32c (SSE4.2 and
 PCLMULQDQ), crc-t10dif, crc64, sha1, sha256, sha512, chacha, poly1305
 and blake2s generic on UML. Now x86_64 UML builds the x86 code of
-lib/crc and lib/crypto. cpu_has_xfeatures() answers from the CPU flags
-that UML read from the host: the host lists a feature only when it
-enabled its state component. poly1305 uses AVX2, not AVX-512 (UML does
+lib/crc and lib/crypto. poly1305 uses AVX2, not AVX-512 (UML does
 not know the host CPU model), and sha256 does not use the Zhaoxin PHE
 code (UML does not know the CPU family); the PHE function is
 __maybe_unused on UML.
@@ -30,29 +28,35 @@ disables preemption for each model.
 Reproducer: kernels/linux/build.sh uml-smp all. The ext4rw check of the
 boot check writes an ext4 file system (metadata_csum) that the host
 made with mkfs.ext4, and e2fsck of the host must find no fault in it.
+
+Linux 7.4: The x86 code of lib/crypto and lib/crc does not call cpu_has_xfeatures()
+in 7.4, and UML itself checks XCR0 before it takes an AVX flag of the host
+(19c5d9080), so asm/fpu/xstate.h of this patch is gone. libgf128hash moved
+in lib/crypto/Makefile. The AES code stays generic on UML, as in 7.3.
 ---
- arch/um/include/asm/fpu/api.h | 12 +++++++++--
+ arch/um/include/asm/fpu/api.h | 13 +++++++++--
  lib/crc/Kconfig               |  5 ++++-
  lib/crc/Makefile              | 18 ++++++++++------
  lib/crypto/Kconfig            | 18 ++++++++++------
  lib/crypto/Makefile           | 50 +++++++++++++++++++++++--------------------
  lib/crypto/x86/poly1305.h     |  5 +++++
  lib/crypto/x86/sha256.h       |  6 ++++--
- 7 files changed, 73 insertions(+), 41 deletions(-)
+ 7 files changed, 74 insertions(+), 41 deletions(-)
 
 diff --git a/arch/um/include/asm/fpu/api.h b/arch/um/include/asm/fpu/api.h
-index 3abf67c..b27053e 100644
+index 3abf67c..1447dd2 100644
 --- a/arch/um/include/asm/fpu/api.h
 +++ b/arch/um/include/asm/fpu/api.h
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,8 @@
  #define _ASM_UM_FPU_API_H
  
  #include <linux/types.h>
 +#include <linux/preempt.h>
++#include <asm/cpufeature.h>
  
  /* Copyright (c) 2020 Cambridge Greys Ltd
   * Copyright (c) 2020 Red Hat Inc.
-@@ -10,8 +11,15 @@
+@@ -10,8 +12,15 @@
   * of x86 optimized copy, xor, etc routines into the
   * UML code tree. */
  
