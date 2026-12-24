@@ -5,6 +5,7 @@
 //
 //   hi.procs=N    start processes that sleep, until there are N or the kernel
 //                 refuses one. At least 50 must run, and all of them must end
+//   hi.rounds=N   do hi.procs= N times: each round meets the limit again
 //   hi.threads=N  the same with threads: processes of 8 threads that all work
 //                 for two seconds, up to N threads
 //   hi.spread=S   one busy process for each CPU, two times S seconds. It prints
@@ -258,7 +259,7 @@ int main(int argc, char **argv)
 	show("/sys/devices/system/cpu/online", "cpus");
 	show("/proc/sys/kernel/threads-max", "threads-max");
 	bad = crowd();
-	if (word("hi.procs="))
+	for (long i = 0; word("hi.procs=") && (!i || i < word("hi.rounds=")); i++)
 		bad += procs(word("hi.procs="));
 	if (word("hi.threads="))
 		bad += threads(word("hi.threads="));

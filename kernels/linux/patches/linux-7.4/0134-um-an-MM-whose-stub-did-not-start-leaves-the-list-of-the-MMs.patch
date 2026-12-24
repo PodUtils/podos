@@ -1,0 +1,45 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: an MM whose stub did not start leaves the list of the MMs
+
+init_new_context() puts the MM on mm_list, then starts its stub. When the host
+refuses the process (RLIMIT_NPROC, pids.max, or no memory), the fork fails and
+the MM is freed, but it stayed on the list. The next MM in the same memory was
+put on the list again, which made a loop of it. Then a walk over the list did not
+end, or it read a pid from freed memory: kill_off_stubs() sends SIGKILL to that
+pid of the host. A guest at the limit of processes stood still, or ended with
+the code of a panic after "reboot: Power down".
+
+The MM now leaves the list before its memory goes. start_userspace() also gives
+back the temporary stack of a stub that did not start.
+
+Linux 7.4 has this fault.
+
+Reproducer: kernels/linux/boot/hostrows.sh uml-smp IMAGE WORKDIR ZIG hidden-limit
+---
+
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 5f599bd..2b2a4fe 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -273,6 +273,9 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	return 0;
+ 
+  out_free:
++	/* The caller frees the MM, and calls no destroy_context() */
++	scoped_guard(spinlock_irqsave, &mm_list_lock)
++		list_del(&mm->context.list);
+ 	free_pages(new_id->stack, ilog2(STUB_DATA_PAGES));
+  out:
+ 	return ret;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 15d01f5..7a0081a 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -909,6 +820,7 @@ int start_userspace(struct mm_id *mm_id)
+ 		err = -errno;
+ 		printk(UM_KERN_ERR "%s : clone failed, errno = %d\n",
+ 		       __func__, errno);
++		munmap(stack, UM_KERN_PAGE_SIZE);
+ 		goto out_close;
+ 	}
+ 

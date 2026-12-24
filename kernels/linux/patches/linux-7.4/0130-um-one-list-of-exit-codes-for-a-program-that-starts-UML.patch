@@ -38,7 +38,7 @@ index 0000000..0856b23
 +
 +#endif
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 15d01f5..78bd4a0 100644
+index 15d01f5..7a0081a 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -22,6 +22,7 @@
@@ -49,7 +49,7 @@ index 15d01f5..78bd4a0 100644
  #include <init.h>
  #include <kern_util.h>
  #include <mem.h>
-@@ -1442,6 +1353,8 @@ __uml_setup("noreboot", noreboot_cmd_param,
+@@ -1442,6 +1354,8 @@ __uml_setup("noreboot", noreboot_cmd_param,
  
  void reboot_skas(void)
  {

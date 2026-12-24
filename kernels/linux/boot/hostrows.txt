@@ -37,6 +37,7 @@ panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11 | end:11
 pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
 nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
+hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | ok | ok | ok | ok
 nproc-20       | --user own | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
 cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
 cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | - | -

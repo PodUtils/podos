@@ -9,7 +9,7 @@ Reproducer: kernels/linux/boot/hostrows.sh uml-smp IMAGE WORKDIR ZIG cpus-8-quot
 ---
 
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 15d01f5..78bd4a0 100644
+index 15d01f5..7a0081a 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -620,85 +623,6 @@ void os_pair_restore(void)
