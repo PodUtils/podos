@@ -10213,17 +10213,46 @@ which Kbuild makes `modules.builtin` (733 lines) too. So one block of data in th
 kernel is enough for both files. Today the link leaves this section out of the
 program.
 
+Read in Linux 7.4: the linker script gives `.modinfo` the type `INFO`
+(`MODINFO` in `vmlinux.lds.h`), so it is in the file `vmlinux.unstripped` and not in
+the memory of the kernel. `scripts/Makefile.vmlinux` makes `modules.builtin.modinfo`
+from that section, makes `modules.builtin` from this file with `tr` and `sed`, and
+then takes the section out of `vmlinux` (`remove-section-y := .modinfo`). A UML
+kernel can read its own program at each time: `/proc/self/exe` of the host.
+
 ## Approach
 
-1. A patch for the UML targets keeps `.modinfo` in the read-only data and shows it
-   as `/sys/kernel/modules.builtin.modinfo`. It costs 175 kB.
-2. `vm-seed boot` writes both files from it and calls `depmod`, when they differ.
-3. `modules/` goes out of the seed, `EXTRA_DIST` out of the UML targets, and the
-   line on `modules/` out of `vm/README.md`.
+The owner of the UML patches takes steps 1 to 3, in this order. Nothing in `vm/`
+must change before step 4.
+
+1. `scripts/Makefile.vmlinux`: for `ARCH=um`, `remove-section-y` keeps `.modinfo`. The
+   program gets 175 kB longer, and the kernel takes no more memory. Look that no
+   later step of `kernels/linux/build.sh` strips it, and that two builds still give
+   the same bytes.
+2. A small driver in `arch/um/`: at the start it opens `/proc/self/exe` with
+   `os_open_file()`, finds the section by the ELF section headers, and keeps the
+   descriptor, the offset and the size. A program with no such section gives one
+   line in the kernel log, and no file.
+3. The driver shows the section as `/sys/kernel/modules.builtin.modinfo` (mode 0444, a
+   binary attribute with its size, `os_pread_file()` for each read). `uml-inproc`
+   closes descriptors that it does not know in its host processes: read it in the
+   first process only, or copy it to `vmalloc()` memory at the first open.
+4. `vm-seed boot`: when that file is there, write it to
+   `/lib/modules/RELEASE/modules.builtin.modinfo`, make `modules.builtin` with the `tr` and
+   `sed` of the Makefile, and call `depmod`, only when they differ. The seed is then
+   not asked.
+5. `modules/` goes out of the seed and of `machine.sh`, `EXTRA_DIST` out of the UML
+   targets, and the line on `modules/` out of `vm/README.md`.
+
+If step 2 is refused on a host with no `/proc`, the second way is a loaded section:
+`.modinfo` in `RO_DATA` between two symbols. It costs 175 kB of memory, and
+`remove-section-y` must then not touch it.
 
 ## Prove
 
 ```sh
 # in a machine with no modules/ in its seed, with each of the three kernels
 modprobe overlay && modprobe br_netfilter; echo $?   # 0
+cmp /sys/kernel/modules.builtin.modinfo TARGET-modules.builtin.modinfo   # the same as in the release
+modinfo -k "$(uname -r)" overlay                     # name, file, licence
 ```
