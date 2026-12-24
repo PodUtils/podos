@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 137 entries: 31 open, 25 partial, 0 blocked, 81 done.
+`TODO/INDEX.md` holds 137 entries: 29 open, 27 partial, 0 blocked, 81 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -151,9 +151,10 @@ each sibling issue addressed to podos, with its state.
 51. T-134 (P2, M3): The feature layers of images/systems as files of a release.
 52. T-185 (P3, M2): unkernel: a program at an event stop of its tracer still
     refuses a save.
-53. T-186 (P2, M2): unkernel: a save writes the code caches of each CPU.
-54. T-187 (P3, M2): images: resume --new-link ends the connections made since
-    the return too.
+53. T-186 (P2, M2, partial): unkernel: a save writes the code caches of each
+    CPU.
+54. T-187 (P3, M2, partial): images: resume --new-link ends the connections
+    made since the return too.
 55. T-188 (P3, M1): unkernel: the cost of the wheel, of touch and of linux/0013
     is not measured.
 56. T-189 (P3, M2): unkernel: a desktop gets a key before an earlier click with

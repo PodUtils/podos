@@ -9131,7 +9131,7 @@ a catchpoint. Read in the source, not run.
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -9147,10 +9147,11 @@ of the trial. The system checks have not run on it. Three tests are open.
 
 ## Approach
 
-1. Take linux/0014 and unkernel/0014 of the trial as the next numbers.
-2. Run the three tests: a save and a return of the 64-bit kernel; caches that have
-   grown to 24 MiB; check 16 with 20 copies.
-3. Measure the save and the first 10 s after the return, with and without.
+1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
+2. In the branch: check 22 saves and returns five times with caches that have grown
+   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies.
+3. Measure the save and the first 10 s after the return, with and without, in a
+   browser on a host with no other load.
 
 ## Prove
 
@@ -9165,7 +9166,7 @@ node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -9176,16 +9177,14 @@ program has made since then.
 ## Premise
 
 bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
-test is red: the new connection ends too, and nobody knows why. Read by podos, not
-run: the patch compares `lastrcv` of `ss -i`, which comes from jiffies, with an age
-from `/proc/uptime`. The tick of this kernel is polled, so the two clocks can differ.
+test was red because `awk` compared the age of a connection as text. With `+ 0` it is
+a number (`dea917e` of `PodUtils/podos#70`).
 
 ## Approach
 
-1. In check 19 print `ss -tinO` and the age just before the end.
-2. Mark the old connections at the return in place of an age: `guest resume` stores
-   the list of `ss` with the cookie of each socket, and `--new-link` ends those.
-3. Name the ability `new-link-ms`, and keep MS not larger than the real time.
+1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
+   makes a new connection and then ends the old ones.
+2. A release with it.
 
 ## Prove
 
