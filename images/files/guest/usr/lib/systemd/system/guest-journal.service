@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: 0BSD
-# journald of a template writes to /run (volatile). `identity` deletes that
-# journal and starts journald again. A message between the two makes the old one
-# open a new file in /run, and then it removes the mark "flushed"
-# (server_drop_flushed_flag of systemd). The next journald finds no mark and
-# writes to /run too, and the log of that start is lost. identity starts this
-# unit behind the restart. With the mark in place it runs nothing.
+# A guard. journald of a template writes to /run (volatile), and systemd removes
+# the mark "flushed" each time that journald opens a file there. If the mark is
+# gone when `identity` starts journald again, the new one writes to /run too, and
+# the log of that start is lost. Seen only on a host with a memory fault; tests on
+# a sound host did not provoke it. With the mark in place this runs nothing.
 [Unit]
 Description=The journal of a new copy goes to the disk
 After=systemd-journald.service
