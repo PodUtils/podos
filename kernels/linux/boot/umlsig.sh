@@ -34,9 +34,24 @@ os.execv(sys.argv[1], sys.argv[1:])' "$image" mem=512M "$@" initrd="$d/init.cpio
 	echo "$l: pass"
 }
 
+# power_off_look DIR PID NAME: what a kernel that does not end does: its
+# console, the threads of the kernel and of the stubs (umlstack.py), and the
+# tasks of the guest, when the kernel still answers.
+power_off_look() {
+	echo "== $3: the last lines of the console"
+	tail -n 25 "$1/console.log"
+	echo "== $3: the host threads"
+	python3 -I "$here/umlstack.py" "$2" "$image"
+	echo "== $3: sysrq t and w"
+	timeout 10 python3 -I "$here/mconsole.py" "$1/uml/po/mconsole" "sysrq t" | tail -n 5
+	timeout 10 python3 -I "$here/mconsole.py" "$1/uml/po/mconsole" "sysrq w" | tail -n 5
+	sleep 1
+	tail -n +"$(($(wc -l <"$1/console.log") - 250))" "$1/console.log" | cut -c1-160
+}
+
 # power_off_one DIR K WORD...: boot K of power_off_boots. One line to DIR/K.out.
 power_off_one() {
-	local o="$1/$2.out" d="$1/$2" k="$2" sig=TERM p rc=0 n0="" n1="" r=ok
+	local o="$1/$2.out" look="$1/$2.look" d="$1/$2" k="$2" sig=TERM p rc=0 n0="" n1="" r=ok
 	shift 2
 	[ $((k % 2)) = 0 ] || sig=INT
 	mkdir -p "$d/uml" && truncate -s 16M "$d/disk" && mkfs.ext4 -q -F "$d/disk" && own "$d" || return 1
@@ -49,7 +64,11 @@ power_off_one() {
 	n0="$(grep -a 'sigload: wrote' "$d/console.log" | tail -n 2 | head -n 1 | tr -dc '0-9\n' | tail -c 9)"
 	kill -s "$sig" "$p"
 	for _ in $(seq 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done
-	kill -KILL "$p" 2>/dev/null && r="did not end in 30 s"
+	if kill -0 "$p" 2>/dev/null; then
+		r="did not end in 30 s"
+		power_off_look "$d" "$p" "SIG$sig, boot $k" >"$look" 2>&1
+		kill -KILL "$p" 2>/dev/null
+	fi
 	wait "$p" 2>/dev/null || rc=$?
 	if grep -aq 'Kernel panic' "$d/console.log"; then r="$(grep -a 'Kernel panic' "$d/console.log" | head -n 1 | cut -c1-90)"
 	elif [ "$r" = ok ] && ! grep -aq 'reboot: Power down' "$d/console.log"; then r="no power-off, exit $rc"; fi
@@ -83,6 +102,7 @@ power_off_boots() {
 	bad="$(cat "$d"/*.out | grep -vc ': ok$' || true)"
 	if [ "$bad" != 0 ] || [ "$(cat "$d"/*.out | wc -l)" != "$n" ]; then
 		cat "$d"/*.out | sort | uniq -c | sort -rn | head -n 12 >&2
+		cat "$d"/*.look 2>/dev/null | head -n 400 >&2 || true
 		echo "$l: fail: $bad of $n power-offs by a host signal, $(cat "$d"/*.out | wc -l) results" >&2
 		exit 1
 	fi
