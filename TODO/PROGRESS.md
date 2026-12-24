@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 118 entries: 21 open, 20 partial, 0 blocked, 77 done.
+`TODO/INDEX.md` holds 120 entries: 20 open, 23 partial, 0 blocked, 77 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -125,6 +125,10 @@ each sibling issue addressed to podos, with its state.
     are missing.
 41. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
     the kernel.
+42. T-140 (P1, M1, partial): A discard sends the same free area again for each
+    deleted file.
+43. T-141 (P1, M1, partial): hostfs lets the guest leave hostfs=DIR, and has
+    no attributes (GitHub #77).
 
 New asks of podvm (#2) and podinit (#3) come first.
 

@@ -19,6 +19,9 @@ t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -
 t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -qx "DefaultOOMScoreAdjust=0"'
 # mount(8) starts /usr/sbin/mount.hostfs: with a kernel that has hostfs, the kernel mounts.
 t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs -o ro,/seed none /mnt/seed && findmnt -no FSTYPE,OPTIONS /mnt/seed | grep -E "^hostfs +ro" && test "$(cat /mnt/seed/hostname)" = "$(hostname)" && ! touch /mnt/seed/rw/no 2>/dev/null && test ! -e /run/hostfs && umount /mnt/seed'
+# The disk, the kernel, passt and the SSH key of the host lie beside the seed.
+t "hostfs: the seed, and nothing else of the host" sh -c 'mkdir -p /mnt/no && ! mount -t hostfs -o / none /mnt/no 2>/dev/null && ! mount -t hostfs -o /seed/.. none /mnt/no 2>/dev/null && ! mount -t hostfs -o /disk none /mnt/no 2>/dev/null && ! mountpoint -q /mnt/no'
+t "no way to the memory of the kernel" sh -c 'rm -f /tmp/mem && mknod /tmp/mem c 1 1 && ! head -c 1 /tmp/mem >/dev/null 2>&1 && ! test -e /proc/kcore; r=$?; rm -f /tmp/mem; exit $r'
 t "vm-seed keys: a key that the host adds now" sh -c "echo '# no key' | /usr/lib/podos/vm-seed keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys"
 t "podos-vm-tailnet starts" systemctl start podos-vm-tailnet
 t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE /)") && b=$(dumpe2fs -h "$(findmnt -nro SOURCE /)" 2>/dev/null | sed -n "s/^Block count: *//p") && test "$((b * 4096))" = "$d" && test "$d" -gt 9000000000'
