@@ -141,16 +141,13 @@ uml*)
 	# The kernel must take each word of the UML command line that it uses,
 	# not give it to init as an argument or a variable (T-076).
 	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
-	# userfaultfd (T-083) and the IPv6 rules of Docker (T-097): feat.c.
-	printf '%s\n' "uffd" "xt6" >>"$dir/root/checks"
+	# userfaultfd (T-083), the IPv6 rules of Docker (T-097): feat.c. Memory that was given back is gone (T-169): refill.c.
+	printf '%s\n' "uffd" "xt6" "refill 20" >>"$dir/root/checks"
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
 	# It needs 2 UML CPUs: not with ncpus=1 in UML_EXTRA.
 	case "$target ${UML_EXTRA:-} " in uml\ * | *" ncpus=1 "*) ;; *) printf '%s\n' "tlbsmp ${UML_TLBSMP_S:-10}" "unmap2 5" >>"$dir/root/checks" ;; esac
-	# refill (T-169): memory that a program gives back is not mapped any
-	# more, also when another thread fills a page beside it (refill.c).
-	echo "refill 20" >>"$dir/root/checks"
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.
