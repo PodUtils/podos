@@ -8280,8 +8280,7 @@ kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power
 
 2026-12-24, on a Google Colab runtime. 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
 the disk. The kernels of 7.3.7 fail the same check.
-`uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
-Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
+`uml-inproc` has the sync of `0059` since its move to 7.4: 50 of 50 (run 51637018433).
 
 # T-115: The LKL library is on Linux 6.18: its port to 7.4 hangs before init
 
@@ -8545,6 +8544,12 @@ in 63 minutes of the full load on one host, and stood still once in a later run.
 kernels/linux/build.sh uml-inproc boot
 ```
 
+## Correction
+
+2026-12-25, Linux 7.4. `spawn-burst` (5 guest CPUs, 12 GB) ended the released
+kernel after about 2 minutes on a leased machine. The boot check passes (run 51637018433).
+Open: hours of load on a real machine.
+
 # T-121: uml-inproc warns at the boot with more guest CPUs than host CPUs
 
 **Source:** The runs of T-120, 2026-12-24
@@ -8628,6 +8633,11 @@ A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
 grep 'signal stack' /proc/inproc   # in the guest, under a CPU limit: two frames at most
 ```
 
+## Correction
+
+2026-12-25. The boot check of the kernel for 7.4 passes (run 51637018433).
+Open: hours of load under a CPU limit, and step 5.
+
 # T-127: uml-inproc: a program that reads, copies or cuts its own code meets the jumps
 
 **Source:** `PodUtils/podnet#1029`, and the review of patch `0114`, 2026-12-24
@@ -8684,6 +8694,15 @@ not run. No program that does 1, 2 or 3 is known.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # textpatch has a case for each point
 ```
+
+## Correction
+
+2026-12-25. The case `control` ended one time by its alarm of 60 s (run
+51630496831). It was no hang. The sender of the signals had no pause, and the
+next signal was there before the handler was done. On a runner of GitHub the
+program did 2,400 to 7,800 calls in a run, with more than a million signals.
+Each 16 signals now wait for a call that is done: 550,000 to 700,000 calls with
+as many signals (run 51637018433). The released kernel still ends in this case.
 
 # T-128: uml-inproc: a mapping that only reads a program shows changed bytes
 
@@ -8770,7 +8789,7 @@ first form of the patch (`8763546`).
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8813,7 +8832,8 @@ kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux W
 
 2026-12-24. Patches `0080` to `0082` pass in the boot check of `uml`, `uml-smp`
 and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
-on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
+on `uml-inproc` 7.3.7. `uml-inproc` on 7.4 passes
+too: 1.0 times the bytes that were freed (run 51637018433).
 
 # T-141: hostfs share handling and attributes (GitHub #77)
 
@@ -8857,7 +8877,8 @@ sufficient for link resolution, share layout and file modes. `boot/hostfs.sh`
 covers these cases, and the kernel before the change fails them. A second review
 found share paths that depended on writable directory contents and directory
 mode changes that affected setuid behavior. The kernel now refuses to start with such shares.
-Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc job of `wip/gpu`).
+`uml-inproc` on 7.4 passes `hostfs.sh` (run 51637018433).
+Open: a run on gVisor (the runsc job of `wip/gpu`).
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
@@ -8866,7 +8887,7 @@ Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc job of `wip/gpu`).
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8903,7 +8924,8 @@ command `config ubdN=rescan`. The map of `ubd.dirty=` grows too, and `vm-state`
 begins again when the disk grows during a save. `boot/grow.sh` passes for `uml`,
 `uml-smp` and `uml-smp-bbr3` (run 51517038912), and `vm/state/check.sh` grows the
 disk of a real machine during its saves. `vm-seed alive` asks each 10 s, and
-`vm-seed grow` asks at once. Open: `uml-inproc` on 7.4.
+`vm-seed grow` asks at once. `uml-inproc` on 7.4
+passes `boot/grow.sh` too (run 51637018433).
 
 # T-146: The UML kernels make 13 network interfaces that nobody asked for
 
@@ -9203,6 +9225,10 @@ Linux 7.4.
 kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
 ```
 
+## Correction
+
+2026-12-25. `growmap` passes on 7.4 (run 51637018433). Open: step 3.
+
 # T-168: uml-inproc: a huge page stays mapped at the host after it was freed
 
 **Source:** The search for the cause of T-167, 2026-12-24
@@ -9210,7 +9236,7 @@ kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
 **Milestone:** M1
 **Priority:** P0
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9244,6 +9270,12 @@ nothing.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # hugezap: freed memory was still mapped in 0
 ```
+
+## Done
+
+2026-12-25. `inproc/0122` and `0123` on 7.4: `hugezap` had 44,249 rounds, and
+freed memory was still mapped in 0 (run 51637018433). T-169 has one more way to the
+same fault, which needs `linux-7.4/0100`.
 
 # T-169: UML page-table synchronization updates
 
@@ -9317,7 +9349,9 @@ hole in the file. So `shmem_enabled=deny` is a stopgap with a limit. Guests with
 readahead in normal use, and `thp_file_mapped` was above 0 on two of three. The
 other two steps are rare: a hole or a truncate of a mapped file, and an access
 from outside (`process_vm_readv()`, a debugger) before the program runs again.
-In the clean build for 7.4 `remote` with a memfd gave 0 of 10 (run 51626509002).
+On 7.4 without the part of `0100` in `pmd_populate()` the program saw freed memory
+in 10 of 10 rounds with a memfd and in 10 of 10 with a file. With it: 0 and 0, on
+the same machine and in run 51637018433.
 `upper` passes there
 without `0101` (471 rounds), and `low` without `0102`. `upper` now runs with no
 huge pages in shared memory: with `shmem_enabled=always`, as in `uml-inproc`, a
