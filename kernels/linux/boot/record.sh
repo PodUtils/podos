@@ -50,8 +50,8 @@ try() {
 	w="$(words "$1")"
 	log="$d/$1-$2-$3.log"
 	rm -rf "$d/uml" && mkdir -p "$d/uml"
-	# A process of a failed boot must not live on: the kernel and its stubs
-	# end with the PID namespace, or by name.
+	# A process of a failed boot must not live on: the kernel ends by its name,
+	# and its stubs with it (PR_SET_PDEATHSIG).
 	# shellcheck disable=SC2086 # $w is a list of words.
 	env -i PATH=/usr/bin:/bin HOME="$d/uml" TMPDIR="$dir/tmp" timeout -k 5 40 "$d/hostneeds" "$2" "$d/linux" mem=512M ncpus="$3" $w \
 		initrd="$d/init.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=rec panic=-1 </dev/null >"$log" 2>&1 || true
