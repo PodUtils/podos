@@ -18,10 +18,10 @@ the host: the guest does not see them and cannot set them.
  4 files changed, 147 insertions(+)
 
 diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
-index 5baaf52..789a159 100644
+index 3e1812b..4e1d09d 100644
 --- a/fs/hostfs/hostfs.h
 +++ b/fs/hostfs/hostfs.h
-@@ -75,5 +75,11 @@ extern int do_statfs(int root, long *bsize_out, long long *blocks_out,
+@@ -78,5 +78,11 @@ extern int do_statfs(int root, char *path, long *bsize_out, long long *blocks_ou
  		     long long *bfree_out, long long *bavail_out,
  		     long long *files_out, long long *ffree_out,
  		     void *fsid_out, int fsid_size, long *namelen_out);
@@ -34,18 +34,18 @@ index 5baaf52..789a159 100644
  
  #endif
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 01d1727..862594e 100644
+index 45b76c4..767d238 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
-@@ -19,6 +19,7 @@
- #include <linux/fs_context.h>
- #include <linux/fs_parser.h>
+@@ -21,6 +21,7 @@
  #include <linux/namei.h>
+ #include <linux/ctype.h>
+ #include <linux/mutex.h>
 +#include <linux/xattr.h>
  #include "hostfs.h"
+ #include "mconsole_kern.h"
  #include <init.h>
- #include <kern.h>
-@@ -862,9 +863,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -972,9 +973,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	return 0;
  }
  
@@ -142,7 +142,7 @@ index 01d1727..862594e 100644
  };
  
  static const struct inode_operations hostfs_dir_iops = {
-@@ -879,6 +967,7 @@ static const struct inode_operations hostfs_dir_iops = {
+@@ -989,6 +1077,7 @@ static const struct inode_operations hostfs_dir_iops = {
  	.rename		= hostfs_rename2,
  	.permission	= hostfs_permission,
  	.setattr	= hostfs_setattr,
@@ -150,7 +150,7 @@ index 01d1727..862594e 100644
  };
  
  static const char *hostfs_get_link(struct dentry *dentry,
-@@ -923,6 +1012,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+@@ -1033,6 +1122,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  	sb->s_blocksize_bits = 10;
  	sb->s_magic = HOSTFS_SUPER_MAGIC;
  	sb->s_op = &hostfs_sbops;
@@ -159,7 +159,7 @@ index 01d1727..862594e 100644
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
  	sb->s_time_gran = 1;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index 874b993..3b1ca74 100644
+index f677e76..4378c75 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
 @@ -14,6 +14,7 @@
@@ -170,7 +170,7 @@ index 874b993..3b1ca74 100644
  #include <sys/syscall.h>
  #include <linux/limits.h>
  #include <linux/openat2.h>
-@@ -614,3 +615,49 @@ int do_statfs(int root, long *bsize_out, long long *blocks_out,
+@@ -638,3 +639,49 @@ int do_statfs(int root, char *path, long *bsize_out, long long *blocks_out,
  
  	return 0;
  }
@@ -182,11 +182,11 @@ index 874b993..3b1ca74 100644
 + */
 +static int xattr_fd(int root, char *path, int change)
 +{
-+	int fd = beneath(root, path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
++	int fd = open_file_or_dir(root, path, O_RDONLY);
 +
 +	if (fd == -EACCES && change)
-+		fd = beneath(root, path, O_WRONLY | O_NONBLOCK | O_NOCTTY);
-+	return file_or_dir(fd);
++		fd = open_file_or_dir(root, path, O_WRONLY);
++	return fd;
 +}
 +
 +int get_xattr(int root, char *path, const char *name, void *value,
@@ -221,10 +221,10 @@ index 874b993..3b1ca74 100644
 +	return fd < 0 ? fd : done(-1, fd, flistxattr(fd, list, size));
 +}
 diff --git a/fs/hostfs/hostfs_user_exp.c b/fs/hostfs/hostfs_user_exp.c
-index c4347d1..a30cac3 100644
+index cbcfb87..5397400 100644
 --- a/fs/hostfs/hostfs_user_exp.c
 +++ b/fs/hostfs/hostfs_user_exp.c
-@@ -28,3 +28,7 @@ EXPORT_SYMBOL_GPL(hostfs_do_readlink);
+@@ -30,3 +30,7 @@ EXPORT_SYMBOL_GPL(hostfs_do_readlink);
  EXPORT_SYMBOL_GPL(rename_file);
  EXPORT_SYMBOL_GPL(rename2_file);
  EXPORT_SYMBOL_GPL(do_statfs);
