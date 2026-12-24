@@ -97,7 +97,7 @@ def integration(tree, path, info, identity):
             (f"#!{BUSY} sh\nexport USER={login} LOGNAME={login}\n"
              f'HOME=$({BUSY} awk -F: \'$3 == 1000 {{ print $6; exit }}\' /etc/passwd)\n'
              'export HOME\ncd "$HOME" || cd /\n'
-             'echo "Welcome to your Linux. Type help for a few first steps."\n'
+             'echo "Welcome to your Linux."\n'
              f"exec {BUSY} su -s /bin/sh {login}\n").encode(),0o755)
         if systemd:
             add(tar,"usr/local/sbin/kw-init",f"#!{BUSY} sh\nexec /{systemd.decode()}\n".encode(),0o755)
