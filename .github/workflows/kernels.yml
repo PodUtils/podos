@@ -41,7 +41,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: kernels-${{ github.ref }}-${{ github.event_name }}
+  group: kernels-${{ github.ref }}-${{ github.event_name }}${{ inputs.hosts && '-hosts' }}
   cancel-in-progress: false
 env:
   JOBS: "4"
