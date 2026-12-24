@@ -27,10 +27,10 @@ index 168f65e2e..471b505c9 100644
  
      while (true) {
 diff --git a/linux-user/main.c b/linux-user/main.c
-index df1ccab4a..c7e693ef5 100644
+index f33d0f281..eab5e6c03 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
-@@ -1039,7 +1039,10 @@ int main(int argc, char **argv, char **envp)
+@@ -1040,7 +1040,10 @@ int main(int argc, char **argv, char **envp)
                                  sizeof(renv->vext_ver));
          }
  #endif

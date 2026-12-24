@@ -215,7 +215,7 @@ index 936aab86a..c8bc3a50f 100644
  void tcg_pcache_flush(void);
  /* In the child of a fork. */
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 3e49d40b2..917f5e4b1 100644
+index 583a0f01d..2af7c2361 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
 @@ -905,7 +905,8 @@ int main(int argc, char **argv, char **envp)
@@ -228,7 +228,7 @@ index 3e49d40b2..917f5e4b1 100644
  
      /* Similarly for elf_et_dyn_base. */
      if (reserved_va) {
-@@ -1072,6 +1073,17 @@ int main(int argc, char **argv, char **envp)
+@@ -1073,6 +1074,17 @@ int main(int argc, char **argv, char **envp)
          if (QTAILQ_EMPTY(&plugins)) {
              tcg_pcache_init(cpu_model, cfg->data, cfg->len);
          }
