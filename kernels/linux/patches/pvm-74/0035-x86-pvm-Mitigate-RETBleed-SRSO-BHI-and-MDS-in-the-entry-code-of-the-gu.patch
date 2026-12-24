@@ -1,0 +1,99 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] x86/pvm: Mitigate RETBleed, SRSO, BHI and MDS in the entry code of the guest
+
+User mode and kernel mode of a PVM guest are both CPL3, so the CPU separates
+neither its predictors nor its buffers. entry_64_pvm.S enters the kernel for an
+event, and goes back to user mode, with none of the steps of entry_64.S. A SYSCALL
+has them, because it goes on in entry_SYSCALL_64_after_hwframe.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/entry/entry_64_pvm.S b/arch/x86/entry/entry_64_pvm.S
+--- a/arch/x86/entry/entry_64_pvm.S
++++ b/arch/x86/entry/entry_64_pvm.S
+@@ -2,6 +2,7 @@
+ #include <linux/linkage.h>
+ #include <asm/segment.h>
+ #include <asm/asm-offsets.h>
++#include <asm/nospec-branch.h>
+ #include <asm/percpu.h>
+ #include <asm/pvm_para.h>
+ 
+@@ -52,11 +53,34 @@
+ 	movq	PER_CPU_VAR(pvm_vcpu_struct + PVCS_r11), %r11
+ .endm
+ 
+-.macro PUSH_REGS_AND_HANDLE_EVENT handler:req
++.macro PUSH_REGS_AND_HANDLE_EVENT handler:req user:req
+ 	/* Invalidate orig_ax so that syscall_get_nr() works correctly */
+ 	pushq	$-1
+ 	PUSH_AND_CLEAR_REGS
+ 
++	.if \user == 1
++		/*
++		 * User and kernel mode of the guest are both CPL3 for the
++		 * hardware: do as the native entry from user mode does.
++		 */
++		UNTRAIN_RET
++		CLEAR_BRANCH_HISTORY
++	.else
++		/* From the kernel: its entry from user mode did the untraining. */
++		VALIDATE_UNRET_END
++	.endif
++	.if \user == 0
++		/*
++		 * The event can have hit Safe-RET: repair its frame, as
++		 * error_entry does. The macro wants the frame at 8(ptr) and
++		 * clobbers %rdx, whose upper bits must be 0 below.
++		 */
++		leaq	-8(%rsp), %rcx
++		FIXUP_INTR_SAFERET %rcx
++		xorl	%ecx, %ecx
++		xorl	%edx, %edx
++	.endif
++
+ 	movw	PER_CPU_VAR(pvm_vcpu_struct + PVCS_event_errcode), %dx
+ 	xorl	%esi,  %esi
+ 	// get all async exceptions and put PVCS with non-contended xchg
+@@ -103,7 +127,7 @@ SYM_CODE_START(entry_SYSCALL_64_pvm)
+ 	jz	entry_SYSCALL_64_after_hwframe
+ 
+ .L_async_exception:
+-	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_event
++	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_event user=1
+ 	POP_REGS
+ 	addq	$8, %rsp
+ 	UNWIND_HINT_ENTRY
+@@ -166,12 +190,13 @@ SYM_CODE_START(pvm_user_event_entry)
+ 	ENDBR
+ 
+ 	PUSH_IRET_FRAME_FROM_PVCS user=1
+-	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_event
++	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_event user=1
+ 
+ SYM_INNER_LABEL(pvm_restore_regs_and_return_to_usermode, SYM_L_GLOBAL)
+ 	ANNOTATE_NOENDBR
+ 	STACKLEAK_ERASE
+ 	POP_REGS_AND_LOAD_IRET_FRAME_INTO_PVCS
++	CLEAR_CPU_BUFFERS
+ SYM_INNER_LABEL(pvm_retu_rip, SYM_L_GLOBAL)
+ 	ANNOTATE_NOENDBR
+ 	syscall
+@@ -216,7 +241,7 @@ SYM_CODE_START(pvm_kernel_event_entry)
+ .L_pvm_supervisor_iret_irq_fixed:
+ 	movq	PER_CPU_VAR(pvm_vcpu_struct + PVCS_rcx), %rcx
+ 
+-	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_event
++	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_event user=0
+ 
+ .L_pvm_supervisor_restore_regs_and_return:
+ 	POP_REGS
+@@ -259,7 +284,7 @@ SYM_CODE_START_NOALIGN(pvm_early_kernel_event_entry)
+ 
+ 	incl	early_recursion_flag(%rip)
+ 	PUSH_IRET_FRAME_FROM_PVCS user=0
+-	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_early_event
++	PUSH_REGS_AND_HANDLE_EVENT handler=pvm_early_event user=2
+ 	decl	early_recursion_flag(%rip)
+ 	jmp	.L_pvm_supervisor_restore_regs_and_return
+ SYM_CODE_END(pvm_early_kernel_event_entry)

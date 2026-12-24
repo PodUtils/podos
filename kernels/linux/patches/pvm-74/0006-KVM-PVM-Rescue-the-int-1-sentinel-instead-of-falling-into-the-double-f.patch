@@ -1,0 +1,43 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Rescue the int $1 sentinel instead of falling into the double-fault stub
+
+virt-pvm/linux commit d372749022d6 (branch pvm-612). It applies to 7.4 as it
+is.
+
+pvm_idtentry() reports an unexpected CPL0 switcher exception with an int
+$1 sentinel, but switcher_debug()'s from-switcher branch unconditionally
+iretqs the #DB back, so execution resumed after the sentinel and fell
+through into switcher_double_fault(), whose IST-stack-geometry recovery
+then ran on the wrong stack (host-wide crash or per-CPU entry area
+corruption).
+
+Match the interrupted RIP against .L_unknown_switcher_exp+2 in the
+from-switcher branch and exit to the host as a double-fault PVM exit
+through pvm_idtentry_body with paranoid=1, keeping the plain iretq for
+ordinary in-switcher #DBs; and put a ud2 terminator after the sentinel
+so execution can never fall past pvm_idtentry() into the adjacent stub.
+
+Link: https://github.com/virt-pvm/linux/issues/38
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2231,9 +2231,14 @@ static int handle_exit_exception(struct kvm_vcpu *vcpu)
+ 		// schedule code (thread dead) in pvm_handle_exit_irqoff().
+ 		return 1;
+ 	case DF_VECTOR:
+-		// DF is handled when exiting and can't reach here.
+-		pr_warn_once("host bug, can't reach here");
+-		break;
++		pr_warn_once("switcher bug: unexpected faults in the switcher.\n");
++		/*
++		 * For #DF, the registers may contain host kernel information,
++		 * so clear them before exposing to the userspace.
++		 */
++		memset(&vcpu->arch.regs, 0, sizeof(vcpu->arch.regs));
++		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
++		return 1;
+ 	default:
+ unknown_exit_reason:
+ 		pr_warn_once("unknown exit_reason vector:%d, error_code:%x, rip:0x%lx\n",

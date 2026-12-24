@@ -1,0 +1,53 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Mitigate RETBleed, SRSO, BHI and MDS in the switcher
+
+entry_64_switcher.S has IBRS and the filling of the RSB only. A guest that leaves
+with SYSCALL runs host code with a return predictor and a branch history that it
+trained, and the guest gets the CPU buffers as the host left them.
+
+Reported by a review of the podos port, 2026-12-24. No fix of virt-pvm is known.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/entry/entry_64_switcher.S b/arch/x86/entry/entry_64_switcher.S
+--- a/arch/x86/entry/entry_64_switcher.S
++++ b/arch/x86/entry/entry_64_switcher.S
+@@ -35,6 +35,30 @@
+ 			   X86_FEATURE_RSB_VMEXIT_LITE
+ 
+ 	IBRS_ENTER
++
++	/*
++	 * A guest that leaves with SYSCALL comes here straight from CPL3: no
++	 * host code has untrained the return predictor or cleared the branch
++	 * history yet, and the RET below is the first one. A PVM guest is a
++	 * user program and a VM at the same time. The VM exit features are
++	 * sufficient: bugs.c sets them each time that it sets those of the
++	 * system call entry.
++	 */
++	UNTRAIN_RET_VM
++	CLEAR_BRANCH_HISTORY_VMEXIT
++.endm
++
++/*
++ * Clear the CPU buffers before the guest runs. The registers hold guest values
++ * and each later access is to the IRET frame of the guest. Clobbers ZF.
++ * TSA can ask for the user or for the VM feature alone. CLEAR_CPU_BUF_VM_MMIO
++ * is set without the two others: VMX tests then if the guest has MMIO of the
++ * host, and here each entry clears.
++ */
++.macro MITIGATION_CLEAR_CPU_BUFFERS
++	ALTERNATIVE_2 "", __CLEAR_CPU_BUFFERS, X86_FEATURE_CLEAR_CPU_BUF,	\
++			  __CLEAR_CPU_BUFFERS, X86_FEATURE_CLEAR_CPU_BUF_VM
++	ALTERNATIVE "", __CLEAR_CPU_BUFFERS, X86_FEATURE_CLEAR_CPU_BUF_VM_MMIO
+ .endm
+ 
+ /*
+@@ -76,6 +100,7 @@ SYM_FUNC_START(switcher_enter_guest)
+ 
+ 	/* Switch to guest GSBASE and return to guest */
+ 	swapgs
++	MITIGATION_CLEAR_CPU_BUFFERS
+ 	jmp	.L_switcher_return_to_guest
+ 
+ SYM_INNER_LABEL(switcher_return_from_guest, SYM_L_GLOBAL)

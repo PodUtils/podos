@@ -1,0 +1,24 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] x86/boot: Initialize ECX for the first PVM CPUID query
+
+virt-pvm/linux commit d011b75411b0 (branch pvm-612). It applies to 7.4 as it
+is.
+
+The PVM CPUID wrapper reads ECX as a tied assembly input even for
+leaf zero, which does not use a subleaf. Initialize ECX before the
+first query so the compressed boot code does not pass an undefined
+value to the wrapper.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/boot/compressed/pgtable_64.c b/arch/x86/boot/compressed/pgtable_64.c
+--- a/arch/x86/boot/compressed/pgtable_64.c
++++ b/arch/x86/boot/compressed/pgtable_64.c
+@@ -113,6 +113,7 @@ static bool detect_cpuid_la57(void)
+ 		u32 eax, ebx, ecx, edx;
+ 
+ 		eax = 0;
++		ecx = 0;
+ 		pvm_cpuid(&eax, &ebx, &ecx, &edx);
+ 		if (eax >= 7) {
+ 			eax = 7;
