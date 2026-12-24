@@ -25,6 +25,7 @@ int nxjump_check(void);
 int nxlimit_check(void);
 int nxjump_exec(void);
 int bigrange_check(void);
+int forkcost_check(void);
 // folios.c
 int folio_check(void *unused);
 #endif
