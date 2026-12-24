@@ -1,0 +1,68 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Drop the fault frame of the switcher before the save
+
+After a double fault in the switcher, the frame can hold an instruction pointer
+and registers of the host. The exit handler cleared the general registers only,
+so the instruction pointer and the flags stayed in the vCPU, which user space
+can read.
+
+Read the exit vector first. For a double fault save a clean frame.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2356,11 +2356,6 @@ static int handle_exit_exception(struct kvm_vcpu *vcpu)
+ 		return 1;
+ 	case DF_VECTOR:
+ 		pr_warn_once("switcher bug: unexpected faults in the switcher.\n");
+-		/*
+-		 * For #DF, the registers may contain host kernel information,
+-		 * so clear them before exposing to the userspace.
+-		 */
+-		memset(&vcpu->arch.regs, 0, sizeof(vcpu->arch.regs));
+ 		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
+ 		return 1;
+ 	default:
+@@ -2596,7 +2591,7 @@ static __always_inline unsigned long pvm_eff_dr7(struct kvm_vcpu *vcpu)
+ }
+ 
+ // Save guest registers from host sp0 or IST stack.
+-static __always_inline void save_regs(struct kvm_vcpu *vcpu, struct pt_regs *guest)
++static __always_inline void save_regs(struct kvm_vcpu *vcpu, const struct pt_regs *guest)
+ {
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 
+@@ -2652,10 +2647,15 @@ static __always_inline void load_regs(struct kvm_vcpu *vcpu, struct pt_regs *gue
+ 
+ static noinstr void pvm_vcpu_run_noinstr(struct kvm_vcpu *vcpu)
+ {
++	static const struct pt_regs fault_regs = {
++		.cs = __USER_CS,
++		.ss = __USER_DS,
++		.flags = SWITCH_ENTER_EFLAGS_FIXED,
++	};
+ 	struct tss_extra *tss_ex = this_cpu_ptr(&cpu_tss_rw.tss_ex);
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 	struct pt_regs *sp0_regs = (struct pt_regs *)this_cpu_read(cpu_tss_rw.x86_tss.sp0) - 1;
+-	struct pt_regs *ret_regs;
++	const struct pt_regs *ret_regs;
+ 
+ 	guest_state_enter_irqoff();
+ 
+@@ -2679,9 +2679,13 @@ static noinstr void pvm_vcpu_run_noinstr(struct kvm_vcpu *vcpu)
+ 	pvm->switch_flags = tss_ex->switch_flags;
+ 
+ 	// Get the guest registers from the host sp0 stack.
+-	save_regs(vcpu, ret_regs);
+ 	pvm->exit_vector = (ret_regs->orig_ax >> 32);
+ 	pvm->exit_error_code = (u32)ret_regs->orig_ax;
++	if (unlikely(pvm->exit_vector == DF_VECTOR)) {
++		ret_regs = &fault_regs;
++		pvm->exit_error_code = 0;
++	}
++	save_regs(vcpu, ret_regs);
+ 
+ 	// dr7 requires to be zero when the controling of debug registers
+ 	// passes back to the host.

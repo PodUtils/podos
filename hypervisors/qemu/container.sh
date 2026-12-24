@@ -317,7 +317,7 @@ cd /work/out/qemu
     --disable-debug-info --disable-werror --disable-guest-agent --disable-docs \
     --disable-gtk --disable-sdl --disable-vnc --disable-opengl --enable-curses \
     --disable-spice --disable-pa --disable-jack --disable-oss --disable-alsa \
-    --disable-brlapi --disable-dbus-display --enable-linux-aio \
+    --disable-brlapi --disable-dbus-display --disable-tests --enable-linux-aio \
     --enable-linux-io-uring --enable-system --enable-kvm --enable-linux-user \
     --enable-pie "$fuse_flag" --enable-tools --enable-slirp --extra-ldflags=-Wl,-Map=/work/maps/
 make -j"$(nproc)"

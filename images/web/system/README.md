@@ -31,7 +31,8 @@ The Chromium host needs no bundler: `lib/server.mjs` strips the types of the
 SDK. Each machine has a tab of its own, its disk is in OPFS, and a killed
 machine is a closed tab. The network of a page has no server behind it: the
 lease, the DNS answers and the loopback work, and the packages of the checks
-11, 12, 14, 15 and 17 come from the package disk.
+11, 12, 14, 15 and 17 come from the package disk. The checks g10 and 21
+need the Internet: run them in Node.
 
 ## States
 

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# The boots of a UML target after the main one, for check.sh (sourced; it sets
+# target, dir, image, zig and here). Add a boot here.
+# shellcheck shell=bash disable=SC2154
+
+# uml_more_boots: the boots that a run with UML_EXTRA does not repeat.
+uml_more_boots() {
+	[ -z "${UML_EXTRA:-}" ] || return 0
+	noperso_boots 6
+	w=(); [ "$target" = uml ] || w=(ncpus=2 seccomp=on)
+	same_src_boots "${w[@]}"
+	blocked_boot "${w[@]}"
+	power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
+	# Discards of the disk, hostfs (#77), and the growth of the disk.
+	# strace, which counts the discards, and ptrace mode do not go together.
+	[ "$target" != uml ] || export DISCARD_CALLS=off
+	for s in discard hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
+}
+
+# uml_last_boots: the boots after all checks passed.
+uml_last_boots() {
+	# The COW file of ubd: three boots, the bitmap, e2fsck (cow.sh, T-087).
+	case "$target:${UML_EXTRA:-}" in
+	uml: | uml-smp-bbr3:) "$here/cow.sh" "$target" "$image" "$dir" "$zig" ;;
+	uml-smp:) for w in "ncpus=1 seccomp=on" "ncpus=4 seccomp=on" "seccomp=off"; do
+			# shellcheck disable=SC2086 # $w is a list of words.
+			"$here/cow.sh" "$target" "$image" "$dir" "$zig" $w
+		done ;;
+	esac
+	case "$target:${UML_EXTRA:-}" in
+	uml-smp:|uml-smp-bbr3:)
+		# A measurement: its fault goes to bench.txt and does not fail the check.
+		"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/pin-init" "$here/pin-init.c"
+		python3 -I "$here/pin-spread.py" "$image" "$dir/pin-init" "$dir/pin-spread" 2>&1 |
+			tee -a "$dir/bench.txt" || echo "pin-spread: no complete result" | tee -a "$dir/bench.txt"
+		;;
+	esac
+}

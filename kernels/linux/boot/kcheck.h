@@ -12,4 +12,9 @@ int clock_check(void);
 int jit_check(void);
 int btf_check(void);
 int ikconfig_check(void);
+// feat.c
+int uffd_check(void);
+int xt6_check(void);
+int features_check(void);
+int vmalloc_check(void);
 #endif

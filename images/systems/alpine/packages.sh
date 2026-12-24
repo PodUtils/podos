@@ -18,9 +18,10 @@ out="$1" work="$(dirname "$1")"
 t=$(mktemp -d)
 root="$t/root"
 mkdir -p "$root/dev" "$root/proc"
+# The file has one name for both machines (kept.sh).
 case $(dpkg --print-architecture) in
-amd64) apk=$(fetch "$APK_URL_AMD64" "$APK_SHA256_AMD64") ;;
-arm64) apk=$(fetch "$APK_URL_ARM64" "$APK_SHA256_ARM64") ;;
+amd64) apk=$(PODOS_DL="${PODOS_DL:-$work/dl}/amd64" fetch "$APK_URL_AMD64" "$APK_SHA256_AMD64") ;;
+arm64) apk=$(PODOS_DL="${PODOS_DL:-$work/dl}/arm64" fetch "$APK_URL_ARM64" "$APK_SHA256_ARM64") ;;
 *) die "no static apk for this machine" ;;
 esac
 tar -xzf "$apk" -C "$t" sbin/apk.static 2>/dev/null

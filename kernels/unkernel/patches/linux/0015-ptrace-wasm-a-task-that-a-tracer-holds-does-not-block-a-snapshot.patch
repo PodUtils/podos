@@ -1,0 +1,695 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ptrace, wasm: a task that a tracer holds does not block
+ a snapshot
+
+A program at a breakpoint of gdb, or one under strace, blocked each snapshot:
+it sleeps in ptrace_stop(), which only its tracer ends, and the tracer has
+parked.
+
+A task in such a stop needs no wake: its tracer sees its state in memory (the
+registers, the siginfo, the exit code), and only the way back to user mode is
+on its stack. So it stays where it is and counts as parked. A machine that goes
+on after the snapshot goes on as before. A restore marks the task to start on a
+fresh stack when its tracer lets it go on, and it does there what comes behind
+the stop: the system call after an entry stop, the exit work after an exit stop,
+the signal that the tracer gave, or the next round of get_signal(). A system
+call that the stop had interrupted restarts, or ends with EINTR, as without it.
+
+An event stop (of fork, exec, exit or seccomp) still blocks a cycle: the rest of
+that work has its state on the stack.
+
+Ability: park-traced
+---
+ arch/wasm/include/asm/park.h      |  39 +++++++
+ arch/wasm/include/asm/processor.h |   4 +
+ arch/wasm/kernel/park.c           |  92 ++++++++++++---
+ arch/wasm/kernel/process.c        |   6 +
+ arch/wasm/kernel/signal.c         |  27 +++++
+ arch/wasm/kernel/traps.c          |  44 +++++--
+ include/linux/kw_park.h           |   5 +
+ kernel/signal.c                   | 187 ++++++++++++++++++++++++------
+ 8 files changed, 342 insertions(+), 62 deletions(-)
+
+diff --git a/arch/wasm/include/asm/park.h b/arch/wasm/include/asm/park.h
+index a3fd424..eae1c6d 100644
+--- a/arch/wasm/include/asm/park.h
++++ b/arch/wasm/include/asm/park.h
+@@ -16,8 +16,37 @@
+ #define KW_PARK_PARKED		1	/* asleep in kw_park_self(), stack not needed */
+ #define KW_PARK_RESUMING	2	/* resumes in kw_park_resume() on a fresh stack */
+ 
++struct pt_regs;
+ struct task_struct;
+ 
++/*
++ * A task that a tracer holds in ptrace_stop() cannot come to its park point:
++ * only the tracer ends the stop, and the tracer is parked. It stays as it is,
++ * so the tracer sees no change. When its stack is lost (a restore), the task
++ * goes on from the place of its stop on a fresh one, once the tracer lets it:
++ * ptrace_stop_restored(). That works where the rest of the way to user mode
++ * needs nothing of the stack:
++ */
++enum kw_stop_site {
++	KW_STOP_NONE,		/* elsewhere (an event of fork, exec or exit) */
++	KW_STOP_ENTRY,		/* before a system call */
++	KW_STOP_EXIT,		/* after a system call */
++	KW_STOP_SIGNAL,		/* a signal for the tracer: a breakpoint, a step */
++	KW_STOP_TRAP,		/* a group stop, PTRACE_INTERRUPT */
++};
++
++struct kw_stop {
++	int site;		/* enum kw_stop_site, while in ptrace_stop() */
++	int type;		/* KW_STOP_SIGNAL: enum pid_type of the signal */
++	int signr;		/* a signal that get_signal() takes next */
++	int retval;		/* a system call that waits for its restart ... */
++	unsigned long pc;	/* ... at this address */
++};
++
++/* Two places for a siginfo, at the end of the stack. */
++#define KW_STOP_INFO(t, n) \
++	((struct kernel_siginfo *)((char *)task_stack_page(t) + 64) + (n))
++
+ #ifdef CONFIG_SMP
+ /* How long an idle CPU waits at most while kw_park_final is set (irq.c). */
+ #define KW_PARK_POLL_NS		1000000
+@@ -33,6 +62,12 @@ void kw_park_request(void);
+ void kw_park_user(void);
+ /* __ret_from_fork() of a task whose park_state is not KW_PARK_NONE. */
+ void __noreturn kw_park_resume(struct task_struct *prev);
++/* __ret_from_fork() of a restored task that a tracer holds in a stop. */
++void __noreturn kw_stop_resume(struct task_struct *prev);
++/* traps.c: the rest of a system call after its entry stop. */
++void kw_syscall_resume(struct pt_regs *regs, bool permit);
++/* signal.c: a system call whose restart was under way at the stop. */
++void kw_signal_rewind(struct pt_regs *regs);
+ /* kw_resume (entry.S): a restored snapshot starts here, on CPU 0. */
+ asmlinkage void __noreturn __kw_resume(void);
+ #ifdef CONFIG_SMP
+@@ -61,6 +96,10 @@ static inline void kw_park_resume(struct task_struct *prev)
+ {
+ }
+ 
++static inline void kw_stop_resume(struct task_struct *prev)
++{
++}
++
+ static inline void kw_park_idle(void)
+ {
+ }
+diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
+index 3a58099..1031e59 100644
+--- a/arch/wasm/include/asm/processor.h
++++ b/arch/wasm/include/asm/processor.h
+@@ -4,6 +4,9 @@
+ #define _ASM_WASM_PROCESSOR_H
+ 
+ #include <linux/const.h>
++#ifndef __ASSEMBLER__
++#include <asm/park.h>
++#endif
+ 
+ /* Calling C code requires the stack to be 16-byte alignment (LLVM mandated). */
+ #define STACK_ALIGN 16
+@@ -55,6 +58,7 @@ struct thread_struct {
+ 	void *park_arg;
+ 	int park_state;		/* KW_PARK_* (asm/park.h) */
+ 	int park_wait;		/* asleep in kw_park_wait_done() */
++	struct kw_stop stop;	/* in ptrace_stop() (linux/kw_park.h) */
+ #ifdef CONFIG_SMP
+ 	/* The CPU whose host thread holds the task's wasm stack (process.c). */
+ 	int stack_cpu;
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index 7823562..5195e3e 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -29,7 +29,11 @@
+  * starts a fresh stack (ret_from_fork, then kw_park_resume()), and the host
+  * drops the old one.
+  *
+- * A task that does not park within KW_PARK_TIMEOUT (traced, in a
++ * A task that a tracer holds in a stop stays there (kw_park_stopped()) and
++ * counts as parked. Only a restore gives it a fresh stack, for the moment
++ * when the tracer lets it go on (kw_stop_resume()).
++ *
++ * A task that does not park within KW_PARK_TIMEOUT (at an event stop, in a
+  * D-state sleep, a kernel thread without a park point, a FUSE request whose
+  * daemon is parked) ends the cycle: everything is resumed and the result is
+  * -EBUSY, naming the task.
+@@ -124,6 +128,7 @@
+ #include <linux/sched/mm.h>
+ #include <linux/sched/signal.h>
+ #include <linux/sched/task.h>
++#include <linux/sched/task_stack.h>
+ #include <linux/seq_file.h>
+ #include <linux/slab.h>
+ #include <linux/swait.h>
+@@ -348,6 +353,56 @@ void kw_park_syscall(int (*fn)(void *), void *arg)
+ 	kw_park_self(fn, arg);
+ }
+ 
++/*
++ * Asleep in a stop of a tracer that needs nothing of its stack: the tracer is
++ * parked or parks, so nothing but a fatal signal can wake it.
++ */
++static bool kw_park_stopped(struct task_struct *t)
++{
++	return READ_ONCE(t->thread.stop.site) &&
++	       (READ_ONCE(t->__state) & __TASK_TRACED) &&
++	       !READ_ONCE(t->on_rq) && !READ_ONCE(t->on_cpu);
++}
++
++/*
++ * Finish the switch as the schedule() call that parked would have.
++ * schedule_tail() also stores the child TID; that happened at the first run
++ * and must not be redone.
++ */
++static void kw_park_switch_tail(struct task_struct *prev)
++{
++	int __user *tid = current->set_child_tid;
++
++	current->set_child_tid = NULL;
++	schedule_tail(prev);
++	current->set_child_tid = tid;
++}
++
++void __noreturn kw_stop_resume(struct task_struct *prev)
++{
++	struct pt_regs *regs = current_pt_regs();
++	bool permit;
++	int site;
++
++	kw_park_switch_tail(prev);
++	/* Woken by a fatal signal before kwparkd has finished the restore. */
++	while (READ_ONCE(kw_park_restored))
++		schedule_timeout_idle(1);
++	site = ptrace_stop_restored(&permit);
++	if (site == KW_STOP_ENTRY) {
++		kw_syscall_resume(regs, permit);
++		user_mode_loop(regs);
++	}
++	if (site != KW_STOP_EXIT) {
++		/* get_signal() goes on, first with a signal of the tracer. */
++		kw_signal_rewind(regs);
++		set_thread_flag(TIF_SIGPENDING);
++	}
++	local_irq_disable();
++	irqentry_exit_to_user_mode(regs);
++	user_mode_loop(regs);
++}
++
+ /*
+  * __ret_from_fork() of a parked task: KW_PARK_RESUMING, or KW_PARK_PARKED
+  * for one woken after a restore before kwparkd resumed everything (a timer,
+@@ -360,17 +415,9 @@ void __noreturn kw_park_resume(struct task_struct *prev)
+ 	struct thread_struct *th = &current->thread;
+ 	int (*fn)(void *);
+ 	void *arg;
+-	int __user *tid = current->set_child_tid;
+ 	struct pt_regs *regs = current_pt_regs();
+ 
+-	/*
+-	 * Finish the switch as the schedule() call that parked would have.
+-	 * schedule_tail() also stores the child TID; that happened at the
+-	 * first run and must not be redone.
+-	 */
+-	current->set_child_tid = NULL;
+-	schedule_tail(prev);
+-	current->set_child_tid = tid;
++	kw_park_switch_tail(prev);
+ 
+ 	if (READ_ONCE(th->park_state) == KW_PARK_PARKED) {
+ 		/* kw_unpark() lets it go on here, or marks it to start afresh again. */
+@@ -463,7 +510,7 @@ static void kw_unpark_all(void)
+  * a second CLD_STOPPED. The group stays SIGNAL_STOP_STOPPED meanwhile, so
+  * wait() and SIGCONT see a stopped process, and a SIGCONT that comes while
+  * it is parked clears the pending stop. A traced task stops in ptrace_stop()
+- * and still blocks the cycle.
++ * (kw_park_stopped()).
+  */
+ static void kw_park_unstop(struct task_struct *t)
+ {
+@@ -496,7 +543,8 @@ static int kw_park_kick(bool kthreads)
+ 	for_each_process_thread(g, t) {
+ 		if (t == current || t->exit_state ||
+ 		    !!(t->flags & PF_KTHREAD) != kthreads ||
+-		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE)
++		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE ||
++		    kw_park_stopped(t))
+ 			continue;
+ 		if (kthreads) {
+ 			wake_up_state(t, TASK_INTERRUPTIBLE | TASK_NOLOAD);
+@@ -779,6 +827,10 @@ static int kw_park_count(void)
+ 				users++;
+ 			continue;
+ 		}
++		if (kw_park_stopped(t)) {
++			users++;
++			continue;
++		}
+ 		if (!bad++)
+ 			kw_park_record(t);
+ 	}
+@@ -1082,15 +1134,27 @@ void kw_park_idle(void)
+  * the old host's. kw_unpark() marks them to start afresh; one woken before
+  * that (a timer, a work item) must not resume a stack that is gone, so it
+  * starts afresh too and waits for the resume there (kw_park_resume()).
++ * A task in a stop of a tracer sleeps on. The siginfo of the stop, which the
++ * tracer may read and write, is on the old stack, where the fresh one begins:
++ * it moves to the other end.
+  */
+ static void kw_park_mark_restored(void)
+ {
+ 	struct task_struct *g, *t;
+ 
+ 	rcu_read_lock();
+-	for_each_process_thread(g, t)
+-		if (READ_ONCE(t->thread.park_state) == KW_PARK_PARKED)
++	for_each_process_thread(g, t) {
++		if (READ_ONCE(t->thread.park_state) == KW_PARK_PARKED) {
++			set_tsk_thread_flag(t, TIF_NEVER_RUN);
++		} else if (!t->exit_state && kw_park_stopped(t) &&
++			   !test_tsk_thread_flag(t, TIF_NEVER_RUN)) {
++			if (t->last_siginfo) {
++				copy_siginfo(KW_STOP_INFO(t, 0), t->last_siginfo);
++				t->last_siginfo = KW_STOP_INFO(t, 0);
++			}
+ 			set_tsk_thread_flag(t, TIF_NEVER_RUN);
++		}
++	}
+ 	rcu_read_unlock();
+ }
+ 
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index c8dcb4a..21db75a 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -392,6 +392,8 @@ asmlinkage void __ret_from_fork(struct task_struct *prev)
+ 	/* A parked task is still held here from before it parked (park.c). */
+ 	if (unlikely(READ_ONCE(current->thread.park_state) != KW_PARK_NONE))
+ 		kw_park_resume(prev);
++	if (unlikely(READ_ONCE(current->thread.stop.site)))
++		kw_stop_resume(prev);
+ 	/*
+ 	 * From now on the task's wasm stack lives in this CPU's thread, which
+ 	 * alone can resume it: hold it here (ARCH_TASKS_STAY_ON_CPU). Still
+@@ -413,6 +415,8 @@ asmlinkage void __ret_from_fork(struct task_struct *prev)
+ #else
+ 	if (unlikely(READ_ONCE(current->thread.park_state) != KW_PARK_NONE))
+ 		kw_park_resume(prev);
++	if (unlikely(READ_ONCE(current->thread.stop.site)))
++		kw_stop_resume(prev);
+ #endif
+ 
+ 	schedule_tail(prev);
+@@ -436,6 +440,8 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
+ 	struct pt_regs *childregs = task_pt_regs(p);
+ 
+ 	task_thread_info(p)->flags |= _TIF_NEVER_RUN;
++	memset(&p->thread.stop, 0, sizeof(p->thread.stop));
++	p->thread.park_wait = 0;
+ 
+ 	if (unlikely(args->fn)) {
+ 		/* Kernel thread (or user worker). */
+diff --git a/arch/wasm/kernel/signal.c b/arch/wasm/kernel/signal.c
+index 040dd1c..8c2a9dc 100644
+--- a/arch/wasm/kernel/signal.c
++++ b/arch/wasm/kernel/signal.c
+@@ -267,6 +267,28 @@ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
+ 	signal_setup_done(ret, ksig, test_thread_flag(TIF_SINGLESTEP));
+ }
+ 
++#ifdef CONFIG_KW_PARK
++/*
++ * The task stopped in the get_signal() below and lost its stack. The system
++ * call was set back for its restart, and only the code behind get_signal()
++ * knows how that ends: undo it, so that arch_do_signal_or_restart() does it
++ * again. A tracer that has moved pc has called the restart off; a new x0 of
++ * the tracer is the first argument of the restart, as it was before.
++ */
++void kw_signal_rewind(struct pt_regs *regs)
++{
++	struct kw_stop *stop = &current->thread.stop;
++
++	if (stop->retval && regs->user.pc == stop->pc) {
++		regs->orig_x0 = regs->user.x[0];
++		regs->user.x[0] = stop->retval;
++		regs->user.pc += 4;	/* SVC */
++		regs->cause = PT_CAUSE_SYSCALL;
++	}
++	stop->retval = 0;
++}
++#endif
++
+ void arch_do_signal_or_restart(struct pt_regs *regs)
+ {
+ 	unsigned long continue_addr = 0, restart_addr = 0;
+@@ -293,6 +315,11 @@ void arch_do_signal_or_restart(struct pt_regs *regs)
+ 		}
+ 	}
+ 
++#ifdef CONFIG_KW_PARK
++	/* A task whose stack is lost in a stop within get_signal() needs these. */
++	current->thread.stop.retval = regs->user.pc == restart_addr && syscall ? retval : 0;
++	current->thread.stop.pc = restart_addr;
++#endif
+ 	if (get_signal(&ksig)) {
+ 		if (regs->user.pc == restart_addr &&
+ 		    (retval == -ERESTARTNOHAND ||
+diff --git a/arch/wasm/kernel/traps.c b/arch/wasm/kernel/traps.c
+index b60f46a..dd2e60a 100644
+--- a/arch/wasm/kernel/traps.c
++++ b/arch/wasm/kernel/traps.c
+@@ -151,10 +151,25 @@ asmlinkage long __wasm_sys_ni_syscall(const struct pt_regs *__unused)
+ 	return sys_ni_syscall();
+ }
+ 
++static __always_inline void run_syscall(struct pt_regs *regs, long nr, bool permit)
++{
++	if (permit && nr != NO_SYSCALL) {
++		if (nr >= 0 && nr < NR_syscalls) {
++			nr = array_index_nospec(nr, NR_syscalls);
++			regs->user.x[0] = ((syscall_t)sys_call_table[nr])(regs);
++		} else {
++			regs->user.x[0] = -ENOSYS;
++		}
++	}
++
++	syscall_exit_to_user_mode(regs);
++}
++
+ static void do_syscall(struct pt_regs *regs)
+ {
+ 	/* The low 32 bits, as arm64's el0_svc_common() takes an int. */
+ 	long nr = (int)regs->user.x[8];
++	bool permit;
+ 
+ 	regs->orig_x0 = regs->user.x[0];
+ 	regs->syscallno = nr;
+@@ -170,18 +185,27 @@ static void do_syscall(struct pt_regs *regs)
+ 		regs->user.x[0] = -ENOSYS;
+ 
+ 	/* False: skip the call and keep x0 (a tracer or seccomp may have set it). */
+-	if (syscall_enter_from_user_mode_randomize_stack(regs, &nr) &&
+-	    nr != NO_SYSCALL) {
+-		if (nr >= 0 && nr < NR_syscalls) {
+-			nr = array_index_nospec(nr, NR_syscalls);
+-			regs->user.x[0] = ((syscall_t)sys_call_table[nr])(regs);
+-		} else {
+-			regs->user.x[0] = -ENOSYS;
+-		}
+-	}
++	permit = syscall_enter_from_user_mode_randomize_stack(regs, &nr);
++	run_syscall(regs, nr, permit);
++}
+ 
+-	syscall_exit_to_user_mode(regs);
++#ifdef CONFIG_KW_PARK
++/*
++ * The rest of do_syscall() on a fresh stack, after the entry stop of a tracer
++ * (kw_stop_resume()): the work behind that stop, then the call. The tracer may
++ * have changed the number and the arguments.
++ */
++void kw_syscall_resume(struct pt_regs *regs, bool permit)
++{
++	unsigned long work = READ_ONCE(current_thread_info()->syscall_work);
++
++	work &= SYSCALL_WORK_SECCOMP | SYSCALL_WORK_SYSCALL_TRACEPOINT |
++		SYSCALL_WORK_SYSCALL_AUDIT;
++	if (permit && work)
++		permit = syscall_trace_enter(regs, work, regs->syscallno);
++	run_syscall(regs, syscall_get_nr(current, regs), permit);
+ }
++#endif
+ 
+ static void do_user_trap(struct pt_regs *regs, int signo, int code,
+ 			 unsigned long addr)
+diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
+index 294a4c1..16da664 100644
+--- a/include/linux/kw_park.h
++++ b/include/linux/kw_park.h
+@@ -25,9 +25,14 @@ struct completion;
+ struct notifier_block;
+ 
+ #ifdef CONFIG_KW_PARK
++#include <asm/park.h>
++
+ extern int kw_park_kthreads;
+ extern int kw_park_users;
+ 
++/* A task in a stop of a tracer, after a restore (asm/park.h, kernel/signal.c). */
++int ptrace_stop_restored(bool *permit);
++
+ void kw_park_kthread(int (*fn)(void *), void *arg);
+ 
+ /*
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 8646b45..180cd6f 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2413,6 +2413,70 @@ static void do_notify_parent_cldstop(struct task_struct *tsk,
+ 	spin_unlock_irqrestore(&sighand->siglock, flags);
+ }
+ 
++/* The end of ptrace_stop(), and of the same stop after a restore. */
++static int ptrace_stop_end(void)
++	__acquires(&current->sighand->siglock)
++{
++	int exit_code;
++
++	cgroup_leave_frozen(true);
++
++	/*
++	 * We are back.  Now reacquire the siglock before touching
++	 * last_siginfo, so that we are sure to have synchronized with
++	 * any signal-sending on another CPU that wants to examine it.
++	 */
++	spin_lock_irq(&current->sighand->siglock);
++	exit_code = current->exit_code;
++	current->last_siginfo = NULL;
++	current->ptrace_message = 0;
++	current->exit_code = 0;
++
++	/* LISTENING can be set only during STOP traps, clear it */
++	current->jobctl &= ~(JOBCTL_LISTENING | JOBCTL_PTRACE_FROZEN);
++
++	/*
++	 * Queued signals ignored us while we were stopped for tracing.
++	 * So check for any that we should take before resuming user mode.
++	 * This sets TIF_SIGPENDING, but never clears it.
++	 */
++	recalc_sigpending_tsk(current);
++	return exit_code;
++}
++
++#ifdef CONFIG_KW_PARK
++/* Where this stop is, if a park cycle may leave the task there (linux/kw_park.h). */
++static int ptrace_stop_site(int exit_code, int why, unsigned long message)
++{
++	if (current->flags & (PF_KTHREAD | PF_USER_WORKER))
++		return KW_STOP_NONE;
++	if (why == CLD_STOPPED)
++		return KW_STOP_TRAP;
++	/* An event has its number above the signal. */
++	if (why != CLD_TRAPPED || exit_code >> 8)
++		return KW_STOP_NONE;
++	if (!message)
++		return KW_STOP_SIGNAL;
++	if (test_syscall_work(SYSCALL_EMU))
++		return KW_STOP_NONE;
++	return message == PTRACE_EVENTMSG_SYSCALL_ENTRY ? KW_STOP_ENTRY : KW_STOP_EXIT;
++}
++
++static void ptrace_stop_set_site(int site)
++{
++	WRITE_ONCE(current->thread.stop.site, site);
++}
++#else
++static int ptrace_stop_site(int exit_code, int why, unsigned long message)
++{
++	return 0;
++}
++
++static void ptrace_stop_set_site(int site)
++{
++}
++#endif
++
+ /*
+  * This must be called with current->sighand->siglock held.
+  *
+@@ -2430,6 +2494,7 @@ static int ptrace_stop(int exit_code, int why, unsigned long message,
+ 	__releases(&current->sighand->siglock)
+ 	__acquires(&current->sighand->siglock)
+ {
++	int site = ptrace_stop_site(exit_code, why, message);
+ 	bool gstop_done = false;
+ 
+ 	if (arch_ptrace_stop_needed()) {
+@@ -2550,30 +2615,10 @@ static int ptrace_stop(int exit_code, int why, unsigned long message,
+ 	cgroup_enter_frozen();
+ 	if (!IS_ENABLED(CONFIG_PREEMPT_RT))
+ 		preempt_enable_no_resched();
++	ptrace_stop_set_site(site);
+ 	schedule();
+-	cgroup_leave_frozen(true);
+-
+-	/*
+-	 * We are back.  Now reacquire the siglock before touching
+-	 * last_siginfo, so that we are sure to have synchronized with
+-	 * any signal-sending on another CPU that wants to examine it.
+-	 */
+-	spin_lock_irq(&current->sighand->siglock);
+-	exit_code = current->exit_code;
+-	current->last_siginfo = NULL;
+-	current->ptrace_message = 0;
+-	current->exit_code = 0;
+-
+-	/* LISTENING can be set only during STOP traps, clear it */
+-	current->jobctl &= ~(JOBCTL_LISTENING | JOBCTL_PTRACE_FROZEN);
+-
+-	/*
+-	 * Queued signals ignored us while we were stopped for tracing.
+-	 * So check for any that we should take before resuming user mode.
+-	 * This sets TIF_SIGPENDING, but never clears it.
+-	 */
+-	recalc_sigpending_tsk(current);
+-	return exit_code;
++	ptrace_stop_set_site(0);
++	return ptrace_stop_end();
+ }
+ 
+ static int ptrace_do_notify(int signr, int exit_code, int why, unsigned long message)
+@@ -2807,20 +2852,9 @@ static void do_freezer_trap(void)
+ 		task_work_run();
+ }
+ 
+-static int ptrace_signal(int signr, kernel_siginfo_t *info, enum pid_type type)
++/* The tracer lets the task go on: which signal does it take? */
++static int ptrace_signal_end(int signr, kernel_siginfo_t *info, enum pid_type type)
+ {
+-	/*
+-	 * We do not check sig_kernel_stop(signr) but set this marker
+-	 * unconditionally because we do not know whether debugger will
+-	 * change signr. This flag has no meaning unless we are going
+-	 * to stop after return from ptrace_stop(). In this case it will
+-	 * be checked in do_signal_stop(), we should only stop if it was
+-	 * not cleared by SIGCONT while we were sleeping. See also the
+-	 * comment in dequeue_signal().
+-	 */
+-	current->jobctl |= JOBCTL_STOP_DEQUEUED;
+-	signr = ptrace_stop(signr, CLD_TRAPPED, 0, info);
+-
+ 	/* We're back.  Did the debugger cancel the sig?  */
+ 	if (signr == 0)
+ 		return signr;
+@@ -2853,6 +2887,79 @@ static int ptrace_signal(int signr, kernel_siginfo_t *info, enum pid_type type)
+ 	return signr;
+ }
+ 
++static int ptrace_signal(int signr, kernel_siginfo_t *info, enum pid_type type)
++{
++	/*
++	 * We do not check sig_kernel_stop(signr) but set this marker
++	 * unconditionally because we do not know whether debugger will
++	 * change signr. This flag has no meaning unless we are going
++	 * to stop after return from ptrace_stop(). In this case it will
++	 * be checked in do_signal_stop(), we should only stop if it was
++	 * not cleared by SIGCONT while we were sleeping. See also the
++	 * comment in dequeue_signal().
++	 */
++	current->jobctl |= JOBCTL_STOP_DEQUEUED;
++#ifdef CONFIG_KW_PARK
++	current->thread.stop.type = type;
++#endif
++	signr = ptrace_stop(signr, CLD_TRAPPED, 0, info);
++	return ptrace_signal_end(signr, info, type);
++}
++
++#ifdef CONFIG_KW_PARK
++/*
++ * The task was in ptrace_stop() when a snapshot was taken, the tracer has let
++ * it go on after the restore, and it runs on a fresh stack: do what the callers
++ * of ptrace_stop() do behind it. Returns the place of the stop; *permit: may
++ * the system call run (KW_STOP_ENTRY)?
++ */
++int ptrace_stop_restored(bool *permit)
++{
++	struct kw_stop *stop = &current->thread.stop;
++	int signr, site = stop->site;
++	kernel_siginfo_t info;
++
++	clear_siginfo(&info);
++	if (current->last_siginfo)
++		copy_siginfo(&info, current->last_siginfo);
++	ptrace_stop_set_site(0);
++	signr = ptrace_stop_end();
++	if (site == KW_STOP_SIGNAL && signr) {
++		signr = ptrace_signal_end(signr, &info, stop->type);
++		if (signr) {
++			copy_siginfo(KW_STOP_INFO(current, 1), &info);
++			stop->signr = signr;
++		}
++	}
++	spin_unlock_irq(&current->sighand->siglock);
++	*permit = true;
++	if (site == KW_STOP_ENTRY || site == KW_STOP_EXIT) {
++		/* As ptrace_report_syscall(). */
++		if (signr)
++			send_sig(signr, current, 1);
++		*permit = !fatal_signal_pending(current);
++	}
++	return site;
++}
++
++/* The signal that the tracer gave to a task which then lost its stack. */
++static int ptrace_restored_signal(kernel_siginfo_t *info)
++{
++	int signr = current->thread.stop.signr;
++
++	if (unlikely(signr)) {
++		current->thread.stop.signr = 0;
++		copy_siginfo(info, KW_STOP_INFO(current, 1));
++	}
++	return signr;
++}
++#else
++static inline int ptrace_restored_signal(kernel_siginfo_t *info)
++{
++	return 0;
++}
++#endif
++
+ static void hide_si_addr_tag_bits(struct ksignal *ksig)
+ {
+ 	switch (siginfo_layout(ksig->sig, ksig->info.si_code)) {
+@@ -2962,7 +3069,7 @@ relock:
+ 		 * user-mode boundary: leave with no signal and with the stop
+ 		 * still pending. The park sets TIF_SIGPENDING again, so the
+ 		 * task stops (or stops again) on its way back to user mode. A
+-		 * traced task stays.
++		 * traced task stops in ptrace_stop().
+ 		 */
+ 		if (unlikely(current->jobctl & JOBCTL_STOP_PENDING) &&
+ 		    kw_park_users_pending() && !current->ptrace) {
+@@ -3008,6 +3115,10 @@ relock:
+ 			goto relock;
+ 		}
+ 
++		signr = ptrace_restored_signal(&ksig->info);
++		if (unlikely(signr))
++			goto deliver;
++
+ 		/*
+ 		 * Signals generated by the execution of an instruction
+ 		 * need to be delivered before any other pending signals
+@@ -3028,7 +3139,7 @@ relock:
+ 			if (!signr)
+ 				continue;
+ 		}
+-
++deliver:
+ 		ka = &sighand->action[signr-1];
+ 
+ 		/* Trace actually delivered signals. */

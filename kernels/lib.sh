@@ -9,10 +9,23 @@ kernels_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 log() { printf '=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { echo "${0##*/}: $*" >&2; exit "${2:-1}"; }
 
+# kept KEY: the copy that podos keeps of a file (KEY is its SHA-256) or of a
+# commit, as "URL SHA256", from kept.list (kernels/kept.sh). Fails when there is
+# none. A line with no SHA-256 for its asset is no copy (kept.sh check names it).
+# KEPT_BASE is another place of the releases (kernels/kept-test.sh).
+kept() {
+	awk -v k="$1" -v b="${KEPT_BASE:-https://github.com/PodUtils/podos/releases/download}" \
+		'$1 == k { s = $3 == "" ? $1 : $3; if (length(s) == 64) { print b "/" $2, s; found = 1 } exit } END { exit !found }' "${KEPT_LIST:-$kernels_dir/kept.list}" 2>/dev/null
+}
+
 # fetch URL SHA256: download into the cache once, check the sum each time,
-# and print the path. Exit 2 on a wrong sum.
+# and print the path. When URL does not give the right bytes, the copy of podos
+# does, and a line says so. A copy with another sum is a fault at once.
+# PODOS_KEPT_ONLY=1 asks for the copy alone. Exit 2 on a wrong sum.
 fetch() {
-	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f wait
+	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f wait copy from
+	copy=$(kept "$sum") && copy=${copy% *} || copy=''
+	[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || [ -n "$copy" ] || die "podos keeps no copy of $url"
 	f="$dl/${url##*/}"
 	mkdir -p "$dl"
 	# Two releases can name an asset the same: a cached file with another
@@ -26,10 +39,18 @@ fetch() {
 		# A server can refuse a connection or send an empty file for some
 		# minutes (T-093): try for about five, and take only the right bytes.
 		for wait in 5 10 20 40 60 80 80 0; do
-			if curl -qfsSL --retry 2 --retry-delay 5 -o "$f.part" "$url" && echo "$sum  $f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+			for from in "$url" "$copy"; do
+				[ -n "$from" ] || continue
+				[ "$from" = "$copy" ] || [ "${PODOS_KEPT_ONLY:-0}" != 1 ] || continue
+				curl -qfsSL --retry 2 --retry-delay 5 -o "$f.part" "$from" || continue
+				if ! echo "$sum  $f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+					[ "$from" != "$copy" ] || die "the copy of podos is not $sum: $copy" 2
+					continue
+				fi
+				[ "$from" != "$copy" ] || log "no right bytes from $url: the copy of podos, $copy" >&2
 				mv "$f.part" "$f"
-				break
-			fi
+				break 2
+			done
 			[ "$wait" = 0 ] || { log "no right bytes from $url, the next try in $wait s" >&2; sleep "${PODOS_FETCH_WAIT:-$wait}"; }
 		done
 		[ -f "$f" ] || [ ! -s "$f.part" ] || die "sha256 of $url is not $sum" 2
@@ -38,6 +59,42 @@ fetch() {
 	echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1 ||
 		die "sha256 of $f is not $sum" 2
 	printf '%s\n' "$f"
+}
+
+# fetch_commit DIR URL COMMIT REF: a bare repository DIR with COMMIT, without its
+# history, as REF. When URL does not give it, the copy of podos does. git names
+# each object by its hash, so the bytes are right from either.
+fetch_commit() {
+	local d="$1" url="$2" c="$3" ref="$4" n copy f
+	git -C "$d" cat-file -e "$c^{commit}" 2>/dev/null && return 0
+	mkdir -p "$(dirname "$d")"
+	copy=$(kept "$c") || copy=''
+	for n in 1 2 3; do
+		[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || break
+		rm -rf "$d.tmp"
+		git init -q --bare "$d.tmp"
+		if git -C "$d.tmp" fetch -q --depth 1 "$url" "$c"; then
+			git -C "$d.tmp" update-ref "$ref" "$c"
+			break
+		fi
+		rm -rf "$d.tmp"
+		[ -z "$copy" ] || break
+		[ "$n" = 3 ] || { log "no commit $c from $url, the next try in $((n * 20)) s" >&2; sleep "${PODOS_FETCH_WAIT:-$((n * 20))}"; }
+	done
+	if [ ! -d "$d.tmp" ]; then
+		[ -n "$copy" ] || die "no commit $c from $url, and podos keeps no copy"
+		log "no commit $c from $url: the copy of podos, ${copy% *}" >&2
+		f=$(PODOS_KEPT_ONLY=0 fetch "${copy% *}" "${copy#* }")
+		mkdir "$d.tmp"
+		tar -xf "$f" --no-same-owner -C "$d.tmp"
+		git -C "$d.tmp" fsck --no-dangling --no-progress >/dev/null || die "the copy of $c is damaged" 2
+	fi
+	[ "$(git -C "$d.tmp" rev-parse "$ref^{commit}")" = "$c" ] || die "$d is not $c" 2
+	# A partial or a shallow fetch from this repository asks for single objects.
+	git -C "$d.tmp" config uploadpack.allowFilter true
+	git -C "$d.tmp" config uploadpack.allowAnySHA1InWant true
+	rm -rf "$d"
+	mv "$d.tmp" "$d"
 }
 
 # ensure_zig DIR: the pinned Zig in DIR/zig.
@@ -218,7 +275,7 @@ ensure_pahole() {
 		rm -rf "$p" "$p.tmp" && mkdir -p "$p.tmp/src" "$p.tmp/bin"
 		tar -xJf "$f" -C "$p.tmp/src" --strip-components=1
 		for f in "$kernels_dir"/patches/pahole/*.patch; do
-			patch -d "$p.tmp/src" -p1 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
+			patch -d "$p.tmp/src" -p1 -F0 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
 		done
 		b="$p.tmp/build"
 		if ! cmake -S "$p.tmp/src" -B "$b" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \

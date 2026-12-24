@@ -141,7 +141,8 @@ export class Results {
 	info(name, detail) { this.add("info", name, detail); }
 
 	get state() {
-		if (this.rows.some((r) => r.state === "fail")) return "fail";
+		// A check that tested nothing has not passed.
+		if (!this.rows.length || this.rows.some((r) => r.state === "fail")) return "fail";
 		return this.rows.some((r) => r.state === "limit") ? "limit" : "pass";
 	}
 }

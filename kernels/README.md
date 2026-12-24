@@ -7,18 +7,18 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | `kholia/linux` `pvm-730` (7.3.6) | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
-| `tcg-arm64` | Linux 7.3.7 (kernel.org) | `Image` | QEMU `virt` under TCG |
-| `tcg-riscv64` | Linux 7.3.7 | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0001` | `vmlinux` | QEMU `virt` under TCG |
-| `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
-| `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
-| `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044` and `0046` to `0049` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` and `0046` to `0049` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
-| `uml-inproc` | Linux 7.3.7 plus the patches of `uml-smp` up to `0044`, `0049` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
-| `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
-| `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0043`) and `linux/patches/linux-7.4/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044` | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.4 plus `0044` and `0090` | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006` and `0044` | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.4 plus `0044` | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.4 plus `0044` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0059`, `0080` to `0086` and `0100` to `0103` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059`, `0080` to `0086` and `0100` to `0103` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
+| `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
+| `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
 
@@ -78,13 +78,20 @@ signed `SHA256SUMS` into `qemu.env`.
    fq, THP `madvise`, MGLRU), the `cpu` and (on SMP) `cpuset` controllers of
    the cgroup v2 root, and `/proc/config.gz`. The initramfs holds
    no module, and `/proc/modules` must be empty: each file system and
-   driver that `/init` finds is built in. Then it prints `PODOS-BOOT-OK`
-   and powers off. A
+   driver that `/init` finds is built in. `linux/boot/feat.c` checks what
+   container tools need: `userfaultfd()` resolves a fault of a second
+   thread (T-083), `nf_tables` offers 20 matches and targets of xtables
+   for IPv4 and for IPv6 (T-097), a JITed BPF program calls a helper, and
+   `inotify`, `kcmp`, `/dev/loop-control`, `binfmt_misc` and timers of 1 ns
+   work. A second virtio disk is a swap device for `swapthp` (T-081). Then
+   `/init` prints `PODOS-BOOT-OK` and powers off. A failed check prints the
+   whole console. A
    UML target runs as a process with a list of its own (`/checks`: no
    virtio, THP `always`) and moves packets on two transports: `vec0` on `bess`
    and `vec1` on `tap` must each get an ICMP echo reply (below). For
    `pvm-host` it loads `kvm-pvm.ko` and its dependencies and checks that
-   `/dev/kvm` appears. For `tcg-loongarch64`, QEMU adds a
+   `/dev/kvm` appears; then `linux/boot/pvm-nested.sh` boots `pvm-guest` under it
+   in `kernels.yml`. For `tcg-loongarch64`, QEMU adds a
    `virtio-rng-pci` device, and `/init` must find a virtio device in
    `/sys/bus/pci/devices` (the PCI bus of the device tree). A UML target must also print its user-space mode
    in the kernel log (below). A UML target also runs the `vdso` check and
@@ -105,7 +112,7 @@ container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
 | 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Patch `0034` does not use a `noexec` tmpfs (the kernel log says `/dev/shm is mounted noexec: not used`). With an older kernel, set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
 | 2 | `HOME` or `uml_dir=` is writable | `Failed to mkdir '/root/.uml/': Permission denied`, then `Kernel panic - not syncing: Segfault with no mm` | Set `HOME`, or pass `uml_dir=DIR` with a writable `DIR`. |
 | 3 | The working directory is enterable | `absolutize : Can't cd to '/root' - errno = 13`, then `Failed to open 'COW', errno = 22` | `ubd0=COW,BACKING` resolves `BACKING` against the working directory. Run the kernel from a directory that the process can enter, or give absolute paths. |
-| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. |
+| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 and later (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. `PATH` is below the `hostfs=` of the kernel command line. |
 | 5 | The kernel process calls `setsid()` | A supervisor that kills its session misses the kernel and its stubs, and the machine keeps running | Give the kernel `umid=NAME` and find its processes by that name, then stop them. |
 
 ### UML management console utilities
@@ -233,7 +240,7 @@ User time: guest user code runs in a stub process, and the UML kernel of
 On these kernels `times()` and `getrusage()` give a user time of zero, and
 `openssl speed` divides by it and prints `inf` for each block size. Use
 `openssl speed -elapsed` (wall-clock time) there. Patch
-`linux-7.3.7/0012` counts a tick that comes while the kernel waits for the
+`linux-7.4/0012` counts a tick that comes while the kernel waits for the
 stub as user time, in both modes; with it `openssl speed` prints finite
 rates without `-elapsed`. Wall-clock measures, `date +%s%N`,
 `CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct on each
@@ -275,7 +282,7 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   (`MADV_NOHUGEPAGE`), so each page is a host mapping of its own in the
   stub. `check.sh` sets PAGES to the host `vm.max_map_count` plus 4096.
   The host refuses a mapping; the kernel must evict the host mappings of
-  the process and map the pages again (patches `linux-7.3.7/0027` and
+  the process and map the pages again (patches `linux-7.4/0027` and
   `0028`, each UML target). The check fails when the child does not end
   in 120 s (`UML_MAPLIMIT_S`) or ends on a signal. Without the patches the
   child gets `SIGSEGV` after about 65,520 writes; a release kernel of the
@@ -289,7 +296,7 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   e2fsprogs), writes 2,000 files, removes 1,000 and unmounts. Then
   `e2fsck -fn` of the host must find no fault (e2fsprogs reads the
   checksums of the kernel). The crc32c of the kernel is the SIMD code of
-  patch `linux-7.3.7/0032`. Without `mkfs.ext4` and `e2fsck` the check
+  patch `linux-7.4/0032`. Without `mkfs.ext4` and `e2fsck` the check
   skips.
 
 The guest of the check has 1 GiB (`mem=1G`): Linux turns THP off in a
@@ -299,7 +306,7 @@ guest with less than 512 MiB of RAM.
 `UML_EXTRA=vdso_hostclock=off` or `UML_EXTRA=uml_spin=0`.
 
 `uml-smp` and `uml-smp-bbr3` carry the seccomp-mode series of GitHub #36
-(patches `linux-7.3.7/0014` to `0023`, T-058): the IPI signal is masked
+(patches `linux-7.4/0014` to `0023`, T-058): the IPI signal is masked
 lazily, the stub keeps the physical memory FD, each side of the hand-off
 spins before it sleeps, destroyed stubs go to a pool of 8, an old PTE
 gives no host access, and the vDSO reads the host clock through the host
@@ -384,9 +391,9 @@ check of each UML target runs `hostvdso` (`linux/boot/hostvdso.c`):
 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` through the host function
 gives the guest CPU time and the stub lives; a bad pointer gives
 `SIGSEGV`. It also reads each page from 1 MiB below the host function to
-the stub: only the pages of the host vDSO may be readable. Each stub must
-map no `[stack]` and no page without a name; with the host clock each
-stub must map `[vdso]`. Measured on
+the stub, 64 MiB at most: only the pages of the host vDSO may be readable. Each mapping of
+each stub must be on the list of `host_maps_check` (`boot/umlstubs.sh`):
+the memory file, `[vsyscall]`, and with the host clock `[vdso]` and `[vvar]`. Measured on
 2026-12-09 on one host (4 vCPUs, host kernel 6.18, `tsc`): the
 `clock_gettime` of the `uml` bench costs 53 to 59 ns (the system call
 26.7 to 32.5 us), and 27.0 us with `vdso_hostclock=off`.
@@ -528,8 +535,9 @@ the MM on another UML CPU (SIGALRM) and waits for it, and waits for each
 other CPU that copies to or from a page of the MM, as a TLB shootdown of
 x86 does. Before it, a thread on another CPU wrote to pages that a THP
 collapse or a compaction had copied away (lost writes), up to one tick
-after the flush. They also carry `0038`: the futex operations of the
-kernel on a user word are atomic against guest code on another CPU.
+after the flush. The futex operations of the kernel on a user word are
+atomic against guest code on another CPU (Linux 7.4 has patch `0038` of
+`linux-7.3.7`).
 The `tlbsmp` check of the boot check (`boot/tlbsmp.c`) runs a writer
 thread on CPU 1 against THP collapses, compactions, forks, frees and
 `FUTEX_WAKE_OP` on CPU 0, and fails on a lost write or addition. Releases
@@ -553,6 +561,171 @@ the guest waits for the disk of the host. Before it, a power loss of the host
 could lose what the guest believed to be safe. For a guest whose disk is thrown
 away, `ubd.flush=0` gives the old speed.
 
+`uml`, `uml-smp` and `uml-smp-bbr3` carry four patches for faults that
+were found in the move to Linux 7.4:
+
+* `0051` (GitHub #79): a kernel fault at an instruction with an exception
+  table entry goes on at its fixup. The entries of UML are loads that can
+  go over the end of the last mapped page (`load_unaligned_zeropad()`):
+  such a load got a panic, or the kernel took the same fault for ever. The
+  fix in the issue (read the entry as a relative one) is not sufficient,
+  because `segv()` can panic before it looks at the table, the new address
+  went to a copy of the registers that the host does not resume, and such
+  a load also needs its register filled. The kernel tests each kind of
+  fixup at boot and panics when one is wrong; the
+  boot check needs the line `UML exception table: self test passed`.
+* `0052`: `pgd_alloc()` counts the page that `pgd_free()` takes off. With
+  Linux 7.4 as it is, `PageTables` in `/proc/meminfo` goes to 0 (`pgtables`
+  of the boot check).
+* `0053`: a jump to a page without exec permission gives `SIGSEGV`. With
+  Linux 7.4 as it is, the process takes the same fault for ever (`nxjump`
+  of the boot check).
+* `0054`: the stub pages are at the end of the address space also on a host
+  that refuses `personality()` (the seccomp filter of a container, such as a
+  Google Colab runtime). Before it, about half of the boots there had no
+  vDSO clock and left the start stack of the stub mapped. Guest code could
+  write to that stack, and the host grew it outside of `mem=`, up to the
+  stack limit of the host for each stub. The boot check of each UML target
+  starts six short boots with `personality()` refused (`noperso_boots` in
+  `boot/umlstubs.sh`).
+
+`uml-smp` and `uml-smp-bbr3` carry `0055`: a stub that goes to the pool and
+never ran guest code (a failed `execve()`) loses its start stack too before
+the next process gets it (`badexec` in `noperso_boots`).
+
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: on a host that refuses
+`personality()`, each stub moves its host vDSO to one address above the guest
+addresses. Before, a host with a new kernel (seen: Linux 7.0) put it lower for
+about half of the processes, and their clock was a system call. And a guest
+process that was forked in a signal handler while its parent read the clock
+died (T-112). The kernel log says `UML: a stub moved its host vDSO above the
+guest addresses`, and the boot check requires that line.
+
+`0056` (`uml-smp`, `uml-smp-bbr3`) and `0058` (`uml`) repair the idle sleep
+(T-111). The end of a disk request or a network packet that came just before
+the sleep was lost until the next timer of the guest: one request in some
+thousands took up to 0.5 s, in one case 18.6 s. Under the same load the
+longest request is now about 20 ms.
+
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0059` (T-113): a host `SIGTERM` or
+`SIGINT` ends the guest with its data on the disk. Before it, a guest with no
+working `/sbin/poweroff` lost each write since its last sync, and `uml` could
+panic at the signal. With an older kernel, run `sync` in the guest before the
+signal. The boot check sends 50 signals to a busy guest (`power_off_boots` in
+`boot/umlsig.sh`; `UML_POWEROFFS=N` gives another number), and starts the
+kernel from a parent that blocks all signals (`blocked_boot`).
+
+Linux 7.4 against 7.3.7, both with the podos series, measured on 2026-12-24
+on a Google Colab runtime (8 vCPUs, host kernel 6.6, no other work), the
+memory file on a tmpfs. Five boots of each kernel, in turns; the median and
+the range. The ranges overlap in each row but the clock: no loss is seen.
+
+| Per operation | `uml-smp`, `ncpus=1`: 7.3.7 | 7.4 | `uml-smp`, `ncpus=4`: 7.3.7 | 7.4 | `uml`: 7.3.7 | 7.4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| system call (`getppid`), us | 4.6 (4.1 to 4.7) | 3.7 (2.7 to 4.9) | 4.8 (4.3 to 4.9) | 4.7 (2.4 to 4.9) | 132 (131 to 142) | 143 (138 to 278) |
+| page fault, us | 8.9 (6.7 to 9.4) | 8.6 (7.6 to 9.3) | 8.9 (7.9 to 9.3) | 9.0 (8.0 to 9.3) | 295 (285 to 334) | 304 (296 to 675) |
+| `fork`+`wait`, ms | 0.22 (0.16 to 0.22) | 0.19 (0.19 to 0.20) | 0.40 (0.36 to 0.49) | 0.35 (0.32 to 0.37) | 5.2 (5.1 to 5.5) | 4.6 (4.4 to 9.8) |
+| `fork`+`exec`, ms | 0.34 (0.31 to 0.35) | 0.33 (0.30 to 0.35) | 0.62 (0.58 to 0.84) | 0.56 (0.51 to 0.65) | 8.0 (7.8 to 9.2) | 7.7 (7.5 to 16.5) |
+| pipe round trip, us | 37 (23 to 38) | 36 (24 to 38) | 66 (61 to 72) | 64 (63 to 70) | 581 (561 to 626) | 605 (579 to 1216) |
+| `ubd` random read of 4 KiB, us | 49 (43 to 52) | 52 (42 to 55) | 86 (76 to 95) | 84 (53 to 98) | 208 (197 to 329) | 235 (184 to 432) |
+| `vec0` (`bess`) echo of 64 bytes, us | 93 (66 to 96) | 85 (71 to 105) | 114 (106 to 224) | 120 (114 to 152) | 660 (611 to 684) | 664 (650 to 1126) |
+
+`clock_gettime` costs 0.06 us in each boot of `uml-smp` 7.4 (0.17 to 0.41 us
+in `uml`). With 7.3.7 it costs that, or as much as a system call, by the
+random addresses of the boot (`0054`). Writes of 128 KiB to `ubd` have two
+modes on both kernels, about 0.1 ms (`uml`: 0.3 ms) and 0.3 to 1.8 ms. The slow mode came more
+often with 7.4 (18 of 69 samples, 8 of 69 with 7.3.7). Its cause is the lost
+wake that `0056` and `0058` repair; this table is from before them.
+
+`0080` to `0086` are for each UML target:
+
+* `0080` and `0081` (T-140): an ext4 with the mount option `discard` sends each
+  freed block to the disk one time, and a remount with `nodiscard` ends the
+  queue. Without them, a deletion of many small files sends the same free area
+  again for each file. `0080` is of the linux-ext4 list. Drop it when a release
+  of upstream passes `boot/discard.sh`.
+* `0082` (T-140): with no COW file, a discard of up to 128 MiB is one
+  `fallocate()` of the host.
+* `0083` to `0085` (T-141, `boot/hostfs.sh`): hostfs, see below.
+* `0086` (T-145, `boot/grow.sh`): a disk grows while the guest runs:
+
+```sh
+truncate -s 100G disk                       # on the host
+echo 1 >/sys/block/ubda/rescan              # in the guest, or by mconsole: config ubd0=rescan
+resize2fs /dev/ubda                         # in the guest, the file system can be mounted
+```
+
+  A smaller file is refused, and so is a disk with a COW file. The map of
+  `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+
+`0100` to `0103` (T-169) are for each UML target:
+
+* `0100`: a new page table keeps the mark of its PMD; the host-mapping sync
+  covers the whole marked entry. Check `refill` (`boot/refill.c`).
+* `0101`: a new PUD or P4D table keeps the mark of its entry. Check `upper`
+  (`boot/refill_upper.c`).
+* `0102`: a full-MM flush marks all user addresses. Check `low`
+  (`boot/refill_upper.c`).
+* `0103`: a fault reads the PMD under its lock; a build guard refuses an
+  unexpected page-table move.
+
+#### hostfs
+
+From patch `0084` on, the host names what the guest can mount. The kernel
+refuses each other mount. `uml-inproc` is still Linux 7.3.7 and uses the
+earlier hostfs behavior. `KERNEL --help` of a kernel that has the named shares
+names `hostfs.<name>=`.
+
+| Kernel command line | In the guest |
+| --- | --- |
+| `hostfs=DIR` | `mount -t hostfs -o hostfs=/SUB none PLACE`: a directory in `DIR`; `hostfs=/` is `DIR` |
+| `hostfs.NAME=DIR` | `-o hostfs=/NAME` or `-o hostfs=/NAME/SUB`. At most 32, `NAME` has letters, digits, `-` and `_`. It wins over a directory `NAME` in `hostfs=DIR` |
+| `hostfs=/` | the whole host, on purpose. It is then the only share |
+| none | nothing, and the kernel log says so |
+
+* The path of `DIR` has no symbolic link. No share is in another one or around
+  it. The directory of the kernel (`uml_dir`, by default `~/.uml`) is in none.
+  The kernel does not start when one of these rules is broken, when a flag is
+  unknown, or when `DIR` is a file or cannot be opened. It says why and exits
+  with 1: a share path must not depend on writable directory contents.
+* A `DIR` that does not exist does not stop the start: a drive can come later.
+  The kernel log says so, a mount of this share gives `ENOENT`, and mconsole
+  can add the share when the directory is there. `/NAME` is then never a
+  directory `NAME` in `hostfs=DIR`.
+* The kernel does not see that a bind mount of the host shows a part of another
+  share at a second place. Do not share both.
+* Resolve each path one time, before the first start, and store it. Do not
+  call `realpath` at each start.
+* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`, with
+  the same rules. `remove hostfs.NAME` permits no new mount of it. A mount that
+  is there stays, and so does each open file. When the guest reboots in the
+  same kernel process, both still hold. A launcher that starts the kernel again
+  gives the words itself.
+* Flags after the directory. `,append`: no size of a file gets smaller, each
+  write goes to its end, and no name is removed or renamed. The guest can still
+  make new files. `,special`: device nodes and setuid files are permitted.
+  Without it a device node, a chmod to setuid or setgid, and a write to such a
+  file give `EPERM`: the host limits those file modes by default. `mknod` of a
+  usual file makes it without these bits. A directory can have the setgid bit.
+* A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
+  init=/init`, and `rootflags=/SUB` for a directory in it.
+* No link leads out of a share. The kernel opens the directory of a share one
+  time and finds each file from there, one name at a time, with `openat2()`
+  where the host has it. The guest follows links itself. The path of a mount
+  has no link and no `..`. A directory that the host moves out of a share is
+  gone for the guest, but for the files in it that are open.
+* `hostfs_owner=ID` shows each file as owned by this user and group of the
+  guest. `chown` there succeeds and changes nothing.
+* The attributes `user.*` of a file are those of the host. The guest does not
+  see others, and cannot set them.
+
+The hostfs rules hold only while the guest kernel is trusted. Run the kernel as
+a user on the host with access only to what the guest may have, or in a
+container with that access. For `uml-smp` and `uml-inproc`, guest programs and
+the guest kernel share one process, so hostfs rules do not define a boundary
+inside the guest. Do not put the disk, the kernel, `uml_dir`, the file of
+`ubd.dirty=` or a private key in a share.
+
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
 `mprotect()`, `mremap()`, `MADV_DONTNEED` and `munmap()` and checks each
@@ -571,12 +744,13 @@ needs no host FUSE mount or helper. Each kernel target turns the zswap shrinker 
 that does not compress as it is and charges it to the memory cgroup: a
 cgroup at `memory.max` then fills with such pages and gets an OOM kill
 while the swap device has room. The shrinker writes some of them back,
-not always in time. Each UML target carries `0044`: zswap rejects such a
-page, and the kernel writes it to the swap device. The other targets do
-not carry it yet (T-081).
+not always in time. Each kernel target carries `0044`: zswap rejects such
+a page, and the kernel writes it to the swap device. The boot check of each
+QEMU target but `pvm-host` runs `swapthp` too: 96 MiB under a `memory.max`
+of 32 MiB, with swap on a virtio disk.
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
-orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the
+orderly power-off (patch `linux-7.4/0013`, T-059): the kernel runs the
 guest's `poweroff_cmd` (systemd shuts down in order), or, without one,
 syncs and powers off. If the power-off does not end in 30 s, UML kills
 its stubs and exits with code 1. A second signal of the same number ends
@@ -598,7 +772,7 @@ the guest to `COW`. The kernel makes `COW` (version 3) at the first boot:
   reads the bitmap one time and then uses its copy in memory. A sector
   with data in `COW` and a clear bit on disk reads correctly until the
   power-off, and from `BACKING` after it. ext4 then finds checksum errors.
-  Patch `linux-7.3.7/0047` (T-086) fixes the three paths that left bits
+  Patch `linux-7.4/0047` (T-086) fixes the three paths that left bits
   clear on disk: a request that the I/O thread did not take, a failed
   write, and the offset of a read segment (GitHub #45).
 * A `COW` is valid only against the same bytes of `BACKING`. The kernel
@@ -634,25 +808,36 @@ podos checks two transports of it:
 | Transport | Host end | Needs | Status |
 | --- | --- | --- | --- |
 | `bess` | a peer process on a Unix `SOCK_SEQPACKET` socket, one Ethernet frame per message | nothing of the host but a writable directory | supported; podvm's uml rung uses it |
-| `tap` | a tap interface of the host | `/dev/net/tun` and `CAP_NET_ADMIN` in the network namespace of the tap (root, or the root of a user namespace) | supported from patch `0010` |
+| `tap` | a tap interface of the host | `/dev/net/tun` and `CAP_NET_ADMIN` in the network namespace of the tap (root, or the root of a user namespace) | supported |
 
 The other transports (`raw`, `hybrid`, `gre`, `l2tpv3`) build, but podos
 does not check them. `gre` and `l2tpv3` take numeric addresses only:
 the static binary has no NSS (patch `0002`).
 
-Patch `linux-7.3.7/0010` repairs `tap` on `uml-smp` and `uml-smp-bbr3`.
-Without it the kernel of `podos-20261208-766fa28` and before panics
-when the guest sets a `tap` interface up (`Kernel mode fault at addr
-0x18` in `vector_net_open`): the tap transport has no vector queue, and
-the driver locks the queue. The `uml` target (one CPU) does not read the
-lock and does not panic. On these releases, use `bess`.
+Linux 7.4 has the fixes for `tap` on an SMP kernel, for the RX header
+checks and for the NAPI cleanup of the driver (patches `0010` and `0011`
+of `linux-7.3.7`). The kernel of `podos-20261208-766fa28` and before
+panics when the guest sets a `tap` interface up (`Kernel mode fault at
+addr 0x18` in `vector_net_open`): use `bess` there.
 
-Patch `linux-7.3.7/0011` takes the other mainline fixes of the driver:
-the RX header checks of `gre` and `l2tpv3`, a read barrier, the stop of
-the TX timer, and the NAPI cleanup. Without it the kernel panics in
-`napi_disable` when `vector_net_open` fails early, for example on a `gre`
-interface with `rx_key` and no `tx_key`; with it `ip link set vec0 up`
-gives an error.
+Patch `linux-7.4/0011` repairs what 7.4 leaves: after `ip link set vec0
+down` and `up` the TX coalesce timer stayed off, `vector_legacy_rx()`
+freed a packet with a bad header two times and read an IPv4 header of
+`gre` and `l2tpv3` as data, and `ethtool -S` on an interface that is down
+took a lock after memory was released.
+
+It also keeps the network of a `bess` interface over a down and up and over a
+reboot of the guest. Two guests cannot have the same `src=`: the kernel log of
+the second one says `bess open: src=... is in use by another process`. With an
+older kernel:
+
+| Kernel | `src=` given | no `src=` |
+| --- | --- | --- |
+| `uml`, `uml-smp` | no network after a down and up, or a reboot | no network after a reboot, when the peer serves one connection at a time |
+| `uml-inproc` (it ends at a reboot, with exit code 10) | no network after a down and up, or at the next start | not affected |
+
+Remove the `src=` file on the host before a start of such a kernel, or give no
+`src=`.
 
 A `bess` peer that gives the guest a network: `slirp4netns` with
 `--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It
@@ -724,30 +909,85 @@ fixture.
 
 `kernels/linux/artifact.py` writes `artifact.json` beside the outputs; the
 release names it `TARGET-artifact.json` and lists its SHA-256 in
-`SHA256SUMS`, so a consumer can pin it. Fields (schema
-`podos-artifact-1`):
+`SHA256SUMS`, so a consumer can pin it. The schema is `podos-artifact-2`, and
+`linux/kernel-manifest.schema.json` gives the whole shape (JSON Schema
+2020-12); `linux/bootreq.py` holds the rules between the fields. Each
+manifest of a release has a `kind`: `kernel`, `library` (LKL), `build`
+(`hypervisors/README.md`), `image`, `set`, `wasm_bundle` (`unkernel/`) or
+`vm_image` (`vm/`). Releases before
+T-085 have `podos-artifact-1`: check one with the scripts of its tag.
 
 | Field | Value |
 | --- | --- |
 | `target`, `description`, `release`, `arch` | the target, its line of the table above, `uname -r`, the kernel `ARCH` |
-| `files` | each file with `role`, `asset` (its release name), `size`, `sha256`. Roles: `kernel` (the boot image), `kernel_elf` (a `vmlinux` beside it), `kconfig`, `package` (a `.deb`), `buildinfo` |
-| `linking` | `static` for a program that runs on the host (`uml`, `uml-smp`: no `PT_INTERP`, no `DT_NEEDED`), `none` for a kernel image |
-| `vcpus_max` | `CONFIG_NR_CPUS` with SMP, else 1: a launcher refuses more CPUs |
+| `files` | each file with `role`, `asset` (its release name), `size`, `sha256`. Roles: `kernel` (the boot image), `kernel_elf` (a `vmlinux` beside it), `kconfig`, `package` (a `.deb`), `modules_builtin`, `bench`, `buildinfo`; of LKL also `library` and `headers` |
+| `linking` | `static` for a file that runs on the host (UML, LKL), `none` for a kernel image |
 | `tuning` | `CONFIG_HZ`, the default TCP congestion control (`bbr` is BBR v1), the zswap compressor and whether zswap is on |
-| `uml` | UML only: the modes, the default (`ptrace`), and `mode_line` |
-| `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the CPU features, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
+| `boot_requirements` | `kernel` only: what the kernel needs of its host and what its boot check proved (below) |
+| `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
 
-A UML kernel prints one fixed line in the kernel log (patch
-`linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
-`UML userspace mode: MODE, ncpus N`, with MODE `ptrace` or `seccomp`.
-Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
-`seccomp=on`, which is for trusted images only: inside a seccomp-mode
-guest each local user is root to the guest.
+## What a kernel needs of its host
+
+`boot_requirements` in the manifest of each kernel (T-085) lets a
+launcher choose a kernel and a mode from the manifest alone.
+
+| Field | Value and its source |
+| --- | --- |
+| `cpu_isa_level` | the least CPU that runs the kernel, from the `-march=` or `-mcpu=` of `init/main.o` and `CONFIG_X86_REQUIRED_FEATURE_*`. For a guest it is the CPU that the hypervisor shows |
+| `static_release_compliant` | `true`: the program has no `PT_INTERP` and no `DT_NEEDED`, and `check-static.sh` passed for each program of a package. The build stops when one is not static |
+| `modes` | one object for each way to run the kernel, from its `.config`. The first is the default. `uml` has `uml-ptrace` only: it does not carry the patches of seccomp mode (T-160) |
+
+Each object of `modes`:
+
+| Field | Value and its source |
+| --- | --- |
+| `mode` | `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`, `uml-ptrace`, `uml-seccomp`, `uml-inproc` |
+| `isolation_grade` | `none` (a host kernel), `trusted` (only for a guest that the host trusts: UML and PVM), `untrusted` (a boundary, with a launcher that enforces its own policy) |
+| `ncpus_verified` | the CPU counts that the boot check booted, from the kernel log of each boot. Empty: no boot check in this mode |
+| `trust_note` | UML: who may use one guest. In a `uml-seccomp` guest each local user is root to the guest |
+| `ncpus_max` | the most CPUs: `CONFIG_NR_CPUS` with SMP, and 1 for `uml-ptrace` (`os_early_checks()` stops with more) |
+| `cmdline` | the words that select the mode: `seccomp=off`, `seccomp=on` |
+| `log_line` | UML: the line of the kernel log that names the mode (patch `linux-7.4/0005`), with `{ncpus}`. The init of a guest reads it from `/dev/kmsg` |
+| `needs` | what the host must allow (below) |
+| `cpu_flags` | flags of `/proc/cpuinfo` that the host needs beside the level: `fsgsbase` and `xsave` for `uml-inproc` (its entry code has `wrfsbase`, `xgetbv` and `xsave64` with no other way), and `fsgsbase`, `rdtscp`, `cx16` of `kvm_pvm` for the mode `host` of `pvm-host` |
+| `gvisor` | UML: whether the kernel boots in a gVisor sandbox (`linux/boot/gvisor.sh`, the platform systrap). `null`: not checked |
+| `host_tasks` | UML: `process`: the host has one process for each guest process, and in seccomp mode up to 8 more. `process-cpu`: the same with up to one thread for each guest CPU in each process, and up to 32 processes more. Keep `kernel.threads-max` of the guest below the limit of the host (GitHub #67) |
+| `memory_file` | UML: `tmpfs`: the guest memory needs a tmpfs without `noexec` and with room for `mem=` (`TMPDIR`, `/dev/shm` or `/tmp`), else it goes to a file on a disk. `memfd`: without such a tmpfs it goes to a memfd |
+| `virtio` | a VM guest: the virtio transports that are built in (`pci`, `mmio`, `ccw`) |
+
+`needs` of a VM guest is `kvm` (a `/dev/kvm` on VMX, SVM or arm64 EL2) or
+`kvm-pvm` (a `/dev/kvm` of the module `kvm_pvm`). For UML the boot check
+measures it. `linux/boot/record.sh` boots each mode again on a host that
+refuses one facility (`linux/boot/hostneeds.c`, a seccomp filter that gives
+the error of such a host). A facility without which two boots fail is a
+need. A launcher tests the same call:
+
+| Need | The call that the host must allow |
+| --- | --- |
+| `ptrace` | `ptrace()` on a child |
+| `seccomp-filter` | one more filter: `seccomp(SECCOMP_SET_MODE_FILTER)` |
+| `syscall-user-dispatch` | `prctl(PR_SET_SYSCALL_USER_DISPATCH)`, Linux 5.11 and later |
+| `wx-memory` | `mmap()` with `PROT_WRITE` and `PROT_EXEC`, of memory and of a file in `TMPDIR` (a `noexec` directory refuses it) |
+| `memfd` | `memfd_create()` |
+| `execveat` | `execveat()` of a file descriptor with `AT_EMPTY_PATH` |
+| `close-range` | `close_range()`, Linux 5.9 and later |
+| `sched-setaffinity` | `sched_setaffinity()` |
+| `personality` | `personality(ADDR_NO_RANDOMIZE)` |
+
+`boot/record.sh` writes `record.txt` in the work directory of the boot check,
+and `artifact.py` reads it. The record names the SHA-256 of the image that
+booted: `dist` stops when it is another one, or when there is no record.
+`release-assets.sh` and
+`scripts/verify-release.sh` run `bootreq.py --verify`: each kernel manifest
+holds and agrees with the `.config` and with
+the program. A native x86_64 or PVM guest kernel also boots with KVM when
+the user can write `/dev/kvm`. `UML_GVISOR=require` makes a missing sandbox a
+failure.
 
 ## The manifest of each image
 
 `images/artifact.py DIR RELEASE [--ghcr REPO]` writes
-`IMAGE-ARCH-artifact.json` (schema `podos-artifact-1`) for each image in
+`IMAGE-ARCH-artifact.json` (schema `podos-artifact-2`) for each image in
 the assets of the `publish` job of `release.yml`. Fields:
 
 | Field | Value |
@@ -764,7 +1004,7 @@ the assets of the `publish` job of `release.yml`. Fields:
 ## The set descriptor of each architecture
 
 `kernels/sets.py DIR RELEASE` writes `set-ARCH-artifact.json` (schema
-`podos-artifact-1`, `kind` `set`) after the image manifests. `PLAN` in
+`podos-artifact-2`, `kind` `set`) after the image manifests. `PLAN` in
 `sets.py` holds each check of the `rungs` job of `release.yml`: the arch,
 the rung, the kernel target, the image format, the init mode, the console,
 the command line and the name of its rung line. Each `tuples` entry is one
@@ -782,8 +1022,7 @@ architecture:
 
 `kernels` maps the asset of each kernel of `PLAN` that the release
 holds to its capabilities, which `sets.py` reads from the `TARGET-config`
-asset (its SHA-256 must match the kernel manifest; the kernel manifests
-keep their fields, because `pod_release` v0.90.0 refuses unknown fields):
+asset (its SHA-256 must match the kernel manifest):
 
 | Field | Value |
 | --- | --- |
@@ -835,6 +1074,9 @@ memory) and `unkernel64.wasm` (64-bit memory), each with one CPU and with
 two. `unkernel/OPTIONS.md` has the options of the bundle and what each costs.
 `unkernel-artifact.json` (`unkernel/artifact.py`) names the variants of the
 bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
+`unkernel-sdk.tar.gz` holds the JavaScript SDK that fits this kernel: take both
+from one release. `unkernel/smoke/sdk.mjs` checks that they fit, and that a
+kernel for another SDK is refused with one line.
 
 ## Fragments
 
@@ -843,12 +1085,12 @@ bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
 | `host.config` | `pvm-host`, `native-*` | what a host kernel has on every architecture: modules, KVM-host needs, cgroups, namespaces, `/proc/config.gz`, the VPS boot drivers (e1000, e1000e, ahci, sd_mod, nvme), overlay, fuse, vsock, virtiofs and erofs built in, the built-in tuning |
 | `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules, ata_piix and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
-| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest |
-| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, no audit |
+| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest: IPv4 and IPv6 rules of xtables on nf_tables and the legacy tables, `ipset`, policy routing, macvlan, ipvlan, vxlan, HTB, TBF and BPF on `clsact` |
+| `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, `userfaultfd` and `CHECKPOINT_RESTORE` for CRIU, `inotify`, loop devices, high-resolution timers, 9p over vsock, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
-| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.3.7/0030`) |
+| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.4/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |
@@ -885,7 +1127,7 @@ other: each program can read and write the guest kernel and each other
 program, and it has the rights of the host user that runs the kernel. Use
 one guest for one person, one agent or one job, and run it as a user with no
 other rights. The guest has no address space randomization. The manifest
-says this in `uml.trust_note`.
+says this in `trust_note` of the mode.
 
 The release `vm-20261218-b1258e1` has the kernel of version 10 of the series,
 the author's 0001-0012 in `inproc/` (SHA-256 of `linux`
@@ -934,9 +1176,5 @@ When only others on the host take the memory, the guest gives what it can.
 * Known limit: while the host is short and a program of the guest reads
   `/proc/meminfo` some 50 times in a second, the guard can end another
   program than the one that takes the memory.
-
-`hostfs_owner=ID` shows each file of a hostfs as owned by this user and group
-of the guest. `chown` there succeeds and changes nothing. With `hostfs=DIR` a
-mount with `..` in its path is refused.
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.

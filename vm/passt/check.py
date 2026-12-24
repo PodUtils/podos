@@ -13,6 +13,9 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   forward  a port of the host (-t) reaches the guest
   fence    with --fence a SYN to a private address and to the metadata
            address gives a reset, and the listener gets no connection
+  again    the same process connects again and keeps its old socket open, as a
+           User-Mode Linux that restarts in place: the new connection works.
+           Another process is refused while a client is there
   filter   passt has its seccomp filter and no capability. On a host that
            refuses filters and close_range() it runs with a warning, and only
            with --no-namespaces
@@ -59,11 +62,32 @@ class Guest:
             raise SystemExit("check: passt gave no socket")
         self.gwmac = None
 
+    def heard(self):
+        """Does the gateway answer on this connection? A refused one is closed."""
+        try:
+            self.arp()
+        except (OSError, SystemExit):
+            return False
+        return True
+
+    def ended(self):
+        """Has passt closed this connection? What it sent before comes first."""
+        try:
+            while self.s.recv(65536):
+                pass
+        except ConnectionResetError:
+            return True
+        except OSError:
+            return False
+        return True
+
     def arp(self):
         a = struct.pack("!HHBBH", 1, 0x800, 6, 4, 1) + MAC + socket.inet_aton(GUEST) + bytes(6) + socket.inet_aton(GW)
         self.s.send(b"\xff" * 6 + MAC + b"\x08\x06" + a)
         while True:
             f = self.s.recv(65536)
+            if not f:
+                raise SystemExit("check: passt closed the connection")
             if f[12:14] == b"\x08\x06" and f[20:22] == b"\0\2" and f[28:32] == socket.inet_aton(GW):
                 self.gwmac = f[22:28]
                 return
@@ -139,6 +163,11 @@ def start(passt, d, *args, before=None):
     return p, g
 
 
+def other_process(path):
+    """Is a second process refused? It is this program with --other."""
+    return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--other", path], timeout=20).returncode == 0
+
+
 def need(ok, what):
     if not ok:
         raise SystemExit(f"check: fail: {what}")
@@ -146,6 +175,8 @@ def need(ok, what):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--other":
+        return 1 if Guest(argv[2]).heard() else 0
     if len(argv) != 2 or not os.access(argv[1], os.X_OK):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 64
@@ -185,6 +216,16 @@ def main(argv):
         c.connect_ex(("127.0.0.1", hport))
         fl, seq, _, _, sp = g.recv(22)
         need(fl & SYN, "forward: a connection of the host reaches port 22 of the guest")
+
+        path = os.path.join(d, "net.sock")
+        need(other_process(path) and g.heard(), "again: another process is refused, and the client stays")
+        for _ in range(3):
+            old, g = g, Guest(path)  # old stays open, as in a kernel that has called exec()
+            need(g.heard(), "again: the same process connects again and has the network")
+            need(old.ended(), "again: passt has closed the old connection")
+        need(other_process(path) and g.heard(), "again: another process is still refused")
+        g.send(GW, 4003, port, SYN, 1000)
+        need(g.recv(4003)[0] & SYN, "again: TCP works on the new connection")
         p.terminate()
         p.wait(5)
 

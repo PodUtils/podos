@@ -1,0 +1,35 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] x86/pvm: Use inclusive ends for guest memory regions
+
+virt-pvm/linux commit 712275db5a20 (branch pvm-612). Ported to 7.4 by podos:
+physmem_end is direct_map_physmem_end.
+
+VMEMORY_END and PHYSMEM_END are inclusive, but PVM sets both to the
+first address past their respective regions. This lets the vmalloc
+page table preallocation and physical range checks include an address
+outside the intended bounds.
+
+Set both limits to the last byte of their regions. Derive the vmemmap
+base from the vmalloc size to preserve the existing layout.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kernel/pvm.c b/arch/x86/kernel/pvm.c
+--- a/arch/x86/kernel/pvm.c
++++ b/arch/x86/kernel/pvm.c
+@@ -614,12 +614,12 @@ bool __init pvm_kernel_layout_relocate(void)
+ 	area_size = max_pfn << PAGE_SHIFT;
+ 	if (area_size > direct_mapping_size)
+ 		panic("The memory size is too large for directing mapping area");
+-	direct_map_physmem_end = direct_mapping_size;
++	direct_map_physmem_end = direct_mapping_size - 1;
+ 
+ 	vmalloc_base = page_offset_base + direct_mapping_size + hole_size;
+-	vmemory_end = vmalloc_base + vmalloc_size;
++	vmemory_end = vmalloc_base + vmalloc_size - 1;
+ 
+-	vmemmap_base = vmemory_end + hole_size;
++	vmemmap_base = vmalloc_base + vmalloc_size + hole_size;
+ 	area_size = max_pfn * sizeof(struct page);
+ 	if (area_size > vmem_mapping_size)
+ 		panic("The memory size is too large for virtual memory mapping area");

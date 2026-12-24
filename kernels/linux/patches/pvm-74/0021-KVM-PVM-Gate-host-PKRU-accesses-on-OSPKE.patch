@@ -1,0 +1,47 @@
+From: hky1999 <976929993@qq.com>
+Subject: [PATCH] KVM: PVM: Gate host PKRU accesses on OSPKE
+
+virt-pvm/linux commit f157a4af8347 (branch pvm-612). Ported to 7.4 by podos:
+7.4 has one PKRU wrapper in pvm.c, and x86.c switches PKRU itself.
+
+Booting a PKU-capable host with nopku leaves X86_FEATURE_PKU set, but
+keeps CR4.PKE and X86_FEATURE_OSPKE disabled. PVM's PKU checks therefore
+allow pvm_load_host_xsave_state() to execute RDPKRU with PKE disabled,
+causing a host #UD during an ordinary guest boot.
+
+Use X86_FEATURE_OSPKE for both PKRU switching wrappers, matching the
+host OS enablement required by RDPKRU/WRPKRU and the existing read_pkru()
+and write_pkru() helpers.
+
+Also require host OSPKE for PVM's temporary guest-PKU capability override.
+This applies the guest/host XCR0 alignment workaround only when the host
+has enabled PKU, consistent with common KVM's host OSPKE requirement.
+
+Fixes: 2b898f29b462 ("KVM: x86/PVM: Implement vcpu_run() callbacks")
+Fixes: 56dd71cb48aa ("KVM: PVM: Expose PKU cpu feature to guest")
+Link: https://github.com/virt-pvm/linux/issues/30
+Signed-off-by: hky1999 <hukeyang.hky@antgroup.com>
+Reviewed-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2648,7 +2648,7 @@ static noinstr void pvm_vcpu_run_noinstr(struct kvm_vcpu *vcpu)
+ /* PVM supervisor mode runs at hardware CPL3, so it must not inherit host PKRU. */
+ static inline void pvm_clear_guest_pkru(struct kvm_vcpu *vcpu)
+ {
+-	if (cpu_feature_enabled(X86_FEATURE_PKU) && vcpu->arch.host_pkru)
++	if (cpu_feature_enabled(X86_FEATURE_OSPKE) && vcpu->arch.host_pkru)
+ 		write_pkru(0);
+ }
+ 
+@@ -2985,7 +2985,7 @@ static __init void pvm_set_cpu_caps(void)
+ 	 * for now, so enable guest PKU to keep guest xcr0 same as host xcr0 as
+ 	 * a temporary fix.
+ 	 */
+-	if (boot_cpu_has(X86_FEATURE_XSAVE) && boot_cpu_has(X86_FEATURE_PKU))
++	if (boot_cpu_has(X86_FEATURE_XSAVE) && boot_cpu_has(X86_FEATURE_OSPKE))
+ 		kvm_cpu_cap_set(X86_FEATURE_PKU);
+ 
+ 	kvm_finalize_cpu_caps();

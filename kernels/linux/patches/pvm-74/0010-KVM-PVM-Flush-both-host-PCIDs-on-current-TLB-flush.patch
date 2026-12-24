@@ -1,0 +1,107 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Flush both host PCIDs on current TLB flush
+
+virt-pvm/linux commit 4eda64559ec9 (branch pvm-612). Ported to 7.4 by podos:
+7.4 has no static_cpu_has().
+
+A current TLB flush can be requested in one PVM mode and consumed after
+the vCPU switches modes. A mode-agnostic deferred flag can then flush
+only the new mode's host PCID, leaving stale translations in the paired
+PCID.
+
+Flush both mode-specific host PCIDs immediately when INVPCID is
+available. Otherwise, invalidate the vCPU ASID so the next entry uses a
+fresh one.
+
+Link: https://github.com/virt-pvm/linux/issues/44
+Reported-by: Rob Stolarz <rob@depot.dev>
+Tested-by: Rob Stolarz <rob@depot.dev>
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -575,7 +575,6 @@ static void update_asid(struct vcpu_pvm *pvm)
+ 
+ 	pvm->asid_generation = asid_data->asid_generation;
+ 	pvm->asid = asid_data->next_asid++;
+-	pvm->flush_hwtlb_current = false;
+ }
+ 
+ static inline bool is_asid_clean(struct vcpu_pvm *pvm)
+@@ -608,8 +607,28 @@ static void pvm_flush_hwtlb(struct kvm_vcpu *vcpu)
+ static void pvm_flush_hwtlb_current(struct kvm_vcpu *vcpu)
+ {
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
++	u32 pcid = kvm_get_pcid(vcpu, vcpu->arch.cr3);
+ 
+-	pvm->flush_hwtlb_current = true;
++	/* No flush required if the current context is invalid. */
++	if (!VALID_PAGE(vcpu->arch.mmu->root.hpa))
++		return;
++
++	if (!cpu_feature_enabled(X86_FEATURE_INVPCID)) {
++		pvm_flush_hwtlb(vcpu);
++		return;
++	}
++
++	get_cpu();
++	if (!is_asid_clean(pvm)) {
++		put_cpu();
++		return;
++	}
++
++	pcid = guest_pcid_to_host_pcid(pvm, pcid, is_smod(pvm));
++	invpcid_flush_single_context(pcid);
++	invpcid_flush_single_context(pcid ^ PVM_GUEST_PTI_PCID_MASK);
++
++	put_cpu();
+ }
+ 
+ static void pvm_flush_hwtlb_gva(struct kvm_vcpu *vcpu, gva_t addr)
+@@ -670,7 +689,6 @@ static void pvm_set_host_cr3_for_guest(struct vcpu_pvm *pvm)
+ {
+ 	u64 hw_cr3 = __sme_set(pvm->vcpu.arch.mmu->root.hpa);
+ 	u64 switch_hw_cr3 = get_switch_hw_cr3(pvm);
+-	u64 enter_cr3 = hw_cr3;
+ 
+ 	if (cpu_feature_enabled(X86_FEATURE_PCID)) {
+ 		u32 pcid = pvm->vcpu.arch.cr3 & X86_CR3_PCID_MASK;
+@@ -682,24 +700,19 @@ static void pvm_set_host_cr3_for_guest(struct vcpu_pvm *pvm)
+ 		if (switch_hw_cr3 != INVALID_PAGE)
+ 			switch_hw_cr3 |= (pcid ^ PVM_GUEST_PTI_PCID_MASK) | CR3_NOFLUSH;
+ 
+-		enter_cr3 |= pcid;
+-		if (!pvm->flush_hwtlb_current)
+-			enter_cr3 |= CR3_NOFLUSH;
+-		pvm->flush_hwtlb_current = false;
+-
+ 		/*
+ 		 * if guest PCID is bigger than 7, use the fallback guest PCID
+ 		 * 0, which is assumed to always be force flushed.
+ 		 */
+ 		if (unlikely(!(pcid & PVM_GUEST_PCID_INDEX_MASK))) {
+-			enter_cr3 &= ~CR3_NOFLUSH;
+ 			hw_cr3 &= ~CR3_NOFLUSH;
+ 			if (switch_hw_cr3 != INVALID_PAGE)
+ 				switch_hw_cr3 &= ~CR3_NOFLUSH;
+ 		}
+ 	}
+ 
+-	this_cpu_write(cpu_tss_rw.tss_ex.enter_cr3, enter_cr3);
++	this_cpu_write(cpu_tss_rw.tss_ex.enter_cr3, hw_cr3);
++
+ 
+ 	if (is_smod(pvm)) {
+ 		this_cpu_write(cpu_tss_rw.tss_ex.smod_cr3, hw_cr3);
+diff --git a/arch/x86/kvm/pvm/pvm.h b/arch/x86/kvm/pvm/pvm.h
+--- a/arch/x86/kvm/pvm/pvm.h
++++ b/arch/x86/kvm/pvm/pvm.h
+@@ -118,7 +118,6 @@ struct vcpu_pvm {
+ 
+ 	struct gfn_to_pfn_cache pvcs_gpc;
+ 
+-	bool flush_hwtlb_current;
+ 	u32 asid;
+ 	u64 asid_generation;
+ 

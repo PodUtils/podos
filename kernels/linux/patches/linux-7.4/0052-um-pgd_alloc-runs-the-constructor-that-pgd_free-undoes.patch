@@ -1,0 +1,46 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: pgd_alloc() runs the constructor that pgd_free() undoes
+
+The mainline commit 130031906 ("um: decouple MMU specific code from the
+common part", 7.4) moved pgd_alloc() to mem-pgtable.c and brought an old
+form of it back: __get_free_page() in the place of __pgd_alloc().
+pgd_free() of UML is the generic one. It calls pagetable_dtor_free(),
+which takes one page off NR_PAGETABLE and clears the page type. So the
+count of page tables lost one page for each process that ended:
+nr_page_table_pages went below zero, and PageTables in /proc/meminfo
+showed 0. The page was also not charged to the memory cgroup
+(GFP_PGTABLE_USER).
+
+Use __pgd_alloc() again, as Linux 7.3 does.
+
+Origin: podos, found in the review for the move to 7.4.
+
+Reproducer: the "pgtables" check of the boot check
+(kernels/linux/boot/nxjump.c) reads nr_page_table_pages after 1,000
+processes ended: 0 without this patch.
+---
+ arch/um/kernel/mem-pgtable.c | 7 +++----
+ 1 file changed, 3 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/kernel/mem-pgtable.c b/arch/um/kernel/mem-pgtable.c
+index e338944..a6da074 100644
+--- a/arch/um/kernel/mem-pgtable.c
++++ b/arch/um/kernel/mem-pgtable.c
+@@ -23,14 +23,13 @@
+ 
+ pgd_t *pgd_alloc(struct mm_struct *mm)
+ {
+-	pgd_t *pgd = (pgd_t *)__get_free_page(GFP_KERNEL);
++	/* pgd_free() is the generic one: it undoes the constructor */
++	pgd_t *pgd = __pgd_alloc(mm, 0);
+ 
+-	if (pgd) {
+-		memset(pgd, 0, USER_PTRS_PER_PGD * sizeof(pgd_t));
++	if (pgd)
+ 		memcpy(pgd + USER_PTRS_PER_PGD,
+ 		       swapper_pg_dir + USER_PTRS_PER_PGD,
+ 		       (PTRS_PER_PGD - USER_PTRS_PER_PGD) * sizeof(pgd_t));
+-	}
+ 	return pgd;
+ }
+ 

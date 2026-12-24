@@ -1,0 +1,27 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Reserve the mode bit in the host PCID of a guest
+
+The host PCID holds the ASID, one bit for the mode of the guest, and an index.
+A guest PCID with that bit set went into the PCID as it was, so the two modes
+could share one host PCID. Then a flush of one mode could miss the other.
+
+Use only the bits of the index. Each other guest PCID gets index 0, which the
+entry flushes on each load of CR3.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -611,9 +611,9 @@ static inline u32 guest_pcid_to_host_pcid(struct vcpu_pvm *pvm, u32 guest_pcid,
+ {
+ 	u32 pcid;
+ 
+-	if (guest_pcid & ~PVM_GUEST_PCID_MASK)
++	if (guest_pcid & ~PVM_GUEST_PCID_INDEX_MASK)
+ 		guest_pcid = 0;
+-	pcid = (pvm->asid << PVM_ASID_SHIFT) | (guest_pcid & PVM_GUEST_PCID_MASK);
++	pcid = (pvm->asid << PVM_ASID_SHIFT) | guest_pcid;
+ 	if (!is_smod)
+ 		pcid |= PVM_GUEST_PTI_PCID_MASK;
+ 

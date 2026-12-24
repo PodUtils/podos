@@ -1,0 +1,359 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: vector: keep the TX timer over a down and up; one free of a bad packet
+
+Linux 7.4 has the fixes of the patches 0010 and 0011 that podos had for
+7.3.7 (0630560dd79f, 7ea2308ccebc and 1d7d3e3129ac). These faults stay in
+7.4:
+
+1. vector_net_close() calls timer_shutdown_sync() for a VECTOR_TX
+   transport (7ea2308ccebc). A timer that is shut down does not start
+   again, and vector_eth_configure() sets up the timer only one time. So
+   after "ip link set vec0 down; ip link set vec0 up" the TX coalesce
+   timer stays off. Call timer_delete_sync(): it waits for the handler,
+   and vector_net_open() starts the timer again.
+2. vector_legacy_rx() frees the skb two times when the header check fails
+   (7ea2308ccebc put a second dev_kfree_skb_irq() in the place of the
+   rx_encaps_errors counter). Free it one time, and count the packet in
+   rx_encaps_errors and rx_csum_offload_good again.
+3. vector_legacy_rx() reads the packet with a header buffer of
+   header_size, the TX header size. A raw gre or l2tpv3 socket on IPv4
+   gives an IPv4 header too (rx_header_size), so 20 bytes of the header
+   went into the packet. Use rx_header_size; vector_net_open() allocates
+   the buffer with that size.
+4. vector_net_close() frees the queues and leaves the pointers. Since
+   7ea2308ccebc vector_get_ethtool_stats() takes the lock of a queue when
+   the pointer is not NULL: "ethtool -S vec0" on a device that is down
+   took a lock in freed memory. Clear the pointers.
+
+5. vector_poll() calls napi_complete_done() also when it used the whole
+   budget. The NAPI core then owns the poll, and complains: "vec0: Budget
+   exhausted after napi rescheduled" (seen one time in a boot check of
+   uml). Complete the poll only when budget is left.
+
+6. A bess device lost its network after a down and up, or after a reboot of
+   the guest:
+   - With src=, bind() makes a file for the socket, and nothing removes it.
+     The next bind() failed with EADDRINUSE ("unix_open : could not bind
+     socket err=98"). Now the driver removes that file before the bind(), and
+     two rules protect the socket of another process. The driver holds a lock
+     on the file SRC.lock while the device is up, and only the holder removes
+     the socket: two guests that start at the same time are safe. And a
+     connect() of another socket type gives ECONNREFUSED for a dead socket and
+     EPROTOTYPE for a live one, for a program that does not know the lock.
+     gVisor gives ECONNREFUSED for both: there only the lock protects it. A
+     second guest with the same src= gets one line, "bess open: src=... is in
+     use by another process", and its device stays down. The lock file stays.
+   - With and without src=, the socket had no SOCK_CLOEXEC. After a reboot in
+     place the new kernel still had the old connection open, and a peer that
+     serves one connection at a time never answered the new one.
+     All sockets of the driver and the tap have close-on-exec now: with a tap
+     that stays open, TUNSETIFF of the new kernel fails with EBUSY. (Patch
+     0059 closes the other files of UML at a reboot.)
+
+Origin: podos. Parts 1 and 2 are the part of patch 0011 for 7.3.7 that
+mainline does not have.
+
+Reproducer: kernels/linux/build.sh uml-smp boot. vec0 is up before the reboot
+of the boot check, "vecnet" (kernels/linux/boot/vecnet.c) sets it down and up,
+and umlnet.sh starts two guests with one src=: each fails without part 6.
+check.sh fails on the line of part 5 (14 of 14 boots without it). Parts 1 to 4
+were found by reading; no run showed them.
+---
+ arch/um/drivers/vector_kern.c | 21 ++++++++---
+ arch/um/drivers/vector_user.c | 88 +++++++++++++++++++++++++++++++++++++------
+ arch/um/drivers/vector_user.h |  1 +
+ 3 files changed, 94 insertions(+), 16 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+index 021f147..780e706 100644
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -852,7 +852,7 @@ static int vector_legacy_rx(struct vector_private *vp)
+ 
+ 	if (vp->header_size > 0) {
+ 		iov[0].iov_base = vp->header_rxbuffer;
+-		iov[0].iov_len = vp->header_size;
++		iov[0].iov_len = vp->rx_header_size;
+ 	}
+ 
+ 	skb = prep_skb(vp, &hdr);
+@@ -881,10 +881,11 @@ static int vector_legacy_rx(struct vector_private *vp)
+ 				if (header_check < 0) {
+ 					dev_kfree_skb_irq(skb);
+ 					vp->dev->stats.rx_dropped++;
+-					dev_kfree_skb_irq(skb);
++					vp->estats.rx_encaps_errors++;
+ 					return 0;
+ 				}
+ 				if (header_check > 0) {
++					vp->estats.rx_csum_offload_good++;
+ 					skb->ip_summed = CHECKSUM_UNNECESSARY;
+ 				}
+ 			}
+@@ -1120,8 +1121,8 @@ static int vector_net_close(struct net_device *dev)
+ 	struct vector_private *vp = netdev_priv(dev);
+ 
+ 	netif_stop_queue(dev);
+-	if (vp->options & VECTOR_TX)
+-		timer_shutdown_sync(&vp->tl);
++	/* Not a shutdown: vector_net_open() starts this timer again. */
++	timer_delete_sync(&vp->tl);
+ 
+ 	vp->opened = false;
+ 
+@@ -1153,6 +1154,10 @@ static int vector_net_close(struct net_device *dev)
+ 		os_close_file(vp->fds->tx_fd);
+ 		vp->fds->tx_fd = -1;
+ 	}
++	if (vp->fds->lock_fd >= 0) {
++		os_close_file(vp->fds->lock_fd);
++		vp->fds->lock_fd = -1;
++	}
+ 	if (vp->bpf != NULL)
+ 		kfree(vp->bpf->filter);
+ 	kfree(vp->bpf);
+@@ -1161,10 +1166,16 @@ static int vector_net_close(struct net_device *dev)
+ 	kfree(vp->transport_data);
+ 	kfree(vp->header_rxbuffer);
+ 	kfree(vp->header_txbuffer);
++	vp->header_rxbuffer = NULL;
++	vp->header_txbuffer = NULL;
++	vp->transport_data = NULL;
++	/* vector_get_ethtool_stats() reads the queues of a closed device. */
+ 	if (vp->rx_queue != NULL)
+ 		destroy_queue(vp->rx_queue);
++	vp->rx_queue = NULL;
+ 	if (vp->tx_queue != NULL)
+ 		destroy_queue(vp->tx_queue);
++	vp->tx_queue = NULL;
+ 	kfree(vp->fds);
+ 	vp->fds = NULL;
+ 	vp->in_error = false;
+@@ -1194,7 +1205,7 @@ static int vector_poll(struct napi_struct *napi, int budget)
+ 
+ 	if (tx_enqueued || err > 0)
+ 		napi_schedule(napi);
+-	if (work_done <= budget)
++	if (work_done < budget)
+ 		napi_complete_done(napi, work_done);
+ 	return work_done;
+ }
+diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
+index 3bee634..e8dd4b0 100644
+--- a/arch/um/drivers/vector_user.c
++++ b/arch/um/drivers/vector_user.c
+@@ -16,6 +16,7 @@
+ #include <arpa/inet.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
++#include <sys/file.h>
+ #include <fcntl.h>
+ #include <sys/socket.h>
+ #include <sys/un.h>
+@@ -134,13 +135,22 @@ struct arglist *uml_parse_vector_ifspec(char *arg)
+ #define PATH_NET_TUN "/dev/net/tun"
+ 
+ 
++static struct vector_fds *alloc_fds(void)
++{
++	struct vector_fds *fds = uml_kmalloc(sizeof(*fds), UM_GFP_KERNEL);
++
++	if (fds)
++		fds->lock_fd = -1;
++	return fds;
++}
++
+ static int create_tap_fd(char *iface)
+ {
+ 	struct ifreq ifr;
+ 	int fd = -1;
+ 	int err = -ENOMEM, offload;
+ 
+-	fd = open(PATH_NET_TUN, O_RDWR);
++	fd = open(PATH_NET_TUN, O_RDWR | O_CLOEXEC);
+ 	if (fd < 0) {
+ 		printk(UM_KERN_ERR "uml_tap: failed to open tun device\n");
+ 		goto tap_fd_cleanup;
+@@ -171,7 +181,7 @@ static int create_raw_fd(char *iface, int flags, int proto)
+ 	struct sockaddr_ll sock;
+ 	int err = -ENOMEM;
+ 
+-	fd = socket(AF_PACKET, SOCK_RAW, flags);
++	fd = socket(AF_PACKET, SOCK_RAW | SOCK_CLOEXEC, flags);
+ 	if (fd == -1) {
+ 		err = -errno;
+ 		goto raw_fd_cleanup;
+@@ -217,7 +227,7 @@ static struct vector_fds *user_init_tap_fds(struct arglist *ifspec)
+ 		srand(getpid());
+ 	}
+ 
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result == NULL) {
+ 		printk(UM_KERN_ERR "uml_tap: failed to allocate file descriptors\n");
+ 		goto tap_cleanup;
+@@ -271,7 +281,7 @@ static struct vector_fds *user_init_hybrid_fds(struct arglist *ifspec)
+ 		goto hybrid_cleanup;
+ 	}
+ 
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result == NULL) {
+ 		printk(UM_KERN_ERR "uml_tap: failed to allocate file descriptors\n");
+ 		goto hybrid_cleanup;
+@@ -310,6 +320,54 @@ static struct vector_fds *user_init_hybrid_fds(struct arglist *ifspec)
+ 	return NULL;
+ }
+ 
++/*
++ * bind() makes a file for the socket, and nothing removes it: it stays when
++ * the device goes down, and over a reboot of the guest. Only the holder of a
++ * lock on the file SRC.lock removes it, and holds the lock while the device is
++ * up: so two guests that start at the same time do not remove the socket of
++ * each other. A program that does not know the lock can have the socket too.
++ * A connect() with another socket type tells: ECONNREFUSED for a file with no
++ * socket behind it, EPROTOTYPE for a live SOCK_SEQPACKET socket (gVisor gives
++ * ECONNREFUSED for both: there only the lock protects it).
++ * Returns the FD of the lock, or -1 with a line in the kernel log.
++ */
++static int unix_take_src(const struct sockaddr_un *addr)
++{
++	char lock[sizeof(addr->sun_path) + 8];
++	struct stat st;
++	int fd, probe, err;
++
++	snprintf(lock, sizeof(lock), "%s.lock", addr->sun_path);
++	fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
++	if (fd < 0) {
++		printk(UM_KERN_ERR "bess open: cannot open %s, errno = %d", lock, errno);
++		return -1;
++	}
++	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
++		if (errno == EWOULDBLOCK)
++			goto in_use;
++		printk(UM_KERN_ERR "bess open: cannot lock %s, errno = %d", lock, errno);
++		goto fail;
++	}
++	if (lstat(addr->sun_path, &st) < 0 || !S_ISSOCK(st.st_mode))
++		return fd;	/* bind() says what is wrong, if anything */
++	probe = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	if (probe < 0)
++		return fd;
++	err = connect(probe, (const struct sockaddr *) addr, sizeof(*addr)) < 0 ? errno : 0;
++	close(probe);
++	if (err == 0 || err == EPROTOTYPE)
++		goto in_use;
++	if (err == ECONNREFUSED)
++		unlink(addr->sun_path);
++	return fd;
++in_use:
++	printk(UM_KERN_ERR "bess open: src=%s is in use by another process", addr->sun_path);
++fail:
++	close(fd);
++	return -1;
++}
++
+ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ {
+ 	int fd = -1;
+@@ -320,7 +378,7 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 
+ 	src = uml_vector_fetch_arg(ifspec, "src");
+ 	dst = uml_vector_fetch_arg(ifspec, "dst");
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result == NULL) {
+ 		printk(UM_KERN_ERR "unix open:cannot allocate remote addr");
+ 		goto unix_cleanup;
+@@ -333,7 +391,8 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 
+ 	switch (id) {
+ 	case ID_BESS:
+-		socktype = SOCK_SEQPACKET;
++		/* The next kernel of a reboot in place must not inherit it */
++		socktype = SOCK_SEQPACKET | SOCK_CLOEXEC;
+ 		if ((src != NULL) && (strlen(src) <= MAX_UN_LEN)) {
+ 			local_addr = uml_kmalloc(sizeof(struct sockaddr_un), UM_GFP_KERNEL);
+ 			if (local_addr == NULL) {
+@@ -362,6 +421,9 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 		goto unix_cleanup;
+ 	}
+ 	if (local_addr != NULL) {
++		result->lock_fd = unix_take_src(local_addr);
++		if (result->lock_fd < 0)
++			goto unix_cleanup;
+ 		if (bind(fd, (struct sockaddr *) local_addr, sizeof(struct sockaddr_un))) {
+ 			printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
+ 			goto unix_cleanup;
+@@ -379,10 +441,14 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 	result->tx_fd = fd;
+ 	result->remote_addr_size = sizeof(struct sockaddr_un);
+ 	result->remote_addr = remote_addr;
++	kfree(local_addr);
+ 	return result;
+ unix_cleanup:
+ 	if (fd >= 0)
+ 		os_close_file(fd);
++	if (result && result->lock_fd >= 0)
++		os_close_file(result->lock_fd);
++	kfree(local_addr);
+ 	kfree(remote_addr);
+ 	kfree(result);
+ 	return NULL;
+@@ -421,7 +487,7 @@ static struct vector_fds *user_init_fd_fds(struct arglist *ifspec)
+ 		goto fd_cleanup;
+ 	}
+ 
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result == NULL) {
+ 		printk(UM_KERN_ERR "fd open: allocation failed");
+ 		goto fd_cleanup;
+@@ -499,7 +565,7 @@ static struct vector_fds *user_init_vde_fds(struct arglist *ifspec)
+ 
+ 	close(sv[1]);
+ 
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result == NULL) {
+ 		printk(UM_KERN_ERR "fd open: allocation failed");
+ 		goto vde_cleanup;
+@@ -540,7 +606,7 @@ static struct vector_fds *user_init_raw_fds(struct arglist *ifspec)
+ 		err = -errno;
+ 		goto raw_cleanup;
+ 	}
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result != NULL) {
+ 		result->rx_fd = rxfd;
+ 		result->tx_fd = txfd;
+@@ -668,7 +734,7 @@ static struct vector_fds *user_init_socket_fds(struct arglist *ifspec, int id)
+ 		return NULL;
+ 	}
+ 	fd = socket(gairesult->ai_family,
+-		gairesult->ai_socktype, gairesult->ai_protocol);
++		gairesult->ai_socktype | SOCK_CLOEXEC, gairesult->ai_protocol);
+ 	if (fd == -1) {
+ 		printk(UM_KERN_ERR
+ 			"socket_open : could not open socket, error = %d",
+@@ -697,7 +763,7 @@ static struct vector_fds *user_init_socket_fds(struct arglist *ifspec, int id)
+ 		return NULL;
+ 	}
+ 
+-	result = uml_kmalloc(sizeof(struct vector_fds), UM_GFP_KERNEL);
++	result = alloc_fds();
+ 	if (result != NULL) {
+ 		result->rx_fd = fd;
+ 		result->tx_fd = fd;
+diff --git a/arch/um/drivers/vector_user.h b/arch/um/drivers/vector_user.h
+index 59ed5f9..9bc560f 100644
+--- a/arch/um/drivers/vector_user.h
++++ b/arch/um/drivers/vector_user.h
+@@ -65,6 +65,7 @@ struct vector_fds {
+ 	int tx_fd;
+ 	void *remote_addr;
+ 	int remote_addr_size;
++	int lock_fd;	/* bess: the lock on the file of src=, or -1 */
+ };
+ 
+ #define VECTOR_READ	1

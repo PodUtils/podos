@@ -1,0 +1,85 @@
+# The checks of images/web/system on the systems of images/systems: the images of
+# the run that calls, on the unkernel bundle of a run. images.yml and
+# release.yml call it.
+name: systems
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: "Output checks of images.yml: the systems and the hosts"
+        type: string
+        required: true
+      kernels_run:
+        description: "The run with the artifact unkernel (empty: the run that calls)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+  actions: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unkernel
+          path: dl/unkernel
+          run-id: ${{ inputs.kernels_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.system }}-arm64
+          path: dl/image
+      - name: The checks
+        env:
+          SYSTEM: ${{ matrix.system }}
+          HOST: ${{ matrix.host }}
+        run: |
+          set -euo pipefail
+          . images/web/system/env.sh
+          web_env "$RUNNER_TEMP/web"
+          mkdir -p out
+          if [ "$SYSTEM" != "${SYSTEM%-features}" ]; then
+            image="dl/image/${SYSTEM%-features}-arm64.kwroot.erofs"
+            [ -f "$image" ] || image=dl/image/web-arm64.kwroot.erofs
+            export MEM=2048
+            for f in dl/image/*.json; do
+              case "$f" in *.kwroot.json) continue ;; esac
+              echo "=== $f"
+              # The checks that the catalogue of features has, on each system.
+              node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm "$image" "$f" --checks-only 2>&1 | tee "out/${f##*/}.checks.txt" || touch out/failed
+              # Removal, and an upgrade that a kill cuts: written for apt.
+              case "$SYSTEM" in debian-* | ubuntu-*) node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm "$image" "$f" 2>&1 | tee "out/${f##*/}.txt" || touch out/failed ;; esac
+            done
+            [ ! -e out/failed ]
+            exit
+          fi
+          set -- --src "$SRC" --bundle dl/unkernel/unkernel.wasm --image "dl/image/$SYSTEM-arm64.kwroot.erofs" --json "out/$SYSTEM-$HOST.json"
+          general=g1,g2,g3,g4,g5,g6,g8 systemd=,1,2,3,4,5,6,7,8,9,10,13,16
+          grep -q '"systemd"' "dl/image/$SYSTEM-arm64.kwroot.json" || systemd=
+          # An image that offers to make volumes from the Linux of a user.
+          import=
+          ! grep -q '"import"' "dl/image/$SYSTEM-arm64.kwroot.json" || import=,21
+          case "$HOST" in
+          # g10 installs a package: the page of the tests has no network.
+          node)
+            # What a new user sees, as the bytes of the terminal, for the pages that show it.
+            node images/systems/terminal.mjs "$SRC" dl/unkernel/unkernel.wasm "dl/image/$SYSTEM-arm64.kwroot.erofs" "out/$SYSTEM-terminal" || touch out/failed
+            node images/web/system/run.mjs "$@" --copies 5 --only "$general,g10$systemd$import"
+            [ ! -e out/failed ]
+            ;;
+          chromium) CHROMIUM="$(command -v google-chrome)" node images/web/system/run.mjs "$@" --host chromium --only "$general" ;;
+          # Nobody at the keyboard for 10 minutes: nothing is written.
+          quiet) node images/web/system/run.mjs "$@" --only g7 ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: checks-${{ matrix.system }}-${{ matrix.host }}
+          path: out
+          retention-days: 14

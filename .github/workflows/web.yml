@@ -26,7 +26,8 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: web-${{ github.ref }}-${{ github.event_name }}
+  # The workflow is the caller: a release does not wait for a run of images.yml.
+  group: web-${{ github.workflow }}-${{ github.ref }}-${{ inputs.kernels_run }}-${{ inputs.images_run }}
   cancel-in-progress: false
 jobs:
   web:
@@ -60,6 +61,11 @@ jobs:
             --image dl/image/web-arm64.kwroot.erofs --out web --name web-golden
           python3 -I images/web/describe.py web/web-set.json dl/unkernel/unkernel-artifact.json \
             dl/image/web-arm64.kwroot.json web/web-golden.json
+          # The bundle, the SDK beside it and the snapshot, as a page takes them.
+          node images/web/fit-test.mjs
+          tar -xzf dl/unkernel/unkernel-sdk.tar.gz -C "$RUNNER_TEMP"
+          node images/web/fit.mjs --sdk "$RUNNER_TEMP/unkernel-sdk" --artifact dl/unkernel/unkernel-artifact.json \
+            --image dl/image/web-arm64.kwroot.json web/web-golden.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web
@@ -93,6 +99,7 @@ jobs:
           - {name: node, host: node, only: "g1,g2,g3,g4,g5,g6,g8,g9,g10,1,2,3,4,5,6,7,8,9,10,13,16,19,22"}
           - {name: chromium, host: chromium, only: "g1,g2,g3,g4,g5,g6,g8,1,2,3,4,5,6,7,8,9,10,13,16,19,22"}
           - {name: node-debian, host: node, only: "11,12,14,15,17,18,20,21"}
+          # 21 needs the Internet, which the page of the tests does not have.
           - {name: chromium-debian, host: chromium, only: "11,12,14,15,17,18,20"}
           # Nobody at the keyboard for 10 minutes: nothing is written.
           - {name: node-quiet, host: node, only: "g7"}

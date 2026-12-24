@@ -1,0 +1,395 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: a host SIGTERM or SIGINT ends the guest with its data on the disk
+
+A host SIGTERM or SIGINT asks the guest for a power-off (patch 0013). Two
+faults made that end a loss of data.
+
+1. The guest could panic ("Attempted to kill init!") at once, after a line
+such as "userspace - PTRACE_GETREGS failed, errno = 4". The handler of these
+two signals was the only asynchronous one without SA_RESTART:
+
+  UML in userspace()                    host
+  ptrace(PTRACE_GETREGS, stub)
+                                        the seccomp filter of the container
+                                        hands the call to a supervisor; UML
+                                        waits for the answer
+                                        SIGTERM: the wait ends, the call was
+                                        not made
+  last_ditch_exit() writes to its pipe
+  ptrace() returns -1, EINTR
+  "failed": fatal_sigsegv(), and init dies
+
+A strace shows "ptrace(PTRACE_GETREGS, ...) = ? ERESTARTSYS" and then the
+SIGTERM. That a supervisor is the cause is an inference: ptrace() of Linux
+does not return that itself, seccomp does while it waits for one
+(seccomp_do_user_notification()), and on the host of the trace (a Google
+Colab runtime) a ptrace() of a process that is no tracee costs 42 to 80 us,
+getppid() 0.12 us. The call had no effect yet, so making it again is right
+for each request, also for PTRACE_SYSEMU and PTRACE_CONT.
+
+Now the handler has SA_RESTART, and os_ptrace() makes a call again that ended
+with EINTR, whatever signal it was. By reading, the other host calls of the
+kernel threads are safe: waitpid() and the futex calls are in CATCH_EINTR(),
+epoll_wait() does not wait, each other handler has SA_RESTART, and the I/O
+threads of ubd have all signals blocked.
+
+2. Also with no panic the last writes were lost when the guest has no
+poweroff_cmd, or when it fails. orderly_poweroff() then calls
+emergency_sync(), which only queues a work item, and kernel_power_off() goes
+on: the kernel ended before the sync. Now a reboot notifier syncs the file
+systems first. It runs only for a power-off that a host signal asked for. A
+sync that hangs ends with the limit of 30 s of patch 0013.
+
+3. A reboot in place executes UML again, and all files without close-on-exec
+stayed open in the next kernel: two sockets and the epoll file more for each
+reboot, and what the drivers open. main() now notes which files the parent
+gave to UML (con0=fd:3, for example). They stay open; at a reboot all others
+get close-on-exec.
+
+Origin: podos, T-113. The kernels of 7.3.7 have both faults.
+
+Reproducer: power_off_boots in kernels/linux/boot/umlsig.sh. The guest writes
+a growing number to an ext4 file with no fsync(), and gets SIGTERM or SIGINT.
+Without this patch the number is not on the disk in 50 of 50 power-offs of uml
+and of uml-smp; with it all 50 are right. The panic: 29 of 340 power-offs of
+uml on that host without the patch.
+---
+ arch/um/include/shared/os.h      | 14 +++++++++++++
+ arch/um/kernel/reboot.c          | 23 ++++++++++++++++++++
+ arch/um/os-Linux/main.c          | 45 +++++++++++++++++++++++++++++++++++++++-
+ arch/um/os-Linux/registers.c     |  3 ++-
+ arch/um/os-Linux/skas/mem.c      |  2 +-
+ arch/um/os-Linux/skas/process.c  | 16 +++++++-------
+ arch/x86/um/os-Linux/registers.c |  9 ++++----
+ arch/x86/um/os-Linux/tls.c       |  4 ++--
+ 8 files changed, 99 insertions(+), 17 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 82134bc..de0bb73 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -21,6 +21,20 @@
+ 
+ #define CATCH_EINTR(expr) while ((errno = 0, ((expr) < 0)) && (errno == EINTR))
+ 
++/*
++ * ptrace() on a stub. A usual host never ends it with EINTR. But the seccomp
++ * filter of a container can hand the call to a supervisor process: a signal
++ * that comes while this process waits for the answer ends the call before it
++ * did anything. Then make it again.
++ */
++#define os_ptrace(op, pid, addr, data)					\
++({									\
++	long __ret;							\
++									\
++	CATCH_EINTR(__ret = ptrace(op, pid, addr, data));		\
++	__ret;								\
++})
++
+ #define OS_TYPE_FILE 1
+ #define OS_TYPE_DIR 2
+ #define OS_TYPE_SYMLINK 3
+diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
+index f37e4d4..e1fb4c3 100644
+--- a/arch/um/kernel/reboot.c
++++ b/arch/um/kernel/reboot.c
+@@ -10,6 +10,8 @@
+ #include <linux/slab.h>
+ #include <linux/oom.h>
+ #include <linux/reboot.h>
++#include <linux/notifier.h>
++#include <linux/syscalls.h>
+ #include <linux/interrupt.h>
+ #include <linux/workqueue.h>
+ #include <irq_kern.h>
+@@ -129,6 +131,26 @@ int uml_power_off_request(void)
+ 	       atomic_read(&power_off_asked);
+ }
+ 
++/*
++ * A guest with no poweroff_cmd, or one whose command fails, goes the short
++ * way: orderly_poweroff() only queues a sync as a work item, and the
++ * power-off does not wait for it. So sync here, before the devices go: this
++ * is in the work item of orderly_poweroff() and may sleep. A sync that hangs
++ * ends with power_off_timeout().
++ */
++static int power_off_sync(struct notifier_block *nb, unsigned long action,
++			  void *data)
++{
++	if (atomic_read(&power_off_asked))
++		ksys_sync();
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block power_off_sync_nb = {
++	.notifier_call = power_off_sync,
++	.priority = INT_MAX,
++};
++
+ static int __init power_off_signal_init(void)
+ {
+ 	int err;
+@@ -148,6 +170,7 @@ static int __init power_off_signal_init(void)
+ 		os_close_file(power_off_fds[1]);
+ 		goto fail;
+ 	}
++	register_reboot_notifier(&power_off_sync_nb);
+ 	WRITE_ONCE(power_off_ready, 1);
+ 	return 0;
+ fail:
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+index 3fcf326..e1e4ede 100644
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -8,6 +8,8 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <errno.h>
++#include <sys/syscall.h>
++#include <fcntl.h>
+ #include <signal.h>
+ #include <string.h>
+ #include <sys/resource.h>
+@@ -77,7 +79,11 @@ static void __init install_fatal_handler(int sig)
+ 	 * handler is hanging for some reason, the UML will just die
+ 	 * after this signal is sent a second time.
+ 	 */
+-	action.sa_flags = SA_RESETHAND | SA_NODEFER;
++	/*
++	 * SA_RESTART as for each other asynchronous signal: the kernel goes
++	 * on after the handler, and its host calls must not fail with EINTR.
++	 */
++	action.sa_flags = SA_RESETHAND | SA_NODEFER | SA_RESTART;
+ 	action.sa_restorer = NULL;
+ 	action.sa_handler = last_ditch_exit;
+ 	if (sigaction(sig, &action, NULL) < 0) {
+@@ -188,6 +194,40 @@ static void __init reset_signals(void)
+ 	}
+ }
+ 
++/*
++ * The files that the parent gave to UML (con0=fd:3, for example) stay open
++ * over a reboot in place. All that UML opened itself must go, else the next
++ * kernel has it open for ever: a tap that is then busy, a connection that the
++ * peer waits on. Not each open() of a driver has O_CLOEXEC.
++ */
++#define FIRST_FDS 1024
++#ifndef CLOSE_RANGE_CLOEXEC
++#define CLOSE_RANGE_CLOEXEC (1U << 2)
++#endif
++static unsigned char given_fd[FIRST_FDS];
++
++static void __init note_given_fds(void)
++{
++	int fd;
++
++	for (fd = 0; fd < FIRST_FDS; fd++)
++		given_fd[fd] = fcntl(fd, F_GETFD) >= 0;
++}
++
++static void close_own_fds_on_exec(void)
++{
++	int fd, flags;
++
++	for (fd = 3; fd < FIRST_FDS; fd++) {
++		if (given_fd[fd])
++			continue;
++		flags = fcntl(fd, F_GETFD);
++		if (flags >= 0)
++			fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
++	}
++	syscall(__NR_close_range, FIRST_FDS, ~0U, CLOSE_RANGE_CLOEXEC);
++}
++
+ static char **new_argv;
+ 
+ int __init main(int argc, char **argv, char **envp)
+@@ -195,6 +235,7 @@ int __init main(int argc, char **argv, char **envp)
+ 	int ret, i;
+ 
+ 	reset_signals();
++	note_given_fds();
+ 
+ 	/* Disable randomization and re-exec if it was changed successfully */
+ 	ret = personality(PER_LINUX | ADDR_NO_RANDOMIZE);
+@@ -280,2 +321,4 @@ void os_exit(bool reboot)
+ 	os_info("\n");
++	if (reboot)
++		close_own_fds_on_exec();
+ 	/* Reboot */
+diff --git a/arch/um/os-Linux/registers.c b/arch/um/os-Linux/registers.c
+index bfba2cb..483978f 100644
+--- a/arch/um/os-Linux/registers.c
++++ b/arch/um/os-Linux/registers.c
+@@ -11,6 +11,7 @@
+ #include <sysdep/ptrace_user.h>
+ #include <registers.h>
+ #include <stdlib.h>
++#include <os.h>
+ 
+ /* This is set once at boot time and not changed thereafter */
+ 
+@@ -21,7 +22,7 @@ int init_pid_registers(int pid)
+ {
+ 	int err;
+ 
+-	err = ptrace(PTRACE_GETREGS, pid, 0, exec_regs);
++	err = os_ptrace(PTRACE_GETREGS, pid, 0, exec_regs);
+ 	if (err < 0)
+ 		return -errno;
+ 
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 0182075..4edf989 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -109,3 +109,3 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+ 
+-		err = ptrace(PTRACE_CONT, pid, 0, 0);
++		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
+ 		if (err)
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index bee008d..15d01f5 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -99,7 +99,7 @@ static int ptrace_dump_regs(int pid)
+ 	unsigned long regs[MAX_REG_NR];
+ 	int i;
+ 
+-	if (ptrace(PTRACE_GETREGS, pid, 0, regs) < 0)
++	if (os_ptrace(PTRACE_GETREGS, pid, 0, regs) < 0)
+ 		return -errno;
+ 
+ 	printk(UM_KERN_ERR "Stub registers -\n");
+@@ -133,7 +133,7 @@ void wait_stub_done(int pid)
+ 		if (((1 << WSTOPSIG(status)) & STUB_SIG_MASK) == 0)
+ 			break;
+ 
+-		err = ptrace(PTRACE_CONT, pid, 0, 0);
++		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
+ 		if (err) {
+ 			printk(UM_KERN_ERR "%s : continue failed, errno = %d\n",
+ 			       __func__, errno);
+@@ -305,7 +305,7 @@ static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
+ {
+ 	int err;
+ 
+-	err = ptrace(PTRACE_CONT, pid, 0, sig);
++	err = os_ptrace(PTRACE_CONT, pid, 0, sig);
+ 	if (err) {
+ 		printk(UM_KERN_ERR "Failed to continue stub, pid = %d, "
+ 		       "errno = %d\n", pid, errno);
+@@ -933,7 +933,7 @@ int start_userspace(struct mm_id *mm_id)
+ 			goto out_kill;
+ 		}
+ 
+-		if (ptrace(PTRACE_SETOPTIONS, mm_id->pid, NULL,
++		if (os_ptrace(PTRACE_SETOPTIONS, mm_id->pid, NULL,
+ 			   (void *) PTRACE_O_TRACESYSGOOD) < 0) {
+ 			err = -errno;
+ 			printk(UM_KERN_ERR "%s : PTRACE_SETOPTIONS failed, errno = %d\n",
+@@ -1198,7 +1198,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			 * fail.  In this case, there is nothing to do but
+ 			 * just kill the process.
+ 			 */
+-			if (ptrace(PTRACE_SETREGS, pid, 0, regs->gp)) {
++			if (os_ptrace(PTRACE_SETREGS, pid, 0, regs->gp)) {
+ 				printk(UM_KERN_ERR "%s - ptrace set regs failed, errno = %d\n",
+ 				       __func__, errno);
+ 				fatal_sigsegv();
+@@ -1215,7 +1215,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			else
+ 				op = PTRACE_SYSEMU;
+ 
+-			if (ptrace(op, pid, 0, 0)) {
++			if (os_ptrace(op, pid, 0, 0)) {
+ 				printk(UM_KERN_ERR "%s - ptrace continue failed, op = %d, errno = %d\n",
+ 				       __func__, op, errno);
+ 				fatal_sigsegv();
+@@ -1231,7 +1231,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			}
+ 
+ 			regs->is_user = 1;
+-			if (ptrace(PTRACE_GETREGS, pid, 0, regs->gp)) {
++			if (os_ptrace(PTRACE_GETREGS, pid, 0, regs->gp)) {
+ 				printk(UM_KERN_ERR "%s - PTRACE_GETREGS failed, errno = %d\n",
+ 				       __func__, errno);
+ 				fatal_sigsegv();
+@@ -1264,7 +1264,7 @@ void userspace(struct uml_pt_regs *regs)
+ 					 * handler runs: then the stub stops
+ 					 * with SIGTRAP.
+ 					 */
+-					ptrace(PTRACE_GETSIGINFO, pid, 0,
++					os_ptrace(PTRACE_GETSIGINFO, pid, 0,
+ 					       (struct siginfo *)&si_local);
+ 					si = &si_local;
+ 					/*
+diff --git a/arch/x86/um/os-Linux/registers.c b/arch/x86/um/os-Linux/registers.c
+index eb1cdad..fed14f1 100644
+--- a/arch/x86/um/os-Linux/registers.c
++++ b/arch/x86/um/os-Linux/registers.c
+@@ -17,6 +17,7 @@
+ #include <linux/elf.h>
+ #include <registers.h>
+ #include <sys/mman.h>
++#include <os.h>
+ 
+ static unsigned long ptrace_regset;
+ unsigned long host_fp_size;
+@@ -28,7 +29,7 @@ int get_fp_registers(int pid, unsigned long *regs)
+ 		.iov_len = host_fp_size,
+ 	};
+ 
+-	if (ptrace(PTRACE_GETREGSET, pid, ptrace_regset, &iov) < 0)
++	if (os_ptrace(PTRACE_GETREGSET, pid, ptrace_regset, &iov) < 0)
+ 		return -errno;
+ 	return 0;
+ }
+@@ -40,7 +41,7 @@ int put_fp_registers(int pid, unsigned long *regs)
+ 		.iov_len = host_fp_size,
+ 	};
+ 
+-	if (ptrace(PTRACE_SETREGSET, pid, ptrace_regset, &iov) < 0)
++	if (os_ptrace(PTRACE_SETREGSET, pid, ptrace_regset, &iov) < 0)
+ 		return -errno;
+ 	return 0;
+ }
+@@ -60,7 +61,7 @@ int arch_init_registers(int pid)
+ 
+ 	/* GDB has x86_xsave_length, which uses x86_cpuid_count */
+ 	ptrace_regset = NT_X86_XSTATE;
+-	ret = ptrace(PTRACE_GETREGSET, pid, ptrace_regset, &iov);
++	ret = os_ptrace(PTRACE_GETREGSET, pid, ptrace_regset, &iov);
+ 	if (ret)
+ 		ret = -errno;
+ 
+@@ -71,7 +72,7 @@ int arch_init_registers(int pid)
+ 		ptrace_regset = NT_PRFPREG;
+ #endif
+ 		iov.iov_len = 2 * 1024 * 1024;
+-		ret = ptrace(PTRACE_GETREGSET, pid, ptrace_regset, &iov);
++		ret = os_ptrace(PTRACE_GETREGSET, pid, ptrace_regset, &iov);
+ 		if (ret)
+ 			ret = -errno;
+ 	}
+diff --git a/arch/x86/um/os-Linux/tls.c b/arch/x86/um/os-Linux/tls.c
+index eed9efe..0bbd37a 100644
+--- a/arch/x86/um/os-Linux/tls.c
++++ b/arch/x86/um/os-Linux/tls.c
+@@ -50,7 +50,7 @@ int os_set_thread_area(user_desc_t *info, int pid)
+ {
+ 	int ret;
+ 
+-	ret = ptrace(PTRACE_SET_THREAD_AREA, pid, info->entry_number,
++	ret = os_ptrace(PTRACE_SET_THREAD_AREA, pid, info->entry_number,
+ 		     (unsigned long) info);
+ 	if (ret < 0)
+ 		ret = -errno;
+@@ -61,7 +61,7 @@ int os_get_thread_area(user_desc_t *info, int pid)
+ {
+ 	int ret;
+ 
+-	ret = ptrace(PTRACE_GET_THREAD_AREA, pid, info->entry_number,
++	ret = os_ptrace(PTRACE_GET_THREAD_AREA, pid, info->entry_number,
+ 		     (unsigned long) info);
+ 	if (ret < 0)
+ 		ret = -errno;
