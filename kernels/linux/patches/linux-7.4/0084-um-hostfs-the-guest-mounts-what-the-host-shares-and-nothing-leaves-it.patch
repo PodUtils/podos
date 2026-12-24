@@ -66,10 +66,10 @@ does not keep the descriptor, and no descriptor stays open over an exec.
  arch/um/os-Linux/umid.c     |  51 +--
  fs/hostfs/Makefile          |   1 +
  fs/hostfs/hostfs.h          |  45 ++-
- fs/hostfs/hostfs_kern.c     | 607 +++++++++++++++++++++++---------
+ fs/hostfs/hostfs_kern.c     | 608 +++++++++++++++++++++++---------
  fs/hostfs/hostfs_user.c     | 677 ++++++++++++++++++++++++++----------
  fs/hostfs/hostfs_user_exp.c |   5 +
- 8 files changed, 1025 insertions(+), 401 deletions(-)
+ 8 files changed, 1026 insertions(+), 401 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index 4d23b09..a5f6724 100644
@@ -292,7 +292,7 @@ index aa02599..c43025a 100644
  		     long long *files_out, long long *ffree_out,
  		     void *fsid_out, int fsid_size, long *namelen_out);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 97b55d1..50421a3 100644
+index 97b55d1..f37ae62 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -19,12 +19,31 @@
@@ -342,7 +342,7 @@ index 97b55d1..50421a3 100644
  
  /*
   * All files of a hostfs belong to this user and group of the guest; chown
-@@ -72,62 +92,191 @@ static const struct inode_operations hostfs_iops;
+@@ -72,62 +92,192 @@ static const struct inode_operations hostfs_iops;
  static const struct inode_operations hostfs_dir_iops;
  static const struct inode_operations hostfs_link_iops;
  
@@ -436,7 +436,8 @@ index 97b55d1..50421a3 100644
 +		if (err)
 +			return err < 0 ? "cannot compare it with the other shares" : "a share is in another one";
 +	}
-+	err = uml_dir_is_in(share->fd);
++	/* hostfs=/ shares everything on purpose, uml_dir too. */
++	err = strcmp(share->path, "/") ? uml_dir_is_in(share->fd) : 0;
 +	if (err)
 +		return err < 0 ? "cannot compare it with uml_dir" : "uml_dir is in this share, where the guest could change it";
 +	return NULL;
@@ -574,7 +575,7 @@ index 97b55d1..50421a3 100644
  }
  
  static char *dentry_name(struct dentry *dentry)
-@@ -155,48 +304,6 @@ static char *inode_name(struct inode *ino)
+@@ -155,48 +305,6 @@ static char *inode_name(struct inode *ino)
  	return name;
  }
  
@@ -623,7 +624,7 @@ index 97b55d1..50421a3 100644
  static int hostfs_statfs(struct dentry *dentry, struct kstatfs *sf)
  {
  	/*
-@@ -204,19 +311,22 @@ static int hostfs_statfs(struct dentry *dentry, struct kstatfs *sf)
+@@ -204,19 +312,22 @@ static int hostfs_statfs(struct dentry *dentry, struct kstatfs *sf)
  	 * struct statfs still has 32-bit versions for most of these fields,
  	 * so we convert them here
  	 */
@@ -649,7 +650,7 @@ index 97b55d1..50421a3 100644
  	if (err)
  		return err;
  	sf->f_blocks = f_blocks;
-@@ -261,18 +371,14 @@ static void hostfs_free_inode(struct inode *inode)
+@@ -261,18 +372,14 @@ static void hostfs_free_inode(struct inode *inode)
  
  static int hostfs_show_options(struct seq_file *seq, struct dentry *root)
  {
@@ -674,7 +675,7 @@ index 97b55d1..50421a3 100644
  
  	return 0;
  }
-@@ -297,7 +403,7 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
+@@ -297,7 +404,7 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
  	name = dentry_name(file->f_path.dentry);
  	if (name == NULL)
  		return -ENOMEM;
@@ -683,7 +684,7 @@ index 97b55d1..50421a3 100644
  	__putname(name);
  	if (dir == NULL)
  		return -error;
-@@ -337,7 +443,8 @@ retry:
+@@ -337,7 +444,8 @@ retry:
  	if (name == NULL)
  		return -ENOMEM;
  
@@ -693,7 +694,7 @@ index 97b55d1..50421a3 100644
  	__putname(name);
  	if (fd < 0)
  		return fd;
-@@ -590,7 +697,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
+@@ -590,7 +698,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
  {
  	struct inode *inode;
  	struct hostfs_stat st;
@@ -702,7 +703,7 @@ index 97b55d1..50421a3 100644
  
  	if (err)
  		return ERR_PTR(err);
-@@ -622,7 +729,8 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -622,7 +730,8 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
  	if (name == NULL)
  		return -ENOMEM;
  
@@ -712,7 +713,7 @@ index 97b55d1..50421a3 100644
  	if (fd < 0) {
  		__putname(name);
  		return fd;
-@@ -630,11 +738,21 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -630,11 +739,21 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
  
  	inode = hostfs_iget(dir->i_sb, name);
  	__putname(name);
@@ -737,7 +738,7 @@ index 97b55d1..50421a3 100644
  	d_instantiate(dentry, inode);
  	return 0;
  }
-@@ -670,7 +788,7 @@ static int hostfs_link(struct dentry *to, struct inode *ino,
+@@ -670,7 +789,7 @@ static int hostfs_link(struct dentry *to, struct inode *ino,
  		__putname(from_name);
  		return -ENOMEM;
  	}
@@ -746,7 +747,7 @@ index 97b55d1..50421a3 100644
  	__putname(from_name);
  	__putname(to_name);
  	return err;
-@@ -681,13 +799,13 @@ static int hostfs_unlink(struct inode *ino, struct dentry *dentry)
+@@ -681,13 +800,13 @@ static int hostfs_unlink(struct inode *ino, struct dentry *dentry)
  	char *file;
  	int err;
  
@@ -762,7 +763,7 @@ index 97b55d1..50421a3 100644
  	__putname(file);
  	return err;
  }
-@@ -700,7 +818,7 @@ static int hostfs_symlink(const struct mnt_idmap *idmap, struct inode *ino,
+@@ -700,7 +819,7 @@ static int hostfs_symlink(const struct mnt_idmap *idmap, struct inode *ino,
  
  	if ((file = dentry_name(dentry)) == NULL)
  		return -ENOMEM;
@@ -771,7 +772,7 @@ index 97b55d1..50421a3 100644
  	__putname(file);
  	return err;
  }
-@@ -714,7 +832,7 @@ static struct dentry *hostfs_mkdir(const struct mnt_idmap *idmap, struct inode *
+@@ -714,7 +833,7 @@ static struct dentry *hostfs_mkdir(const struct mnt_idmap *idmap, struct inode *
  
  	if ((file = dentry_name(dentry)) == NULL)
  		return ERR_PTR(-ENOMEM);
@@ -780,7 +781,7 @@ index 97b55d1..50421a3 100644
  	if (err) {
  		dentry = ERR_PTR(err);
  	} else {
-@@ -731,9 +849,12 @@ static int hostfs_rmdir(struct inode *ino, struct dentry *dentry)
+@@ -731,9 +850,12 @@ static int hostfs_rmdir(struct inode *ino, struct dentry *dentry)
  	char *file;
  	int err;
  
@@ -794,7 +795,7 @@ index 97b55d1..50421a3 100644
  	__putname(file);
  	return err;
  }
-@@ -745,11 +866,19 @@ static int hostfs_mknod(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -745,11 +867,19 @@ static int hostfs_mknod(const struct mnt_idmap *idmap, struct inode *dir,
  	char *name;
  	int err;
  
@@ -815,7 +816,7 @@ index 97b55d1..50421a3 100644
  	if (err) {
  		__putname(name);
  		return err;
-@@ -774,6 +903,8 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
+@@ -774,6 +904,8 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
  
  	if (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE))
  		return -EINVAL;
@@ -824,7 +825,7 @@ index 97b55d1..50421a3 100644
  
  	old_name = dentry_name(old_dentry);
  	if (old_name == NULL)
-@@ -784,9 +915,9 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
+@@ -784,9 +916,9 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
  		return -ENOMEM;
  	}
  	if (!flags)
@@ -836,7 +837,7 @@ index 97b55d1..50421a3 100644
  
  	__putname(old_name);
  	__putname(new_name);
-@@ -813,7 +944,7 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+@@ -813,7 +945,7 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
  	    S_ISFIFO(ino->i_mode) || S_ISSOCK(ino->i_mode))
  		err = 0;
  	else
@@ -845,7 +846,7 @@ index 97b55d1..50421a3 100644
  	__putname(name);
  	if (!err)
  		err = generic_permission(&nop_mnt_idmap, ino, desired);
-@@ -834,8 +965,9 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -834,8 +966,9 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	if (err)
  		return err;
  
@@ -857,7 +858,7 @@ index 97b55d1..50421a3 100644
  	if (hostfs_owner >= 0)
  		attr->ia_valid &= ~(ATTR_UID | ATTR_GID);
  
-@@ -880,7 +1012,7 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -880,7 +1013,7 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	name = dentry_name(dentry);
  	if (name == NULL)
  		return -ENOMEM;
@@ -866,7 +867,7 @@ index 97b55d1..50421a3 100644
  	__putname(name);
  	if (err)
  		return err;
-@@ -925,7 +1057,7 @@ static const char *hostfs_get_link(struct dentry *dentry,
+@@ -925,7 +1058,7 @@ static const char *hostfs_get_link(struct dentry *dentry,
  		char *path = dentry_name(dentry);
  		int err = -ENOMEM;
  		if (path) {
@@ -875,7 +876,7 @@ index 97b55d1..50421a3 100644
  			if (err == PATH_MAX)
  				err = -E2BIG;
  			__putname(path);
-@@ -948,7 +1080,6 @@ static const struct inode_operations hostfs_link_iops = {
+@@ -948,7 +1081,6 @@ static const struct inode_operations hostfs_link_iops = {
  
  static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  {
@@ -883,7 +884,7 @@ index 97b55d1..50421a3 100644
  	struct inode *root_inode;
  	int err;
  
-@@ -958,28 +1089,15 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+@@ -958,28 +1090,15 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  	sb->s_op = &hostfs_sbops;
  	sb->s_d_flags = DCACHE_DONTCACHE;
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
@@ -914,7 +915,7 @@ index 97b55d1..50421a3 100644
  	sb->s_root = d_make_root(root_inode);
  	if (sb->s_root == NULL)
  		return -ENOMEM;
-@@ -996,11 +1114,28 @@ static const struct fs_parameter_spec hostfs_param_specs[] = {
+@@ -996,11 +1115,28 @@ static const struct fs_parameter_spec hostfs_param_specs[] = {
  	{}
  };
  
@@ -944,7 +945,7 @@ index 97b55d1..50421a3 100644
  	int opt;
  
  	opt = fs_parse(fc, hostfs_param_specs, param, &result);
-@@ -1009,16 +1144,7 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
+@@ -1009,16 +1145,7 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
  
  	switch (opt) {
  	case Opt_hostfs:
@@ -962,7 +963,7 @@ index 97b55d1..50421a3 100644
  	}
  
  	return 0;
-@@ -1026,35 +1152,96 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
+@@ -1026,35 +1153,96 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
  
  static int hostfs_parse_monolithic(struct fs_context *fc, void *data)
  {
@@ -1077,7 +1078,7 @@ index 97b55d1..50421a3 100644
  }
  
  static const struct fs_context_operations hostfs_context_ops = {
-@@ -1072,8 +1259,8 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1072,8 +1260,8 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  	if (!fsi)
  		return -ENOMEM;
  
@@ -1088,7 +1089,7 @@ index 97b55d1..50421a3 100644
  		kfree(fsi);
  		return -ENOMEM;
  	}
-@@ -1085,7 +1272,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1085,7 +1273,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  static void hostfs_kill_sb(struct super_block *s)
  {
  	kill_anon_super(s);
@@ -1097,7 +1098,7 @@ index 97b55d1..50421a3 100644
  }
  
  static struct file_system_type hostfs_type = {
-@@ -1097,8 +1284,92 @@ static struct file_system_type hostfs_type = {
+@@ -1097,8 +1285,92 @@ static struct file_system_type hostfs_type = {
  };
  MODULE_ALIAS_FS("hostfs");
  

@@ -34,7 +34,7 @@ index c43025a..ee2bac0 100644
  
  #endif
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 50421a3..11c9c0d 100644
+index f37ae62..12c6ebf 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -21,6 +21,7 @@
@@ -45,7 +45,7 @@ index 50421a3..11c9c0d 100644
  #include "hostfs.h"
  #include "mconsole_kern.h"
  #include <init.h>
-@@ -1026,9 +1027,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -1027,9 +1028,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	return 0;
  }
  
@@ -142,7 +142,7 @@ index 50421a3..11c9c0d 100644
  };
  
  static const struct inode_operations hostfs_dir_iops = {
-@@ -1043,6 +1131,7 @@ static const struct inode_operations hostfs_dir_iops = {
+@@ -1044,6 +1132,7 @@ static const struct inode_operations hostfs_dir_iops = {
  	.rename		= hostfs_rename2,
  	.permission	= hostfs_permission,
  	.setattr	= hostfs_setattr,
@@ -150,7 +150,7 @@ index 50421a3..11c9c0d 100644
  };
  
  static const char *hostfs_get_link(struct dentry *dentry,
-@@ -1087,6 +1176,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+@@ -1088,6 +1177,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  	sb->s_blocksize_bits = 10;
  	sb->s_magic = HOSTFS_SUPER_MAGIC;
  	sb->s_op = &hostfs_sbops;
