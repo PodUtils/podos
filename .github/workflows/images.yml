@@ -36,7 +36,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: images-${{ github.ref }}-${{ github.event_name }}
+  # Two different orders on one branch run beside each other.
+  group: images-${{ github.ref }}-${{ github.event_name }}-${{ inputs.images }}-${{ inputs.selections }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -105,7 +106,8 @@ jobs:
     needs: [plan, gui]
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.matrix != '{"include":[]}' }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # The desktops need some 20 minutes for each selection.
+    timeout-minutes: ${{ endsWith(matrix.image, '-features') && 340 || 120 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
