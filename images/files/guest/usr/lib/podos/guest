@@ -5,6 +5,7 @@
 #
 #   guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] OPERATION
 #
+#   import SOURCE  make EROFS volumes from a Linux archive or registry image
 #   ready       wait for the end of the boot. The result also has "state",
 #               "kernel", "cpus" and "memoryMiB": what really started
 #   checkpoint  before a snapshot after which the machine goes on
@@ -55,7 +56,7 @@
 set -u
 
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|import SOURCE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
@@ -90,6 +91,10 @@ op=${1:-}
 # serve and the words for the setup of a machine have programs of their own.
 # The one for packages belongs to the distribution.
 case $op in
+import)
+	shift
+	exec python3 -I /usr/lib/podos/guest-import "$@"
+	;;
 settings)
 	shift
 	exec /usr/lib/podos/guest-settings "$@"
