@@ -69,7 +69,7 @@ if ! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || [ "$rc" != 0 ]; then
 	fail "exit $rc after $((SECONDS - t0)) s"
 fi
 grep -aqF "$mode" "$dir/console.log" || fail "no kernel-log line \"$mode\""
-if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | head -n 5 | grep . >&2; then fail "a fault in the kernel log"; fi
+if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | sed -n 1,5p | grep . >&2; then fail "a fault in the kernel log"; fi
 if [ "${#disk[@]}" -gt 0 ]; then
 	e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1 || { cat "$dir/e2fsck.txt" >&2; fail "e2fsck finds faults in the ext4 that the guest wrote"; }
 	echo "boot check $target: ext4rw: e2fsck of the host finds no fault"

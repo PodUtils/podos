@@ -104,7 +104,7 @@ git -C "$src" archive --prefix="firecracker-$FC_VERSION/" "$FC_COMMIT" | xz -T1 
 	echo "firecracker $FC_TAG commit $FC_COMMIT for $triple"
 	(cd "$here" && sha256sum pin.env build.sh)
 	"rustc" "+$FC_RUST" --version
-	"$llvm/bin/clang" --version | head -1
+	"$llvm/bin/clang" --version | sed -n 1p
 	cat "$sr/.podos-sums"; echo " (musl-dev, linux-libc-dev)"
 } >"$out/BUILDINFO.txt"
 (cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

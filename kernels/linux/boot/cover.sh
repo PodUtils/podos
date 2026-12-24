@@ -67,7 +67,7 @@ smp4_boot() {
 	rc=$?
 	set -e
 	wait "$w" 2>/dev/null || true
-	rm -rf "$d/uml" "$d/root"
+	rm -rf "${d:?}/uml" "${d:?}/root"
 	grep -a 'podos-boot' "$d/console.log" | sed 's/^/boot check ncpus=4: /' || true
 	if ! grep -aq 'PODOS-BOOT-OK' "$d/console.log" || ! grep -aqF 'UML userspace mode: seccomp, ncpus 4' "$d/console.log"; then
 		echo "boot check $target: fail: ncpus=4: exit $rc; the last console lines:" >&2

@@ -21,9 +21,15 @@ jobs:
         with:
           fetch-depth: 0
       - name: Tools
+        env:
+          PODOS_WORK: ${{ runner.temp }}/linux
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends shellcheck
+          work="$PODOS_WORK"
+          . kernels/lib.sh
+          . images/pin.env
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$(fetch "$SHELLCHECK_URL_amd64" "$SHELLCHECK_SHA256_amd64")" "$HOME/.local/bin/shellcheck"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
           rustup show active-toolchain || rustup toolchain install
       - name: Gate
         env:

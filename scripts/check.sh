@@ -7,7 +7,10 @@
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
 #            no tracked file has a conflict marker of git
-#   shell    shellcheck (warning level) on each shell script
+#   shell    shellcheck (warning level) on each shell script, and no pipe into
+#            a reader that stops early (head, grep -q, grep -m) in a script
+#            with pipefail: the writer can get SIGPIPE, so the exit code of
+#            the pipe is a race
 #   actions  each `uses:` of a workflow names a full commit SHA
 #   pins     each URL of a kernel pin has a SHA-256 or a commit
 #            (scripts/check-pins.sh also fetches them)
@@ -63,9 +66,27 @@ check_shell() {
 		*) head -n 1 "$f" 2>/dev/null | grep -q '^#!.*sh$' && echo "$f" ;;
 		esac
 	done | grep -v -E '^kernels/.*/patches/')
-	# SC1090/SC1091: the sourced files are found at run time.
+	# SC1090/SC1091: the sourced files are found at run time. One process for
+	# each file, as many as there are CPUs: one process for all takes minutes.
+	echo "$files" | xargs -P "$(nproc)" -n 1 shellcheck -S warning -e SC1090,SC1091 || bad "shellcheck found faults"
+	want=$(sed -n 's/^SHELLCHECK_VERSION=//p' images/pin.env)
+	have=$(shellcheck --version | sed -n 's/^version: //p')
+	[ "$(printf '%s\n' "$want" "$have" | sort -V | sed -n 1p)" = "$want" ] ||
+		echo "check: shell: shellcheck $have is older than $want (images/pin.env): it finds less"
+	check_pipes "$files"
+}
+
+# SC2337 of shellcheck sees grep only, and only where the same file sets
+# pipefail. This looks at each bash file with pipefail, and at each part that
+# such a file sources (its first lines name the shell for shellcheck). Write
+# "| sed -n 1p" for "| head -n 1", and "grep -q X < <(CMD)" for "CMD | grep -q X".
+early="(^|[^|])[|][[:space:]]*(head([[:space:]]|\$)|[ef]?grep[[:space:]]([^|&;)]*[[:space:]])?(-[a-zA-Z]*[qm]|--quiet|--max-count)|sed[[:space:]][^|]*[0-9\$/;{ ]q([;} '\"]|\$)|awk[[:space:]][^|]*[{; ]exit)"
+check_pipes() {
 	# shellcheck disable=SC2086
-	shellcheck -S warning -e SC1090,SC1091 $files || bad "shellcheck found faults"
+	out=$(grep -lE '^[[:space:]]*set -[a-z]+ pipefail|^# shellcheck shell=bash' $1 | while read -r f; do
+		grep -nE "$early" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | sed "s|^|$f:|"
+	done)
+	[ -z "$out" ] || { echo "$out" | sed 's/^/check: a reader that stops early, with pipefail: /' >&2; fail=1; }
 }
 
 check_actions() {

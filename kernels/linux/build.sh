@@ -62,7 +62,7 @@ fi
 check_ld() {
 	local v
 	v="$(ld --version 2>/dev/null | sed -nE '1s/^GNU ld .* ([0-9]+\.[0-9]+)[0-9.]*$/\1/p')" || true
-	[ -n "$v" ] && [ "$(printf '%s\n' 2.42 "$v" | sort -V | head -n 1)" = 2.42 ] ||
+	[ -n "$v" ] && [ "$(printf '%s\n' 2.42 "$v" | sort -V | sed -n 1p)" = 2.42 ] ||
 		die "the link of $target needs GNU ld 2.42 or later as ld, and this host has ${v:-none}: build on Ubuntu 24.04 or Debian 13" 64
 }
 
@@ -297,7 +297,7 @@ step_dist() {
 		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
 		rm -rf "$work/build/headers-check" && mkdir -p "$work/build/headers-check"
 		dpkg-deb -x "$out"/linux-headers-*.deb "$work/build/headers-check"
-		find "$work/build/headers-check" -type f -exec sh -c 'head -c 4 "$1" | grep -q ELF' _ {} \; -print0 |
+		find "$work/build/headers-check" -type f -exec sh -c '[ "$(head -c 4 "$1" | tail -c 3)" = ELF ]' _ {} \; -print0 |
 			xargs -0 -r env READELF="$tools/llvm/bin/llvm-readelf" "$repo/scripts/check-static.sh" ||
 			die "the headers package holds a program that is not static"
 		rm -rf "$work/build/headers-check"
@@ -315,7 +315,7 @@ step_dist() {
 		for f in ${PATCHES:-}; do inputs+=("patches/$f"); done
 		[ -z "${HOST_NOTES:-}" ] || inputs+=("targets/$HOST_NOTES")
 		(cd "$here" && sha256sum "${inputs[@]}")
-		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | head -1; else "$tools/llvm/bin/clang" --version | head -1; fi
+		if [ "${TOOLCHAIN:-llvm}" = gcc ]; then gcc --version | sed -n 1p; else "$tools/llvm/bin/clang" --version | sed -n 1p; fi
 		echo "pahole ${PAHOLE_URL##*/} sha256 $PAHOLE_SHA256"
 		[ "${PACKAGE:-}" != deb ] || echo "host programs ${ZLIB_URL##*/} sha256 $ZLIB_SHA256 ${ELFUTILS_URL##*/} sha256 $ELFUTILS_SHA256"
 		(cd "$here/.." && sha256sum patches/pahole/*.patch)
