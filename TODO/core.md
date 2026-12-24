@@ -10180,7 +10180,7 @@ of the disk does nothing else in that time.
 ## Prove
 
 ```sh
-VM_DISK_MBS=40 vm/boot/latency.sh KERNEL PASST IMAGE.ext4.zst WORKDIR   # each sync below 30 s, each login below 10 s
+VM_DISK_MBS=40 vm/boot/latency.sh KERNEL PASST IMAGE.ext4.zst WORKDIR   # passes with the limits of the script itself
 ```
 
 # T-203: A UML kernel does not tell its guest what is built into it

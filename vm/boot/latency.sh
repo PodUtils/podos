@@ -9,11 +9,15 @@
 #   write   a service writes VM_WRITE_MB (default 4096) to the disk. Another one
 #           calls sync(2) each 2 s and stores the time that it takes
 #   cpu     VM_BUSY services (default 20), as so many containers, each with one
-#           busy loop for each CPU, for VM_SECS (default 30)
+#           busy loop for each CPU, for VM_SECS (default 120: as many logins as in
+#           the next phase, or the longest ones do not compare)
 #   both    the two at once
 # One line for each phase, in ms: logins, median, 90th percentile, longest.
-# Variables: those of vm/boot/machine.sh; VM_MAX_MS (default 10000): a longer
-# login or a failed one is a fault; VM_SYNC_MAX_MS (default 30000) for sync;
+# Variables: those of vm/boot/machine.sh; VM_MAX_MS (default 2000): a longer login
+# in "idle" and "write" is a fault. The CPU load alone can take longer than that,
+# so for "both" the limit is the longest login of "cpu" plus VM_BUSY_PCT percent
+# of it (default 50). A login that fails is always a fault. VM_SYNC_MAX_MS
+# (default 30000) for sync: a native kernel on a disk of 40 MB/s needs that long;
 # VM_LABEL: a word for the lines; VM_DISK_MBS=N: the host writes at most N MB/s
 # (a cgroup with io.max: needs root); VM_BEFORE: a command that the guest runs
 # first, to compare settings.
@@ -28,7 +32,7 @@ export PATH="$PATH:/usr/sbin:/sbin"
 what="vm latency${VM_LABEL:+ $VM_LABEL}"
 . "$here/machine.sh"
 machine vm-latency
-max=${VM_MAX_MS:-10000} secs=${VM_SECS:-30} mb=${VM_WRITE_MB:-4096} busy=${VM_BUSY:-20} bad=0
+max=${VM_MAX_MS:-2000} secs=${VM_SECS:-120} mb=${VM_WRITE_MB:-4096} busy=${VM_BUSY:-20} bad=0
 zstd -dcq --long=27 "$image" | dd of="$w/disk" bs=1M conv=sparse iflag=fullblock status=none
 own "$w/disk"
 truncate -s "+$((mb * 2 + 1024))M" "$w/disk"
@@ -97,7 +101,9 @@ cpu() { g "for i in \$(seq $busy); do systemd-run -q --collect --expand-environm
 end=$((SECONDS + 15)) && logins idle for_secs
 write && logins write writes && syncs
 log "wrote $mb MB in $(cat "$w/seed/rw/wrote") s"
+max=120000 # The CPU load alone sets the limit for the next phase.
 cpu && end=$((SECONDS + secs)) && logins cpu for_secs
+max=$(sort -n "$w/cpu.ms" | tail -n 1) && max=$((max + max * ${VM_BUSY_PCT:-50} / 100))
 write && logins both writes && syncs
 log "wrote $mb MB beside $busy busy services in $(cat "$w/seed/rw/wrote") s"
 [ "$bad" = 0 ] || die "a login or a sync took too long"

@@ -241,7 +241,9 @@ names a file of words that must not occur either.
 
 `vm/boot/latency.sh KERNEL PASST IMAGE WORKDIR` logs in once a second and measures
 `sync`, while the machine writes 4 GB, while 20 services keep all CPUs busy, and
-during both. A login of more than 10 s or a `sync` of more than 30 s is a fault.
+during both. A fault is: a login of more than 2 s beside the write, a login beside
+both that takes half as long again as the longest one beside the services alone,
+and a `sync` of more than 30 s.
 
 Measured on GitHub runners with `uml-smp`, 3 CPUs and a disk with 40 MB/s: 5 rounds
 in alternation, run 51641287119. "Before" is the image with no `login.slice` and

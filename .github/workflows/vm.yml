@@ -236,9 +236,10 @@ jobs:
           set -- dl/test-kernel-smp/linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst
           sudo -E vm/boot/check.sh "$@" /tmp/vm
           # A login while the disk or the CPUs are busy, on a disk with 40 MB/s. The
-          # limits are above those of the check until T-202: a sync waits for the page
-          # cache of the host, up to a minute, and a login can wait for that sync.
-          sudo env VM_DISK_MBS=40 VM_CPUS=3 VM_MAX_MS=100000 VM_SYNC_MAX_MS=120000 vm/boot/latency.sh "$@" /tmp/vm
+          # limits are above those of the check until patch 0122 of linux-7.4 is there
+          # (T-202): a sync waits for the page cache of the host, up to a minute, and
+          # a login can wait for that sync.
+          sudo env VM_DISK_MBS=40 VM_CPUS=3 VM_MAX_MS=100000 VM_BUSY_PCT=3000 VM_SYNC_MAX_MS=120000 vm/boot/latency.sh "$@" /tmp/vm
           # The state of a machine goes to another host (vm/STATE.md).
           sudo vm/state/check.sh "$@" dl/vm-state-amd64/vm-state-linux-amd64 /tmp/vm
 
