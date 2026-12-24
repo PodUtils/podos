@@ -9,7 +9,7 @@
 #
 # The checks: the file systems, the network (bess), the tuning, the vDSO
 # clocks, the memory tests that each found a fault of this kernel (inproc.c,
-# unmap2.c, tlbsmp.c), a file system that the guest writes and the host
+# unmap2.c, tlbsmp.c, filemap.c), the rewritten system calls (textpatch.c), a file system that the guest writes and the host
 # checks, the bench, the power-off, and stops of all its processes. UML_EXTRA adds words to the command
 # line. BOOT_TIMEOUT (default 300) is in seconds.
 # Exit codes: 0 pass, 1 fail, 64 usage.
@@ -23,17 +23,17 @@ fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 
 rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
 dir="$(realpath "$dir")"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,feat,nat,segbase,net,bench,umlmem,tlbsmp,unmap2,refill,refill_upper,inproc,hostvdso,sigbus,nxjump,sigload,vecnet,forksig,cover,fusemap,folios}.c
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,feat,nat,segbase,folios,net,bench,umlmem,tlbsmp,unmap2,filemap,refill,refill_upper,inproc,textpatch,textpatch2,oddflags,hostvdso,sigbus,nxjump,sigload,vecnet,forksig,cover,fusemap}.c
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
-	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" "forkcow 250 8" "bench 300" "badframe" "stacks" >"$dir/root/checks"
+	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" "forkcow 250 8" "bench 300" "badframe" "sigbus" "oddflags 6" "stacks" "textpatch" "swapped" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
 	mkfs.ext4 -q -F -O metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 "$dir/ext4.img"
-	sed -i 's|^bench |ext4rw /dev/ubda 2000\nbench |' "$dir/root/checks"
+	sed -i 's|^bench |remote /dev/ubda\next4rw /dev/ubda 2000\nbench |' "$dir/root/checks"
 	disk=("ubd0=$dir/ext4.img")
 else
 	disk=()
@@ -76,6 +76,18 @@ if [ "${#disk[@]}" -gt 0 ]; then
 	[ -s "$dir/run/dirty" ] && grep -aq 'ubd.dirty: 64 parts of 1 MiB' "$dir/console.log" || fail "no map of ubd.dirty= (patch 0049): vm-state cannot save"
 	echo "boot check $target: ubd.dirty: the map has 64 parts"
 fi
+# hugezap (T-168): a huge page of a memfd is not mapped any more after it was
+# freed. A boot of its own: the fault needs more CPUs than 2 to show each time.
+echo "hugezap 15" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/hugezap.cpio.gz"
+log="$dir/hugezap.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=1G ncpus=4 \
+	initrd="$dir/hugezap.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=hugezap panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log" || grep -aq 'BUG:' "$log"; then
+	grep -a 'hugezap:\|BUG:\|not syncing' "$log" | sed -n 1,12p | cut -c1-150 >&2
+	fail "hugezap: exit $rc"
+fi
+echo "boot check $target: $(grep -a -m1 'hugezap:' "$log" | sed 's/.*hugezap:/hugezap:/')"
 # stopgo (T-095): all processes of the guest stop and go on, many times, as
 # for a save of vm-state or in a container that its host freezes. A fault here
 # ended the machine, or wrote numbers of the host into a page of the guest. It
@@ -156,6 +168,35 @@ if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
 	fail "short: exit $rc"
 fi
 echo "boot check $target: short: $(grep -a 'takes:' "$log" | sed 's/.*takes: //' | paste -sd';' | sed 's/;/; /g')"
+# refused (T-158): on a host that refuses what this kernel needs, it says so in
+# one line and ends with 1. Once it hung, or ended with a signal.
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/refuse" "$here/refuse.c" && chmod 755 "$dir/refuse"
+# With no memfd the kernel takes a tmpfs, for example /dev/shm, and runs. So for memfd
+# uml_tmpdir= names a directory that cannot hold the file of 1 EiB for the programs.
+whats=(memfd:1 wx:13 threads:11 processes:11 sud:22 waitid:22)
+if truncate -s 1E "$dir/run/large" 2>/dev/null; then
+	whats=("${whats[@]:1}")
+	echo "boot check $target: refused: memfd: skipped: a file of 1 EiB fits into $dir/run (tmpfs or xfs)"
+fi
+rm -f "$dir/run/large"
+for what in "${whats[@]}"; do
+	log="$dir/refused.log" rc=0 more=()
+	[ "$what" != memfd:1 ] || more=("uml_tmpdir=$dir/run")
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/run" timeout -k 5 20 "$dir/refuse" "$what" "$dir/linux" mem=512M ncpus=2 \
+		initrd="$dir/short.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=refused panic=-1 "${more[@]}" </dev/null >"$log" 2>&1 || rc=$?
+	[ "$rc" = 1 ] && grep -aq '^um: .*\(refuses\|gives no file\)' "$log" || { tail -n 5 "$log" | cut -c1-200 >&2; fail "refused $what: exit $rc"; }
+done
+echo "boot check $target: refused: ${whats[*]%%:*}: one line, exit 1 for each"
+# panicked (T-103): the first process ends with 11, and no other one stays.
+printf '%s\n' "panic" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/panic.cpio.gz"
+log="$dir/panic.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 60 "$dir/linux" mem=512M ncpus=2 \
+	initrd="$dir/panic.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=panic panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+sleep 0.5
+[ "$rc" = 11 ] || fail "panicked: exit $rc, not 11"
+! pgrep -f "^$dir/linux " >/dev/null || fail "panicked: a process of the guest is left"
+echo "boot check $target: panicked: exit 11, no process is left"
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2

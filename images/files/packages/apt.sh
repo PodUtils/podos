@@ -1,10 +1,12 @@
-# shellcheck shell=sh disable=SC2154 # log: guest-packages
+# shellcheck shell=sh disable=SC2034,SC2154 # log, faults: guest-packages
 # SPDX-License-Identifier: 0BSD
 # guest-packages with apt (Debian, Ubuntu). The rules are those of the setup.
 # A question about an edited configuration file keeps the file of the user.
 export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true APT_LISTCHANGES_FRONTEND=none
 
-apt() { run status apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 \
+# lock: how long to wait for another package tool, in seconds.
+lock=300
+apt() { run status apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=$lock \
 	-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef \
 	-o DPkg::Pre-Install-Pkgs::="/usr/lib/podos/guest-packages room" "$@"; }
 # apt gives the files that it is about to unpack, before the first one. It looks at
@@ -51,7 +53,13 @@ tool_broken() {
 	[ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] ||
 		grep -qE '^Status: [a-z]+ ([a-z-]*reinstreq [a-z-]+|ok (half-installed|half-configured|unpacked))$' /var/lib/dpkg/status
 }
-tool_repair() { repair; }
+# Nobody has asked for this repair: when another tool has just taken the lock, it
+# leaves. `guest install` repairs too.
+tool_repair() {
+	lock=0
+	# shellcheck disable=SC2034 # guest-packages reads faults
+	repair || ! grep -q 'dpkg frontend lock\|Could not get lock' "$log" || faults=''
+}
 configure() { run status cat dpkg --force-confold --force-confdef --configure -a; }
 torn() { dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' 2>/dev/null | sed -n 's/^reinstreq //p'; }
 broken() { [ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ]; }
@@ -103,6 +111,6 @@ tool_list() { dpkg-query -W -f '${Package}\n'; }
 tool_keep() { tool_list | xargs apt-mark manual >/dev/null; }
 tool_check() {
 	[ -z "$(dpkg --audit 2>&1)" ] || fault audit exit 1
-	run status cat apt-get check || fault depends exit $?
+	run status cat apt-get -o DPkg::Lock::Timeout=60 check || fault depends exit $?
 }
 tool_manual() { apt-mark showmanual; }

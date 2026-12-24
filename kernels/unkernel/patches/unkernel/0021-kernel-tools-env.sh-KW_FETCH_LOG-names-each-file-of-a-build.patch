@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kernel/tools/env.sh: KW_FETCH_LOG names each file that
+ a build takes
+
+---
+ kernel/tools/env.sh | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/kernel/tools/env.sh b/kernel/tools/env.sh
+index b10e03f..8c4725f 100644
+--- a/kernel/tools/env.sh
++++ b/kernel/tools/env.sh
+@@ -54,6 +54,8 @@ use_real_host_tools() {
+ # exists with that checksum; fails if the download does not match.
+ fetch_verified() {
+ 	local url="$1" file="$2" sum="$3"
++	# KW_FETCH_LOG=file: which files a build takes, for a caller that keeps them.
++	[ -z "${KW_FETCH_LOG:-}" ] || printf '%s %s %s\n' "$sum" "${file#"$vendor"/}" "$url" >>"$KW_FETCH_LOG"
+ 	if [ -f "$file" ] && echo "$sum  $file" | sha256sum -c --status; then
+ 		return 0
+ 	fi

@@ -6,7 +6,8 @@
 //                 shared futex) keep their contents while memory is
 //                 compacted all the time, also in a forked child
 //   cowprot S     a write of the parent during mprotect() does not reach
-//                 the copy of a forked child
+//                 the copy of a forked child, in S seconds and ten rounds at
+//                 least
 //   forkcow MB N  a program with MB MiB and N children that only read it:
 //                 nobody is killed, the memory is there one time
 //   badframe      a signal frame with a bad vector state or a return
@@ -180,7 +181,9 @@ static int cowprot(int secs)
 
 	sigaction(SIGSEGV, &sa, 0);
 	pthread_create(&w, 0, writer, 0);
-	while (time(0) < end) {
+	// a slow host, or one that stops the machine all the time (stopgo), gets
+	// the time for ten rounds
+	while (time(0) < end || (rounds < 10 && time(0) < end + 60)) {
 		int p[2];
 		pid_t k;
 		char c;

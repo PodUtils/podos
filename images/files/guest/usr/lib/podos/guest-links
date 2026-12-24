@@ -9,9 +9,17 @@
 # and the networks of containers. Connections of a container to the outside end
 # too: each network namespace is asked. A kernel without INET_DIAG_DESTROY ends
 # nothing.
+#
+#   guest-links [START]
+#
+# START is the time of /proc/uptime, in milliseconds and not too early, at
+# which Linux ran again: a connection that has received something
+# since then is new and stays (tcpi_last_data_recv starts at the handshake). One
+# that waits for the answer to its SYN sends that again by itself, and stays.
 # The output is the number of connections that ended. Exit codes: 0 done, 1 ss
 # or ip does not work.
 set -u
+start=${1:-}
 
 outer=
 for l in /sys/class/net/*; do
@@ -35,7 +43,31 @@ for p in /proc/[0-9]*; do
 	ns=$(readlink "$p/ns/net" 2>/dev/null) || continue
 	case $seen in *" $ns "*) continue ;; esac
 	seen="$seen $ns "
-	gone=$(nsenter --net="$p/ns/net" ss -K -H -t state connected "( $stay )") || { [ "$p" != /proc/1 ] || exit 1; continue; }
-	[ -z "$gone" ] || all=$((all + $(printf '%s\n' "$gone" | wc -l)))
+	# The age before the list: too small ends one too many, too large leaves a
+	# dead one. Both clocks have steps of 10 ms.
+	age=0
+	if [ -n "$start" ]; then
+		read -r t _ </proc/uptime
+		age=$((${t%.*} * 1000 + 1${t#*.}0 - 1000 - start - 20))
+	fi
+	list=$(nsenter --net="$p/ns/net" ss -O -n -H -t -i state connected "( $stay )") || { [ "$p" != /proc/1 ] || exit 1; continue; }
+	# 50 connections in one call: "( src A and dst B ) or ( ... )".
+	old=$(printf '%s\n' "$list" | awk -v age="$age" '
+		$1 == "SYN-SENT" || $1 == "SYN-RECV" || $1 == "TIME-WAIT" || NF < 5 { next }
+		{
+			last = 0
+			for (i = 6; i <= NF; i++) if ($i ~ /^lastrcv:/) last = substr($i, 9) + 0
+			if (last < age) next
+			gsub(/%[^:\]]*/, "", $4); gsub(/%[^:\]]*/, "", $5)
+			printf "%s( src %s and dst %s )", (n % 50 ? " or " : n ? "\n" : ""), $4, $5
+			n++
+		}')
+	[ -n "$old" ] || continue
+	while read -r filter; do
+		gone=$(nsenter --net="$p/ns/net" ss -K -H -t state connected "( $filter )") || continue
+		[ -z "$gone" ] || all=$((all + $(printf '%s\n' "$gone" | wc -l)))
+	done <<-FILTERS
+	$old
+	FILTERS
 done
 echo $all

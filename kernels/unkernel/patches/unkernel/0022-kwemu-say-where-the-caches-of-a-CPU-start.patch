@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kwemu: say where the caches of a CPU start
+
+kw_cache_start() is for the kernel, which leaves the caches out of a snapshot
+(the Linux patch "park, wasm: a snapshot leaves out the caches").
+---
+ include/kw_emu.h  | 7 +++++++
+ src/a64/run.zig   | 4 ++++
+ src/emu/kwemu.zig | 5 +++++
+ 3 files changed, 16 insertions(+)
+
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index 2c51e54..7035c67 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -263,6 +263,13 @@ uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa);
+  */
+ void kw_host_reset(struct kw_cpu *cpu);
+ 
++/*
++ * Where the caches of decoded and compiled code start in a struct kw_cpu;
++ * they end at cache_size. kw_host_reset() makes them anew, whatever is in
++ * them, so a snapshot can leave these bytes out.
++ */
++uint64_t kw_cache_start(void);
++
+ /*
+  * Optional JIT tier (-Dkwemu-jit; not part of the ABI version): hot decoded
+  * blocks are compiled to wasm (src/a64/jit on the ISA-neutral core in
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index fe394ba..ef84411 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -136,6 +136,7 @@ pub fn exportAbi() void {
+     @export(&kw_isa_supported, .{ .name = "kw_isa_supported" });
+     @export(&kw_set_isa, .{ .name = "kw_set_isa" });
+     @export(&kw_host_reset, .{ .name = "kw_host_reset" });
++    @export(&kw_cache_start, .{ .name = "kw_cache_start" });
+     // Not part of the ABI: the reference loop for differential tests (the
+     // harness's --lockstep and --ref), where the last interrupt or budget
+     // stop was seen (the kernel's profiler), and the counters of a -Dkwemu-stats
+@@ -194,6 +195,9 @@ fn kw_isa_supported() callconv(.c) u64 {
+ fn kw_set_isa(cpu: *Cpu, isa: u64) callconv(.c) u64 {
+     return setIsa(cpu, isa);
+ }
++fn kw_cache_start() callconv(.c) u64 {
++    return kwemu.cache_start;
++}
+ fn kw_host_reset(cpu: *Cpu) callconv(.c) void {
+     kwemu.hostReset(cpu);
+     tier.epochInit(cpu);
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 2bfad0a..94eb219 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -500,6 +500,11 @@ pub const Layout = extern struct {
+     }
+ };
+ 
++/// kw_cache_start: from here to `cache_size` lie only the block table, the
++/// JIT's pool and the op arena. A new kw_cpu has zeros there, and `hostReset`
++/// leaves nothing that reads what was there before.
++pub const cache_start = Layout.blocks;
++
+ /// Growing the caches at run time. The kernel reserves `max` bytes and the
+ /// caches start with the layout of `cpu_size` (`Cpu.cache_size`). A
+ /// program whose hot code the tenured ring cannot hold keeps compiling
+-- 
+2.43.0
+
