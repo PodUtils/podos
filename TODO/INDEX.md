@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**120 entries: 20 open, 23 partial, 0 blocked, 77 done.**
+**120 entries: 18 open, 24 partial, 0 blocked, 78 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 10 | 0 | 31 | 42 |
-| P2 | 7 | 10 | 0 | 35 | 52 |
-| P3 | 12 | 3 | 0 | 11 | 26 |
-| All | 20 | 23 | 0 | 77 | 120 |
+| P2 | 6 | 11 | 0 | 35 | 52 |
+| P3 | 11 | 3 | 0 | 12 | 26 |
+| All | 18 | 24 | 0 | 78 | 120 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
