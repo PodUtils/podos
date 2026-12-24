@@ -7886,3 +7886,79 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 ```sh
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
 ```
+
+# T-157: The released reader of podcrates refuses the manifests of uml-inproc and of the VM image
+
+**Source:** The check of GitHub #26 for T-085, 2026-12-24
+**Category:** defect
+**Milestone:** M3
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`pod_release::manifest` of podcrates v0.96.0 reads each of the 33 manifests
+of `podos-20261216-ad0aa94`, but refuses both of `vm-20261218-b1258e1`:
+`uml-inproc-artifact.json` (``unknown variant `modules_builtin` ``) and
+`ubuntu-vm-amd64-artifact.json` (``unknown field `ext4` ``). `uml-inproc` has no
+`HOLD`, so the next `podos-*` release has a manifest that the reader
+refuses, also without `boot_requirements`.
+
+## Premise
+
+Read in `crates/pod-release/src/manifest.rs` at v0.96.0: `Role` has no
+`modules_builtin`; `Uml` has no `trust_note` and requires `seccomp_note`,
+which `uml-inproc` does not have; `Declared` has no `vm_image`; `Manifest` has
+no `ext4`.
+
+## Approach
+
+1. Ask podcrates (`PodUtils/podcrates#327`) for the role `modules_builtin`, for
+   `uml.trust_note` with `seccomp_note` optional, and for the kind `vm_image`,
+   in the change that takes `boot_requirements`.
+2. Run the reader on each manifest of the next release before consumers
+   move their pin.
+
+## Prove
+
+```sh
+# a program that calls pod_release::manifest::read() on each *-artifact.json
+# of a podos-* and a vm-* release: 0 refused
+```
+
+# T-158: uml-inproc does not check that the host has FSGSBASE and XSAVE
+
+**Source:** The CPU flags of `boot_requirements` (T-085), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml-inproc` uses `wrfsbase` (`arch/um/inproc/entry.S`), `xgetbv` (`cpu.c`) and
+`xsave64` (`trap.c`) with no check. On a host CPU without them, or a host
+kernel that does not turn on `FSGSBASE` (before Linux 5.9, or `nofsgsbase`),
+it must end with SIGILL and no line that names the cause.
+
+## Premise
+
+Read, not run: no patch of the series reads `AT_HWCAP2` or tests a CPU flag;
+only the help of `CONFIG_UML_INPROC` names the need. The released program
+has 6 `wrfsbase` instructions, `uml` and `uml-smp` have none. The manifest gives
+the flags as `cpu_flags`.
+
+## Approach
+
+1. In `os_early_checks()`, test `HWCAP2_FSGSBASE` of `AT_HWCAP2` and the bit
+   OSXSAVE of `cpuid`. Without one, print one line and exit with a fixed code.
+2. Do the same there for syscall user dispatch, which now ends the machine
+   with SIGKILL.
+
+## Prove
+
+```sh
+# in a QEMU guest with -cpu max,-fsgsbase: one line that names FSGSBASE, and the exit code
+```
