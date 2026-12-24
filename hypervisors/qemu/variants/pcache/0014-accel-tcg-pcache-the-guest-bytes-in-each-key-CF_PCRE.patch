@@ -74,10 +74,10 @@ index ac2bb2892..43c5a9c08 100644
      h = pc_mix(h, ((uint64_t)flags << 32) | cflags);
      return h | 1;           /* never 0 */
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 034893e8b..597682e32 100644
+index 774ac7760..197631db1 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
-@@ -1055,12 +1055,14 @@ int main(int argc, char **argv, char **envp)
+@@ -1065,12 +1065,14 @@ int main(int argc, char **argv, char **envp)
          }
  #ifdef TARGET_RISCV
          /*

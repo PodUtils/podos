@@ -13,7 +13,7 @@ MAP_FIXED_NOREPLACE to the host kernel in that case.
  1 file changed, 6 insertions(+), 2 deletions(-)
 
 diff --git a/linux-user/mmap.c b/linux-user/mmap.c
-index 93770195a..9fd768e00 100644
+index f0ab8f8cb..72a56f3bf 100644
 --- a/linux-user/mmap.c
 +++ b/linux-user/mmap.c
 @@ -932,14 +932,18 @@ static abi_long target_mmap__locked(abi_ulong start, abi_ulong len,
