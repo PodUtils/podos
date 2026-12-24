@@ -87,10 +87,13 @@ def main():
         assert len(names) == held + 3, f"{len(names)} files for {held} parts"
         print(f"vm-state check: 30 changes: each state restores the same bytes ({held} parts held)")
 
-        change(20)
-        t = time.monotonic()
-        run("save", disk, st)
-        t = time.monotonic() - t
+        took = []
+        for _ in range(3):  # one save can be slow on a busy host
+            change(20)
+            t = time.monotonic()
+            run("save", disk, st)
+            took.append(time.monotonic() - t)
+        t = sorted(took)[1]
         both = [0, 0]
         for k in range(80):
             old = digest(disk)
