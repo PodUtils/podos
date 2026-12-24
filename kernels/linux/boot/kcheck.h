@@ -21,4 +21,6 @@ int vmalloc_check(void);
 int nat_check(void);
 int segbase_check(void);
 int segbase_exec(void);
+// folios.c
+int folio_check(void *unused);
 #endif
