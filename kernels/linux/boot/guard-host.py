@@ -23,6 +23,9 @@ KEY=VALUE:
                        (or of the one above it) is TOTAL_MIB. v2high: memory.high.
                        v1docker: /proc/PID/cgroup names a path of the host that
                        the container does not see
+  view=real            nothing is simulated: the limit is that of the cgroup that
+                       this program runs in, somebody outside takes real memory
+                       in it, and dry is how often the host has ended a process
   view=lxcfs           as meminfo, but below nothing the number wraps
   initrd=PATH          write it first, with the files init and script beside it
   stale=MB             page cache of others in the cgroup, which can go
@@ -120,6 +123,31 @@ def cpio(path, *files):
                 out.write(part + b"\0" * (-len(part) % 4))
 
 
+class Real:
+    """The cgroup v2 that we are in, and memory that somebody else takes in it"""
+
+    def __init__(self):
+        with open("/proc/self/cgroup") as f:
+            unit = re.search(r"^0::(/.*)$", f.read(), re.M)[1].rstrip("/")
+        self.dir, self.blocks = f"/sys/fs/cgroup{unit}", []
+
+    def number(self, name, key=""):
+        with open(f"{self.dir}/{name}") as f:
+            m = re.search(rf"^{key}(\d+)$", f.read(), re.M)
+        return int(m[1]) if m else 0
+
+    def left(self):
+        """KiB until the limit, or 0. Page cache can go."""
+        limits = [n for n in (self.number("memory.max"), self.number("memory.high")) if n]
+        cache = sum(self.number("memory.stat", f"{k} ") for k in ("inactive_file", "active_file", "slab_reclaimable"))
+        return (min(limits) - self.number("memory.current") + cache) >> 10
+
+    def hold(self, kib):
+        while len(self.blocks) << 13 < kib:
+            self.blocks.append(bytearray(b"x") * (8 << 20))
+        del self.blocks[int(kib) >> 13:]
+
+
 class Guest:
     """What the guest has from the real host. The private memory of each process is quick to read, but has what a fork left
     shared once for each. The shares take long (the host walks the page tables), so a thread of its own reads them all the
@@ -187,21 +215,23 @@ def main():
     log, total, free = open(sys.argv[1], "w", buffering=1), int(sys.argv[2]), int(sys.argv[3])
     keys = dict(a.split("=", 1) for a in sys.argv[4:cut])
     cmd, view = sys.argv[cut + 1:], keys.get("view", "meminfo")
-    group = view[:2] in ("v1", "v2")
+    group, real = view[:2] in ("v1", "v2"), Real() if view == "real" else None
     here = os.path.dirname(os.path.abspath(sys.argv[1]))
     if "initrd" in keys:
         cpio(keys["initrd"], *(os.path.join(os.path.dirname(keys["initrd"]), n) for n in ("init", "script")))
     d = f"{here}/fake"
-    os.makedirs(d, exist_ok=True)
-    mount("none", d, "tmpfs", 0)
-    os.makedirs(f"{d}/cg")
-    os.makedirs(f"{d}/tmp")
-    MS_BIND = 4096
-    info = Meminfo(f"{d}/meminfo", (65536 if group else total) << 10)
-    info.set((60000 if group else free) << 10, False)
-    mount(f"{d}/meminfo", "/proc/meminfo", None, MS_BIND)
-    cg = Cgroup(f"{d}/cg", view, total) if group else None
-    mount(f"{d}/cg", "/sys/fs/cgroup", None, MS_BIND)
+    info = cg = None
+    if not real:
+        os.makedirs(d, exist_ok=True)
+        mount("none", d, "tmpfs", 0)
+        os.makedirs(f"{d}/cg")
+        os.makedirs(f"{d}/tmp")
+        MS_BIND = 4096
+        info = Meminfo(f"{d}/meminfo", (65536 if group else total) << 10)
+        info.set((60000 if group else free) << 10, False)
+        mount(f"{d}/meminfo", "/proc/meminfo", None, MS_BIND)
+        cg = Cgroup(f"{d}/cg", view, total) if group else None
+        mount(f"{d}/cg", "/sys/fs/cgroup", None, MS_BIND)
     stale = int(keys.get("stale", 0)) << 10
     if cg:
         cg.set(((total - free) << 10) + stale, stale)
@@ -209,7 +239,7 @@ def main():
             f.write(cg.group)
     lock = threading.Lock()
     hold = {"want": 0.0, "rate": 0.0, "have": 0.0, "left": None, "until": 0.0, "mark": "start"}
-    env = {"PATH": "/usr/bin:/bin", "HOME": here, "TMPDIR": f"{d}/tmp"}
+    env = {"PATH": "/usr/bin:/bin", "HOME": here, "TMPDIR": "/dev/shm" if real else f"{d}/tmp"}
     if cg:  # the shell keeps its number: the file is over its /proc/PID/cgroup before the kernel begins.
         # mount(2), as above: a sandbox can refuse the newer calls of mount(8)
         cmd = ["/bin/sh", "-c", f'LIBMOUNT_FORCE_MOUNT2=always mount --bind {d}/group /proc/$$/cgroup && exec "$@"', "sh", *cmd]
@@ -257,17 +287,22 @@ def main():
                 have -= more
             mark = hold["mark"]
         have = int(have)
-        dry += have <= 0
+        if real:
+            real.hold(hold["have"])
+            have = real.left()
+        dry += have <= 0 and not real
         least[mark] = min(least.get(mark, have), have)
         if cg:
             cg.set(min((total << 10) - have, total << 10) + stale, stale)
-        else:
+        elif info:
             info.set(have, view == "lxcfs")
         if at - said > 0.25:
             said = at
             log.write(f"{at - began:7.2f} host: has {have >> 10} MiB, the guest {used >> 10}, others {int(hold['have']) >> 10}\n")
         time.sleep(0.002)
     t.join()
+    if real:
+        dry = real.number("memory.events", "oom_kill ")
     text = " ".join(f"least-{k}={v >> 10}" for k, v in least.items())
     line = f"host: least={min(least.values()) >> 10} {text} dry={dry} longest-sample={longest * 1000:.0f}ms late-samples={late}"
     log.write(line + "\n")

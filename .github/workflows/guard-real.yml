@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: 0BSD
+# The memory guard of uml-inproc against a real memory limit and the real OOM
+# killer of a host (kernels/linux/boot/check-guard.sh, GUARD_REAL).
+name: guard-real
+on:
+  push:
+    branches: ["wip/inproc-mem*"]
+    paths: [".github/workflows/guard-real.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: guard-real-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
+            libdw-dev e2fsprogs
+      - name: Build
+        run: for s in source config kernel dist; do kernels/linux/build.sh uml-inproc $s; done
+        env:
+          JOBS: "4"
+          PODOS_WORK: ${{ runner.temp }}/linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel
+          path: ${{ runner.temp }}/linux/out/uml-inproc/linux
+      - name: The released kernel and this one, three times each
+        run: |
+          # The released kernel vm-20261218-b1258e1.
+          curl -fsSL -o "$RUNNER_TEMP/released" https://github.com/PodUtils/podos/releases/download/vm-20261218-b1258e1/uml-inproc-linux
+          echo "ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e  $RUNNER_TEMP/released" | sha256sum -c -
+          cp "$RUNNER_TEMP/linux/out/uml-inproc/linux" "$RUNNER_TEMP/new"
+          uname -r; free -m; stat -fc %T /sys/fs/cgroup; docker version --format '{{.Server.Version}}'
+          docker pull -q "$GUARD_DOCKER"
+          zig="$(ls "$RUNNER_TEMP"/linux/tools/zig/zig)"
+          for r in 1 2 3; do for k in released new; do for how in docker cgroup; do
+            tests=(v2 v2cache)
+            [ $how = docker ] || tests+=(v2high)
+            [ "$how$r" != cgroup1 ] || tests+=(v2highfull)
+            echo "=== round $r: $k, $how"
+            GUARD_REAL=$how kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/$k" "$RUNNER_TEMP/r-$k-$how-$r" "$zig" "${tests[@]}" || true
+          done; done; done 2>&1 | tee "$RUNNER_TEMP/result.txt"
+          sudo dmesg | grep -a "Memory cgroup out of memory" | tail -n 60 | cut -c1-200 | tee -a "$RUNNER_TEMP/result.txt" || true
+        env:
+          GUARD_DOCKER: python:3.13-slim
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: guard-real
+          path: |
+            ${{ runner.temp }}/result.txt
+            ${{ runner.temp }}/r-*/guard/*.log

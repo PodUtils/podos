@@ -35,10 +35,21 @@ read 2000
 take taker 2700 300 0
 wait taker 20
 sleep 3
-= v2high 3000 2900 4096 taker 100 view=v2high
+# Page cache alone fills the limit: it goes back, and nobody is ended.
+= v2cache 3000 2900 4096 nobody 100 view=v2
+read 3600
+sleep 3
+# At memory.high the host ends nobody: the cache goes back, and no program goes.
+= v2high 3000 2900 4096 nobody 100 view=v2high
 read 2000
-take taker 2700 300 0
+take taker 1200 300 0
 wait taker 20
+sleep 3
+= v2highfull 3000 2900 4096 nobody -9999 view=v2high after=-9999
+read 1000
+take taker 2700 300 0
+wait taker 12
+host mark after
 sleep 3
 = v1 3000 2900 4096 taker 100 view=v1
 read 2000

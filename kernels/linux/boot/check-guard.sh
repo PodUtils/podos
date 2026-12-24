@@ -13,6 +13,10 @@
 # are in WORKDIR/guard/TEST.log.
 # GUARD_EXT4: an empty ext4 for the tests that need one, where the host has no
 # mkfs.ext4. GUARD_CPUS (2), GUARD_TIMEOUT (150 s a test).
+# GUARD_REAL=docker or cgroup: the tests with view=v2* run with a real limit of
+# TOTAL MiB and the real OOM killer of the host, in a container of GUARD_DOCKER (an
+# image with python3) or in a cgroup of their own (needs sudo and cgroup v2). A
+# process that the host ends counts as "dry".
 # Exit codes: 0 pass, 1 fail, 64 usage, 77 the host has no user namespaces.
 set -euo pipefail
 [ $# -ge 3 ] || { echo "usage: $0 IMAGE WORKDIR ZIG [TEST...]" >&2; exit 64; }
@@ -20,7 +24,7 @@ image="$(realpath "$1")" zig="$3"
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$2/guard" && dir="$(realpath "$2/guard")"
 shift 3
-unshare -Urmpf --mount-proc true 2>/dev/null || { echo "check-guard: skipped: no user namespaces"; exit 77; }
+[ -n "${GUARD_REAL:-}" ] || unshare -Urmpf --mount-proc true 2>/dev/null || { echo "check-guard: skipped: no user namespaces"; exit 77; }
 tests="$here/guard-tests.txt"
 [ $# -gt 0 ] || mapfile -t names < <(sed -n 's/^= \([a-z0-9-]*\) .*/\1/p' "$tests")
 [ $# -eq 0 ] || names=("$@")
@@ -33,6 +37,20 @@ ext4() {
 	if [ -n "${GUARD_EXT4:-}" ]; then cp --sparse=always "$GUARD_EXT4" "$1"; return; fi
 	PATH="$PATH:/usr/sbin:/sbin" command -v mkfs.ext4 >/dev/null || return 1
 	truncate -s 4G "$1" && PATH="$PATH:/usr/sbin:/sbin" mkfs.ext4 -q -F "$1"
+}
+
+# launcher TOTAL MEM high|max: sets "launch", the words before guard-host.py
+launcher() {
+	local cg=/sys/fs/cgroup/podos-guard
+	case "${GUARD_REAL:-}" in
+	"") launch=(unshare -Urmpf --mount-proc) ;;
+	docker) launch=(docker run --rm --memory "${1}m" --memory-swap "${1}m" --shm-size "${2}m" --user "$(id -u):$(id -g)" -v "$dir:$dir" -v "$here:$here:ro" "$GUARD_DOCKER") ;;
+	cgroup)
+		sudo -n sh -c "[ ! -d $cg ] || rmdir $cg; mkdir $cg && echo 0 >$cg/memory.swap.max && echo ${1}M >$cg/memory.$3"
+		# shellcheck disable=SC2016 # the inner shell expands them
+		launch=(sudo -n sh -c 'echo $$ >"$0/cgroup.procs"; u=$1 g=$2; shift 2; exec setpriv --reuid "$u" --regid "$g" --clear-groups "$@"' "$cg" "$(id -u)" "$(id -g)")
+		;;
+	esac
 }
 
 bad=0
@@ -51,7 +69,11 @@ for t in "${names[@]}"; do
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
 	fi
-	timeout -k 5 "${GUARD_TIMEOUT:-150}" unshare -Urmpf --mount-proc python3 -I "$here/guard-host.py" "$log" "$total" "$free" "${keys[@]}" -- \
+	limit=max
+	[[ " $words " != *" view=v2high "* ]] || limit=high
+	launcher "$total" "$mem" "$limit"
+	[ -z "${GUARD_REAL:-}" ] || keys=("${keys[@]/view=*/view=real}")
+	timeout -k 5 "${GUARD_TIMEOUT:-150}" "${launch[@]}" python3 -I "$here/guard-host.py" "$log" "$total" "$free" "${keys[@]}" -- \
 		"$dir/linux" "mem=${mem}M" ncpus="${GUARD_CPUS:-2}" initrd="$dir/$t/init.cpio" "ubd0r=$dir/disk.img" con0=fd:0,fd:1 con=null \
 		uml_dir="$dir/$t/run" umid=guard panic=-1 "${args[@]}" >"$dir/$t/out" 2>&1 || rc=$?
 	line="$(grep -a '^host: ' "$dir/$t/out" | tail -n 1)" || true

@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1923 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1923 insertions(+)
+ arch/um/inproc/memory.c | 1934 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1934 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba03266dcdb56f
+index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06c588f0bb
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1923 @@
+@@ -0,0 +1,1934 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -155,6 +155,7 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +/* ---- the host's memory ---- */
 +
 +static unsigned long um_host_avail, um_host_total;	/* the guard's: its thread alone writes them, for it decides everything by them */
++static unsigned long um_host_hard;	/* and what is left until the host ends somebody: without memory.high, which only slows us down */
 +
 +/* The number behind key in pages, of 1 << shift units each, or none. Where a key ends as another one does, "\n" is part of it */
 +static unsigned long um_number(const char *text, const char *key, int shift, unsigned long none)
@@ -171,15 +172,18 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +
 +/*
 + * The limits of our cgroup and of those above it, v2 (memory.max, memory.high) or v1: in a container /proc/meminfo is often that of the
-+ * whole machine, and the host ends the guest at the limit. Which of them have one is looked up once a second, for it can change while we
-+ * run. A path that is not there is that of the host, seen from a container (docker with v1): then what is mounted is our own cgroup.
++ * whole machine, and the host ends the guest at the limit. At memory.high it ends nobody, but holds up each who takes memory: page cache
++ * goes back for it, and no program is ended. Swap does not count, as it does not in MemAvailable: a guest that is swapped out stands still.
++ *
++ * Which of them have a limit is looked up once a second, for it can change while we run. A path that is not there is that of the host, seen
++ * from a container (docker with v1): then what is mounted is our own cgroup. A look costs two short reads for each limit, some 10 us.
 + */
 +static DEFINE_SPINLOCK(um_cg_lock);		/* all below */
 +static char um_cg_text[4096], um_cg_path[288], um_cg_file[320];
-+static struct { int len; unsigned long limit; } um_cg[8];	/* the directory is so much of um_cg_path */
++static struct { int len; unsigned long limit, high; } um_cg[8];	/* the directory is so much of um_cg_path */
 +static int um_cg_nr;
 +static bool um_cg_v1;
-+static unsigned long um_cg_seen, um_cg_avail = ULONG_MAX, um_cg_total = ULONG_MAX;	/* pages: the least that one of them leaves; the lowest limit */
++static unsigned long um_cg_seen, um_cg_avail = ULONG_MAX, um_cg_hard = ULONG_MAX, um_cg_total = ULONG_MAX;	/* pages: the least that one of them leaves, with and without memory.high; the lowest limit */
 +
 +static bool um_cg_read(int len, const char *name)
 +{
@@ -210,16 +214,17 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +	if (e - p < sizeof(um_cg_path) - root)
 +		len += strscpy(um_cg_path + root, p, sizeof(um_cg_path) - root);
 +	while (len >= root && um_cg_nr < ARRAY_SIZE(um_cg)) {
-+		unsigned long limit = ULONG_MAX;
++		unsigned long limit = ULONG_MAX, high = ULONG_MAX;
 +
 +		if (um_cg_path[len - 1] == '/')
 +			len--;
 +		if (um_cg_read(len, um_cg_v1 ? "/memory.limit_in_bytes" : "/memory.max"))
 +			limit = um_number(um_cg_text, "", PAGE_SHIFT, ULONG_MAX);
 +		if (!um_cg_v1 && um_cg_read(len, "/memory.high"))
-+			limit = min(limit, um_number(um_cg_text, "", PAGE_SHIFT, ULONG_MAX));
-+		if (limit < total) {
++			high = um_number(um_cg_text, "", PAGE_SHIFT, ULONG_MAX);
++		if (min(limit, high) < total) {
 +			um_cg[um_cg_nr].len = len;
++			um_cg[um_cg_nr].high = min(limit, high);
 +			um_cg[um_cg_nr++].limit = limit;
 +		}
 +		while (--len >= root && um_cg_path[len] != '/')
@@ -236,7 +241,7 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +		um_cg_seen = jiffies | 1;
 +		um_cg_find(total);
 +	}
-+	um_cg_avail = um_cg_total = ULONG_MAX;
++	um_cg_avail = um_cg_hard = um_cg_total = ULONG_MAX;
 +	for (i = 0; i < um_cg_nr; i++) {
 +		unsigned long used, cache = 0;
 +
@@ -248,13 +253,14 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +				um_number(um_cg_text, um_cg_v1 ? "\ntotal_active_file " : "\nactive_file ", PAGE_SHIFT, 0) +
 +				um_number(um_cg_text, "\nslab_reclaimable ", PAGE_SHIFT, 0);
 +		used -= min(used, cache);
-+		um_cg_avail = min(um_cg_avail, um_cg[i].limit - min(um_cg[i].limit, used));
-+		um_cg_total = min(um_cg_total, um_cg[i].limit);
++		um_cg_avail = min(um_cg_avail, um_cg[i].high - min(um_cg[i].high, used));
++		um_cg_hard = min(um_cg_hard, um_cg[i].limit - min(um_cg[i].limit, used));
++		um_cg_total = min(um_cg_total, um_cg[i].high);
 +	}
 +}
 +
 +/* wait: for the lock. Who only prints numbers may be anywhere, and takes the last ones instead */
-+static bool um_host_read(unsigned long *avail, unsigned long *total, bool wait)
++static bool um_host_read(unsigned long *avail, unsigned long *hard, unsigned long *total, bool wait)
 +{
 +	unsigned long flags, a, t;
 +	char buf[512];
@@ -279,12 +285,13 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +	local_irq_restore(flags);
 +	WRITE_ONCE(*total, min(t, READ_ONCE(um_cg_total)));
 +	WRITE_ONCE(*avail, min(a, READ_ONCE(um_cg_avail)));
++	*hard = min(a, READ_ONCE(um_cg_hard));
 +	return true;
 +}
 +
 +static void um_host_look(void)
 +{
-+	um_host_read(&um_host_avail, &um_host_total, true);
++	um_host_read(&um_host_avail, &um_host_hard, &um_host_total, true);
 +}
 +
 +/*
@@ -293,10 +300,10 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 + */
 +unsigned long um_host_free_pages(void)
 +{
-+	static unsigned long avail, total, seen;
++	static unsigned long avail, hard, total, seen;
 +
 +	if (!READ_ONCE(total) || time_after(jiffies, READ_ONCE(seen) + HZ / 10)) {
-+		um_host_read(&avail, &total, false);
++		um_host_read(&avail, &hard, &total, false);
 +		WRITE_ONCE(seen, jiffies);
 +	}
 +	return READ_ONCE(total) ? READ_ONCE(avail) : ULONG_MAX;
@@ -699,7 +706,7 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +static unsigned long um_private_look(bool want_exact)
 +{
 +	static int ended[320];
-+	unsigned long n = 0, sum, avail, guest, low = um_host_low(), limited = 0;
++	unsigned long n = 0, sum, avail, hard, guest, low = um_host_low(), limited = 0;
 +	int i, nr, left_out = 0;
 +	bool certain;
 +	long forked;
@@ -709,6 +716,7 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +	um_host_look();
 +	forked = atomic_long_read(&um_forked_pages);	/* before the list is made: a fork after this belongs to the next count */
 +	avail = READ_ONCE(um_host_avail);
++	hard = um_host_hard;
 +	guest = um_guest_used();
 +	nr = um_collect(um_looks, ended, ARRAY_SIZE(ended), &limited, &left_out);
 +	um_small_forked = 0;
@@ -776,7 +784,7 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +	WRITE_ONCE(um_private_seen, jiffies | 1);
 +	/* has it its reserve still? Three GiB can go in a second, and the sum has in it what has gone meanwhile */
 +	um_host_look();
-+	if (avail >= low && um_host_avail >= low)
++	if (hard >= low && um_host_hard >= low)
 +		um_set_marks(nr, n, sum, limited, certain);
 +	for (i = 0; i < nr; i++) {
 +		if (um_looks[i].mm)
@@ -1291,9 +1299,9 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +
 +		/* what the last one had may have come back meanwhile */
 +		um_host_look();
-+		if (um_host_avail + low / 16 >= low)
++		if (um_host_hard + low / 16 >= low)
 +			return;
-+		pick = um_pick(growth, low - um_host_avail);
++		pick = um_pick(growth, low - um_host_hard);
 +		if (!pick)
 +			return;
 +	}
@@ -1421,11 +1429,18 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +
 +/* Calls of reclaim that took longer than the round's time for itself, and the longest one, in ms: a call has no end of its own */
 +static unsigned long um_nr_cache_late, um_cache_most;
++static unsigned int um_dbg;
++module_param_named(dbg, um_dbg, uint, 0644);
++static unsigned long um_cache_call = SZ_64M >> PAGE_SHIFT;	/* pages: so much a call, by what the last ones took */
 +
 +static void um_cache_took(u64 since, unsigned int ms)
 +{
 +	unsigned long t = (ktime_get_ns() - since) / NSEC_PER_MSEC;
 +
++	if (t > 50)
++		um_cache_call = max(um_cache_call / 2, SZ_1M >> PAGE_SHIFT);
++	else if (t < 10)
++		um_cache_call = min(um_cache_call * 2, SZ_64M >> PAGE_SHIFT);
 +	um_nr_cache_late += t > ms;
 +	um_cache_most = max(um_cache_most, t);
 +}
@@ -1476,8 +1491,8 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +		took = ktime_get_ns();
 +		if ((keep == UM_KEEP_SOME && um_soft() < (unsigned long)um_keep_mib << (20 - PAGE_SHIFT)) ||
 +		    !try_to_free_mem_cgroup_pages(root_mem_cgroup, clamp((want - n) * 5 / 4, SWAP_CLUSTER_MAX,
-+								 (READ_ONCE(um_host_avail) >= um_host_low() ? SZ_16M : SZ_64M) >> PAGE_SHIFT),
-+						  GFP_KERNEL, (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
++								 min((um_dbg & 1) ? um_cache_call : ULONG_MAX, (READ_ONCE(um_host_avail) >= um_host_low() ? SZ_16M : SZ_64M) >> PAGE_SHIFT)),
++						  (um_dbg & 2) ? GFP_KERNEL & ~__GFP_FS : GFP_KERNEL, (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
 +			um_cache_took(took, ms);
 +			um_nr_nothing++;
 +			um_give_back(um_small, NR_PAGE_ORDERS, until);
@@ -1515,7 +1530,6 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 + * active, the guard took that for warm and gave nothing, and the host ended the notebook (podvm).
 + */
 +#define UM_SOFT_SOON	15
-+#define UM_SOFT_LEAST	(SZ_64M >> PAGE_SHIFT)
 +
 +static unsigned long um_host_soft(void)
 +{
@@ -1614,7 +1628,6 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +static int um_memory_thread(void *unused)
 +{
 +	unsigned long rest = 0, speed = 0, was_avail = 0, was_guest = 0;	/* speed: pages a second that the programs take, at most */
-+	unsigned long others = 0;		/* what they have taken lately, in pages */
 +	unsigned long growth = 0;		/* how much more the programs have than when the host last had its reserve */
 +	bool grew = false;			/* the host is short of memory, and the guest has grown since: else it is not its fault */
 +	unsigned long next_give = 0, pause = 0;	/* nothing left to give: when to try again */
@@ -1671,8 +1684,6 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +			unsigned long had = was_avail + was_guest, has = um_host_avail + guest, lost = had - min(had, has);
 +
 +			speed = max(speed * 3 / 4, (unsigned long)div64_u64((u64)lost * NSEC_PER_SEC, max_t(u64, now - was, TICK_NSEC)));
-+			/* and in the last second or so, older ones less and less */
-+			others = others - (unsigned long)div64_u64((u64)others * min_t(u64, now - was, NSEC_PER_SEC), NSEC_PER_SEC) + lost;
 +		}
 +		was = now;
 +		was_avail = um_host_avail;
@@ -1685,7 +1696,7 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +		took = um_grown(guest, true);
 +		age = nsecs_to_jiffies(now - um_counted);
 +		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
-+			((most > limit || (um_host_avail < low && (grew || took > low / 16))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
++			((most > limit || (um_host_avail < low && (grew || took > min(low / 16, um_host_avail / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
 +			took > max(rest / 2, total / 512);
 +		if (count) {
 +			/* what the programs take until the count is done, with an exact look if one may come: that can be a second and more */
@@ -1726,11 +1737,12 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +			progs = um_programs();
 +			growth = progs - min(progs, um_mark);
 +			/*
-+			 * Less than a quarter of the reserve is no growth: a login, a shell, a service. But when the host has not even that
-+			 * left, it cannot take as much again. And while no more than a sixteenth of the reserve is missing nobody waits or ends.
++			 * Less than a quarter of the reserve is no growth: a login, a shell, a service. But the host has to have as much left
++			 * as they have taken, twice: they go on until the count that shows it, and stand still from then on. And while no more
++			 * than a sixteenth of the reserve is missing nobody waits or ends.
 +			 */
-+			least = max(min(low / 4, um_host_avail), low / 16);
-+			grew = um_host_avail + low / 16 < low && growth > least && guest > UM_FLOOR && um_growth_is_sure(least);
++			least = max(min(low / 4, um_host_hard / 2), low / 16);
++			grew = um_host_hard + low / 16 < low && growth > least && guest > UM_FLOOR && um_growth_is_sure(least);
 +		}
 +		um_max_total = max(um_max_total, used);
 +		over = used - min(used, limit);
@@ -1814,9 +1826,8 @@ index 0000000000000000000000000000000000000000..f2f59bc5756467750ebb2e9178ba0326
 +		 * The host would be at its reserve in less than UM_SOFT_SOON s: the page cache goes back now, also in a round that let
 +		 * programs go on. Else a fast fall, in which every count stops the programs and the next round lets them go, never came to
 +		 * the giving back before the line (a holder outside at full speed, the host from 1.4 GB to nothing in 3 s, on Colab).
-+		 * But 8 MiB in one tick are 800 MiB a second, and nobody goes on like that: UM_SOFT_LEAST has to have gone.
 +		 */
-+		soon = others >= UM_SOFT_LEAST && um_host_avail - min(um_host_avail, low) < speed * UM_SOFT_SOON;
++		soon = speed && um_host_avail - min(um_host_avail, low) < speed * UM_SOFT_SOON;
 +		if (um_memory_go(false) && !soon) {
 +			um_nap(1);
 +			continue;
