@@ -60,13 +60,17 @@ for n in $(seq "${SAVES:-10}"); do
 	echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 	sleep 1
 done
-# --still 0 saves nothing and loses nothing: the state on host B is that of the
-# save after it.
-rc=0; state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" --still 0 || rc=$?
+# A limit that is too short saves nothing and loses nothing: the state on host B
+# is that of the save after it. A save with nothing left to read passes with
+# each limit, so try until one is refused.
+for n in $(seq 40); do
+	rc=0; state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" --still 0 || rc=$?
+	[ "$rc" = 0 ] || break
+done
 [ "$rc" = 3 ] || die "save --still 0: exit $rc, not 3"
 ack=$(g cat /run/ack)
 r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" --still "${STILL_MS:-1000}") || die "the save after one with --still 0"
-log "after a save with --still 0: ${r#vm-state: }"
+log "after a save that --still 0 refused: ${r#vm-state: }"
 case "$r" in *"by the map"*) ;; *) die "the save after one with --still 0 did not use the map" ;; esac
 echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 g 'run-parts /etc/update-motd.d' | grep -F "Saved: ${r#vm-state: saved }" || die "the login does not name the last save"
