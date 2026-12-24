@@ -26,20 +26,28 @@ limits are looked up once a second. A MemAvailable with a minus or above MemTota
 counts as 0: lxcfs prints such a number when a container is over its limit. The
 rules are those of uml-inproc (T-102).
 
+The programs of the guest come before the reserve. When they need memory, they get
+back what the host really has, down to 64 MB, before the OOM killer of the guest
+looks for a victim. memory.high does not count there: at that limit the host ends
+nobody. When the host does not answer for a moment (no file descriptor is free),
+all stays as it is, and the thread asks again.
+
 Off by itself on gVisor, whose /proc/meminfo shows the memory of another
 computer, and on a host with numbers that nobody can believe.
 
 Reproducer: host_limit in kernels/linux/boot/umlmodes.sh: a guest that reads a
-large disk in a cgroup with a limit below mem=.
+large disk in a cgroup with a limit below mem=. The checks hostfree-program and
+hostfree-deaf there: a reserve above the memory of the host ends no program, and a
+look that fails does not switch it off.
 ---
- arch/um/Kconfig              |  11 +++
- arch/um/include/shared/mem.h |   3 +
+ arch/um/Kconfig              |  11 ++
+ arch/um/include/shared/mem.h |   6 +
  arch/um/include/shared/os.h  |   1 +
  arch/um/kernel/Makefile      |   1 +
- arch/um/kernel/host_avail.c  | 171 ++++++++++++++++++++++++++++++++
- arch/um/kernel/host_free.c   | 230 +++++++++++++++++++++++++++++++++++++++++++
- arch/um/os-Linux/util.c      |  11 +++
- 7 files changed, 428 insertions(+)
+ arch/um/kernel/host_avail.c  | 197 +++++++++++++++++++++++++++++++++
+ arch/um/kernel/host_free.c   | 257 +++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/util.c      |  11 ++
+ 7 files changed, 484 insertions(+)
 
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
 index 7245e3a..76bc47b 100644
@@ -64,22 +72,25 @@ index 7245e3a..76bc47b 100644
  	bool "Management console"
  	depends on PROC_FS
 diff --git a/arch/um/include/shared/mem.h b/arch/um/include/shared/mem.h
-index ad28e1d..acb74b1 100644
+index ad28e1d..dd89677 100644
 --- a/arch/um/include/shared/mem.h
 +++ b/arch/um/include/shared/mem.h
-@@ -20,4 +20,7 @@ static inline void *uml_to_virt(unsigned long phys)
+@@ -20,4 +20,10 @@ static inline void *uml_to_virt(unsigned long phys)
  	return((void *) uml_physmem + phys);
  }
  
-+/* What the host has left for us, in MB, or -1; *all: what it has in all (host_avail.c) */
-+long um_host_available(long *all);
++/*
++ * What the host has left for us, in MB, or -1: it did not say, now (host_avail.c).
++ * *hard: what is left until it ends somebody, without memory.high. *all: what it has in all
++ */
++long um_host_available(long *hard, long *all);
 +
  #endif
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index ce6c953..5de6e33 100644
+index 10ac39e..6f53f9d 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -291,6 +291,7 @@ extern void os_pair_restore(void);
+@@ -297,6 +297,7 @@ extern void os_pair_restore(void);
  extern void stack_protections(unsigned long address);
  extern int raw(int fd);
  extern void setup_machinename(char *machine_out);
@@ -101,10 +112,10 @@ index 13fb252..4c2f5e6 100644
  
 diff --git a/arch/um/kernel/host_avail.c b/arch/um/kernel/host_avail.c
 new file mode 100644
-index 0000000..0b9955a
+index 0000000..57cf691
 --- /dev/null
 +++ b/arch/um/kernel/host_avail.c
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,197 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What the host has left for this kernel: the least of MemAvailable and of what
@@ -135,27 +146,28 @@ index 0000000..0b9955a
 +static bool v1;
 +static struct {
 +	int len;		/* the directory is so much of path */
-+	long long limit;	/* bytes */
++	long long limit, high;	/* bytes; high: the lower of limit and memory.high */
 +} level[8];
 +static int levels;
 +
-+static bool read_host(const char *file)
++/* 1: read. 0: there is no such file for us. -1: not now, such as with no free FD */
++static int read_host(const char *file)
 +{
 +	int fd = os_open_file(file, of_cloexec(of_read(OPENFLAGS())), 0), n;
 +
 +	if (fd < 0)
-+		return false;
++		return fd == -ENOENT || fd == -ENOTDIR || fd == -EACCES || fd == -EPERM ? 0 : -1;
 +	do {
 +		n = os_read_file(fd, text, TEXT - 1);
 +	} while (n == -EINTR);
 +	os_close_file(fd);
 +	if (n <= 0)
-+		return false;
++		return -1;
 +	text[n] = 0;
-+	return true;
++	return 1;
 +}
 +
-+static bool read_level(int len, const char *file)
++static int read_level(int len, const char *file)
 +{
 +	snprintf(name, sizeof(name), "%.*s/%s", len, path, file);
 +	return read_host(name);
@@ -186,15 +198,17 @@ index 0000000..0b9955a
 + * Which levels have a limit below the memory of the machine (v1 has 2^63 less a
 + * page for "none"). A path that is not there is that of the host, seen from a
 + * container: then what is mounted is our own cgroup, so go up to what is there.
++ * False: the host did not say, and nothing is known of the limits.
 + */
-+static void find_limits(long long total)
++static bool find_limits(long long total)
 +{
 +	char *p = NULL;
-+	int root, len;
++	int root, len, r;
 +
 +	levels = 0;
-+	if (!read_host("/proc/self/cgroup"))
-+		return;
++	r = read_host("/proc/self/cgroup");
++	if (r <= 0)
++		return r == 0;
 +	p = strstr(text, ":memory:");
 +	v1 = p;
 +	if (p) {
@@ -202,7 +216,7 @@ index 0000000..0b9955a
 +	} else {
 +		p = strstr(text, "0::/");
 +		if (!p)
-+			return;
++			return true;
 +		p += strlen("0::");
 +	}
 +	*strchrnul(p, '\n') = 0;
@@ -211,37 +225,47 @@ index 0000000..0b9955a
 +		len += strscpy(path + root, p, sizeof(path) - root);
 +
 +	while (len >= root && levels < ARRAY_SIZE(level)) {
-+		long long limit = LLONG_MAX;
++		long long limit = LLONG_MAX, high = LLONG_MAX;
 +
 +		if (path[len - 1] == '/')
 +			len--;
-+		if (read_level(len, v1 ? "memory.limit_in_bytes" : "memory.max"))
++		r = read_level(len, v1 ? "memory.limit_in_bytes" : "memory.max");
++		if (r > 0)
 +			limit = number_of("", LLONG_MAX);
-+		if (!v1 && read_level(len, "memory.high"))
-+			limit = min(limit, number_of("", LLONG_MAX));
-+		if (limit <= total) {
++		if (r >= 0 && !v1) {
++			r = read_level(len, "memory.high");
++			if (r > 0)
++				high = number_of("", LLONG_MAX);
++		}
++		if (r < 0)
++			return false;
++		high = min(high, limit);
++		if (high <= total) {
 +			level[levels].len = len;
-+			level[levels++].limit = limit;
++			level[levels].limit = limit;
++			level[levels++].high = high;
 +		}
 +		while (--len >= root && path[len] != '/')
 +			;
 +	}
++	return true;
 +}
 +
 +/*
-+ * In MB, or -1: the host does not say. all: what the host or the smallest limit has
++ * In MB, or -1: the host does not say, now. hard: what is left until the host ends
++ * somebody; at memory.high it only holds us up. all: what the host or the smallest limit has
 + * in all, or NULL. For one thread that can sleep. The limits are looked up once a
 + * second, for they can change while we run.
 + */
-+long um_host_available(long *all)
++long um_host_available(long *hard, long *all)
 +{
 +	static unsigned long seen;
-+	long long have, total;
-+	int i;
++	long long have, left, total;
++	int i, r;
 +
 +	if (!text)
 +		text = kmalloc(TEXT, GFP_KERNEL);
-+	if (!text || !read_host("/proc/meminfo"))
++	if (!text || read_host("/proc/meminfo") <= 0)
 +		return -1;
 +	have = number_of("MemAvailable:", -1);
 +	if (have < 0)
@@ -254,34 +278,47 @@ index 0000000..0b9955a
 +	have = have > total ? 0 : have << 10;
 +
 +	if (!seen || time_after(jiffies, seen + HZ)) {
++		seen = 0;
++		if (!find_limits(total << 10))
++			return -1;
 +		seen = jiffies | 1;
-+		find_limits(total << 10);
 +	}
++	left = have;
 +	for (i = 0; i < levels; i++) {
 +		long long used;
 +
-+		if (!read_level(level[i].len, v1 ? "memory.usage_in_bytes" : "memory.current"))
++		r = read_level(level[i].len, v1 ? "memory.usage_in_bytes" : "memory.current");
++		if (r < 0)
++			return -1;
++		if (!r)
 +			continue;
 +		used = number_of("", 0);
-+		if (read_level(level[i].len, "memory.stat"))
++		r = read_level(level[i].len, "memory.stat");
++		if (r < 0)
++			return -1;
++		if (r)
 +			used -= number_of(v1 ? "total_inactive_file " : "inactive_file ", 0) +
 +				number_of(v1 ? "total_active_file " : "active_file ", 0) +
 +				number_of("slab_reclaimable ", 0);
-+		have = min(have, max(level[i].limit - max(used, 0LL), 0LL));
++		used = max(used, 0LL);
++		have = min(have, max(level[i].high - used, 0LL));
++		left = min(left, max(level[i].limit - used, 0LL));
 +	}
++	if (hard)
++		*hard = left >> 20;
 +	if (all) {
 +		for (i = 0, total <<= 10; i < levels; i++)
-+			total = min(total, level[i].limit);
++			total = min(total, level[i].high);
 +		*all = total >> 20;
 +	}
 +	return have >> 20;
 +}
 diff --git a/arch/um/kernel/host_free.c b/arch/um/kernel/host_free.c
 new file mode 100644
-index 0000000..ef2909a
+index 0000000..7c9b132
 --- /dev/null
 +++ b/arch/um/kernel/host_free.c
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,257 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The guest leaves memory for its host.
@@ -301,6 +338,10 @@ index 0000000..ef2909a
 + * for the programs of the guest. When there is room again, the guest gets pages
 + * back. That is a balloon, driven by the guest. When its programs want more than
 + * the host has, the OOM killer of the guest ends one of them, not the host's all.
++ * A program that needs memory comes before the reserve: before the OOM killer looks
++ * for a victim, the guest gets back what the host really has, and for ten seconds
++ * nothing is taken for the reserve. At memory.high the host ends nobody, so it
++ * does not count there.
 + *
 + * um_host_free=MB sets the reserve, 0 switches this off. Without the word it is 5 %
 + * of the smaller of mem= and what the host or our cgroup has in all, from 128 MB
@@ -326,6 +367,8 @@ index 0000000..ef2909a
 +#define FREE_MB		64	/* free pages that the guest always has; less than each reserve */
 +#define ORDER		4	/* the largest blocks to take: 64 KiB */
 +#define ROUND_MB	256
++#define LAST_MB		64	/* what stays for the host when the programs of the guest need all */
++#define OOM_HOLD	(10 * HZ)
 +#define FAR_MB		1024	/* so much more than needed: one look a second is enough */
 +#define MB(pages)	((pages) >> (20 - PAGE_SHIFT))
 +#define PAGES(mb)	((unsigned long)(mb) << (20 - PAGE_SHIFT))
@@ -338,7 +381,8 @@ index 0000000..ef2909a
 +static struct list_head blocks[ORDER + 1];
 +static DEFINE_SPINLOCK(taken_lock);
 +static unsigned long taken;	/* pages */
-+static long last_have;		/* what the thread has seen last, MB */
++static long last_hard;		/* what the host had left last, without memory.high, MB */
++static unsigned long oom_until;	/* the programs of the guest needed memory: no reserve until then */
 +static long keep;		/* MB */
 +
 +/* A block: the largest that is free, else a page out of the page cache, whose reclaim makes more of them free. Its pages, or 0 */
@@ -360,8 +404,10 @@ index 0000000..ef2909a
 +		err = os_falloc_punch(fd, offset, PAGE_SIZE << order);
 +	} while (err == -EINTR);
 +	if (err < 0) {
-+		pr_warn("um_host_free: off: the host does not take memory back (%d)\n", err);
-+		WRITE_ONCE(um_host_free, 0);
++		if (err == -EOPNOTSUPP || err == -ENOSYS || err == -EINVAL) {
++			pr_warn("um_host_free: off: the host does not take memory back (%d)\n", err);
++			WRITE_ONCE(um_host_free, 0);
++		}
 +		__free_pages(page, order);
 +		return 0;
 +	}
@@ -401,13 +447,18 @@ index 0000000..ef2909a
 +	return given;
 +}
 +
-+/* The guest has nothing left: half of the reserve is for this */
++/* The guest has nothing left: its programs come before the reserve */
 +static int host_free_oom(struct notifier_block *nb, unsigned long unused, void *freed)
 +{
-+	long spare = READ_ONCE(last_have) - READ_ONCE(um_host_free) / 2;
++	long spare = READ_ONCE(last_hard) - LAST_MB;
++	unsigned long given;
 +
-+	if (spare > 0)
-+		*(unsigned long *)freed += give(PAGES(min(spare, (long)ROUND_MB)));
++	WRITE_ONCE(oom_until, (jiffies + OOM_HOLD) | 1);
++	if (spare > 0) {
++		given = give(PAGES(min(spare, (long)ROUND_MB)));
++		WRITE_ONCE(last_hard, READ_ONCE(last_hard) - (long)MB(given));
++		*(unsigned long *)freed += given;
++	}
 +	return NOTIFY_OK;
 +}
 +
@@ -434,7 +485,9 @@ index 0000000..ef2909a
 +
 +static int host_free_thread(void *unused)
 +{
-+	long reserve, have, spare, want, got;
++	long reserve, have, hard, spare, want, got;
++	unsigned long until;
++	bool told = false;
 +
 +	while (!kthread_should_stop()) {
 +		reserve = READ_ONCE(um_host_free);
@@ -443,13 +496,23 @@ index 0000000..ef2909a
 +			msleep(1000);
 +			continue;
 +		}
-+		have = um_host_available(NULL);
++		have = um_host_available(&hard, NULL);
 +		if (have < 0) {
-+			pr_warn("um_host_free: off: the host does not say what it has\n");
-+			WRITE_ONCE(um_host_free, 0);
++			/* No file descriptor free, or the like: all stays as it is */
++			if (!told)
++				pr_warn("um_host_free: the host does not say what it has: ask again\n");
++			told = true;
++			msleep(1000);
 +			continue;
 +		}
-+		WRITE_ONCE(last_have, have);
++		WRITE_ONCE(last_hard, hard);
++		until = READ_ONCE(oom_until);
++		if (until && time_before(jiffies, until)) {
++			reserve = min(reserve, (long)LAST_MB);
++			have = hard;
++		} else {
++			WRITE_ONCE(oom_until, 0);
++		}
 +		spare = have - reserve - (long)MB(global_zone_page_state(NR_FREE_PAGES));
 +
 +		if (spare < 0) {
@@ -477,7 +540,7 @@ index 0000000..ef2909a
 +/* The reserve when nobody has set one, or 0: this host shows no numbers to believe */
 +static int __init host_free_auto(void)
 +{
-+	long total, have = um_host_available(&total);
++	long total = LONG_MAX, have = um_host_available(NULL, &total);
 +	char release[128];
 +
 +	/* gVisor makes up a /proc/meminfo of its own */
@@ -485,7 +548,8 @@ index 0000000..ef2909a
 +		pr_info("um_host_free: off: a gVisor sandbox does not show the memory of the host\n");
 +		return 0;
 +	}
-+	if (have <= 0 || total < 128) {
++	/* No answer now: the reserve for the whole of mem=, and the thread asks again */
++	if (total < 128) {
 +		pr_info("um_host_free: off: no believable numbers of the memory of the host\n");
 +		return 0;
 +	}

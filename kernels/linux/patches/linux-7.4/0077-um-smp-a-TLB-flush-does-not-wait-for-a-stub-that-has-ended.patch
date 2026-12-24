@@ -11,20 +11,19 @@ process. When this CPU spins for the page table lock with its interrupts off,
 the handler does not run, the flusher does not let go of the lock, and the guest
 stands still for ever.
 
-Ask the host each time the flusher repeats its kick. A stub that has ended runs no
-guest code. The status stays for the handler.
-
-Reproducer: the check stubkill (umlmodes.sh) with 8 CPUs and 16 threads.
+Ask the host each time the flusher repeats its kick (os_stub_gone()). A stub that
+has ended runs no guest code. A slot that waits for the queue of another one asks,
+too.
 
 uml_threads_test=l:<ms> is a test aid: the kernel sees the end of a stub that much
 later, and not while a TLB flush waits. That is the case above, each time.
+
+Reproducer: the check late-end (umlmodes.sh).
 ---
- arch/um/include/asm/mmu.h   |  2 ++
- arch/um/include/shared/os.h |  1 +
- arch/um/kernel/skas/mmu.c   | 14 ++++++++++++--
- arch/um/kernel/tlb.c        | 17 +++++++++++++++--
- arch/um/os-Linux/process.c  | 13 +++++++++++++
- 5 files changed, 43 insertions(+), 4 deletions(-)
+ arch/um/include/asm/mmu.h |  2 ++
+ arch/um/kernel/skas/mmu.c | 14 ++++++++++++--
+ arch/um/kernel/tlb.c      | 29 ++++++++++++++++++++++-------
+ 3 files changed, 36 insertions(+), 9 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
 index fa34b7f..c125850 100644
@@ -39,20 +38,8 @@ index fa34b7f..c125850 100644
  #define mm_id_context(ID) \
  	container_of((ID)->first ?: (ID), struct mm_context, id)
  
-diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index a7bf5f5..7860f07 100644
---- a/arch/um/include/shared/os.h
-+++ b/arch/um/include/shared/os.h
-@@ -219,6 +219,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
- pid_t os_reap_child(void);
- extern void os_alarm_process(int pid);
- extern void os_kick_stub(struct mm_id *mm_id);
-+extern int os_stub_gone(struct mm_id *mm_id);
- extern void os_kill_process(int pid, int reap_child);
- extern void os_kill_ptraced_process(int pid, int reap_child);
- 
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index ad55a0a..dc405bc 100644
+index a90aede..6a77c47 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -18,6 +18,7 @@
@@ -63,7 +50,7 @@ index ad55a0a..dc405bc 100644
  
  /* Ensure the stub_data struct covers the allocated area */
  static_assert(sizeof(struct stub_data) == STUB_DATA_PAGES * UM_KERN_PAGE_SIZE);
-@@ -427,9 +428,10 @@ static int __init uml_threads_test_setup(char *line, int *add)
+@@ -431,9 +432,10 @@ static int __init uml_threads_test_setup(char *line, int *add)
  }
  
  __uml_setup("uml_threads_test=", uml_threads_test_setup,
@@ -76,7 +63,7 @@ index ad55a0a..dc405bc 100644
  );
  
  static int __init uml_threads_setup(char *line, int *add)
-@@ -496,6 +498,14 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -500,6 +502,14 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  	struct mm_context *mm_context;
  	pid_t pid;
  
@@ -92,7 +79,7 @@ index ad55a0a..dc405bc 100644
  
  	while ((pid = os_reap_child()) > 0) {
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 4814622..b08b69c 100644
+index 4814622..a4a22d7 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
 @@ -386,6 +386,9 @@ void um_uaccess_end(void)
@@ -105,7 +92,49 @@ index 4814622..b08b69c 100644
  int um_more_slots(struct mm_id *mm_id)
  {
  	return smp_load_acquire(&mm_id_context(mm_id)->nr_stubs) > 1;
-@@ -560,13 +563,23 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -411,6 +414,9 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+ 	return NULL;
+ }
+ 
++/* About 1 ms of spinning between two looks whether a kick got lost */
++#define UM_TLB_KICK_SPINS (1UL << 16)
++
+ /*
+  * Take sync_mutex at a moment when no other slot has a queue that is not made.
+  * ATOMIC: false when that is not now.
+@@ -418,7 +424,7 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+ static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
+ {
+ 	struct mm_id *id;
+-	unsigned long end;
++	unsigned long end, n;
+ 
+ 	for (;;) {
+ 		if (!atomic)
+@@ -436,9 +442,11 @@ static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
+ 		if (atomic)
+ 			return false;
+ 		end = jiffies + 10 * HZ;
+-		while (READ_ONCE(slot_data(id)->batch) && READ_ONCE(id->pid) > 0) {
++		for (n = 1; READ_ONCE(slot_data(id)->batch) && READ_ONCE(id->pid) > 0; n++) {
+ 			cpu_relax();
+ 			cond_resched();
++			if (!(n % UM_TLB_KICK_SPINS) && os_stub_gone(id))
++				break;
+ 			WARN_ONCE(time_after(jiffies, end),
+ 				  "slot %d of %s has not made its mappings for 10 s\n",
+ 				  id->slot, current->comm);
+@@ -532,9 +540,6 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
+ 	this_cpu_write(um_running_stub, NULL);
+ }
+ 
+-/* About 1 ms of spinning between two looks whether a kick got lost */
+-#define UM_TLB_KICK_SPINS (1UL << 16)
+-
+ void um_tlb_flush_wait(struct mm_struct *mm)
+ {
+ 	struct mm_context *ctx = &mm->context;
+@@ -560,13 +565,23 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  		if (WARN_ON_ONCE(READ_ONCE(id->cpu) == self + 1))
  			continue;
  		/* The stub stops on the kick and hands over to its CPU */
@@ -131,27 +160,3 @@ index 4814622..b08b69c 100644
  	}
  
  	for_each_online_cpu(cpu) {
-diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
-index 7628bac..17a6520 100644
---- a/arch/um/os-Linux/process.c
-+++ b/arch/um/os-Linux/process.c
-@@ -45,6 +45,19 @@ void os_kick_stub(struct mm_id *mm_id)
- 	syscall(__NR_tgkill, pid, mm_id->tid, SIGALRM);
- }
- 
-+/* Has the stub ended, with all its threads? Its status stays for the SIGCHLD handler. */
-+int os_stub_gone(struct mm_id *mm_id)
-+{
-+	int pid = __atomic_load_n(&mm_id->pid, __ATOMIC_RELAXED);
-+	siginfo_t si = { .si_pid = 0 };
-+
-+	if (pid <= 0)
-+		return 1;
-+	if (waitid(P_PID, pid, &si, WEXITED | WNOHANG | WNOWAIT) < 0)
-+		return errno == ECHILD;
-+	return si.si_pid == pid;
-+}
-+
- void os_alarm_process(int pid)
- {
- 	if (pid <= 0)

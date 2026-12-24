@@ -28,8 +28,12 @@ know: memory that an "OS descriptor" gives to the device stays pinned.
    mprotect() below the stub, pread64(), pwrite64() and close_range() with
    hostdev= only.
 
+A pin that fails makes the call fail: without it the device would work on a page
+that the guest has given to somebody else, and nobody would see it. Which calls
+keep memory is known for NVIDIA only. nvidia-uvm-tools (profilers) is refused.
+
 The limits: an ioctl() that waits for something takes a CPU of the guest and
-cannot be interrupted, and a FD that an ioctl() makes stays in the host process.
+cannot be interrupted, and an ioctl() that makes a FD fails.
 
 An earlier form of this patch ran with the drivers 580.82.07 and 620.70.10 on a
 Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
@@ -37,7 +41,7 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
 ---
  arch/um/drivers/Kconfig                 |    9 +
  arch/um/drivers/Makefile                |    2 +
- arch/um/drivers/hostdev_kern.c          | 1244 +++++++++++++++++++++++++++++++
+ arch/um/drivers/hostdev_kern.c          | 1332 +++++++++++++++++++++++++++++++
  arch/um/drivers/hostdev_user.c          |  103 +++
  arch/um/include/asm/mmu.h               |    3 +
  arch/um/include/asm/mmu_context.h       |   19 +-
@@ -47,13 +51,13 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
  arch/um/kernel/skas/Makefile            |    3 +
  arch/um/kernel/skas/mmu.c               |    2 +
  arch/um/kernel/skas/stub.c              |   35 +-
- arch/um/kernel/skas/stub_exe.c          |   51 +-
+ arch/um/kernel/skas/stub_exe.c          |   52 +-
  arch/um/kernel/skas/uaccess.c           |  103 ++-
  arch/um/kernel/tlb.c                    |   35 +-
  arch/um/kernel/trap-mmu.c               |   38 +
- arch/um/os-Linux/skas/mem.c             |   43 ++
+ arch/um/os-Linux/skas/mem.c             |   43 +
  arch/um/os-Linux/skas/process.c         |    6 +-
- 18 files changed, 1736 insertions(+), 26 deletions(-)
+ 18 files changed, 1825 insertions(+), 26 deletions(-)
 
 diff --git a/arch/um/drivers/Kconfig b/arch/um/drivers/Kconfig
 index 9bb575f..177bc58 100644
@@ -97,10 +101,10 @@ index 7582803..54a0678 100644
  obj-$(CONFIG_UML_PCI) += virt-pci.o
 diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
 new file mode 100644
-index 0000000..289e9be
+index 0000000..4f57d2b
 --- /dev/null
 +++ b/arch/um/drivers/hostdev_kern.c
-@@ -0,0 +1,1244 @@
+@@ -0,0 +1,1332 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Character devices of the host in the guest: hostdev=PATH[:NAME][,...]
@@ -120,10 +124,12 @@ index 0000000..289e9be
 + *    an argument points to are faulted in before the call (hostdev_prepare()),
 + *    and pages that the device keeps are pinned (hostdev_pin_*()).
 + *
++ * What a driver keeps after the call is known for NVIDIA only: with another driver
++ * that writes to memory of the program later, the memory can have a new owner then.
++ *
 + * The limits: the stub makes the call with its signals blocked, and the CPU of
 + * the guest waits for it. So an ioctl() that waits for something takes a CPU of
-+ * the guest and cannot be interrupted. A FD that an ioctl() makes exists in the
-+ * stub only.
++ * the guest and cannot be interrupted. An ioctl() that makes a FD fails.
 + */
 +
 +#include <linux/cdev.h>
@@ -171,6 +177,7 @@ index 0000000..289e9be
 +	wait_queue_head_t wq;
 +	struct mutex irq_mutex;
 +	int irq;			/* 0: not asked yet, < 0: the host has none */
++	int event;			/* one that the host has told, and no poll() yet */
 +	struct delayed_work tick;
 +	bool ticking;
 +};
@@ -198,6 +205,7 @@ index 0000000..289e9be
 +
 +struct hostdev_pin {
 +	struct list_head list;
++	bool write;
 +	u32 client, handle;
 +	unsigned long n;
 +	struct page **pages;
@@ -317,6 +325,15 @@ index 0000000..289e9be
 +	return hm;
 +}
 +
++/* The stub no longer has the file FD. The number 0 stays in use: hostdev_new_fd() */
++static void hostdev_drop(struct mm_id *id, int fd)
++{
++	if (fd)
++		host_call(id, __NR_close, fd, 0, 0, 0, 0, 0);
++	else
++		host_call(id, __NR_dup2, STUB_HOSTDEV_SOCK_FD, 0, 0, 0, 0, 0);
++}
++
 +/* ID: a slot of current->mm, its turnstile and hostdev_mm.lock held */
 +static int hostdev_mirror(struct mm_id *id)
 +{
@@ -341,7 +358,7 @@ index 0000000..289e9be
 +		if (m->hf)
 +			list_del(&m->of_file);
 +		spin_unlock(&mirror_lock);
-+		host_call(id, __NR_close, m->fd, 0, 0, 0, 0, 0);
++		hostdev_drop(id, m->fd);
 +		kfree(m);
 +	}
 +
@@ -627,10 +644,26 @@ index 0000000..289e9be
 +#define NV_ESC_RM_VID_HEAP	0x4A
 +#define NV01_OS_DESCRIPTOR	0x71
 +#define NVOS32_ALLOC_OS_DESC	27
++#define NV_ESC_IOCTL_XFER_CMD	211	/* another command, its size and its argument */
++#define NV_ESC_EXPORT_TO_DMABUF_FD 217
++
++/* The command and the argument that the driver works on */
++static int hostdev_unwrap(unsigned int *cmd, unsigned long *arg)
++{
++	struct { u32 cmd, size; u64 ptr; } x;
++
++	if (_IOC_TYPE(*cmd) != NV_IOCTL_MAGIC || _IOC_NR(*cmd) != NV_ESC_IOCTL_XFER_CMD)
++		return 0;
++	if (copy_from_user(&x, (void __user *)*arg, sizeof(x)))
++		return -EFAULT;
++	*cmd = _IOC(_IOC_READ | _IOC_WRITE, NV_IOCTL_MAGIC, x.cmd & _IOC_NRMASK, x.size & _IOC_SIZEMASK);
++	*arg = x.ptr;
++	return 0;
++}
 +
 +static void hostdev_unpin(struct hostdev_pin *p)
 +{
-+	unpin_user_pages_dirty_lock(p->pages, p->n, true);
++	unpin_user_pages_dirty_lock(p->pages, p->n, p->write);
 +	kvfree(p->pages);
 +	kfree(p);
 +}
@@ -699,32 +732,52 @@ index 0000000..289e9be
 +	}
 +}
 +
++/*
++ * The pages stay where they are, or an error: without the pin the guest could give
++ * a page to somebody else while the device works on it, and nobody would see it.
++ * Memory that the program cannot write is pinned for reading.
++ */
 +static struct hostdev_pin *hostdev_pin_range(struct hostdev_uses *u, unsigned long addr, unsigned long len)
 +{
++	struct vm_area_struct *vma;
 +	struct hostdev_pin *p;
 +	unsigned long n, got = 0;
++	long err = -ENOMEM;
 +
 +	if (!len || addr + len < addr || addr + len > TASK_SIZE)
-+		return NULL;
++		return ERR_PTR(-EINVAL);
 +	len += addr & ~PAGE_MASK;
 +	addr &= PAGE_MASK;
 +	n = PAGE_ALIGN(len) >> PAGE_SHIFT;
 +	p = kzalloc(sizeof(*p), GFP_KERNEL);
 +	if (!p)
-+		return NULL;
++		return ERR_PTR(-ENOMEM);
++	mmap_read_lock(current->mm);
++	vma = vma_lookup(current->mm, addr);
++	p->write = vma && (vma->vm_flags & VM_WRITE);
++	mmap_read_unlock(current->mm);
 +	p->pages = kvcalloc(n, sizeof(*p->pages), GFP_KERNEL);
 +	if (!p->pages)
 +		goto out;
-+	hostdev_collapse(addr, addr + (n << PAGE_SHIFT));
++	if (p->write)
++		hostdev_collapse(addr, addr + (n << PAGE_SHIFT));
 +	while (got < n) {
 +		long r = pin_user_pages_fast(addr + (got << PAGE_SHIFT),
 +					     min(n - got, 512UL),
-+					     FOLL_WRITE | FOLL_LONGTERM,
++					     (p->write ? FOLL_WRITE : 0) | FOLL_LONGTERM,
 +					     p->pages + got);
-+		if (r <= 0)
++		if (r <= 0) {
++			err = r ?: -EFAULT;
 +			goto out_unpin;
++		}
 +		got += r;
 +	}
++	err = um_fault_in(addr, n << PAGE_SHIFT) ? -EFAULT : 0;
++	if (err || u->n >= USES_MAX)
++		goto out_unpin;
++	u->use[u->n].addr = addr;
++	u->use[u->n].len = n << PAGE_SHIFT;
++	u->use[u->n++].write = p->write;
 +	p->n = n;
 +	if (hostdev_trace) {
 +		unsigned long i, pieces = 1;
@@ -733,11 +786,6 @@ index 0000000..289e9be
 +			pieces += page_to_pfn(p->pages[i]) != page_to_pfn(p->pages[i - 1]) + 1;
 +		pr_info("hostdev: %lu KiB at %lx stay for the device, in %lu pieces\n", n << (PAGE_SHIFT - 10), addr, pieces);
 +	}
-+	if (!um_fault_in(addr, n << PAGE_SHIFT) && u->n < USES_MAX) {
-+		u->use[u->n].addr = addr;
-+		u->use[u->n].len = n << PAGE_SHIFT;
-+		u->use[u->n++].write = true;
-+	}
 +	return p;
 +
 +out_unpin:
@@ -745,13 +793,14 @@ index 0000000..289e9be
 +out:
 +	kvfree(p->pages);
 +	kfree(p);
-+	return NULL;
++	return ERR_PTR(err ?: -ENOMEM);
 +}
 +
 +/*
 + * NVIDIA: the pages behind an "OS descriptor" (cudaHostRegister() and the
 + * like) are written by the device until the object is freed. Three calls make
 + * one. The host pins its pages; the guest has to keep them where they are.
++ * NULL: no such call.
 + */
 +static struct hostdev_pin *hostdev_pin_for(struct hostdev_uses *u, unsigned int cmd, unsigned long arg)
 +{
@@ -775,7 +824,7 @@ index 0000000..289e9be
 +	case NV_ESC_RM_ALLOC:		/* NVOS21/64: root parent new class pAllocParms */
 +		if (copy_from_user(w, (void __user *)arg, 32) || w[3] != NV01_OS_DESCRIPTOR ||
 +		    copy_from_user(par, (void __user *)q[2], 40))
-+			return NULL;	/* type flags attr attr2 descriptor limit */
++			return w[3] == NV01_OS_DESCRIPTOR ? ERR_PTR(-EFAULT) : NULL;	/* type flags attr attr2 descriptor limit */
 +		client = w[0], handle = w[2], addr = pq[2], limit = pq[3];
 +		break;
 +	case NV_ESC_RM_VID_HEAP:	/* NVOS32: root parent function hVASpace heap status total free data */
@@ -787,10 +836,11 @@ index 0000000..289e9be
 +		return NULL;
 +	}
 +	p = hostdev_pin_range(u, addr, limit + 1);
-+	if (p)
++	if (!IS_ERR(p))
 +		p->client = client, p->handle = handle;
 +	else
-+		pr_warn_ratelimited("hostdev: %lu bytes at %lx for the device could not be pinned\n", limit + 1, addr);
++		pr_warn_ratelimited("hostdev: %lu bytes at %lx for the device could not be pinned (%ld): the call fails\n",
++				    limit + 1, addr, PTR_ERR(p));
 +	return p;
 +}
 +
@@ -845,6 +895,24 @@ index 0000000..289e9be
 +	return nonseekable_open(inode, file);
 +}
 +
++/*
++ * Did the call make a FD, and is RET its number? It exists in the host process
++ * only, and for the program this number is another file or none. So it is closed,
++ * and the call fails. The number 0 is always in use there (hostdev_drop()).
++ */
++static bool hostdev_new_fd(struct mm_id *id, struct hostdev_mm *hm, long ret)
++{
++	struct hostdev_mirror *m;
++
++	if (ret >= STUB_FD_RESERVED)
++		return false;
++	guard(mutex)(&hm->lock);
++	list_for_each_entry(m, &hm->mirrors, of_mm)
++		if (m->fd == ret)
++			return false;
++	return host_call(id, __NR_close, ret, 0, 0, 0, 0, 0) == 0;
++}
++
 +static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 +{
 +	struct hostdev_file *hf = file->private_data;
@@ -856,24 +924,36 @@ index 0000000..289e9be
 +	bool ready = false;
 +	int tries = 0;
 +	struct mm_id *id;
-+	unsigned int evictions;
++	unsigned int evictions, icmd = cmd;
++	unsigned long iarg = arg;
 +	u32 h[3];
 +	long ret = -EFAULT;
 +	int fd;
 +
 +	if (!mm || !using_seccomp)
 +		return -ENXIO;
++	if (hostdev_unwrap(&icmd, &iarg))
++		return -EFAULT;
++	/* Its new FD would stay in the host process (hostdev_new_fd()), its number is in the argument */
++	if (_IOC_TYPE(icmd) == NV_IOCTL_MAGIC && _IOC_NR(icmd) == NV_ESC_EXPORT_TO_DMABUF_FD)
++		return -EOPNOTSUPP;
 +	u = kmalloc(sizeof(*u), GFP_KERNEL);
 +	if (!u)
 +		return -ENOMEM;
 +	u->n = 0;
 +	/* the range of a pin first: it must not fall out of a full list */
-+	pin = hostdev_pin_for(u, cmd, arg);
++	pin = hostdev_pin_for(u, icmd, iarg);
++	if (IS_ERR(pin)) {
++		kfree(u);
++		return PTR_ERR(pin);
++	}
 +	hostdev_prepare(u, arg, size, 0);
-+	if (_IOC_TYPE(cmd) == NV_IOCTL_MAGIC && _IOC_NR(cmd) == NV_ESC_RM_CONTROL) {
++	if (iarg != arg)
++		hostdev_prepare(u, iarg, _IOC_SIZE(icmd) ?: PLAIN_BYTES, 0);
++	if (_IOC_TYPE(icmd) == NV_IOCTL_MAGIC && _IOC_NR(icmd) == NV_ESC_RM_CONTROL) {
 +		u64 q[4];	/* NVOS54: client object cmd flags params paramsSize */
 +
-+		if (!copy_from_user(q, (void __user *)arg, sizeof(q)) && (u32)q[3] > NESTED_BYTES)
++		if (!copy_from_user(q, (void __user *)iarg, sizeof(q)) && (u32)q[3] > NESTED_BYTES)
 +			hostdev_prepare(u, q[2], (u32)q[3], 1);
 +	}
 +
@@ -915,6 +995,8 @@ index 0000000..289e9be
 +	}
 +	if (fd == STUB_TMP_FD)
 +		mutex_unlock(&hm->lock);
++	if (ret > 0 && fd >= 0 && hostdev_new_fd(id, hm, ret))
++		ret = -EOPNOTSUPP;
 +	exit_turnstile(id);
 +	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
 +		hostdev_uses_again(u);
@@ -940,8 +1022,8 @@ index 0000000..289e9be
 +		list_add(&pin->list, &hf->pins);
 +		spin_unlock(&hf->pin_lock);
 +	}
-+	if (!ret && _IOC_TYPE(cmd) == NV_IOCTL_MAGIC && _IOC_NR(cmd) == NV_ESC_RM_FREE &&
-+	    !copy_from_user(h, (void __user *)arg, sizeof(h)))
++	if (!ret && _IOC_TYPE(icmd) == NV_IOCTL_MAGIC && _IOC_NR(icmd) == NV_ESC_RM_FREE &&
++	    !copy_from_user(h, (void __user *)iarg, sizeof(h)))
 +		hostdev_pins_freed(hf, h[0], h[2]);
 +	return ret;
 +}
@@ -1039,6 +1121,11 @@ index 0000000..289e9be
 +{
 +	struct hostdev_file *hf = data;
 +
++	/*
++	 * A driver can tell an event one time only, and it has told it to the epoll
++	 * of this kernel (nvidia_poll()). So the next poll() of a program gets it here.
++	 */
++	WRITE_ONCE(hf->event, 1);
 +	wake_up_interruptible_poll(&hf->wq, EPOLLIN | EPOLLPRI | EPOLLRDNORM);
 +	return IRQ_HANDLED;
 +}
@@ -1061,6 +1148,8 @@ index 0000000..289e9be
 +	ev = os_hostdev_poll(hf->fd);
 +	if (ev < 0)
 +		return EPOLLERR;
++	if (xchg(&hf->event, 0) && !ev)
++		return EPOLLIN | EPOLLPRI;
 +	if (!ev && hf->irq < 0)
 +		schedule_delayed_work(&hf->tick, 1);
 +	return (__force __poll_t)ev;
@@ -1106,7 +1195,7 @@ index 0000000..289e9be
 +						list_del(&x->of_mm);
 +						spin_unlock(&mirror_lock);
 +						kfree(x);
-+						host_call(id, __NR_close, fd, 0, 0, 0, 0, 0);
++						hostdev_drop(id, fd);
 +					}
 +			}
 +			exit_turnstile(id);
@@ -1260,6 +1349,11 @@ index 0000000..289e9be
 +		pr_err("hostdev: %s is the memory of the host: refused\n", path);
 +		return;
 +	}
++	/* Its driver writes to memory of the program for a long time, and no pin of ours knows of it */
++	if (!strcmp(path, "/dev/nvidia-uvm-tools")) {
++		pr_err("hostdev: %s: refused, only profilers use it\n", path);
++		return;
++	}
 +	d->path = kstrdup(path, GFP_KERNEL);
 +	d->name = kstrdup(name ?: path + 5, GFP_KERNEL);
 +	/* What /proc/devices says: the name of the driver */
@@ -1269,8 +1363,6 @@ index 0000000..289e9be
 +	d->mode = mode & 0777;
 +	if (!strncmp(s, "nvidia", 6) && maj == 195 && min < 254)
 +		s[6] = 0;
-+	else if (!strcmp(s, "nvidia-uvm-tools"))
-+		s[10] = 0;
 +	if (!nvidia && !strncmp(path + 5, "nvidia", 6)) {
 +		nvidia = true;
 +		os_hostdev_walk("/proc/driver/nvidia", hostdev_proc_add);
@@ -1548,7 +1640,7 @@ index 0000000..152d565
 +
 +#endif
 diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
-index fd18b44..d679a13 100644
+index 785cfbc..e772370 100644
 --- a/arch/um/include/shared/skas/mm_id.h
 +++ b/arch/um/include/shared/skas/mm_id.h
 @@ -16,6 +16,16 @@
@@ -1637,10 +1729,10 @@ index 7c7e9c6..9b70bd4 100644
  # cannot be done for this code since we embed/move the stub
  CFLAGS_stub.o += $(call cc-option, -ftrivial-auto-var-init=uninitialized)
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 4f1ca59..55cd3d6 100644
+index fc1468c..a90aede 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
-@@ -221,6 +221,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -253,6 +253,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	mutex_init(&mm->context.sync_mutex);
  	mm->context.nr_stubs = 1;
  	mm->context.syncing = 0;
@@ -1717,7 +1809,7 @@ index 16c2edb..fd9a537 100644
  		res = 0;
  	}
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 58a7567..770929d 100644
+index 58a7567..6a659f1 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
 @@ -247,6 +247,8 @@ enum {
@@ -1783,7 +1875,7 @@ index 58a7567..770929d 100644
  
  		/*
  		 * mmap() and munmap(): addr + length <= stub_start. The
-@@ -530,16 +550,25 @@ noinline static void real_init(void)
+@@ -530,16 +550,26 @@ noinline static void real_init(void)
  	 * memory FD (the FD of the stub data) from now on.
  	 */
  	if (init_data.seccomp) {
@@ -1803,7 +1895,8 @@ index 58a7567..770929d 100644
 +			res = stub_syscall2(__NR_dup2, 0, sock);
 +			if (res != sock)
  				stub_syscall1(__NR_exit, 13);
-+			res = stub_syscall3(__NR_close_range, 0, sock - 1, 0);
++			/* 0 stays: a call that makes a FD never returns 0 then (hostdev_new_fd()) */
++			res = stub_syscall3(__NR_close_range, 1, sock - 1, 0);
 +		} else {
 +			res = stub_syscall3(__NR_close_range, 1, mem - 1, 0);
  		}
@@ -1815,7 +1908,7 @@ index 58a7567..770929d 100644
  		if (res != 0)
  			stub_syscall1(__NR_exit, 13);
  	}
-@@ -624,7 +653,7 @@ noinline static void real_init(void)
+@@ -624,7 +654,7 @@ noinline static void real_init(void)
  	 * Otherwise set PTRACE_TRACEME and do a SIGSTOP.
  	 */
  	if (init_data.seccomp) {
@@ -2109,7 +2202,7 @@ index c9ebac6..a31b632 100644
  		      int is_write, int is_user, int *code_out)
  {
 diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
-index 75dde83..440780c 100644
+index 7a1af48..fe409cb 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
 @@ -20,6 +20,7 @@
@@ -2120,7 +2213,7 @@ index 75dde83..440780c 100644
  
  extern char __syscall_stub_start[];
  
-@@ -260,6 +261,48 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
+@@ -261,6 +262,48 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
  	return 0;
  }
  
@@ -2170,7 +2263,7 @@ index 75dde83..440780c 100644
  	int phys_fd, unsigned long long offset)
  {
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 01af995..c290de0 100644
+index 18be4da..5208c93 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -38,6 +38,7 @@
@@ -2181,7 +2274,7 @@ index 01af995..c290de0 100644
  
  extern unsigned int uml_spin;
  
-@@ -376,6 +377,7 @@ static int userspace_tramp(void *data)
+@@ -381,6 +382,7 @@ static int userspace_tramp(void *data)
  	unsigned long long offset;
  	struct stub_init_data init_data = {
  		.seccomp = using_seccomp,
@@ -2189,7 +2282,7 @@ index 01af995..c290de0 100644
  		.stub_start = STUB_START,
  		.host_vdso_min = task_size,
  		.host_random = host_random(),
-@@ -912,6 +914,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -917,6 +919,7 @@ int start_userspace(struct mm_id *mm_id)
  		}
  		proc_data->futex = FUTEX_IN_CHILD;
  		proc_data->seccomp_physmem = 1;
@@ -2197,7 +2290,7 @@ index 01af995..c290de0 100644
  		proc_data->spin = uml_spin;
  		proc_data->kern_sleeping = 0;
  		proc_data->child_sleeping = 0;
-@@ -1044,6 +1047,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
+@@ -1049,6 +1052,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
  		memset(ss + 1, 0xff, sizeof(unsigned long));
  	d->futex = FUTEX_IN_CHILD;
  	d->seccomp_physmem = 1;
@@ -2205,7 +2298,7 @@ index 01af995..c290de0 100644
  	d->spin = uml_spin;
  	/* It has the segment bases of the thread that made it: set both at its first run */
  	d->arch_data.fs_base = ~0UL;
-@@ -1112,7 +1116,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1117,7 +1121,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	}
  	mm_id->syscall_data_len = 0;
  	mm_id->syscall_fd_num = 0;

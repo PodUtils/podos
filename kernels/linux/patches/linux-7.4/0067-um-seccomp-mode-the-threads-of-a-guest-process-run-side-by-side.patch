@@ -32,24 +32,23 @@ each flush. On one host that made them half as fast, on another twice as fast.
 uml_threads_test= is a test aid for the boot check: the host refuses the queue at
 the moment when a program gets a thread more, or the stub dies then.
 ---
- arch/um/include/asm/mmu.h               |  36 ++++--
+ arch/um/include/asm/mmu.h               |  36 +++--
  arch/um/include/asm/processor-generic.h |   2 +
  arch/um/include/shared/os.h             |   1 +
- arch/um/include/shared/skas/mm_id.h     |  21 +++-
+ arch/um/include/shared/skas/mm_id.h     |  21 ++-
  arch/um/include/shared/skas/skas.h      |   5 +
  arch/um/include/shared/skas/stub-data.h |  24 +++-
  arch/um/kernel/process.c                |   5 +-
- arch/um/kernel/skas/mmu.c               | 202 ++++++++++++++++++++++++++++++--
- arch/um/kernel/skas/stub.c              |  21 +++-
- arch/um/kernel/skas/stub_exe.c          |  27 ++++-
- arch/um/kernel/tlb.c                    | 178 +++++++++++++++++++++++-----
- arch/um/os-Linux/mem.c                  |   4 +-
+ arch/um/kernel/skas/mmu.c               | 224 +++++++++++++++++++++++++++++---
+ arch/um/kernel/skas/stub.c              |  21 ++-
+ arch/um/kernel/skas/stub_exe.c          |  27 +++-
+ arch/um/kernel/tlb.c                    | 178 +++++++++++++++++++++----
  arch/um/os-Linux/process.c              |   6 +-
  arch/um/os-Linux/skas/mem.c             |   1 +
- arch/um/os-Linux/skas/process.c         | 160 ++++++++++++++++++++-----
+ arch/um/os-Linux/skas/process.c         | 160 +++++++++++++++++++----
  arch/x86/um/shared/sysdep/stub_32.h     |   5 +
  arch/x86/um/shared/sysdep/stub_64.h     |  26 ++++
- 17 files changed, 629 insertions(+), 95 deletions(-)
+ 16 files changed, 640 insertions(+), 102 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
 index a6d7ca3..03b5246 100644
@@ -123,10 +122,10 @@ index 8cd7469..9e3d6aa 100644
  	struct pt_regs regs;
  };
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 3c4e55e..eb50cf0 100644
+index 587b58d..10ac39e 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -329,6 +329,7 @@ int unmap(struct mm_id *mm_idp, unsigned long addr, unsigned long len);
+@@ -330,6 +330,7 @@ int unmap(struct mm_id *mm_idp, unsigned long addr, unsigned long len);
  /* skas/process.c */
  extern int is_skas_winch(int pid, int fd, void *data);
  extern int start_userspace(struct mm_id *mm_id);
@@ -260,7 +259,7 @@ index bb2c219..8ca1b92 100644
  			WRITE_ONCE(sd->sleep_hint, 1);
  	}
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 867c66f..db1ee1a 100644
+index 867c66f..fc1468c 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -17,10 +17,15 @@
@@ -288,7 +287,17 @@ index 867c66f..db1ee1a 100644
  	sd->err = 0;
  	sd->syscall_data_len = 0;
  	sd->restart_wait = 0;
-@@ -121,8 +128,7 @@ void kill_off_stubs(void)
+@@ -105,7 +112,8 @@ void kill_off_stubs(void)
+ 		os_sigkill(ctx->id.pid);
+ 		if (n < ARRAY_SIZE(pids))
+ 			pids[n++] = ctx->id.pid;
+-		ctx->id.pid = -1;
++		for (int i = 0; i < smp_load_acquire(&ctx->nr_stubs); i++)
++			mm_stub(ctx, i)->pid = -1;
+ 	}
+ 	while (stub_pool_n) {
+ 		struct mm_id *id = &stub_pool[--stub_pool_n];
+@@ -121,8 +129,7 @@ void kill_off_stubs(void)
  		os_kill_ptraced_process(pids[--n], 1);
  }
  
@@ -298,7 +307,7 @@ index 867c66f..db1ee1a 100644
  {
  	struct stub_data *sd = (void *)id->stack;
  
-@@ -139,11 +145,19 @@ static bool stub_pool_put(struct mm_id *id)
+@@ -139,11 +146,19 @@ static bool stub_pool_put(struct mm_id *id)
  	return true;
  }
  
@@ -321,7 +330,40 @@ index 867c66f..db1ee1a 100644
  }
  
  void enter_turnstile(struct mm_id *mm_id)
-@@ -231,11 +245,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -205,24 +220,26 @@ static void unmap_all_but_host_vdso(struct mm_id *id)
+  * before the stub goes to the pool. The MM is still on mm_list: a stub that
+  * dies now gets the pid -1 from the SIGCHLD IRQ, and stub_pool_put() refuses
+  * it, as it refuses a stub with an error. The batch of the old MM is dropped:
+- * the unmap covers it.
++ * the unmap covers it. False: the unmap failed, no stub for the pool. One with
++ * more threads does not go there anyway.
+  */
+ #define STUB_POOL_MAPS 256
+-static void stub_pool_trim(struct mm_id *id)
++static bool stub_pool_trim(struct mm_id *id)
+ {
+ 	struct stub_data *sd = (void *)id->stack;
+ 
+ 	if (!using_seccomp || id->nr_maps <= STUB_POOL_MAPS || id->pid <= 0 ||
+-	    !id->sock || READ_ONCE(stub_pool_n) >= STUB_POOL_MAX)
+-		return;
++	    !id->sock || READ_ONCE(stub_pool_n) >= STUB_POOL_MAX ||
++	    mm_id_context(id)->nr_stubs > 1)
++		return true;
+ 	if (id->syscall_data_len < 0 || sd->err < 0 ||
+ 	    READ_ONCE(sd->futex) != FUTEX_IN_KERN)
+-		return;
++		return false;
+ 
+ 	id->syscall_data_len = 0;
+ 	id->syscall_fd_num = 0;
+ 	unmap_all_but_host_vdso(id);
+-	syscall_stub_flush(id);
++	return syscall_stub_flush(id) == 0;
+ }
+ 
+ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -231,11 +248,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	unsigned long stack = 0;
  	int ret = -ENOMEM;
  
@@ -344,7 +386,28 @@ index 867c66f..db1ee1a 100644
  
  	if (stub_pool_get(new_id, &mm->context.list)) {
  		/*
-@@ -315,6 +337,156 @@ void destroy_context(struct mm_struct *mm)
+@@ -282,6 +307,7 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ void destroy_context(struct mm_struct *mm)
+ {
+ 	struct mm_context *mmu = &mm->context;
++	bool pool;
+ 
+ 	/*
+ 	 * If init_new_context wasn't called, this will be
+@@ -297,10 +323,10 @@ void destroy_context(struct mm_struct *mm)
+ 		return;
+ 	}
+ 
+-	stub_pool_trim(&mmu->id);
++	pool = stub_pool_trim(&mmu->id);
+ 	scoped_guard(spinlock_irqsave, &mm_list_lock) {
+ 		list_del(&mm->context.list);
+-		if (stub_pool_put(&mmu->id)) {
++		if (pool && stub_pool_put(&mmu->id)) {
+ 			mmu->id.pid = -1;
+ 			return;
+ 		}
+@@ -315,6 +341,156 @@ void destroy_context(struct mm_struct *mm)
  		os_close_file(mmu->id.sock);
  
  	free_pages(mmu->id.stack, ilog2(STUB_DATA_PAGES));
@@ -501,7 +564,7 @@ index 867c66f..db1ee1a 100644
  }
  
  static irqreturn_t mm_sigchld_irq(int irq, void* dev)
-@@ -351,11 +523,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -351,11 +527,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  				/* Marks the MM as dead */
  				mm_context->id.pid = -1;
  
@@ -931,23 +994,8 @@ index 517b677..a40443f 100644
  void um_tlb_stub_enter(struct mm_id *mm_id)
  {
  	this_cpu_write(um_running_stub, mm_id);
-diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
-index c067414..4b50792 100644
---- a/arch/um/os-Linux/mem.c
-+++ b/arch/um/os-Linux/mem.c
-@@ -297,8 +297,8 @@ static int __init create_tmp_file(unsigned long long len)
- 
- /*
-  * The tempdir is on no tmpfs: a memfd needs no directory and is memory. A file
-- * on a disk is written back by the host, and a device cannot keep its pages
-- * (hostdev_kern.c): Linux refuses a long-term pin of pages of a file on a disk.
-+ * on a disk is written back by the host, and a device cannot keep its pages:
-+ * Linux refuses a long-term pin of pages of a file on a disk.
-  */
- static int __init create_mem_memfd(unsigned long long len)
- {
 diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
-index 1072889..7628bac 100644
+index 2c8be12..8bf086c 100644
 --- a/arch/um/os-Linux/process.c
 +++ b/arch/um/os-Linux/process.c
 @@ -24,7 +24,7 @@
@@ -989,10 +1037,10 @@ index b26b170..7a1af48 100644
  		mm_idp->syscall_data_len = 0;
  	}
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index e5330eb..5e7c851 100644
+index 1036760..18be4da 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -295,6 +295,9 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+@@ -300,6 +300,9 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  	userspace_wait = 0;
  	printk(UM_KERN_ERR "%s : failed to wait for stub, pid = %d, errno = %d\n",
  	       __func__, mm_idp->pid, errno);
@@ -1002,7 +1050,7 @@ index e5330eb..5e7c851 100644
  	return -ESRCH;
  }
  
-@@ -736,7 +739,7 @@ static void pair_pin_stub(struct mm_id *mm_id)
+@@ -741,7 +744,7 @@ static void pair_pin_stub(struct mm_id *mm_id)
  	if (!pair_on() || mm_id->pair_cpu == cpu + 1)
  		return;
  	mm_id->pair_cpu = cpu + 1;
@@ -1011,7 +1059,7 @@ index e5330eb..5e7c851 100644
  }
  
  static int __init uml_spin_setup(char *line, int *add)
-@@ -925,13 +928,13 @@ int start_userspace(struct mm_id *mm_id)
+@@ -930,13 +933,13 @@ int start_userspace(struct mm_id *mm_id)
  		goto out_close;
  	}
  
@@ -1028,7 +1076,7 @@ index e5330eb..5e7c851 100644
  			goto out_close;
  		}
  	} else {
-@@ -1003,6 +1006,66 @@ int start_userspace(struct mm_id *mm_id)
+@@ -1008,6 +1011,66 @@ int start_userspace(struct mm_id *mm_id)
  	return err;
  }
  
@@ -1095,7 +1143,7 @@ index e5330eb..5e7c851 100644
  /*
   * A stub from the pool: clear what the previous process left in the siginfo
   * and in the mcontext fields that set_stub_state() does not write
-@@ -1030,24 +1093,6 @@ static void stub_clear_reused(struct stub_data *d)
+@@ -1035,24 +1098,6 @@ static void stub_clear_reused(struct stub_data *d)
   */
  __thread int userspace_wait;
  
@@ -1120,7 +1168,7 @@ index e5330eb..5e7c851 100644
  /*
   * The host refused a mapping of the last batch of stub calls (ENOMEM: the
   * host limit vm.max_map_count, or host memory). Drop the rest of the
-@@ -1070,6 +1115,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1075,6 +1120,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	unmap(mm_id, 0, task_size);
  }
  
@@ -1178,7 +1226,7 @@ index e5330eb..5e7c851 100644
  void userspace(struct uml_pt_regs *regs)
  {
  	int err, status, op;
-@@ -1081,14 +1177,19 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1086,14 +1182,19 @@ void userspace(struct uml_pt_regs *regs)
  	interrupt_end();
  
  	while (1) {
@@ -1202,7 +1250,7 @@ index e5330eb..5e7c851 100644
  
  		/*
  		 * When we are in time-travel mode, userspace can theoretically
-@@ -1124,9 +1225,11 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1129,9 +1230,11 @@ void userspace(struct uml_pt_regs *regs)
  			/*
  			 * From here on an interrupt stops the guest code
  			 * (um_alarm_stub()). One that came before has only left
@@ -1215,7 +1263,7 @@ index e5330eb..5e7c851 100644
  				um_tlb_stub_exit(mm_id);
  				exit_turnstile(mm_id);
  				interrupt_end();
-@@ -1188,6 +1291,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1193,6 +1296,9 @@ void userspace(struct uml_pt_regs *regs)
  			if (proc_data->err == -ENOMEM) {
  				proc_data->err = 0;
  				evict_host_mappings(mm_id);
