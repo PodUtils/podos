@@ -17,4 +17,8 @@ int uffd_check(void);
 int xt6_check(void);
 int features_check(void);
 int vmalloc_check(void);
+// nat.c, segbase.c
+int nat_check(void);
+int segbase_check(void);
+int segbase_exec(void);
 #endif

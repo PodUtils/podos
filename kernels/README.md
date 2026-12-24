@@ -80,10 +80,14 @@ signed `SHA256SUMS` into `qemu.env`.
    no module, and `/proc/modules` must be empty: each file system and
    driver that `/init` finds is built in. `linux/boot/feat.c` checks what
    container tools need: `userfaultfd()` resolves a fault of a second
-   thread (T-083), `nf_tables` offers 20 matches and targets of xtables
-   for IPv4 and for IPv6 (T-097), a JITed BPF program calls a helper, and
+   thread, also in a region of huge pages (T-083), `nf_tables` offers 20
+   matches and targets of xtables for IPv4 and for IPv6 (T-097), a JITed
+   BPF program calls a helper, and
    `inotify`, `kcmp`, `/dev/loop-control`, `binfmt_misc` and timers of 1 ns
-   work. A second virtio disk is a swap device for `swapthp` (T-081). Then
+   work. `linux/boot/nat.c` makes a masquerade and a redirect rule for IPv4
+   and for IPv6, and a connection goes through the redirect (T-097).
+   `linux/boot/segbase.c` compares `arch_prctl()` for `%fs` and `%gs` with
+   the answers of an x86 kernel (T-193). A second virtio disk is a swap device for `swapthp` (T-081). Then
    `/init` prints `PODOS-BOOT-OK` and powers off. A failed check prints the
    whole console. A
    UML target runs as a process with a list of its own (`/checks`: no
@@ -1082,7 +1086,8 @@ bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
 | `host.config` | `pvm-host`, `native-*` | what a host kernel has on every architecture: modules, KVM-host needs, cgroups, namespaces, `/proc/config.gz`, the VPS boot drivers (e1000, e1000e, ahci, sd_mod, nvme), overlay, fuse, vsock, virtiofs and erofs built in, the built-in tuning |
 | `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules, ata_piix and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
-| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest: IPv4 and IPv6 rules of xtables on nf_tables and the legacy tables, `ipset`, policy routing, macvlan, ipvlan, vxlan, HTB, TBF and BPF on `clsact` |
+| `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest: IPv4 and IPv6 rules of xtables on nf_tables and the legacy tables, `ipset`, policy routing, macvlan, ipvlan, vxlan, HTB, TBF and BPF on `clsact`, IPVS, XFRM with ESP, `nf_tables` for a bridge and for a device, AF_XDP and netkit |
+| `programs.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml`, `uml-smp*` | what else the programs of a consumer need (T-190): Btrfs, device mapper (crypt, snapshot, thin, verity), nbd, fs-verity, CUSE, the AF_ALG sockets, `kcmp()`, task accounting |
 | `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, `userfaultfd` and `CHECKPOINT_RESTORE` for CRIU, `inotify`, loop devices, high-resolution timers, 9p over vsock, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
