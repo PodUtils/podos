@@ -26,7 +26,7 @@
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
-// "forksig S" (forksig.c), "uffd" or "xt6" (feat.c),
+// "forksig S" (forksig.c), "uffd" or "xt6" (feat.c), "nat" (nat.c), "segbase" (segbase.c),
 // "vecnet IF PEER" (the vector driver: vecnet.c),
 // "sigload DEV" (writes until the host sends a signal: sigload.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
@@ -156,7 +156,6 @@ static int has_fs(const char *want)
 	return found;
 }
 
-
 static int has_drv(const char *want)
 {
 	char path[160];
@@ -203,7 +202,6 @@ static int host_check(void)
 	}
 	return bad ? -1 : 1;
 }
-
 
 // With /need-pci: 1 when /sys/bus/pci/devices lists no virtio device.
 static int pci_check(void)
@@ -354,12 +352,22 @@ static int reboot_check(const char *dir)
 	return 1;
 }
 
+// The checks with no argument: the line of the list, and what it runs.
+static const struct {
+	const char *name;
+	int (*check)(void);
+} plain[] = {
+	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check},
+	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {NULL, NULL},
+};
+
 // Run the checks of the list file path; -1 when there is no such file.
 static int list_check(const char *path)
 {
 	char line[320], a[256], b[64], c[64];
 	FILE *f = fopen(path, "r");
-	int bad = 0, ms;
+	int bad = 0, ms, i;
 	long pages;
 
 	if (!f)
@@ -368,7 +376,11 @@ static int list_check(const char *path)
 		int ok = 1;
 
 		b[0] = 0;
-		if (sscanf(line, "fs %255s", a) == 1)
+		for (i = 0; plain[i].name && strcmp(line, plain[i].name) != 0; i++)
+			;
+		if (plain[i].name)
+			ok = !plain[i].check();
+		else if (sscanf(line, "fs %255s", a) == 1)
 			ok = has_fs(a);
 		else if (sscanf(line, "path %255s", a) == 1)
 			ok = exists(a);
@@ -384,8 +396,6 @@ static int list_check(const char *path)
 			ok = ms > 0 && cpu_check(ms);
 		else if (sscanf(line, "bench %d", &ms) == 1)
 			ok = !bench_run(ms > 0 ? ms : 1);
-		else if (strncmp(line, "vdso", 4) == 0)
-			ok = !vdso_check();
 		else if (sscanf(line, "maplimit %ld %d", &pages, &ms) == 2)
 			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
@@ -394,26 +404,14 @@ static int list_check(const char *path)
 			ok = !freerep_check(pages, a, ms);
 		else if (sscanf(line, "hostvdso %d", &ms) == 1)
 			ok = !hostvdso_check(ms);
-		else if (strncmp(line, "sigbus", 6) == 0)
-			ok = !sigbus_check();
-		else if (strncmp(line, "nxjump", 6) == 0)
-			ok = !nxjump_check();
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
 			ok = !pgtables_check(ms);
 		else if (sscanf(line, "badexec %d", &ms) == 1)
 			ok = ms > 0 && !badexec_check(ms);
-		else if (strcmp(line, "fusemap\n") == 0)
-			ok = !fusemap_check();
-		else if (strncmp(line, "thpsplit", 8) == 0)
-			ok = !thpsplit_check();
 		else if (sscanf(line, "swapthp %255s %ld %d", a, &pages, &ms) == 3)
 			ok = !swapthp_check(a, pages, ms);
 		else if (sscanf(line, "forkburst %ld %d", &pages, &ms) == 2)
 			ok = !forkburst_check(pages, ms);
-		else if (strncmp(line, "uffd", 4) == 0)
-			ok = !uffd_check();
-		else if (strncmp(line, "xt6", 3) == 0)
-			ok = !xt6_check();
 		else if (sscanf(line, "sigload %255s", a) == 1)
 			ok = !sigload_check(a);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
@@ -458,6 +456,8 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
+	if (argc > 1 && strcmp(argv[1], "-gsbase") == 0)
+		return segbase_exec();
 	init_argv = argv;
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);

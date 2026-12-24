@@ -1,0 +1,71 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: x86_64: private memory in folios of 16 to 64 KiB by default
+
+The first write to a private page is a host signal to the stub, a hand-off to
+the kernel, one host mmap() and the way back: about 9 us in seccomp mode, and
+250 us in ptrace mode on a host with a slow ptrace(). The cost does not depend
+on the size of the mapping. A huge page of 2 MiB (patch 0030) needs a range of
+that size: the heap of a small program, a stack and a .bss do not have one, and
+took one fault for each 4 KiB.
+
+Linux has folios between the two sizes, and patch 0030 maps them: set_ptes()
+marks up to 16 entries whose pages are next to each other, and the sync makes
+one host mmap() of them. But all sizes below the PMD are off by default. Now 16,
+32 and 64 KiB follow transparent_hugepage/enabled on UML, as the size of the
+PMD does. thp_anon= on the kernel command line and
+/sys/kernel/mm/transparent_hugepage/hugepages-*kB/enabled still set each size,
+and transparent_hugepage=never turns all off. When there is no free folio of a
+size, the fault takes a smaller one: no reclaim and no compaction.
+
+Measured on a Google Colab runtime (8 vCPUs, quiet), kernels in turns, the
+median of 8 to 12 boots:
+  first write to a page, 1 MiB range:  uml-smp 9.38 -> 1.65 us
+                                       uml     255 -> 17.9 us
+  uml-smp ncpus=2, make -j2 of Lua:    5.53 -> 4.93 s
+  uml-smp, a Lua script that fills and sorts a table: 752 -> 672 ms
+fork, fork and exec, a file tree walk, tar and sqlite do not change beyond the
+noise of that host.
+
+Origin: podos, T-070 and T-071 (GitHub #41, item 7).
+---
+diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
+--- a/arch/um/include/asm/pgtable.h
++++ b/arch/um/include/asm/pgtable.h
+@@ -273,6 +273,13 @@ static inline int pmd_trans_huge(pmd_t pmd)
+ 	return !!(pmd_val(pmd) & _PAGE_PSE);
+ }
+ 
++/*
++ * A fault costs two host signals and one host mmap(), whatever it maps. So
++ * private memory comes in folios of 16, 32 and 64 KiB too: one fault and one
++ * host mapping for up to 16 pages.
++ */
++#define ARCH_ANON_ORDERS	(BIT(2) | BIT(3) | BIT(4))
++
+ static inline int has_transparent_hugepage(void)
+ {
+ 	return 1;
+diff --git a/mm/huge_memory.c b/mm/huge_memory.c
+--- a/mm/huge_memory.c
++++ b/mm/huge_memory.c
+@@ -92,6 +92,11 @@ unsigned long huge_anon_orders_madvise __read_mostly;
+ unsigned long huge_anon_orders_inherit __read_mostly;
+ static bool anon_orders_configured __initdata;
+ 
++/* Sizes below the PMD that follow transparent_hugepage/enabled by default */
++#ifndef ARCH_ANON_ORDERS
++#define ARCH_ANON_ORDERS	0
++#endif
++
+ static inline bool file_thp_enabled(const struct vm_area_struct *vma)
+ {
+ 	struct inode *inode;
+@@ -983,7 +988,7 @@ static int __init hugepage_init_sysfs(struct kobject **hugepage_kobj)
+ 	 * constant so we have to do this here.
+ 	 */
+ 	if (!anon_orders_configured)
+-		huge_anon_orders_inherit = BIT(PMD_ORDER);
++		huge_anon_orders_inherit = BIT(PMD_ORDER) | ARCH_ANON_ORDERS;
+ 
+ 	*hugepage_kobj = kobject_create_and_add("transparent_hugepage", mm_kobj);
+ 	if (unlikely(!*hugepage_kobj)) {

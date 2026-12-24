@@ -48,7 +48,7 @@ guest_work "$work/ref" $qa "$work/host/bin/qemu-img" >"$work/ref.out" || true
 for mode in interpret jit; do
 	flag=--jit
 	[ "$mode" = interpret ] && flag=--interpret
-	rm -rf "$work/run" && mkdir "$work/run"
+	rm -rf "${work:?}/run" && mkdir "$work/run"
 	# shellcheck disable=SC2086 # $qa is empty or one path
 	guest_work "$work/run" $qa "$work/bin/r64m" --quiet "$flag" "$work/guest/bin/qemu-img" >"$work/$mode.out" || true
 	guest_compare "r64m ($mode)" "$work/ref.out" "$work/$mode.out"

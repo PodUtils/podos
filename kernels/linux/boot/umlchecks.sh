@@ -19,13 +19,17 @@ uml_checks() {
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \
+		"file /sys/kernel/mm/transparent_hugepage/hugepages-16kB/enabled [inherit]" \
+		"file /sys/kernel/mm/transparent_hugepage/hugepages-32kB/enabled [inherit]" \
+		"file /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled [inherit]" \
 		>>"$dir/root/checks"
 	# The kernel must take each word of the UML command line that it uses,
 	# not give it to init as an argument or a variable (T-076).
 	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
-	# userfaultfd (T-083), the IPv6 rules of Docker (T-097): feat.c. Memory
-	# that was given back is gone (T-169): refill.c, refill_upper.c.
-	printf '%s\n' "uffd" "xt6" "refill 20" "upper 5" "low 5" >>"$dir/root/checks"
+	# userfaultfd (T-083), the IPv6 rules of Docker (T-097): feat.c, nat.c.
+	# The base of %gs as on a native kernel: segbase.c. Memory that was
+	# given back is gone (T-169): refill.c, refill_upper.c.
+	printf '%s\n' "uffd" "xt6" "nat" "segbase" "refill 20" "upper 5" "low 5" >>"$dir/root/checks"
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).

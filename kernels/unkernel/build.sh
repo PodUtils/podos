@@ -271,7 +271,7 @@ step_dist() {
 		echo "unkernel $UNKERNEL_COMMIT"
 		echo "podos patches:"
 		(cd "$here" && sha256sum patches/unkernel/*.patch patches/linux/*.patch fragments/*.config)
-		clang --version | head -1
+		clang --version | sed -n 1p
 		zig version
 		node --version
 	} >"$out/BUILDINFO.txt" 2>/dev/null

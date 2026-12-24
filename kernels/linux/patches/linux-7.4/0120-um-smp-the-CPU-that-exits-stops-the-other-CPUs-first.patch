@@ -1,0 +1,232 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: smp: the CPU that exits stops the other CPUs first
+
+A power-off, a reboot and the end of a power-off that takes too long kill the
+stub of each guest process. The other CPUs went on. One that ran init lost its
+stub, gave init a SIGSEGV, and panicked:
+
+  CPU 0, machine_power_off()            CPU 1, runs init
+  kills all stubs
+                                        the stub is gone: init gets SIGSEGV
+                                        panic("Attempted to kill init!")
+  os_exit(): os_info(), a write to      smp_send_stop()
+  stderr, holds the lock of stderr
+  the stop IPI: pause() for ever
+                                        uml_abort(): fflush(NULL) waits for
+                                        the lock of stderr for ever
+
+Then only SIGKILL ends UML. When CPU 0 does not hold that lock, UML ends with
+SIGABRT and not with 0, or goes down before the panic: that is the usual case.
+
+- kill_off_processes() stops the other CPUs first. As on x86, smp_send_stop()
+  waits until they stand, at most 1 s. A CPU takes the IPI only with interrupts
+  on, so one that stands holds no lock that is taken with interrupts off.
+- After that no lock may be taken that a stopped CPU can hold. So interrupts
+  go off before the stop and stay off up to the exit (a softirq takes such locks), and the walk over the
+  tasks, which takes the lock of each task, runs only when the list of the stubs
+  was locked. That list has each stub. os_exit() turned interrupts on to let
+  signals run before the exec; but a signal of UML that came then is only a bit
+  in a variable, which does not live over the exec. os_kill_ptraced_process()
+  turned them on too: it now restores what it found.
+- uml_abort() does not wait for the lock of a stream.
+
+Origin: podos, T-161. Linux 7.4 has this fault.
+
+Reproducer: exit_boots in kernels/linux/boot/umlsig.sh (slowerr.py): init makes
+system calls on CPU 1 and nobody reads stderr for 3 s after SIGTERM. Without
+this patch each boot ended with SIGABRT or not at all.
+---
+ arch/um/include/shared/skas/skas.h |  2 +-
+ arch/um/kernel/reboot.c            | 21 +++++++++++++++++++--
+ arch/um/kernel/skas/mmu.c          |  8 +++++---
+ arch/um/kernel/smp.c               | 14 +++++++++++++-
+ arch/um/os-Linux/main.c            |  7 +++----
+ arch/um/os-Linux/process.c         |  6 ++++--
+ arch/um/os-Linux/util.c            |  9 ++++++++-
+ 7 files changed, 53 insertions(+), 14 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
+--- a/arch/um/include/shared/skas/skas.h
++++ b/arch/um/include/shared/skas/skas.h
+@@ -19,6 +19,6 @@ extern void um_tlb_stub_enter(struct mm_id *mm_id);
+ extern void um_tlb_stub_exit(struct mm_id *mm_id);
+ void initial_jmpbuf_lock(void);
+ void initial_jmpbuf_unlock(void);
+-void kill_off_stubs(void);
++int kill_off_stubs(void);
+ 
+ #endif
+diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
+--- a/arch/um/kernel/reboot.c
++++ b/arch/um/kernel/reboot.c
+@@ -10,6 +10,7 @@
+ #include <linux/slab.h>
+ #include <linux/oom.h>
+ #include <linux/reboot.h>
++#include <linux/smp.h>
+ #include <linux/notifier.h>
+ #include <linux/syscalls.h>
+ #include <linux/interrupt.h>
+@@ -27,8 +28,24 @@ static void kill_off_processes(void)
+ 	struct task_struct *p;
+ 	int pid;
+ 
+-	/* each stub, the stubs without a task too; their pids become -1 */
+-	kill_off_stubs();
++	/*
++	 * First stop the other CPUs. Else a CPU that runs a guest process loses
++	 * its stub, and the process gets SIGSEGV. If it is init, that CPU panics
++	 * and stops this one in the middle of the exit, with a lock of the C
++	 * library held: then nothing ends UML.
++	 * Interrupts go off before it and stay off to the exit: a CPU that stands
++	 * can hold a lock that a softirq of this one wants.
++	 */
++	local_irq_disable();
++	smp_send_stop();
++
++	/*
++	 * Each stub, the stubs without a task too; their pids become -1. The
++	 * walk below takes the lock of each task, which a CPU that stands can
++	 * hold: it is only for the case that the list of the stubs was locked.
++	 */
++	if (kill_off_stubs())
++		return;
+ 
+ 	read_lock(&tasklist_lock);
+ 	for_each_process(p) {
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -85,9 +85,10 @@ static bool stub_pool_get(struct mm_id *id, struct list_head *list)
+  *
+  * This also runs on the exit paths in a host signal handler, which can
+  * interrupt a holder of mm_list_lock on this thread: a bounded trylock,
+- * and the stub data pages are not freed (the process image goes).
++ * and the stub data pages are not freed (the process image goes). It returns
++ * 0 when it did not get the lock.
+  */
+-void kill_off_stubs(void)
++int kill_off_stubs(void)
+ {
+ 	struct mm_context *ctx;
+ 	unsigned long flags;
+@@ -95,7 +96,7 @@ void kill_off_stubs(void)
+ 
+ 	while (!spin_trylock_irqsave(&mm_list_lock, flags)) {
+ 		if (++tries > 100000)
+-			return;
++			return 0;
+ 		cpu_relax();
+ 	}
+ 	list_for_each_entry(ctx, &mm_list, list) {
+@@ -118,6 +119,7 @@ void kill_off_stubs(void)
+ 
+ 	while (n)
+ 		os_kill_ptraced_process(pids[--n], 1);
++	return 1;
+ }
+ 
+ /* Called with mm_list_lock held */
+diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
+--- a/arch/um/kernel/smp.c
++++ b/arch/um/kernel/smp.c
+@@ -14,6 +14,7 @@
+ #include <linux/processor.h>
+ #include <linux/threads.h>
+ #include <linux/cpu.h>
++#include <linux/delay.h>
+ #include <linux/hardirq.h>
+ #include <linux/smp.h>
+ #include <linux/smp-internal.h>
+@@ -48,15 +49,26 @@ void arch_send_call_function_ipi_mask(const struct cpumask *mask)
+ 		os_send_ipi(cpu, UML_IPI_CALL);
+ }
+ 
++/*
++ * Stop the other CPUs and wait until they stand, at most 1 s, as x86 does. A
++ * CPU with interrupts off takes the IPI when they go on again, so a CPU that
++ * stands holds no lock that is taken with interrupts off. It can hold any
++ * other lock: the caller must take none after this. Interrupts are off
++ * here, so that two CPUs that stop each other do not both stand.
++ */
+ void smp_send_stop(void)
+ {
+-	int cpu, me = smp_processor_id();
++	int cpu, me, tries = 0;
+ 
++	guard(irqsave)();
++	me = smp_processor_id();
+ 	for_each_online_cpu(cpu) {
+ 		if (cpu == me)
+ 			continue;
+ 		os_send_ipi(cpu, UML_IPI_STOP);
+ 	}
++	while (num_online_cpus() > 1 && tries++ < 10000)
++		udelay(100);
+ }
+ 
+ static void ipi_handler(int vector, struct uml_pt_regs *regs)
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -353,11 +353,10 @@ void os_exit(bool reboot)
+ 		os_warn("deactivate_all_fds failed, errno = %d\n", -err);
+ 
+ 	/*
+-	 * Let any pending signals fire now.  This ensures
+-	 * that they won't be delivered after the exec, when
+-	 * they are definitely not expected.
++	 * Interrupts stay off (kill_off_processes()): a signal that came is only
++	 * a bit in signals_pending, and does not live over the exec.
+ 	 */
+-	unblock_signals();
++	block_signals();
+ 
+ 	os_info("\n");
+ 	if (reboot)
+diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
+--- a/arch/um/os-Linux/process.c
++++ b/arch/um/os-Linux/process.c
+@@ -52,11 +52,13 @@ void os_kill_process(int pid, int reap_child)
+ 
+ void os_kill_ptraced_process(int pid, int reap_child)
+ {
++	int enabled;
++
+ 	if (pid <= 0)
+ 		return;
+ 
+ 	/* Block signals until child is reaped */
+-	block_signals();
++	enabled = um_set_signals(0);
+ 
+ 	kill(pid, SIGKILL);
+ 	ptrace(PTRACE_KILL, pid);
+@@ -64,7 +66,7 @@ void os_kill_ptraced_process(int pid, int reap_child)
+ 	if (reap_child)
+ 		CATCH_EINTR(waitpid(pid, NULL, __WALL));
+ 
+-	unblock_signals();
++	um_set_signals(enabled);
+ }
+ 
+ pid_t os_reap_child(void)
+diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
+--- a/arch/um/os-Linux/util.c
++++ b/arch/um/os-Linux/util.c
+@@ -86,7 +86,14 @@ static inline void __attribute__ ((noreturn)) uml_abort(void)
+ {
+ 	sigset_t sig;
+ 
+-	fflush(NULL);
++	/*
++	 * Not fflush(NULL): a CPU that stands can hold the lock of a stream,
++	 * and this one would wait for it for ever.
++	 */
++	if (!ftrylockfile(stdout)) {
++		fflush_unlocked(stdout);
++		funlockfile(stdout);
++	}
+ 
+ 	if (!sigemptyset(&sig) && !sigaddset(&sig, SIGABRT))
+ 		sigprocmask(SIG_UNBLOCK, &sig, 0);

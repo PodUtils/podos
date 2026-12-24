@@ -95,7 +95,7 @@ flags="${flags//$cargo_home/CARGO_HOME}; SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 	(cd "$here" && sha256sum pin.env build.sh)
 	echo "Cargo.lock $(sha256sum <"$src/Cargo.lock" | cut -d' ' -f1)"
 	rustc "+$R64M_RUST" --version
-	"$llvm/bin/ld.lld" --version | head -1
+	"$llvm/bin/ld.lld" --version | sed -n 1p
 } >"$out/BUILDINFO.txt"
 (cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 log "artifacts in $out"

@@ -170,7 +170,7 @@ distro_hint "$tmp" "$name" "$id" "$bin" "$KW_DISTRO_OUT/$name.boot" "$mzblocks" 
 # The file capabilities and the other extended attributes of the root are in the
 # image: a file without its own would only fail in the hands of a user.
 while read -r f; do
-	"$bin/dump.erofs" --path="$f" "$tmp" | grep -q 'Xattr size: [1-9]' || die "$f has lost its extended attributes"
+	grep -q 'Xattr size: [1-9]' < <("$bin/dump.erofs" --path="$f" "$tmp") || die "$f has lost its extended attributes"
 done < <(python3 -I -c 'import sys, tarfile
 for m in tarfile.open(sys.argv[1]):
     if m.isreg() and any(k.startswith("SCHILY.xattr.") for k in m.pax_headers): print(m.name.removeprefix("."))' "$tar")

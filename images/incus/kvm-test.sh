@@ -57,7 +57,7 @@ sif /usr/local/sbin/podos-incus-test mode 0100755
 write $dir/unit $unit
 symlink /etc/systemd/system/multi-user.target.wants/podos-incus-test.service $unit
 EOF
-debugfs -R "stat /usr/local/sbin/podos-incus-test" "$disk" 2>/dev/null | grep -q 'Mode:  0755' ||
+grep -q 'Mode:  0755' < <(debugfs -R "stat /usr/local/sbin/podos-incus-test" "$disk" 2>/dev/null) ||
 	die "cannot write the test into $disk"
 rc=0
 # shellcheck disable=SC2086
