@@ -373,10 +373,20 @@ static int hugezap_check(int secs)
 }
 
 #define SHMEM "/sys/kernel/mm/transparent_hugepage/shmem_enabled"
-static int set_shmem(const char *how)
+// Huge pages in shared memory: how ("never", "force"), or NULL for what it was at
+// the first call. 0: it is so.
+int shmem_huge(const char *how)
 {
-	int f = open(SHMEM, O_WRONLY), r = f < 0 || write(f, how, strlen(how)) < 0;
+	static char was[16];
+	char line[128] = "", *p;
+	int f = open(SHMEM, O_RDWR), r;
 
+	if (f < 0)
+		return 1;
+	if (!was[0] && read(f, line, sizeof(line) - 1) > 0 && (p = strchr(line, '[')))
+		sscanf(p + 1, "%15[a-z_]", was);
+	how = how ? how : was;
+	r = write(f, how, strlen(how)) < 0;
 	close(f);
 	return r;
 }
@@ -415,12 +425,12 @@ static int remote_check(void)
 		int go[2], up[2], ok;
 
 		fd = memfd_create("remote", 0);
-		if (set_shmem("force") || pipe(go) || pipe(up) || ftruncate(fd, HUGE))
+		if (shmem_huge("force") || pipe(go) || pipe(up) || ftruncate(fd, HUGE))
 			break;
 		if (!(k = fork()))
 			_exit(sleeper(at, go[0], up[1]));
 		close(up[1]);
-		ok = read(up[0], &c, 1) == 1 && huge_mapped() > before && !set_shmem("never");
+		ok = read(up[0], &c, 1) == 1 && huge_mapped() > before && !shmem_huge("never");
 		usleep(20000);	// the other programs get its CPU
 		ok = ok && !fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, HUGE);
 		ok = ok && process_vm_readv(k, &here, 1, &there, 1, 0) == 1;
@@ -431,7 +441,7 @@ static int remote_check(void)
 	}
 	for (int i = 0; i < cpus && i < 64; i++)
 		kill(busy[i], SIGKILL), waitpid(busy[i], &st, 0);
-	set_shmem("always");
+	shmem_huge(NULL);
 	munmap(area, 2 * HUGE);
 	printf("podos-boot: remote: %d rounds, the program saw freed memory in %d\n", ran, shown);
 	if (ran < 10 || shown) {
