@@ -11,14 +11,14 @@ one CPU to the other, two times for each call.
 
 Put them into one line, and what is seldom used in front of it.
 ---
- arch/um/include/shared/skas/stub-data.h | 51 +++++++++++++++++----------------
- 1 file changed, 26 insertions(+), 25 deletions(-)
+ arch/um/include/shared/skas/stub-data.h | 53 +++++++++++++++++----------------
+ 1 file changed, 28 insertions(+), 25 deletions(-)
 
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index 66787b3..5286dff 100644
+index 66787b3..704c01e 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
-@@ -109,16 +109,16 @@ struct stub_data {
+@@ -109,16 +109,18 @@ struct stub_data {
  	struct {
  		long nr, arg[6], ret;
  	} host;
@@ -26,6 +26,8 @@ index 66787b3..5286dff 100644
 +	long thread;
 +	/* the host's __vdso_clock_gettime in this stub (0: none); the guest vDSO calls it */
 +	unsigned long host_clock_gettime;
++	/* the stub moved its host vDSO above the guest addresses */
++	unsigned int host_vdso_moved;
  
 -	/* data shared with signal handler (only used in seccomp mode) */
 -	short restart_wait;
@@ -43,7 +45,7 @@ index 66787b3..5286dff 100644
  	 * The hand-off on futex: each side spins up to spin iterations for
  	 * the other before it sleeps in FUTEX_WAIT, and says so in its
  	 * *_sleeping word; the other side calls FUTEX_WAKE only then. With
-@@ -126,8 +126,18 @@ struct stub_data {
+@@ -126,8 +128,18 @@ struct stub_data {
  	 * the other's word; store the word, then FUTEX_WAIT compares the
  	 * state), a wake is never lost.
  	 */
@@ -63,7 +65,7 @@ index 66787b3..5286dff 100644
  	/* STUB_KICK_SIGNAL is on its way: not a second one */
  	unsigned int kicked;
  	/*
-@@ -135,24 +145,15 @@ struct stub_data {
+@@ -135,24 +147,15 @@ struct stub_data {
  	 * made yet. No other slot goes on until the stub clears it.
  	 */
  	unsigned int batch;
