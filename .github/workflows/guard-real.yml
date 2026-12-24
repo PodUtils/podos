@@ -5,7 +5,7 @@ name: guard-real
 on:
   push:
     branches: ["wip/inproc-mem*"]
-    paths: [".github/workflows/guard-real.yml"]
+    paths: [".github/workflows/guard-real.yml", "kernels/linux/patches/linux-7.3.7/inproc/**"]
 permissions:
   contents: read
   actions: read
