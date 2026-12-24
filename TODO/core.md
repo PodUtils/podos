@@ -8631,3 +8631,38 @@ filter in its stub, and the stub keeps the memory file open. The boot check of
 ```sh
 kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the kernel ends with one line
 ```
+
+# T-161: uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end
+
+**Source:** `kernels.yml` run 51548548171, job `linux (uml-smp)`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+On a runner of GitHub (`ncpus=2 seccomp=on`) the check of T-113 gave `25 SIGINT:
+ok`, `24 SIGTERM: ok` and `1 SIGTERM: did not end in 30 s`. The other 49 kept the
+last write. `uml` passed 50 of 50 in the same run. A release build stops at it by
+chance.
+
+## Premise
+
+Not known: whether the guest stands still, or is slow. The log of the run does
+not have the console of the boot that failed: `power_off_boots()` keeps it in the
+work directory only.
+
+## Approach
+
+1. Print the last lines of the console, and the state and the stack of the
+   threads of the kernel, for a boot that does not end.
+2. Repeat the check some hundred times on a normal Linux host with 4 CPUs, and
+   find the cause.
+
+## Prove
+
+```sh
+UML_POWEROFFS=500 kernels/linux/build.sh uml-smp boot   # each power-off ends
+```
