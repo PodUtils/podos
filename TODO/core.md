@@ -7919,7 +7919,7 @@ kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/li
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7944,6 +7944,12 @@ patch.
 3. Run a `gre` pair in a network namespace, with a packet whose key is wrong.
 4. Run each check on a kernel without patch `0011`, and keep those that fail
    there.
+
+Done on 2026-12-24: step 1 and step 2, as `vecnet` (`boot/vecnet.c`). It fails
+on a kernel without part 5 of `0011` (14 of 14 boots). It also found a fault
+that was not known: `bess` with `src=` could go up one time only (part 6).
+Not done: step 3. The TX timer, the lock in a freed queue, and the packet with
+a bad header still have no check that fails without their fix.
 
 ## Prove
 

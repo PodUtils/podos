@@ -30,15 +30,23 @@ Linux 7.4 has the fixes of the patches 0010 and 0011 that podos had for
    exhausted after napi rescheduled" (seen one time in a boot check of
    uml). Complete the poll only when budget is left.
 
+6. A bess device with src= could go up one time only. bind() makes a file for
+   the socket, and nothing removes it: after a down, and after a reboot of the
+   guest, the next bind() fails with EADDRINUSE ("unix_open : could not bind
+   socket err=98"), and the device stays down. Remove a socket that is there
+   before the bind(). A file that is no socket stays.
+
 Origin: podos. Parts 1 and 2 are the part of patch 0011 for 7.3.7 that
 mainline does not have.
 
-Reproducer: kernels/linux/build.sh uml-smp boot must pass (bess and tap
-move packets). Parts 1 to 4 were found by reading;
-no run showed them.
+Reproducer: kernels/linux/build.sh uml-smp boot. The "vecnet" check
+(kernels/linux/boot/vecnet.c) fails without part 6 (7 of 7 boots), and
+check.sh fails on the line of part 5 (14 of 14 boots without it). Parts 1 to 4
+were found by reading; no run showed them.
 ---
  arch/um/drivers/vector_kern.c | 17 ++++++++++++-----
- 1 file changed, 12 insertions(+), 5 deletions(-)
+ arch/um/drivers/vector_user.c | 10 ++++++++++
+ 2 files changed, 22 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 index 021f147..0d83c4a 100644
@@ -103,3 +111,35 @@ index 021f147..0d83c4a 100644
  		napi_complete_done(napi, work_done);
  	return work_done;
  }
+diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
+index 3bee634..7438389 100644
+--- a/arch/um/drivers/vector_user.c
++++ b/arch/um/drivers/vector_user.c
+@@ -362,6 +362,14 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 		goto unix_cleanup;
+ 	}
+ 	if (local_addr != NULL) {
++		struct stat st;
++
++		/*
++		 * The socket of the last time that this device was up, or of
++		 * the boot before a reboot: nothing removes it.
++		 */
++		if (lstat(local_addr->sun_path, &st) == 0 && S_ISSOCK(st.st_mode))
++			unlink(local_addr->sun_path);
+ 		if (bind(fd, (struct sockaddr *) local_addr, sizeof(struct sockaddr_un))) {
+ 			printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
+ 			goto unix_cleanup;
+@@ -379,10 +387,12 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 	result->tx_fd = fd;
+ 	result->remote_addr_size = sizeof(struct sockaddr_un);
+ 	result->remote_addr = remote_addr;
++	kfree(local_addr);
+ 	return result;
+ unix_cleanup:
+ 	if (fd >= 0)
+ 		os_close_file(fd);
++	kfree(local_addr);
+ 	kfree(remote_addr);
+ 	kfree(result);
+ 	return NULL;

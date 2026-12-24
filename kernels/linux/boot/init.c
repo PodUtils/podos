@@ -23,7 +23,7 @@
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
-// "sigload DEV" (writes until the host sends a signal: sigload.c),
+// "vecnet IF PEER" (the vector driver: vecnet.c), "sigload DEV" (writes until the host sends a signal: sigload.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
@@ -69,6 +69,7 @@ int nxjump_check(void);
 int pgtables_check(int n);
 int badexec_check(int ms);
 int sigload_check(const char *dev);
+int vecnet_check(const char *ifname, const char *peer);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -366,6 +367,8 @@ static int list_check(void)
 			ok = file_has(a, b);
 		else if (sscanf(line, "net %255s %63s %63s", a, b, c) == 3)
 			ok = !net_check(a, b, c);
+		else if (sscanf(line, "vecnet %255s %63s", a, b) == 2)
+			ok = !vecnet_check(a, b);
 		else if (sscanf(line, "cpu %d", &ms) == 1)
 			ok = ms > 0 && cpu_check(ms);
 		else if (sscanf(line, "bench %d", &ms) == 1)

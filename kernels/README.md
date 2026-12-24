@@ -728,6 +728,10 @@ freed a packet with a bad header two times and read an IPv4 header of
 `gre` and `l2tpv3` as data, and `ethtool -S` on an interface that is down
 took a lock in freed memory.
 
+It also lets a `bess` interface with `src=` go up again. Before, the socket file
+of the first time stayed, and the guest had no network after `ip link set vec0
+down` and `up`. With an older kernel, remove the `src=` file on the host first.
+
 A `bess` peer that gives the guest a network: `slirp4netns` with
 `--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It
 makes the socket; start the kernel after the socket exists.

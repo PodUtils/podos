@@ -117,7 +117,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -126,7 +126,7 @@ uml*)
 	mkdir -p "$dir/reboot"
 	echo "reboot $dir/reboot" >"$dir/root/checks"
 	printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" \
-		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" \
+		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "vecnet vec0 10.53.0.1" "cpu 300" \
 		"file /sys/module/zswap/parameters/enabled Y" \
 		"file /sys/module/zswap/parameters/compressor zstd" \
 		"file /sys/module/zswap/parameters/shrinker_enabled Y" \
@@ -362,6 +362,12 @@ fi
 # pgtables (nxjump.c) makes the kernel report each count below zero.
 if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/console.log")"; then
 	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
+	exit 1
+fi
+# A poll of the vector driver that used its whole budget is not complete
+# (patch 0011; the burst of vecnet.c).
+if [ -n "$mode_line" ] && grep -aq 'Budget exhausted after napi rescheduled' "$dir/console.log"; then
+	echo "boot check $target: fail: the vector driver completes a poll that used its whole budget" >&2
 	exit 1
 fi
 # The self test of patch 0051: a wrong fixup panics, no line means no test.
