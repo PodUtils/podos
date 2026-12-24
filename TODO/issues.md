@@ -58,8 +58,13 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | open | T-088, T-091 |
 | #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | open | T-098 |
 | #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | open | T-099 |
+| #68 | report | uml-inproc: a program in a time namespace could read the clock from a freed page of the guest (cured in vm-20261218-b15ffec) | closed (`vm-20261218-b15ffec`) | T-100 |
+| #69 | report | uml-inproc: the guest ends itself when a host thread of a guest CPU goes away in a burst of short-lived threaded programs, with memory free | open | T-095 |
+| #76 | report | vm: what a launcher must still set from outside: Docker at -10 with no start limit, ip_forward before Docker, noreboot for uml-smp, the size of mem= | open | T-094, T-097 |
+| #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | open | T-095, T-102 |
 
-#49 to #62 are pull requests: #49 (T-090), #51 (the clock check of the
+#49 to #62, #70, #71 and #81 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),
 #56 and #60 (T-071), #57 (T-072, T-073), #58 (T-086) and #62 (T-072) are
-merged; #50 (T-085) is closed and not merged.
+merged; #50 (T-085) is closed and not merged. #70, #81
+and #71 are open: podos takes their work into `main`.
