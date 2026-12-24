@@ -15,7 +15,11 @@ import pwd
 import subprocess
 import sys
 
-active = subprocess.run(["ps", "-C", "conmon,dockerd", "-o", "uid=,comm="], capture_output=True, text=True).stdout
+found = subprocess.run(["ps", "-C", "conmon,dockerd", "-o", "uid=,comm="], capture_output=True, text=True)
+# 1 and no output: no such process. Anything else is a fault, not an empty list.
+if found.returncode != 0 and (found.returncode != 1 or found.stdout or found.stderr):
+    sys.exit(f"guest-ports: ps: exit {found.returncode}: {found.stderr.strip()}")
+active = found.stdout
 ports = []
 for owner, process in sorted({tuple(line.split()) for line in active.splitlines()}):
     uid = int(owner)

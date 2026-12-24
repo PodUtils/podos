@@ -3,17 +3,19 @@
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { parseArgs } from "node:util";
 import { join, resolve } from "node:path";
 import { Machine } from "../../lib/machine.mjs";
 import { promptClock } from "../../lib/prompt.mjs";
-import { checkInstalled } from "./feature.mjs";
+import { checkAppImages, checkInstalled } from "./feature.mjs";
 
-const args = process.argv.slice(2);
-const host = args[0] === "--host" ? args.splice(0, 2)[1] : "node";
-const [src, bundle, image, fixtures, feature, selection] = args;
-const base = feature === "--base";
-if (!["node", "chromium"].includes(host) || args.length !== (base ? 5 : 6))
-    throw Error("usage: layers.mjs [--host node|chromium] SDK KERNEL IMAGE.erofs TRIAL.ext4 {FEATURE.erofs SELECTION.erofs|--base}");
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    host: { type: "string", default: "node" }, base: { type: "boolean" }, measure: { type: "boolean" }, appimages: { type: "boolean" },
+} });
+const { host, base = false, appimages = false } = values;
+const [src, bundle, image, fixtures, feature, selection] = positionals;
+if (!["node", "chromium"].includes(host) || positionals.length !== (base ? 4 : 6) || (base && appimages))
+    throw Error("usage: layers.mjs [--host node|chromium] [--measure] SDK KERNEL IMAGE.erofs TRIAL.ext4 {--base|FEATURE.erofs SELECTION.erofs [--appimages]}");
 const machine = JSON.parse(readFileSync(image.replace(/\.erofs$/, ".json")));
 if (createHash("sha256").update(readFileSync(image)).digest("hex") !== machine.root.sha256)
     throw Error("the root image differs from its descriptor");
@@ -61,6 +63,18 @@ try {
         echo "d5f223d425daed95222ef77f16fa0b78b0be14506f193b9d2cf7a0d037052699  /tmp/arm.gz" | sha256sum -c --status
         cat /tmp/arm-time`);
     console.log(JSON.stringify({ host, base, readyMs, usedKiB: Number(mem), armGzip: gzip }));
+    if (values.measure) {
+        const warmTimes = await m.must(`set -eu
+            for i in {1..16}; do cat /mnt/trial/input; done >/tmp/long-input
+            for i in {1..3}; do
+                LC_ALL=C /mnt/trial/arm/usr/bin/time -f '%e %U %S %M' -o /tmp/long-time \
+                    /mnt/trial/arm/usr/bin/gzip -nc /tmp/long-input >/tmp/long.gz
+                echo "61efb22403ea800a52d0bdf89616bed403af45f5f497e0c25b8ba833f8b0593f  /tmp/long.gz" | sha256sum -c --status
+                cat /tmp/long-time
+            done
+            rm /tmp/long-input /tmp/long.gz`, { timeout: 120000 });
+        console.log(JSON.stringify({ host, base, armGzip16MiB: warmTimes.split("\n") }));
+    }
     if (base) {
         await m.must(`set -eu
             test ! -e /usr/bin/box64
@@ -78,5 +92,6 @@ try {
             test -z "$audit"
             apt-get check`);
         await checkInstalled(m);
+        if (appimages) await checkAppImages(m);
     }
 } finally { await guest.close(); }
