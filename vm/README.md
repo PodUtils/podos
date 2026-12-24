@@ -44,9 +44,6 @@ Never share the directory with the disk, the kernel, `uml_dir`, the file of
 * With `uml-smp` and `uml-inproc` each program in the machine, not only root, can
   take over the guest kernel. It then acts on the host as the user of the kernel.
   So run the kernel as a user who can reach nothing else that matters.
-* `uml-inproc` is still Linux 7.3.7. It ignores `hostfs.NAME=`, so the machine has
-  no seed, and root in it can mount each directory of the host. Use it here only
-  when `uml-inproc-linux --help` names `hostfs.<name>=`.
 
 `truncate -s 200G disk` on the host gives the machine more room at each moment.
 The host needs no `resize2fs`. A machine that runs looks at the size of the file
@@ -125,14 +122,18 @@ hosted notebooks (GitHub #76); podos has not measured them again.
 | 10 | `reboot` | start passt and the kernel again (`uml-inproc`) |
 | 0 | `reboot` | the same (`uml-smp` and `uml` with `noreboot`) |
 | 0 | `poweroff`, `halt` | stay off |
-| other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time |
+| 11 (`uml-inproc`) | none | the kernel of the guest has panicked: start it again, later each time |
+| 12 (`uml-inproc`) | none | a host process of the guest was lost, or its state was wrong. The last `um:` line on stderr says why. Start it again, later each time |
+| 1 | none | the kernel cannot start on this host, and the last line on stderr says why. Or a power-off for a host signal took more than 30 s |
+| other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time. `uml-inproc` ends itself with 137 when its first process did not end in 8 s |
 
 * Delete `rw/end`, `rw/alive`, `rw/tailnet-ip`, `rw/ssh-host-keys` and
   `rw/problems` before each start.
 * A machine hangs when `rw/alive` is older than two minutes and port 22 does not
   answer. One of the two alone can be a busy machine.
-* After `Kernel panic - not syncing` on the console, end the process: it can
-  stay (T-103).
+* After `Kernel panic - not syncing` on the console, end the process of `uml-smp`
+  and `uml`: it can stay (T-103). `uml-inproc` ends with 11, and the host ends its
+  other processes with the first one.
 * End what is left of the kernel program before the next start.
 * When `uml-inproc` gives memory back because others on the host take it, the
   console says `um-memory: the host has been short`.

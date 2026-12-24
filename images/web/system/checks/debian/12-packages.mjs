@@ -28,7 +28,19 @@ export default {
 		t.ok("cron.service is enabled and active", (await m.sh("systemctl is-enabled cron && systemctl is-active cron")).out === "enabled\nactive");
 		const pid = await m.must("systemctl show -P MainPID cron; readlink /proc/1/exe");
 		await m.must("systemctl daemon-reexec");
-		t.ok("daemon-reexec: the state is running and the service has the same process", (await m.sh("systemctl is-system-running --wait")).out === "running" && (await m.must("systemctl show -P MainPID cron; readlink /proc/1/exe")) === pid);
+		const state = await m.sh("systemctl is-system-running --wait"), later = await m.must("systemctl show -P MainPID cron; readlink /proc/1/exe");
+		t.ok("daemon-reexec: the state is running and the service has the same process", state.out === "running" && later === pid,
+			`${state.out} ${state.err}; ${pid} then ${later}; ${(await m.sh("systemctl --failed --no-legend --plain; tail -n 5 /run/podos/guest.log")).out}`);
+		// An update of systemd can come during the work of the day, which waits for its jobs.
+		await m.until("! systemctl is-active -q guest-maintenance.service", 120000);
+		await m.must(`printf '[Unit]\\nBefore=guest-maintenance.target\\n[Service]\\nType=oneshot\\nExecStart=sleep 6\\n[Install]\\nWantedBy=guest-maintenance.target\\n' >/etc/systemd/system/t-slow.service
+			systemctl enable t-slow.service; rm -f /var/lib/podos/maintained; systemctl start --no-block guest-maintenance.service
+			for i in $(seq 100); do systemctl is-active t-slow.service | grep -q activating && break; sleep 0.1; done; systemctl is-active t-slow.service | grep activating`);
+		await m.must("systemctl daemon-reexec");
+		await m.until("! systemctl is-active guest-maintenance.service | grep -q activating", 60000);
+		const day = await m.sh("systemctl show -P Result guest-maintenance.service; systemctl --failed --no-legend --plain; ls /var/lib/podos/maintained");
+		t.ok("daemon-reexec during the work of the day: it ends well, and no unit has failed", day.out === "success\n/var/lib/podos/maintained", `${day.out} ${day.err}; ${(await m.sh("tail -n 8 /run/podos/guest.log")).out}`);
+		await m.must("systemctl disable t-slow.service; rm /etc/systemd/system/t-slow.service; systemctl daemon-reload");
 		await m.powerOff();
 		const b = await m.again();
 		t.ok("the service starts at the next boot", (await b.booted()) === "running" && (await b.sh("systemctl is-active cron")).out === "active");

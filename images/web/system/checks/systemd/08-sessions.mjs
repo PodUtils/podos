@@ -49,7 +49,7 @@ export default {
 		if ((await m.sh("command -v newuidmap")).ok) {
 			const map = await m.sh("unshare --user --map-root-user --map-auto cat /proc/self/uid_map", { user: "@USER@" });
 			t.ok("a program of the user gets the range of user ids of /etc/subuid", map.ok && map.out.split("\n").length === 2, map.err || map.out);
-		}
+		} else t.info("the range of user ids", "no newuidmap here: it comes with podman");
 		const timer = await m.sh(`export ${user}; rm -f ~/t8; systemd-run --user -q --on-active=1s --timer-property=AccuracySec=100ms touch "$HOME/t8"; for i in $(seq 100); do [ -e ~/t8 ] && rm ~/t8 && echo fired && exit; sleep 0.1; done`, { user: "@USER@" });
 		t.ok("a timer of the user fires", timer.out === "fired", timer.err || timer.out);
 		t.ok("the user has a D-Bus session bus", (await m.sh(`${user} busctl --user --no-pager list | grep -q org.freedesktop.systemd1`, { user: "@USER@" })).ok);

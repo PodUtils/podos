@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] js: one line for a kernel of another SDK, and the bit of packs
+
+A kernel that imports a function which the SDK does not have started, and ended
+at the first call with nothing on the console. Now the start is refused with
+one line that names the functions.
+
+The bundle has the number HOST_ABI (js/core/host-abi.ts) in a section, and the
+SDK refuses a kernel with another number.
+
+The answer to kw_host_jit_caps() has a bit for the functions of packs.
+---
+ js/core/host-abi.ts     | 24 ++++++++++++++++++++++++
+ js/core/instance.ts     |  3 +++
+ js/core/jit.ts          |  8 +++++---
+ js/core/kernel.ts       | 18 ++++++++++--------
+ kernel/tools/bundle.mjs |  3 +++
+ 5 files changed, 45 insertions(+), 11 deletions(-)
+
+diff --git a/js/core/host-abi.ts b/js/core/host-abi.ts
+new file mode 100644
+index 0000000..fb10f2b
+--- /dev/null
++++ b/js/core/host-abi.ts
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: 0BSD
++// What a kernel bundle and this SDK agree on. kernel/tools/bundle.mjs writes
++// HOST_ABI into the section "unkernel.hostabi" of the bundle, and a start
++// compares the two. Raise it with each change of a host import or of a
++// structure that both sides read (a new import, another meaning). A function
++// that an older host may lack needs a bit of kw_host_jit_caps() instead
++// (jit.ts, CAP_PACK): then the kernel does not call it there.
++
++export const HOST_ABI = 1;
++export const HOST_ABI_SECTION = "unkernel.hostabi";
++
++/** Why this SDK cannot start the kernel, in one line; undefined: it can, or the kernel is older than this check. */
++export function hostAbiMismatch(module: WebAssembly.Module): string | undefined {
++	const section = WebAssembly.Module.customSections(module, HOST_ABI_SECTION)[0];
++	if (!section) return undefined;
++	const abi = new TextDecoder().decode(section);
++	if (abi === String(HOST_ABI)) return undefined;
++	return `the kernel needs an SDK with host ABI ${abi}, and this SDK has ${HOST_ABI}: take the kernel and the SDK of one release (unkernel.wasm and unkernel-sdk.tar.gz of podos)`;
++}
++
++/** The same for a kernel that imports what this SDK does not have. */
++export function missingImports(names: string[]): string {
++	return `this SDK (host ABI ${HOST_ABI}) lacks functions that the kernel imports: ${names.join(", ")}: take the kernel and the SDK of one release (unkernel.wasm and unkernel-sdk.tar.gz of podos)`;
++}
+diff --git a/js/core/instance.ts b/js/core/instance.ts
+index 1f3778e..2a9085c 100644
+--- a/js/core/instance.ts
++++ b/js/core/instance.ts
+@@ -8,6 +8,7 @@ import type { CpuBlocker, CpuEndpoint, CpuInit, CpuLimit } from "./cpu.ts";
+ import type { DisplayFrame, DisplayHost, DisplayMode, DisplayOption, DisplaySize, DisplayStats } from "./display.ts";
+ import type { Evdev, InputHost, InputState, InputStats } from "./input.ts";
+ import type { JitStats, KwemuStats } from "./jit.ts";
++import { hostAbiMismatch } from "./host-abi.ts";
+ import type { PackOptions, PackStats } from "./pack.ts";
+ import type { ProfileOptions, ProfileReport, SamplerHandle, SamplerInit } from "./profile.ts";
+ import type { SoundHost, SoundInOption, SoundInStats, SoundOption, SoundState, SoundStats } from "./sound.ts";
+@@ -1348,6 +1349,8 @@ export async function bootLocalKernel(
+ 	if (!(kernelSource instanceof WebAssembly.Module)) progress({ stage: "compiled", ms: compileMs, memory64: moduleIsMemory64(module) });
+ 	if (signal?.aborted) throw new BootError("download", "aborted", { cause: signal.reason });
+ 
++	const wrongAbi = hostAbiMismatch(module);
++	if (wrongAbi) throw new BootError("boot", wrongAbi);
+ 	const bundled = bundledBoot(module);
+ 	const initrd = initrdBytes === undefined ? bundled.initrd ?? null : initrdBytes;
+ 	const devCtx = { module, log, onDiskError: (i: number, e: unknown) => { try { opts.onDiskError?.(i, e); } catch {} } };
+diff --git a/js/core/jit.ts b/js/core/jit.ts
+index 0813bca..514ffcc 100644
+--- a/js/core/jit.ts
++++ b/js/core/jit.ts
+@@ -260,6 +260,8 @@ function hostEnv(name: string): string | undefined {
+ }
+ /** The engine compiles both i64.mul_wide_s and i64.mul_wide_u: kwemu may emit them for UMULH and SMULH. */
+ const CAP_WIDE_MUL = 1024;
++/** This host has the functions of packs (pack.ts), with or without the JIT. A kernel asks for packs only then. */
++const CAP_PACK = 2048;
+ /** A module whose function runs i64.mul_wide_s and i64.mul_wide_u (wide arithmetic) and drops both results of each. */
+ const WIDE_MUL_PROBE = new Uint8Array([
+ 	0, 97, 115, 109, 1, 0, 0, 0,
+@@ -427,10 +429,10 @@ export class JitHost {
+ 	caps(): number {
+ 		this.stats.requested = true;
+ 		this.#publish();
+-		if (!this.stats.enabled) return 0;
++		if (!this.stats.enabled) return CAP_PACK;
+ 		if (!this.#table) {
+ 			this.#warn("the kernel exports no __indirect_function_table; JIT off");
+-			return 0;
++			return CAP_PACK;
+ 		}
+ 		// Not `instanceof SharedArrayBuffer`: a page that is not cross-origin
+ 		// isolated has no SharedArrayBuffer global, yet the SMP kernel's
+@@ -442,7 +444,7 @@ export class JitHost {
+ 		this.#wideMul ??= jitWideMul();
+ 		// Chaining between modules (kwemu.md) unless KW_JIT_CHAIN=0; module format v2 only with KW_JIT_V2=1.
+ 		const v2 = hostEnv("KW_JIT_V2") === "1", chain = this.#tail && hostEnv("KW_JIT_CHAIN") !== "0";
+-		return CAP_AVAILABLE | (this.#opts.memory64() ? 0 : CAP_MEM32) | (shared ? CAP_SHARED : 0) | CAP_TABLE | (this.#simd ? CAP_SIMD : 0) |
++		return CAP_AVAILABLE | CAP_PACK | (this.#opts.memory64() ? 0 : CAP_MEM32) | (shared ? CAP_SHARED : 0) | CAP_TABLE | (this.#simd ? CAP_SIMD : 0) |
+ 			(this.#fma ? CAP_FMA : 0) | (this.#tail ? CAP_TAIL : 0) | (v2 ? CAP_V2 : 0) | (chain ? CAP_CHAIN : 0) | (this.#wideMul ? CAP_WIDE_MUL : 0);
+ 	}
+ 
+diff --git a/js/core/kernel.ts b/js/core/kernel.ts
+index 0326a36..8f504dd 100644
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -39,6 +39,8 @@ import { DisplayHost, type DisplayMode, type DisplayOption } from "./display.ts"
+ import { InputHost, type InputState } from "./input.ts";
+ import { Profiler, profileOff, type ProfileOptions, type SamplerHandle, type SamplerInit } from "./profile.ts";
+ import { JIT_MIRROR_WORDS, JitHost, jitBufFromMirror, jitStatsFromMirror, sumJitStats, type JitStats, type KwemuStats } from "./jit.ts";
++import { missingImports } from "./host-abi.ts";
++import { BootError } from "./load.ts";
+ import { PackHost, type PackOptions } from "./pack.ts";
+ import { SoundHost, type SoundInOption, type SoundOption } from "./sound.ts";
+ import { CameraHost, type CameraFrameStore, type CameraOption } from "./camera.ts";
+@@ -1392,20 +1394,20 @@ export class Kernel {
+ 			wasi_snapshot_preview1: this.wasi.imports(),
+ 		};
+ 
+-		// Any other import is a kernel bug (undefined symbol); fail loudly.
+-		const missing: string[] = [];
++		// Any other import is that of a kernel for another SDK, or a kernel bug (undefined symbol). No start:
++		// the first call would end the kernel later, with no line on the console.
++		const missing: string[] = [], known = new Set(Object.keys(unkernel));
+ 		for (const imp of WebAssembly.Module.imports(this.opts.module)) {
+ 			const mod = (imports[imp.module] ??= {});
+ 			if (!(imp.name in mod)) {
+-				missing.push(`${imp.module}.${imp.name}`);
+ 				// A device this host does not know: its probe gets -ENODEV, so the kernel registers
+-				// nothing (and calls nothing else of it). Any other call is a kernel bug.
+-				mod[imp.name] = imp.module === "unkernel" && /^wasm_driver_\w+_init$/.test(imp.name) ? () => -19 : () => {
+-					throw new Error(`unresolved kernel import ${imp.module}.${imp.name} called`);
+-				};
++				// nothing and calls nothing else of it.
++				const device = imp.module === "unkernel" ? /^wasm_driver_[a-z0-9]+_/.exec(imp.name)?.[0] : undefined;
++				if (device && !known.has(`${device}init`)) mod[imp.name] = () => -19;
++				else missing.push(`${imp.module}.${imp.name}`);
+ 			}
+ 		}
+-		if (missing.length) this.log(`[host] warning: unresolved imports: ${missing.join(", ")}`);
++		if (missing.length) throw new BootError("boot", missingImports(missing));
+ 		return imports as WebAssembly.Imports;
+ 	}
+ 
+diff --git a/kernel/tools/bundle.mjs b/kernel/tools/bundle.mjs
+index 5ae7649..34883a6 100644
+--- a/kernel/tools/bundle.mjs
++++ b/kernel/tools/bundle.mjs
+@@ -36,6 +36,7 @@ import { createHash } from "node:crypto";
+ import { gzipSync } from "node:zlib";
+ import { makePatch } from "./kwdiff.mjs";
+ import { kernelPatchInfo } from "../../js/core/kpatch.ts";
++import { HOST_ABI, HOST_ABI_SECTION } from "../../js/core/host-abi.ts";
+ 
+ export const INITRD_SECTION = "unkernel.initrd";
+ export const CMDLINE_SECTION = "unkernel.cmdline";
+@@ -179,6 +180,8 @@ export function bundle(wasm, initrd, { cmdline, datadisk, gzip = true, smp, smpP
+ 		if (!(s.id === 0 && s.name.startsWith("unkernel."))) parts.push(wasm.subarray(s.start, s.end));
+ 	const kernelBytes = parts.reduce((n, b) => n + b.length, 0);
+ 	parts.push(...customSection(INITRD_SECTION, initrd));
++	// The SDK refuses a kernel of another one (js/core/host-abi.ts).
++	parts.push(...customSection(HOST_ABI_SECTION, new TextEncoder().encode(String(HOST_ABI))));
+ 	if (cmdline) parts.push(...customSection(CMDLINE_SECTION, new TextEncoder().encode(cmdline)));
+ 	if (datadisk) {
+ 		if (!(datadisk[0] === 0x1f && datadisk[1] === 0x8b)) throw new Error("the data disk template must be a gzipped kwsparse image");

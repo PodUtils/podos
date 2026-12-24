@@ -4,7 +4,9 @@
 # larger while the guest writes to it. The guest takes the new size, grows
 # its mounted ext4 and fills it (grow-init.c). One guest asks by sysfs, for
 # the next one the host asks by mconsole. A smaller file is refused, and
-# e2fsck finds no fault in the disk. The map of ubd.dirty= must grow too.
+# e2fsck finds no fault in the disk. The map of ubd.dirty= must grow too, and
+# its line must name the same process and place as at boot: uml-inproc once named
+# the process of the program that wrote to rescan, and then that program ended.
 #
 #   kernels/linux/boot/grow.sh NAME IMAGE WORKDIR ZIG [WORD ...]
 #
@@ -54,10 +56,12 @@ for how in rescan mconsole; do
 	kernel=$!
 	wait_for 'grow: ready' || fail "$how: the guest is not ready"
 	grep -q ' 160 20 167772160 ' "$d/dirty" || fail "$how: the map at boot: $(cat "$d/dirty")"
+	place=$(awk '{ print $3, $4, $5, $NF }' "$d/dirty")
 	truncate -s 700M "$d/disk"
 	[ "$how" = rescan ] || mconsole "config ubd0=rescan" >/dev/null || fail "$how: the guest refused the new size"
 	wait_for 'grow: small' || fail "$how: no growth"
 	grep -q ' 700 20 734003200 ' "$d/dirty" || fail "$how: the map of ubd.dirty= after the growth: $(cat "$d/dirty")"
+	[ "$(awk '{ print $3, $4, $5, $NF }' "$d/dirty")" = "$place" ] || fail "$how: the map of ubd.dirty= was at $place, and its line now says: $(cat "$d/dirty")"
 	[ "$(cat "$d/victim")" = kept ] && [ ! -L "$d/dirty" ] || fail "$how: the kernel followed a link in place of the file of ubd.dirty="
 	e2fsck -fn "$d/disk" >"$d/e2fsck.txt" 2>&1 || { tail -n 20 "$d/e2fsck.txt" >&2; fail "$how: e2fsck finds faults in the disk"; }
 	truncate -s 600M "$d/disk"

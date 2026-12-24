@@ -3626,7 +3626,7 @@ note, a shipped or documented `bess` peer (`slirp4netns
 
 Read in the tree: `kernels/linux/fragments/uml.config` sets
 `CONFIG_UML_NET_VECTOR=y` and no other transport option. Patch
-`kernels/linux/patches/linux-7.3.7/0002-um-let-the-vector-network-driver-link-statically.patch`
+`linux-7.3.7/0002-um-let-the-vector-network-driver-link-statically.patch`
 only removes `select MAY_HAVE_RUNTIME_DEPS` from the Kconfig; patches 0004
 and 0005 touch the stub and the mode line. No podos patch changes the C
 code of the vector driver, so the fault is in mainline 7.3.7 or in the
@@ -3646,7 +3646,7 @@ pointer plus a field offset in the open path after the `tap` set-up.
 2. Map `vector_net_open+0x348` to a source line with the `vmlinux` of the
    release (`addr2line`), in arch/um/drivers/vector_kern.c and
    vector_user.c of 7.3.7. Compare with upstream master.
-3. Fix it with a kernel patch in `kernels/linux/patches/linux-7.3.7/` with a
+3. Fix it with a kernel patch in `linux-7.3.7/` with a
    header and a reproducer command (AGENTS.md, section 6).
 4. Ship a `bess` peer: a small static relay (tap or `slirp4netns
    --target-type=bess`) under `kernels/linux/boot/`, and document the
@@ -3910,7 +3910,7 @@ look into item 6; publish items 7 and 8 or a similar table.
 
 Read in the tree: `kernels/README.md` has no section on the host
 requirements of a UML kernel; it names the mode line (patch 0005 of
-`kernels/linux/patches/linux-7.3.7/`) and calls `uml` "untrusted images
+`linux-7.3.7/`) and calls `uml` "untrusted images
 inside an outer sandbox". `kernels/linux/fragments/uml.config` sets
 `CONFIG_HOSTFS=y`. The numbers of items 7 and 8 are one user's
 measurements on one host type; podos did not measure them. Item 6: the
@@ -4269,7 +4269,7 @@ Not measured before the work: the numbers on this host.
 ## Approach
 
 1. Take the patches as numbers 0014 to 0023 of
-   `kernels/linux/patches/linux-7.3.7/`, in the order of the issue, with a podos header each (source, effect,
+   `linux-7.3.7/`, in the order of the issue, with a podos header each (source, effect,
    review notes, reproducer). Rebase the `stub-data.h` hunk of p8.
 2. Review each patch; fix a clear defect in the patch and record it here.
 3. Fix `set_ptes()` in its own patch.
@@ -4913,7 +4913,7 @@ ptrace-mode path of `uml` at the same limit.
 ## Approach
 
 1. Take p15 and p15b as the next free patch numbers of
-   `kernels/linux/patches/linux-7.3.7/`, with a podos header each (source,
+   `linux-7.3.7/`, with a podos header each (source,
    effect, review notes, reproducer) and no `From: Claude` line.
 2. Read the ptrace-mode path (`uml`): find if a failed `mmap` of the stub
    is also lost there; fix it in the same patch or in its own patch.
@@ -6501,6 +6501,7 @@ the 11 targets writes to the swap device with `oom_kill 0`:
 `tcg-s390x` (virtio-blk-ccw) pswpout 20590, `tcg-loongarch64` 5145.
 
 Open: a release.
+
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -7179,8 +7180,12 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
 
 The same fault stopped a job of release run 49869377304 on 2026-12-16: one
 refused connection of fedorapeople.org (pahole). `fetch()` of `kernels/lib.sh`
-now tries for about five minutes and takes only the pinned bytes. Left: steps 1
-and 2 for the downloads of the unkernel build itself.
+now tries for about five minutes and takes only the pinned bytes. Steps 1
+and 2 for the unkernel build are in the branch: `kernels/unkernel/sources.list`
+has each download, `build.sh fetch` gets all of them first, and a release of podos
+keeps a copy of each (`kernels/kept.sh`). On 2026-12-24 the mirror of Alpine deleted
+`busybox-static-1.37.0-r32.apk`, which stopped run 51622145192. Left: the same store
+for the files of `images/`, `hypervisors/` and the other targets.
 
 ## Prove
 
@@ -7280,7 +7285,7 @@ Guest programs and the guest kernel are not protected from each other.
 ## Approach
 
 1. Split the series into patches with one behaviour each
-   (`kernels/linux/patches/linux-7.3.7/inproc/`, cut with
+   (`linux-7.3.7/inproc/`, cut with
    `kernels/linux/inproc-split.py TREE BASE HEAD OUT`; BASE is the tree with
    patch 0049).
 2. The target `uml-inproc` with the pinned clang, and the fragment `vm.config`.
@@ -7914,6 +7919,14 @@ for a host process of the guest that does not end.
 2. Make the host process end after a panic, with the exit code that the
    reboot or the halt gives; give the fix to the author of the series.
 
+The state of 2026-12-24: the hang was not reproduced, so its cause is still
+not shown. The kernel changed all the same (T-120): `um_end_guest()` asks the
+first process to end with its own code (11 after a panic), then sends it a
+signal whose handler ends it, and `SIGKILL` last. After a panic on purpose,
+with and without `panic=-1`, the kernel ends with 11 and leaves no process
+(`ends.sh` on a host with Linux 6.6). Left: the `stopgo` loop that showed the
+hang.
+
 ## Prove
 
 ```sh
@@ -8292,8 +8305,7 @@ kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power
 
 2026-12-24, on a Google Colab runtime. 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
 the disk. The kernels of 7.3.7 fail the same check.
-`uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
-Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
+`uml-inproc` has the sync of `0059` since its move to 7.4: 50 of 50 (run 51637018433).
 
 # T-115: The LKL library is on Linux 6.18: its port to 7.4 hangs before init
 
@@ -8492,6 +8504,486 @@ gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 
 2026-12-24. `pvm-74/0030` and `0031` are in `main` since `a56505b`. Run 51549596301 passed for `pvm-guest` and `pvm-nested`.
 
+# T-120: uml-inproc: a guest CPU enters the host process of a program that ends
+
+**Source:** GitHub #69; ends of guests on hosted notebooks and leased machines
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest of `uml-inproc` ends itself with memory free (`the host has ended
+process N (no memory left?) while it ran guest CPU M in the kernel: the guest
+ends`), or it stands still with no message.
+
+## Premise
+
+Shown with a kernel that prints the exit status of each host process and each
+entry into a process with no user. Host: Linux 6.6, 4 guest CPUs, load:
+`spawn-burst`, programs that dirty a 2 MB file with `MAP_SHARED` and exit, and
+a build of QEMU:
+
+```text
+CPU 2 enters process 610933 that has no user: um_run_in < um_tlb_flush_now, detached 1
+process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 610933
+```
+
+1. Writeback takes a page from a program that ends at the same time.
+   `um_tlb_flush_now()` entered its host process with no reference, after the
+   last user had left. The process ended by itself, with exit code 0.
+2. The block of its thread went to the next process, and the guest CPU still
+   pointed to it. Shown by a memory dump of a guest that stood still on the
+   released kernel: the thread and the process of the block do not exist, the
+   block says `go 0, running 0`, and `um_vcpus[1].lost` points to it. So the
+   watchdog had seen the loss, but it acted only on a block with `go` or
+   `running` set. While the new owner of the block runs, the guest ends with
+   the message, and names that new process. When the new owner is parked, the
+   guest stands still: the lost CPU holds a page table lock, and RCU reports
+   stalls.
+3. A second way to lose a guest CPU needs no foreign CPU: a thread gives up
+   its host process before it wakes who waits for its guest CPU, a second
+   thread comes in between, leaves last and ends the process. With both
+   windows held open 3 of 3 guests stood still (after 36, 6 and 6 s). With
+   the fix 362 s with 5,626 such holds lost nothing.
+
+With a delay of 300 us between the look and the entry, 3 of 3 guests of the
+old code lost a CPU and stood still. The released kernel ended 3 times
+in 63 minutes of the full load on one host, and stood still once in a later run.
+
+## Approach
+
+1. A reference only under a lock of the MM (`um_hp_tryget()`). No way into a
+   process by a bare pointer.
+2. One host thread reads the exit status of each process. Only an end that is
+   no retirement counts. The message names the signal or the exit code.
+3. A process ends only when its other threads are parked.
+4. The same on Linux 7.4.
+
+## Prove
+
+```sh
+./p.sh                 # in the guest, um.diag_delay=300: red on the old code, green for 30 min
+kernels/linux/build.sh uml-inproc boot
+```
+
+## Correction
+
+2026-12-25, Linux 7.4. `spawn-burst` (5 guest CPUs, 12 GB) ended the released
+kernel after about 2 minutes on a leased machine. The new one lived for
+50 minutes on the same machine and lost no program in 51 rounds. The boot check
+passes, and the VM image with it (run 51655717460).
+Open: hours of load on a real machine.
+
+# T-121: uml-inproc warns at the boot with more guest CPUs than host CPUs
+
+**Source:** The runs of T-120, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+With 5 guest CPUs on 2 host CPUs (`taskset -c 0,1`) `uml-inproc` prints
+`WARNING: kernel/sched/topology.c:3142 at build_sched_domains`. The released
+kernel `ee8373f5` does so too. The guest works. `uml-smp` was not tried.
+
+## Premise
+
+Not shown: two guest CPUs with the same host CPU get core and cache masks
+that do not nest (`um_topology_init()`).
+
+## Approach
+
+1. Print the masks of all levels in this case.
+2. Make them nest, or give no topology when guest CPUs share a host CPU.
+
+## Prove
+
+```sh
+taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
+```
+
+# T-122: uml-inproc: the host ends a process of the guest with SIGSEGV
+
+**Source:** The first candidate of T-120 on a machine under a CPU limit, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A kernel with the cure of T-120 ended 2 times in 12 minutes of the full load on
+a host with a CPU limit (82 to 94 % of the periods throttled) and AVX-512:
+`host process N was ended by signal 11 ... while it ran guest CPU 3 in the
+kernel: the guest ends`. The process lived for less than 0.2 s. No handler ran.
+
+## Premise
+
+The signal stack of a thread was full. The kicks (SIGUSR1, SIGUSR2) had
+`SA_NODEFER`, so they nest without a limit, and the host puts one frame on the
+other before a handler runs its first instruction. A frame has 3.1 KB with
+AVX-512. When the next one does not fit, the host ends the process with
+SIGSEGV. Measured on a host of that kind, 5 guest CPUs with 1.5 host CPUs:
+
+| signal stack | old kicks | with the cure |
+| --- | --- | --- |
+| 24 KB | ended by signal 11 in 2 of 6 runs, after 3 and 189 s; up to 21,568 bytes in use | 6,144 bytes in use in two of 10 min |
+| 14 KB (test build) | ended by signal 11 in 2 of 2 runs, after 176 and 9 s | no end in 2 runs of 10 min, 6,144 bytes in use |
+
+Both times the reaper showed seven frames on the stack of 24 KB, each nested in
+the one before: six of SIGUSR2, one of SIGUSR1, and 3 KB left. The process
+was 0.3 s old, had one or two threads and ran a guest CPU in the kernel, as in
+the two events above.
+
+A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
+
+## Approach
+
+1. A kick holds up the other kicks until its handler is done.
+2. Nothing blocks SIGSEGV, SIGBUS, SIGSYS, SIGTRAP, SIGILL and SIGFPE.
+3. `um_claim()` sends one signal for one request, not one each 2,000 spins. A
+   handler that finds no room for one more frame says so and ends the guest.
+4. The reaper shows the signal stacks, the age and the last step of a process
+   that such a signal has ended.
+5. Left: a host with AMX, whose frames can have 11 KB (`AT_MINSIGSTKSZ`).
+
+## Prove
+
+```sh
+grep 'signal stack' /proc/inproc   # in the guest, under a CPU limit: two frames at most
+```
+
+## Correction
+
+2026-12-25. The boot check of the kernel for 7.4 passes (run 51637018433).
+Open: hours of load under a CPU limit, and step 5.
+
+# T-127: uml-inproc: a program that reads, copies or cuts its own code meets the jumps
+
+**Source:** `PodUtils/podnet#1029`, and the review of patch `0114`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The kernel rewrites `syscall` instructions in its copy of a program. Up to
+`vm-20261218-b1258e1` it also overwrote the bytes after them, and programs
+crashed. Patch `0114` does not do that any more, and `textpatch` checks it.
+These limits stay, on the released kernel too:
+
+1. A program that reads its own text in memory finds a jump in place of one
+   instruction before a hot `syscall`: a check sum over its own code differs.
+2. A program that copies such a function to other memory and runs it there
+   jumps to a wrong address: the jump is relative.
+3. A shared library or PIE that unmaps the end of its own text, and then makes
+   a system call, ends with SIGSEGV: the stubs lie in the last page. The guest
+   goes on.
+4. `rt_sigreturn` keeps its trap (about 2 us for each signal), because
+   unwinders compare the 9 bytes of that call.
+5. A process that made the last page of a text writable, or put other memory
+   over a part of the text, or whose text a debugger wrote to in more than 16
+   pages, stops new stubs in that text for all processes. Sites that are not
+   rewritten yet keep their trap. No program gets a wrong result.
+6. The proof that an instruction begins at an address looks at the bytes before
+   it. 15 bytes or more of data right before a function, whose first bytes
+   decode in another step, could defeat it. No such program is known.
+7. The second copy of a text (patch `0118`) is memory of the host that no cgroup
+   of the guest is charged for, as the first copy.
+8. DynamoRIO, Pin and other tools with a dynamic loader that translate a program
+   see the jumps. They were not run.
+
+## Premise
+
+Shown for 3: a case that maps the file, unmaps all but the first page and
+calls the site gives signal 11 for ET_DYN and the right result for ET_EXEC,
+the same on the released kernel. 1, 2 and 8 follow from the design and were
+not run. No program that does 1, 2 or 3 is known.
+
+## Approach
+
+1. A switch for one program, for example a `prctl()` before `exec`, that gives
+   its mappings the unchanged text (`VM_UMFILE` of patch `0118`).
+2. For 3: give the rest of the text its own pages when a part is unmapped.
+3. For 4: look for a way that leaves the 9 bytes as they are.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # textpatch has a case for each point
+```
+
+## Correction
+
+2026-12-25. The case `control` ended one time by its alarm of 60 s (run
+51630496831). It was no hang. The sender of the signals had no pause, and the
+next signal was there before the handler was done. On a runner of GitHub the
+program did 2,400 to 7,800 calls in a run, with more than a million signals.
+Each 16 signals now wait for a call that is done: 550,000 to 700,000 calls with
+as many signals (run 51637018433). The released kernel still ends in this case.
+
+# T-128: uml-inproc: a mapping that only reads a program shows changed bytes
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A private mapping of a program that had run in the guest, and a shared mapping
+of a file that is open to read only, showed the jumps of patch `0114`. A tool
+that reads through `mmap()` stored them: `git hash-object -w` of a used
+busybox made an object with other contents than the file.
+
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
+## Approach
+
+Patch `0118`: only a mapping that runs the program sees the changed bytes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, case `views`: red on `vm-20261218-b1258e1`, green with the patch.
+Cases `dontneed` and `emulator`: red on the first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0118`. The full boot check passes, and `git hash-object -w` of a used
+busybox gives the object of the file.
+
+# T-129: uml-inproc: one single step of a debugger ends the machine
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+`PTRACE_SINGLESTEP` through a rewritten system call entered the kernel with the
+trap flag set: `Kernel panic - not syncing: a fault in the kernel at
+um_entry_start`. Each user of a guest can trace an own child, so each user
+could end the machine. A breakpoint behind a rewritten call broke the program.
+
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
+## Approach
+
+Patch `0119`: a step runs the copy of the instruction and ends in the program. A
+trap flag in the kernel is dropped. A debugger reads the bytes of the file, and
+its write puts the rewritten sites of that page back for this process.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, cases `step` and `debugger`: red on `vm-20261218-b1258e1` (`step`
+ends the guest), green with the patch. Case `nesting`: ends the guest with the
+first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0119`. The full boot check passes.
+
+# T-130: unkernel: a save is refused while a program is traced or its vfork parent waits
+
+**Source:** `PodUtils/bunix`, and the message of the podos patch linux/0005 of the unkernel
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A snapshot of the unkernel guest ends with EBUSY after 2 s when a program is
+under a debugger (`gdb`, `strace`), when a stopped child of `vfork()` holds its
+parent, or when a task waits longer than 2 s for the disk of the host.
+
+## Premise
+
+Shown on the kernel of run 51542533222 with `smoke/park.mjs`, with one CPU and
+with two (run 51627829039): `errno 16, park[143]:t did not park` for a traced
+program, `park[143]:D` for the parent of a stopped vfork child, and `dd[88]:D did
+not park after 1995 ms` for a write that the host has for 5 s.
+
+## Approach
+
+1. linux/0014. The parent of a vfork child parks in its wait, with
+   its state on the heap, and the child parks as each other task.
+2. linux/0015. A task in `ptrace_stop()` stays there and counts as
+   parked. After a restore it goes on behind the stop on a fresh stack.
+3. linux/0016. While the host has a disk request, a phase waits up
+   to 15 s in place of 2 s.
+4. The stops at an event, and FUSE: T-185.
+
+## Prove
+
+```sh
+kernels/unkernel/build.sh sdk    # park: pass, with 1 CPU and with 2
+```
+
+## Done
+
+2026-12-24. Linux 0014, 0015 and 0016 of the unkernel, in `dc3f405`. Run 51647750030
+passed `smoke/park.mjs` with one CPU and with two: nine kinds of stops of a tracer and
+a stopped vfork child, each with a snapshot and with two restores, and a write that
+the host has for 5 s. The web checks of run 51656026367 used that bundle.
+
+# T-131: unkernel: a stored machine starts only with the same count of CPUs
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A snapshot with four CPUs does not start on a host that gives two. The SDK
+refuses it (`snapshotCpuMismatch`), and the machine boots cold from its disk.
+
+## Premise
+
+`__kw_resume` starts the CPUs that were on at the save. The tasks of a CPU that
+is not there need another one. Read in the source, not run.
+
+## Approach
+
+1. Take the CPUs that go offline (`cpuhp`) in the guest before the save, or as
+   the first step after a restore with one CPU.
+2. Let the SDK pass the new count, and bring more CPUs online after the restore.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --cpus 4 --only 13    # with a restore on 2 CPUs
+```
+
+# T-132: unkernel: packs for the 64-bit kernel and for more than one CPU
+
+**Source:** `PodUtils/podos#81`, its section "Not done"
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A pack of translated code runs only on the kernel with a 32-bit memory and one
+CPU. A machine with more CPUs or more than 4 GiB gets the error `abi` and runs
+the JIT alone: a boot of the image `web` takes 4.1 s in place of 2.7 s.
+
+## Premise
+
+A pack has no notice when another CPU changes a page of code (`smp=0` in the ABI
+text of `pack.zig`), and its addresses are 32 bits wide.
+
+## Approach
+
+1. Clear `valid` of a page on each CPU when one writes to it, with the flush
+   that the TLB has already.
+2. Make the pack compiler (`aot/` of `PodUtils/bunix`) write 64-bit addresses.
+
+## Prove
+
+```sh
+# stats().packs.active is 1 with cpus: 2, and with unkernel64.wasm.
+```
+
+# T-133: unkernel: native WebAssembly programs in place of hot guest programs
+
+**Source:** `PodUtils/bunix` (research, `CONFIG_KW_NATIVE`)
+**Category:** feature
+**Milestone:** M3
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+kwemu runs a compiler about ten times slower than the host. bunix has a kernel
+patch, `CONFIG_KW_NATIVE`, that starts a WebAssembly module in place of a guest
+program. No branch of podos has it.
+
+## Premise
+
+bunix reports 13 to 25 s against 135 s for `cc1` of one file. podos has not
+measured it, and the patch is not published.
+
+## Approach
+
+1. Ask bunix for the patch and its interface (a COORD issue).
+2. Review what a module can do that a guest program cannot, and measure it.
+
+## Prove
+
+```sh
+# The same cc1 run with and without the module, three rounds in turns.
+```
+
+# T-134: The feature layers of images/systems as files of a release
+
+**Source:** `PodUtils/bunix`, which builds them itself at its pin of podos
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`release.yml` has the systems of `images/systems/` but no feature layer (code,
+containers, docker, x86). A layer fits only the root that it was made from, so
+bunix builds the roots again.
+
+## Premise
+
+`images.yml` builds them with `SYSTEM-features` and checks each selection. Two
+systems have the same file names (`code.erofs`), so a flat list of assets cannot
+hold them. The check of an upgrade that a kill cuts uses the live archive of
+Debian and has failed once (run 51448376347).
+
+## Approach
+
+1. Compare the root of a features job with the root of the plain system job:
+   they must be the same bytes (T-106, step 2).
+2. Name the assets `SYSTEM-NAME.erofs`, and write that name into the selection.
+3. Find why `dpkg` did not finish after the kill, then add the jobs to
+   `release.yml`.
+
+## Prove
+
+```sh
+gh workflow run images.yml -f images="debian-features ubuntu-features arch-features alpine-features" -f kernels_run=ID
+```
+
 # T-140: A discard sends the same free area again for each deleted file
 
 **Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
@@ -8499,7 +8991,7 @@ gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8538,11 +9030,12 @@ kernels/linux/boot/discard.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG 
 kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux WORKDIR ZIG
 ```
 
-## Correction
+## Done
 
 2026-12-24. Patches `0080` to `0082` pass in the boot check of `uml`, `uml-smp`
 and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
-on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
+on `uml-inproc` 7.3.7. `uml-inproc` on 7.4 passes
+too: 1.0 times the bytes that were freed (run 51637018433).
 
 # T-141: hostfs share handling and attributes (GitHub #77)
 
@@ -8586,7 +9079,8 @@ sufficient for link resolution, share layout and file modes. `boot/hostfs.sh`
 covers these cases, and the kernel before the change fails them. A second review
 found share paths that depended on writable directory contents and directory
 mode changes that affected setuid behavior. The kernel now refuses to start with such shares.
-Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc job of `wip/gpu`).
+`uml-inproc` on 7.4 passes `hostfs.sh` (run 51637018433).
+Open: a run on gVisor (the runsc job of `wip/gpu`).
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
@@ -8595,7 +9089,7 @@ Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc job of `wip/gpu`).
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8625,14 +9119,15 @@ truncate -s +1G disk    # on the host, with a writer in the guest
 # in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
 ```
 
-## Correction
+## Done
 
 2026-12-24. Patch `0086` of `linux-7.4`: `/sys/block/ubdX/rescan` and the mconsole
 command `config ubdN=rescan`. The map of `ubd.dirty=` grows too, and `vm-state`
 begins again when the disk grows during a save. `boot/grow.sh` passes for `uml`,
 `uml-smp` and `uml-smp-bbr3` (run 51517038912), and `vm/state/check.sh` grows the
 disk of a real machine during its saves. `vm-seed alive` asks each 10 s, and
-`vm-seed grow` asks at once. Open: `uml-inproc` on 7.4.
+`vm-seed grow` asks at once. `uml-inproc` on 7.4
+passes `boot/grow.sh` too (run 51637018433).
 
 # T-146: The UML kernels make 13 network interfaces that nobody asked for
 
@@ -9194,6 +9689,105 @@ Then 3000 of 3000 power-offs of a busy guest ended (8 at once). The check of
 T-113 now prints the console, the threads and their stacks for a boot that does
 not end.
 
+# T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
+
+**Source:** Kernel logs of hosted machines, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The guest kernel writes `BUG: Bad rss-counter state ... type:MM_FILEPAGES
+val:N` (N from 1 to 15) at the end of programs, and `BUG: Bad page cache in
+process rm` when a file is deleted. One machine had 15 of the first line with
+a sum of 176, and 176 of the second. Each such page counts as mapped until the
+machine ends, and its memory does not come back.
+
+## Premise
+
+Shown with a program of 40 lines on `uml-inproc`: map 11 pages of a file with
+`MAP_SHARED`, grow the mapping to 40 pages with `mremap()` so that it moves,
+end, delete the file. Each run gives `val:9` and 9 lines for `rm`. A mapping
+that grows in place gives none.
+
+`copy_vma_and_data()` called `um_vma_map()` for the new part before
+`move_page_tables()`. For page cache this maps the first page of the part and
+the pages around it (fault-around, 64 KiB), also those below the part. The
+move then wrote over these entries. Both entries name the same page of the
+file, so the program reads the right contents.
+
+`uml` and `uml-smp` have no such call. The check `growmap` passes there on
+Linux 7.4.
+
+## Approach
+
+1. Patch `inproc/0121`: call `um_vma_map()` after the entries have moved.
+2. The check `growmap` in the boot check (`boot/filemap.c`).
+3. Open, found by reading: when `move_page_tables()` fails, generic code moves
+   the entries back, but nobody moves the private memory at the host back
+   (`um_vma_move()`). It needs a failed allocation of a page table.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
+```
+
+## Correction
+
+2026-12-25. `growmap` passes on 7.4 (run 51637018433). Open: step 3.
+
+# T-168: uml-inproc: a huge page stays mapped at the host after it was freed
+
+**Source:** The search for the cause of T-167, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** done
+
+## Problem
+
+A program with a shared mapping of memory in huge pages (memfd, shared
+anonymous memory, a file after `MADV_COLLAPSE`) can see memory of somebody
+else through the mapping, and write to it.
+
+## Premise
+
+Shown: threads read a mapping of a memfd, others punch a hole of 2 MiB, write
+it again and compare. The released kernel on 4 CPUs had a stale mapping in 14
+of 2364 rounds. With no huge pages in shared memory (`shmem_enabled` at
+`deny`) it had none in 681 rounds. A file on ext4 with `MADV_COLLAPSE` had 1
+in 1048 rounds.
+
+`um_tlb_sync()` read the PMD and took `_PAGE_NEEDSYNC` out of the entry later,
+with no comparison and with host calls between the two. The mark of another
+CPU that had taken the page away meanwhile was lost, and its flush unmapped
+nothing.
+
+## Approach
+
+1. Patch `inproc/0122`: take the mark out of the value that was read only
+   (compare and exchange), and before the host call.
+2. The same patch closes four gaps of the same class that were found by
+   reading. No test shows them.
+3. The check `hugezap` in the boot check (`boot/filemap.c`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hugezap: freed memory was still mapped in 0
+```
+
+## Done
+
+2026-12-25. `inproc/0122` and `0123` on 7.4: `hugezap` had 44,249 rounds, and
+freed memory was still mapped in 0 (run 51637018433). T-169 has one more way to the
+same fault, which needs `linux-7.4/0100`.
+
 # T-169: UML page-table synchronization updates
 
 **Source:** A review of UML page-table synchronization for `uml-inproc`, 2026-12-24
@@ -9253,6 +9847,27 @@ configuration because `tlb_end_vma()` marks the range of the removed VMA
 before `tlb_finish_mmu()`; `0102` stays as a guard for a full flush of a
 detached address.
 
+2026-12-24, `uml-inproc`. It has its own sync, flush and fault code, so `0102` and
+`0103` change nothing in it, and it has no `CONFIG_PT_RECLAIM`. It needs `0100`:
+a huge page of a memfd is freed while no guest CPU runs its program, and
+`process_vm_readv()` of another program puts a page table there before the
+unmap. The new check `remote` (`boot/filemap.c`) shows it. The program saw the
+freed memory in 10 of 10 rounds on `vm-20261218-b1258e1`, and in 10 of 10 on a
+kernel of 7.3.7 with all of `inproc/` but without `0100`. A huge page of a file
+on ext4 has the same fault: 10 of 10 on that kernel, with `MADV_COLLAPSE` and a
+hole in the file. So `shmem_enabled=deny` is a stopgap with a limit. Guests with
+`transparent_hugepage/enabled=never` had 4 to 123 MB of `FileHugePages` from
+readahead in normal use, and `thp_file_mapped` was above 0 on two of three. The
+other two steps are rare: a hole or a truncate of a mapped file, and an access
+from outside (`process_vm_readv()`, a debugger) before the program runs again.
+On 7.4 without the part of `0100` in `pmd_populate()` the program saw freed memory
+in 10 of 10 rounds with a memfd and in 10 of 10 with a file. With it: 0 and 0, on
+the same machine and in run 51637018433.
+`upper` passes there
+without `0101` (471 rounds), and `low` without `0102`. `upper` now runs with no
+huge pages in shared memory: with `shmem_enabled=always`, as in `uml-inproc`, a
+read behind the end of a small file gives 0 and not SIGBUS.
+
 ## Done
 
 2026-12-24. Merged in `747dc03`. Patches `linux-7.4/0100` to `0103` are on
@@ -9262,6 +9877,45 @@ detached address.
 against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
 operations of the first two were also slower in that run; this comparison does
 not isolate a regression.
+
+# T-170: uml-inproc: no state can be saved after the disk has grown
+
+**Source:** `vm/state/check.sh` with `uml-inproc` on Linux 7.4, run 51650348176, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+After the disk of a running machine has grown, `vm-state save` ends with `no guest
+runs with this map of changed parts`, until the next start of the machine.
+
+## Premise
+
+The line of `ubd.dirty=` names a host process. The kernel writes the line again when
+the disk grows (patch `0086`), with `os_getpid()`. In `uml-inproc` that is the
+host process of the program that wrote to `rescan`. Shown with `boot/grow.sh`: the
+line named process 3724 at boot and 3854 after the growth. When that program had
+ended, the process was gone. No released kernel has `0086`.
+
+## Approach
+
+1. Patch `inproc/0125`: the line names the process that made the map.
+2. `boot/grow.sh` compares the process and the place in both lines.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # growth
+vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one with --still 0
+```
+
+## Done
+
+2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
+green with it, and `vm/state/check.sh` passes (run 51655717460).
 
 # T-180: uml-smp: a program with the alignment check flag loses its stub
 
@@ -9662,4 +10316,177 @@ stopped (`linux-7.4/0012`).
 
 ```sh
 kernels/linux/boot/gvisor-check.sh uml linux /tmp/w zig | grep 'cpu: 2000 ms'    # user 1900 ms or more
+```
+
+# T-185: unkernel: a program at an event stop of its tracer still refuses a save
+
+**Source:** The patch linux/0015 of the unkernel (T-130)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event of
+fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
+or for a server on the network in a D-state sleep, refuses it too.
+
+## Premise
+
+Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
+mode needs nothing of the stack (`ptrace_stop_site()`). Behind an event stop comes
+the rest of `kernel_clone()`, of the exec or of `do_exit()`, with its state on the
+stack. gdb and strace hold a program there only for a moment, unless the user sets
+a catchpoint. Read in the source, not run.
+
+## Approach
+
+1. The events of fork and clone: the rest is `put_pid()` and the result, as in
+   `vfork_resume()` of 0014. Give `kw_stop` the pid.
+2. The exit event: resume in `do_exit()` behind the event, with the code in
+   `current->exit_code`.
+3. A FUSE request: park the daemon after the tasks that wait for it.
+
+## Prove
+
+```sh
+# In a guest: gdb -ex 'catch fork' -ex run on a shell, then a snapshot and a restore.
+```
+
+# T-186: unkernel: a save writes the code caches of each CPU
+
+**Source:** `PodUtils/bunix`; the branch `bunix-kernel-trial` at `2fc1a70`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A snapshot has the caches of decoded and compiled guest code of each CPU. They are
+large, and the kernel can make them again. So a save when the user closes the tab
+takes longer than it must.
+
+## Premise
+
+bunix measured 503 ms with the caches and 325 ms without them for one CPU, 790 and
+484 ms for four (its note, not measured by podos). Run 51547238739 built the kernel
+of the trial. The system checks have not run on it. Three tests are open.
+
+## Approach
+
+1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
+2. In the branch: check 22 saves and returns five times with caches that have grown
+   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
+   run 51656026367.
+3. Measure the save and the first 10 s after the return, with and without, in a
+   browser on a host with no other load.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel.wasm and unkernel64.wasm
+```
+
+# T-187: images: resume --new-link ends the connections made since the return too
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`guest resume --new-link` ends each TCP connection through the host. A page calls it
+some time after the machine goes on again, so it also ends a connection that a
+program has made since then.
+
+## Premise
+
+bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
+test was red because `awk` compared the age of a connection as text. With `+ 0` it is
+a number (`dea917e` of `PodUtils/podos#70`).
+
+## Approach
+
+1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
+   makes a new connection and then ends the old ones.
+2. A release with it.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
+```
+
+# T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
+
+**Source:** `PodUtils/bunix`
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`kernels/unkernel/OPTIONS.md` has the size, the boot time and the memory of each
+option group. The small steps of the wheel (linux/0012), the drivers for several
+fingers and linux/0013 (the choice of a CPU) have no row, and nor have the park
+patches 0014 to 0016.
+
+## Premise
+
+`measure.sh` builds groups of `fragments/podos.config`. A patch has no group, so its
+cost is the difference of two bundles.
+
+## Approach
+
+1. Put the touch options into a group `#@ touch` and run `measure.sh` for it.
+2. Build the bundle with and without the patches, and compare the size.
+3. Measure 200 starts of `/bin/true` with 1, 2 and 4 CPUs for linux/0013 on a host
+   with no other load.
+
+## Prove
+
+```sh
+kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
+```
+
+# T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
+
+**Source:** `PodUtils/bunix`, desktop
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+bunix turns XInput 2 off for GTK (`GDK_CORE_DEVICE_EVENTS=1`), because a program got
+a letter before the click that came first. So its desktop has no smooth scroll, no
+touch and no pen pressure in GTK programs.
+
+## Premise
+
+kwinput has one event device for the keys and one for the pointer. The X server reads
+each when it is ready, so the order between the two can get lost. Whether the cause
+is in kwinput, in the X server or in GTK is not known. Not run by podos.
+
+## Approach
+
+1. In a guest with Xorg, send a click and a key 0, 1 and 5 ms apart, and compare the
+   times of the evdev events with those of `xinput test-xi2 --root`.
+2. If the kernel times are in order and the X events are not, the fix is in the image.
+
+## Prove
+
+```sh
+# 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
 ```
