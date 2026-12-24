@@ -7848,7 +7848,10 @@ version 10, so the fix has no proof on a wrapped value yet. Left: step 3.
 
 A proof on a wrapped value, 2026-12-24: the test `wrap` of
 `kernels/linux/boot/check-guard.sh` mounts a file of its own over
-`/proc/meminfo`, whose `MemAvailable` wraps below zero. RESULTS-102
+`/proc/meminfo`, whose `MemAvailable` wraps below zero. On a runner
+of GitHub the host was dry for 60 ms with the new guard. On a slower host it was
+dry for 1798 ms with version 9 (`6c05c6b5`) and for 355 to 1011 ms with the new
+one.
 The value comes from the test, not from lxcfs. How often lxcfs prints one is not
 counted.
 
@@ -9382,9 +9385,11 @@ program grew. The guard then ends a program without need.
 ## Premise
 
 Shown on 2026-12-24 on a quiet runner: in `sample`, 100 children of a parent come
-and go, 20 in a second, while others take the memory of the host. The guard ended
-one to four children in 9 of 25 runs. The first form of the test did not see it:
-it looked only at the programs of its script, and not at their children.
+and go, 20 in a second, while others take the memory of the host. A test build
+with the cgroup limits and the count of swap ended one to four children in 9 of
+25 runs. The released kernel `ee8373f5` ended none in 20 runs. The first form of
+the test did not see such an end: it looked only at the programs of its script,
+and not at their children.
 
 The guard asked 8 to 64 of the 100 large ones. The error of the sum was larger
 than the growth for which it ends a program.
@@ -9401,7 +9406,7 @@ Done in patch `linux-7.4/inproc/0115`:
 Left: in a crowd that is too large for 50 ms, writes to memory that a fork left
 shared are seen later than before.
 
-RESULTS-163
+Result: 20 of 20 runs of `sample` ended nobody (run 51643425160).
 
 ## Prove
 
