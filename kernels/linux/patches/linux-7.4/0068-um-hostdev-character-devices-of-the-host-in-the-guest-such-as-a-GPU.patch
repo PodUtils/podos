@@ -1960,7 +1960,7 @@ index 476eca3..8074d46 100644
  EXPORT_SYMBOL(raw_copy_to_user);
  
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 43982aa..491657e 100644
+index 90e0f41..5e563ad 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
 @@ -15,6 +15,7 @@
@@ -1971,7 +1971,7 @@ index 43982aa..491657e 100644
  
  struct vm_ops {
  	struct mm_id *mm_idp;
-@@ -388,22 +389,30 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+@@ -413,22 +414,30 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
  	return NULL;
  }
  
@@ -2006,7 +2006,7 @@ index 43982aa..491657e 100644
  		end = jiffies + 10 * HZ;
  		while (READ_ONCE(slot_data(id)->batch) && READ_ONCE(id->pid) > 0) {
  			cpu_relax();
-@@ -450,6 +459,12 @@ static bool enter_quick(struct mm_context *ctx, struct mm_id *mm_id)
+@@ -475,6 +484,12 @@ static bool enter_quick(struct mm_context *ctx, struct mm_id *mm_id)
   * slots wait for that on their CPUs, and this task would not get one again.
   */
  void um_tlb_stub_enter(struct mm_id *mm_id)
@@ -2019,7 +2019,7 @@ index 43982aa..491657e 100644
  {
  	struct mm_context *ctx = mm_id_context(mm_id);
  	struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
-@@ -458,8 +473,9 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+@@ -483,8 +498,9 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
  
  	if (more) {
  		if (enter_quick(ctx, mm_id))
@@ -2031,7 +2031,7 @@ index 43982aa..491657e 100644
  		WRITE_ONCE(ctx->syncing, 1);
  		smp_mb(); /* before the range goes away: enter_quick() */
  	}
-@@ -483,6 +499,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+@@ -508,6 +524,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
  		smp_store_release(&ctx->syncing, 0);
  		mutex_unlock(&ctx->sync_mutex);
  	}
@@ -2039,7 +2039,7 @@ index 43982aa..491657e 100644
  }
  
  /* The stub stopped (or died): no guest code runs in this slot now. */
-@@ -552,6 +569,12 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+@@ -577,6 +594,12 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
  	current_mm_sync();
  }
  

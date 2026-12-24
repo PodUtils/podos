@@ -171,10 +171,10 @@ index ac8b8a1..d0798f9 100644
  	evt->event_handler(evt);
  
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 940f6be..797f3d0 100644
+index d6e6091..9aff0ad 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
-@@ -280,6 +280,24 @@ void flush_tlb_mm(struct mm_struct *mm)
+@@ -305,6 +305,24 @@ void flush_tlb_mm(struct mm_struct *mm)
  	um_tlb_flush_wait(mm);
  }
  
@@ -199,7 +199,7 @@ index 940f6be..797f3d0 100644
  #ifdef CONFIG_SMP
  /*
   * A flush only marks a range: the stub syncs its host mappings when it
-@@ -300,7 +318,7 @@ void flush_tlb_mm(struct mm_struct *mm)
+@@ -325,7 +343,7 @@ void flush_tlb_mm(struct mm_struct *mm)
   * other CPU sees the new page tables (or the marked range).
   *
   * The flusher can hold the page table locks while it waits. So a CPU that
@@ -208,7 +208,7 @@ index 940f6be..797f3d0 100644
   * returns from the futex wait; a user copy is a walk of the page tables
   * without locks and a memcpy. A CPU that finds a marked range after it
   * made stub_seq odd makes it even again before it syncs.
-@@ -338,6 +356,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+@@ -363,6 +381,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
  	struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
  
  	WRITE_ONCE(ctx->stub_cpu, raw_smp_processor_id() + 1);
@@ -216,7 +216,7 @@ index 940f6be..797f3d0 100644
  	for (;;) {
  		um_tlb_sync(mm);
  		WRITE_ONCE(ctx->stub_seq, ctx->stub_seq + 1);
-@@ -356,9 +375,10 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
+@@ -381,9 +400,10 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
  
  	if (READ_ONCE(ctx->stub_seq) & 1)
  		smp_store_release(&ctx->stub_seq, ctx->stub_seq + 1);
@@ -228,7 +228,7 @@ index 940f6be..797f3d0 100644
  #define UM_TLB_KICK_SPINS (1UL << 16)
  
  void um_tlb_flush_wait(struct mm_struct *mm)
-@@ -381,13 +401,13 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -406,13 +426,13 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  		 */
  		if (WARN_ON_ONCE(READ_ONCE(ctx->stub_cpu) == self + 1))
  			return;
@@ -245,7 +245,7 @@ index 940f6be..797f3d0 100644
  		}
  	}
  
-@@ -404,10 +424,12 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -429,10 +449,12 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  #else
  void um_tlb_stub_enter(struct mm_id *mm_id)
  {

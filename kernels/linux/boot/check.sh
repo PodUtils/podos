@@ -40,12 +40,9 @@
 # a burst of forks, after which the host counts the stub processes. For
 # uml-smp a second, short boot runs with ncpus=4 (not with ncpus= or
 # seccomp=off in UML_EXTRA, or with UML_SMP4=off). Without UML_EXTRA, short
-# boots follow in ptrace mode, with one CPU, with few open files, with a stub
-# that the host ends, on a host short of memory and with hostdev= (umlmodes.sh).
-# Each QEMU target but
-# pvm-host runs swapthp on a virtio disk (swap= names the QEMU device;
-# /extra of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG
-# (T-081).
+# boots in other modes and on poor hosts follow (umlmodes.sh). Each QEMU target
+# but pvm-host runs swapthp on a virtio disk (swap= names the QEMU device; /extra
+# of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG (T-081).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -151,6 +148,9 @@ uml*)
 	# UML_TLBSMP_S is its time in seconds (default 10).
 	# It needs 2 UML CPUs: not with ncpus=1 in UML_EXTRA.
 	case "$target ${UML_EXTRA:-} " in uml\ * | *" ncpus=1 "*) ;; *) printf '%s\n' "tlbsmp ${UML_TLBSMP_S:-10}" "unmap2 5" >>"$dir/root/checks" ;; esac
+	# refill (T-169): memory that a program gives back is not mapped any
+	# more, also when another thread fills a page beside it (refill.c).
+	echo "refill 20" >>"$dir/root/checks"
 	# The vDSO clocks agree with the system call; then the bench (bench.c)
 	# prints the cost of a few operations, about 300 ms each. Its lines go
 	# to bench.txt, which build.sh dist keeps as an asset.

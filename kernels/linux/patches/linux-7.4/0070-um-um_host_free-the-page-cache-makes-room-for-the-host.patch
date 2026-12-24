@@ -5,68 +5,88 @@ Subject: [PATCH] um: um_host_free=: the page cache makes room for the host
 
 The page cache of the guest takes all of mem= in the end, and the host has no
 way to ask for it. On a host with 12.7 GB a program of 4 GB beside the guest was
-enough: the OOM killer of the host ended both.
+enough: the OOM killer of the host ended both. In a container with a limit below
+mem= the guest needs no other program for that.
 
-um_host_free=MB: a thread of the guest looks ten times a second at what the host
-has left. When that is less, it takes free pages and pages of the page cache and
-punches them out of the memory file; when the host has room again, the guest gets
-them back. They show as "Balloon" in /proc/meminfo.
+Now a part of the memory of the host stays free, the reserve: 5 % of the smaller
+of mem= and what the host or the limit has in all, from 128 MB to 1 GB.
+um_host_free=MB sets it, um_host_free=0 switches this off. A thread of the guest
+looks at what the host has left, less the free pages of the guest, which it can
+take without a word. When that is less than the reserve, it takes free pages and
+punches them out of the memory file. When the host itself has less than the
+reserve, pages of the page cache go too. When there is room again, the guest gets
+them back. They show as "Balloon" in /proc/meminfo. With 1 GB more than needed
+the thread looks once a second.
 
 What the host has left (host_avail.c) is the least of MemAvailable and of what
 each memory limit of our cgroup and of those above it leaves: memory.max and
 memory.high of cgroup v2, or the limit of v1. Page cache and slab_reclaimable of the
-cgroup count as free. The memory file does not on a tmpfs. The limits are looked up
-once a second. A MemAvailable with a minus or above MemTotal counts as 0: lxcfs
-prints such a number when a container is over its limit. The rules are those of
-uml-inproc (T-102).
+cgroup count as free. The memory file does not on a tmpfs. Swap never counts. The
+limits are looked up once a second. A MemAvailable with a minus or above MemTotal
+counts as 0: lxcfs prints such a number when a container is over its limit. The
+rules are those of uml-inproc (T-102).
 
-Reproducer: host_limit in kernels/linux/boot/umlmodes.sh. In a cgroup with a limit
-below mem=, a guest that reads a large disk is ended by the host. With
-um_host_free= it goes on.
+Off by itself on gVisor, whose /proc/meminfo shows the memory of another
+computer, and on a host with numbers that nobody can believe.
 
-Off by default. Useless on gVisor, whose /proc/meminfo shows the memory of
-another computer.
+Reproducer: host_limit in kernels/linux/boot/umlmodes.sh: a guest that reads a
+large disk in a cgroup with a limit below mem=.
 ---
- arch/um/Kconfig              |  10 +++
+ arch/um/Kconfig              |  11 +++
  arch/um/include/shared/mem.h |   3 +
+ arch/um/include/shared/os.h  |   1 +
  arch/um/kernel/Makefile      |   1 +
- arch/um/kernel/host_avail.c  | 166 +++++++++++++++++++++++++++++++++++++++
- arch/um/kernel/host_free.c   | 183 +++++++++++++++++++++++++++++++++++++++++++
- 5 files changed, 363 insertions(+)
+ arch/um/kernel/host_avail.c  | 171 ++++++++++++++++++++++++++++++++
+ arch/um/kernel/host_free.c   | 230 +++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/util.c      |  11 +++
+ 7 files changed, 428 insertions(+)
 
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
-index 7245e3a..ed17c2d 100644
+index 7245e3a..76bc47b 100644
 --- a/arch/um/Kconfig
 +++ b/arch/um/Kconfig
-@@ -197,6 +197,16 @@ config HOSTFS
+@@ -197,6 +197,17 @@ config HOSTFS
  	  If you'd like to be able to work with files stored on the host,
  	  say Y or M here; otherwise say N.
  
 +config UML_HOST_FREE
-+	bool "Give page cache back while the host is short of memory"
++	bool "Leave memory for the host"
 +	depends on MMU
 +	default y
 +	help
-+	  With um_host_free=MB on the command line, or later in
-+	  /sys/module/kernel/parameters/um_host_free, the guest gives free pages
-+	  and pages of its page cache back while the host has less than MB
-+	  available. Without it nothing happens.
++	  The guest gives free pages and pages of its page cache back while the
++	  host, or the memory limit of the container that UML runs in, has less
++	  than a reserve left. Without this the host can end the guest when its
++	  page cache has filled mem=. The reserve is 5 % of the memory, from
++	  128 MB to 1 GB; um_host_free=MB sets it, um_host_free=0 is off.
 +
  config MCONSOLE
  	bool "Management console"
  	depends on PROC_FS
 diff --git a/arch/um/include/shared/mem.h b/arch/um/include/shared/mem.h
-index ad28e1d..ffbf46d 100644
+index ad28e1d..acb74b1 100644
 --- a/arch/um/include/shared/mem.h
 +++ b/arch/um/include/shared/mem.h
 @@ -20,4 +20,7 @@ static inline void *uml_to_virt(unsigned long phys)
  	return((void *) uml_physmem + phys);
  }
  
-+/* What the host has left for us, in MB, or -1 (host_avail.c) */
-+long um_host_available(void);
++/* What the host has left for us, in MB, or -1; *all: what it has in all (host_avail.c) */
++long um_host_available(long *all);
 +
  #endif
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index ce6c953..5de6e33 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -291,6 +291,7 @@ extern void os_pair_restore(void);
+ extern void stack_protections(unsigned long address);
+ extern int raw(int fd);
+ extern void setup_machinename(char *machine_out);
++int os_host_release(char *buf, int len);
+ extern void setup_hostinfo(char *buf, int len);
+ extern ssize_t os_getrandom(void *buf, size_t len, unsigned int flags);
+ extern void os_dump_core(void) __attribute__ ((noreturn));
 diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
 index 13fb252..4c2f5e6 100644
 --- a/arch/um/kernel/Makefile
@@ -81,10 +101,10 @@ index 13fb252..4c2f5e6 100644
  
 diff --git a/arch/um/kernel/host_avail.c b/arch/um/kernel/host_avail.c
 new file mode 100644
-index 0000000..b4d4c9a
+index 0000000..0b9955a
 --- /dev/null
 +++ b/arch/um/kernel/host_avail.c
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,171 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What the host has left for this kernel: the least of MemAvailable and of what
@@ -209,14 +229,14 @@ index 0000000..b4d4c9a
 +}
 +
 +/*
-+ * In MB, or -1: the host does not say. For one thread that can sleep. The limits
-+ * are looked up once a second, for they can change while we run.
++ * In MB, or -1: the host does not say. all: what the host or the smallest limit has
++ * in all, or NULL. For one thread that can sleep. The limits are looked up once a
++ * second, for they can change while we run.
 + */
-+long um_host_available(void)
++long um_host_available(long *all)
 +{
 +	static unsigned long seen;
-+	static long long total;
-+	long long have;
++	long long have, total;
 +	int i;
 +
 +	if (!text)
@@ -249,31 +269,42 @@ index 0000000..b4d4c9a
 +				number_of("slab_reclaimable ", 0);
 +		have = min(have, max(level[i].limit - max(used, 0LL), 0LL));
 +	}
++	if (all) {
++		for (i = 0, total <<= 10; i < levels; i++)
++			total = min(total, level[i].limit);
++		*all = total >> 20;
++	}
 +	return have >> 20;
 +}
 diff --git a/arch/um/kernel/host_free.c b/arch/um/kernel/host_free.c
 new file mode 100644
-index 0000000..132d382
+index 0000000..ef2909a
 --- /dev/null
 +++ b/arch/um/kernel/host_free.c
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,230 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ * um_host_free=MB: what the host must have left (host_avail.c: its MemAvailable,
-+ * and the memory limits of our cgroup). 0, the default: do not look.
++ * The guest leaves memory for its host.
 + *
 + * The memory of the guest is a file on the host, and what the guest has used once
-+ * stays there: its page cache takes all of mem= in the end. When something else on
-+ * the host then wants memory, the host's OOM killer ends the guest. Free page
-+ * reporting (free_report.c) does not help: a page of the cache is not free, and
-+ * what becomes free is reported two seconds later.
++ * stays there: its page cache takes all of mem= in the end. When the host, or the
++ * container that the guest runs in, has less than that, the host's OOM killer ends
++ * the guest. Free page reporting (free_report.c) does not help: a page of the cache
++ * is not free, and what becomes free is reported two seconds later.
 + *
-+ * So a thread looks ten times a second, and sooner while what the host has goes
-+ * down fast. When the host has less than that, it takes pages from the guest, the
-+ * free ones and then the page cache's, and punches them out of the memory file at
-+ * once; when the host has room again, the guest gets them back. That is a balloon, driven by the guest. The guest keeps KEEP_MB for its
-+ * programs. When they want more, they get pages back while the host has some to
-+ * give; else the OOM killer of the guest ends one of them, not the host's all.
++ * So some memory of the host stays free, the reserve. A thread looks at what the
++ * host has left (host_avail.c), and counts what the guest can still take of it
++ * without a word: its free pages. When what is left then is less than the reserve,
++ * it takes pages from the guest, the free ones first, and punches them out of the
++ * memory file. The guest then uses its page cache again for new data. When the host
++ * itself has less than the reserve, pages of the page cache go too, down to keep
++ * for the programs of the guest. When there is room again, the guest gets pages
++ * back. That is a balloon, driven by the guest. When its programs want more than
++ * the host has, the OOM killer of the guest ends one of them, not the host's all.
++ *
++ * um_host_free=MB sets the reserve, 0 switches this off. Without the word it is 5 %
++ * of the smaller of mem= and what the host or our cgroup has in all, from 128 MB
++ * to 1 GB. On a host with room this is one look a second.
 + */
 +
 +#include <linux/delay.h>
@@ -285,27 +316,30 @@ index 0000000..132d382
 +#include <linux/oom.h>
 +#include <linux/sched.h>
 +#include <linux/spinlock.h>
++#include <linux/string.h>
 +#include <linux/vmstat.h>
 +#include <linux/writeback.h>
 +#include <mem.h>
 +#include <os.h>
 +
-+#define KEEP_MB		384	/* what the guest keeps for its programs */
++#define KEEP_MB		384	/* of the page cache, at most: what stays for the programs */
++#define FREE_MB		64	/* free pages that the guest always has; less than each reserve */
 +#define ORDER		4	/* the largest blocks to take: 64 KiB */
 +#define ROUND_MB	256
-+#define FAST_MB		16	/* gone since the last look: look again soon */
++#define FAR_MB		1024	/* so much more than needed: one look a second is enough */
 +#define MB(pages)	((pages) >> (20 - PAGE_SHIFT))
 +#define PAGES(mb)	((unsigned long)(mb) << (20 - PAGE_SHIFT))
 +#define TAKE		(GFP_HIGHUSER | __GFP_NOWARN | __GFP_NORETRY | __GFP_NOMEMALLOC)
 +#define TAKE_BLOCK	((TAKE | __GFP_COMP) & ~__GFP_DIRECT_RECLAIM)
 +
-+static unsigned int um_host_free;
-+core_param(um_host_free, um_host_free, uint, 0644);
++static int um_host_free = -1;	/* MB; -1: the kernel finds a number at boot */
++core_param(um_host_free, um_host_free, int, 0644);
 +
 +static struct list_head blocks[ORDER + 1];
 +static DEFINE_SPINLOCK(taken_lock);
 +static unsigned long taken;	/* pages */
-+static long last_have;		/* what the thread has seen last */
++static long last_have;		/* what the thread has seen last, MB */
++static long keep;		/* MB */
 +
 +/* A block: the largest that is free, else a page out of the page cache, whose reclaim makes more of them free. Its pages, or 0 */
 +static unsigned long take(void)
@@ -327,7 +361,7 @@ index 0000000..132d382
 +	} while (err == -EINTR);
 +	if (err < 0) {
 +		pr_warn("um_host_free: off: the host does not take memory back (%d)\n", err);
-+		um_host_free = 0;
++		WRITE_ONCE(um_host_free, 0);
 +		__free_pages(page, order);
 +		return 0;
 +	}
@@ -367,13 +401,13 @@ index 0000000..132d382
 +	return given;
 +}
 +
-+/* The guest has nothing left: what the host can spare comes back first */
++/* The guest has nothing left: half of the reserve is for this */
 +static int host_free_oom(struct notifier_block *nb, unsigned long unused, void *freed)
 +{
-+	long have = READ_ONCE(last_have);	/* at most a tenth of a second old */
++	long spare = READ_ONCE(last_have) - READ_ONCE(um_host_free) / 2;
 +
-+	if (have > KEEP_MB)
-+		*(unsigned long *)freed += give(PAGES(min(have - KEEP_MB, (long)ROUND_MB)));
++	if (spare > 0)
++		*(unsigned long *)freed += give(PAGES(min(spare, (long)ROUND_MB)));
 +	return NOTIFY_OK;
 +}
 +
@@ -381,46 +415,81 @@ index 0000000..132d382
 +	.notifier_call = host_free_oom,
 +};
 +
++/* Up to want MB: free pages, and with cache what the page cache can give. Those that it took, in MB */
++static unsigned long take_mb(long want, bool cache)
++{
++	unsigned long n = 0, got;
++
++	while (n < PAGES(want) &&
++	       (global_zone_page_state(NR_FREE_PAGES) > PAGES(FREE_MB) ||
++		(cache && si_mem_available() > (long)PAGES(keep)))) {
++		got = take();
++		if (!got)
++			break;
++		n += got;
++		cond_resched();
++	}
++	return MB(n);
++}
++
 +static int host_free_thread(void *unused)
 +{
-+	long before = 0;
++	long reserve, have, spare, want, got;
 +
 +	while (!kthread_should_stop()) {
-+		long want = READ_ONCE(um_host_free), have = want ? um_host_available() : LONG_MAX;
-+		unsigned long n = 0, end, got;
-+		unsigned int pause = !want ? 1000 : before - have >= FAST_MB ? 10 : 100;
-+
-+		before = have;
-+		WRITE_ONCE(last_have, want ? have : 0);
++		reserve = READ_ONCE(um_host_free);
++		if (reserve <= 0) {
++			give(ULONG_MAX);
++			msleep(1000);
++			continue;
++		}
++		have = um_host_available(NULL);
 +		if (have < 0) {
-+			pr_warn("um_host_free: off: no MemAvailable in the host's /proc/meminfo\n");
++			pr_warn("um_host_free: off: the host does not say what it has\n");
 +			WRITE_ONCE(um_host_free, 0);
 +			continue;
 +		}
-+		if (taken && have > KEEP_MB && si_mem_available() < (long)PAGES(KEEP_MB / 2)) {
-+			give(PAGES(min(have - KEEP_MB, 64L)));	/* its programs need it */
-+		} else if (have < want) {
-+			end = PAGES(min(want - have, (long)ROUND_MB));
-+			while (n < end && si_mem_available() > (long)PAGES(KEEP_MB)) {
-+				got = take();
-+				if (!got)
-+					break;
-+				n += got;
-+				cond_resched();
++		WRITE_ONCE(last_have, have);
++		spare = have - reserve - (long)MB(global_zone_page_state(NR_FREE_PAGES));
++
++		if (spare < 0) {
++			want = min(-spare, (long)ROUND_MB);
++			got = take_mb(want, have < reserve);
++			if (got >= want)
++				continue;	/* there may be more: look again at once */
++			if (have < reserve) {
++				/* The reclaim is behind, or what is left is dirty */
++				wakeup_flusher_threads(WB_REASON_VMSCAN);
++				if (got) {
++					msleep(1);
++					continue;
++				}
 +			}
-+			if (n >= end)
-+				continue;	/* there is more: look again at once */
-+			/* The reclaim is behind, or what is left is dirty */
-+			wakeup_flusher_threads(WB_REASON_VMSCAN);
-+			if (n)
-+				pause = 1;
-+		} else if (taken && (!want || have > want + want / 4)) {
-+			/* slowly: whoever has just given memory back may want it again */
-+			give(want ? PAGES(min(have - want - want / 4, (long)ROUND_MB)) : ULONG_MAX);
++		} else if (taken && spare > reserve / 4) {
++			/* Not all at once: who has just given memory back may want it again */
++			give(PAGES(min(spare - reserve / 4, (long)ROUND_MB)));
 +		}
-+		msleep(pause);
++		msleep(!taken && spare > FAR_MB ? 1000 : 100);
 +	}
 +	return 0;
++}
++
++/* The reserve when nobody has set one, or 0: this host shows no numbers to believe */
++static int __init host_free_auto(void)
++{
++	long total, have = um_host_available(&total);
++	char release[128];
++
++	/* gVisor makes up a /proc/meminfo of its own */
++	if (os_host_release(release, sizeof(release)) || strstr(release, "gvisor")) {
++		pr_info("um_host_free: off: a gVisor sandbox does not show the memory of the host\n");
++		return 0;
++	}
++	if (have <= 0 || total < 128) {
++		pr_info("um_host_free: off: no believable numbers of the memory of the host\n");
++		return 0;
++	}
++	return clamp(min(total, (long)MB(totalram_pages())) / 20, 128L, 1024L);
 +}
 +
 +static int __init host_free_init(void)
@@ -430,13 +499,38 @@ index 0000000..132d382
 +
 +	for (i = 0; i <= ORDER; i++)
 +		INIT_LIST_HEAD(&blocks[i]);
++	keep = min((long)MB(totalram_pages()) / 4, (long)KEEP_MB);
++	if (um_host_free < 0)
++		um_host_free = host_free_auto();
 +	register_oom_notifier(&host_free_nb);
 +	t = kthread_run(host_free_thread, NULL, "um-host-free");
 +	if (IS_ERR(t))
 +		return PTR_ERR(t);
 +	set_user_nice(t, MIN_NICE);
 +	if (um_host_free)
-+		pr_info("um_host_free: %u MB stay free on the host\n", um_host_free);
++		pr_info("um_host_free: %d MB stay free on the host\n", um_host_free);
 +	return 0;
 +}
 +late_initcall(host_free_init);
+diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
+index e3ad71a..73a3552 100644
+--- a/arch/um/os-Linux/util.c
++++ b/arch/um/os-Linux/util.c
+@@ -67,6 +67,17 @@ void setup_machinename(char *machine_out)
+ 	strcpy(machine_out, host.machine);
+ }
+ 
++/* The release of the kernel of the host, or -1 */
++int os_host_release(char *buf, int len)
++{
++	struct utsname host;
++
++	if (uname(&host) < 0)
++		return -1;
++	snprintf(buf, len, "%s", host.release);
++	return 0;
++}
++
+ void setup_hostinfo(char *buf, int len)
+ {
+ 	struct utsname host;

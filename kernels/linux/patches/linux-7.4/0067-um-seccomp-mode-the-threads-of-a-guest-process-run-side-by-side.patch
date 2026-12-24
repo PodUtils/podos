@@ -639,7 +639,7 @@ index 7590080..d3b5aa2 100644
  		/* futex(): the operations of stub_signal_interrupt() only */
  		[SSF_FUTEX_OP] = SSF_LD(SSF_ARG(1, 0)),
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 797f3d0..43982aa 100644
+index 9aff0ad..90e0f41 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
 @@ -13,6 +13,7 @@
@@ -650,7 +650,7 @@ index 797f3d0..43982aa 100644
  #include <kern_util.h>
  
  struct vm_ops {
-@@ -212,7 +213,7 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
+@@ -236,7 +237,7 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
  	return ret;
  }
  
@@ -659,7 +659,7 @@ index 797f3d0..43982aa 100644
  {
  	pgd_t *pgd;
  	struct vm_ops ops;
-@@ -225,7 +226,7 @@ int um_tlb_sync(struct mm_struct *mm)
+@@ -249,7 +250,7 @@ int um_tlb_sync(struct mm_struct *mm)
  	if (mm->context.sync_tlb_range_to == 0)
  		return 0;
  
@@ -668,7 +668,7 @@ index 797f3d0..43982aa 100644
  	if (mm == &init_mm) {
  		ops.mmap = kern_map;
  		ops.unmap = kern_unmap;
-@@ -258,6 +259,11 @@ int um_tlb_sync(struct mm_struct *mm)
+@@ -283,6 +284,11 @@ int um_tlb_sync(struct mm_struct *mm)
  	return ret;
  }
  
@@ -680,7 +680,7 @@ index 797f3d0..43982aa 100644
  void flush_tlb_all(void)
  {
  	/*
-@@ -308,20 +314,28 @@ void um_alarm_stub(void)
+@@ -333,20 +339,28 @@ void um_alarm_stub(void)
   * returns (munmap, fork, THP collapse, migration, reclaim), so the flush
   * must wait for both, as a TLB shootdown of x86 does.
   *
@@ -713,7 +713,7 @@ index 797f3d0..43982aa 100644
   */
  struct um_uaccess_slot {
  	struct mm_struct *mm;
-@@ -329,6 +343,9 @@ struct um_uaccess_slot {
+@@ -354,6 +368,9 @@ struct um_uaccess_slot {
  };
  static DEFINE_PER_CPU_SHARED_ALIGNED(struct um_uaccess_slot, um_uaccess_slot);
  
@@ -723,7 +723,7 @@ index 797f3d0..43982aa 100644
  /* A user copy on this CPU reads the page tables of mm from now on. */
  void um_uaccess_begin(struct mm_struct *mm)
  {
-@@ -346,35 +363,133 @@ void um_uaccess_end(void)
+@@ -371,35 +388,133 @@ void um_uaccess_end(void)
  	preempt_enable();
  }
  
@@ -869,7 +869,7 @@ index 797f3d0..43982aa 100644
  	this_cpu_write(um_running_stub, NULL);
  }
  
-@@ -385,7 +500,7 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -410,7 +525,7 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  {
  	struct mm_context *ctx = &mm->context;
  	unsigned long seq, gen, n;
@@ -878,7 +878,7 @@ index 797f3d0..43982aa 100644
  
  	if (mm == &init_mm || num_online_cpus() < 2)
  		return;
-@@ -393,21 +508,25 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -418,21 +533,25 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  	self = smp_processor_id();
  	smp_mb(); /* the new page tables and the mark before the reads below */
  
@@ -912,7 +912,7 @@ index 797f3d0..43982aa 100644
  		}
  	}
  
-@@ -422,6 +541,11 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -447,6 +566,11 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  	}
  }
  #else
