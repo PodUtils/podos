@@ -36,7 +36,7 @@ index c0fc67e..17aa680 100644
  	STUB_SYSCALL_UNSET = 0,
  	STUB_SYSCALL_MMAP,
 diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
-index fd3c378..061db5b 100644
+index fd9a537..074723f 100644
 --- a/arch/um/kernel/skas/stub.c
 +++ b/arch/um/kernel/skas/stub.c
 @@ -52,7 +52,9 @@ static __always_inline int syscall_handler(struct stub_data *d, int fd_map[STUB_

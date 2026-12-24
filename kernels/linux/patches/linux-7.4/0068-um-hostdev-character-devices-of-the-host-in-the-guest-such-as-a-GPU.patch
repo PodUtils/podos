@@ -1645,7 +1645,7 @@ index d80facb..1242fb2 100644
  	mm->context.refused = false;
  	spin_lock_init(&mm->context.sync_tlb_lock);
 diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
-index 0bdfce9..fd3c378 100644
+index 16c2edb..fd9a537 100644
 --- a/arch/um/kernel/skas/stub.c
 +++ b/arch/um/kernel/skas/stub.c
 @@ -43,7 +43,7 @@ static __always_inline int syscall_handler(struct stub_data *d, int fd_map[STUB_
@@ -1688,9 +1688,9 @@ index 0bdfce9..fd3c378 100644
 +			}
 +			break;
  		default:
- 			d->err = -95; /* EOPNOTSUPP */
- 			d->syscall_data_len = i;
-@@ -181,7 +207,9 @@ restart_wait:
+ 			/* um_stub_test_refuse() asks for an error of its own */
+ 			d->err = sc->mem.prot ?: -95; /* EOPNOTSUPP */
+@@ -182,7 +208,9 @@ restart_wait:
  		if (d->syscall_fd_num) {
  			/* Read passed FDs */
  			do {
@@ -1701,7 +1701,7 @@ index 0bdfce9..fd3c378 100644
  			} while (res == -EINTR);
  
  			/* We should never have a receive error (other than -EAGAIN) */
-@@ -201,7 +229,8 @@ restart_wait:
+@@ -202,7 +230,8 @@ restart_wait:
  			__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
  
  		while (num_fds)
@@ -2165,7 +2165,7 @@ index 0a75397..131782b 100644
  	int phys_fd, unsigned long long offset)
  {
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 18a4d96..1728b6c 100644
+index 7567a81..372a43a 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -37,6 +37,7 @@
@@ -2192,7 +2192,7 @@ index 18a4d96..1728b6c 100644
  		proc_data->spin = uml_spin;
  		proc_data->kern_sleeping = 0;
  		proc_data->child_sleeping = 0;
-@@ -1014,6 +1017,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
+@@ -1015,6 +1018,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
  		memset(ss + 1, 0xff, sizeof(unsigned long));
  	d->futex = FUTEX_IN_CHILD;
  	d->seccomp_physmem = 1;
@@ -2200,7 +2200,7 @@ index 18a4d96..1728b6c 100644
  	d->spin = uml_spin;
  	/* It has the segment bases of the thread that made it: set both at its first run */
  	d->arch_data.fs_base = ~0UL;
-@@ -1082,7 +1086,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1083,7 +1087,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	}
  	mm_id->syscall_data_len = 0;
  	mm_id->syscall_fd_num = 0;

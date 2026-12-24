@@ -37,16 +37,16 @@ the moment when a program gets a thread more, or the stub dies then.
  arch/um/include/shared/skas/stub-data.h |  24 +++-
  arch/um/kernel/process.c                |   5 +-
  arch/um/kernel/skas/mmu.c               | 195 ++++++++++++++++++++++++++++++--
- arch/um/kernel/skas/stub.c              |  18 ++-
+ arch/um/kernel/skas/stub.c              |  21 +++-
  arch/um/kernel/skas/stub_exe.c          |  27 ++++-
  arch/um/kernel/tlb.c                    | 178 ++++++++++++++++++++++++-----
  arch/um/os-Linux/mem.c                  |   4 +-
  arch/um/os-Linux/process.c              |   6 +-
  arch/um/os-Linux/skas/mem.c             |   1 +
- arch/um/os-Linux/skas/process.c         | 159 +++++++++++++++++++++-----
+ arch/um/os-Linux/skas/process.c         | 160 +++++++++++++++++++++-----
  arch/x86/um/shared/sysdep/stub_32.h     |   5 +
  arch/x86/um/shared/sysdep/stub_64.h     |  26 +++++
- 17 files changed, 619 insertions(+), 94 deletions(-)
+ 17 files changed, 622 insertions(+), 95 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
 index a6d7ca3..03b5246 100644
@@ -515,7 +515,7 @@ index cc63b96..d80facb 100644
  				/*
  				 * NOTE: Currently executing syscalls by
 diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
-index d3e3efe..0bdfce9 100644
+index d3e3efe..16c2edb 100644
 --- a/arch/um/kernel/skas/stub.c
 +++ b/arch/um/kernel/skas/stub.c
 @@ -31,9 +31,8 @@
@@ -529,7 +529,7 @@ index d3e3efe..0bdfce9 100644
  	int i;
  	unsigned long res;
  	int fd;
-@@ -70,6 +69,9 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
+@@ -70,8 +69,12 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
  				return -1;
  			}
  			break;
@@ -537,9 +537,13 @@ index d3e3efe..0bdfce9 100644
 +			d->thread = stub_clone_thread(sc->mem.addr);
 +			break;
  		default:
- 			d->err = -95; /* EOPNOTSUPP */
+-			d->err = -95; /* EOPNOTSUPP */
++			/* um_stub_test_refuse() asks for an error of its own */
++			d->err = sc->mem.prot ?: -95; /* EOPNOTSUPP */
  			d->syscall_data_len = i;
-@@ -86,7 +88,7 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
+ 			return -1;
+ 		}
+@@ -86,7 +89,7 @@ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
  void __section(".__syscall_stub")
  stub_syscall_handler(void)
  {
@@ -548,7 +552,7 @@ index d3e3efe..0bdfce9 100644
  
  	trap_myself();
  }
-@@ -94,7 +96,11 @@ stub_syscall_handler(void)
+@@ -94,7 +97,11 @@ stub_syscall_handler(void)
  void __section(".__syscall_stub")
  stub_signal_interrupt(int sig, siginfo_t *info, void *p)
  {
@@ -561,7 +565,7 @@ index d3e3efe..0bdfce9 100644
  	char rcv_data;
  	union {
  		char data[CMSG_SPACE(sizeof(int) * STUB_MAX_FDS)];
-@@ -190,7 +196,9 @@ restart_wait:
+@@ -190,7 +197,9 @@ restart_wait:
  		}
  
  		/* Try running queued syscalls. */
@@ -975,7 +979,7 @@ index 6d668bd..0a75397 100644
  		mm_idp->syscall_data_len = 0;
  	}
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 37e5b36..18a4d96 100644
+index 37e5b36..7567a81 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -294,6 +294,9 @@ out_kill:
@@ -1014,11 +1018,11 @@ index 37e5b36..18a4d96 100644
  			goto out_close;
  		}
  	} else {
-@@ -974,6 +977,65 @@ out_close:
+@@ -974,6 +977,66 @@ out_close:
  	return err;
  }
  
-+/* uml_threads_test=r: a call in front of the queue that no stub makes */
++/* uml_threads_test=r: a call in front of the queue that gives ENOMEM */
 +void um_stub_test_refuse(struct mm_id *mm_id)
 +{
 +	struct stub_data *d = (void *)mm_id->stack;
@@ -1029,6 +1033,7 @@ index 37e5b36..18a4d96 100644
 +	memmove(&d->syscall_data[1], &d->syscall_data[0],
 +		(mm_id->syscall_data_len - 1) * sizeof(d->syscall_data[0]));
 +	memset(&d->syscall_data[0], 0, sizeof(d->syscall_data[0]));
++	d->syscall_data[0].mem.prot = -ENOMEM;	/* as at vm.max_map_count */
 +}
 +
 +/*
@@ -1080,7 +1085,7 @@ index 37e5b36..18a4d96 100644
  /*
   * A stub from the pool: clear what the previous process left in the siginfo
   * and in the mcontext fields that set_stub_state() does not write
-@@ -1001,24 +1063,6 @@ static void stub_clear_reused(struct stub_data *d)
+@@ -1001,24 +1064,6 @@ static void stub_clear_reused(struct stub_data *d)
   */
  __thread int userspace_wait;
  
@@ -1105,7 +1110,7 @@ index 37e5b36..18a4d96 100644
  /*
   * The host refused a mapping of the last batch of stub calls (ENOMEM: the
   * host limit vm.max_map_count, or host memory). Drop the rest of the
-@@ -1041,6 +1085,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1041,6 +1086,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	unmap(mm_id, 0, task_size);
  }
  
@@ -1163,7 +1168,7 @@ index 37e5b36..18a4d96 100644
  void userspace(struct uml_pt_regs *regs)
  {
  	int err, status, op;
-@@ -1052,14 +1147,19 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1052,14 +1148,19 @@ void userspace(struct uml_pt_regs *regs)
  	interrupt_end();
  
  	while (1) {
@@ -1187,7 +1192,7 @@ index 37e5b36..18a4d96 100644
  
  		/*
  		 * When we are in time-travel mode, userspace can theoretically
-@@ -1095,9 +1195,11 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1095,9 +1196,11 @@ void userspace(struct uml_pt_regs *regs)
  			/*
  			 * From here on an interrupt stops the guest code
  			 * (um_alarm_stub()). One that came before has only left
@@ -1200,7 +1205,7 @@ index 37e5b36..18a4d96 100644
  				um_tlb_stub_exit(mm_id);
  				exit_turnstile(mm_id);
  				interrupt_end();
-@@ -1155,6 +1257,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1155,6 +1258,9 @@ void userspace(struct uml_pt_regs *regs)
  			if (proc_data->err == -ENOMEM) {
  				proc_data->err = 0;
  				evict_host_mappings(mm_id);
