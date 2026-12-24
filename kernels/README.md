@@ -728,9 +728,18 @@ freed a packet with a bad header two times and read an IPv4 header of
 `gre` and `l2tpv3` as data, and `ethtool -S` on an interface that is down
 took a lock in freed memory.
 
-It also lets a `bess` interface with `src=` go up again. Before, the socket file
-of the first time stayed, and the guest had no network after `ip link set vec0
-down` and `up`. With an older kernel, remove the `src=` file on the host first.
+It also keeps the network of a `bess` interface over a down and up and over a
+reboot of the guest. Two guests cannot have the same `src=`: the kernel log of
+the second one says `bess open: src=... is in use by another process`. With an
+older kernel:
+
+| Kernel | `src=` given | no `src=` |
+| --- | --- | --- |
+| `uml`, `uml-smp` | no network after a down and up, or a reboot | no network after a reboot, when the peer serves one connection at a time |
+| `uml-inproc` (it ends at a reboot, with exit code 10) | no network after a down and up, or at the next start | not affected |
+
+Remove the `src=` file on the host before a start of such a kernel, or give no
+`src=`.
 
 A `bess` peer that gives the guest a network: `slirp4netns` with
 `--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It

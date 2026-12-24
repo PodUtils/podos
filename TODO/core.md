@@ -7947,7 +7947,7 @@ patch.
 
 Done on 2026-12-24: step 1 and step 2, as `vecnet` (`boot/vecnet.c`). It fails
 on a kernel without part 5 of `0011` (14 of 14 boots). It also found a fault
-that was not known: `bess` with `src=` could go up one time only (part 6).
+that was not known: `bess` lost its network after a down and up or a reboot (part 6).
 Not done: step 3. The TX timer, the lock in a freed queue, and the packet with
 a bad header still have no check that fails without their fix.
 

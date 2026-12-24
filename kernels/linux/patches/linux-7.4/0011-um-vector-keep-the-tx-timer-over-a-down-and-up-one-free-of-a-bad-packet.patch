@@ -30,23 +30,31 @@ Linux 7.4 has the fixes of the patches 0010 and 0011 that podos had for
    exhausted after napi rescheduled" (seen one time in a boot check of
    uml). Complete the poll only when budget is left.
 
-6. A bess device with src= could go up one time only. bind() makes a file for
-   the socket, and nothing removes it: after a down, and after a reboot of the
-   guest, the next bind() fails with EADDRINUSE ("unix_open : could not bind
-   socket err=98"), and the device stays down. Remove a socket that is there
-   before the bind(). A file that is no socket stays.
+6. A bess device lost its network after a down and up, or after a reboot of
+   the guest:
+   - With src=, bind() makes a file for the socket, and nothing removes it.
+     The next bind() failed with EADDRINUSE ("unix_open : could not bind
+     socket err=98"). Now the driver removes that file before the bind(), but
+     only a socket that no process has open: a connect() of another socket
+     type gives ECONNREFUSED for it, and EPROTOTYPE for a live one. A second
+     guest with the same src= gets one line, "bess open: src=... is in use by
+     another process", and its device stays down.
+   - With and without src=, the socket had no SOCK_CLOEXEC. After a reboot in
+     place the new kernel still had the old connection open, and a peer that
+     serves one connection at a time never answered the new one.
 
 Origin: podos. Parts 1 and 2 are the part of patch 0011 for 7.3.7 that
 mainline does not have.
 
-Reproducer: kernels/linux/build.sh uml-smp boot. The "vecnet" check
-(kernels/linux/boot/vecnet.c) fails without part 6 (7 of 7 boots), and
+Reproducer: kernels/linux/build.sh uml-smp boot. vec0 is up before the reboot
+of the boot check, "vecnet" (kernels/linux/boot/vecnet.c) sets it down and up,
+and umlnet.sh starts two guests with one src=: each fails without part 6.
 check.sh fails on the line of part 5 (14 of 14 boots without it). Parts 1 to 4
 were found by reading; no run showed them.
 ---
  arch/um/drivers/vector_kern.c | 17 ++++++++++++-----
- arch/um/drivers/vector_user.c | 10 ++++++++++
- 2 files changed, 22 insertions(+), 5 deletions(-)
+ arch/um/drivers/vector_user.c | 36 +++++++++++++++++++++++++++++++++++-
+ 2 files changed, 47 insertions(+), 6 deletions(-)
 
 diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 index 021f147..0d83c4a 100644
@@ -112,25 +120,65 @@ index 021f147..0d83c4a 100644
  	return work_done;
  }
 diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
-index 3bee634..7438389 100644
+index 3bee634..648f642 100644
 --- a/arch/um/drivers/vector_user.c
 +++ b/arch/um/drivers/vector_user.c
-@@ -362,6 +362,14 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+@@ -310,6 +310,32 @@ static struct vector_fds *user_init_hybrid_fds(struct arglist *ifspec)
+ 	return NULL;
+ }
+ 
++/*
++ * bind() makes a file for the socket, and nothing removes it: it stays when
++ * the device goes down, and over a reboot of the guest. Remove it when it is a
++ * socket that no process has open. A connect() with another socket type tells:
++ * ECONNREFUSED for a file with no socket behind it, EPROTOTYPE for a live
++ * SOCK_SEQPACKET socket, whether it listens or not.
++ * Returns 1 when a process has the socket, else 0.
++ */
++static int unix_remove_dead(const struct sockaddr_un *addr)
++{
++	struct stat st;
++	int fd, err;
++
++	if (lstat(addr->sun_path, &st) < 0 || !S_ISSOCK(st.st_mode))
++		return 0;	/* bind() says what is wrong, if anything */
++	fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	if (fd < 0)
++		return 0;
++	err = connect(fd, (const struct sockaddr *) addr, sizeof(*addr)) < 0 ? errno : 0;
++	close(fd);
++	if (err != ECONNREFUSED)
++		return 1;
++	unlink(addr->sun_path);
++	return 0;
++}
++
+ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ {
+ 	int fd = -1;
+@@ -333,7 +359,8 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 
+ 	switch (id) {
+ 	case ID_BESS:
+-		socktype = SOCK_SEQPACKET;
++		/* The next kernel of a reboot in place must not inherit it */
++		socktype = SOCK_SEQPACKET | SOCK_CLOEXEC;
+ 		if ((src != NULL) && (strlen(src) <= MAX_UN_LEN)) {
+ 			local_addr = uml_kmalloc(sizeof(struct sockaddr_un), UM_GFP_KERNEL);
+ 			if (local_addr == NULL) {
+@@ -362,6 +389,11 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
  		goto unix_cleanup;
  	}
  	if (local_addr != NULL) {
-+		struct stat st;
-+
-+		/*
-+		 * The socket of the last time that this device was up, or of
-+		 * the boot before a reboot: nothing removes it.
-+		 */
-+		if (lstat(local_addr->sun_path, &st) == 0 && S_ISSOCK(st.st_mode))
-+			unlink(local_addr->sun_path);
++		if (unix_remove_dead(local_addr)) {
++			printk(UM_KERN_ERR "bess open: src=%s is in use by another process",
++			       local_addr->sun_path);
++			goto unix_cleanup;
++		}
  		if (bind(fd, (struct sockaddr *) local_addr, sizeof(struct sockaddr_un))) {
  			printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
  			goto unix_cleanup;
-@@ -379,10 +387,12 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+@@ -379,10 +411,12 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
  	result->tx_fd = fd;
  	result->remote_addr_size = sizeof(struct sockaddr_un);
  	result->remote_addr = remote_addr;
