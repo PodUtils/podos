@@ -6497,7 +6497,7 @@ the old pattern had no page that does not compress. Run 51505421653:
 2026-12-24, second part. The KVM boot of `record.sh` had no swap disk, so
 `native-x86_64` and `pvm-guest` failed on each host with `/dev/kvm`; it has one
 now, and both record `boot kvm-guest 2` (run 51640988184). In that run each of
-the ten finished targets writes to the swap device with `oom_kill 0`:
+the 11 targets writes to the swap device with `oom_kill 0`:
 `tcg-s390x` (virtio-blk-ccw) pswpout 20590, `tcg-loongarch64` 5145.
 
 Open: a release.
@@ -6618,8 +6618,7 @@ the six targets of run 51505421653 that T-097 names, and on `uml-smp` (run
 `MADV_HUGEPAGE`: two faults of the first 2 MiB get one page each, one fault of
 the second 2 MiB gets all of it in one `UFFDIO_COPY`, and after two
 `mprotect()` calls each page has its bytes. It
-passes on `uml`, `uml-smp`, `uml-smp-bbr3`, `pvm-guest`, `native-x86_64` and the five
-`tcg-*` targets (run 51640988184). `uml-inproc` cannot have
+passes on all 11 targets of run 51640988184. `uml-inproc` cannot have
 the option: the host fills a private page at its first touch, so the guest
 kernel sees no fault (`uml-inproc.config`).
 
@@ -7621,7 +7620,7 @@ for IPv6. It passes on `native-x86_64`, `tcg-arm64`, `tcg-riscv64`,
 
 2026-12-24, second part. The check `nat` (`linux/boot/nat.c`) makes a
 masquerade and a redirect rule for IPv4 and for IPv6, and connects through the
-redirect. It passes on the same ten targets (run 51640988184).
+redirect. It passes on the same 11 targets.
 `vm/boot/guest.sh` makes a Docker network with IPv6 and
 connects to a port that is published on an IPv6 address: it passed with the
 `uml-smp` of run 51596361011 and the image `ubuntu-vm` of the last release
@@ -9001,7 +9000,7 @@ kernels/linux/check-builtin.sh fragments
 
 2026-12-24. Steps 1 to 4. Size of the image before and after, in bytes: `uml`
 16303712 and 19596976, `uml-smp` 16900288 and 20245792, `pvm-guest` 19506688 and
-21014016, `native-x86_64` 20149760 and 22160896, `tcg-arm64` 19576840 and
+21014016, `native-x86_64` 20149760 and 22160896, `native-arm64` 58698240 and 64555520, `tcg-arm64` 19576840 and
 23650312, `tcg-riscv64` 16373248 and 19854336, `tcg-s390x` 8658944 and 10493952.
 Btrfs is the largest part (1.0 MB of code), then device mapper (0.3 MB).
 
@@ -9015,7 +9014,9 @@ The bench of `uml-smp` before and after (run 51645810304, 48 samples each) shows
 no loss: `fork_exec` 0.996, `fork_wait` 0.996, `page_fault` 1.007, `syscall_getppid`
 1.007 of the time before.
 
-Open: `native-arm64` with these options, and a release.
+All 11 targets pass (run 51640988184). `pvm-host` takes `UPROBE_EVENTS` and
+`FTRACE_SYSCALLS` from `bpf-ext.config`, and `uml-inproc` gets `NFT_FLOW_OFFLOAD`:
+neither was built with that. Open: these two, and a release.
 
 # T-191: Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS
 
