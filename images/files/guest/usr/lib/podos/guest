@@ -92,6 +92,8 @@ op=${1:-}
 # The one for packages belongs to the distribution.
 case $op in
 import)
+	# Not each image has it: the maker needs python3.
+	[ -d /usr/lib/podos/guest-import ] || usage
 	shift
 	exec python3 -I /usr/lib/podos/guest-import "$@"
 	;;

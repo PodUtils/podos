@@ -41,7 +41,7 @@ const PARTS = {
 	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space", "g7-quiet", "g8-jobs", "g9-saves", "g10-sizes"],
 	systemd: ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
 		"08-sessions", "09-journal", "10-devices", "13-snapshot", "16-copies", "19-links"],
-	debian: ["11-containers", "12-packages", "14-upgrade", "15-full", "17-setup", "18-engines", "20-torn"],
+	debian: ["11-containers", "12-packages", "14-upgrade", "15-full", "17-setup", "18-engines", "20-torn", "21-import"],
 };
 const opt = { host: "node", cpus: "1", mem: "512" };
 const args = process.argv.slice(2);
