@@ -171,12 +171,16 @@ mode_checks() {
 	[ "${us:-999999}" -lt 60000 ] || { echo "boot check $target: fail: slow-nbd: an irq_work waits for the timer" >&2; exit 1; }
 	# No tmpfs where this user can make a file: the memory goes to a memfd
 	# (patch 0065), not to a file on a disk, and the kernel starts.
-	if unshare --map-root-user -m true 2>/dev/null; then
+	if unshare --map-root-user -m mount -t tmpfs -o ro none /dev/shm 2>/dev/null; then
 		mkdir -p "$dir/ro"
 		printf '#!/bin/sh\nmount -t tmpfs -o ro none /dev/shm && mount -t tmpfs -o ro none /tmp && exec "$@"\n' >"$dir/ro/front.sh"
 		mode_boot memfd 90 "unshare --map-root-user -m env TMPDIR=/dev/shm sh $dir/ro/front.sh" "$on" "threads 3 4"
 		grep -aq 'The memory file is a memfd' "$dir/mode-memfd/console.log" ||
 			{ echo "boot check $target: fail: memfd: the memory file is no memfd" >&2; exit 1; }
+	elif [ "${UML_TAP:-}" = require ]; then
+		echo "check.sh: memfd needs a user namespace that can mount" >&2; exit 1
+	else
+		echo "boot check $target: memfd: skipped: no user namespace that can mount"
 	fi
 	# A fork that the host refuses (T-150): the limit counts the tasks of the
 	# user, and root has none.
