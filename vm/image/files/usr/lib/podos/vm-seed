@@ -72,8 +72,10 @@ keys() {
 rescan() { [ ! -e "$1/rescan" ] || { echo 1 >"$1/rescan"; } 2>/dev/null; }
 
 # The host makes the file of the disk longer, before a boot or while the machine
-# runs.
-grow() {
+# runs. One at a time: the host calls "vm-seed grow" while "alive" does the same,
+# and the second resize2fs would fail.
+grow() { mkdir -p "$run" && (flock 9 && larger) 9>"$run/grow.lock"; }
+larger() {
 	local dev type have want
 	read -r dev type < <(findmnt -nro SOURCE,FSTYPE /)
 	[ "$type" = ext4 ] && [ -b "$dev" ] || return 0

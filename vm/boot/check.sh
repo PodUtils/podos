@@ -141,7 +141,8 @@ case ",${VM_SKIP:-}," in
 	while [ "$(room)" -lt $((had + 900)) ]; do [ $((SECONDS - t)) -lt 40 ] || die "/ has $(room) MiB, $had before the disk got 1024 more"; sleep 1; done
 	t=$((SECONDS - t))
 	longer 512
-	g /usr/lib/podos/vm-seed grow >/dev/null 2>&1 || die "vm-seed grow in a machine that runs"
+	# Two at once, as the machine does it by itself each 10 s.
+	r=$(g '/usr/lib/podos/vm-seed grow 2>&1 & a=$!; /usr/lib/podos/vm-seed grow 2>&1 && wait "$a"') || die "vm-seed grow in a machine that runs: $r"
 	[ "$(room)" -ge $((had + 1350)) ] || die "vm-seed grow: / has $(room) MiB, $had before the disk got 1536 more"
 	g 'systemctl -q is-active writes && systemctl stop writes && rm /root/writes' || die "the writer ended while the disk grew"
 	pass "more room at once: / went from $had to $(room) MiB while the machine wrote ($t s by itself, then vm-seed grow)"
