@@ -8,6 +8,10 @@ on:
     paths: [".github/workflows/guard-real.yml"]
 permissions:
   contents: read
+  actions: read
+env:
+  # A run whose artifact "kernel" is tested. Empty: build it here.
+  KERNEL_RUN: "51535106109"
 concurrency:
   group: guard-real-${{ github.ref }}
   cancel-in-progress: true
@@ -17,18 +21,28 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The kernel of an earlier run
+        if: env.KERNEL_RUN != ''
+        run: |
+          gh run download "$KERNEL_RUN" -n kernel -D "$RUNNER_TEMP/linux/out/uml-inproc"
+          . kernels/lib.sh && work="$RUNNER_TEMP/linux" && ensure_zig "$RUNNER_TEMP/linux/tools"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Host packages
+        if: env.KERNEL_RUN == ''
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
             libdw-dev e2fsprogs
       - name: Build
+        if: env.KERNEL_RUN == ''
         run: for s in source config kernel dist; do kernels/linux/build.sh uml-inproc $s; done
         env:
           JOBS: "4"
           PODOS_WORK: ${{ runner.temp }}/linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.KERNEL_RUN == ''
         with:
           name: kernel
           path: ${{ runner.temp }}/linux/out/uml-inproc/linux

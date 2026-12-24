@@ -7984,3 +7984,69 @@ that do not nest (`um_topology_init()`).
 ```sh
 taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
 ```
+
+# T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
+
+**Source:** `check-guard.sh`, 2026-12-24 (GitHub #78, limit 4)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A child writes to memory that a fork left shared, and the host gets short. The
+guard ends one of the programs that forked, by their size. An idle program that
+has forked and is larger goes first.
+
+## Premise
+
+The numbers of each process have the shared memory in them before the child
+writes. So no program shows growth. `um_pick()` leaves out only the programs
+that never forked. In the first form of the test `forkidle` the idle program was
+itself a child without an `exec`, and it was ended.
+
+## Approach
+
+1. Keep for each large forked program the share that the last exact look found
+   (`Pss_Anon`), and move it with the mark.
+2. Choose by the growth of that share.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle   # with "take idle" as a child without an exec
+```
+
+# T-163: uml-inproc: two limits of the memory guard are not shown yet
+
+**Source:** GitHub #78, limits 3 and 6
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Two limits of the issue have no test that fails, so the code did not change.
+Limit 3: "soon dry" gives back page cache that is read again. Limit 6: the sum
+of a crowd moves when a member of the sample ends, and a program can go for it.
+
+## Premise
+
+On the released kernel `ee8373f5` the test `drips` gave back 235 MiB in 26 s
+while a loop read 1600 MiB, and `sample` ended nobody in 2 runs.
+
+## Approach
+
+1. Run both tests for an hour on a host with other work, with more unequal
+   members and with two readers of more files than the memory holds.
+2. Change the code only when one fails.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG drips sample
+```
