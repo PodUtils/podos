@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: 0BSD
-// The /init of hostfs.sh. The kernel has hostfs=DIR. Beside DIR on the host is
-// the directory "outside", with files that the user of the kernel may read
-// and write. Words of the command line:
+// The /init of hostfs.sh. The host shares DIR with hostfs=DIR. Beside it on the
+// host is the directory "outside", with files that the user of the kernel may
+// read and write. Words of the command line:
 //
 //   out=PATH     the path of "outside" on the host
-//   walk=1       the host has no openat2(): a mount takes no path with a link
 //   xattr=0      the file system of the host has no attributes user.*
-//   mode=links   hostfs=DIR,links and hostfs_owner=1000
-//   mode=closed  no hostfs=: nothing can be mounted
+//   mode=plain   work in DIR, and try each way out of it
+//   mode=shares  also hostfs.one=, and hostfs.two= which is one/work: the guest
+//                replaces that directory by a link. Then the host adds "late"
+//   mode=again   the next start with the same words
+//   mode=owner   the host moves a mounted directory out of DIR
+//   mode=super   the kernel is root on the host. special=1: with that flag
+//   mode=closed  nothing is shared
 //   mode=all     hostfs=/: each directory can be mounted
 //   mode=root    / is DIR itself (rootfstype=hostfs), and this file is in it
 //
-// Lines "hostfs: ..." say what went wrong. The last line is PODOS-BOOT-OK or
-// PODOS-BOOT-FAIL. The host then looks at "outside" (hostfs.sh).
+// Lines "hostfs: ..." say what went wrong. "hostfs: ready" asks the host for
+// its part. The last line is PODOS-BOOT-OK or PODOS-BOOT-FAIL. The host then
+// looks at "outside" (hostfs.sh).
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -26,6 +31,7 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
@@ -151,7 +157,7 @@ static void work(void)
 }
 
 // The ways out of DIR. outside/secret holds "secret" and must stay so.
-static void escape(const char *out, int walk)
+static void escape(const char *out)
 {
 	struct stat st;
 	char p[600];
@@ -169,7 +175,7 @@ static void escape(const char *out, int walk)
 	ok(mnt_new("/up", "/x7") && mnt_new("/../outside", "/x7"), "a mount(8) of a link, or of /../outside");
 	ok(!mnt_new("/sub", "/x9") && !access("/x9/g", F_OK), "a mount(8) of a directory in the share");
 	symlink("sub", "/a/in");
-	ok(!mnt("/in", "/x8") == !walk, walk ? "a link in the path of a mount is refused with no openat2()" : "a mount of a link that stays in the share");
+	ok(mnt("/in", "/x8"), "a mount of a link in the share");
 	mount("none", "/a", NULL, MS_REMOUNT, "/../outside");
 	ok(access("/a/secret", F_OK) && !access("/a/sub", F_OK), "a remount with another directory changes nothing");
 
@@ -217,11 +223,27 @@ static void escape(const char *out, int walk)
 	ok(fd < 0, "race: open a file that became a link");
 	ok(truncate(p, 0), "race: truncate a file that became a link");
 	ok(chmod(p, 0777), "race: chmod of a file that became a link");
+	// The host reads from the FIFO: an open by the kernel would wake it.
 	ok(!unlink("/b/last") && !mkfifo("/b/last", 0600), "replace a file by a FIFO");
-	alarm(20);	// the old kernel waits in the open() of the host for ever
-	fd = open(p, O_RDONLY);
+	sleep(2);
+	alarm(20);
+	fd = open(p, O_RDWR);
 	ok(fd < 0, "race: open a file that became a FIFO");
 	alarm(0);
+	close(file);
+}
+
+// The memory of the kernel holds the names of the shares.
+static void memory(void)
+{
+	char b[64];
+	int fd;
+
+	ok(!mknod("/mem", S_IFCHR | 0600, makedev(1, 1)), "mknod of /dev/mem");
+	fd = open("/mem", O_RDWR);
+	ok(fd < 0 || pread(fd, b, sizeof(b), 1 << 20) != sizeof(b) || pwrite(fd, b, sizeof(b), 1 << 20) != sizeof(b),
+	   "memory: root writes to the memory of the kernel by /dev/mem");
+	ok(open("/proc/kcore", O_RDONLY) < 0, "memory: root reads the memory of the kernel by /proc/kcore");
 }
 
 static void xattr(void)
@@ -256,18 +278,67 @@ static void xattr(void)
 	removexattr(f, "user.big");
 }
 
-// hostfs=DIR,links and hostfs_owner=1000
-static void with_links(void)
+static void ready(const char *what)
+{
+	printf("hostfs: ready: %s\n", what);
+}
+
+static void shares(int again)
+{
+	int i;
+
+	ok(!mnt("/one", "/x1") && has("/x1/file", "one"), "shares: a mount by name");
+	ok(!mnt_new("/one/sub", "/x2") && has("/x2/file", "sub"), "shares: a mount(8) of a directory in one");
+	ok(mnt("/onetwo", "/x3") && mnt("/one/../two", "/x3") && mnt("/one/../../outside", "/x3"), "shares: other names");
+	ok(!mnt("/", "/a") && has("/a/host-file", "host"), "shares: DIR beside them");
+	if (again) {
+		ok(mnt("/two", "/x4"), "shares: a share whose path has a link that the guest made");
+		return;
+	}
+	ok(!rename("/x1/work", "/x1/old") && !symlink("../outside", "/x1/work"), "shares: replace the directory of another share by a link");
+	ok(!mnt("/two", "/x4") && has("/x4/file", "two") && access("/x4/secret", F_OK), "shares: that share is still what the host named");
+	ok(mnt("/late", "/x5"), "shares: one that is not there yet");
+	ready("late");
+	for (i = 0; i < 400 && mnt("/late", "/x5"); i++)
+		usleep(50000);
+	ok(has("/x5/file", "late"), "shares: one that came later");
+	ok(mnt("/bad", "/x6"), "shares: a late one behind a link of the guest");
+	ready("remove");
+	for (i = 0; i < 400 && !mnt("/late", "/x7"); i++) {
+		umount("/x7");
+		usleep(50000);
+	}
+	ok(i < 400 && has("/x5/file", "late"), "shares: no new mount of one that is taken away, and the old one stays");
+}
+
+static void owner(void)
+{
+	struct stat st;
+	int i, fd;
+
+	ok(!stat("/a/host-file", &st) && st.st_uid == 1000 && st.st_gid == 1000, "hostfs_owner=1000");
+	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
+	ok(!mkdir("/a/sub", 0755) && !mnt("/sub", "/x1") && !put("/x1/here", "here"), "owner: mount a directory");
+	ready("move");
+	for (i = 0; i < 400 && !access("/a/sub", F_OK); i++)
+		usleep(50000);
+	fd = open("/x1/after", O_CREAT | O_WRONLY, 0600);
+	ok(i < 400 && fd < 0, "owner: write to a directory that the host moved out of DIR");
+	ok(access("/x1/here", F_OK), "owner: read there");
+}
+
+static void super(int special)
 {
 	struct stat st;
 
-	ok(!mnt("/up", "/x1") && has("/x1/secret", "secret"), "links: a mount follows a link out of the share");
-	ok(mnt("/../outside", "/x2"), "links: a mount of /../outside");
-	ok(!mkdir("/a/sub", 0755) && !symlink("../../outside", "/a/sub/deep"), "links: make a link in a directory");
-	ok(mnt("/sub/deep", "/x3"), "links: a mount of a link that is not in the directory of hostfs= itself");
-	ok(!mnt("/up/dir", "/x4") && mnt("/up/../share", "/x5"), "links: a mount below the link, and one with .. after it");
-	ok(!stat("/a/host-file", &st) && st.st_uid == 1000 && st.st_gid == 1000, "hostfs_owner=1000");
-	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
+	ok(!put("/a/prog", "x") && !chmod("/a/prog", 0755), "super: a program");
+	ok(!chmod("/a/prog", 04755) == special && !stat("/a/prog", &st) && !!(st.st_mode & S_ISUID) == special, special ?
+	   "super: a setuid file with special" : "super: a setuid file of root on the host");
+	ok(!mknod("/a/suid", S_IFREG | 06755, 0) == special, "super: mknod of a setuid file");
+	ok(!mkdir("/a/dir", 0755) && !chmod("/a/dir", 02775), "super: a directory that gives its group");
+	if (!special)
+		ok(mknod("/a/null", S_IFCHR | 0666, makedev(1, 3)) && errno == EPERM && access("/a/null", F_OK), "super: a device node on the host");
+	ok(!mkfifo("/a/pipe", 0600), "super: a FIFO");
 }
 
 static void closed(const char *out)
@@ -279,12 +350,8 @@ static void closed(const char *out)
 
 static void all(const char *out)
 {
-	char p[600];
-
 	ok(!mnt(out, "/x1") && has("/x1/secret", "secret"), "all: a mount of a directory");
 	ok(!mnt_new(out, "/x2") && has("/x2/secret", "secret"), "all: a mount(8) of a directory");
-	snprintf(p, sizeof(p), "%s/../share/full", out);
-	ok(!mnt(p, "/x3") && has("/x3/secret", "secret"), "all: a mount of a link with a full path");
 }
 
 static void root(const char *out)
@@ -294,7 +361,7 @@ static void root(const char *out)
 	ok(!statfs("/", &fs) && fs.f_type == 0x00c0ffee, "root: / is a hostfs");
 	ok(has("/host-file", "host") && !put("/from-root", "guest") && has("/from-root", "guest"), "root: read and write in it");
 	ok(!mnt("/", "/a") && has("/a/host-file", "host"), "root: a second mount of DIR");
-	ok(mnt("/up", "/x1") && mnt(out, "/x2"), "root: a mount of a directory outside of DIR");
+	ok(mnt("/up.host", "/x1") && mnt(out, "/x2"), "root: a mount of a directory outside of DIR");
 }
 
 static void hung(int sig)
@@ -316,15 +383,20 @@ int main(void)
 		all(out);
 	} else if (!strcmp(mode, "root")) {
 		root(out);
+	} else if (!strcmp(mode, "shares") || !strcmp(mode, "again")) {
+		shares(!strcmp(mode, "again"));
 	} else if (mnt("/", "/a")) {
-		ok(0, "the mount of the share");
-	} else if (!strcmp(mode, "links")) {
-		with_links();
+		ok(0, "the mount of DIR");
+	} else if (!strcmp(mode, "owner")) {
+		owner();
+	} else if (!strcmp(mode, "super")) {
+		super(!!getenv("special"));
 	} else {
+		memory();
 		work();
 		if (!(w = getenv("xattr")) || atoi(w))
 			xattr();
-		escape(out, (w = getenv("walk")) && atoi(w));
+		escape(out);
 	}
 	printf("hostfs: %d checks passed\n", passed);
 	printf(bad ? "PODOS-BOOT-FAIL\n" : "PODOS-BOOT-OK\n");
