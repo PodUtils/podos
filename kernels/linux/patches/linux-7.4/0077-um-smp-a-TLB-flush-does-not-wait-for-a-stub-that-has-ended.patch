@@ -20,26 +20,27 @@ later, and not while a TLB flush waits. That is the case above, each time.
 
 Reproducer: the check late-end (umlmodes.sh).
 ---
- arch/um/include/asm/mmu.h |  2 ++
+ arch/um/include/asm/mmu.h |  3 +++
  arch/um/kernel/skas/mmu.c | 14 ++++++++++++--
- arch/um/kernel/tlb.c      | 29 ++++++++++++++++++++++-------
- 3 files changed, 36 insertions(+), 9 deletions(-)
+ arch/um/kernel/tlb.c      | 32 +++++++++++++++++++++++++-------
+ 3 files changed, 40 insertions(+), 9 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index fa34b7f..c125850 100644
+index fa34b7f..e11061b 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
-@@ -48,6 +48,8 @@ typedef struct mm_context {
+@@ -48,6 +48,9 @@ typedef struct mm_context {
  #endif /* !CONFIG_MMU */
  } mm_context_t;
  
 +extern atomic_t um_flush_waits;	/* SMP */
++DECLARE_PER_CPU(int, um_flush_here);
 +
  #define mm_id_context(ID) \
  	container_of((ID)->first ?: (ID), struct mm_context, id)
  
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index a90aede..6a77c47 100644
+index 22f5d07..4365c07 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -18,6 +18,7 @@
@@ -50,7 +51,7 @@ index a90aede..6a77c47 100644
  
  /* Ensure the stub_data struct covers the allocated area */
  static_assert(sizeof(struct stub_data) == STUB_DATA_PAGES * UM_KERN_PAGE_SIZE);
-@@ -431,9 +432,10 @@ static int __init uml_threads_test_setup(char *line, int *add)
+@@ -433,9 +434,10 @@ static int __init uml_threads_test_setup(char *line, int *add)
  }
  
  __uml_setup("uml_threads_test=", uml_threads_test_setup,
@@ -63,15 +64,15 @@ index a90aede..6a77c47 100644
  );
  
  static int __init uml_threads_setup(char *line, int *add)
-@@ -500,6 +502,14 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -502,6 +504,14 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  	struct mm_context *mm_context;
  	pid_t pid;
  
 +#ifdef CONFIG_SMP
-+	/* As on a CPU that spins for a lock of the flusher: it cannot come here before */
++	/* As on a CPU that spins for a lock of another flusher: it cannot come here before */
 +	if (unlikely(um_test_kind == 'l')) {
 +		mdelay(um_test_slot);
-+		while (atomic_read(&um_flush_waits))
++		while (atomic_read(&um_flush_waits) > this_cpu_read(um_flush_here))
 +			cpu_relax();
 +	}
 +#endif
@@ -79,20 +80,21 @@ index a90aede..6a77c47 100644
  
  	while ((pid = os_reap_child()) > 0) {
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 4814622..a4a22d7 100644
+index 4814622..8dbcc37 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
-@@ -386,6 +386,9 @@ void um_uaccess_end(void)
+@@ -386,6 +386,10 @@ void um_uaccess_end(void)
  	preempt_enable();
  }
  
 +/* How many TLB flushes wait for a stub now: for the test aid uml_threads_test=l */
 +atomic_t um_flush_waits;
++DEFINE_PER_CPU(int, um_flush_here);	/* this CPU is one of them */
 +
  int um_more_slots(struct mm_id *mm_id)
  {
  	return smp_load_acquire(&mm_id_context(mm_id)->nr_stubs) > 1;
-@@ -411,6 +414,9 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+@@ -411,6 +415,9 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
  	return NULL;
  }
  
@@ -102,7 +104,7 @@ index 4814622..a4a22d7 100644
  /*
   * Take sync_mutex at a moment when no other slot has a queue that is not made.
   * ATOMIC: false when that is not now.
-@@ -418,7 +424,7 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+@@ -418,7 +425,7 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
  static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
  {
  	struct mm_id *id;
@@ -111,7 +113,7 @@ index 4814622..a4a22d7 100644
  
  	for (;;) {
  		if (!atomic)
-@@ -436,9 +442,11 @@ static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
+@@ -436,9 +443,11 @@ static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
  		if (atomic)
  			return false;
  		end = jiffies + 10 * HZ;
@@ -124,7 +126,7 @@ index 4814622..a4a22d7 100644
  			WARN_ONCE(time_after(jiffies, end),
  				  "slot %d of %s has not made its mappings for 10 s\n",
  				  id->slot, current->comm);
-@@ -532,9 +540,6 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
+@@ -532,9 +541,6 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
  	this_cpu_write(um_running_stub, NULL);
  }
  
@@ -134,11 +136,12 @@ index 4814622..a4a22d7 100644
  void um_tlb_flush_wait(struct mm_struct *mm)
  {
  	struct mm_context *ctx = &mm->context;
-@@ -560,13 +565,23 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -560,13 +566,25 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  		if (WARN_ON_ONCE(READ_ONCE(id->cpu) == self + 1))
  			continue;
  		/* The stub stops on the kick and hands over to its CPU */
 +		atomic_inc(&um_flush_waits);
++		this_cpu_write(um_flush_here, 1);
  		os_kick_stub(id);
  		for (n = 1; READ_ONCE(id->seq) == seq &&
  		     READ_ONCE(id->pid) > 0; n++) {
@@ -156,6 +159,7 @@ index 4814622..a4a22d7 100644
 +			if (os_stub_gone(id))
 +				break;
  		}
++		this_cpu_write(um_flush_here, 0);
 +		atomic_dec(&um_flush_waits);
  	}
  
