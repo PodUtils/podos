@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // "hostvdso STRICT" of the UML boot check (init.c, T-060): what guest code
 // reaches of the host vDSO that the vDSO of a UML guest calls (patch
-// linux-7.3.7/0023 for uml-smp, 0041 for uml). It runs in a child, so that
+// linux-7.4/0023 for uml-smp, 0041 for uml). It runs in a child, so that
 // a dead stub fails the check and not init.
 //
 // The guest finds the host function through its own vvar pages: the
@@ -119,6 +119,12 @@ static int child(int strict)
 	top = (field & ~4095UL) - 4096;
 	n_bus = 0;
 	lo = (fn & ~4095UL) - (1UL << 20);
+	// A host that refuses personality() gives the vDSO a random address up
+	// to 16 GiB below the stub: 4 million faults take many minutes in
+	// ptrace mode. Read 64 MiB here; umlstubs.sh reads the whole map of
+	// each stub on the host and fails on each other host page.
+	if (top - lo > (64UL << 20))
+		top = lo + (64UL << 20);
 	for (p = lo; p < top; p += 4096) {
 		bus = n_bus;
 		bus_addr = 0;
@@ -139,7 +145,7 @@ static int child(int strict)
 			n_far++;
 	}
 	printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
-	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere, "
+	       "a bad pointer gives SIGSEGV; %ld pages read: %ld readable at the host vDSO, %ld elsewhere, "
 	       "%ld give SIGBUS, %ld of them with a wrong si_addr\n", (long long)h.tv_sec, h.tv_nsec,
 	       (long)((top - lo) / 4096), n_near, n_far, n_bus, n_bad_addr);
 	return n_far || n_bad_addr ? 1 : 0;

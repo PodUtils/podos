@@ -117,7 +117,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -151,7 +151,9 @@ uml*)
 	# stub only for the clock, and no other host page above TASK_SIZE.
 	# sigbus (T-080): a SIGBUS of guest code has the fault address of the
 	# host (patch 0043; sigbus.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
+	# nxjump.c).
+	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -341,7 +343,7 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
 	exit 1
 fi
 # A UML kernel reports its user-space mode in one fixed kernel-log line
-# (patch linux-7.3.7/0005); podvm reads it from /dev/kmsg.
+# (patch linux-7.4/0005); podvm reads it from /dev/kmsg.
 case "$target" in
 uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
 uml-smp | uml-smp-bbr3)
@@ -356,6 +358,11 @@ if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
 	exit 1
 fi
 [ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
+# The self test of patch 0051: a wrong fixup panics, no line means no test.
+if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
+	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
+	exit 1
+fi
 if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
