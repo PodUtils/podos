@@ -169,6 +169,11 @@ if [ "$mode" = record ]; then
 	} >"$dir/boot-files.arm64"
 	log "recorded $dir/boot-files.arm64"
 else
+	# The header has at 24 how much a page fetches before the first start. 0:
+	# there are no boot files, and a page fetches the whole image.
+	ahead=$(od -An -t u8 -j 24 -N 8 "$tmp" | tr -d ' ')
+	[ "$ahead" -gt 0 ] || die "no boot files in $dir/boot-files.arm64: run $0 record first"
+	log "a page fetches $((ahead >> 20)) of $(($(stat -c %s "$tmp") >> 20)) MiB before the first start"
 	mv "$tmp" "$arg.erofs"
 	descriptor "$arg" "$id" "$tar"
 fi
