@@ -1,0 +1,89 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: a stub from the pool keeps no start stack
+
+init_new_context() queues the munmap() calls that take the start stack of
+a new stub away. The stub makes them at its first entry to guest code. When
+no process of the MM runs, it never makes them: execve() gives the MM a
+stub, and then finds no format for the file (ENOEXEC). stub_pool_put()
+takes that stub, stub_pool_get() drops the queue, and the next process got
+unmap calls for 0 to TASK_SIZE only. So guest code of that process could
+read the start stack (with AT_RANDOM), and grow it outside of mem=.
+
+Queue the same calls for a stub from the pool as for a new stub.
+
+Origin: podos, found in a review of the series for 7.4. The fault came with
+the pool (patch 0020) and the host vDSO in the stub (patch 0042), so the
+kernels of 7.3.7 have it too.
+
+Reproducer: the "badexec" check of the boot check
+(kernels/linux/boot/nxjump.c, noperso_boots in umlstubs.sh). Without this
+patch the first boot fails: a stub maps [stack].
+---
+ arch/um/kernel/skas/mmu.c | 40 ++++++++++++++++++++++++----------------
+ 1 file changed, 24 insertions(+), 16 deletions(-)
+
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 6f1f815..0c1059b 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -179,6 +179,23 @@ void current_mm_sync(void)
+ 	um_tlb_sync(current->mm);
+ }
+ 
++/*
++ * Ensure an MM is clean and nothing unwanted is mapped: below the stub
++ * pages only the host vDSO and its data pages stay, for the guest vDSO
++ * (seccomp mode only, start_userspace()). The start stack of the stub goes
++ * (its auxiliary vector with AT_RANDOM). Both ranges end at or below the
++ * stub pages, as the stub filter requires.
++ */
++static void unmap_all_but_host_vdso(struct mm_id *id)
++{
++	if (id->host_vdso_end) {
++		unmap(id, 0, id->host_vdso_start);
++		unmap(id, id->host_vdso_end, STUB_START - id->host_vdso_end);
++	} else {
++		unmap(id, 0, STUB_START);
++	}
++}
++
+ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ {
+ 	struct mm_id *new_id = &mm->context.id;
+@@ -192,8 +209,12 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	mm->context.stub_cpu = 0;
+ 
+ 	if (stub_pool_get(new_id, &mm->context.list)) {
+-		/* Clean: nothing of the previous MM stays mapped */
+-		unmap(new_id, 0, TASK_SIZE);
++		/*
++		 * Nothing of the previous MM stays mapped. And when no process
++		 * of that MM ran (an execve() that failed), the stub never made
++		 * the calls that were queued for it as a new stub.
++		 */
++		unmap_all_but_host_vdso(new_id);
+ 		return 0;
+ 	}
+ 
+@@ -215,20 +236,7 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	if (ret < 0)
+ 		goto out_free;
+ 
+-	/*
+-	 * Ensure the new MM is clean and nothing unwanted is mapped: below
+-	 * the stub pages only the host vDSO and its data pages stay, for the
+-	 * guest vDSO (seccomp mode only, start_userspace()). The start stack
+-	 * of the stub goes (its auxiliary vector with AT_RANDOM). Both ranges
+-	 * end at or below the stub pages, as the stub filter requires.
+-	 */
+-	if (new_id->host_vdso_end) {
+-		unmap(new_id, 0, new_id->host_vdso_start);
+-		unmap(new_id, new_id->host_vdso_end,
+-		      STUB_START - new_id->host_vdso_end);
+-	} else {
+-		unmap(new_id, 0, STUB_START);
+-	}
++	unmap_all_but_host_vdso(new_id);
+ 
+ 	return 0;
+ 

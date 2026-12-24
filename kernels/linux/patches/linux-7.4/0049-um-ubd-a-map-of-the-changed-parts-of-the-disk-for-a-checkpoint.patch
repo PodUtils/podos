@@ -1,0 +1,218 @@
+From c7fb701db9725a91e005b0c0198d06d08515e3f8 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 16 Dec 2026 18:27:54 +0000
+Subject: [PATCH] um: ubd: a map of the changed parts of the disk for a
+ checkpoint
+
+A program of the host that copies the disk of a running guest must know
+what changed since its last copy. Without help it reads the whole disk,
+and it must read it a second time while the guest stands still.
+
+ubd.dirty=FILE gives a map with one byte for each 1 MiB of ubda, in guest
+memory, and writes its place to FILE. The guest sets the byte before and
+after each write, discard and zeroing. The program clears a byte and then
+copies that part. It stops the guest only for the parts that changed
+since: the copy is then the disk as after a power cut at this moment. The
+comment in ubd_dirty.c has the proof.
+
+A write costs two reads of memory, and a store when the part was clean.
+With no ubd.dirty= it costs one test.
+---
+ arch/um/drivers/Makefile    |   2 +-
+ arch/um/drivers/ubd_dirty.c | 115 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/drivers/ubd_dirty.h |  13 +++++
+ arch/um/drivers/ubd_kern.c  |   5 ++
+ 4 files changed, 134 insertions(+), 1 deletion(-)
+ create mode 100644 arch/um/drivers/ubd_dirty.c
+ create mode 100644 arch/um/drivers/ubd_dirty.h
+
+diff --git a/arch/um/drivers/Makefile b/arch/um/drivers/Makefile
+index 36dc578..7582803 100644
+--- a/arch/um/drivers/Makefile
++++ b/arch/um/drivers/Makefile
+@@ -9,7 +9,7 @@
+ vector-objs := vector_kern.o vector_user.o vector_transports.o
+ mconsole-objs := mconsole_kern.o mconsole_user.o
+ hostaudio-objs := hostaudio_kern.o
+-ubd-objs := ubd_kern.o ubd_user.o
++ubd-objs := ubd_kern.o ubd_user.o ubd_dirty.o
+ port-objs := port_kern.o port_user.o
+ harddog-objs := harddog_kern.o
+ harddog-builtin-$(CONFIG_UML_WATCHDOG) := harddog_user.o harddog_user_exp.o
+diff --git a/arch/um/drivers/ubd_dirty.c b/arch/um/drivers/ubd_dirty.c
+new file mode 100644
+index 0000000..db7bca1
+--- /dev/null
++++ b/arch/um/drivers/ubd_dirty.c
+@@ -0,0 +1,115 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * ubd.dirty=FILE: a map of the parts of ubda that the guest changed, for a
++ * checkpoint that a program of the host takes while the guest runs.
++ *
++ * The map has one byte for each 1 MiB of the disk. The guest sets a byte
++ * before and after each write, discard or zeroing of that part. A program of
++ * the host reads a byte that is set, clears it, and then copies the part:
++ * - a write that comes later sets the byte again before it starts;
++ * - a write that runs at this moment sets it again when it is done, before
++ *   the guest hears of it.
++ * So the byte of a part that differs from its copy is set, but for writes
++ * that the guest does not know to be done. With all host processes of the
++ * guest stopped, the parts that are still set make the copy complete: the
++ * disk as after a power cut at that moment.
++ *
++ * The map is in guest memory, which is a file of the host that every
++ * process of the guest maps. The driver writes one line to FILE:
++ *
++ *	podos-ubd-dirty 1 PID FD OFFSET LENGTH SHIFT SIZE NONCE
++ *
++ * At OFFSET of /proc/PID/fd/FD are the 16 digits of NONCE, then the map of
++ * LENGTH bytes. SIZE is the size of the disk in bytes. NONCE differs at each
++ * boot: a map with another nonce knows nothing of the writes before it.
++ */
++#include <linux/blk-mq.h>
++#include <linux/gfp.h>
++#include <linux/module.h>
++#include <linux/random.h>
++#include <linux/slab.h>
++#include <mem.h>
++#include <os.h>
++#include "ubd_dirty.h"
++
++#define DIRTY_SHIFT	20
++#define NONCE_LEN	16
++
++static char *dirty;
++module_param(dirty, charp, 0444);
++MODULE_PARM_DESC(dirty, "host file that gets the place of the map of changed parts of ubda");
++
++static struct request_queue *dirty_queue;
++static u8 *dirty_map;
++
++void ubd_dirty_mark(struct request *req)
++{
++	u64 pos, last;
++
++	if (likely(!dirty_queue) || req->q != dirty_queue || !blk_rq_bytes(req))
++		return;
++	switch (req_op(req)) {
++	case REQ_OP_WRITE:
++	case REQ_OP_DISCARD:
++	case REQ_OP_WRITE_ZEROES:
++		break;
++	default:
++		return;
++	}
++	pos = blk_rq_pos(req) << SECTOR_SHIFT;
++	last = (pos + blk_rq_bytes(req) - 1) >> DIRTY_SHIFT;
++	smp_mb();	/* the write is seen before its second mark */
++	for (pos >>= DIRTY_SHIFT; pos <= last; pos++)
++		if (!READ_ONCE(dirty_map[pos]))
++			WRITE_ONCE(dirty_map[pos], 1);
++	smp_mb();	/* the first mark is seen before the write */
++}
++
++void ubd_dirty_init(struct request_queue *q, u64 size, bool cow)
++{
++	unsigned long len = DIV_ROUND_UP_ULL(size, 1UL << DIRTY_SHIFT);
++	unsigned long long offset;
++	struct openflags flags = of_trunc(of_create(of_rdwr(OPENFLAGS())));
++	char *map, *line;
++	int fd, n, memfd;
++
++	if (!dirty || !*dirty)
++		return;
++	if (cow) {
++		pr_err("ubd.dirty: ubda has a COW file: no map\n");
++		return;
++	}
++	map = alloc_pages_exact(NONCE_LEN + len, GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN);
++	line = kzalloc(256, GFP_KERNEL);
++	if (!map || !line) {
++		pr_err("ubd.dirty: no memory for a map of %lu bytes\n", len);
++		goto out;
++	}
++	snprintf(line, 256, "%016llx", get_random_u64());
++	memcpy(map, line, NONCE_LEN);
++	memfd = phys_mapping(__pa(map), &offset);
++	n = snprintf(line, 256, "podos-ubd-dirty 1 %d %d %llu %lu %d %llu %.16s\n",
++		     os_getpid(), memfd, offset, len, DIRTY_SHIFT, size, map);
++
++	fd = os_open_file(dirty, flags, 0600);
++	if (fd < 0) {
++		pr_err("ubd.dirty: cannot open %s, errno = %d\n", dirty, -fd);
++		goto out;
++	}
++	if (os_write_file(fd, line, n) != n) {
++		pr_err("ubd.dirty: cannot write %s\n", dirty);
++		os_close_file(fd);
++		goto out;
++	}
++	os_close_file(fd);
++	dirty_map = map + NONCE_LEN;
++	smp_wmb();
++	dirty_queue = q;
++	pr_info("ubd.dirty: %lu parts of 1 MiB, place in %s\n", len, dirty);
++	kfree(line);
++	return;
++out:
++	if (map)
++		free_pages_exact(map, NONCE_LEN + len);
++	kfree(line);
++}
+diff --git a/arch/um/drivers/ubd_dirty.h b/arch/um/drivers/ubd_dirty.h
+new file mode 100644
+index 0000000..93f1d44
+--- /dev/null
++++ b/arch/um/drivers/ubd_dirty.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __UM_UBD_DIRTY_H
++#define __UM_UBD_DIRTY_H
++
++#include <linux/types.h>
++
++struct request;
++struct request_queue;
++
++void ubd_dirty_mark(struct request *req);
++void ubd_dirty_init(struct request_queue *q, u64 size, bool cow);
++
++#endif
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index 267ea2a..3616406 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -38,6 +38,7 @@
+ #include <linux/scatterlist.h>
+ #include <kern_util.h>
+ #include "mconsole_kern.h"
++#include "ubd_dirty.h"
+ #include <init.h>
+ #include <irq_kern.h>
+ #include "ubd.h"
+@@ -476,6 +477,7 @@ static int bulk_req_safe_read(
+ 
+ static void ubd_end_request(struct io_thread_req *io_req)
+ {
++	ubd_dirty_mark(io_req->req);
+ 	if (io_req->error == BLK_STS_NOTSUPP) {
+ 		if (req_op(io_req->req) == REQ_OP_DISCARD)
+ 			blk_queue_disable_discard(io_req->req->q);
+@@ -915,6 +917,8 @@ static int ubd_add(int n, char **error_out)
+ 	sprintf(disk->disk_name, "ubd%c", 'a' + n);
+ 	disk->private_data = ubd_dev;
+ 	set_disk_ro(disk, !ubd_dev->openflags.w);
++	if (n == 0)
++		ubd_dirty_init(disk->queue, ubd_dev->size, ubd_dev->cow.file);
+ 
+ 	ubd_dev->pdev.id = n;
+ 	ubd_dev->pdev.name = DRIVER_NAME;
+@@ -1324,6 +1328,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+ 	int ret;
+ 	enum req_op op = req_op(req);
+ 
++	ubd_dirty_mark(req);
+ 	if (op == REQ_OP_FLUSH)
+ 		segs = 0;
+ 	else if (op == REQ_OP_WRITE_ZEROES || op == REQ_OP_DISCARD)

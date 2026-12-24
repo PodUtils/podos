@@ -1,0 +1,7 @@
+# The Ethernet device of the page. The host has a DHCP server; IPv6 comes from
+# its router advertisements.
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp

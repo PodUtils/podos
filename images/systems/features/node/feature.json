@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "node",
+  "title": "Node.js",
+  "line": "Run JavaScript and install packages with npm.",
+  "needs": [],
+  "layer": 63,
+  "memoryMiB": 512,
+  "caches": []
+}

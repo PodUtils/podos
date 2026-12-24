@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Boot a pvm-guest kernel under a pvm-host kernel: QEMU runs the host, the
+# host loads kvm-pvm.ko, and a static QEMU inside it runs the guest with
+# KVM (pvm-outer.c). The guest runs the /init of the boot check (init.c)
+# with 2 CPUs: the same checks as pvm-guest under TCG. The kernel log of the
+# host must hold no warning after the run.
+#
+#   kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG
+#
+#   HOST-IMAGE    the bzImage of pvm-host
+#   HOST-MODULES  a tree with lib/modules/RELEASE of pvm-host
+#   GUEST-IMAGE   the bzImage of pvm-guest
+#
+# Variables: PVM_ACCEL (kvm, the default, or tcg; under TCG the host VM does
+# not get past its /init, also with the pair of 7.3.6), PVM_CPU (the CPU of the host VM), PVM_APPEND (more words for the
+# host kernel), BOOT_TIMEOUT (seconds, default 900), GUEST_INIT (a directory
+# of source files for the /init of the guest; default: this directory).
+# With KVM the host VM has no VMX and no SVM: kvm_pvm must do the work.
+# Exit codes: 0 pass, 1 fail, 3 no usable /dev/kvm (nothing ran), 64 usage.
+set -euo pipefail
+
+[ $# -eq 5 ] || { echo "usage: $0 HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG" >&2; exit 64; }
+host="$(realpath "$1")" mods="$(realpath "$2")" guest="$(realpath "$3")" zig="$5"
+mkdir -p "$4/pvm-nested"
+dir="$(realpath "$4/pvm-nested")"
+here="$(cd "$(dirname "$0")" && pwd)"
+src="${GUEST_INIT:-$here}"
+qemu="$("$here/qemu.sh" x86_64 "$4")"
+
+pack() { # pack DIR FILE: an initramfs
+	(cd "$1" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -1n >"$2"
+}
+rm -rf "$dir" && mkdir -p "$dir/guest" "$dir/host/modules" "$dir/host/qemu/bin" "$dir/host/qemu/share/qemu"
+cfiles=()
+for f in init kcheck feat net bench umlmem tlbsmp unmap2 inproc hostvdso sigbus nxjump sigload cover fusemap; do
+	[ ! -f "$src/$f.c" ] || cfiles+=("$src/$f.c")
+done
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/guest/init" "${cfiles[@]}"
+pack "$dir/guest" "$dir/guest.cpio.gz"
+
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/host/init" "$here/pvm-outer.c"
+m="$(echo "$mods"/lib/modules/*)"
+[ -f "$m/modules.dep" ] || depmod -b "$mods" "${m##*/}"
+line="$(grep -E '(^|/)kvm-pvm\.ko[^:]*:' "$m/modules.dep")" || { echo "pvm-nested: no kvm-pvm module in $m" >&2; exit 1; }
+for rel in $(echo "${line#*:}" | tr ' ' '\n' | tac) "${line%%:*}"; do
+	f="${rel##*/}"
+	cp "$m/$rel" "$dir/host/modules/$f"
+	case "$f" in *.xz) xz -d "$dir/host/modules/$f"; f="${f%.xz}" ;; *.zst) zstd -q -d --rm "$dir/host/modules/$f"; f="${f%.zst}" ;; esac
+	echo "/modules/$f" >>"$dir/host/modules.order"
+done
+cp "$qemu" "$dir/host/qemu/bin/qemu"
+for f in qboot.rom bios-256k.bin linuxboot_dma.bin linuxboot.bin kvmvapic.bin pvh.bin efi-virtio.rom vgabios-stdvga.bin; do
+	[ ! -f "${qemu%/bin/*}/share/qemu/$f" ] || cp "${qemu%/bin/*}/share/qemu/$f" "$dir/host/qemu/share/qemu/"
+done
+cp "$guest" "$dir/host/guest-image"
+cp "$dir/guest.cpio.gz" "$dir/host/guest.cpio.gz"
+# The guest boots with qboot: PVM-SECURITY.md allows no other firmware.
+printf '%s\n' /qemu/bin/qemu -accel kvm -M q35 -cpu host -m 1G -smp 2 -bios qboot.rom -nodefaults -no-reboot \
+	-display none -serial stdio -kernel /guest-image -initrd /guest.cpio.gz \
+	-append "console=ttyS0 panic=-1" >"$dir/host/guest.args"
+pack "$dir/host" "$dir/host.cpio.gz"
+
+accel="${PVM_ACCEL:-kvm}"
+if [ "$accel" = kvm ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
+	echo "pvm-nested: no usable /dev/kvm: the check did not run" >&2
+	exit 3
+fi
+case "$accel" in
+kvm) cpu="${PVM_CPU:-host,vmx=off,svm=off}" ;;
+tcg) cpu="${PVM_CPU:-max,vmx=off,svm=off}" ;;
+*) echo "pvm-nested: PVM_ACCEL=$accel is not kvm or tcg" >&2; exit 64 ;;
+esac
+echo "pvm-nested: $accel, -cpu $cpu, host ${host##*/} ${m##*/}, guest ${guest##*/}"
+t0=$(date +%s) rc=0
+timeout "${BOOT_TIMEOUT:-900}" "$qemu" -accel "$accel" -M q35 -cpu "$cpu" -m 4G -smp 4 -nodefaults -display none -serial stdio \
+	-no-reboot -kernel "$host" -initrd "$dir/host.cpio.gz" \
+	-append "console=ttyS0 panic=-1 pti=off fred=off ${PVM_APPEND:-}" </dev/null >"$dir/console.log" 2>&1 || rc=$?
+grep -a 'podos-pvm\|podos-boot\|PODOS-BOOT\|PVM-HOST\|kvm_pvm' "$dir/console.log" || true
+if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && grep -aq 'PVM-HOST-OK' "$dir/console.log" && [ "$rc" = 0 ]; then
+	echo "pvm-nested: pass in $(($(date +%s) - t0)) s ($accel)"
+	exit 0
+fi
+echo "pvm-nested: fail after $(($(date +%s) - t0)) s (qemu exit $rc); the last console lines:" >&2
+tail -n 60 "$dir/console.log" >&2
+exit 1

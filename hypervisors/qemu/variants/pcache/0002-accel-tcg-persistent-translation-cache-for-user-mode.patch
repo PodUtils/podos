@@ -13,8 +13,8 @@ relocated and linked as a fresh TB. New TBs are buffered and appended
 under flock. QEMU_PCACHE_VERIFY=1 translates each hit again and compares.
 ---
  accel/tcg/meson.build     |   1 +
- accel/tcg/pcache.c        | 740 ++++++++++++++++++++++++++++++++++++++
- accel/tcg/pcache.h        |  18 +
+ accel/tcg/pcache.c        | 740 ++++++++++++++++++++++++++++++++++++++++++++++
+ accel/tcg/pcache.h        |  18 ++
  accel/tcg/translate-all.c |  47 +++
  include/user/tcg-pcache.h |  22 ++
  5 files changed, 828 insertions(+)
@@ -805,7 +805,7 @@ index 000000000..07096c914
 +
 +#endif
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 328d96aba..cae4d5b00 100644
+index 2918aa890..eb5fface5 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
 @@ -37,6 +37,9 @@
@@ -837,8 +837,8 @@ index 328d96aba..cae4d5b00 100644
 +    from_cache = false;
      tb = tcg_tb_alloc(tcg_ctx);
      if (unlikely(!tb)) {
-         /* flush must be done */
-@@ -318,8 +327,26 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+         /*
+@@ -317,8 +326,26 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
      tcg_ctx->gen_tb = tb;
      tcg_ctx->guest_mo = cpu->cc->tcg_ops->guest_default_memory_order;
  
@@ -865,7 +865,7 @@ index 328d96aba..cae4d5b00 100644
  
      gen_code_size = setjmp_gen_code(env, tb, s.pc, host_pc, &max_insns, &ti);
      if (unlikely(gen_code_size < 0)) {
-@@ -396,6 +423,15 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -395,6 +422,15 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
      }
      tb->tc.size = gen_code_size;
  
@@ -881,7 +881,7 @@ index 328d96aba..cae4d5b00 100644
      /*
       * For CF_PCREL, attribute all executions of the generated code
       * to its first mapping.
-@@ -475,6 +511,10 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -474,6 +510,10 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
          }
      }
  
@@ -892,7 +892,7 @@ index 328d96aba..cae4d5b00 100644
      qatomic_set(&tcg_ctx->code_gen_ptr, (void *)
          ROUND_UP((uintptr_t)gen_code_buf + gen_code_size + search_size,
                   CODE_GEN_ALIGN));
-@@ -500,6 +540,13 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -499,6 +539,13 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
       * through QHT. Otherwise rewinding happened in the TB might fail to
       * lookup itself using host PC.
       */

@@ -107,6 +107,10 @@ only when every build, check and rung passes. Its inputs: `ghcr` (push the
 images, default true) and `from_run` (the id of an earlier run of
 `release.yml` whose jobs but `publish` all passed: publish its artifacts and
 build nothing; the commit of that run must be the commit of `main` now).
+With `publish` false the run is a candidate: from any branch it builds and
+checks all, collects the assets and checks their manifests, but it signs and
+publishes nothing. Its artifact `candidate` has `SHA256SUMS`, the notes and
+the manifests.
 
 The signature binds the identity and the exact commit. `publish` signs
 only in a run of `refs/heads/main` whose commit (`GITHUB_SHA`, which the

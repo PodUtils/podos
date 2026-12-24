@@ -14,7 +14,7 @@ rejected blobs in one stress run). Now:
 - a flush writes all blobs, then the header, then the index entries, so
   an entry never points past data_end and no offset is written twice.
 ---
- accel/tcg/pcache.c | 151 +++++++++++++++++++++++++++++++++------------
+ accel/tcg/pcache.c | 151 +++++++++++++++++++++++++++++++++++++++--------------
  1 file changed, 113 insertions(+), 38 deletions(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c

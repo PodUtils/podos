@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 104 entries: 19 open, 10 partial, 0 blocked, 75 done.
+`TODO/INDEX.md` holds 118 entries: 21 open, 20 partial, 0 blocked, 77 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -97,12 +97,34 @@ each sibling issue addressed to podos, with its state.
     moment, and its OOM killer does not wait. First count how often.
 26. T-099 (P2, M1): `uml-inproc` stands still while the host refuses one more
     thread. Do it in the next series, with its author.
-27. T-101 (P2, M1): `vm.yml` can take the image of an earlier run. Do it
-    after the `vm-*` release: it changes the release workflow.
+27. T-101 (P2, M1, partial): `vm.yml` can take the image of an earlier run.
+    No full run with `image_run` has finished.
 28. T-103 (P2, M1): After a panic of a `uml-inproc` guest, the host process
     does not end. Find why, and give the fix to the author of the series.
-29. T-104 (P2, M1): The link of a UML kernel uses the GNU ld of the host;
-    Ubuntu 22.04 fails. Pin it, or check the version.
+29. T-104 (P2, M1, partial): The link of a UML kernel uses the GNU ld of the
+    host. The build now stops below GNU ld 2.42; the pin stays.
+30. T-145 (P2, M2): The disk of a UML kernel does not see that its file grew.
+31. T-146 (P3, M2): The UML kernels make 13 network interfaces that nobody
+    asked for.
+32. T-147 (P3, M2): The host can only read on the console that it is short of
+    memory.
+33. T-110 (P2, M1): No check runs the faults of the vector driver that patch
+    0011 fixes.
+34. T-112 (P3, M1): A guest signal handler that interrupts the host clock
+    function and forks.
+35. T-105 (P1, M1, partial): The unkernel bundle for a distribution with
+    systemd.
+36. T-106 (P2, M2, partial): Build each image in a container, for both
+    architectures.
+37. T-107 (P1, M2, partial): The image web: a stock systemd for a browser tab.
+38. T-108 (P1, M3, partial): The golden snapshot and the system checks of the
+    image web in each release.
+39. T-115 (P3, M2): The LKL library is on Linux 6.18: its port to 7.4 hangs
+    before init.
+40. T-116 (P1, M1): PVM: a guest can take the host down, and fixes of virt-pvm
+    are missing.
+41. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
+    the kernel.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

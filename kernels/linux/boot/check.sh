@@ -26,9 +26,9 @@
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
 # "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode. No
-# stub may map the host [stack] or an anonymous page, and only with the
-# host clock (patches 0041 and 0042) may a stub map the host [vdso] and
-# [vvar] (umlstubs.sh).
+# stub may map more of the host than the list of host_maps_check
+# (umlstubs.sh) permits; six short boots check the same where the host
+# refuses personality() (patch 0054; not with UML_EXTRA).
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). For uml-smp
@@ -39,7 +39,10 @@
 # of huge pages, a fault on a mapped FUSE file, swap and zswap on a second ubd, and
 # a burst of forks, after which the host counts the stub processes. For
 # uml-smp a second, short boot runs with ncpus=4 (not with ncpus= or
-# seccomp=off in UML_EXTRA, or with UML_SMP4=off).
+# seccomp=off in UML_EXTRA, or with UML_SMP4=off). Each QEMU target but
+# pvm-host runs swapthp on a virtio disk (swap= names the QEMU device;
+# /extra of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG
+# (T-081).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -53,11 +56,11 @@ mem=1G
 
 case "$target" in
 pvm-guest) triple=x86_64-linux-musl
-	qemu=(x86_64 -M pc -cpu max) console=ttyS0 ;;
+	qemu=(x86_64 -M pc -cpu max) console=ttyS0 swap=virtio-blk-pci ;;
 native-x86_64) triple=x86_64-linux-musl
-	qemu=(x86_64 -M pc -cpu max) console=ttyS0 ;;
+	qemu=(x86_64 -M pc -cpu max) console=ttyS0 swap=virtio-blk-pci ;;
 native-arm64) triple=aarch64-linux-musl
-	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 swap=virtio-blk-pci ;;
 uml | uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
 	# UML runs as an ordinary process: no QEMU, no virtio.
 	qemu=() console= ;;
@@ -65,16 +68,16 @@ pvm-host) triple=x86_64-linux-musl
 	# kvm_pvm refuses to load with KPTI on.
 	qemu=(x86_64 -M pc -cpu max) console="ttyS0 pti=off" ;;
 tcg-arm64) triple=aarch64-linux-musl
-	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 swap=virtio-blk-pci ;;
 tcg-riscv64) triple=riscv64-linux-musl
-	qemu=(riscv64 -M virt) console=ttyS0 ;;
+	qemu=(riscv64 -M virt) console=ttyS0 swap=virtio-blk-pci ;;
 tcg-loongarch64) triple=loongarch64-linux-musl
 	# The device tree gives the PCI bus; /init must find this device on it.
-	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 ;;
+	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 swap=virtio-blk-pci ;;
 tcg-ppc64le) triple=powerpc64le-linux-musl
-	qemu=(ppc64 -M pseries -cpu power9) console=hvc0 ;;
+	qemu=(ppc64 -M pseries -cpu power9) console=hvc0 swap=virtio-blk-pci ;;
 tcg-s390x) triple=s390x-linux-musl
-	qemu=(s390x -M s390-ccw-virtio) console=ttysclp0 ;;
+	qemu=(s390x -M s390-ccw-virtio) console=ttysclp0 swap=virtio-blk-ccw ;;
 *) echo "check.sh: no boot check for target $target" >&2; exit 64 ;;
 esac
 if [ "${#qemu[@]}" -gt 0 ]; then
@@ -117,7 +120,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -137,6 +140,8 @@ uml*)
 	# The kernel must take each word of the UML command line that it uses,
 	# not give it to init as an argument or a variable (T-076).
 	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
+	# userfaultfd (T-083) and the IPv6 rules of Docker (T-097): feat.c.
+	printf '%s\n' "uffd" "xt6" >>"$dir/root/checks"
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
@@ -151,7 +156,9 @@ uml*)
 	# stub only for the clock, and no other host page above TASK_SIZE.
 	# sigbus (T-080): a SIGBUS of guest code has the fault address of the
 	# host (patch 0043; sigbus.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
+	# nxjump.c).
+	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -263,6 +270,12 @@ uml-smp | uml-smp-bbr3)
 	;;
 esac
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
+# swapthp under QEMU: the swap disk is the only virtio disk, /dev/vda.
+if [ -n "${swap:-}" ]; then
+	truncate -s 128M "$dir/swap.img"
+	qemu+=(-drive "file=$dir/swap.img,format=raw,if=none,id=swap" -device "$swap,drive=swap")
+	echo "swapthp /dev/vda 96 32" >"$dir/root/extra"
+fi
 # The ls7a RTC of QEMU keeps its interrupt high once its counter runs, so
 # tcg-loongarch64 does not read it (T-039): no clock check there.
 [ -z "${no_rtc:-}" ] || : >"$dir/root/no-rtc"
@@ -271,9 +284,10 @@ if [ "$target" = pvm-host ]; then
 fi
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
 
-# stub_fds and uml_maps_check: the stub processes of a UML target.
+# stub_fds, uml_maps_check and noperso_boots: the stub processes of a UML target.
 . "$here/umlstubs.sh"
 . "$here/cover.sh"
+. "$here/umlsig.sh"
 
 echo "boot check $target: ${qemu[*]:-} $image"
 set +e
@@ -326,6 +340,7 @@ secs=$(( $(date +%s) - t0 ))
 [ -z "${pw:-}" ] || { kill "$pw" 2>/dev/null; wait "$pw" 2>/dev/null; }
 # A UML kernel that panics leaves its umid directory.
 rm -rf "$dir/uml" "$dir/bess.sock" "$dir/bess-l.sock"
+[ -z "${swap:-}" ] || rm -f "$dir/swap.img"
 set -e
 grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
 # boot2.log: the console after the last "reboot: Restarting system", the
@@ -341,7 +356,7 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
 	exit 1
 fi
 # A UML kernel reports its user-space mode in one fixed kernel-log line
-# (patch linux-7.3.7/0005); podvm reads it from /dev/kmsg.
+# (patch linux-7.4/0005); podvm reads it from /dev/kmsg.
 case "$target" in
 uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
 uml-smp | uml-smp-bbr3)
@@ -356,6 +371,16 @@ if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
 	exit 1
 fi
 [ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
+# pgtables (nxjump.c) makes the kernel report each count below zero.
+if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/console.log")"; then
+	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
+	exit 1
+fi
+# The self test of patch 0051: a wrong fixup panics, no line means no test.
+if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
+	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
+	exit 1
+fi
 if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
@@ -421,6 +446,12 @@ if [ "${target%%-*}" = uml ]; then
 		exit 1
 	fi
 	uml_maps_check
+	if [ -z "${UML_EXTRA:-}" ]; then
+		noperso_boots 6
+		w=(); [ "$target" = uml ] || w=(ncpus=2 seccomp=on)
+		blocked_boot "${w[@]}"
+		power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
+	fi
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
 	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
 	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in
@@ -451,6 +482,6 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi
-echo "boot check $target: fail after ${secs} s (qemu exit $rc); the last console lines:" >&2
-tail -n 30 "$dir/console.log" >&2
+echo "boot check $target: fail after ${secs} s (qemu exit $rc); the console (at most its last 600 lines):" >&2
+tail -n 600 "$dir/console.log" >&2
 exit 1

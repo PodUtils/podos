@@ -9,13 +9,18 @@ before execve and at exit, drop the pending buffer in a fork child.
 With QEMU_PCACHE, non-fixed guest mmaps go through mmap_find_vma with a
 host hint, as with reserved_va, so the guest layout does not follow
 host ASLR and the cache keys (guest pc) repeat across processes.
+
+11.2.0: qemu chains a jump across a page unless a gdbstub was requested, so
+the key of the cache holds whether there is a gdbstub.  A PIE program of
+aarch64 and loongarch64 gets a base below 2^47, which each x86_64 host can map (4-level page tables):
+else its address changes in each process and no key repeats.
 ---
  include/user/mmap.h  |  1 +
  linux-user/exit.c    |  2 ++
- linux-user/main.c    | 25 +++++++++++++++++++++++++
+ linux-user/main.c    | 46 ++++++++++++++++++++++++++++++++++++++++++++++
  linux-user/mmap.c    | 11 ++++++++++-
  linux-user/syscall.c |  2 ++
- 5 files changed, 40 insertions(+), 1 deletion(-)
+ 5 files changed, 61 insertions(+), 1 deletion(-)
 
 diff --git a/include/user/mmap.h b/include/user/mmap.h
 index 4d5e9aac7..ddf5f253d 100644
@@ -50,7 +55,7 @@ index 1ff8fe4f0..3e587f827 100644
          perf_exit();
  }
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 60a695b7c..89d4188bf 100644
+index 60a695b7c..f33d0f281 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
 @@ -18,6 +18,7 @@
@@ -77,7 +82,25 @@ index 60a695b7c..89d4188bf 100644
  
      /* Similarly for elf_et_dyn_base. */
      if (reserved_va) {
-@@ -997,6 +1000,28 @@ int main(int argc, char **argv, char **envp)
+@@ -893,6 +896,17 @@ int main(int argc, char **argv, char **envp)
+         /* 32-bit host: pick something medium size. */
+         elf_et_dyn_base = 0x18000000;
+     }
++#if TARGET_ABI_BITS == 64
++    /*
++     * An x86_64 host with 4-level page tables maps no address from 2^47 up.
++     * A base there (aarch64, loongarch64) is a hint that such a host
++     * ignores: it places a PIE program at random, and no key of the cache
++     * repeats.
++     */
++    if (mmap_stable_layout && !reserved_va && elf_et_dyn_base >= 1ull << 47) {
++        elf_et_dyn_base = 3ull << 45;
++    }
++#endif
+ 
+ #pragma GCC diagnostic pop
+ 
+@@ -997,6 +1011,38 @@ int main(int argc, char **argv, char **envp)
         the real value of GUEST_BASE into account.  */
      tcg_prologue_init();
  
@@ -86,6 +109,16 @@ index 60a695b7c..89d4188bf 100644
 +        g_autoptr(GByteArray) cfg = g_byte_array_new();
 +        const char *type = object_get_typename(OBJECT(cpu));
 +        g_byte_array_append(cfg, (const guint8 *)type, strlen(type) + 1);
++        /*
++         * With a gdbstub, the translator chains no TB across a page
++         * (translator_use_goto_tb), so that a breakpoint is not skipped.
++         * gdbserver_start runs later: use the option, not
++         * gdb_may_set_breakpoints().
++         */
++        {
++            const guint8 gdb = gdbstub != NULL;
++            g_byte_array_append(cfg, &gdb, 1);
++        }
 +#ifdef TARGET_RISCV
 +        {
 +            RISCVCPU *rcpu = RISCV_CPU(cpu);
@@ -107,7 +140,7 @@ index 60a695b7c..89d4188bf 100644
  
      if (gdbstub) {
 diff --git a/linux-user/mmap.c b/linux-user/mmap.c
-index cc0c2ee6c..93770195a 100644
+index dd957db55..f0ab8f8cb 100644
 --- a/linux-user/mmap.c
 +++ b/linux-user/mmap.c
 @@ -444,6 +444,13 @@ static abi_ulong mmap_find_vma_reserved(abi_ulong start, abi_ulong size,
@@ -137,7 +170,7 @@ index cc0c2ee6c..93770195a 100644
              /* Validate that the chosen range is empty. */
              if (!page_check_range_empty(start, start + len - 1)) {
 diff --git a/linux-user/syscall.c b/linux-user/syscall.c
-index 9f454502c..54b048ffc 100644
+index d2a6cfb45..24e872ea0 100644
 --- a/linux-user/syscall.c
 +++ b/linux-user/syscall.c
 @@ -18,6 +18,7 @@
@@ -148,7 +181,7 @@ index 9f454502c..54b048ffc 100644
  #include "qemu/cutils.h"
  #include "qemu/path.h"
  #include "qemu/memfd.h"
-@@ -9106,6 +9107,7 @@ static int do_execv(CPUArchState *cpu_env, int dirfd,
+@@ -9116,6 +9117,7 @@ static int do_execv(CPUArchState *cpu_env, int dirfd,
      if (is_proc_myself(p, "exe")) {
          exe = real_exec_path;
      }

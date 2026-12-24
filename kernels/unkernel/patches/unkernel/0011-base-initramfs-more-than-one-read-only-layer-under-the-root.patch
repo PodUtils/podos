@@ -1,0 +1,94 @@
+From 085ae58fd7a8179227672d2db9679ccd081c33c4 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Wed, 23 Dec 2026 07:47:01 +0000
+Subject: [PATCH] base initramfs: more than one read-only layer under the root
+
+Each erofs with the label kwlayer-NN is one more lower directory of the
+overlay, between the image and the changes. So a feature of a system is a
+file that a host attaches, and no installation in the guest.
+---
+ guest/base/initramfs/init | 33 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/guest/base/initramfs/init b/guest/base/initramfs/init
+index 8510b8d..027f5ef 100755
+--- a/guest/base/initramfs/init
++++ b/guest/base/initramfs/init
+@@ -22,6 +22,11 @@
+ #      read-only at /kw/distro; /usr/lib/kw-distro names it. None, one that
+ #      does not mount or boot, or kw.root=base: the base shell (busybox
+ #      init with /etc/inittab, kw/lib/sysinit);
++#      Layers: each erofs labelled kwlayer-NN (NN: two digits) is one more
++#      lower directory above the image; a higher number lies above a lower
++#      one. A machine keeps the layers that it was made with: with other
++#      ones its changes stay unmounted (safe mode), because they would hide
++#      files of a new layer, or miss files of an old one;
+ #   4. the upper layer: /data/distros/NAME/{upper,work} with a data disk,
+ #      else (no data disk, safe mode, kw.root=initramfs) a tmpfs at /kw/tmp;
+ #   5. the root: overlay of /kw/layer (the kw tools and runtime, on top) and
+@@ -151,6 +156,26 @@ bylabel() {
+ 	return 1
+ }
+ 
++# mount_layers: mount each layer read-only at /kw/l/NN; $layers has their
++# directories for overlayfs, the highest number first, and $ids their ids.
++mount_layers() {
++	local b l n
++	for b in /sys/class/block/wd*; do
++		[ -e "$b" ] || continue
++		b=/dev/${b##*/}
++		l=$(dd if="$b" bs=8 skip=136 count=2 2>/dev/null | tr -d '\0')
++		case $l in kwlayer-[0-9][0-9]) n=${l#kwlayer-} ;; *) continue ;; esac
++		if [ -d /kw/l/$n ] || ! mkdir -p /kw/l/$n || ! mount -t erofs -o ro "$b" /kw/l/$n; then
++			bad="the layer $n on $b does not mount, or there are two"
++			return 1
++		fi
++	done
++	for n in $(ls -r /kw/l 2>/dev/null); do
++		layers=$layers:/kw/l/$n
++		ids="$ids $(cat /kw/l/$n/usr/lib/kw-layer/id-$n 2>/dev/null)"
++	done
++}
++
+ # The data disk: noatime, commit=1, discard if the device has it, 1 s dirty
+ # expiry.
+ if bylabel kwdata; then
+@@ -178,6 +203,8 @@ for t in $ft erofs ext4; do
+ 	mount -t "$t" -o ro "$dev" /kw/distro 2>/dev/null && { fstype=$t; break; }
+ done
+ [ -n "$fstype" ] || base_shell "the distro image $dev (LABEL=kwroot) does not mount as erofs or ext4"
++layers= ids=
++mount_layers || base_shell "$bad"
+ IFS= read -r name 2>/dev/null < /kw/distro/usr/lib/kw-distro
+ case $name in
+ '' | *[!a-z0-9]*)
+@@ -185,6 +212,7 @@ case $name in
+ 	name= ;;
+ esac
+ IFS= read -r img 2>/dev/null < /kw/distro/usr/lib/kw-image
++img="$img$ids"
+ 
+ # safe REASON: this boot on a tmpfs upper.
+ safe() {
+@@ -210,6 +238,9 @@ data_upper() {
+ 	fi
+ 	mkdir -p "$st/upper" "$st/work"
+ 	was=$(cat "$st/lower" 2>/dev/null)
++	if [ -n "$was" ] && [ "$was" != "$img" ]; then
++		case $was$img in *' '*) safe "the layers are not those that this machine was made with"; return ;; esac
++	fi
+ 	if [ "$was" != "$img" ]; then
+ 		if [ -n "$was" ]; then
+ 			echo "$name image updated: $img" >> /run/kw-overlay.note
+@@ -223,7 +254,7 @@ data_upper() {
+ 
+ # root UPPER WORK: mount the overlay at /mnt.
+ root() {
+-	mount -t overlay overlay -o "lowerdir=/kw/layer:/kw/distro,upperdir=$1,workdir=$2,redirect_dir=off,index=off,xino=off,metacopy=off" /mnt
++	mount -t overlay overlay -o "lowerdir=/kw/layer$layers:/kw/distro,upperdir=$1,workdir=$2,redirect_dir=off,index=off,xino=off,metacopy=off" /mnt
+ }
+ # Whether the merged root can boot: its /bin/sh runs (a broken shell or C
+ # library shows up here), its init (kw-init, else /sbin/init) is
+-- 
+2.43.0
+

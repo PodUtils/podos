@@ -1,0 +1,5 @@
+# The base initramfs has mounted the image, the disk of the user (/data) and the
+# overlay of both, and /usr/lib/podos/guest-exit ends with them. So there is no
+# file system to check, and these mounts stay until then.
+rc_need="!fsck !root"
+no_umounts="/data /run/kw-lower.*"

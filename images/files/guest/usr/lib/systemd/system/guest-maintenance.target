@@ -1,0 +1,9 @@
+# The work of each day, in one group (`guest maintain`). A unit joins with
+# WantedBy=guest-maintenance.target and Before=guest-maintenance.target, in
+# place of a timer of its own: at any other time a write to the disk makes the
+# stored machine of the host old, and the next start is a cold boot.
+[Unit]
+Description=The work of each day
+Wants=systemd-tmpfiles-clean.service
+After=systemd-tmpfiles-clean.service
+StopWhenUnneeded=yes

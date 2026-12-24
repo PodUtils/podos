@@ -12,9 +12,16 @@ Exit codes: 0 written, 1 an input is missing, 64 usage.
 import hashlib
 import json
 import os
+import re
 import sys
 
 ROLES = {".ext4.zst": "ext4_zst", ".packages.txt": "packages", ".BUILDINFO.txt": "buildinfo"}
+
+
+def seed_version():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "files/usr/lib/podos/vm-seed")
+    with open(path, encoding="utf-8") as f:
+        return int(re.search(r"^VERSION=(\d+)\b", f.read(), re.M).group(1))
 
 
 def main(argv):
@@ -36,6 +43,8 @@ def main(argv):
         "description": "Ubuntu 24.04 server: the root disk of a VM that is an ordinary process (vm/README.md)",
         "ext4": {"sha256": os.environ["EXT4_SUM"], "size": int(os.environ["EXT4_SIZE"]), "mtime": epoch,
                  "label": "podos-vm", "unpack": "zstd -d --long=27"},
+        # VERSION of files/usr/lib/podos/vm-seed (vm/SEED.md).
+        "seed": {"version": seed_version(), "word": "podos.hostseed"},
         "files": files,
     }
     with open(os.path.join(d, name + "-artifact.json"), "w", encoding="utf-8") as f:

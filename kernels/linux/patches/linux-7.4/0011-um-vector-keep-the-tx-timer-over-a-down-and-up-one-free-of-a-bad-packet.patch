@@ -1,0 +1,105 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: vector: keep the TX timer over a down and up; one free of a bad packet
+
+Linux 7.4 has the fixes of the patches 0010 and 0011 that podos had for
+7.3.7 (0630560dd79f, 7ea2308ccebc and 1d7d3e3129ac). These faults stay in
+7.4:
+
+1. vector_net_close() calls timer_shutdown_sync() for a VECTOR_TX
+   transport (7ea2308ccebc). A timer that is shut down does not start
+   again, and vector_eth_configure() sets up the timer only one time. So
+   after "ip link set vec0 down; ip link set vec0 up" the TX coalesce
+   timer stays off. Call timer_delete_sync(): it waits for the handler,
+   and vector_net_open() starts the timer again.
+2. vector_legacy_rx() frees the skb two times when the header check fails
+   (7ea2308ccebc put a second dev_kfree_skb_irq() in the place of the
+   rx_encaps_errors counter). Free it one time, and count the packet in
+   rx_encaps_errors and rx_csum_offload_good again.
+3. vector_legacy_rx() reads the packet with a header buffer of
+   header_size, the TX header size. A raw gre or l2tpv3 socket on IPv4
+   gives an IPv4 header too (rx_header_size), so 20 bytes of the header
+   went into the packet. Use rx_header_size; vector_net_open() allocates
+   the buffer with that size.
+4. vector_net_close() frees the queues and leaves the pointers. Since
+   7ea2308ccebc vector_get_ethtool_stats() takes the lock of a queue when
+   the pointer is not NULL: "ethtool -S vec0" on a device that is down
+   took a lock in freed memory. Clear the pointers.
+
+5. vector_poll() calls napi_complete_done() also when it used the whole
+   budget. The NAPI core then owns the poll, and complains: "vec0: Budget
+   exhausted after napi rescheduled" (seen one time in a boot check of
+   uml). Complete the poll only when budget is left.
+
+Origin: podos. Parts 1 and 2 are the part of patch 0011 for 7.3.7 that
+mainline does not have.
+
+Reproducer: kernels/linux/build.sh uml-smp boot must pass (bess and tap
+move packets). Parts 1 to 4 were found by reading;
+no run showed them.
+---
+ arch/um/drivers/vector_kern.c | 17 ++++++++++++-----
+ 1 file changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+index 021f147..0d83c4a 100644
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -852,7 +852,7 @@ static int vector_legacy_rx(struct vector_private *vp)
+ 
+ 	if (vp->header_size > 0) {
+ 		iov[0].iov_base = vp->header_rxbuffer;
+-		iov[0].iov_len = vp->header_size;
++		iov[0].iov_len = vp->rx_header_size;
+ 	}
+ 
+ 	skb = prep_skb(vp, &hdr);
+@@ -881,10 +881,11 @@ static int vector_legacy_rx(struct vector_private *vp)
+ 				if (header_check < 0) {
+ 					dev_kfree_skb_irq(skb);
+ 					vp->dev->stats.rx_dropped++;
+-					dev_kfree_skb_irq(skb);
++					vp->estats.rx_encaps_errors++;
+ 					return 0;
+ 				}
+ 				if (header_check > 0) {
++					vp->estats.rx_csum_offload_good++;
+ 					skb->ip_summed = CHECKSUM_UNNECESSARY;
+ 				}
+ 			}
+@@ -1120,8 +1121,8 @@ static int vector_net_close(struct net_device *dev)
+ 	struct vector_private *vp = netdev_priv(dev);
+ 
+ 	netif_stop_queue(dev);
+-	if (vp->options & VECTOR_TX)
+-		timer_shutdown_sync(&vp->tl);
++	/* Not a shutdown: vector_net_open() starts this timer again. */
++	timer_delete_sync(&vp->tl);
+ 
+ 	vp->opened = false;
+ 
+@@ -1161,10 +1162,16 @@ static int vector_net_close(struct net_device *dev)
+ 	kfree(vp->transport_data);
+ 	kfree(vp->header_rxbuffer);
+ 	kfree(vp->header_txbuffer);
++	vp->header_rxbuffer = NULL;
++	vp->header_txbuffer = NULL;
++	vp->transport_data = NULL;
++	/* vector_get_ethtool_stats() reads the queues of a closed device. */
+ 	if (vp->rx_queue != NULL)
+ 		destroy_queue(vp->rx_queue);
++	vp->rx_queue = NULL;
+ 	if (vp->tx_queue != NULL)
+ 		destroy_queue(vp->tx_queue);
++	vp->tx_queue = NULL;
+ 	kfree(vp->fds);
+ 	vp->fds = NULL;
+ 	vp->in_error = false;
+@@ -1194,7 +1201,7 @@ static int vector_poll(struct napi_struct *napi, int budget)
+ 
+ 	if (tx_enqueued || err > 0)
+ 		napi_schedule(napi);
+-	if (work_done <= budget)
++	if (work_done < budget)
+ 		napi_complete_done(napi, work_done);
+ 	return work_done;
+ }

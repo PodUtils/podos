@@ -32,7 +32,7 @@ GRADES = {"host": "none", "kvm-guest": "untrusted", "tcg-guest": "untrusted", "p
           "uml-ptrace": "trusted", "uml-seccomp": "trusted", "uml-inproc": "trusted"}
 CMDLINE = {"uml-ptrace": ["seccomp=off"], "uml-seccomp": ["seccomp=on"]}
 VM_NEEDS = {"kvm-guest": ["kvm"], "pvm-guest": ["kvm-pvm"]}
-# The line of the kernel log that names the mode (patch linux-7.3.7/0005).
+# The line of the kernel log that names the mode (patch linux-7.4/0005).
 LOG_LINES = {"uml-ptrace": "UML userspace mode: ptrace, ncpus {ncpus}",
              "uml-seccomp": "UML userspace mode: seccomp, ncpus {ncpus}",
              "uml-inproc": "UML userspace mode: in the kernel's process, ncpus {ncpus}"}

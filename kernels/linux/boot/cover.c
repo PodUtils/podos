@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // The coverage checks of the UML boot check (T-071; init.c reads them
-// from /checks). Each test runs in a child, so that a fault kills the
+// from /checks) and of some QEMU targets (swapthp only, from /extra). Each test runs in a child, so that a fault kills the
 // child and fails the check, not init.
 //
 //   "thpsplit": a 4 MiB region of two huge pages gets an mprotect() of
@@ -16,7 +16,7 @@
 //   memory (half of the pages compressible, for zswap; half not, for the
 //   swap device), then reads each word back. The kernel must swap out
 //   (zswpout or pswpout goes up), and each word must stay, with no OOM
-//   kill in the cgroup (T-081, patch linux-7.3.7/0044).
+//   kill in the cgroup (T-081, patch linux-7.4/0044).
 //
 //   "forkburst N MS": N children live at once, each writes 64 pages,
 //   then all exit. The check prints the number of processes that have
@@ -292,32 +292,35 @@ static int write_file(const char *path, const char *s)
 	return !ok;
 }
 
-// A swap header of version 1 (mkswap) on the whole device.
+// A swap header of version 1 (mkswap) on the whole device. The header is one
+// page of the kernel: 16 KiB on loongarch64, 64 KiB on ppc64le.
 static int mkswap(const char *dev)
 {
-	static uint32_t page[PG / 4];
+	static uint32_t page[65536 / 4];
+	size_t pg = sysconf(_SC_PAGESIZE);
 	uint64_t size = 0;
 	int fd = open(dev, O_RDWR | O_CLOEXEC), bad;
 
-	if (fd < 0 || ioctl(fd, BLKGETSIZE64, &size) != 0 || size < 64 * PG) {
+	if (fd < 0 || ioctl(fd, BLKGETSIZE64, &size) != 0 || pg > sizeof(page) || size < 64 * pg) {
 		printf("podos-boot: swapthp: %s: %s\n", dev, fd < 0 ? strerror(errno) : "too small or no size");
 		return 1;
 	}
 	page[1024 / 4] = 1;			// version
-	page[1024 / 4 + 1] = size / PG - 1;	// last_page
-	memcpy((char *)page + PG - 10, "SWAPSPACE2", 10);
-	bad = pwrite(fd, page, PG, 0) != (ssize_t)PG || fsync(fd) != 0;
+	page[1024 / 4 + 1] = size / pg - 1;	// last_page
+	memcpy((char *)page + pg - 10, "SWAPSPACE2", 10);
+	bad = pwrite(fd, page, pg, 0) != (ssize_t)pg || fsync(fd) != 0;
 	close(fd);
 	return bad;
 }
 
 static long swap_mib;
 
-// The child in the cgroup: a THP region of swap_mib MiB; odd pages get
-// words of a xorshift (zswap refuses them), even pages one word repeated.
+// The child in the cgroup: a THP region of swap_mib MiB; odd pages (of the
+// size of the kernel) get words of a xorshift, which zswap refuses (patch
+// 0044), even pages one word repeated.
 static int swapthp(void *arg)
 {
-	size_t len = swap_mib << 20, n = len / 8;
+	size_t len = swap_mib << 20, n = len / 8, wpp = sysconf(_SC_PAGESIZE) / 8;
 	uint64_t *p, x = 0x9e3779b97f4a7c15ULL;
 	long bad = 0;
 
@@ -333,11 +336,11 @@ static int swapthp(void *arg)
 		for (size_t i = 0; i < n; i++) {
 			uint64_t v = i;
 
-			if ((i / (PG / 8)) & 1) {
+			if ((i / wpp) & 1) {
 				x ^= x << 13, x ^= x >> 7, x ^= x << 17;
 				v = x;
 			} else {
-				v = i / (PG / 8) | 0xa5a5000000000000ULL;
+				v = i / wpp | 0xa5a5000000000000ULL;
 			}
 			if (pass == 0)
 				p[i] = v;

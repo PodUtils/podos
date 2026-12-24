@@ -10,19 +10,22 @@ in a constant-pool slot with a relocation record (TCGContext.pcache_rel).
 A TB with another absolute host address is marked pcache_bad. The
 translator records the end of the guest bytes it read (pcache_rd_end);
 riscv's opcode_at, which reads outside the TB, marks the TB as bad.
+
+11.2.0: a TB can read a second page that does not follow the first one (an
+address space that wraps); such a TB is marked as not movable.
 ---
- accel/tcg/translator.c       |  5 ++++
- include/tcg/tcg.h            | 24 +++++++++++++++++
+ accel/tcg/translator.c       | 13 +++++++++++
+ include/tcg/tcg.h            | 24 ++++++++++++++++++++
  target/riscv/tcg/translate.c |  2 ++
- tcg/tcg.c                    | 52 ++++++++++++++++++++++++++++++++++++
- tcg/x86_64/tcg-target.c.inc  | 44 +++++++++++++++++++++++++++---
- 5 files changed, 123 insertions(+), 4 deletions(-)
+ tcg/tcg.c                    | 52 ++++++++++++++++++++++++++++++++++++++++++++
+ tcg/x86_64/tcg-target.c.inc  | 44 +++++++++++++++++++++++++++++++++----
+ 5 files changed, 131 insertions(+), 4 deletions(-)
 
 diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
-index 57daded60..0bc2399ea 100644
+index 2083f4285..168f65e2e 100644
 --- a/accel/tcg/translator.c
 +++ b/accel/tcg/translator.c
-@@ -255,6 +255,11 @@ static bool translator_ld(CPUArchState *env, DisasContextBase *db,
+@@ -299,6 +299,11 @@ static bool translator_ld(CPUArchState *env, DisasContextBase *db,
      void *host;
      vaddr base;
  
@@ -34,11 +37,26 @@ index 57daded60..0bc2399ea 100644
      /* Use slow path if first page is MMIO. */
      if (unlikely(tb_page_addr0(tb) == -1)) {
          /* We capped translation with first page MMIO in tb_gen_code. */
+@@ -336,6 +341,14 @@ static bool translator_ld(CPUArchState *env, DisasContextBase *db,
+      */
+     if (db->pc_second_page == -1) {
+         db->pc_second_page = pc & TARGET_PAGE_MASK;
++        /*
++         * An address space that wraps: the bytes that were read are not one
++         * range from pc_first, so the persistent cache cannot check them.
++         */
++        if (db->pc_second_page !=
++            (db->pc_first & TARGET_PAGE_MASK) + TARGET_PAGE_SIZE) {
++            tcg_ctx->pcache_bad = true;
++        }
+     } else {
+         assert((pc & TARGET_PAGE_MASK) == db->pc_second_page);
+     }
 diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
-index 7669dc1c2..e7c2a5d46 100644
+index 3dc26b919..1f0e22b2e 100644
 --- a/include/tcg/tcg.h
 +++ b/include/tcg/tcg.h
-@@ -343,6 +343,10 @@ static inline TCGRegSet output_pref(const TCGOp *op, unsigned i)
+@@ -357,6 +357,10 @@ static inline TCGRegSet output_pref(const TCGOp *op, unsigned i)
      return i < ARRAY_SIZE(op->output_pref) ? op->output_pref[i] : 0;
  }
  
@@ -49,7 +67,7 @@ index 7669dc1c2..e7c2a5d46 100644
  struct TCGContext {
      uintptr_t pool_cur, pool_end;
      TCGPool *pool_first, *pool_current, *pool_first_large;
-@@ -436,6 +440,20 @@ struct TCGContext {
+@@ -450,6 +454,20 @@ struct TCGContext {
      uint16_t gen_insn_end_off[TCG_MAX_INSNS];
      uint64_t *gen_insn_data;
  
@@ -70,7 +88,7 @@ index 7669dc1c2..e7c2a5d46 100644
      /* Exit to translator on overflow. */
      sigjmp_buf jmp_trans;
  };
-@@ -446,6 +464,12 @@ static inline bool temp_readonly(TCGTemp *ts)
+@@ -460,6 +478,12 @@ static inline bool temp_readonly(TCGTemp *ts)
  }
  
  extern __thread TCGContext *tcg_ctx;
@@ -84,10 +102,10 @@ index 7669dc1c2..e7c2a5d46 100644
  extern ptrdiff_t tcg_splitwx_diff;
  extern TCGv_env tcg_env;
 diff --git a/target/riscv/tcg/translate.c b/target/riscv/tcg/translate.c
-index 9684dbe75..59157418d 100644
+index 79b0f444e..787bd9c31 100644
 --- a/target/riscv/tcg/translate.c
 +++ b/target/riscv/tcg/translate.c
-@@ -1185,6 +1185,8 @@ static uint32_t opcode_at(DisasContextBase *dcbase, target_ulong pc)
+@@ -1194,6 +1194,8 @@ static uint32_t opcode_at(DisasContextBase *dcbase, target_ulong pc)
      CPURISCVState *env = cpu_env(cpu);
      MemOpIdx oi = make_memop_idx(MO_LEUL, cpu_mmu_index(cpu, true));
  
@@ -97,7 +115,7 @@ index 9684dbe75..59157418d 100644
  }
  
 diff --git a/tcg/tcg.c b/tcg/tcg.c
-index db43589fa..db17d6f2d 100644
+index d19c3fb85..146e76b15 100644
 --- a/tcg/tcg.c
 +++ b/tcg/tcg.c
 @@ -239,6 +239,17 @@ static TCGAtomAlign atom_and_align_for_opc(TCGContext *s, MemOp opc,
@@ -186,7 +204,7 @@ index db43589fa..db17d6f2d 100644
          }
  
          value = (uintptr_t)tcg_splitwx_to_rx(a) - size;
-@@ -1877,6 +1926,8 @@ void tcg_prologue_init(void)
+@@ -1890,6 +1939,8 @@ void tcg_prologue_init(void)
  
      prologue_size = tcg_current_code_size(s);
      perf_report_prologue(s->code_gen_ptr, prologue_size);
@@ -195,7 +213,7 @@ index db43589fa..db17d6f2d 100644
  
  #ifndef CONFIG_TCG_INTERPRETER
      flush_idcache_range((uintptr_t)tcg_splitwx_to_rx(s->code_buf),
-@@ -6650,6 +6701,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
+@@ -6694,6 +6745,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
  
      QSIMPLEQ_INIT(&s->ldst_labels);
      s->pool_labels = NULL;
@@ -204,10 +222,10 @@ index db43589fa..db17d6f2d 100644
      s->gen_insn_data =
          tcg_malloc(sizeof(uint64_t) * s->gen_tb->icount * INSN_START_WORDS);
 diff --git a/tcg/x86_64/tcg-target.c.inc b/tcg/x86_64/tcg-target.c.inc
-index 1fc45e4ec..f4b7ae098 100644
+index 3fca0693e..af59ef0de 100644
 --- a/tcg/x86_64/tcg-target.c.inc
 +++ b/tcg/x86_64/tcg-target.c.inc
-@@ -1715,11 +1715,24 @@ static const TCGOutOpMovcond outop_movcond = {
+@@ -1732,11 +1732,24 @@ static const TCGOutOpMovcond outop_movcond = {
      .out = tgen_movcond,
  };
  
@@ -233,7 +251,7 @@ index 1fc45e4ec..f4b7ae098 100644
          tcg_out_opc(s, call ? OPC_CALL_Jz : OPC_JMP_long, 0, 0, 0);
          tcg_out32(s, disp);
      } else {
-@@ -1729,11 +1742,34 @@ static void tcg_out_branch(TCGContext *s, int call, const tcg_insn_unit *dest)
+@@ -1746,11 +1759,34 @@ static void tcg_out_branch(TCGContext *s, int call, const tcg_insn_unit *dest)
             be able to re-use the pool constant for more calls.  */
          tcg_out_opc(s, OPC_GRP5, 0, 0, 0);
          tcg_out8(s, (call ? EXT5_CALLN_Ev : EXT5_JMPN_Ev) << 3 | 5);
@@ -269,7 +287,7 @@ index 1fc45e4ec..f4b7ae098 100644
  static void tcg_out_call(TCGContext *s, const tcg_insn_unit *dest,
                           const TCGHelperInfo *info)
  {
-@@ -1800,7 +1836,7 @@ static TCGReg ldst_ra_gen(TCGContext *s, const TCGLabelQemuLdst *l, int arg)
+@@ -1817,7 +1853,7 @@ static TCGReg ldst_ra_gen(TCGContext *s, const TCGLabelQemuLdst *l, int arg)
      if (arg < 0) {
          arg = TCG_REG_RAX;
      }
@@ -278,7 +296,7 @@ index 1fc45e4ec..f4b7ae098 100644
      return arg;
  }
  
-@@ -2342,7 +2378,7 @@ static void tcg_out_exit_tb(TCGContext *s, uintptr_t a0)
+@@ -2359,7 +2395,7 @@ static void tcg_out_exit_tb(TCGContext *s, uintptr_t a0)
      if (a0 == 0) {
          tcg_out_jmp(s, tcg_code_gen_epilogue);
      } else {

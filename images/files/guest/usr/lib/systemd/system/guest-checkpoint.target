@@ -1,0 +1,5 @@
+# `guest checkpoint` starts it again each time. A unit that has work to
+# do before the machine is stored while it goes on:
+# WantedBy=guest-checkpoint.target and Before=guest-checkpoint.target.
+[Unit]
+Description=The host stores this machine while it runs
