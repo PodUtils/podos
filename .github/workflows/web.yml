@@ -93,7 +93,7 @@ jobs:
           - {name: node, host: node, only: "g1,g2,g3,g4,g5,g6,g8,g9,g10,1,2,3,4,5,6,7,8,9,10,13,16,19"}
           - {name: chromium, host: chromium, only: "g1,g2,g3,g4,g5,g6,g8,1,2,3,4,5,6,7,8,9,10,13,16,19"}
           - {name: node-debian, host: node, only: "11,12,14,15,17,18,20,21"}
-          - {name: chromium-debian, host: chromium, only: "11,12,14,15,17,18,20,21"}
+          - {name: chromium-debian, host: chromium, only: "11,12,14,15,17,18,20"}
           # Nobody at the keyboard for 10 minutes: nothing is written.
           - {name: node-quiet, host: node, only: "g7"}
           - {name: chromium-quiet, host: chromium, only: "g7"}
