@@ -9,7 +9,7 @@
 #   lat    strace makes each fdatasync() of the host take 2 s: a read and a write
 #          of another process must not wait for it
 #   hold   256 MiB with no flush: the host must bring them to its disk on the way
-#          (a call each 16 MiB), and an error of such a call must come back
+#          (a call after 16 MiB, then after 16 to 256 MiB), and an error of such a call must come back
 #          with the next flush of the guest, one time
 #   kill   SIGKILL to the kernel: the last number that a flush confirmed is there
 #   mix    a read beside the first write of a block sees no hole of the COW file
@@ -21,6 +21,7 @@ name="$1" image="$2" d="$3/ubdsync" zig="$4" here="$(cd "$(dirname "$0")" && pwd
 shift 4
 fail() { echo "boot check $name: fail: ubdsync: $*" >&2; [ ! -f "$d/log" ] || tail -n 8 "$d/log" | cut -c1-200 >&2; exit 1; }
 rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp"
+trap 'rm -f "/dev/shm/podos-ubdsync.$$"' EXIT
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$d/root/init" "$here/ubdsync-init.c"
 (cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) >"$d/init.cpio"
 extra=("$@") run=()
@@ -45,18 +46,25 @@ if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
 		{ [ "$r" -lt 1000 ] && [ "$w" -lt 1000 ]; } || fail "lat: beside a flush of $f ms a read took $r ms and a write $w ms"
 		calls="$calls beside a flush of $f ms the longest read took $r ms, the longest write $w ms;"
 	done
-	new
-	run=("${trace[@]}")
-	boot hold "$d/disk"; run=(); ended "hold"
-	n="$(grep -cE '(fdatasync|sync_file_range)\(' "$d/trace" || true)"
-	[ "$n" -ge 12 ] || fail "hold: $n calls of the host for 256 MiB of writes and two flushes"
-	[ "$(line 'hold: flush:')" = "ubdsync: hold: flush: ok" ] || fail "hold: $(line 'hold: flush:')"
-	new
-	run=("${trace[@]}" -e inject=fdatasync,sync_file_range:error=EIO:when=3)
-	boot hold "$d/disk"; run=(); ended "hold"
-	[ "$(line 'hold: flush:')" != "ubdsync: hold: flush: ok" ] || fail "hold: the host reported EIO for a write, and the flush of the guest says ok"
-	[ "$(line 'hold: flush again:')" = "ubdsync: hold: flush again: ok" ] || fail "hold: the error came two times"
-	calls="$calls $n calls of the host for 256 MiB, an error of one comes with the next flush;"
+	# The host call of a hold depends on the file system: this one, and a tmpfs.
+	for at in "$d" /dev/shm; do
+		disk="$at/podos-ubdsync.$$"
+		{ [ "$at" = "$d" ] || { [ "$(stat -f -c %T "$at" 2>/dev/null)" = tmpfs ] &&
+			[ "$(df -B1M --output=avail "$at" | tail -n 1)" -ge 1024 ]; }; } || continue
+		new && mv "$d/disk" "$disk"
+		run=("${trace[@]}")
+		boot hold "$disk"; run=(); ended "hold on $(stat -f -c %T "$at")"
+		n="$(grep -cE '(fdatasync|sync_file_range)\(' "$d/trace" || true)"
+		[ "$n" -ge 5 ] || fail "hold: $n calls of the host for 256 MiB of writes and two flushes"
+		[ "$(line 'hold: flush:')" = "ubdsync: hold: flush: ok" ] || fail "hold: $(line 'hold: flush:')"
+		# The third call is a hold, not a flush.
+		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:error=EIO:when=3)
+		boot hold "$disk"; run=(); ended "hold with an error"
+		[ "$(line 'hold: flush:')" != "ubdsync: hold: flush: ok" ] || fail "hold: the host reported EIO for a write, and the flush of the guest says ok"
+		[ "$(line 'hold: flush again:')" = "ubdsync: hold: flush again: ok" ] || fail "hold: the error came two times"
+		rm -f "$disk"
+		calls="$calls $n calls of the host for 256 MiB ($(stat -f -c %T "$at")), an error of one comes with the next flush;"
+	done
 elif [ "${UBDSYNC_CALLS:-}" = require ]; then
 	fail "UBDSYNC_CALLS=require, but the host has no strace"
 else
