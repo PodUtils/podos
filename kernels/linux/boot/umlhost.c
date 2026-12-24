@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PG 4096UL
@@ -104,6 +105,7 @@ static int hostdev(int threads)
 	static char buf[3 * PG], back[3 * PG];
 	int z = (mount_dev(), open(ZERO, O_RDWR | O_CLOEXEC)), r = open(RANDOM, O_RDONLY | O_CLOEXEC);
 	struct pollfd pf = { .events = POLLIN };
+	struct timespec t0, t1;
 	pthread_t t[32];
 	struct stat st;
 	int p[2], s;
@@ -156,6 +158,7 @@ static int hostdev(int threads)
 	}
 	if (c < 0 || waitpid(c, &s, 0) != c || s)
 		FAIL("a forked child: status %#x", s);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
 	if (threads > 32)
 		threads = 32;
 	for (long i = 0; i < threads; i++)
@@ -165,7 +168,9 @@ static int hostdev(int threads)
 		pthread_join(t[i], NULL);
 	if (wrong)
 		FAIL("%d wrong values in %d threads", wrong, threads);
-	printf("podos-boot: hostdev: mmap, copies, ioctl, poll, fork and %d threads: ok\n", threads);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	printf("podos-boot: hostdev: mmap, copies, ioctl, poll, fork and %d threads (%ld ms): ok\n", threads,
+	       (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 	return 0;
 }
 

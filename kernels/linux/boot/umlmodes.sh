@@ -54,9 +54,9 @@ kill_stub() {
 # file must shrink each time.
 host_free() {
 	local d="$dir/hostfree" v uml fd a b i
-	unshare --map-root-user -m true 2>/dev/null || {
-		[ "${UML_TAP:-}" != require ] || { echo "check.sh: hostfree needs a user namespace" >&2; exit 1; }
-		echo "boot check $target: hostfree: skipped: no user namespace"
+	unshare --map-root-user -m mount --bind /dev/null /proc/meminfo 2>/dev/null || {
+		[ "${UML_TAP:-}" != require ] || { echo "check.sh: hostfree needs a user namespace that can mount over /proc/meminfo" >&2; exit 1; }
+		echo "boot check $target: hostfree: skipped: no user namespace that can mount over /proc/meminfo"
 		return 0
 	}
 	for v in "102400" "18446744073709551573" "-43"; do
