@@ -282,13 +282,12 @@ if [ "${target%%-*}" = uml ]; then
 	uml_results
 	uml_more_boots
 fi
-# What the kernel says of a fault of its own. For the targets under QEMU this
-# is a line to read, until each of them has passed a run with it.
+# What the kernel says of a fault of its own: no target may have such a line.
 . "$here/klog.sh"
 if faults="$(kernel_faults "$dir/console.log")"; then
 	echo "boot check $target: a fault in the kernel log:" >&2
 	echo "$faults" >&2
-	[ "${target%%-*}" != uml ] || exit 1
+	exit 1
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	# Not "&&": set -e does not work in a function of such a list.
