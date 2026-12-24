@@ -120,13 +120,13 @@ uml() {
 	rm -rf "$d/box" "$d/linux" "$d/uml"
 }
 
-# kvm: the same initramfs with the CPU of the host, and the swap disk that its
-# check swapthp needs (check.sh).
+# kvm: the same initramfs with the CPU of the host.
 kvm() {
 	local q log="$dir/kvm.log"
 	[ "$(uname -m)" = x86_64 ] && [ -w /dev/kvm ] || { echo "boot record $target: KVM: skipped: no /dev/kvm to write"; return 0; }
 	q="$("$here/qemu.sh" x86_64 "$work")"
 	for _ in 1 2; do
+		# The checks of the initramfs want the swap disk of check.sh, /dev/vda.
 		rm -f "$dir/kvm-swap.img" && truncate -s 128M "$dir/kvm-swap.img"
 		timeout 120 "$q" -M pc -accel kvm -cpu host -m 1G -smp 2 -nographic -no-reboot -kernel "$image" -initrd "$dir/init.cpio.gz" \
 			-drive "file=$dir/kvm-swap.img,format=raw,if=none,id=swap" -device virtio-blk-pci,drive=swap \
