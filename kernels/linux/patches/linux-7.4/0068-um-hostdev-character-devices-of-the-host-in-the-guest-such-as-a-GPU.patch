@@ -50,10 +50,10 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
  arch/um/kernel/skas/stub_exe.c          |   51 +-
  arch/um/kernel/skas/uaccess.c           |  103 ++-
  arch/um/kernel/tlb.c                    |   35 +-
- arch/um/kernel/trap-mmu.c               |   37 +
+ arch/um/kernel/trap-mmu.c               |   38 +
  arch/um/os-Linux/skas/mem.c             |   43 ++
  arch/um/os-Linux/skas/process.c         |    6 +-
- 18 files changed, 1730 insertions(+), 26 deletions(-)
+ 18 files changed, 1731 insertions(+), 26 deletions(-)
 
 diff --git a/arch/um/drivers/Kconfig b/arch/um/drivers/Kconfig
 index 9bb575f..177bc58 100644
@@ -2048,10 +2048,18 @@ index 43982aa..491657e 100644
  {
  	this_cpu_write(um_running_stub, NULL);
 diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
-index fce22fb..1c4cf5e 100644
+index fce22fb..ee0523d 100644
 --- a/arch/um/kernel/trap-mmu.c
 +++ b/arch/um/kernel/trap-mmu.c
-@@ -155,6 +155,43 @@ static pmd_t *um_existing_pmd(struct mm_struct *mm, unsigned long address)
+@@ -16,6 +16,7 @@
+ #include <kern_util.h>
+ #include <os.h>
+ #include <skas.h>
++#include <hostdev.h>
+ 
+ /*
+  * NOTE: UML does not have exception tables. As such, this is almost a copy
+@@ -155,6 +156,43 @@ static pmd_t *um_existing_pmd(struct mm_struct *mm, unsigned long address)
  	return pmd_offset(pud, address);
  }
  

@@ -8,7 +8,8 @@
 #   kernels/linux/boot/gvisor.sh WORKDIR FILES SECONDS PROGRAM [ARG...]
 #
 # FILES is a directory: the root of the sandbox is a copy of it, with a
-# tmpfs on /tmp. PROGRAM is a path in it. The standard output and the
+# tmpfs on /tmp. PROGRAM is a path in it. With FILES "/" the sandbox sees the
+# files of this host under an overlay in memory, and its network (runsc do). The standard output and the
 # standard error of the program are those of this script. It needs root
 # (sudo). Exit codes: that of the program, 124 after SECONDS, 1 no sandbox,
 # 64 usage.
@@ -28,6 +29,11 @@ if [ ! -x "$runsc" ]; then
 	f="$(find "${runsc%/*}/x" -type f -name runsc | head -n 1)"
 	[ -n "$f" ] || die "no runsc in $GVISOR_URL"
 	mv "$(dirname "$f")"/* "${runsc%/*}/"
+fi
+if [ "$files" = / ]; then
+	rc=0
+	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --cwd "$PWD" -- "$@" </dev/null || rc=$?
+	exit "$rc"
 fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
 id="podos-$$"
