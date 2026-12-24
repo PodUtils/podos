@@ -1,5 +1,5 @@
 From: Azathothas <ajamx101@gmail.com>
-Subject: [PATCH] um: test what the host refuses before the start, and take its CPUs
+Subject: [PATCH] um: test what the host refuses before the start, and keep its limits
 
 UML runs in containers, notebooks and sandboxes that refuse things. It
 found that out late, and each time in another way (kernels/linux/boot/
@@ -103,7 +103,7 @@ diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 --- a/arch/um/os-Linux/hostcheck.c
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,777 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -636,6 +636,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	const char *name;
 +	int modes;
 +	int (*test)(void);
++	int killed;	/* modes that do without the call, but not when the host ends the program for it */
 +} needs[] = {
 +	{ "processes", MODE_ALL, need_tasks },
 +	{ "cpu", MODE_INPROC, need_cpu },
@@ -647,7 +648,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	{ "seccomp-filter", MODE_STUB_FILTER, need_seccomp },
 +	{ "ptrace", MODE_PTRACE, need_ptrace },
 +	{ "execveat", MODE_SECCOMP | MODE_PTRACE, need_execveat },
-+	{ "close-range", MODE_STUB_FILTER, need_close_range },
++	{ "close-range", MODE_STUB_FILTER, need_close_range, MODE_PTRACE },
 +};
 +#define NEEDS ((int)(sizeof(needs) / sizeof(needs[0])))
 +
@@ -655,6 +656,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 + * Each test in a child: a seccomp profile can end the program that makes a call, and the reason must
 + * still come out. What a test says on the way is not for the reader of the result.
 + */
++static int test_killed __initdata;
++
 +static int __init run_test(int i)
 +{
 +	static struct result {
@@ -663,6 +666,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	} *res __initdata;
 +	int pid, n, status, null;
 +
++	test_killed = 0;
 +	if (needs[i].test == need_tasks)
 +		return need_tasks();
 +	if (!res) {
@@ -690,7 +694,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	CATCH_EINTR(n = waitpid(pid, &status, 0));
 +	if (res->code >= 0)
 +		return res->code;
-+	if (n == pid && WIFSIGNALED(status))
++	test_killed = n == pid && WIFSIGNALED(status);
++	if (test_killed)
 +		return refused("the host ended the test with signal %d: a seccomp profile that ends a program for this call", WTERMSIG(status));
 +	return refused("the test did not come to its end");
 +}
@@ -763,11 +768,12 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +#else
 +	const int own = MODE_PTRACE;
 +#endif
-+	int code[NEEDS], i, m, end = -1, worst;
++	int code[NEEDS], killed[NEEDS], i, m, end = -1, worst;
 +
 +	print_limits();
 +	for (i = 0; i < NEEDS; i++) {
 +		code[i] = run_test(i);
++		killed[i] = test_killed;
 +		if (code[i])
 +			printf("need %s refused: %s\n", needs[i].name, why);
 +		else
@@ -777,7 +783,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	for (m = 0; m < 3; m++) {
 +		worst = 0;
 +		for (i = 0; i < NEEDS; i++) {
-+			if (!code[i] || !(needs[i].modes & modes[m].mode))
++			if (!code[i] || !((needs[i].modes | (killed[i] ? needs[i].killed : 0)) & modes[m].mode))
 +				continue;
 +			if (!worst)
 +				printf("mode %s refused:", modes[m].name);
@@ -859,10 +865,10 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	uml_seccomp_mode = mode == MODE_SECCOMP;
 +#endif
 +	for (i = 0; i < NEEDS; i++) {
-+		if (!(needs[i].modes & mode))
++		if (!((needs[i].modes | needs[i].killed) & mode))
 +			continue;
 +		code = run_test(i);
-+		if (!code)
++		if (!code || (!(needs[i].modes & mode) && !test_killed))
 +			continue;
 +		if (seccomp == 1 && mode == MODE_SECCOMP && !(needs[i].modes & MODE_PTRACE)) {
 +			mode = MODE_PTRACE;	/* seccomp=auto: from the first need again */
