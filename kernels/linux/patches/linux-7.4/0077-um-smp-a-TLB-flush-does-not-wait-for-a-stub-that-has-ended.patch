@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: smp: a TLB flush does not wait for a stub that has ended
+
+The host can end a stub at any time: its OOM killer does. A TLB flush waits
+until no guest code runs with the old mappings, and it can hold the page table
+lock then. When the stub had just ended, the slot stayed marked as running until
+the SIGCHLD handler looked at it. That signal goes to one thread of the kernel
+process. When this CPU spins for the page table lock with its interrupts off,
+the handler does not run, the flusher does not let go of the lock, and the guest
+stands still for ever.
+
+Ask the host each time the flusher repeats its kick. A stub that has ended runs no
+guest code. The status stays for the handler.
+
+Reproducer: the check stubkill (umlmodes.sh) with 8 CPUs and 16 threads.
+---
+ arch/um/include/shared/os.h |  1 +
+ arch/um/kernel/tlb.c        | 12 ++++++++++--
+ arch/um/os-Linux/process.c  | 13 +++++++++++++
+ 3 files changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index a7bf5f5..7860f07 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -219,6 +219,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
+ pid_t os_reap_child(void);
+ extern void os_alarm_process(int pid);
+ extern void os_kick_stub(struct mm_id *mm_id);
++extern int os_stub_gone(struct mm_id *mm_id);
+ extern void os_kill_process(int pid, int reap_child);
+ extern void os_kill_ptraced_process(int pid, int reap_child);
+ 
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 4814622..9ff6e7d 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -564,8 +564,16 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+ 		for (n = 1; READ_ONCE(id->seq) == seq &&
+ 		     READ_ONCE(id->pid) > 0; n++) {
+ 			cpu_relax();
+-			if (!(n % UM_TLB_KICK_SPINS))
+-				os_kick_stub(id);
++			if (n % UM_TLB_KICK_SPINS)
++				continue;
++			os_kick_stub(id);
++			/*
++			 * SIGCHLD marks a stub that has ended. It can wait on a
++			 * CPU that spins with its interrupts off for a lock that
++			 * the caller holds, so look here, too.
++			 */
++			if (os_stub_gone(id))
++				break;
+ 		}
+ 	}
+ 
+diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
+index 7628bac..d4e9205 100644
+--- a/arch/um/os-Linux/process.c
++++ b/arch/um/os-Linux/process.c
+@@ -45,6 +45,19 @@ void os_kick_stub(struct mm_id *mm_id)
+ 	syscall(__NR_tgkill, pid, mm_id->tid, SIGALRM);
+ }
+ 
++/* Has the stub ended, with all its threads? Its status stays for the SIGCHLD handler. */
++int os_stub_gone(struct mm_id *mm_id)
++{
++	int pid = __READ_ONCE(mm_id->pid);
++	siginfo_t si = { .si_pid = 0 };
++
++	if (pid <= 0)
++		return 1;
++	if (waitid(P_PID, pid, &si, WEXITED | WNOHANG | WNOWAIT) < 0)
++		return errno == ECHILD;
++	return si.si_pid == pid;
++}
++
+ void os_alarm_process(int pid)
+ {
+ 	if (pid <= 0)
