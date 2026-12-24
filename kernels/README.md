@@ -1187,6 +1187,7 @@ fault of this kernel that lost memory or ended the machine:
 | `chunk` | a page of a program file that the kernel took over, and that was given back, is not mapped any more (patch `inproc/0123`) |
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
+| `standstill` | a guest CPU that spins for ever with interrupts off: the kernel names the function, and the machine ends with exit code 13 (patch `inproc/0125`) |
 | `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
