@@ -52,7 +52,8 @@ tool_broken() {
 	[ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] ||
 		grep -qE '^Status: [a-z]+ ([a-z-]*reinstreq [a-z-]+|ok (half-installed|half-configured|unpacked))$' /var/lib/dpkg/status
 }
-# Nobody has asked for this repair: when another tool has the lock, it leaves.
+# Nobody has asked for this repair: when another tool has just taken the lock, it
+# leaves. `guest install` repairs too.
 tool_repair() {
 	lock=0
 	repair || ! grep -q 'dpkg frontend lock\|Could not get lock' "$log" || faults=''
