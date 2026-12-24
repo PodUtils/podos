@@ -1,0 +1,65 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] x86/pvm: Preserve registers when reading CR2
+
+virt-pvm/linux commit 1da0f686ccfc (branch pvm-612). Ported to 7.4 by podos:
+an ENDBR is new: objtool of 7.4 wants it for a function whose address is
+taken.
+
+Implement the callee-save paravirt CR2 read in noinstr assembly.
+The per-CPU load only changes the return register.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/entry/entry_64_pvm.S b/arch/x86/entry/entry_64_pvm.S
+--- a/arch/x86/entry/entry_64_pvm.S
++++ b/arch/x86/entry/entry_64_pvm.S
+@@ -124,6 +124,12 @@ SYM_FUNC_START(pvm_hypercall)
+ 	RET
+ SYM_FUNC_END(pvm_hypercall)
+ 
++SYM_FUNC_START(pvm_read_cr2)
++	ENDBR
++	movq	PER_CPU_VAR(pvm_vcpu_struct + PVCS_cr2), %rax
++	RET
++SYM_FUNC_END(pvm_read_cr2)
++
+ SYM_FUNC_START(pvm_save_fl)
+ 	ENDBR
+ 	movq	PER_CPU_VAR(pvm_vcpu_struct + PVCS_event_flags), %rax
+diff --git a/arch/x86/include/asm/pvm_para.h b/arch/x86/include/asm/pvm_para.h
+--- a/arch/x86/include/asm/pvm_para.h
++++ b/arch/x86/include/asm/pvm_para.h
+@@ -88,6 +88,7 @@ void pvm_hypercall(void);
+ void pvm_retu_rip(void);
+ void __init pvm_early_event(struct pt_regs *regs, u32 vector, u32 errcode);
+ __visible noinstr void pvm_event(struct pt_regs *regs, u32 vector, u32 errcode);
++unsigned long pvm_read_cr2(void);
+ void pvm_save_fl(void);
+ void pvm_irq_disable(void);
+ void pvm_irq_enable(void);
+diff --git a/arch/x86/kernel/asm-offsets_64.c b/arch/x86/kernel/asm-offsets_64.c
+--- a/arch/x86/kernel/asm-offsets_64.c
++++ b/arch/x86/kernel/asm-offsets_64.c
+@@ -78,6 +78,7 @@ int main(void)
+ 
+ #define ENTRY(entry) OFFSET(PVCS_ ## entry, pvm_vcpu_struct, entry)
+ 	ENTRY(event_flags);
++	ENTRY(cr2);
+ 	ENTRY(event_errcode);
+ 	ENTRY(event_vector);
+ 	ENTRY(user_cs);
+diff --git a/arch/x86/kernel/pvm.c b/arch/x86/kernel/pvm.c
+--- a/arch/x86/kernel/pvm.c
++++ b/arch/x86/kernel/pvm.c
+@@ -167,11 +167,6 @@ static noinstr void pvm_safe_halt(void)
+ 	pvm_hypercall0(PVM_HC_IRQ_HALT);
+ }
+ 
+-static noinstr unsigned long pvm_read_cr2(void)
+-{
+-	return this_cpu_read(pvm_vcpu_struct.cr2);
+-}
+-
+ static noinstr void pvm_write_cr2(unsigned long cr2)
+ {
+ 	native_write_cr2(cr2);

@@ -1,0 +1,19 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] x86/pvm: Initialize ECX for the PVM signature query
+
+pvm_cpuid() reads ECX as an input. pvm_detect() gave it a variable with no
+value. Set it to 0, as 0017 does for the first query.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/include/asm/pvm_para.h b/arch/x86/include/asm/pvm_para.h
+--- a/arch/x86/include/asm/pvm_para.h
++++ b/arch/x86/include/asm/pvm_para.h
+@@ -53,6 +53,7 @@ static inline bool pvm_detect(void)
+ 
+ 	/* check the KVM_SIGNATURE leaf */
+ 	eax = KVM_CPUID_SIGNATURE;
++	signature[1] = 0;
+ 	pvm_cpuid(&eax, &signature[0], &signature[1], &signature[2]);
+ 	if (memcmp(KVM_SIGNATURE, signature, 12))
+ 		return false;

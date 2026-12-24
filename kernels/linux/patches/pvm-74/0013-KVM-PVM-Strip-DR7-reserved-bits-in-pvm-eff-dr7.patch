@@ -1,0 +1,36 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Strip DR7 reserved bits in pvm_eff_dr7()
+
+virt-pvm/linux commit b5f1d0455bd6 (branch pvm-612). It applies to 7.4 as it
+is.
+
+The guest DR7 is loaded into the hardware DR7 on guest entry.  The
+KVM_SET_GUEST_DEBUG path stores guest_debug_dr7 without validating
+its reserved bits, unlike KVM_SET_DEBUGREGS and the emulated MOV DR,
+and a reserved bit set in the value would #GP the host on the
+hardware write and oops the kernel.
+
+Strip the reserved bits in pvm_eff_dr7(), the choke point in front
+of the write, so the write cannot fault.
+
+Link: https://github.com/virt-pvm/linux/issues/46
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2487,6 +2487,14 @@ static __always_inline unsigned long pvm_eff_dr7(struct kvm_vcpu *vcpu)
+ 	 */
+ 	eff_dr7 &= ~DR7_GD;
+ 
++	/*
++	 * The guest DR7 is loaded into the hardware DR7 on guest entry, and
++	 * KVM does not validate its reserved bits on every path that stores
++	 * it (e.g. KVM_SET_GUEST_DEBUG).  A reserved bit set would #GP the
++	 * host on the write, so strip the reserved bits.
++	 */
++	eff_dr7 &= GENMASK(31, 0);
++
+ 	/*
+ 	 * Disallow addresses that are not for the guest, especially addresses
+ 	 * on the host entry code.

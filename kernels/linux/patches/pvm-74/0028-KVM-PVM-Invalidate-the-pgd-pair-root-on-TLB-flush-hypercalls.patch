@@ -1,0 +1,91 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Invalidate the pgd pair root on TLB flush hypercalls
+
+virt-pvm/linux commit ff885a058861 (branch pvm-612). Ported to 7.4 by podos:
+handle_hc_load_pagetables() keeps the check of the reserved CR3 bits, which
+kvm_set_cr3() did before.
+
+PVM_HC_TLB_FLUSH_CURRENT and PVM_LOAD_PGTBL_FLAGS_TLB went through
+kvm_set_cr3(), whose prev-root eviction is keyed by guest PCID and
+gated on CR4.PCIDE: the flag-only memslot path freed the pair root
+only by accident of the pair sharing the PCID, and with PCIDE disabled
+the early return skipped the eviction entirely, so the pair root kept
+unsync shadow pages and stale mode PCIDs.
+
+Free the cached roots by pgd instead: the smod/umod pair shares the
+guest CR3, so a pgd-keyed eviction picks exactly the pair.  The freed
+pair is re-established through kvm_mmu_load(), which syncs the root
+and flushes its mode PCID before it runs again, so the flush and the
+sync of both sides are delivered lazily but before first use.  Keep
+the current-side requests (MMU_SYNC + TLB_FLUSH_CURRENT) as before.
+
+Link: https://github.com/virt-pvm/linux/issues/43
+Reported-by: Rob Stolarz <rob@depot.dev>
+Tested-by: Rob Stolarz <rob@depot.dev>
+Signed-off-by: Rob Stolarz <rob@depot.dev>
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -714,7 +714,7 @@ static void pvm_set_host_cr3_for_guest(struct vcpu_pvm *pvm)
+ 	u64 switch_hw_cr3 = get_switch_hw_cr3(pvm);
+ 
+ 	if (cpu_feature_enabled(X86_FEATURE_PCID)) {
+-		u32 pcid = pvm->vcpu.arch.cr3 & X86_CR3_PCID_MASK;
++		u32 pcid = kvm_get_pcid(&pvm->vcpu, pvm->vcpu.arch.cr3);
+ 
+ 		update_asid(pvm);
+ 
+@@ -1817,6 +1817,22 @@ static int handle_hc_irq_halt(struct kvm_vcpu *vcpu)
+ 	return kvm_emulate_halt_noskip(vcpu);
+ }
+ 
++static void pvm_flush_tlb_guest_current(struct kvm_vcpu *vcpu)
++{
++	int i;
++	struct kvm_mmu *mmu = vcpu->arch.mmu;
++	unsigned long roots_to_free = 0;
++
++	kvm_make_request(KVM_REQ_MMU_SYNC, vcpu);
++	kvm_make_request(KVM_REQ_TLB_FLUSH_CURRENT, vcpu);
++
++	for (i = 0; i < KVM_MMU_NUM_PREV_ROOTS; i++)
++		if (mmu->prev_roots[i].pgd == vcpu->arch.cr3)
++			roots_to_free |= KVM_MMU_ROOT_PREVIOUS(i);
++
++	kvm_mmu_free_roots(vcpu->kvm, mmu, roots_to_free);
++}
++
+ /*
+  * Hypercall: PVM_HC_LOAD_PGTBL
+  *	Load two PGDs into the current CR3.
+@@ -1842,10 +1858,16 @@ static int handle_hc_load_pagetables(struct kvm_vcpu *vcpu, unsigned long flags,
+ 		kvm_make_request(KVM_REQ_TLB_FLUSH_GUEST, vcpu);
+ 	}
+ 
++	/* As kvm_set_cr3() does: a pgd with reserved bits changes nothing. */
++	if (!kvm_vcpu_is_legal_cr3(vcpu, pgd))
++		return 1;
++
++	kvm_mmu_new_pgd(vcpu, pgd);
++	vcpu->arch.cr3 = pgd;
++	kvm_register_mark_dirty(vcpu, VCPU_REG_CR3);
++
+ 	if (flags & PVM_LOAD_PGTBL_FLAGS_TLB)
+-		kvm_set_cr3(vcpu, pgd);
+-	else
+-		kvm_set_cr3(vcpu, pgd | CR3_NOFLUSH);
++		pvm_flush_tlb_guest_current(vcpu);
+ 
+ 	return 1;
+ }
+@@ -1867,7 +1889,7 @@ static int handle_hc_flush_tlb_all(struct kvm_vcpu *vcpu)
+  */
+ static int handle_hc_flush_tlb_current(struct kvm_vcpu *vcpu)
+ {
+-	kvm_set_cr3(vcpu, vcpu->arch.cr3);
++	pvm_flush_tlb_guest_current(vcpu);
+ 	return 1;
+ }
+ 

@@ -4,42 +4,42 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "kernels/linux/tests"))
+from fixture import make  # noqa: E402
+
+PHRASES = ("one trust domain", "guest root", "Do not share", "outer sandbox")
 
 
 class UmlTrust(unittest.TestCase):
     def test_release_flavors(self):
-        for target, arch in (("uml", "um"), ("uml-smp", "um"), ("uml-smp-bbr3", "um"),
-                             ("native-x86_64", "x86")):
+        for target in ("uml", "uml-smp", "native-x86_64"):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                inp = root / "in" / f"kernel-{target}"
-                inp.mkdir(parents=True)
-                (inp / "linux").write_bytes(b"manifest fixture")
-                (inp / "config").write_text("CONFIG_SECCOMP=y\n")
-                subprocess.run(["python3", "-I", ROOT / "kernels/linux/artifact.py", inp,
-                                target, "test", arch, "linux", "static"], check=True)
+                code, _, err = make(tmp, target)
+                self.assertEqual(code, 0, err)
+                (root / "in").mkdir()
+                (root / target).rename(root / "in" / f"kernel-{target}")
                 out = root / "assets"
-                subprocess.run([ROOT / "kernels/release-assets.sh", inp.parent, out],
+                subprocess.run([ROOT / "kernels/release-assets.sh", root / "in", out],
                                stdout=subprocess.DEVNULL, check=True)
-                manifest = json.loads((out / f"{target}-artifact.json").read_text())
+                modes = json.loads((out / f"{target}-artifact.json").read_text())["boot_requirements"]["modes"]
                 notes = (out / "RELEASE-NOTES.md").read_text()
-                if arch != "um":
-                    self.assertNotIn("uml", manifest)
+                if target == "native-x86_64":
+                    self.assertEqual({m["trust_note"] for m in modes}, {None})
                     self.assertNotIn("one trust domain", notes)
                     continue
-                self.assertEqual(manifest["uml"]["default_mode"], "ptrace")
-                self.assertIn("seccomp", manifest["uml"]["modes"])
-                note = manifest["uml"]["seccomp_note"]
-                phrases = ("one trust domain", "guest root", "Do not share", "outer sandbox")
-                for phrase in phrases:
-                    self.assertIn(phrase, note)
-                    if target.startswith("uml-smp"):
-                        self.assertIn(phrase, notes)
-                if target == "uml":
+                smp = target != "uml"
+                self.assertEqual([m["mode"] for m in modes], ["uml-ptrace"] + ["uml-seccomp"] * smp)
+                self.assertIn("outer sandbox", modes[0]["trust_note"])
+                for phrase in PHRASES * smp:
+                    self.assertIn(phrase, modes[1]["trust_note"])
+                    self.assertIn(phrase, notes)
+                if not smp:
                     self.assertNotIn("uml-smp and uml-smp-bbr3 require", notes)
 
 

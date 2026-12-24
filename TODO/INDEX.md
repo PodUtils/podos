@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**125 entries: 25 open, 23 partial, 0 blocked, 77 done.**
+**132 entries: 27 open, 24 partial, 0 blocked, 81 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 10 | 0 | 31 | 42 |
-| P2 | 9 | 10 | 0 | 35 | 54 |
-| P3 | 15 | 3 | 0 | 11 | 29 |
-| All | 25 | 23 | 0 | 77 | 125 |
+| P0 | 0 | 0 | 0 | 1 | 1 |
+| P1 | 2 | 10 | 0 | 33 | 45 |
+| P2 | 11 | 11 | 0 | 35 | 57 |
+| P3 | 14 | 3 | 0 | 12 | 29 |
+| All | 27 | 24 | 0 | 81 | 132 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -148,20 +148,27 @@ There is no `XL`: split larger work into two entries.
 | [T-106](core.md) | P2 | S | M2 | feature | partial | Build each image in a container, for both architectures |
 | [T-107](core.md) | P1 | M | M2 | feature | partial | The image web: a stock systemd for a browser tab |
 | [T-108](core.md) | P1 | M | M3 | feature | partial | The golden snapshot and the system checks of the image web in each release |
-| [T-110](core.md) | P2 | S | M1 | measurement | open | No check runs the faults of the vector driver that patch 0011 fixes |
+| [T-110](core.md) | P2 | S | M1 | measurement | partial | No check runs the faults of the vector driver that patch 0011 fixes |
 | [T-111](core.md) | P1 | M | M1 | defect | done | An idle UML kernel loses the wake of a disk request or a packet |
-| [T-112](core.md) | P3 | M | M1 | defect | open | A guest signal handler that interrupts the host clock function and forks |
+| [T-112](core.md) | P3 | M | M1 | defect | done | A guest signal handler that interrupts the host clock function and forks |
 | [T-113](core.md) | P1 | M | M1 | defect | done | A host SIGTERM or SIGINT can cost the last writes of a UML guest |
 | [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
-| [T-116](core.md) | P1 | L | M1 | defect | open | PVM: a guest can take the host down, and fixes of virt-pvm are missing |
-| [T-117](core.md) | P1 | S | M1 | defect | partial | tcg-riscv64: the first JITed BPF program panics the kernel |
+| [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
+| [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
+| [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
 | [T-130](core.md) | P2 | M | M2 | defect | open | unkernel: a save is refused while a program is traced or its vfork parent waits |
 | [T-131](core.md) | P3 | L | M2 | feature | open | unkernel: a stored machine starts only with the same count of CPUs |
 | [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
 | [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
 | [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
 | [T-140](core.md) | P1 | M | M1 | defect | partial | A discard sends the same free area again for each deleted file |
-| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77) |
+| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | partial | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
+| [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
+| [T-158](core.md) | P2 | S | M1 | defect | open | uml-inproc does not check that the host has FSGSBASE and XSAVE |
+| [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
+| [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
+| [T-161](core.md) | P1 | M | M1 | defect | open | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
+| [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |

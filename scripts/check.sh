@@ -121,7 +121,7 @@ check_kernel() {
 # The table tests in Python: each uses only files that it makes. The
 # fixture of vdso-elapsed.h (the clock check of bench.c) needs a host cc.
 check_manifests() {
-	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
+	for t in scripts/manifests-test.py kernels/linux/tests/bootreq-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
 		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }

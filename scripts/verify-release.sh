@@ -17,6 +17,10 @@
 # 4. Each file of each manifest (*-artifact.json) has the sum of
 #    SHA256SUMS, and the digest of each set descriptor (set-ARCH-artifact.json)
 #    recomputes (kernels/sets.py --verify).
+#    Each kernel manifest holds (podos-artifact-2), also against its
+#    TARGET-config and, with --all, its static program
+#    (kernels/linux/bootreq.py --verify). A release with podos-artifact-1
+#    fails here: check it with the script of the tree of its tag.
 # 5. The release index release-index.json (T-044): its fields, its files
 #    against SHA256SUMS, the signer and the commit of the tag
 #    (scripts/release-index.py --verify). Releases before T-044 have none.
@@ -94,7 +98,7 @@ fi
 n=0
 while read -r sum name; do
 	case "$name" in
-	*.json | *.txt | *.md | *.id | *.deb | *.manifest | SHA256SUMS*) ;;
+	*.json | *.txt | *.md | *.id | *.deb | *.manifest | *-config | SHA256SUMS*) ;;
 	*) [ "$all" = 1 ] || continue ;;
 	esac
 	get "$name" || { echo "verify-release: cannot download $name" >&2; fail=1; continue; }
@@ -128,6 +132,9 @@ done
 # The manifests: each file of each *-artifact.json has its sum in
 # SHA256SUMS, and each set digest recomputes (kernels/sets.py).
 python3 -I "$root/kernels/sets.py" --verify "$dir" || fail=1
+
+# Each kernel manifest, also against its .config (T-085).
+python3 -I "$root/kernels/linux/bootreq.py" --verify "$dir" || fail=1
 
 # The release index: in SHA256SUMS (so the signature covers it), and
 # bound to the commit of the tag.

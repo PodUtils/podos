@@ -1,0 +1,40 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Fail the vCPU instead of running the switcher on a dummy root
+
+virt-pvm/linux commit a8efafa7d327 (branch pvm-612). It applies to 7.4 as it
+is.
+
+A dummy root is installed when the guest root gfn is not visible in
+any memslot, e.g. PVM_HC_LOAD_PGTBL with a bogus pgd.  Unlike VMX and
+SVM, whose guest-mode faults trap out before any host code runs, the
+PVM switcher executes at CPL0 under the guest CR3, so entering on a
+dummy root faults inside the switcher itself, where the only recovery
+is the unrecoverable-exit sentinel.
+
+Check for a dummy root in pvm_load_mmu_pgd() and request a triple
+fault, which the entry request block turns into KVM_EXIT_SHUTDOWN
+before the guest ever runs on the unmapped root.  This matches how
+PVM already handles an unusable PVCS gpc.
+
+Link: https://github.com/virt-pvm/linux/issues/42
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -735,7 +735,14 @@ static void pvm_set_host_cr3(struct vcpu_pvm *pvm)
+ static void pvm_load_mmu_pgd(struct kvm_vcpu *vcpu, hpa_t root_hpa,
+ 			     int root_level)
+ {
+-	/* Nothing to do. Guest cr3 will be prepared in pvm_set_host_cr3(). */
++	/*
++	 * A dummy root means the guest root gfn is not visible in any
++	 * memslot.  It carries no host halves, so the switcher cannot run
++	 * on it at all: entering would fault inside the switcher.
++	 * Fail the vCPU like a guest triple fault instead.
++	 */
++	if (kvm_mmu_is_dummy_root(root_hpa))
++		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
+ }
+ 
+ static DEFINE_PER_CPU(struct vcpu_pvm *, active_pvm_vcpu);
