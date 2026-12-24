@@ -6,10 +6,11 @@
 //           its own memory (virt-pvm/linux#44)
 //   cpuid   turn CPUID faulting on, let the vCPU be preempted, turn it off
 //   idle    print one line and sleep (the host drives this guest)
-//   bench   the cost of a system call, a page fault and a process switch
+//   bench   the cost of a system call, a hypercall, a page fault and a process switch
 // Result line: "pvm-guest: NAME ok" or "pvm-guest: NAME FAIL ...".
 #define _GNU_SOURCE
 #include <asm/prctl.h>
+#include <fcntl.h>
 #include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -163,12 +164,23 @@ static int bench(void)
 	enum { CALLS = 1000000, PAGES = 4096, TURNS = 50000 };
 	char *p, b = 0;
 	int a[2], c[2];
-	double t = now(), call, fault, turn;
+	double t = now(), call, hyper = 0, fault, turn;
+	uint64_t apicbase;
+	int msr;
 	pid_t pid;
 
 	for (int i = 0; i < CALLS; i++)
 		syscall(SYS_getppid);
 	call = (now() - t) / CALLS;
+	// A read of this MSR is one system call and one hypercall.
+	mkdir("/dev", 0755);
+	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+	msr = open("/dev/cpu/0/msr", O_RDONLY);
+	t = now();
+	for (int i = 0; i < TURNS; i++)
+		if (pread(msr, &apicbase, 8, 0x1b) != 8)
+			return printf("pvm-guest: bench: no MSR device\n"), 1;
+	hyper = (now() - t) / TURNS;
 	p = mmap(NULL, PAGES * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	madvise(p, PAGES * PG, MADV_NOHUGEPAGE);
 	t = now();
@@ -191,8 +203,8 @@ static int bench(void)
 	b = 1;
 	if (write(a[1], &b, 1) == 1)
 		waitpid(pid, NULL, 0);
-	printf("pvm-guest: bench: system call %.0f ns, page fault %.0f ns, process switch %.0f ns\n",
-	       call * 1e9, fault * 1e9, turn * 1e9);
+	printf("pvm-guest: bench: system call %.0f ns, with a hypercall %.0f ns, page fault %.0f ns, process switch %.0f ns\n",
+	       call * 1e9, hyper * 1e9, fault * 1e9, turn * 1e9);
 	return 0;
 }
 

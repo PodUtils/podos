@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4, 5, 6]
+        copy: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The pairs
@@ -46,10 +46,10 @@ jobs:
             echo "##### $1 $2: exit $?"; grep -a 'podos-pvm\|pvm-guest:\|PVM-HOST\|pvm-nested:\|cut here\|BUG:\|Oops\|panic\|double fault\|RIP:\|podos-boot: bpf' "$w/$1-$2.log" | cut -c1-260 | awk '!s[$0]++' | head -60
             grep -aq 'PVM-HOST-' "$w/$1-$2.log" || { echo "--- tail"; tail -n 25 "$w/$1-$2.log" | cut -c1-200; }
           }
-          for t in stale-nopcid recycle cpuid bench idle boot; do PVM_TESTS=$t BOOT_TIMEOUT=240 run red $t; done
-          if [ -d "$w/green" ]; then
-            PVM_LEVELS=4 BOOT_TIMEOUT=600 run green kvm4
-            if grep -qw la57 /proc/cpuinfo; then PVM_LEVELS=5 BOOT_TIMEOUT=600 run green kvm5; fi
-            [ "${{ matrix.copy }}" != 1 ] || PVM_ACCEL=tcg PVM_LEVELS=5 PVM_TESTS="boot idle" BOOT_TIMEOUT=900 run green tcg5
-          fi
-# run 3
+          # Skylake: the kernel turns VERW and the loop for the branch history on.
+          for n in 1 2 3; do for p in red green; do
+            PVM_TESTS=bench PVM_LEVELS=4 BOOT_TIMEOUT=240 run $p native$n
+            PVM_TESTS=bench PVM_LEVELS=4 PVM_CPU=Skylake-Server,vmx=off,svm=off,mds-no=off BOOT_TIMEOUT=240 run $p skylake$n
+          done; done
+          for p in red green; do PVM_TESTS=idle PVM_LEVELS=4 BOOT_TIMEOUT=240 run $p idle; done
+          PVM_CPU=Skylake-Server,vmx=off,svm=off,mds-no=off BOOT_TIMEOUT=600 run green skylake-all
