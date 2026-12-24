@@ -13,6 +13,9 @@ They return an error now. userspace() ends the task after it has let go of the
 turnstile; the other threads get it, see the same and end, too. In ptrace mode
 a stub that is gone no longer panics the guest. A fork whose new stub ends at
 its start fails with EAGAIN.
+
+Found by reading. A test that ended the stub of a program with threads did not
+show the hang on the kernels without this patch.
 ---
  arch/um/os-Linux/internal.h     |  4 +-
  arch/um/os-Linux/skas/mem.c     | 22 +++++++--
