@@ -8051,3 +8051,168 @@ one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
 ```sh
 gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
 ```
+
+# T-130: unkernel: a save is refused while a program is traced or its vfork parent waits
+
+**Source:** `PodUtils/bunix`, and the message of `kernels/unkernel/patches/linux/0005`
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A snapshot of the unkernel guest ends with EBUSY after 2 s when a program is
+under a debugger (`gdb`, `strace`), when a stopped child of `vfork()` holds its
+parent, or when a kernel thread waits longer than 2 s for the disk of the host.
+
+## Premise
+
+`kw_park_unstop()` leaves traced tasks and vfork children alone, because
+`ptrace_stop()` and `wait_for_vfork_done()` have no way back to the park point.
+Read in the source at `0f20c071`, not run.
+
+## Approach
+
+1. Give `ptrace_stop()` a park point: the task leaves with no event, parks, and
+   stops again, as `0005` does for a group stop.
+2. Let the parent of a vfork child park in its wait.
+3. Wait for the disk with a limit that starts again when the disk moves.
+
+## Prove
+
+```sh
+# In a guest: a save while each of these runs. Now each ends with -16.
+strace -f sleep 100 & gdb -batch -ex run -ex 'shell sleep 100' /bin/true &
+```
+
+# T-131: unkernel: a stored machine starts only with the same count of CPUs
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A snapshot with four CPUs does not start on a host that gives two. The SDK
+refuses it (`snapshotCpuMismatch`), and the machine boots cold from its disk.
+
+## Premise
+
+`__kw_resume` starts the CPUs that were on at the save. The tasks of a CPU that
+is not there need another one. Read in the source, not run.
+
+## Approach
+
+1. Take the CPUs that go offline (`cpuhp`) in the guest before the save, or as
+   the first step after a restore with one CPU.
+2. Let the SDK pass the new count, and bring more CPUs online after the restore.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --cpus 4 --only 13    # with a restore on 2 CPUs
+```
+
+# T-132: unkernel: packs for the 64-bit kernel and for more than one CPU
+
+**Source:** `PodUtils/podos#81`, its section "Not done"
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A pack of translated code runs only on the kernel with a 32-bit memory and one
+CPU. A machine with more CPUs or more than 4 GiB gets the error `abi` and runs
+the JIT alone: a boot of the image `web` takes 4.1 s in place of 2.7 s.
+
+## Premise
+
+A pack has no notice when another CPU changes a page of code (`smp=0` in the ABI
+text of `pack.zig`), and its addresses are 32 bits wide.
+
+## Approach
+
+1. Clear `valid` of a page on each CPU when one writes to it, with the flush
+   that the TLB has already.
+2. Make the pack compiler (`aot/` of `PodUtils/bunix`) write 64-bit addresses.
+
+## Prove
+
+```sh
+# stats().packs.active is 1 with cpus: 2, and with unkernel64.wasm.
+```
+
+# T-133: unkernel: native WebAssembly programs in place of hot guest programs
+
+**Source:** `PodUtils/bunix` (research, `CONFIG_KW_NATIVE`)
+**Category:** feature
+**Milestone:** M3
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+kwemu runs a compiler about ten times slower than the host. bunix has a kernel
+patch, `CONFIG_KW_NATIVE`, that starts a WebAssembly module in place of a guest
+program. No branch of podos has it.
+
+## Premise
+
+bunix reports 13 to 25 s against 135 s for `cc1` of one file. podos has not
+measured it, and the patch is not published.
+
+## Approach
+
+1. Ask bunix for the patch and its interface (a COORD issue).
+2. Review what a module can do that a guest program cannot, and measure it.
+
+## Prove
+
+```sh
+# The same cc1 run with and without the module, three rounds in turns.
+```
+
+# T-134: The feature layers of images/systems as files of a release
+
+**Source:** `PodUtils/bunix`, which builds them itself at its pin of podos
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`release.yml` has the systems of `images/systems/` but no feature layer (code,
+containers, docker, x86). A layer fits only the root that it was made from, so
+bunix builds the roots again.
+
+## Premise
+
+`images.yml` builds them with `SYSTEM-features` and checks each selection. Two
+systems have the same file names (`code.erofs`), so a flat list of assets cannot
+hold them. The check of an upgrade that a kill cuts uses the live archive of
+Debian and has failed once (run 51448376347).
+
+## Approach
+
+1. Compare the root of a features job with the root of the plain system job:
+   they must be the same bytes (T-106, step 2).
+2. Name the assets `SYSTEM-NAME.erofs`, and write that name into the selection.
+3. Find why `dpkg` did not finish after the kill, then add the jobs to
+   `release.yml`.
+
+## Prove
+
+```sh
+gh workflow run images.yml -f images="debian-features ubuntu-features arch-features alpine-features" -f kernels_run=ID
+```
