@@ -23,7 +23,7 @@ Signed-off-by: Azathothas <ajamx101@gmail.com>
  2 files changed, 18 insertions(+), 14 deletions(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
-index ac2bb2892..43c5a9c08 100644
+index 9d62de0d3..a85065a94 100644
 --- a/accel/tcg/pcache.c
 +++ b/accel/tcg/pcache.c
 @@ -60,7 +60,7 @@
@@ -74,10 +74,10 @@ index ac2bb2892..43c5a9c08 100644
      h = pc_mix(h, ((uint64_t)flags << 32) | cflags);
      return h | 1;           /* never 0 */
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 2af7c2361..ef8bf258c 100644
+index e35f14b29..f5079cb8e 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
-@@ -1076,12 +1076,14 @@ int main(int argc, char **argv, char **envp)
+@@ -1082,12 +1082,14 @@ int main(int argc, char **argv, char **envp)
          }
  #ifdef TARGET_RISCV
          /*

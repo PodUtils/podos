@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**123 entries: 26 open, 20 partial, 0 blocked, 77 done.**
+**125 entries: 25 open, 23 partial, 0 blocked, 77 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 1 | 8 | 0 | 31 | 40 |
-| P2 | 10 | 9 | 0 | 35 | 54 |
+| P1 | 1 | 10 | 0 | 31 | 42 |
+| P2 | 9 | 10 | 0 | 35 | 54 |
 | P3 | 15 | 3 | 0 | 11 | 29 |
-| All | 26 | 20 | 0 | 77 | 123 |
+| All | 25 | 23 | 0 | 77 | 125 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -160,6 +160,8 @@ There is no `XL`: split larger work into two entries.
 | [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
 | [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
 | [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
-| [T-145](core.md) | P2 | M | M2 | feature | open | The disk of a UML kernel does not see that its file grew |
+| [T-140](core.md) | P1 | M | M1 | defect | partial | A discard sends the same free area again for each deleted file |
+| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77) |
+| [T-145](core.md) | P2 | M | M2 | feature | partial | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |

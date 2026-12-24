@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 08:14:12 +0000
+Subject: [PATCH 82/86] um: ubd: a discard on a disk with no COW file is one
+ call of the host
+
+do_io() cuts a request into parts by the bits of sector_mask, which say for
+each sector whether it is in the COW file. The mask has 64 bits. So a
+discard had a limit of 64 sectors, and a file of 128 MiB took 4096
+requests.
+
+inproc/0101 raised the limit to 1 GiB with no COW file, but do_io() still
+read a bit for each sector: up to 256 KiB of memory behind the request. It
+made a new fallocate() where that memory changed. 599 discards were 285712
+calls, and one file of 200 MB took more than 28000.
+
+The data on the disk was safe: the parts follow each other from the first
+to the last sector of the request, and with no COW file both values of a bit
+name the same file and the same offset. No sector was discarded that was not
+asked for. But another CPU can change that memory between two looks at it.
+A part then has the length 0, and the host refuses it: the guest gets an
+I/O error for a discard or for a zeroing. At the end of the guest memory
+the read is a fault of the kernel.
+
+Reads and writes do not reach past the mask: a segment is in one page, 8
+sectors. With a COW file all requests stop at 64 sectors, and cowify_req()
+checks that. A discard and a zeroing with no COW file were the only ones.
+
+With no COW file, take the whole request, and allow 128 MiB.
+---
+ arch/um/drivers/ubd_kern.c | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index f88dc16..a95ae83 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -882,8 +882,13 @@ static int ubd_add(int n, char **error_out)
+ 	if (ubd_dev->cow.file)
+ 		lim.max_hw_sectors = 8 * sizeof(long);
+ 	if (!ubd_dev->no_trim) {
+-		lim.max_hw_discard_sectors = UBD_MAX_REQUEST;
+-		lim.max_write_zeroes_sectors = UBD_MAX_REQUEST;
++		/*
++		 * With no COW file, one fallocate() of the host for the whole
++		 * request: 128 MiB, a block group of ext4, take a few ms.
++		 */
++		lim.max_hw_discard_sectors = ubd_dev->cow.file ? UBD_MAX_REQUEST :
++								 SZ_128M >> SECTOR_SHIFT;
++		lim.max_write_zeroes_sectors = lim.max_hw_discard_sectors;
+ 	}
+ 
+ 	err = ubd_file_size(ubd_dev, &ubd_dev->size);
+@@ -1503,6 +1508,12 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+ 	do {
+ 		bit = ubd_test_bit(start, (unsigned char *) &desc->sector_mask);
+ 		end = start;
++		/*
++		 * The mask is for a COW file, and has room for UBD_MAX_REQUEST
++		 * sectors. A discard with no COW file is longer.
++		 */
++		if (req->fds[0] == req->fds[1])
++			end = nsectors;
+ 		while((end < nsectors) &&
+ 		      (ubd_test_bit(end, (unsigned char *) &desc->sector_mask) == bit))
+ 			end++;
+-- 
+2.56.1
+

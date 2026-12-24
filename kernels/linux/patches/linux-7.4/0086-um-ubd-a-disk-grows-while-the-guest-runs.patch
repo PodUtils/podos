@@ -1,0 +1,350 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 08:14:12 +0000
+Subject: [PATCH 86/86] um: ubd: a disk grows while the guest runs
+
+ubd read the size of the file of a disk at boot only. A disk that was full
+could grow only with a restart of the guest.
+
+After the file has grown on the host (truncate -s), one of these makes ubd
+take the new size:
+
+  echo 1 > /sys/block/ubda/rescan       in the guest
+  config ubd0=rescan                    by mconsole, from the host
+
+resize2fs in the guest then grows the mounted file system. A file that is
+smaller than the disk is refused, and so is a disk with a COW file: its
+header has a fixed size.
+
+The map of ubd.dirty= has room for a disk of 1 TiB, or twice the size of a
+larger one. The new parts count as changed, and the line in its file gets
+the new size before the guest can write there.
+
+The kernel makes the file of ubd.dirty= anew at boot, follows no link there,
+and keeps it open.
+---
+ arch/um/drivers/ubd.h       |   1 +
+ arch/um/drivers/ubd_dirty.c | 105 +++++++++++++++++++++++++-----------
+ arch/um/drivers/ubd_dirty.h |   1 +
+ arch/um/drivers/ubd_kern.c  |  84 ++++++++++++++++++++++++++++-
+ arch/um/drivers/ubd_user.c  |  11 ++++
+ 5 files changed, 170 insertions(+), 32 deletions(-)
+
+diff --git a/arch/um/drivers/ubd.h b/arch/um/drivers/ubd.h
+index 402f816..28203d7 100644
+--- a/arch/um/drivers/ubd.h
++++ b/arch/um/drivers/ubd.h
+@@ -9,6 +9,7 @@
+ 
+ #include <os.h>
+ 
++int ubd_new_file(const char *path);
+ int start_io_thread(struct os_helper_thread **td_out, int *fd_out, int sndbuf);
+ void *io_thread(void *arg);
+ extern int kernel_fd;
+diff --git a/arch/um/drivers/ubd_dirty.c b/arch/um/drivers/ubd_dirty.c
+index db7bca1..75beb7a 100644
+--- a/arch/um/drivers/ubd_dirty.c
++++ b/arch/um/drivers/ubd_dirty.c
+@@ -22,6 +22,10 @@
+  * At OFFSET of /proc/PID/fd/FD are the 16 digits of NONCE, then the map of
+  * LENGTH bytes. SIZE is the size of the disk in bytes. NONCE differs at each
+  * boot: a map with another nonce knows nothing of the writes before it.
++ *
++ * When the disk grows, the line gets the new LENGTH and SIZE before the guest
++ * can write to the new part. A program that finds another line after it has
++ * stopped the guest must begin again.
+  */
+ #include <linux/blk-mq.h>
+ #include <linux/gfp.h>
+@@ -30,6 +34,7 @@
+ #include <linux/slab.h>
+ #include <mem.h>
+ #include <os.h>
++#include "ubd.h"
+ #include "ubd_dirty.h"
+ 
+ #define DIRTY_SHIFT	20
+@@ -41,6 +46,9 @@ MODULE_PARM_DESC(dirty, "host file that gets the place of the map of changed par
+ 
+ static struct request_queue *dirty_queue;
+ static u8 *dirty_map;
++static unsigned long dirty_len, dirty_room;
++static unsigned long long dirty_offset;
++static int dirty_memfd, dirty_file = -1;
+ 
+ void ubd_dirty_mark(struct request *req)
+ {
+@@ -65,13 +73,55 @@ void ubd_dirty_mark(struct request *req)
+ 	smp_mb();	/* the first mark is seen before the write */
+ }
+ 
++/*
++ * Write the line for a disk of this size. No number in it gets shorter while
++ * the guest runs, so a longer line replaces a shorter one with one write.
++ */
++static int dirty_tell(const char *map, u64 size, unsigned long len)
++{
++	char *line = kzalloc(256, GFP_KERNEL);
++	int n, err = 0;
++
++	if (!line)
++		return -ENOMEM;
++	n = snprintf(line, 256, "podos-ubd-dirty 1 %d %d %llu %lu %d %llu %.16s\n",
++		     os_getpid(), dirty_memfd, dirty_offset, len, DIRTY_SHIFT, size, map);
++	if (os_pwrite_file(dirty_file, line, n, 0) != n) {
++		pr_err("ubd.dirty: cannot write %s\n", dirty);
++		err = -EIO;
++	}
++	kfree(line);
++	return err;
++}
++
++/* The disk gets this size. Called before the guest can use the new part. */
++int ubd_dirty_grow(struct request_queue *q, u64 size)
++{
++	unsigned long len = DIV_ROUND_UP_ULL(size, 1UL << DIRTY_SHIFT);
++	int err;
++
++	if (!dirty_queue || q != dirty_queue)
++		return 0;
++	if (len > dirty_room) {
++		pr_err("ubd.dirty: the map has room for a disk of %lu MiB only\n", dirty_room);
++		return -EFBIG;
++	}
++	/* The last part can have been shorter: it counts as changed too. */
++	if (dirty_len)
++		WRITE_ONCE(dirty_map[dirty_len - 1], 1);
++	memset(dirty_map + dirty_len, 1, len - dirty_len);
++	smp_mb();
++	err = dirty_tell((char *)dirty_map - NONCE_LEN, size, len);
++	if (!err)
++		dirty_len = len;
++	return err;
++}
++
+ void ubd_dirty_init(struct request_queue *q, u64 size, bool cow)
+ {
+ 	unsigned long len = DIV_ROUND_UP_ULL(size, 1UL << DIRTY_SHIFT);
+-	unsigned long long offset;
+-	struct openflags flags = of_trunc(of_create(of_rdwr(OPENFLAGS())));
+-	char *map, *line;
+-	int fd, n, memfd;
++	unsigned long room;
++	char *map, nonce[NONCE_LEN + 1];
+ 
+ 	if (!dirty || !*dirty)
+ 		return;
+@@ -79,37 +129,32 @@ void ubd_dirty_init(struct request_queue *q, u64 size, bool cow)
+ 		pr_err("ubd.dirty: ubda has a COW file: no map\n");
+ 		return;
+ 	}
+-	map = alloc_pages_exact(NONCE_LEN + len, GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN);
+-	line = kzalloc(256, GFP_KERNEL);
+-	if (!map || !line) {
++	/* The disk can grow: 1 MiB of map is for 1 TiB of disk. */
++	room = max(SZ_1M, 2 * len);
++	map = alloc_pages_exact(NONCE_LEN + room, GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN);
++	if (!map) {
++		room = len;
++		map = alloc_pages_exact(NONCE_LEN + room, GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN);
++	}
++	if (!map) {
+ 		pr_err("ubd.dirty: no memory for a map of %lu bytes\n", len);
+-		goto out;
++		return;
+ 	}
+-	snprintf(line, 256, "%016llx", get_random_u64());
+-	memcpy(map, line, NONCE_LEN);
+-	memfd = phys_mapping(__pa(map), &offset);
+-	n = snprintf(line, 256, "podos-ubd-dirty 1 %d %d %llu %lu %d %llu %.16s\n",
+-		     os_getpid(), memfd, offset, len, DIRTY_SHIFT, size, map);
+-
+-	fd = os_open_file(dirty, flags, 0600);
+-	if (fd < 0) {
+-		pr_err("ubd.dirty: cannot open %s, errno = %d\n", dirty, -fd);
+-		goto out;
++	snprintf(nonce, sizeof(nonce), "%016llx", get_random_u64());
++	memcpy(map, nonce, NONCE_LEN);
++	dirty_memfd = phys_mapping(__pa(map), &dirty_offset);
++	/* A new file, never one that somebody else put there, and it stays open. */
++	dirty_file = ubd_new_file(dirty);
++	if (dirty_file < 0)
++		pr_err("ubd.dirty: cannot make %s, errno = %d\n", dirty, -dirty_file);
++	if (dirty_file < 0 || dirty_tell(map, size, len)) {
++		free_pages_exact(map, NONCE_LEN + room);
++		return;
+ 	}
+-	if (os_write_file(fd, line, n) != n) {
+-		pr_err("ubd.dirty: cannot write %s\n", dirty);
+-		os_close_file(fd);
+-		goto out;
+-	}
+-	os_close_file(fd);
++	dirty_len = len;
++	dirty_room = room;
+ 	dirty_map = map + NONCE_LEN;
+ 	smp_wmb();
+ 	dirty_queue = q;
+ 	pr_info("ubd.dirty: %lu parts of 1 MiB, place in %s\n", len, dirty);
+-	kfree(line);
+-	return;
+-out:
+-	if (map)
+-		free_pages_exact(map, NONCE_LEN + len);
+-	kfree(line);
+ }
+diff --git a/arch/um/drivers/ubd_dirty.h b/arch/um/drivers/ubd_dirty.h
+index 93f1d44..dff44e7 100644
+--- a/arch/um/drivers/ubd_dirty.h
++++ b/arch/um/drivers/ubd_dirty.h
+@@ -9,5 +9,6 @@ struct request_queue;
+ 
+ void ubd_dirty_mark(struct request *req);
+ void ubd_dirty_init(struct request_queue *q, u64 size, bool cow);
++int ubd_dirty_grow(struct request_queue *q, u64 size);
+ 
+ #endif
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index a95ae83..85f48c1 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -830,8 +830,81 @@ static ssize_t serial_show(struct device *dev,
+ 
+ static DEVICE_ATTR_RO(serial);
+ 
++#define ROUND_BLOCK(n) ((n + (SECTOR_SIZE - 1)) & (-SECTOR_SIZE))
++
++/*
++ * The file of the disk has grown on the host: take its new size. A file system
++ * that is mounted can grow after that (resize2fs).
++ */
++static int ubd_rescan(struct ubd *ubd_dev, char **error_out)
++{
++	struct uml_stat st;
++	__u64 size;
++	int err;
++
++	lockdep_assert_held(&ubd_lock);
++	if (!ubd_dev->file || !ubd_dev->disk) {
++		*error_out = "There is no such disk";
++		return -ENODEV;
++	}
++	if (ubd_dev->cow.file) {
++		*error_out = "A disk with a COW file has a fixed size";
++		return -EOPNOTSUPP;
++	}
++	/* The open file, and not another one that has its name by now */
++	err = os_stat_fd(ubd_dev->fd, &st);
++	if (!err && S_ISREG(st.ust_mode))
++		size = st.ust_size;
++	else if (!err)
++		err = ubd_file_size(ubd_dev, &size);
++	if (err < 0) {
++		*error_out = "Couldn't determine size of device's file";
++		return err;
++	}
++	size = ROUND_BLOCK(size);
++	if (size == ubd_dev->size)
++		return 0;
++	if (size < ubd_dev->size) {
++		*error_out = "The file is smaller than the disk: a disk cannot shrink";
++		return -EINVAL;
++	}
++	err = ubd_dirty_grow(ubd_dev->disk->queue, size);
++	if (err) {
++		*error_out = "The map of ubd.dirty= cannot grow";
++		return err;
++	}
++	ubd_dev->size = size;
++	set_capacity_and_notify(ubd_dev->disk, size >> SECTOR_SHIFT);
++	return 0;
++}
++
++static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
++			    const char *buf, size_t count)
++{
++	struct gendisk *disk = dev_to_disk(dev);
++	char *error = NULL;
++	bool go;
++	int err;
++
++	err = kstrtobool(buf, &go);
++	if (err)
++		return err;
++	if (!go)
++		return count;
++	/* The removal of the disk has the lock and waits for this call. */
++	if (!mutex_trylock(&ubd_lock))
++		return restart_syscall();
++	err = ubd_rescan(disk->private_data, &error);
++	mutex_unlock(&ubd_lock);
++	if (err)
++		pr_err("%s: rescan: %s\n", disk->disk_name, error);
++	return err ?: count;
++}
++static DEVICE_ATTR_WO(rescan);
++
+ static struct attribute *ubd_attrs[] = {
+ 	&dev_attr_serial.attr,
++	&dev_attr_rescan.attr,
+ 	NULL,
+ };
+ 
+@@ -851,8 +924,6 @@ static const struct attribute_group *ubd_attr_groups[] = {
+ 	NULL,
+ };
+ 
+-#define ROUND_BLOCK(n) ((n + (SECTOR_SIZE - 1)) & (-SECTOR_SIZE))
+-
+ /*
+  * ubd.flush=0: a flush of the guest does not wait for the disk of the host.
+  * For a guest whose disk is thrown away when the host ends.
+@@ -961,6 +1032,15 @@ static int ubd_config(char *str, char **error_out)
+ {
+ 	int n, ret;
+ 
++	/* config ubdN=rescan: a disk that is there takes the new size of its file */
++	n = str[0] - '0';
++	if (n >= 0 && n < 10 && !strcmp(str + 1, "=rescan") && ubd_devs[n].file) {
++		mutex_lock(&ubd_lock);
++		ret = ubd_rescan(&ubd_devs[n], error_out);
++		mutex_unlock(&ubd_lock);
++		return ret;
++	}
++
+ 	/* This string is possibly broken up and stored, so it's only
+ 	 * freed if ubd_setup_common fails, or if only general options
+ 	 * were set.
+diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
+index 659a166..ed2f09d 100644
+--- a/arch/um/drivers/ubd_user.c
++++ b/arch/um/drivers/ubd_user.c
+@@ -8,6 +8,7 @@
+ #include <stddef.h>
+ #include <unistd.h>
+ #include <errno.h>
++#include <fcntl.h>
+ #include <sched.h>
+ #include <signal.h>
+ #include <string.h>
+@@ -25,6 +26,16 @@
+ 
+ static struct pollfd kernel_pollfd;
+ 
++/* A new file with this name, in place of what is there. It follows no link. */
++int ubd_new_file(const char *path)
++{
++	int fd;
++
++	unlink(path);
++	fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++	return fd < 0 ? -errno : fd;
++}
++
+ int start_io_thread(struct os_helper_thread **td_out, int *fd_out, int sndbuf)
+ {
+ 	int fds[2], err;
+-- 
+2.56.1
+

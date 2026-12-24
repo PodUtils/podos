@@ -25,18 +25,19 @@ QEMU_PCACHE_LAYOUT=0 keeps qemu's own placement of guest mappings.
 Signed-off-by: Azathothas <ajamx101@gmail.com>
 
 11.2.0: the ebreak of system emulation has its own path; the mark is in the
-path of user mode.
+path of user mode.  The key reads the guest bytes, so a page that is not
+readable (the vsyscall page of x86_64) does not use the cache.
 ---
- accel/tcg/pcache.c                                 | 47 ++++++++++++++++++----
+ accel/tcg/pcache.c                                 | 58 ++++++++++++++++++----
  accel/tcg/tb-maint.c                               |  6 ++-
- accel/tcg/translate-all.c                          |  5 +++
+ accel/tcg/translate-all.c                          |  5 ++
  include/user/tcg-pcache.h                          |  2 +
- linux-user/main.c                                  | 14 ++++++-
+ linux-user/main.c                                  | 14 +++++-
  target/riscv/tcg/insn_trans/trans_privileged.c.inc |  4 ++
- 6 files changed, 68 insertions(+), 10 deletions(-)
+ 6 files changed, 77 insertions(+), 12 deletions(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
-index 6ce0b63a5..ac2bb2892 100644
+index 6ce0b63a5..9d62de0d3 100644
 --- a/accel/tcg/pcache.c
 +++ b/accel/tcg/pcache.c
 @@ -60,7 +60,7 @@
@@ -106,12 +107,19 @@ index 6ce0b63a5..ac2bb2892 100644
  static uint8_t *pc_rbuf;
  static size_t pc_rbuf_cap;
  
-@@ -481,10 +505,12 @@ bool pcache_adopt(CPUState *cpu, TranslationBlock *tb, void *buf,
+@@ -481,10 +505,19 @@ bool pcache_adopt(CPUState *cpu, TranslationBlock *tb, void *buf,
      vaddr pc = tb->pc;
      int i;
  
 -    if ((tb->cflags & CF_PCREL) || !pc_map) {
 +    if (!pc_map) {
++        return false;
++    }
++    /*
++     * The key reads the guest bytes.  No host memory is behind the vsyscall
++     * page of x86_64, which is executable but not readable.
++     */
++    if (!(page_get_flags(pc) & PAGE_READ)) {
          return false;
      }
 -    kh = pc_key(pc, tb->cs_base, tb->flags, tb->cflags);
@@ -121,7 +129,18 @@ index 6ce0b63a5..ac2bb2892 100644
      /* Read the index in place; the blob check covers a torn entry. */
      win = (const PCEntry *)(pc_map + PC_HDR_SIZE +
                              MIN(kh & (PC_IDX_CAP - 1), PC_IDX_CAP - PC_PROBE)
-@@ -532,7 +558,10 @@ bool pcache_adopt(CPUState *cpu, TranslationBlock *tb, void *buf,
+@@ -511,8 +544,8 @@ bool pcache_adopt(CPUState *cpu, TranslationBlock *tb, void *buf,
+         if ((last & TARGET_PAGE_MASK) != (pc & TARGET_PAGE_MASK)) {
+             p1 = last & TARGET_PAGE_MASK;
+             if ((last - p1) >= TARGET_PAGE_SIZE ||
+-                (page_get_flags(p1) & (PAGE_VALID | PAGE_EXEC)) !=
+-                (PAGE_VALID | PAGE_EXEC)) {
++                (page_get_flags(p1) & (PAGE_READ | PAGE_EXEC)) !=
++                (PAGE_READ | PAGE_EXEC)) {
+                 continue;
+             }
+         }
+@@ -532,7 +565,10 @@ bool pcache_adopt(CPUState *cpu, TranslationBlock *tb, void *buf,
          b = (const PCBlob *)pc_rbuf_get(e->len);
          memcpy((void *)b, pc_map + e->off, e->len);
          if (b->magic != PC_BLOB_MAGIC || b->len != e->len ||
@@ -133,7 +152,7 @@ index 6ce0b63a5..ac2bb2892 100644
              b->flags != tb->flags || b->cflags != tb->cflags ||
              b->glen != e->glen || b->size == 0 || b->size > b->glen ||
              b->nrel > TCG_PCACHE_MAX_REL || pc_blob_csum(b) != b->csum) {
-@@ -630,7 +659,7 @@ void pcache_record(TranslationBlock *tb, const void *buf, int code_size,
+@@ -630,7 +666,7 @@ void pcache_record(TranslationBlock *tb, const void *buf, int code_size,
      if (pc_ro) {
          return;
      }
@@ -142,7 +161,7 @@ index 6ce0b63a5..ac2bb2892 100644
          glen < tb->size || glen == 0 || glen > PC_GBYTES_MAX) {
          pc_n.unmovable++;
          return;
-@@ -653,6 +682,8 @@ void pcache_record(TranslationBlock *tb, const void *buf, int code_size,
+@@ -653,6 +689,8 @@ void pcache_record(TranslationBlock *tb, const void *buf, int code_size,
      b = (PCBlob *)p;
      b->magic = PC_BLOB_MAGIC;
      b->len = len;
@@ -151,7 +170,7 @@ index 6ce0b63a5..ac2bb2892 100644
      b->pc = tb->pc;
      b->cs_base = tb->cs_base;
      b->flags = tb->flags;
-@@ -779,7 +810,7 @@ void tcg_pcache_flush(void)
+@@ -779,7 +817,7 @@ void tcg_pcache_flush(void)
          size_t n = sizeof(win);
  
          pos += b->len;
@@ -161,12 +180,12 @@ index 6ce0b63a5..ac2bb2892 100644
          pk.e.len = b->len;
          pk.e.glen = b->glen;
 diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
-index 4313864d2..943ec3ee6 100644
+index 5e28bbde5..eaa62d710 100644
 --- a/accel/tcg/tb-maint.c
 +++ b/accel/tcg/tb-maint.c
-@@ -896,12 +896,16 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
- {
-     CPUState *cpu;
+@@ -907,12 +907,16 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
+      */
+     RCU_READ_LOCK_GUARD();
  
 +#ifndef CONFIG_USER_ONLY
      if (tb_cflags(tb) & CF_PCREL) {
@@ -215,10 +234,10 @@ index 936aab86a..c8bc3a50f 100644
  void tcg_pcache_flush(void);
  /* In the child of a fork. */
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 583a0f01d..2af7c2361 100644
+index b962865fe..e35f14b29 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
-@@ -905,7 +905,8 @@ int main(int argc, char **argv, char **envp)
+@@ -908,7 +908,8 @@ int main(int argc, char **argv, char **envp)
          task_unmapped_base = 0x10000000;
      }
      mmap_next_start = task_unmapped_base;
@@ -228,8 +247,8 @@ index 583a0f01d..2af7c2361 100644
  
      /* Similarly for elf_et_dyn_base. */
      if (reserved_va) {
-@@ -1073,6 +1074,17 @@ int main(int argc, char **argv, char **envp)
-         if (QTAILQ_EMPTY(&plugins)) {
+@@ -1079,6 +1080,17 @@ int main(int argc, char **argv, char **envp)
+         if (!have_plugins) {
              tcg_pcache_init(cpu_model, cfg->data, cfg->len);
          }
 +#ifdef TARGET_RISCV

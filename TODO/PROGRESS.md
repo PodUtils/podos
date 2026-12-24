@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 123 entries: 26 open, 20 partial, 0 blocked, 77 done.
+`TODO/INDEX.md` holds 125 entries: 25 open, 23 partial, 0 blocked, 77 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -125,15 +125,19 @@ each sibling issue addressed to podos, with its state.
     are missing.
 41. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
     the kernel.
-42. T-130 (P2, M2): unkernel: a save is refused while a program is traced or
+42. T-140 (P1, M1, partial): A discard sends the same free area again for each
+    deleted file.
+43. T-141 (P1, M1, partial): hostfs lets the guest leave hostfs=DIR, and has
+    no attributes (GitHub #77).
+44. T-130 (P2, M2): unkernel: a save is refused while a program is traced or
     its vfork parent waits.
-43. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
+45. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
     of CPUs.
-44. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than
+46. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than
     one CPU.
-45. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot
+47. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot
     guest programs.
-46. T-134 (P2, M3): The feature layers of images/systems as files of a
+48. T-134 (P2, M3): The feature layers of images/systems as files of a
     release.
 
 New asks of podvm (#2) and podinit (#3) come first.
