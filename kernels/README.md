@@ -691,11 +691,10 @@ in a guest with less than 512 MiB.
 
 Each UML target carries `0122` (T-202): each disk has a host thread for its
 writes, one for its reads and one for its flushes, so a flush stops no other
-request. The host brings the writes of the guest to its disk on the way, and not
-at the next flush: `ubd.hold=MIB` (16) is the first step, and it grows up to 256
-MiB on a disk that takes it in less than 0.1 s. At most two steps are not on the
-disk of the host. `ubd.hold=0` turns this off; `ubd.flush=0` and the flag `s` do
-too. Check `boot/ubdsync.sh`.
+request. The host does not collect more writes of the guest than its disk takes in
+1.5 s: `ubd.hold=MS` (1500). The kernel measures the disk, so a fast one stops no
+write. `ubd.hold=0` turns this off; `ubd.flush=0` and the flag `s` do too.
+Check `boot/ubdsync.sh`.
 
 #### hostfs
 

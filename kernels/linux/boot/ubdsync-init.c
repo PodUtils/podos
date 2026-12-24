@@ -3,7 +3,8 @@
 // (T-202, patch 0122). The word flushpart= of the command line gives the part:
 //   lat    one process flushes /dev/ubda (the host makes that take 2 s), others
 //          read and write other blocks: the longest of each, in ms
-//   hold   256 MiB of writes with no flush, then one flush: its result
+//   hold   1 GiB of writes with no flush (to 256 MiB of the disk), then two
+//          flushes: their results
 //   kill   write a number, flush, print the number, for ever (the host kills us)
 //   check  the largest number on the disk
 //   mix    write each block one time while another process reads it. A block
@@ -144,11 +145,9 @@ int main(void)
 	else if (!strcmp(part, "mix"))
 		mix();
 	else if (!strcmp(part, "hold")) {
-		for (long i = 0; i < 256; i++)
-			if (pwrite(fd, buf, MIB, i * MIB) != MIB)
+		for (long i = 0; i < 1024; i++)
+			if (pwrite(fd, buf, MIB, i % 256 * MIB) != MIB)
 				die("write");
-		printf("ubdsync: hold: 256 MiB written, no flush\n");
-		usleep(300000);
 		printf("ubdsync: hold: flush: %s\n", fsync(fd) ? strerror(errno) : "ok");
 		printf("ubdsync: hold: flush again: %s\n", fsync(fd) ? strerror(errno) : "ok");
 	} else if (!strcmp(part, "kill")) {
