@@ -123,7 +123,7 @@ index 027f9d1..c067414 100644
  		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
  	os_info("Checking PROT_EXEC mmap in %s...", tempdir);
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 506c3da..533f4b9 100644
+index bf0a941..141b0b0 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -430,6 +430,11 @@ static int __init init_stub_exe_fd(void)

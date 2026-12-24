@@ -6,15 +6,18 @@
 #
 #   images/build.sh IMAGE ARCH [all|roots|layers|formats|check|smoke|dist|profile]
 #
-#   IMAGE  agent-box, agent-box-dev (agent-box with the dev layer) or host
+#   IMAGE  agent-box, agent-box-dev (agent-box with the dev layer), host or
+#          web (images/web/README.md)
 #   ARCH   amd64 or arm64 (the host must run the architecture: natively, or
 #          with qemu-user in binfmt_misc)
 #
 # Steps (all: in this order):
 #   roots    mmdebstrap: base, base+build, base+build+LEAF... (root tars)
-#   layers   the OCI layers base, build and each LEAF (tools/layerdiff.py)
+#   layers   the OCI layers base, build and each LEAF (tools/layerdiff.py);
+#            web has no layer build
 #   formats  IMAGE-ARCH.oci.tar, IMAGE-ARCH.erofs, IMAGE-ARCH.ext4 (dist
-#            publishes the ext4 image as IMAGE-ARCH.ext4.zst)
+#            publishes the ext4 image as IMAGE-ARCH.ext4.zst); for web on
+#            arm64 also web-arm64.kwroot.erofs (images/web/kwroot.sh)
 #   check    the trust line (tools/trustcheck.py)
 #   smoke    run the tools of the image in a chroot of its root; check
 #            that a shell that is not interactive prints nothing, and
@@ -34,19 +37,23 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 image="${1:-}" arch="${2:-}" step="${3:-all}"
 case "$image:$arch" in
-agent-box:amd64 | agent-box:arm64 | agent-box-dev:amd64 | agent-box-dev:arm64 | host:amd64 | host:arm64) ;;
-*) echo "usage: $0 agent-box|agent-box-dev|host amd64|arm64 [all|roots|layers|formats|check|smoke|dist|profile]" >&2; exit 64 ;;
+agent-box:amd64 | agent-box:arm64 | agent-box-dev:amd64 | agent-box-dev:arm64 | host:amd64 | host:arm64 | web:amd64 | web:arm64) ;;
+*) echo "usage: $0 agent-box|agent-box-dev|host|web amd64|arm64 [all|roots|layers|formats|check|smoke|dist|profile]" >&2; exit 64 ;;
 esac
 work="${PODOS_WORK:-$repo/.work/images}"
 . "$repo/kernels/lib.sh"
 . "$here/pin.env"
 export SOURCE_DATE_EPOCH
-# The leaf layers of the image on top of base and build, and the image
-# below the last leaf (its root tar is the lower side of the last layer).
+# The layers below the leaves, the leaf layers of the image, the image
+# below the last leaf (its root tar is the lower side of the last layer), and
+# the user of the image (uid 1000).
+stack="base build" user=agent
 case "$image" in
 agent-box) leaves="agent" below=build ;;
 agent-box-dev) leaves="agent dev" below=agent-box ;;
-host) leaves="host" below=build ;;
+host) leaves="host" below=build user="" ;;
+web) stack="base" leaves="web" below=base user="$(. "$here/web/settings.env" && echo "$WEB_USER")"
+	components="$(. "$here/web/settings.env" && echo "$WEB_COMPONENTS")" ;;
 esac
 w="$work/$arch"
 out="${OUT:-$work/out/$image-$arch}"
@@ -63,7 +70,7 @@ hook="$here/hooks/customize.sh"
 # mmdebstrap_root OUT LAYER...: a root tar with the packages and the hooks
 # of each LAYER, in order.
 mmdebstrap_root() {
-	local outtar="$1" inc="" l p
+	local outtar="$1" inc="" parts=main l p
 	shift
 	local hooks=()
 	for l in "$@"; do
@@ -74,6 +81,7 @@ mmdebstrap_root() {
 		build) hooks+=(--customize-hook="\"$hook\" build \"\$1\" \"$rust\" $triple") ;;
 		agent) hooks+=(--customize-hook="\"$hook\" agent \"\$1\"") ;;
 		host) hooks+=(--customize-hook="\"$hook\" host \"\$1\" \"$podssh\"") ;;
+		web) hooks+=(--customize-hook="\"$hook\" web \"\$1\"") parts="$components" ;;
 		dev) hooks+=(--customize-hook="\"$hook\" dev \"\$1\" \"$devin\" $triple $RUST_VERSION \"$RUST_MUSL_TARGETS\"") ;;
 		esac
 	done
@@ -82,9 +90,9 @@ mmdebstrap_root() {
 		--keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
 		--aptopt='Acquire::Check-Valid-Until "false"' --skip=output/dev --skip=cleanup/apt/lists \
 		"${hooks[@]}" "$DEBIAN_SUITE" "$outtar.tmp.tar" \
-		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE main" \
-		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates main" \
-		"deb [check-valid-until=no] $snap/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security main" \
+		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE $parts" \
+		"deb [check-valid-until=no] $snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates $parts" \
+		"deb [check-valid-until=no] $snap/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security $parts" \
 		>"$outtar.log" 2>&1 || { tail -n 30 "$outtar.log" >&2; die "mmdebstrap failed ($*)"; }
 	mv "$outtar.tmp.tar" "$outtar"
 }
@@ -158,29 +166,31 @@ dev_inputs() {
 }
 
 step_roots() {
-	rust="$(pinned RUST)"
-	podssh="$(pinned PODSSH)"
 	[ -f "$w/root-base.tar" ] || mmdebstrap_root "$w/root-base.tar" base
-	[ -f "$w/root-build.tar" ] || mmdebstrap_root "$w/root-build.tar" base build
+	if [ "$stack" != base ]; then
+		rust="$(pinned RUST)"
+		podssh="$(pinned PODSSH)"
+		[ -f "$w/root-build.tar" ] || mmdebstrap_root "$w/root-build.tar" base build
+	fi
 	if [ "$image" = agent-box-dev ]; then
 		[ -f "$w/root-agent-box.tar" ] || mmdebstrap_root "$w/root-agent-box.tar" base build agent
 		dev_inputs
 	fi
 	# shellcheck disable=SC2086
-	mmdebstrap_root "$w/root-$image.tar" base build $leaves
+	mmdebstrap_root "$w/root-$image.tar" $stack $leaves
 	[ -z "${devin:-}" ] || rm -rf "$devin"
 }
 
 # The layer files of the image, in order.
 layer_files() {
 	local l
-	printf '%s\n' "$w/layer-base.tar" "$w/layer-build.tar"
-	for l in $leaves; do printf '%s\n' "$w/layer-$l.tar"; done
+	for l in $stack $leaves; do printf '%s\n' "$w/layer-$l.tar"; done
 }
 
 step_layers() {
 	python3 -I "$here/tools/layerdiff.py" - "$w/root-base.tar" "$w/layer-base.tar" "$SOURCE_DATE_EPOCH"
-	python3 -I "$here/tools/layerdiff.py" "$w/root-base.tar" "$w/root-build.tar" "$w/layer-build.tar" "$SOURCE_DATE_EPOCH"
+	[ "$stack" = base ] ||
+		python3 -I "$here/tools/layerdiff.py" "$w/root-base.tar" "$w/root-build.tar" "$w/layer-build.tar" "$SOURCE_DATE_EPOCH"
 	if [ "$image" = agent-box-dev ]; then
 		python3 -I "$here/tools/layerdiff.py" "$w/root-build.tar" "$w/root-agent-box.tar" "$w/layer-agent.tar" "$SOURCE_DATE_EPOCH"
 	fi
@@ -222,6 +232,7 @@ step_formats() {
 			>"$w/$id.times"
 	E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" debugfs -w -f "$w/$id.times" "$w/$id.ext4" >/dev/null 2>"$w/$id.times.log"
 	rm -f "$w/$id.times"
+	[ "$id" != web-arm64 ] || "$here/web/kwroot.sh" build "$w/root-web.tar" "$w/$id.kwroot"
 }
 
 step_check() {
@@ -235,6 +246,7 @@ step_smoke() {
 	case "$image" in
 	agent-box) cmds='id agent; rustc --version; cargo --version; docker --version; nft --version; wg --version; sudo -V | head -1; test -x /usr/lib/podos/swapfile' ;;
 	host) cmds='podssh --version; rustc --version; nft --version' ;;
+	web) cmds="id $user"'; sudo -V | head -1; systemctl --version | head -1; networkctl --version | head -1; resolvectl --version | head -1; test -s /usr/lib/udev/hwdb.bin; apt-cache policy nginx | grep Candidate' ;;
 	agent-box-dev)
 		install -m 755 "$here/boot/devsmoke.sh" "$tree/tmp/podos-devsmoke.sh"
 		cmds="id agent; test -x /usr/lib/podos/swapfile; su - agent -c 'sh /tmp/podos-devsmoke.sh ${triple/-gnu/-musl} $RUST_VERSION'"
@@ -259,7 +271,7 @@ step_smoke() {
 	# A shell that is not interactive prints nothing on stdout (no motd, no
 	# banner of a profile file): scripts parse its output (GitHub #21).
 	local sh quiet='bash -l -c true;sh -c true;sh -l -c true'
-	[ "$image" = host ] || quiet="$quiet;su - agent -c true;su agent -c 'bash -l -c true'"
+	[ -z "$user" ] || quiet="$quiet;su - $user -c true;su $user -c 'bash -l -c true'"
 	while IFS= read -r sh; do
 		out=$(chroot "$tree" /bin/sh -c "$sh" 2>/dev/null </dev/null | head -c 200) || true
 		if [ -n "$out" ]; then
@@ -270,7 +282,9 @@ step_smoke() {
 		fi
 	done <<<"${quiet//;/$'\n'}"
 	umount "$tree/proc"
-	umount -R "$tree/dev"
+	# In a user namespace (tools/container.sh) the mounts below /dev are one
+	# locked group: umount takes them only together with the top one.
+	umount -R "$tree/dev" 2>/dev/null || umount -l "$tree/dev"
 	rm -f "$tree/tmp/podos-devsmoke.sh"
 	# No ordering cycle in the units of the image, and the cycle fixture
 	# must make the unit check fail.
@@ -286,6 +300,9 @@ step_dist() {
 	local id="$image-$arch" f ext4sum
 	rm -rf "$out" && mkdir -p "$out"
 	for f in oci.tar erofs; do mv "$w/$id.$f" "$out/"; done
+	if [ "$id" = web-arm64 ]; then
+		for f in kwroot.erofs kwroot.json; do mv "$w/$id.$f" "$out/"; done
+	fi
 	# The ext4 image is mostly free space, and a release asset is at most
 	# 2 GiB: publish it compressed (zstd, one thread, the same bytes each
 	# time for one zstd version). The hash of the ext4 itself goes to
@@ -299,11 +316,11 @@ step_dist() {
 		echo "image $id: Debian $DEBIAN_SUITE at snapshot $DEBIAN_SNAPSHOT, SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
 		echo "OCI manifest $(cat "$w/$id.manifest-digest")"
 		echo "ext4 (decompressed) sha256 $ext4sum; $(zstd -V | head -1)"
-		echo "Rust $RUST_VERSION; podssh $PODSSH_VERSION"
+		[ "$stack" = base ] || echo "Rust $RUST_VERSION; podssh $PODSSH_VERSION"
 		[ "$image" != agent-box-dev ] || echo "rustup $RUSTUP_VERSION; zig $ZIG_VERSION;" \
 			"cargo-zigbuild $CARGO_ZIGBUILD_VERSION; cargo-deny $CARGO_DENY_VERSION; actionlint $ACTIONLINT_VERSION;" \
 			"shellcheck $SHELLCHECK_VERSION; node $NODE_VERSION"
-		(cd "$here" && sha256sum pin.env layers/*.list hooks/customize.sh tools/*.py boot/devsmoke.sh)
+		(cd "$here" && sha256sum pin.env layers/*.list hooks/*.sh web/*.list tools/*.py boot/devsmoke.sh)
 		[ -f "$w/smoke-$image.txt" ] && sed 's/^/smoke: /' "$w/smoke-$image.txt"
 	} >"$out/$id.BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

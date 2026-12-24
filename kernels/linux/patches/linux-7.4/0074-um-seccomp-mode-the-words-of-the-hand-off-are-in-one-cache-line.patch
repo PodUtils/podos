@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: seccomp mode: the words of the hand-off are in one cache line
+
+A system call of the guest goes from the stub to the kernel and back, on two
+CPUs of the host. The words that both use lay in two to three cache lines of
+struct stub_data, between data that is seldom used, and the patches for threads
+and for host devices put more between them. Each line more has to go over from
+one CPU to the other, two times for each call.
+
+Put them into one line, and what is seldom used in front of it.
+---
+ arch/um/include/shared/skas/stub-data.h | 51 +++++++++++++++++----------------
+ 1 file changed, 26 insertions(+), 25 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 66787b3..5286dff 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -109,16 +109,16 @@ struct stub_data {
+ 	struct {
+ 		long nr, arg[6], ret;
+ 	} host;
++	/* STUB_SYSCALL_THREAD: the ID of the new thread, or an error */
++	long thread;
++	/* the host's __vdso_clock_gettime in this stub (0: none); the guest vDSO calls it */
++	unsigned long host_clock_gettime;
+ 
+-	/* data shared with signal handler (only used in seccomp mode) */
+-	short restart_wait;
+-	/* FDs sent with this batch: the stub reads the socket only if some */
+-	short syscall_fd_num;
+-	/* seccomp mode: STUB_PHYSMEM_FD is the physical memory FD */
+-	short seccomp_physmem;
+-	/* with hostdev=: the stub's own FDs have the numbers STUB_HOSTDEV_* */
+-	short hostdev;
+ 	/*
++	 * Data shared with the signal handler (only used in seccomp mode). Each
++	 * system call of the guest goes from the stub to the kernel and back, on
++	 * two host CPUs: all words that both sides use then are in one cache line.
++	 *
+ 	 * The hand-off on futex: each side spins up to spin iterations for
+ 	 * the other before it sleeps in FUTEX_WAIT, and says so in its
+ 	 * *_sleeping word; the other side calls FUTEX_WAKE only then. With
+@@ -126,8 +126,18 @@ struct stub_data {
+ 	 * the other's word; store the word, then FUTEX_WAIT compares the
+ 	 * state), a wake is never lost.
+ 	 */
+-	unsigned int spin;
++	unsigned int futex __aligned(64);
++	int signal;
++	unsigned short si_offset;
++	unsigned short mctx_offset;
+ 	unsigned int kern_sleeping;
++	unsigned int child_sleeping;
++	/* set while the process is switched out: the stub sleeps at once */
++	unsigned int sleep_hint;
++	unsigned int spin;
++	/* waits the stub skips spinning for, after spins that ran out */
++	unsigned int spin_backoff;
++	unsigned int spin_misses;
+ 	/* STUB_KICK_SIGNAL is on its way: not a second one */
+ 	unsigned int kicked;
+ 	/*
+@@ -135,24 +145,15 @@ struct stub_data {
+ 	 * made yet. No other slot goes on until the stub clears it.
+ 	 */
+ 	unsigned int batch;
+-	/* STUB_SYSCALL_THREAD: the ID of the new thread, or an error */
+-	long thread;
+-	unsigned int child_sleeping;
+-	/* set while the process is switched out: the stub sleeps at once */
+-	unsigned int sleep_hint;
+-	/* waits the stub skips spinning for, after spins that ran out */
+-	unsigned int spin_backoff;
+-	unsigned int spin_misses;
+-	/* the host's __vdso_clock_gettime in this stub (0: none); the guest vDSO calls it */
+-	unsigned long host_clock_gettime;
++	short restart_wait;
++	/* FDs sent with this batch: the stub reads the socket only if some */
++	short syscall_fd_num;
++	/* seccomp mode: STUB_PHYSMEM_FD is the physical memory FD */
++	short seccomp_physmem;
++	/* with hostdev=: the stub's own FDs have the numbers STUB_HOSTDEV_* */
++	short hostdev;
+ 	/* taken from the pool: clear what the previous process left, then resume */
+ 	unsigned int from_pool;
+-	unsigned int futex;
+-	int signal;
+-	unsigned short si_offset;
+-	unsigned short mctx_offset;
+-	/* the stub moved its host vDSO above the guest addresses */
+-	unsigned int host_vdso_moved;
+ 
+ 	/* seccomp architecture specific state restore */
+ 	struct stub_data_arch arch_data;

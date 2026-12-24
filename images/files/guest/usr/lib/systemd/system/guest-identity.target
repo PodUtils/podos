@@ -1,0 +1,6 @@
+# `guest identity` starts it in a new copy of the template, after the
+# new machine id and before the console. A unit that must have a new identity
+# too: RequiredBy=guest-identity.target and Before=guest-identity.target. If it
+# fails, the machine shows no console.
+[Unit]
+Description=This machine has a new identity

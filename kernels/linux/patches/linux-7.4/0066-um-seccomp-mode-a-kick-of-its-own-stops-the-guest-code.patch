@@ -31,10 +31,10 @@ which stub it runs. ptrace mode stays as it was.
  11 files changed, 97 insertions(+), 12 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 82134bc..d3102f7 100644
+index de0bb73..9bcad8e 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -204,6 +204,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
+@@ -218,6 +218,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
  /* process.c */
  pid_t os_reap_child(void);
  extern void os_alarm_process(int pid);
@@ -56,7 +56,7 @@ index 8653891..b653421 100644
  void initial_jmpbuf_unlock(void);
  void kill_off_stubs(void);
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index 788ce08..c4a3866 100644
+index 1a6157b..665b535 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -23,6 +23,15 @@
@@ -128,10 +128,10 @@ index 48cfa32..d3e3efe 100644
  	d->si_offset = (unsigned long)info - (unsigned long)&d->sigstack[0];
  	d->mctx_offset = (unsigned long)&uc->uc_mcontext - (unsigned long)&d->sigstack[0];
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index a922e58..3719715 100644
+index b4aca9a..7590080 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -550,6 +550,11 @@ noinline static void real_init(void)
+@@ -557,6 +557,11 @@ noinline static void real_init(void)
  		if (res != 0)
  			stub_syscall1(__NR_exit, 17);
  
@@ -298,10 +298,10 @@ index 3a2a84a..1072889 100644
  {
  	if (pid <= 0)
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 533f4b9..c9acc0e 100644
+index 141b0b0..7bc5acf 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -1093,10 +1093,22 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1101,10 +1101,22 @@ void userspace(struct uml_pt_regs *regs)
  		 * seccomp mode: also tell a TLB flush on another CPU that the
  		 * stub runs guest code from now on (um_tlb_stub_enter()).
  		 */

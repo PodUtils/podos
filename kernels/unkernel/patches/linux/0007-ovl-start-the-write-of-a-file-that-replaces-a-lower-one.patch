@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ovl: start the write of a file that replaces a lower one
+
+A program that writes FILE.new and renames it to FILE, with no fsync(), gets
+the old or the new data after a crash on ext4, because ext4 allocates the
+blocks of the new file when the rename replaces an inode (auto_da_alloc).
+On an overlay the first replacement of a file from the lower layer is a
+rename to a name that the upper ext4 does not have. The rename is on the disk
+after the next commit, and the data up to 30 s later: a crash in between
+leaves an empty file.
+
+Seen on a system whose root is an overlay on a read-only image: the machine
+was killed in the middle of an upgrade, and /etc/bash.bashrc was empty. dpkg
+does not call fsync() for a conffile.
+
+Start the write of the data before such a rename, as ext4_alloc_da_blocks()
+does. With data=ordered the commit then waits for it.
+---
+ fs/overlayfs/dir.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/fs/overlayfs/dir.c b/fs/overlayfs/dir.c
+index facc3f9..bf962fc 100644
+--- a/fs/overlayfs/dir.c
++++ b/fs/overlayfs/dir.c
+@@ -6,6 +6,7 @@
+ 
+ #include <linux/fs.h>
+ #include <linux/namei.h>
++#include <linux/pagemap.h>
+ #include <linux/xattr.h>
+ #include <linux/security.h>
+ #include <linux/cred.h>
+@@ -1268,6 +1269,17 @@ static int ovl_rename_upper(struct ovl_renamedata *ovlrd, struct list_head *list
+ 		}
+ 	}
+ 
++	/*
++	 * Many programs replace a file with a write of a new one and a rename,
++	 * with no fsync() (dpkg for a conffile, sed -i). For them ext4 starts
++	 * the write of the data when a rename replaces a file. A file that is
++	 * in a lower layer only does not exist for the upper file system, so a
++	 * crash would leave an empty file. Start the write here.
++	 */
++	if (ovlrd->overwrite && d_is_reg(old) && d_is_reg(new) &&
++	    !ovl_dentry_upper(new))
++		filemap_flush(d_inode(ovl_dentry_upper(old))->i_mapping);
++
+ 	rd.mnt_idmap = ovl_upper_mnt_idmap(ofs);
+ 	rd.old_parent = old_upperdir;
+ 	rd.new_parent = new_upperdir;

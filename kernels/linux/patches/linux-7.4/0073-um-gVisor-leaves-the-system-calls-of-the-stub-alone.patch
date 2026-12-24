@@ -30,10 +30,10 @@ pinned runsc, and the newest one, to see a change early.
  2 files changed, 18 insertions(+), 1 deletion(-)
 
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 5b45c5a..8c09b9c 100644
+index 82d902c..70532a1 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -490,6 +490,18 @@ noinline static void real_init(void)
+@@ -497,6 +497,18 @@ noinline static void real_init(void)
  		.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO | 0x04000000,
  	};
  

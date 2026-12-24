@@ -18,7 +18,8 @@ target="$1" image="$(realpath "$2")" zig="$4"
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$3/gvisor-$target" && dir="$(realpath "$3/gvisor-$target")"
 rm -rf "$dir/files" && mkdir -p "$dir/files" "$dir/root"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,inproc,hostvdso,sigbus,nxjump,cover,fusemap,umlthreads,umlstress,umlhost,benchthreads}.c
+. "$here/initsrc.sh"
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "${init_src[@]}"
 cp "$image" "$dir/files/linux" && chmod 755 "$dir/files/linux"
 
 # boot NAME "WORDS" LINE...: one start with LINE... in /checks.

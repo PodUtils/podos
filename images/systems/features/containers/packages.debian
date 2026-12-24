@@ -1,0 +1,12 @@
+podman
+crun
+netavark
+aardvark-dns
+nftables
+iptables
+uidmap
+passt
+slirp4netns
+dbus-user-session
+docker-cli
+docker-compose

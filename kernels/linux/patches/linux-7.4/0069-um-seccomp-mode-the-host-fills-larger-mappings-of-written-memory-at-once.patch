@@ -17,7 +17,7 @@ that are only read, mostly files, of which a program uses a few pages.
  3 files changed, 14 insertions(+), 3 deletions(-)
 
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index 3333d67..eabb6dc 100644
+index c09c0ac..66787b3 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -69,6 +69,14 @@ struct stub_init_data {
@@ -51,10 +51,10 @@ index fd9a537..074723f 100644
  			if (res != sc->mem.addr) {
  				d->err = res;
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 98f13d3..5b45c5a 100644
+index 739d433..82d902c 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -239,7 +239,7 @@ enum {
+@@ -246,7 +246,7 @@ enum {
  	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
  #endif
  	SSF_RECV_FD, SSF_RECV_FD_OK,
@@ -63,7 +63,7 @@ index 98f13d3..5b45c5a 100644
  #if __BITS_PER_LONG > 32
  	SSF_FLAGS_HI, SSF_FLAGS_HI_OK,
  #endif
-@@ -380,8 +380,9 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start, int
+@@ -387,8 +387,9 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start, int
  		[SSF_RECV_FD_OK] = SSF_JEQ(SSF_RECV_FD_OK, hostdev ? STUB_HOSTDEV_SOCK_FD : STUB_SOCK_FD,
  					   SSF_ALLOW, SSF_DENY),
  

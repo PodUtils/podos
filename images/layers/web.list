@@ -1,0 +1,12 @@
+# The packages of the web leaf on top of images/layers/base.list. No
+# desktop, no cloud-init, no NetworkManager: apt installs the rest.
+systemd-resolved
+libnss-resolve
+libnss-systemd
+dbus-user-session
+bash-completion
+e2fsprogs
+file
+htop
+unzip
+wget

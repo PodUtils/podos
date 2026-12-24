@@ -1,0 +1,7 @@
+# Active from `guest suspend` to the restore. A unit that has work to
+# do before the machine is stored and stops: WantedBy=guest-suspend.target and
+# Before=guest-suspend.target (RequiredBy= if the machine must not be stored
+# without it).
+[Unit]
+Description=The host stores this machine and stops it
+Conflicts=guest-resume.target

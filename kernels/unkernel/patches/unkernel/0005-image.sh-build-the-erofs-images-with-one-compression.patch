@@ -17,10 +17,10 @@ codes of 128 or more.
  1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/guest/lib/image.sh b/guest/lib/image.sh
-index 778b125..be285d6 100644
+index 6ff3107..b8d289e 100644
 --- a/guest/lib/image.sh
 +++ b/guest/lib/image.sh
-@@ -172,7 +172,10 @@ distro_erofs() {
+@@ -170,7 +170,10 @@ distro_erofs() {
  	# --tar=f: owners, modes, hard links and mtimes come from the
  	# stream; -T is the build time only (--mkfs-time), the files
  	# keep theirs (which costs 32 bytes per inode: 0.2%).
@@ -32,6 +32,3 @@ index 778b125..be285d6 100644
  	mzblocks=0
  	rm -f "$boot" "$warm"
  	if [ "${KW_DISTRO_HINT:-1}" = 0 ]; then
--- 
-2.43.0
-

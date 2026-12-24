@@ -5,6 +5,16 @@ that has no VMX or SVM. Use it for the operator's own agents only. Do not
 run hostile code in a PVM guest until each open question below has an
 answer.
 
+## No release holds `pvm-host` now
+
+The target has `HOLD=`: it builds by name only. A review on 2026-12-24 found
+that a guest kernel can take the host down: `PVM_HC_LOAD_PGTBL` with a page
+table outside of all memory slots makes `kvm_pvm` load an empty root into CR3 at
+CPL 0 (`virt-pvm/linux#42`, `#47`). The `pvm-host` package of
+`podos-20261216-ad0aa94` and of each earlier release has the same fault: run no
+guest on it that you do not trust. T-116 lists the other open faults.
+`pvm-guest` holds no `kvm_pvm` code, so these faults of the host are not in it.
+
 ## Open questions
 
 | Question | State | Evidence |
@@ -12,7 +22,66 @@ answer.
 | CPU-buffer clearing on PVM guest entry | Open. Found by grep, not confirmed with the PVM authors. | Neither `virt-pvm/linux` `pvm-612` nor `kholia/linux` `pvm-730` contains `CLEAR_CPU_BUFFERS`, `x86_clear_cpu_buffers` or an L1D flush on the guest-entry path (`arch/x86/kvm/pvm/`, `entry_64_switcher.S`, `entry_64_pvm.S`). VMX does both before a VM entry. |
 | TSA and VMSCAPE mitigations | The podos `pvm-host` sets `CONFIG_MITIGATION_TSA=y` and `CONFIG_MITIGATION_VMSCAPE=y`, and the build checks both. Whether the mitigations cover the PVM entry and exit paths is open. | The cocoonstack 6.12.33 host kernel sets neither. |
 | Host `WARNING` from a guest that never enters PVM mode | Seen on the cocoonstack 6.12.33 host kernel only. The 7.3.6 `pvm-730` host kernel reset the same guest with no warning and no taint. | A SeaBIOS guest under QEMU left `kvm_pvm: Inject event in non-PVM mode` and a `WARNING` in `__kvm_gpc_refresh` (taint 512). With `panic_on_warn=1` this is a host crash. |
-| Later `virt-pvm` fixes | Open. `pvm-730` lacks ten later `virt-pvm` fixes. Two of them stop a guest-controlled host oops (a non-canonical GS base that reaches `WRMSR`, `virt-pvm/linux#37`). | `PodUtils/podvm#715`, first comment. |
+| Later `virt-pvm` fixes | Open, also in the port to 7.4. `pvm-730` lacks ten later `virt-pvm` fixes. Two of them stop a guest-controlled host oops (a non-canonical GS base that reaches `WRMSR`, `virt-pvm/linux#37`). | `PodUtils/podvm#715`, first comment. |
+
+## The port to Linux 7.4
+
+No branch of `kholia/linux` or `virt-pvm/linux` is on 7.4 (read on
+2026-12-24). `patches/pvm-74/0001` is `pvm-730` (commit `c72edba49d37`, on
+7.3.6) merged onto v7.4 by podos, not by the PVM authors. Nobody of the PVM
+project reviewed it. The merge had nine conflicts:
+
+| File | What 7.4 changed there | What the port does |
+| --- | --- | --- |
+| `arch/x86/Kconfig` | the order of two words in the condition of `ARCH_HAS_EXECMEM_ROX` | takes the line of 7.4; the condition is the same |
+| `asm/cpufeatures.h` | `X86_FEATURE_PML` takes bit 8\*32+23, which `pvm-730` uses for `KVM_PVM_GUEST` | moves `KVM_PVM_GUEST` to +24 and `PV_GUEST` to +25, both free in 7.4 |
+| `asm/kvm-x86-ops.h` | a new optional callback `topup_external_cache` (TDX) | keeps it and the two PVM callbacks; `kvm_pvm` does not set it, so it returns 0 |
+| `asm/kvm_host.h` | the same callback in `struct kvm_x86_ops` | the same |
+| `asm/nospec-branch.h` | Safe-RET (SRSO): the entry code no longer calls `handle_interrupted_saferet()`. `__FIXUP_INTR_SAFERET` repairs the interrupted frame itself | keeps the logic of 7.4. A PIE kernel cannot hold the absolute addresses of its two `cmpq`, so a RIP-relative `lea` puts each address in `%rdx` first. `lea` does not change the flags |
+| `asm/perf_event.h` | `perf_guest_get_msrs()` takes a typed argument | the file of 7.4 with no change. `pvm-730` empties a stub that clears its result; podos does not take that |
+| `kvm/x86.h` | `EMULTYPE_PF_WRITE` and `EMULTYPE_PF_GUEST_PAGE` take the bits 10 and 11; `pvm-730` uses bit 10 for `EMULTYPE_PVM_GP` | moves `EMULTYPE_PVM_GP` to bit 12, below the vector field at bit 16 |
+| `kvm/xen.c` | `evtchn_ports` is an xarray | `xa_init()` of 7.4, `kvm_gpc_init()` with the arguments of PVM |
+| `virt/kvm/kvm_mm.h` | a new `gfn_to_pfn_cache_invalidate_all()` for the end of a VM | keeps it, and the argument `may_block` of PVM. The new function sends no request to a vCPU: it runs when the address space of the VMM ends |
+
+`%rdx` in the Safe-RET macro: 7.4 writes it only when a frame needs the
+repair, the port writes it each time. The three users are `paranoid_entry`,
+`error_entry` (both after `PUSH_AND_CLEAR_REGS`) and the NMI entry from the
+kernel, which has saved `%rdx` and loads it again before the next use.
+
+Two interfaces of `pvm.c` changed with no conflict. The callback
+`flush_tlb_gva` lost its argument `full`. `DR6_FIXED_1` is gone: the DR6 of a
+debug exit takes `DR6_ACTIVE_LOW`, as VMX does, which also sets bit 11 (no bus
+lock). In each other file the change of PVM is the same, line by
+line, as on 7.3.6. Files with a large change in 7.4 that PVM also touches:
+
+* `net/bpf_jit_comp.c` (1771 lines): PVM changes `emit_patch()` only, and
+  each call and jump of the JIT, also the new ones, goes through it. The boot
+  check runs a JITed program that calls a helper.
+* `kvm/mmu/mmu.c` (247 lines): 7.4 allocates the first shadow root under
+  `slots_lock`, before `mmu_alloc_shadow_roots()`. PVM always uses shadow
+  paging, so each PVM guest takes this path.
+* FRED (`entry_64_fred.S`, `entry_fred.c`): 7.4 changes nothing in these
+  files. `kvm_pvm` still refuses a host that uses FRED.
+* CET: PVM changes no CET code, and `kvm_pvm` has no code for a guest with
+  shadow stacks, as on 7.3.6. Not measured: a host CPU with user shadow stacks.
+
+`linux/boot/pvm-nested.sh` boots `pvm-guest` under `pvm-host` with `kvm_pvm` as
+the only KVM module, and runs the boot check of the guest inside. It needs
+`/dev/kvm`: under TCG the host VM stops after its `/init` starts, also with
+the released pair of 7.3.6. `kernels.yml` runs it on each build of the two
+targets.
+
+Measured on 2026-12-24 (run 51528079905, the kernels of run 51521583212): the
+7.4 pair passes on Intel Xeon 6975P-C and on AMD EPYC 7763, 9V74 and 9V45, with
+no warning in the kernel log of the host and taint 0. On the AMD CPUs both
+kernels report `Safe RET`, so the new macro is in use. Not shown:
+
+* an interrupt inside the five bytes of Safe-RET, which is the case that the
+  macro repairs;
+* a hostile guest, a long run, more than 2 guest CPUs, swap in the guest, live
+  migration, and a debugger on the guest (the DR6 change);
+* a host with no hypervisor below it, and Firecracker or Cloud Hypervisor as
+  the VMM.
 
 ## Rules for a host that uses this package
 

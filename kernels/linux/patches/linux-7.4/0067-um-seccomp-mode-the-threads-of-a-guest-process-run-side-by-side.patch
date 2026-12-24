@@ -36,17 +36,17 @@ the moment when a program gets a thread more, or the stub dies then.
  arch/um/include/shared/skas/skas.h      |   5 +
  arch/um/include/shared/skas/stub-data.h |  24 +++-
  arch/um/kernel/process.c                |   5 +-
- arch/um/kernel/skas/mmu.c               | 195 ++++++++++++++++++++++++++++++--
+ arch/um/kernel/skas/mmu.c               | 198 ++++++++++++++++++++++++++++++--
  arch/um/kernel/skas/stub.c              |  21 +++-
  arch/um/kernel/skas/stub_exe.c          |  27 ++++-
- arch/um/kernel/tlb.c                    | 178 ++++++++++++++++++++++++-----
+ arch/um/kernel/tlb.c                    | 178 +++++++++++++++++++++++-----
  arch/um/os-Linux/mem.c                  |   4 +-
  arch/um/os-Linux/process.c              |   6 +-
  arch/um/os-Linux/skas/mem.c             |   1 +
  arch/um/os-Linux/skas/process.c         | 160 +++++++++++++++++++++-----
  arch/x86/um/shared/sysdep/stub_32.h     |   5 +
  arch/x86/um/shared/sysdep/stub_64.h     |  26 +++++
- 17 files changed, 622 insertions(+), 95 deletions(-)
+ 17 files changed, 625 insertions(+), 95 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
 index a6d7ca3..03b5246 100644
@@ -120,10 +120,10 @@ index 8cd7469..9e3d6aa 100644
  	struct pt_regs regs;
  };
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index d3102f7..765c08f 100644
+index 9bcad8e..ce6c953 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -310,6 +310,7 @@ int unmap(struct mm_id *mm_idp, unsigned long addr, unsigned long len);
+@@ -324,6 +324,7 @@ int unmap(struct mm_id *mm_idp, unsigned long addr, unsigned long len);
  /* skas/process.c */
  extern int is_skas_winch(int pid, int fd, void *data);
  extern int start_userspace(struct mm_id *mm_id);
@@ -188,7 +188,7 @@ index b653421..0aae07d 100644
  void initial_jmpbuf_unlock(void);
  void kill_off_stubs(void);
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index c4a3866..ae4201e 100644
+index 665b535..286178f 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -24,14 +24,20 @@
@@ -257,7 +257,7 @@ index bb2c219..8ca1b92 100644
  			WRITE_ONCE(sd->sleep_hint, 1);
  	}
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 338a9cc..ef8bebc 100644
+index 338a9cc..4f1ca59 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -17,10 +17,15 @@
@@ -341,7 +341,7 @@ index 338a9cc..ef8bebc 100644
  
  	if (stub_pool_get(new_id, &mm->context.list)) {
  		/*
-@@ -284,6 +306,149 @@ void destroy_context(struct mm_struct *mm)
+@@ -284,6 +306,152 @@ void destroy_context(struct mm_struct *mm)
  		os_close_file(mmu->id.sock);
  
  	free_pages(mmu->id.stack, ilog2(STUB_DATA_PAGES));
@@ -457,10 +457,13 @@ index 338a9cc..ef8bebc 100644
 +	struct mm_id *id;
 +
 +	/* One CPU has one slot, when it is free: they are pinned together */
++	if (n > 1)
++		slot = raw_smp_processor_id() % n;
 +	for (i = 0; i < n; i++) {
-+		slot = (raw_smp_processor_id() + i) % n;
-+		if (mutex_trylock(&ctx->turnstile[slot]))
++		if (likely(mutex_trylock(&ctx->turnstile[slot])))
 +			goto got;
++		if (++slot == n)
++			slot = 0;
 +	}
 +	if (using_seccomp && n < min3((int)num_online_cpus(), CONFIG_NR_CPUS, um_max_slots) &&
 +	    (!READ_ONCE(ctx->refused) || time_after(jiffies, READ_ONCE(ctx->refused_at) + HZ))) {
@@ -491,7 +494,7 @@ index 338a9cc..ef8bebc 100644
  }
  
  static irqreturn_t mm_sigchld_irq(int irq, void* dev)
-@@ -320,11 +485,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -320,11 +488,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  				/* Marks the MM as dead */
  				mm_context->id.pid = -1;
  
@@ -577,7 +580,7 @@ index d3e3efe..16c2edb 100644
  		while (num_fds)
  			stub_syscall2(__NR_close, fd_map[--num_fds], 0);
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 3719715..57994e8 100644
+index 7590080..d3b5aa2 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
 @@ -1,6 +1,7 @@
@@ -588,7 +591,7 @@ index 3719715..57994e8 100644
  #include <asm/unistd.h>
  #include <sysdep/stub.h>
  #include <stub-data.h>
-@@ -206,7 +207,9 @@ static unsigned long host_vdso_clock_gettime(unsigned long min)
+@@ -213,7 +214,9 @@ static unsigned long host_vdso_clock_gettime(const struct stub_init_data *init)
   *    stub, so no call can map over or remove the stub pages;
   *  - arch_prctl() with ARCH_SET_FS or ARCH_SET_GS (set_thread_area() on
   *    i386) (stub_seccomp_restore_state());
@@ -599,7 +602,7 @@ index 3719715..57994e8 100644
   * Each other call from the stub code page, and each call of another ABI
   * from it, kills the process. The kernel then sees a dead stub, and the
   * guest process gets SIGSEGV.
-@@ -226,6 +229,9 @@ enum {
+@@ -233,6 +236,9 @@ enum {
  	SSF_ARCH, SSF_ARCH_OK,
  	SSF_NR, SSF_SIGRETURN, SSF_FUTEX, SSF_MMAP, SSF_MUNMAP, SSF_TLS,
  	SSF_RECVMSG, SSF_CLOSE,
@@ -609,7 +612,7 @@ index 3719715..57994e8 100644
  	SSF_FUTEX_OP, SSF_FUTEX_WAIT, SSF_FUTEX_WAKE,
  #ifndef __i386__
  	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
-@@ -314,7 +320,24 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+@@ -321,7 +327,24 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
  		[SSF_RECVMSG] = SSF_JEQ(SSF_RECVMSG, __NR_recvmsg,
  					SSF_RECV_FD, SSF_CLOSE),
  		[SSF_CLOSE] = SSF_JEQ(SSF_CLOSE, __NR_close,
@@ -967,7 +970,7 @@ index 1072889..7628bac 100644
  
  void os_alarm_process(int pid)
 diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
-index 6d668bd..0a75397 100644
+index 41a902e..75dde83 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
 @@ -148,6 +148,7 @@ gone:
@@ -979,7 +982,7 @@ index 6d668bd..0a75397 100644
  		mm_idp->syscall_data_len = 0;
  	}
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index c9acc0e..6d6bea2 100644
+index 7bc5acf..d2defee 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -294,6 +294,9 @@ out_kill:
@@ -1018,7 +1021,7 @@ index c9acc0e..6d6bea2 100644
  			goto out_close;
  		}
  	} else {
-@@ -977,6 +980,66 @@ out_close:
+@@ -985,6 +988,66 @@ out_close:
  	return err;
  }
  
@@ -1085,7 +1088,7 @@ index c9acc0e..6d6bea2 100644
  /*
   * A stub from the pool: clear what the previous process left in the siginfo
   * and in the mcontext fields that set_stub_state() does not write
-@@ -1004,24 +1067,6 @@ static void stub_clear_reused(struct stub_data *d)
+@@ -1012,24 +1075,6 @@ static void stub_clear_reused(struct stub_data *d)
   */
  __thread int userspace_wait;
  
@@ -1110,7 +1113,7 @@ index c9acc0e..6d6bea2 100644
  /*
   * The host refused a mapping of the last batch of stub calls (ENOMEM: the
   * host limit vm.max_map_count, or host memory). Drop the rest of the
-@@ -1044,6 +1089,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1052,6 +1097,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	unmap(mm_id, 0, task_size);
  }
  
@@ -1168,7 +1171,7 @@ index c9acc0e..6d6bea2 100644
  void userspace(struct uml_pt_regs *regs)
  {
  	int err, status, op;
-@@ -1055,14 +1151,19 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1063,14 +1159,19 @@ void userspace(struct uml_pt_regs *regs)
  	interrupt_end();
  
  	while (1) {
@@ -1192,7 +1195,7 @@ index c9acc0e..6d6bea2 100644
  
  		/*
  		 * When we are in time-travel mode, userspace can theoretically
-@@ -1098,9 +1199,11 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1106,9 +1207,11 @@ void userspace(struct uml_pt_regs *regs)
  			/*
  			 * From here on an interrupt stops the guest code
  			 * (um_alarm_stub()). One that came before has only left
@@ -1205,7 +1208,7 @@ index c9acc0e..6d6bea2 100644
  				um_tlb_stub_exit(mm_id);
  				exit_turnstile(mm_id);
  				interrupt_end();
-@@ -1158,6 +1261,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1166,6 +1269,9 @@ void userspace(struct uml_pt_regs *regs)
  			if (proc_data->err == -ENOMEM) {
  				proc_data->err = 0;
  				evict_host_mappings(mm_id);

@@ -42,6 +42,10 @@
 # seccomp=off in UML_EXTRA, or with UML_SMP4=off). Without UML_EXTRA, short
 # boots follow in ptrace mode, with one CPU, with few open files, with a stub
 # that the host ends, on a host short of memory and with hostdev= (umlmodes.sh).
+# Each QEMU target but
+# pvm-host runs swapthp on a virtio disk (swap= names the QEMU device;
+# /extra of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG
+# (T-081).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -55,11 +59,11 @@ mem=1G
 
 case "$target" in
 pvm-guest) triple=x86_64-linux-musl
-	qemu=(x86_64 -M pc -cpu max) console=ttyS0 ;;
+	qemu=(x86_64 -M pc -cpu max) console=ttyS0 swap=virtio-blk-pci ;;
 native-x86_64) triple=x86_64-linux-musl
-	qemu=(x86_64 -M pc -cpu max) console=ttyS0 ;;
+	qemu=(x86_64 -M pc -cpu max) console=ttyS0 swap=virtio-blk-pci ;;
 native-arm64) triple=aarch64-linux-musl
-	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 swap=virtio-blk-pci ;;
 uml | uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
 	# UML runs as an ordinary process: no QEMU, no virtio.
 	qemu=() console= ;;
@@ -67,16 +71,16 @@ pvm-host) triple=x86_64-linux-musl
 	# kvm_pvm refuses to load with KPTI on.
 	qemu=(x86_64 -M pc -cpu max) console="ttyS0 pti=off" ;;
 tcg-arm64) triple=aarch64-linux-musl
-	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 ;;
+	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 swap=virtio-blk-pci ;;
 tcg-riscv64) triple=riscv64-linux-musl
-	qemu=(riscv64 -M virt) console=ttyS0 ;;
+	qemu=(riscv64 -M virt) console=ttyS0 swap=virtio-blk-pci ;;
 tcg-loongarch64) triple=loongarch64-linux-musl
 	# The device tree gives the PCI bus; /init must find this device on it.
-	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 ;;
+	qemu=(loongarch64 -M virt -cpu la464 -device virtio-rng-pci) console=ttyS0 need_pci=1 swap=virtio-blk-pci ;;
 tcg-ppc64le) triple=powerpc64le-linux-musl
-	qemu=(ppc64 -M pseries -cpu power9) console=hvc0 ;;
+	qemu=(ppc64 -M pseries -cpu power9) console=hvc0 swap=virtio-blk-pci ;;
 tcg-s390x) triple=s390x-linux-musl
-	qemu=(s390x -M s390-ccw-virtio) console=ttysclp0 ;;
+	qemu=(s390x -M s390-ccw-virtio) console=ttysclp0 swap=virtio-blk-ccw ;;
 *) echo "check.sh: no boot check for target $target" >&2; exit 64 ;;
 esac
 if [ "${#qemu[@]}" -gt 0 ]; then
@@ -119,7 +123,8 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c" "$here/umlthreads.c" "$here/umlstress.c" "$here/umlhost.c" "$here/benchthreads.c"
+. "$here/initsrc.sh"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "${init_src[@]}"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -139,6 +144,8 @@ uml*)
 	# The kernel must take each word of the UML command line that it uses,
 	# not give it to init as an argument or a variable (T-076).
 	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
+	# userfaultfd (T-083) and the IPv6 rules of Docker (T-097): feat.c.
+	printf '%s\n' "uffd" "xt6" >>"$dir/root/checks"
 	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
 	# of the same MM on the other CPU before it returns (patch 0037).
 	# UML_TLBSMP_S is its time in seconds (default 10).
@@ -269,6 +276,12 @@ uml-smp | uml-smp-bbr3)
 	;;
 esac
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
+# swapthp under QEMU: the swap disk is the only virtio disk, /dev/vda.
+if [ -n "${swap:-}" ]; then
+	truncate -s 128M "$dir/swap.img"
+	qemu+=(-drive "file=$dir/swap.img,format=raw,if=none,id=swap" -device "$swap,drive=swap")
+	echo "swapthp /dev/vda 96 32" >"$dir/root/extra"
+fi
 # The ls7a RTC of QEMU keeps its interrupt high once its counter runs, so
 # tcg-loongarch64 does not read it (T-039): no clock check there.
 [ -z "${no_rtc:-}" ] || : >"$dir/root/no-rtc"
@@ -280,6 +293,7 @@ fi
 # stub_fds, uml_maps_check and noperso_boots: the stub processes of a UML target.
 . "$here/umlstubs.sh"
 . "$here/cover.sh"
+. "$here/umlsig.sh"
 . "$here/umlmodes.sh"
 
 echo "boot check $target: ${qemu[*]:-} $image"
@@ -333,6 +347,7 @@ secs=$(( $(date +%s) - t0 ))
 [ -z "${pw:-}" ] || { kill "$pw" 2>/dev/null; wait "$pw" 2>/dev/null; }
 # A UML kernel that panics leaves its umid directory.
 rm -rf "$dir/uml" "$dir/bess.sock" "$dir/bess-l.sock"
+[ -z "${swap:-}" ] || rm -f "$dir/swap.img"
 set -e
 grep -a 'podos-boot\|PODOS-BOOT' "$dir/console.log" || true
 # boot2.log: the console after the last "reboot: Restarting system", the
@@ -444,7 +459,12 @@ if [ "${target%%-*}" = uml ]; then
 		exit 1
 	fi
 	uml_maps_check
-	[ -n "${UML_EXTRA:-}" ] || noperso_boots 6
+	if [ -z "${UML_EXTRA:-}" ]; then
+		noperso_boots 6
+		w=(); [ "$target" = uml ] || w=(ncpus=2 seccomp=on)
+		blocked_boot "${w[@]}"
+		power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
+	fi
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
 	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
 	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in
@@ -475,6 +495,6 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi
-echo "boot check $target: fail after ${secs} s (qemu exit $rc); the last console lines:" >&2
-tail -n 30 "$dir/console.log" >&2
+echo "boot check $target: fail after ${secs} s (qemu exit $rc); the console (at most its last 600 lines):" >&2
+tail -n 600 "$dir/console.log" >&2
 exit 1

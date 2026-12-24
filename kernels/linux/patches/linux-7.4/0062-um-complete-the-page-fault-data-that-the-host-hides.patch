@@ -65,7 +65,7 @@ index ce02f30..4a5ca39 100644
  	if (is_user && !is_write && (FAULT_EXEC(fi) || address == ip))
  		is_write = UM_FAULT_EXEC;
 diff --git a/arch/um/os-Linux/signal.c b/arch/um/os-Linux/signal.c
-index 0b0fdc5..281181f 100644
+index 223f162..45e684a 100644
 --- a/arch/um/os-Linux/signal.c
 +++ b/arch/um/os-Linux/signal.c
 @@ -49,6 +49,8 @@ static void sig_handler_common(int sig, struct siginfo *si, mcontext_t *mc)
@@ -78,10 +78,10 @@ index 0b0fdc5..281181f 100644
  
  	/* enable signals if sig isn't IRQ signal */
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 31278a3..506c3da 100644
+index d2623c9..bf0a941 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -1178,6 +1178,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1186,6 +1186,9 @@ void userspace(struct uml_pt_regs *regs)
  				mcontext_t *mcontext = (void *)&proc_data->sigstack[proc_data->mctx_offset];
  
  				GET_FAULTINFO_FROM_MC(regs->faultinfo, mcontext);

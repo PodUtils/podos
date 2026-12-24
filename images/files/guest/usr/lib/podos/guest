@@ -1,0 +1,396 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# What the host asks of the guest. The host runs this as root over its session
+# channel (guest-sessions.service), and reads the result before it goes on.
+#
+#   guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] OPERATION
+#
+#   ready       wait for the end of the boot. The result also has "state",
+#               "kernel", "cpus" and "memoryMiB": what really started
+#   checkpoint  before a snapshot after which the machine goes on
+#   suspend     before a snapshot after which the machine stops. After a
+#               fault the machine goes on as if nobody had called this
+#   resume      after each restore of such a snapshot, and after a suspend
+#               when the machine goes on after all. With --same-network the
+#               network is the one from before: no new lease. With --new-link
+#               the host has lost the connections of before: they end now, and
+#               the result has their number in "ended"
+#   stop        power off; the result comes before the end of the machine
+#   identity    after the first restore of a copy of the template: a new
+#               identity, then the console. After a fault there is no
+#               console, and a second call tries again. --mac gives the
+#               Ethernet link another address, before the network starts
+#   space FREE  programs can use FREE more bytes of the disk, then they get "no
+#               space left", root too. `none` ends the limit, `boot` takes
+#               bunix.free=BYTES of the kernel command line. Nothing is
+#               written to the disk. The result has "avail" and "used"
+#   container-ports  list the published ports of running containers of root
+#               and the login user. A stopped engine stays stopped.
+#   serve       stay, and answer each line of the input with one line of
+#               JSON: m the memory in bytes, s the programs that are stopped
+#               or traced, j the work of the user that must not stop, d
+#               drop the clean page cache, f FREE as `space`. Only f starts a
+#               program. The end of the input ends it
+#   settings, install, remove, manual, check, try
+#               the setup of a machine: guest-settings and guest-packages. For
+#               them the limit of the descriptor is the longest silence
+#   maintain    the work of each day (cleaning, backups), if it is due. A boot
+#               and a resume start it by themselves
+#   template    the build of the golden snapshot, before it: stop what holds
+#               the identity of the machine and remove that identity
+#
+# The last line of the output is the result, one JSON object:
+#   {"op":"suspend","ok":false,"ms":812,"faults":[{"step":"NAME","code":"exit","exit":1}]}
+# identity also gives "host", the name that differs between two copies.
+# The code of a fault is "exit" or "timeout". Messages of the steps are in
+# /run/podos/guest.log.
+#
+# Units join with WantedBy= (a fault of the unit does not count) or
+# RequiredBy= (it does) of guest-checkpoint.target, guest-suspend.target,
+# guest-resume.target or guest-identity.target. suspend and resume are for the
+# system what a hibernation is: the programs of system-sleep(8) run with
+# "pre hibernate" and "post hibernate". The kernel sets the clock, gives new
+# random numbers and resets the connections by itself.
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+
+usage() {
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
+	exit 64
+}
+# number TEXT: digits that the shell takes as a decimal number.
+number() {
+	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
+}
+limit=60 network=new link=same mac="" more=""
+while :; do
+	case ${1:-} in
+	--limit)
+		limit=${2:-}
+		number "$limit" || usage
+		shift 2
+		;;
+	--same-network)
+		network=same
+		shift
+		;;
+	--new-link)
+		link=new
+		shift
+		;;
+	--mac)
+		mac=${2:-}
+		case $mac in [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;; *) usage ;; esac
+		shift 2
+		;;
+	*) break ;;
+	esac
+done
+op=${1:-}
+# serve and the words for the setup of a machine have programs of their own.
+# The one for packages belongs to the distribution.
+case $op in
+settings)
+	shift
+	exec /usr/lib/podos/guest-settings "$@"
+	;;
+serve) exec /usr/lib/podos/guest-serve ;;
+install | remove | manual | check | try)
+	[ -x /usr/lib/podos/guest-packages ] || usage
+	exec /usr/lib/podos/guest-packages "$@"
+	;;
+esac
+
+# space FREE|none|boot: set the reserve of ext4 that also root cannot use
+# (reserved_clusters), and set $more to the numbers of the file system. The
+# kernel can still use the reserve for its own blocks when it writes what
+# programs have in the cache, so a full disk is no error of the file system.
+space() {
+	more='' want=$1 dev=''
+	if [ "$want" = boot ]; then
+		read -r line </proc/cmdline
+		case " $line " in *" bunix.free="*) ;; *) return 0 ;; esac
+		want=${line##*bunix.free=} want=${want%% *}
+	fi
+	[ "$want" = none ] || number "$want" || return 2
+	while read -r d m t _; do
+		[ "$m" != /data ] || [ "$t" != ext4 ] || dev=${d##*/}
+	done </proc/mounts
+	knob=/sys/fs/ext4/$dev/reserved_clusters
+	[ -n "$dev" ] && [ -w "$knob" ] || return 3
+	# The value of the kernel from the mount; /run is not on the disk.
+	[ -e /run/podos/space ] || { read -r first <"$knob" && echo "$first" >/run/podos/space; }
+	read -r first </run/podos/space
+	numbers=$(stat -f -c '%S %f %b' /data) || return 4
+	size=${numbers%% *} numbers=${numbers#* }
+	free=${numbers% *} blocks=${numbers#* }
+	keep=$first
+	if [ "$want" != none ]; then
+		keep=$((free - want / size))
+		[ "$keep" -gt "$first" ] || keep=$first
+		[ "$keep" -lt "$blocks" ] || keep=$((blocks - 1))
+	fi
+	echo "$keep" >"$knob" || return 5
+	left=$(((free - keep) * size))
+	[ "$left" -ge 0 ] || left=0
+	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
+}
+
+# now: $now is the time since the boot in ms, which no clock change moves.
+now() {
+	read -r now _ </proc/uptime
+	now=${now%.*}${now#*.}0
+}
+now
+begin=$now
+mkdir -p /run/podos
+log=/run/podos/guest.log
+faults=
+
+# The template is stored with an empty /etc/machine-id. libsystemd keeps the
+# id of the machine in the memory of a process once it has read a valid one,
+# so PID 1 and networkd start again after the id was removed. networkd needs no
+# id (its DHCP identity is the address of the link), so it runs in the
+# template with its lease, and a copy has a network and names from its first
+# moment. journald runs too, with its files in /run (volatile), and starts
+# again in the copy: a restart keeps the streams of the services. D-Bus, resolved and
+# udevd do not use the id. A unit that `template` would only stop is no
+# answer: a start of any unit starts again what sockets.target wants.
+read -r tty </sys/class/tty/console/active
+tty=${tty##* }
+console="serial-getty@$tty.service"
+volatile=/run/systemd/journald.conf.d/90-template.conf
+# The user of the console has this id, whatever the name.
+user=$(id -nu @UID@)
+
+# step NAME COMMAND...: run a program in what is left of the time limit.
+step() {
+	name=$1
+	shift
+	now
+	left=$((limit * 1000 - (now - begin)))
+	rc=124
+	if [ "$left" -gt 0 ]; then
+		timeout -k 1 "$((left / 1000)).$(printf %03d $((left % 1000)))" "$@" >>$log 2>&1
+		rc=$?
+	fi
+	case $rc in
+	0) return 0 ;;
+	124 | 137) fault="{\"step\":\"$name\",\"code\":\"timeout\"}" ;;
+	*) fault="{\"step\":\"$name\",\"code\":\"exit\",\"exit\":$rc}" ;;
+	esac
+	faults="$faults${faults:+,}$fault"
+	return 1
+}
+
+# folders COMMAND...: run it on each folder of the PC (9p), 3 s at most for
+# each, and not after the limit. A host that does not answer must not hold up
+# a save or a stop.
+folders() {
+	while read -r _ dir type _; do
+		[ "$type" = 9p ] || continue
+		now
+		[ $((now - begin)) -lt $((limit * 1000 - 3000)) ] || { late=1; continue; }
+		# The dot keeps a line feed at the end of a name.
+		dir=$(printf '%b.' "$dir")
+		timeout -k 1 3 "$@" "${dir%.}" >>$log 2>&1 || late=1
+	done </proc/mounts
+}
+
+# settle: wait until the disk has done its work, but not longer than the limit.
+# After a sync ext4 discards the blocks of removed files, and a slow disk of
+# the host takes seconds for a flush. A thread of the kernel that waits for the
+# disk for 2 s refuses a snapshot.
+settle() {
+	disk=
+	while read -r d m _; do [ "$m" != /data ] || disk=/sys/class/block/${d##*/}/inflight; done </proc/mounts
+	[ -r "$disk" ] || return 0
+	calm=0
+	while now && [ $((now - begin)) -lt $((limit * 1000 - 1000)) ]; do
+		read -r reads writes <"$disk"
+		if [ "$reads" = 0 ] && [ "$writes" = 0 ]; then calm=$((calm + 1)); else calm=0; fi
+		[ $calm -lt 3 ] || return 0
+		sleep 0.03
+	done
+}
+
+# The disk of the machine must be written. A folder of the PC should be: "late"
+# in the result says that the host did not take all of it.
+write_out() {
+	step sync sync -f /data
+	late=''
+	folders sync -f
+	[ -z "$late" ] || more="$more,\"folders\":\"late\""
+	# The last step: what comes before it can start more work of the disk.
+	settle
+}
+
+hooks() {
+	for h in /usr/lib/systemd/system-sleep/* /etc/systemd/system-sleep/*; do
+		[ ! -x "$h" ] || step "sleep/$(basename "$h" | tr -cd 'A-Za-z0-9._-')" "$h" "$1" hibernate
+	done
+}
+
+result() {
+	ok=true rc=0
+	[ -z "$faults" ] || ok=false rc=1
+	now
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $((now - begin)) "$faults" "$more"
+	exit $rc
+}
+
+: >$log
+case $op in
+ready)
+	# A machine with a failed unit is ready too; the host can say so with the
+	# state. No end of the boot within the limit is a fault.
+	step running sh -c 'case $(systemctl is-system-running --wait) in running | degraded) ;; *) exit 1 ;; esac'
+	read -r release </proc/sys/kernel/osrelease
+	read -r _ kib _ </proc/meminfo
+	more=",\"state\":\"$(systemctl is-system-running)\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
+	;;
+stop)
+	late=''
+	folders umount
+	[ -z "$late" ] || more=",\"folders\":\"late\""
+	# What is left does not answer.
+	folders umount -l
+	step poweroff systemctl poweroff --no-block
+	;;
+space)
+	space "${2:-}" 2>>$log || faults="{\"step\":\"space\",\"code\":\"exit\",\"exit\":$?}"
+	;;
+container-ports)
+	# Several page requests can ask at the same time.
+	reply=/run/podos/ports.$$
+	trap 'rm -f "$reply"' EXIT
+	if step container-ports /usr/lib/podos/guest-ports "$reply"; then
+		if IFS= read -r ports <"$reply" && [ -n "$ports" ]; then
+			more=",\"ports\":$ports"
+		else
+			faults='{"step":"container-ports","code":"exit","exit":1}'
+		fi
+	fi
+	;;
+checkpoint)
+	# A restart: the target is still active from the last time.
+	step guest-checkpoint.target systemctl restart guest-checkpoint.target
+	step journal journalctl --sync
+	write_out
+	;;
+suspend)
+	hooks pre
+	step guest-suspend.target systemctl restart guest-suspend.target
+	step journal journalctl --sync
+	write_out
+	if [ -n "$faults" ]; then
+		# The machine goes on: undo, with time of its own. The resume target
+		# stops the other one, and each unit that is a part of it.
+		limit=$((limit + 30))
+		step guest-resume.target systemctl restart guest-resume.target
+		hooks post
+	fi
+	;;
+maintain)
+	# Once a day, in one group, and not at any time: a write to the disk makes
+	# the stored machine of the host old. guest-maintenance.target has the work.
+	if [ -z "$(find /var/lib/podos/maintained -mmin -1440 2>/dev/null)" ]; then
+		step guest-maintenance.target systemctl start guest-maintenance.target &&
+			: >/var/lib/podos/maintained
+	fi
+	;;
+resume)
+	if [ $network = new ]; then
+		for l in $(networkctl list --no-legend --no-pager | awk '$5 != "unmanaged" { print $2 }'); do
+			step network timeout 5 networkctl reconfigure "$l"
+		done
+		# The cache is from before; the host can have a new network.
+		step names timeout 5 resolvectl flush-caches
+	fi
+	if [ $link = new ]; then
+		if ended=$(timeout 10 /usr/lib/podos/guest-links 2>>$log); then more=",\"ended\":$ended"; else faults="$faults${faults:+,}{\"step\":\"links\",\"code\":\"exit\",\"exit\":1}"; fi
+	fi
+	step guest-resume.target systemctl restart guest-resume.target
+	hooks post
+	systemctl start --no-block guest-maintenance.service >>$log 2>&1
+	;;
+identity)
+	if [ -n "$mac" ]; then
+		# The first Ethernet link; there is no bridge in a template. The link
+		# stays up, with its addresses and routes; networkd sees the change
+		# and asks for its lease again. A kernel whose driver takes an address
+		# only while the link is down loses the routes: networkd makes them.
+		link=
+		for l in /sys/class/net/*; do
+			read -r type <"$l/type"
+			[ "$type" != 1 ] || [ -n "$link" ] || link=${l##*/}
+		done
+		if ! ip link set dev "${link:-none}" up address "$mac" 2>>$log; then
+			step mac ip link set dev "${link:-none}" down || result
+			step mac ip link set dev "${link:-none}" up address "$mac" || result
+		fi
+	fi
+	step identity /usr/lib/podos/guest-identity new || result
+	# The login waits for logind, so it starts now, beside the next steps. A
+	# restart: one that runs already has the id of the boot of the template, and
+	# from systemd 258 on it refuses each login with another one.
+	systemctl restart --no-block systemd-logind.service >>$log 2>&1
+	step guest-identity.target systemctl restart guest-identity.target || result
+	step guest-resume.target systemctl restart guest-resume.target
+	hooks post
+	# The journal of the template goes, and the next journald is not volatile.
+	step journal rm -rf /run/log/journal "$volatile"
+	[ -z "$faults" ] || result
+	# The console is the last step: ready is a session on it. NAME.ref is a
+	# FIFO: a read of it would wait. Then the manager of the user has a session
+	# and needs no lingering.
+	step console systemctl restart --no-block "$console" systemd-journald.service &&
+		step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || {
+		systemctl stop "$console" >>$log 2>&1
+		result
+	}
+	# journald is not here, behind the prompt: there it slowed down the first name
+	# that a program asks for.
+	timeout 5 loginctl disable-linger "$user" >>$log 2>&1
+	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
+	;;
+template)
+	# Each copy would show a unit that has failed here.
+	step running systemctl is-system-running || result
+	# The names of Debian and of others.
+	for u in ssh.socket ssh.service sshd.socket sshd.service; do systemctl stop "$u" >>$log 2>&1; done
+	step console systemctl stop "$console"
+	for u in $(loginctl list-users --no-legend | awk '{ print $1 }'); do loginctl terminate-user "$u" >>$log 2>&1; done
+	step stop systemctl stop 'user@*.service'
+	step identity /usr/lib/podos/guest-identity strip
+	step reexec systemctl daemon-reexec
+	step networkd systemctl restart systemd-networkd.service
+	# The manager of the user is up in the template, so that the first login
+	# does not wait for it. Lingering keeps it with no session.
+	step linger loginctl enable-linger "$user"
+	for _ in $(seq 100); do systemctl -q is-active user@@UID@.service && break; sleep 0.1; done
+	# With no Ethernet link (no network of the host) there is nothing to wait for.
+	for l in /sys/class/net/*; do
+		read -r type <"$l/type"
+		[ "$type" != 1 ] || { step online /usr/lib/systemd/systemd-networkd-wait-online --timeout=30; break; }
+	done
+	# journald writes to /run until its next start, whatever comes, and the
+	# journal of the build goes. The mark makes the next one start in /var.
+	mkdir -p "${volatile%/*}"
+	printf '[Journal]\nStorage=volatile\n' >"$volatile"
+	step journald systemctl restart systemd-journald.service
+	find /var/log/journal -mindepth 1 -delete 2>>$log
+	step flushed touch /run/systemd/journal/flushed
+	systemctl reset-failed >>$log 2>&1
+	# logind keeps the id of the boot, and from systemd 258 on it refuses a
+	# session from another boot. The first login starts it again.
+	step logind systemctl stop systemd-logind.service
+	step sync sync
+	step running systemctl is-system-running
+	step quiet test "$(systemctl is-active "$console")" = inactive
+	# The last step: nothing came back.
+	step blank /usr/lib/podos/guest-identity blank
+	;;
+*) usage ;;
+esac
+result

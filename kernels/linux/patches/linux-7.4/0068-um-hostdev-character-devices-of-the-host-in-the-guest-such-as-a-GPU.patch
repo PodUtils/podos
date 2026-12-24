@@ -1577,7 +1577,7 @@ index fd18b44..d679a13 100644
  	int syscall_data_len;
  
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index ae4201e..3333d67 100644
+index 286178f..c09c0ac 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -47,6 +47,7 @@
@@ -1637,7 +1637,7 @@ index 7c7e9c6..9b70bd4 100644
  # cannot be done for this code since we embed/move the stub
  CFLAGS_stub.o += $(call cc-option, -ftrivial-auto-var-init=uninitialized)
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index ef8bebc..33173cc 100644
+index 4f1ca59..55cd3d6 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -221,6 +221,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
@@ -1717,10 +1717,10 @@ index 16c2edb..fd9a537 100644
  		res = 0;
  	}
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 57994e8..98f13d3 100644
+index d3b5aa2..739d433 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -232,6 +232,8 @@ enum {
+@@ -239,6 +239,8 @@ enum {
  	SSF_CLONE, SSF_SIGMASK, SSF_SIGSTACK,
  	SSF_CLONE_FLAGS, SSF_CLONE_FLAGS_OK, SSF_MASK_HOW, SSF_MASK_HOW_OK,
  	SSF_STACK_OLD, SSF_STACK_OLD_OK,
@@ -1729,7 +1729,7 @@ index 57994e8..98f13d3 100644
  	SSF_FUTEX_OP, SSF_FUTEX_WAIT, SSF_FUTEX_WAKE,
  #ifndef __i386__
  	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
-@@ -284,7 +286,7 @@ enum {
+@@ -291,7 +293,7 @@ enum {
  	BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, (k), SSF_J(at, SSF_DENY), \
  		 SSF_J(at, no))
  
@@ -1738,7 +1738,7 @@ index 57994e8..98f13d3 100644
  {
  	struct sock_filter filter[SSF_LEN_ALL] = {
  		/* A call from outside the stub code page is a guest call */
-@@ -328,7 +330,25 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+@@ -335,7 +337,25 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
  		[SSF_SIGMASK] = SSF_JEQ(SSF_SIGMASK, __NR_rt_sigprocmask,
  					SSF_MASK_HOW, SSF_SIGSTACK),
  		[SSF_SIGSTACK] = SSF_JEQ(SSF_SIGSTACK, __NR_sigaltstack,
@@ -1765,7 +1765,7 @@ index 57994e8..98f13d3 100644
  		[SSF_CLONE_FLAGS] = SSF_LD(SSF_ARG(0, 0)),
  		[SSF_CLONE_FLAGS_OK] = SSF_JEQ(SSF_CLONE_FLAGS_OK, STUB_THREAD_FLAGS,
  					       SSF_ALLOW, SSF_DENY),
-@@ -357,7 +377,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+@@ -364,7 +384,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
  
  		/* recvmsg(): FD 0, the socket to the kernel */
  		[SSF_RECV_FD] = SSF_LD(SSF_ARG(0, 0)),
@@ -1774,7 +1774,7 @@ index 57994e8..98f13d3 100644
  					   SSF_ALLOW, SSF_DENY),
  
  		/* mmap(): MAP_SHARED | MAP_FIXED, no other flag */
-@@ -375,7 +395,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+@@ -382,7 +402,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
  		 */
  		[SSF_FD] = SSF_LD(SSF_ARG(4, 0)),
  		[SSF_FD_OK] = SSF_JEQ(SSF_FD_OK, STUB_PHYSMEM_FD,
@@ -1783,7 +1783,7 @@ index 57994e8..98f13d3 100644
  
  		/*
  		 * mmap() and munmap(): addr + length <= stub_start. The
-@@ -515,16 +535,25 @@ noinline static void real_init(void)
+@@ -522,16 +542,25 @@ noinline static void real_init(void)
  	 * memory FD (the FD of the stub data) from now on.
  	 */
  	if (init_data.seccomp) {
@@ -1815,7 +1815,7 @@ index 57994e8..98f13d3 100644
  		if (res != 0)
  			stub_syscall1(__NR_exit, 13);
  	}
-@@ -609,7 +638,7 @@ noinline static void real_init(void)
+@@ -616,7 +645,7 @@ noinline static void real_init(void)
  	 * Otherwise set PTRACE_TRACEME and do a SIGSTOP.
  	 */
  	if (init_data.seccomp) {
@@ -2109,7 +2109,7 @@ index 522d865..f51fa41 100644
  		      int is_write, int is_user, int *code_out)
  {
 diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
-index 0a75397..131782b 100644
+index 75dde83..440780c 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
 @@ -20,6 +20,7 @@
@@ -2170,7 +2170,7 @@ index 0a75397..131782b 100644
  	int phys_fd, unsigned long long offset)
  {
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 6d6bea2..53911eb 100644
+index d2defee..706d8c9 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -37,6 +37,7 @@
@@ -2197,7 +2197,7 @@ index 6d6bea2..53911eb 100644
  		proc_data->spin = uml_spin;
  		proc_data->kern_sleeping = 0;
  		proc_data->child_sleeping = 0;
-@@ -1018,6 +1021,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
+@@ -1026,6 +1029,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
  		memset(ss + 1, 0xff, sizeof(unsigned long));
  	d->futex = FUTEX_IN_CHILD;
  	d->seccomp_physmem = 1;
@@ -2205,7 +2205,7 @@ index 6d6bea2..53911eb 100644
  	d->spin = uml_spin;
  	/* It has the segment bases of the thread that made it: set both at its first run */
  	d->arch_data.fs_base = ~0UL;
-@@ -1086,7 +1090,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1094,7 +1098,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	}
  	mm_id->syscall_data_len = 0;
  	mm_id->syscall_fd_num = 0;

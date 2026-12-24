@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kwnet: take a new address while the link is up
+
+Each copy of a stored machine gets an Ethernet address of its own. With the
+link down for the change, the kernel drops the routes, and the network comes
+back 1 s later. The driver has nothing to program: a frame has the address
+that the stack gives it, and the host learns it from there.
+---
+ drivers/net/kwnet.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/net/kwnet.c b/drivers/net/kwnet.c
+index 3ca58cb..5db4588 100644
+--- a/drivers/net/kwnet.c
++++ b/drivers/net/kwnet.c
+@@ -213,6 +213,8 @@ static int __init kwnet_init(void)
+ 	dev->netdev_ops = &kwnet_ops;
+ 	dev->hw_features = NETIF_F_SG | NETIF_F_HW_CSUM | NETIF_F_TSO;
+ 	dev->features = dev->hw_features | NETIF_F_RXCSUM;
++	/* The host learns the address from the frames of the guest. */
++	dev->priv_flags |= IFF_LIVE_ADDR_CHANGE;
+ 	dev->max_mtu = 65535 - ETH_HLEN - 4;
+ 	dev->mtu = clamp_t(unsigned int, mtu, ETH_MIN_MTU, dev->max_mtu);
+ 	if (is_valid_ether_addr(mac))
