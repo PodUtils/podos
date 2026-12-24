@@ -42,12 +42,13 @@ apk_estimate() {
 	awk 'FILENAME==ARGV[1] { split($0,p,"="); changed[p[1]]=1; if (p[2]!="") need[p[1]]=1; next }
 		$1=="-" && $2=="name:" { n=$3; next }
 		FILENAME==ARGV[2] && n in need {
-			if ($1=="installed-size:") { space+=$2; got[n]=1 }
+			if ($1=="installed-size:") space+=$2
 			if ($1=="file-size:") { bytes+=$2; size[n]=1 }
 		}
 		FILENAME==ARGV[3] && n in changed && $1=="installed-size:" { space-=$2 }
 		END {
-			for (n in need) if (!(n in got) || !(n in size)) exit 1
+			# A package that only names others has no installed-size.
+			for (n in need) if (!(n in size)) exit 1
 			printf "Download size: %.0f B\nSpace needed: %.0f B\n", bytes, (space>0 ? space : 0)
 		}' "$run/changed" "$run/sizes" "$run/old" >&2
 }
