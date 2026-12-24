@@ -36,12 +36,12 @@ kernels/linux/boot/umlstubs.sh) on a host with Linux 7.0: without this
 patch a stub has no [vdso] in the first boot.
 ---
  arch/um/include/shared/skas/stub-data.h |   8 +++
- arch/um/kernel/skas/stub_exe.c          | 119 +++++++++++++++++++++++++++++++-
- arch/um/os-Linux/skas/process.c         |  11 +++
- 3 files changed, 135 insertions(+), 3 deletions(-)
+ arch/um/kernel/skas/stub_exe.c          | 112 +++++++++++++++++++++++++++++++-
+ arch/um/os-Linux/skas/process.c         |  11 ++++
+ 3 files changed, 129 insertions(+), 2 deletions(-)
 
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index 295a9a8..6d17754 100644
+index 295a9a8..1a6157b 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -42,8 +42,14 @@ struct stub_init_data {
@@ -59,20 +59,20 @@ index 295a9a8..6d17754 100644
  #define STUB_NEXT_SYSCALL(s) \
  	((struct stub_syscall *) (((unsigned long) s) + (s)->cmd_len))
  
-@@ -96,6 +102,8 @@ struct stub_data {
- 	unsigned int spin_misses;
- 	/* the host's __vdso_clock_gettime in this stub (0: none); the guest vDSO calls it */
- 	unsigned long host_clock_gettime;
+@@ -102,6 +108,8 @@ struct stub_data {
+ 	int signal;
+ 	unsigned short si_offset;
+ 	unsigned short mctx_offset;
 +	/* the stub moved its host vDSO above the guest addresses */
 +	unsigned int host_vdso_moved;
- 	/* taken from the pool: clear what the previous process left, then resume */
- 	unsigned int from_pool;
- 	unsigned int futex;
+ 
+ 	/* seccomp architecture specific state restore */
+ 	struct stub_data_arch arch_data;
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index eaaf118..c86f71e 100644
+index eaaf118..b4aca9a 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
-@@ -13,11 +13,114 @@
+@@ -13,11 +13,112 @@
  
  void _start(void);
  
@@ -182,44 +182,30 @@ index eaaf118..c86f71e 100644
   * /proc/self/auxv, then the dynamic symbols (DT_HASH) of that image.
   */
 -static unsigned long host_vdso_clock_gettime(void)
-+static unsigned long host_vdso_clock_gettime(unsigned long min,
-+					     unsigned long max,
-+					     unsigned int *moved)
++static unsigned long host_vdso_clock_gettime(const struct stub_init_data *init)
  {
  	static const char want[] = "__vdso_clock_gettime";
  	unsigned long auxv[96], base = 0, load = 0, *hash = 0;
-@@ -40,6 +143,12 @@ static unsigned long host_vdso_clock_gettime(void)
+@@ -40,6 +141,13 @@ static unsigned long host_vdso_clock_gettime(void)
  		if (auxv[i] == AT_SYSINFO_EHDR)
  			base = auxv[i + 1];
  	}
 +	if (base) {
++		struct stub_data *data = (void *)(init->stub_start + UM_KERN_PAGE_SIZE);
 +		unsigned long old = base;
 +
-+		base = host_vdso_above(base, min, max);
-+		*moved = base && base != old;
++		base = host_vdso_above(base, init->host_vdso_min, init->stub_start);
++		data->host_vdso_moved = base && base != old;
 +	}
  	if (!base)
  		return 0;
  
-@@ -327,6 +436,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
- noinline static void real_init(void)
- {
- 	struct stub_init_data init_data;
-+	struct stub_data *host_data;
- 	unsigned long res;
- 	struct {
- 		void  *ss_sp;
-@@ -383,8 +493,11 @@ noinline static void real_init(void)
- 		stub_syscall1(__NR_exit, 12);
+@@ -384,7 +492,7 @@ noinline static void real_init(void)
  
  	/* For the guest vDSO (no system call is allowed later) */
--	((struct stub_data *)(init_data.stub_start + UM_KERN_PAGE_SIZE))->host_clock_gettime =
+ 	((struct stub_data *)(init_data.stub_start + UM_KERN_PAGE_SIZE))->host_clock_gettime =
 -		host_vdso_clock_gettime();
-+	host_data = (void *)(init_data.stub_start + UM_KERN_PAGE_SIZE);
-+	host_data->host_clock_gettime =
-+		host_vdso_clock_gettime(init_data.host_vdso_min,
-+					init_data.stub_start,
-+					&host_data->host_vdso_moved);
++		host_vdso_clock_gettime(&init_data);
  
  	/*
  	 * In SECCOMP mode, we only need the signalling FD and the physical
