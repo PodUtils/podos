@@ -12,6 +12,9 @@
 #          host must bring the data to its disk on the way, not at the flush, and
 #          an error of such a write-out must come back with the next flush of
 #          the guest, one time
+#   sync   the same slow host, and a guest process that appends to a file: a sync()
+#          beside it waits for what was written before it, not for the process to
+#          end (patch 0123)
 #   kill   SIGKILL to the kernel: the last number that a flush confirmed is there
 #   mix    a read beside the first write of a block sees no hole of the COW file
 # lat and hold need strace, and do not go with ptrace mode: UBDSYNC_CALLS=off
@@ -36,7 +39,7 @@ line() { grep -a "^ubdsync: $1" "$d/log" | tail -n 1 | tr -d '\r'; }
 ended() { grep -aq '^ubdsync: END' "$d/log" || fail "$1: the guest did not end its part"; }
 
 calls=""
-if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
+if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null && command -v mkfs.ext4 >/dev/null; then
 	trace=(strace -f -qq -e "trace=fdatasync,sync_file_range" -e signal=none -o "$d/trace")
 	for disk in "$d/disk" "$d/cow,$d/disk"; do
 		new
@@ -66,8 +69,14 @@ if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
 		rm -f "$disk"
 		calls="$calls $n calls of the host for 640 MiB ($(stat -f -c %T "$at")), an error of one comes with the next flush;"
 	done
+	rm -f "$d/disk" && truncate -s 4G "$d/disk" && mkfs.ext4 -q -F "$d/disk"
+	run=("${trace[@]}" -e inject=fdatasync,sync_file_range:delay_enter=1000000)
+	boot sync "$d/disk"; run=(); ended "sync"
+	n="$(line sync | tr -dc '0-9')"
+	{ [ "$n" -lt 10000 ] && line sync | grep -aq 'still appends'; } || fail "$(line sync)"
+	calls="$calls a sync beside a process that appends took $n ms;"
 elif [ "${UBDSYNC_CALLS:-}" = require ]; then
-	fail "UBDSYNC_CALLS=require, but the host has no strace"
+	fail "UBDSYNC_CALLS=require, but the host has no strace or no mkfs.ext4"
 else
 	calls=" the calls of the host: skipped (no strace, or UBDSYNC_CALLS=off);"
 fi
