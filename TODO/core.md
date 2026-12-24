@@ -9292,7 +9292,15 @@ a huge page of a memfd is freed while no guest CPU runs its program, and
 `process_vm_readv()` of another program puts a page table there before the
 unmap. The new check `remote` (`boot/filemap.c`) shows it. The program saw the
 freed memory in 10 of 10 rounds on `vm-20261218-b1258e1`, and in 10 of 10 on a
-kernel of 7.3.7 with all of `inproc/` but without `0100`. `upper` passes there
+kernel of 7.3.7 with all of `inproc/` but without `0100`. A huge page of a file
+on ext4 has the same fault: 10 of 10 on that kernel, with `MADV_COLLAPSE` and a
+hole in the file. So `shmem_enabled=deny` is a stopgap with a limit. Guests with
+`transparent_hugepage/enabled=never` had 4 to 123 MB of `FileHugePages` from
+readahead in normal use, and `thp_file_mapped` was above 0 on two of three. The
+other two steps are rare: a hole or a truncate of a mapped file, and an access
+from outside (`process_vm_readv()`, a debugger) before the program runs again.
+In the clean build for 7.4 `remote` with a memfd gave 0 of 10 (run 51626509002).
+`upper` passes there
 without `0101` (471 rounds), and `low` without `0102`. `upper` now runs with no
 huge pages in shared memory: with `shmem_enabled=always`, as in `uml-inproc`, a
 read behind the end of a small file gives 0 and not SIGBUS.

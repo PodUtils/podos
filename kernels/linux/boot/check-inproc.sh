@@ -33,7 +33,7 @@ PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
 	mkfs.ext4 -q -F -O metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 "$dir/ext4.img"
-	sed -i 's|^bench |ext4rw /dev/ubda 2000\nbench |' "$dir/root/checks"
+	sed -i 's|^bench |remote /dev/ubda\next4rw /dev/ubda 2000\nbench |' "$dir/root/checks"
 	disk=("ubd0=$dir/ext4.img")
 else
 	disk=()
