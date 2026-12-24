@@ -74,10 +74,42 @@ EOF
 	done
 }
 
+# work_of /proc/PID: $why is what the program does or waits for (running, timer,
+# network), or empty if it only waits for a person or for another program. What
+# a thread does is the number of its system call (the numbers of arm64).
+work_of() {
+	why='' sockets='' udp=''
+	for thread in "$1"/task/*; do
+		read -r call arg _ _ fourth _ 2>/dev/null <"$thread/syscall" || continue
+		# epoll_pwait gives milliseconds. Short waits often refresh the screen.
+		# epoll_pwait2, pselect6 and ppoll give only an address, so their limit is unknown.
+		if [ "$call" = 22 ]; then
+			int32 "$fourth"
+			[ $int -ge 30000 ] && [ $int -le 2147483647 ] && why=${why:-timer}
+		fi
+		case $call in
+		# nanosleep, clock_nanosleep
+		101 | 115) why=${why:-timer} ;;
+		# A child, a signal, a lock: another thread or program does the work.
+		95 | 98 | 133 | 137 | 260) ;;
+		# epoll_pwait, epoll_pwait2, pselect6, ppoll, recvfrom, recvmsg, recvmmsg
+		22 | 441 | 72 | 73 | 207 | 212 | 243) sockets=1 udp=udp ;;
+		# accept, accept4
+		202 | 242) sockets=1 ;;
+		# read, readv, splice: a terminal, a pipe, or a connection
+		63 | 65 | 76)
+			int32 "$arg"
+			[ ! -S "$1/fd/$int" ] || sockets=1
+			;;
+		*) why=running; break ;;
+		esac
+	done
+	if [ "$why" != running ] && [ -n "$sockets" ] && connected "${1##*/}" "$udp"; then why=network; fi
+}
+
 # jobs: $list is the work of the user that a host must not freeze: programs of
 # a session, of a container, and of a service that the image does not have
-# (image-units). What a thread does is the number of its system call
-# (/proc/PID/syscall, the numbers of arm64). In doubt a program is in the list.
+# (image-units). In doubt a program is in the list.
 jobs_of_user() {
 	list=
 	[ -n "${units:-}" ] || {
@@ -98,33 +130,7 @@ jobs_of_user() {
 			case $units in *" $unit "*) continue ;; esac
 			;;
 		esac
-		why='' sockets='' udp=''
-		for thread in "$p"/task/*; do
-			read -r call arg _ _ fourth _ 2>/dev/null <"$thread/syscall" || continue
-			# epoll_pwait gives milliseconds. Short waits often refresh the screen.
-			# epoll_pwait2, pselect6 and ppoll give only an address, so their limit is unknown.
-			if [ "$call" = 22 ]; then
-				int32 "$fourth"
-				[ $int -ge 30000 ] && [ $int -le 2147483647 ] && why=${why:-timer}
-			fi
-			case $call in
-			# nanosleep, clock_nanosleep
-			101 | 115) why=${why:-timer} ;;
-			# A child, a signal, a lock: another thread or program does the work.
-			95 | 98 | 133 | 137 | 260) ;;
-			# epoll_pwait, epoll_pwait2, pselect6, ppoll, recvfrom, recvmsg, recvmmsg
-			22 | 441 | 72 | 73 | 207 | 212 | 243) sockets=1 udp=udp ;;
-			# accept, accept4
-			202 | 242) sockets=1 ;;
-			# read, readv, splice: a terminal, a pipe, or a connection
-			63 | 65 | 76)
-				int32 "$arg"
-				[ ! -S "$p/fd/$int" ] || sockets=1
-				;;
-			*) why=running; break ;;
-			esac
-		done
-		if [ "$why" != running ] && [ -n "$sockets" ] && connected "${p##*/}" "$udp"; then why=network; fi
+		work_of "$p"
 		[ -n "$why" ] || continue
 		read -r name 2>/dev/null <"$p/comm" || continue
 		clean "$name"

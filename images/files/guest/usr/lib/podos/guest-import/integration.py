@@ -97,6 +97,7 @@ def integration(tree, path, info, identity):
         systemd = next((p for p in (b"usr/lib/systemd/systemd", b"lib/systemd/systemd")
                         if tree.lookup(p) and tree.lookup(p)[0].mode & 0o111),None)
         add(tar, "usr/lib/podos/guest", (prefix/"guest-plain").read_bytes(), 0o755)
+        add(tar, "usr/lib/podos/guest-jobs", (prefix/"guest-jobs").read_bytes())
         if not (tree.read(b"etc/hostname", META) or b"").strip():
             add(tar, "etc/hostname", b"bunix\n")
         add(tar, "usr/lib/kw-layer/id-99", identity.encode()+b"\n")
