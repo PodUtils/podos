@@ -78,24 +78,40 @@ impl Save<'_> {
 }
 
 fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<String> {
+    for _ in 0..3 {
+        if let Some(done) = try_save(disk, dir, &live)? {
+            return Ok(done);
+        }
+    }
+    Err(io::Error::other("the disk of the guest grew during each of three saves"))
+}
+
+/// `None`: the disk grew meanwhile. The state is as before, and the next save
+/// reads the whole disk, because the marks that this one took are lost.
+fn try_save(disk: &str, dir: &str, live: &Option<(String, String)>) -> io::Result<Option<String>> {
     let t0 = Instant::now();
     let state = State::open(dir)?;
     let (image, _, base, list) = state.base()?;
     let old = state.manifest()?;
     let file = File::open(disk)?;
-    let size = file.metadata()?.len();
-    let last = old.clone().unwrap_or_default();
-    let mut s = Save { disk: file, size, state: &state, base, old: last.parts.clone(), seen: BTreeMap::new() };
-    let map = match &live {
+    let length = file.metadata()?.len();
+    let map = match live {
         Some((m, _)) => {
-            Map::open(m, size)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
+            Map::open(m)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
         }
         None => None::<Map>,
     };
+    // The file can be larger than the disk: the guest has not taken the new size yet.
+    let size = map.as_ref().map_or(length, |m| m.size);
+    if size > length {
+        return Err(io::Error::other("the map of changed parts: it is of another disk"));
+    }
+    let last = old.clone().unwrap_or_default();
+    let mut s = Save { disk: file, size, state: &state, base, old: last.parts.clone(), seen: BTreeMap::new() };
     let lost = state.begin()?;
     let mut stood = Duration::ZERO;
     let mut how = "read all";
-    if let (Some(map), Some((_, program))) = (&map, &live) {
+    if let (Some(map), Some((file, program))) = (&map, live) {
         let first = map.take()?;
         // The map knows all changes only since its guest started.
         if !lost && old.is_some() && map.nonce == last.nonce && size == last.size {
@@ -114,6 +130,9 @@ fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<Str
             s.copy(&map.take()?)?;
         }
         let still = stop::Stopped::new(program)?;
+        if Map::open(file)?.is_some_and(|now| now.size != size) {
+            return Ok(None);
+        }
         let v = map.take()?;
         let (few, many) = v.split_at(v.len().min(FEW));
         let held = each(few, |i| Ok((i, disk::read(&s.disk, size, i)?)))?;
@@ -139,13 +158,13 @@ fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<Str
         state.commit(&Manifest { size, image, base: list, generation, time: now, nonce, parts })?;
         generation
     };
-    Ok(format!(
+    Ok(Some(format!(
         "saved {}: {changed} MiB changed, {held} MiB held, the machine stood still for {:.0} ms \
          (generation {generation}, {how}, {} ms in all)",
         utc(now),
         (stood.as_secs_f64() * 1e3).ceil(),
         t0.elapsed().as_millis()
-    ))
+    )))
 }
 
 /// A time as `2026-12-16 21:20 UTC`.

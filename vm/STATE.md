@@ -45,6 +45,9 @@ vm-state restore STATE disk                    # sets the size too: no resize2fs
   then only while the machine does not run.
 * The first save after each start of the kernel also reads the whole disk:
   a new map knows nothing of the writes before it. Two seconds for some GB.
+* The disk can grow while the machine runs (`kernels/README.md`, patch `0086`).
+  The save after that reads the whole disk. A save takes the size that the guest
+  knows, not that of the file.
 * One `vm-state` works on a directory at a time. Copy the directory when no
   save runs.
 * A save prints one line for people: the time, what changed, what the directory
