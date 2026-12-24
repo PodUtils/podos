@@ -51,6 +51,14 @@ t "docker: a build, and its steps have the score -10" sh -c 'cd "$(mktemp -d)" &
 # The package has 3 starts in 60 s, and then Docker stays down.
 t "docker: it starts again however often it ends" sh -c 'for i in 1 2 3 4 5; do p=$(systemctl show -p MainPID --value docker) && kill -KILL "$p" || exit 1
 	for j in $(seq 100); do n=$(systemctl show -p MainPID --value docker); test "$n" != 0 -a "$n" != "$p" && systemctl -q is-active docker && break; sleep 0.3; done; done; docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
+# The rules of ip6tables: MASQUERADE for the network, and DNAT for a port that
+# is published on an address of this machine (T-097).
+t "docker: a network with IPv6" bash -c 'ip link add six0 type dummy && ip link set six0 up && ip addr add fd00:99::1/64 dev six0 nodad &&
+	docker network create --ipv6 --subnet fd00:70d:1::/64 six && ip6tables -t nat -S POSTROUTING | grep -e "-s fd00:70d:1::/64 .*-j MASQUERADE" &&
+	docker run -d --name six --network six -p "[fd00:99::1]:8066:80" local/busybox /bin/sh -c "while :; do echo six | nc -l -p 80; done" &&
+	ip6tables -t nat -S DOCKER | grep -e "--dport 8066 .*-j DNAT" &&
+	for i in $(seq 50); do test "$(timeout 2 cat </dev/tcp/fd00:99::1/8066)" = six && exit 0; sleep 0.2; done; exit 1'
+docker rm -f six >/dev/null 2>&1; docker network rm six >/dev/null 2>&1; ip link del six0 2>/dev/null
 t "podman: run" sh -c "tar -C $d -c . | podman import -q - local/busybox && podman run --rm localhost/local/busybox /bin/sh -c 'echo in' | grep -x in"
 t "a compiler" sh -c 'cd /tmp && echo "int main(void){return 0;}" >a.c && gcc a.c -o a && ./a'
 t "python venv" python3 -m venv /tmp/venv
