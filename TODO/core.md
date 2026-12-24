@@ -7925,9 +7925,15 @@ process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 61093
 1. Writeback takes a page from a program that ends at the same time.
    `um_tlb_flush_now()` entered its host process with no reference, after the
    last user had left. The process ended by itself, with exit code 0.
-2. The block of its thread went to the next process. The guest CPU still
-   pointed to it, and the watchdog looked at the pid of the new owner.
-
+2. The block of its thread went to the next process, and the guest CPU still
+   pointed to it. Shown by a memory dump of a guest that stood still on the
+   released kernel: the thread and the process of the block do not exist, the
+   block says `go 0, running 0`, and `um_vcpus[1].lost` points to it. So the
+   watchdog had seen the loss, but it acted only on a block with `go` or
+   `running` set. While the new owner of the block runs, the guest ends with
+   the message, and names that new process. When the new owner is parked, the
+   guest stands still: the lost CPU holds a page table lock, and RCU reports
+   stalls.
 3. A second way to lose a guest CPU needs no foreign CPU: a thread gives up
    its host process before it wakes who waits for its guest CPU, a second
    thread comes in between, leaves last and ends the process. With both
@@ -7935,8 +7941,8 @@ process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 61093
    the fix 362 s with 5,626 such holds lost nothing.
 
 With a delay of 300 us between the look and the entry, 3 of 3 guests of the
-old code lost a CPU and stood still. Not shown yet: the line `the guest ends`
-from this chain.
+old code lost a CPU and stood still. The released kernel ended 3 times
+in 63 minutes of the full load on one host, and stood still once in a later run.
 
 ## Approach
 
