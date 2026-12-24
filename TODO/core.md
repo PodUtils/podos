@@ -6711,14 +6711,22 @@ architecture (call C4).
    `boot_requirements` before a release writes it. One boot does not prove a
    minimum CPU ISA, and a count belongs to the mode that the check booted.
 
-Step 1 and 3 are done on 2026-12-16: GitHub #44 holds the exact shape, from the
-contract of that branch, with the mode `uml-inproc`. Left: podcrates accepts
-the field (its entry in `PodUtils/podcrates#327`), then step 2 and the code in `artifact.py`.
+Done on 2026-12-24: the code and the document. podos writes the field first,
+because podcrates waited for a release with it (`PodUtils/podcrates@T-4190`)
+and podos waited for podcrates. Each consumer pins a release, so a consumer
+moves its pin of podos after its pin of podcrates. The values come from the
+build (`kernels/linux/bootreq.py`, `boot/record.sh`), and the shape is
+`kernels/linux/boot-requirements.schema.json`. The branch of #50 is not merged:
+its contract is the base of the schema, and its private probe has no use now.
+Left: the first release with the field, its tag in #44, and the answer of
+podcrates.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml dist   # uml-artifact.json has boot_requirements with values of the closed lists
+kernels/linux/build.sh uml-smp all   # uml-smp-artifact.json has boot_requirements
+python3 -I kernels/linux/tests/bootreq-test.py
+python3 -I kernels/linux/bootreq.py --verify DIR   # DIR: the assets of a release
 python3 kernels/sets.py --verify DIR   # the set digests still verify
 ```
 
@@ -7961,4 +7969,39 @@ the flags as `cpu_flags`.
 
 ```sh
 # in a QEMU guest with -cpu max,-fsgsbase: one line that names FSGSBASE, and the exit code
+```
+
+# T-159: No boot check proves the modes kvm-guest and pvm-guest in the manifests
+
+**Source:** `ncpus_verified` of `boot_requirements` (T-085), 2026-12-24
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`ncpus_verified` is empty for `pvm-guest`, the default mode of the target
+`pvm-guest`, and for `kvm-guest`. `boot/record.sh` boots `native-x86_64` and
+`pvm-guest` with KVM when the user can write `/dev/kvm`, but `kernels.yml` does
+not open it, as `release.yml` and `hypervisors.yml` do.
+
+## Premise
+
+Read: the `linux` job of `kernels.yml` has no `chmod` of `/dev/kvm`. No workflow
+loads `kvm_pvm` on a host and boots a PVM guest on it.
+
+## Approach
+
+1. In the `linux` job of `kernels.yml`, before the build:
+   `if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi`, and
+   `UML_GVISOR: require` for a UML target.
+2. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
+   Record it as `boot pvm-guest N`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
 ```
