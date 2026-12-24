@@ -5,7 +5,8 @@
 #
 #   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]
 #
-#   lines    a source file has at most 500 lines (AGENTS.md, section 1)
+#   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
+#            no tracked file has a conflict marker of git
 #   shell    shellcheck (warning level) on each shell script
 #   actions  each `uses:` of a workflow names a full commit SHA
 #   pins     each URL of a kernel pin has a SHA-256 or a commit
@@ -48,6 +49,9 @@ check_lines() {
 	for f in $(sources); do
 		n=$(wc -l <"$f")
 		[ "$n" -le 500 ] || bad "$f: $n lines (at most 500)"
+	done
+	for f in $(git grep -lIE '^(<<<<<<<|>>>>>>>)( |$)' || true); do
+		bad "$f: a conflict marker of git"
 	done
 }
 

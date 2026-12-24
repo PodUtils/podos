@@ -8,7 +8,8 @@
 # The kernel and passt run as ordinary processes: with root, as uid 1000
 # and with no capability. The lives of the machine:
 #   1  a disk that the host made longer, a seed with each file (vm/SEED.md),
-#      and the checks of vm/boot/guest.sh in the guest. Then a reboot
+#      and the checks of vm/boot/guest.sh in the guest. The host makes the
+#      disk longer while the machine writes. Then a reboot
 #   2  the state stays, what the owner of the machine changed stays, a proxy
 #      in the seed. The machine fills its disk and powers off
 #   3  the host makes the disk longer: there is room again. No proxy any more
@@ -105,6 +106,24 @@ for _ in $(seq 60); do [ "$(cat "$w/seed/rw/tailnet-ip" 2>/dev/null)" != 100.64.
 [ "$(cat "$w/seed/rw/tailnet-ip" 2>/dev/null)" = 100.64.0.9 ] || die "rw/tailnet-ip: a late address does not come"
 g 'ip addr del 100.64.0.9/32 dev tailscale0'
 pass "rw/tailnet-ip: also an address that comes late"
+# More room at once: the host makes the disk longer while the machine writes.
+room() { g 'df -B1M --output=size / | tail -n 1'; }
+case ",${VM_SKIP:-}," in
+*",more room at once,"*) log "SKIP: more room at once" ;;
+*)
+	had=$(room)
+	g 'systemd-run -q --unit writes sh -c "while :; do dd if=/dev/urandom of=/root/writes bs=1M count=20 conv=fsync 2>/dev/null; done"'
+	longer 1024
+	t=$SECONDS
+	while [ "$(room)" -lt $((had + 900)) ]; do [ $((SECONDS - t)) -lt 40 ] || die "/ has $(room) MiB, $had before the disk got 1024 more"; sleep 1; done
+	t=$((SECONDS - t))
+	longer 512
+	g /usr/lib/podos/vm-seed grow >/dev/null 2>&1 || die "vm-seed grow in a machine that runs"
+	[ "$(room)" -ge $((had + 1350)) ] || die "vm-seed grow: / has $(room) MiB, $had before the disk got 1536 more"
+	g 'systemctl -q is-active writes && systemctl stop writes && rm /root/writes' || die "the writer ended while the disk grew"
+	pass "more room at once: / went from $had to $(room) MiB while the machine wrote ($t s by itself, then vm-seed grow)"
+	;;
+esac
 # The owner of the machine takes a key out.
 g 'echo kept >/root/kept; sed -i "/ gone\$/d" /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys; sync'
 if grep -q GET "$w/http.log"; then die "the guest reached a server of the host"; fi
