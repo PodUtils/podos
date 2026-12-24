@@ -16,7 +16,7 @@ counter reset of QEMU_PCACHE_STATS counts the resets.
 
 Signed-off-by: Azathothas <ajamx101@gmail.com>
 ---
- accel/tcg/pcache.c | 132 +++++++++++++++++++++++++++++++++------------
+ accel/tcg/pcache.c | 132 +++++++++++++++++++++++++++++++++++++++--------------
  1 file changed, 97 insertions(+), 35 deletions(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c

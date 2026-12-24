@@ -1,0 +1,37 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] pc-bios: keep the variable store of the x86_64 edk2 firmware
+
+11.2.0 removed the 32-bit edk2 builds (1f03378bb4) and edk2-i386-vars.fd
+with them. The x86_64 firmware uses that file as the template of its
+variable store: 50-edk2-x86_64-secure.json and 60-edk2-x86_64.json still
+name it. Install the file of 11.1.3 again (540672 bytes: with the code of
+3653632 bytes it is the 4 MiB flash of the x86_64 build).
+---
+diff --git a/pc-bios/edk2-i386-vars.fd.bz2 b/pc-bios/edk2-i386-vars.fd.bz2
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a1bc45238809adef4d50ab2136b7664c6abf70b
+GIT binary patch
+literal 190
+zcmV;v073skT4*^jL0KkKS*oqj5&!@K_x=6E#0UVbN#(&<hCl(%MhX`Z;5dLl2mwF<
+zC<~wfgdt5wsgddc0|*9#5vQopkn&F`$Rw1F000dD000000v4z>kSHaA5DexsZ<GR?
+z1a-14g1O}G&nL-`+}@+vQZEv|c;bPs8=+bdzDt=3I?*C$mx_~05Skgv<R4Y~w?;@J
+sAOIi`eYx|)pIHI~0oj2dKpj~m0s#Dy1OQcF0l$m6BAh5lRaWQ;0H)_h`~Uy|
+
+literal 0
+HcmV?d00001
+
+diff --git a/pc-bios/meson.build b/pc-bios/meson.build
+index 05cb2d40d9c987e3df5e94365cfe26805c225198..6912dd2b49ada60336607b9aee1e7e5ab75261bc 100644
+--- a/pc-bios/meson.build
++++ b/pc-bios/meson.build
+@@ -5,6 +5,7 @@ if unpack_edk2_blobs
+     'edk2-aarch64-vars.fd',
+     'edk2-riscv64-code.fd',
+     'edk2-riscv64-vars.fd',
++    'edk2-i386-vars.fd',
+     'edk2-x86_64-code.fd',
+     'edk2-x86_64-secure-code.fd',
+     'edk2-loongarch64-code.fd',
+-- 
+2.43.0
+
