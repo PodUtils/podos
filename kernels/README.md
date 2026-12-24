@@ -736,6 +736,7 @@ release names it `TARGET-artifact.json` and lists its SHA-256 in
 | `tuning` | `CONFIG_HZ`, the default TCP congestion control (`bbr` is BBR v1), the zswap compressor and whether zswap is on |
 | `uml` | UML only: the modes, the default (`ptrace`), and `mode_line` |
 | `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the CPU features, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
+| `boot_requirements` | what the kernel needs of its host and what its boot check proved ("What a kernel needs of its host", below) |
 
 A UML kernel prints one fixed line in the kernel log (patch
 `linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
@@ -743,6 +744,67 @@ A UML kernel prints one fixed line in the kernel log (patch
 Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
 `seccomp=on`, which is for trusted images only: inside a seccomp-mode
 guest each local user is root to the guest.
+
+## What a kernel needs of its host
+
+`boot_requirements` in the manifest of each Linux target (T-085) lets a
+launcher choose a kernel and a mode from the manifest alone. The manifests of
+LKL, the unkernel bundle, images, hypervisors and sets do not have it. No
+field means that the facts are not known. The shape is
+`linux/boot-requirements.schema.json` (JSON Schema 2020-12);
+`linux/bootreq.py` holds the rules between the fields.
+
+| Field | Value and its source |
+| --- | --- |
+| `cpu_isa_level` | the least CPU that runs the kernel, from the `-march=` or `-mcpu=` of `init/main.o` and `CONFIG_X86_REQUIRED_FEATURE_*`. For a guest it is the CPU that the hypervisor shows |
+| `static_release_compliant` | `true`: the program has no `PT_INTERP` and no `DT_NEEDED`, and `check-static.sh` passed for each program of a package. The build stops when one is not static |
+| `mode`, `isolation_grade`, `ncpus_verified` | those of the default mode, the first of `modes` |
+| `modes` | one object for each way to run the kernel, from its `.config` |
+
+Each object of `modes`:
+
+| Field | Value and its source |
+| --- | --- |
+| `mode` | `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`, `uml-ptrace`, `uml-seccomp`, `uml-inproc` |
+| `isolation_grade` | `none` (a host kernel), `trusted` (only for a guest that the host trusts: UML and PVM), `untrusted` (a boundary, with a launcher that enforces its own policy) |
+| `ncpus_verified` | the CPU counts that the boot check booted, from the kernel log of each boot. Empty: no boot check in this mode |
+| `ncpus_max` | the most CPUs: `vcpus_max`, and 1 for `uml-ptrace` (`os_early_checks()` stops with more) |
+| `cmdline` | the words that select the mode: `seccomp=off`, `seccomp=on` |
+| `needs` | what the host must allow (below) |
+| `cpu_flags` | flags of `/proc/cpuinfo` that the host needs beside the level: `fsgsbase` and `xsave` for `uml-inproc` (its entry code has `wrfsbase`, `xgetbv` and `xsave64` with no other way), and those of `host_notes` for `pvm-host` |
+| `gvisor` | UML: whether the kernel boots in a gVisor sandbox (`linux/boot/gvisor.sh`, the platform systrap). `null`: not checked |
+| `host_tasks` | UML: `process`: the host has one process for each guest process, and in seccomp mode up to 8 more. `process-cpu`: the same with up to one thread for each guest CPU in each process, and up to 32 processes more. Keep `kernel.threads-max` of the guest below the limit of the host (GitHub #67) |
+| `memory_file` | UML: `tmpfs`: the guest memory needs a tmpfs without `noexec` and with room for `mem=` (`TMPDIR`, `/dev/shm` or `/tmp`), else it goes to a file on a disk. `memfd`: without such a tmpfs it goes to a memfd |
+| `virtio` | a VM guest: the virtio transports that are built in (`pci`, `mmio`, `ccw`) |
+
+`needs` of a VM guest is `kvm` (a `/dev/kvm` on VMX, SVM or arm64 EL2) or
+`kvm-pvm` (a `/dev/kvm` of the module `kvm_pvm`). For UML the boot check
+measures it. `linux/boot/record.sh` boots each mode again on a host that
+refuses one facility (`linux/boot/hostneeds.c`, a seccomp filter that gives
+the error of such a host). A facility without which two boots fail is a
+need. A launcher tests the same call:
+
+| Need | The call that the host must allow |
+| --- | --- |
+| `ptrace` | `ptrace()` on a child |
+| `seccomp-filter` | one more filter: `seccomp(SECCOMP_SET_MODE_FILTER)` |
+| `syscall-user-dispatch` | `prctl(PR_SET_SYSCALL_USER_DISPATCH)`, Linux 5.11 and later |
+| `wx-memory` | `mmap()` with `PROT_WRITE` and `PROT_EXEC`, of memory and of a file in `TMPDIR` (a `noexec` directory refuses it) |
+| `memfd` | `memfd_create()` |
+| `execveat` | `execveat()` of a file descriptor with `AT_EMPTY_PATH` |
+| `close-range` | `close_range()`, Linux 5.9 and later |
+| `sched-setaffinity` | `sched_setaffinity()` |
+| `personality` | `personality(ADDR_NO_RANDOMIZE)` |
+
+`boot/record.sh` writes `record.txt` in the work directory of the boot check,
+and `artifact.py` reads it. The record names the SHA-256 of the image that
+booted: `dist` stops when it is another one. `dist` without a boot check
+writes no `boot_requirements`. `release-assets.sh` and
+`scripts/verify-release.sh` run `bootreq.py --verify`: each kernel of a
+release has the field or none has, and it agrees with the `.config` and with
+the program. A native x86_64 or PVM guest kernel also boots with KVM when
+the user can write `/dev/kvm`. `UML_GVISOR=require` makes a missing sandbox a
+failure.
 
 ## The manifest of each image
 
@@ -782,8 +844,7 @@ architecture:
 
 `kernels` maps the asset of each kernel of `PLAN` that the release
 holds to its capabilities, which `sets.py` reads from the `TARGET-config`
-asset (its SHA-256 must match the kernel manifest; the kernel manifests
-keep their fields, because `pod_release` v0.90.0 refuses unknown fields):
+asset (its SHA-256 must match the kernel manifest):
 
 | Field | Value |
 | --- | --- |
