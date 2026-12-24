@@ -21,9 +21,20 @@ export default {
 		// What is in the cache is written later. Many small files, then a sync:
 		// the file system must have room for its own blocks.
 		await m.must("rm -f @HOME@/g6 /root/g6; sync", sh);
+		// A service that starts beside this check can take 4 MiB at once: journald
+		// asks for 8 MiB for each new file, and ext4 gives it what is left.
+		let same = 0;
+		for (let last = "", i = 0; same < 6 && i < 120; i++) {
+			const now = await m.must("stat -f -c %f /data", sh);
+			same = now === last ? same + 1 : 0;
+			last = now;
+			await new Promise((r) => setTimeout(r, 500));
+		}
+		t.ok("the disk comes to rest", same === 6);
 		await m.mustOp("space 4194304");
 		const small = await m.sh("mkdir /root/g6d; i=0; while [ $i -lt 3000 ]; do i=$((i + 1)); echo $i-abcdefghijklmnop >/root/g6d/$i || break; done 2>/dev/null; echo $i; sync; echo sync-$?; bad=0; for f in /root/g6d/*; do n=${f##*/}; [ \"$(cat $f)\" = $n-abcdefghijklmnop ] || [ $n = $i ] || bad=$((bad + 1)); done; echo bad-$bad", { shell: "sh", timeout: 240000 });
-		t.ok("small files until the limit, then a sync: what a program could write is whole", /sync-0/.test(small.out) && /bad-0/.test(small.out) && Number(small.out.split("\n")[0]) < 3000, small.out);
+		t.ok("small files until the limit, then a sync: what a program could write is whole", /sync-0/.test(small.out) && /bad-0/.test(small.out) && Number(small.out.split("\n")[0]) < 3000,
+			`${small.out}\n${(await m.sh("find /data -type f -size +2000k -mmin -1 -exec ls -ls {} + | head -8; stat -f -c '%f of %b free' /data; cat /sys/fs/ext4/*/reserved_clusters", sh)).out}`);
 		const state = "grep -E ' (/data|/) ' /proc/mounts | cut -d' ' -f4 | cut -d, -f1; dmesg | grep -iE 'EXT4-fs (error|warning)|delayed block allocation failed|I/O error' | head -5; cat /sys/fs/ext4/*/errors_count";
 		const s = await m.sh(state, sh);
 		t.ok("the file system has no error and is writable", s.out === "rw\nrw\n0", s.out);
