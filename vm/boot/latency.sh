@@ -58,14 +58,24 @@ logins() {
 	: >"$f"
 	while "$@"; do
 		a=$(ms)
-		timeout 120 ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=100 agent@127.0.0.1 true ||
+		timeout 120 ssh -F none -v -E "$w/ssh.log" -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=100 agent@127.0.0.1 true ||
 			{ echo "$what: $name: a login failed after $(($(ms) - a)) ms"; bad=1; }
 		b=$(($(ms) - a)) n=$((n + 1))
 		echo "$b" >>"$f"
+		[ "$b" -le "$max" ] || { why "$b" || true; }
+		rm -f "$w/ssh.log"
 		[ "$b" -le "$max" ] || { echo "$what: $name: a login took $b ms, more than $max"; bad=1; }
 		[ "$b" -ge 1000 ] || sleep "$(printf '0.%03d' $((1000 - b)))"
 	done
 	line "$name" <"$f" || bad=1
+}
+# why MS: where a login of MS stood: the last lines of ssh, of the machine for
+# that time, and of passt.
+why() {
+	tail -n 4 "$w/ssh.log" | cut -c1-160
+	g "journalctl --no-pager -o short-monotonic -u ssh -u systemd-logind -u dbus -u init.scope --since '$(($1 / 1000 + 5)) seconds ago' | tail -n 25 | cut -c1-200; dmesg | tail -n 5; cat /proc/pressure/*; ss -tn sport = :22; ps -eo pid,etimes,stat,wchan:24,args | grep -E 'sshd|logind|motd|run-parts' | grep -v grep"
+	tail -n 3 "$w/passt.log"
+	ss -tnp "sport = :$port or dport = :$port" | tail -n 8
 }
 for_secs() { [ "$SECONDS" -lt "$end" ]; }
 writes() { [ ! -e "$w/seed/rw/wrote" ]; }
