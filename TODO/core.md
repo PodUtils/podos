@@ -9272,6 +9272,9 @@ runners. "No limit": 5 rounds on a third runner.
 
 `O_SYNC` shows the cause and is no cure: it takes ten times as long on a fast disk.
 
+In run 51653445326 one login took 55 s: the machine had no answer for it until a
+`sync` of 57 s was over (`/proc/pressure/io`: `full avg10=96.52`).
+
 A write of `ubd` is done when it is in the page cache of the host. So the guest
 sees a fast disk, and its limit of dirty pages holds nothing back. The host
 collects up to its own limit, some GB. A flush of the guest is an `fdatasync()`
