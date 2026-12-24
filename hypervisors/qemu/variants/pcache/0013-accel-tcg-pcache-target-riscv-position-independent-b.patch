@@ -180,12 +180,12 @@ index 6ce0b63a5..9d62de0d3 100644
          pk.e.len = b->len;
          pk.e.glen = b->glen;
 diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
-index 4313864d2..943ec3ee6 100644
+index 5e28bbde5..eaa62d710 100644
 --- a/accel/tcg/tb-maint.c
 +++ b/accel/tcg/tb-maint.c
-@@ -896,12 +896,16 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
- {
-     CPUState *cpu;
+@@ -907,12 +907,16 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
+      */
+     RCU_READ_LOCK_GUARD();
  
 +#ifndef CONFIG_USER_ONLY
      if (tb_cflags(tb) & CF_PCREL) {

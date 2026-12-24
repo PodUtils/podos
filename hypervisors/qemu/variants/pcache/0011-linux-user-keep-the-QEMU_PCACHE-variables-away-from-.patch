@@ -105,10 +105,10 @@ index 01fd977bc..b962865fe 100644
          FILE *f = qemu_log_trylock();
          if (f) {
 diff --git a/linux-user/syscall.c b/linux-user/syscall.c
-index 24e872ea0..8e698496b 100644
+index cf41a11d7..58bb9aa4e 100644
 --- a/linux-user/syscall.c
 +++ b/linux-user/syscall.c
-@@ -8837,6 +8837,24 @@ static int open_net_route(CPUArchState *cpu_env, int fd)
+@@ -8856,6 +8856,24 @@ static int open_net_route(CPUArchState *cpu_env, int fd)
  }
  #endif
  
@@ -133,7 +133,7 @@ index 24e872ea0..8e698496b 100644
  static int maybe_do_fake_open(CPUArchState *cpu_env, int dirfd,
                                const char *fname, int flags, mode_t mode,
                                int openat2_resolve, bool safe)
-@@ -8855,6 +8873,7 @@ static int maybe_do_fake_open(CPUArchState *cpu_env, int dirfd,
+@@ -8874,6 +8892,7 @@ static int maybe_do_fake_open(CPUArchState *cpu_env, int dirfd,
          { "stat", open_self_stat, is_proc_myself },
          { "auxv", open_self_auxv, is_proc_myself },
          { "cmdline", open_self_cmdline, is_proc_myself },
@@ -141,7 +141,7 @@ index 24e872ea0..8e698496b 100644
  #if HOST_BIG_ENDIAN != TARGET_BIG_ENDIAN
          { "/proc/net/route", open_net_route, is_proc },
  #endif
-@@ -9118,9 +9137,31 @@ static int do_execv(CPUArchState *cpu_env, int dirfd,
+@@ -9137,9 +9156,31 @@ static int do_execv(CPUArchState *cpu_env, int dirfd,
          exe = real_exec_path;
      }
      tcg_pcache_flush();     /* the new image starts with an empty buffer */
