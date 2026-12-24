@@ -9,6 +9,10 @@ set -euo pipefail
 root="${1:?ROOT}" in="${2:?INPUTS}"
 [ "$(realpath "$root")" != / ] || { echo "hook.sh: ROOT is /" >&2; exit 64; }
 
+# On a host that refuses mknod and mounts, /dev/null is an ordinary file. What
+# a package writes there then comes back in each file that it makes from it.
+[ -c "$root/dev/null" ] || { echo "hook.sh: /dev/null in the root is no device: let the build mount, or use PODOS_MMDEBSTRAP_MODE=unshare" >&2; exit 1; }
+
 # The apt and dpkg options and the snapshot of the build stay outside.
 rm -f "${root:?}/etc/apt/apt.conf.d/99mmdebstrap" "${root:?}/etc/dpkg/dpkg.cfg.d/99mmdebstrap" "${root:?}/etc/apt/sources.list"
 mkdir -p "$root/tmp/podos"

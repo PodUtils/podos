@@ -21,6 +21,7 @@ licence of each file).
 | `0010-js-core-the-host-side-of-packs.patch` | podos | 0BSD (`js/core/pack.ts`), the licence of each other file | Boot with `createKernel({ packs: { packs: [module] } })`: `stats().packs.active` is 1. With `cpus: 2` it is 0, the error code is `abi`, and the guest runs as without the pack. |
 | `0011-base-initramfs-more-than-one-read-only-layer-under-the-root.patch` | podos: features of a system as files that a host attaches (each erofs with the label `kwlayer-NN`), and no installation in the guest. 0009 and 0010 are for the packs of kwemu | GPL-2.0-or-later | Attach two erofs images with the labels `kwlayer-10` and `kwlayer-20`: their files are in the root, and those of 20 hide those of 10. Start the same disk without one of them: safe mode, and the changes of the user stay |
 | `0012-base-initramfs-swap-on-zram-also-for-a-guest-with-much-memory.patch` | podos: a guest with 4 GiB or more had no swap with `kw.zram=50%` | GPL-2.0-or-later | Boot `unkernel64.wasm` with 6144 MiB and `kw.zram=50%`: `/proc/swaps` has three devices; without the patch none, and `/run/kw-overlay.msg` says "cannot swap on /dev/zram0" |
+| `0013-mktree.py-keep-the-extended-attributes-of-the-files.patch` | podos: an image with a list of boot files lost the file capabilities, so `podman` of Arch could not map the ids of a user | GPL-2.0-or-later | `images/web/kwroot.sh build` compares each file with attributes in the root with the image, and stops when one has none |
 | `0014-js-core-a-snapshot-with-no-copy-of-the-memory.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: a snapshot with `inPlace`, then a restore with `load` |
 | `0015-js-the-screen-in-a-snapshot-and-small-steps-of-the-wheel.patch` | podos, taken from `PodUtils/bunix` at `81d4437` (branch `try/desktop-next`; `main` has it without the wheel) | GPL-2.0-or-later | `smoke/sdk.mjs`: four quarters of a click give 120 small steps and one click. The screen in a snapshot needs a desktop: the tests of `PodUtils/bunix` have it |
 | `0016-js-core-a-hold-that-wakes.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: a line of input calls `onHeldIrq`, and the clock of the guest does not jump after `continue-still` |
@@ -32,11 +33,8 @@ The release has the SDK that fits the kernel: `unkernel-sdk.tar.gz` holds the
 sources of `js/` with the patches above. Node 24.20 or later runs them as they
 are (`import "./unkernel-sdk/js/node.ts"`, outside of `node_modules`).
 
-Move the SDK together with the kernel. An SDK from before the pin does not
-know each function of this kernel: at `f06079e9`, and in the npm package
-`unkernel` 0.3.0-261202, `wasm_sync_begin` and `wasm_sync_end` are missing. Such an
-SDK writes a warning at the start, and the kernel ends when the host asks for a
-sync. Raise `HOST_ABI` in `0018` when an
+Move the SDK together with the kernel: a start of a wrong pair is refused with one
+line. Raise `HOST_ABI` in `0018` when an
 import or a structure that both sides read changes.
 
 A kernel that is built with `KWEMU_PACK=1` (the default of patch 0009) imports
@@ -49,7 +47,7 @@ Dropped with the pin `0f20c071`:
 
 | Patch of the series on `f06079e9` | Why |
 | --- | --- |
-| `0007` (cache sizes of kwemu as build options) and `0008` (`kw.cache=build` at boot) | upstream has its own `kw.cache=MiB` (`cdfbc80`, `d5947d1`, `f14505e`): the caches start at 9 MiB per CPU and grow to 24 MiB when the guest compiles much code, and until then the guest uses the 15 MiB. `0008` took 18 MiB per CPU at boot. With 256 MiB, `MemAvailable` in the base shell is 236,324 KiB with the default, 236,596 KiB with `kw.cache=9`. `patches/linux/0013` takes `kw.cache=build` for the largest size, 24 MiB. The numbers are below. |
+| `0007` (cache sizes of kwemu as build options) and `0008` (`kw.cache=build` at boot) | upstream has its own `kw.cache=MiB` (`cdfbc80`, `d5947d1`, `f14505e`): the caches start at 9 MiB per CPU and grow to 24 MiB when the guest compiles much code, and until then the guest uses the 15 MiB. `0008` took 18 MiB per CPU at boot. With 256 MiB, `MemAvailable` in the base shell is 236,324 KiB with the default, 236,596 KiB with `kw.cache=9`. The word `build` is gone: `kw.cache=` takes a size from 9 to 24, and any other value gives one line and the default. A runner of builds needs no option: the numbers are below. |
 | `0010` (another URL for xwayland-satellite) | upstream pins a build that answers |
 | `0011` (busybox-static r32) | upstream pins r32 with the same SHA-256 |
 
@@ -83,7 +81,6 @@ before. Caches with their full size from the start change the sum by less than
 | `0010-park-wasm-drop-the-caches-before-the-wait-for-the-work.patch` | podos: a save of the machine failed after 2 s with `kworker/0:1:D did not park` | GPL-2.0 | In Chromium, with a second machine beside it: a cold boot, the work of the day, `guest suspend`, a snapshot. 4 of 23 failed without the patch |
 | `0011-park-wasm-a-claimed-CPU-sleeps-until-it-gets-a-kick.patch` | podos, found by the owner of the CPUs in `PodUtils/bunix`: a machine with several CPUs that a page keeps parked took about a fifth of a core | GPL-2.0 | Eight CPUs, a snapshot that the host holds open for 5 s: each worker thread wakes about 4000 times without the patch, some 20 times with it |
 | `0012-kwinput-small-steps-of-the-wheel.patch` | podos, for the desktop of `PodUtils/bunix`: a touchpad moves by parts of a click, and the tablet took only whole ones | GPL-2.0 | In the guest `evtest /dev/input/event2` lists REL_WHEEL_HI_RES and REL_HWHEEL_HI_RES; one click of the host in four parts gives one REL_WHEEL and 120 small steps, also after a save and a return. The open mask has bit 8 for a host that can send them |
-| `0013-wasm-kw.cache-build-is-the-largest-size.patch` | podos: the runner of podvm passes `kw.cache=build` | GPL-2.0-only | Boot with `kw.cache=build`: `/proc/cpuinfo` says `kw cache : 9 of 24 MiB`; without the patch the kernel prints `kw.cache: ignoring` (`smoke/smoke.sh` checks both) |
 
 ## fragments/podos.config
 

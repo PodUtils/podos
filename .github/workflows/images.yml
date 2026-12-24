@@ -138,6 +138,14 @@ jobs:
         with:
           name: gui-features
           path: gui-features
+      # The mirrors of Arch and Alpine delete a package when a newer one comes:
+      # the files of the locks, from the last good build.
+      - if: startsWith(matrix.image, 'arch') || startsWith(matrix.image, 'alpine')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images/dl
+          key: dl-${{ matrix.image }}-${{ hashFiles('images/systems/*/*.lock', 'images/systems/*/system.env') }}
+          restore-keys: dl-${{ matrix.image }}-
       - name: Build, check and smoke-test
         env:
           SELECTIONS: ${{ inputs.selections }}

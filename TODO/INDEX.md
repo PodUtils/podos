@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**108 entries: 18 open, 15 partial, 0 blocked, 75 done.**
+**111 entries: 19 open, 17 partial, 0 blocked, 75 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 7 | 0 | 29 | 36 |
-| P2 | 9 | 6 | 0 | 35 | 50 |
-| P3 | 9 | 2 | 0 | 11 | 22 |
-| **All** | 18 | 15 | 0 | 75 | 108 |
+| P2 | 8 | 8 | 0 | 35 | 51 |
+| P3 | 11 | 2 | 0 | 11 | 24 |
+| **All** | 19 | 17 | 0 | 75 | 111 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -140,11 +140,14 @@ There is no `XL`: split larger work into two entries.
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
-| [T-101](core.md) | P2 | S | M1 | feature | open | vm.yml can take the image of an earlier run |
+| [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |
 | [T-102](core.md) | P1 | S | M1 | defect | partial | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | open | uml-inproc: after a panic of the guest, the host process does not end |
-| [T-104](core.md) | P2 | S | M1 | defect | open | The link of a UML kernel uses the GNU ld of the host |
+| [T-104](core.md) | P2 | S | M1 | defect | partial | The link of a UML kernel uses the GNU ld of the host |
 | [T-105](core.md) | P1 | M | M1 | feature | partial | The unkernel bundle for a distribution with systemd |
 | [T-106](core.md) | P2 | S | M2 | feature | partial | Build each image in a container, for both architectures |
 | [T-107](core.md) | P1 | M | M2 | feature | partial | The image web: a stock systemd for a browser tab |
 | [T-108](core.md) | P1 | M | M3 | feature | partial | The golden snapshot and the system checks of the image web in each release |
+| [T-145](core.md) | P2 | M | M2 | feature | open | The disk of a UML kernel does not see that its file grew |
+| [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
+| [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |

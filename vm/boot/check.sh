@@ -6,16 +6,22 @@
 #   vm/boot/check.sh KERNEL PASST IMAGE.ext4.zst WORKDIR
 #
 # The kernel and passt run as ordinary processes: with root, as uid 1000
-# and with no capability. The checks (vm/boot/guest.sh, in the guest):
-# systemd has no failed unit, the name and the keys of the seed, the
-# network by name and by number, the fence, Docker and Podman with an image
-# made in the guest, the capabilities of files. Then a reboot (the state
-# stays, the exit code says reboot), a file system check on the host, and a
-# power-off.
+# and with no capability. The lives of the machine:
+#   1  a disk that the host made longer, a seed with each file (vm/SEED.md),
+#      and the checks of vm/boot/guest.sh in the guest. Then a reboot
+#   2  the state stays, what the owner of the machine changed stays, a proxy
+#      in the seed. The machine fills its disk and powers off
+#   3  the host makes the disk longer: there is room again. No proxy any more
+# Then a file system check on the host.
 # Variables: VM_MEM (default 3G), VM_CPUS (default: at most 4), VM_OFFLINE=1
 # (no check that needs the internet), VM_WORDS (more words for the kernel),
 # VM_SKIP (names of checks, with commas), VM_REBOOT_EXITS=1 (the kernel ends
-# at a reboot with the code 10, as uml-inproc does: check that too).
+# at a reboot with the code 10, as uml-inproc does; without it, the kernel
+# starts again in place, and with the word noreboot it ends), VM_INCUS=1
+# (Incus beside Docker, vm/boot/guest-incus.sh: needs the internet),
+# VM_IPV6="OPEN CLOSED" (two IPv6 addresses of this host, a global one and one
+# of fc00::/7: life 3 has IPv6, reaches a server at the first one, and --fence
+# keeps it from the second one).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 # shellcheck disable=SC1091,SC2034,SC2154 # machine.sh gives and takes variables.
 set -euo pipefail
@@ -23,14 +29,37 @@ set -euo pipefail
 kernel=$(realpath "$1") passt=$(realpath "$2") image=$(realpath "$3")
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$4" && w="$(realpath "$4")/vm-check"
+export PATH="$PATH:/usr/sbin:/sbin"
 . "$here/machine.sh"
 machine vm-check
+words=${VM_WORDS:-}
 log "unpack $(basename "$image")"
 zstd -dcq --long=27 "$image" | dd of="$w/disk" bs=1M conv=sparse iflag=fullblock status=none
 own "$w/disk"
+# longer MIB: the host makes the disk longer, and does nothing else.
+longer() { truncate -s "+$1M" "$w/disk"; }
+longer 1024
+
 # A server of the host that the guest must not reach.
 python3 -I -m http.server --bind 127.0.0.1 --directory "$w/seed" $((port + 200)) >"$w/http.log" 2>&1 &
 pids+=("$!")
+
+# The rest of the seed: two keys that the machine takes one time, a CA, a file
+# that is no CA, and IPv6.
+mkdir "$w/seed/once" "$w/seed/ca"
+for k in once gone; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$w/key-$k"; done
+cat "$w/key-once.pub" "$w/key-gone.pub" >"$w/seed/once/authorized_keys"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=podos vm check CA" \
+	-addext basicConstraints=critical,CA:TRUE -keyout "$w/ca.key" -out "$w/seed/ca/check.crt" 2>/dev/null
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=no CA" \
+	-addext basicConstraints=critical,CA:FALSE -keyout "$w/bad.key" -out "$w/seed/ca/bad.crt" 2>/dev/null
+echo "2001:db8:127::2/64 fe80::1" >"$w/seed/ipv6"
+echo 2 >"$w/seed/version"
+own "$w/seed"
+
+# has KEY: does this key open the machine?
+has() { ssh -F none -q -i "$1" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 true; }
+pass() { log "pass: $*"; }
 
 # stop WORD CODE: the guest ends with WORD; the kernel must exit with CODE.
 stop() {
@@ -44,22 +73,87 @@ stop() {
 	log "$1: exit $rc after $((SECONDS - t)) s"
 }
 
+# again: a kernel that starts again in place, with the same passt.
+again() {
+	local id t=$SECONDS
+	id=$(g cat /proc/sys/kernel/random/boot_id)
+	g systemctl reboot 2>/dev/null || true
+	until [ "$(cat "$w/seed/rw/end" 2>/dev/null)" = reboot ]; do [ $((SECONDS - t)) -lt 120 ] || die "reboot: no word in 120 s"; sleep 0.2; done
+	login
+	[ -d "/proc/$net" ] && [ "$(g cat /proc/sys/kernel/random/boot_id)" != "$id" ] || die "reboot in place"
+	pass "reboot in place: the same kernel process and passt, and the network is there"
+}
+
 log "kernel $(basename "$kernel"), mem=${VM_MEM:-3G}, $cpus CPUs"
+# A word of the command line wins over the sysctl file of the image.
+VM_WORDS="$words sysctl.vm.dirty_background_bytes=41943040"
 start
+sed "s/^/[127.0.0.1]:$port /" "$w/seed/rw/ssh-host-keys" >"$w/known"
+ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$w/known" root@127.0.0.1 true || die "rw/ssh-host-keys: SSH does not take them"
+[ "$(cat "$w/seed/rw/version")" = 2 ] || die "rw/version"
+[ "$(wc -l <"$w/seed/rw/problems")" = 1 ] && grep -q '^ca/bad.crt: ' "$w/seed/rw/problems" || die "rw/problems: $(cat "$w/seed/rw/problems")"
+has "$w/key-once" && has "$w/key-gone" || die "the keys of once/"
+pass "the seed: host keys, version, problems, once"
 g "VM_OFFLINE=${VM_OFFLINE:-} VM_SKIP='${VM_SKIP:-}' HOST_PORT=$((port + 200)) bash -s" <"$here/guest.sh" || die "a check in the guest"
 VM_USER=agent g 'sudo -n true && docker ps >/dev/null && echo "vm check: pass: agent: sudo and docker"' || die "agent: sudo or docker"
-g 'echo kept >/root/kept; sync'
+VM_USER=agent g '[ "$NODE_EXTRA_CA_CERTS" = /etc/ssl/certs/ca-certificates.crt ] && [ -z "${https_proxy:-}" ]' || die "agent: the variables of the CA"
+if [ -n "${VM_INCUS:-}" ]; then g "VM_SKIP='${VM_SKIP:-}' bash -s" <"$here/guest-incus.sh" || die "Incus beside Docker"; fi
+# An address on the tailnet that comes after the machine has looked for it.
+[ ! -e "$w/seed/rw/tailnet-ip" ] || die "rw/tailnet-ip without a tailnet"
+g 'ip addr add 100.64.0.9/32 dev tailscale0'
+for _ in $(seq 60); do [ "$(cat "$w/seed/rw/tailnet-ip" 2>/dev/null)" != 100.64.0.9 ] || break; sleep 0.5; done
+[ "$(cat "$w/seed/rw/tailnet-ip" 2>/dev/null)" = 100.64.0.9 ] || die "rw/tailnet-ip: a late address does not come"
+g 'ip addr del 100.64.0.9/32 dev tailscale0'
+pass "rw/tailnet-ip: also an address that comes late"
+# The owner of the machine takes a key out.
+g 'echo kept >/root/kept; sed -i "/ gone\$/d" /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys; sync'
 if grep -q GET "$w/http.log"; then die "the guest reached a server of the host"; fi
-# UML without the in-process mode starts again by itself: then 0 is the end.
+
 if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then
 	stop reboot 10
-	# This life has no GLIBC_TUNABLES: people start the kernel without it too.
-	VM_ENV="" start
-	g 'grep -qx kept /root/kept && [ "$(hostname)" = vm-check ]' || die "the state after a reboot"
-	log "pass: reboot: the state stays"
+else
+	again
+	stop poweroff 0
 fi
+
+rm "$w/seed/hostname" && echo vm-second >"$w/seed/once/hostname"
+printf '%s\n' https_proxy=http://proxy.invalid:3128 http_proxy=http://proxy.invalid:3128 no_proxy=localhost,127.0.0.1 'https_proxy=$(id)' >"$w/seed/proxy"
+own "$w/seed"
+# This life has no GLIBC_TUNABLES: people start the kernel without it too.
+VM_WORDS="$words$([ "${VM_REBOOT_EXITS:-}" = 1 ] || echo " noreboot")"
+VM_ENV="" start
+g 'grep -qx kept /root/kept && [ "$(hostname)" = vm-second ]' || die "the state after a reboot"
+pass "reboot: the state stays"
+has "$w/key-once" && ! has "$w/key-gone" || die "once/: a key that the owner has taken out is there again"
+grep -q '^proxy: ' "$w/seed/rw/problems" || die "proxy: a wrong line is no problem"
+g '[ "$https_proxy$HTTPS_PROXY" = http://proxy.invalid:3128http://proxy.invalid:3128 ] && [ "$no_proxy" = localhost,127.0.0.1 ] &&
+	docker info --format "{{.HTTPSProxy}}" | grep -qx http://proxy.invalid:3128 &&
+	apt-config dump Acquire::https::Proxy | grep -q proxy.invalid && ! grep -rq "(id)" /etc/environment /run/podos-vm' || die "the proxy of the seed"
+pass "the proxy of the seed: logins, Docker, apt"
+g 'hostname vm-owner && echo vm-owner >/etc/hostname; fallocate -l "$(df -B1 --output=avail / | tail -n 1)" /root/full; dd if=/dev/zero of=/root/rest bs=64k 2>/dev/null; sync
+	[ "$(df -k --output=avail / | tail -n 1)" -lt 100 ]' || die "the disk is not full"
+if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 0; fi
+
+longer 1024
+rm "$w/seed/proxy"
+VM_WORDS=$words
+if [ -n "${VM_IPV6:-}" ]; then
+	VM_PASST="-a 2001:db8:127::2 -g fe80::1"
+	for a in $VM_IPV6; do python3 -I -m http.server --bind "$a" --directory "$w/run" $((port + 201)) >>"$w/http6.log" 2>&1 & pids+=("$!"); done
+fi
+start
+if [ -n "${VM_IPV6:-}" ]; then
+	g "curl -fsS -m 20 -o /dev/null 'http://[${VM_IPV6% *}]:$((port + 201))/' && ! curl -fsS -m 5 -o /dev/null 'http://[${VM_IPV6#* }]:$((port + 201))/' 2>/dev/null" ||
+		die "IPv6: $(g 'ip -6 addr show dev eth0; ip -6 route') $(cat "$w/http6.log")"
+	[ "$(grep -c GET "$w/http6.log")" = 1 ] || die "IPv6: the guest reached a server behind the fence"
+	pass "IPv6: a global address answers, a private one is closed"
+fi
+g '[ "$(df -m --output=avail / | tail -n 1)" -gt 700 ] && dd if=/dev/zero of=/root/more bs=1M count=100 status=none && systemctl is-system-running --wait' || die "a full disk that grows: $(g 'df -m /; systemctl --failed')"
+pass "a full disk that grows has room"
+g '[ "$(hostname)" = vm-owner ] && [ -z "${https_proxy:-}" ] && ! grep -rqs proxy.invalid /etc/environment /etc/apt/apt.conf.d /run/podos-vm' || die "the name of the owner, or a proxy that is no longer in the seed"
+pass "the name that the owner gave stays; the proxy is gone with its file"
 stop poweroff 0
-PATH="$PATH:/usr/sbin:/sbin" e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
+e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
 if grep -aE 'BUG:|Kernel panic|Oops|WARNING: CPU|segfault at' "$w/console" | head -n 5 | grep .; then die "a fault in the kernel log"; fi
 log "pass"
 rm -rf "${w:?}"

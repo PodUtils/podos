@@ -53,7 +53,7 @@ case $name in *[!a-z0-9]*) die "KWROOT_NAME $name: letters and digits only" 64 ;
 # those for js/core, which `record` boots the bundle with.
 sources() {
 	local p u="$repo/kernels/unkernel/patches/unkernel" want list
-	mapfile -t list < <(grep -lE '^\+\+\+ b/(guest/lib/image\.sh|kernel/tools/env\.sh|js/core/)' "$u"/*.patch)
+	mapfile -t list < <(grep -lE '^\+\+\+ b/(guest/lib/image\.sh|guest/tools/|kernel/tools/env\.sh|js/core/)' "$u"/*.patch)
 	[ "${#list[@]}" -gt 0 ] || die "no patches for the image tools in $u"
 	want="$UNKERNEL_COMMIT $(cat "${list[@]}" | sha256sum | cut -c1-16)"
 	[ "$(cat "$src/.podos" 2>/dev/null)" != "$want" ] || return 0
@@ -165,6 +165,13 @@ tmp="$KW_DISTRO_OUT/$name.erofs.tmp"
 distro_erofs "$name" "$KW_DISTRO_OUT/$name.tar" "$uuid" "$SOURCE_DATE_EPOCH" "$bin"
 distro_hint "$tmp" "$name" "$id" "$bin" "$KW_DISTRO_OUT/$name.boot" "$mzblocks" "$KW_DISTRO_OUT/$name.warm"
 "$bin/fsck.erofs" "$tmp" >/dev/null || die "the erofs image is broken"
+# The file capabilities and the other extended attributes of the root are in the
+# image: a file without its own would only fail in the hands of a user.
+while read -r f; do
+	"$bin/dump.erofs" --path="$f" "$tmp" | grep -q 'Xattr size: [1-9]' || die "$f has lost its extended attributes"
+done < <(python3 -I -c 'import sys, tarfile
+for m in tarfile.open(sys.argv[1]):
+    if m.isreg() and any(k.startswith("SCHILY.xattr.") for k in m.pax_headers): print(m.name.removeprefix("."))' "$tar")
 if [ "$mode" = record ]; then
 	{
 		echo "# SPDX-License-Identifier: 0BSD"
