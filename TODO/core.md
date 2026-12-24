@@ -8096,3 +8096,227 @@ write to `rw/` of the seed (`vm/SEED.md`).
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
 ```
+
+# T-150: A fork that the host refuses leaves a freed MM in the list of the UML kernel
+
+**Source:** The review of PR #71, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`init_new_context()` puts the new MM into `mm_list` and then starts its stub. When
+that fails, the caller frees the MM, and the list keeps the pointer. A limit of
+processes of the host (`ulimit -u`, `pids.max`) is enough. Linux 7.3.7 and 7.4 have
+this fault, and so has each UML kernel with a stub that podos released.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (runs 51505375855 and 51509943394): with 60
+tasks for the kernel, `forklimit 5` (`kernels/linux/boot/umlthreads.c`) hangs
+`uml-smp` of `podos-20261216-ad0aa94` after "clone failed, errno = 11". With the
+patch the guest gets 5 refusals, and the next fork works.
+
+## Approach
+
+`linux-7.4/0060`: take the MM out of the list when its stub does not start. The
+same failure leaked a page of the kernel process each time.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'few-tasks: pass'
+```
+
+# T-151: The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75)
+
+**Source:** GitHub #72, #73, #74, #75 and PR #71
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+PR #71 has a target `uml-gpu` with eleven patches: a gVisor host, devices of the
+host, the threads of a guest program side by side, page cache that goes back to
+the host, the data of a seccomp trap, `/proc/cpuinfo` and `hostfs_owner=`.
+Consumers want these in the usual kernels, not in one more target.
+
+## Premise
+
+A review found faults in the form of the PR. Shown on a runner or on a test
+machine (runs 51505375855 and 51526265773): in ptrace mode one busy program takes
+the CPU for ever; with `ulimit -n 512` the guest does not start; when the host
+refuses a mapping while a program gets its second host thread, programs end by a
+signal; when the stub dies at that moment, a CPU hangs; when the host has no room
+for a queued signal, a busy thread is never stopped again. Found by reading only: a
+mark that stays set after a refusal at the third thread, and a walk of page tables
+with no lock.
+
+## Approach
+
+`linux-7.4/0061` to `0071`, and `0072` for ptrace mode, in `uml`, `uml-smp` and
+`uml-smp-bbr3`. There is no target `uml-gpu`. `hostfs_owner=` is part of the hostfs
+work. The larger fault-around window of the PR (1 MiB) is not taken: it makes up to
+256 mappings of the host for one fault, and nobody has measured it on plain Linux.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all && kernels/linux/build.sh uml all
+gh workflow run kernels.yml -f targets="uml uml-smp uml-smp-bbr3"    # the job gvisor, too
+```
+
+# T-152: gVisor maps a sealed table into each stub, and no UML kernel starts there
+
+**Source:** The gVisor test of PR #71, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+gVisor (systrap) rewrites the system call instructions of a program into jumps
+through a table, and maps the table between 0x60000 and 0x70000 of the program.
+Since 2026-10-06 (gVisor commit c89b5d137) the table is sealed. The first `munmap()`
+of a new stub, which clears its address space, fails with EPERM, and the guest ends
+at its first program. The fault data of GitHub #72 is a second fault, behind this
+one.
+
+## Premise
+
+Measured with runsc release-20261221.0 on a GitHub runner (run 51505375855): `uml`
+and `uml-smp` of `podos-20261216-ad0aa94` and the kernel of PR #71 all end with
+"Attempted to kill init! exitcode=0x0000000b". Read in the source of gVisor: a
+program that sets its GS base is left alone.
+
+## Approach
+
+`linux-7.4/0073`: the first call of a stub sets its GS base to 0. The job `gvisor`
+of `kernels.yml` runs the kernels in a pinned runsc, and in the newest one, which may
+fail: the cure depends on a rule of gVisor.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml-smp linux /tmp/w zig passt-linux-amd64 ubuntu-vm-amd64.ext4.zst
+```
+
+# T-153: A GPU of the host in the guest with no step by hand (GitHub #72)
+
+**Source:** GitHub #72 and PR #71; the work on `linux-7.4/0068`, 2026-12-24
+**Category:** feature
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`uml-smp` gives the guest an NVIDIA GPU of the host (`hostdev=`,
+`linux-7.4/0068`). A person still has to copy the driver files into the guest,
+install the container toolkit and write the CDI file. The present form of the
+patch has not run on a GPU: it is a rework of the patches 0203, 0204, 0206 and
+0209 of PR #71, which ran on a Tesla T4 and an L4.
+
+## Premise
+
+Read: a program in the guest needs the user-space files of the driver in the
+version of the kernel module of the host, so an image cannot hold them.
+Not measured: the present form on a GPU.
+
+## Approach
+
+1. Run `vm/gpu/check.sh` on a machine with a T4, on plain Linux and in a gVisor
+   sandbox: one to two hours, no person in it.
+2. Put the NVIDIA container toolkit into the disk as pinned packages
+   (`vm/image/packages.list`), not configured.
+3. A unit in the disk: when the seed has the directory `driver`, put it in
+   place, run `ldconfig`, write the CDI file and restart Docker. It does so
+   again when the file `version` changes.
+4. The files of `vm/gpu/` go into the vm release, for the launcher of a consumer.
+
+## Prove
+
+```sh
+vm/gpu/check.sh uml-smp-linux passt-linux-amd64 ubuntu-vm-amd64.ext4.zst /tmp/gpu 60 | tail -n 1    # PASS
+```
+
+# T-154: uml-smp: a program that had threads gives no stub back to the pool
+
+**Source:** The review of PR #71 (patch 0204), 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The stub pool (`linux-7.4/0020`) takes the stub of a program that ends, so that
+the next fork needs no `clone()` and `execveat()` of the host. A stub with more
+than one host thread (`linux-7.4/0067`) does not go to the pool. A program with
+threads that starts and ends often (a compiler with threads, a Go tool) pays for
+a new stub each time.
+
+## Premise
+
+Read in `stub_pool_put()`. Not measured: how much of the time of a real build
+this is.
+
+## Approach
+
+1. Measure a build of a Go module and one of a Rust crate, and count the stubs
+   that the pool refuses.
+2. When it is more than 2 % of the time: end the further threads when the MM ends
+   (a stub call `exit()` for each slot but the first), and pool the stub.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep fork_4t /tmp/w/uml-smp/bench.txt
+```
+
+# T-155: hostdev=: an ioctl() that waits takes a CPU of the guest
+
+**Source:** The review of PR #71 (patch 0203), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The stub makes the `ioctl()` of a host device with all its signals blocked, and
+the thread of the UML CPU sleeps until it is done. An `ioctl()` that waits for
+something (`KVM_RUN`, a read of an event) holds that CPU, a signal does not end
+it, and each TLB flush of the program spins until it ends. A file descriptor
+that an `ioctl()` makes stays in the stub, under a number that the guest does not
+have. `kernels/README.md` says so.
+
+## Premise
+
+Read in `linux-7.4/0068`. A GPU has no such call in normal work: the CUDA tests
+of PR #71 did not meet one.
+
+## Approach
+
+1. Let the kick signal through while the stub makes the call, and give
+   `-EINTR` to the guest when a signal waits for it.
+2. Take a new file descriptor of the stub over its socket into a file of the
+   guest, for a list of calls that make one.
+
+## Prove
+
+```sh
+# a device whose ioctl() waits: kill -9 of the guest program ends it within 1 s
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev: pass'
+```

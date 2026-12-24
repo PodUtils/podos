@@ -107,6 +107,13 @@ mode_checks() {
 	mode_boot stubkill 120 "" "$on" "reap 60 threads 600 8" "threads 3 4"
 	wait
 	host_free "$on"
+	# A fork that the host refuses (T-150): the limit counts the tasks of the
+	# user, and root has none.
+	if [ "$(id -u)" = 0 ]; then
+		echo "boot check $target: few-tasks: skipped: root has no limit of tasks"
+	else
+		mode_boot few-tasks 120 "prlimit --nproc=$(($(ps -L --no-headers -u "$(id -u)" | wc -l) + 60))" "$on" "forklimit 5" "threads 3 4"
+	fi
 	[ "$target" != uml ] || return 0
 	mode_boot one-cpu 90 "" "seccomp=on ncpus=1" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
 	# The stub has no FD above 3 without hostdev= (a host with ulimit -n 256).
