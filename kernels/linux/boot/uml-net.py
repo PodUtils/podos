@@ -7,7 +7,9 @@
 #
 # bess: listen on the Unix SOCK_SEQPACKET socket SOCKET (one Ethernet
 # frame per message, the bess transport of the vector driver), answer
-# ARP requests and ICMP echo requests for ADDR, and stop after SECONDS.
+# ARP requests and ICMP echo requests for ADDR, and stop after SECONDS. A
+# guest that closes the socket (its interface goes down) can connect again.
+# An echo request with the id 0x5442 gets 400 replies (vecnet.c).
 # It is a minimal peer for a check, not a network stack: for a real
 # network give the guest slirp4netns --target-type=bess (kernels/README.md).
 # tap: make the tap IFNAME in the current network namespace (root or
@@ -57,6 +59,12 @@ def answer(f, ip):
     return f[6:12] + MAC + b"\x08\x00" + bytes(hdr) + bytes(icmp)
 
 
+def burst(r):
+    """If r is an echo reply with the id 0x5442."""
+    icmp = 14 + (r[14] & 15) * 4
+    return r[12:14] == b"\x08\x00" and r[icmp + 4 : icmp + 6] == b"\x54\x42"
+
+
 def bess(path, addr, seconds):
     ip = socket.inet_aton(addr)
     end = time.monotonic() + seconds
@@ -66,20 +74,27 @@ def bess(path, addr, seconds):
     srv.bind(path)
     srv.listen(1)
     srv.settimeout(seconds)
-    conn, _ = srv.accept()
+    conn = None
     replies = 0
     while time.monotonic() < end:
-        conn.settimeout(max(0.1, end - time.monotonic()))
+        left = max(0.1, end - time.monotonic())
         try:
+            if conn is None:
+                srv.settimeout(left)
+                conn, _ = srv.accept()
+            conn.settimeout(left)
             f = conn.recv(65536)
+            if not f:
+                raise ConnectionResetError
+            r = answer(f, ip)
+            for _ in range(0 if not r else 400 if burst(r) else 1):
+                conn.send(r)
+                replies += 1
         except socket.timeout:
             break
-        if not f:
-            break
-        r = answer(f, ip)
-        if r:
-            conn.send(r)
-            replies += 1
+        except (ConnectionResetError, BrokenPipeError):
+            conn.close()
+            conn = None
     print("uml-net: bess: %d replies" % replies, file=sys.stderr)
 
 

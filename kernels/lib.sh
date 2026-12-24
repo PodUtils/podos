@@ -218,7 +218,7 @@ ensure_pahole() {
 		rm -rf "$p" "$p.tmp" && mkdir -p "$p.tmp/src" "$p.tmp/bin"
 		tar -xJf "$f" -C "$p.tmp/src" --strip-components=1
 		for f in "$kernels_dir"/patches/pahole/*.patch; do
-			patch -d "$p.tmp/src" -p1 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
+			patch -d "$p.tmp/src" -p1 -F0 --forward --quiet <"$f" || die "patch does not apply: ${f##*/}"
 		done
 		b="$p.tmp/build"
 		if ! cmake -S "$p.tmp/src" -B "$b" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \

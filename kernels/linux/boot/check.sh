@@ -120,16 +120,17 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/refill.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/refill.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
 uml*)
-	# The checks of a UML guest (init.c, /checks). The reboot comes first.
+	# The checks of a UML guest (init.c, /checks). The reboot comes first,
+	# with vec0 up: it must come up in the next boot too (patch 0011).
 	mkdir -p "$dir/reboot"
-	echo "reboot /reboot" >"$dir/root/checks"	# a share, as /freerep below
+	printf '%s\n' "net vec0 10.53.0.2/24 10.53.0.1" "reboot /reboot" >"$dir/root/checks"	# a share, as /freerep below
 	printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" \
-		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" \
+		"fs hostfs" "vecnet vec0 10.53.0.1" "cpu 300" \
 		"file /sys/module/zswap/parameters/enabled Y" \
 		"file /sys/module/zswap/parameters/compressor zstd" \
 		"file /sys/module/zswap/parameters/shrinker_enabled Y" \
@@ -161,7 +162,7 @@ uml*)
 	# host (patch 0043; sigbus.c).
 	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
 	# nxjump.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
+	printf '%s\n' "vdso" "hostvdso 1" "forksig 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -219,6 +220,8 @@ uml*)
 		fi
 	done
 	if [ "${#ns[@]}" -gt 0 ]; then
+		# Up before the reboot too: a tap that stays open is busy after it.
+		sed -i '/^reboot /{h;s/.*/net vec1 10.53.1.2\/24 10.53.1.1/;p;g}' "$dir/root/checks"
 		echo "net vec1 10.53.1.2/24 10.53.1.1" >>"$dir/root/checks"
 	elif [ "${UML_TAP:-}" = require ]; then
 		echo "check.sh: UML_TAP=require, but no network namespace with a tap (unshare -n, unshare -rn)" >&2; exit 1
@@ -291,6 +294,7 @@ fi
 . "$here/umlstubs.sh"
 . "$here/cover.sh"
 . "$here/umlsig.sh"
+. "$here/umlnet.sh"
 
 echo "boot check $target: ${qemu[*]:-} $image"
 set +e
@@ -379,6 +383,12 @@ if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/conso
 	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
 	exit 1
 fi
+# A poll of the vector driver that used its whole budget is not complete
+# (patch 0011; the burst of vecnet.c).
+if [ -n "$mode_line" ] && grep -aq 'Budget exhausted after napi rescheduled' "$dir/console.log"; then
+	echo "boot check $target: fail: the vector driver completes a poll that used its whole budget" >&2
+	exit 1
+fi
 # The self test of patch 0051: a wrong fixup panics, no line means no test.
 if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
 	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
@@ -452,6 +462,7 @@ if [ "${target%%-*}" = uml ]; then
 	if [ -z "${UML_EXTRA:-}" ]; then
 		noperso_boots 6
 		w=(); [ "$target" = uml ] || w=(ncpus=2 seccomp=on)
+		same_src_boots "${w[@]}"
 		blocked_boot "${w[@]}"
 		power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
 	fi

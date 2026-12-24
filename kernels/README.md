@@ -593,12 +593,13 @@ were found in the move to Linux 7.4:
 never ran guest code (a failed `execve()`) loses its start stack too before
 the next process gets it (`badexec` in `noperso_boots`).
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: the stub moves its host
-vDSO above the guest addresses when the host put it lower. A host with a new
-kernel (seen: Linux 7.0) that refuses `personality()` does that for about
-half of the processes, and the clock of these processes was a system call.
-The kernel log says `UML: a stub moved its host vDSO above the guest
-addresses`, and the boot check requires that line on such a host.
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: on a host that refuses
+`personality()`, each stub moves its host vDSO to one address above the guest
+addresses. Before, a host with a new kernel (seen: Linux 7.0) put it lower for
+about half of the processes, and their clock was a system call. And a guest
+process that was forked in a signal handler while its parent read the clock
+died (T-112). The kernel log says `UML: a stub moved its host vDSO above the
+guest addresses`, and the boot check requires that line.
 
 `0056` (`uml-smp`, `uml-smp-bbr3`) and `0058` (`uml`) repair the idle sleep
 (T-111). The end of a disk request or a network packet that came just before
@@ -826,6 +827,19 @@ down` and `up` the TX coalesce timer stayed off, `vector_legacy_rx()`
 freed a packet with a bad header two times and read an IPv4 header of
 `gre` and `l2tpv3` as data, and `ethtool -S` on an interface that is down
 took a lock in freed memory.
+
+It also keeps the network of a `bess` interface over a down and up and over a
+reboot of the guest. Two guests cannot have the same `src=`: the kernel log of
+the second one says `bess open: src=... is in use by another process`. With an
+older kernel:
+
+| Kernel | `src=` given | no `src=` |
+| --- | --- | --- |
+| `uml`, `uml-smp` | no network after a down and up, or a reboot | no network after a reboot, when the peer serves one connection at a time |
+| `uml-inproc` (it ends at a reboot, with exit code 10) | no network after a down and up, or at the next start | not affected |
+
+Remove the `src=` file on the host before a start of such a kernel, or give no
+`src=`.
 
 A `bess` peer that gives the guest a network: `slirp4netns` with
 `--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It
