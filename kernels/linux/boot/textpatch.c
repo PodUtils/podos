@@ -6,7 +6,8 @@
 //
 // Each case writes a small ELF file of its own from the code below, maps it
 // as a loader does, and runs its system call until the kernel has rewritten
-// it (it waits until a site has trapped some times). Then the same process and a new one enter the code in each other way.
+// it (it waits until a site has trapped some times). Then the same process and
+// a new one enter the code in each other way.
 // Each file exists as ET_DYN, whose stubs lie in unused bytes of its text, and
 // as ET_EXEC, whose stubs lie in the kernel.
 //
@@ -24,6 +25,7 @@
 //   replaced  the file gets other contents while it is mapped
 //   debugger  breakpoints on each instruction around a rewritten syscall
 //   step      a debugger steps through a rewritten syscall
+// More cases, with what they check, are in textpatch2.c.
 #define _GNU_SOURCE
 int textpatch_check(const char *line);
 #ifndef __x86_64__
@@ -33,33 +35,7 @@ int textpatch_check(const char *line)	// the target is x86_64 only
 	return 1;
 }
 #else
-#include <elf.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <pthread.h>
-#include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <sys/mount.h>
-#include <sys/ptrace.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/time.h>
-#include <sys/user.h>
-#include <sys/wait.h>
-#include <ucontext.h>
-#include <unistd.h>
-
-#define PG 4096L
-#define ARM 40		// calls after which the kernel has rewritten a site
-#define FIXED 0x20000000L	// where the ET_EXEC files lie
-// Real code with no unused bytes, longer than any window of the kernel.
-#define FILL ".rept 300\n add $0x11223344, %ecx\n .endr\n ret\n"
-#define CODE(n, text) __asm__(".pushsection .rodata\n .balign 16\n .globl c_" #n ", e_" #n "\nc_" #n ":\n" text "e_" #n ":\n .popsection\n"); \
-	extern const char c_##n[], e_##n[]
-#define L(x) ".globl " #x "\n" #x ":\n"
+#include "textpatch.h"
 
 CODE(restorer, FILL L(r_site) " mov $15, %rax\n syscall\n" L(r_victim) " sub $8, %rsp\n mov %edi, %eax\n add $8, %rsp\n ret\n" FILL);
 // enter: site(edi) is gettid() + 5 + edi. The other ways in have the same end.
@@ -84,18 +60,12 @@ CODE(other, FILL " xor %edx, %edx\n mov $186, %edx\n mov %edx, %eax\n syscall\n 
 extern const char r_site[], r_victim[], f_site[], f_x[], f_mid[], f_sys[], f_after[], f_after2[], p_after[], p_after2[], p_ptr[],
 	p_ret[], p_sys[], p_mid[], p_x[], n_site[], n_victim[], l_site[], i_site[], j_site[];
 
-typedef long (*fn)(long, long);
-static struct { const char *name; char path[64]; const char *code; long len, file; int fixed; } f;
-static char *text;	// where the code of the file is mapped
-static int bad;
-#define AT(sym) ((fn)(text + ((sym) - f.code)))
-#define WANT(what, got, want) do { long g_ = (got), w_ = (want); if (g_ != w_) { bad = 1; \
-	printf("podos-boot: textpatch: %s-%s: %s gives %ld, not %ld\n", f.name, f.fixed ? "exec" : "dyn", what, g_, w_); fflush(stdout); } } while (0)
-
-static long tid(void) { return syscall(SYS_gettid); }
+struct tp_file f;
+char *text;
+int bad;
 
 // The file: a page with the ELF header, then the code. The rest of its last page is what the kernel uses for stubs.
-static int make(const char *name, const char *code, const char *end, int fixed)
+int make(const char *name, const char *code, const char *end, int fixed)
 {
 	static char page[PG];
 	Elf64_Ehdr *e = (void *)page;
@@ -119,7 +89,7 @@ static int make(const char *name, const char *code, const char *end, int fixed)
 	return close(fd);
 }
 
-static char *view(int prot, int flags, char *at)
+char *view(int prot, int flags, char *at)
 {
 	int fd = open(f.path, (flags & MAP_SHARED) && (prot & PROT_WRITE) ? O_RDWR : O_RDONLY);
 	char *p = mmap(at, f.len, prot, flags | (at ? MAP_FIXED : 0), fd, PG);
@@ -128,7 +98,7 @@ static char *view(int prot, int flags, char *at)
 	return p == MAP_FAILED ? NULL : p;
 }
 
-static void load(void)
+void load(void)
 {
 	text = view(PROT_READ | PROT_EXEC, MAP_PRIVATE, f.fixed ? (char *)FIXED + PG : NULL);
 	if (!text)
@@ -136,7 +106,7 @@ static void load(void)
 }
 
 // Run part in a process of its own. A signal or 10 s end it: a fault.
-static void child(void (*part)(void))
+void child(void (*part)(void))
 {
 	pid_t k;
 	int st = 0;
@@ -369,7 +339,8 @@ static void probe_replaced(void)
 	WANT("the contents of one of the two files", r == 8 || r == 9, 1);
 }
 
-static pid_t tracee(void)	// a child that stops, calls the site and ends with 0 when the result is right
+static long right(void) { return AT(f_site)(3, 0) == tid() + 8; }
+pid_t tracee(long (*run)(void))	// a child that stops, runs this and ends with 0 when it says yes
 {
 	pid_t k = fork();
 
@@ -377,7 +348,7 @@ static pid_t tracee(void)	// a child that stops, calls the site and ends with 0 
 		alarm(10);
 		ptrace(PTRACE_TRACEME, 0, 0, 0);
 		raise(SIGSTOP);
-		_exit(AT(f_site)(3, 0) != tid() + 8);
+		_exit(!run());
 	}
 	waitpid(k, NULL, 0);
 	return k;
@@ -391,7 +362,7 @@ static void probe_debugger(void)
 	pid_t k;
 
 	arm_site();
-	k = tracee();
+	k = tracee(right);
 	for (int i = 0; i < 4; i++) {
 		at = (long)AT(stops[i]);
 		old = ptrace(PTRACE_PEEKTEXT, k, at, 0);
@@ -421,7 +392,7 @@ static void probe_step(void)	// each step ends at the next instruction of the fi
 	pid_t k;
 
 	arm_site();
-	k = tracee();
+	k = tracee(right);
 	while (steps++ < 20000 && !ptrace(PTRACE_SINGLESTEP, k, 0, 0) && waitpid(k, &st, 0) == k && WIFSTOPPED(st) && on < 7) {
 		ptrace(PTRACE_GETREGS, k, 0, &r);
 		if (on || (long)r.rip == (long)AT(f_site)) {
@@ -451,7 +422,7 @@ static int rewritten(void)	// how many sites of these files /proc/inproc_sites n
 }
 
 #define C(n) c_##n, e_##n
-static const struct { const char *name, *code, *end; void (*arm)(void), (*probe)(void); int rounds; } cases[] = {
+static const struct tp_case cases[] = {
 	{ "restorer", C(restorer), arm_restorer, probe_restorer, 1 },
 	{ "enter", C(enter), arm_enter, probe_enter, 1 },
 	{ "padding", C(padding), probe_padding, probe_padding, 1 },
@@ -466,6 +437,28 @@ static const struct { const char *name, *code, *end; void (*arm)(void), (*probe)
 	{ "step", C(enter), NULL, probe_step, 1 },
 };
 
+static int run_case(const struct tp_case *c, const char *only)
+{
+	int failed = 0;
+
+	for (int fixed = 0; fixed < 2; fixed++) {
+		if (*only && strcmp(only, c->name))
+			continue;
+		bad = 0;
+		tp_prepare(c->name);
+		for (int r = 0; r < c->rounds && !bad; r++) {
+			if (make(c->name, c->code, c->end, fixed))
+				return 1;
+			if (c->arm)
+				child(c->arm);
+			child(c->probe);
+		}
+		printf("podos-boot: textpatch: %s-%s: %s\n", c->name, fixed ? "exec" : "dyn", bad ? "FAIL" : "ok");
+		failed += bad;
+	}
+	return failed;
+}
+
 int textpatch_check(const char *line)
 {
 	char only[32] = "";
@@ -476,20 +469,9 @@ int textpatch_check(const char *line)
 	if (mount("patch", "/patch", "tmpfs", 0, NULL))
 		return 1;
 	for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++)
-		for (int fixed = 0; fixed < 2; fixed++) {
-			if (*only && strcmp(only, cases[i].name))
-				continue;
-			bad = 0;
-			for (int r = 0; r < cases[i].rounds && !bad; r++) {
-				if (make(cases[i].name, cases[i].code, cases[i].end, fixed))
-					return 1;
-				if (cases[i].arm)
-					child(cases[i].arm);
-				child(cases[i].probe);
-			}
-			printf("podos-boot: textpatch: %s-%s: %s\n", cases[i].name, fixed ? "exec" : "dyn", bad ? "FAIL" : "ok");
-			failed += bad;
-		}
+		failed += run_case(&cases[i], only);
+	for (const struct tp_case *c = more_cases; c->name; c++)
+		failed += run_case(c, only);
 	n = rewritten();
 	printf("podos-boot: textpatch: %d failed, %d sites of enter rewritten\n", failed, n);
 	fflush(stdout);

@@ -1,0 +1,57 @@
+Subject: [PATCH] um: inproc: a rewritten system call keeps the flags
+
+The syscall instruction keeps the flags and leaves them in %r11. The jump into
+the kernel changed the arithmetic flags. Compilers may count on them: the
+rustix crate says preserves_flags for its system calls.
+---
+ arch/um/inproc/entry.S | 16 ++++++++++------
+ 1 file changed, 10 insertions(+), 6 deletions(-)
+
+diff --git a/arch/um/inproc/entry.S b/arch/um/inproc/entry.S
+index 2b917c1..630df88 100644
+--- a/arch/um/inproc/entry.S
++++ b/arch/um/inproc/entry.S
+@@ -15,16 +15,18 @@
+ 	.text
+ 
+ /*
+- * From a rewritten syscall instruction: %rax the number, %rcx the return address; everything else as at the syscall.
++ * From a rewritten syscall instruction: %rax the number, %rcx the return address; everything else as at the syscall. The
++ * instruction itself keeps the flags, and compilers count on that (preserves_flags in Rust): nothing may change them up to
++ * the pushfq, and the way out loads them.
+  */
+ SYM_CODE_START(um_entry_start)
+ 	movl	$UM_IN_KERNEL, %gs:VC_MODE
+ 	movq	%rsp, %gs:VC_USP
+ 	movq	%gs:VC_GP, %rsp
+-	addq	$GP(21), %rsp
++	leaq	GP(21)(%rsp), %rsp
+ 	pushq	$0x2b			/* ss */
+ 	pushq	%gs:VC_USP
+-	pushq	$0x202			/* flags */
++	pushfq
+ 	pushq	$0x33			/* cs */
+ 	pushq	%rcx			/* ip */
+ 	pushq	%rax			/* orig_ax */
+@@ -36,7 +38,7 @@ SYM_CODE_START(um_entry_start)
+ 	pushq	%r8
+ 	pushq	%r9
+ 	pushq	%r10
+-	pushq	$0x202			/* r11 */
++	pushq	GP(11)(%rsp)		/* r11: the flags, as from the hardware */
+ 	pushq	%rbx
+ 	pushq	%rbp
+ 	pushq	%r12
+@@ -71,8 +73,10 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
+ 	movq	GP(13)(%rsp), %rsi
+ 	movq	GP(14)(%rsp), %rdi
+ 	movq	GP(16)(%rsp), %rcx
+-	movl	$0x202, %r11d
+-	movq	GP(19)(%rsp), %rsp
++	movq	GP(18)(%rsp), %r11
++	leaq	GP(18)(%rsp), %rsp
++	popfq
++	movq	(%rsp), %rsp
+ 	jmp	*%rcx
+ 
+ SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
