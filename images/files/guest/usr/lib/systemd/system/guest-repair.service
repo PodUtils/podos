@@ -1,0 +1,15 @@
+# A machine that ends while the user installs a package in the terminal has an
+# apt that refuses everything until somebody repairs it. A start after a clean
+# end stops at the condition, which reads one file.
+[Unit]
+Description=Repair packages that a cut has left half installed
+ConditionVirtualization=!container
+ConditionPathExists=/usr/lib/podos/guest-packages
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecCondition=/usr/lib/podos/guest-packages broken
+ExecStart=/usr/lib/podos/guest-packages repair

@@ -29,6 +29,11 @@ why() {
 # unpacks a torn package again and brings what it needs; with a name apt
 # refuses while something that it needs is not there. Without a cut this does
 # nothing.
+tool_broken() {
+	[ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ] ||
+		grep -qE '^Status: [a-z]+ ([a-z-]*reinstreq [a-z-]+|ok (half-installed|half-configured|unpacked))$' /var/lib/dpkg/status
+}
+tool_repair() { repair; }
 configure() { run status cat dpkg --force-confold --force-confdef --configure -a; }
 torn() { dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' 2>/dev/null | sed -n 's/^reinstreq //p'; }
 broken() { [ -n "$(dpkg --audit 2>/dev/null)" ] || [ -n "$(ls /var/lib/dpkg/updates 2>/dev/null)" ]; }
