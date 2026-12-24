@@ -3,7 +3,7 @@
 // "uffd": userfaultfd() resolves a missing page of a second thread
 // (T-083); "xt6": nf_tables offers the xtables matches and targets of
 // Docker, kube-proxy and Tailscale for IPv4 and for IPv6 (T-097).
-// features_check() runs these two, a BPF program that calls a helper, and the
+// features_check() runs these two, nat.c, segbase.c, a BPF program that calls a helper, and the
 // system calls of systemd and CRIU.
 #include <arpa/inet.h>
 #include <errno.h>
@@ -38,16 +38,20 @@
 struct uffd {
 	int fd;
 	long page;
-	int copied;	// the pages that UFFDIO_COPY filled
+	int want;	// the faults to resolve
+	int copied;	// the faults that UFFDIO_COPY resolved
+	unsigned long huge;	// from this address on, a copy fills 2 MiB
 };
+
+#define HUGE (2UL << 20)
 
 static void *uffd_serve(void *arg)
 {
 	struct uffd *u = arg;
-	static char src[65536] __attribute__((aligned(65536)));
+	static char src[HUGE] __attribute__((aligned(65536)));
 
 	memset(src, 0x5a, sizeof(src));
-	while (u->copied < 2) {
+	while (u->copied < u->want) {
 		struct pollfd p = {.fd = u->fd, .events = POLLIN};
 		struct uffdio_copy c;
 		struct uffd_msg m;
@@ -59,24 +63,68 @@ static void *uffd_serve(void *arg)
 		c.dst = m.arg.pagefault.address & ~(__u64)(u->page - 1);
 		c.src = (unsigned long)src;
 		c.len = u->page;
+		if (u->huge && c.dst >= u->huge) {
+			c.dst &= ~(__u64)(HUGE - 1);
+			c.len = HUGE;
+		}
 		if (ioctl(u->fd, UFFDIO_COPY, &c) != 0)
 			break;
 		u->copied++;
 	}
 	// The faulting thread waits for ever for a page that nobody fills.
-	if (u->copied < 2) {
-		printf("podos-boot: uffd: %d of 2 faults resolved: %s\n", u->copied, strerror(errno));
+	if (u->copied < u->want) {
+		printf("podos-boot: uffd: %d of %d faults resolved: %s\n", u->copied, u->want, strerror(errno));
 		fflush(stdout);
 		close(u->fd);
 	}
 	return NULL;
 }
 
+// A region of 4 MiB that asks for huge pages: a fault must not fill 2 MiB
+// with zeros behind the back of the server. Two faults of the first 2 MiB get
+// one page each; one fault of the second 2 MiB gets all of it in one copy. A
+// change of the protection then makes the kernel map the pages again.
+static int uffd_huge(int fd)
+{
+	struct uffd u = {.fd = fd, .page = sysconf(_SC_PAGESIZE), .want = 3};
+	char *all = mmap(NULL, 3 * HUGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	volatile char *m = (char *)(((unsigned long)all + HUGE - 1) & ~(HUGE - 1));
+	struct uffdio_register r = {.range = {.start = (unsigned long)m, .len = 2 * HUGE},
+				    .mode = UFFDIO_REGISTER_MODE_MISSING};
+	long bad = 0;
+	pthread_t t;
+
+	u.huge = (unsigned long)m + HUGE;
+	if (all == MAP_FAILED)
+		return 1;
+	madvise((void *)m, 2 * HUGE, MADV_HUGEPAGE);	// no THP: EINVAL
+	if (ioctl(fd, UFFDIO_REGISTER, &r) != 0 || pthread_create(&t, NULL, uffd_serve, &u) != 0) {
+		printf("podos-boot: uffd: huge pages: setup: %s\n", strerror(errno));
+		return 1;
+	}
+	bad += m[5 * u.page] != 0x5a;
+	m[6 * u.page + 1] = 1;
+	bad += m[6 * u.page] != 0x5a || m[6 * u.page + 1] != 1;
+	bad += m[HUGE + 9 * u.page] != 0x5a;
+	pthread_join(t, NULL);
+	mprotect((void *)(m + HUGE), HUGE, PROT_READ);
+	mprotect((void *)(m + HUGE), HUGE, PROT_READ | PROT_WRITE);
+	for (unsigned long i = HUGE; i < 2 * HUGE; i += u.page) {
+		bad += m[i] != 0x5a;
+		m[i] = 2;
+		bad += m[i] != 2 || m[i + 1] != 0x5a;
+	}
+	if (bad || u.copied != 3)
+		printf("podos-boot: uffd: huge pages: %ld wrong bytes, %d of 3 faults\n", bad, u.copied);
+	munmap(all, 3 * HUGE);
+	return bad || u.copied != 3;
+}
+
 // 1 when a page fault does not reach the thread that serves it, or when
 // the page does not have the bytes of UFFDIO_COPY.
 int uffd_check(void)
 {
-	struct uffd u = {.page = sysconf(_SC_PAGESIZE)};
+	struct uffd u = {.page = sysconf(_SC_PAGESIZE), .want = 2};
 	struct uffdio_api api = {.api = UFFD_API};
 	struct uffdio_register r;
 	volatile char *m;
@@ -103,10 +151,10 @@ int uffd_check(void)
 	m[u.page + 7] = 1;
 	ok = ok && m[u.page + 7] == 1 && m[u.page + 8] == 0x5a;
 	pthread_join(t, NULL);
-	ok = ok && u.copied == 2;
+	ok = ok && u.copied == 2 && !uffd_huge(u.fd);
 	close(u.fd);
 	munmap((void *)m, 2 * u.page);
-	printf("podos-boot: uffd: %s\n", ok ? "a read and a write fault resolved" : "wrong bytes");
+	printf("podos-boot: uffd: %s\n", ok ? "faults of small and of huge pages resolved" : "wrong bytes");
 	return !ok;
 }
 
@@ -351,7 +399,7 @@ int features_check(void)
 		"/dev/loop-control", "/proc/sys/fs/binfmt_misc/register", "/sys/fs/cgroup/cgroup.controllers",
 		"/proc/self/timens_offsets", NULL,
 	};
-	int bad = uffd_check() | xt6_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
+	int bad = uffd_check() | xt6_check() | nat_check() | segbase_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
 	struct timespec ts;
 
 	mkdir("/dev", 0755);

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**127 entries: 22 open, 24 partial, 0 blocked, 81 done.**
+**131 entries: 23 open, 23 partial, 0 blocked, 85 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 1 | 1 |
-| P1 | 2 | 10 | 0 | 33 | 45 |
-| P2 | 9 | 11 | 0 | 35 | 55 |
-| P3 | 11 | 3 | 0 | 12 | 26 |
-| All | 22 | 24 | 0 | 81 | 127 |
+| P1 | 2 | 11 | 0 | 33 | 46 |
+| P2 | 9 | 10 | 0 | 37 | 56 |
+| P3 | 12 | 2 | 0 | 14 | 28 |
+| All | 23 | 23 | 0 | 85 | 131 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -121,9 +121,9 @@ There is no `XL`: split larger work into two entries.
 | [T-079](core.md) | P3 | S | M2 | defect | done | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
 | [T-080](core.md) | P3 | S | M2 | defect | done | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
 | [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
-| [T-082](core.md) | P3 | S | M2 | research | open | A pooled stub keeps the host mappings of the MM it served |
-| [T-083](core.md) | P3 | S | M2 | defect | partial | userfaultfd is off in each kernel target but s390x |
-| [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |
+| [T-082](core.md) | P3 | S | M2 | research | done | A pooled stub keeps the host mappings of the MM it served |
+| [T-083](core.md) | P3 | S | M2 | defect | done | userfaultfd is off in each kernel target but s390x |
+| [T-084](core.md) | P2 | S | M3 | chore | done | The gate builds the /init of the boot check for each architecture |
 | [T-085](core.md) | P1 | S | M3 | feature | partial | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
 | [T-086](core.md) | P1 | S | M1 | defect | done | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
 | [T-087](core.md) | P2 | S | M1 | feature | done | A COW check in the UML boot checks (GitHub #45, ask 4) |
@@ -136,7 +136,7 @@ There is no `XL`: split larger work into two entries.
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
-| [T-097](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
+| [T-097](core.md) | P2 | S | M1 | defect | done | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
@@ -167,3 +167,7 @@ There is no `XL`: split larger work into two entries.
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | open | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
+| [T-190](core.md) | P1 | M | M1 | defect | partial | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
+| [T-191](core.md) | P3 | M | M2 | feature | open | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
+| [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |
+| [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |

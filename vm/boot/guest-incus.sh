@@ -26,6 +26,6 @@ incus exec c1 -- ip link set eth0 up
 incus exec c1 -- ip addr add "${gw%.*}.200/24" dev eth0 && incus exec c1 -- ip route add default via "${gw%/*}" || bad "incus: address"
 systemctl -q is-active docker || bad "docker is down"
 a=$(getent ahostsv4 archive.ubuntu.com | awk 'NR == 1 { print $1 }')
-incus exec c1 -- wget -q -T 20 -O /dev/null --header "Host: archive.ubuntu.com" "http://$a/ubuntu/dists/noble/Release" || bad "incus: no network beside Docker: $(iptables -S FORWARD | head -n 3 | tr '\n' '|')"
+incus exec c1 -- wget -q -T 20 -O /dev/null --header "Host: archive.ubuntu.com" "http://$a/ubuntu/dists/noble/Release" || bad "incus: no network beside Docker: $(iptables -S FORWARD | sed -n 1,3p | tr '\n' '|')"
 ok "incus: the network of a container beside Docker"
 incus delete -f c1 >/dev/null; rm -rf "$d" /tmp/box.tar.gz
