@@ -9457,14 +9457,14 @@ vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one wit
 2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
 green with it, and `vm/state/check.sh` passes (run 51655717460).
 
-# T-171: The heap and .bss have exec permission in uml and uml-smp
+# T-171: The heap and .bss have exec permission in each UML kernel
 
 **Source:** The check `nxjump limit` for `uml-inproc`, 2026-12-25
 **Category:** defect
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -9481,9 +9481,10 @@ measured on `uml` and `uml-smp`.
 
 ## Approach
 
-1. Done for `uml-inproc`: patch `inproc/0128` takes `VMA_DATA_FLAGS_TSK_EXEC`, as x86.
-2. The same line for `uml` and `uml-smp`, as a patch of `linux-7.4/`, and `nxjump
-   limit` in their list of checks.
+1. Patch `linux-7.4/0150`, for each UML target: `VMA_DATA_FLAGS_TSK_EXEC`, as x86. A
+   program with the personality `READ_IMPLIES_EXEC` keeps the old form.
+2. The check `nxjump limit` in the list of each UML target.
+3. A run of `uml`, `uml-smp` and `uml-smp-bbr3` with it.
 
 ## Prove
 
