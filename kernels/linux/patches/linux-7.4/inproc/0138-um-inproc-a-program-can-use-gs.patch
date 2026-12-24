@@ -1,0 +1,324 @@
+Subject: [PATCH] um: inproc: a program can have a base of %gs
+
+%gs holds the guest CPU, also while a program runs. So arch_prctl() with
+ARCH_SET_GS ended the program with SIGSYS. Wine, some JIT compilers and Windows
+programs use it.
+
+- The signal handler finds the guest CPU by its stack, puts that into %gs, and
+  keeps the base of the program. It puts the base back when it returns to the
+  same place.
+- The full way out loads the base last.
+- The way in from a rewritten system call cannot look at %gs. The stubs jump
+  through a pointer in memory: a host process whose program has a base gets a
+  private copy of that page, and there the pointer leads to an instruction
+  that traps. A system call of such a program costs what one costs that is not
+  rewritten, about 1.3 us. For all others nothing changes.
+
+A program that writes the base with the instruction wrgsbase and never calls
+arch_prctl() is not covered: the auxiliary vector of the guest does not offer
+the instruction.
+
+Reproducer: the check "segbase" (kernels/linux/boot/segbase.c).
+---
+ arch/um/include/asm/inproc.h |  5 +++-
+ arch/um/inproc/entry.S       | 11 ++++++++-
+ arch/um/inproc/host.c        |  6 ++++-
+ arch/um/inproc/patch.c       | 34 +++++++++++++++++++++++++--
+ arch/um/inproc/trap.c        | 56 +++++++++++++++++++++++++++++++++++++++-----
+ arch/x86/um/syscalls_64.c    | 16 +++----------
+ 6 files changed, 104 insertions(+), 24 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 986e7a1..c142ef2 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -135,6 +135,7 @@ struct um_hproc {
+ 	u64 unused;		/* dead, and seen with no user since then, ns (um_reap_dead()) */
+ 	int end_code, end_status;	/* how it has ended: si_code and si_status of waitid() */
+ 	bool vdso;		/* the vDSO is mapped */
++	bool gs;		/* its program has a %gs of its own: um_gs_begin() */
+ 	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
+ 	bool sample;		/* it started without the busy blocks, to see which it needs */
+ 	struct um_hthread *slot[UM_HP_SLOTS];
+@@ -317,6 +318,8 @@ void um_exec_stack(struct vm_area_struct *vma);
+ void um_map_vdso(unsigned long vvar, void *vvar_data, int nr_vvar, unsigned long vdso, void *vdso_data, int nr_vdso);
+ void um_unmap_vdso(struct mm_struct *mm);
+ void um_drop_top(void *unused);
++void um_gs_begin(struct um_hproc *hp);
++void um_gs_end(struct um_hproc *hp);
+ pmd_t *um_find_pmd(struct mm_struct *mm, unsigned long addr);
+ 
+ /* patch.c */
+@@ -336,7 +339,7 @@ void um_patch_hide(unsigned long *gp);
+ bool um_patch_breakpoint(unsigned long *gp);
+ 
+ /* entry.S */
+-extern char um_crit_start[], um_crit_end[], um_exit_again[], um_entry_start[], um_entry_end[];
++extern char um_crit_start[], um_crit_end[], um_exit_again[], um_entry_start[], um_entry_end[], um_entry_gs[];
+ extern char __binary_start[], _end[];
+ 
+ #endif /* !__ASSEMBLER__ */
+diff --git a/arch/um/inproc/entry.S b/arch/um/inproc/entry.S
+index b6fbcd8..03047e7 100644
+--- a/arch/um/inproc/entry.S
++++ b/arch/um/inproc/entry.S
+@@ -100,7 +100,11 @@ SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
+ 	movq	%gs:VC_GP, %rsp
+ 	movq	GP(21)(%rsp), %rcx
+ 	wrfsbase %rcx
+-	popq	%r15
++	movq	GP(22)(%rsp), %rcx	/* a base of %gs: only this way out loads one, and um_signal() puts ours back */
++	testq	%rcx, %rcx
++	jz	1f
++	wrgsbase %rcx
++1:	popq	%r15
+ 	popq	%r14
+ 	popq	%r13
+ 	popq	%r12
+@@ -145,6 +149,11 @@ SYM_INNER_LABEL(um_exit_again, SYM_L_GLOBAL)
+ 	jmp	um_exit_full
+ SYM_CODE_END(um_entry_start)
+ 
++/* The way in for a program with a base of %gs (um_gs_begin()): the handler of the signal finds the guest CPU by its stack */
++SYM_CODE_START(um_entry_gs)
++	ud2
++SYM_CODE_END(um_entry_gs)
++
+ /* void um_user_trap(void (*fn)(void)): from the signal stack; the registers of the guest are in the task */
+ SYM_CODE_START(um_user_trap)
+ 	movl	$UM_IN_KERNEL, %gs:VC_MODE
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 1140979..273f380 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -268,6 +268,7 @@ static void um_hp_init(struct um_hproc *hp, struct um_hthread *ht)
+ 	hp->end_code = hp->end_status = 0;
+ 	hp->hash = hp->next_dead = NULL;
+ 	hp->vdso = false;
++	hp->gs = false;
+ 	hp->drop_top = false;
+ 	for (i = 0; i < UM_HP_SLOTS; i++)
+ 		hp->slot[i] = NULL;
+@@ -636,7 +637,9 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 		hp->sample = false;
+ 		um_hot_sample();
+ 	}
+-	if (um_hp_reusable(hp)) {
++	if (hp->gs)
++		um_gs_end(hp);
++	if (um_hp_reusable(hp) && !hp->gs) {
+ 		if (!hp->vdso)		/* pages of a time namespace that may be gone: um_drop_top() */
+ 			um_drop_top(NULL);
+ 		if (!hp->clean && (empty || !um_seg_recycle(hp))) {
+@@ -1275,6 +1278,7 @@ struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm)
+ 	hp->loose = false;
+ 	hp->vm_gen = ohp->vm_gen;
+ 	hp->vdso = ohp->vdso;
++	hp->gs = ohp->gs;	/* the host copies the page of um_gs_begin() too */
+ 	/* the child has the score of its parent in the guest, and this process that on the host: unless it is init, or a race */
+ 	hp->score = um_host_score(READ_ONCE(current->signal->oom_score_adj), false);
+ 	hp->rescore = hp->score != READ_ONCE(ohp->score);
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index 3bfbe3c..87daffb 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -42,8 +42,38 @@
+ #include "hostcall.h"
+ #include "image.h"
+ 
+-/* read by the stubs: jmp *um_entry_ptr */
+-void *um_entry_ptr = um_entry_start;
++/*
++ * Read by the stubs: jmp *um_entry_ptr. In a page of its own: a process whose program has a base of %gs has a private copy of the page,
++ * which leads to um_entry_gs. The way in needs %gs to find its guest CPU, and has no register to look what is in there.
++ */
++static union {
++	void *entry;
++	char page[PAGE_SIZE];
++} um_entry_page __aligned(PAGE_SIZE) = { .entry = um_entry_start };
++#define um_entry_ptr	um_entry_page.entry
++
++/* In the process of the program, which sets a base of %gs for the first time. All its threads take the slow way in from now on. */
++void um_gs_begin(struct um_hproc *hp)
++{
++	unsigned long page = (unsigned long)&um_entry_page;
++
++	if (h_mmap(page, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, um_physmem_fd, __pa(page)) != (long)page) {
++		force_sig(SIGKILL);		/* the host has no room for one more mapping */
++		return;
++	}
++	WRITE_ONCE(um_entry_ptr, um_entry_gs);
++	hp->gs = true;
++}
++
++/* For the next program of the process */
++void um_gs_end(struct um_hproc *hp)
++{
++	unsigned long page = (unsigned long)&um_entry_page;
++
++	if (h_mmap(page, PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED | MAP_FIXED, um_physmem_fd, __pa(page)) == (long)page)
++		hp->gs = false;
++}
++
+ static unsigned long um_nr_patched[3], um_nr_unpatched;
+ static struct um_left {
+ 	char name[24];
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index bb9a1f2..9dae59e 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -311,6 +311,11 @@ again:
+ 	}
+ 	if (unlikely(READ_ONCE(current->mm->context.hp->keeping)))
+ 		um_drop_late(current->mm);
++	if (unlikely(regs->regs.gp[HOST_GS_BASE]) && !current->mm->context.hp->gs) {
++		um_gs_begin(current->mm->context.hp);
++		if (!current->mm->context.hp->gs)
++			goto again;
++	}
+ 	if (current->thread.fp_in_mem) {
+ 		current->thread.fp_in_mem = 0;
+ 		if (unlikely(!um_xrstor_user(regs->regs.fp))) {
+@@ -451,6 +456,18 @@ static void um_user_sigsys(void)
+ 	}
+ }
+ 
++/* um_entry_gs: as from a rewritten system call, with the return address in %rcx */
++static void um_user_gs_call(void)
++{
++	unsigned long *gp = current->thread.regs.regs.gp;
++
++	gp[HOST_IP] = gp[HOST_CX];
++	gp[HOST_R11] = gp[HOST_EFLAGS];
++	gp[HOST_ORIG_AX] = gp[HOST_AX];
++	gp[HOST_AX] = -ENOSYS;
++	um_do_syscall(gp);
++}
++
+ static void um_bad_exit(void)
+ {
+ 	arch_local_irq_enable();
+@@ -597,18 +614,17 @@ static void um_kick_again(struct um_vcpu *v, struct um_hthread *ht)
+ 		h_tgkill(ht->pid, ht->tid, SIGUSR1);
+ }
+ 
+-static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
++/* gs: the base of %gs of the program, 0: it had none */
++static __always_inline void um_signal_in(int sig, struct siginfo *si, struct ucontext *uc, struct um_hthread *ht, unsigned long gs)
+ {
+ 	struct sigcontext *sc = &uc->uc_mcontext;
+-	struct um_hthread *ht = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
+ 	/* the stubs of programs with a fixed address are guest code, though they lie here (patch.c) */
+ 	bool in_image = sc->ip >= UM_IMAGE_START && sc->ip < (unsigned long)_end && !um_is_stub(sc->ip);
+ 	struct um_vcpu *v;
+ 	struct um_kframe *f;
+ 	u32 used = (unsigned long)ht + UM_HT_SIZE - (unsigned long)uc;
++	bool gs_call = sc->ip == (unsigned long)um_entry_gs;
+ 
+-	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
+-	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
+ 	/*
+ 	 * At most four frames lie here: a system call or a fault of the program, a fault in its handler, SIGUSR1 (its own handler can let one
+ 	 * more in, um_kicks_on(), which returns), SIGUSR2. When there is no room for one more like this one, say so while there is a handler:
+@@ -668,13 +684,17 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 			um_check_failed("a signal on a host thread that is not this CPU's", tid, v->ht->tid);
+ 		}
+ 	}
+-	if (!in_image && !um_kernel_addr(sc->sp)) {
++	if (unlikely(gs_call) && sig == SIGUSR1)
++		return;			/* the call that comes next takes the request along */
++	if ((!in_image && !um_kernel_addr(sc->sp)) || unlikely(gs_call)) {
+ 		/* from guest code */
+ 		struct uml_pt_regs *r = &v->current_task->thread.regs.regs;
+ 		void (*fn)(void);
+ 
+ 		um_copy_regs(r->gp, sc);
+ 		asm volatile("rdfsbase %0" : "=r" (r->gp[HOST_FS_BASE]));
++		if (unlikely(gs))
++			r->gp[HOST_GS_BASE] = gs;
+ 		r->is_user = 1;
+ 		r->syscall = -1;
+ 		switch (sig) {
+@@ -696,6 +716,8 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 			v->current_task->thread.trap.code = si->si_code;
+ 			v->current_task->thread.trap.addr = (unsigned long)si->si_addr;
+ 			fn = sig == SIGSEGV && sc->trapno == 14 ? um_user_fault : um_user_exception;
++			if (unlikely(gs_call) && sig == SIGILL)
++				fn = um_user_gs_call;
+ 		}
+ 		um_kicks_on(sig);
+ 		um_xrstor((void *)sc->fpstate);
+@@ -755,6 +777,28 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 	um_kernel_trap(sig == SIGUSR1 ? um_kernel_irq : um_kernel_fault, f);
+ }
+ 
++static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
++{
++	struct um_hthread *ht = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
++	unsigned long gs = 0, ip = uc->uc_mcontext.ip;
++
++	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
++	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
++	/* the base of the program is there only in its own code, and in the last steps of um_exit_full. A helper thread has no block. */
++	if ((unsigned long)ht + UM_HT_SIZE - (unsigned long)uc < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid &&
++	    READ_ONCE(ht->running)) {
++		asm volatile("rdgsbase %0" : "=r" (gs));
++		if (likely(gs == (unsigned long)ht->vcpu))
++			gs = 0;
++		else
++			asm volatile("wrgsbase %0" : : "r" (ht->vcpu) : "memory");
++	}
++	um_signal_in(sig, si, uc, ht, gs);
++	/* it goes on where it was */
++	if (unlikely(gs) && uc->uc_mcontext.ip == ip)
++		asm volatile("wrgsbase %0" : : "r" (gs) : "memory");
++}
++
+ struct um_host_sigaction {
+ 	void *handler;
+ 	unsigned long flags;
+@@ -803,5 +847,5 @@ void __init um_signals_init(void)
+ 	BUILD_BUG_ON(offsetof(struct um_vcpu, mode) != VC_MODE);
+ 	BUILD_BUG_ON(offsetof(struct um_vcpu, handoff_sp) != VC_HSP);
+ 	BUILD_BUG_ON(offsetof(struct um_hthread, park_sp) != HT_PARK_SP);
+-	BUILD_BUG_ON(HOST_R15 != 0 || HOST_AX != 10 || HOST_IP != 16 || HOST_SS != 20 || HOST_FS_BASE != 21);
++	BUILD_BUG_ON(HOST_R15 != 0 || HOST_AX != 10 || HOST_IP != 16 || HOST_SS != 20 || HOST_FS_BASE != 21 || HOST_GS_BASE != 22);
+ }
+diff --git a/arch/x86/um/syscalls_64.c b/arch/x86/um/syscalls_64.c
+index de43507..ca7e6b2 100644
+--- a/arch/x86/um/syscalls_64.c
++++ b/arch/x86/um/syscalls_64.c
+@@ -7,7 +7,6 @@
+ 
+ #include <linux/sched.h>
+ #include <linux/sched/mm.h>
+-#include <linux/sched/signal.h>
+ #include <linux/syscalls.h>
+ #include <linux/uaccess.h>
+ #include <asm/prctl.h> /* XXX This should get the constants from libc */
+@@ -29,22 +28,13 @@ long arch_prctl(struct task_struct *task, int option,
+ 		ret = 0;
+ 		break;
+ 	case ARCH_SET_GS:
+-#ifdef CONFIG_UML_INPROC
+-		/*
+-		 * %gs is the guest CPU's while a program runs. The program would write into the kernel with its next access
+-		 * through it, also one that does not look at an error from here: so it ends now.
+-		 */
+-		if (arg2) {
+-			pr_warn_once("%s[%d] wants to use %%gs, which this kernel needs itself: ended\n", current->comm,
+-				     task_pid_nr(current));
+-			force_fatal_sig(SIGSYS);
+-			break;
+-		}
+-#endif
+ 		if ((unsigned long) arg2 >= TASK_SIZE_MAX)
+ 			return -EPERM;
+ 		current->thread.regs.regs.gp[GS_BASE / sizeof(unsigned long)] =
+ 			(unsigned long) arg2;
++#ifdef CONFIG_UML_INPROC
++		set_thread_flag(TIF_NOTIFY_RESUME);	/* the way out that loads the base: um_exit_work() */
++#endif
+ 		ret = 0;
+ 		break;
+ 	case ARCH_GET_FS:
