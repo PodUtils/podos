@@ -536,8 +536,7 @@ other CPU that copies to or from a page of the MM, as a TLB shootdown of
 x86 does. Before it, a thread on another CPU wrote to pages that a THP
 collapse or a compaction had copied away (lost writes), up to one tick
 after the flush. The futex operations of the kernel on a user word are
-atomic against guest code on another CPU (Linux 7.4 has patch `0038` of
-`linux-7.3.7`).
+atomic against guest code on another CPU (Linux 7.4 has the change).
 The `tlbsmp` check of the boot check (`boot/tlbsmp.c`) runs a writer
 thread on CPU 1 against THP collapses, compactions, forks, frees and
 `FUTEX_WAKE_OP` on CPU 0, and fails on a lost write or addition. Releases
@@ -658,6 +657,8 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   A smaller file is refused, and so is a disk with a COW file. The map of
   `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
 
+#### Page tables
+
 `0100` to `0103` (T-169) are for each UML target:
 
 * `0100`: a new page table keeps the mark of its PMD; the host-mapping sync
@@ -669,11 +670,24 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0103`: a fault reads the PMD under its lock; a build guard refuses an
   unexpected page-table move.
 
+`uml-inproc` has its own sync, flush and fault code (`arch/um/inproc/mm.c` and
+`fault.c`), and it does not compile `tlb.c` and `trap-mmu.c`. So of these patches:
+
+* It needs the part of `0100` in `pgalloc.h`. When a huge page of a program that
+  no guest CPU runs is taken away, the unmap waits until a CPU enters its host
+  process. A page table that another program puts there before (for example with
+  `process_vm_readv()`) must keep the mark, or the 2 MiB stay mapped after they
+  were freed. Check `remote` (`boot/filemap.c`).
+* `0101` is a guard. An upper table goes only with the last mapping in its reach,
+  and the flush then unmaps at once: no way to lose the mark is known.
+* `0102` and `0103` have no effect. Its `flush_tlb_mm()` marks all addresses, and
+  its fault code takes the lock (patch `inproc/0123`). It has them so that the
+  series of `uml-smp` and `uml-inproc` have one base.
+
 #### hostfs
 
 From patch `0084` on, the host names what the guest can mount. The kernel
-refuses each other mount. `uml-inproc` is still Linux 7.3.7 and uses the
-earlier hostfs behavior. `KERNEL --help` of a kernel that has the named shares
+refuses each other mount. `KERNEL --help` of a kernel that has the named shares
 names `hostfs.<name>=`.
 
 | Kernel command line | In the guest |
@@ -815,8 +829,7 @@ does not check them. `gre` and `l2tpv3` take numeric addresses only:
 the static binary has no NSS (patch `0002`).
 
 Linux 7.4 has the fixes for `tap` on an SMP kernel, for the RX header
-checks and for the NAPI cleanup of the driver (patches `0010` and `0011`
-of `linux-7.3.7`). The kernel of `podos-20261208-766fa28` and before
+checks and for the NAPI cleanup of the driver. The kernel of `podos-20261208-766fa28` and before
 panics when the guest sets a `tap` interface up (`Kernel mode fault at
 addr 0x18` in `vector_net_open`): use `bess` there.
 
@@ -1154,6 +1167,8 @@ fault of this kernel that lost memory or ended the machine:
 | `chunk` | a page of a program file that the kernel took over, and that was given back, is not mapped any more (patch `inproc/0123`) |
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
+| `remote` | a huge page that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
+| `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |

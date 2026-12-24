@@ -1,47 +1,34 @@
 // SPDX-License-Identifier: 0BSD
-// The /init of the boot check (check.sh): it confirms that the kernel has
-// the file systems and the virtio drivers of podvm's machine tier, prints
-// one result line, and powers the machine off. Built static with zig cc.
-// With /modules.order (the pvm-host check) it loads each module of that
-// list in order and checks that kvm_pvm gives /dev/kvm instead. In both
-// modes it checks the built-in tuning of podos (GitHub #1). A file /checks
-// replaces the default lists (UML: no virtio, no THP): one check per line,
-// "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT) or
-// "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP
-// echo request: net.c) or "cpu MS" (a busy child gets at least half of MS
-// ms as user time: on UML, patch linux-7.4/0012), "bench MS" (print
-// the cost of successful operations, no speed threshold) or "vdso" (the vDSO clocks
-// agree with the system call): bench.c, or "idle MS" (print a line and
-// sleep MS ms; check.sh lists the FDs of the UML stub processes then,
-// never fails) or "maplimit PAGES S" (scattered pages past the host
-// mapping limit make progress) or "ext4rw DEV N" (write N files to the
-// ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
-// or "unmap2 S" (two threads unmap at once: unmap2.c)
-// or "growmap", "around", "chunk S", "swapped" or "hugezap S" (mappings of
-// files: filemap.c) or "panic" (the host looks at the exit code) or "refill S",
-// "upper S" or "low S" (memory that was given back is gone, also behind the upper
-// page tables and at the lowest address: refill.c, refill_upper.c)
-// or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
-// tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
-// the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
-// guest code has the fault address of the host: sigbus.c) or "nxjump",
-// "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
-// "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
-// "forksig S" (forksig.c), "uffd" or "xt6" (feat.c),
-// "vecnet IF PEER" (the vector driver: vecnet.c),
-// "sigload DEV" (writes until the host sends a signal: sigload.c),
-// "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
-// PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
-// DIR" (the first boot starts 12 processes, ends them, and reboots; the
-// hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
-// exec of the bench.
-// A file /extra adds checks of the /checks format to the default lists.
-// A file /need-pci adds a check: the PCI bus must list a virtio device
-// (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
-// query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
-// Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc
-// skips this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML
-// must run BPF programs with the JIT only, offer sched_ext and BPF LSM, and
+// The /init of the boot check (check.sh): it confirms that the kernel has the file systems and the
+// virtio drivers of podvm's machine tier, prints one result line, and powers the machine off.
+// Built static with zig cc. With /modules.order (the pvm-host check) it loads each module of that
+// list in order and checks that kvm_pvm gives /dev/kvm instead. In both modes it checks the
+// built-in tuning of podos (GitHub #1). A file /checks replaces the default lists (UML: no virtio,
+// no THP): one check per line, "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT)
+// or "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP echo request: net.c) or
+// "cpu MS" (a busy child gets at least half of MS ms as user time: on UML, patch linux-7.4/0012),
+// "bench MS" (print the cost of successful operations, no speed threshold) or "vdso" (the vDSO
+// clocks agree with the system call): bench.c, or "idle MS" (print a line and sleep MS ms;
+// check.sh lists the FDs of the UML stub processes then, never fails) or "maplimit PAGES S"
+// (scattered pages past the host mapping limit make progress) or "ext4rw DEV N" (write N files to
+// the ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c) or "unmap2 S" (two
+// threads unmap at once: unmap2.c) or "growmap", "around", "chunk S", "swapped", "remote" or
+// "hugezap S" (mappings of files: filemap.c) or "panic" (the host looks at the exit code) or
+// "refill S", "upper S" or "low S" (memory that was given back is gone, also behind the upper page
+// tables and at the lowest address: refill.c, refill_upper.c) or "tlbsmp S" (a TLB flush reaches
+// guest code on the other CPU: tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO
+// only for the clock: hostvdso.c) or "sigbus" (its fault address: sigbus.c) or "nxjump", "pgtables
+// N" or "badexec MS" (nxjump.c) or "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6"
+// (feat.c), "vecnet IF PEER" (vecnet.c), "sigload DEV" (writes until the host sends a signal:
+// sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg PREFIX"
+// (no word of the argv or the environment of init starts with PREFIX) or "reboot DIR" (the first
+// boot starts 12 processes, ends them, and reboots; the hostfs directory DIR holds the mark of the
+// second boot). "/init -exit" exits at once: the exec of the bench. A file /extra adds checks of
+// the /checks format to the default lists. A file /need-pci adds a check: the PCI bus must list a
+// virtio device (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a query of
+// the BPF_CGROUP_DEVICE programs of the root cgroup (runc and Docker need it) and have a clock
+// after 1970 (from the RTC; a file /no-rtc skips this check) and BTF (/sys/kernel/btf/vmlinux);
+// each target but UML must run BPF programs with the JIT only, offer sched_ext and BPF LSM, and
 // give /proc/config.gz; a guest (no /modules.order) must load no module.
 #include <dirent.h>
 #include <errno.h>
@@ -425,9 +412,8 @@ static int list_check(const char *path)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
 			ok = !unmap2_check(ms);
-		else if (!strncmp(line, "growmap", 7) || !strncmp(line, "around", 6) || !strncmp(line, "swapped", 7) ||
-			 !strncmp(line, "chunk ", 6) || !strncmp(line, "hugezap ", 8))
-			ok = !filemap_check(line);
+		else if ((ms = filemap_check(line)) >= 0)
+			ok = !ms;
 		else if (sscanf(line, "refill %d", &ms) == 1)
 			ok = !refill_check(ms);
 		else if (sscanf(line, "upper %d", &ms) == 1 || sscanf(line, "low %d", &ms) == 1)

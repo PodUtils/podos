@@ -20,9 +20,14 @@
 //              took over and that the program wrote goes to the swap (zram).
 //              Then the program touches a page beside it. The written page must
 //              keep its contents, and not show the bytes of the file.
+//   remote     a huge page of a memfd is taken away from a program that no guest
+//              CPU runs, and process_vm_readv() of another program then puts a
+//              page table there. The program must not see the memory that was
+//              freed (patch 0100).
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/futex.h>
+#include <signal.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +38,7 @@
 #include <sys/stat.h>
 #include <sys/swap.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -47,6 +53,7 @@ static int around_check(void);
 static int chunk_check(int secs);
 static int swapped_check(void);
 static int hugezap_check(int secs);
+static int remote_check(void);
 
 static int bad_lines(void)	// what the kernel log has of leaked pages
 {
@@ -365,6 +372,75 @@ static int hugezap_check(int secs)
 	return 0;
 }
 
+#define SHMEM "/sys/kernel/mm/transparent_hugepage/shmem_enabled"
+static int set_shmem(const char *how)
+{
+	int f = open(SHMEM, O_WRONLY), r = f < 0 || write(f, how, strlen(how)) < 0;
+
+	close(f);
+	return r;
+}
+
+// The sleeper: 0 it sees no freed memory, 1 it does, 3 it could not run.
+static int sleeper(char *at, int in, int out)
+{
+	char c = 0;
+	int old = 0;
+
+	if (mmap(at, HUGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) != at)
+		return 3;
+	memset(at, 0x5a, HUGE);
+	if (write(out, &c, 1) != 1 || read(in, &c, 1) != 1)
+		return 3;
+	for (long i = 0; i < HUGE; i += PAGE)
+		old += at[i] != 0;
+	return !!old;
+}
+
+static int remote_check(void)
+{
+	char *area = mmap(NULL, 2 * HUGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	char *at = (char *)(((unsigned long)area + HUGE - 1) & ~(HUGE - 1)), c = 0;
+	int cpus = (int)sysconf(_SC_NPROCESSORS_ONLN), ran = 0, shown = 0, st;
+	pid_t busy[64], k;
+
+	// An idle CPU stays in the process that it ran last, and does the unmap.
+	for (int i = 0; i < cpus && i < 64; i++)
+		if (!(busy[i] = fork()))
+			for (;;)
+				;
+	for (int r = 0; r < 10; r++) {
+		struct iovec here = {&c, 1}, there = {at, 1};
+		long before = huge_mapped();
+		int go[2], up[2], ok;
+
+		fd = memfd_create("remote", 0);
+		if (set_shmem("force") || pipe(go) || pipe(up) || ftruncate(fd, HUGE))
+			break;
+		if (!(k = fork()))
+			_exit(sleeper(at, go[0], up[1]));
+		close(up[1]);
+		ok = read(up[0], &c, 1) == 1 && huge_mapped() > before && !set_shmem("never");
+		usleep(20000);	// the other programs get its CPU
+		ok = ok && !fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, HUGE);
+		ok = ok && process_vm_readv(k, &here, 1, &there, 1, 0) == 1;
+		ok = write(go[1], &c, 1) == 1 && waitpid(k, &st, 0) == k && WIFEXITED(st) && WEXITSTATUS(st) < 2 && ok;
+		ran += ok;
+		shown += ok && WEXITSTATUS(st);
+		close(fd), close(go[0]), close(go[1]), close(up[0]);
+	}
+	for (int i = 0; i < cpus && i < 64; i++)
+		kill(busy[i], SIGKILL), waitpid(busy[i], &st, 0);
+	set_shmem("always");
+	munmap(area, 2 * HUGE);
+	printf("podos-boot: remote: %d rounds, the program saw freed memory in %d\n", ran, shown);
+	if (ran < 10 || shown) {
+		printf("podos-boot: remote: fail: %s\n", shown ? "a page table hid a huge page that was not unmapped yet" : "the test did not run");
+		return 1;
+	}
+	return 0;
+}
+
 #ifdef FILEMAP_MAIN
 int main(int argc, char **argv)
 {
@@ -387,5 +463,7 @@ int filemap_check(const char *line)
 		return growmap_check();
 	if (!strncmp(line, "around", 6))
 		return around_check();
-	return swapped_check();
+	if (!strncmp(line, "remote", 6))
+		return remote_check();
+	return strncmp(line, "swapped", 7) ? -1 : swapped_check();	// -1: not a line of this file
 }
