@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0059`, `0080` to `0086`, `0100` to `0103` and `0121` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059`, `0080` to `0086`, `0100` to `0103`, `0120` and `0121` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0059`, `0080` to `0086`, `0100` to `0103`, `0121` and `0122` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059`, `0080` to `0086`, `0100` to `0103` and `0120` to `0122` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -683,6 +683,19 @@ then serve up to 16 pages. The sizes follow
 `/sys/kernel/mm/transparent_hugepage/enabled`. To turn one off:
 `echo never >/sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled`, or
 `thp_anon=64K:never` on the kernel command line.
+
+The memory that this costs, measured on 2026-12-24 (`uml-smp`, 170 small
+programs, 5 boots each): 8 to 9 MiB more of private memory, 1.2 % of
+`MemAvailable` with `mem=1G` and 0.7 % with `mem=2G`. Linux turns all sizes off
+in a guest with less than 512 MiB.
+
+Each UML target carries `0122` (T-202): each disk has a host thread for its
+writes, one for its reads and one for its flushes, so a flush stops no other
+request. The host brings the writes of the guest to its disk on the way, and not
+at the next flush: `ubd.hold=MIB` (16) is the first step, and it grows up to 256
+MiB on a disk that takes it in less than 0.1 s. At most two steps are not on the
+disk of the host. `ubd.hold=0` turns this off; `ubd.flush=0` and the flag `s` do
+too. Check `boot/ubdsync.sh`.
 
 #### hostfs
 
