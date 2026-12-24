@@ -1,0 +1,31 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Make the PVCS pointer local to event flag updates
+
+virt-pvm/linux commit 8f413ca9fd5d (branch pvm-612). It applies to 7.4 as it
+is.
+
+pvm_event_flags_update() stores the current vCPU's PVCS address in a
+function-local static pointer. Concurrent calls for different vCPUs
+share that pointer, while each call holds only its own PVCS cache lock.
+One call can therefore overwrite the pointer used by another call and
+redirect its event flag accesses to the wrong PVCS.
+
+Use an automatic local pointer so each invocation keeps its own PVCS
+address under the corresponding cache lock.
+
+Link: https://github.com/virt-pvm/linux/issues/36
+Assisted-by: Codex:GPT-6.1
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -1422,7 +1422,7 @@ static void pvm_event_flags_update(struct kvm_vcpu *vcpu, unsigned long set,
+ 				   unsigned long clear)
+ {
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+-	static struct pvm_vcpu_struct *pvcs;
++	struct pvm_vcpu_struct *pvcs;
+ 	unsigned long old_flags, new_flags;
+ 
+ 	if (!pvm->msr_vcpu_struct)

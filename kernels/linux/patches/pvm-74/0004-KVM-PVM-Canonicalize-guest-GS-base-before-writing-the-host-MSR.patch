@@ -1,0 +1,35 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Canonicalize guest GS base before writing the host MSR
+
+virt-pvm/linux commit b43ad5a64fe5 (branch pvm-612). It applies to 7.4 as it
+is.
+
+The slow ERETU path passes the guest-controlled PVCS.user_gsbase to
+pvm_write_guest_gs_base() without checking that it is canonical. When
+CPU state is loaded, the setter writes the value to MSR_KERNEL_GS_BASE
+with an unchecked WRMSR. A noncanonical value can therefore raise #GP
+in host kernel context and oops the KVM execution context.
+
+Canonicalize the value in the shared setter before saving it or writing
+the MSR. Use the host virtual address width to match the fast ERETU
+path and leave canonical values unchanged. Saving the canonical value
+also keeps a later CPU-state load from writing the original invalid
+value.
+
+link: https://github.com/virt-pvm/linux/issues/37
+Assisted-by: Codex:GPT-6.1
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -131,6 +131,9 @@ static u64 pvm_read_guest_kernel_gs_base(struct vcpu_pvm *pvm)
+ 
+ static void pvm_write_guest_gs_base(struct vcpu_pvm *pvm, u64 data)
+ {
++	/* Match the canonicalization performed by the fast ERETU path. */
++	data = __canonical_address(data, __VIRTUAL_MASK_SHIFT + 1);
++
+ 	preempt_disable();
+ 	pvm->segments[VCPU_SREG_GS].base = data;
+ 	if (pvm->loaded_cpu_state)

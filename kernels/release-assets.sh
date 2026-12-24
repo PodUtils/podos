@@ -10,7 +10,7 @@
 # OUT). Each asset of a Linux target gets the prefix TARGET-, each LKL asset
 # the prefix lkl-; the unkernel assets keep their names,
 # which the unkernel SDK expects (unkernel.wasm, NAME.erofs, distros.json).
-# Exit codes: 0 done, 1 an input is missing, 64 usage.
+# Exit codes: 0 done, 1 an input is missing or a manifest is wrong, 64 usage.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: $0 IN OUT" >&2; exit 64; }
@@ -74,6 +74,8 @@ for d in "$in"/*/; do
 	fi
 done
 [ "$found" = 1 ] || { echo "release-assets.sh: no build output in $in" >&2; exit 1; }
+# Each manifest of a kernel or a library holds (T-085).
+python3 -I "$(dirname "$0")/linux/bootreq.py" --verify "$out" >&2 || { echo "release-assets.sh: a kernel manifest is wrong" >&2; exit 1; }
 # The trust note of seccomp mode (T-068, kernels/README.md).
 if [ "$uml_smp" = 1 ]; then
 	{

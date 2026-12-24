@@ -79,7 +79,7 @@ def check_meta(args):
         raise Fault("manifest does not match the trusted sha256")
     doc = json.loads(raw, object_pairs_hook=keys)
     profile, arch = iid.rsplit("-", 1)
-    if (not isinstance(doc, dict) or doc.get("schema") != "podos-artifact-1"
+    if (not isinstance(doc, dict) or doc.get("schema") != "podos-artifact-2"
             or doc.get("kind") != "image" or doc.get("target") != profile
             or doc.get("arch") != arch or not isinstance(doc.get("release"), str)
             or not doc["release"]):

@@ -1,0 +1,41 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] x86/pvm: Validate FS and user GS base writes
+
+virt-pvm/linux commit 4b6886d68202 (branch pvm-612). It applies to 7.4 as it
+is.
+
+Reject non-canonical addresses before updating the FS base or the
+PVCS user GS base. Also propagate a failed hypervisor write of the
+kernel GS base instead of updating the PVCS address as if it had
+succeeded.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kernel/pvm.c b/arch/x86/kernel/pvm.c
+--- a/arch/x86/kernel/pvm.c
++++ b/arch/x86/kernel/pvm.c
+@@ -119,16 +119,23 @@ static unsigned long long pvm_read_msr(unsigned int msr)
+ static int notrace pvm_write_msr_safe(u32 msr, u64 base)
+ {
+ 	u64 pvcs_pa;
++	long ret;
+ 
+ 	switch (msr) {
+ 	case MSR_FS_BASE:
++		if (!__is_canonical_address(base, __VIRTUAL_MASK_SHIFT + 1))
++			return -EIO;
+ 		wrfsbase(base);
+ 		return 0;
+ 	case MSR_KERNEL_GS_BASE:
++		if (!__is_canonical_address(base, __VIRTUAL_MASK_SHIFT + 1))
++			return -EIO;
+ 		this_cpu_write(pvm_vcpu_struct.user_gsbase, base);
+ 		return 0;
+ 	case MSR_GS_BASE:
+-		pvm_hypercall2(PVM_HC_WRMSR, msr, base);
++		ret = pvm_hypercall2(PVM_HC_WRMSR, msr, base);
++		if (ret)
++			return ret;
+ 		/*
+ 		 * During the boot process, the boot CPU will switch GSBASE
+ 		 * from the .init.data area to the runtime per-CPU area (via

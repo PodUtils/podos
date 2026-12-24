@@ -49,6 +49,11 @@ set -euo pipefail
 [ $# -eq 4 ] || { echo "usage: $0 TARGET IMAGE WORKDIR ZIG" >&2; exit 64; }
 target="$1" image="$2" dir="$3/$1" zig="$4"
 here="$(cd "$(dirname "$0")" && pwd)"
+# The parts of a UML target: its checks, its boots, and what they use.
+for f in umlchecks umlboots umlstubs cover umlsig umlnet; do
+	# shellcheck disable=SC1090 # The files are in this directory.
+	. "$here/$f.sh"
+done
 # uml-inproc has no stub process: a list and a start of its own.
 [ "$target" != uml-inproc ] || exec "$here/check-inproc.sh" "$@"
 timeout_s="${BOOT_TIMEOUT:-300}"
@@ -120,155 +125,11 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/refill.c" "$here/refill_upper.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
-case "$target" in
-uml*)
-	# The checks of a UML guest (init.c, /checks). The reboot comes first.
-	mkdir -p "$dir/reboot"
-	echo "reboot /reboot" >"$dir/root/checks"	# a share, as /freerep below
-	printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" \
-		"fs hostfs" "net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" \
-		"file /sys/module/zswap/parameters/enabled Y" \
-		"file /sys/module/zswap/parameters/compressor zstd" \
-		"file /sys/module/zswap/parameters/shrinker_enabled Y" \
-		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
-		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
-		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \
-		>>"$dir/root/checks"
-	# The kernel must take each word of the UML command line that it uses,
-	# not give it to init as an argument or a variable (T-076).
-	printf '%s\n' "noarg uml_" "noarg vdso_hostclock" >>"$dir/root/checks"
-	# userfaultfd (T-083) and the IPv6 rules of Docker (T-097): feat.c.
-	printf '%s\n' "uffd" "xt6" >>"$dir/root/checks"
-	# tlbsmp (T-067): a TLB flush on one UML CPU must stop the guest code
-	# of the same MM on the other CPU before it returns (patch 0037).
-	# UML_TLBSMP_S is its time in seconds (default 10).
-	# It needs 2 UML CPUs: not with ncpus=1 in UML_EXTRA.
-	case "$target ${UML_EXTRA:-} " in uml\ * | *" ncpus=1 "*) ;; *) printf '%s\n' "tlbsmp ${UML_TLBSMP_S:-10}" "unmap2 5" >>"$dir/root/checks" ;; esac
-	# The vDSO clocks agree with the system call; then the bench (bench.c)
-	# prints the cost of a few operations, about 300 ms each. Its lines go
-	# to bench.txt, which build.sh dist keeps as an asset.
-	# "idle": /init sleeps while stub_fds lists the FDs of the stub
-	# processes (T-061).
-	# hostvdso (T-060, T-079): guest code reaches the host vDSO of the
-	# stub only for the clock, and no other host page above TASK_SIZE.
-	# sigbus (T-080): a SIGBUS of guest code has the fault address of the
-	# host (patch 0043; sigbus.c).
-	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
-	# nxjump.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
-	# freerep (T-069): the guest touches and frees 256 MiB; the memory
-	# file of the UML process on the host must shrink by 3/4 of it in 30 s
-	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
-	rm -rf "$dir/freerep" && mkdir -p "$dir/freerep"
-	echo "freerep 256 /freerep 30" >>"$dir/root/checks"
-	# T-071 (cover.c, fusemap.c): a FUSE file fault; splits of huge pages; 192 MiB of THP memory under a
-	# memory.max of 64 MiB with swap on the second ubd; 64 forks, then
-	# the host counts the stubs (cover.sh).
-	rm -f "$dir/swap.img" && truncate -s 256M "$dir/swap.img"
-	printf '%s\n' "fusemap" "thpsplit" "swapthp /dev/ubdb 192 64" "forkburst 64 1500" >>"$dir/root/checks"
-	# maplimit (T-064): 4096 scattered guest pages more than the host
-	# vm.max_map_count allows must make progress in UML_MAPLIMIT_S
-	# seconds. A host limit above 80000 needs more memory than the guest
-	# has (1 GiB): the check skips, and UML_MAPLIMIT=require makes that a
-	# failure (CI sets the limit to 65530).
-	# ext4rw (T-065): the guest writes to an ext4 (metadata_csum) that
-	# mkfs.ext4 of the host made; e2fsck of the host reads it after the
-	# run. The crc32c of the kernel and of e2fsprogs must agree.
-	rm -f "$dir/ext4.img"
-	if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null &&
-		truncate -s 64M "$dir/ext4.img" && mkfs.ext4 -q -F -O metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 "$dir/ext4.img"; then
-		echo "ext4rw /dev/ubda 2000" >>"$dir/root/checks"
-	else
-		rm -f "$dir/ext4.img"
-		echo "boot check $target: ext4rw: skipped: no mkfs.ext4 or e2fsck on the host"
-	fi
-	maplim="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"
-	if [ "$maplim" -gt 0 ] && [ "$maplim" -le 80000 ]; then
-		echo "maplimit $((maplim + 4096)) ${UML_MAPLIMIT_S:-120}" >>"$dir/root/checks"
-	elif [ "${UML_MAPLIMIT:-}" = require ]; then
-		echo "check.sh: UML_MAPLIMIT=require, but the host vm.max_map_count is $maplim (not 1 to 80000)" >&2; exit 1
-	else
-		echo "boot check $target: maplimit: skipped: the host vm.max_map_count is $maplim (not 1 to 80000)"
-	fi
-	# tmpdir (T-063): the guest runs with TMPDIR in WORKDIR. When that is
-	# not a tmpfs, the kernel must put its memory file on a usable tmpfs
-	# (patch 0034): a file on a disk makes the guest stall.
-	mkdir -p "$dir/tmp"
-	tmp_expect="$(tmpdir_expect)"
-	[ -n "$tmp_expect" ] || echo "boot check $target: tmpdir: skipped: $dir/tmp is a tmpfs"
-	# The BBRv3 variant offers bbr3 beside the default bbr (call C4).
-	[ "$target" != uml-smp-bbr3 ] ||
-		echo "file /proc/sys/net/ipv4/tcp_available_congestion_control bbr3" >>"$dir/root/checks"
-	# The tap transport needs a network namespace in which uml-net.py can
-	# make a tap (/dev/net/tun and CAP_NET_ADMIN): as root, or as the root
-	# of a user namespace. A trial in a throwaway namespace picks the
-	# first that works. Without one the check skips tap; UML_TAP=require
-	# makes that a failure.
-	ns=()
-	for n in "unshare -n" "unshare --map-root-user -n"; do
-		# shellcheck disable=SC2086 # $n is a command and its options.
-		if $n python3 -I "$here/uml-net.py" tap podostap0 10.53.1.1/24 2>/dev/null; then
-			read -ra ns <<<"$n"
-			break
-		fi
-	done
-	if [ "${#ns[@]}" -gt 0 ]; then
-		echo "net vec1 10.53.1.2/24 10.53.1.1" >>"$dir/root/checks"
-	elif [ "${UML_TAP:-}" = require ]; then
-		echo "check.sh: UML_TAP=require, but no network namespace with a tap (unshare -n, unshare -rn)" >&2; exit 1
-	else
-		echo "boot check $target: tap: skipped: no network namespace with a tap (unshare -n, unshare -rn)"
-	fi
-	;;
-esac
-# The seccomp filter of the ptrace stub (T-062): a host test program
-# with the filter code of the tree. It must kill remap_file_pages() and
-# a growing mremap(), and must not see a call that PTRACE_SYSEMU traps.
-if [ "$target" = uml ] && [ -n "${STUB_SRC:-}" ]; then
-	mkdir -p "$dir/stubfilter"
-	awk '/^enum \{$/ { getline n; if (n ~ /SPF_ARCH,/) { on = 1; print; print n; next } }
-		on { print } on && f && /^}$/ { exit } /^static __always_inline long ptrace_filter_install/ { f = 1 }' \
-		"$STUB_SRC" >"$dir/stubfilter/spf.inc"
-	grep -q 'ptrace_filter_install' "$dir/stubfilter/spf.inc" ||
-		{ echo "boot check $target: fail: no ptrace_filter_install() in $STUB_SRC (patch 0026)" >&2; exit 1; }
-	"$zig" cc -target x86_64-linux-musl -static -O2 -I"$dir/stubfilter" -o "$dir/stubfilter/stubfilter" "$here/stubfilter.c"
-	if ! timeout 60 "$dir/stubfilter/stubfilter" >"$dir/stubfilter/log.txt" 2>&1; then
-		sed 's/^/boot check: /' "$dir/stubfilter/log.txt" >&2
-		echo "boot check $target: fail: the seccomp filter of the ptrace stub (stubfilter.c)" >&2
-		exit 1
-	fi
-	echo "boot check $target: stub filter: $(grep -c '^stubfilter: pass' "$dir/stubfilter/log.txt") cases pass (remap_file_pages, mremap growth: killed; PTRACE_SYSEMU: not filtered)"
-elif [ "$target" = uml ]; then
-	echo "boot check $target: stub filter: skipped: no STUB_SRC"
-fi
-# The seccomp filter of the seccomp stub (T-068): a host test program
-# with the filter code of the tree. An mmap() or a munmap() from the stub
-# code page must keep below the stub, an mmap() must use FD 3 and
-# MAP_SHARED | MAP_FIXED, and a guest call must be trapped, not killed.
-case "$target" in
-uml-smp | uml-smp-bbr3)
-	if [ -n "${STUB_SRC:-}" ]; then
-		mkdir -p "$dir/stubfilter"
-		awk '/^ \* The seccomp filter of the stub in seccomp mode\.$/ { c = 1 } c && /^enum \{$/ { on = 1 }
-			on { print } on && f && /^}$/ { exit } /^static __always_inline long seccomp_filter_install/ { f = 1 }' \
-			"$STUB_SRC" >"$dir/stubfilter/ssf.inc"
-		grep -q 'seccomp_filter_install' "$dir/stubfilter/ssf.inc" ||
-			{ echo "boot check $target: fail: no seccomp_filter_install() in $STUB_SRC (patch 0039)" >&2; exit 1; }
-		"$zig" cc -target x86_64-linux-musl -static -O2 -I"$dir/stubfilter" -o "$dir/stubfilter/stubfilter-seccomp" "$here/stubfilter-seccomp.c"
-		if ! timeout 60 "$dir/stubfilter/stubfilter-seccomp" >"$dir/stubfilter/log.txt" 2>&1; then
-			sed 's/^/boot check: /' "$dir/stubfilter/log.txt" >&2
-			echo "boot check $target: fail: the seccomp filter of the seccomp stub (stubfilter-seccomp.c)" >&2
-			exit 1
-		fi
-		echo "boot check $target: stub filter: $(grep -c '^stubfilter-seccomp: pass' "$dir/stubfilter/log.txt") cases pass (mmap, munmap over the stub or with another FD or flags: killed; guest calls: trapped)"
-	else
-		echo "boot check $target: stub filter: skipped: no STUB_SRC"
-	fi
-	;;
-esac
+ns=()	# uml_checks sets it: a network namespace with a tap
+case "$target" in uml*) uml_checks; uml_stub_filter ;; esac
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
 # swapthp under QEMU: the swap disk is the only virtio disk, /dev/vda.
 if [ -n "${swap:-}" ]; then
@@ -283,11 +144,6 @@ if [ "$target" = pvm-host ]; then
 	add_modules "${MODDIR:?MODDIR names the modules_install tree of pvm-host}"
 fi
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
-
-# stub_fds, uml_maps_check and noperso_boots: the stub processes of a UML target.
-. "$here/umlstubs.sh"
-. "$here/cover.sh"
-. "$here/umlsig.sh"
 
 echo "boot check $target: ${qemu[*]:-} $image"
 set +e
@@ -376,6 +232,12 @@ if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/conso
 	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
 	exit 1
 fi
+# A poll of the vector driver that used its whole budget is not complete
+# (patch 0011; the burst of vecnet.c).
+if [ -n "$mode_line" ] && grep -aq 'Budget exhausted after napi rescheduled' "$dir/console.log"; then
+	echo "boot check $target: fail: the vector driver completes a poll that used its whole budget" >&2
+	exit 1
+fi
 # The self test of patch 0051: a wrong fixup panics, no line means no test.
 if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
 	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
@@ -410,83 +272,14 @@ if grep -aq 'podos-boot: maplimit' "$dir/console.log"; then
 	echo "boot check $target: maplimit: kernel log: $(grep -a 'the host refused a mapping' "$dir/console.log" | sed 's/^.*UML: //' | head -n 1 || true)"
 fi
 if [ "${target%%-*}" = uml ]; then
-	# freerep: the drop of the allocated size of the memory file.
-	read -r _ a < <(grep '^touched ' "$dir/freerep.txt") || a=""
-	read -r _ b ms < <(grep '^freed ' "$dir/freerep.txt") || b=""
-	if ! grep -aq 'podos-boot: freerep' "$dir/console.log"; then :
-	elif [ -z "$a" ] || [ -z "$b" ]; then
-		echo "boot check $target: fail: freerep: no result: $(grep '^error' "$dir/freerep.txt" | tr '\n' ' ')" >&2
-		exit 1
-	else
-		off=0; case " ${UML_EXTRA:-} " in *" uml_free_report=0 "*) off=1 ;; esac
-		echo "boot check $target: freerep: memory file $((a >> 20)) MiB after the touch of 256 MiB, $((b >> 20)) MiB ${ms} ms after the free$([ "$off" = 0 ] || echo " (uml_free_report=0)")"
-		if { [ "$off" = 0 ] && [ $((a - b)) -lt $((192 << 20)) ]; } || { [ "$off" = 1 ] && [ $((a - b)) -ge $((64 << 20)) ]; }; then
-			echo "boot check $target: fail: freerep: the memory file shrank by $(((a - b) >> 20)) MiB" >&2
-			exit 1
-		fi
-	fi
-	# A stub that holds an FD other than 0 (the socket) in each sample
-	# holds it between batches. For uml this fails the check (T-061);
-	# uml-smp keeps the physical memory FD on purpose (patch 0016).
-	held="$(awk '{ n[$2]++; for (i = 3; i <= NF; i++) if ($i !~ /^0:/) h[$2 " " $i]++ }
-		END { for (k in h) { split(k, a, " "); if (h[k] == n[a[1]] && n[a[1]] == 3) print "stub " a[1] " FD " a[2] } }' "$dir/stubfd.txt" | sort)"
-	nstub="$(awk '$1 == 1' "$dir/stubfd.txt" | wc -l)"
-	echo "boot check $target: stub FDs ($nstub stubs):$(awk '$1 == 1 { $1 = ""; printf " [stub%s]", $0 }' "$dir/stubfd.txt")"
-	if [ "$target" = uml ] && { [ "$nstub" = 0 ] || [ -n "$held" ]; }; then
-		echo "boot check $target: fail: a stub process holds an FD of the kernel between batches, or no stub found: ${held:-no stub}" >&2
-		exit 1
-	fi
-	# Each stub runs under a seccomp filter (Seccomp: 2): in seccomp
-	# mode the filter of the hand-off, in ptrace mode the filter of patch
-	# 0026 (T-062), which kills the stub on an escaped host call.
-	nofilter="$(awk '$3 != 2 { print "stub " $2 " Seccomp: " ($3 == "" ? "none" : $3) }' "$dir/stubsec.txt" | sort -u)"
-	echo "boot check $target: stub seccomp: $(awk '{ print $3 }' "$dir/stubsec.txt" | sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')"
-	if [ "$target" = uml ] && [ -n "$nofilter" ]; then
-		echo "boot check $target: fail: a stub runs without a seccomp filter: $nofilter" >&2
-		exit 1
-	fi
-	uml_maps_check
-	if [ -z "${UML_EXTRA:-}" ]; then
-		noperso_boots 6
-		w=(); [ "$target" = uml ] || w=(ncpus=2 seccomp=on)
-		blocked_boot "${w[@]}"
-		power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
-	fi
-	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
-	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
-	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in
-	uml-smp\ *ncpus=* | uml-smp\ *seccomp=off* | uml-smp\ *off) echo "boot check $target: ncpus=4: skipped (UML_EXTRA or UML_SMP4)" ;;
-	uml-smp\ *) grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && smp4_boot ;;
-	esac
-	rm -f "$dir/swap.img"
+	uml_results
+	uml_more_boots
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
-	# The COW file of ubd: three boots, the bitmap, e2fsck (cow.sh, T-087).
-	case "$target:${UML_EXTRA:-}" in
-	uml: | uml-smp-bbr3:) "$here/cow.sh" "$target" "$image" "$dir" "$zig" ;;
-	uml-smp:) for w in "ncpus=1 seccomp=on" "ncpus=4 seccomp=on" "seccomp=off"; do
-			# shellcheck disable=SC2086 # $w is a list of words.
-			"$here/cow.sh" "$target" "$image" "$dir" "$zig" $w
-		done ;;
-	esac
-	# Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), and the growth
-	# of the disk (grow.sh). strace and the ptrace mode do not go together.
-	case "$target:${UML_EXTRA:-}" in
-	uml:) DISCARD_CALLS=off "$here/discard.sh" "$target" "$image" "$dir" "$zig"
-		"$here/hostfs.sh" "$target" "$image" "$dir" "$zig"
-		"$here/grow.sh" "$target" "$image" "$dir" "$zig" ;;
-	uml-smp: | uml-smp-bbr3:) "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2 seccomp=on
-		"$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2 seccomp=on
-		"$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2 seccomp=on ;;
-	esac
-	case "$target:${UML_EXTRA:-}" in
-	uml-smp:|uml-smp-bbr3:)
-		# A measurement: its fault goes to bench.txt and does not fail the check.
-		"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/pin-init" "$here/pin-init.c"
-		python3 -I "$here/pin-spread.py" "$image" "$dir/pin-init" "$dir/pin-spread" 2>&1 |
-			tee -a "$dir/bench.txt" || echo "pin-spread: no complete result" | tee -a "$dir/bench.txt"
-		;;
-	esac
+	# Not "&&": set -e does not work in a function of such a list.
+	if [ "${target%%-*}" = uml ]; then uml_last_boots; fi
+	# The facts of the boots for artifact.json (T-085).
+	"$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi
