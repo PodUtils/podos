@@ -7,12 +7,15 @@ From PodUtils/bunix (sdk/patches/0001). With inPlace the commit of a snapshot
 gets the memory of the kernel itself and its map of free pages, and a restore
 can read the memory in parts (load). So a page stores a machine without a
 second copy of its memory. stats() has the time that the kernel was idle.
+
+A disk that cannot say or keep its state ends a snapshot with an error named
+SnapshotDiskError, with the error of the drive as its cause.
 ---
  js/core/instance.ts |  2 +-
- js/core/kernel.ts   | 36 +++++++++++++++++++++++++-----------
- js/core/snapshot.ts | 28 ++++++++++++++++++++++++++++
- js/core/wasi.ts     |  3 +++
- 4 files changed, 57 insertions(+), 12 deletions(-)
+ js/core/kernel.ts   | 67 +++++++++++++++++++++++++++++----------------
+ js/core/snapshot.ts | 28 +++++++++++++++++++
+ js/core/wasi.ts     |  3 ++
+ 4 files changed, 76 insertions(+), 24 deletions(-)
 
 diff --git a/js/core/instance.ts b/js/core/instance.ts
 index f06b2bf..1f3778e 100644
@@ -28,7 +31,7 @@ index f06b2bf..1f3778e 100644
  	if (restoring) {
  		// A snapshot of an SMP machine boots the SMP kernel with its CPUs, unless told otherwise.
 diff --git a/js/core/kernel.ts b/js/core/kernel.ts
-index b70c23a..0e7b89b 100644
+index b70c23a..bef4e73 100644
 --- a/js/core/kernel.ts
 +++ b/js/core/kernel.ts
 @@ -46,7 +46,7 @@ import { ShmDevice } from "./shm.ts";
@@ -40,7 +43,18 @@ index b70c23a..0e7b89b 100644
  import { SMP_PATCH_SECTION } from "./kpatch.ts";
  import { VirtioHost } from "./virtio.ts";
  import { VirtioGpu, type GpuBackend } from "./virtio-gpu.ts";
-@@ -88,6 +88,7 @@ interface SnapshotWaiter {
+@@ -79,6 +79,10 @@ const ENOSYS = 38;
+ 
+ const textDecoder = new TextDecoder();
+ 
++class SnapshotDiskError extends Error {
++	override name = "SnapshotDiskError";
++}
++
+ /** A snapshot() waiting for the kernel's consistent point. */
+ interface SnapshotWaiter {
+ 	resolve: (s: KernelSnapshot) => void;
+@@ -88,6 +92,7 @@ interface SnapshotWaiter {
  	commit?: SnapshotOptions["commit"];
  	commitTimeoutMs: number;
  	hold?: SnapshotOptions["hold"];
@@ -48,7 +62,7 @@ index b70c23a..0e7b89b 100644
  }
  
  /**
-@@ -134,6 +135,10 @@ export interface KernelStats {
+@@ -134,6 +139,10 @@ export interface KernelStats {
  	switches: number;
  	idles: number;
  	yields: number;
@@ -59,7 +73,7 @@ index b70c23a..0e7b89b 100644
  }
  
  export interface KernelConfig {
-@@ -527,7 +532,7 @@ export class Kernel {
+@@ -527,7 +536,7 @@ export class Kernel {
  		const exit = new AbortController();
  		this.exitSignal = exit.signal;
  		void this.exited.then((res) => exit.abort(new Error(`the kernel has ended (${res.reason})`)));
@@ -68,7 +82,7 @@ index b70c23a..0e7b89b 100644
  		this.block = new BlockHost(this, opts.disks ?? []);
  		const smp = WebAssembly.Module.imports(opts.module).some((i) => i.module === "unkernel" && i.name === "wasm_cpu_start");
  		const cpus = Math.max(1, Math.floor(opts.cpus ?? 1));
-@@ -1020,11 +1025,12 @@ export class Kernel {
+@@ -1020,11 +1029,12 @@ export class Kernel {
  	 * waits on for the caller's decision); a failed commit lets it go on
  	 * (SnapshotCommitError).
  	 */
@@ -82,8 +96,33 @@ index b70c23a..0e7b89b 100644
  		if (!this.exports?.kw_resume) return Promise.reject(new Error("snapshot: this kernel cannot resume one (no kw_resume)"));
  		// State only a device's host holds (virtio-gpu resources and 3D contexts) while a guest program
  		// runs: refused at once, as the snapshot point would, instead of after parking the guest (whose
-@@ -1044,7 +1050,7 @@ export class Kernel {
- 			if (why) return Promise.reject(new Error(`snapshot: disk wd${String.fromCharCode(97 + i)}: ${why}`));
+@@ -1032,19 +1042,22 @@ export class Kernel {
+ 		const held = this.virtio.held();
+ 		if (held) return Promise.reject(new Error(`snapshot: ${held} in flight (a program holds them)`));
+ 		for (const [i, d] of this.block.disks.entries()) {
+-			const why = typeof d.snapshotSeal !== "function" ? "it does not support snapshots" : (() => {
+-				try {
+-					if (forkDisks && !isReadOnlyDisk(d)) {
+-						if (!(d instanceof CowDisk)) return "forkable snapshots require an in-memory CowDisk for each writable disk";
+-						d.forkSnapshotState();
+-					} else d.snapshotState!();
+-					return "";
+-				} catch (e) { return (e as Error).message; }
+-			})();
+-			if (why) return Promise.reject(new Error(`snapshot: disk wd${String.fromCharCode(97 + i)}: ${why}`));
++			const disk = `snapshot: disk wd${String.fromCharCode(97 + i)}`;
++			if (typeof d.snapshotSeal !== "function") return Promise.reject(new Error(`${disk}: it does not support snapshots`));
++			const fork = forkDisks && !isReadOnlyDisk(d);
++			try {
++				if (fork) {
++					if (!(d instanceof CowDisk)) return Promise.reject(new Error(`${disk}: forkable snapshots require an in-memory CowDisk for each writable disk`));
++					d.forkSnapshotState();
++				} else d.snapshotState!();
++			} catch (e) {
++				const message = `${disk}: ${(e as Error)?.message ?? e}`;
++				if (!fork && d.persistent && typeof d.snapshotState === "function") return Promise.reject(new SnapshotDiskError(message, { cause: e }));
++				return Promise.reject(new Error(message, { cause: e }));
++			}
  		}
  		const p = new Promise<KernelSnapshot>((resolve, reject) => (this.snapshotWaiter = {
 -			resolve, reject, stop: stop || !!commit, commit, commitTimeoutMs: Math.max(0, Number(commitTimeoutMs) || 0), hold, forkDisks,
@@ -91,7 +130,7 @@ index b70c23a..0e7b89b 100644
  		}));
  		// Both bits at once: the kernel takes them together (one it does not know is ignored).
  		this.setIrqBits(1 << IRQ_SNAPSHOT | (dropCaches ? 1 << IRQ_DROP_CACHES : 0));
-@@ -1053,7 +1059,7 @@ export class Kernel {
+@@ -1053,7 +1066,7 @@ export class Kernel {
  	}
  
  	/** Put a snapshot into the fresh instance's memory (boot(), KernelConfig.restore). */
@@ -100,7 +139,7 @@ index b70c23a..0e7b89b 100644
  		if (s.version !== 1) throw new Error(`snapshot: unsupported version ${s.version}`);
  		if (!this.exports?.kw_resume) throw new Error("snapshot: this kernel cannot resume one (no kw_resume)");
  		if (s.fingerprint !== this.fingerprint)
-@@ -1061,7 +1067,9 @@ export class Kernel {
+@@ -1061,7 +1074,9 @@ export class Kernel {
  		// Overwrites the data segments that instantiation applied; the
  		// kernel then enters at kw_resume, never at _start.
  		const end = this.exports._end;
@@ -111,7 +150,7 @@ index b70c23a..0e7b89b 100644
  		// Requests raised before the snapshot are gone; a console of another
  		// size makes hvc_wasm read the new one.
  		const resized = !!this.consoleSize && this.consoleSize !== s.consoleSize;
-@@ -1142,9 +1150,10 @@ export class Kernel {
+@@ -1142,9 +1157,10 @@ export class Kernel {
  			return -EBUSY;
  		}
  		// The memory first: a copy that cannot be allocated refuses the snapshot before any disk is sealed.
@@ -124,7 +163,25 @@ index b70c23a..0e7b89b 100644
  		} catch (e) {
  			w.reject(new Error(`snapshot: the memory could not be copied (${(e as Error)?.message ?? e})`));
  			return -EBUSY;
-@@ -1220,6 +1229,11 @@ export class Kernel {
+@@ -1157,7 +1173,7 @@ export class Kernel {
+ 				sealed.push(w.forkDisks && d instanceof CowDisk && !isReadOnlyDisk(d) ? d.forkSnapshotSeal() : d.snapshotSeal!());
+ 			}
+ 		} catch (e) {
+-			w.reject(new Error(`snapshot: disk wd${String.fromCharCode(97 + sealed.length)}: ${(e as Error).message}`));
++			w.reject(new SnapshotDiskError(`snapshot: disk wd${String.fromCharCode(97 + sealed.length)}: ${(e as Error)?.message ?? e}`, { cause: e }));
+ 			return -EBUSY;
+ 		}
+ 		const pending = this.input.map((c, i) => (i ? c : c.subarray(this.inputOffset)));
+@@ -1208,7 +1224,7 @@ export class Kernel {
+ 		given.catch(() => {});
+ 		try {
+ 			await Promise.race([sealed.catch((e: unknown) => {
+-				throw new Error(`saving a disk failed: ${(e as Error)?.message ?? e}`);
++				throw new SnapshotDiskError(`saving a disk failed: ${(e as Error)?.message ?? e}`, { cause: e });
+ 			}), given]);
+ 			await Promise.race([Promise.resolve().then(() => w.commit!(snap, ac.signal)), given]);
+ 		} catch (e) {
+@@ -1220,6 +1236,11 @@ export class Kernel {
  			return 0;
  		}
  		cancel();
@@ -136,7 +193,7 @@ index b70c23a..0e7b89b 100644
  		if (w.hold && !this.result) {
  			// Stored: no timeout from here on; the hold's own decision, or the kernel's end. A reaction on
  			// `exited` would keep this snapshot until the exit, and so would a listener the hold leaves on a
-@@ -1443,7 +1457,7 @@ export class Kernel {
+@@ -1443,7 +1464,7 @@ export class Kernel {
  				} catch (e) { throw new Error(`snapshot: disk wd${String.fromCharCode(97 + i)}: ${(e as Error).message}`, { cause: e }); }
  			}
  		}
@@ -145,7 +202,7 @@ index b70c23a..0e7b89b 100644
  		const bundled = bundledBoot(module);
  		const initrd = restore ? null : this.opts.initrd === undefined ? bundled.initrd : this.opts.initrd;
  		const cmdline = this.opts.cmdline ?? bundled.cmdline ?? "";
-@@ -1454,7 +1468,7 @@ export class Kernel {
+@@ -1454,7 +1475,7 @@ export class Kernel {
  		this.sharedMemory = moduleIsSharedMemory(module);
  		if (restore) {
  			// No fallback sizes: the kernel sized RAM from this memory at boot.
@@ -154,7 +211,7 @@ index b70c23a..0e7b89b 100644
  			this.onStage("memory", { mib: memoryMiB, requestedMiB: memoryMiB, failures: [], memory64: this.memory64 });
  		} else {
  			this.memory = this.allocateMemory(memoryMiB, initrd?.length ?? 0);
-@@ -1532,7 +1546,7 @@ export class Kernel {
+@@ -1532,7 +1553,7 @@ export class Kernel {
  
  		this.retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as Kernel["retFromFork"];
  		if (restore) {

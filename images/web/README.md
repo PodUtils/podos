@@ -137,7 +137,9 @@ sets the clock, gives new random numbers, wipes the random state of programs
    kernel bundle, the state that the SDK stores of its devices, and the set of
    devices. With another id, boot cold. Compare memory size, CPU count and
    disks one by one.
-5. A snapshot is a cache, never the only way to start. Make one golden snapshot
+5. Take the kernel, the SDK (`unkernel-sdk.tar.gz`), the image and the snapshot of
+   one release. `fit.mjs` checks that they fit, and each run of `web.yml` runs it.
+6. A snapshot is a cache, never the only way to start. Make one golden snapshot
    for each profile that the host offers (`golden.mjs --name`), and start any
    other profile cold.
 

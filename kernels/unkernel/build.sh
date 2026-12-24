@@ -151,7 +151,8 @@ step_forms() {
 }
 
 # The SDK of the series on its kernel, and the SDK of upstream at the pin,
-# which knows no packs, on the same kernel.
+# which knows no packs, on the same kernel. Then a snapshot of programs that
+# stand still, which must not refuse it.
 step_sdk() {
 	use_toolchain
 	local d="$work/smoke-sdk"
@@ -159,6 +160,12 @@ step_sdk() {
 	git -C "$src" archive "$UNKERNEL_COMMIT" js | tar -x -C "$d/upstream"
 	"$ZIG" cc -target aarch64-linux-musl -static -O2 -Wall -Werror -o "$d/input" "$here/smoke/input.c"
 	timeout 900 node "$here/smoke/sdk.mjs" "$src" "$src/vendor/build/bundle/unkernel.wasm" "$d/upstream" "$d/input"
+	"$ZIG" cc -target aarch64-linux-musl -static -O2 -Wall -Werror -o "$d/park" "$here/smoke/park.c"
+	local cpus
+	for cpus in 1 2; do
+		echo "park: $cpus CPU"
+		timeout 900 node "$here/smoke/park.mjs" "$src" "$src/vendor/build/bundle/unkernel.wasm" "$d/park" "$cpus"
+	done
 }
 
 # The SDK that fits the kernel of this build: the sources of js/ with the

@@ -61,6 +61,11 @@ jobs:
             --image dl/image/web-arm64.kwroot.erofs --out web --name web-golden
           python3 -I images/web/describe.py web/web-set.json dl/unkernel/unkernel-artifact.json \
             dl/image/web-arm64.kwroot.json web/web-golden.json
+          # The bundle, the SDK beside it and the snapshot, as a page takes them.
+          node images/web/fit-test.mjs
+          tar -xzf dl/unkernel/unkernel-sdk.tar.gz -C "$RUNNER_TEMP"
+          node images/web/fit.mjs --sdk "$RUNNER_TEMP/unkernel-sdk" --artifact dl/unkernel/unkernel-artifact.json \
+            --image dl/image/web-arm64.kwroot.json web/web-golden.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web
