@@ -57,7 +57,7 @@ index 4814622..9ff6e7d 100644
  	}
  
 diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
-index 7628bac..d4e9205 100644
+index 7628bac..17a6520 100644
 --- a/arch/um/os-Linux/process.c
 +++ b/arch/um/os-Linux/process.c
 @@ -45,6 +45,19 @@ void os_kick_stub(struct mm_id *mm_id)
@@ -67,7 +67,7 @@ index 7628bac..d4e9205 100644
 +/* Has the stub ended, with all its threads? Its status stays for the SIGCHLD handler. */
 +int os_stub_gone(struct mm_id *mm_id)
 +{
-+	int pid = __READ_ONCE(mm_id->pid);
++	int pid = __atomic_load_n(&mm_id->pid, __ATOMIC_RELAXED);
 +	siginfo_t si = { .si_pid = 0 };
 +
 +	if (pid <= 0)
