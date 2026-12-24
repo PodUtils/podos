@@ -32,6 +32,15 @@ guest kernel are in one process, and `seccomp=on` has no effect there.
 domain. Run the kernel as a user on the host that can reach only what the
 guest may have, or in a container that holds only that.
 
+## Devices of the host in a UML guest
+
+`hostdev=` of `uml-smp` and `uml-smp-bbr3` is off by default. With it, a program
+of the guest that can open the device makes calls into the driver in the kernel
+of the host. This is no boundary: a fault in the driver can give the guest the
+host. Use it only for a guest that may have the same device in a container, and
+run the kernel as a user who can open no other device (`kernels/README.md`,
+"`hostdev=`").
+
 ## Released UML kernels
 
 Release `podos-20261216-ad0aa94` and earlier for `uml`, `uml-smp` and

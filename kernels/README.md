@@ -819,10 +819,21 @@ the guest program, which has the memory of the program at the same addresses. So
 the pointers in the arguments are right as they are, and the driver sees one
 address space for each program. Read this before you use it:
 
-* It is not a boundary. Root in the guest can do with the device all that the
-  user of the kernel can do on the host.
-* Without the word no device is open, and the filter of the stub refuses the
-  calls that `hostdev=` needs.
+* **The trust boundary.** `hostdev=` opens the guest to the driver of the host. A
+  program that can open the node makes each `ioctl()` and `mmap()` that it wants,
+  with the rights of the user of the kernel. A fault in the driver is then a way
+  into the kernel of the host, as with a container that has the device. What the
+  device does to memory (DMA) is under the control of the driver only. Give a
+  device to a guest that you would give the same device in a container. Name no
+  device that reaches more than its own work: not a KVM, FUSE, TUN, disk or
+  input device of the host.
+* The node in the guest is the only check between users of the guest. Two guests
+  with the same GPU are separate as two processes of the host are.
+* Without the word no device is open, no FD of one is in the stub, and the
+  filter of the stub refuses `ioctl()` and the other calls that `hostdev=` needs
+  (`stubfilter-seccomp.c`, `nohostdev`). So one kernel is enough: there is no
+  target `uml-gpu`.
+* The kernel refuses block devices and the memory of the host (`/dev/mem`).
 * The node in `/dev` has the permission bits of the host. When the guest has a
   device of this name itself (`/dev/zero`, `/dev/fuse`), its own node stays: give
   a NAME (`hostdev=/dev/fuse:host-fuse`).

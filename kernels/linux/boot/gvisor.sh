@@ -43,7 +43,7 @@ fi
 echo "gvisor: $("$runsc" --version | head -n 1), $GVISOR_URL" >&2
 if [ "$files" = / ]; then
 	rc=0
-	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --force-overlay=false --cwd "$PWD" -- "$@" </dev/null 2>&1 | cat || rc=$?
+	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups "do" --force-overlay=false --cwd "$PWD" -- "$@" </dev/null 2>&1 | cat || rc=$?
 	exit "$rc"
 fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"

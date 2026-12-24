@@ -20,6 +20,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$3/gvisor-$target" && dir="$(realpath "$3/gvisor-$target")"
 rm -rf "$dir/files" && mkdir -p "$dir/files" "$dir/root"
 . "$here/initsrc.sh"
+# shellcheck disable=SC2154 # initsrc.sh sets init_src.
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "${init_src[@]}"
 cp "$image" "$dir/files/linux" && chmod 755 "$dir/files/linux"
 

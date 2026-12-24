@@ -8804,7 +8804,7 @@ Not measured: the present form on a GPU.
 
 ## Approach
 
-1. Run `vm/gpu/check.sh` on a machine with a T4, on plain Linux and in a gVisor
+1. Run `kernels/linux/boot/gpu-test.sh` on a machine with a T4, on plain Linux and in a gVisor
    sandbox: one to two hours, no person in it.
 2. Put the NVIDIA container toolkit into the disk as pinned packages
    (`vm/image/packages.list`), not configured.
@@ -8816,7 +8816,7 @@ Not measured: the present form on a GPU.
 ## Prove
 
 ```sh
-vm/gpu/check.sh uml-smp-linux passt-linux-amd64 ubuntu-vm-amd64.ext4.zst /tmp/gpu 60 | tail -n 1    # PASS
+kernels/linux/boot/gpu-test.sh uml-smp-linux passt-linux-amd64 ubuntu-vm-amd64.ext4.zst /tmp/gpu 60 | tail -n 1    # PASS
 ```
 
 # T-154: uml-smp: a program that had threads gives no stub back to the pool

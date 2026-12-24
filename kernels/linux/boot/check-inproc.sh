@@ -24,6 +24,7 @@ fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
 dir="$(realpath "$dir")"
 . "$here/initsrc.sh"
+# shellcheck disable=SC2154 # initsrc.sh sets init_src.
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "${init_src[@]}"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \

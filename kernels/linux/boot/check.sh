@@ -126,6 +126,7 @@ tmpdir_expect() {
 
 rm -rf "$dir" && mkdir -p "$dir/root"
 . "$here/initsrc.sh"
+# shellcheck disable=SC2154 # initsrc.sh sets init_src.
 "$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "${init_src[@]}"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1

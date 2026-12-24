@@ -3,10 +3,10 @@
 # The test of a GPU of the host in the guest, with no person in it: one command
 # on a machine with an NVIDIA GPU, and PASS or FAIL as the last line.
 #
-#   vm/gpu/check.sh KERNEL PASST IMAGE.ext4.zst WORKDIR [MINUTES]
+#   kernels/linux/boot/gpu-test.sh KERNEL PASST IMAGE.ext4.zst WORKDIR [MINUTES]
 #
 # KERNEL is uml-smp-linux. It needs no root and no Docker of the host, only the
-# right to open the devices, ssh, zstd and python3. MINUTES (default 20) is the
+# right to open the devices, ssh, zstd and python3. MINUTES (default 10) is the
 # time of the long part. Steps: the devices and the driver files of the host,
 # the same CUDA test on the host as a measure, the boot, nvidia-smi and CUDA in
 # the guest with 1 and with 8 threads, a program that is killed while it uses the
@@ -19,14 +19,15 @@
 # shellcheck disable=SC1091,SC2034,SC2154 # machine.sh gives and takes variables.
 set -uo pipefail
 [ $# -ge 4 ] || { echo "usage: $0 KERNEL PASST IMAGE.ext4.zst WORKDIR [MINUTES]" >&2; exit 64; }
-kernel=$(realpath "$1") passt=$(realpath "$2") image=$(realpath "$3") minutes="${5:-20}"
+kernel=$(realpath "$1") passt=$(realpath "$2") image=$(realpath "$3") minutes="${5:-10}"
 here="$(cd "$(dirname "$0")" && pwd)"
+vm_dir="$here/../../../vm" gpu="$here/../../../vm/gpu"
 mkdir -p "$4" && out="$(realpath "$4")" && w="$out/vm-gpu"
 what="gpu check"
 : >"$out/result.tsv"
 free="$(awk '$1 == "MemAvailable:" { print int($2 / 1024 * 3 / 4) }' /proc/meminfo)"
 VM_MEM="${VM_MEM:-$((free > 16384 ? 16384 : free))M}"
-. "$here/../boot/machine.sh"
+. "$vm_dir/boot/machine.sh"
 
 fails=0
 # step NAME SECONDS COMMAND...: run it, keep its output, record the result.
@@ -58,10 +59,10 @@ finish() {
 guest() { VM_USER=agent g "$@"; }
 export -f g guest
 
-devs="$(sh "$here/devices.sh")" || { note devices skip "no usable GPU"; echo "FAIL: no GPU"; exit 2; }
+devs="$(sh "$gpu/devices.sh")" || { note devices skip "no usable GPU"; echo "FAIL: no GPU"; exit 2; }
 note devices pass "$devs"
-step driver-files 120 sh "$here/driver-files.sh" "$out/driver" || finish
-step host-cuda 300 python3 -I "$here/cuda.py" 10 1 || note host "note" "the host itself has no working CUDA: the guest result says more"
+step driver-files 120 sh "$gpu/driver-files.sh" "$out/driver" || finish
+step host-cuda 300 python3 -I "$gpu/cuda.py" 10 1 || note host "note" "the host itself has no working CUDA: the guest result says more"
 
 machine vm-gpu
 unzstd() { zstd -dcq --long=27 "$image" | dd of="$w/disk" bs=1M conv=sparse iflag=fullblock status=none; }
@@ -80,7 +81,7 @@ install_driver() {
 }
 export -f install_driver; export out
 step guest-driver 180 bash -c install_driver || finish
-g 'cat >/usr/local/bin/cuda.py; chmod 755 /usr/local/bin/cuda.py' <"$here/cuda.py"
+g 'cat >/usr/local/bin/cuda.py; chmod 755 /usr/local/bin/cuda.py' <"$gpu/cuda.py"
 [ ! -e "$out/driver/bin/nvidia-smi" ] || step guest-smi 120 bash -c 'guest nvidia-smi -L'
 step guest-cuda 300 bash -c 'guest cuda.py 20 1'
 step guest-cuda-threads 600 bash -c 'guest cuda.py 30 8'

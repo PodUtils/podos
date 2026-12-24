@@ -229,9 +229,12 @@ with a GPU works in the same way.
 | `devices.sh` | prints the value of `hostdev=`: each NVIDIA device that this user can open |
 | `driver-files.sh DIR` | copies the user-space part of the driver of the host. The programs of the guest need it in exactly the version of the kernel module of the host |
 | `cuda.py` | a CUDA test with the library of the driver alone |
-| `check.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` | the whole test with no person in it: PASS or FAIL as the last line, each step in `WORKDIR/result.tsv` |
 
-The steps, as `check.sh` does them:
+`kernels/linux/boot/gpu-test.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` is the whole
+test with no person in it: PASS or FAIL as the last line, each step in
+`WORKDIR/result.tsv`.
+
+The steps, as that test does them:
 
 1. Host: `hostdev=$(sh vm/gpu/devices.sh)` goes to the command line of the kernel,
    with `seccomp=on`.
