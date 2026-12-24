@@ -23,7 +23,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #if defined(__x86_64__)
@@ -157,9 +159,10 @@ int badexec_check(int ms)
 {
 	static const char path[] = "/badexec";
 	char *argv[] = {(char *)path, NULL};
-	int fds[2], fd = open(path, O_CREAT | O_WRONLY | O_CLOEXEC, 0755);
+	int st, bad = 0, fds[2], ready[2], fd = open(path, O_CREAT | O_WRONLY | O_CLOEXEC, 0755);
 
-	if (fd < 0 || write(fd, "no format\n", 10) != 10 || fchmod(fd, 0755) != 0 || close(fd) != 0 || pipe(fds) != 0)
+	if (fd < 0 || write(fd, "no format\n", 10) != 10 || fchmod(fd, 0755) != 0 || close(fd) != 0 || pipe(fds) != 0 ||
+	    pipe(ready) != 0)
 		return 1;
 	for (int i = 0; i < 4; i++) {
 		execve(path, argv, NULL);
@@ -175,19 +178,42 @@ int badexec_check(int ms)
 			char b;
 
 			close(fds[1]);
+			// The clock of this stub: the vDSO between two system calls.
+			for (int k = 0; k < 1000; k++) {
+				struct timespec t[3];
+
+				syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &t[0]);
+				clock_gettime(CLOCK_MONOTONIC, &t[1]);
+				syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &t[2]);
+				for (int m = 0; m < 2; m++)
+					if (t[m].tv_sec > t[m + 1].tv_sec ||
+					    (t[m].tv_sec == t[m + 1].tv_sec && t[m].tv_nsec > t[m + 1].tv_nsec))
+						_exit(2);
+			}
+			if (write(ready[1], "r", 1) != 1)
+				_exit(2);
+			close(ready[1]);
 			_exit(read(fds[0], &b, 1) != 0);
 		}
 		if (c < 0)
 			return 1;
 	}
+	// The host looks at the stubs when each process sleeps.
+	close(ready[1]);
+	for (char b; read(ready[0], &b, 1) == 1;)
+		;
+	close(ready[0]);
 	usleep(200000);
 	printf("podos-boot: idle %d ms, after 4 failed execve() calls, with 10 processes\n", ms);
 	fflush(stdout);
 	usleep(ms * 1000);
 	close(fds[0]);
 	close(fds[1]);
-	while (wait(NULL) > 0)
-		;
+	while (wait(&st) > 0)
+		if (WIFSIGNALED(st) || WEXITSTATUS(st) == 2)
+			bad++;
 	unlink(path);
-	return 0;
+	if (bad)
+		printf("podos-boot: badexec: %d of 10 processes died or read a clock that is not between two system calls\n", bad);
+	return bad != 0;
 }

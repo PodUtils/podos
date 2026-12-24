@@ -590,6 +590,8 @@ the next process gets it (`badexec` in `noperso_boots`).
 vDSO above the guest addresses when the host put it lower. A host with a new
 kernel (seen: Linux 7.0) that refuses `personality()` does that for about
 half of the processes, and the clock of these processes was a system call.
+The kernel log says `UML: a stub moved its host vDSO above the guest
+addresses`, and the boot check requires that line on such a host.
 
 Linux 7.4 against 7.3.7, both with the podos series, measured on 2026-12-24
 on a Google Colab runtime (8 vCPUs, host kernel 6.6, no other work), the
