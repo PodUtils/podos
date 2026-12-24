@@ -118,4 +118,7 @@ mode_checks() {
 	mode_boot refused-3 120 "" "seccomp=on ncpus=4 uml_threads_test=r:2" "threads 5 8"
 	mode_boot dying-stub 120 "" "seccomp=on ncpus=4 uml_threads_test=d:1" "newthread 10" "reap 30 threads 5 8"
 	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8" "threads 5 8"
+	# A block device and the memory of the host are refused, and a word that is
+	# no device does not stop the boot.
+	mode_boot hostdev-refused 60 "" "$on hostdev=/dev/mem:podos-mem,/etc/passwd:podos-zero,/dev/nothing" nohostdev
 }

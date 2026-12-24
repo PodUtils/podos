@@ -90,10 +90,19 @@ static void *user(void *arg)
 	return NULL;
 }
 
+// An initramfs has no devtmpfs on /dev.
+static void mount_dev(void)
+{
+	struct stat st;
+
+	if (stat("/dev/zero", &st))
+		mount("dev", "/dev", "devtmpfs", 0, NULL);
+}
+
 static int hostdev(int threads)
 {
 	static char buf[3 * PG], back[3 * PG];
-	int z = open(ZERO, O_RDWR | O_CLOEXEC), r = open(RANDOM, O_RDONLY | O_CLOEXEC);
+	int z = (mount_dev(), open(ZERO, O_RDWR | O_CLOEXEC)), r = open(RANDOM, O_RDONLY | O_CLOEXEC);
 	struct pollfd pf = { .events = POLLIN };
 	pthread_t t[32];
 	struct stat st;
@@ -163,7 +172,7 @@ static int hostdev(int threads)
 static int hostfree(int mib, const char *dev, const char *dir, int secs)
 {
 	static char buf[1 << 20];
-	int fd = open(dev, O_RDONLY | O_CLOEXEC), i;
+	int fd = (mount_dev(), open(dev, O_RDONLY | O_CLOEXEC)), i;
 
 	mkdir("/hf", 0755);
 	if (fd < 0 || mount("none", "/hf", "hostfs", 0, dir)) {
@@ -191,8 +200,11 @@ int umlhost_check(const char *line)
 
 	if (sscanf(line, "hostdev %d", &a) == 1)
 		return hostdev(a);
-	if (strncmp(line, "nohostdev", 9) == 0)
-		return access(ZERO, F_OK) == 0 || access("/sys/class/hostdev", F_OK) == 0;
+	if (strncmp(line, "nohostdev", 9) == 0) {
+		// Also /dev/mem of the host, which hostdev= refuses (umlmodes.sh).
+		mount_dev();
+		return access("/dev/zero", F_OK) || access(ZERO, F_OK) == 0 || access("/dev/podos-mem", F_OK) == 0;
+	}
 	if (sscanf(line, "hostfree %d %63s %255s %d", &a, dev, dir, &b) == 4)
 		return hostfree(a, dev, dir, b);
 	return benchthreads_check(line);
