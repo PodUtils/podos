@@ -10144,8 +10144,9 @@ GitHub #78:
 
 1. The first giving back on a guest that has worked for hours: about 300 MiB/s.
    A program outside that takes memory faster empties the host.
-2. One `smaps_rollup` of one program: 20 to 50 ms for each GiB. No other look at
-   the host comes while it goes on.
+2. One `smaps_rollup` of one program: 20 to 50 ms for each GiB. A host thread
+   reads it now, and the guard looks at the host meanwhile. But nobody is ended
+   for shared memory before it has an answer.
 3. Page tables of the host: programs keep the memory of the guest mapped. 2 GiB
    of page tables came in 209 s.
 4. Writable and executable memory that is mapped two times counts two times.
@@ -10168,9 +10169,9 @@ most page tables of each test (`page-tables=`). Points 4 and 5 were not run.
 
 1. Run a guest for six hours with builds, then take 4 GiB outside. Note the speed
    of the giving back and the page tables each minute.
-2. For 2: read the shares of a large program in parts, so that a look at the
-   host comes every 10 ms. `/proc/PID/pagemap` can be read in parts, and bit 56
-   says that no other process has the page. Measure its cost first.
+2. For 2: read the shares of a large program in parts. `/proc/PID/pagemap` can be
+   read in parts, and bit 56 says that no other process has the page. Measure its
+   cost first.
 3. For 3: a limit for the page tables. The guard drops the mapping of the memory
    file in programs that sleep, as `um_trim_first()` does for the first process.
 4. For 4 and 5: a small program for each, then a test in `guard-tests.txt`.
@@ -10215,4 +10216,72 @@ other kernels.
 
 ```sh
 # "refill 20 60" in a uml-smp guest of 1 GiB: 0 of 20 rounds had no memory
+```
+
+# T-177: uml-inproc: memory of the guest kernel that grows on a short host is not stopped
+
+**Source:** The review of patch `0115`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The guard ends programs for their private memory, and makes a tmpfs full for
+files and shared memory. Buffers of pipes and sockets, and other memory of the
+guest kernel, are in none of the two. A program that fills them empties the host.
+
+## Premise
+
+By reading only: `um_programs()` and `um_shm_check()` of
+`arch/um/inproc/memory.c` count private memory and `NR_SHMEM`. `mem=` still limits
+the sum.
+
+## Approach
+
+1. A test that fills pipes (`F_SETPIPE_SZ`) at 500 MiB/s on a short host.
+2. Compare all that the guest has in use and cannot give back (`um_fixed()`) with its
+   value at the mark. When that has grown and programs and files have not, stop
+   those that take memory in the kernel.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes   # a new test: the host keeps 100 MiB
+```
+
+# T-178: uml-inproc and uml-smp: a guest CPU makes the holes for free memory
+
+**Source:** The review of patch `0115`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Free page reporting calls `fallocate(FALLOC_FL_PUNCH_HOLE)` on the guest CPU that
+runs its worker. When the host holds this call up, the guest CPU takes no
+interrupt, and soon all others wait for it.
+
+## Premise
+
+By reading only: `uml_free_report()` of `arch/um/kernel/free_report.c`. One hole
+takes 10 to 600 us. The memory file is on a tmpfs, but at the limit of a cgroup, or
+when the file is on a disk, the call can sleep. The host threads of
+`arch/um/inproc/eyes.c` read files only.
+
+## Approach
+
+1. Count the time of the longest hole on a host at its limit.
+2. Make the holes on a host thread, a batch at a time. The worker sleeps
+   meanwhile.
+
+## Prove
+
+```sh
+# "a hole costs it" and the longest hole in /proc/inproc_memory; no RCU stall while the thread sleeps for 10 s
 ```
