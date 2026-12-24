@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 107 entries: 19 open, 13 partial, 0 blocked, 75 done.
+`TODO/INDEX.md` holds 109 entries: 21 open, 13 partial, 0 blocked, 75 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -108,6 +108,10 @@ each sibling issue addressed to podos, with its state.
     asked for.
 32. T-147 (P3, M2): The host can only read on the console that it is short of
     memory.
+33. T-110 (P2, M1): No check runs the faults of the vector driver that patch
+    0011 fixes.
+34. T-112 (P3, M1): A guest signal handler that interrupts the host clock
+    function and forks.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
