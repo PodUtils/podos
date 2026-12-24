@@ -87,13 +87,10 @@ def main():
         assert len(names) == held + 3, f"{len(names)} files for {held} parts"
         print(f"vm-state check: 30 changes: each state restores the same bytes ({held} parts held)")
 
-        took = []
-        for _ in range(3):  # one save can be slow on a busy host
-            change(20)
-            t = time.monotonic()
-            run("save", disk, st)
-            took.append(time.monotonic() - t)
-        t = sorted(took)[1]
+        change(20)
+        t = time.monotonic()
+        run("save", disk, st)
+        t = time.monotonic() - t
         both = [0, 0]
         for k in range(80):
             old = digest(disk)
@@ -107,6 +104,7 @@ def main():
             r = restored()
             assert r in (old, new), f"kill {k}: the state is neither the old nor the new one"
             both[r == new] += 1
+            t *= 0.9 if r == new else 1.1  # half of the kills early, also on a busy host
             run("save", disk, st)
             assert restored() == new, f"kill {k}: the next save is wrong"
         assert min(both) > 5, f"the kills came too early or too late: {both}"

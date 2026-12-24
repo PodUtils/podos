@@ -139,7 +139,15 @@ fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<Str
         return Err(io::Error::other("the map of changed parts: it is of another disk"));
     }
     let last = old.clone().unwrap_or_default();
-    let mut s = Save { disk: file, size, state: &state, base, old: last.parts.clone(), seen: BTreeMap::new(), pace: Duration::ZERO };
+    let mut s = Save {
+        disk: file,
+        size,
+        state: &state,
+        base,
+        old: last.parts.clone(),
+        seen: BTreeMap::new(),
+        pace: Duration::ZERO,
+    };
     let lost = state.begin()?;
     let mut stood = Duration::ZERO;
     let mut expected = Duration::ZERO;
