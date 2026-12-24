@@ -12,6 +12,10 @@ for ever and could not be killed.
 They return an error now, and userspace() ends the task after it has let go of
 the turnstile. A stub that is gone no longer panics the guest.
 ---
+ arch/um/os-Linux/internal.h     |  4 +-
+ arch/um/os-Linux/skas/mem.c     | 23 ++++++++--
+ arch/um/os-Linux/skas/process.c | 94 ++++++++++++++++++++++++++++-------------
+ 3 files changed, 87 insertions(+), 34 deletions(-)
 
 diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
 index 39fa72f..072aa4c 100644
@@ -30,7 +34,7 @@ index 39fa72f..072aa4c 100644
  /*
   * smp.c
 diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
-index be1b2f2..c209c64 100644
+index be1b2f2..462ed9f 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
 @@ -86,16 +86,20 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
@@ -56,7 +60,7 @@ index be1b2f2..c209c64 100644
  		if (n < 0) {
  			printk(UM_KERN_ERR "Registers -\n");
  			for (i = 0; i < MAX_REG_NR; i++)
-@@ -107,11 +111,23 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+@@ -107,11 +111,24 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
  		send_stub_fds(mm_idp);
  
  		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
@@ -75,6 +79,7 @@ index be1b2f2..c209c64 100644
 +gone:
 +	/* The stub made nothing. userspace() ends the task: a lock can be held here */
 +	if (err) {
++		proc_data->restart_wait = 0;	/* the stub did not live to clear it */
 +		mm_idp->syscall_data_len = err;
 +		mm_idp->syscall_fd_num = 0;
 +		return err;
@@ -82,10 +87,10 @@ index be1b2f2..c209c64 100644
  
  	/*
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 8bf87f6..9d18872 100644
+index f4eed74..e998caa 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -115,9 +115,16 @@ static int ptrace_dump_regs(int pid)
+@@ -116,9 +116,16 @@ static int ptrace_dump_regs(int pid)
  /* Signals that the stub will finish with - anything else is an error */
  #define STUB_DONE_MASK (1 << SIGTRAP)
  
@@ -104,7 +109,7 @@ index 8bf87f6..9d18872 100644
  
  	while (1) {
  		CATCH_EINTR(n = waitpid(pid, &status, WUNTRACED | __WALL));
-@@ -131,12 +138,12 @@ void wait_stub_done(int pid)
+@@ -132,12 +139,12 @@ void wait_stub_done(int pid)
  		if (err) {
  			printk(UM_KERN_ERR "%s : continue failed, errno = %d\n",
  			       __func__, errno);
@@ -119,7 +124,7 @@ index 8bf87f6..9d18872 100644
  
  bad_wait:
  	err = ptrace_dump_regs(pid);
-@@ -145,7 +152,7 @@ bad_wait:
+@@ -146,7 +153,7 @@ void wait_stub_done(int pid)
  		       -err);
  	printk(UM_KERN_ERR "%s : failed to wait for SIGTRAP, pid = %d, n = %d, errno = %d, status = 0x%x\n",
  	       __func__, pid, n, errno, status);
@@ -128,7 +133,7 @@ index 8bf87f6..9d18872 100644
  }
  
  /*
-@@ -189,7 +196,8 @@ void send_stub_fds(struct mm_id *mm_idp)
+@@ -190,7 +197,8 @@ void send_stub_fds(struct mm_id *mm_idp)
  		       __func__, errno);
  }
  
@@ -138,7 +143,7 @@ index 8bf87f6..9d18872 100644
  {
  	struct stub_data *data = (void *)mm_idp->stack;
  	int ret;
-@@ -248,15 +256,13 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+@@ -249,15 +257,13 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  		goto out_kill;
  	}
  
@@ -156,7 +161,7 @@ index 8bf87f6..9d18872 100644
  }
  
  extern unsigned long current_stub_stack(void);
-@@ -265,7 +271,7 @@ extern unsigned long current_stub_stack(void);
+@@ -266,7 +272,7 @@ extern unsigned long current_stub_stack(void);
   * The stub handler of SIG (SIGSEGV or SIGBUS) writes the fault data of
   * the host signal frame to the stub stack page and stops with SIGTRAP.
   */
@@ -165,7 +170,7 @@ index 8bf87f6..9d18872 100644
  {
  	int err;
  
-@@ -273,15 +279,18 @@ static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
+@@ -274,15 +280,18 @@ static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
  	if (err) {
  		printk(UM_KERN_ERR "Failed to continue stub, pid = %d, "
  		       "errno = %d\n", pid, errno);
@@ -186,7 +191,7 @@ index 8bf87f6..9d18872 100644
  }
  
  static void handle_trap(struct uml_pt_regs *regs)
-@@ -579,7 +588,14 @@ int start_userspace(struct mm_id *mm_id)
+@@ -604,7 +613,14 @@ int start_userspace(struct mm_id *mm_id)
  	}
  
  	if (using_seccomp) {
@@ -202,7 +207,7 @@ index 8bf87f6..9d18872 100644
  	} else {
  		do {
  			CATCH_EINTR(n = waitpid(mm_id->pid, &status,
-@@ -643,13 +659,26 @@ out_close:
+@@ -669,13 +685,26 @@ int start_userspace(struct mm_id *mm_id)
  	return err;
  }
  
@@ -230,7 +235,7 @@ index 8bf87f6..9d18872 100644
  extern unsigned long tt_extra_sched_jiffies;
  
  /*
-@@ -735,7 +764,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -761,9 +790,13 @@ void userspace(struct uml_pt_regs *regs)
  			if (err) {
  				printk(UM_KERN_ERR "%s - failed to set regs: %d",
  				       __func__, err);
@@ -238,8 +243,14 @@ index 8bf87f6..9d18872 100644
 +				userspace_fatal(mm_id);
  			}
  
++			/* The stub died with a queue, or the host refused more than room */
++			if (mm_id->syscall_data_len < 0)
++				userspace_fatal(mm_id);
++
  			/* Must have been reset by the syscall caller */
-@@ -746,8 +775,10 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (proc_data->restart_wait != 0)
+ 				panic("Programming error: Flag to only run syscalls in child was not cleared!");
+@@ -772,8 +805,10 @@ void userspace(struct uml_pt_regs *regs)
  			proc_data->syscall_data_len = mm_id->syscall_data_len;
  
  			userspace_wait = 1;
@@ -251,7 +262,7 @@ index 8bf87f6..9d18872 100644
  
  			sig = proc_data->signal;
  
-@@ -768,7 +799,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -794,7 +829,7 @@ void userspace(struct uml_pt_regs *regs)
  				       __func__);
  				syscall_stub_dump_error(mm_id);
  				mm_id->syscall_data_len = proc_data->err;
@@ -260,7 +271,7 @@ index 8bf87f6..9d18872 100644
  			}
  
  			mm_id->syscall_data_len = 0;
-@@ -778,7 +809,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -804,7 +839,7 @@ void userspace(struct uml_pt_regs *regs)
  			if (err) {
  				printk(UM_KERN_ERR "%s - failed to get regs: %d",
  				       __func__, err);
@@ -269,7 +280,7 @@ index 8bf87f6..9d18872 100644
  			}
  
  			if (proc_data->si_offset > sizeof(proc_data->sigstack) - sizeof(*si))
-@@ -810,7 +841,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -839,7 +874,7 @@ void userspace(struct uml_pt_regs *regs)
  			if (err) {
  				printk(UM_KERN_ERR "%s - Error flushing stub syscalls: %d",
  					__func__, -err);
@@ -278,7 +289,7 @@ index 8bf87f6..9d18872 100644
  			}
  
  			/*
-@@ -824,13 +855,13 @@ void userspace(struct uml_pt_regs *regs)
+@@ -853,13 +888,13 @@ void userspace(struct uml_pt_regs *regs)
  			if (os_ptrace(PTRACE_SETREGS, pid, 0, regs->gp)) {
  				printk(UM_KERN_ERR "%s - ptrace set regs failed, errno = %d\n",
  				       __func__, errno);
@@ -294,7 +305,7 @@ index 8bf87f6..9d18872 100644
  			}
  
  			if (singlestepping())
-@@ -841,7 +872,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -870,7 +905,7 @@ void userspace(struct uml_pt_regs *regs)
  			if (os_ptrace(op, pid, 0, 0)) {
  				printk(UM_KERN_ERR "%s - ptrace continue failed, op = %d, errno = %d\n",
  				       __func__, op, errno);
@@ -303,7 +314,7 @@ index 8bf87f6..9d18872 100644
  			}
  
  			userspace_wait = 1;
-@@ -850,20 +881,20 @@ void userspace(struct uml_pt_regs *regs)
+@@ -879,20 +914,20 @@ void userspace(struct uml_pt_regs *regs)
  			if (err < 0) {
  				printk(UM_KERN_ERR "%s - wait failed, errno = %d\n",
  				       __func__, errno);
@@ -327,7 +338,7 @@ index 8bf87f6..9d18872 100644
  			}
  
  			if (WIFSTOPPED(status)) {
-@@ -896,9 +927,10 @@ void userspace(struct uml_pt_regs *regs)
+@@ -925,9 +960,10 @@ void userspace(struct uml_pt_regs *regs)
  					 * frame: else it is of the last
  					 * SIGSEGV.
  					 */
