@@ -63,3 +63,49 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The kernel pins answer
         run: sh scripts/check-pins.sh
+
+  # Temporary (T-082): the bench of two kernels of one run in turn.
+  ab:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/linux/tools/zig
+            ~/.cache/zig
+          key: zig-${{ hashFiles('kernels/toolchain.env') }}
+      - name: The bench of uml-smp before T-190 (A) and with 0111 (B)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/linux"; . kernels/lib.sh; ensure_zig "$work/tools"
+          gh run download 51596361011 -n kernel-uml-smp -D A; gh run download 51634179249 -n kernel-uml-smp -D B
+          chmod +x A/linux B/linux
+          b=kernels/linux/boot; mkdir -p r/root r/uml
+          "$work/tools/zig/zig" cc -target x86_64-linux-musl -static -Os -o r/root/init $(sed -n 's|.*"\$zig" cc .* -o "\$dir/root/init" ||p' $b/check.sh | sed "s|\"||g; s|\$here|$b|g")
+          printf '%s\n' "bench 300" "bench 300" >r/root/checks
+          (cd r/root && find . -mindepth 1 | sed 's|^\./||' | cpio -o -H newc --quiet) | gzip -1 >r/i.gz
+          for i in $(seq 20); do
+            case $((i % 2)) in 0) o="A B" ;; *) o="B A" ;; esac
+            for v in $o; do
+              TMPDIR=/dev/shm timeout -k 5 90 $v/linux mem=1G ncpus=2 seccomp=on initrd=r/i.gz con0=fd:0,fd:1 con=null uml_dir=$PWD/r/uml umid=m panic=-1 </dev/null 2>&1 | grep -a '^podos-bench:' | sed "s/^/$v /" >>raw.txt || true
+            done
+          done
+          python3 -I - <<'P'
+          import re, statistics as st, collections
+          d = collections.defaultdict(list)
+          for l in open("raw.txt"):
+              m = re.match(r"([AB]) podos-bench: (\w+) (\d+) ns", l)
+              if m: d[m[2], m[1]].append(int(m[3]))
+          for k in sorted({k for k, _ in d}):
+              a, b = sorted(d[k, "A"]), sorted(d[k, "B"])
+              q = lambda x: f"{x[len(x)//4]} {st.median(x):.0f} {x[3*len(x)//4]}"
+              print(f"AB {k}: A n={len(a)} q1/med/q3 {q(a)}; B n={len(b)} {q(b)}; B/A {st.median(b)/st.median(a):.3f}")
+          P
