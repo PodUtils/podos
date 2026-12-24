@@ -8,8 +8,8 @@
 // It prints "grow: ready" when the host may make the file larger. After the
 // growth it resizes the file system as resize2fs does, fills it to beyond the
 // old size, and reads everything back. Then the host makes the file smaller
-// ("grow: small"): the disk must refuse that. The last line is PODOS-BOOT-OK
-// or PODOS-BOOT-FAIL.
+// ("grow: small"): the disk must refuse that. Last, the disk gets 1 TiB
+// ("grow: huge"). The last line is PODOS-BOOT-OK or PODOS-BOOT-FAIL.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -170,6 +170,12 @@ int main(void)
 	for (i = 0; i < 600 && !rescan(); i++)
 		usleep(50000);
 	ok(i < 600 && errno == EINVAL && size() == after, "a smaller file is refused");
+	printf("grow: huge\n");
+	for (i = 0; i < 600 && size() == after; i++) {
+		rescan();
+		usleep(50000);
+	}
+	ok(size() == 1ULL << 40, "a disk of 1 TiB, for which the map of ubd.dirty= has room");
 	printf("grow: %s: %llu MiB, then %llu MiB; the file system %llu MiB, then %llu MiB; %d MiB written after it; the writer did %d laps\n",
 	       how, before >> 20, after >> 20, (unsigned long long)a.f_blocks * a.f_bsize >> 20,
 	       (unsigned long long)b.f_blocks * b.f_bsize >> 20, mb, laps);

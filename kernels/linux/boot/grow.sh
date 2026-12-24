@@ -62,8 +62,11 @@ for how in rescan mconsole; do
 	[ "$(cat "$d/victim")" = kept ] && [ ! -L "$d/dirty" ] || fail "$how: the kernel followed a link in place of the file of ubd.dirty="
 	e2fsck -fn "$d/disk" >"$d/e2fsck.txt" 2>&1 || { tail -n 20 "$d/e2fsck.txt" >&2; fail "$how: e2fsck finds faults in the disk"; }
 	truncate -s 600M "$d/disk"
+	wait_for 'grow: huge' || fail "$how: a smaller file"
+	truncate -s 1T "$d/disk"
 	rc=0; wait "$kernel" || rc=$?
 	kernel=""
+	grep -q ' 1048576 20 1099511627776 ' "$d/dirty" || fail "$how: the map for 1 TiB: $(cat "$d/dirty")"
 	{ [ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$d/log"; } || fail "$how: exit $rc"
 	grep -a '^grow: .* MiB, then' "$d/log" | tr -d '\r' | sed "s/^grow: /boot check $name: growth: /"
 done
