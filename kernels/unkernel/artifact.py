@@ -12,6 +12,8 @@ and the kernel for more, and the host gives the count at the start.
 `abilities` has what this kernel can do and an older one cannot, as words for a
 host. Each word comes from a line "Ability: WORD" in the message of a patch of
 the series, so a kernel without the patch does not have it.
+`host_abi` is the number that the SDK must have (js/core/host-abi.ts of the
+SDK in unkernel-sdk.tar.gz, and a section of each bundle).
 Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
 """
 import hashlib
@@ -22,7 +24,7 @@ import sys
 
 VARIANTS = (("wasm32", "unkernel.wasm", 32, 4096), ("wasm64", "unkernel64.wasm", 64, None))
 ROLES = {"config-up": "kconfig", "config-smp": "kconfig_smp", "BUILDINFO.txt": "buildinfo", "smoke.txt": "smoke",
-         "distros.json": "distros"}
+         "distros.json": "distros", "unkernel-sdk.tar.gz": "sdk"}
 
 
 def entry(out, name, role):
@@ -44,6 +46,15 @@ def abilities():
                 with open(os.path.join(where, n), encoding="utf-8") as f:
                     words.update(re.findall(r"^Ability: ([a-z0-9-]+)$", f.read().split("\n---\n")[0], re.M))
     return sorted(words)
+
+
+def host_abi(out):
+    abis = set()
+    for _, asset, _, _ in VARIANTS:
+        with open(os.path.join(out, asset), "rb") as f:
+            abis.add(int(re.search(rb"unkernel\.hostabi(\d+)", f.read()).group(1)))
+    (abi,) = abis
+    return abi
 
 
 def main(argv):
@@ -68,12 +79,13 @@ def main(argv):
                 files.append(entry(out, n, ROLES[n]))
             elif n.endswith(".erofs"):
                 files.append(entry(out, n, "distro_image"))
-    except (OSError, AttributeError) as e:
+        abi = host_abi(out)
+    except (OSError, AttributeError, ValueError) as e:
         print(f"artifact.py: {out}: a file is missing or wrong: {e}", file=sys.stderr)
         return 1
     doc = {"schema": "podos-artifact-2", "kind": "wasm_bundle", "target": "unkernel", "release": release, "linking": "none",
            "description": "Linux as WebAssembly with the kwemu CPU", "engine": "unkernel", "arch": "arm64",
-           "linux": linux, "vcpus_max": cpus, "abilities": abilities(), "variants": variants, "files": files}
+           "linux": linux, "vcpus_max": cpus, "host_abi": abi, "abilities": abilities(), "variants": variants, "files": files}
     path = os.path.join(out, "unkernel-artifact.json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1, sort_keys=True)

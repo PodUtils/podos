@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# A guard. journald of a template writes to /run (volatile), and systemd removes
+# the mark "flushed" each time that journald opens a file there. If the mark is
+# gone when `identity` starts journald again, the new one writes to /run too, and
+# the log of that start is lost. Seen only on a host with a memory fault; tests on
+# a sound host did not provoke it. With the mark in place this runs nothing.
+[Unit]
+Description=The journal of a new copy goes to the disk
+After=systemd-journald.service
+ConditionPathExists=!/run/systemd/journal/flushed
+
+[Service]
+Type=oneshot
+ExecStart=journalctl --flush

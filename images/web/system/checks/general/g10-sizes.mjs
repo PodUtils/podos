@@ -2,7 +2,8 @@
 // General check 10: what an installation says of its size before it starts, for
 // the wizard of a host. In Alpine also with a package that has no size.
 export default {
-	title: "an installation says its size first",
+	title: "an installation says its size first, also when there is nothing to do",
+	internet: true,
 	async run({ t, host, Machine }) {
 		const sh = { shell: "sh" };
 		const m = await Machine.start(host, { disk: "g-sizes", mem: 768 });
@@ -17,6 +18,8 @@ export default {
 		const load = number("Need to get |Download size: "), space = number("After this operation, |Space needed: ");
 		t.ok("it says the bytes to fetch and the bytes on the disk", load > 1000 && space > 10000, said);
 		t.info("sizes", `${load} B to fetch, ${space} B on the disk`);
+		const again = await m.sh(`/usr/lib/podos/guest install ${names}`, { ...sh, timeout: 600000 });
+		t.ok("the same once more: it says that nothing is to do", again.ok && /^\s*(Download size: 0 B|0 upgraded, 0 newly installed)/m.test(`${again.out}\n${again.err}`), `${again.out}\n${again.err}`);
 		await m.kill();
 	},
 };

@@ -7179,8 +7179,12 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
 
 The same fault stopped a job of release run 49869377304 on 2026-12-16: one
 refused connection of fedorapeople.org (pahole). `fetch()` of `kernels/lib.sh`
-now tries for about five minutes and takes only the pinned bytes. Left: steps 1
-and 2 for the downloads of the unkernel build itself.
+now tries for about five minutes and takes only the pinned bytes. Steps 1
+and 2 for the unkernel build are in the branch: `kernels/unkernel/sources.list`
+has each download, `build.sh fetch` gets all of them first, and a release of podos
+keeps a copy of each (`kernels/kept.sh`). On 2026-12-24 the mirror of Alpine deleted
+`busybox-static-1.37.0-r32.apk`, which stopped run 51622145192. Left: the same store
+for the files of `images/`, `hypervisors/` and the other targets.
 
 ## Prove
 
@@ -8814,6 +8818,181 @@ first form of the patch (`8763546`).
 
 2026-12-24: `0119`. The full boot check passes.
 
+# T-130: unkernel: a save is refused while a program is traced or its vfork parent waits
+
+**Source:** `PodUtils/bunix`, and the message of the podos patch linux/0005 of the unkernel
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A snapshot of the unkernel guest ends with EBUSY after 2 s when a program is
+under a debugger (`gdb`, `strace`), when a stopped child of `vfork()` holds its
+parent, or when a task waits longer than 2 s for the disk of the host.
+
+## Premise
+
+Shown on the kernel of run 51542533222 with `smoke/park.mjs`, with one CPU and
+with two (run 51627829039): `errno 16, park[143]:t did not park` for a traced
+program, `park[143]:D` for the parent of a stopped vfork child, and `dd[88]:D did
+not park after 1995 ms` for a write that the host has for 5 s.
+
+## Approach
+
+1. linux/0014. The parent of a vfork child parks in its wait, with
+   its state on the heap, and the child parks as each other task.
+2. linux/0015. A task in `ptrace_stop()` stays there and counts as
+   parked. After a restore it goes on behind the stop on a fresh stack.
+3. linux/0016. While the host has a disk request, a phase waits up
+   to 15 s in place of 2 s.
+4. The stops at an event, and FUSE: T-185.
+
+## Prove
+
+```sh
+kernels/unkernel/build.sh sdk    # park: pass, with 1 CPU and with 2
+```
+
+## Done
+
+2026-12-24. Linux 0014, 0015 and 0016 of the unkernel, in `dc3f405`. Run 51647750030
+passed `smoke/park.mjs` with one CPU and with two: nine kinds of stops of a tracer and
+a stopped vfork child, each with a snapshot and with two restores, and a write that
+the host has for 5 s. The web checks of run 51656026367 used that bundle.
+
+# T-131: unkernel: a stored machine starts only with the same count of CPUs
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A snapshot with four CPUs does not start on a host that gives two. The SDK
+refuses it (`snapshotCpuMismatch`), and the machine boots cold from its disk.
+
+## Premise
+
+`__kw_resume` starts the CPUs that were on at the save. The tasks of a CPU that
+is not there need another one. Read in the source, not run.
+
+## Approach
+
+1. Take the CPUs that go offline (`cpuhp`) in the guest before the save, or as
+   the first step after a restore with one CPU.
+2. Let the SDK pass the new count, and bring more CPUs online after the restore.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --cpus 4 --only 13    # with a restore on 2 CPUs
+```
+
+# T-132: unkernel: packs for the 64-bit kernel and for more than one CPU
+
+**Source:** `PodUtils/podos#81`, its section "Not done"
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A pack of translated code runs only on the kernel with a 32-bit memory and one
+CPU. A machine with more CPUs or more than 4 GiB gets the error `abi` and runs
+the JIT alone: a boot of the image `web` takes 4.1 s in place of 2.7 s.
+
+## Premise
+
+A pack has no notice when another CPU changes a page of code (`smp=0` in the ABI
+text of `pack.zig`), and its addresses are 32 bits wide.
+
+## Approach
+
+1. Clear `valid` of a page on each CPU when one writes to it, with the flush
+   that the TLB has already.
+2. Make the pack compiler (`aot/` of `PodUtils/bunix`) write 64-bit addresses.
+
+## Prove
+
+```sh
+# stats().packs.active is 1 with cpus: 2, and with unkernel64.wasm.
+```
+
+# T-133: unkernel: native WebAssembly programs in place of hot guest programs
+
+**Source:** `PodUtils/bunix` (research, `CONFIG_KW_NATIVE`)
+**Category:** feature
+**Milestone:** M3
+**Priority:** P3
+**Effort:** L
+**Status:** open
+
+## Problem
+
+kwemu runs a compiler about ten times slower than the host. bunix has a kernel
+patch, `CONFIG_KW_NATIVE`, that starts a WebAssembly module in place of a guest
+program. No branch of podos has it.
+
+## Premise
+
+bunix reports 13 to 25 s against 135 s for `cc1` of one file. podos has not
+measured it, and the patch is not published.
+
+## Approach
+
+1. Ask bunix for the patch and its interface (a COORD issue).
+2. Review what a module can do that a guest program cannot, and measure it.
+
+## Prove
+
+```sh
+# The same cc1 run with and without the module, three rounds in turns.
+```
+
+# T-134: The feature layers of images/systems as files of a release
+
+**Source:** `PodUtils/bunix`, which builds them itself at its pin of podos
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`release.yml` has the systems of `images/systems/` but no feature layer (code,
+containers, docker, x86). A layer fits only the root that it was made from, so
+bunix builds the roots again.
+
+## Premise
+
+`images.yml` builds them with `SYSTEM-features` and checks each selection. Two
+systems have the same file names (`code.erofs`), so a flat list of assets cannot
+hold them. The check of an upgrade that a kill cuts uses the live archive of
+Debian and has failed once (run 51448376347).
+
+## Approach
+
+1. Compare the root of a features job with the root of the plain system job:
+   they must be the same bytes (T-106, step 2).
+2. Name the assets `SYSTEM-NAME.erofs`, and write that name into the selection.
+3. Find why `dpkg` did not finish after the kill, then add the jobs to
+   `release.yml`.
+
+## Prove
+
+```sh
+gh workflow run images.yml -f images="debian-features ubuntu-features arch-features alpine-features" -f kernels_run=ID
+```
+
 # T-140: A discard sends the same free area again for each deleted file
 
 **Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
@@ -9459,6 +9638,179 @@ vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one wit
 
 2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
 green with it, and `vm/state/check.sh` passes (run 51655717460).
+
+# T-185: unkernel: a program at an event stop of its tracer still refuses a save
+
+**Source:** The patch linux/0015 of the unkernel (T-130)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event of
+fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
+or for a server on the network in a D-state sleep, refuses it too.
+
+## Premise
+
+Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
+mode needs nothing of the stack (`ptrace_stop_site()`). Behind an event stop comes
+the rest of `kernel_clone()`, of the exec or of `do_exit()`, with its state on the
+stack. gdb and strace hold a program there only for a moment, unless the user sets
+a catchpoint. Read in the source, not run.
+
+## Approach
+
+1. The events of fork and clone: the rest is `put_pid()` and the result, as in
+   `vfork_resume()` of 0014. Give `kw_stop` the pid.
+2. The exit event: resume in `do_exit()` behind the event, with the code in
+   `current->exit_code`.
+3. A FUSE request: park the daemon after the tasks that wait for it.
+
+## Prove
+
+```sh
+# In a guest: gdb -ex 'catch fork' -ex run on a shell, then a snapshot and a restore.
+```
+
+# T-186: unkernel: a save writes the code caches of each CPU
+
+**Source:** `PodUtils/bunix`; the branch `bunix-kernel-trial` at `2fc1a70`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A snapshot has the caches of decoded and compiled guest code of each CPU. They are
+large, and the kernel can make them again. So a save when the user closes the tab
+takes longer than it must.
+
+## Premise
+
+bunix measured 503 ms with the caches and 325 ms without them for one CPU, 790 and
+484 ms for four (its note, not measured by podos). Run 51547238739 built the kernel
+of the trial. The system checks have not run on it. Three tests are open.
+
+## Approach
+
+1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
+2. In the branch: check 22 saves and returns five times with caches that have grown
+   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
+   run 51656026367.
+3. Measure the save and the first 10 s after the return, with and without, in a
+   browser on a host with no other load.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel.wasm and unkernel64.wasm
+```
+
+# T-187: images: resume --new-link ends the connections made since the return too
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`guest resume --new-link` ends each TCP connection through the host. A page calls it
+some time after the machine goes on again, so it also ends a connection that a
+program has made since then.
+
+## Premise
+
+bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
+test was red because `awk` compared the age of a connection as text. With `+ 0` it is
+a number (`dea917e` of `PodUtils/podos#70`).
+
+## Approach
+
+1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
+   makes a new connection and then ends the old ones.
+2. A release with it.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
+```
+
+# T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
+
+**Source:** `PodUtils/bunix`
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`kernels/unkernel/OPTIONS.md` has the size, the boot time and the memory of each
+option group. The small steps of the wheel (linux/0012), the drivers for several
+fingers and linux/0013 (the choice of a CPU) have no row, and nor have the park
+patches 0014 to 0016.
+
+## Premise
+
+`measure.sh` builds groups of `fragments/podos.config`. A patch has no group, so its
+cost is the difference of two bundles.
+
+## Approach
+
+1. Put the touch options into a group `#@ touch` and run `measure.sh` for it.
+2. Build the bundle with and without the patches, and compare the size.
+3. Measure 200 starts of `/bin/true` with 1, 2 and 4 CPUs for linux/0013 on a host
+   with no other load.
+
+## Prove
+
+```sh
+kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
+```
+
+# T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
+
+**Source:** `PodUtils/bunix`, desktop
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+bunix turns XInput 2 off for GTK (`GDK_CORE_DEVICE_EVENTS=1`), because a program got
+a letter before the click that came first. So its desktop has no smooth scroll, no
+touch and no pen pressure in GTK programs.
+
+## Premise
+
+kwinput has one event device for the keys and one for the pointer. The X server reads
+each when it is ready, so the order between the two can get lost. Whether the cause
+is in kwinput, in the X server or in GTK is not known. Not run by podos.
+
+## Approach
+
+1. In a guest with Xorg, send a click and a key 0, 1 and 5 ms apart, and compare the
+   times of the evdev events with those of `xinput test-xi2 --root`.
+2. If the kernel times are in order and the X events are not, the fix is in the image.
+
+## Prove
+
+```sh
+# 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
+```
 
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
 

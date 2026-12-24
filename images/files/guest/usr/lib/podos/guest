@@ -3,8 +3,9 @@
 # What the host asks of the guest. The host runs this as root over its session
 # channel (guest-sessions.service), and reads the result before it goes on.
 #
-#   guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] OPERATION
+#   guest [--limit SECONDS] [--same-network] [--new-link[=MS]] [--mac ADDRESS] OPERATION
 #
+#   import SOURCE  make EROFS volumes from a Linux archive or registry image
 #   ready       wait for the end of the boot. The result also has "state",
 #               "kernel", "cpus" and "memoryMiB": what really started
 #   checkpoint  before a snapshot after which the machine goes on
@@ -14,7 +15,9 @@
 #               when the machine goes on after all. With --same-network the
 #               network is the one from before: no new lease. With --new-link
 #               the host has lost the connections of before: they end now, and
-#               the result has their number in "ended"
+#               the result has their number in "ended". --new-link=MS: Linux
+#               has been running again for MS (not more than the real time), and
+#               the connections since then stay
 #   stop        power off; the result comes before the end of the machine
 #   identity    after the first restore of a copy of the template: a new
 #               identity, then the console. After a fault there is no
@@ -54,15 +57,18 @@
 # Exit codes: 0 done, 1 a fault, 64 usage.
 set -u
 
+maker=/usr/lib/podos/guest-import
 usage() {
-	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
+	import=
+	[ ! -d $maker ] || import='import SOURCE|'
+	echo "usage: guest [--limit SECONDS] [--same-network] [--new-link[=MS]] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|${import}container-ports|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
 	exit 64
 }
 # number TEXT: digits that the shell takes as a decimal number.
 number() {
 	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
 }
-limit=60 network=new link=same mac="" more=""
+limit=60 network=new link=same age="" mac="" more=""
 while :; do
 	case ${1:-} in
 	--limit)
@@ -78,6 +84,11 @@ while :; do
 		link=new
 		shift
 		;;
+	--new-link=*)
+		link=new age=${1#*=}
+		number "$age" || usage
+		shift
+		;;
 	--mac)
 		mac=${2:-}
 		case $mac in [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;; *) usage ;; esac
@@ -90,6 +101,12 @@ op=${1:-}
 # serve and the words for the setup of a machine have programs of their own.
 # The one for packages belongs to the distribution.
 case $op in
+import)
+	# Not each image has it: the maker needs python3.
+	[ -d $maker ] || usage
+	shift
+	exec python3 -I $maker "$@"
+	;;
 settings)
 	shift
 	exec /usr/lib/podos/guest-settings "$@"
@@ -165,15 +182,24 @@ user=$(id -nu @UID@)
 
 # step NAME COMMAND...: run a program in what is left of the time limit.
 step() {
-	name=$1
+	name=$1 again=0
 	shift
-	now
-	left=$((limit * 1000 - (now - begin)))
-	rc=124
-	if [ "$left" -gt 0 ]; then
-		timeout -k 1 "$((left / 1000)).$(printf %03d $((left % 1000)))" "$@" >>$log 2>&1
-		rc=$?
-	fi
+	while :; do
+		now
+		left=$((limit * 1000 - (now - begin)))
+		rc=124
+		if [ "$left" -gt 0 ]; then
+			timeout -k 1 "$((left / 1000)).$(printf %03d $((left % 1000)))" "$@" >>$log 2>&1
+			rc=$?
+		fi
+		# PID 1 starts itself again (daemon-reexec) at each update of systemd, and
+		# a systemctl that waits for a job loses its connection. The job goes on:
+		# ask again.
+		[ "$1:$rc" = systemctl:1 ] && [ $again -lt 3 ] &&
+			tail -n 3 $log | grep -q 'onnection \(terminated\|reset\|refused\)\|isconnected\|not connected' || break
+		again=$((again + 1))
+		sleep 1
+	done
 	case $rc in
 	0) return 0 ;;
 	124 | 137) fault="{\"step\":\"$name\",\"code\":\"timeout\"}" ;;
@@ -308,7 +334,7 @@ resume)
 		step names timeout 5 resolvectl flush-caches
 	fi
 	if [ $link = new ]; then
-		if ended=$(timeout 10 /usr/lib/podos/guest-links 2>>$log); then more=",\"ended\":$ended"; else faults="$faults${faults:+,}{\"step\":\"links\",\"code\":\"exit\",\"exit\":1}"; fi
+		if ended=$(timeout 10 /usr/lib/podos/guest-links ${age:+$((begin - age))} 2>>$log); then more=",\"ended\":$ended"; else faults="$faults${faults:+,}{\"step\":\"links\",\"code\":\"exit\",\"exit\":1}"; fi
 	fi
 	step guest-resume.target systemctl restart guest-resume.target
 	hooks post
@@ -344,7 +370,7 @@ identity)
 	# The console is the last step: ready is a session on it. NAME.ref is a
 	# FIFO: a read of it would wait. Then the manager of the user has a session
 	# and needs no lingering.
-	step console systemctl restart --no-block "$console" systemd-journald.service &&
+	step console systemctl restart --no-block "$console" systemd-journald.service guest-journal.service &&
 		step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || {
 		systemctl stop "$console" >>$log 2>&1
 		result

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**141 entries: 25 open, 24 partial, 0 blocked, 92 done.**
+**151 entries: 32 open, 26 partial, 0 blocked, 93 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 13 | 0 | 38 | 52 |
-| P2 | 10 | 9 | 0 | 38 | 57 |
-| P3 | 14 | 2 | 0 | 14 | 30 |
-| All | 25 | 24 | 0 | 92 | 141 |
+| P2 | 11 | 10 | 0 | 39 | 60 |
+| P3 | 20 | 3 | 0 | 14 | 37 |
+| All | 32 | 26 | 0 | 93 | 151 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -162,6 +162,11 @@ There is no `XL`: split larger work into two entries.
 | [T-127](core.md) | P3 | M | M1 | defect | open | uml-inproc: a program that reads, copies or cuts its own code meets the jumps |
 | [T-128](core.md) | P1 | M | M1 | defect | done | uml-inproc: a mapping that only reads a program shows changed bytes |
 | [T-129](core.md) | P1 | M | M1 | defect | done | uml-inproc: one single step of a debugger ends the machine |
+| [T-130](core.md) | P2 | M | M2 | defect | done | unkernel: a save is refused while a program is traced or its vfork parent waits |
+| [T-131](core.md) | P3 | L | M2 | feature | open | unkernel: a stored machine starts only with the same count of CPUs |
+| [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
+| [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
+| [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
 | [T-140](core.md) | P1 | M | M1 | defect | done | A discard sends the same free area again for each deleted file |
 | [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
@@ -176,6 +181,11 @@ There is no `XL`: split larger work into two entries.
 | [T-168](core.md) | P0 | S | M1 | defect | done | uml-inproc: a huge page stays mapped at the host after it was freed |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
 | [T-170](core.md) | P1 | S | M1 | defect | done | uml-inproc: no state can be saved after the disk has grown |
+| [T-185](core.md) | P3 | M | M2 | defect | open | unkernel: a program at an event stop of its tracer still refuses a save |
+| [T-186](core.md) | P2 | M | M2 | feature | partial | unkernel: a save writes the code caches of each CPU |
+| [T-187](core.md) | P3 | S | M2 | feature | partial | images: resume --new-link ends the connections made since the return too |
+| [T-188](core.md) | P3 | S | M1 | measurement | open | unkernel: the cost of the wheel, of touch and of linux/0013 is not measured |
+| [T-189](core.md) | P3 | M | M2 | defect | open | unkernel: a desktop gets a key before an earlier click with XInput 2 |
 | [T-190](core.md) | P1 | M | M1 | defect | partial | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
 | [T-191](core.md) | P3 | M | M2 | feature | open | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
 | [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |

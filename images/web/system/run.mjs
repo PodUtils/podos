@@ -27,7 +27,7 @@
 // Each line of the output has a state: pass; fail; limit (the kernel does
 // not have the feature, the check says why); info. A check never becomes a
 // limit because it fails: the check file names each limit.
-// Exit codes: 0 no check failed, 1 a check failed, 64 usage.
+// Exit codes: 0 no check failed, 1 a check failed or the parts do not fit, 64 usage.
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +41,7 @@ const PARTS = {
 	general: ["g1-start", "g2-disk", "g3-network", "g4-save", "g5-identity", "g6-space", "g7-quiet", "g8-jobs", "g9-saves", "g10-sizes"],
 	systemd: ["01-state", "02-analyze", "03-types", "04-sockets", "05-timers", "06-cgroups", "07-sandbox",
 		"08-sessions", "09-journal", "10-devices", "13-snapshot", "16-copies", "19-links"],
-	debian: ["11-containers", "12-packages", "14-upgrade", "15-full", "17-setup", "18-engines", "20-torn"],
+	debian: ["11-containers", "12-packages", "14-upgrade", "15-full", "17-setup", "18-engines", "20-torn", "21-import", "22-grown"],
 };
 const opt = { host: "node", cpus: "1", mem: "512" };
 const args = process.argv.slice(2);
@@ -77,8 +77,8 @@ if (cfg.golden) {
 	const bundle = createHash("sha256").update(readFileSync(cfg.bundle)).digest("hex");
 	const other = [["kernel", g.kernel.sha256, bundle], ["image", g.image.sha256, cfg.imageSha256], ["memory", g.memoryMiB, cfg.mem], ["CPUs", g.cpus, cfg.cpus]].filter(([, x, y]) => x !== y).map(([n]) => n);
 	if (other.length) {
-		console.log(`the golden snapshot is for another ${other.join(" and ")}: not used`);
-		cfg.golden = undefined;
+		console.error(`run.mjs: the golden snapshot is for another ${other.join(" and ")}: the parts do not fit`);
+		process.exit(1);
 	}
 }
 const lib = { node: "nodeHost", chromium: "chromiumHost" }[opt.host];
@@ -88,6 +88,11 @@ host.machine = machine;
 
 const only = opt.only?.split(",").map((x) => x.padStart(2, "0"));
 for (const x of only ?? []) if (!checks.some((c) => c.id === x)) { console.error(`run.mjs: no check ${x}`); process.exit(64); }
+// The page of the Chromium host has no relay, so its machines reach no internet.
+if (opt.host === "chromium") for (const c of checks) if (c.internet) {
+	if (only?.includes(c.id)) { console.error(`run.mjs: check ${c.id} needs the internet, which the host chromium does not have`); process.exit(64); }
+	c.part = "node only";
+}
 const report = { host: host.name, bundle: opt.bundle, bundle_sha256: createHash("sha256").update(readFileSync(opt.bundle)).digest("hex"), image: opt.image, image_sha256: cfg.imageSha256, cpus: cfg.cpus, mem: cfg.mem, checks: [] };
 console.log(`host ${host.name}, ${cfg.cpus} CPU, ${cfg.mem} MiB`);
 // The checks share one booted machine, and a check that needs another

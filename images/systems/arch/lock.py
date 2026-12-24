@@ -87,6 +87,7 @@ for n in sorted(found):
     if not os.path.exists(path):
         data = get(f"{p['REPO']}/{file}")
         open(path, "wb").write(data)
+    if not os.path.exists(path + ".sig"):  # A build has the package alone in its cache.
         open(path + ".sig", "wb").write(get(f"{p['REPO']}/{file}.sig"))
     if hashlib.sha256(open(path, "rb").read()).hexdigest() != want:
         sys.exit(f"lock.py: {file} has not the SHA-256 of the database")

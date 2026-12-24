@@ -1,0 +1,193 @@
+#!/run/kw-lower/bin/busybox sh
+# SPDX-License-Identifier: 0BSD
+# shellcheck shell=dash
+# What the host asks of an imported Linux, whatever its init and its programs
+# are. It needs only the busybox of the initramfs; with systemd it asks that
+# for the end of the boot and for the power off. guest-import puts it in the
+# place of `guest`, whose units only our own images have. The operations and
+# results are those of images/files/guest/usr/lib/podos/guest, which has the
+# contract; what this system does not have (settings, packages, a new identity)
+# is not in the limits of its descriptor.
+#
+#   guest [--limit SECONDS] [--same-network] ready|checkpoint|suspend|resume|stop|space FREE|serve
+#
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+B=/run/kw-lower/bin/busybox
+limit=60
+while :; do
+	case ${1:-} in
+	--limit | --mac) [ "$1" != --limit ] || limit=${2:-60}; shift 2 ;;
+	--same-network | --new-link | --new-link=*) shift ;;
+	*) break ;;
+	esac
+done
+op=${1:-} faults='' more=''
+now() {
+	read -r t _ </proc/uptime
+	t=$((${t%.*} * 100 + 1${t#*.} - 100))
+}
+now
+begin=$t
+fault() { faults="$faults${faults:+,}{\"step\":\"$1\",\"code\":\"$2\"${3:+,\"exit\":$3}}"; }
+result() {
+	now
+	ok=true rc=0
+	[ -z "$faults" ] || ok=false rc=1
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $(((t - begin) * 10)) "$faults" "$more"
+	exit $rc
+}
+clean() {
+	clean=$1
+	while :; do
+		case $clean in *[!A-Za-z0-9\ ._:/@+-]*) clean=${clean%%[!A-Za-z0-9 ._:/@+-]*}_${clean#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
+	done
+}
+
+# The disk is written, and quiet: a thread of the kernel that waits for it
+# refuses a snapshot.
+write_out() {
+	$B sync || fault sync exit $?
+	disk=
+	while read -r d m _; do [ "$m" != /data ] || disk=/sys/class/block/${d##*/}/inflight; done </proc/mounts
+	[ -r "$disk" ] || return 0
+	calm=0
+	while now && [ $((t - begin)) -lt $((limit * 100 - 100)) ]; do
+		read -r reads writes <"$disk"
+		if [ "$reads" = 0 ] && [ "$writes" = 0 ]; then calm=$((calm + 1)); else calm=0; fi
+		[ $calm -lt 3 ] || return 0
+		$B sleep 0.03
+	done
+}
+
+# space FREE|none|boot: programs can use FREE more bytes of the disk (ext4,
+# reserved_clusters). boot takes bunix.free= of the kernel command line.
+space() {
+	more='' want=$1 dev=''
+	if [ "$want" = boot ]; then
+		read -r line </proc/cmdline
+		case " $line " in *" bunix.free="*) ;; *) return 0 ;; esac
+		want=${line##*bunix.free=} want=${want%% *}
+	fi
+	case $want in none) ;; '' | *[!0-9]*) return 2 ;; esac
+	while read -r d m t _; do [ "$m" != /data ] || [ "$t" != ext4 ] || dev=${d##*/}; done </proc/mounts
+	knob=/sys/fs/ext4/$dev/reserved_clusters
+	[ -n "$dev" ] && [ -w "$knob" ] || return 3
+	$B mkdir -p /run/podos
+	[ -e /run/podos/space ] || { read -r first <"$knob" && echo "$first" >/run/podos/space; }
+	read -r first </run/podos/space
+	numbers=$($B stat -f -c '%S %f %b' /data) || return 4
+	size=${numbers%% *} numbers=${numbers#* }
+	free=${numbers% *} blocks=${numbers#* } keep=$first
+	if [ "$want" != none ]; then
+		keep=$((free - want / size))
+		[ "$keep" -gt "$first" ] || keep=$first
+		[ "$keep" -lt "$blocks" ] || keep=$((blocks - 1))
+	fi
+	echo "$keep" >"$knob" || return 5
+	left=$(((free - keep) * size))
+	[ "$left" -ge 0 ] || left=0
+	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
+}
+
+# connected, int32 and work_of. The search below takes the place of the one there.
+. /usr/lib/podos/guest-jobs
+
+# The work of the user that a host must not freeze: a program on a terminal or
+# of the account of a person that has work (work_of of guest-jobs).
+jobs_of_user() {
+	list=
+	for p in /proc/[0-9]*; do
+		line='' part=''
+		while IFS= read -r part; do line="$line$part"; done 2>/dev/null <"$p/stat"
+		# shellcheck disable=SC2086 # state, parent, group, session, terminal
+		set -- "$p" ${line##*) }
+		[ $# -gt 6 ] || continue
+		if [ "$6" = 0 ]; then
+			uid=0
+			while read -r key id _; do [ "$key" != Uid: ] || { uid=$id; break; }; done 2>/dev/null <"$p/status"
+			[ "$uid" -ge 1000 ] && [ "$uid" != 65534 ] || continue
+		fi
+		work_of "$p"
+		[ -n "$why" ] || continue
+		read -r name 2>/dev/null <"$p/comm" || continue
+		clean "$name"
+		list="$list${list:+,}{\"pid\":${p##*/},\"name\":\"$clean\",\"why\":\"$why\"}"
+	done
+}
+
+serve() {
+	while read -r ask value; do
+		case $ask in
+		m)
+			total=0 free=0 avail=0 cached=0 shmem=0 stotal=0 sfree=0
+			while read -r key n _; do
+				case $key in
+				MemTotal:) total=$n ;; MemFree:) free=$n ;; MemAvailable:) avail=$n ;;
+				Buffers: | Cached:) cached=$((cached + n)) ;; Shmem:) shmem=$n ;;
+				SwapTotal:) stotal=$n ;; SwapFree:) sfree=$n ;;
+				esac
+			done </proc/meminfo
+			printf '{"total":%d,"free":%d,"available":%d,"cached":%d,"shmem":%d,"swapTotal":%d,"swapFree":%d}\n' \
+				$((total * 1024)) $((free * 1024)) $((avail * 1024)) $(((cached - shmem) * 1024)) $((shmem * 1024)) $((stotal * 1024)) $((sfree * 1024))
+			;;
+		s)
+			list=
+			for stat in /proc/[0-9]*/stat; do
+				line='' part=''
+				while IFS= read -r part; do line="$line${line:+_}$part"; done 2>/dev/null <"$stat"
+				[ -n "$line" ] || continue
+				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
+				name=${line#*(} name=${name%)*}
+				clean "$name"
+				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$clean\"}"
+			done
+			printf '{"stopped":[%s]}\n' "$list"
+			;;
+		j) jobs_of_user; printf '{"jobs":[%s]}\n' "$list" ;;
+		d) if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi ;;
+		f) if space "$value"; then echo "{\"ok\":true$more}"; else echo '{"ok":false}'; fi ;;
+		c) if $B date -s "@$((value / 1000))" >/dev/null; then echo '{"ok":true}'; else echo '{"ok":false}'; fi ;;
+		*) echo '{"ok":false}' ;;
+		esac
+	done 2>/dev/null
+}
+
+case $op in
+serve) serve; exit 0 ;;
+ready)
+	if [ -d /run/systemd/system ]; then
+		# A system with a failed unit is ready too, and it says so.
+		state=$($B timeout "$limit" systemctl is-system-running --wait 2>/dev/null)
+		case $state in running | degraded) ;; *) fault running timeout ;; esac
+	else
+		state=running
+	fi
+	read -r release </proc/sys/kernel/osrelease
+	read -r _ kib _ </proc/meminfo
+	more=",\"state\":\"$state\",\"kernel\":\"$release\",\"cpus\":$($B nproc),\"memoryMiB\":$((kib / 1024))"
+	;;
+checkpoint | suspend) write_out ;;
+resume) ;;
+space) space "${2:-}" || fault space exit $? ;;
+stop)
+	if [ -d /run/systemd/system ]; then
+		systemctl poweroff --no-block >/dev/null 2>&1 || fault poweroff exit $?
+		result
+	fi
+	# The result comes first. The file systems end clean: written, then read-only.
+	write_out
+	(
+		$B sleep 0.3
+		echo s >/proc/sysrq-trigger
+		echo u >/proc/sysrq-trigger
+		$B sleep 0.3
+		$B poweroff -f
+	) >/dev/null 2>&1 </dev/null &
+	;;
+*)
+	echo "usage: guest [--limit SECONDS] [--same-network] ready|checkpoint|suspend|resume|stop|space FREE|serve" >&2
+	exit 64
+	;;
+esac
+result
