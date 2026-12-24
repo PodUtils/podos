@@ -7,7 +7,9 @@
 #          user is 4242:4242 with no capability and no-new-privileges, unless
 #          --user says something else. "-": no option
 # WORDS    what hostneeds.c refuses
-# KERNEL   words for the command line of the kernel (hi.*: hosts-init.c)
+# KERNEL   words for the command line of the kernel (hi.*: hosts-init.c). With
+#          hi.spread= the guest must do 3/4 of the work that the same number of
+#          processes does in this container with no guest
 # inproc, seccomp, ptrace, one: what must come out for uml-inproc, uml-smp with
 # seccomp=on and with seccomp=off, and uml:
 #   ok           the guest runs its checks and powers off with exit code 0
@@ -35,8 +37,8 @@ pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:p
 nproc-500      | --user 4243:4243 | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 nproc-20       | --user 4244:4244 | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
 cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
-cpus-8         | alone | none | ncpus=8 hi.spread=3 hi.work=25 | ok | ok | - | -
-cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 hi.work=14 | ok | ok | - | -
+cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | - | -
+cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 | ok | ok | - | -
 # What a sandbox refuses
 yama-1         | host:kernel.yama.ptrace_scope=1 | none | - | ok | ok | ok | ok
 yama-2         | host:kernel.yama.ptrace_scope=2 | none | - | ok | ok | 14:ptrace | 14:ptrace

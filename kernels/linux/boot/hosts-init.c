@@ -7,10 +7,10 @@
 //                 refuses one. At least 50 must run, and all of them must end
 //   hi.threads=N  the same with threads: processes of 8 threads that all work
 //                 for two seconds, up to N threads
-//   hi.spread=S   one busy process, then one for each CPU, S seconds each. It
-//                 prints the CPUs that the busy ones used and the work that
-//                 they did together, as a multiple of the work of the one
-//   hi.work=T     the busy processes must do T/10 times the work of the one
+//   hi.spread=S   one busy process for each CPU, two times S seconds. It prints
+//                 the CPUs that they used and the work that they did.
+//                 "hosts-init -spread S N" does the same with N processes on
+//                 the host, and hostrows.sh compares the two
 //   hi.reboot=1   end with a reboot, not with a power-off
 //   hi.panic=1    end with a panic of the kernel
 //
@@ -212,39 +212,29 @@ static void burn(double start, long s, unsigned long *work, unsigned long *cpus)
 	*cpus = set;
 }
 
-static int spread(long s, long tenths)
+static void spread(long s, int n)
 {
-	int cpus = sysconf(_SC_NPROCESSORS_ONLN), i, k;
 	unsigned long *r = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-	unsigned long one, sum = 0, set = 0, least = ~0UL, best = 0;
+	int i, k;
 
-	burn(now(), s, &r[0], &r[1]);
-	one = r[0];
 	for (k = 0; k < 2; k++) {
+		unsigned long sum = 0, set = 0, least = ~0UL;
 		double start = now() + 0.5;
 
-		sum = set = 0;
-		least = ~0UL;
-		for (i = 0; i < cpus; i++)
+		for (i = 0; i < n; i++)
 			if (!fork()) {
 				burn(start, s, &r[2 * i], &r[2 * i + 1]);
 				_exit(0);
 			}
 		while (wait(NULL) > 0)
 			;
-		for (i = 0; i < cpus; i++) {
+		for (i = 0; i < n; i++) {
 			sum += r[2 * i];
 			set |= r[2 * i + 1];
 			least = r[2 * i] < least ? r[2 * i] : least;
 		}
-		printf("hosts: spread: %d CPUs, %d in use, the work of %.2f CPUs, the slowest process did %.2f\n", cpus,
-		       __builtin_popcountl(set), (double)sum / one, (double)least / one);
-		best = sum > best ? sum : best;
+		printf("hosts: spread: %d processes on %d CPUs did %lu rounds, the slowest %lu\n", n, __builtin_popcountl(set), sum, least);
 	}
-	if (best * 10 >= one * tenths)
-		return 0;
-	printf("hosts: spread: less than %ld.%ld\n", tenths / 10, tenths % 10);
-	return 1;
 }
 
 int main(int argc, char **argv)
@@ -253,6 +243,10 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && !strcmp(argv[1], "-exit"))
 		return 0;
+	if (argc > 3 && !strcmp(argv[1], "-spread")) {
+		spread(atol(argv[2]), atoi(argv[3]));
+		return 0;
+	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
@@ -269,7 +263,7 @@ int main(int argc, char **argv)
 	if (word("hi.threads="))
 		bad += threads(word("hi.threads="));
 	if (word("hi.spread="))
-		bad += spread(word("hi.spread="), word("hi.work="));
+		spread(word("hi.spread="), sysconf(_SC_NPROCESSORS_ONLN));
 	// The guest must still make processes.
 	bad += crowd();
 	printf(bad ? "HOST-BOOT-FAIL\n" : "HOST-BOOT-OK\n");

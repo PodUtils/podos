@@ -33,6 +33,7 @@ tag="podos-hosts-$target-$$"
 chmod 755 "$d" && mkdir -p "$d/box" "$d/root" "$d/log"
 "$zig" cc -target x86_64-linux-musl -static -Os -Werror -o "$d/box/hostneeds" "$here/hostneeds.c"
 "$zig" cc -target x86_64-linux-musl -static -Os -Werror -o "$d/root/init" "$here/hosts-init.c"
+cp "$d/root/init" "$d/box/hosts-init"
 (cd "$d/root" && echo init | cpio -o -H newc --quiet -R 0:0) | gzip -9n >"$d/box/init.cpio.gz"
 chmod -R a+rX "$d/box"
 # The containers run as other users: each of them must reach the image.
@@ -56,14 +57,21 @@ cannot() {
 	esac
 }
 
+# rounds: the most work of a run of "spread" in the input, 0 for none.
+rounds() { sed -nE 's/^hosts: spread: .* did ([0-9]+) rounds.*/\1/p' | sort -n | tail -n 1 | grep . || echo 0; }
+
 # one MODE NAME DOCKER WORDS KERNEL WANT: boot, judge, and print one line.
 one() {
-	local mode="$1" name="$2" w="$4" kernel="$5" want="$6" log="$d/log/$1-$2.log" c="$tag-$1-$2" o opts=() rc=0 t0 ms line res code=FAIL need
+	local mode="$1" name="$2" w="$4" kernel="$5" want="$6" log="$d/log/$1-$2.log" c="$tag-$1-$2" o opts=() rc=0 t0 ms line res code=FAIL need own did
 	case "$3" in *--user*) ;; *) opts=(--user 4242:4242) ;; esac
 	case "$3" in *--cap-add*) ;; *--user*0:0*) opts+=(--security-opt no-new-privileges) ;; *) opts+=(--cap-drop ALL --security-opt no-new-privileges) ;; esac
 	for o in $3; do case "$o" in host:* | alone) ;; *) opts+=("$o") ;; esac; done
 	case "$mode" in seccomp) kernel="seccomp=on $kernel" ;; ptrace) [ "$target" = uml ] || kernel="seccomp=off ncpus=1 $kernel" ;; esac
 	[ "$mode" = ptrace ] || kernel="${HOSTROWS_NCPUS:+ncpus=$HOSTROWS_NCPUS} $kernel"
+	own=0
+	if [[ "$kernel" == *hi.spread=* ]]; then
+		own="$(docker run --rm --network none -v "$d/box:/box:ro" "${opts[@]}" "$tag" /box/hosts-init -spread 3 8 | rounds)"
+	fi
 	t0="$(date +%s%3N)"
 	# shellcheck disable=SC2086 # $kernel is a list of words.
 	timeout -k 5 "${HOSTROWS_S:-60}" docker run --rm --name "$c" --network none --ulimit core=0 -v "$d/box:/box:ro" -v "$(dirname "$image"):/linux:ro" "${opts[@]}" "$tag" \
@@ -89,10 +97,15 @@ one() {
 	ok:*) [ "$res" != ok ] || ! grep -aq "${want#ok:}" "$log" || code=pass ;;
 	*) [ "$res" != "$want" ] || code=pass ;;
 	esac
+	if [ "$own" != 0 ]; then
+		did="$(rounds <"$log")"
+		[ $((did * 4)) -ge $((own * 3)) ] || code=FAIL
+		echo "hosts: spread: $((did * 100 / own)) % of the work with no guest" >>"$log"
+	fi
 	case "$res" in
 	ok | end:*) line="$(grep -a '^hosts: \(cpus\|threads-max\|procs\|threads:\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | tr '\n' ';')" ;;
 	[0-9]*) ;;
-	*) line="$(grep -a 'panic\|efused\|denied\|not permitted\|rror\|ailed' "$log" | sed 's/\r$//' | sed -n 1p || true)" ;;
+	*) line="$(grep -a '^hosts: spread\|panic\|efused\|denied\|not permitted\|rror\|ailed' "$log" | sed 's/\r$//' | sed -n 1p || true)" ;;
 	esac
 	printf '%s\t%s\t%s\t%s\texit %s\t%s.%s s\t%s\n' "$code" "$mode" "$name" "$res" "$rc" $((ms / 1000)) $((ms % 1000 / 100)) "$(echo "$line" | cut -c1-230)" >>"$d/result.txt"
 }
