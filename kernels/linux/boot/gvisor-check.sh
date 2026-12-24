@@ -63,6 +63,7 @@ rc=0
 "$here/gvisor.sh" "$dir" / 1500 /bin/bash "$vm/src/vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
 if [ "$rc" != 0 ]; then
 	echo "gvisor check $target: fail: the Ubuntu disk: exit $rc; the last console lines:" >&2
+	sudo tail -n 5 "$vm/vm-check/passt.log" >&2 || true
 	sudo tail -n 60 "$vm/vm-check/console" >&2 || true
 	exit 1
 fi

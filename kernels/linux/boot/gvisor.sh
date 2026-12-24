@@ -43,6 +43,9 @@ fi
 echo "gvisor: $("$runsc" --version | head -n 1), $GVISOR_URL" >&2
 if [ "$files" = / ]; then
 	rc=0
+	# "runsc do" gives the sandbox an /etc/resolv.conf of its own that only root can
+	# read. passt runs as another user and then has no DNS server to forward to.
+	set -- /bin/sh -c 'chmod a+r /etc/resolv.conf 2>/dev/null; exec "$@"' sh "$@"
 	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups "do" --force-overlay=false --cwd "$PWD" -- "$@" </dev/null 2>&1 | cat || rc=$?
 	exit "$rc"
 fi
