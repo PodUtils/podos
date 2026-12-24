@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# Run a static program (a UML kernel) in a gVisor sandbox: runsc of the
+# pinned release (gvisor.env) with the systrap platform, which needs no
+# /dev/kvm. A host of this kind gives a signal handler no trap number and
+# no error code of a page fault, and it delivers pending signals by number.
+#
+#   kernels/linux/boot/gvisor.sh WORKDIR FILES SECONDS PROGRAM [ARG...]
+#
+# FILES is a directory: the root of the sandbox is a copy of it, with a
+# tmpfs on /tmp. PROGRAM is a path in it. The standard output and the
+# standard error of the program are those of this script. It needs root
+# (sudo). Exit codes: that of the program, 124 after SECONDS, 1 no sandbox,
+# 64 usage.
+set -euo pipefail
+
+[ $# -ge 4 ] || { echo "usage: $0 WORKDIR FILES SECONDS PROGRAM [ARG...]" >&2; exit 64; }
+work="$1" files="$2" secs="$3"
+shift 3
+here="$(cd "$(dirname "$0")" && pwd)"
+. "$here/../../lib.sh"
+. "$here/gvisor.env"
+runsc="$work/gvisor-${GVISOR_SHA256:0:12}/runsc"
+if [ ! -x "$runsc" ]; then
+	f="$(fetch "$GVISOR_URL" "$GVISOR_SHA256")"
+	rm -rf "${runsc%/*}" && mkdir -p "${runsc%/*}/x"
+	tar -xjf "$f" -C "${runsc%/*}/x"
+	f="$(find "${runsc%/*}/x" -type f -name runsc | head -n 1)"
+	[ -n "$f" ] || die "no runsc in $GVISOR_URL"
+	mv "$(dirname "$f")"/* "${runsc%/*}/"
+fi
+b="$(mktemp -d "$work/gvisor.XXXXXX")"
+id="podos-$$"
+trap 'sudo "$runsc" --root "$b/state" delete --force "$id" >/dev/null 2>&1 || true; sudo rm -rf "$b"' EXIT
+mkdir -p "$b/state"
+cp -a "$files" "$b/rootfs"
+mkdir -p "$b/rootfs/tmp" "$b/rootfs/proc" "$b/rootfs/dev" "$b/rootfs/sys"
+python3 -I - "$b/config.json" "$@" <<'P'
+import json, sys
+spec = {
+    "ociVersion": "1.0.0",
+    "process": {
+        "user": {"uid": 0, "gid": 0}, "args": sys.argv[2:], "cwd": "/",
+        "env": ["PATH=/", "TMPDIR=/tmp", "HOME=/tmp"],
+        "rlimits": [{"type": "RLIMIT_NOFILE", "hard": 4096, "soft": 1024}],
+    },
+    "root": {"path": "rootfs", "readonly": False},
+    "hostname": "podos",
+    "mounts": [
+        {"destination": "/proc", "type": "proc", "source": "proc"},
+        {"destination": "/dev", "type": "tmpfs", "source": "tmpfs"},
+        {"destination": "/tmp", "type": "tmpfs", "source": "tmpfs"},
+    ],
+    "linux": {"namespaces": [{"type": t} for t in ("pid", "ipc", "uts", "mount", "network")]},
+}
+json.dump(spec, open(sys.argv[1], "w"))
+P
+rc=0
+sudo timeout -k 10 "$secs" "$runsc" --root "$b/state" --platform=systrap --network=none --ignore-cgroups \
+	run --bundle "$b" "$id" </dev/null || rc=$?
+exit "$rc"

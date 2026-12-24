@@ -23,7 +23,8 @@
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
-// "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
+// "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c), a line of
+// umlthreads.c (programs with threads, traps, /proc/cpuinfo) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
 // DIR" (the first boot starts 12 processes, ends them, and reboots; the
 // hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
@@ -77,6 +78,7 @@ int fusemap_check(void);
 int thpsplit_check(void);
 int swapthp_check(const char *dev, long mib, long limit);
 int forkburst_check(int n, int ms);
+int umlthreads_check(const char *line);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -410,6 +412,8 @@ static int list_check(void)
 			fflush(stdout);
 			usleep(ms * 1000);
 		}
+		else if ((ms = umlthreads_check(line)) >= 0)
+			ok = !ms;	// umlthreads.c
 		else
 			continue;
 		if (!ok) {
