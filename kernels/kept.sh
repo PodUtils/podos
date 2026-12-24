@@ -34,6 +34,9 @@ if [ "$mode" = same ]; then
 	awk -v t="$3/" 'index($2, t) == 1 { print ($3 == "" ? $1 : $3) "  " substr($2, length(t) + 1) }' "$index" >"$2.sums"
 	[ -s "$2.sums" ] || die "$index names no asset of $3"
 	(cd "$2" && sha256sum -c --quiet -) <"$2.sums" || die "$2 is not what $index names" 2
+	# What is signed and published is what the list names, and nothing else.
+	more=$(find "$2" -mindepth 1 -printf '%P\n' | grep -vxF -e tag -e sources.txt -f <(sed 's/^[0-9a-f]*  //' "$2.sums") || true)
+	[ -z "$more" ] || die "$2 has files that $index does not name: $(tr '\n' ' ' <<<"$more")" 2
 	log "$(wc -l <"$2.sums") files of $3 are right"
 	rm "$2.sums"
 	exit 0

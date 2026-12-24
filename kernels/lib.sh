@@ -24,6 +24,7 @@ kept() {
 # PODOS_KEPT_ONLY=1 asks for the copy alone. Exit 2 on a wrong sum.
 fetch() {
 	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f wait copy from
+	local part got
 	copy=$(kept "$sum") && copy=${copy% *} || copy=''
 	[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || [ -n "$copy" ] || die "podos keeps no copy of $url"
 	f="$dl/${url##*/}"
@@ -38,22 +39,30 @@ fetch() {
 		[[ ${PODOS_OFFLINE:-0} != 1 ]] || die "offline: missing cached $f"
 		# A server can refuse a connection or send an empty file for some
 		# minutes (T-093): try for about five, and take only the right bytes.
+		# One that stands still is given up after a minute. Two builds can
+		# share the cache, so each has a part of its own.
+		part=$(mktemp "$f.XXXXXX") got=''
 		for wait in 5 10 20 40 60 80 80 0; do
 			for from in "$url" "$copy"; do
 				[ -n "$from" ] || continue
 				[ "$from" = "$copy" ] || [ "${PODOS_KEPT_ONLY:-0}" != 1 ] || continue
-				curl -qfsSL --retry 2 --retry-delay 5 -o "$f.part" "$from" || continue
-				if ! echo "$sum  $f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
-					[ "$from" != "$copy" ] || die "the copy of podos is not $sum: $copy" 2
+				curl -qfsSL --connect-timeout 30 --speed-limit 1 --speed-time "${PODOS_FETCH_STALL:-60}" \
+					--retry "$([ -n "$copy" ] && echo 0 || echo 2)" --retry-delay 5 -o "$part" "$from" || continue
+				[ ! -s "$part" ] || got=1
+				if ! echo "$sum  $part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+					[ "$from" != "$copy" ] || { rm -f "$part"; die "the copy of podos is not $sum: $copy" 2; }
 					continue
 				fi
 				[ "$from" != "$copy" ] || log "no right bytes from $url: the copy of podos, $copy" >&2
-				mv "$f.part" "$f"
+				chmod 644 "$part"
+				mv "$part" "$f"
 				break 2
 			done
 			[ "$wait" = 0 ] || { log "no right bytes from $url, the next try in $wait s" >&2; sleep "${PODOS_FETCH_WAIT:-$wait}"; }
 		done
-		[ -f "$f" ] || [ ! -s "$f.part" ] || die "sha256 of $url is not $sum" 2
+		rm -f "$part"
+		# Whole files with other bytes, or no whole file at all.
+		[ -f "$f" ] || [ -z "$got" ] || die "sha256 of $url is not $sum" 2
 		[ -f "$f" ] || die "download failed: $url"
 	fi
 	echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1 ||
@@ -73,7 +82,7 @@ fetch_commit() {
 		[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || break
 		rm -rf "$d.tmp"
 		git init -q --bare "$d.tmp"
-		if git -C "$d.tmp" fetch -q --depth 1 "$url" "$c"; then
+		if timeout 900 git -C "$d.tmp" -c http.lowSpeedLimit=1 -c "http.lowSpeedTime=${PODOS_FETCH_STALL:-60}" fetch -q --depth 1 "$url" "$c"; then
 			git -C "$d.tmp" update-ref "$ref" "$c"
 			break
 		fi

@@ -6,17 +6,21 @@ Subject: [PATCH] js/core: a guest that stands still in a hold wakes for each eve
 From PodUtils/bunix (sdk/patches/0004). A hold tells its owner about each event
 that the host has for the guest (onHeldIrq), so that the owner can let it go
 on. "continue-still" ends a hold without a jump of the monotonic clock of the
-guest.
+guest. In worker mode the
+decision goes to the kernel as the owner gave it.
 ---
- js/core/kernel.ts   | 23 ++++++++++++++++++++---
- js/core/snapshot.ts |  6 +++++-
- 2 files changed, 25 insertions(+), 4 deletions(-)
+ js/core/kernel.ts          | 23 ++++++++++++++++++++---
+ js/core/snapshot.ts        |  6 +++++-
+ js/core/worker-host.ts     |  2 +-
+ js/core/worker-protocol.ts |  4 ++--
+ js/core/worker-serve.ts    |  2 +-
+ 5 files changed, 29 insertions(+), 8 deletions(-)
 
 diff --git a/js/core/kernel.ts b/js/core/kernel.ts
-index acd55b1..0326a36 100644
+index f7d57d3..7cf36dc 100644
 --- a/js/core/kernel.ts
 +++ b/js/core/kernel.ts
-@@ -447,6 +447,13 @@ export class Kernel {
+@@ -451,6 +451,13 @@ export class Kernel {
  	snapshotWaiter: SnapshotWaiter | null = null;
  	/** snapshot({ commit }): the kernel waits at its consistent point for the commit (and a hold). */
  	snapshotHeld = false;
@@ -30,7 +34,7 @@ index acd55b1..0326a36 100644
  	/** While snapshotHeld: settles once the sealed disks are durable (true) or failed (false); sync() answers with it. */
  	heldDurable: Promise<boolean> | null = null;
  	/** The kernel reports the syncs IRQ_SYNC runs (wasm_sync_begin, wasm_sync_end); an older one does not. */
-@@ -620,6 +627,7 @@ export class Kernel {
+@@ -624,6 +631,7 @@ export class Kernel {
  			const dv = this.dv();
  			dv.setUint32(this.irqAddr, dv.getUint32(this.irqAddr, true) | bits, true);
  		}
@@ -38,7 +42,7 @@ index acd55b1..0326a36 100644
  	}
  
  	/** Clear `bits` in wasm_host_irqs, as setIrqBits() sets them. */
-@@ -1210,6 +1218,9 @@ export class Kernel {
+@@ -1217,6 +1225,9 @@ export class Kernel {
  	async holdForCommit(w: SnapshotWaiter, snap: KernelSnapshot, durable: Promise<void>[]): Promise<number> {
  		this.snapshotHeld = true;
  		const heldAt = { wall: this.wallClock(), mono: performance.now() };
@@ -48,18 +52,18 @@ index acd55b1..0326a36 100644
  		const sealed = Promise.all(durable);
  		this.heldDurable = sealed.then(() => true, () => false);
  		const ac = new AbortController();
-@@ -1260,8 +1271,8 @@ export class Kernel {
+@@ -1272,8 +1283,8 @@ export class Kernel {
  			} finally {
  				exit.removeEventListener("abort", ended);
  			}
 -			if (how === "continue" && !this.result) {
 -				this.#leaveHold(heldAt);
-+			if (how.startsWith("continue") && !this.result) {
++			if ((how === "continue" || how === "continue-still") && !this.result) {
 +				this.#leaveHold(heldAt, how === "continue-still");
  				w.resolve(snap);
  				return 0;
  			}
-@@ -1280,9 +1291,15 @@ export class Kernel {
+@@ -1292,9 +1303,15 @@ export class Kernel {
  	 * clock moved than its monotonic one, so the guest's wall clock, which
  	 * its monotonic clock carries on from the boot or restore, stays right.
  	 */
@@ -77,7 +81,7 @@ index acd55b1..0326a36 100644
  		if (lag > HOLD_CLOCK_LAG_MS && !this.result) {
  			this.advanceClock(lag);
 diff --git a/js/core/snapshot.ts b/js/core/snapshot.ts
-index 17013a7..498aa1a 100644
+index 501079c..5550222 100644
 --- a/js/core/snapshot.ts
 +++ b/js/core/snapshot.ts
 @@ -174,6 +174,10 @@ export interface KernelSnapshot {
@@ -91,7 +95,7 @@ index 17013a7..498aa1a 100644
   */
  export interface SnapshotOptions {
  	/** Stop the kernel right after the copy (no task runs after it). */
-@@ -210,7 +214,7 @@ export function snapshotMemoryBytes(s: KernelSnapshot): number {
+@@ -215,7 +219,7 @@ export function snapshotMemoryBytes(s: KernelSnapshot): number {
  }
  
  /** How a snapshot({ commit, hold }) hold ends: the kernel goes on, or stops at the snapshot. */
@@ -100,3 +104,44 @@ index 17013a7..498aa1a 100644
  
  /**
   * The host's wall clock ran ahead of its monotonic clock by this much over
+diff --git a/js/core/worker-host.ts b/js/core/worker-host.ts
+index 9434b9d..9846066 100644
+--- a/js/core/worker-host.ts
++++ b/js/core/worker-host.ts
+@@ -1164,7 +1164,7 @@ export class WorkerKernel implements KernelHandle {
+ 				return "stop";
+ 			}).then((how) => {
+ 				w.decided = true;
+-				if (!this.#result && !holding.signal.aborted) this.#endpoint.post({ t: "snapshot-release", id, stop: how !== "continue" });
++				if (!this.#result && !holding.signal.aborted) this.#endpoint.post({ t: "snapshot-release", id, how });
+ 			});
+ 		}, (e: unknown) => {
+ 			if (!this.#result) this.#endpoint.post({ t: "snapshot-commit", id, ok: false, error: (e as Error)?.message ?? String(e) });
+diff --git a/js/core/worker-protocol.ts b/js/core/worker-protocol.ts
+index f841bc7..97cb7a7 100644
+--- a/js/core/worker-protocol.ts
++++ b/js/core/worker-protocol.ts
+@@ -238,8 +238,8 @@ export type ToWorker =
+ 	| { t: "snapshot"; id: number; stop?: boolean; commit?: boolean; commitTimeoutMs?: number; hold?: boolean; dropCaches?: boolean; forkDisks?: boolean }
+ 	/** The owner's commit of "snapshot-held" `id` succeeded (the kernel then stops, or with `hold` waits on) or failed (it goes on). */
+ 	| { t: "snapshot-commit"; id: number; ok: boolean; error?: string }
+-	/** The owner's hold decision for snapshot `id` (after a successful commit): stop at the snapshot, or go on. */
+-	| { t: "snapshot-release"; id: number; stop: boolean }
++	/** The owner's hold decision for snapshot `id` (after a successful commit), as `hold` gave it (SnapshotHoldDecision). */
++	| { t: "snapshot-release"; id: number; how: string }
+ 	/** The profile so far (KernelHandle.profile()); answered by "profile-result" with the same id. */
+ 	| { t: "profile"; id: number };
+ 
+diff --git a/js/core/worker-serve.ts b/js/core/worker-serve.ts
+index 90442b0..063ecad 100644
+--- a/js/core/worker-serve.ts
++++ b/js/core/worker-serve.ts
+@@ -691,7 +691,7 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
+ 		}
+ 		case "snapshot-release": {
+ 			if (!snapshots.has(msg.id)) break; // answered already (the kernel ended)
+-			const how: SnapshotHoldDecision = msg.stop ? "stop" : "continue";
++			const how = msg.how as SnapshotHoldDecision; // holdForCommit() stops for a word that it does not know
+ 			const h = holds.get(msg.id);
+ 			if (h?.decide) {
+ 				holds.delete(msg.id);

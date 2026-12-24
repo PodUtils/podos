@@ -10631,6 +10631,10 @@ A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event o
 fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
 or for a server on the network in a D-state sleep, refuses it too.
 
+With more than one CPU a cycle can miss a program that its tracer lets go on in the
+same pass of `kw_park_kick()`. The last count sees it, and the snapshot ends with
+EBUSY. No data is lost.
+
 ## Premise
 
 Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
@@ -10646,6 +10650,8 @@ a catchpoint. Read in the source, not run.
 2. The exit event: resume in `do_exit()` behind the event, with the code in
    `current->exit_code`.
 3. A FUSE request: park the daemon after the tasks that wait for it.
+4. `kw_park_kick()`: when a pass has left out a stopped task and found no other one,
+   look a second time before the phase ends. The tracer has parked by then.
 
 ## Prove
 
