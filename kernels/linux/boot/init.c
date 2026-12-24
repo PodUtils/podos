@@ -19,17 +19,18 @@
 // guest code on the other CPU: tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO
 // only for the clock: hostvdso.c) or "sigbus" (its fault address: sigbus.c) or "nxjump", "pgtables
 // N" or "badexec MS" (nxjump.c) or "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6"
-// (feat.c), "vecnet IF PEER" (vecnet.c), "sigload DEV" (writes until the host sends a signal:
-// sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg PREFIX"
-// (no word of the argv or the environment of init starts with PREFIX) or "reboot DIR" (the first
-// boot starts 12 processes, ends them, and reboots; the hostfs directory DIR holds the mark of the
-// second boot). "/init -exit" exits at once: the exec of the bench. A file /extra adds checks of
-// the /checks format to the default lists. A file /need-pci adds a check: the PCI bus must list a
-// virtio device (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a query of
-// the BPF_CGROUP_DEVICE programs of the root cgroup (runc and Docker need it) and have a clock
-// after 1970 (from the RTC; a file /no-rtc skips this check) and BTF (/sys/kernel/btf/vmlinux);
-// each target but UML must run BPF programs with the JIT only, offer sched_ext and BPF LSM, and
-// give /proc/config.gz; a guest (no /modules.order) must load no module.
+// (feat.c), "nat" (nat.c), "segbase" (segbase.c), "vecnet IF PEER" (vecnet.c), "sigload DEV"
+// (writes until the host sends a signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or
+// "forkburst N MS" (cover.c) or "noarg PREFIX" (no word of the argv or the environment of init
+// starts with PREFIX) or "reboot DIR" (the first boot starts 12 processes, ends them, and reboots;
+// the hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
+// exec of the bench. A file /extra adds checks of the /checks format to the default lists. A file
+// /need-pci adds a check: the PCI bus must list a virtio device (vendor 0x1af4), which check.sh
+// gives to QEMU. Each target must answer a query of the BPF_CGROUP_DEVICE programs of the root
+// cgroup (runc and Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc skips
+// this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML must run BPF programs with
+// the JIT only, offer sched_ext and BPF LSM, and give /proc/config.gz; a guest (no /modules.order)
+// must load no module.
 #include <dirent.h>
 #include <errno.h>
 #include <linux/bpf.h>
@@ -146,7 +147,6 @@ static int has_fs(const char *want)
 	return found;
 }
 
-
 static int has_drv(const char *want)
 {
 	char path[160];
@@ -193,7 +193,6 @@ static int host_check(void)
 	}
 	return bad ? -1 : 1;
 }
-
 
 // With /need-pci: 1 when /sys/bus/pci/devices lists no virtio device.
 static int pci_check(void)
@@ -344,12 +343,22 @@ static int reboot_check(const char *dir)
 	return 1;
 }
 
+// The checks with no argument: the line of the list, and what it runs.
+static const struct {
+	const char *name;
+	int (*check)(void);
+} plain[] = {
+	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check},
+	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {NULL, NULL},
+};
+
 // Run the checks of the list file path; -1 when there is no such file.
 static int list_check(const char *path)
 {
 	char line[320], a[256], b[64], c[64];
 	FILE *f = fopen(path, "r");
-	int bad = 0, ms;
+	int bad = 0, ms, i;
 	long pages;
 
 	if (!f)
@@ -358,7 +367,11 @@ static int list_check(const char *path)
 		int ok = 1;
 
 		b[0] = 0;
-		if (sscanf(line, "fs %255s", a) == 1)
+		for (i = 0; plain[i].name && strcmp(line, plain[i].name) != 0; i++)
+			;
+		if (plain[i].name)
+			ok = !plain[i].check();
+		else if (sscanf(line, "fs %255s", a) == 1)
 			ok = has_fs(a);
 		else if (sscanf(line, "path %255s", a) == 1)
 			ok = exists(a);
@@ -374,8 +387,6 @@ static int list_check(const char *path)
 			ok = ms > 0 && cpu_check(ms);
 		else if (sscanf(line, "bench %d", &ms) == 1)
 			ok = !bench_run(ms > 0 ? ms : 1);
-		else if (strncmp(line, "vdso", 4) == 0)
-			ok = !vdso_check();
 		else if (sscanf(line, "maplimit %ld %d", &pages, &ms) == 2)
 			ok = !maplimit_check(pages, ms);
 		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
@@ -386,26 +397,14 @@ static int list_check(const char *path)
 			ok = !hostvdso_check(ms);
 		else if (strcmp(line, "panic\n") == 0)	/* never comes back */
 			ok = !write(open("/proc/sysrq-trigger", O_WRONLY), "c", 1);
-		else if (strncmp(line, "sigbus", 6) == 0)
-			ok = !sigbus_check();
-		else if (strncmp(line, "nxjump", 6) == 0)
-			ok = !nxjump_check();
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
 			ok = !pgtables_check(ms);
 		else if (sscanf(line, "badexec %d", &ms) == 1)
 			ok = ms > 0 && !badexec_check(ms);
-		else if (strcmp(line, "fusemap\n") == 0)
-			ok = !fusemap_check();
-		else if (strncmp(line, "thpsplit", 8) == 0)
-			ok = !thpsplit_check();
 		else if (sscanf(line, "swapthp %255s %ld %d", a, &pages, &ms) == 3)
 			ok = !swapthp_check(a, pages, ms);
 		else if (sscanf(line, "forkburst %ld %d", &pages, &ms) == 2)
 			ok = !forkburst_check(pages, ms);
-		else if (strncmp(line, "uffd", 4) == 0)
-			ok = !uffd_check();
-		else if (strncmp(line, "xt6", 3) == 0)
-			ok = !xt6_check();
 		else if (sscanf(line, "sigload %255s", a) == 1)
 			ok = !sigload_check(a);
 		else if (sscanf(line, "tlbsmp %d", &ms) == 1)
@@ -452,6 +451,8 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
+	if (argc > 1 && strcmp(argv[1], "-gsbase") == 0)
+		return segbase_exec();
 	init_argv = argv;
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);

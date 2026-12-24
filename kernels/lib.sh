@@ -110,8 +110,8 @@ ensure_musl_sysroot() {
 		cp -a "$sr.tmp/x/usr/lib/${gnu%-gnu}-musl/." "$sr.tmp/usr/lib/"
 		# The uapi headers of Debian are relative symbolic links: copy their
 		# targets.
-		cp -rL "$sr.tmp/x/usr/include/linux" "$sr.tmp/x/usr/include/asm-generic" "$sr.tmp/usr/include/"
-		cp -rL "$sr.tmp/x/usr/include/$gnu/asm" "$sr.tmp/usr/include/asm"
+		cp -RL "$sr.tmp/x/usr/include/linux" "$sr.tmp/x/usr/include/asm-generic" "$sr.tmp/usr/include/"
+		cp -RL "$sr.tmp/x/usr/include/$gnu/asm" "$sr.tmp/usr/include/asm"
 		rm -rf "$sr.tmp/x"
 		printf '%s' "$sums" >"$sr.tmp/.podos-sums"
 		mv "$sr.tmp" "$sr"
