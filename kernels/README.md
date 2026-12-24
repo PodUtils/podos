@@ -906,6 +906,8 @@ fault of this kernel that lost memory or ended the machine:
 | `guestpages` | a page of private memory that the kernel took over keeps its contents while memory is compacted, also in a forked child |
 | `cowprot` | a write of a parent during `mprotect()` does not reach its forked child |
 | `unmap2` | two threads that unmap at once lose no private memory |
+| `growmap` | a mapping of a file that grows and moves with `mremap()` leaves no page that counts as mapped (patch `inproc/0121`) |
+| `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |

@@ -9,7 +9,7 @@
 #
 # The checks: the file systems, the network (bess), the tuning, the vDSO
 # clocks, the memory tests that each found a fault of this kernel (inproc.c,
-# unmap2.c, tlbsmp.c), the rewritten system calls (textpatch.c), a file system that the guest writes and the host
+# unmap2.c, tlbsmp.c, filemap.c), the rewritten system calls (textpatch.c), a file system that the guest writes and the host
 # checks, the bench, the power-off, and stops of all its processes. UML_EXTRA adds words to the command
 # line. BOOT_TIMEOUT (default 300) is in seconds.
 # Exit codes: 0 pass, 1 fail, 64 usage.
@@ -23,11 +23,11 @@ fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 
 rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
 dir="$(realpath "$dir")"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,inproc,textpatch,textpatch2,hostvdso,sigbus,cover,fusemap}.c
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,filemap,inproc,textpatch,textpatch2,hostvdso,sigbus,cover,fusemap}.c
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
-	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" \
+	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" growmap \
 	"tlbsmp ${UML_TLBSMP_S:-10}" "forkcow 250 8" "bench 300" "badframe" "stacks" "textpatch" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
@@ -76,6 +76,18 @@ if [ "${#disk[@]}" -gt 0 ]; then
 	[ -s "$dir/run/dirty" ] && grep -aq 'ubd.dirty: 64 parts of 1 MiB' "$dir/console.log" || fail "no map of ubd.dirty= (patch 0049): vm-state cannot save"
 	echo "boot check $target: ubd.dirty: the map has 64 parts"
 fi
+# hugezap (T-168): a huge page of a memfd is not mapped any more after it was
+# freed. A boot of its own: the fault needs more CPUs than 2 to show each time.
+echo "hugezap 15" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/hugezap.cpio.gz"
+log="$dir/hugezap.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=1G ncpus=4 \
+	initrd="$dir/hugezap.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=hugezap panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log" || grep -aq 'BUG:' "$log"; then
+	grep -a 'hugezap:\|BUG:\|not syncing' "$log" | head -n 12 | cut -c1-150 >&2
+	fail "hugezap: exit $rc"
+fi
+echo "boot check $target: $(grep -a -m1 'hugezap:' "$log" | sed 's/.*hugezap:/hugezap:/')"
 # stopgo (T-095): all processes of the guest stop and go on, many times, as
 # for a save of vm-state or in a container that its host freezes. A fault here
 # ended the machine, or wrote numbers of the host into a page of the guest. It

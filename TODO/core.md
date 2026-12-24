@@ -8177,3 +8177,130 @@ first form of the patch (`8763546`).
 ## Done
 
 2026-12-24: `0119`. The full boot check passes.
+
+# T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
+
+**Source:** Kernel logs of hosted machines, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The guest kernel writes `BUG: Bad rss-counter state ... type:MM_FILEPAGES
+val:N` (N from 1 to 15) at the end of programs, and `BUG: Bad page cache in
+process rm` when a file is deleted. One machine had 15 of the first line with
+a sum of 176, and 176 of the second. Each such page counts as mapped until the
+machine ends, and its memory does not come back.
+
+## Premise
+
+Shown with a program of 40 lines on `uml-inproc`: map 11 pages of a file with
+`MAP_SHARED`, grow the mapping to 40 pages with `mremap()` so that it moves,
+end, delete the file. Each run gives `val:9` and 9 lines for `rm`. A mapping
+that grows in place gives none.
+
+`copy_vma_and_data()` called `um_vma_map()` for the new part before
+`move_page_tables()`. For page cache this maps the first page of the part and
+the pages around it (fault-around, 64 KiB), also those below the part. The
+move then wrote over these entries. Both entries name the same page of the
+file, so the program reads the right contents.
+
+`uml` and `uml-smp` have no such call. The check `growmap` passes there on
+Linux 7.4.
+
+## Approach
+
+1. Patch `inproc/0121`: call `um_vma_map()` after the entries have moved.
+2. The check `growmap` in the boot check (`boot/filemap.c`).
+3. Open, found by reading: when `move_page_tables()` fails, generic code moves
+   the entries back, but nobody moves the private memory at the host back
+   (`um_vma_move()`). It needs a failed allocation of a page table.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
+```
+
+# T-168: uml-inproc: a huge page stays mapped at the host after it was freed
+
+**Source:** The search for the cause of T-167, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program with a shared mapping of memory in huge pages (memfd, shared
+anonymous memory, a file after `MADV_COLLAPSE`) can see memory of somebody
+else through the mapping, and write to it.
+
+## Premise
+
+Shown: threads read a mapping of a memfd, others punch a hole of 2 MiB, write
+it again and compare. The released kernel on 4 CPUs had a stale mapping in 14
+of 2364 rounds. With no huge pages in shared memory (`shmem_enabled` at
+`deny`) it had none in 681 rounds. A file on ext4 with `MADV_COLLAPSE` had 1
+in 1048 rounds.
+
+`um_tlb_sync()` read the PMD and took `_PAGE_NEEDSYNC` out of the entry later,
+with no comparison and with host calls between the two. The mark of another
+CPU that had taken the page away meanwhile was lost, and its flush unmapped
+nothing.
+
+## Approach
+
+1. Patch `inproc/0122`: take the mark out of the value that was read only
+   (compare and exchange), and before the host call.
+2. The same patch closes four gaps of the same class that were found by
+   reading. No test shows them.
+3. The check `hugezap` in the boot check (`boot/filemap.c`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hugezap: freed memory was still mapped in 0
+```
+
+# T-169: uml-smp: a page table can hide a huge page that is not unmapped yet
+
+**Source:** The review of the sync for T-168, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml-smp` can leave 2 MiB of freed private memory mapped in the stub.
+
+## Premise
+
+By reading only, not shown. `zap_huge_pmd()` clears the PMD, which sets
+`_PAGE_NEEDSYNC`, drops the lock, and the flush comes later. A fault of another
+thread can put a page table into the PMD between the two. `pmd_populate()`
+writes no mark, and the empty entries of the new table have none. The sync
+then finds nothing to unmap. The fault must take a small page where a huge one
+was, for example when no huge page is free.
+
+A test that switches `transparent_hugepage/enabled` between `always` and
+`never` made 84 rounds in 30 s on Linux 7.4 and saw nothing. That is too few
+to say anything.
+
+## Approach
+
+1. Make the window longer in a test kernel, and show the fault.
+2. Unmap under the lock of the PMD (`pmdp_huge_get_and_clear_full()`), as
+   patch `inproc/0122` does, or let `pmd_populate()` keep the mark.
+
+## Prove
+
+```sh
+# red with a delay after the unlock in zap_huge_pmd(), green with the fix
+```
