@@ -81,7 +81,8 @@ arm64) native=qemu-system-aarch64 user=qemu-aarch64 ;;
 *) die "no host $arch" ;;
 esac
 if has "$native"; then
-	"$work/bin/$native" -accel help | grep -qx kvm || die "$native does not advertise kvm"
+	# Since 11.2 the list marks an accelerator that is a security boundary.
+	"$work/bin/$native" -accel help | grep -Eqx 'kvm( \(secure\))?' || die "$native does not advertise kvm"
 	echo "check: $native advertises kvm"
 fi
 if has "$user"; then
