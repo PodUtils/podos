@@ -78,7 +78,7 @@ The bounded probes do not replace the native distribution build and boot gates.
 * Before a push, run `sh scripts/check.sh all`: it
   checks the line cap, shellcheck, the action pins, the kernel pin formats,
   the commit messages and the work record (it prints `check: all: pass`).
-  The gate needs `shellcheck`. A cloud container can lack it: install it
+  The gate needs `shellcheck` 0.12.0 or later (`images/pin.env`): an older one finds less. A cloud container can lack it: install it
   with `pip install shellcheck-py` (or `apt-get install -y shellcheck`).
   `kernels/README.md` and `images/README.md` list the host packages of a
   build.

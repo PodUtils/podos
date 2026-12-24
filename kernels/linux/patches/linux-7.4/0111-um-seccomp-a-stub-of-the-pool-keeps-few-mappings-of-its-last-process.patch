@@ -9,7 +9,7 @@ a large process that is thousands of host VMAs and their page tables.
 
 Count the mmap() calls of a stub. When the MM of a stub with more than 256 goes
 away, the stub unmaps the guest range before it goes to the pool. A small
-process keeps the fast path. To unmap at each exit made fork_exec slower.
+process keeps the fast path. To unmap at each exit made fork_exec 16 % slower.
 
 The last drop of a lazy MM comes from finish_task_switch(), with preemption
 off and interrupts on. The batch waits on the host futex of the stub, as each
