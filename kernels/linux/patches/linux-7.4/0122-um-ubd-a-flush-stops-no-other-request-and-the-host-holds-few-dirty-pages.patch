@@ -24,11 +24,15 @@ order, one for its reads, and one for its flushes.
 
 2. ubd.hold=MS (1500): the flush thread measures how much the disk of the host
 takes in a ms. When the backlog of writes is worth more than half of MS, it is
-brought to the disk on the way. When it is worth more than MS, the write thread
-waits, and so the guest feels the speed of the disk; reads do not wait. A fast disk
-never stops a write. ubd.hold=0 turns this off. It is off for a disk with the flag
-s, and with ubd.flush=0.
+brought to the disk on the way, and each write is held back a little: at three
+quarters of MS the guest writes as fast as the disk, and no backlog passes MS. So
+the guest feels the speed of the disk; reads do not wait. On a fast disk that is a
+backlog of some hundred MB to some GB. ubd.hold=0 turns this off. It is off for a
+disk with the flag s, and with ubd.flush=0.
 
+- The writes end one by one, as on a disk. When the write thread stopped and went
+  on in steps instead, the pages of a file came in bursts, and a sync() of the
+  guest ran longer behind a process that appends to that file.
 - The host call sync_file_range() does this with no commit of the host's journal.
   UML makes it by its number: the kernel has a function of that name, and UML is
   one program with the C library. The call works on the pages of the very file: on
@@ -44,15 +48,15 @@ Origin: podos, T-202 (GitHub #76).
 Reproducer: kernels/linux/boot/ubdsync.sh. With an fdatasync() of the host that
 takes 2 s, a read beside a flush took 2.7 s without this patch.
 ---
- arch/um/drivers/ubd.h      |  27 ++-
- arch/um/drivers/ubd_kern.c | 433 ++++++++++++++++++++++++++----------
- arch/um/drivers/ubd_user.c | 127 ++++++++---
- 3 files changed, 433 insertions(+), 154 deletions(-)
+ arch/um/drivers/ubd.h      |  28 ++-
+ arch/um/drivers/ubd_kern.c | 473 +++++++++++++++++++++++++++---------
+ arch/um/drivers/ubd_user.c | 135 +++++++---
+ 3 files changed, 484 insertions(+), 152 deletions(-)
 
 diff --git a/arch/um/drivers/ubd.h b/arch/um/drivers/ubd.h
 --- a/arch/um/drivers/ubd.h
 +++ b/arch/um/drivers/ubd.h
-@@ -10,14 +10,29 @@
+@@ -10,14 +10,30 @@
  #include <os.h>
  
  int ubd_new_file(const char *path);
@@ -83,6 +87,7 @@ diff --git a/arch/um/drivers/ubd.h b/arch/um/drivers/ubd.h
 +int ubd_pair(int *fds);
 +int ubd_send(int fd, const void *buf, int len);
 +int ubd_wait_byte(int fd);
++void ubd_nap(unsigned long us);
 +int ubd_needs_sync(int fd);
 +int ubd_write_out(int fd, int *needs_sync);
 +
@@ -132,7 +137,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  
  static inline int ubd_test_bit(__u64 bit, unsigned char *data)
  {
-@@ -170,6 +170,28 @@ struct ubd {
+@@ -170,6 +170,31 @@ struct ubd {
  	struct gendisk *disk;
  	struct blk_mq_tag_set tag_set;
  	spinlock_t lock;
@@ -155,13 +160,16 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	 */
 +	unsigned long written, on_disk;
 +	unsigned long rate;	/* of that disk in bytes per ms, 0: not known */
++	long long step_start;	/* the write-out under way, 0: none */
++	unsigned long step;	/* its bytes */
++	unsigned long nap;	/* us that the write thread still has to wait */
 +	int asked;		/* the flush thread has a write-out to do */
 +	int waits;		/* the write thread sleeps until one is done */
 +	int hold_done[2];
  };
  
  #define DEFAULT_COW { \
-@@ -401,11 +423,8 @@ __uml_help(udb_setup,
+@@ -401,11 +426,8 @@ __uml_help(udb_setup,
  "    in the boot output.\n\n"
  );
  
@@ -174,7 +182,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
   * (0: the default of the host). A small buffer is a test aid: the write of
   * a request to the I/O thread then fails with EAGAIN often, and blk-mq
   * sends the request again. ubd.requeues counts these requests.
-@@ -422,6 +441,27 @@ static unsigned long cow_unmapped;
+@@ -422,6 +444,31 @@ static unsigned long cow_unmapped;
  module_param(cow_unmapped, ulong, 0444);
  MODULE_PARM_DESC(cow_unmapped, "requeued writes whose new COW bitmap bits were cleared again");
  
@@ -184,9 +192,13 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 + * disk for a fast one, and its next flush waits for all of it.
 + *
 + * The flush thread measures what the disk of the host takes in a ms. A backlog
-+ * that is worth more than half of MS is brought to the disk on the way, and with
-+ * more than MS the write thread waits. So a flush has some MS to wait for, and a
-+ * fast disk never stops a write: 1.5 s of it are some 100 MB to some GB.
++ * that is worth more than half of MS is brought to the disk on the way, and each
++ * write is held back a little, the more the larger the backlog: at three quarters
++ * of MS the writes come as fast as the disk takes them, and none passes MS. So a
++ * flush has at most some MS to wait for. A fast disk does not feel it: 1.5 s of it
++ * are some 100 MB to some GB. The writes end one by one, as on a disk, not in
++ * bursts: a sync() of the guest that waits for the pages of a file one after the
++ * other would else run behind a process that appends to it.
 + * UBD_HOLD_FIRST is the limit until the first measurement. No limit is below
 + * UBD_HOLD_LEAST: each write-out has a cost of its own (a commit of the host's
 + * journal), so small steps make the disk look slow, and the steps still smaller.
@@ -202,7 +214,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  /* Function to read several request pointers at a time
  * handling fractional reads if (and as) needed
  */
-@@ -477,6 +517,15 @@ static int bulk_req_safe_read(
+@@ -477,6 +524,15 @@ static int bulk_req_safe_read(
  
  static void ubd_end_request(struct io_thread_req *io_req)
  {
@@ -218,7 +230,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	ubd_dirty_mark(io_req->req);
  	if (io_req->error == BLK_STS_NOTSUPP) {
  		if (req_op(io_req->req) == REQ_OP_DISCARD)
-@@ -490,30 +539,70 @@ static void ubd_end_request(struct io_thread_req *io_req)
+@@ -490,30 +546,72 @@ static void ubd_end_request(struct io_thread_req *io_req)
  
  static irqreturn_t ubd_intr(int irq, void *dev)
  {
@@ -269,6 +281,8 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +
 +	INIT_LIST_HEAD(&ubd_dev->writes);
 +	ubd_dev->written = ubd_dev->on_disk = ubd_dev->rate = 0;
++	ubd_dev->step_start = 0;
++	ubd_dev->step = ubd_dev->nap = 0;
 +	ubd_dev->asked = ubd_dev->waits = 0;
 +	ubd_dev->write.disk = ubd_dev->read.disk = ubd_dev->flush.disk = ubd_dev;
 +	err = ubd_pair(ubd_dev->hold_done);
@@ -305,7 +319,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  
  static inline int ubd_file_size(struct ubd *ubd_dev, __u64 *size_out)
  {
-@@ -977,6 +1066,12 @@ static int ubd_add(int n, char **error_out)
+@@ -977,6 +1075,12 @@ static int ubd_add(int n, char **error_out)
  
  	ubd_dev->size = ROUND_BLOCK(ubd_dev->size);
  
@@ -318,7 +332,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	ubd_dev->tag_set.ops = &ubd_mq_ops;
  	ubd_dev->tag_set.queue_depth = 64;
  	ubd_dev->tag_set.numa_node = NUMA_NO_NODE;
-@@ -1023,6 +1118,8 @@ out_cleanup_disk:
+@@ -1023,6 +1127,8 @@ out_cleanup_disk:
  out_cleanup_tags:
  	blk_mq_free_tag_set(&ubd_dev->tag_set);
  out_close:
@@ -327,7 +341,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	ubd_close_dev(ubd_dev);
  out:
  	return err;
-@@ -1135,6 +1232,7 @@ static int ubd_remove(int n, char **error_out)
+@@ -1135,6 +1241,7 @@ static int ubd_remove(int n, char **error_out)
  			goto out;
  
  		del_gendisk(ubd_dev->disk);
@@ -335,7 +349,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  		ubd_close_dev(ubd_dev);
  		put_disk(ubd_dev->disk);
  	}
-@@ -1195,23 +1293,6 @@ static int __init ubd_init(void)
+@@ -1195,23 +1302,6 @@ static int __init ubd_init(void)
  	if (register_blkdev(UBD_MAJOR, "ubd"))
  		return -1;
  
@@ -359,7 +373,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	platform_driver_register(&ubd_driver);
  	mutex_lock(&ubd_lock);
  	for (i = 0; i < MAX_DEV; i++){
-@@ -1234,16 +1315,18 @@ static int __init ubd_driver_init(void)
+@@ -1234,16 +1324,18 @@ static int __init ubd_driver_init(void)
  	if(global_openflags.s){
  		printk(KERN_INFO "ubd: Synchronous mode\n");
  		/* Letting ubd=sync be like using ubd#s= instead of ubd#= is
@@ -384,7 +398,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  			     0, "ubd", ubd_devs);
  	if(err < 0)
  		printk(KERN_ERR "um_request_irq failed - errno = %d\n", -err);
-@@ -1394,6 +1477,8 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+@@ -1394,6 +1486,8 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
  		return NULL;
  
  	io_req->req = req;
@@ -393,7 +407,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	if (dev->cow.file)
  		io_req->fds[0] = dev->cow.fd;
  	else
-@@ -1414,8 +1499,22 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+@@ -1414,8 +1508,22 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
  	return io_req;
  }
  
@@ -416,7 +430,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	int segs = 0;
  	struct io_thread_req *io_req;
  	int ret;
-@@ -1437,8 +1536,17 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+@@ -1437,8 +1545,17 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
  	if (segs)
  		ubd_map_req(dev, io_req, req);
  
@@ -436,7 +450,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  		if (ret != -EAGAIN)
  			pr_err("write to io thread failed: %d\n", -ret);
  		requeues++;
-@@ -1575,14 +1683,6 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1575,14 +1692,6 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  	int n, nsectors, start, end, bit;
  	__u64 off;
  
@@ -451,7 +465,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	nsectors = desc->length / req->sectorsize;
  	start = 0;
  	do {
-@@ -1663,74 +1763,171 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1663,74 +1772,206 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  	req->error = update_bitmap(req, desc);
  }
  
@@ -487,17 +501,42 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +		os_write_file(ubd_bell[1], "", 1);
 +}
 +
-+/* The backlog in percent of what ubd.hold permits. For the write thread. */
++/*
++ * The backlog in percent of what ubd.hold permits. For the write thread. Of the
++ * write-out under way, count what the disk has done by now at its usual speed.
++ */
 +static unsigned long ubd_backlog(struct ubd *dev)
 +{
 +	unsigned long rate = READ_ONCE(dev->rate), ms = READ_ONCE(hold);
-+	unsigned long limit = UBD_HOLD_FIRST;
++	unsigned long limit = UBD_HOLD_FIRST, bytes, done = 0;
++	long long start;
 +
 +	if (!ms)
 +		return 0;
-+	if (rate)
++	bytes = dev->written - READ_ONCE(dev->on_disk);
++	if (rate) {
 +		limit = max(rate * ms, UBD_HOLD_LEAST);
-+	return (dev->written - READ_ONCE(dev->on_disk)) / (limit / 100);
++		start = READ_ONCE(dev->step_start);
++		if (start && bytes > limit / 4)
++			done = min(READ_ONCE(dev->step), rate *
++				   ((unsigned long) (os_nsecs() - start) / NSEC_PER_MSEC));
++	}
++	return (bytes - min(bytes, done)) / (limit / 100);
++}
++
++/* The write thread: hold back a write of so many bytes, see ubd.hold. */
++static void ubd_slow_down(struct ubd *dev, unsigned long bytes, unsigned long backlog)
++{
++	unsigned long rate = READ_ONCE(dev->rate);
++
++	if (!rate || backlog <= 50)
++		return;
++	/* The time that the disk needs for it at 75 %, twice as much at 100 % */
++	dev->nap += bytes * 1000 / rate * (min(backlog, 100UL) - 50) / 25;
++	if (dev->nap >= 1000) {
++		ubd_nap(min(dev->nap, 100000UL));
++		dev->nap = 0;
++	}
 +}
 +
 +/* The write thread asks for a write-out, if none is asked for. */
@@ -539,6 +578,8 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	int err;
  
 -void *io_thread(void *arg)
++	WRITE_ONCE(dev->step, bytes);
++	WRITE_ONCE(dev->step_start, t);
 +	err = sync ? os_sync_file(dev->fd) : ubd_write_out(dev->fd, needs_sync);
 +	t = os_nsecs() - t;
 +	/* A small step says little about the disk. */
@@ -546,7 +587,10 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +		rate = bytes / ((unsigned long) t / NSEC_PER_MSEC + 1) + 1;
 +		WRITE_ONCE(dev->rate, dev->rate ? (dev->rate + rate) / 2 : rate);
 +	}
++	/* In this order: a backlog that looks small for a moment stops nobody. */
 +	WRITE_ONCE(dev->on_disk, upto);
++	smp_wmb();
++	WRITE_ONCE(dev->step_start, 0);
 +	return err;
 +}
 +
@@ -571,35 +615,16 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 -		if (n <= 0) {
 -			if (n == -EAGAIN)
 -				ubd_read_poll(-1);
--
--			continue;
 +	while (1) {
 +		struct io_thread_req *first = NULL, *last = NULL;
-+
+ 
+-			continue;
+-		}
 +		n = bulk_req_safe_read(c->in, c->req, &c->rest, &c->rest_size,
 +				       UBD_REQ_BUFFER_SIZE);
 +		for (i = 0; i < n / (int) sizeof(struct io_thread_req *); i++) {
 +			struct io_thread_req *req = c->req[i];
-+
-+			ubd_do_request(req);
-+			/* Count it now: it is in the file. */
-+			if (holds && req_op(req->req) == REQ_OP_WRITE)
-+				WRITE_ONCE(dev->written, dev->written + blk_rq_bytes(req->req));
-+
-+			/* The last one is the first of the list: llist_add() */
-+			req->done.next = last ? &last->done : NULL;
-+			last = req;
-+			if (!first)
-+				first = req;
-+			if (holds && ubd_backlog(dev) >= 50) {
-+				ubd_give_back(first, last);
-+				first = last = NULL;
-+				ubd_ask(dev);
-+				ubd_wait_for_disk(dev);
-+			}
- 		}
-+		ubd_give_back(first, last);
-+	}
++			unsigned long bytes = 0, backlog;
  
 -		for (count = 0; count < n/sizeof(struct io_thread_req *); count++) {
 -			struct io_thread_req *req = io_req_buffer[count];
@@ -623,11 +648,43 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 -				 */
 -				if (req->error)
 -					update_bitmap(req, &(req->io_desc[i]));
--			}
++			ubd_do_request(req);
++			/* Count it now: it is in the file. */
++			if (holds && req_op(req->req) == REQ_OP_WRITE) {
++				bytes = blk_rq_bytes(req->req);
++				WRITE_ONCE(dev->written, dev->written + bytes);
+ 			}
+ 
++			/* The last one is the first of the list: llist_add() */
++			req->done.next = last ? &last->done : NULL;
++			last = req;
++			if (!first)
++				first = req;
++			backlog = bytes ? ubd_backlog(dev) : 0;
++			if (backlog >= 50) {
++				ubd_ask(dev);
++				ubd_slow_down(dev, bytes, backlog);
++				ubd_give_back(first, last);
++				first = last = NULL;
++				ubd_wait_for_disk(dev);
++			}
+ 		}
++		ubd_give_back(first, last);
++	}
+ 
+-		written = 0;
 +	return NULL;
 +}
  
--		}
+-		do {
+-			res = os_write_file(kernel_fd,
+-					    ((char *) io_req_buffer) + written,
+-					    n - written);
+-			if (res >= 0) {
+-				written += res;
+-			}
+-			if (written < n) {
+-				ubd_write_poll(-1);
 +/*
 + * The flushes of the guest, and the write-outs that the write thread asks for (no
 + * request). Both are here so that no error is lost: the host reports a failed
@@ -639,19 +696,9 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	struct ubd *dev = c->disk;
 +	int needs_sync = ubd_needs_sync(dev->fd), lost = 0;
 +	int n, i, err;
- 
--		written = 0;
++
 +	os_fix_helper_thread_signals();
- 
--		do {
--			res = os_write_file(kernel_fd,
--					    ((char *) io_req_buffer) + written,
--					    n - written);
--			if (res >= 0) {
--				written += res;
--			}
--			if (written < n) {
--				ubd_write_poll(-1);
++
 +	while (1) {
 +		n = bulk_req_safe_read(c->in, c->req, &c->rest, &c->rest_size,
 +				       UBD_REQ_BUFFER_SIZE);
@@ -681,7 +728,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
 --- a/arch/um/drivers/ubd_user.c
 +++ b/arch/um/drivers/ubd_user.c
-@@ -17,6 +17,9 @@
+@@ -17,14 +17,16 @@
  #include <sys/socket.h>
  #include <sys/mman.h>
  #include <sys/param.h>
@@ -691,16 +738,16 @@ diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
  #include <endian.h>
  #include <byteswap.h>
  
-@@ -24,8 +27,6 @@
+ #include "ubd.h"
  #include <os.h>
  #include <poll.h>
- 
--static struct pollfd kernel_pollfd;
 -
+-static struct pollfd kernel_pollfd;
++#include <time.h>
+ 
  /* A new file with this name, in place of what is there. It follows no link. */
  int ubd_new_file(const char *path)
- {
-@@ -36,62 +37,128 @@ int ubd_new_file(const char *path)
+@@ -36,62 +38,135 @@ int ubd_new_file(const char *path)
  	return fd < 0 ? -errno : fd;
  }
  
@@ -806,8 +853,8 @@ diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
 +			return -errno;
 +	}
 +	return 0;
- }
- 
++}
++
 +int ubd_wait_byte(int fd)
 +{
 +	char c;
@@ -815,6 +862,13 @@ diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
 +
 +	CATCH_EINTR(n = read(fd, &c, 1));
 +	return n < 0 ? -errno : n;
+ }
+ 
++void ubd_nap(unsigned long us)
++{
++	struct timespec t = { .tv_sec = us / 1000000, .tv_nsec = us % 1000000 * 1000 };
++
++	nanosleep(&t, NULL);
 +}
 +
 +/*
