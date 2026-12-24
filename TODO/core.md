@@ -10384,72 +10384,76 @@ same. Step 2 is open.
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 ```
 
-# T-207: uml-inproc 7.3.7 stands still after the start and stop of containers
+# T-207: uml-inproc stands still while the host holds back a write to its disk
 
-**Source:** A hosted notebook with a test kernel, 2026-12-24
+**Source:** Two hosted notebooks with a test kernel, 2026-12-24
 **Category:** defect
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
-A machine with the test kernel `e426d0d6` (7.3.7, all fixes of T-120 and T-122)
-stood still after 71 minutes. Its launcher ended it after 120 s with no sign of
-life. The load was small: six containers (two PostgreSQL, Redis, two small
-servers, one Spark worker with a limit of 2 CPUs) that were made and removed each 2 to 3
-minutes, and `docker stats` each second, on 8 guest CPUs and 8 host CPUs.
+A machine with the test kernel `e426d0d6` (7.3.7) stood still after 71 minutes with
+a small load of containers, until its launcher ended it after 120 s with no sign of life.
+A second one stood still for 62 s and went on. The console of the first:
 
 ```text
-rcu: INFO: rcu_sched detected stalls on CPUs/tasks:
 rcu: 	1-...0: (1 GPs behind) idle=ff34/1/0x4000000000000000 softirq=88137/88137 fqs=2348
 rcu: 	(detected by 2, t=13168 jiffies, g=160913, q=2913 ncpus=8)
-rcu: rcu_sched kthread timer wakeup didn't happen for 1854 jiffies!
-rcu: 	Possible timer handling issue on cpu=6 timer-softirq=61831
 ```
 
 ## Premise
 
-1. CPU 1 took no request (`1-...0`: its irq_work waits) for about 131 s, and
-   CPU 6 ran no timer for the last 18 s.
-2. `RCU_CPU_STALL_TIMEOUT` is 21 s, and the first line came after 131 s. Only a
-   CPU with a tick makes that check, and an idle one has none. So the other CPUs
-   were probably idle and not waiting for a lock. By reading, not measured.
-3. It is not a CPU whose host process has ended (T-120): the reaper of this kernel
-   says that on the console, and the console has no such line.
-4. One stuck CPU is enough for all of it. With one CPU stopped on purpose
-   (`um.stand_still`, 7.4) the console has the same line, `1-...0`, and an idle machine
-   runs no timeout and gives no login within a second. By reading: a CPU that is not
-   idle handles the timers of the idle ones, so CPU 6 need not have stood still.
-5. The cause is not known.
+1. The host threads of the second machine were in `balance_dirty_pages()` and
+   `ovl_write_iter()`: the six disk threads, and guest CPUs in `ubd_submit_inproc()`,
+   in the console and in hostfs. A guest CPU did each write of up to 64 KiB itself.
+2. That wait takes no signal. The CPU hears no interrupt, and the others soon wait
+   for it.
+3. Shown on `e426d0d6` with no change: a host process held the lock of the file of the
+   disk with writes of 2 GiB. After 21 s the console had
+   `1-...0: (1 GPs behind) idle=5eac/1/0x4000000000000000`. No login and no clock for
+   229 s, then the machine went on.
+4. The first machine has no record of its threads. The same cause is likely and not
+   proven. On another host of the same kind the longest wait of 4 KiB was 2.7 s
+   with 120 GiB written at 350 MB/s.
 
-Ruled out so far, each with no stop:
-
-| Kernel | Load | Amount |
-| --- | --- | --- |
-| `e426d0d6` | three stacks of six containers, up 10 to 50 s | 137 rounds |
-| `e426d0d6` | one stack, up 40 to 200 s, `docker stats`, 8 mostly idle CPUs | 27 rounds, 55 min |
-| `e426d0d6` | two stacks, 4 CPUs | 55 rounds |
-| 7.4, windows held open | a fault of vmalloc memory, 30 ms | 1,044 times, about 7,700 lost requests |
-| 7.4, windows held open | the claim of a thread, 300 us | 114,000 times |
-| 7.4, windows held open | the hand-over, 300 us | 47,000 times |
-| 7.4, windows held open | the end of a process, 300 us | 2,600 times |
-| 7.4, windows held open | the flush of vmalloc memory, 3 ms | 77 times |
-| 7.4 | reads of `memory.current` while programs of that cgroup end | 4.4 million reads, 12,000 ends |
-| 7.4 | programs at the hard memory limit of their cgroup | 2 min |
+What did not stop `e426d0d6`: 164 rounds of the same containers, and 16,789 short lives
+of a container (cgroup with a CPU quota and a memory limit, namespaces, veth,
+overlay, kill, removal). What did not stop 7.4 either: five windows held open in the hand-over
+of guest CPUs, 288,000 times in all.
 
 ## Approach
 
-1. Repeat the load, and look at the host threads before the machine is ended.
-2. Hold windows open in a test kernel: the fault of vmalloc memory, the claim of a
-   thread, the hand-over, the end of a process, the flush of vmalloc memory.
-3. The watcher of T-208, so that the next one says where it stands.
+1. `inproc/0132`: a guest CPU writes to the disk only with `RWF_NOWAIT`, else a host
+   thread does it. `kernels/README.md` has the cost.
+2. `0140`: the console, when it is a file, and `write()` and `fsync()` on hostfs go to host
+   threads, for each UML target.
+3. Left: open, close, truncate and changes of names on hostfs still run on the guest CPU.
+4. Left: the disk threads hold the guest back before the host does (the rule of
+   `0122`).
+5. Left, not for the next release: the old speed with no wait. The guest CPU writes
+   itself, and when that takes too long, another host thread takes over the guest
+   CPU, as for a CPU in idle (`um_checkpointed()`). A thread in state D cannot make a
+   new thread for its process (`um_spawn_thread()` runs in a signal handler), so a process
+   needs a second thread before its CPU writes, and `um_claim()` must ask one that
+   does not wait.
 
 ## Prove
 
-The program or setting of the approach that makes it come, red before and green
-after.
+```sh
+kernels/linux/build.sh uml-inproc boot   # helddisk: the clock of each CPU goes on while a write waits
+```
+
+2026-12-24, 7.4, the host holds one file for about 100 s, the old kernel and the new one
+side by side:
+
+| The file | Logins, old | Longest gap, old | Logins, new | Longest gap, new |
+| --- | --- | --- | --- | --- |
+| the disk | 3 of 18 | 98 s | 42 of 42 | 0.27 s |
+| the console | 3 of 20 | 98 s | 45 of 45 | 0.09 s |
+| a file on hostfs | 2 of 20 | 93 s | 39 of 39 | 0.10 s |
 
 # T-208: uml-inproc says nothing when a guest CPU stands still
 

@@ -217,6 +217,26 @@ if [ "$rc" != 13 ] || ! grep -aq '^um:   um_stand_still+' "$log"; then
 fi
 ! pgrep -f "^$dir/linux " >/dev/null || fail "standstill: a process of the guest is left"
 echo "boot check $target: standstill: exit 13, and the kernel names the function"
+# helddisk (T-207): the host makes the writes to the file of a disk wait. The
+# programs that write wait, and no guest CPU: each clock goes on. Without that
+# the machine stood still as long as the host held the file, up to minutes.
+truncate -s 256M "$dir/held.img" && cp "$here/hold-file.py" "$dir/" && chmod 644 "$dir/hold-file.py"
+[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/held.img"
+echo "helddisk /dev/ubda 12" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/helddisk.cpio.gz"
+log="$dir/helddisk.log" rc=0
+: >"$log"
+"${as[@]}" python3 -I "$dir/hold-file.py" "$log" "$dir/held.img" 8 &
+k=$!
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=512M ncpus=3 "ubd0=$dir/held.img" \
+	initrd="$dir/helddisk.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=helddisk panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+wait "$k" || fail "helddisk: the program that holds the file did not see the start"
+said="$(grep -a -m1 'helddisk: .* writes' "$log" | sed 's/.*helddisk: //')"
+[ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "helddisk: exit $rc: ${said:-no answer}"
+long="$(sed -n 's/.*the longest \([0-9]*\) ms.*/\1/p' <<<"$said")"
+if [ "${long:-0}" -lt 1000 ]; then said="$said (this host held no write for a second: it shows nothing)"; fi
+echo "boot check $target: helddisk: $said"
+rm -f "$dir/held.img"
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2
