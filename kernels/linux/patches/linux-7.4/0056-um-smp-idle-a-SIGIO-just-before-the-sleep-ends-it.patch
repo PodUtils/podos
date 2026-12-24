@@ -24,12 +24,21 @@ A SIGIO that comes in poll() is no problem: poll() returns EINTR. The window
 is some microseconds, and a fast request ends in it now and then.
 
 Now each signal that can wake a CPU is blocked before the checks. The checks
-look at each bit of signals_pending. ppoll() permits SIGIO, SIGCHLD and
-SIGWINCH for the time of the sleep, in one step with the start of the sleep.
+look at each bit of signals_pending. ppoll() permits SIGIO, SIGCHLD,
+SIGWINCH and SIGUSR1 for the time of the sleep, in one step with the start of
+the sleep.
 SIGALRM and the IPI signal stay blocked in the sleep, as before: signalfd()
-sees them. After the sleep the old mask is back.
+sees them. After the sleep the old mask is back, but never with one of these
+two blocked: signalfd() would then end each sleep at once, and the handlers
+would never run.
 
-No other wake can be lost. All that wakes a CPU of UML is one of these:
+The mask at the start of UML is now empty, and SIGCHLD and SIGPIPE are not
+ignored, whatever the parent left: both survive an execve(). With a parent
+that blocked all signals, uml-smp did not start ("SECCOMP userspace requested
+but not functional!"). UML itself is such a parent when it starts again from
+a signal handler (a reboot after a panic).
+
+No other wake can be lost. These signals wake a CPU of UML:
 - SIGIO: the pipes of the I/O threads of ubd, the sockets of the vector
   driver, the console, mconsole, the thread for files with no SIGIO of their
   own (sigio.c), and the pipe for a power-off (patch 0013). It goes to the
@@ -41,6 +50,8 @@ No other wake can be lost. All that wakes a CPU of UML is one of these:
 - SIGCHLD (seccomp mode): a stub that died. The same as SIGIO.
 - SIGWINCH: its handler can run an IRQ also with the IRQs off, and can so
   make a task ready between the check and the sleep.
+- SIGUSR1, the wake of a suspended guest: its handler makes the task ready.
+  Before the block the check sees that; after it, the sleep ends.
 Ptrace mode has no IPI and takes no SIGCHLD; the mask that it had comes back.
 
 Measured on a Google Colab runtime (8 vCPUs, with other work on it), 4 boots
@@ -63,9 +74,11 @@ Reproducer: a guest that writes 128 KiB with O_DIRECT to ubd in a loop and
 measures each request: without this patch some take more than 20 ms.
 ---
  arch/um/os-Linux/internal.h |  2 +-
+ arch/um/os-Linux/main.c     | 21 +++++++++++++++++++
  arch/um/os-Linux/signal.c   |  5 +++--
- arch/um/os-Linux/time.c     | 40 ++++++++++++++++++++++++++++------------
- 3 files changed, 32 insertions(+), 15 deletions(-)
+ arch/um/os-Linux/smp.c      |  2 ++
+ arch/um/os-Linux/time.c     | 50 ++++++++++++++++++++++++++++++++++-----------
+ 5 files changed, 65 insertions(+), 15 deletions(-)
 
 diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
 index 33a2520..f329c9e 100644
@@ -80,6 +93,44 @@ index 33a2520..f329c9e 100644
  
  /*
   * skas/process.c
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+index 7b104b9..3fcf326 100644
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -169,12 +169,33 @@ unsigned long __init os_top_address(unsigned long top, unsigned long size)
+ 	return top;
+ }
+ 
++/*
++ * The signal mask and an ignored signal survive an execve(). So a parent
++ * that blocks signals, or a new start of UML from a signal handler (a reboot
++ * after a panic), would leave them blocked here for ever. Start in a known
++ * state. The other ignored signals stay as they are: nohup ignores SIGHUP.
++ */
++static void __init reset_signals(void)
++{
++	sigset_t none;
++
++	sigemptyset(&none);
++	signal(SIGCHLD, SIG_DFL);
++	signal(SIGPIPE, SIG_DFL);
++	if (sigprocmask(SIG_SETMASK, &none, NULL) < 0) {
++		perror("cannot set the signal mask");
++		exit(1);
++	}
++}
++
+ static char **new_argv;
+ 
+ int __init main(int argc, char **argv, char **envp)
+ {
+ 	int ret, i;
+ 
++	reset_signals();
++
+ 	/* Disable randomization and re-exec if it was changed successfully */
+ 	ret = personality(PER_LINUX | ADDR_NO_RANDOMIZE);
+ 	if (ret >= 0 && (ret & (PER_LINUX | ADDR_NO_RANDOMIZE)) !=
 diff --git a/arch/um/os-Linux/signal.c b/arch/um/os-Linux/signal.c
 index 0b0fdc5..223f162 100644
 --- a/arch/um/os-Linux/signal.c
@@ -97,8 +148,21 @@ index 0b0fdc5..223f162 100644
  }
  
  void set_sigstack(void *sig_stack, int size)
+diff --git a/arch/um/os-Linux/smp.c b/arch/um/os-Linux/smp.c
+index 9c81ade..d338b91 100644
+--- a/arch/um/os-Linux/smp.c
++++ b/arch/um/os-Linux/smp.c
+@@ -171,6 +171,8 @@ void __init os_init_smp(void)
+ 
+ 	if (sigaction(IPI_SIGNAL, &action, NULL) < 0)
+ 		panic("%s: sigaction failed, errno = %d", __func__, errno);
++	if (change_sig(IPI_SIGNAL, 1) < 0)
++		panic("%s: cannot unblock the IPI signal", __func__);
+ 
+ 	cpu_threads[0] = pthread_self();
+ }
 diff --git a/arch/um/os-Linux/time.c b/arch/um/os-Linux/time.c
-index 989aa93..2203243 100644
+index 989aa93..9bb1521 100644
 --- a/arch/um/os-Linux/time.c
 +++ b/arch/um/os-Linux/time.c
 @@ -11,6 +11,7 @@
@@ -109,7 +173,7 @@ index 989aa93..2203243 100644
  #include <signal.h>
  #include <time.h>
  #include <sys/signalfd.h>
-@@ -165,28 +166,43 @@ void os_idle_prepare(void)
+@@ -165,28 +166,53 @@ void os_idle_prepare(void)
   */
  void os_idle_sleep(void)
  {
@@ -125,7 +189,7 @@ index 989aa93..2203243 100644
 +	 * Each signal that can wake this CPU stays blocked from before the
 +	 * checks until the sleep, else one that comes in between is lost
 +	 * until the next timer. SIGALRM and the IPI signal stay blocked in
-+	 * the sleep too: signalfd sees them. The other three have no
++	 * the sleep too: signalfd sees them. The others have no
 +	 * signalfd: ppoll() permits them for the time of the sleep, in one
 +	 * step, and their handler ends it.
  	 */
@@ -136,11 +200,21 @@ index 989aa93..2203243 100644
 +	sigaddset(&block, SIGIO);
 +	sigaddset(&block, SIGCHLD);
 +	sigaddset(&block, SIGWINCH);
++	sigaddset(&block, SIGUSR1);
  #ifdef CONFIG_SMP
 -	sigaddset(&set, IPI_SIGNAL);
 +	sigaddset(&block, IPI_SIGNAL);
 +#endif
 +	sigprocmask(SIG_BLOCK, &block, &old);
++	/*
++	 * These two are never blocked after the sleep, whatever the mask was:
++	 * if they were, signalfd would end each sleep at once, and their
++	 * handlers would never run.
++	 */
++	sigdelset(&old, SIGALRM);
++#ifdef CONFIG_SMP
++	sigdelset(&old, IPI_SIGNAL);
++#endif
 +	sleep = old;
 +	sigaddset(&sleep, SIGALRM);
 +#ifdef CONFIG_SMP
