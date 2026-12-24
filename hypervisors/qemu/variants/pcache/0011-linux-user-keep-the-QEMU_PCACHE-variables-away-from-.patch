@@ -41,7 +41,7 @@ index a45185865..936aab86a 100644
 +
  #endif
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 230d8dae3..7f7e76546 100644
+index c7e693ef5..3e49d40b2 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
 @@ -77,6 +77,15 @@ static unsigned long opt_tb_size;
@@ -83,7 +83,7 @@ index 230d8dae3..7f7e76546 100644
  
      /* Read the stack limit from the kernel.  If it's "unlimited",
         then we can do little else besides use the default.  */
-@@ -954,12 +979,16 @@ int main(int argc, char **argv, char **envp)
+@@ -964,12 +989,16 @@ int main(int argc, char **argv, char **envp)
          exit(EXIT_FAILURE);
      }
  
