@@ -21,9 +21,9 @@ later, and not while a TLB flush waits. That is the case above, each time.
 Reproducer: the check late-end (umlmodes.sh).
 ---
  arch/um/include/asm/mmu.h |  3 +++
- arch/um/kernel/skas/mmu.c | 14 ++++++++++++--
+ arch/um/kernel/skas/mmu.c | 28 +++++++++++++++++++++++++---
  arch/um/kernel/tlb.c      | 32 +++++++++++++++++++++++++-------
- 3 files changed, 40 insertions(+), 9 deletions(-)
+ 3 files changed, 53 insertions(+), 10 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
 index fa34b7f..e11061b 100644
@@ -40,7 +40,7 @@ index fa34b7f..e11061b 100644
  	container_of((ID)->first ?: (ID), struct mm_context, id)
  
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 22f5d07..4365c07 100644
+index 22f5d07..3554781 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -18,6 +18,7 @@
@@ -64,7 +64,24 @@ index 22f5d07..4365c07 100644
  );
  
  static int __init uml_threads_setup(char *line, int *add)
-@@ -502,6 +504,14 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -497,11 +499,31 @@ struct mm_id *um_stub_get(void)
+ 	return mm_stub(ctx, slot);
+ }
+ 
++/*
++ * Any slot: one that has seen the end of the stub by itself (os_stub_gone()) has the
++ * pid -1 already, slot 0 too, and the others still wait to be told.
++ */
++static bool mm_has_stub(struct mm_context *ctx, pid_t pid)
++{
++	for (int i = 0; i < ctx->nr_stubs; i++)
++		if (READ_ONCE(mm_stub(ctx, i)->pid) == pid)
++			return true;
++	return ctx->adding && READ_ONCE(ctx->adding->pid) == pid;
++}
++
+ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+ {
  	struct mm_context *mm_context;
  	pid_t pid;
  
@@ -79,6 +96,15 @@ index 22f5d07..4365c07 100644
  	guard(spinlock)(&mm_list_lock);
  
  	while ((pid = os_reap_child()) > 0) {
+@@ -524,7 +546,7 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+ 		}
+ 
+ 		list_for_each_entry(mm_context, &mm_list, list) {
+-			if (mm_context->id.pid == pid) {
++			if (mm_has_stub(mm_context, pid)) {
+ 				struct stub_data *stub_data;
+ 				printk("Unexpectedly lost MM child! Affected tasks will segfault.");
+ 
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
 index 4814622..8dbcc37 100644
 --- a/arch/um/kernel/tlb.c
