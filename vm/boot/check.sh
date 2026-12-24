@@ -59,7 +59,7 @@ echo 2 >"$w/seed/version"
 own "$w/seed"
 
 # has KEY: does this key open the machine?
-has() { ssh -q -i "$1" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 true; }
+has() { ssh -F none -q -i "$1" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 true; }
 pass() { log "pass: $*"; }
 
 # stop WORD CODE: the guest ends with WORD; the kernel must exit with CODE.
@@ -90,7 +90,7 @@ log "kernel $(basename "$kernel"), mem=${VM_MEM:-3G}, $cpus CPUs"
 VM_WORDS="$words sysctl.vm.dirty_background_bytes=41943040"
 start
 sed "s/^/[127.0.0.1]:$port /" "$w/seed/rw/ssh-host-keys" >"$w/known"
-ssh -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$w/known" root@127.0.0.1 true || die "rw/ssh-host-keys: SSH does not take them"
+ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$w/known" root@127.0.0.1 true || die "rw/ssh-host-keys: SSH does not take them"
 [ "$(cat "$w/seed/rw/version")" = 2 ] || die "rw/version"
 [ "$(wc -l <"$w/seed/rw/problems")" = 1 ] && grep -q '^ca/bad.crt: ' "$w/seed/rw/problems" || die "rw/problems: $(cat "$w/seed/rw/problems")"
 has "$w/key-once" && has "$w/key-gone" || die "the keys of once/"

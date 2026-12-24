@@ -11,7 +11,7 @@ as=() pids=()
 log() { printf '=== [%s] %s: %s\n' "$(date -u +%H:%M:%S)" "$what" "$*"; }
 die() { echo "$what: fail: $*" >&2; tail -n 30 "$w/console" 2>/dev/null | cut -c1-200 >&2; exit 1; }
 own() { [ "${#as[@]}" = 0 ] || chown -R 1000:1000 "$@"; }
-g() { ssh -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "${VM_USER:-root}@127.0.0.1" "$@"; }
+g() { ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "${VM_USER:-root}@127.0.0.1" "$@"; }
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; pkill -KILL -f "^$w/linux " 2>/dev/null || true; }
 
 # machine NAME: an empty directory $w for a machine, its seed and its port.
