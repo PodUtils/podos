@@ -204,11 +204,12 @@ ipaddress.IPv6Interface(sys.argv[1]); assert "/" in sys.argv[1]
 publish() {
 	local s=$run/rw
 	rw_dir "$s" || return 0 # "alive" says it
-	if tell "$s" starting; then
-		cat /etc/ssh/ssh_host_*_key.pub | move "$s/ssh-host-keys"
-		if [ -s "$run/problems" ]; then move "$s/problems" <"$run/problems"; else rm -f "$s/problems"; fi
-	fi
+	if tell "$s" starting; then found "$s"; fi
 	umount "$s"
+}
+found() {
+	cat /etc/ssh/ssh_host_*_key.pub | move "$1/ssh-host-keys"
+	if [ -s "$run/problems" ]; then move "$1/problems" <"$run/problems"; else rm -f "$1/problems"; fi
 }
 
 boot() {
@@ -357,6 +358,7 @@ alive() {
 			pause 5
 			continue
 		fi
+		[ -z "$told" ] || { found "$s"; told=""; }
 		tell "$s" "${l[0]:-starting}" "${l[@]:1}"
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.

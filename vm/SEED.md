@@ -4,7 +4,8 @@ The seed is the directory of the host that the machine sees as `/seed`:
 `hostfs.seed=/host/path` on the kernel command line, or in QEMU the 9p share with
 the tag `seed`. No other word is needed. The directory and
 its `rw/` are real directories: a symbolic link that leaves the share cannot be
-mounted (`Too many levels of symbolic links`), and no option of `hostfs` permits
+mounted (`Too many levels of symbolic links`, or `a path prefix is not a
+directory`), and no option of `hostfs` permits
 it. The console then says so. `/usr/lib/podos/vm-seed` in the image
 reads it at each boot, before the network, SSH and Docker. A machine without a
 seed boots too, and says so on the console.
