@@ -17,7 +17,7 @@
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "unmap2 S" (two threads unmap at once: unmap2.c)
-// or "growmap", "around", "chunk S" or "hugezap S" (mappings of files: filemap.c)
+// or "growmap", "around", "chunk S", "swapped" or "hugezap S" (mappings of files: filemap.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
@@ -71,6 +71,7 @@ int unmap2_check(int secs);
 int growmap_check(void);
 int around_check(void);
 int chunk_check(int secs);
+int swapped_check(void);
 int hugezap_check(int secs);
 int inproc_check(const char *line);
 int textpatch_check(const char *line);
@@ -396,6 +397,8 @@ static int list_check(void)
 			ok = !growmap_check();
 		else if (strncmp(line, "around", 6) == 0)
 			ok = !around_check();
+		else if (strncmp(line, "swapped", 7) == 0)
+			ok = !swapped_check();
 		else if (sscanf(line, "chunk %d", &ms) == 1)
 			ok = !chunk_check(ms);
 		else if (sscanf(line, "hugezap %d", &ms) == 1)
