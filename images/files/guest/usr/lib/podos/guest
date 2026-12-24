@@ -337,13 +337,13 @@ identity)
 	# The console is the last step: ready is a session on it. NAME.ref is a
 	# FIFO: a read of it would wait. Then the manager of the user has a session
 	# and needs no lingering.
-	step console systemctl restart --no-block "$console" &&
+	step console systemctl restart --no-block "$console" systemd-journald.service &&
 		step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || {
 		systemctl stop "$console" >>$log 2>&1
 		result
 	}
-	# Behind the prompt: nobody waits for them.
-	systemctl restart --no-block systemd-journald.service >>$log 2>&1
+	# journald is not here, behind the prompt: there it slowed down the first name
+	# that a program asks for.
 	timeout 5 loginctl disable-linger "$user" >>$log 2>&1
 	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
 	;;
