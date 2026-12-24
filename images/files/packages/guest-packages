@@ -118,6 +118,11 @@ as_user() {
 . "${0%/*}/packages-tool"
 
 case $op in
+room)
+	# Only the package tool calls this (apt.sh).
+	tool_room
+	exit
+	;;
 broken)
 	tool_broken
 	exit
