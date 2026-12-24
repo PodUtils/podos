@@ -11,7 +11,7 @@ permissions:
   actions: read
 env:
   # A run whose artifact "kernel" is tested. Empty: build it here.
-  KERNEL_RUN: "51535106109"
+  KERNEL_RUN: ""
 concurrency:
   group: guard-real-${{ github.ref }}
   cancel-in-progress: true

@@ -29,12 +29,12 @@ sleep 4
 # The limit of a cgroup, of the one above it, memory.high, and cgroup v1.
 = v2 3000 2900 4096 taker 100 view=v2
 read 2000
-take taker 2700 300 0
+take taker 3300 300 0
 wait taker 20
 sleep 3
 = v2parent 3000 2900 4096 taker 100 view=v2parent
 read 2000
-take taker 2700 300 0
+take taker 3300 300 0
 wait taker 20
 sleep 3
 # Page cache alone fills the limit: it goes back, and nobody is ended.
@@ -55,17 +55,17 @@ host mark after
 sleep 3
 = v1 3000 2900 4096 taker 100 view=v1
 read 2000
-take taker 2700 300 0
+take taker 3300 300 0
 wait taker 20
 sleep 3
 = v1parent 3000 2900 4096 taker 100 view=v1parent
 read 2000
-take taker 2700 300 0
+take taker 3300 300 0
 wait taker 20
 sleep 3
 = v1docker 3000 2900 4096 taker 100 view=v1docker
 read 2000
-take taker 2700 300 0
+take taker 3300 300 0
 wait taker 20
 sleep 3
 # Page cache of others in the cgroup can go: it is not a shortage.
@@ -196,6 +196,14 @@ host take 2700 90000
 sleep 6
 host mark after
 sleep 2
+# A host with room, and a guest that reads and takes: its cache stays.
+= roomcache 16000 14800 4096 nobody 5000 given=50
+given
+read 2000
+take taker 1200 300 0
+wait taker 20
+sleep 2
+given
 # A host with room, as it is nearly always: the guard costs nothing.
 = room 30000 28000 4096 nobody 20000 cpu=100
 work 20

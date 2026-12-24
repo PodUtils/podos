@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1934 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1934 insertions(+)
+ arch/um/inproc/memory.c | 1938 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1938 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06c588f0bb
+index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336a3ffd9d3
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1934 @@
+@@ -0,0 +1,1938 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1429,18 +1429,17 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 +
 +/* Calls of reclaim that took longer than the round's time for itself, and the longest one, in ms: a call has no end of its own */
 +static unsigned long um_nr_cache_late, um_cache_most;
-+static unsigned int um_dbg;
-+module_param_named(dbg, um_dbg, uint, 0644);
-+static unsigned long um_cache_call = SZ_64M >> PAGE_SHIFT;	/* pages: so much a call, by what the last ones took */
++static unsigned long um_cache_call = SZ_64M >> PAGE_SHIFT;	/* pages: so much a call at most, by what the last ones took */
 +
 +static void um_cache_took(u64 since, unsigned int ms)
 +{
 +	unsigned long t = (ktime_get_ns() - since) / NSEC_PER_MSEC;
 +
++	/* 50 ms a call: with 60,000 small files in the cache one of 16 MiB took 2 s, for inodes and what remembers the pages are walked too */
 +	if (t > 50)
-+		um_cache_call = max(um_cache_call / 2, SZ_1M >> PAGE_SHIFT);
++		um_cache_call = max(um_cache_call / 2, (unsigned long)SZ_1M >> PAGE_SHIFT);
 +	else if (t < 10)
-+		um_cache_call = min(um_cache_call * 2, SZ_64M >> PAGE_SHIFT);
++		um_cache_call = min(um_cache_call * 2, (unsigned long)SZ_64M >> PAGE_SHIFT);
 +	um_nr_cache_late += t > ms;
 +	um_cache_most = max(um_cache_most, t);
 +}
@@ -1486,13 +1485,13 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 +		um_step("cache");
 +		/*
 +		 * Some more than is missing: not all of it will be in one piece. One call has no end in time: after builds one took 2.1 s
-+		 * (podvm). So while the host has its reserve, 16 MiB a call, and the end of the round is looked at four times as often.
++		 * (podvm). So while the host has its reserve, 16 MiB a call, and less after a call that took long (um_cache_took()).
 +		 */
 +		took = ktime_get_ns();
 +		if ((keep == UM_KEEP_SOME && um_soft() < (unsigned long)um_keep_mib << (20 - PAGE_SHIFT)) ||
 +		    !try_to_free_mem_cgroup_pages(root_mem_cgroup, clamp((want - n) * 5 / 4, SWAP_CLUSTER_MAX,
-+								 min((um_dbg & 1) ? um_cache_call : ULONG_MAX, (READ_ONCE(um_host_avail) >= um_host_low() ? SZ_16M : SZ_64M) >> PAGE_SHIFT)),
-+						  (um_dbg & 2) ? GFP_KERNEL & ~__GFP_FS : GFP_KERNEL, (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
++								 min(um_cache_call, (READ_ONCE(um_host_avail) >= um_host_low() ? SZ_16M : SZ_64M) >> PAGE_SHIFT)),
++						  GFP_KERNEL, (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
 +			um_cache_took(took, ms);
 +			um_nr_nothing++;
 +			um_give_back(um_small, NR_PAGE_ORDERS, until);
@@ -1530,6 +1529,7 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 + * active, the guard took that for warm and gave nothing, and the host ended the notebook (podvm).
 + */
 +#define UM_SOFT_SOON	15
++#define UM_SOFT_LEAST	(SZ_64M >> PAGE_SHIFT)	/* and only when so much has gone in the last second */
 +
 +static unsigned long um_host_soft(void)
 +{
@@ -1628,6 +1628,7 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 +static int um_memory_thread(void *unused)
 +{
 +	unsigned long rest = 0, speed = 0, was_avail = 0, was_guest = 0;	/* speed: pages a second that the programs take, at most */
++	long pace = 0;				/* and what they have taken in the last second or so: older ones count less and less */
 +	unsigned long growth = 0;		/* how much more the programs have than when the host last had its reserve */
 +	bool grew = false;			/* the host is short of memory, and the guest has grown since: else it is not its fault */
 +	unsigned long next_give = 0, pause = 0;	/* nothing left to give: when to try again */
@@ -1684,6 +1685,8 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 +			unsigned long had = was_avail + was_guest, has = um_host_avail + guest, lost = had - min(had, has);
 +
 +			speed = max(speed * 3 / 4, (unsigned long)div64_u64((u64)lost * NSEC_PER_SEC, max_t(u64, now - was, TICK_NSEC)));
++			/* the two are not read in one moment: 10 MiB too much in this tick and too little in the next are nobody's */
++			pace += (long)(had - has) - (long)div_u64((u64)abs(pace) * min_t(u64, now - was, NSEC_PER_SEC) >> 10, NSEC_PER_SEC >> 10) * (pace < 0 ? -1 : 1);
 +		}
 +		was = now;
 +		was_avail = um_host_avail;
@@ -1826,8 +1829,9 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 +		 * The host would be at its reserve in less than UM_SOFT_SOON s: the page cache goes back now, also in a round that let
 +		 * programs go on. Else a fast fall, in which every count stops the programs and the next round lets them go, never came to
 +		 * the giving back before the line (a holder outside at full speed, the host from 1.4 GB to nothing in 3 s, on Colab).
++		 * By the pace, not by the speed of one tick: that had all page cache go back on a host with 13 GB left, while a program read files.
 +		 */
-+		soon = speed && um_host_avail - min(um_host_avail, low) < speed * UM_SOFT_SOON;
++		soon = pace > UM_SOFT_LEAST && um_host_avail - min(um_host_avail, low) < pace * UM_SOFT_SOON;
 +		if (um_memory_go(false) && !soon) {
 +			um_nap(1);
 +			continue;
@@ -1844,7 +1848,7 @@ index 0000000000000000000000000000000000000000..65dce8a99fd3a5c7d51f92d7d3a9de06
 +		lack = um_host_soft();
 +		/* how much the host has to have now to last UM_SOFT_SOON s at this speed: more than the softer limit when it goes fast */
 +		if (soon) {
-+			lack = max(lack, low + speed * UM_SOFT_SOON);
++			lack = max(lack, low + pace * UM_SOFT_SOON);
 +			um_nr_soon++;
 +		}
 +		lack -= min(lack, um_host_avail);

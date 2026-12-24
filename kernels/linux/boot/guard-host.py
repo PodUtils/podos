@@ -259,7 +259,7 @@ def main():
             f.write(cg.group)
     lock = threading.Lock()
     hold = {"want": 0.0, "rate": 0.0, "have": 0.0, "left": None, "until": 0.0, "mark": "start"}
-    env = {"PATH": "/usr/bin:/bin", "HOME": here, "TMPDIR": "/dev/shm" if real else f"{d}/tmp"}
+    env = {"PATH": "/usr/bin:/bin", "HOME": here, "TMPDIR": os.environ.get("TMPDIR", "/dev/shm") if real else f"{d}/tmp"}
     if cg:  # the shell keeps its number: the file is over its /proc/PID/cgroup before the kernel begins.
         # mount(2), as above: a sandbox can refuse the newer calls of mount(8)
         cmd = ["/bin/sh", "-c", f'LIBMOUNT_FORCE_MOUNT2=always mount --bind {d}/group /proc/$$/cgroup && exec "$@"', "sh", *cmd]
