@@ -10,7 +10,7 @@ Reproducer: ulimit -u 60 and 24 programs of 8 threads with ncpus=4.
  1 file changed, 8 insertions(+), 1 deletion(-)
 
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 47d6519..b688933 100644
+index 8694c68..589f692 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -806,6 +806,8 @@ void um_spawn_thread(void)

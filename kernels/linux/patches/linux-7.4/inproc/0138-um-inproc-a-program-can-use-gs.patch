@@ -23,20 +23,20 @@ Reproducer: the check "segbase" (kernels/linux/boot/segbase.c).
  arch/um/include/asm/inproc.h |  5 +++-
  arch/um/inproc/entry.S       | 11 ++++++++-
  arch/um/inproc/host.c        |  6 ++++-
- arch/um/inproc/patch.c       | 34 +++++++++++++++++++++++++--
+ arch/um/inproc/patch.c       | 43 ++++++++++++++++++++++++++++++++--
  arch/um/inproc/trap.c        | 56 +++++++++++++++++++++++++++++++++++++++-----
  arch/x86/um/syscalls_64.c    | 16 +++----------
- 6 files changed, 104 insertions(+), 24 deletions(-)
+ 6 files changed, 113 insertions(+), 24 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 4ae3efd..767071c 100644
+index 4ae3efd..62638d3 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -135,6 +135,7 @@ struct um_hproc {
  	u64 unused;		/* dead, and seen with no user since then, ns (um_reap_dead()) */
  	int end_code, end_status;	/* how it has ended: si_code and si_status of waitid() */
  	bool vdso;		/* the vDSO is mapped */
-+	bool gs;		/* its program has a %gs of its own: um_gs_begin() */
++	int gs;			/* its program has a %gs of its own: 1 um_gs_begin() is at work, 2 it is done */
  	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
  	struct um_hthread *slot[UM_HP_SLOTS];
  	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
@@ -88,14 +88,14 @@ index b6fbcd8..03047e7 100644
  SYM_CODE_START(um_user_trap)
  	movl	$UM_IN_KERNEL, %gs:VC_MODE
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index e050c6f..47d6519 100644
+index e050c6f..8694c68 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -268,6 +268,7 @@ static void um_hp_init(struct um_hproc *hp, struct um_hthread *ht)
  	hp->end_code = hp->end_status = 0;
  	hp->hash = hp->next_dead = NULL;
  	hp->vdso = false;
-+	hp->gs = false;
++	hp->gs = 0;
  	hp->drop_top = false;
  	for (i = 0; i < UM_HP_SLOTS; i++)
  		hp->slot[i] = NULL;
@@ -114,15 +114,15 @@ index e050c6f..47d6519 100644
  	hp->loose = false;
  	hp->vm_gen = ohp->vm_gen;
  	hp->vdso = ohp->vdso;
-+	hp->gs = ohp->gs;	/* the host copies the page of um_gs_begin() too */
++	hp->gs = READ_ONCE(ohp->gs) == 2 ? 2 : 0;	/* the host copies the page of um_gs_begin() too */
  	/* the child has the score of its parent in the guest, and this process that on the host: unless it is init, or a race */
  	hp->score = um_host_score(READ_ONCE(current->signal->oom_score_adj), false);
  	hp->rescore = hp->score != READ_ONCE(ohp->score);
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index 3bfbe3c..87daffb 100644
+index 3bfbe3c..92e6d01 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
-@@ -42,8 +42,38 @@
+@@ -42,8 +42,47 @@
  #include "hostcall.h"
  #include "image.h"
  
@@ -138,17 +138,26 @@ index 3bfbe3c..87daffb 100644
 +} um_entry_page __aligned(PAGE_SIZE) = { .entry = um_entry_start };
 +#define um_entry_ptr	um_entry_page.entry
 +
-+/* In the process of the program, which sets a base of %gs for the first time. All its threads take the slow way in from now on. */
++/*
++ * In the process of the program, which sets a base of %gs for the first time. All its threads take the slow way in from now on. One
++ * time only: to map the page again would lead the threads that have a base already to the fast way in, until the pointer is written.
++ */
 +void um_gs_begin(struct um_hproc *hp)
 +{
 +	unsigned long page = (unsigned long)&um_entry_page;
 +
++	if (cmpxchg(&hp->gs, 0, 1)) {
++		while (smp_load_acquire(&hp->gs) == 1)
++			cpu_relax();
++		return;
++	}
 +	if (h_mmap(page, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, um_physmem_fd, __pa(page)) != (long)page) {
++		smp_store_release(&hp->gs, 0);
 +		force_sig(SIGKILL);		/* the host has no room for one more mapping */
 +		return;
 +	}
 +	WRITE_ONCE(um_entry_ptr, um_entry_gs);
-+	hp->gs = true;
++	smp_store_release(&hp->gs, 2);
 +}
 +
 +/* For the next program of the process */
@@ -157,23 +166,23 @@ index 3bfbe3c..87daffb 100644
 +	unsigned long page = (unsigned long)&um_entry_page;
 +
 +	if (h_mmap(page, PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED | MAP_FIXED, um_physmem_fd, __pa(page)) == (long)page)
-+		hp->gs = false;
++		hp->gs = 0;
 +}
 +
  static unsigned long um_nr_patched[3], um_nr_unpatched;
  static struct um_left {
  	char name[24];
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
-index bb9a1f2..9dae59e 100644
+index bb9a1f2..15d1643 100644
 --- a/arch/um/inproc/trap.c
 +++ b/arch/um/inproc/trap.c
 @@ -311,6 +311,11 @@ again:
  	}
  	if (unlikely(READ_ONCE(current->mm->context.hp->keeping)))
  		um_drop_late(current->mm);
-+	if (unlikely(regs->regs.gp[HOST_GS_BASE]) && !current->mm->context.hp->gs) {
++	if (unlikely(regs->regs.gp[HOST_GS_BASE]) && smp_load_acquire(&current->mm->context.hp->gs) != 2) {
 +		um_gs_begin(current->mm->context.hp);
-+		if (!current->mm->context.hp->gs)
++		if (READ_ONCE(current->mm->context.hp->gs) != 2)
 +			goto again;
 +	}
  	if (current->thread.fp_in_mem) {
