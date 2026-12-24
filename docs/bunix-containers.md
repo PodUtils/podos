@@ -19,7 +19,7 @@ data in `/data/lib/user-containers/docker`.
 
 ## Offline system check
 
-Use the kernel bundle, the Debian image, its machine JSON and a matching SDK.
+Use the kernel bundle, a Debian or Ubuntu image, its machine JSON and a matching SDK.
 The SDK for a kernel with code packs must implement its pack imports.
 Set `SRC`, `BUNDLE`, and `IMAGE` to those inputs. Node 24, curl, skopeo,
 dpkg-scanpackages and mkfs.ext4 must be available on the build host.
@@ -39,14 +39,16 @@ Set `CHROMIUM` to the browser executable and replace the last argument with
 applies the feature hook in a fresh guest. Use the release image builder for
 the EROFS selection. The offline check does not build that selection.
 
-The fixture builder uses the apt package versions and SHA-256 values from
-the image. It copies three arm64 images by manifest digest. The guest loads
+The fixture builder uses the package list for the selected system. It reads
+apt versions and SHA-256 values from that image. If the current mirror no
+longer has a package, it checks the distribution archive for the same file. It copies three arm64 images by manifest digest. The guest loads
 the archives from a read-only disk. The check runs hello-world, builds a new
 nginx page, and reads the page on a published port. It matches the guest PID
 of a sleeping container to the job list and checks that it leaves after stop.
 A Compose client writes
 to Redis by service name. Redis uses a named volume with appendfsync set to
-always. The check reads the page and the key after park and restore. It also
+always. The check reads the page and the key after a live save. It writes a new
+value, parks the guest and reads that value after restore. It also
 checks a new write across each cold boot and abrupt kill.
 
 ## Kernel requirements
@@ -80,9 +82,53 @@ Each median uses five boots, alternating between the two builds.
 | Median to first command, ms | 802 | 810 | +8 |
 | Range to first command, ms | 705–841 | 761–1,016 | |
 
-Both builds ran on a shared machine. The timing ranges overlap. These
-measurements give the joint cost of the three groups. They do not assign
-a size or a time to a single option.
+Both builds ran on a shared machine. The timing ranges overlap.
+
+### Cost of each requested kernel change
+
+Start with the groups-off module above. Each row adds the named options
+to the previous row. Each pair gives the measurement before and after
+the change. Sizes are in bytes.
+
+For each pair, boot the previous and changed module alternately three
+times each. Both use the same initramfs, one CPU and 512 MiB of memory.
+The time column gives the median milliseconds to the first answered
+command in each set of three boots. Host load varied between pairs.
+
+| Added option | Consumer | Raw bytes | Gzip bytes | First command, ms |
+| --- | --- | ---: | ---: | ---: |
+| NFT_FIB_IPV4 | Podman IPv4 port rules | 11,647,017 → 11,649,975 | 3,860,236 → 3,861,701 | 421 → 451 |
+| NFT_FIB_IPV6 | Podman IPv6 port rules | 11,649,975 → 11,653,234 | 3,861,701 → 3,861,108 | 666 → 784 |
+| NFT_FIB_INET | Podman rules for both address families | 11,653,234 → 11,653,659 | 3,861,108 → 3,860,812 | 415 → 401 |
+| IP_NF_RAW | Docker IPv4 raw table | 11,653,659 → 11,654,390 | 3,860,812 → 3,861,031 | 638 → 474 |
+| IP6_NF_IPTABLES | Docker IPv6 legacy tables | 11,654,390 → 11,659,996 | 3,861,031 → 3,863,505 | 504 → 586 |
+| IP6_NF_FILTER | Docker IPv6 filtering | 11,659,996 → 11,659,996 | 3,863,505 → 3,863,502 | 458 → 452 |
+| IP6_NF_NAT | Docker IPv6 address translation | 11,659,996 → 11,661,225 | 3,863,502 → 3,865,013 | 671 → 745 |
+| NETFILTER_XT_MATCH_STATISTIC | kube-proxy endpoint selection | 11,661,225 → 11,661,750 | 3,865,013 → 3,865,140 | 636 → 569 |
+| IP_VS and transport and scheduler options | Swarm and kube-proxy service routing | 11,661,750 → 11,808,968 | 3,865,140 → 3,917,611 | 667 → 564 |
+| VXLAN | Swarm overlay networks | 11,808,968 → 11,917,984 | 3,917,611 → 3,958,573 | 644 → 632 |
+| MACVLAN | Container links with distinct MAC addresses | 11,917,984 → 11,939,028 | 3,958,573 → 3,967,157 | 918 → 789 |
+| IPVLAN | Container links that share a MAC address | 11,939,028 → 11,967,025 | 3,967,157 → 3,976,118 | 506 → 443 |
+| WIREGUARD | WireGuard tunnels in a guest | 11,967,025 → 12,043,416 | 3,976,118 → 4,002,257 | 349 → 365 |
+| SYN_COOKIES | Guest TCP sysctl | 12,043,416 → 12,054,801 | 4,002,257 → 4,009,103 | 655 → 699 |
+| IOSCHED_BFQ and BFQ_GROUP_IOSCHED | Weighted container block I/O | 12,054,801 → 12,115,836 | 4,009,103 → 4,030,356 | 665 → 701 |
+| INET_DIAG_DESTROY | Closing stale connections after restore | 12,115,836 → 12,116,022 | 4,030,356 → 4,030,380 | 678 → 694 |
+
+Kconfig selects `NFT_FIB` with `NFT_FIB_IPV4`. The ip6tables step
+enables both `IP6_NF_IPTABLES` and `IP6_NF_IPTABLES_LEGACY`. It also
+selects `IP6_NF_FILTER`. Those two builds have identical configurations
+and raw sizes. Their module contents differ by 48 bytes and their gzip
+sizes by three bytes. Small gzip changes include this build variation.
+The IPVS row includes IPv6, TCP, UDP, connection tracking and the RR,
+WRR, LC and SH schedulers. The series measures these requested changes.
+The full group build also includes other options from the fragment.
+
+Measure each module with `stat -c %s MODULE` and
+`gzip -n -9 <MODULE | wc -c`. Run the boot probe from the repository:
+
+```sh
+node kernels/unkernel/smoke/boot.mjs "$SRC" "$MODULE" --initrd "$SRC/vendor/build/initramfs/base.cpio"
+```
 
 ## Published ports
 
@@ -132,3 +178,33 @@ Each row is one observation on the shared host. For rootless Docker,
 the test started the registry in the daemon's network namespace so that
 its loopback address reached the registry. These times exclude transfer
 from an external registry.
+
+## Offline Arch and Alpine packages
+
+The native fixture builder takes a local copy of the distribution mirror.
+Keep the official repository indexes from the package lock date. Keep the
+arm64 packages for both features and their dependencies. Use the same paths
+as in the distribution's `features.lock`. For Arch, include each archive's
+detached signature and the core, extra and alarm databases. For Alpine,
+include the main and community arm64 indexes. The builder checks each
+package against the lock before adding it to the disk.
+
+```sh
+python3 -I images/web/system/checks/containers/native-disk.py arch "$ARCH_MIRROR_DIR" arch.ext4
+python3 -I images/web/system/checks/containers/native-disk.py alpine "$ALPINE_MIRROR_DIR" alpine.ext4
+```
+
+Each disk includes the same arm64 workload images as the Debian check.
+The Arch disk also contains the pinned rootless launcher for Docker.
+
+## Start Docker Engine
+
+On Debian, Ubuntu and Arch, the system socket starts the root engine on
+the first request. For the login account, run `systemctl --user start
+docker.service` before the first Docker command after a cold boot.
+
+On Alpine, run `sudo rc-service docker-user start` as the login user,
+then run `docker info`. For the root engine, run `rc-service docker
+start` as root. Use the corresponding OpenRC service to stop the engine.
+Neither engine is in the boot runlevel. The two Docker contexts use
+separate Unix sockets and separate stores on the persistent disk.

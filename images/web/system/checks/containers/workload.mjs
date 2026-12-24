@@ -93,12 +93,19 @@ YAML`);
 			if (value !== "kept") throw new Error("Podman Compose could not read the Docker Compose project");
 		}
 		pass("a compose client wrote to Redis by service name");
+		await m.mustOp("checkpoint");
+		const saved = await m.snapshot(disk, { stop: false });
+		if (!(saved.bytes > 0)) throw new Error("the live save produced an empty snapshot");
+		await page();
+		if (await run(query + " GET row7") !== "kept") throw new Error("Redis lost the value during live save");
+		if (await run(query + " SET row7 before-park") !== "OK") throw new Error("Redis refused a write after live save");
+		pass("nginx served requests and Redis accepted a write after live save");
 		await m.mustOp("suspend");
 		await m.snapshot(disk);
 		m = await m.again({ restore: disk });
 		await m.mustOp("resume");
 		await page();
-		if (await run(`${query} GET row7`) !== "kept") throw new Error("Redis lost the saved value");
+		if (await run(`${query} GET row7`) !== "before-park") throw new Error("Redis lost the saved value");
 		pass("the web service and database resumed");
 		for (const operation of ["power off", "kill"]) {
 			const value = operation === "power off" ? "before-stop" : "before-kill";

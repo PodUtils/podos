@@ -44,14 +44,18 @@ timer_jobs() {
 		[ -d "$manager" ] || continue
 		case $manager in
 		/run/systemd) set -- "$manager/transient" /etc/systemd/system /run/systemd/system ;;
-		*) set -- "$manager/transient" /etc/systemd/user /run/systemd/user "/home/@USER@/.config/systemd/user" ;;
+		*) set -- "$manager/transient" "$manager/user" /etc/systemd/user /run/systemd/user "/home/@USER@/.config/systemd/user" ;;
 		esac
 		dirs="$*"
 		set --
 		for dir in $dirs; do
 			for file in "$dir"/*.timer; do
 				[ -f "$file" ] && [ ! -L "$file" ] || continue
-				set -- "$@" "${file##*/}"
+				pattern=${file##*/}
+				case $pattern in
+				*@.timer) pattern="${pattern%@.timer}@*.timer" ;;
+				esac
+				set -- "$@" "$pattern"
 			done
 		done
 		[ "$#" -gt 0 ] || continue

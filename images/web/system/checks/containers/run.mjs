@@ -15,6 +15,8 @@ if (!["containers", "docker"].includes(feature) || !["root", "user"].includes(ac
 	process.exit(64);
 }
 const machine = JSON.parse(readFileSync(image.replace(/\.erofs$/, ".json"), "utf8"));
+const system = machine.root.name;
+if (!["debian", "ubuntu"].includes(system)) throw new Error("the package disk must match a Debian or Ubuntu image");
 const cfg = {
 	src: path.resolve(src), bundle: path.resolve(bundle), image: path.resolve(image), packages: path.resolve(packagesDisk),
 	machine, cmdline: machine.cmdline, mem: 1024, cpus: 1, workdir: mkdtempSync(path.join(tmpdir(), "row7-")),
@@ -28,7 +30,8 @@ try {
 	host.machine = machine;
 	const m = await Machine.start(host, { disk, packages: true });
 	await m.mustOp("ready");
-	const pkgs = readFileSync(path.join(dir, "packages.debian"), "utf8").trim().split(/\s+/);
+	const catalog = JSON.parse(readFileSync(path.join(dir, "../..", system, "features.json"), "utf8"));
+	const pkgs = catalog[feature].packages;
 	await m.must("test ! -e /usr/sbin/policy-rc.d && printf '#!/bin/sh\\nexit 101\\n' >/usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d");
 	await m.must(`set -e; ${PACKAGES}${pkgs.join(" ")}`, { timeout: 900000 });
 	await m.must("rm /usr/sbin/policy-rc.d");
@@ -41,7 +44,7 @@ try {
 		await install("files" + unit, unit);
 	}
 	await install("hook.sh", "/tmp/feature-hook");
-	await m.must("bash /tmp/feature-hook /");
+	await m.must(`SYSTEM=${system} bash /tmp/feature-hook /`);
 	await powerOff(m);
 	const cold = await m.again();
 	await cold.mustOp("ready");
