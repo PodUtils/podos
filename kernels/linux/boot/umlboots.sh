@@ -13,10 +13,10 @@ uml_more_boots() {
 	blocked_boot "${w[@]}"
 	power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
 	[ "$target" = uml ] || exit_boots 5 "${w[@]}"
-	# Discards of the disk, hostfs (#77), and the growth of the disk.
-	# strace, which counts the discards, and ptrace mode do not go together.
-	[ "$target" != uml ] || export DISCARD_CALLS=off
-	for s in discard hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
+	# Discards and flushes of the disk, hostfs (#77), and the growth of the disk.
+	# strace, which counts the calls of the host, and ptrace mode do not go together.
+	[ "$target" != uml ] || export DISCARD_CALLS=off UBDSYNC_CALLS=off
+	for s in discard ubdsync hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
 }
 
 # uml_last_boots: the boots after all checks passed.
