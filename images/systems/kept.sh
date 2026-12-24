@@ -13,8 +13,9 @@
 # ID is a hash of the locks. `get` asks the newest release, or KEPT_TAG (for an old
 # commit). With no such file it does nothing: the build asks the mirror. Each file
 # is checked with the SHA-256 of its lock.
-# Variables: PODOS_WORK, PODOS_DL. Exit codes: 0 done, 1 a file is missing, 2 a
-# checksum is wrong, 64 usage.
+# Variables: PODOS_WORK, PODOS_DL, KEPT_BASE (the URL of the releases, for
+# kept-test.sh). Exit codes: 0 done, 1 a file is missing, 2 a checksum is wrong, 64
+# usage.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -38,7 +39,7 @@ t=$(mktemp -d "$PODOS_DL/kept.XXXXXX")
 trap 'rm -r "${t:?}"' EXIT
 
 if [ "$mode" = get ]; then
-	base=https://github.com/PodUtils/podos/releases
+	base="${KEPT_BASE:-https://github.com/PodUtils/podos/releases}"
 	url="$base/latest/download/$name"
 	[ -z "${KEPT_TAG:-}" ] || url="$base/download/$KEPT_TAG/$name"
 	if ! curl -qfsSL --retry 3 -o "$t/kept.tar" "$url" 2>/dev/null; then

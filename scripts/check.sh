@@ -3,7 +3,7 @@
 # The gate of podos: the checks that CI runs on each push (ci.yml), and that
 # a session runs before a push. Each check prints one line per fault.
 #
-#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]
+#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|systems|dropin|boot|commits|record] [REV...]
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1)
 #   shell    shellcheck (warning level) on each shell script
@@ -18,7 +18,9 @@
 #   manifests  the table tests: the release manifests, the UML trust
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
-#            the layers of images/systems, the vDSO clock fixture
+#            the vDSO clock fixture
+#   systems  the layers and the kept package files of images/systems
+#            (layers_test.py, kept-test.sh)
 #   seed     the table tests of the machine seed and the data disk key
 #            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
@@ -116,8 +118,7 @@ check_kernel() {
 check_manifests() {
 	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
-		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py \
-		images/systems/layers_test.py; do
+		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
 	done
 	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }
@@ -130,6 +131,11 @@ check_manifests() {
 check_seed() {
 	sh images/boot/seed-test.sh >/dev/null || bad "the seed tests failed (images/boot/seed-test.sh)"
 	sh images/boot/data-disk-test.sh || bad "the data disk seed tests failed"
+}
+
+check_systems() {
+	out=$(python3 -I images/systems/layers_test.py 2>&1) || { echo "$out" | tail -n 20 >&2; bad "images/systems/layers_test.py failed"; }
+	out=$(bash images/systems/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "images/systems/kept-test.sh failed"; }
 }
 
 check_dropin() {
@@ -175,7 +181,7 @@ check_record() {
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_dropin; check_boot; check_commits "$@"; check_record ;;
+all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_systems; check_dropin; check_boot; check_commits "$@"; check_record ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;
@@ -183,11 +189,12 @@ pins) check_pins ;;
 kernel) check_kernel ;;
 manifests) check_manifests ;;
 seed) check_seed ;;
+systems) check_systems ;;
 dropin) check_dropin ;;
 boot) check_boot ;;
 commits) check_commits "$@" ;;
 record) check_record ;;
-*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|systems|dropin|boot|commits|record] [REV...]" >&2; exit 64 ;;
 esac
 [ "$fail" = 0 ] && echo "check: $what: pass"
 exit "$fail"
