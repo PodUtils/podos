@@ -276,6 +276,13 @@ with the notice of Ubuntu.
 | the same, the longest of all | 10.1 s | 9.7 s |
 | `sync` beside a write of 4 GB, the longest of a round | 43 to 63 s | 46 to 58 s |
 
+Nearly all of that time is waiting: a woken task waits for the next tick of 10 ms,
+some hundred times in a login. So SSH, logind, D-Bus and systemd have a slice of
+1 ms in place of 3 ms (`vm-seed quick`), and stay normal tasks with their share. A
+login beside the 20 services then takes 0.9 to 1.0 s and at most 1.8 s, where it
+took 2.3 to 2.4 s and at most 3.5 s (run 51687761095, 3 rounds on each of 2
+runners). This can go when the kernel lets a woken task run before the tick.
+
 The last two rows do not come from the image: a `sync` waits for the page cache of
 the host (T-202).
 
