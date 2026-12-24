@@ -16,15 +16,15 @@ kernel_clone() on a fresh stack. The child then parks as each other task does.
 Ability: park-vfork
 ---
  arch/wasm/include/asm/processor.h |  3 +-
- arch/wasm/kernel/park.c           | 40 +++++++++++--
+ arch/wasm/kernel/park.c           | 43 ++++++++++++--
  arch/wasm/kernel/traps.c          |  6 +-
  include/linux/kw_park.h           | 13 +++++
  kernel/fork.c                     | 94 ++++++++++++++++++++++++++++++-
  kernel/signal.c                   | 13 ++---
- 6 files changed, 148 insertions(+), 21 deletions(-)
+ 6 files changed, 150 insertions(+), 22 deletions(-)
 
 diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
-index 7898bac..3a58099 100644
+index 7898bac..89b5fe6 100644
 --- a/arch/wasm/include/asm/processor.h
 +++ b/arch/wasm/include/asm/processor.h
 @@ -51,9 +51,10 @@ struct thread_struct {
@@ -40,7 +40,7 @@ index 7898bac..3a58099 100644
  	/* The CPU whose host thread holds the task's wasm stack (process.c). */
  	int stack_cpu;
 diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
-index 33d39a6..7823562 100644
+index 33d39a6..ab04c6e 100644
 --- a/arch/wasm/kernel/park.c
 +++ b/arch/wasm/kernel/park.c
 @@ -13,6 +13,9 @@
@@ -75,7 +75,17 @@ index 33d39a6..7823562 100644
  #include <linux/syscalls.h>
  #include <linux/tick.h>
  #include <linux/timekeeping.h>
-@@ -323,6 +329,25 @@ void kw_park_kthread(int (*fn)(void *), void *arg)
+@@ -277,7 +283,8 @@ static void kw_park_self(int (*fn)(void *), void *arg)
+ 		 * with the barrier between kw_park_abort()'s clear and scan.
+ 		 */
+ 		smp_mb();
+-		if (!READ_ONCE(*(fn ? &kw_park_kthreads : &kw_park_users))) {
++		if (!READ_ONCE(*(current->flags & PF_KTHREAD ? &kw_park_kthreads :
++							       &kw_park_users))) {
+ 			cmpxchg(&th->park_state, KW_PARK_PARKED, KW_PARK_NONE);
+ 			return;
+ 		}
+@@ -323,6 +330,25 @@ void kw_park_kthread(int (*fn)(void *), void *arg)
  }
  EXPORT_SYMBOL_GPL(kw_park_kthread);
  
@@ -101,7 +111,7 @@ index 33d39a6..7823562 100644
  /*
   * __ret_from_fork() of a parked task: KW_PARK_RESUMING, or KW_PARK_PARKED
   * for one woken after a restore before kwparkd resumed everything (a timer,
-@@ -363,8 +388,14 @@ void __noreturn kw_park_resume(struct task_struct *prev)
+@@ -363,8 +389,14 @@ void __noreturn kw_park_resume(struct task_struct *prev)
  	th->park_arg = NULL;
  	WRITE_ONCE(th->park_state, KW_PARK_NONE);
  
@@ -117,7 +127,7 @@ index 33d39a6..7823562 100644
  
  	/* Signals that arrived while parked are delivered here. */
  	local_irq_disable();
-@@ -432,15 +463,14 @@ static void kw_unpark_all(void)
+@@ -432,15 +464,14 @@ static void kw_unpark_all(void)
   * a second CLD_STOPPED. The group stays SIGNAL_STOP_STOPPED meanwhile, so
   * wait() and SIGCONT see a stopped process, and a SIGCONT that comes while
   * it is parked clears the pending stop. A traced task stops in ptrace_stop()
@@ -135,7 +145,7 @@ index 33d39a6..7823562 100644
  		return;
  	if ((t->jobctl & JOBCTL_STOPPED) && !t->ptrace) {
  		t->jobctl &= ~JOBCTL_STOPPED;
-@@ -473,6 +503,8 @@ static int kw_park_kick(bool kthreads)
+@@ -473,6 +504,8 @@ static int kw_park_kick(bool kthreads)
  		} else {
  			set_notify_signal(t);
  			kw_park_unstop(t);
@@ -163,7 +173,7 @@ index 0d92234..b60f46a 100644
  
  		if (unlikely(__this_cpu_read(kw_slice_recut)))
 diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
-index 1134895..294a4c1 100644
+index 1134895..dc108ab 100644
 --- a/include/linux/kw_park.h
 +++ b/include/linux/kw_park.h
 @@ -21,6 +21,7 @@
@@ -194,7 +204,7 @@ index 1134895..294a4c1 100644
   * Called after a snapshot was restored into a new host instance, before
   * any other task resumes: for drivers whose host side did not survive
 diff --git a/kernel/fork.c b/kernel/fork.c
-index ddd3dbc..a7170f1 100644
+index ddd3dbc..0512e02 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -31,6 +31,7 @@

@@ -22,7 +22,7 @@ Ability: park-disk
  3 files changed, 76 insertions(+), 12 deletions(-)
 
 diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
-index 5195e3e..2e23e46 100644
+index 06e0213..a40b746 100644
 --- a/arch/wasm/kernel/park.c
 +++ b/arch/wasm/kernel/park.c
 @@ -33,6 +33,10 @@
@@ -52,7 +52,7 @@ index 5195e3e..2e23e46 100644
  int kw_park_final;
  
  static struct task_struct *kw_parkd;
-@@ -528,6 +537,14 @@ static void kw_park_unstop(struct task_struct *t)
+@@ -529,6 +538,14 @@ static void kw_park_unstop(struct task_struct *t)
  	unlock_task_sighand(t, &flags);
  }
  
@@ -67,7 +67,7 @@ index 5195e3e..2e23e46 100644
  /*
   * Ask every task of one kind that has not parked to park: user tasks get
   * TIF_NOTIFY_SIGNAL, kernel threads sleeping interruptibly or idle are woken
-@@ -539,6 +556,7 @@ static int kw_park_kick(bool kthreads)
+@@ -540,6 +557,7 @@ static int kw_park_kick(bool kthreads)
  	struct task_struct *g, *t;
  	int left = 0;
  
@@ -75,7 +75,7 @@ index 5195e3e..2e23e46 100644
  	rcu_read_lock();
  	for_each_process_thread(g, t) {
  		if (t == current || t->exit_state ||
-@@ -554,6 +572,8 @@ static int kw_park_kick(bool kthreads)
+@@ -555,6 +573,8 @@ static int kw_park_kick(bool kthreads)
  			if (READ_ONCE(t->thread.park_wait))
  				wake_up_state(t, TASK_UNINTERRUPTIBLE);
  		}
@@ -84,7 +84,7 @@ index 5195e3e..2e23e46 100644
  		if (!left++)
  			kw_park_record(t);
  	}
-@@ -561,13 +581,21 @@ static int kw_park_kick(bool kthreads)
+@@ -562,13 +582,21 @@ static int kw_park_kick(bool kthreads)
  	return left;
  }
  
@@ -108,7 +108,7 @@ index 5195e3e..2e23e46 100644
  	return left;
  }
  
-@@ -705,7 +733,9 @@ static unsigned long kw_park_settle_work(unsigned long deadline)
+@@ -706,7 +734,9 @@ static unsigned long kw_park_settle_work(unsigned long deadline)
  			}
  		}
  		rcu_read_unlock();
@@ -119,7 +119,7 @@ index 5195e3e..2e23e46 100644
  			break;
  		schedule_timeout_idle(1);
  	}
-@@ -716,6 +746,7 @@ static unsigned long kw_park_settle_work(unsigned long deadline)
+@@ -717,6 +747,7 @@ static unsigned long kw_park_settle_work(unsigned long deadline)
  static void kw_park_cycle(void)
  {
  	unsigned long deadline;
@@ -127,7 +127,7 @@ index 5195e3e..2e23e46 100644
  
  	/* A CPU that comes up later would find no state to resume in the snapshot. */
  	kw_smp_bringup_sync();
-@@ -731,11 +762,13 @@ static void kw_park_cycle(void)
+@@ -732,11 +763,13 @@ static void kw_park_cycle(void)
  	kw_park_nr_users = kw_park_nr_kthreads = 0;
  	kw_park_nr_free = 0;	/* /proc/kwpark: this cycle's snapshot's */
  	kw_park_wiped = 0;
@@ -199,7 +199,7 @@ index 5bb645c..6078069 100644
  	}
  	return any ? IRQ_HANDLED : IRQ_NONE;
 diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
-index 16da664..6e0f927 100644
+index 957979e..a3cc086 100644
 --- a/include/linux/kw_park.h
 +++ b/include/linux/kw_park.h
 @@ -18,6 +18,7 @@

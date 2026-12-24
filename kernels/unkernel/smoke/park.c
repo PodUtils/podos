@@ -201,6 +201,7 @@ static void traced(void)
 
 static void vforked(void)
 {
+	// The process id of the child, and a mark that it has gone on after the stop.
 	volatile pid_t *stopped = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	pid_t p = fork();
 	int st = 0;
@@ -210,11 +211,14 @@ static void vforked(void)
 		if (!v) {
 			*stopped = syscall(SYS_getpid);
 			syscall(SYS_kill, *stopped, SIGSTOP);
+			nap(200);
+			stopped[1] = 1;
 			_exit(41);
 		}
-		// Only when the child has ended does the parent come here.
-		int early = kill(v, 0) == 0 && waitpid(v, &st, WNOHANG) != v;
-		_exit(!early && v == *stopped && WIFEXITED(st) && WEXITSTATUS(st) == 41 ? 40 : 1);
+		// Only when the child is in its exit does the parent come here.
+		int late = stopped[1];
+		waitpid(v, &st, 0);
+		_exit(late && v == *stopped && WIFEXITED(st) && WEXITSTATUS(st) == 41 ? 40 : 1);
 	}
 	while (!*stopped)
 		nap(20);
