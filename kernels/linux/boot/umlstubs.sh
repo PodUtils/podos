@@ -120,6 +120,7 @@ noperso_boots() {
 	for k in $(seq "$1"); do
 		rm -rf "$d/uml" && mkdir -p "$d/uml"
 		: >"$d/stubfd.txt"; : >"$d/stubsec.txt"; : >"$d/stubmaps.txt"; : >"$d/umlvm.txt"
+		: >"$d/console.log"	# else stub_fds can see the "idle" of the last boot
 		dir="$d" timeout_s=60 stub_fds & w=$!
 		env TMPDIR="$d/tmp" timeout -k 5 60 "$d/noperso" "$image" mem=512M "${words[@]}" initrd="$d/init.cpio" con0=fd:0,fd:1 con=null \
 			uml_dir="$d/uml" umid=boot panic=-1 </dev/null >"$d/console.log" 2>&1 || true
