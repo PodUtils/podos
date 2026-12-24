@@ -217,7 +217,10 @@ jobs:
             for f in dl/image/*.json; do
               case "$f" in *.kwroot.json) continue ;; esac
               echo "=== $f"
-              node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm "$image" "$f" 2>&1 | tee "out/${f##*/}.txt" || touch out/failed
+              # The checks that the catalogue of features has, on each system.
+              node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm "$image" "$f" --checks-only 2>&1 | tee "out/${f##*/}.checks.txt" || touch out/failed
+              # Removal, and an upgrade that a kill cuts: written for apt.
+              case "$SYSTEM" in debian-* | ubuntu-*) node images/systems/features-test.mjs "$SRC" dl/unkernel/unkernel.wasm "$image" "$f" 2>&1 | tee "out/${f##*/}.txt" || touch out/failed ;; esac
             done
             [ ! -e out/failed ]
             exit
