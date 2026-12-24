@@ -5,7 +5,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
+import time
 from pathlib import Path
 
 BLOCK = 256 * 1024
@@ -22,8 +24,31 @@ def invalid(detail):
     raise Fault("archive", detail)
 
 
-def copy(source, target, count=None):
+told = 0.0
+
+
+def tick(what, done=0, total=0):
+    """Say how far a long step is, at most once in a second. For the host it is also the sign of life."""
+    global told
+    if time.monotonic() - told < 1:
+        return
+    told = time.monotonic()
+    print(f"@ {what}"+(f" {min(99, done*100//total)}" if total else ""), file=sys.stderr, flush=True)
+
+
+def tool(args, what, done=lambda: 0, total=0, **streams):
+    """Run a program to its end, with ticks. The result is its exit code."""
+    with subprocess.Popen(args, stderr=subprocess.DEVNULL, **streams) as p:
+        while True:
+            try:
+                return p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                tick(what, done(), total)
+
+
+def copy(source, target, count=None, what="", total=0):
     digest = hashlib.sha256()
+    done = 0
     while count is None or count:
         block = source.read(BLOCK if count is None else min(count, BLOCK))
         if not block:
@@ -32,6 +57,9 @@ def copy(source, target, count=None):
             break
         target.write(block)
         digest.update(block)
+        done += len(block)
+        if what:
+            tick(what, done, total)
         if count is not None:
             count -= len(block)
     return digest.hexdigest()
@@ -40,16 +68,17 @@ def copy(source, target, count=None):
 def unpack(path, work, name):
     with path.open("rb") as f:
         head = f.read(6)
-    for magic, tool in [(b"\x1f\x8b", "gzip"), (b"\xfd7zXZ", "xz"),
+    for magic, program in [(b"\x1f\x8b", "gzip"), (b"\xfd7zXZ", "xz"),
                         (b"\x28\xb5\x2f\xfd", "zstd"), (b"BZh", "bzip2")]:
         if head.startswith(magic):
             out = work / name
-            args = [tool, "-dc"]
-            if tool == "xz":
+            args = [program, "-dc"]
+            if program == "xz":
                 args.append("--memlimit-decompress=96MiB")
             with path.open("rb") as src, out.open("wb") as dst:
-                rc = subprocess.run(args, stdin=src, stdout=dst, stderr=subprocess.DEVNULL)
-            if rc.returncode:
+                # The program reads with the position of this file.
+                rc = tool(args, "unpack", lambda: os.lseek(src.fileno(), 0, os.SEEK_CUR), path.stat().st_size, stdin=src, stdout=dst)
+            if rc:
                 invalid("Decompression failed. Check the file and free disk space.")
             return out
     return path
@@ -88,6 +117,7 @@ def members(path):
                 invalid("A special file has an invalid size.")
             if any("overlay." in k and k.startswith(("SCHILY.xattr.", "LIBARCHIVE.xattr.")) for k in item.pax_headers):
                 invalid("The archive contains private overlay attributes.")
+            tick("look", archive.offset, size)
             yield name(item.name), item
             archive.members.clear()
         archive.fileobj.seek(archive.offset)
