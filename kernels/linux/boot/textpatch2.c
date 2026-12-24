@@ -6,7 +6,7 @@
 //             that address, and the program goes on there
 //   flags     a system call keeps the flags and leaves them in %r11
 //   nesting   10000 steps of a debugger over one syscall that is a short jump
-//   caves     programs of 512 KiB whose stubs lie between their functions: no
+//   caves     a program of 600 KiB whose stubs lie between its functions: no
 //             two stubs in one place
 //   split     an instruction across two pages, and a process has its own copy
 //             of one of them
@@ -130,22 +130,40 @@ static void put(long at, int i)
 	memcpy(big + at + 8, &i, 4);
 	big[at + 12] = (char)0xc3;
 }
+static void put_long(long at, int i)	// 33 bytes of moves before the syscall: its stub fits into no gap
+{
+	put(at, i);
+	memmove(big + at + 38, big + at + 5, 8);	// syscall; add $i, %eax; ret
+	for (int k = 5; k < 38; k += 3)
+		memcpy(big + at + k, "\x48\x89\xff", 3);
+}
 static long call_at(long at) { return ((fn)(text + at))(0, 0) - tid(); }
+// Two parts of 256 KiB, each with 30 functions that have a gap of 40 breakpoints behind them, and 10 long ones
+#define SMALL(i) ((i) % 2 * (300L << 10) + (i) / 2 * 64)
+#define LONG(i) (SMALL(i) + 8192)
 static void probe_caves(void)
 {
 	load();
-	for (int i = 0; i < 400; i++)	// the parts of 256 KiB in turns
-		for (int n = 0; n < ARM / 2; n++)
-			WANT("a function", call_at(i % 2 * (300L << 10) + i / 2 * 64), i);
-	for (int i = 0; i < 400; i++)
-		WANT("a function, after all of them", call_at(i % 2 * (300L << 10) + i / 2 * 64), i);
+	for (int i = 0; i < 80; i++)	// a long one after each small one, up to 20: the kernel looks for more room again and again
+		for (int n = 0; n < ARM; n++) {
+			if (i < 60)
+				WANT("a function", call_at(SMALL(i)), i);
+			if (i < 20)
+				WANT("a long function", call_at(LONG(i ^ 1)), 100 + (i ^ 1));
+		}
+	for (int i = 0; i < 60; i++)
+		WANT("a function, after all of them", call_at(SMALL(i)), i);
 }
-static int prepare_caves(void)
+static void prepare_caves(void)
 {
-	memset(big, 0xcc, BIG);
-	for (int i = 0; i < 400; i++)
-		put(i % 2 * (300L << 10) + i / 2 * 64, i);
-	return 0;
+	for (long i = 0; i + 6 <= BIG; i += 6)
+		memcpy(big + i, "\x81\xc1\x44\x33\x22\x11", 6);
+	for (int i = 0; i < 60; i++) {
+		put(SMALL(i), i);
+		memset(big + SMALL(i) + 13, 0xcc, 43);
+	}
+	for (int i = 0; i < 20; i++)
+		put_long(LONG(i), 100 + i);
 }
 
 // A process that runs the program, and then gets an own copy of the page at own; others make the function at far a site.
@@ -240,8 +258,11 @@ static void probe_many(void)
 
 static void probe_hog(void)
 {
-	char *p = view(PROT_READ, MAP_PRIVATE, NULL);
 	long before = sites();
+	char *p;
+
+	load();		// or the reader would get the page cache
+	p = view(PROT_READ, MAP_PRIVATE, NULL);
 
 	WANT("the reader: other bytes", memcmp(p, f.code, f.len), 0);
 	child(arm_far);

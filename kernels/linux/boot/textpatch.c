@@ -470,9 +470,9 @@ int textpatch_check(const char *line)
 		return 1;
 	for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++)
 		failed += run_case(&cases[i], only);
+	n = rewritten();	// now: the list has room for the last 2048 sites only
 	for (const struct tp_case *c = more_cases; c->name; c++)
 		failed += run_case(c, only);
-	n = rewritten();
 	printf("podos-boot: textpatch: %d failed, %d sites of enter rewritten\n", failed, n);
 	fflush(stdout);
 	umount2("/patch", MNT_DETACH);

@@ -21,8 +21,8 @@ gets the changed text then.
  arch/um/include/asm/inproc.h |   2 +
  arch/um/inproc/image.c       | 214 +++++++++++++++++++++++++++++++++++++++++++++++++++------------
  arch/um/inproc/image.h       |   5 +-
- arch/um/inproc/patch.c       |  55 +++++++++++-----
- 4 files changed, 218 insertions(+), 58 deletions(-)
+ arch/um/inproc/patch.c       |  56 +++++++++++------
+ 4 files changed, 218 insertions(+), 59 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index e2a13d8..453d23f 100644
@@ -471,7 +471,7 @@ index 6264713..f62d693 100644
  void um_stub_free(struct um_stub_room *room);
  void um_image_elf(struct um_image *img, struct file *file);
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index 93706ec..08278e5 100644
+index 93706ec..a3e7277 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
 @@ -831,10 +831,10 @@ static int um_way2(const u8 *w, int site, int len, u64 pos)
@@ -506,7 +506,7 @@ index 93706ec..08278e5 100644
  	}
  	i_mmap_unlock_read(mapping);
  	return all;
-@@ -886,6 +883,23 @@ static struct um_wait {
+@@ -886,18 +883,33 @@ static struct um_wait {
  	unsigned long until;
  } um_waits[64];
  
@@ -530,7 +530,10 @@ index 93706ec..08278e5 100644
  static int um_patch_image(struct um_image *img, struct file *file, u64 pos, unsigned long ip, struct vm_area_struct *vma, u32 nr)
  {
  	static const u8 nops[5][4] = { { }, { 0x90 }, { 0x66, 0x90 }, { 0x0f, 0x1f, 0x00 }, { 0x0f, 0x1f, 0x40, 0x00 } };
-@@ -896,8 +910,7 @@ static int um_patch_image(struct um_image *img, struct file *file, u64 pos, unsi
+ 	u8 stub[UM_RUN_MAX + 32], rest[UM_STUB_END], jmp[5] = { 0xe9 }, hop[2] = { 0xeb };
+ 	int before, after, len, way = 0, n, pad, i, site, x, xlen, run;
+ 	const char *why = "no way fits";
+-	struct um_wait *later = &um_waits[((unsigned long)vma->vm_mm / sizeof(struct mm_struct) + pos) % ARRAY_SIZE(um_waits)];
  	u64 at, at2, gap;
  	u8 *w = NULL, *u;
  
@@ -540,7 +543,7 @@ index 93706ec..08278e5 100644
  		return -1;
  again:
  	at = at2 = gap = 0;
-@@ -954,7 +967,7 @@ again:
+@@ -954,7 +966,7 @@ again:
  		if (!at) {
  			why = "no room left";
  			um_cave_put(img, at2, UM_STUB_END);
@@ -549,7 +552,7 @@ index 93706ec..08278e5 100644
  			goto wait;
  		} else if (um_copy_run(stub, w, x, site, from, at)) {
  			u8 b[16];
-@@ -968,7 +981,7 @@ again:
+@@ -968,7 +980,7 @@ again:
  			if (!(at2 && um_poke(img, at2, rest, UM_STUB_END, false)) && !um_poke(img, at, stub, n, false)) {
  				/* a copy made meanwhile has no stub, but then the VMA says so now */
  				smp_mb();
@@ -558,7 +561,7 @@ index 93706ec..08278e5 100644
  					goto wait;
  				if (!um_poke(img, from, b, xlen, true))
  					way = 1;
-@@ -991,11 +1004,11 @@ again:
+@@ -991,11 +1003,11 @@ again:
  			lea_jmp(stub, at, pos + 2);
  			put32(jmp + 1, at - (gap + 5));
  			hop[1] = gap - (pos + 2);
@@ -572,7 +575,7 @@ index 93706ec..08278e5 100644
  					goto wait;
  				if (!um_poke(img, pos, hop, 2, true))
  					way = 2;
-@@ -1027,7 +1040,7 @@ fail:
+@@ -1027,7 +1039,7 @@ fail:
  	um_fail_add(img, pos);
  	return -1;
  other:
@@ -581,7 +584,7 @@ index 93706ec..08278e5 100644
  	kfree(w);
  	return -1;
  wait:
-@@ -1176,6 +1189,7 @@ void um_patch_syscall(unsigned long ip)
+@@ -1176,6 +1188,7 @@ void um_patch_syscall(unsigned long ip)
  	struct mm_struct *mm = current->mm;
  	struct vm_area_struct *vma;
  	struct um_image *img;
@@ -589,7 +592,7 @@ index 93706ec..08278e5 100644
  	u64 pos;
  
  	if (!um_patching || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
-@@ -1185,13 +1199,20 @@ void um_patch_syscall(unsigned long ip)
+@@ -1185,13 +1198,20 @@ void um_patch_syscall(unsigned long ip)
  		img = um_image_of(vma);
  		pos = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (ip - vma->vm_start);
  		if (img && !um_failed(img, pos) && um_often(img->base + pos)) {

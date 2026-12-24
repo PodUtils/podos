@@ -223,7 +223,7 @@ index a795d08..ed75363 100644
  }
  
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index 08278e5..a39e77f 100644
+index a3e7277..79d70c8 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
 @@ -153,6 +153,74 @@ void um_fail_free(struct um_image *img)
@@ -329,7 +329,7 @@ index 08278e5..a39e77f 100644
  	if (!i_mmap_trylock_read(mapping))
  		return false;
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
-@@ -983,7 +1065,7 @@ again:
+@@ -982,7 +1064,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, UM_STUB_END)))
  					goto wait;
@@ -338,7 +338,7 @@ index 08278e5..a39e77f 100644
  					way = 1;
  			}
  		}
-@@ -1010,7 +1092,7 @@ again:
+@@ -1009,7 +1091,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
  					goto wait;
@@ -347,7 +347,7 @@ index 08278e5..a39e77f 100644
  					way = 2;
  			}
  		}
-@@ -1145,6 +1227,33 @@ void um_patch_hide(unsigned long *gp)
+@@ -1144,6 +1226,33 @@ void um_patch_hide(unsigned long *gp)
  		gp[HOST_IP] = ret - 2 - far;
  }
  
@@ -381,7 +381,7 @@ index 08278e5..a39e77f 100644
  /* Where the program is, as it would be without stubs */
  unsigned long um_user_ip(struct task_struct *tsk)
  {
-@@ -1192,7 +1301,7 @@ void um_patch_syscall(unsigned long ip)
+@@ -1191,7 +1300,7 @@ void um_patch_syscall(unsigned long ip)
  	bool promote = false;
  	u64 pos;
  
