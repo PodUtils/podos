@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Shared mappings of files (T-167, T-168; init.c reads them from /checks).
+// Mappings of files (T-167, T-168; init.c reads them from /checks).
 //
 //   growmap    mremap() grows a mapping of a file and moves it. The pages
 //              around the new part must not count as mapped after the
@@ -10,14 +10,22 @@
 //              not show the memory that was freed. A kernel with the fault
 //              fails within seconds with 4 CPUs, but not each time with 2.
 //              The kernel must map huge pages, else the check says so.
+//   around     a program maps a page of a file below the kernel image and one
+//              above it (uml-inproc: 0x60000000), and gives both back with one
+//              munmap(). The kernel must not go with them.
+//   chunk S    pages of a private mapping of a program file that the kernel
+//              took over are given back, while another thread faults beside
+//              them. Each page then has the contents of the file again.
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/klog.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -28,6 +36,8 @@
 #define THREADS 7
 
 int growmap_check(void);
+int around_check(void);
+int chunk_check(int secs);
 int hugezap_check(int secs);
 
 static int bad_lines(void)	// what the kernel log has of leaked pages
@@ -100,10 +110,85 @@ int growmap_check(void)
 	return 0;
 }
 
+int around_check(void)
+{
+	char *low = (char *)0x5f000000, *high = (char *)0x7f000000;
+	int file = memfd_create("around", 0);
+
+	if (file < 0 || ftruncate(file, PAGE) ||
+	    mmap(low, PAGE, PROT_READ, MAP_SHARED | MAP_FIXED_NOREPLACE, file, 0) != low ||
+	    mmap(high, PAGE, PROT_READ, MAP_SHARED | MAP_FIXED_NOREPLACE, file, 0) != high) {
+		printf("podos-boot: around: fail: no mapping at %p and %p\n", (void *)low, (void *)high);
+		return 1;
+	}
+	(void)*(volatile char *)low;
+	(void)*(volatile char *)high;
+	printf("podos-boot: around: unmap below and above the kernel at once\n");
+	fflush(stdout);
+	munmap(low, high + PAGE - low);
+	close(file);
+	usleep(1000);
+	printf("podos-boot: around: the kernel is still there\n");
+	return 0;
+}
+
 static char *map;
 static int fd;
 static volatile int stop;
 static long rounds, stale;
+
+#define CHUNK 64	// pages that the kernel maps in one step from a program file
+
+// A thread has every second page: the other one makes holes and faults beside it.
+static void *taker(void *arg)
+{
+	for (long n = (long)arg; !stop; n += 2) {
+		volatile int *p = (volatile int *)(map + n % CHUNK * PAGE);
+		int want = (int)(n % CHUNK) + 1;
+
+		*p = -1;
+		syscall(SYS_futex, p, FUTEX_WAKE, 1, 0, 0, 0);	// the kernel takes the page over
+		madvise((void *)p, PAGE, MADV_DONTNEED);
+		__sync_fetch_and_add(&rounds, 1);
+		if (*p != want)
+			__sync_fetch_and_add(&stale, 1);
+	}
+	return NULL;
+}
+
+int chunk_check(int secs)
+{
+	int page[PAGE / sizeof(int)] = {0};
+	pthread_t t[2];
+
+	fd = open("/chunk", O_RDWR | O_CREAT | O_TRUNC, 0700);
+	for (int i = 0; i < 2 * CHUNK; i++) {
+		page[0] = i % CHUNK + 1;
+		if (write(fd, page, PAGE) != PAGE)
+			return 1;
+	}
+	// 256 KiB of the file, so that one step of the kernel covers all of it
+	map = mmap(NULL, CHUNK * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	if (map == MAP_FAILED)
+		return 1;
+	rounds = stale = stop = 0;
+	for (long i = 0; i < 2; i++)
+		if (pthread_create(&t[i], NULL, taker, (void *)i))
+			return 1;
+	sleep(secs);
+	stop = 1;
+	for (int i = 0; i < 2; i++)
+		pthread_join(t[i], NULL);
+	munmap(map, CHUNK * PAGE);
+	close(fd);
+	unlink("/chunk");
+	printf("podos-boot: chunk: %ld rounds, a page that was given back was still there in %ld\n", rounds, stale);
+	if (stale || rounds < 100) {
+		printf("podos-boot: chunk: fail: the program sees a page that was freed\n");
+		return 1;
+	}
+	return 0;
+}
 
 static void *reader(void *arg)
 {
@@ -155,6 +240,7 @@ int hugezap_check(int secs)
 	pthread_t t[THREADS];
 	char *area;
 
+	rounds = stale = stop = 0;
 	fd = memfd_create("hugezap", 0);
 	area = mmap(NULL, (PARTS + 1) * HUGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	map = (char *)(((unsigned long)area + HUGE - 1) & ~(HUGE - 1));
@@ -191,6 +277,8 @@ int hugezap_check(int secs)
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	return growmap_check() | hugezap_check(argc > 1 ? atoi(argv[1]) : 10);
+	int secs = argc > 1 ? atoi(argv[1]) : 10;
+
+	return growmap_check() | chunk_check(secs) | hugezap_check(secs) | around_check();
 }
 #endif

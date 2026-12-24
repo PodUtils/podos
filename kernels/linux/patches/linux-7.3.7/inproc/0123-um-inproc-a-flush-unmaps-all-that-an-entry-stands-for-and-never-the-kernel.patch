@@ -1,0 +1,376 @@
+Subject: [PATCH] um: inproc: a flush unmaps all that an entry stands for, and never the kernel
+
+Four faults of the sync of the host mappings, from the review of the patch
+before this one. Tests show the first two.
+
+- An empty P4D or PUD with the mark stands for 512 GiB or 1 GiB, and the
+  sync unmapped that range with the kernel image in it. A program with a page
+  of a file below the kernel (0x60000000) and one above it ended the guest
+  with one munmap() of both. The kernel range is left out now.
+- um_image_map() took the marks out of all empty entries of a 256 KiB part,
+  also when it then mapped one page only. A page beside it that another
+  CPU had just taken away, with the flush still to come, stayed mapped
+  after it was freed. um_map_end() now takes the marks out, and only for the
+  range that was mapped.
+- A marked range that ended inside a huge page or an empty upper entry
+  took the mark of the whole entry, and the host call covered only a part.
+  The host call covers the whole entry now.
+- um_remap_page() read the PMD more than one time and then wrote into what
+  it took for a page table. It takes the lock now. The walks without a lock
+  read each entry one time.
+
+Reproducer: the checks "around" and "chunk" (kernels/linux/boot/filemap.c).
+---
+ arch/um/include/asm/inproc.h |   4 +-
+ arch/um/inproc/fault.c       |  22 ++++----
+ arch/um/inproc/image.c       |  10 ++--
+ arch/um/inproc/mm.c          | 129 ++++++++++++++++++++++++++-----------------
+ 4 files changed, 97 insertions(+), 68 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 99e34b110a4fe25367834d3e3394b789fc2791c5..31898220eef81f2b026fdf6b95e46ab465133237 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -277,8 +277,8 @@ extern u64 um_xmask;
+ 
+ /* mm.c */
+ bool um_vma_is_host(struct vm_area_struct *vma);
+-void um_map_begin(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long *flags);
+-void um_map_end(struct mm_struct *mm, unsigned long flags);
++void um_map_begin(struct mm_struct *mm, unsigned long *flags);
++void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags);
+ void um_sync_before_fork(struct mm_struct *mm);
+ void um_unmap_user(void);
+ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
+diff --git a/arch/um/inproc/fault.c b/arch/um/inproc/fault.c
+index 8c9e0fd840916d1f8fe79065829f5ad8abbf0a9a..419cd09bce5672623e678c780663f28508c94daa 100644
+--- a/arch/um/inproc/fault.c
++++ b/arch/um/inproc/fault.c
+@@ -59,23 +59,25 @@ fail:
+ static void um_remap_page(struct mm_struct *mm, unsigned long addr)
+ {
+ 	pmd_t *pmd = pmd_off(mm, addr);
++	spinlock_t *ptl;
++	pte_t *pte;
+ 
+-	if (pmd_val(*pmd) & _PAGE_PSE) {
+-		spinlock_t *ptl = pmd_lock(mm, pmd);
+-
++	if (pmd_val(READ_ONCE(*pmd)) & _PAGE_PSE) {
++		ptl = pmd_lock(mm, pmd);
+ 		/* still: a page table with the mark is a bad entry for generic code */
+ 		if (pmd_val(*pmd) & _PAGE_PSE)
+ 			*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
+ 		spin_unlock(ptl);
+ 		um_tlb_mark_sync(mm, addr & PMD_MASK, (addr & PMD_MASK) + PMD_SIZE);
+-	} else if (pmd_present(*pmd)) {
+-		pte_t *pte = pte_offset_kernel(pmd, addr);
+-		unsigned long v = READ_ONCE(pte->pte);
+-
+-		while ((v & _PAGE_PRESENT) && !try_cmpxchg(&pte->pte, &v, v | _PAGE_NEEDSYNC))
+-			;
+-		um_tlb_mark_sync(mm, addr & PAGE_MASK, (addr & PAGE_MASK) + PAGE_SIZE);
++		return;
+ 	}
++	pte = pte_offset_map_lock(mm, pmd, addr, &ptl);
++	if (!pte)
++		return;
++	if (pte_val(*pte) & _PAGE_PRESENT)
++		WRITE_ONCE(*pte, pte_mkneedsync(*pte));
++	pte_unmap_unlock(pte, ptl);
++	um_tlb_mark_sync(mm, addr & PAGE_MASK, (addr & PAGE_MASK) + PAGE_SIZE);
+ }
+ 
+ static void um_show_code(unsigned long ip)
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index afdffcddbcc0f29d92d4f7603e6987031adb452e..3c529bbe4ed6efd20ac4539f1a01eebd62b25414 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -603,19 +603,21 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		hi = min(vma->vm_end, um_image_chunk_end(vma, start));
+ 		hi = min_t(u64, hi - start, p.to - pos) + start;
+ 		lo = start - min3((u64)(start - vma->vm_start), pos & (UM_CHUNK_SIZE - 1), pos - p.from);
+-		um_map_begin(vma->vm_mm, lo, hi, &flags);
++		um_map_begin(vma->vm_mm, &flags);
+ 		ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
+ 			     p.base + um_vma_pos(vma, lo));
+ 		if (ret != (long)lo) {
++			lo = start;
++			hi = end;
+ 			ret = h_mmap(start, end - start, prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, um_image_fd,
+ 				     p.base + pos);
+ 			um_seg_note(hp, start, end, UM_SEG_IMG, prot, p.base + pos, p.base);
+ 		} else {
+ 			um_seg_note(hp, lo, hi, UM_SEG_IMG, prot, p.base + um_vma_pos(vma, lo), p.base);
+ 		}
+-		um_map_end(vma->vm_mm, flags);
+ 		if (ret < 0 && ret > -4096)
+ 			err = ret;
++		um_map_end(vma->vm_mm, lo, err ? lo : hi, flags);
+ 		goto out;
+ 	}
+ 
+@@ -648,10 +650,10 @@ done:
+ 		if (have)
+ 			addr = next;
+ 		if (addr > run) {
+-			um_map_begin(vma->vm_mm, run, addr, &flags);
++			um_map_begin(vma->vm_mm, &flags);
+ 			ret = um_seg_map(hp, run, addr, UM_SEG_IMG, prot, img->base + um_vma_pos(vma, run), img->base,
+ 					 hole, hole_end);
+-			um_map_end(vma->vm_mm, flags);
++			um_map_end(vma->vm_mm, run, addr, flags);
+ 			if (ret < 0)
+ 				err = ret;
+ 		}
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0..d00eb9d3e70e1d0d2bada51caca19852b78f64ff 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -171,10 +171,26 @@ struct um_run {
+ 	long err;
+ };
+ 
++/*
++ * An empty upper entry stands for up to 512 GiB, and the kernel lies in one of the first GiB (UM_LOW_START): a program that has
++ * a page below and one above it, and gives both back at once, leaves such an entry. The kernel stays.
++ */
++static long um_run_unmap(unsigned long start, unsigned long end)
++{
++	long ret = 0;
++
++	if (start < UM_LOW_START)
++		ret = h_munmap(start, min(end, UM_LOW_START) - start);
++	start = max(start, um_low_end);
++	if (!ret && start < end)
++		ret = h_munmap(start, end - start);
++	return ret;
++}
++
+ static long um_run_do(struct um_run *r)
+ {
+ 	if (r->prot < 0)
+-		return h_munmap(r->virt, r->len);
++		return um_run_unmap(r->virt, r->virt + r->len);
+ 	return h_mmap(r->virt, r->len, r->prot,
+ 		      MAP_SHARED | MAP_FIXED | (r->len <= SZ_64K || !(r->len & ~PMD_MASK) ? MAP_POPULATE : 0), um_physmem_fd, r->phys);
+ }
+@@ -190,20 +206,19 @@ static long um_evict(struct mm_struct *mm)
+ 	long n = 0;
+ 
+ 	for (addr = 0; addr < STACK_TOP; addr = next) {
+-		pgd_t *pgd = pgd_offset(mm, addr);
+-		p4d_t *p4d = p4d_offset(pgd, addr);
+-		pud_t *pud;
++		p4d_t p4d = READ_ONCE(*p4d_offset(pgd_offset(mm, addr), addr));
++		pud_t pud;
+ 		pmd_t pmd;
+ 		pte_t *pte;
+ 
+ 		next = pgd_addr_end(addr, STACK_TOP);
+-		if (!p4d_present(*p4d))
++		if (!p4d_present(p4d))
+ 			continue;
+-		pud = pud_offset(p4d, addr);
++		pud = READ_ONCE(*pud_offset(&p4d, addr));
+ 		next = pud_addr_end(addr, STACK_TOP);
+-		if (!pud_present(*pud))
++		if (!pud_present(pud))
+ 			continue;
+-		pmd = pmdp_get_lockless(pmd_offset(pud, addr));
++		pmd = READ_ONCE(*pmd_offset(&pud, addr));
+ 		next = pmd_addr_end(addr, STACK_TOP);
+ 		if (!pmd_present(pmd) || (pmd_val(pmd) & _PAGE_PSE))	/* a huge page is one mapping: it stays */
+ 			continue;
+@@ -296,55 +311,65 @@ static void um_sync_ptes(pmd_t pmd, unsigned long addr, unsigned long end, struc
+ 	}
+ }
+ 
++/*
++ * All of an entry of this size at addr, also when the range ends inside: its mark stands for the whole, and it goes. Another
++ * CPU that has emptied the entry and waits to mark its range finds no mark any more. No mapping of a program is left there:
++ * page tables go only when no VMA is left in the reach of their entry, and a huge page has a VMA all over it.
++ */
++static void um_run_add_all(struct um_run *r, unsigned long addr, unsigned long size, unsigned long top, unsigned long phys, int prot)
++{
++	unsigned long start = addr & ~(size - 1);
++
++	um_run_add(r, start, min(start + size, top) - start, phys, prot);
++}
++
+ /*
+  * Bring the host mappings of mm up to date, in the process of mm. Interrupts are off in the walk: the page tables that
+- * it reads are freed after an RCU grace period.
++ * it reads are freed after an RCU grace period. Each entry is read one time: it can change at any moment.
+  */
+ int um_tlb_sync(struct mm_struct *mm)
+ {
+ 	struct um_run r = { .mm = mm };
+-	unsigned long addr, end, next, flags, v;
++	unsigned long addr, end, next, flags, top = TASK_SIZE;
+ 
+ 	spin_lock_irqsave(&mm->context.sync_tlb_lock, flags);
+ 	addr = mm->context.sync_tlb_range_from;
+ 	end = mm->context.sync_tlb_range_to;
+ 	if (!end || mm->context.dead || mm->context.exec)
+ 		goto out;
+-	if (end > STACK_TOP && mm->context.hp && mm->context.hp->vdso)
+-		end = STACK_TOP;	/* mapped for good: um_map_vdso() */
++	if (mm->context.hp && mm->context.hp->vdso)
++		top = STACK_TOP;	/* mapped for good: um_map_vdso() */
++	end = min(end, top);
+ 	for (; addr < end; addr = next) {
+-		pgd_t *pgd = pgd_offset(mm, addr);
+-		p4d_t *p4d;
+-		pud_t *pud;
+-		pmd_t *pmd;
++		p4d_t *p4dp = p4d_offset(pgd_offset(mm, addr), addr), p4d = READ_ONCE(*p4dp);
++		pud_t *pudp, pud;
++		pmd_t *pmdp, pmd;
+ 
+ 		next = pgd_addr_end(addr, end);
+-		p4d = p4d_offset(pgd, addr);
+-		v = READ_ONCE(p4d_val(*p4d));
+-		if (!p4d_present(__p4d(v))) {
+-			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&p4d_val(*p4d), v))
+-				um_run_add(&r, addr, next - addr, 0, -1);
++		if (!p4d_present(p4d)) {
++			if (p4d_needsync(p4d) && um_mark_done(&p4d_val(*p4dp), p4d_val(p4d)))
++				um_run_add_all(&r, addr, P4D_SIZE, top, 0, -1);
+ 			continue;
+ 		}
+ 		next = pud_addr_end(addr, end);
+-		pud = pud_offset(p4d, addr);
+-		v = READ_ONCE(pud_val(*pud));
+-		if (!pud_present(__pud(v))) {
+-			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&pud_val(*pud), v))
+-				um_run_add(&r, addr, next - addr, 0, -1);
++		pudp = pud_offset(&p4d, addr);
++		pud = READ_ONCE(*pudp);
++		if (!pud_present(pud)) {
++			if (pud_needsync(pud) && um_mark_done(&pud_val(*pudp), pud_val(pud)))
++				um_run_add_all(&r, addr, PUD_SIZE, top, 0, -1);
+ 			continue;
+ 		}
+ 		next = pmd_addr_end(addr, end);
+-		pmd = pmd_offset(pud, addr);
+-		v = READ_ONCE(pmd_val(*pmd));
+-		if (v & _PAGE_PSE) {
+-			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&pmd_val(*pmd), v))
+-				um_run_add(&r, addr, next - addr, (v & PMD_MASK) + (addr & ~PMD_MASK), um_leaf_prot(v));
+-		} else if (!pmd_present(__pmd(v))) {
+-			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&pmd_val(*pmd), v))
+-				um_run_add(&r, addr, next - addr, 0, -1);
++		pmdp = pmd_offset(&pud, addr);
++		pmd = READ_ONCE(*pmdp);
++		if (pmd_val(pmd) & _PAGE_PSE) {
++			if (pmd_needsync(pmd) && um_mark_done(&pmd_val(*pmdp), pmd_val(pmd)))
++				um_run_add_all(&r, addr, PMD_SIZE, top, pmd_val(pmd) & PMD_MASK, um_leaf_prot(pmd_val(pmd)));
++		} else if (!pmd_present(pmd)) {
++			if (pmd_needsync(pmd) && um_mark_done(&pmd_val(*pmdp), pmd_val(pmd)))
++				um_run_add_all(&r, addr, PMD_SIZE, top, 0, -1);
+ 		} else {
+-			um_sync_ptes(__pmd(v), addr, next, &r);
++			um_sync_ptes(pmd, addr, next, &r);
+ 		}
+ 	}
+ 	um_run_flush(&r);
+@@ -478,20 +503,19 @@ static bool um_walk_ptes(struct mm_struct *mm, unsigned long start, unsigned lon
+ 
+ 	local_irq_save(flags);
+ 	for (addr = start; addr < end; addr = next) {
+-		pgd_t *pgd = pgd_offset(mm, addr);
+-		p4d_t *p4d = p4d_offset(pgd, addr);
+-		pud_t *pud;
++		p4d_t p4d = READ_ONCE(*p4d_offset(pgd_offset(mm, addr), addr));
++		pud_t pud;
+ 		pmd_t pmd;
+ 		pte_t *pte;
+ 
+ 		next = pgd_addr_end(addr, end);
+-		if (!p4d_present(*p4d))
++		if (!p4d_present(p4d))
+ 			continue;
+-		pud = pud_offset(p4d, addr);
++		pud = READ_ONCE(*pud_offset(&p4d, addr));
+ 		next = pud_addr_end(addr, end);
+-		if (!pud_present(*pud))
++		if (!pud_present(pud))
+ 			continue;
+-		pmd = pmdp_get_lockless(pmd_offset(pud, addr));
++		pmd = READ_ONCE(*pmd_offset(&pud, addr));
+ 		next = pmd_addr_end(addr, end);
+ 		if (!pmd_present(pmd) || (pmd_val(pmd) & _PAGE_PSE))
+ 			continue;
+@@ -547,16 +571,17 @@ static void um_each_guest_page(struct mm_struct *mm, unsigned long start, unsign
+  * Around a new host mapping of [start, end). A late flush of a TLB does no harm on a machine. Here it is an munmap(), and
+  * another CPU that has taken a page away from this range may be on its way to it: munmap() of the program itself found
+  * the entry empty already, and did not wait for that. So both hold the lock of um_tlb_sync(), and the entries say after
+- * it that there is nothing left to unmap. The mmap lock is held, so nobody fills them meanwhile.
++ * it that there is nothing left to unmap. The mmap lock is held, so nobody fills them meanwhile. The range of um_map_end() is
++ * what was really mapped, no more: beside it the page of that CPU is still there, and only the mark says so.
+  */
+-void um_map_begin(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long *flags)
++void um_map_begin(struct mm_struct *mm, unsigned long *flags)
+ {
+ 	spin_lock_irqsave(&mm->context.sync_tlb_lock, *flags);
+-	um_walk_ptes(mm, start, end, 0);
+ }
+ 
+-void um_map_end(struct mm_struct *mm, unsigned long flags)
++void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags)
+ {
++	um_walk_ptes(mm, start, end, 0);
+ 	spin_unlock_irqrestore(&mm->context.sync_tlb_lock, flags);
+ }
+ 
+@@ -573,7 +598,7 @@ static void um_map_anon(void *p)
+ 	struct um_hproc *hp = um_this_vcpu()->ht->hp;
+ 	unsigned long flags;
+ 
+-	um_map_begin(a->vma->vm_mm, a->start, a->end, &flags);
++	um_map_begin(a->vma->vm_mm, &flags);
+ 	if (!a->flags && !(f & (VM_HUGEPAGE | VM_NOHUGEPAGE | VM_WIPEONFORK))) {
+ 		um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0);
+ 		goto out;
+@@ -587,7 +612,7 @@ static void um_map_anon(void *p)
+ 	if (f & VM_WIPEONFORK)
+ 		h_madvise(a->start, len, MADV_WIPEONFORK);
+ out:
+-	um_map_end(a->vma->vm_mm, flags);
++	um_map_end(a->vma->vm_mm, a->start, a->end, flags);
+ }
+ 
+ struct um_visit {
+@@ -814,7 +839,7 @@ static void um_move_fn(void *p)
+ 	unsigned long flags;
+ 
+ 	um_seg_lose(um_this_vcpu()->ht->hp);
+-	um_map_begin(a->vma->vm_mm, a->to, a->to + (a->end - a->start), &flags);
++	um_map_begin(a->vma->vm_mm, &flags);
+ 	um_move_run(a->start, a->to, a->end - a->start);
+ 	/*
+ 	 * The guest pages have moved too, ahead of their entries. One that is taken away just now is unmapped at its old
+@@ -822,7 +847,7 @@ static void um_move_fn(void *p)
+ 	 */
+ 	if (a->vma->anon_vma)
+ 		um_each_guest_page(a->vma->vm_mm, a->start, a->end, um_unmap_moved, a);
+-	um_map_end(a->vma->vm_mm, flags);
++	um_map_end(a->vma->vm_mm, a->to, a->to + (a->end - a->start), flags);
+ }
+ 
+ /* mremap(): before the page tables move. Guest pages in the range move with their page table entries. */
+@@ -1068,11 +1093,11 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+ 		*err = um_image_map(vma, page, page + PAGE_SIZE, true);
+ 	} else {
+ 		/* a hole for sure, whatever the list of kept mappings says: not um_map_anon() */
+-		um_map_begin(mm, page, page + PAGE_SIZE, &flags);
++		um_map_begin(mm, &flags);
+ 		if (h_mmap(page, PAGE_SIZE, um_vma_prot(vma), MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0) != page)
+ 			*err = -ENOMEM;		/* vm.max_map_count: else it would fault for ever */
+ 		um_seg_note(mm->context.hp, page, page + PAGE_SIZE, UM_SEG_ANON, um_vma_prot(vma), 0, 0);
+-		um_map_end(mm, flags);
++		um_map_end(mm, page, page + PAGE_SIZE, flags);
+ 	}
+ 	mutex_unlock(&mm->context.map_lock);
+ 	return true;
