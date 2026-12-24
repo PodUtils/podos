@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**131 entries: 23 open, 23 partial, 0 blocked, 85 done.**
+**132 entries: 23 open, 23 partial, 0 blocked, 86 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 1 | 1 |
-| P1 | 2 | 11 | 0 | 33 | 46 |
-| P2 | 9 | 10 | 0 | 37 | 56 |
+| P1 | 1 | 11 | 0 | 34 | 46 |
+| P2 | 10 | 10 | 0 | 37 | 57 |
 | P3 | 12 | 2 | 0 | 14 | 28 |
-| All | 23 | 23 | 0 | 85 | 131 |
+| All | 23 | 23 | 0 | 86 | 132 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -165,9 +165,10 @@ There is no `XL`: split larger work into two entries.
 | [T-158](core.md) | P2 | S | M1 | defect | open | uml-inproc does not check that the host has FSGSBASE and XSAVE |
 | [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
-| [T-161](core.md) | P1 | M | M1 | defect | open | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
+| [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
 | [T-190](core.md) | P1 | M | M1 | defect | partial | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
 | [T-191](core.md) | P3 | M | M2 | feature | open | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
 | [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |
 | [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |
+| [T-195](core.md) | P2 | S | M1 | defect | open | uml-inproc can stand still when two of its CPUs end the kernel at once |

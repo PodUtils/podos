@@ -23,12 +23,12 @@ fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 
 rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
 dir="$(realpath "$dir")"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,feat,nat,segbase,net,bench,umlmem,tlbsmp,unmap2,filemap,refill,refill_upper,inproc,textpatch,textpatch2,hostvdso,sigbus,nxjump,sigload,vecnet,forksig,cover,fusemap}.c
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,feat,nat,segbase,folios,net,bench,umlmem,tlbsmp,unmap2,filemap,refill,refill_upper,inproc,textpatch,textpatch2,oddflags,hostvdso,sigbus,nxjump,sigload,vecnet,forksig,cover,fusemap}.c
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" "forkcow 250 8" "bench 300" "badframe" "sigbus" "stacks" "textpatch" "swapped" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" "forkcow 250 8" "bench 300" "badframe" "sigbus" "oddflags 6" "stacks" "textpatch" "swapped" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
