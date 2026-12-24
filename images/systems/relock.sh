@@ -7,7 +7,7 @@
 #
 # It changes the three files in images/systems/SYSTEM and writes OUT/SYSTEM-packages-ID.tar
 # (kept.sh), so that the build does not need the mirror again. Build and check the
-# system before a commit. Needs curl, python3, gpg, gpgv and dpkg.
+# system before a commit. Needs curl, python3, gpg, gpgv and dpkg, and about 2 GB of disk.
 # Variables: PODOS_WORK, PODOS_DL. Exit codes: 0 done, 1 a step failed, 2 a checksum
 # is wrong, 64 usage.
 set -euo pipefail

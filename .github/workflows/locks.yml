@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [wip/bunix-ingest-2]
-    paths: [images/systems/relock.sh]
+    paths: [images/systems/relock.sh, images/systems/arch/lock.py, images/systems/alpine/lock.sh]
 permissions:
   contents: read
 jobs:
