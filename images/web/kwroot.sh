@@ -60,10 +60,9 @@ sources() {
 	log "the image tools of $UNKERNEL_REPO at ${UNKERNEL_COMMIT:0:8}" >&2
 	mkdir -p "$src"
 	git -C "$src" init -q
-	git -C "$src" remote add origin "$UNKERNEL_REPO" 2>/dev/null || true
 	git -C "$src" sparse-checkout set guest kernel/tools js include src
-	git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$UNKERNEL_COMMIT"
-	git -C "$src" checkout -q --force --detach FETCH_HEAD
+	partial_commit "$src" "$UNKERNEL_REPO" "$UNKERNEL_COMMIT" refs/heads/pin
+	git -C "$src" checkout -q --force --detach "$UNKERNEL_COMMIT"
 	[ "$(git -C "$src" rev-parse HEAD)" = "$UNKERNEL_COMMIT" ] || die "$src is not at $UNKERNEL_COMMIT" 2
 	for p in "${list[@]}"; do
 		git -C "$src" apply "$p" || die "patch does not apply: ${p##*/}"

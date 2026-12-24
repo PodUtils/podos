@@ -40,12 +40,7 @@ target="$work/firecracker/target"
 source_tree() {
 	if [ ! -d "$src/.git" ]; then
 		log "fetch $FC_REPO $FC_TAG"
-		rm -rf "$src.tmp" && mkdir -p "$src.tmp"
-		git -C "$src.tmp" init -q
-		git -C "$src.tmp" remote add origin "$FC_REPO"
-		git -C "$src.tmp" fetch -q --depth 1 origin "refs/tags/$FC_TAG:refs/tags/$FC_TAG"
-		git -C "$src.tmp" -c advice.detachedHead=false checkout -q "refs/tags/$FC_TAG"
-		mv "$src.tmp" "$src"
+		checkout_commit "$src" "$FC_REPO" "$FC_COMMIT" "refs/tags/$FC_TAG"
 	fi
 	[ "$(git -C "$src" rev-parse HEAD)" = "$FC_COMMIT" ] || die "$FC_TAG of $FC_REPO is not $FC_COMMIT" 2
 }
