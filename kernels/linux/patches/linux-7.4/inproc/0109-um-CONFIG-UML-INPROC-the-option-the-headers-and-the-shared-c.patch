@@ -2305,7 +2305,7 @@ index 6a00a28c9cca77ff2124c8718dcae84b8dae24b5..180deb0ab2ae6c23ac565ec2a334913f
  #include <linux/syscalls.h>
  #include <linux/uaccess.h>
  #include <asm/prctl.h> /* XXX This should get the constants from libc */
-@@ -25,6 +26,18 @@ long arch_prctl(struct task_struct *task, int option,
+@@ -28,6 +29,18 @@ long arch_prctl(struct task_struct *task, int option,
  		ret = 0;
  		break;
  	case ARCH_SET_GS:
@@ -2321,9 +2321,9 @@ index 6a00a28c9cca77ff2124c8718dcae84b8dae24b5..180deb0ab2ae6c23ac565ec2a334913f
 +			break;
 +		}
 +#endif
+ 		if ((unsigned long) arg2 >= TASK_SIZE_MAX)
+ 			return -EPERM;
  		current->thread.regs.regs.gp[GS_BASE / sizeof(unsigned long)] =
- 			(unsigned long) arg2;
- 		ret = 0;
 diff --git a/arch/x86/um/vdso/vma.c b/arch/x86/um/vdso/vma.c
 index c65aedf122c6c93956a18dfda70e1008ed1b7cae..8e4fbd53eacb25a37dcf9350fe3c293d2362b0b8 100644
 --- a/arch/x86/um/vdso/vma.c

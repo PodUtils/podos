@@ -109,7 +109,7 @@ uml() {
 				con0=fd:0,fd:1 con=null uml_dir=/tmp/uml umid=rec panic=-1 >"$d/$m-gvisor.log" 2>&1 || true
 			grep -aq 'PODOS-BOOT-OK' "$d/$m-gvisor.log" || rc=fail
 			say "gvisor $m $rc"
-			[ $rc = ok ] || echo "boot record $target: gVisor: $m: $(grep -a "Kernel panic\|Attempted to kill" "$d/$m-gvisor.log" | head -n 1 | cut -c1-160)"
+			[ $rc = ok ] || echo "boot record $target: gVisor: $m: $(grep -a "Kernel panic\|Attempted to kill" "$d/$m-gvisor.log" | sed -n 1p | cut -c1-160)"
 		elif [ "${UML_GVISOR:-}" = require ]; then
 			tail -n 5 "$d/gvisor.log" >&2 || true
 			fail "UML_GVISOR=require, but no gVisor sandbox starts"
@@ -126,8 +126,12 @@ kvm() {
 	[ "$(uname -m)" = x86_64 ] && [ -w /dev/kvm ] || { echo "boot record $target: KVM: skipped: no /dev/kvm to write"; return 0; }
 	q="$("$here/qemu.sh" x86_64 "$work")"
 	for _ in 1 2; do
+		# The checks of the initramfs want the swap disk of check.sh, /dev/vda.
+		rm -f "$dir/kvm-swap.img" && truncate -s 128M "$dir/kvm-swap.img"
 		timeout 120 "$q" -M pc -accel kvm -cpu host -m 1G -smp 2 -nographic -no-reboot -kernel "$image" -initrd "$dir/init.cpio.gz" \
+			-drive "file=$dir/kvm-swap.img,format=raw,if=none,id=swap" -device virtio-blk-pci,drive=swap \
 			-append "console=ttyS0 panic=-1" </dev/null >"$log" 2>&1 || true
+		rm -f "$dir/kvm-swap.img"
 		! grep -aq 'PODOS-BOOT-OK' "$log" || { booted kvm-guest "$log"; return 0; }
 	done
 	tail -n 20 "$log" >&2

@@ -116,7 +116,7 @@ tmpdir_expect() {
 	[ "$(stat -f -c %T "$dir/tmp")" != tmpfs ] || return 0
 	for d in /dev/shm /tmp; do
 		[ "$(stat -f -c %T "$d" 2>/dev/null)" = tmpfs ] || continue
-		! findmnt -no OPTIONS -T "$d" | tr , '\n' | grep -qx noexec || continue
+		! grep -qx noexec < <(findmnt -no OPTIONS -T "$d" | tr , '\n') || continue
 		[ "$(df -B1M --output=avail "$d" | tail -n 1)" -ge $((${mem%G} * 1024)) ] || continue
 		echo "the memory file goes to $d (tmpfs)"
 		return 0
@@ -125,7 +125,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/refill.c" "$here/refill_upper.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/nat.c" "$here/segbase.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/refill.c" "$here/refill_upper.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 ns=()	# uml_checks sets it: a network namespace with a tap
@@ -229,7 +229,7 @@ fi
 [ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
 # pgtables (nxjump.c) makes the kernel report each count below zero.
 if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/console.log")"; then
-	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
+	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | sed -n 1,2p | tr '\n' ' ')" >&2
 	exit 1
 fi
 # A poll of the vector driver that used its whole budget is not complete
@@ -258,7 +258,7 @@ if [ -n "${tmp_expect:-}" ]; then
 		echo "boot check $target: fail: TMPDIR=$dir/tmp: no kernel-log line \"$tmp_expect\"" >&2
 		exit 1
 	fi
-	echo "boot check $target: tmpdir: kernel log: $(grep -aF "$tmp_expect" "$dir/boot2.log" | head -n 1)"
+	echo "boot check $target: tmpdir: kernel log: $(grep -aF "$tmp_expect" "$dir/boot2.log" | sed -n 1p)"
 fi
 if [ -f "$dir/ext4.img" ] && grep -aq 'podos-boot: ext4rw: .* unmounted' "$dir/console.log"; then
 	if ! e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1; then
@@ -269,7 +269,7 @@ if [ -f "$dir/ext4.img" ] && grep -aq 'podos-boot: ext4rw: .* unmounted' "$dir/c
 	echo "boot check $target: ext4rw: e2fsck -fn of the host finds no fault in the ext4 that the guest wrote (metadata_csum)"
 fi
 if grep -aq 'podos-boot: maplimit' "$dir/console.log"; then
-	echo "boot check $target: maplimit: kernel log: $(grep -a 'the host refused a mapping' "$dir/console.log" | sed 's/^.*UML: //' | head -n 1 || true)"
+	echo "boot check $target: maplimit: kernel log: $(grep -a 'the host refused a mapping' "$dir/console.log" | sed 's/^.*UML: //' | sed -n 1p || true)"
 fi
 if [ "${target%%-*}" = uml ]; then
 	uml_results

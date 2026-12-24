@@ -52,8 +52,8 @@ step_toolchain() {
 	mkdir -p "$sr.tmp/usr/include" "$sr.tmp/usr/lib"
 	cp -a "$sr.tmp/x/usr/include/x86_64-linux-musl/." "$sr.tmp/usr/include/"
 	cp -a "$sr.tmp/x/usr/lib/x86_64-linux-musl/." "$sr.tmp/usr/lib/"
-	cp -rL "$sr.tmp/x/usr/include/linux" "$sr.tmp/x/usr/include/asm-generic" "$sr.tmp/usr/include/"
-	cp -rL "$sr.tmp/x/usr/include/x86_64-linux-gnu/asm" "$sr.tmp/usr/include/asm"
+	cp -RL "$sr.tmp/x/usr/include/linux" "$sr.tmp/x/usr/include/asm-generic" "$sr.tmp/usr/include/"
+	cp -RL "$sr.tmp/x/usr/include/x86_64-linux-gnu/asm" "$sr.tmp/usr/include/asm"
 	rm -rf "$sr.tmp/x"
 	# compiler-rt of the LLVM release does not depend on the C library.
 	d="$sr.tmp/clang/lib/x86_64-unknown-linux-musl"
@@ -142,7 +142,7 @@ step_dist() {
 	{
 		echo "lkl $LKL_REPO commit $LKL_COMMIT"
 		(cd "$here" && sha256sum pin.env lkl.config smoke.c patches/*.patch)
-		"$llvm/bin/clang" --version | head -1
+		"$llvm/bin/clang" --version | sed -n 1p
 		echo "musl-dev ${MUSL_DEV_AMD64_URL##*/} sha256 $MUSL_DEV_AMD64_SHA256"
 		[ -f "$work/smoke.txt" ] && cat "$work/smoke.txt"
 	} >"$out/BUILDINFO.txt"

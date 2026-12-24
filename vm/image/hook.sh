@@ -16,7 +16,7 @@ root="${1:?ROOT}" in="${2:?INPUTS}"
 # The apt and dpkg options and the snapshot of the build stay outside.
 rm -f "${root:?}/etc/apt/apt.conf.d/99mmdebstrap" "${root:?}/etc/dpkg/dpkg.cfg.d/99mmdebstrap" "${root:?}/etc/apt/sources.list"
 mkdir -p "$root/tmp/podos"
-cp -r "$in/debs" "$in/settings.sh" "$root/tmp/podos/"
+cp -R "$in/debs" "$in/settings.sh" "$root/tmp/podos/"
 DEBIAN_FRONTEND=noninteractive chroot "$root" sh -c 'dpkg -i --force-confdef --force-confold --force-unsafe-io /tmp/podos/debs/*.deb'
 chroot "$root" apt-get -qq check
 # The archives of these packages can add their own source lists.

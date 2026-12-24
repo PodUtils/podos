@@ -40,7 +40,7 @@ cp -R "$here/features/." "$all/"
 python3 -I "$here/prepare-features.py" "$system" "$all"
 # A file with only zeros is what a stop of a build machine leaves.
 find "$all" -type f -size +0 | while read -r f; do
-	[ -n "$(head -c 4096 "$f" | tr -d '\0' | head -c 1)" ] || { echo "ci.sh: only zeros in $f" >&2; exit 1; }
+	[ "$(head -c 4096 "$f" | tr -d '\0' | wc -c)" != 0 ] || { echo "ci.sh: only zeros in $f" >&2; exit 1; }
 done
 "$here/features.sh" "$system" "$all" "$@"
 cp "$w"/layers/*.erofs "$w"/layers/*.json "$w"/layers/*.sizes.tsv "$out/"
