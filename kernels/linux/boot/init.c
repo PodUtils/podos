@@ -16,10 +16,8 @@
 // never fails) or "maplimit PAGES S" (scattered pages past the host
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
-// or "unmap2 S" (two threads unmap at once: unmap2.c)
-// or "refill S" (memory that was given back is gone: refill.c)
-// or "upper S" or "low S" (the same for the upper page tables and for the
-// lowest address: refill_upper.c)
+// or "unmap2 S" (two threads unmap at once: unmap2.c) or "refill S", "upper S",
+// "low S" (memory that was given back is gone: refill.c, refill_upper.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
@@ -29,12 +27,10 @@
 // "forksig S" (forksig.c), "uffd" or "xt6" (feat.c),
 // "vecnet IF PEER" (the vector driver: vecnet.c),
 // "sigload DEV" (writes until the host sends a signal: sigload.c),
-// "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c), a line of
-// umlthreads.c (programs with threads, traps, /proc/cpuinfo) or "noarg
-// PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
-// DIR" (the first boot starts 12 processes, ends them, and reboots; the
-// hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
-// exec of the bench.
+// "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c), a line of umlthreads.c
+// or "noarg PREFIX" (no word of the argv or the environment of init starts with
+// it) or "reboot DIR" (the first boot starts 12 processes, ends them, and reboots;
+// the hostfs DIR holds the mark). "/init -exit" exits at once, for the bench.
 // A file /extra adds checks of the /checks format to the default lists.
 // A file /need-pci adds a check: the PCI bus must list a virtio device
 // (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a
@@ -42,7 +38,7 @@
 // Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc
 // skips this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML
 // must run BPF programs with the JIT only, offer sched_ext and BPF LSM, and
-// give /proc/config.gz; a guest (no /modules.order) must load no module.
+// give /proc/config.gz; a guest (no /modules.order) loads no module.
 #include <dirent.h>
 #include <errno.h>
 #include <linux/bpf.h>

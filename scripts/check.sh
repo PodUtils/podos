@@ -148,18 +148,17 @@ check_boot() {
 	zig="${PODOS_WORK:-$root/.work/linux}/tools/zig/zig"
 	[ -x "$zig" ] || { echo "check: boot: skip: no pinned zig at $zig (kernels/linux/build.sh TARGET source installs it)"; return; }
 	b=kernels/linux/boot
-	files=$(sed -n 's|.*"\$zig" cc .* -o "\$dir/root/init" ||p' $b/check.sh | grep -o '"\$here/[^"]*"' | sed 's|"\$here/||; s|"$||')
-	[ -n "$files" ] || { bad "boot: no source file in the zig cc line of $b/check.sh"; return; }
+	# shellcheck disable=SC2016 # words of the inner shell
+	files=$(bash -c 'here=$1; . "$1/initsrc.sh" && echo "${init_src[@]}"' _ "$b")
+	[ -n "$files" ] || { bad "boot: no source file in $b/initsrc.sh"; return; }
 	tmp=$(mktemp -d) || { bad "boot: no temporary directory"; return; }
 	# Run the native child controls before cross-compiling the guest init.
 	"$zig" cc -target native-linux-musl -static -Os -Werror -o "$tmp/bench-child-test" "$b/bench-child-test.c" &&
 		"$tmp/bench-child-test" >"$tmp/child.log" 2>&1 ||
 		{ cat "$tmp/child.log" 2>/dev/null >&2; bad "boot: fork/exec benchmark controls"; }
 	for t in x86_64 aarch64 riscv64 powerpc64le s390x loongarch64; do
-		srcs=""
-		for f in $files; do srcs="$srcs $b/$f"; done
 		# shellcheck disable=SC2086
-		"$zig" cc -target "$t-linux-musl" -static -Os -Werror -o "$tmp/init" $srcs >"$tmp/log" 2>&1 ||
+		"$zig" cc -target "$t-linux-musl" -static -Os -Werror -o "$tmp/init" $files >"$tmp/log" 2>&1 ||
 			{ head -n 5 "$tmp/log" >&2; bad "boot: $t-linux-musl: /init does not build"; }
 	done
 	rm -rf "$tmp"
