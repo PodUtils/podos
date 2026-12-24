@@ -13,7 +13,7 @@
 #   kernel   the podos fragments of each kernel target set each NAME=y
 #            rule of kernels/linux/builtin.list, and no file but Markdown
 #            sets zswap.zpool or ipv6.disable on a command line
-#   manifests  the table tests: the release manifests, the UML trust
+#   manifests  the table tests: the release manifests, boot_requirements, the UML trust
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
 #            the vDSO clock fixture
@@ -112,7 +112,7 @@ check_kernel() {
 check_manifests() {
 	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
-		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py; do
+		kernels/tests/getcpu/report_test.py kernels/linux/tests/bootreq-test.py hypervisors/qemu/storage-manifest-test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
 	done
 	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }

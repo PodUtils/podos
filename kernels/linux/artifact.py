@@ -15,6 +15,9 @@ LINKING is "static" for code that runs on the host (a UML binary, LKL)
 and "none" for a kernel image. With HOST_NOTES (the environment) naming a
 JSON object (targets/TARGET.host.json), the manifest holds it as
 host_notes: the command line, module and CPU constraints of a host kernel.
+With BOOT_RECORD naming the record of the boot checks (boot/record.sh),
+BOOT_BUILT the image that they booted and KERNEL_MARCH the CPU words of the
+compiler, it holds boot_requirements (bootreq.py).
 Exit codes: 0 written, 1 an input is missing or wrong, 64 usage.
 """
 
@@ -22,6 +25,9 @@ import hashlib
 import json
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bootreq  # noqa: E402  (python3 -I leaves this directory out)
 
 # The fixed kernel-log line of a UML kernel (patch linux-7.3.7/0005).
 UML_MODE_LINE = "UML userspace mode: {mode}, ncpus {ncpus}"
@@ -140,6 +146,15 @@ def main(argv):
             die(f"cannot read the host notes {notes}: {e}")
         if not isinstance(doc["host_notes"], dict):
             die(f"the host notes {notes} are not a JSON object")
+    record = os.environ.get("BOOT_RECORD", "")
+    if record:
+        built = {"record": record, "sha256": sha256(os.environ["BOOT_BUILT"])}
+        try:
+            doc["boot_requirements"] = bootreq.derive(doc, conf, os.path.join(out, boot), built,
+                                                      os.environ.get("KERNEL_MARCH", "").split(),
+                                                      any(f["role"] == "package" for f in files))
+        except (bootreq.Fault, OSError) as e:
+            die(f"boot_requirements: {e}")
     with open(os.path.join(out, "artifact.json.tmp"), "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1, sort_keys=True)
         f.write("\n")

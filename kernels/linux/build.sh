@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+tr -d "\n")" || march#!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # Build one podos Linux kernel target (kernels/linux/targets/NAME.env)
 # with the pinned LLVM toolchain (LLVM=1), check its .config against the
@@ -231,7 +231,7 @@ step_boot() {
 }
 
 step_dist() {
-	local i n u s harch hsr
+	local i n u s harch hsr rec march
 	rm -rf "$out" && mkdir -p "$out"
 	# An ELF image (vmlinux, the UML binary) keeps .BTF and loses the DWARF
 	# that pahole read: the DWARF only makes the file large (T-035).
@@ -306,7 +306,13 @@ step_dist() {
 	} >"$out/BUILDINFO.txt"
 	# The manifest of the target (roles, hashes, linking, vCPU limit,
 	# tuning); the release lists its own hash in SHA256SUMS.
-	HOST_NOTES="${HOST_NOTES:+$here/targets/$HOST_NOTES}" python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
+	# boot_requirements needs the record of the boot step (T-085): a dist
+	# without one writes no such field, and release-assets.sh refuses a mix.
+	rec="$work/boot/$target/record.txt"
+	[ -f "$rec" ] || { log "no $rec: the manifest has no boot_requirements"; rec=""; }
+	march="$(grep -oE -- " -m(arch|cpu)=[^ ]+" "$kout/init/.main.o.cmd" | sort -u | tr -d "\n")" || march=""
+	BOOT_RECORD="$rec" BOOT_BUILT="$kout/$BOOT_IMAGE" KERNEL_MARCH="$march" \
+		HOST_NOTES="${HOST_NOTES:+$here/targets/$HOST_NOTES}" python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
 		"${BOOT_IMAGE##*/}" "$([ -n "${STATIC_IMAGES:-}" ] && echo static || echo none)" "$TARGET_DESC" ||
 		die "cannot write artifact.json"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

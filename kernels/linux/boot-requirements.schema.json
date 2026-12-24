@@ -1,0 +1,77 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/PodUtils/podos/blob/main/kernels/linux/boot-requirements.schema.json",
+ "title": "boot_requirements of a kernel manifest of podos (schema podos-artifact-1, T-085)",
+ "description": "What a kernel needs of its host and what its boot check proved. kernels/linux/bootreq.py checks the rules between the fields.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["cpu_isa_level", "isolation_grade", "mode", "modes", "ncpus_verified", "static_release_compliant"],
+ "properties": {
+  "cpu_isa_level": {
+   "description": "The least CPU that runs the kernel: the host CPU for a UML kernel and a host kernel, the guest CPU for a guest.",
+   "enum": ["x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4", "armv8-a", "rv64gc", "loongarch64",
+            "power8", "power9", "power10", "z10", "z196", "zEC12", "z13", "z14", "z15", "z16", "z17"]
+  },
+  "static_release_compliant": {
+   "description": "Each program of the target is static. The build stops when one is not.",
+   "type": "boolean"
+  },
+  "mode": {"description": "The default mode: the first of modes.", "$ref": "#/$defs/mode"},
+  "isolation_grade": {"description": "That of the default mode.", "$ref": "#/$defs/grade"},
+  "ncpus_verified": {"description": "Those of the default mode.", "$ref": "#/$defs/counts"},
+  "modes": {"description": "Each way to run the kernel, the default mode first.", "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/entry"}}
+ },
+ "$defs": {
+  "mode": {"enum": ["host", "kvm-guest", "pvm-guest", "tcg-guest", "uml-ptrace", "uml-seccomp", "uml-inproc"]},
+  "grade": {
+   "description": "none: a host kernel. trusted: only for a guest that the host trusts. untrusted: a boundary, with a launcher that enforces its own policy.",
+   "enum": ["none", "trusted", "untrusted"]
+  },
+  "counts": {
+   "description": "The CPU counts that the boot check booted, rising. Empty: no boot check in this mode.",
+   "type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}
+  },
+  "entry": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["cmdline", "cpu_flags", "gvisor", "host_tasks", "isolation_grade", "memory_file", "mode", "ncpus_max",
+                "ncpus_verified", "needs", "virtio"],
+   "properties": {
+    "mode": {"$ref": "#/$defs/mode"},
+    "isolation_grade": {"$ref": "#/$defs/grade"},
+    "ncpus_verified": {"$ref": "#/$defs/counts"},
+    "ncpus_max": {"description": "The most CPUs in this mode.", "type": "integer", "minimum": 1},
+    "cmdline": {
+     "description": "The words of the kernel command line that select the mode.",
+     "type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^ ]+$"}
+    },
+    "needs": {
+     "description": "What the host must allow. For UML: each facility without which the boot check failed.",
+     "type": "array", "uniqueItems": true,
+     "items": {"enum": ["ptrace", "seccomp-filter", "syscall-user-dispatch", "wx-memory", "memfd", "execveat", "close-range",
+                        "sched-setaffinity", "personality", "kvm", "kvm-pvm"]}
+    },
+    "cpu_flags": {
+     "description": "The flags of /proc/cpuinfo of the host that this mode needs beside cpu_isa_level.",
+     "type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}
+    },
+    "gvisor": {
+     "description": "UML: the kernel boots in a gVisor sandbox. null: not checked, or not a UML mode.",
+     "type": ["boolean", "null"]
+    },
+    "host_tasks": {
+     "description": "UML: process: one host process for each guest process. process-cpu: the same, each with at most one thread for each guest CPU. null: not a UML mode.",
+     "enum": ["process", "process-cpu", null]
+    },
+    "memory_file": {
+     "description": "UML: tmpfs: the guest memory needs a tmpfs with room for mem=, else it goes to a disk. memfd: without such a tmpfs it goes to a memfd. null: not a UML mode.",
+     "enum": ["tmpfs", "memfd", null]
+    },
+    "virtio": {
+     "description": "A VM guest: the virtio transports that are built in.",
+     "type": "array", "uniqueItems": true, "items": {"enum": ["pci", "mmio", "ccw"]}
+    }
+   }
+  }
+ }
+}

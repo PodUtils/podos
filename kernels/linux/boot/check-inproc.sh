@@ -163,4 +163,6 @@ sleep 1
 	echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
 	grep -a '^podos-bench:' "$dir/console.log" | sed 's/^podos-bench: //'
 } >"$dir/bench.txt"
+# The facts of the boots for artifact.json (T-085).
+[ -n "${UML_EXTRA:-}" ] || "$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
 echo "boot check $target: pass ($((SECONDS - t0)) s)"
