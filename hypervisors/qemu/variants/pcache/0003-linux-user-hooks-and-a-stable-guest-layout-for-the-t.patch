@@ -12,8 +12,8 @@ host ASLR and the cache keys (guest pc) repeat across processes.
 
 11.2.0: qemu chains a jump across a page unless a gdbstub was requested, so
 the key of the cache holds whether there is a gdbstub.  A PIE program of
-aarch64 and loongarch64 gets a base below 2^47, which each x86_64 host can map (4-level page tables):
-else its address changes in each process and no key repeats.
+aarch64 and loongarch64 gets a base below 2^47, which an x86_64 host with 4-level
+page tables can map: else its address changes in each process and no key repeats.
 ---
  include/user/mmap.h  |  1 +
  linux-user/exit.c    |  2 ++

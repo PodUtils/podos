@@ -7,10 +7,13 @@ Subject: [PATCH 06/10] linux-user, accel/tcg: no translation cache with TCG
 Plugin instrumentation puts host pointers (callback data) in the code,
 which have no relocation record. Do not enable the cache when a plugin is
 loaded, and mark an instrumented TB as not movable.
+
+11.2.0: the load of the plugins empties their list, so the test of the list
+after it never found one. Look before the load.
 ---
- accel/tcg/translator.c | 3 +++
- linux-user/main.c      | 5 ++++-
- 2 files changed, 7 insertions(+), 1 deletion(-)
+ accel/tcg/translator.c |  3 +++
+ linux-user/main.c      | 11 ++++++++++-
+ 2 files changed, 13 insertions(+), 1 deletion(-)
 
 diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
 index 168f65e2e..471b505c9 100644
@@ -27,16 +30,36 @@ index 168f65e2e..471b505c9 100644
  
      while (true) {
 diff --git a/linux-user/main.c b/linux-user/main.c
-index f33d0f281..eab5e6c03 100644
+index f33d0f281..01fd977bc 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
-@@ -1040,7 +1040,10 @@ int main(int argc, char **argv, char **envp)
+@@ -459,6 +459,7 @@ static void handle_arg_jitdump(const char *arg)
+ }
+ 
+ static QemuPluginList plugins = QTAILQ_HEAD_INITIALIZER(plugins);
++static bool have_plugins;
+ 
+ #ifdef CONFIG_PLUGIN
+ static void handle_arg_plugin(const char *arg)
+@@ -746,6 +747,8 @@ int main(int argc, char **argv, char **envp)
+         exit(1);
+     }
+     trace_init_file();
++    /* The load takes each plugin off the list. */
++    have_plugins = !QTAILQ_EMPTY(&plugins);
+     qemu_plugin_load_list(&plugins, &error_fatal);
+ 
+     /* Zero out image_info */
+@@ -1040,7 +1043,13 @@ int main(int argc, char **argv, char **envp)
                                  sizeof(renv->vext_ver));
          }
  #endif
 -        tcg_pcache_init(cpu_model, cfg->data, cfg->len);
-+        /* A plugin puts host pointers in the code: no cache then. */
-+        if (QTAILQ_EMPTY(&plugins)) {
++        /*
++         * A plugin puts host pointers in the code, and it must see each
++         * translation: no cache then.
++         */
++        if (!have_plugins) {
 +            tcg_pcache_init(cpu_model, cfg->data, cfg->len);
 +        }
      }

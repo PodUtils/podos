@@ -254,7 +254,8 @@ source asset.
   `qemu-x86_64` and `qemu-aarch64` with no cache, an empty cache, the warm
   cache and the verify mode: the same output each time, no block that
   differs from a new translation, and more than 90% of the blocks from the
-  warm cache. A run with a gdbstub (`-g`) has its own
+  warm cache. `pcache-tcg.sh` then runs the TCG tests of upstream for each
+  guest, with the same demand: no block may differ. A run with a gdbstub (`-g`) has its own
   cache file: qemu 11.2 chains blocks across pages only without one. Patch
   0005 of the series is in 11.2.0 (`5be0222e0c`), so there is no 0005.
 - `qemu-pcid`: the CPU model `max` under TCG has `pcid` (the control build
