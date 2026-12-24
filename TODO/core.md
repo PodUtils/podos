@@ -7635,8 +7635,8 @@ Patch `linux-7.4/inproc/0115`:
 
 1. The guard counts memory in the lists of the CPUs and on its way to the host as
    free.
-2. An OOM notifier empties the lists of the CPUs, or waits for the host, before
-   Linux ends a program. It does so 50 times in a second at most.
+2. An OOM notifier empties the lists of the CPUs, and waits for the host, before
+   Linux ends a program. It empties the lists 500 times in a second at most.
 3. The test `refill` of `check-guard.sh` fills the last 110 MiB again and again
    while they go back to the host. `page_reporting.hold_ms=100` makes that time
    longer.

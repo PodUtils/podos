@@ -15,16 +15,16 @@ Memory can be free and not in the free lists: in the lists of the other CPUs,
 or on its way to the host. The guard counts it as free, and the OOM killer of
 Linux takes it back before it ends a program.
 ---
- arch/um/inproc/memory.c | 2088 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2085 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
  mm/page_reporting.c | 22 +
- 2 files changed, 2110 insertions(+)
+ 2 files changed, 2107 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..03b5c935c5b42122f0195434631e1873564397f5
+index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c41abd3fa
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2088 @@
+@@ -0,0 +1,2085 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1257,21 +1257,18 @@ index 0000000000000000000000000000000000000000..03b5c935c5b42122f0195434631e1873
 +		since = jiffies;
 +		often = 0;
 +	}
-+	if (often++ >= 50)
-+		return NOTIFY_OK;	/* free, but no use to who asks: he wants pages that lie together */
-+	if (pcp >= SZ_1M >> PAGE_SHIFT) {
++	/* 500 in a second: more is free, but no use to who asks, for he wants pages that lie together */
++	if (pcp >= SZ_1M >> PAGE_SHIFT && often++ < 500) {
 +		drain_all_pages(NULL);
 +		*(unsigned long *)freed += pcp;
-+		um_nr_oom_waits++;
-+		return NOTIFY_OK;
 +	}
++	/* also when the lists had some: with that alone who asks was back 50 times while 118 MiB were on their way */
 +	while (READ_ONCE(page_reporting_out) && READ_ONCE(page_reporting_back) == back && time_before(jiffies, end))
 +		schedule_timeout_uninterruptible(1);
 +	/* they are back, or came back after the allocator had looked last */
-+	if ((out && !READ_ONCE(page_reporting_out)) || time_before_eq(jiffies, READ_ONCE(page_reporting_back) + 1)) {
++	if ((out && !READ_ONCE(page_reporting_out)) || time_before_eq(jiffies, READ_ONCE(page_reporting_back) + 1))
 +		*(unsigned long *)freed += max(out, 1UL);
-+		um_nr_oom_waits++;
-+	}
++	um_nr_oom_waits += *(unsigned long *)freed > 0;
 +	return NOTIFY_OK;
 +}
 +
