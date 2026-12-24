@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 151 entries: 32 open, 26 partial, 0 blocked, 93 done.
+`TODO/INDEX.md` holds 163 entries: 37 open, 32 partial, 0 blocked, 94 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -164,6 +164,27 @@ each sibling issue addressed to podos, with its state.
     linux/0013 is not measured.
 58. T-189 (P3, M2): unkernel: a desktop gets a key before an earlier click
     with XInput 2.
+59. T-150 (P1, M1, partial): A fork that the host refuses leaves a freed MM in
+    the list of the UML kernel.
+60. T-151 (P1, M1, partial): The patches of PR #71 in the common UML kernels
+    (GitHub #72, #73, #74, #75).
+61. T-152 (P1, M1, partial): gVisor maps a sealed table into each stub, and no
+    UML kernel starts there.
+62. T-153 (P1, M3, partial): A GPU of the host in the guest with no step by
+    hand (GitHub #72).
+63. T-154 (P3, M1): uml-smp: a program that had threads gives no stub back to
+    the pool.
+64. T-155 (P3, M1): hostdev=: an ioctl() that waits takes a CPU of the guest.
+65. T-156 (P2, M1, partial): The usual UML kernels lack options that a
+    distribution uses.
+66. T-180 (P1, M1, partial): uml-smp: a program with the alignment check flag
+    loses its stub.
+67. T-182 (P2, M1): The check hostvdso fails at times where the host refuses
+    personality().
+68. T-183 (P2, M1): uml-smp: threads side by side lose time when they map and
+    unmap memory.
+69. T-184 (P3, M1): On gVisor the ptrace mode counts a third of the user time
+    as system time.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

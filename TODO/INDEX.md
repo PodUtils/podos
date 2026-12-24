@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**151 entries: 32 open, 26 partial, 0 blocked, 93 done.**
+**163 entries: 37 open, 32 partial, 0 blocked, 94 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 13 | 0 | 38 | 52 |
-| P2 | 11 | 10 | 0 | 39 | 60 |
-| P3 | 20 | 3 | 0 | 14 | 37 |
-| All | 32 | 26 | 0 | 93 | 151 |
+| P1 | 1 | 18 | 0 | 39 | 58 |
+| P2 | 13 | 11 | 0 | 39 | 63 |
+| P3 | 23 | 3 | 0 | 14 | 40 |
+| All | 37 | 32 | 0 | 94 | 163 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -172,6 +172,13 @@ There is no `XL`: split larger work into two entries.
 | [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
+| [T-150](core.md) | P1 | S | M1 | defect | partial | A fork that the host refuses leaves a freed MM in the list of the UML kernel |
+| [T-151](core.md) | P1 | M | M1 | feature | partial | The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75) |
+| [T-152](core.md) | P1 | S | M1 | defect | partial | gVisor maps a sealed table into each stub, and no UML kernel starts there |
+| [T-153](core.md) | P1 | M | M3 | feature | partial | A GPU of the host in the guest with no step by hand (GitHub #72) |
+| [T-154](core.md) | P3 | S | M1 | measurement | open | uml-smp: a program that had threads gives no stub back to the pool |
+| [T-155](core.md) | P3 | M | M1 | defect | open | hostdev=: an ioctl() that waits takes a CPU of the guest |
+| [T-156](core.md) | P2 | S | M1 | feature | partial | The usual UML kernels lack options that a distribution uses |
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
 | [T-158](core.md) | P2 | S | M1 | defect | open | uml-inproc does not check that the host has FSGSBASE and XSAVE |
 | [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
@@ -181,6 +188,11 @@ There is no `XL`: split larger work into two entries.
 | [T-168](core.md) | P0 | S | M1 | defect | done | uml-inproc: a huge page stays mapped at the host after it was freed |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
 | [T-170](core.md) | P1 | S | M1 | defect | done | uml-inproc: no state can be saved after the disk has grown |
+| [T-180](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program with the alignment check flag loses its stub |
+| [T-181](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program with the alignment check flag ends the guest |
+| [T-182](core.md) | P2 | S | M1 | defect | open | The check hostvdso fails at times where the host refuses personality() |
+| [T-183](core.md) | P2 | M | M1 | measurement | open | uml-smp: threads side by side lose time when they map and unmap memory |
+| [T-184](core.md) | P3 | S | M1 | measurement | open | On gVisor the ptrace mode counts a third of the user time as system time |
 | [T-185](core.md) | P3 | M | M2 | defect | open | unkernel: a program at an event stop of its tracer still refuses a save |
 | [T-186](core.md) | P2 | M | M2 | feature | partial | unkernel: a save writes the code caches of each CPU |
 | [T-187](core.md) | P3 | S | M2 | feature | partial | images: resume --new-link ends the connections made since the return too |
