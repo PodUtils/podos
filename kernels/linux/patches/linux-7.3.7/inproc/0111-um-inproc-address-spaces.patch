@@ -18,8 +18,8 @@ or loses its guest pages before the next program can get it. So the page
 can be freed.
 ---
  arch/um/inproc/futex.c |   83 +++
- arch/um/inproc/mm.c    | 1265 ++++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 1348 insertions(+)
+ arch/um/inproc/mm.c    | 1271 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 1354 insertions(+)
 
 diff --git a/arch/um/inproc/futex.c b/arch/um/inproc/futex.c
 new file mode 100644
@@ -112,10 +112,10 @@ index 0000000000000000000000000000000000000000..ec2480dd4878fd1ca4544fc9a1783bc8
 +}
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..315a90967f7c8749d735fcd88e05fd9a00ef6e91
+index 0000000000000000000000000000000000000000..a9977c775547f88e01087666bcb4edd4dd1334ec
 --- /dev/null
 +++ b/arch/um/inproc/mm.c
-@@ -0,0 +1,1265 @@
+@@ -0,0 +1,1271 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Address spaces of CONFIG_UML_INPROC.
@@ -196,7 +196,7 @@ index 0000000000000000000000000000000000000000..315a90967f7c8749d735fcd88e05fd9a
 + *
 + * hp_lock is the innermost lock: callers hold page table locks, the locks of rmap or a runqueue, and nothing is taken in it.
 + */
-+static struct um_hproc *um_hp_tryget(struct mm_struct *mm, bool busy)
++struct um_hproc *um_hp_tryget(struct mm_struct *mm, bool busy)
 +{
 +	struct um_hproc *hp;
 +	int i, n;
@@ -266,8 +266,13 @@ index 0000000000000000000000000000000000000000..315a90967f7c8749d735fcd88e05fd9a
 +			um_score_task(current);
 +	}
 +	if (ctx->hp) {
-+		if (unlikely(!um_hp_enter(ctx->hp)))
-+			um_mm_lost(next);
++		/* another CPU can be in um_mm_lost() for the same mm: ctx->hp alone is no reference */
++		if (!um_hp_is_here(READ_ONCE(ctx->hp))) {
++			struct um_hproc *hp = um_hp_tryget(next, false);
++
++			if (unlikely(!hp || !um_hp_enter_held(hp)))
++				um_mm_lost(next);
++		}
 +		smp_mb();	/* the claim of the thread before the read of the range: um_tlb_flush_now() */
 +		if (READ_ONCE(ctx->sync_tlb_range_to))
 +			um_tlb_sync(next);
@@ -1227,7 +1232,7 @@ index 0000000000000000000000000000000000000000..315a90967f7c8749d735fcd88e05fd9a
 +	struct vm_area_struct *vma = vmf->vma;
 +	struct mm_struct *mm = vma->vm_mm;
 +	unsigned long addr = vmf->address & PAGE_MASK;
-+	struct um_copy_args a = { .addr = addr, .len = PAGE_SIZE, .prot = um_vma_prot(vma) };
++	struct um_copy_args a = { .addr = addr, .len = PAGE_SIZE, .left = PAGE_SIZE, .prot = um_vma_prot(vma) };
 +	struct folio *folio;
 +	vm_fault_t ret;
 +	pte_t entry;
@@ -1316,7 +1321,8 @@ index 0000000000000000000000000000000000000000..315a90967f7c8749d735fcd88e05fd9a
 +	/* the kernel must not take the page over between the look and the copy: the write would be lost */
 +	mutex_lock(&mm->context.map_lock);
 +	if (pte_none(um_read_pte(mm, addr & PAGE_MASK))) {
-+		a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
++		/* "left" stays when there is no process to visit any more: then nothing was copied */
++		a.left = a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
 +		um_in_mm(mm, write ? um_copy_fn : um_peek_fn, &a);
 +		done = a.left ? 0 : a.len;
 +	}

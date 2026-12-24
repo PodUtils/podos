@@ -14,7 +14,7 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 321 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 324 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  38 ++++
  arch/um/include/asm/mmu_context.h       |  22 ++
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1133 insertions(+), 27 deletions(-)
+ 52 files changed, 1136 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b7d6af34002c55012f6daecf46ad4e30f99e578
+index 0000000000000000000000000000000000000000..99e34b110a4fe25367834d3e3394b789fc2791c5
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,324 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -366,14 +366,13 @@ index 0000000000000000000000000000000000000000..3b7d6af34002c55012f6daecf46ad4e3
 +	bool dead;		/* it was ended from outside */
 +	bool retired;		/* it ends by itself (um_hp_recycle()) */
 +	bool gone;		/* it has ended, and its exit status is read */
-+	int limbo;		/* 1: it is in the list of those whose blocks go back */
 +	int end_code, end_status;	/* how it has ended: si_code and si_status of waitid() */
 +	bool vdso;		/* the vDSO is mapped */
 +	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
 +	bool sample;		/* it started without the busy blocks, to see which it needs */
 +	struct um_hthread *slot[UM_HP_SLOTS];
 +	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
-+	struct um_hproc *next, *hash;	/* a list that it is in; the table by pid */
++	struct um_hproc *next, *hash, *next_dead;	/* a list that it is in; the table by pid; the reaper's list */
 +	/* what a fork child must not inherit */
 +	int nwork;
 +	struct um_range *work;
@@ -479,9 +478,13 @@ index 0000000000000000000000000000000000000000..3b7d6af34002c55012f6daecf46ad4e3
 +struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm);
 +void um_score_task(struct task_struct *p);
 +void um_score_changed(struct task_struct *task);
-+bool um_hp_enter(struct um_hproc *hp);
++void um_hp_enter_first(void);
++bool um_hp_enter_held(struct um_hproc *hp);
++struct um_hproc *um_hp_tryget(struct mm_struct *mm, bool busy);
 +void um_mm_lost(struct mm_struct *mm);
 +void __noreturn um_end_guest(int code);
++bool um_end_wanted(void);
++void um_end_soon(int code);
 +void um_checkpointed(void (*fn)(void *), void *arg);
 +void um_lost_user(void);
 +void um_hp_detach(struct um_hproc *hp);
