@@ -3,12 +3,14 @@
 # The seed of the host (vm/SEED.md): a directory of the host, read through
 # hostfs. The kernel command line names it: podos.hostseed=DIR
 #
-#   vm-seed grow     the file system of / takes all of its disk
+#   vm-seed grow     the disk takes the size of its file on the host, and the file
+#                    system of / takes all of the disk
 #   vm-seed [boot]   the SSH host keys on the first boot, the sysctl words of
 #                    the command line, then all files of the seed
 #   vm-seed keys     add the keys of stdin for root and agent
 #   vm-seed tailnet  join the tailnet with rw/ts-key and delete that file
-#   vm-seed alive    write the time to rw/alive every 10 s
+#   vm-seed alive    write the time to rw/alive every 10 s, and grow when the host
+#                    has made the disk longer
 #   vm-seed path     print the directory of the seed, or nothing
 set -uo pipefail
 VERSION=2 # of the seed (vm/SEED.md)
@@ -43,11 +45,17 @@ keys() {
 	chown -R agent:agent /home/agent/.ssh
 }
 
-# The disk can be larger than at the last boot: the host makes its file longer.
+# rescan DISK: a UML kernel looks at the size of the file of the disk again. A
+# disk that cannot grow (a COW file) refuses it, and the kernel log says why.
+rescan() { [ ! -e "$1/rescan" ] || { echo 1 >"$1/rescan"; } 2>/dev/null; }
+
+# The host makes the file of the disk longer, before a boot or while the machine
+# runs.
 grow() {
 	local dev type have want
 	read -r dev type < <(findmnt -nro SOURCE,FSTYPE /)
 	[ "$type" = ext4 ] && [ -b "$dev" ] || return 0
+	rescan "/sys/class/block/${dev##*/}" || echo "vm-seed: ${dev##*/} does not take the size of its file" >&2
 	have=$(($(stat -f -c '%b * %S' /))) want=$(blockdev --getsize64 "$dev") || return 1
 	# statfs() leaves out what ext4 needs for itself: ask ext4 before a change.
 	[ $((want - have)) -gt $((16 << 20)) ] || return 0
@@ -173,7 +181,10 @@ publish() {
 
 boot() {
 	local s=$run/seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
-	mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s" || return 0
+	if ! { mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s"; }; then
+		echo "vm-seed: the host does not share $seed: the kernel command line needs hostfs.${seed#/}=DIR, and a kernel that knows it" | tee /dev/console >&2
+		return 0
+	fi
 	rm -f "$run/problems"
 	if [ -s "$s/version" ]; then
 		n=$(head -n 1 "$s/version")
@@ -261,12 +272,20 @@ tailnet() {
 }
 
 alive() {
-	local s=/run/podos-vm-alive w a
+	local s=/run/podos-vm-alive w a disk was=0 now
 	mkdir -p "$s"
 	mountpoint -q "$s" || mount -t hostfs -o "$seed/rw" none "$s" || return 1
 	# read from a pipe that nobody writes: a sleep without a process
 	exec {w}<> <(:)
+	disk=/sys/class/block/$(basename "$(findmnt -nro SOURCE /)")
+	[ -e "$disk/rescan" ] && read -r was <"$disk/size" || disk=""
 	while :; do
+		# More room for a machine that runs. No process, as long as nothing changed.
+		if [ -n "$disk" ]; then
+			rescan "$disk" || disk=""
+			now=$was && [ -z "$disk" ] || read -r now <"$disk/size"
+			[ "$now" = "$was" ] || { was=$now; grow || problem "grow: / does not take the new size of the disk"; }
+		fi
 		echo "$EPOCHSECONDS" >"$s/alive.new" && mv "$s/alive.new" "$s/alive"
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.

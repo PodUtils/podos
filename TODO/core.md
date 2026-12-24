@@ -6495,7 +6495,6 @@ the old pattern had no page that does not compress. Run 51505421653:
 `peak 32 MiB, oom_kill 0; each word read back`.
 
 Open: a release.
-
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -6903,9 +6902,13 @@ Steps 1 to 3 and 6 are done, and step 7 for `uml-smp`: the release
 files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
-Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
-of Colab, also with `uml-inproc` (`vm-20261218-b1258e1`), and GitHub #64: a
-limit for the time that the machine stands still (`save --still MS`).
+GitHub #64 is done: `save --still MS` limits the time that the machine stands
+still. `vm/state/check.sh` passes with `uml-smp` and `uml` (ptrace mode) of
+Linux 7.4 and with `uml-inproc` of `vm-20261218-b1258e1` (2026-12-24).
+
+Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes of
+Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
+`uml` with the map.
 
 ## Prove
 
@@ -8370,6 +8373,108 @@ old boot check loaded no BPF program that the JIT compiles.
 gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
 ```
 
+# T-140: A discard sends the same free area again for each deleted file
+
+**Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest had its root on an ext4 with the mount option `discard`. 42 GB were
+deleted. 40 minutes later a kworker still sent discards, 1.4 TB in all on a
+disk of 53 GB. The I/O pressure was 60 to 75 %, an `fsync()` took 70 to 320 ms,
+and logins timed out. A remount with `nodiscard` did not stop it.
+
+## Premise
+
+Measured in a small guest with the released kernel:
+
+* 2000 deleted files of 16 KiB (32 MB) sent 60 GB. The queue was empty after
+  21 s, and the worst `fsync()` took 581 ms.
+* The count of sectors is right: `strace` on the host saw `fallocate()` calls
+  for the same number of bytes.
+* 599 discards were 285712 `fallocate()` calls.
+
+Three causes:
+
+1. ext4, since commit 68da4c44b994 and also in 7.4: `ext4_try_to_trim_range()`
+   discards from a freed extent to the end of the free area around it.
+2. `inproc/0101`: a discard of up to 1 GiB, but `do_io()` cuts it by a mask
+   that has room for 64 sectors, and reads past it.
+3. `ext4_discard_work()` does not look at the mount option.
+
+## Approach
+
+Patches `0080` to `0082` of `linux-7.4`, and `boot/discard.sh`. `inproc/0101`
+must lose its own limit of a discard in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/discard.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux WORKDIR ZIG
+```
+
+## Correction
+
+2026-12-24. Patches `0080` to `0082` pass in the boot check of `uml`, `uml-smp`
+and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
+on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
+
+# T-141: hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77)
+
+**Source:** GitHub #77
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`hostfs=DIR` reads as a limit. Root in the guest can leave it, and
+`setfattr -n user.x` on a file of a share fails.
+
+## Premise
+
+Run with the released `uml-inproc` of `vm-20261218-b1258e1`: a mount of a link
+with a full path gave a directory beside `DIR`. A second mount that replaced a
+directory by a link did the same for a path that the first mount knew. The
+guest made, truncated, changed and deleted files of the host there. A `touch`
+of the guest did not reach the host.
+
+## Approach
+
+Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. The host names its
+shares (`hostfs=DIR`, `hostfs.NAME=DIR`, mconsole), and nothing else can be
+mounted. Each call finds its file from the directory of the share and follows no
+link. `/dev/mem` and `/proc/kcore` are off: root wrote to the memory of the kernel
+through them. The machine of `vm/` shares its seed, and no longer the directory
+with its disk and its SSH key. `inproc/0108` and `gpu/0211` must lose
+`hostfs_owner=` and the check of `..` in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+```
+
+## Correction
+
+2026-12-24. An independent review found the first form of these patches not
+sufficient: `/dev/mem`, a flag `links` that led out, a directory that the host
+moved, device nodes and setuid files of a kernel that is root, and the layout of
+the machine. `boot/hostfs.sh` does each of these attacks, and the kernel before
+the change fails them. A second review found that a share could still depend on
+what a guest can write (a link in its path, a share in another one, `uml_dir` in a
+share), and that a chmod of a held directory made a setuid file. The kernel now
+refuses to start with such shares. Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc
+job of `wip/gpu`).
+
 # T-145: The disk of a UML kernel does not see that its file grew
 
 **Source:** A launcher whose machine filled its disk, 2026-12-24
@@ -8377,7 +8482,7 @@ gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=fals
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -8402,9 +8507,19 @@ mounted (`resize2fs`).
 ## Prove
 
 ```sh
+kernels/linux/boot/grow.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
 truncate -s +1G disk    # on the host, with a writer in the guest
 # in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
 ```
+
+## Correction
+
+2026-12-24. Patch `0086` of `linux-7.4`: `/sys/block/ubdX/rescan` and the mconsole
+command `config ubdN=rescan`. The map of `ubd.dirty=` grows too, and `vm-state`
+begins again when the disk grows during a save. `boot/grow.sh` passes for `uml`,
+`uml-smp` and `uml-smp-bbr3` (run 51517038912), and `vm/state/check.sh` grows the
+disk of a real machine during its saves. `vm-seed alive` asks each 10 s, and
+`vm-seed grow` asks at once. Open: `uml-inproc` on 7.4.
 
 # T-146: The UML kernels make 13 network interfaces that nobody asked for
 

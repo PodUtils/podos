@@ -27,6 +27,17 @@ For untrusted code, use the one-CPU `uml` target in ptrace mode inside
 an outer sandbox, or use a VM. Check the kernel mode line at boot. A
 target name alone does not prove which runtime mode started.
 
+`uml-inproc` has one trust domain for each guest too. Guest programs and the
+guest kernel are in one process, and `seccomp=on` has no effect there.
+
+In a `uml-smp`, `uml-smp-bbr3` or `uml-inproc` guest, each program can write to
+the memory of the guest kernel. It can then do on the host what the user of the
+kernel can do. The directories that the host shares (`hostfs=`,
+`hostfs.NAME=`) are no limit there. Give the kernel its own user on the host, or
+a container that holds only what the guest may have. In `uml` the shares hold as
+long as the guest does not break into its own kernel (`kernels/README.md`,
+"hostfs").
+
 ## Supported versions
 
 Only the latest release and `main` get fixes. The latest release is

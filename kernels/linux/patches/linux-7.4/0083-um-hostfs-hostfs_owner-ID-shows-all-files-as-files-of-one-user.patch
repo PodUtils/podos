@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 10:01:44 +0545
+Subject: [PATCH 83/86] um: hostfs: hostfs_owner=ID shows all files as files of
+ one user
+
+What root made in a shared directory of the host has the user 0. The login
+user of the guest may then not change it, though the host allows it to the
+user of this kernel. hostfs_owner=ID shows each file as owned by this user
+and group of the guest. chown succeeds and changes nothing.
+---
+ fs/hostfs/hostfs_kern.c | 25 +++++++++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index 613146e..97b55d1 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -49,6 +49,25 @@ static struct kmem_cache *hostfs_inode_cache;
+ static char *root_ino = "";
+ static int append = 0;
+ 
++/*
++ * All files of a hostfs belong to this user and group of the guest; chown
++ * succeeds and changes nothing. The host still decides what the user of this
++ * kernel may read and write.
++ */
++static int hostfs_owner = -1;
++
++static int __init hostfs_owner_setup(char *line, int *add)
++{
++	*add = 0;
++	if (kstrtoint(line, 10, &hostfs_owner))
++		hostfs_owner = -1;
++	return 0;
++}
++__uml_setup("hostfs_owner=", hostfs_owner_setup,
++"hostfs_owner=ID\n"
++"    Show all files of a hostfs as owned by this user and group.\n\n"
++);
++
+ static const struct inode_operations hostfs_iops;
+ static const struct inode_operations hostfs_dir_iops;
+ static const struct inode_operations hostfs_link_iops;
+@@ -500,8 +519,8 @@ static const struct address_space_operations hostfs_aops = {
+ static int hostfs_inode_update(struct inode *ino, const struct hostfs_stat *st)
+ {
+ 	set_nlink(ino, st->nlink);
+-	i_uid_write(ino, st->uid);
+-	i_gid_write(ino, st->gid);
++	i_uid_write(ino, hostfs_owner < 0 ? st->uid : hostfs_owner);
++	i_gid_write(ino, hostfs_owner < 0 ? st->gid : hostfs_owner);
+ 	inode_set_atime_to_ts(ino, (struct timespec64){
+ 			st->atime.tv_sec,
+ 			st->atime.tv_nsec,
+@@ -817,6 +836,8 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 
+ 	if (append)
+ 		attr->ia_valid &= ~ATTR_SIZE;
++	if (hostfs_owner >= 0)
++		attr->ia_valid &= ~(ATTR_UID | ATTR_GID);
+ 
+ 	attrs.ia_valid = 0;
+ 	if (attr->ia_valid & ATTR_MODE) {
+-- 
+2.56.1
+
