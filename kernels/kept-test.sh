@@ -41,6 +41,9 @@ bash "$here/kept.sh" same "$t/store/tag" tag >/dev/null 2>&1
 say "same: the files of the list" 0 $?
 bash "$here/kept.sh" same "$t/first" tag >/dev/null 2>&1
 say "same: other files" 2 $?
+cp -R "$t/store/tag" "$t/more" && echo x >"$t/more/more"
+bash "$here/kept.sh" same "$t/more" tag >/dev/null 2>&1
+say "same: one file more than the list" 2 $?
 bash "$here/kept.sh" put "$t/sources.list" "$t/again" tag2 >/dev/null 2>&1
 say "put: a second time adds nothing" "1 " "$(wc -l <"$KEPT_LIST" | tr -d ' ') $(ls "$t/again")"
 say "no first source: the copy" "0 right" "$(get "file://$t/none/a")"
@@ -49,6 +52,42 @@ say "wrong bytes in the first source: the copy" "0 right" "$(get "file://$t/firs
 say "the copy alone" "0 right" "$(get "file://$t/first/w" PODOS_KEPT_ONLY=1)"
 bash "$here/kept.sh" get "$t/sources.list" >/dev/null 2>&1
 say "get: the copy is right" 0 $?
+# A server that stands still in the middle of a file, one that cuts it, and a slow one.
+cat >"$t/server.py" <<'P'
+import http.server, sys, time
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.startswith("/slow"):
+            self.send_response(200); self.send_header("Content-Length", "6"); self.end_headers()
+            for c in b"right\n": self.wfile.write(bytes([c])); self.wfile.flush(); time.sleep(0.3)
+            return
+        self.send_response(200); self.send_header("Content-Length", "1000"); self.end_headers()
+        self.wfile.write(b"x" * 10); self.wfile.flush()
+        if self.path.startswith("/still"): time.sleep(300)
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+s.daemon_threads = True
+print(s.server_port, flush=True)
+s.serve_forever()
+P
+python3 -I "$t/server.py" >"$t/port" &
+server=$!
+for _ in $(seq 50); do [ -s "$t/port" ] || sleep 0.1; done
+web="http://127.0.0.1:$(cat "$t/port")"
+SECONDS=0
+say "a server that stands still: the copy" "0 right" "$(get "$web/still/a" PODOS_FETCH_STALL=2)"
+say "after the limit, not after minutes" yes "$([ $SECONDS -lt 60 ] && echo yes || echo "$SECONDS s")"
+say "a cut file and no copy is no wrong checksum" "1 " "$(get "$web/cut/a" KEPT_LIST=/dev/null)"
+# Two builds with one cache: the second starts while the first has a part of the file.
+rm -rf "$t/dl"
+for n in 1 2; do
+	PODOS_DL="$t/dl" bash -c 'set -euo pipefail; . "$1/lib.sh"; f=$(fetch "$2" "$3"); cat "$f"' _ "$here" "$web/slow/a" "$sum" >"$t/two$n" 2>"$t/err$n" &
+	pids[n]=$!
+	sleep 0.7
+done
+wait "${pids[1]}" "${pids[2]}"
+say "two builds with one cache" "right right a 0" "$(cat "$t/two1") $(cat "$t/two2") $(ls "$t/dl") $(cat "$t/err1" "$t/err2" | wc -l)"
+kill "$server"
 echo damaged >"$t/store/tag/${sum:0:12}-a"
 say "a damaged copy is a fault" "2 " "$(get "file://$t/none/a")"
 say "at once, with one line" "1 1" "$(grep -vc '^curl: ' "$t/err") $(grep -c 'the copy of podos is not' "$t/err")"

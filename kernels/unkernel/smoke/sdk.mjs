@@ -88,6 +88,44 @@ await test("a hold tells of an event, and continue-still hides the wait from the
 	say(told > 0 && real > 3 && after - before < real - 2.5, name, `${told} events; ${(after - before).toFixed(1)} s in the guest, ${real.toFixed(1)} s on the host`);
 	vm.stop();
 });
+await test("a commit that comes too late cannot read the memory, and the guest runs on", async (name) => {
+	const vm = await boot(sdk);
+	let late = "it could read";
+	const given = await vm.snapshot({ inPlace: true, commitTimeoutMs: 500, commit: async (s) => {
+		s.memory.slice(0, 4096);
+		await sleep(1500);
+		try { s.memory.slice(0, 4096); } catch (e) { late = e.message; }
+	} }).then(() => "saved", (e) => e.message);
+	await sleep(1500);
+	say(/did not finish within 500 ms/.test(given) && /given up/.test(late) && await sh(vm, "echo alive") === "alive", name, `${given}; late: ${late}`);
+	vm.stop();
+});
+await test("worker mode: inPlace is refused, and each word of a hold does what it says", async (name) => {
+	const got = [];
+	let vm = await boot(sdk, { worker: true });
+	got.push(/inPlace needs/.test(await vm.snapshot({ inPlace: true, commit: () => {} }).then(() => "saved", (e) => e.message)) ? "refused" : "not refused");
+	for (const how of ["continue", "continue-still", "stop"]) {
+		await vm.snapshot({ commit: async () => {}, hold: async () => how });
+		const alive = await Promise.race([vm.exec("echo", ["alive"], { timeout: 5000 }).then((r) => r.stdout.trim(), () => "ended"), sleep(8000).then(() => "ended")]);
+		got.push(`${how}: ${alive}`);
+		if (alive !== "alive") { vm.stop(); vm = await boot(sdk, { worker: true }); }
+	}
+	vm.stop();
+	say(got.join(", ") === "refused, continue: alive, continue-still: alive, stop: ended", name, got.join(", "));
+});
+await test("a damaged state of the screen is refused at once, and a right one is taken", async (name) => {
+	const { VirtioGpu } = await import(pathToFileURL(path.resolve(src, "js/core/virtio-gpu.ts")).href);
+	const memory = new WebAssembly.Memory({ initial: 16 }), wrong = [], at = performance.now();
+	const res = (o) => ({ id: 1, format: 2, width: 64, height: 64, backing: [[4096, 16384]], ...o }), rect = (o) => ({ id: 1, rect: { x: 0, y: 0, width: 64, height: 64, ...o } });
+	const give = (s) => { try { new VirtioGpu({ memory: () => memory, display: { size: () => ({ width: 640, height: 480, dpi: 96 }), setScanout: () => {} } }).restoreState(s); return "taken"; } catch (e) { return e.message; } };
+	for (const [what, s] of Object.entries({
+		"width 0": { resources: [res({ width: 0, height: 3e6 })], scanout: { id: 1, rect: { x: 0, y: 0, width: 0, height: 1 } } }, "a height past the limit": { resources: [res({ height: 1e5 })], scanout: null },
+		"a negative place": { resources: [res()], scanout: rect({ x: -10 }) }, "no number": { resources: [res()], scanout: rect({ x: "a" }) }, "a negative length": { resources: [res({ backing: [[4096, -5]] })], scanout: null },
+		"no such format": { resources: [res({ format: 999 })], scanout: null }, "a pointer with no number": { resources: [res()], scanout: null, cursor: { id: 1, hotX: NaN, hotY: 0 } },
+	})) if (!/^snapshot: virtio-gpu: /.test(give(s))) wrong.push(what);
+	const right = give({ resources: [res()], scanout: rect(), cursor: { id: 1, hotX: 0, hotY: 0 } }), ms = performance.now() - at;
+	say(!wrong.length && right === "taken" && ms < 1000, name, `taken: ${wrong.join(", ")}; the right one: ${right}; ${Math.round(ms)} ms`);
+});
 const vm = await boot(sdk, { display: { width: 640, height: 480, dpi: 96 } });
 const put = async () => { const b = readFileSync(input).toString("base64"); for (let i = 0; i < b.length; i += 60000) await sh(vm, `echo ${b.slice(i, i + 60000)} >>/tmp/i64`); await sh(vm, "base64 -d /tmp/i64 >/tmp/input && chmod 755 /tmp/input"); };
 await test("a quarter of a click of the wheel reaches a program, and four give a click", async (name) => {
