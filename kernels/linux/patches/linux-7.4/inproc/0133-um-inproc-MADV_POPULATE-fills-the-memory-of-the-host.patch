@@ -1,0 +1,81 @@
+Subject: [PATCH] um: inproc: MADV_POPULATE_READ and _WRITE fill the memory of the host, and MAP_POPULATE lets others in
+
+madvise() with MADV_POPULATE_READ or MADV_POPULATE_WRITE went to
+faultin_page_range(), which took each page over into the memory of the guest:
+one fault, one copy and one host mapping for each 4 KiB. 1 GiB took 28 s on a
+slow host, and four times the mappings that vm.max_map_count allows. The host
+has private memory, as for MAP_POPULATE: ask it.
+
+MAP_POPULATE and mlock() held the mmap lock over the whole range, so no other
+thread could change a mapping meanwhile. Give it up after each 32 MiB.
+
+Reproducer: the check "bigrange" (kernels/linux/boot/bigrange.c).
+---
+ mm/gup.c | 35 +++++++++++++++++++++++++++++++----
+ 1 file changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/mm/gup.c b/mm/gup.c
+index ee49b97..ddf0160 100644
+--- a/mm/gup.c
++++ b/mm/gup.c
+@@ -1809,6 +1809,27 @@ retry:
+ 	return pages_done;
+ }
+ 
++#ifdef CONFIG_UML_INPROC
++/*
++ * The host has the pages of a private range, and fills them. A part at a time: between two parts the mmap lock goes, so that others can
++ * change the mappings. Returns how many pages that was.
++ */
++static long um_populate(struct vm_area_struct *vma, unsigned long start,
++			unsigned long end, bool write, int *locked)
++{
++	struct mm_struct *mm = vma->vm_mm;
++
++	if (locked)
++		end = min(end, start + SZ_32M);
++	um_vma_advise(vma, start, end, write ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
++	if (locked) {
++		mmap_read_unlock(mm);
++		*locked = 0;
++	}
++	return (end - start) / PAGE_SIZE;
++}
++#endif
++
+ /**
+  * populate_vma_page_range() -  populate a range of pages in the vma.
+  * @vma:   target vma
+@@ -1845,10 +1866,8 @@ long populate_vma_page_range(struct vm_area_struct *vma,
+ 	mmap_assert_locked(mm);
+ 
+ #ifdef CONFIG_UML_INPROC
+-	if (um_vma_is_host(vma)) {	/* MAP_POPULATE, mlock(): the host's pages */
+-		um_vma_advise(vma, start, end, (vma->vm_flags & VM_WRITE) ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
+-		return nr_pages;
+-	}
++	if (um_vma_is_host(vma))	/* MAP_POPULATE, mlock() */
++		return um_populate(vma, start, end, vma->vm_flags & VM_WRITE, locked);
+ #endif
+ 	/*
+ 	 * Rightly or wrongly, the VM_LOCKONFAULT case has never used
+@@ -1919,11 +1938,19 @@ long faultin_page_range(struct mm_struct *mm, unsigned long start,
+ 	unsigned long nr_pages = (end - start) / PAGE_SIZE;
+ 	int gup_flags;
+ 	long ret;
++#ifdef CONFIG_UML_INPROC
++	struct vm_area_struct *vma;
++#endif
+ 
+ 	VM_WARN_ON_ONCE(!PAGE_ALIGNED(start));
+ 	VM_WARN_ON_ONCE(!PAGE_ALIGNED(end));
+ 	mmap_assert_locked(mm);
+ 
++#ifdef CONFIG_UML_INPROC
++	vma = vma_lookup(mm, start);	/* MADV_POPULATE_READ, MADV_POPULATE_WRITE */
++	if (vma && um_vma_is_host(vma) && (vma->vm_flags & (write ? VM_WRITE : VM_READ)))
++		return um_populate(vma, start, min(end, vma->vm_end), write, locked);
++#endif
+ 	/*
+ 	 * FOLL_TOUCH: Mark page accessed and thereby young; will also mark
+ 	 *	       the page dirty with FOLL_WRITE -- which doesn't make a

@@ -22,9 +22,9 @@ Reproducer: echo 1 >/sys/module/um/parameters/stand_still (the check
 "standstill" of the boot check).
 ---
  arch/um/include/asm/inproc.h |   3 +
- arch/um/inproc/host.c        | 191 +++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/host.c        | 192 +++++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/trap.c        |  24 ++++++
- 3 files changed, 218 insertions(+)
+ 3 files changed, 219 insertions(+)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index 0f50d4dbda32ceae8f7cbb03c678c3275a089e1a..547b689f2f22ebfc4674acd7f52864e2db323dc5 100644
@@ -58,7 +58,15 @@ diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a4325cf294b 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
-@@ -1806,6 +1806,196 @@ static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
+@@ -222,6 +222,7 @@ static void um_ht_init(struct um_hthread *ht)
+ 	ht->vcpu = NULL;
+ 	ht->next = NULL;
+ 	ht->step = "made";
++	ht->show = 0;
+ 	ht->sig_most = 0;
+ }
+ 
+@@ -1806,6 +1807,196 @@ static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
  	um_end_guest(UM_EXIT_LOST);
  }
  
@@ -255,7 +263,7 @@ index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a43
  void um_reaper_thread(void)
  {
  	int si[32], ret = um_wait_end(0, si, true);
-@@ -1843,6 +2033,7 @@ void um_reaper_thread(void)
+@@ -1843,6 +2034,7 @@ void um_reaper_thread(void)
  				um_check_wake(v, ht);
  		}
  		um_reap_dead();
