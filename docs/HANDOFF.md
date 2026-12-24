@@ -3,8 +3,48 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
+## Work in progress (2026-12-24)
+
+`main` has the VM image with seed version 2 and QEMU 11.2.0. No release has
+them yet. The rulings of 2026-12-24 are in `docs/decisions.md`. Merge in this
+order; run the record check after each merge:
+
+1. `wip/bunix-ingest` at `32e70df` (#70, #81, round 1): merge when the Debian
+   web checks are green. Round 2 is `wip/bunix-ingest-2`. The heads of the pull
+   requests moved again: compare before a release.
+2. `wip/linux74-b` (UML on Linux 7.4, 0051 to 0057): add `vdso` to the noperso
+   boots, compare the target of 0057 with the stub pages, remove the workflow
+   `stubmaps`, then one green `kernels.yml` on a runner. 0056 (a lost wake in the
+   idle, up to 500 ms) comes behind it.
+3. `wip/meta` (`podos-artifact-2`), then `wip/targets74` (squash; PVM waits for
+   its review; LKL stays on its pin, `wip/lkl74`).
+4. `wip/storage-3`: not ready. The review found `/dev/mem`, a shared run
+   directory and `links`: named shares replace `links`.
+5. `gpu` (0060 to 0073, the port of #71): tests and a review are open.
+6. `inproc` (`d928287`, GitHub #69): the cause is proven, the review has no
+   blocker. Points A to F, the boot check and the test as PID 1 are open. Then
+   `inproc-patch` (podnet#1029, 11 points of its review), `inproc-mem` (#78),
+   and the move of the series to 7.4.
+
+A release waits for all of these, and for `qemu-pcache` (`qemu112-b`).
+
 ## Current state (2026-12-18)
 
+* The parts of `PodUtils/bunix` (a Linux system in a browser tab) that belong
+  to podos are new (T-105 to T-108, 2026-12-23, one pull request):
+  the unkernel bundle at `0f20c071` with the options of a distribution with
+  systemd (`kernels/unkernel/OPTIONS.md`), `unkernel64.wasm`, the image `web`
+  (`images/web/README.md`), its golden snapshot and its system checks
+  (`images/web/system/`), `web.yml`, and a container for the image build
+  (`images/tools/container.sh`). `images/systems/` has Ubuntu, Arch Linux ARM
+  and Alpine for the same contract, and features (programming tools, Podman,
+  Docker, x86-64 programs, desktops) as read-only layers. To check a branch:
+  `images.yml` with `images=web`, `kernels_run=RUN` and `web_run=this` builds
+  the image and runs all checks in Node and in Chrome (about 65 minutes); with
+  `images=none` and `web_run=RUN` it checks an image that is there. Its
+  artifact `web-set` names the forms of a machine that passed (`profiles`).
+  bunix holds the page, the disk, the memory,
+  the network and the desktop, and pins a release of podos.
 * `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
   that is an ordinary process of a host with no KVM, no root and no
   namespace. `vm.yml` builds, boots and publishes them. The newest release is
@@ -29,7 +69,7 @@ immediately.
   `uml-smp` and `uml-smp-bbr3`, and the LKL library (`kernels/lkl/`).
   `kernels/README.md` describes the targets, the checks and
   the patch series. Every guest kernel builds netfilter in.
-* `images/` builds the `agent-box`, `agent-box-dev` (T-043) and `host`
+* `images/` builds the `agent-box`, `agent-box-dev` (T-043), `host` and `web`
   images (Debian 13 from a pinned snapshot) as OCI, erofs and ext4 (`ext4.zst`), with a trust check,
   a smoke test, and the cross-rung check (`images/boot/check.sh`,
   `compare.py`). `images/README.md` describes them. Two builds give the
@@ -78,10 +118,8 @@ immediately.
   1.18.0, r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
   `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest
   `NAME-ARCH-artifact.json` for each build. Each release holds them with every kernel and image.
-* The unkernel build carries patches 0009 (a failed download tries again,
-  also after HTTP 404), 0010 (xwayland-satellite from the Fedora 43
-  updates repository), 0011 (busybox-static r32) and 0012 (a download
-  tries again after an empty or wrong file). An upstream pin that
+* The unkernel build carries patch 0007 (a failed, empty or wrong download
+  tries again). An upstream pin that
   goes away stops the release: probe the pins of the upstream tree before
   a release request (`kernels/unkernel/patches/README.md`).
 * Pinned `PodUtils/podcrates` release for watchers and `issue-sync.yml`:

@@ -1,0 +1,9 @@
+# After a resume (`guest resume`) and after a boot (the timer).
+[Unit]
+Description=The work of each day, if it is due
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+Nice=19
+ExecStart=/usr/lib/podos/guest --limit 600 maintain

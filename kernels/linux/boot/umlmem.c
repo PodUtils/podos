@@ -7,7 +7,7 @@
 //   process, and huge pages are off for the range (MADV_NOHUGEPAGE).
 //   check.sh sets PAGES above the vm.max_map_count of the host: the host
 //   refuses a mapping, and the kernel must evict the host mappings of the
-//   process and map the pages again (patch linux-7.3.7/0027, T-064). The
+//   process and map the pages again (patch linux-7.4/0027, T-064). The
 //   check fails when the child does not end in S seconds (a fault loop),
 //   ends on a signal (SIGSEGV) or reads a wrong value.
 //
@@ -18,7 +18,7 @@
 //   kernel. The crc32c of the kernel (SIMD with patch 0032) and the
 //   generic crc32c of e2fsprogs must agree.
 //
-//   "freerep MIB DIR S": free page reporting (patch linux-7.3.7/0040,
+//   "freerep MIB DIR S": free page reporting (patch linux-7.4/0040,
 //   T-069). The guest touches MIB MiB of anonymous memory, then frees
 //   it. check.sh reads the allocated size of the memory file of the UML
 //   process on the host after each step; the hostfs directory DIR holds

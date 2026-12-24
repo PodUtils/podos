@@ -12,11 +12,13 @@
 #            (scripts/check-pins.sh also fetches them)
 #   kernel   the podos fragments of each kernel target set each NAME=y
 #            rule of kernels/linux/builtin.list, and no file but Markdown
-#            sets zswap.zpool or ipv6.disable on a command line
+#            sets zswap.zpool or ipv6.disable on a command line; each
+#            patch file is in the list of a target, and the other way
+#            (kernels/linux/check-patches.sh)
 #   manifests  the table tests: the release manifests, the UML trust
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
-#            the vDSO clock fixture
+#            the layers of images/systems, the vDSO clock fixture
 #   seed     the table tests of the machine seed and the data disk key
 #            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
@@ -103,6 +105,9 @@ check_pins() {
 # keeps IPv6 on (GitHub #22). The record (Markdown) may name them.
 check_kernel() {
 	sh kernels/linux/check-builtin.sh fragments >/dev/null || bad "a kernel target breaks a rule of builtin.list"
+	sh kernels/linux/check-kfunc-btf.sh --self-test || bad "the self-test of kernels/linux/check-kfunc-btf.sh failed"
+	sh kernels/linux/check-patches-test.sh || bad "the table test of kernels/linux/check-patches.sh failed"
+	sh kernels/linux/check-patches.sh || bad "the patch files and the lists of the targets disagree"
 	out=$(git grep -n -E 'zswap[.]zpool=|ipv6[.]disable=' -- ':!*.md' || true)
 	[ -z "$out" ] || { echo "$out" | sed 's/^/check: a command line option that podos does not use: /' >&2; fail=1; }
 }
@@ -112,7 +117,8 @@ check_kernel() {
 check_manifests() {
 	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
-		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py; do
+		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py \
+		images/systems/layers_test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
 	done
 	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }

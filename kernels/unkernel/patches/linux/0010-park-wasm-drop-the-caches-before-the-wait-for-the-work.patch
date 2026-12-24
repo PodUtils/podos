@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: drop the caches before the wait for the work
+
+A snapshot that drops the caches failed after 2 s with "kworker/0:1:D did not
+park", about one time in six in a browser. The order was: wait for the work
+that is under way, drop the caches, park the kernel threads. To drop the last
+inode or page of a removed cgroup or file starts more work, and a worker in the
+middle of it can wait for another kernel thread. When that one is parked, the
+work never ends.
+
+Drop the caches before the wait. Give a blocked workqueue worker the full time
+limit there, because it fails the next phase for sure if it is still there, and
+do not take the time of the wait from the limit of the next phase.
+---
+ arch/wasm/kernel/park.c | 38 +++++++++++++++++++++++++-------------
+ 1 file changed, 25 insertions(+), 13 deletions(-)
+
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index e66d371..c5697b1 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -595,31 +595,42 @@ static bool kw_park_worker_busy(struct task_struct *t)
+  * grace-period worker and other work items. Once those have parked it never
+  * gets back to its park point. An idle workqueue worker sleeps in TASK_IDLE,
+  * an idle kthread_worker sleeps with no item under way or queued; wait until
+- * every worker is idle, at most HZ/2 and never past the cycle's deadline.
++ * every worker is idle, at most HZ/2. A workqueue worker that is blocked in
++ * the middle of an item (on a slow disk of the host, for one) fails the phase
++ * below for sure if it is still there, so it gets KW_PARK_TIMEOUT. The cycle's
++ * time limit and its time (kw_park_t0) do not count this. Returns the new
++ * deadline.
+  */
+-static int kw_park_settle_work(unsigned long deadline)
++static unsigned long kw_park_settle_work(unsigned long deadline)
+ {
+-	unsigned long until = min(deadline, jiffies + HZ / 2);
++	unsigned long j = jiffies;
++	u64 t0 = ktime_get_ns();
+ 
+-	while (time_before(jiffies, until)) {
++	for (;;) {
+ 		struct task_struct *g, *t;
+-		bool busy = false;
++		bool busy = false, blocked = false;
+ 
+ 		rcu_read_lock();
+ 		for_each_process_thread(g, t) {
+-			if (((t->flags & PF_WQ_WORKER) &&
+-			     !(READ_ONCE(t->__state) & TASK_NOLOAD)) ||
+-			    kw_park_worker_busy(t)) {
++			unsigned int state = READ_ONCE(t->__state);
++
++			if ((t->flags & PF_WQ_WORKER) && !(state & TASK_NOLOAD)) {
+ 				busy = true;
+-				break;
++				if (state & TASK_UNINTERRUPTIBLE) {
++					blocked = true;
++					break;
++				}
++			} else if (!busy) {
++				busy = kw_park_worker_busy(t);
+ 			}
+ 		}
+ 		rcu_read_unlock();
+-		if (!busy)
++		if (!busy || !time_before(jiffies, j + (blocked ? KW_PARK_TIMEOUT : HZ / 2)))
+ 			break;
+ 		schedule_timeout_idle(1);
+ 	}
+-	return 0;	/* never fails the cycle: the phase below names a blocker */
++	kw_park_t0 += ktime_get_ns() - t0;
++	return deadline + (jiffies - j);
+ }
+ 
+ static void kw_park_cycle(void)
+@@ -641,9 +652,10 @@ static void kw_park_cycle(void)
+ 	kw_park_nr_free = 0;	/* /proc/kwpark: this cycle's snapshot's */
+ 	kw_park_wiped = 0;
+ 	if (!kw_park_phase(&kw_park_users, false, deadline) &&
+-	    !kw_park_settle_work(deadline) &&
+ 	    !kw_park_phase(&kw_park_kthreads, true,
+-			   kw_park_drop ? kw_park_drop_caches(deadline) : deadline)) {
++			   kw_park_settle_work(kw_park_drop ?
++					       kw_park_drop_caches(deadline) :
++					       deadline))) {
+ 		strscpy(kw_park_blocker, "-");
+ 		kw_park_self(kw_parkd_fn, NULL);	/* the idle loop finishes */
+ #ifdef CONFIG_SMP

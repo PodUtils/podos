@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Make the initramfs of the shutdown (guest-clean-disk.service): the static
+# busybox of the base and /shutdown. It takes 1 MiB, only at the shutdown.
+# Exit codes: 0 done, 1 a step failed (the disk then replays its journal at
+# the next boot).
+set -eu
+d=/run/initramfs
+mkdir -p $d/bin $d/oldroot $d/dev $d/proc $d/sys $d/run $d/tmp
+cp /run/kw-lower/bin/busybox $d/bin/busybox
+cp /usr/lib/podos/guest-exitrd-shutdown $d/shutdown
+chmod 755 $d/shutdown $d/bin/busybox

@@ -1,0 +1,35 @@
+# The units and generators that the web leaf masks (a link to /dev/null in
+# /etc/systemd/system or /etc/systemd/system-generators). Each one can never
+# do work on this machine, or something else does its work with fewer
+# processes. A start of one service costs some 25 million instructions, 1.5%
+# of a boot. A unit whose own condition already skips it (a
+# missing directory of sysfs, ConditionNeedsUpdate=) is not in the list:
+# it costs no process. `systemctl unmask NAME` brings a unit back.
+#
+# KIND NAME REASON (a tmpfiles line masks a file of /usr/lib/tmpfiles.d)
+unit modprobe@.service the kernel has no modules
+unit systemd-modules-load.service the kernel has no modules
+unit kmod-static-nodes.service the kernel has no modules
+unit dev-hugepages.mount the kernel has no huge pages
+unit systemd-hibernate-clear.service no EFI variables; the host page makes the snapshot
+unit systemd-random-seed.service the host gives the kernel its random numbers at each boot and restore; a seed file would be the same in two copies of a machine
+unit systemd-udev-load-credentials.service the host passes no credentials
+unit dev-mqueue.mount POSIX message queues work without the mount
+unit systemd-remount-fs.service the base initramfs mounts the root, and /etc/fstab has no line for it
+unit systemd-tmpfiles-setup-dev-early.service systemd-tmpfiles-setup-dev.service makes the same nodes, also before udev; the early one is for a boot that adds users first
+unit run-lock.mount /run/lock is a directory of /run, which is a tmpfs; tmpfiles makes it with the same mode
+unit systemd-journal-flush.service /var is writable before systemd starts, so journald opens the persistent journal at once (guest-generator)
+unit systemd-networkd-persistent-storage.service the same: a drop-in of networkd says that its state directory is ready
+unit systemd-user-sessions.service it holds logins back until the end of the boot; the one user is at the console
+unit systemd-tmpfiles-clean.timer guest-maintenance.target does the work, after a boot or a resume and not in between
+unit dpkg-db-backup.timer the same
+tmpfiles systemd-nologin.conf systemd-user-sessions.service would remove the file that this makes
+generator systemd-debug-generator guest-generator runs it when the kernel command line asks for it
+generator systemd-rc-local-generator guest-generator runs it when there is an /etc/rc.local
+generator systemd-run-generator guest-generator runs it when the kernel command line asks for it
+generator systemd-system-update-generator guest-generator runs it when there is an update to install
+generator systemd-sysv-generator guest-generator runs it when a script of /etc/init.d has no unit
+generator systemd-gpt-auto-generator the root is an overlay, not a GPT partition
+generator systemd-hibernate-resume-generator no hibernation; the host page restores the snapshot
+generator systemd-tpm2-generator no TPM
+generator systemd-ssh-generator it binds SSH to vsock, which the host page uses

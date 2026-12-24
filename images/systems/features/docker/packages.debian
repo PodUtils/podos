@@ -1,0 +1,8 @@
+docker.io
+docker-cli
+docker-compose
+docker-buildx
+rootlesskit
+uidmap
+slirp4netns
+dbus-user-session

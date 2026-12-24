@@ -1,25 +1,22 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Azathothas <ajamx101@gmail.com>
-Date: Wed, 2 Dec 2026 07:44:48 +0000
-Subject: [PATCH 2/2] kernel/build.sh: merge the fragments of KW_EXTRA_FRAGS
- into both kernels
+From: podos <podos@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kernel/build.sh: merge the fragments of KW_EXTRA_FRAGS into
+ both kernels
 
-A distribution that builds this tree adds config fragments of its own
-without a change to kw_defconfig or kw_smp.config. Each fragment of
-KW_EXTRA_FRAGS (absolute paths) is merged after them, into the UP and
-the SMP kernel, and check_config refuses a .config that drops one of its
-options.
+The hook of podos and of johnhenry/unkernel-kernels
+(0001-build-extra-frags.patch), rebased on 0f20c071.
 ---
  kernel/build.sh | 9 +++++++++
  1 file changed, 9 insertions(+)
 
 diff --git a/kernel/build.sh b/kernel/build.sh
-index 238035d..43aa332 100755
+index d25653c..1439043 100755
 --- a/kernel/build.sh
 +++ b/kernel/build.sh
-@@ -339,6 +339,15 @@ build_kernel() {
- 	fi
- 	[ -x "$toolchain/wasm-ld" ] || build_toolchain
+@@ -363,6 +363,15 @@ build_kernel() {
+ 	[ -x "$toolchain/wasm-ld" ] && [ "$(cat "$toolchain/.llvm-patches" 2>/dev/null)" = "$(llvm_patches_sum)" ] ||
+ 		build_toolchain
  	prepare_kernel_tree
 +	# KW_EXTRA_FRAGS: more fragments (absolute paths) for both kernels. A
 +	# fragment is copied into arch/wasm/configs only when it changed, so
@@ -33,6 +30,3 @@ index 238035d..43aa332 100755
  	kernel_stamps
  	kwemu="$(kwemu_obj "$variant")" || exit 1
  	local make_cmd=(make -C "$ksrc" O="$out" ARCH=wasm
--- 
-2.43.0
-

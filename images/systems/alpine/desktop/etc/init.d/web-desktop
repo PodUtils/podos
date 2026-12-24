@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: 0BSD
+description="X server and desktop for the console user"
+command=/usr/lib/podos/web-desktop-session
+supervisor=supervise-daemon
+command_user=$(awk -F: '$3 == 1000 { print $1 }' /etc/passwd)
+export HOME=$(awk -F: '$3 == 1000 { print $6 }' /etc/passwd)
+export USER=$command_user LOGNAME=$command_user
+export XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/web-desktop-bus
+depend() { need dbus; }
+start_pre() {
+    [ -n "$command_user" ] && [ -n "$HOME" ] || return 1
+    checkpath -d -m 0700 -o "$command_user" "$XDG_RUNTIME_DIR"
+}

@@ -71,8 +71,14 @@ jobs:
             case "$WHAT" in
             real)
               docker pull -q "$GUARD_DOCKER"
+              swapon --show
+              # A fast swap: the disk of a runner is slow, and slow swap is no room.
+              sudo swapoff -a
+              if sudo modprobe zram && z="$(sudo zramctl -f -s 4G)"; then sudo mkswap "$z" >/dev/null && sudo swapon "$z"; else
+                echo "no zram: a swap file"; sudo fallocate -l 4G /swap4; sudo chmod 600 /swap4; sudo mkswap /swap4 >/dev/null; sudo swapon /swap4; fi
+              swapon --show
               for r in 1 2 3; do for k in released new; do
-                check docker $k $r v2 v2cache
+                check docker $k $r v2 v2cache v2swap v2swapfull
                 check cgroup $k $r v2 v2cache v2high
               done; done
               check cgroup new 4 v2highfull
@@ -85,7 +91,7 @@ jobs:
           } 2>&1 | tee "$RUNNER_TEMP/result.txt"
         env:
           WHAT: ${{ matrix.what }}
-          GUARD_DOCKER: python:3.13-slim
+          GUARD_DOCKER: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -1,0 +1,8 @@
+# C and C++ programs from source. git is in the image already.
+gcc
+g++
+libc6-dev
+make
+gdb
+pkg-config
+git
