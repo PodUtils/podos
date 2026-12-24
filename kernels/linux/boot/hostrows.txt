@@ -1,0 +1,48 @@
+# The hosts of hostrows.sh (T-210), one for each line:
+#
+#   NAME | DOCKER | WORDS | KERNEL | inproc | seccomp | ptrace | one
+#
+# DOCKER   options of "docker run". A word "host:NAME=VALUE" is a sysctl of the
+#          host (it needs sudo); "alone": no other line runs beside it. The user is 4242:4242 with no capability and
+#          no-new-privileges, unless --user says something else. "-": no option.
+# WORDS    what hostneeds.c refuses
+# KERNEL   words for the command line of the kernel (hi.*: hosts-init.c)
+# inproc, seccomp, ptrace, one: what must come out for uml-inproc, uml-smp with
+# seccomp=on and with seccomp=off, and uml:
+#   ok           the guest runs its checks and powers off with exit code 0
+#   ok:TEXT      the same, and TEXT is in the console
+#   CODE:NEED    the kernel ends within some seconds with this exit code and
+#                one line "um: host: NEED: ..."
+#   -            not tried
+#
+# Containers
+docker         | --user 0:0 --cap-add ALL | none | - | ok | ok | ok | ok
+restricted     | - | none | - | ok | ok | ok | ok
+read-only      | --read-only | none | - | ok | ok | ok | ok
+no-shm         | --read-only --ipc none | none | - | ok | ok | ok | ok
+noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | none | - | ok | ok | ok | ok
+tmpdir         | -e TMPDIR=/dev/shm | none | - | ok | ok | ok | ok
+noreap         | - | noreap | hi.procs=300 | ok | ok | ok | ok
+colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok | ok | ok | ok
+# Limits of processes and CPUs
+pids-500       | --pids-limit 500 | none | hi.procs=1000 | ok | ok | ok | ok
+pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
+nproc-500      | --user 4243:4243 | nproc=500 | hi.procs=1000 | ok | ok | ok | ok
+nproc-20       | --user 4244:4244 | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
+cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
+cpus-8         | alone | none | ncpus=8 hi.spread=3 hi.work=25 | ok | ok | - | -
+cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 hi.work=14 | ok | ok | - | -
+# What a sandbox refuses
+yama-1         | host:kernel.yama.ptrace_scope=1 | none | - | ok | ok | ok | ok
+yama-2         | host:kernel.yama.ptrace_scope=2 | none | - | ok | ok | 14:ptrace | 14:ptrace
+ptrace         | - | ptrace | - | ok | ok | 14:ptrace | 14:ptrace
+seccomp        | - | seccomp-filter | - | ok | 14:seccomp-filter | ok | 14:seccomp-filter
+dispatch       | - | syscall-user-dispatch | - | 14:syscall-user-dispatch | ok | ok | ok
+wx-memory      | - | wx-memory | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
+mdwe           | - | mdwe | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
+memfd          | - | memfd | - | ok | ok | ok | ok
+no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
+execveat       | - | execveat | - | ok | 14:execveat | 14:execveat | 14:execveat
+close-range    | - | close-range | - | ok | 14:close-range | ok | 14:close-range
+affinity       | - | sched-setaffinity | - | ok | ok | ok | ok
+personality    | - | personality | - | ok | ok | ok | ok
