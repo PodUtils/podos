@@ -34,11 +34,11 @@ jobs:
         run: |
           work="$PODOS_WORK"
           . kernels/lib.sh
-          . images/pin.env
+          ensure_zig "$work/tools"
+          . images/pin.env # after the zig: the images pin another one
           mkdir -p "$HOME/.local/bin"
           install -m 755 "$(fetch "$SHELLCHECK_URL_amd64" "$SHELLCHECK_SHA256_amd64")" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
-          ensure_zig "$work/tools"
           rustup show active-toolchain || rustup toolchain install
       - name: Gate
         env:
