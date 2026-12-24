@@ -48,11 +48,13 @@ when the release does not answer. The files are those of the distribution, uncha
 copy: snapshot.debian.org and snapshot.ubuntu.com keep each version. Ubuntu promises that
 for two years.
 
-A new pin: dispatch `locks.yml`. It publishes the prerelease, and its artifact
+A new pin: dispatch `locks.yml`, from `main` or from a branch. It publishes the prerelease, and its artifact
 `locks-SYSTEM` is a patch for the locks and `kept.env`. Apply it, build, and run the
 checks. With the same packages as before it makes nothing. `relock.sh SYSTEM OUT TAG` does
 the same work on a machine, without the release. The gate is red for locks that no
-release keeps (`kept.sh check`).
+release keeps (`kept.sh check`). From a branch that changes a workflow, the tag is at the
+head of `main`, because GitHub lets no run tag such a commit; the notes name the commit of
+the locks.
 
 The new image is for new machines. A machine keeps its
 image, and updates with its own package manager (`pacman -Syu` for Arch, which does

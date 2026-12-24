@@ -114,7 +114,7 @@ jobs:
             rm "$d/tag"
             mv "$d"/* assets/
           done
-          images/systems/kept-notes.sh assets >notes.md
+          { images/systems/kept-notes.sh assets && printf '\nThe locks: commit %s.\n' "$GITHUB_SHA"; } >notes.md
           cat notes.md
           (cd assets && sha256sum -- * >"$RUNNER_TEMP/sums" && mv "$RUNNER_TEMP/sums" SHA256SUMS && cat SHA256SUMS)
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
@@ -145,8 +145,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.assets.outputs.tag }}
+        # The token of a run makes no tag at a commit whose .github/workflows differ from
+        # those of main (docs/maintenance.md). The tag is then at main: the notes, the
+        # signature and the provenance name the commit of the locks.
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+          set -eu
+          git fetch -q --depth=1 origin main
+          target=$GITHUB_SHA
+          git diff --quiet HEAD FETCH_HEAD -- .github/workflows || target=$(git rev-parse FETCH_HEAD)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$target" --prerelease --latest=false \
             --title "$TAG" --notes-file notes.md assets/*
       # A build takes the files from the public URL: prove that it can.
       - name: The files of the release
