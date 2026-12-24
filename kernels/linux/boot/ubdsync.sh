@@ -58,13 +58,22 @@ if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
 		n="$(grep -cE '(fdatasync|sync_file_range)\(' "$d/trace" || true)"
 		[ "$n" -ge 4 ] || fail "hold: $n calls of the host for 640 MiB of writes and two flushes"
 		[ "$(line 'hold: flush:')" = "ubdsync: hold: flush: ok" ] || fail "hold: $(line 'hold: flush:')"
+		small="$n"
+		# A host that slows down each writer at 64 MiB of dirty pages: at most half
+		# of that may wait. (Colab: vm.dirty_ratio=2.)
+		extra+=(ubd.host_dirty=64)
+		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:delay_enter=50000)
+		boot hold "$disk"; run=(); ended "hold for a host with small limits"
+		unset "extra[-1]"
+		n="$(grep -cE '(fdatasync|sync_file_range)\(' "$d/trace" || true)"
+		[ "$n" -ge 18 ] || fail "hold: $n calls of the host for 640 MiB, when it slows down writers at 64 MiB"
 		# The first call comes before the first flush.
 		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:error=EIO:when=1)
 		boot hold "$disk"; run=(); ended "hold with an error"
 		[ "$(line 'hold: flush:')" != "ubdsync: hold: flush: ok" ] || fail "hold: the host reported EIO for a write, and the flush of the guest says ok"
 		[ "$(line 'hold: flush again:')" = "ubdsync: hold: flush again: ok" ] || fail "hold: the error came two times"
 		rm -f "$disk"
-		calls="$calls $n calls of the host for 640 MiB ($(stat -f -c %T "$at")), an error of one comes with the next flush;"
+		calls="$calls $small calls of the host for 640 MiB ($(stat -f -c %T "$at")), $n with small limits, an error of one comes with the next flush;"
 	done
 elif [ "${UBDSYNC_CALLS:-}" = require ]; then
 	fail "UBDSYNC_CALLS=require, but the host has no strace"

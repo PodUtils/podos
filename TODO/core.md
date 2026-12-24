@@ -9218,3 +9218,43 @@ under a running init. Another panic at that time is enough.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 ```
+
+# T-196: A UML guest whose memory file is on a disk stands still when the host throttles writers
+
+**Source:** the work on T-202, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+UML keeps the memory of the guest in a file. When no tmpfs is usable, or with
+`uml_tmpdir=` on a disk, that file is on a disk. The guest then dirties pages of a
+host file with each first store to a page. When the host has too many dirty pages it
+stops the thread that stores (`balance_dirty_pages()`), here a CPU of the guest or a
+guest process, at any place in its code. The guest is told nothing of this: the
+kernel log has `Warning: tempdir DIR is not on tmpfs`, with no word on the cost.
+
+## Premise
+
+Read in the code: patch `0034` takes the first usable tmpfs, and falls back to the
+directory. A host can be strict: Google Colab has `vm.dirty_ratio=2`. Other writes of a
+guest CPU that a host can stop (a console in a file, hostfs) have a patch of their own.
+Not measured: how long a guest stands still for this reason.
+
+## Approach
+
+1. Take a memfd before a file on a disk: patch `0065` of the branch `wip/gpu` does
+   that. A memfd is a tmpfs of the host with no mount and no size limit of its own.
+2. When the file is on a disk in spite of that, say in one line at the boot what it
+   costs: the guest can stand still while the host writes to that disk.
+
+## Prove
+
+```sh
+# No usable tmpfs, vm.dirty_ratio=2, and a program of the host that writes to the disk:
+# the kernel takes a memfd, and no CPU of the guest waits in balance_dirty_pages().
+kernels/linux/build.sh uml-smp boot
+```
