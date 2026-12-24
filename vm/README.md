@@ -177,6 +177,7 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0006` | gVisor: some versions accept `SO_PEEK_OFF` for TCP and ignore it, and then data goes over two times. passt asks whether the option reads back |
 | `0007` | with `--no-namespaces` only: a host that refuses seccomp filters or `close_range()` gives a warning, not an end. `--fence` is not a part of the filter |
 | `0008` | a UML kernel that restarts in place connects again and never closed its old socket: the new connection takes its place. Only the same process can do that |
+| `0009` | an ACK for the guest got lost, and the guest sends the data again: it gets the ACK again. Before, one login of some 700 beside busy CPUs stood still for a minute or more |
 
 `vm/passt/check.py PASST` plays the guest and checks these cases, with no
 network and no privilege. The program is one static file (musl, the pinned

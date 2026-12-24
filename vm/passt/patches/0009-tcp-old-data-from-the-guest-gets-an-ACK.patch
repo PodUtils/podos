@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 21:40:00 +0000
+Subject: [PATCH] tcp: old data from the guest gets an ACK
+
+An ACK for the guest can get lost: the socket to the guest is full, or the
+guest has no memory for the frame. passt has recorded it as sent then. The
+guest sends its data again, tcp_data_from_tap() discards that as old, and
+tcp_send_flag(ACK_IF_NEEDED) finds that no ACK is due. So the guest repeats
+its first segment for minutes and never sends the next one. The connection
+stands still until the peer sends something, which it does not do when it
+waits for that next segment.
+
+RFC 9293, 3.10.7.4: a segment that is not acceptable gets an ACK.
+
+Seen with OpenSSH in a machine whose CPUs were busy: 9 of some 6600 logins stood
+still. The guest had 968 bytes not acknowledged, 776 of them had reached the
+client, and it had sent them 7 times.
+---
+ tcp.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+index 1f30d95..6150ca8 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -1943,6 +1943,7 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			     const struct timespec *now)
+ {
+ 	int i, iov_i, ack = 0, fin = 0, retr = 0, keep = -1, partial_send = 0;
++	bool again = false;
+ 	uint16_t max_ack_seq_wnd = conn->wnd_from_tap;
+ 	uint32_t max_ack_seq = conn->seq_ack_from_tap;
+ 	uint32_t seq_from_tap = conn->seq_from_tap;
+@@ -2060,8 +2061,10 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		 *          ^ seq
+ 		 *    (seq_from_tap < seq)
+ 		 */
+-		if (SEQ_GE(seq_from_tap, seq) && SEQ_LE(seq + len, seq_from_tap))
++		if (SEQ_GE(seq_from_tap, seq) && SEQ_LE(seq + len, seq_from_tap)) {
++			again = true;
+ 			continue;
++		}
+ 
+ 		if (SEQ_LT(seq_from_tap, seq)) {
+ 			if (keep == -1)
+@@ -2177,7 +2180,11 @@ out:
+ 
+ 		conn_event(c, conn, TAP_FIN_RCVD, now);
+ 	} else {
+-		if (tcp_send_flag(c, conn, ACK_IF_NEEDED, now))
++		/* The guest sends old data again when our ACK got lost. We have
++		 * recorded that ACK as sent, so nothing is due: without a new
++		 * one the guest repeats this segment, and nothing after it.
++		 */
++		if (tcp_send_flag(c, conn, again ? ACK : ACK_IF_NEEDED, now))
+ 			return -1;
+ 	}
+ 

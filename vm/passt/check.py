@@ -10,6 +10,8 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   tcp      a connection to the gateway reaches a listener of this host (no
            --fence, with the map of the gateway), and its data comes back
   refused  a closed port gives a reset that acknowledges the SYN (seq + 1)
+  resend   data that the guest sends again, because the ACK got lost, gets an
+           ACK again, and the host gets it one time
   forward  a port of the host (-t) reaches the guest
   fence    with --fence a SYN to a private address and to the metadata
            address gives a reset, and the listener gets no connection
@@ -134,6 +136,19 @@ def listener():
     return s.getsockname()[1], got
 
 
+def silent():
+    """A listener that takes data and sends nothing back."""
+    s = socket.create_server(("127.0.0.1", 0))
+    got = bytearray()
+
+    def run():
+        c, _ = s.accept()
+        while b := c.recv(100):
+            got.extend(b)
+    threading.Thread(target=run, daemon=True).start()
+    return s.getsockname()[1], got
+
+
 def refuse():
     """In the child: from now on the kernel refuses seccomp filters and close_range() with EPERM."""
     prctl, close_range = {"x86_64": (157, 436), "aarch64": (167, 436)}[platform.machine()]
@@ -217,6 +232,35 @@ def check(passt, d):
         g.send(GW, 4002, closed, SYN, 5000)
         fl, _, ack, _, _ = g.recv(4002)
         need(fl & RST and ack == 5001, f"refused: a reset that acknowledges the SYN (flags {fl:#x}, ack {ack})")
+
+        quiet, taken = silent()
+
+        def acked(want, sec):
+            """Does an ACK with this number come within this time?"""
+            g.s.settimeout(sec)
+            try:
+                while g.recv(4004)[2] != want:
+                    pass
+            except TimeoutError:
+                return False
+            finally:
+                g.s.settimeout(5)
+            return True
+
+        g.send(GW, 4004, quiet, SYN, 2000)
+        seq = g.recv(4004)[1] + 1
+        g.send(GW, 4004, quiet, ACK | PSH, 2001, seq, b"one ")
+        need(acked(2005, 3), "resend: data gets an ACK")
+        while acked(2005, 0.5):  # none is left on the way
+            pass
+        g.send(GW, 4004, quiet, ACK | PSH, 2001, seq, b"one ")
+        need(acked(2005, 3), "resend: the same data again gets an ACK again")
+        g.send(GW, 4004, quiet, ACK | PSH, 2001, seq, b"one two")
+        ok = acked(2008, 3)
+        end = time.time() + 3
+        while len(taken) < 7 and time.time() < end:  # the listener is a thread
+            time.sleep(0.01)
+        need(ok and bytes(taken) == b"one two", "resend: old and new data in one segment: the host gets each byte one time")
 
         c = socket.socket()
         c.setblocking(False)
