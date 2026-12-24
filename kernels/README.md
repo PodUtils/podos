@@ -586,12 +586,13 @@ were found in the move to Linux 7.4:
 never ran guest code (a failed `execve()`) loses its start stack too before
 the next process gets it (`badexec` in `noperso_boots`).
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: the stub moves its host
-vDSO above the guest addresses when the host put it lower. A host with a new
-kernel (seen: Linux 7.0) that refuses `personality()` does that for about
-half of the processes, and the clock of these processes was a system call.
-The kernel log says `UML: a stub moved its host vDSO above the guest
-addresses`, and the boot check requires that line on such a host.
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: on a host that refuses
+`personality()`, each stub moves its host vDSO to one address above the guest
+addresses. Before, a host with a new kernel (seen: Linux 7.0) put it lower for
+about half of the processes, and their clock was a system call. And a guest
+process that was forked in a signal handler while its parent read the clock
+died (T-112). The kernel log says `UML: a stub moved its host vDSO above the
+guest addresses`, and the boot check requires that line.
 
 `0056` (`uml-smp`, `uml-smp-bbr3`) and `0058` (`uml`) repair the idle sleep
 (T-111). The end of a disk request or a network packet that came just before

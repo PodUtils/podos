@@ -8002,7 +8002,7 @@ of 92 and 0 of 108. The boot check does not measure this.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8033,6 +8033,14 @@ the same address.
 ```sh
 kernels/linux/build.sh uml-smp boot   # the new check fails without the change
 ```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. Each child that was forked inside the
+host clock function died: 1858 of 1858. With `0057` as it is now each stub has
+its vDSO at one address: 0 of 2167 died. `forksig` in the noperso boots of
+`uml`, `uml-smp` and `uml-smp-bbr3` checks it. The time to start a process does
+not change beyond the noise of that host (4 runs each, under load).
 
 # T-113: A host SIGTERM or SIGINT can cost the last writes of a UML guest
 
