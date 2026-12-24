@@ -47,11 +47,11 @@ kill_stub() {
 	[ -z "$p" ] || kill -9 "$p"
 }
 
-# host_free: um_host_free= (patch 0070). The guest fills its memory with page cache (it
-# gives back free pages first, and keeps 384 MiB); then
-# the /proc/meminfo that the kernel sees says that the host is short, in the
-# plain way and as lxcfs prints it over the limit of a container (T-102). The
-# memory file must shrink each time.
+# host_free: um_host_free= (patch 0070). The guest fills its memory with page
+# cache: it gives free pages back first, and keeps 384 MiB. Then the
+# /proc/meminfo that the kernel sees says that the host is short, in the plain
+# way and as lxcfs prints it over the limit of a container (T-102). The memory
+# file must shrink each time.
 host_free() {
 	local d="$dir/hostfree" v uml fd a b i
 	unshare --map-root-user -m true 2>/dev/null || {

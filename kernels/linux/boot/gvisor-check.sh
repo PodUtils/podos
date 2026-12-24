@@ -48,6 +48,15 @@ fi
 [ $# -eq 6 ] || exit 0
 passt="$(realpath "$5")" disk="$(realpath "$6")"
 [ "$target" != uml ] || { echo "gvisor check uml: the disk: not run (ptrace mode, one CPU: it takes too long)"; exit 0; }
-mkdir -p "$dir/vm" && chmod 755 "$dir" "$dir/vm"
-"$here/gvisor.sh" "$dir" / 1500 /bin/bash "$here/../../../vm/boot/check.sh" "$image" "$passt" "$disk" "$dir/vm"
+# The machine runs as uid 1000, which cannot enter each work directory.
+vm="$(mktemp -d /var/tmp/podos-gvisor.XXXXXX)"
+trap 'sudo rm -rf "$vm"' EXIT
+chmod 755 "$vm"
+rc=0
+"$here/gvisor.sh" "$dir" / 1500 /bin/bash "$here/../../../vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
+if [ "$rc" != 0 ]; then
+	echo "gvisor check $target: fail: the Ubuntu disk: exit $rc; the last console lines:" >&2
+	sudo tail -n 60 "$vm/vm-check/console" >&2 || true
+	exit 1
+fi
 echo "gvisor check $target: the Ubuntu disk with systemd and Docker: pass"
