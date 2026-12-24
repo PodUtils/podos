@@ -7928,6 +7928,12 @@ process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 61093
 2. The block of its thread went to the next process. The guest CPU still
    pointed to it, and the watchdog looked at the pid of the new owner.
 
+3. A second way to lose a guest CPU needs no foreign CPU: a thread gives up
+   its host process before it wakes who waits for its guest CPU, a second
+   thread comes in between, leaves last and ends the process. With both
+   windows held open 3 of 3 guests stood still (after 36, 6 and 6 s). With
+   the fix 362 s with 5,626 such holds lost nothing.
+
 With a delay of 300 us between the look and the entry, 3 of 3 guests of the
 old code lost a CPU and stood still. Not shown yet: the line `the guest ends`
 from this chain.
