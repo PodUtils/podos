@@ -7801,6 +7801,13 @@ Steps 1 and 2 are done: the fix is the author's 0011, released in version 10
 none in three later 0.05 s logs (12,047 lines) and in no later test log of
 version 10, so the fix has no proof on a wrapped value yet. Left: step 3.
 
+A proof on a wrapped value, 2026-12-24: the test `wrap` of
+`kernels/linux/boot/check-guard.sh` gives the guest a host whose
+`MemAvailable` wraps below zero. Version 9 (`6c05c6b5`) gives no page cache
+back, and the host has 16 MiB at the end. Version 10 (`ee8373f5`) gives it
+back, and the host has 149 MiB. The value comes from the test, not from lxcfs.
+How often lxcfs prints one is not counted.
+
 ## Prove
 
 ```sh
