@@ -45,9 +45,9 @@ kernels/linux/boot/check.sh requires the line of the self test.
  arch/um/include/shared/arch.h   |   4 +-
  arch/um/kernel/trap.c           |  25 +++++-
  arch/x86/um/Makefile            |   2 +-
- arch/x86/um/fault.c             | 167 ++++++++++++++++++++++++++++++++++++----
+ arch/x86/um/fault.c             | 171 +++++++++++++++++++++++++++++++++++++---
  arch/x86/um/os-Linux/mcontext.c |  15 ++++
- 5 files changed, 194 insertions(+), 19 deletions(-)
+ 5 files changed, 198 insertions(+), 19 deletions(-)
 
 diff --git a/arch/um/include/shared/arch.h b/arch/um/include/shared/arch.h
 index cc398a2..8e8503d 100644
@@ -131,10 +131,10 @@ index 100b68f..21b0dcc 100644
  $(obj)/user-offsets.s: c_flags = -Wp,-MD,$(depfile) $(USER_CFLAGS) \
  	-Iarch/x86/include/generated
 diff --git a/arch/x86/um/fault.c b/arch/x86/um/fault.c
-index 0dde4d6..e386d51 100644
+index 0dde4d6..addd95c 100644
 --- a/arch/x86/um/fault.c
 +++ b/arch/x86/um/fault.c
-@@ -1,29 +1,170 @@
+@@ -1,29 +1,174 @@
 -/* 
 +/*
   * Copyright (C) 2002 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
@@ -211,8 +211,12 @@ index 0dde4d6..e386d51 100644
 +	if ((unsigned long)p != fixup)
 +		return false;
 +
-+	/* Only the second of the two words may be the one that is missing */
-+	if (fault_addr != ALIGN_DOWN(addr, sizeof(long)) + sizeof(long))
++	/*
++	 * Only the second of the two words may be the one that is missing.
++	 * x86 reports its first byte; take each byte of it that is read.
++	 */
++	if (fault_addr < ALIGN_DOWN(addr, sizeof(long)) + sizeof(long) ||
++	    fault_addr >= addr + sizeof(long))
 +		return false;
 +
 +	*mc_reg(mc, ((modrm >> 3) & 7) | ((rex & 4) << 1)) =

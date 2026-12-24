@@ -16,9 +16,10 @@ of the boots the stack and the vDSO of a stub were above the stub pages:
   program wrote 6 MiB there, which is host memory outside of mem=. The
   limit is the stack limit of the host, for each stub.
 
-Put the stub pages at the real end of the address space when the host can
-map it. The stack and the vDSO of a stub are then below them, as without
-random addresses.
+Put the stub pages at the real end of the address space. The stack and the
+vDSO of a stub are then below them, as without random addresses. The end
+is 2^47 less a page on most hosts. When a map there fails, a binary search
+between the stack of UML and that address finds the end.
 
 Origin: podos, found with the boot check on Google Colab (the check of
 umlstubs.sh failed in 5 of 8 boots with 7.3.7 and in 4 of 8 with 7.4).
@@ -28,8 +29,8 @@ personality(), or under kernels/linux/boot/noperso.c.
 ---
  arch/um/include/shared/os.h |  1 +
  arch/um/kernel/um_arch.c    |  2 +-
- arch/um/os-Linux/main.c     | 29 +++++++++++++++++++++++++++++
- 3 files changed, 31 insertions(+), 1 deletion(-)
+ arch/um/os-Linux/main.c     | 50 +++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 52 insertions(+), 1 deletion(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index 4d23b09..82134bc 100644
@@ -57,7 +58,7 @@ index c3f83e8..7ff888a 100644
  	stub_start = host_task_size - STUB_SIZE;
  	host_task_size = stub_start;
 diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
-index f920367..3445a45 100644
+index f920367..7b104b9 100644
 --- a/arch/um/os-Linux/main.c
 +++ b/arch/um/os-Linux/main.c
 @@ -11,6 +11,7 @@
@@ -68,34 +69,55 @@ index f920367..3445a45 100644
  #include <sys/personality.h>
  #include <as-layout.h>
  #include <init.h>
-@@ -119,6 +120,34 @@ static void __init setup_env_path(void)
+@@ -119,6 +120,55 @@ static void __init setup_env_path(void)
  	}
  }
  
++#ifdef __x86_64__
++/*
++ * Whether the last size bytes below end are in the address space of a host
++ * process: 1 when a map there works, or when something is mapped there.
++ */
++static int __init os_can_end_at(unsigned long end, unsigned long size)
++{
++	void *want = (void *)(end - size), *p;
++
++	p = mmap(want, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS |
++		 MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
++	if (p == MAP_FAILED)
++		return errno == EEXIST;
++	munmap(p, size);
++	return p == want;
++}
++#endif
++
 +/*
 + * The end of the address space of a host process, for the stub pages (the
 + * last size bytes); top is the end of the stack of this process. They are
 + * the same without random addresses. But a host can refuse personality()
 + * (the seccomp filter of a container). The stack and the vDSO of each stub
 + * then have random addresses, above the stub pages or below them, and the
-+ * code that keeps or removes them needs them below. So take the real end,
-+ * when the host can map it.
++ * code that keeps or removes them needs them below. So find the real end:
++ * mostly 2^47 less a page, and lower on a host such as UML itself.
 + */
 +unsigned long __init os_top_address(unsigned long top, unsigned long size)
 +{
 +#ifdef __x86_64__
-+	unsigned long end = (1UL << 47) - UM_KERN_PAGE_SIZE;
-+	void *want = (void *)(end - size), *p;
++	unsigned long lo = top, hi = (1UL << 47) - UM_KERN_PAGE_SIZE, mid;
 +
-+	if (top >= end)
++	if (top >= hi)
 +		return top;
-+	p = mmap(want, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS |
-+		 MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
-+	if (p == MAP_FAILED)
-+		return top;
-+	munmap(p, size);
-+	if (p == want)
-+		return end;
++	if (os_can_end_at(hi, size))
++		return hi;
++	/* lo is in the address space, hi is not */
++	while (hi - lo > UM_KERN_PAGE_SIZE) {
++		mid = lo + (hi - lo) / 2 / UM_KERN_PAGE_SIZE * UM_KERN_PAGE_SIZE;
++		if (os_can_end_at(mid, size))
++			lo = mid;
++		else
++			hi = mid;
++	}
++	return lo;
 +#endif
 +	return top;
 +}

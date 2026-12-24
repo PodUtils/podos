@@ -26,9 +26,9 @@
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
 # "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode. No
-# stub may map the host [stack] or an anonymous page, and only with the
-# host clock (patches 0041 and 0042) may a stub map the host [vdso] and
-# [vvar] (umlstubs.sh).
+# stub may map more of the host than the list of host_maps_check
+# (umlstubs.sh) permits; six short boots check the same where the host
+# refuses personality() (patch 0054; not with UML_EXTRA).
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). For uml-smp
@@ -273,7 +273,7 @@ if [ "$target" = pvm-host ]; then
 fi
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
 
-# stub_fds and uml_maps_check: the stub processes of a UML target.
+# stub_fds, uml_maps_check and noperso_boots: the stub processes of a UML target.
 . "$here/umlstubs.sh"
 . "$here/cover.sh"
 
@@ -428,6 +428,7 @@ if [ "${target%%-*}" = uml ]; then
 		exit 1
 	fi
 	uml_maps_check
+	[ -n "${UML_EXTRA:-}" ] || noperso_boots 6
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
 	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
 	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in

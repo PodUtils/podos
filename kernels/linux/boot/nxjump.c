@@ -97,7 +97,8 @@ int nxjump_check(void)
 }
 
 // nr_page_table_pages of /proc/vmstat, after the kernel added up the
-// counts of each CPU; -1 when there is none.
+// counts of each CPU; -1 when there is none or when a count is below zero.
+// A kernel for one CPU has no stat_refresh and needs none.
 static long pagetables(void)
 {
 	char line[128];
@@ -107,8 +108,11 @@ static long pagetables(void)
 
 	if (fd >= 0) {
 		// The kernel refuses this when a count is below zero.
-		if (write(fd, "1", 1) < 0)
+		if (write(fd, "1", 1) < 0) {
 			printf("podos-boot: pgtables: stat_refresh: a count is below zero\n");
+			close(fd);
+			return -1;
+		}
 		close(fd);
 	}
 	f = fopen("/proc/vmstat", "r");
@@ -136,5 +140,5 @@ int pgtables_check(int n)
 	after = pagetables();
 	printf("podos-boot: pgtables: %ld pages, %ld after %d processes ended\n", before, after, n);
 	// This process has a table of each level.
-	return after < 4;
+	return before < 0 || after < 4;
 }
