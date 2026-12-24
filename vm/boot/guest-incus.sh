@@ -7,10 +7,12 @@
 set -u
 ok() { echo "vm check: pass: $*"; }
 bad() { echo "vm check: FAIL: $*"; exit 1; }
+# This script comes from the input, which incus would read as its settings.
+incus() { command incus "$@" </dev/null; }
 case ",${VM_SKIP:-}," in *,incus,*) echo "vm check: SKIP: incus"; exit 0 ;; esac
 export DEBIAN_FRONTEND=noninteractive
 for _ in 1 2 3; do apt-get -qq update >/dev/null 2>&1 && apt-get install -y -qq --no-install-recommends incus dnsmasq-base >/tmp/apt 2>&1 && break; sleep 10; done
-command -v incus >/dev/null || bad "incus: no package: $(tail -n 2 /tmp/apt | tr '\n' '|')"
+type -P incus >/dev/null || bad "incus: no package: $(tail -n 2 /tmp/apt | tr '\n' '|')"
 incus admin init --auto >/tmp/init 2>&1 || bad "incus: init: $(tail -n 2 /tmp/init | tr '\n' '|')"
 d=$(mktemp -d) && mkdir -p "$d/rootfs/bin" "$d/rootfs/sbin" "$d/rootfs/etc" "$d/rootfs/proc" "$d/rootfs/sys" "$d/rootfs/dev" "$d/rootfs/tmp"
 cp /usr/bin/busybox "$d/rootfs/bin/" && for a in sh ip ping wget nc sleep udhcpc; do ln -s busybox "$d/rootfs/bin/$a"; done

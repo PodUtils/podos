@@ -60,6 +60,7 @@ things depend on the host, so no file of a release can do them.
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
 | `hostfs_owner=1000` | files of the host belong to `agent` | no effect (GitHub #75) |
+| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | the same |
 | `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
 
 `sysctl.NAME=VALUE` wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the
@@ -166,6 +167,7 @@ these bytes.
   QEMU: `/usr/sbin/mount.hostfs` then takes the directory over 9p, from the
   share with the tag of its first name (`/seed/rw` is `rw` in the share
   `seed`). With a UML kernel it changes nothing.
+* It has no package lists: run `apt-get update` before the first `apt install`.
 * Docker asks `mirror.gcr.io` before Docker Hub (`/etc/docker/daemon.json`).
 * No unattended upgrade and no package timer runs.
 * No earlyoom and no systemd-oomd, and `audit.sh` refuses them. `MemAvailable`
