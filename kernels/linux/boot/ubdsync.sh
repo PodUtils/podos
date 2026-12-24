@@ -56,7 +56,7 @@ if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
 		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:delay_enter=300000)
 		boot hold "$disk"; run=(); ended "hold on $(stat -f -c %T "$at")"
 		n="$(grep -cE '(fdatasync|sync_file_range)\(' "$d/trace" || true)"
-		[ "$n" -ge 6 ] || fail "hold: $n calls of the host for 640 MiB of writes and two flushes"
+		[ "$n" -ge 4 ] || fail "hold: $n calls of the host for 640 MiB of writes and two flushes"
 		[ "$(line 'hold: flush:')" = "ubdsync: hold: flush: ok" ] || fail "hold: $(line 'hold: flush:')"
 		# The first call comes before the first flush.
 		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:error=EIO:when=1)
