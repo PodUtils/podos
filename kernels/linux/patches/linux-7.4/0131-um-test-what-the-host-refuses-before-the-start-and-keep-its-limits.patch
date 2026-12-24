@@ -117,10 +117,10 @@ index f8d672d..bed7bca 100644
  
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 new file mode 100644
-index 0000000..74b6201
+index 0000000..43659fa
 --- /dev/null
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,681 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -701,6 +701,10 @@ index 0000000..74b6201
 +#endif
 +	int code[NEEDS], i, m, end = -1, worst;
 +
++	/* what the tests say on the way is not for the reader of the results */
++	i = open("/dev/null", O_WRONLY | O_CLOEXEC);
++	if (i >= 0)
++		dup2(i, 2);
 +	print_limits();
 +	for (i = 0; i < NEEDS; i++) {
 +		code[i] = needs[i].test();
