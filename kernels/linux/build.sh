@@ -1,4 +1,4 @@
-tr -d "\n")" || march#!/usr/bin/env bash
+#!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # Build one podos Linux kernel target (kernels/linux/targets/NAME.env)
 # with the pinned LLVM toolchain (LLVM=1), check its .config against the
