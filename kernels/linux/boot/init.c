@@ -19,15 +19,15 @@
 // other CPU: tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO only for the clock:
 // hostvdso.c) or "sigbus" (its fault address: sigbus.c) or "nxjump [limit]", "pgtables N" or
 // "badexec MS" (nxjump.c) or "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6"
-// (feat.c), "nat" (nat.c), "oddflags S" (oddflags.c), "segbase" (segbase.c), "bigrange"
-// (bigrange.c), "vecnet IF PEER" (vecnet.c), "sigload DEV" (writes until the host sends a signal:
-// sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg PREFIX"
-// (no word of the argv or the environment of init starts with PREFIX) or "reboot DIR" (the first
-// boot starts 12 processes, ends them, and reboots; the hostfs directory DIR holds the mark of the
-// second boot). "/init -exit" exits at once: the exec of the bench. A file /extra adds checks of the
-// /checks format to the default lists. A file /need-pci adds a check: the PCI bus must list a virtio
-// device (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a query of the
-// BPF_CGROUP_DEVICE programs of the root cgroup (runc and Docker need it) and have a clock after
+// (feat.c), "nat" (nat.c), "oddflags S" (oddflags.c), "segbase" (segbase.c), "bigrange" or
+// "forkcost" (bigrange.c), "vecnet IF PEER" (vecnet.c), "sigload DEV" (writes until the host sends a
+// signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
+// PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot DIR" (the
+// first boot starts 12 processes, ends them, and reboots; the hostfs directory DIR holds the mark of
+// the second boot). "/init -exit" exits at once: the exec of the bench. A file /extra adds checks of
+// the /checks format to the default lists. A file /need-pci adds a check: the PCI bus must list a
+// virtio device (vendor 0x1af4), which check.sh gives to QEMU. Each target must answer a query of
+// the BPF_CGROUP_DEVICE programs of the root cgroup (runc and Docker need it) and have a clock after
 // 1970 (from the RTC; a file /no-rtc skips this check) and BTF (/sys/kernel/btf/vmlinux); each
 // target but UML must run BPF programs with the JIT only, offer sched_ext and BPF LSM, and give
 // /proc/config.gz; a guest (no /modules.order) must load no module.
@@ -350,7 +350,7 @@ static const struct {
 } plain[] = {
 	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check}, {"nxjump limit\n", nxlimit_check},
 	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
-	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {NULL, NULL},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"forkcost\n", forkcost_check}, {NULL, NULL},
 };
 
 // Run the checks of the list file path; -1 when there is no such file.

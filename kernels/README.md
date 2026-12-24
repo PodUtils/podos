@@ -1220,6 +1220,7 @@ fault of this kernel that lost memory or ended the machine:
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `nxjump`, `nxjump limit` | a jump into a private, a shared and a memfd page without exec permission gives SIGSEGV, also in a program under a memory limit, and in its heap (patches `inproc/0128` and `0150`) |
 | `bigrange` | `MAP_POPULATE`, `mlock()`, `MADV_DONTNEED` and `munmap()` of 384 MiB do not hold up the two CPUs (patch `inproc/0130`) |
+| `forkcost` | a new host process maps at once only blocks of the kernel that a fork uses for the most part (patch `inproc/0134`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
