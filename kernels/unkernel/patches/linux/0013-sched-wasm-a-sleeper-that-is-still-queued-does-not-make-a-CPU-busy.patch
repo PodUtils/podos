@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] sched, wasm: a sleeper that is still queued does not make a
+ CPU busy
+
+A held task that execs gets the idlest CPU as a hint, and follows it only if
+its own CPU has other work. That was decided by rq->nr_running, which also
+counts tasks that sleep already: EEVDF leaves them on the queue until their
+lag is gone (DELAY_DEQUEUE). A shell that forks and waits is such a task, so
+nearly each program that it started moved to another CPU: a wakeup of a host
+thread, a fresh stack and cold caches each time.
+
+Count only the tasks that can run, as wake_affine_idle() does, in the three
+places that decide about a move. In 200 starts of /bin/true from a shell the
+moves went from 169-199 to 0-7 with 2 and 4 CPUs.
+---
+ arch/wasm/kernel/process.c |  2 +-
+ include/linux/sched.h      |  1 +
+ kernel/sched/core.c        | 14 +++++++++++++-
+ kernel/sched/fair.c        |  2 +-
+ kernel/sched/sched.h       | 11 +++++++++++
+ 5 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index df25dde55..c8dcb4ade 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -291,7 +291,7 @@ void kw_exit_to_user_move(void)
+ 	p->thread.move_to = 0;
+ 	if (dest >= 0) {
+ 		this_cpu_inc(kw_move_stats.hinted);
+-		dest = single_task_running() ? -1 : kw_move_idle_cpu(p, dest);
++		dest = sched_stay_alone() ? -1 : kw_move_idle_cpu(p, dest);
+ 		if (dest < 0) {
+ 			/* Unless an affinity change also wants it elsewhere. */
+ 			if (cpumask_test_cpu(smp_processor_id(), &p->cpus_mask))
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index b0d99e5ea..682e79369 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -1946,6 +1946,7 @@ extern void relax_compatible_cpus_allowed_ptr(struct task_struct *p);
+ 
+ #ifdef CONFIG_ARCH_TASKS_STAY_ON_CPU
+ /* Tasks held on their CPU by their stack (init/Kconfig, ARCH_TASKS_STAY_ON_CPU). */
++extern bool sched_stay_alone(void);
+ extern bool sched_stay_release(int dest);
+ extern void sched_stay_switch_tail(struct task_struct *prev);
+ /*
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 99625e70f..1e1654a34 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -3795,7 +3795,7 @@ static void stay_wake_target(struct task_struct *p, int cpu, int wake_flags)
+ 	if (wake_flags & WF_SYNC) {
+ 		if (this_cpu == cpu)
+ 			return;
+-		if (cpu_rq(this_cpu)->nr_running == 1 &&
++		if (rq_nr_awake(cpu_rq(this_cpu)) == 1 &&
+ 		    cpumask_test_cpu(this_cpu, &p->cpus_mask)) {
+ 			arch_stay_move_to(p, this_cpu);
+ 			return;
+@@ -5781,6 +5781,18 @@ bool single_task_running(void)
+ }
+ EXPORT_SYMBOL(single_task_running);
+ 
++#ifdef CONFIG_ARCH_TASKS_STAY_ON_CPU
++/*
++ * Whether current has its CPU alone, so that a move to an idle CPU gains
++ * nothing. A shell that waits for the program that it started mostly still
++ * has its place in the queue at the exec: it must not count here.
++ */
++bool sched_stay_alone(void)
++{
++	return rq_nr_awake(raw_rq()) == 1;
++}
++#endif
++
+ unsigned long long nr_context_switches_cpu(int cpu)
+ {
+ 	return cpu_rq(cpu)->nr_switches;
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index ce8698db9..66d5bb680 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -9942,7 +9942,7 @@ static bool stay_fork_local(struct task_struct *p, int cpu)
+ 		return false;
+ 	if (mode == 2)
+ 		return true;
+-	return !same_thread_group(p, current) && this_rq()->nr_running <= 1;
++	return !same_thread_group(p, current) && rq_nr_awake(this_rq()) <= 1;
+ }
+ #endif
+ 
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index b931cf5c7..08ccc3704 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -3073,6 +3073,17 @@ static inline int sched_tick_offload_init(void) { return 0; }
+ static inline void sched_update_tick_dependency(struct rq *rq) { }
+ #endif /* !CONFIG_NO_HZ_FULL */
+ 
++#ifdef CONFIG_ARCH_TASKS_STAY_ON_CPU
++/*
++ * Tasks that can run on @rq now. EEVDF leaves a task that fell asleep on the
++ * queue until its lag is gone (sched_delayed), and rq->nr_running counts it.
++ */
++static inline unsigned int rq_nr_awake(struct rq *rq)
++{
++	return rq->nr_running - (rq->cfs.h_nr_queued - rq->cfs.h_nr_runnable);
++}
++#endif
++
+ static inline void add_nr_running(struct rq *rq, unsigned count)
+ {
+ 	unsigned prev_nr = rq->nr_running;
+-- 
+2.43.0
+
