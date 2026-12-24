@@ -12,10 +12,20 @@
 #   HOST-MODULES  a tree with lib/modules/RELEASE of pvm-host
 #   GUEST-IMAGE   the bzImage of pvm-guest
 #
-# Variables: PVM_ACCEL (kvm, the default, or tcg; under TCG the host VM does
-# not get past its /init, also with the pair of 7.3.6), PVM_CPU (the CPU of the host VM), PVM_APPEND (more words for the
-# host kernel), BOOT_TIMEOUT (seconds, default 900), GUEST_INIT (a directory
-# of source files for the /init of the guest; default: this directory).
+# After the boot check, small guests (pvm-guest.c, pvm-tests.c) test the
+# faults of T-116: "stale" and "stale-nopcid" (a user page that is gone, with
+# and without PCID), "recycle" (a process reads the memory of another), "cpuid"
+# (CPUID faulting stays in the guest), "idle" (a root outside of the memory ends
+# the guest, not the host) and "bench".
+#
+# Variables: PVM_ACCEL (kvm, the default, or tcg), PVM_TESTS (the guests to
+# run, default all), PVM_LEVELS (4 or 5: the page table levels of the host; the
+# check fails when the host has others; default: those of the CPU), PVM_CPU (the
+# CPU of the host VM), PVM_APPEND (more words for the host kernel), BOOT_TIMEOUT
+# (seconds, default 900), GUEST_INIT (a directory of source files for the /init
+# of the guest; default: this directory).
+# TCG has no PCID and no CPUID faulting: "stale", "recycle" and "cpuid" prove
+# nothing there. It has 5-level paging on each machine.
 # With KVM the host VM has no VMX and no SVM: kvm_pvm must do the work.
 # Exit codes: 0 pass, 1 fail, 3 no usable /dev/kvm (nothing ran), 64 usage.
 set -euo pipefail
@@ -31,15 +41,17 @@ qemu="$("$here/qemu.sh" x86_64 "$4")"
 pack() { # pack DIR FILE: an initramfs
 	(cd "$1" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -1n >"$2"
 }
-rm -rf "$dir" && mkdir -p "$dir/guest" "$dir/host/modules" "$dir/host/qemu/bin" "$dir/host/qemu/share/qemu"
+rm -rf "$dir" && mkdir -p "$dir/guest" "$dir/small" "$dir/host/args" "$dir/host/modules" "$dir/host/qemu/bin" "$dir/host/qemu/share/qemu"
 cfiles=()
 for f in init kcheck feat net bench umlmem tlbsmp unmap2 inproc hostvdso sigbus nxjump sigload cover fusemap; do
 	[ ! -f "$src/$f.c" ] || cfiles+=("$src/$f.c")
 done
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/guest/init" "${cfiles[@]}"
 pack "$dir/guest" "$dir/guest.cpio.gz"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/small/init" "$here/pvm-guest.c"
+pack "$dir/small" "$dir/host/small.cpio.gz"
 
-"$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/host/init" "$here/pvm-outer.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/host/init" "$here/pvm-outer.c" "$here/pvm-tests.c"
 m="$(echo "$mods"/lib/modules/*)"
 [ -f "$m/modules.dep" ] || depmod -b "$mods" "${m##*/}"
 line="$(grep -E '(^|/)kvm-pvm\.ko[^:]*:' "$m/modules.dep")" || { echo "pvm-nested: no kvm-pvm module in $m" >&2; exit 1; }
@@ -56,9 +68,25 @@ done
 cp "$guest" "$dir/host/guest-image"
 cp "$dir/guest.cpio.gz" "$dir/host/guest.cpio.gz"
 # The guest boots with qboot: PVM-SECURITY.md allows no other firmware.
-printf '%s\n' /qemu/bin/qemu -accel kvm -M q35 -cpu host -m 1G -smp 2 -bios qboot.rom -nodefaults -no-reboot \
-	-display none -serial stdio -kernel /guest-image -initrd /guest.cpio.gz \
-	-append "console=ttyS0 panic=-1" >"$dir/host/guest.args"
+args() { # args NAME CPUS SERIAL INITRD APPEND [MORE...]: the QEMU command of a guest
+	local name="$1" cpus="$2" serial="$3" initrd="$4" append="$5"
+	shift 5
+	printf '%s\n' /qemu/bin/qemu -accel kvm -M q35 -cpu host -m 1G -smp "$cpus" -bios qboot.rom -nodefaults -no-reboot \
+		-display none -serial "$serial" -kernel /guest-image -initrd "$initrd" \
+		-append "console=ttyS0 panic=-1 $append" "$@" >"$dir/host/args/$name"
+}
+args boot 2 stdio /guest.cpio.gz ""
+args stale 1 file:/tmp/stale.log /small.cpio.gz pvmtest=stale
+args stale-nopcid 1 file:/tmp/stale-nopcid.log /small.cpio.gz "pvmtest=stale nopcid"
+args recycle 1 file:/tmp/recycle.log /small.cpio.gz pvmtest=recycle
+args cpuid 1 file:/tmp/cpuid.log /small.cpio.gz pvmtest=cpuid
+args bench 1 file:/tmp/bench.log /small.cpio.gz pvmtest=bench
+args idle 1 file:/tmp/idle.log /small.cpio.gz pvmtest=idle -gdb unix:/tmp/gdb,server=on,wait=off
+tests="${PVM_TESTS:-boot stale stale-nopcid recycle cpuid bench idle}"
+for t in $tests; do
+	[ -f "$dir/host/args/$t" ] || { echo "pvm-nested: PVM_TESTS: no test $t" >&2; exit 64; }
+	echo "$t" >>"$dir/host/tests"
+done
 pack "$dir/host" "$dir/host.cpio.gz"
 
 accel="${PVM_ACCEL:-kvm}"
@@ -71,13 +99,20 @@ kvm) cpu="${PVM_CPU:-host,vmx=off,svm=off}" ;;
 tcg) cpu="${PVM_CPU:-max,vmx=off,svm=off}" ;;
 *) echo "pvm-nested: PVM_ACCEL=$accel is not kvm or tcg" >&2; exit 64 ;;
 esac
+case "${PVM_LEVELS:-}" in
+"") ;;
+4) cpu="$cpu,la57=off" ;;
+5) cpu="$cpu,la57=on" ;;
+*) echo "pvm-nested: PVM_LEVELS=$PVM_LEVELS is not 4 or 5" >&2; exit 64 ;;
+esac
 echo "pvm-nested: $accel, -cpu $cpu, host ${host##*/} ${m##*/}, guest ${guest##*/}"
 t0=$(date +%s) rc=0
 timeout "${BOOT_TIMEOUT:-900}" "$qemu" -accel "$accel" -M q35 -cpu "$cpu" -m 4G -smp 4 -nodefaults -display none -serial stdio \
 	-no-reboot -kernel "$host" -initrd "$dir/host.cpio.gz" \
 	-append "console=ttyS0 panic=-1 pti=off fred=off ${PVM_APPEND:-}" </dev/null >"$dir/console.log" 2>&1 || rc=$?
-grep -a 'podos-pvm\|podos-boot\|PODOS-BOOT\|PVM-HOST\|kvm_pvm' "$dir/console.log" || true
-if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && grep -aq 'PVM-HOST-OK' "$dir/console.log" && [ "$rc" = 0 ]; then
+grep -a 'podos-pvm\|pvm-guest:\|podos-boot\|PODOS-BOOT\|PVM-HOST\|kvm_pvm' "$dir/console.log" || true
+case " $tests " in *" boot "*) boot=PODOS-BOOT-OK ;; *) boot=PVM-HOST-OK ;; esac
+if grep -aq "$boot" "$dir/console.log" && grep -aq "kvm_pvm is loaded, ${PVM_LEVELS:-[45]}-level" "$dir/console.log" && grep -aq 'PVM-HOST-OK' "$dir/console.log" && [ "$rc" = 0 ]; then
 	echo "pvm-nested: pass in $(($(date +%s) - t0)) s ($accel)"
 	exit 0
 fi
