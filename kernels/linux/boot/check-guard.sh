@@ -62,9 +62,9 @@ for t in "${names[@]}"; do
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"
 	log="$dir/$t.log" rc=0
-	given="" none="" most="" after="" cpu="" state="" swap=0
+	given="" none="" most="" after="" dryms="" cpu="" state="" swap=0
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=* | pressure=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | stale=* | pressure=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; dryms=*) dryms="${w#dryms=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
@@ -90,6 +90,8 @@ for t in "${names[@]}"; do
 	fi
 	[ "${least:--1}" -ge "$keep" ] || why="$why the host kept ${least:-nothing}, not $keep MiB;"
 	grep -Eqx -- "${ends//_/ }" <<<"${ended:-nobody}" || why="$why ended: ${ended:-nobody}, right is ${ends//_/ };"
+	was="$(sed -n 's/.* dry-ms=\([0-9]*\) .*/\1/p' <<<"$line")"
+	[ -z "$dryms" ] || [ "${was:-99999}" -le "$dryms" ] || why="$why the host was dry for ${was:-?} ms, at most $dryms are right;"
 	if [ -n "$none" ] && grep -aE -m 1 "$none" "$log" >"$dir/$t/none"; then why="$why$(sed 's/.*guard://' "$dir/$t/none");"; fi
 	if [ -n "$given" ]; then
 		back="$(sed -n 's/.*guard: given \([0-9]*\) MiB.*/\1/p' "$log" | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')"
@@ -103,6 +105,9 @@ for t in "${names[@]}"; do
 	fi
 	said="$(sed -n 's/.* states=\([^ ]*\).*/\1/p' <<<"$line")"
 	[ -z "$state" ] || [ "$said" = "$state" ] || why="$why the states were ${said:-none}, right is $state;"
+	# "guard: ended" has the programs of the script only, not the children that they made
+	killed="$(grep -ac 'Killed process' "$log")" || true
+	[ "$ends" != nobody ] || [ "$killed" = 0 ] || why="$why the guest ended $killed programs;"
 	# the file for the host says how many the guard has ended, and who was the last
 	told="$(sed -n 's/.*last line of the guard: .* ended=\([0-9]*\) last=\([^ ]*\)$/\1 \2/p' "$log")"
 	if [ -n "$told" ]; then

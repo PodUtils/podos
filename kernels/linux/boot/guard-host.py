@@ -35,7 +35,7 @@ KEY=VALUE:
   stale=MB             page cache of others in the cgroup, which can go
 
 The last line of LOG and of the output: least=MIB (the least that the host had),
-dry=N (samples with nothing left: a real host ends somebody then), and the
+dry=N (samples with nothing left: a real host ends somebody then), dry-ms= how long that was, and the
 longest time between two samples, how many came after 50 ms or more, and the most MiB of page tables that the host had
 for the processes of the guest. Exit code: that of COMMAND.
 """
@@ -308,7 +308,7 @@ def main():
 
     t = threading.Thread(target=console)
     t.start()
-    guest, least, dry, longest, late, last, said = Guest(os.path.realpath(sys.argv[cut + 1])), {}, 0, 0.0, 0, time.time(), 0.0
+    guest, least, dry, dry_for, longest, late, last, said = Guest(os.path.realpath(sys.argv[cut + 1])), {}, 0, 0.0, 0.0, 0, time.time(), 0.0
     state = State(cmd)
     while run.poll() is None:
         state.look()
@@ -337,7 +337,9 @@ def main():
             real.hold(hold["have"])
             have = real.left()
         have += 0 if real else swap << 10
-        dry += have <= 0 and not real
+        if have <= 0 and not real:
+            dry += 1
+            dry_for += step
         least[mark] = min(least.get(mark, have), have)
         if cg:
             cg.set(((total + swap) << 10) - have + stale, stale)
@@ -351,7 +353,7 @@ def main():
     if real:
         dry = real.number("memory.events", "oom_kill ")
     text = " ".join(f"least-{k}={v >> 10}" for k, v in least.items())
-    line = f"host: least={min(least.values()) >> 10} {text} dry={dry} longest-sample={longest * 1000:.0f}ms late-samples={late} page-tables={guest.tables >> 10} states={','.join(state.seen)}"
+    line = f"host: least={min(least.values()) >> 10} {text} dry={dry} dry-ms={dry_for * 1000:.0f} longest-sample={longest * 1000:.0f}ms late-samples={late} page-tables={guest.tables >> 10} states={','.join(state.seen)}"
     log.write(f"host: the last line of the guard: {state.last}\n")
     log.write(line + "\n")
     print(line)

@@ -1,6 +1,6 @@
 # The tests of check-guard.sh; the lines of a test are for guard.c.
 #
-#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [none=RE] [ext4] [after=MB]
+#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [none=RE] [ext4] [after=MB] [dryms=MS]
 #   [WORDS OF THE KERNEL]
 #
 # The host has TOTAL MiB and FREE of them left, the guest has mem=MEM. ENDS: who
@@ -13,6 +13,7 @@
 # none: a line of the console that is a fault (a regular expression, no space).
 # cpu: the most that the guard may run in "work", in ms.
 # after: the host may be dry, but it has so many MiB after "host mark after".
+# dryms: the longest time in ms that it may be dry in all.
 #
 # Page cache: a full cache goes back when somebody outside wants the memory.
 = cache 6000 5500 4096 nobody 100
@@ -29,7 +30,9 @@ wait taker 60
 sleep 4
 # The guest is full, and the host has room.
 = full 30000 28000 1024 taker 20000 state=ok,full
-take taker 1500 300 0
+take idle 300 0 0
+ready idle 60
+take taker 900 300 0
 wait taker 60
 sleep 3
 # The limit of a cgroup, of the one above it, memory.high, and cgroup v1.
@@ -222,6 +225,15 @@ given
 host drip 3 0.1 20
 sleep 22
 given
+# Two loops read more than the cache holds, on a host with room above its reserve:
+# the cache comes as fast as it goes, and nobody outside takes anything.
+= circles 8000 5600 4096 nobody 1000 given=800
+loop 6000 40
+loop 6000 40
+sleep 10
+given
+sleep 25
+given
 # Fast, with a full cache.
 = fast 12700 7000 4096 nobody 100
 read 3400
@@ -229,7 +241,7 @@ host take 6000 3000
 sleep 8
 # lxcfs: a container over its limit has a MemAvailable of 16 EiB (T-102). The page
 # cache has to go back all the same.
-= wrap 6000 3000 4096 nobody -2000 view=lxcfs after=100
+= wrap 6000 3000 4096 nobody -2000 view=lxcfs after=100 dryms=1500
 read 1000
 host take 2700 90000
 sleep 6
