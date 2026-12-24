@@ -15,16 +15,16 @@ Memory can be free and not in the free lists: in the lists of the other CPUs,
 or on its way to the host. The guard counts it as free, and the OOM killer of
 Linux takes it back before it ends a program.
 ---
- arch/um/inproc/memory.c | 2077 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2088 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
  mm/page_reporting.c | 22 +
- 2 files changed, 2099 insertions(+)
+ 2 files changed, 2110 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..6bf9b622ffe00ff8f0a89e03719fe695f061b4bf
+index 0000000000000000000000000000000000000000..03b5c935c5b42122f0195434631e1873564397f5
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2077 @@
+@@ -0,0 +1,2088 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1247,10 +1247,18 @@ index 0000000000000000000000000000000000000000..6bf9b622ffe00ff8f0a89e03719fe695
 +
 +static int um_oom_wait(struct notifier_block *nb, unsigned long unused, void *freed)
 +{
++	static unsigned long since;
++	static int often;		/* under oom_lock */
 +	unsigned long pcp = um_pcp_pages(), out = READ_ONCE(page_reporting_out), back = READ_ONCE(page_reporting_back), end = jiffies + 5 * HZ;
 +
 +	if (um_oom_asks)
 +		return NOTIFY_OK;	/* the guard has counted them as free */
++	if (time_after(jiffies, since + HZ)) {
++		since = jiffies;
++		often = 0;
++	}
++	if (often++ >= 50)
++		return NOTIFY_OK;	/* free, but no use to who asks: he wants pages that lie together */
 +	if (pcp >= SZ_1M >> PAGE_SHIFT) {
 +		drain_all_pages(NULL);
 +		*(unsigned long *)freed += pcp;
@@ -1573,6 +1581,9 @@ index 0000000000000000000000000000000000000000..6bf9b622ffe00ff8f0a89e03719fe695
 +	int order;
 +
 +	um_nothing_left = false;
++	/* the cache that went is in the lists of the CPUs, up to an eighth of all memory, and nothing goes to the host from there */
++	if (READ_ONCE(um_host_avail) < um_host_low() && um_pcp_pages() > SZ_16M >> PAGE_SHIFT)
++		drain_all_pages(NULL);
 +	for (;;) {
 +		/* the large ones first, and no more than is wanted */
 +		for (order = pageblock_order; order >= clamp(READ_ONCE(um_small), 0, (int)pageblock_order); order--) {
