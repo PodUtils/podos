@@ -8,13 +8,13 @@ This patch has the Kconfig option and what the files outside
 arch/um/inproc must do differently.
 ---
  arch/um/Kbuild                          |   1 +
- arch/um/Kconfig                         |  36 +++-
+ arch/um/Kconfig                         |  36 ++-
  arch/um/Makefile                        |   5 +
  arch/um/include/asm/Kbuild              |   1 -
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 324 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 332 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
  arch/um/include/asm/mmu.h               |  38 ++++
  arch/um/include/asm/mmu_context.h       |  22 ++
@@ -26,7 +26,7 @@ arch/um/inproc must do differently.
  arch/um/include/asm/syscall-generic.h   |   3 +-
  arch/um/include/asm/tlbflush.h          |  25 +++
  arch/um/include/asm/topology.h          |  28 +++
- arch/um/include/asm/uaccess.h           | 109 ++++++++++
+ arch/um/include/asm/uaccess.h           | 109 +++++++++
  arch/um/include/shared/as-layout.h      |   4 +
  arch/um/include/shared/mem.h            |  17 ++
  arch/um/include/shared/smp.h            |  10 +
@@ -36,12 +36,12 @@ arch/um/inproc must do differently.
  arch/um/kernel/mem.c                    |  14 +-
  arch/um/kernel/physmem.c                |   8 +
  arch/um/kernel/process.c                |  44 +++-
- arch/um/kernel/reboot.c                 |   6 +
+ arch/um/kernel/reboot.c                 |  12 +
  arch/um/kernel/signal.c                 |   7 +
  arch/um/kernel/stacktrace.c             |   9 +
  arch/um/kernel/sysrq.c                  |   7 +
  arch/um/kernel/time.c                   |  16 +-
- arch/um/kernel/um_arch.c                |  60 ++++++
+ arch/um/kernel/um_arch.c                |  60 +++++
  arch/um/os-Linux/Makefile               |   9 +-
  arch/um/os-Linux/file.c                 |   4 +
  arch/um/os-Linux/irq.c                  |   8 +
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1136 insertions(+), 27 deletions(-)
+ 52 files changed, 1150 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..99e34b110a4fe25367834d3e3394b789fc2791c5
+index 0000000000000000000000000000000000000000..9a2f67682508a22a844430358bf02b27d9cb6919
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,332 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -324,6 +324,8 @@ index 0000000000000000000000000000000000000000..99e34b110a4fe25367834d3e3394b789
 +	struct um_hproc *hp;
 +	struct um_vcpu *vcpu;	/* the guest CPU to run when it wakes */
 +	struct um_hthread *next;
++	const char *step;	/* what it did last, for the report of its end */
++	u32 sig_most;		/* the most bytes of its signal stack that were in use when a handler began */
 +};
 +
 +#define UM_GO_RUN	1
@@ -366,6 +368,9 @@ index 0000000000000000000000000000000000000000..99e34b110a4fe25367834d3e3394b789
 +	bool dead;		/* it was ended from outside */
 +	bool retired;		/* it ends by itself (um_hp_recycle()) */
 +	bool gone;		/* it has ended, and its exit status is read */
++	bool loose;		/* its count of 1 is that of its own thread: on the way into the pool or out of it */
++	u64 born;		/* the time stamp counter when it was made */
++	u64 unused;		/* dead, and seen with no user since then, ns (um_reap_dead()) */
 +	int end_code, end_status;	/* how it has ended: si_code and si_status of waitid() */
 +	bool vdso;		/* the vDSO is mapped */
 +	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
@@ -421,6 +426,7 @@ index 0000000000000000000000000000000000000000..99e34b110a4fe25367834d3e3394b789
 +	int host_cpu;
 +	u32 state;
 +	struct um_hthread *home;	/* its thread in the first process */
++	struct um_hthread *leaving;	/* the thread of the last hand-over, which wakes ht */
 +	u64 timer_at;			/* ns, 0: none */
 +	u64 timer_period;
 +	u64 idle_since;
@@ -483,7 +489,9 @@ index 0000000000000000000000000000000000000000..99e34b110a4fe25367834d3e3394b789
 +struct um_hproc *um_hp_tryget(struct mm_struct *mm, bool busy);
 +void um_mm_lost(struct mm_struct *mm);
 +void __noreturn um_end_guest(int code);
-+bool um_end_wanted(void);
++bool um_end_now(void);
++extern u32 um_sig_most;
++extern unsigned long um_nr_usr2;
 +void um_end_soon(int code);
 +void um_checkpointed(void (*fn)(void *), void *arg);
 +void um_lost_user(void);
@@ -1507,12 +1515,16 @@ index 2d2522fbb080fc0c13e58a573d11ff0566951d1d..47bd68530a89f52cf0fddd2228382809
 +	return ret;
  }
 diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
-index f37e4d45d8801d93b4b2e4101de116d3d6be781c..ac30c7ec116bf01f26d0c6f3f9c90c4a920d885c 100644
+index f37e4d45d8801d93b4b2e4101de116d3d6be781c..8969c745d5c3101b2b21976e3b8808ea03ce34bd 100644
 --- a/arch/um/kernel/reboot.c
 +++ b/arch/um/kernel/reboot.c
-@@ -16,12 +16,14 @@
+@@ -15,13 +15,18 @@
+ #include <irq_kern.h>
  #include <kern_util.h>
  #include <os.h>
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
  #include <skas.h>
 +#include <asm/inproc.h>
  
@@ -1525,7 +1537,7 @@ index f37e4d45d8801d93b4b2e4101de116d3d6be781c..ac30c7ec116bf01f26d0c6f3f9c90c4a
  	struct task_struct *p;
  	int pid;
  
-@@ -40,10 +42,14 @@ static void kill_off_processes(void)
+@@ -40,10 +45,14 @@ static void kill_off_processes(void)
  		os_kill_ptraced_process(pid, 1);
  	}
  	read_unlock(&tasklist_lock);
@@ -1540,6 +1552,16 @@ index f37e4d45d8801d93b4b2e4101de116d3d6be781c..ac30c7ec116bf01f26d0c6f3f9c90c4a
  	kmalloc_ok = 0;
  	do_uml_exitcalls();
  	kill_off_processes();
+@@ -101,6 +110,9 @@ static void power_off_timeout(struct work_struct *work)
+ {
+ 	pr_emerg("The power-off for a host signal did not end in %d s: UML exits now\n",
+ 		 POWER_OFF_TIMEOUT_S);
++#ifdef CONFIG_UML_INPROC
++	um_end_guest(1);		/* this can be the process of a program */
++#endif
+ 	kill_off_processes();
+ 	os_hard_exit(1);
+ }
 diff --git a/arch/um/kernel/signal.c b/arch/um/kernel/signal.c
 index a56b44522766fec85a945ad8788b2b3019b4673b..656169ae0990be92d75442fa40bdf4dcc3ea0622 100644
 --- a/arch/um/kernel/signal.c

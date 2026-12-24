@@ -7990,3 +7990,44 @@ that do not nest (`um_topology_init()`).
 ```sh
 taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
 ```
+
+# T-122: uml-inproc: the host ends a process of the guest with SIGSEGV
+
+**Source:** The first candidate of T-120 on a machine under a CPU limit, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A kernel with the cure of T-120 ended 2 times in 12 minutes of the full load on
+a host with a CPU limit (82 to 94 % of the periods throttled) and AVX-512:
+`host process N was ended by signal 11 ... while it ran guest CPU 3 in the
+kernel: the guest ends`. The process lived for less than 0.2 s. No handler ran.
+
+## Premise
+
+Not shown by the event itself: the signal stack of a thread was full.
+Measured on another host of that kind, 5 guest CPUs with 1.5 host CPUs: a
+thread had 21,568 of 24,576 bytes in use when a handler began. One more frame
+of 3.2 KB does not fit, and the host then ends the process with SIGSEGV. The
+kicks (SIGUSR1, SIGUSR2) had `SA_NODEFER`, so they nest without a limit. With
+the cure below at most 6,144 bytes were in use under the same load.
+
+A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
+
+## Approach
+
+1. A kick holds up the other kicks until its handler is done.
+2. Nothing blocks SIGSEGV, SIGBUS, SIGSYS, SIGTRAP, SIGILL and SIGFPE.
+3. The reaper shows the signal stacks, the age and the last step of a process
+   that such a signal has ended.
+4. Left: a host with AMX, whose frames can have 11 KB (`AT_MINSIGSTKSZ`).
+
+## Prove
+
+```sh
+grep 'signal stack' /proc/inproc   # in the guest, under a CPU limit: two frames at most
+```

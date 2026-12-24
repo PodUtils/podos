@@ -28,17 +28,25 @@ code 12. After a panic the code is 11. The blocks of a process go back only
 after its exit status is read and when no guest CPU points to them. The
 first process can be the init of a PID namespace: orphans are its children
 then, and SIGKILL from a child has no effect on it.
+
+The host ends a process with SIGSEGV when a signal frame does not fit on
+the signal stack, or when a signal of a fault is blocked. A frame has the
+whole vector state, 3.2 KB with AVX-512, and a host that gives the machine
+little time puts one frame on the other before a handler runs. So SIGUSR1
+and SIGUSR2 hold up each other, and nothing blocks the signals of faults.
+/proc/inproc says how much of the signal stack was in use at most. The
+reaper shows the signal stacks of a process that such a signal has ended.
 ---
  arch/um/inproc/Makefile   |   13 +
- arch/um/inproc/cpu.c      |  825 ++++++++++++++++++
- arch/um/inproc/entry.S    |  297 +++++++
- arch/um/inproc/fault.c    |  198 +++++
- arch/um/inproc/host.c     | 1894 +++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/cpu.c      |  825 +++++++++++++++++
+ arch/um/inproc/entry.S    |  297 ++++++
+ arch/um/inproc/fault.c    |  198 ++++
+ arch/um/inproc/host.c     | 2017 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 ++
- arch/um/inproc/trap.c     |  651 ++++++++++++++
- arch/um/inproc/user.c     |  335 ++++++++
+ arch/um/inproc/trap.c     |  695 ++++++++++++++
+ arch/um/inproc/user.c     |  335 +++++++
  arch/um/inproc/user.h     |   36 +
- 9 files changed, 4341 insertions(+)
+ 9 files changed, 4508 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -1399,10 +1407,10 @@ index 0000000000000000000000000000000000000000..eb60842ef9ff9fb5f0439539792639ca
 +}
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c7a5d6416
+index 0000000000000000000000000000000000000000..c2b50dc679ef2c181b6924c3147b93e390512311
 --- /dev/null
 +++ b/arch/um/inproc/host.c
-@@ -0,0 +1,1894 @@
+@@ -0,0 +1,2017 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The host side of CONFIG_UML_INPROC: processes (one for each guest address space), their threads, and how a guest
@@ -1428,6 +1436,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +#include <asm/mmu_context.h>
 +#include <asm/tlbflush.h>
 +#include <asm/signal.h>
++#include <asm/ucontext.h>
++#include <asm/siginfo.h>
 +#include <linux/mman.h>
 +#include <linux/proc_fs.h>
 +#include <linux/poll.h>
@@ -1467,6 +1477,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +static int um_ht_reserve, um_ht_more = 24;	/* as many above um_ht_low when it is filled */
 +#define UM_HP_LOW	(UM_POOL_LOW + 3)	/* of the blocks for processes: for the zygote */
 +static u32 um_zyg_seq;
++u32 um_sig_most;		/* the most that any thread had in use of its signal stack */
++unsigned long um_nr_usr2;	/* requests for one more thread */
 +static int um_nr_zygote_made;
 +static unsigned long um_nr_fork, um_nr_zyg, um_nr_recycled, um_nr_exited;
 +
@@ -1474,6 +1486,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +void um_handoff_asm(struct um_hthread *from, struct um_hthread *to, int release);
 +void __noreturn um_resume(struct um_vcpu *v);
 +void um_patch_stats(struct seq_file *m);
++void um_sigreturn(void);
 +void __noreturn um_on_stack(unsigned long sp, void (*fn)(void));
 +void __noreturn um_child(struct um_hthread *ht);
 +void __noreturn um_park(struct um_hthread *from, struct um_hthread *to, int release);
@@ -1621,6 +1634,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	ht->hp = NULL;
 +	ht->vcpu = NULL;
 +	ht->next = NULL;
++	ht->step = "made";
++	ht->sig_most = 0;
 +}
 +
 +static void um_hp_put(struct um_hproc *hp)
@@ -1660,6 +1675,9 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	hp->dead = false;
 +	hp->retired = false;
 +	hp->gone = false;
++	hp->loose = true;
++	hp->unused = 0;
++	hp->born = __builtin_ia32_rdtsc();
 +	hp->end_code = hp->end_status = 0;
 +	hp->hash = hp->next_dead = NULL;
 +	hp->vdso = false;
@@ -1877,10 +1895,16 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		h_madvise(h->r[i].start, h->r[i].len, MADV_POPULATE_WRITE);
 +}
 +
-+/* All signals off or on for this host thread; not the guest's interrupts */
++/*
++ * Signals off or on for this host thread; not the guest's interrupts. Never those of a fault or a system call: when one of them is
++ * blocked, the host ends the process and nobody hears why.
++ */
++#define UM_SYNC_SIGNALS	(1UL << (SIGSEGV - 1) | 1UL << (SIGBUS - 1) | 1UL << (SIGSYS - 1) | 1UL << (SIGTRAP - 1) | 1UL << (SIGILL - 1) | \
++			 1UL << (SIGFPE - 1))
++
 +static void um_block_host_signals(bool block)
 +{
-+	unsigned long mask = block ? ~0UL : 0;
++	unsigned long mask = block ? ~UM_SYNC_SIGNALS : 0;
 +
 +	hsys(__NR_rt_sigprocmask, 2 /* SIG_SETMASK */, &mask, 0, 8, 0, 0);
 +}
@@ -1906,6 +1930,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +			hsys3(__NR_kill, um_main_pid, SIGKILL, 0);
 +		h_exit_group(1);
 +	}
++	ht->step = "signals on";
 +	um_block_host_signals(false);		/* um_hp_fork() */
 +}
 +
@@ -1925,6 +1950,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	list_lock();
 +	hp->next = um_hp_pool;
 +	um_hp_pool = hp;
++	hp->loose = false;
 +	um_nr_pool++;
 +	um_nr_clean += !hp->key;
 +	for (p = &um_hp_pool; *p; p = &(*p)->next)
@@ -1936,6 +1962,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		old = *last;
 +		*last = old->next;
 +		um_nr_pool--;
++		old->loose = true;
 +	}
 +	list_unlock();
 +	return old;
@@ -2000,6 +2027,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	int i;
 +
 +	UM_TRACE("recycle", hp->pid);
++	self->step = "recycle";
 +	if (hp->score != um_host_score(0, false)) {
 +		hp->score = um_host_score(0, false);
 +		um_write_score(0, hp->score);
@@ -2052,6 +2080,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		}
 +	}
 +	um_hp_retire(hp);
++	self->step = "exit";
 +	h_exit_group(0);
 +}
 +
@@ -2061,6 +2090,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		u32 go = smp_load_acquire(&ht->go);
 +
 +		if (!go) {
++			ht->step = "park";
 +			smp_store_release(&ht->parked, 1);
 +			h_futex_wait(&ht->go, 0, NULL);
 +			continue;
@@ -2069,6 +2099,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		if (go == UM_GO_RUN) {
 +			/* %gs first: a signal that finds "running" set takes the guest CPU from there (um_signal()) */
 +			asm volatile("wrgsbase %0" : : "r" (ht->vcpu) : "memory");
++			ht->step = "run";
 +			WRITE_ONCE(ht->running, 1);
 +			barrier();	/* one of the two always says that a guest CPU is here (um_reaper_thread()) */
 +			WRITE_ONCE(ht->go, 0);
@@ -2153,8 +2184,10 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		hp->pid = ht->pid;
 +		smp_store_release(&hp->ready, 1);
 +		UM_TRACE("child:map", hp->nwork);
++		ht->step = "map";
 +		if (!hp->sample)
 +			um_map_hot();
++		ht->step = "ready";
 +		UM_TRACE("child:ready", 0);
 +		if (hp->clean) {	/* from the zygote */
 +			hp->nr_seg = 0;
@@ -2267,6 +2300,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	if (!ht)
 +		return;
 +	ht->hp = hp;
++	self->step = "new thread";
 +	if (um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht) < 0)
 +		WRITE_ONCE(hp->spare, ht);
 +}
@@ -2376,8 +2410,10 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +			} else {
 +				atomic_dec(&hp->coming);
 +			}
-+			if (READ_ONCE(hp->spare))
++			if (READ_ONCE(hp->spare)) {
++				um_nr_usr2++;
 +				h_tgkill(hp->pid, hp->slot[0]->tid, SIGUSR2);
++			}
 +		}
 +		cpu_relax();
 +	}
@@ -2400,6 +2436,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		um_pin_thread(to, v->host_cpu);
 +	}
 +	to->vcpu = v;
++	v->leaving = from;
++	smp_wmb();
 +	v->ht = to;
 +	v->nr_handoff++;
 +	UM_TRACE(release ? "handoff" : "visit", (u64)v->cpu << 48 | (u64)(u32)from->tid << 24 | (u32)to->tid);
@@ -2631,6 +2669,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +				work[n++] = (struct um_range){ vma->vm_start, vma->vm_end - vma->vm_start };
 +		}
 +	}
++	hp->loose = false;
 +	hp->vm_gen = ohp->vm_gen;
 +	hp->vdso = ohp->vdso;
 +	/* the child has the score of its parent in the guest, and this process that on the host: unless it is init, or a race */
@@ -2767,7 +2806,53 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +
 +static const char *um_how(struct um_hproc *hp)
 +{
-+	return hp->end_code == 1 /* CLD_EXITED */ ? "ended with exit code" : "was ended by signal";
++	if (hp->end_code == 1 /* CLD_EXITED */)
++		return "ended with exit code";
++	switch (hp->end_status) {
++	case SIGSEGV: case SIGBUS: case SIGILL: case SIGFPE: case SIGTRAP: case SIGSYS:
++		return "was ended by a fault of its own, or a kill, with signal";
++	}
++	return "was ended from outside by signal";
++}
++
++static u64 um_tsc0, um_ns0;		/* a pair of times, taken by the reaper */
++
++/*
++ * The signal stack of a thread that is gone: its block is guest memory, so it is still there. The host ends a process with SIGSEGV
++ * when a signal does not fit on that stack any more. A frame begins with the address of um_sigreturn(). Old frames may lie below the
++ * last ones: who was interrupted on the signal stack says so by its stack pointer. No symbols: no guest CPU is here.
++ */
++static void um_show_signals(struct um_hthread *ht)
++{
++	unsigned long from = (unsigned long)ht + 8192, top = (unsigned long)ht + UM_HT_SIZE, a;
++	int n = 0;
++
++	um_hprintf("um:  thread %d, last step %s, go %d running %d, signal stack %lx-%lx, most in use %u of %lu\n", ht->tid,
++		   ht->step ? ht->step : "-", ht->go, ht->running, from, top, ht->sig_most, top - from);
++	for (a = from; a + 8 + sizeof(struct ucontext) + sizeof(struct siginfo) <= top && n < 16; a += 8) {
++		struct ucontext *uc = (void *)(a + 8);
++		struct sigcontext *sc = &uc->uc_mcontext;
++		struct siginfo *si = (void *)(uc + 1);
++
++		if (*(unsigned long *)a != (unsigned long)um_sigreturn)
++			continue;
++		um_hprintf("um:   frame +%lx signal %d code %d ip %lx sp %lx%s cr2 %lx err %lx trap %ld bp %lx\n", a - from, si->si_signo,
++			   si->si_code, (unsigned long)sc->ip, (unsigned long)sc->sp, sc->sp > from && sc->sp <= top ? " (nested)" : "",
++			   (unsigned long)sc->cr2, (unsigned long)sc->err, (long)sc->trapno, (unsigned long)sc->bp);
++		n++;
++	}
++}
++
++static void um_show_end(struct um_hproc *hp)
++{
++	u64 now = os_nsecs(), tsc = __builtin_ia32_rdtsc(), mhz = max((tsc - um_tsc0) * 1000 / max(now - um_ns0, 1ULL), 1ULL);
++	int i;
++
++	um_hprintf("um: host process %d %s %d (code %d), %llu us old, users %d, threads %d, detached %d\n", hp->pid, um_how(hp),
++		   hp->end_status, hp->end_code, (tsc - hp->born) / mhz, atomic_read(&hp->users), atomic_read(&hp->nslots), hp->detached);
++	for (i = 0; i < UM_HP_SLOTS; i++)
++		if (hp->slot[i])
++			um_show_signals(hp->slot[i]);
 +}
 +
 +/*
@@ -2789,11 +2874,11 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		sp[6] = (unsigned long)um_lost_user;	/* um_resume(): six registers, then the address */
 +		v->handoff_sp = (unsigned long)sp;
 +	} else if (READ_ONCE(v->mode) != UM_IN_IDLE) {
-+		um_hprintf("um: host process %d %s %d from outside while it ran guest CPU %d in the kernel: the guest ends\n",
++		um_hprintf("um: host process %d %s %d while it ran guest CPU %d in the kernel: the guest ends\n",
 +			   hp->pid, um_how(hp), hp->end_status, v->cpu);
 +		um_end_guest(UM_EXIT_LOST);
 +	}
-+	um_hprintf("um: host process %d %s %d from outside, guest CPU %d goes on without it\n", hp->pid, um_how(hp), hp->end_status,
++	um_hprintf("um: host process %d %s %d, guest CPU %d goes on without it\n", hp->pid, um_how(hp), hp->end_status,
 +		   v->cpu);
 +	WRITE_ONCE(v->mode, UM_IN_KERNEL);
 +	if (!READ_ONCE(home->claim)) {
@@ -2821,9 +2906,15 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +static u64 um_end_at;		/* ns: the end comes then, whatever else happens */
 +static int um_reaper_runs;
 +
-+bool um_end_wanted(void)
++static bool um_end_wanted(void)
 +{
 +	return READ_ONCE(um_end_code) >= 0;
++}
++
++/* It is not only announced (um_end_soon()): somebody waits for it in um_end_guest() */
++bool um_end_now(void)
++{
++	return um_end_wanted() && READ_ONCE(um_end_at) == 1;
 +}
 +
 +/* The end comes in five seconds at the latest */
@@ -3005,7 +3096,16 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	struct um_hproc **p = &um_dead_list, *hp;
 +
 +	while ((hp = *p)) {
-+		if (atomic_read(&hp->users)) {
++		int users = atomic_read(&hp->users);
++
++		if (users && !(users == 1 && READ_ONCE(hp->loose))) {
++			p = &hp->next_dead;
++			continue;
++		}
++		/* who has taken the count to zero may still have to write to its thread (um_hp_detach()) */
++		if (!hp->unused)
++			hp->unused = os_nsecs();
++		if (os_nsecs() - hp->unused < NSEC_PER_SEC) {
 +			p = &hp->next_dead;
 +			continue;
 +		}
@@ -3022,6 +3122,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +
 +	hp->end_code = si[2];
 +	hp->end_status = si[6];
++	if (hp->end_code != 1 && hp->end_status != SIGKILL)
++		um_show_end(hp);
 +	smp_store_release(&hp->dead, true);
 +	smp_mb();
 +	reaper_lock();
@@ -3089,6 +3191,30 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	}
 +}
 +
++/*
++ * The CPU goes to ht, and the thread that was to wake it was ended before that: nobody else does. Whether the context was complete by
++ * then is not known. A thread that runs a CPU always says so by "go" or "running" (um_park_loop()).
++ */
++static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
++{
++	struct um_hthread *from;
++	struct um_hproc *hp;
++
++	if (READ_ONCE(ht->go) || READ_ONCE(ht->running))	/* nearly always; else its block is still that of the last hand-over */
++		return;
++	smp_rmb();
++	from = READ_ONCE(v->leaving);
++	hp = from ? READ_ONCE(from->hp) : NULL;
++	if (!hp || from == ht || !READ_ONCE(hp->dead))
++		return;
++	smp_rmb();
++	if (READ_ONCE(v->ht) != ht || READ_ONCE(v->leaving) != from || READ_ONCE(ht->go) || READ_ONCE(ht->running))
++		return;
++	um_hprintf("um: host process %d %s %d while guest CPU %d left it: the guest ends\n", hp->pid, um_how(hp),
++		   hp->end_status, v->cpu);
++	um_end_guest(UM_EXIT_LOST);
++}
++
 +void um_reaper_thread(void)
 +{
 +	int si[32], ret = um_wait_end(0, si, true);
@@ -3097,6 +3223,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +		um_hprintf("um: the host refuses waitid() (%d): this kernel cannot run here\n", ret);
 +		um_end_guest(1);
 +	}
++	um_tsc0 = __builtin_ia32_rdtsc();
++	um_ns0 = os_nsecs();
 +	WRITE_ONCE(um_reaper_runs, 1);
 +	for (;;) {
 +		u32 seq = READ_ONCE(um_reap_seq);
@@ -3120,6 +3248,8 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +			 */
 +			if (ht && READ_ONCE(ht->hp->dead) && (READ_ONCE(ht->go) == UM_GO_RUN || READ_ONCE(ht->running)))
 +				um_rescue(v);
++			else if (ht)
++				um_check_wake(v, ht);
 +		}
 +		um_reap_dead();
 +		if (!busy && !READ_ONCE(um_hp_limbo) && !um_end_wanted())
@@ -3256,6 +3386,7 @@ index 0000000000000000000000000000000000000000..ec7cbc98dfaa7cc5377fdadded01a85c
 +	seq_printf(m, "host mappings: kept %lu made %lu; resets in place %lu\n", um_nr_kept, um_nr_mapped, um_nr_reset);
 +	seq_printf(m, "processes: fork %lu zygote %lu recycled %lu exited %lu pool %d (empty %d); blocks: process %d thread %d; vmalloc generation %u\n",
 +		   um_nr_fork, um_nr_zyg, um_nr_recycled, um_nr_exited, um_nr_pool, um_nr_clean, um_nr_hp, um_nr_ht, um_vm_gen);
++	seq_printf(m, "signal stack: at most %u of %d bytes in use; %lu requests for one more thread\n", um_sig_most, UM_HT_SIZE - 8192, um_nr_usr2);
 +	for_each_online_cpu(cpu) {
 +		struct um_vcpu *v = &um_vcpus[cpu];
 +
@@ -3397,10 +3528,10 @@ index 0000000000000000000000000000000000000000..f70dd782d2d609437a565bdad3b54618
 +#endif
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a62892ecdbf904641acfce7b15b11b9d2cf4c59e
+index 0000000000000000000000000000000000000000..4660bb179413effb6445ab9f6cd5bbf90129b283
 --- /dev/null
 +++ b/arch/um/inproc/trap.c
-@@ -0,0 +1,651 @@
+@@ -0,0 +1,695 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host signals of CONFIG_UML_INPROC: the interrupts (SIGUSR1), the system calls that are not rewritten (SIGSYS), page
@@ -3902,6 +4033,17 @@ index 0000000000000000000000000000000000000000..a62892ecdbf904641acfce7b15b11b9d
 +	gp[HOST_SS] = 0x2b;
 +}
 +
++#define UM_KICKS	(1UL << (SIGUSR1 - 1) | 1UL << (SIGUSR2 - 1))
++
++/* The handler of a kick does not return with rt_sigreturn(), which would do this. One more can come at once, and returns. */
++static __always_inline void um_kicks_on(int sig)
++{
++	unsigned long none = 0;
++
++	if (sig == SIGUSR1)
++		hsys(__NR_rt_sigprocmask, 2 /* SIG_SETMASK */, &none, 0, 8, 0, 0);
++}
++
 +static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
 +{
 +	struct sigcontext *sc = &uc->uc_mcontext;
@@ -3910,15 +4052,35 @@ index 0000000000000000000000000000000000000000..a62892ecdbf904641acfce7b15b11b9d
 +	bool in_image = sc->ip >= UM_IMAGE_START && sc->ip < (unsigned long)_end && !um_is_stub(sc->ip);
 +	struct um_vcpu *v;
 +	struct um_kframe *f;
++	u32 used = (unsigned long)ht + UM_HT_SIZE - (unsigned long)uc;
 +
++	/* on a helper thread, which has no such stack, "ht" is no block */
++	if (used < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid) {
++		if (used > ht->sig_most)
++			ht->sig_most = used;
++		if (used > READ_ONCE(um_sig_most))
++			WRITE_ONCE(um_sig_most, used);
++	}
 +	if (sig == SIGUSR2) {
-+		if (unlikely(um_end_wanted()))		/* never returns in the first process */
++		if (unlikely(um_end_now()))		/* never returns in the first process */
 +			um_end_guest(UM_EXIT_LOST);
 +		um_spawn_thread();
 +		return;
 +	}
++	/*
++	 * A child of um_hp_fork() has the signal stack of its maker until um_thread_setup(), and would go on as the guest CPU of its maker.
++	 * It holds up kicks until then; a fault there is a fault of this kernel.
++	 */
++	if (in_image && sig != SIGUSR1 && unlikely(hsys3(__NR_gettid, 0, 0, 0) != ht->tid)) {
++		um_hprintf("um: signal %d in host process %ld before its thread is set up: ip %lx address %lx\n", sig,
++			   hsys3(__NR_getpid, 0, 0, 0), (unsigned long)sc->ip, (unsigned long)sc->cr2);
++		um_end_guest(UM_EXIT_LOST);
++	}
 +	if (!READ_ONCE(ht->running)) {
 +		if (sig == SIGUSR1)	/* for a guest CPU that has left this thread */
++			return;
++		/* um_child() reads its list, which can be in vmalloc memory */
++		if (sig == SIGSEGV && sc->trapno == 14 && um_vmalloc_fault(sc->cr2))
 +			return;
 +		um_hprintf("um: signal %d on an idle host thread: ip %lx address %lx\n", sig, (unsigned long)sc->ip, (unsigned long)sc->cr2);
 +		um_end_guest(UM_EXIT_LOST);
@@ -3969,6 +4131,7 @@ index 0000000000000000000000000000000000000000..a62892ecdbf904641acfce7b15b11b9d
 +			v->current_task->thread.trap.addr = (unsigned long)si->si_addr;
 +			fn = sig == SIGSEGV && sc->trapno == 14 ? um_user_fault : um_user_exception;
 +		}
++		um_kicks_on(sig);
 +		um_xrstor((void *)sc->fpstate);
 +		um_user_trap(fn);
 +	}
@@ -4009,6 +4172,7 @@ index 0000000000000000000000000000000000000000..a62892ecdbf904641acfce7b15b11b9d
 +	f->sig = sig;
 +	f->irq_on = v->irq_on;
 +	v->irq_on = 0;
++	um_kicks_on(sig);
 +	um_xrstor((void *)sc->fpstate);
 +	um_kernel_trap(sig == SIGUSR1 ? um_kernel_irq : um_kernel_fault, f);
 +}
@@ -4031,8 +4195,19 @@ index 0000000000000000000000000000000000000000..a62892ecdbf904641acfce7b15b11b9d
 +	unsigned long all = 0;
 +	int i;
 +
-+	for (i = 0; i < ARRAY_SIZE(sigs); i++)
++	for (i = 0; i < ARRAY_SIZE(sigs); i++) {
++		bool kick = sigs[i] == SIGUSR1 || sigs[i] == SIGUSR2;
++
++		/*
++		 * The host puts the frame of the next signal on the signal stack before the handler of the last one has run its first
++		 * instruction. When the host gives this machine little time, one kick after the other arrives in that state. Seven frames
++		 * with AVX-512 fill the stack, and then the host ends the process with SIGSEGV. So a kick holds up the others until its
++		 * handler returns, or until um_kicks_on(). Faults and system calls are never held up: the host would end the process.
++		 */
++		sa.flags = SA_SIGINFO | SA_ONSTACK | SA_RESTORER | (kick ? 0 : SA_NODEFER);
++		sa.mask = kick ? UM_KICKS : 0;
 +		hsys(__NR_rt_sigaction, sigs[i], &sa, 0, 8, 0, 0);
++	}
 +	/* children stay until um_reaper_thread() has read how they have ended: not SIG_IGN, which the guest can inherit */
 +	hsys(__NR_rt_sigaction, SIGCHLD, &dfl, 0, 8, 0, 0);
 +	hsys(__NR_rt_sigaction, SIGIO, &ign, 0, 8, 0, 0);

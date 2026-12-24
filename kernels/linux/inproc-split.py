@@ -98,7 +98,15 @@ program ends. In the middle of the kernel the guest ends, with the exit
 code 12. After a panic the code is 11. The blocks of a process go back only
 after its exit status is read and when no guest CPU points to them. The
 first process can be the init of a PID namespace: orphans are its children
-then, and SIGKILL from a child has no effect on it.""",
+then, and SIGKILL from a child has no effect on it.
+
+The host ends a process with SIGSEGV when a signal frame does not fit on
+the signal stack, or when a signal of a fault is blocked. A frame has the
+whole vector state, 3.2 KB with AVX-512, and a host that gives the machine
+little time puts one frame on the other before a handler runs. So SIGUSR1
+and SIGUSR2 hold up each other, and nothing blocks the signals of faults.
+/proc/inproc says how much of the signal stack was in use at most. The
+reaper shows the signal stacks of a process that such a signal has ended.""",
      ["arch/um/inproc/entry.S", "arch/um/inproc/host.c", "arch/um/inproc/hostcall.h", "arch/um/inproc/trap.c",
       "arch/um/inproc/fault.c", "arch/um/inproc/cpu.c", "arch/um/inproc/user.c", "arch/um/inproc/user.h",
       "arch/um/inproc/Makefile"]),
