@@ -9414,6 +9414,44 @@ against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
 operations of the first two were also slower in that run; this comparison does
 not isolate a regression.
 
+# T-170: uml-inproc: no state can be saved after the disk has grown
+
+**Source:** `vm/state/check.sh` with `uml-inproc` on Linux 7.4, run 51650348176, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+After the disk of a running machine has grown, `vm-state save` ends with `no guest
+runs with this map of changed parts`, until the next start of the machine.
+
+## Premise
+
+The line of `ubd.dirty=` names a host process. The kernel writes the line again when
+the disk grows (patch `0086`), with `os_getpid()`. In `uml-inproc` that is the
+host process of the program that wrote to `rescan`. Shown with `boot/grow.sh`: the
+line named process 3724 at boot and 3854 after the growth. When that program had
+ended, the process was gone. No released kernel has `0086`.
+
+## Approach
+
+1. Patch `inproc/0125`: the line names the process that made the map.
+2. `boot/grow.sh` compares the process and the place in both lines.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # growth
+vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one with --still 0
+```
+
+## Done
+
+2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it.
+
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
 
 **Source:** `check-config.sh` of Docker 29.10.2 and of k3s v1.37.4 against each `.config`, 2026-12-24

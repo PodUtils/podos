@@ -84,7 +84,7 @@ log="$dir/hugezap.log" rc=0
 "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=1G ncpus=4 \
 	initrd="$dir/hugezap.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=hugezap panic=-1 </dev/null >"$log" 2>&1 || rc=$?
 if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log" || grep -aq 'BUG:' "$log"; then
-	grep -a 'hugezap:\|BUG:\|not syncing' "$log" | head -n 12 | cut -c1-150 >&2
+	grep -a 'hugezap:\|BUG:\|not syncing' "$log" | sed -n 1,12p | cut -c1-150 >&2
 	fail "hugezap: exit $rc"
 fi
 echo "boot check $target: $(grep -a -m1 'hugezap:' "$log" | sed 's/.*hugezap:/hugezap:/')"
