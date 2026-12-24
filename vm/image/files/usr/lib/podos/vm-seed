@@ -96,7 +96,7 @@ authorities() {
 		for c in "$t"/part.*; do
 			[ -e "$c" ] || continue
 			n=$((n + 1))
-			if openssl x509 -in "$c" -noout -checkend 0 >/dev/null 2>&1 && openssl x509 -in "$c" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE'; then
+			if openssl x509 -in "$c" -noout -checkend 0 >/dev/null 2>&1 && [[ $(openssl x509 -in "$c" -noout -ext basicConstraints 2>/dev/null) == *CA:TRUE* ]]; then
 				openssl x509 -in "$c" -out "$t/podos-vm-seed-$(openssl x509 -in "$c" -noout -fingerprint -sha256 | tr -dc '0-9A-F' | tail -c 32).crt"
 			else
 				problem "ca/${f##*/}: certificate $n is no CA certificate that is valid now"
