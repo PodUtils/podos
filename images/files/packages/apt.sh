@@ -56,6 +56,7 @@ tool_broken() {
 # leaves. `guest install` repairs too.
 tool_repair() {
 	lock=0
+	# shellcheck disable=SC2034 # guest-packages reads faults
 	repair || ! grep -q 'dpkg frontend lock\|Could not get lock' "$log" || faults=''
 }
 configure() { run status cat dpkg --force-confold --force-confdef --configure -a; }
