@@ -9960,7 +9960,7 @@ kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'sigbus:'
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9989,6 +9989,13 @@ is. `check-inproc.sh` and `record.sh` do not run the check `sigbus` for this tar
 # "sigbus" in /checks of the static init, ncpus=1, 2 and 4: the guest lives
 kernels/linux/boot/check-inproc.sh uml-inproc linux /tmp/w zig | grep 'sigbus:'
 ```
+
+## Done
+
+2026-12-24. The kernel of `uml-inproc` on Linux 7.4 (run 51664967705) passes the same
+check with 1, 2 and 4 CPUs, twice in each boot, and `oddflags` beside it. The fault
+was in the kernels on Linux 7.3.7. `check-inproc.sh` runs `sigbus` with the 8
+processes now.
 
 # T-182: The check hostvdso fails at times where the host refuses personality()
 
