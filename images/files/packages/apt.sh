@@ -5,7 +5,25 @@
 export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true APT_LISTCHANGES_FRONTEND=none
 
 apt() { run status apt_progress apt-get -y -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 \
-	-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef "$@"; }
+	-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef \
+	-o DPkg::Pre-Install-Pkgs::="/usr/lib/podos/guest-packages room" "$@"; }
+# apt gives the files that it is about to unpack, before the first one. It looks at
+# the room for a download only, and dpkg would stop in the middle on a full disk.
+tool_room() {
+	need=0
+	while read -r f; do
+		[ -f "$f" ] || continue
+		size=$(dpkg-deb -f "$f" Installed-Size)
+		need=$((need + ${size:-0}))
+	done
+	[ "$need" -gt 0 ] || return 0
+	numbers=$(stat -f -c '%a %S' /)
+	free=$((${numbers% *} * (${numbers#* } / 1024)))
+	[ $((need + need / 20 + 1024)) -le "$free" ] || {
+		echo "No space left: the packages need $need KiB on the disk, and $free KiB are free." >&2
+		return 1
+	}
+}
 # KIND:PACKAGE:PERCENT:TEXT. The download is the first 40 of 100.
 apt_progress() {
 	while IFS=: read -r what name part _; do
@@ -54,15 +72,16 @@ repair() {
 tool_install() {
 	repair || return
 	apt --no-install-recommends install "$@" || {
-		[ "$(why)" != full ] || { fault install full 1; return; }
+		[ "$(why)" != full ] || { archives; fault install full 1; return; }
 		# The lists of the image can be older than the archive.
 		run status cat apt-get update || { fault update "$(why)" 1; return; }
 		apt --no-install-recommends install "$@" || fault install "$(why)" 1
 	}
-	# Not `apt-get clean`: it deletes the parsed lists too, and the next command of
-	# apt then takes 19 s in place of 3 s.
-	find /var/cache/apt/archives -type f ! -name lock -delete
+	archives
 }
+# Not `apt-get clean`: it deletes the parsed lists too, and the next command of
+# apt then takes 19 s in place of 3 s.
+archives() { find /var/cache/apt/archives -type f ! -name lock -delete; }
 tool_versions() { dpkg-query -W -f '${Package}=${Version} ' "$@" 2>/dev/null; }
 # Not purge: what the user has edited in /etc stays for the next install.
 # apt takes along each package that needs a removed one, also a program that the

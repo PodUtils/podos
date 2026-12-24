@@ -24,6 +24,7 @@ export default {
 		await m.mustOp("space 1048576");
 		const full = await say("install podman");
 		t.ok("install: a full disk has the code full", !full.ok && full.faults[0]?.code === "full", JSON.stringify(full).slice(0, 400));
+		t.ok("install: nothing is half installed after it", (await m.sh("dpkg --audit; dpkg-query -W -f '\${db:Status-Status}' podman 2>/dev/null")).out === "", (await m.sh("dpkg --audit; dpkg -l podman")).out.slice(0, 400));
 		await m.mustOp("space none");
 		const whole = await say("check");
 		t.ok("check: the packages are whole and the home can be written", whole.ok, JSON.stringify(whole).slice(0, 400));
