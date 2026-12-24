@@ -120,8 +120,9 @@ for (const c of checks) {
 }
 const count = (s) => report.checks.filter((c) => c.state === s).length;
 console.log(`\n${report.checks.length} checks: ${count("pass")} pass, ${count("limit")} with a known limit, ${count("fail")} fail`);
+if (!report.checks.length) console.error("run.mjs: no check ran: no part of the descriptor or of --parts is known");
 if (opt.json) writeFileSync(opt.json, `${JSON.stringify(report, null, 1)}\n`);
 if (ctx.shared) await ctx.shared.kill().catch(() => {});
 await host.close();
 rmSync(workdir, { recursive: true, force: true });
-process.exit(count("fail") ? 1 : 0);
+process.exit(count("fail") || !report.checks.length ? 1 : 0);

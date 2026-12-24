@@ -6,7 +6,7 @@ dest=${1:?usage: fixtures.sh DIRECTORY}
 mkdir -p "$dest/oci"
 while read -r name tag digest; do
 	ref=docker.io/library/$name
-	skopeo --override-arch arm64 copy --src-no-creds "docker://$ref@sha256:$digest" \
+	skopeo --override-arch arm64 copy --retry-times 5 --src-no-creds "docker://$ref@sha256:$digest" \
 		"docker-archive:$dest/oci/$name.new:$ref:$tag"
 	mv "$dest/oci/$name.new" "$dest/oci/$name.tar"
 done <<'IMAGES'
