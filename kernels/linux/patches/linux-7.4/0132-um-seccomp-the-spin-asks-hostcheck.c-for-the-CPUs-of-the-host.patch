@@ -1,0 +1,127 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: the spin asks hostcheck.c for the CPUs of the host
+
+The default of uml_spin= counted the CPUs of the affinity mask and of the CPU
+quota with code of its own. os_host_cpus() of hostcheck.c gives the same number,
+and knows cgroup v1 too. Only for the targets with the patches 0017 and 0033.
+
+Reproducer: kernels/linux/boot/hostrows.sh uml-smp IMAGE WORKDIR ZIG cpus-8-quota
+---
+
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 15d01f5..78bd4a0 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -620,85 +623,6 @@ void os_pair_restore(void)
+ 		syscall(__NR_sched_setaffinity, 0, pair_saved_n, pair_saved);
+ }
+ 
+-/* Read a small file into buf (NUL-terminated); the length, or -1 */
+-static int read_small(const char *path, char *buf, int size)
+-{
+-	int fd = open(path, O_RDONLY | O_CLOEXEC);
+-	int r;
+-
+-	if (fd < 0)
+-		return -1;
+-	r = read(fd, buf, size - 1);
+-	close(fd);
+-	if (r < 0)
+-		return -1;
+-	buf[r] = 0;
+-	return r;
+-}
+-
+-/*
+- * A cgroup v2 CPU quota caps the CPUs that the process may use: cpu.max
+- * ("QUOTA PERIOD", or "max PERIOD") of its cgroup and of each parent. The
+- * path is from the "0::" line of /proc/self/cgroup ("/" in a cgroup
+- * namespace, where the root of /sys/fs/cgroup is the cgroup of the process).
+- * The buffers are on the heap: this runs on a kernel stack.
+- */
+-#define CG_MAX 1024
+-static noinline long cpu_quota_cap(long cpus)
+-{
+-	static const char root[] = "/sys/fs/cgroup";
+-	char *cg, *path, *p, *e, val[64];
+-	size_t len;
+-
+-	cg = uml_kmalloc(2 * CG_MAX + sizeof(root) + 16, UM_GFP_KERNEL);
+-	if (!cg)
+-		return cpus;
+-	path = cg + CG_MAX;
+-	if (read_small("/proc/self/cgroup", cg, CG_MAX) <= 0)
+-		goto out;
+-	p = cg;
+-	while (strncmp(p, "0::", 3)) {
+-		p = strchr(p, '\n');
+-		if (!p++)
+-			goto out;
+-	}
+-	p += 3;
+-	e = strchr(p, '\n');
+-	if (e)
+-		*e = 0;
+-	len = strlen(p);
+-	if (*p != '/')
+-		goto out;
+-	memcpy(path, root, sizeof(root) - 1);
+-	memcpy(path + sizeof(root) - 1, p, len + 1);
+-	len += sizeof(root) - 1;
+-	while (path[len - 1] == '/')
+-		path[--len] = 0;
+-	for (;;) {
+-		memcpy(path + len, "/cpu.max", sizeof("/cpu.max"));
+-		if (read_small(path, val, sizeof(val)) > 0 && val[0] != 'm') {
+-			long quota = strtol(val, &e, 10);
+-			long period = *e == ' ' ? strtol(e + 1, NULL, 10) : 0;
+-
+-			if (quota > 0 && period > 0) {
+-				long q = (quota + period - 1) / period;
+-
+-				if (q < cpus)
+-					cpus = q;
+-			}
+-		}
+-		path[len] = 0;
+-		if (len <= sizeof(root) - 1)
+-			break;
+-		while (len > sizeof(root) - 1 && path[len] != '/')
+-			len--;
+-		path[len] = 0;
+-	}
+-out:
+-	kfree(cg);
+-	return cpus;
+-}
+-
+ /* Pin a host thread or process to one host CPU */
+ static void pair_pin(int pid, int cpu)
+ {
+@@ -875,25 +799,12 @@ int start_userspace(struct mm_id *mm_id)
+ 				pair_init();
+ 		}
+ 		if (uml_spin == ~0U) {
+-			long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+-			cpu_set_t allowed;
+-
+-			/*
+-			 * The CPUs this process may use (a container may give
+-			 * fewer). The raw system call: sched_getaffinity() is
+-			 * also a function of the UML kernel.
+-			 */
+-			if (syscall(__NR_sched_getaffinity, 0, sizeof(allowed),
+-				    &allowed) > 0)
+-				cpus = CPU_COUNT(&allowed);
+-			cpus = cpu_quota_cap(cpus);
+-
+ 			/*
+ 			 * Spin unless the host has fewer CPUs than UML: measured
+ 			 * on a 2-vCPU host, ncpus=2 with spinning beat both
+ 			 * ncpus=2 without it and ncpus=1 with it.
+ 			 */
+-			uml_spin = cpus >= uml_ncpus ? 1000 : 0;
++			uml_spin = os_host_cpus() >= uml_ncpus ? 1000 : 0;
+ 		}
+ 		proc_data->futex = FUTEX_IN_CHILD;
+ 		proc_data->seccomp_physmem = 1;
