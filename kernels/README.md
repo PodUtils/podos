@@ -909,6 +909,7 @@ fault of this kernel that lost memory or ended the machine:
 | `growmap` | a mapping of a file that grows and moves with `mremap()` leaves no page that counts as mapped (patch `inproc/0121`) |
 | `around` | a program that unmaps a page below and a page above the kernel in one call does not unmap the kernel (patch `inproc/0123`) |
 | `chunk` | a page of a program file that the kernel took over, and that was given back, is not mapped any more (patch `inproc/0123`) |
+| `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
