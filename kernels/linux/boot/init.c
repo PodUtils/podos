@@ -9,7 +9,7 @@
 // "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT) or
 // "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP
 // echo request: net.c) or "cpu MS" (a busy child gets at least half of MS
-// ms as user time: on UML, patch linux-7.3.7/0012), "bench MS" (print
+// ms as user time: on UML, patch linux-7.4/0012), "bench MS" (print
 // the cost of successful operations, no speed threshold) or "vdso" (the vDSO clocks
 // agree with the system call): bench.c, or "idle MS" (print a line and
 // sleep MS ms; check.sh lists the FDs of the UML stub processes then,
@@ -20,7 +20,8 @@
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
-// guest code has the fault address of the host: sigbus.c) or "thpsplit",
+// guest code has the fault address of the host: sigbus.c) or "nxjump",
+// "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
@@ -63,6 +64,9 @@ int bench_run(int ms);
 int vdso_check(void);
 int hostvdso_check(int strict);
 int sigbus_check(void);
+int nxjump_check(void);
+int pgtables_check(int n);
+int badexec_check(int ms);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -267,7 +271,9 @@ static int cpu_check(int ms)
 		volatile unsigned long n = 0;
 
 		do {
-			for (int i = 0; i < 100000; i++)
+			// Long against the system call below, which costs up to
+			// 100 us in ptrace mode and is system time.
+			for (int i = 0; i < 2000000; i++)
 				n++;
 			clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
 		} while (t.tv_sec * 1000L + t.tv_nsec / 1000000 < ms);
@@ -374,6 +380,12 @@ static int list_check(void)
 			ok = !hostvdso_check(ms);
 		else if (strncmp(line, "sigbus", 6) == 0)
 			ok = !sigbus_check();
+		else if (strncmp(line, "nxjump", 6) == 0)
+			ok = !nxjump_check();
+		else if (sscanf(line, "pgtables %d", &ms) == 1)
+			ok = !pgtables_check(ms);
+		else if (sscanf(line, "badexec %d", &ms) == 1)
+			ok = ms > 0 && !badexec_check(ms);
 		else if (strcmp(line, "fusemap\n") == 0)
 			ok = !fusemap_check();
 		else if (strncmp(line, "thpsplit", 8) == 0)

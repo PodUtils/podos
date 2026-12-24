@@ -26,9 +26,9 @@
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
 # "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode. No
-# stub may map the host [stack] or an anonymous page, and only with the
-# host clock (patches 0041 and 0042) may a stub map the host [vdso] and
-# [vvar] (umlstubs.sh).
+# stub may map more of the host than the list of host_maps_check
+# (umlstubs.sh) permits; six short boots check the same where the host
+# refuses personality() (patch 0054; not with UML_EXTRA).
 # For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
 # the check cuts the seccomp filter of the ptrace stub (patch 0026) out
 # of it and runs it in a host test program (stubfilter.c). For uml-smp
@@ -117,7 +117,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -151,7 +151,9 @@ uml*)
 	# stub only for the clock, and no other host page above TASK_SIZE.
 	# sigbus (T-080): a SIGBUS of guest code has the fault address of the
 	# host (patch 0043; sigbus.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
+	# nxjump.c).
+	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -271,7 +273,7 @@ if [ "$target" = pvm-host ]; then
 fi
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/init.cpio.gz"
 
-# stub_fds and uml_maps_check: the stub processes of a UML target.
+# stub_fds, uml_maps_check and noperso_boots: the stub processes of a UML target.
 . "$here/umlstubs.sh"
 . "$here/cover.sh"
 
@@ -341,7 +343,7 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && [ "$rc" = 124 ]; then
 	exit 1
 fi
 # A UML kernel reports its user-space mode in one fixed kernel-log line
-# (patch linux-7.3.7/0005); podvm reads it from /dev/kmsg.
+# (patch linux-7.4/0005); podvm reads it from /dev/kmsg.
 case "$target" in
 uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
 uml-smp | uml-smp-bbr3)
@@ -356,6 +358,16 @@ if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
 	exit 1
 fi
 [ -z "$mode_line" ] || echo "boot check $target: kernel log: $mode_line"
+# pgtables (nxjump.c) makes the kernel report each count below zero.
+if [ -n "$mode_line" ] && neg="$(grep -a 'vmstat_refresh: .* -[0-9]' "$dir/console.log")"; then
+	echo "boot check $target: fail: a count of the kernel is below zero: $(echo "$neg" | head -n 2 | tr '\n' ' ')" >&2
+	exit 1
+fi
+# The self test of patch 0051: a wrong fixup panics, no line means no test.
+if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
+	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
+	exit 1
+fi
 if [ "${target%%-*}" = uml ]; then
 	{
 		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
@@ -421,6 +433,7 @@ if [ "${target%%-*}" = uml ]; then
 		exit 1
 	fi
 	uml_maps_check
+	[ -n "${UML_EXTRA:-}" ] || noperso_boots 6
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
 	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
 	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in

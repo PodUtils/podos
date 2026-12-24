@@ -14,10 +14,10 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044` and `0046` to `0049` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.3.7 plus `linux/patches/linux-7.3.7/0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044` and `0046` to `0049` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
-| `uml-inproc` | Linux 7.3.7 plus the patches of `uml-smp` up to `0044`, `0049` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
-| `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.3.7/bbr3/`, each with an origin header; `0009` ported to the context of 7.3.7) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054` and `0057` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0055` and `0057` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
+| `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
@@ -233,7 +233,7 @@ User time: guest user code runs in a stub process, and the UML kernel of
 On these kernels `times()` and `getrusage()` give a user time of zero, and
 `openssl speed` divides by it and prints `inf` for each block size. Use
 `openssl speed -elapsed` (wall-clock time) there. Patch
-`linux-7.3.7/0012` counts a tick that comes while the kernel waits for the
+`linux-7.4/0012` counts a tick that comes while the kernel waits for the
 stub as user time, in both modes; with it `openssl speed` prints finite
 rates without `-elapsed`. Wall-clock measures, `date +%s%N`,
 `CLOCK_MONOTONIC` and `CLOCK_PROCESS_CPUTIME_ID` are correct on each
@@ -275,7 +275,7 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   (`MADV_NOHUGEPAGE`), so each page is a host mapping of its own in the
   stub. `check.sh` sets PAGES to the host `vm.max_map_count` plus 4096.
   The host refuses a mapping; the kernel must evict the host mappings of
-  the process and map the pages again (patches `linux-7.3.7/0027` and
+  the process and map the pages again (patches `linux-7.4/0027` and
   `0028`, each UML target). The check fails when the child does not end
   in 120 s (`UML_MAPLIMIT_S`) or ends on a signal. Without the patches the
   child gets `SIGSEGV` after about 65,520 writes; a release kernel of the
@@ -289,7 +289,7 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   e2fsprogs), writes 2,000 files, removes 1,000 and unmounts. Then
   `e2fsck -fn` of the host must find no fault (e2fsprogs reads the
   checksums of the kernel). The crc32c of the kernel is the SIMD code of
-  patch `linux-7.3.7/0032`. Without `mkfs.ext4` and `e2fsck` the check
+  patch `linux-7.4/0032`. Without `mkfs.ext4` and `e2fsck` the check
   skips.
 
 The guest of the check has 1 GiB (`mem=1G`): Linux turns THP off in a
@@ -299,7 +299,7 @@ guest with less than 512 MiB of RAM.
 `UML_EXTRA=vdso_hostclock=off` or `UML_EXTRA=uml_spin=0`.
 
 `uml-smp` and `uml-smp-bbr3` carry the seccomp-mode series of GitHub #36
-(patches `linux-7.3.7/0014` to `0023`, T-058): the IPI signal is masked
+(patches `linux-7.4/0014` to `0023`, T-058): the IPI signal is masked
 lazily, the stub keeps the physical memory FD, each side of the hand-off
 spins before it sleeps, destroyed stubs go to a pool of 8, an old PTE
 gives no host access, and the vDSO reads the host clock through the host
@@ -384,9 +384,9 @@ check of each UML target runs `hostvdso` (`linux/boot/hostvdso.c`):
 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` through the host function
 gives the guest CPU time and the stub lives; a bad pointer gives
 `SIGSEGV`. It also reads each page from 1 MiB below the host function to
-the stub: only the pages of the host vDSO may be readable. Each stub must
-map no `[stack]` and no page without a name; with the host clock each
-stub must map `[vdso]`. Measured on
+the stub, 64 MiB at most: only the pages of the host vDSO may be readable. Each mapping of
+each stub must be on the list of `host_maps_check` (`boot/umlstubs.sh`):
+the memory file, `[vsyscall]`, and with the host clock `[vdso]` and `[vvar]`. Measured on
 2026-12-09 on one host (4 vCPUs, host kernel 6.18, `tsc`): the
 `clock_gettime` of the `uml` bench costs 53 to 59 ns (the system call
 26.7 to 32.5 us), and 27.0 us with `vdso_hostclock=off`.
@@ -528,8 +528,9 @@ the MM on another UML CPU (SIGALRM) and waits for it, and waits for each
 other CPU that copies to or from a page of the MM, as a TLB shootdown of
 x86 does. Before it, a thread on another CPU wrote to pages that a THP
 collapse or a compaction had copied away (lost writes), up to one tick
-after the flush. They also carry `0038`: the futex operations of the
-kernel on a user word are atomic against guest code on another CPU.
+after the flush. The futex operations of the kernel on a user word are
+atomic against guest code on another CPU (Linux 7.4 has patch `0038` of
+`linux-7.3.7`).
 The `tlbsmp` check of the boot check (`boot/tlbsmp.c`) runs a writer
 thread on CPU 1 against THP collapses, compactions, forks, frees and
 `FUTEX_WAKE_OP` on CPU 0, and fails on a lost write or addition. Releases
@@ -552,6 +553,66 @@ the parts of `ubda` that the guest changed, for `vm-state` (`vm/STATE.md`).
 the guest waits for the disk of the host. Before it, a power loss of the host
 could lose what the guest believed to be safe. For a guest whose disk is thrown
 away, `ubd.flush=0` gives the old speed.
+
+`uml`, `uml-smp` and `uml-smp-bbr3` carry four patches for faults that
+were found in the move to Linux 7.4:
+
+* `0051` (GitHub #79): a kernel fault at an instruction with an exception
+  table entry goes on at its fixup. The entries of UML are loads that can
+  go over the end of the last mapped page (`load_unaligned_zeropad()`):
+  such a load got a panic, or the kernel took the same fault for ever. The
+  fix in the issue (read the entry as a relative one) is not sufficient,
+  because `segv()` can panic before it looks at the table, the new address
+  went to a copy of the registers that the host does not resume, and such
+  a load also needs its register filled. The kernel tests each kind of
+  fixup at boot and panics when one is wrong; the
+  boot check needs the line `UML exception table: self test passed`.
+* `0052`: `pgd_alloc()` counts the page that `pgd_free()` takes off. With
+  Linux 7.4 as it is, `PageTables` in `/proc/meminfo` goes to 0 (`pgtables`
+  of the boot check).
+* `0053`: a jump to a page without exec permission gives `SIGSEGV`. With
+  Linux 7.4 as it is, the process takes the same fault for ever (`nxjump`
+  of the boot check).
+* `0054`: the stub pages are at the end of the address space also on a host
+  that refuses `personality()` (the seccomp filter of a container, such as a
+  Google Colab runtime). Before it, about half of the boots there had no
+  vDSO clock and left the start stack of the stub mapped. Guest code could
+  write to that stack, and the host grew it outside of `mem=`, up to the
+  stack limit of the host for each stub. The boot check of each UML target
+  starts six short boots with `personality()` refused (`noperso_boots` in
+  `boot/umlstubs.sh`).
+
+`uml-smp` and `uml-smp-bbr3` carry `0055`: a stub that goes to the pool and
+never ran guest code (a failed `execve()`) loses its start stack too before
+the next process gets it (`badexec` in `noperso_boots`).
+
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: the stub moves its host
+vDSO above the guest addresses when the host put it lower. A host with a new
+kernel (seen: Linux 7.0) that refuses `personality()` does that for about
+half of the processes, and the clock of these processes was a system call.
+The kernel log says `UML: a stub moved its host vDSO above the guest
+addresses`, and the boot check requires that line on such a host.
+
+Linux 7.4 against 7.3.7, both with the podos series, measured on 2026-12-24
+on a Google Colab runtime (8 vCPUs, host kernel 6.6, no other work), the
+memory file on a tmpfs. Five boots of each kernel, in turns; the median and
+the range. The ranges overlap in each row but the clock: no loss is seen.
+
+| Per operation | `uml-smp`, `ncpus=1`: 7.3.7 | 7.4 | `uml-smp`, `ncpus=4`: 7.3.7 | 7.4 | `uml`: 7.3.7 | 7.4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| system call (`getppid`), us | 4.6 (4.1 to 4.7) | 3.7 (2.7 to 4.9) | 4.8 (4.3 to 4.9) | 4.7 (2.4 to 4.9) | 132 (131 to 142) | 143 (138 to 278) |
+| page fault, us | 8.9 (6.7 to 9.4) | 8.6 (7.6 to 9.3) | 8.9 (7.9 to 9.3) | 9.0 (8.0 to 9.3) | 295 (285 to 334) | 304 (296 to 675) |
+| `fork`+`wait`, ms | 0.22 (0.16 to 0.22) | 0.19 (0.19 to 0.20) | 0.40 (0.36 to 0.49) | 0.35 (0.32 to 0.37) | 5.2 (5.1 to 5.5) | 4.6 (4.4 to 9.8) |
+| `fork`+`exec`, ms | 0.34 (0.31 to 0.35) | 0.33 (0.30 to 0.35) | 0.62 (0.58 to 0.84) | 0.56 (0.51 to 0.65) | 8.0 (7.8 to 9.2) | 7.7 (7.5 to 16.5) |
+| pipe round trip, us | 37 (23 to 38) | 36 (24 to 38) | 66 (61 to 72) | 64 (63 to 70) | 581 (561 to 626) | 605 (579 to 1216) |
+| `ubd` random read of 4 KiB, us | 49 (43 to 52) | 52 (42 to 55) | 86 (76 to 95) | 84 (53 to 98) | 208 (197 to 329) | 235 (184 to 432) |
+| `vec0` (`bess`) echo of 64 bytes, us | 93 (66 to 96) | 85 (71 to 105) | 114 (106 to 224) | 120 (114 to 152) | 660 (611 to 684) | 664 (650 to 1126) |
+
+`clock_gettime` costs 0.06 us in each boot of `uml-smp` 7.4 (0.17 to 0.41 us
+in `uml`). With 7.3.7 it costs that, or as much as a system call, by the
+random addresses of the boot (`0054`). Writes of 128 KiB to `ubd` have two
+modes on both kernels, about 0.1 ms (`uml`: 0.3 ms) and 0.3 to 1.8 ms. The slow mode came more
+often with 7.4 (18 of 69 samples, 8 of 69 with 7.3.7); the cause is not known.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
@@ -576,7 +637,7 @@ page, and the kernel writes it to the swap device. The other targets do
 not carry it yet (T-081).
 
 Stop: a SIGTERM or SIGINT of the UML process asks the guest for an
-orderly power-off (patch `linux-7.3.7/0013`, T-059): the kernel runs the
+orderly power-off (patch `linux-7.4/0013`, T-059): the kernel runs the
 guest's `poweroff_cmd` (systemd shuts down in order), or, without one,
 syncs and powers off. If the power-off does not end in 30 s, UML kills
 its stubs and exits with code 1. A second signal of the same number ends
@@ -598,7 +659,7 @@ the guest to `COW`. The kernel makes `COW` (version 3) at the first boot:
   reads the bitmap one time and then uses its copy in memory. A sector
   with data in `COW` and a clear bit on disk reads correctly until the
   power-off, and from `BACKING` after it. ext4 then finds checksum errors.
-  Patch `linux-7.3.7/0047` (T-086) fixes the three paths that left bits
+  Patch `linux-7.4/0047` (T-086) fixes the three paths that left bits
   clear on disk: a request that the I/O thread did not take, a failed
   write, and the offset of a read segment (GitHub #45).
 * A `COW` is valid only against the same bytes of `BACKING`. The kernel
@@ -634,25 +695,23 @@ podos checks two transports of it:
 | Transport | Host end | Needs | Status |
 | --- | --- | --- | --- |
 | `bess` | a peer process on a Unix `SOCK_SEQPACKET` socket, one Ethernet frame per message | nothing of the host but a writable directory | supported; podvm's uml rung uses it |
-| `tap` | a tap interface of the host | `/dev/net/tun` and `CAP_NET_ADMIN` in the network namespace of the tap (root, or the root of a user namespace) | supported from patch `0010` |
+| `tap` | a tap interface of the host | `/dev/net/tun` and `CAP_NET_ADMIN` in the network namespace of the tap (root, or the root of a user namespace) | supported |
 
 The other transports (`raw`, `hybrid`, `gre`, `l2tpv3`) build, but podos
 does not check them. `gre` and `l2tpv3` take numeric addresses only:
 the static binary has no NSS (patch `0002`).
 
-Patch `linux-7.3.7/0010` repairs `tap` on `uml-smp` and `uml-smp-bbr3`.
-Without it the kernel of `podos-20261208-766fa28` and before panics
-when the guest sets a `tap` interface up (`Kernel mode fault at addr
-0x18` in `vector_net_open`): the tap transport has no vector queue, and
-the driver locks the queue. The `uml` target (one CPU) does not read the
-lock and does not panic. On these releases, use `bess`.
+Linux 7.4 has the fixes for `tap` on an SMP kernel, for the RX header
+checks and for the NAPI cleanup of the driver (patches `0010` and `0011`
+of `linux-7.3.7`). The kernel of `podos-20261208-766fa28` and before
+panics when the guest sets a `tap` interface up (`Kernel mode fault at
+addr 0x18` in `vector_net_open`): use `bess` there.
 
-Patch `linux-7.3.7/0011` takes the other mainline fixes of the driver:
-the RX header checks of `gre` and `l2tpv3`, a read barrier, the stop of
-the TX timer, and the NAPI cleanup. Without it the kernel panics in
-`napi_disable` when `vector_net_open` fails early, for example on a `gre`
-interface with `rx_key` and no `tx_key`; with it `ip link set vec0 up`
-gives an error.
+Patch `linux-7.4/0011` repairs what 7.4 leaves: after `ip link set vec0
+down` and `up` the TX coalesce timer stayed off, `vector_legacy_rx()`
+freed a packet with a bad header two times and read an IPv4 header of
+`gre` and `l2tpv3` as data, and `ethtool -S` on an interface that is down
+took a lock in freed memory.
 
 A `bess` peer that gives the guest a network: `slirp4netns` with
 `--target-type=bess` (a user-space TCP/IP stack with NAT, no root). It
@@ -738,7 +797,7 @@ release names it `TARGET-artifact.json` and lists its SHA-256 in
 | `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the CPU features, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
 
 A UML kernel prints one fixed line in the kernel log (patch
-`linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
+`linux-7.4/0005`), which the init of a guest reads from `/dev/kmsg`:
 `UML userspace mode: MODE, ncpus N`, with MODE `ptrace` or `seccomp`.
 Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
 `seccomp=on`, which is for trusted images only: inside a seccomp-mode
@@ -844,7 +903,7 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
-| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.3.7/0030`) |
+| `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.4/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |

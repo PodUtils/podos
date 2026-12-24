@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // A host test of the seccomp filter of the UML stub in seccomp mode
-// (patch linux-7.3.7/0039, T-068). check.sh cuts seccomp_filter_install()
+// (patch linux-7.4/0039, T-068). check.sh cuts seccomp_filter_install()
 // out of the patched stub_exe.c into ssf.inc; this program includes it.
 //
 //   stubfilter-seccomp

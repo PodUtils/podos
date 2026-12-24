@@ -16,7 +16,7 @@
 //   memory (half of the pages compressible, for zswap; half not, for the
 //   swap device), then reads each word back. The kernel must swap out
 //   (zswpout or pswpout goes up), and each word must stay, with no OOM
-//   kill in the cgroup (T-081, patch linux-7.3.7/0044).
+//   kill in the cgroup (T-081, patch linux-7.4/0044).
 //
 //   "forkburst N MS": N children live at once, each writes 64 pages,
 //   then all exit. The check prints the number of processes that have
