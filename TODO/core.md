@@ -7722,6 +7722,13 @@ The tests are `tns.c` and `tnstime.c` (review folder of the operator).
 ./tnstime 1000                                # prints "0 of 1000 rounds disagree"
 ```
 
+## Done
+
+2026-12-18, `ee8373f5` and before it `6c05c6b5`: patch 0008 of the series has
+the cure, and `vm-20261218-b15ffec` is the first release with it. The commands
+of Prove passed on the draft (`51931ac1`): `tns` 900 s on 8 CPUs and 600 s on
+2 CPUs with no hit, `tnstime` 0 of 1000.
+
 # T-101: vm.yml can take the image of an earlier run
 
 **Source:** The image jobs of run 50160031051, 2026-12-17: the Ubuntu
