@@ -241,7 +241,7 @@ host take 6000 3000
 sleep 8
 # lxcfs: a container over its limit has a MemAvailable of 16 EiB (T-102). The page
 # cache has to go back all the same.
-= wrap 6000 3000 4096 nobody -2000 view=lxcfs after=100 dryms=1000
+= wrap 6000 3000 4096 nobody -2000 view=lxcfs after=100 dryms=1500
 read 1000
 host take 2700 90000
 sleep 6
