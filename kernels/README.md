@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054` and `0057` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0055` and `0057` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057`, `0060`, `0062` to `0065` and `0070` to `0073` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0055`, `0057`, `0060` to `0071` and `0073` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -642,6 +642,55 @@ its stubs and exits with code 1. A second signal of the same number ends
 UML at once. SIGHUP is ignored. Releases before T-059 hang or panic on
 SIGTERM with SMP: stop them with SIGKILL or a `poweroff` in the guest.
 
+## Programs with threads, a gVisor host, devices of the host
+
+These parts are in `uml-smp` and `uml-smp-bbr3`. `uml` has those that ptrace
+mode can have: the lines with "both".
+
+| Word, or what | Default | Effect |
+| --- | --- | --- |
+| threads side by side (`0066`, `0067`) | on in seccomp mode | the threads of one guest program run at the same time, at most one for each UML CPU. `uml_threads=1`: one after the other. `uml_threads=N`: at most N |
+| a gVisor host (`0062`, `0073`), both | on | the kernel runs in a gVisor sandbox (systrap), in seccomp and in ptrace mode |
+| `hostdev=PATH[:NAME],...` (`0068`) | off | character devices of the host in the guest, such as a GPU. It needs `seccomp=on` |
+| `um_host_free=MB` (`0070`), both | off | free pages and page cache of the guest go back while the host has less than MB left |
+| the data of a trap (`0063`), both | on | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
+| `/proc/cpuinfo` (`0064`), both | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
+| the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
+| network devices (`0071`), both | none | no `dummy0`, `ifb0`, `ifb1`, `bond0`, `tunl0` and the like at boot. `dummy.numdummies=1`, `ifb.numifbs=2`, `bonding.max_bonds=1` and `fb_tunnels=initns` bring them back, and `ip link add` works |
+
+**Threads.** The stub process of a program gets one more host thread when a
+second guest thread has to wait for it. A host with a limit of processes
+(`pids.max`) counts each of them. When the host refuses one, the program goes on
+with those that it has, and the kernel asks again after a second.
+
+**gVisor.** `um_host_free=` is of no use there: `/proc/meminfo` of the sandbox
+shows the memory of another computer. A system call costs about 12 us in seccomp
+mode and 64 us in ptrace mode (runsc 20261221.0 on a GitHub runner).
+
+**`hostdev=`.** `ioctl()` and `mmap()` of the device run in the host process of
+the guest program, which has the memory of the program at the same addresses. So
+the pointers in the arguments are right as they are, and the driver sees one
+address space for each program. Read this before you use it:
+
+* It is not a boundary. Root in the guest can do with the device all that the
+  user of the kernel can do on the host.
+* Without the word no device is open, and the filter of the stub refuses the
+  calls that `hostdev=` needs.
+* The node in `/dev` has the permission bits of the host. When the guest has a
+  device of this name itself (`/dev/zero`, `/dev/fuse`), its own node stays: give
+  a NAME (`hostdev=/dev/fuse:host-fuse`).
+* An `ioctl()` that waits for something takes a CPU of the guest while it waits,
+  a signal does not interrupt it, and each change of the mappings of that program
+  waits for its end. A GPU has no such calls in normal work.
+* A file descriptor that an `ioctl()` makes stays in the host process. The guest
+  does not get it.
+* `read()` and `write()` of the device are not there, only `ioctl()`, `mmap()`
+  and `poll()`.
+* The host needs a limit of 1024 open files or more (`ulimit -Hn`).
+* `hostdev_trace` in `/sys/module/kernel/parameters/` prints each call.
+
+`vm/README.md` has the way to a GPU with the disk of podos.
+
 ## The COW file of a UML disk
 
 `ubd0=COW,BACKING` opens `BACKING` read-only and writes each change of
@@ -903,6 +952,8 @@ host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
 | `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.4/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
+| `uml-stub.config` | `uml`, `uml-smp`, `uml-smp-bbr3` | `UML_HOST_FREE` (`um_host_free=`) |
+| `uml-hostdev.config` | `uml-smp`, `uml-smp-bbr3` | `UML_HOSTDEV` (`hostdev=`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |
 | `bpf-ext.config` | each Linux target but `uml*` | sched_ext and BPF LSM (`bpf` in the default LSM list), with securityfs, kprobes and BPF events (no function tracer on `tcg-*`) |
