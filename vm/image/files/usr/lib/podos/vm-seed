@@ -204,7 +204,7 @@ ipaddress.IPv6Interface(sys.argv[1]); assert "/" in sys.argv[1]
 publish() {
 	local s=$run/rw
 	rw_dir "$s" || return 0 # "alive" says it
-	if tell "$s" starting; then found "$s"; fi
+	if tell "$s" starting && [ "${1:-}" != state ]; then found "$s"; fi
 	umount "$s"
 }
 found() {
@@ -222,6 +222,7 @@ boot() {
 	fi
 	: >"$run/seeded" # the condition of podos-vm-alive and podos-vm-tailnet
 	rm -f "$run/problems"
+	publish state # the first sign of life, before the slow steps
 	if [ -s "$s/version" ]; then
 		n=$(head -n 1 "$s/version")
 		[[ $n =~ ^[0-9]{1,6}$ ]] && [ "$n" -le "$VERSION" ] || problem "version: this image takes the seed up to version $VERSION, not '${n:0:20}': it ignores the files that it does not know"
@@ -341,7 +342,7 @@ more() {
 pause() { read -r -t "$1" -u "$quiet" _ || true; }
 
 alive() {
-	local s=/run/podos-vm-alive a l=() job="" told=""
+	local s=/run/podos-vm-alive a l=() job="" told="" here=""
 	exec {quiet}<> <(:)
 	rm -f "$run/look"
 	trap 'tell "$s" stopping "${l[@]:1}"; exit 0' TERM
@@ -354,11 +355,12 @@ alive() {
 		if ! rw_dir "$s"; then
 			[ -n "$told" ] || say "the host gets no rw/state: seed/rw: $why: $fix"
 			[ "$told" = "${l[0]:-starting}" ] || say "state=${l[*]:-starting}"
-			told=${l[0]:-starting}
+			told=${l[0]:-starting} here=""
 			pause 5
 			continue
 		fi
-		[ -z "$told" ] || { found "$s"; told=""; }
+		# Again: rw/ can come later than "boot", and a slow host can end "boot".
+		[ -n "$here" ] || { found "$s"; here=1 told=""; }
 		tell "$s" "${l[0]:-starting}" "${l[@]:1}"
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.

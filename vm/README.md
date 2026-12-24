@@ -144,8 +144,8 @@ life before ended, and, with `uml-inproc`, whether the host is short of memory.
   minutes. End it, read the console and start it again: a supervisor that waits
   for the first sign with no limit waits for ever. When the machine cannot use the
   seed, the console has a line `vm-seed: ` with the reason.
-* A machine hangs when `time=` is older than two minutes and port 22 does not
-  answer. One of the two alone can be a busy machine.
+* A machine hangs when `time=` is older than two minutes, or ten while
+  `state=starting`, and port 22 does not answer. One of the two alone can be a busy machine.
 * To power off: SIGTERM to the kernel process, or `systemctl poweroff` by SSH.
 * End what is left of the kernel program before the next start.
 
