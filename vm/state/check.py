@@ -23,10 +23,10 @@ MIB = 1 << 20
 
 # A program that looks like the kernel of a guest: a map of changed parts in its
 # memory (ubd.dirty=). It takes commands: "mark N", "again" (another start: a new
-# nonce), and "wait FIFO" (a thread that cannot be stopped, as one that waits for
-# the disk: the kernel does not stop a vfork() parent).
+# nonce), and "wait FIFO" (a process that cannot be stopped, as one that waits for
+# the disk: Linux does not stop the parent of a vfork()).
 GUEST = """
-import os, sys, threading
+import os, sys
 file, size, parts = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 memory, starts = os.memfd_create("memory"), 0
 def start():
@@ -47,7 +47,9 @@ for line in sys.stdin:
         start()
     elif word == "wait":
         act = [(os.POSIX_SPAWN_OPEN, 9, arg, os.O_RDONLY, 0)]
-        threading.Thread(target=os.posix_spawn, args=("/bin/true", ["true"], {}), kwargs={"file_actions": act}, daemon=True).start()
+        if os.fork() == 0:
+            os.posix_spawn("/bin/true", ["true"], {}, file_actions=act)
+            os._exit(0)
     print("ok", flush=True)
 """
 
@@ -93,7 +95,7 @@ def live(d, tool, image, run, digest):
         assert "read all" in run(*words)
         right("a save after another start")
 
-        # A thread that waits for the disk: the limit holds, and nothing is lost.
+        # A process that waits for the disk: the limit holds, and nothing is lost.
         os.mkfifo(fifo)
         write(7)
         tell(f"wait {fifo}")
@@ -125,7 +127,7 @@ def live(d, tool, image, run, digest):
         p.kill()
         p.wait()
     assert "no guest runs" in run(*words, want=1)
-    print("vm-state check: a guest that runs: the map, another start, --still with a thread that does not stop, a forged map")
+    print("vm-state check: a guest that runs: the map, another start, --still with a process that does not stop, a forged map")
 
 
 def main():
