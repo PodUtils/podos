@@ -105,7 +105,7 @@ container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
 | 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Patch `0034` does not use a `noexec` tmpfs (the kernel log says `/dev/shm is mounted noexec: not used`). With an older kernel, set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
 | 2 | `HOME` or `uml_dir=` is writable | `Failed to mkdir '/root/.uml/': Permission denied`, then `Kernel panic - not syncing: Segfault with no mm` | Set `HOME`, or pass `uml_dir=DIR` with a writable `DIR`. |
 | 3 | The working directory is enterable | `absolutize : Can't cd to '/root' - errno = 13`, then `Failed to open 'COW', errno = 22` | `ubd0=COW,BACKING` resolves `BACKING` against the working directory. Run the kernel from a directory that the process can enter, or give absolute paths. |
-| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. |
+| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 and later (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. `PATH` is below the `hostfs=` of the kernel command line. |
 | 5 | The kernel process calls `setsid()` | A supervisor that kills its session misses the kernel and its stubs, and the machine keeps running | Give the kernel `umid=NAME` and find its processes by that name, then stop them. |
 
 ### UML management console utilities
@@ -554,7 +554,6 @@ the guest waits for the disk of the host. Before it, a power loss of the host
 could lose what the guest believed to be safe. For a guest whose disk is thrown
 away, `ubd.flush=0` gives the old speed.
 
-<<<<<<< ours
 `uml`, `uml-smp` and `uml-smp-bbr3` carry four patches for faults that
 were found in the move to Linux 7.4:
 
@@ -580,7 +579,7 @@ were found in the move to Linux 7.4:
   vDSO clock and left the start stack of the stub mapped. Guest code could
   write to that stack, and the host grew it outside of `mem=`, up to the
   stack limit of the host for each stub.
-=======
+
 `0080` to `0086` are for each UML target:
 
 * `0080` and `0081` (T-140): an ext4 with the mount option `discard` sends each
@@ -607,8 +606,12 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `hostfs=DIR`: no mount and no path of the guest leaves `DIR`. The host opens
   each path below the directory of the mount with `openat2()`, or one name at a
   time where it has no `openat2()`. There, a mount takes no path with a link.
-  `DIR` itself can be a link. Without `hostfs=DIR`, root in the guest can mount
-  each directory that the user of the kernel can read.
+  `DIR` itself can be a link.
+* Without `hostfs=` the guest can mount no directory of the host, and the kernel
+  log says so. `hostfs=/` opens all that the user of the kernel can read. The
+  same holds for a root file system on hostfs: `hostfs=DIR root=none
+  rootfstype=hostfs rw init=/init` starts from `DIR`, and `rootflags=/SUB` takes
+  a directory in it.
 * `hostfs=DIR,links`: a link directly in `DIR` can lead a mount to another place
   of the host. It is for a host that refuses bind mounts. The user of the
   kernel must not be able to write to `DIR` itself: else the guest makes such a
@@ -617,7 +620,6 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   guest. `chown` there succeeds and changes nothing.
 * The attributes `user.*` of a file are those of the host. The guest does not
   see others, and cannot set them.
->>>>>>> theirs
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
