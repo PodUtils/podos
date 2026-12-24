@@ -11,7 +11,8 @@
 # firmware of the data archive boots: each system emulator runs with
 # bin/../share/qemu and no -L until the time limit, and a missing firmware
 # stops it at once. The user-mode emulator of the host runs the static
-# qemu-img. qemu-system-x86_64 boots a guest with host-loopback=off, =on
+# qemu-img and a program with many threads (thread-check.sh).
+# qemu-system-x86_64 boots a guest with host-loopback=off, =on
 # and with no option (loopback-check.sh, on amd64 hosts). Each copyleft
 # file of the link has its source asset in DIST/../source (linked.py).
 # Exit codes: 0 the assets pass, 1 a check failed, 64 usage.
@@ -93,6 +94,8 @@ if has "$user"; then
 	line=$("$work/bin/$user" "$work/bin/qemu-img" --version | head -1)
 	echo "$line" | grep -Eq "version $version_re([^0-9.]|\$)" || die "$user runs qemu-img with the output '$line'"
 	echo "check: $user runs qemu-img: $line"
+	tar -xJf "$dist/../source/qemu-$PKG_VERSION.tar.xz" -C "$work" "qemu-$PKG_VERSION/tests/tcg/multiarch"
+	sh "$here/thread-check.sh" "$work/bin/$user" "$work/qemu-$PKG_VERSION/tests/tcg/multiarch" || die "guest threads fail"
 fi
 
 # Run until the time limit: exit 124 is the pass.
