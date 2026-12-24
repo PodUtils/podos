@@ -384,9 +384,9 @@ check of each UML target runs `hostvdso` (`linux/boot/hostvdso.c`):
 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` through the host function
 gives the guest CPU time and the stub lives; a bad pointer gives
 `SIGSEGV`. It also reads each page from 1 MiB below the host function to
-the stub, 64 MiB at most: only the pages of the host vDSO may be readable. Each stub must
-map no `[stack]` and no page without a name; with the host clock each
-stub must map `[vdso]`. Measured on
+the stub, 64 MiB at most: only the pages of the host vDSO may be readable. Each mapping of
+each stub must be on the list of `host_maps_check` (`boot/umlstubs.sh`):
+the memory file, `[vsyscall]`, and with the host clock `[vdso]` and `[vvar]`. Measured on
 2026-12-09 on one host (4 vCPUs, host kernel 6.18, `tsc`): the
 `clock_gettime` of the `uml` bench costs 53 to 59 ns (the system call
 26.7 to 32.5 us), and 27.0 us with `vdso_hostclock=off`.
@@ -578,7 +578,30 @@ were found in the move to Linux 7.4:
   Google Colab runtime). Before it, about half of the boots there had no
   vDSO clock and left the start stack of the stub mapped. Guest code could
   write to that stack, and the host grew it outside of `mem=`, up to the
-  stack limit of the host for each stub.
+  stack limit of the host for each stub. The boot check of each UML target
+  starts six short boots with `personality()` refused (`noperso_boots` in
+  `boot/umlstubs.sh`).
+
+Linux 7.4 against 7.3.7, both with the podos series, measured on 2026-12-24
+on a Google Colab runtime (8 vCPUs, host kernel 6.6, no other work), the
+memory file on a tmpfs. Five boots of each kernel, in turns; the median and
+the range. The ranges overlap in each row but the clock: no loss is seen.
+
+| Per operation | `uml-smp`, `ncpus=1`: 7.3.7 | 7.4 | `uml-smp`, `ncpus=4`: 7.3.7 | 7.4 | `uml`: 7.3.7 | 7.4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| system call (`getppid`), us | 4.6 (4.1 to 4.7) | 3.7 (2.7 to 4.9) | 4.8 (4.3 to 4.9) | 4.7 (2.4 to 4.9) | 132 (131 to 142) | 143 (138 to 278) |
+| page fault, us | 8.9 (6.7 to 9.4) | 8.6 (7.6 to 9.3) | 8.9 (7.9 to 9.3) | 9.0 (8.0 to 9.3) | 295 (285 to 334) | 304 (296 to 675) |
+| `fork`+`wait`, ms | 0.22 (0.16 to 0.22) | 0.19 (0.19 to 0.20) | 0.40 (0.36 to 0.49) | 0.35 (0.32 to 0.37) | 5.2 (5.1 to 5.5) | 4.6 (4.4 to 9.8) |
+| `fork`+`exec`, ms | 0.34 (0.31 to 0.35) | 0.33 (0.30 to 0.35) | 0.62 (0.58 to 0.84) | 0.56 (0.51 to 0.65) | 8.0 (7.8 to 9.2) | 7.7 (7.5 to 16.5) |
+| pipe round trip, us | 37 (23 to 38) | 36 (24 to 38) | 66 (61 to 72) | 64 (63 to 70) | 581 (561 to 626) | 605 (579 to 1216) |
+| `ubd` random read of 4 KiB, us | 49 (43 to 52) | 52 (42 to 55) | 86 (76 to 95) | 84 (53 to 98) | 208 (197 to 329) | 235 (184 to 432) |
+| `vec0` (`bess`) echo of 64 bytes, us | 93 (66 to 96) | 85 (71 to 105) | 114 (106 to 224) | 120 (114 to 152) | 660 (611 to 684) | 664 (650 to 1126) |
+
+`clock_gettime` costs 0.06 us in each boot of `uml-smp` 7.4 (0.17 to 0.41 us
+in `uml`). With 7.3.7 it costs that, or as much as a system call, by the
+random addresses of the boot (`0054`). Writes of 128 KiB to `ubd` have two
+modes on both kernels, about 0.1 ms and 0.3 to 0.8 ms. The slow mode came more
+often with 7.4 (18 of 69 samples, 8 of 69 with 7.3.7); the cause is not known.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with

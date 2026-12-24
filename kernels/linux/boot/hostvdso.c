@@ -14,7 +14,7 @@
 //    host the seccomp filter of the stub would kill the stub.
 //  - a bad pointer to the host function gives the guest SIGSEGV.
 //  - STRICT 1: the pages from 1 MiB below the host function to the stub
-//    code page. Each readable page must lie within 64 KiB of the host
+//    code page, 64 MiB at most. Each readable page must lie within 64 KiB of the host
 //    function (the host [vvar] and [vdso]); a readable page elsewhere
 //    (the start stack of the stub) fails the check. A host [vvar] page
 //    with no backing gives SIGBUS: the guest must get it with si_addr in
@@ -121,8 +121,9 @@ static int child(int strict)
 	lo = (fn & ~4095UL) - (1UL << 20);
 	// A host that refuses personality() gives the vDSO a random address up
 	// to 16 GiB below the stub: 4 million faults take many minutes in
-	// ptrace mode. Read 64 MiB here; umlstubs.sh reads the whole map of
-	// each stub on the host and fails on each other host page.
+	// ptrace mode. Read 64 MiB here. host_maps_check of umlstubs.sh reads
+	// the whole map of each stub on the host, and fails on each mapping
+	// that is not on its list.
 	if (top - lo > (64UL << 20))
 		top = lo + (64UL << 20);
 	for (p = lo; p < top; p += 4096) {
