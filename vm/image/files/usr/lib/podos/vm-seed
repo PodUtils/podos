@@ -346,11 +346,15 @@ more() {
 	done
 }
 
+# motd: the notice at login, from the programs of /etc/update-motd.d. A login only
+# prints the file.
+motd() { run-parts --lsbsysinit /etc/update-motd.d 2>/dev/null | move /run/motd.dynamic; }
+
 # pause SECONDS: read from a pipe that nobody writes: a sleep without a process.
 pause() { read -r -t "$1" -u "$quiet" _ || true; }
 
 alive() {
-	local s=/run/podos-vm-alive a l=() job="" told="" here=""
+	local s=/run/podos-vm-alive a l=() job="" told="" here="" shown=0 f
 	exec {quiet}<> <(:)
 	rm -f "$run/look"
 	trap 'tell "$s" stopping "${l[@]:1}"; exit 0' TERM
@@ -358,6 +362,9 @@ alive() {
 	while :; do
 		if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then look & job=$!; fi
 		[ ! -s "$run/look" ] || mapfile -t l <"$run/look"
+		# The notice each minute, and when the host has changed a file of it.
+		for f in expires notice saved; do [ ! "$s/$f" -nt /run/motd.dynamic ] || shown=0; done
+		[ $((EPOCHSECONDS - shown)) -lt 60 ] || { motd; shown=$EPOCHSECONDS; }
 		# With no rw/ that takes a file, the console has the state, once for each
 		# change, and rw/ is taken when it is right later.
 		fix=$real
@@ -392,6 +399,7 @@ boot)
 	words
 	[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null
 	boot
+	motd
 	;;
 tailnet) tailnet ;;
 alive) alive ;;

@@ -245,7 +245,8 @@ names a file of words that must not occur either.
   a second, `docker stop` from 30 s to 5 to 10 s, and builds took the same time.
 * SSH, logind, D-Bus, tailscaled and the state for the host are in `login.slice`,
   with 10 times the share of the CPUs that `system.slice` with all containers has.
-  The notice at login starts one program, not fifteen ("A busy machine").
+  A login prints a finished notice and starts no program for it: `vm-seed` runs
+  `/etc/update-motd.d` once a minute ("A busy machine").
 
 ### A busy machine
 

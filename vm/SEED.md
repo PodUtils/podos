@@ -67,7 +67,7 @@ the life before.
 
 | File | Version | Who writes | What |
 | --- | --- | --- | --- |
-| `rw/expires`, `rw/notice` | 1 | host | as above, read at each login: the host can change them at any moment |
+| `rw/expires`, `rw/notice` | 1 | host | as above: the host can change them at any moment, and a login shows it at most 10 s later |
 | `rw/saved` | 1 | host | one line for the login: what the host saved last (`STATE.md`) |
 | `rw/ts-key` | 1 | host | a Tailscale key: the machine joins the tailnet, then deletes the file |
 | `rw/tailnet-ip` | 1 | machine | the address on the tailnet. Also when tailscaled gets it later, within 10 s |

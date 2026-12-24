@@ -130,6 +130,11 @@ g 'systemctl reset-failed bad'
 state state=running failed=
 if g 'test -r /proc/inproc_memory'; then state host_short=0; [ "$(fact host_free_mb)" -gt 0 ] || die "rw/state: host_free_mb"; fi
 pass "rw/state: running, degraded with the name of the unit, running"
+# The host changes the notice of the login.
+echo "the host says hello" >"$w/seed/rw/notice" && own "$w/seed/rw/notice" && t=$SECONDS
+until [ -n "$(g 'cat /run/motd.dynamic' | grep "the host says hello")" ]; do [ $((SECONDS - t)) -lt 30 ] || die "rw/notice does not come into the notice of the login"; sleep 0.5; done
+rm "$w/seed/rw/notice"
+pass "rw/notice: in the notice of the login after $((SECONDS - t)) s"
 # An address on the tailnet that comes after the machine has looked for it.
 [ ! -e "$w/seed/rw/tailnet-ip" ] || die "rw/tailnet-ip without a tailnet"
 g 'ip addr add 100.64.0.9/32 dev tailscale0'

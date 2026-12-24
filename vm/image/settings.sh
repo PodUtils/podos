@@ -22,6 +22,10 @@ install -d -m 700 /root/.ssh
 chmod 440 /etc/sudoers.d/90-agent
 chmod 600 /etc/netplan/50-podos-vm.yaml
 chmod 755 /etc/update-motd.d/55-podos-vm
+# Each login ran five programs for the notice, and waited for them. Now vm-seed
+# writes /run/motd.dynamic at boot and later, and a login only prints it.
+sed -i 's#pam_motd.so *motd=/run/motd.dynamic$#& noupdate#' /etc/pam.d/sshd /etc/pam.d/login
+[ "$(cat /etc/pam.d/sshd /etc/pam.d/login | grep -c 'motd=/run/motd.dynamic noupdate$')" = 2 ]
 install -d -m 755 /etc/podos-vm
 
 systemctl enable -q podos-vm-grow podos-vm-seed podos-vm-tailnet podos-vm-alive ssh.service systemd-networkd systemd-resolved \

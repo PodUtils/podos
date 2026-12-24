@@ -14,7 +14,7 @@ s=$(systemctl is-system-running)
 [ "$(hostname)" = vm-check ] && getent hosts vm-check >/dev/null && ok "name from the seed" || bad "name: $(hostname)"
 [ -s /run/../etc/machine-id ] && [ -s /etc/ssh/ssh_host_ed25519_key ] && ok "machine id and host keys of its own" || bad "machine id or host keys"
 [ "$(id -u agent)" = 1000 ] && ok "agent is uid 1000" || bad agent
-t "the notice at login" sh -c 'test -n "$(run-parts /etc/update-motd.d | grep "h [0-9]*m left")"'
+t "the notice at login" sh -c 'grep "h [0-9]*m left" /run/motd.dynamic && ! grep -E "pam_motd.so.*dynamic *\$" /etc/pam.d/sshd /etc/pam.d/login'
 t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -p MainPID --value tailscaled)/oom_score_adj"
 t "sshd outlives a full memory, its sessions do not" sh -c 'grep -qx -- -1000 "/proc/$(systemctl show -p MainPID --value ssh)/oom_score_adj" && grep -qx 0 /proc/self/oom_score_adj'
 t "the way in has a slice of its own, with 10 times the share" sh -c 'cd /sys/fs/cgroup && grep -qx 1000 login.slice/cpu.weight && grep -qx 1000 init.scope/cpu.weight && for u in ssh systemd-logind dbus tailscaled podos-vm-alive; do grep -q . "login.slice/$u.service/cgroup.procs" || { echo "$u"; exit 1; }; done'

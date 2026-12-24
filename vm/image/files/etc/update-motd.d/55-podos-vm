@@ -3,8 +3,8 @@
 # The notice at login: how long the machine has left, and what outlives it
 # (vm/SEED.md). Only the host knows this. It writes the files to rw/ of the seed
 # at any moment, or the machine has them in /etc/podos-vm.
-# Each login waits for this program, also "ssh HOST COMMAND", and beside a busy
-# machine each start of a program costs some 50 ms: it starts one, date.
+# vm-seed runs it each minute, and when the host has changed one of the files. A
+# login only prints the result, /run/motd.dynamic (vm/image/settings.sh).
 LC_ALL=C TZ=UTC PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 # fact NAME: $text gets the text of the host: 1000 bytes, no control character.
