@@ -165,17 +165,19 @@ jobs:
           mods="$w/root"; [ -d "$mods/lib/modules" ] || mods="$w/root/usr"
           bash -c 'work="$1"; . kernels/lib.sh; ensure_zig "$1/tools"' _ "$w"
           grep -m1 'model name' /proc/cpuinfo
-          nested() { # nested ACCEL LEVELS [TESTS]
-            echo "::group::$1, $2-level paging"
-            PVM_ACCEL="$1" PVM_LEVELS="$2" PVM_TESTS="${3:-}" kernels/linux/boot/pvm-nested.sh \
+          nested() { # nested ACCEL LEVELS [TESTS [GUEST-CPU]]
+            echo "::group::$1, $2-level paging, guest CPU ${4:-host}"
+            PVM_ACCEL="$1" PVM_LEVELS="$2" PVM_TESTS="${3:-}" PVM_GUEST_CPU="${4:-host}" kernels/linux/boot/pvm-nested.sh \
               dl/kernel-pvm-host/bzImage "$mods" dl/kernel-pvm-guest/bzImage "$w" "$w/tools/zig/zig"
             echo "::endgroup::"
           }
-          # A 4-level guest on a 5-level host is a case of its own (T-116).
+          # On a 5-level host a guest with 5 levels and one with 4 levels use
+          # other code (T-116).
           # Not each runner has la57: TCG has it always.
           nested kvm 4
           if grep -qw la57 /proc/cpuinfo; then nested kvm 5; else echo "this CPU has no la57: 5 levels under TCG only"; fi
           nested tcg 5 "boot idle"
+          nested tcg 5 "boot idle" host,la57=off
 
   release:
     needs: [linux, unkernel, lkl, pvm-nested]

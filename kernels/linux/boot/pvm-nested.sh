@@ -21,9 +21,10 @@
 # Variables: PVM_ACCEL (kvm, the default, or tcg), PVM_TESTS (the guests to
 # run, default all), PVM_LEVELS (4 or 5: the page table levels of the host; the
 # check fails when the host has others; default: those of the CPU), PVM_CPU (the
-# CPU of the host VM), PVM_APPEND (more words for the host kernel), BOOT_TIMEOUT
-# (seconds, default 900), GUEST_INIT (a directory of source files for the /init
-# of the guest; default: this directory).
+# CPU of the host VM), PVM_GUEST_CPU (the CPU of the guests, default host; with
+# la57=off a guest has 4 levels on each host), PVM_APPEND (more words for the
+# host kernel), BOOT_TIMEOUT (seconds, default 900), GUEST_INIT (a directory of
+# source files for the /init of the guest; default: this directory).
 # TCG has no PCID and no CPUID faulting: "stale", "recycle" and "cpuid" prove
 # nothing there. It has 5-level paging on each machine.
 # With KVM the host VM has no VMX and no SVM: kvm_pvm must do the work.
@@ -71,7 +72,7 @@ cp "$dir/guest.cpio.gz" "$dir/host/guest.cpio.gz"
 args() { # args NAME CPUS SERIAL INITRD APPEND [MORE...]: the QEMU command of a guest
 	local name="$1" cpus="$2" serial="$3" initrd="$4" append="$5"
 	shift 5
-	printf '%s\n' /qemu/bin/qemu -accel kvm -M q35 -cpu host -m 1G -smp "$cpus" -bios qboot.rom -nodefaults -no-reboot \
+	printf '%s\n' /qemu/bin/qemu -accel kvm -M q35 -cpu "${PVM_GUEST_CPU:-host}" -m 1G -smp "$cpus" -bios qboot.rom -nodefaults -no-reboot \
 		-display none -serial "$serial" -kernel /guest-image -initrd "$initrd" \
 		-append "console=ttyS0 panic=-1 $append" "$@" >"$dir/host/args/$name"
 }
