@@ -40,6 +40,11 @@ around it, and uml_dir is in none. The kernel does not start with a wrong
 share: a guest that runs without one could prepare the place where the next
 start finds it.
 
+A directory that does not exist is no fault: a drive can come later. Its share
+is empty, a mount of it gives ENOENT, and mconsole can add it. Its name stays
+taken, and the nearest directory of its path that exists must be in no other
+share.
+
 What mconsole adds and takes away also holds after a reboot of the guest,
 where this kernel starts itself again.
 
@@ -62,36 +67,36 @@ a time keeps its nanoseconds. A create that fails after the open of the host
 does not keep the descriptor, and no descriptor stays open over an exec.
 ---
  arch/um/include/shared/os.h |   5 +
- arch/um/os-Linux/main.c     |  35 ++
+ arch/um/os-Linux/main.c     |  41 ++
  arch/um/os-Linux/umid.c     |  54 +--
  fs/hostfs/Makefile          |   1 +
- fs/hostfs/hostfs.h          |  45 ++-
- fs/hostfs/hostfs_kern.c     | 608 +++++++++++++++++++++++---------
- fs/hostfs/hostfs_user.c     | 680 ++++++++++++++++++++++++++----------
- fs/hostfs/hostfs_user_exp.c |   5 +
- 8 files changed, 1032 insertions(+), 401 deletions(-)
+ fs/hostfs/hostfs.h          |  46 ++-
+ fs/hostfs/hostfs_kern.c     | 639 ++++++++++++++++++++++---------
+ fs/hostfs/hostfs_user.c     | 728 ++++++++++++++++++++++++++----------
+ fs/hostfs/hostfs_user_exp.c |   6 +
+ 8 files changed, 1119 insertions(+), 401 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 4d23b09..a5f6724 100644
+index 4d23b09..c3af7d5 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
 @@ -241,6 +241,11 @@ void os_fix_helper_thread_signals(void);
  extern int umid_file_name(char *name, char *buf, int len);
  extern int set_umid(char *name);
  extern char *get_umid(void);
-+extern int os_uml_dir(char *path, int size);
++extern int os_uml_dir(char *path, int size, int own);
 +
 +/* main.c */
 +extern int os_add_arg(const char *word);
-+extern void os_remove_arg(const char *start);
++extern void os_remove_arg(const char *name, int but_last);
  
  /* signal.c */
  extern void timer_set_signal_handler(void);
 diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
-index f920367..559bc03 100644
+index f920367..7c212f2 100644
 --- a/arch/um/os-Linux/main.c
 +++ b/arch/um/os-Linux/main.c
-@@ -121,6 +121,41 @@ static void __init setup_env_path(void)
+@@ -121,6 +121,47 @@ static void __init setup_env_path(void)
  
  static char **new_argv;
  
@@ -119,13 +124,19 @@ index f920367..559bc03 100644
 +	return 0;
 +}
 +
-+/* Take out each word that starts with this text. */
-+void os_remove_arg(const char *start)
++/*
++ * Take out the share with this name: hostfs.NAME=, or hostfs= for "". With
++ * but_last the last word stays, which is a new one for the same name.
++ */
++void os_remove_arg(const char *name, int but_last)
 +{
 +	char **from = new_argv + 1, **to = new_argv + 1;
++	char start[64];
++	int len;
 +
++	len = snprintf(start, sizeof(start), *name ? "hostfs.%s=" : "hostfs%s=", name);
 +	for (; *from; from++)
-+		if (strncmp(*from, start, strlen(start)))
++		if (strncmp(*from, start, len) || (but_last && !from[1]))
 +			*to++ = *from;
 +	*to = NULL;
 +}
@@ -134,7 +145,7 @@ index f920367..559bc03 100644
  {
  	int ret, i;
 diff --git a/arch/um/os-Linux/umid.c b/arch/um/os-Linux/umid.c
-index 6b488be..372a55c 100644
+index 6b488be..0cca70f 100644
 --- a/arch/um/os-Linux/umid.c
 +++ b/arch/um/os-Linux/umid.c
 @@ -72,51 +72,55 @@ err:
@@ -142,17 +153,17 @@ index 6b488be..372a55c 100644
  }
  
 +/*
-+ * The directory of this kernel, in uml_dir. It may not be there yet, and uml_dir
-+ * neither. The length of its path, or an error.
++ * The path of uml_dir, or with own that of the directory of this kernel in it.
++ * They may not be there yet. The length of the path, or an error.
 + */
-+int os_uml_dir(char *path, int size)
++int os_uml_dir(char *path, int size, int own)
 +{
-+	char *home = *uml_dir == '~' ? getenv("HOME") : "";
++	char *home = uml_dir && *uml_dir == '~' ? getenv("HOME") : "";
 +	int n;
 +
-+	if (!home)
++	if (!uml_dir || !home)
 +		return -ENOENT;
-+	n = snprintf(path, size, "%s%s%s", home, *uml_dir == '~' ? uml_dir + 1 : uml_dir, umid);
++	n = snprintf(path, size, "%s%s%s", home, *uml_dir == '~' ? uml_dir + 1 : uml_dir, own ? umid : "");
 +	return n < size ? n : -ENAMETOOLONG;
 +}
 +
@@ -231,10 +242,10 @@ index 16be592..69198f2 100644
  hostfs-builtin-$(CONFIG_HOSTFS) += hostfs_user.o hostfs_user_exp.o
  
 diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
-index aa02599..c43025a 100644
+index aa02599..569cd0a 100644
 --- a/fs/hostfs/hostfs.h
 +++ b/fs/hostfs/hostfs.h
-@@ -37,10 +37,21 @@ struct hostfs_stat {
+@@ -37,10 +37,22 @@ struct hostfs_stat {
  	} rdev, dev;
  };
  
@@ -244,6 +255,7 @@ index aa02599..c43025a 100644
 -extern void *open_dir(char *path, int *err_out);
 +extern int open_share(const char *path);
 +extern int dir_is_in(int dir, int top);
++extern int path_is_in(const char *path, int top);
 +extern int uml_dir_is_in(int top);
 +extern int dup_dir(int fd);
 +
@@ -260,7 +272,7 @@ index aa02599..c43025a 100644
  extern void seek_dir(void *stream, unsigned long long pos);
  extern char *read_dir(void *stream, unsigned long long *pos_out,
  		      unsigned long long *ino_out, int *len_out,
-@@ -53,19 +64,21 @@ extern int write_file(int fd, unsigned long long *offset, const char *buf,
+@@ -53,19 +65,21 @@ extern int write_file(int fd, unsigned long long *offset, const char *buf,
  		      int len);
  extern int lseek_file(int fd, long long offset, int whence);
  extern int fsync_file(int fd, int datasync);
@@ -274,7 +286,7 @@ index aa02599..c43025a 100644
 +extern int file_create(int root, char *path, int mode, int append,
 +		       int special);
 +extern int set_attr(int root, char *path, struct hostfs_iattr *attrs, int fd,
-+		    int special);
++		    int append, int special);
 +extern int make_symlink(int root, char *path, const char *to);
 +extern int unlink_file(int root, char *path);
 +extern int do_mkdir(int root, char *path, int mode);
@@ -295,7 +307,7 @@ index aa02599..c43025a 100644
  		     long long *files_out, long long *ffree_out,
  		     void *fsid_out, int fsid_size, long *namelen_out);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 97b55d1..f37ae62 100644
+index 97b55d1..880a05d 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -19,12 +19,31 @@
@@ -316,7 +328,7 @@ index 97b55d1..f37ae62 100644
 +struct hostfs_share {
 +	char name[32];
 +	char *path;
-+	int fd;
++	int fd;		/* -1: the host has no such directory (yet) */
 +	bool append;	/* a file only gets longer, and no name goes away */
 +	bool special;	/* device nodes and setuid files are permitted */
 +};
@@ -345,7 +357,7 @@ index 97b55d1..f37ae62 100644
  
  /*
   * All files of a hostfs belong to this user and group of the guest; chown
-@@ -72,62 +92,192 @@ static const struct inode_operations hostfs_iops;
+@@ -72,62 +92,210 @@ static const struct inode_operations hostfs_iops;
  static const struct inode_operations hostfs_dir_iops;
  static const struct inode_operations hostfs_link_iops;
  
@@ -415,35 +427,46 @@ index 97b55d1..f37ae62 100644
 +}
 +
 +/*
-+ * The directory of a share that is not open yet. NULL, or what is wrong.
-+ *
 + * What a guest may write to must not decide what another share is, now or at
 + * the next start. So no share is in another one, or around it, and the files of
-+ * this kernel are in none (uml_dir). A path has no symbolic link.
++ * this kernel are in none (uml_dir). For a directory that does not exist, the
++ * nearest one that does counts: a guest could make the rest of its path.
++ * NULL, or what is wrong.
 + */
++static char *share_check(struct hostfs_share *share)
++{
++	int i, err = 0;
++
++	for (i = 0; i < nr_shares && !err; i++) {
++		struct hostfs_share *other = &shares[i];
++
++		if (other == share || !strcmp(other->name, share->name))
++			continue;
++		if (other->fd >= 0)
++			err = share->fd < 0 ? path_is_in(share->path, other->fd) : dir_is_in(share->fd, other->fd);
++		if (!err && share->fd >= 0)
++			err = other->fd < 0 ? path_is_in(other->path, share->fd) : dir_is_in(other->fd, share->fd);
++	}
++	if (err)
++		return err < 0 ? "cannot compare it with the other shares" : "a share is in another one";
++	/* hostfs=/ shares everything on purpose, uml_dir too. */
++	if (share->fd >= 0 && strcmp(share->path, "/"))
++		err = uml_dir_is_in(share->fd);
++	if (err)
++		return err < 0 ? "cannot compare it with uml_dir, or the directory of this kernel there is a symbolic link" :
++				 "uml_dir is in this share, where the guest could change it";
++	return NULL;
++}
++
++/* Open the directory of a share. NULL, or what is wrong. */
 +static char *share_open(struct hostfs_share *share)
 +{
-+	int i, err;
-+
 +	share->fd = open_share(share->path);
++	if (share->fd >= 0)
++		return NULL;
 +	if (share->fd == -ELOOP || share->fd == -ENOTDIR)
 +		return "this is no directory, or its path has a symbolic link";
-+	if (share->fd < 0)
-+		return "cannot open the directory";
-+	for (i = 0; i < nr_shares; i++) {
-+		if (&shares[i] == share || shares[i].fd < 0)
-+			continue;
-+		err = dir_is_in(share->fd, shares[i].fd);
-+		if (!err)
-+			err = dir_is_in(shares[i].fd, share->fd);
-+		if (err)
-+			return err < 0 ? "cannot compare it with the other shares" : "a share is in another one";
-+	}
-+	/* hostfs=/ shares everything on purpose, uml_dir too. */
-+	err = strcmp(share->path, "/") ? uml_dir_is_in(share->fd) : 0;
-+	if (err)
-+		return err < 0 ? "cannot compare it with uml_dir" : "uml_dir is in this share, where the guest could change it";
-+	return NULL;
++	return share->fd == -ENOENT ? "the directory does not exist" : "cannot open the directory";
 +}
 +
 +#ifndef MODULE
@@ -518,6 +541,13 @@ index 97b55d1..f37ae62 100644
 +
 +	for (i = 0; i < nr_shares; i++) {
 +		error = share_open(&shares[i]);
++		/* A drive that is not there yet must not keep the machine from starting. */
++		if (error && shares[i].fd != -ENOENT)
++			share_fail(shares[i].name, error);
++		shares[i].fd = max(shares[i].fd, -1);
++	}
++	for (i = 0; i < nr_shares; i++) {
++		error = share_check(&shares[i]);
 +		if (error)
 +			share_fail(shares[i].name, error);
 +	}
@@ -578,7 +608,7 @@ index 97b55d1..f37ae62 100644
  }
  
  static char *dentry_name(struct dentry *dentry)
-@@ -155,48 +305,6 @@ static char *inode_name(struct inode *ino)
+@@ -155,48 +323,6 @@ static char *inode_name(struct inode *ino)
  	return name;
  }
  
@@ -627,7 +657,7 @@ index 97b55d1..f37ae62 100644
  static int hostfs_statfs(struct dentry *dentry, struct kstatfs *sf)
  {
  	/*
-@@ -204,19 +312,22 @@ static int hostfs_statfs(struct dentry *dentry, struct kstatfs *sf)
+@@ -204,19 +330,22 @@ static int hostfs_statfs(struct dentry *dentry, struct kstatfs *sf)
  	 * struct statfs still has 32-bit versions for most of these fields,
  	 * so we convert them here
  	 */
@@ -653,7 +683,7 @@ index 97b55d1..f37ae62 100644
  	if (err)
  		return err;
  	sf->f_blocks = f_blocks;
-@@ -261,18 +372,14 @@ static void hostfs_free_inode(struct inode *inode)
+@@ -261,18 +390,14 @@ static void hostfs_free_inode(struct inode *inode)
  
  static int hostfs_show_options(struct seq_file *seq, struct dentry *root)
  {
@@ -678,7 +708,7 @@ index 97b55d1..f37ae62 100644
  
  	return 0;
  }
-@@ -297,7 +404,7 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
+@@ -297,7 +422,7 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
  	name = dentry_name(file->f_path.dentry);
  	if (name == NULL)
  		return -ENOMEM;
@@ -687,7 +717,7 @@ index 97b55d1..f37ae62 100644
  	__putname(name);
  	if (dir == NULL)
  		return -error;
-@@ -337,7 +444,8 @@ retry:
+@@ -337,7 +462,8 @@ retry:
  	if (name == NULL)
  		return -ENOMEM;
  
@@ -697,7 +727,7 @@ index 97b55d1..f37ae62 100644
  	__putname(name);
  	if (fd < 0)
  		return fd;
-@@ -590,7 +698,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
+@@ -590,7 +716,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
  {
  	struct inode *inode;
  	struct hostfs_stat st;
@@ -706,7 +736,7 @@ index 97b55d1..f37ae62 100644
  
  	if (err)
  		return ERR_PTR(err);
-@@ -622,7 +730,8 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -622,7 +748,8 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
  	if (name == NULL)
  		return -ENOMEM;
  
@@ -716,7 +746,7 @@ index 97b55d1..f37ae62 100644
  	if (fd < 0) {
  		__putname(name);
  		return fd;
-@@ -630,11 +739,21 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -630,11 +757,21 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
  
  	inode = hostfs_iget(dir->i_sb, name);
  	__putname(name);
@@ -741,7 +771,7 @@ index 97b55d1..f37ae62 100644
  	d_instantiate(dentry, inode);
  	return 0;
  }
-@@ -670,7 +789,7 @@ static int hostfs_link(struct dentry *to, struct inode *ino,
+@@ -670,7 +807,7 @@ static int hostfs_link(struct dentry *to, struct inode *ino,
  		__putname(from_name);
  		return -ENOMEM;
  	}
@@ -750,7 +780,7 @@ index 97b55d1..f37ae62 100644
  	__putname(from_name);
  	__putname(to_name);
  	return err;
-@@ -681,13 +800,13 @@ static int hostfs_unlink(struct inode *ino, struct dentry *dentry)
+@@ -681,13 +818,13 @@ static int hostfs_unlink(struct inode *ino, struct dentry *dentry)
  	char *file;
  	int err;
  
@@ -766,7 +796,7 @@ index 97b55d1..f37ae62 100644
  	__putname(file);
  	return err;
  }
-@@ -700,7 +819,7 @@ static int hostfs_symlink(const struct mnt_idmap *idmap, struct inode *ino,
+@@ -700,7 +837,7 @@ static int hostfs_symlink(const struct mnt_idmap *idmap, struct inode *ino,
  
  	if ((file = dentry_name(dentry)) == NULL)
  		return -ENOMEM;
@@ -775,7 +805,7 @@ index 97b55d1..f37ae62 100644
  	__putname(file);
  	return err;
  }
-@@ -714,7 +833,7 @@ static struct dentry *hostfs_mkdir(const struct mnt_idmap *idmap, struct inode *
+@@ -714,7 +851,7 @@ static struct dentry *hostfs_mkdir(const struct mnt_idmap *idmap, struct inode *
  
  	if ((file = dentry_name(dentry)) == NULL)
  		return ERR_PTR(-ENOMEM);
@@ -784,7 +814,7 @@ index 97b55d1..f37ae62 100644
  	if (err) {
  		dentry = ERR_PTR(err);
  	} else {
-@@ -731,9 +850,12 @@ static int hostfs_rmdir(struct inode *ino, struct dentry *dentry)
+@@ -731,9 +868,12 @@ static int hostfs_rmdir(struct inode *ino, struct dentry *dentry)
  	char *file;
  	int err;
  
@@ -798,7 +828,7 @@ index 97b55d1..f37ae62 100644
  	__putname(file);
  	return err;
  }
-@@ -745,11 +867,19 @@ static int hostfs_mknod(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -745,11 +885,19 @@ static int hostfs_mknod(const struct mnt_idmap *idmap, struct inode *dir,
  	char *name;
  	int err;
  
@@ -819,7 +849,7 @@ index 97b55d1..f37ae62 100644
  	if (err) {
  		__putname(name);
  		return err;
-@@ -774,6 +904,8 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
+@@ -774,6 +922,8 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
  
  	if (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE))
  		return -EINVAL;
@@ -828,7 +858,7 @@ index 97b55d1..f37ae62 100644
  
  	old_name = dentry_name(old_dentry);
  	if (old_name == NULL)
-@@ -784,9 +916,9 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
+@@ -784,9 +934,9 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
  		return -ENOMEM;
  	}
  	if (!flags)
@@ -840,7 +870,7 @@ index 97b55d1..f37ae62 100644
  
  	__putname(old_name);
  	__putname(new_name);
-@@ -813,7 +945,7 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+@@ -813,7 +963,7 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
  	    S_ISFIFO(ino->i_mode) || S_ISSOCK(ino->i_mode))
  		err = 0;
  	else
@@ -849,28 +879,26 @@ index 97b55d1..f37ae62 100644
  	__putname(name);
  	if (!err)
  		err = generic_permission(&nop_mnt_idmap, ino, desired);
-@@ -834,8 +966,9 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -834,8 +984,6 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	if (err)
  		return err;
  
 -	if (append)
 -		attr->ia_valid &= ~ATTR_SIZE;
-+	if (HOSTFS_SB(inode->i_sb)->append && attr->ia_valid & ATTR_SIZE &&
-+	    attr->ia_size < i_size_read(inode))
-+		return -EPERM;
  	if (hostfs_owner >= 0)
  		attr->ia_valid &= ~(ATTR_UID | ATTR_GID);
  
-@@ -880,7 +1013,7 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -880,7 +1028,8 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	name = dentry_name(dentry);
  	if (name == NULL)
  		return -ENOMEM;
 -	err = set_attr(name, &attrs, fd);
-+	err = set_attr(host_root(inode->i_sb), name, &attrs, fd, HOSTFS_SB(inode->i_sb)->special);
++	err = set_attr(host_root(inode->i_sb), name, &attrs, fd,
++		       HOSTFS_SB(inode->i_sb)->append, HOSTFS_SB(inode->i_sb)->special);
  	__putname(name);
  	if (err)
  		return err;
-@@ -925,7 +1058,7 @@ static const char *hostfs_get_link(struct dentry *dentry,
+@@ -925,7 +1074,7 @@ static const char *hostfs_get_link(struct dentry *dentry,
  		char *path = dentry_name(dentry);
  		int err = -ENOMEM;
  		if (path) {
@@ -879,7 +907,7 @@ index 97b55d1..f37ae62 100644
  			if (err == PATH_MAX)
  				err = -E2BIG;
  			__putname(path);
-@@ -948,7 +1081,6 @@ static const struct inode_operations hostfs_link_iops = {
+@@ -948,7 +1097,6 @@ static const struct inode_operations hostfs_link_iops = {
  
  static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  {
@@ -887,7 +915,7 @@ index 97b55d1..f37ae62 100644
  	struct inode *root_inode;
  	int err;
  
-@@ -958,28 +1090,15 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+@@ -958,28 +1106,15 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  	sb->s_op = &hostfs_sbops;
  	sb->s_d_flags = DCACHE_DONTCACHE;
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
@@ -918,7 +946,7 @@ index 97b55d1..f37ae62 100644
  	sb->s_root = d_make_root(root_inode);
  	if (sb->s_root == NULL)
  		return -ENOMEM;
-@@ -996,11 +1115,28 @@ static const struct fs_parameter_spec hostfs_param_specs[] = {
+@@ -996,11 +1131,28 @@ static const struct fs_parameter_spec hostfs_param_specs[] = {
  	{}
  };
  
@@ -948,7 +976,7 @@ index 97b55d1..f37ae62 100644
  	int opt;
  
  	opt = fs_parse(fc, hostfs_param_specs, param, &result);
-@@ -1009,16 +1145,7 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
+@@ -1009,16 +1161,7 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
  
  	switch (opt) {
  	case Opt_hostfs:
@@ -966,7 +994,7 @@ index 97b55d1..f37ae62 100644
  	}
  
  	return 0;
-@@ -1026,35 +1153,96 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
+@@ -1026,35 +1169,101 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
  
  static int hostfs_parse_monolithic(struct fs_context *fc, void *data)
  {
@@ -1023,7 +1051,7 @@ index 97b55d1..f37ae62 100644
 +	mutex_lock(&shares_lock);
 +	share = share_of(&path);
 +	if (share) {
-+		err = dup_dir(share->fd);
++		err = share->fd < 0 ? -ENOENT : dup_dir(share->fd);
 +		fsi->append = share->append;
 +		fsi->special = share->special;
 +	}
@@ -1034,6 +1062,11 @@ index 97b55d1..f37ae62 100644
 +	if (!share) {
 +		errorf(fc, "hostfs: the host shares no %s", *fsi->source ? fsi->source : "/");
 +		return -EPERM;
++	}
++	if (err == -ENOENT) {
++		pr_warn_ratelimited("hostfs: a mount of %s: the host has no directory for this share\n", fsi->source);
++		if (fc->log.log)
++			errorf(fc, "hostfs: the host has no directory for the share of %s", fsi->source);
 +	}
 +	if (err < 0)
 +		return err;
@@ -1081,7 +1114,7 @@ index 97b55d1..f37ae62 100644
  }
  
  static const struct fs_context_operations hostfs_context_ops = {
-@@ -1072,8 +1260,8 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1072,8 +1281,8 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  	if (!fsi)
  		return -ENOMEM;
  
@@ -1092,7 +1125,7 @@ index 97b55d1..f37ae62 100644
  		kfree(fsi);
  		return -ENOMEM;
  	}
-@@ -1085,7 +1273,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1085,7 +1294,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  static void hostfs_kill_sb(struct super_block *s)
  {
  	kill_anon_super(s);
@@ -1101,14 +1134,14 @@ index 97b55d1..f37ae62 100644
  }
  
  static struct file_system_type hostfs_type = {
-@@ -1097,8 +1285,92 @@ static struct file_system_type hostfs_type = {
+@@ -1097,8 +1306,102 @@ static struct file_system_type hostfs_type = {
  };
  MODULE_ALIAS_FS("hostfs");
  
 +/* config hostfs.NAME=DIR[,FLAGS]: one more share for a guest that runs */
 +static int hostfs_mc_config(char *line, char **error)
 +{
-+	struct hostfs_share share;
++	struct hostfs_share share, *old;
 +	char *word, *wrong;
 +
 +	word = kasprintf(GFP_KERNEL, "hostfs.%s", line);
@@ -1121,20 +1154,26 @@ index 97b55d1..f37ae62 100644
 +	if (wrong)
 +		goto out;
 +	mutex_lock(&shares_lock);
-+	if (share_find(share.name, strlen(share.name)))
++	/* One that had no directory at the start can come now. */
++	old = share_find(share.name, strlen(share.name));
++	if (old && old->fd >= 0)
 +		wrong = "this share is there already";
-+	else if (nr_shares == HOSTFS_SHARES)
++	else if (!old && nr_shares == HOSTFS_SHARES)
 +		wrong = "there are too many shares";
 +	else if (*share.path != '/')
 +		wrong = "the directory needs its full path";
 +	else
-+		wrong = share_open(&share);
++		wrong = share_open(&share) ?: share_check(&share);
 +	/* A reboot of this kernel starts with it. */
 +	if (!wrong && os_add_arg(word))
 +		wrong = "no memory";
 +	if (!wrong) {
++		if (old)
++			os_remove_arg(share.name, 1);
 +		share.path = NULL;	/* it is not used again */
-+		shares[nr_shares++] = share;
++		if (!old)
++			old = &shares[nr_shares++];
++		*old = share;
 +	} else if (share.fd >= 0) {
 +		close_file(&share.fd);
 +	}
@@ -1168,12 +1207,10 @@ index 97b55d1..f37ae62 100644
 + */
 +static int hostfs_mc_remove(int n, char **error)
 +{
-+	char word[sizeof("hostfs.=") + sizeof(shares[n].name)];
-+
 +	mutex_lock(&shares_lock);
-+	snprintf(word, sizeof(word), "hostfs.%s=", shares[n].name);
-+	os_remove_arg(word);
-+	close_file(&shares[n].fd);
++	os_remove_arg(shares[n].name, 0);
++	if (shares[n].fd >= 0)
++		close_file(&shares[n].fd);
 +	shares[n] = shares[--nr_shares];
 +	mutex_unlock(&shares_lock);
 +	return 0;
@@ -1190,15 +1227,21 @@ index 97b55d1..f37ae62 100644
 +
  static int __init init_hostfs(void)
  {
++	int i;
++
++	for (i = 0; i < nr_shares; i++)
++		if (shares[i].fd < 0)
++			pr_warn("hostfs%s%s: the directory does not exist: nothing can be mounted from this share\n",
++				*shares[i].name ? "." : "", shares[i].name);
 +	mconsole_register_dev(&hostfs_mc);
  	hostfs_inode_cache = KMEM_CACHE(hostfs_inode_info, 0);
  	if (!hostfs_inode_cache)
  		return -ENOMEM;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index 3bcd9f3..7f64cad 100644
+index 3bcd9f3..6745cc6 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
-@@ -15,8 +15,281 @@
+@@ -15,8 +15,308 @@
  #include <sys/types.h>
  #include <sys/vfs.h>
  #include <sys/syscall.h>
@@ -1434,17 +1477,11 @@ index 3bcd9f3..7f64cad 100644
 +	return ret;
 +}
 +
-+/*
-+ * The directory of this kernel in uml_dir, or the last one of its path that is
-+ * there already
-+ */
-+int uml_dir_is_in(int top)
++/* The same for a path, of which the last directory that exists counts */
++static int nearest_is_in(char *path, int top)
 +{
-+	char path[PATH_MAX];
-+	int fd, ret, len = os_uml_dir(path, sizeof(path));
++	int fd, ret, len = strlen(path);
 +
-+	if (len < 0)
-+		return len;
 +	for (;;) {
 +		fd = open(len ? path : ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
 +		if (fd >= 0 || errno != ENOENT || !len)
@@ -1460,6 +1497,39 @@ index 3bcd9f3..7f64cad 100644
 +	ret = dir_is_in(fd, top);
 +	close(fd);
 +	return ret;
++}
++
++int path_is_in(const char *path, int top)
++{
++	char copy[PATH_MAX];
++	int n = snprintf(copy, sizeof(copy), "%s", path);
++
++	return n < sizeof(copy) ? nearest_is_in(copy, top) : -ENAMETOOLONG;
++}
++
++/*
++ * uml_dir, and the directory of this kernel in it. The kernel removes the files
++ * of the latter, so that one is no symbolic link.
++ */
++int uml_dir_is_in(int top)
++{
++	char path[PATH_MAX];
++	struct stat64 st;
++	int own, err;
++
++	for (own = 0; own < 2; own++) {
++		err = os_uml_dir(path, sizeof(path), own);
++		if (err == -ENOENT)
++			return 0;	/* no uml_dir= and no HOME: it has none */
++		if (err < 0)
++			return err;
++		if (own && !lstat64(path, &st) && S_ISLNK(st.st_mode))
++			return -ELOOP;
++		err = nearest_is_in(path, top);
++		if (err)
++			return err;
++	}
++	return 0;
 +}
 +
 +int dup_dir(int fd)
@@ -1481,7 +1551,7 @@ index 3bcd9f3..7f64cad 100644
  
  static void statx_to_hostfs(const struct statx *buf, struct hostfs_stat *p)
  {
-@@ -46,26 +319,25 @@ static void statx_to_hostfs(const struct statx *buf, struct hostfs_stat *p)
+@@ -46,26 +346,25 @@ static void statx_to_hostfs(const struct statx *buf, struct hostfs_stat *p)
  	p->dev.min = buf->stx_dev_minor;
  }
  
@@ -1521,7 +1591,7 @@ index 3bcd9f3..7f64cad 100644
  
  	if (r)
  		mode = R_OK;
-@@ -73,37 +345,49 @@ int access_file(char *path, int r, int w, int x)
+@@ -73,37 +372,49 @@ int access_file(char *path, int r, int w, int x)
  		mode |= W_OK;
  	if (x)
  		mode |= X_OK;
@@ -1586,7 +1656,7 @@ index 3bcd9f3..7f64cad 100644
  
  	return dir;
  }
-@@ -179,7 +463,7 @@ int fsync_file(int fd, int datasync)
+@@ -179,7 +490,7 @@ int fsync_file(int fd, int datasync)
  
  int replace_file(int oldfd, int fd)
  {
@@ -1595,7 +1665,7 @@ index 3bcd9f3..7f64cad 100644
  }
  
  void close_file(void *stream)
-@@ -192,219 +476,231 @@ void close_dir(void *stream)
+@@ -192,219 +503,252 @@ void close_dir(void *stream)
  	closedir(stream);
  }
  
@@ -1658,12 +1728,13 @@ index 3bcd9f3..7f64cad 100644
  }
  
 -int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
-+static int truncate_file(int root, char *path, unsigned long long size, int special)
++/* With append a file only gets longer, whatever size the guest believes it has. */
++static int set_size(int fd, unsigned long long size, int append)
  {
 -	struct hostfs_stat st;
 -	struct timeval times[2];
 -	int err, ma;
-+	int fd = open_file_or_dir(root, path, O_WRONLY, special);
++	struct stat64 st;
  
 -	if (attrs->ia_valid & HOSTFS_ATTR_MODE) {
 -		if (fd >= 0) {
@@ -1697,7 +1768,16 @@ index 3bcd9f3..7f64cad 100644
 -			return -errno;
 -		}
 -	}
-+	return fd < 0 ? fd : done(-1, fd, ftruncate64(fd, size));
++	if (!append)
++		return ftruncate64(fd, size) ? -errno : 0;
++	if (fstat64(fd, &st) < 0)
++		return -errno;
++	if (size < st.st_size)
++		return -EPERM;
++	/* Never ftruncate(): somebody can write at this moment. */
++	if (size > st.st_size && fallocate64(fd, 0, st.st_size, size - st.st_size))
++		return -errno;
++	return 0;
 +}
  
 -	/*
@@ -1709,6 +1789,17 @@ index 3bcd9f3..7f64cad 100644
 -	if (attrs->ia_valid & ma) {
 -		err = stat_file(file, &st, fd);
 -		if (err != 0)
++static int truncate_file(int root, char *path, unsigned long long size, int append, int special)
++{
++	int fd = open_file_or_dir(root, path, O_WRONLY, special);
++
++	int err = fd < 0 ? fd : set_size(fd, size, append);
++
++	if (fd >= 0)
++		close(fd);
++	return err;
++}
++
 +static struct timespec new_time(int valid, int set, const struct hostfs_timespec *t)
 +{
 +	struct timespec ts = { .tv_nsec = valid ? UTIME_NOW : UTIME_OMIT };
@@ -1720,7 +1811,7 @@ index 3bcd9f3..7f64cad 100644
 +	return ts;
 +}
 +
-+int set_attr(int root, char *path, struct hostfs_iattr *attrs, int fd, int special)
++int set_attr(int root, char *path, struct hostfs_iattr *attrs, int fd, int append, int special)
 +{
 +	unsigned int valid = attrs->ia_valid;
 +	uid_t uid = valid & HOSTFS_ATTR_UID ? attrs->ia_uid : -1;
@@ -1762,9 +1853,9 @@ index 3bcd9f3..7f64cad 100644
  	}
 +	if (valid & HOSTFS_ATTR_SIZE) {
 +		if (fd < 0)
-+			err = truncate_file(root, path, attrs->ia_size, special);
++			err = truncate_file(root, path, attrs->ia_size, append, special);
 +		else
-+			err = ftruncate64(fd, attrs->ia_size) ? -errno : 0;
++			err = set_size(fd, attrs->ia_size, append);
 +		if (err)
 +			return err;
 +	}
@@ -1989,16 +2080,17 @@ index 3bcd9f3..7f64cad 100644
  	*bsize_out = buf.f_bsize;
  	*blocks_out = buf.f_blocks;
 diff --git a/fs/hostfs/hostfs_user_exp.c b/fs/hostfs/hostfs_user_exp.c
-index 250c91c..f9dd19a 100644
+index 250c91c..64c11ec 100644
 --- a/fs/hostfs/hostfs_user_exp.c
 +++ b/fs/hostfs/hostfs_user_exp.c
-@@ -1,6 +1,11 @@
+@@ -1,6 +1,12 @@
  #include <linux/module.h>
  #include "hostfs.h"
  
 +EXPORT_SYMBOL_GPL(open_share);
 +EXPORT_SYMBOL_GPL(dup_dir);
 +EXPORT_SYMBOL_GPL(dir_is_in);
++EXPORT_SYMBOL_GPL(path_is_in);
 +EXPORT_SYMBOL_GPL(uml_dir_is_in);
 +EXPORT_SYMBOL_GPL(check_dir);
  EXPORT_SYMBOL_GPL(stat_file);

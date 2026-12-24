@@ -650,11 +650,17 @@ directory of the host. `KERNEL --help` of a kernel that has it names
 | `hostfs=/` | the whole host, on purpose. It is then the only share |
 | none | nothing, and the kernel log says so |
 
-* `DIR` is a directory that exists, and its path has no symbolic link. No share
-  is in another one or around it. The directory of the kernel (`uml_dir`, by
-  default `~/.uml`) is in none. Else the kernel does not start, says why, and
-  exits with 1: what a guest can write to must not decide what a share is at the
-  next start.
+* The path of `DIR` has no symbolic link. No share is in another one or around it.
+  The directory of the kernel (`uml_dir`, by default `~/.uml`) is in none. The
+  kernel does not start when one of these rules is broken, when a flag is
+  unknown, or when `DIR` is a file or cannot be opened. It says why and exits with
+  1: what a guest can write to must not decide what a share is at the next start.
+* A `DIR` that does not exist does not stop the start: a drive can come later. The
+  kernel log says so, a mount of this share gives `ENOENT`, and mconsole can add
+  the share when the directory is there. `/NAME` is then never a directory `NAME`
+  in `hostfs=DIR`.
+* The kernel does not see that a bind mount of the host shows a part of another
+  share at a second place. Do not share both.
 * Find out each path one time, before the first start, and store it. Do not call
   `realpath` at each start: when a guest could write to a part of the path in the
   meantime, that gives you the place that the guest chose.
@@ -663,8 +669,8 @@ directory of the host. `KERNEL --help` of a kernel that has it names
   there stays, and so does each open file. When the guest reboots in the same
   kernel process, both still hold. A launcher that starts the kernel again gives
   the words itself.
-* Flags after the directory. `,append`: a file only gets longer, and no name is
-  removed or renamed. `,special`: device nodes and setuid files are permitted.
+* Flags after the directory. `,append`: no size of a file gets smaller, each write goes to
+  its end, and no name is removed or renamed. The guest can still make new files. `,special`: device nodes and setuid files are permitted.
   Without it a device node, a chmod to setuid or setgid, and a write to such a
   file give `EPERM`: other users of the host could use them. `mknod` of a usual
   file makes it without these bits. A directory can have the setgid bit.

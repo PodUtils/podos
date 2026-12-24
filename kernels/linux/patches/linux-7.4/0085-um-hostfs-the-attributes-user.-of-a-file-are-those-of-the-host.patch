@@ -18,10 +18,10 @@ the host: the guest does not see them and cannot set them.
  4 files changed, 147 insertions(+)
 
 diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
-index c43025a..ee2bac0 100644
+index 569cd0a..da41624 100644
 --- a/fs/hostfs/hostfs.h
 +++ b/fs/hostfs/hostfs.h
-@@ -82,5 +82,11 @@ extern int do_statfs(int root, char *path, long *bsize_out, long long *blocks_ou
+@@ -83,5 +83,11 @@ extern int do_statfs(int root, char *path, long *bsize_out, long long *blocks_ou
  		     long long *bfree_out, long long *bavail_out,
  		     long long *files_out, long long *ffree_out,
  		     void *fsid_out, int fsid_size, long *namelen_out);
@@ -34,7 +34,7 @@ index c43025a..ee2bac0 100644
  
  #endif
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index f37ae62..12c6ebf 100644
+index 880a05d..866a529 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -21,6 +21,7 @@
@@ -45,7 +45,7 @@ index f37ae62..12c6ebf 100644
  #include "hostfs.h"
  #include "mconsole_kern.h"
  #include <init.h>
-@@ -1027,9 +1028,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -1043,9 +1044,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	return 0;
  }
  
@@ -142,7 +142,7 @@ index f37ae62..12c6ebf 100644
  };
  
  static const struct inode_operations hostfs_dir_iops = {
-@@ -1044,6 +1132,7 @@ static const struct inode_operations hostfs_dir_iops = {
+@@ -1060,6 +1148,7 @@ static const struct inode_operations hostfs_dir_iops = {
  	.rename		= hostfs_rename2,
  	.permission	= hostfs_permission,
  	.setattr	= hostfs_setattr,
@@ -150,7 +150,7 @@ index f37ae62..12c6ebf 100644
  };
  
  static const char *hostfs_get_link(struct dentry *dentry,
-@@ -1088,6 +1177,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+@@ -1104,6 +1193,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  	sb->s_blocksize_bits = 10;
  	sb->s_magic = HOSTFS_SUPER_MAGIC;
  	sb->s_op = &hostfs_sbops;
@@ -159,7 +159,7 @@ index f37ae62..12c6ebf 100644
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
  	sb->s_time_gran = 1;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index 7f64cad..53a9125 100644
+index 6745cc6..0fc5d1b 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
 @@ -14,6 +14,7 @@
@@ -170,7 +170,7 @@ index 7f64cad..53a9125 100644
  #include <sys/syscall.h>
  #include <linux/limits.h>
  #include <linux/openat2.h>
-@@ -715,3 +716,49 @@ int do_statfs(int root, char *path, long *bsize_out, long long *blocks_out,
+@@ -763,3 +764,49 @@ int do_statfs(int root, char *path, long *bsize_out, long long *blocks_out,
  
  	return 0;
  }
@@ -221,10 +221,10 @@ index 7f64cad..53a9125 100644
 +	return fd < 0 ? fd : done(-1, fd, flistxattr(fd, list, size));
 +}
 diff --git a/fs/hostfs/hostfs_user_exp.c b/fs/hostfs/hostfs_user_exp.c
-index f9dd19a..f516fcd 100644
+index 64c11ec..896ce4d 100644
 --- a/fs/hostfs/hostfs_user_exp.c
 +++ b/fs/hostfs/hostfs_user_exp.c
-@@ -31,3 +31,7 @@ EXPORT_SYMBOL_GPL(hostfs_do_readlink);
+@@ -32,3 +32,7 @@ EXPORT_SYMBOL_GPL(hostfs_do_readlink);
  EXPORT_SYMBOL_GPL(rename_file);
  EXPORT_SYMBOL_GPL(rename2_file);
  EXPORT_SYMBOL_GPL(do_statfs);

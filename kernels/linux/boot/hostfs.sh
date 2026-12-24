@@ -11,6 +11,7 @@
 #   wrong         shares with which the kernel must not start
 #   shares        hostfs.NAME=, and mconsole
 #   keep          what mconsole changed holds after a reboot of the guest
+#   absent        a share whose directory comes later
 #   append        hostfs=DIR,append
 #   owner         the host moves a mounted directory out of DIR
 #   super         device nodes and setuid files, also with a kernel that is root
@@ -49,7 +50,7 @@ run=() uml="$d/uml"
 start() { # start LABEL WORDS...: one guest, in the background
 	log="$d/$1.log"
 	env TMPDIR="$d/tmp" timeout -k 10 180 "${run[@]}" "$image" mem=256M "mode=$1" "out=$w/outside" "xattr=$x" "${@:2}" "${words[@]}" \
-		con0=fd:0,fd:1 con=null "uml_dir=$uml" umid=hostfs panic=-1 </dev/null >"$log" 2>&1 &
+		con0=fd:0,fd:1 con=null ${uml:+"uml_dir=$uml"} umid=hostfs panic=-1 </dev/null >"$log" 2>&1 &
 	kernel=$!
 }
 # refused TEXT WORDS...: the kernel does not start, and says why.
@@ -125,12 +126,22 @@ run=()
 refused 'in another one' "hostfs.one=$w/one" "hostfs.two=$w/one/sub"
 refused 'in another one' "hostfs.two=$w/one/sub" "hostfs=$w/one"
 refused 'in another one' hostfs=/ "hostfs.one=$w/one"
-refused 'cannot open the directory' "hostfs=$w/share" "hostfs.two=$w/none"
+refused 'in another one' "hostfs.one=$w/one" "hostfs.two=$w/one/none/deep"
+refused 'in another one' "hostfs.two=$w/one/none" "hostfs=$w/one"
+refused 'this is no directory' "hostfs=$w/share" "hostfs.two=$w/one/file"
+sets=14
+if [ "$(id -u)" != 0 ]; then
+	chmod 000 "$w/late"
+	refused 'cannot open the directory' "hostfs=$w/share" "hostfs.two=$w/late/deep"
+	chmod 755 "$w/late" && sets=15
+fi
 refused 'the flags are' "hostfs=$w/share,links"
 for uml in "$w/share/uml" "$w/share/uml/deep"; do refused 'uml_dir is in this share' "hostfs=$w/share"; done
-uml="$d/uml"
+uml="$d/uml" && mkdir -p "$uml" && ln -s "$w/two" "$uml/hostfs"
+refused 'is a symbolic link' "hostfs=$w/share"
+rm "$uml/hostfs"
 [ ! -e "$w/share/uml" ] || fail "wrong: the kernel made its directory in a share"
-echo "boot check $name: hostfs (wrong): the kernel refuses to start with 11 wrong sets of shares"
+echo "boot check $name: hostfs (wrong): the kernel refuses to start with $sets wrong sets of shares"
 
 fresh
 before="$(outside)"
@@ -148,15 +159,28 @@ fresh
 before="$(outside)"
 start keep "$initrd" "hostfs=$w/share" "hostfs.one=$w/one"
 ready keep
-mconsole "remove hostfs.one" >/dev/null && mconsole "config hostfs.late=$w/late" >/dev/null || fail "keep: mconsole"
-: >"$w/share/go"
+mconsole "config hostfs.late=$w/late" >/dev/null || fail "keep: mconsole adds a share"
+mconsole "remove hostfs.one" >/dev/null && mconsole "remove hostfs." >/dev/null || fail "keep: mconsole takes shares away"
 ends keep
 
 fresh
 before="$(outside)"
+mkdir "$w/share/two" && printf 'not this one' >"$w/share/two/file"
+start absent "$initrd" "hostfs=$w/share" "hostfs.one=$w/one" "hostfs.two=$w/none/deep"
+ready absent
+! mconsole "config hostfs.two=$w/none/deep" >"$d/answer" || fail "absent: mconsole takes a directory that does not exist"
+mkdir -p "$w/none/deep" && printf came >"$w/none/deep/file"
+mconsole "config hostfs.two=$w/none/deep" >/dev/null || fail "absent: mconsole refuses the directory that came"
+ends absent
+grep -aq 'hostfs.two: the directory does not exist' "$log" && grep -aq 'a mount of /two: the host has no directory' "$log" || fail "absent: no line in the kernel log"
+
+fresh
+before="$(outside)"
+run=(env -u HOME) uml=""	# no uml_dir at all: that is in no share
 start append "$initrd" "hostfs=$w/share,append"
 ends append
-[ "$(cat "$w/share/log")" = onetwo ] || fail "append: the log has '$(cat "$w/share/log")'"
+run=() uml="$d/uml"
+[ "$(tr -d '\0' <"$w/share/log")" = onetwothree ] || fail "append: the log has '$(tr '\0' . <"$w/share/log")'"
 
 fresh
 before="$(outside)"

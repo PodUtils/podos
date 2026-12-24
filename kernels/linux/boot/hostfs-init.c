@@ -9,6 +9,7 @@
 //   mode=shares  also hostfs.one= and hostfs.two=. Then the host adds "late" and
 //                takes it away
 //   mode=keep    the same before and after a reboot of the guest
+//   mode=absent  the directory of hostfs.two= does not exist, but DIR/two does
 //   mode=wrong   a start that the kernel must refuse: what can be reached now?
 //   mode=append  hostfs=DIR,append
 //   mode=owner   the host moves a mounted directory out of DIR
@@ -313,18 +314,33 @@ static void keep(void)
 {
 	int i;
 
-	if (!access("/a/life", F_OK)) {
+	if (!mnt("/late", "/l") && has("/l/life", "1")) {
 		ok(mnt("/one", "/x1"), "keep: a share that the host took away is there after a reboot");
-		ok(!mnt("/late", "/x2") && has("/x2/file", "late"), "keep: a share that the host added is there after a reboot");
+		ok(mnt("/", "/x2"), "keep: hostfs=DIR, which the host took away, is there after a reboot");
 		return;
 	}
-	ok(!mnt("/one", "/x1") && !put("/a/life", "1"), "keep: the first life");
+	ok(!mnt("/one", "/x1") && !mnt("/", "/x2"), "keep: the first life");
 	ready("keep");
-	for (i = 0; i < 400 && access("/a/go", F_OK); i++)
+	for (i = 0; i < 400 && mnt("/late", "/l"); i++)
 		usleep(50000);
+	ok(!put("/l/life", "1"), "keep: the share that the host added");
+	sleep(1);	// the host takes the others away
 	fflush(stdout);
 	sync();
 	reboot(RB_AUTOBOOT);
+}
+
+static void absent(void)
+{
+	int i;
+
+	ok(!mnt("/one", "/x1") && has("/x1/file", "one"), "absent: the other shares are there");
+	ok(mnt("/two", "/x2") && errno == ENOENT, "absent: a share with no directory");
+	ok(!mnt("/", "/a") && has("/a/two/file", "not this one"), "absent: a directory with its name in DIR");
+	ready("absent");
+	for (i = 0; i < 400 && mnt("/two", "/x2"); i++)
+		usleep(50000);
+	ok(has("/x2/file", "came"), "absent: the directory that came later");
 }
 
 // The kernel must not have started at all. Say what a guest gets now.
@@ -341,29 +357,19 @@ static void wrong(void)
 
 static void append(void)
 {
-	int fd = open("/a/log", O_CREAT | O_RDWR, 0600);
+	int fd = open("/a/log", O_CREAT | O_RDWR, 0600), other;
+	struct stat st;
 
 	ok(fd >= 0 && write(fd, "one", 3) == 3 && pwrite(fd, "two", 3, 0) == 3, "append: write");
-	close(fd);
 	ok(truncate("/a/log", 1) && errno == EPERM, "append: truncate");
+	// This mount does not know what another one adds.
+	ok(!mnt("/", "/b") && (other = open("/b/log", O_WRONLY)) >= 0 && write(other, "three", 5) == 5, "append: a second mount");
+	ok(ftruncate(fd, 6) && errno == EPERM, "append: cut off what another mount wrote");
+	ok(!ftruncate(fd, 20) && !stat("/b/log", &st) && st.st_size == 20, "append: a longer file");
 	ok(!put("/a/other", "x") && rename("/a/other", "/a/log") && errno == EPERM, "append: another file in place of the log");
 	ok(rename("/a/log", "/a/log2") && errno == EPERM && unlink("/a/log") && errno == EPERM, "append: rename and unlink");
-}
-
-static void owner(void)
-{
-	struct stat st;
-	int i, fd;
-
-	ok(!stat("/a/host-file", &st) && st.st_uid == 1000 && st.st_gid == 1000, "hostfs_owner=1000");
-	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
-	ok(!mkdir("/a/sub", 0755) && !mnt("/sub", "/x1") && !put("/x1/here", "here"), "owner: mount a directory");
-	ready("move");
-	for (i = 0; i < 400 && !access("/a/sub", F_OK); i++)
-		usleep(50000);
-	fd = open("/x1/after", O_CREAT | O_WRONLY, 0600);
-	ok(i < 400 && fd < 0, "owner: write to a directory that the host moved out of DIR");
-	ok(access("/x1/here", F_OK), "owner: read there");
+	close(other);
+	close(fd);
 }
 
 static void super(int special)
@@ -439,14 +445,16 @@ int main(void)
 		root(out);
 	} else if (!strcmp(mode, "shares")) {
 		shares();
+	} else if (!strcmp(mode, "keep")) {
+		keep();
+	} else if (!strcmp(mode, "absent")) {
+		absent();
 	} else if (!strcmp(mode, "wrong")) {
 		wrong();
 	} else if (mnt("/", "/a")) {
 		ok(0, "the mount of DIR");
 	} else if (!strcmp(mode, "owner")) {
 		owner();
-	} else if (!strcmp(mode, "keep")) {
-		keep();
 	} else if (!strcmp(mode, "append")) {
 		append();
 	} else if (!strcmp(mode, "super")) {
