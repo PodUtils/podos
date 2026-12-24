@@ -711,7 +711,7 @@ and not with 0, and one power-off of some hundreds did not end. Check
 end makes the boot check print the console, the threads and their stacks
 (`boot/umlstack.py PID`, which helps with each UML process that stands still).
 
-Each UML target carries `0121` (T-070): private memory comes in folios of 16,
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0121` (T-070): private memory comes in folios of 16,
 32 and 64 KiB too, not only of 4 KiB and 2 MiB. One fault and one host mapping
 then serve up to 16 pages. The sizes follow
 `/sys/kernel/mm/transparent_hugepage/enabled`. To turn one off in the guest:
@@ -1214,6 +1214,8 @@ fault of this kernel that lost memory or ended the machine:
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
+| `nxjump`, `nxjump limit` | a jump into a private, a shared and a memfd page without exec permission gives SIGSEGV, also in a program under a memory limit, and in its heap (patch `inproc/0128`) |
+| `bigrange` | `MAP_POPULATE`, `mlock()`, `MADV_DONTNEED` and `munmap()` of 384 MiB do not hold up the two CPUs (patch `inproc/0130`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
