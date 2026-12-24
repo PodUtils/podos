@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] passt: --seqpacket: a client that connects again takes its
+ old place
+
+User-Mode Linux restarts in place: it calls exec() on itself and connects
+again. It never closed its old socket, so passt saw a second client and
+discarded it, and the guest came back with no network. With --seqpacket, a
+connection from the PID and UID of the present client now replaces the old
+one. Each other process is still refused while a client is there.
+---
+ passt.c |  3 +++
+ tap.c   | 48 ++++++++++++++++++++++++++++++++++++++++--------
+ 2 files changed, 43 insertions(+), 8 deletions(-)
+
+diff --git a/passt.c b/passt.c
+index 65a8419..170a66a 100644
+--- a/passt.c
++++ b/passt.c
+@@ -251,6 +251,9 @@ static void passt_worker(void *opaque, int nfds, struct epoll_event *events)
+ 			tap_handler_pasta(c, eventmask, &now);
+ 			break;
+ 		case EPOLL_TYPE_TAP_PASST:
++			/* An event of a connection that ended in this round */
++			if (ref.fd != c->fd_tap)
++				break;
+ 			tap_handler_passt(c, eventmask, &now);
+ 			break;
+ 		case EPOLL_TYPE_TAP_LISTEN:
+diff --git a/tap.c b/tap.c
+index 12dd081..21025ec 100644
+--- a/tap.c
++++ b/tap.c
+@@ -1608,6 +1608,20 @@ static void tap_start_connection(const struct ctx *c)
+ 		ndp_send_init_req(c);
+ }
+ 
++/**
++ * tap_same_client() - Do two connections come from one and the same process?
++ * @a:		Peer credentials of one connection
++ * @b:		Peer credentials of the other one
++ *
++ * PID 0 is a process of a PID namespace that is not ours: not known, so no.
++ *
++ * Return: true if both have the same, known PID and the same UID
++ */
++static bool tap_same_client(const struct ucred *a, const struct ucred *b)
++{
++	return a->pid > 0 && a->pid == b->pid && a->uid == b->uid;
++}
++
+ /**
+  * tap_listen_handler() - Handle new connection on listening socket
+  * @c:		Execution context
+@@ -1624,20 +1638,37 @@ void tap_listen_handler(struct ctx *c, uint32_t events)
+ 
+ 	len = sizeof(ucred);
+ 
+-	/* Another client is already connected: accept and close right away. */
++	/* Another client is already connected: accept and close right away. The
++	 * same process again is a User-Mode Linux that has started itself again
++	 * with exec(): it never closes its old socket, so the new one takes
++	 * its place.
++	 */
+ 	if (c->fd_tap != -1) {
+-		int discard = accept4(c->fd_tap_listen, NULL, NULL,
+-				      SOCK_NONBLOCK | SOCK_CLOEXEC);
++		struct ucred old = { 0 };
++		socklen_t old_len = sizeof(old);
++		int fd = accept4(c->fd_tap_listen, NULL, NULL, SOCK_CLOEXEC);
+ 
+-		if (discard == -1)
++		if (fd == -1)
+ 			return;
+ 
+-		if (!getsockopt(discard, SOL_SOCKET, SO_PEERCRED, &ucred, &len))
+-			info("discarding connection from PID %i", ucred.pid);
++		if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &ucred, &len))
++			ucred.pid = 0;
+ 
+-		close(discard);
++		if (!c->seqpacket ||
++		    getsockopt(c->fd_tap, SOL_SOCKET, SO_PEERCRED,
++			       &old, &old_len) ||
++		    !tap_same_client(&old, &ucred)) {
++			info("discarding connection from PID %i", ucred.pid);
++			close(fd);
++			return;
++		}
+ 
+-		return;
++		info("PID %i connected again: its old connection ends",
++		     ucred.pid);
++		epoll_del(c->epollfd, c->fd_tap);
++		close(c->fd_tap);
++		c->fd_tap = fd;
++		goto connected;
+ 	}
+ 
+ 	/* Because we generally only access the accepted socket from epoll
+@@ -1654,6 +1685,7 @@ void tap_listen_handler(struct ctx *c, uint32_t events)
+ 	if (!getsockopt(c->fd_tap, SOL_SOCKET, SO_PEERCRED, &ucred, &len))
+ 		info("accepted connection from PID %i", ucred.pid);
+ 
++connected:
+ 	if (!c->low_rmem &&
+ 	    setsockopt(c->fd_tap, SOL_SOCKET, SO_RCVBUF, &v, sizeof(v)))
+ 		trace("tap: failed to set SO_RCVBUF to %i", v);

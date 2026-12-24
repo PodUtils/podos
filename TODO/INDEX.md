@@ -140,7 +140,10 @@ There is no `XL`: split larger work into two entries.
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
-| [T-101](core.md) | P2 | S | M1 | feature | open | vm.yml can take the image of an earlier run |
+| [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |
 | [T-102](core.md) | P1 | S | M1 | defect | partial | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | open | uml-inproc: after a panic of the guest, the host process does not end |
-| [T-104](core.md) | P2 | S | M1 | defect | open | The link of a UML kernel uses the GNU ld of the host |
+| [T-104](core.md) | P2 | S | M1 | defect | partial | The link of a UML kernel uses the GNU ld of the host |
+| [T-145](core.md) | P2 | M | M2 | feature | open | The disk of a UML kernel does not see that its file grew |
+| [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
+| [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
