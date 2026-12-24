@@ -6,7 +6,7 @@
 //
 // Each case writes a small ELF file of its own from the code below, maps it
 // as a loader does, and runs its system call until the kernel has rewritten
-// it. Then the same process and a new one enter the code in each other way.
+// it (it waits until a site has trapped some times). Then the same process and a new one enter the code in each other way.
 // Each file exists as ET_DYN, whose stubs lie in unused bytes of its text, and
 // as ET_EXEC, whose stubs lie in the kernel.
 //
@@ -53,6 +53,7 @@ int textpatch_check(const char *line)	// the target is x86_64 only
 #include <unistd.h>
 
 #define PG 4096L
+#define ARM 40		// calls after which the kernel has rewritten a site
 #define FIXED 0x20000000L	// where the ET_EXEC files lie
 // Real code with no unused bytes, longer than any window of the kernel.
 #define FILL ".rept 300\n add $0x11223344, %ecx\n .endr\n ret\n"
@@ -165,7 +166,7 @@ static void arm_restorer(void)
 	load();
 	a.restorer = (void *)AT(r_site);
 	syscall(SYS_rt_sigaction, SIGUSR1, &a, 0, 8);
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < ARM; i++)
 		syscall(SYS_kill, getpid(), SIGUSR1);
 	WANT("victim() after a signal", AT(r_victim)(42, 0), 42);
 	WANT("a change of the bytes of the restorer", memcmp((void *)AT(r_site), r_site, 9), 0);
@@ -187,7 +188,7 @@ static void probe_enter(void)
 static void arm_site(void)
 {
 	load();
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < ARM; i++)
 		WANT("the site", AT(f_site)(3, 0), tid() + 8);
 }
 static void arm_enter(void) { arm_site(); probe_enter(); }
@@ -195,7 +196,7 @@ static void arm_enter(void) { arm_site(); probe_enter(); }
 static void probe_padding(void)
 {
 	load();
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < ARM; i++) {
 		WANT("a site before a function with NOPs", AT(n_site)(0, SYS_gettid), tid());
 		WANT("a site before NOPs", AT(l_site)(0, SYS_gettid), tid());
 		WANT("a function that begins with NOPs", AT(n_victim)(41, 0), 42);
@@ -206,7 +207,7 @@ static void probe_padding(void)
 static void probe_lookalike(void)
 {
 	load();
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < ARM; i++) {
 		WANT("movl $nr, -72(%rsp)", AT(i_site)(0, 0), 186);
 		WANT("mov $nr, %r8d", AT(j_site)(0, 0), 186);
 	}
@@ -295,7 +296,7 @@ static void own_copy(void)	// a private copy of the last page, then the site tha
 	mprotect(last, PG, PROT_READ | PROT_EXEC);
 	if (write(ready[1], &c, 1) != 1 || read(go[0], &c, 1) != 1)
 		_exit(98);
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < ARM; i++)
 		WANT("a site, with an own copy of the last page", AT(f_site)(3, 0), tid() + 8);
 }
 static void probe_stale(void)
@@ -328,7 +329,7 @@ static void probe_twice(void)
 
 	load();
 	first = text;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < ARM; i++) {
 		text = first;
 		WANT("the first mapping", AT(f_site)(3, 0), tid() + 8);
 		text = i ? text : first;
@@ -351,14 +352,14 @@ static void probe_twice(void)
 	}
 }
 
-static void probe_other(void) { load(); for (int i = 0; i < 3; i++) WANT("the new contents", AT(f_site)(3, 0), tid() + 9); }
+static void probe_other(void) { load(); for (int i = 0; i < ARM; i++) WANT("the new contents", AT(f_site)(3, 0), tid() + 9); }
 static void probe_replaced(void)
 {
 	int fd = open(f.path, O_RDWR);
 	long r;
 
 	load();
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < ARM; i++)
 		WANT("the old contents", AT(f_site)(3, 0), tid() + 8);
 	if (pwrite(fd, c_other, e_other - c_other, PG) != e_other - c_other)
 		_exit(94);

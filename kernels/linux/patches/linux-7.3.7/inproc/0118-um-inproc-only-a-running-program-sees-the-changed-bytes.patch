@@ -1,9 +1,14 @@
 Subject: [PATCH] um: inproc: only a running program sees the changed bytes
 
+DATA CORRUPTION: a tool that mapped a program which had run in the guest read
+changed bytes, and stored them when it wrote what it had read. "git hash-object -w" of
+such a program made an object with other contents than the file. The object has
+a right name for its wrong contents, so git finds no fault in it. A linker or a
+strip tool could write such a program to the disk. read() was always right.
+
 Every private mapping of a file that has an image showed the jumps of patch.c,
 and so did a shared mapping of a file that is open to read only: such a mapping
-has VM_MAYSHARE and no VM_SHARED. A tool that maps a program and writes it out
-again (git, a linker, strip) could put them on a disk.
+has VM_MAYSHARE and no VM_SHARED.
 
 Shared mappings have the page cache now. A private mapping sees the image of a
 rewritten text only when it runs the program: executable, all of the text, at
