@@ -1192,7 +1192,7 @@ fault of this kernel that lost memory or ended the machine:
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
-| `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`) |
+| `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
 | `aged` | all that the machine takes from its host fits into `mem=`, also with its free memory in pieces of 64 KiB (`host-memory.py`) |
 | `short` | a host that stays short of memory: the guest loses no small program, and the machine goes on |
 | `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 26 cases (T-127, T-128, T-129) |
