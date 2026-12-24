@@ -61,7 +61,7 @@ power_off_one() {
 	for _ in $(seq 600); do grep -aq 'sigload: wrote' "$d/console.log" && break; sleep 0.05; done
 	# Another moment for each boot, up to 0.7 s.
 	sleep "0.$((k * 13 % 70 + 100))"
-	n0="$(grep -a 'sigload: wrote' "$d/console.log" | tail -n 2 | head -n 1 | tr -dc '0-9\n' | tail -c 9)"
+	n0="$(grep -a 'sigload: wrote' "$d/console.log" | tail -n 2 | sed -n 1p | tr -dc '0-9\n' | tail -c 9)"
 	kill -s "$sig" "$p"
 	for _ in $(seq 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done
 	if kill -0 "$p" 2>/dev/null; then
@@ -70,7 +70,7 @@ power_off_one() {
 		kill -KILL "$p" 2>/dev/null
 	fi
 	wait "$p" 2>/dev/null || rc=$?
-	if grep -aq 'Kernel panic' "$d/console.log"; then r="$(grep -a 'Kernel panic' "$d/console.log" | head -n 1 | cut -c1-90)"
+	if grep -aq 'Kernel panic' "$d/console.log"; then r="$(grep -a 'Kernel panic' "$d/console.log" | sed -n 1p | cut -c1-90)"
 	elif [ "$r" = ok ] && ! grep -aq 'reboot: Power down' "$d/console.log"; then r="no power-off, exit $rc"; fi
 	# The first run replays the journal (exit 1), the second finds no fault.
 	e2fsck -fy "$d/disk" >"$d/fsck.txt" 2>&1 || [ $? = 1 ] || r="$r; e2fsck cannot repair the disk"
@@ -101,8 +101,8 @@ power_off_boots() {
 	wait
 	bad="$(cat "$d"/*.out | grep -vc ': ok$' || true)"
 	if [ "$bad" != 0 ] || [ "$(cat "$d"/*.out | wc -l)" != "$n" ]; then
-		cat "$d"/*.out | sort | uniq -c | sort -rn | head -n 12 >&2
-		cat "$d"/*.look 2>/dev/null | head -n 400 >&2 || true
+		cat "$d"/*.out | sort | uniq -c | sort -rn | sed -n 1,12p >&2
+		cat "$d"/*.look 2>/dev/null | sed -n 1,400p >&2 || true
 		echo "$l: fail: $bad of $n power-offs by a host signal, $(cat "$d"/*.out | wc -l) results" >&2
 		exit 1
 	fi

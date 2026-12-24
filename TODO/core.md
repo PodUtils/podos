@@ -6494,6 +6494,12 @@ the old pattern had no page that does not compress. Run 51505421653:
 `native-x86_64` pswpout 32842, `tcg-arm64` 32866, `tcg-riscv64` 32834, each
 `peak 32 MiB, oom_kill 0; each word read back`.
 
+2026-12-24, second part. The KVM boot of `record.sh` had no swap disk, so
+`native-x86_64` and `pvm-guest` failed on each host with `/dev/kvm`; it has one
+now, and both record `boot kvm-guest 2` (run 51640988184). In that run each of
+the 11 targets writes to the swap device with `oom_kill 0`:
+`tcg-s390x` (virtio-blk-ccw) pswpout 20590, `tcg-loongarch64` 5145.
+
 Open: a release.
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
@@ -6502,7 +6508,7 @@ Open: a release.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -6540,6 +6546,19 @@ cost of an unmap at the put.
 kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory file
 ```
 
+## Done
+
+2026-12-24. Patch `linux-7.4/0111` for `uml-smp` and `uml-smp-bbr3`. The stub
+counts its `mmap()` calls. When the MM of a stub with more than 256 goes away, the
+stub unmaps the guest range before it goes to the pool. `forkburst` ends with a
+child of 1200 separate pages: on the kernel of run 51596361011 one stub of the
+pool kept 1207 mappings in each of 4 boots, and the check fails.
+
+Bench of three kernels in turn on one runner, 48 samples each (run 51645810304),
+median: `fork_exec` 341 us before, 395 us with an unmap at each exit, 340 us with
+`0111`; `fork_wait` 145, 161 and 145 us. So the patch unmaps only the stubs of large
+processes. On `uml-smp` of run 51640988184 the stubs keep 92 mappings in total.
+
 # T-083: userfaultfd is off in each kernel target but s390x
 
 **Source:** the work on T-071
@@ -6547,7 +6566,7 @@ kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6593,7 +6612,15 @@ host fragments `CONFIG_CHECKPOINT_RESTORE=y`, which CRIU also needs.
 `uml-inproc` keeps it off. The check `uffd` (`linux/boot/feat.c`): a second
 thread resolves a read and a write fault with `UFFDIO_COPY`. It passes on
 the six targets of run 51505421653 that T-097 names, and on `uml-smp` (run
-51525511661). Open: `uml`, and Approach item 2 for a huge-page region.
+51525511661).
+
+2026-12-24, second part. `uffd` also takes a region of 4 MiB with
+`MADV_HUGEPAGE`: two faults of the first 2 MiB get one page each, one fault of
+the second 2 MiB gets all of it in one `UFFDIO_COPY`, and after two
+`mprotect()` calls each page has its bytes. It
+passes on all 11 targets of run 51640988184. `uml-inproc` cannot have
+the option: the host fills a private page at its first touch, so the guest
+kernel sees no fault (`uml-inproc.config`).
 
 # T-084: The gate builds the /init of the boot check for each architecture
 
@@ -6602,7 +6629,7 @@ the six targets of run 51505421653 that T-097 names, and on `uml-smp` (run
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6643,7 +6670,13 @@ list from the `"$zig" cc` line of `kernels/linux/boot/check.sh`. The zig is
 `$PODOS_WORK/tools/zig/zig` (default `.work/linux`); when it is absent, the
 check prints one skip line and passes. All current files build without a
 warning. A planted x86 `asm` line makes the check fail and name each
-triple but x86_64. Step 2 (the zig in `ci.yml`) stays open.
+triple but x86_64.
+
+2026-12-24. Step 2: `ci.yml` has the pinned zig, in a cache with the key of
+`kernels/toolchain.env`, and the pinned shellcheck of `images/pin.env`.
+`scripts/check.sh all` runs its parts side by side. Run 51625675969 (empty
+cache) and run 51629134660 (full cache: 76 s for the whole workflow, 69 s
+before the change) print `check: boot: pass`.
 
 # T-085: boot_requirements in each kernel manifest (PodUtils/podcrates#327)
 
@@ -7540,7 +7573,7 @@ kernels/linux/build.sh uml-smp all   # tlbsmp and unmap2 pass
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7583,8 +7616,15 @@ these options for each guest kernel, UML too. The check `xt6`
 (`linux/boot/feat.c`) asks nf_tables for 20 matches and targets, for IPv4 and
 for IPv6. It passes on `native-x86_64`, `tcg-arm64`, `tcg-riscv64`,
 `tcg-loongarch64`, `tcg-ppc64le` and `tcg-s390x` with Linux 7.4 (run
-51505421653), and on `uml-smp` with Linux 7.3.7 (run 51525511661). Open: a run
-of `uml` and `uml-inproc`, and a Docker network with IPv6 in a guest.
+51505421653), and on `uml-smp` with Linux 7.3.7 (run 51525511661).
+
+2026-12-24, second part. The check `nat` (`linux/boot/nat.c`) makes a
+masquerade and a redirect rule for IPv4 and for IPv6, and connects through the
+redirect. It passes on the same 11 targets.
+`vm/boot/guest.sh` makes a Docker network with IPv6 and
+connects to a port that is published on an IPv6 address: it passed with the
+`uml-smp` of run 51596361011 and the image `ubuntu-vm` of the last release
+(Docker 29.10.2). `uml-inproc` runs `nat` when its series is on the next build.
 
 # T-098: A guest can end a program while its free memory goes back to the host
 
@@ -8934,6 +8974,185 @@ detached address.
 against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
 operations of the first two were also slower in that run; this comparison does
 not isolate a regression.
+
+# T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
+
+**Source:** `check-config.sh` of Docker 29.10.2 and of k3s v1.37.4 against each `.config`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest kernel loads no module, so an option that is off is a feature that is
+not there. The ruling Q3 makes that a defect. Missing on `uml`, `uml-smp` and
+`tcg-*`: IPVS (Docker Swarm, `--proxy-mode=ipvs`), XFRM with ESP (an encrypted
+overlay network), Btrfs, device mapper (LVM and LUKS), nbd (`tcg-*`), nf_tables
+for a bridge and for a device (Incus), matches of kube-proxy, sockmap, AF_XDP
+and netkit (Cilium), task accounting. The native kernels had no function
+tracer, so no fentry program of bpftrace.
+
+## Premise
+
+Compared by script: each option that the two check scripts name, and those of
+Podman, Incus, kube-proxy, flannel, Tailscale, Cilium, bpftrace, LVM, LUKS and
+systemd, against the `.config` of seven targets, without the names that the
+Kconfig of 7.4 no longer has.
+
+## Approach
+
+1. `netfilter.config`: the network options, for each guest and for UML.
+2. `programs.config`: file systems, block devices and accounting, for each guest
+   but `uml-inproc`, whose `vm.config` has them.
+3. `builtin.list`: a rule for the options that a consumer named.
+4. Not added, with the reason: T-191 and T-192.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-arm64 all
+kernels/linux/check-builtin.sh fragments
+```
+
+## Done
+
+2026-12-24. Steps 1 to 4. Size of the image before and after, in bytes: `uml`
+16303712 and 19596976, `uml-smp` 16900288 and 20245792, `pvm-guest` 19506688 and
+21014016, `native-x86_64` 20149760 and 22160896, `native-arm64` 58698240 and 64555520, `tcg-arm64` 19576840 and
+23650312, `tcg-riscv64` 16373248 and 19854336, `tcg-s390x` 8658944 and 10493952.
+Btrfs is the largest part (1.0 MB of code), then device mapper (0.3 MB).
+
+Boot time to `/init`, one CPU, QEMU `-icount shift=0` (1 ns for each
+instruction): `tcg-arm64` 192 ms before and 129 ms after, `tcg-riscv64` 239 and 185,
+`tcg-s390x` 519 and 527. Without the patches `linux-7.4/0112` and `0113` it was
+295, 349 and 672. `0113` leaves the text of each event format as it was: 854
+events of `tcg-arm64` and 883 of `tcg-riscv64` compared, 0 different.
+
+The bench of `uml-smp` before and after (run 51645810304, 48 samples each) shows
+no loss: `fork_exec` 0.996, `fork_wait` 0.996, `page_fault` 1.007, `syscall_getppid`
+1.007 of the time before.
+
+All 11 targets pass (run 51640988184). `pvm-host` takes `UPROBE_EVENTS` and
+`FTRACE_SYSCALLS` from `bpf-ext.config`, and `uml-inproc` gets `NFT_FLOW_OFFLOAD`:
+neither was built with that. Open: these two, and a release.
+
+# T-191: Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS
+
+**Source:** the work on T-190
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+These options are off in the guest kernels but `uml-inproc`:
+
+* `NET_IPIP`, `NET_IPGRE`, `IPV6_TUNNEL`: Calico and flannel in the mode `ipip`
+  need the first one. Built in, each makes a device (`tunl0`, `gre0`,
+  `ip6tnl0`) in each new network namespace, so in each container.
+* `SECURITY_APPARMOR`: Incus and Docker give a container a profile when the
+  kernel has it. It needs `AUDIT`, which podos keeps off.
+* `IP_SCTP` (271 KB of code), `XFS_FS`, `NFS_FS` (`tcg-*`, UML), `MPTCP`.
+
+## Premise
+
+Docker, Podman, Incus and k3s with its default network (flannel, vxlan) start
+without them. Object sizes were measured with the configuration of `uml-smp`.
+
+## Approach
+
+1. IPIP and GRE: change the default of `net.core.fb_tunnels_only_for_init_net`
+   to 2 (no such device in any namespace), then build them in.
+2. AppArmor: measure the cost of the LSM hooks and of `AUDIT` on `bench.c`.
+3. Add XFS, NFS or SCTP when a consumer asks for one, with its size.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
+```
+
+# T-192: No fentry programs of BPF on tcg-* and pvm-guest
+
+**Source:** the work on T-190
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`FUNCTION_TRACER` is off on `tcg-*` (`tcg.config`) and on `pvm-guest`. fentry,
+fexit and multi-kprobe programs do not load there. kprobes, uprobes, trace
+points (those of system calls too) and BPF LSM do.
+
+## Premise
+
+With the tracer each kernel function starts with a NOP, which TCG emulates.
+`pvm-guest` is a PIE kernel: the tracer patches calls in its text, and nobody
+has tested that. Neither cost is measured.
+
+## Approach
+
+1. Build `tcg-arm64` with `FUNCTION_TRACER` and `DYNAMIC_FTRACE`; compare the
+   size, the boot time and a loop of system calls.
+2. Load a fentry program on `pvm-guest` under KVM and under TCG.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-arm64 all   # a fentry program runs
+```
+
+# T-193: uml and uml-smp take a segment base that an x86 kernel refuses
+
+**Source:** a consumer's report on `arch_prctl(ARCH_SET_GS)`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`arch_prctl()` with `ARCH_SET_FS` or `ARCH_SET_GS` and an address at or above
+`TASK_SIZE_MAX` gives EPERM on x86. `uml-smp` answered 0, `ARCH_GET_GS` then gave
+the refused address, and the register kept the old base. On `uml` the process
+got a SIGSEGV. `CLONE_SETTLS` and ptrace had the same fault.
+
+The report named EINVAL for `ARCH_SET_GS` on `uml-smp`. That does not happen:
+0 and a valid address work on both kernels, before and after the change.
+Firefox ends with SIGSYS on `uml-inproc` only: `%gs` there holds the guest CPU,
+and `arch_prctl()` of its series sends the signal on purpose.
+
+## Premise
+
+The check `segbase` (`kernels/linux/boot/segbase.c`) passes on a host kernel
+(Linux 6.18) and failed on `uml` and `uml-smp` of run 51596361011.
+
+## Approach
+
+1. Patch `linux-7.4/0110`: the answers of x86 in `arch_prctl()`, `clone()` and
+   ptrace.
+2. `segbase` in the boot check of each x86_64 target but `uml-inproc`.
+3. `uml-inproc`: keep the base of the program and swap it at each entry and
+   exit of the kernel, as x86 does with SWAPGS. Its worker owns that.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot   # segbase: as on a native kernel
+```
+
+## Done
+
+2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
+`pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
 
 # T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
 

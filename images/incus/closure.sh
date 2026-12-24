@@ -57,7 +57,7 @@ dump /var/lib/dpkg/status "$work/base/admin/status"
 key=/usr/share/keyrings/debian-archive-keyring.pgp
 # The keyring must be a regular file: debugfs dumps a symbolic link as
 # its target path, not as the keys.
-debugfs -R "stat $key" "$base" 2>/dev/null | grep -q 'Type: regular' ||
+grep -q 'Type: regular' < <(debugfs -R "stat $key" "$base" 2>/dev/null) ||
 	die "$key of $base is not a regular file" 3
 dump "$key" "$work/base/keyring.pgp"
 got="$(awk '/^Package: base-files$/ { p = 1 } p && /^Architecture:/ { print $2; exit }' "$work/base/admin/status")"
@@ -170,7 +170,7 @@ done
 add() {
 	local kind="$1" p="$2" v="$3" dir="$4" f rec got size
 	f="$(find "$a/archives" -maxdepth 1 -name "${p}_*.deb" | while read -r x; do
-		[ "$(dpkg-deb -f "$x" Version)" = "$v" ] && echo "$x"; done | head -n 1)"
+		if [ "$(dpkg-deb -f "$x" Version)" = "$v" ]; then echo "$x"; fi; done | sed -n 1p)"
 	[ -n "$f" ] || die "no .deb of $p $v in the download"
 	rec="$(awk -v p="$p" -v v="$v" -v a="$arch" '$2 == p && $3 == v && ($4 == a || $4 == "all") { print; exit }' "$work/dl/signed.txt")"
 	[ -n "$rec" ] || die "$p $v is not in the signed index of the snapshot" 2

@@ -80,7 +80,7 @@ static int faults(char *p, int write)
 	return 0;
 }
 
-int folio_check(void)
+int folio_check(void *unused)
 {
 	struct sigaction sa = {.sa_handler = on_segv};
 	long before = number(DIR "stats/anon_fault_alloc"), after, bad = 0, i, k;
@@ -88,6 +88,7 @@ int folio_check(void)
 	int st = 1, on = is_on();
 	pid_t p;
 
+	(void)unused;
 	if (a == MAP_FAILED)
 		return 1;
 	for (i = 0; i < N; i++)
