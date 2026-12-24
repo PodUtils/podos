@@ -7842,6 +7842,14 @@ for a host process of the guest that does not end.
 2. Make the host process end after a panic, with the exit code that the
    reboot or the halt gives; give the fix to the author of the series.
 
+The state of 2026-12-24: the hang was not reproduced, so its cause is still
+not shown. The kernel changed all the same (T-120): `um_end_guest()` asks the
+first process to end with its own code (11 after a panic), then sends it a
+signal whose handler ends it, and `SIGKILL` last. After a panic on purpose,
+with and without `panic=-1`, the kernel ends with 11 and leaves no process
+(`ends.sh` on a host with Linux 6.6). Left: the `stopgo` loop that showed the
+hang.
+
 ## Prove
 
 ```sh
@@ -7885,4 +7893,88 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 
 ```sh
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
+```
+
+# T-120: uml-inproc: a guest CPU enters the host process of a program that ends
+
+**Source:** GitHub #69; ends of guests on hosted notebooks and leased machines
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest of `uml-inproc` ends itself with memory free (`the host has ended
+process N (no memory left?) while it ran guest CPU M in the kernel: the guest
+ends`), or it stands still with no message.
+
+## Premise
+
+Shown with a kernel that prints the exit status of each host process and each
+entry into a process with no user. Host: Linux 6.6, 4 guest CPUs, load:
+`spawn-burst`, programs that dirty a 2 MB file with `MAP_SHARED` and exit, and
+a build of QEMU:
+
+```text
+CPU 2 enters process 610933 that has no user: um_run_in < um_tlb_flush_now, detached 1
+process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 610933
+```
+
+1. Writeback takes a page from a program that ends at the same time.
+   `um_tlb_flush_now()` entered its host process with no reference, after the
+   last user had left. The process ended by itself, with exit code 0.
+2. The block of its thread went to the next process. The guest CPU still
+   pointed to it, and the watchdog looked at the pid of the new owner.
+
+With a delay of 300 us between the look and the entry, 3 of 3 guests of the
+old code lost a CPU and stood still. Not shown yet: the line `the guest ends`
+from this chain.
+
+## Approach
+
+1. A reference only under a lock of the MM (`um_hp_tryget()`). No way into a
+   process by a bare pointer.
+2. One host thread reads the exit status of each process. Only an end that is
+   no retirement counts. The message names the signal or the exit code.
+3. A process ends only when its other threads are parked.
+4. The same on Linux 7.4.
+
+## Prove
+
+```sh
+./p.sh                 # in the guest, um.diag_delay=300: red on the old code, green for 30 min
+kernels/linux/build.sh uml-inproc boot
+```
+
+# T-121: uml-inproc warns at the boot with more guest CPUs than host CPUs
+
+**Source:** The runs of T-120, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+With 5 guest CPUs on 2 host CPUs (`taskset -c 0,1`) `uml-inproc` prints
+`WARNING: kernel/sched/topology.c:3142 at build_sched_domains`. The released
+kernel `ee8373f5` does so too. The guest works. `uml-smp` was not tried.
+
+## Premise
+
+Not shown: two guest CPUs with the same host CPU get core and cache masks
+that do not nest (`um_topology_init()`).
+
+## Approach
+
+1. Print the masks of all levels in this case.
+2. Make them nest, or give no topology when guest CPUs share a host CPU.
+
+## Prove
+
+```sh
+taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
 ```

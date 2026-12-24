@@ -79,13 +79,16 @@ signals. A system call is a jump from a rewritten instruction, or a SIGSYS.
 A host process has a count of its users: the MM, and each guest CPU that is
 in it. At zero one of its threads empties it for the next program or ends
 it, so the count never rises from zero (um_hp_hold() refuses that, with a
-stack trace). Each way into a process has a reference first:
-um_hp_enter() for a program: the MM of the task that runs next has users.
-um_hp_enter(), um_run_home() for the first process: it stays.
-um_run_held(): only from um_hp_tryget() of mm.c, under the lock of the MM.
-um_mm_lost(): the new process is its own, with the count 1.
+stack trace). There is no way into a process by a bare pointer:
+um_switch_mm() and um_mm_lost(), for the program that runs next, and
+um_tlb_flush_now(), um_in_mm() and um_unmap_vdso(), for a visit, get a
+reference from um_hp_tryget() of mm.c, under the lock of the MM.
+um_hp_enter_first() and um_run_home() go to the first process, which stays.
+A new process from um_hp_new() has the count 1, for its MM.
 The guard of memory.c and sched.c read numbers of a process and never
 enter it.
+A process ends only when each of its other threads is parked: one of them
+can be about to wake a guest CPU.
 
 A host thread of the first process reads the exit status of each other one
 (um_reaper_thread()). That alone tells an end from outside from a
@@ -93,7 +96,9 @@ retirement: a probe of a pid does not, and the block of a thread can have
 a new owner. After an end from outside the guest CPU goes on and the
 program ends. In the middle of the kernel the guest ends, with the exit
 code 12. After a panic the code is 11. The blocks of a process go back only
-after its exit status is read and when no guest CPU points to them.""",
+after its exit status is read and when no guest CPU points to them. The
+first process can be the init of a PID namespace: orphans are its children
+then, and SIGKILL from a child has no effect on it.""",
      ["arch/um/inproc/entry.S", "arch/um/inproc/host.c", "arch/um/inproc/hostcall.h", "arch/um/inproc/trap.c",
       "arch/um/inproc/fault.c", "arch/um/inproc/cpu.c", "arch/um/inproc/user.c", "arch/um/inproc/user.h",
       "arch/um/inproc/Makefile"]),
