@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -128,6 +129,10 @@ def members(path):
                 invalid("The tar has data after its end marker.")
 
 
+# The names at the top of a saved container image, old and new.
+SAVED = re.compile(rb"blobs|repositories|oci-layout|[^/]*\.json|[0-9a-f]{64}(\.tar)?")
+
+
 class Archive:
     """Index only container member offsets. Member paths never reach the host filesystem."""
 
@@ -137,6 +142,10 @@ class Archive:
         db.execute("create table entries(name blob primary key, start integer, size integer)")
         self.duplicates = False
         for key, item in members(path):
+            # A whole Linux has thousands of files, and its first ones say what it is.
+            if key and not SAVED.fullmatch(key.split(b"/")[0]):
+                db.execute("delete from entries")
+                return
             if item.isreg():
                 cur = db.execute("insert or ignore into entries values(?,?,?)",
                                  (key, item.offset_data, item.size))
