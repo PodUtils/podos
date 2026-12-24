@@ -137,6 +137,8 @@ check_seed() {
 check_systems() {
 	out=$(python3 -I images/systems/layers_test.py 2>&1) || { echo "$out" | tail -n 20 >&2; bad "images/systems/layers_test.py failed"; }
 	out=$(bash images/systems/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "images/systems/kept-test.sh failed"; }
+	# A lock with no release that keeps its files is a pin that goes away.
+	for s in arch alpine; do bash images/systems/kept.sh check "$s" || bad "the package files of $s are not kept"; done
 }
 
 check_dropin() {

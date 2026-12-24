@@ -54,7 +54,6 @@ jobs:
       # the release, and nothing else changes.
       images: "agent-box agent-box-dev host web ubuntu arch alpine"
       release: false
-      keep: true
 
   hypervisors:
     if: inputs.from_run == ''
@@ -295,7 +294,7 @@ jobs:
           python3 -I hypervisors/artifact.py assets "$tag"
           # web-set comes after web: its web-set.json also names the forms of a
           # machine that passed (profiles).
-          for d in dl/image-* dl/rungs-* dl/incus-* dl/packages-* dl/web dl/web-set dl/web-checks-node dl/web-checks-chromium; do
+          for d in dl/image-* dl/rungs-* dl/incus-* dl/web dl/web-set dl/web-checks-node dl/web-checks-chromium; do
             # A run of from_run before T-048 has no incus-* artifacts, and
             # one before T-108 no web*.
             [ -d "$d" ] || continue
@@ -329,7 +328,10 @@ jobs:
             echo
             echo "web-arm64.kwroot.erofs is the root of the image web for unkernel.wasm, and web-golden.* its golden snapshot (images/web/README.md): the first start of a new machine. web-checks-node.json and web-checks-chromium.json hold the result of its system checks."
             echo
-            echo "ubuntu-, arch- and alpine-arm64.kwroot.erofs are systems for the same kernel and the same host (images/systems/README.md). Each passed the checks of its descriptor in Node, and the general ones in Chrome. arch-packages-*.tar and alpine-packages-*.tar hold the package files of these builds, because their mirrors drop old versions."
+            echo "ubuntu-, arch- and alpine-arm64.kwroot.erofs are systems for the same kernel and the same host (images/systems/README.md). Each passed the checks of its descriptor in Node, and the general ones in Chrome."
+            for s in arch alpine; do
+              (. "images/systems/$s/kept.env" && echo "The package files of $s are kept in $PACKAGES_URL, because its mirror drops old versions.")
+            done
             echo
             echo "## The Incus profile (opt-in)"
             echo

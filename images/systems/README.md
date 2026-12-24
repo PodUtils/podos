@@ -36,22 +36,25 @@ for apt, pacman and apk.
 | System | Pin | A build next year |
 | --- | --- | --- |
 | Ubuntu | a day of snapshot.ubuntu.com | works, the service keeps old days |
-| Arch | `packages.lock`: each file with its SHA-256 | works with the files that a release keeps: the mirror drops old versions |
+| Arch | `packages.lock`: each file with its SHA-256 | works: a release keeps the files that the mirror drops |
 | Alpine | the same | the same |
 
-Each release has `arch-packages-ID.tar` and `alpine-packages-ID.tar`: each file of the
-locks, some 830 MiB, with a SHA-256 list in a `.txt` (`kept.sh`; ID is a hash of the
-locks). The files are those of the distribution, unchanged and with its signatures in the
-apk files; each has the licence that its own metadata names (`apk info --license`,
-`pacman -Qi`), and the build recipes are in the repositories of Alpine and Arch Linux ARM. `ci.sh` takes them from the newest release
-before a build, or from the release `KEPT_TAG` for an old commit. Without them the files
-come from the mirror, which drops a version some days after the next one comes. The
-workflow also has a cache of the files of its last good build.
+The mirrors of Arch and Alpine drop a version some days after the next one comes. So a
+prerelease `packages-DATE-SHA` keeps each file of the locks in `SYSTEM-packages-ID.tar`,
+some 830 MiB, and `SYSTEM/kept.env` has its URL and SHA-256 (`kept.sh`; ID is a hash of
+the pins). `ci.sh` takes the files from there before a build, and from the mirror only
+when the release does not answer. The files are those of the distribution, unchanged.
+`SYSTEM-packages-ID.licenses.txt` has the licence of each. Debian and Ubuntu need no
+copy: snapshot.debian.org and snapshot.ubuntu.com keep each version. Ubuntu promises that
+for two years.
 
-A new pin: `relock.sh arch OUT` or `relock.sh alpine OUT` writes the locks of today and the
-tar of their files. Then build, and run the checks. `locks.yml` does it on GitHub: its
-artifact `locks-SYSTEM` is a patch for the locks, and `packages-SYSTEM` has the tar. `fetch` takes a file from `$PODOS_DL` before it asks
-the mirror. The new image is for new machines. A machine keeps its
+A new pin: dispatch `locks.yml`. It publishes the prerelease, and its artifact
+`locks-SYSTEM` is a patch for the locks and `kept.env`. Apply it, build, and run the
+checks. With the same packages as before it makes nothing. `relock.sh SYSTEM OUT TAG` does
+the same work on a machine, without the release. The gate is red for locks that no
+release keeps (`kept.sh check`).
+
+The new image is for new machines. A machine keeps its
 image, and updates with its own package manager (`pacman -Syu` for Arch, which does
 not support the update of a part).
 

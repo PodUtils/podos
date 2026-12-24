@@ -33,10 +33,6 @@ on:
       release:
         type: boolean
         default: false
-      keep:
-        description: "Make the artifact packages-SYSTEM: the package files that a mirror drops (images/systems/kept.sh)"
-        type: boolean
-        default: false
     outputs:
       checks:
         description: "The matrix of systems.yml for these images"
@@ -138,14 +134,6 @@ jobs:
         with:
           name: gui-features
           path: gui-features
-      # The mirrors of Arch and Alpine delete a package when a newer one comes:
-      # the files of the locks, from the last good build.
-      - if: startsWith(matrix.image, 'arch') || startsWith(matrix.image, 'alpine')
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/images/dl
-          key: dl-${{ matrix.image }}-${{ hashFiles('images/systems/*/*.lock', 'images/systems/*/system.env') }}
-          restore-keys: dl-${{ matrix.image }}-
       - name: Build, check and smoke-test
         env:
           SELECTIONS: ${{ inputs.selections }}
@@ -173,20 +161,6 @@ jobs:
         with:
           name: image-${{ matrix.image }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/images/out/${{ matrix.image }}-${{ matrix.arch }}
-          if-no-files-found: error
-          compression-level: 0
-      - name: The package files that the mirror drops
-        if: inputs.keep && (matrix.image == 'arch' || matrix.image == 'alpine')
-        env:
-          IMAGE: ${{ matrix.image }}
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/images/dl"
-          PODOS_WORK="$RUNNER_TEMP/images" images/systems/kept.sh put "$IMAGE" packages
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.keep && (matrix.image == 'arch' || matrix.image == 'alpine')
-        with:
-          name: packages-${{ matrix.image }}
-          path: packages
           if-no-files-found: error
           compression-level: 0
       # What a host in a browser needs, without the 700 MB of the other formats.

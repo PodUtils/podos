@@ -3,19 +3,19 @@
 # Move the pins of a system whose mirror drops old versions to the packages of
 # today: packages.lock, features.lock and system.env.
 #
-#   images/systems/relock.sh arch|alpine OUT
+#   images/systems/relock.sh arch|alpine OUT TAG
 #
-# It changes the three files in images/systems/SYSTEM and writes OUT/SYSTEM-packages-ID.tar
-# (kept.sh), so that the build does not need the mirror again. Build and check the
-# system before a commit. Needs curl, python3, gpg, gpgv and dpkg, and about 3 GB of disk.
+# It changes the three files in images/systems/SYSTEM, and writes OUT/SYSTEM-packages-ID.tar
+# and kept.env for the release TAG (kept.sh put). With the same packages as before it
+# changes nothing. Build and check the system before a commit. Needs curl, python3, gpg, gpgv and dpkg, and about 3 GB of disk.
 # Variables: PODOS_WORK, PODOS_DL. Exit codes: 0 done, 1 a step failed, 2 a checksum
 # is wrong, 64 usage.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-system="${1:-}" out="${2:-}"
-case "$system:${out:+out}" in arch:out | alpine:out) ;; *) echo "usage: $0 arch|alpine OUT" >&2; exit 64 ;; esac
+system="${1:-}" out="${2:-}" tag="${3:-}"
+case "$system:${out:+out}:${tag:+tag}" in arch:out:tag | alpine:out:tag) ;; *) echo "usage: $0 arch|alpine OUT TAG" >&2; exit 64 ;; esac
 work="${PODOS_WORK:-$repo/.work/images}"
 export PODOS_DL="${PODOS_DL:-$work/dl}"
 . "$repo/kernels/lib.sh"
@@ -26,6 +26,8 @@ t=$(mktemp -d)
 trap 'rm -r "${t:?}"' EXIT
 day=$(date -u +%Y%m%d)
 epoch=$(date -u -d "$day" +%s)
+
+cp "$d/system.env" "$t/system.env.old"
 
 # One list for features.lock: the packages of the image and of each feature.
 {
@@ -43,7 +45,9 @@ set_env() {
 
 case "$system" in
 arch)
-	# The keys come from the package that the old lock names.
+	# The keys come from the package that the old lock names. The mirror can have
+	# dropped it.
+	"$here/kept.sh" get arch
 	read -r sum _ path < <(grep '/archlinuxarm-keyring-' "$d/packages.lock")
 	tar -xJf "$(fetch "$ARCH_MIRROR/$path" "$sum")" -C "$t" usr/share/pacman/keyrings/archlinuxarm.gpg
 	key="$t/usr/share/pacman/keyrings/archlinuxarm.gpg"
@@ -72,6 +76,13 @@ set_env SOURCE_DATE_EPOCH "$epoch"
 [ -s "$t/packages.lock" ] && [ -s "$t/features.lock" ] || die "an empty lock"
 # The image and its features come from one day: each line of the one is in the other.
 [ -z "$(LC_ALL=C comm -23 <(LC_ALL=C sort "$t/packages.lock") <(LC_ALL=C sort "$t/features.lock"))" ] || die "the mirror changed between the two locks: run it again"
+same=yes
+for f in packages.lock features.lock; do cmp -s "$t/$f" "$d/$f" || same=no; done
 cp "$t/packages.lock" "$t/features.lock" "$d/"
-"$here/kept.sh" put "$system" "$out"
+if [ "$same" = yes ] && "$here/kept.sh" check "$system" 2>/dev/null; then
+	cp "$t/system.env.old" "$d/system.env"
+	log "$system: the packages have not changed"
+	exit 0
+fi
+"$here/kept.sh" put "$system" "$out" "$tag"
 log "$system: $(wc -l <"$d/packages.lock") packages, $(wc -l <"$d/features.lock") with the features"

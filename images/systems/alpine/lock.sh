@@ -19,9 +19,10 @@ cache="$(realpath -m "$1")" list="$(realpath "${2:-$here/packages.list}")"
 export PODOS_DL="$cache"
 t=$(mktemp -d)
 trap 'rm -r "${t:?}"' EXIT
+# The file has one name for both machines (kept.sh).
 case $(dpkg --print-architecture) in
-amd64) apk=$(fetch "$APK_URL_AMD64" "$APK_SHA256_AMD64") ;;
-arm64) apk=$(fetch "$APK_URL_ARM64" "$APK_SHA256_ARM64") ;;
+amd64) apk=$(PODOS_DL="$PODOS_DL/amd64" fetch "$APK_URL_AMD64" "$APK_SHA256_AMD64") ;;
+arm64) apk=$(PODOS_DL="$PODOS_DL/arm64" fetch "$APK_URL_ARM64" "$APK_SHA256_ARM64") ;;
 *) die "no static apk for this machine" ;;
 esac
 tar -xzf "$apk" -C "$t" sbin/apk.static 2>/dev/null
