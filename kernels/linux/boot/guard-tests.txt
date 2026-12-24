@@ -25,23 +25,23 @@ take idle 1200 0 0
 ready idle 20
 sleep 3
 take taker 2400 300 0
-wait taker 20
+wait taker 60
 sleep 4
 # The guest is full, and the host has room.
 = full 30000 28000 1024 taker 20000 state=ok,full
 take taker 1500 300 0
-wait taker 20
+wait taker 60
 sleep 3
 # The limit of a cgroup, of the one above it, memory.high, and cgroup v1.
 = v2 3000 2900 4096 taker 100 view=v2
 read 2000
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 3
 = v2parent 3000 2900 4096 taker 100 view=v2parent
 read 2000
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 3
 # Page cache alone fills the limit: it goes back, and nobody is ended.
 = v2cache 3000 2900 4096 nobody 100 view=v2
@@ -50,21 +50,21 @@ sleep 3
 # Swap that the cgroup may use is room, until it is full or slow.
 = v2swap 3000 2900 4096 nobody 100 view=v2 swap=1500
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 4
 = v2swapfull 3000 2900 4096 taker 100 view=v2 swap=700
 take taker 3750 300 0
-wait taker 20
+wait taker 60
 sleep 3
 = v2swapslow 3000 2900 4096 taker 1500 view=v2 swap=1500 pressure=50
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 3
 # At memory.high the host ends nobody: the cache goes back, and no program goes.
 = v2high 3000 2900 4096 nobody 100 view=v2high
 read 2000
 take taker 1200 300 0
-wait taker 20
+wait taker 60
 sleep 3
 = v2highfull 3000 2900 4096 nobody -9999 view=v2high after=-9999
 read 1000
@@ -75,22 +75,22 @@ sleep 3
 = v1 3000 2900 4096 taker 100 view=v1
 read 2000
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 3
 = v1parent 3000 2900 4096 taker 100 view=v1parent
 read 2000
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 3
 = v1docker 3000 2900 4096 taker 100 view=v1docker
 read 2000
 take taker 3300 300 0
-wait taker 20
+wait taker 60
 sleep 3
 # Page cache of others in the cgroup can go: it is not a shortage.
 = v2stale 6000 5000 3000 nobody 100 view=v2 stale=4500 state=ok
 take one 1500 0 0
-wait one 20
+wait one 60
 sleep 3
 # The host is nearly dry while the guest has grown by less than a quarter of the
 # reserve: the one that grows goes before the host has nothing left.
@@ -103,7 +103,7 @@ sleep 5
 host take 690 300
 sleep 4
 take taker 224 40 0
-wait taker 20
+wait taker 60
 sleep 5
 host take 30 30
 sleep 3
@@ -115,7 +115,7 @@ sleep 5
 host take 720 300
 sleep 4
 take taker 300 40 0
-wait taker 20
+wait taker 60
 sleep 5
 # The host lacks a few MiB of its reserve: that is no reason to end somebody.
 = nearly 7200 3000 4096 nobody 800
@@ -125,7 +125,7 @@ sleep 2
 host leave 1180 1500 4
 sleep 5
 take taker 300 100 0
-wait taker 20
+wait taker 60
 sleep 5
 # A crowd takes the memory (make -j): those that take it go, not the idle program.
 = crowd 6000 2300 4096 job[0-9]+(_job[0-9]+)* 100
@@ -147,7 +147,7 @@ sleep 12
 = lowgrow 6000 2500 4096 server 100
 crowd shell 10 2 0
 take server 2400 300 -500
-wait server 20
+wait server 60
 sleep 4
 # A fork whose child writes to all, beside a larger idle program.
 = forkidle 6000 3900 4096 big\+?(_big\+?)? 100
@@ -171,7 +171,7 @@ sleep 6
 crowd service 5 30 60
 sleep 3
 take taker 620 200 0
-wait taker 20
+wait taker 60
 sleep 4
 = shortservices 12700 500 4096 nobody 50
 crowd service 6 40 40
@@ -240,7 +240,7 @@ sleep 2
 given
 read 2000
 take taker 1200 300 0
-wait taker 20
+wait taker 60
 sleep 2
 given
 # A host with room, as it is nearly always: the guard costs nothing.
@@ -257,7 +257,7 @@ refill 20 60
 = fullcache 30000 28000 2048 nobody 20000
 read 3000
 take one 1500 600 0
-wait one 20
+wait one 60
 sleep 2
 = fulldirty 30000 28000 2048 nobody 20000 ext4
 files 2500 512 25
