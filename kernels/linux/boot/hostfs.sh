@@ -45,11 +45,11 @@ fresh() {
 }
 outside() { (cd "$w/outside" && find . -printf '%p %y %m %s %n %l\n' | LC_ALL=C sort && cat secret secret2 victim) 2>&1; }
 
-run=()
+run=() uml="$d/uml"
 start() { # start LABEL WORDS...: one guest, in the background
 	log="$d/$1.log"
 	env TMPDIR="$d/tmp" timeout -k 10 180 "${run[@]}" "$image" mem=256M "mode=$1" "out=$w/outside" "xattr=$x" "${@:2}" "${words[@]}" \
-		con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=hostfs panic=-1 </dev/null >"$log" 2>&1 &
+		con0=fd:0,fd:1 con=null "uml_dir=$uml" umid=hostfs panic=-1 </dev/null >"$log" 2>&1 &
 	kernel=$!
 }
 # refused TEXT WORDS...: the kernel does not start, and says why.
@@ -126,8 +126,8 @@ refused 'in another one' "hostfs.two=$w/one/sub" "hostfs=$w/one"
 refused 'in another one' hostfs=/ "hostfs.one=$w/one"
 refused 'cannot open the directory' "hostfs=$w/share" "hostfs.two=$w/none"
 refused 'the flags are' "hostfs=$w/share,links"
-refused 'uml_dir is in this share' "hostfs=$w/share" "uml_dir=$w/share/uml"
-refused 'uml_dir is in this share' "hostfs=$w/share" "uml_dir=$w/share/uml/deep"
+for uml in "$w/share/uml" "$w/share/uml/deep"; do refused 'uml_dir is in this share' "hostfs=$w/share"; done
+uml="$d/uml"
 [ ! -e "$w/share/uml" ] || fail "wrong: the kernel made its directory in a share"
 echo "boot check $name: hostfs (wrong): the kernel refuses to start with 11 wrong sets of shares"
 
