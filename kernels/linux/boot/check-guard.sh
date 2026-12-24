@@ -62,9 +62,9 @@ for t in "${names[@]}"; do
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"
 	log="$dir/$t.log" rc=0
-	given="" most="" after="" cpu="" state="" swap=0
+	given="" none="" most="" after="" cpu="" state="" swap=0
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=* | pressure=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | stale=* | pressure=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
@@ -90,6 +90,7 @@ for t in "${names[@]}"; do
 	fi
 	[ "${least:--1}" -ge "$keep" ] || why="$why the host kept ${least:-nothing}, not $keep MiB;"
 	grep -Eqx -- "${ends//_/ }" <<<"${ended:-nobody}" || why="$why ended: ${ended:-nobody}, right is ${ends//_/ };"
+	if [ -n "$none" ] && grep -aE -m 1 "$none" "$log" >"$dir/$t/none"; then why="$why$(sed 's/.*guard://' "$dir/$t/none");"; fi
 	if [ -n "$given" ]; then
 		back="$(sed -n 's/.*guard: given \([0-9]*\) MiB.*/\1/p' "$log" | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')"
 		line="$line given=$back"

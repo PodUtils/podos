@@ -1,6 +1,6 @@
 # The tests of check-guard.sh; the lines of a test are for guard.c.
 #
-#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [ext4] [after=MB]
+#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [none=RE] [ext4] [after=MB]
 #   [WORDS OF THE KERNEL]
 #
 # The host has TOTAL MiB and FREE of them left, the guest has mem=MEM. ENDS: who
@@ -10,6 +10,7 @@
 # between two lines "given". most: the longest round of the guard, and the longest
 # call of the reclaim, in ms. ext4: /dev/ubdb is an empty ext4.
 # state: what the file for the host said, each state once, in this order.
+# none: a line of the console that is a fault (a regular expression, no space).
 # cpu: the most that the guard may run in "work", in ms.
 # after: the host may be dry, but it has so many MiB after "host mark after".
 #
@@ -233,6 +234,12 @@ given
 work 20
 = roomv2 30000 28000 4096 nobody 20000 cpu=100 view=v2
 work 20
+# A full guest fills the same memory again and again, while it goes back to the
+# host: Linux ends nobody, for what is on its way comes back (T-098).
+= refill 30000 28000 1024 nobody 20000 none=refill:.[1-9][0-9]*.of
+crowd idle 100 0 0
+sleep 1
+refill 20 60
 # Builds: inodes, a cache in small pieces, dirty pages. Then somebody outside
 # takes the memory while they go on. No call and no round of the guard takes long.
 = aged 6000 5200 4096 nobody 100 most=1000 ext4

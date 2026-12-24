@@ -14,6 +14,7 @@
 //                           written, read and half of them deleted, for S seconds
 //   work S                  as a build: programs of 4 MiB, two at a time, for S
 //                           seconds. How many, and what the guard took of the CPUs
+//   refill N MB             N times: a file in a tmpfs takes all that is free but MB MiB
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
 //   sleep S, wait NAME S    wait until NAME has all of its memory, or has ended
@@ -34,6 +35,7 @@
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysinfo.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -243,6 +245,39 @@ static void files(int n, int kb, double secs)
 	printf("guard: files: %d rounds of %d\n", round, n);
 }
 
+// Of all that is free, "keep" MiB stay: that fits each time, also while free memory is on its way to the host (T-098). That is
+// 2 s after a large free, up to 128 MiB at a time, while more than that are free. So most is taken before, the rest just then.
+static void refill(int n, long keep)
+{
+	static char buf[1 << 20];
+	int fd, bad = 0, st;
+
+	mkdir("/fill", 0755);
+	if (mount("fill", "/fill", "tmpfs", 0, "size=100%") || (fd = open("/fill/f", O_RDWR | O_CREAT, 0600)) < 0)
+		return (void)printf("guard: refill: no tmpfs\n");
+	for (int i = 0; i < n; i++) {
+		double t = now() + 1.95 + i % 10 * 0.01;
+		pid_t p = fork();
+
+		for (int part = 0; !p && part < 2; part++) {
+			struct sysinfo si;
+
+			nap(part ? t - now() : 0);
+			sysinfo(&si);
+			for (long mb = (long)(si.freeram >> 20) - (part ? keep : 160 + i % 4 * 5); mb > 0; mb--)
+				if (write(fd, buf, sizeof(buf)) != sizeof(buf))
+					_exit(1);
+		}
+		if (!p)
+			_exit(0);
+		waitpid(p, &st, 0);
+		bad += st != 0;
+		if (ftruncate(fd, 0) || lseek(fd, 0, SEEK_SET))
+			bad++;
+	}
+	printf("guard: refill: %d of %d rounds had no memory\n", bad, n);
+}
+
 // ms that the thread um-memory has run
 static double guard_ran(void)
 {
@@ -377,6 +412,8 @@ static void run(char *line)
 		}
 	} else if (!strcmp(w, "work") && sscanf(line, "%*s %lf", &y) == 1) {
 		work(y);
+	} else if (!strcmp(w, "refill") && sscanf(line, "%*s %ld %lf", &x, &y) == 2) {
+		refill((int)x, (long)y);
 	} else if (!strcmp(w, "low") && sscanf(line, "%*s %ld", &x) == 1) {
 		snprintf(text, sizeof(text), "%ld", x);
 		put("/sys/module/um/parameters/host_low", text);
