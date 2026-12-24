@@ -28,6 +28,8 @@ licence of each file).
 | `0017-base-the-link-takes-the-MTU-of-the-lease.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | Boot with `net: { kind: "net", mtu: 1380 }`: `/sys/class/net/eth0/mtu` is 1380; without the patch 1500 (`smoke/sdk.mjs`) |
 | `0018-js-one-line-for-a-kernel-of-another-SDK.patch` | podos | GPL-2.0-or-later, `js/core/host-abi.ts` 0BSD | Start a bundle whose section `unkernel.hostabi` has another number, or that imports an unknown function: `createKernel()` ends with one line that says so (`smoke/sdk.mjs`) |
 | `0019-kwemu-packs-only-on-a-host-that-has-them.patch` | podos | GPL-2.0-or-later | Boot the bundle with the `js/` of upstream at the pin: it runs. Without the patch the kernel calls a function that this host does not have, and ends (`smoke/sdk.mjs`) |
+| `0020-base-busybox-static-r35.patch` | podos (T-093): the mirror of Alpine deleted r32 | GPL-2.0-or-later | `curl -I` of the URL of r32 in `guest/base/pins.sh` answers 404. r33 to r35 are security fixes of busybox 1.37.0 |
+| `0021-kernel-tools-env.sh-KW_FETCH_LOG-names-each-file-of-a-build.patch` | podos (T-093) | GPL-2.0-or-later | After a build, `build.sh listed` compares the log with `../sources.list`. Without the patch there is no log |
 
 The release has the SDK that fits the kernel: `unkernel-sdk.tar.gz` holds the
 sources of `js/` with the patches above. Node 24.20 or later runs them as they
@@ -108,3 +110,16 @@ the next number, add its row here, and rebuild.
 
 Drop a patch only when a newer upstream commit passes its reproducer
 (the vendoring ruling, `docs/decisions.md`).
+
+## The files that a build downloads
+
+`../sources.list` has each file and commit that the build takes, and podos keeps a
+copy of each in a release (`../../kept.list`, `../../kept.sh`). `build.sh fetch` gets
+all of them before it builds anything. A source that gives no answer or other bytes
+is no fault: the copy takes its place, with the same checksum.
+
+After a change of a pin: change the line in `sources.list` and dispatch `locks.yml`
+with the system `unkernel`. Its artifact `locks-unkernel` is a patch for `kept.list`.
+A build that takes a file with no line ends with a fault, and its artifact
+`unkernel-downloads` has the line. `scripts/check-pins.sh` names each pin with one
+source only.

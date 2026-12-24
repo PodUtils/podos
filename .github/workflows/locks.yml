@@ -1,4 +1,5 @@
-# New pins for the systems whose mirrors drop old versions (images/systems/relock.sh).
+# New pins for the systems whose mirrors drop old versions (images/systems/relock.sh),
+# and the copies of each file that the unkernel build downloads (kernels/kept.sh).
 # The artifact locks-SYSTEM is a patch for the locks and kept.env. The job publish puts
 # the package files into a prerelease packages-DATE-SHA, which is never the latest
 # release, with SHA256SUMS, its keyless cosign signature and build provenance. With the
@@ -10,7 +11,7 @@ on:
       system:
         description: "The systems"
         type: choice
-        options: [both, arch, alpine]
+        options: [both, arch, alpine, unkernel]
         default: both
       from_run:
         description: "Keep the locks of this commit: take the files from the packages-SYSTEM artifacts of this run, then from the mirror"
@@ -35,7 +36,7 @@ jobs:
       # The release has all systems of the order, or it does not exist.
       fail-fast: true
       matrix:
-        system: ${{ fromJSON(inputs.system == 'arch' && '["arch"]' || inputs.system == 'alpine' && '["alpine"]' || '["arch","alpine"]') }}
+        system: ${{ fromJSON(inputs.system == 'arch' && '["arch"]' || inputs.system == 'alpine' && '["alpine"]' || inputs.system == 'unkernel' && '["unkernel"]' || '["arch","alpine"]') }}
     env:
       SYSTEM: ${{ matrix.system }}
       FROM: ${{ inputs.from_run }}
@@ -54,7 +55,10 @@ jobs:
           export PODOS_WORK="$RUNNER_TEMP/images"
           # One day for all jobs: the time of the commit's run, not of the job.
           tag="packages-$(date -u -d "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
-          if [ -n "$FROM" ]; then
+          if [ "$SYSTEM" = unkernel ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+            kernels/kept.sh put kernels/unkernel/sources.list out "$tag"
+          elif [ -n "$FROM" ]; then
             mkdir -p "$PODOS_WORK/dl"
             # Each file is checked with its lock when kept.sh takes it.
             tar -xf "$RUNNER_TEMP/from/$SYSTEM"-packages-*.tar --no-same-owner --no-same-permissions -C "$PODOS_WORK/dl"
@@ -62,7 +66,7 @@ jobs:
           else
             images/systems/relock.sh "$SYSTEM" out "$tag"
           fi
-          git add -N images/systems
+          git add -N images/systems kernels
           git diff --stat
           if git diff --quiet; then rm -rf out; exit 0; fi
           git diff >"$SYSTEM-locks.patch"

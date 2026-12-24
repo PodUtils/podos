@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: 0BSD
+# The copies that podos keeps: KEY TAG/ASSET [SHA256 of a git tar]. kernels/kept.sh writes it.

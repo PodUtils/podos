@@ -7146,8 +7146,12 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
 
 The same fault stopped a job of release run 49869377304 on 2026-12-16: one
 refused connection of fedorapeople.org (pahole). `fetch()` of `kernels/lib.sh`
-now tries for about five minutes and takes only the pinned bytes. Left: steps 1
-and 2 for the downloads of the unkernel build itself.
+now tries for about five minutes and takes only the pinned bytes. Steps 1
+and 2 for the unkernel build are in the branch: `kernels/unkernel/sources.list`
+has each download, `build.sh fetch` gets all of them first, and a release of podos
+keeps a copy of each (`kernels/kept.sh`). On 2026-12-24 the mirror of Alpine deleted
+`busybox-static-1.37.0-r32.apk`, which stopped run 51622145192. Left: the same store
+for the files of `images/`, `hypervisors/` and the other targets.
 
 ## Prove
 

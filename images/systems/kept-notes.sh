@@ -14,9 +14,9 @@ assets="${1:-}"
 . "$here/arch/system.env"
 found=
 cat <<'N'
-Package files of other distributions, for the builds of podos. They are not a release of podos.
+Files of other projects, for the builds of podos. They are not a release of podos.
 
-The mirrors of these distributions delete a package file when a newer one comes. podos pins each file by its SHA-256, so this release keeps the files of one set of pins. The files are unchanged.
+A mirror deletes a file when a newer one comes, and a server can go away. podos pins each file by its SHA-256, so this release keeps the files of one set of pins. The files are unchanged.
 
 N
 for tar in "$assets"/*-packages-*.tar; do
@@ -29,10 +29,16 @@ for tar in "$assets"/*-packages-*.tar; do
 	*) echo "kept-notes.sh: unknown system: $f" >&2; exit 1 ;;
 	esac
 done
-[ -n "$found" ] || { echo "kept-notes.sh: no tar in $assets" >&2; exit 1; }
+if [ -f "$assets/sources.txt" ]; then
+	found=yes
+	cat <<N
+* \`sources.txt\`: the $(wc -l <"$assets/sources.txt") files of the build of the unkernel bundle (\`kernels/unkernel/sources.list\`), each with its kind and the URL that it came from. The first 12 digits of a name are those of the SHA-256 or of the commit. A \`git-*.tar\` is a bare repository with one commit and no history. The kind \`source\` is the source code of busybox and the recipe of its package in Alpine. The sources of the packages of Debian: https://snapshot.debian.org at the date in their URL. Those of the other packages of Alpine: https://gitlab.alpinelinux.org/alpine/aports, branch 3.24-stable. xwayland-satellite: https://github.com/Supreeeme/xwayland-satellite, and wlandr: https://github.com/pithings/wland, at the versions in their names.
+N
+fi
+[ -n "$found" ] || { echo "kept-notes.sh: no file in $assets" >&2; exit 1; }
 cat <<'N'
 
-Each `.txt` is the SHA-256 list of the files in its tar. Each `.licenses.txt` gives the licence and the home page that the metadata of each package names. The licence of each package applies to its files, not the licence of podos.
+The `.txt` beside a tar of packages is the SHA-256 list of its files. Each `.licenses.txt` gives the licence and the home page that the metadata of each package names. The licence of each package applies to its files, not the licence of podos.
 
 `SHA256SUMS` has a keyless cosign signature (`SHA256SUMS.sigstore.json`) and build provenance of `.github/workflows/locks.yml`.
 N

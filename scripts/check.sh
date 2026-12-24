@@ -21,7 +21,7 @@
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
 #            the vDSO clock fixture
 #   systems  the layers and the kept package files of images/systems
-#            (layers_test.py, kept-test.sh)
+#            (layers_test.py, kept-test.sh), and of the copies of kernels/kept.sh
 #   seed     the table tests of the machine seed and the data disk key
 #            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
@@ -139,6 +139,8 @@ check_seed() {
 }
 
 check_systems() {
+	out=$(bash kernels/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "kernels/kept-test.sh failed"; }
+	bash kernels/kept.sh check kernels/unkernel/sources.list || bad "a file of the unkernel build has one source only (locks.yml, the system unkernel, keeps a copy)"
 	out=$(python3 -I images/systems/layers_test.py 2>&1) || { echo "$out" | tail -n 20 >&2; bad "images/systems/layers_test.py failed"; }
 	out=$(bash images/systems/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "images/systems/kept-test.sh failed"; }
 	# A lock with no release that keeps its files is a pin that goes away.
