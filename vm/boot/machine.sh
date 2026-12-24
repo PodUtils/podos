@@ -22,6 +22,9 @@ machine() {
 	cp "$w/key.pub" "$w/seed/authorized_keys"
 	echo "$1" >"$w/seed/hostname"
 	date -u -d "+5 hours" +%FT%TZ >"$w/seed/expires"
+	# A kernel that does not know this word ignores it. The machine then has no
+	# seed, and its root can mount each directory of the host.
+	"$kernel" --help 2>/dev/null | grep -aF 'hostfs.<name>=' >/dev/null || die "the kernel $kernel does not know hostfs.NAME= (patch 0084 of linux-7.4)"
 	cp "$kernel" "$w/linux" && cp "$passt" "$w/passt" && chmod 755 "$w/linux" "$w/passt"
 	if [ "$(id -u)" = 0 ]; then
 		as=(setpriv --reuid 1000 --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)

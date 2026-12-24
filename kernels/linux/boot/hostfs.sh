@@ -58,6 +58,7 @@ refused() {
 	start wrong "$initrd" "${@:2}"
 	wait "$kernel" || rc=$?
 	kernel=""
+	[ -e "$w/two/file" ] || fail "wrong: the kernel removed files that the guest pointed it to: ${*:2}"
 	[ "$(outside)" = "$before" ] || { diff <(echo "$before") <(outside) >&2 || true; fail "wrong: the guest changed files that are not shared: ${*:2}"; }
 	{ [ "$rc" != 0 ] && grep -aqF "$why" "$log" && ! grep -aq 'PODOS-BOOT' "$log"; } && return 0
 	grep -a '^hostfs: ' "$log" >&2 || tail -n 5 "$log" | cut -c1-200 >&2
@@ -163,8 +164,9 @@ start owner "$initrd" "hostfs=$w/share" hostfs_owner=1000
 ready move
 mv "$w/share/sub" "$w/away"
 # At its end the kernel removes the files of its own directory, and no others.
-mv "$d/uml/hostfs" "$d/uml/old" && ln -s "$w/outside" "$d/uml/hostfs"
+mv "$d/uml/hostfs" "$d/uml/old" && ln -s "$w/two" "$d/uml/hostfs"
 ends owner
+[ -e "$w/two/file" ] || fail "owner: the kernel removed files behind a link in place of its directory"
 rm -rf "$d/uml"
 [ ! -e "$w/away/after" ] || fail "owner: the guest wrote to a directory that is no longer in DIR"
 

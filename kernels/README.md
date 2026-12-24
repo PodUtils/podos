@@ -635,31 +635,44 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
 #### hostfs
 
-The host names what the guest can mount. Nothing else can be mounted.
+From patch `0084` on, the host names what the guest can mount. The kernel
+refuses each other mount. `uml-inproc` is still Linux 7.3.7 and has none of this:
+it ignores `hostfs.NAME=`, and without `hostfs=` root of its guest can mount each
+directory of the host. `KERNEL --help` of a kernel that has it names
+`hostfs.<name>=`.
 
 | Kernel command line | In the guest |
 | --- | --- |
 | `hostfs=DIR` | `mount -t hostfs -o hostfs=/SUB none PLACE`: a directory in `DIR`; `hostfs=/` is `DIR` |
 | `hostfs.NAME=DIR` | `-o hostfs=/NAME` or `-o hostfs=/NAME/SUB`. At most 32, `NAME` has letters, digits, `-` and `_`. It wins over a directory `NAME` in `hostfs=DIR` |
-| `hostfs=/` | the whole host, on purpose |
+| `hostfs=/` | the whole host, on purpose. It is then the only share |
 | none | nothing, and the kernel log says so |
 
-* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`.
-  `remove hostfs.NAME` permits no new mount of it. A mount that is there stays.
-* Flags after the directory: `,append` opens all files in append mode.
-  `,special` lets a kernel that runs as root on the host make device nodes and
-  setuid files there. Without it both give `EPERM`: another user of the host
-  could use them.
+* `DIR` is a directory that exists, and its path has no symbolic link. No share
+  is in another one or around it. The directory of the kernel (`uml_dir`, by
+  default `~/.uml`) is in none. Else the kernel does not start, says why, and
+  exits with 1: what a guest can write to must not decide what a share is at the
+  next start.
+* Find out each path one time, before the first start, and store it. Do not call
+  `realpath` at each start: when a guest could write to a part of the path in the
+  meantime, that gives you the place that the guest chose.
+* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`, with the
+  same rules. `remove hostfs.NAME` permits no new mount of it. A mount that is
+  there stays, and so does each open file. When the guest reboots in the same
+  kernel process, both still hold. A launcher that starts the kernel again gives
+  the words itself.
+* Flags after the directory. `,append`: a file only gets longer, and no name is
+  removed or renamed. `,special`: device nodes and setuid files are permitted.
+  Without it a device node, a chmod to setuid or setgid, and a write to such a
+  file give `EPERM`: other users of the host could use them. `mknod` of a usual
+  file makes it without these bits. A directory can have the setgid bit.
 * A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
   init=/init`, and `rootflags=/SUB` for a directory in it.
 * No link leads out of a share. The kernel opens the directory of a share one
   time and finds each file from there, one name at a time, with `openat2()` where
   the host has it. The guest follows links itself. The path of a mount has no
   link and no `..`. A directory that the host moves out of a share is gone for
-  the guest.
-* With more than one share, and by mconsole, `DIR` has no symbolic link in it:
-  give `$(realpath DIR)`. A share can be in another one, and there the guest can
-  make links. A single `hostfs=DIR` can have links in its path.
+  the guest, but for the files in it that are open.
 * `hostfs_owner=ID` shows each file as owned by this user and group of the
   guest. `chown` there succeeds and changes nothing.
 * The attributes `user.*` of a file are those of the host. The guest does not
@@ -680,8 +693,9 @@ hold as long as nobody in the guest has taken over that kernel:
 
 So the limit that counts is the user on the host. Run the kernel as a user who
 can read and write only what the guest may have, or in a container that has only
-that. Never put the disk, the kernel, the file of `ubd.dirty=` or a private key
-into a share: a guest that changes them has the host after the next start.
+that. Never put the disk, the kernel, `uml_dir`, the file of `ubd.dirty=` or a
+private key into a share: a guest that changes them has the host after the next
+start.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with

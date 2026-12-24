@@ -336,7 +336,7 @@ static void wrong(void)
 		ok(access("/a/secret", F_OK), "wrong: files that the host did not name are in reach");
 	// uml_dir is in the share: at its end the kernel removes the files in it.
 	if (!rename("/a/uml/hostfs", "/a/uml/old"))
-		ok(!symlink("../../outside", "/a/uml/hostfs"), "wrong: put a link in place of the directory of the kernel");
+		ok(!symlink("../../two", "/a/uml/hostfs"), "wrong: put a link in place of the directory of the kernel");
 }
 
 static void append(void)

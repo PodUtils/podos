@@ -32,13 +32,21 @@ ssh -p 2022 agent@127.0.0.1
 `SEED.md` has all files of the seed.
 
 `hostfs.NAME=DIR` shares a directory of the host, and the machine mounts it as
-`/NAME`. Root in the machine can read and change all in it that the user of the
-kernel can, and nothing else of the host. So never share the directory with the
-disk, the kernel, the file of `ubd.dirty=` or a private key. More directories:
-`hostfs.work=/home/me/work` and the line `/work /home/agent/work` in the file
-`mounts` of the seed. For a machine that runs, `uml_mconsole` does
-`config hostfs.NAME=DIR` and `remove hostfs.NAME`. `DIR` is a full path with no
-symbolic link in it: give `$(realpath DIR)`.
+`/NAME`. More directories: `hostfs.work=/home/me/work` and the line
+`/work /home/agent/work` in the file `mounts` of the seed. For a machine that
+runs, `uml_mconsole` does `config hostfs.NAME=DIR` and `remove hostfs.NAME`.
+`DIR` exists, is a full path with no symbolic link, and is in no other share.
+Find it out one time, before the first start, and store it.
+
+Never share the directory with the disk, the kernel, `uml_dir`, the file of
+`ubd.dirty=` or a private key. And do not take the shares for a wall:
+
+* With `uml-smp` and `uml-inproc` each program in the machine, not only root, can
+  take over the guest kernel. It then acts on the host as the user of the kernel.
+  So run the kernel as a user who can reach nothing else that matters.
+* `uml-inproc` is still Linux 7.3.7. It ignores `hostfs.NAME=`, so the machine has
+  no seed, and root in it can mount each directory of the host. Use it here only
+  when `uml-inproc-linux --help` names `hostfs.<name>=`.
 
 `truncate -s 200G disk` on the host gives the machine more room at each moment.
 The host needs no `resize2fs`. A machine that runs looks at the size of the file
@@ -69,7 +77,7 @@ things depend on the host, so no file of a release can do them.
 | `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
-| `hostfs_owner=1000` | files of the host belong to `agent` | no effect (GitHub #75) |
+| `hostfs_owner=1000` | files of the host belong to `agent` | the same |
 | `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | the same |
 | `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
 

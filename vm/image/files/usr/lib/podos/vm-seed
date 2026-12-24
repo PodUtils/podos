@@ -181,7 +181,10 @@ publish() {
 
 boot() {
 	local s=$run/seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
-	mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s" || return 0
+	if ! { mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s"; }; then
+		echo "vm-seed: the host does not share $seed: the kernel command line needs hostfs.${seed#/}=DIR, and a kernel that knows it" | tee /dev/console >&2
+		return 0
+	fi
 	rm -f "$run/problems"
 	if [ -s "$s/version" ]; then
 		n=$(head -n 1 "$s/version")
