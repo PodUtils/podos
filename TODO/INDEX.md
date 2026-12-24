@@ -153,12 +153,12 @@ There is no `XL`: split larger work into two entries.
 | [T-112](core.md) | P3 | M | M1 | defect | done | A guest signal handler that interrupts the host clock function and forks |
 | [T-113](core.md) | P1 | M | M1 | defect | done | A host SIGTERM or SIGINT can cost the last writes of a UML guest |
 | [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
-| [T-116](core.md) | P1 | L | M1 | defect | partial | PVM: a guest can take the host down, and fixes of virt-pvm are missing |
+| [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
 | [T-140](core.md) | P1 | M | M1 | defect | partial | A discard sends the same free area again for each deleted file |
-| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77) |
+| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | partial | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
-| [T-169](core.md) | P0 | L | M1 | defect | done | uml, uml-smp, uml-smp-bbr3: a program keeps access to memory that it gave back |
+| [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |

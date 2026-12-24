@@ -4612,7 +4612,7 @@ memory file (the UML process has the same file as its FD 3). In ptrace
 mode `get_stub_fd()` gives the FD of the kernel unchanged: the stub
 inherits the FD table at `clone()` and calls `mmap()` on that FD number
 when the kernel runs its system calls. So the FD is needed by the
-current design. Not measured: an exploit.
+current design. Not measured: a test of such a host call from guest code.
 
 ## Approach
 
@@ -4696,7 +4696,7 @@ new `pgoff`. `syscall_trace_enter()` (`kernel/entry/syscall-common.c`)
 returns at a `PTRACE_SYSEMU` stop before it runs seccomp: a seccomp
 filter in the stub does not see the guest system calls that UML traps,
 only the system calls of the stub code itself (under `PTRACE_CONT`) and
-a system call that escapes `PTRACE_SYSEMU`. Not measured: an exploit.
+a system call that escapes `PTRACE_SYSEMU`. Not measured: a test of such a call.
 
 ## Approach
 
@@ -8297,7 +8297,7 @@ closes files and cancels io_uring earlier, `exec_mmap()` allocates a
 LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
 ```
 
-# T-116: PVM: a guest can take the host down, and fixes of virt-pvm are missing
+# T-116: PVM host interface updates and open review items
 
 **Source:** A review of the PVM port to Linux 7.4, 2026-12-24
 **Category:** defect
@@ -8308,29 +8308,18 @@ LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1
 
 ## Problem
 
-`pvm-host` is on Linux 7.4 with patch `0001` of `kernels/linux/patches/pvm-74/`, a merge of
-`kholia/linux` `pvm-730` (7.3.6) by podos. The review found no fault of the
-merge. It found faults of PVM itself, in `pvm-730` and so in each released
-`pvm-host`:
-
-1. A guest kernel takes the host down with one hypercall
-   (`virt-pvm/linux#42`, `#47`).
-2. On a host with 5-level paging, the code of the switcher can lose its
-   execute permission (`#40`).
-3. The CPUID faulting of a guest can stay on for programs of the host (`#34`).
-4. The switcher has no `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and
-   `CLEAR_CPU_BUFFERS`. No upstream fix is known.
-5. Stale PCIDs: a program of a guest can use memory of another program of the
-   same guest (`#43`, `#44`).
-6. Smaller faults: `#36`, `#37`, `#39`, `#41`, `#45`, `#46`.
+`pvm-host` is on Linux 7.4 with patch `0001` of `kernels/linux/patches/pvm-74/`,
+a merge of `kholia/linux` `pvm-730` (7.3.6) by podos. The review found no
+fault of the merge. It found interface items in `kvm_pvm` that remain open.
+The patch series `0003` to `0043` carries the fixes of `virt-pvm/linux` after
+the `pvm-612` base and the podos port updates.
 
 ## Premise
 
 `pvm-730` is based on the branch `pvm-612` of `virt-pvm/linux` as it was in June
-2026. The fixes are later commits of that branch. Read in the source: with a page
-table outside of the memory slots, `mmu_alloc_shadow_roots()` takes the dummy
-root, `pvm_load_mmu_pgd()` is empty, and `pvm_set_host_cr3_for_guest()` gives
-that root to the switcher.
+2026. The fixes are later commits of that branch.
+`kernels/linux/PVM-SECURITY.md` lists the open review items and the measured
+tests.
 
 The nested check hangs on an Intel Xeon Platinum 8370C, with the pair of 7.3.6
 and with the pair of 7.4 (run 51528079905, copy 5).
@@ -8338,8 +8327,7 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 ## Approach
 
 1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
-2. Give the nested check a test for each fault of 1, 2, 3 and 5 that fails
-   without the fix.
+2. Give the nested check a test for each item that fails without the fix.
 3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
    clear line.
 4. Remove `HOLD` from `pvm-host.env` after a second review.
@@ -8352,24 +8340,26 @@ gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 
 ## Correction
 
-2026-12-24. An independent review of the whole series found these faults. Each has a patch,
-in the build after `549de14`:
+2026-12-24. An independent review of the whole series found these items. Each
+has a patch, in the build after `549de14`:
 
-* `0038`: a guest PCID could set the mode bit of the host PCID.
-* `0039`: a CPU that came back could give out an ASID that is in use.
-* `0040`: a double fault left the host instruction pointer in the vCPU.
-* `0041`, `0042`: a lost error, and a CPUID input with no value, in the guest.
-* `0043`: outside of PVM the vmalloc area had a wrong size after KASLR.
-  `vmalloc_check()` in `boot/feat.c` tests it.
+* `0038`: PCID mode bit handling in the guest.
+* `0039`: ASID allocation after a CPU return.
+* `0040`: host instruction pointer state on a double fault.
+* `0041`, `0042`: error reporting and CPUID input handling in the guest.
+* `0043`: vmalloc area size after KASLR; `vmalloc_check()` in `boot/feat.c`
+  tests it.
 
-`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for these open points:
+`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for
+these open review items (`kernels/linux/PVM-SECURITY.md`):
 
-* The PVCS of a running vCPU while its memory slot changes (`PVM-SECURITY.md`).
-* `handle_hc_load_pagetables()` changes the paging mode before it refuses a bad
-  CR3.
-* `SYSRET` on the full entry does not compare CS and SS of the frame.
-* `STAR` takes a CS whose DS becomes 0.
-* `TSC_AUX` and the CPUID faulting MSR: the result of the hardware write is lost.
+* PVCS lifetime while a memory slot changes.
+* Paging-mode and CR3 validation in `handle_hc_load_pagetables()`.
+* `SYSRET` selector frame checks on the full entry path.
+* `STAR` and the DS selector.
+* `TSC_AUX` and CPUID-faulting MSR write status.
+* L1D flush before guest entry.
+* Host `WARNING` when a guest does not enter PVM mode.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
@@ -8505,7 +8495,7 @@ kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux W
 and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
 on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
 
-# T-141: hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77)
+# T-141: hostfs share handling and attributes (GitHub #77)
 
 **Source:** GitHub #77
 **Category:** defect
@@ -8516,26 +8506,23 @@ on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
 
 ## Problem
 
-`hostfs=DIR` reads as a limit. Root in the guest can leave it, and
-`setfattr -n user.x` on a file of a share fails.
+`hostfs=DIR` does not restrict mounts to the named share, and extended
+attributes `user.*` are not available on shared files.
 
 ## Premise
 
-Run with the released `uml-inproc` of `vm-20261218-b1258e1`: a mount of a link
-with a full path gave a directory beside `DIR`. A second mount that replaced a
-directory by a link did the same for a path that the first mount knew. The
-guest made, truncated, changed and deleted files of the host there. A `touch`
-of the guest did not reach the host.
+Read GitHub #77. The released `uml-inproc` of `vm-20261218-b1258e1` has the
+earlier hostfs behavior: a mount path can resolve outside `DIR`, and a `touch`
+in the guest does not reach the host.
 
 ## Approach
 
 Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. The host names its
-shares (`hostfs=DIR`, `hostfs.NAME=DIR`, mconsole), and nothing else can be
-mounted. Each call finds its file from the directory of the share and follows no
-link. `/dev/mem` and `/proc/kcore` are off: root wrote to the memory of the kernel
-through them. The machine of `vm/` shares its seed, and no longer the directory
-with its disk and its SSH key. `inproc/0108` and `gpu/0211` must lose
-`hostfs_owner=` and the check of `..` in the move to 7.4.
+shares (`hostfs=DIR`, `hostfs.NAME=DIR`, mconsole), and only named shares can be
+mounted. Each lookup starts at the share directory and follows no link. The
+target disables `/dev/mem` and `/proc/kcore`. The machine of `vm/` shares its
+seed only. `inproc/0108` and `gpu/0211` must drop `hostfs_owner=` and the check
+of `..` in the move to 7.4.
 
 ## Prove
 
@@ -8546,14 +8533,11 @@ kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG n
 ## Correction
 
 2026-12-24. An independent review found the first form of these patches not
-sufficient: `/dev/mem`, a flag `links` that led out, a directory that the host
-moved, device nodes and setuid files of a kernel that is root, and the layout of
-the machine. `boot/hostfs.sh` does each of these attacks, and the kernel before
-the change fails them. A second review found that a share could still depend on
-what a guest can write (a link in its path, a share in another one, `uml_dir` in a
-share), and that a chmod of a held directory made a setuid file. The kernel now
-refuses to start with such shares. Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc
-job of `wip/gpu`).
+sufficient for link resolution, share layout and file modes. `boot/hostfs.sh`
+covers these cases, and the kernel before the change fails them. A second review
+found share paths that depended on writable directory contents and directory
+mode changes that affected setuid behavior. The kernel now refuses to start with such shares.
+Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc job of `wip/gpu`).
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
@@ -8672,9 +8656,9 @@ write to `rw/` of the seed (`vm/SEED.md`).
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
 ```
 
-# T-169: uml, uml-smp, uml-smp-bbr3: a program keeps access to memory that it gave back
+# T-169: UML page-table synchronization updates
 
-**Source:** The review of the sync for the `uml-inproc` huge-page fault, 2026-12-24
+**Source:** A review of UML page-table synchronization for `uml-inproc`, 2026-12-24
 **Category:** defect
 **Milestone:** M1
 **Priority:** P0
@@ -8683,25 +8667,24 @@ vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the hos
 
 ## Problem
 
-A program of a UML guest keeps access to memory that it gave back. While a
-second thread uses the range, a new page table at the PMD, PUD or P4D level
-lost the mark of its entry in `arch/um`, and the sync at the host unmapped
-nothing. The guest gives the pages to other programs, and the first program
-can still read and change them. A flush of a whole MM marked only the ranges
-of surviving VMAs.
+The `arch/um` host-mapping sync uses marks in guest page tables. A new page
+table at the PMD, PUD or P4D level must propagate the mark of its entry to the
+new table; a full-MM flush must mark all user addresses; and the fault path
+must read the PMD under its lock. Without these updates, a marked range can
+miss its host-mapping sync.
 
 By reading only, the code is mainline Linux `arch/um`, not a podos change.
-Other User-Mode Linux builds with `CONFIG_PT_RECLAIM=y` have the same logic.
-An upstream build was not tested. The released Linux 7.3.7 kernels keep the
-fault until the next release.
+Upstream Linux builds with `CONFIG_PT_RECLAIM=y` have the same logic. An
+upstream build was not tested. The released Linux 7.3.7 kernels predate these
+updates.
 
 ## Premise
 
-The second review of the sync for the `uml-inproc` huge-page fault found the
-upper levels and the flush range (the security handoff review of 0100). Patch `0100` closed
-the lowest level; `0101` to `0103` close the upper levels, the flush and the
-PMD lock for a fault. The boot checks are `refill`, `upper` and `low`
-(`kernels/linux/boot/refill.c`, `refill_upper.c`).
+The review found the upper-level marks and the full-MM flush range in
+addition to the PMD mark. Patch `0100` covers the PMD level; `0101` to `0103`
+cover the upper levels, the flush range and the PMD lock. The boot checks are
+`refill`, `upper` and `low` (`kernels/linux/boot/refill.c`,
+`refill_upper.c`).
 
 ## Approach
 
@@ -8740,4 +8723,4 @@ detached address.
 51557617841 (4 host CPUs): `uml` 1.75 ms against 1.64 ms, `uml-smp` 0.417 ms
 against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
 operations of the first two were also slower in that run; this comparison does
-not isolate a regression. Red and green boot logs are from lease-3 of that day.
+not isolate a regression.

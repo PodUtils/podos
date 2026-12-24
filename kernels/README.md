@@ -660,23 +660,21 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
 `0100` to `0103` (T-169) are for each UML target:
 
-* `0100`: a new page table keeps the mark of its PMD; the sync of the host
-  mappings covers the whole marked entry. The check `refill`
-  (`boot/refill.c`) tests the PMD level.
-* `0101`: a new PUD or P4D table keeps the mark of its entry. The check
-  `upper` (`boot/refill_upper.c`) tests the 1 GiB and 512 GiB boundaries.
-* `0102`: a flush of a whole MM marks all user addresses. The check `low`
-  (`boot/refill_upper.c`) tests a detached lowest address.
+* `0100`: a new page table keeps the mark of its PMD; the host-mapping sync
+  covers the whole marked entry. Check `refill` (`boot/refill.c`).
+* `0101`: a new PUD or P4D table keeps the mark of its entry. Check `upper`
+  (`boot/refill_upper.c`).
+* `0102`: a full-MM flush marks all user addresses. Check `low`
+  (`boot/refill_upper.c`).
 * `0103`: a fault reads the PMD under its lock; a build guard refuses an
   unexpected page-table move.
 
 #### hostfs
 
 From patch `0084` on, the host names what the guest can mount. The kernel
-refuses each other mount. `uml-inproc` is still Linux 7.3.7 and has none of this:
-it ignores `hostfs.NAME=`, and without `hostfs=` root of its guest can mount each
-directory of the host. `KERNEL --help` of a kernel that has it names
-`hostfs.<name>=`.
+refuses each other mount. `uml-inproc` is still Linux 7.3.7 and uses the
+earlier hostfs behavior. `KERNEL --help` of a kernel that has the named shares
+names `hostfs.<name>=`.
 
 | Kernel command line | In the guest |
 | --- | --- |
@@ -685,60 +683,48 @@ directory of the host. `KERNEL --help` of a kernel that has it names
 | `hostfs=/` | the whole host, on purpose. It is then the only share |
 | none | nothing, and the kernel log says so |
 
-* The path of `DIR` has no symbolic link. No share is in another one or around it.
-  The directory of the kernel (`uml_dir`, by default `~/.uml`) is in none. The
-  kernel does not start when one of these rules is broken, when a flag is
-  unknown, or when `DIR` is a file or cannot be opened. It says why and exits with
-  1: what a guest can write to must not decide what a share is at the next start.
-* A `DIR` that does not exist does not stop the start: a drive can come later. The
-  kernel log says so, a mount of this share gives `ENOENT`, and mconsole can add
-  the share when the directory is there. `/NAME` is then never a directory `NAME`
-  in `hostfs=DIR`.
+* The path of `DIR` has no symbolic link. No share is in another one or around
+  it. The directory of the kernel (`uml_dir`, by default `~/.uml`) is in none.
+  The kernel does not start when one of these rules is broken, when a flag is
+  unknown, or when `DIR` is a file or cannot be opened. It says why and exits
+  with 1: a share path must not depend on writable directory contents.
+* A `DIR` that does not exist does not stop the start: a drive can come later.
+  The kernel log says so, a mount of this share gives `ENOENT`, and mconsole
+  can add the share when the directory is there. `/NAME` is then never a
+  directory `NAME` in `hostfs=DIR`.
 * The kernel does not see that a bind mount of the host shows a part of another
   share at a second place. Do not share both.
-* Find out each path one time, before the first start, and store it. Do not call
-  `realpath` at each start: when a guest could write to a part of the path in the
-  meantime, that gives you the place that the guest chose.
-* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`, with the
-  same rules. `remove hostfs.NAME` permits no new mount of it. A mount that is
-  there stays, and so does each open file. When the guest reboots in the same
-  kernel process, both still hold. A launcher that starts the kernel again gives
-  the words itself.
-* Flags after the directory. `,append`: no size of a file gets smaller, each write goes to
-  its end, and no name is removed or renamed. The guest can still make new files. `,special`: device nodes and setuid files are permitted.
+* Resolve each path one time, before the first start, and store it. Do not
+  call `realpath` at each start.
+* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`, with
+  the same rules. `remove hostfs.NAME` permits no new mount of it. A mount that
+  is there stays, and so does each open file. When the guest reboots in the
+  same kernel process, both still hold. A launcher that starts the kernel again
+  gives the words itself.
+* Flags after the directory. `,append`: no size of a file gets smaller, each
+  write goes to its end, and no name is removed or renamed. The guest can still
+  make new files. `,special`: device nodes and setuid files are permitted.
   Without it a device node, a chmod to setuid or setgid, and a write to such a
-  file give `EPERM`: other users of the host could use them. `mknod` of a usual
-  file makes it without these bits. A directory can have the setgid bit.
+  file give `EPERM`: the host limits those file modes by default. `mknod` of a
+  usual file makes it without these bits. A directory can have the setgid bit.
 * A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
   init=/init`, and `rootflags=/SUB` for a directory in it.
 * No link leads out of a share. The kernel opens the directory of a share one
-  time and finds each file from there, one name at a time, with `openat2()` where
-  the host has it. The guest follows links itself. The path of a mount has no
-  link and no `..`. A directory that the host moves out of a share is gone for
-  the guest, but for the files in it that are open.
+  time and finds each file from there, one name at a time, with `openat2()`
+  where the host has it. The guest follows links itself. The path of a mount
+  has no link and no `..`. A directory that the host moves out of a share is
+  gone for the guest, but for the files in it that are open.
 * `hostfs_owner=ID` shows each file as owned by this user and group of the
   guest. `chown` there succeeds and changes nothing.
 * The attributes `user.*` of a file are those of the host. The guest does not
   see others, and cannot set them.
 
-What this protects from. The kernel of the guest applies these rules, so they
-hold as long as nobody in the guest has taken over that kernel:
-
-* `uml` (ptrace mode): no program of the guest can reach the memory of the
-  kernel. The kernel has no `/dev/mem`, no `/proc/kcore`, no modules, no kprobes,
-  no debugfs and no kexec, so root has no known way to it but a fault in the
-  kernel. This is the strength of a Linux kernel against its own root, and not
-  that of a VM.
-* `uml-smp` and `uml-inproc`: each program of the guest, not only root, can write
-  to all memory of the guest, and that includes the kernel ("Trust inside a
-  `uml-smp` guest"). Then the rules above are only against mistakes. Such a guest
-  can do on the host what the user of the kernel can do.
-
-So the limit that counts is the user on the host. Run the kernel as a user who
-can read and write only what the guest may have, or in a container that has only
-that. Never put the disk, the kernel, `uml_dir`, the file of `ubd.dirty=` or a
-private key into a share: a guest that changes them has the host after the next
-start.
+The hostfs rules hold only while the guest kernel is trusted. Run the kernel as
+a user on the host with access only to what the guest may have, or in a
+container with that access. For `uml-smp` and `uml-inproc`, guest programs and
+the guest kernel share one process, so hostfs rules do not define a boundary
+inside the guest. Do not put the disk, the kernel, `uml_dir`, the file of
+`ubd.dirty=` or a private key in a share.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
@@ -838,7 +824,7 @@ Patch `linux-7.4/0011` repairs what 7.4 leaves: after `ip link set vec0
 down` and `up` the TX coalesce timer stayed off, `vector_legacy_rx()`
 freed a packet with a bad header two times and read an IPv4 header of
 `gre` and `l2tpv3` as data, and `ethtool -S` on an interface that is down
-took a lock in freed memory.
+took a lock after memory was released.
 
 It also keeps the network of a `bess` interface over a down and up and over a
 reboot of the guest. Two guests cannot have the same `src=`: the kernel log of

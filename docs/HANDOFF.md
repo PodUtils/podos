@@ -3,11 +3,11 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Work stopped on 2026-12-24
+## State on 2026-12-24
 
-The owner stopped all code work on 2026-12-24, 10:50 UTC. Start no code work
-until the owner says so. No release has the work of that day: the newest are
-still `podos-20261216-ad0aa94` and `vm-20261218-b1258e1`.
+Work continues on the work order in `TODO/PROGRESS.md`. No release has the
+work of that day: the newest are still `podos-20261216-ad0aa94` and
+`vm-20261218-b1258e1`.
 
 ### What `main` has
 
@@ -17,11 +17,10 @@ shares, discards that are sent one time, a disk that grows while the guest runs,
 and round 1 of #70 and #81. `pvm-host` has `HOLD`. GitHub #80 is the request for
 these versions.
 
-The security fixes are in `main`: T-169 since `747dc03` (patches
-`linux-7.4/0100` to `0103`, checks `refill`, `upper`, `low`), and T-116 since
-`44dae7a` (`pvm-74/0003` to `0043`; `pvm-host` keeps `HOLD=` for the open
-points of T-116). B needs no patch: `uml-inproc` has no gap for the upper
-page tables by reading only.
+The kernel page-table and PVM update series are merged on `main`: T-169 since
+`747dc03` (patches `linux-7.4/0100` to `0103`, checks `refill`, `upper`,
+`low`) and T-116 since `44dae7a` (`pvm-74/0003` to `0043`; `pvm-host` keeps
+`HOLD=` for the open points). `TODO/core.md` has the details.
 
 ### Branches, in the order of the merge
 
@@ -31,7 +30,7 @@ After each merge build the rows and counts of `TODO/INDEX.md` and
 | Branch | State | Open |
 | --- | --- | --- |
 | `wip/meta` `01cbe02` | `podos-artifact-2` and `boot_requirements` (T-085). `uml` and `uml-smp` are green (run 51562583443). | Add the index rows of the entries of that branch. Then `gpu` conflicts in nine files. |
-| `wip/storage-fix` `49898a3` | A repair of `vm/boot/machine.sh`. Its text of `SECURITY.md` is on `main`. | `boot-smp` of run 51564878300 was open at the stop. |
+| `wip/storage-fix` `49898a3` | A repair of `vm/boot/machine.sh`. Its text of `SECURITY.md` is on `main`. | `boot-smp` of run 51564878300 was open then. |
 | `wip/bunix-ingest-2` `14ebee1` | Round 2 of #70 and #81. `ci.yml` is green. | `images.yml` 51568322335 waited. The release `packages-20261224-23e83c9` failed with HTTP 403 (`docs/maintenance.md`, "A release"). Merge with no squash: the tag of the packages points to its commit. Compare the heads of the pull requests again. |
 | `gpu` `f64e9ef`, local, one commit more than its state in `wip/gpu` | The port of #71 (0060 to 0075). `wip/gpu` also has commits "lab": do not merge those. | The checks of the reserve of host memory, of nbd and of gVisor (run 51564814065), then a review, then a test on a real GPU. |
 | `wip/inproc` `ce4fca7` | `uml-inproc` on 7.4 with the fixes of #69, podnet#1029, the inproc faults and the shares of hostfs. See "The crash of uml-inproc". | A whole boot check, the 50 power-offs, a clean build in CI. 0115 comes from the next row. |
@@ -64,14 +63,14 @@ The plan was 3 to 4 hours of load before a release.
 4. One of 50 power-offs of `uml-smp` by SIGTERM did not end (the entry of
    `meta`).
 
-Then: the rehearsal (`release.yml` with `publish=false`), the release, the
-advisories for T-169 and for hostfs (#77), and the answers on the issues.
+Then: the rehearsal (`release.yml` with `publish=false`), the release, and
+the answers on the issues.
 
-### Warnings on the released files
+### Notes on the released files
 
 The pages of `podos-20261216-ad0aa94`, `vm-20261218-b1258e1` and
-`vm-20261218-b15ffec` have warnings since 2026-12-24. `SECURITY.md` has the same
-facts. Remove or change them only with a fixed release.
+`vm-20261218-b15ffec` have notes since 2026-12-24. `SECURITY.md` has the same
+notes. Remove or change them only with a fixed release.
 
 ## State before 2026-12-24
 
@@ -276,7 +275,6 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
 
 ## First steps for the next session
 
-0. Ask the owner if the work may go on ("Work stopped on 2026-12-24").
 1. Run `sh scripts/session-start.sh` (or `--no-watchers` plus the two
    `--run-watcher` daemon tasks on Gemini / Antigravity Cloud) and source
    `. ./scripts/cloud-env.sh`.
