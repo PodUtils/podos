@@ -94,9 +94,9 @@ jobs:
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
+          # UML_GVISOR: require comes here with the target uml-gpu (T-159).
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
-          # UML_GVISOR: require comes here with the target uml-gpu (T-159).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-${{ matrix.target }}
