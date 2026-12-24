@@ -16,8 +16,9 @@
 #
 # A LIST (kernels/unkernel/sources.list) has lines "KEY KIND LICENCE PATH URL [REF]".
 # LICENCE is an SPDX expression with _ for a space, or a word that kept-notes.sh
-# explains. Put no file here whose licence forbids a copy. KIND is `file`, `git`, or `source`: the source code of a file whose licence asks for
-# it, which no build takes. locks.yml makes the release.
+# explains. Put no file here whose licence forbids a copy. KIND is `file` or `git`.
+# `source` and `source-git` are the source code of a file whose licence asks for it,
+# which no build takes. locks.yml makes the release.
 # Exit codes: 0 done, 1 a file or a copy is missing, 2 a checksum is wrong, 64 usage.
 set -euo pipefail
 
@@ -37,7 +38,7 @@ while read -r key kind licence path url ref; do
 		kept "$key" >/dev/null || { echo "kept.sh: podos keeps no copy of $url ($path)" >&2; bad=1; }
 		;;
 	get)
-		if [ "$kind" = git ]; then
+		if [ "$kind" != "${kind%git}" ]; then
 			PODOS_KEPT_ONLY=1 fetch_commit "$work/get/$key" "$url" "$key" "${ref:-refs/heads/pin}"
 			rm -rf "${work:?}/get/$key"
 		else
@@ -48,7 +49,7 @@ while read -r key kind licence path url ref; do
 		;;
 	put)
 		! kept "$key" >/dev/null || continue
-		if [ "$kind" = git ]; then
+		if [ "$kind" != "${kind%git}" ]; then
 			fetch_commit "$work/git/$key" "$url" "$key" "${ref:-refs/heads/pin}"
 			name="git-$path-${key:0:12}.tar"
 			tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/git/$key" -cf "$out/$name" .

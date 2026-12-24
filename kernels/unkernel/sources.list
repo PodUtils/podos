@@ -31,4 +31,4 @@ da10b3ed199a5577402efafbbef2428fb9724168c8bdfd8768efaf17340a67fb file Debian dow
 276dbed691664effd4be91435f7e0d1552f0ab645c0aa0397de9ba5900e13b74 file Debian downloads/debian-lists/20261116T000000Z/debian/trixie/main/Contents-arm64.gz https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/main/Contents-arm64.gz
 0c2e2d099588073221d6eebb0a84e950f1728818faf527de9034d0116f7a8221 file Debian downloads/debian-lists/20261116T000000Z/debian/trixie/main/Contents-all.gz https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/main/Contents-all.gz
 3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4 source GPL-2.0-only busybox https://busybox.net/downloads/busybox-1.37.0.tar.bz2
-1b0ae585a6c6d3d44613cc1d931af6c62b4990372690d258cef494b49b312e50 source GPL-2.0-only busybox-alpine-recipe https://gitlab.alpinelinux.org/alpine/aports/-/archive/6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c/aports-6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c.tar.gz?path=main/busybox
+6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c source-git Alpine aports https://github.com/alpinelinux/aports

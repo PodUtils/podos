@@ -32,7 +32,7 @@ done
 if [ -f "$assets/sources.txt" ]; then
 	found=yes
 	cat <<N
-The files of the build of the unkernel bundle (\`kernels/unkernel/sources.list\`). The first 12 digits of a name are those of the SHA-256 or of the commit. A \`git-*.tar\` is a bare repository with one commit and no history. The kind \`source\` is the source code of busybox, and the recipe and the patches of its package in Alpine.
+The files of the build of the unkernel bundle (\`kernels/unkernel/sources.list\`). The first 12 digits of a name are those of the SHA-256 or of the commit. A \`git-*.tar\` is a bare repository with one commit and no history. The kinds \`source\` and \`source-git\` are the source code of busybox, and the recipes and patches of all packages of Alpine at the commit of that busybox package.
 
 * Licence Debian: packages of Debian main, and the lists of its archive. Each licence permits a copy; the text is in the package, in usr/share/doc/NAME/copyright. The sources: https://snapshot.debian.org at the date in the URL.
 * Licence Alpine: packages of Alpine main in one archive. The sources and the licence of each: https://gitlab.alpinelinux.org/alpine/aports, branch 3.24-stable.

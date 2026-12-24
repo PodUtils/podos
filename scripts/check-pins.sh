@@ -122,7 +122,7 @@ done
 while read -r key kind _ path url _; do
 	case "$key" in '' | '#'*) continue ;; esac
 	[ "$path" != tool ] || continue # toolchain.env, above
-	if [ "$kind" = git ]; then
+	if [ "$kind" != "${kind%git}" ]; then
 		answers kernels/unkernel/sources.list "$url" "$key" "$key" || fail=1
 	else
 		answers kernels/unkernel/sources.list "$url" "$key" || fail=1
