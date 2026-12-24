@@ -711,7 +711,7 @@ in a guest with less than 512 MiB.
 In a cgroup with 256 MiB and no swap, Java, PostgreSQL, Redis, a Go server, Python
 and gcc took 0.3 to 7 MiB more at their peak, with no OOM kill. A program that
 touches one page in each 64 KiB of many mappings below 2 MiB takes 16 times the
-memory: 8000 such pages gave an OOM kill, and 33 MiB with the sizes off. In a
+memory: 8000 such pages gave an OOM kill, and 33 MiB with `thp_anon=2M:inherit`. In a
 mapping of 2 MiB or more the huge pages do the same, with this patch or without.
 
 Each UML target carries `0122` (T-202): each disk has a host thread for its
