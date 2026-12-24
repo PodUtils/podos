@@ -24,8 +24,9 @@ does not make untrusted workloads safe to mix. Do not use a shared
 restrictive stub filter does not change this rule.
 
 For untrusted code, use the one-CPU `uml` target in ptrace mode inside
-an outer sandbox, or use a VM. Check the kernel mode line at boot. A
-target name alone does not prove which runtime mode started.
+an outer sandbox, or use a VM. Read the two faults of the released kernels below
+first. Check the kernel mode line at boot. A target name alone does not prove
+which runtime mode started.
 
 `uml-inproc` has one trust domain for each guest too. Guest programs and the
 guest kernel are in one process, and `seccomp=on` has no effect there.
@@ -37,6 +38,20 @@ kernel can do. The directories that the host shares (`hostfs=`,
 a container that holds only what the guest may have. In `uml` the shares hold as
 long as the guest does not break into its own kernel (`kernels/README.md`,
 "hostfs").
+
+### Released UML kernels: programs of one guest are not separate
+
+In `uml`, `uml-smp` and `uml-smp-bbr3` up to `podos-20261216-ad0aa94`, and in
+`uml-inproc` up to `vm-20261218-b1258e1`, a program can keep access to memory
+that it gave back. It can then read and change the memory of another program of
+the same guest, also of another user. That step is shown on `uml-smp`; on `uml`
+the kept access is shown and the step to another program is not. No option avoids
+it. In `uml-inproc` the setting on the release page closes the case of shared
+memory only.
+
+Use one guest for one trust domain, also with `uml`. No released kernel has the
+fix, and `main` does not have it yet (`docs/HANDOFF.md`, T-169). We know of no way
+from this fault alone to the host.
 
 ### Released UML kernels: a guest leaves the shared directory (hostfs)
 
