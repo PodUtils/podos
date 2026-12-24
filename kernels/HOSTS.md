@@ -34,7 +34,13 @@ mode ptrace refused: ptrace
 * The exit code is 0 when this kernel runs in one of its modes, else 14 or 15.
 
 A limit that a host does not show is not found (Codex-like containers end at about
-32,000 processes and say `pids.max` is `max`).
+32,000 processes and say `pids.max` is `max`). At a limit of processes `fork()` fails
+in the guest, one line in the kernel log says so, and the guest goes on. The threads
+of a program do not count: they need no process of the host each. `uml-inproc` can
+stand still there (T-099): leave it room.
+
+Each test runs in a child, so a seccomp profile that ends a program for a call gives a
+`refused` line too.
 
 ## The end of a kernel
 
@@ -43,14 +49,14 @@ One list for `uml`, `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
 
 | Exit code | What | What a launcher does |
 | --- | --- | --- |
-| 0 | the guest powered off (or `/proc/exitcode` of the guest) | nothing |
+| 0 | the guest powered off. A number that the guest wrote to `/proc/exitcode` wins over 0 and 10 | nothing |
 | 1 | a wrong command line, or a power-off for a host signal that took more than 30 s | read the last line of stderr |
 | 10 | the guest wants a reboot: `uml-inproc`, and the others with `noreboot` | start it again |
 | 11 | the guest panicked | start it again, later each time |
 | 12, 13 | `uml-inproc`: a host process was lost; a guest CPU stood still | keep the `um:` lines, start it again |
 | 14 | the host refuses what this mode needs | take another mode or kernel, or change the host. A second try ends the same way |
-| 15 | the host has too little: processes, or room for the memory file | raise the limit, give less with `mem=`, or wait |
-| 134 | a panic, where the limit of core files is not 0: there is a core as large as `mem=` | as 11. Use `ulimit -c 0` |
+| 15 | the host has too little: processes (`uml` needs 3, `uml-smp` 4, `uml-inproc` 8 to boot), or room for the memory file | raise the limit, give less with `mem=`, or wait |
+| 134 | a panic, where the limit of core files is not 0: there is a core as large as `mem=`. Not as the first process of a container: there it is 11 | as 11. Use `ulimit -c 0` |
 | other, such as 137 | a signal of the host ended the kernel (often its OOM killer) | start it again, later each time |
 
 With 14 and 15 the last line on stderr is always this one, and the only one of its
@@ -68,8 +74,7 @@ um: host: NEED: what is refused; what to do
 
 | What | Default |
 | --- | --- |
-| CPUs, with no `ncpus=` | the CPUs of the affinity mask, at most the CPU quota rounded up (1.5 gives 2), at most those of the kernel. One in ptrace mode |
-| `kernel.threads-max` | below the limit of processes (`RLIMIT_NPROC` for a user that is not root, `pids.max` of each cgroup that the container shows). At the limit a program gets `EAGAIN` from the guest. Threads count as processes do, so set it higher for few programs with many threads |
+| CPUs, with no `ncpus=` | the CPUs of the affinity mask, at most the CPU quota rounded up (1.5 gives 2), at most those of the kernel, and one for each 32 MB of `mem=` after the first. One in ptrace mode, and one when fewer than 256 processes are left. With `ncpus=`, a number for which `mem=` is too small gets smaller, with one line |
 | the memory file | `TMPDIR`, `/dev/shm` or `/tmp`, when it is a tmpfs without `noexec` and with room for `mem=`; else a memfd; else a file in `TMPDIR` or `/tmp` |
 
 ## What the hosts refuse
@@ -96,7 +101,10 @@ line, and a seccomp filter of `linux/boot/hostneeds.c` for what Docker cannot
 refuse. A line says for each mode what must come out: the guest runs its checks
 (`linux/boot/hosts-init.c`) and ends with the right code, or the kernel ends
 with one line and 14 or 15. A hang, a crash, a panic or a second line is a fault.
-Add a line for each new kind of host.
+Add a line for each new kind of host. With `HOSTROWS_OLD=IMAGE` a released kernel
+(`linux/boot/hostrows-old.env`) runs in each line too. Where it ran, the new one must
+run, with nine tenths of its processes and threads at least.
+`linux/boot/hostrows-gvisor.txt` has the lines for gVisor (`HOSTROWS_RUNTIME=runsc`).
 
 The network program needs nothing of this: all 23 cases of `vm/passt/check.py` pass
 under `hostneeds` with the refusals of a Colab runtime, with no `close_range()`,

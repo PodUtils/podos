@@ -109,9 +109,9 @@ hosted notebooks (GitHub #76); podos has not measured them again.
 * No core file (`ulimit -c 0`): it is as large as `mem=`.
 * An `oom_score_adj` that ends other programs of the host first or last, as you
   want it. Programs of the guest have a higher one than the kernel.
-* A limit of processes needs no word: `kernel.threads-max` follows the limit that
-  the host shows. Give `sysctl.kernel.threads-max=N` when the host has one that it
-  does not show.
+* `sysctl.kernel.threads-max=N` for `uml-inproc` when the host limits processes: at
+  the limit the machine can stand still (T-099). 4/5 of the limit, divided by
+  `ncpus`, is safe. `uml-smp` and `uml` need no word: `fork()` fails in the guest.
 * Room on the disk of the host. When it is full, each write of the guest waits.
 
 **The end of a life.** Read the exit code, then `rw/end` of the seed:

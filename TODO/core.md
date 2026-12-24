@@ -10609,7 +10609,7 @@ rights RWE, so a host with `PR_SET_MDWE` ended it in `execve()`). The CPU test o
 `--check-host` names FSGSBASE in a QEMU guest with `-cpu max,-fsgsbase` (`mode inproc
 refused: cpu`). XSAVE was not run: a guest with `-xsave` did not come up in 100 s.
 
-# T-212: The CPUs and threads of a UML guest do not follow the host
+# T-212: The CPUs of a UML guest do not follow the host
 
 **Source:** GitHub #67, #76, and T-210, 2026-12-24
 **Category:** feature
@@ -10621,32 +10621,30 @@ refused: cpu`). XSAVE was not run: a guest with `-xsave` did not come up in 100 
 ## Problem
 
 With no `ncpus=` a guest had one CPU. `nproc` of a container shows the CPUs of the
-machine, not its quota, so a launcher that uses it gives too many. The limit of
-threads in the guest came from its memory, not from `RLIMIT_NPROC` or `pids.max`.
-
+machine, not its quota, so a launcher that uses it gives too many. 
 ## Premise
 
-`uml_ncpus` starts with 1, and `set_max_threads()` in `kernel/fork.c` reads the
-memory only.
+`uml_ncpus` starts with 1.
 
 ## Approach
 
 Patch `linux-7.4/0131`: the affinity mask and `cpu.max` (or `cpu.cfs_quota_us`) give
-the CPUs; the room below `RLIMIT_NPROC` and `pids.max` gives `kernel.threads-max`.
-The words of the command line win.
+the CPUs, and `mem=` limits them. The words of the command line win. A default never
+makes a guest worse: with fewer than 256 processes left it has one CPU, as before.
 
 ## Prove
 
 ```sh
-kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 pids-500 nproc-500
+kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 cpus-64 mem-96
 ```
 
-## Done
+## Correction
 
-2026-12-24. With `docker --cpus 1.5` a guest has 2 CPUs. With a limit of 500 processes
-`uml` and `uml-smp` run 440 to 461 processes and `uml-inproc` 249, and the next
-`fork()` gives `EAGAIN`. `uml-inproc` ran 475 before, at the limit of the host, where
-it can stand still (T-099). When T-099 is solved, its share (two thirds) can grow.
+2026-12-24. A first form also set `kernel.threads-max` below the limit of the host.
+An independent review found it worse than before: threads that sleep need no process
+of the host, the kernel threads did not fit (panics with limits of 50 to 70), and a
+user that is not root got half. It is gone. More than 32 CPUs never booted
+(`uml-inproc`): the per-CPU memory needed 8 MB in one piece (`inproc/0138`).
 
 # T-213: uml-inproc uses one host CPU when it has more guest CPUs than the host
 
