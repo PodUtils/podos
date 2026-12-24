@@ -1,0 +1,53 @@
+Subject: [PATCH] fs: a pointer from an inode to its program image
+
+The copy of a program file that the host maps belongs to the inode and goes
+with it.
+---
+ fs/inode.c         | 10 ++++++++++
+ include/linux/fs.h |  3 +++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/fs/inode.c b/fs/inode.c
+index de207f2f95a98e8866e51a4681ae6f1b6cce5f28..5b839602cabfe08da49b6d3b5dce2f9d549a4a58 100644
+--- a/fs/inode.c
++++ b/fs/inode.c
+@@ -226,6 +226,9 @@ int inode_init_always_gfp(struct super_block *sb, struct inode *inode, gfp_t gfp
+ 	static const struct file_operations no_open_fops = {.open = no_open};
+ 	struct address_space *const mapping = &inode->i_data;
+ 
++#ifdef CONFIG_UML_INPROC
++	inode->i_um_image = NULL;
++#endif
+ 	inode->i_sb = sb;
+ 	inode->i_blkbits = sb->s_blocksize_bits;
+ 	inode->i_flags = 0;
+@@ -356,8 +359,15 @@ struct inode *alloc_inode(struct super_block *sb)
+ 	return inode;
+ }
+ 
++#ifdef CONFIG_UML_INPROC
++extern void um_image_free(struct inode *inode);
++#endif
++
+ void __destroy_inode(struct inode *inode)
+ {
++#ifdef CONFIG_UML_INPROC
++	um_image_free(inode);
++#endif
+ 	inode_detach_wb(inode);
+ 	security_inode_free(inode);
+ 	fsnotify_inode_delete(inode);
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+index 016eeea5da5bfd6e1164107fac51a2a9ff409c14..c6d8590d35a9983c62ba2b6965ff20d454ab2a7b 100644
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -873,6 +873,9 @@ struct inode {
+ #endif
+ 
+ 	void			*i_private; /* fs or device private pointer */
++#ifdef CONFIG_UML_INPROC
++	struct um_image		*i_um_image;
++#endif
+ } __randomize_layout;
+ 
+ /*

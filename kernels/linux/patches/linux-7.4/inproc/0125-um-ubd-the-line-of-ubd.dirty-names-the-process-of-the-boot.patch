@@ -1,0 +1,45 @@
+Subject: [PATCH] um: ubd: the line of ubd.dirty= names the process of the boot
+
+The line of ubd.dirty= names a host process and its memory file, where a
+program of the host finds the map of the changed parts. When the disk grows,
+the kernel writes the line again, with os_getpid(). With CONFIG_UML_INPROC that
+is the host process of the program that wrote to rescan. After its end nobody
+found the map: vm-state said "no guest runs with this map of changed parts",
+and the state of the machine could not be saved until its next start.
+
+Name the process that made the map. It lives as long as the machine.
+
+Reproducer: kernels/linux/boot/grow.sh, which compares the lines.
+---
+ arch/um/drivers/ubd_dirty.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/drivers/ubd_dirty.c b/arch/um/drivers/ubd_dirty.c
+--- a/arch/um/drivers/ubd_dirty.c
++++ b/arch/um/drivers/ubd_dirty.c
+@@ -48,7 +48,7 @@ static struct request_queue *dirty_queue;
+ static u8 *dirty_map;
+ static unsigned long dirty_len, dirty_room;
+ static unsigned long long dirty_offset;
+-static int dirty_memfd, dirty_file = -1;
++static int dirty_pid, dirty_memfd, dirty_file = -1;
+ 
+ void ubd_dirty_mark(struct request *req)
+ {
+@@ -85,7 +85,7 @@ static int dirty_tell(const char *map, u64 size, unsigned long len)
+ 	if (!line)
+ 		return -ENOMEM;
+ 	n = snprintf(line, 256, "podos-ubd-dirty 1 %d %d %llu %lu %d %llu %.16s\n",
+-		     os_getpid(), dirty_memfd, dirty_offset, len, DIRTY_SHIFT, size, map);
++		     dirty_pid, dirty_memfd, dirty_offset, len, DIRTY_SHIFT, size, map);
+ 	if (os_pwrite_file(dirty_file, line, n, 0) != n) {
+ 		pr_err("ubd.dirty: cannot write %s\n", dirty);
+ 		err = -EIO;
+@@ -142,6 +142,7 @@ void ubd_dirty_init(struct request_queue *q, u64 size, bool cow)
+ 	}
+ 	snprintf(nonce, sizeof(nonce), "%016llx", get_random_u64());
+ 	memcpy(map, nonce, NONCE_LEN);
++	dirty_pid = os_getpid();
+ 	dirty_memfd = phys_mapping(__pa(map), &dirty_offset);
+ 	/* A new file, never one that somebody else put there, and it stays open. */
+ 	dirty_file = ubd_new_file(dirty);

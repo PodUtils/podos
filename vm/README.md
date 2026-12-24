@@ -46,9 +46,6 @@ Never share the directory with the disk, the kernel, `uml_dir`, the file of
 * With `uml-smp` and `uml-inproc` each program in the machine, not only root, can
   take over the guest kernel. It then acts on the host as the user of the kernel.
   So run the kernel as a user who can reach nothing else that matters.
-* `uml-inproc` is still Linux 7.3.7. It ignores `hostfs.NAME=`, so the machine has
-  no seed, and root in it can mount each directory of the host. Use it here only
-  when `uml-inproc-linux --help` names `hostfs.<name>=`.
 
 `truncate -s 200G disk` on the host gives the machine more room at each moment.
 The host needs no `resize2fs`. A machine that runs looks at the size of the file
@@ -129,10 +126,11 @@ left. Start no machine while the result is below 1 GB.
 | --- | --- | --- | --- |
 | `reboot` | 10 | it goes on in place. With `noreboot`: 0, and `state=reboot` | start passt and the kernel again |
 | `poweroff`, `halt`, SIGTERM or SIGINT to the kernel | 0 | 0 | stay off |
-| a panic of the guest kernel | 137 | 134 | start again, later each time |
-| the host killed it | 137 | 137 | the same |
-| no disk at `ubd0=` | 137 | 134 | a panic: the console says `Unable to mount root fs` |
-| the kernel refuses a word, such as `ncpus=2` with no `seccomp=on` | not 0, not 10 | 1 | read the last lines of the console |
+| a panic of the guest kernel | 11 | 134 | start again, later each time |
+| a host process of the machine was lost, or its state was wrong | 12 | - | the same. The last `um:` line on the console says why |
+| the host killed it | 137, also when its first process did not end in 8 s | 137 | the same |
+| no disk at `ubd0=` | 11 | 134 | a panic: the console says `Unable to mount root fs` |
+| the kernel cannot start on this host or refuses a word, or a power-off for a signal took more than 30 s | 1 | 1 | read the last lines of the console |
 
 `rw/state` of the seed says the rest (`SEED.md`): `state=starting`, `running` or
 `degraded` with the units that failed, the time of the last sign of life, how the

@@ -44,6 +44,7 @@
 #define LOW 0x10000UL		// the lowest mapping of the program
 
 int refill_upper_check(const char *part, int secs);
+int shmem_huge(const char *how);	// filemap.c
 
 static sigjmp_buf back;
 static volatile sig_atomic_t armed;
@@ -277,6 +278,10 @@ int refill_upper_check(const char *part, int secs)
 		printf("podos-boot: %s: fail: unknown check\n", part);
 		return 1;
 	}
+	// With huge pages in shared memory (uml-inproc: always) the file of one
+	// page is a page of 2 MiB: a read behind its end gives 0, not SIGBUS.
+	if (upper)
+		shmem_huge("never");
 	fflush(stdout);
 	p = fork();
 	if (!p) {
@@ -285,7 +290,10 @@ int refill_upper_check(const char *part, int secs)
 		fflush(stdout);
 		_exit(st);
 	}
-	if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st)) {
+	p = p < 0 || waitpid(p, &st, 0) != p ? -1 : p;
+	if (upper)
+		shmem_huge(NULL);
+	if (p < 0 || !WIFEXITED(st)) {
 		printf("podos-boot: %s: fail: the test did not end in order (status %#x)\n",
 		       part, st);
 		return 1;
