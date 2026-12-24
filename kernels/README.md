@@ -1241,6 +1241,8 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
 * A guest that starts on a host without the reserve has 384 MiB for its
   services. What its programs take above that is growth.
 * When only others on the host take the memory, the guest gives what it can.
+* Free memory on its way to the host is free: it comes back in some milliseconds.
+  When the guest is full, the OOM killer of Linux waits for it, 5 s at most.
 
 `/proc/inproc_memory` shows the numbers in the guest. For the host, the file
 `UML_DIR/UMID/memory` has one line of 128 characters:
@@ -1263,6 +1265,9 @@ guard has ended, and `last` the PID in the guest and the name of the last one.
 of any size: `guard-host.py` puts its own files over `/proc/meminfo` and
 `/sys/fs/cgroup` in a user namespace. `GUARD_REAL=docker` or `cgroup` takes a real
 limit and the OOM killer of the host. `boot/guard-tests.txt` has the tests.
+`boot/guard-cost.sh` runs the same work with two kernels and prints the times.
+The words `page_reporting.hold_ms=N` are for the test `refill` only: free memory
+stays away for N ms longer on its way to the host.
 
 * The `oom_score_adj` of a program also sets that of its host process: 0 is
   500 (`um.oom_score_adj=N` sets another value), -1000 is 50, 1000 is 1000.
