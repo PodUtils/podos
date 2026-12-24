@@ -733,6 +733,22 @@ address space for each program. Read this before you use it:
 
 `vm/README.md` has the way to a GPU with the disk of podos.
 
+### What `uml-inproc` has more
+
+podvm starts `uml` and `uml-smp` for one short task, so they stay small and start
+fast. `uml-inproc` is a machine for long work and has the whole `vm.config`. A
+consumer that changes from it to `uml` or `uml-smp` loses:
+
+| What | Not in `uml`, `uml-smp`, `uml-smp-bbr3` |
+| --- | --- |
+| File systems | XFS, Btrfs, F2FS, NTFS3, HFS+, NFS (client and server), CIFS, CephFS, virtiofs, fs-verity, fscrypt |
+| Disks | RAID, bcache, `dm-verity`, `dm-integrity`, `dm-cache`, `dm-raid`, multipath, VDO, SCSI and the iSCSI target, RAM disks |
+| Network | SCTP, TIPC, RDS, L2TP, MPLS, SRv6, multicast routing, AF_XDP, MACsec, team devices, `AF_KEY`, more TCP congestion controls, the conntrack helpers but FTP and TFTP, rare schedulers and actions of `tc` |
+| Security | AppArmor, Yama, audit |
+| Ciphers | those of `AF_ALG` but hashes and block ciphers, and old ciphers |
+
+The disk of the host can have such a file system: only the guest cannot mount it.
+
 ## The COW file of a UML disk
 
 `ubd0=COW,BACKING` opens `BACKING` read-only and writes each change of
@@ -998,6 +1014,7 @@ bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
 | `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.4/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
+| `uml-distro.config` | `uml`, `uml-smp`, `uml-smp-bbr3` | the part of `vm.config` that costs little: `ipset`, IPVS, routing by rules, tunnels, traffic control, LVM and encrypted disks, zram, FAT and exFAT. The section "What `uml-inproc` has more" has the rest |
 | `uml-stub.config` | `uml`, `uml-smp`, `uml-smp-bbr3` | `UML_HOST_FREE` (`um_host_free=`) |
 | `uml-hostdev.config` | `uml-smp`, `uml-smp-bbr3` | `UML_HOSTDEV` (`hostdev=`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |

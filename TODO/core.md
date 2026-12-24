@@ -8700,3 +8700,34 @@ of PR #71 did not meet one.
 # a device whose ioctl() waits: kill -9 of the guest program ends it within 1 s
 kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev: pass'
 ```
+
+# T-156: The usual UML kernels lack options that a distribution uses
+
+**Source:** PR #71 (its kernel has the whole `vm.config`), and the review of it, 2026-12-24
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+Only `uml-inproc` has `vm.config`. With `uml` and `uml-smp` a guest has no
+`ipset`, no routing by rules, no LVM, no FAT and few parts of `tc`.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (run 51544263977, `ncpus=2`, 10 boots
+each): with the whole `vm.config` `uml-smp` grows from 16.1 to 43.4 MB, the start of
+`/init` goes from about 295 to 415 ms, and an idle guest of 1 GiB has 24 MB less.
+
+## Approach
+
+`uml-distro.config`: the part that costs little. Limits: 40 ms to `/init`, 8 MB of
+guest memory, 8 MB of binary. `kernels/README.md` lists what is left out.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all && kernels/linux/boot/check.sh uml-smp linux /tmp/w zig
+```
