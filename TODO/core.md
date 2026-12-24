@@ -8578,7 +8578,7 @@ Open: hours of load on a real machine.
 **Source:** The runs of T-120, 2026-12-24
 **Category:** defect
 **Milestone:** M1
-**Priority:** P3
+**Priority:** P2
 **Effort:** S
 **Status:** open
 
@@ -8587,6 +8587,13 @@ Open: hours of load on a real machine.
 With 5 guest CPUs on 2 host CPUs (`taskset -c 0,1`) `uml-inproc` prints
 `WARNING: kernel/sched/topology.c:3142 at build_sched_domains`. The released
 kernel `ee8373f5` does so too. The guest works. `uml-smp` was not tried.
+
+2026-12-24: it does not work as it should. With 8 guest CPUs on 4 host CPUs
+(`taskset -c 0-3`, a kernel of 7.3.7) all programs ran on guest CPU 0: after
+7 minutes of 12 containers `/proc/inproc` had 1,120,811 hand-overs for cpu0 and
+0 for each of cpu1 to cpu7. The load was 21. The same load with 4 guest CPUs on
+4 host CPUs gave about 90,000 for each CPU in one minute. So a user with fewer
+host CPUs than `ncpus=` has one CPU for all programs.
 
 ## Premise
 
@@ -9667,4 +9674,177 @@ under a running init. Another panic at that time is enough.
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
+```
+
+# T-207: uml-inproc 7.3.7 stands still after the start and stop of containers
+
+**Source:** A hosted notebook with a test kernel, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** L
+**Status:** open
+
+## Problem
+
+A machine with the test kernel `e426d0d6` (7.3.7, all fixes of T-120 and T-122)
+stood still after 71 minutes. Its launcher ended it after 120 s with no sign of
+life. The load was small: six containers (two PostgreSQL, Redis, two small
+servers, one Spark worker with a limit of 2 CPUs) that were made and removed each 2 to 3
+minutes, and `docker stats` each second, on 8 guest CPUs and 8 host CPUs.
+
+```text
+rcu: INFO: rcu_sched detected stalls on CPUs/tasks:
+rcu: 	1-...0: (1 GPs behind) idle=ff34/1/0x4000000000000000 softirq=88137/88137 fqs=2348
+rcu: 	(detected by 2, t=13168 jiffies, g=160913, q=2913 ncpus=8)
+rcu: rcu_sched kthread timer wakeup didn't happen for 1854 jiffies!
+rcu: 	Possible timer handling issue on cpu=6 timer-softirq=61831
+```
+
+## Premise
+
+1. CPU 1 took no request (`1-...0`: its irq_work waits) for about 131 s, and
+   CPU 6 ran no timer for the last 18 s.
+2. `RCU_CPU_STALL_TIMEOUT` is 21 s, and the first line came after 131 s. Only a
+   CPU with a tick makes that check, and an idle one has none. So the other CPUs
+   were probably idle and not waiting for a lock. By reading, not measured.
+3. It is not a CPU whose host process has ended (T-120): the reaper of this kernel
+   says that on the console, and the console has no such line.
+4. One stuck CPU is enough for all of it. With one CPU stopped on purpose
+   (`um.stand_still`, 7.4) the console has the same line, `1-...0`, and an idle machine
+   runs no timeout and gives no login within a second. By reading: a CPU that is not
+   idle handles the timers of the idle ones, so CPU 6 need not have stood still.
+5. The cause is not known.
+
+Ruled out so far, each with no stop:
+
+| Kernel | Load | Amount |
+| --- | --- | --- |
+| `e426d0d6` | three stacks of six containers, up 10 to 50 s | 137 rounds |
+| `e426d0d6` | one stack, up 40 to 200 s, `docker stats`, 8 mostly idle CPUs | 27 rounds, 55 min |
+| `e426d0d6` | two stacks, 4 CPUs | 55 rounds |
+| 7.4, windows held open | a fault of vmalloc memory, 30 ms | 1,044 times, about 7,700 lost requests |
+| 7.4, windows held open | the claim of a thread, 300 us | 114,000 times |
+| 7.4, windows held open | the hand-over, 300 us | 47,000 times |
+| 7.4, windows held open | the end of a process, 300 us | 2,600 times |
+| 7.4, windows held open | the flush of vmalloc memory, 3 ms | 77 times |
+| 7.4 | reads of `memory.current` while programs of that cgroup end | 4.4 million reads, 12,000 ends |
+| 7.4 | programs at the hard memory limit of their cgroup | 2 min |
+
+## Approach
+
+1. Repeat the load, and look at the host threads before the machine is ended.
+2. Hold windows open in a test kernel: the fault of vmalloc memory, the claim of a
+   thread, the hand-over, the end of a process, the flush of vmalloc memory.
+3. The watcher of T-208, so that the next one says where it stands.
+
+## Prove
+
+The program or setting of the approach that makes it come, red before and green
+after.
+
+# T-208: uml-inproc says nothing when a guest CPU stands still
+
+**Source:** T-207, and the machine that stood still in GitHub #69
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+When a guest CPU spins with interrupts off or its host thread is gone, the
+machine stands still. RCU says that a CPU stalls and not where. An idle machine
+says it late or never (T-207). A launcher then ends the machine, and all state
+is lost.
+
+## Premise
+
+The timer thread asks each CPU that runs for a tick 100 times a second. A CPU that has a
+request and takes none in 200 rounds of the reaper (10 s or more) does not run
+the kernel any more.
+
+## Approach
+
+1. `inproc/0126`: the reaper writes the task, the host thread, its process, what the
+   host says about the thread and the calls that it is in, for this CPU and all others
+   that run. After `um.stuck_end=60` seconds the guest ends with exit code 13.
+2. A host that holds the thread up does not end the guest: the thread is stopped or
+   traced, gets no CPU, or waits in a call of the host that is no futex. The rounds
+   count and not the time, so a stop of all processes does not count.
+3. `vm/README.md`: the exit code.
+4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # standstill: exit 13, and the kernel names the function
+```
+
+2026-12-24, 7.4, 4 host CPUs. The boot check passes. With `um.stuck_end=15` the exit code
+was 13 after 29 s of life, and no process was left. With `um.stuck_end=0` the same
+machine stood still until it was killed.
+
+A healthy guest with four busy loops, `um.stuck_end=60`:
+
+| What the host does | Time | Guest | Lines |
+| --- | --- | --- | --- |
+| SIGSTOP to all processes | 300 s | goes on | none |
+| all processes run 5 ms of 100 ms (SIGSTOP and SIGCONT) | 150 s | goes on | none |
+| SIGSTOP to one process | 170 s | goes on | the host holds up guest CPU 1, state T |
+| gdb on one process | 150 s | goes on | the host holds up guest CPU 0, state t |
+| gdb on the first process | 150 s | goes on | none |
+| 4 busy loops on each CPU of the guest, whose class is `SCHED_IDLE` | 150 s | goes on | the host holds up guest CPU 0, state R |
+| 40 lists of all tasks on the console (SysRq T) | 20 s | goes on | none |
+| nobody reads the pipe of the console, and 9 such lists | 150 s | goes on | none |
+
+The first form ended the guest with gdb on one process: CPU 0 spun for a lock that
+the CPU in that process had. So no guest ends while the host holds up any of its CPUs.
+
+Left: a quota in `cpu.max` of 5 % on a host that allows one, and a save of `vm-state`
+while the guest works.
+
+# T-209: uml-inproc: two faults of requests between threads, found by reading
+
+**Source:** T-207, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+1. SIGUSR1 can arrive while the thread handles a fault of vmalloc memory. The
+   handler finds the thread on its signal stack and leaves the request in
+   `pending`. The fault handler returns to code that can have interrupts on and does
+   not look. A later request of the same kind sends no signal. The CPU takes
+   none until it switches interrupts on the next time.
+2. `um_spawn_thread()` puts the block back into `hp->spare` when the host refuses
+   `clone()`. When another CPU has put a block there meanwhile, that one is lost, and
+   `hp->coming` stays one too high. That process then gets one thread
+   less than it needs, and a CPU that waits for the last one waits for ever. The host
+   must refuse a thread first (T-099).
+
+## Premise
+
+The first one is measured: a counter in a test kernel of 7.4 had 98 lost
+requests half a minute after the boot, and about 7,700 with the window held open for
+30 ms. The machine did not stand still. The kernel switches interrupts on all the
+time, and then the CPU takes the request. A CPU that computes in the kernel takes
+it late. It would stay only when the CPU waits for another one with interrupts on,
+and that one waits for this CPU. The second one is by reading.
+
+## Approach
+
+1. `inproc/0127`: the handler holds up the kicks while it maps the memory, and sends
+   one to itself for what is pending.
+2. Do not write over a spare block; count `coming` down for each block that no
+   thread was made for.
+
+## Prove
+
+```sh
+cat /sys/module/um/parameters/d_lost   # a test kernel with the window held open: above 0 before, 0 after
 ```

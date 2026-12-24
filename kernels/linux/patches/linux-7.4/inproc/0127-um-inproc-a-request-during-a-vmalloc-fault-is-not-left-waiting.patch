@@ -1,0 +1,74 @@
+Subject: [PATCH] um: inproc: a request that comes during a vmalloc fault is not left waiting
+
+A kick (SIGUSR1) can arrive while the thread handles a fault of vmalloc
+memory, or a system call of the vDSO of the host. The handler finds the thread
+on its signal stack and leaves the request in v->pending. The code that goes on
+after that can have interrupts on, and does not look. A later request of the
+same kind sends no signal, because one is asked for already. So the CPU took
+the request only when it switched interrupts on the next time.
+
+Hold up the kicks in these two handlers, and send one for what is pending. The
+host delivers it when the handler has returned.
+
+Seen some times each second under a load of containers, with a counter in a
+test kernel. The machine did not stand still by it.
+---
+ arch/um/inproc/trap.c | 30 ++++++++++++++++++++++++++++--
+ 1 file changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 9030c7b30d3a93b00afc2860b2feb49e5b0af1a3..bb9a1f2cf3c3462e05d9b45f351d221fe6b0f6b4 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -578,6 +578,25 @@ static __always_inline void um_kicks_on(int sig)
+ 		hsys(__NR_rt_sigprocmask, 2 /* SIG_SETMASK */, &none, 0, 8, 0, 0);
+ }
+ 
++/*
++ * A handler that returns to kernel code with rt_sigreturn(). A kick that comes while it runs finds this thread on its signal stack and only
++ * leaves its request in v->pending. The code that goes on may have interrupts on already, and nobody else sends a signal for the same
++ * request again. So the kicks wait from um_hold_kicks() on, and one is sent for what came before that: the host gives it to this
++ * thread when the handler has returned.
++ */
++static void um_hold_kicks(void)
++{
++	unsigned long kicks = UM_KICKS;
++
++	hsys(__NR_rt_sigprocmask, 0 /* SIG_BLOCK */, &kicks, 0, 8, 0, 0);
++}
++
++static void um_kick_again(struct um_vcpu *v, struct um_hthread *ht)
++{
++	if (v->irq_on && READ_ONCE(v->pending))
++		h_tgkill(ht->pid, ht->tid, SIGUSR1);
++}
++
+ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ {
+ 	struct sigcontext *sc = &uc->uc_mcontext;
+@@ -699,7 +718,9 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 	}
+ 	if (sig == SIGSYS) {
+ 		/* the host vDSO made a system call for the kernel */
++		um_hold_kicks();
+ 		sc->ax = hsys(sc->ax, sc->di, sc->si, sc->dx, sc->r10, sc->r8, sc->r9);
++		um_kick_again(v, ht);
+ 		return;
+ 	}
+ 	if (sig == SIGUSR1) {
+@@ -712,8 +733,13 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 		    (sc->sp > (unsigned long)ht && sc->sp <= (unsigned long)ht + UM_HT_SIZE))
+ 			return;
+ 		v->nr_kick++;
+-	} else if (sig == SIGSEGV && sc->trapno == 14 && um_vmalloc_fault(sc->cr2)) {
+-		return;
++	} else if (sig == SIGSEGV && sc->trapno == 14 && sc->cr2 >= start_vm && sc->cr2 < end_vm) {
++		um_hold_kicks();
++		if (um_vmalloc_fault(sc->cr2)) {
++			um_kick_again(v, ht);
++			return;
++		}
++		hsys(__NR_rt_sigprocmask, 2 /* SIG_SETMASK */, &uc->uc_sigmask, 0, 8, 0, 0);
+ 	}
+ 
+ 	f = (void *)((sc->sp - 128 - sizeof(*f)) & -16UL);

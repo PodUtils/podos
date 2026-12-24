@@ -197,6 +197,21 @@ sleep 0.5
 [ "$rc" = 11 ] || fail "panicked: exit $rc, not 11"
 ! pgrep -f "^$dir/linux " >/dev/null || fail "panicked: a process of the guest is left"
 echo "boot check $target: panicked: exit 11, no process is left"
+# standstill (T-208): a guest CPU that spins for ever with interrupts off. The
+# kernel says in which function it is, and ends with 13. Once the machine stood
+# still with no word until somebody ended it.
+printf '%s\n' "standstill" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/standstill.cpio.gz"
+log="$dir/standstill.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 60 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
+	initrd="$dir/standstill.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=standstill panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+sleep 0.5
+if [ "$rc" != 13 ] || ! grep -aq '^um:   um_stand_still+' "$log"; then
+	grep -a '^um:' "$log" | tail -n 12 | cut -c1-200 >&2
+	fail "standstill: exit $rc, not 13 with the name of the function"
+fi
+! pgrep -f "^$dir/linux " >/dev/null || fail "standstill: a process of the guest is left"
+echo "boot check $target: standstill: exit 13, and the kernel names the function"
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2

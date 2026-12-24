@@ -118,6 +118,7 @@ hosted notebooks (GitHub #76); podos has not measured them again.
 | 0 | `poweroff`, `halt` | stay off |
 | 11 (`uml-inproc`) | none | the kernel of the guest has panicked: start it again, later each time |
 | 12 (`uml-inproc`) | none | a host process of the guest was lost, or its state was wrong. The last `um:` line on stderr says why. Start it again, later each time |
+| 13 (`uml-inproc`) | none | a guest CPU took no request for a minute (`um.stuck_end=SECONDS`, 0: the guest goes on). The `um:` lines on stderr say where it stood. Keep them, and start it again |
 | 1 | none | the kernel cannot start on this host, and the last line on stderr says why. Or a power-off for a host signal took more than 30 s |
 | other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time. `uml-inproc` ends itself with 137 when its first process did not end in 8 s |
 

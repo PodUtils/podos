@@ -13,7 +13,7 @@
 // (scattered pages past the host mapping limit make progress) or "ext4rw DEV N" (write N files to
 // the ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c) or "unmap2 S" (two
 // threads unmap at once: unmap2.c) or "growmap", "around", "chunk S", "swapped", "remote [DEV]" or
-// "hugezap S" (mappings of files: filemap.c) or "panic" (the host looks at the exit code) or
+// "hugezap S" (mappings of files: filemap.c) or "panic" or "standstill" (the host looks at the exit code) or
 // "refill S", "upper S" or "low S" (memory that was given back is gone, also behind the upper page
 // tables and at the lowest address: refill.c, refill_upper.c) or "tlbsmp S" (a TLB flush reaches
 // guest code on the other CPU: tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO
@@ -398,6 +398,8 @@ static int list_check(const char *path)
 			ok = !hostvdso_check(ms);
 		else if (strcmp(line, "panic\n") == 0)	/* never comes back */
 			ok = !write(open("/proc/sysrq-trigger", O_WRONLY), "c", 1);
+		else if (strcmp(line, "standstill\n") == 0)	/* nor this: a CPU of uml-inproc spins */
+			ok = !write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1);
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
 			ok = !pgtables_check(ms);
 		else if (sscanf(line, "badexec %d", &ms) == 1)
