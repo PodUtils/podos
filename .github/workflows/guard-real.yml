@@ -35,8 +35,14 @@ jobs:
         with:
           name: kernel-new
           path: k
+      - name: The boot check
+        if: always()
+        run: kernels/linux/build.sh uml-inproc boot
+        env:
+          PODOS_WORK: ${{ runner.temp }}/linux
   test:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
