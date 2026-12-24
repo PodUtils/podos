@@ -9282,3 +9282,38 @@ host CPU are threads of one core.
 ```sh
 kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG cpus-8 cpus-8-quota
 ```
+
+# T-214: A UML guest with no mem= gets 64 MB, and each launcher has a formula
+
+**Source:** The formula for `mem=` in `vm/README.md` (GitHub #76), after T-212, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+CPUs and threads of a UML guest follow the host (T-212). The memory does not: with
+no `mem=` a guest gets 64 MB, and a launcher computes the size from what is free, the
+limit of its cgroup, the CPUs and the kernel.
+
+A second limit stays with the launcher: a limit of processes that the host does not
+show. `fork()` in the guest then gives `ENOMEM`, not `EAGAIN`, because `copy_mm()`
+knows no other error of `init_new_context()`.
+
+## Premise
+
+Read: `physmem_size` in `arch/um/kernel/um_arch.c` starts with 64 MB. `--check-host`
+prints the memory that is left (`host memory`), which the formula needs.
+
+## Approach
+
+1. Measure the formula of `vm/README.md` again, for each kernel.
+2. `mem=auto`: the kernel computes it from the numbers of `hostcheck.c`.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with docker --memory
+```
