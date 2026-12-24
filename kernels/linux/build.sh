@@ -184,7 +184,11 @@ step_config() {
 	use_pahole
 	for f in ${TREE_FRAGMENTS:-}; do frags+=("$ksrc/$f"); done
 	for f in $FRAGMENTS; do frags+=("$here/fragments/$f"); done
+	# The output of another kernel version (its libbpf headers) breaks the
+	# build of this one.
+	[ "$(cat "$kout/.podos-src" 2>/dev/null)" = "$SRC_NAME" ] || rm -rf "$kout"
 	mkdir -p "$kout"
+	printf '%s\n' "$SRC_NAME" >"$kout/.podos-src"
 	export ARCH="$KARCH"
 	[ "${TOOLCHAIN:-llvm}" = gcc ] || export LLVM="$tools/llvm/bin/"
 	log "config $target: $CONFIG_BASE + ${TREE_FRAGMENTS:-} + $FRAGMENTS"
