@@ -16,7 +16,7 @@ each with its SHA-256).
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112` and `0113` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0059`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112` and `0121` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` and `0121` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
-| `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
+| `uml-inproc` | Linux 7.4 plus the patches of `uml-smp` without `0111`, `0120` and `0121`, plus `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -540,8 +540,7 @@ other CPU that copies to or from a page of the MM, as a TLB shootdown of
 x86 does. Before it, a thread on another CPU wrote to pages that a THP
 collapse or a compaction had copied away (lost writes), up to one tick
 after the flush. The futex operations of the kernel on a user word are
-atomic against guest code on another CPU (Linux 7.4 has patch `0038` of
-`linux-7.3.7`).
+atomic against guest code on another CPU (Linux 7.4 has the change).
 The `tlbsmp` check of the boot check (`boot/tlbsmp.c`) runs a writer
 thread on CPU 1 against THP collapses, compactions, forks, frees and
 `FUTEX_WAKE_OP` on CPU 0, and fails on a lost write or addition. Releases
@@ -662,6 +661,8 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   A smaller file is refused, and so is a disk with a COW file. The map of
   `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
 
+#### Page tables
+
 `0100` to `0103` (T-169) are for each UML target:
 
 * `0100`: a new page table keeps the mark of its PMD; the host-mapping sync
@@ -673,19 +674,34 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0103`: a fault reads the PMD under its lock; a build guard refuses an
   unexpected page-table move.
 
+`uml-inproc` has its own sync, flush and fault code (`arch/um/inproc/mm.c` and
+`fault.c`), and it does not compile `tlb.c` and `trap-mmu.c`. So of these patches:
+
+* It needs the part of `0100` in `pgalloc.h`. When a huge page of a program that
+  no guest CPU runs is taken away, the unmap waits until a CPU enters its host
+  process. A page table that another program puts there before (for example with
+  `process_vm_readv()`) must keep the mark, or the 2 MiB stay mapped after they
+  were freed. Check `remote` (`boot/filemap.c`).
+* `0101` is a guard. An upper table goes only with the last mapping in its reach,
+  and the flush then unmaps at once: no way to lose the mark is known.
+* `0102` and `0103` have no effect. Its `flush_tlb_mm()` marks all addresses, and
+  its fault code takes the lock (patch `inproc/0123`). It has them so that the
+  series of `uml-smp` and `uml-inproc` have one base.
+
 `0110` to `0113`:
 
-* `0110` (T-193, `uml`, `uml-smp`, `uml-smp-bbr3`): `arch_prctl()`, `clone()` and
+* `0110` (T-193, each UML target): `arch_prctl()`, `clone()` and
   ptrace refuse a segment base outside the user addresses, as an x86 kernel
-  does. Check `segbase` (`boot/segbase.c`).
+  does. Check `segbase` (`boot/segbase.c`), not for `uml-inproc`: a program that
+  sets a base of `%gs` other than 0 ends there with SIGSYS.
 * `0111` (T-082, seccomp mode): a stub with more than 256 mappings unmaps the
   guest range before it goes to the stub pool, not when a new process takes it.
   Check `forkburst`.
-* `0112` (T-190, each target with `programs.config`): a short measurement
-  chooses the XOR routine of Btrfs at boot.
-* `0113` (T-190, `tcg-*`, `native-*`, `pvm-guest`): the kernel puts the values
-  of the enums into the format of a trace event in one pass, not in one pass
-  for each enum.
+* `0112` (T-190, each target with `programs.config`, and `uml-inproc`): a short
+  measurement chooses the XOR routine of Btrfs at boot.
+* `0113` (T-190, `tcg-*`, `native-*`, `pvm-guest`, `uml-inproc`): the kernel puts
+  the values of the enums into the format of a trace event in one pass, not in one
+  pass for each enum.
 
 `uml-smp` and `uml-smp-bbr3` carry `0120` (T-161): the CPU that powers off,
 reboots or gives up stops the other CPUs before it kills the stubs. Without it
@@ -712,8 +728,7 @@ in a guest with less than 512 MiB.
 #### hostfs
 
 From patch `0084` on, the host names what the guest can mount. The kernel
-refuses each other mount. `uml-inproc` is still Linux 7.3.7 and uses the
-earlier hostfs behavior. `KERNEL --help` of a kernel that has the named shares
+refuses each other mount. `KERNEL --help` of a kernel that has the named shares
 names `hostfs.<name>=`.
 
 | Kernel command line | In the guest |
@@ -855,8 +870,7 @@ does not check them. `gre` and `l2tpv3` take numeric addresses only:
 the static binary has no NSS (patch `0002`).
 
 Linux 7.4 has the fixes for `tap` on an SMP kernel, for the RX header
-checks and for the NAPI cleanup of the driver (patches `0010` and `0011`
-of `linux-7.3.7`). The kernel of `podos-20261208-766fa28` and before
+checks and for the NAPI cleanup of the driver. The kernel of `podos-20261208-766fa28` and before
 panics when the guest sets a `tap` interface up (`Kernel mode fault at
 addr 0x18` in `vector_net_open`): use `bess` there.
 
@@ -1193,14 +1207,58 @@ fault of this kernel that lost memory or ended the machine:
 | `guestpages` | a page of private memory that the kernel took over keeps its contents while memory is compacted, also in a forked child |
 | `cowprot` | a write of a parent during `mprotect()` does not reach its forked child |
 | `unmap2` | two threads that unmap at once lose no private memory |
+| `growmap` | a mapping of a file that grows and moves with `mremap()` leaves no page that counts as mapped (patch `inproc/0121`) |
+| `around` | a program that unmaps a page below and a page above the kernel in one call does not unmap the kernel (patch `inproc/0123`) |
+| `chunk` | a page of a program file that the kernel took over, and that was given back, is not mapped any more (patch `inproc/0123`) |
+| `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
+| `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
+| `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
+| `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
+| `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
-| `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`) |
+| `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
 | `aged` | all that the machine takes from its host fits into `mem=`, also with its free memory in pieces of 64 KiB (`host-memory.py`) |
 | `short` | a host that stays short of memory: the guest loses no small program, and the machine goes on |
+| `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 26 cases (T-127, T-128, T-129) |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
+
+**System calls.** A `syscall` instruction traps (SIGSYS), which costs about
+1.3 us. When a site has trapped 16 times within a second, the kernel puts a
+jump into its copy of the program (patch `0114`). `/proc/inproc_sites` lists the
+last 2048 rewritten sites, and `/proc/inproc` sites that keep the trap, with
+the reason. The rules:
+
+* No byte after a `syscall` changes. The jump replaces one whole instruction of
+  5 bytes or more before it. Code that enters at any other instruction runs
+  the old bytes and traps. The decoder must come to the replaced instruction
+  from each of 15 bytes in a row, so that it is one instruction for sure.
+* Else the `syscall` becomes a short jump into dead bytes near it. All other
+  sites keep the trap.
+* A rewritten call keeps the flags, as the instruction does (patch `0120`). The
+  kernel itself never runs with the alignment check or the direction flag of a
+  program: up to `vm-20261218-b1258e1` a program that set the alignment check
+  could end the machine.
+* `rt_sigreturn` always keeps the trap, because unwinders know a signal frame
+  by the 9 bytes of that call. A signal with its handler costs 3.7 us instead
+  of 1.7 us (glibc) for that.
+* Only a mapping that runs the program has the changed text (patch `0118`).
+  `read()`, shared mappings and mappings to read give the bytes of the file. A
+  static program that maps the text of another one, as `valgrind` does, gets
+  the bytes of the file until system calls trap in that mapping.
+* `ptrace`, `/proc/PID/mem` and core dumps give the bytes of the file, and a
+  debugger steps through the program as its file has it (patch `0119`).
+* The releases up to `vm-20261218-b1258e1` have none of these rules. A tool
+  that read a program through `mmap()` after the program had run could store
+  changed bytes: `git hash-object -w` did. Compare such objects with the file.
+* Known limits (T-127): a program that reads, copies or checks its own code in
+  memory finds the jumps, and so does a tool with a dynamic loader that maps
+  programs to translate them (DynamoRIO, Pin). A shared library or PIE that
+  takes the end of its own text away gets a SIGSEGV. For these, start the guest
+  with `uml_patch=0`: it switches the rewriting off for the whole guest, and
+  each system call then costs about 1.3 us more.
 
 **Memory.** The kernel thread `um-memory` keeps all that the machine takes
 from its host within `mem=`, and it gives memory back when the host gets

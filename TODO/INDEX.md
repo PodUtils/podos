@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**142 entries: 30 open, 25 partial, 0 blocked, 87 done.**
+**151 entries: 32 open, 26 partial, 0 blocked, 93 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 0 | 0 | 0 | 1 | 1 |
-| P1 | 1 | 11 | 0 | 34 | 46 |
-| P2 | 11 | 11 | 0 | 38 | 60 |
-| P3 | 18 | 3 | 0 | 14 | 35 |
-| All | 30 | 25 | 0 | 87 | 142 |
+| P0 | 0 | 0 | 0 | 2 | 2 |
+| P1 | 1 | 13 | 0 | 38 | 52 |
+| P2 | 11 | 10 | 0 | 39 | 60 |
+| P3 | 20 | 3 | 0 | 14 | 37 |
+| All | 32 | 26 | 0 | 93 | 151 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -156,14 +156,20 @@ There is no `XL`: split larger work into two entries.
 | [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
+| [T-120](core.md) | P1 | M | M1 | defect | partial | uml-inproc: a guest CPU enters the host process of a program that ends |
+| [T-121](core.md) | P3 | S | M1 | defect | open | uml-inproc warns at the boot with more guest CPUs than host CPUs |
+| [T-122](core.md) | P1 | M | M1 | defect | partial | uml-inproc: the host ends a process of the guest with SIGSEGV |
+| [T-127](core.md) | P3 | M | M1 | defect | open | uml-inproc: a program that reads, copies or cuts its own code meets the jumps |
+| [T-128](core.md) | P1 | M | M1 | defect | done | uml-inproc: a mapping that only reads a program shows changed bytes |
+| [T-129](core.md) | P1 | M | M1 | defect | done | uml-inproc: one single step of a debugger ends the machine |
 | [T-130](core.md) | P2 | M | M2 | defect | done | unkernel: a save is refused while a program is traced or its vfork parent waits |
 | [T-131](core.md) | P3 | L | M2 | feature | open | unkernel: a stored machine starts only with the same count of CPUs |
 | [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
 | [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
 | [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
-| [T-140](core.md) | P1 | M | M1 | defect | partial | A discard sends the same free area again for each deleted file |
+| [T-140](core.md) | P1 | M | M1 | defect | done | A discard sends the same free area again for each deleted file |
 | [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
-| [T-145](core.md) | P2 | M | M2 | feature | partial | The disk of a UML kernel does not see that its file grew |
+| [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
@@ -171,7 +177,10 @@ There is no `XL`: split larger work into two entries.
 | [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
+| [T-167](core.md) | P1 | S | M1 | defect | partial | uml-inproc: mremap() that grows and moves a file mapping leaks pages |
+| [T-168](core.md) | P0 | S | M1 | defect | done | uml-inproc: a huge page stays mapped at the host after it was freed |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
+| [T-170](core.md) | P1 | S | M1 | defect | done | uml-inproc: no state can be saved after the disk has grown |
 | [T-185](core.md) | P3 | M | M2 | defect | open | unkernel: a program at an event stop of its tracer still refuses a save |
 | [T-186](core.md) | P2 | M | M2 | feature | partial | unkernel: a save writes the code caches of each CPU |
 | [T-187](core.md) | P3 | S | M2 | feature | partial | images: resume --new-link ends the connections made since the return too |
