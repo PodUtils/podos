@@ -4,6 +4,7 @@
 # starts the kernel (kernels/linux/boot/noperso.c). VM_ENV: more variables for it.
 # VM_WORDS: more words for the kernel; the kernel uml needs seccomp=off (T-160).
 # VM_PASST: more options for passt. VM_CGROUP: the cgroup of the host for the kernel.
+# VM_LOGIN: the seconds that a login after a start can take (default 180).
 # shellcheck shell=bash disable=SC2154,SC2034 # The tests set and read these.
 cpus=${VM_CPUS:-$(($(nproc) > 4 ? 4 : $(nproc)))}
 what=${what:-vm check}
@@ -60,7 +61,7 @@ login() {
 	local t=$SECONDS
 	until VM_WAIT=3 g true 2>/dev/null; do
 		[ -d "/proc/$vm" ] || die "the kernel ended before the login worked"
-		[ $((SECONDS - t)) -lt 180 ] || die "no login after 180 s"
+		[ $((SECONDS - t)) -lt "${VM_LOGIN:-180}" ] || die "no login after ${VM_LOGIN:-180} s"
 		sleep 0.3
 	done
 	log "login after $((SECONDS - t)) s"
