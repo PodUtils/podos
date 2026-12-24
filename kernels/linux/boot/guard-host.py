@@ -28,6 +28,9 @@ KEY=VALUE:
                        in it, and dry is how often the host has ended a process
   view=lxcfs           as meminfo, but below nothing the number wraps
   initrd=PATH          write it first, with the files init and script beside it
+  swap=MB, pressure=N  the cgroup may use so much swap (v2), and all its programs
+                       have stood still for N percent of the time. What is free
+                       of the swap counts in "least" and "dry"
   stale=MB             page cache of others in the cgroup, which can go
 
 The last line of LOG and of the output: least=MIB (the least that the host had),
@@ -54,14 +57,14 @@ def mount(src, dst, fs, flags):
 class Meminfo:
     """A number of 8 digits at an aligned place: one store, no reader sees half of it."""
 
-    def __init__(self, path, total):
+    def __init__(self, path, total, swap):
         text = f"MemTotal:       {total:8d} kB\n"
         text += "MemFree:        " + f"{0:8d} kB\n"
         text += "MemAvailable:   "
         text = text.ljust(-(-len(text) // 8) * 8)
         self.at = len(text)
         with open(path, "w") as f:
-            f.write(text + "00000000            kB\nBuffers:               0 kB\n")
+            f.write(text + f"00000000            kB\nBuffers:               0 kB\nSwapFree:       {swap:8d} kB\n")
         self.file = open(path, "r+b")
         self.map = mmap.mmap(self.file.fileno(), 0)
         self.word = ctypes.c_uint64.from_buffer(self.map, self.at)
@@ -78,9 +81,9 @@ class Meminfo:
 class Cgroup:
     """The files of a cgroup with a limit. parent: the limit is that of the one above."""
 
-    def __init__(self, root, view, limit):
+    def __init__(self, root, view, limit, swap, pressure):
         v1, parent, high = view[:2] == "v1", view in ("v1docker", "v1parent", "v2parent"), view == "v2high"
-        self.v1 = v1
+        self.v1, self.limit = v1, limit << 10
         top = f"{root}/memory" if v1 else root
         self.dirs = [top, f"{top}/unit"]
         os.makedirs(self.dirs[1])
@@ -90,6 +93,8 @@ class Cgroup:
             self.put(f"{d}/{'memory.limit_in_bytes' if v1 else 'memory.max'}", no_limit if high else own)
             if not v1:
                 self.put(f"{d}/memory.high", own if high else "max")
+                self.put(f"{d}/memory.swap.max", str(swap << 20) if has else "max")
+                self.put(f"{d}/memory.pressure", f"some avg10={pressure}.00 avg60=0.00 avg300=0.00 total=1\nfull avg10={pressure}.00 avg60=0.00 avg300=0.00 total=1")
         unit = "/docker/0123" if view == "v1docker" else "/unit"
         self.group = f"3:cpu,cpuacct:/\n4:memory:{unit}\n0::/\n" if v1 else f"0::{unit}\n"
 
@@ -99,14 +104,19 @@ class Cgroup:
             f.write(text + "\n")
 
     def set(self, used, cache):
+        swapped = max(used - cache - self.limit, 0)     # others hold nothing here, so all levels have the same
+        used -= swapped
         now = "%015d\n" % (used << 10)
         t = "total_" if self.v1 else ""
         stat = "anon %015d\nfile %015d\n" % (used << 10, cache << 10)
         if self.v1:
             stat += "inactive_file 0\nactive_file 0\n"
         stat += f"{t}inactive_file %015d\n{t}active_file %015d\nslab_reclaimable 000\n" % (cache << 9, cache << 9)
+        files = [("memory.usage_in_bytes" if self.v1 else "memory.current", now), ("memory.stat", stat)]
+        if not self.v1:
+            files.append(("memory.swap.current", "%015d\n" % (swapped << 10)))
         for d in self.dirs:
-            for name, text in (("memory.usage_in_bytes" if self.v1 else "memory.current", now), ("memory.stat", stat)):
+            for name, text in files:
                 fd = os.open(f"{d}/{name}", os.O_WRONLY | os.O_CREAT, 0o644)
                 os.pwrite(fd, text.encode(), 0)
                 os.close(fd)
@@ -140,7 +150,10 @@ class Real:
         """KiB until the limit, or 0. Page cache can go."""
         limits = [n for n in (self.number("memory.max"), self.number("memory.high")) if n]
         cache = sum(self.number("memory.stat", f"{k} ") for k in ("inactive_file", "active_file", "slab_reclaimable"))
-        return (min(limits) - self.number("memory.current") + cache) >> 10
+        with open("/proc/meminfo") as f:
+            swap = int(re.search(r"SwapFree:\s+(\d+)", f.read())[1]) << 10
+        swap = min(swap, max(self.number("memory.swap.max") - self.number("memory.swap.current"), 0))
+        return (min(limits) - self.number("memory.current") + cache + swap) >> 10
 
     def hold(self, kib):
         while len(self.blocks) << 13 < kib:
@@ -236,7 +249,7 @@ def main():
     cut = sys.argv.index("--")
     log, total, free = open(sys.argv[1], "w", buffering=1), int(sys.argv[2]), int(sys.argv[3])
     keys = dict(a.split("=", 1) for a in sys.argv[4:cut])
-    cmd, view = sys.argv[cut + 1:], keys.get("view", "meminfo")
+    cmd, view, swap = sys.argv[cut + 1:], keys.get("view", "meminfo"), int(keys.get("swap", 0))
     group, real = view[:2] in ("v1", "v2"), Real() if view == "real" else None
     here = os.path.dirname(os.path.abspath(sys.argv[1]))
     if "initrd" in keys:
@@ -249,10 +262,10 @@ def main():
         os.makedirs(f"{d}/cg")
         os.makedirs(f"{d}/tmp")
         MS_BIND = 4096
-        info = Meminfo(f"{d}/meminfo", (65536 if group else total) << 10)
+        info = Meminfo(f"{d}/meminfo", (65536 if group else total) << 10, swap << 10)
         info.set((60000 if group else free) << 10, False)
         mount(f"{d}/meminfo", "/proc/meminfo", None, MS_BIND)
-        cg = Cgroup(f"{d}/cg", view, total) if group else None
+        cg = Cgroup(f"{d}/cg", view, total, swap, int(keys.get("pressure", 0))) if group else None
         mount(f"{d}/cg", "/sys/fs/cgroup", None, MS_BIND)
     stale = int(keys.get("stale", 0)) << 10
     if cg:
@@ -314,10 +327,11 @@ def main():
         if real:
             real.hold(hold["have"])
             have = real.left()
+        have += 0 if real else swap << 10
         dry += have <= 0 and not real
         least[mark] = min(least.get(mark, have), have)
         if cg:
-            cg.set(min((total << 10) - have, total << 10) + stale, stale)
+            cg.set(((total + swap) << 10) - have + stale, stale)
         elif info:
             info.set(have, view == "lxcfs")
         if at - said > 0.25:

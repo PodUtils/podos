@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1964 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1964 insertions(+)
+ arch/um/inproc/memory.c | 1980 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1980 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec147b5cb269
+index 0000000000000000000000000000000000000000..80d69f55c29b10aebfe44367e91512af0b84c90d
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1964 @@
+@@ -0,0 +1,1980 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -86,22 +86,16 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +	return n;
 +}
 +
++static unsigned long um_pid_pages(int pid, bool exact);
++
 +/* Pages that only the host process of mm has: resident minus shared (the kernel, guest pages, program images) */
 +static long um_mm_host_pages(struct mm_struct *mm)
 +{
 +	struct um_hproc *hp = READ_ONCE(mm->context.hp);
-+	char path[32], buf[96], *p = buf;
-+	unsigned long rss, shared;
 +
 +	if (!hp || mm->context.dead || mm->context.guest_mem)
 +		return 0;
-+	snprintf(path, sizeof(path), "/proc/%d/statm", READ_ONCE(hp->pid));
-+	if (um_host_file(path, buf, sizeof(buf)) <= 0)
-+		return 0;
-+	simple_strtoul(p, &p, 10);
-+	rss = simple_strtoul(skip_spaces(p), &p, 10);
-+	shared = simple_strtoul(skip_spaces(p), &p, 10);
-+	return rss > shared ? rss - shared : 0;
++	return um_pid_pages(READ_ONCE(hp->pid), false);
 +}
 +
 +#define UM_HOST_GONE	LONG_MIN	/* the mm ends: its count is closed */
@@ -173,7 +167,11 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +/*
 + * The limits of our cgroup and of those above it, v2 (memory.max, memory.high) or v1: in a container /proc/meminfo is often that of the
 + * whole machine, and the host ends the guest at the limit. At memory.high it ends nobody, but holds up each who takes memory: page cache
-+ * goes back for it, and no program is ended. Swap does not count, as it does not in MemAvailable: a guest that is swapped out stands still.
++ * goes back for it, and no program is ended.
++ *
++ * Swap that a cgroup may still use (v2) is room before a program is ended, and page cache goes back all the same. Not when it is slow:
++ * where all its programs have stood still for a tenth of the last ten seconds (memory.pressure), it is no room. Nor is the swap of a
++ * machine without a limit: others would be swapped out for this guest.
 + *
 + * Which of them have a limit is looked up once a second, for it can change while we run. A path that is not there is that of the host, seen
 + * from a container (docker with v1): then what is mounted is our own cgroup. A look costs two short reads for each limit, some 10 us.
@@ -183,6 +181,8 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +static struct { int len; unsigned long limit, high; } um_cg[8];	/* the directory is so much of um_cg_path */
 +static int um_cg_nr;
 +static bool um_cg_v1;
++static bool um_cg_swapped;			/* some of it has been in swap: um_pid_pages() */
++#define UM_SWAP_SLOW	10			/* percent */
 +static unsigned long um_cg_seen, um_cg_avail = ULONG_MAX, um_cg_hard = ULONG_MAX, um_cg_total = ULONG_MAX;	/* pages: the least that one of them leaves, with and without memory.high; the lowest limit */
 +
 +static bool um_cg_read(int len, const char *name)
@@ -233,7 +233,7 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +}
 +
 +/* Page cache of a cgroup can go, as in MemAvailable. Our memory file is not in there where it lies on a tmpfs: that is anonymous memory */
-+static void um_cg_look(unsigned long total)
++static void um_cg_look(unsigned long total, unsigned long swap)	/* swap: what is free of the host's */
 +{
 +	int i;
 +
@@ -243,7 +243,7 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +	}
 +	um_cg_avail = um_cg_hard = um_cg_total = ULONG_MAX;
 +	for (i = 0; i < um_cg_nr; i++) {
-+		unsigned long used, cache = 0;
++		unsigned long used, cache = 0, left, max, now;
 +
 +		if (!um_cg_read(um_cg[i].len, um_cg_v1 ? "/memory.usage_in_bytes" : "/memory.current"))
 +			continue;
@@ -254,7 +254,16 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +				um_number(um_cg_text, "\nslab_reclaimable ", PAGE_SHIFT, 0);
 +		used -= min(used, cache);
 +		um_cg_avail = min(um_cg_avail, um_cg[i].high - min(um_cg[i].high, used));
-+		um_cg_hard = min(um_cg_hard, um_cg[i].limit - min(um_cg[i].limit, used));
++		left = um_cg[i].limit - min(um_cg[i].limit, used);
++		if (!um_cg_v1 && left < um_cg[i].limit / 8 && um_cg_read(um_cg[i].len, "/memory.swap.max")) {
++			max = um_number(um_cg_text, "", PAGE_SHIFT, ULONG_MAX);
++			now = um_cg_read(um_cg[i].len, "/memory.swap.current") ? um_number(um_cg_text, "", PAGE_SHIFT, 0) : max;
++			if (now && max)
++				WRITE_ONCE(um_cg_swapped, true);
++			if (um_cg_read(um_cg[i].len, "/memory.pressure") && um_number(um_cg_text, "full avg10=", 0, 100) < UM_SWAP_SLOW)
++				left += min(max - min(max, now), swap);
++		}
++		um_cg_hard = min(um_cg_hard, left);
 +		um_cg_total = min(um_cg_total, um_cg[i].high);
 +	}
 +}
@@ -263,7 +272,7 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +static bool um_host_read(unsigned long *avail, unsigned long *hard, unsigned long *total, bool wait)
 +{
 +	unsigned long flags, a, t;
-+	char buf[512];
++	char buf[1024];
 +
 +	if (um_host_file("/proc/meminfo", buf, sizeof(buf)) <= 0)
 +		return false;
@@ -279,7 +288,7 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +	if (wait)
 +		spin_lock(&um_cg_lock);
 +	if (wait || spin_trylock(&um_cg_lock)) {
-+		um_cg_look(t);
++		um_cg_look(t, um_number(buf, "SwapFree:", PAGE_SHIFT - 10, 0));
 +		spin_unlock(&um_cg_lock);
 +	}
 +	local_irq_restore(flags);
@@ -378,15 +387,22 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +
 +static unsigned long um_pid_pages(int pid, bool exact)
 +{
-+	char path[40], buf[1024], *p = buf;
++	char path[40], buf[1536], *p = buf;
 +	unsigned long rss, shared;
 +
 +	if (exact) {
 +		snprintf(path, sizeof(path), "/proc/%d/smaps_rollup", pid);
 +		if (um_host_file(path, buf, sizeof(buf)) <= 0)
 +			return ULONG_MAX;
-+		p = strstr(buf, "Pss_Anon:");
-+		return p ? simple_strtoul(skip_spaces(p + 9), NULL, 10) >> (PAGE_SHIFT - 10) : ULONG_MAX;
++		rss = um_number(buf, "Pss_Anon:", PAGE_SHIFT - 10, ULONG_MAX);
++		return rss == ULONG_MAX ? rss : rss + um_number(buf, "SwapPss:", PAGE_SHIFT - 10, 0);
++	}
++	/* what the host has swapped out is the program's still, but not in statm. This takes three times as long */
++	if (READ_ONCE(um_cg_swapped)) {
++		snprintf(path, sizeof(path), "/proc/%d/status", pid);
++		if (um_host_file(path, buf, sizeof(buf)) <= 0)
++			return 0;
++		return um_number(buf, "RssAnon:", PAGE_SHIFT - 10, 0) + um_number(buf, "VmSwap:", PAGE_SHIFT - 10, 0);
 +	}
 +	snprintf(path, sizeof(path), "/proc/%d/statm", pid);
 +	if (um_host_file(path, buf, 96) <= 0)
@@ -1791,7 +1807,7 @@ index 0000000000000000000000000000000000000000..76fbe4a98c65a81f1d982dcb7197ec14
 +				blamed = 0;	/* should it grow later, its time begins then */
 +				if (!short_since)
 +					short_since = jiffies | 1;
-+				if (!said && time_after(jiffies, short_since + 60 * HZ)) {
++				if (!said && um_host_hard < low && time_after(jiffies, short_since + 60 * HZ)) {
 +					said = true;
 +					um_say_short(used, lack);
 +				}

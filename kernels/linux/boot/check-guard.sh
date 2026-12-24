@@ -39,14 +39,14 @@ ext4() {
 	truncate -s 4G "$1" && PATH="$PATH:/usr/sbin:/sbin" mkfs.ext4 -q -F "$1"
 }
 
-# launcher TOTAL MEM high|max: sets "launch", the words before guard-host.py
+# launcher TOTAL MEM high|max SWAP: sets "launch", the words before guard-host.py
 launcher() {
 	local cg=/sys/fs/cgroup/podos-guard
 	case "${GUARD_REAL:-}" in
 	"") launch=(unshare -Urmpf --mount-proc) ;;
-	docker) launch=(docker run --rm --memory "${1}m" --memory-swap "${1}m" --tmpfs "/mem:exec,mode=1777,size=${2}m" -e TMPDIR=/mem --user "$(id -u):$(id -g)" -v "$dir:$dir" -v "$here:$here:ro" "$GUARD_DOCKER") ;;
+	docker) launch=(docker run --rm --memory "${1}m" --memory-swap "$(($1 + $4))m" --tmpfs "/mem:exec,mode=1777,size=${2}m" -e TMPDIR=/mem --user "$(id -u):$(id -g)" -v "$dir:$dir" -v "$here:$here:ro" "$GUARD_DOCKER") ;;
 	cgroup)
-		sudo -n sh -c "[ ! -d $cg ] || rmdir $cg; mkdir $cg && echo 0 >$cg/memory.swap.max && echo ${1}M >$cg/memory.$3"
+		sudo -n sh -c "[ ! -d $cg ] || rmdir $cg; mkdir $cg && echo ${4}M >$cg/memory.swap.max && echo ${1}M >$cg/memory.$3"
 		# shellcheck disable=SC2016 # the inner shell expands them
 		launch=(sudo -n sh -c 'echo $$ >"$0/cgroup.procs"; u=$1 g=$2; shift 2; exec setpriv --reuid "$u" --regid "$g" --clear-groups "$@"' "$cg" "$(id -u)" "$(id -g)")
 		;;
@@ -62,16 +62,16 @@ for t in "${names[@]}"; do
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"
 	log="$dir/$t.log" rc=0
-	given="" most="" after="" cpu="" state=""
+	given="" most="" after="" cpu="" state="" swap=0
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=*) keys+=("$w") ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | stale=* | pressure=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
 	fi
 	limit=max
 	[[ " $words " != *" view=v2high "* ]] || limit=high
-	launcher "$total" "$mem" "$limit"
+	launcher "$total" "$mem" "$limit" "$swap"
 	[ -z "${GUARD_REAL:-}" ] || keys=("${keys[@]/view=*/view=real}")
 	timeout -k 5 "${GUARD_TIMEOUT:-150}" "${launch[@]}" python3 -I "$here/guard-host.py" "$log" "$total" "$free" "${keys[@]}" -- \
 		"$dir/linux" "mem=${mem}M" ncpus="${GUARD_CPUS:-2}" initrd="$dir/$t/init.cpio" "ubd0r=$dir/disk.img" con0=fd:0,fd:1 con=null \
