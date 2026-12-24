@@ -9457,6 +9457,87 @@ vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one wit
 2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
 green with it, and `vm/state/check.sh` passes (run 51655717460).
 
+# T-171: The heap and .bss have exec permission in uml and uml-smp
+
+**Source:** The check `nxjump limit` for `uml-inproc`, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program can run the bytes in its heap and its `.bss`. A native x86_64 kernel
+gives SIGSEGV.
+
+## Premise
+
+`/proc/self/maps` in a guest shows `rwxp` for both, and a jump into the heap ran
+(measured on `uml-inproc`, 2026-12-25). `arch/x86/um/asm/vm-flags.h` defines
+`VMA_DATA_DEFAULT_FLAGS` for 32 bits only, so x86_64 gets the default of
+`linux/mm.h`, which has exec. The file is the same for all UML targets. Not
+measured on `uml` and `uml-smp`.
+
+## Approach
+
+1. Done for `uml-inproc`: patch `inproc/0128` takes `VMA_DATA_FLAGS_TSK_EXEC`, as x86.
+2. The same line for `uml` and `uml-smp`, as a patch of `linux-7.4/`, and `nxjump
+   limit` in their list of checks.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # nxjump limit
+```
+
+# T-172: uml-inproc: the waits with no bound, and what ends each
+
+**Source:** The independent review of the 7.4 series, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest CPU that waits for ever with interrupts off stops the machine.
+
+## Premise
+
+By reading `arch/um/inproc/` with the patches up to `0131`. "13" is the watcher of
+`inproc/0126`: a CPU that spins ends the guest after 60 s with exit code 13 and the
+name of the function. It does not end a guest that the host holds up.
+
+| Wait | For | What ends it |
+| --- | --- | --- |
+| `um_claim()` | a thread of a host process | 13. The cure is T-099 |
+| `um_hp_new()`, also from `um_mm_lost()` | the zygote | 13. The zygote ends with the first process |
+| `seg_lock()` | another CPU in one host call | the host call; 13 |
+| `um_tlb_sync()` | the lock of the address space at the host | the call of the other CPU, which is short since `inproc/0130` |
+| `um_hp_fork()`, a list of more than some 230 ranges | the child to read it | interrupts are on; the reaper marks a child that has ended |
+| `um_hp_fork()`, the `clone()` | the host copies the page tables | one call that cannot be cut: about 10 ms for each GiB that is in use |
+| `mprotect()`, `mremap()` of private memory | the host | one call each; no page is made or freed |
+| `um_image_punch()` | the lock of the memory file | one call for one program file, with interrupts on |
+| free page reporting | the same lock | at most one block of 4 MiB for each call |
+| `um_hprintf()` | who reads stderr | 20 times 200 ms, then the lines are lost |
+| `um_hp_recycle()`, the threads of the timer, the reaper and the I/O | other host threads | no guest CPU waits there |
+| `um_vcpu_thread()`, `smp_prepare_cpus()` | the start of a CPU | at the boot only |
+| the idle CPU | a request | the timer; 13 when a request waits |
+
+## Approach
+
+1. Done: `inproc/0130` for `MAP_POPULATE`, `mlock()`, `madvise()` and `munmap()`.
+2. The disk write of a guest CPU, the console and hostfs: T-207 and its patches.
+3. T-099: no wait for a thread that the host refuses.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # bigrange, standstill
+```
+
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
 
 **Source:** `check-config.sh` of Docker 29.10.2 and of k3s v1.37.4 against each `.config`, 2026-12-24
@@ -9660,6 +9741,10 @@ Read in the code of the 7.4 port, not run: `smp_send_stop()` of
 write to stderr. `uml-smp` had the same three, and stood still by them (T-161). Its
 trigger is not here: `uml-inproc` has no stubs that the CPU that exits can kill
 under a running init. Another panic at that time is enough.
+
+2026-12-25: `um_end_guest()` and the reaper of `uml-inproc` already bound the end of a
+panic to some seconds, with SIGKILL last. Patch `inproc/0131` takes step 1 all the
+same. Step 2 is open.
 
 ## Approach
 
