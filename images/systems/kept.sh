@@ -7,7 +7,8 @@
 #   images/systems/kept.sh get SYSTEM       before a build: the files that a release
 #                                           keeps for these locks go to $PODOS_DL
 #   images/systems/kept.sh put SYSTEM OUT   write OUT/SYSTEM-packages-ID.tar with each
-#                                           file of the locks
+#                                           file of the locks, and the SHA-256 list of
+#                                           them in OUT/SYSTEM-packages-ID.txt
 #
 # ID is a hash of the locks. `get` asks the newest release, or KEPT_TAG (for an old
 # commit). With no such file it does nothing: the build asks the mirror. Each file
@@ -66,4 +67,6 @@ done < <(files)
 mkdir -p "$out"
 (cd "$t/files" && printf '%s\n' *) | tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=644 \
 	-C "$t/files" --verbatim-files-from -T - -cf "$out/$name"
+# The list of the tar, for a person and for `sha256sum -c`.
+(cd "$t/files" && sha256sum -- *) >"$out/${name%.tar}.txt"
 log "$name: $(($(stat -c %s "$out/$name") >> 20)) MiB"

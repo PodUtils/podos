@@ -40,7 +40,10 @@ for apt, pacman and apk.
 | Alpine | the same | the same |
 
 Each release has `arch-packages-ID.tar` and `alpine-packages-ID.tar`: each file of the
-locks (`kept.sh`; ID is a hash of the locks). `ci.sh` takes them from the newest release
+locks, some 830 MiB, with a SHA-256 list in a `.txt` (`kept.sh`; ID is a hash of the
+locks). The files are those of the distribution, unchanged and with its signatures in the
+apk files; each has the licence that its own metadata names (`apk info --license`,
+`pacman -Qi`), and the build recipes are in the repositories of Alpine and Arch Linux ARM. `ci.sh` takes them from the newest release
 before a build, or from the release `KEPT_TAG` for an old commit. Without them the files
 come from the mirror, which drops a version some days after the next one comes. The
 workflow also has a cache of the files of its last good build.
