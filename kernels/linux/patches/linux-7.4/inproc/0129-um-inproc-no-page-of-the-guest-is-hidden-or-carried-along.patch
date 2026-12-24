@@ -1,19 +1,24 @@
 Subject: [PATCH] um: inproc: a freed page does not move with mremap(), and no file bytes lie over a page in the swap
 
 Two windows in which the host mapping of a private range is not what the page
-tables say. Both were found by reading.
+tables say.
 
-- mremap() moves the host mapping of the whole range, and then unmaps the pages
-  of the guest at the new place: their entries bring them there. It took an
-  empty entry for no page of the guest. Reclaim and compaction clear an entry
-  first and unmap the page after that, with the lock of the page table only. A
-  move between the two carried the page along: the program went on with a page
-  that was free by then. An empty entry that still has the mark counts now.
 - The first fault in 256 KiB of a program file maps all of it when nothing is
   mapped there. A page beside it that the program had written, and that is in
   the swap, has no mapping either. The bytes of the file lay over it until the
-  sync a moment later: another thread read them, or lost a write. Now only the
-  one page is mapped when a page of the part belongs to the guest.
+  sync a moment later: another thread read them, and lost a write. Shown with a
+  test kernel that waits 3 ms before that sync: 184 to 196 of 300 rounds, and 0
+  with this patch. Now only the one page is mapped when a page of the part
+  belongs to the guest.
+- mremap() moves the host mapping of the whole range, and then unmaps the pages
+  of the guest at the new place: their entries bring them there. It took an
+  empty entry for no page of the guest. Reclaim clears an entry first and unmaps
+  the page after that, with the lock of the page table only. A move between the
+  two would carry the page along. An entry that then says "in the swap" repairs
+  it with the next sync, but not one that stays empty (a page after MADV_FREE).
+  Found by reading. Tests with that window held open for 3 ms did not show it:
+  the move comes some microseconds after mremap() had the lock of the rmap. An
+  empty entry that still has the mark counts as a page of the guest now.
 ---
  arch/um/include/asm/inproc.h |  1 +
  arch/um/inproc/image.c       | 17 +++++++++--------
