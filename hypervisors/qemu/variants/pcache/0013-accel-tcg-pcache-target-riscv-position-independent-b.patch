@@ -23,14 +23,17 @@ stored.  QEMU_PCACHE_PCREL=0 keeps the address mode, and
 QEMU_PCACHE_LAYOUT=0 keeps qemu's own placement of guest mappings.
 
 Signed-off-by: Azathothas <ajamx101@gmail.com>
+
+11.2.0: the ebreak of system emulation has its own path; the mark is in the
+path of user mode.
 ---
- accel/tcg/pcache.c                            | 47 +++++++++++++++----
- accel/tcg/tb-maint.c                          |  6 ++-
- accel/tcg/translate-all.c                     |  5 ++
- include/user/tcg-pcache.h                     |  2 +
- linux-user/main.c                             | 14 +++++-
- .../tcg/insn_trans/trans_privileged.c.inc     |  6 +++
- 6 files changed, 70 insertions(+), 10 deletions(-)
+ accel/tcg/pcache.c                                 | 47 ++++++++++++++++++----
+ accel/tcg/tb-maint.c                               |  6 ++-
+ accel/tcg/translate-all.c                          |  5 +++
+ include/user/tcg-pcache.h                          |  2 +
+ linux-user/main.c                                  | 14 ++++++-
+ target/riscv/tcg/insn_trans/trans_privileged.c.inc |  4 ++
+ 6 files changed, 68 insertions(+), 10 deletions(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
 index 6ce0b63a5..ac2bb2892 100644
@@ -180,10 +183,10 @@ index 4313864d2..943ec3ee6 100644
  
          CPU_FOREACH(cpu) {
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index cae4d5b00..b48f43b19 100644
+index eb5fface5..362129632 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
-@@ -312,9 +312,14 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -311,9 +311,14 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
  
      gen_code_buf = tcg_ctx->code_gen_ptr;
      tb->tc.ptr = tcg_splitwx_to_rx(gen_code_buf);
@@ -212,7 +215,7 @@ index 936aab86a..c8bc3a50f 100644
  void tcg_pcache_flush(void);
  /* In the child of a fork. */
 diff --git a/linux-user/main.c b/linux-user/main.c
-index 00a8df48c..034893e8b 100644
+index 583a0f01d..2af7c2361 100644
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
 @@ -905,7 +905,8 @@ int main(int argc, char **argv, char **envp)
@@ -225,7 +228,7 @@ index 00a8df48c..034893e8b 100644
  
      /* Similarly for elf_et_dyn_base. */
      if (reserved_va) {
-@@ -1052,6 +1053,17 @@ int main(int argc, char **argv, char **envp)
+@@ -1073,6 +1074,17 @@ int main(int argc, char **argv, char **envp)
          if (QTAILQ_EMPTY(&plugins)) {
              tcg_pcache_init(cpu_model, cfg->data, cfg->len);
          }
@@ -244,19 +247,17 @@ index 00a8df48c..034893e8b 100644
  
      init_main_thread(cpu, info);
 diff --git a/target/riscv/tcg/insn_trans/trans_privileged.c.inc b/target/riscv/tcg/insn_trans/trans_privileged.c.inc
-index ebbbb0117..2b95e0dff 100644
+index e22df6fbe..8b6ca820a 100644
 --- a/target/riscv/tcg/insn_trans/trans_privileged.c.inc
 +++ b/target/riscv/tcg/insn_trans/trans_privileged.c.inc
-@@ -68,6 +68,12 @@ static bool trans_ebreak(DisasContext *ctx, arg_ebreak *a)
-     if (pre == 0x01f01013 && ebreak == 0x00100073 && post == 0x40705013) {
-         generate_exception(ctx, RISCV_EXCP_SEMIHOST);
-     } else {
-+#ifdef CONFIG_USER_ONLY
+@@ -73,6 +73,10 @@ static bool trans_ebreak(DisasContext *ctx, arg_ebreak *a)
+         gen_helper_sdext_ebreak(tcg_env, tcg_constant_tl(ebreak_addr));
+         ctx->base.is_jmp = DISAS_NORETURN;
+ #else
 +        /* An absolute guest address in the code: not for the cache. */
 +        if (tb_cflags(ctx->base.tb) & CF_PCREL) {
 +            tcg_ctx->pcache_bad = true;
 +        }
-+#endif
          tcg_gen_st_i64(tcg_constant_i64(ebreak_addr), tcg_env,
                        offsetof(CPURISCVState, badaddr));
          generate_exception(ctx, RISCV_EXCP_BREAKPOINT);

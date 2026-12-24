@@ -55,7 +55,6 @@ local build gave the same `native-x86_64` `bzImage` (`63747ca6...`) and
 config; patch `linux-7.3.7/0003` gives the packages a fixed changelog date
 (as `pvm-730/0002` does for `pvm-host`).
 
-
 # T-004: PVM host and guest targets and User-Mode Linux ARCH=um target (GitHub #1)
 
 **Source:** GitHub #1
@@ -118,7 +117,6 @@ check (run as a process with a `bess` peer: the file systems, hostfs,
 program: it is 10 MB, static. T-013 fixed the clang build of the seccomp
 stub, so both targets build with the pinned clang. The clang `uml` binary
 differs between CI and the session host (T-014).
-
 
 # T-005: Shared-layer trusted host and untrusted agent-box userland in OCI, erofs, and ext4 formats (GitHub #1)
 
@@ -312,7 +310,6 @@ each, host under load): with 772 to 993 ms (median 850 ms), without 844 to
 954 ms (median 883 ms); the difference is inside the noise. Patch 0005
 (T-011) came after this release and does not change the image bytes.
 
-
 # T-008: The pvm-guest kernel target for podvm's machine tier (GitHub #2)
 
 **Source:** GitHub #2
@@ -363,7 +360,6 @@ net, 9p, console and vsock drivers, and powered off in 4 s. `vmlinux` and
 `bzImage` are byte-identical between CI and the local build. Not run here:
 a boot under PVM, Firecracker or Cloud Hypervisor (the owner's
 measurements in PodUtils/podvm#715 cover the same config).
-
 
 # T-009: TCG guest kernels for riscv64, loongarch64, ppc64le, s390x and arm64 (GitHub #2)
 
@@ -420,7 +416,6 @@ kernel directly, so the check builds `qemu-system-loongarch64` 11.1.3
 (a local build script, since replaced by the podos QEMU, T-021). Four images are byte-identical
 between CI and the local build; the loongarch64 `vmlinux` differs in its
 build ID note only (40 bytes in `.notes`).
-
 
 # T-010: The pvm-host kernel package with the security notes (GitHub #2)
 
@@ -485,7 +480,6 @@ still differs: it carries host tools (`fixdep`, `modpost`, `objtool`)
 linked against the C library of the build host, and the generated
 `cpufeaturemasks.h` differs in its text. Not run here: a boot of the package on a fleet host and a
 PVM guest under it.
-
 
 # T-011: The patched mkfs.erofs of unkernel crashes now and then while it builds a distro image (GitHub #2)
 
@@ -1107,7 +1101,6 @@ system emulators, and `images/boot/check.sh` passed the tcg rung of
 `agent-box` for amd64 and arm64. `scripts/check-pins.sh` passed with the 14
 new pins. The arm64 host path and the kvm rung run only in CI.
 
-
 # T-022: The QEMU variants qemu-pcache and qemu-pcid built by podos (GitHub #7)
 
 **Source:** GitHub #7
@@ -1691,7 +1684,6 @@ Evidence on the x86_64 session host:
   (`8f2f8ad9...`), and `check.sh OUT amd64` passed.
 - `sh scripts/check.sh all` passed.
 
-
 # T-032: FIFO and socket nodes on kw9p (GitHub #18)
 
 **Source:** PodUtils/podvm#763 (COORD-311 of podvm, to podos), GitHub #18
@@ -1806,7 +1798,6 @@ passed on the session host for each of the 12 targets (`PODOS-BOOT-OK`;
 the `.deb` targets after `apt-get install debhelper rsync`). Not run: a
 full `docker run` in the `agent-box` image on these kernels.
 
-
 # T-034: The BPF JIT, always on, in the host kernels
 
 **Source:** the study of `eunomia-bpf/ebpfos` (`docs/research/ebpfos.md`)
@@ -1854,7 +1845,6 @@ and the boot check passes.
 target but UML. `kernels/linux/build.sh native-x86_64 all`,
 `pvm-host all` and `native-arm64 all` passed on the session host
 (`PODOS-BOOT-OK`, the `.deb` packages built).
-
 
 # T-035: BTF in the kernels
 
@@ -2020,7 +2010,6 @@ in arch code) and for each other target. `tcg-loongarch64` skips the
 check (`/no-rtc`): with `RTC_HCTOSYS` the driver cannot read the RTC, and
 a kernel patch that turns the counter on hangs the guest. T-039 holds the
 fix.
-
 
 # T-038: The operator items of the host image layer (GitHub #3)
 
@@ -2270,7 +2259,6 @@ Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f804
 
 Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): the `native-x86_64` headers package of CI has sha256 `b227c54260ca591615111b11e4f12b17ea4d008cba085b57e318923ec2afbcd3`, the same as the local build after the libelf path fix: CI and a local host give the same bytes. `native-arm64` `369959a8...` and `pvm-host` `b8929a3e...` are the reference sums for the next comparison. Each host program of the packages is static.
 
-
 # T-041: The EROFS Zstd decoder in the UML and guest kernels (GitHub #24)
 
 **Source:** GitHub #24 (Azathothas)
@@ -2397,7 +2385,6 @@ Not run: the new `release.yml` step on GitHub, and the builds of
 `pvm-guest`, `tcg-*`, `uml` and `uml-smp` with the new fragments.
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): the `rungs` job ran the EROFS mount check on `uml`, `uml-smp` and `uml-smp-bbr3`. `alpine.erofs` (Zstd) passed in 221 to 310 ms (`no exec: ELF machine 183`), `agent-box-amd64.erofs` (LZ4) passed and ran `/bin/sh` of the image, and the DEFLATE fixture failed with `missing decoder: the kernel lacks EROFS algorithm 2 (DEFLATE)` on each kernel. Each image kept its sha256.
-
 
 # T-042: The systemd ordering cycle of agent-box and a systemd-analyze gate (GitHub #21)
 
@@ -2535,7 +2522,6 @@ the 5 quiet shells print nothing, `units.sh: pass`, self-test pass, exit
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): on every rung of agent-box, agent-box-dev and host, amd64 and arm64: `cycles` 0 and `failed_mounts` 0. On kvm, tcg and uml: `devpts` true and `/tmp` tmpfs. agent-box and agent-box-dev: swap on (`swap_kib` 639776 to 797204), swappiness 100, page_cluster 0. host keeps swappiness 60 and page_cluster 3 by design (no swapfile unit). The rungs of each image agree.
 
-
 # T-043: The dev profile of agent-box with the check tools of PodUtils (GitHub #21)
 
 **Source:** GitHub #21 (Azathothas)
@@ -2651,7 +2637,6 @@ of podcrates, podvm, podssh and podnet (127 files, read on 2026-12-08)
 names `nextest`; they call `cargo test`.
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): `agent-box-dev` amd64 (oci.tar 1215764480, erofs 1450127360, ext4.zst 840361864 bytes) and arm64 (oci.tar 1102540800, erofs 1345392640, ext4.zst 776400865 bytes) are in `SHA256SUMS`; its 4 amd64 rungs agree, and its arm64 tcg rung passed. `ghcr.io/podutils/podos/agent-box:dev-debian13` is an OCI index of amd64 and arm64. The acceptance run of GitHub #21 (`podvm box -- sh scripts/agent/check.sh` in each sibling) is a run of podvm with this image.
-
 
 # T-044: Image manifests, a release index and per-arch set digests (GitHub #22)
 
@@ -2822,7 +2807,6 @@ v0.91.0 knows only `Kernel` and `Build`.
 
 Release `podos-20261209-1fe6766` (`release.yml` run 48227498778, main at `1fe6766`): `scripts/verify-release.sh` prints `release-index: podos-20261209-1fe6766 commit 1fe67668c522865ec4b4ded8e1d5c02ba7e613eb: 252 files agree with SHA256SUMS`. `pod-release` v0.91.0 (`pod-release verify --repo PodUtils/podos --branch main --commit 1fe67668c522865ec4b4ded8e1d5c02ba7e613eb DIR release-index.json`, exit 0) prints `ok release-index.json (PodUtils/podos podos-20261209-1fe6766, 252 files)` and `signed by .../release.yml@refs/heads/main ... at the commit 1fe67668...`. The podos part is done. The reader of the image and set manifests in `pod_release::manifest` is the work of podcrates (ask 3 of GitHub #26).
 
-
 # T-045: The signature of SHA256SUMS at the ref of the release tag (GitHub #22)
 
 **Source:** GitHub #22 (Azathothas)
@@ -2948,7 +2932,6 @@ Remains: the note in COORD-010; the new guards and the notes of
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): the cosign identity is `release.yml@refs/heads/main` and the certificate commit is `766fa28e6d79ab17a659a7dd2c5c17f4d9a80471`, the commit of the tag. The release notes have the section Verify with the `pod-release verify --branch main --commit` call.
 
-
 # T-046: A latest index pointer at a fixed URL (GitHub #22)
 
 **Source:** GitHub #22 (Azathothas)
@@ -3036,7 +3019,6 @@ change is a prerelease, and the URL gives HTTP 404. The next release of
 `release.yml` proves it.
 
 Release `podos-20261209-1fe6766` (`release.yml` run 48227498778, main at `1fe6766`) is the latest release of GitHub. `https://github.com/PodUtils/podos/releases/latest/download/release-index.json` gives the index of that tag (sha256 `e4fcd434...`, the same as its line in the signed `SHA256SUMS`).
-
 
 # T-047: Kernel built-in guarantees and the VPS boot drivers (GitHub #22)
 
@@ -3177,7 +3159,6 @@ with the new `init.c`, the package step and the module load check of
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): the configs have `IKCONFIG=y` and `IKCONFIG_PROC=y` on every kernel target; `E1000` and `E1000E` `=y` on `native-arm64`, `native-x86_64`, `pvm-host` and `pvm-guest`; `OVERLAY_FS`, `FUSE_FS`, `VSOCKETS`, `VIRTIO_FS` and `EROFS_FS` `=y` on `pvm-host`. `pvm-host-artifact.json` has `host_notes` (kvm-pvm, its conflicts, the CPU features, `pti=off` and `fred=off`, `nokaslr` not needed). The boot check of each guest printed `podos-boot: no module loaded`; `init.c` fails without `/proc/config.gz`, and each boot passed.
 
-
 # T-048: An opt-in Incus container profile with an offline payload (GitHub #23)
 
 **Source:** GitHub #23 (Azathothas)
@@ -3312,7 +3293,6 @@ Remaining: (1) a release run that proves the job (the bundles of
 `unqualified`.
 
 Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the `incus` job made `incus-agent-box-{amd64,arm64}` and `incus-agent-box-dev-{amd64,arm64}` (erofs about 33 to 36 MB, each with a manifest of 17 packages bound to its base). On amd64 with KVM each `.kvm.txt` says `PODOS-INCUS-RESULT pass`, with the negative cases (exit 10, 11, 12, 13) and a second install. arm64 says `PODOS-INCUS-RESULT unqualified (no qualified KVM test on arm64)`, and TCG stays unqualified, as GitHub #23 asks. An arm64 KVM host can qualify arm64 later with `images/incus/kvm-test.sh`.
-
 
 # T-049: Zig 0.17.1 in the pinned toolchain of the kernels (static-pkgs COORD-011)
 
@@ -3460,7 +3440,6 @@ issue with the release that carries `DUMMY`), the full builds in
 
 Release `podos-20261208-766fa28` (`release.yml` run 48057252993, main at `766fa28`; `scripts/verify-release.sh podos-20261208-766fa28 --all --hypervisors` exit 0, 228 files match, the signature holds): `CONFIG_DUMMY=y` on every guest kernel (`native-*`, `pvm-guest`, `tcg-*`, `uml*`). GitHub #31 (COORD-014) tells podvm; podvm runs the pod-lab test.
 
-
 # T-051: The build-id of msm.ko changes between two builds of native-arm64
 
 **Source:** the T-040 builds of `native-arm64` on the session host
@@ -3524,7 +3503,6 @@ packages.
 - `linux-headers`: `f00c6aabd1ee28df3b95c8ecc571d6cb9476ac54136499245d56536f0ca1e6be`
 
 Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the `native-arm64` linux-image package of CI has sha256 `d0925c5b...`; the two local builds gave `03c61635...`. CI builds agree with each other; the difference between CI and a local host is the open part of T-040.
-
 
 # T-052: A host-loopback option of -netdev user in the QEMU of podos (PodUtils/podvm#795)
 
@@ -3611,7 +3589,6 @@ Steps 1 to 3 are done. Step 4 remains: the answer to podvm (a COORD issue)
 names the first release that holds patch 0002; then the entry is done.
 
 Release `podos-20261208-22f8048` (`release.yml` run 48118087158, main at `22f8048`; `scripts/verify-release.sh podos-20261208-22f8048 --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs agree, 30 of 30 hypervisor assets): the `hypervisors / qemu (amd64)` job applied patch 0002 and its loopback check printed `loopback: off: pass: 10.0.2.2:40757 does not reach 127.0.0.1:40757 of the host; hostfwd works` and `loopback: on: pass: 10.0.2.2:54023 reaches 127.0.0.1:54023 of the host`. The released `qemu-system-x86_64` accepts `-netdev user,host-loopback=on|off`. Every QEMU build links libslirp 4.9.7. GitHub #35 (COORD-015) answers podvm.
-
 
 # T-053: The UML kernels panic in vector_net_open on the tap transport (GitHub #32)
 
@@ -3739,7 +3716,6 @@ Open: a release run must show the `vec1` (tap) echo reply for the three
 `UML_TAP=require` in that job, set this entry `done` and close #32.
 
 Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): the boot check of `uml`, `uml-smp` and `uml-smp-bbr3` printed `podos-boot: net vec0: 10.53.0.2/24 got an echo reply from 10.53.0.1` (bess) and `podos-boot: net vec1: 10.53.1.2/24 got an echo reply from 10.53.1.1` (tap). The tap case ran on the GitHub runner (no skip line). Patch 0010 applied on each target.
-
 
 # T-054: agent-box under UML: the user@0 unit, and a seed for identity and network (GitHub #33)
 
@@ -3888,7 +3864,6 @@ Remaining: a full image build (CI), a boot of it with the seed
 seeds on a machine rung, and DHCP on a real `vec0` (T-053 transport).
 
 Release `podos-20261209-ab843ee` (`release.yml` run 48211170396, main at `ab843ee`; `scripts/verify-release.sh podos-20261209-ab843ee --all --hypervisors` exit 0: the signature holds, 252 files match, the rungs of each image agree, `sets.py` 0 faults): each of the 6 images built; the `base` step of `images/hooks/customize.sh` stops when `pam_systemd.so` is not in `common-session` or `myhostname` is not in `nsswitch.conf`, so the builds prove both. `units.sh: pass: no ordering cycle` with the seed units, the quiet shells print nothing, and on each rung `failed_units` is empty, `cycles` 0 and `failed_mounts` 0. The seed (`podos-seed.service`, `podos-seed-run.service`) passed a real UML boot (hostname, keys, `resolv.conf`, network file, the run file) and `images/boot/seed-test.sh` runs in `scripts/check.sh`.
-
 
 # T-055: The UML requirements on a locked-down host, the measured numbers, and openssl speed (GitHub #34)
 
@@ -4076,7 +4051,6 @@ console), so `systemctl is-system-running --wait` does not return. The
 cause is not known (a nested sandbox of this host is a candidate). A
 follow-up entry must find it: boot `uml-smp-linux` with the image and read
 `journalctl -u docker` over the `con9` debug shell.
-
 
 # T-056: The other mainline fixes of the UML vector driver
 
@@ -4694,7 +4668,6 @@ Release `podos-20261209-fdc1262` proves it: the kernels job of `uml` passes the
 T-062 (patch 0026) closes the path that stayed: a host system call of
 guest code that remaps the memory file.
 
-
 # T-062: A host system call of guest code in a ptrace-mode UML can remap the physical memory file
 
 **Source:** the work on T-061
@@ -4792,7 +4765,6 @@ Measured on 2026-12-09 on one host (4 vCPUs, host kernel 6.18):
 Open: a release that runs these checks on `uml`. Not proven: an escape
 of `PTRACE_SYSEMU` on a real host kernel (none is known); the injection
 runs the call from the stub code page under `PTRACE_CONT`.
-
 
 # T-063: docker.service does not finish its start under UML on a cloud container
 
@@ -5004,7 +4976,6 @@ runner to `vm.max_map_count = 65530`, log "the host refused a mapping
 `maplimit` check. `scripts/verify-release.sh TAG --all --hypervisors`
 passes.
 
-
 # T-065: The compute series of GitHub #36 for UML: string instructions, THP, the small code model, SIMD CRC and crypto
 
 **Source:** GitHub #36, comments p10 to p14 (Azathothas, 2026-12-09)
@@ -5121,7 +5092,6 @@ Release `podos-20261209-20df62d` (run 48287292046) proves it in CI: each UML ker
 finds no fault) and reads `thp always`; the bench of `uml-smp` gives
 `first_touch_64m` 4367 ns and `fork_wait_64m` 0.32 ms (CI runner, 4
 CPUs).
-
 
 # T-066: Pair each UML CPU and its stub on host CPUs; the bimodal spin of a 2-vCPU host (GitHub #36)
 
@@ -5602,7 +5572,6 @@ one fault), but THP is on by default
 kernels/linux/build.sh uml-smp all   # fewer host mappings in the maplimit check
 ```
 
-
 # T-071: The UML performance backlog of GitHub #41 (items 2 to 6 and 8 to 10)
 
 **Source:** GitHub #41 (Azathothas, 2026-12-09)
@@ -5708,8 +5677,6 @@ host denied ptrace before the ptrace guest could start.
 
 Open: items 2 to 6 and 8 to 10 of the issue; the userfaultfd fault test
 after T-083; a release of the updated boot check.
-
-
 
 # T-072: CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42)
 
@@ -5867,8 +5834,6 @@ The test ended with `PODOS-INCUS-UML RESULT 0` and powered off.
 (`PODOS-INCUS-UML RESULT 0`) with its `uml-smp-linux`, its
 `agent-box-amd64.ext4.zst` and its `incus-agent-box-amd64.erofs`. The release run
 tests the four bundles, amd64 and arm64. The test in UML is amd64 only.
-
-
 
 # T-074: The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035)
 
@@ -6067,7 +6032,6 @@ a bad boot.
 # (ncpus=4) has docker.service active in at most 4 times the idle time.
 ```
 
-
 # T-076: The words uml_spin= and uml_pin= go on to the init of the guest
 
 **Source:** the T-063 measurements (2026-12-09)
@@ -6242,7 +6206,6 @@ offered to more than one tenant.
 ```sh
 UML_EXTRA=uml_stubfd=0 kernels/linux/build.sh uml-smp all   # stub FDs: 0 only
 ```
-
 
 # T-079: Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS
 
@@ -6522,6 +6485,7 @@ kernels/linux/build.sh tcg-arm64 all # tuning: zswap zstd with the shrinker
 
 Open: step 4 (the guest, native and `pvm-*` targets do not carry `0044`
 and run no `swapthp`); a release.
+
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -6567,7 +6531,6 @@ cost of an unmap at the put.
 kernels/linux/build.sh uml-smp all   # forkburst: the pooled stubs map no memory file
 ```
 
-
 # T-083: userfaultfd is off in each kernel target but s390x
 
 **Source:** the work on T-071
@@ -6612,7 +6575,6 @@ the `.config` of the other targets. The kernel default of
 kernels/linux/build.sh uml-smp all   # uffd: the fault is resolved
 kernels/linux/build.sh tcg-arm64 all
 ```
-
 
 # T-084: The gate builds the /init of the boot check for each architecture
 
@@ -6663,7 +6625,6 @@ list from the `"$zig" cc` line of `kernels/linux/boot/check.sh`. The zig is
 check prints one skip line and passes. All current files build without a
 warning. A planted x86 `asm` line makes the check fail and name each
 triple but x86_64. Step 2 (the zig in `ci.yml`) stays open.
-
 
 # T-085: boot_requirements in each kernel manifest (PodUtils/podcrates#327)
 
@@ -8069,6 +8030,164 @@ one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
 ```sh
 gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
 ```
+
+# T-110: No check runs the faults of the vector driver that patch 0011 fixes
+
+**Source:** The move of the UML targets to Linux 7.4, 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Patch `linux-7.4/0011` fixes five faults of the vector network driver. The
+boot check moves packets on `bess` and `tap`, but it passes without this
+patch too. A new kernel version can bring a fault back, and no check sees it.
+
+## Premise
+
+Read in the source of 7.4: the TX timer that stays off after a down and an
+up, the second free of a packet with a bad header, the header size of `gre`
+and `l2tpv3`, and the lock in a freed queue (`ethtool -S` on a device that is
+down). Seen one time in a boot check of `uml`: `vec0: Budget exhausted after
+napi rescheduled`. Not measured: each of these faults on a kernel without the
+patch.
+
+## Approach
+
+1. Add a check to `/init`: set `vec0` down and up two times, read its
+   statistics while it is down (`ETHTOOL_GSTATS`), then ping the peer.
+2. Let the peer of `uml-net.py` send a burst of more than 64 frames.
+3. Run a `gre` pair in a network namespace, with a packet whose key is wrong.
+4. Run each check on a kernel without patch `0011`, and keep those that fail
+   there.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # passes with the patch, fails without it
+```
+
+# T-111: An idle UML kernel loses the wake of a disk request or a packet
+
+**Source:** The comparison of Linux 7.4 with 7.3.7, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+Writes of 128 KiB to `ubd` had a second, slow mode in the comparison. Single
+requests took up to 0.5 s, in one case 18.6 s.
+
+## Premise
+
+Measured: the slow windows hold one long request each. They come with 7.3.7
+and with 7.4, with and without free page reporting. Read: `os_idle_sleep()`
+did not look at a pending `SIGIO` and did not block it before its sleep.
+`uml-inproc` has an idle of its own, which does not have this fault.
+
+## Approach
+
+Block each signal that can wake a CPU before the checks, and permit it in
+`ppoll()` (`linux-7.4/0056` for `uml-smp` and `uml-smp-bbr3`, `0058` for `uml`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # the machine boots; the numbers are in the text of patch 0056
+```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. Windows of 256 writes with a request over 20 ms, before and after: `uml-smp`
+52 of 383 and 0 of 702 (one CPU), 48 of 269 and 1 of 322 (four CPUs), `uml` 8
+of 92 and 0 of 108. The boot check does not measure this.
+
+# T-112: A guest signal handler that interrupts the host clock function and forks
+
+**Source:** The review of patch `linux-7.4/0057`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Where the host refuses `personality()`, each stub of a UML kernel has its host
+vDSO at another address. A guest process can take a signal while it runs the
+host clock function. When the handler forks, the child has a stub of its own.
+The return from the handler in the child goes to the address in the vDSO of
+the parent, and the stub of the child has nothing there.
+
+## Premise
+
+Read, not run: the guest vDSO takes the address of the host function from the
+data of its stub at each call (`linux-7.4/0023`), so only a call that is
+interrupted has the old address. Patch `0057` moves a vDSO only when it is
+below the end of the guest addresses. With `ADDR_NO_RANDOMIZE` each stub has
+the same address.
+
+## Approach
+
+1. Write a guest program that reads the clock in a loop, forks in the handler
+   of a timer signal, and returns in the child. Run it under `noperso`.
+2. If the child dies: let each stub move its vDSO to the same address when
+   `personality()` is refused, also when it is above the guest addresses.
+3. Compare the time to start a process before and after.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # the new check fails without the change
+```
+
+# T-113: A host SIGTERM or SIGINT can cost the last writes of a UML guest
+
+**Source:** The runs of T-111, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A host `SIGTERM` to a busy `uml` guest gave a panic at the signal in 29 of 340
+power-offs. Also with no panic the last writes were not on the disk when the
+guest had no working `/sbin/poweroff`: 50 of 50 power-offs of `uml` and of
+`uml-smp`. The kernels of 7.3.7 have both faults.
+
+## Premise
+
+Traced: `ptrace()` returns `ERESTARTSYS` at the signal, and the handler of
+`SIGTERM` and `SIGINT` had no `SA_RESTART`. Read: `orderly_poweroff()` only
+queues a sync and does not wait for it. `uml-inproc` has the same race: it lost
+the last write in 7 of 24 power-offs with one CPU, and in none of 56 with two
+or four.
+
+## Approach
+
+`linux-7.4/0059`: `SA_RESTART`, a `ptrace()` that ended with `EINTR` is made
+again, and a reboot notifier syncs before the power-off.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power_off_boots: 50 power-offs each
+```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
+the disk. The kernels of 7.3.7 fail the same check.
+`uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
+Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
 
 # T-130: unkernel: a save is refused while a program is traced or its vfork parent waits
 

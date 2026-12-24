@@ -1,0 +1,112 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: a jump to a page without exec permission gives SIGSEGV
+
+The mainline commit f42c8879ebb6 ("um: Tighten exec permissions on page
+mappings", 7.4) maps a page on the host without exec permission when its
+VMA has none. But handle_page_fault() does not look at the exec
+permission: for a jump to a readable page without it, the VMA permits the
+read, the page is present, and the function returns 0. The process goes
+back to the same instruction and takes the same fault for ever. In 7.3
+the jump ran the page.
+
+segv() now tells handle_page_fault() that the fault is an instruction
+fetch, and a VMA without VM_EXEC then gives SIGSEGV with SEGV_ACCERR, as
+on x86. The fetch bit of the error code shows it. A fault address equal to
+the instruction pointer shows it too, for a host that gives no such bit.
+
+Origin: podos, found in the review for the move to 7.4.
+
+Reproducer: the "nxjump" check of the boot check
+(kernels/linux/boot/nxjump.c) calls a page that is readable and writable.
+Without this patch SIGALRM ends the process after 10 s.
+---
+ arch/um/include/shared/kern_util.h       | 5 +++++
+ arch/um/kernel/trap-mmu.c                | 9 +++++++++
+ arch/um/kernel/trap.c                    | 4 ++++
+ arch/x86/um/shared/sysdep/faultinfo_32.h | 1 +
+ arch/x86/um/shared/sysdep/faultinfo_64.h | 1 +
+ 5 files changed, 20 insertions(+)
+
+diff --git a/arch/um/include/shared/kern_util.h b/arch/um/include/shared/kern_util.h
+index f6cc84b..71e830d 100644
+--- a/arch/um/include/shared/kern_util.h
++++ b/arch/um/include/shared/kern_util.h
+@@ -28,6 +28,11 @@ extern void relay_signal(int sig, struct siginfo *si, struct uml_pt_regs *regs,
+ extern unsigned long segv(struct faultinfo fi, unsigned long ip,
+ 			  int is_user, struct uml_pt_regs *regs,
+ 			  void *mc);
++/*
++ * is_write of handle_page_fault() for an instruction fetch of user code. Not
++ * 1 or 2: FAULT_WRITE() gives the write bit of the error code (2).
++ */
++#define UM_FAULT_EXEC 16
+ extern int handle_page_fault(unsigned long address, unsigned long ip,
+ 			     int is_write, int is_user, int *code_out);
+ 
+diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
+index b419f28..693ab60 100644
+--- a/arch/um/kernel/trap-mmu.c
++++ b/arch/um/kernel/trap-mmu.c
+@@ -165,7 +165,10 @@ int handle_page_fault(unsigned long address, unsigned long ip,
+ 	pte_t *pte;
+ 	int err = -EFAULT;
+ 	unsigned int flags = FAULT_FLAG_DEFAULT;
++	bool is_exec = is_write == UM_FAULT_EXEC;
+ 
++	if (is_exec)
++		is_write = 0;
+ 	*code_out = SEGV_MAPERR;
+ 
+ 	/*
+@@ -191,6 +194,12 @@ int handle_page_fault(unsigned long address, unsigned long ip,
+ 		/* Don't require VM_READ|VM_EXEC for write faults! */
+ 		if (!(vma->vm_flags & (VM_READ | VM_EXEC)))
+ 			goto out;
++		/*
++		 * The host maps a page without exec permission as such: the
++		 * page is present, and the same fault would come again.
++		 */
++		if (is_exec && !(vma->vm_flags & VM_EXEC))
++			goto out;
+ 	}
+ 
+ 	/*
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index 5cec602..ce02f30 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -102,6 +102,10 @@ unsigned long segv(struct faultinfo fi, unsigned long ip, int is_user,
+ 	int is_write = FAULT_WRITE(fi);
+ 	unsigned long address = FAULT_ADDRESS(fi);
+ 
++	/* Not each host gives the fetch bit: a fault at ip itself is one too */
++	if (is_user && !is_write && (FAULT_EXEC(fi) || address == ip))
++		is_write = UM_FAULT_EXEC;
++
+ 	if (!is_user && regs)
+ 		current->thread.segv_regs = container_of(regs, struct pt_regs, regs);
+ 
+diff --git a/arch/x86/um/shared/sysdep/faultinfo_32.h b/arch/x86/um/shared/sysdep/faultinfo_32.h
+index 9193a77..123dc0a 100644
+--- a/arch/x86/um/shared/sysdep/faultinfo_32.h
++++ b/arch/x86/um/shared/sysdep/faultinfo_32.h
+@@ -22,6 +22,7 @@ struct faultinfo {
+ };
+ 
+ #define FAULT_WRITE(fi) ((fi).error_code & 2)
++#define FAULT_EXEC(fi) ((fi).error_code & 16)
+ #define FAULT_ADDRESS(fi) ((fi).cr2)
+ 
+ /* This is Page Fault */
+diff --git a/arch/x86/um/shared/sysdep/faultinfo_64.h b/arch/x86/um/shared/sysdep/faultinfo_64.h
+index 61e4ca1..00869c6 100644
+--- a/arch/x86/um/shared/sysdep/faultinfo_64.h
++++ b/arch/x86/um/shared/sysdep/faultinfo_64.h
+@@ -22,6 +22,7 @@ struct faultinfo {
+ };
+ 
+ #define FAULT_WRITE(fi) ((fi).error_code & 2)
++#define FAULT_EXEC(fi) ((fi).error_code & 16)
+ #define FAULT_ADDRESS(fi) ((fi).cr2)
+ 
+ /* This is Page Fault */

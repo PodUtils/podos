@@ -3,6 +3,31 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
+## Work in progress (2026-12-24)
+
+`main` has the VM image with seed version 2 and QEMU 11.2.0. No release has
+them yet. The rulings of 2026-12-24 are in `docs/decisions.md`. Merge in this
+order; run the record check after each merge:
+
+1. `wip/bunix-ingest` at `32e70df` (#70, #81, round 1): merge when the Debian
+   web checks are green. Round 2 is `wip/bunix-ingest-2`. The heads of the pull
+   requests moved again: compare before a release.
+2. `wip/linux74-b` (UML on Linux 7.4, 0051 to 0057): add `vdso` to the noperso
+   boots, compare the target of 0057 with the stub pages, remove the workflow
+   `stubmaps`, then one green `kernels.yml` on a runner. 0056 (a lost wake in the
+   idle, up to 500 ms) comes behind it.
+3. `wip/meta` (`podos-artifact-2`), then `wip/targets74` (squash; PVM waits for
+   its review; LKL stays on its pin, `wip/lkl74`).
+4. `wip/storage-3`: not ready. The review found `/dev/mem`, a shared run
+   directory and `links`: named shares replace `links`.
+5. `gpu` (0060 to 0073, the port of #71): tests and a review are open.
+6. `inproc` (`d928287`, GitHub #69): the cause is proven, the review has no
+   blocker. Points A to F, the boot check and the test as PID 1 are open. Then
+   `inproc-patch` (podnet#1029, 11 points of its review), `inproc-mem` (#78),
+   and the move of the series to 7.4.
+
+A release waits for all of these, and for `qemu-pcache` (`qemu112-b`).
+
 ## Current state (2026-12-18)
 
 * The parts of `PodUtils/bunix` (a Linux system in a browser tab) that belong

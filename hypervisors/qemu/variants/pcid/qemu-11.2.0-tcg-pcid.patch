@@ -1,6 +1,8 @@
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index d79eae58d..1fed159f3 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
-@@ -140,6 +140,53 @@
+@@ -118,6 +118,53 @@ static inline CPUTLBEntry *tlb_entry(CPUState *cpu, uintptr_t mmu_idx,
      return &cpu_tlb_fast(cpu, mmu_idx)->table[tlb_index(cpu, mmu_idx, addr)];
  }
  
@@ -54,7 +56,7 @@
  static void tlb_window_reset(CPUTLBDesc *desc, int64_t ns,
                               size_t max_entries)
  {
-@@ -338,6 +385,7 @@
+@@ -316,6 +363,7 @@ void tlb_destroy(CPUState *cpu)
  {
      int i;
  
@@ -62,7 +64,7 @@
      qemu_spin_destroy(&cpu->neg.tlb.c.lock);
      for (i = 0; i < NB_MMU_MODES; i++) {
          CPUTLBDesc *desc = &cpu->neg.tlb.d[i];
-@@ -388,6 +436,7 @@
+@@ -364,6 +412,7 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
          int mmu_idx = ctz32(work);
          tlb_flush_one_mmuidx_locked(cpu, mmu_idx, now);
      }
@@ -70,23 +72,23 @@
  
      qemu_spin_unlock(&cpu->neg.tlb.c.lock);
  
-@@ -544,6 +593,7 @@
-             tlb_flush_page_locked(cpu, mmu_idx, addr);
+@@ -514,6 +563,7 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+             flush_all |= tlb_flush_page_locked(cpu, mmu_idx, addr);
          }
      }
 +    tlb_ctx_flush_page_locked(cpu, idxmap, addr);
      qemu_spin_unlock(&cpu->neg.tlb.c.lock);
  
      /*
-@@ -734,6 +784,7 @@
-             tlb_flush_range_locked(cpu, mmu_idx, d.addr, d.len, d.bits);
+@@ -699,6 +749,7 @@ static void tlb_flush_range_by_mmuidx_async_0(CPUState *cpu,
+                                                 d.len, d.bits);
          }
      }
 +    tlb_ctx_drop_locked(cpu, d.idxmap, false);
      qemu_spin_unlock(&cpu->neg.tlb.c.lock);
  
      /*
-@@ -937,9 +988,284 @@
+@@ -902,9 +953,298 @@ void tlb_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
                                           start, length);
          }
      }
@@ -108,6 +110,13 @@
 +
 +    for (i = 0; i < TB_JMP_PAGE_SIZE; i++) {
 +        qatomic_set(&jc->array[i0 + i].tb, NULL);
++    }
++}
++
++static void jc_clear(CPUJumpCache *jc)
++{
++    for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
++        qatomic_set(&jc->array[i].tb, NULL);
 +    }
 +}
 +
@@ -145,6 +154,7 @@
 +    map = idxmap & set->map;
 +    for (int s = 0; s < TLB_CTX_SLOTS; s++) {
 +        TLBCtxSlot *slot = &set->slot[s];
++        bool flush_all = false;
 +
 +        if (!slot->valid) {
 +            continue;
@@ -155,14 +165,20 @@
 +
 +            if ((page & x->large_page_mask) == x->large_page_addr) {
 +                tlb_ctx_idx_clear(x);
++                flush_all = true;
 +            } else if (tlb_flush_entry_locked(
 +                           &x->fast.table[(page >> TARGET_PAGE_BITS) & n],
 +                           page) && x->n_used_entries) {
 +                x->n_used_entries--;
 +            }
 +        }
-+        jc_clear_page(slot->jc, page - TARGET_PAGE_SIZE);
-+        jc_clear_page(slot->jc, page);
++        /* As tlb_flush_page_by_mmuidx_async_0: a large page has many TBs. */
++        if (flush_all) {
++            jc_clear(slot->jc);
++        } else {
++            jc_clear_page(slot->jc, page - TARGET_PAGE_SIZE);
++            jc_clear_page(slot->jc, page);
++        }
 +    }
 +}
 +
@@ -261,7 +277,7 @@
 +    int64_t now = get_clock_realtime();
 +    bool hit = false;
 +
-+    assert_cpu_is_self(cpu);
++    assert_cpu_is_self_or_stopped(cpu);
 +    assert(tag != TLB_CTX_TAG_NONE);
 +
 +    qemu_spin_lock(&cpu->neg.tlb.c.lock);
@@ -371,9 +387,11 @@
  /* Called with tlb_c.lock held */
  static inline void tlb_set_dirty1_locked(CPUTLBEntry *tlb_entry,
                                           vaddr addr)
+diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
+index 4313864d2..520df5d24 100644
 --- a/accel/tcg/tb-maint.c
 +++ b/accel/tcg/tb-maint.c
-@@ -780,6 +780,7 @@
+@@ -780,6 +780,7 @@ void tb_flush__exclusive_or_serial(void)
  
      CPU_FOREACH(cpu) {
          tcg_flush_jmp_cache(cpu);
@@ -381,9 +399,11 @@
      }
  
      qht_reset_size(&tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
+diff --git a/accel/tcg/trace-events b/accel/tcg/trace-events
+index 0816cafd3..b9b1021ba 100644
 --- a/accel/tcg/trace-events
 +++ b/accel/tcg/trace-events
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,7 @@ exec_tb_exit(void *last_tb, unsigned int flags) "tb:%p flags=0x%x"
  # cputlb.c
  memory_notdirty_write_access(uint64_t vaddr, uint64_t ram_addr, unsigned size) "0x%" PRIx64 " ram_addr 0x%" PRIx64 " size %u"
  memory_notdirty_set_dirty(uint64_t vaddr) "0x%" PRIx64
@@ -391,12 +411,15 @@
  
  # translate-all.c
  translate_block(void *tb, uintptr_t pc, const void *tb_code) "tb:%p, pc:0x%"PRIxPTR", tb_code:%p"
+diff --git a/include/exec/cputlb.h b/include/exec/cputlb.h
+index f7f702038..1f74728dd 100644
 --- a/include/exec/cputlb.h
 +++ b/include/exec/cputlb.h
-@@ -176,6 +176,36 @@
+@@ -175,6 +175,36 @@ void tlb_flush_page_by_mmuidx_all_cpus_synced(CPUState *cpu, vaddr addr,
+  */
  void tlb_flush_by_mmuidx(CPUState *cpu, MMUIdxMap idxmap);
  
- /**
++/**
 + * tlb_switch_context:
 + * @cpu: CPU whose TLB changes context; must be the current CPU
 + * @idxmap: the MMU indexes whose entries depend on the context tag
@@ -426,11 +449,10 @@
 + */
 +void tlb_ctx_tb_flush(CPUState *cpu);
 +
-+/**
+ /**
   * tlb_flush_by_mmuidx_all_cpus_synced:
   * @cpu: Originating CPU of the flush
-  * @idxmap: bitmap of MMU indexes to flush
-@@ -247,6 +277,13 @@
+@@ -247,6 +277,13 @@ static inline void tlb_flush_page_by_mmuidx(CPUState *cpu,
  static inline void tlb_flush_by_mmuidx(CPUState *cpu, MMUIdxMap idxmap)
  {
  }
@@ -444,9 +466,11 @@
  static inline void tlb_flush_page_by_mmuidx_all_cpus_synced(CPUState *cpu,
                                                              vaddr addr,
                                                              MMUIdxMap idxmap)
+diff --git a/include/hw/core/cpu.h b/include/hw/core/cpu.h
+index 5b7c33004..e34eb0431 100644
 --- a/include/hw/core/cpu.h
 +++ b/include/hw/core/cpu.h
-@@ -316,6 +316,11 @@
+@@ -326,6 +326,11 @@ typedef struct CPUTLBCommon {
      size_t full_flush_count;
      size_t part_flush_count;
      size_t elide_flush_count;
@@ -458,9 +482,11 @@
  } CPUTLBCommon;
  
  /*
+diff --git a/target/i386/cpu.c b/target/i386/cpu.c
+index 40974bee2..c2fa91160 100644
 --- a/target/i386/cpu.c
 +++ b/target/i386/cpu.c
-@@ -905,11 +905,12 @@
+@@ -908,11 +908,12 @@ void x86_cpu_vendor_words2str(char *dst, uint32_t vendor1,
            CPUID_EXT_XSAVE | /* CPUID_EXT_OSXSAVE is dynamic */   \
            CPUID_EXT_MOVBE | CPUID_EXT_AES | CPUID_EXT_HYPERVISOR | \
            CPUID_EXT_RDRAND | CPUID_EXT_AVX | CPUID_EXT_F16C | \
@@ -475,9 +501,11 @@
            CPUID_EXT_TSC_DEADLINE_TIMER
            */
  
+diff --git a/target/i386/cpu.h b/target/i386/cpu.h
+index 3945e9037..21ae3989f 100644
 --- a/target/i386/cpu.h
 +++ b/target/i386/cpu.h
-@@ -3042,6 +3042,9 @@
+@@ -3077,6 +3077,9 @@ static inline uint64_t cr4_reserved_bits(CPUX86State *env)
      if (!env->features[FEAT_XSAVE]) {
          reserved_bits |= CR4_OSXSAVE_MASK;
      }
@@ -487,9 +515,11 @@
      if (!(env->features[FEAT_7_0_EBX] & CPUID_7_0_EBX_SMEP)) {
          reserved_bits |= CR4_SMEP_MASK;
      }
+diff --git a/target/i386/helper.c b/target/i386/helper.c
+index cb25018ec..49e5f9a6e 100644
 --- a/target/i386/helper.c
 +++ b/target/i386/helper.c
-@@ -193,7 +193,7 @@
+@@ -203,7 +203,7 @@ void cpu_x86_update_cr4(CPUX86State *env, uint32_t new_cr4)
      printf("CR4 update: %08x -> %08x\n", (uint32_t)env->cr[4], new_cr4);
  #endif
      if ((new_cr4 ^ env->cr[4]) &
@@ -498,6 +528,8 @@
           CR4_SMEP_MASK | CR4_SMAP_MASK | CR4_LA57_MASK)) {
          tlb_flush(env_cpu(env));
      }
+diff --git a/target/i386/tcg/system/misc_helper.c b/target/i386/tcg/system/misc_helper.c
+index a77da599d..6129702f1 100644
 --- a/target/i386/tcg/system/misc_helper.c
 +++ b/target/i386/tcg/system/misc_helper.c
 @@ -26,6 +26,7 @@
@@ -508,7 +540,7 @@
  #include "tcg/helper-tcg.h"
  #include "hw/i386/apic.h"
  
-@@ -74,6 +75,58 @@
+@@ -74,6 +75,58 @@ target_ulong HELPER(read_cr8)(CPUX86State *env)
      }
  }
  
@@ -564,10 +596,10 @@
 +    }
 +}
 +
- void helper_write_crN(CPUX86State *env, int reg, target_ulong t0)
+ void HELPER(write_crN)(CPUX86State *env, int reg, target_ulong t0)
  {
      switch (reg) {
-@@ -87,22 +140,24 @@
+@@ -87,22 +140,24 @@ void HELPER(write_crN)(CPUX86State *env, int reg, target_ulong t0)
              ((env->cr[0] ^ t0) & ~(CR0_TS_MASK | CR0_MP_MASK))) {
              cpu_vmexit(env, SVM_EXIT_CR0_SEL_WRITE, 0, GETPC());
          }

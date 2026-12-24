@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // "hostvdso STRICT" of the UML boot check (init.c, T-060): what guest code
 // reaches of the host vDSO that the vDSO of a UML guest calls (patch
-// linux-7.3.7/0023 for uml-smp, 0041 for uml). It runs in a child, so that
+// linux-7.4/0023 for uml-smp, 0041 for uml). It runs in a child, so that
 // a dead stub fails the check and not init.
 //
 // The guest finds the host function through its own vvar pages: the
@@ -14,7 +14,7 @@
 //    host the seccomp filter of the stub would kill the stub.
 //  - a bad pointer to the host function gives the guest SIGSEGV.
 //  - STRICT 1: the pages from 1 MiB below the host function to the stub
-//    code page. Each readable page must lie within 64 KiB of the host
+//    code page, 64 MiB at most. Each readable page must lie within 64 KiB of the host
 //    function (the host [vvar] and [vdso]); a readable page elsewhere
 //    (the start stack of the stub) fails the check. A host [vvar] page
 //    with no backing gives SIGBUS: the guest must get it with si_addr in
@@ -119,6 +119,13 @@ static int child(int strict)
 	top = (field & ~4095UL) - 4096;
 	n_bus = 0;
 	lo = (fn & ~4095UL) - (1UL << 20);
+	// A host that refuses personality() gives the vDSO a random address up
+	// to 16 GiB below the stub: 4 million faults take many minutes in
+	// ptrace mode. Read 64 MiB here. host_maps_check of umlstubs.sh reads
+	// the whole map of each stub on the host, and fails on each mapping
+	// that is not on its list.
+	if (top - lo > (64UL << 20))
+		top = lo + (64UL << 20);
 	for (p = lo; p < top; p += 4096) {
 		bus = n_bus;
 		bus_addr = 0;
@@ -139,7 +146,7 @@ static int child(int strict)
 			n_far++;
 	}
 	printf("podos-boot: hostvdso: the host vDSO system call is trapped (CPUTIME %lld.%09ld s), "
-	       "a bad pointer gives SIGSEGV; %ld pages up to the stub: %ld readable at the host vDSO, %ld elsewhere, "
+	       "a bad pointer gives SIGSEGV; %ld pages read: %ld readable at the host vDSO, %ld elsewhere, "
 	       "%ld give SIGBUS, %ld of them with a wrong si_addr\n", (long long)h.tv_sec, h.tv_nsec,
 	       (long)((top - lo) / 4096), n_near, n_far, n_bus, n_bad_addr);
 	return n_far || n_bad_addr ? 1 : 0;
