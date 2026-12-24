@@ -43,7 +43,7 @@ kill_stub() {
 	done
 	sleep 2
 	uml="$(cat "$1/uml/mode/pid" 2>/dev/null)" || return 0
-	p="$(ps -o pid=,stat= --ppid "$uml" --sort=-time | awk '$2 !~ /^Z/ { print $1; exit }')"
+	p="$(ps -o pid=,stat= --ppid "$uml" --sort=-time | awk '$2 !~ /^Z/ && !n++ { print $1 }')"
 	[ -z "$p" ] || kill -9 "$p"
 }
 

@@ -40,7 +40,7 @@ if [ ! -x "$runsc" ]; then
 	[ -n "$f" ] || die "no runsc in $GVISOR_URL"
 	mv "$(dirname "$f")"/* "${runsc%/*}/"
 fi
-echo "gvisor: $("$runsc" --version | head -n 1), $GVISOR_URL" >&2
+echo "gvisor: $("$runsc" --version | sed -n 1p), $GVISOR_URL" >&2
 if [ "$files" = / ]; then
 	# The network stack of gVisor, as users have it. "runsc do" gives the sandbox an
 	# /etc/resolv.conf that only root can read. passt runs as another user and then
