@@ -233,8 +233,9 @@ sleep 2
 take taker 2200 300 0
 wait taker 60
 sleep 3
-# Two guests on one host, each with a program that takes: the host is never dry.
-= two 6000 4000 4096 taker 100 guests=2
+# Two guests on one host, each with a program that takes: the host is never dry. The
+# end of one in the second guest can be enough for both.
+= two 6000 4000 4096 taker|nobody 100 guests=2
 take idle 200 0 0
 ready idle 60
 sleep 2
