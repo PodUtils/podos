@@ -36,6 +36,19 @@ systemd-run -q --unit=t19-here python3 /run/serve.py; systemd-run -q --unit=t19-
 		const after = await read();
 		t.ok("with it the program with a far connection gets ECONNABORTED at once", after.far === "open 103" && r.ended === 1, JSON.stringify([r, after]));
 		t.ok("connections to the machine itself and to a network of containers stay", after.near === "open" && after.own === "open", JSON.stringify(after));
-		await m.kill();
+		// A program can be quicker than the host with its call: it connects as soon
+		// as Linux runs again. The old connection had an answer just before the save.
+		if (cfg.machine.agent.abilities.includes("new-link-ms")) {
+			const open = (k) => `systemd-run -q --unit=t19-${k} sh -c 'python3 /run/hold.py ${to.far} >/run/t19-${k} 2>&1'; for i in $(seq 100); do grep -q open /run/t19-${k} && exit; sleep 0.05; done; exit 1`;
+			await m.must(open("old"));
+			await m.snapshot("links");
+			const u = await Machine.start(host, { disk: "links", restore: "links" }), from = performance.now();
+			await u.must(open("new"));
+			const x = await u.mustOp(`--same-network --new-link=${Math.floor(performance.now() - from)} resume`);
+			await u.until("grep -q '[0-9]' /run/t19-old", 5000);
+			const got = (await u.must("cat /run/t19-old; echo -; cat /run/t19-new; echo -; cat /run/t19-near")).replaceAll("\n", " ");
+			t.ok("with the time since the return the old connection ends, and the new one stays", got === "open 103 - open - open" && x.ended === 1, JSON.stringify([x, got, (await u.sh("ss -tinH")).out]));
+			await u.kill();
+		} else await m.kill();
 	},
 };

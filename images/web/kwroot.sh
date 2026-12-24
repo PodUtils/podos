@@ -130,7 +130,7 @@ json.dump({
     "user": {"name": user[0], "uid": int(user[2]), "home": user[5]},
     "agent": {"path": "/usr/lib/podos/guest", "version": 2,
               # Options that an older program does not know.
-              "abilities": ["new-link"] if "./usr/lib/podos/guest-links" in names else [],
+              "abilities": ["new-link", "new-link-ms"] if "./usr/lib/podos/guest-links" in names else [],
               "limits": {"ready": 120, "checkpoint": 10, "suspend": 20, "resume": 20, "identity": 60, "stop": 30, "space": 10, "serve": 0, "maintain": 600, "template": 300, **setup}},
     **place, "checks": checks.split(","),
 }, open(out + ".json", "w"), indent=1)

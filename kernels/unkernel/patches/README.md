@@ -30,6 +30,7 @@ licence of each file).
 | `0019-kwemu-packs-only-on-a-host-that-has-them.patch` | podos | GPL-2.0-or-later | Boot the bundle with the `js/` of upstream at the pin: it runs. Without the patch the kernel calls a function that this host does not have, and ends (`smoke/sdk.mjs`) |
 | `0020-base-busybox-static-r35.patch` | podos (T-093): the mirror of Alpine deleted r32 | GPL-2.0-or-later | `curl -I` of the URL of r32 in `guest/base/pins.sh` answers 404. r33 to r35 are security fixes of busybox 1.37.0 |
 | `0021-kernel-tools-env.sh-KW_FETCH_LOG-names-each-file-of-a-build.patch` | podos (T-093) | GPL-2.0-or-later | After a build, `build.sh listed` compares the log with `../sources.list`. Without the patch there is no log |
+| `0022-kwemu-say-where-the-caches-of-a-CPU-start.patch` | podos, by the owner of the CPUs in `PodUtils/bunix`: for `linux/0017` | GPL-2.0-or-later | `linux/0017` does not link without it |
 
 The release has the SDK that fits the kernel: `unkernel-sdk.tar.gz` holds the
 sources of `js/` with the patches above. Node 24.20 or later runs them as they
@@ -87,6 +88,7 @@ before. Caches with their full size from the start change the sum by less than
 | `0014-park-wasm-let-a-vfork-child-and-its-parent-park.patch` | podos (T-130): a child of `vfork()` that stopped before its exec blocked each snapshot | GPL-2.0-only | `smoke/park.mjs`, the tests "a stopped vfork child": without the patch `errno 16, park[N]:T did not park` or its parent |
 | `0015-ptrace-wasm-a-task-that-a-tracer-holds-does-not-block-a-snapshot.patch` | podos (T-130): `gdb` at a breakpoint and `strace` blocked each snapshot | GPL-2.0-only | `smoke/park.mjs`, the tests "programs that a tracer holds": nine kinds of stop. A stop at an event (fork, exec, exit, seccomp) still blocks |
 | `0016-park-wasm-wait-longer-while-the-host-has-a-disk-request.patch` | podos (T-130): a write or a flush that takes the host more than 2 s ended a snapshot | GPL-2.0-only | `smoke/park.mjs`, the last test: a write of 5 s; without the patch the snapshot ends after 2 s with the name of the task |
+| `0017-park-wasm-a-snapshot-leaves-out-the-code-caches.patch` | podos, by the owner of the CPUs in `PodUtils/bunix`: a closing page has about 1 s for its save, and 8 MiB for each CPU were compiled code that a restore makes anew | GPL-2.0-only | The line `suspend, snapshot` of the check g4: 85 MiB in place of 92 with one CPU, 125 in place of 150 with four (two runs of GitHub, 2026-12-24). `images/web/system/checks/systemd/22-grown.mjs`: 148 MiB in place of 182, and each program goes on after five returns |
 
 ## fragments/podos.config
 

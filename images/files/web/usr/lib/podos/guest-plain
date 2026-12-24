@@ -18,7 +18,7 @@ limit=60
 while :; do
 	case ${1:-} in
 	--limit | --mac) [ "$1" != --limit ] || limit=${2:-60}; shift 2 ;;
-	--same-network | --new-link) shift ;;
+	--same-network | --new-link | --new-link=*) shift ;;
 	*) break ;;
 	esac
 done
