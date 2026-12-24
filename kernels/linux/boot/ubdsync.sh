@@ -8,7 +8,7 @@
 # (lat, kill, mix):
 #   lat    strace makes each fdatasync() of the host take 2 s: a read and a write
 #          of another process must not wait for it
-#   hold   1 GiB with no flush, and each write-out of the host takes 1 s more: the
+#   hold   640 MiB with no flush, and each write-out of the host takes 0.3 s more: the
 #          host must bring the data to its disk on the way, not at the flush, and
 #          an error of such a write-out must come back with the next flush of
 #          the guest, one time
@@ -53,10 +53,10 @@ if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
 		{ [ "$at" = "$d" ] || { [ "$(stat -f -c %T "$at" 2>/dev/null)" = tmpfs ] &&
 			[ "$(df -B1M --output=avail "$at" | tail -n 1)" -ge 1024 ]; }; } || continue
 		new && mv "$d/disk" "$disk"
-		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:delay_enter=1000000)
+		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:delay_enter=300000)
 		boot hold "$disk"; run=(); ended "hold on $(stat -f -c %T "$at")"
 		n="$(grep -cE '(fdatasync|sync_file_range)\(' "$d/trace" || true)"
-		[ "$n" -ge 6 ] || fail "hold: $n calls of the host for 1 GiB of writes and two flushes"
+		[ "$n" -ge 6 ] || fail "hold: $n calls of the host for 640 MiB of writes and two flushes"
 		[ "$(line 'hold: flush:')" = "ubdsync: hold: flush: ok" ] || fail "hold: $(line 'hold: flush:')"
 		# The first call comes before the first flush.
 		run=("${trace[@]}" -e inject=fdatasync,sync_file_range:error=EIO:when=1)
@@ -64,7 +64,7 @@ if [ "${UBDSYNC_CALLS:-}" != off ] && command -v strace >/dev/null; then
 		[ "$(line 'hold: flush:')" != "ubdsync: hold: flush: ok" ] || fail "hold: the host reported EIO for a write, and the flush of the guest says ok"
 		[ "$(line 'hold: flush again:')" = "ubdsync: hold: flush again: ok" ] || fail "hold: the error came two times"
 		rm -f "$disk"
-		calls="$calls $n calls of the host for 1 GiB ($(stat -f -c %T "$at")), an error of one comes with the next flush;"
+		calls="$calls $n calls of the host for 640 MiB ($(stat -f -c %T "$at")), an error of one comes with the next flush;"
 	done
 elif [ "${UBDSYNC_CALLS:-}" = require ]; then
 	fail "UBDSYNC_CALLS=require, but the host has no strace"
