@@ -128,6 +128,7 @@ rm -rf "$dir" && mkdir -p "$dir/root"
 "$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
+ns=()	# uml_checks sets it: a network namespace with a tap
 case "$target" in uml*) uml_checks; uml_stub_filter ;; esac
 [ -z "${need_pci:-}" ] || : >"$dir/root/need-pci"
 # swapthp under QEMU: the swap disk is the only virtio disk, /dev/vda.
