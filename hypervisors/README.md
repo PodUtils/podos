@@ -10,7 +10,7 @@ of its host architecture; `release.yml` publishes it.
 | Directory | What | Entry |
 | --- | --- | --- |
 | `qemu/` | QEMU 11.2.0, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, `qemu-nbd`, `qemu-storage-daemon`, the firmware data | T-021 |
-| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002), the list of export types (0003), the variable store of the x86_64 edk2 firmware (0004) | T-039, T-052 |
+| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002), the list of export types (0003), the variable store of the x86_64 edk2 firmware (0004), the end of a guest thread in user mode (0005) | T-039, T-052 |
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
 | `firecracker/` | Firecracker 1.19.0 from source, static musl: `firecracker` and `jailer` | T-024 |
@@ -254,7 +254,8 @@ source asset.
   `qemu-x86_64` and `qemu-aarch64` with no cache, an empty cache, the warm
   cache and the verify mode: the same output each time, no block that
   differs from a new translation, and more than 90% of the blocks from the
-  warm cache. A run with a gdbstub (`-g`) has its own
+  warm cache. `pcache-tcg.sh` then runs the TCG tests of upstream for each
+  guest, with the same demand: no block may differ. A run with a gdbstub (`-g`) has its own
   cache file: qemu 11.2 chains blocks across pages only without one. Patch
   0005 of the series is in 11.2.0 (`5be0222e0c`), so there is no 0005.
 - `qemu-pcid`: the CPU model `max` under TCG has `pcid` (the control build
@@ -275,7 +276,7 @@ of podos are 0BSD.
 after `release-assets.sh`) writes `NAME-ARCH-artifact.json` for each build:
 NAME `qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor`,
 `firecracker`, `r64m` or `arm64emu-user`, ARCH the host architecture. The schema is
-`podos-artifact-1` of the kernel targets (`kernels/README.md`), with
+`podos-artifact-2` of the kernel targets (`kernels/README.md`), with `kind` `build`,
 `version` and the host `arch`, and `linking` always `static`. Each file
 has `role`, `asset`, `size` and `sha256`. Roles: `binary` (an archive of
 executables; `members` lists its files), `data` (the firmware archive),

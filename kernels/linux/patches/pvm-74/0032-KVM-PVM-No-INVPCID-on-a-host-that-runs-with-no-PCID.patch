@@ -1,0 +1,23 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: No INVPCID on a host that runs with no PCID
+
+4eda64559ec9 uses INVPCID with no look at PCID. A CPU can offer INVPCID while the
+host runs with CR4.PCIDE 0 (nopcid); INVPCID with a PCID that is not 0 then gives
+#GP in the host.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -636,6 +636,10 @@ static void pvm_flush_hwtlb_current(struct kvm_vcpu *vcpu)
+ 	if (!VALID_PAGE(vcpu->arch.mmu->root.hpa))
+ 		return;
+ 
++	/* With no PCID each entry loads CR3 with a flush. */
++	if (!cpu_feature_enabled(X86_FEATURE_PCID))
++		return;
++
+ 	if (!cpu_feature_enabled(X86_FEATURE_INVPCID)) {
+ 		pvm_flush_hwtlb(vcpu);
+ 		return;

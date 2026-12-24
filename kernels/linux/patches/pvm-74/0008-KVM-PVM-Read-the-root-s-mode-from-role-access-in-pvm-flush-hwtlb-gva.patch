@@ -1,0 +1,36 @@
+From: Rob Stolarz <rob@depot.dev>
+Subject: [PATCH] KVM: PVM: Read the root's mode from role.access in pvm_flush_hwtlb_gva()
+
+virt-pvm/linux commit 923388379078 (branch pvm-612). It applies to 7.4 as it
+is.
+
+pvm_flush_hwtlb_gva() decides whether a cached previous root is a
+supervisor-mode or a user-mode root with
+
+	!(root_to_sp(...)->role.word & ACC_USER_MASK)
+
+ACC_USER_MASK is bit 2.  In union kvm_mmu_page_role, bits 0-3 of 'word'
+are the 'level' field and 'access' is bits 8-10.  For a 4-level or
+5-level root, bit 2 of 'level' is always set, so every previous root is
+treated as a user-mode root and INVPCID is issued for the user-mode
+host PCID, also when the root is a supervisor-mode one.  The address is
+then never flushed from that root's real host PCID.
+
+Test role.access.
+
+Link: https://github.com/virt-pvm/linux/issues/44
+Signed-off-by: Rob Stolarz <rob@depot.dev>
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -635,7 +635,7 @@ static void pvm_flush_hwtlb_gva(struct kvm_vcpu *vcpu, gva_t addr)
+ 	for (i = 0; i < KVM_MMU_NUM_PREV_ROOTS; i++) {
+ 		if (VALID_PAGE(mmu->prev_roots[i].hpa)) {
+ 			u32 pcid = kvm_get_pcid(vcpu, mmu->prev_roots[i].pgd);
+-			bool is_smod = !(root_to_sp(mmu->prev_roots[i].hpa)->role.word & ACC_USER_MASK);
++			bool is_smod = !(root_to_sp(mmu->prev_roots[i].hpa)->role.access & ACC_USER_MASK);
+ 
+ 			invpcid_flush_one(guest_pcid_to_host_pcid(pvm, pcid, is_smod), addr);
+ 		}

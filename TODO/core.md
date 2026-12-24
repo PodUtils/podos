@@ -4612,7 +4612,7 @@ memory file (the UML process has the same file as its FD 3). In ptrace
 mode `get_stub_fd()` gives the FD of the kernel unchanged: the stub
 inherits the FD table at `clone()` and calls `mmap()` on that FD number
 when the kernel runs its system calls. So the FD is needed by the
-current design. Not measured: an exploit.
+current design. Not measured: a test of such a host call from guest code.
 
 ## Approach
 
@@ -4696,7 +4696,7 @@ new `pgoff`. `syscall_trace_enter()` (`kernel/entry/syscall-common.c`)
 returns at a `PTRACE_SYSEMU` stop before it runs seccomp: a seccomp
 filter in the stub does not see the guest system calls that UML traps,
 only the system calls of the stub code itself (under `PTRACE_CONT`) and
-a system call that escapes `PTRACE_SYSEMU`. Not measured: an exploit.
+a system call that escapes `PTRACE_SYSEMU`. Not measured: a test of such a call.
 
 ## Approach
 
@@ -6495,7 +6495,6 @@ the old pattern had no page that does not compress. Run 51505421653:
 `peak 32 MiB, oom_kill 0; each word read back`.
 
 Open: a release.
-
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
 **Source:** the work on T-071
@@ -6692,14 +6691,23 @@ architecture (call C4).
    `boot_requirements` before a release writes it. One boot does not prove a
    minimum CPU ISA, and a count belongs to the mode that the check booted.
 
-Step 1 and 3 are done on 2026-12-16: GitHub #44 holds the exact shape, from the
-contract of that branch, with the mode `uml-inproc`. Left: podcrates accepts
-the field (its entry in `PodUtils/podcrates#327`), then step 2 and the code in `artifact.py`.
+Done on 2026-12-24: the code and the document. The manifests are
+`podos-artifact-2` (no reader of version 1 is kept, a ruling of the owner):
+each one has a `kind`; a kernel has `boot_requirements` and no `vcpus_max` and no
+`uml`, whose facts are in its modes. podos writes it first, because podcrates
+waited for a release with the field (`PodUtils/podcrates@T-4190`) and podos
+waited for podcrates. The values come from the build
+(`kernels/linux/bootreq.py`, `kernels/linux/boot/record.sh`), and the shape is
+`kernels/linux/kernel-manifest.schema.json`. The branch of #50 is not merged:
+its contract is the base of the schema, and its private probe has no use now.
+Left: the first release with it, its tag in #44, and the answer of podcrates.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml dist   # uml-artifact.json has boot_requirements with values of the closed lists
+kernels/linux/build.sh uml-smp all   # uml-smp-artifact.json has boot_requirements
+python3 -I kernels/linux/tests/bootreq-test.py
+python3 -I kernels/linux/bootreq.py --verify DIR   # DIR: the assets of a release
 python3 kernels/sets.py --verify DIR   # the set digests still verify
 ```
 
@@ -6903,9 +6911,13 @@ Steps 1 to 3 and 6 are done, and step 7 for `uml-smp`: the release
 files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
-Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
-of Colab, also with `uml-inproc` (`vm-20261218-b1258e1`), and GitHub #64: a
-limit for the time that the machine stands still (`save --still MS`).
+GitHub #64 is done: `save --still MS` limits the time that the machine stands
+still. `vm/state/check.sh` passes with `uml-smp` and `uml` (ptrace mode) of
+Linux 7.4 and with `uml-inproc` of `vm-20261218-b1258e1` (2026-12-24).
+
+Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes of
+Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
+`uml` with the map.
 
 ## Prove
 
@@ -8078,7 +8090,7 @@ gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -8103,6 +8115,12 @@ patch.
 3. Run a `gre` pair in a network namespace, with a packet whose key is wrong.
 4. Run each check on a kernel without patch `0011`, and keep those that fail
    there.
+
+Done on 2026-12-24: step 1 and step 2, as `vecnet` (`boot/vecnet.c`). It fails
+on a kernel without part 5 of `0011` (14 of 14 boots). It also found a fault
+that was not known: `bess` lost its network after a down and up or a reboot (part 6).
+Not done: step 3. The TX timer, the lock in a freed queue, and the packet with
+a bad header still have no check that fails without their fix.
 
 ## Prove
 
@@ -8155,7 +8173,7 @@ of 92 and 0 of 108. The boot check does not measure this.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8186,6 +8204,14 @@ the same address.
 ```sh
 kernels/linux/build.sh uml-smp boot   # the new check fails without the change
 ```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. Each child that was forked inside the
+host clock function died: 1858 of 1858. With `0057` as it is now each stub has
+its vDSO at one address: 0 of 2167 died. `forksig` in the noperso boots of
+`uml`, `uml-smp` and `uml-smp-bbr3` checks it. The time to start a process does
+not change beyond the noise of that host (4 runs each, under load).
 
 # T-113: A host SIGTERM or SIGINT can cost the last writes of a UML guest
 
@@ -8280,40 +8306,29 @@ closes files and cancels io_uring earlier, `exec_mmap()` allocates a
 LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
 ```
 
-# T-116: PVM: a guest can take the host down, and fixes of virt-pvm are missing
+# T-116: PVM host interface updates and open review items
 
 **Source:** A review of the PVM port to Linux 7.4, 2026-12-24
 **Category:** defect
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
-`pvm-host` is on Linux 7.4 with patch `0001` of `kernels/linux/patches/pvm-74/`, a merge of
-`kholia/linux` `pvm-730` (7.3.6) by podos. The review found no fault of the
-merge. It found faults of PVM itself, in `pvm-730` and so in each released
-`pvm-host`:
-
-1. A guest kernel takes the host down with one hypercall
-   (`virt-pvm/linux#42`, `#47`).
-2. On a host with 5-level paging, the code of the switcher can lose its
-   execute permission (`#40`).
-3. The CPUID faulting of a guest can stay on for programs of the host (`#34`).
-4. The switcher has no `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and
-   `CLEAR_CPU_BUFFERS`. No upstream fix is known.
-5. Stale PCIDs: a program of a guest can use memory of another program of the
-   same guest (`#43`, `#44`).
-6. Smaller faults: `#36`, `#37`, `#39`, `#41`, `#45`, `#46`.
+`pvm-host` is on Linux 7.4 with patch `0001` of `kernels/linux/patches/pvm-74/`,
+a merge of `kholia/linux` `pvm-730` (7.3.6) by podos. The review found no
+fault of the merge. It found interface items in `kvm_pvm` that remain open.
+The patch series `0003` to `0043` carries the fixes of `virt-pvm/linux` after
+the `pvm-612` base and the podos port updates.
 
 ## Premise
 
 `pvm-730` is based on the branch `pvm-612` of `virt-pvm/linux` as it was in June
-2026. The fixes are later commits of that branch. Read in the source: with a page
-table outside of the memory slots, `mmu_alloc_shadow_roots()` takes the dummy
-root, `pvm_load_mmu_pgd()` is empty, and `pvm_set_host_cr3_for_guest()` gives
-that root to the switcher.
+2026. The fixes are later commits of that branch.
+`kernels/linux/PVM-SECURITY.md` lists the open review items and the measured
+tests.
 
 The nested check hangs on an Intel Xeon Platinum 8370C, with the pair of 7.3.6
 and with the pair of 7.4 (run 51528079905, copy 5).
@@ -8321,8 +8336,7 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 ## Approach
 
 1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
-2. Give the nested check a test for each fault of 1, 2, 3 and 5 that fails
-   without the fix.
+2. Give the nested check a test for each item that fails without the fix.
 3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
    clear line.
 4. Remove `HOLD` from `pvm-host.env` after a second review.
@@ -8333,6 +8347,29 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 ```
 
+## Correction
+
+2026-12-24. An independent review of the whole series found these items. Each
+has a patch, in the build after `549de14`:
+
+* `0038`: PCID mode bit handling in the guest.
+* `0039`: ASID allocation after a CPU return.
+* `0040`: host instruction pointer state on a double fault.
+* `0041`, `0042`: error reporting and CPUID input handling in the guest.
+* `0043`: vmalloc area size after KASLR; `vmalloc_check()` in `boot/feat.c`
+  tests it.
+
+`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for
+these open review items (`kernels/linux/PVM-SECURITY.md`):
+
+* PVCS lifetime while a memory slot changes.
+* Paging-mode and CR3 validation in `handle_hc_load_pagetables()`.
+* `SYSRET` selector frame checks on the full entry path.
+* `STAR` and the DS selector.
+* `TSC_AUX` and CPUID-faulting MSR write status.
+* L1D flush before guest entry.
+* Host `WARNING` when a guest does not enter PVM mode.
+
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
 **Source:** The boot check of `tcg-riscv64` on 2026-12-24
@@ -8340,7 +8377,7 @@ gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8370,6 +8407,147 @@ old boot check loaded no BPF program that the JIT compiles.
 gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
 ```
 
+## Done
+
+2026-12-24. Patch `0090` is in `main` since `a56505b`. Run 51549596301 passed for `tcg-riscv64` and every other job.
+
+# T-118: pvm-guest: a BPF program with a per-CPU map panics the guest
+
+**Source:** The nested PVM check with a new test of the BPF JIT, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+A JITed BPF program that uses a per-CPU map or `bpf_get_smp_processor_id()`
+panics `pvm-guest` under PVM: `BUG: unable to handle page fault for address
+fffff0003ed15030`, `RIP: bpf_prog_...+0x49`, `Fatal exception in interrupt`
+(run 51545992232, on AMD EPYC 7763 and 9V74 and on Intel Xeon 6975P-C). The
+kernel of that run is `pvm-guest` of Linux 7.4 without patch `0030`. The
+released `pvm-guest` kernels of 7.3.6 have no such fix: not measured.
+
+## Premise
+
+`pvm-guest` is a PIE kernel, and under PVM it runs outside of the upper 2 GiB.
+The JIT cuts the address of the per-CPU offset to 32 bits. `pvm-guest` under
+TCG or KVM does not move, so its own boot check passes.
+
+## Approach
+
+1. Done: `0030` and `0031` of `kernels/linux/patches/pvm-74/`, ported from
+   `virt-pvm/linux` (`7ee5bb619948`, `3d085a93f5eb`). The check `features` of
+   the boot check runs a program with a per-CPU array.
+2. A release with the fix.
+
+## Prove
+
+```sh
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
+```
+
+## Done
+
+2026-12-24. `pvm-74/0030` and `0031` are in `main` since `a56505b`. Run 51549596301 passed for `pvm-guest` and `pvm-nested`.
+
+# T-140: A discard sends the same free area again for each deleted file
+
+**Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest had its root on an ext4 with the mount option `discard`. 42 GB were
+deleted. 40 minutes later a kworker still sent discards, 1.4 TB in all on a
+disk of 53 GB. The I/O pressure was 60 to 75 %, an `fsync()` took 70 to 320 ms,
+and logins timed out. A remount with `nodiscard` did not stop it.
+
+## Premise
+
+Measured in a small guest with the released kernel:
+
+* 2000 deleted files of 16 KiB (32 MB) sent 60 GB. The queue was empty after
+  21 s, and the worst `fsync()` took 581 ms.
+* The count of sectors is right: `strace` on the host saw `fallocate()` calls
+  for the same number of bytes.
+* 599 discards were 285712 `fallocate()` calls.
+
+Three causes:
+
+1. ext4, since commit 68da4c44b994 and also in 7.4: `ext4_try_to_trim_range()`
+   discards from a freed extent to the end of the free area around it.
+2. `inproc/0101`: a discard of up to 1 GiB, but `do_io()` cuts it by a mask
+   that has room for 64 sectors, and reads past it.
+3. `ext4_discard_work()` does not look at the mount option.
+
+## Approach
+
+Patches `0080` to `0082` of `linux-7.4`, and `boot/discard.sh`. `inproc/0101`
+must lose its own limit of a discard in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/discard.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux WORKDIR ZIG
+```
+
+## Correction
+
+2026-12-24. Patches `0080` to `0082` pass in the boot check of `uml`, `uml-smp`
+and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
+on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
+
+# T-141: hostfs share handling and attributes (GitHub #77)
+
+**Source:** GitHub #77
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`hostfs=DIR` does not restrict mounts to the named share, and extended
+attributes `user.*` are not available on shared files.
+
+## Premise
+
+Read GitHub #77. The released `uml-inproc` of `vm-20261218-b1258e1` has the
+earlier hostfs behavior: a mount path can resolve outside `DIR`, and a `touch`
+in the guest does not reach the host.
+
+## Approach
+
+Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. The host names its
+shares (`hostfs=DIR`, `hostfs.NAME=DIR`, mconsole), and only named shares can be
+mounted. Each lookup starts at the share directory and follows no link. The
+target disables `/dev/mem` and `/proc/kcore`. The machine of `vm/` shares its
+seed only. `inproc/0108` and `gpu/0211` must drop `hostfs_owner=` and the check
+of `..` in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+```
+
+## Correction
+
+2026-12-24. An independent review found the first form of these patches not
+sufficient for link resolution, share layout and file modes. `boot/hostfs.sh`
+covers these cases, and the kernel before the change fails them. A second review
+found share paths that depended on writable directory contents and directory
+mode changes that affected setuid behavior. The kernel now refuses to start with such shares.
+Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc job of `wip/gpu`).
+
 # T-145: The disk of a UML kernel does not see that its file grew
 
 **Source:** A launcher whose machine filled its disk, 2026-12-24
@@ -8377,7 +8555,7 @@ gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=fals
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -8402,9 +8580,19 @@ mounted (`resize2fs`).
 ## Prove
 
 ```sh
+kernels/linux/boot/grow.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
 truncate -s +1G disk    # on the host, with a writer in the guest
 # in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
 ```
+
+## Correction
+
+2026-12-24. Patch `0086` of `linux-7.4`: `/sys/block/ubdX/rescan` and the mconsole
+command `config ubdN=rescan`. The map of `ubd.dirty=` grows too, and `vm-state`
+begins again when the disk grows during a save. `boot/grow.sh` passes for `uml`,
+`uml-smp` and `uml-smp-bbr3` (run 51517038912), and `vm/state/check.sh` grows the
+disk of a real machine during its saves. `vm-seed alive` asks each 10 s, and
+`vm-seed grow` asks at once. Open: `uml-inproc` on 7.4.
 
 # T-146: The UML kernels make 13 network interfaces that nobody asked for
 
@@ -8737,3 +8925,253 @@ guest memory, 8 MB of binary. `kernels/README.md` lists what is left out.
 ```sh
 kernels/linux/build.sh uml-smp all && kernels/linux/boot/check.sh uml-smp linux /tmp/w zig
 ```
+
+# T-157: The released reader of podcrates reads no manifest of podos-artifact-2
+
+**Source:** The check of GitHub #26 for T-085, 2026-12-24
+**Category:** defect
+**Milestone:** M3
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`pod_release::manifest` of podcrates v0.96.0 takes only the schema
+`podos-artifact-1`, so it refuses each manifest of the next release. It also
+refuses two manifests of version 1 of `vm-20261218-b1258e1` already:
+`uml-inproc-artifact.json` (the role `modules_builtin`) and
+`ubuntu-vm-amd64-artifact.json` (the field `ext4`).
+
+## Premise
+
+Run on 2026-12-24: the reader takes each of the 33 manifests of
+`podos-20261216-ad0aa94`, and refuses the two of the VM release and each kernel
+manifest with `boot_requirements`. Read in the crate: `Role` has no
+`modules_builtin`, `Declared` has no `kernel`, `library`, `build` or `vm_image`.
+podvm skips a manifest that it cannot read, with no line that says so.
+
+## Approach
+
+1. Give podcrates (`PodUtils/podcrates#327`) the schema and the list of changes.
+2. Run its new reader on each manifest of the next release before a consumer
+   moves its pin.
+
+## Prove
+
+```sh
+# a program that calls pod_release::manifest::read() on each *-artifact.json
+# of a podos-* and a vm-* release: 0 refused
+```
+
+# T-158: uml-inproc does not check that the host has FSGSBASE and XSAVE
+
+**Source:** The CPU flags of `boot_requirements` (T-085), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml-inproc` uses `wrfsbase` (`arch/um/inproc/entry.S`), `xgetbv` (`cpu.c`) and
+`xsave64` (`trap.c`) with no check. On a host CPU without them, or a host
+kernel that does not turn on `FSGSBASE` (before Linux 5.9, or `nofsgsbase`),
+it must end with SIGILL and no line that names the cause.
+
+## Premise
+
+Read, not run: no patch of the series reads `AT_HWCAP2` or tests a CPU flag;
+only the help of `CONFIG_UML_INPROC` names the need. The released program
+has 6 `wrfsbase` instructions, `uml` and `uml-smp` have none. The manifest gives
+the flags as `cpu_flags`.
+
+## Approach
+
+1. In `os_early_checks()`, test `HWCAP2_FSGSBASE` of `AT_HWCAP2` and the bit
+   OSXSAVE of `cpuid`. Without one, print one line and exit with a fixed code.
+2. Do the same there for syscall user dispatch, which now ends the machine
+   with SIGKILL.
+
+## Prove
+
+```sh
+# in a QEMU guest with -cpu max,-fsgsbase: one line that names FSGSBASE, and the exit code
+```
+
+# T-159: No boot check proves the mode pvm-guest, and a runner can skip gVisor
+
+**Source:** `ncpus_verified` of `boot_requirements` (T-085), 2026-12-24
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`ncpus_verified` is empty for `pvm-guest`, the default mode of the target
+`pvm-guest`: no boot check runs a PVM guest. `gvisor` is `null` when a runner
+cannot start the sandbox, and the build then says so in one line and goes on.
+
+## Premise
+
+Read: no workflow loads `kvm_pvm` on a host and boots a PVM guest on it.
+Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
+`native-x86_64` and `pvm-guest` with KVM.
+
+## Approach
+
+1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
+   Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
+2. `UML_GVISOR: require` in the `linux` job of `kernels.yml`, when the target
+   `uml-gpu` needs the sandbox.
+
+## Prove
+
+```sh
+kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
+```
+
+# T-160: The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS
+
+**Source:** `boot/record.sh` on Linux 7.4 (T-085), run 51548548171, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml` with `seccomp=on` boots and fails the check `sigbus`: `Unexpectedly lost MM
+child! Affected tasks will segfault`, `wait_stub_done_seccomp : failed to wait for
+stub`, `the child died by signal 11`. Nothing tells the user that this mode is
+not one of `uml`.
+
+## Premise
+
+Read, not run for `uml-smp`: `uml.env` does not list the patches of seccomp mode (0015 to 0017, 0019, 0020,
+0022, 0023, 0033, 0035, 0037, 0039, 0042, 0055), and `uml-smp.env` does not list
+those of ptrace mode (0025, 0026, 0041). So the ptrace mode of `uml-smp` has no
+filter in its stub, and the stub keeps the memory file open. The boot check of
+`uml-smp` runs few boots with `seccomp=off`.
+
+## Approach
+
+1. Give all UML targets with stubs one series, with each patch right in both
+   modes. Then `uml-smp` with `ncpus=1` replaces `uml`, or `uml` has both modes.
+2. If that is not possible, each kernel refuses the mode that it does not carry,
+   with one line and an exit code.
+3. Change `modes_of()` of `kernels/linux/bootreq.py` to the result.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the kernel ends with one line
+```
+
+# T-161: uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end
+
+**Source:** `kernels.yml` run 51548548171, job `linux (uml-smp)`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+On a runner of GitHub (`ncpus=2 seccomp=on`) the check of T-113 gave `25 SIGINT:
+ok`, `24 SIGTERM: ok` and `1 SIGTERM: did not end in 30 s`. The other 49 kept the
+last write. `uml` passed 50 of 50 in the same run. A release build stops at it by
+chance.
+
+## Premise
+
+Not known: whether the guest stands still, or is slow. The log of the run does
+not have the console of the boot that failed: `power_off_boots()` keeps it in the
+work directory only.
+
+## Approach
+
+1. Print the last lines of the console, and the state and the stack of the
+   threads of the kernel, for a boot that does not end.
+2. Repeat the check some hundred times on a normal Linux host with 4 CPUs, and
+   find the cause.
+
+## Prove
+
+```sh
+UML_POWEROFFS=500 kernels/linux/build.sh uml-smp boot   # each power-off ends
+```
+
+# T-169: UML page-table synchronization updates
+
+**Source:** A review of UML page-table synchronization for `uml-inproc`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** L
+**Status:** done
+
+## Problem
+
+The `arch/um` host-mapping sync uses marks in guest page tables. A new page
+table at the PMD, PUD or P4D level must propagate the mark of its entry to the
+new table; a full-MM flush must mark all user addresses; and the fault path
+must read the PMD under its lock. Without these updates, a marked range can
+miss its host-mapping sync.
+
+By reading only, the code is mainline Linux `arch/um`, not a podos change.
+Upstream Linux builds with `CONFIG_PT_RECLAIM=y` have the same logic. An
+upstream build was not tested. The released Linux 7.3.7 kernels predate these
+updates.
+
+## Premise
+
+The review found the upper-level marks and the full-MM flush range in
+addition to the PMD mark. Patch `0100` covers the PMD level; `0101` to `0103`
+cover the upper levels, the flush range and the PMD lock. The boot checks are
+`refill`, `upper` and `low` (`kernels/linux/boot/refill.c`,
+`refill_upper.c`).
+
+## Approach
+
+1. Patch `linux-7.4/0100`: `pmd_populate()` passes the mark of its PMD to the
+   empty entries of the new table; `um_tlb_sync()` takes the mark of an upper
+   entry for its whole range.
+2. Patch `0101`: `pud_populate()` and `p4d_populate()` pass the mark of the
+   old entry to the new table.
+3. Patch `0102`: `flush_tlb_mm()` marks all user addresses.
+4. Patch `0103`: the fault handler reads the PMD under its lock; a build guard
+   refuses unexpected page-table moves.
+5. The checks `refill`, `upper 5` and `low 5` run in the UML boot check.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot   # refill, upper and low: 0 bad rounds
+```
+
+## Correction
+
+2026-12-24. Shown on a lease with a UML build of Linux 7.4 and the patches:
+with `0101` disabled and `0102` reversed, the boot check failed in `upper`
+(1 round, 1 bad round at the 1 GiB boundary) and printed `PODOS-BOOT-FAIL`.
+With `0100` to `0103` it passed (`upper`: 20 rounds, 0 bad; `low`: 1144
+rounds, 0 bad; `PODOS-BOOT-OK`). `low` passes with `0102` reversed on this
+configuration because `tlb_end_vma()` marks the range of the removed VMA
+before `tlb_finish_mmu()`; `0102` stays as a guard for a full flush of a
+detached address.
+
+## Done
+
+2026-12-24. Merged in `747dc03`. Patches `linux-7.4/0100` to `0103` are on
+`main`, with the checks `refill`, `upper` and `low`. Run 51596361011 passed for
+`uml`, `uml-smp` and `uml-smp-bbr3`. Bench `fork_exec` in that run against run
+51557617841 (4 host CPUs): `uml` 1.75 ms against 1.64 ms, `uml-smp` 0.417 ms
+against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
+operations of the first two were also slower in that run; this comparison does
+not isolate a regression.

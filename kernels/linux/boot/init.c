@@ -18,13 +18,16 @@
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "unmap2 S" (two threads unmap at once: unmap2.c)
 // or "refill S" (memory that was given back is gone: refill.c)
+// or "upper S" or "low S" (the same for the upper page tables and for the
+// lowest address: refill_upper.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
-// "uffd" or "xt6" (feat.c),
+// "forksig S" (forksig.c), "uffd" or "xt6" (feat.c),
+// "vecnet IF PEER" (the vector driver: vecnet.c),
 // "sigload DEV" (writes until the host sends a signal: sigload.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c), a line of
 // umlthreads.c (programs with threads, traps, /proc/cpuinfo) or "noarg
@@ -73,11 +76,14 @@ int nxjump_check(void);
 int pgtables_check(int n);
 int badexec_check(int ms);
 int sigload_check(const char *dev);
+int vecnet_check(const char *ifname, const char *peer);
+int forksig_check(int secs);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
 int refill_check(int secs);
+int refill_upper_check(const char *part, int secs);
 int inproc_check(const char *line);
 int freerep_check(long mib, const char *dir, int secs);
 int fusemap_check(void);
@@ -372,6 +378,10 @@ static int list_check(const char *path)
 			ok = file_has(a, b);
 		else if (sscanf(line, "net %255s %63s %63s", a, b, c) == 3)
 			ok = !net_check(a, b, c);
+		else if (sscanf(line, "vecnet %255s %63s", a, b) == 2)
+			ok = !vecnet_check(a, b);
+		else if (sscanf(line, "forksig %d", &ms) == 1)
+			ok = !forksig_check(ms);
 		else if (sscanf(line, "cpu %d", &ms) == 1)
 			ok = ms > 0 && cpu_check(ms);
 		else if (sscanf(line, "bench %d", &ms) == 1)
@@ -414,6 +424,10 @@ static int list_check(const char *path)
 			ok = !unmap2_check(ms);
 		else if (sscanf(line, "refill %d", &ms) == 1)
 			ok = !refill_check(ms);
+		else if (sscanf(line, "upper %d", &ms) == 1)
+			ok = !refill_upper_check("upper", ms);
+		else if (sscanf(line, "low %d", &ms) == 1)
+			ok = !refill_upper_check("low", ms);
 		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
 			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5) || !strncmp(line, "stacks", 6) || !strncmp(line, "aged ", 5) || !strncmp(line, "takes ", 6))
 			ok = !inproc_check(line);	// inproc.c
@@ -462,7 +476,7 @@ int main(int argc, char **argv)
 	}
 	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check();
 	if (exists("/modules.order")) {
-		bad |= uffd_check() | (host_check() != 1);
+		bad |= uffd_check() | vmalloc_check() | (host_check() != 1);
 		goto out;
 	}
 	bad |= modules_check() | features_check();

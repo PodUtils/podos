@@ -1,0 +1,43 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Preserve parent access for the LA57 top P4D
+
+virt-pvm/linux commit 27e30b93f629 (branch pvm-612). Ported to 7.4 by podos:
+7.4 sets the flag of the P4D before the lookup already; the access role is
+new.
+
+On a five-level host, PVM uses the P4D below PGD[511] for both host
+mappings and the four-level guest window. Giving this mixed P4D the
+guest-derived user access role causes __link_shadow_page() to set NX
+on the PGD link for a supervisor-mode root, which also covers
+executable host mappings.
+
+Inherit the parent shadow page's access role for this special P4D.
+This avoids forcing NX on the mixed link and defers forced guest SMEP
+to the first actual guest user page table. Finalize the special role
+before looking for an existing child so role matching uses the same
+role that is used for allocation.
+
+Link: https://github.com/virt-pvm/linux/issues/40
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/mmu/mmu.c b/arch/x86/kvm/mmu/mmu.c
+--- a/arch/x86/kvm/mmu/mmu.c
++++ b/arch/x86/kvm/mmu/mmu.c
+@@ -2599,8 +2599,16 @@ static struct kvm_mmu_page *kvm_mmu_get_child_sp(struct kvm_vcpu *vcpu,
+ {
+ 	union kvm_mmu_page_role role = kvm_mmu_child_role(sptep, direct, access);
+ 
+-	if (unlikely(pvm_mmu_p4d_at_la57_pgd511(vcpu->kvm, sptep)))
++	if (unlikely(pvm_mmu_p4d_at_la57_pgd511(vcpu->kvm, sptep))) {
++		/*
++		 * This P4D contains both host mappings and the guest window.  Keep
++		 * its access role aligned with the parent so that forcing guest SMEP
++		 * happens below the mixed P4D, not on the PGD[511] link that also
++		 * covers executable host mappings.
++		 */
++		role.access = sptep_to_sp(sptep)->role.access;
+ 		role.host_mmu_la57_top_p4d = 1;
++	}
+ 
+ 	if (is_shadow_present_pte(*sptep) &&
+ 	    !is_large_pte(*sptep) &&

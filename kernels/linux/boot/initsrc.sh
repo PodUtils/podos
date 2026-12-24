@@ -3,7 +3,7 @@
 # set: check.sh, check-inproc.sh and gvisor-check.sh build the same program.
 # shellcheck shell=bash disable=SC2034,SC2154
 init_src=()
-for f in init kcheck feat net bench benchthreads umlmem tlbsmp unmap2 refill inproc hostvdso sigbus nxjump sigload \
-	cover fusemap umlthreads umlstress umlhost; do
+for f in init kcheck feat net bench benchthreads umlmem tlbsmp unmap2 refill refill_upper inproc hostvdso sigbus nxjump sigload \
+	vecnet forksig cover fusemap umlthreads umlstress umlhost; do
 	init_src+=("$here/$f.c")
 done

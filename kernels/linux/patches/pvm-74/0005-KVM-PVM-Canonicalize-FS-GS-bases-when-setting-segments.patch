@@ -1,0 +1,34 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Canonicalize FS/GS bases when setting segments
+
+virt-pvm/linux commit 0e49a3dfdb8f (branch pvm-612). It applies to 7.4 as it
+is.
+
+KVM_SET_SREGS and KVM_SET_SREGS2 reach pvm_set_segment() without
+the canonical address checks applied to MSR writes. Copying FS/GS
+bases verbatim allows noncanonical values to reach host WRMSR
+instructions when guest CPU state is loaded.
+
+Canonicalize FS and GS bases using the host virtual address width,
+matching the GS base setter. Leave the input structure and other
+segment registers unchanged.
+
+link: https://github.com/virt-pvm/linux/issues/37
+Assisted-by: Codex:GPT-6.1
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -1293,6 +1293,11 @@ static void pvm_set_segment(struct kvm_vcpu *vcpu, struct kvm_segment *var, int
+ 		if (pvm->non_pvm_mode)
+ 			try_to_convert_to_pvm_mode(vcpu);
+ 		break;
++	case VCPU_SREG_FS:
++	case VCPU_SREG_GS:
++		pvm->segments[seg].base = __canonical_address(var->base,
++							    __VIRTUAL_MASK_SHIFT + 1);
++		break;
+ 	case VCPU_SREG_LDTR:
+ 		// pvm doesn't support LDT
+ 		if (var->selector)

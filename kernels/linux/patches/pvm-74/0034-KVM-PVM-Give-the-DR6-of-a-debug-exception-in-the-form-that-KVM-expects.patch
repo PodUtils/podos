@@ -1,0 +1,31 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Give the DR6 of a debug exception in the form that KVM expects
+
+exit_dr6 is the value of the hardware, in which BUS_LOCK and RTM are active low. The
+payload of kvm_queue_exception_p() has a 1 for each active bit, so the guest saw a
+bus lock and an RTM region in each debug exception. svm.c does the same XOR.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2163,14 +2163,16 @@ static int handle_exit_debug(struct kvm_vcpu *vcpu)
+ 	if (pvm->vcpu.guest_debug &
+ 	    (KVM_GUESTDBG_SINGLESTEP | KVM_GUESTDBG_USE_HW_BP)) {
+ 		kvm_run->exit_reason = KVM_EXIT_DEBUG;
+-		kvm_run->debug.arch.dr6 = pvm->exit_dr6 | DR6_ACTIVE_LOW;
++		/* The value of the hardware, as in svm.c. */
++		kvm_run->debug.arch.dr6 = pvm->exit_dr6;
+ 		kvm_run->debug.arch.dr7 = vcpu->arch.guest_debug_dr7;
+ 		kvm_run->debug.arch.pc = kvm_rip_read(vcpu);
+ 		kvm_run->debug.arch.exception = DB_VECTOR;
+ 		return 0;
+ 	}
+ 
+-	kvm_queue_exception_p(vcpu, DB_VECTOR, pvm->exit_dr6);
++	/* The payload has a 1 for each active bit, also for the active-low ones. */
++	kvm_queue_exception_p(vcpu, DB_VECTOR, pvm->exit_dr6 ^ DR6_ACTIVE_LOW);
+ 	return 1;
+ }
+ 

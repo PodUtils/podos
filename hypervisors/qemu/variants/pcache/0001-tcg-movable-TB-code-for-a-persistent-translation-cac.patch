@@ -13,13 +13,14 @@ riscv's opcode_at, which reads outside the TB, marks the TB as bad.
 
 11.2.0: a TB can read a second page that does not follow the first one (an
 address space that wraps); such a TB is marked as not movable.
+The constant pool has the same order in each process.
 ---
- accel/tcg/translator.c       | 13 +++++++++++
- include/tcg/tcg.h            | 24 ++++++++++++++++++++
+ accel/tcg/translator.c       | 13 ++++++++
+ include/tcg/tcg.h            | 24 +++++++++++++++
  target/riscv/tcg/translate.c |  2 ++
- tcg/tcg.c                    | 52 ++++++++++++++++++++++++++++++++++++++++++++
- tcg/x86_64/tcg-target.c.inc  | 44 +++++++++++++++++++++++++++++++++----
- 5 files changed, 131 insertions(+), 4 deletions(-)
+ tcg/tcg.c                    | 72 ++++++++++++++++++++++++++++++++++++++++++--
+ tcg/x86_64/tcg-target.c.inc  | 44 ++++++++++++++++++++++++---
+ 5 files changed, 149 insertions(+), 6 deletions(-)
 
 diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
 index 2083f4285..168f65e2e 100644
@@ -115,7 +116,7 @@ index 79b0f444e..787bd9c31 100644
  }
  
 diff --git a/tcg/tcg.c b/tcg/tcg.c
-index d19c3fb85..146e76b15 100644
+index d19c3fb85..7f0d2fc19 100644
 --- a/tcg/tcg.c
 +++ b/tcg/tcg.c
 @@ -239,6 +239,17 @@ static TCGAtomAlign atom_and_align_for_opc(TCGContext *s, MemOp opc,
@@ -144,7 +145,7 @@ index d19c3fb85..146e76b15 100644
      tcg_target_ulong data[];
  } TCGLabelPoolData;
  
-@@ -673,6 +685,7 @@ static TCGLabelPoolData *new_pool_alloc(TCGContext *s, int nlong, int rtype,
+@@ -673,9 +685,28 @@ static TCGLabelPoolData *new_pool_alloc(TCGContext *s, int nlong, int rtype,
      n->addend = addend;
      n->rtype = rtype;
      n->nlong = nlong;
@@ -152,7 +153,37 @@ index d19c3fb85..146e76b15 100644
      return n;
  }
  
-@@ -707,6 +720,30 @@ static void new_pool_label(TCGContext *s, tcg_target_ulong d, int rtype,
++/*
++ * The order of two entries of the same size.  A host address counts by its
++ * offset in the image or the prologue, and after the plain constants: with
++ * the persistent translation cache, the order must not follow ASLR, so that
++ * each process makes the same code.
++ */
++static int pool_cmp(const TCGLabelPoolData *a, const TCGLabelPoolData *b)
++{
++    if (a->pcache_kind != b->pcache_kind) {
++        return a->pcache_kind < b->pcache_kind ? -1 : 1;
++    }
++    if (a->pcache_kind) {
++        /* One kind has one base: the values compare as the offsets do. */
++        return a->data[0] < b->data[0] ? -1 : a->data[0] > b->data[0];
++    }
++    return memcmp(a->data, b->data, sizeof(tcg_target_ulong) * a->nlong);
++}
++
+ static void new_pool_insert(TCGContext *s, TCGLabelPoolData *n)
+ {
+     TCGLabelPoolData *i, **pp;
+@@ -689,7 +720,7 @@ static void new_pool_insert(TCGContext *s, TCGLabelPoolData *n)
+         if (nlong < i->nlong) {
+             continue;
+         }
+-        if (memcmp(n->data, i->data, sizeof(tcg_target_ulong) * nlong) >= 0) {
++        if (pool_cmp(n, i) >= 0) {
+             break;
+         }
+     }
+@@ -707,6 +738,30 @@ static void new_pool_label(TCGContext *s, tcg_target_ulong d, int rtype,
      new_pool_insert(s, n);
  }
  
@@ -183,7 +214,14 @@ index d19c3fb85..146e76b15 100644
  /* For v64 or v128, depending on the host.  */
  __attribute__((unused))
  static void new_pool_l2(TCGContext *s, int rtype, tcg_insn_unit *label,
-@@ -812,8 +849,20 @@ static int tcg_out_pool_finalize(TCGContext *s)
+@@ -807,11 +862,21 @@ static int tcg_out_pool_finalize(TCGContext *s)
+         size_t size = sizeof(tcg_target_ulong) * p->nlong;
+         uintptr_t value;
+ 
+-        if (!l || l->nlong != p->nlong || memcmp(l->data, p->data, size)) {
++        if (!l || l->nlong != p->nlong || l->pcache_kind != p->pcache_kind ||
++            memcmp(l->data, p->data, size)) {
+             if (unlikely(a > s->code_gen_highwater)) {
                  return -1;
              }
              memcpy(a, p->data, size);
@@ -198,13 +236,8 @@ index d19c3fb85..146e76b15 100644
 +            }
              a += size;
              l = p;
-+        } else if (l->pcache_kind != p->pcache_kind) {
-+            /* One slot for a host address and for a plain constant. */
-+            s->pcache_bad = true;
          }
- 
-         value = (uintptr_t)tcg_splitwx_to_rx(a) - size;
-@@ -1890,6 +1939,8 @@ void tcg_prologue_init(void)
+@@ -1890,6 +1955,8 @@ void tcg_prologue_init(void)
  
      prologue_size = tcg_current_code_size(s);
      perf_report_prologue(s->code_gen_ptr, prologue_size);
@@ -213,7 +246,7 @@ index d19c3fb85..146e76b15 100644
  
  #ifndef CONFIG_TCG_INTERPRETER
      flush_idcache_range((uintptr_t)tcg_splitwx_to_rx(s->code_buf),
-@@ -6694,6 +6745,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
+@@ -6694,6 +6761,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
  
      QSIMPLEQ_INIT(&s->ldst_labels);
      s->pool_labels = NULL;

@@ -151,9 +151,12 @@ step_source() {
 		esac
 		for p in ${PATCHES:-}; do
 			log "patch $p"
-			patch -d "$ksrc.tmp" -p1 --forward --quiet <"$here/patches/$p" ||
-				die "patch does not apply: $p"
+			# -F0: patch would else put a hunk whose context differs at a
+			# place that it guesses, and say nothing.
+			patch -d "$ksrc.tmp" -p1 -F0 --forward --quiet <"$here/patches/$p" >"$ksrc.tmp/.podos-patch.log" 2>&1 ||
+				die "patch does not apply with its exact context: $p: $(grep -m1 . "$ksrc.tmp/.podos-patch.log")"
 		done
+		rm -f "$ksrc.tmp/.podos-patch.log"
 		printf '%s\n' "$sums" >"$ksrc.tmp/.podos-patches"
 		mv "$ksrc.tmp" "$ksrc"
 	fi
@@ -247,7 +250,7 @@ step_boot() {
 }
 
 step_dist() {
-	local i n u s harch hsr
+	local i n u s harch hsr march
 	rm -rf "$out" && mkdir -p "$out"
 	# An ELF image (vmlinux, the UML binary) keeps .BTF and loses the DWARF
 	# that pahole read: the DWARF only makes the file large (T-035).
@@ -322,7 +325,10 @@ step_dist() {
 	} >"$out/BUILDINFO.txt"
 	# The manifest of the target (roles, hashes, linking, vCPU limit,
 	# tuning); the release lists its own hash in SHA256SUMS.
-	HOST_NOTES="${HOST_NOTES:+$here/targets/$HOST_NOTES}" python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
+	# A kernel manifest needs the record of the boot step (T-085).
+	march="$(grep -oE -- " -m(arch|cpu)=[^ ]+" "$kout/init/.main.o.cmd" | sort -u | tr -d "\n")" || march=""
+	BOOT_RECORD="$work/boot/$target/record.txt" BOOT_BUILT="$kout/$BOOT_IMAGE" KERNEL_MARCH="$march" \
+		HOST_NOTES="${HOST_NOTES:+$here/targets/$HOST_NOTES}" python3 -I "$here/artifact.py" "$out" "$target" "$(make_k -s kernelrelease)" "$KARCH" \
 		"${BOOT_IMAGE##*/}" "$([ -n "${STATIC_IMAGES:-}" ] && echo static || echo none)" "$TARGET_DESC" ||
 		die "cannot write artifact.json"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

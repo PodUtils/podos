@@ -7,7 +7,7 @@
 //                    and exec
 //   nohostdev        a kernel without hostdev= has no such device
 //   hostfree MIB DEV DIR S  read MIB MiB of the block device DEV into the page
-//                    cache, make DIR/cached (a hostfs), and wait up to S
+//                    cache, make DIR/cached (DIR is a share of hostfs), and wait up to S
 //                    seconds for DIR/end
 #define _GNU_SOURCE
 #include <errno.h>

@@ -5,7 +5,8 @@
 #
 #   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]
 #
-#   lines    a source file has at most 500 lines (AGENTS.md, section 1)
+#   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
+#            no tracked file has a conflict marker of git
 #   shell    shellcheck (warning level) on each shell script
 #   actions  each `uses:` of a workflow names a full commit SHA
 #   pins     each URL of a kernel pin has a SHA-256 or a commit
@@ -48,6 +49,9 @@ check_lines() {
 	for f in $(sources); do
 		n=$(wc -l <"$f")
 		[ "$n" -le 500 ] || bad "$f: $n lines (at most 500)"
+	done
+	for f in $(git grep -lIE '^(<<<<<<<|>>>>>>>)( |$)' || true); do
+		bad "$f: a conflict marker of git"
 	done
 }
 
@@ -115,7 +119,7 @@ check_kernel() {
 # The table tests in Python: each uses only files that it makes. The
 # fixture of vdso-elapsed.h (the clock check of bench.c) needs a host cc.
 check_manifests() {
-	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
+	for t in scripts/manifests-test.py kernels/linux/tests/bootreq-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
 		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py \
 		images/systems/layers_test.py; do

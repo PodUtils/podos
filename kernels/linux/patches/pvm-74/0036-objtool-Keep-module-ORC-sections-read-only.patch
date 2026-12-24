@@ -1,0 +1,43 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] objtool: Keep module ORC sections read-only
+
+virt-pvm/linux commit 2d7c16c2e045 (branch pvm-612). Ported to 7.4 by podos:
+elf_create_section_pair() makes the sections in 7.4, .orc_unwind itself is
+read-only already.
+
+Setting SHF_WRITE on every generated section causes the module
+loader to place ORC unwind tables in writable memory even with
+strict module permissions enabled.
+
+Restore the default SHF_ALLOC flags. Mark non-module __mcount_loc
+writable independently, since its absolute addresses can require
+dynamic relocations when linking a PIE kernel.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/tools/objtool/check.c b/tools/objtool/check.c
+--- a/tools/objtool/check.c
++++ b/tools/objtool/check.c
+@@ -993,6 +993,10 @@ static int create_mcount_loc_sections(struct objtool_file *file)
+ 	if (!sec)
+ 		return -1;
+ 
++	/* Absolute addresses need dynamic relocations in a PIE vmlinux. */
++	if (!opts.module)
++		sec->sh.sh_flags |= SHF_WRITE;
++
+ 	sec->sh.sh_addralign = addr_size;
+ 
+ 	idx = 0;
+diff --git a/tools/objtool/elf.c b/tools/objtool/elf.c
+--- a/tools/objtool/elf.c
++++ b/tools/objtool/elf.c
+@@ -1724,7 +1724,7 @@ struct section *elf_create_section_pair(struct elf *elf, const char *name,
+ 	struct section *sec;
+ 
+ 	sec = elf_create_section(elf, name, nr * entsize, entsize,
+-				 SHT_PROGBITS, 1, SHF_ALLOC | SHF_WRITE);
++				 SHT_PROGBITS, 1, SHF_ALLOC);
+ 	if (!sec)
+ 		return NULL;
+ 

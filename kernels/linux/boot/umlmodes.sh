@@ -113,7 +113,7 @@ host_free() {
 			exec timeout -k 10 "\$t" sh -c 'mount --bind "$d/cgroup" /proc/\$\$/cgroup && exec "\$@"' sh "\$@"
 		X
 		mode_boot hostfree 90 "unshare --map-root-user -m sh $d/front.sh" \
-			"mem=1G um_host_free=1000 ubd0=$d/disk.img $1" "hostfree 800 /dev/ubda $d 60"
+			"mem=1G um_host_free=1000 ubd0=$d/disk.img hostfs.hf=$d $1" "hostfree 800 /dev/ubda /hf 60"
 		wait
 		read -r a b i <"$d/result"
 		echo "boot check $target: hostfree: $v: the memory file went from $a to $b MiB in $i ms"
@@ -140,13 +140,13 @@ host_limit() {
 	rm -rf "$d" && mkdir -p "$d"
 	truncate -s 900M "$d/disk.img"
 	: >"$d/end"
-	(mode_boot hostlimit 90 "$run" "mem=1G um_host_free=0 ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5") >"$d/red.log" 2>&1 || rc=$?
+	(mode_boot hostlimit 90 "$run" "mem=1G um_host_free=0 ubd0=$d/disk.img hostfs.hf=$d $1" "hostfree 900 /dev/ubda /hf 5") >"$d/red.log" 2>&1 || rc=$?
 	if [ "$rc" = 0 ] || grep -aq 'in the page cache' "$dir/mode-hostlimit/console.log"; then
 		echo "boot check $target: fail: hostlimit: the limit did not end a guest with um_host_free=0" >&2
 		exit 1
 	fi
 	echo "boot check $target: hostlimit: with um_host_free=0 the host ends the guest: $(grep -a 'fail: hostlimit' "$d/red.log" | cut -c1-120)"
-	mode_boot hostlimit 90 "$run" "mem=1G ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5" "threads 3 4"
+	mode_boot hostlimit 90 "$run" "mem=1G ubd0=$d/disk.img hostfs.hf=$d $1" "hostfree 900 /dev/ubda /hf 5" "threads 3 4"
 	rm -rf "$d"
 }
 

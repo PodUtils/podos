@@ -9,28 +9,67 @@ and write these items:
 * the component and its version (or the commit);
 * the host environment and configuration that show the fault;
 * the steps that reproduce the fault;
-* what an attacker can do, and what the attacker must have first.
+* the effect of the fault and what access it needs first.
 
 The maintainer replies in the report. A fix comes in a new version of
-podos, and the report becomes a public advisory after the release. The
-maintainer notifies each sibling repository that depends on podos.
+podos. The maintainer notifies each sibling repository that depends on podos.
 
 ## UML guest isolation
 
-With `seccomp=on`, use one guest for one trust domain. Trust the image
-and all code and users in the guest as guest root. A trusted base image
-does not make untrusted workloads safe to mix. Do not use a shared
-`uml-smp` or `uml-smp-bbr3` guest for separate tenants. A more
-restrictive stub filter does not change this rule.
+With `seccomp=on`, use one guest for one trust domain. Trust the image and
+all code and users in the guest as guest root. A trusted base image does not
+make untrusted workloads safe to mix. Do not use a shared `uml-smp` or
+`uml-smp-bbr3` guest for separate tenants. A more restrictive stub filter
+does not change this rule.
 
-For untrusted code, use the one-CPU `uml` target in ptrace mode inside
-an outer sandbox, or use a VM. Check the kernel mode line at boot. A
-target name alone does not prove which runtime mode started.
+For untrusted code, use the one-CPU `uml` target in ptrace mode inside an
+outer sandbox, or use a VM. Check the kernel mode line at boot. A target
+name alone does not prove which runtime mode started.
+
+`uml-inproc` has one trust domain for each guest. Guest programs and the
+guest kernel are in one process, and `seccomp=on` has no effect there.
+`uml-smp`, `uml-smp-bbr3` and `uml-inproc` require one guest for one trust
+domain. Run the kernel as a user on the host that can reach only what the
+guest may have, or in a container that holds only that.
+
+## Released UML kernels
+
+Release `podos-20261216-ad0aa94` and earlier for `uml`, `uml-smp` and
+`uml-smp-bbr3`, and `vm-20261218-b1258e1` and earlier for `uml-inproc`,
+predate the current page-table and share-handling updates. Use one guest for
+one trust domain on these releases, and run the kernel as a user on the host
+or in a container that can reach only what the guest may have.
+
+`main` has the page-table update in `747dc03` (`linux-7.4/0100` to `0103`)
+and the hostfs share handling in `linux-7.4/0083` to `0085`
+(`kernels/linux/boot/hostfs.sh`). A kernel with the share handling names
+`hostfs.<name>=` in `KERNEL --help`. `uml-inproc` gets the share handling in
+its move to Linux 7.4.
+
+### Released UML kernels: a guest leaves the shared directory (hostfs)
+
+The released UML kernels have this fault: `uml`, `uml-smp` and `uml-smp-bbr3` up to
+`podos-20261216-ad0aa94`, and `uml-inproc` up to `vm-20261218-b1258e1`. Root in the guest reads and writes each file of the host
+that the user of the kernel can read and write. `hostfs=DIR` does not stop him,
+and without `hostfs=` he needs no trick at all.
+
+* He mounts a link that he made in the shared directory, or puts a link in place
+  of a directory while a second mount still knows it.
+* In `uml` and `uml-smp` he mounts `/../..`.
+* He can open `/dev/mem` for writing, and so change the memory of the kernel.
+
+The kernels of Linux 7.4 with the patches `linux-7.4/0084` to `0086` do not have
+it (GitHub #77, `kernels/linux/boot/hostfs.sh`). There the host names each shared
+directory. `uml-inproc` gets the fix with its move to 7.4. `KERNEL --help` of a
+kernel with the fix names `hostfs.<name>=`.
+
+No word of the command line helps an older kernel. Run it as a user, or in a
+container, that can reach only what the guest may have.
 
 ## Supported versions
 
-Only the latest release and `main` get fixes. The latest release is
-`podos-20261204-30d303b`.
+Only `main` and the newest release of each series get fixes: `podos-DATE-SHORT`
+and `vm-DATE-SHORT` on <https://github.com/PodUtils/podos/releases>.
 
 ## Dependencies and pins
 
@@ -40,7 +79,7 @@ Only the latest release and `main` get fixes. The latest release is
 * `scripts/verify-release.sh TAG` checks `SHA256SUMS`, its keyless cosign
   signature `SHA256SUMS.sigstore.json`, and each asset of a published
   release.
-* A security advisory in a kernel target or base layer stops a release.
+* A known fault in a kernel target or base layer stops a release.
   Update the pinned source or apply a tracked patch in this repository.
-* The `pvm-host` kernel is not fit for hostile guests: read
+* The `pvm-host` kernel package has open review items: read
   `kernels/linux/PVM-SECURITY.md`.
