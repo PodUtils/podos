@@ -11,7 +11,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/ptrace.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,17 +50,20 @@ static void meet(void)
 		nap(50);
 }
 
+// ptrace() of a C library takes its last words as pointers.
+static long trace(int request, pid_t c, long addr, void *data) { return ptrace(request, c, (void *)addr, data); }
+
 static struct regs get(pid_t c)
 {
 	struct regs r = { 0 };
 	struct iovec v = { &r, sizeof(r) };
-	ptrace(PTRACE_GETREGSET, c, (void *)1, &v);
+	trace(PTRACE_GETREGSET, c, 1, &v);
 	return r;
 }
 static void set(pid_t c, struct regs r)
 {
 	struct iovec v = { &r, sizeof(r) };
-	ptrace(PTRACE_SETREGSET, c, (void *)1, &v);
+	trace(PTRACE_SETREGSET, c, 1, &v);
 }
 
 static void action(int s, int flags)
@@ -110,7 +112,7 @@ static int stop_of(pid_t c)
 		return -1;
 	return st >> 8;
 }
-static int next(pid_t c, int request, long sig) { ptrace(request, c, 0, sig); return stop_of(c); }
+static int next(pid_t c, int request, long sig) { trace(request, c, 0, (void *)sig); return stop_of(c); }
 
 // Run the child, which waits for the end of the pipe `start`, to its stop; the
 // wait status of the stop.
@@ -118,8 +120,8 @@ static int hold(enum kind k, pid_t c, int start)
 {
 	int s;
 
-	ptrace(PTRACE_SEIZE, c, 0, PTRACE_O_TRACESYSGOOD);
-	ptrace(PTRACE_INTERRUPT, c, 0, 0);
+	trace(PTRACE_SEIZE, c, 0, (void *)PTRACE_O_TRACESYSGOOD);
+	trace(PTRACE_INTERRUPT, c, 0, 0);
 	stop_of(c);
 	close(start);
 	if (k == ENTRY || k == EXIT) {
@@ -130,12 +132,12 @@ static int hold(enum kind k, pid_t c, int start)
 	}
 	if (k == SIGNAL || k == DROPPED || k == BREAK)
 		return next(c, PTRACE_CONT, 0);
-	ptrace(PTRACE_CONT, c, 0, 0);
+	trace(PTRACE_CONT, c, 0, 0);
 	nap(300); // until it waits in its system call
 	if (k == EINTR_ || k == RESTART)
 		kill(c, SIGUSR1);
 	else
-		ptrace(PTRACE_INTERRUPT, c, 0, 0);
+		trace(PTRACE_INTERRUPT, c, 0, 0);
 	return stop_of(c);
 }
 
@@ -161,7 +163,7 @@ static void traced(void)
 		close(p[0]);
 		from = now_ms();
 		held[k] = hold(k, c[k], p[1]);
-		ptrace(PTRACE_GETSIGINFO, c[k], 0, &before[k]);
+		trace(PTRACE_GETSIGINFO, c[k], 0, &before[k]);
 		r[k] = get(c[k]);
 		if (k == EINTR_ || k == RESTART || k == TRAP)
 			if (write(feed[1], "x", 1) != 1)
@@ -172,7 +174,7 @@ static void traced(void)
 		int st = 0, sig = k == SIGNAL || k == EINTR_ || k == RESTART ? SIGUSR1 : 0;
 		struct regs now = get(c[k]);
 		memset(&after, 0, sizeof(after));
-		ptrace(PTRACE_GETSIGINFO, c[k], 0, &after);
+		trace(PTRACE_GETSIGINFO, c[k], 0, &after);
 		int same = !memcmp(&now, &r[k], sizeof(now)) && !memcmp(&after, &before[k], sizeof(after));
 		if (k == BREAK) {
 			now.pc += 4;
@@ -184,9 +186,9 @@ static void traced(void)
 				same = 0;
 		}
 		on = now_ms();
-		ptrace(PTRACE_CONT, c[k], 0, sig);
+		trace(PTRACE_CONT, c[k], 0, (void *)(long)sig);
 		while (waitpid(c[k], &st, 0) == c[k] && WIFSTOPPED(st))
-			ptrace(PTRACE_CONT, c[k], 0, 0);
+			trace(PTRACE_CONT, c[k], 0, 0);
 		// A sleep has slept a part before the stop: it does not start again.
 		if (k == SLEEP && now_ms() - on > 1500 && now_ms() - from > 3500)
 			same = 0;
