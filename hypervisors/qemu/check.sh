@@ -71,6 +71,10 @@ has qemu-system-s390x && fw="$fw s390-ccw.img"
 for f in $fw; do
 	[ -s "$work/share/qemu/$f" ] || die "$data has no share/qemu/$f"
 done
+# Each file that a firmware descriptor names is in the archive.
+for f in $(sed -n 's#.*"filename": ".*/\([^/"]*\)".*#\1#p' "$work"/share/qemu/firmware/*.json | sort -u); do
+	[ -s "$work/share/qemu/$f" ] || die "a descriptor of share/qemu/firmware names $f, and $data has no such file"
+done
 if tar -tzf "$data" | grep -v '^\./share/qemu' | grep -v '^\./$' | grep -v '^\./share/$'; then
 	die "$data holds files out of ./share/qemu"
 fi
@@ -102,6 +106,15 @@ boots() {
 }
 boots "$work/bin/qemu-system-x86_64" -machine q35
 boots "$work/bin/qemu-system-x86_64" -machine q35 -bios qboot.rom
+# The edk2 firmware makes its variables in a copy of the store of its descriptor.
+if has qemu-system-x86_64; then
+	cp "$work/share/qemu/edk2-i386-vars.fd" "$work/vars.fd"
+	boots "$work/bin/qemu-system-x86_64" -machine q35 \
+		-drive "if=pflash,format=raw,readonly=on,file=$work/share/qemu/edk2-x86_64-code.fd" \
+		-drive "if=pflash,format=raw,file=$work/vars.fd"
+	! cmp -s "$work/share/qemu/edk2-i386-vars.fd" "$work/vars.fd" || die "the edk2 firmware wrote no variable"
+	echo "check: the x86_64 edk2 firmware writes its variable store"
+fi
 boots "$work/bin/qemu-system-aarch64" -machine virt -cpu max -bios edk2-aarch64-code.fd
 boots "$work/bin/qemu-system-riscv64" -machine virt
 boots "$work/bin/qemu-system-loongarch64" -machine virt -bios edk2-loongarch64-code.fd

@@ -10,7 +10,7 @@ of its host architecture; `release.yml` publishes it.
 | Directory | What | Entry |
 | --- | --- | --- |
 | `qemu/` | QEMU 11.2.0, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, `qemu-nbd`, `qemu-storage-daemon`, the firmware data | T-021 |
-| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002) | T-039, T-052 |
+| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002), the list of export types (0003), the variable store of the x86_64 edk2 firmware (0004) | T-039, T-052 |
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
 | `firecracker/` | Firecracker 1.19.0 from source, static musl: `firecracker` and `jailer` | T-024 |
@@ -155,7 +155,8 @@ digest) and then `check.sh` on the host. `container.sh`:
 `check.sh` checks each archive and binary (static, `--version`), KVM in
 `-accel help`, a run of the static `qemu-img` under the user-mode emulator
 of the host, a boot of each system emulator with the firmware of the data
-archive, and `linked.py`: each copyleft file of the link has its source
+archive, that the data archive has each file that a firmware descriptor
+names, that the x86_64 edk2 firmware writes its variable store, and `linked.py`: each copyleft file of the link has its source
 asset (the GCC runtime exception covers `libgcc` and the crt objects).
 
 ### The option host-loopback
@@ -201,7 +202,8 @@ The check needs docker (or `LOOPBACK_CC`), python3 and the network.
 - The data archive has no `edk2-arm-*` and `edk2-i386-*`. Thus the variable
   stores have other names: `edk2-aarch64-vars.fd` in place of
   `edk2-arm-vars.fd`; `edk2-riscv64-code.fd` and `edk2-riscv64-vars.fd` in
-  place of `edk2-riscv-*`. No file replaces `edk2-i386-vars.fd`.
+  place of `edk2-riscv-*`. `edk2-i386-vars.fd` stays: patch 0004 installs the
+  store of the x86_64 firmware, which 11.2.0 names and does not have.
 
 ### Assets
 
