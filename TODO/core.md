@@ -9369,3 +9369,56 @@ guard said `grown` for a moment, so programs waited. The code did not change.
 ```sh
 kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample
 ```
+
+# T-175: uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host
+
+**Source:** The records of the author of the series, read on 2026-12-24. No issue
+has these points.
+**Category:** research
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+These limits of `um-memory` were measured on other hosts, before the change for
+GitHub #78:
+
+1. The first giving back on a guest that has worked for hours: about 300 MiB/s.
+   A program outside that takes memory faster empties the host.
+2. One `smaps_rollup` of one program: 20 to 50 ms for each GiB. No other look at
+   the host comes while it goes on.
+3. Page tables of the host: programs keep the memory of the guest mapped. 2 GiB
+   of page tables came in 209 s.
+4. Writable and executable memory that is mapped two times counts two times.
+5. A program under a small memory limit, with huge pages set to `always`, is
+   ended at its limit for memory that it does not use.
+
+## Premise
+
+Measured in passing on a runner of GitHub with 4 CPUs, 2026-12-24:
+
+| Point | Result | Test |
+| --- | --- | --- |
+| 1 | 1119 MiB/s over a second after 45 s of small files on an ext4; 3400 MiB/s with a clean cache | `aged`, `fast` |
+| 2 | 7.4 ms for 2600 MiB in a parent and its child, 17.6 ms for 2273 MiB in 100 children | `forkidle`, `sample` |
+
+A guest of 45 s is not one that has worked for hours. `guard-host.py` prints the
+most page tables of each test (`page-tables=`). Points 4 and 5 were not run.
+
+## Approach
+
+1. Run a guest for six hours with builds, then take 4 GiB outside. Note the speed
+   of the giving back and the page tables each minute.
+2. For 2: read the shares of a large program in parts (`/proc/PID/smaps` has no
+   part, `PAGEMAP_SCAN` has), so that a look at the host comes every 10 ms.
+3. For 3: a limit for the page tables. The guard drops the mapping of the memory
+   file in programs that sleep, as `um_trim_first()` does for the first process.
+4. For 4 and 5: a small program for each, then a test in `guard-tests.txt`.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG aged   # with "files" for six hours; page-tables= stays below 256
+```
