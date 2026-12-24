@@ -783,22 +783,20 @@ CPUs a program that maps and unmaps memory in 16 threads took 3 to 5 times as
 long as with `ncpus=4`, with `uml_threads=1` too: a CPU of the guest that holds a
 lock waits for a CPU of the host.
 
-Measured on a GitHub runner with 4 CPUs (2026-12-24, `ncpus=4`, median of 11
-runs in turn with the same kernel without `0060` to `0073`, time for one operation
+Measured on a GitHub runner with 4 CPUs (2026-12-24, `ncpus=4`, median of 13
+runs in turn with the same kernel without `0060` to `0076`, time for one operation
 of all threads together):
 
 | Operation | one thread | four threads |
 | --- | --- | --- |
-| system call | 3,510 ns, now 3,634 ns | 14,539 ns, now 2,590 ns |
-| compute | 1,253 ns, now 1,250 ns | 1,560 ns, now 319 ns |
-| first write to a page | 10,783 ns, now 11,353 ns | 40,493 ns, now 22,654 ns |
-| `mmap()`, 16 writes, `munmap()` | 221 us, now 225 us | 1,065 us, now 404 us |
-| `fork()` and wait | 328 us, now 331 us | 1,281 us, now 1,126 us |
+| system call | 3,019 ns, now 2,919 ns | 7,809 ns, now 1,560 ns |
+| compute | 781 ns, now 781 ns | 952 ns, now 197 ns |
+| first write to a page | 5,982 ns, now 6,088 ns | 23,412 ns, now 8,006 ns |
+| `mmap()`, 16 writes, `munmap()` | 102 us, now 105 us | 382 us, now 173 us |
+| `fork()` and wait | 200 us, now 203 us | 592 us, now 551 us |
 
-A program with one thread pays about 100 ns for each system call: before the
-stub runs, the kernel looks once more for work that came meanwhile, and it notes
-which stub this CPU runs. The first write to 64 MiB of new memory became 18 %
-faster (`0069`).
+With `ncpus=1` `fork()` and wait takes 128 us, now 134 us. The first write to
+64 MiB of new memory became 26 % to 30 % faster (`0069`).
 
 **gVisor.** The guest does not look at the memory of its host there: `/proc/meminfo` of the sandbox
 shows the memory of another computer. A system call costs about 12 us in seccomp
