@@ -1,0 +1,244 @@
+Subject: [PATCH] um: inproc: no huge page stays mapped at the host after it was freed
+
+um_tlb_sync() read a huge PMD, and took _PAGE_NEEDSYNC out of the entry
+later, after host calls for the ranges before it, without a look whether
+the entry was still the same. When another CPU had taken the huge page away
+meanwhile, the mark of that change was lost. The flush of that CPU then
+found nothing to do, the page was freed, and its 2 MiB stayed mapped at the
+host: the program read, and could write, memory of somebody else. This
+needs huge pages in shared memory (memfd, shared anonymous memory) or in a
+file (MADV_COLLAPSE). The sync of the PTEs compares already.
+
+Take the mark out only of the value that was read, and before the host
+call. The same class of fault, found by reading:
+
+- zap_huge_pmd() flushes after it has dropped the lock of the PMD. A fault
+  of another thread can put a page table there before. The page table has
+  no mark, so the flush did not unmap the 2 MiB. Unmap them under the lock.
+- um_walk_ptes() took the mark out of an entry that another CPU had just
+  cleared, also when it was called to set marks. Leave it there.
+- The walks without a lock read the PMD more than one time. A huge page
+  that came meanwhile was taken for a page table. Read it one time.
+- um_remap_page() could mark a page table that had replaced the huge page:
+  a bad PMD for generic code. Look again under the lock.
+
+Reproducer: the check "hugezap" (kernels/linux/boot/filemap.c).
+---
+ arch/um/include/asm/pgtable.h |  5 +++
+ arch/um/inproc/fault.c        |  4 +-
+ arch/um/inproc/mm.c           | 87 +++++++++++++++++++++++----------------
+ 3 files changed, 60 insertions(+), 36 deletions(-)
+
+diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
+index e9498b9d6646f7f1a04a05520c962a93d2d540a5..c674c1a65ad42eea381acc380c6426936a8e6b8d 100644
+--- a/arch/um/include/asm/pgtable.h
++++ b/arch/um/include/asm/pgtable.h
+@@ -368,6 +368,11 @@ static inline void set_pmd_at(struct mm_struct *mm, unsigned long addr,
+ 
+ #define update_mmu_cache_pmd(vma, addr, pmd) do { } while (0)
+ 
++#ifdef CONFIG_UML_INPROC
++#define __HAVE_ARCH_PMDP_HUGE_GET_AND_CLEAR_FULL
++extern pmd_t pmdp_huge_get_and_clear_full(struct vm_area_struct *vma, unsigned long address, pmd_t *pmdp, int full);
++#endif
++
+ static inline pmd_t pmdp_establish(struct vm_area_struct *vma,
+ 				   unsigned long address, pmd_t *pmdp, pmd_t pmd)
+ {
+diff --git a/arch/um/inproc/fault.c b/arch/um/inproc/fault.c
+index eb60842ef9ff9fb5f0439539792639ca62c15ade..8c9e0fd840916d1f8fe79065829f5ad8abbf0a9a 100644
+--- a/arch/um/inproc/fault.c
++++ b/arch/um/inproc/fault.c
+@@ -63,7 +63,9 @@ static void um_remap_page(struct mm_struct *mm, unsigned long addr)
+ 	if (pmd_val(*pmd) & _PAGE_PSE) {
+ 		spinlock_t *ptl = pmd_lock(mm, pmd);
+ 
+-		*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
++		/* still: a page table with the mark is a bad entry for generic code */
++		if (pmd_val(*pmd) & _PAGE_PSE)
++			*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
+ 		spin_unlock(ptl);
+ 		um_tlb_mark_sync(mm, addr & PMD_MASK, (addr & PMD_MASK) + PMD_SIZE);
+ 	} else if (pmd_present(*pmd)) {
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 78f9608c1a5eb4b007d10f38ead2a91ffbc9faff..4976225ad31853e2ac7d55e928199c5039e79844 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -193,7 +193,7 @@ static long um_evict(struct mm_struct *mm)
+ 		pgd_t *pgd = pgd_offset(mm, addr);
+ 		p4d_t *p4d = p4d_offset(pgd, addr);
+ 		pud_t *pud;
+-		pmd_t *pmd;
++		pmd_t pmd;
+ 		pte_t *pte;
+ 
+ 		next = pgd_addr_end(addr, STACK_TOP);
+@@ -203,11 +203,11 @@ static long um_evict(struct mm_struct *mm)
+ 		next = pud_addr_end(addr, STACK_TOP);
+ 		if (!pud_present(*pud))
+ 			continue;
+-		pmd = pmd_offset(pud, addr);
++		pmd = pmdp_get_lockless(pmd_offset(pud, addr));
+ 		next = pmd_addr_end(addr, STACK_TOP);
+-		if (!pmd_present(*pmd) || (pmd_val(*pmd) & _PAGE_PSE))	/* a huge page is one mapping: it stays */
++		if (!pmd_present(pmd) || (pmd_val(pmd) & _PAGE_PSE))	/* a huge page is one mapping: it stays */
+ 			continue;
+-		for (pte = pte_offset_kernel(pmd, addr); addr < next; addr += PAGE_SIZE, pte++) {
++		for (pte = pte_offset_kernel(&pmd, addr); addr < next; addr += PAGE_SIZE, pte++) {
+ 			if (!pte_present(READ_ONCE(*pte)))
+ 				continue;
+ 			if (addr != to) {
+@@ -263,15 +263,20 @@ static int um_leaf_prot(unsigned long v)
+ 	return prot;
+ }
+ 
+-/* The mark of an upper entry. Not a plain store: another CPU may put a page table there at this moment, and that must stay. */
+-static void um_mark_done(unsigned long *entry)
++/*
++ * Take the mark out of an upper entry that was read as v, before its host mapping changes. False: another CPU has changed the
++ * entry since. Its new value must stay, with its mark: that CPU marks the range next, waits for this sync, and does its own. To
++ * take the mark of a value that nobody has looked at would leave a huge page mapped at the host after it was freed.
++ */
++static bool um_mark_done(unsigned long *entry, unsigned long v)
+ {
+-	asm volatile("lock; andq %1, %0" : "+m" (*entry) : "er" (~(unsigned long)_PAGE_NEEDSYNC) : "memory", "cc");
++	return try_cmpxchg(entry, &v, v & ~_PAGE_NEEDSYNC);
+ }
+ 
+-static void um_sync_ptes(pmd_t *pmd, unsigned long addr, unsigned long end, struct um_run *r)
++/* pmd: the entry as the caller has read it. By now a huge page may be there, and its memory is no page table. */
++static void um_sync_ptes(pmd_t pmd, unsigned long addr, unsigned long end, struct um_run *r)
+ {
+-	pte_t *pte = pte_offset_kernel(pmd, addr);
++	pte_t *pte = pte_offset_kernel(&pmd, addr);
+ 
+ 	for (; addr < end; pte++, addr += PAGE_SIZE) {
+ 		unsigned long v = READ_ONCE(pte->pte), new;
+@@ -298,7 +303,7 @@ static void um_sync_ptes(pmd_t *pmd, unsigned long addr, unsigned long end, stru
+ int um_tlb_sync(struct mm_struct *mm)
+ {
+ 	struct um_run r = { .mm = mm };
+-	unsigned long addr, end, next, flags;
++	unsigned long addr, end, next, flags, v;
+ 
+ 	spin_lock_irqsave(&mm->context.sync_tlb_lock, flags);
+ 	addr = mm->context.sync_tlb_range_from;
+@@ -315,38 +320,31 @@ int um_tlb_sync(struct mm_struct *mm)
+ 
+ 		next = pgd_addr_end(addr, end);
+ 		p4d = p4d_offset(pgd, addr);
+-		if (!p4d_present(*p4d)) {
+-			if (p4d_needsync(*p4d)) {
++		v = READ_ONCE(p4d_val(*p4d));
++		if (!p4d_present(__p4d(v))) {
++			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&p4d_val(*p4d), v))
+ 				um_run_add(&r, addr, next - addr, 0, -1);
+-				um_mark_done(&p4d_val(*p4d));
+-			}
+ 			continue;
+ 		}
+ 		next = pud_addr_end(addr, end);
+ 		pud = pud_offset(p4d, addr);
+-		if (!pud_present(*pud)) {
+-			if (pud_needsync(*pud)) {
++		v = READ_ONCE(pud_val(*pud));
++		if (!pud_present(__pud(v))) {
++			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&pud_val(*pud), v))
+ 				um_run_add(&r, addr, next - addr, 0, -1);
+-				um_mark_done(&pud_val(*pud));
+-			}
+ 			continue;
+ 		}
+ 		next = pmd_addr_end(addr, end);
+ 		pmd = pmd_offset(pud, addr);
+-		if (pmd_val(*pmd) & _PAGE_PSE) {
+-			if (pmd_needsync(*pmd)) {
+-				unsigned long v = pmd_val(*pmd);
+-
++		v = READ_ONCE(pmd_val(*pmd));
++		if (v & _PAGE_PSE) {
++			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&pmd_val(*pmd), v))
+ 				um_run_add(&r, addr, next - addr, (v & PMD_MASK) + (addr & ~PMD_MASK), um_leaf_prot(v));
+-				um_mark_done(&pmd_val(*pmd));
+-			}
+-		} else if (!pmd_present(*pmd)) {
+-			if (pmd_needsync(*pmd)) {
++		} else if (!pmd_present(__pmd(v))) {
++			if ((v & _PAGE_NEEDSYNC) && um_mark_done(&pmd_val(*pmd), v))
+ 				um_run_add(&r, addr, next - addr, 0, -1);
+-				um_mark_done(&pmd_val(*pmd));
+-			}
+ 		} else {
+-			um_sync_ptes(pmd, addr, next, &r);
++			um_sync_ptes(__pmd(v), addr, next, &r);
+ 		}
+ 	}
+ 	um_run_flush(&r);
+@@ -430,6 +428,22 @@ void flush_tlb_mm(struct mm_struct *mm)
+ 	um_tlb_flush_now(mm);
+ }
+ 
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++/*
++ * A huge page is taken out (zap_huge_pmd()), under the lock of its entry. Unmap it at the host before that lock goes: the caller
++ * flushes later, and a fault of another thread may put a page table there first. That has no mark, and its empty entries
++ * have none, so the flush would find nothing to do and the 2 MiB would stay mapped.
++ */
++pmd_t pmdp_huge_get_and_clear_full(struct vm_area_struct *vma, unsigned long address, pmd_t *pmdp, int full)
++{
++	pmd_t pmd = pmdp_huge_get_and_clear(vma->vm_mm, address, pmdp);
++
++	if (!full)
++		flush_tlb_range(vma, address, address + HPAGE_PMD_SIZE);
++	return pmd;
++}
++#endif
++
+ void flush_tlb_all(void)
+ {
+ 	if (current->mm)
+@@ -453,7 +467,10 @@ bool um_vma_is_host(struct vm_area_struct *vma)
+ 	return vma_is_anonymous(vma) && !vma->vm_mm->context.guest_mem && !(vma->vm_flags & (VM_SHARED | VM_PFNMAP | VM_MIXEDMAP | VM_IO));
+ }
+ 
+-/* Walk the page table entries that exist in [start, end): each gets (v & ~clear) | set if it is present, v & ~hole if not */
++/*
++ * Walk the page table entries that exist in [start, end). One with contents gets "set" too. An empty one loses _PAGE_HOLE, and
++ * its mark unless "set" has it: another CPU may have cleared the entry just now, and its flush needs the mark to unmap the page.
++ */
+ static bool um_walk_ptes(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long set)
+ {
+ 	unsigned long addr, next, flags;
+@@ -464,7 +481,7 @@ static bool um_walk_ptes(struct mm_struct *mm, unsigned long start, unsigned lon
+ 		pgd_t *pgd = pgd_offset(mm, addr);
+ 		p4d_t *p4d = p4d_offset(pgd, addr);
+ 		pud_t *pud;
+-		pmd_t *pmd;
++		pmd_t pmd;
+ 		pte_t *pte;
+ 
+ 		next = pgd_addr_end(addr, end);
+@@ -474,11 +491,11 @@ static bool um_walk_ptes(struct mm_struct *mm, unsigned long start, unsigned lon
+ 		next = pud_addr_end(addr, end);
+ 		if (!pud_present(*pud))
+ 			continue;
+-		pmd = pmd_offset(pud, addr);
++		pmd = pmdp_get_lockless(pmd_offset(pud, addr));
+ 		next = pmd_addr_end(addr, end);
+-		if (!pmd_present(*pmd) || (pmd_val(*pmd) & _PAGE_PSE))
++		if (!pmd_present(pmd) || (pmd_val(pmd) & _PAGE_PSE))
+ 			continue;
+-		pte = pte_offset_kernel(pmd, addr);
++		pte = pte_offset_kernel(&pmd, addr);
+ 		for (; addr < next; addr += PAGE_SIZE, pte++) {
+ 			unsigned long v = READ_ONCE(pte->pte), new;
+ 
+@@ -488,7 +505,7 @@ static bool um_walk_ptes(struct mm_struct *mm, unsigned long start, unsigned lon
+ 				if (v & ~(_PAGE_HOLE | _PAGE_NEEDSYNC))
+ 					new = v | set;
+ 				else
+-					new = 0;
++					new = v & set;
+ 				any |= new & _PAGE_NEEDSYNC;
+ 			} while (!try_cmpxchg(&pte->pte, &v, new));
+ 		}

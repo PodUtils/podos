@@ -8522,9 +8522,15 @@ process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 61093
 1. Writeback takes a page from a program that ends at the same time.
    `um_tlb_flush_now()` entered its host process with no reference, after the
    last user had left. The process ended by itself, with exit code 0.
-2. The block of its thread went to the next process. The guest CPU still
-   pointed to it, and the watchdog looked at the pid of the new owner.
-
+2. The block of its thread went to the next process, and the guest CPU still
+   pointed to it. Shown by a memory dump of a guest that stood still on the
+   released kernel: the thread and the process of the block do not exist, the
+   block says `go 0, running 0`, and `um_vcpus[1].lost` points to it. So the
+   watchdog had seen the loss, but it acted only on a block with `go` or
+   `running` set. While the new owner of the block runs, the guest ends with
+   the message, and names that new process. When the new owner is parked, the
+   guest stands still: the lost CPU holds a page table lock, and RCU reports
+   stalls.
 3. A second way to lose a guest CPU needs no foreign CPU: a thread gives up
    its host process before it wakes who waits for its guest CPU, a second
    thread comes in between, leaves last and ends the process. With both
@@ -8532,8 +8538,8 @@ process 610933 ended with guest CPU 2 on it: si_code 1 status 0 retired by 61093
    the fix 362 s with 5,626 such holds lost nothing.
 
 With a delay of 300 us between the look and the entry, 3 of 3 guests of the
-old code lost a CPU and stood still. Not shown yet: the line `the guest ends`
-from this chain.
+old code lost a CPU and stood still. The released kernel ended 3 times
+in 63 minutes of the full load on one host, and stood still once in a later run.
 
 ## Approach
 
@@ -8647,4 +8653,318 @@ guard said `grown` for a moment, so programs waited. The code did not change.
 
 ```sh
 kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample
+```
+
+# T-122: uml-inproc: the host ends a process of the guest with SIGSEGV
+
+**Source:** The first candidate of T-120 on a machine under a CPU limit, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A kernel with the cure of T-120 ended 2 times in 12 minutes of the full load on
+a host with a CPU limit (82 to 94 % of the periods throttled) and AVX-512:
+`host process N was ended by signal 11 ... while it ran guest CPU 3 in the
+kernel: the guest ends`. The process lived for less than 0.2 s. No handler ran.
+
+## Premise
+
+The signal stack of a thread was full. The kicks (SIGUSR1, SIGUSR2) had
+`SA_NODEFER`, so they nest without a limit, and the host puts one frame on the
+other before a handler runs its first instruction. A frame has 3.1 KB with
+AVX-512. When the next one does not fit, the host ends the process with
+SIGSEGV. Measured on a host of that kind, 5 guest CPUs with 1.5 host CPUs:
+
+| signal stack | old kicks | with the cure |
+| --- | --- | --- |
+| 24 KB | ended by signal 11 in 2 of 6 runs, after 3 and 189 s; up to 21,568 bytes in use | 6,144 bytes in use in two of 10 min |
+| 14 KB (test build) | ended by signal 11 in 2 of 2 runs, after 176 and 9 s | no end in 2 runs of 10 min, 6,144 bytes in use |
+
+Both times the reaper showed seven frames on the stack of 24 KB, each nested in
+the one before: six of SIGUSR2, one of SIGUSR1, and 3 KB left. The process
+was 0.3 s old, had one or two threads and ran a guest CPU in the kernel, as in
+the two events above.
+
+A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
+
+## Approach
+
+1. A kick holds up the other kicks until its handler is done.
+2. Nothing blocks SIGSEGV, SIGBUS, SIGSYS, SIGTRAP, SIGILL and SIGFPE.
+3. `um_claim()` sends one signal for one request, not one each 2,000 spins. A
+   handler that finds no room for one more frame says so and ends the guest.
+4. The reaper shows the signal stacks, the age and the last step of a process
+   that such a signal has ended.
+5. Left: a host with AMX, whose frames can have 11 KB (`AT_MINSIGSTKSZ`).
+
+## Prove
+
+```sh
+grep 'signal stack' /proc/inproc   # in the guest, under a CPU limit: two frames at most
+```
+
+# T-127: uml-inproc: a program that reads, copies or cuts its own code meets the jumps
+
+**Source:** `PodUtils/podnet#1029`, and the review of patch `0114`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The kernel rewrites `syscall` instructions in its copy of a program. Up to
+`vm-20261218-b1258e1` it also overwrote the bytes after them, and programs
+crashed. Patch `0114` does not do that any more, and `textpatch` checks it.
+These limits stay, on the released kernel too:
+
+1. A program that reads its own text in memory finds a jump in place of one
+   instruction before a hot `syscall`: a check sum over its own code differs.
+2. A program that copies such a function to other memory and runs it there
+   jumps to a wrong address: the jump is relative.
+3. A shared library or PIE that unmaps the end of its own text, and then makes
+   a system call, ends with SIGSEGV: the stubs lie in the last page. The guest
+   goes on.
+4. `rt_sigreturn` keeps its trap (about 2 us for each signal), because
+   unwinders compare the 9 bytes of that call.
+5. A process that made the last page of a text writable, or put other memory
+   over a part of the text, or whose text a debugger wrote to in more than 16
+   pages, stops new stubs in that text for all processes. Sites that are not
+   rewritten yet keep their trap. No program gets a wrong result.
+6. The proof that an instruction begins at an address looks at the bytes before
+   it. 15 bytes or more of data right before a function, whose first bytes
+   decode in another step, could defeat it. No such program is known.
+7. The second copy of a text (patch `0118`) is memory of the host that no cgroup
+   of the guest is charged for, as the first copy.
+8. DynamoRIO, Pin and other tools with a dynamic loader that translate a program
+   see the jumps. They were not run.
+
+## Premise
+
+Shown for 3: a case that maps the file, unmaps all but the first page and
+calls the site gives signal 11 for ET_DYN and the right result for ET_EXEC,
+the same on the released kernel. 1, 2 and 8 follow from the design and were
+not run. No program that does 1, 2 or 3 is known.
+
+## Approach
+
+1. A switch for one program, for example a `prctl()` before `exec`, that gives
+   its mappings the unchanged text (`VM_UMFILE` of patch `0118`).
+2. For 3: give the rest of the text its own pages when a part is unmapped.
+3. For 4: look for a way that leaves the 9 bytes as they are.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # textpatch has a case for each point
+```
+
+# T-128: uml-inproc: a mapping that only reads a program shows changed bytes
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A private mapping of a program that had run in the guest, and a shared mapping
+of a file that is open to read only, showed the jumps of patch `0114`. A tool
+that reads through `mmap()` stored them: `git hash-object -w` of a used
+busybox made an object with other contents than the file.
+
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
+## Approach
+
+Patch `0118`: only a mapping that runs the program sees the changed bytes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, case `views`: red on `vm-20261218-b1258e1`, green with the patch.
+Cases `dontneed` and `emulator`: red on the first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0118`. The full boot check passes, and `git hash-object -w` of a used
+busybox gives the object of the file.
+
+# T-129: uml-inproc: one single step of a debugger ends the machine
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+`PTRACE_SINGLESTEP` through a rewritten system call entered the kernel with the
+trap flag set: `Kernel panic - not syncing: a fault in the kernel at
+um_entry_start`. Each user of a guest can trace an own child, so each user
+could end the machine. A breakpoint behind a rewritten call broke the program.
+
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
+## Approach
+
+Patch `0119`: a step runs the copy of the instruction and ends in the program. A
+trap flag in the kernel is dropped. A debugger reads the bytes of the file, and
+its write puts the rewritten sites of that page back for this process.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, cases `step` and `debugger`: red on `vm-20261218-b1258e1` (`step`
+ends the guest), green with the patch. Case `nesting`: ends the guest with the
+first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0119`. The full boot check passes.
+
+# T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
+
+**Source:** Kernel logs of hosted machines, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The guest kernel writes `BUG: Bad rss-counter state ... type:MM_FILEPAGES
+val:N` (N from 1 to 15) at the end of programs, and `BUG: Bad page cache in
+process rm` when a file is deleted. One machine had 15 of the first line with
+a sum of 176, and 176 of the second. Each such page counts as mapped until the
+machine ends, and its memory does not come back.
+
+## Premise
+
+Shown with a program of 40 lines on `uml-inproc`: map 11 pages of a file with
+`MAP_SHARED`, grow the mapping to 40 pages with `mremap()` so that it moves,
+end, delete the file. Each run gives `val:9` and 9 lines for `rm`. A mapping
+that grows in place gives none.
+
+`copy_vma_and_data()` called `um_vma_map()` for the new part before
+`move_page_tables()`. For page cache this maps the first page of the part and
+the pages around it (fault-around, 64 KiB), also those below the part. The
+move then wrote over these entries. Both entries name the same page of the
+file, so the program reads the right contents.
+
+`uml` and `uml-smp` have no such call. The check `growmap` passes there on
+Linux 7.4.
+
+## Approach
+
+1. Patch `inproc/0121`: call `um_vma_map()` after the entries have moved.
+2. The check `growmap` in the boot check (`boot/filemap.c`).
+3. Open, found by reading: when `move_page_tables()` fails, generic code moves
+   the entries back, but nobody moves the private memory at the host back
+   (`um_vma_move()`). It needs a failed allocation of a page table.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
+```
+
+# T-168: uml-inproc: a huge page stays mapped at the host after it was freed
+
+**Source:** The search for the cause of T-167, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program with a shared mapping of memory in huge pages (memfd, shared
+anonymous memory, a file after `MADV_COLLAPSE`) can see memory of somebody
+else through the mapping, and write to it.
+
+## Premise
+
+Shown: threads read a mapping of a memfd, others punch a hole of 2 MiB, write
+it again and compare. The released kernel on 4 CPUs had a stale mapping in 14
+of 2364 rounds. With no huge pages in shared memory (`shmem_enabled` at
+`deny`) it had none in 681 rounds. A file on ext4 with `MADV_COLLAPSE` had 1
+in 1048 rounds.
+
+`um_tlb_sync()` read the PMD and took `_PAGE_NEEDSYNC` out of the entry later,
+with no comparison and with host calls between the two. The mark of another
+CPU that had taken the page away meanwhile was lost, and its flush unmapped
+nothing.
+
+## Approach
+
+1. Patch `inproc/0122`: take the mark out of the value that was read only
+   (compare and exchange), and before the host call.
+2. The same patch closes four gaps of the same class that were found by
+   reading. No test shows them.
+3. The check `hugezap` in the boot check (`boot/filemap.c`).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hugezap: freed memory was still mapped in 0
+```
+
+# T-169: uml-smp: a page table can hide a huge page that is not unmapped yet
+
+**Source:** The review of the sync for T-168, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml-smp` can leave 2 MiB of freed private memory mapped in the stub.
+
+## Premise
+
+By reading only, not shown. `zap_huge_pmd()` clears the PMD, which sets
+`_PAGE_NEEDSYNC`, drops the lock, and the flush comes later. A fault of another
+thread can put a page table into the PMD between the two. `pmd_populate()`
+writes no mark, and the empty entries of the new table have none. The sync
+then finds nothing to unmap. The fault must take a small page where a huge one
+was, for example when no huge page is free.
+
+A test that switches `transparent_hugepage/enabled` between `always` and
+`never` made 84 rounds in 30 s on Linux 7.4 and saw nothing. That is too few
+to say anything.
+
+## Approach
+
+1. Make the window longer in a test kernel, and show the fault.
+2. Unmap under the lock of the PMD (`pmdp_huge_get_and_clear_full()`), as
+   patch `inproc/0122` does, or let `pmd_populate()` keep the mark.
+
+## Prove
+
+```sh
+# red with a delay after the unlock in zap_huge_pmd(), green with the fix
 ```
