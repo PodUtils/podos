@@ -245,35 +245,39 @@ static void files(int n, int kb, double secs)
 	printf("guard: files: %d rounds of %d\n", round, n);
 }
 
-// Of all that is free, "keep" MiB stay: that fits each time, also while free memory is on its way to the host (T-098). That is
-// 2 s after a large free, up to 128 MiB at a time, while more than that are free. So most is taken before, the rest just then.
-static void refill(int n, long keep)
+// A file in a tmpfs takes all that is free but "keep" MiB. Then its last 110 MiB go and come again, n times: they fit each time,
+// also while free memory is on its way to the host (T-098). That is 2 s after a large free, up to 128 MiB at a time.
+static int refill_to(int fd, long mb)
 {
 	static char buf[1 << 20];
-	int fd, bad = 0, st;
+	int st;
+	pid_t p = fork();	// the OOM killer ends it, and the next round goes on
+
+	for (; !p && mb > 0; mb--)
+		if (write(fd, buf, sizeof(buf)) != sizeof(buf))
+			_exit(1);
+	if (!p)
+		_exit(0);
+	waitpid(p, &st, 0);
+	return st != 0;
+}
+
+static void refill(int n, long keep)
+{
+	struct sysinfo si;
+	int fd, bad;
+	off_t end;
 
 	mkdir("/fill", 0755);
-	if (mount("fill", "/fill", "tmpfs", 0, "size=100%") || (fd = open("/fill/f", O_RDWR | O_CREAT, 0600)) < 0)
+	if (mount("fill", "/fill", "tmpfs", 0, "size=100%") || (fd = open("/fill/f", O_RDWR | O_CREAT, 0600)) < 0 || sysinfo(&si))
 		return (void)printf("guard: refill: no tmpfs\n");
+	bad = refill_to(fd, (long)(si.freeram >> 20) - keep);
+	end = lseek(fd, 0, SEEK_CUR);
 	for (int i = 0; i < n; i++) {
-		double t = now() + 1.95 + i % 10 * 0.01;
-		pid_t p = fork();
-
-		for (int part = 0; !p && part < 2; part++) {
-			struct sysinfo si;
-
-			nap(part ? t - now() : 0);
-			sysinfo(&si);
-			for (long mb = (long)(si.freeram >> 20) - (part ? keep : 160 + i % 4 * 5); mb > 0; mb--)
-				if (write(fd, buf, sizeof(buf)) != sizeof(buf))
-					_exit(1);
-		}
-		if (!p)
-			_exit(0);
-		waitpid(p, &st, 0);
-		bad += st != 0;
-		if (ftruncate(fd, 0) || lseek(fd, 0, SEEK_SET))
+		if (ftruncate(fd, end - (110 << 20)) || lseek(fd, 0, SEEK_END) < 0)
 			bad++;
+		nap(1.9 + i % 10 * 0.02);
+		bad += refill_to(fd, 110);
 	}
 	printf("guard: refill: %d of %d rounds had no memory\n", bad, n);
 }

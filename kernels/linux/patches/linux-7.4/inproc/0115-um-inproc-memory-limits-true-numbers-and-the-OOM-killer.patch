@@ -11,19 +11,20 @@ has grown is ended. What programs take is seen also while it goes to the swap
 of the cgroup. The file memory beside the others of the umid tells the host
 how it is.
 
-Free pages on their way to the host are off the free lists. They count as
-free, and the OOM killer of Linux waits until they are back.
+Memory can be free and not in the free lists: in the lists of the other CPUs,
+or on its way to the host. The guard counts it as free, and the OOM killer of
+Linux takes it back before it ends a program.
 ---
- arch/um/inproc/memory.c | 2033 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2077 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
  mm/page_reporting.c | 22 +
- 2 files changed, 2055 insertions(+)
+ 2 files changed, 2099 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f44e2d2a0
+index 0000000000000000000000000000000000000000..6bf9b622ffe00ff8f0a89e03719fe695f061b4bf
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2033 @@
+@@ -0,0 +1,2077 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -50,6 +51,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +#include <linux/proc_fs.h>
 +#include <linux/sched.h>
 +#include <linux/seq_file.h>
++#include <linux/sort.h>
 +#include <linux/seqlock.h>
 +#include <linux/sched/mm.h>
 +#include <linux/sched/signal.h>
@@ -60,6 +62,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +#include <os.h>
 +#include "hostcall.h"
 +#include "../../../mm/internal.h"
++#include "../../../mm/page_alloc.h"
 +
 +#undef MODULE_PARAM_PREFIX
 +#define MODULE_PARAM_PREFIX "um."
@@ -346,7 +349,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 + * for the guard below. The quick look adds up what each process has (statm). Pages that a fork has left shared are in there
 + * once for each of them: a database that saves itself in a child, a server with workers. So that sum is an upper bound. The
 + * exact look asks for the share of each that has forked or was forked since its exec (smaps_rollup), for which the host walks
-+ * its page tables, some 50 ms for a GiB: of all large ones, up to 64, and of up to 256 of the small ones. The
++ * its page tables, some 50 ms for a GiB: of as many as fit into 50 ms for the large ones and 50 ms for the small ones. The
 + * others share nothing, which is the usual case of a program that takes all memory. What has come since the last exact look
 + * counts in full. Nothing is taken from anybody without an exact look.
 + */
@@ -358,10 +361,23 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +extern unsigned long um_nr_holes;
 +extern bool um_reporting;
 +
-+/* Free in the guest. What is on its way to the host is off the free lists, up to 128 MiB, and nobody uses it: it is free too */
++/* Free pages in the lists of the guest CPUs: up to an eighth of all memory, and no other CPU gets them (pcp->high_max of Linux) */
++static unsigned long um_pcp_pages(void)
++{
++	unsigned long pages = 0;
++	struct zone *zone;
++	int cpu;
++
++	for_each_populated_zone(zone)
++		for_each_online_cpu(cpu)
++			pages += READ_ONCE(per_cpu_ptr(zone->per_cpu_pageset, cpu)->count);
++	return pages;
++}
++
++/* Free in the guest, also what is on its way to the host, up to 128 MiB: both are not in the lists, and nobody uses them */
 +static unsigned long um_free_pages(void)
 +{
-+	return global_zone_page_state(NR_FREE_PAGES) + READ_ONCE(page_reporting_out);
++	return global_zone_page_state(NR_FREE_PAGES) + READ_ONCE(page_reporting_out) + um_pcp_pages();
 +}
 +
 +#define UM_LOOK_MAX	16384
@@ -447,20 +463,17 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +/*
 + * How many are asked goes by what it costs. The host walks all that a process has mapped, the memory of the guest too: 0.1 ms each in a
 + * guest that has just started, 10 and more after hours of work, and 256 of them took 3.4 s, in which the guard did not see that somebody
-+ * outside wanted the memory. So each part is to take 50 ms: after one that took longer half as many are asked the next time, after one
-+ * that took less than a quarter of it twice as many. The fewer are among the more: those with the smallest keys.
++ * outside wanted the memory. So each part, the small ones and the large ones, ends after 50 ms, but not before a few are asked.
++ *
++ * When some were not asked the sum has an error, and so has the mark. With 8 of a hundred children that came and went, half of which
++ * had written to what they shared, it was larger than a quarter of the reserve: nobody grew, and the guard ended up to four of them
++ * (sample of check-guard.sh). So the error is reckoned from how far those that were asked are from what their quick numbers say, and
++ * growth has to be larger than that: um_growth_is_sure().
 + */
 +#define UM_EXACT_BUDGET	(50 * NSEC_PER_MSEC)
-+static const int um_ask_least[2] = { 16, 4 }, um_ask_limit[2] = { 256, 64 };	/* small ones, large ones */
-+static int um_ask_most[2] = { 32, 8 };
-+/*
-+ * Another number is another error: a mark made with 256 does not go with a sum from 32. So while the host is short as many are asked
-+ * as for the mark; what um_ask_most has become meanwhile counts for the next mark. And where the
-+ * numbers are not the same after all, growth has to show in the quick sum too before somebody is blamed for it, or in the part whose
-+ * number is the same.
-+ */
-+static int um_ask_short[2] = { 32, 8 };
-+static int um_asked_now[2], um_asked_last[2], um_asked_mark[2];	/* this time; for the sum that counts; for the mark. 0: all of them */
++#define UM_ASK_MOST	1024
++static const int um_ask_least[2] = { 16, 4 };	/* small ones, large ones */
++static unsigned long um_error[2], um_error_last[2], um_error_mark[2];	/* pages, one sigma: this time; of the sum that counts; of the mark */
 +static unsigned long um_quick_sum, um_mark_quick;	/* by the last count; and as the mark was made */
 +static unsigned long um_part_last[2], um_part_mark[2];	/* what that look found for the small and for the large ones; and the mark's */
 +static unsigned long um_exact_from;	/* what the host had as the exact look began */
@@ -499,9 +512,9 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +
 +/*
 + * The share of the large or the small ones: as it is for those that are asked, and the others by them. Asked are always the same
-+ * ones, those with the smallest hash of their pid: a mark and the sums that are held against it have the same error then, and it falls
-+ * out. With every n-th of the list one program that ended moved the sample to others, and a crowd of unequal ones that did not
-+ * grow went up and down by a fifth. Now one is replaced, and only when it was one of them that ended, or who comes is to be one.
++ * ones, those with the smallest hash of their pid: a mark and the sums that are held against it have nearly the same error then. With
++ * every n-th of the list one program that ended moved the sample to others, and a crowd of unequal ones that did not grow went up and
++ * down by a fifth. Now one is replaced, and only when it was one of them that ended, or who comes is to be one.
 + *
 + * The children of one program share the same amount, whatever they have of their own: so that much less for each of the others. Are
 + * there several such families, the same proportion is nearer. What explains better those that were asked is taken for the rest.
@@ -509,13 +522,21 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 + * After each one that took long it looks at the host, so the guard is blind for one program at most however long it takes, and it is broken
 + * off when there are things to do that do not wait for the number.
 + */
-+static unsigned long um_exact_part(int nr, bool large, bool is_short)
++struct um_ask { u32 key, quick, exact; int i; };
++
++static int um_ask_order(const void *a, const void *b)
 +{
-+	static struct { u32 key, quick, exact; int i; } ask[256];	/* the guard's thread alone */
++	return cmp_int(((const struct um_ask *)a)->key, ((const struct um_ask *)b)->key);
++}
++
++static unsigned long um_exact_part(int nr, bool large)
++{
++	static struct um_ask ask[UM_ASK_MOST];	/* the guard's thread alone */
 +	bool broken = false;
 +	u64 start = ktime_get_ns(), t = start, last_t;
 +	unsigned long all = 0, alone = 0, quick = 0, exact = 0, shared, by_part = 0, by_amount = 0, v;
-+	int i, k, n = 0, asked = 0, forked = 0, most = is_short ? um_ask_short[large] : um_ask_most[large], last = 0;	/* last: the one in the table with the largest key, once it is full */
++	u64 off = 0;
++	int i, k, n = 0, asked = 0, forked = 0, last = 0;	/* last: the one in the table with the largest key, once it is full */
 +
 +	for (i = 0; i < nr; i++) {
 +		u32 key;
@@ -529,7 +550,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +		all += um_looks[i].pages;
 +		forked++;
 +		key = hash_32(um_looks[i].pid, 32);
-+		if (n < most) {
++		if (n < UM_ASK_MOST) {
 +			k = n++;
 +		} else if (key < ask[last].key) {
 +			k = last;
@@ -538,12 +559,13 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +		}
 +		ask[k].key = key;
 +		ask[k].i = i;
-+		if (n == most)
++		if (n == UM_ASK_MOST)
 +			for (last = 0, k = 1; k < n; k++)
 +				if (ask[k].key > ask[last].key)
 +					last = k;
 +	}
-+	for (k = 0; k < n; k++) {
++	sort(ask, n, sizeof(*ask), um_ask_order, NULL);
++	for (k = 0; k < n && (k < um_ask_least[large] || t - start < UM_EXACT_BUDGET); k++) {
 +		struct um_look *l = &um_looks[ask[k].i];
 +
 +		last_t = t;
@@ -566,12 +588,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +		WRITE_ONCE(um_memory_beat, jiffies);
 +		cond_resched();
 +	}
-+	t -= start;
-+	um_asked_now[large] = forked > most ? most : 0;
-+	if (t > UM_EXACT_BUDGET)
-+		um_ask_most[large] = max(most / 2, um_ask_least[large]);
-+	else if (t < UM_EXACT_BUDGET / 4 && forked > most && !broken && !is_short)
-+		um_ask_most[large] = min(most * 2, um_ask_limit[large]);
++	um_error[large] = 0;
 +	if (!quick || broken)
 +		return alone + all;
 +	shared = (quick - exact) / asked;
@@ -579,7 +596,17 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +		by_part += abs_diff(mult_frac((unsigned long)ask[k].quick, exact, quick), (unsigned long)ask[k].exact);
 +		by_amount += abs_diff((unsigned long)ask[k].quick - ask[k].exact, shared);
 +	}
-+	if (by_amount < by_part)
++	by_part = by_amount < by_part ? 0 : 1;		/* which of the two it is */
++	if (asked < forked) {
++		for (k = 0; k < asked; k++) {
++			long d = by_part ? mult_frac((unsigned long)ask[k].quick, exact, quick) : ask[k].quick - min((unsigned long)ask[k].quick, shared);
++
++			d -= ask[k].exact;
++			off += (u64)(d * d);
++		}
++		um_error[large] = asked > 1 ? int_sqrt64(div64_u64(off, (u64)asked * (asked - 1))) * int_sqrt64((u64)forked * (forked - asked)) : all;
++	}
++	if (!by_part)
 +		return alone + max(exact, all - min(all, forked * shared));
 +	return alone + mult_frac(all, exact, quick);
 +}
@@ -706,10 +733,8 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +	WRITE_ONCE(um_mark, certain ? sum + limited : min(um_mark, quick + limited));
 +	um_mark_quick = certain ? quick + limited : min(um_mark_quick, quick + limited);
 +	if (certain) {
-+		memcpy(um_asked_mark, um_asked_last, sizeof(um_asked_mark));
++		memcpy(um_error_mark, um_error_last, sizeof(um_error_mark));
 +		memcpy(um_part_mark, um_part_last, sizeof(um_part_mark));
-+		for (i = 0; i < 2; i++)
-+			um_ask_short[i] = um_asked_last[i] ?: um_ask_most[i];
 +	}
 +	for (i = 0; i < nr; i++) {
 +		struct mm_struct *mm = um_looks[i].mm;
@@ -797,9 +822,9 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +
 +		um_exact_broken = false;
 +		um_exact_from = avail;
-+		part[1] = um_exact_part(nr, true, avail < low);
++		part[1] = um_exact_part(nr, true);
 +		if (!um_exact_broken)
-+			part[0] = um_exact_part(nr, false, avail < low);
++			part[0] = um_exact_part(nr, false);
 +		if (um_exact_broken) {
 +			/*
 +			 * The quick sum has the shared memory once for each: seven times the truth for a server with six workers. But more
@@ -824,7 +849,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +		um_exact_seen = ktime_get_ns();
 +		um_exact_cost = um_exact_seen - now;
 +		atomic_long_sub(forked, &um_forked_pages);
-+		memcpy(um_asked_last, um_asked_now, sizeof(um_asked_last));
++		memcpy(um_error_last, um_error, sizeof(um_error_last));
 +		certain = true;
 +	}
 +counted:
@@ -1211,19 +1236,27 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +}
 +
 +/*
-+ * Linux ends a program when nothing is free and nothing can be reclaimed. But free pieces on their way to the host come back as soon as
-+ * their holes are made: a full guest ended a program, with 137 MiB in no list (T-098 of podos). So the OOM killer waits for them, and
-+ * the allocation is tried again. When memory is really short none are on their way: page_reporting_process_zone() leaves the low
-+ * watermark and what it takes at a time. 5 s: who makes the holes may wait for a CPU of the host.
++ * Linux ends a program when the free lists are empty and nothing can be reclaimed. But memory can be free and not in them (T-098 of podos):
++ *  - in the lists of the other CPUs. Linux empties them when reclaim gives something, not when it gives nothing: a guest of 1 GiB that
++ *    was full of tmpfs files ended a program with 54 MiB there;
++ *  - on its way to the host, until the holes are made: 137 MiB in another case.
++ * So both come back first, and the allocation is tried again. Not without end: it takes another MiB in the lists of the CPUs, and when
++ * memory is really short nothing goes to the host (page_reporting_process_zone()). 5 s: who makes the holes may wait for a CPU of the host.
 + */
 +static unsigned long um_nr_oom_waits;
 +
 +static int um_oom_wait(struct notifier_block *nb, unsigned long unused, void *freed)
 +{
-+	unsigned long out = READ_ONCE(page_reporting_out), back = READ_ONCE(page_reporting_back), end = jiffies + 5 * HZ;
++	unsigned long pcp = um_pcp_pages(), out = READ_ONCE(page_reporting_out), back = READ_ONCE(page_reporting_back), end = jiffies + 5 * HZ;
 +
 +	if (um_oom_asks)
 +		return NOTIFY_OK;	/* the guard has counted them as free */
++	if (pcp >= SZ_1M >> PAGE_SHIFT) {
++		drain_all_pages(NULL);
++		*(unsigned long *)freed += pcp;
++		um_nr_oom_waits++;
++		return NOTIFY_OK;
++	}
 +	while (READ_ONCE(page_reporting_out) && READ_ONCE(page_reporting_back) == back && time_before(jiffies, end))
 +		schedule_timeout_uninterruptible(1);
 +	/* they are back, or came back after the allocator had looked last */
@@ -1710,13 +1743,24 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +	return div64_s64((s64)sum * window, window + dt) + div64_s64((s64)more * window, max(dt, window));
 +}
 +
-+/* The sum is above the mark: is it more than another number of programs asked? See um_ask_short */
-+static bool um_growth_is_sure(unsigned long least)
++/*
++ * The sum is above the mark: is it more than the error of the two? Four sigma: it is asked again and again while the host is short. Or the
++ * quick sum shows it, which has no such error, but does not show what a child writes to the memory that it shares.
++ */
++static bool um_growth_is_sure(unsigned long growth, unsigned long least)
 +{
-+	bool same[2] = { um_asked_last[0] == um_asked_mark[0], um_asked_last[1] == um_asked_mark[1] };
++	u64 all = 0, part;
++	int i;
 +
-+	return (same[0] && same[1]) || um_quick_sum > um_mark_quick + least ||
-+	       (same[0] && um_part_last[0] > um_part_mark[0] + least) || (same[1] && um_part_last[1] > um_part_mark[1] + least);
++	if (um_quick_sum > um_mark_quick + least)
++		return true;
++	for (i = 0; i < 2; i++) {
++		part = (u64)um_error_last[i] * um_error_last[i] + (u64)um_error_mark[i] * um_error_mark[i];
++		all += part;
++		if (um_part_last[i] > um_part_mark[i] + least + 4 * int_sqrt64(part))
++			return true;
++	}
++	return growth > least + 4 * int_sqrt64(all);
 +}
 +
 +static int um_memory_thread(void *unused)
@@ -1800,7 +1844,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +			/* what the programs take until the count is done, with an exact look if one may come: that can be a second and more */
 +			bool exact = um_exact_due(um_host_avail, low, now);
 +			/* the last one was of a smaller crowd, if this one has just come: 1 ms for each, as it was in a storm (0.1 in peace) */
-+			u64 blind = exact ? min_t(u64, max_t(u64, um_exact_cost, min(um_small_forked, um_ask_most[0]) * NSEC_PER_MSEC), UM_EXACT_BLIND) : 0;
++			u64 blind = exact ? min_t(u64, max_t(u64, um_exact_cost, min(um_small_forked * NSEC_PER_MSEC, UM_EXACT_BUDGET)), UM_EXACT_BLIND) : 0;
 +			unsigned long soon = div64_u64((u64)speed * (um_private_cost + blind + 2 * TICK_NSEC), NSEC_PER_SEC);
 +
 +			if (soon > total / 512 && (used + soon > limit || um_host_hard < low + soon))
@@ -1845,7 +1889,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +				least = low / 16;
 +			if (last && !um_marked)
 +				growth = progs;
-+			grew = um_host_hard + low / 16 < low && growth > least && (last || guest > UM_FLOOR) && (!um_marked || um_growth_is_sure(least));
++			grew = um_host_hard + low / 16 < low && growth > least && (last || guest > UM_FLOOR) && (!um_marked || um_growth_is_sure(growth, least));
 +		}
 +		um_max_total = max(um_max_total, used);
 +		over = used - min(used, limit);
@@ -2013,8 +2057,9 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +	seq_printf(m, "private memory of programs: %lu MiB, looked up in %llu us; largest total %lu of %lu MiB\n",
 +		   um_private_pages() >> (20 - PAGE_SHIFT), um_private_cost / 1000, um_max_total >> (20 - PAGE_SHIFT),
 +		   totalram_pages() >> (20 - PAGE_SHIFT));
-+	seq_printf(m, "shared after forks: the last exact look found %lu of %lu MiB, in %llu us\n",
-+		   um_exact_sum >> (20 - PAGE_SHIFT), um_exact_quick >> (20 - PAGE_SHIFT), um_exact_cost / 1000);
++	seq_printf(m, "shared after forks: the last exact look found %lu of %lu MiB, in %llu us, with an error of %lu MiB; that of the mark is %lu MiB\n",
++		   um_exact_sum >> (20 - PAGE_SHIFT), um_exact_quick >> (20 - PAGE_SHIFT), um_exact_cost / 1000,
++		   (um_error_last[0] + um_error_last[1]) >> (20 - PAGE_SHIFT), (um_error_mark[0] + um_error_mark[1]) >> (20 - PAGE_SHIFT));
 +	seq_printf(m, "copies of program files: %lu MiB\n", atomic_long_read(&um_image_pages) >> (20 - PAGE_SHIFT));
 +	seq_printf(m, "the host holds %lu MiB of guest pages, %lu MiB of them free here, a hole costs it %lu us; it is short below %lu MiB\n", um_held() >> (20 - PAGE_SHIFT),
 +		   (um_held() - min(um_held(), totalram_pages() - um_free_pages())) >> (20 - PAGE_SHIFT),
@@ -2029,7 +2074,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 +	seq_printf(m, "cold page cache goes back below %lu MiB on the host: %lu times, %lu MiB, %lu times it was read again soon; the first process dropped what it had mapped %lu times\n",
 +		   um_host_soft() >> (20 - PAGE_SHIFT), um_nr_soft, um_soft_given >> (20 - PAGE_SHIFT), um_nr_circles, um_nr_trims);
 +	seq_printf(m, "reclaim calls over the round's time: %lu, the longest %lu ms\n", um_nr_cache_late, um_cache_most);
-+	seq_printf(m, "out of memory while free pieces were on their way to the host: %lu times\n", um_nr_oom_waits);
++	seq_printf(m, "out of memory while memory was free in the lists of the CPUs or on its way to the host: %lu times\n", um_nr_oom_waits);
 +	seq_printf(m, "soft: waits %ld s more for circles, the pause %lu s; %lu rounds with the host dry in less than %d s\n",
 +		   time_after(READ_ONCE(um_soft_held), jiffies) ? (long)(READ_ONCE(um_soft_held) - jiffies) / HZ : 0L, READ_ONCE(um_soft_pause_now) / HZ,
 +		   um_nr_soon, UM_SOFT_SOON);

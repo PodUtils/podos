@@ -1241,8 +1241,11 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
 * A guest that starts on a host without the reserve has 384 MiB for its
   services. What its programs take above that is growth.
 * When only others on the host take the memory, the guest gives what it can.
-* Free memory on its way to the host is free: it comes back in some milliseconds.
-  When the guest is full, the OOM killer of Linux waits for it, 5 s at most.
+* Memory can be free and in no free list: up to an eighth of `mem=` in the lists
+  of the guest CPUs, and up to 128 MiB on its way to the host. The guard counts
+  it as free. The OOM killer of Linux takes it back before it ends a program.
+* Of a crowd that forked, the guard reads the shares of as many as fit into 50 ms
+  and reckons the others. Growth must be larger than the error of that number.
 
 `/proc/inproc_memory` shows the numbers in the guest. For the host, the file
 `UML_DIR/UMID/memory` has one line of 128 characters:
