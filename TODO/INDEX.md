@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**115 entries: 21 open, 17 partial, 0 blocked, 77 done.**
+**123 entries: 26 open, 20 partial, 0 blocked, 77 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 0 | 7 | 0 | 31 | 38 |
-| P2 | 9 | 8 | 0 | 35 | 52 |
-| P3 | 12 | 2 | 0 | 11 | 25 |
-| All | 21 | 17 | 0 | 77 | 115 |
+| P1 | 1 | 8 | 0 | 31 | 40 |
+| P2 | 10 | 9 | 0 | 35 | 54 |
+| P3 | 15 | 3 | 0 | 11 | 29 |
+| All | 26 | 20 | 0 | 77 | 123 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -122,7 +122,7 @@ There is no `XL`: split larger work into two entries.
 | [T-080](core.md) | P3 | S | M2 | defect | done | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
 | [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
 | [T-082](core.md) | P3 | S | M2 | research | open | A pooled stub keeps the host mappings of the MM it served |
-| [T-083](core.md) | P3 | S | M2 | defect | open | userfaultfd is off in each kernel target but s390x |
+| [T-083](core.md) | P3 | S | M2 | defect | partial | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | partial | The gate builds the /init of the boot check for each architecture |
 | [T-085](core.md) | P1 | S | M3 | feature | partial | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
 | [T-086](core.md) | P1 | S | M1 | defect | done | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
@@ -136,7 +136,7 @@ There is no `XL`: split larger work into two entries.
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
-| [T-097](core.md) | P2 | S | M1 | defect | open | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
+| [T-097](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
 | [T-098](core.md) | P2 | M | M1 | defect | open | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | open | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
@@ -152,6 +152,14 @@ There is no `XL`: split larger work into two entries.
 | [T-111](core.md) | P1 | M | M1 | defect | done | An idle UML kernel loses the wake of a disk request or a packet |
 | [T-112](core.md) | P3 | M | M1 | defect | open | A guest signal handler that interrupts the host clock function and forks |
 | [T-113](core.md) | P1 | M | M1 | defect | done | A host SIGTERM or SIGINT can cost the last writes of a UML guest |
+| [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
+| [T-116](core.md) | P1 | L | M1 | defect | open | PVM: a guest can take the host down, and fixes of virt-pvm are missing |
+| [T-117](core.md) | P1 | S | M1 | defect | partial | tcg-riscv64: the first JITed BPF program panics the kernel |
+| [T-130](core.md) | P2 | M | M2 | defect | open | unkernel: a save is refused while a program is traced or its vfork parent waits |
+| [T-131](core.md) | P3 | L | M2 | feature | open | unkernel: a stored machine starts only with the same count of CPUs |
+| [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
+| [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
+| [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
 | [T-145](core.md) | P2 | M | M2 | feature | open | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |

@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 115 entries: 21 open, 17 partial, 0 blocked, 77 done.
+`TODO/INDEX.md` holds 123 entries: 26 open, 20 partial, 0 blocked, 77 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -119,6 +119,22 @@ each sibling issue addressed to podos, with its state.
 37. T-107 (P1, M2, partial): The image web: a stock systemd for a browser tab.
 38. T-108 (P1, M3, partial): The golden snapshot and the system checks of the
     image web in each release.
+39. T-115 (P3, M2): The LKL library is on Linux 6.18: its port to 7.4 hangs
+    before init.
+40. T-116 (P1, M1): PVM: a guest can take the host down, and fixes of virt-pvm
+    are missing.
+41. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
+    the kernel.
+42. T-130 (P2, M2): unkernel: a save is refused while a program is traced or
+    its vfork parent waits.
+43. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
+    of CPUs.
+44. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than
+    one CPU.
+45. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot
+    guest programs.
+46. T-134 (P2, M3): The feature layers of images/systems as files of a
+    release.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
