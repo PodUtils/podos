@@ -99,7 +99,7 @@ index a3fd424..eae1c6d 100644
  {
  }
 diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
-index 3a58099..1031e59 100644
+index 89b5fe6..670008f 100644
 --- a/arch/wasm/include/asm/processor.h
 +++ b/arch/wasm/include/asm/processor.h
 @@ -4,6 +4,9 @@
@@ -121,7 +121,7 @@ index 3a58099..1031e59 100644
  	/* The CPU whose host thread holds the task's wasm stack (process.c). */
  	int stack_cpu;
 diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
-index 7823562..5195e3e 100644
+index ab04c6e..06e0213 100644
 --- a/arch/wasm/kernel/park.c
 +++ b/arch/wasm/kernel/park.c
 @@ -29,7 +29,11 @@
@@ -145,7 +145,7 @@ index 7823562..5195e3e 100644
  #include <linux/seq_file.h>
  #include <linux/slab.h>
  #include <linux/swait.h>
-@@ -348,6 +353,56 @@ void kw_park_syscall(int (*fn)(void *), void *arg)
+@@ -349,6 +354,56 @@ void kw_park_syscall(int (*fn)(void *), void *arg)
  	kw_park_self(fn, arg);
  }
  
@@ -202,7 +202,7 @@ index 7823562..5195e3e 100644
  /*
   * __ret_from_fork() of a parked task: KW_PARK_RESUMING, or KW_PARK_PARKED
   * for one woken after a restore before kwparkd resumed everything (a timer,
-@@ -360,17 +415,9 @@ void __noreturn kw_park_resume(struct task_struct *prev)
+@@ -361,17 +416,9 @@ void __noreturn kw_park_resume(struct task_struct *prev)
  	struct thread_struct *th = &current->thread;
  	int (*fn)(void *);
  	void *arg;
@@ -221,7 +221,7 @@ index 7823562..5195e3e 100644
  
  	if (READ_ONCE(th->park_state) == KW_PARK_PARKED) {
  		/* kw_unpark() lets it go on here, or marks it to start afresh again. */
-@@ -463,7 +510,7 @@ static void kw_unpark_all(void)
+@@ -464,7 +511,7 @@ static void kw_unpark_all(void)
   * a second CLD_STOPPED. The group stays SIGNAL_STOP_STOPPED meanwhile, so
   * wait() and SIGCONT see a stopped process, and a SIGCONT that comes while
   * it is parked clears the pending stop. A traced task stops in ptrace_stop()
@@ -230,7 +230,7 @@ index 7823562..5195e3e 100644
   */
  static void kw_park_unstop(struct task_struct *t)
  {
-@@ -496,7 +543,8 @@ static int kw_park_kick(bool kthreads)
+@@ -497,7 +544,8 @@ static int kw_park_kick(bool kthreads)
  	for_each_process_thread(g, t) {
  		if (t == current || t->exit_state ||
  		    !!(t->flags & PF_KTHREAD) != kthreads ||
@@ -240,7 +240,7 @@ index 7823562..5195e3e 100644
  			continue;
  		if (kthreads) {
  			wake_up_state(t, TASK_INTERRUPTIBLE | TASK_NOLOAD);
-@@ -779,6 +827,10 @@ static int kw_park_count(void)
+@@ -780,6 +828,10 @@ static int kw_park_count(void)
  				users++;
  			continue;
  		}
@@ -251,7 +251,7 @@ index 7823562..5195e3e 100644
  		if (!bad++)
  			kw_park_record(t);
  	}
-@@ -1082,15 +1134,27 @@ void kw_park_idle(void)
+@@ -1083,15 +1135,27 @@ void kw_park_idle(void)
   * the old host's. kw_unpark() marks them to start afresh; one woken before
   * that (a timer, a work item) must not resume a stack that is gone, so it
   * starts afresh too and waits for the resume there (kw_park_resume()).
@@ -426,7 +426,7 @@ index b60f46a..dd2e60a 100644
  static void do_user_trap(struct pt_regs *regs, int signo, int code,
  			 unsigned long addr)
 diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
-index 294a4c1..16da664 100644
+index dc108ab..957979e 100644
 --- a/include/linux/kw_park.h
 +++ b/include/linux/kw_park.h
 @@ -25,9 +25,14 @@ struct completion;
