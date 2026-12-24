@@ -122,6 +122,11 @@ broken)
 	tool_broken
 	exit
 	;;
+room)
+	# From apt itself, with the log of the call that runs.
+	tool_room "$@"
+	exit
+	;;
 repair)
 	tool_repair
 	sync

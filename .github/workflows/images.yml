@@ -234,13 +234,13 @@ jobs:
             exit
           fi
           set -- --src "$SRC" --bundle dl/unkernel/unkernel.wasm --image "dl/image/$SYSTEM-arm64.kwroot.erofs" --json "out/$SYSTEM-$HOST.json"
-          general=g1,g2,g3,g4,g5,g6,g8,g10 systemd=,1,2,3,4,5,6,7,8,9,10,13,16
+          general=g1,g2,g3,g4,g5,g6,g8 systemd=,1,2,3,4,5,6,7,8,9,10,13,16
           grep -q '"systemd"' "dl/image/$SYSTEM-arm64.kwroot.json" || systemd=
           case "$HOST" in
           node)
             # What a new user sees, as the bytes of the terminal, for the pages that show it.
             node images/systems/terminal.mjs "$SRC" dl/unkernel/unkernel.wasm "dl/image/$SYSTEM-arm64.kwroot.erofs" "out/$SYSTEM-terminal" || touch out/failed
-            node images/web/system/run.mjs "$@" --copies 5 --only "$general$systemd"
+            node images/web/system/run.mjs "$@" --copies 5 --only "$general,g10$systemd"
             [ ! -e out/failed ]
             ;;
           chromium) CHROMIUM="$(command -v google-chrome)" node images/web/system/run.mjs "$@" --host chromium --only "$general" ;;

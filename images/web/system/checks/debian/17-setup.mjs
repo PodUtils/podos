@@ -24,6 +24,10 @@ export default {
 		await m.mustOp("space 1048576");
 		const full = await say("install podman");
 		t.ok("install: a full disk has the code full", !full.ok && full.faults[0]?.code === "full", JSON.stringify(full).slice(0, 400));
+		// Room for the downloads, and not for the files.
+		await m.mustOp("space 30000000");
+		const half = await say("install podman");
+		t.ok("install: a disk that is too small for the files has the code full too", !half.ok && half.faults[0]?.code === "full", JSON.stringify(half).slice(0, 400));
 		await m.mustOp("space none");
 		const whole = await say("check");
 		t.ok("check: the packages are whole and the home can be written", whole.ok, JSON.stringify(whole).slice(0, 400));

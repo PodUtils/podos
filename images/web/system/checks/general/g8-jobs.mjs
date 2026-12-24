@@ -17,7 +17,7 @@ export default {
 			let now = await jobs();
 			t.ok("sleep in the terminal is a timer", has(now, "sleep", "timer") && now.length === 1, JSON.stringify(now));
 			await m.port.write("\x03");
-			await m.type("(while :; do :; done) & echo busy", /busy/);
+			await m.type("(while :; do :; done) & echo b-$((40 + 2))", /b-42/);
 			now = await jobs();
 			t.ok("a loop in the background is running", now.some((j) => j.why === "running"), JSON.stringify(now));
 			await m.type("kill %1; cat", /cat/);
