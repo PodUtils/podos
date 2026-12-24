@@ -445,6 +445,16 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 			"$here/cow.sh" "$target" "$image" "$dir" "$zig" $w
 		done ;;
 	esac
+	# Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), and the growth
+	# of the disk (grow.sh). strace and the ptrace mode do not go together.
+	case "$target:${UML_EXTRA:-}" in
+	uml:) DISCARD_CALLS=off "$here/discard.sh" "$target" "$image" "$dir" "$zig"
+		"$here/hostfs.sh" "$target" "$image" "$dir" "$zig"
+		"$here/grow.sh" "$target" "$image" "$dir" "$zig" ;;
+	uml-smp: | uml-smp-bbr3:) "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2 seccomp=on
+		"$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2 seccomp=on
+		"$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2 seccomp=on ;;
+	esac
 	case "$target:${UML_EXTRA:-}" in
 	uml-smp:|uml-smp-bbr3:)
 		# A measurement: its fault goes to bench.txt and does not fail the check.

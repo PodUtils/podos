@@ -77,7 +77,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config \
-            dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev
+            dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev strace
       - name: User namespaces for the tap check of UML
         # Ubuntu 24.04 limits user namespaces with AppArmor; the boot check
         # of a UML target makes one for a tap (kernels/README.md).
@@ -93,6 +93,8 @@ jobs:
         env:
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/discard.sh counts the calls of the host with strace.
+          DISCARD_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-${{ matrix.target }}

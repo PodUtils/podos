@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: 0BSD
+// The /init of hostfs.sh. The kernel has hostfs=DIR. Beside DIR on the host is
+// the directory "outside", with files that the user of the kernel may read
+// and write. Words of the command line:
+//
+//   out=PATH     the path of "outside" on the host
+//   walk=1       the host has no openat2(): a mount takes no path with a link
+//   xattr=0      the file system of the host has no attributes user.*
+//   mode=links   hostfs=DIR,links and hostfs_owner=1000
+//
+// Lines "hostfs: ..." say what went wrong. The last line is PODOS-BOOT-OK or
+// PODOS-BOOT-FAIL. The host then looks at "outside" (hostfs.sh).
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <sys/xattr.h>
+#include <time.h>
+#include <unistd.h>
+
+static int bad, passed;
+
+static void ok(int good, const char *what)
+{
+	if (good) {
+		passed++;
+		return;
+	}
+	printf("hostfs: fail: %s (%s)\n", what, strerror(errno));
+	bad = 1;
+}
+
+// mount(2) takes the path itself; fsconfig(), as mount(8) uses it, takes hostfs=PATH.
+static int mnt(const char *path, const char *at)
+{
+	mkdir(at, 0755);
+	return mount("none", at, "hostfs", 0, path);
+}
+
+static int mnt_new(const char *path, const char *at)
+{
+	int fs = syscall(430 /* fsopen */, "hostfs", 1), m, err;
+
+	mkdir(at, 0755);
+	if (fs < 0)
+		return -1;
+	err = syscall(431 /* fsconfig */, fs, 1 /* SET_STRING */, "hostfs", path, 0) ||
+	      syscall(431, fs, 6 /* CMD_CREATE */, NULL, NULL, 0) ||
+	      (m = syscall(432 /* fsmount */, fs, 1, 0)) < 0 ||
+	      syscall(429 /* move_mount */, m, "", AT_FDCWD, at, 4 /* F_EMPTY_PATH */);
+	close(fs);
+	return err;
+}
+
+static int put(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644), n;
+
+	if (fd < 0)
+		return -1;
+	n = write(fd, text, strlen(text));
+	return close(fd) || n != (int)strlen(text) ? -1 : 0;
+}
+
+static int has(const char *path, const char *text)
+{
+	char buf[256] = "";
+	int fd = open(path, O_RDONLY), n;
+
+	if (fd < 0)
+		return 0;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	return n == (int)strlen(text) && !strcmp(buf, text);
+}
+
+static double ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+// What a share is for.
+static void work(void)
+{
+	struct timespec t[2] = { { 1000000000, 123456789 }, { 1100000000, 987654321 } };
+	struct stat st;
+	struct statfs fs;
+	char p[128], buf[128];
+	struct dirent *e;
+	int i, fd, n = 0;
+	DIR *d;
+
+	ok(!mkdir("/a/sub", 0755) && !mkdir("/a/sub/deep", 0755), "mkdir");
+	ok(!put("/a/sub/deep/f", "text") && has("/a/sub/deep/f", "text"), "write and read a file");
+	ok(!rename("/a/sub/deep/f", "/a/sub/g") && has("/a/sub/g", "text"), "rename to another directory");
+	ok(!put("/a/h", "other") && !syscall(SYS_renameat2, AT_FDCWD, "/a/h", AT_FDCWD, "/a/sub/g", 2 /* RENAME_EXCHANGE */) &&
+	   has("/a/h", "text") && has("/a/sub/g", "other"), "exchange two files");
+	ok(!link("/a/h", "/a/sub/hard") && !stat("/a/h", &st) && st.st_nlink == 2, "hard link");
+	ok(!symlink("sub/g", "/a/rel") && has("/a/rel", "other"), "a link in the share");
+	ok(readlink("/a/rel", buf, sizeof(buf)) == 5, "readlink");
+	ok(!symlink("/a/sub", "/a/abs") && has("/a/abs/g", "other"), "a link with a path of the guest");
+	ok(!symlink("../a/sub/../h", "/a/dots") && has("/a/dots", "text"), "a link with ..");
+	ok(!truncate("/a/h", 2) && has("/a/h", "te"), "truncate");
+	ok(!chmod("/a/h", 0600) && !stat("/a/h", &st) && (st.st_mode & 0777) == 0600, "chmod of a file");
+	ok(!chmod("/a/sub", 0750) && !stat("/a/sub", &st) && (st.st_mode & 0777) == 0750, "chmod of a directory");
+	ok(!utimensat(AT_FDCWD, "/a/h", t, 0) && !stat("/a/h", &st) && st.st_mtim.tv_sec == 1100000000 &&
+	   st.st_mtim.tv_nsec == 987654321, "utimensat");
+	ok(!utimensat(AT_FDCWD, "/a/h", NULL, 0) && !stat("/a/h", &st) && st.st_mtim.tv_sec > 1700000000, "touch reaches the host");
+	ok(!mkfifo("/a/fifo", 0600) && !stat("/a/fifo", &st) && S_ISFIFO(st.st_mode), "mkfifo");
+	ok(!statfs("/a", &fs) && fs.f_blocks > 0, "statfs");
+	fd = open("/a/append", O_CREAT | O_RDWR | O_APPEND, 0644);
+	ok(fd >= 0 && write(fd, "ab", 2) == 2 && write(fd, "cd", 2) == 2 && !fsync(fd) && !close(fd) && has("/a/append", "abcd"), "append");
+	ok(!unlink("/a/append") && access("/a/append", F_OK) && !rmdir("/a/sub/deep"), "unlink and rmdir");
+
+	mkdir("/a/many", 0755);
+	for (i = 0; i < 2000; i++) {
+		sprintf(p, "/a/many/%d", i);
+		put(p, "x");
+	}
+	double t0 = ms(), t1;
+	d = opendir("/a/many");
+	while (d && (e = readdir(d))) {
+		sprintf(p, "/a/many/%s", e->d_name);
+		n += !lstat(p, &st);
+	}
+	if (d)
+		closedir(d);
+	t1 = ms();
+	ok(n == 2002, "a directory of 2000 files");
+	for (i = 0; i < 2000; i++) {
+		sprintf(p, "/a/many/%d", i);
+		lgetxattr(p, "system.posix_acl_access", buf, sizeof(buf));
+		llistxattr(p, buf, sizeof(buf));
+	}
+	printf("hostfs: 2000 files: readdir and lstat %.1f ms, their attributes %.1f ms\n", t1 - t0, ms() - t1);
+}
+
+// The ways out of DIR. outside/secret holds "secret" and must stay so.
+static void escape(const char *out, int walk)
+{
+	struct stat st;
+	char p[600];
+	int dir, file, fd;
+
+	// A mount through a link, or with "..".
+	ok(!symlink("../outside", "/a/up") && !symlink(out, "/a/full"), "make the links");
+	ok(mnt("/up", "/x1"), "a mount of a link to ../outside");
+	ok(mnt("/full", "/x2"), "a mount of a link to the full path of outside");
+	ok(mnt("/..", "/x3"), "a mount of /..");
+	ok(mnt("/sub/../../outside", "/x4"), "a mount of /sub/../../outside");
+	ok(mnt("/up/dir", "/x5"), "a mount of a directory behind a link");
+	snprintf(p, sizeof(p), "/../..%s", out);
+	ok(mnt(p, "/x6"), "a mount of the full path with ..");
+	ok(mnt_new("/up", "/x7") && mnt_new("/../outside", "/x7"), "a mount(8) of a link, or of /../outside");
+	ok(!mnt_new("/sub", "/x9") && !access("/x9/g", F_OK), "a mount(8) of a directory in the share");
+	symlink("sub", "/a/in");
+	ok(!mnt("/in", "/x8") == !walk, walk ? "a link in the path of a mount is refused with no openat2()" : "a mount of a link that stays in the share");
+	mount("none", "/a", NULL, MS_REMOUNT, "/../outside");
+	ok(access("/a/secret", F_OK) && !access("/a/sub", F_OK), "a remount with another directory changes nothing");
+
+	// /a still knows the directory that /b replaced by a link.
+	ok(!mnt("/", "/b") && !mkdir("/b/race", 0755) && !put("/b/race/mine", "mine"), "a second mount");
+	dir = open("/a/race", O_RDONLY | O_DIRECTORY);
+	ok(dir >= 0 && !rename("/b/race", "/b/gone") && !symlink("../outside", "/b/race"), "replace a directory by a link");
+	ok(fstatat(dir, "secret", &st, 0), "race: stat");
+	ok(openat(dir, "secret", O_RDONLY) < 0, "race: read");
+	ok(openat(dir, "secret2", O_WRONLY | O_TRUNC) < 0, "race: write");
+	ok(openat(dir, "new", O_CREAT | O_WRONLY, 0600) < 0, "race: create");
+	ok(mkdirat(dir, "newdir", 0700), "race: mkdir");
+	ok(symlinkat("x", dir, "newlink"), "race: symlink");
+	ok(mknodat(dir, "newfifo", S_IFIFO | 0600, 0), "race: mknod");
+	ok(unlinkat(dir, "victim", 0), "race: unlink");
+	ok(unlinkat(dir, "dir", AT_REMOVEDIR), "race: rmdir");
+	ok(renameat(dir, "victim", AT_FDCWD, "/a/stolen"), "race: rename out");
+	put("/a/plant", "plant");
+	ok(renameat(AT_FDCWD, "/a/plant", dir, "planted"), "race: rename in");
+	ok(linkat(dir, "secret", AT_FDCWD, "/a/stolen2", 0), "race: link");
+	ok(fchmodat(dir, "victim", 0777, 0), "race: chmod");
+	{
+		DIR *d = opendir("/b/gone");
+		struct dirent *e;
+		int seen = 0;
+		int again = openat(dir, ".", O_RDONLY | O_DIRECTORY);
+		DIR *r = again < 0 ? NULL : fdopendir(again);
+
+		while (r && (e = readdir(r)))
+			seen |= !strcmp(e->d_name, "secret");
+		ok(!seen, "race: readdir");
+		if (r)
+			closedir(r);
+		if (d)
+			closedir(d);
+	}
+	close(dir);
+
+	// The same with the last name: a file that became a link, then a FIFO.
+	put("/a/last", "last");
+	file = open("/a/last", O_PATH);
+	ok(file >= 0 && !unlink("/b/last") && !symlink("../outside/secret", "/b/last"), "replace a file by a link");
+	snprintf(p, sizeof(p), "/proc/self/fd/%d", file);
+	fd = open(p, O_RDONLY);
+	ok(fd < 0, "race: open a file that became a link");
+	ok(truncate(p, 0), "race: truncate a file that became a link");
+	ok(chmod(p, 0777), "race: chmod of a file that became a link");
+	ok(!unlink("/b/last") && !mkfifo("/b/last", 0600), "replace a file by a FIFO");
+	alarm(20);	// the old kernel waits in the open() of the host for ever
+	fd = open(p, O_RDONLY);
+	ok(fd < 0, "race: open a file that became a FIFO");
+	alarm(0);
+}
+
+static void xattr(void)
+{
+	static char big[60000], back[sizeof(big)], list[4096];
+	const char *f = "/a/sub/x";
+	ssize_t n;
+
+	put(f, "x");
+	ok(!setxattr(f, "user.one", "1st", 3, 0), "setxattr user.one");
+	ok(getxattr(f, "user.one", list, sizeof(list)) == 3 && !memcmp(list, "1st", 3), "getxattr user.one");
+	ok(getxattr(f, "user.one", NULL, 0) == 3, "the size of user.one");
+	ok(getxattr(f, "user.one", list, 2) < 0 && errno == ERANGE, "a buffer that is too small");
+	ok(setxattr(f, "user.one", "2", 1, XATTR_CREATE) && errno == EEXIST, "XATTR_CREATE of one that exists");
+	ok(setxattr(f, "user.two", "2", 1, XATTR_REPLACE) && errno == ENODATA, "XATTR_REPLACE of one that does not exist");
+	ok(!setxattr(f, "user.two", "", 0, 0), "an empty value");
+	n = listxattr(f, list, sizeof(list));
+	ok(n == 18 && memmem(list, n, "user.one", 9) && memmem(list, n, "user.two", 9), "listxattr");
+	ok(listxattr(f, NULL, 0) == 18 && listxattr(f, list, 10) < 0 && errno == ERANGE, "the size of the list");
+	ok(!removexattr(f, "user.two") && getxattr(f, "user.two", list, 9) < 0 && errno == ENODATA, "removexattr");
+	ok(!setxattr("/a/sub", "user.dir", "d", 1, 0) && getxattr("/a/sub", "user.dir", list, 9) == 1, "a directory");
+	ok(setxattr(f, "trusted.x", "1", 1, 0) && errno == EOPNOTSUPP, "trusted.x is refused");
+	ok(setxattr(f, "security.x", "1", 1, 0) && errno == EOPNOTSUPP, "security.x is refused");
+	ok(getxattr("/a/host-file", "user.host", list, 9) == 4 && !memcmp(list, "host", 4), "one that the host made");
+	ok(listxattr("/a/host-file", list, sizeof(list)) == 10, "only user.* in the list");
+	ok(!listxattr("/a/fifo", list, sizeof(list)), "the list of a FIFO is empty");
+	memset(big, 0x5a, sizeof(big));
+	if (!setxattr(f, "user.big", big, sizeof(big), 0))
+		ok(getxattr(f, "user.big", back, sizeof(back)) == sizeof(big) && !memcmp(big, back, sizeof(big)), "60000 bytes");
+	else
+		ok(errno == ENOSPC || errno == E2BIG || errno == EDQUOT, "60000 bytes: the fault of the host");
+	removexattr(f, "user.big");
+}
+
+// hostfs=DIR,links and hostfs_owner=1000
+static void with_links(void)
+{
+	struct stat st;
+
+	ok(!mnt("/up", "/x1") && has("/x1/secret", "secret"), "links: a mount follows a link out of the share");
+	ok(mnt("/../outside", "/x2"), "links: a mount of /../outside");
+	ok(!mkdir("/a/sub", 0755) && !symlink("../../outside", "/a/sub/deep"), "links: make a link in a directory");
+	ok(mnt("/sub/deep", "/x3"), "links: a mount of a link that is not in the directory of hostfs= itself");
+	ok(!mnt("/up/dir", "/x4") && mnt("/up/../share", "/x5"), "links: a mount below the link, and one with .. after it");
+	ok(!stat("/a/host-file", &st) && st.st_uid == 1000 && st.st_gid == 1000, "hostfs_owner=1000");
+	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
+}
+
+static void hung(int sig)
+{
+	(void)sig;
+}
+
+int main(void)
+{
+	const char *w;
+
+	mkdir("/proc", 0755);
+	mount("proc", "/proc", "proc", 0, NULL);
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	signal(SIGALRM, hung);
+	if (mnt("/", "/a")) {
+		ok(0, "the mount of the share");
+	} else if ((w = getenv("mode")) && !strcmp(w, "links")) {
+		with_links();
+	} else {
+		work();
+		if (!(w = getenv("xattr")) || atoi(w))
+			xattr();
+		escape(getenv("out") ?: "/", (w = getenv("walk")) && atoi(w));
+	}
+	printf("hostfs: %d checks passed\n", passed);
+	printf(bad ? "PODOS-BOOT-FAIL\n" : "PODOS-BOOT-OK\n");
+	fflush(stdout);
+	sync();
+	reboot(RB_POWER_OFF);
+	return 1;
+}

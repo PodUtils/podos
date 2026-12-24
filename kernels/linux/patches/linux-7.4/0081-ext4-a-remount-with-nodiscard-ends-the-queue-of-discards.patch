@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:53:44 +0000
+Subject: [PATCH 81/86] ext4: a remount with nodiscard ends the queue of
+ discards
+
+ext4_discard_work() looks at the mount option only when a block is freed.
+A queue of discards that disturbs the machine then goes on after "mount -o
+remount,nodiscard", and only an unmount ends it.
+
+Look at the option before each discard. fstrim still finds these blocks.
+---
+ fs/ext4/mballoc.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ext4/mballoc.c b/fs/ext4/mballoc.c
+index 48251d8..289a7c8 100644
+--- a/fs/ext4/mballoc.c
++++ b/fs/ext4/mballoc.c
+@@ -3658,9 +3658,10 @@ static void ext4_discard_work(struct work_struct *work)
+ 	list_for_each_entry_safe(fd, nfd, &discard_list, efd_list) {
+ 		/*
+ 		 * If filesystem is umounting or no memory or suffering
+-		 * from no space, give up the discard
++		 * from no space, or remounted with nodiscard, give up the
++		 * discard
+ 		 */
+-		if ((sb->s_flags & SB_ACTIVE) && !err &&
++		if ((sb->s_flags & SB_ACTIVE) && !err && test_opt(sb, DISCARD) &&
+ 		    !atomic_read(&sbi->s_retry_alloc_pending)) {
+ 			grp = fd->efd_group;
+ 			if (grp != load_grp) {
+-- 
+2.56.1
+

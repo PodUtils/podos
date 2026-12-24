@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.3.7 | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.3.7 | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.3.7 | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044` and `0046` to `0054` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044` and `0046` to `0054` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054` and `0080` to `0086` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0054` and `0080` to `0086` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | `kholia/linux` `pvm-730` plus `linux/patches/pvm-730/` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -554,6 +554,7 @@ the guest waits for the disk of the host. Before it, a power loss of the host
 could lose what the guest believed to be safe. For a guest whose disk is thrown
 away, `ubd.flush=0` gives the old speed.
 
+<<<<<<< ours
 `uml`, `uml-smp` and `uml-smp-bbr3` carry four patches for faults that
 were found in the move to Linux 7.4:
 
@@ -579,6 +580,44 @@ were found in the move to Linux 7.4:
   vDSO clock and left the start stack of the stub mapped. Guest code could
   write to that stack, and the host grew it outside of `mem=`, up to the
   stack limit of the host for each stub.
+=======
+`0080` to `0086` are for each UML target:
+
+* `0080` and `0081` (T-140): an ext4 with the mount option `discard` sends each
+  freed block to the disk one time, and a remount with `nodiscard` ends the
+  queue. Without them, a deletion of many small files sends the same free area
+  again for each file. `0080` is of the linux-ext4 list. Drop it when a release
+  of upstream passes `boot/discard.sh`.
+* `0082` (T-140): with no COW file, a discard of up to 128 MiB is one
+  `fallocate()` of the host.
+* `0083` to `0085` (T-141, `boot/hostfs.sh`): hostfs, see below.
+* `0086` (T-142, `boot/grow.sh`): a disk grows while the guest runs:
+
+```sh
+truncate -s 100G disk                       # on the host
+echo 1 >/sys/block/ubda/rescan              # in the guest, or by mconsole: config ubd0=rescan
+resize2fs /dev/ubda                         # in the guest, the file system can be mounted
+```
+
+  A smaller file is refused, and so is a disk with a COW file. The map of
+  `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+
+#### hostfs
+
+* `hostfs=DIR`: no mount and no path of the guest leaves `DIR`. The host opens
+  each path below the directory of the mount with `openat2()`, or one name at a
+  time where it has no `openat2()`. There, a mount takes no path with a link.
+  `DIR` itself can be a link. Without `hostfs=DIR`, root in the guest can mount
+  each directory that the user of the kernel can read.
+* `hostfs=DIR,links`: a link directly in `DIR` can lead a mount to another place
+  of the host. It is for a host that refuses bind mounts. The user of the
+  kernel must not be able to write to `DIR` itself: else the guest makes such a
+  link too. The kernel log warns when he can.
+* `hostfs_owner=ID` shows each file as owned by this user and group of the
+  guest. `chown` there succeeds and changes nothing.
+* The attributes `user.*` of a file are those of the host. The guest does not
+  see others, and cannot set them.
+>>>>>>> theirs
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
@@ -955,9 +994,5 @@ When only others on the host take the memory, the guest gives what it can.
 * Known limit: while the host is short and a program of the guest reads
   `/proc/meminfo` some 50 times in a second, the guard can end another
   program than the one that takes the memory.
-
-`hostfs_owner=ID` shows each file of a hostfs as owned by this user and group
-of the guest. `chown` there succeeds and changes nothing. With `hostfs=DIR` a
-mount with `..` in its path is refused.
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.

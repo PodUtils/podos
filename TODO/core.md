@@ -7886,3 +7886,114 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 ```sh
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
 ```
+
+# T-140: A discard sends the same free area again for each deleted file
+
+**Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest had its root on an ext4 with the mount option `discard`. 42 GB were
+deleted. 40 minutes later a kworker still sent discards, 1.4 TB in all on a
+disk of 53 GB. The I/O pressure was 60 to 75 %, an `fsync()` took 70 to 320 ms,
+and logins timed out. A remount with `nodiscard` did not stop it.
+
+## Premise
+
+Measured in a small guest with the released kernel:
+
+* 2000 deleted files of 16 KiB (32 MB) sent 60 GB. The queue was empty after
+  21 s, and the worst `fsync()` took 581 ms.
+* The count of sectors is right: `strace` on the host saw `fallocate()` calls
+  for the same number of bytes.
+* 599 discards were 285712 `fallocate()` calls.
+
+Three causes:
+
+1. ext4, since commit 68da4c44b994 and also in 7.4: `ext4_try_to_trim_range()`
+   discards from a freed extent to the end of the free area around it.
+2. `inproc/0101`: a discard of up to 1 GiB, but `do_io()` cuts it by a mask
+   that has room for 64 sectors, and reads past it.
+3. `ext4_discard_work()` does not look at the mount option.
+
+## Approach
+
+Patches `0080` to `0082` of `linux-7.4`, and `boot/discard.sh`. `inproc/0101`
+must lose its own limit of a discard in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/discard.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux WORKDIR ZIG
+```
+
+# T-141: hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77)
+
+**Source:** GitHub #77
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`hostfs=DIR` reads as a limit. Root in the guest can leave it, and
+`setfattr -n user.x` on a file of a share fails.
+
+## Premise
+
+Run with the released `uml-inproc` of `vm-20261218-b1258e1`: a mount of a link
+with a full path gave a directory beside `DIR`. A second mount that replaced a
+directory by a link did the same for a path that the first mount knew. The
+guest made, truncated, changed and deleted files of the host there. A `touch`
+of the guest did not reach the host.
+
+## Approach
+
+Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. `inproc/0108` and
+`gpu/0211` must lose `hostfs_owner=` and the check of `..` in the move to 7.4.
+The launchers that put links into `DIR` need `hostfs=DIR,links`.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+```
+
+# T-142: The disk of a running UML guest cannot grow
+
+**Source:** `ToolKit#170`, 2026-12-24
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A disk of 53 GB is full after a day of builds. `ubd` reads the size of its file
+at boot only, so the user deletes files or starts a new machine.
+
+## Premise
+
+Read in `ubd_kern.c`: `ubd_file_size()` runs in `ubd_add()` and nowhere else.
+The host threads of `inproc/0101` do not use the size.
+
+## Approach
+
+Patch `0086` of `linux-7.4`: `/sys/block/ubdX/rescan` and the mconsole command
+`config ubdN=rescan`. The map of `ubd.dirty=` grows too, and `vm-state` begins
+again when the disk grows during a save. `boot/grow.sh` tests it.
+
+## Prove
+
+```sh
+kernels/linux/boot/grow.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+```

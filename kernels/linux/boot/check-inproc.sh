@@ -156,6 +156,10 @@ if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
 	fail "short: exit $rc"
 fi
 echo "boot check $target: short: $(grep -a 'takes:' "$log" | sed 's/.*takes: //' | paste -sd';' | sed 's/;/; /g')"
+# Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
+"$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+"$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+"$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 # No process of the guest outlives its kernel.
 sleep 1
 ! pgrep -f "^$dir/linux " >/dev/null || fail "a process of the guest is left"
