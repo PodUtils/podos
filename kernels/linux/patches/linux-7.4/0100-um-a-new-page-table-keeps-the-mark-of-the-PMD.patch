@@ -1,0 +1,178 @@
+Subject: [PATCH] um: a new page table keeps the mark of the PMD
+
+madvise(MADV_DONTNEED) of 2 MiB or more removes the empty page table
+(CONFIG_PT_RECLAIM) or the huge page, drops the lock of the PMD and flushes
+later. The flush only marks the range: the sync before the next entry of
+guest code unmaps the pages at the host, and it finds them by
+_PAGE_NEEDSYNC in the entries. A user copy of another thread can put a new
+page table into the PMD before that. pmd_populate() wrote the PMD without
+the mark, and the empty entries of the new table had none. So the sync
+unmapped nothing, and up to 2 MiB of pages stayed mapped in the program
+after they were freed. The program could read them, whoever had them then.
+
+- pmd_populate() passes the mark of the PMD on to the empty entries of the
+  new table.
+- The sync takes the mark of an upper entry for all that it covers. It made
+  the host call for the part in the marked range only, and took the mark.
+  An entry that another CPU had just emptied, with a flush still to come,
+  lost the rest. This part was found by reading.
+
+Reproducer: the check "refill" (kernels/linux/boot/refill.c).
+---
+ arch/um/include/asm/pgalloc.h | 27 ++++++++++++++++++++----
+ arch/um/kernel/tlb.c          | 49 ++++++++++++++++++++++++++++++++-----------
+ 2 files changed, 60 insertions(+), 16 deletions(-)
+
+diff --git a/arch/um/include/asm/pgalloc.h b/arch/um/include/asm/pgalloc.h
+index 826ec44b58cdb546c2901b699a7fbdf4cf4c53e8..ab6b1b53814b4343afc80131666ad13c014a9da3 100644
+--- a/arch/um/include/asm/pgalloc.h
++++ b/arch/um/include/asm/pgalloc.h
+@@ -15,10 +15,29 @@
+ #define pmd_populate_kernel(mm, pmd, pte) \
+ 	set_pmd(pmd, __pmd(_PAGE_TABLE + (unsigned long) __pa(pte)))
+ 
+-#define pmd_populate(mm, pmd, pte) 				\
+-	set_pmd(pmd, __pmd(_PAGE_TABLE +			\
+-		((unsigned long long)page_to_pfn(pte) <<	\
+-			(unsigned long long) PAGE_SHIFT)))
++/*
++ * A PMD with the mark was emptied, and its pages can still be mapped at the
++ * host: MADV_DONTNEED removes a page table or a huge page, drops the lock and
++ * flushes later, and a flush only marks a range. A fault that puts a page
++ * table there before the sync must keep that knowledge, or the pages stay
++ * mapped after they were freed. So the empty entries of the table get the mark.
++ * The caller holds the lock of the PMD. (READ_ONCE: the PMD of a huge page that
++ * is split is a variable on the stack with no contents yet.)
++ */
++static inline void pmd_populate(struct mm_struct *mm, pmd_t *pmd, pgtable_t pte)
++{
++	if (pmd_val(READ_ONCE(*pmd)) & _PAGE_NEEDSYNC) {
++		pte_t *entry = page_address(pte);
++		int i;
++
++		for (i = 0; i < PTRS_PER_PTE; i++)
++			if (pte_none(entry[i]))
++				entry[i] = pte_mkneedsync(entry[i]);
++		smp_wmb(); /* the marks before the table, as in pmd_install() */
++	}
++	set_pmd(pmd, __pmd(_PAGE_TABLE + ((unsigned long)page_to_pfn(pte) << PAGE_SHIFT)));
++}
++#define pmd_populate pmd_populate
+ 
+ /*
+  * Allocate and free page tables.
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 940f6be7fc1d50907ef83d3654aa0b0170f1eb10..d6e60914fee3967dea33ed2d25da9bd013e5a34f 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -23,8 +23,33 @@ struct vm_ops {
+ 		    int phys_fd, unsigned long long offset);
+ 	int (*unmap)(struct mm_id *mm_idp,
+ 		     unsigned long virt, unsigned long len);
++	unsigned long top;	/* of the guest addresses; 0: the kernel */
+ };
+ 
++/*
++ * [addr, end) is the part of the range that is in one upper entry of this
++ * size. The mark of the entry stands for all of it, and the sync takes it:
++ * a CPU that has emptied the entry and has not marked its range yet would
++ * find nothing to unmap. So the host call covers the whole entry. An entry is
++ * emptied only when no other VMA is in its reach. Not in the kernel, where a
++ * flush syncs at once and other mappings are near.
++ */
++static inline void whole_entry(struct vm_ops *ops, unsigned long size,
++			       unsigned long *addr, unsigned long *end)
++{
++	if (!ops->top)
++		return;
++	*addr &= ~(size - 1);
++	*end = min(*addr + size, ops->top);
++}
++
++static inline int unmap_entry(struct vm_ops *ops, unsigned long size,
++			      unsigned long addr, unsigned long end)
++{
++	whole_entry(ops, size, &addr, &end);
++	return ops->unmap(ops->mm_idp, addr, end - addr);
++}
++
+ static int kern_map(struct mm_id *mm_idp,
+ 		    unsigned long virt, unsigned long len, int prot,
+ 		    int phys_fd, unsigned long long offset)
+@@ -104,18 +129,20 @@ static inline int update_pte_range(pmd_t *pmd, unsigned long addr,
+ }
+ 
+ /*
+- * A huge PMD: its 2 MiB of guest memory are physically contiguous, so the
+- * part [addr, end) is one host mapping (or one unmap).
++ * A huge PMD: its 2 MiB of guest memory are physically contiguous, so they
++ * are one host mapping (or one unmap).
+  */
+ static inline int update_huge_pmd(pmd_t *pmd, unsigned long addr,
+ 				  unsigned long end, struct vm_ops *ops)
+ {
+-	unsigned long v = pmd_val(*pmd);
+-	unsigned long phys = (v & PMD_MASK) + (addr & ~PMD_MASK);
++	unsigned long v = pmd_val(*pmd), phys;
+ 	pte_t huge = __pte(v);
+ 	__u64 offset;
+ 	int fd, r, w, x, prot;
+ 
++	whole_entry(ops, PMD_SIZE, &addr, &end);
++	phys = (v & PMD_MASK) + (addr & ~PMD_MASK);
++
+ 	if (!(v & _PAGE_PRESENT))	/* PROT_NONE, or invalidated */
+ 		return ops->unmap(ops->mm_idp, addr, end - addr);
+ 
+@@ -156,8 +183,7 @@ static inline int update_pmd_range(pud_t *pud, unsigned long addr,
+ 			}
+ 		} else if (!pmd_present(*pmd)) {
+ 			if (pmd_needsync(*pmd)) {
+-				ret = ops->unmap(ops->mm_idp, addr,
+-						 next - addr);
++				ret = unmap_entry(ops, PMD_SIZE, addr, next);
+ 				pmd_mkuptodate(*pmd);
+ 			}
+ 		}
+@@ -179,8 +205,7 @@ static inline int update_pud_range(p4d_t *p4d, unsigned long addr,
+ 		next = pud_addr_end(addr, end);
+ 		if (!pud_present(*pud)) {
+ 			if (pud_needsync(*pud)) {
+-				ret = ops->unmap(ops->mm_idp, addr,
+-						 next - addr);
++				ret = unmap_entry(ops, PUD_SIZE, addr, next);
+ 				pud_mkuptodate(*pud);
+ 			}
+ 		}
+@@ -202,8 +227,7 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
+ 		next = p4d_addr_end(addr, end);
+ 		if (!p4d_present(*p4d)) {
+ 			if (p4d_needsync(*p4d)) {
+-				ret = ops->unmap(ops->mm_idp, addr,
+-						 next - addr);
++				ret = unmap_entry(ops, P4D_SIZE, addr, next);
+ 				p4d_mkuptodate(*p4d);
+ 			}
+ 		} else
+@@ -229,9 +253,11 @@ int um_tlb_sync(struct mm_struct *mm)
+ 	if (mm == &init_mm) {
+ 		ops.mmap = kern_map;
+ 		ops.unmap = kern_unmap;
++		ops.top = 0;
+ 	} else {
+ 		ops.mmap = map;
+ 		ops.unmap = unmap;
++		ops.top = TASK_SIZE;
+ 	}
+ 
+ 	addr = mm->context.sync_tlb_range_from;
+@@ -240,8 +266,7 @@ int um_tlb_sync(struct mm_struct *mm)
+ 		next = pgd_addr_end(addr, mm->context.sync_tlb_range_to);
+ 		if (!pgd_present(*pgd)) {
+ 			if (pgd_needsync(*pgd)) {
+-				ret = ops.unmap(ops.mm_idp, addr,
+-						next - addr);
++				ret = unmap_entry(&ops, PGDIR_SIZE, addr, next);
+ 				pgd_mkuptodate(*pgd);
+ 			}
+ 		} else

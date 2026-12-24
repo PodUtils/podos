@@ -17,6 +17,7 @@
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "unmap2 S" (two threads unmap at once: unmap2.c)
+// or "refill S" (memory that was given back is gone: refill.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
@@ -75,6 +76,7 @@ int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
+int refill_check(int secs);
 int inproc_check(const char *line);
 int freerep_check(long mib, const char *dir, int secs);
 int fusemap_check(void);
@@ -408,6 +410,8 @@ static int list_check(const char *path)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
 			ok = !unmap2_check(ms);
+		else if (sscanf(line, "refill %d", &ms) == 1)
+			ok = !refill_check(ms);
 		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
 			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5) || !strncmp(line, "stacks", 6) || !strncmp(line, "aged ", 5) || !strncmp(line, "takes ", 6))
 			ok = !inproc_check(line);	// inproc.c
