@@ -334,7 +334,8 @@ static void super(int special)
 	ok(!put("/a/prog", "x") && !chmod("/a/prog", 0755), "super: a program");
 	ok(!chmod("/a/prog", 04755) == special && !stat("/a/prog", &st) && !!(st.st_mode & S_ISUID) == special, special ?
 	   "super: a setuid file with special" : "super: a setuid file of root on the host");
-	ok(!mknod("/a/suid", S_IFREG | 06755, 0) == special, "super: mknod of a setuid file");
+	// The kernel makes a file of mknod() as open() does: with no such bits.
+	ok(!mknod("/a/suid", S_IFREG | 06755, 0) && !stat("/a/suid", &st) && !(st.st_mode & (S_ISUID | S_ISGID)), "super: mknod of a setuid file");
 	ok(!mkdir("/a/dir", 0755) && !chmod("/a/dir", 02775), "super: a directory that gives its group");
 	if (!special)
 		ok(mknod("/a/null", S_IFCHR | 0666, makedev(1, 3)) && errno == EPERM && access("/a/null", F_OK), "super: a device node on the host");
