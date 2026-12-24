@@ -718,7 +718,10 @@ Each UML target carries `0122` (T-202): each disk has a host thread for its
 writes, one for its reads and one for its flushes, so a flush stops no other
 request. The host does not collect more writes of the guest than its disk takes in
 1.5 s: `ubd.hold=MS` (1500). The kernel measures the disk, so a write on a fast one
-waits only behind some hundred MB or more. `ubd.hold=0` turns this off; `ubd.flush=0` and the flag `s` do too.
+waits only behind some hundred MB or more. It also stays below half of what the
+host takes before it slows down each writer (`vm.dirty_ratio` and
+`vm.dirty_background_ratio` of the host, or of its cgroup: Google Colab has 2 and 1
+percent). `ubd.hold=0` turns this off; `ubd.flush=0` and the flag `s` do too.
 Check `boot/ubdsync.sh`.
 
 #### hostfs
