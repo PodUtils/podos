@@ -7893,7 +7893,7 @@ grep -c 'sees 18014398' /work/o4-*.gw  # 0 with the fix
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -7933,6 +7933,14 @@ hang.
 # in the guest: echo c >/proc/sysrq-trigger; on the host the kernel ends within 5 s
 timeout 30 ./linux mem=1G panic=-1 ...; echo $?    # not 124 or 137
 ```
+
+## Done
+
+2026-12-25. 40 of 40 boots of the `stopgo` loop ended with 0 and left no process, with
+79 to 99 stops in each (`wip/inproc-4`, 5 host CPUs). 600 of 600 starts of a guest
+that powers off at once ended with 0, with 1 to 4 guest CPUs. An exit code 139 after
+one second, seen one time with a test kernel of 7.3.7, did not come again. After a
+panic the kernel ends with 11 (check `panicked`).
 
 # T-104: The link of a UML kernel uses the GNU ld of the host
 
@@ -9172,6 +9180,11 @@ Measured with `uml-inproc-linux` of `vm-20261218-b1258e1`: with the words
 # in the guest, with no such word on the command line:
 ip -br link | wc -l     # 3 or less, with no Docker
 ```
+
+## Correction
+
+2026-12-25. `uml-inproc` takes `linux-7.4/0071` too, with the check `netdevs`: the kernel
+without it had 13 such devices.
 
 # T-147: The host can only read on the console that it is short of memory
 
