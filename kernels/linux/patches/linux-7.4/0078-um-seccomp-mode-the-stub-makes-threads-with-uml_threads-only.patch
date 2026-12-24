@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: seccomp mode: the stub makes threads with uml_threads= only
+
+The filter of the stub allowed clone() with the flags of a thread,
+rt_sigprocmask() and sigaltstack() in each stub. Only a stub that gets more
+threads needs them. Without uml_threads= they are refused now, as the calls of
+hostdev= are without that word.
+
+Reproducer: stubfilter-seccomp.c, the cases with "threads".
+---
+ arch/um/include/shared/skas/skas.h      |  1 +
+ arch/um/include/shared/skas/stub-data.h |  1 +
+ arch/um/kernel/skas/mmu.c               |  2 +-
+ arch/um/kernel/skas/stub_exe.c          | 12 ++++++------
+ arch/um/os-Linux/skas/process.c         |  1 +
+ 5 files changed, 10 insertions(+), 7 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
+index 0aae07d..9f2a05e 100644
+--- a/arch/um/include/shared/skas/skas.h
++++ b/arch/um/include/shared/skas/skas.h
+@@ -20,6 +20,7 @@ extern void um_tlb_stub_exit(struct mm_id *mm_id);
+ extern void um_alarm_stub(void);
+ extern int um_work_pending(void);
+ extern int um_more_slots(struct mm_id *mm_id);
++extern int um_max_slots;
+ extern int um_test_slot, um_test_kind;
+ extern void um_stub_test_refuse(struct mm_id *mm_id);
+ extern void um_stub_evict(struct mm_id *mm_id);
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index b5d8a43..5528597 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -48,6 +48,7 @@
+ struct stub_init_data {
+ 	int seccomp;
+ 	int hostdev;	/* the stub makes other calls, too (hostdev_kern.c) */
++	int threads;	/* the stub makes threads (uml_threads=) */
+ 
+ 	unsigned long stub_start;
+ 
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 6a77c47..5df18ea 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -418,7 +418,7 @@ static struct mm_id *stub_add(struct mm_context *ctx)
+  * One is the default: threads that compute or make system calls gain, but threads
+  * that map and unmap memory all the time stop each other for each flush.
+  */
+-static int um_max_slots = 1;
++int um_max_slots = 1;
+ 
+ /* A test aid: what goes wrong when slot um_test_slot of a program is added */
+ int um_test_slot, um_test_kind;
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index 85256e5..4f7adfd 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -301,7 +301,7 @@ enum {
+ 	BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, (k), SSF_J(at, SSF_DENY), \
+ 		 SSF_J(at, no))
+ 
+-static __always_inline long seccomp_filter_install(unsigned long stub_start, int hostdev)
++static __always_inline long seccomp_filter_install(unsigned long stub_start, int hostdev, int threads)
+ {
+ 	struct sock_filter filter[SSF_LEN_ALL] = {
+ 		/* A call from outside the stub code page is a guest call */
+@@ -339,13 +339,13 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start, int
+ 		[SSF_CLOSE] = SSF_JEQ(SSF_CLOSE, __NR_close,
+ 				      SSF_ALLOW, SSF_CLONE),
+ 
+-		/* stub_clone_thread(): a thread of the stub, and no other task */
++		/* stub_clone_thread(), with uml_threads= only: a thread of the stub, and no other task */
+ 		[SSF_CLONE] = SSF_JEQ(SSF_CLONE, __NR_clone,
+-				      SSF_CLONE_FLAGS, SSF_SIGMASK),
++				      threads ? SSF_CLONE_FLAGS : SSF_DENY, SSF_SIGMASK),
+ 		[SSF_SIGMASK] = SSF_JEQ(SSF_SIGMASK, __NR_rt_sigprocmask,
+-					SSF_MASK_HOW, SSF_SIGSTACK),
++					threads ? SSF_MASK_HOW : SSF_DENY, SSF_SIGSTACK),
+ 		[SSF_SIGSTACK] = SSF_JEQ(SSF_SIGSTACK, __NR_sigaltstack,
+-					 SSF_STACK_OLD, SSF_HOST_IOCTL),
++					 threads ? SSF_STACK_OLD : SSF_DENY, SSF_HOST_IOCTL),
+ 
+ 		/*
+ 		 * Only with hostdev=: what hostdev_kern.c asks for, on any FD.
+@@ -667,7 +667,7 @@ noinline static void real_init(void)
+ 	 * Otherwise set PTRACE_TRACEME and do a SIGSTOP.
+ 	 */
+ 	if (init_data.seccomp) {
+-		if (seccomp_filter_install(init_data.stub_start, init_data.hostdev) != 0)
++		if (seccomp_filter_install(init_data.stub_start, init_data.hostdev, init_data.threads) != 0)
+ 			stub_syscall1(__NR_exit, 21);
+ 
+ 		/* Fall through, the exit syscall will cause SIGSYS */
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 5208c93..2af94b4 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -383,6 +383,7 @@ static int userspace_tramp(void *data)
+ 	struct stub_init_data init_data = {
+ 		.seccomp = using_seccomp,
+ 		.hostdev = uml_hostdev,
++		.threads = um_max_slots > 1,
+ 		.stub_start = STUB_START,
+ 		.host_vdso_min = task_size,
+ 		.host_random = host_random(),

@@ -16,6 +16,8 @@ uml_more_boots() {
 	# Discards of the disk, hostfs (#77), and the growth of the disk.
 	# strace, which counts the discards, and ptrace mode do not go together.
 	[ "$target" != uml ] || export DISCARD_CALLS=off
+	# The other modes and hosts, programs with threads, hostdev= (umlmodes.sh).
+	! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || mode_checks
 	for s in discard hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
 }
 
