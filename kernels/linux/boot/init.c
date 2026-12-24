@@ -454,7 +454,7 @@ int main(int argc, char **argv)
 	}
 	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check();
 	if (exists("/modules.order")) {
-		bad |= uffd_check() | (host_check() != 1);
+		bad |= uffd_check() | vmalloc_check() | (host_check() != 1);
 		goto out;
 	}
 	bad |= modules_check() | features_check();

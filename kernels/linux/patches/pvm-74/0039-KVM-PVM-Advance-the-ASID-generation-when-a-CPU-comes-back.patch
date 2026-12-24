@@ -1,0 +1,24 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Advance the ASID generation when a CPU comes back
+
+A vCPU keeps its ASID while its CPU is offline. The CPU then started its
+generation at 1 again, so an old ASID could look valid after the allocator gave
+the same one to another vCPU.
+
+Go on with the next generation, and skip the reserved one.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2954,7 +2954,8 @@ static void pvm_asid_data_init(void)
+ {
+ 	struct pvm_asid_data *asid_data = this_cpu_ptr(&pvm_asid);
+ 
+-	asid_data->asid_generation = PVM_ASID_GEN_INIT;
++	if (!++asid_data->asid_generation)
++		asid_data->asid_generation = PVM_ASID_GEN_INIT;
+ 	asid_data->max_asid = PVM_ASID_MAX;
+ 	asid_data->next_asid = PVM_ASID_MIN;
+ 	asid_data->min_asid = PVM_ASID_MIN;

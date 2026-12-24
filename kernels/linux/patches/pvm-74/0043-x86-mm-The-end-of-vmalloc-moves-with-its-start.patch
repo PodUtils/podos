@@ -1,0 +1,37 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] x86/mm: The end of vmalloc moves with its start
+
+The port makes VMEMORY_END a variable. On a boot that is not a PVM guest,
+kernel_randomize_memory() moves vmalloc_base after that variable got its value.
+The vmalloc area then has a wrong size: too small, or it reaches into the area
+behind it. The same image boots on bare metal and on KVM, so each such boot is
+hit.
+
+Set the end again after the move, and also with no KASLR and no PVM guest
+support in the config, where it kept the value for 4-level paging.
+
+The boot check compares VmallocTotal with the sizes of the kernel.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/mm/kaslr.c b/arch/x86/mm/kaslr.c
+--- a/arch/x86/mm/kaslr.c
++++ b/arch/x86/mm/kaslr.c
+@@ -101,6 +101,7 @@ void __init kernel_randomize_memory(void)
+ 
+ 	/* Preset the end of the possible address space for physical memory */
+ 	direct_map_physmem_end = ((1ULL << MAX_PHYSMEM_BITS) - 1);
++	vmemory_end = VMALLOC_START + (VMALLOC_SIZE_TB << TB_SHIFT) - 1;
+ 	if (!kaslr_memory_enabled())
+ 		return;
+ 
+@@ -168,6 +169,9 @@ void __init kernel_randomize_memory(void)
+ 		vaddr = round_up(vaddr + 1, PUD_SIZE);
+ 		remain_entropy -= entropy;
+ 	}
++
++	/* VMALLOC_START has moved: its end moves with it. */
++	vmemory_end = VMALLOC_START + (VMALLOC_SIZE_TB << TB_SHIFT) - 1;
+ }
+ 
+ void __meminit init_trampoline_kaslr(void)

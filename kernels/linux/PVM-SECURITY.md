@@ -20,6 +20,7 @@ guest on it that you do not trust. T-116 lists the other open faults.
 | Question | State | Evidence |
 | --- | --- | --- |
 | Mitigations on the PVM entry and exit paths | In the podos port since patch `0033` (host) and `0035` (guest). Reviewed by nobody of the PVM project. | See "Mitigations of the switcher". `virt-pvm/linux` `pvm-612` and `kholia/linux` `pvm-730` have none of `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and `CLEAR_CPU_BUFFERS` there. |
+| The PVCS page of a running vCPU while a memory slot changes | Open. A second review on 2026-12-24 read `pvm_vcpu_run()`: its last writes to the PVCS and to the dirty log use the slot with no lock of their own. It is not shown that the slot always outlives them, and no fault was seen. | Read in the source. A test must move and delete the slot of the PVCS while two vCPUs run. |
 | L1D flush before the guest entry | Open. VMX has one for L1TF. `kvm_pvm` has none. | Read in `arch/x86/kvm/pvm/`. |
 | Host `WARNING` from a guest that never enters PVM mode | Seen on the cocoonstack 6.12.33 host kernel only. The 7.3.6 `pvm-730` host kernel reset the same guest with no warning and no taint. | A SeaBIOS guest under QEMU left `kvm_pvm: Inject event in non-PVM mode` and a `WARNING` in `__kvm_gpc_refresh` (taint 512). With `panic_on_warn=1` this is a host crash. |
 
