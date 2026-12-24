@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """Write and check the set descriptors of a release: set-ARCH-artifact.json,
-schema podos-artifact-1, kind set (kernels/README.md, "The set descriptor
+schema podos-artifact-2, kind set (kernels/README.md, "The set descriptor
 of each architecture").
 
     sets.py DIR RELEASE      write set-amd64- and set-arm64-artifact.json
@@ -123,8 +123,8 @@ def read_json(path):
             doc = json.load(f)
     except (OSError, ValueError) as e:
         raise Fault(f"cannot read {os.path.basename(path)}: {e}") from None
-    if not isinstance(doc, dict) or doc.get("schema") != "podos-artifact-1":
-        raise Fault(f"{os.path.basename(path)} is not podos-artifact-1")
+    if not isinstance(doc, dict) or doc.get("schema") != "podos-artifact-2":
+        raise Fault(f"{os.path.basename(path)} is not podos-artifact-2: check an old release with the tree of its tag")
     return doc
 
 
@@ -217,7 +217,7 @@ def build(d, release, arch):
     if not members:
         raise Fault(f"no qualified tuple for {arch}")
     return {
-        "schema": "podos-artifact-1",
+        "schema": "podos-artifact-2",
         "kind": "set",
         "target": f"set-{arch}",
         "description": f"the kernel and image pairs of {arch} that the checks of the release prove",

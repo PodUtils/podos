@@ -278,6 +278,8 @@ fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	# Not "&&": set -e does not work in a function of such a list.
 	if [ "${target%%-*}" = uml ]; then uml_last_boots; fi
+	# The facts of the boots for artifact.json (T-085).
+	"$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi

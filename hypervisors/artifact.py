@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: 0BSD
 """Write the manifest of each hypervisor build in a directory of release
 assets (hypervisors/release-assets.sh OUT): NAME-ARCH-artifact.json, schema
-podos-artifact-1 (kernels/README.md), for NAME qemu, qemu-VARIANT,
+podos-artifact-2 (kernels/README.md), for NAME qemu, qemu-VARIANT,
 cloud-hypervisor, firecracker, r64m and arm64emu-user and ARCH the host
 architecture.
 
@@ -155,7 +155,8 @@ def manifest(d, release, name, version, sources, arch):
     base = name.split("-")[0] if name.startswith("qemu-") else name
     desc = DESC[base] + (f" (the variant {name})" if base != name else "")
     doc = {
-        "schema": "podos-artifact-1",
+        "schema": "podos-artifact-2",
+        "kind": "build",
         "target": name,
         "description": desc,
         "release": release,

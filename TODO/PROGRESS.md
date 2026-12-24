@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 122 entries: 17 open, 24 partial, 0 blocked, 81 done.
+`TODO/INDEX.md` holds 127 entries: 22 open, 24 partial, 0 blocked, 81 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -128,6 +128,16 @@ each sibling issue addressed to podos, with its state.
 40. T-140 (P1, M1, partial): A discard sends the same free area again for each
     deleted file.
 41. T-141 (P1, M1, partial): hostfs share handling and attributes (GitHub #77).
+42. T-157 (P1, M3): The released reader of podcrates reads no manifest of
+    podos-artifact-2.
+43. T-158 (P2, M1): uml-inproc does not check that the host has FSGSBASE and
+    XSAVE.
+44. T-159 (P2, M3): No boot check proves the mode pvm-guest, and a runner can
+    skip gVisor.
+45. T-160 (P2, M1): The kernel uml accepts seccomp=on, and its guest then
+    loses a process at a SIGBUS.
+46. T-161 (P1, M1): uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does
+    not end.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

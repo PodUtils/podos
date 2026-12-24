@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**122 entries: 17 open, 24 partial, 0 blocked, 81 done.**
+**127 entries: 22 open, 24 partial, 0 blocked, 81 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 1 | 1 |
-| P1 | 0 | 10 | 0 | 33 | 43 |
-| P2 | 6 | 11 | 0 | 35 | 52 |
+| P1 | 2 | 10 | 0 | 33 | 45 |
+| P2 | 9 | 11 | 0 | 35 | 55 |
 | P3 | 11 | 3 | 0 | 12 | 26 |
-| All | 17 | 24 | 0 | 81 | 122 |
+| All | 22 | 24 | 0 | 81 | 127 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -161,4 +161,9 @@ There is no `XL`: split larger work into two entries.
 | [T-145](core.md) | P2 | M | M2 | feature | partial | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
+| [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
+| [T-158](core.md) | P2 | S | M1 | defect | open | uml-inproc does not check that the host has FSGSBASE and XSAVE |
+| [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
+| [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
+| [T-161](core.md) | P1 | M | M1 | defect | open | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |

@@ -98,7 +98,8 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
             libdw-dev
       - name: Build uml-smp of this commit
-        run: for s in source config kernel dist; do kernels/linux/build.sh uml-smp "$s"; done
+        # all: a manifest needs the record of the boot check (T-085).
+        run: kernels/linux/build.sh uml-smp all
         env:
           JOBS: "4"
           PODOS_WORK: ${{ runner.temp }}/linux

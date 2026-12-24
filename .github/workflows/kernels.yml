@@ -89,9 +89,12 @@ jobs:
         # (T-064); the Linux default is 65530, the runner can have more.
         if: startsWith(matrix.target, 'uml')
         run: sudo sysctl -w vm.max_map_count=65530
+      - name: KVM for the boot check of x86_64 (kernels/linux/boot/record.sh)
+        run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
+          # UML_GVISOR: require comes here with the target uml-gpu (T-159).
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/discard.sh counts the calls of the host with strace.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """Write the manifest of each image in a directory of release assets:
-IMAGE-ARCH-artifact.json, schema podos-artifact-1, kind image
+IMAGE-ARCH-artifact.json, schema podos-artifact-2, kind image
 (kernels/README.md, "The manifest of each image").
 
     artifact.py DIR RELEASE [--ghcr REPO]
@@ -150,7 +150,7 @@ def manifest(d, release, image, arch, ghcr):
     if ghcr:
         oci["reference"] = f"{ghcr}/{name}:{prefix}debian13-{arch}"
     return {
-        "schema": "podos-artifact-1",
+        "schema": "podos-artifact-2",
         "kind": "image",
         "target": image,
         "description": desc,

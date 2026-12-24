@@ -37,7 +37,7 @@ class Base(unittest.TestCase):
                              f"OCI manifest sha256:{'4' * 64}\n"
                              f"ext4 (decompressed) sha256 {sha(self.raw)}; zstd test\n")
         self.archive.write_bytes(subprocess.check_output(["zstd", "-qc"], input=self.raw))
-        self.doc = {"schema": "podos-artifact-1", "kind": "image", "target": "agent-box",
+        self.doc = {"schema": "podos-artifact-2", "kind": "image", "target": "agent-box",
                     "arch": "amd64", "release": "test-release"}
         self.sign()
 

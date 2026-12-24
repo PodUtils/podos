@@ -6691,14 +6691,23 @@ architecture (call C4).
    `boot_requirements` before a release writes it. One boot does not prove a
    minimum CPU ISA, and a count belongs to the mode that the check booted.
 
-Step 1 and 3 are done on 2026-12-16: GitHub #44 holds the exact shape, from the
-contract of that branch, with the mode `uml-inproc`. Left: podcrates accepts
-the field (its entry in `PodUtils/podcrates#327`), then step 2 and the code in `artifact.py`.
+Done on 2026-12-24: the code and the document. The manifests are
+`podos-artifact-2` (no reader of version 1 is kept, a ruling of the owner):
+each one has a `kind`; a kernel has `boot_requirements` and no `vcpus_max` and no
+`uml`, whose facts are in its modes. podos writes it first, because podcrates
+waited for a release with the field (`PodUtils/podcrates@T-4190`) and podos
+waited for podcrates. The values come from the build
+(`kernels/linux/bootreq.py`, `kernels/linux/boot/record.sh`), and the shape is
+`kernels/linux/kernel-manifest.schema.json`. The branch of #50 is not merged:
+its contract is the base of the schema, and its private probe has no use now.
+Left: the first release with it, its tag in #44, and the answer of podcrates.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml dist   # uml-artifact.json has boot_requirements with values of the closed lists
+kernels/linux/build.sh uml-smp all   # uml-smp-artifact.json has boot_requirements
+python3 -I kernels/linux/tests/bootreq-test.py
+python3 -I kernels/linux/bootreq.py --verify DIR   # DIR: the assets of a release
 python3 kernels/sets.py --verify DIR   # the set digests still verify
 ```
 
@@ -8654,6 +8663,187 @@ write to `rw/` of the seed (`vm/SEED.md`).
 
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
+```
+
+# T-157: The released reader of podcrates reads no manifest of podos-artifact-2
+
+**Source:** The check of GitHub #26 for T-085, 2026-12-24
+**Category:** defect
+**Milestone:** M3
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`pod_release::manifest` of podcrates v0.96.0 takes only the schema
+`podos-artifact-1`, so it refuses each manifest of the next release. It also
+refuses two manifests of version 1 of `vm-20261218-b1258e1` already:
+`uml-inproc-artifact.json` (the role `modules_builtin`) and
+`ubuntu-vm-amd64-artifact.json` (the field `ext4`).
+
+## Premise
+
+Run on 2026-12-24: the reader takes each of the 33 manifests of
+`podos-20261216-ad0aa94`, and refuses the two of the VM release and each kernel
+manifest with `boot_requirements`. Read in the crate: `Role` has no
+`modules_builtin`, `Declared` has no `kernel`, `library`, `build` or `vm_image`.
+podvm skips a manifest that it cannot read, with no line that says so.
+
+## Approach
+
+1. Give podcrates (`PodUtils/podcrates#327`) the schema and the list of changes.
+2. Run its new reader on each manifest of the next release before a consumer
+   moves its pin.
+
+## Prove
+
+```sh
+# a program that calls pod_release::manifest::read() on each *-artifact.json
+# of a podos-* and a vm-* release: 0 refused
+```
+
+# T-158: uml-inproc does not check that the host has FSGSBASE and XSAVE
+
+**Source:** The CPU flags of `boot_requirements` (T-085), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml-inproc` uses `wrfsbase` (`arch/um/inproc/entry.S`), `xgetbv` (`cpu.c`) and
+`xsave64` (`trap.c`) with no check. On a host CPU without them, or a host
+kernel that does not turn on `FSGSBASE` (before Linux 5.9, or `nofsgsbase`),
+it must end with SIGILL and no line that names the cause.
+
+## Premise
+
+Read, not run: no patch of the series reads `AT_HWCAP2` or tests a CPU flag;
+only the help of `CONFIG_UML_INPROC` names the need. The released program
+has 6 `wrfsbase` instructions, `uml` and `uml-smp` have none. The manifest gives
+the flags as `cpu_flags`.
+
+## Approach
+
+1. In `os_early_checks()`, test `HWCAP2_FSGSBASE` of `AT_HWCAP2` and the bit
+   OSXSAVE of `cpuid`. Without one, print one line and exit with a fixed code.
+2. Do the same there for syscall user dispatch, which now ends the machine
+   with SIGKILL.
+
+## Prove
+
+```sh
+# in a QEMU guest with -cpu max,-fsgsbase: one line that names FSGSBASE, and the exit code
+```
+
+# T-159: No boot check proves the mode pvm-guest, and a runner can skip gVisor
+
+**Source:** `ncpus_verified` of `boot_requirements` (T-085), 2026-12-24
+**Category:** feature
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`ncpus_verified` is empty for `pvm-guest`, the default mode of the target
+`pvm-guest`: no boot check runs a PVM guest. `gvisor` is `null` when a runner
+cannot start the sandbox, and the build then says so in one line and goes on.
+
+## Premise
+
+Read: no workflow loads `kvm_pvm` on a host and boots a PVM guest on it.
+Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
+`native-x86_64` and `pvm-guest` with KVM.
+
+## Approach
+
+1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
+   Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
+2. `UML_GVISOR: require` in the `linux` job of `kernels.yml`, when the target
+   `uml-gpu` needs the sandbox.
+
+## Prove
+
+```sh
+kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
+```
+
+# T-160: The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS
+
+**Source:** `boot/record.sh` on Linux 7.4 (T-085), run 51548548171, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml` with `seccomp=on` boots and fails the check `sigbus`: `Unexpectedly lost MM
+child! Affected tasks will segfault`, `wait_stub_done_seccomp : failed to wait for
+stub`, `the child died by signal 11`. Nothing tells the user that this mode is
+not one of `uml`.
+
+## Premise
+
+Read, not run for `uml-smp`: `uml.env` does not list the patches of seccomp mode (0015 to 0017, 0019, 0020,
+0022, 0023, 0033, 0035, 0037, 0039, 0042, 0055), and `uml-smp.env` does not list
+those of ptrace mode (0025, 0026, 0041). So the ptrace mode of `uml-smp` has no
+filter in its stub, and the stub keeps the memory file open. The boot check of
+`uml-smp` runs few boots with `seccomp=off`.
+
+## Approach
+
+1. Give all UML targets with stubs one series, with each patch right in both
+   modes. Then `uml-smp` with `ncpus=1` replaces `uml`, or `uml` has both modes.
+2. If that is not possible, each kernel refuses the mode that it does not carry,
+   with one line and an exit code.
+3. Change `modes_of()` of `kernels/linux/bootreq.py` to the result.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the kernel ends with one line
+```
+
+# T-161: uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end
+
+**Source:** `kernels.yml` run 51548548171, job `linux (uml-smp)`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+On a runner of GitHub (`ncpus=2 seccomp=on`) the check of T-113 gave `25 SIGINT:
+ok`, `24 SIGTERM: ok` and `1 SIGTERM: did not end in 30 s`. The other 49 kept the
+last write. `uml` passed 50 of 50 in the same run. A release build stops at it by
+chance.
+
+## Premise
+
+Not known: whether the guest stands still, or is slow. The log of the run does
+not have the console of the boot that failed: `power_off_boots()` keeps it in the
+work directory only.
+
+## Approach
+
+1. Print the last lines of the console, and the state and the stack of the
+   threads of the kernel, for a boot that does not end.
+2. Repeat the check some hundred times on a normal Linux host with 4 CPUs, and
+   find the cause.
+
+## Prove
+
+```sh
+UML_POWEROFFS=500 kernels/linux/build.sh uml-smp boot   # each power-off ends
 ```
 
 # T-169: UML page-table synchronization updates
