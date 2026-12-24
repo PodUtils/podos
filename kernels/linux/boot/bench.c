@@ -274,15 +274,20 @@ static int vdso_sleep_check(void)
 		[VDSO_DRIFT] = "clocks disagree",
 		[VDSO_UNCERTAIN] = "measurement inconclusive",
 	};
-	if (vdso_window_read(&start))
-		return 1;
-	if (nanosleep(&half, NULL)) {
-		printf("podos-boot: vdso: nanosleep failed: %s\n", strerror(errno));
-		return 1;
+	/* A busy host can stop us inside each window: that measures nothing. Again then. */
+	for (int i = 0; i < 5; i++) {
+		if (vdso_window_read(&start))
+			return 1;
+		if (nanosleep(&half, NULL)) {
+			printf("podos-boot: vdso: nanosleep failed: %s\n", strerror(errno));
+			return 1;
+		}
+		if (vdso_window_read(&end))
+			return 1;
+		rc = vdso_elapsed_check(start, end);
+		if (rc != VDSO_UNCERTAIN)
+			break;
 	}
-	if (vdso_window_read(&end))
-		return 1;
-	rc = vdso_elapsed_check(start, end);
 	if (rc != VDSO_AGREES) {
 		printf("podos-boot: vdso: %s: start %lld/%lld/%lld, end %lld/%lld/%lld ns (sys/vDSO/sys)\n",
 		       why[rc], start.before, start.vdso, start.after, end.before, end.vdso, end.after);

@@ -7129,7 +7129,7 @@ strace -f -e trace=fsync,fdatasync -o trace ./linux ubd0=box.cow,BACKING ...   #
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -7174,6 +7174,29 @@ not known. Patches 0046 and 0047 change the ubd driver only.
 ```sh
 for i in $(seq 100); do kernels/linux/build.sh uml-smp boot || break; done   # 100 passes on a busy host
 ```
+
+## Done
+
+2026-12-24. Not seen again, and the cause is not known. All runs: `tlbsmp 10`, `vdso`
+and `hostvdso` three times in each boot, `seccomp=on ncpus=2`, four boots at a time on
+4 host CPUs with 4 busy loops.
+
+* The kernel of that time (commit 16220cc, Linux 7.3.7 with 0046 and 0047): 60 boots,
+  no fault. In 99 of the 180 checks the stub gave no host clock, so 81 made the call.
+* Linux 7.4 with the patches of 2026-12-24: 100 boots, 300 checks, each with 1000
+  calls: no lost result in 300000 calls.
+
+So nothing proves that a patch has cured it. Patch 0048 came after the first report:
+the sync takes its mark out of an entry atomically, and without it a changed entry can
+keep its old mapping. That fits a write that goes to an old page, but it is a guess.
+
+The check now writes a pattern before each call. At a fault it prints the number of the
+call, if nothing was written, the address, and the page entry. When that line comes,
+open this entry again.
+
+One of the 100 boots failed in the check `vdso`: "measurement inconclusive". The host had
+stopped the guest inside each window of the measurement. The check now measures again up
+to five times when a measurement says nothing. A wrong clock still fails at once.
 
 # T-093: The unkernel build stops when git.kernel.org gives an empty file for some minutes
 
