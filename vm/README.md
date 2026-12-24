@@ -35,6 +35,9 @@ The machine lets its file system grow at each boot when the host has made the
 file longer. The host needs no `resize2fs`. Make the file longer only while the
 machine is off: the disk driver does not see a new size (T-145).
 
+`uml-smp-linux` also starts in a gVisor sandbox, where `uml-inproc-linux` cannot
+run.
+
 `GLIBC_TUNABLES` is for each of the UML kernels: the C library in it then
 registers no `rseq` area with the host. `uml-inproc-linux` gives such an area
 back by itself, so there it is a second guard. The guest does not see the
@@ -193,6 +196,38 @@ names a file of words that must not occur either.
 ### The seed
 
 `SEED.md`: what the host tells the machine, and what the machine tells the host.
+
+## A GPU of the host (`vm/gpu/`)
+
+`uml-smp-linux` gives the guest an NVIDIA GPU of the host with `hostdev=`
+(`kernels/README.md`, read the limits there). The host user needs the right to
+open the devices, and nothing else: no root, no `/dev/kvm`. A gVisor sandbox
+with a GPU works in the same way.
+
+| File | What |
+| --- | --- |
+| `devices.sh` | prints the value of `hostdev=`: each NVIDIA device that this user can open |
+| `driver-files.sh DIR` | copies the user-space part of the driver of the host. The programs of the guest need it in exactly the version of the kernel module of the host |
+| `cuda.py` | a CUDA test with the library of the driver alone |
+| `check.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` | the whole test with no person in it: PASS or FAIL as the last line, each step in `WORKDIR/result.tsv` |
+
+The steps, as `check.sh` does them:
+
+1. Host: `hostdev=$(sh vm/gpu/devices.sh)` goes to the command line of the kernel,
+   with `seccomp=on um_host_free=1000`.
+2. Host: `sh vm/gpu/driver-files.sh driver`, at each start: the driver of a hosted
+   machine can change between two starts.
+3. Guest: `driver/` goes to `/usr/local/nvidia`, its `lib` into
+   `/etc/ld.so.conf.d/`, then `ldconfig`.
+4. Guest, for containers: the NVIDIA container toolkit, `nvidia-ctk cdi generate
+   --library-search-path /usr/local/nvidia/lib`, then
+   `docker run --device nvidia.com/gpu=all`.
+
+For a start with no step by hand, the disk still needs two parts, which podos
+does not ship yet (T-153): the toolkit as a pinned package in the image, and a
+unit that takes `driver/` from the seed at each boot and writes the CDI file.
+The start of the kernel itself with the right words is the work of the launcher
+of the consumer.
 
 ## A machine that moves between hosts
 
