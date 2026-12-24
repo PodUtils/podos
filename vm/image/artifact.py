@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """Write ID-artifact.json, the manifest of the VM image (schema
-podos-artifact-1, kind vm_image): the role, the size and the SHA-256 of each
+podos-artifact-2, kind vm_image): the role, the size and the SHA-256 of each
 file, and what a host needs to check the disk after it unpacks it.
 
     artifact.py DIR ID EPOCH        (EXT4_SUM and EXT4_SIZE in the environment)
@@ -32,7 +32,7 @@ def main(argv):
             files.append({"role": role, "asset": name + suffix, "size": os.path.getsize(path),
                           "sha256": hashlib.file_digest(f, "sha256").hexdigest()})
     doc = {
-        "schema": "podos-artifact-1", "kind": "vm_image", "target": name, "arch": "amd64",
+        "schema": "podos-artifact-2", "kind": "vm_image", "target": name, "arch": "amd64",
         "description": "Ubuntu 24.04 server: the root disk of a VM that is an ordinary process (vm/README.md)",
         "ext4": {"sha256": os.environ["EXT4_SUM"], "size": int(os.environ["EXT4_SIZE"]), "mtime": epoch,
                  "label": "podos-vm", "unpack": "zstd -d --long=27"},

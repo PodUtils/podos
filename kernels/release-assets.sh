@@ -74,8 +74,8 @@ for d in "$in"/*/; do
 	fi
 done
 [ "$found" = 1 ] || { echo "release-assets.sh: no build output in $in" >&2; exit 1; }
-# Each kernel says what it needs of its host, or none does (T-085).
-python3 -I "$(dirname "$0")/linux/bootreq.py" --verify "$out" >&2 || { echo "release-assets.sh: boot_requirements of a kernel" >&2; exit 1; }
+# Each manifest of a kernel or a library holds (T-085).
+python3 -I "$(dirname "$0")/linux/bootreq.py" --verify "$out" >&2 || { echo "release-assets.sh: a kernel manifest is wrong" >&2; exit 1; }
 # The trust note of seccomp mode (T-068, kernels/README.md).
 if [ "$uml_smp" = 1 ]; then
 	{

@@ -1,0 +1,110 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/PodUtils/podos/blob/main/kernels/linux/kernel-manifest.schema.json",
+ "title": "The manifest of a kernel of podos (podos-artifact-2, the kinds kernel and library)",
+ "description": "kernels/linux/artifact.py writes it, kernels/linux/bootreq.py checks it with the rules between the fields.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["arch", "description", "files", "kind", "linking", "release", "schema", "target", "tuning"],
+ "properties": {
+  "schema": {"enum": ["podos-artifact-2"]},
+  "kind": {"description": "kernel: a kernel that boots, with boot_requirements. library: LKL, without it.", "enum": ["kernel", "library"]},
+  "target": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+  "description": {"type": "string"},
+  "release": {"description": "uname -r.", "type": "string"},
+  "arch": {"description": "The ARCH of the kernel build.", "enum": ["x86", "um", "arm64", "riscv", "loongarch", "powerpc", "s390", "lkl"]},
+  "linking": {"description": "static: the kernel file is a static program or library of the host. none: a kernel image.", "enum": ["static", "none"]},
+  "files": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/file"}},
+  "tuning": {
+   "type": "object", "additionalProperties": false,
+   "required": ["hz", "tcp_cc", "zswap_compressor", "zswap_default_on"],
+   "properties": {
+    "hz": {"type": "integer", "minimum": 0},
+    "tcp_cc": {"type": "string"},
+    "zswap_compressor": {"type": "string"},
+    "zswap_default_on": {"type": "boolean"}
+   }
+  },
+  "host_notes": {"description": "pvm-host: the module, its conflicts and the command line of the host.", "type": "object"},
+  "boot_requirements": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["cpu_isa_level", "modes", "static_release_compliant"],
+   "properties": {
+    "cpu_isa_level": {
+     "description": "The least CPU that runs the kernel: the host CPU for a UML kernel and a host kernel, the guest CPU for a guest.",
+     "enum": ["x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4", "armv8-a", "rv64gc", "loongarch64",
+              "power8", "power9", "power10", "z10", "z196", "zEC12", "z13", "z14", "z15", "z16", "z17"]
+    },
+    "static_release_compliant": {
+     "description": "Each program of the target is static, those in a package too. The build stops when one is not.",
+     "type": "boolean"
+    },
+    "modes": {"description": "Each way to run the kernel. The first is the default.", "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mode"}}
+   }
+  }
+ },
+ "$defs": {
+  "file": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["asset", "role", "sha256", "size"],
+   "properties": {
+    "role": {"enum": ["kernel", "kernel_elf", "kconfig", "package", "modules_builtin", "buildinfo", "bench", "library", "headers"]},
+    "asset": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+~-]*$"},
+    "size": {"type": "integer", "minimum": 0},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+   }
+  },
+  "mode": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["cmdline", "cpu_flags", "gvisor", "host_tasks", "isolation_grade", "log_line", "memory_file", "mode", "ncpus_max",
+                "ncpus_verified", "needs", "trust_note", "virtio"],
+   "properties": {
+    "mode": {"enum": ["host", "kvm-guest", "pvm-guest", "tcg-guest", "uml-ptrace", "uml-seccomp", "uml-inproc"]},
+    "isolation_grade": {
+     "description": "none: a host kernel. trusted: only for a guest that the host trusts. untrusted: a boundary, with a launcher that enforces its own policy.",
+     "enum": ["none", "trusted", "untrusted"]
+    },
+    "trust_note": {"description": "UML: who may use one guest. null: not a UML mode.", "type": ["string", "null"]},
+    "ncpus_verified": {
+     "description": "The CPU counts that the boot check booted, rising. Empty: no boot check in this mode.",
+     "type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}
+    },
+    "ncpus_max": {"description": "The most CPUs in this mode.", "type": "integer", "minimum": 1},
+    "cmdline": {
+     "description": "The words of the kernel command line that select the mode.",
+     "type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^ ]+$"}
+    },
+    "log_line": {"description": "UML: the line of the kernel log that names the mode, with {ncpus}. null: not a UML mode.", "type": ["string", "null"]},
+    "needs": {
+     "description": "What the host must allow. For UML: each facility without which the boot check failed.",
+     "type": "array", "uniqueItems": true,
+     "items": {"enum": ["ptrace", "seccomp-filter", "syscall-user-dispatch", "wx-memory", "memfd", "execveat", "close-range",
+                        "sched-setaffinity", "personality", "kvm", "kvm-pvm"]}
+    },
+    "cpu_flags": {
+     "description": "The flags of /proc/cpuinfo of the host that this mode needs beside cpu_isa_level.",
+     "type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}
+    },
+    "gvisor": {
+     "description": "UML: the kernel boots in a gVisor sandbox. null: not checked, or not a UML mode.",
+     "type": ["boolean", "null"]
+    },
+    "host_tasks": {
+     "description": "UML: process: one host process for each guest process. process-cpu: the same, each with at most one thread for each guest CPU. null: not a UML mode.",
+     "enum": ["process", "process-cpu", null]
+    },
+    "memory_file": {
+     "description": "UML: tmpfs: the guest memory needs a tmpfs with room for mem=, else it goes to a disk. memfd: without such a tmpfs it goes to a memfd. null: not a UML mode.",
+     "enum": ["tmpfs", "memfd", null]
+    },
+    "virtio": {
+     "description": "A VM guest: the virtio transports that are built in.",
+     "type": "array", "uniqueItems": true, "items": {"enum": ["pci", "mmio", "ccw"]}
+    }
+   }
+  }
+ }
+}

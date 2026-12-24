@@ -724,42 +724,32 @@ fixture.
 
 `kernels/linux/artifact.py` writes `artifact.json` beside the outputs; the
 release names it `TARGET-artifact.json` and lists its SHA-256 in
-`SHA256SUMS`, so a consumer can pin it. Fields (schema
-`podos-artifact-1`):
+`SHA256SUMS`, so a consumer can pin it. The schema is `podos-artifact-2`, and
+`linux/kernel-manifest.schema.json` gives the whole shape (JSON Schema
+2020-12); `linux/bootreq.py` holds the rules between the fields. Each
+manifest of a release has a `kind`: `kernel`, `library` (LKL), `build`
+(`hypervisors/README.md`), `image`, `set` or `vm_image` (`vm/`). Releases before
+T-085 have `podos-artifact-1`: check one with the scripts of its tag.
 
 | Field | Value |
 | --- | --- |
 | `target`, `description`, `release`, `arch` | the target, its line of the table above, `uname -r`, the kernel `ARCH` |
-| `files` | each file with `role`, `asset` (its release name), `size`, `sha256`. Roles: `kernel` (the boot image), `kernel_elf` (a `vmlinux` beside it), `kconfig`, `package` (a `.deb`), `buildinfo` |
-| `linking` | `static` for a program that runs on the host (`uml`, `uml-smp`: no `PT_INTERP`, no `DT_NEEDED`), `none` for a kernel image |
-| `vcpus_max` | `CONFIG_NR_CPUS` with SMP, else 1: a launcher refuses more CPUs |
+| `files` | each file with `role`, `asset` (its release name), `size`, `sha256`. Roles: `kernel` (the boot image), `kernel_elf` (a `vmlinux` beside it), `kconfig`, `package` (a `.deb`), `modules_builtin`, `bench`, `buildinfo`; of LKL also `library` and `headers` |
+| `linking` | `static` for a file that runs on the host (UML, LKL), `none` for a kernel image |
 | `tuning` | `CONFIG_HZ`, the default TCP congestion control (`bbr` is BBR v1), the zswap compressor and whether zswap is on |
-| `uml` | UML only: the modes, the default (`ptrace`), and `mode_line` |
-| `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the CPU features, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
-| `boot_requirements` | what the kernel needs of its host and what its boot check proved ("What a kernel needs of its host", below) |
-
-A UML kernel prints one fixed line in the kernel log (patch
-`linux-7.3.7/0005`), which the init of a guest reads from `/dev/kmsg`:
-`UML userspace mode: MODE, ncpus N`, with MODE `ptrace` or `seccomp`.
-Without `seccomp=on` the mode is `ptrace`; `ncpus` above 1 needs
-`seccomp=on`, which is for trusted images only: inside a seccomp-mode
-guest each local user is root to the guest.
+| `boot_requirements` | `kernel` only: what the kernel needs of its host and what its boot check proved (below) |
+| `host_notes` | `pvm-host` only (`HOST_NOTES` of the target, `linux/targets/pvm-host.host.json`): the module `kvm-pvm` and its conflicts, the host command line (`pti=off` with `Mitigation: PTI`, `fred=off` on a FRED CPU), `nokaslr` as not necessary, the grade `pvm_vm` |
 
 ## What a kernel needs of its host
 
-`boot_requirements` in the manifest of each Linux target (T-085) lets a
-launcher choose a kernel and a mode from the manifest alone. The manifests of
-LKL, the unkernel bundle, images, hypervisors and sets do not have it. No
-field means that the facts are not known. The shape is
-`linux/boot-requirements.schema.json` (JSON Schema 2020-12);
-`linux/bootreq.py` holds the rules between the fields.
+`boot_requirements` in the manifest of each kernel (T-085) lets a
+launcher choose a kernel and a mode from the manifest alone.
 
 | Field | Value and its source |
 | --- | --- |
 | `cpu_isa_level` | the least CPU that runs the kernel, from the `-march=` or `-mcpu=` of `init/main.o` and `CONFIG_X86_REQUIRED_FEATURE_*`. For a guest it is the CPU that the hypervisor shows |
 | `static_release_compliant` | `true`: the program has no `PT_INTERP` and no `DT_NEEDED`, and `check-static.sh` passed for each program of a package. The build stops when one is not static |
-| `mode`, `isolation_grade`, `ncpus_verified` | those of the default mode, the first of `modes` |
-| `modes` | one object for each way to run the kernel, from its `.config` |
+| `modes` | one object for each way to run the kernel, from its `.config`. The first is the default |
 
 Each object of `modes`:
 
@@ -768,10 +758,12 @@ Each object of `modes`:
 | `mode` | `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`, `uml-ptrace`, `uml-seccomp`, `uml-inproc` |
 | `isolation_grade` | `none` (a host kernel), `trusted` (only for a guest that the host trusts: UML and PVM), `untrusted` (a boundary, with a launcher that enforces its own policy) |
 | `ncpus_verified` | the CPU counts that the boot check booted, from the kernel log of each boot. Empty: no boot check in this mode |
-| `ncpus_max` | the most CPUs: `vcpus_max`, and 1 for `uml-ptrace` (`os_early_checks()` stops with more) |
+| `trust_note` | UML: who may use one guest. In a `uml-seccomp` guest each local user is root to the guest |
+| `ncpus_max` | the most CPUs: `CONFIG_NR_CPUS` with SMP, and 1 for `uml-ptrace` (`os_early_checks()` stops with more) |
 | `cmdline` | the words that select the mode: `seccomp=off`, `seccomp=on` |
+| `log_line` | UML: the line of the kernel log that names the mode (patch `linux-7.3.7/0005`), with `{ncpus}`. The init of a guest reads it from `/dev/kmsg` |
 | `needs` | what the host must allow (below) |
-| `cpu_flags` | flags of `/proc/cpuinfo` that the host needs beside the level: `fsgsbase` and `xsave` for `uml-inproc` (its entry code has `wrfsbase`, `xgetbv` and `xsave64` with no other way), and those of `host_notes` for `pvm-host` |
+| `cpu_flags` | flags of `/proc/cpuinfo` that the host needs beside the level: `fsgsbase` and `xsave` for `uml-inproc` (its entry code has `wrfsbase`, `xgetbv` and `xsave64` with no other way), and `fsgsbase`, `rdtscp`, `cx16` of `kvm_pvm` for the mode `host` of `pvm-host` |
 | `gvisor` | UML: whether the kernel boots in a gVisor sandbox (`linux/boot/gvisor.sh`, the platform systrap). `null`: not checked |
 | `host_tasks` | UML: `process`: the host has one process for each guest process, and in seccomp mode up to 8 more. `process-cpu`: the same with up to one thread for each guest CPU in each process, and up to 32 processes more. Keep `kernel.threads-max` of the guest below the limit of the host (GitHub #67) |
 | `memory_file` | UML: `tmpfs`: the guest memory needs a tmpfs without `noexec` and with room for `mem=` (`TMPDIR`, `/dev/shm` or `/tmp`), else it goes to a file on a disk. `memfd`: without such a tmpfs it goes to a memfd |
@@ -798,10 +790,10 @@ need. A launcher tests the same call:
 
 `boot/record.sh` writes `record.txt` in the work directory of the boot check,
 and `artifact.py` reads it. The record names the SHA-256 of the image that
-booted: `dist` stops when it is another one. `dist` without a boot check
-writes no `boot_requirements`. `release-assets.sh` and
-`scripts/verify-release.sh` run `bootreq.py --verify`: each kernel of a
-release has the field or none has, and it agrees with the `.config` and with
+booted: `dist` stops when it is another one, or when there is no record.
+`release-assets.sh` and
+`scripts/verify-release.sh` run `bootreq.py --verify`: each kernel manifest
+holds and agrees with the `.config` and with
 the program. A native x86_64 or PVM guest kernel also boots with KVM when
 the user can write `/dev/kvm`. `UML_GVISOR=require` makes a missing sandbox a
 failure.
@@ -809,7 +801,7 @@ failure.
 ## The manifest of each image
 
 `images/artifact.py DIR RELEASE [--ghcr REPO]` writes
-`IMAGE-ARCH-artifact.json` (schema `podos-artifact-1`) for each image in
+`IMAGE-ARCH-artifact.json` (schema `podos-artifact-2`) for each image in
 the assets of the `publish` job of `release.yml`. Fields:
 
 | Field | Value |
@@ -826,7 +818,7 @@ the assets of the `publish` job of `release.yml`. Fields:
 ## The set descriptor of each architecture
 
 `kernels/sets.py DIR RELEASE` writes `set-ARCH-artifact.json` (schema
-`podos-artifact-1`, `kind` `set`) after the image manifests. `PLAN` in
+`podos-artifact-2`, `kind` `set`) after the image manifests. `PLAN` in
 `sets.py` holds each check of the `rungs` job of `release.yml`: the arch,
 the rung, the kernel target, the image format, the init mode, the console,
 the command line and the name of its rung line. Each `tuples` entry is one
@@ -942,7 +934,7 @@ other: each program can read and write the guest kernel and each other
 program, and it has the rights of the host user that runs the kernel. Use
 one guest for one person, one agent or one job, and run it as a user with no
 other rights. The guest has no address space randomization. The manifest
-says this in `uml.trust_note`.
+says this in `trust_note` of the mode.
 
 The release `vm-20261218-b1258e1` has the kernel of version 10 of the series,
 the author's 0001-0012 in `inproc/` (SHA-256 of `linux`

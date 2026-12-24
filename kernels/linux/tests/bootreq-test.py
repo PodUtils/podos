@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Table tests of boot_requirements (kernels/linux/bootreq.py, artifact.py,
-the schema, the refusals of boot/hostneeds.c). Each table pins a class of
-fault: a value that the build does not prove, or two fields that contradict
-each other. With the module jsonschema, each verdict of bootreq.shape() is
-compared with it. scripts/check.sh runs this file (check manifests).
+"""Table tests of the kernel manifests (kernels/linux/artifact.py,
+bootreq.py, the schema, the refusals of boot/hostneeds.c). Each table pins a
+class of fault: a value that the build does not prove, or two fields that
+contradict each other. With the module jsonschema, each verdict of
+bootreq.shape() is compared with it. scripts/check.sh runs this file (check
+manifests).
 """
 
 import copy
-import hashlib
 import json
 import os
 import re
@@ -19,9 +19,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LINUX = os.path.dirname(HERE)
-sys.path.insert(0, LINUX)
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import bootreq  # noqa: E402
+from fixture import LINUX, STUB, TARGETS, elf, make, write  # noqa: E402
 
 try:
     from jsonschema import Draft202012Validator
@@ -30,71 +30,6 @@ except ImportError:
 
 with open(bootreq.SCHEMA, encoding="utf-8") as _f:
     SCHEMA = json.load(_f)
-V1 = "".join(f"CONFIG_X86_REQUIRED_FEATURE_{x}=y\n" for x in ("ALWAYS", "CX8", "CMOV", "FXSR", "XMM2", "LM"))
-SMP = "CONFIG_SMP=y\nCONFIG_NR_CPUS=8\n"
-VIRTIO = SMP + "CONFIG_VIRTIO_PCI=y\n"
-STUB = "refused uml-ptrace ptrace fail\nrefused uml-ptrace memfd ok\nrefused uml-seccomp seccomp-filter fail\n"
-# target: arch, boot image, .config, compiler words, record, other files.
-TARGETS = {
-    "uml": ("um", "linux", "", "", "boot uml-ptrace 1\nboot uml-seccomp 1\n" + STUB + "gvisor uml-ptrace fail\n", ()),
-    "uml-smp": ("um", "linux", SMP, "", "boot uml-seccomp 4\nboot uml-seccomp 2\nboot uml-seccomp 2\nboot uml-ptrace 1\n" + STUB, ()),
-    "uml-inproc": ("um", "linux", SMP + "CONFIG_UML_INPROC=y\n", "",
-                   "boot uml-inproc 2\nrefused uml-inproc syscall-user-dispatch fail\ngvisor uml-inproc fail\n", ()),
-    "native-x86_64": ("x86", "bzImage", V1 + VIRTIO + "CONFIG_KVM_GUEST=y\n", " -march=x86-64", "boot tcg-guest 2\nboot kvm-guest 2\n",
-                      ("linux-image-x.deb",)),
-    "native-arm64": ("arm64", "Image", VIRTIO + "CONFIG_PARAVIRT=y\n", "", "boot tcg-guest 2\n", ("linux-image-y.deb",)),
-    "pvm-guest": ("x86", "bzImage", V1 + VIRTIO + "CONFIG_VIRTIO_MMIO=y\nCONFIG_KVM_GUEST=y\nCONFIG_PVM_GUEST=y\n", " -march=x86-64",
-                  "boot tcg-guest 2\n", ("vmlinux",)),
-    "tcg-riscv64": ("riscv", "Image", VIRTIO + "CONFIG_FPU=y\n", " -march=rv64imac_zicsr_zifencei", "boot tcg-guest 2\n", ()),
-    "tcg-s390x": ("s390", "bzImage", VIRTIO + "CONFIG_S390_GUEST=y\n", " -march=z196", "boot tcg-guest 2\n", ()),
-    "tcg-ppc64le": ("powerpc", "vmlinux", VIRTIO, " -mcpu=power8", "boot tcg-guest 2\n", ()),
-    "tcg-loongarch64": ("loongarch", "vmlinux", VIRTIO, " -march=loongarch64", "boot tcg-guest 2\n", ()),
-    "tcg-arm64": ("arm64", "Image", VIRTIO, "", "boot tcg-guest 2\n", ()),
-}
-
-
-def elf(phdrs=(), body=b""):
-    """A small ELF64 program with the program headers (type, bytes)."""
-    head = b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, 0, 64, 0, 0, 64, 56, len(phdrs), 0, 0, 0)
-    at, table, data = 64 + 56 * len(phdrs), b"", b""
-    for kind, part in phdrs:
-        table += struct.pack("<IIQQQQQQ", kind, 4, at + len(data), 0, 0, len(part), len(part), 8)
-        data += part
-    return head + table + data + body
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def write(path, data):
-    with open(path, "wb") as f:
-        f.write(data if isinstance(data, bytes) else data.encode())
-
-
-def make(d, target, image=None, record=None, conf="", march=None, stale=False):
-    """Run artifact.py as build.sh dist does: (exit code, manifest, errors)."""
-    arch, boot, base, words, rec, more = TARGETS[target]
-    out = os.path.join(d, target)
-    os.makedirs(out)
-    if image is None:
-        image = elf(body=b"\xf3\x48\x0f\xae\xd0" if target == "uml-inproc" else b"") if arch == "um" else b"image"
-    for name in more:
-        write(os.path.join(out, name), name)
-    write(os.path.join(out, boot), image)
-    write(os.path.join(out, "config"), base + conf)
-    write(os.path.join(d, "built"), b"with debug" + image)
-    write(os.path.join(d, "record"), f"image {sha(b'other' if stale else b'with debug' + image)}\n" + (rec if record is None else record))
-    env = dict(os.environ, BOOT_RECORD=os.path.join(d, "record"), BOOT_BUILT=os.path.join(d, "built"),
-               KERNEL_MARCH=words if march is None else march)
-    p = subprocess.run([sys.executable, "-I", os.path.join(LINUX, "artifact.py"), out, target, "test", arch, boot,
-                        "static" if arch == "um" else "none"], env=env, capture_output=True, text=True, check=False)
-    path = os.path.join(out, "artifact.json")
-    man = None
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            man = json.load(f)
-    return p.returncode, man, p.stderr
 
 
 def manifest(target, **kw):
@@ -104,13 +39,24 @@ def manifest(target, **kw):
         return man
 
 
-class BootRequirements(unittest.TestCase):
-    def shape(self, req):
-        """The verdict of bootreq.shape(), which must be that of jsonschema."""
-        bad = bootreq.shape(req, SCHEMA, SCHEMA)
-        if Draft202012Validator:
-            self.assertEqual(not bad, Draft202012Validator(SCHEMA).is_valid(req), bad)
-        return bad
+def row(i, **kw):
+    return lambda m: m["boot_requirements"]["modes"][i].update(kw)
+
+
+def req(**kw):
+    return lambda m: m["boot_requirements"].update(kw)
+
+
+class KernelManifest(unittest.TestCase):
+    def refuse(self, good, table):
+        for name, edit in table.items():
+            with self.subTest(name):
+                man = copy.deepcopy(good)
+                edit(man)
+                bad = bootreq.shape(man, SCHEMA, SCHEMA)
+                if Draft202012Validator:
+                    self.assertEqual(not bad, Draft202012Validator(SCHEMA).is_valid(man), bad)
+                self.assertTrue(bootreq.faults(man))
 
     def test_each_target(self):
         want = {
@@ -120,19 +66,27 @@ class BootRequirements(unittest.TestCase):
             "native-x86_64": ("x86-64-v1", ["host", "kvm-guest", "tcg-guest"], []),
             "native-arm64": ("armv8-a", ["host", "kvm-guest", "tcg-guest"], []),
             "pvm-guest": ("x86-64-v1", ["pvm-guest", "kvm-guest", "tcg-guest"], []),
+            "pvm-host": ("x86-64-v1", ["host", "kvm-guest", "tcg-guest"], []),
             "tcg-riscv64": ("rv64gc", ["tcg-guest"], [2]),
             "tcg-s390x": ("z196", ["tcg-guest"], [2]),
             "tcg-ppc64le": ("power8", ["tcg-guest"], [2]),
             "tcg-loongarch64": ("loongarch64", ["tcg-guest"], [2]),
             "tcg-arm64": ("armv8-a", ["tcg-guest"], [2]),
+            "lkl": None,
         }
         self.assertEqual(set(want), set(TARGETS))
-        for target, (level, modes, counts) in want.items():
+        for target, facts in want.items():
             with self.subTest(target=target):
                 man = manifest(target)
-                req = man["boot_requirements"]
-                self.assertEqual((req["cpu_isa_level"], [r["mode"] for r in req["modes"]], req["ncpus_verified"]), (level, modes, counts))
-                self.assertEqual((self.shape(req), bootreq.faults(man)), ([], []))
+                self.assertEqual((man["schema"], man["kind"]), ("podos-artifact-2", "kernel" if facts else "library"))
+                self.assertEqual(bootreq.faults(man), [])
+                if Draft202012Validator:
+                    Draft202012Validator(SCHEMA).validate(man)
+                if facts is None:
+                    self.assertNotIn("boot_requirements", man)
+                    continue
+                r = man["boot_requirements"]
+                self.assertEqual((r["cpu_isa_level"], [m["mode"] for m in r["modes"]], r["modes"][0]["ncpus_verified"]), facts)
 
     def test_values_of_the_record(self):
         rows = {r["mode"]: r for r in manifest("uml-smp")["boot_requirements"]["modes"]}
@@ -142,9 +96,20 @@ class BootRequirements(unittest.TestCase):
         self.assertEqual((rows["uml-ptrace"]["cmdline"], rows["uml-seccomp"]["cmdline"]), (["seccomp=off"], ["seccomp=on"]))
         # No sandbox on the host of the check: not known, which is not false.
         self.assertIsNone(rows["uml-ptrace"]["gvisor"])
-        row = manifest("uml-inproc")["boot_requirements"]["modes"][0]
-        self.assertEqual((row["cpu_flags"], row["gvisor"], row["host_tasks"]), (["fsgsbase", "xsave"], False, "process-cpu"))
+        one = manifest("uml-inproc")["boot_requirements"]["modes"][0]
+        self.assertEqual((one["cpu_flags"], one["gvisor"], one["host_tasks"]), (["fsgsbase", "xsave"], False, "process-cpu"))
         self.assertEqual(manifest("pvm-guest")["boot_requirements"]["modes"][0]["virtio"], ["pci", "mmio"])
+        host = manifest("pvm-host")
+        self.assertEqual(host["boot_requirements"]["modes"][0]["cpu_flags"], ["fsgsbase", "rdtscp", "cx16"])
+        self.assertNotIn("cpu_features", host["host_notes"])
+
+    def test_the_log_lines_are_those_of_the_boot_checks(self):
+        text = ""
+        for name in ("check.sh", "check-inproc.sh"):
+            with open(os.path.join(LINUX, "boot", name), encoding="utf-8") as f:
+                text += f.read()
+        for mode, line in bootreq.LOG_LINES.items():
+            self.assertIn(line.replace("{ncpus}", "1" if mode == "uml-ptrace" else "2"), text)
 
     def test_the_build_stops(self):
         ptrace = "boot uml-ptrace 1\nboot uml-seccomp 1\n"
@@ -175,43 +140,49 @@ class BootRequirements(unittest.TestCase):
                 code, man, err = make(d, target, **change)
                 self.assertEqual((code, man), (1, None), err)
                 self.assertIn(why, err)
+        # A dist with no boot check at all.
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, "linux"), elf())
+            write(os.path.join(d, "config"), "")
+            env = dict(os.environ, BOOT_RECORD=os.path.join(d, "none"))
+            p = subprocess.run([sys.executable, "-I", os.path.join(LINUX, "artifact.py"), d, "uml", "t", "um", "linux", "static"],
+                               env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("run the boot step first", p.stderr)
 
     def test_static_pie_is_static(self):
         self.assertEqual(manifest("uml", image=elf([(2, struct.pack("<QQQQ", 5, 1, 0, 0))]))["linking"], "static")
 
-    def test_no_record_no_field(self):
-        with tempfile.TemporaryDirectory() as d:
-            write(os.path.join(d, "linux"), b"x")
-            write(os.path.join(d, "config"), "")
-            env = {k: v for k, v in os.environ.items() if k != "BOOT_RECORD"}
-            subprocess.run([sys.executable, "-I", os.path.join(LINUX, "artifact.py"), d, "uml", "t", "um", "linux", "static"],
-                           env=env, check=True)
-            with open(os.path.join(d, "artifact.json"), encoding="utf-8") as f:
-                self.assertNotIn("boot_requirements", json.load(f))
-
     def test_contradictions(self):
-        def row(i, **kw):
-            return lambda r: r["modes"][i].update(kw)
-        table = {
-            "a level of another arch": lambda r: r.update(cpu_isa_level="armv8-a"),
-            "an unknown level": lambda r: r.update(cpu_isa_level="unknown"),
-            "an unknown field": lambda r: r.update(extra=1),
-            "a missing field": lambda r: r.pop("static_release_compliant"),
-            "static is a word": lambda r: r.update(static_release_compliant="true"),
-            "static is false": lambda r: r.update(static_release_compliant=False),
-            "no mode": lambda r: r.update(modes=[]),
-            "another default": lambda r: r.update(mode="uml-seccomp"),
-            "another grade of the default": lambda r: r.update(isolation_grade="untrusted"),
-            "other counts of the default": lambda r: r.update(ncpus_verified=[]),
-            "a mode twice": lambda r: r["modes"].append(copy.deepcopy(r["modes"][0])),
+        self.refuse(manifest("uml-smp"), {
+            "the old schema": lambda m: m.update(schema="podos-artifact-1"),
+            "no kind": lambda m: m.pop("kind"),
+            "a library that boots": lambda m: m.update(kind="library"),
+            "a kernel without the field": lambda m: m.pop("boot_requirements"),
+            "an old field": lambda m: m.update(vcpus_max=8),
+            "an unknown role": lambda m: m["files"][0].update(role="l2_kernel"),
+            "a short sum": lambda m: m["files"][0].update(sha256="0" * 63),
+            "a file twice": lambda m: m["files"].append(copy.deepcopy(m["files"][0])),
+            "no kernel file": lambda m: m.update(files=[f for f in m["files"] if f["role"] != "kernel"]),
+            "a UML kernel that is an image": lambda m: m.update(linking="none"),
+            "a level of another arch": req(cpu_isa_level="armv8-a"),
+            "an unknown level": req(cpu_isa_level="unknown"),
+            "an unknown field": req(extra=1),
+            "a copy of the default mode": req(mode="uml-ptrace"),
+            "a missing field": lambda m: m["boot_requirements"].pop("static_release_compliant"),
+            "static is a word": req(static_release_compliant="true"),
+            "static is false": req(static_release_compliant=False),
+            "no mode": req(modes=[]),
+            "a mode twice": lambda m: m["boot_requirements"]["modes"].append(copy.deepcopy(m["boot_requirements"]["modes"][0])),
             "a mode of a VM": row(1, mode="kvm-guest"),
             "a boundary that is none": row(1, isolation_grade="untrusted"),
+            "no trust note": row(1, trust_note=None),
+            "the log line of another mode": row(1, log_line=bootreq.LOG_LINES["uml-ptrace"]),
             "counts that fall": row(1, ncpus_verified=[4, 2]),
             "a count twice": row(1, ncpus_verified=[2, 2]),
             "a count of zero": row(1, ncpus_verified=[0]),
             "a count that is true": row(1, ncpus_verified=[True]),
             "a count above the most": row(1, ncpus_verified=[9]),
-            "a most above vcpus_max": row(1, ncpus_max=9),
             "ptrace with SMP": row(0, ncpus_max=8),
             "words of another mode": row(1, cmdline=["seccomp=off"]),
             "an unknown need": row(1, needs=["seccomp"]),
@@ -221,50 +192,45 @@ class BootRequirements(unittest.TestCase):
             "no host_tasks": row(1, host_tasks=None),
             "virtio of a UML mode": row(1, virtio=["pci"]),
             "an unknown field of a mode": row(1, extra=1),
-        }
-        good = manifest("uml-smp")
-        for name, edit in table.items():
-            with self.subTest(name):
-                man = copy.deepcopy(good)
-                edit(man["boot_requirements"])
-                self.shape(man["boot_requirements"])
-                self.assertTrue(bootreq.faults(man))
-        for name, extra in {"an image": {"kind": "image"}, "a build": {"version": "1"}, "LKL": {"arch": "lkl"}}.items():
-            with self.subTest(name):
-                self.assertTrue(bootreq.faults(dict(good, **extra)))
-        vm = manifest("native-x86_64")
-        for name, edit in {"kvm that needs nothing": row(1, needs=[]), "a guest with no virtio": row(2, virtio=[]),
-                           "a host with virtio": row(0, virtio=["pci"]), "gvisor of a VM": row(2, gvisor=True)}.items():
-            with self.subTest(name):
-                man = copy.deepcopy(vm)
-                edit(man["boot_requirements"])
-                self.assertTrue(bootreq.faults(man))
+        })
+        self.refuse(manifest("native-x86_64"), {
+            "kvm that needs nothing": row(1, needs=[]),
+            "a guest with no virtio": row(2, virtio=[]),
+            "a host with virtio": row(0, virtio=["pci"]),
+            "gvisor of a VM": row(2, gvisor=True),
+            "two numbers of CPUs": row(2, ncpus_max=4),
+        })
+        self.refuse(manifest("lkl"), {"a library named kernel": lambda m: m.update(kind="kernel"),
+                                      "no library file": lambda m: m.update(files=m["files"][:1])})
 
     def test_the_needs_of_the_schema_are_those_of_the_check(self):
         with open(os.path.join(LINUX, "boot", "hostneeds.c"), encoding="utf-8") as f:
             tested = set(re.findall(r'^\t\{ "([a-z-]+)", SYS_', f.read(), re.M))
-        words = set(SCHEMA["$defs"]["entry"]["properties"]["needs"]["items"]["enum"])
+        words = set(SCHEMA["$defs"]["mode"]["properties"]["needs"]["items"]["enum"])
         self.assertEqual(tested, words - {"kvm", "kvm-pvm"})
         self.assertTrue(tested)
 
     def test_a_release(self):
         """--verify over the assets that release-assets.sh makes."""
         with tempfile.TemporaryDirectory() as d:
-            for t in ("uml", "uml-inproc", "pvm-guest"):
+            os.makedirs(os.path.join(d, "in"))
+            for t in ("uml", "uml-inproc", "pvm-guest", "lkl"):
                 self.assertEqual(make(d, t)[0], 0)
-                os.makedirs(os.path.join(d, "in"), exist_ok=True)
-                os.rename(os.path.join(d, t), os.path.join(d, "in", "kernel-" + t))
+                os.rename(os.path.join(d, t), os.path.join(d, "in", "lkl" if t == "lkl" else "kernel-" + t))
             out = os.path.join(d, "out")
             assets = [os.path.join(os.path.dirname(LINUX), "release-assets.sh"), os.path.join(d, "in"), out]
             subprocess.run(assets, check=True, stdout=subprocess.DEVNULL)
-            self.assertEqual(bootreq.verify(out), (["pvm-guest-artifact.json", "uml-artifact.json", "uml-inproc-artifact.json"], []))
+            names = [f"{t}-artifact.json" for t in ("lkl", "pvm-guest", "uml", "uml-inproc")]
+            self.assertEqual(bootreq.verify(out), (names, []))
             path = os.path.join(out, "uml-artifact.json")
             with open(path, encoding="utf-8") as f:
                 good = json.load(f)
             edits = {
                 "one manifest without the field": lambda m: m.pop("boot_requirements"),
                 "the modes are not those of the .config": lambda m: m["boot_requirements"]["modes"].pop(),
-                "the flags are not those of the program": lambda m: m["boot_requirements"]["modes"][0].update(cpu_flags=["avx2"]),
+                "the CPUs are not those of the .config": row(1, ncpus_max=2),
+                "the flags are not those of the program": row(0, cpu_flags=["avx2"]),
+                "the old schema": lambda m: m.update(schema="podos-artifact-1"),
             }
             for name, edit in edits.items():
                 with self.subTest(name):
@@ -272,16 +238,8 @@ class BootRequirements(unittest.TestCase):
                     edit(man)
                     write(path, json.dumps(man))
                     self.assertEqual(len(bootreq.verify(out)[1]), 1)
-            # A release before T-085: no kernel has the field.
-            for t in ("uml", "uml-inproc", "pvm-guest"):
-                p = os.path.join(out, f"{t}-artifact.json")
-                man = dict(good, target=t)
-                man.pop("boot_requirements")
-                write(p, json.dumps(man))
-            self.assertEqual(bootreq.verify(out), ([], []))
-            # One kernel without the field stops the release.
-            p = os.path.join(d, "in", "kernel-uml", "artifact.json")
-            write(p, json.dumps(man))
+            # A wrong manifest stops the assets of a release.
+            write(os.path.join(d, "in", "kernel-uml", "artifact.json"), json.dumps(man))
             self.assertNotEqual(subprocess.run(assets, check=False, capture_output=True).returncode, 0)
 
 

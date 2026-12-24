@@ -6711,15 +6711,16 @@ architecture (call C4).
    `boot_requirements` before a release writes it. One boot does not prove a
    minimum CPU ISA, and a count belongs to the mode that the check booted.
 
-Done on 2026-12-24: the code and the document. podos writes the field first,
-because podcrates waited for a release with it (`PodUtils/podcrates@T-4190`)
-and podos waited for podcrates. Each consumer pins a release, so a consumer
-moves its pin of podos after its pin of podcrates. The values come from the
-build (`kernels/linux/bootreq.py`, `boot/record.sh`), and the shape is
-`kernels/linux/boot-requirements.schema.json`. The branch of #50 is not merged:
+Done on 2026-12-24: the code and the document. The manifests are
+`podos-artifact-2` (no reader of version 1 is kept, a ruling of the owner):
+each one has a `kind`; a kernel has `boot_requirements` and no `vcpus_max` and no
+`uml`, whose facts are in its modes. podos writes it first, because podcrates
+waited for a release with the field (`PodUtils/podcrates@T-4190`) and podos
+waited for podcrates. The values come from the build
+(`kernels/linux/bootreq.py`, `kernels/linux/boot/record.sh`), and the shape is
+`kernels/linux/kernel-manifest.schema.json`. The branch of #50 is not merged:
 its contract is the base of the schema, and its private probe has no use now.
-Left: the first release with the field, its tag in #44, and the answer of
-podcrates.
+Left: the first release with it, its tag in #44, and the answer of podcrates.
 
 ## Prove
 
@@ -7895,7 +7896,7 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
 ```
 
-# T-157: The released reader of podcrates refuses the manifests of uml-inproc and of the VM image
+# T-157: The released reader of podcrates reads no manifest of podos-artifact-2
 
 **Source:** The check of GitHub #26 for T-085, 2026-12-24
 **Category:** defect
@@ -7906,27 +7907,25 @@ kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/li
 
 ## Problem
 
-`pod_release::manifest` of podcrates v0.96.0 reads each of the 33 manifests
-of `podos-20261216-ad0aa94`, but refuses both of `vm-20261218-b1258e1`:
-`uml-inproc-artifact.json` (``unknown variant `modules_builtin` ``) and
-`ubuntu-vm-amd64-artifact.json` (``unknown field `ext4` ``). `uml-inproc` has no
-`HOLD`, so the next `podos-*` release has a manifest that the reader
-refuses, also without `boot_requirements`.
+`pod_release::manifest` of podcrates v0.96.0 takes only the schema
+`podos-artifact-1`, so it refuses each manifest of the next release. It also
+refuses two manifests of version 1 of `vm-20261218-b1258e1` already:
+`uml-inproc-artifact.json` (the role `modules_builtin`) and
+`ubuntu-vm-amd64-artifact.json` (the field `ext4`).
 
 ## Premise
 
-Read in the crate pod-release of podcrates at v0.96.0: `Role` has no
-`modules_builtin`; `Uml` has no `trust_note` and requires `seccomp_note`,
-which `uml-inproc` does not have; `Declared` has no `vm_image`; `Manifest` has
-no `ext4`.
+Run on 2026-12-24: the reader takes each of the 33 manifests of
+`podos-20261216-ad0aa94`, and refuses the two of the VM release and each kernel
+manifest with `boot_requirements`. Read in the crate: `Role` has no
+`modules_builtin`, `Declared` has no `kernel`, `library`, `build` or `vm_image`.
+podvm skips a manifest that it cannot read, with no line that says so.
 
 ## Approach
 
-1. Ask podcrates (`PodUtils/podcrates#327`) for the role `modules_builtin`, for
-   `uml.trust_note` with `seccomp_note` optional, and for the kind `vm_image`,
-   in the change that takes `boot_requirements`.
-2. Run the reader on each manifest of the next release before consumers
-   move their pin.
+1. Give podcrates (`PodUtils/podcrates#327`) the schema and the list of changes.
+2. Run its new reader on each manifest of the next release before a consumer
+   moves its pin.
 
 ## Prove
 

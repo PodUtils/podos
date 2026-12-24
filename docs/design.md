@@ -142,7 +142,7 @@ digests.
 * GitHub release assets (a prerelease) with `SHA256SUMS`,
   `SHA256SUMS.sigstore.json` (keyless cosign by the workflow) and build
   provenance. Each kernel and hypervisor build has a manifest
-  `NAME-artifact.json` (schema `podos-artifact-1`).
+  `NAME-artifact.json` (schema `podos-artifact-2`).
 * The OCI images on `ghcr.io/podutils/podos/agent-box` (the tags `dev-*`
   hold `agent-box-dev`) and `.../host` (T-006).
   The kernels are release assets only.

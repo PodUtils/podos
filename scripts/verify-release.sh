@@ -17,9 +17,10 @@
 # 4. Each file of each manifest (*-artifact.json) has the sum of
 #    SHA256SUMS, and the digest of each set descriptor (set-ARCH-artifact.json)
 #    recomputes (kernels/sets.py --verify).
-#    boot_requirements of each kernel manifest holds, also against its
+#    Each kernel manifest holds (podos-artifact-2), also against its
 #    TARGET-config and, with --all, its static program
-#    (kernels/linux/bootreq.py --verify). Releases before T-085 have none.
+#    (kernels/linux/bootreq.py --verify). A release with podos-artifact-1
+#    fails here: check it with the script of the tree of its tag.
 # 5. The release index release-index.json (T-044): its fields, its files
 #    against SHA256SUMS, the signer and the commit of the tag
 #    (scripts/release-index.py --verify). Releases before T-044 have none.
@@ -132,7 +133,7 @@ done
 # SHA256SUMS, and each set digest recomputes (kernels/sets.py).
 python3 -I "$root/kernels/sets.py" --verify "$dir" || fail=1
 
-# What each kernel needs of its host (T-085), also against its .config.
+# Each kernel manifest, also against its .config (T-085).
 python3 -I "$root/kernels/linux/bootreq.py" --verify "$dir" || fail=1
 
 # The release index: in SHA256SUMS (so the signature covers it), and

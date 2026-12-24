@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""boot_requirements of a kernel manifest (T-085): what the kernel needs of
-its host, and what its boot check proved.
+"""The rules of a kernel manifest (podos-artifact-2) and its
+boot_requirements (T-085): what the kernel needs of its host, and what its
+boot check proved.
 
     bootreq.py --verify DIR
 
 artifact.py calls derive(). Each value comes from the build: the .config, the
 compiler flags of the tree, the boot image and the record of the boot checks
 (boot/record.sh). A value that the build does not prove stops the build.
-kernels/linux/boot-requirements.schema.json gives the shape, and faults() the
-rules between the fields. --verify checks each kernel manifest of a release in
-DIR (*-artifact.json), and against TARGET-config and the kernel asset when DIR
-holds them. When one kernel manifest has the field, each one must have it.
+kernels/linux/kernel-manifest.schema.json gives the shape, and faults() the
+rules between the fields. --verify checks each manifest of a release in DIR
+(*-artifact.json): its schema and kind, and for a kernel also TARGET-config
+and the kernel asset when DIR holds them.
 Exit codes: 0 no fault, 1 a fault, 64 usage.
 """
 
@@ -23,7 +24,7 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCHEMA = os.path.join(HERE, "boot-requirements.schema.json")
+SCHEMA = os.path.join(HERE, "kernel-manifest.schema.json")
 UML_MODES = ("uml-ptrace", "uml-seccomp", "uml-inproc")
 # The grade is a rule for the mode, not for a target: PVM-SECURITY.md for
 # pvm-guest, "Trust" in kernels/README.md for UML.
@@ -31,6 +32,22 @@ GRADES = {"host": "none", "kvm-guest": "untrusted", "tcg-guest": "untrusted", "p
           "uml-ptrace": "trusted", "uml-seccomp": "trusted", "uml-inproc": "trusted"}
 CMDLINE = {"uml-ptrace": ["seccomp=off"], "uml-seccomp": ["seccomp=on"]}
 VM_NEEDS = {"kvm-guest": ["kvm"], "pvm-guest": ["kvm-pvm"]}
+# The line of the kernel log that names the mode (patch linux-7.3.7/0005).
+LOG_LINES = {"uml-ptrace": "UML userspace mode: ptrace, ncpus {ncpus}",
+             "uml-seccomp": "UML userspace mode: seccomp, ncpus {ncpus}",
+             "uml-inproc": "UML userspace mode: in the kernel's process, ncpus {ncpus}"}
+TRUST_NOTES = {
+    "uml-ptrace": "Run it inside an outer sandbox when the image or its code is not trusted.",
+    "uml-seccomp": (
+        "seccomp=on requires one trust domain: trust the image and all code and users in the guest. "
+        "Each guest user must be trusted as guest root. Do not share the guest between tenants. "
+        "For untrusted code use the one-CPU uml target in ptrace mode inside an outer sandbox, or use a VM."),
+    "uml-inproc": (
+        "Guest programs and the guest kernel share one address space: each program in the guest can read and "
+        "write the guest kernel and each other program. It acts with the rights of the host user that runs the "
+        "kernel. One trust domain: one person, one agent or one job. Run it as a user with no other rights. "
+        "The guest has no address space randomization."),
+}
 # What verify_cpu() of an x86 kernel asks of the CPU (CONFIG_X86_REQUIRED_
 # FEATURE_*): each CPU of x86-64-v1 has these. Another one raises the level.
 X86_V1 = {"ALWAYS", "NOPL", "CX8", "CMOV", "SYSFAST32", "CPUID", "UP", "FPU", "PAE", "PSE", "PGE", "MSR", "FXSR", "XMM",
@@ -144,15 +161,19 @@ def read_record(path):
     return rec
 
 
-def derive(man, conf, image, built, march, packaged):
+def vcpus(conf):
+    return int(conf.get("CONFIG_NR_CPUS", "1")) if conf.get("CONFIG_SMP") == "y" else 1
+
+
+def derive(man, conf, image, built, march):
     """boot_requirements of the manifest MAN. IMAGE is the boot image of the
     release, BUILT the one of the build tree, which the boot check booted;
-    march is the CPU words of the compiler, packaged: it has a .deb."""
-    karch, top = man["arch"], man["vcpus_max"]
+    march is the CPU words of the compiler."""
+    karch = man["arch"]
     rec = read_record(built["record"])
     if rec["image"] != built["sha256"]:
         raise Fault("the boot record is not of this kernel: run the boot step again")
-    modes = modes_of(karch, conf, packaged)
+    modes = modes_of(karch, conf, any(f["role"] == "package" for f in man["files"]))
     unknown = (set(rec["boots"]) | set(rec["tested"]) | set(rec["gvisor"])) - set(modes)
     if unknown:
         raise Fault(f"the boot record has a mode that the .config does not have: {' '.join(sorted(unknown))}")
@@ -166,11 +187,13 @@ def derive(man, conf, image, built, march, packaged):
         rows.append({
             "mode": mode,
             "isolation_grade": GRADES[mode],
-            "ncpus_max": 1 if mode == "uml-ptrace" else top,
+            "trust_note": TRUST_NOTES.get(mode),
+            "ncpus_max": 1 if mode == "uml-ptrace" else vcpus(conf),
             "ncpus_verified": sorted(rec["boots"].get(mode, ())),
             "cmdline": CMDLINE.get(mode, []),
+            "log_line": LOG_LINES.get(mode),
             "needs": rec["needs"].get(mode, []) if uml else VM_NEEDS.get(mode, []),
-            "cpu_flags": cpu_flags(mode, image, man.get("host_notes")),
+            "cpu_flags": built["host_flags"] if mode == "host" else cpu_flags(mode, image),
             "gvisor": rec["gvisor"].get(mode),
             "host_tasks": {"uml-inproc": "process-cpu"}.get(mode, "process") if uml else None,
             "memory_file": {"uml-inproc": "memfd"}.get(mode, "tmpfs") if uml else None,
@@ -182,25 +205,20 @@ def derive(man, conf, image, built, march, packaged):
             raise Fault(f"{os.path.basename(image)} is not static: {why}")
     # A kernel image has no program, and build.sh checks each program of a
     # package (check-static.sh): the build is here only when all are static.
-    req = {"cpu_isa_level": isa_level(karch, conf, march), "static_release_compliant": True, "modes": rows}
-    req.update({k: rows[0][k] for k in ("mode", "isolation_grade", "ncpus_verified")})
-    bad = faults(dict(man, boot_requirements=req))
-    if bad:
-        raise Fault("; ".join(bad))
-    return req
+    return {"cpu_isa_level": isa_level(karch, conf, march), "static_release_compliant": True, "modes": rows}
 
 
-def cpu_flags(mode, image, host_notes):
-    if mode in UML_MODES:
-        with open(image, "rb") as f:
-            has = WRFSBASE.search(f.read()) is not None
-        if has != (mode == "uml-inproc"):
-            raise Fault(f"{mode}: the program has {'a' if has else 'no'} wrfsbase instruction: see cpu_flags()")
-        return ["fsgsbase", "xsave"] if has else []
-    return list((host_notes or {}).get("cpu_features", [])) if mode == "host" else []
+def cpu_flags(mode, image):
+    if mode not in UML_MODES:
+        return []
+    with open(image, "rb") as f:
+        has = WRFSBASE.search(f.read()) is not None
+    if has != (mode == "uml-inproc"):
+        raise Fault(f"{mode}: the program has {'a' if has else 'no'} wrfsbase instruction: see cpu_flags()")
+    return ["fsgsbase", "xsave"] if has else []
 
 
-def shape(value, schema, root, at="boot_requirements"):
+def shape(value, schema, root, at="the manifest"):
     """The faults of VALUE against the parts of JSON Schema that the schema
     file uses. The tests hold this to the module jsonschema."""
     known = {"$schema", "$id", "$defs", "$ref", "title", "description", "type", "enum", "properties", "required",
@@ -238,32 +256,43 @@ def shape(value, schema, root, at="boot_requirements"):
 
 
 def faults(man):
-    """The faults of boot_requirements of the kernel manifest MAN."""
+    """The faults of the manifest MAN of a kernel or a library."""
     with open(SCHEMA, encoding="utf-8") as f:
         root = json.load(f)
-    req = man["boot_requirements"]
-    out = shape(req, root, root)
+    out = shape(man, root, root)
     if out:
         return out
-    if "kind" in man or "version" in man or man["arch"] == "lkl":
-        return ["only the manifest of a Linux kernel target has boot_requirements"]
+    if len({f["asset"] for f in man["files"]}) != len(man["files"]):
+        out.append("a file occurs twice")
+    kernel = man["kind"] == "kernel"
+    if kernel != ("boot_requirements" in man) or kernel != (man["arch"] != "lkl"):
+        return out + ["a kernel has boot_requirements, a library (LKL) has none"]
+    roles = [f["role"] for f in man["files"]]
+    if roles.count("kernel" if kernel else "library") != 1:
+        out.append("the manifest has not one kernel or library file")
+    if not kernel:
+        return out
+    if man["linking"] != ("static" if man["arch"] == "um" else "none"):
+        out.append("a UML kernel is a static program, another kernel is an image")
+    req = man["boot_requirements"]
     level = {"x86": "x86-64-", "um": "x86-64-", "arm64": "armv8-", "riscv": "rv64", "loongarch": "loongarch",
-             "powerpc": "power", "s390": "z"}.get(man["arch"])
-    if level is None or not req["cpu_isa_level"].startswith(level):
+             "powerpc": "power", "s390": "z"}[man["arch"]]
+    if not req["cpu_isa_level"].startswith(level):
         out.append(f"the level {req['cpu_isa_level']} is not one of the arch {man['arch']}")
     rows = req["modes"]
     if len({r["mode"] for r in rows}) != len(rows):
         out.append("a mode occurs twice")
-    out += [f"{k} is not that of the default mode" for k in ("mode", "isolation_grade", "ncpus_verified")
-            if req[k] != rows[0][k]]
+    if len({r["ncpus_max"] for r in rows if r["mode"] != "uml-ptrace"}) > 1:
+        out.append("ncpus_max differs between the modes")
     for r in rows:
         m, uml, n = r["mode"], r["mode"] in UML_MODES, r["ncpus_verified"]
         if uml != (man["arch"] == "um"):
             out.append(f"{m} is not a mode of the arch {man['arch']}")
-        if r["isolation_grade"] != GRADES[m]:
-            out.append(f"{m} has the grade {r['isolation_grade']}, not {GRADES[m]}")
-        if r["ncpus_max"] > man["vcpus_max"] or (m == "uml-ptrace" and r["ncpus_max"] != 1):
-            out.append(f"{m}: ncpus_max is too large")
+        for key, table in (("isolation_grade", GRADES), ("trust_note", TRUST_NOTES), ("log_line", LOG_LINES)):
+            if r[key] != table.get(m):
+                out.append(f"{m} has another {key}")
+        if m == "uml-ptrace" and r["ncpus_max"] != 1:
+            out.append(f"{m}: ncpus_max is not 1")
         if n != sorted(n) or (n and n[-1] > r["ncpus_max"]):
             out.append(f"{m}: ncpus_verified does not rise or is above ncpus_max")
         if r["cmdline"] != CMDLINE.get(m, []):
@@ -277,8 +306,8 @@ def faults(man):
             out.append(f"{m}: host_tasks, memory_file and gvisor are for a UML mode")
         if bool(r["virtio"]) != (not uml and m != "host"):
             out.append(f"{m}: virtio is for a VM guest, and a guest has one")
-    if man["linking"] == "static" and not req["static_release_compliant"]:
-        out.append("linking is static, static_release_compliant is false")
+    if not req["static_release_compliant"]:
+        out.append("static_release_compliant is false: podos ships static programs only")
     return out
 
 
@@ -290,45 +319,47 @@ def kconfig(path):
 
 def against_assets(d, man):
     """The faults of the manifest against the assets of its target in D."""
-    out, req = [], man["boot_requirements"]
+    if man["kind"] != "kernel":
+        return []
+    out, rows = [], man["boot_requirements"]["modes"]
     roles = {f["role"]: f for f in man["files"]}
     path = os.path.join(d, roles["kconfig"]["asset"]) if "kconfig" in roles else ""
     if os.path.isfile(path):
         conf = kconfig(path)
         want = modes_of(man["arch"], conf, "package" in roles)
-        if [r["mode"] for r in req["modes"]] != want:
+        if [r["mode"] for r in rows] != want:
             out.append(f"the modes are not those of the .config ({' '.join(want)})")
-        out += [f"{r['mode']}: virtio is not that of the .config" for r in req["modes"] if r["virtio"] and r["virtio"] != virtio_of(conf)]
+        for r in rows:
+            if r["virtio"] and r["virtio"] != virtio_of(conf):
+                out.append(f"{r['mode']}: virtio is not that of the .config")
+            if r["mode"] != "uml-ptrace" and r["ncpus_max"] != vcpus(conf):
+                out.append(f"{r['mode']}: ncpus_max is not that of the .config")
     path = os.path.join(d, roles["kernel"]["asset"])
     if os.path.isfile(path) and man["linking"] == "static":
         with open(path, "rb") as f:
             if hashlib.sha256(f.read()).hexdigest() != roles["kernel"]["sha256"]:
                 return out + [f"{roles['kernel']['asset']} has another SHA-256"]
         why = not_static(path)
-        if why and req["static_release_compliant"]:
+        if why:
             out.append(f"{roles['kernel']['asset']} is not static: {why}")
-        for r in req["modes"]:
-            if r["cpu_flags"] != cpu_flags(r["mode"], path, None):
-                out.append(f"{r['mode']}: cpu_flags are not those of the program")
+        out += [f"{r['mode']}: cpu_flags are not those of the program" for r in rows if r["cpu_flags"] != cpu_flags(r["mode"], path)]
     return out
 
 
 def verify(d):
-    """(manifests with the field, faults) of the release in D."""
-    with_field, without, out = [], [], []
+    """(manifests of a kernel or a library, faults) of the release in D."""
+    found, out = [], []
     for name in sorted(n for n in os.listdir(d) if n.endswith("-artifact.json")):
         with open(os.path.join(d, name), encoding="utf-8") as f:
             man = json.load(f)
-        kernel = "kind" not in man and "version" not in man and man.get("arch") != "lkl"
-        if "boot_requirements" not in man:
-            without += [name] if kernel else []
-            continue
-        with_field.append(name)
-        bad = faults(man)
-        out += [f"{name}: {x}" for x in bad or against_assets(d, man)]
-    if with_field:
-        out += [f"{name}: no boot_requirements" for name in without]
-    return with_field, out
+        if man.get("schema") != "podos-artifact-2":
+            out.append(f"{name}: the schema is {man.get('schema')}, not podos-artifact-2: check an old release with the tree of its tag")
+        elif man.get("kind") in ("kernel", "library"):
+            found.append(name)
+            out += [f"{name}: {x}" for x in faults(man) or against_assets(d, man)]
+        elif "kind" not in man:
+            out.append(f"{name}: no kind")
+    return found, out
 
 
 def main(argv):
@@ -342,8 +373,7 @@ def main(argv):
         sys.exit(1)
     for line in bad:
         print(f"bootreq.py: {line}", file=sys.stderr)
-    print(f"bootreq.py: {len(found)} kernel manifests with boot_requirements"
-          f"{'' if found else ' (a release before T-085 has none)'}, {len(bad)} faults")
+    print(f"bootreq.py: {len(found)} manifests of a kernel or a library, {len(bad)} faults")
     sys.exit(1 if bad else 0)
 
 

@@ -31,6 +31,9 @@ cpus() {
 	LC_ALL=C sed -nE 's/\r$//; s/.*UML userspace mode: .*, ncpus ([0-9]+)$/\1/p; s/.*smp: Brought up [0-9]+ nodes?, ([0-9]+) CPUs?$/\1/p' "$1" | tail -n 1
 }
 
+# uml_mode LOG: the mode that the kernel log names (UML_EXTRA can change it).
+uml_mode() { if grep -aq 'UML userspace mode: ptrace,' "$1"; then echo uml-ptrace; else echo uml-seccomp; fi; }
+
 # booted MODE LOG: a line for a boot that passed.
 booted() {
 	local n
@@ -134,9 +137,9 @@ rm -f "$rec" "$rec.new"
 say "image $(sha256sum <"$image" | cut -d' ' -f1)"
 case "$target" in
 uml-inproc) booted uml-inproc "$dir/console.log"; uml ;;
-uml) booted uml-ptrace "$dir/boot2.log"; uml ;;
+uml) booted "$(uml_mode "$dir/boot2.log")" "$dir/boot2.log"; uml ;;
 uml-*)
-	booted uml-seccomp "$dir/boot2.log"
+	booted "$(uml_mode "$dir/boot2.log")" "$dir/boot2.log"
 	[ ! -f "$dir/smp4/console.log" ] || booted uml-seccomp "$dir/smp4/console.log"
 	uml
 	;;

@@ -13,7 +13,7 @@
 #   kernel   the podos fragments of each kernel target set each NAME=y
 #            rule of kernels/linux/builtin.list, and no file but Markdown
 #            sets zswap.zpool or ipv6.disable on a command line
-#   manifests  the table tests: the release manifests, boot_requirements, the UML trust
+#   manifests  the table tests: the release and kernel manifests, the UML trust
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
 #            the vDSO clock fixture

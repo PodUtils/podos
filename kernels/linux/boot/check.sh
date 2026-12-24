@@ -447,7 +447,7 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 		;;
 	esac
 	# The facts of the boots for artifact.json (T-085).
-	[ -n "${UML_EXTRA:-}" ] || "$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
+	"$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi
