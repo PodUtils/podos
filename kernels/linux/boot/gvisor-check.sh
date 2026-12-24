@@ -7,9 +7,10 @@
 #
 # First the static /init of the boot check (init.c) in each mode of the target:
 # page faults, traps, the vDSO, signals against system calls, programs with
-# threads. With PASST and DISK then the Ubuntu disk of vm/ (vm/boot/check.sh, the
-# whole test, in the sandbox): systemd with no failed unit, the network, Docker
-# and Podman with an image made in the guest, a reboot of the guest's state.
+# threads. With PASST and DISK (those of gvisor.env) then the Ubuntu disk of vm/:
+# the whole vm/boot/check.sh of the release of the disk, in the sandbox. systemd
+# with no failed unit, the network, Docker and Podman with an image made in the
+# guest, a power-off, and e2fsck.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -53,8 +54,12 @@ passt="$(realpath "$5")" disk="$(realpath "$6")"
 vm="$(mktemp -d /var/tmp/podos-gvisor.XXXXXX)"
 trap 'sudo rm -rf "$vm"' EXIT
 chmod 755 "$vm"
+. "$here/gvisor.env"
+top="$(git -C "$here" rev-parse --show-toplevel)"
+git -C "$top" cat-file -e "$GVISOR_DISK_COMMIT^{commit}" 2>/dev/null || git -C "$top" fetch -q --depth 1 origin "$GVISOR_DISK_COMMIT"
+mkdir "$vm/src" && git -C "$top" archive "$GVISOR_DISK_COMMIT" vm/boot | tar -C "$vm/src" -xf -
 rc=0
-"$here/gvisor.sh" "$dir" / 1500 /bin/bash "$here/../../../vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
+"$here/gvisor.sh" "$dir" / 1500 /bin/bash "$vm/src/vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
 if [ "$rc" != 0 ]; then
 	echo "gvisor check $target: fail: the Ubuntu disk: exit $rc; the last console lines:" >&2
 	sudo tail -n 60 "$vm/vm-check/console" >&2 || true
