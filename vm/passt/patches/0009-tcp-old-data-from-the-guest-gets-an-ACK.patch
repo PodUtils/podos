@@ -42,7 +42,8 @@ Seen with OpenSSH in a machine whose CPUs were busy: 9 of some 6600 logins stood
 still. The guest had 968 bytes not acknowledged, 776 of them had reached the
 client, and it had sent them 7 times. Also with a relay that loses 3 % of the
 frames to the guest: 1 of 1967 connections, for 130 s until the client sent
-one more byte. vm/passt/check.py has the case "resend", for data, a FIN, and data with a FIN.
+one more byte. vm/passt/check.py has the case "resend", for data, a FIN, and
+data with a FIN.
 ---
  tcp.c | 19 +++++++++++++++++--
  1 file changed, 17 insertions(+), 2 deletions(-)

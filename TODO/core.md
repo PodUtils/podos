@@ -10198,10 +10198,14 @@ VM_DISK_MBS=40 vm/boot/latency.sh KERNEL PASST IMAGE.ext4.zst WORKDIR   # passes
 `/lib/modules/RELEASE/modules.builtin` has its name. The host gives this file by the
 seed (`modules/`), and it belongs to one kernel file. An operator who changed the
 kernel only had to copy the files by hand. The machine cannot see that a list is of
-another kernel. `uml` and `uml-smp` have no such file in a release at all: only
-`uml-inproc.env` has `EXTRA_DIST`.
+another kernel.
 
 ## Premise
+
+Each UML target releases `TARGET-modules.builtin` and
+`TARGET-modules.builtin.modinfo` (`EXTRA_DIST`; before 2026-12-25 only
+`uml-inproc`), so a launcher can renew them with the kernel file. This is for the
+time until the guest needs no file from outside.
 
 Read and measured on 2026-12-24: `modules.builtin.modinfo` of `uml-inproc` has the
 section `.modinfo` of the kernel, and 739 of its entries are `NAME.file=PATH`, from
@@ -10214,7 +10218,7 @@ program.
 1. A patch for the UML targets keeps `.modinfo` in the read-only data and shows it
    as `/sys/kernel/modules.builtin.modinfo`. It costs 175 kB.
 2. `vm-seed boot` writes both files from it and calls `depmod`, when they differ.
-3. `modules/` goes out of the seed, `EXTRA_DIST` out of `uml-inproc.env`, and the
+3. `modules/` goes out of the seed, `EXTRA_DIST` out of the UML targets, and the
    line on `modules/` out of `vm/README.md`.
 
 ## Prove

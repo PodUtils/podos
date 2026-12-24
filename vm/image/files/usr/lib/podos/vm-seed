@@ -28,10 +28,10 @@ rw_dir() {
 }
 # reason: of what mount(8) says in $why, the end of the first line.
 reason() { why=${why%%$'\n'*} why=${why##*: } why=${why%.}; }
-fix='it must be a real directory, and no symbolic link that leaves the shared one. Share the real one: hostfs.seed=/full/path'
+real='it must be a real directory, and no symbolic link that leaves the shared one. Share the real one: hostfs.seed=/full/path'
 
 # move FILE < CONTENT: the host never reads half a file.
-move() { cat >"$1.new" 2>/dev/null && mv "$1.new" "$1"; }
+move() { cat 2>/dev/null >"$1.new" && mv "$1.new" "$1"; }
 
 # fact FILE NAME: the value of the line NAME=VALUE.
 fact() { sed -n "/^$2=/{s///p;q}" "$1" 2>/dev/null; }
@@ -69,6 +69,8 @@ keys() {
 		for h in /root /home/agent; do
 			grep -qxF -- "$k" "$h/.ssh/authorized_keys" 2>/dev/null && continue
 			install -d -m 700 "$h/.ssh"
+			# A last line with no end would take the new key into itself.
+			[ -z "$(tail -c 1 "$h/.ssh/authorized_keys" 2>/dev/null)" ] || echo >>"$h/.ssh/authorized_keys"
 			echo "$k" >>"$h/.ssh/authorized_keys"
 		done
 	done
@@ -124,6 +126,12 @@ once() {
 	rm -f "$new"
 }
 
+# begun CERTIFICATE: its time has come. openssl looks at the end only.
+begun() {
+	local at
+	at=$(openssl x509 -in "$1" -noout -startdate) && at=$(date -d "${at#*=}" +%s) && [ "$at" -le "$EPOCHSECONDS" ]
+}
+
 # The certificates of ca/: each file is PEM with one or more CA certificates.
 # What is no longer in the seed leaves the trust store.
 authorities() {
@@ -136,7 +144,7 @@ authorities() {
 		for c in "$t"/part.*; do
 			[ -e "$c" ] || continue
 			n=$((n + 1))
-			if openssl x509 -in "$c" -noout -checkend 0 >/dev/null 2>&1 && [[ $(openssl x509 -in "$c" -noout -ext basicConstraints 2>/dev/null) == *CA:TRUE* ]]; then
+			if openssl x509 -in "$c" -noout -checkend 0 >/dev/null 2>&1 && begun "$c" && [[ $(openssl x509 -in "$c" -noout -ext basicConstraints 2>/dev/null) == *CA:TRUE* ]]; then
 				openssl x509 -in "$c" -out "$t/podos-vm-seed-$(openssl x509 -in "$c" -noout -fingerprint -sha256 | tr -dc '0-9A-F' | tail -c 32).crt"
 			else
 				problem "ca/${f##*/}: certificate $n is no CA certificate that is valid now"
@@ -217,7 +225,7 @@ boot() {
 	mkdir -p "$s"
 	if ! why=$(mount -t hostfs -o ro,/seed none "$s" 2>&1); then
 		reason
-		say "no seed, so no key and no state for the host: $why. The kernel command line needs hostfs.seed=DIR, and $fix"
+		say "no seed, so no key and no state for the host: $why. The kernel command line needs hostfs.seed=DIR, and $real"
 		return 0
 	fi
 	: >"$run/seeded" # the condition of podos-vm-alive and podos-vm-tailnet
@@ -350,9 +358,14 @@ alive() {
 	while :; do
 		if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then look & job=$!; fi
 		[ ! -s "$run/look" ] || mapfile -t l <"$run/look"
-		# With no rw/ the console has the state, once for each change, and rw/ is
-		# taken when it is there later.
-		if ! rw_dir "$s"; then
+		# With no rw/ that takes a file, the console has the state, once for each
+		# change, and rw/ is taken when it is right later.
+		fix=$real
+		if rw_dir "$s"; then
+			why='the machine cannot write to it' fix='the user of the kernel needs the right to write, and the disk of the host needs room'
+			tell "$s" "${l[0]:-starting}" "${l[@]:1}" && fix=""
+		fi
+		if [ -n "$fix" ]; then
 			[ -n "$told" ] || say "the host gets no rw/state: seed/rw: $why: $fix"
 			[ "$told" = "${l[0]:-starting}" ] || say "state=${l[*]:-starting}"
 			told=${l[0]:-starting} here=""
@@ -361,7 +374,6 @@ alive() {
 		fi
 		# Again: rw/ can come later than "boot", and a slow host can end "boot".
 		[ -n "$here" ] || { found "$s"; here=1 told=""; }
-		tell "$s" "${l[0]:-starting}" "${l[@]:1}"
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.
 		if [ ! -s "$s/tailnet-ip" ] && [ -e /sys/class/net/tailscale0 ]; then

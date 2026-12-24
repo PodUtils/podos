@@ -57,6 +57,13 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -s
 	-addext basicConstraints=critical,CA:TRUE -keyout "$w/ca.key" -out "$w/seed/ca/check.crt" 2>/dev/null
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=no CA" \
 	-addext basicConstraints=critical,CA:FALSE -keyout "$w/bad.key" -out "$w/seed/ca/bad.crt" 2>/dev/null
+# A CA whose time begins in 2040. "openssl req" of 3.0 cannot make one.
+mkdir "$w/later" && : >"$w/later/db" && echo 01 >"$w/later/serial"
+printf '%s\n' '[ca]' 'default_ca=a' '[a]' "database=$w/later/db" "serial=$w/later/serial" "new_certs_dir=$w/later" 'default_md=sha256' \
+	'policy=p' 'x509_extensions=e' '[p]' 'commonName=supplied' '[e]' 'basicConstraints=critical,CA:TRUE' >"$w/later/conf"
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=a later CA" -keyout "$w/later/key" -out "$w/later/csr" 2>/dev/null
+openssl ca -batch -notext -selfsign -config "$w/later/conf" -startdate 20400101000000Z -enddate 20500101000000Z \
+	-keyfile "$w/later/key" -in "$w/later/csr" -out "$w/seed/ca/later.crt" 2>"$w/later/log" || die "no certificate of 2040: $(tail -n 2 "$w/later/log")"
 echo "2001:db8:127::2/64 fe80::1" >"$w/seed/ipv6"
 echo 2 >"$w/seed/version"
 own "$w/seed"
@@ -108,7 +115,7 @@ sed "s/^/[127.0.0.1]:$port /" "$w/seed/rw/ssh-host-keys" >"$w/known"
 ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$w/known" root@127.0.0.1 true || die "rw/ssh-host-keys: SSH does not take them"
 [ "$(fact seed)" = 2 ] && [ "$(fact boot)" = "$(g cat /proc/sys/kernel/random/boot_id)" ] || die "rw/state: $(cat "$w/seed/rw/state")"
 state last=unknown
-[ "$(wc -l <"$w/seed/rw/problems")" = 1 ] && grep -q '^ca/bad.crt: ' "$w/seed/rw/problems" || die "rw/problems: $(cat "$w/seed/rw/problems")"
+[ "$(wc -l <"$w/seed/rw/problems")" = 2 ] && grep -q '^ca/bad.crt: ' "$w/seed/rw/problems" && grep -q '^ca/later.crt: ' "$w/seed/rw/problems" || die "rw/problems: $(cat "$w/seed/rw/problems")"
 has "$w/key-once" && has "$w/key-gone" || die "the keys of once/"
 pass "the seed: host keys, state, problems, once"
 g "VM_OFFLINE=${VM_OFFLINE:-} VM_SKIP='${VM_SKIP:-}' HOST_PORT=$((port + 200)) bash -s" <"$here/guest.sh" || die "a check in the guest"
@@ -223,6 +230,16 @@ rm "$w/rw-away/ssh-host-keys" "$w/seed/rw" && mv "$w/rw-away" "$w/seed/rw"
 pass "rw/ is a link that leaves the share: the console has the reason and the state"
 state last=lost root=rw
 [ -s "$w/seed/rw/ssh-host-keys" ] || die "rw/ is there again, and has no host keys"
+# The machine loses the right to write there, and gets it again.
+lines=$(wc -l <"$w/console") t=$SECONDS
+chmod 555 "$w/seed/rw"
+until [ -n "$(tail -n "+$lines" "$w/console" | grep 'vm-seed: the host gets no rw/state: .*cannot write')" ]; do
+	[ $((SECONDS - t)) -lt 40 ] || die "rw/ that the machine cannot write to: the console does not say it"
+	sleep 0.5
+done
+chmod 755 "$w/seed/rw" && rm -f "$w/seed/rw/state"
+state state=running root=rw
+pass "rw/ that the machine cannot write to: the console says it, and the state comes again after the repair"
 pass "after an end without a shutdown the machine says last=lost"
 stop poweroff 0
 e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }

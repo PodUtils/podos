@@ -6,7 +6,9 @@ the tag `seed`. No other word is needed. The directory and
 its `rw/` are real directories: a symbolic link that leaves the share cannot be
 mounted (`Too many levels of symbolic links`, or `a path prefix is not a
 directory`), and no option of `hostfs` permits
-it. The console then says so. `/usr/lib/podos/vm-seed` in the image
+it. The machine must also be able to
+write to `rw/`: it does so as the user of the kernel. When one of the two is wrong,
+the console says so, and each change of the state. `/usr/lib/podos/vm-seed` in the image
 reads it at each boot, before the network, SSH and Docker. A machine without a
 seed boots too, and says so on the console.
 
@@ -30,7 +32,7 @@ The machine only reads these files. It takes them at each boot.
 | `authorized_keys` | 1 | each line is added for root and agent, when it is not there. A key that the owner of the machine takes out comes back at the next boot: use `once/` for it |
 | `mounts` | 1 | lines `/NAME[/DIRECTORY] PLACE`: `NAME` is a share of the host (`hostfs.NAME=`) |
 | `mirror` | 1 | the address of a package mirror, one time for each machine |
-| `modules/modules.builtin*` | 1 | what is built into the kernel, so that `modprobe NAME` succeeds. They belong to one kernel file: renew both together. The machine takes what is here for the kernel that runs, also an old list |
+| `modules/modules.builtin*` | 1 | what is built into the kernel, so that `modprobe NAME` succeeds. They belong to one kernel file: renew both together, from `TARGET-modules.builtin*` of the release. The machine takes what is here for the kernel that runs, also an old list |
 | `expires` | 1 | the time at which the machine ends, as `date -d` reads it, for the login |
 | `notice` | 1 | more text for the login |
 | `version` | 2 | the version of the seed that the host writes: a number |

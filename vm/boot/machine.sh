@@ -22,6 +22,7 @@ machine() {
 	ssh-keygen -q -t ed25519 -N '' -C "$1" -f "$w/key"
 	cp "$w/key.pub" "$w/seed/authorized_keys"
 	echo "$1" >"$w/seed/hostname"
+	mkdir "$w/seed/modules" && cp "$(dirname "$kernel")"/modules.builtin* "$w/seed/modules/" 2>/dev/null || rmdir "$w/seed/modules"
 	date -u -d "+5 hours" +%FT%TZ >"$w/seed/expires"
 	cp "$kernel" "$w/linux" && cp "$passt" "$w/passt" && chmod 755 "$w/linux" "$w/passt"
 	# A kernel that does not know this word ignores it. The machine then has no

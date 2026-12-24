@@ -29,6 +29,15 @@ uml-smp-linux mem=4G ncpus=4 seccomp=on ubd0=disk rw con0=null,fd:1 con=null hos
 ssh -p 2022 agent@127.0.0.1
 ```
 
+The kernel must know `hostfs.NAME=` (patch `0084` of `linux-7.4`): each release
+after `vm-20261218-b1258e1` and `podos-20261216-ad0aa94`. An older one ignores the
+word: the machine then has no seed and no login, and root in it can mount each
+directory of the host. So a launcher looks first, and starts no other kernel:
+
+```sh
+uml-smp-linux --help | grep -F 'hostfs.<name>=' >/dev/null || echo "this kernel is too old" >&2
+```
+
 `seed/authorized_keys` must hold a key: the image has no password and no key.
 `SEED.md` has all files of the seed.
 
@@ -61,7 +70,8 @@ Services of the host at its own global addresses are not closed, as with IPv4.
 
 A launcher needs the kernel, the disk, passt, a seed directory and the command
 line of "Use". With each new kernel file it also renews `modules/` in the seed
-(`SEED.md`): the machine cannot know what is built into its kernel (T-203). It starts passt and the kernel, and it starts them again when the
+(`SEED.md`) from `TARGET-modules.builtin*` of the same release: the machine cannot
+know what is built into its kernel (T-203). It starts passt and the kernel, and it starts them again when the
 exit code says so. All else is in the image, the kernel or passt. podos has no
 launcher: `PodUtils/podvm` starts machines.
 
@@ -75,7 +85,7 @@ launcher: `PodUtils/podvm` starts machines.
 | `ubd0=FILE rw` | all | the disk | no root file system: a panic |
 | `con0=null,fd:1 con=null` | all | the console goes to the standard output, and nothing reads the standard input | the console reads the standard input too, and each more console takes a terminal of the host |
 | `vec0:transport=bess,dst=SOCKET,mac=5a:94:ef:e4:0c:ee,mtu=65520` | all | the network. The image knows the interface by this address | no network |
-| `hostfs.seed=DIR` | all | the seed (`SEED.md`) | no key of a person: no login |
+| `hostfs.seed=DIR` | all that name `hostfs.<name>=` in `--help` | the seed (`SEED.md`) | no key of a person: no login |
 
 These words change a default:
 
