@@ -6,6 +6,8 @@
 //   batch S        S seconds of mprotect() over 2048 scattered pages: the stub
 //                  makes one full batch of host mappings after the other. The
 //                  host ends the stub meanwhile ("reap 30 batch 600")
+//   flush S        12 threads that only change the rights of a page each: nearly
+//                  always one of them waits for the others in a TLB flush
 //   forkstorm S    forks for S seconds while the host ends new stubs: a child may
 //                  die, a fork may fail, init goes on, and a fork works at the end
 //   hostdevpin     memory that a device keeps (the form of an NVIDIA call, on
@@ -19,6 +21,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,6 +77,31 @@ static int batch(int secs)
 		m[0] = 1;
 	}
 	SAY("batch: %ld rounds", r);
+	return 0;
+}
+
+static void *flusher(void *arg)
+{
+	time_t end = time(NULL) + (long)arg;
+	volatile char *m = mmap(NULL, PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	while (m != MAP_FAILED && time(NULL) < end) {
+		*m = 1;
+		mprotect((void *)m, PG, PROT_READ);
+		mprotect((void *)m, PG, PROT_READ | PROT_WRITE);
+	}
+	return NULL;
+}
+
+static int flush(long secs)
+{
+	pthread_t t[12];
+
+	for (int i = 0; i < 12; i++)
+		if (pthread_create(&t[i], NULL, flusher, (void *)secs))
+			return 1;
+	for (int i = 0; i < 12; i++)
+		pthread_join(t[i], NULL);
 	return 0;
 }
 
@@ -234,6 +262,8 @@ int umlreview_check(const char *line)
 
 	if (sscanf(line, "anon %ld", &a) == 1)
 		return anon(a);
+	if (sscanf(line, "flush %ld", &a) == 1)
+		return flush(a);
 	if (sscanf(line, "batch %ld", &a) == 1)
 		return batch(a);
 	if (sscanf(line, "toggle %ld %d", &a, &b) == 2)

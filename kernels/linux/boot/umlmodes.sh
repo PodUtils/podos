@@ -226,10 +226,12 @@ mode_checks() {
 	# The kernel sees the end of the stub late, and not while a TLB flush waits for
 	# it: without 0077 the guest then stands still for ever.
 	if [ "$target" != uml ]; then
-		mkdir -p "$dir/mode-late-end" && : >"$dir/mode-late-end/console.log"
-		(sleep 1; kill_stub "$dir/mode-late-end") &
-		mode_boot late-end 60 "" "seccomp=on ncpus=8 uml_threads=8 uml_threads_test=l:300" "reap 30 threads 600 16" "threads 2 8"
-		wait
+		for n in 1 2 3 4; do
+			mkdir -p "$dir/mode-late-end" && : >"$dir/mode-late-end/console.log"
+			(sleep 1; kill_stub "$dir/mode-late-end") &
+			mode_boot late-end 60 "" "seccomp=on ncpus=8 uml_threads=8 uml_threads_test=l:300" "reap 30 flush 600" "threads 2 8"
+			wait
+		done
 	fi
 	host_free "$on"
 	host_free_programs "$on"
