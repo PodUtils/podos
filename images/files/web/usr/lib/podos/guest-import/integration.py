@@ -66,7 +66,7 @@ def accounts(tree, tar):
         if any(g[0]==login for g in groups):
             invalid("The user group already has a different group ID.")
         add(tar,"etc/group",group.rstrip(b"\n")+b"\nuser:x:1000:\n")
-    add(tar,"etc/passwd",passwd.rstrip(b"\n")+b"\nuser:x:1000:1000:Linux user:/home/user:/bin/sh\n")
+    add(tar,"etc/passwd",passwd.rstrip(b"\n")+b"\nuser:x:1000:1000:Linux user:/home/user:"+(b"/bin/bash" if tree.lookup(b"bin/bash") or tree.lookup(b"usr/bin/bash") else b"/bin/sh")+b"\n")
     add(tar,"home/user",mode=0o750,uid=1000,gid=1000,kind=b"5")
     return "user"
 
@@ -96,19 +96,16 @@ def integration(tree, path, info, identity):
         prefix = HERE.parent
         systemd = next((p for p in (b"usr/lib/systemd/systemd", b"lib/systemd/systemd")
                         if tree.lookup(p) and tree.lookup(p)[0].mode & 0o111),None)
-        # The guest program follows the init. Without systemd the plain one has its name.
-        for helper in sorted(prefix.glob("guest*")) if systemd else []:
-            if helper.is_file() and not helper.is_symlink():
-                add(tar, "usr/lib/podos/"+helper.name, helper.read_bytes(), helper.stat().st_mode & 0o777)
-        if not systemd:
-            add(tar, "usr/lib/podos/guest", (prefix/"guest-plain").read_bytes(), 0o755)
+        add(tar, "usr/lib/podos/guest", (prefix/"guest-plain").read_bytes(), 0o755)
+        if not (tree.read(b"etc/hostname", META) or b"").strip():
+            add(tar, "etc/hostname", b"bunix\n")
         add(tar, "usr/lib/kw-layer/id-99", identity.encode()+b"\n")
         add(tar, "usr/lib/podos/import-login",
             (f"#!{BUSY} sh\nexport USER={login} LOGNAME={login}\n"
              f'HOME=$({BUSY} awk -F: \'$3 == 1000 {{ print $6; exit }}\' /etc/passwd)\n'
              'export HOME\ncd "$HOME" || cd /\n'
              'echo "Welcome to your Linux."\n'
-             f"exec {BUSY} su -s /bin/sh {login}\n").encode(),0o755)
+             f"export TERM=xterm-256color\nexec {BUSY} su -l {login}\n").encode(),0o755)
         if systemd:
             add(tar,"usr/local/sbin/kw-init",f"#!{BUSY} sh\nexec /{systemd.decode()}\n".encode(),0o755)
             unit(tar,"guest-sessions.service","[Service]\nExecStart=/usr/bin/kwbox tty serve\nRestart=always\n")
@@ -116,6 +113,9 @@ def integration(tree, path, info, identity):
             unit(tar,"guest-import-console.service","[Unit]\nConflicts=serial-getty@hvc0.service\n"
                  "[Service]\nExecStart=/usr/lib/podos/import-login\nStandardInput=tty-force\n"
                  "StandardOutput=tty\nTTYPath=/dev/hvc0\nRestart=always\n")
+            # The network is up before these look, and nobody of them made it.
+            for wait in ("systemd-networkd-wait-online", "NetworkManager-wait-online"):
+                add(tar, f"etc/systemd/system/{wait}.service", kind=b"2", target="/dev/null")
             add(tar, "etc/machine-id")
         else:
             init = tree.lookup(b"sbin/init")
@@ -124,7 +124,7 @@ def integration(tree, path, info, identity):
             table = tree.read(b"etc/inittab", META)
             if table:
                 add(tar, "etc/inittab", b"".join(l for l in table.splitlines(True) if starts(tree, l)))
-            script = f"#!{BUSY} sh\n/usr/lib/kw/rc\n/usr/lib/kw/net background\n"
+            script = f"#!{BUSY} sh\n{BUSY} hostname -F /etc/hostname\n/usr/lib/kw/rc\n/usr/lib/kw/net background\n"
             if init and init[0].mode & 0o111:
                 script += "/usr/bin/kwbox tty serve &\n/usr/lib/podos/import-login </dev/hvc0 >/dev/hvc0 2>&1 &\nexec /sbin/init\n"
             else:

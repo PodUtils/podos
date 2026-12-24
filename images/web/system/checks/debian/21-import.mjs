@@ -44,7 +44,7 @@ old = [l for l in tarfile.open("/root/alpine.tar.gz").extractfile("./etc/inittab
 new = [l for l in open("/run/top/etc/inittab").read().splitlines() if l and l[0] != "#"]
 print(json.dumps(dict(old=old, new=new, guest=open("/run/top/usr/lib/podos/guest").readline().strip())))
 P`));
-		t.ok("a system without systemd gets the plain guest program", /busybox sh$/.test(top.guest), top.guest);
+		t.ok("an imported system gets the plain guest program", /busybox sh$/.test(top.guest), top.guest);
 		const run = await m.sh("mkdir -p /run/kw-lower/bin; [ -x /run/kw-lower/bin/busybox ] && for o in ready checkpoint resume; do /run/top/usr/lib/podos/guest $o || exit 1; done; echo j | /run/top/usr/lib/podos/guest serve; umount /run/top");
 		t.ok("its operations answer in the words of the contract", run.ok && run.out.split("\n").filter((l) => JSON.parse(l).ok).length === 3 && Array.isArray(JSON.parse(run.out.split("\n").at(-1)).jobs), run.out + run.err);
 		t.ok("its init starts no login on a terminal that is not there", top.old.some((l) => /getty/.test(l)) && !top.new.some((l) => /getty/.test(l)), JSON.stringify(top));
