@@ -7,18 +7,18 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0043`) and `linux/patches/linux-7.4/0007`, `0044`, `0112` and `0113` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
-| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044`, `0112` and `0113` | `Image` | QEMU `virt` under TCG |
-| `tcg-riscv64` | Linux 7.4 plus `0044`, `0090`, `0112` and `0113` | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006`, `0044`, `0112` and `0113` | `vmlinux` | QEMU `virt` under TCG |
-| `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112` and `0113` | `vmlinux` | QEMU `pseries` under TCG |
-| `tcg-s390x` | Linux 7.4 plus `0044`, `0112` and `0113` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
-| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112` and `0113` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112` and `0121` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` and `0121` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0043`) and `linux/patches/linux-7.4/0007`, `0044`, `0112`, `0113` and `0165` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044`, `0112`, `0113` and `0165` | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.4 plus `0044`, `0090`, `0112`, `0113` and `0165` | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006`, `0044`, `0112`, `0113` and `0165` | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120`, `0121`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.4 plus the patches of `uml-smp` without `0111`, `0120` and `0121`, plus `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
-| `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
+| `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
 ## Build
 
@@ -702,6 +702,15 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0113` (T-190, `tcg-*`, `native-*`, `pvm-guest`, `uml-inproc`): the kernel puts
   the values of the enums into the format of a trace event in one pass, not in one
   pass for each enum.
+
+`0164` (T-160, `uml-smp`, `uml-smp-bbr3`, `uml-inproc`): the barriers between the
+CPUs of the guest are those of native x86. Before it each `smp_load_acquire()` and
+`smp_store_release()` was an `mfence`, 9048 in the kernel. The header of the patch
+names each place that needs more than x86 gives by itself.
+
+`0165` (T-215, each target): a program under `memory.max` with room in the swap is
+not killed while `khugepaged` holds the lock of its memory. A real OOM kill comes up
+to 16 ticks later. Check `swapthp` (`boot/cover.c`), with `khugepaged` busy.
 
 `uml-smp` and `uml-smp-bbr3` carry `0120` (T-161): the CPU that powers off,
 reboots or gives up stops the other CPUs before it kills the stubs. Without it

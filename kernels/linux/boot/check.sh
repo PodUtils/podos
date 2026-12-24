@@ -43,6 +43,7 @@
 # pvm-host runs swapthp on a virtio disk (swap= names the QEMU device;
 # /extra of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG
 # (T-081).
+# BOOT_SMP is the number of CPUs under QEMU (default 2).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -186,7 +187,7 @@ uml) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1
 	"${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 uml-smp | uml-smp-bbr3) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G ncpus=2 seccomp=on \
 	initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null "${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
-*) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
+*) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp "${BOOT_SMP:-2}" -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
 	-append "console=$console panic=-1 mitigations=off" </dev/null >"$dir/console.log" 2>&1 ;;
 esac
