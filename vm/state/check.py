@@ -30,10 +30,11 @@ MIB = 1 << 20
 GUEST = """
 import os, sys
 file, size, parts = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-memory, starts = os.memfd_create("memory"), 0
+starts = 0
 def start():
-    global starts
+    global starts, memory
     starts += 1
+    memory = os.memfd_create("memory")  # that of the start before stays as it is
     nonce = f"{starts:016x}"
     os.pwrite(memory, nonce.encode() + bytes(parts), 0)
     with open(file + ".new", "w") as f:
