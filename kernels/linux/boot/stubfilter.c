@@ -197,6 +197,22 @@ out:
 	return ok;
 }
 
+// A host kernel with no i386 system calls gives SIGSEGV for int 0x80, also with
+// no filter: then no program can make such a call.
+static int no_int80(void)
+{
+	int st;
+	pid_t p = fork();
+
+	if (p == 0) {
+		long r = 20;	// getpid
+
+		__asm__ volatile("int $0x80" : "+a"(r) : : "memory");
+		_exit(0);
+	}
+	return p > 0 && waitpid(p, &st, 0) == p && WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV;
+}
+
 int main(void)
 {
 	void *s;
@@ -223,6 +239,10 @@ int main(void)
 		const struct tcase *c = &cases[i];
 		int killed, allowed;
 
+		if (c->from == FROM_INT80 && no_int80()) {
+			printf("stubfilter: skip: %s: the host has no i386 calls\n", c->name);
+			continue;
+		}
 		st = run(c);
 		killed = st != -1 && WIFSIGNALED(st) && WTERMSIG(st) == SIGSYS;
 		allowed = st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
