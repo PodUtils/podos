@@ -291,16 +291,27 @@ static void probe_cached(void)	// the files of make() get another name each, and
 }
 
 typedef long (*call6)(long, long, long, long, long, long);
-static void nothing2(int s) { (void)s; }
+static volatile long *count;	// shared: 0 calls that are done, 1 handlers, 2 signals sent
+static void counted(int s) { (void)s; count[1]++; }
+static void too_long(int s)
+{
+	(void)s;
+	printf("podos-boot: textpatch: control-%s: no end in 60 s: %ld calls, %ld handlers, %ld signals\n",
+	       f.fixed ? "exec" : "dyn", count[0], count[1], count[2]);
+	fflush(stdout);
+	_exit(1);
+}
 static void probe_control(void)
 {
 	static const long sets[] = { 0x40202, 0x602, 0x40602, 0x4202 };	// AC, DF, both, NT
 	struct itimerval it = { { 0, 150 }, { 0, 150 } };
-	struct sigaction a = { .sa_handler = nothing2, .sa_flags = SA_RESTART };
+	struct sigaction a = { .sa_handler = counted, .sa_flags = SA_RESTART };
 	char odd[256] __attribute__((aligned(8)));
 	call6 call;
 	pid_t k;
 
+	count = mmap(NULL, PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	signal(SIGALRM, too_long);
 	alarm(60);
 	load();
 	call = (call6)AT(a_call);
@@ -310,8 +321,17 @@ static void probe_control(void)
 	signal(SIGPROF, SIG_IGN);
 	k = fork();	// signals from the other CPU, while the parent goes in and out of the kernel
 	if (!k)
-		for (pid_t p = getppid(); getppid() == p;)
+		// 16 signals, a bit later each time, then a wait until a call is done. Without that wait the next signal
+		// can always be there before the handler is done. The program then does not run, and the time says nothing.
+		for (pid_t p = getppid(); getppid() == p;) {
+			long done = count[0];
+
+			for (volatile long d = count[2]++ % 64 * 8; d > 0; d--)
+				;
 			kill(p, SIGUSR1);
+			while (count[2] % 16 == 0 && count[0] == done && getppid() == p)
+				;
+		}
 	for (int n = 0; n < 4; n++)
 		for (time_t end = time(0) + 2; time(0) < end;)
 			for (int i = 0; i < 200; i++) {
@@ -319,12 +339,14 @@ static void probe_control(void)
 
 				WANT("read() with these flags", call(sets[n], SYS_read, fd, (long)(odd + 33), 101, 0) > 20, 1);
 				WANT("close() with these flags", call(sets[n], SYS_close, fd, 0, 0, 0), 0);
+				count[0] += 3;
 				if (bad)
 					goto out;
 			}
 out:
 	kill(k, SIGKILL);
 	waitpid(k, 0, 0);
+	printf("podos-boot: textpatch: control-%s: %ld calls, %ld signals\n", f.fixed ? "exec" : "dyn", count[0], count[1]);
 }
 
 static void probe_hog(void)
