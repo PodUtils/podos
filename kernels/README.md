@@ -564,7 +564,8 @@ were found in the move to Linux 7.4:
   fix in the issue (read the entry as a relative one) is not sufficient,
   because `segv()` can panic before it looks at the table, the new address
   went to a copy of the registers that the host does not resume, and such
-  a load also needs its register filled. The kernel tests each kind of fixup at boot and panics when one is wrong; the
+  a load also needs its register filled. The kernel tests each kind of
+  fixup at boot and panics when one is wrong; the
   boot check needs the line `UML exception table: self test passed`.
 * `0052`: `pgd_alloc()` counts the page that `pgd_free()` takes off. With
   Linux 7.4 as it is, `PageTables` in `/proc/meminfo` goes to 0 (`pgtables`
