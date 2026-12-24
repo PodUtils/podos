@@ -44,7 +44,7 @@ done
 		echo
 		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
 	fi
-	[ -z "${IMAGE_RUN:-}" ] || printf '\nThe image comes from run %s of vm.yml: \`vm/image/\` is the same there and here.\n' "$IMAGE_RUN"
+	[ -z "${IMAGE_RUN:-}" ] || printf '\nThe image comes from run %s of vm.yml: `vm/image/` is the same there and here.\n' "$IMAGE_RUN"
 	echo
 	echo '```text'
 	cat "$out/SHA256SUMS"
