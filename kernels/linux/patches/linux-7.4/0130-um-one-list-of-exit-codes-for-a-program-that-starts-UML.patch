@@ -59,7 +59,7 @@ index 15d01f5..78bd4a0 100644
  	UML_LONGJMP(&initial_jmpbuf, noreboot ? INIT_JMP_HALT : INIT_JMP_REBOOT);
  	/* unreachable */
 diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
-index e3ad71a..71be2a8 100644
+index 5e904d9..33cf922 100644
 --- a/arch/um/os-Linux/util.c
 +++ b/arch/um/os-Linux/util.c
 @@ -13,9 +13,11 @@
@@ -74,8 +74,8 @@ index e3ad71a..71be2a8 100644
  #include <os.h>
  
  void stack_protections(unsigned long address)
-@@ -96,6 +98,13 @@ static inline void __attribute__ ((noreturn)) uml_abort(void)
- 			exit(127);
+@@ -76,6 +78,13 @@ void setup_hostinfo(char *buf, int len)
+ 		 host.release, host.version, host.machine);
  }
  
 +static int core_wanted(void)
@@ -85,16 +85,17 @@ index e3ad71a..71be2a8 100644
 +	return getrlimit(RLIMIT_CORE, &core) || core.rlim_cur;
 +}
 +
- ssize_t os_getrandom(void *buf, size_t len, unsigned int flags)
- {
- 	return getrandom(buf, len, flags);
-@@ -152,6 +161,9 @@ void os_dump_core(void)
- 	while ((pid = waitpid(-1, NULL, WNOHANG | __WALL)) > 0)
- 		os_kill_ptraced_process(pid, 0);
+ /*
+  * We cannot use glibc's abort(). It makes use of tgkill() which
+  * has no effect within UML's kernel threads.
+@@ -98,6 +107,10 @@ static inline void __attribute__ ((noreturn)) uml_abort(void)
+ 	if (!sigemptyset(&sig) && !sigaddset(&sig, SIGABRT))
+ 		sigprocmask(SIG_UNBLOCK, &sig, 0);
  
 +	/* A core with the memory of the guest only where somebody wants cores */
 +	if (!core_wanted())
 +		_exit(UML_EXIT_PANIC);
- 	uml_abort();
- }
- 
++
+ 	for (;;)
+ 		if (kill(getpid(), SIGABRT) < 0)
+ 			exit(127);

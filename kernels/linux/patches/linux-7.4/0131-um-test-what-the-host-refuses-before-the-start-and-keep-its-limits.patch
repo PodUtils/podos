@@ -117,10 +117,10 @@ index f8d672d..bed7bca 100644
  
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 new file mode 100644
-index 0000000..8fa2492
+index 0000000..b451d44
 --- /dev/null
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,692 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -555,6 +555,16 @@ index 0000000..8fa2492
 +		       strerror(err));
 +}
 +
++/* UML_INPROC finds with it that a process of the guest has ended */
++static int __init need_waitid(void)
++{
++	siginfo_t si;
++
++	if (!waitid(P_ALL, 0, &si, WEXITED | WNOHANG) || errno == ECHILD)
++		return 0;
++	return refused("waitid(): %s; allow it, or take uml-smp or uml", strerror(errno));
++}
++
 +static int __init need_close_range(void)
 +{
 +	if (syscall(__NR_close_range, ~0U - 1, ~0U, 0))
@@ -624,6 +634,7 @@ index 0000000..8fa2492
 +	{ "memory-file", MODE_ALL, need_memory_file },
 +	{ "memfd", MODE_INPROC, need_image_file },
 +	{ "syscall-user-dispatch", MODE_INPROC, need_dispatch },
++	{ "waitid", MODE_INPROC, need_waitid },
 +	{ "seccomp-filter", MODE_STUB_FILTER, need_seccomp },
 +	{ "ptrace", MODE_PTRACE, need_ptrace },
 +	{ "execveat", MODE_SECCOMP | MODE_PTRACE, need_execveat },
