@@ -64,8 +64,8 @@ takes 2 s, a read beside a flush took 2.7 s without this patch.
 ---
  arch/um/drivers/ubd.h      |  29 +-
  arch/um/drivers/ubd_kern.c | 539 ++++++++++++++++++++++++++++--------
- arch/um/drivers/ubd_user.c | 241 ++++++++++++++--
- 3 files changed, 657 insertions(+), 152 deletions(-)
+ arch/um/drivers/ubd_user.c | 244 ++++++++++++++--
+ 3 files changed, 660 insertions(+), 152 deletions(-)
 
 diff --git a/arch/um/drivers/ubd.h b/arch/um/drivers/ubd.h
 --- a/arch/um/drivers/ubd.h
@@ -837,7 +837,7 @@ diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
  
  /* A new file with this name, in place of what is there. It follows no link. */
  int ubd_new_file(const char *path)
-@@ -36,62 +40,239 @@ int ubd_new_file(const char *path)
+@@ -36,62 +40,242 @@ int ubd_new_file(const char *path)
  	return fd < 0 ? -errno : fd;
  }
  
@@ -1065,8 +1065,11 @@ diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
 +	char dir[512], line[400], *p, *e;
 +	int fd, n;
 +
-+	room = 1024 * (number_in("/proc/meminfo", "MemFree:", 0) +
-+		       number_in("/proc/meminfo", "Active(file):", 0) +
++	/* lxcfs gives 16 EiB when a container is over its limit: nothing is left */
++	room = number_in("/proc/meminfo", "MemFree:", 0);
++	if (room > number_in("/proc/meminfo", "MemTotal:", ~0UL))
++		room = 0;
++	room = 1024 * (room + number_in("/proc/meminfo", "Active(file):", 0) +
 +		       number_in("/proc/meminfo", "Inactive(file):", 0));
 +	if (!room)
 +		return ~0UL;	/* no /proc: nothing is known */

@@ -9225,6 +9225,294 @@ write to `rw/` of the seed (`vm/SEED.md`).
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
 ```
 
+# T-150: A fork that the host refuses leaves a freed MM in the list of the UML kernel
+
+**Source:** The review of PR #71, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`init_new_context()` puts the new MM into `mm_list` and then starts its stub. When
+that fails, the caller frees the MM, and the list keeps the pointer. A limit of
+processes of the host (`ulimit -u`, `pids.max`) is enough. Linux 7.3.7 and 7.4 have
+this fault, and so has each UML kernel with a stub that podos released.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (runs 51505375855 and 51509943394): with 60
+tasks for the kernel, `forklimit 5` (`kernels/linux/boot/umlthreads.c`) hangs
+`uml-smp` of `podos-20261216-ad0aa94` after "clone failed, errno = 11". With the
+patch the guest gets 5 refusals, and the next fork works.
+
+## Approach
+
+`linux-7.4/0060`: take the MM out of the list when its stub does not start. The
+same failure leaked a page of the kernel process each time.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'few-tasks: pass'
+```
+
+# T-151: The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75)
+
+**Source:** GitHub #72, #73, #74, #75 and PR #71
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+PR #71 has a target `uml-gpu` with eleven patches: a gVisor host, devices of the
+host, the threads of a guest program side by side, page cache that goes back to
+the host, the data of a seccomp trap, `/proc/cpuinfo` and `hostfs_owner=`.
+Consumers want these in the usual kernels, not in one more target.
+
+## Premise
+
+A review found faults in the form of the PR. Shown on a runner or on a test
+machine (runs 51505375855 and 51526265773): in ptrace mode one busy program takes
+the CPU for ever; with `ulimit -n 512` the guest does not start; when the host
+refuses a mapping while a program gets its second host thread, programs end by a
+signal; when the stub dies at that moment, a CPU hangs; when the host has no room
+for a queued signal, a busy thread is never stopped again. Found by reading only: a
+mark that stays set after a refusal at the third thread, and a walk of page tables
+with no lock.
+
+## Approach
+
+`linux-7.4/0061` to `0071`, `0074` to `0078`, and `0072` for ptrace mode, in `uml`,
+`uml-smp` and `uml-smp-bbr3`. `um_host_free=` (`0070`) works by itself: the guest keeps a
+reserve of the host free, 5 % of the smaller of `mem=` and what the host or the
+limit of its container has, from 128 MB to 1 GB. There is no target `uml-gpu`. `hostfs_owner=` is part of the hostfs
+work. The larger fault-around window of the PR (1 MiB) is not taken: it makes up to
+256 mappings of the host for one fault, and nobody has measured it on plain Linux.
+
+Three faults of this work came up in the checks after the merge with `main`, and
+are gone (2026-12-24): `0072` took `0100` out of `uml` again (T-169: 17 of 83 rounds
+of `refill` read freed pages, then 0 of 81); a stub that the host ended while it
+worked on a queue made the guest panic (`0061`: 6 of 20 starts with 8 CPUs, then
+0 of 20); the alignment check flag (T-180).
+
+Two reviews (2026-12-24) found more, and each point is fixed. Shown before and
+after on a test machine: a stub that the host ends in a full batch of mappings, or
+at its start, hung the guest for ever with one CPU (`0061`); a pin of memory for a
+device that failed was only a line in the log (`0068`); a reserve above the memory
+of the host ended programs, and one failed look at the host switched it off
+(`0070`); a write after `mprotect()` of 1 GiB took 55 ms (`0069`, now 2.5 ms). The
+checks are in `kernels/linux/boot/umlreview.c` and `umlmodes.sh`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all && kernels/linux/build.sh uml all
+gh workflow run kernels.yml -f targets="uml uml-smp uml-smp-bbr3"    # the job gvisor, too
+```
+
+# T-152: gVisor maps a sealed table into each stub, and no UML kernel starts there
+
+**Source:** The gVisor test of PR #71, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+gVisor (systrap) rewrites the system call instructions of a program into jumps
+through a table, and maps the table between 0x60000 and 0x70000 of the program.
+Since 2026-10-06 (gVisor commit c89b5d137) the table is sealed. The first `munmap()`
+of a new stub, which clears its address space, fails with EPERM, and the guest ends
+at its first program. The fault data of GitHub #72 is a second fault, behind this
+one.
+
+## Premise
+
+Measured with runsc release-20261221.0 on a GitHub runner (run 51505375855): `uml`
+and `uml-smp` of `podos-20261216-ad0aa94` and the kernel of PR #71 all end with
+"Attempted to kill init! exitcode=0x0000000b". Read in the source of gVisor: a
+program that sets its GS base is left alone.
+
+## Approach
+
+`linux-7.4/0073`: the first call of a stub sets its GS base to 0. The job `gvisor`
+of `kernels.yml` runs the kernels in a pinned runsc, and in the newest one, which may
+fail: the cure depends on a rule of gVisor.
+
+Measured on a GitHub runner, 2026-12-24 (run 51641372660): the Ubuntu disk in the
+sandbox with systemd, `apt-get update`, Docker, Podman, a compiler, a power-off and
+`e2fsck`. `fstrim` does not work there: gVisor makes no hole in a file. With the
+host sockets (`runsc --network=host`) a download through passt stood still after
+24 KB; with the network stack of gVisor it did not.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml-smp linux /tmp/w zig passt-linux-amd64 ubuntu-vm-amd64.ext4.zst
+```
+
+# T-153: A GPU of the host in the guest with no step by hand (GitHub #72)
+
+**Source:** GitHub #72 and PR #71; the work on `linux-7.4/0068`, 2026-12-24
+**Category:** feature
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`uml-smp` gives the guest an NVIDIA GPU of the host (`hostdev=`,
+`linux-7.4/0068`). A person still has to copy the driver files into the guest,
+install the container toolkit and write the CDI file. The present form of the
+patch has not run on a GPU: it is a rework of the patches 0203, 0204, 0206 and
+0209 of PR #71, which ran on a Tesla T4 and an L4.
+
+## Premise
+
+Read: a program in the guest needs the user-space files of the driver in the
+version of the kernel module of the host, so an image cannot hold them.
+Not measured: the present form on a GPU.
+Measured on 2026-12-24 on a machine with no GPU: each step of the test but the
+container, with a CUDA library that computes on the CPU and with `/dev/zero` under
+the names of the devices.
+
+An event of the driver that the kernel took before the program asked is kept for
+the program now (`hostdev_irq()`). Read in the source of the driver, not shown:
+`cuda.py ... blocking` is the test for it on a GPU.
+
+## Approach
+
+1. Run `kernels/linux/boot/gpu-test.sh` on a machine with a T4, on plain Linux and in a gVisor
+   sandbox: one to two hours, no person in it.
+2. Put the NVIDIA container toolkit into the disk as pinned packages
+   (`vm/image/packages.list`), not configured.
+3. A unit in the disk: when the seed has the directory `driver`, put it in
+   place, run `ldconfig`, write the CDI file and restart Docker. It does so
+   again when the file `version` changes.
+4. The files of `vm/gpu/` go into the vm release, for the launcher of a consumer.
+
+## Prove
+
+```sh
+kernels/linux/boot/gpu-test.sh uml-smp-linux passt-linux-amd64 ubuntu-vm-amd64.ext4.zst /tmp/gpu 60 | tail -n 1    # PASS
+```
+
+# T-154: uml-smp: a program that had threads gives no stub back to the pool
+
+**Source:** The review of PR #71 (patch 0204), 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The stub pool (`linux-7.4/0020`) takes the stub of a program that ends, so that
+the next fork needs no `clone()` and `execveat()` of the host. A stub with more
+than one host thread (`linux-7.4/0067`) does not go to the pool. A program with
+threads that starts and ends often (a compiler with threads, a Go tool) pays for
+a new stub each time.
+
+## Premise
+
+Read in `stub_pool_put()`. Not measured: how much of the time of a real build
+this is.
+
+## Approach
+
+1. Measure a build of a Go module and one of a Rust crate, and count the stubs
+   that the pool refuses.
+2. When it is more than 2 % of the time: end the further threads when the MM ends
+   (a stub call `exit()` for each slot but the first), and pool the stub.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep fork_4t /tmp/w/uml-smp/bench.txt
+```
+
+# T-155: hostdev=: an ioctl() that waits takes a CPU of the guest
+
+**Source:** The review of PR #71 (patch 0203), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The stub makes the `ioctl()` of a host device with all its signals blocked, and
+the thread of the UML CPU sleeps until it is done. An `ioctl()` that waits for
+something (`KVM_RUN`, a read of an event) holds that CPU, a signal does not end
+it, and each TLB flush of the program spins until it ends. An `ioctl()` that makes
+a file descriptor fails: the file would be in the stub only. `kernels/README.md`
+says so.
+
+## Premise
+
+Read in `linux-7.4/0068`. A GPU has no such call in normal work: the CUDA tests
+of PR #71 did not meet one.
+
+## Approach
+
+1. Let the kick signal through while the stub makes the call, and give
+   `-EINTR` to the guest when a signal waits for it.
+2. Take a new file descriptor of the stub over its socket into a file of the
+   guest, for a list of calls that make one.
+
+## Prove
+
+```sh
+# a device whose ioctl() waits: kill -9 of the guest program ends it within 1 s
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev: pass'
+```
+
+# T-156: The usual UML kernels lack options that a distribution uses
+
+**Source:** PR #71 (its kernel has the whole `vm.config`), and the review of it, 2026-12-24
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+Only `uml-inproc` has `vm.config`. With `uml` and `uml-smp` a guest has no
+`ipset`, no routing by rules, no LVM, no FAT and few parts of `tc`.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (run 51544263977, `ncpus=2`, 10 boots
+each): with the whole `vm.config` `uml-smp` grows from 16.1 to 43.4 MB, the start of
+`/init` goes from about 295 to 415 ms, and an idle guest of 1 GiB has 24 MB less.
+
+## Approach
+
+`linux-7.4/0075`: half of the time to `/init` was `nbd_init()` (150 ms for 16 devices,
+run 51546881262). UML had no interrupt of a CPU for itself, so each `irq_work`, and
+with it each grace period of SRCU, waited for the next tick of the timer.
+
+`uml-distro.config`: the part of `vm.config` that costs little. Limits: 40 ms to `/init`, 8 MB of
+guest memory, 8 MB of binary. `kernels/README.md` lists what is left out.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all && kernels/linux/boot/check.sh uml-smp linux /tmp/w zig
+```
+
 # T-157: The released reader of podcrates reads no manifest of podos-artifact-2
 
 **Source:** The check of GitHub #26 for T-085, 2026-12-24
@@ -9324,8 +9612,8 @@ Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
 
 1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
    Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
-2. `UML_GVISOR: require` in the `linux` job of `kernels.yml`, when the target
-   `uml-gpu` needs the sandbox.
+2. Done: `UML_GVISOR: require` in the `linux` job of `kernels.yml`. There is no
+   target `uml-gpu`: `uml` and `uml-smp` run in the sandbox (T-152).
 
 ## Prove
 
@@ -9654,177 +9942,159 @@ vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one wit
 2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
 green with it, and `vm/state/check.sh` passes (run 51655717460).
 
-# T-185: unkernel: a program at an event stop of its tracer still refuses a save
+# T-180: uml-smp: a program with the alignment check flag loses its stub
 
-**Source:** The patch linux/0015 of the unkernel (T-130)
+**Source:** The gVisor check of the patches of PR #71 (T-151, T-152), 2026-12-24
 **Category:** defect
-**Milestone:** M2
-**Priority:** P3
-**Effort:** M
-**Status:** open
-
-## Problem
-
-A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event of
-fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
-or for a server on the network in a D-state sleep, refuses it too.
-
-## Premise
-
-Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
-mode needs nothing of the stack (`ptrace_stop_site()`). Behind an event stop comes
-the rest of `kernel_clone()`, of the exec or of `do_exit()`, with its state on the
-stack. gdb and strace hold a program there only for a moment, unless the user sets
-a catchpoint. Read in the source, not run.
-
-## Approach
-
-1. The events of fork and clone: the rest is `put_pid()` and the result, as in
-   `vfork_resume()` of 0014. Give `kw_stop` the pid.
-2. The exit event: resume in `do_exit()` behind the event, with the code in
-   `current->exit_code`.
-3. A FUSE request: park the daemon after the tasks that wait for it.
-
-## Prove
-
-```sh
-# In a guest: gdb -ex 'catch fork' -ex run on a shell, then a snapshot and a restore.
-```
-
-# T-186: unkernel: a save writes the code caches of each CPU
-
-**Source:** `PodUtils/bunix`; the branch `bunix-kernel-trial` at `2fc1a70`
-**Category:** feature
-**Milestone:** M2
-**Priority:** P2
-**Effort:** M
-**Status:** partial
-
-## Problem
-
-A snapshot has the caches of decoded and compiled guest code of each CPU. They are
-large, and the kernel can make them again. So a save when the user closes the tab
-takes longer than it must.
-
-## Premise
-
-bunix measured 503 ms with the caches and 325 ms without them for one CPU, 790 and
-484 ms for four (its note, not measured by podos). Run 51547238739 built the kernel
-of the trial. The system checks have not run on it. Three tests are open.
-
-## Approach
-
-1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
-2. In the branch: check 22 saves and returns five times with caches that have grown
-   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
-   run 51656026367.
-3. Measure the save and the first 10 s after the return, with and without, in a
-   browser on a host with no other load.
-
-## Prove
-
-```sh
-node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel.wasm and unkernel64.wasm
-```
-
-# T-187: images: resume --new-link ends the connections made since the return too
-
-**Source:** `PodUtils/bunix`
-**Category:** feature
-**Milestone:** M2
-**Priority:** P3
+**Milestone:** M1
+**Priority:** P1
 **Effort:** S
 **Status:** partial
 
 ## Problem
 
-`guest resume --new-link` ends each TCP connection through the host. A page calls it
-some time after the machine goes on again, so it also ends a connection that a
-program has made since then.
+A guest program that sets EFLAGS.AC dies by SIGSEGV at times, and the kernel prints
+"Unexpectedly lost MM child!". The host starts the signal handler of the stub with
+the flags of the guest code and with all signals blocked. An unaligned access of
+the handler then ends the stub.
 
 ## Premise
 
-bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
-test was red because `awk` compared the age of a connection as text. With `+ 0` it is
-a number (`dea917e` of `PodUtils/podos#70`).
+Read in the binary: the compiler merged the stores to `spin_skip` and `spin_miss`
+into one of 8 bytes at the offset 0xf9c. `linux-7.4/0067` to `0074` moved these
+fields. On `main` they are at a multiple of 8, so the fault is there only for
+another layout. Measured on 2026-12-24 (4 CPUs, 5 rounds of the check `sigbus` with
+8 processes): 40 of 40 processes died without `0076`, 0 of 40 with it. It is no
+fault of gVisor.
 
 ## Approach
 
-1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
-   makes a new connection and then ends the old ones.
-2. A release with it.
+`linux-7.4/0076`: the handler clears the flag at its start. The return from the
+signal brings back the flags of the guest.
 
 ## Prove
 
 ```sh
-node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'sigbus:'
 ```
 
-# T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
+# T-181: uml-inproc: a program with the alignment check flag ends the guest
 
-**Source:** `PodUtils/bunix`
+**Source:** The check `sigbus` of T-180 on a kernel of `uml-inproc`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+The kernel of `uml-inproc` runs in the process of the guest program. When the
+program has EFLAGS.AC set, the code of the kernel seems to run with that flag:
+the whole guest ends, not only the program. No right is needed for it.
+
+## Premise
+
+Measured on 2026-12-24 with a build of `uml-inproc` on Linux 7.3.7: 8 processes
+with unaligned reads ended the guest in 7 of 7 starts with 1, 2 and 4 CPUs
+("um: signal 11 on an idle host thread", or a segmentation fault of the process). One
+process alone passes. Not measured: the kernels on Linux 7.4, and which access it
+is. `check-inproc.sh` and `record.sh` do not run the check `sigbus` for this target.
+
+## Approach
+
+1. Clear the flag at each entry into the kernel (the signal handlers and
+   `arch/um/inproc/entry.S`), as `linux-7.4/0076` does for the stub. Bring the flags
+   of the guest back at the exit.
+2. Add `sigbus` to the list of `check-inproc.sh`.
+
+## Prove
+
+```sh
+# "sigbus" in /checks of the static init, ncpus=1, 2 and 4: the guest lives
+kernels/linux/boot/check-inproc.sh uml-inproc linux /tmp/w zig | grep 'sigbus:'
+```
+
+## Done
+
+2026-12-24. The kernel of `uml-inproc` on Linux 7.4 (run 51664967705) passes the same
+check with 1, 2 and 4 CPUs, twice in each boot, and `oddflags` beside it. The fault
+was in the kernels on Linux 7.3.7. `check-inproc.sh` runs `sigbus` with the 8
+processes now.
+
+# T-182: The check hostvdso fails at times where the host refuses personality()
+
+**Source:** `kernels.yml` runs 51556485737 (`uml-smp`) and 51632656300 (`uml`), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In a boot of `noperso_boots` the check `hostvdso 0` says "CPUTIME through the host
+vDSO: rc 0, 3418352399685726059.140187732465104 s". The call gives 0, and the
+result is what was on the stack before. The boot check of the target fails then.
+
+## Premise
+
+Measured: one boot in each of two runs on GitHub runners, with the same wrong value.
+The first run had none of the patches 0060 to 0076, so they are not the cause. On
+a test machine 25 boots of `uml` of `main` and 25 with these patches, with 10 checks
+each, had no failure. Two causes are possible, and neither is shown: the check
+takes a wrong pointer for the host function (`host_field()` takes the first word
+in the vvar pages that looks like one), or the program does not see a write of the
+kernel.
+
+## Approach
+
+1. Print the field and the function in the failure line, and the mappings of the
+   stub at that address. Run the boots on a runner until it comes again.
+2. When the pointer is wrong: read its place from the arch data of the vDSO, not by
+   a search. When it is right: look for a lost sync of a page of the stack.
+
+## Prove
+
+```sh
+# noperso_boots with 200 boots on a GitHub runner: each passes
+kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'noperso: 6 boots pass'
+```
+
+# T-183: uml-smp: threads side by side lose time when they map and unmap memory
+
+**Source:** The measurement of `linux-7.4/0067` on two hosts, 2026-12-24 (GitHub #73)
 **Category:** measurement
 **Milestone:** M1
-**Priority:** P3
-**Effort:** S
-**Status:** open
-
-## Problem
-
-`kernels/unkernel/OPTIONS.md` has the size, the boot time and the memory of each
-option group. The small steps of the wheel (linux/0012), the drivers for several
-fingers and linux/0013 (the choice of a CPU) have no row, and nor have the park
-patches 0014 to 0016.
-
-## Premise
-
-`measure.sh` builds groups of `fragments/podos.config`. A patch has no group, so its
-cost is the difference of two bundles.
-
-## Approach
-
-1. Put the touch options into a group `#@ touch` and run `measure.sh` for it.
-2. Build the bundle with and without the patches, and compare the size.
-3. Measure 200 starts of `/bin/true` with 1, 2 and 4 CPUs for linux/0013 on a host
-   with no other load.
-
-## Prove
-
-```sh
-kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
-```
-
-# T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
-
-**Source:** `PodUtils/bunix`, desktop
-**Category:** defect
-**Milestone:** M2
-**Priority:** P3
+**Priority:** P2
 **Effort:** M
 **Status:** open
 
 ## Problem
 
-bunix turns XInput 2 off for GTK (`GDK_CORE_DEVICE_EVENTS=1`), because a program got
-a letter before the click that came first. So its desktop has no smooth scroll, no
-touch and no pen pressure in GTK programs.
+`uml_threads=N` lets the threads of one guest program run at the same time. It is off
+by default: on one of two hosts it made four threads that map and unmap memory
+half as fast, and first writes to pages 1.5 times as slow.
 
 ## Premise
 
-kwinput has one event device for the keys and one for the pointer. The X server reads
-each when it is ready, so the order between the two can get lost. Whether the cause
-is in kwinput, in the X server or in GTK is not known. Not run by podos.
+Measured on 2026-12-24 (`benchthreads`, 13 runs in turn): the table in
+`kernels/README.md`, "Threads". Read in `linux-7.4/0067`: each queue of new host
+mappings stops the entry of all other slots until the stub has made it
+(`stub_data.batch`), and each flush kicks each slot that runs.
 
 ## Approach
 
-1. In a guest with Xorg, send a click and a key 0, 1 and 5 ms apart, and compare the
-   times of the evdev events with those of `xinput test-xi2 --root`.
-2. If the kernel times are in order and the X events are not, the fix is in the image.
+1. A new mapping where nothing was mapped needs no barrier: another slot that
+   comes too early gets a page fault, and that one maps the page. Mark the range
+   that a flush or a change of a mapping made, and set `batch` for that only.
+2. Measure on both kinds of host again. When nothing is slower, make the number of
+   CPUs the default.
 
 ## Prove
 
 ```sh
-# 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep '_4t ' /tmp/w/uml-smp/bench.txt
 ```
 
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
@@ -10057,8 +10327,8 @@ kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 
 ## Problem
 
-UML keeps the memory of the guest in a file. When no tmpfs is usable, or with
-`uml_tmpdir=` on a disk, that file is on a disk. The guest then dirties pages of a
+UML keeps the memory of the guest in a file. With `uml_tmpdir=` on a
+disk, that file is on a disk. The guest then dirties pages of a
 host file with each first store to a page. When the host has too many dirty pages it
 stops the thread that stores (`balance_dirty_pages()`), here a CPU of the guest or a
 guest process, at any place in its code. The guest is told nothing of this: the
@@ -10066,15 +10336,15 @@ kernel log has `Warning: tempdir DIR is not on tmpfs`, with no word on the cost.
 
 ## Premise
 
-Read in the code: patch `0034` takes the first usable tmpfs, and falls back to the
-directory. A host can be strict: Google Colab has `vm.dirty_ratio=2`. Other writes of a
+Read in the code: patch `0034` takes the first usable tmpfs, patch `0065` a memfd when
+there is none. Only `uml_tmpdir=` still takes a directory on a disk. A host can be strict: Google Colab has `vm.dirty_ratio=2`. Other writes of a
 guest CPU that a host can stop (a console in a file, hostfs) have a patch of their own.
 Not measured: how long a guest stands still for this reason.
 
 ## Approach
 
-1. Take a memfd before a file on a disk: patch `0065` of the branch `wip/gpu` does
-   that. A memfd is a tmpfs of the host with no mount and no size limit of its own.
+1. Done by patch `0065`: a memfd comes before a file on a disk. It is a tmpfs of the
+   host with no mount. What stays is `uml_tmpdir=` on a disk.
 2. When the file is on a disk in spite of that, say in one line at the boot what it
    costs: the guest can stand still while the host writes to that disk.
 
@@ -10084,4 +10354,211 @@ Not measured: how long a guest stands still for this reason.
 # No usable tmpfs, vm.dirty_ratio=2, and a program of the host that writes to the disk:
 # the kernel takes a memfd, and no CPU of the guest waits in balance_dirty_pages().
 kernels/linux/build.sh uml-smp boot
+```
+
+# T-184: On gVisor the ptrace mode counts a third of the user time as system time
+
+**Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In a gVisor sandbox a program that computes for 2 s gets about 1.35 s of user time and
+0.65 s of system time in ptrace mode. `time`, `top` and "openssl speed" show that.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (run 51673505025, `uml-smp`, 10 times
+2000 ms): 1260 to 1540 ms of user time in ptrace mode, with the pinned and with the
+newest runsc; 1990 to 2000 ms in seccomp mode; 1910 to 1990 ms in ptrace mode with no
+sandbox. Not known: whether the tick comes late, while the kernel has the stub
+stopped (`linux-7.4/0012`).
+
+## Approach
+
+1. Count the ticks that come with `userspace_wait` set and those that do not, with
+   the time since the last return to guest code.
+2. When the tick waits for the stop of the stub: take the state from before it.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml linux /tmp/w zig | grep 'cpu: 2000 ms'    # user 1900 ms or more
+```
+
+# T-185: unkernel: a program at an event stop of its tracer still refuses a save
+
+**Source:** The patch linux/0015 of the unkernel (T-130)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event of
+fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
+or for a server on the network in a D-state sleep, refuses it too.
+
+## Premise
+
+Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
+mode needs nothing of the stack (`ptrace_stop_site()`). Behind an event stop comes
+the rest of `kernel_clone()`, of the exec or of `do_exit()`, with its state on the
+stack. gdb and strace hold a program there only for a moment, unless the user sets
+a catchpoint. Read in the source, not run.
+
+## Approach
+
+1. The events of fork and clone: the rest is `put_pid()` and the result, as in
+   `vfork_resume()` of 0014. Give `kw_stop` the pid.
+2. The exit event: resume in `do_exit()` behind the event, with the code in
+   `current->exit_code`.
+3. A FUSE request: park the daemon after the tasks that wait for it.
+
+## Prove
+
+```sh
+# In a guest: gdb -ex 'catch fork' -ex run on a shell, then a snapshot and a restore.
+```
+
+# T-186: unkernel: a save writes the code caches of each CPU
+
+**Source:** `PodUtils/bunix`; the branch `bunix-kernel-trial` at `2fc1a70`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A snapshot has the caches of decoded and compiled guest code of each CPU. They are
+large, and the kernel can make them again. So a save when the user closes the tab
+takes longer than it must.
+
+## Premise
+
+bunix measured 503 ms with the caches and 325 ms without them for one CPU, 790 and
+484 ms for four (its note, not measured by podos). Run 51547238739 built the kernel
+of the trial. The system checks have not run on it. Three tests are open.
+
+## Approach
+
+1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
+2. In the branch: check 22 saves and returns five times with caches that have grown
+   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
+   run 51656026367.
+3. Measure the save and the first 10 s after the return, with and without, in a
+   browser on a host with no other load.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel.wasm and unkernel64.wasm
+```
+
+# T-187: images: resume --new-link ends the connections made since the return too
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`guest resume --new-link` ends each TCP connection through the host. A page calls it
+some time after the machine goes on again, so it also ends a connection that a
+program has made since then.
+
+## Premise
+
+bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
+test was red because `awk` compared the age of a connection as text. With `+ 0` it is
+a number (`dea917e` of `PodUtils/podos#70`).
+
+## Approach
+
+1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
+   makes a new connection and then ends the old ones.
+2. A release with it.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
+```
+
+# T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
+
+**Source:** `PodUtils/bunix`
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`kernels/unkernel/OPTIONS.md` has the size, the boot time and the memory of each
+option group. The small steps of the wheel (linux/0012), the drivers for several
+fingers and linux/0013 (the choice of a CPU) have no row, and nor have the park
+patches 0014 to 0016.
+
+## Premise
+
+`measure.sh` builds groups of `fragments/podos.config`. A patch has no group, so its
+cost is the difference of two bundles.
+
+## Approach
+
+1. Put the touch options into a group `#@ touch` and run `measure.sh` for it.
+2. Build the bundle with and without the patches, and compare the size.
+3. Measure 200 starts of `/bin/true` with 1, 2 and 4 CPUs for linux/0013 on a host
+   with no other load.
+
+## Prove
+
+```sh
+kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
+```
+
+# T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
+
+**Source:** `PodUtils/bunix`, desktop
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+bunix turns XInput 2 off for GTK (`GDK_CORE_DEVICE_EVENTS=1`), because a program got
+a letter before the click that came first. So its desktop has no smooth scroll, no
+touch and no pen pressure in GTK programs.
+
+## Premise
+
+kwinput has one event device for the keys and one for the pointer. The X server reads
+each when it is ready, so the order between the two can get lost. Whether the cause
+is in kwinput, in the X server or in GTK is not known. Not run by podos.
+
+## Approach
+
+1. In a guest with Xorg, send a click and a key 0, 1 and 5 ms apart, and compare the
+   times of the evdev events with those of `xinput test-xi2 --root`.
+2. If the kernel times are in order and the X events are not, the fix is in the image.
+
+## Prove
+
+```sh
+# 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
 ```

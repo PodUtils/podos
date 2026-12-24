@@ -21,7 +21,7 @@
 // N" or "badexec MS" (nxjump.c) or "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6"
 // (feat.c), "nat" (nat.c), "oddflags S" (oddflags.c), "segbase" (segbase.c), "vecnet IF PEER" (vecnet.c), "sigload DEV"
 // (writes until the host sends a signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or
-// "forkburst N MS" (cover.c) or "noarg PREFIX" (no word of the argv or the environment of init
+// "forkburst N MS" (cover.c), a line of umlthreads.c or "noarg PREFIX" (no word of the argv or the environment of init
 // starts with PREFIX) or "reboot DIR" (the first boot starts 12 processes, ends them, and reboots;
 // the hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
 // exec of the bench. A file /extra adds checks of the /checks format to the default lists. A file
@@ -29,8 +29,7 @@
 // gives to QEMU. Each target must answer a query of the BPF_CGROUP_DEVICE programs of the root
 // cgroup (runc and Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc skips
 // this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML must run BPF programs with
-// the JIT only, offer sched_ext and BPF LSM, and give /proc/config.gz; a guest (no /modules.order)
-// must load no module.
+// the JIT only, offer sched_ext and BPF LSM, and give /proc/config.gz; a guest loads no module.
 #include <dirent.h>
 #include <errno.h>
 #include <linux/bpf.h>
@@ -81,6 +80,7 @@ int fusemap_check(void);
 int thpsplit_check(void);
 int swapthp_check(const char *dev, long mib, long limit);
 int forkburst_check(int n, int ms);
+int umlthreads_check(const char *line);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -434,6 +434,8 @@ static int list_check(const char *path)
 			fflush(stdout);
 			usleep(ms * 1000);
 		}
+		else if ((ms = umlthreads_check(line)) >= 0)
+			ok = !ms;	// umlthreads.c
 		else
 			continue;
 		if (!ok) {
