@@ -9293,6 +9293,25 @@ configuration because `tlb_end_vma()` marks the range of the removed VMA
 before `tlb_finish_mmu()`; `0102` stays as a guard for a full flush of a
 detached address.
 
+2026-12-24, `uml-inproc`. It has its own sync, flush and fault code, so `0102` and
+`0103` change nothing in it, and it has no `CONFIG_PT_RECLAIM`. It needs `0100`:
+a huge page of a memfd is freed while no guest CPU runs its program, and
+`process_vm_readv()` of another program puts a page table there before the
+unmap. The new check `remote` (`boot/filemap.c`) shows it. The program saw the
+freed memory in 10 of 10 rounds on `vm-20261218-b1258e1`, and in 10 of 10 on a
+kernel of 7.3.7 with all of `inproc/` but without `0100`. A huge page of a file
+on ext4 has the same fault: 10 of 10 on that kernel, with `MADV_COLLAPSE` and a
+hole in the file. So `shmem_enabled=deny` is a stopgap with a limit. Guests with
+`transparent_hugepage/enabled=never` had 4 to 123 MB of `FileHugePages` from
+readahead in normal use, and `thp_file_mapped` was above 0 on two of three. The
+other two steps are rare: a hole or a truncate of a mapped file, and an access
+from outside (`process_vm_readv()`, a debugger) before the program runs again.
+In the clean build for 7.4 `remote` with a memfd gave 0 of 10 (run 51626509002).
+`upper` passes there
+without `0101` (471 rounds), and `low` without `0102`. `upper` now runs with no
+huge pages in shared memory: with `shmem_enabled=always`, as in `uml-inproc`, a
+read behind the end of a small file gives 0 and not SIGBUS.
+
 ## Done
 
 2026-12-24. Merged in `747dc03`. Patches `linux-7.4/0100` to `0103` are on
