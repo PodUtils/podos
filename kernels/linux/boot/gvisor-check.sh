@@ -41,7 +41,9 @@ boot() {
 	echo "gvisor check $target: $n: pass"
 }
 
-common=("cpu 300" vdso trapnr cpuinfo sigbus nxjump "preempt 3" "threads 10 8" "bench 300")
+# 2000 ms: in ptrace mode a third of the user time counts as system time there (T-184),
+# and the 30 ticks of 300 ms went below the half that the check wants, by chance.
+common=("cpu 2000" vdso trapnr cpuinfo sigbus nxjump "preempt 3" "threads 10 8" "bench 300")
 boot ptrace "" "${common[@]}"
 if [ "$target" != uml ]; then
 	boot one-cpu "seccomp=on ncpus=1" "${common[@]}" "threads 10 24"

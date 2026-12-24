@@ -9629,3 +9629,37 @@ under a running init. Another panic at that time is enough.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 ```
+
+# T-184: On gVisor the ptrace mode counts a third of the user time as system time
+
+**Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In a gVisor sandbox a program that computes for 2 s gets about 1.35 s of user time and
+0.65 s of system time in ptrace mode. `time`, `top` and "openssl speed" show that.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (run 51673505025, `uml-smp`, 10 times
+2000 ms): 1260 to 1540 ms of user time in ptrace mode, with the pinned and with the
+newest runsc; 1990 to 2000 ms in seccomp mode; 1910 to 1990 ms in ptrace mode with no
+sandbox. Not known: whether the tick comes late, while the kernel has the stub
+stopped (`linux-7.4/0012`).
+
+## Approach
+
+1. Count the ticks that come with `userspace_wait` set and those that do not, with
+   the time since the last return to guest code.
+2. When the tick waits for the stop of the stub: take the state from before it.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml linux /tmp/w zig | grep 'cpu: 2000 ms'    # user 1900 ms or more
+```
