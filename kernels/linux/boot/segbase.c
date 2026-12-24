@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: 0BSD
+// The check "segbase" (init.c), x86_64: arch_prctl() with ARCH_SET_GS,
+// ARCH_GET_GS and a bad ARCH_SET_FS answers as a native kernel does, and the
+// base that it sets is the base that a %gs access uses: in the same thread,
+// over a fork, in two threads with a base each, and after an exec, which
+// clears it. Wine, Firefox and some JIT compilers set %gs.
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "kcheck.h"
+
+#ifdef __x86_64__
+#include <asm/prctl.h>
+
+static int bad;
+
+static long set(int code, unsigned long v) { return syscall(SYS_arch_prctl, code, v) ? errno : 0; }
+
+static unsigned long get(void)
+{
+	unsigned long v = 0x5a5a;
+
+	if (syscall(SYS_arch_prctl, ARCH_GET_GS, &v) != 0)
+		return ~0UL;
+	return v;
+}
+
+static uint64_t load(void)
+{
+	uint64_t v;
+
+	__asm__ volatile("movq %%gs:0, %0" : "=r"(v));
+	return v;
+}
+
+static void want(const char *what, unsigned long got, unsigned long w)
+{
+	if (got == w)
+		return;
+	printf("podos-boot: segbase: %s: %#lx, not %#lx\n", what, got, w);
+	bad = 1;
+}
+
+static void *thread(void *arg)
+{
+	uint64_t cell[2] = {(uintptr_t)arg, 0};
+	long miss = 0;
+
+	if (set(ARCH_SET_GS, (unsigned long)cell) != 0)
+		return (void *)1;
+	for (int i = 0; i < 2000; i++) {
+		if (load() != cell[0] || get() != (unsigned long)cell)
+			miss++;
+		sched_yield();
+	}
+	return (void *)miss;
+}
+
+// "/init -gsbase", after an exec: 0 when the base is 0.
+int segbase_exec(void) { return get() != 0; }
+
+int segbase_check(void)
+{
+	static uint64_t cell[2] = {0x1122334455667788, 0};
+	// The last one is a user address when the CPU has 5-level page tables.
+	static const unsigned long wrong[] = {1UL << 56, 0xffff800000000000, ~0UL, 1UL << 47};
+	void *high = mmap((void *)(1UL << 50), 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	unsigned int n = high != MAP_FAILED && (unsigned long)high >> 47 ? 3 : 4;
+	pthread_t t[2];
+	void *r[2];
+	int st = 0;
+	pid_t p;
+
+	bad = 0;
+	if (high != MAP_FAILED)
+		munmap(high, 4096);
+	want("ARCH_SET_GS of 0", set(ARCH_SET_GS, 0), 0);
+	want("ARCH_GET_GS after 0", get(), 0);
+	want("ARCH_SET_GS of an address", set(ARCH_SET_GS, (unsigned long)cell), 0);
+	want("ARCH_GET_GS after an address", get(), (unsigned long)cell);
+	want("a load from %gs:0", load(), cell[0]);
+	for (unsigned int i = 0; i < n; i++) {
+		want("ARCH_SET_GS of a kernel address", set(ARCH_SET_GS, wrong[i]), EPERM);
+		want("ARCH_GET_GS after a kernel address", get(), (unsigned long)cell);
+		want("ARCH_SET_FS of a kernel address", set(ARCH_SET_FS, wrong[i]), EPERM);
+	}
+	want("a load after the refused calls", load(), cell[0]);
+	want("ARCH_GET_GS to a bad pointer", set(ARCH_GET_GS, 8), EFAULT);
+	want("an unknown code", set(0x1fff, 0), EINVAL);
+
+	p = fork();
+	if (p == 0)
+		_exit(get() == (unsigned long)cell && load() == cell[0] ? 0 : 1);
+	want("a child of fork", p < 0 || waitpid(p, &st, 0) != p ? -1 : st, 0);
+	p = fork();
+	if (p == 0) {
+		execl("/proc/self/exe", "init", "-gsbase", NULL);
+		_exit(2);
+	}
+	want("a program after exec", p < 0 || waitpid(p, &st, 0) != p ? -1 : st, 0);
+
+	for (long i = 0; i < 2; i++)
+		if (pthread_create(&t[i], NULL, thread, (void *)(i + 7)) != 0)
+			return 1;
+	for (int i = 0; i < 2; i++) {
+		pthread_join(t[i], &r[i]);
+		want("wrong reads in a thread", (unsigned long)r[i], 0);
+	}
+	want("ARCH_GET_GS after the threads", get(), (unsigned long)cell);
+	set(ARCH_SET_GS, 0);
+	if (!bad)
+		printf("podos-boot: segbase: ARCH_SET_GS and ARCH_GET_GS as on a native kernel\n");
+	return bad;
+}
+#else
+int segbase_exec(void) { return 0; }
+int segbase_check(void) { return 0; }
+#endif
+
+#ifdef SEGBASE_MAIN
+int main(int argc, char **argv)
+{
+	return argc > 1 ? segbase_exec() : segbase_check();
+}
+#endif

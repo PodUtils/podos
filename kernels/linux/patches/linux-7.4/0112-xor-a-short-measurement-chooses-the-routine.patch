@@ -1,0 +1,22 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] xor: a short measurement chooses the routine
+
+Built in, calibrate_xor_blocks() runs each XOR routine 800 times on 16 KiB at
+each boot. A guest with Btrfs pays that, also when it never uses RAID: 19.7 ms
+of tcg-arm64 under QEMU -icount shift=0. The measurement only has to rank the
+routines: 40 runs (640 KiB for each) do that.
+
+podos change, T-190. Reproducer: boot with initcall_debug and read the time of
+calibrate_xor_blocks.
+---
+--- a/lib/raid/xor/xor-core.c
++++ b/lib/raid/xor/xor-core.c
+@@ -74,7 +74,7 @@ void __init xor_force(struct xor_block_template *tmpl)
+ 
+ #define BENCH_SIZE	SZ_4K
+ #define NR_SRCS		4
+-#define REPS		800U
++#define REPS		40U
+ 
+ static void __init do_xor_speed(struct xor_block_template *tmpl, void *dest,
+ 		void *srcs[NR_SRCS])

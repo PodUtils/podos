@@ -76,7 +76,7 @@ runseed "podos.seed=hostfs:/x podos.hostname=cmdhost" >/dev/null
 [ "$(cat "$t/root/etc/hostname")" = cmdhost ] || bad "the command-line hostname must win"
 
 rm -f "$t/seed/authorized_keys.root"
-rm -rf "$t/root"
+rm -rf "${t:?}/root"
 mkdir "$t/root"
 echo "bad_name" >"$t/seed/hostname"
 out=$(runseed "podos.seed=hostfs:/x") || bad "a bad hostname must not fail"

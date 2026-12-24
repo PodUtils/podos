@@ -75,7 +75,7 @@ grep -a 'PODOS-EROFS\|erofs' "$dir/console.log" | tr -d '\r' || true
 
 # The kernel names an algorithm that it cannot decode (fs/erofs): the
 # numbers of Z_EROFS_COMPRESSION_* in erofs_fs.h.
-alg="$(tr -d '\r' <"$dir/console.log" | sed -n "s/.*erofs.*algorithm \([0-9]*\) isn't enabled.*/\1/p" | head -n 1)"
+alg="$(tr -d '\r' <"$dir/console.log" | sed -n "s/.*erofs.*algorithm \([0-9]*\) isn't enabled.*/\1/p" | sed -n 1p)"
 if [ -n "$alg" ]; then
 	case "$alg" in 0) an=LZ4 ;; 1) an=LZMA ;; 2) an=DEFLATE ;; 3) an=Zstd ;; *) an=unknown ;; esac
 	echo "erofs check $name: fail: missing decoder: the kernel lacks EROFS algorithm $alg ($an) of $name (CONFIG_EROFS_FS_ZIP_*)" >&2
@@ -88,7 +88,7 @@ if grep -aq 'PODOS-EROFS-OK' "$dir/console.log"; then
 	fi
 	if grep -aq 'PODOS-EROFS-EXEC ' "$dir/console.log"; then
 		run="ran /bin/sh of the image"
-	elif m="$(grep -ao 'PODOS-EROFS-NOEXEC .* ELF machine [0-9]*' "$dir/console.log" | head -n 1)"; then
+	elif m="$(grep -ao 'PODOS-EROFS-NOEXEC .* ELF machine [0-9]*' "$dir/console.log" | sed -n 1p)"; then
 		# A foreign program (the arm64 unkernel images on x86_64 UML):
 		# /init read all its bytes through the decoder, but cannot run it.
 		run="read all of /bin/sh, no exec: ELF machine ${m##* }"

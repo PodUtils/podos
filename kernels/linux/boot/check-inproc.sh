@@ -30,7 +30,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "forkcow 250 8" "bench 300" "badframe" "stacks" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" "forkcow 250 8" "bench 300" "badframe" "stacks" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -71,7 +71,7 @@ if ! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || [ "$rc" != 0 ]; then
 	fail "exit $rc after $((SECONDS - t0)) s"
 fi
 grep -aqF "$mode" "$dir/console.log" || fail "no kernel-log line \"$mode\""
-if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | head -n 5 | grep . >&2; then fail "a fault in the kernel log"; fi
+if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | sed -n 1,5p | grep . >&2; then fail "a fault in the kernel log"; fi
 if [ "${#disk[@]}" -gt 0 ]; then
 	e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1 || { cat "$dir/e2fsck.txt" >&2; fail "e2fsck finds faults in the ext4 that the guest wrote"; }
 	echo "boot check $target: ext4rw: e2fsck of the host finds no fault"

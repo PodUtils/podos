@@ -36,7 +36,7 @@ if [ ! -x "$runsc" ]; then
 	f="$(fetch "$GVISOR_URL" "$GVISOR_SHA256")"
 	rm -rf "${runsc%/*}" && mkdir -p "${runsc%/*}/x"
 	tar -xjf "$f" -C "${runsc%/*}/x"
-	f="$(find "${runsc%/*}/x" -type f -name runsc | head -n 1)"
+	f="$(find "${runsc%/*}/x" -type f -name runsc | sed -n 1p)"
 	[ -n "$f" ] || die "no runsc in $GVISOR_URL"
 	mv "$(dirname "$f")"/* "${runsc%/*}/"
 fi
