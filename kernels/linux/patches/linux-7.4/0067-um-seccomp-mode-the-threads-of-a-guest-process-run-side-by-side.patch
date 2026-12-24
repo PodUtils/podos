@@ -922,10 +922,10 @@ index 797f3d0..43982aa 100644
  {
  	this_cpu_write(um_running_stub, mm_id);
 diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
-index 7792653..35d374f 100644
+index c067414..4b50792 100644
 --- a/arch/um/os-Linux/mem.c
 +++ b/arch/um/os-Linux/mem.c
-@@ -292,8 +292,8 @@ static int __init create_tmp_file(unsigned long long len)
+@@ -297,8 +297,8 @@ static int __init create_tmp_file(unsigned long long len)
  
  /*
   * The tempdir is on no tmpfs: a memfd needs no directory and is memory. A file

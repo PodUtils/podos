@@ -8,14 +8,18 @@ a file on a disk. The host writes that back, which stalls the guest, and a
 device cannot keep its pages: Linux refuses a long-term pin of file pages of
 a disk. A memfd needs no directory. uml_tmpdir= still forces a directory.
 
+A tmpfs where this user can make no file is not usable either: in a gVisor
+sandbox /dev/shm belongs to root, and the kernel of an ordinary user ended with
+"cannot create /dev/shm/vm_file".
+
 Also: no MFD_EXEC for the stub where the host does not know it.
 ---
- arch/um/os-Linux/mem.c          | 39 ++++++++++++++++++++++++++++++++++++++-
- arch/um/os-Linux/skas/process.c |  5 +++++
- 2 files changed, 43 insertions(+), 1 deletion(-)
+ arch/um/os-Linux/mem.c          | 60 ++++++++++++++++++++++++++++++++++++++---
+ arch/um/os-Linux/skas/process.c |  5 ++++
+ 2 files changed, 62 insertions(+), 3 deletions(-)
 
 diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
-index 027f9d1..7792653 100644
+index 027f9d1..c067414 100644
 --- a/arch/um/os-Linux/mem.c
 +++ b/arch/um/os-Linux/mem.c
 @@ -19,6 +19,7 @@
@@ -26,7 +30,28 @@ index 027f9d1..7792653 100644
  #include "internal.h"
  
  /*
-@@ -285,11 +286,47 @@ static int __init create_tmp_file(unsigned long long len)
+@@ -58,7 +59,10 @@ void kasan_map_memory(void *start, size_t len)
+ /* Set by make_tempfile() during early boot. */
+ char *tempdir = NULL;
+ 
+-/* Check if dir is on tmpfs. Return 0 if yes, -1 if no or error. */
++/*
++ * Check if dir is on tmpfs and we can make a file there (in a sandbox /dev/shm
++ * can belong to root). Return 0 if yes, -1 if no or error.
++ */
+ static int __init check_tmpfs(const char *dir)
+ {
+ 	struct statfs st;
+@@ -68,6 +72,8 @@ static int __init check_tmpfs(const char *dir)
+ 		os_info("%s\n", strerror(errno));
+ 	} else if (st.f_type != TMPFS_MAGIC) {
+ 		os_info("no\n");
++	} else if (access(dir, W_OK | X_OK) < 0) {
++		os_info("yes, but no file can be made there: %s\n", strerror(errno));
+ 	} else {
+ 		os_info("OK\n");
+ 		return 0;
+@@ -285,11 +291,52 @@ static int __init create_tmp_file(unsigned long long len)
  	return fd;
  }
  
@@ -45,7 +70,11 @@ index 027f9d1..7792653 100644
 +	void *p;
 +	int fd;
 +
-+	if (uml_tmpdir != NULL || (tempdir != NULL && statfs(tempdir, &st) == 0 && st.f_type == TMPFS_MAGIC))
++	if (tempdir == NULL)
++		tempdir = choose_tempdir();
++	if (uml_tmpdir != NULL ||
++	    (tempdir != NULL && statfs(tempdir, &st) == 0 &&
++	     st.f_type == TMPFS_MAGIC && access(tempdir, W_OK | X_OK) == 0))
 +		return -1;
 +	fd = syscall(__NR_memfd_create, "uml-physmem", 1 /* MFD_CLOEXEC */ | MFD_EXEC);
 +	if (fd < 0)
@@ -60,7 +89,6 @@ index 027f9d1..7792653 100644
 +		return -1;
 +	}
 +	munmap(p, UM_KERN_PAGE_SIZE);
-+	os_info("The memory file is a memfd\n");
 +	return fd;
 +}
 +
@@ -72,9 +100,28 @@ index 027f9d1..7792653 100644
 +	fd = create_mem_memfd(len);
 +	if (fd < 0)
 +		fd = create_tmp_file(len);
++	else
++		os_info("The memory file is a memfd\n");
  
  	err = os_set_exec_close(fd);
  	if (err < 0) {
+@@ -302,8 +349,15 @@ int __init create_mem_file(unsigned long long len)
+ void __init check_tmpexec(void)
+ {
+ 	void *addr;
+-	int err, fd = create_tmp_file(UM_KERN_PAGE_SIZE);
++	int err, fd;
+ 
++	/* The memory goes to a memfd: it can be mapped with PROT_EXEC */
++	fd = create_mem_memfd(UM_KERN_PAGE_SIZE);
++	if (fd >= 0) {
++		close(fd);
++		return;
++	}
++	fd = create_tmp_file(UM_KERN_PAGE_SIZE);
+ 	addr = mmap(NULL, UM_KERN_PAGE_SIZE,
+ 		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
+ 	os_info("Checking PROT_EXEC mmap in %s...", tempdir);
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
 index 506c3da..533f4b9 100644
 --- a/arch/um/os-Linux/skas/process.c

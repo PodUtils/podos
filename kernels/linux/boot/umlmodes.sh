@@ -108,6 +108,15 @@ mode_checks() {
 	mode_boot stubkill 120 "" "$on" "reap 60 threads 600 8" "threads 3 4"
 	wait
 	host_free "$on"
+	# No tmpfs where this user can make a file: the memory goes to a memfd
+	# (patch 0065), not to a file on a disk, and the kernel starts.
+	if unshare --map-root-user -m true 2>/dev/null; then
+		mkdir -p "$dir/ro"
+		printf '#!/bin/sh\nmount -t tmpfs -o ro none /dev/shm && mount -t tmpfs -o ro none /tmp && exec "$@"\n' >"$dir/ro/front.sh"
+		mode_boot memfd 90 "unshare --map-root-user -m env TMPDIR=/dev/shm sh $dir/ro/front.sh" "$on" "threads 3 4"
+		grep -aq 'The memory file is a memfd' "$dir/mode-memfd/console.log" ||
+			{ echo "boot check $target: fail: memfd: the memory file is no memfd" >&2; exit 1; }
+	fi
 	# A fork that the host refuses (T-150): the limit counts the tasks of the
 	# user, and root has none.
 	if [ "$(id -u)" = 0 ]; then
