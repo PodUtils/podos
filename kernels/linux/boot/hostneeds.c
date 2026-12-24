@@ -10,6 +10,8 @@
 //   nproc=N   at most N processes of this user (RLIMIT_NPROC)
 //   mdwe      the memory policy of the host kernel that no page becomes
 //             executable after it was writable (PR_SET_MDWE)
+//   kill      the facilities beside it do not give an error: the host ends the
+//             process that asks for one
 //   noreap    PROGRAM is a child of a process that collects no other process
 //             (a container whose first process does not know that it must);
 //             its last line says how many ended processes stay behind
@@ -107,7 +109,7 @@ static int has(const char *words, const char *word, long *val)
 // known WORDS: each word is a facility or another word of this program.
 static int known(const char *words)
 {
-	static const char *const other[] = { "none", "nproc", "mdwe", "noreap" };
+	static const char *const other[] = { "none", "nproc", "mdwe", "noreap", "kill" };
 	char *copy = strdup(words), *w;
 	unsigned i, ok = 1;
 
@@ -115,7 +117,7 @@ static int known(const char *words)
 		w[strcspn(w, "=")] = 0;
 		for (ok = i = 0; i < N; i++)
 			ok |= !strcmp(rules[i].facility, w);
-		for (i = 0; i < 4; i++)
+		for (i = 0; i < 5; i++)
 			ok |= !strcmp(other[i], w);
 		if (!ok)
 			fprintf(stderr, "hostneeds: no word %s\n", w);
@@ -217,7 +219,7 @@ int main(int argc, char **argv)
 		f[n++] = LOAD(offsetof(struct seccomp_data, args) + 8 * (rules[i].arg & 7));
 		f[n++] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, rules[i].mask);
 		f[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, rules[i].value, not ? 1 : 0, not ? 0 : 1);
-		f[n++] = RET(SECCOMP_RET_ERRNO | rules[i].err);
+		f[n++] = RET(has(argv[1], "kill", NULL) ? SECCOMP_RET_KILL_PROCESS : SECCOMP_RET_ERRNO | rules[i].err);
 	}
 	f[n++] = RET(SECCOMP_RET_ALLOW);
 	prog.len = n;

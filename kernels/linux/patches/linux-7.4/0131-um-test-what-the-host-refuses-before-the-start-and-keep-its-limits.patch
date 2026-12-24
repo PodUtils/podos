@@ -1,5 +1,5 @@
 From: Azathothas <ajamx101@gmail.com>
-Subject: [PATCH] um: test what the host refuses before the start, and keep its limits
+Subject: [PATCH] um: test what the host refuses before the start, and take its CPUs
 
 UML runs in containers, notebooks and sandboxes that refuse things. It
 found that out late, and each time in another way (kernels/linux/boot/
@@ -17,13 +17,16 @@ fixed exit code, 14 (refused) or 15 (too little of it):
 "--check-host" prints the limits of the host and the result of each test for
 each mode of UML. A program that starts UML needs no tests of its own.
 
-The defaults follow the host:
-- with no ncpus= the guest gets the CPUs of the affinity mask, but not more
-  than the CPU quota of the cgroup, rounded up. Before it got one. In ptrace
-  mode it has one CPU.
-- kernel.threads-max of the guest is below the limit of processes
-  (RLIMIT_NPROC, pids.max). A guest at the limit gets EAGAIN from its own
-  kernel. The value can be changed as always.
+Each test runs in a child, because a seccomp profile can end the program that
+makes a call. It refuses only what cannot work: the least number of processes
+that each kernel boots with is measured (uml 3, uml-smp 4, uml-inproc 8).
+
+With no ncpus= the guest gets the CPUs of the affinity mask, but not more than
+the CPU quota of the cgroup, rounded up. Before it got one. It still gets one in
+ptrace mode, and when fewer than 256 processes are left. The memory of the guest
+limits the number too: 32 MB for each CPU, and with ncpus= what still boots.
+
+Also:
 - where the memory cannot go to a memfd (patch 0065) and the directory has no
   room for it, the start ends. Before the guest died later, by SIGBUS.
 - a host with no close_range() runs ptrace mode as before, but its stubs
@@ -35,14 +38,13 @@ Reproducer: kernels/linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG.
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -199,6 +199,15 @@
+@@ -199,6 +199,14 @@
  
  /* start_up.c */
  extern void os_early_checks(void);
 +extern int os_seccomp_wanted(void);
 +
 +/* hostcheck.c */
-+extern unsigned int um_host_tasks;
 +extern void os_host_check(int ncpus_given);
 +extern int os_host_cpus(void);
 +extern void __attribute__((noreturn)) os_refuse(int code, const char *need, const char *fmt, ...)
@@ -54,26 +56,7 @@ diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
 --- a/arch/um/kernel/um_arch.c
 +++ b/arch/um/kernel/um_arch.c
-@@ -351,6 +351,18 @@
- 	new_thread_handler();
- }
- 
-+/*
-+ * No more threads than the host has processes for (os-Linux/hostcheck.c). The threads of the kernel need none,
-+ * and they are here now. sysctl.kernel.threads-max= of the command line comes later, and wins.
-+ */
-+static int __init um_limit_threads(void)
-+{
-+	if (um_host_tasks)
-+		limit_max_threads(um_host_tasks);
-+	return 0;
-+}
-+late_initcall_sync(um_limit_threads);
-+
- /* Set during early boot */
- unsigned long stub_start;
- unsigned long task_size;
-@@ -482,12 +494,13 @@
+@@ -482,12 +482,13 @@
  	unsigned long host_task_size;
  	unsigned long stack;
  	unsigned int i;
@@ -88,7 +71,7 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
  		uml_checksetup(argv[i], &add);
  		if (add)
  			add_arg(argv[i]);
-@@ -515,6 +528,7 @@
+@@ -515,6 +516,7 @@
  	task_size = task_size & PGDIR_MASK;
  
  	/* OS sanity checks that need to happen before the kernel runs */
@@ -120,7 +103,7 @@ diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 --- a/arch/um/os-Linux/hostcheck.c
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,693 @@
+@@ -0,0 +1,771 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -344,6 +327,19 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	return n;
 +}
 +
++/*
++ * The host holds RLIMIT_NPROC against each user but its own root. The root of a user
++ * namespace is another user of the host: the first line of uid_map says who.
++ */
++static int __init host_root(void)
++{
++	char line[128];
++	unsigned long in, out;
++
++	return !getuid() && read_line("/proc/self/uid_map", line, sizeof(line)) > 0 &&
++	       sscanf(line, "%lu %lu", &in, &out) == 2 && !in && !out;
++}
++
 +static void __init read_limits(void)
 +{
 +	unsigned long mask[128] = { 0 };
@@ -365,8 +361,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +		host_cpus = (quota_centi + 99) / 100;
 +
 +	for_each_cgroup("pids", cgroup_pids);
-+	/* The host does not hold this limit against root. */
-+	if (getuid() && !getrlimit(RLIMIT_NPROC, &lim) && lim.rlim_cur != RLIM_INFINITY &&
++	if (!host_root() && !getrlimit(RLIMIT_NPROC, &lim) && lim.rlim_cur != RLIM_INFINITY &&
 +	    (tasks_left < 0 || lim.rlim_cur < tasks_left + 32768)) {
 +		long long left = (long long)lim.rlim_cur - user_tasks();
 +
@@ -414,15 +409,16 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +#define MODE_STUB_FILTER	(MODE_SECCOMP | MODE_PTRACE)
 +#endif
 +
-+/* What the last test found: the reason of a refusal */
-+static char why[512] __initdata;
++/* What the last test found: the reason of a refusal. In memory that a child shares (run_test()) */
++#define WHY_SIZE	512
++static char why_first[WHY_SIZE] __initdata, *why __initdata = why_first;
 +
 +static int __init refused(const char *fmt, ...)
 +{
 +	va_list ap;
 +
 +	va_start(ap, fmt);
-+	vsnprintf(why, sizeof(why), fmt, ap);
++	vsnprintf(why, WHY_SIZE, fmt, ap);
 +	va_end(ap);
 +	return UML_EXIT_REFUSED;
 +}
@@ -444,7 +440,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +
 +static int __init need_memory_file(void)
 +{
-+	return os_check_mem_file(why, sizeof(why));
++	return os_check_mem_file(why, WHY_SIZE);
 +}
 +
 +/* In a child: a filter that gives an error of its own for getppid() */
@@ -471,6 +467,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	CATCH_EINTR(n = waitpid(pid, &status, 0));
 +	if (n == pid && WIFEXITED(status) && !WEXITSTATUS(status))
 +		return 0;
++	if (n == pid && WIFSIGNALED(status))
++		return refused("seccomp(): the host ended the test with signal %d; allow it, or take ptrace mode (seccomp=off)", WTERMSIG(status));
 +	return refused("one more seccomp filter: %s; allow seccomp(), or take ptrace mode (seccomp=off)",
 +		       n == pid && WIFEXITED(status) && WEXITSTATUS(status) < 254 ? strerror(WEXITSTATUS(status)) : "it has no effect");
 +}
@@ -500,6 +498,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	if (pid < 0)
 +		return refused("fork(): %s", strerror(errno));
 +	CATCH_EINTR(n = waitpid(pid, &status, WUNTRACED));
++	if (n == pid && WIFSIGNALED(status))
++		return refused("ptrace(): the host ended the test with signal %d; allow it, or take uml-inproc or uml-smp with seccomp=on", WTERMSIG(status));
 +	if (n == pid && WIFEXITED(status))
 +		return refused("ptrace() of a child: %s; allow it (kernel.yama.ptrace_scope of 0 or 1), or take uml-inproc or uml-smp with seccomp=on",
 +			       strerror(WEXITSTATUS(status)));
@@ -591,21 +591,23 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +}
 +
 +/*
-+ * The fewest processes that a guest can do anything with, beside its CPUs. The limit
-+ * can be one that nothing shows, so this makes as many processes for a moment.
++ * The fewest processes that a guest with one CPU boots with, measured with a small init. The limits
++ * that the host shows can be those of others, or hide one: so make them for a moment, and count.
 + */
-+#define FEW_TASKS	48
++#define FEW_INPROC	8
++#define FEW_SECCOMP	4
++#define FEW_PTRACE	3
++
++static int uml_seccomp_mode __initdata;
 +
 +static int __init need_tasks(void)
 +{
-+	int pids[FEW_TASKS], n, i, err = 0;
++	int pids[FEW_INPROC], n, i, err = 0, few = uml_seccomp_mode ? FEW_SECCOMP : FEW_PTRACE;
 +
-+	if (tasks_left >= 0 && tasks_left < FEW_TASKS) {
-+		refused("%lld more processes (%s: %lld), and a guest needs %d at least; raise the limit", tasks_left, tasks_by,
-+			tasks_max, FEW_TASKS);
-+		return UML_EXIT_SHORT;
-+	}
-+	for (n = 0; n < FEW_TASKS; n++) {
++#ifdef CONFIG_UML_INPROC
++	few = FEW_INPROC;
++#endif
++	for (n = 0; n < few; n++) {
 +		pids[n] = fork();
 +		if (!pids[n]) {
 +			prctl(PR_SET_PDEATHSIG, SIGKILL);
@@ -623,7 +625,10 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +		CATCH_EINTR(waitpid(pids[i], NULL, 0));
 +	if (!err)
 +		return 0;
-+	refused("fork() after %d processes: %s, and a guest needs %d at least; raise the limit of processes", n, strerror(err), FEW_TASKS);
++	if (tasks_left >= 0)
++		refused("fork() after %d processes: %s (%s: %lld), and a guest needs %d; raise the limit", n, strerror(err), tasks_by, tasks_max, few);
++	else
++		refused("fork() after %d processes: %s, and a guest needs %d; raise the limit of processes", n, strerror(err), few);
 +	return UML_EXIT_SHORT;
 +}
 +
@@ -645,6 +650,50 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	{ "close-range", MODE_STUB_FILTER, need_close_range },
 +};
 +#define NEEDS ((int)(sizeof(needs) / sizeof(needs[0])))
++
++/*
++ * Each test in a child: a seccomp profile can end the program that makes a call, and the reason must
++ * still come out. What a test says on the way is not for the reader of the result.
++ */
++static int __init run_test(int i)
++{
++	static struct result {
++		int code;
++		char why[WHY_SIZE];
++	} *res __initdata;
++	int pid, n, status, null;
++
++	if (needs[i].test == need_tasks)
++		return need_tasks();
++	if (!res) {
++		res = mmap(NULL, sizeof(*res), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
++		if (res == MAP_FAILED) {
++			res = NULL;
++			return needs[i].test();
++		}
++	}
++	res->code = -1;
++	why = res->why;
++	fflush(stdout);
++	pid = fork();
++	if (!pid) {
++		null = open("/dev/null", O_WRONLY | O_CLOEXEC);
++		if (null >= 0)
++			dup2(null, 2);
++		res->code = needs[i].test();
++		_exit(0);
++	}
++	if (pid < 0) {
++		refused("fork(): %s; raise the limit of processes", strerror(errno));
++		return UML_EXIT_SHORT;
++	}
++	CATCH_EINTR(n = waitpid(pid, &status, 0));
++	if (res->code >= 0)
++		return res->code;
++	if (n == pid && WIFSIGNALED(status))
++		return refused("the host ended the test with signal %d: a seccomp profile that ends a program for this call", WTERMSIG(status));
++	return refused("the test did not come to its end");
++}
 +
 +/* The end of the start: one line, and the exit code */
 +void os_refuse(int code, const char *need, const char *fmt, ...)
@@ -716,13 +765,9 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +#endif
 +	int code[NEEDS], i, m, end = -1, worst;
 +
-+	/* what the tests say on the way is not for the reader of the results */
-+	i = open("/dev/null", O_WRONLY | O_CLOEXEC);
-+	if (i >= 0)
-+		dup2(i, 2);
 +	print_limits();
 +	for (i = 0; i < NEEDS; i++) {
-+		code[i] = needs[i].test();
++		code[i] = run_test(i);
 +		if (code[i])
 +			printf("need %s refused: %s\n", needs[i].name, why);
 +		else
@@ -750,31 +795,46 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	_exit(end);
 +}
 +
++#ifdef CONFIG_SMP
 +/*
-+ * The threads that the guest may have beside those of its kernel (kernel.threads-max), when the host has a limit
-+ * of processes: at that limit the guest gets EAGAIN from its own kernel, which each program knows, and the host
-+ * never refuses one.
-+ *
-+ * Each process of the guest has one process of the host. The threads of a program count too, and need none, so
-+ * this is less than the host allows: who needs more threads in few programs sets kernel.threads-max.
-+ * UML_INPROC: a process has as many threads of the host as CPUs work in it at the same time, and one more when
-+ * another CPU changes its memory.
++ * The CPUs that the memory of the guest has room for, with MIB for each one after the first. Measured
++ * with a small init: uml-smp has 8 CPUs from 64 MB on, uml-inproc 4 from 96 MB on and 32 from 160 MB on. With
++ * more CPUs or less memory they panic while they start.
 + */
-+#define OWN_TASKS	16	/* the stubs of the pool, the thread for the disks, helpers */
-+
-+unsigned int um_host_tasks;	/* 0: no limit is known */
-+
-+static unsigned int __init guest_tasks(long long left)
++static int __init memory_cpus(int mib)
 +{
-+	left -= OWN_TASKS + 2 * uml_ncpus;
 +#ifdef CONFIG_UML_INPROC
-+	if (uml_ncpus > 1)
-+		left = left * 2 / 3;
++	const long long one = 88;
++#else
++	const long long one = 48;
 +#endif
-+	if (left < 16)
-+		left = 16;
-+	return left < 0x3fffffff ? left : 0;
++	long long have = physmem_size >> 20;
++
++	return have <= one ? 1 : (have - one) / mib + 1;
 +}
++
++/*
++ * With no ncpus=: the CPUs that this process may use. But who had one CPU here before must not get worse:
++ * under a small limit of processes the guest still has one, because each more needs processes too.
++ */
++#define FEW_LEFT	256
++
++static void __init choose_cpus(int given, int mode)
++{
++	/* A default is no reason to take much of the memory of a small guest; a word is */
++	int most = memory_cpus(given ? 3 : 32);
++
++	if (!given)
++		uml_ncpus = mode == MODE_PTRACE || (tasks_left >= 0 && tasks_left < FEW_LEFT) ? 1 : host_cpus;
++	if (uml_ncpus > most) {
++		if (given)
++			os_warn("um: mem=%lluM has room for %d CPUs, not for %d\n", physmem_size >> 20, most, uml_ncpus);
++		uml_ncpus = most;
++	}
++	if (uml_ncpus > CONFIG_NR_CPUS)
++		uml_ncpus = CONFIG_NR_CPUS;
++}
++#endif
 +
 +/*
 + * The start of the kernel on this host. seccomp: 0 off, 1 when it works, 2 on. ncpus_given: the command line
@@ -785,6 +845,9 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +{
 +	int seccomp = 0, mode, i, code;
 +
++	/* A reboot in place keeps the stubs of the last boot as children until somebody collects them */
++	while (waitpid(-1, NULL, WNOHANG | __WALL) > 0)
++		;
 +	read_limits();
 +	if (check_only)
 +		check_host();
@@ -793,11 +856,12 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +#else
 +	seccomp = os_seccomp_wanted();
 +	mode = seccomp ? MODE_SECCOMP : MODE_PTRACE;
++	uml_seccomp_mode = mode == MODE_SECCOMP;
 +#endif
 +	for (i = 0; i < NEEDS; i++) {
 +		if (!(needs[i].modes & mode))
 +			continue;
-+		code = needs[i].test();
++		code = run_test(i);
 +		if (!code)
 +			continue;
 +		if (seccomp == 1 && mode == MODE_SECCOMP && !(needs[i].modes & MODE_PTRACE)) {
@@ -808,11 +872,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +		os_refuse(code, needs[i].name, "%s", why);
 +	}
 +#ifdef CONFIG_SMP
-+	if (!ncpus_given)
-+		uml_ncpus = mode == MODE_PTRACE ? 1 : host_cpus < CONFIG_NR_CPUS ? host_cpus : CONFIG_NR_CPUS;
++	choose_cpus(ncpus_given, mode);
 +#endif
-+	if (tasks_left >= 0)
-+		um_host_tasks = guest_tasks(tasks_left);
 +}
 diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
 --- a/arch/um/os-Linux/internal.h
@@ -1025,33 +1086,3 @@ diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
  
  	using_seccomp = 0;
  	check_ptrace();
-diff --git a/include/linux/thread_info.h b/include/linux/thread_info.h
---- a/include/linux/thread_info.h
-+++ b/include/linux/thread_info.h
-@@ -229,6 +229,7 @@
- #endif
- 
- void arch_task_cache_init(void); /* for CONFIG_SH */
-+void limit_max_threads(unsigned int more); /* for CONFIG_UML */
- void arch_release_task_struct(struct task_struct *tsk);
- int arch_dup_task_struct(struct task_struct *dst,
- 				struct task_struct *src);
-diff --git a/kernel/fork.c b/kernel/fork.c
---- a/kernel/fork.c
-+++ b/kernel/fork.c
-@@ -816,6 +816,15 @@
- 	max_threads = clamp_t(u64, threads, MIN_THREADS, MAX_THREADS);
- }
- 
-+/*
-+ * No more than this many threads beside those that run now. For an architecture that knows a limit
-+ * of its host (UML), at the end of the initcalls.
-+ */
-+void __init limit_max_threads(unsigned int more)
-+{
-+	max_threads = clamp_t(u64, (u64)nr_threads + more, MIN_THREADS, max_threads);
-+}
-+
- #ifdef CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT
- /* Initialized by the architecture: */
- int arch_task_struct_size __read_mostly;

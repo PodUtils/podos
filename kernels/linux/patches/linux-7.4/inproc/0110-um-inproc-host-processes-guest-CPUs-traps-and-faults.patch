@@ -456,13 +456,13 @@ new file mode 100644
 +
 +void halt_skas(void)
 +{
-+	um_exit_machine(0);
++	um_exit_machine(uml_exitcode);
 +}
 +
 +/* The exit code of the first process says what its parent should do: 0 the guest is off, 10 start it again; asm/inproc.h has the others */
 +void reboot_skas(void)
 +{
-+	um_exit_machine(UM_EXIT_REBOOT);
++	um_exit_machine(uml_exitcode ? uml_exitcode : UM_EXIT_REBOOT);	/* /proc/exitcode */
 +}
 +
 +void um_fatal_exit(void)

@@ -7,7 +7,8 @@ UML had to read the console.
 
 exit_codes.h is one list for all modes. A panic ends UML with 11, as in
 UML_INPROC. Only where the limit of a core file is not 0 it still aborts and
-leaves a core. A reboot with "noreboot" ends it with 10. /proc/exitcode of
+leaves a core. The host ignores SIGABRT for the first process of a container, and
+UML sent it to itself for ever there, at 100 % CPU: it ends with 11 now. A reboot with "noreboot" ends it with 10. /proc/exitcode of
 the guest wins over 0 and 10, as before.
 
 Reproducer: kernels/linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG reboot panic
@@ -47,7 +48,7 @@ diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
  #include <init.h>
  #include <kern_util.h>
  #include <mem.h>
-@@ -1615,6 +1526,8 @@
+@@ -1615,6 +1533,8 @@
  
  void reboot_skas(void)
  {
@@ -71,10 +72,11 @@ diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
  #include <os.h>
  
  void stack_protections(unsigned long address)
-@@ -87,6 +89,13 @@
+@@ -87,6 +89,14 @@
  		 host.release, host.version, host.machine);
  }
  
++/* Somebody wants a core: it is as large as the memory of the guest */
 +static int core_wanted(void)
 +{
 +	struct rlimit core;
@@ -85,14 +87,23 @@ diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
  /*
   * We cannot use glibc's abort(). It makes use of tgkill() which
   * has no effect within UML's kernel threads.
-@@ -109,6 +118,10 @@
+@@ -109,9 +119,16 @@
  	if (!sigemptyset(&sig) && !sigaddset(&sig, SIGABRT))
  		sigprocmask(SIG_UNBLOCK, &sig, 0);
  
-+	/* A core with the memory of the guest only where somebody wants cores */
-+	if (!core_wanted())
-+		_exit(UML_EXIT_PANIC);
-+
- 	for (;;)
- 		if (kill(getpid(), SIGABRT) < 0)
- 			exit(127);
+-	for (;;)
+-		if (kill(getpid(), SIGABRT) < 0)
+-			exit(127);
++	/*
++	 * The host ignores SIGABRT for the first process of a container: that one would send it to itself for
++	 * ever.
++	 */
++	if (core_wanted()) {
++		signal(SIGABRT, SIG_DFL);
++		if (getpid() != 1 && !kill(getpid(), SIGABRT))
++			sleep(60);	/* another thread can write the core */
++	}
++	_exit(UML_EXIT_PANIC);
+ }
+ 
+ ssize_t os_getrandom(void *buf, size_t len, unsigned int flags)

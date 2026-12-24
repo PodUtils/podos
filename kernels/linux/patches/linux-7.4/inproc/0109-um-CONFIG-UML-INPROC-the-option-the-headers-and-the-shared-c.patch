@@ -1764,8 +1764,8 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
 +#endif
  }
  
- /*
-@@ -405,6 +439,9 @@
+ /* Set during early boot */
+@@ -393,6 +427,9 @@
  	unsigned int i;
  	int add, ncpus_given = 0;
  
@@ -1775,7 +1775,7 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
  	for (i = 1; i < argc; i++) {
  		if ((i == 1) && (argv[i][0] == ' '))
  			continue;
-@@ -421,6 +458,11 @@
+@@ -409,6 +446,11 @@
  		add_arg(DEFAULT_COMMAND_LINE_CONSOLE);
  
  	host_task_size = os_top_address(get_top_address(envp), STUB_SIZE);
@@ -1787,7 +1787,7 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
  	/* reserve a few pages for the stubs */
  	stub_start = host_task_size - STUB_SIZE;
  	host_task_size = stub_start;
-@@ -442,7 +484,12 @@
+@@ -430,7 +472,12 @@
  
  	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
  
@@ -1800,7 +1800,7 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
  
  	/*
  	 * Increase physical memory size for exec-shield users
-@@ -464,13 +511,22 @@
+@@ -452,13 +499,22 @@
  	setup_machinename(init_utsname()->machine);
  
  	physmem_size = PAGE_ALIGN(physmem_size);
@@ -1823,7 +1823,7 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
  	high_physmem = uml_physmem + physmem_size;
  
  	start_vm = VMALLOC_START;
-@@ -481,6 +537,10 @@
+@@ -469,6 +525,10 @@
  	avail = stack - start_vm;
  	if (physmem_size > avail)
  		virtmem_size = avail;
@@ -1834,7 +1834,7 @@ diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
  	end_vm = start_vm + virtmem_size;
  
  	if (virtmem_size < physmem_size)
-@@ -504,7 +564,11 @@
+@@ -492,7 +552,11 @@
  	u8 rng_seed[32];
  
  	stack_protections((unsigned long) init_task.stack);
@@ -2070,7 +2070,7 @@ index 9bb15210ba2485a5c212022f03ed2c3e4d99b51b..6a3219d72b8f265a2973c6634982b4b2
 diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
 --- a/arch/um/os-Linux/util.c
 +++ b/arch/um/os-Linux/util.c
-@@ -124,10 +124,18 @@
+@@ -128,10 +128,18 @@
  	signal(SIGTERM, SIG_DFL);
  }
  

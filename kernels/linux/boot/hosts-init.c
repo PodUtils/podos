@@ -4,10 +4,14 @@
 // clock and signals. Then it runs the words of the kernel command line:
 //
 //   hi.procs=N    start processes that sleep, until there are N or the kernel
-//                 refuses one. At least 50 must run, and all of them must end
+//                 refuses one, and end them
 //   hi.rounds=N   do hi.procs= N times: each round meets the limit again
-//   hi.threads=N  the same with threads: processes of 8 threads that all work
-//                 for two seconds, up to N threads
+//   hi.threads=N  processes of 8 threads, up to N threads, that all work at the
+//                 same time for two seconds
+//   hi.sleepers=N one program of the user 1000 with N threads that sleep
+//   hi.small=1    a crowd of 4 processes, not of 32: for a host that allows few
+//   hi.exitcode=N write N to /proc/exitcode
+//   hi.again=N    N reboots in place before the checks (the share hostfs.hi=)
 //   hi.spread=S   one busy process for each CPU, two times S seconds. It prints
 //                 the CPUs that they used and the work that they did.
 //                 "hosts-init -spread S N" does the same with N processes on
@@ -95,10 +99,10 @@ static int member(int i)
 // 32 processes at once, then 50 runs of a program one after the other.
 static int crowd(void)
 {
-	int i, st, bad = 0;
+	int i, st, bad = 0, many = word("hi.small=") ? 4 : 32;
 	pid_t p;
 
-	for (i = 0; i < 32; i++) {
+	for (i = 0; i < many; i++) {
 		p = fork();
 		if (!p)
 			_exit(member(i));
@@ -114,7 +118,7 @@ static int crowd(void)
 		}
 		bad += p < 0 || waitpid(p, &st, 0) != p || st;
 	}
-	printf("hosts: crowd: %d of 82 processes failed\n", bad);
+	printf("hosts: crowd: %d of %d processes failed\n", bad, many + 50);
 	return bad;
 }
 
@@ -142,14 +146,19 @@ static int procs(long want)
 	while (wait(&st) > 0)
 		ended++;
 	free(p);
-	return n < 50 || ended != n;
+	return !n || ended != n;
 }
 
-static double work_end;
+struct crew {
+	int threads, stop;
+};
 
 static void *worker(void *p)
 {
-	while (now() < work_end) {
+	struct crew *c = p;
+
+	__atomic_add_fetch(&c->threads, 1, __ATOMIC_SEQ_CST);
+	while (!__atomic_load_n(&c->stop, __ATOMIC_SEQ_CST)) {
 		char *m = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 		if (m != MAP_FAILED) {
@@ -158,17 +167,15 @@ static void *worker(void *p)
 		}
 		sched_yield();
 	}
-	return p;
+	return NULL;
 }
 
 static int threads(long want)
 {
-	int *n = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	struct crew *c = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	long made = 0, ended = 0;
-	double t = now();
 	int e = 0, st;
 
-	work_end = t + 2;
 	for (; made < want / 8; made++) {
 		pid_t p = fork();
 
@@ -177,9 +184,8 @@ static int threads(long want)
 			int k, have = 0;
 
 			for (k = 0; k < 7; k++)
-				have += !pthread_create(&w[have], NULL, worker, NULL);
-			__atomic_add_fetch(n, have + 1, __ATOMIC_SEQ_CST);
-			worker(NULL);
+				have += !pthread_create(&w[have], NULL, worker, c);
+			worker(c);
 			for (k = 0; k < have; k++)
 				pthread_join(w[k], NULL);
 			_exit(0);
@@ -189,10 +195,66 @@ static int threads(long want)
 			break;
 		}
 	}
+	sleep(2);
+	printf("hosts: threads: %d of %ld at once in %ld processes: %s\n", c->threads, want, made, e ? strerror(e) : "each fork() worked");
+	__atomic_store_n(&c->stop, 1, __ATOMIC_SEQ_CST);
 	while (wait(&st) > 0)
 		ended += !st;
-	printf("hosts: threads: %d of %ld in %ld processes, %.1f s: %s\n", *n, want, made, now() - t, e ? strerror(e) : "each process started");
 	return ended != made;
+}
+
+static void *sleeper(void *p)
+{
+	pause();
+	return p;
+}
+
+// A program with many threads that do nothing needs few processes of the host.
+static int sleepers(long want)
+{
+	int st;
+	pid_t p;
+
+	fflush(stdout);
+	p = fork();
+	if (!p) {
+		pthread_attr_t a;
+		pthread_t t;
+		long n = 1;
+
+		if (setgid(1000) || setuid(1000))
+			_exit(1);
+		pthread_attr_init(&a);
+		pthread_attr_setstacksize(&a, 65536);
+		while (n < want && !pthread_create(&t, &a, sleeper, NULL))
+			n++;
+		printf("hosts: sleepers: %ld of %ld\n", n, want);
+		fflush(stdout);
+		_exit(0);
+	}
+	return p < 0 || waitpid(p, &st, 0) != p || st;
+}
+
+// The number of the boots so far is in the share: 1 when one more is to come.
+static int again(long want)
+{
+	char c = '0';
+	int fd;
+
+	mkdir("/hi", 0755);
+	if (mount("none", "/hi", "hostfs", 0, "/hi")) {
+		printf("hosts: no hostfs share /hi: %s\n", strerror(errno));
+		return 0;
+	}
+	fd = open("/hi/boots", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (read(fd, &c, 1) != 1)
+		c = '0';
+	if (c - '0' >= want) {
+		printf("hosts: boot %d\n", c - '0' + 1);
+		return 0;
+	}
+	c++;
+	return pwrite(fd, &c, 1, 0) == 1;
 }
 
 // Busy for s seconds from start on: the rounds go to *work, the CPUs to *cpus.
@@ -258,11 +320,22 @@ int main(int argc, char **argv)
 		printf("hosts: no /proc/cmdline\n");
 	show("/sys/devices/system/cpu/online", "cpus");
 	show("/proc/sys/kernel/threads-max", "threads-max");
+	if (word("hi.again=") && again(word("hi.again="))) {
+		procs(100);
+		sync();
+		reboot(RB_AUTOBOOT);
+	}
 	bad = crowd();
 	for (long i = 0; word("hi.procs=") && (!i || i < word("hi.rounds=")); i++)
 		bad += procs(word("hi.procs="));
 	if (word("hi.threads="))
 		bad += threads(word("hi.threads="));
+	if (word("hi.sleepers="))
+		bad += sleepers(word("hi.sleepers="));
+	if (word("hi.exitcode=")) {
+		fd = open("/proc/exitcode", O_WRONLY | O_CLOEXEC);
+		bad += dprintf(fd, "%ld\n", word("hi.exitcode=")) < 0;
+	}
 	if (word("hi.spread="))
 		spread(word("hi.spread="), sysconf(_SC_NPROCESSORS_ONLN));
 	// The guest must still make processes.

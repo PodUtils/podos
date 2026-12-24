@@ -12,7 +12,8 @@
 # at the same time (default: the CPUs of the host). A line that this host cannot
 # make (no cgroups, no yama, no sudo) is skipped; HOSTROWS=require makes that a
 # failure. HOSTROWS_NCPUS= gives ncpus= (default: none, the kernel chooses).
-# HOSTROWS_RUNTIME names a runtime of Docker, for example runsc (gVisor), and
+# HOSTROWS_OLD names the image of a released kernel, which runs in each row too: the
+# new one must not do worse. HOSTROWS_RUNTIME names a runtime of Docker, for example runsc (gVisor), and
 # HOSTROWS_TABLE another table. Docker runs the containers. The image is made here, so it needs no network.
 # Each run has a new directory WORKDIR/TARGET/hosts.*, with the logs.
 # Exit codes: 0 pass, 1 a line failed, 64 usage.
@@ -61,54 +62,83 @@ cannot() {
 # rounds: the most work of a run of "spread" in the input, 0 for none.
 rounds() { sed -nE 's/^hosts: spread: .* did ([0-9]+) rounds.*/\1/p' | sort -n | tail -n 1 | grep . || echo 0; }
 
-# one MODE NAME DOCKER WORDS KERNEL WANT: boot, judge, and print one line.
+# boot IMAGE LOG SECONDS NAME: start IMAGE in the container of one(); sets rc, ms and res.
+boot() {
+	local t0 line need
+	rc=0 res=fault t0="$(date +%s%3N)"
+	# shellcheck disable=SC2086 # $kernel is a list of words.
+	timeout -k 5 "$3" docker run --rm --name "$4" ${HOSTROWS_RUNTIME:+--runtime=$HOSTROWS_RUNTIME} --network none -v "$d/box:/box:ro" \
+		-v "$(dirname "$1"):/linux:ro" "${opts[@]}" "$tag" /box/hostneeds "$w" "/linux/$(basename "$1")" mem=512M initrd=/box/init.cpio.gz \
+		con0=fd:0,fd:1 con=null umid=hosts panic=-1 $kernel </dev/null >"$2" 2>&1 || rc=$?
+	ms=$(($(date +%s%3N) - t0))
+	docker rm -f "$4" >/dev/null 2>&1 || true
+	line="$(grep -a '^um: host: ' "$2" | sed 's/\r$//' || true)"
+	if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ "$ms" -ge $(($3 * 1000)) ]; }; then
+		res=hang
+	elif grep -aq 'HOST-BOOT-OK' "$2" && [ "$rc" = 0 ]; then
+		res=ok
+	elif grep -aq 'HOST-BOOT-OK' "$2" && [ "$rc" -lt 126 ]; then
+		res="end:$rc"
+	elif grep -aq 'Kernel panic' "$2"; then
+		res=panic
+	elif [ -n "$line" ] && [ "$(echo "$line" | wc -l)" = 1 ] && [ "$ms" -lt 8000 ]; then
+		need="${line#um: host: }"
+		res="$rc:${need%%:*}"
+	fi
+}
+
+# most WHAT LOG: the largest count of "hosts: WHAT: N of M" in LOG, 0 for none.
+most() { sed -nE "s/^hosts: $1: ([0-9]+) of .*/\\1/p" "$2" | sort -n | tail -n 1 | grep . || echo 0; }
+
+# ran RES: the guest came up and did its checks.
+ran() { case "$1" in ok | end:*) ;; *) return 1 ;; esac; }
+
+# one MODE NAME DOCKER WORDS KERNEL WANT: boot, judge, and print one line. The
+# released kernel (HOSTROWS_OLD) runs in the same row: where it ran, the new one
+# must run too, with nine tenths of the processes and threads at least.
 one() {
-	local mode="$1" name="$2" w="$4" kernel="$5" want="$6" log="$d/log/$1-$2.log" c="$tag-$1-$2" o opts=() rc=0 t0 ms line res code=FAIL need own did
+	local mode="$1" name="$2" w="$4" kernel="$5" want="$6" log="$d/log/$1-$2.log" o opts=() rc ms res line code=FAIL own=0 did old='' what new_res new_rc new_ms
 	case "$3" in *--user*) ;; *) opts=(--user 4242:4242) ;; esac
 	case "$3" in *--cap-add*) ;; *--user*0:0*) opts+=(--security-opt no-new-privileges) ;; *) opts+=(--cap-drop ALL --security-opt no-new-privileges) ;; esac
 	for o in $3; do case "$o" in host:* | alone) ;; own) opts+=("$uid:$uid") ;; *) opts+=("$o") ;; esac; done
 	case "$mode" in seccomp) kernel="seccomp=on $kernel" ;; ptrace) [ "$target" = uml ] || kernel="seccomp=off ncpus=1 $kernel" ;; esac
 	[ "$mode" = ptrace ] || kernel="${HOSTROWS_NCPUS:+ncpus=$HOSTROWS_NCPUS} $kernel"
-	own=0
 	if [[ "$kernel" == *hi.spread=* ]]; then
 		own="$(docker run --rm ${HOSTROWS_RUNTIME:+--runtime=$HOSTROWS_RUNTIME} --network none -v "$d/box:/box:ro" "${opts[@]}" "$tag" /box/hosts-init -spread 3 8 | rounds)"
+	elif [ -n "${HOSTROWS_OLD:-}" ]; then
+		boot "$(realpath "$HOSTROWS_OLD")" "$log.old" 25 "$tag-$mode-$name-old"
+		old="$res"
 	fi
-	t0="$(date +%s%3N)"
-	# shellcheck disable=SC2086 # $kernel is a list of words.
-	timeout -k 5 "${HOSTROWS_S:-60}" docker run --rm --name "$c" ${HOSTROWS_RUNTIME:+--runtime=$HOSTROWS_RUNTIME} --network none --ulimit core=0 -v "$d/box:/box:ro" -v "$(dirname "$image"):/linux:ro" "${opts[@]}" "$tag" \
-		/box/hostneeds "$w" "/linux/$(basename "$image")" mem=512M initrd=/box/init.cpio.gz con0=fd:0,fd:1 con=null umid=hosts panic=-1 $kernel \
-		</dev/null >"$log" 2>&1 || rc=$?
-	ms=$(($(date +%s%3N) - t0))
-	docker rm -f "$c" >/dev/null 2>&1 || true
-	res=fault
-	line="$(grep -a '^um: host: ' "$log" | sed 's/\r$//' || true)"
-	if grep -aq 'HOST-BOOT-OK' "$log" && [ "$rc" = 0 ]; then
-		res=ok
-	elif grep -aq 'HOST-BOOT-OK' "$log" && { [ "$rc" = 10 ] || [ "$rc" = 11 ]; }; then
-		res="end:$rc"
-	elif grep -aq 'Kernel panic' "$log"; then
-		res=panic
-	elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
-		res=hang
-	elif [ -n "$line" ] && [ "$(echo "$line" | wc -l)" = 1 ] && [ "$ms" -lt 8000 ]; then
-		need="${line#um: host: }"
-		res="$rc:${need%%:*}"
-	fi
+	boot "$image" "$log" "${HOSTROWS_S:-60}" "$tag-$mode-$name"
+	new_res="$res" new_rc="$rc" new_ms="$ms"
 	case "$want" in
 	ok:*) [ "$res" != ok ] || ! grep -aq "${want#ok:}" "$log" || code=pass ;;
 	*) [ "$res" != "$want" ] || code=pass ;;
 	esac
+	line="$(grep -a '^um: host: ' "$log" | sed 's/\r$//' | sed -n 1p || true)"
+	if ran "$res"; then
+		line="$(grep -a '^hosts: \(cpus\|boot\|procs\|threads:\|sleepers\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | sort -u | tr '\n' ';')"
+	elif [ -z "$line" ]; then
+		line="$(grep -a 'panic\|efused\|denied\|not permitted\|rror\|ailed' "$log" | sed 's/\r$//' | sed -n 1p || true)"
+	fi
 	if [ "$own" != 0 ]; then
 		did="$(rounds <"$log")"
 		[ $((did * 4)) -ge $((own * 3)) ] || code=FAIL
-		echo "hosts: spread: $((did * 100 / own)) % of the work with no guest" >>"$log"
+		line="$line $((did * 100 / own)) % of the work with no guest"
 	fi
-	case "$res" in
-	ok | end:*) line="$(grep -a '^hosts: \(cpus\|threads-max\|procs\|threads:\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | tr '\n' ';')" ;;
-	[0-9]*) ;;
-	*) line="$(grep -a '^hosts: spread\|panic\|efused\|denied\|not permitted\|rror\|ailed' "$log" | sed 's/\r$//' | sed -n 1p || true)" ;;
-	esac
-	printf '%s\t%s\t%s\t%s\texit %s\t%s.%s s\t%s\n' "$code" "$mode" "$name" "$res" "$rc" $((ms / 1000)) $((ms % 1000 / 100)) "$(echo "$line" | cut -c1-230)" >>"$d/result.txt"
+	# A first process that collects nothing: the kernel must not leave it many.
+	did="$(sed -nE 's/^hostneeds: ([0-9]+) ended processes stay.*/\1/p' "$log")"
+	[ "${did:-0}" -le 32 ] || code=FAIL line="$did ended processes stay; $line"
+	if [ -n "$old" ]; then
+		if ran "$old" && ! ran "$new_res"; then code=FAIL line="WORSE: the old kernel ran; $line"; fi
+		for what in procs threads sleepers; do
+			did="$(most $what "$log")" o="$(most $what "$log.old")"
+			[ "$o" = 0 ] || old="$old $what $o"
+			if ran "$new_res" && [ $((did * 10)) -lt $((o * 9)) ]; then code=FAIL line="WORSE: $did $what, the old kernel had $o; $line"; fi
+		done
+	fi
+	printf '%s\t%s\t%s\t%s\texit %s\t%s.%s s\told: %s\t%s\n' "$code" "$mode" "$name" "$new_res" "$new_rc" $((new_ms / 1000)) \
+		$((new_ms % 1000 / 100)) "${old:--}" "$(echo "$line" | cut -c1-260)" >>"$d/result.txt"
 }
 
 : >"$d/result.txt"

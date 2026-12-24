@@ -33,13 +33,25 @@ colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok 
 # The exit codes of a guest that does not power off
 reboot         | - | none | noreboot hi.reboot=1 | end:10 | end:10 | end:10 | end:10
 panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11 | end:11
+exitcode       | - | none | hi.exitcode=3 | end:3 | end:3 | end:3 | end:3
+exitcode-reboot | - | none | noreboot hi.reboot=1 hi.exitcode=3 | end:3 | end:3 | end:3 | end:3
 # Limits of processes and CPUs
 pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
-pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
+pids-20        | --pids-limit 20 | none | hi.small=1 | ok | ok | ok | ok
 nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | ok | ok | ok | ok
-nproc-20       | --user own | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
+nproc-3        | --user own | nproc=3 | - | 15:processes | 15:processes | 15:processes | 15:processes
+nproc-12       | --user own | nproc=12 | hi.small=1 | ok | ok | ok | ok
+nproc-30       | --user own | nproc=30 | hi.small=1 | ok | ok | ok | ok
+nproc-50       | --user own | nproc=50 | hi.small=1 | ok | ok | ok | ok
+nproc-70       | --user own | nproc=70 | - | ok | ok | ok | ok
+nproc-100      | --user own | nproc=100 | - | ok | ok | ok | ok
+sleepers       | --pids-limit 500 | none | hi.sleepers=800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800
+again          | --user own | nproc=150 | hostfs.hi=/tmp hi.again=2 hi.small=1 | - | ok:boot 3 | ok:boot 3 | ok:boot 3
 cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
+cpus-64        | - | none | ncpus=64 | ok:cpus 0-63 | ok:cpus 0-7 | - | -
+mem-128        | - | none | mem=128M hi.small=1 | ok | ok | ok | ok
+mem-96         | - | none | mem=96M ncpus=8 hi.small=1 | ok | ok | - | -
 cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | - | -
 cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 | ok | ok | - | -
 # What a sandbox refuses
@@ -54,5 +66,9 @@ memfd          | - | memfd | - | 14:memfd | ok | ok | ok
 no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
 execveat       | - | execveat | - | ok | 14:execveat | 14:execveat | 14:execveat
 close-range    | - | close-range | - | ok | 14:close-range | ok | 14:close-range
+kill-close     | - | close-range,kill | - | ok | 14:close-range | 14:close-range | 14:close-range
+kill-memfd     | - | memfd,kill | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
+kill-ptrace    | - | ptrace,kill | - | ok | ok | 14:ptrace | 14:ptrace
+kill-seccomp   | - | seccomp-filter,kill | - | ok | 14:seccomp-filter | ok | 14:seccomp-filter
 affinity       | - | sched-setaffinity | - | ok | ok | ok | ok
 personality    | - | personality | - | ok | ok | ok | ok
