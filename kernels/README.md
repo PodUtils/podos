@@ -7,13 +7,13 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0043`) and `linux/patches/linux-7.4/0007`, `0044` and `0112` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
-| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044` and `0112` | `Image` | QEMU `virt` under TCG |
-| `tcg-riscv64` | Linux 7.4 plus `0044`, `0090` and `0112` | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006`, `0044` and `0112` | `vmlinux` | QEMU `virt` under TCG |
-| `tcg-ppc64le` | Linux 7.4 plus `0044` and `0112` | `vmlinux` | QEMU `pseries` under TCG |
-| `tcg-s390x` | Linux 7.4 plus `0044` and `0112` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
-| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044` and `0112` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0043`) and `linux/patches/linux-7.4/0007`, `0044`, `0112` and `0113` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044`, `0112` and `0113` | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.4 plus `0044`, `0090`, `0112` and `0113` | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006`, `0044`, `0112` and `0113` | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112` and `0113` | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.4 plus `0044`, `0112` and `0113` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112` and `0113` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0059`, `0080` to `0086`, `0100` to `0103`, `0110` and `0112` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
 | `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059`, `0080` to `0086`, `0100` to `0103` and `0110` to `0112` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
@@ -673,7 +673,7 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0103`: a fault reads the PMD under its lock; a build guard refuses an
   unexpected page-table move.
 
-`0110` to `0112`:
+`0110` to `0113`:
 
 * `0110` (T-193, `uml`, `uml-smp`, `uml-smp-bbr3`): `arch_prctl()`, `clone()` and
   ptrace refuse a segment base outside the user addresses, as an x86 kernel
@@ -683,6 +683,9 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   Check `forkburst`.
 * `0112` (T-190, each target with `programs.config`): a short measurement
   chooses the XOR routine of Btrfs at boot.
+* `0113` (T-190, `tcg-*`, `native-*`, `pvm-guest`): the kernel puts the values
+  of the enums into the format of a trace event in one pass, not in one pass
+  for each enum.
 
 #### hostfs
 

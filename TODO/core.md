@@ -8994,7 +8994,7 @@ without them. Object sizes were measured with the configuration of `uml-smp`.
 kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
 ```
 
-# T-192: No fentry programs and no trace points of system calls on tcg-* and pvm-guest
+# T-192: No fentry programs of BPF on tcg-* and pvm-guest
 
 **Source:** the work on T-190
 **Category:** feature
@@ -9007,9 +9007,7 @@ kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
 
 `FUNCTION_TRACER` is off on `tcg-*` (`tcg.config`) and on `pvm-guest`. fentry,
 fexit and multi-kprobe programs do not load there. kprobes, uprobes, trace
-points and BPF LSM do. `FTRACE_SYSCALLS` (the trace points of system calls) is
-off there too: with it `tcg-arm64` spent 134 ms instead of 62 ms in
-`trace_eval_sync()` (QEMU `-icount shift=0`, 1 ns for each instruction).
+points (those of system calls too) and BPF LSM do.
 
 ## Premise
 
