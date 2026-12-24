@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**107 entries: 19 open, 13 partial, 0 blocked, 75 done.**
+**109 entries: 21 open, 13 partial, 0 blocked, 75 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 0 | 4 | 0 | 29 | 33 |
-| P2 | 8 | 7 | 0 | 35 | 50 |
-| P3 | 11 | 2 | 0 | 11 | 24 |
-| All | 19 | 13 | 0 | 75 | 107 |
+| P2 | 9 | 7 | 0 | 35 | 51 |
+| P3 | 12 | 2 | 0 | 11 | 25 |
+| All | 21 | 13 | 0 | 75 | 109 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -144,6 +144,8 @@ There is no `XL`: split larger work into two entries.
 | [T-102](core.md) | P1 | S | M1 | defect | partial | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | open | uml-inproc: after a panic of the guest, the host process does not end |
 | [T-104](core.md) | P2 | S | M1 | defect | partial | The link of a UML kernel uses the GNU ld of the host |
+| [T-110](core.md) | P2 | S | M1 | measurement | open | No check runs the faults of the vector driver that patch 0011 fixes |
+| [T-112](core.md) | P3 | M | M1 | defect | open | A guest signal handler that interrupts the host clock function and forks |
 | [T-145](core.md) | P2 | M | M2 | feature | open | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
