@@ -15,8 +15,8 @@ Free pages on their way to the host are off the free lists. They count as
 free, and the OOM killer of Linux waits until they are back.
 ---
  arch/um/inproc/memory.c | 2033 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- mm/page_reporting.c | 14 +
- 2 files changed, 2047 insertions(+)
+ mm/page_reporting.c | 22 +
+ 2 files changed, 2055 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
@@ -2060,7 +2060,7 @@ index 0000000000000000000000000000000000000000..d2721bf5ddf78e726364feaf192f653f
 diff --git a/mm/page_reporting.c b/mm/page_reporting.c
 --- a/mm/page_reporting.c
 +++ b/mm/page_reporting.c
-@@ -112,6 +112,12 @@ void __page_reporting_notify(void)
+@@ -112,6 +112,18 @@ void __page_reporting_notify(void)
  	rcu_read_unlock();
  }
  
@@ -2068,12 +2068,18 @@ diff --git a/mm/page_reporting.c b/mm/page_reporting.c
 +/* Pages that are off the free lists while their holes are made, and when some came back last (jiffies). One reporter at a time */
 +unsigned long page_reporting_out;
 +unsigned long page_reporting_back = INITIAL_JIFFIES - HZ;
++static unsigned int page_reporting_hold_ms;
++module_param_named(hold_ms, page_reporting_hold_ms, uint, 0644);
++MODULE_PARM_DESC(hold_ms, "For tests: the pages stay off the free lists so much longer");
++#define page_reporting_hold() do { if (page_reporting_hold_ms) msleep(page_reporting_hold_ms); } while (0)
++#else
++#define page_reporting_hold() do { } while (0)
 +#endif
 +
  static void
  page_reporting_drain(struct page_reporting_dev_info *prdev,
  		     struct scatterlist *sgl, unsigned int nents, bool reported)
-@@ -144,6 +150,11 @@ page_reporting_drain(struct page_reporti
+@@ -144,6 +156,11 @@ page_reporting_drain(struct page_reporti
  			__SetPageReported(page);
  	} while ((sg = sg_next(sg)));
  
@@ -2085,7 +2091,7 @@ diff --git a/mm/page_reporting.c b/mm/page_reporting.c
  	/* reinitialize scatterlist now that it is empty */
  	sg_init_table(sgl, nents);
  }
-@@ -214,6 +225,9 @@ page_reporting_cycle(struct page_reporti
+@@ -214,6 +231,9 @@ page_reporting_cycle(struct page_reporti
  			/* Add page to scatter list */
  			--(*offset);
  			sg_set_page(&sgl[*offset], page, page_len, 0);
@@ -2095,3 +2101,19 @@ diff --git a/mm/page_reporting.c b/mm/page_reporting.c
  
  			continue;
  		}
+@@ -231,6 +251,7 @@ page_reporting_cycle(struct page_reporti
+ 
+ 		/* begin processing pages in local list */
+ 		err = prdev->report(prdev, sgl, prdev->capacity);
++		page_reporting_hold();
+ 
+ 		/* reset offset since the full list was reported */
+ 		*offset = prdev->capacity;
+@@ -317,6 +338,7 @@ page_reporting_process_zone(struct page_
+ 	if (leftover) {
+ 		sgl = &sgl[offset];
+ 		err = prdev->report(prdev, sgl, leftover);
++		page_reporting_hold();
+ 
+ 		/* flush any remaining pages out from the last report */
+ 		spin_lock_irq(&zone->lock);
