@@ -11,7 +11,14 @@ immediately.
   systemd (`kernels/unkernel/OPTIONS.md`), `unkernel64.wasm`, the image `web`
   (`images/web/README.md`), its golden snapshot and its system checks
   (`images/web/system/`), `web.yml`, and a container for the image build
-  (`images/tools/container.sh`). bunix holds the page, the disk, the memory,
+  (`images/tools/container.sh`). `images/systems/` has Ubuntu, Arch Linux ARM
+  and Alpine for the same contract, and features (programming tools, Podman,
+  Docker, x86-64 programs, desktops) as read-only layers. To check a branch:
+  `images.yml` with `images=web`, `kernels_run=RUN` and `web_run=this` builds
+  the image and runs all checks in Node and in Chrome (about 65 minutes); with
+  `images=none` and `web_run=RUN` it checks an image that is there. Its
+  artifact `web-set` names the forms of a machine that passed (`profiles`).
+  bunix holds the page, the disk, the memory,
   the network and the desktop, and pins a release of podos.
 * `vm/` (T-094) is new: an Ubuntu 24.04 disk and a static passt, for a VM
   that is an ordinary process of a host with no KVM, no root and no
