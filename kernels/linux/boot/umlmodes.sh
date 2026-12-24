@@ -47,7 +47,8 @@ kill_stub() {
 	[ -z "$p" ] || kill -9 "$p"
 }
 
-# host_free: um_host_free= (patch 0070). The guest fills its page cache; then
+# host_free: um_host_free= (patch 0070). The guest fills its memory with page cache (it
+# gives back free pages first, and keeps 384 MiB); then
 # the /proc/meminfo that the kernel sees says that the host is short, in the
 # plain way and as lxcfs prints it over the limit of a container (T-102). The
 # memory file must shrink each time.
@@ -60,7 +61,7 @@ host_free() {
 	}
 	for v in "102400" "18446744073709551573" "-43"; do
 		rm -rf "$d" && mkdir -p "$d"
-		truncate -s 400M "$d/disk.img"
+		truncate -s 900M "$d/disk.img"
 		printf 'MemTotal: 16000000 kB\nMemFree: 9000000 kB\nMemAvailable: 9000000 kB\n' >"$d/meminfo"
 		(
 			for _ in $(seq 400); do [ -e "$d/cached" ] && break; sleep 0.1; done
@@ -75,7 +76,7 @@ host_free() {
 			b="$a"
 			for i in $(seq 100); do
 				b="$(stat -L -c %b "$fd")"
-				[ $(((a - b) / 2048)) -lt 100 ] || break
+				[ $(((a - b) / 2048)) -lt 300 ] || break
 				sleep 0.1
 			done
 			echo "$((a / 2048)) $((b / 2048)) $((i * 100))" >"$d/result"
@@ -83,11 +84,11 @@ host_free() {
 		) &
 		printf '#!/bin/sh\nmount --bind "%s/meminfo" /proc/meminfo && exec "$@"\n' "$d" >"$d/front.sh"
 		mode_boot hostfree 90 "unshare --map-root-user -m sh $d/front.sh" \
-			"mem=1G um_host_free=1000 ubd0=$d/disk.img $1" "hostfree 300 /dev/ubda $d 60"
+			"mem=1G um_host_free=1000 ubd0=$d/disk.img $1" "hostfree 800 /dev/ubda $d 60"
 		wait
 		read -r a b i <"$d/result"
 		echo "boot check $target: hostfree: MemAvailable $v kB: the memory file went from $a to $b MiB in $i ms"
-		if [ $((a - b)) -lt 100 ]; then
+		if [ $((a - b)) -lt 300 ]; then
 			echo "boot check $target: fail: hostfree: the page cache did not go back" >&2
 			exit 1
 		fi
