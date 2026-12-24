@@ -109,3 +109,27 @@ power_off_boots() {
 	rm -rf "$d"
 	echo "$l: $n power-offs by SIGTERM and SIGINT of a busy guest: each clean, the last write on the disk"
 }
+
+# exit_boots N WORD...: N power-offs by SIGTERM while init makes system calls on
+# the other CPU and nobody reads stderr (slowerr.py, T-161). The CPU that exits
+# must stop the other CPUs before it kills the stubs (patch 0120).
+exit_boots() {
+	local d="$dir/exit" n="$1" l="boot check $target: exit" k o
+	shift
+	rm -rf "$d" && mkdir -p "$d/root"
+	cp "$dir/root/init" "$d/root/init" && echo "sigload -" >"$d/root/checks"
+	(cd "$d/root" && printf 'checks\ninit\n' | cpio -o -H newc --quiet) >"$d/init.cpio"
+	for k in $(seq "$n"); do
+		mkdir -p "$d/$k/uml"
+		own "$d"
+		if ! o="$("${as[@]}" env HOME="$d/$k" TMPDIR="$d/$k" python3 -I "$here/slowerr.py" "$d/$k/console.log" "$image" mem=128M "$@" \
+			initrd="$d/init.cpio" con0=fd:0,fd:1 con=null uml_dir="$d/$k/uml" umid=po panic=-1)"; then
+			power_off_look "$d/$k" "${o##* }" "SIGTERM, boot $k" >&2 || true
+			kill -KILL "${o##* }" 2>/dev/null || true
+			echo "$l: fail: boot $k of $n: ${o% *}" >&2
+			exit 1
+		fi
+	done
+	rm -rf "$d"
+	echo "$l: $n power-offs with a busy init on the other CPU and a slow stderr: each ended with 0"
+}
