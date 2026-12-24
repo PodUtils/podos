@@ -41,7 +41,7 @@ arch/um/inproc must do differently.
  arch/um/kernel/stacktrace.c             |   9 +
  arch/um/kernel/sysrq.c                  |   7 +
  arch/um/kernel/time.c                   |  16 +-
- arch/um/kernel/um_arch.c                |  60 +++++
+ arch/um/kernel/um_arch.c                |  64 ++++++
  arch/um/os-Linux/Makefile               |   9 +-
  arch/um/os-Linux/file.c                 |   4 +
  arch/um/os-Linux/irq.c                  |   8 +
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1142 insertions(+), 24 deletions(-)
+ 52 files changed, 1146 insertions(+), 24 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -1682,7 +1682,7 @@ index ac8b8a1503c4fe1148ccb794f9a1f85e94e4e2e6..e294eddf3b7981e39ad718bb91380ae8
  		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
  		um_host_clock = 1;
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
-index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f35157664be14a9 100644
+index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f56ae902be 100644
 --- a/arch/um/kernel/um_arch.c
 +++ b/arch/um/kernel/um_arch.c
 @@ -20,6 +20,7 @@
@@ -1693,18 +1693,19 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  
  #include <asm/processor.h>
  #include <asm/cpufeature.h>
-@@ -35,6 +36,10 @@
+@@ -35,6 +36,11 @@
  #include <os.h>
  
  #include "um_arch.h"
 +#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
 +void um_early_init(void);
 +unsigned long um_host_vdso_base(void);
 +#endif
  
  #define DEFAULT_COMMAND_LINE_ROOT "root=98:0"
  #define DEFAULT_COMMAND_LINE_CONSOLE "console=tty0"
-@@ -73,8 +78,17 @@ EXPORT_SYMBOL(boot_cpu_data);
+@@ -73,8 +79,17 @@ EXPORT_SYMBOL(boot_cpu_data);
  /* Changed in setup_arch, which is called in early boot */
  static char host_info[(__NEW_UTS_LEN + 1) * 5];
  
@@ -1722,7 +1723,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  	int i = 0;
  
  #if IS_ENABLED(CONFIG_SMP)
-@@ -128,6 +142,12 @@ const struct seq_operations cpuinfo_op = {
+@@ -128,6 +143,12 @@ const struct seq_operations cpuinfo_op = {
  
  /* Set in linux_main */
  unsigned long uml_physmem;
@@ -1735,7 +1736,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  EXPORT_SYMBOL(uml_physmem);
  
  unsigned long uml_reserved; /* Also modified in mem_init */
-@@ -236,6 +256,16 @@ static void __init uml_postsetup(void)
+@@ -236,6 +257,17 @@ static void __init uml_postsetup(void)
  static int panic_exit(struct notifier_block *self, unsigned long unused1,
  		      void *unused2)
  {
@@ -1744,6 +1745,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
 +	unsigned long calls[16];
 +	int i, n = stack_trace_save(calls, ARRAY_SIZE(calls), 1);
 +
++	um_end_soon(UM_EXIT_PANIC);	/* also when nobody reads what is written now */
 +	um_hprintf("um: the kernel of the guest has panicked: %s (CPU %d, %s[%d])\n", unused2 ? (char *)unused2 : "", raw_smp_processor_id(),
 +		   current->comm, current->pid);
 +	for (i = 0; i < n; i++)
@@ -1752,7 +1754,17 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  	kmsg_dump(KMSG_DUMP_PANIC);
  	bust_spinlocks(1);
  	bust_spinlocks(0);
-@@ -393,6 +423,9 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -257,7 +289,9 @@ void uml_finishsetup(void)
+ 
+ 	uml_postsetup();
+ 
++#ifndef CONFIG_UML_INPROC	/* there start_uml() calls it, and goes on by itself */
+ 	new_thread_handler();
++#endif
+ }
+ 
+ /* Set during early boot */
+@@ -393,6 +427,9 @@ void __init linux_main(int argc, char **argv, char **envp)
  	unsigned int i;
  	int add;
  
@@ -1762,7 +1774,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  	for (i = 1; i < argc; i++) {
  		if ((i == 1) && (argv[i][0] == ' '))
  			continue;
-@@ -408,6 +441,11 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -408,6 +445,11 @@ void __init linux_main(int argc, char **argv, char **envp)
  		add_arg(DEFAULT_COMMAND_LINE_CONSOLE);
  
  	host_task_size = os_top_address(get_top_address(envp), STUB_SIZE);
@@ -1774,7 +1786,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  	/* reserve a few pages for the stubs */
  	stub_start = host_task_size - STUB_SIZE;
  	host_task_size = stub_start;
-@@ -428,7 +466,12 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -428,7 +470,12 @@ void __init linux_main(int argc, char **argv, char **envp)
  
  	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
  
@@ -1787,7 +1799,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  
  	/*
  	 * Increase physical memory size for exec-shield users
-@@ -450,13 +493,22 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -450,13 +497,22 @@ void __init linux_main(int argc, char **argv, char **envp)
  	setup_machinename(init_utsname()->machine);
  
  	physmem_size = PAGE_ALIGN(physmem_size);
@@ -1810,7 +1822,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  	high_physmem = uml_physmem + physmem_size;
  
  	start_vm = VMALLOC_START;
-@@ -467,6 +519,10 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -467,6 +523,10 @@ void __init linux_main(int argc, char **argv, char **envp)
  	avail = stack - start_vm;
  	if (physmem_size > avail)
  		virtmem_size = avail;
@@ -1821,7 +1833,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..4e98738cfb82fb1b632de88a1f351576
  	end_vm = start_vm + virtmem_size;
  
  	if (virtmem_size < physmem_size)
-@@ -490,7 +546,11 @@ void __init setup_arch(char **cmdline_p)
+@@ -490,7 +550,11 @@ void __init setup_arch(char **cmdline_p)
  	u8 rng_seed[32];
  
  	stack_protections((unsigned long) init_task.stack);

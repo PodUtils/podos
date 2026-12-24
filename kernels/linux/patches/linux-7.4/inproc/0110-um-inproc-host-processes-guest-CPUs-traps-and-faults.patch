@@ -38,7 +38,7 @@ and SIGUSR2 hold up each other, and nothing blocks the signals of faults.
 reaper shows the signal stacks of a process that such a signal has ended.
 ---
  arch/um/inproc/Makefile   |   13 +
- arch/um/inproc/cpu.c      |  829 +++++++++++++++++
+ arch/um/inproc/cpu.c      |  830 +++++++++++++++++
  arch/um/inproc/entry.S    |  297 ++++++
  arch/um/inproc/fault.c    |  198 ++++
  arch/um/inproc/host.c     | 2021 +++++++++++++++++++++++++++++++++++++++++
@@ -46,7 +46,7 @@ reaper shows the signal stacks of a process that such a signal has ended.
  arch/um/inproc/trap.c     |  718 +++++++++++++++
  arch/um/inproc/user.c     |  362 ++++++++
  arch/um/inproc/user.h     |   37 +
- 9 files changed, 4567 insertions(+)
+ 9 files changed, 4568 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -69,10 +69,10 @@ index 0000000000000000000000000000000000000000..6042bd7d8758a0dbdcdfe46e31b8be05
 +include $(srctree)/arch/um/scripts/Makefile.rules
 diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1b2728c97d78748dba4da72d2cb005198819227
+index 0000000000000000000000000000000000000000..53878f450f10f43d853aa512be6cfb9c1eb0d3dd
 --- /dev/null
 +++ b/arch/um/inproc/cpu.c
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,830 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Guest CPUs of CONFIG_UML_INPROC: requests between them, idling, the timer, and the start of the kernel and of the
@@ -794,6 +794,7 @@ index 0000000000000000000000000000000000000000..b1b2728c97d78748dba4da72d2cb0051
 +{
 +	int err;
 +
++	uml_finishsetup();	/* the notifier of a panic, and the shares of hostfs */
 +	if (brk_start - UM_LOW_START > physmem_size || physmem_size < SZ_64M) {
 +		os_warn("um: mem= is too small\n");
 +		h_exit_group(1);
