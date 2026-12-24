@@ -59,11 +59,12 @@ things depend on the host, so no file of a release can do them.
 | --- | --- | --- |
 | `noreboot` | not needed | the kernel ends at a reboot. Without it, it starts again in place, and `passt` keeps the network (patch `0008`) |
 | `page_reporting.page_reporting_order=4` | no: it has its own guard | free memory goes back to the host in pieces of 64 KiB, not of 2 MiB. After hours of work few pieces of 2 MiB are left |
+| `um_host_free=1000` | no: it has its own guard | page cache and free memory go back while the host has less than 1000 MB left (`kernels/README.md`). Not in a gVisor sandbox: it shows the memory of another computer |
 | `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
 | `hostfs_owner=1000` | files of the host belong to `agent` | no effect (GitHub #75) |
-| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | the same |
+| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | not needed: this is their default |
 | `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
 
 `sysctl.NAME=VALUE` wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the
@@ -78,7 +79,8 @@ free on the host (in a container: at most its own limit), and leave out:
   512 MB for each CPU, at most a quarter of the memory of the host, and never
   less than 1.3 GB. With 1 GB on 8 CPUs, a thousand small programs
   emptied a host in 18 s;
-* 1 GB more for `uml-smp` and `uml`: they give no page cache back (GitHub #74).
+* 1 GB more for `uml-smp` and `uml` without `um_host_free=` (GitHub #74): they
+  then give no page cache back.
 
 As a formula in MB: `mem = (free - 150 - reserve) * 1000 / 1018`. Do not start a
 machine while less than 1.5 GB are free. The numbers are of launchers on

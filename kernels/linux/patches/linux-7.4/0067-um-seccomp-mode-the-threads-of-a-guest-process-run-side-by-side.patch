@@ -257,7 +257,7 @@ index bb2c219..8ca1b92 100644
  			WRITE_ONCE(sd->sleep_hint, 1);
  	}
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index cc63b96..d80facb 100644
+index 338a9cc..ef8bebc 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -17,10 +17,15 @@
@@ -318,7 +318,7 @@ index cc63b96..d80facb 100644
  }
  
  void enter_turnstile(struct mm_id *mm_id)
-@@ -185,11 +199,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -202,11 +216,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	unsigned long stack = 0;
  	int ret = -ENOMEM;
  
@@ -340,8 +340,8 @@ index cc63b96..d80facb 100644
 +	new_id->first = NULL;
  
  	if (stub_pool_get(new_id, &mm->context.list)) {
- 		/* Clean: nothing of the previous MM stays mapped */
-@@ -276,6 +298,149 @@ void destroy_context(struct mm_struct *mm)
+ 		/*
+@@ -284,6 +306,149 @@ void destroy_context(struct mm_struct *mm)
  		os_close_file(mmu->id.sock);
  
  	free_pages(mmu->id.stack, ilog2(STUB_DATA_PAGES));
@@ -491,7 +491,7 @@ index cc63b96..d80facb 100644
  }
  
  static irqreturn_t mm_sigchld_irq(int irq, void* dev)
-@@ -312,11 +477,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -320,11 +485,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  				/* Marks the MM as dead */
  				mm_context->id.pid = -1;
  

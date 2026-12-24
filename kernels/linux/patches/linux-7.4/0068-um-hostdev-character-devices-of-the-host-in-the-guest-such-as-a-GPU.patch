@@ -37,7 +37,7 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
 ---
  arch/um/drivers/Kconfig                 |    9 +
  arch/um/drivers/Makefile                |    2 +
- arch/um/drivers/hostdev_kern.c          | 1239 +++++++++++++++++++++++++++++++
+ arch/um/drivers/hostdev_kern.c          | 1244 +++++++++++++++++++++++++++++++
  arch/um/drivers/hostdev_user.c          |  103 +++
  arch/um/include/asm/mmu.h               |    3 +
  arch/um/include/asm/mmu_context.h       |   19 +-
@@ -53,7 +53,7 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
  arch/um/kernel/trap-mmu.c               |   38 +
  arch/um/os-Linux/skas/mem.c             |   43 ++
  arch/um/os-Linux/skas/process.c         |    6 +-
- 18 files changed, 1731 insertions(+), 26 deletions(-)
+ 18 files changed, 1736 insertions(+), 26 deletions(-)
 
 diff --git a/arch/um/drivers/Kconfig b/arch/um/drivers/Kconfig
 index 9bb575f..177bc58 100644
@@ -97,10 +97,10 @@ index 7582803..54a0678 100644
  obj-$(CONFIG_UML_PCI) += virt-pci.o
 diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
 new file mode 100644
-index 0000000..0c707ad
+index 0000000..289e9be
 --- /dev/null
 +++ b/arch/um/drivers/hostdev_kern.c
-@@ -0,0 +1,1239 @@
+@@ -0,0 +1,1244 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Character devices of the host in the guest: hostdev=PATH[:NAME][,...]
@@ -1255,6 +1255,11 @@ index 0000000..0c707ad
 +		pr_err("hostdev: %s is no character device of the host\n", path);
 +		return;
 +	}
++	/* mem, kmem and port: no device, but the host itself */
++	if (maj == 1 && (min == 1 || min == 2 || min == 4)) {
++		pr_err("hostdev: %s is the memory of the host: refused\n", path);
++		return;
++	}
 +	d->path = kstrdup(path, GFP_KERNEL);
 +	d->name = kstrdup(name ?: path + 5, GFP_KERNEL);
 +	/* What /proc/devices says: the name of the driver */
@@ -1632,10 +1637,10 @@ index 7c7e9c6..9b70bd4 100644
  # cannot be done for this code since we embed/move the stub
  CFLAGS_stub.o += $(call cc-option, -ftrivial-auto-var-init=uninitialized)
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index d80facb..1242fb2 100644
+index ef8bebc..33173cc 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
-@@ -204,6 +204,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -221,6 +221,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	mutex_init(&mm->context.sync_mutex);
  	mm->context.nr_stubs = 1;
  	mm->context.syncing = 0;

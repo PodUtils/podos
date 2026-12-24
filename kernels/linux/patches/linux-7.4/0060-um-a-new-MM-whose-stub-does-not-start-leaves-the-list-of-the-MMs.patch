@@ -16,10 +16,10 @@ the clone() mapped in the kernel process.
  2 files changed, 6 insertions(+)
 
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 6f1f815..cc63b96 100644
+index 0c1059b..338a9cc 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
-@@ -233,6 +233,9 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -241,6 +241,9 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	return 0;
  
   out_free:
