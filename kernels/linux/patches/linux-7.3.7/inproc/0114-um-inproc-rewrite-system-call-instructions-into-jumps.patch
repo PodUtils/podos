@@ -14,15 +14,15 @@ prefix, which programs do jump past, are not replaced. Else the 2 bytes of the
 syscall become a short jump to dead bytes near it. All other sites keep their
 trap, and so does rt_sigreturn, which unwinders know by its bytes.
 ---
- arch/um/inproc/patch.c | 1040 +++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1040 insertions(+)
+ arch/um/inproc/patch.c | 1044 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1044 insertions(+)
 
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c56c30b65699c9c3ba664939d9640a2b47600333
+index 0000000000000000000000000000000000000000..11dfab77043a1d309caa191a6104e6eb1c1b3075
 --- /dev/null
 +++ b/arch/um/inproc/patch.c
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1044 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Rewriting system calls of guest programs into jumps (CONFIG_UML_INPROC).
@@ -36,8 +36,8 @@ index 0000000000000000000000000000000000000000..c56c30b65699c9c3ba664939d9640a2b
 + * The rule: no byte after the syscall instruction ever changes. What follows it may be the start of another function, the
 + * target of a jump from anywhere, of a pointer, of a jump table, of an unwinder, or a return address, and no look at the
 + * code can exclude that (T-127). Two ways, in this order:
-+ *  1. One instruction of 5 bytes or more before the syscall becomes the jump, when only instructions that load registers lie
-+ *     between the two. The stub holds copies of it and of those. All others stay as they are, the syscall too: whoever jumps
++ *  1. One instruction of 5 bytes or more before the syscall becomes the jump, when only instructions that load registers
++ *     (um_movable()) lie between the two. The stub holds copies of it and of those. All others stay as they are, the syscall too: whoever jumps
 + *     to one of them runs the old code to its end, and traps.
 + *     Nobody enters inside of the one that is replaced: programs jump to starts of instructions, and it is one instruction.
 + *     That it is one is proven, not guessed: an instruction has at most 15 bytes, so one of any 15 bytes in a row is a
@@ -593,8 +593,9 @@ index 0000000000000000000000000000000000000000..c56c30b65699c9c3ba664939d9640a2b
 +#define UM_RUN_MAX	40	/* bytes before a syscall that a stub copies */
 +
 +/*
-+ * May a stub run a copy of this instruction, in another place? It loads registers and does nothing else: no write to memory,
-+ * no stack, no jump. A restartable sequence (rseq) that ends with a store is not cut in two, and running it again does no harm.
++ * May a stub run a copy of this instruction, in another place? It loads registers, or puts one into the frame of its
++ * function, as the cancellation points of musl do. No jump, no push, and no other write to memory: a restartable sequence
++ * (rseq) ends with one, and the kernel would not find the program in the sequence while the stub runs it.
 + */
 +static bool um_movable(struct insn *i)
 +{
@@ -619,9 +620,12 @@ index 0000000000000000000000000000000000000000..c56c30b65699c9c3ba664939d9640a2b
 +		return true;
 +	if (op == 0x85 || op == 0x39 || op == 0xa9)		/* test, cmp */
 +		return true;
-+	if ((op < 0x40 && (op & 7) == 1) || op == 0x89 || op == 0x81 || op == 0x83 || op == 0xc1 || op == 0xd1)
++	if ((op < 0x40 && (op & 7) == 1) || op == 0x81 || op == 0x83 || op == 0xc1 || op == 0xd1)
 +		return to_reg;
-+	return to_reg && ((op == 0xc7 && !reg) || (op == 0xf7 && reg < 4));
++	/* disp(%rsp), with no index */
++	if ((op == 0x89 || (op == 0xc7 && !reg)) && X86_MODRM_RM(i->modrm.value) == 4 && i->sib.value == 0x24 && !(i->rex_prefix.value & 3))
++		return true;
++	return to_reg && (op == 0x89 || (op == 0xc7 && !reg) || (op == 0xf7 && reg < 4));
 +}
 +
 +/*

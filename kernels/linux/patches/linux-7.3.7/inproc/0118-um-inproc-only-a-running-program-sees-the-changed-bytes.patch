@@ -280,10 +280,10 @@ index 61575a9..1487f26 100644
  
  #endif
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index c56c30b..f5e7e74 100644
+index 11dfab7..a6af0db 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
-@@ -706,17 +706,16 @@ static int um_way2(const u8 *w, int site, int len)
+@@ -710,17 +710,16 @@ static int um_way2(const u8 *w, int site, int len)
  }
  
  /*
@@ -305,7 +305,7 @@ index c56c30b..f5e7e74 100644
  	if (!i_mmap_trylock_read(mapping))
  		return false;
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
-@@ -724,9 +723,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
+@@ -728,9 +727,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
  
  		if (!(vma->vm_flags & VM_UMIMG))
  			continue;
@@ -319,7 +319,7 @@ index c56c30b..f5e7e74 100644
  			all = false;
  		if (!all)
  			break;
-@@ -830,7 +831,7 @@ again:
+@@ -834,7 +835,7 @@ again:
  		if (!at) {
  			why = "no room left";
  			um_cave_put(img, at2, 14);
@@ -328,7 +328,7 @@ index c56c30b..f5e7e74 100644
  			goto wait;
  		} else if (um_copy_run(stub, w, x, site, from, at)) {
  			u8 b[16];
-@@ -844,7 +845,7 @@ again:
+@@ -848,7 +849,7 @@ again:
  			if (!(at2 && um_poke(img, at2, rest, 14, false)) && !um_poke(img, at, stub, n, false)) {
  				/* a copy made meanwhile has no stub, but then the VMA says so now */
  				smp_mb();
@@ -337,7 +337,7 @@ index c56c30b..f5e7e74 100644
  					goto wait;
  				if (!um_poke(img, from, b, xlen, true))
  					way = 1;
-@@ -866,11 +867,11 @@ again:
+@@ -870,11 +871,11 @@ again:
  			n = lea_jmp(stub, at, pos + 2);
  			put32(jmp + 1, at - (gap + 5));
  			hop[1] = gap - (pos + 2);
@@ -616,10 +616,10 @@ index 61575a9..1487f26 100644
  
  #endif
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index c56c30b..f5e7e74 100644
+index 11dfab7..a6af0db 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
-@@ -706,17 +706,16 @@ static int um_way2(const u8 *w, int site, int len)
+@@ -710,17 +710,16 @@ static int um_way2(const u8 *w, int site, int len)
  }
  
  /*
@@ -641,7 +641,7 @@ index c56c30b..f5e7e74 100644
  	if (!i_mmap_trylock_read(mapping))
  		return false;
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
-@@ -724,9 +723,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
+@@ -728,9 +727,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
  
  		if (!(vma->vm_flags & VM_UMIMG))
  			continue;
@@ -655,7 +655,7 @@ index c56c30b..f5e7e74 100644
  			all = false;
  		if (!all)
  			break;
-@@ -830,7 +831,7 @@ again:
+@@ -834,7 +835,7 @@ again:
  		if (!at) {
  			why = "no room left";
  			um_cave_put(img, at2, 14);
@@ -664,7 +664,7 @@ index c56c30b..f5e7e74 100644
  			goto wait;
  		} else if (um_copy_run(stub, w, x, site, from, at)) {
  			u8 b[16];
-@@ -844,7 +845,7 @@ again:
+@@ -848,7 +849,7 @@ again:
  			if (!(at2 && um_poke(img, at2, rest, 14, false)) && !um_poke(img, at, stub, n, false)) {
  				/* a copy made meanwhile has no stub, but then the VMA says so now */
  				smp_mb();
@@ -673,7 +673,7 @@ index c56c30b..f5e7e74 100644
  					goto wait;
  				if (!um_poke(img, from, b, xlen, true))
  					way = 1;
-@@ -866,11 +867,11 @@ again:
+@@ -870,11 +871,11 @@ again:
  			n = lea_jmp(stub, at, pos + 2);
  			put32(jmp + 1, at - (gap + 5));
  			hop[1] = gap - (pos + 2);

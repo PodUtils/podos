@@ -10,10 +10,10 @@ sites of that page back for this process, so that a breakpoint on any
 instruction is reached. Text that a debugger has written to gets no new stubs.
 ---
  arch/um/inproc/image.h |  6 ++++++
- arch/um/inproc/mm.c    | 63 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/mm.c    | 66 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/patch.c | 82 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++---
  arch/um/inproc/trap.c  | 31 ++++++++++++++++++++++++++++++-
- 4 files changed, 178 insertions(+), 4 deletions(-)
+ 4 files changed, 181 insertions(+), 4 deletions(-)
 
 diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
 index 1487f26..ef2810b 100644
@@ -40,10 +40,10 @@ index 1487f26..ef2810b 100644
  void um_fail_free(struct um_image *img);
  
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index a795d08..c836585 100644
+index a795d08..b5dcdc0 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
-@@ -1048,6 +1048,64 @@ static void um_unprotect_fn(void *p)
+@@ -1048,6 +1048,67 @@ static void um_unprotect_fn(void *p)
  	h_mprotect(a->addr & PAGE_MASK, PAGE_SIZE, a->prot);
  }
  
@@ -58,11 +58,14 @@ index a795d08..c836585 100644
 +static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, u8 *buf, int len, enum um_debug_what what)
 +{
 +	u64 from = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (addr - vma->vm_start), to = from + len, pos;
-+	struct um_image *img = READ_ONCE(file_inode(vma->vm_file)->i_um_image);
++	struct um_image *img;
 +	u8 now[16], was[16], has[16];
 +	int i, k, n;
 +
-+	if (!img || (vma->vm_flags & (VM_UMIMG | VM_EXEC)) != (VM_UMIMG | VM_EXEC))
++	if ((vma->vm_flags & (VM_UMIMG | VM_EXEC)) != (VM_UMIMG | VM_EXEC))
++		return;
++	img = READ_ONCE(file_inode(vma->vm_file)->i_um_image);
++	if (!img)
 +		return;
 +	mutex_lock(&img->lock);
 +	if (what != UM_DEBUG_READ) {
@@ -108,7 +111,7 @@ index a795d08..c836585 100644
  vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  {
  	struct vm_area_struct *vma = vmf->vma;
-@@ -1094,6 +1152,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+@@ -1094,6 +1155,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  		} else if (a.left) {
  			memset(a.buf, 0, PAGE_SIZE);	/* a hole */
  		}
@@ -116,7 +119,7 @@ index a795d08..c836585 100644
  	}
  	__folio_mark_uptodate(folio);
  
-@@ -1143,8 +1202,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
+@@ -1143,8 +1205,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
  	mutex_lock(&mm->context.map_lock);
  	if (pte_none(um_read_pte(mm, addr & PAGE_MASK))) {
  		a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
@@ -130,7 +133,7 @@ index a795d08..c836585 100644
  	mutex_unlock(&mm->context.map_lock);
  	return done;
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index f5e7e74..88637d6 100644
+index a6af0db..ff86df1 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
 @@ -153,6 +153,30 @@ void um_fail_free(struct um_image *img)
@@ -190,7 +193,7 @@ index f5e7e74..88637d6 100644
  #define WIN_BEFORE	256
  #define WIN_AFTER	160
  
-@@ -716,6 +759,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
+@@ -720,6 +763,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
  	struct vm_area_struct *vma;
  	bool all = true;
  
@@ -199,7 +202,7 @@ index f5e7e74..88637d6 100644
  	if (!i_mmap_trylock_read(mapping))
  		return false;
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
-@@ -847,7 +892,7 @@ again:
+@@ -851,7 +896,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14)))
  					goto wait;
@@ -208,7 +211,7 @@ index f5e7e74..88637d6 100644
  					way = 1;
  			}
  		}
-@@ -873,7 +918,7 @@ again:
+@@ -877,7 +922,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
  					goto wait;
@@ -217,7 +220,7 @@ index f5e7e74..88637d6 100644
  					way = 2;
  			}
  		}
-@@ -979,6 +1024,37 @@ void um_patch_hide(unsigned long *gp)
+@@ -983,6 +1028,37 @@ void um_patch_hide(unsigned long *gp)
  	}
  }
  
@@ -255,7 +258,7 @@ index f5e7e74..88637d6 100644
  /* Where the program is, as it would be without stubs */
  unsigned long um_user_ip(struct task_struct *tsk)
  {
-@@ -1003,7 +1079,7 @@ void um_patch_syscall(unsigned long ip)
+@@ -1007,7 +1083,7 @@ void um_patch_syscall(unsigned long ip)
  	struct um_image *img;
  	u64 pos;
  
@@ -357,10 +360,10 @@ index 1487f26..ef2810b 100644
  void um_fail_free(struct um_image *img);
  
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index a795d08..c836585 100644
+index a795d08..b5dcdc0 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
-@@ -1048,6 +1048,64 @@ static void um_unprotect_fn(void *p)
+@@ -1048,6 +1048,67 @@ static void um_unprotect_fn(void *p)
  	h_mprotect(a->addr & PAGE_MASK, PAGE_SIZE, a->prot);
  }
  
@@ -375,11 +378,14 @@ index a795d08..c836585 100644
 +static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, u8 *buf, int len, enum um_debug_what what)
 +{
 +	u64 from = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (addr - vma->vm_start), to = from + len, pos;
-+	struct um_image *img = READ_ONCE(file_inode(vma->vm_file)->i_um_image);
++	struct um_image *img;
 +	u8 now[16], was[16], has[16];
 +	int i, k, n;
 +
-+	if (!img || (vma->vm_flags & (VM_UMIMG | VM_EXEC)) != (VM_UMIMG | VM_EXEC))
++	if ((vma->vm_flags & (VM_UMIMG | VM_EXEC)) != (VM_UMIMG | VM_EXEC))
++		return;
++	img = READ_ONCE(file_inode(vma->vm_file)->i_um_image);
++	if (!img)
 +		return;
 +	mutex_lock(&img->lock);
 +	if (what != UM_DEBUG_READ) {
@@ -425,7 +431,7 @@ index a795d08..c836585 100644
  vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  {
  	struct vm_area_struct *vma = vmf->vma;
-@@ -1094,6 +1152,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+@@ -1094,6 +1155,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  		} else if (a.left) {
  			memset(a.buf, 0, PAGE_SIZE);	/* a hole */
  		}
@@ -433,7 +439,7 @@ index a795d08..c836585 100644
  	}
  	__folio_mark_uptodate(folio);
  
-@@ -1143,8 +1202,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
+@@ -1143,8 +1205,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
  	mutex_lock(&mm->context.map_lock);
  	if (pte_none(um_read_pte(mm, addr & PAGE_MASK))) {
  		a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
@@ -447,7 +453,7 @@ index a795d08..c836585 100644
  	mutex_unlock(&mm->context.map_lock);
  	return done;
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index f5e7e74..88637d6 100644
+index a6af0db..ff86df1 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
 @@ -153,6 +153,30 @@ void um_fail_free(struct um_image *img)
@@ -507,7 +513,7 @@ index f5e7e74..88637d6 100644
  #define WIN_BEFORE	256
  #define WIN_AFTER	160
  
-@@ -716,6 +759,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
+@@ -720,6 +763,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
  	struct vm_area_struct *vma;
  	bool all = true;
  
@@ -516,7 +522,7 @@ index f5e7e74..88637d6 100644
  	if (!i_mmap_trylock_read(mapping))
  		return false;
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
-@@ -847,7 +892,7 @@ again:
+@@ -851,7 +896,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14)))
  					goto wait;
@@ -525,7 +531,7 @@ index f5e7e74..88637d6 100644
  					way = 1;
  			}
  		}
-@@ -873,7 +918,7 @@ again:
+@@ -877,7 +922,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
  					goto wait;
@@ -534,7 +540,7 @@ index f5e7e74..88637d6 100644
  					way = 2;
  			}
  		}
-@@ -979,6 +1024,37 @@ void um_patch_hide(unsigned long *gp)
+@@ -983,6 +1028,37 @@ void um_patch_hide(unsigned long *gp)
  	}
  }
  
@@ -572,7 +578,7 @@ index f5e7e74..88637d6 100644
  /* Where the program is, as it would be without stubs */
  unsigned long um_user_ip(struct task_struct *tsk)
  {
-@@ -1003,7 +1079,7 @@ void um_patch_syscall(unsigned long ip)
+@@ -1007,7 +1083,7 @@ void um_patch_syscall(unsigned long ip)
  	struct um_image *img;
  	u64 pos;
  

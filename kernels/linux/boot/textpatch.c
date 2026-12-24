@@ -337,11 +337,18 @@ static void probe_twice(void)
 	}
 	// a part of the text alone, and the text of an ET_EXEC where it does not belong
 	text = view(PROT_READ | PROT_EXEC, MAP_PRIVATE, NULL);
-	munmap(text + PG, f.len - PG);
-	WANT("a mapping that was cut", AT(f_site)(3, 0), tid() + 8);
+	WANT("a mapping at another address", AT(f_site)(3, 0), tid() + 8);
 	f.len = PG;
 	text = view(PROT_READ | PROT_EXEC, MAP_PRIVATE, NULL);
 	WANT("a mapping of one page", AT(f_site)(3, 0), tid() + 8);
+	// loaders that map to read or to write first: what was touched before the mprotect() and what was not fit together
+	f.len = f.file - PG;
+	for (int i = 0; i < 2; i++) {
+		text = view(PROT_READ | (i ? PROT_WRITE : 0), MAP_PRIVATE, NULL);
+		*(volatile char *)(text + (i ? 0 : f.len - 1));
+		mprotect(text, f.len, PROT_READ | PROT_EXEC);
+		WANT("a mapping that became executable later", AT(f_site)(3, 0), tid() + 8);
+	}
 }
 
 static void probe_other(void) { load(); for (int i = 0; i < 3; i++) WANT("the new contents", AT(f_site)(3, 0), tid() + 9); }
