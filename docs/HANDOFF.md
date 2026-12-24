@@ -3,32 +3,81 @@
 This page gives a fresh session everything it needs to start work on `podos`
 immediately.
 
-## Work in progress (2026-12-24)
+## Work stopped on 2026-12-24
 
-`main` has the VM image with seed version 2 and QEMU 11.2.0. No release has
-them yet. The rulings of 2026-12-24 are in `docs/decisions.md`. Merge in this
-order; run the record check after each merge:
+The owner stopped all code work on 2026-12-24, 10:50 UTC. Start no code work
+until the owner says so. No release has the work of that day: the newest are
+still `podos-20261216-ad0aa94` and `vm-20261218-b1258e1`.
 
-1. `wip/bunix-ingest` at `32e70df` (#70, #81, round 1): merge when the Debian
-   web checks are green. Round 2 is `wip/bunix-ingest-2`. The heads of the pull
-   requests moved again: compare before a release.
-2. `wip/linux74-b` (UML on Linux 7.4, 0051 to 0057): add `vdso` to the noperso
-   boots, compare the target of 0057 with the stub pages, remove the workflow
-   `stubmaps`, then one green `kernels.yml` on a runner. 0056 (a lost wake in the
-   idle, up to 500 ms) comes behind it.
-3. `wip/meta` (`podos-artifact-2`), then `wip/targets74` (squash; PVM waits for
-   its review; LKL stays on its pin, `wip/lkl74`).
-4. `wip/storage-3`: not ready. The review found `/dev/mem`, a shared run
-   directory and `links`: named shares replace `links`.
-5. `gpu` (0060 to 0073, the port of #71): tests and a review are open.
-6. `inproc` (`d928287`, GitHub #69): the cause is proven, the review has no
-   blocker. Points A to F, the boot check and the test as PID 1 are open. Then
-   `inproc-patch` (podnet#1029, 11 points of its review), `inproc-mem` (#78),
-   and the move of the series to 7.4.
+### What `main` has
 
-A release waits for all of these, and for `qemu-pcache` (`qemu112-b`).
+Linux 7.4 for each target but LKL (`uml-inproc` stays on 7.3.7), the VM image
+with seed version 2, QEMU 11.2.0 with a fix of a thread crash, named hostfs
+shares, discards that are sent one time, a disk that grows while the guest runs,
+and round 1 of #70 and #81. `pvm-host` has `HOLD`. GitHub #80 is the request for
+these versions.
 
-## Current state (2026-12-18)
+### Branches, in the order of the merge
+
+After each merge build the rows and counts of `TODO/INDEX.md` and
+`TODO/PROGRESS.md` again. "Local" is a branch on the PC of the owner only.
+
+| Branch | State | Open |
+| --- | --- | --- |
+| `wip/linux74-e` `afa43c6` | The review has no blocker. Run 51557617841 is green for the three UML targets, without storage and without the split of `boot/check.sh`. | The last commit repairs two checks and did not run. Run the boot checks of `uml` and `uml-smp` on it, then merge. |
+| `mapcount74` `107d4ee`, local | T-169, the release blocker. Patch `linux-7.4/0100`: the check `refill` had 0 stale rounds on all three targets (run 51556485737; its `uml-smp` job is red for `hostvdso`, which `linux74-e` fixes). A review found that 0100 is not complete. 0101 to 0103 close the rest: they apply with `-F0`. | 0101 to 0103 are not built. The checks "upper" and "low" are called, but `boot/refill_upper.c` does not exist, so `/init` does not link: write it, or drop the last commit. Then a red and a green run, and a second review. |
+| `wip/targets74-fix` `36ffe96` | T-117 and T-118: BPF on riscv64 and in the PVM guest. Run 51549596301: 9 jobs green, 3 open at the stop. | Merge when it is green. |
+| `wip/meta` `01cbe02` | `podos-artifact-2` and `boot_requirements` (T-085). `uml` and `uml-smp` are green (run 51562583443). | Add the index rows of T-157 to T-161. Then `gpu` conflicts in nine files. |
+| `wip/storage-fix` `49898a3` | A repair of `vm/boot/machine.sh`. Its text of `SECURITY.md` is on `main`. | `boot-smp` of run 51564878300 was open at the stop. |
+| `wip/bunix-ingest-2` `14ebee1` | Round 2 of #70 and #81. `ci.yml` is green. | `images.yml` 51568322335 waited. The release `packages-20261224-23e83c9` failed with HTTP 403 (`docs/maintenance.md`, "A release"). Merge with no squash: the tag of the packages points to its commit. Compare the heads of the pull requests again. |
+| `gpu` `f64e9ef`, local, one commit more than its state in `wip/gpu` | The port of #71 (0060 to 0075). `wip/gpu` also has commits "lab": do not merge those. | The checks of the reserve of host memory, of nbd and of gVisor (run 51564814065), then a review, then a test on a real GPU. |
+| `wip/inproc` `ce4fca7` | `uml-inproc` on 7.4 with the fixes of #69, podnet#1029, T-168 and the shares of hostfs. See "The crash of uml-inproc". | A whole boot check, the 50 power-offs, a clean build in CI. 0115 comes from the next row. |
+| `wip/inproc-mem` `1583d8c` | The memory guard (#78, T-162, T-163). With a real limit the old guard lost the guest 6 of 6 times, the new one 0 of 6. 15 of 16 tests of the new table pass. | `v2swapfull` had one panic on a base without the fix of the signal stack: run it 20 times on the new base. Then a review. |
+| `wip/pvm-74` `9f5c363` | 0003 to 0043. The second review is done; 0038 to 0043 are its fixes. | Run 51566426370 (not started at the stop). `pvm-host` keeps `HOLD`: T-116 on the branch lists the open points. |
+| `wip/check-patches` `0941745` | GitHub #80, ask 2: a check that finds a patch that upstream has. | The gate did not run on it. |
+| `wip/records` `e0ccc28` | Records of #67 and others. | Merge after `inproc` and `gpu`. |
+
+### The crash of `uml-inproc` (#69)
+
+Two causes are proven and fixed: a flush of the TLB entered a host process that
+ended, and signals filled the small signal stack of a new process. The test
+kernel `e426d0d6` (7.3.7, all fixes but 0124) passes the boot check, podnet#1029
+and 20 minutes of node, Java, Go, Rust, LuaJIT, gdb and strace with no fault.
+
+| Kernel, the same full load | Time | Ends |
+| --- | --- | --- |
+| released | about 80 min | 4 |
+| `a7ed49f7` (before the fixes of T-168) | 80 min | 0 |
+| `e426d0d6` | 24 min, then stopped | 0 |
+
+The plan was 3 to 4 hours of load before a release.
+
+### What blocks a release
+
+1. T-169 on `uml` and `uml-smp`: `mapcount74`.
+2. `pvm-guest`: `targets74-fix`, and `pvm-74/0041` to `0043`. Outside of PVM the
+   released kernel and that of 7.4 had a wrong `VmallocTotal` in 18 of 18 boots.
+   0043 is the fix; no run shows it yet.
+3. `uml-inproc` on 7.4, with hours of load.
+4. `vm.yml` with a green `boot-smp`.
+5. The speed of 7.4 against the released kernels on a quiet machine. In a first
+   comparison under load the new `uml-smp` made 28 rounds of `unmap2` and the
+   old one 32. That is no proof.
+6. T-161: one of 50 power-offs of `uml-smp` by SIGTERM did not end.
+
+Then: the rehearsal (`release.yml` with `publish=false`), the release, the
+advisories for T-169 and for hostfs (#77), and the answers on the issues.
+
+### Warnings on the released files
+
+The pages of `podos-20261216-ad0aa94`, `vm-20261218-b1258e1` and
+`vm-20261218-b15ffec` have warnings since 2026-12-24. `SECURITY.md` has the same
+facts. Remove or change them only with a fixed release.
+
+## State before 2026-12-24
+
+This part describes the releases and the parts of the repository. Where it
+differs from the section above, that section is right.
 
 * The parts of `PodUtils/bunix` (a Linux system in a browser tab) that belong
   to podos are new (T-105 to T-108, 2026-12-23, one pull request):
@@ -78,9 +127,9 @@ A release waits for all of these, and for `qemu-pcache` (`qemu112-b`).
   arch, not a part of the default image.
 * `docs/design.md` holds the design of GitHub #1. Ruling Q3 (2026-12-05): the
   kernels carry BTF (`kernels/linux/fragments/btf.config`, T-035).
-* The UML patch series is `kernels/linux/patches/linux-7.3.7/0001` to
-  `0044` and `0046` to `0050` (`0045` is on `wip/t081-zswap-pool`);
-  `kernels/README.md` has a row for each. Two `wip/` branches hold
+* The UML patch series is in `kernels/linux/patches/linux-7.4/`; the released
+  kernels and `uml-inproc` have that of `linux-7.3.7/`. `kernels/README.md` has
+  a row for each patch (`0045` is on `wip/t081-zswap-pool`). Two `wip/` branches hold
   unfinished work (see "Next steps"): `wip/t081-zswap-pool` (0044 for every
   target, a swap check in the QEMU boot checks, patch 0045 of T-082 written
   and not built) and `wip/t083-userfaultfd` (`CONFIG_USERFAULTFD=y`, a
@@ -113,9 +162,9 @@ A release waits for all of these, and for `qemu-pcache` (`qemu112-b`).
 * Hosted sessions cannot fetch GitHub archive tarballs; the local unkernel
   proof runs with `KW_VK=0 KW_VA=0` (`docs/hosted-sessions.md`). The image
   build needs root; arm64 images build on GitHub's arm64 runner.
-* `hypervisors/` builds static QEMU 11.1.3 (with the variants
-  `qemu-pcache` and `qemu-pcid`), Cloud Hypervisor 55.0, Firecracker
-  1.18.0, r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
+* `hypervisors/` builds static QEMU 11.2.0 (with the variants
+  `qemu-pcache` and `qemu-pcid`; the releases have 11.1.3), Cloud Hypervisor
+  55.0, Firecracker 1.19.0 (the releases have 1.18.0), r64m (arm64 hosts) and arm64emu-user (`hypervisors/README.md`,
   `hypervisors.yml`). `hypervisors/artifact.py` writes a manifest
   `NAME-ARCH-artifact.json` for each build. Each release holds them with every kernel and image.
 * The unkernel build carries patch 0007 (a failed, empty or wrong download
@@ -145,7 +194,7 @@ issue addressed to podos, with its state and who owes what.
 | #63 | COORD-017: the tag `vm-*` in the state blocks (to podcrates) | |
 | #48 | Checked cold-start profiles | T-090 |
 
-## Next steps (in this order)
+## Next steps before 2026-12-24 (after the merges above)
 
 1. Answer each new ask of a sibling first. Close #2 and #31
    when podvm closes `PodUtils/podvm#717` and `#790`;
@@ -228,6 +277,7 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
 
 ## First steps for the next session
 
+0. Ask the owner if the work may go on ("Work stopped on 2026-12-24").
 1. Run `sh scripts/session-start.sh` (or `--no-watchers` plus the two
    `--run-watcher` daemon tasks on Gemini / Antigravity Cloud) and source
    `. ./scripts/cloud-env.sh`.
@@ -248,7 +298,7 @@ about 40 GB. When the disk is low, remove `.work/lkl` and
 
 ## Open blockers and questions
 
-None. Call C6 (2026-12-09, `docs/decisions.md`): each release is the
+The questions for the owner are in `TODO/PROGRESS.md`. Call C6 (2026-12-09, `docs/decisions.md`): each release is the
 latest release of GitHub, not a prerelease; the owner can reverse it. Q3
 closed on 2026-12-05: the kernels carry BTF (T-035). Q2 (the
 HTTP 403 of the Release step) closed on 2026-12-04: the

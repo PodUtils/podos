@@ -22,6 +22,9 @@ machine() {
 	cp "$w/key.pub" "$w/seed/authorized_keys"
 	echo "$1" >"$w/seed/hostname"
 	date -u -d "+5 hours" +%FT%TZ >"$w/seed/expires"
+	# A kernel that does not know this word ignores it. The machine then has no
+	# seed, and its root can mount each directory of the host.
+	"$kernel" --help 2>/dev/null | grep -aF 'hostfs.<name>=' >/dev/null || die "the kernel $kernel does not know hostfs.NAME= (patch 0084 of linux-7.4)"
 	cp "$kernel" "$w/linux" && cp "$passt" "$w/passt" && chmod 755 "$w/linux" "$w/passt"
 	if [ "$(id -u)" = 0 ]; then
 		as=(setpriv --reuid 1000 --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)
@@ -44,7 +47,7 @@ start() {
 	# shellcheck disable=SC2086 # VM_WORDS is a list of words.
 	(cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_ENV-GLIBC_TUNABLES=glibc.pthread.rseq=0} ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
 		"ubd0=$w/disk" root=/dev/ubda rw rootflags=noinit_itable "uml_dir=$w/run" umid=vm con0=null,fd:1 con=null \
-		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs=$w" podos.hostseed=/seed ${VM_WORDS:-}) \
+		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs.seed=$w/seed" podos.hostseed=/seed ${VM_WORDS:-}) \
 		>>"$w/console" 2>&1 </dev/null &
 	vm=$! pids+=("$!")
 	login

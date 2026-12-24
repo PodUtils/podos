@@ -17,16 +17,42 @@ use std::time::{Duration, Instant, SystemTime};
 
 const USAGE: &str = "usage:
   vm-state init IMAGE STATE NAME        STATE is of this unpacked, unmodified image, with a NAME for messages
-  vm-state save DISK STATE [--map FILE --program KERNEL]
+  vm-state save DISK STATE [--map FILE --program KERNEL [--still MS]]
                                         bring STATE up to date. FILE is that of ubd.dirty=, KERNEL the program
-                                        that runs the guest. Without both, nothing may write to DISK
+                                        that runs the guest. Without both, nothing may write to DISK.
+                                        When the guest would stand still for longer than MS milliseconds,
+                                        nothing is saved and the exit code is 3
   vm-state restore STATE DISK           DISK, the same unmodified image, becomes the disk of STATE
   vm-state verify STATE                 read each part and compare its hash
   vm-state show STATE                   the facts of STATE
-exit codes: 0 done, 1 a fault, 2 the state is damaged or the image is another one, 64 usage";
+exit codes: 0 done, 1 a fault, 2 the state is damaged or the image is another one,
+  3 nothing is saved: the guest would stand still for too long, 64 usage";
 
 /// As many parts as one pause copies into memory.
 const FEW: usize = 64;
+
+/// As many parts are read between two looks at the clock while the guest stands.
+const STEP: usize = 8;
+
+/// The guest that a save reads while it runs.
+struct Live {
+    map: String,
+    program: String,
+    /// The longest time that it may stand still.
+    limit: Option<Duration>,
+}
+
+/// The guest would stand still for too long, so nothing was saved.
+#[derive(Debug)]
+struct TooLong(String);
+
+impl std::fmt::Display for TooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TooLong {}
 
 struct Save<'a> {
     disk: File,
@@ -36,6 +62,8 @@ struct Save<'a> {
     old: Parts,
     /// What this save has seen: each part that it read, and its hash.
     seen: BTreeMap<u64, Hash>,
+    /// The time that one part took in the last copy that had enough of them.
+    pace: Duration,
 }
 
 impl Save<'_> {
@@ -56,8 +84,12 @@ impl Save<'_> {
     }
 
     fn copy(&mut self, v: &[u64]) -> io::Result<()> {
+        let t = Instant::now();
         let r = each(v, |i| self.keep(i, &disk::read(&self.disk, self.size, i)?))?;
         self.seen.extend(r);
+        if v.len() >= STEP || self.pace.is_zero() {
+            self.pace = t.elapsed() / v.len().max(1) as u32;
+        }
         Ok(())
     }
 
@@ -77,25 +109,50 @@ impl Save<'_> {
     }
 }
 
-fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<String> {
+fn save(disk: &str, dir: &str, live: Option<Live>) -> io::Result<String> {
+    for _ in 0..3 {
+        if let Some(done) = try_save(disk, dir, &live)? {
+            return Ok(done);
+        }
+    }
+    Err(io::Error::other("the disk of the guest grew, or the guest started again, during each of three saves"))
+}
+
+/// `None`: the disk grew meanwhile, or the guest started again. The state is as before, and the next save
+/// reads the whole disk, because the marks that this one took are lost.
+fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<String>> {
     let t0 = Instant::now();
     let state = State::open(dir)?;
     let (image, _, base, list) = state.base()?;
     let old = state.manifest()?;
     let file = File::open(disk)?;
-    let size = file.metadata()?.len();
-    let last = old.clone().unwrap_or_default();
-    let mut s = Save { disk: file, size, state: &state, base, old: last.parts.clone(), seen: BTreeMap::new() };
-    let map = match &live {
-        Some((m, _)) => {
-            Map::open(m, size)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
-        }
+    let length = file.metadata()?.len();
+    let map = match live {
+        Some(l) => Map::open(&l.map, &l.program)?
+            .ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?
+            .into(),
         None => None::<Map>,
+    };
+    // The file can be larger than the disk: the guest has not taken the new size yet.
+    let size = map.as_ref().map_or(length, |m| m.size);
+    if size > length {
+        return Err(io::Error::other("the map of changed parts: it is of another disk"));
+    }
+    let last = old.clone().unwrap_or_default();
+    let mut s = Save {
+        disk: file,
+        size,
+        state: &state,
+        base,
+        old: last.parts.clone(),
+        seen: BTreeMap::new(),
+        pace: Duration::ZERO,
     };
     let lost = state.begin()?;
     let mut stood = Duration::ZERO;
+    let mut expected = Duration::ZERO;
     let mut how = "read all";
-    if let (Some(map), Some((_, program))) = (&map, &live) {
+    if let (Some(map), Some(live)) = (&map, live) {
         let first = map.take()?;
         // The map knows all changes only since its guest started.
         if !lost && old.is_some() && map.nonce == last.nonce && size == last.size {
@@ -113,12 +170,52 @@ fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<Str
             before = n;
             s.copy(&map.take()?)?;
         }
-        let still = stop::Stopped::new(program)?;
+        let left = map.count()?;
+        expected = s.pace * left as u32;
+        // The marks that this save took are of changes that it does not keep.
+        let refuse = |s: &Save, more: &[u64], why: String| -> io::Result<Option<String>> {
+            map.put_back(s.seen.keys().chain(more).copied())?;
+            if !lost {
+                state.abandon()?;
+            }
+            Err(io::Error::other(TooLong(format!("nothing is saved: {why}"))))
+        };
+        if let Some(limit) = live.limit.filter(|l| expected > *l) {
+            let (t, limit) = (expected.as_millis(), limit.as_millis());
+            let why = format!("{left} MiB are left, and the machine would stand still for {t} ms, not {limit} ms");
+            return refuse(&s, &[], why);
+        }
+        let Some(still) = stop::Stopped::new(&live.program, live.limit)? else {
+            return refuse(&s, &[], "the machine did not stop in time: it waits for its disk".into());
+        };
+        // Another start of the guest, or a disk that grew: what was copied is of no
+        // one moment.
+        let now =
+            Map::open(&live.map, &live.program)?.ok_or_else(|| io::Error::other("the guest ended during the save"))?;
+        if now.nonce != map.nonce || now.size != size {
+            return Ok(None);
+        }
         let v = map.take()?;
         let (few, many) = v.split_at(v.len().min(FEW));
-        let held = each(few, |i| Ok((i, disk::read(&s.disk, size, i)?)))?;
-        s.copy(many)?;
+        let late = || live.limit.is_some_and(|l| still.so_far() > l);
+        let (mut held, mut cut) = (Vec::new(), false);
+        for step in few.chunks(STEP) {
+            cut = cut || late();
+            if !cut {
+                held.extend(each(step, |i| Ok((i, disk::read(&s.disk, size, i)?)))?);
+            }
+        }
+        for step in many.chunks(STEP) {
+            cut = cut || late();
+            if !cut {
+                s.copy(step)?;
+            }
+        }
         stood = still.go()?;
+        if cut {
+            let why = format!("the machine stood still for {} ms, and more than that was left", stood.as_millis());
+            return refuse(&s, &v, why);
+        }
         for (i, data) in held {
             let r = s.keep(i, &data)?;
             s.seen.insert(r.0, r.1);
@@ -139,13 +236,14 @@ fn save(disk: &str, dir: &str, live: Option<(String, String)>) -> io::Result<Str
         state.commit(&Manifest { size, image, base: list, generation, time: now, nonce, parts })?;
         generation
     };
-    Ok(format!(
+    Ok(Some(format!(
         "saved {}: {changed} MiB changed, {held} MiB held, the machine stood still for {:.0} ms \
-         (generation {generation}, {how}, {} ms in all)",
+         (generation {generation}, {how}, {} ms expected, {} ms in all)",
         utc(now),
         (stood.as_secs_f64() * 1e3).ceil(),
+        expected.as_millis(),
         t0.elapsed().as_millis()
-    ))
+    )))
 }
 
 /// A time as `2026-12-16 21:20 UTC`.
@@ -244,7 +342,14 @@ fn run(a: &[&str]) -> Option<io::Result<String>> {
     Some(match a {
         ["init", image, dir, name] => init(image, dir, name),
         ["save", disk, dir] => save(disk, dir, None),
-        ["save", disk, dir, "--map", m, "--program", p] => save(disk, dir, Some((m.to_string(), p.to_string()))),
+        ["save", disk, dir, "--map", m, "--program", p, limit @ ..] => {
+            let limit = match limit {
+                [] => None,
+                ["--still", ms] => Some(Duration::from_millis(ms.parse().ok()?)),
+                _ => return None,
+            };
+            save(disk, dir, Some(Live { map: m.to_string(), program: p.to_string(), limit }))
+        }
         ["restore", dir, disk] => restore(dir, disk),
         ["verify", dir] => State::open(dir).and_then(|s| {
             let m = complete(&s)?;
@@ -269,7 +374,11 @@ fn main() -> ExitCode {
         }
         Some(Err(e)) => {
             eprintln!("vm-state: {e}");
-            ExitCode::from(if e.kind() == ErrorKind::InvalidData { 2 } else { 1 })
+            ExitCode::from(match e.kind() {
+                ErrorKind::InvalidData => 2,
+                _ if e.get_ref().is_some_and(|r| r.is::<TooLong>()) => 3,
+                _ => 1,
+            })
         }
         None => {
             eprintln!("{USAGE}");

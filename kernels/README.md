@@ -7,15 +7,15 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/0001` (PVM of `kholia/linux` `pvm-730`, merged by podos) and `linux/patches/linux-7.4/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/0001` (PVM of `kholia/linux` `pvm-730`, merged by podos), `0030` and `0031`, and `linux/patches/linux-7.4/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
 | `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044` | `Image` | QEMU `virt` under TCG |
 | `tcg-riscv64` | Linux 7.4 plus `0044` and `0090` | `Image` | QEMU `virt` under TCG |
 | `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006` and `0044` | `vmlinux` | QEMU `virt` under TCG |
 | `tcg-ppc64le` | Linux 7.4 plus `0044` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054` and `0057` to `0059` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057` and `0059` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0059` and `0080` to `0086` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` and `0080` to `0086` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.3.7 plus `0002`, `0004`, `0005`, `0010` to `0024`, `0027` to `0040`, `0042` to `0044`, `0049` of `linux/patches/linux-7.3.7/` and the series `linux/patches/linux-7.3.7/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -112,7 +112,7 @@ container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
 | 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Patch `0034` does not use a `noexec` tmpfs (the kernel log says `/dev/shm is mounted noexec: not used`). With an older kernel, set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
 | 2 | `HOME` or `uml_dir=` is writable | `Failed to mkdir '/root/.uml/': Permission denied`, then `Kernel panic - not syncing: Segfault with no mm` | Set `HOME`, or pass `uml_dir=DIR` with a writable `DIR`. |
 | 3 | The working directory is enterable | `absolutize : Can't cd to '/root' - errno = 13`, then `Failed to open 'COW', errno = 22` | `ubd0=COW,BACKING` resolves `BACKING` against the working directory. Run the kernel from a directory that the process can enter, or give absolute paths. |
-| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. |
+| 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 and later (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. `PATH` is below the `hostfs=` of the kernel command line. |
 | 5 | The kernel process calls `setsid()` | A supervisor that kills its session misses the kernel and its stubs, and the machine keeps running | Give the kernel `umid=NAME` and find its processes by that name, then stop them. |
 
 ### UML management console utilities
@@ -636,6 +636,97 @@ modes on both kernels, about 0.1 ms (`uml`: 0.3 ms) and 0.3 to 1.8 ms. The slow 
 often with 7.4 (18 of 69 samples, 8 of 69 with 7.3.7). Its cause is the lost
 wake that `0056` and `0058` repair; this table is from before them.
 
+`0080` to `0086` are for each UML target:
+
+* `0080` and `0081` (T-140): an ext4 with the mount option `discard` sends each
+  freed block to the disk one time, and a remount with `nodiscard` ends the
+  queue. Without them, a deletion of many small files sends the same free area
+  again for each file. `0080` is of the linux-ext4 list. Drop it when a release
+  of upstream passes `boot/discard.sh`.
+* `0082` (T-140): with no COW file, a discard of up to 128 MiB is one
+  `fallocate()` of the host.
+* `0083` to `0085` (T-141, `boot/hostfs.sh`): hostfs, see below.
+* `0086` (T-145, `boot/grow.sh`): a disk grows while the guest runs:
+
+```sh
+truncate -s 100G disk                       # on the host
+echo 1 >/sys/block/ubda/rescan              # in the guest, or by mconsole: config ubd0=rescan
+resize2fs /dev/ubda                         # in the guest, the file system can be mounted
+```
+
+  A smaller file is refused, and so is a disk with a COW file. The map of
+  `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+
+#### hostfs
+
+From patch `0084` on, the host names what the guest can mount. The kernel
+refuses each other mount. `uml-inproc` is still Linux 7.3.7 and has none of this:
+it ignores `hostfs.NAME=`, and without `hostfs=` root of its guest can mount each
+directory of the host. `KERNEL --help` of a kernel that has it names
+`hostfs.<name>=`.
+
+| Kernel command line | In the guest |
+| --- | --- |
+| `hostfs=DIR` | `mount -t hostfs -o hostfs=/SUB none PLACE`: a directory in `DIR`; `hostfs=/` is `DIR` |
+| `hostfs.NAME=DIR` | `-o hostfs=/NAME` or `-o hostfs=/NAME/SUB`. At most 32, `NAME` has letters, digits, `-` and `_`. It wins over a directory `NAME` in `hostfs=DIR` |
+| `hostfs=/` | the whole host, on purpose. It is then the only share |
+| none | nothing, and the kernel log says so |
+
+* The path of `DIR` has no symbolic link. No share is in another one or around it.
+  The directory of the kernel (`uml_dir`, by default `~/.uml`) is in none. The
+  kernel does not start when one of these rules is broken, when a flag is
+  unknown, or when `DIR` is a file or cannot be opened. It says why and exits with
+  1: what a guest can write to must not decide what a share is at the next start.
+* A `DIR` that does not exist does not stop the start: a drive can come later. The
+  kernel log says so, a mount of this share gives `ENOENT`, and mconsole can add
+  the share when the directory is there. `/NAME` is then never a directory `NAME`
+  in `hostfs=DIR`.
+* The kernel does not see that a bind mount of the host shows a part of another
+  share at a second place. Do not share both.
+* Find out each path one time, before the first start, and store it. Do not call
+  `realpath` at each start: when a guest could write to a part of the path in the
+  meantime, that gives you the place that the guest chose.
+* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`, with the
+  same rules. `remove hostfs.NAME` permits no new mount of it. A mount that is
+  there stays, and so does each open file. When the guest reboots in the same
+  kernel process, both still hold. A launcher that starts the kernel again gives
+  the words itself.
+* Flags after the directory. `,append`: no size of a file gets smaller, each write goes to
+  its end, and no name is removed or renamed. The guest can still make new files. `,special`: device nodes and setuid files are permitted.
+  Without it a device node, a chmod to setuid or setgid, and a write to such a
+  file give `EPERM`: other users of the host could use them. `mknod` of a usual
+  file makes it without these bits. A directory can have the setgid bit.
+* A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
+  init=/init`, and `rootflags=/SUB` for a directory in it.
+* No link leads out of a share. The kernel opens the directory of a share one
+  time and finds each file from there, one name at a time, with `openat2()` where
+  the host has it. The guest follows links itself. The path of a mount has no
+  link and no `..`. A directory that the host moves out of a share is gone for
+  the guest, but for the files in it that are open.
+* `hostfs_owner=ID` shows each file as owned by this user and group of the
+  guest. `chown` there succeeds and changes nothing.
+* The attributes `user.*` of a file are those of the host. The guest does not
+  see others, and cannot set them.
+
+What this protects from. The kernel of the guest applies these rules, so they
+hold as long as nobody in the guest has taken over that kernel:
+
+* `uml` (ptrace mode): no program of the guest can reach the memory of the
+  kernel. The kernel has no `/dev/mem`, no `/proc/kcore`, no modules, no kprobes,
+  no debugfs and no kexec, so root has no known way to it but a fault in the
+  kernel. This is the strength of a Linux kernel against its own root, and not
+  that of a VM.
+* `uml-smp` and `uml-inproc`: each program of the guest, not only root, can write
+  to all memory of the guest, and that includes the kernel ("Trust inside a
+  `uml-smp` guest"). Then the rules above are only against mistakes. Such a guest
+  can do on the host what the user of the kernel can do.
+
+So the limit that counts is the user on the host. Run the kernel as a user who
+can read and write only what the guest may have, or in a container that has only
+that. Never put the disk, the kernel, `uml_dir`, the file of `ubd.dirty=` or a
+private key into a share: a guest that changes them has the host after the next
+start.
+
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with
 `mprotect()`, `mremap()`, `MADV_DONTNEED` and `munmap()` and checks each
@@ -1016,9 +1107,5 @@ When only others on the host take the memory, the guest gives what it can.
 * Known limit: while the host is short and a program of the guest reads
   `/proc/meminfo` some 50 times in a second, the guard can end another
   program than the one that takes the memory.
-
-`hostfs_owner=ID` shows each file of a hostfs as owned by this user and group
-of the guest. `chown` there succeeds and changes nothing. With `hostfs=DIR` a
-mount with `..` in its path is refused.
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.
