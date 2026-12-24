@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Write unkernel-artifact.json (schema podos-artifact-1) for the unkernel
+"""Write unkernel-artifact.json (schema podos-artifact-2, kind wasm_bundle) for the unkernel
 bundle: what a host must know to choose a kernel.
 
     artifact.py OUT
@@ -83,7 +83,7 @@ def main(argv):
     except (OSError, AttributeError, ValueError) as e:
         print(f"artifact.py: {out}: a file is missing or wrong: {e}", file=sys.stderr)
         return 1
-    doc = {"schema": "podos-artifact-1", "target": "unkernel", "release": release, "linking": "none",
+    doc = {"schema": "podos-artifact-2", "kind": "wasm_bundle", "target": "unkernel", "release": release, "linking": "none",
            "description": "Linux as WebAssembly with the kwemu CPU", "engine": "unkernel", "arch": "arm64",
            "linux": linux, "vcpus_max": cpus, "host_abi": abi, "abilities": abilities(), "variants": variants, "files": files}
     path = os.path.join(out, "unkernel-artifact.json")

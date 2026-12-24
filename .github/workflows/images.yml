@@ -203,7 +203,9 @@ jobs:
 
   web:
     needs: [plan, build]
-    if: ${{ !cancelled() && !failure() && inputs.kernels_run != '' && inputs.web_run != '' }}
+    # Also when the build of another image has failed. Without the image web the
+    # download fails here.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.kernels_run != '' && inputs.web_run != '' }}
     uses: ./.github/workflows/web.yml
     with:
       kernels_run: ${{ inputs.kernels_run }}

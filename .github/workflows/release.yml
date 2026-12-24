@@ -62,7 +62,8 @@ jobs:
 
   rungs:
     needs: [kernels, images]
-    if: inputs.from_run == ''
+    # One failed build does not hide the result of the others; publish needs all.
+    if: ${{ !cancelled() && inputs.from_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -136,7 +137,8 @@ jobs:
   # unkernel bundle in Node and in Chrome (images/web/README.md).
   web:
     needs: [kernels, images]
-    if: inputs.from_run == ''
+    # One failed build does not hide the result of the others; publish needs all.
+    if: ${{ !cancelled() && inputs.from_run == '' }}
     uses: ./.github/workflows/web.yml
     permissions:
       contents: read
@@ -145,7 +147,7 @@ jobs:
   # The same checks on Ubuntu, Arch Linux ARM and Alpine (images/systems).
   systems:
     needs: [kernels, images]
-    if: inputs.from_run == '' && needs.images.outputs.checks != '{"include":[]}'
+    if: ${{ !cancelled() && inputs.from_run == '' && needs.images.outputs.checks != '' && needs.images.outputs.checks != '{"include":[]}' }}
     uses: ./.github/workflows/systems.yml
     with:
       matrix: ${{ needs.images.outputs.checks }}
@@ -160,7 +162,8 @@ jobs:
   # because a bundle is bound to the package set of one base.
   incus:
     needs: [kernels, images]
-    if: inputs.from_run == ''
+    # One failed build does not hide the result of the others; publish needs all.
+    if: ${{ !cancelled() && inputs.from_run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
