@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mktree.py: keep the extended attributes of the files
+
+--first wrote the GNU format, which has none. An image lost the file
+capabilities of its root, and newuidmap of Arch could not work.
+---
+ guest/tools/mktree.py | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/guest/tools/mktree.py b/guest/tools/mktree.py
+index 247d773..959496c 100644
+--- a/guest/tools/mktree.py
++++ b/guest/tools/mktree.py
+@@ -78,7 +78,9 @@ def walk(stage):
+ def first(listfile, src, out):
+     with open(listfile) as f:
+         names = list(dict.fromkeys("./" + l.rstrip("\n") for l in f if l.strip() and not l.startswith("#")))
+-    with tarfile.open(src) as t, tarfile.open(out, "w", format=tarfile.GNU_FORMAT) as o:
++    # The pax format, and of its records only the extended attributes (the file
++    # capabilities, for example of newuidmap): the GNU format has none.
++    with tarfile.open(src) as t, tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as o:
+         members = t.getmembers()
+         by_name = {m.name: m for m in members}
+         front = []
+@@ -91,6 +93,8 @@ def first(listfile, src, out):
+             front.append(m)
+         moved = {id(m) for m in front}
+         for m in front + [m for m in members if id(m) not in moved]:
++            m.pax_headers = {k: v for k, v in m.pax_headers.items() if k.startswith("SCHILY.xattr.")}
++            m.mtime = int(m.mtime)
+             o.addfile(m, t.extractfile(m) if m.isreg() else None)
+     print(len(front))
+ 
