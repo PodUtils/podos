@@ -7982,35 +7982,6 @@ container, and the table of the host stays as it is.
    snapshot and `arch-ns.py` for the namespace.
 2. Compare the files of a build in the container with those of `images.yml`.
 
-# T-145: The disk of a UML kernel does not see that its file grew
-
-**Source:** A launcher whose machine filled its disk, 2026-12-24
-**Category:** feature
-**Milestone:** M2
-**Priority:** P2
-**Effort:** M
-**Status:** open
-
-## Problem
-
-The image lets `/` grow at boot (`vm-seed grow`). A machine that runs cannot
-get more room: the guest keeps the size of the disk from its start.
-
-## Premise
-
-`ubd_add()` in `arch/um/drivers/ubd_kern.c` is the only place that reads the size
-of the file (`ubd_file_size()`) and calls `set_capacity()`. `ubd_config()` of the
-management console refuses a disk that is in use. ext4 grows while it is
-mounted (`resize2fs`).
-
-## Approach
-
-1. Let the guest ask for the size again: a write to a file in
-   `/sys/block/ubda/`, or the `config` command of the console with the same file.
-   Only a larger size counts: `set_capacity_and_notify()`.
-2. The map of the changed parts (patch 0049) must get the new size too.
-3. `podos-vm-alive.service` of the image asks each 10 s and calls `vm-seed grow`.
-
 ## Prove
 
 ```sh
@@ -8050,6 +8021,87 @@ reaches `running`. Each start of a unit costs about 25 million instructions of
 3. Build it with `images.yml` for both architectures, and compare two builds.
 4. Run the cross-rung check with it (`release.yml`, job `rungs`).
 
+## Prove
+
+```sh
+images/build.sh web arm64 && images/build.sh web amd64
+```
+
+# T-108: The golden snapshot and the system checks of the image web in each release
+
+**Source:** T-107
+**Category:** feature
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A cold boot takes seconds, and a copy of a running machine starts in less. But
+two copies must not share the machine id, the boot id, the SSH host keys or a
+random state. And only a test on a booted machine shows that systemd works as
+on other hosts.
+
+## Premise
+
+Measured on 2026-12-23, one CPU, 512 MiB, x86_64 host: from the golden
+snapshot to a ready machine 1.9 s in Node; a first boot to `running` takes
+4.2 s. 12 of 13 checks passed in Node and in Chromium. The check of cgroups has
+one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
+
+## Approach
+
+1. `images/web/golden.mjs` makes the snapshot; `/usr/lib/podos/guest`
+   gives each copy its identity. Its operations have hooks, a time limit and a
+   result that the host reads.
+2. `images/web/system/`: checks in three parts (general, systemd, debian), in
+   Node and in Chromium. The general part knows no systemd, for other systems.
+   Check 14 upgrades an old machine that its user has changed.
+3. `web-set.json` describes the kernel variants, the image and the golden
+   snapshots, so that bunix has none of these facts in its code.
+4. `web.yml` runs both on the artifacts of a run, and `release.yml` calls it.
+5. Run `web.yml` on the first runs of `kernels.yml` and `images.yml` with
+   T-105 and T-107.
+
+## Prove
+
+```sh
+gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
+```
+
+# T-145: The disk of a UML kernel does not see that its file grew
+
+**Source:** A launcher whose machine filled its disk, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The image lets `/` grow at boot (`vm-seed grow`). A machine that runs cannot
+get more room: the guest keeps the size of the disk from its start.
+
+## Premise
+
+`ubd_add()` in `arch/um/drivers/ubd_kern.c` is the only place that reads the size
+of the file (`ubd_file_size()`) and calls `set_capacity()`. `ubd_config()` of the
+management console refuses a disk that is in use. ext4 grows while it is
+mounted (`resize2fs`).
+
+## Approach
+
+1. Let the guest ask for the size again: a write to a file in
+   `/sys/block/ubda/`, or the `config` command of the console with the same file.
+   Only a larger size counts: `set_capacity_and_notify()`.
+2. The map of the changed parts (patch 0049) must get the new size too.
+3. `podos-vm-alive.service` of the image asks each 10 s and calls `vm-seed grow`.
+
+## Prove
+
+```sh
 truncate -s +1G disk    # on the host, with a writer in the guest
 # in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
 ```
@@ -8122,50 +8174,5 @@ write to `rw/` of the seed (`vm/SEED.md`).
 ## Prove
 
 ```sh
-images/build.sh web arm64 && images/build.sh web amd64
-```
-
-# T-108: The golden snapshot and the system checks of the image web in each release
-
-**Source:** T-107
-**Category:** feature
-**Milestone:** M3
-**Priority:** P1
-**Effort:** M
-**Status:** partial
-
-## Problem
-
-A cold boot takes seconds, and a copy of a running machine starts in less. But
-two copies must not share the machine id, the boot id, the SSH host keys or a
-random state. And only a test on a booted machine shows that systemd works as
-on other hosts.
-
-## Premise
-
-Measured on 2026-12-23, one CPU, 512 MiB, x86_64 host: from the golden
-snapshot to a ready machine 1.9 s in Node; a first boot to `running` takes
-4.2 s. 12 of 13 checks passed in Node and in Chromium. The check of cgroups has
-one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
-
-## Approach
-
-1. `images/web/golden.mjs` makes the snapshot; `/usr/lib/podos/guest`
-   gives each copy its identity. Its operations have hooks, a time limit and a
-   result that the host reads.
-2. `images/web/system/`: checks in three parts (general, systemd, debian), in
-   Node and in Chromium. The general part knows no systemd, for other systems.
-   Check 14 upgrades an old machine that its user has changed.
-3. `web-set.json` describes the kernel variants, the image and the golden
-   snapshots, so that bunix has none of these facts in its code.
-4. `web.yml` runs both on the artifacts of a run, and `release.yml` calls it.
-5. Run `web.yml` on the first runs of `kernels.yml` and `images.yml` with
-   T-105 and T-107.
-
-## Prove
-
-```sh
-gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
-
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
 ```
