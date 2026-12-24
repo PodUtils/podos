@@ -45,8 +45,10 @@ before a build, or from the release `KEPT_TAG` for an old commit. Without them t
 come from the mirror, which drops a version some days after the next one comes. The
 workflow also has a cache of the files of its last good build.
 
-A new pin: run `arch/lock.py` or `alpine/lock.sh` with an empty cache, build, and run the
-checks. `fetch` takes a file from `$PODOS_DL` before it asks the mirror. The new image is for new machines. A machine keeps its
+A new pin: `relock.sh arch OUT` or `relock.sh alpine OUT` writes the locks of today and the
+tar of their files. Then build, and run the checks. `locks.yml` does it on GitHub: its
+artifact has a patch for the locks. `fetch` takes a file from `$PODOS_DL` before it asks
+the mirror. The new image is for new machines. A machine keeps its
 image, and updates with its own package manager (`pacman -Syu` for Arch, which does
 not support the update of a part).
 

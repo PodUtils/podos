@@ -1,0 +1,33 @@
+# New pins for the systems whose mirrors drop old versions (images/systems/relock.sh):
+# a patch for the locks, and the package files.
+name: locks
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/bunix-ingest-2]
+    paths: [images/systems/relock.sh]
+permissions:
+  contents: read
+jobs:
+  locks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [arch, alpine]
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          set -eu
+          PODOS_WORK="$RUNNER_TEMP/images" images/systems/relock.sh "$SYSTEM" out
+          git diff >"out/$SYSTEM-locks.patch"
+          git diff --stat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: locks-${{ matrix.system }}
+          path: out
+          if-no-files-found: error
+          compression-level: 0
