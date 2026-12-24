@@ -1,0 +1,8 @@
+[Unit]
+Description=The way into the machine: SSH, the tailnet, the sessions, the state for the host
+# These programs need little and must have it at once. Beside the containers in
+# system.slice and the programs of the users in user.slice, which have 100 each,
+# this slice has 1000 (vm/boot/latency.sh).
+
+[Slice]
+CPUWeight=1000

@@ -10,6 +10,8 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   tcp      a connection to the gateway reaches a listener of this host (no
            --fence, with the map of the gateway), and its data comes back
   refused  a closed port gives a reset that acknowledges the SYN (seq + 1)
+  resend   data, a FIN, and data with a FIN, that the guest sends again because
+           the ACK got lost, get an ACK again, and the host gets the data one time
   forward  a port of the host (-t) reaches the guest
   fence    with --fence a SYN to a private address and to the metadata
            address gives a reset, and the listener gets no connection
@@ -20,20 +22,22 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
            refuses filters and close_range() it runs with a warning, and only
            with --no-namespaces
 No case needs the network of the host, a namespace or root.
+VM_KEEP=1 keeps the work directory.
 Exit codes: 0 every case passes, 1 a case fails, 64 usage.
 """
 
 import ctypes
 import os
 import platform
-import shutil
 import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from workdir import workdir  # noqa: E402
 
 GUEST, GW = "192.168.127.2", "192.168.127.1"
 MAC = bytes.fromhex("5a94efe40cee")
@@ -132,6 +136,26 @@ def listener():
     return s.getsockname()[1], got
 
 
+def silent():
+    """A listener that takes data and sends nothing back, also no FIN. A list of
+    what each connection brought."""
+    s = socket.create_server(("127.0.0.1", 0))
+    got, held = [], []
+
+    def take(c, data):
+        while b := c.recv(100):
+            data.extend(b)
+
+    def run():
+        while True:
+            c, _ = s.accept()
+            held.append(c)
+            got.append(bytearray())
+            threading.Thread(target=take, args=(c, got[-1]), daemon=True).start()
+    threading.Thread(target=run, daemon=True).start()
+    return s.getsockname()[1], got
+
+
 def refuse():
     """In the child: from now on the kernel refuses seccomp filters and close_range() with EPERM."""
     prctl, close_range = {"x86_64": (157, 436), "aarch64": (167, 436)}[platform.machine()]
@@ -181,7 +205,12 @@ def main(argv):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 64
     passt = os.path.abspath(argv[1])
-    d = tempfile.mkdtemp(prefix="passt-check-")
+    with workdir("passt-check-") as d:
+        check(passt, d)
+    return 0
+
+
+def check(passt, d):
     if os.geteuid() == 0:  # passt drops root to nobody
         os.chmod(d, 0o777)
     p = None
@@ -210,6 +239,47 @@ def main(argv):
         g.send(GW, 4002, closed, SYN, 5000)
         fl, _, ack, _, _ = g.recv(4002)
         need(fl & RST and ack == 5001, f"refused: a reset that acknowledges the SYN (flags {fl:#x}, ack {ack})")
+
+        quiet, taken = silent()
+
+        def acked(sport, want, sec=3):
+            """Does an ACK with this number come within this time?"""
+            g.s.settimeout(sec)
+            try:
+                while g.recv(sport)[2] != want:
+                    pass
+            except TimeoutError:
+                return False
+            finally:
+                g.s.settimeout(5)
+            return True
+
+        def twice(sport, flags, seq, data, want, what):
+            """The same segment two times: each one gets its ACK."""
+            g.send(GW, sport, quiet, flags, seq, peer, data)
+            need(acked(sport, want), f"resend: {what} gets an ACK")
+            while acked(sport, want, 0.5):  # none is left on the way
+                pass
+            g.send(GW, sport, quiet, flags, seq, peer, data)
+            need(acked(sport, want), f"resend: {what}, sent again, gets an ACK again")
+
+        def brought(k, data):
+            """The listener is a thread: wait for it."""
+            end = time.time() + 3
+            while (len(taken) <= k or len(taken[k]) < len(data)) and time.time() < end:
+                time.sleep(0.01)
+            return bytes(taken[k]) == data
+
+        g.send(GW, 4004, quiet, SYN, 2000)
+        peer = g.recv(4004)[1] + 1
+        twice(4004, ACK | PSH, 2001, b"one ", 2005, "data")
+        g.send(GW, 4004, quiet, ACK | PSH, 2001, peer, b"one two")
+        need(acked(4004, 2008) and brought(0, b"one two"), "resend: old and new data in one segment: the host gets each byte one time")
+        twice(4004, FIN | ACK, 2008, b"", 2009, "a FIN")
+        g.send(GW, 4005, quiet, SYN, 3000)
+        peer = g.recv(4005)[1] + 1
+        twice(4005, FIN | ACK | PSH, 3001, b"end", 3005, "data with a FIN")
+        need(brought(1, b"end"), "resend: data with a FIN: the host gets it one time")
 
         c = socket.socket()
         c.setblocking(False)
@@ -260,8 +330,6 @@ def main(argv):
     finally:
         if p and p.poll() is None:
             p.terminate()
-        shutil.rmtree(d, ignore_errors=True)
-    return 0
 
 
 if __name__ == "__main__":
