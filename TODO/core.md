@@ -8373,6 +8373,43 @@ old boot check loaded no BPF program that the JIT compiles.
 gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
 ```
 
+# T-118: pvm-guest: a BPF program with a per-CPU map panics the guest
+
+**Source:** The nested PVM check with a new test of the BPF JIT, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A JITed BPF program that uses a per-CPU map or `bpf_get_smp_processor_id()`
+panics `pvm-guest` under PVM: `BUG: unable to handle page fault for address
+fffff0003ed15030`, `RIP: bpf_prog_...+0x49`, `Fatal exception in interrupt`
+(run 51545992232, on AMD EPYC 7763 and 9V74 and on Intel Xeon 6975P-C). The
+kernel of that run is `pvm-guest` of Linux 7.4 without patch `0030`. The
+released `pvm-guest` kernels of 7.3.6 have no such fix: not measured.
+
+## Premise
+
+`pvm-guest` is a PIE kernel, and under PVM it runs outside of the upper 2 GiB.
+The JIT cuts the address of the per-CPU offset to 32 bits. `pvm-guest` under
+TCG or KVM does not move, so its own boot check passes.
+
+## Approach
+
+1. Done: `0030` and `0031` of `kernels/linux/patches/pvm-74/`, ported from
+   `virt-pvm/linux` (`7ee5bb619948`, `3d085a93f5eb`). The check `features` of
+   the boot check runs a program with a per-CPU array.
+2. A release with the fix.
+
+## Prove
+
+```sh
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
+```
+
 # T-140: A discard sends the same free area again for each deleted file
 
 **Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24

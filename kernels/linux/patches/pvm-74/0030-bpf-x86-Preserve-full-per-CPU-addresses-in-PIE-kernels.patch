@@ -1,0 +1,99 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] bpf, x86: Preserve full per-CPU addresses in PIE kernels
+
+virt-pvm/linux commit 7ee5bb619948 (branch pvm-612). Ported to 7.4 by podos:
+the inlined bpf_get_smp_processor_id() is in kernel/bpf/fixups.c, and
+emit_priv_frame_ptr() has the same fault.
+
+The PIE kernel and per-CPU offsets can reside outside signed 32-bit
+address range. Emit a full-width immediate when loading the per-CPU
+offset in the JIT and when inlining the CPU-number helper.
+Retain the compact encodings when the address fits.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/net/bpf_jit_comp.c b/arch/x86/net/bpf_jit_comp.c
+--- a/arch/x86/net/bpf_jit_comp.c
++++ b/arch/x86/net/bpf_jit_comp.c
+@@ -2250,6 +2250,30 @@ static bool emit_div_const(u8 **pprog, const struct bpf_insn *insn, u32 dst_reg)
+ 	return true;
+ }
+ 
++#ifdef CONFIG_SMP
++/* A PIE kernel can be outside of the signed 32-bit range: r11 holds the address. */
++static void emit_percpu_offset(u8 **pprog, u32 dst_reg)
++{
++	u8 *prog = *pprog;
++	unsigned long off = (unsigned long)&this_cpu_off;
++
++	if (is_simm32(off)) {
++		/* add <dst>, gs:[<off>] */
++		EMIT2(0x65, add_2mod(0x48, 0, dst_reg));
++		EMIT3(0x03, add_2reg(0x04, 0, dst_reg), 0x25);
++		EMIT(off, 4);
++	} else {
++		emit_mov_imm64(&prog, AUX_REG, upper_32_bits(off),
++			       lower_32_bits(off));
++		/* add <dst>, gs:[r11] */
++		EMIT2(0x65, add_2mod(0x48, AUX_REG, dst_reg));
++		EMIT2(0x03, add_2reg(0x00, AUX_REG, dst_reg));
++	}
++
++	*pprog = prog;
++}
++#endif
++
+ static void emit_priv_frame_ptr(u8 **pprog, void __percpu *priv_frame_ptr)
+ {
+ 	u8 *prog = *pprog;
+@@ -2260,9 +2284,7 @@ static void emit_priv_frame_ptr(u8 **pprog, void __percpu *priv_frame_ptr)
+ 
+ #ifdef CONFIG_SMP
+ 	/* add <r9>, gs:[<off>] */
+-	EMIT2(0x65, 0x4c);
+-	EMIT3(0x03, 0x0c, 0x25);
+-	EMIT((u32)(unsigned long)&this_cpu_off, 4);
++	emit_percpu_offset(&prog, X86_REG_R9);
+ #endif
+ 
+ 	*pprog = prog;
+@@ -2762,9 +2784,7 @@ static int do_jit(struct bpf_verifier_env *env, struct bpf_prog *bpf_prog, int *
+ 				EMIT_mov(dst_reg, src_reg);
+ #ifdef CONFIG_SMP
+ 				/* add <dst>, gs:[<off>] */
+-				EMIT2(0x65, add_2mod(0x48, 0, dst_reg));
+-				EMIT3(0x03, add_2reg(0x04, 0, dst_reg), 0x25);
+-				EMIT((u32)(unsigned long)&this_cpu_off, 4);
++				emit_percpu_offset(&prog, dst_reg);
+ #endif
+ 				break;
+ 			}
+diff --git a/kernel/bpf/fixups.c b/kernel/bpf/fixups.c
+--- a/kernel/bpf/fixups.c
++++ b/kernel/bpf/fixups.c
+@@ -2531,10 +2531,21 @@ patch_map_ops_generic:
+ 			 */
+ #ifdef CONFIG_SMP
+ 			prog->jit_required = true;
+-			insn_buf[0] = BPF_MOV64_IMM(BPF_REG_0, (u32)(unsigned long)&cpu_number);
+-			insn_buf[1] = BPF_MOV64_PERCPU_REG(BPF_REG_0, BPF_REG_0);
+-			insn_buf[2] = BPF_LDX_MEM(BPF_W, BPF_REG_0, BPF_REG_0, 0);
+-			cnt = 3;
++			unsigned long addr = (unsigned long)&cpu_number;
++
++			if ((unsigned long)(s32)addr == addr) {
++				insn_buf[0] = BPF_MOV64_IMM(BPF_REG_0, (s32)addr);
++				cnt = 1;
++			} else {
++				struct bpf_insn addr_insns[] = {
++					BPF_LD_IMM64(BPF_REG_0, addr),
++				};
++
++				memcpy(insn_buf, addr_insns, sizeof(addr_insns));
++				cnt = ARRAY_SIZE(addr_insns);
++			}
++			insn_buf[cnt++] = BPF_MOV64_PERCPU_REG(BPF_REG_0, BPF_REG_0);
++			insn_buf[cnt++] = BPF_LDX_MEM(BPF_W, BPF_REG_0, BPF_REG_0, 0);
+ #else
+ 			insn_buf[0] = BPF_ALU32_REG(BPF_XOR, BPF_REG_0, BPF_REG_0);
+ 			cnt = 1;
