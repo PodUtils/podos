@@ -16,20 +16,20 @@ mark for "read or write is not known" does not reach the signal frame of the
 guest. Nothing changes on a host that fills the fields.
 ---
  arch/um/kernel/trap-mmu.c                |  8 ++++++++
- arch/um/kernel/trap.c                    |  4 ++++
+ arch/um/kernel/trap.c                    |  6 ++++++
  arch/um/os-Linux/signal.c                |  2 ++
  arch/um/os-Linux/skas/process.c          |  3 +++
  arch/x86/um/shared/sysdep/faultinfo_64.h |  6 ++++++
  arch/x86/um/shared/sysdep/mcontext.h     | 21 +++++++++++++++++++++
  arch/x86/um/signal.c                     |  3 +++
  arch/x86/um/stub_segv.c                  |  2 ++
- 8 files changed, 49 insertions(+)
+ 8 files changed, 51 insertions(+)
 
 diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
-index b419f28..fce22fb 100644
+index 693ab60..522d865 100644
 --- a/arch/um/kernel/trap-mmu.c
 +++ b/arch/um/kernel/trap-mmu.c
-@@ -182,6 +182,14 @@ retry:
+@@ -185,6 +185,14 @@ retry:
  	if (!vma)
  		goto out_nosemaphore;
  
@@ -45,10 +45,10 @@ index b419f28..fce22fb 100644
  	if (is_write) {
  		if (!(vma->vm_flags & VM_WRITE))
 diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
-index a4f1a20..a617368 100644
+index ce02f30..4a5ca39 100644
 --- a/arch/um/kernel/trap.c
 +++ b/arch/um/kernel/trap.c
-@@ -91,7 +91,11 @@ unsigned long segv(struct faultinfo fi, unsigned long ip, int is_user,
+@@ -99,9 +99,15 @@ unsigned long segv(struct faultinfo fi, unsigned long ip, int is_user,
  {
  	int si_code;
  	int err;
@@ -59,7 +59,11 @@ index a4f1a20..a617368 100644
 +#endif
  	unsigned long address = FAULT_ADDRESS(fi);
  
- 	if (!is_user && regs)
++	if (!is_user && is_write < 0)
++		is_write = 0;	/* a write faults again, then with SEGV_ACCERR */
+ 	/* Not each host gives the fetch bit: a fault at ip itself is one too */
+ 	if (is_user && !is_write && (FAULT_EXEC(fi) || address == ip))
+ 		is_write = UM_FAULT_EXEC;
 diff --git a/arch/um/os-Linux/signal.c b/arch/um/os-Linux/signal.c
 index 0b0fdc5..281181f 100644
 --- a/arch/um/os-Linux/signal.c
@@ -88,13 +92,13 @@ index 03ef0a5..84b010c 100644
  		} else {
  			int pid = mm_id->pid;
 diff --git a/arch/x86/um/shared/sysdep/faultinfo_64.h b/arch/x86/um/shared/sysdep/faultinfo_64.h
-index 61e4ca1..379e758 100644
+index 00869c6..4723cec 100644
 --- a/arch/x86/um/shared/sysdep/faultinfo_64.h
 +++ b/arch/x86/um/shared/sysdep/faultinfo_64.h
-@@ -22,6 +22,12 @@ struct faultinfo {
- };
+@@ -23,6 +23,12 @@ struct faultinfo {
  
  #define FAULT_WRITE(fi) ((fi).error_code & 2)
+ #define FAULT_EXEC(fi) ((fi).error_code & 16)
 +/*
 + * Not of the CPU: the host did not say whether the access was a read or a
 + * write (faultinfo_complete()).

@@ -17,6 +17,13 @@ at another address in each stub.
 gVisor does not rewrite the calls of a program that sets its GS base. So the stub
 sets it to 0 in its first call, and no call of the stub code has the form that
 gVisor looks for.
+
+This depends on gVisor, read in release-20261221.0:
+pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go (PatchSyscall(): "Check if
+syscall patching is disabled"; trapTableAddrRange; Sealed) and
+pkg/sentry/syscalls/linux/sys_tls_amd64.go (ARCH_SET_GS: UserModifiedGS()). The
+seal came with gVisor commit c89b5d137. The gvisor job of kernels.yml runs a
+pinned runsc, and the newest one, to see a change early.
 ---
  arch/um/kernel/skas/stub_exe.c      | 12 ++++++++++++
  arch/x86/um/shared/sysdep/stub_64.h |  7 ++++++-

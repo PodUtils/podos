@@ -31,10 +31,10 @@ which stub it runs. ptrace mode stays as it was.
  11 files changed, 97 insertions(+), 12 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 4d23b09..02237dd 100644
+index 82134bc..d3102f7 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -203,6 +203,7 @@ extern void __noreturn os_exit(bool reboot);
+@@ -204,6 +204,7 @@ extern unsigned long os_top_address(unsigned long top, unsigned long size);
  /* process.c */
  pid_t os_reap_child(void);
  extern void os_alarm_process(int pid);

@@ -1632,7 +1632,7 @@ index 7c7e9c6..9b70bd4 100644
  # cannot be done for this code since we embed/move the stub
  CFLAGS_stub.o += $(call cc-option, -ftrivial-auto-var-init=uninitialized)
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 85bf21f..efbafec 100644
+index d80facb..1242fb2 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -204,6 +204,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
@@ -2048,7 +2048,7 @@ index 43982aa..491657e 100644
  {
  	this_cpu_write(um_running_stub, NULL);
 diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
-index fce22fb..ee0523d 100644
+index 522d865..f51fa41 100644
 --- a/arch/um/kernel/trap-mmu.c
 +++ b/arch/um/kernel/trap-mmu.c
 @@ -16,6 +16,7 @@
@@ -2165,7 +2165,7 @@ index 0a75397..131782b 100644
  	int phys_fd, unsigned long long offset)
  {
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 65aefa7..6ea7824 100644
+index 18a4d96..1728b6c 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -37,6 +37,7 @@
@@ -2192,15 +2192,15 @@ index 65aefa7..6ea7824 100644
  		proc_data->spin = uml_spin;
  		proc_data->kern_sleeping = 0;
  		proc_data->child_sleeping = 0;
-@@ -998,6 +1001,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
- 	ss->ss_size = STUB_DATA_PAGES * UM_KERN_PAGE_SIZE;
+@@ -1014,6 +1017,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
+ 		memset(ss + 1, 0xff, sizeof(unsigned long));
  	d->futex = FUTEX_IN_CHILD;
  	d->seccomp_physmem = 1;
 +	d->hostdev = uml_hostdev;
  	d->spin = uml_spin;
  	/* It has the segment bases of the thread that made it: set both at its first run */
  	d->arch_data.fs_base = ~0UL;
-@@ -1066,7 +1070,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1082,7 +1086,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	}
  	mm_id->syscall_data_len = 0;
  	mm_id->syscall_fd_num = 0;

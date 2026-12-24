@@ -12,6 +12,10 @@
 //                        limit of the host, each page keeps its value
 //   scatterm N PAGES T   scatter PAGES T in N processes, one after the other: a
 //                        program gets its threads at the mapping limit
+//   newthread N          N programs, each gives pages back at the moment when a
+//                        second thread starts to compute: with
+//                        uml_threads_test= the host then refuses the change of
+//                        the mappings, and a page that went back must read 0
 //   preempt S            two busy programs on CPU 0, one of them with two
 //                        threads: each goes on, and init wakes up
 //   forklimit N          forks until the host refuses, N rounds, then a fork
@@ -197,6 +201,65 @@ static int scatterm(int procs, long pages, int n)
 	printf("podos-boot: scatterm: %d processes with %d threads, %ld pages each: %d with a wrong page or a fault\n",
 	       procs, n, pages, bad);
 	return bad != 0;
+}
+
+// ---- newthread ------------------------------------------------------------
+
+static void *t_late(void *arg)
+{
+	volatile unsigned long x = 1;
+
+	usleep(*(int *)arg);
+	while (!atomic_load(&go))
+		x = x * 3 + 1;
+	return NULL;
+}
+
+// Pages that are written, given back and read, for 60 ms. In this time a
+// second thread takes the one host thread of the program.
+static int newthread_one(int i)
+{
+	int wait = 5000 + i % 16 * 500, wrong = 0;
+	long long end = now_us() + 60000;
+	pthread_t t;
+	long *p = mmap(NULL, 64 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (p == MAP_FAILED || madvise(p, 64 * PG, MADV_NOHUGEPAGE))
+		return 2;
+	atomic_store(&go, 0);
+	if (pthread_create(&t, NULL, t_late, &wait))
+		return 2;
+	while (now_us() < end) {
+		for (int k = 0; k < 64; k += 3)
+			p[k * PG / 8] = 0x5a5a;
+		madvise(p, 64 * PG, MADV_DONTNEED);
+		for (int k = 0; k < 64; k += 3)
+			wrong += p[k * PG / 8] != 0;
+	}
+	atomic_store(&go, 1);
+	pthread_join(t, NULL);
+	return wrong != 0;
+}
+
+static int newthread(int n)
+{
+	int wrong = 0, ended = 0, st;
+
+	for (int i = 0; i < n; i++) {
+		pid_t p;
+
+		fflush(stdout);
+		p = fork();
+		if (p == 0)
+			_exit(newthread_one(i));
+		if (p < 0 || waitpid(p, &st, 0) != p)
+			return 1;
+		wrong += WIFEXITED(st) && WEXITSTATUS(st);
+		ended += WIFSIGNALED(st);
+	}
+	printf("podos-boot: newthread: %d programs: %d read a page that had gone back, %d ended by a signal\n", n, wrong,
+	       ended);
+	return wrong != 0;
 }
 
 // ---- preempt --------------------------------------------------------------
@@ -418,6 +481,8 @@ int umlthreads_check(const char *line)
 		return scatterm(c, a, b);
 	if (sscanf(line, "scatter %ld %d", &a, &b) == 2)
 		return scatter(a, b);
+	if (sscanf(line, "newthread %d", &b) == 1)
+		return newthread(b);
 	if (sscanf(line, "preempt %d", &b) == 1)
 		return preempt(b);
 	if (sscanf(line, "forklimit %d", &b) == 1)

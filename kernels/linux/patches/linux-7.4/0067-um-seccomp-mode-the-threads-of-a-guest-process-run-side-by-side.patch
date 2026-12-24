@@ -25,25 +25,28 @@ way.
  - A host that refuses a thread is asked again after a second.
  - The filter of the stub allows clone() with the flags of such a thread only,
    and the forms of rt_sigprocmask() and sigaltstack() that it needs.
+
+uml_threads_test= is a test aid for the boot check: the host refuses the queue at
+the moment when a program gets a thread more, or the stub dies then.
 ---
- arch/um/include/asm/mmu.h               |  36 +++++--
+ arch/um/include/asm/mmu.h               |  36 ++++--
  arch/um/include/asm/processor-generic.h |   2 +
  arch/um/include/shared/os.h             |   1 +
  arch/um/include/shared/skas/mm_id.h     |  21 +++-
- arch/um/include/shared/skas/skas.h      |   3 +
- arch/um/include/shared/skas/stub-data.h |  24 ++++-
+ arch/um/include/shared/skas/skas.h      |   5 +
+ arch/um/include/shared/skas/stub-data.h |  24 +++-
  arch/um/kernel/process.c                |   5 +-
- arch/um/kernel/skas/mmu.c               | 176 +++++++++++++++++++++++++++++--
- arch/um/kernel/skas/stub.c              |  18 +++-
+ arch/um/kernel/skas/mmu.c               | 195 ++++++++++++++++++++++++++++++--
+ arch/um/kernel/skas/stub.c              |  18 ++-
  arch/um/kernel/skas/stub_exe.c          |  27 ++++-
- arch/um/kernel/tlb.c                    | 178 +++++++++++++++++++++++++++-----
+ arch/um/kernel/tlb.c                    | 178 ++++++++++++++++++++++++-----
  arch/um/os-Linux/mem.c                  |   4 +-
  arch/um/os-Linux/process.c              |   6 +-
  arch/um/os-Linux/skas/mem.c             |   1 +
- arch/um/os-Linux/skas/process.c         | 143 ++++++++++++++++++++-----
+ arch/um/os-Linux/skas/process.c         | 159 +++++++++++++++++++++-----
  arch/x86/um/shared/sysdep/stub_32.h     |   5 +
  arch/x86/um/shared/sysdep/stub_64.h     |  26 +++++
- 17 files changed, 582 insertions(+), 94 deletions(-)
+ 17 files changed, 619 insertions(+), 94 deletions(-)
 
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
 index a6d7ca3..03b5246 100644
@@ -117,10 +120,10 @@ index 8cd7469..9e3d6aa 100644
  	struct pt_regs regs;
  };
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 02237dd..c7adcef 100644
+index d3102f7..765c08f 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -309,6 +309,7 @@ int unmap(struct mm_id *mm_idp, unsigned long addr, unsigned long len);
+@@ -310,6 +310,7 @@ int unmap(struct mm_id *mm_idp, unsigned long addr, unsigned long len);
  /* skas/process.c */
  extern int is_skas_winch(int pid, int fd, void *data);
  extern int start_userspace(struct mm_id *mm_id);
@@ -169,14 +172,16 @@ index bd25b4c..fd18b44 100644
  void exit_turnstile(struct mm_id *mm_id) __releases(__get_turnstile(mm_id));
  
 diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
-index b653421..14ff4c9 100644
+index b653421..0aae07d 100644
 --- a/arch/um/include/shared/skas/skas.h
 +++ b/arch/um/include/shared/skas/skas.h
-@@ -19,6 +19,9 @@ extern void um_tlb_stub_enter(struct mm_id *mm_id);
+@@ -19,6 +19,11 @@ extern void um_tlb_stub_enter(struct mm_id *mm_id);
  extern void um_tlb_stub_exit(struct mm_id *mm_id);
  extern void um_alarm_stub(void);
  extern int um_work_pending(void);
 +extern int um_more_slots(struct mm_id *mm_id);
++extern int um_test_slot, um_test_kind;
++extern void um_stub_test_refuse(struct mm_id *mm_id);
 +extern void um_stub_evict(struct mm_id *mm_id);
 +extern int um_stub_settle(struct mm_id *mm_id);
  void initial_jmpbuf_lock(void);
@@ -252,7 +257,7 @@ index bb2c219..8ca1b92 100644
  			WRITE_ONCE(sd->sleep_hint, 1);
  	}
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index cc63b96..85bf21f 100644
+index cc63b96..d80facb 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -17,10 +17,15 @@
@@ -302,11 +307,11 @@ index cc63b96..85bf21f 100644
 +	/* One with more threads goes: seldom, and simpler */
 +	if (mm_id_context(id)->nr_stubs > 1)
 +		return false;
-+
-+	return __stub_pool_put(id);
-+}
  
 -	return &ctx->turnstile;
++	return __stub_pool_put(id);
++}
++
 +struct mutex *__get_turnstile(struct mm_id *mm_id)
 +{
 +	return &mm_id_context(mm_id)->turnstile[mm_id->slot];
@@ -336,7 +341,7 @@ index cc63b96..85bf21f 100644
  
  	if (stub_pool_get(new_id, &mm->context.list)) {
  		/* Clean: nothing of the previous MM stays mapped */
-@@ -276,6 +298,130 @@ void destroy_context(struct mm_struct *mm)
+@@ -276,6 +298,149 @@ void destroy_context(struct mm_struct *mm)
  		os_close_file(mmu->id.sock);
  
  	free_pages(mmu->id.stack, ilog2(STUB_DATA_PAGES));
@@ -380,6 +385,8 @@ index cc63b96..85bf21f 100644
 +		ctx->adding = id;
 +	}
 +	um_tlb_stub_enter(&ctx->id);
++	if (unlikely(um_test_kind == 'r' && um_test_slot == n))
++		um_stub_test_refuse(&ctx->id);
 +	/* What slot 0 has queued is made now: from here on nothing stays queued */
 +	err = um_stub_settle(&ctx->id);
 +	if (!err)
@@ -409,6 +416,23 @@ index cc63b96..85bf21f 100644
 +#endif
 +
 +static int um_max_slots = CONFIG_NR_CPUS;
++
++/* A test aid: what goes wrong when slot um_test_slot of a program is added */
++int um_test_slot, um_test_kind;
++
++static int __init uml_threads_test_setup(char *line, int *add)
++{
++	*add = 0;
++	if (line[0] && line[1] == ':' && !kstrtoint(line + 2, 0, &um_test_slot))
++		um_test_kind = line[0];
++	return 0;
++}
++
++__uml_setup("uml_threads_test=", uml_threads_test_setup,
++"uml_threads_test=r:<n> or d:<n>\n"
++"    A test aid. When a program gets its n-th host thread more: r: the host\n"
++"    refuses what is queued for the stub, d: the stub dies.\n\n"
++);
 +
 +static int __init uml_threads_setup(char *line, int *add)
 +{
@@ -467,7 +491,7 @@ index cc63b96..85bf21f 100644
  }
  
  static irqreturn_t mm_sigchld_irq(int irq, void* dev)
-@@ -312,11 +458,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -312,11 +477,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  				/* Marks the MM as dead */
  				mm_context->id.pid = -1;
  
@@ -951,7 +975,7 @@ index 6d668bd..0a75397 100644
  		mm_idp->syscall_data_len = 0;
  	}
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 37e5b36..65aefa7 100644
+index 37e5b36..18a4d96 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -294,6 +294,9 @@ out_kill:
@@ -990,10 +1014,23 @@ index 37e5b36..65aefa7 100644
  			goto out_close;
  		}
  	} else {
-@@ -974,6 +977,49 @@ out_close:
+@@ -974,6 +977,65 @@ out_close:
  	return err;
  }
  
++/* uml_threads_test=r: a call in front of the queue that no stub makes */
++void um_stub_test_refuse(struct mm_id *mm_id)
++{
++	struct stub_data *d = (void *)mm_id->stack;
++
++	syscall_stub_alloc(mm_id);
++	if (mm_id->syscall_data_len <= 0)
++		return;
++	memmove(&d->syscall_data[1], &d->syscall_data[0],
++		(mm_id->syscall_data_len - 1) * sizeof(d->syscall_data[0]));
++	memset(&d->syscall_data[0], 0, sizeof(d->syscall_data[0]));
++}
++
 +/*
 + * One more host thread for the stub of FIRST, whose turnstile is held: slot ID,
 + * with its zeroed data pages, which the stub maps at ID->uaddr. When this
@@ -1013,6 +1050,9 @@ index 37e5b36..65aefa7 100644
 +	ss->ss_sp = (void *)id->uaddr;
 +	ss->ss_flags = 0;
 +	ss->ss_size = STUB_DATA_PAGES * UM_KERN_PAGE_SIZE;
++	/* A trap of a thread that blocks all signals ends the process */
++	if (um_test_kind == 'd' && um_test_slot == id->slot)
++		memset(ss + 1, 0xff, sizeof(unsigned long));
 +	d->futex = FUTEX_IN_CHILD;
 +	d->seccomp_physmem = 1;
 +	d->spin = uml_spin;
@@ -1040,7 +1080,7 @@ index 37e5b36..65aefa7 100644
  /*
   * A stub from the pool: clear what the previous process left in the siginfo
   * and in the mcontext fields that set_stub_state() does not write
-@@ -1001,24 +1047,6 @@ static void stub_clear_reused(struct stub_data *d)
+@@ -1001,24 +1063,6 @@ static void stub_clear_reused(struct stub_data *d)
   */
  __thread int userspace_wait;
  
@@ -1065,7 +1105,7 @@ index 37e5b36..65aefa7 100644
  /*
   * The host refused a mapping of the last batch of stub calls (ENOMEM: the
   * host limit vm.max_map_count, or host memory). Drop the rest of the
-@@ -1041,6 +1069,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1041,6 +1085,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	unmap(mm_id, 0, task_size);
  }
  
@@ -1123,7 +1163,7 @@ index 37e5b36..65aefa7 100644
  void userspace(struct uml_pt_regs *regs)
  {
  	int err, status, op;
-@@ -1052,14 +1131,19 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1052,14 +1147,19 @@ void userspace(struct uml_pt_regs *regs)
  	interrupt_end();
  
  	while (1) {
@@ -1147,7 +1187,7 @@ index 37e5b36..65aefa7 100644
  
  		/*
  		 * When we are in time-travel mode, userspace can theoretically
-@@ -1095,9 +1179,11 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1095,9 +1195,11 @@ void userspace(struct uml_pt_regs *regs)
  			/*
  			 * From here on an interrupt stops the guest code
  			 * (um_alarm_stub()). One that came before has only left
@@ -1160,7 +1200,7 @@ index 37e5b36..65aefa7 100644
  				um_tlb_stub_exit(mm_id);
  				exit_turnstile(mm_id);
  				interrupt_end();
-@@ -1155,6 +1241,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1155,6 +1257,9 @@ void userspace(struct uml_pt_regs *regs)
  			if (proc_data->err == -ENOMEM) {
  				proc_data->err = 0;
  				evict_host_mappings(mm_id);
