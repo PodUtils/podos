@@ -22,6 +22,8 @@ export default {
 			const name = await u.until("getent ahostsv4 deb.debian.org >/dev/null", 20000);
 			names.push(Math.round(performance.now() - from));
 			await u.until("false", 2500);
+			// journald starts again beside the login; on a slow host that is not done yet.
+			await u.until(`test "$(ls /var/log/journal)" = "$(cat /etc/machine-id)"`, 10000);
 			const s = await u.sh(`systemctl is-system-running; systemctl is-active systemd-networkd; ls /var/log/journal | wc -l; test "$(ls /var/log/journal)" = "$(cat /etc/machine-id)" && echo id; cat /sys/class/net/e*/address; ip -4 route | grep -c ^default; journalctl -b -p err --no-pager -q -o cat -t systemd | head -3`);
 			const console_ = (await u.console()).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)|\x1b\[[0-9;?!]*[A-Za-z]/g, "");
 			const noise = console_.split(/\r?\n/).filter((l) => /\[ *(OK|FAILED|DEPEND|TIME|INFO) *\]|systemd|Starting |Stopping /.test(l));

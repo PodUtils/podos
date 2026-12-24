@@ -33,7 +33,6 @@ host (about 35 ms): no group has a boot cost that this test can see.
 | bpf | `BPF_SYSCALL`, `CGROUP_BPF` | +932,044 | +332,465 | -144 |
 | blkcg | `BLK_CGROUP`, `BLK_DEV_THROTTLING` | +47,988 | +15,775 | -28 |
 | **all of the above** | the kernel of the bundle | +1,863,152 | +665,052 | -1,844 |
-| bfq | `IOSCHED_BFQ` with groups: `IOWeight=`, `--blkio-weight`. A disk uses it only when something writes `bfq` to its `queue/scheduler` | +60,743 | +21,707 | not measured |
 | containers and netdev | what netavark, Docker, compose, swarm, kube-proxy and fail2ban ask for; macvlan, ipvlan, vxlan, VLAN, WireGuard | +1,047,517 | +331,890 | -124 |
 
 Measured and left out (`options/`):
@@ -41,6 +40,7 @@ Measured and left out (`options/`):
 | Option | raw bytes | gzip -9 | Why not |
 | --- | ---: | ---: | --- |
 | `BPF_CGDEV_ONLY` | +13,188 | +4,684 | `BPF_SYSCALL` excludes it, see below |
+| `IOSCHED_BFQ` with groups | +60,743 | +21,707 | `IOWeight=` has no effect with it either: two units with the weights 800 and 100 got 604 and 594 parts of the disk in Node, 422 and 442 in Chrome. The host answers each request at once, so none waits |
 | `IO_URING` | +225,950 | +86,285 | each program that uses it has another way; it is a large part of the kernel to expose to a program |
 
 The row `containers and netdev` is the difference of two bundles of CI (runs

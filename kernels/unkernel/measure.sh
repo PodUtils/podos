@@ -12,7 +12,7 @@
 # A group is a "#@ NAME" part of fragments/podos.config, or a file
 # options/NAME.config (options that the bundle leaves out). `base` has no
 # group; `all` has each group of the fragment. A+B builds two groups together
-# (all+iouring). Needs a finished kernels/unkernel/build.sh kernel (or bundle) in
+# (all+bfq). Needs a finished kernels/unkernel/build.sh kernel (or bundle) in
 # PODOS_WORK.
 # `boot` takes the lock file BENCH_LOCK, when it is set, for the timed runs.
 # Exit codes: 0 done, 1 a build or a boot failed, 64 usage.
