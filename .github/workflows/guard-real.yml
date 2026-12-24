@@ -48,11 +48,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [real, table-released, table-new]
+        what: [real, table-released, table-new, fill]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run
         run: |
+          sudo apt-get install -y -q --no-install-recommends cpio >/dev/null
           gh run download "$GITHUB_RUN_ID" -n kernel-new -D "$RUNNER_TEMP/a/new"
           # The series at d928287, without the change of the guard.
           gh run download 51545051043 -n kernel-base -D "$RUNNER_TEMP/a/base" && mkdir "$RUNNER_TEMP/k" && mv "$RUNNER_TEMP"/a/*/* "$RUNNER_TEMP/k/"
@@ -84,6 +85,29 @@ jobs:
               check cgroup new 4 v2highfull
               for r in 1 2 3; do for k in released base new; do check "" $k $r room roomv2; done; done
               ;;
+            fill) # T-098: a full guest whose host stops and continues it
+              curl -fsSL -o "$RUNNER_TEMP/k/v9" https://github.com/PodUtils/podos/releases/download/vm-20261218-b15ffec/uml-inproc-linux
+              echo "6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161  $RUNNER_TEMP/k/v9" | sha256sum -c -
+              chmod 755 "$RUNNER_TEMP"/k/*
+              d="$RUNNER_TEMP/fill" b="$PWD/kernels/linux/boot"; mkdir -p "$d/root"
+              "$RUNNER_TEMP/linux/tools/zig/zig" cc -target x86_64-linux-musl -static -Os -o "$d/root/init" "$b"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,inproc,hostvdso,sigbus,cover,fusemap}.c
+              echo "fill 7" >"$d/root/checks"
+              (cd "$d/root" && printf 'init\nchecks\n' | cpio -o -H newc --quiet -R 0:0) >"$d/i.cpio"
+              one() { # KERNEL ROUND
+                local w="$d/$1-$2" k rc=0
+                mkdir -p "$w/run"; cp "$RUNNER_TEMP/k/$1" "$w/linux"
+                env -i PATH=/usr/bin:/bin HOME="$w" TMPDIR=/dev/shm timeout -k 5 60 "$w/linux" mem=1G ncpus=2 initrd="$d/i.cpio" con0=fd:0,fd:1 con=null \
+                  uml_dir="$w/run" umid=f panic=-1 </dev/null >"$w/log" 2>&1 & k=$!
+                sleep 1
+                while sleep 0.15 && kill -0 $k 2>/dev/null; do pkill -STOP -f "^$w/linux " || true; sleep 0.03; pkill -CONT -f "^$w/linux " || true; done
+                wait $k || rc=$?
+                if [ $rc = 0 ] && grep -aq PODOS-BOOT-OK "$w/log"; then echo "fill $1 $2 ok"; else echo "fill $1 $2 FAIL rc $rc: $(grep -a 'fail:\|Killed process\|not syncing' "$w/log" | head -n 2 | tr '\n' ' ')"; fi
+                rm -f "$w/linux"
+              }
+              set +e
+              for r in $(seq 40); do one v9 $r & one new $r & wait; [ $((r % 2)) = 0 ] || one released $r; done | tee "$d/count"
+              for k in v9 released new; do echo "$k: $(grep -c "^fill $k .*FAIL" "$d/count") of $(grep -c "^fill $k " "$d/count") failed"; done
+              set -e ;;
             table-released) check "" released 1 ;;
             table-new) for r in 1 2; do check "" new $r; done ;;
             esac
