@@ -74,7 +74,7 @@ things depend on the host, so no file of a release can do them.
 | --- | --- | --- |
 | `noreboot` | not needed | the kernel ends at a reboot. Without it, it starts again in place, and `passt` keeps the network (patch `0008`) |
 | `page_reporting.page_reporting_order=4` | no: it has its own guard | free memory goes back to the host in pieces of 64 KiB, not of 2 MiB. After hours of work few pieces of 2 MiB are left |
-| `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
+| `ncpus=N` | not needed: the CPUs that the host gives | the same with `seccomp=on`, at most 8; `uml` has one CPU |
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
 | `hostfs_owner=1000` | files of the host belong to `agent` | the same |
@@ -106,20 +106,19 @@ hosted notebooks (GitHub #76); podos has not measured them again.
 * No core file (`ulimit -c 0`): it is as large as `mem=`.
 * An `oom_score_adj` that ends other programs of the host first or last, as you
   want it. Programs of the guest have a higher one than the kernel.
-* `sysctl.kernel.threads-max=N` when the host limits processes: each thread of
-  the guest can take one thread of the host for each CPU. 4/5 of the limit of
-  the host, divided by `ncpus`, is safe. At the limit the machine stands still
-  (T-099).
+* A limit of processes needs no word: `kernel.threads-max` follows the limit that
+  the host shows. Give `sysctl.kernel.threads-max=N` when the host has one that it
+  does not show.
 * Room on the disk of the host. When it is full, each write of the guest waits.
 
 **The end of a life.** Read the exit code, then `rw/end` of the seed:
 
 | Exit code | `rw/end` | What to do |
 | --- | --- | --- |
-| 10 | `reboot` | start passt and the kernel again (`uml-inproc`) |
-| 0 | `reboot` | the same (`uml-smp` and `uml` with `noreboot`) |
+| 10 | `reboot` | start passt and the kernel again (`uml-inproc`; `uml-smp` and `uml` with `noreboot`) |
 | 0 | `poweroff`, `halt` | stay off |
-| other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time |
+| 14, 15 | none | the host refuses something, or has too little of it: read the line `um: host:`. A new start alone changes nothing |
+| other, such as 11 (a panic) or 137 | none | the machine did not shut down: start it again, later each time |
 
 * Delete `rw/end`, `rw/alive`, `rw/tailnet-ip`, `rw/ssh-host-keys` and
   `rw/problems` before each start.
@@ -133,10 +132,10 @@ hosted notebooks (GitHub #76); podos has not measured them again.
 * A power-off from outside: `systemctl poweroff` through SSH, or SIGTERM to the
   kernel process.
 
-**The host that refuses things.** `uml-inproc` needs memory that is writable and
-executable, a `memfd` that programs run from, one more seccomp filter, syscall
-user dispatch, `sched_setaffinity()` and some hundred processes. `uml-smp` needs
-the same without syscall user dispatch, and `uml` (`seccomp=off`) no seccomp.
+**The host that refuses things.** `KERNEL --check-host` says which of
+`uml-inproc`, `uml-smp` and `uml` can run here, with how many CPUs and processes.
+A kernel that cannot run ends with 14 or 15 and one line that says why
+(`kernels/HOSTS.md`). A launcher needs no tests of its own.
 Do not run a kernel as root of the host.
 
 ## The network program (`vm/passt/`)
