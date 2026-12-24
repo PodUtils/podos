@@ -9411,8 +9411,9 @@ most page tables of each test (`page-tables=`). Points 4 and 5 were not run.
 
 1. Run a guest for six hours with builds, then take 4 GiB outside. Note the speed
    of the giving back and the page tables each minute.
-2. For 2: read the shares of a large program in parts (`/proc/PID/smaps` has no
-   part, `PAGEMAP_SCAN` has), so that a look at the host comes every 10 ms.
+2. For 2: read the shares of a large program in parts, so that a look at the
+   host comes every 10 ms. `/proc/PID/pagemap` can be read in parts, and bit 56
+   says that no other process has the page. Measure its cost first.
 3. For 3: a limit for the page tables. The guard drops the mapping of the memory
    file in programs that sleep, as `um_trim_first()` does for the first process.
 4. For 4 and 5: a small program for each, then a test in `guard-tests.txt`.
