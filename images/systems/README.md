@@ -47,7 +47,7 @@ workflow also has a cache of the files of its last good build.
 
 A new pin: `relock.sh arch OUT` or `relock.sh alpine OUT` writes the locks of today and the
 tar of their files. Then build, and run the checks. `locks.yml` does it on GitHub: its
-artifact has a patch for the locks. `fetch` takes a file from `$PODOS_DL` before it asks
+artifact `locks-SYSTEM` is a patch for the locks, and `packages-SYSTEM` has the tar. `fetch` takes a file from `$PODOS_DL` before it asks
 the mirror. The new image is for new machines. A machine keeps its
 image, and updates with its own package manager (`pacman -Syu` for Arch, which does
 not support the update of a part).

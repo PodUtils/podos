@@ -27,7 +27,7 @@ jobs:
           set -eu
           . images/web/system/env.sh
           web_env "$RUNNER_TEMP/web"
-          bash -c '. kernels/lib.sh; ensure_zig "$RUNNER_TEMP/z"'
+          work="$RUNNER_TEMP/z" bash -c '. kernels/lib.sh; ensure_zig "$RUNNER_TEMP/z"'
           . kernels/unkernel/pin.env
           mkdir up && git -C "$SRC" archive "$UNKERNEL_COMMIT" js | tar -x -C up
           "$RUNNER_TEMP/z/zig/zig" cc -target aarch64-linux-musl -static -O2 -o input kernels/unkernel/smoke/input.c
