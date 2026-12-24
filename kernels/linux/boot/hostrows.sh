@@ -66,7 +66,7 @@ one() {
 	[ "$mode" = ptrace ] || kernel="${HOSTROWS_NCPUS:+ncpus=$HOSTROWS_NCPUS} $kernel"
 	t0="$(date +%s%3N)"
 	# shellcheck disable=SC2086 # $kernel is a list of words.
-	timeout -k 5 "${HOSTROWS_S:-60}" docker run --rm --name "$c" --network none -v "$d/box:/box:ro" -v "$(dirname "$image"):/linux:ro" "${opts[@]}" "$tag" \
+	timeout -k 5 "${HOSTROWS_S:-60}" docker run --rm --name "$c" --network none --ulimit core=0 -v "$d/box:/box:ro" -v "$(dirname "$image"):/linux:ro" "${opts[@]}" "$tag" \
 		/box/hostneeds "$w" "/linux/$(basename "$image")" mem=512M initrd=/box/init.cpio.gz con0=fd:0,fd:1 con=null umid=hosts panic=-1 $kernel \
 		</dev/null >"$log" 2>&1 || rc=$?
 	ms=$(($(date +%s%3N) - t0))
@@ -75,6 +75,8 @@ one() {
 	line="$(grep -a '^um: host: ' "$log" | sed 's/\r$//' || true)"
 	if grep -aq 'HOST-BOOT-OK' "$log" && [ "$rc" = 0 ]; then
 		res=ok
+	elif grep -aq 'HOST-BOOT-OK' "$log" && { [ "$rc" = 10 ] || [ "$rc" = 11 ]; }; then
+		res="end:$rc"
 	elif grep -aq 'Kernel panic' "$log"; then
 		res=panic
 	elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
@@ -88,7 +90,7 @@ one() {
 	*) [ "$res" != "$want" ] || code=pass ;;
 	esac
 	case "$res" in
-	ok) line="$(grep -a '^hosts: \(cpus\|threads-max\|procs\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | tr '\n' ';')" ;;
+	ok | end:*) line="$(grep -a '^hosts: \(cpus\|threads-max\|procs\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | tr '\n' ';')" ;;
 	[0-9]*) ;;
 	*) line="$(grep -a 'panic\|efused\|denied\|not permitted\|rror\|ailed' "$log" | sed 's/\r$//' | sed -n 1p || true)" ;;
 	esac

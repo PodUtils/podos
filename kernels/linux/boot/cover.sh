@@ -24,7 +24,7 @@ pool_watch() {
 	for p in /proc/[0-9]*; do
 		read -r _ c st pp _ <"$p/stat" 2>/dev/null || continue
 		if [ "$c" != "(uml-userspace)" ] || [ "$pp" != "$uml" ]; then continue; fi
-		echo "${p#/proc/} $st $(awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { n++ } END { print n + 0 }' "$p/maps" 2>/dev/null)" >>"$out"
+		echo "${p#/proc/} $st $(awk '$6 ~ /\/((memfd:)?vm_file-|#[0-9]+$)/ { n++ } END { print n + 0 }' "$p/maps" 2>/dev/null)" >>"$out"
 	done
 }
 

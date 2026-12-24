@@ -27,7 +27,7 @@ stub_fds() {
 		sleep 0.1
 	done
 	uml="$(cat "$dir/uml/boot/pid" 2>/dev/null)" || return 0
-	awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { print $6; exit }' "/proc/$uml/maps" >"$dir/umlvm.txt" 2>/dev/null
+	awk '$6 ~ /\/((memfd:)?vm_file-|#[0-9]+$)/ { print $6; exit }' "/proc/$uml/maps" >"$dir/umlvm.txt" 2>/dev/null
 	for i in 1 2 3; do
 		for p in /proc/[0-9]*; do
 			{ read -r _ c _ pp _ <"$p/stat"; } 2>/dev/null || continue
@@ -81,7 +81,7 @@ uml_maps_check() {
 		exit 1
 	fi
 	cur="$(cat "$dir/umlvm.txt")"
-	stale="$(awk -v cur="$cur" '{ for (i = 3; i <= NF; i++) if ($i ~ /\/(vm_file-|#[0-9]+$)/ && $i != cur) print "stub " $2 " maps " $i }' \
+	stale="$(awk -v cur="$cur" '{ for (i = 3; i <= NF; i++) if ($i ~ /\/((memfd:)?vm_file-|#[0-9]+$)/ && $i != cur) print "stub " $2 " maps " $i }' \
 		"$dir/stubmaps.txt" | sort -u)"
 	echo "boot check $target: reboot: $(awk '$1 == 1' "$dir/stubmaps.txt" | wc -l) stubs; memory file ${cur:-none}; stubs of the first boot: ${stale:-none}" | tr '\n' ' '
 	echo

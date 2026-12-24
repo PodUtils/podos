@@ -3,14 +3,16 @@
 #   NAME | DOCKER | WORDS | KERNEL | inproc | seccomp | ptrace | one
 #
 # DOCKER   options of "docker run". A word "host:NAME=VALUE" is a sysctl of the
-#          host (it needs sudo); "alone": no other line runs beside it. The user is 4242:4242 with no capability and
-#          no-new-privileges, unless --user says something else. "-": no option.
+#          host (it needs sudo); "alone": no other line runs beside it. The
+#          user is 4242:4242 with no capability and no-new-privileges, unless
+#          --user says something else. "-": no option
 # WORDS    what hostneeds.c refuses
 # KERNEL   words for the command line of the kernel (hi.*: hosts-init.c)
 # inproc, seccomp, ptrace, one: what must come out for uml-inproc, uml-smp with
 # seccomp=on and with seccomp=off, and uml:
 #   ok           the guest runs its checks and powers off with exit code 0
 #   ok:TEXT      the same, and TEXT is in the console
+#   end:CODE     the guest runs its checks and ends the kernel with CODE
 #   CODE:NEED    the kernel ends within some seconds with this exit code and
 #                one line "um: host: NEED: ..."
 #   -            not tried
@@ -24,6 +26,9 @@ noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | no
 tmpdir         | -e TMPDIR=/dev/shm | none | - | ok | ok | ok | ok
 noreap         | - | noreap | hi.procs=300 | ok | ok | ok | ok
 colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok | ok | ok | ok
+# The exit codes of a guest that does not power off
+reboot         | - | none | noreboot hi.reboot=1 | end:10 | end:10 | end:10 | end:10
+panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11 | end:11
 # Limits of processes and CPUs
 pids-500       | --pids-limit 500 | none | hi.procs=1000 | ok | ok | ok | ok
 pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
