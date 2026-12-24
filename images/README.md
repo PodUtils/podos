@@ -281,7 +281,7 @@ Seed keys of the kernel command line (`/proc/cmdline`):
 
 | Key | Value |
 | --- | --- |
-| `podos.seed=hostfs:PATH` | UML: a directory of the host, mounted with `mount -t hostfs -o ro,hostfs=PATH`. `PATH` is below the `hostfs=DIR` of the kernel command line, and without that word nothing can be mounted |
+| `podos.seed=hostfs:PATH` | UML: a directory of the host, mounted with `mount -t hostfs -o ro,hostfs=PATH`. `PATH` is `/NAME` of a share `hostfs.NAME=DIR` of the kernel command line, or a directory below its `hostfs=DIR` |
 | `podos.seed=9p:TAG` | a 9p share (`trans=virtio`, `version=9p2000.L`, read-only) |
 | `podos.seed=virtiofs:TAG` | a virtiofs share, read-only |
 | `podos.seed=disk:LABEL` | a file system with the label `LABEL`, read-only |
@@ -315,7 +315,7 @@ mkdir -p /srv/seed && cp ~/.ssh/id_ed25519.pub /srv/seed/authorized_keys
 slirp4netns --target-type=bess /srv/net.sock &
 uml-smp-linux seccomp=on ncpus=4 mem=2G umid=box1 ubd0=box1.cow,agent-box-amd64.ext4 \
 	root=/dev/ubda rw vec0:transport=bess,dst=/srv/net.sock,src=/srv/uml.sock \
-	hostfs=/srv/seed podos.seed=hostfs:/ podos.hostname=box1
+	hostfs.seed=/srv/seed podos.seed=hostfs:/seed podos.hostname=box1
 ```
 
 Memory. UML keeps `mem=` in a file. Keep that file on a tmpfs: on a disk

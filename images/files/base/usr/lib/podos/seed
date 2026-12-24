@@ -8,7 +8,7 @@
 #   seed --parse CMDLINE  print what the command line asks for (for tests)
 #
 # Command-line keys (the last one of a key wins):
-#   podos.seed=hostfs:PATH     UML: a directory of the host, below hostfs=
+#   podos.seed=hostfs:PATH     UML: a share of the host (hostfs.NAME=, hostfs=)
 #   podos.seed=9p:TAG          a 9p share (virtio transport)
 #   podos.seed=virtiofs:TAG    a virtiofs share
 #   podos.seed=disk:LABEL      a file system with this label

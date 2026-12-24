@@ -603,23 +603,53 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
 #### hostfs
 
-* `hostfs=DIR`: no mount and no path of the guest leaves `DIR`. The host opens
-  each path below the directory of the mount with `openat2()`, or one name at a
-  time where it has no `openat2()`. There, a mount takes no path with a link.
-  `DIR` itself can be a link.
-* Without `hostfs=` the guest can mount no directory of the host, and the kernel
-  log says so. `hostfs=/` opens all that the user of the kernel can read. The
-  same holds for a root file system on hostfs: `hostfs=DIR root=none
-  rootfstype=hostfs rw init=/init` starts from `DIR`, and `rootflags=/SUB` takes
-  a directory in it.
-* `hostfs=DIR,links`: a link directly in `DIR` can lead a mount to another place
-  of the host. It is for a host that refuses bind mounts. The user of the
-  kernel must not be able to write to `DIR` itself: else the guest makes such a
-  link too. The kernel log warns when he can.
+The host names what the guest can mount. Nothing else can be mounted.
+
+| Kernel command line | In the guest |
+| --- | --- |
+| `hostfs=DIR` | `mount -t hostfs -o hostfs=/SUB none PLACE`: a directory in `DIR`; `hostfs=/` is `DIR` |
+| `hostfs.NAME=DIR` | `-o hostfs=/NAME` or `-o hostfs=/NAME/SUB`. At most 32, `NAME` has letters, digits, `-` and `_`. It wins over a directory `NAME` in `hostfs=DIR` |
+| `hostfs=/` | the whole host, on purpose |
+| none | nothing, and the kernel log says so |
+
+* A guest that runs gets one more by mconsole: `config hostfs.NAME=DIR`.
+  `remove hostfs.NAME` permits no new mount of it. A mount that is there stays.
+* Flags after the directory: `,append` opens all files in append mode.
+  `,special` lets a kernel that runs as root on the host make device nodes and
+  setuid files there. Without it both give `EPERM`: another user of the host
+  could use them.
+* A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
+  init=/init`, and `rootflags=/SUB` for a directory in it.
+* No link leads out of a share. The kernel opens the directory of a share one
+  time and finds each file from there, one name at a time, with `openat2()` where
+  the host has it. The guest follows links itself. The path of a mount has no
+  link and no `..`. A directory that the host moves out of a share is gone for
+  the guest.
+* With more than one share, and by mconsole, `DIR` has no symbolic link in it:
+  give `$(realpath DIR)`. A share can be in another one, and there the guest can
+  make links. A single `hostfs=DIR` can have links in its path.
 * `hostfs_owner=ID` shows each file as owned by this user and group of the
   guest. `chown` there succeeds and changes nothing.
 * The attributes `user.*` of a file are those of the host. The guest does not
   see others, and cannot set them.
+
+What this protects from. The kernel of the guest applies these rules, so they
+hold as long as nobody in the guest has taken over that kernel:
+
+* `uml` (ptrace mode): no program of the guest can reach the memory of the
+  kernel. The kernel has no `/dev/mem`, no `/proc/kcore`, no modules, no kprobes,
+  no debugfs and no kexec, so root has no known way to it but a fault in the
+  kernel. This is the strength of a Linux kernel against its own root, and not
+  that of a VM.
+* `uml-smp` and `uml-inproc`: each program of the guest, not only root, can write
+  to all memory of the guest, and that includes the kernel ("Trust inside a
+  `uml-smp` guest"). Then the rules above are only against mistakes. Such a guest
+  can do on the host what the user of the kernel can do.
+
+So the limit that counts is the user on the host. Run the kernel as a user who
+can read and write only what the guest may have, or in a container that has only
+that. Never put the disk, the kernel, the file of `ubd.dirty=` or a private key
+into a share: a guest that changes them has the host after the next start.
 
 The coverage checks of each UML target (T-071; `boot/cover.c`,
 `boot/cover.sh`): `thpsplit` changes parts of huge pages with

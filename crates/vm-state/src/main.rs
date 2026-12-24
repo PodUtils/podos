@@ -128,9 +128,9 @@ fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<Str
     let file = File::open(disk)?;
     let length = file.metadata()?.len();
     let map = match live {
-        Some(l) => {
-            Map::open(&l.map, &l.program)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
-        }
+        Some(l) => Map::open(&l.map, &l.program)?
+            .ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?
+            .into(),
         None => None::<Map>,
     };
     // The file can be larger than the disk: the guest has not taken the new size yet.
@@ -190,7 +190,8 @@ fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<Str
         };
         // Another start of the guest, or a disk that grew: what was copied is of no
         // one moment.
-        let now = Map::open(&live.map, &live.program)?.ok_or_else(|| io::Error::other("the guest ended during the save"))?;
+        let now =
+            Map::open(&live.map, &live.program)?.ok_or_else(|| io::Error::other("the guest ended during the save"))?;
         if now.nonce != map.nonce || now.size != size {
             return Ok(None);
         }

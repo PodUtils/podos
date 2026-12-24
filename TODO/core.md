@@ -8031,9 +8031,13 @@ of the guest did not reach the host.
 
 ## Approach
 
-Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. `inproc/0108` and
-`gpu/0211` must lose `hostfs_owner=` and the check of `..` in the move to 7.4.
-The launchers that put links into `DIR` need `hostfs=DIR,links`.
+Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. The host names its
+shares (`hostfs=DIR`, `hostfs.NAME=DIR`, mconsole), and nothing else can be
+mounted. Each call finds its file from the directory of the share and follows no
+link. `/dev/mem` and `/proc/kcore` are off: root wrote to the memory of the kernel
+through them. The machine of `vm/` shares its seed, and no longer the directory
+with its disk and its SSH key. `inproc/0108` and `gpu/0211` must lose
+`hostfs_owner=` and the check of `..` in the move to 7.4.
 
 ## Prove
 
@@ -8043,9 +8047,12 @@ kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG n
 
 ## Correction
 
-2026-12-24. Patches `0083` to `0085` pass in the same run. The check also blocks
-`openat2()` with a seccomp filter. Open: `uml-inproc` on 7.4, a run on gVisor,
-and the flag `links` in the launchers.
+2026-12-24. An independent review found the first form of these patches not
+sufficient: `/dev/mem`, a flag `links` that led out, a directory that the host
+moved, device nodes and setuid files of a kernel that is root, and the layout of
+the machine. `boot/hostfs.sh` does each of these attacks, and the kernel before
+the change fails them. Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc
+job of `wip/gpu`).
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
