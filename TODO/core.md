@@ -9153,3 +9153,43 @@ kernels/linux/build.sh uml boot   # segbase: as on a native kernel
 
 2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
 `pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
+
+# T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
+
+**Source:** the work on T-161, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A panic on one CPU of `uml-inproc` stops the other CPUs with an IPI, wherever they
+are, and does not wait for them. A stopped CPU can hold the lock of a stream of the
+C library. `uml_abort()` then calls `fflush(NULL)`, which waits for that lock for
+ever, and only SIGKILL ends the kernel.
+
+## Premise
+
+Read in the code of the 7.4 port, not run: `smp_send_stop()` of
+`arch/um/kernel/smp.c` only sends, `uml_abort()` of `arch/um/os-Linux/util.c` has
+`fflush(NULL)`, and `os_exit()` turns interrupts on, so the IPI reaches a CPU in its
+write to stderr. `uml-smp` had the same three, and stood still by them (T-161). Its
+trigger is not here: `uml-inproc` has no stubs that the CPU that exits can kill
+under a running init. Another panic at that time is enough.
+
+## Approach
+
+1. Take these parts of `linux-7.4/0120`: `smp_send_stop()` waits until the other
+   CPUs stand, the exit keeps interrupts off, and `uml_abort()` does not wait for a
+   lock. Look if a CPU that stands can hold a lock that `um_go_home()` or an exit
+   call wants.
+2. Run `boot/slowerr.py` in `check-inproc.sh`, with a guest that panics (sysrq `c`)
+   on one CPU while another one powers off.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
+```
