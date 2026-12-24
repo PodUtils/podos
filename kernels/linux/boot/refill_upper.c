@@ -16,10 +16,10 @@
 // "low": thread A loops over MADV_DONTNEED of a large range. Thread B maps a
 // page at 0x10000, writes it, unmaps it and reads it. The VMA of that page is
 // the lowest mapping and is gone when tlb_finish_mmu() sees the open batch of
-// A and makes a full flush. Without 0102, flush_tlb_mm() marks only the range
-// of the surviving VMAs, so the host mapping at 0x10000 stays and the read
-// returns the old contents instead of SIGSEGV. With 0102 the read gets
-// SIGSEGV.
+// A and makes a full flush. 0102 makes flush_tlb_mm() mark all user addresses.
+// With the current configuration, tlb_end_vma() marks the range of the
+// removed VMA before tlb_finish_mmu(), so this part also passes without 0102.
+// It stays as a guard against a full flush that misses a detached address.
 //
 // The check runs S seconds. A stale page is a failure. The check prints one
 // result line for each part and, on a failure, a line with the reason.
