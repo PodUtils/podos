@@ -32,7 +32,7 @@ if [ ! -x "$runsc" ]; then
 fi
 if [ "$files" = / ]; then
 	rc=0
-	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --cwd "$PWD" -- "$@" </dev/null || rc=$?
+	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups "do" --cwd "$PWD" -- "$@" </dev/null || rc=$?
 	exit "$rc"
 fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
