@@ -33,7 +33,11 @@ export default {
 		t.ok("IOWriteBandwidthMax=4M: 16 MiB take 3 to 6 s", Number(io.out) > 3000 && Number(io.out) < 6000, `${io.out} ms ${io.err}`);
 		const acct = await m.sh(`systemd-run -q --wait --unit=t6-acct -p IOAccounting=yes -p RemainAfterExit=no sh -c 'dd if=/dev/zero of=/data/t6-acct bs=1M count=8 oflag=direct 2>/dev/null; grep -o "wbytes=[0-9]*" /sys/fs/cgroup/system.slice/t6-acct.service/io.stat >/run/t6-acct'; cat /run/t6-acct; rm -f /data/t6-acct`);
 		t.ok("IOAccounting=: io.stat counts the 8 MiB", acct.out.split("\n").some((l) => Number(l.split("=")[1]) >= 8388608), acct.out + acct.err);
-		t.limit("IOWeight=", (await m.sh("d=$(basename $(readlink -f /dev/disk/by-role/changes)); grep -q bfq /sys/block/$d/queue/scheduler && echo bfq >/sys/block/$d/queue/scheduler")).ok,
-			"the kernel has no I/O scheduler with weights (kernels/unkernel/OPTIONS.md)");
+		// A weight counts only while requests wait for the disk. Tried with the scheduler BFQ: 800 against 100 gave
+		// 604 to 594 in Node and 422 to 442 in Chrome, because the host answers each request at once.
+		const heavy = await m.sh(`for w in 100 800; do : >/run/t6-w$w; systemd-run -q --unit=t6-w$w -p IOWeight=$w sh -c "while :; do dd if=/dev/zero of=/data/t6-w$w bs=64k count=32 oflag=direct conv=notrunc 2>/dev/null; echo x >>/run/t6-w$w; done"; done
+			sleep 8; systemctl stop t6-w100 t6-w800; wc -l </run/t6-w800; wc -l </run/t6-w100; rm -f /data/t6-w*`, { timeout: 60000 });
+		const [most, least] = heavy.out.split("\n").map(Number);
+		t.limit("IOWeight=", least > 0 && most > 2 * least, `800 gets ${most} and 100 gets ${least}: no request waits for the disk (kernels/unkernel/OPTIONS.md)`);
 	},
 };
