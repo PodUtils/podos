@@ -32,11 +32,11 @@ jobs:
       - if: matrix.kernel == 'old'
         run: |
           git fetch -q --depth 1 origin 9565b7cef584df95e7267d0a5fdbb87381b4b72f
-          git checkout -q FETCH_HEAD -- kernels/linux/patches/linux-7.4/inproc
+          git checkout -q FETCH_HEAD -- 'kernels/linux/patches/linux-7.4/inproc/0115*'
       - name: Build
         run: |
-          for s in source config kernel dist; do kernels/linux/build.sh uml-inproc $s; done
-          mkdir k && cp "$PODOS_WORK/out/uml-inproc/linux" "k/${{ matrix.kernel }}"
+          for s in source config kernel; do kernels/linux/build.sh uml-inproc $s; done
+          mkdir k && "$PODOS_WORK/tools/llvm/bin/llvm-objcopy" --strip-debug "$PODOS_WORK/build/uml-inproc/linux" "k/${{ matrix.kernel }}"
         env:
           JOBS: "4"
           PODOS_WORK: ${{ runner.temp }}/linux
