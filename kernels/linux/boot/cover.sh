@@ -66,7 +66,7 @@ smp4_boot() {
 	local d="$dir/smp4" rc w s
 	rm -rf "$d" && mkdir -p "$d/uml" "$d/tmp"
 	cp -a "$dir/root" "$d/root"
-	printf '%s\n' "thpsplit" "tlbsmp ${UML_TLBSMP_S:-10}" "threads 10 8" "threads 5 24" >"$d/root/checks"
+	printf '%s\n' "thpsplit" "tlbsmp ${UML_TLBSMP_S:-10}" "threads 10 8" "threads 5 24" "threadtrace 5" "threadexec 5" >"$d/root/checks"
 	# The threads of one program run side by side (patch 0067). A host with
 	# fewer than 4 CPUs cannot show it.
 	[ "$(nproc)" -lt 4 ] || echo "sidebyside 4 ${UML_SIDE:-20}" >>"$d/root/checks"
@@ -88,5 +88,5 @@ smp4_boot() {
 		exit 1
 	fi
 	pool_check "$d/console.log" "$d/pool.txt" seccomp
-	echo "boot check $target: ncpus=4: pass in $(($(date +%s) - s)) s (thpsplit, tlbsmp, threads, sidebyside, forkburst)"
+	echo "boot check $target: ncpus=4: pass in $(($(date +%s) - s)) s (thpsplit, tlbsmp, threads, threadtrace, threadexec, sidebyside, forkburst)"
 }

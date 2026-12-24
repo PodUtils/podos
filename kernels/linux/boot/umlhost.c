@@ -34,6 +34,7 @@
 
 int umlhost_check(const char *line);
 int benchthreads_check(const char *line);	// benchthreads.c
+int umltrace_check(const char *line);	// umltrace.c
 
 #define FAIL(...) do { \
 	printf("podos-boot: hostdev: "); \
@@ -212,5 +213,6 @@ int umlhost_check(const char *line)
 	}
 	if (sscanf(line, "hostfree %d %63s %255s %d", &a, dev, dir, &b) == 4)
 		return hostfree(a, dev, dir, b);
-	return benchthreads_check(line);
+	a = umltrace_check(line);
+	return a >= 0 ? a : benchthreads_check(line);
 }

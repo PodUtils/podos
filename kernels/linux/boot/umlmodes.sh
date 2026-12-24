@@ -156,7 +156,7 @@ mode_checks() {
 	local on="seccomp=on ncpus=2" us
 	[ "$target" != uml ] || on=""
 	# ptrace mode: the timer must stop a busy program.
-	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
+	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "threadtrace 3" "threadexec 3" nohostdev
 	mkdir -p "$dir/mode-stubkill" && : >"$dir/mode-stubkill/console.log"
 	(sleep 1; kill_stub "$dir/mode-stubkill") &
 	mode_boot stubkill 120 "" "$on" "reap 60 threads 600 8" "threads 3 4"
