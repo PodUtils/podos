@@ -80,6 +80,7 @@ for label in plain walk; do
 	# A reader of the FIFO that the guest makes: only an open for writing ends its wait.
 	(while [ ! -p "$w/share/last" ]; do sleep 0.1; done; timeout 15 sh -c 'exec 3<"$1" && : >"$2"' sh "$w/share/last" "$d/fifo-$label") 2>/dev/null &
 	reader=$!
+	trap 'kill "$reader" 2>/dev/null || true' EXIT
 	start "$label" "$initrd" "hostfs=$w/share-link"	# DIR itself may be a link
 	ends "$label"
 	run=()
