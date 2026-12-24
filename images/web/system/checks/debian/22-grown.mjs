@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // Check 22: the emulator keeps the compiled code of each CPU in a cache that
 // grows from 9 to 24 MiB when programs need it. A machine whose caches have
-// grown is saved and comes back: each program goes on where it was.
+// grown is saved and comes back: each program goes on where it was. The load
+// fills the caches with the python3 of Debian and Ubuntu, not with that of Arch.
 const COUNT = `import os, sys, time, hashlib, json
 n = int(sys.argv[1]); os.sched_setaffinity(0, {n}); i = back = 0; last = time.monotonic(); h = b""
 while True:
