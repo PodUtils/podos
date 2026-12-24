@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: 0BSD
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
-from archive import Archive, Fault, META, copy, invalid, unpack
+from archive import Archive, Fault, META, copy, invalid, tick, unpack
 
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 ACCEPT = ", ".join(("application/vnd.oci.image.index.v1+json",
@@ -56,9 +58,33 @@ class Directory:
             os.close(fd)
 
 
+class Line:
+    """What comes from a registry. A line that breaks is no fault of the image or of the disk."""
+
+    def __init__(self, source):
+        self.source, self.headers, self.done = source, source.headers, 0
+        self.size = int(source.headers.get("Content-Length") or 0)
+
+    def read(self, count):
+        try:
+            block = self.source.read(count)
+        except (OSError, http.client.HTTPException):
+            broken()
+        self.done += len(block)
+        if not block and self.done < self.size:
+            broken()
+        return block
+
+
+def broken():
+    raise Fault("network", "The connection to the registry broke.") from None
+
+
 def receive(source, target):
     if target is None:
-        data = source.read(META+1)
+        data = b""
+        while len(data) <= META and (block := source.read(META+1-len(data))):
+            data += block
         if len(data) > META:
             invalid("The image metadata exceeds the size limit.")
         return data
@@ -78,27 +104,52 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         return result
 
 
+def refused(answer):
+    """No such name, or not for everybody: the person can change that. Anything else is the registry's matter."""
+    code = "source" if answer.code in (401, 403, 404) else "registry"
+    raise Fault(code, "The registry returned HTTP "+str(answer.code)+".") from None
+
+
 class Registry:
     def __init__(self, ref):
-        match = re.fullmatch(r"([a-z0-9.-]+(?::[0-9]+)?)/([a-z0-9._/-]+)(?::([\w.-]+)|@(sha256:[0-9a-f]{64}))?", ref)
+        match = re.fullmatch(r"([a-z0-9.-]+(?::[0-9]+)?)/([a-z0-9._/-]+)(?::([\w.-]+))?(?:@(sha256:[0-9a-f]{64}))?", ref)
         if not match or any(p in ("", ".", "..") for p in match[2].split("/")):
             raise Fault("source", "Use a full registry name and repository.")
         host, repo, tag, pin = match.groups()
         host = "registry-1.docker.io" if host == "docker.io" else host
         self.base = "https://"+host+"/v2/"+repo+"/"
+        # NAME:TAG@DIGEST is the image with this digest, as for docker and podman.
         self.ref, self.repo = pin or tag or "latest", repo
         self.opener = urllib.request.build_opener(Redirect())
         self.auth = None
 
     def request(self, kind, ref, target=None):
+        for wait in 1, 4, 0:
+            try:
+                return self.ask(kind, ref, target)
+            except Fault as error:
+                if error.code != "network" or not wait:
+                    raise
+                time.sleep(wait)
+                tick("get")
+
+    def open(self, req):
+        try:
+            return self.opener.open(req, timeout=45)
+        except urllib.error.HTTPError:
+            raise
+        except (OSError, http.client.HTTPException):
+            broken()
+
+    def ask(self, kind, ref, target):
         url = self.base+kind+"/"+ref
         for attempt in range(2):
             req = urllib.request.Request(url, headers={"Accept": ACCEPT if kind=="manifests" else "*/*"})
             if self.auth:
                 req.add_unredirected_header("Authorization", "Bearer "+self.auth)
             try:
-                with self.opener.open(req, timeout=90) as src:
-                    result = receive(src, target)
+                with self.open(req) as src:
+                    result = receive(Line(src), target)
                     advertised = src.headers.get("Docker-Content-Digest")
                     if advertised:
                         checked(hashlib.sha256(result).hexdigest() if target is None else result, advertised)
@@ -106,7 +157,7 @@ class Registry:
             except urllib.error.HTTPError as error:
                 challenge = error.headers.get("WWW-Authenticate", "")
                 if attempt or error.code != 401 or not challenge.lower().startswith("bearer "):
-                    raise Fault("registry", "The registry returned HTTP "+str(error.code)+".") from None
+                    refused(error)
                 opts = urllib.request.parse_keqv_list(urllib.request.parse_http_list(challenge[7:]))
                 realm = opts.get("realm", "")
                 if urllib.parse.urlsplit(realm).scheme != "https":
@@ -115,8 +166,11 @@ class Registry:
                 if opts.get("service"):
                     fields["service"] = opts["service"]
                 url_auth = realm+("&" if "?" in realm else "?")+urllib.parse.urlencode(fields)
-                with self.opener.open(url_auth, timeout=90) as reply:
-                    auth = json.loads(receive(reply, None))
+                try:
+                    with self.open(url_auth) as reply:
+                        auth = json.loads(receive(Line(reply), None))
+                except urllib.error.HTTPError as answer:
+                    refused(answer)
                 self.auth = auth.get("token") or auth.get("access_token")
                 if not isinstance(self.auth,str) or not self.auth.isascii() or not self.auth.isprintable():
                     raise Fault("registry", "The registry refused anonymous access.")

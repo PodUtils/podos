@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: 0BSD
+import errno
 import hashlib
 import io
 import json
@@ -38,13 +39,19 @@ def tick(what, done=0, total=0):
 
 
 def tool(args, what, done=lambda: 0, total=0, **streams):
-    """Run a program to its end, with ticks. The result is its exit code."""
-    with subprocess.Popen(args, stderr=subprocess.DEVNULL, **streams) as p:
-        while True:
-            try:
-                return p.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                tick(what, done(), total)
+    """Run a program to its end, with ticks. The result is its exit code. A full disk is an error of its own."""
+    # In memory: on a full disk no file takes the words.
+    with os.fdopen(os.memfd_create("words"), "w+b") as words:
+        with subprocess.Popen(args, stderr=words, env={**os.environ, "LC_ALL": "C"}, **streams) as p:
+            while (rc := p.poll()) is None:
+                try:
+                    p.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    tick(what, done(), total)
+        words.seek(0)
+        if rc and os.strerror(errno.ENOSPC).encode() in words.read(META):
+            raise OSError(errno.ENOSPC, args[0])
+        return rc
 
 
 def copy(source, target, count=None, what="", total=0):
@@ -80,7 +87,7 @@ def unpack(path, work, name):
                 # The program reads with the position of this file.
                 rc = tool(args, "unpack", lambda: os.lseek(src.fileno(), 0, os.SEEK_CUR), path.stat().st_size, stdin=src, stdout=dst)
             if rc:
-                invalid("Decompression failed. Check the file and free disk space.")
+                invalid("Decompression failed: the file is damaged or not complete.")
             return out
     return path
 
