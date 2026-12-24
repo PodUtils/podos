@@ -14,10 +14,10 @@ written to gets no new stubs.
 ---
  arch/um/inproc/image.c |   2 +-
  arch/um/inproc/image.h |  11 +++++
- arch/um/inproc/mm.c    | 113 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/mm.c    | 114 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/patch.c | 115 +++++++++++++++++++++++++++++++++++++++++++--
  arch/um/inproc/trap.c  |  43 +++++++++++++++--
- 5 files changed, 277 insertions(+), 7 deletions(-)
+ 5 files changed, 278 insertions(+), 7 deletions(-)
 
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
 index 1fb3fd159bf43b20d7e0482f6365cd12605602bb..afdffcddbcc0f29d92d4f7603e6987031adb452e 100644
@@ -62,7 +62,7 @@ index be2304be995567092fcc1ed11f468d0d7f6c156c..9bdeb90e87113d288169582e7ca06edb
  void um_fail_free(struct um_image *img);
  void um_stub_free(struct um_stub_room *room);
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52c8a215d5 100644
+index eea54be65515d0fc37de165ff6a75d64161b1c5d..78f9608c1a5eb4b007d10f38ead2a91ffbc9faff 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -543,6 +543,15 @@ void um_map_end(struct mm_struct *mm, unsigned long flags)
@@ -93,7 +93,7 @@ index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52
  	if (vma->anon_vma && um_touch_ptes(vma->vm_mm, start, end, _PAGE_NEEDSYNC))
  		um_tlb_flush_now(vma->vm_mm);
  }
-@@ -1109,6 +1123,98 @@ static void um_unprotect_fn(void *p)
+@@ -1109,6 +1123,99 @@ static void um_unprotect_fn(void *p)
  	h_mprotect(a->addr & PAGE_MASK, PAGE_SIZE, a->prot);
  }
  
@@ -112,6 +112,7 @@ index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52
 +		a.buf = b;
 +		a.len = 8;
 +		a.write = 0;
++		a.left = a.len;		/* it stays when there is no process to visit any more */
 +		um_in_mm(mm, um_peek_fn, &a);
 +		if (a.left)
 +			return;
@@ -167,7 +168,7 @@ index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52
 +	if (vma->vm_flags & VM_UMFILE)
 +		goto out;
 +	for (i = 0; um_site_bytes(img, i, &pos, &n, now, was); i++) {
-+		struct um_copy_args a = { .addr = vma->vm_start + (pos - ((u64)vma->vm_pgoff << PAGE_SHIFT)), .buf = has, .len = n };
++		struct um_copy_args a = { .addr = vma->vm_start + (pos - ((u64)vma->vm_pgoff << PAGE_SHIFT)), .buf = has, .len = n, .left = n };
 +
 +		if (!n || pos + n <= from || pos >= to)
 +			continue;
@@ -192,7 +193,7 @@ index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52
  vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  {
  	struct vm_area_struct *vma = vmf->vma;
-@@ -1145,6 +1251,8 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+@@ -1145,6 +1252,8 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  		goto unlock;
  	}
  	if (mm->context.hp) {
@@ -201,7 +202,7 @@ index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52
  		um_in_mm(mm, um_copy_fn, &a);
  		if (a.left && (vma->vm_flags & VM_UMIMG)) {
  			/* a part of the image that the process has not touched */
-@@ -1205,8 +1313,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
+@@ -1205,8 +1314,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
  	if (pte_none(um_read_pte(mm, addr & PAGE_MASK))) {
  		/* "left" stays when there is no process to visit any more: then nothing was copied */
  		a.left = a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
@@ -214,7 +215,7 @@ index eea54be65515d0fc37de165ff6a75d64161b1c5d..dbfbcc04d47c17c1ac33a308b3abfb52
  	}
  	mutex_unlock(&mm->context.map_lock);
  	return done;
-@@ -1225,6 +1337,7 @@ int um_dump_host(unsigned long addr, void *buf)
+@@ -1225,6 +1338,7 @@ int um_dump_host(unsigned long addr, void *buf)
  	if (um_access_host(current->mm, vma, addr, buf, PAGE_SIZE, 0) != PAGE_SIZE &&
  	    (!(vma->vm_flags & VM_UMIMG) || um_image_read(vma, addr, buf)))
  		return 0;

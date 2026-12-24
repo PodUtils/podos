@@ -8018,7 +8018,7 @@ SIGSEGV. Measured on a host of that kind, 5 guest CPUs with 1.5 host CPUs:
 | signal stack | old kicks | with the cure |
 | --- | --- | --- |
 | 24 KB | ended by signal 11 in 2 of 6 runs, after 3 and 189 s; up to 21,568 bytes in use | 6,144 bytes in use in two of 10 min |
-| 14 KB (test build) | ended by signal 11 in 2 of 2 runs, after 176 and 9 s | not run yet |
+| 14 KB (test build) | ended by signal 11 in 2 of 2 runs, after 176 and 9 s | no end in 2 runs of 10 min, 6,144 bytes in use |
 
 Both times the reaper showed seven frames on the stack of 24 KB, each nested in
 the one before: six of SIGUSR2, one of SIGUSR1, and 3 KB left. The process

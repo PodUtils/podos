@@ -26,7 +26,7 @@ Reproducer: the check "hugezap" (kernels/linux/boot/filemap.c).
 ---
  arch/um/include/asm/pgtable.h |  5 +++
  arch/um/inproc/fault.c        |  4 +-
- arch/um/inproc/mm.c           | 87 ++++++++++++++++++++++++++-----------------
+ arch/um/inproc/mm.c           | 87 +++++++++++++++++++++++----------------
  3 files changed, 60 insertions(+), 36 deletions(-)
 
 diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
@@ -61,7 +61,7 @@ index eb60842ef9ff9fb5f0439539792639ca62c15ade..8c9e0fd840916d1f8fe79065829f5ad8
  		um_tlb_mark_sync(mm, addr & PMD_MASK, (addr & PMD_MASK) + PMD_SIZE);
  	} else if (pmd_present(*pmd)) {
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index a9977c775547f88e01087666bcb4edd4dd1334ec..6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0 100644
+index 78f9608c1a5eb4b007d10f38ead2a91ffbc9faff..4976225ad31853e2ac7d55e928199c5039e79844 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -193,7 +193,7 @@ static long um_evict(struct mm_struct *mm)

@@ -22,16 +22,16 @@ before this one. Tests show the first two.
 Reproducer: the checks "around" and "chunk" (kernels/linux/boot/filemap.c).
 ---
  arch/um/include/asm/inproc.h |   4 +-
- arch/um/inproc/fault.c       |  22 ++++----
- arch/um/inproc/image.c       |  10 ++--
- arch/um/inproc/mm.c          | 129 ++++++++++++++++++++++++++-----------------
+ arch/um/inproc/fault.c       |  22 ++++---
+ arch/um/inproc/image.c       |  10 +--
+ arch/um/inproc/mm.c          | 129 +++++++++++++++++++++++----------------
  4 files changed, 97 insertions(+), 68 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 99e34b110a4fe25367834d3e3394b789fc2791c5..31898220eef81f2b026fdf6b95e46ab465133237 100644
+index fed508e9351304f9d5336f9f9916c932d131fbde..ba7a052df7bc1751909120abee4c6a2ee5b779a4 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
-@@ -277,8 +277,8 @@ extern u64 um_xmask;
+@@ -289,8 +289,8 @@ extern u64 um_xmask;
  
  /* mm.c */
  bool um_vma_is_host(struct vm_area_struct *vma);
@@ -46,7 +46,7 @@ diff --git a/arch/um/inproc/fault.c b/arch/um/inproc/fault.c
 index 8c9e0fd840916d1f8fe79065829f5ad8abbf0a9a..419cd09bce5672623e678c780663f28508c94daa 100644
 --- a/arch/um/inproc/fault.c
 +++ b/arch/um/inproc/fault.c
-@@ -59,23 +59,25 @@ fail:
+@@ -59,23 +59,25 @@ static struct vm_area_struct *um_find_vma_locked(struct mm_struct *mm, unsigned
  static void um_remap_page(struct mm_struct *mm, unsigned long addr)
  {
  	pmd_t *pmd = pmd_off(mm, addr);
@@ -110,7 +110,7 @@ index afdffcddbcc0f29d92d4f7603e6987031adb452e..3c529bbe4ed6efd20ac4539f1a01eebd
  		goto out;
  	}
  
-@@ -648,10 +650,10 @@ done:
+@@ -648,10 +650,10 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
  		if (have)
  			addr = next;
  		if (addr > run) {
@@ -124,7 +124,7 @@ index afdffcddbcc0f29d92d4f7603e6987031adb452e..3c529bbe4ed6efd20ac4539f1a01eebd
  				err = ret;
  		}
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index 6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0..d00eb9d3e70e1d0d2bada51caca19852b78f64ff 100644
+index 4976225ad31853e2ac7d55e928199c5039e79844..e950dc4bb5ec0aef6a278f21be48721cb9c0076a 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -171,10 +171,26 @@ struct um_run {
@@ -324,16 +324,16 @@ index 6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0..d00eb9d3e70e1d0d2bada51caca19852
  	spin_unlock_irqrestore(&mm->context.sync_tlb_lock, flags);
  }
  
-@@ -573,7 +598,7 @@ static void um_map_anon(void *p)
+@@ -582,7 +607,7 @@ static void um_map_anon(void *p)
  	struct um_hproc *hp = um_this_vcpu()->ht->hp;
  	unsigned long flags;
  
 -	um_map_begin(a->vma->vm_mm, a->start, a->end, &flags);
 +	um_map_begin(a->vma->vm_mm, &flags);
  	if (!a->flags && !(f & (VM_HUGEPAGE | VM_NOHUGEPAGE | VM_WIPEONFORK))) {
- 		um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0);
+ 		um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0, 0, 0);
  		goto out;
-@@ -587,7 +612,7 @@ static void um_map_anon(void *p)
+@@ -596,7 +621,7 @@ static void um_map_anon(void *p)
  	if (f & VM_WIPEONFORK)
  		h_madvise(a->start, len, MADV_WIPEONFORK);
  out:
@@ -342,7 +342,7 @@ index 6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0..d00eb9d3e70e1d0d2bada51caca19852
  }
  
  struct um_visit {
-@@ -814,7 +839,7 @@ static void um_move_fn(void *p)
+@@ -828,7 +853,7 @@ static void um_move_fn(void *p)
  	unsigned long flags;
  
  	um_seg_lose(um_this_vcpu()->ht->hp);
@@ -351,7 +351,7 @@ index 6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0..d00eb9d3e70e1d0d2bada51caca19852
  	um_move_run(a->start, a->to, a->end - a->start);
  	/*
  	 * The guest pages have moved too, ahead of their entries. One that is taken away just now is unmapped at its old
-@@ -822,7 +847,7 @@ static void um_move_fn(void *p)
+@@ -836,7 +861,7 @@ static void um_move_fn(void *p)
  	 */
  	if (a->vma->anon_vma)
  		um_each_guest_page(a->vma->vm_mm, a->start, a->end, um_unmap_moved, a);
@@ -360,7 +360,7 @@ index 6d3d5890c61d28b9f0ad09a9d85b6b0f6f61dbb0..d00eb9d3e70e1d0d2bada51caca19852
  }
  
  /* mremap(): before the page tables move. Guest pages in the range move with their page table entries. */
-@@ -1068,11 +1093,11 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+@@ -1082,11 +1107,11 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
  		*err = um_image_map(vma, page, page + PAGE_SIZE, true);
  	} else {
  		/* a hole for sure, whatever the list of kept mappings says: not um_map_anon() */
