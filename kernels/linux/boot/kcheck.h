@@ -17,4 +17,6 @@ int uffd_check(void);
 int xt6_check(void);
 int features_check(void);
 int vmalloc_check(void);
+// folios.c
+int folio_check(void);
 #endif

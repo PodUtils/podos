@@ -19,6 +19,9 @@ uml_checks() {
 		"file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 		"file /proc/sys/net/core/default_qdisc fq" "file /sys/kernel/mm/lru_gen/enabled 0x" \
 		"file /sys/kernel/mm/transparent_hugepage/enabled [always]" \
+		"file /sys/kernel/mm/transparent_hugepage/hugepages-16kB/enabled [inherit]" \
+		"file /sys/kernel/mm/transparent_hugepage/hugepages-32kB/enabled [inherit]" \
+		"file /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled [inherit]" \
 		>>"$dir/root/checks"
 	# The kernel must take each word of the UML command line that it uses,
 	# not give it to init as an argument or a variable (T-076).

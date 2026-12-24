@@ -22,7 +22,7 @@ SIGABRT and not with 0, or goes down before the panic: that is the usual case.
   waits until they stand, at most 1 s. A CPU takes the IPI only with interrupts
   on, so one that stands holds no lock that is taken with interrupts off.
 - After that no lock may be taken that a stopped CPU can hold. So interrupts
-  stay off up to the exit (a softirq takes such locks), and the walk over the
+  go off before the stop and stay off up to the exit (a softirq takes such locks), and the walk over the
   tasks, which takes the lock of each task, runs only when the list of the stubs
   was locked. That list has each stub. os_exit() turned interrupts on to let
   signals run before the exec; but a signal of UML that came then is only a bit
@@ -78,11 +78,11 @@ diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
 +	 * its stub, and the process gets SIGSEGV. If it is init, that CPU panics
 +	 * and stops this one in the middle of the exit, with a lock of the C
 +	 * library held: then nothing ends UML.
-+	 * Interrupts stay off from here to the exit: a CPU that stands can hold
-+	 * a lock that a softirq wants.
++	 * Interrupts go off before it and stay off to the exit: a CPU that stands
++	 * can hold a lock that a softirq of this one wants.
 +	 */
-+	smp_send_stop();
 +	local_irq_disable();
++	smp_send_stop();
 +
 +	/*
 +	 * Each stub, the stubs without a task too; their pids become -1. The
