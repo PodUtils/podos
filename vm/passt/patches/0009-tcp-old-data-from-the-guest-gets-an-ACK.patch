@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Azathothas <ajamx101@gmail.com>
 Date: Thu, 24 Dec 2026 21:40:00 +0000
-Subject: [PATCH] tcp: old data from the guest gets an ACK
+Subject: [PATCH] tcp: old data and an old FIN from the guest get an ACK
 
 An ACK for the guest can get lost: the socket to the guest is full, or the
 guest has no memory for the frame. passt has recorded it as sent then. The
@@ -10,6 +10,9 @@ tcp_send_flag(ACK_IF_NEEDED) finds that no ACK is due. So the guest repeats
 its first segment for minutes and never sends the next one. The connection
 stands still until the peer sends something, which it does not do when it
 waits for that next segment.
+
+After the FIN of the guest tcp_tap_handler() did not even come to that place:
+a FIN, or data with a FIN, that the guest sent again got no ACK at all.
 
 What TCP asks of each side:
 
@@ -24,11 +27,11 @@ The other frames to the guest that can get lost, as read in the code:
   and so on. What the socket did not take also goes back (tcp_revert_seq()),
   and the next segment of the guest clears STALLED.
 - SYN and SYN-ACK: the same timer.
-- The ACK for a SYN-ACK or for a FIN with no data, and a window update: the
-  guest sends a segment with an old number and at most one byte (the SYN-ACK
-  or the FIN again, a probe of the zero window), and passt sends an ACK.
-- The ACK for a FIN with data: the same fault as here, and this patch cures
-  it. A FIN that comes with old data only is not taken, gets the ACK for the
+- The ACK for a SYN-ACK, and a window update: the guest sends a segment with
+  an old number and at most one byte (the SYN-ACK again, a probe of the zero
+  window), and passt sends an ACK.
+- The ACK for a FIN: the same fault, cured in tcp_tap_handler(). A FIN that
+  comes with old data only, before passt has taken it, gets the ACK for the
   data, and comes again alone.
 - The two ACKs for a gap: the guest sends the missing segment by its timer,
   and that is new data.
@@ -39,13 +42,13 @@ Seen with OpenSSH in a machine whose CPUs were busy: 9 of some 6600 logins stood
 still. The guest had 968 bytes not acknowledged, 776 of them had reached the
 client, and it had sent them 7 times. Also with a relay that loses 3 % of the
 frames to the guest: 1 of 1967 connections, for 130 s until the client sent
-one more byte. vm/passt/check.py has the case "resend".
+one more byte. vm/passt/check.py has the case "resend", for data, a FIN, and data with a FIN.
 ---
- tcp.c | 11 +++++++++--
- 1 file changed, 9 insertions(+), 2 deletions(-)
+ tcp.c | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
 
 diff --git a/tcp.c b/tcp.c
-index 1f30d95..6150ca8 100644
+index 1f30d95..91afaaa 100644
 --- a/tcp.c
 +++ b/tcp.c
 @@ -1943,6 +1943,7 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
@@ -81,3 +84,18 @@ index 1f30d95..6150ca8 100644
  			return -1;
  	}
  
+@@ -2471,6 +2478,14 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 		     prev_wnd != conn->wnd_from_tap))
+ 			tcp_data_from_sock(c, conn, now);
+ 
++		/* The guest has nothing new after its FIN. What it sends again,
++		 * data, FIN or a probe, says that our ACK got lost.
++		 */
++		if ((dlen || th->fin ||
++		     SEQ_LT(ntohl(th->seq), conn->seq_from_tap)) &&
++		    tcp_send_flag(c, conn, ACK, now))
++			goto reset;
++
+ 		if (conn->seq_ack_from_tap == conn->seq_to_tap) {
+ 			if (th->ack && conn->events & TAP_FIN_SENT)
+ 				conn_event(c, conn, TAP_FIN_ACKED, now);

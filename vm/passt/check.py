@@ -10,8 +10,8 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   tcp      a connection to the gateway reaches a listener of this host (no
            --fence, with the map of the gateway), and its data comes back
   refused  a closed port gives a reset that acknowledges the SYN (seq + 1)
-  resend   data that the guest sends again, because the ACK got lost, gets an
-           ACK again, and the host gets it one time
+  resend   data, a FIN, and data with a FIN, that the guest sends again because
+           the ACK got lost, get an ACK again, and the host gets the data one time
   forward  a port of the host (-t) reaches the guest
   fence    with --fence a SYN to a private address and to the metadata
            address gives a reset, and the listener gets no connection
@@ -137,14 +137,21 @@ def listener():
 
 
 def silent():
-    """A listener that takes data and sends nothing back."""
+    """A listener that takes data and sends nothing back, also no FIN. A list of
+    what each connection brought."""
     s = socket.create_server(("127.0.0.1", 0))
-    got = bytearray()
+    got, held = [], []
+
+    def take(c, data):
+        while b := c.recv(100):
+            data.extend(b)
 
     def run():
-        c, _ = s.accept()
-        while b := c.recv(100):
-            got.extend(b)
+        while True:
+            c, _ = s.accept()
+            held.append(c)
+            got.append(bytearray())
+            threading.Thread(target=take, args=(c, got[-1]), daemon=True).start()
     threading.Thread(target=run, daemon=True).start()
     return s.getsockname()[1], got
 
@@ -235,11 +242,11 @@ def check(passt, d):
 
         quiet, taken = silent()
 
-        def acked(want, sec):
+        def acked(sport, want, sec=3):
             """Does an ACK with this number come within this time?"""
             g.s.settimeout(sec)
             try:
-                while g.recv(4004)[2] != want:
+                while g.recv(sport)[2] != want:
                     pass
             except TimeoutError:
                 return False
@@ -247,20 +254,32 @@ def check(passt, d):
                 g.s.settimeout(5)
             return True
 
+        def twice(sport, flags, seq, data, want, what):
+            """The same segment two times: each one gets its ACK."""
+            g.send(GW, sport, quiet, flags, seq, peer, data)
+            need(acked(sport, want), f"resend: {what} gets an ACK")
+            while acked(sport, want, 0.5):  # none is left on the way
+                pass
+            g.send(GW, sport, quiet, flags, seq, peer, data)
+            need(acked(sport, want), f"resend: {what}, sent again, gets an ACK again")
+
+        def brought(k, data):
+            """The listener is a thread: wait for it."""
+            end = time.time() + 3
+            while (len(taken) <= k or len(taken[k]) < len(data)) and time.time() < end:
+                time.sleep(0.01)
+            return bytes(taken[k]) == data
+
         g.send(GW, 4004, quiet, SYN, 2000)
-        seq = g.recv(4004)[1] + 1
-        g.send(GW, 4004, quiet, ACK | PSH, 2001, seq, b"one ")
-        need(acked(2005, 3), "resend: data gets an ACK")
-        while acked(2005, 0.5):  # none is left on the way
-            pass
-        g.send(GW, 4004, quiet, ACK | PSH, 2001, seq, b"one ")
-        need(acked(2005, 3), "resend: the same data again gets an ACK again")
-        g.send(GW, 4004, quiet, ACK | PSH, 2001, seq, b"one two")
-        ok = acked(2008, 3)
-        end = time.time() + 3
-        while len(taken) < 7 and time.time() < end:  # the listener is a thread
-            time.sleep(0.01)
-        need(ok and bytes(taken) == b"one two", "resend: old and new data in one segment: the host gets each byte one time")
+        peer = g.recv(4004)[1] + 1
+        twice(4004, ACK | PSH, 2001, b"one ", 2005, "data")
+        g.send(GW, 4004, quiet, ACK | PSH, 2001, peer, b"one two")
+        need(acked(4004, 2008) and brought(0, b"one two"), "resend: old and new data in one segment: the host gets each byte one time")
+        twice(4004, FIN | ACK, 2008, b"", 2009, "a FIN")
+        g.send(GW, 4005, quiet, SYN, 3000)
+        peer = g.recv(4005)[1] + 1
+        twice(4005, FIN | ACK | PSH, 3001, b"end", 3005, "data with a FIN")
+        need(brought(1, b"end"), "resend: data with a FIN: the host gets it one time")
 
         c = socket.socket()
         c.setblocking(False)
