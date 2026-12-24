@@ -1,0 +1,350 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: the task of a dead stub ends with no lock held
+
+The host can end a stub at any time: its OOM killer does. The functions that
+wait for the stub then ended the guest task on the spot, with the turnstile of
+the MM held, and with spinlocks held when they flushed a full batch from
+um_tlb_sync(). The other threads of the program waited for the turnstile for
+ever and could not be killed.
+
+They return an error now. userspace() ends the task after it has let go of the
+turnstile; the other threads get it, see the same and end, too. In ptrace mode
+a stub that is gone no longer panics the guest. A fork whose new stub ends at
+its start fails with EAGAIN.
+---
+ arch/um/os-Linux/internal.h     |  4 +-
+ arch/um/os-Linux/skas/mem.c     | 22 +++++++--
+ arch/um/os-Linux/skas/process.c | 98 +++++++++++++++++++++++++++--------------
+ 3 files changed, 85 insertions(+), 39 deletions(-)
+
+diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
+index 33a2520..1ce31a6 100644
+--- a/arch/um/os-Linux/internal.h
++++ b/arch/um/os-Linux/internal.h
+@@ -26,8 +26,8 @@ int timer_alarm_pending(void);
+  * skas/process.c
+  */
+ extern __thread int userspace_wait;
+-void wait_stub_done(int pid);
+-void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys);
++int wait_stub_done(int pid);
++int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys);
+ 
+ /*
+  * smp.c
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 0182075..6d668bd 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -89,16 +89,20 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+ {
+ 	struct stub_data *proc_data = (void *)mm_idp->stack;
+ 	int n, i;
+-	int err, pid = mm_idp->pid;
++	int err = 0, pid = mm_idp->pid;
+ 
+ 	/* Inform process how much we have filled in. */
+ 	proc_data->syscall_data_len = mm_idp->syscall_data_len;
+ 
+ 	if (using_seccomp) {
+ 		proc_data->restart_wait = 1;
+-		wait_stub_done_seccomp(mm_idp, 0, 1);
++		err = wait_stub_done_seccomp(mm_idp, 0, 1);
+ 	} else {
+ 		n = ptrace_setregs(pid, syscall_regs);
++		if (n == -ESRCH) {
++			err = -ESRCH;	/* the host has ended it */
++			goto gone;
++		}
+ 		if (n < 0) {
+ 			printk(UM_KERN_ERR "Registers -\n");
+ 			for (i = 0; i < MAX_REG_NR; i++)
+@@ -108,11 +112,23 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+ 		}
+ 
+ 		err = ptrace(PTRACE_CONT, pid, 0, 0);
++		if (err && errno == ESRCH) {
++			err = -ESRCH;
++			goto gone;
++		}
+ 		if (err)
+ 			panic("Failed to continue stub, pid = %d, errno = %d\n",
+ 			      pid, errno);
+ 
+-		wait_stub_done(pid);
++		err = wait_stub_done(pid);
++	}
++
++gone:
++	/* The stub made nothing. userspace() ends the task: a lock can be held here */
++	if (err) {
++		mm_idp->syscall_data_len = err;
++		mm_idp->syscall_fd_num = 0;
++		return err;
+ 	}
+ 
+ 	/*
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 1642e12..03ef0a5 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -120,9 +120,16 @@ static int ptrace_dump_regs(int pid)
+ /* Signals that the stub will finish with - anything else is an error */
+ #define STUB_DONE_MASK (1 << SIGTRAP)
+ 
+-void wait_stub_done(int pid)
++/*
++ * 0, or -ESRCH: the stub is gone (the OOM killer of the host ends processes)
++ * or stopped with a signal of an error. The callers hold the turnstile of the
++ * MM, and spinlocks when a full batch is flushed: they end the task when they
++ * hold nothing. With the turnstile held, the other threads of the program
++ * would wait for it for ever.
++ */
++int wait_stub_done(int pid)
+ {
+-	int n, status, err;
++	int n, status = 0, err;
+ 
+ 	while (1) {
+ 		CATCH_EINTR(n = waitpid(pid, &status, WUNTRACED | __WALL));
+@@ -136,12 +143,12 @@ void wait_stub_done(int pid)
+ 		if (err) {
+ 			printk(UM_KERN_ERR "%s : continue failed, errno = %d\n",
+ 			       __func__, errno);
+-			fatal_sigsegv();
++			return -ESRCH;
+ 		}
+ 	}
+ 
+ 	if (((1 << WSTOPSIG(status)) & STUB_DONE_MASK) != 0)
+-		return;
++		return 0;
+ 
+ bad_wait:
+ 	err = ptrace_dump_regs(pid);
+@@ -150,10 +157,11 @@ bad_wait:
+ 		       -err);
+ 	printk(UM_KERN_ERR "%s : failed to wait for SIGTRAP, pid = %d, n = %d, errno = %d, status = 0x%x\n",
+ 	       __func__, pid, n, errno, status);
+-	fatal_sigsegv();
++	return -ESRCH;
+ }
+ 
+-void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
++/* 0, or -ESRCH: the stub is gone, see wait_stub_done() */
++int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ {
+ 	struct stub_data *data = (void *)mm_idp->stack;
+ 	int ret;
+@@ -280,18 +288,13 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 		goto out_kill;
+ 	}
+ 
+-	return;
++	return 0;
+ 
+ out_kill:
+ 	userspace_wait = 0;
+ 	printk(UM_KERN_ERR "%s : failed to wait for stub, pid = %d, errno = %d\n",
+ 	       __func__, mm_idp->pid, errno);
+-	/* This is not true inside start_userspace */
+-	if (current_mm_id() == mm_idp) {
+-		/* No guest code runs: a TLB flush must not wait for it */
+-		um_tlb_stub_exit(mm_idp);
+-		fatal_sigsegv();
+-	}
++	return -ESRCH;
+ }
+ 
+ extern unsigned long current_stub_stack(void);
+@@ -300,7 +303,7 @@ extern unsigned long current_stub_stack(void);
+  * The stub handler of SIG (SIGSEGV or SIGBUS) writes the fault data of
+  * the host signal frame to the stub stack page and stops with SIGTRAP.
+  */
+-static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
++static int get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
+ {
+ 	int err;
+ 
+@@ -308,15 +311,18 @@ static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
+ 	if (err) {
+ 		printk(UM_KERN_ERR "Failed to continue stub, pid = %d, "
+ 		       "errno = %d\n", pid, errno);
+-		fatal_sigsegv();
++		return -ESRCH;
+ 	}
+-	wait_stub_done(pid);
++	err = wait_stub_done(pid);
++	if (err)
++		return err;
+ 
+ 	/*
+ 	 * faultinfo is prepared by the stub_segv_handler at start of
+ 	 * the stub stack page. We just have to copy it.
+ 	 */
+ 	memcpy(fi, (void *)current_stub_stack(), sizeof(*fi));
++	return 0;
+ }
+ 
+ static void handle_trap(struct uml_pt_regs *regs)
+@@ -894,7 +900,14 @@ int start_userspace(struct mm_id *mm_id)
+ 	}
+ 
+ 	if (using_seccomp) {
+-		wait_stub_done_seccomp(mm_id, 1, 1);
++		/* The SIGCHLD handler reaps it (mm_sigchld_irq()) */
++		if (wait_stub_done_seccomp(mm_id, 1, 1)) {
++			err = -EAGAIN;
++			munmap(stack, UM_KERN_PAGE_SIZE);
++			if (__READ_ONCE(mm_id->pid) > 0)
++				os_kill_process(mm_id->pid, 0);
++			goto out_close;
++		}
+ 	} else {
+ 		do {
+ 			CATCH_EINTR(n = waitpid(mm_id->pid, &status,
+@@ -977,13 +990,28 @@ static void stub_clear_reused(struct stub_data *d)
+ 	d->from_pool = 0;
+ }
+ 
+-static int unscheduled_userspace_iterations;
+-
+ /*
+  * Set while userspace() waits for the stub process to run guest user
+  * code. The timer signal handler reads it to account a user tick.
+  */
+ __thread int userspace_wait;
++
++/*
++ * The stub is gone, or the task cannot go on: end it, with no lock held. The
++ * other threads of the program get the turnstile, see the same and end, too.
++ */
++static void __attribute__((noreturn)) userspace_fatal(struct mm_id *mm_id)
++{
++	userspace_wait = 0;
++	/* No guest code runs: a TLB flush must not wait for it */
++	if (using_seccomp)
++		um_tlb_stub_exit(mm_id);
++	exit_turnstile(mm_id);
++	fatal_sigsegv();
++}
++
++static int unscheduled_userspace_iterations;
++
+ extern unsigned long tt_extra_sched_jiffies;
+ 
+ /*
+@@ -1082,8 +1110,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (err) {
+ 				printk(UM_KERN_ERR "%s - failed to set regs: %d",
+ 				       __func__, err);
+-				um_tlb_stub_exit(mm_id);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			/* Must have been reset by the syscall caller */
+@@ -1095,8 +1122,10 @@ void userspace(struct uml_pt_regs *regs)
+ 			__atomic_store_n(&proc_data->sleep_hint, 0, __ATOMIC_RELAXED);
+ 
+ 			userspace_wait = 1;
+-			wait_stub_done_seccomp(mm_id, 0, 0);
++			err = wait_stub_done_seccomp(mm_id, 0, 0);
+ 			userspace_wait = 0;
++			if (err)
++				userspace_fatal(mm_id);
+ 			um_tlb_stub_exit(mm_id);
+ 
+ 			sig = proc_data->signal;
+@@ -1118,7 +1147,7 @@ void userspace(struct uml_pt_regs *regs)
+ 				       __func__);
+ 				syscall_stub_dump_error(mm_id);
+ 				mm_id->syscall_data_len = proc_data->err;
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			mm_id->syscall_data_len = 0;
+@@ -1128,7 +1157,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (err) {
+ 				printk(UM_KERN_ERR "%s - failed to get regs: %d",
+ 				       __func__, err);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			if (proc_data->si_offset > sizeof(proc_data->sigstack) - sizeof(*si))
+@@ -1161,7 +1190,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (err) {
+ 				printk(UM_KERN_ERR "%s - Error flushing stub syscalls: %d",
+ 					__func__, -err);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			/*
+@@ -1175,13 +1204,13 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (ptrace(PTRACE_SETREGS, pid, 0, regs->gp)) {
+ 				printk(UM_KERN_ERR "%s - ptrace set regs failed, errno = %d\n",
+ 				       __func__, errno);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			if (put_fp_registers(pid, regs->fp)) {
+ 				printk(UM_KERN_ERR "%s - ptrace set fp regs failed, errno = %d\n",
+ 				       __func__, errno);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			if (singlestepping())
+@@ -1192,7 +1221,7 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (ptrace(op, pid, 0, 0)) {
+ 				printk(UM_KERN_ERR "%s - ptrace continue failed, op = %d, errno = %d\n",
+ 				       __func__, op, errno);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			userspace_wait = 1;
+@@ -1201,20 +1230,20 @@ void userspace(struct uml_pt_regs *regs)
+ 			if (err < 0) {
+ 				printk(UM_KERN_ERR "%s - wait failed, errno = %d\n",
+ 				       __func__, errno);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			regs->is_user = 1;
+ 			if (ptrace(PTRACE_GETREGS, pid, 0, regs->gp)) {
+ 				printk(UM_KERN_ERR "%s - PTRACE_GETREGS failed, errno = %d\n",
+ 				       __func__, errno);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			if (get_fp_registers(pid, regs->fp)) {
+ 				printk(UM_KERN_ERR "%s -  get_fp_registers failed, errno = %d\n",
+ 				       __func__, errno);
+-				fatal_sigsegv();
++				userspace_fatal(mm_id);
+ 			}
+ 
+ 			if (WIFSTOPPED(status)) {
+@@ -1247,9 +1276,10 @@ void userspace(struct uml_pt_regs *regs)
+ 					 * frame: else it is of the last
+ 					 * SIGSEGV.
+ 					 */
+-					if (sig == SIGSEGV || sig == SIGBUS)
+-						get_skas_faultinfo(pid, sig,
+-								   &regs->faultinfo);
++					if ((sig == SIGSEGV || sig == SIGBUS) &&
++					    get_skas_faultinfo(pid, sig,
++							       &regs->faultinfo))
++						userspace_fatal(mm_id);
+ 					break;
+ 				default:
+ 					si = NULL;

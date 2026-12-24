@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: a new MM whose stub does not start leaves the list of the MMs
+
+init_new_context() puts the MM into mm_list before start_userspace(). When
+that fails, the caller frees the MM, and the list kept the pointer: the next
+stub that ended, or the next MM, walked or wrote freed memory. A fork() at a
+process limit of the host (RLIMIT_NPROC, pids.max) is enough.
+
+Take it out of the list. Each such failure also left the temporary stack of
+the clone() mapped in the kernel process.
+---
+ arch/um/kernel/skas/mmu.c       | 3 +++
+ arch/um/os-Linux/skas/process.c | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 6f1f815..cc63b96 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -233,6 +233,9 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	return 0;
+ 
+  out_free:
++	/* The caller frees the MM: nothing of it may stay in the list */
++	scoped_guard(spinlock_irqsave, &mm_list_lock)
++		list_del(&mm->context.list);
+ 	free_pages(new_id->stack, ilog2(STUB_DATA_PAGES));
+  out:
+ 	return ret;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index ca39857..1642e12 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -838,6 +838,7 @@ int start_userspace(struct mm_id *mm_id)
+ 		err = -errno;
+ 		printk(UM_KERN_ERR "%s : socketpair failed, errno = %d\n",
+ 		       __func__, errno);
++		munmap(stack, UM_KERN_PAGE_SIZE);
+ 		return err;
+ 	}
+ 
+@@ -888,6 +889,7 @@ int start_userspace(struct mm_id *mm_id)
+ 		err = -errno;
+ 		printk(UM_KERN_ERR "%s : clone failed, errno = %d\n",
+ 		       __func__, errno);
++		munmap(stack, UM_KERN_PAGE_SIZE);
+ 		goto out_close;
+ 	}
+ 
+@@ -943,6 +945,7 @@ int start_userspace(struct mm_id *mm_id)
+ 	return 0;
+ 
+ out_kill:
++	munmap(stack, UM_KERN_PAGE_SIZE);
+ 	os_kill_ptraced_process(mm_id->pid, 1);
+ out_close:
+ 	close(tramp_data.sockpair[0]);

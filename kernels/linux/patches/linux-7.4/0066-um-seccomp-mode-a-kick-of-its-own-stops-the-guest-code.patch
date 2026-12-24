@@ -1,0 +1,328 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: seccomp mode: a kick of its own stops the guest code
+
+An interrupt of a UML CPU, and a TLB flush of another one, sent SIGALRM to the
+stub so that it stops. gVisor delivers what is pending for a thread by its
+number, and SIGALRM came before the SIGSYS of a system call: the kernel then
+ran another guest thread in this stub, and that one got the call.
+
+The kick is a real-time signal now, which comes after each fault and trap. Such
+signals queue up, so only one is on its way at a time. When the host has no room
+for it (RLIMIT_SIGPENDING), SIGALRM goes out instead, which needs none.
+
+The kick goes to the stub that this CPU runs, and no longer to that of the
+current task whenever an interrupt comes: one that comes in kernel code does not
+stop the next run of guest code. userspace() looks for work after it has said
+which stub it runs. ptrace mode stays as it was.
+---
+ arch/um/include/shared/os.h             |  1 +
+ arch/um/include/shared/skas/skas.h      |  2 ++
+ arch/um/include/shared/skas/stub-data.h | 11 +++++++++++
+ arch/um/kernel/process.c                |  6 ++++++
+ arch/um/kernel/skas/stub.c              |  8 ++++++--
+ arch/um/kernel/skas/stub_exe.c          |  5 +++++
+ arch/um/kernel/smp.c                    |  3 +--
+ arch/um/kernel/time.c                   |  2 +-
+ arch/um/kernel/tlb.c                    | 32 +++++++++++++++++++++++++++-----
+ arch/um/os-Linux/process.c              | 23 +++++++++++++++++++++++
+ arch/um/os-Linux/skas/process.c         | 16 ++++++++++++++--
+ 11 files changed, 97 insertions(+), 12 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 4d23b09..02237dd 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -203,6 +203,7 @@ extern void __noreturn os_exit(bool reboot);
+ /* process.c */
+ pid_t os_reap_child(void);
+ extern void os_alarm_process(int pid);
++extern void os_kick_stub(struct mm_id *mm_id);
+ extern void os_kill_process(int pid, int reap_child);
+ extern void os_kill_ptraced_process(int pid, int reap_child);
+ 
+diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
+index 8653891..b653421 100644
+--- a/arch/um/include/shared/skas/skas.h
++++ b/arch/um/include/shared/skas/skas.h
+@@ -17,6 +17,8 @@ extern struct mm_id *current_mm_id(void);
+ extern void current_mm_sync(void);
+ extern void um_tlb_stub_enter(struct mm_id *mm_id);
+ extern void um_tlb_stub_exit(struct mm_id *mm_id);
++extern void um_alarm_stub(void);
++extern int um_work_pending(void);
+ void initial_jmpbuf_lock(void);
+ void initial_jmpbuf_unlock(void);
+ void kill_off_stubs(void);
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 295a9a8..a923af8 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -23,6 +23,15 @@
+ # endif
+ #endif
+ 
++/*
++ * Stops the guest code of the stub; the kernel sees SIGALRM. It is a real-time
++ * signal: gVisor delivers what is pending for a thread by its number, and
++ * SIGALRM came before the SIGSYS of a system call. The kernel then ran another
++ * guest thread in this stub, and that one got the call. No fault and no trap
++ * has a higher number than this. Such signals queue up, hence stub_data.kicked.
++ */
++#define STUB_KICK_SIGNAL 62
++
+ #define FUTEX_IN_CHILD 0
+ #define FUTEX_IN_KERN 1
+ 
+@@ -88,6 +97,8 @@ struct stub_data {
+ 	 */
+ 	unsigned int spin;
+ 	unsigned int kern_sleeping;
++	/* STUB_KICK_SIGNAL is on its way: not a second one */
++	unsigned int kicked;
+ 	unsigned int child_sleeping;
+ 	/* set while the process is switched out: the stub sleeps at once */
+ 	unsigned int sleep_hint;
+diff --git a/arch/um/kernel/process.c b/arch/um/kernel/process.c
+index 3e9b13c..bb2c219 100644
+--- a/arch/um/kernel/process.c
++++ b/arch/um/kernel/process.c
+@@ -94,6 +94,12 @@ struct task_struct *__switch_to(struct task_struct *from, struct task_struct *to
+ 	return current->thread.prev_sched;
+ }
+ 
++/* Is there something that interrupt_end() would do? For userspace(), before it runs guest code */
++int um_work_pending(void)
++{
++	return !!(read_thread_flags() & _TIF_WORK_MASK);
++}
++
+ void interrupt_end(void)
+ {
+ 	struct pt_regs *regs = &current->thread.regs;
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 48cfa32..d3e3efe 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -27,8 +27,8 @@
+  * tricked by using a prepared stack (or even modifying the stack from
+  * another thread in case SMP support is added).
+  *
+- * As for the SIGALRM, the best counter measure will be to check in the
+- * kernel that the process is reporting back the SIGALRM in a timely
++ * As for the kick, the best counter measure will be to check in the
++ * kernel that the process is reporting back the kick in a timely
+  * fashion.
+  */
+ static __always_inline int syscall_handler(int fd_map[STUB_MAX_FDS])
+@@ -116,6 +116,10 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 	int num_fds;
+ 	long res;
+ 
++	if (sig == STUB_KICK_SIGNAL) {
++		__atomic_store_n(&d->kicked, 0, __ATOMIC_SEQ_CST);
++		sig = SIGALRM;
++	}
+ 	d->signal = sig;
+ 	d->si_offset = (unsigned long)info - (unsigned long)&d->sigstack[0];
+ 	d->mctx_offset = (unsigned long)&uc->uc_mcontext - (unsigned long)&d->sigstack[0];
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index eaaf118..50517dd 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -449,6 +449,11 @@ noinline static void real_init(void)
+ 		if (res != 0)
+ 			stub_syscall1(__NR_exit, 17);
+ 
++		res = stub_syscall4(__NR_rt_sigaction, STUB_KICK_SIGNAL,
++				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
++		if (res != 0)
++			stub_syscall1(__NR_exit, 24);
++
+ 		res = stub_syscall4(__NR_rt_sigaction, SIGTRAP,
+ 				    (unsigned long)&sa, 0, sizeof(sa.sa_mask));
+ 		if (res != 0)
+diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
+index 92ea1be..b5d8101 100644
+--- a/arch/um/kernel/smp.c
++++ b/arch/um/kernel/smp.c
+@@ -66,8 +66,7 @@ static void ipi_handler(int vector, struct uml_pt_regs *regs)
+ 
+ 	irq_enter();
+ 
+-	if (current->mm)
+-		os_alarm_process(current_mm_id()->pid);
++	um_alarm_stub();
+ 
+ 	switch (vector) {
+ 	case UML_IPI_RES:
+diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
+index ac8b8a1..d0798f9 100644
+--- a/arch/um/kernel/time.c
++++ b/arch/um/kernel/time.c
+@@ -885,7 +885,7 @@ static irqreturn_t um_timer(int irq, void *dev)
+ 	if (time_travel_mode != TT_MODE_INFCPU &&
+ 	    time_travel_mode != TT_MODE_EXTERNAL &&
+ 	    get_current()->mm)
+-		os_alarm_process(current_mm_id()->pid);
++		um_alarm_stub();
+ 
+ 	evt->event_handler(evt);
+ 
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 940f6be..797f3d0 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -280,6 +280,24 @@ void flush_tlb_mm(struct mm_struct *mm)
+ 	um_tlb_flush_wait(mm);
+ }
+ 
++/* The stub that this CPU runs, from um_tlb_stub_enter() to um_tlb_stub_exit() */
++static DEFINE_PER_CPU(struct mm_id *, um_running_stub);
++
++/*
++ * An interrupt on this CPU: the guest code that it runs has to stop, so that
++ * the kernel looks at its work. Seccomp mode: when it comes before
++ * um_tlb_stub_enter(), userspace() sees the work itself (um_work_pending()).
++ */
++void um_alarm_stub(void)
++{
++	struct mm_id *id = this_cpu_read(um_running_stub);
++
++	if (id)
++		os_kick_stub(id);
++	else if (!using_seccomp && current->mm)
++		os_alarm_process(current->mm->context.id.pid);
++}
++
+ #ifdef CONFIG_SMP
+ /*
+  * A flush only marks a range: the stub syncs its host mappings when it
+@@ -300,7 +318,7 @@ void flush_tlb_mm(struct mm_struct *mm)
+  * other CPU sees the new page tables (or the marked range).
+  *
+  * The flusher can hold the page table locks while it waits. So a CPU that
+- * it waits for takes no lock: the stub stops on SIGALRM and its CPU only
++ * it waits for takes no lock: the stub stops on a kick and its CPU only
+  * returns from the futex wait; a user copy is a walk of the page tables
+  * without locks and a memcpy. A CPU that finds a marked range after it
+  * made stub_seq odd makes it even again before it syncs.
+@@ -338,6 +356,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+ 	struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
+ 
+ 	WRITE_ONCE(ctx->stub_cpu, raw_smp_processor_id() + 1);
++	this_cpu_write(um_running_stub, mm_id);
+ 	for (;;) {
+ 		um_tlb_sync(mm);
+ 		WRITE_ONCE(ctx->stub_seq, ctx->stub_seq + 1);
+@@ -356,9 +375,10 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
+ 
+ 	if (READ_ONCE(ctx->stub_seq) & 1)
+ 		smp_store_release(&ctx->stub_seq, ctx->stub_seq + 1);
++	this_cpu_write(um_running_stub, NULL);
+ }
+ 
+-/* About 1 ms of spinning between two signals to a stub */
++/* About 1 ms of spinning between two looks whether a kick got lost */
+ #define UM_TLB_KICK_SPINS (1UL << 16)
+ 
+ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -381,13 +401,13 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+ 		 */
+ 		if (WARN_ON_ONCE(READ_ONCE(ctx->stub_cpu) == self + 1))
+ 			return;
+-		/* The stub stops on SIGALRM and hands over to its CPU */
+-		os_alarm_process(ctx->id.pid);
++		/* The stub stops on the kick and hands over to its CPU */
++		os_kick_stub(&ctx->id);
+ 		for (n = 1; READ_ONCE(ctx->stub_seq) == seq &&
+ 		     READ_ONCE(ctx->id.pid) > 0; n++) {
+ 			cpu_relax();
+ 			if (!(n % UM_TLB_KICK_SPINS))
+-				os_alarm_process(ctx->id.pid);
++				os_kick_stub(&ctx->id);
+ 		}
+ 	}
+ 
+@@ -404,10 +424,12 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+ #else
+ void um_tlb_stub_enter(struct mm_id *mm_id)
+ {
++	this_cpu_write(um_running_stub, mm_id);
+ 	current_mm_sync();
+ }
+ 
+ void um_tlb_stub_exit(struct mm_id *mm_id)
+ {
++	this_cpu_write(um_running_stub, NULL);
+ }
+ #endif
+diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
+index 3a2a84a..1072889 100644
+--- a/arch/um/os-Linux/process.c
++++ b/arch/um/os-Linux/process.c
+@@ -17,11 +17,34 @@
+ #include <sys/prctl.h>
+ #include <sys/wait.h>
+ #include <asm/unistd.h>
++#include <stub-data.h>
+ #include <init.h>
+ #include <longjmp.h>
+ #include <os.h>
+ #include <skas/skas.h>
+ 
++/*
++ * Seccomp mode: stop the guest code that the stub runs. One kick at a time is
++ * on its way: a second one would only stop the stub once more for nothing, and
++ * while the stub works for the kernel its signals wait.
++ */
++void os_kick_stub(struct mm_id *mm_id)
++{
++	struct stub_data *d = (void *)mm_id->stack;
++	int pid = __atomic_load_n(&mm_id->pid, __ATOMIC_RELAXED);
++
++	if (pid <= 0 || __atomic_exchange_n(&d->kicked, 1, __ATOMIC_SEQ_CST))
++		return;
++	if (syscall(__NR_tgkill, pid, pid, STUB_KICK_SIGNAL) == 0)
++		return;
++	/*
++	 * No room in the queue of the host (RLIMIT_SIGPENDING). A signal below
++	 * 32 needs none. The next kick tries it again.
++	 */
++	__atomic_store_n(&d->kicked, 0, __ATOMIC_SEQ_CST);
++	syscall(__NR_tgkill, pid, pid, SIGALRM);
++}
++
+ void os_alarm_process(int pid)
+ {
+ 	if (pid <= 0)
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 5da5b63..37e5b36 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -1090,10 +1090,22 @@ void userspace(struct uml_pt_regs *regs)
+ 		 * seccomp mode: also tell a TLB flush on another CPU that the
+ 		 * stub runs guest code from now on (um_tlb_stub_enter()).
+ 		 */
+-		if (using_seccomp)
++		if (using_seccomp) {
+ 			um_tlb_stub_enter(mm_id);
+-		else
++			/*
++			 * From here on an interrupt stops the guest code
++			 * (um_alarm_stub()). One that came before has only left
++			 * its mark, and the wait for the turnstile can be long.
++			 */
++			if (um_work_pending()) {
++				um_tlb_stub_exit(mm_id);
++				exit_turnstile(mm_id);
++				interrupt_end();
++				continue;
++			}
++		} else {
+ 			current_mm_sync();
++		}
+ 
+ 		if (using_seccomp) {
+ 			struct stub_data *proc_data = (void *) mm_id->stack;

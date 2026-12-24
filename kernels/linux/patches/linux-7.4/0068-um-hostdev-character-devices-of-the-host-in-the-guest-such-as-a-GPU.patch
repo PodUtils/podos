@@ -1,0 +1,2203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: hostdev=: character devices of the host in the guest, such as a GPU
+
+hostdev=/dev/nvidia0,/dev/nvidiactl,/dev/nvidia-uvm gives the guest these
+devices. In seccomp mode each guest process has a host process with its
+memory at the same addresses. ioctl() and mmap() on the device are made
+there, so the pointers in the arguments are right as they are, and a driver
+that works on the MM of its caller (nvidia-uvm) sees one per guest process.
+Nothing of the driver's interface is copied, but for what the guest has to
+know: memory that an "OS descriptor" gives to the device stays pinned.
+
+ - hostdev=PATH:NAME gives the device another name in the guest. A device of
+   the guest itself keeps its node. The node has the permission bits of the host.
+ - FD numbers in arguments: the host process has the open devices of the
+   guest process under the same numbers. So its own FDs move to 1022 and 1023,
+   with hostdev= only.
+ - The pages that an argument points to are faulted in before the call, and
+   looked at again when the slot is marked as running. Then a TLB flush, and
+   an eviction of all mappings by another slot, wait for the call.
+ - What a program registers with the device moves into huge pages first: the
+   host makes a mapping for each piece (vm.max_map_count).
+ - A mapping of a device has no pages in the guest: read() into it and
+   write() from it are made by the host process, too.
+ - /proc/driver/nvidia of the host is shown in the guest.
+ - The seccomp filter of the host process allows ioctl(), dup2(),
+   mprotect() below the stub, pread64(), pwrite64() and close_range() with
+   hostdev= only.
+
+The limits: an ioctl() that waits for something takes a CPU of the guest and
+cannot be interrupted, and a FD that an ioctl() makes stays in the host process.
+
+An earlier form of this patch ran with the drivers 580.82.07 and 620.70.10 on a
+Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
+--gpus all. This form has not run on a GPU yet.
+---
+ arch/um/drivers/Kconfig                 |    9 +
+ arch/um/drivers/Makefile                |    2 +
+ arch/um/drivers/hostdev_kern.c          | 1239 +++++++++++++++++++++++++++++++
+ arch/um/drivers/hostdev_user.c          |  103 +++
+ arch/um/include/asm/mmu.h               |    3 +
+ arch/um/include/asm/mmu_context.h       |   19 +-
+ arch/um/include/shared/hostdev.h        |   41 +
+ arch/um/include/shared/skas/mm_id.h     |   11 +
+ arch/um/include/shared/skas/stub-data.h |   14 +-
+ arch/um/kernel/skas/Makefile            |    3 +
+ arch/um/kernel/skas/mmu.c               |    2 +
+ arch/um/kernel/skas/stub.c              |   35 +-
+ arch/um/kernel/skas/stub_exe.c          |   51 +-
+ arch/um/kernel/skas/uaccess.c           |  103 ++-
+ arch/um/kernel/tlb.c                    |   35 +-
+ arch/um/kernel/trap-mmu.c               |   37 +
+ arch/um/os-Linux/skas/mem.c             |   43 ++
+ arch/um/os-Linux/skas/process.c         |    6 +-
+ 18 files changed, 1730 insertions(+), 26 deletions(-)
+
+diff --git a/arch/um/drivers/Kconfig b/arch/um/drivers/Kconfig
+index 9bb575f..177bc58 100644
+--- a/arch/um/drivers/Kconfig
++++ b/arch/um/drivers/Kconfig
+@@ -145,6 +145,15 @@ config VIRTIO_UML
+ 	  This driver provides support for virtio based paravirtual device
+ 	  drivers over vhost-user sockets.
+ 
++config UML_HOSTDEV
++	bool "Character devices of the host, such as a GPU"
++	depends on X86_64 && SMP
++	default y
++	help
++	  With hostdev=/dev/nvidia0,/dev/nvidiactl,/dev/nvidia-uvm the guest has
++	  these devices of the host: the host process of a guest process makes the
++	  ioctl() and mmap() calls on them. Needs seccomp mode (seccomp=on).
++
+ config UML_RTC
+ 	bool "UML RTC driver"
+ 	depends on RTC_CLASS
+diff --git a/arch/um/drivers/Makefile b/arch/um/drivers/Makefile
+index 7582803..54a0678 100644
+--- a/arch/um/drivers/Makefile
++++ b/arch/um/drivers/Makefile
+@@ -15,6 +15,7 @@ harddog-objs := harddog_kern.o
+ harddog-builtin-$(CONFIG_UML_WATCHDOG) := harddog_user.o harddog_user_exp.o
+ rtc-objs := rtc_kern.o rtc_user.o
+ vfio_uml-objs := vfio_kern.o vfio_user.o
++hostdev-objs := hostdev_kern.o hostdev_user.o
+ 
+ #XXX: The call below does not work because the flags are added before the
+ # object name, so nothing from the library gets linked.
+@@ -40,6 +41,7 @@ obj-$(CONFIG_UML_WATCHDOG) += harddog.o
+ obj-y += $(harddog-builtin-y) $(harddog-builtin-m)
+ obj-$(CONFIG_BLK_DEV_COW_COMMON) += cow_user.o
+ obj-$(CONFIG_UML_RANDOM) += random.o
++obj-$(CONFIG_UML_HOSTDEV) += hostdev.o
+ obj-$(CONFIG_VIRTIO_UML) += virtio_uml.o
+ obj-$(CONFIG_UML_RTC) += rtc.o
+ obj-$(CONFIG_UML_PCI) += virt-pci.o
+diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
+new file mode 100644
+index 0000000..0c707ad
+--- /dev/null
++++ b/arch/um/drivers/hostdev_kern.c
+@@ -0,0 +1,1239 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Character devices of the host in the guest: hostdev=PATH[:NAME][,...]
++ * NAME is the name in /dev of the guest, without it that of the host.
++ *
++ * Made for a GPU: /dev/nvidia*. The driver of the host works on the calling
++ * process: pointers in the arguments of its ioctl()s, its mmap()s, its MM (UVM).
++ * In seccomp mode each guest process has a host process of its own, the stub,
++ * with the guest memory at the same addresses. So the ioctl() and the mmap()
++ * are made there, as they are: nothing of the driver's interface has to be
++ * known here, but for two things:
++ *
++ *  - An argument can hold the number of an open file of another device. The
++ *    stub gets each open hostdev file of the guest process under the same
++ *    number (hostdev_mirror()).
++ *  - The host sees only the pages that are mapped in the stub. The pages that
++ *    an argument points to are faulted in before the call (hostdev_prepare()),
++ *    and pages that the device keeps are pinned (hostdev_pin_*()).
++ *
++ * The limits: the stub makes the call with its signals blocked, and the CPU of
++ * the guest waits for it. So an ioctl() that waits for something takes a CPU of
++ * the guest and cannot be interrupted. A FD that an ioctl() makes exists in the
++ * stub only.
++ */
++
++#include <linux/cdev.h>
++#include <linux/device.h>
++#include <linux/fdtable.h>
++#include <linux/file.h>
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/poll.h>
++#include <linux/proc_fs.h>
++#include <linux/sched/mm.h>
++#include <linux/seq_file.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/vmalloc.h>
++#include <linux/workqueue.h>
++#include <asm/mmu_context.h>
++#include <asm/tlbflush.h>
++#include <irq_kern.h>
++#include <irq_user.h>
++#include <os.h>
++#include <skas.h>
++#include <stub-data.h>
++#include <hostdev.h>
++#include <as-layout.h>
++
++#define HOSTDEV_MAX 64
++
++struct hostdev {
++	const char *path, *name;
++	umode_t mode;			/* the permission bits of the host */
++	dev_t devt;
++	unsigned int host_major;
++	struct cdev cdev;
++};
++
++struct hostdev_file {
++	int fd;				/* of the UML kernel process */
++	struct hostdev *dev;
++	struct list_head mirrors;	/* hostdev_mirror.of_file */
++	struct list_head pins;
++	spinlock_t pin_lock;
++	wait_queue_head_t wq;
++	struct mutex irq_mutex;
++	int irq;			/* 0: not asked yet, < 0: the host has none */
++	struct delayed_work tick;
++	bool ticking;
++};
++
++/* One hostdev file under one number in one stub */
++struct hostdev_mirror {
++	struct list_head of_file, of_mm;
++	struct hostdev_file *hf;
++	struct mm_struct *mm;
++	int fd;
++};
++
++struct hostdev_mm {
++	struct mutex lock;		/* inside of a turnstile: mirrors, and FDs on their way to the stub */
++	struct list_head mirrors;	/* hostdev_mirror.of_mm */
++	spinlock_t maps_lock;
++	struct list_head maps;		/* hostdev_map.list */
++};
++
++/* A mapping of a device in the stub: the guest cannot make it a second time */
++struct hostdev_map {
++	struct list_head list;
++	unsigned long start, end;
++};
++
++struct hostdev_pin {
++	struct list_head list;
++	u32 client, handle;
++	unsigned long n;
++	struct page **pages;
++};
++
++static DEFINE_SPINLOCK(mirror_lock);
++static struct hostdev hostdevs[HOSTDEV_MAX];
++static int hostdev_n;
++static char *hostdev_paths __initdata;
++int uml_hostdev;		/* the first stub starts after the command line is read */
++static int hostdev_trace;
++static const struct file_operations hostdev_fops;
++
++static int __init hostdev_setup(char *str)
++{
++	int err = *str ? os_hostdev_nofile(STUB_HOSTDEV_PHYSMEM_FD) : 0;
++
++	if (err) {
++		pr_err("hostdev: needs a limit of 1024 open files or more (%d): off\n", err);
++		return 1;
++	}
++	hostdev_paths = *str ? str : NULL;
++	uml_hostdev = *str != 0;
++	return 1;
++}
++__setup("hostdev=", hostdev_setup);
++core_param(hostdev_trace, hostdev_trace, int, 0644);
++
++/* ---- calls of the host made by the stub of an MM ------------------------ */
++
++/*
++ * Did the stub get as far as the call? The host can refuse a mapping in front of
++ * it. No slot may be left with a queue that is not made: the others wait for it.
++ */
++static bool hostdev_made(struct mm_id *id)
++{
++	bool made = id->syscall_data_len >= 0;
++
++	if (id->syscall_data_len)
++		um_stub_settle(id);
++	return made;
++}
++
++/* ID: a slot of MM, its turnstile held */
++static long host_call(struct mm_id *id, long nr, long a1, long a2, long a3, long a4, long a5, long a6)
++{
++	long ret;
++
++	int tries;
++	bool made;
++
++	for (tries = 0; tries < 3; tries++) {
++		if (READ_ONCE(id->pid) <= 0)
++			return -ESRCH;
++		/*
++		 * The host works on the memory of the process meanwhile: as while
++		 * guest code runs, a TLB flush of another CPU waits for the end.
++		 */
++		if (!__um_tlb_stub_enter(id, faulthandler_disabled()))
++			return -EAGAIN;
++		ret = stub_host_syscall(id, nr, a1, a2, a3, a4, a5, a6);
++		made = hostdev_made(id);
++		um_tlb_stub_exit(id);
++		if (made)
++			return ret;
++	}
++	return -ENOMEM;
++}
++
++/* The stub gets the host file FD of this process as TO; hostdev_mm.lock held: the slots share one socket */
++static int host_send_fd(struct mm_id *id, int fd, int to)
++{
++	int ret;
++
++	if (READ_ONCE(id->pid) <= 0)
++		return -ESRCH;
++	um_tlb_stub_enter(id);
++	ret = stub_send_fd(id, fd, to);
++	hostdev_made(id);
++	um_tlb_stub_exit(id);
++	return ret;
++}
++
++/* A slot of MM with its turnstile held: any one for the process itself */
++static struct mm_id *slot_of(struct mm_struct *mm)
++{
++	if (mm == current->mm)
++		return um_stub_get();
++	enter_turnstile(&mm->context.id);
++	return &mm->context.id;
++}
++
++/* ---- open files under the same numbers in the stub ---------------------- */
++
++static struct hostdev_file *hostdev_of(struct file *file)
++{
++	return file && file->f_op == &hostdev_fops ? file->private_data : NULL;
++}
++
++static struct hostdev_mm *hostdev_mm(struct mm_struct *mm)
++{
++	struct hostdev_mm *hm = smp_load_acquire(&mm->context.hostdev);
++
++	if (hm)
++		return hm;
++	hm = kzalloc(sizeof(*hm), GFP_KERNEL);
++	if (!hm)
++		return NULL;
++	mutex_init(&hm->lock);
++	spin_lock_init(&hm->maps_lock);
++	INIT_LIST_HEAD(&hm->mirrors);
++	INIT_LIST_HEAD(&hm->maps);
++	if (cmpxchg_release(&mm->context.hostdev, NULL, hm)) {
++		kfree(hm);
++		hm = smp_load_acquire(&mm->context.hostdev);
++	}
++	return hm;
++}
++
++/* ID: a slot of current->mm, its turnstile and hostdev_mm.lock held */
++static int hostdev_mirror(struct mm_id *id)
++{
++	struct mm_struct *mm = current->mm;
++	struct files_struct *files = current->files;
++	struct hostdev_mm *hm = mm->context.hostdev;
++	struct hostdev_mirror *m, *t;
++	unsigned int fd, max;
++	int err;
++
++	/* What the process closed, or replaced */
++	list_for_each_entry_safe(m, t, &hm->mirrors, of_mm) {
++		struct hostdev_file *hf;
++
++		spin_lock(&files->file_lock);
++		hf = hostdev_of(files_lookup_fd_raw(files, m->fd));
++		spin_unlock(&files->file_lock);
++		if (hf == m->hf)
++			continue;
++		spin_lock(&mirror_lock);
++		list_del(&m->of_mm);
++		if (m->hf)
++			list_del(&m->of_file);
++		spin_unlock(&mirror_lock);
++		host_call(id, __NR_close, m->fd, 0, 0, 0, 0, 0);
++		kfree(m);
++	}
++
++	spin_lock(&files->file_lock);
++	max = files_fdtable(files)->max_fds;
++	spin_unlock(&files->file_lock);
++	for (fd = 0; fd < max; fd++) {
++		struct hostdev_file *hf;
++		bool have = false;
++		struct file *file;
++
++		spin_lock(&files->file_lock);
++		if (fd >= files_fdtable(files)->max_fds) {
++			spin_unlock(&files->file_lock);
++			break;
++		}
++		if (!(fd % BITS_PER_LONG) &&	/* 64 closed numbers at once */
++		    !files_fdtable(files)->open_fds[fd / BITS_PER_LONG]) {
++			spin_unlock(&files->file_lock);
++			fd += BITS_PER_LONG - 1;
++			continue;
++		}
++		file = files_lookup_fd_raw(files, fd);
++		hf = hostdev_of(file);
++		if (hf)
++			get_file(file);
++		spin_unlock(&files->file_lock);
++		if (!hf)
++			continue;
++
++		list_for_each_entry(m, &hm->mirrors, of_mm)
++			if (m->fd == fd && m->hf == hf)
++				have = true;
++		err = 0;
++		if (!have && fd < STUB_FD_RESERVED) {
++			m = kzalloc(sizeof(*m), GFP_KERNEL);
++			err = m ? host_send_fd(id, hf->fd, fd) : -ENOMEM;
++			if (err) {
++				kfree(m);
++			} else {
++				m->hf = hf;
++				m->mm = mm;
++				m->fd = fd;
++				spin_lock(&mirror_lock);
++				list_add(&m->of_mm, &hm->mirrors);
++				list_add(&m->of_file, &hf->mirrors);
++				spin_unlock(&mirror_lock);
++			}
++		}
++		fput(file);
++		if (err)
++			return err;
++	}
++	return 0;
++}
++
++/* The number of HF in the stub of current->mm; as hostdev_mirror() */
++static int hostdev_stub_fd(struct mm_id *id, struct hostdev_file *hf)
++{
++	struct hostdev_mirror *m;
++	int err = hostdev_mirror(id);
++
++	if (err)
++		return err;
++	list_for_each_entry(m, &current->mm->context.hostdev->mirrors, of_mm)
++		if (m->hf == hf)
++			return m->fd;
++	/* Another thread closed it, or its number is too high */
++	err = host_send_fd(id, hf->fd, STUB_TMP_FD);
++	return err ?: STUB_TMP_FD;
++}
++
++/* [start, end) is no longer mapped. An entry that cannot be split stays whole. */
++static void hostdev_map_cut(struct hostdev_mm *hm, unsigned long start, unsigned long end)
++{
++	struct hostdev_map *p, *t, *n;
++
++	guard(spinlock)(&hm->maps_lock);
++	list_for_each_entry_safe(p, t, &hm->maps, list) {
++		if (p->end <= start || p->start >= end)
++			continue;
++		if (p->start < start && p->end > end) {
++			n = kmalloc(sizeof(*n), GFP_ATOMIC);
++			if (!n)
++				continue;
++			n->start = end;
++			n->end = p->end;
++			p->end = start;
++			list_add(&n->list, &hm->maps);
++		} else if (p->start < start) {
++			p->end = start;
++		} else if (p->end > end) {
++			p->start = end;
++		} else {
++			list_del(&p->list);
++			kfree(p);
++		}
++	}
++}
++
++/*
++ * The host works for another slot on the memory that is about to go, and it does
++ * not fault it in again: EFAULT. New calls cannot start (stub_data.batch, or
++ * mm_context.syncing). Not for ever: a call can wait for another thread.
++ */
++static void hostdev_wait_calls(struct mm_context *ctx, struct mm_id *self)
++{
++	unsigned long end = jiffies + 5 * HZ;
++	int i;
++
++	for (i = 0; i < ctx->nr_stubs; i++) {
++		struct mm_id *id = mm_stub(ctx, i);
++
++		while (id != self && READ_ONCE(id->in_host_call) && READ_ONCE(id->pid) > 0 &&
++		       time_before(jiffies, end))
++			cpu_relax();
++	}
++}
++
++/* evict_host_mappings(): all but the mappings of devices, which no page fault brings back */
++void um_evict_mappings(struct mm_id *id, unsigned long top)
++{
++	struct hostdev_mm *hm = mm_id_context(id)->hostdev;
++	struct hostdev_map *p, *low;
++	unsigned long at = 0;
++
++	WRITE_ONCE(mm_id_context(id)->evictions, mm_id_context(id)->evictions + 1);
++	smp_mb(); /* the number before the look at the calls: hostdev_ioctl() */
++	if (hm)
++		hostdev_wait_calls(mm_id_context(id), id);
++	while (at < top) {
++		unsigned long start = top, end = top;
++
++		low = NULL;
++		if (hm) {
++			guard(spinlock)(&hm->maps_lock);
++			list_for_each_entry(p, &hm->maps, list)
++				if (p->end > at && (!low || p->start < low->start))
++					low = p;
++			if (low)
++				start = low->start, end = low->end;
++		}
++		if (!low)
++			break;
++		if (start > at)
++			unmap(id, at, start - at);
++		at = end;
++	}
++	if (at < top)
++		unmap(id, at, top - at);
++}
++
++/*
++ * arch_exit_mmap(): the process ends or executes another program. The driver
++ * of the host frees what the process had when its files are closed: now, not
++ * when the last lazy user of the MM lets go of the stub.
++ */
++void hostdev_exit_mm(struct mm_struct *mm)
++{
++	struct hostdev_mm *hm = mm->context.hostdev;
++	struct hostdev_mirror *m, *t;
++
++	if (!hm)
++		return;
++	/* The last user of the MM: its slots are free, but one that died with its turnstile held */
++	if (READ_ONCE(mm->context.id.pid) > 0 && mutex_trylock(__get_turnstile(&mm->context.id))) {
++		host_call(&mm->context.id, __NR_munmap, 0, TASK_SIZE, 0, 0, 0, 0);
++		host_call(&mm->context.id, __NR_close_range, 0, STUB_FD_RESERVED, 0, 0, 0, 0);
++		exit_turnstile(&mm->context.id);
++	}
++	spin_lock(&mirror_lock);
++	list_for_each_entry_safe(m, t, &hm->mirrors, of_mm) {
++		list_del(&m->of_mm);
++		if (m->hf)
++			list_del(&m->of_file);
++		kfree(m);
++	}
++	spin_unlock(&mirror_lock);
++	mm->context.hostdev = NULL;
++	hostdev_map_cut(hm, 0, TASK_SIZE);
++	kfree(hm);
++}
++
++/* ---- the memory that a call works on ------------------------------------ */
++
++#define NESTED_BYTES	(64UL << 10)
++#define SCAN_BYTES	4096UL
++#define PLAIN_BYTES	(16UL << 10)	/* a command that does not tell its size (UVM) */
++
++/*
++ * What a call works on. Between the faults and the call the guest can take a page
++ * back (reclaim) or mark it old, and then it has no host mapping: the host would
++ * say EFAULT. So hostdev_ready() looks again when nothing can change any more.
++ */
++#define USES_MAX	96
++struct hostdev_uses {
++	int n;
++	struct {
++		unsigned long addr, len;
++		bool write;
++	} use[USES_MAX];
++};
++
++static void hostdev_prepare(struct hostdev_uses *u, unsigned long addr, unsigned long len, int depth);
++
++static bool hostdev_ready(struct hostdev_uses *u)
++{
++	int i;
++
++	for (i = 0; i < u->n; i++)
++		if (!um_host_mapped(u->use[i].addr, u->use[i].len, u->use[i].write))
++			return false;
++	return true;
++}
++
++/*
++ * After an eviction (um_evict_mappings()) the page tables still say that a page is
++ * there. A program brings its host mapping back with a page fault; the host, which
++ * works on the memory by itself, says EFAULT.
++ */
++static void hostdev_uses_remap(struct hostdev_uses *u)
++{
++	int i;
++
++	for (i = 0; i < u->n; i++)
++		um_host_remap(u->use[i].addr, u->use[i].len);
++}
++
++static void hostdev_uses_again(struct hostdev_uses *u)
++{
++	int i;
++
++	for (i = 0; i < u->n; i++)
++		um_fault_in(u->use[i].addr, u->use[i].len);
++}
++
++/* LEN bytes at ADDR are there: what looks like a pointer into the memory of the process may be one */
++static void hostdev_scan(struct hostdev_uses *u, unsigned long addr, unsigned long len, int depth)
++{
++	unsigned long v[32], n, i, end = addr + min(len, SCAN_BYTES);
++
++	for (addr = ALIGN(addr, 8); addr + 8 <= end; addr += n) {
++		n = min(end - addr, sizeof(v)) & ~7UL;
++		if (copy_from_user(v, (void __user *)addr, n))
++			return;
++		for (i = 0; i < n / 8; i++)
++			if (v[i] >= 16 * PAGE_SIZE && v[i] < TASK_SIZE - PAGE_SIZE)
++				hostdev_prepare(u, v[i], NESTED_BYTES, depth + 1);
++	}
++}
++
++/* The part of [addr, addr + len) that lies in the VMA of addr; what cannot be had is left */
++static void hostdev_prepare(struct hostdev_uses *u, unsigned long addr, unsigned long len, int depth)
++{
++	struct vm_area_struct *vma;
++	unsigned long end = 0;
++	bool write = false;
++
++	mmap_read_lock(current->mm);
++	vma = vma_lookup(current->mm, addr);
++	if (vma && !(vma->vm_flags & VM_PFNMAP) && (vma->vm_flags & VM_READ))
++		end = vma->vm_end, write = vma->vm_flags & VM_WRITE;
++	mmap_read_unlock(current->mm);
++	if (!end)
++		return;
++	len = min(len, end - addr);
++	if (!um_fault_in(addr, len) && u->n < USES_MAX) {
++		u->use[u->n].addr = addr;
++		u->use[u->n].len = len;
++		u->use[u->n++].write = write;
++	}
++	if (depth < 2)
++		hostdev_scan(u, addr, len, depth);
++}
++
++/* ---- memory of the process that the device keeps ------------------------ */
++
++#define NV_IOCTL_MAGIC		'F'
++#define NV_ESC_RM_ALLOC_MEMORY	0x27
++#define NV_ESC_RM_FREE		0x29
++#define NV_ESC_RM_CONTROL	0x2A
++#define NV_ESC_RM_ALLOC		0x2B
++#define NV_ESC_RM_VID_HEAP	0x4A
++#define NV01_OS_DESCRIPTOR	0x71
++#define NVOS32_ALLOC_OS_DESC	27
++
++static void hostdev_unpin(struct hostdev_pin *p)
++{
++	unpin_user_pages_dirty_lock(p->pages, p->n, true);
++	kvfree(p->pages);
++	kfree(p);
++}
++
++/*
++ * The host makes a mapping of its own for each piece of a range that does not lie
++ * in one piece in the guest's memory, and a process there has 65530 of them
++ * (vm.max_map_count). Once files have filled the memory, a free piece is 16 or 32
++ * KiB: 512 MiB of pinned memory took 65104, and the call failed with EFAULT. So
++ * what the device is to keep moves into huge pages first, as MADV_COLLAPSE does
++ * it. What cannot (no free memory, pinned already) stays where it is.
++ */
++#define COLLAPSE_TIME	(10 * HZ)
++
++static void hostdev_collapse(unsigned long addr, unsigned long end)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	bool dropped, whole = true;
++	unsigned long stop, late = jiffies + COLLAPSE_TIME;
++	int err;
++
++	addr = ALIGN(addr, HPAGE_PMD_SIZE);
++	/* CUDA hands over memory that nobody has used yet, and what is empty does not collapse: a page of each piece */
++	for (stop = addr; stop + HPAGE_PMD_SIZE <= end; stop += HPAGE_PMD_SIZE) {
++		struct page *page;
++
++		if (get_user_pages_fast(stop, 1, FOLL_WRITE, &page) != 1)
++			break;
++		put_page(page);
++	}
++	while (addr + HPAGE_PMD_SIZE <= end && time_before(jiffies, late) && !fatal_signal_pending(current)) {
++		if (!whole) {
++			/* a collapse gives up early when no huge page is free: make one free */
++			struct page *room = alloc_pages(GFP_HIGHUSER_MOVABLE | __GFP_COMP | __GFP_NOWARN |
++							__GFP_RETRY_MAYFAIL, HPAGE_PMD_ORDER);
++
++			if (room)
++				__free_pages(room, HPAGE_PMD_ORDER);
++		}
++		mmap_read_lock(mm);
++		vma = vma_lookup(mm, addr);
++		if (!vma) {
++			mmap_read_unlock(mm);
++			return;
++		}
++		stop = min(end, vma->vm_end);
++		if ((vma->vm_flags & VM_PFNMAP) || stop - addr < HPAGE_PMD_SIZE) {
++			mmap_read_unlock(mm);
++			addr = ALIGN(stop, HPAGE_PMD_SIZE);
++			continue;
++		}
++		/* all of it with one call; when that ended early, piece by piece: each one saves up to 512 mappings */
++		if (!whole)
++			stop = addr + HPAGE_PMD_SIZE;
++		dropped = false;
++		err = madvise_collapse(vma, addr, stop, &dropped);
++		mmap_read_unlock(mm);
++		if (err && whole) {
++			whole = false;
++			continue;
++		}
++		addr = ALIGN(stop, HPAGE_PMD_SIZE);
++		if (stop & ~HPAGE_PMD_MASK)
++			whole = true;
++	}
++}
++
++static struct hostdev_pin *hostdev_pin_range(struct hostdev_uses *u, unsigned long addr, unsigned long len)
++{
++	struct hostdev_pin *p;
++	unsigned long n, got = 0;
++
++	if (!len || addr + len < addr || addr + len > TASK_SIZE)
++		return NULL;
++	len += addr & ~PAGE_MASK;
++	addr &= PAGE_MASK;
++	n = PAGE_ALIGN(len) >> PAGE_SHIFT;
++	p = kzalloc(sizeof(*p), GFP_KERNEL);
++	if (!p)
++		return NULL;
++	p->pages = kvcalloc(n, sizeof(*p->pages), GFP_KERNEL);
++	if (!p->pages)
++		goto out;
++	hostdev_collapse(addr, addr + (n << PAGE_SHIFT));
++	while (got < n) {
++		long r = pin_user_pages_fast(addr + (got << PAGE_SHIFT),
++					     min(n - got, 512UL),
++					     FOLL_WRITE | FOLL_LONGTERM,
++					     p->pages + got);
++		if (r <= 0)
++			goto out_unpin;
++		got += r;
++	}
++	p->n = n;
++	if (hostdev_trace) {
++		unsigned long i, pieces = 1;
++
++		for (i = 1; i < n; i++)
++			pieces += page_to_pfn(p->pages[i]) != page_to_pfn(p->pages[i - 1]) + 1;
++		pr_info("hostdev: %lu KiB at %lx stay for the device, in %lu pieces\n", n << (PAGE_SHIFT - 10), addr, pieces);
++	}
++	if (!um_fault_in(addr, n << PAGE_SHIFT) && u->n < USES_MAX) {
++		u->use[u->n].addr = addr;
++		u->use[u->n].len = n << PAGE_SHIFT;
++		u->use[u->n++].write = true;
++	}
++	return p;
++
++out_unpin:
++	unpin_user_pages(p->pages, got);
++out:
++	kvfree(p->pages);
++	kfree(p);
++	return NULL;
++}
++
++/*
++ * NVIDIA: the pages behind an "OS descriptor" (cudaHostRegister() and the
++ * like) are written by the device until the object is freed. Three calls make
++ * one. The host pins its pages; the guest has to keep them where they are.
++ */
++static struct hostdev_pin *hostdev_pin_for(struct hostdev_uses *u, unsigned int cmd, unsigned long arg)
++{
++	struct hostdev_pin *p;
++	u32 w[24];
++	u64 *q = (u64 *)w;
++	u32 par[12];
++	u64 *pq = (u64 *)par;
++	unsigned long addr, limit;
++	u32 client, handle;
++
++	if (_IOC_TYPE(cmd) != NV_IOCTL_MAGIC)
++		return NULL;
++	memset(w, 0, sizeof(w));
++	switch (_IOC_NR(cmd)) {
++	case NV_ESC_RM_ALLOC_MEMORY:	/* NVOS02: root parent new class flags - pMemory limit */
++		if (copy_from_user(w, (void __user *)arg, 48) || w[3] != NV01_OS_DESCRIPTOR)
++			return NULL;
++		client = w[0], handle = w[2], addr = q[3], limit = q[4];
++		break;
++	case NV_ESC_RM_ALLOC:		/* NVOS21/64: root parent new class pAllocParms */
++		if (copy_from_user(w, (void __user *)arg, 32) || w[3] != NV01_OS_DESCRIPTOR ||
++		    copy_from_user(par, (void __user *)q[2], 40))
++			return NULL;	/* type flags attr attr2 descriptor limit */
++		client = w[0], handle = w[2], addr = pq[2], limit = pq[3];
++		break;
++	case NV_ESC_RM_VID_HEAP:	/* NVOS32: root parent function hVASpace heap status total free data */
++		if (copy_from_user(w, (void __user *)arg, 96) || w[2] != NVOS32_ALLOC_OS_DESC)
++			return NULL;	/* data: hMemory type flags attr attr2 - descriptor limit */
++		client = w[0], handle = w[10], addr = q[8], limit = q[9];
++		break;
++	default:
++		return NULL;
++	}
++	p = hostdev_pin_range(u, addr, limit + 1);
++	if (p)
++		p->client = client, p->handle = handle;
++	else
++		pr_warn_ratelimited("hostdev: %lu bytes at %lx for the device could not be pinned\n", limit + 1, addr);
++	return p;
++}
++
++/* The object or the whole client was freed */
++static void hostdev_pins_freed(struct hostdev_file *hf, u32 client, u32 handle)
++{
++	struct hostdev_pin *p, *t;
++	LIST_HEAD(gone);
++
++	spin_lock(&hf->pin_lock);
++	list_for_each_entry_safe(p, t, &hf->pins, list)
++		if (p->client == client && (p->handle == handle || handle == client))
++			list_move(&p->list, &gone);
++	spin_unlock(&hf->pin_lock);
++	list_for_each_entry_safe(p, t, &gone, list)
++		hostdev_unpin(p);
++}
++
++/* ---- the file operations ------------------------------------------------ */
++
++static void hostdev_tick(struct work_struct *work)
++{
++	struct hostdev_file *hf = container_of(work, struct hostdev_file, tick.work);
++
++	wake_up_interruptible_poll(&hf->wq, EPOLLIN | EPOLLPRI | EPOLLRDNORM);
++	if (wq_has_sleeper(&hf->wq))
++		schedule_delayed_work(&hf->tick, 1);
++}
++
++static int hostdev_open(struct inode *inode, struct file *file)
++{
++	struct hostdev *dev = container_of(inode->i_cdev, struct hostdev, cdev);
++	struct hostdev_file *hf = kzalloc(sizeof(*hf), GFP_KERNEL);
++
++	if (!hf)
++		return -ENOMEM;
++	hf->fd = os_hostdev_open(dev->path, (file->f_mode & FMODE_WRITE) != 0, (file->f_flags & O_NONBLOCK) != 0);
++	if (hf->fd < 0) {
++		int err = hf->fd;
++
++		kfree(hf);
++		return err;
++	}
++	hf->dev = dev;
++	INIT_LIST_HEAD(&hf->mirrors);
++	INIT_LIST_HEAD(&hf->pins);
++	spin_lock_init(&hf->pin_lock);
++	init_waitqueue_head(&hf->wq);
++	mutex_init(&hf->irq_mutex);
++	INIT_DELAYED_WORK(&hf->tick, hostdev_tick);
++	file->private_data = hf;
++	return nonseekable_open(inode, file);
++}
++
++static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct hostdev_file *hf = file->private_data;
++	struct mm_struct *mm = current->mm;
++	unsigned long size = _IOC_SIZE(cmd) ?: PLAIN_BYTES;
++	struct hostdev_uses *u;
++	struct hostdev_pin *pin;
++	struct hostdev_mm *hm;
++	bool ready = false;
++	int tries = 0;
++	struct mm_id *id;
++	unsigned int evictions;
++	u32 h[3];
++	long ret = -EFAULT;
++	int fd;
++
++	if (!mm || !using_seccomp)
++		return -ENXIO;
++	u = kmalloc(sizeof(*u), GFP_KERNEL);
++	if (!u)
++		return -ENOMEM;
++	u->n = 0;
++	/* the range of a pin first: it must not fall out of a full list */
++	pin = hostdev_pin_for(u, cmd, arg);
++	hostdev_prepare(u, arg, size, 0);
++	if (_IOC_TYPE(cmd) == NV_IOCTL_MAGIC && _IOC_NR(cmd) == NV_ESC_RM_CONTROL) {
++		u64 q[4];	/* NVOS54: client object cmd flags params paramsSize */
++
++		if (!copy_from_user(q, (void __user *)arg, sizeof(q)) && (u32)q[3] > NESTED_BYTES)
++			hostdev_prepare(u, q[2], (u32)q[3], 1);
++	}
++
++	hm = hostdev_mm(mm);
++	if (!hm) {
++		if (pin)
++			hostdev_unpin(pin);
++		kfree(u);
++		return -ENOMEM;
++	}
++again:
++	evictions = READ_ONCE(mm->context.evictions);
++	if (evictions)
++		hostdev_uses_remap(u);
++	id = um_stub_get();
++	mutex_lock(&hm->lock);
++	fd = hostdev_stub_fd(id, hf);
++	/* The calls of several threads go side by side; only the one number without an owner is lent */
++	if (fd != STUB_TMP_FD)
++		mutex_unlock(&hm->lock);
++	if (fd < 0) {
++		ret = fd;
++	} else if (READ_ONCE(id->pid) <= 0) {
++		ret = -ESRCH;
++	} else {
++		um_tlb_stub_enter(id);
++		WRITE_ONCE(id->in_host_call, 1);
++		smp_mb(); /* the call before the look at the evictions: um_evict_mappings() */
++		ready = hostdev_ready(u) && READ_ONCE(mm->context.evictions) == evictions;
++		if (ready || tries >= 50)
++			ret = stub_host_syscall(id, __NR_ioctl, fd, cmd, arg, 0, 0, 0);
++		WRITE_ONCE(id->in_host_call, 0);
++		/* What is queued is made in each case, or the call was not made: again */
++		if (!hostdev_made(id)) {
++			ready = false;
++			ret = -ENOMEM;
++		}
++		um_tlb_stub_exit(id);
++	}
++	if (fd == STUB_TMP_FD)
++		mutex_unlock(&hm->lock);
++	exit_turnstile(id);
++	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
++		hostdev_uses_again(u);
++		goto again;
++	}
++	kfree(u);
++
++	if (hostdev_trace)
++		pr_info("hostdev: %s[%d] ioctl(%s fd %d, %x, %lx) = %ld\n", current->comm,
++			current->pid, hf->dev->path, fd, cmd, arg, ret);
++	if (hostdev_trace > 1) {
++		u32 w[24] = {};
++
++		if (!copy_from_user(w, (void __user *)arg, min_t(unsigned long, _IOC_SIZE(cmd) ?: 32, sizeof(w))))
++			pr_info("hostdev:   after: %*ph\n", 64, w);
++		if (!copy_from_user(w, (void __user *)arg, 32))
++			pr_info("hostdev:   words: %x %x %x %x  %x %x %x %x\n", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
++	}
++	if (pin && ret) {
++		hostdev_unpin(pin);
++	} else if (pin) {
++		spin_lock(&hf->pin_lock);
++		list_add(&pin->list, &hf->pins);
++		spin_unlock(&hf->pin_lock);
++	}
++	if (!ret && _IOC_TYPE(cmd) == NV_IOCTL_MAGIC && _IOC_NR(cmd) == NV_ESC_RM_FREE &&
++	    !copy_from_user(h, (void __user *)arg, sizeof(h)))
++		hostdev_pins_freed(hf, h[0], h[2]);
++	return ret;
++}
++
++static void hostdev_vma_close(struct vm_area_struct *vma)
++{
++	struct mm_struct *mm = vma->vm_mm;
++	struct mm_id *id;
++
++	if (!mm->context.hostdev)
++		return;		/* an MM that ends: hostdev_exit_mm() */
++	id = slot_of(mm);
++	host_call(id, __NR_munmap, vma->vm_start, vma->vm_end - vma->vm_start, 0, 0, 0, 0);
++	hostdev_map_cut(mm->context.hostdev, vma->vm_start, vma->vm_end);
++	exit_turnstile(id);
++}
++
++static int hostdev_vma_mremap(struct vm_area_struct *vma)
++{
++	return -EINVAL;
++}
++
++static int hostdev_vma_mprotect(struct vm_area_struct *vma, unsigned long start,
++				unsigned long end, unsigned long flags)
++{
++	int prot = (flags & VM_READ ? 1 : 0) | (flags & VM_WRITE ? 2 : 0) | (flags & VM_EXEC ? 4 : 0);
++
++	struct mm_id *id = slot_of(vma->vm_mm);
++	int ret = host_call(id, __NR_mprotect, start, end - start, prot, 0, 0, 0);
++
++	exit_turnstile(id);
++	return ret;
++}
++
++static vm_fault_t hostdev_vma_fault(struct vm_fault *vmf)
++{
++	return VM_FAULT_SIGBUS;		/* the host refused the access */
++}
++
++const struct vm_operations_struct hostdev_vm_ops = {
++	.close = hostdev_vma_close,
++	.mremap = hostdev_vma_mremap,
++	.mprotect = hostdev_vma_mprotect,
++	.fault = hostdev_vma_fault,
++};
++
++static int hostdev_mmap(struct file *file, struct vm_area_struct *vma)
++{
++	struct hostdev_file *hf = file->private_data;
++	struct mm_struct *mm = vma->vm_mm;
++	unsigned long len = vma->vm_end - vma->vm_start;
++	struct hostdev_mm *hm;
++	struct hostdev_map *map;
++	struct mm_id *id;
++	int fd, prot = (vma->vm_flags & VM_READ ? 1 : 0) | (vma->vm_flags & VM_WRITE ? 2 : 0) |
++		       (vma->vm_flags & VM_EXEC ? 4 : 0);
++	long ret;
++
++	if (!using_seccomp || mm != current->mm)
++		return -ENXIO;
++	if (!(vma->vm_flags & VM_SHARED))
++		return -EINVAL;
++	hm = hostdev_mm(mm);
++	map = hm ? kmalloc(sizeof(*map), GFP_KERNEL) : NULL;
++	if (!map)
++		return -ENOMEM;
++	map->start = vma->vm_start;
++	map->end = vma->vm_end;
++	vm_flags_set(vma, VM_IO | VM_PFNMAP | VM_DONTEXPAND | VM_DONTCOPY | VM_DONTDUMP);
++
++	id = um_stub_get();
++	mutex_lock(&hm->lock);
++	fd = hostdev_stub_fd(id, hf);
++	ret = fd < 0 ? fd : host_call(id, __NR_mmap, vma->vm_start, len, prot,
++					     0x11 /* MAP_SHARED | MAP_FIXED */, fd,
++					     (long)(vma->vm_pgoff << PAGE_SHIFT));
++	mutex_unlock(&hm->lock);
++	exit_turnstile(id);
++	if (ret == vma->vm_start) {
++		guard(spinlock)(&hm->maps_lock);
++		list_add(&map->list, &hm->maps);
++	} else {
++		kfree(map);
++	}
++	if (hostdev_trace)
++		pr_info("hostdev: %s[%d] mmap(%s, %lx + %lx, %lx) = %lx\n", current->comm,
++			current->pid, hf->dev->path, vma->vm_start, len, vma->vm_pgoff << PAGE_SHIFT, ret);
++	if (ret != vma->vm_start)
++		return IS_ERR_VALUE(ret) ? ret : -ENXIO;
++	vma->vm_ops = &hostdev_vm_ops;
++	return 0;
++}
++
++static irqreturn_t hostdev_irq(int irq, void *data)
++{
++	struct hostdev_file *hf = data;
++
++	wake_up_interruptible_poll(&hf->wq, EPOLLIN | EPOLLPRI | EPOLLRDNORM);
++	return IRQ_HANDLED;
++}
++
++static __poll_t hostdev_poll(struct file *file, poll_table *wait)
++{
++	struct hostdev_file *hf = file->private_data;
++	int ev;
++
++	if (!hf->irq) {
++		mutex_lock(&hf->irq_mutex);
++		if (!hf->irq) {
++			int irq = um_request_irq(UM_IRQ_ALLOC, hf->fd, IRQ_READ, hostdev_irq, 0, "hostdev", hf);
++
++			WRITE_ONCE(hf->irq, irq > 0 ? irq : -1);
++		}
++		mutex_unlock(&hf->irq_mutex);
++	}
++	poll_wait(file, &hf->wq, wait);
++	ev = os_hostdev_poll(hf->fd);
++	if (ev < 0)
++		return EPOLLERR;
++	if (!ev && hf->irq < 0)
++		schedule_delayed_work(&hf->tick, 1);
++	return (__force __poll_t)ev;
++}
++
++static int hostdev_release(struct inode *inode, struct file *file)
++{
++	struct hostdev_file *hf = file->private_data;
++	struct hostdev_mirror *m;
++	struct hostdev_pin *p, *t;
++
++	if (hf->irq > 0)
++		um_free_irq(hf->irq, hf);
++	cancel_delayed_work_sync(&hf->tick);
++	for (;;) {
++		struct mm_struct *mm;
++		int fd;
++
++		spin_lock(&mirror_lock);
++		m = list_first_entry_or_null(&hf->mirrors, struct hostdev_mirror, of_file);
++		if (!m) {
++			spin_unlock(&mirror_lock);
++			break;
++		}
++		list_del(&m->of_file);
++		m->hf = NULL;		/* hostdev_mirror() of that MM drops it */
++		mm = m->mm;
++		fd = m->fd;
++		if (!mmget_not_zero(mm))
++			mm = NULL;	/* hostdev_exit_mm() closes it */
++		spin_unlock(&mirror_lock);
++		if (mm) {
++			/* the number may have been given again meanwhile: then it is of another entry */
++			struct mm_id *id = slot_of(mm);
++
++			if (mm->context.hostdev) {
++				struct hostdev_mirror *x, *y;
++
++				guard(mutex)(&mm->context.hostdev->lock);
++				list_for_each_entry_safe(x, y, &mm->context.hostdev->mirrors, of_mm)
++					if (!x->hf && x->fd == fd) {
++						spin_lock(&mirror_lock);
++						list_del(&x->of_mm);
++						spin_unlock(&mirror_lock);
++						kfree(x);
++						host_call(id, __NR_close, fd, 0, 0, 0, 0, 0);
++					}
++			}
++			exit_turnstile(id);
++			mmput(mm);
++		}
++	}
++	os_close_file(hf->fd);
++	list_for_each_entry_safe(p, t, &hf->pins, list)
++		hostdev_unpin(p);
++	kfree(hf);
++	return 0;
++}
++
++static const struct file_operations hostdev_fops = {
++	.owner = THIS_MODULE,
++	.open = hostdev_open,
++	.release = hostdev_release,
++	.unlocked_ioctl = hostdev_ioctl,
++	.mmap = hostdev_mmap,
++	.poll = hostdev_poll,
++};
++
++/*
++ * User copies: a mapping of the device has no pages in the guest. The host
++ * copies between it and the guest memory file, which the stub has open.
++ * BUF is in the linear map. Returns the bytes that were not copied.
++ */
++static unsigned long user_copy(unsigned long uaddr, void *buf, unsigned long len, int to_user)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	bool ours, atomic = faulthandler_disabled();
++	struct mm_id *id;
++	long ret;
++
++	if (!mm || !mm->context.hostdev)
++		return len;
++	if (atomic ? !mmap_read_trylock(mm) : mmap_read_lock_killable(mm))
++		return len;
++	vma = vma_lookup(mm, uaddr);
++	ours = vma && vma->vm_ops == &hostdev_vm_ops && uaddr + len <= vma->vm_end;
++	mmap_read_unlock(mm);
++	if (!ours)
++		return len;
++	if (!atomic) {
++		id = um_stub_get();
++	} else {
++		id = &mm->context.id;
++		if (!mutex_trylock(__get_turnstile(id)))
++			return len;
++	}
++	ret = host_call(id, to_user ? __NR_pread64 : __NR_pwrite64, STUB_HOSTDEV_PHYSMEM_FD,
++			uaddr, len, __pa(buf), 0, 0);
++	exit_turnstile(id);
++	return ret < 0 ? len : len - min_t(unsigned long, ret, len);
++}
++
++unsigned long hostdev_user_copy(unsigned long uaddr, void *buf, unsigned long len, int to_user)
++{
++	void *page;
++
++	if (!current->mm || !current->mm->context.hostdev)
++		return len;
++	/* The image of the kernel is not in the memory file */
++	if (virt_addr_valid(buf) && (unsigned long)buf >= uml_reserved)
++		return user_copy(uaddr, buf, len, to_user);
++	page = (void *)__get_free_page(GFP_ATOMIC);
++	if (!page)
++		return len;
++	while (len) {
++		unsigned long n = min(len, PAGE_SIZE), left;
++
++		if (to_user)
++			memcpy(page, buf, n);
++		left = user_copy(uaddr, page, n, to_user);
++		if (!to_user)
++			memcpy(buf, page, n - left);
++		len -= n - left;
++		if (left)
++			break;
++		uaddr += n;
++		buf += n;
++	}
++	free_page((unsigned long)page);
++	return len;
++}
++
++/* ---- /proc/driver/NAME of the host --------------------------------------- */
++
++#define PROC_TEXT	(64UL << 10)
++
++/* Read on the host at each open: the text can change */
++static int hostdev_proc_show(struct seq_file *m, void *v)
++{
++	char *buf = kvmalloc(PROC_TEXT, GFP_KERNEL);
++	int n;
++
++	if (!buf)
++		return -ENOMEM;
++	n = os_hostdev_read(m->private, buf, PROC_TEXT);
++	if (n > 0)
++		seq_write(m, buf, n);
++	kvfree(buf);
++	return n < 0 ? n : 0;
++}
++
++/* PATH: below /proc on the host; its directory is there already */
++void hostdev_proc_add(const char *path, int dir)
++{
++	const char *name = path + strlen("/proc/");
++
++	if (dir)
++		proc_mkdir(name, NULL);
++	else
++		proc_create_single_data(name, 0444, NULL, hostdev_proc_show, kstrdup(path, GFP_KERNEL));
++}
++
++static char *hostdev_devnode(const struct device *dev, umode_t *mode)
++{
++	const struct hostdev *d = dev_get_drvdata(dev);
++
++	if (mode && d)
++		*mode = d->mode;
++	/* nvidia-caps!nvidia-cap1: "!" is a directory */
++	return kstrdup(dev_name(dev), GFP_KERNEL);
++}
++
++static struct class hostdev_class = {
++	.name = "hostdev",
++	.devnode = hostdev_devnode,
++};
++
++/* One word of hostdev=: PATH[:NAME] */
++static void __init hostdev_add(char *path)
++{
++	static bool nvidia __initdata;
++	struct hostdev *d = &hostdevs[hostdev_n];
++	unsigned int maj, min, mode;
++	char *name, *s;
++	int i, err;
++
++	name = strchr(path, ':');
++	if (name)
++		*name++ = 0;
++	if (strncmp(path, "/dev/", 5) || (name && !*name) || os_hostdev_stat(path, &maj, &min, &mode)) {
++		pr_err("hostdev: %s is no character device of the host\n", path);
++		return;
++	}
++	d->path = kstrdup(path, GFP_KERNEL);
++	d->name = kstrdup(name ?: path + 5, GFP_KERNEL);
++	/* What /proc/devices says: the name of the driver */
++	s = kstrdup(d->name, GFP_KERNEL);
++	if (!d->path || !d->name || !s)
++		return;
++	d->mode = mode & 0777;
++	if (!strncmp(s, "nvidia", 6) && maj == 195 && min < 254)
++		s[6] = 0;
++	else if (!strcmp(s, "nvidia-uvm-tools"))
++		s[10] = 0;
++	if (!nvidia && !strncmp(path + 5, "nvidia", 6)) {
++		nvidia = true;
++		os_hostdev_walk("/proc/driver/nvidia", hostdev_proc_add);
++	}
++	strreplace(s, '/', '-');
++	d->devt = MKDEV(maj, min);
++	/*
++	 * The number of the host, or else another major, but one for all
++	 * devices that have one major on the host: libcuda makes the
++	 * nodes anew from what /proc/devices says.
++	 */
++	for (i = 0; i < hostdev_n; i++)
++		if (hostdevs[i].host_major == maj)
++			d->devt = MKDEV(MAJOR(hostdevs[i].devt), min);
++	d->host_major = maj;
++	err = MAJOR(d->devt) < 120 ? -EBUSY : register_chrdev_region(d->devt, 1, s);
++	if (err)	/* taken, or a number of the kernel's own devices, which come after this */
++		err = alloc_chrdev_region(&d->devt, min, 1, s);
++	if (!err) {
++		cdev_init(&d->cdev, &hostdev_fops);
++		err = cdev_add(&d->cdev, d->devt, 1);
++	}
++	if (err) {
++		pr_err("hostdev: %s: no number (%d)\n", path, err);
++		return;
++	}
++	pr_info("hostdev: %s of the host, %u:%u\n", path, MAJOR(d->devt), MINOR(d->devt));
++	hostdev_n++;
++}
++
++static int __init hostdev_init(void)
++{
++	char *path;
++	int err;
++
++	if (!hostdev_paths)
++		return 0;
++	if (!using_seccomp) {
++		pr_err("hostdev: needs seccomp=on\n");
++		return 0;
++	}
++	err = class_register(&hostdev_class);
++	if (err)
++		return err;
++	while ((path = strsep(&hostdev_paths, ",")) && hostdev_n < HOSTDEV_MAX)
++		if (*path)
++			hostdev_add(path);
++	return 0;
++}
++fs_initcall(hostdev_init);	/* before drivers that take any free major */
++
++/*
++ * The nodes in /dev come last: when the guest has a device of its own with this
++ * name (/dev/zero, /dev/fuse), its node stays, and hostdev= needs a NAME.
++ */
++static int __init hostdev_nodes(void)
++{
++	struct device *dev;
++	char *s;
++	int i;
++
++	for (i = 0; i < hostdev_n; i++) {
++		s = kstrdup(hostdevs[i].name, GFP_KERNEL);
++		if (!s)
++			return -ENOMEM;
++		strreplace(s, '/', '!');
++		dev = device_create(&hostdev_class, NULL, hostdevs[i].devt, &hostdevs[i], "%s", s);
++		if (IS_ERR(dev))
++			pr_err("hostdev: %s: no node (%ld)\n", hostdevs[i].name, PTR_ERR(dev));
++		kfree(s);
++	}
++	return 0;
++}
++late_initcall(hostdev_nodes);
+diff --git a/arch/um/drivers/hostdev_user.c b/arch/um/drivers/hostdev_user.c
+new file mode 100644
+index 0000000..2fb3b10
+--- /dev/null
++++ b/arch/um/drivers/hostdev_user.c
+@@ -0,0 +1,103 @@
++// SPDX-License-Identifier: GPL-2.0
++/* The calls of the C library for hostdev_kern.c */
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/resource.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <unistd.h>
++#include <hostdev.h>
++
++/* The stub has FDs up to WANT: 0 when the limit of this process allows them */
++int os_hostdev_nofile(int want)
++{
++	struct rlimit r;
++
++	if (getrlimit(RLIMIT_NOFILE, &r) < 0)
++		return -errno;
++	if (r.rlim_cur > (rlim_t)want)
++		return 0;
++	if (r.rlim_max <= (rlim_t)want)
++		return -EMFILE;
++	r.rlim_cur = want + 1;
++	return setrlimit(RLIMIT_NOFILE, &r) < 0 ? -errno : 0;
++}
++
++int os_hostdev_open(const char *path, int writable, int nonblock)
++{
++	int fd = open(path, (writable ? O_RDWR : O_RDONLY) | (nonblock ? O_NONBLOCK : 0) | O_NOCTTY | O_CLOEXEC);
++
++	return fd < 0 ? -errno : fd;
++}
++
++int os_hostdev_stat(const char *path, unsigned int *maj, unsigned int *min, unsigned int *mode)
++{
++	struct stat st;
++
++	if (stat(path, &st) < 0)
++		return -errno;
++	if (!S_ISCHR(st.st_mode))
++		return -ENODEV;
++	*maj = major(st.st_rdev);
++	*min = minor(st.st_rdev);
++	*mode = st.st_mode;
++	return 0;
++}
++
++int os_hostdev_poll(int fd)
++{
++	struct pollfd p = { .fd = fd, .events = POLLIN | POLLPRI | POLLRDNORM };
++	int n;
++
++	do {
++		n = poll(&p, 1, 0);
++	} while (n < 0 && errno == EINTR);
++	return n < 0 ? -errno : n ? p.revents : 0;
++}
++
++int os_hostdev_read(const char *path, char *buf, int size)
++{
++	int fd = open(path, O_RDONLY | O_CLOEXEC), n = 0, r;
++
++	if (fd < 0)
++		return -errno;
++	while (n < size) {
++		r = read(fd, buf + n, size - n);
++		if (r < 0 && errno == EINTR)
++			continue;
++		if (r <= 0)
++			break;
++		n += r;
++	}
++	close(fd);
++	return n;
++}
++
++/* ADD for PATH and what is below it, a directory before its files */
++void os_hostdev_walk(const char *path, void (*add)(const char *path, int dir))
++{
++	char sub[256];
++	struct dirent *e;
++	struct stat st;
++	DIR *d;
++
++	d = opendir(path);
++	if (!d)
++		return;
++	add(path, 1);
++	while ((e = readdir(d))) {
++		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
++			continue;
++		if (snprintf(sub, sizeof(sub), "%s/%s", path, e->d_name) >= (int)sizeof(sub) || lstat(sub, &st) < 0)
++			continue;
++		if (S_ISDIR(st.st_mode))
++			os_hostdev_walk(sub, add);
++		else if (S_ISREG(st.st_mode))
++			add(sub, 0);
++	}
++	closedir(d);
++}
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index 03b5246..fa34b7f 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -36,6 +36,9 @@ typedef struct mm_context {
+ 	unsigned long sync_tlb_range_from;
+ 	unsigned long sync_tlb_range_to;
+ 
++	struct hostdev_mm *hostdev;	/* hostdev_kern.c: NULL without open host devices */
++	unsigned int evictions;		/* how often um_evict_mappings() was called */
++
+ #ifndef CONFIG_MMU
+ 	unsigned long   end_brk;
+ #ifdef CONFIG_BINFMT_ELF_FDPIC
+diff --git a/arch/um/include/asm/mmu_context.h b/arch/um/include/asm/mmu_context.h
+index 528b217..76aaddd 100644
+--- a/arch/um/include/asm/mmu_context.h
++++ b/arch/um/include/asm/mmu_context.h
+@@ -10,9 +10,26 @@
+ #include <linux/mm_types.h>
+ #include <linux/mmap_lock.h>
+ 
+-#include <asm/mm_hooks.h>
++#include <hostdev.h>
+ #include <asm/mmu.h>
+ 
++static inline int arch_dup_mmap(struct mm_struct *oldmm, struct mm_struct *mm)
++{
++	return 0;
++}
++
++static inline void arch_exit_mmap(struct mm_struct *mm)
++{
++	if (mm->context.hostdev)
++		hostdev_exit_mm(mm);
++}
++
++static inline bool arch_vma_access_permitted(struct vm_area_struct *vma,
++		bool write, bool execute, bool foreign)
++{
++	return true;
++}
++
+ static inline void switch_mm(struct mm_struct *prev, struct mm_struct *next, 
+ 			     struct task_struct *tsk)
+ {
+diff --git a/arch/um/include/shared/hostdev.h b/arch/um/include/shared/hostdev.h
+new file mode 100644
+index 0000000..152d565
+--- /dev/null
++++ b/arch/um/include/shared/hostdev.h
+@@ -0,0 +1,41 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __UM_HOSTDEV_H
++#define __UM_HOSTDEV_H
++
++struct mm_struct;
++struct mm_id;
++
++/* um_tlb_stub_enter(); ATOMIC: false when it would have to sleep */
++extern _Bool __um_tlb_stub_enter(struct mm_id *mm_id, _Bool atomic);
++
++extern int os_hostdev_open(const char *path, int writable, int nonblock);
++extern int os_hostdev_stat(const char *path, unsigned int *maj, unsigned int *min, unsigned int *mode);
++extern int os_hostdev_nofile(int want);
++extern int os_hostdev_poll(int fd);
++extern int os_hostdev_read(const char *path, char *buf, int size);
++extern void os_hostdev_walk(const char *path, void (*add)(const char *path, int dir));
++extern void hostdev_proc_add(const char *path, int dir);
++
++/* The stub makes one call of the host; the caller holds the turnstile */
++extern long stub_host_syscall(struct mm_id *mm_idp, long nr, long a1, long a2,
++			      long a3, long a4, long a5, long a6);
++extern int stub_send_fd(struct mm_id *mm_idp, int fd, int to);
++
++extern int um_fault_in(unsigned long addr, unsigned long len);
++extern _Bool um_host_mapped(unsigned long addr, unsigned long len, _Bool write);
++extern void um_host_remap(unsigned long addr, unsigned long len);
++#ifdef CONFIG_UML_HOSTDEV
++extern void hostdev_exit_mm(struct mm_struct *mm);
++extern void um_evict_mappings(struct mm_id *id, unsigned long top);
++extern unsigned long hostdev_user_copy(unsigned long uaddr, void *buf,
++				       unsigned long len, int to_user);
++extern int uml_hostdev;
++#else
++static inline void hostdev_exit_mm(struct mm_struct *mm) { }
++#define um_evict_mappings(id, top) unmap(id, 0, top)
++static inline unsigned long hostdev_user_copy(unsigned long uaddr, void *buf,
++					      unsigned long len, int to_user) { return len; }
++#define uml_hostdev 0
++#endif
++
++#endif
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index fd18b44..d679a13 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -16,6 +16,16 @@
+  * of an entry of the FDs passed with the batch.
+  */
+ #define STUB_PHYSMEM_FD 3
++#define STUB_SOCK_FD 0		/* the socket to the kernel */
++/*
++ * With hostdev= the numbers below STUB_FD_RESERVED belong to the guest process:
++ * its open host devices have the same number in the stub. So the FDs of the
++ * stub itself move up. STUB_TMP_FD: a host device without a number.
++ */
++#define STUB_HOSTDEV_PHYSMEM_FD 1023
++#define STUB_HOSTDEV_SOCK_FD 1022
++#define STUB_TMP_FD 1021
++#define STUB_FD_RESERVED STUB_TMP_FD
+ #define STUB_FD_PHYSMEM STUB_MAX_FDS
+ 
+ /*
+@@ -38,6 +48,7 @@ struct mm_id {
+ 	 */
+ 	unsigned long seq;
+ 	int cpu;
++	int in_host_call;	/* the host works on the memory of the program for this slot */
+ 	unsigned long stack;
+ 	int syscall_data_len;
+ 
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index e4968bb..c0fc67e 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -47,6 +47,7 @@
+ 
+ struct stub_init_data {
+ 	int seccomp;
++	int hostdev;	/* the stub makes other calls, too (hostdev_kern.c) */
+ 
+ 	unsigned long stub_start;
+ 
+@@ -67,6 +68,8 @@ enum stub_syscall_type {
+ 	STUB_SYSCALL_MMAP,
+ 	STUB_SYSCALL_MUNMAP,
+ 	STUB_SYSCALL_THREAD,	/* one more host thread, its stack pointer in mem.addr */
++	STUB_SYSCALL_HOST,	/* the call in stub_data.host */
++	STUB_SYSCALL_FD,	/* the FD mem.fd of the batch becomes FD mem.addr */
+ };
+ 
+ struct stub_syscall {
+@@ -85,8 +88,13 @@ struct stub_data {
+ 	long err;
+ 
+ 	int syscall_data_len;
+-	/* 128 leaves enough room for additional fields in the struct */
+-	struct stub_syscall syscall_data[(UM_KERN_PAGE_SIZE - 128) / sizeof(struct stub_syscall)] __aligned(16);
++	/* 256 leaves enough room for additional fields in the struct */
++	struct stub_syscall syscall_data[(UM_KERN_PAGE_SIZE - 256) / sizeof(struct stub_syscall)] __aligned(16);
++
++	/* STUB_SYSCALL_HOST: its number, its arguments, its result */
++	struct {
++		long nr, arg[6], ret;
++	} host;
+ 
+ 	/* data shared with signal handler (only used in seccomp mode) */
+ 	short restart_wait;
+@@ -94,6 +102,8 @@ struct stub_data {
+ 	short syscall_fd_num;
+ 	/* seccomp mode: STUB_PHYSMEM_FD is the physical memory FD */
+ 	short seccomp_physmem;
++	/* with hostdev=: the stub's own FDs have the numbers STUB_HOSTDEV_* */
++	short hostdev;
+ 	/*
+ 	 * The hand-off on futex: each side spins up to spin iterations for
+ 	 * the other before it sleeps in FUTEX_WAIT, and says so in its
+diff --git a/arch/um/kernel/skas/Makefile b/arch/um/kernel/skas/Makefile
+index 7c7e9c6..9b70bd4 100644
+--- a/arch/um/kernel/skas/Makefile
++++ b/arch/um/kernel/skas/Makefile
+@@ -49,6 +49,9 @@ CFLAGS_stub_exe.o := $(CFLAGS_NO_HARDENING)
+ CFLAGS_stub.o += -fomit-frame-pointer
+ CFLAGS_stub_exe.o += -fomit-frame-pointer
+ 
++# The stub page is all that the stub process has: no jump table outside of it
++CFLAGS_stub.o += -fno-jump-tables
++
+ # Clang's stack var initialisation can use memset() or similar and that
+ # cannot be done for this code since we embed/move the stub
+ CFLAGS_stub.o += $(call cc-option, -ftrivial-auto-var-init=uninitialized)
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 85bf21f..efbafec 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -204,6 +204,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 	mutex_init(&mm->context.sync_mutex);
+ 	mm->context.nr_stubs = 1;
+ 	mm->context.syncing = 0;
++	mm->context.hostdev = NULL;
++	mm->context.evictions = 0;
+ 	mm->context.adding = NULL;
+ 	mm->context.refused = false;
+ 	spin_lock_init(&mm->context.sync_tlb_lock);
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 0bdfce9..fd3c378 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -43,7 +43,7 @@ static __always_inline int syscall_handler(struct stub_data *d, int fd_map[STUB_
+ 		switch (sc->syscall) {
+ 		case STUB_SYSCALL_MMAP:
+ 			if (d->seccomp_physmem && sc->mem.fd == STUB_FD_PHYSMEM)
+-				fd = STUB_PHYSMEM_FD;
++				fd = d->hostdev ? STUB_HOSTDEV_PHYSMEM_FD : STUB_PHYSMEM_FD;
+ 			else if (fd_map)
+ 				fd = fd_map[sc->mem.fd];
+ 			else
+@@ -72,6 +72,32 @@ static __always_inline int syscall_handler(struct stub_data *d, int fd_map[STUB_
+ 		case STUB_SYSCALL_THREAD:
+ 			d->thread = stub_clone_thread(sc->mem.addr);
+ 			break;
++		case STUB_SYSCALL_HOST:
++			/*
++			 * The last of its queue: the mappings in front of it are
++			 * made, and the other slots can go while the host works.
++			 */
++			__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
++			d->host.ret = stub_syscall6(d->host.nr, d->host.arg[0],
++						    d->host.arg[1], d->host.arg[2],
++						    d->host.arg[3], d->host.arg[4],
++						    d->host.arg[5]);
++			break;
++		case STUB_SYSCALL_FD:
++			res = sc->mem.addr;
++			if (!fd_map)
++				res = -9; /* EBADF */
++			else if (fd_map[sc->mem.fd] != sc->mem.addr)
++				res = stub_syscall2(__NR_dup2, fd_map[sc->mem.fd],
++						    sc->mem.addr);
++			else
++				fd_map[sc->mem.fd] = -1; /* it has the number: not closed below */
++			if (res != sc->mem.addr) {
++				d->err = res;
++				d->syscall_data_len = i;
++				return -1;
++			}
++			break;
+ 		default:
+ 			d->err = -95; /* EOPNOTSUPP */
+ 			d->syscall_data_len = i;
+@@ -181,7 +207,9 @@ restart_wait:
+ 		if (d->syscall_fd_num) {
+ 			/* Read passed FDs */
+ 			do {
+-				res = stub_syscall3(__NR_recvmsg, 0, (unsigned long)&msghdr, 0);
++				res = stub_syscall3(__NR_recvmsg,
++						    d->hostdev ? STUB_HOSTDEV_SOCK_FD : STUB_SOCK_FD,
++						    (unsigned long)&msghdr, 0);
+ 			} while (res == -EINTR);
+ 
+ 			/* We should never have a receive error (other than -EAGAIN) */
+@@ -201,7 +229,8 @@ restart_wait:
+ 			__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
+ 
+ 		while (num_fds)
+-			stub_syscall2(__NR_close, fd_map[--num_fds], 0);
++			if (fd_map[--num_fds] >= 0)
++				stub_syscall2(__NR_close, fd_map[num_fds], 0);
+ 	} else {
+ 		res = 0;
+ 	}
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index bf69030..6e4102d 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -131,6 +131,8 @@ enum {
+ 	SSF_CLONE, SSF_SIGMASK, SSF_SIGSTACK,
+ 	SSF_CLONE_FLAGS, SSF_CLONE_FLAGS_OK, SSF_MASK_HOW, SSF_MASK_HOW_OK,
+ 	SSF_STACK_OLD, SSF_STACK_OLD_OK,
++	SSF_HOST_IOCTL, SSF_HOST_DUP2, SSF_HOST_MPROTECT, SSF_HOST_CLOSE_RANGE,
++	SSF_HOST_PREAD, SSF_HOST_PWRITE,
+ 	SSF_FUTEX_OP, SSF_FUTEX_WAIT, SSF_FUTEX_WAKE,
+ #ifndef __i386__
+ 	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
+@@ -183,7 +185,7 @@ enum {
+ 	BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, (k), SSF_J(at, SSF_DENY), \
+ 		 SSF_J(at, no))
+ 
+-static __always_inline long seccomp_filter_install(unsigned long stub_start)
++static __always_inline long seccomp_filter_install(unsigned long stub_start, int hostdev)
+ {
+ 	struct sock_filter filter[SSF_LEN_ALL] = {
+ 		/* A call from outside the stub code page is a guest call */
+@@ -227,7 +229,25 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+ 		[SSF_SIGMASK] = SSF_JEQ(SSF_SIGMASK, __NR_rt_sigprocmask,
+ 					SSF_MASK_HOW, SSF_SIGSTACK),
+ 		[SSF_SIGSTACK] = SSF_JEQ(SSF_SIGSTACK, __NR_sigaltstack,
+-					 SSF_STACK_OLD, SSF_DENY),
++					 SSF_STACK_OLD, SSF_HOST_IOCTL),
++
++		/*
++		 * Only with hostdev=: what hostdev_kern.c asks for, on any FD.
++		 * Guest code can reach the host devices anyway. mprotect() ends
++		 * at or below the stub, as munmap() does.
++		 */
++		[SSF_HOST_IOCTL] = SSF_JEQ(SSF_HOST_IOCTL, __NR_ioctl,
++					   hostdev ? SSF_ALLOW : SSF_DENY, SSF_HOST_DUP2),
++		[SSF_HOST_DUP2] = SSF_JEQ(SSF_HOST_DUP2, __NR_dup2,
++					  hostdev ? SSF_ALLOW : SSF_DENY, SSF_HOST_MPROTECT),
++		[SSF_HOST_MPROTECT] = SSF_JEQ(SSF_HOST_MPROTECT, __NR_mprotect,
++					      hostdev ? SSF_RANGE : SSF_DENY, SSF_HOST_CLOSE_RANGE),
++		[SSF_HOST_CLOSE_RANGE] = SSF_JEQ(SSF_HOST_CLOSE_RANGE, __NR_close_range,
++						 hostdev ? SSF_ALLOW : SSF_DENY, SSF_HOST_PREAD),
++		[SSF_HOST_PREAD] = SSF_JEQ(SSF_HOST_PREAD, __NR_pread64,
++					   hostdev ? SSF_ALLOW : SSF_DENY, SSF_HOST_PWRITE),
++		[SSF_HOST_PWRITE] = SSF_JEQ(SSF_HOST_PWRITE, __NR_pwrite64,
++					    hostdev ? SSF_ALLOW : SSF_DENY, SSF_DENY),
+ 		[SSF_CLONE_FLAGS] = SSF_LD(SSF_ARG(0, 0)),
+ 		[SSF_CLONE_FLAGS_OK] = SSF_JEQ(SSF_CLONE_FLAGS_OK, STUB_THREAD_FLAGS,
+ 					       SSF_ALLOW, SSF_DENY),
+@@ -256,7 +276,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+ 
+ 		/* recvmsg(): FD 0, the socket to the kernel */
+ 		[SSF_RECV_FD] = SSF_LD(SSF_ARG(0, 0)),
+-		[SSF_RECV_FD_OK] = SSF_JEQ(SSF_RECV_FD_OK, 0,
++		[SSF_RECV_FD_OK] = SSF_JEQ(SSF_RECV_FD_OK, hostdev ? STUB_HOSTDEV_SOCK_FD : STUB_SOCK_FD,
+ 					   SSF_ALLOW, SSF_DENY),
+ 
+ 		/* mmap(): MAP_SHARED | MAP_FIXED, no other flag */
+@@ -274,7 +294,7 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+ 		 */
+ 		[SSF_FD] = SSF_LD(SSF_ARG(4, 0)),
+ 		[SSF_FD_OK] = SSF_JEQ(SSF_FD_OK, STUB_PHYSMEM_FD,
+-				      SSF_RANGE, SSF_DENY),
++				      SSF_RANGE, hostdev ? SSF_RANGE : SSF_DENY),
+ 
+ 		/*
+ 		 * mmap() and munmap(): addr + length <= stub_start. The
+@@ -414,16 +434,25 @@ noinline static void real_init(void)
+ 	 * memory FD (the FD of the stub data) from now on.
+ 	 */
+ 	if (init_data.seccomp) {
+-		if (init_data.stub_data_fd != STUB_PHYSMEM_FD) {
+-			res = stub_syscall2(__NR_dup2, init_data.stub_data_fd,
+-					    STUB_PHYSMEM_FD);
+-			if (res != STUB_PHYSMEM_FD)
++		int mem = init_data.hostdev ? STUB_HOSTDEV_PHYSMEM_FD : STUB_PHYSMEM_FD;
++		int sock = init_data.hostdev ? STUB_HOSTDEV_SOCK_FD : STUB_SOCK_FD;
++
++		if (init_data.stub_data_fd != mem) {
++			res = stub_syscall2(__NR_dup2, init_data.stub_data_fd, mem);
++			if (res != mem)
++				stub_syscall1(__NR_exit, 13);
++		}
++		if (sock) {
++			res = stub_syscall2(__NR_dup2, 0, sock);
++			if (res != sock)
+ 				stub_syscall1(__NR_exit, 13);
++			res = stub_syscall3(__NR_close_range, 0, sock - 1, 0);
++		} else {
++			res = stub_syscall3(__NR_close_range, 1, mem - 1, 0);
+ 		}
+-		res = stub_syscall3(__NR_close_range, 1, STUB_PHYSMEM_FD - 1, 0);
+ 		if (res != 0)
+ 			stub_syscall1(__NR_exit, 13);
+-		res = stub_syscall3(__NR_close_range, STUB_PHYSMEM_FD + 1, ~0U, 0);
++		res = stub_syscall3(__NR_close_range, mem + 1, ~0U, 0);
+ 		if (res != 0)
+ 			stub_syscall1(__NR_exit, 13);
+ 	}
+@@ -508,7 +537,7 @@ noinline static void real_init(void)
+ 	 * Otherwise set PTRACE_TRACEME and do a SIGSTOP.
+ 	 */
+ 	if (init_data.seccomp) {
+-		if (seccomp_filter_install(init_data.stub_start) != 0)
++		if (seccomp_filter_install(init_data.stub_start, init_data.hostdev) != 0)
+ 			stub_syscall1(__NR_exit, 21);
+ 
+ 		/* Fall through, the exit syscall will cause SIGSYS */
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+index 476eca3..8074d46 100644
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -14,6 +14,7 @@
+ #include <kern_util.h>
+ #include <asm/futex.h>
+ #include <os.h>
++#include <hostdev.h>
+ 
+ pte_t *virt_to_pte(struct mm_struct *mm, unsigned long addr)
+ {
+@@ -120,6 +121,96 @@ static void maybe_map_end(void)
+ 	um_uaccess_end();
+ }
+ 
++#ifdef CONFIG_UML_HOSTDEV
++/*
++ * Does the host mapping of the page allow what the VMA allows? The page tables
++ * stay: the caller is between um_uaccess_begin() and um_uaccess_end(), or has
++ * made its slot odd, and a TLB flush, after which they go, waits for both.
++ */
++static bool host_mapped(unsigned long addr, bool write)
++{
++	struct mm_struct *mm = current->mm;
++	pte_t *pte = virt_to_pte(mm, addr), v;
++	pmd_t *pmd;
++
++	if (pte) {
++		v = ptep_get(pte);
++	} else {
++		pgd_t *pgd = pgd_offset(mm, addr);
++
++		if (!pgd_present(*pgd) || !p4d_present(*p4d_offset(pgd, addr)) ||
++		    !pud_present(*pud_offset(p4d_offset(pgd, addr), addr)))
++			return false;
++		pmd = pmd_offset(pud_offset(p4d_offset(pgd, addr), addr), addr);
++		if (!pmd_present(*pmd) || !(pmd_val(*pmd) & _PAGE_PSE) || !(pmd_val(*pmd) & _PAGE_PRESENT))
++			return false;
++		v = __pte(pmd_val(*pmd));
++	}
++	return pte_present(v) && pte_young(v) && (!write || (pte_write(v) && pte_dirty(v)));
++}
++
++static bool host_mapped_now(unsigned long addr, bool write)
++{
++	bool ret;
++
++	um_uaccess_begin(current->mm);
++	ret = host_mapped(addr, write);
++	um_uaccess_end();
++	return ret;
++}
++
++/*
++ * Is [addr, addr + len), which um_fault_in() has had, mapped for the host? The
++ * caller has made its slot odd (um_tlb_stub_enter()): what is true stays true
++ * until um_tlb_stub_exit(), because a TLB flush waits for that.
++ */
++bool um_host_mapped(unsigned long addr, unsigned long len, bool write)
++{
++	unsigned long end = PAGE_ALIGN(addr + len);
++
++	for (addr &= PAGE_MASK; addr < end; addr += PAGE_SIZE)
++		if (!host_mapped(addr, write))
++			return false;
++	return true;
++}
++
++/*
++ * The host is about to work on this memory by itself (hostdev_kern.c): each
++ * page of it gets a mapping that allows what the VMA allows.
++ */
++int um_fault_in(unsigned long addr, unsigned long len)
++{
++	unsigned long end = PAGE_ALIGN(addr + len), stop;
++	struct vm_area_struct *vma;
++	bool write, skip;
++	int err, code;
++
++	for (addr &= PAGE_MASK; addr < end; addr = stop) {
++		mmap_read_lock(current->mm);
++		vma = vma_lookup(current->mm, addr);
++		if (!vma) {
++			mmap_read_unlock(current->mm);
++			return -EFAULT;
++		}
++		stop = min(end, vma->vm_end);
++		write = vma->vm_flags & VM_WRITE;
++		skip = vma->vm_flags & VM_PFNMAP;
++		mmap_read_unlock(current->mm);
++		for (; !skip && addr < stop; addr += PAGE_SIZE) {
++			while (!host_mapped_now(addr, write)) {
++				err = handle_page_fault(addr, 0, write, 1, &code);
++				if (err)
++					return err;
++				if (fatal_signal_pending(current))
++					return -EINTR;
++				cond_resched();
++			}
++		}
++	}
++	return 0;
++}
++#endif
++
+ static int do_op_one_page(unsigned long addr, int len, int is_write,
+ 		 int (*op)(unsigned long addr, int len, void *arg), void *arg)
+ {
+@@ -229,7 +320,11 @@ static int copy_chunk_from_user(unsigned long from, int len, void *arg)
+ 
+ unsigned long raw_copy_from_user(void *to, const void __user *from, unsigned long n)
+ {
+-	return buffer_op((unsigned long) from, n, 0, copy_chunk_from_user, &to);
++	unsigned long left = buffer_op((unsigned long) from, n, 0, copy_chunk_from_user, &to);
++
++	if (unlikely(left) && uml_hostdev)
++		left = hostdev_user_copy((unsigned long) from + n - left, to, left, 0);
++	return left;
+ }
+ EXPORT_SYMBOL(raw_copy_from_user);
+ 
+@@ -244,7 +339,11 @@ static int copy_chunk_to_user(unsigned long to, int len, void *arg)
+ 
+ unsigned long raw_copy_to_user(void __user *to, const void *from, unsigned long n)
+ {
+-	return buffer_op((unsigned long) to, n, 1, copy_chunk_to_user, &from);
++	unsigned long left = buffer_op((unsigned long) to, n, 1, copy_chunk_to_user, &from);
++
++	if (unlikely(left) && uml_hostdev)
++		left = hostdev_user_copy((unsigned long) to + n - left, (void *) from, left, 1);
++	return left;
+ }
+ EXPORT_SYMBOL(raw_copy_to_user);
+ 
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 43982aa..491657e 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -15,6 +15,7 @@
+ #include <skas.h>
+ #include <stub-data.h>
+ #include <kern_util.h>
++#include <hostdev.h>
+ 
+ struct vm_ops {
+ 	struct mm_id *mm_idp;
+@@ -388,22 +389,30 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+ 	return NULL;
+ }
+ 
+-/* Take sync_mutex at a moment when no other slot has a queue that is not made */
+-static void sync_lock(struct mm_context *ctx, struct mm_id *mm_id)
++/*
++ * Take sync_mutex at a moment when no other slot has a queue that is not made.
++ * ATOMIC: false when that is not now.
++ */
++static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
+ {
+ 	struct mm_id *id;
+ 	unsigned long end;
+ 
+ 	for (;;) {
+-		mutex_lock(&ctx->sync_mutex);
++		if (!atomic)
++			mutex_lock(&ctx->sync_mutex);
++		else if (!mutex_trylock(&ctx->sync_mutex))
++			return false;
+ 		id = other_batch(ctx, mm_id);
+ 		if (!id)
+-			return;
++			return true;
+ 		/*
+ 		 * Its CPU is on the way to the stub. It may need the mutex
+ 		 * once more, so it is not held here.
+ 		 */
+ 		mutex_unlock(&ctx->sync_mutex);
++		if (atomic)
++			return false;
+ 		end = jiffies + 10 * HZ;
+ 		while (READ_ONCE(slot_data(id)->batch) && READ_ONCE(id->pid) > 0) {
+ 			cpu_relax();
+@@ -450,6 +459,12 @@ static bool enter_quick(struct mm_context *ctx, struct mm_id *mm_id)
+  * slots wait for that on their CPUs, and this task would not get one again.
+  */
+ void um_tlb_stub_enter(struct mm_id *mm_id)
++{
++	__um_tlb_stub_enter(mm_id, false);
++}
++
++/* ATOMIC: false when it would have to sleep */
++bool __um_tlb_stub_enter(struct mm_id *mm_id, bool atomic)
+ {
+ 	struct mm_context *ctx = mm_id_context(mm_id);
+ 	struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
+@@ -458,8 +473,9 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+ 
+ 	if (more) {
+ 		if (enter_quick(ctx, mm_id))
+-			return;
+-		sync_lock(ctx, mm_id);
++			return true;
++		if (!sync_lock(ctx, mm_id, atomic))
++			return false;
+ 		WRITE_ONCE(ctx->syncing, 1);
+ 		smp_mb(); /* before the range goes away: enter_quick() */
+ 	}
+@@ -483,6 +499,7 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+ 		smp_store_release(&ctx->syncing, 0);
+ 		mutex_unlock(&ctx->sync_mutex);
+ 	}
++	return true;
+ }
+ 
+ /* The stub stopped (or died): no guest code runs in this slot now. */
+@@ -552,6 +569,12 @@ void um_tlb_stub_enter(struct mm_id *mm_id)
+ 	current_mm_sync();
+ }
+ 
++bool __um_tlb_stub_enter(struct mm_id *mm_id, bool atomic)
++{
++	um_tlb_stub_enter(mm_id);
++	return true;
++}
++
+ void um_tlb_stub_exit(struct mm_id *mm_id)
+ {
+ 	this_cpu_write(um_running_stub, NULL);
+diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
+index fce22fb..1c4cf5e 100644
+--- a/arch/um/kernel/trap-mmu.c
++++ b/arch/um/kernel/trap-mmu.c
+@@ -155,6 +155,43 @@ static pmd_t *um_existing_pmd(struct mm_struct *mm, unsigned long address)
+ 	return pmd_offset(pud, address);
+ }
+ 
++#ifdef CONFIG_UML_HOSTDEV
++/* The next sync of current's MM maps what is present in [addr, addr + len) again (hostdev_kern.c) */
++void um_host_remap(unsigned long addr, unsigned long len)
++{
++	unsigned long end = PAGE_ALIGN(addr + len), next, a;
++	struct mm_struct *mm = current->mm;
++	spinlock_t *ptl;
++	pmd_t *pmd;
++	pte_t *pte;
++
++	mmap_read_lock(mm);
++	for (addr &= PAGE_MASK; addr < end; addr = next) {
++		next = min(end, (addr & PMD_MASK) + PMD_SIZE);
++		pmd = um_existing_pmd(mm, addr);
++		if (!pmd || !pmd_present(*pmd))
++			continue;
++		ptl = pmd_lock(mm, pmd);
++		if (pmd_leaf(*pmd)) {
++			*pmd = __pmd(pmd_val(*pmd) | _PAGE_NEEDSYNC);
++			spin_unlock(ptl);
++			um_tlb_mark_sync(mm, addr & PMD_MASK, (addr & PMD_MASK) + PMD_SIZE);
++			continue;
++		}
++		spin_unlock(ptl);
++		pte = pte_offset_map_lock(mm, pmd, addr, &ptl);
++		if (!pte)
++			continue;
++		for (a = addr; a < next; a += PAGE_SIZE)
++			if (pte_present(pte[(a - addr) >> PAGE_SHIFT]))
++				pte[(a - addr) >> PAGE_SHIFT] = pte_mkneedsync(pte[(a - addr) >> PAGE_SHIFT]);
++		pte_unmap_unlock(pte, ptl);
++		um_tlb_mark_sync(mm, addr, next);
++	}
++	mmap_read_unlock(mm);
++}
++#endif
++
+ int handle_page_fault(unsigned long address, unsigned long ip,
+ 		      int is_write, int is_user, int *code_out)
+ {
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 0a75397..131782b 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -20,6 +20,7 @@
+ #include <sysdep/ptrace.h>
+ #include <sysdep/stub.h>
+ #include "../internal.h"
++#include <hostdev.h>
+ 
+ extern char __syscall_stub_start[];
+ 
+@@ -260,6 +261,48 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
+ 	return 0;
+ }
+ 
++/*
++ * hostdev_kern.c: the stub makes the call NR of the host, after what is
++ * pending. Returns what the host returns.
++ */
++long stub_host_syscall(struct mm_id *mm_idp, long nr, long a1, long a2, long a3,
++		       long a4, long a5, long a6)
++{
++	struct stub_data *d = (void *)mm_idp->stack;
++	struct stub_syscall *sc = syscall_stub_alloc(mm_idp);
++
++	if (mm_idp->syscall_data_len < 0)
++		return mm_idp->syscall_data_len;
++	sc->syscall = STUB_SYSCALL_HOST;
++	d->host.nr = nr;
++	d->host.arg[0] = a1;
++	d->host.arg[1] = a2;
++	d->host.arg[2] = a3;
++	d->host.arg[3] = a4;
++	d->host.arg[4] = a5;
++	d->host.arg[5] = a6;
++	d->host.ret = -ESRCH;
++	do_syscall_stub(mm_idp);
++	if (mm_idp->syscall_data_len < 0)
++		return mm_idp->syscall_data_len;
++	return d->host.ret;
++}
++
++/* The stub gets the FD of this process, as its FD TO */
++int stub_send_fd(struct mm_id *mm_idp, int fd, int to)
++{
++	int i = get_stub_fd(mm_idp, fd);
++	struct stub_syscall *sc = syscall_stub_alloc(mm_idp);
++
++	if (mm_idp->syscall_data_len < 0)
++		return mm_idp->syscall_data_len;
++	sc->syscall = STUB_SYSCALL_FD;
++	sc->mem.fd = i;
++	sc->mem.addr = to;
++	do_syscall_stub(mm_idp);
++	return mm_idp->syscall_data_len;
++}
++
+ int map(struct mm_id *mm_idp, unsigned long virt, unsigned long len, int prot,
+ 	int phys_fd, unsigned long long offset)
+ {
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 65aefa7..6ea7824 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -37,6 +37,7 @@
+ #include <asm-generic/rwonce.h>
+ #include "../internal.h"
+ #include <smp.h>
++#include <hostdev.h>
+ 
+ extern unsigned int uml_spin;
+ 
+@@ -357,6 +358,7 @@ static int userspace_tramp(void *data)
+ 	unsigned long long offset;
+ 	struct stub_init_data init_data = {
+ 		.seccomp = using_seccomp,
++		.hostdev = uml_hostdev,
+ 		.stub_start = STUB_START,
+ 	};
+ 	int ret;
+@@ -891,6 +893,7 @@ int start_userspace(struct mm_id *mm_id)
+ 		}
+ 		proc_data->futex = FUTEX_IN_CHILD;
+ 		proc_data->seccomp_physmem = 1;
++		proc_data->hostdev = uml_hostdev;
+ 		proc_data->spin = uml_spin;
+ 		proc_data->kern_sleeping = 0;
+ 		proc_data->child_sleeping = 0;
+@@ -998,6 +1001,7 @@ int start_stub_thread(struct mm_id *first, struct mm_id *id)
+ 	ss->ss_size = STUB_DATA_PAGES * UM_KERN_PAGE_SIZE;
+ 	d->futex = FUTEX_IN_CHILD;
+ 	d->seccomp_physmem = 1;
++	d->hostdev = uml_hostdev;
+ 	d->spin = uml_spin;
+ 	/* It has the segment bases of the thread that made it: set both at its first run */
+ 	d->arch_data.fs_base = ~0UL;
+@@ -1066,7 +1070,7 @@ static void evict_host_mappings(struct mm_id *mm_id)
+ 	}
+ 	mm_id->syscall_data_len = 0;
+ 	mm_id->syscall_fd_num = 0;
+-	unmap(mm_id, 0, task_size);
++	um_evict_mappings(mm_id, task_size);
+ }
+ 
+ /* um_tlb_stub_enter(): the same for a queue that failed when it was full */

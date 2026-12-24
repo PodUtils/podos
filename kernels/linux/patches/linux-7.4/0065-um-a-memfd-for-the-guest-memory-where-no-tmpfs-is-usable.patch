@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: a memfd for the guest memory where no tmpfs is usable
+
+Without a usable tmpfs (Docker gives 64 MiB to /dev/shm) the guest memory was
+a file on a disk. The host writes that back, which stalls the guest, and a
+device cannot keep its pages: Linux refuses a long-term pin of file pages of
+a disk. A memfd needs no directory. uml_tmpdir= still forces a directory.
+
+Also: no MFD_EXEC for the stub where the host does not know it.
+---
+ arch/um/os-Linux/mem.c          | 39 ++++++++++++++++++++++++++++++++++++++-
+ arch/um/os-Linux/skas/process.c |  5 +++++
+ 2 files changed, 43 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
+index 027f9d1..7792653 100644
+--- a/arch/um/os-Linux/mem.c
++++ b/arch/um/os-Linux/mem.c
+@@ -19,6 +19,7 @@
+ #include <init.h>
+ #include <kern_util.h>
+ #include <os.h>
++#include <asm/unistd.h>
+ #include "internal.h"
+ 
+ /*
+@@ -285,11 +286,47 @@ static int __init create_tmp_file(unsigned long long len)
+ 	return fd;
+ }
+ 
++#ifndef MFD_EXEC
++#define MFD_EXEC 0x0010U
++#endif
++
++/*
++ * The tempdir is on no tmpfs: a memfd needs no directory and is memory. A file
++ * on a disk is written back by the host, and a device cannot keep its pages
++ * (hostdev_kern.c): Linux refuses a long-term pin of pages of a file on a disk.
++ */
++static int __init create_mem_memfd(unsigned long long len)
++{
++	struct statfs st;
++	void *p;
++	int fd;
++
++	if (uml_tmpdir != NULL || (tempdir != NULL && statfs(tempdir, &st) == 0 && st.f_type == TMPFS_MAGIC))
++		return -1;
++	fd = syscall(__NR_memfd_create, "uml-physmem", 1 /* MFD_CLOEXEC */ | MFD_EXEC);
++	if (fd < 0)
++		fd = syscall(__NR_memfd_create, "uml-physmem", 1);
++	if (fd < 0)
++		return -1;
++	p = MAP_FAILED;
++	if (ftruncate(fd, len) == 0)
++		p = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, fd, 0);
++	if (p == MAP_FAILED) {
++		close(fd);
++		return -1;
++	}
++	munmap(p, UM_KERN_PAGE_SIZE);
++	os_info("The memory file is a memfd\n");
++	return fd;
++}
++
+ int __init create_mem_file(unsigned long long len)
+ {
+ 	int err, fd;
+ 
+-	fd = create_tmp_file(len);
++	fd = create_mem_memfd(len);
++	if (fd < 0)
++		fd = create_tmp_file(len);
+ 
+ 	err = os_set_exec_close(fd);
+ 	if (err < 0) {
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 84b010c..5da5b63 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -427,6 +427,11 @@ static int __init init_stub_exe_fd(void)
+ 	stub_exe_fd = memfd_create("uml-userspace",
+ 				   MFD_EXEC | MFD_CLOEXEC | MFD_ALLOW_SEALING);
+ 
++	/* An older host, and gVisor, know no MFD_EXEC: a memfd is executable there */
++	if (stub_exe_fd < 0 && errno == EINVAL)
++		stub_exe_fd = memfd_create("uml-userspace",
++					   MFD_CLOEXEC | MFD_ALLOW_SEALING);
++
+ 	if (stub_exe_fd < 0) {
+ 		printk(UM_KERN_INFO "Could not create executable memfd, using temporary file!");
+ 

@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: complete the page fault data that the host hides
+
+gVisor tells a signal handler the address of a page fault, but gives 0 as
+trap number and error code. UML took each fault for one that cannot be
+repaired, and the first user process died: "Attempted to kill init!
+exitcode=0x0000000b". si_code has what is needed: SEGV_ACCERR is a write to
+a page mapped for reading, SEGV_MAPERR an access to an unmapped page. Then
+the kernel takes private anonymous memory as written, else as read; if that
+was wrong the access faults a second time, now with SEGV_ACCERR.
+
+Both modes: in ptrace mode the handler in the stub completes the data. The
+mark for "read or write is not known" does not reach the signal frame of the
+guest. Nothing changes on a host that fills the fields.
+---
+ arch/um/kernel/trap-mmu.c                |  8 ++++++++
+ arch/um/kernel/trap.c                    |  4 ++++
+ arch/um/os-Linux/signal.c                |  2 ++
+ arch/um/os-Linux/skas/process.c          |  3 +++
+ arch/x86/um/shared/sysdep/faultinfo_64.h |  6 ++++++
+ arch/x86/um/shared/sysdep/mcontext.h     | 21 +++++++++++++++++++++
+ arch/x86/um/signal.c                     |  3 +++
+ arch/x86/um/stub_segv.c                  |  2 ++
+ 8 files changed, 49 insertions(+)
+
+diff --git a/arch/um/kernel/trap-mmu.c b/arch/um/kernel/trap-mmu.c
+index b419f28..fce22fb 100644
+--- a/arch/um/kernel/trap-mmu.c
++++ b/arch/um/kernel/trap-mmu.c
+@@ -182,6 +182,14 @@ retry:
+ 	if (!vma)
+ 		goto out_nosemaphore;
+ 
++	/*
++	 * The host did not say what the access was: a page of private memory of
++	 * the program's own is most often written first. As a read it would
++	 * fault a second time, then with SEGV_ACCERR.
++	 */
++	if (is_write < 0)
++		is_write = (vma->vm_flags & VM_WRITE) && vma_is_anonymous(vma);
++
+ 	*code_out = SEGV_ACCERR;
+ 	if (is_write) {
+ 		if (!(vma->vm_flags & VM_WRITE))
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index a4f1a20..a617368 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -91,7 +91,11 @@ unsigned long segv(struct faultinfo fi, unsigned long ip, int is_user,
+ {
+ 	int si_code;
+ 	int err;
++#ifdef FAULT_IS_UNSURE
++	int is_write = FAULT_IS_UNSURE(fi) ? -1 : FAULT_WRITE(fi);
++#else
+ 	int is_write = FAULT_WRITE(fi);
++#endif
+ 	unsigned long address = FAULT_ADDRESS(fi);
+ 
+ 	if (!is_user && regs)
+diff --git a/arch/um/os-Linux/signal.c b/arch/um/os-Linux/signal.c
+index 0b0fdc5..281181f 100644
+--- a/arch/um/os-Linux/signal.c
++++ b/arch/um/os-Linux/signal.c
+@@ -49,6 +49,8 @@ static void sig_handler_common(int sig, struct siginfo *si, mcontext_t *mc)
+ 		/* For segfaults, we want the data from the sigcontext. */
+ 		get_regs_from_mc(&r, mc);
+ 		GET_FAULTINFO_FROM_MC(r.faultinfo, mc);
++		FAULTINFO_COMPLETE(r.faultinfo, mc, ((siginfo_t *)si)->si_code,
++				   ((siginfo_t *)si)->si_addr);
+ 	}
+ 
+ 	/* enable signals if sig isn't IRQ signal */
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 03ef0a5..84b010c 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -1175,6 +1175,9 @@ void userspace(struct uml_pt_regs *regs)
+ 				mcontext_t *mcontext = (void *)&proc_data->sigstack[proc_data->mctx_offset];
+ 
+ 				GET_FAULTINFO_FROM_MC(regs->faultinfo, mcontext);
++				if (sig == SIGSEGV)
++					FAULTINFO_COMPLETE(regs->faultinfo, mcontext,
++							   si->si_code, si->si_addr);
+ 			}
+ 		} else {
+ 			int pid = mm_id->pid;
+diff --git a/arch/x86/um/shared/sysdep/faultinfo_64.h b/arch/x86/um/shared/sysdep/faultinfo_64.h
+index 61e4ca1..379e758 100644
+--- a/arch/x86/um/shared/sysdep/faultinfo_64.h
++++ b/arch/x86/um/shared/sysdep/faultinfo_64.h
+@@ -22,6 +22,12 @@ struct faultinfo {
+ };
+ 
+ #define FAULT_WRITE(fi) ((fi).error_code & 2)
++/*
++ * Not of the CPU: the host did not say whether the access was a read or a
++ * write (faultinfo_complete()).
++ */
++#define FAULT_UNSURE 0x40000000
++#define FAULT_IS_UNSURE(fi) ((fi).error_code & FAULT_UNSURE)
+ #define FAULT_ADDRESS(fi) ((fi).cr2)
+ 
+ /* This is Page Fault */
+diff --git a/arch/x86/um/shared/sysdep/mcontext.h b/arch/x86/um/shared/sysdep/mcontext.h
+index 6fe490c..f92adda 100644
+--- a/arch/x86/um/shared/sysdep/mcontext.h
++++ b/arch/x86/um/shared/sysdep/mcontext.h
+@@ -35,6 +35,27 @@ extern int set_stub_state(struct uml_pt_regs *regs, struct stub_data *data,
+ 		(fi).trap_no = (mc)->gregs[REG_TRAPNO]; \
+ 	}
+ 
++/*
++ * gVisor gives a signal handler the address of a page fault, but 0 as trap
++ * number and as error code. si_code tells the rest: SEGV_ACCERR is a write to
++ * a page that is mapped for reading (UML unmaps a page without access), and
++ * with SEGV_MAPERR it stays open whether it was a read or a write.
++ */
++#define FAULTINFO_COMPLETE(fi, mc, code, addr) \
++	do { \
++		if (!(fi).trap_no && !(fi).error_code && ((code) == 1 || (code) == 2)) { \
++			(fi).trap_no = 14; \
++			(fi).cr2 = (unsigned long)(addr); \
++			(fi).error_code = (code) == 2 ? 7 : 4 | FAULT_UNSURE; \
++			if ((unsigned long)(mc)->gregs[REG_RIP] == (fi).cr2) \
++				(fi).error_code = 0x14; \
++		} \
++	} while (0)
++
++#endif
++
++#ifndef FAULTINFO_COMPLETE
++#define FAULTINFO_COMPLETE(fi, mc, code, addr) do { } while (0)
+ #endif
+ 
+ #endif
+diff --git a/arch/x86/um/signal.c b/arch/x86/um/signal.c
+index 2934e17..827efda 100644
+--- a/arch/x86/um/signal.c
++++ b/arch/x86/um/signal.c
+@@ -145,6 +145,9 @@ static int copy_sc_to_user(struct sigcontext __user *to,
+ 
+ 	sc.cr2 = fi->cr2;
+ 	sc.err = fi->error_code;
++#ifdef FAULT_UNSURE
++	sc.err &= ~FAULT_UNSURE;	/* a mark of our own */
++#endif
+ 	sc.trapno = fi->trap_no;
+ 	PUTREG(IP, ip);
+ 	PUTREG(CS, cs);
+diff --git a/arch/x86/um/stub_segv.c b/arch/x86/um/stub_segv.c
+index 040668b..29ac5c2 100644
+--- a/arch/x86/um/stub_segv.c
++++ b/arch/x86/um/stub_segv.c
+@@ -15,6 +15,8 @@ stub_segv_handler(int sig, siginfo_t *info, void *p)
+ 	ucontext_t *uc = p;
+ 
+ 	GET_FAULTINFO_FROM_MC(*f, &uc->uc_mcontext);
++	if (sig == SIGSEGV)
++		FAULTINFO_COMPLETE(*f, &uc->uc_mcontext, info->si_code, info->si_addr);
+ 	trap_myself();
+ }
+ 
