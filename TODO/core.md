@@ -8540,8 +8540,10 @@ with no lock.
 
 ## Approach
 
-`linux-7.4/0061` to `0071`, and `0072` for ptrace mode, in `uml`, `uml-smp` and
-`uml-smp-bbr3`. There is no target `uml-gpu`. `hostfs_owner=` is part of the hostfs
+`linux-7.4/0061` to `0071`, `0074`, and `0072` for ptrace mode, in `uml`, `uml-smp`
+and `uml-smp-bbr3`. `um_host_free=` (`0070`) works by itself: the guest keeps a
+reserve of the host free, 5 % of the smaller of `mem=` and what the host or the
+limit of its container has, from 128 MB to 1 GB. There is no target `uml-gpu`. `hostfs_owner=` is part of the hostfs
 work. The larger fault-around window of the PR (1 MiB) is not taken: it makes up to
 256 mappings of the host for one fault, and nobody has measured it on plain Linux.
 
@@ -8723,7 +8725,11 @@ each): with the whole `vm.config` `uml-smp` grows from 16.1 to 43.4 MB, the star
 
 ## Approach
 
-`uml-distro.config`: the part that costs little. Limits: 40 ms to `/init`, 8 MB of
+`linux-7.4/0075`: half of the time to `/init` was `nbd_init()` (150 ms for 16 devices,
+run 51546881262). UML had no interrupt of a CPU for itself, so each `irq_work`, and
+with it each grace period of SRCU, waited for the next tick of the timer.
+
+`uml-distro.config`: the part of `vm.config` that costs little. Limits: 40 ms to `/init`, 8 MB of
 guest memory, 8 MB of binary. `kernels/README.md` lists what is left out.
 
 ## Prove
