@@ -9,13 +9,16 @@ The copies of the host have a limit, because the guest names the sizes. A
 change of the size that comes while the guest reads it is told again.
 tabletScroll() sends small steps of both wheels (the podos Linux patch 0012).
 The sound of a page has a volume.
+
+A restore checks the sizes, the places and the ids of the screen as it does for a
+command of the guest: a damaged snapshot ends with one line.
 ---
- js/core/input.ts      |  30 ++++++++++
+ js/core/input.ts      |  30 ++++++++
  js/core/kernel.ts     |   9 ++-
- js/core/snapshot.ts   |   9 +--
- js/core/virtio-gpu.ts | 152 ++++++++++++++++++++++++++++++++++++++++++++------
- js/web/audio.ts       |  13 ++++-
- 5 files changed, 187 insertions(+), 26 deletions(-)
+ js/core/snapshot.ts   |   9 ++-
+ js/core/virtio-gpu.ts | 168 +++++++++++++++++++++++++++++++++++++-----
+ js/web/audio.ts       |  13 +++-
+ 5 files changed, 203 insertions(+), 26 deletions(-)
 
 diff --git a/js/core/input.ts b/js/core/input.ts
 index 9289fc8..4dc11c5 100644
@@ -81,10 +84,10 @@ index 9289fc8..4dc11c5 100644
  	releaseAll(): void {
  		for (const c of [...this.#keys]) this.key(c, false);
 diff --git a/js/core/kernel.ts b/js/core/kernel.ts
-index 0e7b89b..acd55b1 100644
+index 1ca89a0..f7d57d3 100644
 --- a/js/core/kernel.ts
 +++ b/js/core/kernel.ts
-@@ -1095,7 +1095,7 @@ export class Kernel {
+@@ -1102,7 +1102,7 @@ export class Kernel {
  		if (this.vsock.enabled) d.vsock = this.vsock.probed ? this.vsock.saveState() : null;
  		if (this.shm.enabled) d.shm = this.shm.probed ? this.shm.saveState() : null;
  		if (this.opts.net) d.network = this.netMac ? { mac: [...this.netMac] } : null;
@@ -93,7 +96,7 @@ index 0e7b89b..acd55b1 100644
  		if (this.serial.enabled) d.serial = this.serial.probed ? this.serial.saveState() : null;
  		if (this.bluetooth.enabled) d.bluetooth = this.bluetooth.probed ? this.bluetooth.saveState() : null;
  		if (this.usb.enabled) d.usb = this.usb.probed ? this.usb.saveState() : null;
-@@ -1115,7 +1115,12 @@ export class Kernel {
+@@ -1122,7 +1122,12 @@ export class Kernel {
  		if (d.camera) this.camera.restoreState(d.camera);
  		if (d.vsock) this.vsock.restoreState(d.vsock);
  		if (d.shm) this.shm.restoreState(d.shm);
@@ -108,7 +111,7 @@ index 0e7b89b..acd55b1 100644
  		if (d.serial) this.serial.restoreState(d.serial);
  		// No controller state: the restored kernel drops its hci0 and takes what this machine attaches, as a new id.
 diff --git a/js/core/snapshot.ts b/js/core/snapshot.ts
-index 6884e14..17013a7 100644
+index caaabfd..501079c 100644
 --- a/js/core/snapshot.ts
 +++ b/js/core/snapshot.ts
 @@ -29,6 +29,7 @@ import type { UsbSnapshot } from "./usb.ts";
@@ -136,7 +139,7 @@ index 6884e14..17013a7 100644
  	 * kwserial: the port count and the ports the guest had open, which a
  	 * restore hangs up. No port state. Not checked against the restoring
 diff --git a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
-index 31ab4e9..13663d7 100644
+index 31ab4e9..68ae078 100644
 --- a/js/core/virtio-gpu.ts
 +++ b/js/core/virtio-gpu.ts
 @@ -9,8 +9,8 @@
@@ -247,7 +250,7 @@ index 31ab4e9..13663d7 100644
  		this.#eventsRead |= EVENT_DISPLAY;
  		this.#notifyFn?.();
  		return true;
-@@ -310,7 +346,84 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -310,7 +346,100 @@ export class VirtioGpu implements VirtioDeviceModel {
  	 */
  	held(): string {
  		const back = this.#backend?.blocker?.() ?? "";
@@ -271,6 +274,22 @@ index 31ab4e9..13663d7 100644
 +
 +	/** A restored snapshot: make the resources again, and the shown one's copy from the guest's memory, which is loaded. */
 +	restoreState(s: VirtioGpuSnapshot): void {
++		// A stored machine can be damaged: the same limits as for a command of the guest.
++		const whole = (what: string, n: unknown, min: number, max = 0xffffffff): void => {
++			if (!Number.isInteger(n) || (n as number) < min || (n as number) > max) throw new Error(`snapshot: virtio-gpu: ${what} is ${n}`);
++		};
++		for (const r of s.resources) {
++			whole("the id of a resource", r.id, 1);
++			if (!FORMATS[r.format]) throw new Error(`snapshot: virtio-gpu: the format of a resource is ${r.format}`);
++			whole("a width", r.width, 1, 16384);
++			whole("a height", r.height, 1, 16384);
++			for (const [addr, len] of r.backing ?? []) {
++				whole("an address", addr, 0, Number.MAX_SAFE_INTEGER);
++				whole("a length", len, 0);
++			}
++		}
++		for (const key of ["x", "y", "width", "height"] as const) if (s.scanout) whole(`${key} of the screen`, s.scanout.rect[key], key === "x" || key === "y" ? 0 : 1);
++		if (s.cursor) for (const key of ["id", "hotX", "hotY"] as const) whole(`${key} of the pointer`, s.cursor[key], 0);
 +		this.#resources.clear();
 +		for (const { id, format, width, height, backing } of s.resources) {
 +			const starts: number[] = [];
@@ -333,7 +352,7 @@ index 31ab4e9..13663d7 100644
  	}
  
  	/** Resources the 2D model holds (for tests and stats). */
-@@ -330,6 +443,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -330,6 +459,7 @@ export class VirtioGpu implements VirtioDeviceModel {
  			// Cursor commands: no answer but the buffer back.
  			for (let c = q.pop(); c; c = q.pop()) {
  				this.stats.cursor++;
@@ -341,7 +360,7 @@ index 31ab4e9..13663d7 100644
  				q.push(c, 0);
  			}
  			return;
-@@ -425,7 +539,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -425,7 +555,7 @@ export class VirtioGpu implements VirtioDeviceModel {
  				need(HDR + 8);
  				if (dv.getUint32(HDR, true) !== 0) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "edid");
  				const out = resp(GPU_RESP.OK_EDID, HDR + 8 + 1024);
@@ -350,7 +369,7 @@ index 31ab4e9..13663d7 100644
  				new DataView(out.buffer).setUint32(HDR, edid.length, true);
  				out.set(edid, HDR + 8);
  				return out;
-@@ -502,10 +616,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -502,10 +632,7 @@ export class VirtioGpu implements VirtioDeviceModel {
  					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
  				}
  				if (r.x + r.width > res.width || r.y + r.height > res.height) throw new GpuError(GPU_RESP.ERR_INVALID_PARAMETER, "set_scanout rect");
@@ -362,7 +381,7 @@ index 31ab4e9..13663d7 100644
  				this.#setScanout({ res, rect: r });
  				return resp(GPU_RESP.OK_NODATA);
  			}
-@@ -526,13 +637,16 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -526,13 +653,16 @@ export class VirtioGpu implements VirtioDeviceModel {
  				if (!res) {
  					if (this.#scanout3d?.id === dv.getUint32(HDR + 16, true)) {
  						this.stats.flushes++;
@@ -381,7 +400,7 @@ index 31ab4e9..13663d7 100644
  				}
  				return resp(GPU_RESP.OK_NODATA);
  			}
-@@ -575,7 +689,10 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -575,7 +705,10 @@ export class VirtioGpu implements VirtioDeviceModel {
  			if (!s) this.#display.setScanout(null);
  		}
  		if (!s) {
@@ -393,7 +412,7 @@ index 31ab4e9..13663d7 100644
  			return;
  		}
  		const { res, rect } = s;
-@@ -587,6 +704,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+@@ -587,6 +720,7 @@ export class VirtioGpu implements VirtioDeviceModel {
  			mode: { width: rect.width, height: rect.height, stride, format: FOURCC_XRGB8888 },
  			pixels: () => res.host!.subarray(start),
  		});
