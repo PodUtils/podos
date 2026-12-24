@@ -14,9 +14,9 @@ arch/um/inproc must do differently.
  arch/um/include/asm/cacheflush.h        |   6 +
  arch/um/include/asm/current.h           |  11 +
  arch/um/include/asm/fpu/api.h           |  10 +
- arch/um/include/asm/inproc.h            | 312 ++++++++++++++++++++++++++++
+ arch/um/include/asm/inproc.h            | 321 ++++++++++++++++++++++++++++
  arch/um/include/asm/irqflags.h          |  43 ++++
- arch/um/include/asm/mmu.h               |  36 ++++
+ arch/um/include/asm/mmu.h               |  38 ++++
  arch/um/include/asm/mmu_context.h       |  22 ++
  arch/um/include/asm/page.h              |   2 +-
  arch/um/include/asm/perf_event.h        |  17 ++
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1122 insertions(+), 27 deletions(-)
+ 52 files changed, 1133 insertions(+), 27 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -234,10 +234,10 @@ index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8
  #endif
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2a13d8139a765bc399a0b7580be0d74ed365cd4
+index 0000000000000000000000000000000000000000..3b7d6af34002c55012f6daecf46ad4e30f99e578
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,321 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -274,7 +274,7 @@ index 0000000000000000000000000000000000000000..e2a13d8139a765bc399a0b7580be0d74
 +#define VC_HSP		72
 +#define VC_MODE		80
 +
-+/* um_vcpu.mode: what is lost if the host ends the process that runs the guest CPU (um_watch() in host.c) */
++/* um_vcpu.mode: what is lost if the host ends the process that runs the guest CPU (um_rescue() in host.c) */
 +#define UM_IN_KERNEL	0
 +#define UM_IN_USER	1	/* only the registers of the program */
 +#define UM_IN_IDLE	2	/* nothing: it waits, and handoff_sp says where it goes on */
@@ -357,19 +357,23 @@ index 0000000000000000000000000000000000000000..e2a13d8139a765bc399a0b7580be0d74
 +struct um_hproc {
 +	int pid;
 +	int ready;		/* the first thread has set itself up */
-+	atomic_t users;		/* claimed threads, and the mm */
++	atomic_t users;		/* claimed threads, and the mm. Never rises from 0: the process ends or is emptied then. */
 +	atomic_t nslots;
 +	atomic_t coming;	/* threads asked for and not there yet */
 +	u32 vm_gen;		/* the vmalloc mappings of the process are of this generation */
 +	bool detached;		/* its mm is gone */
 +	bool clean;		/* no user mapping is left */
-+	bool dead;		/* the host has ended it */
++	bool dead;		/* it was ended from outside */
++	bool retired;		/* it ends by itself (um_hp_recycle()) */
++	bool gone;		/* it has ended, and its exit status is read */
++	int limbo;		/* 1: it is in the list of those whose blocks go back */
++	int end_code, end_status;	/* how it has ended: si_code and si_status of waitid() */
 +	bool vdso;		/* the vDSO is mapped */
 +	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
 +	bool sample;		/* it started without the busy blocks, to see which it needs */
 +	struct um_hthread *slot[UM_HP_SLOTS];
 +	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
-+	struct um_hproc *next;
++	struct um_hproc *next, *hash;	/* a list that it is in; the table by pid */
 +	/* what a fork child must not inherit */
 +	int nwork;
 +	struct um_range *work;
@@ -424,7 +428,6 @@ index 0000000000000000000000000000000000000000..e2a13d8139a765bc399a0b7580be0d74
 +	u64 poll_ns;
 +	int prof;			/* the next SIGUSR1 is a sample (trace.c) */
 +	unsigned long nr_handoff, nr_sigsys, nr_segv, nr_kick, nr_clone, nr_poll_hit, nr_sleep;
-+	struct um_hthread *lost;	/* um_watch(): seen dead once */
 +} ____cacheline_aligned;
 +
 +extern struct um_vcpu um_vcpus[CONFIG_NR_CPUS];
@@ -478,11 +481,17 @@ index 0000000000000000000000000000000000000000..e2a13d8139a765bc399a0b7580be0d74
 +void um_score_changed(struct task_struct *task);
 +bool um_hp_enter(struct um_hproc *hp);
 +void um_mm_lost(struct mm_struct *mm);
-+void um_watch(void);
++void __noreturn um_end_guest(int code);
 +void um_checkpointed(void (*fn)(void *), void *arg);
 +void um_lost_user(void);
 +void um_hp_detach(struct um_hproc *hp);
-+void um_run_in(struct um_hproc *hp, void (*fn)(void *), void *arg);
++void um_run_home(void (*fn)(void *), void *arg);
++void um_run_held(struct um_hproc *hp, void (*fn)(void *), void *arg);
++bool um_hp_hold(struct um_hproc *hp);
++
++/* The exit code of the first process, for who has started the guest: 0 it is off, 10 start it again (reboot_skas()), and: */
++#define UM_EXIT_PANIC	11	/* the guest has panicked */
++#define UM_EXIT_LOST	12	/* a host process of the guest was ended from outside in the middle of the guest's kernel */
 +int um_host_prealloc(int threads);
 +void um_host_refill(void);
 +int um_ended_pids(int *pids, int max, bool pool);
@@ -612,10 +621,10 @@ index 31e49e0894c5e7ccf842ae81f9bfbe0af5958f49..444260acd02f5bb83add8a04ea4dc3ab
  #define ARCH_IRQ_DISABLED	0
  
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index c04b684d7136bd0011073e36a0896dc9748fb409..862b574960bea7ff387b797f806ecfd1c13e25ff 100644
+index c04b684d7136bd0011073e36a0896dc9748fb409..950073e6c96630c6df604861bba92568b04f2294 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
-@@ -6,6 +6,41 @@
+@@ -6,6 +6,43 @@
  #ifndef __ARCH_UM_MMU_H
  #define __ARCH_UM_MMU_H
  
@@ -628,6 +637,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..862b574960bea7ff387b797f806ecfd1
 +
 +typedef struct mm_context {
 +	struct um_hproc *hp;		/* the host process; none before the first use */
++	spinlock_t hp_lock;		/* hp and dead: who is not in the process gets it with this lock (um_hp_tryget()) */
 +	bool dead;			/* no user mapping is wanted any more */
 +	bool forked;			/* since its exec: pages may be shared with a parent or a child (um_private_look()) */
 +	bool lost;			/* the host has ended its process, and the private memory is gone: its tasks end */
@@ -651,13 +661,14 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..862b574960bea7ff387b797f806ecfd1
 +#define INIT_MM_CONTEXT(mm)						\
 +	.context = {							\
 +		.map_lock = __MUTEX_INITIALIZER(mm.context.map_lock),	\
++		.hp_lock = __SPIN_LOCK_INITIALIZER(mm.context.hp_lock),	\
 +		.sync_tlb_lock = __SPIN_LOCK_INITIALIZER(mm.context.sync_tlb_lock), \
 +	}
 +#else
  #include "linux/types.h"
  #include <linux/mutex.h>
  #include <linux/spinlock.h>
-@@ -36,5 +71,6 @@ typedef struct mm_context {
+@@ -36,5 +73,6 @@ typedef struct mm_context {
  		.turnstile = __MUTEX_INITIALIZER(mm.context.turnstile),	\
  		.sync_tlb_lock = __SPIN_LOCK_INITIALIZER(mm.context.sync_tlb_lock), \
  	}

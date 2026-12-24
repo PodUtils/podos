@@ -35,6 +35,18 @@ the C library in it then registers no `rseq` area with the host. The kernel give
 such an area back by itself, so this is a second guard. The guest does not see the
 variable.
 
+The exit code of `uml-inproc-linux`:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | the guest is off |
+| 10 | the guest wants a reboot: start it again |
+| 11 | the kernel of the guest has panicked |
+| 12 | somebody outside ended a host process of the guest while it was in the kernel of the guest. The last `um:` line on stderr names the process and the signal |
+| 137 | somebody outside ended the first process with `SIGKILL` |
+
+When the first process ends, the host ends all other processes of the guest.
+
 On a host with a slow disk (some 10 MB/s), add these words to the command line:
 
 ```text

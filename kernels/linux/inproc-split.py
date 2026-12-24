@@ -75,7 +75,25 @@ arch/um/inproc must do differently.""",
 runs its context: a switch of the MM wakes a parked thread of the other
 process, which goes on with the same kernel stack. Interrupts are host
 signals. A system call is a jump from a rewritten instruction, or a SIGSYS.
-When the host kills a process, its guest CPU goes on and the program ends.""",
+
+A host process has a count of its users: the MM, and each guest CPU that is
+in it. At zero one of its threads empties it for the next program or ends
+it, so the count never rises from zero (um_hp_hold() refuses that, with a
+stack trace). Each way into a process has a reference first:
+um_hp_enter() for a program: the MM of the task that runs next has users.
+um_hp_enter(), um_run_home() for the first process: it stays.
+um_run_held(): only from um_hp_tryget() of mm.c, under the lock of the MM.
+um_mm_lost(): the new process is its own, with the count 1.
+The guard of memory.c and sched.c read numbers of a process and never
+enter it.
+
+A host thread of the first process reads the exit status of each other one
+(um_reaper_thread()). That alone tells an end from outside from a
+retirement: a probe of a pid does not, and the block of a thread can have
+a new owner. After an end from outside the guest CPU goes on and the
+program ends. In the middle of the kernel the guest ends, with the exit
+code 12. After a panic the code is 11. The blocks of a process go back only
+after its exit status is read and when no guest CPU points to them.""",
      ["arch/um/inproc/entry.S", "arch/um/inproc/host.c", "arch/um/inproc/hostcall.h", "arch/um/inproc/trap.c",
       "arch/um/inproc/fault.c", "arch/um/inproc/cpu.c", "arch/um/inproc/user.c", "arch/um/inproc/user.h",
       "arch/um/inproc/Makefile"]),
@@ -83,7 +101,19 @@ When the host kills a process, its guest CPU goes on and the program ends.""",
      """Private memory belongs to the host. Page cache, shared memory and each page
 that the guest kernel pins are guest pages with a page table entry, and
 um_tlb_sync() brings the host mappings up to date before a guest page is
-freed.""",
+freed.
+
+A CPU that takes a page from another program (writeback, reclaim,
+compaction, truncate) holds locks that keep the VMA, not the MM. The
+program can end at the same time, and exit_mmap() gives its host process
+up first. So such a CPU takes a reference with mm->context.hp_lock
+(um_hp_tryget()), under which the MM gives up its own. That lock is the
+innermost one: callers hold page table locks, the locks of rmap or a
+runqueue, and nothing is taken under it.
+A dying MM needs no visit. No task has it any more, so no CPU runs its
+program and the kernel does not use its addresses. Its host process ends,
+or loses its guest pages before the next program can get it. So the page
+can be freed.""",
      ["arch/um/inproc/mm.c", "arch/um/inproc/futex.c"]),
     ("um: inproc: program files are mapped from a copy in one host file",
      """Each segment of a program is one private mapping of the host. The copies are

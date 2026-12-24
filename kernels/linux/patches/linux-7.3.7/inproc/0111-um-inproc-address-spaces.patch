@@ -4,10 +4,22 @@ Private memory belongs to the host. Page cache, shared memory and each page
 that the guest kernel pins are guest pages with a page table entry, and
 um_tlb_sync() brings the host mappings up to date before a guest page is
 freed.
+
+A CPU that takes a page from another program (writeback, reclaim,
+compaction, truncate) holds locks that keep the VMA, not the MM. The
+program can end at the same time, and exit_mmap() gives its host process
+up first. So such a CPU takes a reference with mm->context.hp_lock
+(um_hp_tryget()), under which the MM gives up its own. That lock is the
+innermost one: callers hold page table locks, the locks of rmap or a
+runqueue, and nothing is taken under it.
+A dying MM needs no visit. No task has it any more, so no CPU runs its
+program and the kernel does not use its addresses. Its host process ends,
+or loses its guest pages before the next program can get it. So the page
+can be freed.
 ---
  arch/um/inproc/futex.c |   83 +++
- arch/um/inproc/mm.c    | 1209 ++++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 1292 insertions(+)
+ arch/um/inproc/mm.c    | 1265 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 1348 insertions(+)
 
 diff --git a/arch/um/inproc/futex.c b/arch/um/inproc/futex.c
 new file mode 100644
@@ -100,10 +112,10 @@ index 0000000000000000000000000000000000000000..ec2480dd4878fd1ca4544fc9a1783bc8
 +}
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b9aa7f291
+index 0000000000000000000000000000000000000000..315a90967f7c8749d735fcd88e05fd9a00ef6e91
 --- /dev/null
 +++ b/arch/um/inproc/mm.c
-@@ -0,0 +1,1209 @@
+@@ -0,0 +1,1265 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Address spaces of CONFIG_UML_INPROC.
@@ -149,6 +161,7 @@ index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b
 +{
 +	memset(&mm->context, 0, sizeof(mm->context));
 +	spin_lock_init(&mm->context.sync_tlb_lock);
++	spin_lock_init(&mm->context.hp_lock);
 +	mutex_init(&mm->context.map_lock);
 +	/* a fork child is as its parent; a new program looks at its cgroup */
 +	if (task != current)
@@ -160,11 +173,65 @@ index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b
 +
 +void destroy_context(struct mm_struct *mm)
 +{
-+	struct um_hproc *hp = xchg(&mm->context.hp, NULL);
++	struct um_hproc *hp;
++	unsigned long flags;
 +
-+	mm->context.dead = true;
++	spin_lock_irqsave(&mm->context.hp_lock, flags);
++	hp = mm->context.hp;
++	WRITE_ONCE(mm->context.dead, true);
++	WRITE_ONCE(mm->context.hp, NULL);
++	spin_unlock_irqrestore(&mm->context.hp_lock, flags);
++	/* from here on nobody gets a new reference by way of the mm: its own can go */
 +	if (hp)
 +		um_hp_detach(hp);
++}
++
++/*
++ * A reference to the host process of mm, for a CPU that is not in it. The mm has one of its own until destroy_context(), and
++ * that takes the same lock: so the count is not zero here, and the process is still that of mm. NULL: there is none, or the
++ * mm goes away. "busy": also NULL when no guest CPU is in the process.
++ *
++ * Who holds only the mm (mm_count), or a lock that keeps its VMAs in place (rmap: writeback, reclaim, compaction, truncate),
++ * must come this way: exit_mmap() gives the process up first and takes the VMAs apart after that. Interrupts are off.
++ *
++ * hp_lock is the innermost lock: callers hold page table locks, the locks of rmap or a runqueue, and nothing is taken in it.
++ */
++static struct um_hproc *um_hp_tryget(struct mm_struct *mm, bool busy)
++{
++	struct um_hproc *hp;
++	int i, n;
++
++	spin_lock(&mm->context.hp_lock);
++	hp = mm->context.dead ? NULL : mm->context.hp;
++	if (hp && busy) {
++		n = atomic_read(&hp->nslots);
++		for (i = 0; i < n && i < UM_HP_SLOTS; i++) {
++			struct um_hthread *ht = READ_ONCE(hp->slot[i]);
++
++			if (ht && READ_ONCE(ht->claim))
++				break;
++		}
++		if (i == n || i == UM_HP_SLOTS)
++			hp = NULL;
++	}
++	if (hp && !um_hp_hold(hp))
++		hp = NULL;
++	spin_unlock(&mm->context.hp_lock);
++	return hp;
++}
++
++/* Run fn in the host process of mm, unless there is none any more. True: it has run, or the process was ended from outside. */
++static bool um_run_in_mm(struct mm_struct *mm, bool busy, void (*fn)(void *), void *arg)
++{
++	struct um_hproc *hp;
++	unsigned long flags;
++
++	local_irq_save(flags);
++	hp = um_hp_tryget(mm, busy);
++	if (hp)
++		um_run_held(hp, fn, arg);
++	local_irq_restore(flags);
++	return hp;
 +}
 +
 +void arch_exit_mmap(struct mm_struct *mm)
@@ -435,11 +502,18 @@ index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b
 +	um_tlb_sync(mm);
 +}
 +
-+/* The page tables have changed and the range is marked: no access through the old mappings when this returns */
++/*
++ * The page tables have changed and the range is marked: no access through the old mappings when this returns.
++ *
++ * mm need not be that of a running program: the walkers of rmap hold a VMA, and the program can end at the same time. A dying
++ * mm needs no visit. Its last user is gone, so no CPU runs its program again, and the kernel uses the addresses of a program only
++ * for an mm with users. What its process still has mapped is out of reach until the process has ended, or until
++ * um_hp_recycle() has unmapped it (um_unmap_user(), or the guest pages in um_seg_recycle()), which is before the next program
++ * can get it. So the caller may free the page.
++ */
 +void um_tlb_flush_now(struct mm_struct *mm)
 +{
-+	struct um_hproc *hp = READ_ONCE(mm->context.hp);
-+	int i, n;
++	struct um_hproc *hp = READ_ONCE(mm->context.hp);	/* only to compare it: um_hp_tryget() */
 +
 +	if (mm == &init_mm) {
 +		um_vmalloc_flush();
@@ -452,16 +526,8 @@ index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b
 +		return;
 +	}
 +	smp_mb();		/* the range before the claims: um_switch_mm() */
-+	n = atomic_read(&hp->nslots);
-+	for (i = 0; i < n && i < UM_HP_SLOTS; i++) {
-+		struct um_hthread *ht = READ_ONCE(hp->slot[i]);
-+
-+		if (ht && READ_ONCE(ht->claim)) {
-+			um_run_in(hp, um_sync_fn, mm);
-+			return;
-+		}
-+	}
-+	/* no guest CPU is in the process: the next one syncs when it enters */
++	/* not when no guest CPU is in the process: the next one syncs when it enters */
++	um_run_in_mm(mm, true, um_sync_fn, mm);
 +}
 +
 +void flush_tlb_mm(struct mm_struct *mm)
@@ -639,14 +705,14 @@ index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b
 +static void um_in_mm(struct mm_struct *mm, void (*fn)(void *), void *arg)
 +{
 +	struct um_visit v = { mm, fn, arg };
-+	struct um_hproc *hp = mm->context.hp;
++	struct um_hproc *hp = READ_ONCE(mm->context.hp);
 +
 +	if (!hp)
 +		return;
 +	if (um_hp_is_here(hp))
 +		um_visit_fn(&v);
 +	else
-+		um_run_in(hp, um_visit_fn, &v);
++		um_run_in_mm(mm, false, um_visit_fn, &v);
 +}
 +
 +/*
@@ -995,15 +1061,17 @@ index 0000000000000000000000000000000000000000..a795d08a878919c6c2d9bce378cf2d1b
 +		um_drop_top(NULL);
 +}
 +
++static void um_lose_vdso(void *unused)
++{
++	um_this_vcpu()->ht->hp->vdso = false;
++	um_drop_top(NULL);
++}
++
 +/* The program of mm is in a time namespace of its own: in its host process, which need not be the one of current (a fork) */
 +void um_unmap_vdso(struct mm_struct *mm)
 +{
-+	struct um_hproc *hp = mm ? READ_ONCE(mm->context.hp) : NULL;
-+
-+	if (!hp)
-+		return;
-+	hp->vdso = false;
-+	um_run_in(hp, um_drop_top, NULL);
++	if (mm)
++		um_run_in_mm(mm, false, um_lose_vdso, NULL);
 +}
 +
 +/* ---- faults in host memory ---- */
