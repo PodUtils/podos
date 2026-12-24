@@ -155,8 +155,8 @@ assignment and give each worker a fresh brief.
 | Role | Assignment | Claude Code | Codex | Gemini / Antigravity |
 | --- | --- | --- | --- | --- |
 | Lead | Coordination, routing, review, the merge on `main`, the record, the push | The model of the session | The model of the session | The model of the session |
-| Implementer | Implementation, reviews, and other work that needs deeper reasoning | Opus 5.5, medium or high | GPT-6.2 Sol, high or xhigh | Neon, medium or high |
-| Housekeeper | Housekeeping, recon, basic fixes, QA, and blind tests | Sonnet 5.5, high | GPT-6.2 Sol, medium | Hydrogen, medium or high |
+| Implementer | Implementation, reviews, and other work that needs deeper reasoning | Opus 5.6, high | GPT-6.2 Sol, high or xhigh | Neon, medium or high |
+| Housekeeper | Housekeeping, recon, basic fixes, QA, and blind tests | Sonnet 5.6, medium | GPT-6.2 Sol, medium | Hydrogen, medium or high |
 | Advisor | The hardest or apparently impossible tasks, and advice to the lead | Fable 5.2, high | GPT-6.2 Astra, high | Neon, the highest effort (`extra`, `xhigh`, or `max`) |
 
 * The lead delegates independent tasks to workers and keeps its context for
