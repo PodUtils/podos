@@ -33,6 +33,7 @@
 #            is given (CI gives the pushed range)
 #   record   cargo todo check (TODO/RULES.md)
 #
+# all runs the parts side by side and prints their lines in the order above.
 # Exit codes: 0 every check passed, 1 a check failed, 64 usage.
 set -u
 
@@ -87,6 +88,24 @@ check_pipes() {
 		grep -nE "$early" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | sed "s|^|$f:|"
 	done)
 	[ -z "$out" ] || { echo "$out" | sed 's/^/check: a reader that stops early, with pipefail: /' >&2; fail=1; }
+}
+
+# The parts of all at the same time; each has its log, printed in this order.
+check_all() {
+	logs=$(mktemp -d) || { bad "no temporary directory"; return; }
+	parts="lines shell actions pins kernel manifests seed dropin boot commits record"
+	for p in $parts; do
+		(
+			if [ "$p" = commits ]; then sh "$root/scripts/check.sh" "$p" "$@"; else sh "$root/scripts/check.sh" "$p"; fi >"$logs/$p" 2>&1
+			echo "$?" >"$logs/$p.rc"
+		) &
+	done
+	wait
+	for p in $parts; do
+		cat "$logs/$p"
+		[ "$(cat "$logs/$p.rc" 2>/dev/null)" = 0 ] || bad "$p failed"
+	done
+	rm -rf "$logs"
 }
 
 check_actions() {
@@ -201,7 +220,7 @@ check_record() {
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_dropin; check_boot; check_commits "$@"; check_record ;;
+all) check_all "$@" ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;
