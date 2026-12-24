@@ -9,9 +9,10 @@
 #
 # FILES is a directory: the root of the sandbox is a copy of it, with a
 # tmpfs on /tmp. PROGRAM is a path in it. With FILES "/" the sandbox sees the
-# files of this host under an overlay in memory, and its network (runsc do). The standard output and the
+# files of this host, writes to them, and has its network (runsc do). The standard output and the
 # standard error of the program are those of this script. It needs root
-# (sudo). Exit codes: that of the program, 124 after SECONDS, 1 no sandbox,
+# (sudo). GVISOR_NEWEST=1: the newest release of gVisor in place of the pinned
+# one, with the digest that GitHub gives for the asset. Exit codes: that of the program, 124 after SECONDS, 1 no sandbox,
 # 64 usage.
 set -euo pipefail
 
@@ -21,6 +22,14 @@ shift 3
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/../../lib.sh"
 . "$here/gvisor.env"
+if [ "${GVISOR_NEWEST:-}" = 1 ]; then
+	new="$(curl -qfsSL --retry 3 ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} https://api.github.com/repos/google/gvisor/releases/latest |
+		python3 -I -c 'import json, sys
+for a in json.load(sys.stdin)["assets"]:
+    if a["name"] == "gvisor-x86_64.tar.bz2": print(a["browser_download_url"], a["digest"].split(":")[1])')"
+	[ -n "$new" ] || die "no newest release of gVisor"
+	GVISOR_URL="${new% *}" GVISOR_SHA256="${new#* }"
+fi
 runsc="$work/gvisor-${GVISOR_SHA256:0:12}/runsc"
 if [ ! -x "$runsc" ]; then
 	f="$(fetch "$GVISOR_URL" "$GVISOR_SHA256")"
@@ -30,9 +39,10 @@ if [ ! -x "$runsc" ]; then
 	[ -n "$f" ] || die "no runsc in $GVISOR_URL"
 	mv "$(dirname "$f")"/* "${runsc%/*}/"
 fi
+echo "gvisor: $("$runsc" --version | head -n 1), $GVISOR_URL" >&2
 if [ "$files" = / ]; then
 	rc=0
-	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --cwd "$PWD" -- "$@" </dev/null || rc=$?
+	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --force-overlay=false --cwd "$PWD" -- "$@" </dev/null || rc=$?
 	exit "$rc"
 fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
