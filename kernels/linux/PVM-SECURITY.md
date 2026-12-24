@@ -19,10 +19,10 @@ guest on it that you do not trust. T-116 lists the other open faults.
 
 | Question | State | Evidence |
 | --- | --- | --- |
-| CPU-buffer clearing on PVM guest entry | Open. Found by grep, not confirmed with the PVM authors. | Neither `virt-pvm/linux` `pvm-612` nor `kholia/linux` `pvm-730` contains `CLEAR_CPU_BUFFERS`, `x86_clear_cpu_buffers` or an L1D flush on the guest-entry path (`arch/x86/kvm/pvm/`, `entry_64_switcher.S`, `entry_64_pvm.S`). VMX does both before a VM entry. |
-| TSA and VMSCAPE mitigations | The podos `pvm-host` sets `CONFIG_MITIGATION_TSA=y` and `CONFIG_MITIGATION_VMSCAPE=y`, and the build checks both. Whether the mitigations cover the PVM entry and exit paths is open. | The cocoonstack 6.12.33 host kernel sets neither. |
+| Mitigations on the PVM entry and exit paths | In the podos port since patch `0033` (host) and `0035` (guest). Reviewed by nobody of the PVM project. | See "Mitigations of the switcher". `virt-pvm/linux` `pvm-612` and `kholia/linux` `pvm-730` have none of `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and `CLEAR_CPU_BUFFERS` there. |
+| The PVCS page of a running vCPU while a memory slot changes | Open. A second review on 2026-12-24 read `pvm_vcpu_run()`: its last writes to the PVCS and to the dirty log use the slot with no lock of their own. It is not shown that the slot always outlives them, and no fault was seen. | Read in the source. A test must move and delete the slot of the PVCS while two vCPUs run. |
+| L1D flush before the guest entry | Open. VMX has one for L1TF. `kvm_pvm` has none. | Read in `arch/x86/kvm/pvm/`. |
 | Host `WARNING` from a guest that never enters PVM mode | Seen on the cocoonstack 6.12.33 host kernel only. The 7.3.6 `pvm-730` host kernel reset the same guest with no warning and no taint. | A SeaBIOS guest under QEMU left `kvm_pvm: Inject event in non-PVM mode` and a `WARNING` in `__kvm_gpc_refresh` (taint 512). With `panic_on_warn=1` this is a host crash. |
-| Later `virt-pvm` fixes | Open, also in the port to 7.4. `pvm-730` lacks ten later `virt-pvm` fixes. Two of them stop a guest-controlled host oops (a non-canonical GS base that reaches `WRMSR`, `virt-pvm/linux#37`). | `PodUtils/podvm#715`, first comment. |
 
 ## The port to Linux 7.4
 
@@ -66,10 +66,10 @@ line, as on 7.3.6. Files with a large change in 7.4 that PVM also touches:
   shadow stacks, as on 7.3.6. Not measured: a host CPU with user shadow stacks.
 
 `linux/boot/pvm-nested.sh` boots `pvm-guest` under `pvm-host` with `kvm_pvm` as
-the only KVM module, and runs the boot check of the guest inside. It needs
-`/dev/kvm`: under TCG the host VM stops after its `/init` starts, also with
-the released pair of 7.3.6. `kernels.yml` runs it on each build of the two
-targets.
+the only KVM module, and runs the boot check of the guest and the tests of
+T-116 inside. `kernels.yml` runs it on each build of the two targets: under KVM
+with 4 page table levels, under KVM with 5 levels where the CPU has them, and
+under TCG with 5 levels and a guest of 5 and of 4 levels.
 
 Measured on 2026-12-24 (run 51528079905, the kernels of run 51521583212): the
 7.4 pair passes on Intel Xeon 6975P-C and on AMD EPYC 7763, 9V74 and 9V45, with
@@ -83,8 +83,97 @@ kernels report `Safe RET`, so the new macro is in use. Not shown:
 * a host with no hypervisor below it, and Firecracker or Cloud Hypervisor as
   the VMM.
 
+## The fixes of `virt-pvm/linux` after our base
+
+`pvm-730` holds the branch `pvm-612` as it was at `56dd71cb48aa` ("Expose PKU").
+Read on 2026-12-24: each later commit of that branch, and each open issue. A
+patch number is a file in `patches/pvm-74/`; its header gives the origin.
+
+Taken, host side:
+
+| Fault | Commit | Patch |
+| --- | --- | --- |
+| #42, #47: a root outside of the memory ends the host | `a8efafa7d327`, `9658d9a60a69` | `0007`, `0012` |
+| #40: a guest with 4-level paging takes the exec permission of the host text, on a host with 5-level paging | `27e30b93f629` | `0025` |
+| #34: CPUID faulting stays on for the host | `201d5eddaebc` (on `pvm-612`: `9a5f15e83e89`) | `0023` |
+| the same by `HWCR` | podos | `0026` |
+| #43, #44: stale TLB entries in the guest | `923388379078`, `375ddfec75d2`, `4eda64559ec9`, `ff885a058861` | `0008`, `0009`, `0010`, `0028` |
+| `INVPCID` on a host with `nopcid` | podos | `0032` |
+| #39, #45: PVCS dirty log and memory slots | `c40ad9486311`, `ba0667d900e1`, `32a6eea92b84` | `0011`, `0024` |
+| #46: reserved bits of DR7 | `b5f1d0455bd6` | `0013` |
+| #36: one PVCS pointer for all VMs | `8f413ca9fd5d` | `0003` |
+| #37: a GS base that is not canonical (one warning of the host for each boot, no oops) | `b43ad5a64fe5`, `0e49a3dfdb8f` | `0004`, `0005` |
+| #38: a fault in the switcher ends the guest, with cleared registers | `d372749022d6` | `0006` |
+| #41: MSR filters | `3a3e59e10d53` | `0027` |
+| #30, #32: PKRU on a host with `nopku` | `f157a4af8347` | `0021` |
+| the PKRU of the host after a run | podos | `0022` |
+| no mitigation in the switcher | podos | `0033` |
+| the DR6 of a debug exception | podos | `0034` |
+| CS and SS in `KVM_GET_SREGS` | `ba4197a77dde` | `0020` |
+| ORC tables of a module are writable | `2d7c16c2e045` | `0036` |
+
+Taken, guest side: `1da0f686ccfc` (`0014`), `4b6886d68202` (`0015`),
+`6bfe4a51e6e8` (`0016`), `d011b75411b0` (`0017`), `fa47cdd1732f` (`0018`),
+`5574eae32b30` (`0019`), `712275db5a20` (`0029`), `7ee5bb619948` (`0030`: the
+BPF JIT cut a per-CPU address to 32 bits), `3d085a93f5eb` (`0031`), and the
+mitigations of the guest entry code (podos, `0035`).
+
+Not taken:
+
+| Commit | Why |
+| --- | --- |
+| `dd6127f0ebca`, `795b90fd215c`, `91e9c9be4472` (#24, #33, CVE-2026-53359) | Linux 7.4 has them |
+| `c9388c8a673d`, `27a3e63537f7`, `058b653de483`, `2cf111614962` | for GCC; podos builds with Clang and LLD |
+| `fffd657bacf6` | podos has no Rust in a kernel, and `RANDOMIZE_BASE` is on |
+| `92280c864959` | a symbol for modules; `pvm-guest` has no modules |
+| `10bf286124c2`, `34bcd685b996` | livepatch and Xen PV of a PIE kernel; the guest has none of the two |
+| `04de4e6c2ae9` | KASLR of an EFI boot; a PVM guest skips KASLR and boots with no EFI |
+| `49419d1bfc42` | types of a header for user space; no change of the code |
+| `58902213f660`, `628879594246`, `a7dc7566a6d0` (#25) | a fixed address window for live migration between hosts. It refuses a host with memory KASLR. podos keeps KASLR and has no live migration |
+
+## The tests of the faults
+
+`boot/pvm-guest.c` and `boot/pvm-tests.c`, on 2026-12-24. "Before" is the port
+with `0001` and `0002` only (run 51521583212), "after" has the fixes to `0036`.
+Before and after ran on the same machine (run 51545992232).
+
+| Fault | Before | After |
+| --- | --- | --- |
+| #43, guest with `nopcid` | 2560 of 2560 accesses used a mapping that was gone, on each host with 4 levels | 0 |
+| #44, 10 processes on one CPU | 7732 and 12019 reads gave the memory of another process on AMD EPYC 7763 and 9V74; 0 on Intel Xeon 6975P-C | 0 |
+| #34 | a program of the host gets SIGSEGV for `CPUID` after the guest ended, on Intel | no signal. The AMD hosts offer no CPUID faulting to the guest: no result |
+| #42, a root at 64 GiB in a guest of 1 GiB | the host VM ends at once on the AMD hosts; on Intel Xeon 6975P-C the host survived | only the guest ends |
+
+## Mitigations of the switcher
+
+The test prints the bytes of the switcher from the memory of the running
+kernel. In them, after the alternatives:
+
+* on AMD EPYC 7763 (`Safe RET`), the call of the function that untrains the
+  return predictor, before the first `RET`;
+* with the CPU model Skylake (`mds: Vulnerable: Clear CPU buffers attempted`),
+  `VERW` between the last `SWAPGS` and the return to the guest;
+* objtool no longer reports `switcher_enter_guest: RET before UNTRAIN`.
+
+Not seen in a running kernel: the loop that clears the branch history, and the
+IBPB on a VM exit. No attack was tried.
+
+The cost of patches `0003` to `0036` together: the median of 3 rounds, before and
+after on the same host, a guest with one CPU, nested under KVM (run
+51549158620). "Skylake" is the same host with that CPU model.
+
+| Host | System call | with a hypercall | Page fault | Process switch |
+| --- | --- | --- | --- | --- |
+| Xeon Platinum 8573C | +7 %, +11 % | +7 %, +1 % | +1 %, +4 % | +2 %, +6 % |
+| Xeon Platinum 8573C, Skylake | +12 %, +8 % | +1 %, +1 % | +4 %, +3 % | 0 %, +1 % |
+| Xeon 6975P-C | +1 % | 0 % | +1 % | +1 % |
+| Xeon 6975P-C, Skylake | +7 % | 0 % | +1 % | 0 % |
+| EPYC 9V45 | +13 % | +4 % | -1 % | +3 % |
+
 ## Rules for a host that uses this package
 
+* Do not restore a snapshot of a guest on another host (`virt-pvm/linux#7`,
+  `#25`, `#28`): the address range and the TSC differ. Not tested by podos.
 * Boot guests by direct kernel boot only (Cloud Hypervisor, Firecracker,
   or QEMU with `qboot.rom`). Never let a guest choose its firmware.
 * Do not set `panic_on_warn=1` on a PVM host.

@@ -1,0 +1,72 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] x86/pvm: Boot a guest with 5-level paging
+
+A PVM guest on a host with 5-level paging sees LA57, switches to 5 levels in the
+decompressor and then hangs with no output, on each such host. Two faults:
+
+* detect_pvm_range() multiplies the index of the range by PGDIR_SIZE. It runs
+  before __startup_64(), which sets pgdir_shift to 48, so the kernel goes to
+  0x7fc37f80000000 (0xff87 << 39, less 2 GiB) and not to the range of the host.
+* x86_64_start_kernel() then sets page_offset_base to the default of 5-level
+  paging. The first access to the direct mapping faults at 0xff110000000156b8,
+  and the guest makes page tables for it without end.
+
+Seen with the pair of 7.3.6 and with that of 7.4, on Intel Xeon 8370C and
+6973P-C and under TCG. With la57=off that of 7.3.6 passes under TCG, and that of 7.4
+on the 6973P-C.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kernel/head64.c b/arch/x86/kernel/head64.c
+--- a/arch/x86/kernel/head64.c
++++ b/arch/x86/kernel/head64.c
+@@ -236,6 +236,11 @@ static void __init copy_bootdata(char *real_mode_data)
+ 	sme_unmap_bootdata(real_mode_data);
+ }
+ 
++#ifdef CONFIG_PVM_GUEST
++extern unsigned long pvm_range_start;
++extern unsigned long pvm_range_end;
++#endif
++
+ asmlinkage __visible void __init __noreturn x86_64_start_kernel(char * real_mode_data)
+ {
+ 	int k_index = pgd_index((unsigned long)_text);
+@@ -259,7 +264,11 @@ asmlinkage __visible void __init __noreturn x86_64_start_kernel(char * real_mode
+ 	reset_early_page_tables();
+ 
+ 	if (pgtable_l5_enabled()) {
+-		page_offset_base	= __PAGE_OFFSET_BASE_L5;
++#ifdef CONFIG_PVM_GUEST
++		/* detect_pvm_range() has set the base of a PVM guest. */
++		if (!pvm_range_end)
++#endif
++			page_offset_base = __PAGE_OFFSET_BASE_L5;
+ 		vmalloc_base		= __VMALLOC_BASE_L5;
+ 		vmemmap_base		= __VMEMMAP_BASE_L5;
+ 	}
+@@ -378,9 +387,6 @@ void __init startup_64_apply_relocations(struct boot_params *bp)
+ #endif
+ 
+ #ifdef CONFIG_PVM_GUEST
+-extern unsigned long pvm_range_start;
+-extern unsigned long pvm_range_end;
+-
+ static bool __init pvm_pgtable_l5_enabled(void)
+ {
+ 	return native_read_cr4() & X86_CR4_LA57;
+@@ -396,8 +402,12 @@ static void __init detect_pvm_range(void)
+ 	if (pvm_pgtable_l5_enabled()) {
+ 		index_start = (msr_val >> 32) & 0x1ff;
+ 		index_end = (msr_val >> 48) & 0x1ff;
+-		pvm_range_start = (0xfe00 | index_start) * PGDIR_SIZE;
+-		pvm_range_end = (0xfe00 | index_end) * PGDIR_SIZE;
++		/*
++		 * Not PGDIR_SIZE: this runs before __startup_64(), and
++		 * pgdir_shift still has the value of 4-level paging.
++		 */
++		pvm_range_start = (0xfe00 | index_start) * (1UL << 48);
++		pvm_range_end = (0xfe00 | index_end) * (1UL << 48);
+ 	} else {
+ 		index_start = msr_val & 0x1ff;
+ 		index_end = (msr_val >> 16) & 0x1ff;

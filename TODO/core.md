@@ -8350,6 +8350,27 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 ```
 
+## Second review, 2026-12-24
+
+An independent review of the whole series found these faults. Each has a patch,
+in the build after `549de14`:
+
+* `0038`: a guest PCID could set the mode bit of the host PCID.
+* `0039`: a CPU that came back could give out an ASID that is in use.
+* `0040`: a double fault left the host instruction pointer in the vCPU.
+* `0041`, `0042`: a lost error, and a CPUID input with no value, in the guest.
+* `0043`: outside of PVM the vmalloc area had a wrong size after KASLR.
+  `vmalloc_check()` in `boot/feat.c` tests it.
+
+Open, so `pvm-host` keeps its `HOLD`:
+
+* The PVCS of a running vCPU while its memory slot changes (`PVM-SECURITY.md`).
+* `handle_hc_load_pagetables()` changes the paging mode before it refuses a bad
+  CR3.
+* `SYSRET` on the full entry does not compare CS and SS of the frame.
+* `STAR` takes a CS whose DS becomes 0.
+* `TSC_AUX` and the CPUID faulting MSR: the result of the hardware write is lost.
+
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
 **Source:** The boot check of `tcg-riscv64` on 2026-12-24

@@ -1,0 +1,38 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: PVM: Return full CS and SS selectors in user mode
+
+virt-pvm/linux commit ba4197a77dde (branch pvm-612). It applies to 7.4 as it
+is.
+
+The hardware CS and SS saved in hw_cs and hw_ss are full segment
+selectors. Shifting them by three in pvm_get_segment() returns only
+the descriptor index to KVM_GET_SREGS and KVM_GET_SREGS2, losing the
+RPL and TI bits as well as shifting the index out of its selector
+position.
+
+Return the saved selectors directly for user mode. Leave the
+supervisor-mode selectors derived from STAR unchanged.
+
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -1253,7 +1253,7 @@ static void pvm_get_segment(struct kvm_vcpu *vcpu,
+ 			pvm->segments[seg].l = 1;
+ 			pvm->segments[seg].db = 0;
+ 		} else {
+-			pvm->segments[seg].selector = pvm->hw_cs >> 3;
++			pvm->segments[seg].selector = pvm->hw_cs;
+ 			pvm->segments[seg].dpl = 3;
+ 			if (pvm->hw_cs == __USER_CS) {
+ 				pvm->segments[seg].l = 1;
+@@ -1269,7 +1269,7 @@ static void pvm_get_segment(struct kvm_vcpu *vcpu,
+ 			pvm->segments[seg].selector = kernel_ds_by_msr(pvm->msr_star);
+ 		} else {
+ 			pvm->segments[seg].dpl = 3;
+-			pvm->segments[seg].selector = pvm->hw_ss >> 3;
++			pvm->segments[seg].selector = pvm->hw_ss;
+ 		}
+ 	}
+ 

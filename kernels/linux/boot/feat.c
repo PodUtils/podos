@@ -319,13 +319,39 @@ static int bpf_percpu_check(void)
 	return bad;
 }
 
+// vmalloc_check: the vmalloc area has one of the sizes of the kernel, also
+// after KASLR moved its start (pvm-74/0043). 32 TiB and 12800 TiB are those of
+// x86_64, 5 TiB and 3 PiB those of a PVM guest.
+int vmalloc_check(void)
+{
+#ifdef __x86_64__
+	static const unsigned long long tib[] = {32, 12800, 5, 3072};
+	unsigned long long kb = 0;
+	char line[128];
+	unsigned int i;
+	FILE *f = fopen("/proc/meminfo", "r");
+
+	while (f && fgets(line, sizeof(line), f) && sscanf(line, "VmallocTotal: %llu", &kb) != 1)
+		;
+	if (f)
+		fclose(f);
+	for (i = 0; i < sizeof(tib) / sizeof(tib[0]); i++)
+		if (kb == (tib[i] << 30) - 1)
+			return 0;
+	printf("podos-boot: vmalloc: a wrong size of %llu kB\n", kb);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
 int features_check(void)
 {
 	static const char *path[] = {
 		"/dev/loop-control", "/proc/sys/fs/binfmt_misc/register", "/sys/fs/cgroup/cgroup.controllers",
 		"/proc/self/timens_offsets", NULL,
 	};
-	int bad = uffd_check() | xt6_check() | bpf_run_check() | bpf_percpu_check(), i, fd;
+	int bad = uffd_check() | xt6_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
 	struct timespec ts;
 
 	mkdir("/dev", 0755);

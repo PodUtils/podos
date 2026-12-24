@@ -1,0 +1,45 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Restore the PKRU of the host after each run
+
+pvm_clear_guest_pkru() sets PKRU to 0 before each run, because the kernel mode of
+the guest is CPL3. kvm_load_host_pkru() restores the value of the host only for a
+guest that has PKRU in XCR0 or CR4.PKE set. After a run of another guest the VMM
+goes on with PKRU 0, and no protection key of its process holds.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2652,6 +2652,22 @@ static inline void pvm_clear_guest_pkru(struct kvm_vcpu *vcpu)
+ 		write_pkru(0);
+ }
+ 
++/*
++ * Undo pvm_clear_guest_pkru(). kvm_load_host_pkru() saves the PKRU of the guest
++ * and restores that of the host, but only for a guest that can use PKRU. For
++ * each other guest nothing else restores it, and the VMM would run on with
++ * PKRU 0: no protection key of the host process would hold.
++ */
++static inline void pvm_restore_host_pkru(struct kvm_vcpu *vcpu)
++{
++	if (!cpu_feature_enabled(X86_FEATURE_OSPKE))
++		return;
++	if ((vcpu->arch.xcr0 & XFEATURE_MASK_PKRU) ||
++	    kvm_is_cr4_bit_set(vcpu, X86_CR4_PKE))
++		return;
++	write_pkru(vcpu->arch.host_pkru);
++}
++
+ static fastpath_t pvm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+ {
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+@@ -2687,6 +2703,8 @@ static fastpath_t pvm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+ 
+ 	pvm_vcpu_run_noinstr(vcpu);
+ 
++	pvm_restore_host_pkru(vcpu);
++
+ 	if (is_smod_before_run != is_smod(pvm)) {
+ 		vcpu->arch.mmu->root_role.access ^= ACC_USER_MASK;
+ 		swap(pvm->vcpu.arch.mmu->root, pvm->vcpu.arch.mmu->prev_roots[0]);
