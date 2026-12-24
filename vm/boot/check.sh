@@ -11,7 +11,7 @@
 #      and the checks of vm/boot/guest.sh in the guest. The host makes the
 #      disk longer while the machine writes. Then a reboot
 #   2  the state stays, what the owner of the machine changed stays, a proxy
-#      in the seed. The machine fills its disk and powers off
+#      and a mirror in the seed. The machine fills its disk and powers off
 #   3  the host makes the disk longer: there is room again. No proxy any more.
 #      Then the host kills the kernel
 #   4  rw/ of the seed is a wrong link, and the host repairs it. The machine says
@@ -165,6 +165,7 @@ fi
 
 rm "$w/seed/hostname" && echo vm-second >"$w/seed/once/hostname"
 printf '%s\n' https_proxy=http://proxy.invalid:3128 http_proxy=http://proxy.invalid:3128 no_proxy=localhost,127.0.0.1 'https_proxy=$(id)' >"$w/seed/proxy"
+echo http://mirror.invalid/ubuntu >"$w/seed/mirror"
 own "$w/seed"
 VM_WORDS="$words$([ "${VM_REBOOT_EXITS:-}" = 1 ] || echo " noreboot")"
 start
@@ -178,7 +179,8 @@ grep -q '^proxy: ' "$w/seed/rw/problems" || die "proxy: a wrong line is no probl
 g '[ "$https_proxy$HTTPS_PROXY" = http://proxy.invalid:3128http://proxy.invalid:3128 ] && [ "$no_proxy" = localhost,127.0.0.1 ] &&
 	[ "$(docker info --format "{{.HTTPSProxy}}")" = http://proxy.invalid:3128 ] &&
 	[ -n "$(apt-config dump Acquire::https::Proxy | grep proxy.invalid)" ] && ! grep -rq "(id)" /etc/environment /run/podos-vm' || die "the proxy of the seed"
-pass "the proxy of the seed: logins, Docker, apt"
+g '[ "$(grep -c "^URIs: http://mirror.invalid/ubuntu\$" /etc/apt/sources.list.d/ubuntu.sources)" = 2 ]' || die "the mirror of the seed"
+pass "the proxy and the mirror of the seed: logins, Docker, apt"
 g 'hostname vm-owner && echo vm-owner >/etc/hostname; fallocate -l "$(df -B1 --output=avail / | tail -n 1)" /root/full; dd if=/dev/zero of=/root/rest bs=64k 2>/dev/null; sync
 	[ "$(df -k --output=avail / | tail -n 1)" -lt 100 ]' || die "the disk is not full"
 if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 0; fi
