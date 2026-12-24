@@ -8,7 +8,8 @@
 # SOURCE is tests/tcg/multiarch of the QEMU source. munmap-pthread.c starts
 # and ends 1000 threads while another thread maps, runs and unmaps code. With
 # no patch 0005, QEMU used the CPU of an ended thread and stopped in 1 of 5
-# runs. The program runs 200 times, 8 at once, and no run may fail.
+# runs. The program runs 200 times, 8 at once, and no run may fail. It is not
+# for a real CPU: it writes code and does not flush the instruction cache.
 # Needs docker (the Alpine image of pin.env), or THREAD_CC (a C compiler that
 # links static).
 # Exit codes: 0 pass, 1 a run failed, 64 usage.
@@ -26,7 +27,6 @@ else
 	docker run --rm -v "$work:/w" "$IMAGE" /bin/sh -c "apk add -q gcc musl-dev &&
 		gcc -static -O1 -o /w/t /w/munmap-pthread.c -lpthread && chown $(id -u):$(id -g) /w/t"
 fi
-"$work/t" || { echo "thread-check: the program fails on the host" >&2; exit 1; }
 seq 200 | xargs -P 8 -I{} sh -c 'timeout 120 "$1" "$2" >/dev/null 2>"$3/err.$4" || echo "$?" >"$3/fail.$4"' sh "$emu" "$work/t" "$work" {}
 n=$(find "$work" -name 'fail.*' | wc -l)
 if [ "$n" != 0 ]; then
