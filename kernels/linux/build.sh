@@ -18,7 +18,8 @@
 #   dist    copy the images and the config to $OUT and write SHA256SUMS
 #
 # Variables: PODOS_WORK (default: .work/linux), PODOS_DL (download cache),
-# OUT (default: $PODOS_WORK/out/TARGET), JOBS (default: nproc).
+# OUT (default: $PODOS_WORK/out/TARGET), JOBS (default: nproc),
+# PODOS_MARK (the mark of a test build in uname -v).
 #
 # Exit codes: 0 done, 1 a step failed, 2 a pin or a checksum is wrong,
 # 3 the .config lacks an option of a podos fragment or a rule of
@@ -43,6 +44,15 @@ out="${OUT:-$work/out/$target}"
 kout="$work/build/$target"
 # An unpatched tree is shared by the targets that use it.
 if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$work/src/$SRC_NAME"; fi
+
+# The mark in "uname -v" (#1-MARK): the first 8 digits of a SHA-256 over what
+# podos puts into the build. The same inputs give the same mark, on each host.
+# PODOS_MARK: another one, for a test build of a changed tree.
+mark="${PODOS_MARK:-$(cd "$here" && {
+	cat "targets/$target.env" ../toolchain.env
+	for f in ${FRAGMENTS:-}; do cat "fragments/$f"; done
+	for f in ${PATCHES:-}; do cat "patches/$f"; done
+} | sha256sum | cut -c1-8)}"
 
 # The compiler: the pinned LLVM (LLVM=1), or with TOOLCHAIN=gcc in the
 # target file the gcc of the host (no target uses it now).
@@ -112,7 +122,7 @@ make_k() {
 	make -C "$ksrc" O="$kout" ARCH="$KARCH" "${llvm[@]}" LOCALVERSION= \
 		RUSTC=podos-no-rustc BINDGEN=podos-no-bindgen \
 		KCFLAGS="$prefix_map" KAFLAGS="$prefix_map" HOSTCFLAGS="$prefix_map" \
-		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION=1 \
+		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION="1-$mark" \
 		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$SRC_EPOCH")" "$@"
 }
 
@@ -287,6 +297,7 @@ step_dist() {
 	{
 		echo "target $target: $TARGET_DESC"
 		echo "release $(make_k -s kernelrelease)"
+		echo "mark $mark (uname -v: #1-$mark)"
 		case "$SRC_KIND" in
 		tarball) echo "source $SRC_URL sha256 $SRC_SHA256" ;;
 		git) echo "source $SRC_URL commit $SRC_COMMIT" ;;
