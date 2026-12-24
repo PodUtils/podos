@@ -7,7 +7,7 @@ export default {
 	title: "import: a root tar becomes volumes, and a bad one a fault with a code",
 	async run({ t, cfg, host, Machine }) {
 		t.ok("the descriptor names the operation", cfg.machine.agent.limits.import > 0);
-		const m = await Machine.start(host, { disk: "import", memoryMiB: 1024 });
+		const m = await Machine.start(host, { disk: "import", mem: 1024 });
 		await m.booted();
 		await m.until("ip -4 route | grep -q '^default'", 60000);
 		await m.must(`${cfg.machine.agent.path} install erofs-utils curl`, { timeout: 600000 });
