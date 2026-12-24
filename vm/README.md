@@ -79,6 +79,7 @@ things depend on the host, so no file of a release can do them.
 | `page_reporting.page_reporting_order=4` | no: it has its own guard | free memory goes back to the host in pieces of 64 KiB, not of 2 MiB. After hours of work few pieces of 2 MiB are left |
 | `um_host_free=MB` | no: it has its own guard | not needed: the guest leaves memory for the host by itself, also in a container with a limit (`kernels/README.md`). The word sets how much, 0 is off |
 | `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
+| `uml_threads=N` | no effect | `uml-smp`: turn it on (N = `ncpus`) when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls. Leave it off (the default) when they map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
 | `hostfs_owner=1000` | files of the host belong to `agent` | the same |
