@@ -8017,12 +8017,13 @@ SIGSEGV. Measured on a host of that kind, 5 guest CPUs with 1.5 host CPUs:
 
 | signal stack | old kicks | with the cure |
 | --- | --- | --- |
-| 24 KB | 21,568 bytes in use in one run, 15,360 in two of 10 min | 6,144 in two of 10 min |
-| 14 KB (test build) | a process of 53 ms is ended by signal 11, in the first run | not run yet |
+| 24 KB | ended by signal 11 in 1 of 6 runs, after 189 s; up to 21,568 bytes in use in the others | 6,144 bytes in use in two of 10 min |
+| 14 KB (test build) | ended by signal 11 in 2 of 2 runs, after 176 and 9 s | not run yet |
 
-The reaper showed the stack of the ended process: a page fault, then SIGUSR2,
-SIGUSR1 and SIGUSR2, each nested in the one before, and 2 KB left. The end was
-not seen with 24 KB outside of the two events above.
+The reaper showed the stack of the process that was ended with 24 KB: seven
+frames, each nested in the one before, six of SIGUSR2 and one of SIGUSR1, and
+2.9 KB left. It had one thread and ran a guest CPU in the kernel, as in the two
+events above.
 
 A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
 
