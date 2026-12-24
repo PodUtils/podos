@@ -35,8 +35,7 @@ rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp"
 
 mconsole() { python3 -I "$here/mconsole.py" "$d/uml/grow/mconsole" "$1"; }
 wait_for() { # wait_for TEXT: a line of the guest
-	local i
-	for i in $(seq 1200); do
+	for _ in $(seq 1200); do
 		grep -aq "$1" "$d/log" && return 0
 		kill -0 "$kernel" 2>/dev/null || return 1
 		sleep 0.05
