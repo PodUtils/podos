@@ -94,9 +94,10 @@ jobs:
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
-          # UML_GVISOR: require comes here with the target uml-gpu (T-159).
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/record.sh: a runner can start a gVisor sandbox (T-159).
+          UML_GVISOR: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/discard.sh counts the calls of the host with strace.
           DISCARD_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/hostfs.sh runs a kernel as root too.

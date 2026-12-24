@@ -9025,8 +9025,8 @@ Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
 
 1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
    Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
-2. `UML_GVISOR: require` in the `linux` job of `kernels.yml`, when the target
-   `uml-gpu` needs the sandbox.
+2. Done: `UML_GVISOR: require` in the `linux` job of `kernels.yml`. There is no
+   target `uml-gpu`: `uml` and `uml-smp` run in the sandbox (T-152).
 
 ## Prove
 
