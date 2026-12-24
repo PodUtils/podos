@@ -63,7 +63,7 @@ class Fault(Exception):
 
 def isa_level(karch, conf, march):
     """The CPU level of the -march= or -mcpu= words of init/main.o."""
-    flags = sorted({m.split("=", 1)[1] for m in march})
+    flags = sorted({m.split("=", 1)[1].strip('\\"') for m in march})
     if len(flags) > 1:
         raise Fault(f"the kernel has more than one CPU level: {' '.join(flags)}")
     flag = flags[0] if flags else ""
