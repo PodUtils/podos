@@ -60,6 +60,10 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | open | T-099 |
 | #68 | report | uml-inproc: a program in a time namespace could read the clock from a freed page of the guest (cured in vm-20261218-b15ffec) | closed (`vm-20261218-b15ffec`) | T-100 |
 | #69 | report | uml-inproc: the guest ends itself when a host thread of a guest CPU goes away in a burst of short-lived threaded programs, with memory free | open | T-120 |
+| #72 | report | uml, uml-smp: the first program of the guest ends on a gVisor host (no trap number and no error code in the signal context) | open | T-150, T-152 |
+| #73 | report | uml-smp: the threads of one guest process never run at the same time; a patch gives each its own host thread (3.9 times the work with 4 threads) | open | T-151 |
+| #74 | report | uml, uml-smp: page cache never goes back to the host, and the host's OOM killer ends the guest; a patch adds um_host_free= | open | T-151 |
+| #75 | report | uml-smp: Chrome's sandbox, kubelet and shared folders: syscall_rollback(), /proc/cpuinfo and hostfs_owner= | open | T-150, T-151 |
 | #76 | report | vm: what a launcher must still set from outside: Docker at -10 with no start limit, ip_forward before Docker, noreboot for uml-smp, the size of mem= | open | T-094, T-097 |
 | #77 | report | hostfs: no extended attributes in a share (an untested draft), and a link inside the share leads a mount out of hostfs=DIR | open | T-141 |
 | #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | open | T-095, T-102 |
