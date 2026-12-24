@@ -133,12 +133,18 @@ room)
 	exit
 	;;
 broken)
-	! busy || exit 1
+	# For guest-repair.service. It waits, without a lock, until nobody installs:
+	# there is no second look before the next start.
+	n=0
+	while busy; do
+		n=$((n + 1))
+		[ $n -lt 720 ] || exit 1
+		sleep 5
+	done
 	tool_broken
 	exit
 	;;
 repair)
-	! busy || result
 	tool_repair
 	sync
 	;;
