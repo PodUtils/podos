@@ -85,7 +85,7 @@ sleep 1
 read 2300
 take taker 950 0 0
 wait taker 60
-host drip 480 60 1
+host drip 400 60 1
 sleep 30
 host mark after
 sleep 2
@@ -263,7 +263,7 @@ fork server 1400 300 -500
 ready server 60
 sleep 3
 go
-sleep 12
+sleep 25
 # A protected server grows.
 = lowgrow 6000 2500 4096 server 100
 crowd shell 10 2 0
@@ -278,7 +278,7 @@ fork big 1200 300 0
 ready big 60
 sleep 3
 go
-sleep 12
+sleep 25
 # The program that takes the memory may not be ended: then one goes that can help.
 = never 6000 2300 4096 idle 100
 take idle 500 0 0

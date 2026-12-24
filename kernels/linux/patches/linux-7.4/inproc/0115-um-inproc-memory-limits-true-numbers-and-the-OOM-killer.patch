@@ -23,12 +23,12 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile |    3 ++-
  arch/um/inproc/eyes.c   |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h   |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c | 2157 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2178 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c   |   19 +++++++++++++++++++
  arch/um/inproc/user.h   |    2 ++
  mm/page_reporting.c     |   22 ++++++++++++++++++++++
  mm/shmem.c              |    8 ++++++++
- 8 files changed, 2693 insertions(+), 1 deletions(-)
+ 8 files changed, 2714 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -543,10 +543,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be30599ee4e
+index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576ada61b75f
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2157 @@
+@@ -0,0 +1,2178 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1682,6 +1682,7 @@ index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be3
 + */
 +static struct task_struct *um_oom_pick;	/* under oom_lock */
 +static long um_oom_amount;
++static bool um_oom_grown;		/* it has grown by so much: that comes back when it ends. Else it is what it has, shared or not */
 +
 +static long um_grown_since(struct mm_struct *mm)
 +{
@@ -1760,7 +1761,7 @@ index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be3
 +
 +			if (!p)
 +				continue;
-+			if (in_vfork(p) || mm_flags_test(MMF_OOM_SKIP, p->mm))
++			if (in_vfork(p) || mm_flags_test(MMF_OOM_SKIP, p->mm) || tsk_is_oom_victim(t))
 +				goto next;
 +			has[GROWN] = um_grown_since(p->mm);
 +			has[SIZE] = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
@@ -1801,6 +1802,7 @@ index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be3
 +			least = most[how] / 4;
 +	}
 +	rcu_read_unlock();
++	um_oom_grown = how == GROWN;
 +	return pick;
 +}
 +
@@ -1878,13 +1880,37 @@ index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be3
 +	um_tell_host(um_state);
 +}
 +
++/* End this one, or whom Linux chooses. 1: done, 0: there is nobody, -1: the last one is not gone yet */
++static int um_end_one(struct task_struct *pick)
++{
++	struct oom_control oc = { .gfp_mask = GFP_KERNEL };
++
++	WRITE_ONCE(um_memory_beat, jiffies);
++	mutex_lock(&oom_lock);
++	um_note_victims();
++	um_oom_pick = pick;
++	um_oom_asks = true;
++	out_of_memory(&oc);
++	um_oom_asks = false;
++	um_oom_pick = NULL;
++	mutex_unlock(&oom_lock);
++	if (!oc.chosen)
++		return 0;
++	if (oc.chosen == (void *)-1UL)
++		return -1;
++	um_nr_ooms++;
++	um_note_ended();
++	um_stopped = jiffies;
++	return 1;
++}
++
 +/* End programs until about so many pages are free. All others wait meanwhile: the caller has stopped them. */
 +static void um_memory_oom(unsigned long over, unsigned long growth)	/* growth: for the host, since the mark; 0: the guest is full */
 +{
 +	unsigned long freed = 0, end = jiffies + 2 * HZ, total = totalram_pages();
 +	static unsigned long since;	/* since when the memory of ended programs is waited for */
-+	bool small = false, one = growth;
-+	struct task_struct *pick = NULL;
++	struct task_struct *pick;
++	bool small = false;
 +
 +	/*
 +	 * Whoever has ended, by itself or by somebody else too: the count before this had its memory in it, and what comes back may be
@@ -1903,53 +1929,48 @@ index 0000000000000000000000000000000000000000..d451494daf1d2029d8673f2200147be3
 +	 */
 +	schedule_timeout_uninterruptible(2);
 +	um_private_look(false);
-+	if (one) {
-+		unsigned long low = um_host_low();
++	/*
++	 * For the host: one, then a new count. But when it had grown by little of what is missing, the next one with the next tick: of a fork
++	 * bomb one in each round went, of a MiB each, and the host was dry for minutes.
++	 */
++	while (growth && time_before(jiffies, end)) {
++		unsigned long low = um_host_low(), lack;
++		int ended;
 +
-+		/* what the last one had may have come back meanwhile */
-+		um_host_look();
++		um_host_look();		/* what the last one had may have come back meanwhile */
 +		if (um_host_hard + low / 16 >= low)
 +			return;
-+		pick = um_pick(growth, low - um_host_hard);
++		lack = low - um_host_hard;
++		pick = um_pick(growth, lack);
 +		if (!pick)
 +			return;
++		ended = um_end_one(pick);
++		put_task_struct(pick);
++		if (!ended)
++			return;
++		if (ended > 0)
++			freed += um_oom_grown ? um_oom_amount : lack;
++		if (freed >= lack || um_oom_amount >= lack / 8) {
++			um_wait_victim();
++			return;
++		}
++		schedule_timeout_uninterruptible(1);
 +	}
++	if (growth)
++		return;
 +	/* a crowd of small ones: some more at a time, for each count takes a while */
 +	while (freed < over + (small ? total / 128 : 0) && time_before(jiffies, end)) {
-+		struct oom_control oc = { .gfp_mask = GFP_KERNEL };
++		int ended = um_end_one(NULL);
 +
-+		WRITE_ONCE(um_memory_beat, jiffies);
-+		mutex_lock(&oom_lock);
-+		um_note_victims();
-+		um_oom_pick = pick;
-+		um_oom_asks = true;
-+		out_of_memory(&oc);
-+		um_oom_asks = false;
-+		um_oom_pick = NULL;
-+		mutex_unlock(&oom_lock);
-+		if (!oc.chosen)
++		if (!ended)
 +			break;		/* nobody is left that may be ended */
-+		if (one) {		/* for the host: one, or one is on its way already; then count again */
-+			if (oc.chosen != (void *)-1UL) {
-+				um_nr_ooms++;
-+				um_note_ended();
-+				um_stopped = jiffies;
-+			}
-+			um_wait_victim();
-+			break;
-+		}
-+		if (oc.chosen != (void *)-1UL) {
-+			um_nr_ooms++;
-+			um_note_ended();
-+			um_stopped = jiffies;
++		if (ended > 0) {
 +			freed += max(um_oom_size, 1L);
 +			small = um_oom_size < (long)(total / 1024);
 +		}
 +		/* the next one only when this one is gone: until then out_of_memory() chooses nobody */
 +		schedule_timeout_uninterruptible(1);
 +	}
-+	if (pick)
-+		put_task_struct(pick);
 +}
 +
 +/* The requests that wait for room on the host's disk (ubd_write_all()): its threads cannot write to the log themselves */

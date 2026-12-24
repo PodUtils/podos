@@ -114,7 +114,7 @@ for t in "${names[@]}"; do
 		who="${told##*:}"
 		case "$told" in
 		"0 -") [ -z "$ended" ] || why="$why the file for the host says that nobody was ended;" ;;
-		*) [[ " ${ended//+/} " == *" $who "* ]] || why="$why the file for the host says: $told;" ;;
+		*) [[ " ${ended//+/} " == *" $who "* ]] || grep -Eqx -- "${ends//_/ }" <<<"$who" || why="$why the file for the host says: $told;" ;;
 		esac
 	fi
 	if [ -n "$cpu" ]; then
