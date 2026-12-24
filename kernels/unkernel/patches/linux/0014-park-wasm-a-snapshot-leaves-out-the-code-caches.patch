@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: a snapshot leaves out the caches of decoded and
+ compiled code
+
+---
+ arch/wasm/include/asm/kw_emu.h |  7 +++++++
+ arch/wasm/kernel/kwemu_stub.c  |  1 +
+ arch/wasm/kernel/park.c        | 20 ++++++++++++++++++++
+ 3 files changed, 28 insertions(+)
+
+diff --git a/arch/wasm/include/asm/kw_emu.h b/arch/wasm/include/asm/kw_emu.h
+index 2c51e5427..7035c67e1 100644
+--- a/arch/wasm/include/asm/kw_emu.h
++++ b/arch/wasm/include/asm/kw_emu.h
+@@ -263,6 +263,13 @@ uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa);
+  */
+ void kw_host_reset(struct kw_cpu *cpu);
+ 
++/*
++ * Where the caches of decoded and compiled code start in a struct kw_cpu;
++ * they end at cache_size. kw_host_reset() makes them anew, whatever is in
++ * them, so a snapshot can leave these bytes out.
++ */
++uint64_t kw_cache_start(void);
++
+ /*
+  * Optional JIT tier (-Dkwemu-jit; not part of the ABI version): hot decoded
+  * blocks are compiled to wasm (src/a64/jit on the ISA-neutral core in
+diff --git a/arch/wasm/kernel/kwemu_stub.c b/arch/wasm/kernel/kwemu_stub.c
+index 1467a66e3..065fc6214 100644
+--- a/arch/wasm/kernel/kwemu_stub.c
++++ b/arch/wasm/kernel/kwemu_stub.c
+@@ -44,6 +44,7 @@ uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa)
+ }
+ 
+ void kw_host_reset(struct kw_cpu *cpu) { }
++uint64_t kw_cache_start(void) { return 0; }
+ 
+ u32 kw_debug_last_stop(struct kw_cpu *cpu, u64 *block)
+ {
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index 33d39a6e5..910361ba6 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -675,6 +675,7 @@ static void kw_park_cycle(void)
+ static unsigned long kw_park_mark_free(void)
+ {
+ 	struct list_head *list;
++	int cpu;
+ 	struct page *page;
+ 	struct zone *zone;
+ 	unsigned long flags, n = 0;
+@@ -698,6 +699,25 @@ static unsigned long kw_park_mark_free(void)
+ 		}
+ 		spin_unlock_irqrestore(&zone->lock, flags);
+ 	}
++	/*
++	 * The caches of decoded and compiled code of each CPU: a restore makes
++	 * them anew (kw_host_reset()), and this instance still has them in its
++	 * memory. They are 8 MiB for each CPU, and most of what changes in them
++	 * between two snapshots is of no use to anybody.
++	 */
++	for_each_possible_cpu(cpu) {
++		struct kw_cpu *kw = kw_cpu_of(cpu);
++		unsigned long from, to;
++
++		if (!kw || !kw->cache_size || !kw_cache_start())
++			continue;
++		from = PFN_UP(__pa(kw) + kw_cache_start());
++		to = PFN_DOWN(__pa(kw) + kw->cache_size);
++		if (from >= to || to > kw_park_free_bits)
++			continue;
++		bitmap_set(kw_park_free_map, from, to - from);
++		n += to - from;
++	}
+ 	return n;
+ }
+ 
+-- 
+2.43.0
+
