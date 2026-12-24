@@ -698,9 +698,16 @@ end makes the boot check print the console, the threads and their stacks
 Each UML target carries `0121` (T-070): private memory comes in folios of 16,
 32 and 64 KiB too, not only of 4 KiB and 2 MiB. One fault and one host mapping
 then serve up to 16 pages. The sizes follow
-`/sys/kernel/mm/transparent_hugepage/enabled`. To turn one off:
-`echo never >/sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled`, or
-`thp_anon=64K:never` on the kernel command line.
+`/sys/kernel/mm/transparent_hugepage/enabled`. To turn one off in the guest:
+`echo never >/sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled`. On the
+kernel command line, `thp_anon=` replaces all defaults, so name each size that
+stays: `thp_anon=16K,32K,2M:inherit` turns off 64 KiB, and `thp_anon=2M:inherit`
+all three.
+
+The memory that this costs, measured on 2026-12-24 (`uml-smp`, 170 small
+programs, 5 boots each): 8 to 9 MiB more of private memory, 1.2 % of
+`MemAvailable` with `mem=1G` and 0.7 % with `mem=2G`. Linux turns all sizes off
+in a guest with less than 512 MiB.
 
 #### hostfs
 
