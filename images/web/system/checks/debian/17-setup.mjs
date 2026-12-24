@@ -32,6 +32,12 @@ export default {
 		await m.mustOp("space none");
 		const whole = await say("check");
 		t.ok("check: the packages are whole and the home can be written", whole.ok, JSON.stringify(whole).slice(0, 400));
+		// The repair after a start (guest-repair.timer) can meet an installation.
+		const meet = await m.sh(`${cfg.machine.agent.path} install podman >/run/meet 2>&1 & p=$!
+			for i in $(seq 1200); do grep -qE '^Status: .* (half-installed|unpacked|half-configured)$' /var/lib/dpkg/status && break; sleep 0.05; done; echo "met $i"
+			systemctl start guest-repair.service; ps -C apt-get -o pid= | wc -l; wait $p; tail -n 1 /run/meet; apt-get check >/dev/null; echo "check $?"; systemctl is-failed guest-repair.service`, { timeout: 900000 });
+		t.ok("the repair after a start keeps out of an installation that runs", /^met [0-9]{1,3}\n/.test(meet.out) && /"ok":true/.test(meet.out) && /check 0\ninactive$/.test(meet.out), meet.out + meet.err);
+		t.ok("remove: podman goes again", (await say("remove podman")).ok);
 		t.ok("try: a program of the user starts, and one that fails is a fault", (await say("try true")).ok && !(await say("try false")).ok);
 		const gone = await say("remove cron");
 		t.ok("remove: the package is gone", gone.ok && !(await m.sh("dpkg-query -W -f '\${db:Status-Status}' cron 2>/dev/null | grep -q installed")).ok, JSON.stringify(gone).slice(0, 400));

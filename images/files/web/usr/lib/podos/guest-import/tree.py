@@ -3,7 +3,7 @@ import io
 import os
 import tarfile
 from pathlib import Path
-from archive import Fault, header, invalid, members, name, record
+from archive import header, invalid, members, name, record, tick
 
 
 class Tree:
@@ -140,7 +140,10 @@ class Tree:
                             continue
                         key = b"/".join(filter(None, (parent, leaf[4:], b".wh..wh..opq")))
                     dst.addfile(tarfile.TarInfo(os.fsdecode(key)))
-            for key, ino, meta, src, pos in self.db.execute(query+" order by path", () if merged else (self.gen,)):
+            args = () if merged else (self.gen,)
+            total, = self.db.execute(f"select count(*) from ({query})", args).fetchone()
+            for n, (key, ino, meta, src, pos) in enumerate(self.db.execute(query+" order by path", args)):
+                tick("sort", n, total)
                 item = header(key, meta)
                 seen = self.db.execute("select path from written where ino=?", (ino,)).fetchone()
                 if seen:

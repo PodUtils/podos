@@ -115,6 +115,15 @@ as_user() {
 	su -s /bin/sh -c 'cd && exec "$@"' -- "$user" sh env HOME="$home" XDG_RUNTIME_DIR=/run/user/@UID@ "$@"
 }
 
+# busy: a package tool works just now. What looks torn is not finished then.
+busy() {
+	for p in /proc/[0-9]*/comm; do
+		read -r tool 2>/dev/null <"$p" || continue
+		case $tool in dpkg | apt | apt-get | aptitude | pacman | apk) return 0 ;; esac
+	done
+	return 1
+}
+
 . "${0%/*}/packages-tool"
 
 case $op in
@@ -124,10 +133,12 @@ room)
 	exit
 	;;
 broken)
+	! busy || exit 1
 	tool_broken
 	exit
 	;;
 repair)
+	! busy || result
 	tool_repair
 	sync
 	;;

@@ -90,9 +90,11 @@ space() {
 	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
 }
 
+# connected, int32 and work_of. The search below takes the place of the one there.
+. /usr/lib/podos/guest-jobs
+
 # The work of the user that a host must not freeze: a program on a terminal or
-# of the account of a person that does not only wait for a child, a signal, a
-# lock, a time or a key. The numbers of system calls are those of arm64.
+# of the account of a person that has work (work_of of guest-jobs).
 jobs_of_user() {
 	list=
 	for p in /proc/[0-9]*; do
@@ -106,15 +108,7 @@ jobs_of_user() {
 			while read -r key id _; do [ "$key" != Uid: ] || { uid=$id; break; }; done 2>/dev/null <"$p/status"
 			[ "$uid" -ge 1000 ] && [ "$uid" != 65534 ] || continue
 		fi
-		why=
-		for thread in "$p"/task/*; do
-			read -r call _ 2>/dev/null <"$thread/syscall" || continue
-			case $call in
-			101 | 115) why=${why:-timer} ;;
-			95 | 98 | 133 | 137 | 260 | 22 | 441 | 72 | 73 | 202 | 242 | 207 | 212 | 243 | 63 | 65 | 76) ;;
-			*) why=running ;;
-			esac
-		done
+		work_of "$p"
 		[ -n "$why" ] || continue
 		read -r name 2>/dev/null <"$p/comm" || continue
 		clean "$name"

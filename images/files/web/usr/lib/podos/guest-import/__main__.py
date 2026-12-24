@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from archive import Fault, copy
+from archive import Fault, copy, tool
 from integration import integration, system
 from sources import Registry, layers
 from tree import Tree, add
@@ -32,8 +32,7 @@ def erofs(path, label, aufs, work):
             "-U",str(uuid.UUID(signature[:32])), "-L",label]
     if aufs:
         args.append("--aufs")
-    rc = subprocess.run([*args,dest,path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if rc.returncode:
+    if tool([*args,dest,path], "pack", stdout=subprocess.DEVNULL):
         raise Fault("erofs","Cannot build the EROFS volume. Check disk space and the EROFS tools.")
     path.unlink()
     return dest
@@ -55,7 +54,7 @@ def make(ref, work):
     if ref == "-":
         source = work / "stdin"
         with source.open("wb") as f:
-            copy(sys.stdin.buffer, f)
+            copy(sys.stdin.buffer, f, what="get")
     elif os.path.isabs(ref):
         source = Path(ref)
         if not source.is_file() and not source.is_dir():

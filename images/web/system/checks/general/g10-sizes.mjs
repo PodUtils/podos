@@ -3,6 +3,7 @@
 // the wizard of a host. In Alpine also with a package that has no size.
 export default {
 	title: "an installation says its size first",
+	internet: true,
 	async run({ t, host, Machine }) {
 		const sh = { shell: "sh" };
 		const m = await Machine.start(host, { disk: "g-sizes", mem: 768 });
