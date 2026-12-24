@@ -665,6 +665,23 @@ second guest thread has to wait for it. A host with a limit of processes
 (`pids.max`) counts each of them. When the host refuses one, the program goes on
 with those that it has, and the kernel asks again after a second.
 
+Measured on a GitHub runner with 4 CPUs (2026-12-24, `ncpus=4`, median of 11
+runs in turn with the same kernel without `0060` to `0073`, time for one operation
+of all threads together):
+
+| Operation | one thread | four threads |
+| --- | --- | --- |
+| system call | 3,510 ns, now 3,634 ns | 14,539 ns, now 2,590 ns |
+| compute | 1,253 ns, now 1,250 ns | 1,560 ns, now 319 ns |
+| first write to a page | 10,783 ns, now 11,353 ns | 40,493 ns, now 22,654 ns |
+| `mmap()`, 16 writes, `munmap()` | 221 us, now 225 us | 1,065 us, now 404 us |
+| `fork()` and wait | 328 us, now 331 us | 1,281 us, now 1,126 us |
+
+A program with one thread pays about 100 ns for each system call: before the
+stub runs, the kernel looks once more for work that came meanwhile, and it notes
+which stub this CPU runs. The first write to 64 MiB of new memory became 18 %
+faster (`0069`).
+
 **gVisor.** `um_host_free=` is of no use there: `/proc/meminfo` of the sandbox
 shows the memory of another computer. A system call costs about 12 us in seccomp
 mode and 64 us in ptrace mode (runsc 20261221.0 on a GitHub runner).
