@@ -9,11 +9,12 @@
 #
 # FILES is a directory: the root of the sandbox is a copy of it, with a
 # tmpfs on /tmp. PROGRAM is a path in it. With FILES "/" the sandbox sees the
-# files of this host, writes to them, and has its network (runsc do). The standard output and the
-# standard error of the program are those of this script. It needs root
-# (sudo). GVISOR_NEWEST=1: the newest release of gVisor in place of the pinned
-# one, with the digest that GitHub gives for the asset. Exit codes: that of the program, 124 after SECONDS, 1 no sandbox,
-# 64 usage.
+# files of this host, writes to them, and has its network (runsc do). The
+# standard output of this script has all that the program prints. The output goes
+# through a pipe: the sandbox writes a file at its own offset, over the lines of
+# others. It needs root (sudo). GVISOR_NEWEST=1: the newest release of gVisor in
+# place of the pinned one, with the digest that GitHub gives for the asset.
+# Exit codes: that of the program, 124 after SECONDS, 1 no sandbox, 64 usage.
 set -euo pipefail
 
 [ $# -ge 4 ] || { echo "usage: $0 WORKDIR FILES SECONDS PROGRAM [ARG...]" >&2; exit 64; }
@@ -42,7 +43,7 @@ fi
 echo "gvisor: $("$runsc" --version | head -n 1), $GVISOR_URL" >&2
 if [ "$files" = / ]; then
 	rc=0
-	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --force-overlay=false --cwd "$PWD" -- "$@" </dev/null || rc=$?
+	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --force-overlay=false --cwd "$PWD" -- "$@" </dev/null 2>&1 | cat || rc=$?
 	exit "$rc"
 fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
@@ -73,5 +74,5 @@ json.dump(spec, open(sys.argv[1], "w"))
 P
 rc=0
 sudo timeout -k 10 "$secs" "$runsc" --root "$b/state" --platform=systrap --network=none --ignore-cgroups \
-	run --bundle "$b" "$id" </dev/null || rc=$?
+	run --bundle "$b" "$id" </dev/null 2>&1 | cat || rc=$?
 exit "$rc"

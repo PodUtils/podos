@@ -64,14 +64,12 @@ try() {
 }
 
 # box SECONDS PROGRAM [ARG...]: a program of $d/box in a gVisor sandbox. The
-# caller judges the output: gvisor.sh can fail after the program ended. The
-# output goes through a pipe: the sandbox writes a file at its own offset, over
-# the lines of others.
+# caller judges the output: gvisor.sh can fail after the program ended.
 box() {
 	sudo -n true || return 1
 	local s="$1"
 	shift
-	{ "$here/gvisor.sh" "$work" "$d/box" "$s" "$@" 2>&1 || true; } | cat
+	"$here/gvisor.sh" "$work" "$d/box" "$s" "$@" 2>&1 || true
 }
 
 uml() {
