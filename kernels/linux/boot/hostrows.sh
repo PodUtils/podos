@@ -115,6 +115,7 @@ jobs="${HOSTROWS_JOBS:-$(nproc)}" uid=5000
 rows() { grep -v '^#' "$here/hostrows.txt" | sed 's/ *| */|/g; s/ *$//'; }
 # The lines with a sysctl of the host, and those that measure, come last, one after the other.
 for pass in together alone; do
+	# shellcheck disable=SC2034 # ${!m} reads the columns of the modes.
 	while IFS='|' read -r name opt w kernel inproc seccomp ptrace one; do
 		[ $# -eq 0 ] || [[ " $* " == *" $name "* ]] || continue
 		sysctl="$(echo "$opt" | grep -o 'host:[^ ]*' || true)"
