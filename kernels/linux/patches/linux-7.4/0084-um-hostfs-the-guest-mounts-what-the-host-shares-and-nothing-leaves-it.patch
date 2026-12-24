@@ -63,13 +63,13 @@ does not keep the descriptor, and no descriptor stays open over an exec.
 ---
  arch/um/include/shared/os.h |   5 +
  arch/um/os-Linux/main.c     |  35 ++
- arch/um/os-Linux/umid.c     |  51 +--
+ arch/um/os-Linux/umid.c     |  54 +--
  fs/hostfs/Makefile          |   1 +
  fs/hostfs/hostfs.h          |  45 ++-
  fs/hostfs/hostfs_kern.c     | 608 +++++++++++++++++++++++---------
- fs/hostfs/hostfs_user.c     | 677 ++++++++++++++++++++++++++----------
+ fs/hostfs/hostfs_user.c     | 680 ++++++++++++++++++++++++++----------
  fs/hostfs/hostfs_user_exp.c |   5 +
- 8 files changed, 1026 insertions(+), 401 deletions(-)
+ 8 files changed, 1032 insertions(+), 401 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index 4d23b09..a5f6724 100644
@@ -134,14 +134,17 @@ index f920367..559bc03 100644
  {
  	int ret, i;
 diff --git a/arch/um/os-Linux/umid.c b/arch/um/os-Linux/umid.c
-index 6b488be..a1b38ac 100644
+index 6b488be..372a55c 100644
 --- a/arch/um/os-Linux/umid.c
 +++ b/arch/um/os-Linux/umid.c
-@@ -72,51 +72,52 @@ err:
+@@ -72,51 +72,55 @@ err:
  	return err;
  }
  
-+/* The path of uml_dir before make_uml_dir() has made it: its length or an error */
++/*
++ * The directory of this kernel, in uml_dir. It may not be there yet, and uml_dir
++ * neither. The length of its path, or an error.
++ */
 +int os_uml_dir(char *path, int size)
 +{
 +	char *home = *uml_dir == '~' ? getenv("HOME") : "";
@@ -149,7 +152,7 @@ index 6b488be..a1b38ac 100644
 +
 +	if (!home)
 +		return -ENOENT;
-+	n = snprintf(path, size, "%s%s", home, *uml_dir == '~' ? uml_dir + 1 : uml_dir);
++	n = snprintf(path, size, "%s%s%s", home, *uml_dir == '~' ? uml_dir + 1 : uml_dir, umid);
 +	return n < size ? n : -ENAMETOOLONG;
 +}
 +
@@ -1192,10 +1195,10 @@ index 97b55d1..f37ae62 100644
  	if (!hostfs_inode_cache)
  		return -ENOMEM;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index 3bcd9f3..04cc597 100644
+index 3bcd9f3..7f64cad 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
-@@ -15,8 +15,278 @@
+@@ -15,8 +15,281 @@
  #include <sys/types.h>
  #include <sys/vfs.h>
  #include <sys/syscall.h>
@@ -1431,7 +1434,10 @@ index 3bcd9f3..04cc597 100644
 +	return ret;
 +}
 +
-+/* uml_dir, or the last directory of its path that is there already */
++/*
++ * The directory of this kernel in uml_dir, or the last one of its path that is
++ * there already
++ */
 +int uml_dir_is_in(int top)
 +{
 +	char path[PATH_MAX];
@@ -1475,7 +1481,7 @@ index 3bcd9f3..04cc597 100644
  
  static void statx_to_hostfs(const struct statx *buf, struct hostfs_stat *p)
  {
-@@ -46,26 +316,25 @@ static void statx_to_hostfs(const struct statx *buf, struct hostfs_stat *p)
+@@ -46,26 +319,25 @@ static void statx_to_hostfs(const struct statx *buf, struct hostfs_stat *p)
  	p->dev.min = buf->stx_dev_minor;
  }
  
@@ -1515,7 +1521,7 @@ index 3bcd9f3..04cc597 100644
  
  	if (r)
  		mode = R_OK;
-@@ -73,37 +342,49 @@ int access_file(char *path, int r, int w, int x)
+@@ -73,37 +345,49 @@ int access_file(char *path, int r, int w, int x)
  		mode |= W_OK;
  	if (x)
  		mode |= X_OK;
@@ -1580,7 +1586,7 @@ index 3bcd9f3..04cc597 100644
  
  	return dir;
  }
-@@ -179,7 +460,7 @@ int fsync_file(int fd, int datasync)
+@@ -179,7 +463,7 @@ int fsync_file(int fd, int datasync)
  
  int replace_file(int oldfd, int fd)
  {
@@ -1589,7 +1595,7 @@ index 3bcd9f3..04cc597 100644
  }
  
  void close_file(void *stream)
-@@ -192,219 +473,231 @@ void close_dir(void *stream)
+@@ -192,219 +476,231 @@ void close_dir(void *stream)
  	closedir(stream);
  }
  

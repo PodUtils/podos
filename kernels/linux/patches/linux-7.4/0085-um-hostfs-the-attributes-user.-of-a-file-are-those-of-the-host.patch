@@ -159,7 +159,7 @@ index f37ae62..12c6ebf 100644
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
  	sb->s_time_gran = 1;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index 04cc597..9da61a6 100644
+index 7f64cad..53a9125 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
 @@ -14,6 +14,7 @@
@@ -170,7 +170,7 @@ index 04cc597..9da61a6 100644
  #include <sys/syscall.h>
  #include <linux/limits.h>
  #include <linux/openat2.h>
-@@ -712,3 +713,49 @@ int do_statfs(int root, char *path, long *bsize_out, long long *blocks_out,
+@@ -715,3 +716,49 @@ int do_statfs(int root, char *path, long *bsize_out, long long *blocks_out,
  
  	return 0;
  }
