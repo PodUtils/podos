@@ -8728,12 +8728,18 @@ with no lock.
 
 ## Approach
 
-`linux-7.4/0061` to `0071`, `0074`, and `0072` for ptrace mode, in `uml`, `uml-smp`
-and `uml-smp-bbr3`. `um_host_free=` (`0070`) works by itself: the guest keeps a
+`linux-7.4/0061` to `0071`, `0074` to `0077`, and `0072` for ptrace mode, in `uml`,
+`uml-smp` and `uml-smp-bbr3`. `um_host_free=` (`0070`) works by itself: the guest keeps a
 reserve of the host free, 5 % of the smaller of `mem=` and what the host or the
 limit of its container has, from 128 MB to 1 GB. There is no target `uml-gpu`. `hostfs_owner=` is part of the hostfs
 work. The larger fault-around window of the PR (1 MiB) is not taken: it makes up to
 256 mappings of the host for one fault, and nobody has measured it on plain Linux.
+
+Three faults of this work came up in the checks after the merge with `main`, and
+are gone (2026-12-24): `0072` took `0100` out of `uml` again (T-169: 17 of 83 rounds
+of `refill` read freed pages, then 0 of 81); a stub that the host ended while it
+worked on a queue made the guest panic (`0061`: 6 of 20 starts with 8 CPUs, then
+0 of 20); the alignment check flag (T-180).
 
 ## Prove
 
@@ -8773,6 +8779,12 @@ program that sets its GS base is left alone.
 of `kernels.yml` runs the kernels in a pinned runsc, and in the newest one, which may
 fail: the cure depends on a rule of gVisor.
 
+Measured on a GitHub runner, 2026-12-24 (run 51641372660): the Ubuntu disk in the
+sandbox with systemd, `apt-get update`, Docker, Podman, a compiler, a power-off and
+`e2fsck`. `fstrim` does not work there: gVisor makes no hole in a file. With the
+host sockets (`runsc --network=host`) a download through passt stood still after
+24 KB; with the network stack of gVisor it did not.
+
 ## Prove
 
 ```sh
@@ -8801,6 +8813,9 @@ patch has not run on a GPU: it is a rework of the patches 0203, 0204, 0206 and
 Read: a program in the guest needs the user-space files of the driver in the
 version of the kernel module of the host, so an image cannot hold them.
 Not measured: the present form on a GPU.
+Measured on 2026-12-24 on a machine with no GPU: each step of the test but the
+container, with a CUDA library that computes on the CPU and with `/dev/zero` under
+the names of the devices.
 
 ## Approach
 
