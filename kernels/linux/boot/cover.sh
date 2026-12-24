@@ -30,9 +30,10 @@ pool_watch() {
 
 # pool_check CONSOLE OUT MODE: after a burst of forks, the stubs that live
 # (not zombies) are at most the guest processes with memory, one lazy MM
-# for each CPU and the stub pool (8 in seccomp mode, patch 0020).
+# for each CPU and the stub pool (8 in seccomp mode, patch 0020), and a stub
+# of the pool maps no guest memory.
 pool_check() {
-	local con="$1" out="$2" md="$3" line live ncpus pool=0 n z maps b
+	local con="$1" out="$2" md="$3" line live ncpus pool=0 n z maps b big
 	line="$({ grep -a 'podos-boot: forkburst:' "$con" || true; } | tail -n 1)"
 	[ -n "$line" ] || return 0
 	live="$(echo "$line" | sed -n 's/.* live \([0-9]*\) ncpus \([0-9]*\);.*/\1/p')"
@@ -47,6 +48,14 @@ pool_check() {
 	echo "boot check $target: forkburst: $n stubs after 64 forks and exits ($z zombies), bound $b ($live processes, $ncpus CPUs, pool $pool, margin 4); memory-file mappings of the stubs: $maps"
 	if [ -z "$live" ] || [ "$n" = 0 ] || [ "$n" -gt "$b" ]; then
 		echo "boot check $target: fail: forkburst: $n stubs live, more than the bound or none" >&2
+		exit 1
+	fi
+	# A stub of the pool maps the stub pages only, not the memory of the MM
+	# that it served (patch 0111): more than 8 mappings are those of an MM.
+	# A margin of 2: the lazy MM of a CPU can change during the sample.
+	big="$(awk '$2 != "Z" && $3 > 8' "$out" | wc -l)"
+	if [ "$md" != ptrace ] && [ "$big" -gt $((live + ncpus + 2)) ]; then
+		echo "boot check $target: fail: forkburst: $big stubs map guest memory, for $live processes and $ncpus CPUs: $(awk '$2 != "Z" { print $3 }' "$out" | sort -n | tr '\n' ' ')" >&2
 		exit 1
 	fi
 }

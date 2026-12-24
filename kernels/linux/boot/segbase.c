@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -68,19 +69,24 @@ int segbase_exec(void) { return get() != 0; }
 int segbase_check(void)
 {
 	static uint64_t cell[2] = {0x1122334455667788, 0};
-	static const unsigned long wrong[] = {0x7ffffffff000, 0x800000000000, 0xffff800000000000, ~0UL};
+	// The last one is a user address when the CPU has 5-level page tables.
+	static const unsigned long wrong[] = {1UL << 56, 0xffff800000000000, ~0UL, 1UL << 47};
+	void *high = mmap((void *)(1UL << 50), 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	unsigned int n = high != MAP_FAILED && (unsigned long)high >> 47 ? 3 : 4;
 	pthread_t t[2];
 	void *r[2];
 	int st = 0;
 	pid_t p;
 
 	bad = 0;
+	if (high != MAP_FAILED)
+		munmap(high, 4096);
 	want("ARCH_SET_GS of 0", set(ARCH_SET_GS, 0), 0);
 	want("ARCH_GET_GS after 0", get(), 0);
 	want("ARCH_SET_GS of an address", set(ARCH_SET_GS, (unsigned long)cell), 0);
 	want("ARCH_GET_GS after an address", get(), (unsigned long)cell);
 	want("a load from %gs:0", load(), cell[0]);
-	for (unsigned int i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+	for (unsigned int i = 0; i < n; i++) {
 		want("ARCH_SET_GS of a kernel address", set(ARCH_SET_GS, wrong[i]), EPERM);
 		want("ARCH_GET_GS after a kernel address", get(), (unsigned long)cell);
 		want("ARCH_SET_FS of a kernel address", set(ARCH_SET_FS, wrong[i]), EPERM);

@@ -8914,3 +8914,157 @@ detached address.
 against 0.367 ms, `uml-smp-bbr3` 0.374 ms against 0.394 ms. The other
 operations of the first two were also slower in that run; this comparison does
 not isolate a regression.
+
+# T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
+
+**Source:** `check-config.sh` of Docker 29.10.2 and of k3s v1.37.4 against each `.config`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest kernel loads no module, so an option that is off is a feature that is
+not there. The ruling Q3 makes that a defect. Missing on `uml`, `uml-smp` and
+`tcg-*`: IPVS (Docker Swarm, `--proxy-mode=ipvs`), XFRM with ESP (an encrypted
+overlay network), Btrfs, device mapper (LVM and LUKS), nbd (`tcg-*`), nf_tables
+for a bridge and for a device (Incus), matches of kube-proxy, sockmap, AF_XDP
+and netkit (Cilium), task accounting. The native kernels had no function
+tracer, so no fentry program of bpftrace.
+
+## Premise
+
+Compared by script: each option that the two check scripts name, and those of
+Podman, Incus, kube-proxy, flannel, Tailscale, Cilium, bpftrace, LVM, LUKS and
+systemd, against the `.config` of seven targets, without the names that the
+Kconfig of 7.4 no longer has.
+
+## Approach
+
+1. `netfilter.config`: the network options, for each guest and for UML.
+2. `programs.config`: file systems, block devices and accounting, for each guest
+   but `uml-inproc`, whose `vm.config` has them.
+3. `builtin.list`: a rule for the options that a consumer named.
+4. Not added, with the reason: T-191 and T-192.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-arm64 all
+kernels/linux/check-builtin.sh fragments
+```
+
+# T-191: Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS
+
+**Source:** the work on T-190
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+These options are off in the guest kernels but `uml-inproc`:
+
+* `NET_IPIP`, `NET_IPGRE`, `IPV6_TUNNEL`: Calico and flannel in the mode `ipip`
+  need the first one. Built in, each makes a device (`tunl0`, `gre0`,
+  `ip6tnl0`) in each new network namespace, so in each container.
+* `SECURITY_APPARMOR`: Incus and Docker give a container a profile when the
+  kernel has it. It needs `AUDIT`, which podos keeps off.
+* `IP_SCTP` (271 KB of code), `XFS_FS`, `NFS_FS` (`tcg-*`, UML), `MPTCP`.
+
+## Premise
+
+Docker, Podman, Incus and k3s with its default network (flannel, vxlan) start
+without them. Object sizes were measured with the configuration of `uml-smp`.
+
+## Approach
+
+1. IPIP and GRE: change the default of `net.core.fb_tunnels_only_for_init_net`
+   to 2 (no such device in any namespace), then build them in.
+2. AppArmor: measure the cost of the LSM hooks and of `AUDIT` on `bench.c`.
+3. Add XFS, NFS or SCTP when a consumer asks for one, with its size.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
+```
+
+# T-192: No fentry programs and no trace points of system calls on tcg-* and pvm-guest
+
+**Source:** the work on T-190
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`FUNCTION_TRACER` is off on `tcg-*` (`tcg.config`) and on `pvm-guest`. fentry,
+fexit and multi-kprobe programs do not load there. kprobes, uprobes, trace
+points and BPF LSM do. `FTRACE_SYSCALLS` (the trace points of system calls) is
+off there too: with it `tcg-arm64` spent 134 ms instead of 62 ms in
+`trace_eval_sync()` (QEMU `-icount shift=0`, 1 ns for each instruction).
+
+## Premise
+
+With the tracer each kernel function starts with a NOP, which TCG emulates.
+`pvm-guest` is a PIE kernel: the tracer patches calls in its text, and nobody
+has tested that. Neither cost is measured.
+
+## Approach
+
+1. Build `tcg-arm64` with `FUNCTION_TRACER` and `DYNAMIC_FTRACE`; compare the
+   size, the boot time and a loop of system calls.
+2. Load a fentry program on `pvm-guest` under KVM and under TCG.
+
+## Prove
+
+```sh
+kernels/linux/build.sh tcg-arm64 all   # a fentry program runs
+```
+
+# T-193: uml and uml-smp take a segment base that an x86 kernel refuses
+
+**Source:** a consumer's report on `arch_prctl(ARCH_SET_GS)`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`arch_prctl()` with `ARCH_SET_FS` or `ARCH_SET_GS` and an address at or above
+`TASK_SIZE_MAX` gives EPERM on x86. `uml-smp` answered 0, `ARCH_GET_GS` then gave
+the refused address, and the register kept the old base. On `uml` the process
+got a SIGSEGV. `CLONE_SETTLS` and ptrace had the same fault.
+
+The report named EINVAL for `ARCH_SET_GS` on `uml-smp`. That does not happen:
+0 and a valid address work on both kernels, before and after the change.
+Firefox ends with SIGSYS on `uml-inproc` only: `%gs` there holds the guest CPU,
+and `arch_prctl()` of its series sends the signal on purpose.
+
+## Premise
+
+The check `segbase` (`kernels/linux/boot/segbase.c`) passes on a host kernel
+(Linux 6.18) and failed on `uml` and `uml-smp` of run 51596361011.
+
+## Approach
+
+1. Patch `linux-7.4/0110`: the answers of x86 in `arch_prctl()`, `clone()` and
+   ptrace.
+2. `segbase` in the boot check of each x86_64 target but `uml-inproc`.
+3. `uml-inproc`: keep the base of the program and swap it at each entry and
+   exit of the kernel, as x86 does with SWAPGS. Its worker owns that.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml boot   # segbase: as on a native kernel
+```
