@@ -50,7 +50,9 @@ jobs:
       id-token: write
       attestations: write
     with:
-      images: "agent-box agent-box-dev host web"
+      # The systems of images/systems: a name that goes from this line is not in
+      # the release, and nothing else changes.
+      images: "agent-box agent-box-dev host web ubuntu arch alpine"
       release: false
 
   hypervisors:
@@ -59,7 +61,8 @@ jobs:
 
   rungs:
     needs: [kernels, images]
-    if: inputs.from_run == ''
+    # One failed build does not hide the result of the others; publish needs all.
+    if: ${{ !cancelled() && inputs.from_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -133,8 +136,20 @@ jobs:
   # unkernel bundle in Node and in Chrome (images/web/README.md).
   web:
     needs: [kernels, images]
-    if: inputs.from_run == ''
+    # One failed build does not hide the result of the others; publish needs all.
+    if: ${{ !cancelled() && inputs.from_run == '' }}
     uses: ./.github/workflows/web.yml
+    permissions:
+      contents: read
+      actions: read
+
+  # The same checks on Ubuntu, Arch Linux ARM and Alpine (images/systems).
+  systems:
+    needs: [kernels, images]
+    if: ${{ !cancelled() && inputs.from_run == '' && needs.images.outputs.checks != '' && needs.images.outputs.checks != '{"include":[]}' }}
+    uses: ./.github/workflows/systems.yml
+    with:
+      matrix: ${{ needs.images.outputs.checks }}
     permissions:
       contents: read
       actions: read
@@ -146,7 +161,8 @@ jobs:
   # because a bundle is bound to the package set of one base.
   incus:
     needs: [kernels, images]
-    if: inputs.from_run == ''
+    # One failed build does not hide the result of the others; publish needs all.
+    if: ${{ !cancelled() && inputs.from_run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -209,13 +225,13 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [kernels, images, rungs, web, incus, hypervisors]
+    needs: [kernels, images, rungs, web, systems, incus, hypervisors]
     # With from_run the build jobs are skipped and the artifacts come from
     # that run; else each build job must pass.
     if: >-
       always() && (inputs.from_run != '' || (needs.kernels.result == 'success' &&
       needs.images.result == 'success' && needs.rungs.result == 'success' &&
-      needs.web.result == 'success' && needs.incus.result == 'success' && needs.hypervisors.result == 'success'))
+      needs.web.result == 'success' && (needs.systems.result == 'success' || needs.systems.result == 'skipped') && needs.incus.result == 'success' && needs.hypervisors.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -308,7 +324,14 @@ jobs:
             echo "(container, TCG, KVM where the runner has it, and UML on amd64; TCG on arm64)."
             echo "The *-rung.json files hold the verify line of each rung."
             echo
+            echo "unkernel-sdk.tar.gz is the JavaScript SDK for unkernel.wasm and unkernel64.wasm (kernels/unkernel/patches/README.md). Move the SDK together with the kernel: an SDK of an earlier release, or the npm package unkernel, does not have each function that this kernel calls."
+            echo
             echo "web-arm64.kwroot.erofs is the root of the image web for unkernel.wasm, and web-golden.* its golden snapshot (images/web/README.md): the first start of a new machine. web-checks-node.json and web-checks-chromium.json hold the result of its system checks."
+            echo
+            echo "ubuntu-, arch- and alpine-arm64.kwroot.erofs are systems for the same kernel and the same host (images/systems/README.md). Each passed the checks of its descriptor in Node, and the general ones in Chrome."
+            for s in arch alpine; do
+              (. "images/systems/$s/kept.env" && echo "The package files of $s are kept in $PACKAGES_URL, because its mirror drops old versions.")
+            done
             echo
             echo "## The Incus profile (opt-in)"
             echo

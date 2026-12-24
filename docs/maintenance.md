@@ -207,6 +207,33 @@ release of the old commit fails the same way. The step stops at once in
 that case. For another fault it tries again up to 6 times, and when an
 earlier try made the release, it uploads the missing assets.
 
+### The files that a build downloads
+
+A prerelease `packages-DATE-SHA` keeps copies of files that a third party can
+delete. `locks.yml` makes it. It is never the latest release (decision C6).
+`fetch()` and `fetch_commit()` of `kernels/lib.sh` take a copy when the first source
+does not give the pinned bytes, and print one line. A copy with another SHA-256 stops
+the build.
+
+To add a file:
+
+1. Read its licence. Put no file into the store whose licence forbids a copy. When
+   the licence asks for the source code, add that as a line of the kind `source`.
+2. Add a line to `kernels/unkernel/sources.list`, or to a list of the same form for
+   another build (`kernels/kept.sh`).
+3. Dispatch `locks.yml` with the system `unkernel`. It takes only the files that have
+   no copy.
+4. Apply the patch in the artifact `locks-unkernel`, which adds the lines to
+   `kernels/kept.list`. The gate is red until each line has its copy.
+
+Delete a `packages-*` release only when no tag, no branch and no open pull request of
+podos names it. A build of an old tag needs its files. This must print nothing:
+
+```sh
+git fetch -q --tags origin
+git grep -l packages-DATE-SHA $(git tag) $(git branch -r | grep -v HEAD) -- kernels/kept.list 'images/systems/*/kept.env'
+```
+
 ### A candidate of vm.yml
 
 A `vm-*` release can publish files that people have tested before, with no

@@ -1128,6 +1128,9 @@ memory) and `unkernel64.wasm` (64-bit memory), each with one CPU and with
 two. `unkernel/OPTIONS.md` has the options of the bundle and what each costs.
 `unkernel-artifact.json` (`unkernel/artifact.py`) names the variants of the
 bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
+`unkernel-sdk.tar.gz` holds the JavaScript SDK that fits this kernel: take both
+from one release. `unkernel/smoke/sdk.mjs` checks that they fit, and that a
+kernel for another SDK is refused with one line.
 
 ## Fragments
 
