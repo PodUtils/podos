@@ -62,14 +62,17 @@ for n in $(seq "${SAVES:-10}"); do
 done
 # The disk grows while a save runs (patch 0086 of the UML series, T-142).
 if g 'test -e /sys/block/ubda/rescan'; then
-	(for _ in 1 2 3 4 5 6; do state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" || exit 1; done) >"$top/grow.txt" 2>&1 &
+	rm -f "$top/grown"
+	(until [ -e "$top/grown" ]; do state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" || exit 1; done) >"$top/grow.txt" 2>&1 &
 	saves=$!
 	truncate -s 13G "$w/disk"
 	g 'echo 1 >/sys/block/ubda/rescan && resize2fs /dev/ubda 2>&1 | tail -n 1' || die "the disk did not grow"
+	touch "$top/grown"
 	wait "$saves" || die "a save while the disk grew: $(tail -n 1 "$top/grow.txt")"
 	state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" >/dev/null || die "the save after the growth"
 	state show "$st" | grep -qx "size $((13 << 30))" || die "the state has not the new size of the disk"
-	log "the disk grew to 13 GiB while the machine was saved: $(grep -c 'read all' "$top/grow.txt") of 6 saves read all"
+	grep -q 'read all' "$top/grow.txt" || die "no save read the whole disk after the growth"
+	log "the disk grew to 13 GiB during $(wc -l <"$top/grow.txt") saves, $(grep -c 'read all' "$top/grow.txt") of them read all"
 else
 	log "growth: skipped: the kernel has no /sys/block/ubda/rescan"
 fi
