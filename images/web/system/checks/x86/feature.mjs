@@ -75,3 +75,16 @@ export async function checkInstalled(m) {
         test "$code" -eq 42`, user);
     console.log("pass  login user, fixture disk unmounted, loop, gzip, native RAR bytes, damaged archive and library recovery");
 }
+
+export async function checkAppImages(m) {
+    await m.must(mountDisk);
+    await m.must("dpkg -i /mnt/trial/appimages/*.deb && apt-get check");
+    const user = { user: "@USER@" };
+    await m.must(`set -e
+        cd "@HOME@"
+        mkdir "appimage trial"
+        cd "appimage trial"
+        cp /mnt/trial/appimages/{*.appimage,edit.sh} /mnt/trial/arm/usr/bin/time .`, user);
+    await m.must("umount /mnt/trial && ! mountpoint -q /mnt/trial");
+    console.log(await m.must('cd "@HOME@/appimage trial" && bash edit.sh', { ...user, timeout: 650000 }));
+}

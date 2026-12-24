@@ -11,10 +11,11 @@ if (!["node", "chromium"].includes(platform) || !packages || !["feature", "compa
     throw Error("usage: trial.mjs node|chromium SDK KERNEL IMAGE.erofs TRIAL.ext4 [compare|feature]");
 }
 const machine = JSON.parse(readFileSync(image.replace(/\.erofs$/, ".json")));
+const imageSha256 = createHash("sha256").update(readFileSync(image)).digest("hex");
+if (imageSha256 !== machine.root.sha256) throw Error("the root image differs from its descriptor");
 const workdir = mkdtempSync(path.join(tmpdir(), "x86-"));
 const cfg = { src, bundle, image, packages: path.resolve(packages), workdir, machine,
-    cmdline: machine.cmdline, mem: 512, cpus: 1,
-    imageSha256: createHash("sha256").update(readFileSync(image)).digest("hex") };
+    cmdline: machine.cmdline, mem: 512, cpus: 1, imageSha256 };
 const { [platform + "Host"]: makeHost } = await import(`../../lib/${platform}.mjs`);
 const d = "/mnt/trial", arm = d + "/arm/usr/bin", root = d + "/amd64";
 const translators = {
@@ -37,6 +38,10 @@ try {
 } finally {
     try { await host?.close(); } finally { rmSync(workdir, { recursive: true, force: true }); }
 }
+
+// The Node port keeps a halt timer after the guest has exited.
+await new Promise(resolve => process.stdout.write("", resolve));
+process.exit(0);
 
 async function compare(m) {
     await m.must(`mkdir -p ${d} && mount -o ro /dev/disk/by-label/x86trial ${d} &&
