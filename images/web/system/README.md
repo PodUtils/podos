@@ -9,7 +9,7 @@ it must pass, and gives the account, the console and the guest program:
 | --- | --- | --- |
 | `general` | g1 to g10: start and stop, disk, network, save and resume, identity, a limit for the disk, no write of a machine with nobody at the keyboard (12 minutes), the work of the user, many saves, the sizes that an installation says | each system. It needs a POSIX shell, `ip` and the guest program, and knows no systemd |
 | `systemd` | 1 to 10, 13 and 16 | each system with systemd: the proof that it is a real one |
-| `debian` | 11, 12, 14, 15, 17: containers, apt, an upgrade of an old machine, a full disk, the setup of a machine | Debian and its relatives |
+| `debian` | 11, 12, 14, 15, 17, 18, 20, 21: containers, apt, an upgrade of an old machine, a full disk, the setup of a machine, the engines, a torn package, the volumes of another Linux | Debian and its relatives |
 
 The checks 3, 4, 6, 7, 10 and 13 need `python3` in the image.
 
