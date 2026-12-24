@@ -28,7 +28,7 @@ pool_watch() {
 	done
 }
 
-# pool_check CONSOLE OUT MODE: after a burst of forks, the stubs that live
+# pool_check CONSOLE OUT MODE THREADS: after a burst of forks, the stubs that live
 # (not zombies) are at most the guest processes with memory, one lazy MM
 # for each CPU and the stub pool (8 in seccomp mode, patch 0020).
 pool_check() {
@@ -49,12 +49,12 @@ pool_check() {
 		echo "boot check $target: fail: forkburst: $n stubs live, more than the bound or none" >&2
 		exit 1
 	fi
-	# At most one host thread for each UML CPU, and one for each stub of the
-	# pool: it takes no stub that had more.
+	# At most uml_threads= host threads (default 1), and one for each stub of
+	# the pool: it takes no stub that had more.
 	t="$(awk '$2 != "Z" && $4 > m { m = $4 } END { print m + 0 }' "$out")"
-	echo "boot check $target: forkburst: at most $t host threads in one stub ($ncpus CPUs)"
-	if [ "$t" -gt "$ncpus" ]; then
-		echo "boot check $target: fail: a stub has $t host threads, more than the $ncpus UML CPUs" >&2
+	echo "boot check $target: forkburst: at most $t host threads in one stub (uml_threads=$4)"
+	if [ "$t" -gt "$4" ]; then
+		echo "boot check $target: fail: a stub has $t host threads, more than $4" >&2
 		exit 1
 	fi
 }
@@ -75,7 +75,7 @@ smp4_boot() {
 	timeout_s=240 pool_watch "$d/console.log" "$d/uml/smp4/pid" "$d/pool.txt" & w=$!
 	s=$(date +%s)
 	set +e
-	env TMPDIR="$dir/tmp" timeout -k 10 240 "$image" mem=1G ncpus=4 seccomp=on initrd="$d/init.cpio.gz" \
+	env TMPDIR="$dir/tmp" timeout -k 10 240 "$image" mem=1G ncpus=4 uml_threads=4 seccomp=on initrd="$d/init.cpio.gz" \
 		con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=smp4 panic=-1 </dev/null >"$d/console.log" 2>&1
 	rc=$?
 	set -e
@@ -87,6 +87,6 @@ smp4_boot() {
 		tail -n 30 "$d/console.log" >&2
 		exit 1
 	fi
-	pool_check "$d/console.log" "$d/pool.txt" seccomp
+	pool_check "$d/console.log" "$d/pool.txt" seccomp 4
 	echo "boot check $target: ncpus=4: pass in $(($(date +%s) - s)) s (thpsplit, tlbsmp, threads, threadtrace, threadexec, sidebyside, forkburst)"
 }

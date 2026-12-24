@@ -764,7 +764,7 @@ mode can have: the lines with "both".
 
 | Word, or what | Default | Effect |
 | --- | --- | --- |
-| threads side by side (`0066`, `0067`) | on in seccomp mode | the threads of one guest program run at the same time, at most one for each UML CPU. `uml_threads=1`: one after the other. `uml_threads=N`: at most N |
+| `uml_threads=N` (`0066`, `0067`) | 1 | the threads of one guest program run at the same time, at most N, and one for each UML CPU. It needs `seccomp=on`. 1: one after the other |
 | a gVisor host (`0062`, `0073`), both | on | the kernel runs in a gVisor sandbox (systrap), in seccomp and in ptrace mode |
 | `hostdev=PATH[:NAME],...` (`0068`) | off | character devices of the host in the guest, such as a GPU. It needs `seccomp=on` |
 | `um_host_free=MB` (`0070`), both | by itself | this much memory of the host stays free: the guest gives free pages and page cache back. Without the word it is 5 % of the smaller of `mem=` and what the host or the limit of its container has, from 128 MB to 1 GB. 0: off |
@@ -773,30 +773,32 @@ mode can have: the lines with "both".
 | the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
 | network devices (`0071`), both | none | no `dummy0`, `ifb0`, `ifb1`, `bond0`, `tunl0` and the like at boot. `dummy.numdummies=1`, `ifb.numifbs=2`, `bonding.max_bonds=1` and `fb_tunnels=initns` bring them back, and `ip link add` works |
 
-**Threads.** The stub process of a program gets one more host thread when a
-second guest thread has to wait for it. A host with a limit of processes
-(`pids.max`) counts each of them. When the host refuses one, the program goes on
-with those that it has, and the kernel asks again after a second.
+**Threads.** With `uml_threads=N` the stub process of a program gets one more host
+thread when a second guest thread has to wait for it. A host with a limit of
+processes (`pids.max`) counts each of them. When the host refuses one, the program
+goes on with those that it has, and the kernel asks again after a second.
+
+Turn it on for programs whose threads compute or make system calls, such as a
+loader of training data or a compiler with threads. Leave it off for programs
+whose threads map and unmap memory all the time: each flush has to stop the other
+threads, and how long that takes depends on the host. Measured on 2026-12-24 with
+`ncpus=4`, median of 13 runs, the kernels in turn, time for one operation of all
+threads together, without and with it:
+
+| Operation, four threads | GitHub runner, 4 CPUs | virtual machine, 5 CPUs |
+| --- | --- | --- |
+| compute | 952 ns, then 197 ns | 1,226 ns, then 308 ns |
+| system call | 7,809 ns, then 1,560 ns | 4,461 ns, then 1,916 ns |
+| first write to a page | 23,412 ns, then 8,006 ns | 11,335 ns, then **18,184 ns** |
+| `mmap()`, 16 writes, `munmap()` | 382 us, then 173 us | 186 us, then **370 us** |
 
 Give the guest no more CPUs than the host has. With `ncpus=8` on a host with 4
 CPUs a program that maps and unmaps memory in 16 threads took 3 to 5 times as
 long as with `ncpus=4`, with `uml_threads=1` too: a CPU of the guest that holds a
 lock waits for a CPU of the host.
 
-Measured on a GitHub runner with 4 CPUs (2026-12-24, `ncpus=4`, median of 13
-runs in turn with the same kernel without `0060` to `0076`, time for one operation
-of all threads together):
-
-| Operation | one thread | four threads |
-| --- | --- | --- |
-| system call | 3,019 ns, now 2,919 ns | 7,809 ns, now 1,560 ns |
-| compute | 781 ns, now 781 ns | 952 ns, now 197 ns |
-| first write to a page | 5,982 ns, now 6,088 ns | 23,412 ns, now 8,006 ns |
-| `mmap()`, 16 writes, `munmap()` | 102 us, now 105 us | 382 us, now 173 us |
-| `fork()` and wait | 200 us, now 203 us | 592 us, now 551 us |
-
-With `ncpus=1` `fork()` and wait takes 128 us, now 134 us. The first write to
-64 MiB of new memory became 26 % to 30 % faster (`0069`).
+The first write to 64 MiB of new memory became 26 % to 30 % faster on the runner
+(`0069`).
 
 **gVisor.** The guest does not look at the memory of its host there: `/proc/meminfo` of the sandbox
 shows the memory of another computer. gVisor makes no hole in a file, so neither

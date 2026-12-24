@@ -162,7 +162,7 @@ mode_checks() {
 	for us in 1 2 3; do
 		mkdir -p "$dir/mode-stubkill" && : >"$dir/mode-stubkill/console.log"
 		(sleep 1; kill_stub "$dir/mode-stubkill") &
-		mode_boot stubkill 120 "" "${on/ncpus=2/ncpus=8}" "reap 60 threads 600 16" "threads 2 8"
+		mode_boot stubkill 120 "" "${on/ncpus=2/ncpus=8 uml_threads=8}" "reap 60 threads 600 16" "threads 2 8"
 		wait
 	done
 	host_free "$on"
@@ -196,14 +196,15 @@ mode_checks() {
 	[ "$target" != uml ] || return 0
 	mode_boot one-cpu 90 "" "seccomp=on ncpus=1" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
 	# The stub has no FD above 3 without hostdev= (a host with ulimit -n 256).
-	mode_boot few-files 60 "prlimit --nofile=256" "$on" "threads 3 8"
+	mode_boot few-files 60 "prlimit --nofile=256" "$on uml_threads=2" "threads 3 8"
 	# The host refuses a change of the mappings, or ends the stub, at the moment
 	# when a program gets its second or third host thread (uml_threads_test=): no
 	# page of before may stay, nobody may wait for ever, and init goes on.
-	mode_boot refused-2 120 "" "seccomp=on ncpus=4 uml_threads_test=r:1" "newthread 40" "threads 5 8"
-	mode_boot refused-3 120 "" "seccomp=on ncpus=4 uml_threads_test=r:2" "threads 5 8"
-	mode_boot dying-stub 120 "" "seccomp=on ncpus=4 uml_threads_test=d:1" "newthread 10" "reap 30 threads 5 8"
-	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8" "threads 5 8"
+	mode_boot refused-2 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=r:1" "newthread 40" "threads 5 8"
+	mode_boot refused-3 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=r:2" "threads 5 8"
+	mode_boot dying-stub 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=d:1" "newthread 10" "reap 30 threads 5 8"
+	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8"
+	mode_boot hostdev-threads 120 "" "seccomp=on ncpus=4 uml_threads=4 hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 8" "threads 5 8"
 	# A block device and the memory of the host are refused, and a word that is
 	# no device does not stop the boot.
 	mode_boot hostdev-refused 60 "" "$on hostdev=/dev/mem:podos-mem,/etc/passwd:podos-zero,/dev/nothing" nohostdev

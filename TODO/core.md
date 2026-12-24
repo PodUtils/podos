@@ -9302,3 +9302,39 @@ kernel.
 # noperso_boots with 200 boots on a GitHub runner: each passes
 kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'noperso: 6 boots pass'
 ```
+
+# T-183: uml-smp: threads side by side lose time when they map and unmap memory
+
+**Source:** The measurement of `linux-7.4/0067` on two hosts, 2026-12-24 (GitHub #73)
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`uml_threads=N` lets the threads of one guest program run at the same time. It is off
+by default: on one of two hosts it made four threads that map and unmap memory
+half as fast, and first writes to pages 1.5 times as slow.
+
+## Premise
+
+Measured on 2026-12-24 (`benchthreads`, 13 runs in turn): the table in
+`kernels/README.md`, "Threads". Read in `linux-7.4/0067`: each queue of new host
+mappings stops the entry of all other slots until the stub has made it
+(`stub_data.batch`), and each flush kicks each slot that runs.
+
+## Approach
+
+1. A new mapping where nothing was mapped needs no barrier: another slot that
+   comes too early gets a page fault, and that one maps the page. Mark the range
+   that a flush or a change of a mapping made, and set `batch` for that only.
+2. Measure on both kinds of host again. When nothing is slower, make the number of
+   CPUs the default.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep '_4t ' /tmp/w/uml-smp/bench.txt
+```

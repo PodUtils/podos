@@ -45,7 +45,7 @@ common=("cpu 300" vdso trapnr cpuinfo sigbus nxjump "preempt 3" "threads 10 8" "
 boot ptrace "" "${common[@]}"
 if [ "$target" != uml ]; then
 	boot one-cpu "seccomp=on ncpus=1" "${common[@]}" "threads 10 24"
-	boot four-cpus "seccomp=on ncpus=4" "${common[@]}" "threads 10 24" "tlbsmp 10" "unmap2 5" thpsplit "forkburst 64 500" \
+	boot four-cpus "seccomp=on ncpus=4 uml_threads=4" "${common[@]}" "threads 10 24" "tlbsmp 10" "unmap2 5" thpsplit "forkburst 64 500" \
 		"sidebyside 4 ${UML_SIDE:-20}" "benchthreads 200 4"
 fi
 [ $# -eq 6 ] || exit 0

@@ -206,7 +206,7 @@ uml_results() {
 	fi
 	uml_maps_check
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
-	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
+	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode" 1
 	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in
 	uml-smp\ *ncpus=* | uml-smp\ *seccomp=off* | uml-smp\ *off) echo "boot check $target: ncpus=4: skipped (UML_EXTRA or UML_SMP4)" ;;
 	uml-smp\ *) grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && smp4_boot ;;
