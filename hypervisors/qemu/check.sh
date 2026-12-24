@@ -106,13 +106,21 @@ boots() {
 }
 boots "$work/bin/qemu-system-x86_64" -machine q35
 boots "$work/bin/qemu-system-x86_64" -machine q35 -bios qboot.rom
-# The edk2 firmware makes its variables in a copy of the store of its descriptor.
+# The edk2 firmware makes its variables in a copy of the store of its
+# descriptor: wait for the first write, 120 s at most.
 if has qemu-system-x86_64; then
 	cp "$work/share/qemu/edk2-i386-vars.fd" "$work/vars.fd"
-	boots "$work/bin/qemu-system-x86_64" -machine q35 \
+	timeout 120 "$work/bin/qemu-system-x86_64" -machine q35 -display none -nodefaults -serial none -monitor none \
 		-drive "if=pflash,format=raw,readonly=on,file=$work/share/qemu/edk2-x86_64-code.fd" \
-		-drive "if=pflash,format=raw,file=$work/vars.fd"
-	! cmp -s "$work/share/qemu/edk2-i386-vars.fd" "$work/vars.fd" || die "the edk2 firmware wrote no variable"
+		-drive "if=pflash,format=raw,file=$work/vars.fd" -m 1G -accel tcg >"$work/boot.log" 2>&1 &
+	uefi=$!
+	while kill -0 "$uefi" 2>/dev/null && cmp -s "$work/share/qemu/edk2-i386-vars.fd" "$work/vars.fd"; do sleep 1; done
+	kill "$uefi" 2>/dev/null || true
+	wait "$uefi" 2>/dev/null || true
+	if cmp -s "$work/share/qemu/edk2-i386-vars.fd" "$work/vars.fd"; then
+		cat "$work/boot.log" >&2
+		die "the x86_64 edk2 firmware wrote no variable"
+	fi
 	echo "check: the x86_64 edk2 firmware writes its variable store"
 fi
 boots "$work/bin/qemu-system-aarch64" -machine virt -cpu max -bios edk2-aarch64-code.fd
