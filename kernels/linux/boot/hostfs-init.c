@@ -372,6 +372,22 @@ static void append(void)
 	close(fd);
 }
 
+static void owner(void)
+{
+	struct stat st;
+	int i, fd;
+
+	ok(!stat("/a/host-file", &st) && st.st_uid == 1000 && st.st_gid == 1000, "hostfs_owner=1000");
+	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
+	ok(!mkdir("/a/sub", 0755) && !mnt("/sub", "/x1") && !put("/x1/here", "here"), "owner: mount a directory");
+	ready("move");
+	for (i = 0; i < 400 && !access("/a/sub", F_OK); i++)
+		usleep(50000);
+	fd = open("/x1/after", O_CREAT | O_WRONLY, 0600);
+	ok(i < 400 && fd < 0, "owner: write to a directory that the host moved out of DIR");
+	ok(access("/x1/here", F_OK), "owner: read there");
+}
+
 static void super(int special)
 {
 	struct stat st;
