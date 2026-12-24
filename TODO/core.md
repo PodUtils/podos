@@ -9249,6 +9249,11 @@ kernels/linux/boot/hostrows.sh uml-smp .work/linux/out/uml-smp/linux .work/hosts
 (run 51666003622), `uml-inproc` 30 of 30 (run 51667675836). The job takes 2 to 4
 minutes for each target.
 
+The table then found one more fault: a stub that the host refuses left its MM on
+`mm_list` (Linux 7.4 has the fault). A guest at a limit of processes that the kernel
+does not know stood still (`seccomp=on`) or ended with 11 after its power-off
+(`seccomp=off`): the line `hidden-limit`, run 51674042776. Patch `0134`.
+
 # T-211: A UML kernel does not say what the host refuses
 
 **Source:** T-210, T-158 and the launchers of GitHub #76, 2026-12-24
