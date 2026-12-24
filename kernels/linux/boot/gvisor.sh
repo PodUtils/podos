@@ -8,7 +8,8 @@
 #   kernels/linux/boot/gvisor.sh WORKDIR FILES SECONDS PROGRAM [ARG...]
 #
 # FILES is a directory: the root of the sandbox is a copy of it, with a
-# tmpfs on /tmp. PROGRAM is a path in it. The standard output and the
+# tmpfs on /tmp. PROGRAM is a path in it. With FILES "/" the sandbox sees the
+# files of this host under an overlay in memory, and its network (runsc do). The standard output and the
 # standard error of the program are those of this script. It needs root
 # (sudo). Exit codes: that of the program, 124 after SECONDS, 1 no sandbox,
 # 64 usage.
@@ -29,9 +30,14 @@ if [ ! -x "$runsc" ]; then
 	[ -n "$f" ] || die "no runsc in $GVISOR_URL"
 	mv "$(dirname "$f")"/* "${runsc%/*}/"
 fi
+if [ "$files" = / ]; then
+	rc=0
+	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups do --cwd "$PWD" -- "$@" </dev/null || rc=$?
+	exit "$rc"
+fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
 id="podos-$$"
-trap 'sudo "$runsc" --root "$b/state" delete --force "$id" >/dev/null 2>&1 || true; sudo rm -rf "$b"' EXIT
+trap 'sudo "$runsc" --root "$b/state" delete --force "$id" >/dev/null 2>&1 || true; sudo umount "$b/state/null-netns" 2>/dev/null || true; sudo rm -rf "$b"' EXIT
 mkdir -p "$b/state"
 cp -a "$files" "$b/rootfs"
 mkdir -p "$b/rootfs/tmp" "$b/rootfs/proc" "$b/rootfs/dev" "$b/rootfs/sys"

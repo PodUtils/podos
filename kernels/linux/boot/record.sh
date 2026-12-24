@@ -59,6 +59,15 @@ try() {
 	grep -aq 'PODOS-BOOT-OK' "$log" && grep -aqF "$(inlog "$1")" "$log"
 }
 
+# box SECONDS PROGRAM [ARG...]: a program of $d/box in a gVisor sandbox. The
+# caller judges the output: gvisor.sh can fail after the program ended.
+box() {
+	sudo -n true || return 1
+	local s="$1"
+	shift
+	"$here/gvisor.sh" "$work" "$d/box" "$s" "$@" || true
+}
+
 uml() {
 	local m n need modes d log lim=1 rc
 	d="$dir/record" && rm -rf "$d" && mkdir -p "$d/root" "$dir/tmp"
@@ -87,10 +96,10 @@ uml() {
 		# gVisor: first a program that must run, so that a host with no
 		# sandbox is not taken for a kernel that does not run in one.
 		mkdir -p "$d/box" && cp "$d/linux" "$d/init.cpio.gz" "$d/hostneeds" "$d/box/"
-		if sudo -n true 2>/dev/null && "$here/gvisor.sh" "$d" "$d/box" 60 /hostneeds list >"$d/gvisor.log" 2>&1 && grep -qx ptrace "$d/gvisor.log"; then
+		if box 60 /hostneeds list >"$d/gvisor.log" 2>&1 && grep -qx ptrace "$d/gvisor.log"; then
 			rc=ok
 			# shellcheck disable=SC2046 # words of the command line.
-			"$here/gvisor.sh" "$d" "$d/box" 90 /linux mem=512M ncpus="$n" $(words "$m") initrd=/init.cpio.gz \
+			box 90 /linux mem=512M ncpus="$n" $(words "$m") initrd=/init.cpio.gz \
 				con0=fd:0,fd:1 con=null uml_dir=/tmp/uml umid=rec panic=-1 >"$d/$m-gvisor.log" 2>&1 || true
 			grep -aq 'PODOS-BOOT-OK' "$d/$m-gvisor.log" || rc=fail
 			say "gvisor $m $rc"
@@ -98,7 +107,7 @@ uml() {
 			tail -n 5 "$d/gvisor.log" >&2 || true
 			fail "UML_GVISOR=require, but no gVisor sandbox starts"
 		else
-			echo "boot record $target: gVisor: skipped: no sandbox starts on this host"
+			echo "boot record $target: gVisor: skipped: no sandbox starts on this host: $(tail -n 1 "$d/gvisor.log")"
 		fi
 	done
 	rm -rf "$d/box" "$d/linux" "$d/uml"
