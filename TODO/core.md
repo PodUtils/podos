@@ -8048,8 +8048,9 @@ guest had no working `/sbin/poweroff`: 50 of 50 power-offs of `uml` and of
 
 Traced: `ptrace()` returns `ERESTARTSYS` at the signal, and the handler of
 `SIGTERM` and `SIGINT` had no `SA_RESTART`. Read: `orderly_poweroff()` only
-queues a sync and does not wait for it. `uml-inproc` kept the last write in 20
-of 20 power-offs.
+queues a sync and does not wait for it. `uml-inproc` has the same race: it lost
+the last write in 7 of 24 power-offs with one CPU, and in none of 56 with two
+or four.
 
 ## Approach
 
@@ -8066,6 +8067,8 @@ kernels/linux/build.sh uml boot && kernels/linux/build.sh uml-smp boot   # power
 
 50 of 50 power-offs of `uml` and of `uml-smp` are clean, with the last write on
 the disk. The kernels of 7.3.7 fail the same check.
+`uml-inproc` is on 7.3.7 and takes the sync of `0059` with its move to 7.4.
+Until then its job in `kernels.yml` can fail with `power-off: fail ... lost`.
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
