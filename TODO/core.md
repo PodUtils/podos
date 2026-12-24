@@ -10072,219 +10072,6 @@ mappings stops the entry of all other slots until the stub has made it
 kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep '_4t ' /tmp/w/uml-smp/bench.txt
 ```
 
-# T-184: On gVisor the ptrace mode counts a third of the user time as system time
-
-**Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
-**Category:** measurement
-**Milestone:** M1
-**Priority:** P3
-**Effort:** S
-**Status:** open
-
-## Problem
-
-In a gVisor sandbox a program that computes for 2 s gets about 1.35 s of user time and
-0.65 s of system time in ptrace mode. `time`, `top` and "openssl speed" show that.
-
-## Premise
-
-Measured on a GitHub runner, 2026-12-24 (run 51673505025, `uml-smp`, 10 times
-2000 ms): 1260 to 1540 ms of user time in ptrace mode, with the pinned and with the
-newest runsc; 1990 to 2000 ms in seccomp mode; 1910 to 1990 ms in ptrace mode with no
-sandbox. Not known: whether the tick comes late, while the kernel has the stub
-stopped (`linux-7.4/0012`).
-
-## Approach
-
-1. Count the ticks that come with `userspace_wait` set and those that do not, with
-   the time since the last return to guest code.
-2. When the tick waits for the stop of the stub: take the state from before it.
-
-## Prove
-
-```sh
-kernels/linux/boot/gvisor-check.sh uml linux /tmp/w zig | grep 'cpu: 2000 ms'    # user 1900 ms or more
-```
-
-# T-185: unkernel: a program at an event stop of its tracer still refuses a save
-
-**Source:** The patch linux/0015 of the unkernel (T-130)
-**Category:** defect
-**Milestone:** M2
-**Priority:** P3
-**Effort:** M
-**Status:** open
-
-## Problem
-
-A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event of
-fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
-or for a server on the network in a D-state sleep, refuses it too.
-
-With more than one CPU a cycle can miss a program that its tracer lets go on in the
-same pass of `kw_park_kick()`. The last count sees it, and the snapshot ends with
-EBUSY. No data is lost.
-
-## Premise
-
-Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
-mode needs nothing of the stack (`ptrace_stop_site()`). Behind an event stop comes
-the rest of `kernel_clone()`, of the exec or of `do_exit()`, with its state on the
-stack. gdb and strace hold a program there only for a moment, unless the user sets
-a catchpoint. Read in the source, not run.
-
-## Approach
-
-1. The events of fork and clone: the rest is `put_pid()` and the result, as in
-   `vfork_resume()` of 0014. Give `kw_stop` the pid.
-2. The exit event: resume in `do_exit()` behind the event, with the code in
-   `current->exit_code`.
-3. A FUSE request: park the daemon after the tasks that wait for it.
-4. `kw_park_kick()`: when a pass has left out a stopped task and found no other one,
-   look a second time before the phase ends. The tracer has parked by then.
-
-## Prove
-
-```sh
-# In a guest: gdb -ex 'catch fork' -ex run on a shell, then a snapshot and a restore.
-```
-
-# T-186: unkernel: a save writes the code caches of each CPU
-
-**Source:** `PodUtils/bunix`; the branch `bunix-kernel-trial` at `2fc1a70`
-**Category:** feature
-**Milestone:** M2
-**Priority:** P2
-**Effort:** M
-**Status:** partial
-
-## Problem
-
-A snapshot has the caches of decoded and compiled guest code of each CPU. They are
-large, and the kernel can make them again. So a save when the user closes the tab
-takes longer than it must.
-
-## Premise
-
-bunix measured 503 ms with the caches and 325 ms without them for one CPU, 790 and
-484 ms for four (its note, not measured by podos). Run 51547238739 built the kernel
-of the trial. The system checks have not run on it. Three tests are open.
-
-## Approach
-
-1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
-2. In the branch: check 22 saves and returns five times with caches that have grown
-   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
-   run 51656026367.
-3. Measure the save and the first 10 s after the return, with and without, in a
-   browser on a host with no other load.
-
-## Prove
-
-```sh
-node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel.wasm and unkernel64.wasm
-```
-
-# T-187: images: resume --new-link ends the connections made since the return too
-
-**Source:** `PodUtils/bunix`
-**Category:** feature
-**Milestone:** M2
-**Priority:** P3
-**Effort:** S
-**Status:** partial
-
-## Problem
-
-`guest resume --new-link` ends each TCP connection through the host. A page calls it
-some time after the machine goes on again, so it also ends a connection that a
-program has made since then.
-
-## Premise
-
-bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
-test was red because `awk` compared the age of a connection as text. With `+ 0` it is
-a number (`dea917e` of `PodUtils/podos#70`).
-
-## Approach
-
-1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
-   makes a new connection and then ends the old ones.
-2. A release with it.
-
-## Prove
-
-```sh
-node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
-```
-
-# T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
-
-**Source:** `PodUtils/bunix`
-**Category:** measurement
-**Milestone:** M1
-**Priority:** P3
-**Effort:** S
-**Status:** open
-
-## Problem
-
-`kernels/unkernel/OPTIONS.md` has the size, the boot time and the memory of each
-option group. The small steps of the wheel (linux/0012), the drivers for several
-fingers and linux/0013 (the choice of a CPU) have no row, and nor have the park
-patches 0014 to 0016.
-
-## Premise
-
-`measure.sh` builds groups of `fragments/podos.config`. A patch has no group, so its
-cost is the difference of two bundles.
-
-## Approach
-
-1. Put the touch options into a group `#@ touch` and run `measure.sh` for it.
-2. Build the bundle with and without the patches, and compare the size.
-3. Measure 200 starts of `/bin/true` with 1, 2 and 4 CPUs for linux/0013 on a host
-   with no other load.
-
-## Prove
-
-```sh
-kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
-```
-
-# T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
-
-**Source:** `PodUtils/bunix`, desktop
-**Category:** defect
-**Milestone:** M2
-**Priority:** P3
-**Effort:** M
-**Status:** open
-
-## Problem
-
-bunix turns XInput 2 off for GTK (`GDK_CORE_DEVICE_EVENTS=1`), because a program got
-a letter before the click that came first. So its desktop has no smooth scroll, no
-touch and no pen pressure in GTK programs.
-
-## Premise
-
-kwinput has one event device for the keys and one for the pointer. The X server reads
-each when it is ready, so the order between the two can get lost. Whether the cause
-is in kwinput, in the X server or in GTK is not known. Not run by podos.
-
-## Approach
-
-1. In a guest with Xorg, send a click and a key 0, 1 and 5 ms apart, and compare the
-   times of the evdev events with those of `xinput test-xi2 --root`.
-2. If the kernel times are in order and the X events are not, the fix is in the image.
-
-## Prove
-
-```sh
-# 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
-```
-
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
 
 **Source:** `check-config.sh` of Docker 29.10.2 and of k3s v1.37.4 against each `.config`, 2026-12-24
@@ -10502,4 +10289,217 @@ under a running init. Another panic at that time is enough.
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
+```
+
+# T-184: On gVisor the ptrace mode counts a third of the user time as system time
+
+**Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In a gVisor sandbox a program that computes for 2 s gets about 1.35 s of user time and
+0.65 s of system time in ptrace mode. `time`, `top` and "openssl speed" show that.
+
+## Premise
+
+Measured on a GitHub runner, 2026-12-24 (run 51673505025, `uml-smp`, 10 times
+2000 ms): 1260 to 1540 ms of user time in ptrace mode, with the pinned and with the
+newest runsc; 1990 to 2000 ms in seccomp mode; 1910 to 1990 ms in ptrace mode with no
+sandbox. Not known: whether the tick comes late, while the kernel has the stub
+stopped (`linux-7.4/0012`).
+
+## Approach
+
+1. Count the ticks that come with `userspace_wait` set and those that do not, with
+   the time since the last return to guest code.
+2. When the tick waits for the stop of the stub: take the state from before it.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml linux /tmp/w zig | grep 'cpu: 2000 ms'    # user 1900 ms or more
+```
+
+# T-185: unkernel: a program at an event stop of its tracer still refuses a save
+
+**Source:** The patch linux/0015 of the unkernel (T-130)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A snapshot ends with EBUSY after 2 s when a tracer holds a program at an event of
+fork, clone, vfork, exec, exit or seccomp. A program that waits for a FUSE daemon,
+or for a server on the network in a D-state sleep, refuses it too.
+
+With more than one CPU a cycle can miss a program that its tracer lets go on in the
+same pass of `kw_park_kick()`. The last count sees it, and the snapshot ends with
+EBUSY. No data is lost.
+
+## Premise
+
+Linux 0015 leaves a task in `ptrace_stop()` only where the rest of the way to user
+mode needs nothing of the stack (`ptrace_stop_site()`). Behind an event stop comes
+the rest of `kernel_clone()`, of the exec or of `do_exit()`, with its state on the
+stack. gdb and strace hold a program there only for a moment, unless the user sets
+a catchpoint. Read in the source, not run.
+
+## Approach
+
+1. The events of fork and clone: the rest is `put_pid()` and the result, as in
+   `vfork_resume()` of 0014. Give `kw_stop` the pid.
+2. The exit event: resume in `do_exit()` behind the event, with the code in
+   `current->exit_code`.
+3. A FUSE request: park the daemon after the tasks that wait for it.
+4. `kw_park_kick()`: when a pass has left out a stopped task and found no other one,
+   look a second time before the phase ends. The tracer has parked by then.
+
+## Prove
+
+```sh
+# In a guest: gdb -ex 'catch fork' -ex run on a shell, then a snapshot and a restore.
+```
+
+# T-186: unkernel: a save writes the code caches of each CPU
+
+**Source:** `PodUtils/bunix`; the branch `bunix-kernel-trial` at `2fc1a70`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A snapshot has the caches of decoded and compiled guest code of each CPU. They are
+large, and the kernel can make them again. So a save when the user closes the tab
+takes longer than it must.
+
+## Premise
+
+bunix measured 503 ms with the caches and 325 ms without them for one CPU, 790 and
+484 ms for four (its note, not measured by podos). Run 51547238739 built the kernel
+of the trial. The system checks have not run on it. Three tests are open.
+
+## Approach
+
+1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
+2. In the branch: check 22 saves and returns five times with caches that have grown
+   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
+   run 51656026367.
+3. Measure the save and the first 10 s after the return, with and without, in a
+   browser on a host with no other load.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel.wasm and unkernel64.wasm
+```
+
+# T-187: images: resume --new-link ends the connections made since the return too
+
+**Source:** `PodUtils/bunix`
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+`guest resume --new-link` ends each TCP connection through the host. A page calls it
+some time after the machine goes on again, so it also ends a connection that a
+program has made since then.
+
+## Premise
+
+bunix has a patch with `--new-link=MS`, where MS is the time since the return. Its
+test was red because `awk` compared the age of a connection as text. With `+ 0` it is
+a number (`dea917e` of `PodUtils/podos#70`).
+
+## Approach
+
+1. In the branch: `guest-links START`, the ability `new-link-ms`, and check 19, which
+   makes a new connection and then ends the old ones.
+2. A release with it.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
+```
+
+# T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
+
+**Source:** `PodUtils/bunix`
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`kernels/unkernel/OPTIONS.md` has the size, the boot time and the memory of each
+option group. The small steps of the wheel (linux/0012), the drivers for several
+fingers and linux/0013 (the choice of a CPU) have no row, and nor have the park
+patches 0014 to 0016.
+
+## Premise
+
+`measure.sh` builds groups of `fragments/podos.config`. A patch has no group, so its
+cost is the difference of two bundles.
+
+## Approach
+
+1. Put the touch options into a group `#@ touch` and run `measure.sh` for it.
+2. Build the bundle with and without the patches, and compare the size.
+3. Measure 200 starts of `/bin/true` with 1, 2 and 4 CPUs for linux/0013 on a host
+   with no other load.
+
+## Prove
+
+```sh
+kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
+```
+
+# T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
+
+**Source:** `PodUtils/bunix`, desktop
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+bunix turns XInput 2 off for GTK (`GDK_CORE_DEVICE_EVENTS=1`), because a program got
+a letter before the click that came first. So its desktop has no smooth scroll, no
+touch and no pen pressure in GTK programs.
+
+## Premise
+
+kwinput has one event device for the keys and one for the pointer. The X server reads
+each when it is ready, so the order between the two can get lost. Whether the cause
+is in kwinput, in the X server or in GTK is not known. Not run by podos.
+
+## Approach
+
+1. In a guest with Xorg, send a click and a key 0, 1 and 5 ms apart, and compare the
+   times of the evdev events with those of `xinput test-xi2 --root`.
+2. If the kernel times are in order and the X events are not, the fix is in the image.
+
+## Prove
+
+```sh
+# 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
 ```
