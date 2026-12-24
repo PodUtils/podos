@@ -32,7 +32,7 @@ Dropped with the pin `0f20c071`:
 
 | Patch of the series on `f06079e9` | Why |
 | --- | --- |
-| `0007` (cache sizes of kwemu as build options) and `0008` (`kw.cache=build` at boot) | upstream has its own `kw.cache=MiB` (`cdfbc80`, `d5947d1`, `f14505e`): the caches start at 9 MiB per CPU and grow to 24 MiB when the guest compiles much code, and until then the guest uses the 15 MiB. `0008` took 18 MiB per CPU at boot. With 256 MiB, `MemAvailable` in the base shell is 236,324 KiB with the default, 236,596 KiB with `kw.cache=9`. `patches/linux/0012` takes `kw.cache=build` for the largest size, 24 MiB. The numbers are below. |
+| `0007` (cache sizes of kwemu as build options) and `0008` (`kw.cache=build` at boot) | upstream has its own `kw.cache=MiB` (`cdfbc80`, `d5947d1`, `f14505e`): the caches start at 9 MiB per CPU and grow to 24 MiB when the guest compiles much code, and until then the guest uses the 15 MiB. `0008` took 18 MiB per CPU at boot. With 256 MiB, `MemAvailable` in the base shell is 236,324 KiB with the default, 236,596 KiB with `kw.cache=9`. `patches/linux/0013` takes `kw.cache=build` for the largest size, 24 MiB. The numbers are below. |
 | `0010` (another URL for xwayland-satellite) | upstream pins a build that answers |
 | `0011` (busybox-static r32) | upstream pins r32 with the same SHA-256 |
 
@@ -65,7 +65,7 @@ before. Caches with their full size from the start change the sum by less than
 | `0009-9p-close-of-a-written-file-tells-if-the-server-kept-it.patch` | podos, for the folders of the PC in `PodUtils/bunix`: `mv` to a full drive removed the source, because the host finds out only at the end of the file | GPL-2.0 | A 9p host whose fsync answers ENOSPC: `cp a /mnt/b` ends with 1 and "No space left on device", `mv a /mnt/b` keeps `a`, and `(exec 5>/mnt/log; for i in 1 2 3; do sh -c 'echo x >&5'; done)` sends one Tfsync |
 | `0010-park-wasm-drop-the-caches-before-the-wait-for-the-work.patch` | podos: a save of the machine failed after 2 s with `kworker/0:1:D did not park` | GPL-2.0 | In Chromium, with a second machine beside it: a cold boot, the work of the day, `guest suspend`, a snapshot. 4 of 23 failed without the patch |
 | `0011-park-wasm-a-claimed-CPU-sleeps-until-it-gets-a-kick.patch` | podos, found by the owner of the CPUs in `PodUtils/bunix`: a machine with several CPUs that a page keeps parked took about a fifth of a core | GPL-2.0 | Eight CPUs, a snapshot that the host holds open for 5 s: each worker thread wakes about 4000 times without the patch, some 20 times with it |
-| `0012-wasm-kw.cache-build-is-the-largest-size.patch` | podos: the runner of podvm passes `kw.cache=build` | GPL-2.0-only | Boot with 128 MiB and `kw.cache=build`: `/proc/cpuinfo` says `kw cache : 9 of 24 MiB`; without the patch `9 of 9 MiB` and the line `kw.cache: ignoring 'build'` (`smoke/smoke.sh` checks it) |
+| `0013-wasm-kw.cache-build-is-the-largest-size.patch` | podos: the runner of podvm passes `kw.cache=build` | GPL-2.0-only | Boot with `kw.cache=build`: `/proc/cpuinfo` says `kw cache : 9 of 24 MiB`; without the patch the kernel prints `kw.cache: ignoring` (`smoke/smoke.sh` checks both) |
 
 ## fragments/podos.config
 
