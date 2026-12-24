@@ -8011,7 +8011,10 @@ kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG n
 sufficient: `/dev/mem`, a flag `links` that led out, a directory that the host
 moved, device nodes and setuid files of a kernel that is root, and the layout of
 the machine. `boot/hostfs.sh` does each of these attacks, and the kernel before
-the change fails them. Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc
+the change fails them. A second review found that a share could still depend on
+what a guest can write (a link in its path, a share in another one, `uml_dir` in a
+share), and that a chmod of a held directory made a setuid file. The kernel now
+refuses to start with such shares. Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc
 job of `wip/gpu`).
 
 # T-145: The disk of a UML kernel does not see that its file grew
