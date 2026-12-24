@@ -38,10 +38,30 @@ a container that holds only what the guest may have. In `uml` the shares hold as
 long as the guest does not break into its own kernel (`kernels/README.md`,
 "hostfs").
 
+### Released UML kernels: a guest leaves the shared directory (hostfs)
+
+The released UML kernels have this fault: `uml`, `uml-smp` and `uml-smp-bbr3` up to
+`podos-20261216-ad0aa94`, and `uml-inproc` up to `vm-20261218-b1258e1`. Root in the guest reads and writes each file of the host
+that the user of the kernel can read and write. `hostfs=DIR` does not stop him,
+and without `hostfs=` he needs no trick at all.
+
+* He mounts a link that he made in the shared directory, or puts a link in place
+  of a directory while a second mount still knows it.
+* In `uml` and `uml-smp` he mounts `/../..`.
+* He can open `/dev/mem` for writing, and so change the memory of the kernel.
+
+The kernels of Linux 7.4 with the patches `linux-7.4/0084` to `0086` do not have
+it (GitHub #77, `kernels/linux/boot/hostfs.sh`). There the host names each shared
+directory. `uml-inproc` gets the fix with its move to 7.4. `KERNEL --help` of a
+kernel with the fix names `hostfs.<name>=`.
+
+No word of the command line helps an older kernel. Run it as a user, or in a
+container, that can reach only what the guest may have.
+
 ## Supported versions
 
-Only the latest release and `main` get fixes. The latest release is
-`podos-20261204-30d303b`.
+Only `main` and the newest release of each series get fixes: `podos-DATE-SHORT`
+and `vm-DATE-SHORT` on <https://github.com/PodUtils/podos/releases>.
 
 ## Dependencies and pins
 
