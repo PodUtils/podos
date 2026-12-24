@@ -10,7 +10,7 @@ goes first, then the OOM killer of the guest ends a program.
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..80d69f55c29b10aebfe44367e91512af0b84c90d
+index 0000000000000000000000000000000000000000..67ec5f86f6846903a292eaefc580e58e15f2a335
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
 @@ -0,0 +1,1980 @@
@@ -243,7 +243,7 @@ index 0000000000000000000000000000000000000000..80d69f55c29b10aebfe44367e91512af
 +	}
 +	um_cg_avail = um_cg_hard = um_cg_total = ULONG_MAX;
 +	for (i = 0; i < um_cg_nr; i++) {
-+		unsigned long used, cache = 0, left, max, now;
++		unsigned long used, cache = 0, left, most, swapped;
 +
 +		if (!um_cg_read(um_cg[i].len, um_cg_v1 ? "/memory.usage_in_bytes" : "/memory.current"))
 +			continue;
@@ -256,12 +256,12 @@ index 0000000000000000000000000000000000000000..80d69f55c29b10aebfe44367e91512af
 +		um_cg_avail = min(um_cg_avail, um_cg[i].high - min(um_cg[i].high, used));
 +		left = um_cg[i].limit - min(um_cg[i].limit, used);
 +		if (!um_cg_v1 && left < um_cg[i].limit / 8 && um_cg_read(um_cg[i].len, "/memory.swap.max")) {
-+			max = um_number(um_cg_text, "", PAGE_SHIFT, ULONG_MAX);
-+			now = um_cg_read(um_cg[i].len, "/memory.swap.current") ? um_number(um_cg_text, "", PAGE_SHIFT, 0) : max;
-+			if (now && max)
++			most = um_number(um_cg_text, "", PAGE_SHIFT, ULONG_MAX);
++			swapped = um_cg_read(um_cg[i].len, "/memory.swap.current") ? um_number(um_cg_text, "", PAGE_SHIFT, 0) : most;
++			if (swapped && most)
 +				WRITE_ONCE(um_cg_swapped, true);
 +			if (um_cg_read(um_cg[i].len, "/memory.pressure") && um_number(um_cg_text, "full avg10=", 0, 100) < UM_SWAP_SLOW)
-+				left += min(max - min(max, now), swap);
++				left += min(most - min(most, swapped), swap);
 +		}
 +		um_cg_hard = min(um_cg_hard, left);
 +		um_cg_total = min(um_cg_total, um_cg[i].high);
