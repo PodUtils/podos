@@ -9201,7 +9201,7 @@ kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 **Milestone:** M3
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9241,6 +9241,14 @@ collects nothing, and refused `memfd_create()`, `sched_setaffinity()` or
 kernels/linux/boot/hostrows.sh uml-smp .work/linux/out/uml-smp/linux .work/hosts ZIG
 ```
 
+## Done
+
+2026-12-24. The table has 30 lines. Before (run 51656366170, kernels of runs
+51640988184 and 51637018433) 16 lines of 28 were red with `uml`, 29 of 58 with
+`uml-smp`, 14 of 30 with `uml-inproc`. After: `uml` 28 of 28 and `uml-smp` 58 of 58
+(run 51666003622), `uml-inproc` 30 of 30 (run 51667675836). The job takes 2 to 4
+minutes for each target.
+
 # T-211: A UML kernel does not say what the host refuses
 
 **Source:** T-210, T-158 and the launchers of GitHub #76, 2026-12-24
@@ -9248,7 +9256,7 @@ kernels/linux/boot/hostrows.sh uml-smp .work/linux/out/uml-smp/linux .work/hosts
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9278,6 +9286,13 @@ of T-210.
 kernels/linux/boot/hostrows.sh uml .work/linux/out/uml/linux .work/hosts ZIG
 ```
 
+## Done
+
+2026-12-24. Patches `0130`, `0131` and `0133` (the program had one segment with the
+rights RWE, so a host with `PR_SET_MDWE` ended it in `execve()`). The CPU test of
+`--check-host` names FSGSBASE in a QEMU guest with `-cpu max,-fsgsbase` (`mode inproc
+refused: cpu`). XSAVE was not run: a guest with `-xsave` did not come up in 100 s.
+
 # T-212: The CPUs and threads of a UML guest do not follow the host
 
 **Source:** GitHub #67, #76, and T-210, 2026-12-24
@@ -9285,7 +9300,7 @@ kernels/linux/boot/hostrows.sh uml .work/linux/out/uml/linux .work/hosts ZIG
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9310,6 +9325,13 @@ The words of the command line win.
 kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 pids-500 nproc-500
 ```
 
+## Done
+
+2026-12-24. With `docker --cpus 1.5` a guest has 2 CPUs. With a limit of 500 processes
+`uml` and `uml-smp` run 440 to 461 processes and `uml-inproc` 249, and the next
+`fork()` gives `EAGAIN`. `uml-inproc` ran 475 before, at the limit of the host, where
+it can stand still (T-099). When T-099 is solved, its share (two thirds) can grow.
+
 # T-213: uml-inproc uses one host CPU when it has more guest CPUs than the host
 
 **Source:** The check of T-212 (T-121 saw the warning only), 2026-12-24
@@ -9317,7 +9339,7 @@ kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 pids-500 
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9342,6 +9364,12 @@ host CPU are threads of one core.
 ```sh
 kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG cpus-8 cpus-8-quota
 ```
+
+## Done
+
+2026-12-24. 8 busy programs on 8 guest CPUs and 4 host CPUs do 99 % of the work that
+they do with no guest, and 99 % with a CPU quota of 2 (run 51667675836). `uml-smp`:
+98 % and 96 % (run 51666003622). A host with 8 CPUs and a quota of 2 was not at hand.
 
 # T-214: A UML guest with no mem= gets 64 MB, and each launcher has a formula
 
