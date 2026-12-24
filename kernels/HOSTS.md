@@ -7,7 +7,7 @@ ends, and how a launcher asks before the start.
 ## Ask before the start
 
 ```sh
-KERNEL --check-host      # starts no guest, takes some 10 ms
+KERNEL --check-host      # starts no guest, and needs less than a second
 ```
 
 ```text
@@ -77,7 +77,7 @@ um: host: NEED: what is refused; what to do
 | --- | --- | --- |
 | Colab and similar notebooks (runtime of 2026-12-22) | `unshare()`, `setns()`, `clone()` with a namespace, `sethostname()`: EPERM. Each mount but tmpfs and FUSE: EACCES. `open_tree()`, `fsopen()`, `clone3()`, Landlock: ENOSYS. A seccomp listener: EBUSY. `userfaultfd()`, `io_uring_setup()`, `bpf()`, `personality()`: EPERM. `vm.max_map_count` 65530, 2 hyperthreads of one core, `/dev/shm` with `noexec`, the cgroup read-only | PodUtils/podvm#801 and its comments |
 | Docker, default profile | what is not in the list: EPERM; `clone3()`: ENOSYS. `personality()` only with 0, 8, 0x20000, 0x20008 and 0xffffffff: random addresses stay on. Allowed: `ptrace()` (Linux 4.8 and later), one more filter, `memfd_create()`, `execveat()`, `close_range()`, `sched_setaffinity()`. `/dev/shm` of 64 MB with `noexec`, no core limit | `seccomp/default.json` of `moby/profiles` |
-| Podman, default profile | the same calls allowed; ENOSYS for the others; `unshare()` and `clone3()` allowed | `pkg/seccomp/seccomp.json` of `containers/common` |
+| Podman, default profile | the same calls allowed; ENOSYS for the others; `unshare()` and `clone3()` allowed. Not booted: it refuses less than the profile of Docker | `pkg/seccomp/seccomp.json` of `containers/common` |
 | Kubernetes, level "restricted" | no root, all capabilities dropped (so no `CAP_SYS_NICE`), `no_new_privs`, the profile of the runtime; often `readOnlyRootFilesystem` and a limit of processes for each pod | the Pod Security Standards |
 | Containers of coding agents | about 32,000 processes that nothing shows, a first process that collects no orphans, a TLS proxy, `cpu.max` below the CPUs that `nproc` shows | measured on such a host, 2026-12-24 |
 | A CPU quota (`docker --cpus`, `limits.cpu`) | `nproc` shows all CPUs of the machine; `cpu.max` stops the process for the rest of each period | `cgroup-v2.rst` of Linux |
@@ -96,6 +96,11 @@ refuse. A line says for each mode what must come out: the guest runs its checks
 (`linux/boot/hosts-init.c`) and ends with the right code, or the kernel ends
 with one line and 14 or 15. A hang, a crash, a panic or a second line is a fault.
 Add a line for each new kind of host.
+
+The network program needs nothing of this: all 23 cases of `vm/passt/check.py` pass
+under `hostneeds` with the refusals of a Colab runtime, with no `close_range()`,
+`memfd_create()`, `ptrace()` or `personality()`, and with no memory that is
+writable and executable (2026-12-24). Without `seccomp()` it runs with a warning.
 
 The job `hosts` of `kernels.yml` runs it for each UML target of a run. With the
 input `hosts=RUN:TARGET` it takes the kernels of earlier runs and builds nothing.

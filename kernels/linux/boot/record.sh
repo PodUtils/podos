@@ -109,7 +109,7 @@ uml() {
 				con0=fd:0,fd:1 con=null uml_dir=/tmp/uml umid=rec panic=-1 >"$d/$m-gvisor.log" 2>&1 || true
 			grep -aq 'PODOS-BOOT-OK' "$d/$m-gvisor.log" || rc=fail
 			say "gvisor $m $rc"
-			[ $rc = ok ] || echo "boot record $target: gVisor: $m: $(grep -a "Kernel panic\|Attempted to kill" "$d/$m-gvisor.log" | sed -n 1p | cut -c1-160)"
+			[ $rc = ok ] || echo "boot record $target: gVisor: $m: $(grep -a "Kernel panic\|Attempted to kill\|^um: host: " "$d/$m-gvisor.log" | sed -n 1p | cut -c1-160)"
 		elif [ "${UML_GVISOR:-}" = require ]; then
 			tail -n 5 "$d/gvisor.log" >&2 || true
 			fail "UML_GVISOR=require, but no gVisor sandbox starts"

@@ -124,8 +124,6 @@ hosted notebooks (GitHub #76); podos has not measured them again.
   `rw/problems` before each start.
 * A machine hangs when `rw/alive` is older than two minutes and port 22 does not
   answer. One of the two alone can be a busy machine.
-* After `Kernel panic - not syncing` on the console, end the process: it can
-  stay (T-103).
 * End what is left of the kernel program before the next start.
 * When `uml-inproc` gives memory back because others on the host take it, the
   console says `um-memory: the host has been short`.
