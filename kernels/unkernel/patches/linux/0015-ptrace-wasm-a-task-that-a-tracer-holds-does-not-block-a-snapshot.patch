@@ -115,7 +115,7 @@ index 3a58099..1031e59 100644
 @@ -55,6 +58,7 @@ struct thread_struct {
  	void *park_arg;
  	int park_state;		/* KW_PARK_* (asm/park.h) */
- 	int park_wait;		/* asleep in kw_park_wait() */
+ 	int park_wait;		/* asleep in kw_park_wait_done() */
 +	struct kw_stop stop;	/* in ptrace_stop() (linux/kw_park.h) */
  #ifdef CONFIG_SMP
  	/* The CPU whose host thread holds the task's wasm stack (process.c). */

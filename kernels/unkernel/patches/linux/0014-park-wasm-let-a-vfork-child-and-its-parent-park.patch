@@ -35,7 +35,7 @@ index 7898bac..3a58099 100644
 +	int (*park_fn)(void *);	/* kernel thread: re-enters its loop; user task: ends its syscall */
  	void *park_arg;
  	int park_state;		/* KW_PARK_* (asm/park.h) */
-+	int park_wait;		/* asleep in kw_park_wait() */
++	int park_wait;		/* asleep in kw_park_wait_done() */
  #ifdef CONFIG_SMP
  	/* The CPU whose host thread holds the task's wasm stack (process.c). */
  	int stack_cpu;
@@ -79,7 +79,7 @@ index 33d39a6..7823562 100644
  }
  EXPORT_SYMBOL_GPL(kw_park_kthread);
  
-+int kw_park_wait(struct completion *x, unsigned int state)
++int kw_park_wait_done(struct completion *x, unsigned int state)
 +{
 +	int ret;
 +
@@ -187,7 +187,7 @@ index 1134895..294a4c1 100644
 + * whose return value is that of the system call. On SMP the park may be
 + * called off, as for kw_park_point(): then the call returns.
 + */
-+int kw_park_wait(struct completion *x, unsigned int state);
++int kw_park_wait_done(struct completion *x, unsigned int state);
 +void kw_park_syscall(int (*fn)(void *), void *arg);
 +
  /*
@@ -283,7 +283,7 @@ index ddd3dbc..a7170f1 100644
 +{
 +	int ret;
 +
-+	while ((ret = kw_park_wait(vfork, state)) > 0)
++	while ((ret = kw_park_wait_done(vfork, state)) > 0)
 +		vfork_park(child, vfork, pid, w);
 +	return ret;
 +}
