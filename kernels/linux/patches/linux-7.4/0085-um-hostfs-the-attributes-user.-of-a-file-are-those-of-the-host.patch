@@ -34,7 +34,7 @@ index 5baaf52..789a159 100644
  
  #endif
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 1e42229..994cdb5 100644
+index 01d1727..862594e 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -19,6 +19,7 @@
@@ -159,7 +159,7 @@ index 1e42229..994cdb5 100644
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
  	sb->s_time_gran = 1;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index b5ea4ba..7e71414 100644
+index 874b993..3b1ca74 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
 @@ -14,6 +14,7 @@

@@ -28,17 +28,21 @@ A name that became a device or a FIFO after the lookup is not opened.
 hostfs=DIR,links is for a host that cannot bind a directory into DIR and
 makes a link there. The first name of the path of a mount may then be a
 link to each place of the host, and the rest is below that place. The
-guest must not be able to write to DIR itself. With no hostfs= a mount may take
-each directory of the host, as before.
+guest must not be able to write to DIR itself.
+
+With no hostfs= on the command line, a mount could take each directory of
+the host. It now fails with EPERM, and one line in the kernel log names the
+option. hostfs=/ opens everything on purpose. A root file system on hostfs
+goes the same way: it needs hostfs=DIR too.
 
 A touch() of the guest (a time with no value) now also reaches the host,
 and a time keeps its nanoseconds.
 ---
  fs/hostfs/hostfs.h          |  38 ++-
- fs/hostfs/hostfs_kern.c     | 164 +++++------
+ fs/hostfs/hostfs_kern.c     | 177 +++++------
  fs/hostfs/hostfs_user.c     | 573 ++++++++++++++++++++++++------------
  fs/hostfs/hostfs_user_exp.c |   2 +
- 4 files changed, 479 insertions(+), 298 deletions(-)
+ 4 files changed, 488 insertions(+), 302 deletions(-)
 
 diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
 index aa02599..5baaf52 100644
@@ -98,7 +102,7 @@ index aa02599..5baaf52 100644
  		     long long *files_out, long long *ffree_out,
  		     void *fsid_out, int fsid_size, long *namelen_out);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 97b55d1..1e42229 100644
+index 97b55d1..01d1727 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -25,6 +25,7 @@
@@ -109,9 +113,12 @@ index 97b55d1..1e42229 100644
  };
  
  struct hostfs_inode_info {
-@@ -48,6 +49,8 @@ static struct kmem_cache *hostfs_inode_cache;
+@@ -46,8 +47,10 @@ static inline struct hostfs_inode_info *HOSTFS_I(struct inode *inode)
+ static struct kmem_cache *hostfs_inode_cache;
+ 
  /* Changed in hostfs_args before the kernel starts running */
- static char *root_ino = "";
+-static char *root_ino = "";
++static char *root_ino = "";	/* hostfs=DIR; "": no mount */
  static int append = 0;
 +/* hostfs=DIR,links: a mount may follow a link in DIR itself to each place */
 +static int links;
@@ -127,8 +134,16 @@ index 97b55d1..1e42229 100644
  			else printf("hostfs_args - unsupported option - %s\n",
  				    options);
  		}
-@@ -107,25 +112,32 @@ __uml_setup("hostfs=", hostfs_args,
- "    tree on the host.  If this isn't specified, then a user inside UML can\n"
+@@ -102,30 +107,37 @@ static int __init hostfs_args(char *options, int *add)
+ 
+ __uml_setup("hostfs=", hostfs_args,
+ "hostfs=<root dir>,<flags>,...\n"
+-"    This is used to set hostfs parameters.  The root directory argument\n"
+-"    is used to confine all hostfs mounts to within the specified directory\n"
+-"    tree on the host.  If this isn't specified, then a user inside UML can\n"
++"    This is used to set hostfs parameters.  A hostfs mount can only reach\n"
++"    the directory tree of the root directory argument.  Without it, UML can\n"
++"    mount no directory of the host.  With hostfs=/ a user inside UML can\n"
  "    mount anything on the host that's accessible to the user that's running\n"
  "    it.\n"
 -"    The only flag currently supported is 'append', which specifies that all\n"
@@ -398,7 +413,7 @@ index 97b55d1..1e42229 100644
  	sb->s_root = d_make_root(root_inode);
  	if (sb->s_root == NULL)
  		return -ENOMEM;
-@@ -1043,18 +997,38 @@ static int hostfs_parse_monolithic(struct fs_context *fc, void *data)
+@@ -1043,18 +997,43 @@ static int hostfs_parse_monolithic(struct fs_context *fc, void *data)
  
  static int hostfs_fc_get_tree(struct fs_context *fc)
  {
@@ -406,6 +421,11 @@ index 97b55d1..1e42229 100644
 +	const char *path = fsi->host_root_path + strlen(root_ino);
 +	int fd;
 +
++	/* A root file system on hostfs comes here too. */
++	if (!*root_ino) {
++		pr_err_once("hostfs: the kernel command line has no hostfs=DIR: no directory of the host can be mounted (hostfs=/ opens all)\n");
++		return -EPERM;
++	}
 +	while (*path == '/')
 +		path++;
 +	fd = open_root(root_ino, path, links);
@@ -444,7 +464,7 @@ index 97b55d1..1e42229 100644
  }
  
  static const struct fs_context_operations hostfs_context_ops = {
-@@ -1072,6 +1046,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1072,6 +1051,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  	if (!fsi)
  		return -ENOMEM;
  
@@ -452,7 +472,7 @@ index 97b55d1..1e42229 100644
  	fsi->host_root_path = kasprintf(GFP_KERNEL, "%s/", root_ino);
  	if (!fsi->host_root_path) {
  		kfree(fsi);
-@@ -1085,7 +1060,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1085,7 +1065,7 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  static void hostfs_kill_sb(struct super_block *s)
  {
  	kill_anon_super(s);
@@ -461,18 +481,18 @@ index 97b55d1..1e42229 100644
  }
  
  static struct file_system_type hostfs_type = {
-@@ -1099,6 +1074,9 @@ MODULE_ALIAS_FS("hostfs");
+@@ -1099,6 +1079,9 @@ MODULE_ALIAS_FS("hostfs");
  
  static int __init init_hostfs(void)
  {
-+	if (links && *root_ino && can_write_dir(root_ino))
++	if (links && can_write_dir(root_ino))
 +		pr_warn("hostfs: hostfs=DIR,links, and the user of this kernel can write to DIR: the guest can make a link there and leave DIR\n");
 +
  	hostfs_inode_cache = KMEM_CACHE(hostfs_inode_info, 0);
  	if (!hostfs_inode_cache)
  		return -ENOMEM;
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index 3bcd9f3..b5ea4ba 100644
+index 3bcd9f3..874b993 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
 @@ -15,8 +15,199 @@
@@ -613,10 +633,10 @@ index 3bcd9f3..b5ea4ba 100644
 +}
 +
 +/*
-+ * The root of a mount: path below dir, the directory of hostfs= (none: each
-+ * place of the host). A link on the way may lead to a place in dir. With
-+ * links, the first name of path may be a link to each place of the host, and
-+ * the rest of path is below that.
++ * The root of a mount: path below dir, the directory of hostfs=. A link on the
++ * way may lead to a place in dir. With links, the first name of path may be a
++ * link to each place of the host, and the rest of path is below that. When dir
++ * is "/", nothing is outside, and a link with a full path works too.
 + */
 +int open_root(const char *dir, const char *path, int links)
 +{
@@ -629,7 +649,7 @@ index 3bcd9f3..b5ea4ba 100644
 +
 +	while (*path == '/')
 +		path++;
-+	top = open(*dir ? dir : "/", O_PATH | O_DIRECTORY | O_CLOEXEC);
++	top = open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
 +	if (top < 0)
 +		return -errno;
 +
@@ -639,7 +659,7 @@ index 3bcd9f3..b5ea4ba 100644
 +	if (fd >= 0)
 +		close(fd);
 +
-+	if (!*dir)
++	if (dir[0] == '/' && !dir[1])
 +		return done(-1, top, openat(top, *path ? path : ".", O_PATH | O_DIRECTORY | O_CLOEXEC));
 +	if (links && *path) {
 +		for (len = 0; *path && *path != '/' && len < NAME_MAX; len++)

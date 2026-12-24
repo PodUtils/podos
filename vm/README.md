@@ -24,16 +24,19 @@ zstd -d --long=27 ubuntu-vm-amd64.ext4.zst -o disk && truncate -s 100G disk
 passt-linux-amd64 -f -s net.sock --seqpacket --no-namespaces --fence -4 -a 192.168.127.2 -n 255.255.255.0 \
   -g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t 127.0.0.1/2022:22 &
 GLIBC_TUNABLES=glibc.pthread.rseq=0 uml-inproc-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
-  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs=$PWD podos.hostseed=/seed
+  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs=$PWD/share podos.hostseed=/seed
 ssh -p 2022 agent@127.0.0.1
 ```
 
-`seed/authorized_keys` must hold a key: the image has no password and no key.
-`SEED.md` has all files of the seed.
+`share/seed/authorized_keys` must hold a key: the image has no password and no
+key. `SEED.md` has all files of the seed. Root in the machine can read and change
+all of `hostfs=DIR` that the user of the kernel can: put nothing else there.
+Without `hostfs=` the machine can mount no directory of the host.
 
-The machine lets its file system grow at each boot when the host has made the
-file longer. The host needs no `resize2fs`. Make the file longer only while the
-machine is off: the disk driver does not see a new size (T-145).
+`truncate -s 200G disk` on the host gives the machine more room at each moment.
+The host needs no `resize2fs`. A machine that runs looks at the size of the file
+each 10 s and lets `/` grow. A machine with no seed does it at its next boot, or
+when the host calls `vm-seed grow`. A disk cannot get smaller.
 
 `GLIBC_TUNABLES` is for each of the UML kernels: the C library in it then
 registers no `rseq` area with the host. `uml-inproc-linux` gives such an area

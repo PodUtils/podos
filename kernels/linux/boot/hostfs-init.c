@@ -7,6 +7,9 @@
 //   walk=1       the host has no openat2(): a mount takes no path with a link
 //   xattr=0      the file system of the host has no attributes user.*
 //   mode=links   hostfs=DIR,links and hostfs_owner=1000
+//   mode=closed  no hostfs=: nothing can be mounted
+//   mode=all     hostfs=/: each directory can be mounted
+//   mode=root    / is DIR itself (rootfstype=hostfs), and this file is in it
 //
 // Lines "hostfs: ..." say what went wrong. The last line is PODOS-BOOT-OK or
 // PODOS-BOOT-FAIL. The host then looks at "outside" (hostfs.sh).
@@ -267,6 +270,33 @@ static void with_links(void)
 	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
 }
 
+static void closed(const char *out)
+{
+	ok(mnt("/", "/a") && errno == EPERM, "closed: a mount of /");
+	ok(mnt(out, "/x1") && errno == EPERM, "closed: a mount of a directory");
+	ok(mnt_new(out, "/x2"), "closed: a mount(8) of a directory");
+}
+
+static void all(const char *out)
+{
+	char p[600];
+
+	ok(!mnt(out, "/x1") && has("/x1/secret", "secret"), "all: a mount of a directory");
+	ok(!mnt_new(out, "/x2") && has("/x2/secret", "secret"), "all: a mount(8) of a directory");
+	snprintf(p, sizeof(p), "%s/../share/full", out);
+	ok(!mnt(p, "/x3") && has("/x3/secret", "secret"), "all: a mount of a link with a full path");
+}
+
+static void root(const char *out)
+{
+	struct statfs fs;
+
+	ok(!statfs("/", &fs) && fs.f_type == 0x00c0ffee, "root: / is a hostfs");
+	ok(has("/host-file", "host") && !put("/from-root", "guest") && has("/from-root", "guest"), "root: read and write in it");
+	ok(!mnt("/", "/a") && has("/a/host-file", "host"), "root: a second mount of DIR");
+	ok(mnt("/up", "/x1") && mnt(out, "/x2"), "root: a mount of a directory outside of DIR");
+}
+
 static void hung(int sig)
 {
 	(void)sig;
@@ -274,21 +304,27 @@ static void hung(int sig)
 
 int main(void)
 {
-	const char *w;
+	const char *mode = getenv("mode") ?: "", *out = getenv("out") ?: "/", *w;
 
 	mkdir("/proc", 0755);
 	mount("proc", "/proc", "proc", 0, NULL);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	signal(SIGALRM, hung);
-	if (mnt("/", "/a")) {
+	if (!strcmp(mode, "closed")) {
+		closed(out);
+	} else if (!strcmp(mode, "all")) {
+		all(out);
+	} else if (!strcmp(mode, "root")) {
+		root(out);
+	} else if (mnt("/", "/a")) {
 		ok(0, "the mount of the share");
-	} else if ((w = getenv("mode")) && !strcmp(w, "links")) {
+	} else if (!strcmp(mode, "links")) {
 		with_links();
 	} else {
 		work();
 		if (!(w = getenv("xattr")) || atoi(w))
 			xattr();
-		escape(getenv("out") ?: "/", (w = getenv("walk")) && atoi(w));
+		escape(out, (w = getenv("walk")) && atoi(w));
 	}
 	printf("hostfs: %d checks passed\n", passed);
 	printf(bad ? "PODOS-BOOT-FAIL\n" : "PODOS-BOOT-OK\n");

@@ -84,4 +84,6 @@ the memory of the guest, and the checksums on the disk do not fit then.
 
 * `/usr/lib/podos/vm-seed keys`, keys on its input: adds them now.
 * `systemctl start podos-vm-tailnet`: does `rw/ts-key` and `rw/tailnet-ip` now.
+* `/usr/lib/podos/vm-seed grow`: `/` takes the new size of the disk now, and not
+  within 10 s.
 * `mount -t hostfs -o /DIRECTORY none PLACE`: a directory that came later.
