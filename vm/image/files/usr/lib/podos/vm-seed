@@ -18,8 +18,17 @@ own=/var/lib/podos-vm           # what this machine has taken already
 run=/run/podos-vm               # what the seed says in this life
 bundle=/etc/ssl/certs/ca-certificates.crt
 
-# rw_dir DIR: rw/ of the seed at DIR.
-rw_dir() { mkdir -p "$1" && { mountpoint -q "$1" || mount -t hostfs -o /seed/rw none "$1"; }; }
+# say TEXT: one line where the host sees it without a seed: the console.
+say() { echo "vm-seed: $*" | tee /dev/console >&2; }
+
+# rw_dir DIR: rw/ of the seed at DIR. When it fails, $why has the reason.
+rw_dir() {
+	mkdir -p "$1" || return 1
+	mountpoint -q "$1" || why=$(mount -t hostfs -o /seed/rw none "$1" 2>&1) || { reason; return 1; }
+}
+# reason: of what mount(8) says in $why, the end of the first line.
+reason() { why=${why%%$'\n'*} why=${why##*: } why=${why%.}; }
+fix='it must be a real directory, and no symbolic link that leaves the shared one. Share the real one: hostfs.seed=/full/path'
 
 # move FILE < CONTENT: the host never reads half a file.
 move() { cat >"$1.new" 2>/dev/null && mv "$1.new" "$1"; }
@@ -194,7 +203,7 @@ ipaddress.IPv6Interface(sys.argv[1]); assert "/" in sys.argv[1]
 # of it is there before sshd starts.
 publish() {
 	local s=$run/rw
-	rw_dir "$s" 2>/dev/null || return 0
+	rw_dir "$s" || return 0 # "alive" says it
 	if tell "$s" starting; then
 		cat /etc/ssh/ssh_host_*_key.pub | move "$s/ssh-host-keys"
 		if [ -s "$run/problems" ]; then move "$s/problems" <"$run/problems"; else rm -f "$s/problems"; fi
@@ -204,8 +213,10 @@ publish() {
 
 boot() {
 	local s=$run/seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
-	if ! { mkdir -p "$s" && mount -t hostfs -o ro,/seed none "$s"; }; then
-		echo "vm-seed: no seed: hostfs.seed=DIR is not on the kernel command line, DIR does not exist, or the kernel does not know the word" | tee /dev/console >&2
+	mkdir -p "$s"
+	if ! why=$(mount -t hostfs -o ro,/seed none "$s" 2>&1); then
+		reason
+		say "no seed, so no key and no state for the host: $why. The kernel command line needs hostfs.seed=DIR, and $fix"
 		return 0
 	fi
 	: >"$run/seeded" # the condition of podos-vm-alive and podos-vm-tailnet
@@ -273,7 +284,7 @@ known() {
 
 tailnet() {
 	local s=/run/podos-vm-seed-rw rc=0
-	rw_dir "$s" || return 1
+	rw_dir "$s" || return 0 # "alive" says it
 	# The address of the last boot says nothing about this one.
 	rm -f "$s/tailnet-ip" "$s/tailnet-ip.new"
 	if [ -s "$s/ts-key" ]; then
@@ -329,8 +340,7 @@ more() {
 pause() { read -r -t "$1" -u "$quiet" _ || true; }
 
 alive() {
-	local s=/run/podos-vm-alive a l=() job=""
-	rw_dir "$s" || { echo "vm-seed: the seed has no rw/: the host gets no state" | tee /dev/console >&2; return 0; }
+	local s=/run/podos-vm-alive a l=() job="" told=""
 	exec {quiet}<> <(:)
 	rm -f "$run/look"
 	trap 'tell "$s" stopping "${l[@]:1}"; exit 0' TERM
@@ -338,6 +348,15 @@ alive() {
 	while :; do
 		if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then look & job=$!; fi
 		[ ! -s "$run/look" ] || mapfile -t l <"$run/look"
+		# With no rw/ the console has the state, once for each change, and rw/ is
+		# taken when it is there later.
+		if ! rw_dir "$s"; then
+			[ -n "$told" ] || say "the host gets no rw/state: seed/rw: $why: $fix"
+			[ "$told" = "${l[0]:-starting}" ] || say "state=${l[*]:-starting}"
+			told=${l[0]:-starting}
+			pause 5
+			continue
+		fi
 		tell "$s" "${l[0]:-starting}" "${l[@]:1}"
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.

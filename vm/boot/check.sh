@@ -14,7 +14,8 @@
 #      in the seed. The machine fills its disk and powers off
 #   3  the host makes the disk longer: there is room again. No proxy any more.
 #      Then the host kills the kernel
-#   4  the machine says that its last life ended without a shutdown
+#   4  rw/ of the seed is a wrong link, and the host repairs it. The machine says
+#      that its last life ended without a shutdown
 # Then a file system check on the host.
 # Variables: VM_MEM (default 3G), VM_CPUS (default: at most 4), VM_OFFLINE=1
 # (no check that needs the internet), VM_WORDS (more words for the kernel),
@@ -205,7 +206,19 @@ kill -KILL "$vm"
 wait "$vm" 2>/dev/null || true
 pkill -KILL -f "^$w/linux " || true
 kill "$net" 2>/dev/null || true
+# rw/ of the seed is a link that leaves the share: the console says it, and the
+# machine works. When the host has repaired it, rw/state comes.
+mv "$w/seed/rw" "$w/rw-away" && ln -s "$w/rw-away" "$w/seed/rw"
+lines=$(wc -l <"$w/console")
 start
+g 'timeout 120 systemctl is-system-running --wait' || die "rw/ is a link: $(g 'systemctl --failed --plain --no-legend')"
+t=$SECONDS
+until [ "$(tail -n "+$lines" "$w/console" | grep -c -e 'vm-seed: the host gets no rw/state: .*symbolic links' -e 'vm-seed: state=running')" = 2 ]; do
+	[ $((SECONDS - t)) -lt 60 ] || die "rw/ is a link: the console does not say it: $(tail -n "+$lines" "$w/console" | grep vm-seed)"
+	sleep 0.5
+done
+rm "$w/seed/rw" && mv "$w/rw-away" "$w/seed/rw"
+pass "rw/ is a link that leaves the share: the console has the reason and the state"
 state last=lost root=rw
 pass "after an end without a shutdown the machine says last=lost"
 stop poweroff 0

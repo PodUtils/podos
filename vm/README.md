@@ -63,7 +63,8 @@ Services of the host at its own global addresses are not closed, as with IPv4.
 ## What a launcher does
 
 A launcher needs the kernel, the disk, passt, a seed directory and the command
-line of "Use". It starts passt and the kernel, and it starts them again when the
+line of "Use". With each new kernel file it also renews `modules/` in the seed
+(`SEED.md`): the machine cannot know what is built into its kernel (T-203). It starts passt and the kernel, and it starts them again when the
 exit code says so. All else is in the image, the kernel or passt. podos has no
 launcher: `PodUtils/podvm` starts machines.
 
@@ -139,6 +140,10 @@ life before ended, and, with `uml-inproc`, whether the host is short of memory.
 
 * `rw/state` belongs to this life when it is newer than the start of the kernel.
   Delete nothing before a start.
+* A machine did not start when `rw/state` of this life is not there after 10
+  minutes. End it, read the console and start it again: a supervisor that waits
+  for the first sign with no limit waits for ever. When the machine cannot use the
+  seed, the console has a line `vm-seed: ` with the reason.
 * A machine hangs when `time=` is older than two minutes and port 22 does not
   answer. One of the two alone can be a busy machine.
 * To power off: SIGTERM to the kernel process, or `systemctl poweroff` by SSH.

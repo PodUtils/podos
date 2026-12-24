@@ -2,7 +2,10 @@
 
 The seed is the directory of the host that the machine sees as `/seed`:
 `hostfs.seed=/host/path` on the kernel command line, or in QEMU the 9p share with
-the tag `seed`. No other word is needed. `/usr/lib/podos/vm-seed` in the image
+the tag `seed`. No other word is needed. The directory and
+its `rw/` are real directories: a symbolic link that leaves the share cannot be
+mounted (`Too many levels of symbolic links`), and no option of `hostfs` permits
+it. The console then says so. `/usr/lib/podos/vm-seed` in the image
 reads it at each boot, before the network, SSH and Docker. A machine without a
 seed boots too, and says so on the console.
 
@@ -26,7 +29,7 @@ The machine only reads these files. It takes them at each boot.
 | `authorized_keys` | 1 | each line is added for root and agent, when it is not there. A key that the owner of the machine takes out comes back at the next boot: use `once/` for it |
 | `mounts` | 1 | lines `/NAME[/DIRECTORY] PLACE`: `NAME` is a share of the host (`hostfs.NAME=`) |
 | `mirror` | 1 | the address of a package mirror, one time for each machine |
-| `modules/modules.builtin*` | 1 | what is built into the kernel, so that `modprobe NAME` succeeds. Each kernel release has these files |
+| `modules/modules.builtin*` | 1 | what is built into the kernel, so that `modprobe NAME` succeeds. They belong to one kernel file: renew both together. The machine takes what is here for the kernel that runs, also an old list |
 | `expires` | 1 | the time at which the machine ends, as `date -d` reads it, for the login |
 | `notice` | 1 | more text for the login |
 | `version` | 2 | the version of the seed that the host writes: a number |
