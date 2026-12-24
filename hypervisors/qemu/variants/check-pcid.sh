@@ -8,11 +8,16 @@
 # The CPU model max under TCG has the feature pcid, and the control (the
 # qemu-system-x86_64 of static-pkgs qemu-11.1.3.1, pinned by its SHA-256,
 # with no patch) has not; qemu-system-x86_64 runs q35 with 4 CPUs until the
-# time limit, with SeaBIOS, qboot and -cpu max.
+# time limit, with SeaBIOS, qboot and -cpu max. A guest with no OS
+# (pcid-test.S, built with clang in the Alpine image of pin.env) checks that
+# a saved TLB context keeps its own mappings and loses each global page that
+# another context invalidates.
 # Exit codes: 0 pass, 1 a check failed, 64 usage.
 set -eu
 [ "$#" -eq 3 ] || { echo "usage: check-pcid.sh DIST RELEASE ARCH" >&2; exit 64; }
 dist=$1 release=$2 arch=$3
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../pin.env"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 die() { echo "check: $*" >&2; exit 1; }
@@ -56,6 +61,18 @@ tar -xzf "$work/stock.tar.gz" -C "$work/stock"
 stock=$(pcid "$work/stock/bin/qemu-system-x86_64")
 [ "$stock" != true ] || die "the qemu-system-x86_64 of qemu-11.1.3.1 also has pcid: the check proves nothing"
 echo "check: the CPU model max under TCG has pcid=true (qemu-11.1.3.1: pcid=$stock)"
+
+# isa-debug-exit gives the result R of the guest as the exit code 2R+1.
+cp "$here/pcid-test.S" "$work/"
+docker run --rm -v "$work:/w" "$IMAGE" /bin/sh -c "apk add -q clang lld && cd /w &&
+	clang --target=i386-none-elf -c -o pcid-test.o pcid-test.S &&
+	ld.lld -m elf_i386 -N -Ttext=0x100000 -e _start -o pcid-test.elf pcid-test.o &&
+	chown $(id -u):$(id -g) pcid-test.elf pcid-test.o"
+rc=0
+timeout 60 "$qemu" -accel tcg -cpu max -m 64 -display none -nodefaults -kernel "$work/pcid-test.elf" \
+	-device isa-debug-exit,iobase=0xf4,iosize=4 || rc=$?
+[ "$rc" = 33 ] || die "pcid-test.S stopped with exit $rc, not 33 (the step that fails: $((rc / 2)))"
+echo "check: pcid-test.S: each TLB context has its own mappings, and INVLPG of a global page reaches each"
 
 # Run until the time limit: exit 124 is the pass.
 boots() {
