@@ -22,7 +22,8 @@
 //   then all exit. The check prints the number of processes that have
 //   memory and sleeps MS ms; check.sh (cover.sh) counts the stub
 //   processes on the host then: at most that number, the CPU count and
-//   the stub pool (8, seccomp mode).
+//   the stub pool (8, seccomp mode), and none with more than 300 mappings
+//   after a last child with 1200.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -39,6 +40,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/swap.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -46,6 +48,7 @@
 
 #define PG 4096UL
 #define HUGE (2UL << 20)
+#define THP "/sys/kernel/mm/transparent_hugepage/enabled"
 #define NPG ((long)(2 * HUGE / PG))	// pages of the region of thpsplit
 
 // Run fn in a child; wait at most secs seconds. 0 when it exits with 0.
@@ -457,15 +460,41 @@ static int live_mms(void)
 	return n;
 }
 
+// 1200 pages with a gap after each: as many mappings of the stub on the host.
+static int wide(void *arg)
+{
+	char *m = mmap(NULL, 2400 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (m == MAP_FAILED || madvise(m, 2400 * PG, MADV_NOHUGEPAGE) != 0)
+		return 1;
+	for (long i = 0; i < 2400; i += 2)
+		m[i * PG] = 1;
+	return arg != NULL;
+}
+
 int forkburst_check(int n, int ms)
 {
+	unsigned long all, one;
 	int bad;
 
 	forkburst_n = n;
 	bad = in_child("forkburst", forkburst, NULL, 120);
+	// khugepaged keeps the MM that it scans, and an idle CPU the MM that it ran
+	// last, each with its stub: stop the first, and visit each CPU. The burst
+	// filled the stub pool: the next process takes a stub of it and gives it
+	// back with its mappings (patch 0111).
+	write_file(THP, "never");
+	syscall(SYS_sched_getaffinity, 0, sizeof(all), &all);
+	for (int c = sysconf(_SC_NPROCESSORS_ONLN) - 1; c >= 0; c--) {
+		one = 1UL << c;
+		syscall(SYS_sched_setaffinity, 0, sizeof(one), &one);
+	}
+	bad |= in_child("forkburst: 1200 mappings", wide, NULL, 60);
+	syscall(SYS_sched_setaffinity, 0, sizeof(all), &all);
 	printf("podos-boot: forkburst: %d children lived at once and ended (%s); live %d ncpus %ld; sample %d ms\n", n,
 	       bad ? "fault" : "each exit 0", live_mms(), sysconf(_SC_NPROCESSORS_ONLN), ms);
 	fflush(stdout);
 	usleep(ms * 1000);
+	write_file(THP, "always");
 	return bad;
 }

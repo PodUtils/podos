@@ -70,7 +70,7 @@ g 'echo 1 >/sys/block/ubda/rescan && resize2fs /dev/ubda 2>&1 | tail -n 1' || di
 touch "$top/grown"
 wait "$saves" || die "a save while the disk grew: $(tail -n 1 "$top/grow.txt")"
 state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" >/dev/null || die "the save after the growth"
-state show "$st" | grep -qx "size $((13 << 30))" || die "the state has not the new size of the disk"
+grep -qx "size $((13 << 30))" < <(state show "$st") || die "the state has not the new size of the disk"
 grep -q 'read all' "$top/grow.txt" || die "no save read the whole disk after the growth"
 log "the disk grew to 13 GiB during $(wc -l <"$top/grow.txt") saves, $(grep -c 'read all' "$top/grow.txt") of them read all"
 # A limit that is too short saves nothing and loses nothing: the state on host B
@@ -87,11 +87,11 @@ log "after a save that --still 0 refused: ${r#vm-state: }"
 case "$r" in *"by the map"*) ;; *) die "the save after one with --still 0 did not use the map" ;; esac
 echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 g 'run-parts /etc/update-motd.d' | grep -F "Saved: ${r#vm-state: saved }" || die "the login does not name the last save"
-g 'systemctl is-active -q load && docker ps -q --filter name=keep | grep -q .' || die "the load ended"
+g 'systemctl is-active -q load && [ -n "$(docker ps -q --filter name=keep)" ]' || die "the load ended"
 [ "$(g cat /run/ack)" -gt "$ack" ] || die "the database stands still"
 log "host A: all processes are killed, the disk is deleted"
 cleanup; wait 2>/dev/null || true
-grep -aE 'BUG:|Oops|WARNING: CPU|rcu: INFO' "$w/console" | head -n 5 | grep . && die "a fault in the kernel log"
+grep -aE 'BUG:|Oops|WARNING: CPU|rcu: INFO' "$w/console" | sed -n 1,5p | grep . && die "a fault in the kernel log"
 rm -rf "${w:?}"
 echo "$ack" >"$top/ack"
 fi
@@ -107,7 +107,7 @@ start
 r=$(g python3 /var/lib/load/load.py look "$ack" 2>&1) || die "the state is not right: $(tail -n 3 <<<"$r")"
 log "host B: $r"
 [ "$(stat -c %s "$w/disk")" = "$(state show "$st" | sed -n 's/^size //p')" ] || die "the disk of host B has another size than the state"
-g 'dpkg --audit && for i in $(seq 50); do docker ps -q --filter name=keep | grep -q . && break; sleep 0.5; done; a=$(docker exec keep /bin/busybox wc -l /data/log); sleep 1; [ "$(docker exec keep /bin/busybox wc -l /data/log)" != "$a" ]' || die "the container does not go on"
+g 'dpkg --audit && for i in $(seq 50); do [ -n "$(docker ps -q --filter name=keep)" ] && break; sleep 0.5; done; a=$(docker exec keep /bin/busybox wc -l /data/log); sleep 1; [ "$(docker exec keep /bin/busybox wc -l /data/log)" != "$a" ]' || die "the container does not go on"
 g 'echo second >/root/second; sync'
 r=$(state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux") || die "a save on host B"
 log "host B: $r"

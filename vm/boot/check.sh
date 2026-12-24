@@ -175,8 +175,8 @@ pass "reboot: the container goes on"
 has "$w/key-once" && ! has "$w/key-gone" || die "once/: a key that the owner has taken out is there again"
 grep -q '^proxy: ' "$w/seed/rw/problems" || die "proxy: a wrong line is no problem"
 g '[ "$https_proxy$HTTPS_PROXY" = http://proxy.invalid:3128http://proxy.invalid:3128 ] && [ "$no_proxy" = localhost,127.0.0.1 ] &&
-	docker info --format "{{.HTTPSProxy}}" | grep -qx http://proxy.invalid:3128 &&
-	apt-config dump Acquire::https::Proxy | grep -q proxy.invalid && ! grep -rq "(id)" /etc/environment /run/podos-vm' || die "the proxy of the seed"
+	[ "$(docker info --format "{{.HTTPSProxy}}")" = http://proxy.invalid:3128 ] &&
+	[ -n "$(apt-config dump Acquire::https::Proxy | grep proxy.invalid)" ] && ! grep -rq "(id)" /etc/environment /run/podos-vm' || die "the proxy of the seed"
 pass "the proxy of the seed: logins, Docker, apt"
 g 'hostname vm-owner && echo vm-owner >/etc/hostname; fallocate -l "$(df -B1 --output=avail / | tail -n 1)" /root/full; dd if=/dev/zero of=/root/rest bs=64k 2>/dev/null; sync
 	[ "$(df -k --output=avail / | tail -n 1)" -lt 100 ]' || die "the disk is not full"
@@ -210,6 +210,6 @@ state last=lost root=rw
 pass "after an end without a shutdown the machine says last=lost"
 stop poweroff 0
 e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
-if grep -aE 'BUG:|Kernel panic|Oops|WARNING: CPU|segfault at' "$w/console" | head -n 5 | grep .; then die "a fault in the kernel log"; fi
+if grep -aE 'BUG:|Kernel panic|Oops|WARNING: CPU|segfault at' "$w/console" | sed -n 1,5p | grep .; then die "a fault in the kernel log"; fi
 log "pass"
 rm -rf "${w:?}"

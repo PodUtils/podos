@@ -7,7 +7,10 @@
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
 #            no tracked file has a conflict marker of git
-#   shell    shellcheck (warning level) on each shell script
+#   shell    shellcheck (warning level) on each shell script, and no pipe into
+#            a reader that stops early (head, grep -q, grep -m) in a script
+#            with pipefail: the writer can get SIGPIPE, so the exit code of
+#            the pipe is a race
 #   actions  each `uses:` of a workflow names a full commit SHA
 #   pins     each URL of a kernel pin has a SHA-256 or a commit
 #            (scripts/check-pins.sh also fetches them)
@@ -30,6 +33,7 @@
 #            is given (CI gives the pushed range)
 #   record   cargo todo check (TODO/RULES.md)
 #
+# all runs the parts side by side and prints their lines in the order above.
 # Exit codes: 0 every check passed, 1 a check failed, 64 usage.
 set -u
 
@@ -63,9 +67,45 @@ check_shell() {
 		*) head -n 1 "$f" 2>/dev/null | grep -q '^#!.*sh$' && echo "$f" ;;
 		esac
 	done | grep -v -E '^kernels/.*/patches/')
-	# SC1090/SC1091: the sourced files are found at run time.
+	# SC1090/SC1091: the sourced files are found at run time. One process for
+	# each file, as many as there are CPUs: one process for all takes minutes.
+	echo "$files" | xargs -P "$(nproc)" -n 1 shellcheck -S warning -e SC1090,SC1091 || bad "shellcheck found faults"
+	want=$(sed -n 's/^SHELLCHECK_VERSION=//p' images/pin.env)
+	have=$(shellcheck --version | sed -n 's/^version: //p')
+	[ "$(printf '%s\n' "$want" "$have" | sort -V | sed -n 1p)" = "$want" ] ||
+		echo "check: shell: shellcheck $have is older than $want (images/pin.env): it finds less"
+	check_pipes "$files"
+}
+
+# SC2337 of shellcheck sees grep only, and only where the same file sets
+# pipefail. This looks at each bash file with pipefail, and at each part that
+# such a file sources (its first lines name the shell for shellcheck). Write
+# "| sed -n 1p" for "| head -n 1", and "grep -q X < <(CMD)" for "CMD | grep -q X".
+early="(^|[^|])[|][[:space:]]*(head([[:space:]]|\$)|[ef]?grep[[:space:]]([^|&;)]*[[:space:]])?(-[a-zA-Z]*[qm]|--quiet|--max-count)|sed[[:space:]][^|]*[0-9\$/;{ ]q([;} '\"]|\$)|awk[[:space:]][^|]*[{; ]exit)"
+check_pipes() {
 	# shellcheck disable=SC2086
-	shellcheck -S warning -e SC1090,SC1091 $files || bad "shellcheck found faults"
+	out=$(grep -lE '^[[:space:]]*set -[a-z]+ pipefail|^# shellcheck shell=bash' $1 | while read -r f; do
+		grep -nE "$early" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | sed "s|^|$f:|"
+	done)
+	[ -z "$out" ] || { echo "$out" | sed 's/^/check: a reader that stops early, with pipefail: /' >&2; fail=1; }
+}
+
+# The parts of all at the same time; each has its log, printed in this order.
+check_all() {
+	logs=$(mktemp -d) || { bad "no temporary directory"; return; }
+	parts="lines shell actions pins kernel manifests seed dropin boot commits record"
+	for p in $parts; do
+		(
+			if [ "$p" = commits ]; then sh "$root/scripts/check.sh" "$p" "$@"; else sh "$root/scripts/check.sh" "$p"; fi >"$logs/$p" 2>&1
+			echo "$?" >"$logs/$p.rc"
+		) &
+	done
+	wait
+	for p in $parts; do
+		cat "$logs/$p"
+		[ "$(cat "$logs/$p.rc" 2>/dev/null)" = 0 ] || bad "$p failed"
+	done
+	rm -rf "$logs"
 }
 
 check_actions() {
@@ -180,7 +220,7 @@ check_record() {
 what="${1:-all}"
 [ "$#" -gt 0 ] && shift
 case "$what" in
-all) check_lines; check_shell; check_actions; check_pins; check_kernel; check_manifests; check_seed; check_dropin; check_boot; check_commits "$@"; check_record ;;
+all) check_all "$@" ;;
 lines) check_lines ;;
 shell) check_shell ;;
 actions) check_actions ;;

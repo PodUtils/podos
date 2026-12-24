@@ -45,7 +45,7 @@ inputs() {
 		f="$(fetch "${!u}" "${!s}")"
 		cp "$f" "$d/debs/"
 	done
-	cp -r "$here/files/." "$t/"
+	cp -R "$here/files/." "$t/"
 	# A checkout can have other modes: 0755 for directories and programs.
 	find "$t" -type d -exec chmod 755 {} +
 	find "$t" -type f -exec chmod 644 {} +
@@ -87,7 +87,7 @@ step_disk() {
 	# A build directory can give its rights to all that is made in it.
 	setfacl -b -k "$tree" 2>/dev/null || true
 	tar -xpf "$w/root.tar" --numeric-owner --xattrs --xattrs-include='*' -C "$tree"
-	getcap "$tree/usr/bin/ping" | grep -q cap_net_raw || die "the capabilities of the files are lost"
+	grep -q cap_net_raw < <(getcap "$tree/usr/bin/ping") || die "the capabilities of the files are lost"
 	"$here/audit.sh" "$tree" || exit 3
 	cp "$tree/usr/share/podos/ubuntu-vm.packages" "$w/packages.txt"
 	log "ext4 $id"
@@ -120,7 +120,7 @@ step_dist() {
 	cp "$w/packages.txt" "$out/$id.packages.txt"
 	{
 		echo "image $id: Ubuntu $UBUNTU_SUITE at snapshot $UBUNTU_SNAPSHOT, SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
-		echo "ext4 (decompressed) sha256 $EXT4_SUM, $EXT4_SIZE bytes; $(zstd -V | head -1)"
+		echo "ext4 (decompressed) sha256 $EXT4_SUM, $EXT4_SIZE bytes; $(zstd -V | sed -n 1p)"
 		(cd "$here" && sha256sum pin.env packages.list ./*.sh && find files -type f | LC_ALL=C sort | xargs sha256sum)
 	} >"$out/$id.BUILDINFO.txt"
 	python3 -I "$here/artifact.py" "$out" "$id" "$SOURCE_DATE_EPOCH" || die "cannot write the manifest"

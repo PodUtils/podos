@@ -25,7 +25,7 @@ mount -t erofs -o ro /dev/ubdb /run/qualification/bundle
 b=/run/qualification/bundle/podos-incus; tool="$b/incus-offline"
 cd /run/qualification
 if "$tool" install-external "$b"; then die "accepted the base root"; else [ "$?" = 17 ]; fi
-! dpkg-query -W -f '${db:Status-Abbrev}' incus-base 2>/dev/null | grep -q '^ii' || die "changed base packages"
+! grep -q '^ii' < <(dpkg-query -W -f '${db:Status-Abbrev}' incus-base 2>/dev/null) || die "changed base packages"
 mount -t tmpfs -o size=800M,mode=0711 tmpfs /var/lib/incus
 "$tool" install-external "$b"
 "$tool" canary "$b"
@@ -128,7 +128,7 @@ ip -n peer addr add 192.0.2.2/30 dev ethp; ip -n peer link set ethp up
 ip -n peer link set lo up
 ip -n peer route add default via 192.0.2.1
 ip netns exec peer openssl s_server -quiet -www -accept 192.0.2.2:8443 -key server.key -cert "$r/etc/peer.crt" >server.log 2>&1 &
-for _ in {1..30}; do ip netns exec peer ss -Hltn | grep -q ':8443' && break; sleep .2; done
+for _ in {1..30}; do grep -q ':8443' < <(ip netns exec peer ss -Hltn) && break; sleep .2; done
 # Give dnsmasq a guest-local name; it uses no upstream resolver in this test.
 incus network set incusbr0 raw.dnsmasq 'address=/peer.test/192.0.2.2'
 rules() {

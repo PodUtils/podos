@@ -97,7 +97,7 @@ uml)
 esac
 rc=$?
 set -e
-line=$(tr -d '\r' <"$log" | grep -ao 'PODOS-VERIFY {.*}' | head -n 1 | sed 's/^PODOS-VERIFY //') || true
+line=$(tr -d '\r' <"$log" | grep -ao 'PODOS-VERIFY {.*}' | sed -n 1p | sed 's/^PODOS-VERIFY //') || true
 if [ -z "$line" ]; then
 	echo "boot/check.sh: $rung: no verify line (exit $rc); the last lines:" >&2
 	tail -n 25 "$log" >&2
@@ -107,7 +107,7 @@ printf '%s\n' "$line" >"$dir/$rung.json"
 echo "boot/check.sh: $rung: $line"
 # field NAME: the value of a number, boolean or string field of the line
 # (verify writes no comma or brace inside a value of these fields).
-field() { printf '%s' "$line" | grep -o "\"$1\":[^,}]*" | head -n 1 | cut -d: -f2- | tr -d '"'; }
+field() { printf '%s' "$line" | grep -o "\"$1\":[^,}]*" | sed -n 1p | cut -d: -f2- | tr -d '"'; }
 fault=""
 [ "$(field cycles)" = 0 ] || fault="$fault; ordering cycles: $(field cycles)"
 if [ "$rung" != container ]; then
