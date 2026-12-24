@@ -8017,13 +8017,13 @@ SIGSEGV. Measured on a host of that kind, 5 guest CPUs with 1.5 host CPUs:
 
 | signal stack | old kicks | with the cure |
 | --- | --- | --- |
-| 24 KB | ended by signal 11 in 1 of 6 runs, after 189 s; up to 21,568 bytes in use in the others | 6,144 bytes in use in two of 10 min |
+| 24 KB | ended by signal 11 in 2 of 6 runs, after 3 and 189 s; up to 21,568 bytes in use | 6,144 bytes in use in two of 10 min |
 | 14 KB (test build) | ended by signal 11 in 2 of 2 runs, after 176 and 9 s | not run yet |
 
-The reaper showed the stack of the process that was ended with 24 KB: seven
-frames, each nested in the one before, six of SIGUSR2 and one of SIGUSR1, and
-2.9 KB left. It had one thread and ran a guest CPU in the kernel, as in the two
-events above.
+Both times the reaper showed seven frames on the stack of 24 KB, each nested in
+the one before: six of SIGUSR2, one of SIGUSR1, and 3 KB left. The process
+was 0.3 s old, had one or two threads and ran a guest CPU in the kernel, as in
+the two events above.
 
 A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
 
@@ -8042,3 +8042,138 @@ A second way was found by reading: `um_hp_fork()` blocked SIGSEGV too.
 ```sh
 grep 'signal stack' /proc/inproc   # in the guest, under a CPU limit: two frames at most
 ```
+
+# T-127: uml-inproc: a program that reads, copies or cuts its own code meets the jumps
+
+**Source:** `PodUtils/podnet#1029`, and the review of patch `0114`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The kernel rewrites `syscall` instructions in its copy of a program. Up to
+`vm-20261218-b1258e1` it also overwrote the bytes after them, and programs
+crashed. Patch `0114` does not do that any more, and `textpatch` checks it.
+These limits stay, on the released kernel too:
+
+1. A program that reads its own text in memory finds a jump in place of one
+   instruction before a hot `syscall`: a check sum over its own code differs.
+2. A program that copies such a function to other memory and runs it there
+   jumps to a wrong address: the jump is relative.
+3. A shared library or PIE that unmaps the end of its own text, and then makes
+   a system call, ends with SIGSEGV: the stubs lie in the last page. The guest
+   goes on.
+4. `rt_sigreturn` keeps its trap (about 2 us for each signal), because
+   unwinders compare the 9 bytes of that call.
+5. A process that made the last page of a text writable, or put other memory
+   over a part of the text, or whose text a debugger wrote to in more than 16
+   pages, stops new stubs in that text for all processes. Sites that are not
+   rewritten yet keep their trap. No program gets a wrong result.
+6. The proof that an instruction begins at an address looks at the bytes before
+   it. 15 bytes or more of data right before a function, whose first bytes
+   decode in another step, could defeat it. No such program is known.
+7. The second copy of a text (patch `0118`) is memory of the host that no cgroup
+   of the guest is charged for, as the first copy.
+8. DynamoRIO, Pin and other tools with a dynamic loader that translate a program
+   see the jumps. They were not run.
+
+## Premise
+
+Shown for 3: a case that maps the file, unmaps all but the first page and
+calls the site gives signal 11 for ET_DYN and the right result for ET_EXEC,
+the same on the released kernel. 1, 2 and 8 follow from the design and were
+not run. No program that does 1, 2 or 3 is known.
+
+## Approach
+
+1. A switch for one program, for example a `prctl()` before `exec`, that gives
+   its mappings the unchanged text (`VM_UMFILE` of patch `0118`).
+2. For 3: give the rest of the text its own pages when a part is unmapped.
+3. For 4: look for a way that leaves the 9 bytes as they are.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # textpatch has a case for each point
+```
+
+# T-128: uml-inproc: a mapping that only reads a program shows changed bytes
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+A private mapping of a program that had run in the guest, and a shared mapping
+of a file that is open to read only, showed the jumps of patch `0114`. A tool
+that reads through `mmap()` stored them: `git hash-object -w` of a used
+busybox made an object with other contents than the file.
+
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
+## Approach
+
+Patch `0118`: only a mapping that runs the program sees the changed bytes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, case `views`: red on `vm-20261218-b1258e1`, green with the patch.
+Cases `dontneed` and `emulator`: red on the first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0118`. The full boot check passes, and `git hash-object -w` of a used
+busybox gives the object of the file.
+
+# T-129: uml-inproc: one single step of a debugger ends the machine
+
+**Source:** the work on `PodUtils/podnet#1029`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+`PTRACE_SINGLESTEP` through a rewritten system call entered the kernel with the
+trap flag set: `Kernel panic - not syncing: a fault in the kernel at
+um_entry_start`. Each user of a guest can trace an own child, so each user
+could end the machine. A breakpoint behind a rewritten call broke the program.
+
+## Premise
+
+Measured on the released kernel and on the fixed one, on one host.
+
+## Approach
+
+Patch `0119`: a step runs the copy of the instruction and ends in the program. A
+trap flag in the kernel is dropped. A debugger reads the bytes of the file, and
+its write puts the rewritten sites of that page back for this process.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot
+```
+
+`textpatch`, cases `step` and `debugger`: red on `vm-20261218-b1258e1` (`step`
+ends the guest), green with the patch. Case `nesting`: ends the guest with the
+first form of the patch (`8763546`).
+
+## Done
+
+2026-12-24: `0119`. The full boot check passes.

@@ -3,16 +3,16 @@ Subject: [PATCH] um: inproc: program files are mapped from a copy in one host fi
 Each segment of a program is one private mapping of the host. The copies are
 counted, and the kernel gives back those that nobody maps.
 ---
- arch/um/inproc/image.c | 518 +++++++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/image.h |  63 ++++++
- 2 files changed, 581 insertions(+)
+ arch/um/inproc/image.c | 524 +++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/image.h |  75 +++++++
+ 2 files changed, 599 insertions(+)
 
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d05579767011
+index 0000000000000000000000000000000000000000..56c72c0f79bcd821a0ac9e8235968cf2f8064207
 --- /dev/null
 +++ b/arch/um/inproc/image.c
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,524 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Program images of CONFIG_UML_INPROC: a copy of each program file and library, contiguous in one host file, so that a
@@ -152,8 +152,10 @@ index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d055
 +	if (n)
 +		um_image_punch(img->base, img->nr_chunks * UM_CHUNK_SIZE, n);
 +	img->pages = 0;
++	um_stub_free(&img->stubs);
 +	while ((o = img->old)) {
 +		img->old = o->next;
++		um_stub_free(&o->stubs);
 +		n += o->pages;
 +		um_image_punch(o->base, o->len, o->pages);
 +		kfree(o);
@@ -181,7 +183,8 @@ index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d055
 +
 +			if (!o)
 +				return -ENOMEM;
-+			*o = (struct um_old_copy){ img->old, img->base, img->nr_chunks * UM_CHUNK_SIZE, img->pages };
++			*o = (struct um_old_copy){ img->old, img->base, img->nr_chunks * UM_CHUNK_SIZE, img->pages, img->stubs };
++			img->stubs.nr = 0;
 +			img->old = o;
 +			img->pages = 0;
 +		}
@@ -211,7 +214,9 @@ index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d055
 +	img->caves = NULL;
 +	img->nr_caves = 0;
 +	img->fixed = false;
-+	img->cc_chunk = 0;
++	kvfree(img->searched);
++	img->searched = NULL;
++	img->wait = 0;
 +	um_fail_free(img);
 +	return 0;
 +}
@@ -264,6 +269,7 @@ index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d055
 +	kvfree(img->filled);
 +	kvfree(img->sums);
 +	kvfree(img->caves);
++	kvfree(img->searched);
 +	kfree_rcu(img, rcu);		/* um_image_shrink() may still be on its way out of the mutex */
 +}
 +
@@ -533,10 +539,10 @@ index 0000000000000000000000000000000000000000..884e3174694b21755cae98148646d055
 +}
 diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..61575a97d440c34d6db7614dfd561debab4f0b30
+index 0000000000000000000000000000000000000000..62647136960a702382a754bc39a29f9a36332d36
 --- /dev/null
 +++ b/arch/um/inproc/image.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,75 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __UM_INPROC_IMAGE_H
 +#define __UM_INPROC_IMAGE_H
@@ -555,11 +561,19 @@ index 0000000000000000000000000000000000000000..61575a97d440c34d6db7614dfd561deb
 +	u32 e[];
 +};
 +
++/* room in the kernel for the stubs of a program with a fixed address (patch.c) */
++#define UM_IMG_BLOCKS	32
++struct um_stub_room {
++	u16 nr, used;			/* blocks, and bytes of the last one */
++	u16 block[UM_IMG_BLOCKS];
++};
++
 +/* a range of the image file with a copy that is out of date, and that some process may still have mapped */
 +struct um_old_copy {
 +	struct um_old_copy *next;
 +	u64 base, len;
 +	unsigned long pages;
++	struct um_stub_room stubs;
 +};
 +
 +struct um_image {
@@ -585,7 +599,9 @@ index 0000000000000000000000000000000000000000..61575a97d440c34d6db7614dfd561deb
 +		u32 pos, len;
 +	} *caves;
 +	int nr_caves;
-+	unsigned long cc_chunk;		/* 1 + the last part searched for padding of breakpoints */
++	unsigned long *searched;	/* the parts searched for padding of breakpoints */
++	struct um_stub_room stubs;
++	unsigned long wait;		/* jiffies: no site is rewritten before that */
 +	struct um_fail __rcu *failed;
 +};
 +
@@ -598,5 +614,7 @@ index 0000000000000000000000000000000000000000..61575a97d440c34d6db7614dfd561deb
 +int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
 +int um_image_init(void);
 +void um_fail_free(struct um_image *img);
++void um_stub_free(struct um_stub_room *room);
++void um_image_elf(struct um_image *img, struct file *file);
 +
 +#endif

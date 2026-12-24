@@ -9,7 +9,7 @@
 #
 # The checks: the file systems, the network (bess), the tuning, the vDSO
 # clocks, the memory tests that each found a fault of this kernel (inproc.c,
-# unmap2.c, tlbsmp.c), a file system that the guest writes and the host
+# unmap2.c, tlbsmp.c), the rewritten system calls (textpatch.c), a file system that the guest writes and the host
 # checks, the bench, the power-off, and stops of all its processes. UML_EXTRA adds words to the command
 # line. BOOT_TIMEOUT (default 300) is in seconds.
 # Exit codes: 0 pass, 1 fail, 64 usage.
@@ -23,12 +23,12 @@ fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 
 rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
 dir="$(realpath "$dir")"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,inproc,hostvdso,sigbus,cover,fusemap}.c
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,net,bench,umlmem,tlbsmp,unmap2,inproc,textpatch,textpatch2,hostvdso,sigbus,cover,fusemap}.c
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "forkcow 250 8" "bench 300" "badframe" "stacks" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "forkcow 250 8" "bench 300" "badframe" "stacks" "textpatch" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
