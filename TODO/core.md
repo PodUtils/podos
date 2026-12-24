@@ -7915,7 +7915,7 @@ refuses, also without `boot_requirements`.
 
 ## Premise
 
-Read in `crates/pod-release/src/manifest.rs` at v0.96.0: `Role` has no
+Read in the crate pod-release of podcrates at v0.96.0: `Role` has no
 `modules_builtin`; `Uml` has no `trust_note` and requires `seccomp_note`,
 which `uml-inproc` does not have; `Declared` has no `vm_image`; `Manifest` has
 no `ext4`.
