@@ -1,0 +1,41 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# End each TCP connection through the network of the host. `guest resume
+# --new-link` calls it: the far end of such a connection was in the host, and it
+# is gone. Without this a program that only receives waits for ever; now it
+# gets ECONNABORTED and can connect again.
+#
+# Connections stay that do not leave the machine: loopback, its own addresses,
+# and the networks of containers. Connections of a container to the outside end
+# too: each network namespace is asked. A kernel without INET_DIAG_DESTROY ends
+# nothing.
+# The output is the number of connections that ended. Exit codes: 0 done, 1 ss
+# or ip does not work.
+set -u
+
+outer=
+for l in /sys/class/net/*; do
+	# The link to the host is Ethernet, and none of the kinds that Linux makes itself.
+	read -r type <"$l/type"
+	case $(ip -d -o link show dev "${l##*/}" 2>/dev/null) in *' veth '* | *' bridge '* | *' vxlan '* | *' macvlan '* | *' ipvlan '* | *' dummy '* | *' wireguard '* | *' tun '*) continue ;; esac
+	[ "$type" != 1 ] || outer="$outer ${l##*/} "
+done
+stay='not dst 127.0.0.0/8 and not dst [::1]'
+hold() { case $1 in *:*) stay="$stay and not dst [$1]" ;; *) stay="$stay and not dst $1" ;; esac; }
+for a in $(ip -o addr show | awk '$3 ~ /^inet/ { sub("/.*", "", $4); print $4 }'); do
+	case $a in 127.* | ::1) ;; *:*) hold "$a/128" ;; *) hold "$a/32" ;; esac
+done
+while read -r net dev; do
+	case $outer in *" $dev "*) ;; *) hold "$net" ;; esac
+done <<ROUTES
+$({ ip -4 -o route show scope link; ip -6 -o route show; } | awk '$1 ~ /\// { for (i = 2; i < NF; i++) if ($i == "dev") print $1, $(i + 1) }')
+ROUTES
+all=0 seen=
+for p in /proc/[0-9]*; do
+	ns=$(readlink "$p/ns/net" 2>/dev/null) || continue
+	case $seen in *" $ns "*) continue ;; esac
+	seen="$seen $ns "
+	gone=$(nsenter --net="$p/ns/net" ss -K -H -t state connected "( $stay )") || { [ "$p" != /proc/1 ] || exit 1; continue; }
+	[ -z "$gone" ] || all=$((all + $(printf '%s\n' "$gone" | wc -l)))
+done
+echo $all

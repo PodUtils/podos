@@ -1,0 +1,84 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# `guest serve`: stay, and answer each line of the input with one line of JSON.
+#   m     the memory in bytes
+#   s     the programs that are stopped or traced
+#   j     the work of the user that a host must not stop, each with "why"
+#   d     drop the clean page cache
+#   c MS  set the clock, in ms since 1970
+#   f N   as `guest space N`
+# Only c and f start a program. The end of the input ends it.
+set -u
+no='{"ok":false}'
+
+# number TEXT: digits that the shell takes as a decimal number.
+number() {
+	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
+}
+
+# clean NAME: $clean is a name with no character that JSON escapes.
+clean() {
+	clean=$1
+	while :; do
+		case $clean in *[!A-Za-z0-9\ ._:/@+-]*) clean=${clean%%[!A-Za-z0-9 ._:/@+-]*}_${clean#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
+	done
+}
+
+# connected, timer_jobs and jobs_of_user: $list is the work of the user.
+. /usr/lib/podos/guest-jobs
+
+# serve: builtins only (but for f), so that a request takes no memory itself.
+serve() {
+	while read -r ask value; do
+		case $ask in
+		m)
+			total=0 free=0 avail=0 cached=0 shmem=0 stotal=0 sfree=0
+			while read -r key value _; do
+				case $key in
+				MemTotal:) total=$value ;;
+				MemFree:) free=$value ;;
+				MemAvailable:) avail=$value ;;
+				Buffers: | Cached:) cached=$((cached + value)) ;;
+				Shmem:) shmem=$value ;;
+				SwapTotal:) stotal=$value ;;
+				SwapFree:) sfree=$value ;;
+				esac
+			done </proc/meminfo
+			printf '{"total":%d,"free":%d,"available":%d,"cached":%d,"shmem":%d,"swapTotal":%d,"swapFree":%d}\n' \
+				$((total * 1024)) $((free * 1024)) $((avail * 1024)) $(((cached - shmem) * 1024)) $((shmem * 1024)) \
+				$((stotal * 1024)) $((sfree * 1024))
+			;;
+		s)
+			list=
+			for stat in /proc/[0-9]*/stat; do
+				# A name can hold a line feed: the state is after the last ")".
+				line='' part=''
+				while IFS= read -r part; do line="$line${line:+_}$part"; done 2>/dev/null <"$stat"
+				[ -n "$line" ] || continue
+				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
+				name=${line#*(} name=${name%)*}
+				clean "$name"
+				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$clean\"}"
+			done
+			printf '{"stopped":[%s]}\n' "$list"
+			;;
+		j)
+			jobs_of_user
+			printf '{"jobs":[%s]}\n' "$list"
+			;;
+		d)
+			if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
+			;;
+		c)
+			if number "$value" && date -s "@${value%???}.${value#"${value%???}"}" >/dev/null; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
+			;;
+		f)
+			# One answer for each line: the result, or this when there is none.
+			answer=$(/usr/lib/podos/guest space "${value:-?}")
+			printf '%s\n' "${answer:-$no}"
+			;;
+		*) echo '{"ok":false}' ;;
+		esac
+	done 2>/dev/null
+}
+serve

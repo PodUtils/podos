@@ -28,7 +28,7 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROFILES = ("agent-box", "agent-box-dev", "host")
+PROFILES = ("agent-box", "agent-box-dev", "host", "web")
 ARCHS = ("amd64", "arm64")
 FORMATS = {"ext4.zst": "ext4_zst", "erofs": "erofs", "oci.tar": "oci_archive"}
 BOOT = "root=/dev/vda rw console={c} podos.verify panic=-1"

@@ -1,0 +1,457 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# What the host asks of the guest, for a system with OpenRC and busybox: the
+# same operations, options and results as images/files/guest/usr/lib/podos/guest,
+# which is the one for systemd. The contract is in images/web/README.md.
+#
+#   guest [--limit SECONDS] [--same-network] [--mac ADDRESS] OPERATION
+#
+#   ready       wait for the end of the boot
+#   checkpoint  before a snapshot after which the machine goes on
+#   suspend     before a snapshot after which the machine stops. After a
+#               fault the machine goes on as if nobody had called this
+#   resume      after each restore, and after a suspend when the machine goes
+#               on after all (--same-network: keep the lease)
+#   stop        power off; the result comes before the end of the machine
+#   identity    after the first restore of a copy of the template
+#   maintain    the work of each day (/etc/periodic/daily), if it is due. A
+#               boot and a resume start it
+#   settings, install, remove, manual, check, try
+#               the setup of a machine: guest-settings and guest-packages
+#   template    the build of the golden snapshot, before it
+#   serve       stays, and answers each line m, s, j, d, `f FREE` or
+#               `c UNIX_MS` (the clock) with one line of JSON
+#   space FREE  programs can use FREE more bytes of the disk; none: no limit;
+#               boot: bunix.free= of the kernel command line
+#
+# A package joins with a program in /etc/podos/OPERATION.d/ (checkpoint,
+# suspend, resume, identity). A fault of one counts. The last line of the
+# output is the result; the messages of the steps are in /run/podos/guest.log.
+# Exit codes: 0 done, 1 a fault, 64 usage.
+set -u
+
+usage() {
+	echo "usage: guest [--limit SECONDS] [--same-network] [--mac ADDRESS] ready|checkpoint|suspend|resume|identity|stop|space FREE|serve|maintain|template|settings ...|install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
+	exit 64
+}
+# number TEXT: digits that the shell takes as a decimal number.
+number() {
+	case $1 in 0) ;; '' | *[!0-9]* | 0* | ????????????????*) return 1 ;; esac
+}
+# now: hundredths of a second, with no process
+now() {
+	read -r t _ </proc/uptime
+	t=$((${t%.*} * 100 + 1${t#*.} - 100))
+}
+limit=60 network=new mac='' more=''
+while :; do
+	case ${1:-} in
+	--limit)
+		limit=${2:-}
+		number "$limit" || usage
+		shift 2
+		;;
+	--mac)
+		mac=${2:-}
+		case $mac in ??:??:??:??:??:??) ;; *) usage ;; esac
+		case $mac in *[!0-9a-f:]*) usage ;; esac
+		shift 2
+		;;
+	--same-network)
+		network=same
+		shift
+		;;
+	*) break ;;
+	esac
+done
+op=${1:-}
+# The packages are for a program of their own: it follows the package tool, and
+# this one the init.
+case $op in
+settings)
+	shift
+	exec /usr/lib/podos/guest-settings "$@"
+	;;
+install | remove | manual | check | try)
+	[ -x /usr/lib/podos/guest-packages ] || usage
+	exec /usr/lib/podos/guest-packages "$@"
+	;;
+esac
+now
+begin=$t
+mkdir -p /run/podos
+log=/run/podos/guest.log
+hold=/run/podos/hold
+faults=
+
+fault() { # fault STEP CODE [EXIT]
+	faults="$faults${faults:+,}{\"step\":\"$1\",\"code\":\"$2\"${3:+,\"exit\":$3}}"
+}
+
+# step NAME COMMAND...: run a program in what is left of the time limit.
+step() {
+	name=$1
+	shift
+	now
+	left=$((limit * 100 - t + begin))
+	[ "$left" -gt 0 ] || { fault "$name" timeout; return 1; }
+	timeout -k 1 "$(((left + 99) / 100))" "$@" >>$log 2>&1
+	rc=$?
+	case $rc in
+	0) return 0 ;;
+	# busybox timeout ends with the signal that it sent.
+	124 | 137 | 143) fault "$name" timeout ;;
+	*) fault "$name" exit $rc ;;
+	esac
+	return 1
+}
+
+hooks() { # hooks OPERATION
+	for h in /etc/podos/"$1".d/*; do
+		[ ! -x "$h" ] || step "$1/$(printf %s "${h##*/}" | tr -cd 'A-Za-z0-9._-')" "$h"
+	done
+}
+
+# folders COMMAND...: run it on each folder of the PC (9p), 3 s at most for
+# each, and not after the limit. A host that does not answer must not hold up
+# a save or a stop.
+folders() {
+	while read -r _ dir type _; do
+		[ "$type" = 9p ] || continue
+		now
+		[ $((t - begin)) -lt $((limit * 100 - 300)) ] || { late=1; continue; }
+		# The dot keeps a line feed at the end of a name.
+		dir=$(printf '%b.' "$dir")
+		timeout -k 1 3 "$@" "${dir%.}" >>$log 2>&1 || late=1
+	done </proc/mounts
+}
+
+# settle: wait until the disk has done its work, but not longer than the limit.
+# After a sync ext4 discards the blocks of removed files, and a slow disk of
+# the host takes seconds for a flush. A thread of the kernel that waits for the
+# disk for 2 s refuses a snapshot.
+settle() {
+	disk=
+	while read -r d m _; do [ "$m" != /data ] || disk=/sys/class/block/${d##*/}/inflight; done </proc/mounts
+	[ -r "$disk" ] || return 0
+	calm=0
+	while now && [ $((t - begin)) -lt $((limit * 100 - 100)) ]; do
+		read -r reads writes <"$disk"
+		if [ "$reads" = 0 ] && [ "$writes" = 0 ]; then calm=$((calm + 1)); else calm=0; fi
+		[ $calm -lt 3 ] || return 0
+		sleep 0.03
+	done
+}
+
+# The disk of the machine must be written. A folder of the PC should be: "late"
+# in the result says that the host did not take all of it.
+write_out() {
+	step sync sync -f /data
+	late=''
+	folders sync -f
+	[ -z "$late" ] || more="$more,\"folders\":\"late\""
+	# The last step: what comes before it can start more work of the disk.
+	settle
+}
+
+# services: running, or degraded when OpenRC has a service that did not start or
+# that has ended.
+services() {
+	for f in /run/openrc/failed/*; do
+		if [ -e "$f" ] || [ -L "$f" ]; then echo degraded; return; fi
+	done
+	if rc-status --crashed >>$log 2>&1; then echo degraded; else echo running; fi
+}
+
+result() {
+	now
+	ok=true rc=0
+	[ -z "$faults" ] || ok=false rc=1
+	printf '{"op":"%s","ok":%s,"ms":%d,"faults":[%s]%s}\n' "$op" $ok $(((t - begin) * 10)) "$faults" "$more"
+	exit $rc
+}
+
+# space FREE|none|boot: set the reserve of ext4 that also root cannot use
+# (reserved_clusters), and set $more to the numbers of the file system. The
+# kernel can still use the reserve for its own blocks when it writes what
+# programs have in the cache, so a full disk is no error of the file system.
+space() {
+	more='' want=$1 dev=''
+	if [ "$want" = boot ]; then
+		read -r line </proc/cmdline
+		case " $line " in *" bunix.free="*) ;; *) return 0 ;; esac
+		want=${line##*bunix.free=} want=${want%% *}
+	fi
+	[ "$want" = none ] || number "$want" || return 2
+	while read -r d m t _; do
+		[ "$m" != /data ] || [ "$t" != ext4 ] || dev=${d##*/}
+	done </proc/mounts
+	knob=/sys/fs/ext4/$dev/reserved_clusters
+	[ -n "$dev" ] && [ -w "$knob" ] || return 3
+	# The value of the kernel from the mount; /run is not on the disk.
+	[ -e /run/podos/space ] || { read -r first <"$knob" && echo "$first" >/run/podos/space; }
+	read -r first </run/podos/space
+	numbers=$(stat -f -c '%S %f %b' /data) || return 4
+	size=${numbers%% *} numbers=${numbers#* }
+	free=${numbers% *} blocks=${numbers#* }
+	keep=$first
+	if [ "$want" != none ]; then
+		keep=$((free - want / size))
+		[ "$keep" -gt "$first" ] || keep=$first
+		[ "$keep" -lt "$blocks" ] || keep=$((blocks - 1))
+	fi
+	echo "$keep" >"$knob" || return 5
+	left=$(((free - keep) * size))
+	[ "$left" -ge 0 ] || left=0
+	more=",\"avail\":$left,\"used\":$(((blocks - free) * size))"
+}
+
+# clean NAME: $clean is a name with no character that JSON escapes.
+clean() {
+	clean=$1
+	while :; do
+		case $clean in *[!A-Za-z0-9\ ._:/@+-]*) clean=${clean%%[!A-Za-z0-9 ._:/@+-]*}_${clean#*[!A-Za-z0-9 ._:/@+-]} ;; *) break ;; esac
+	done
+}
+
+# connected PID: does the process hold an established TCP connection?
+connected() {
+	inodes=' '
+	for table in /proc/"$1"/net/tcp /proc/"$1"/net/tcp6; do
+		[ -r "$table" ] || continue
+		while read -r _ _ _ tcp _ _ _ _ _ inode _; do
+			[ "$tcp" != 01 ] || inodes="$inodes$inode "
+		done <"$table"
+	done
+	[ "$inodes" != ' ' ] || return 1
+	for fd in /proc/"$1"/fd/*; do
+		[ -S "$fd" ] || continue
+		while read -r key value; do
+			[ "$key" != ino: ] || case $inodes in *" $value "*) return 0 ;; esac
+		done <"/proc/$1/fdinfo/${fd##*/}"
+	done
+	return 1
+}
+
+# clock UNIX_MS: busybox sets whole seconds, so wait until the next one begins.
+clock() {
+	number "$1" && [ "$1" -gt 0 ] || return 1
+	s=$(($1 / 1000)) rest=$((1000 - $1 % 1000))
+	[ $rest = 1000 ] || { rest=$((rest + 1000)); sleep "0.${rest#1}" && s=$((s + 1)); }
+	date -s "@$s" >/dev/null
+}
+
+# of_user DIRECTORY: is this process of /proc the work of the user? Yes for a
+# program on a terminal, for one of an account of a person, and for one in a
+# cgroup of its own: a container, or a service that the image does not start
+# (OpenRC puts each service in the cgroup openrc.NAME).
+of_user() {
+	line='' part=''
+	while IFS= read -r part; do line="$line$part"; done 2>/dev/null <"$1/stat"
+	# shellcheck disable=SC2086 # state, parent, group, session, terminal
+	set -- "$1" ${line##*) }
+	[ $# -gt 6 ] || return 1
+	[ "$6" = 0 ] || return 0
+	while read -r key uid _; do
+		[ "$key" = Uid: ] || continue
+		[ "$uid" -lt 1000 ] || [ "$uid" = 65534 ] || return 0
+		break
+	done 2>/dev/null <"$1/status"
+	read -r group 2>/dev/null <"$1/cgroup" || return 1
+	group=${group#0::/} group=${group%%/*}
+	# init and the sessions of the host are in the cgroup `openrc` itself.
+	case $group in "" | openrc) return 1 ;; esac
+	case $known in *" ${group#openrc.} "*) return 1 ;; esac
+}
+
+# jobs: $list is the work of the user that a host must not freeze: programs of
+# a session, of a container, and of a service that the image does not have
+# (image-services). What a thread does is the number of its system call
+# (/proc/PID/syscall, the numbers of arm64). In doubt a program is in the list.
+jobs_of_user() {
+	list=
+	[ -n "${known:-}" ] || {
+		known=' '
+		while read -r line; do known="$known$line "; done </usr/lib/podos/image-services
+	}
+	for p in /proc/[0-9]*; do
+		of_user "$p" || continue
+		why=
+		for thread in "$p"/task/*; do
+			read -r call arg _ 2>/dev/null <"$thread/syscall" || continue
+			case $call in
+			# nanosleep, clock_nanosleep
+			101 | 115) why=${why:-timer} ;;
+			# A child, a signal, a lock: another thread or program does the work.
+			95 | 98 | 133 | 137 | 260) ;;
+			# epoll_pwait, epoll_pwait2, pselect6, ppoll, accept, accept4,
+			# recvfrom, recvmsg, recvmmsg
+			22 | 441 | 72 | 73 | 202 | 242 | 207 | 212 | 243) [ -n "$why" ] || ! connected "${p##*/}" || why=network ;;
+			# read, readv, splice (the cat of newer systems): a terminal, a pipe, or a
+			# connection
+			63 | 65 | 76) [ -n "$why" ] || [ ! -S "$p/fd/$((arg))" ] || ! connected "${p##*/}" || why=network ;;
+			*) why=running ;;
+			esac
+		done
+		[ -n "$why" ] || continue
+		read -r name 2>/dev/null <"$p/comm" || continue
+		clean "$name"
+		list="$list${list:+,}{\"pid\":${p##*/},\"name\":\"$clean\",\"why\":\"$why\"}"
+	done
+}
+
+# serve: builtins only (but for f and c), so that a request takes no memory itself.
+serve() {
+	while read -r ask value; do
+		case $ask in
+		m)
+			total=0 free=0 avail=0 cached=0 shmem=0 stotal=0 sfree=0
+			while read -r key value _; do
+				case $key in
+				MemTotal:) total=$value ;;
+				MemFree:) free=$value ;;
+				MemAvailable:) avail=$value ;;
+				Buffers: | Cached:) cached=$((cached + value)) ;;
+				Shmem:) shmem=$value ;;
+				SwapTotal:) stotal=$value ;;
+				SwapFree:) sfree=$value ;;
+				esac
+			done </proc/meminfo
+			printf '{"total":%d,"free":%d,"available":%d,"cached":%d,"shmem":%d,"swapTotal":%d,"swapFree":%d}\n' \
+				$((total * 1024)) $((free * 1024)) $((avail * 1024)) $(((cached - shmem) * 1024)) $((shmem * 1024)) \
+				$((stotal * 1024)) $((sfree * 1024))
+			;;
+		s)
+			list=
+			for stat in /proc/[0-9]*/stat; do
+				# A name can hold a line feed: the state is after the last ")".
+				line='' part=''
+				while IFS= read -r part; do line="$line${line:+_}$part"; done 2>/dev/null <"$stat"
+				[ -n "$line" ] || continue
+				case ${line##*) } in [Tt]*) ;; *) continue ;; esac
+				name=${line#*(} name=${name%)*}
+				clean "$name"
+				list="$list${list:+,}{\"pid\":${line%% *},\"name\":\"$clean\"}"
+			done
+			printf '{"stopped":[%s]}\n' "$list"
+			;;
+		j)
+			jobs_of_user
+			printf '{"jobs":[%s]}\n' "$list"
+			;;
+		d)
+			if echo 1 >/proc/sys/vm/drop_caches; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
+			;;
+		f)
+			if space "$value"; then echo "{\"ok\":true$more}"; else echo '{"ok":false}'; fi
+			;;
+		c)
+			if clock "$value"; then echo '{"ok":true}'; else echo '{"ok":false}'; fi
+			;;
+		*) echo '{"ok":false}' ;;
+		esac
+	done 2>/dev/null
+}
+
+[ "$op" != serve ] || { serve; exit 0; }
+: >$log
+case $op in
+ready)
+	step running /usr/lib/podos/guest-booted
+	state=$(services)
+	read -r release </proc/sys/kernel/osrelease
+	read -r _ kib _ </proc/meminfo
+	more=",\"state\":\"$state\",\"kernel\":\"$release\",\"cpus\":$(nproc),\"memoryMiB\":$((kib / 1024))"
+	;;
+stop)
+	late=''
+	folders umount
+	[ -z "$late" ] || more=",\"folders\":\"late\""
+	# What is left does not answer.
+	folders umount -l
+	step poweroff poweroff
+	;;
+space)
+	space "${2:-}" 2>>$log || fault space exit $?
+	;;
+checkpoint)
+	hooks checkpoint
+	write_out
+	;;
+suspend)
+	hooks suspend
+	write_out
+	if [ -n "$faults" ]; then
+		# The machine goes on: undo, with time of its own.
+		limit=$((limit + 30))
+		hooks resume
+	fi
+	;;
+resume)
+	if [ $network = new ]; then
+		# Give the lease back, and ask for a new one.
+		pid=$(cat /run/udhcpc.*.pid 2>/dev/null)
+		if [ -n "$pid" ] && kill -USR2 $pid 2>>$log; then
+			kill -USR1 $pid 2>>$log
+		else
+			step network rc-service -q networking restart
+		fi
+	fi
+	hooks resume
+	/usr/lib/podos/guest maintain </dev/null >/dev/null 2>&1 &
+	;;
+identity)
+	if [ -n "$mac" ]; then
+		step mac /usr/lib/podos/guest-identity mac "$mac" || result
+	fi
+	step identity /usr/lib/podos/guest-identity new || result
+	hooks identity
+	step syslog rc-service -q syslog restart
+	step network rc-service -q networking restart
+	# sshd makes its own keys at its start.
+	[ ! -L /etc/runlevels/default/sshd ] || step sshd rc-service -q sshd start
+	hooks resume
+	[ -z "$faults" ] || result
+	# The console is the last step: guest-login waits for the end of this file.
+	# Without a login in time it is closed again.
+	tty=$(cat /sys/class/tty/console/active)
+	step console rm -f $hold && step session /usr/lib/podos/guest-hangup up "${tty##* }" || {
+		: >$hold
+		/usr/lib/podos/guest-hangup "${tty##* }" >>$log 2>&1
+		result
+	}
+	more=",\"host\":\"$(tr -cd 'A-Za-z0-9.-' </etc/hostname)\""
+	;;
+maintain)
+	# The work of each day, if it is due: crond is off, because a write at any
+	# time makes the stored machine of the host old.
+	# The directory is the lock: one at a time.
+	if [ -z "$(find /var/lib/podos/maintained -mmin -1440 2>/dev/null)" ] && mkdir /run/podos/maintaining 2>/dev/null; then
+		mkdir -p /var/lib/podos
+		step periodic run-parts /etc/periodic/daily && : >/var/lib/podos/maintained
+		rmdir /run/podos/maintaining
+	fi
+	;;
+template)
+	# Each copy would show a service that has failed here.
+	step running /usr/lib/podos/guest-booted || result
+	[ "$(services)" = running ] || { fault running exit 1; result; }
+	rc-service -q sshd stop >>$log 2>&1
+	step hold touch $hold || result
+	# The shell of the console ends, init starts guest-login again, and that waits.
+	tty=$(cat /sys/class/tty/console/active)
+	step console /usr/lib/podos/guest-hangup "${tty##* }"
+	step network rc-service -q networking stop
+	# syslogd has the name of this machine, and writes to /var/log.
+	step syslog rc-service -q syslog stop
+	step identity /usr/lib/podos/guest-identity strip
+	find /var/log -type f -exec sh -c ': >"$1"' _ {} \;
+	rm -f /home/*/.ash_history /root/.ash_history
+	step sync sync
+	# The last steps: nothing came back.
+	step quiet test -e $hold
+	step blank /usr/lib/podos/guest-identity blank
+	;;
+*) usage ;;
+esac
+result

@@ -1,0 +1,6 @@
+// A pdiff costs more CPU than the download of the whole index.
+Acquire::PDiffs "false";
+// No translated package descriptions: one third of the index download.
+Acquire::Languages "none";
+// A slow or proxied network: try again.
+Acquire::Retries "3";

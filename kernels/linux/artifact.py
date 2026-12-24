@@ -23,7 +23,7 @@ import json
 import os
 import sys
 
-# The fixed kernel-log line of a UML kernel (patch linux-7.3.7/0005).
+# The fixed kernel-log line of a UML kernel (patch linux-7.4/0005).
 UML_MODE_LINE = "UML userspace mode: {mode}, ncpus {ncpus}"
 
 

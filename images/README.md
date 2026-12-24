@@ -8,6 +8,7 @@ arm64.
 | --- | --- | --- |
 | `agent-box` | `base`, `build`, `agent` | the untrusted box of an agent: podvm's container and VM rungs, the throwaway machines of PodUtils/podvm#716, the box of PodUtils/podinit#6 |
 | `agent-box-dev` | `base`, `build`, `agent`, `dev` | the dev profile of `agent-box` (GitHub #21): the check scripts of the PodUtils repositories run in it with no package installed at run time |
+| `web` | `base`, `web` | the system of the browser product: stock systemd on the unkernel bundle in a tab, or on another small engine ([web/README.md](web/README.md)) |
 | `host` | `base`, `build`, `host` | the trusted host image of `podinit adopt` and `replace` (PodUtils/podinit#7) |
 
 | Layer | Contents |
@@ -15,6 +16,7 @@ arm64.
 | `base` | `layers/base.list` (systemd, OpenSSH server, nftables, iptables, WireGuard tools, sudo, earlyoom, curl, git, PyYAML (`python3-yaml`), the apt lists) and `files/base/` (TCP defaults per network namespace, SSH host keys made at first boot) |
 | `build` | `layers/build.list` (build-essential, CMake, Ninja, Python, Docker with `docker-cli`, shellcheck) and Rust from the pinned tarball in `/usr/local` |
 | `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`), `/workspace`, `files/agent/` (a sudoers rule, a swapfile in `/var/lib/podos` of RAM size, at most 4 GiB and half the free space, made at the first boot of a VM and ordered before `swap.target` without a cycle with `tmp.mount`; `vm.swappiness=100` and `vm.page-cluster=0`; `/tmp` a tmpfs of at most 25% of the RAM, so put the target directory of a large build in `/workspace`; a `docker.service.d` drop-in with the two `DOCKER-USER` rules of `incusbr0`, see Incus in the guest) |
+| `web` | `layers/web.list` (resolved, the user D-Bus, some tools), `files/guest/` (the contract with the host, for each system with systemd), `files/web/`, `hooks/guest.sh` and `hooks/web.sh`: the user `user` (uid 1000) with sudo and no password, networkd, a console login, a persistent and small journal, SSH off, the package lists of the live archive |
 | `host` | podssh from its pinned release in `/usr/local/bin` |
 | `dev` | `layers/dev.list` (groff, mandoc, dash, busybox-static, cpio, clang, lld, musl-tools, openssl, tmux, qemu-utils for `qemu-img`, PyYAML), `files/dev/`, and the static programs of `pin.env` in `/usr/local` (below) |
 
@@ -103,6 +105,20 @@ of mmdebstrap fails there), set `PODOS_MMDEBSTRAP_MODE=unshare`. `.github/workfl
 native runner of each architecture and, with input `release`, publishes a
 release.
 
+### In a container
+
+`images/tools/container.sh ARCH COMMAND` runs a command as root in a
+container with the tools of the build (`images/tools/Dockerfile`, from the
+pinned snapshot):
+
+```sh
+images/tools/container.sh arm64 images/build.sh host arm64     # also on an x86_64 host
+```
+
+It needs docker (or `DOCKER=podman` as root) and Linux 6.7 or later on the
+host. `images/tools/arch-ns.py` registers qemu-user in the binfmt_misc table
+of a user namespace, so the table of the host does not change.
+
 ## Outputs
 
 | File | Format |
@@ -110,6 +126,7 @@ release.
 | `IMAGE-ARCH.oci.tar` | an OCI image layout (one gzip layer per podos layer) in a tar; `skopeo copy oci-archive:IMAGE-ARCH.oci.tar ...` or `podman load` reads it |
 | `IMAGE-ARCH.erofs` | the root as erofs (lz4hc), for the machine, uml and unkernel rungs |
 | `IMAGE-ARCH.ext4.zst` | the root as ext4 (zstd-compressed: a release asset is at most 2 GiB), for rungs without erofs and for the cross-rung check |
+| `web-arm64.kwroot.erofs` | the root of `web` for the unkernel bundle (`web/kwroot.sh`): erofs with zstd, the label `kwroot` and the files of a boot first; `web-arm64.kwroot.json` describes it for a host |
 | `IMAGE-ARCH.packages.txt` | each Debian package and its version |
 | `IMAGE-ARCH.BUILDINFO.txt` | the pins, the hashes of the inputs, the OCI manifest digest and the smoke result |
 
@@ -281,7 +298,7 @@ Seed keys of the kernel command line (`/proc/cmdline`):
 
 | Key | Value |
 | --- | --- |
-| `podos.seed=hostfs:PATH` | UML: a directory of the host, mounted with `mount -t hostfs -o ro,hostfs=PATH` |
+| `podos.seed=hostfs:PATH` | UML: a directory of the host, mounted with `mount -t hostfs -o ro,hostfs=PATH`. `PATH` is `/NAME` of a share `hostfs.NAME=DIR` of the kernel command line, or a directory below its `hostfs=DIR` |
 | `podos.seed=9p:TAG` | a 9p share (`trans=virtio`, `version=9p2000.L`, read-only) |
 | `podos.seed=virtiofs:TAG` | a virtiofs share, read-only |
 | `podos.seed=disk:LABEL` | a file system with the label `LABEL`, read-only |
@@ -315,7 +332,7 @@ mkdir -p /srv/seed && cp ~/.ssh/id_ed25519.pub /srv/seed/authorized_keys
 slirp4netns --target-type=bess /srv/net.sock &
 uml-smp-linux seccomp=on ncpus=4 mem=2G umid=box1 ubd0=box1.cow,agent-box-amd64.ext4 \
 	root=/dev/ubda rw vec0:transport=bess,dst=/srv/net.sock,src=/srv/uml.sock \
-	podos.seed=hostfs:/srv/seed podos.hostname=box1
+	hostfs.seed=/srv/seed podos.seed=hostfs:/seed podos.hostname=box1
 ```
 
 Memory. UML keeps `mem=` in a file. Keep that file on a tmpfs: on a disk

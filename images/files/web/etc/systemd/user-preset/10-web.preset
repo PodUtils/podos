@@ -1,0 +1,8 @@
+# podos web: gpg starts its agent, keyboxd and dirmngr by itself when it needs
+# them. Their sockets would cost each login eight processes.
+disable dirmngr.socket
+disable gpg-agent.socket
+disable gpg-agent-browser.socket
+disable gpg-agent-extra.socket
+disable gpg-agent-ssh.socket
+disable keyboxd.socket

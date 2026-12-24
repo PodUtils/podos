@@ -17,10 +17,10 @@ rip-relative operand as not movable.
  1 file changed, 13 insertions(+), 3 deletions(-)
 
 diff --git a/tcg/x86_64/tcg-target.c.inc b/tcg/x86_64/tcg-target.c.inc
-index f4b7ae098..6e8447ab9 100644
+index af59ef0de..2dfda0817 100644
 --- a/tcg/x86_64/tcg-target.c.inc
 +++ b/tcg/x86_64/tcg-target.c.inc
-@@ -722,7 +722,12 @@ static void tcg_out_sib_offset(TCGContext *s, int r, int rm, int index,
+@@ -725,7 +725,12 @@ static void tcg_out_sib_offset(TCGContext *s, TCGReg r, TCGReg rm, TCGReg index,
           */
          intptr_t pc = (intptr_t)s->code_ptr + 5 + ~rm;
          intptr_t disp = offset - pc;
@@ -34,7 +34,7 @@ index f4b7ae098..6e8447ab9 100644
              tcg_out8(s, (LOWREGMASK(r) << 3) | 5);
              tcg_out32(s, disp);
              return;
-@@ -1015,9 +1020,14 @@ static void tcg_out_movi_int(TCGContext *s, TCGType type,
+@@ -1020,9 +1025,14 @@ static void tcg_out_movi_int(TCGContext *s, TCGType type,
          return;
      }
  

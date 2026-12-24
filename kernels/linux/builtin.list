@@ -21,6 +21,12 @@ native-*,pvm-guest,tcg-* VIRTIO_BLK VIRTIO_NET VIRTIO_CONSOLE
 # The dummy link of the pod-lab labs (PodUtils/podvm#790).
 native-*,pvm-guest,tcg-*,uml* DUMMY
 
+# The IPv6 rules of Docker (T-097), userfaultfd and CRIU (T-083), and what
+# systemd needs of a guest.
+native-*,pvm-guest,tcg-*,uml* IP6_NF_IPTABLES IP6_NF_TARGET_REJECT NFT_REDIR
+native-*,pvm-guest,tcg-*,pvm-host USERFAULTFD CHECKPOINT_RESTORE
+native-*,pvm-guest,tcg-* INOTIFY_USER HIGH_RES_TIMERS BLK_DEV_LOOP
+
 # /proc/config.gz: pod-guest reads the config of a lone kernel file.
 native-*,pvm-guest,tcg-*,pvm-host IKCONFIG IKCONFIG_PROC
 

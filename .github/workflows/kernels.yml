@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: "Linux targets, space-separated, or all"
+        description: "Linux targets, space-separated, or all, or none"
         default: all
       unkernel:
         description: "Build the unkernel bundle"
@@ -56,6 +56,7 @@ jobs:
           # HOLD= in a target file: build it by name only, in no release.
           rel="$(cd kernels/linux/targets && grep -L '^HOLD=' -- *.env | sed 's/\.env$//')"
           [ -z "$WANT" ] || [ "$WANT" = all ] && WANT="$rel"
+          [ "$WANT" != none ] || WANT=""
           for t in $WANT; do
             echo "$all" | grep -qx "$t" || { echo "unknown target $t" >&2; exit 64; }
           done
@@ -77,7 +78,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config \
-            dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev
+            dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev strace
       - name: User namespaces for the tap check of UML
         # Ubuntu 24.04 limits user namespaces with AppArmor; the boot check
         # of a UML target makes one for a tap (kernels/README.md).
@@ -93,6 +94,10 @@ jobs:
         env:
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/discard.sh counts the calls of the host with strace.
+          DISCARD_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/hostfs.sh runs a kernel as root too.
+          HOSTFS_ROOT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-${{ matrix.target }}
@@ -142,8 +147,32 @@ jobs:
           path: ${{ runner.temp }}/lkl/out
           if-no-files-found: error
 
+  # A PVM guest under a PVM host, both of this run (boot/pvm-nested.sh).
+  pvm-nested:
+    needs: [plan, linux]
+    if: contains(fromJSON(needs.plan.outputs.targets), 'pvm-host') && contains(fromJSON(needs.plan.outputs.targets), 'pvm-guest')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: kernel-pvm-*
+          path: dl
+      - name: Boot the guest under the host
+        run: |
+          set -eu
+          sudo chmod 666 /dev/kvm
+          w="$RUNNER_TEMP/pvm"
+          mkdir -p "$w"
+          dpkg-deb -x dl/kernel-pvm-host/linux-image-*.deb "$w/root"
+          mods="$w/root"; [ -d "$mods/lib/modules" ] || mods="$w/root/usr"
+          bash -c 'work="$1"; . kernels/lib.sh; ensure_zig "$1/tools"' _ "$w"
+          grep -m1 'model name' /proc/cpuinfo
+          kernels/linux/boot/pvm-nested.sh dl/kernel-pvm-host/bzImage "$mods" dl/kernel-pvm-guest/bzImage "$w" "$w/tools/zig/zig"
+
   release:
-    needs: [linux, unkernel, lkl]
+    needs: [linux, unkernel, lkl, pvm-nested]
     if: always() && inputs.release && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:

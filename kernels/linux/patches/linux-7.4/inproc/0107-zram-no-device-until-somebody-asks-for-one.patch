@@ -1,0 +1,20 @@
+Subject: [PATCH] zram: no device until somebody asks for one
+
+The driver is built in. A machine shows no zram0 that nobody has made.
+---
+ drivers/block/zram/zram_drv.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index ab064c84b0922bdd59d42a93253d28981e9d9c91..b65b03ec3dfaa3fc868062312f6cd1e6ad49fbc9 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -48,7 +48,7 @@ static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
+ #define ZRAM_MAX_ALGO_NAME_SZ	128
+ 
+ /* Module params (documentation at end) */
+-static unsigned int num_devices = 1;
++static unsigned int num_devices;
+ /*
+  * Pages that compress to sizes equals or greater than this are stored
+  * uncompressed in memory.

@@ -1,0 +1,5 @@
+# The disks of this machine by role, on each engine: their letters and their
+# order can change. The labels are in the descriptor of the image.
+SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="kwroot", SYMLINK+="disk/by-role/base"
+SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="kwdata", SYMLINK+="disk/by-role/changes"
+SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="webpkgs", SYMLINK+="disk/by-role/packages"

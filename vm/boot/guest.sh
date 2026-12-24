@@ -5,7 +5,7 @@ set -u
 fail=0
 ok() { echo "vm check: pass: $*"; }
 bad() { echo "vm check: FAIL: $*"; fail=1; }
-# VM_SKIP: checks that the kernel of the test is known to fail (kernel.env).
+# VM_SKIP: checks that the kernel of the test is known to fail.
 t() { local n=$1; shift; case ",${VM_SKIP:-}," in *",$n,"*) echo "vm check: SKIP: $n"; return ;; esac; if out=$("$@" 2>&1); then ok "$n"; else bad "$n: $(tail -n 3 <<<"$out" | tr '\n' '|' | cut -c1-300)"; fi; }
 
 timeout 120 systemctl is-system-running --wait >/dev/null
@@ -19,6 +19,15 @@ t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -
 t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -qx "DefaultOOMScoreAdjust=0"'
 # mount(8) starts /usr/sbin/mount.hostfs: with a kernel that has hostfs, the kernel mounts.
 t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs -o ro,/seed none /mnt/seed && findmnt -no FSTYPE,OPTIONS /mnt/seed | grep -E "^hostfs +ro" && test "$(cat /mnt/seed/hostname)" = "$(hostname)" && ! touch /mnt/seed/rw/no 2>/dev/null && test ! -e /run/hostfs && umount /mnt/seed'
+# The disk, the kernel, passt and the SSH key of the host lie beside the seed.
+t "hostfs: the seed, and nothing else of the host" sh -c 'mkdir -p /mnt/no && ! mount -t hostfs -o / none /mnt/no 2>/dev/null && ! mount -t hostfs -o /seed/.. none /mnt/no 2>/dev/null && ! mount -t hostfs -o /disk none /mnt/no 2>/dev/null && ! mountpoint -q /mnt/no'
+t "no way to the memory of the kernel" sh -c 'rm -f /tmp/mem && mknod /tmp/mem c 1 1 && ! head -c 1 /tmp/mem >/dev/null 2>&1 && ! test -e /proc/kcore; r=$?; rm -f /tmp/mem; exit $r'
+t "vm-seed keys: a key that the host adds now" sh -c "echo '# no key' | /usr/lib/podos/vm-seed keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys"
+t "podos-vm-tailnet starts" systemctl start podos-vm-tailnet
+t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE /)") && b=$(dumpe2fs -h "$(findmnt -nro SOURCE /)" 2>/dev/null | sed -n "s/^Block count: *//p") && test "$((b * 4096))" = "$d" && test "$d" -gt 9000000000'
+t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -qx 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
+t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep -q "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep -q "via fe80::1 dev eth0"'
+t "sysctl: the image, then the command line" sh -c 'test "$(sysctl -n vm.dirty_bytes vm.dirty_background_bytes | paste -sd,)" = 209715200,41943040'
 t "no variable of the host" sh -c '! tr "\0" "\n" </proc/1/environ | grep TUNABLES'
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
 t "root mounted with discard" sh -c 'findmnt -no OPTIONS / | grep discard'
@@ -37,6 +46,11 @@ fi
 d=$(mktemp -d) && mkdir "$d/bin" && cp /usr/bin/busybox "$d/bin/" && for a in sh ls cat nc; do ln -s busybox "$d/bin/$a"; done
 t "docker: import" sh -c "tar -C $d -c . | docker import - local/busybox"
 t "docker: run" sh -c 'docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
+t "docker: forwarding is on, and FORWARD stays open" sh -c 'test "$(sysctl -n net.ipv4.ip_forward)" = 1 && iptables -S FORWARD | grep -x -- "-P FORWARD ACCEPT"'
+t "docker: a build, and its steps have the score -10" sh -c 'cd "$(mktemp -d)" && printf "FROM local/busybox\nRUN [\"/bin/busybox\", \"grep\", \"-qx\", \"--\", \"-10\", \"/proc/self/oom_score_adj\"]\n" >Dockerfile && docker build -q .'
+# The package has 3 starts in 60 s, and then Docker stays down.
+t "docker: it starts again however often it ends" sh -c 'for i in 1 2 3 4 5; do p=$(systemctl show -p MainPID --value docker) && kill -KILL "$p" || exit 1
+	for j in $(seq 100); do n=$(systemctl show -p MainPID --value docker); test "$n" != 0 -a "$n" != "$p" && systemctl -q is-active docker && break; sleep 0.3; done; done; docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
 t "podman: run" sh -c "tar -C $d -c . | podman import -q - local/busybox && podman run --rm localhost/local/busybox /bin/sh -c 'echo in' | grep -x in"
 t "a compiler" sh -c 'cd /tmp && echo "int main(void){return 0;}" >a.c && gcc a.c -o a && ./a'
 t "python venv" python3 -m venv /tmp/venv

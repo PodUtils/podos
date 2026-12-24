@@ -1,0 +1,5 @@
+# Active after a restore of a stored machine. A unit that has work to do then:
+# WantedBy=guest-resume.target.
+[Unit]
+Description=The host restored this machine
+Conflicts=guest-suspend.target

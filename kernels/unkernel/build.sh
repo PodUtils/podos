@@ -4,15 +4,19 @@
 # with the kwemu aarch64 CPU) and the arm64 distro images, from the pinned
 # upstream commit (pin.env) plus the podos patch series (patches/).
 #
-#   kernels/unkernel/build.sh [all|toolchain|source|kernel|smoke|dist]  (default: all)
+#   kernels/unkernel/build.sh [all|toolchain|source|kernel|bundle|smoke|forms|dist]  (default: all)
 #
 # Steps:
 #   toolchain  fetch clang (LLVM release), Zig and Node (kernels/toolchain.env)
 #   source     clone upstream at UNKERNEL_COMMIT; apply patches/unkernel
 #              (git am) and add patches/linux to upstream's kernel series
 #   kernel     upstream kernel/build.sh all, with fragments/podos.config
+#   bundle     the kernels, the data disk template and the bundle only: no
+#              distro images (for work on the kernel)
 #   smoke      boot the bundle with the Debian image under Node and check the
-#              release, kwemu top-byte-ignore and the 9p lag (smoke/smoke.sh)
+#              release, kwemu top-byte-ignore and the 9p lag (smoke/smoke.sh);
+#              boot each form of the kernel (smoke/forms.sh)
+#   forms      the second part of smoke alone
 #   dist       copy the artifacts to $OUT and write SHA256SUMS
 #
 # Variables:
@@ -47,8 +51,13 @@ git_podos() {
 		-c commit.gpgsign=false "$@"
 }
 
+# The name of the branch of the series: a changed patch or pin gives a new
+# branch.
+series_id() { { echo "$UNKERNEL_COMMIT"; cat "$here"/patches/unkernel/*.patch "$here"/patches/linux/*.patch; } | sha256sum | cut -c1-12; }
+
 step_source() {
-	local p n
+	local p n ksrc="$src/vendor/src/linux-wasm-kernel" branch
+	branch="podos-$(series_id)"
 	if [ ! -d "$src/.git" ]; then
 		log "clone $UNKERNEL_REPO at $UNKERNEL_COMMIT"
 		rm -rf "$src.tmp" && mkdir -p "$src.tmp"
@@ -58,10 +67,14 @@ step_source() {
 		git -C "$src.tmp" checkout -q --detach FETCH_HEAD
 		mv "$src.tmp" "$src"
 	fi
-	if ! git -C "$src" rev-parse -q --verify podos >/dev/null; then
-		[ "$(git -C "$src" rev-parse HEAD)" = "$UNKERNEL_COMMIT" ] ||
-			die "$src is not at $UNKERNEL_COMMIT" 2
-		git_podos checkout -q -b podos
+	if [ "$(git -C "$src" symbolic-ref -q --short HEAD)" != "$branch" ]; then
+		[ -z "$(git -C "$src" status --porcelain --untracked-files=no)" ] || die "$src has local changes"
+		git -C "$src" cat-file -e "$UNKERNEL_COMMIT^{commit}" 2>/dev/null ||
+			git -C "$src" fetch -q --depth 1 origin "$UNKERNEL_COMMIT" || die "cannot fetch $UNKERNEL_COMMIT" 2
+		# The branch gets its name when all patches are on it: a run that
+		# failed in between starts again.
+		rm -rf "$src/.git/rebase-apply"
+		git_podos checkout -q -f --detach "$UNKERNEL_COMMIT" || die "$src does not have $UNKERNEL_COMMIT" 2
 		for p in "$here"/patches/unkernel/*.patch; do
 			[ -e "$p" ] || continue
 			git_podos am -q --committer-date-is-author-date "$p" || die "patch does not apply: $p"
@@ -77,6 +90,14 @@ step_source() {
 		done
 		git_podos add kernel/patches/linux
 		git_podos commit -q -m "podos: add the podos Linux patches to the series" || true
+		# A kernel tree of an older series: kernel/build.sh applies the
+		# series again when its branch is absent.
+		if [ -e "$ksrc/.git" ]; then
+			git -C "$ksrc" checkout -q -f --detach
+			git -C "$ksrc" clean -fdq arch/wasm/configs
+			git -C "$ksrc" branch -D kw-arm64-user >/dev/null 2>&1 || true
+		fi
+		git_podos checkout -q -B "$branch"
 	fi
 	log "source: $(git -C "$src" rev-parse --short HEAD) on $UNKERNEL_COMMIT"
 }
@@ -85,9 +106,31 @@ step_kernel() {
 	use_toolchain
 	cd "$src"
 	./setup.sh --check
-	export KW_EXTRA_FRAGS="$here/fragments/podos.config" KW_RELEASE=1 KW_SMP=1
+	export KW_EXTRA_FRAGS="$here/fragments/podos.config" KW_RELEASE=1
 	log "kernel/build.sh all (JOBS=$JOBS)"
-	kernel/build.sh all
+	KW_SMP=1 kernel/build.sh all
+	bundle64
+}
+
+step_bundle() {
+	use_toolchain
+	cd "$src"
+	./setup.sh --check
+	export KW_EXTRA_FRAGS="$here/fragments/podos.config" KW_RELEASE=1
+	log "kernel/build.sh kernel smp datadisk base (JOBS=$JOBS)"
+	kernel/build.sh kernel
+	kernel/build.sh smp
+	kernel/build.sh datadisk
+	KW_SMP=1 kernel/build.sh base
+	bundle64
+}
+
+# The bundle with a 64-bit memory, for a guest of more than 4 GiB. The bundle
+# of upstream has the 32-bit kernels, which are smaller and faster.
+bundle64() {
+	local b="$src/vendor/build"
+	node "$src/kernel/tools/bundle.mjs" "$b/kernel/vmlinux" "$b/initramfs/base.cpio" -o "$b/bundle/unkernel64.wasm" \
+		--datadisk "$b/disk/kwdata.kwsparse.gz" --smp "$b/kernel-smp/vmlinux"
 }
 
 step_smoke() {
@@ -95,12 +138,19 @@ step_smoke() {
 	local b="$src/vendor/build"
 	"$here/smoke/smoke.sh" "$src" "$b/bundle/unkernel.wasm" "$b/distro/debian.erofs" \
 		"$tools/zig/zig" "$work" | tee "$work/smoke.txt"
+	step_forms | tee -a "$work/smoke.txt"
+}
+
+step_forms() {
+	use_toolchain
+	[ -f "$src/vendor/build/bundle/unkernel64.wasm" ] || bundle64 >&2
+	"$here/smoke/forms.sh" "$src" "$src/vendor/build/bundle"
 }
 
 step_dist() {
 	local b="$src/vendor/build" f
 	rm -rf "$out" && mkdir -p "$out"
-	cp "$b/bundle/unkernel.wasm" "$out/"
+	cp "$b/bundle/unkernel.wasm" "$b/bundle/unkernel64.wasm" "$out/"
 	for f in "$b"/distro/*.erofs "$b"/distro/*.id "$b"/distro/distros.json; do
 		[ -e "$f" ] && cp "$f" "$out/"
 	done
@@ -117,6 +167,7 @@ step_dist() {
 		zig version
 		node --version
 	} >"$out/BUILDINFO.txt" 2>/dev/null
+	python3 -I "$here/artifact.py" "$out"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 	log "artifacts in $out"
 	cat "$out/SHA256SUMS"
@@ -127,7 +178,9 @@ all) step_toolchain; step_source; step_kernel; step_smoke; step_dist ;;
 toolchain) step_toolchain ;;
 source) step_source ;;
 kernel) step_kernel ;;
+bundle) step_bundle ;;
 smoke) step_smoke ;;
+forms) step_forms ;;
 dist) use_toolchain; step_dist ;;
-*) echo "usage: $0 [all|toolchain|source|kernel|smoke|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|toolchain|source|kernel|bundle|smoke|forms|dist]" >&2; exit 64 ;;
 esac

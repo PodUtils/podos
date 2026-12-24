@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Wait until OpenRC has reached the runlevel `default` (guest-default).
+until [ -e /run/podos/booted-default ]; do sleep 0.1; done

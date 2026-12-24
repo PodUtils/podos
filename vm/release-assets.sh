@@ -5,6 +5,8 @@
 #
 #   vm/release-assets.sh IN OUT
 #
+# IMAGE_RUN (environment): the run of vm.yml that made the image, when it was
+# not this one. The notes name it.
 # Exit codes: 0 done, 1 an input is missing or two copies differ, 64 usage.
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 IN OUT" >&2; exit 64; }
@@ -19,7 +21,10 @@ for f in "$in"/vm-*/*; do
 	if [ -e "$out/$b" ]; then cmp -s "$f" "$out/$b" || { echo "vm assets: $b differs between two builds" >&2; exit 1; }; fi
 	cp "$f" "$out/$b"
 done
-for b in passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json; do
+# The names are a contract: launchers pin a tag, these names and the sums.
+names="passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json"
+[ ! -f "$out/uml-inproc-linux" ] || names="$names uml-inproc-modules.builtin uml-inproc-modules.builtin.modinfo"
+for b in $names; do
 	[ -s "$out/$b" ] || { echo "vm assets: no $b in $in" >&2; exit 1; }
 done
 (cd "$out" && rm -f SHA256SUMS && for f in *; do case $f in RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac; done >../vm-sums && mv ../vm-sums SHA256SUMS)
@@ -36,12 +41,13 @@ done
 		echo "  Known: while the host is short of memory and a program of the guest reads /proc/meminfo some 50 times in a second, the kernel can end another program than the one that takes the memory."
 		echo "  Start it with \`GLIBC_TUNABLES=glibc.pthread.rseq=0\` in its environment (vm/README.md, Use)."
 		echo
-		echo "The three parts booted together in this run. The image and passt also booted with the uml-smp kernel of vm/boot/kernel.env."
+		echo "The three parts booted together in this run. The image and passt also booted with uml-smp of the same commit."
 	else
 		echo "\`vm-state\` saves a *running* machine only with a kernel that has \`ubd.dirty=\` (patch 0049). No release has one yet. With another kernel, save after the machine has powered off."
 		echo
-		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
+		echo "The image and passt booted together in this run, with uml-smp of the same commit."
 	fi
+	[ -z "${IMAGE_RUN:-}" ] || printf '\nThe image comes from run %s of vm.yml: `vm/image/` is the same there and here.\n' "$IMAGE_RUN"
 	echo
 	echo '```text'
 	cat "$out/SHA256SUMS"
