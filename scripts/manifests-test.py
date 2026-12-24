@@ -116,7 +116,9 @@ def image_dir(d, image, arch, alg_sb, rungs, mounts=()):
     put(d, f"{iid}.erofs", alg_sb + b"rest")
     put(d, f"{iid}.ext4.zst", b"ext4 " + iid.encode())
     put(d, f"{iid}.packages.txt", b"bash 5.2\n")
-    put(d, f"{iid}.BUILDINFO.txt", f"image {iid}\nOCI manifest {dg}\n".encode())
+    put(d, f"{iid}.BUILDINFO.txt", (
+        f"image {iid}: Debian trixie at snapshot TEST, SOURCE_DATE_EPOCH 1796083200\n"
+        f"OCI manifest {dg}\next4 (decompressed) sha256 {sha(b'raw')}, 4096 bytes; zstd test\n").encode())
     for r in rungs:
         put(d, f"{iid}-{r}.json", b'{"rung":"%s"}\n' % r.encode())
     for k in mounts:
@@ -167,6 +169,7 @@ def test_image_and_sets():
         case("image rungs", man["rungs"], ["container", "tcg", "uml", "erofs-uml", "erofs-uml-smp", "erofs-uml-smp-bbr3"])
         case("image oci", man["oci"], {"manifest_digest": "sha256:" + sha(b"agent-box-amd64"),
                                        "reference": "ghcr.io/podutils/podos/agent-box:debian13-amd64"})
+        case("image ext4", man["ext4"], {"sha256": sha(b"raw"), "size": 4096, "mtime": 1796083200, "label": "podos", "unpack": "zstd -d"})
         case("image roles", [f["role"] for f in man["files"]][:5],
              ["oci_archive", "erofs", "ext4_zst", "packages", "buildinfo"])
         case("host trust", json.load(open(os.path.join(d, "host-amd64-artifact.json")))["trust"], "trusted_host")
