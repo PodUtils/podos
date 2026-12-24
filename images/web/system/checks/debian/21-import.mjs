@@ -31,6 +31,23 @@ print(json.dumps(rows))
 P`));
 			t.ok(`${how}: each volume has the size and the SHA-256 of the result, and its label`, r.ok && JSON.stringify(got.map((x) => x.slice(0, 2))) === JSON.stringify(r.layers.map((x) => [x.bytes, x.sha256])) && got.map((x) => x[2]).join() === "kwroot,kwlayer-01,kwlayer-99", JSON.stringify(got));
 		}
+		// The top volume makes a machine of it: a guest program that needs no
+		// systemd, and an init with one console and no program that is not there.
+		const top = JSON.parse(await m.must(`python3 -I - <<'P'
+import json, subprocess, tarfile
+with open("/root/out", "rb") as f:
+    while line := f.readline():
+        data = f.read(int(line))
+open("/root/top.erofs", "wb").write(data)
+subprocess.run("mkdir -p /run/top && mount -o ro,loop /root/top.erofs /run/top", shell=True, check=True)
+old = [l for l in tarfile.open("/root/alpine.tar.gz").extractfile("./etc/inittab").read().decode().splitlines() if l and l[0] != "#"]
+new = [l for l in open("/run/top/etc/inittab").read().splitlines() if l and l[0] != "#"]
+print(json.dumps(dict(old=old, new=new, guest=open("/run/top/usr/lib/podos/guest").readline().strip())))
+P`));
+		t.ok("a system without systemd gets the plain guest program", /busybox sh$/.test(top.guest), top.guest);
+		const run = await m.sh("mkdir -p /run/kw-lower/bin; [ -x /run/kw-lower/bin/busybox ] && for o in ready checkpoint resume; do /run/top/usr/lib/podos/guest $o || exit 1; done; echo j | /run/top/usr/lib/podos/guest serve; umount /run/top");
+		t.ok("its operations answer in the words of the contract", run.ok && run.out.split("\n").filter((l) => JSON.parse(l).ok).length === 3 && Array.isArray(JSON.parse(run.out.split("\n").at(-1)).jobs), run.out + run.err);
+		t.ok("its init starts no login on a terminal that is not there", top.old.some((l) => /getty/.test(l)) && !top.new.some((l) => /getty/.test(l)), JSON.stringify(top));
 		await m.must("cd /root && head -c 2000000 alpine.tar.gz >cut.tar.gz && head -c 100000 /dev/urandom >noise && mkdir -p x86/bin && cp /bin/true x86/bin/sh && printf '\\076' | dd of=x86/bin/sh bs=1 seek=18 conv=notrunc status=none && tar -C x86 -cf x86.tar .");
 		for (const [file, code] of [["cut.tar.gz", "archive"], ["noise", "archive"], ["x86.tar", "architecture"], ["none", "source"]]) {
 			const r = await make(`/root/${file}`);

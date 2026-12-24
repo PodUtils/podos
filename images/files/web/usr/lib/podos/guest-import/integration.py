@@ -77,6 +77,16 @@ def unit(tar, name, text):
     add(tar,base+"multi-user.target.wants/"+name,kind=b"2",target="../"+name)
 
 
+def starts(tree, line):
+    # A line of /etc/inittab for a login, or for a program that the image does
+    # not have: a base image names /sbin/openrc and comes without it.
+    fields = line.split(b":",3)
+    if line.lstrip().startswith(b"#") or len(fields) != 4:
+        return True
+    words = fields[3].strip().lstrip(b"-").split()
+    return b"getty" not in line and not (words and words[0].startswith(b"/") and tree.lookup(words[0][1:]) is None)
+
+
 def integration(tree, path, info, identity):
     with tarfile.open(path, "w") as tar:
         for directory in ("dev","proc","sys","run","tmp","data"):
@@ -84,20 +94,21 @@ def integration(tree, path, info, identity):
         add(tar, "usr/lib/kw-distro", info["id"].encode()+b"\n")
         login = accounts(tree,tar)
         prefix = HERE.parent
-        for helper in sorted(prefix.glob("guest*")):
+        systemd = next((p for p in (b"usr/lib/systemd/systemd", b"lib/systemd/systemd")
+                        if tree.lookup(p) and tree.lookup(p)[0].mode & 0o111),None)
+        # The guest program follows the init. Without systemd the plain one has its name.
+        for helper in sorted(prefix.glob("guest*")) if systemd else []:
             if helper.is_file() and not helper.is_symlink():
                 add(tar, "usr/lib/podos/"+helper.name, helper.read_bytes(), helper.stat().st_mode & 0o777)
-        for helper in sorted(HERE.glob("*.py")):
-            add(tar, "usr/lib/podos/guest-import/"+helper.name, helper.read_bytes())
+        if not systemd:
+            add(tar, "usr/lib/podos/guest", (prefix/"guest-plain").read_bytes(), 0o755)
         add(tar, "usr/lib/kw-layer/id-99", identity.encode()+b"\n")
         add(tar, "usr/lib/podos/import-login",
             (f"#!{BUSY} sh\nexport USER={login} LOGNAME={login}\n"
              f'HOME=$({BUSY} awk -F: \'$3 == 1000 {{ print $6; exit }}\' /etc/passwd)\n'
              'export HOME\ncd "$HOME" || cd /\n'
-             'echo "Welcome to your Linux. Type help for a few first steps."\n'
+             'echo "Welcome to your Linux."\n'
              f"exec {BUSY} su -s /bin/sh {login}\n").encode(),0o755)
-        systemd = next((p for p in (b"usr/lib/systemd/systemd", b"lib/systemd/systemd")
-                        if tree.lookup(p) and tree.lookup(p)[0].mode & 0o111),None)
         if systemd:
             add(tar,"usr/local/sbin/kw-init",f"#!{BUSY} sh\nexec /{systemd.decode()}\n".encode(),0o755)
             unit(tar,"guest-sessions.service","[Service]\nExecStart=/usr/bin/kwbox tty serve\nRestart=always\n")
@@ -108,6 +119,11 @@ def integration(tree, path, info, identity):
             add(tar, "etc/machine-id")
         else:
             init = tree.lookup(b"sbin/init")
+            # This machine has one console, and no virtual terminals: each login on
+            # one of them would write an error every second.
+            table = tree.read(b"etc/inittab", META)
+            if table:
+                add(tar, "etc/inittab", b"".join(l for l in table.splitlines(True) if starts(tree, l)))
             script = f"#!{BUSY} sh\n/usr/lib/kw/rc\n/usr/lib/kw/net background\n"
             if init and init[0].mode & 0o111:
                 script += "/usr/bin/kwbox tty serve &\n/usr/lib/podos/import-login </dev/hvc0 >/dev/hvc0 2>&1 &\nexec /sbin/init\n"
