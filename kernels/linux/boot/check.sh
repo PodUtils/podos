@@ -125,7 +125,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/nat.c" "$here/segbase.c" "$here/folios.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/refill.c" "$here/refill_upper.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/oddflags.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/nat.c" "$here/segbase.c" "$here/folios.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/refill.c" "$here/refill_upper.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/oddflags.c" "$here/bigrange.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 ns=()	# uml_checks sets it: a network namespace with a tap
@@ -274,6 +274,14 @@ fi
 if [ "${target%%-*}" = uml ]; then
 	uml_results
 	uml_more_boots
+fi
+# What the kernel says of a fault of its own. For the targets under QEMU this
+# is a line to read, until each of them has passed a run with it.
+. "$here/klog.sh"
+if faults="$(kernel_faults "$dir/console.log")"; then
+	echo "boot check $target: a fault in the kernel log:" >&2
+	echo "$faults" >&2
+	[ "${target%%-*}" != uml ] || exit 1
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	# Not "&&": set -e does not work in a function of such a list.

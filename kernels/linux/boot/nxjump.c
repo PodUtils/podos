@@ -5,7 +5,9 @@
 //    (SEGV_ACCERR) at that page. Linux 7.4 maps such a page without exec
 //    permission on the host, and its fault handler did not look at the
 //    exec permission: the process took the same fault for ever (patch
-//    linux-7.4/0053).
+//    linux-7.4/0053). The page is private, shared or that of a memfd.
+//    "nxjump limit": the same in a program under a memory limit, whose private
+//    memory uml-inproc has in its page tables, and the heap (inproc/0128).
 //  - "pgtables N": after N processes ended, the kernel still counts the
 //    page tables of the live ones. pgd_alloc() of UML in Linux 7.4 did not
 //    count the page that pgd_free() took off (patch linux-7.4/0052).
@@ -15,6 +17,7 @@
 //    pool holds, and this prints the "idle" line: host_maps_check of
 //    umlstubs.sh must find no start stack of the host in their stubs
 //    (patch linux-7.4/0055).
+#define _GNU_SOURCE
 #include <errno.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -22,6 +25,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -53,11 +57,9 @@ static int call(void *p)
 	return 1;
 }
 
-static int child(void)
+static int jumps(const char *kind, unsigned char *p, long pg)
 {
 	struct sigaction sa = {.sa_sigaction = handler, .sa_flags = SA_SIGINFO};
-	long pg = sysconf(_SC_PAGESIZE);
-	unsigned char *p = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	if (p == MAP_FAILED)
 		return 1;
@@ -67,8 +69,8 @@ static int child(void)
 	// The second round: the host mapping had exec permission before.
 	for (int i = 0; i < 2; i++) {
 		if (call(p) || got_code != SEGV_ACCERR || got_addr != p) {
-			printf("podos-boot: nxjump: a jump to a page without exec permission (round %d): "
-			       "code %d at %p, not SIGSEGV code %d at %p\n", i, got_code, got_addr, SEGV_ACCERR, (void *)p);
+			printf("podos-boot: nxjump: a jump to a %s page without exec permission (round %d): "
+			       "code %d at %p, not SIGSEGV code %d at %p\n", kind, i, got_code, got_addr, SEGV_ACCERR, (void *)p);
 			return 1;
 		}
 		if (mprotect(p, pg, PROT_READ | PROT_EXEC) != 0 || !call(p)) {
@@ -78,12 +80,66 @@ static int child(void)
 		if (mprotect(p, pg, PROT_READ | PROT_WRITE) != 0)
 			return 1;
 	}
-	printf("podos-boot: nxjump: a jump to a page without exec permission gives SIGSEGV\n");
 	return 0;
+}
+
+static int child(int heap)
+{
+	long pg = sysconf(_SC_PAGESIZE);
+	int rw = PROT_READ | PROT_WRITE, fd = memfd_create("nxjump", 0);
+	unsigned long top = heap ? (unsigned long)syscall(SYS_brk, 0) : 0;
+
+	if (heap && (unsigned long)syscall(SYS_brk, top + 2 * pg) != top + 2 * pg)
+		return 1;
+
+	if (jumps("private", mmap(NULL, pg, rw, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), pg) ||
+	    jumps("shared", mmap(NULL, pg, rw, MAP_SHARED | MAP_ANONYMOUS, -1, 0), pg) ||
+	    ftruncate(fd, pg) || jumps("memfd", mmap(NULL, pg, rw, MAP_SHARED, fd, 0), pg) ||
+	    (heap && jumps("heap", (unsigned char *)((top + pg - 1) & -pg), pg)))
+		return 1;
+	printf("podos-boot: nxjump%s: a jump to a page without exec permission gives SIGSEGV\n", heap ? " limit" : "");
+	return 0;
+}
+
+static int write_to(const char *path, const char *what)
+{
+	int f = open(path, O_WRONLY | O_CLOEXEC), r = f < 0 || write(f, what, strlen(what)) < 0;
+
+	if (f >= 0)
+		close(f);
+	return r;
+}
+
+// A program looks for a memory limit when it starts: so a limit, then an exec.
+static int limited(void)
+{
+	mkdir("/nxjump", 0755);
+	if (mount("cg", "/nxjump", "cgroup2", 0, NULL) || write_to("/nxjump/cgroup.subtree_control", "+memory") ||
+	    (mkdir("/nxjump/one", 0755) && errno != EEXIST) || write_to("/nxjump/one/memory.max", "64M") ||
+	    write_to("/nxjump/one/cgroup.procs", "0")) {
+		printf("podos-boot: nxjump limit: no memory limit: %s\n", strerror(errno));
+		return 1;
+	}
+	fflush(stdout);
+	execl("/proc/self/exe", "init", "-nxjump", NULL);
+	return 1;
 }
 #endif
 
-int nxjump_check(void)
+// "/init -nxjump", after an exec under a memory limit
+int nxjump_exec(void)
+{
+#if defined(__x86_64__)
+	int st = child(1);
+
+	fflush(stdout);
+	return st;
+#else
+	return 0;
+#endif
+}
+
+static int run(int limit)
 {
 #if defined(__x86_64__)
 	int st;
@@ -92,7 +148,7 @@ int nxjump_check(void)
 	fflush(stdout);
 	c = fork();
 	if (c == 0) {
-		st = child();
+		st = limit ? limited() : child(0);
 		fflush(stdout);
 		_exit(st);
 	}
@@ -103,9 +159,12 @@ int nxjump_check(void)
 		       WTERMSIG(st) == SIGALRM ? " (a fault loop)" : "");
 	return !WIFEXITED(st) || WEXITSTATUS(st);
 #else
-	return 0;
+	return limit < 0;
 #endif
 }
+
+int nxjump_check(void) { return run(0); }
+int nxlimit_check(void) { return run(1); }
 
 // nr_page_table_pages of /proc/vmstat, after the kernel added up the
 // counts of each CPU; -1 when there is none. A count below zero reads as 0

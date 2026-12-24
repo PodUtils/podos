@@ -1,0 +1,43 @@
+Subject: [PATCH] um: inproc: a guest page has exec permission only where its entry says so
+
+Linux 7.4 has _PAGE_EXEC in the page tables of UML. um_leaf_prot() mapped each
+guest page with PROT_EXEC all the same: a program could run the bytes in a
+shared mapping, a memfd or a file mapped to read and write, and under a memory
+limit in each page. A jump there gave no SIGSEGV.
+
+The heap and .bss had exec permission in the VMA too, as in each UML kernel of
+x86_64: vm-flags.h defines the flags of the stack only. Take those of native
+x86.
+
+Reproducer: the checks "nxjump" and "nxjump limit" (kernels/linux/boot/nxjump.c).
+---
+ arch/um/inproc/mm.c        | 2 +-
+ arch/x86/um/asm/vm-flags.h | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 08481fd..2ffdd67 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -272,7 +272,7 @@ static int um_leaf_prot(unsigned long v)
+ 
+ 	if (!(v & _PAGE_PRESENT) || (v & _PAGE_PROTNONE) || !(v & _PAGE_ACCESSED))
+ 		return -1;
+-	prot = PROT_READ | PROT_EXEC;
++	prot = PROT_READ | (v & _PAGE_EXEC ? PROT_EXEC : 0);
+ 	if ((v & _PAGE_RW) && (v & _PAGE_DIRTY))
+ 		prot |= PROT_WRITE;
+ 	return prot;
+diff --git a/arch/x86/um/asm/vm-flags.h b/arch/x86/um/asm/vm-flags.h
+index 622d36d..aad9a11 100644
+--- a/arch/x86/um/asm/vm-flags.h
++++ b/arch/x86/um/asm/vm-flags.h
+@@ -13,6 +13,8 @@
+ 
+ #else
+ 
++/* as native x86: no exec permission for the heap and .bss */
++#define VMA_DATA_DEFAULT_FLAGS	VMA_DATA_FLAGS_TSK_EXEC
+ #define VMA_STACK_DEFAULT_FLAGS append_vma_flags(VMA_DATA_FLAGS_EXEC, VMA_GROWSDOWN_BIT)
+ 
+ #endif

@@ -1,0 +1,128 @@
+Subject: [PATCH] um: inproc: a freed page does not move with mremap(), and no file bytes lie over a page in the swap
+
+Two windows in which the host mapping of a private range is not what the page
+tables say. Both were found by reading.
+
+- mremap() moves the host mapping of the whole range, and then unmaps the pages
+  of the guest at the new place: their entries bring them there. It took an
+  empty entry for no page of the guest. Reclaim and compaction clear an entry
+  first and unmap the page after that, with the lock of the page table only. A
+  move between the two carried the page along: the program went on with a page
+  that was free by then. An empty entry that still has the mark counts now.
+- The first fault in 256 KiB of a program file maps all of it when nothing is
+  mapped there. A page beside it that the program had written, and that is in
+  the swap, has no mapping either. The bytes of the file lay over it until the
+  sync a moment later: another thread read them, or lost a write. Now only the
+  one page is mapped when a page of the part belongs to the guest.
+---
+ arch/um/include/asm/inproc.h |  1 +
+ arch/um/inproc/image.c       | 17 +++++++++--------
+ arch/um/inproc/mm.c          | 27 +++++++++++++++++++++++----
+ 3 files changed, 33 insertions(+), 12 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 49b5451..986e7a1 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -293,6 +293,7 @@ extern u64 um_xmask;
+ 
+ /* mm.c */
+ bool um_vma_is_host(struct vm_area_struct *vma);
++bool um_has_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end);
+ bool um_touch_ptes(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long set);
+ void um_map_begin(struct mm_struct *mm, unsigned long *flags);
+ void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags);
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index 9bad31a..d4eedec 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -605,8 +605,15 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		hi = min_t(u64, hi - start, p.to - pos) + start;
+ 		lo = start - min3((u64)(start - vma->vm_start), pos & (UM_CHUNK_SIZE - 1), pos - p.from);
+ 		um_map_begin(vma->vm_mm, &flags);
+-		ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
+-			     p.base + um_vma_pos(vma, lo));
++		/*
++		 * A page of the guest beside this one can have no mapping at the host now: it is in the swap, or um_evict() took
++		 * it. The bytes of the file must not lie over it, not even until the next sync: another thread would read them,
++		 * or write to them.
++		 */
++		ret = -EEXIST;
++		if (!um_has_guest_page(vma->vm_mm, lo, hi))
++			ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
++				     p.base + um_vma_pos(vma, lo));
+ 		if (ret != (long)lo) {
+ 			lo = start;
+ 			hi = end;
+@@ -619,12 +626,6 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		if (ret < 0 && ret > -4096)
+ 			err = ret;
+ 		um_map_end(vma->vm_mm, lo, err ? lo : hi, flags);
+-		/*
+-		 * A page of the guest beside this one may have had no mapping at the host (it is in the swap, or um_evict() took
+-		 * it): the bytes of the file lie over it now. The entry says what belongs there.
+-		 */
+-		if (!err && hi - lo > PAGE_SIZE && um_touch_ptes(vma->vm_mm, lo, hi, _PAGE_NEEDSYNC))
+-			um_tlb_flush_now(vma->vm_mm);
+ 		goto out;
+ 	}
+ 
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 2ffdd67..11d7f8c 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -547,7 +547,11 @@ bool um_touch_ptes(struct mm_struct *mm, unsigned long start, unsigned long end,
+ 	return any;
+ }
+ 
+-/* Call fn for each guest page in [start, end): each page that has an entry */
++/*
++ * Call fn for each guest page in [start, end): each page that has an entry, and each whose entry is empty but still has the mark.
++ * Reclaim and compaction clear an entry first and unmap the page after that, with the lock of the page table and no other: the
++ * page may still be mapped at the host.
++ */
+ static void um_each_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end,
+ 			       void (*fn)(void *arg, unsigned long addr), void *arg)
+ {
+@@ -562,7 +566,7 @@ static void um_each_guest_page(struct mm_struct *mm, unsigned long start, unsign
+ 			continue;
+ 		pte = pte_offset_kernel(pmd, addr);
+ 		for (; addr < next; addr += PAGE_SIZE, pte++)
+-			if (!pte_none(READ_ONCE(*pte)))
++			if (READ_ONCE(pte->pte) & ~_PAGE_HOLE)
+ 				fn(arg, addr);
+ 	}
+ }
+@@ -858,8 +862,8 @@ static void um_move_fn(void *p)
+ 	um_map_begin(a->vma->vm_mm, &flags);
+ 	um_move_run(a->start, a->to, a->end - a->start);
+ 	/*
+-	 * The guest pages have moved too, ahead of their entries. One that is taken away just now is unmapped at its old
+-	 * address: none of them stays at the new one, the entries bring them there.
++	 * The guest pages have moved too, ahead of their entries. One that is taken away just now would be unmapped at its old
++	 * address only: none of them stays at the new one, the entries bring them there.
+ 	 */
+ 	if (a->vma->anon_vma)
+ 		um_each_guest_page(a->vma->vm_mm, a->start, a->end, um_unmap_moved, a);
+@@ -1062,6 +1066,21 @@ static pte_t um_read_pte(struct mm_struct *mm, unsigned long addr)
+ 	return v;
+ }
+ 
++/*
++ * Does any page in [start, end) belong to the guest: in memory, in the swap, or taken away with the unmap still to come? The
++ * caller holds map_lock, so none becomes one meanwhile.
++ */
++bool um_has_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end)
++{
++	for (; start < end; start += PAGE_SIZE) {
++		pte_t *pte = um_find_pte(mm, start);
++
++		if (pte && (READ_ONCE(pte->pte) & ~_PAGE_HOLE))
++			return true;
++	}
++	return false;
++}
++
+ static bool um_host_mapped(unsigned long page)
+ {
+ 	unsigned char vec;

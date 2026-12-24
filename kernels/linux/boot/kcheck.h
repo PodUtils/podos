@@ -21,6 +21,10 @@ int vmalloc_check(void);
 int nat_check(void);
 int segbase_check(void);
 int segbase_exec(void);
+int nxjump_check(void);
+int nxlimit_check(void);
+int nxjump_exec(void);
+int bigrange_check(void);
 // folios.c
 int folio_check(void *unused);
 #endif

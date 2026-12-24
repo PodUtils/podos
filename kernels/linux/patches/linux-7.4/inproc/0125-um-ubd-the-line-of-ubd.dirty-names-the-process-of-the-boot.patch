@@ -1,23 +1,35 @@
-Subject: [PATCH] um: ubd: the line of ubd.dirty= names the process of the boot
+Subject: [PATCH] um: ubd: the line of ubd.dirty= names the first process
 
 The line of ubd.dirty= names a host process and its memory file, where a
 program of the host finds the map of the changed parts. When the disk grows,
 the kernel writes the line again, with os_getpid(). With CONFIG_UML_INPROC that
 is the host process of the program that wrote to rescan. After its end nobody
 found the map: vm-state said "no guest runs with this map of changed parts",
-and the state of the machine could not be saved until its next start.
+and the state of the machine could not be saved until its next start. A disk
+that mconsole takes away and gives again has the same fault: a kernel worker
+runs in the process of any program.
 
-Name the process that made the map. It lives as long as the machine.
+Name the first process of the machine. It lives as long as the machine.
 
 Reproducer: kernels/linux/boot/grow.sh, which compares the lines.
 ---
- arch/um/drivers/ubd_dirty.c | 5 +++--
- 1 file changed, 3 insertions(+), 2 deletions(-)
+ arch/um/drivers/ubd_dirty.c  | 6 ++++--
+ arch/um/include/asm/inproc.h | 1 +
+ 2 files changed, 5 insertions(+), 2 deletions(-)
 
 diff --git a/arch/um/drivers/ubd_dirty.c b/arch/um/drivers/ubd_dirty.c
+index 75beb7a..b0d5595 100644
 --- a/arch/um/drivers/ubd_dirty.c
 +++ b/arch/um/drivers/ubd_dirty.c
-@@ -48,7 +48,7 @@ static struct request_queue *dirty_queue;
+@@ -32,6 +32,7 @@
+ #include <linux/module.h>
+ #include <linux/random.h>
+ #include <linux/slab.h>
++#include <asm/inproc.h>
+ #include <mem.h>
+ #include <os.h>
+ #include "ubd.h"
+@@ -48,7 +49,7 @@ static struct request_queue *dirty_queue;
  static u8 *dirty_map;
  static unsigned long dirty_len, dirty_room;
  static unsigned long long dirty_offset;
@@ -26,7 +38,7 @@ diff --git a/arch/um/drivers/ubd_dirty.c b/arch/um/drivers/ubd_dirty.c
  
  void ubd_dirty_mark(struct request *req)
  {
-@@ -85,7 +85,7 @@ static int dirty_tell(const char *map, u64 size, unsigned long len)
+@@ -85,7 +86,7 @@ static int dirty_tell(const char *map, u64 size, unsigned long len)
  	if (!line)
  		return -ENOMEM;
  	n = snprintf(line, 256, "podos-ubd-dirty 1 %d %d %llu %lu %d %llu %.16s\n",
@@ -35,11 +47,23 @@ diff --git a/arch/um/drivers/ubd_dirty.c b/arch/um/drivers/ubd_dirty.c
  	if (os_pwrite_file(dirty_file, line, n, 0) != n) {
  		pr_err("ubd.dirty: cannot write %s\n", dirty);
  		err = -EIO;
-@@ -142,6 +142,7 @@ void ubd_dirty_init(struct request_queue *q, u64 size, bool cow)
+@@ -142,6 +143,7 @@ void ubd_dirty_init(struct request_queue *q, u64 size, bool cow)
  	}
  	snprintf(nonce, sizeof(nonce), "%016llx", get_random_u64());
  	memcpy(map, nonce, NONCE_LEN);
-+	dirty_pid = os_getpid();
++	dirty_pid = um_main_pid;	/* not that of the program or worker that asks for the disk */
  	dirty_memfd = phys_mapping(__pa(map), &dirty_offset);
  	/* A new file, never one that somebody else put there, and it stays open. */
  	dirty_file = ubd_new_file(dirty);
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 547b689..49b5451 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -278,6 +278,7 @@ void um_vmalloc_flush(void);
+ bool um_vmalloc_fault(unsigned long addr);
+ void __noreturn um_exit_machine(int code);
+ void um_go_home(void);
++extern int um_main_pid;	/* the first host process, which lives as long as the machine */
+ int um_host_boot(void);
+ void um_make_home_thread(struct um_vcpu *v, void *block);
+ void um_host_stats(struct seq_file *m);

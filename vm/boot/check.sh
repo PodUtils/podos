@@ -32,6 +32,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$4" && w="$(realpath "$4")/vm-check"
 export PATH="$PATH:/usr/sbin:/sbin"
 . "$here/machine.sh"
+. "$here/../../kernels/linux/boot/klog.sh"
 machine vm-check
 words=${VM_WORDS:-}
 log "unpack $(basename "$image")"
@@ -173,6 +174,6 @@ g '[ "$(hostname)" = vm-owner ] && [ -z "${https_proxy:-}" ] && ! grep -rqs prox
 pass "the name that the owner gave stays; the proxy is gone with its file"
 stop poweroff 0
 e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
-if grep -aE 'BUG:|Kernel panic|Oops|WARNING: CPU|segfault at' "$w/console" | sed -n 1,5p | grep .; then die "a fault in the kernel log"; fi
+if kernel_faults "$w/console" || grep -aE 'Kernel panic|segfault at' "$w/console"; then die "a fault in the kernel log"; fi
 log "pass"
 rm -rf "${w:?}"
