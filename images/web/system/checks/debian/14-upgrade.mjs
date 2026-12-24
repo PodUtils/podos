@@ -43,7 +43,9 @@ export default {
 		const mid = await b.until("grep -q '^Setting up' /var/log/t14-apt", 600000);
 		await b.sh("sync /var/log/t14-apt");
 		await b.kill();
-		const c = await a.again();
+		// The user repairs it by hand here. guest-repair.service would hold the lock
+		// of apt at the same time; check 20 has that repair.
+		const c = await a.again({ append: "systemd.mask=guest-repair.timer" });
 		const state = await c.booted();
 		t.ok("after a kill in the middle of the upgrade the machine starts", mid && /^(running|degraded)$/.test(state), `${mid} ${state}`);
 		const fix = await c.sh(`${APT} dpkg --force-confold --configure -a; apt-get $opt -y -f install; apt-get $opt -y dist-upgrade`, { timeout: 1200000 });

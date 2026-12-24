@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 141 entries: 25 open, 24 partial, 0 blocked, 92 done.
+`TODO/INDEX.md` holds 151 entries: 32 open, 26 partial, 0 blocked, 93 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -146,6 +146,24 @@ each sibling issue addressed to podos, with its state.
     code meets the jumps.
 49. T-167 (P1, M1, partial): uml-inproc: mremap() that grows and moves a file
     mapping leaks pages.
+50. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
+    of CPUs.
+51. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than
+    one CPU.
+52. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot
+    guest programs.
+53. T-134 (P2, M3): The feature layers of images/systems as files of a
+    release.
+54. T-185 (P3, M2): unkernel: a program at an event stop of its tracer still
+    refuses a save.
+55. T-186 (P2, M2, partial): unkernel: a save writes the code caches of each
+    CPU.
+56. T-187 (P3, M2, partial): images: resume --new-link ends the connections
+    made since the return too.
+57. T-188 (P3, M1): unkernel: the cost of the wheel, of touch and of
+    linux/0013 is not measured.
+58. T-189 (P3, M2): unkernel: a desktop gets a key before an earlier click
+    with XInput 2.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

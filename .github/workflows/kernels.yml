@@ -120,6 +120,11 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends flex bison bc m4 cmake ninja-build cpio \
             e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config liblz4-dev \
             libzstd-dev uuid-dev zlib1g-dev zstd
+      # All downloads, first: a file that is gone stops the job in the first minutes.
+      - name: The files of the build
+        run: kernels/unkernel/build.sh fetch
+        env:
+          PODOS_WORK: ${{ runner.temp }}/unkernel
       - name: Build
         run: kernels/unkernel/build.sh all
         env:
@@ -129,6 +134,16 @@ jobs:
           name: unkernel
           path: ${{ runner.temp }}/unkernel/out
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: unkernel-downloads
+          path: ${{ runner.temp }}/unkernel/downloads.log
+          if-no-files-found: ignore
+      - name: Each file that the build took is in sources.list
+        run: kernels/unkernel/build.sh listed
+        env:
+          PODOS_WORK: ${{ runner.temp }}/unkernel
 
   lkl:
     if: inputs.lkl

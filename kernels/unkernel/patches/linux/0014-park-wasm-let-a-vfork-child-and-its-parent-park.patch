@@ -1,0 +1,364 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: let a vfork child and its parent park
+
+A child of vfork() that the user or a debugger stops before its exec (Ctrl-Z
+in a build, posix_spawn() with a slow file system) blocked each snapshot: the
+parent sleeps in kernel_clone() until the child has exec'd or exited, so it
+never came to its park point, and for that reason the child did not park
+either.
+
+The parent now parks in its wait. Its state (the completion, the child, the
+pid) moves from the stack to the heap, and the task goes on in the rest of
+kernel_clone() on a fresh stack. The child then parks as each other task does.
+
+Ability: park-vfork
+---
+ arch/wasm/include/asm/processor.h |  3 +-
+ arch/wasm/kernel/park.c           | 43 ++++++++++++--
+ arch/wasm/kernel/traps.c          |  6 +-
+ include/linux/kw_park.h           | 13 +++++
+ kernel/fork.c                     | 94 ++++++++++++++++++++++++++++++-
+ kernel/signal.c                   | 13 ++---
+ 6 files changed, 150 insertions(+), 22 deletions(-)
+
+diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
+index 7898bac..89b5fe6 100644
+--- a/arch/wasm/include/asm/processor.h
++++ b/arch/wasm/include/asm/processor.h
+@@ -51,9 +51,10 @@ struct thread_struct {
+ 	int (*fn)(void *);	/* kernel thread entry (until first run) */
+ 	void *fn_arg;
+ 	/* Parking (kernel/park.c): how the task resumes on a fresh stack. */
+-	int (*park_fn)(void *);	/* kernel thread: re-enters its loop */
++	int (*park_fn)(void *);	/* kernel thread: re-enters its loop; user task: ends its syscall */
+ 	void *park_arg;
+ 	int park_state;		/* KW_PARK_* (asm/park.h) */
++	int park_wait;		/* asleep in kw_park_wait_done() */
+ #ifdef CONFIG_SMP
+ 	/* The CPU whose host thread holds the task's wasm stack (process.c). */
+ 	int stack_cpu;
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index 33d39a6..ab04c6e 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -13,6 +13,9 @@
+  *    (-ERESTARTSYS and friends) or, for the few calls that do not restart
+  *    after a stop either (epoll_wait, sigtimedwait, socket timeouts),
+  *    returns -EINTR, as after SIGSTOP and SIGCONT.
++ *    The parent of a vfork child cannot leave its system call before the
++ *    child has exec'd or exited: it parks in its wait (kw_park_syscall())
++ *    and goes on there on a fresh stack. So the child can park too.
+  *  - A kernel thread parks at a kw_park_point() in its main loop
+  *    (linux/kw_park.h), after kwparkd wakes it. It resumes in fn(arg).
+  *
+@@ -99,11 +102,13 @@
+ 
+ #include <linux/bitmap.h>
+ #include <linux/cgroup.h>
++#include <linux/completion.h>
+ #include <linux/cpu.h>
+ #include <linux/cpuidle.h>
+ #include <linux/gfp.h>
+ #include <linux/init.h>
+ #include <linux/interrupt.h>
++#include <linux/entry-common.h>
+ #include <linux/irq-entry-common.h>
+ #include <linux/jiffies.h>
+ #include <linux/mm.h>
+@@ -121,6 +126,7 @@
+ #include <linux/sched/task.h>
+ #include <linux/seq_file.h>
+ #include <linux/slab.h>
++#include <linux/swait.h>
+ #include <linux/syscalls.h>
+ #include <linux/tick.h>
+ #include <linux/timekeeping.h>
+@@ -277,7 +283,8 @@ static void kw_park_self(int (*fn)(void *), void *arg)
+ 		 * with the barrier between kw_park_abort()'s clear and scan.
+ 		 */
+ 		smp_mb();
+-		if (!READ_ONCE(*(fn ? &kw_park_kthreads : &kw_park_users))) {
++		if (!READ_ONCE(*(current->flags & PF_KTHREAD ? &kw_park_kthreads :
++							       &kw_park_users))) {
+ 			cmpxchg(&th->park_state, KW_PARK_PARKED, KW_PARK_NONE);
+ 			return;
+ 		}
+@@ -323,6 +330,25 @@ void kw_park_kthread(int (*fn)(void *), void *arg)
+ }
+ EXPORT_SYMBOL_GPL(kw_park_kthread);
+ 
++int kw_park_wait_done(struct completion *x, unsigned int state)
++{
++	int ret;
++
++	/* kw_park_kick() wakes this sleep, which no signal but a fatal one ends. */
++	WRITE_ONCE(current->thread.park_wait, 1);
++	ret = ___swait_event(x->wait, completion_done(x) || kw_park_users_pending(),
++			     state, 0, schedule());
++	WRITE_ONCE(current->thread.park_wait, 0);
++	if (ret)
++		return ret;
++	return !completion_done(x);
++}
++
++void kw_park_syscall(int (*fn)(void *), void *arg)
++{
++	kw_park_self(fn, arg);
++}
++
+ /*
+  * __ret_from_fork() of a parked task: KW_PARK_RESUMING, or KW_PARK_PARKED
+  * for one woken after a restore before kwparkd resumed everything (a timer,
+@@ -363,8 +389,14 @@ void __noreturn kw_park_resume(struct task_struct *prev)
+ 	th->park_arg = NULL;
+ 	WRITE_ONCE(th->park_state, KW_PARK_NONE);
+ 
+-	if (fn)
++	if (fn && (current->flags & PF_KTHREAD))
+ 		kthread_exit(fn(arg));
++	if (fn) {
++		/* The rest of the system call (kw_park_syscall()), then its exit. */
++		regs->user.x[0] = fn(arg);
++		syscall_exit_to_user_mode(regs);
++		user_mode_loop(regs);
++	}
+ 
+ 	/* Signals that arrived while parked are delivered here. */
+ 	local_irq_disable();
+@@ -432,15 +464,14 @@ static void kw_unpark_all(void)
+  * a second CLD_STOPPED. The group stays SIGNAL_STOP_STOPPED meanwhile, so
+  * wait() and SIGCONT see a stopped process, and a SIGCONT that comes while
+  * it is parked clears the pending stop. A traced task stops in ptrace_stop()
+- * and still blocks the cycle; so does a vfork child, whose parent cannot
+- * park (get_signal()).
++ * and still blocks the cycle.
+  */
+ static void kw_park_unstop(struct task_struct *t)
+ {
+ 	unsigned long flags;
+ 
+ 	if (likely(!(READ_ONCE(t->jobctl) & JOBCTL_STOPPED)) ||
+-	    READ_ONCE(t->vfork_done) || !lock_task_sighand(t, &flags))
++	    !lock_task_sighand(t, &flags))
+ 		return;
+ 	if ((t->jobctl & JOBCTL_STOPPED) && !t->ptrace) {
+ 		t->jobctl &= ~JOBCTL_STOPPED;
+@@ -473,6 +504,8 @@ static int kw_park_kick(bool kthreads)
+ 		} else {
+ 			set_notify_signal(t);
+ 			kw_park_unstop(t);
++			if (READ_ONCE(t->thread.park_wait))
++				wake_up_state(t, TASK_UNINTERRUPTIBLE);
+ 		}
+ 		if (!left++)
+ 			kw_park_record(t);
+diff --git a/arch/wasm/kernel/traps.c b/arch/wasm/kernel/traps.c
+index 0d92234..b60f46a 100644
+--- a/arch/wasm/kernel/traps.c
++++ b/arch/wasm/kernel/traps.c
+@@ -255,11 +255,9 @@ void __noreturn user_mode_loop(struct pt_regs *regs)
+ 
+ 		/*
+ 		 * The exit work is done: the task's whole state is in *regs, and
+-		 * it can park here (park.c) to resume on a fresh stack. A vfork
+-		 * child parks only once it has exec'd or exited: its parent waits
+-		 * for that in wait_for_vfork_done(), where it cannot park.
++		 * it can park here (park.c) to resume on a fresh stack.
+ 		 */
+-		if (kw_park_users_pending() && !READ_ONCE(current->vfork_done))
++		if (kw_park_users_pending())
+ 			kw_park_user();
+ 
+ 		if (unlikely(__this_cpu_read(kw_slice_recut)))
+diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
+index 1134895..dc108ab 100644
+--- a/include/linux/kw_park.h
++++ b/include/linux/kw_park.h
+@@ -21,6 +21,7 @@
+ #include <linux/compiler.h>
+ #include <linux/types.h>
+ 
++struct completion;
+ struct notifier_block;
+ 
+ #ifdef CONFIG_KW_PARK
+@@ -29,6 +30,18 @@ extern int kw_park_users;
+ 
+ void kw_park_kthread(int (*fn)(void *), void *arg);
+ 
++/*
++ * A user task that waits within a system call where only a fatal signal may
++ * end the sleep (the parent of a vfork child). Returns 0 when @x is done,
++ * -ERESTARTSYS for a fatal signal, 1 when the task is asked to park: then
++ * the caller puts its state where it outlives the stack and calls
++ * kw_park_syscall(fn, arg). The task resumes on a fresh stack in fn(arg),
++ * whose return value is that of the system call. On SMP the park may be
++ * called off, as for kw_park_point(): then the call returns.
++ */
++int kw_park_wait_done(struct completion *x, unsigned int state);
++void kw_park_syscall(int (*fn)(void *), void *arg);
++
+ /*
+  * Called after a snapshot was restored into a new host instance, before
+  * any other task resumes: for drivers whose host side did not survive
+diff --git a/kernel/fork.c b/kernel/fork.c
+index ddd3dbc..0512e02 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -31,6 +31,7 @@
+ #include <linux/module.h>
+ #include <linux/vmalloc.h>
+ #include <linux/completion.h>
++#include <linux/kw_park.h>
+ #include <linux/personality.h>
+ #include <linux/mempolicy.h>
+ #include <linux/sem.h>
+@@ -1443,14 +1444,101 @@ static void complete_vfork_done(struct task_struct *tsk)
+ 	task_unlock(tsk);
+ }
+ 
++/*
++ * The wait of a parent for its vfork child, off the stack: a park cycle
++ * (linux/kw_park.h) resumes the parent on a fresh one.
++ */
++struct vfork_wait {
++	struct completion done;
++	struct task_struct *child;
++	struct pid *pid;
++};
++
++static int wait_for_vfork_done(struct task_struct *child,
++			       struct completion *vfork, struct pid *pid,
++			       struct vfork_wait *w);
++
++#ifdef CONFIG_KW_PARK
++/* The rest of the parent's kernel_clone(), after a park. */
++static int vfork_resume(void *arg)
++{
++	struct vfork_wait *w = arg;
++	struct pid *pid = w->pid;
++	pid_t nr = pid_vnr(pid);
++
++	if (!wait_for_vfork_done(w->child, &w->done, pid, w))
++		ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
++	kfree(w);
++	put_pid(pid);
++	return nr;
++}
++
++/*
++ * Park the parent. Returns when the child is done first, when there is no
++ * memory (the wait goes on, and the cycle asks again), or when the park is
++ * called off (SMP). @w is NULL while the completion is on the stack.
++ */
++static void vfork_park(struct task_struct *child, struct completion *vfork,
++		       struct pid *pid, struct vfork_wait *w)
++{
++	struct vfork_wait *new;
++
++	if (w) {
++		kw_park_syscall(vfork_resume, w);
++		return;
++	}
++	new = kmalloc(sizeof(*new), GFP_KERNEL | __GFP_NOWARN);
++	if (!new) {
++		schedule_timeout_killable(1);
++		return;
++	}
++	init_completion(&new->done);
++	new->child = child;
++	new->pid = pid;
++	/* complete_vfork_done() holds this lock until the completion is done. */
++	task_lock(child);
++	if (child->vfork_done)
++		child->vfork_done = &new->done;
++	else
++		complete(&new->done);
++	task_unlock(child);
++	if (!completion_done(&new->done))
++		kw_park_syscall(vfork_resume, new);
++	task_lock(child);
++	if (child->vfork_done)
++		child->vfork_done = vfork;
++	else if (!completion_done(vfork))
++		complete(vfork);
++	task_unlock(child);
++	kfree(new);
++}
++
++static int vfork_sleep(struct task_struct *child, struct completion *vfork,
++		       struct pid *pid, struct vfork_wait *w, unsigned int state)
++{
++	int ret;
++
++	while ((ret = kw_park_wait_done(vfork, state)) > 0)
++		vfork_park(child, vfork, pid, w);
++	return ret;
++}
++#else
++static int vfork_sleep(struct task_struct *child, struct completion *vfork,
++		       struct pid *pid, struct vfork_wait *w, unsigned int state)
++{
++	return wait_for_completion_state(vfork, state);
++}
++#endif
++
+ static int wait_for_vfork_done(struct task_struct *child,
+-				struct completion *vfork)
++			       struct completion *vfork, struct pid *pid,
++			       struct vfork_wait *w)
+ {
+ 	unsigned int state = TASK_KILLABLE|TASK_FREEZABLE;
+ 	int killed;
+ 
+ 	cgroup_enter_frozen();
+-	killed = wait_for_completion_state(vfork, state);
++	killed = vfork_sleep(child, vfork, pid, w, state);
+ 	cgroup_leave_frozen(false);
+ 
+ 	if (killed) {
+@@ -2838,7 +2926,7 @@ pid_t kernel_clone(struct kernel_clone_args *args)
+ 		ptrace_event_pid(trace, pid);
+ 
+ 	if (clone_flags & CLONE_VFORK) {
+-		if (!wait_for_vfork_done(p, &vfork))
++		if (!wait_for_vfork_done(p, &vfork, pid, NULL))
+ 			ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
+ 	}
+ 
+diff --git a/kernel/signal.c b/kernel/signal.c
+index dc6782d..8646b45 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2962,12 +2962,10 @@ relock:
+ 		 * user-mode boundary: leave with no signal and with the stop
+ 		 * still pending. The park sets TIF_SIGPENDING again, so the
+ 		 * task stops (or stops again) on its way back to user mode. A
+-		 * vfork child and a traced task stay, as in the freezer's trap
+-		 * below.
++		 * traced task stays.
+ 		 */
+ 		if (unlikely(current->jobctl & JOBCTL_STOP_PENDING) &&
+-		    kw_park_users_pending() && !current->ptrace &&
+-		    !READ_ONCE(current->vfork_done)) {
++		    kw_park_users_pending() && !current->ptrace) {
+ 			clear_thread_flag(TIF_SIGPENDING);
+ 			spin_unlock_irq(&sighand->siglock);
+ 			return false;
+@@ -2987,12 +2985,9 @@ relock:
+ 				 * A park cycle (linux/kw_park.h) waits for this
+ 				 * task at its user-mode boundary: leave with no
+ 				 * signal. The park sets TIF_SIGPENDING again, so
+-				 * the task traps again once resumed. A vfork child
+-				 * stays: it parks only after its exec or exit,
+-				 * which its parent waits for where it cannot park.
++				 * the task traps again once resumed.
+ 				 */
+-				if (kw_park_users_pending() &&
+-				    !READ_ONCE(current->vfork_done)) {
++				if (kw_park_users_pending()) {
+ 					clear_thread_flag(TIF_SIGPENDING);
+ 					spin_unlock_irq(&sighand->siglock);
+ 					return false;

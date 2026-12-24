@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: wait longer while the host has a disk
+ request
+
+A snapshot failed after 2 s when a task slept on a disk request that took
+longer: a flush of a slow drive, or of a browser that stores many blocks. Such
+a task goes on for sure when the host ends the request.
+
+kwblk counts the requests that the host has. While there is one and a task that
+has not parked sleeps in D state, a phase of the cycle waits up to 15 s in place
+of 2 s, and the next phase gets its full time. A task in D state with no disk
+request (a server on the network that does not answer) still ends the cycle
+after 2 s.
+
+Ability: park-disk
+---
+ arch/wasm/kernel/park.c | 49 ++++++++++++++++++++++++++++++++++-------
+ drivers/block/kwblk.c   | 14 ++++++++----
+ include/linux/kw_park.h | 25 +++++++++++++++++++++
+ 3 files changed, 76 insertions(+), 12 deletions(-)
+
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index 06e0213..a40b746 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -33,6 +33,10 @@
+  * counts as parked. Only a restore gives it a fresh stack, for the moment
+  * when the tracer lets it go on (kw_stop_resume()).
+  *
++ * The host can take longer than KW_PARK_TIMEOUT for a disk request (a flush
++ * of a slow drive). While it has one and a task sleeps in D state, a phase
++ * waits up to KW_PARK_DISK_TIMEOUT, and the next phase gets its full time.
++ *
+  * A task that does not park within KW_PARK_TIMEOUT (at an event stop, in a
+  * D-state sleep, a kernel thread without a park point, a FUSE request whose
+  * daemon is parked) ends the cycle: everything is resumed and the result is
+@@ -146,10 +150,15 @@
+ #include <asm/wasm.h>
+ 
+ #define KW_PARK_TIMEOUT	(2 * HZ)
++/* The most for a task that waits for a disk request which the host has. */
++#define KW_PARK_DISK_TIMEOUT	(15 * HZ)
+ 
+ int kw_park_users;
+ int kw_park_kthreads;
+ EXPORT_SYMBOL_GPL(kw_park_kthreads);
++atomic_t kw_park_disk = ATOMIC_INIT(0);
++/* A task that the last kw_park_kick() left is in a D-state sleep. */
++static bool kw_park_left_blocked;
+ int kw_park_final;
+ 
+ static struct task_struct *kw_parkd;
+@@ -529,6 +538,14 @@ static void kw_park_unstop(struct task_struct *t)
+ 	unlock_task_sighand(t, &flags);
+ }
+ 
++/* In a D-state sleep, which no wake but the one that it waits for ends. */
++static bool kw_park_blocked(struct task_struct *t)
++{
++	unsigned int state = READ_ONCE(t->__state);
++
++	return (state & TASK_UNINTERRUPTIBLE) && !(state & TASK_NOLOAD);
++}
++
+ /*
+  * Ask every task of one kind that has not parked to park: user tasks get
+  * TIF_NOTIFY_SIGNAL, kernel threads sleeping interruptibly or idle are woken
+@@ -540,6 +557,7 @@ static int kw_park_kick(bool kthreads)
+ 	struct task_struct *g, *t;
+ 	int left = 0;
+ 
++	kw_park_left_blocked = false;
+ 	rcu_read_lock();
+ 	for_each_process_thread(g, t) {
+ 		if (t == current || t->exit_state ||
+@@ -555,6 +573,8 @@ static int kw_park_kick(bool kthreads)
+ 			if (READ_ONCE(t->thread.park_wait))
+ 				wake_up_state(t, TASK_UNINTERRUPTIBLE);
+ 		}
++		if (kw_park_blocked(t))
++			kw_park_left_blocked = true;
+ 		if (!left++)
+ 			kw_park_record(t);
+ 	}
+@@ -562,13 +582,21 @@ static int kw_park_kick(bool kthreads)
+ 	return left;
+ }
+ 
+-static int kw_park_phase(int *flag, bool kthreads, unsigned long deadline)
++static int kw_park_phase(int *flag, bool kthreads, unsigned long *deadline)
+ {
++	unsigned long last = jiffies + KW_PARK_DISK_TIMEOUT;
+ 	int left;
+ 
+ 	WRITE_ONCE(*flag, 1);
+-	while ((left = kw_park_kick(kthreads)) && time_before(jiffies, deadline))
++	while ((left = kw_park_kick(kthreads)) &&
++	       (time_before(jiffies, *deadline) ||
++		(kw_park_left_blocked && atomic_read(&kw_park_disk) &&
++		 time_before(jiffies, last))))
+ 		schedule_timeout_idle(1);	/* each parking task wakes us */
++	if (!left && !time_before(jiffies, *deadline)) {
++		*deadline = jiffies + KW_PARK_TIMEOUT;
++		kw_park_t0 = ktime_get_ns();
++	}
+ 	return left;
+ }
+ 
+@@ -706,7 +734,9 @@ static unsigned long kw_park_settle_work(unsigned long deadline)
+ 			}
+ 		}
+ 		rcu_read_unlock();
+-		if (!busy || !time_before(jiffies, j + (blocked ? KW_PARK_TIMEOUT : HZ / 2)))
++		if (!busy || !time_before(jiffies, j + (!blocked ? HZ / 2 :
++				atomic_read(&kw_park_disk) ? KW_PARK_DISK_TIMEOUT :
++				KW_PARK_TIMEOUT)))
+ 			break;
+ 		schedule_timeout_idle(1);
+ 	}
+@@ -717,6 +747,7 @@ static unsigned long kw_park_settle_work(unsigned long deadline)
+ static void kw_park_cycle(void)
+ {
+ 	unsigned long deadline;
++	bool parked = false;
+ 
+ 	/* A CPU that comes up later would find no state to resume in the snapshot. */
+ 	kw_smp_bringup_sync();
+@@ -732,11 +763,13 @@ static void kw_park_cycle(void)
+ 	kw_park_nr_users = kw_park_nr_kthreads = 0;
+ 	kw_park_nr_free = 0;	/* /proc/kwpark: this cycle's snapshot's */
+ 	kw_park_wiped = 0;
+-	if (!kw_park_phase(&kw_park_users, false, deadline) &&
+-	    !kw_park_phase(&kw_park_kthreads, true,
+-			   kw_park_settle_work(kw_park_drop ?
+-					       kw_park_drop_caches(deadline) :
+-					       deadline))) {
++	if (!kw_park_phase(&kw_park_users, false, &deadline)) {
++		if (kw_park_drop)
++			deadline = kw_park_drop_caches(deadline);
++		deadline = kw_park_settle_work(deadline);
++		parked = !kw_park_phase(&kw_park_kthreads, true, &deadline);
++	}
++	if (parked) {
+ 		strscpy(kw_park_blocker, "-");
+ 		kw_park_self(kw_parkd_fn, NULL);	/* the idle loop finishes */
+ #ifdef CONFIG_SMP
+diff --git a/drivers/block/kwblk.c b/drivers/block/kwblk.c
+index 5bb645c..6078069 100644
+--- a/drivers/block/kwblk.c
++++ b/drivers/block/kwblk.c
+@@ -116,13 +116,19 @@ static int kwblk_major;
+ static unsigned int kwblk_ndevs;
+ static struct kwblk_dev *kwblk_devs[KWBLK_MAX_DEVS];
+ 
++static void kwblk_end(struct request *rq, int err)
++{
++	kw_park_disk_end();
++	blk_mq_end_request(rq, errno_to_blk_status(err));
++}
++
+ /* Hand @rq to the host, or end it if the host finished it at once. */
+ static void kwblk_submit(struct request *rq)
+ {
+ 	int ret = wasm_driver_block_submit(blk_mq_rq_to_pdu(rq));
+ 
+ 	if (ret <= 0)
+-		blk_mq_end_request(rq, errno_to_blk_status(ret));
++		kwblk_end(rq, ret);
+ 	/* else: completion arrives through WASM_IRQ_BLOCK */
+ }
+ 
+@@ -218,6 +224,7 @@ static blk_status_t kwblk_queue_rq(struct blk_mq_hw_ctx *hctx,
+ 	req->nr_segs = n;
+ 
+ 	blk_mq_start_request(rq);
++	kw_park_disk_start();
+ #ifdef CONFIG_SMP
+ 	if (smp_processor_id()) {
+ 		/* A read of a KWBLK_F_ANY_CPU disk: this CPU's host may serve it. */
+@@ -225,7 +232,7 @@ static blk_status_t kwblk_queue_rq(struct blk_mq_hw_ctx *hctx,
+ 			int ret = wasm_driver_block_submit(req);
+ 
+ 			if (ret <= 0) {
+-				blk_mq_end_request(rq, errno_to_blk_status(ret));
++				kwblk_end(rq, ret);
+ 				return BLK_STS_OK;
+ 			}
+ 			/* Only CPU 0's host completes requests later. */
+@@ -251,8 +258,7 @@ static irqreturn_t kwblk_irq(int irq, void *dev_id)
+ 	any = kwblk_submit_pending();
+ #endif
+ 	while ((req = wasm_driver_block_reap())) {
+-		blk_mq_end_request(blk_mq_rq_from_pdu(req),
+-				   errno_to_blk_status(req->status));
++		kwblk_end(blk_mq_rq_from_pdu(req), req->status);
+ 		any = true;
+ 	}
+ 	return any ? IRQ_HANDLED : IRQ_NONE;
+diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
+index 957979e..a3cc086 100644
+--- a/include/linux/kw_park.h
++++ b/include/linux/kw_park.h
+@@ -18,6 +18,7 @@
+ #ifndef _LINUX_KW_PARK_H
+ #define _LINUX_KW_PARK_H
+ 
++#include <linux/atomic.h>
+ #include <linux/compiler.h>
+ #include <linux/types.h>
+ 
+@@ -33,6 +34,22 @@ extern int kw_park_users;
+ /* A task in a stop of a tracer, after a restore (asm/park.h, kernel/signal.c). */
+ int ptrace_stop_restored(bool *permit);
+ 
++/*
++ * Disk requests that the host has and has not ended (kwblk). A task that waits
++ * for one goes on for sure, so a cycle gives it more time.
++ */
++extern atomic_t kw_park_disk;
++
++static inline void kw_park_disk_start(void)
++{
++	atomic_inc(&kw_park_disk);
++}
++
++static inline void kw_park_disk_end(void)
++{
++	atomic_dec(&kw_park_disk);
++}
++
+ void kw_park_kthread(int (*fn)(void *), void *arg);
+ 
+ /*
+@@ -91,6 +108,14 @@ static inline void kw_park_point(int (*fn)(void *), void *arg)
+ 		kw_park_kthread(fn, arg);
+ }
+ #else
++static inline void kw_park_disk_start(void)
++{
++}
++
++static inline void kw_park_disk_end(void)
++{
++}
++
+ static inline bool kw_park_pending(void)
+ {
+ 	return false;

@@ -32,6 +32,8 @@ export default {
 		await m.kill();
 		const n = await Machine.start(host, { disk: "torn", packages: true });
 		await n.booted();
+		// A package tool that runs just when guest-repair.timer fires must not end the repair.
+		await n.must("cp /bin/sleep /root/dpkg && systemd-run -q /root/dpkg 15");
 		t.ok("after the next start apt is good again, and nobody did anything", await n.until("systemctl show -P Result -P ActiveState guest-repair.service | grep -q inactive && [ -z \"$(dpkg --audit)\" ] && apt-get check >/dev/null 2>&1", 180000), (await n.sh("dpkg --audit | head -5; systemctl status guest-repair.timer guest-repair.service --no-pager | tail -30")).out);
 		t.ok("no unit has failed", (await n.sh("systemctl --failed --no-legend --plain")).out === "", (await n.sh("systemctl --failed --no-legend --plain")).out);
 		await n.kill();

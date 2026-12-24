@@ -115,6 +115,15 @@ as_user() {
 	su -s /bin/sh -c 'cd && exec "$@"' -- "$user" sh env HOME="$home" XDG_RUNTIME_DIR=/run/user/@UID@ "$@"
 }
 
+# busy: a package tool works just now. What looks torn is not finished then.
+busy() {
+	for p in /proc/[0-9]*/comm; do
+		read -r tool 2>/dev/null <"$p" || continue
+		case $tool in dpkg | apt | apt-get | aptitude | pacman | apk) return 0 ;; esac
+	done
+	return 1
+}
+
 . "${0%/*}/packages-tool"
 
 case $op in
@@ -124,6 +133,14 @@ room)
 	exit
 	;;
 broken)
+	# For guest-repair.service. It waits, without a lock, until nobody installs:
+	# there is no second look before the next start.
+	n=0
+	while busy; do
+		n=$((n + 1))
+		[ $n -lt 720 ] || exit 1
+		sleep 5
+	done
 	tool_broken
 	exit
 	;;

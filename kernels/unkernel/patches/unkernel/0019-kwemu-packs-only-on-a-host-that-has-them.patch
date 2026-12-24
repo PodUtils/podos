@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kwemu: packs only on a host that has them
+
+The kernel called kw_host_pack_init() on each host. The SDK of upstream has no
+such function, so the kernel ended at its start. Ask only a host that says so
+in kw_host_jit_caps() (0018); on another one the kernel runs without packs.
+---
+ src/emu/jitcore.zig | 2 ++
+ src/emu/pack.zig    | 4 ++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 813bd4c..e08afed 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -153,6 +153,8 @@ pub const cap_v2: u32 = 256;
+ pub const cap_chain: u32 = 512;
+ /// The engine compiles both WebAssembly wide multiply instructions.
+ pub const cap_wide_mul: u32 = 1024;
++/// The host has the kw_host_pack_* functions (pack.zig).
++pub const cap_pack: u32 = 2048;
+ /// Exits that stay in compiled code (`chainOut`) cost little, so a region
+ /// grows along them only after 2^chain_grow_shift times as many exits as
+ /// along exits through `run` (each grow compiles the region again).
+diff --git a/src/emu/pack.zig b/src/emu/pack.zig
+index 0608513..2c6d0e6 100644
+--- a/src/emu/pack.zig
++++ b/src/emu/pack.zig
+@@ -178,6 +178,10 @@ pub fn init(cpu: *Cpu) void {
+     const st = state(cpu);
+     st.xfer[0].pc = 4;
+     st.cpu = @intFromPtr(cpu);
++    // An older host, or the SDK of upstream, has no kw_host_pack_* functions.
++    // Its answer to kw_host_jit_caps() (jitcore.zig, askHost) lacks the bit,
++    // and the kernel runs without packs.
++    if (cpu.priv.jit.caps & jc.cap_pack == 0) return;
+     const opexec = @import("../a64/opexec.zig");
+     var d: Desc = undefined;
+     d.abi = abi;
