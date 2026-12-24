@@ -27,7 +27,7 @@
 // Each line of the output has a state: pass; fail; limit (the kernel does
 // not have the feature, the check says why); info. A check never becomes a
 // limit because it fails: the check file names each limit.
-// Exit codes: 0 no check failed, 1 a check failed, 64 usage.
+// Exit codes: 0 no check failed, 1 a check failed or the parts do not fit, 64 usage.
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,8 +77,8 @@ if (cfg.golden) {
 	const bundle = createHash("sha256").update(readFileSync(cfg.bundle)).digest("hex");
 	const other = [["kernel", g.kernel.sha256, bundle], ["image", g.image.sha256, cfg.imageSha256], ["memory", g.memoryMiB, cfg.mem], ["CPUs", g.cpus, cfg.cpus]].filter(([, x, y]) => x !== y).map(([n]) => n);
 	if (other.length) {
-		console.log(`the golden snapshot is for another ${other.join(" and ")}: not used`);
-		cfg.golden = undefined;
+		console.error(`run.mjs: the golden snapshot is for another ${other.join(" and ")}: the parts do not fit`);
+		process.exit(1);
 	}
 }
 const lib = { node: "nodeHost", chromium: "chromiumHost" }[opt.host];
@@ -125,8 +125,9 @@ for (const c of checks) {
 }
 const count = (s) => report.checks.filter((c) => c.state === s).length;
 console.log(`\n${report.checks.length} checks: ${count("pass")} pass, ${count("limit")} with a known limit, ${count("fail")} fail`);
+if (!report.checks.length) console.error("run.mjs: no check ran: no part of the descriptor or of --parts is known");
 if (opt.json) writeFileSync(opt.json, `${JSON.stringify(report, null, 1)}\n`);
 if (ctx.shared) await ctx.shared.kill().catch(() => {});
 await host.close();
 rmSync(workdir, { recursive: true, force: true });
-process.exit(count("fail") ? 1 : 0);
+process.exit(count("fail") || !report.checks.length ? 1 : 0);

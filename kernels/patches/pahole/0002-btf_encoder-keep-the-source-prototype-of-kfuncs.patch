@@ -1,0 +1,135 @@
+From: Yonghong Song <yonghong.song@linux.dev>
+Subject: [PATCH] btf_encoder: Keep the source prototype of kfuncs
+
+Upstream dwarves commit 96614c6df0cc1a4435ef742e34b1da8b70810e9e
+(2026-11-13, after 1.32), ported to 1.32 by podos: this version has no
+inline sites, so btf_encoder__save_func() has no "loc" argument.
+
+The location checks of pahole drop a kfunc from BTF when the DWARF names
+an odd register for a parameter, although the ABI of a kfunc never
+changes. On Linux 7.4 clang splits the argument of scx_bpf_tid_to_task()
+into two halves on s390x: the first location is "R12 piece 4, R2 piece 4".
+pahole expects R2, sees R12 and skips the function. resolve_btfids then
+gives the kfunc set an ID of 0, scx_init() fails, and the kernel has no
+sched_ext. For a kfunc, keep the source prototype and skip these checks.
+
+Reproducer: kernels/linux/build.sh tcg-s390x all. Without this patch:
+"WARN: resolve_btfids: no BTF func for kfunc scx_bpf_tid_to_task", and the
+boot check fails with "no sched_ext: /sys/kernel/sched_ext is missing".
+---
+diff --git a/btf_encoder.c b/btf_encoder.c
+--- a/btf_encoder.c
++++ b/btf_encoder.c
+@@ -1338,32 +1338,40 @@ static int32_t btf_encoder__save_func(struct btf_encoder *encoder, struct functi
+ 			break;
+ 		}
+ 	}
+-	state->inconsistent_proto = ftype->inconsistent_proto;
+-	state->unexpected_reg = ftype->unexpected_reg;
+-	state->optimized_parms = ftype->optimized_parms;
+-	state->uncertain_parm_loc = ftype->uncertain_parm_loc;
+-	state->reordered_parm = ftype->reordered_parm;
+-	state->signature_changed = ftype->signature_changed;
+-	if (state->addr) {
+-		for (int i = 0; i < func->sym_cnt; i++) {
+-			if (state->addr != func->syms[i].addr)
+-				continue;
+-			if (str_contains_optimized_fn_suffix(func->syms[i].name)) {
+-				state->optimized_symbol = 1;
+-				break;
++	/*
++	 * A kfunc keeps the ABI of its C prototype, so avoid setting
++	 * state flags, otherwise the kfunc may be treated as
++	 * optimized and skipped, or lose parameters in BTF.
++	 */
++	if (!is_kfunc_state(state)) {
++		state->inconsistent_proto = ftype->inconsistent_proto;
++		state->unexpected_reg = ftype->unexpected_reg;
++		state->optimized_parms = ftype->optimized_parms;
++		state->uncertain_parm_loc = ftype->uncertain_parm_loc;
++		state->reordered_parm = ftype->reordered_parm;
++		state->signature_changed = ftype->signature_changed;
++		if (state->addr) {
++			for (int i = 0; i < func->sym_cnt; i++) {
++				if (state->addr != func->syms[i].addr)
++					continue;
++				if (str_contains_optimized_fn_suffix(func->syms[i].name)) {
++					state->optimized_symbol = 1;
++					break;
++				}
+ 			}
+ 		}
+ 	}
++
+ 	ftype__for_each_parameter(ftype, param) {
+ 		const char *name;
+ 		char *final_name = NULL;
+ 
+ 		/* No location info/optimized + reordered means optimized out. */
+-		if (ftype->reordered_parm && (!param->has_loc || param->optimized)) {
++		if (state->reordered_parm && (!param->has_loc || param->optimized)) {
+ 			state->nr_parms--;
+ 			continue;
+ 		}
+-		if (encoder->true_signature && ftype->signature_changed && param->optimized) {
++		if (encoder->true_signature && state->signature_changed && param->optimized) {
+ 			state->nr_parms--;
+ 			continue;
+ 		}
+@@ -1372,7 +1380,7 @@ static int32_t btf_encoder__save_func(struct btf_encoder *encoder, struct functi
+ 		if (!name) {
+ 			name = "";
+ 		} else if (encoder->true_signature &&
+-			   ftype->signature_changed &&
++			   state->signature_changed &&
+ 			   param->true_sig_member_name) {
+ 			/* Non-null param->true_sig_member_name indicates that the parameter
+ 			 * name is <parameter_name>__<field_name>.
+@@ -1747,17 +1755,20 @@ static int btf_encoder__add_saved_funcs(struct btf_encoder *encoder, bool skip_e
+ 		 * signature; true_signature can rewrite those signatures.
+ 		 * Also exclude functions with unexpected register use, multiple
+ 		 * inconsistent prototypes or uncertain parameter locations.
++		 * The location based checks do not apply to kfuncs.
+ 		 */
+-		if (state->unexpected_reg)
+-			skip_reason = "unexpected register usage for parameter\n";
++		if (!is_kfunc_state(state)) {
++			if (state->unexpected_reg)
++				skip_reason = "unexpected register usage for parameter\n";
++			if (state->uncertain_parm_loc)
++				skip_reason = "uncertain parameter location\n";
++			if (state->reordered_parm)
++				skip_reason = "reordered parameters\n";
++			if (btf_encoder_func_state__skip_optimized_parms(encoder, canonical_state))
++				skip_reason = "optimized parameters\n";
++		}
+ 		if (skip_encoding_inconsistent_proto && state->inconsistent_proto)
+ 			skip_reason = "inconsistet prototype\n";
+-		if (state->uncertain_parm_loc)
+-			skip_reason = "uncertain parameter location\n";
+-		if (state->reordered_parm)
+-			skip_reason = "reordered parameters\n";
+-		if (btf_encoder_func_state__skip_optimized_parms(encoder, canonical_state))
+-			skip_reason = "optimized parameters\n";
+ 		if (state->elf->ambiguous_addr)
+ 			skip_reason = "ambiguous address\n";
+ 
+@@ -2995,10 +3006,14 @@ struct btf_encoder *btf_encoder__new(struct cu *cu, const char *detached_filenam
+ 		if (!found_percpu && encoder->verbose)
+ 			printf("%s: '%s' doesn't have '%s' section\n", __func__, cu->filename, PERCPU_SECTION);
+ 
+-		if (encoder->tag_kfuncs) {
+-			if (btf_encoder__collect_kfuncs(encoder))
+-				goto out_delete;
+-		}
++		/*
++		 * Mark kfuncs before any function state is saved, so
++		 * btf_encoder__save_func() keeps their source prototypes.
++		 * Needed even without decl_tag_kfuncs, which only controls
++		 * the decl tags.
++		 */
++		if (btf_encoder__collect_kfuncs(encoder))
++			goto out_delete;
+ 
+ 		if (encoder->verbose)
+ 			printf("File %s:\n", cu->filename);

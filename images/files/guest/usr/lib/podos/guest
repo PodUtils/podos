@@ -182,15 +182,24 @@ user=$(id -nu @UID@)
 
 # step NAME COMMAND...: run a program in what is left of the time limit.
 step() {
-	name=$1
+	name=$1 again=0
 	shift
-	now
-	left=$((limit * 1000 - (now - begin)))
-	rc=124
-	if [ "$left" -gt 0 ]; then
-		timeout -k 1 "$((left / 1000)).$(printf %03d $((left % 1000)))" "$@" >>$log 2>&1
-		rc=$?
-	fi
+	while :; do
+		now
+		left=$((limit * 1000 - (now - begin)))
+		rc=124
+		if [ "$left" -gt 0 ]; then
+			timeout -k 1 "$((left / 1000)).$(printf %03d $((left % 1000)))" "$@" >>$log 2>&1
+			rc=$?
+		fi
+		# PID 1 starts itself again (daemon-reexec) at each update of systemd, and
+		# a systemctl that waits for a job loses its connection. The job goes on:
+		# ask again.
+		[ "$1:$rc" = systemctl:1 ] && [ $again -lt 3 ] &&
+			tail -n 3 $log | grep -q 'onnection \(terminated\|reset\|refused\)\|isconnected\|not connected' || break
+		again=$((again + 1))
+		sleep 1
+	done
 	case $rc in
 	0) return 0 ;;
 	124 | 137) fault="{\"step\":\"$name\",\"code\":\"timeout\"}" ;;

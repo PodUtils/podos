@@ -50,6 +50,7 @@ tool_install() {
 }
 # pacman writes its database after the files; an installation again heals a cut.
 tool_broken() { return 1; }
+tool_room() { usage; }
 tool_repair() { :; }
 tool_versions() { pacman -Q "$@" 2>/dev/null | tr ' ' '='; }
 # Not -n: what the user has edited in /etc stays, as NAME.pacsave.

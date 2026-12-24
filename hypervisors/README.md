@@ -9,12 +9,12 @@ of its host architecture; `release.yml` publishes it.
 
 | Directory | What | Entry |
 | --- | --- | --- |
-| `qemu/` | QEMU 11.1.3, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, `qemu-nbd`, `qemu-storage-daemon`, the firmware data | T-021 |
-| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002) | T-039, T-052 |
+| `qemu/` | QEMU 11.2.0, static-pie with musl: the system emulators of six guest architectures, the user-mode emulators of nine targets, `qemu-img`, `qemu-nbd`, `qemu-storage-daemon`, the firmware data | T-021 |
+| `qemu/patches/` | the patches of each QEMU build and its variants (`PKG_BASE_PATCHES`): the ls7a RTC of the LoongArch virt machine (0001), the option `host-loopback` of `-netdev user` (0002), the list of export types (0003), the variable store of the x86_64 edk2 firmware (0004), the end of a guest thread in user mode (0005) | T-039, T-052 |
 | `qemu/variants/` | `qemu-pcache` (the user-mode emulators with podvm's persistent translation cache, amd64 hosts) and `qemu-pcid` (the x86_64 system emulator with PCID under TCG, amd64 and arm64 hosts), from podvm's patches | T-022 |
 | `cloud-hypervisor/` | Cloud Hypervisor 55.0 from source, static musl: `cloud-hypervisor` and `ch-remote` | T-023 |
-| `firecracker/` | Firecracker 1.18.0 from source, static musl: `firecracker` and `jailer` | T-024 |
-| `r64m/` | r64m 0.2.0-alpha.1 from source, static musl: a user-mode emulator of x86-64 programs, for arm64 hosts | T-029 |
+| `firecracker/` | Firecracker 1.19.0 from source, static musl: `firecracker` and `jailer` | T-024 |
+| `r64m/` | r64m 0.2.0-beta.2 from source, static musl: a user-mode emulator of x86-64 programs, for arm64 hosts | T-029 |
 | `arm64emu-user/` | arm64emu-user at `90fe88c` from source, static musl: `arm64chroot`, a user-mode emulator of arm64 programs | T-030 |
 
 ## cloud-hypervisor/
@@ -42,14 +42,14 @@ Cloud Hypervisor is Apache-2.0 AND BSD-3-Clause.
 ## firecracker/
 
 As `cloud-hypervisor/`, with the Rust of the tag's `rust-toolchain.toml`
-(1.97.0). The C code of `aws-lc-sys` and `userfaultfd-sys` compiles against
+(1.100.1). The C code of `aws-lc-sys` and `userfaultfd-sys` compiles against
 the musl sysroot with the uapi headers (`ensure_musl_sysroot` of
 `kernels/lib.sh`), and bindgen loads the libclang of the pinned LLVM with
 that sysroot. The build script compiles the seccomp filters of Firecracker
 with the static `libseccomp` of the pinned Debian snapshot (a host tool, not
 in the binaries). `check.sh` boots `pvm-guest-vmlinux` with `--no-api` and a
-config file on amd64 with KVM. Assets: `firecracker-1.18.0-linux-ARCH.tar.gz`
-(`./bin/firecracker`, `./bin/jailer`), `firecracker-1.18.0.tar.xz`.
+config file on amd64 with KVM. Assets: `firecracker-1.19.0-linux-ARCH.tar.gz`
+(`./bin/firecracker`, `./bin/jailer`), `firecracker-1.19.0.tar.xz`.
 Firecracker is Apache-2.0.
 
 ## r64m/
@@ -62,7 +62,7 @@ hypervisors/r64m/check.sh DIR arm64  # on an arm64 host
 r64m (`y6ui3i/r64m`, Rust) translates x86-64 programs on arm64 hosts. It
 is a choice of the emulate and userns rungs of PodUtils/podvm in place of
 `qemu-x86_64` (PodUtils/podvm#750). `pin.env` pins the newest tag
-(`v0.2.0-alpha.1`, which holds the benchmark R093 of podvm#750) and its
+(`v0.2.0-beta.2`; r64m 0.2 has no stable release yet) and its
 commit, and the Rust of its `rust-toolchain.toml` (1.97.1). `build.sh`
 fetches the tag by git and checks the commit, runs `cargo fetch --locked`
 (`Cargo.lock` of the tag pins each crate), and builds offline for
@@ -78,8 +78,8 @@ arm64 `qemu-img` on the host. `R64M_CHECK_EMULATOR=PATH` runs r64m and the
 reference under a static `qemu-aarch64` on another host: a proof of the
 build only.
 
-Assets: `r64m-0.2.0-alpha.1-linux-arm64.tar.gz` (`./bin/r64m`,
-`./share/licenses/r64m/LICENSE`), `r64m-0.2.0-alpha.1.tar.xz` (the source
+Assets: `r64m-0.2.0-beta.2-linux-arm64.tar.gz` (`./bin/r64m`,
+`./share/licenses/r64m/LICENSE`), `r64m-0.2.0-beta.2.tar.xz` (the source
 at the tag). r64m is MIT.
 
 ## arm64emu-user/
@@ -155,7 +155,8 @@ digest) and then `check.sh` on the host. `container.sh`:
 `check.sh` checks each archive and binary (static, `--version`), KVM in
 `-accel help`, a run of the static `qemu-img` under the user-mode emulator
 of the host, a boot of each system emulator with the firmware of the data
-archive, and `linked.py`: each copyleft file of the link has its source
+archive, that the data archive has each file that a firmware descriptor
+names, that the x86_64 edk2 firmware writes its variable store, and `linked.py`: each copyleft file of the link has its source
 asset (the GCC runtime exception covers `libgcc` and the crt objects).
 
 ### The option host-loopback
@@ -166,7 +167,7 @@ Patch 0002 adds the bool option `host-loopback` to `-netdev user` (and
 to the loopback interface of the host (`127.0.0.1`, `::1`) through the
 address of the host (`10.0.2.2`, `fec0::2`). The forwarding rules and the
 other addresses of the host do not change. Each build links libslirp
-4.9.7 (`DEP_LIBSLIRP_*` of `pin.env`, `libslirp-4.9.7.tar.xz` in the
+4.9.9 (`DEP_LIBSLIRP_*` of `pin.env`, `libslirp-4.9.9.tar.xz` in the
 linked list); the field is in `SlirpConfig` version 1, and QEMU gives
 version 6 with libslirp 4.9.
 
@@ -187,9 +188,26 @@ connection; with `on` and with no option, the connect must pass. The
 hostfwd connection must pass each time (a control that the network works).
 The check needs docker (or `LOOPBACK_CC`), python3 and the network.
 
+### Changes of 11.2.0 for a consumer
+
+- `-accel help` marks an accelerator that is a security boundary: the line
+  is `kvm (secure)`, not `kvm`. `tcg` has no mark. `-machine help` marks the
+  machine types in the same way.
+- `-compat insecure-input=reject|warn|accept|crash` selects what QEMU does
+  with a device, machine or accelerator that is no security boundary. TCG is
+  not one: with `reject`, use KVM.
+- `-cpu max` of `qemu-system-aarch64` under TCG is `max-v9`, with AArch32
+  only at EL0. Use `-cpu max-v8` for AArch32 at EL1 or above.
+- `qemu-nbd --all-bitmaps` exports each dirty bitmap of the image.
+- The data archive has no `edk2-arm-*` and `edk2-i386-*`. Thus the variable
+  stores have other names: `edk2-aarch64-vars.fd` in place of
+  `edk2-arm-vars.fd`; `edk2-riscv64-code.fd` and `edk2-riscv64-vars.fd` in
+  place of `edk2-riscv-*`. `edk2-i386-vars.fd` stays: patch 0004 installs the
+  store of the x86_64 firmware, which 11.2.0 names and does not have.
+
 ### Assets
 
-For each host ARCH (`amd64`, `arm64`) and RELEASE (`11.1.3`, or `11.1.3.N`):
+For each host ARCH (`amd64`, `arm64`) and RELEASE (`11.2.0`, or `11.2.0.N`):
 
 | Asset | Member |
 | --- | --- |
@@ -199,7 +217,7 @@ For each host ARCH (`amd64`, `arm64`) and RELEASE (`11.1.3`, or `11.1.3.N`):
 | `qemu-nbd-RELEASE-linux-ARCH.tar.gz`, `qemu-storage-daemon-RELEASE-linux-ARCH.tar.gz` | `./bin/qemu-nbd`, `./bin/qemu-storage-daemon` (base QEMU only) |
 | `qemu-data-RELEASE-linux-ARCH.tar.gz` | `./share/qemu/...`: the firmware, option ROMs and keymaps |
 | `qemu-RELEASE-linux-ARCH.components.txt`, `qemu-RELEASE-linux-ARCH.linked.txt` | the packages of the build; the inputs of each link |
-| `qemu-11.1.3.tar.xz` and `.sig`, `qemu-11.1.3-subprojects.tar.xz`, `libslirp-4.9.7.tar.xz`, `glib-2.88.4.tar.xz`, `libaio-0.3.113.tar.xz`, `libfuse-3.18.3.tar.xz` (base QEMU only) | the source of each part of the binaries |
+| `qemu-11.2.0.tar.xz` and `.sig`, `qemu-11.2.0-subprojects.tar.xz`, `libslirp-4.9.9.tar.xz`, `glib-2.88.4.tar.xz`, `libaio-0.3.113.tar.xz`, `libfuse-3.18.3.tar.xz` (base QEMU only) | the source of each part of the binaries |
 
 Use `qemu-nbd -k SOCKET` to serve a disk or a raw range over a private Unix
 socket. No kernel NBD or loop device is needed. Use `qemu-storage-daemon`
@@ -223,20 +241,27 @@ cross-rung check of the images (`images/boot/check.sh`).
 `PODOS_QEMU_VARIANT=NAME hypervisors/qemu/build.sh ARCH` builds the variant
 of `qemu/variants/NAME.env`: its targets and the patches of
 `qemu/variants/NAME/` (from PodUtils/podvm branch `wip/qemu-patches` at
-`48dc84f1`, the same bytes as the recipes of static-pkgs), checked by
+`48dc84f1`, made for 11.1.3 and ported to 11.2.0 here), checked by
 `check.sh` and by `variants/check-NAME.sh`. Its archives are named
 `qemu-NAME-REST` in place of `qemu-REST`, as
-`qemu-pcache-riscv64-11.1.3-linux-amd64.tar.gz` (member `./bin/qemu-riscv64`)
-and `qemu-pcid-system-x86_64-11.1.3-linux-ARCH.tar.gz`; each patch is a
+`qemu-pcache-riscv64-11.2.0-linux-amd64.tar.gz` (member `./bin/qemu-riscv64`)
+and `qemu-pcid-system-x86_64-11.2.0-linux-ARCH.tar.gz`; each patch is a
 source asset.
 
 - `qemu-pcache`: `QEMU_PCACHE=DIR` keeps the translations of qemu-user in
   DIR across processes; `QEMU_PCACHE_VERIFY=1` translates again and
   compares. x86_64 hosts only (patch 0010). The check runs `qemu-img` under
   `qemu-x86_64` and `qemu-aarch64` with no cache, an empty cache, the warm
-  cache and the verify mode: the same output each time.
+  cache and the verify mode: the same output each time, no block that
+  differs from a new translation, and more than 90% of the blocks from the
+  warm cache. `pcache-tcg.sh` then runs the TCG tests of upstream for each
+  guest, with the same demand: no block may differ. A run with a gdbstub (`-g`) has its own
+  cache file: qemu 11.2 chains blocks across pages only without one. Patch
+  0005 of the series is in 11.2.0 (`5be0222e0c`), so there is no 0005.
 - `qemu-pcid`: the CPU model `max` under TCG has `pcid` (the control build
-  has not); q35 with 4 CPUs runs with SeaBIOS, qboot and `-cpu max`.
+  has not); q35 with 4 CPUs runs with SeaBIOS, qboot and `-cpu max`. A guest
+  with no OS (`pcid-test.S`) checks the saved TLB contexts: each has its own
+  mappings, and INVLPG of a global large page removes its old code from each.
 
 ### Licence
 
@@ -251,7 +276,7 @@ of podos are 0BSD.
 after `release-assets.sh`) writes `NAME-ARCH-artifact.json` for each build:
 NAME `qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor`,
 `firecracker`, `r64m` or `arm64emu-user`, ARCH the host architecture. The schema is
-`podos-artifact-1` of the kernel targets (`kernels/README.md`), with
+`podos-artifact-2` of the kernel targets (`kernels/README.md`), with `kind` `build`,
 `version` and the host `arch`, and `linking` always `static`. Each file
 has `role`, `asset`, `size` and `sha256`. Roles: `binary` (an archive of
 executables; `members` lists its files), `data` (the firmware archive),

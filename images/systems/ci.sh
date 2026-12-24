@@ -16,6 +16,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 export PODOS_WORK="${PODOS_WORK:-$repo/.work/images}"
 name="${1:-}"
+case "$name" in arch* | alpine*) "$here/kept.sh" get "${name%-features}" ;; esac
 case "$name" in
 ubuntu | arch | alpine) exec "$here/build.sh" "$name" ;;
 debian-features | ubuntu-features | arch-features | alpine-features) system=${name%-features}; shift ;;

@@ -38,6 +38,13 @@ that apply to each session.
 | 2026-12-04 | Dispatch requests | When the dispatch probe fails, ask for each workflow run with a `[gh action] requested` issue. |
 | 2026-12-05 | Q3: BTF, and no missing kernel feature | The kernels carry BTF. The point of podos is that a user does not patch or build a kernel because the podos kernel lacks a feature or is old. A missing feature that a consumer needs is a defect of podos. |
 | 2026-12-08 | Relays | podcrates owns the ssh, DERP and iroh relays end to end: the protocol cores, the daemons, the Workers, the clients, the tokens, the relay lists, the contract documents and the tests (`PodUtils/podcrates#312`, told by COORD-177, `PodUtils/podcrates#315`). podos writes no relay code, token form, relay list, relay document or relay test; an ask for relay work is a COORD issue `(to podcrates)`. |
+| 2026-12-24 | `uml-inproc` belongs to podos | podos owns the patch series of `uml-inproc` in full. podos changes it directly and releases it on the tests of podos. No outside author gives a word for a change or a release. Supersedes the `HOLD` rule of T-095. |
+| 2026-12-24 | Linux 7.4 first | Move the kernels to Linux 7.4 first. The fixes of the open faults land on 7.4. |
+| 2026-12-24 | Pull requests #70, #81 and #71 | podos takes the work of these pull requests into `main`. Compare again with their heads shortly before a release and merge what is new. Then say on the pull request that the work is on `main`, so that its author can close the rest. |
+| 2026-12-24 | Publish and comment | The session publishes the releases of podos when the gates and the machine tests pass, and comments on and closes issues, with no further question to the owner. |
+| 2026-12-24 | Worker models | Opus 5.6, high: each implementation and deep review. Sonnet 5.6, medium: recon and housekeeping. The PC of the owner is a thin client: build and test on remote machines only. |
+| 2026-12-24 | Resume of the work | Work continues on the work order in `TODO/PROGRESS.md` (`docs/HANDOFF.md`, "State on 2026-12-24"). No report is required. |
+| 2026-12-24 | No backwards compatibility | "no need to support backwards compa/legacy, any such consumers will switch to newest kernel anyway". Keep no old name, alias, option or format. The release notes say in one line what a consumer must change. |
 
 ## Calls made without a ruling
 
@@ -57,3 +64,4 @@ Each call stays in force until the owner rules otherwise.
 | Date | Was | Superseded by |
 | --- | --- | --- |
 | 2026-12-03 | C2: podos owns the UML kernels of PodUtils (`uml`, `uml-smp`): it builds them static and reproducible and releases them signed. Other projects (podvm, podcrates pod-microvm) pin the release asset and its `artifact.json` instead of a second build (PodUtils/podvm#728). | the ruling "Ownership of the distribution" (2026-12-03) |
+| 2026-12-24 | Stop of the work: "pause here and save progress; do not do anything or work on any code any further". No code work until the owner says so (`docs/HANDOFF.md`). | the ruling "Resume of the work" (2026-12-24) |

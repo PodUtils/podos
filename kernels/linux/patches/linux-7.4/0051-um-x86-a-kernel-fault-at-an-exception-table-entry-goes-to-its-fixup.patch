@@ -1,0 +1,350 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: x86: a kernel fault at an exception table entry goes to its fixup
+
+arch_fixup() of UML never worked with the code that UML shares with x86:
+
+1. arch/x86/um/fault.c had its own form of an entry (two longs). The
+   entries come from the _ASM_EXTABLE macros of x86: three ints, and each
+   address is relative to its own field. The fixup address was garbage.
+2. arch_fixup() wrote the address to the registers that the signal handler
+   had copied, not to the mcontext that the host resumes. So a right
+   address had no effect: the same instruction faulted again, for ever.
+3. segv() called arch_fixup() last. A kernel thread ("Segfault with no
+   mm") and an address above the first page ("Kernel tried to access user
+   memory") went to a panic before it.
+4. Each entry in the UML images of podos (11 in uml-smp of 7.3.7) has the
+   type EX_TYPE_ZEROPAD: load_unaligned_zeropad() in the hash of a file
+   name, strscpy(), siphash and csum_partial(). It reads a long that can
+   go over the end of the last mapped page. A jump to the fixup is not
+   enough there: the register must get the bytes before the end and zeros,
+   else the code goes on with an old value.
+5. A kernel fault at an address of the vmalloc range that nothing maps
+   (a guard page) went back to the instruction each time, for ever. This
+   is also what a load_unaligned_zeropad() at the end of a vmalloc() area
+   gives, and copy_from_kernel_nofault() of such an address.
+
+Now arch_fixup() is a file of the kernel side. It reads the entry in the
+form of x86, does what the types DEFAULT, UACCESS, IMM_REG and ZEROPAD say
+in the mcontext, and segv() calls it before each panic. Another type
+panics as before. UML does not build the instruction decoder of x86:
+fixup_zeropad() decodes the one instruction that load_unaligned_zeropad()
+has. segv() goes back to an instruction that faulted in the vmalloc range
+only when the kernel page table maps the address.
+
+arch_fixup_test() takes each kind one time at boot (four of the ten faults
+are at a guard page), and prints "UML exception table: self test passed".
+It panics when a result is wrong.
+
+Origin: podos, GitHub #79. The issue names part 1 only.
+
+Reproducer: the self test. With the arch_fixup() and segv() of Linux 7.4,
+and also with the fix of the issue alone, the kernel panics in
+arch_fixup_test() with "Segfault with no mm".
+kernels/linux/boot/check.sh requires the line of the self test.
+---
+ arch/um/include/shared/arch.h   |   4 +-
+ arch/um/kernel/trap.c           |  25 +++++-
+ arch/x86/um/Makefile            |   2 +-
+ arch/x86/um/fault.c             | 171 +++++++++++++++++++++++++++++++++++++---
+ arch/x86/um/os-Linux/mcontext.c |  15 ++++
+ 5 files changed, 198 insertions(+), 19 deletions(-)
+
+diff --git a/arch/um/include/shared/arch.h b/arch/um/include/shared/arch.h
+index cc398a2..8e8503d 100644
+--- a/arch/um/include/shared/arch.h
++++ b/arch/um/include/shared/arch.h
+@@ -9,9 +9,11 @@
+ #include <sysdep/ptrace.h>
+ 
+ extern void arch_check_bugs(void);
+-extern int arch_fixup(unsigned long address, struct uml_pt_regs *regs);
++extern int arch_fixup(unsigned long address, void *mc, unsigned long fault_addr);
+ extern void arch_examine_signal(int sig, struct uml_pt_regs *regs);
+ 
+ void mc_set_rip(void *_mc, void *target);
++/* The register with the number nr of the x86 instruction encoding */
++unsigned long *mc_reg(void *_mc, int nr);
+ 
+ #endif
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index a4f1a20..5cec602 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -80,6 +80,14 @@ void segv_handler(int sig, struct siginfo *unused_si, struct uml_pt_regs *regs,
+ 	segv(*fi, UPT_IP(regs), UPT_IS_USER(regs), regs, mc);
+ }
+ 
++/* If a page of the kernel page table maps address (for a write, writable) */
++static bool kernel_mapped(unsigned long address, int is_write)
++{
++	pte_t *pte = virt_to_pte(&init_mm, address);
++
++	return pte && pte_present(*pte) && (!is_write || pte_write(*pte));
++}
++
+ /*
+  * We give a *copy* of the faultinfo in the regs to segv.
+  * This must be done, since nesting SEGVs could overwrite
+@@ -108,9 +116,20 @@ unsigned long segv(struct faultinfo fi, unsigned long ip, int is_user,
+ 			report_enomem();
+ 		if (err)
+ 			panic("Failed to sync kernel TLBs: %d", err);
+-		goto out;
++		/* Nothing maps the address: a fault as any other */
++		if (kernel_mapped(address, is_write))
++			goto out;
+ 	}
+-	else if (current->pagefault_disabled) {
++
++	/*
++	 * An instruction with an exception table entry may fault, whatever
++	 * the address or the task. No such instruction reads user memory.
++	 */
++	if (!is_user && !current->thread.segv_continue &&
++	    arch_fixup(ip, mc, address))
++		goto out;
++
++	if (current->pagefault_disabled) {
+ 		if (!mc) {
+ 			show_regs(container_of(regs, struct pt_regs, regs));
+ 			panic("Segfault with pagefaults disabled but no mcontext");
+@@ -148,8 +167,6 @@ unsigned long segv(struct faultinfo fi, unsigned long ip, int is_user,
+ 
+ 	if (!err)
+ 		goto out;
+-	else if (!is_user && arch_fixup(ip, regs))
+-		goto out;
+ 
+ 	if (!is_user) {
+ 		show_regs(container_of(regs, struct pt_regs, regs));
+diff --git a/arch/x86/um/Makefile b/arch/x86/um/Makefile
+index 100b68f..21b0dcc 100644
+--- a/arch/x86/um/Makefile
++++ b/arch/x86/um/Makefile
+@@ -35,7 +35,7 @@ endif
+ 
+ subarch-$(CONFIG_MODULES) += ../kernel/module.o
+ 
+-USER_OBJS := bugs_$(BITS).o ptrace_user.o fault.o
++USER_OBJS := bugs_$(BITS).o ptrace_user.o
+ 
+ $(obj)/user-offsets.s: c_flags = -Wp,-MD,$(depfile) $(USER_CFLAGS) \
+ 	-Iarch/x86/include/generated
+diff --git a/arch/x86/um/fault.c b/arch/x86/um/fault.c
+index 0dde4d6..addd95c 100644
+--- a/arch/x86/um/fault.c
++++ b/arch/x86/um/fault.c
+@@ -1,29 +1,174 @@
+-/* 
++/*
+  * Copyright (C) 2002 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+  * Licensed under the GPL
+  */
+ 
++#include <linux/extable.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/mm.h>
++#include <linux/uaccess.h>
++#include <linux/vmalloc.h>
++#include <asm/asm.h>
++#include <asm/extable.h>
++#include <asm/word-at-a-time.h>
+ #include <arch.h>
+ #include <sysdep/ptrace.h>
+ 
+-/* These two are from asm-um/uaccess.h and linux/module.h, check them. */
+-struct exception_table_entry
++/*
++ * EX_TYPE_ZEROPAD: load_unaligned_zeropad() read over the end of the last
++ * mapped page. Give it the bytes before the end, and zeros. The instruction
++ * is a "mov mem, reg" of a long: find its address and its register. x86
++ * has its instruction decoder for this, which UML does not build.
++ */
++static bool fixup_zeropad(const u8 *insn, unsigned long fixup, void *mc,
++			  unsigned long fault_addr)
+ {
+-	unsigned long insn;
++	const u8 *p = insn;
++	unsigned long addr = 0;
++	u8 rex = 0, modrm, mod, rm;
++	bool disp32;
++
++	if (IS_ENABLED(CONFIG_64BIT)) {
++		rex = *p++;
++		if ((rex & 0xf8) != 0x48)	/* REX.W: a load of 8 bytes */
++			return false;
++	}
++	if (*p++ != 0x8b)
++		return false;
++	modrm = *p++;
++	mod = modrm >> 6;
++	rm = modrm & 7;
++	if (mod == 3)
++		return false;
++	disp32 = mod == 2;
++
++	if (rm == 4) {
++		u8 sib = *p++;
++		u8 index = ((sib >> 3) & 7) | ((rex & 2) << 2);
++		u8 base = sib & 7;
++
++		if (index != 4)
++			addr = *mc_reg(mc, index) << (sib >> 6);
++		if (base == 5 && mod == 0)
++			disp32 = true;
++		else
++			addr += *mc_reg(mc, base | ((rex & 1) << 3));
++	} else if (rm == 5 && mod == 0) {
++		disp32 = true;
++		if (IS_ENABLED(CONFIG_64BIT))
++			addr = fixup;	/* relative to the next instruction */
++	} else {
++		addr = *mc_reg(mc, rm | ((rex & 1) << 3));
++	}
++	if (disp32) {
++		addr += *(s32 *)p;
++		p += 4;
++	} else if (mod == 1) {
++		addr += *(s8 *)p++;
++	}
++	if ((unsigned long)p != fixup)
++		return false;
++
++	/*
++	 * Only the second of the two words may be the one that is missing.
++	 * x86 reports its first byte; take each byte of it that is read.
++	 */
++	if (fault_addr < ALIGN_DOWN(addr, sizeof(long)) + sizeof(long) ||
++	    fault_addr >= addr + sizeof(long))
++		return false;
++
++	*mc_reg(mc, ((modrm >> 3) & 7) | ((rex & 4) << 1)) =
++		*(unsigned long *)ALIGN_DOWN(addr, sizeof(long)) >>
++		((addr % sizeof(long)) * 8);
++	return true;
++}
++
++/*
++ * A fault of the kernel at an instruction with an entry in the exception
++ * table: do what the entry says and go on at its fixup. The host resumes
++ * the registers of mc. Compare fixup_exception() in arch/x86/mm/extable.c:
++ * these are the types that code which UML shares with x86 can have.
++ */
++int arch_fixup(unsigned long address, void *mc, unsigned long fault_addr)
++{
++	const struct exception_table_entry *e;
+ 	unsigned long fixup;
+-};
+ 
+-const struct exception_table_entry *search_exception_tables(unsigned long add);
++	if (!mc)
++		return 0;
++	e = search_exception_tables(address);
++	if (!e)
++		return 0;
++	/* The table is relative: each field counts from its own address */
++	fixup = (unsigned long)&e->fixup + e->fixup;
++
++	switch (e->data & EX_DATA_TYPE_MASK) {
++	case EX_TYPE_DEFAULT:
++	case EX_TYPE_DEFAULT_MCE_SAFE:
++	case EX_TYPE_UACCESS:
++		break;
++	case EX_TYPE_IMM_REG:
++		*mc_reg(mc, (e->data & EX_DATA_REG_MASK) >> EX_DATA_REG_SHIFT) =
++			(long)(e->data >> EX_DATA_IMM_SHIFT);
++		break;
++	case EX_TYPE_ZEROPAD:
++		if (!fixup_zeropad((const u8 *)address, fixup, mc, fault_addr))
++			return 0;
++		break;
++	default:
++		return 0;
++	}
++	mc_set_rip(mc, (void *)fixup);
++	return 1;
++}
+ 
+-/* Compare this to arch/i386/mm/extable.c:fixup_exception() */
+-int arch_fixup(unsigned long address, struct uml_pt_regs *regs)
++/*
++ * No usual path of UML takes an exception table entry, so a fault of the
++ * code above would stay hidden: take each kind one time at boot.
++ */
++static int __init arch_fixup_test(void)
+ {
+-	const struct exception_table_entry *fixup;
++	unsigned long val, zero = 0;
++	long err = 0;
++	char *page;
++
++	/* A plain entry: the load is skipped */
++	val = 1;
++	asm volatile("1:	mov (%[addr]), %[val]\n"
++		     "2:\n"
++		     _ASM_EXTABLE(1b, 2b)
++		     : [val] "+r" (val) : [addr] "r" (zero));
++	if (val != 1)
++		panic("exception table: a load that faults changed its register");
++
++	/* An entry that sets a register */
++	asm volatile("1:	mov (%[addr]), %[val]\n"
++		     "2:\n"
++		     _ASM_EXTABLE_TYPE_REG(1b, 2b, EX_TYPE_EFAULT_REG, %k[err])
++		     : [val] "+r" (val), [err] "+r" (err) : [addr] "r" (zero));
++	if (err != -EFAULT)
++		panic("exception table: error %ld, not %d", err, -EFAULT);
+ 
+-	fixup = search_exception_tables(address);
+-	if (fixup) {
+-		UPT_IP(regs) = fixup->fixup;
+-		return 1;
++	/* A load over the end of a vmalloc() area, into its guard page */
++	page = vmalloc(PAGE_SIZE);
++	if (!page)
++		return -ENOMEM;
++	memset(page, 0x5a, PAGE_SIZE);
++	for (val = 1; val < sizeof(long); val++) {
++		unsigned long want = (~0UL / 0xff * 0x5a) >> ((sizeof(long) - val) * 8);
++		unsigned long got = load_unaligned_zeropad(page + PAGE_SIZE - val);
++
++		if (got != want)
++			panic("exception table: zeropad of %lu bytes: 0x%lx, not 0x%lx",
++			      val, got, want);
+ 	}
++	/* The recovery of copy_from_kernel_nofault() from the same address */
++	if (copy_from_kernel_nofault(&val, page + PAGE_SIZE, sizeof(val)) != -EFAULT)
++		panic("exception table: a read of a guard page did not fail");
++	vfree(page);
++
++	pr_info("UML exception table: self test passed\n");
+ 	return 0;
+ }
++late_initcall(arch_fixup_test);
+diff --git a/arch/x86/um/os-Linux/mcontext.c b/arch/x86/um/os-Linux/mcontext.c
+index b1580df..1f7de8b 100644
+--- a/arch/x86/um/os-Linux/mcontext.c
++++ b/arch/x86/um/os-Linux/mcontext.c
+@@ -58,6 +58,21 @@ void mc_set_rip(void *_mc, void *target)
+ #endif
+ }
+ 
++unsigned long *mc_reg(void *_mc, int nr)
++{
++	static const unsigned char idx[] = {
++#ifdef __i386__
++		REG_EAX, REG_ECX, REG_EDX, REG_EBX, REG_ESP, REG_EBP, REG_ESI, REG_EDI,
++#else
++		REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
++		REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15,
++#endif
++	};
++	mcontext_t *mc = _mc;
++
++	return (unsigned long *)&mc->gregs[idx[nr % sizeof(idx)]];
++}
++
+ /* Same thing, but the copy macros are turned around. */
+ void get_mc_from_regs(struct uml_pt_regs *regs, mcontext_t *mc, int single_stepping)
+ {

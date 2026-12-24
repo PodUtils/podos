@@ -37,5 +37,11 @@ export default {
 		t.ok("after the next start apt is good again, and nobody did anything", await n.until("systemctl show -P Result -P ActiveState guest-repair.service | grep -q inactive && [ -z \"$(dpkg --audit)\" ] && apt-get check >/dev/null 2>&1", 180000), (await n.sh("dpkg --audit | head -5; systemctl status guest-repair.timer guest-repair.service --no-pager | tail -30")).out);
 		t.ok("no unit has failed", (await n.sh("systemctl --failed --no-legend --plain")).out === "", (await n.sh("systemctl --failed --no-legend --plain")).out);
 		await n.kill();
+		const off = await Machine.start(host, { disk: "torn-offline", net: false });
+		await off.booted();
+		const looked = await off.until("systemctl show -P ConditionTimestampMonotonic guest-repair.service | grep -qvx 0", 30000);
+		const wait = (await off.sh("systemctl show -P ActiveState systemd-networkd-wait-online.service")).out;
+		t.ok("a start with no network looks for a cut too, and waits for no network", looked && wait === "inactive", `${looked} ${wait}`);
+		await off.kill();
 	},
 };

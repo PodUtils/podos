@@ -1,0 +1,121 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] linux-user: free the CPU of an ended thread after a grace
+ period
+
+A guest thread that ends frees its CPUState at once. At the same time
+another thread can invalidate a TB (munmap, mprotect, a write to code):
+tb_jmp_cache_inval_tb walks the list of CPUs and reads the jump cache of
+each one. A system call is not in an RCU read section, and the object of the
+CPU had no grace period, so the walk used freed memory: "QEMU internal
+SIGSEGV". tests/tcg/multiarch/munmap-pthread.c with musl stopped in 1 of 5
+runs, with 11.1.3 and with 11.2.0.
+
+Walk the list in an RCU read section, and free the CPU and the TaskState
+after a grace period.
+---
+ accel/tcg/tb-maint.c | 15 +++++++++++++--
+ linux-user/syscall.c | 26 ++++++++++++++++++++++++--
+ 2 files changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
+index 4313864d2..5e28bbde5 100644
+--- a/accel/tcg/tb-maint.c
++++ b/accel/tcg/tb-maint.c
+@@ -19,6 +19,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/interval-tree.h"
++#include "qemu/rcu.h"
+ #include "qemu/qtree.h"
+ #include "exec/cputlb.h"
+ #include "exec/log.h"
+@@ -778,8 +779,11 @@ void tb_flush__exclusive_or_serial(void)
+     assert(!runstate_is_running() ||
+            (current_cpu && cpu_in_serial_context(current_cpu)));
+ 
+-    CPU_FOREACH(cpu) {
+-        tcg_flush_jmp_cache(cpu);
++    /* An exclusive section does not stop the end of a thread in user mode. */
++    WITH_RCU_READ_LOCK_GUARD() {
++        CPU_FOREACH(cpu) {
++            tcg_flush_jmp_cache(cpu);
++        }
+     }
+ 
+     qht_reset_size(&tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
+@@ -896,6 +900,13 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
+ {
+     CPUState *cpu;
+ 
++    /*
++     * In user mode a thread can end at any time.  Its CPU and its jump cache
++     * stay until the end of this section.  The caller can be a system call
++     * (munmap, mprotect), which is not in the section of cpu_exec.
++     */
++    RCU_READ_LOCK_GUARD();
++
+     if (tb_cflags(tb) & CF_PCREL) {
+         /* A TB may be at any virtual address */
+         CPU_FOREACH(cpu) {
+diff --git a/linux-user/syscall.c b/linux-user/syscall.c
+index d2a6cfb45..ec74408b1 100644
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -22,6 +22,7 @@
+ #include "qemu/path.h"
+ #include "qemu/memfd.h"
+ #include "qemu/queue.h"
++#include "qemu/rcu.h"
+ #include "qemu/plugin.h"
+ #include "tcg/startup.h"
+ #include "target_mman.h"
+@@ -6940,6 +6941,24 @@ typedef struct {
+     sigset_t sigmask;
+ } new_thread_info;
+ 
++/*
++ * What is left of a thread that ended.  Another thread can walk the list of
++ * CPUs at the same time (CPU_FOREACH), so its CPU and its TaskState are
++ * freed after an RCU grace period.
++ */
++typedef struct {
++    struct rcu_head rcu;
++    CPUState *cpu;
++    TaskState *ts;
++} EndedThread;
++
++static void free_ended_thread(EndedThread *t)
++{
++    object_unref(OBJECT(t->cpu));
++    g_free(t->ts);
++    g_free(t);
++}
++
+ static void *clone_func(void *arg)
+ {
+     new_thread_info *info = arg;
+@@ -9817,8 +9836,11 @@ static abi_long do_syscall1(CPUArchState *cpu_env, int num, abi_long arg1,
+             }
+ #endif
+ 
++            EndedThread *ended = g_new(EndedThread, 1);
++            ended->cpu = cpu;
++            ended->ts = ts;
++
+             object_unparent(OBJECT(cpu));
+-            object_unref(OBJECT(cpu));
+             /*
+              * At this point the CPU should be unrealized and removed
+              * from cpu lists. We can clean-up the rest of the thread
+@@ -9828,7 +9850,7 @@ static abi_long do_syscall1(CPUArchState *cpu_env, int num, abi_long arg1,
+             pthread_mutex_unlock(&clone_lock);
+ 
+             thread_cpu = NULL;
+-            g_free(ts);
++            call_rcu(ended, free_ended_thread, rcu);
+             rcu_unregister_thread();
+             pthread_exit(NULL);
+         }
+-- 
+2.43.0
+

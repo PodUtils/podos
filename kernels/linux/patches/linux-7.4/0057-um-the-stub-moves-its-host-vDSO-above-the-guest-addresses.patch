@@ -1,0 +1,287 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: the stub moves its host vDSO above the guest addresses
+
+The guest vDSO calls the host vDSO of the stub (patches 0023, 0041 and
+0042). That needs the host vDSO above TASK_SIZE (0x7f8000000000): below it
+the range belongs to the guest. A host that refuses personality() gives the
+vDSO of each stub a random address. An older host (Linux 6.6) puts it near
+the stack, which is always above. A newer host (seen: 7.0.0-1020-azure)
+puts it among the other mappings, in a range of 1 TiB below the stack. There
+about half of the stubs had it below TASK_SIZE. The kernel then gave the
+stub no host function and unmapped the vDSO: each clock_gettime() of the
+processes with such a stub was a system call. The time was right.
+
+A random address has a second fault, on each host: a guest signal handler can
+interrupt the host function and fork. The child returns from the handler to an
+address in the vDSO of its parent, but it has a stub of its own, with the vDSO
+elsewhere: it died with SIGSEGV (T-112).
+
+real_init() now moves the vDSO before it installs its seccomp filter: to the
+same address in each stub when the host refused personality(), else only when
+it is not above the guest addresses. The data pages ([vvar], [vvar_vclock])
+are just below the code, which reads them relative to itself. So
+/proc/self/maps must show them as one range, and mremap() moves each one by
+the same distance, to 1 MiB above TASK_SIZE and below the stub pages. The
+kernel log then says one time: "UML: a stub moved its host vDSO above the
+guest addresses". A stub of the pool is a stub
+that started before: it has moved its vDSO, and the kernel knows the range.
+
+When something is not as expected, the stub gives the kernel no host
+function: the clock of its processes is a system call, as before this
+patch, and the kernel unmaps all below the stub pages. That is so when the
+host refuses mremap() of these mappings or the read of /proc/self/maps, has
+a gap in the range, or has another mapping at the new place (the start stack,
+in a short address space). On a host that refuses both personality() and
+mremap() all stubs have this slow clock now; before, those with a vDSO above
+the guest addresses had the fast one, with the fault of T-112. One case is worse, with and without this patch: a
+host that seals these mappings refuses the munmap() of a range with them
+too, so the processes of such a stub die.
+
+Origin: podos, found with the noperso boots of the boot check on a GitHub
+runner.
+
+Reproducer: the noperso boots of the boot check (noperso_boots in
+kernels/linux/boot/umlstubs.sh). On a host with Linux 7.0 a stub has no [vdso]
+in the first boot without this patch. On each host "forksig"
+(kernels/linux/boot/forksig.c) fails: 1858 of 1858 children that were forked
+in the host function died, and 0 of 2167 with this patch.
+---
+ arch/um/include/shared/skas/stub-data.h |  12 ++++
+ arch/um/kernel/skas/stub_exe.c          | 120 +++++++++++++++++++++++++++++++-
+ arch/um/os-Linux/skas/process.c         |  29 ++++++++
+ 3 files changed, 159 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 295a9a8..5aad2e0 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -42,8 +42,18 @@ struct stub_init_data {
+ 
+ 	unsigned long signal_handler;
+ 	unsigned long signal_restorer;
++
++	/* The end of the guest addresses: the host vDSO must be above it */
++	unsigned long host_vdso_min;
++	/* The host gives each stub other addresses */
++	int host_random;
+ };
+ 
++/* Room for the data pages of the host vDSO below its code */
++#define STUB_HOST_VDSO_GAP (1UL << 20)
++/* The most that the host vDSO and its data pages can take (seen: 32 KiB) */
++#define STUB_HOST_VDSO_MAX (1UL << 16)
++
+ #define STUB_NEXT_SYSCALL(s) \
+ 	((struct stub_syscall *) (((unsigned long) s) + (s)->cmd_len))
+ 
+@@ -102,6 +112,8 @@ struct stub_data {
+ 	int signal;
+ 	unsigned short si_offset;
+ 	unsigned short mctx_offset;
++	/* the stub moved its host vDSO above the guest addresses */
++	unsigned int host_vdso_moved;
+ 
+ 	/* seccomp architecture specific state restore */
+ 	struct stub_data_arch arch_data;
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index eaaf118..ace9871 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -13,11 +13,119 @@
+ 
+ void _start(void);
+ 
++/* A mapping of the host vDSO: its code or its data pages */
++struct host_vma {
++	unsigned long start, end;
++};
++
++/* The hexadecimal number at *p; *p moves behind it */
++static unsigned long stub_hex(const char **p)
++{
++	unsigned long v = 0;
++
++	for (;; (*p)++) {
++		char c = **p;
++
++		if (c >= '0' && c <= '9')
++			v = v << 4 | (c - '0');
++		else if (c >= 'a' && c <= 'f')
++			v = v << 4 | (c - 'a' + 10);
++		else
++			return v;
++	}
++}
++
++/*
++ * Move the host vDSO at base to one place above min, the end of the guest
++ * addresses, and below max, the stub pages, and return its new address, or 0.
++ * A host that refuses personality() gives it a random address (same is then
++ * set). On an older host (6.6) that is near the stack. On a newer one (7.0)
++ * it is in a range of 1 TiB with the other mappings: half of the stubs had it
++ * among the guest addresses, and lost it. And it must be at the same address
++ * in each stub: a guest signal handler that interrupts the host function and
++ * forks returns to that address in the child, which has a stub of its own.
++ * The data pages (names "[vvar..]") are just below the code, which reads
++ * them relative to itself: move them all by the same distance. On an error
++ * the kernel gets no host function, and unmaps what is left.
++ */
++static unsigned long host_vdso_above(unsigned long base, unsigned long min,
++				     unsigned long max, int same)
++{
++	struct host_vma v[4];
++	unsigned long lo = 0, hi = 0, to = min + STUB_HOST_VDSO_GAP;
++	long fd, n, len = 0, i;
++	char buf[4096];
++	const char *p;
++	int nv = 0, busy = 0;
++
++	if (!same && base >= min + STUB_HOST_VDSO_GAP)
++		return base;
++
++	fd = stub_syscall3(__NR_open, (unsigned long)"/proc/self/maps", O_RDONLY, 0);
++	if (fd < 0)
++		return 0;
++	do {
++		n = stub_syscall3(__NR_read, fd, (unsigned long)buf + len,
++				  sizeof(buf) - 1 - len);
++		if (n > 0)
++			len += n;
++	} while (n > 0);
++	stub_syscall1(__NR_close, fd);
++	/* A full buffer can hide a mapping */
++	if (n < 0 || len >= (long)sizeof(buf) - 1)
++		return 0;
++	buf[len] = 0;
++
++	for (p = buf; *p; p++) {
++		unsigned long start = stub_hex(&p), end;
++
++		if (*p != '-')
++			return 0;
++		p++;
++		end = stub_hex(&p);
++		while (*p && *p != '\n' && *p != '[')
++			p++;
++		if (p[0] == '[' && p[1] == 'v' &&
++		    ((p[2] == 'v' && p[3] == 'a' && p[4] == 'r') ||
++		     (p[2] == 'd' && p[3] == 's' && p[4] == 'o'))) {
++			if (nv == 4 || (nv && start != hi))
++				return 0;
++			if (!nv)
++				lo = start;
++			hi = end;
++			v[nv].start = start;
++			v[nv++].end = end;
++		} else if (start < to + STUB_HOST_VDSO_MAX && end > to) {
++			busy = 1;	/* the start stack, for example */
++		}
++		while (*p && *p != '\n')
++			p++;
++		if (!*p)
++			return 0;
++	}
++	if (!nv || busy || base < lo || base >= hi ||
++	    hi - lo > STUB_HOST_VDSO_MAX || to + (hi - lo) > max)
++		return 0;
++	/* mremap() cannot move a range over itself */
++	if (lo < to + (hi - lo) && to < hi)
++		return lo == to ? base : 0;
++
++	for (i = 0; i < nv; i++) {
++		unsigned long size = v[i].end - v[i].start;
++		unsigned long at = to + (v[i].start - lo);
++
++		if (stub_syscall5(__NR_mremap, v[i].start, size, size,
++				  MREMAP_MAYMOVE | MREMAP_FIXED, at) != (long)at)
++			return 0;
++	}
++	return base - lo + to;
++}
++
+ /*
+  * The host vDSO's __vdso_clock_gettime, or 0: AT_SYSINFO_EHDR from
+  * /proc/self/auxv, then the dynamic symbols (DT_HASH) of that image.
+  */
+-static unsigned long host_vdso_clock_gettime(void)
++static unsigned long host_vdso_clock_gettime(const struct stub_init_data *init)
+ {
+ 	static const char want[] = "__vdso_clock_gettime";
+ 	unsigned long auxv[96], base = 0, load = 0, *hash = 0;
+@@ -40,6 +148,14 @@ static unsigned long host_vdso_clock_gettime(void)
+ 		if (auxv[i] == AT_SYSINFO_EHDR)
+ 			base = auxv[i + 1];
+ 	}
++	if (base) {
++		struct stub_data *data = (void *)(init->stub_start + UM_KERN_PAGE_SIZE);
++		unsigned long old = base;
++
++		base = host_vdso_above(base, init->host_vdso_min,
++				       init->stub_start, init->host_random);
++		data->host_vdso_moved = base && base != old;
++	}
+ 	if (!base)
+ 		return 0;
+ 
+@@ -386,3 +502,3 @@ noinline static void real_init(void)
+ 	((struct stub_data *)(init_data.stub_start + UM_KERN_PAGE_SIZE))->host_clock_gettime =
+-		host_vdso_clock_gettime();
++		host_vdso_clock_gettime(&init_data);
+ 
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index ca39857..bee008d 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -16,6 +16,7 @@
+ #include <fcntl.h>
+ #include <mem_user.h>
+ #include <sys/mman.h>
++#include <sys/personality.h>
+ #include <sys/wait.h>
+ #include <sys/stat.h>
+ #include <sys/socket.h>
+@@ -341,6 +342,24 @@ struct tramp_data {
+ #define CLOSE_RANGE_CLOEXEC	(1U << 2)
+ #endif
+ 
++extern unsigned long task_size;
++
++/*
++ * If the host gives each stub other random addresses: main() asked it not to,
++ * and it refused. A host that does not answer the question refused too.
++ */
++static int host_random(void)
++{
++	static int known = -1;
++
++	if (known < 0) {
++		int p = personality(0xffffffff);
++
++		known = p == -1 || !(p & ADDR_NO_RANDOMIZE);
++	}
++	return known;
++}
++
+ static int userspace_tramp(void *data)
+ {
+ 	struct tramp_data *tramp_data = data;
+@@ -349,6 +368,8 @@ static int userspace_tramp(void *data)
+ 	struct stub_init_data init_data = {
+ 		.seccomp = using_seccomp,
+ 		.stub_start = STUB_START,
++		.host_vdso_min = task_size,
++		.host_random = host_random(),
+ 	};
+ 	int ret;
+ 
+@@ -928,2 +949,10 @@ int start_userspace(struct mm_id *mm_id)
+ 	stub_host_vdso(mm_id, proc_data, stack, UM_KERN_PAGE_SIZE);
++	if (proc_data->host_vdso_moved && proc_data->host_clock_gettime) {
++		static int told;
++
++		if (!told) {
++			told = 1;
++			printk(UM_KERN_INFO "UML: a stub moved its host vDSO above the guest addresses\n");
++		}
++	}
+ 

@@ -78,7 +78,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config \
-            dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev
+            dpkg-dev debhelper rsync kmod pkg-config cmake libdw-dev strace
       - name: User namespaces for the tap check of UML
         # Ubuntu 24.04 limits user namespaces with AppArmor; the boot check
         # of a UML target makes one for a tap (kernels/README.md).
@@ -89,11 +89,18 @@ jobs:
         # (T-064); the Linux default is 65530, the runner can have more.
         if: startsWith(matrix.target, 'uml')
         run: sudo sysctl -w vm.max_map_count=65530
+      - name: KVM for the boot check of x86_64 (kernels/linux/boot/record.sh)
+        run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
+          # UML_GVISOR: require comes here with the target uml-gpu (T-159).
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/discard.sh counts the calls of the host with strace.
+          DISCARD_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/hostfs.sh runs a kernel as root too.
+          HOSTFS_ROOT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-${{ matrix.target }}
@@ -113,6 +120,11 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends flex bison bc m4 cmake ninja-build cpio \
             e2fsprogs libssl-dev libelf-dev autoconf automake libtool pkg-config liblz4-dev \
             libzstd-dev uuid-dev zlib1g-dev zstd
+      # All downloads, first: a file that is gone stops the job in the first minutes.
+      - name: The files of the build
+        run: kernels/unkernel/build.sh fetch
+        env:
+          PODOS_WORK: ${{ runner.temp }}/unkernel
       - name: Build
         run: kernels/unkernel/build.sh all
         env:
@@ -122,6 +134,16 @@ jobs:
           name: unkernel
           path: ${{ runner.temp }}/unkernel/out
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: unkernel-downloads
+          path: ${{ runner.temp }}/unkernel/downloads.log
+          if-no-files-found: ignore
+      - name: Each file that the build took is in sources.list
+        run: kernels/unkernel/build.sh listed
+        env:
+          PODOS_WORK: ${{ runner.temp }}/unkernel
 
   lkl:
     if: inputs.lkl
@@ -143,8 +165,44 @@ jobs:
           path: ${{ runner.temp }}/lkl/out
           if-no-files-found: error
 
+  # A PVM guest under a PVM host, both of this run (boot/pvm-nested.sh).
+  pvm-nested:
+    needs: [plan, linux]
+    if: contains(fromJSON(needs.plan.outputs.targets), 'pvm-host') && contains(fromJSON(needs.plan.outputs.targets), 'pvm-guest')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: kernel-pvm-*
+          path: dl
+      - name: Boot the guest under the host
+        run: |
+          set -eu
+          sudo chmod 666 /dev/kvm
+          w="$RUNNER_TEMP/pvm"
+          mkdir -p "$w"
+          dpkg-deb -x dl/kernel-pvm-host/linux-image-*.deb "$w/root"
+          mods="$w/root"; [ -d "$mods/lib/modules" ] || mods="$w/root/usr"
+          bash -c 'work="$1"; . kernels/lib.sh; ensure_zig "$1/tools"' _ "$w"
+          grep -m1 'model name' /proc/cpuinfo
+          nested() { # nested ACCEL LEVELS [TESTS [GUEST-CPU]]
+            echo "::group::$1, $2-level paging, guest CPU ${4:-host}"
+            PVM_ACCEL="$1" PVM_LEVELS="$2" PVM_TESTS="${3:-}" PVM_GUEST_CPU="${4:-host}" kernels/linux/boot/pvm-nested.sh \
+              dl/kernel-pvm-host/bzImage "$mods" dl/kernel-pvm-guest/bzImage "$w" "$w/tools/zig/zig"
+            echo "::endgroup::"
+          }
+          # On a 5-level host a guest with 5 levels and one with 4 levels use
+          # other code (T-116).
+          # Not each runner has la57: TCG has it always.
+          nested kvm 4
+          if grep -qw la57 /proc/cpuinfo; then nested kvm 5; else echo "this CPU has no la57: 5 levels under TCG only"; fi
+          nested tcg 5 "boot idle"
+          nested tcg 5 "boot idle" host,la57=off
+
   release:
-    needs: [linux, unkernel, lkl]
+    needs: [linux, unkernel, lkl, pvm-nested]
     if: always() && inputs.release && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:

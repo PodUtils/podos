@@ -1,0 +1,76 @@
+From: Hou Wenlong <houwenlong.hwl@antgroup.com>
+Subject: [PATCH] KVM: x86: Refresh gfn caches on committed memslots before the old slot is freed
+
+virt-pvm/linux commit ba0667d900e1 (branch pvm-612). Ported to 7.4 by podos:
+the hook in mmu.c has other context. It holds 32a6eea92b84 too: no request
+when the vendor module has no callback.
+
+pvm_vcpu_run() dirty-logs the PVCS page via the cached pvcs_gpc.memslot
+with kvm->srcu released, and a memslot update can free that object
+without any gpc revalidation: KVM_MR_FLAGS_ONLY swaps and kfree()s the
+old slot outside the INVALID flow, and a deactivated PVCS keeps the
+stale pointer forever.
+
+Broadcast KVM_REQ_GPC_REFRESH from kvm_arch_commit_memory_region(),
+after the committed layout is published and before the old slot is
+freed: the request precedes the free; KVM_REQUEST_WAIT synchronously
+IPIs vCPUs in guest or in the post-exit tail (which runs with IRQs
+disabled, so it finishes before the IPI is acked), and every other
+vCPU consumes the request before its next guest entry and rebinds
+gpc->memslot from the committed layout.  Gate the pvm tail mark in
+pvm_vcpu_run() on msr_vcpu_struct so a deactivated PVCS's frozen
+pointer is not touched.
+
+Link: https://github.com/virt-pvm/linux/issues/39
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/mmu/mmu.c b/arch/x86/kvm/mmu/mmu.c
+--- a/arch/x86/kvm/mmu/mmu.c
++++ b/arch/x86/kvm/mmu/mmu.c
+@@ -7837,7 +7837,6 @@ void kvm_arch_flush_shadow_memslot(struct kvm *kvm,
+ 
+ 	if (zap_all)
+ 		__kvm_mmu_zap_all_fast_back_half(kvm);
+-	kvm_make_all_cpus_request(kvm, KVM_REQ_GPC_REFRESH);
+ }
+ 
+ void kvm_mmu_invalidate_mmio_sptes(struct kvm *kvm, u64 gen)
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2743,8 +2743,14 @@ static fastpath_t pvm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+ 			kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
+ 	}
+ 
+-	mark_page_dirty_in_slot(vcpu->kvm, pvm->pvcs_gpc.memslot,
+-				pvm->pvcs_gpc.gpa >> PAGE_SHIFT);
++	/*
++	 * Dirty-log the PVCS page only while it is registered: once the
++	 * PVCS is unregistered, or the vCPU is reset, nothing rebinds the
++	 * cached 'pvcs_gpc.memslot', which a memslot update may free.
++	 */
++	if (pvm->msr_vcpu_struct)
++		mark_page_dirty_in_slot(vcpu->kvm, pvm->pvcs_gpc.memslot,
++					pvm->pvcs_gpc.gpa >> PAGE_SHIFT);
+ 
+ 	trace_kvm_exit(vcpu, KVM_ISA_PVM);
+ 
+diff --git a/arch/x86/kvm/x86.c b/arch/x86/kvm/x86.c
+--- a/arch/x86/kvm/x86.c
++++ b/arch/x86/kvm/x86.c
+@@ -10490,6 +10490,15 @@ void kvm_arch_commit_memory_region(struct kvm *kvm,
+ 	/* Free the arrays associated with the old memslot. */
+ 	if (change == KVM_MR_MOVE)
+ 		kvm_arch_free_memslot(kvm, old);
++
++	/*
++	 * gfn caches may still point to the old slot object, which the
++	 * caller frees or replaces on return.  Broadcast the refresh on
++	 * the committed layout: the INVALID-phase hook is skipped by
++	 * KVM_MR_FLAGS_ONLY and resolves against the transitional slot.
++	 */
++	if (old && kvm_x86_ops.vcpu_gpc_refresh)
++		kvm_make_all_cpus_request(kvm, KVM_REQ_GPC_REFRESH);
+ }
+ 
+ bool kvm_arch_vcpu_in_kernel(struct kvm_vcpu *vcpu)

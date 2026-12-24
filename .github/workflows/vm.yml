@@ -18,6 +18,10 @@ on:
         description: "Build uml-inproc although its target is on hold, for tests before a release"
         type: boolean
         default: false
+      image_run:
+        description: "Do not build the image: take it from this earlier run of vm.yml with the same vm/image/"
+        type: string
+        default: ""
       publish_run:
         description: "Build nothing: publish the files of this finished run of vm.yml"
         type: string
@@ -77,6 +81,32 @@ jobs:
         with:
           name: vm-kernel
           path: ${{ runner.temp }}/linux/out/uml-inproc
+          if-no-files-found: error
+
+  smp:
+    # The kernel for hosts that refuse what uml-inproc needs, for the boot test.
+    # Its own boot check is in kernels.yml, and the podos release carries it.
+    if: ${{ !inputs.publish_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
+            libdw-dev
+      - name: Build uml-smp of this commit
+        # all: a manifest needs the record of the boot check (T-085).
+        run: kernels/linux/build.sh uml-smp all
+        env:
+          JOBS: "4"
+          PODOS_WORK: ${{ runner.temp }}/linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-kernel-smp
+          path: ${{ runner.temp }}/linux/out/uml-smp/linux
           if-no-files-found: error
 
   passt:
@@ -141,14 +171,38 @@ jobs:
     if: ${{ !inputs.publish_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The run that made the image
+        if: inputs.image_run != ''
+        run: vm/earlier-image.sh "$RUN"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.image_run }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.image_run != ''
+        with:
+          name: vm-image
+          path: ${{ runner.temp }}/vm/out/ubuntu-vm-amd64
+          run-id: ${{ inputs.image_run }}
+          github-token: ${{ github.token }}
+      - name: It is the image of the sums of that run
+        if: inputs.image_run != ''
+        run: |
+          cd "$RUNNER_TEMP/vm/out/ubuntu-vm-amd64"
+          for f in ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json; do grep -q " $f\$" SHA256SUMS; done
+          sha256sum -c SHA256SUMS
       - name: Host packages
+        if: inputs.image_run == ''
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends mmdebstrap ubuntu-keyring e2fsprogs zstd acl libcap2-bin
       - name: Build and audit
+        if: inputs.image_run == ''
         run: |
           sudo env PODOS_WORK="$RUNNER_TEMP/vm" vm/image/build.sh all
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/vm/out"
@@ -159,40 +213,63 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  boot-smp:
+    # With uml-smp, whatever becomes of uml-inproc.
+    needs: [smp, passt, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+          pattern: "{vm-image,vm-passt-amd64,vm-state-amd64,test-kernel-smp}"
+      - name: Boot the image with passt as its network
+        run: |
+          set -eu
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android
+          # Two addresses of this host for the check of IPv6: the runner has none.
+          sudo ip link add podos6 type dummy
+          sudo ip link set podos6 up
+          for a in 2001:db8:76::1/64 fd76::1/64; do sudo ip -6 addr add "$a" dev podos6 nodad; done
+          export VM_IPV6="2001:db8:76::1 fd76::1"
+          set -- dl/test-kernel-smp/linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst
+          sudo -E vm/boot/check.sh "$@" /tmp/vm
+          # The state of a machine goes to another host (vm/STATE.md).
+          sudo vm/state/check.sh "$@" dl/vm-state-amd64/vm-state-linux-amd64 /tmp/vm
+
   boot:
     needs: [plan, kernel, passt, image]
-    if: always() && needs.passt.result == 'success' && needs.image.result == 'success' && (needs.kernel.result == 'success' || needs.plan.outputs.kernel == 'no')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dl
           pattern: "{vm-image,vm-passt-amd64,vm-state-amd64,vm-kernel}"
-      - name: Boot the image with passt as its network
+      - name: Boot the image with uml-inproc
         run: |
           set -eu
-          . vm/boot/kernel.env
-          curl -fsSL --retry 4 -o linux "$UML_SMP_URL"
-          echo "$UML_SMP_SHA256  linux" | sha256sum -c -
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android
-          sudo vm/boot/check.sh linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm
-          if [ -f dl/vm-kernel/linux ]; then
-            sudo env VM_REBOOT_EXITS=1 vm/boot/check.sh dl/vm-kernel/linux dl/vm-passt-amd64/passt-linux-amd64 \
-              dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm
-            # The state of a machine goes to another host (vm/STATE.md).
-            sudo vm/state/check.sh dl/vm-kernel/linux dl/vm-passt-amd64/passt-linux-amd64 \
-              dl/vm-image/ubuntu-vm-amd64.ext4.zst dl/vm-state-amd64/vm-state-linux-amd64 /tmp/vm
-          fi
+          sudo ip link add podos6 type dummy
+          sudo ip link set podos6 up
+          for a in 2001:db8:76::1/64 fd76::1/64; do sudo ip -6 addr add "$a" dev podos6 nodad; done
+          export VM_IPV6="2001:db8:76::1 fd76::1"
+          set -- dl/vm-kernel/linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst
+          sudo -E env VM_REBOOT_EXITS=1 VM_INCUS=1 vm/boot/check.sh "$@" /tmp/vm
+          # A host with no network at all.
+          sudo unshare -n sh -c 'ip link set lo up && exec env VM_IPV6= VM_OFFLINE=1 VM_REBOOT_EXITS=1 "$@"' sh vm/boot/check.sh "$@" /tmp/vm
+          # The state of a machine goes to another host (vm/STATE.md).
+          sudo vm/state/check.sh "$@" dl/vm-state-amd64/vm-state-linux-amd64 /tmp/vm
 
   assets:
     # All files of a release, with SHA256SUMS and the notes, as they are tested
     # and published (docs/maintenance.md, "A candidate of vm.yml").
-    needs: [passt-check, boot]
+    needs: [plan, passt-check, boot-smp, boot]
     # always(): the kernel job can be skipped (HOLD), and a skipped job skips
     # what comes after it.
-    if: always() && github.event_name == 'workflow_dispatch' && needs.passt-check.result == 'success' && needs.boot.result == 'success'
+    if: always() && github.event_name == 'workflow_dispatch' && needs.passt-check.result == 'success' && needs.boot-smp.result == 'success' && (needs.boot.result == 'success' || needs.plan.outputs.kernel == 'no')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -206,9 +283,12 @@ jobs:
           path: dl
           pattern: "vm-*"
       - name: Assets
+        env:
+          IMAGE_RUN: ${{ inputs.image_run }}
         run: |
           vm/release-assets.sh dl assets
           cat assets/SHA256SUMS
+          { echo "SHA256SUMS: \`$(sha256sum <assets/SHA256SUMS | cut -c1-64)\`"; [ -z "$IMAGE_RUN" ] || echo "The image comes from run $IMAGE_RUN."; } | tee -a "$GITHUB_STEP_SUMMARY"
           sha256sum assets/SHA256SUMS
       # Here, and not where they are published: both name this run and commit.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: 0BSD
+# Each download of the unkernel build: "KEY KIND LICENCE PATH URL [REF]"
+# (kernels/kept.sh).
+# KEY is the SHA-256, or the commit for the kind git. PATH is the place in vendor/ of
+# the upstream tree, or "tool" for a tool of kernels/toolchain.env. `build.sh fetch`
+# takes all of them before it builds anything, and `build.sh listed` fails when a
+# build took a file that is not here.
+0f20c0710b13033d052ebf693d8bf69aa5c400b8 git GPL-2.0-or-later unkernel https://github.com/pithings/unkernel
+5c986616994475d0e5f56f22dfddd2fadcd2c07b git GPL-2.0-only linux https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+ca7933e47d3a3451d81e72ac174dcb5aa28b59d1 git Apache-2.0_WITH_LLVM-exception llvm https://github.com/llvm/llvm-project.git refs/tags/llvmorg-22.1.8
+df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384 file Apache-2.0_WITH_LLVM-exception tool https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-Linux-X64.tar.xz
+70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 file MIT tool https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb file MIT tool https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
+dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8 file GPL-2.0-only downloads/busybox-static-1.37.0-r35.apk https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-static-1.37.0-r35.apk
+1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd file Apache-2.0 downloads/binaryen-version_134.a-x86_64-linux.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz
+7d135aa2550326a5acf20f53c518aea5a8900015ce50700044e40f818c31dd80 file GPL-2.0-or-later downloads/erofs-utils-1.9.4.tar.gz https://github.com/erofs/erofs-utils/archive/refs/tags/v1.9.4.tar.gz
+537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b file BSD-2-Clause_AND_GPL-2.0-or-later downloads/lz4-1.10.0.tar.gz https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz
+eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3 file BSD-3-Clause_OR_GPL-2.0-only downloads/zstd-1.5.7.tar.gz https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de file Alpine downloads/alpine-minirootfs-3.24.4-aarch64.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz
+7d35ce1a0a76de43f7621e2099e45bfd83e6d8cf667db657633ab1f374d05f72 file ISC downloads/alpine-apks/doas-6.8.2-r8.apk https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/doas-6.8.2-r8.apk
+731e5a2b9e564c66c10fa98f5db2dc8f8c55ae31017ec5068744d31116691822 file ISC downloads/alpine-apks/doas-sudo-shim-0.2.0-r0.apk https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/doas-sudo-shim-0.2.0-r0.apk
+247b26a4519187bec80e4b91bfca39d2882f58e608b9ac5a8d753f860823fad8 file Debian downloads/debian-trixie-slim-20261116-arm64.tar.gz https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/5994ab615f09f401eef80676e152b497e2a7b3ba/trixie/slim/oci/blobs/rootfs.tar.gz
+eacd7d46be71dc0631159e0c95a999e6e480c795a42dacad14503b24dccf6916 file MPL-2.0_AND_MIT downloads/wlandr-link-v0.1.0-261208-e72f4c9-linux-arm64.tar.gz https://github.com/pithings/wland/releases/download/v0.1.0-261208-e72f4c9/wlandr-link-linux-arm64.tar.gz
+0ddf1e8d5071d54d3edc407a5d9f855a784625c46b6ba7a74f8062f8ac7cf0ea file MPL-2.0 downloads/xwayland-satellite-0.8.3-1.fc43.aarch64.rpm https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/aarch64/xwayland-satellite-0.8.3-1.fc43.aarch64.rpm
+0584fba32e13e0ab8285fb16c27adea1ec03a73669c18702821094fd6ca86675 file Debian downloads/debian-lists/20261116T000000Z/debian/trixie/InRelease https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/InRelease
+be16b37b2f740f066ea93d35d56f04f94d63693e5a3eb421b052bf86fae75bcd file Debian downloads/debian-lists/20261116T000000Z/debian/trixie/main/binary-arm64/Packages.xz https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/main/binary-arm64/Packages.xz
+5abd14276db149bdebbf10107692f7dbd400e50847d746c71802488042c71412 file Debian downloads/debian-lists/20261116T000000Z/debian/trixie-updates/InRelease https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie-updates/InRelease
+eea860c5dea11680e64299adb2736c2367c4235763a66f2b70ca61ce1b51978a file Debian downloads/debian-lists/20261116T000000Z/debian/trixie-updates/main/binary-arm64/Packages.xz https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie-updates/main/binary-arm64/Packages.xz
+787ce8d47494fb7cc048bfb42bf46fa8672f3fb9dede9b02e4120a128bfcb732 file Debian downloads/debian-lists/20261116T000000Z/debian-security/trixie-security/InRelease https://snapshot.debian.org/archive/debian-security/20261116T000000Z/dists/trixie-security/InRelease
+da10b3ed199a5577402efafbbef2428fb9724168c8bdfd8768efaf17340a67fb file Debian downloads/debian-lists/20261116T000000Z/debian-security/trixie-security/main/binary-arm64/Packages.xz https://snapshot.debian.org/archive/debian-security/20261116T000000Z/dists/trixie-security/main/binary-arm64/Packages.xz
+276dbed691664effd4be91435f7e0d1552f0ab645c0aa0397de9ba5900e13b74 file Debian downloads/debian-lists/20261116T000000Z/debian/trixie/main/Contents-arm64.gz https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/main/Contents-arm64.gz
+0c2e2d099588073221d6eebb0a84e950f1728818faf527de9034d0116f7a8221 file Debian downloads/debian-lists/20261116T000000Z/debian/trixie/main/Contents-all.gz https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/main/Contents-all.gz
+3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4 source GPL-2.0-only busybox https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c source-git Alpine aports https://github.com/alpinelinux/aports

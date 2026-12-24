@@ -22,13 +22,9 @@ install -d -m 700 /root/.ssh
 chmod 440 /etc/sudoers.d/90-agent
 chmod 600 /etc/netplan/50-podos-vm.yaml
 chmod 755 /etc/update-motd.d/55-podos-vm
-# The place where a supervisor of the host can look for the end time.
-ln -sfn podos-vm /etc/colab-machine
 install -d -m 755 /etc/podos-vm
-# The old name of vm-seed, which a supervisor of the host can call.
-ln -sfn /usr/lib/podos/vm-seed /usr/local/sbin/colab-firstboot
 
-systemctl enable -q podos-vm-seed podos-vm-tailnet podos-vm-alive ssh.service systemd-networkd systemd-resolved \
+systemctl enable -q podos-vm-grow podos-vm-seed podos-vm-tailnet podos-vm-alive ssh.service systemd-networkd systemd-resolved \
 	systemd-timesyncd docker containerd cron fstrim.timer tailscaled
 systemctl disable -q ssh.socket 2>/dev/null || true
 # For hardware, a second machine, or a download in the first minutes.

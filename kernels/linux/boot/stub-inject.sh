@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
-# A manual reproducer of patch linux-7.3.7/0026 (T-062): inject one host
+# A manual reproducer of patch linux-7.4/0026 (T-062): inject one host
 # system call into the code of the ptrace stub of a running uml kernel,
 # and show that the seccomp filter of the stub kills the stub.
 #

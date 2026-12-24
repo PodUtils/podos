@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // A host test of the seccomp filter of the UML ptrace stub (patch
-// linux-7.3.7/0026, T-062). check.sh cuts ptrace_filter_install() out of
+// linux-7.4/0026, T-062). check.sh cuts ptrace_filter_install() out of
 // the patched stub_exe.c into spf.inc; this program includes it.
 //
 //   stubfilter

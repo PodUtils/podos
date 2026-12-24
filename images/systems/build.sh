@@ -54,6 +54,8 @@ in_packages() {
 
 in_root() {
 	local t="$w/tree" d
+	# Never remove a tree with the /dev of the host in it.
+	! grep -q " $t/" /proc/mounts || die "a mount is left in $t"
 	[ ! -d "$t" ] || rm -r "${t:?}"
 	mkdir -p "$t"
 	tar -xpf "$w/packages.tar" --numeric-owner --xattrs --xattrs-include='*' -C "$t"

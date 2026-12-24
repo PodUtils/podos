@@ -1,0 +1,451 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] js: the screen in a snapshot, and small steps of the wheel
+
+From PodUtils/bunix (sdk/patches/0002, 2026-12-24). A snapshot keeps the 2D
+resources of virtio-gpu, the scanout, the pointer and the size of the screen.
+The copies of the host have a limit, because the guest names the sizes. A
+change of the size that comes while the guest reads it is told again.
+tabletScroll() sends small steps of both wheels (the podos Linux patch 0012).
+The sound of a page has a volume.
+---
+ js/core/input.ts      |  30 ++++++++++
+ js/core/kernel.ts     |   9 ++-
+ js/core/snapshot.ts   |   9 +--
+ js/core/virtio-gpu.ts | 152 ++++++++++++++++++++++++++++++++++++++++++++------
+ js/web/audio.ts       |  13 ++++-
+ 5 files changed, 187 insertions(+), 26 deletions(-)
+
+diff --git a/js/core/input.ts b/js/core/input.ts
+index 9289fc8..4dc11c5 100644
+--- a/js/core/input.ts
++++ b/js/core/input.ts
+@@ -28,7 +28,10 @@ export const EV_ABS = 3;
+ export const SYN_REPORT = 0;
+ export const REL_X = 0;
+ export const REL_Y = 1;
++export const REL_HWHEEL = 6;
+ export const REL_WHEEL = 8;
++export const REL_WHEEL_HI_RES = 11;
++export const REL_HWHEEL_HI_RES = 12;
+ export const ABS_X = 0;
+ export const ABS_Y = 1;
+ /** The tablet's ABS_X/ABS_Y range is 0..ABS_MAX. */
+@@ -40,6 +43,10 @@ export const BTN_MIDDLE = 0x112;
+ export const INPUT_KEYBOARD = 0;
+ export const INPUT_MOUSE = 1;
+ export const INPUT_TABLET = 2;
++/** In the open mask: the absolute pointer has the two wheels with small steps. Not each kernel does. */
++export const INPUT_SMALL_STEPS = 1 << 8;
++/** Small steps of one click of a wheel, as Linux counts them. */
++const CLICK = 120;
+ 
+ const ENODEV = 19;
+ /** Queued events at most (each 4 numbers); further motion is dropped. */
+@@ -121,6 +128,8 @@ export class InputHost implements Evdev {
+ 	#tabletButtons = new Set<number>();
+ 	/** Last absolute position sent (device units), to skip repeats. */
+ 	#abs: [number, number] = [-1, -1];
++	/** Small steps that are not a whole click yet: of the wheel, and of the one to the side. */
++	#steps: [number, number] = [0, 0];
+ 	#memory: () => WebAssembly.Memory;
+ 	#raise: () => void;
+ 	#onChange: ((state: InputState) => void) | undefined;
+@@ -228,6 +237,27 @@ export class InputHost implements Evdev {
+ 		return clicks ? this.#send(INPUT_TABLET, [EV_REL, REL_WHEEL, clicks]) : true;
+ 	}
+ 
++	/**
++	 * Small steps of the wheels of the absolute pointer, CLICK to a click: up
++	 * and right are positive. A program gets the clicks too. A kernel without
++	 * small steps gets the clicks of the first wheel only.
++	 */
++	tabletScroll(up: number, right: number): boolean {
++		if (!this.tabletOpen) return this.#drop();
++		const small = !!(this.mask & INPUT_SMALL_STEPS), ev: number[] = [];
++		for (const [i, steps, code, click] of [[0, up, REL_WHEEL_HI_RES, REL_WHEEL], [1, right, REL_HWHEEL_HI_RES, REL_HWHEEL]] as const) {
++			const n = Math.round(steps);
++			if (!n || (i && !small)) continue;
++			// A turn back begins a new click.
++			if (this.#steps[i] * n < 0) this.#steps[i] = 0;
++			const clicks = Math.trunc((this.#steps[i] + n) / CLICK);
++			this.#steps[i] += n - clicks * CLICK;
++			if (small) ev.push(EV_REL, code, n);
++			if (clicks) ev.push(EV_REL, click, clicks);
++		}
++		return ev.length ? this.#send(INPUT_TABLET, ev) : true;
++	}
++
+ 	/** Release every key and button the guest saw pressed (e.g. when the page loses focus). */
+ 	releaseAll(): void {
+ 		for (const c of [...this.#keys]) this.key(c, false);
+diff --git a/js/core/kernel.ts b/js/core/kernel.ts
+index 0e7b89b..acd55b1 100644
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -1095,7 +1095,7 @@ export class Kernel {
+ 		if (this.vsock.enabled) d.vsock = this.vsock.probed ? this.vsock.saveState() : null;
+ 		if (this.shm.enabled) d.shm = this.shm.probed ? this.shm.saveState() : null;
+ 		if (this.opts.net) d.network = this.netMac ? { mac: [...this.netMac] } : null;
+-		if (this.gpu) d.gpu = this.virtio.probed ? { transport: this.virtio.saveState() } : null;
++		if (this.gpu) d.gpu = this.virtio.probed ? { transport: this.virtio.saveState(), model: this.gpu.saveState() } : null;
+ 		if (this.serial.enabled) d.serial = this.serial.probed ? this.serial.saveState() : null;
+ 		if (this.bluetooth.enabled) d.bluetooth = this.bluetooth.probed ? this.bluetooth.saveState() : null;
+ 		if (this.usb.enabled) d.usb = this.usb.probed ? this.usb.saveState() : null;
+@@ -1115,7 +1115,12 @@ export class Kernel {
+ 		if (d.camera) this.camera.restoreState(d.camera);
+ 		if (d.vsock) this.vsock.restoreState(d.vsock);
+ 		if (d.shm) this.shm.restoreState(d.shm);
+-		if (d.gpu) this.virtio.restoreState(d.gpu.transport);
++		if (d.gpu) {
++			this.virtio.restoreState(d.gpu.transport);
++			if (d.gpu.model) this.gpu?.restoreState(d.gpu.model);
++			// The guest keeps its size until the host says another one: else it would take the first size of a new machine for a moment.
++			if (d.gpu.model?.size) this.display.setSize(d.gpu.model.size);
++		}
+ 		// No port state: ports the guest had open come back hung up (with or without the option now).
+ 		if (d.serial) this.serial.restoreState(d.serial);
+ 		// No controller state: the restored kernel drops its hci0 and takes what this machine attaches, as a new id.
+diff --git a/js/core/snapshot.ts b/js/core/snapshot.ts
+index 6884e14..17013a7 100644
+--- a/js/core/snapshot.ts
++++ b/js/core/snapshot.ts
+@@ -29,6 +29,7 @@ import type { UsbSnapshot } from "./usb.ts";
+ import type { SoundSnapshot } from "./sound.ts";
+ import type { TtySessionSnapshot } from "./tty.ts";
+ import type { VirtioTransportSnapshot } from "./virtio.ts";
++import type { VirtioGpuSnapshot } from "./virtio-gpu.ts";
+ import type { VsockSnapshot } from "./vsock.ts";
+ import { hasSimd } from "./simd.ts";
+ import { isZeroBytes } from "./zero-scan.ts";
+@@ -51,11 +52,11 @@ export interface DeviceSnapshots {
+ 	/** The MAC the guest's kwnet got. */
+ 	network?: { mac: number[] } | null;
+ 	/**
+-	 * virtio-gpu (kwvirtio): the transport's state. A snapshot is refused
+-	 * while the device holds resources or commands (virtio-gpu.ts), so the
+-	 * model itself has nothing to keep.
++	 * virtio-gpu (kwvirtio): the transport's state, and the 2D resources
++	 * with the scanout. A snapshot is refused while a backend holds 3D
++	 * resources or a command is on its way (virtio-gpu.ts).
+ 	 */
+-	gpu?: { transport: VirtioTransportSnapshot[] } | null;
++	gpu?: { transport: VirtioTransportSnapshot[]; model?: VirtioGpuSnapshot } | null;
+ 	/**
+ 	 * kwserial: the port count and the ports the guest had open, which a
+ 	 * restore hangs up. No port state. Not checked against the restoring
+diff --git a/js/core/virtio-gpu.ts b/js/core/virtio-gpu.ts
+index 31ab4e9..13663d7 100644
+--- a/js/core/virtio-gpu.ts
++++ b/js/core/virtio-gpu.ts
+@@ -9,8 +9,8 @@
+ // physical size of the display option, fitted by fitGpuSize(); a change on
+ // a running machine is a display event, displayChanged()), RESOURCE_CREATE_2D, RESOURCE_UNREF,
+ // RESOURCE_ATTACH_BACKING and DETACH_BACKING, SET_SCANOUT,
+-// TRANSFER_TO_HOST_2D, RESOURCE_FLUSH, and the cursor queue (taken and
+-// ignored). No capsets (no VIRTIO_GPU_F_VIRGL), so Mesa in the guest uses
++// TRANSFER_TO_HOST_2D, RESOURCE_FLUSH, and the cursor queue (UPDATE_CURSOR
++// of a 2D resource goes to onCursor). No capsets (no VIRTIO_GPU_F_VIRGL), so Mesa in the guest uses
+ // software rendering on dumb buffers.
+ //
+ // Resources: a guest resource's pixels live in its backing, guest pages the
+@@ -134,6 +134,30 @@ interface Rect {
+ 	height: number;
+ }
+ 
++/** What a machine snapshot keeps of the 2D model: the pixels are in the backing, in the guest's memory. */
++export interface VirtioGpuSnapshot {
++	resources: { id: number; format: number; width: number; height: number; backing: [number, number][] | null }[];
++	scanout: { id: number; rect: Rect } | null;
++	/** The pointer's picture; without it a restored page has no pointer until the guest sets another one. */
++	cursor?: { id: number; hotX: number; hotY: number } | null;
++	/** The size of the display that the guest knows. */
++	size?: DisplaySize | null;
++}
++
++/** Host copies of all shown resources together: two pictures of 7680x4320, or many small ones. */
++const MAX_HOST_BYTES = 1 << 28;
++/** The widest pointer. The driver of Linux offers 64. */
++const MAX_CURSOR = 256;
++
++/** The pointer's picture (UPDATE_CURSOR): BGRA with premultiplied alpha, and its hot spot; null hides it. */
++export interface CursorImage {
++	width: number;
++	height: number;
++	hotX: number;
++	hotY: number;
++	pixels: Uint8Array<ArrayBuffer>;
++}
++
+ /** What a backend is given besides a command. */
+ export interface GpuBackendContext {
+ 	/** The kernel's memory (read at call time; a backend on another thread gets copies). */
+@@ -176,7 +200,7 @@ export interface VirtioGpuOptions {
+ 	memory: () => WebAssembly.Memory;
+ 	display: GpuDisplay;
+ 	backend?: GpuBackend;
+-	/** A RESOURCE_FLUSH of the scanout's resource (the rectangle). */
++	/** A RESOURCE_FLUSH of the scanout's resource: the changed part of the screen. It can be set later too. */
+ 	onFlush?: (rect: Rect) => void;
+ 	log?: (msg: string) => void;
+ }
+@@ -210,7 +234,13 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 	#memory: () => WebAssembly.Memory;
+ 	#display: GpuDisplay;
+ 	#backend: GpuBackend | undefined;
+-	#onFlush: ((rect: Rect) => void) | undefined;
++	onFlush: ((rect: Rect) => void) | undefined;
++	/** The scanout shows another picture (scanoutPixels()), or none. */
++	onScanout: (() => void) | undefined;
++	onCursor: ((c: CursorImage | null) => void) | undefined;
++	/** The pointer's picture that the guest set last. */
++	cursor: CursorImage | null = null;
++	#cursorAt: { id: number; hotX: number; hotY: number } | null = null;
+ 	#log: (msg: string) => void;
+ 	#resources = new Map<number, Resource>();
+ 	/** Scanout 0: the resource and the rectangle shown, or null. */
+@@ -220,6 +250,8 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 	#eventsRead = 0;
+ 	/** The size last answered to GET_DISPLAY_INFO, or null before the first (displayChanged()). */
+ 	#told: DisplaySize | null = null;
++	/** The same for GET_EDID, where Linux takes its modes from. */
++	#edid: DisplaySize | null = null;
+ 	/** An unfenced backend command is pending: later ones wait. */
+ 	#stalled = false;
+ 	/** The last fenced answer still to go back (later fenced answers go after it). */
+@@ -233,7 +265,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 		this.#memory = opts.memory;
+ 		this.#display = opts.display;
+ 		this.#backend = opts.backend;
+-		this.#onFlush = opts.onFlush;
++		this.onFlush = opts.onFlush;
+ 		this.#log = opts.log ?? (() => {});
+ 	}
+ 
+@@ -253,7 +285,11 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 
+ 	configWrite(offset: number, data: Uint8Array): void {
+ 		// events_clear (offset 4): write 1 to clear.
+-		if (offset === 4 && data.length >= 4) this.#eventsRead &= ~new DataView(data.buffer, data.byteOffset).getUint32(0, true);
++		if (offset !== 4 || data.length < 4) return;
++		const clear = new DataView(data.buffer, data.byteOffset).getUint32(0, true);
++		this.#eventsRead &= ~clear;
++		// Linux reads the size and clears the event after that. A change in between is told again, or it would be lost.
++		if (clear & EVENT_DISPLAY) this.displayChanged();
+ 	}
+ 
+ 	/** Set by the owner (Kernel): tells the transport that the config changed. */
+@@ -274,8 +310,8 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 	 * True when raised.
+ 	 */
+ 	displayChanged(force = false): boolean {
+-		const s = this.#size(), t = this.#told;
+-		if (!force && (!t || (t.width === s.width && t.height === s.height && t.dpi === s.dpi))) return false;
++		const s = this.#size(), old = (t: DisplaySize | null) => t !== null && (t.width !== s.width || t.height !== s.height || t.dpi !== s.dpi);
++		if (!force && !old(this.#told) && !old(this.#edid)) return false;
+ 		this.#eventsRead |= EVENT_DISPLAY;
+ 		this.#notifyFn?.();
+ 		return true;
+@@ -310,7 +346,84 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 	 */
+ 	held(): string {
+ 		const back = this.#backend?.blocker?.() ?? "";
+-		return this.#resources.size && !back.includes("virtio-gpu resources") ? ["virtio-gpu resources", back].filter(Boolean).join(", ") : back;
++		// 2D resources are in saveState().
++		return back;
++	}
++
++	/** The 2D model's state for a snapshot. A backend's resources are not in it (held()). */
++	saveState(): VirtioGpuSnapshot {
++		const s = this.#scanout;
++		return {
++			resources: [...this.#resources.values()].map(({ id, format, width, height, backing }) => ({
++				id, format, width, height, backing: backing && backing.map((b): [number, number] => [b.addr, b.len]),
++			})),
++			scanout: s && { id: s.res.id, rect: { ...s.rect } },
++			cursor: this.#cursorAt && { ...this.#cursorAt },
++			size: this.displaySize,
++		};
++	}
++
++	/** A restored snapshot: make the resources again, and the shown one's copy from the guest's memory, which is loaded. */
++	restoreState(s: VirtioGpuSnapshot): void {
++		this.#resources.clear();
++		for (const { id, format, width, height, backing } of s.resources) {
++			const starts: number[] = [];
++			let total = 0;
++			for (const [, len] of backing ?? []) {
++				starts.push(total);
++				total += len;
++			}
++			this.#resources.set(id, { id, format, width, height, backing: backing && backing.map(([addr, len]) => ({ addr, len })), starts, host: null });
++		}
++		this.#setCursor(s.cursor ?? null);
++		const res = s.scanout && this.#resources.get(s.scanout.id);
++		if (!res) return;
++		const { rect } = s.scanout!;
++		if (rect.x + rect.width > res.width || rect.y + rect.height > res.height) return;
++		this.#show(res);
++		this.#setScanout({ res, rect });
++	}
++
++	/** The host copy of a resource, made at its first scanout. The guest names the size, so all copies together have a limit. */
++	#show(res: Resource): void {
++		if (res.host) return;
++		const n = res.width * res.height * 4;
++		let held = n;
++		for (const other of this.#resources.values()) held += other.host?.length ?? 0;
++		if (held > MAX_HOST_BYTES) throw new GpuError(GPU_RESP.ERR_OUT_OF_MEMORY, `${res.width}x${res.height} on the screen`);
++		// Shared where it can be: a page then draws from it, and no pixels are posted.
++		res.host = new Uint8Array((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated ? new SharedArrayBuffer(n) : new ArrayBuffer(n));
++		this.#transfer(res, { x: 0, y: 0, width: res.width, height: res.height }, 0);
++	}
++
++	/** The host copy of the shown resource (XRGB8888) with its first pixel and its stride, or null. */
++	scanoutPixels(): { pixels: Uint8Array; offset: number; stride: number; width: number; height: number } | null {
++		const s = this.#scanout;
++		if (!s) return null;
++		const stride = s.res.width * 4;
++		return { pixels: s.res.host!, offset: s.rect.y * stride + s.rect.x * 4, stride, width: s.rect.width, height: s.rect.height };
++	}
++
++	/** struct virtio_gpu_update_cursor: the position (16 bytes), then the resource and the hot spot. */
++	#cursorCommand(req: Uint8Array): void {
++		const dv = new DataView(req.buffer, req.byteOffset, req.byteLength);
++		if (req.length < HDR + 28 || dv.getUint32(0, true) !== GPU_CMD.UPDATE_CURSOR) return;
++		const id = dv.getUint32(HDR + 16, true);
++		if (id && !this.#resources.has(id)) return;
++		this.#setCursor(id ? { id, hotX: dv.getUint32(HDR + 20, true), hotY: dv.getUint32(HDR + 24, true) } : null);
++	}
++
++	#setCursor(at: { id: number; hotX: number; hotY: number } | null): void {
++		const res = at && this.#resources.get(at.id);
++		let c: CursorImage | null = null;
++		if (res?.backing && res.width <= MAX_CURSOR && res.height <= MAX_CURSOR) {
++			const pixels = new Uint8Array(res.width * res.height * 4);
++			this.#gather(res, new Uint8Array(this.#memory().buffer), 0, pixels, 0, pixels.length);
++			c = { width: res.width, height: res.height, hotX: at!.hotX, hotY: at!.hotY, pixels };
++		}
++		this.#cursorAt = c && at;
++		this.cursor = c;
++		try { this.onCursor?.(c); } catch {}
+ 	}
+ 
+ 	/** Resources the 2D model holds (for tests and stats). */
+@@ -330,6 +443,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 			// Cursor commands: no answer but the buffer back.
+ 			for (let c = q.pop(); c; c = q.pop()) {
+ 				this.stats.cursor++;
++				this.#cursorCommand(q.read(c));
+ 				q.push(c, 0);
+ 			}
+ 			return;
+@@ -425,7 +539,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 				need(HDR + 8);
+ 				if (dv.getUint32(HDR, true) !== 0) throw new GpuError(GPU_RESP.ERR_INVALID_SCANOUT_ID, "edid");
+ 				const out = resp(GPU_RESP.OK_EDID, HDR + 8 + 1024);
+-				const edid = makeEdid(this.#size());
++				const edid = makeEdid(this.#edid = this.#size());
+ 				new DataView(out.buffer).setUint32(HDR, edid.length, true);
+ 				out.set(edid, HDR + 8);
+ 				return out;
+@@ -502,10 +616,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
+ 				}
+ 				if (r.x + r.width > res.width || r.y + r.height > res.height) throw new GpuError(GPU_RESP.ERR_INVALID_PARAMETER, "set_scanout rect");
+-				if (!res.host) {
+-					res.host = new Uint8Array(res.width * res.height * 4);
+-					this.#transfer(res, { x: 0, y: 0, width: res.width, height: res.height }, 0);
+-				}
++				this.#show(res);
+ 				this.#setScanout({ res, rect: r });
+ 				return resp(GPU_RESP.OK_NODATA);
+ 			}
+@@ -526,13 +637,16 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 				if (!res) {
+ 					if (this.#scanout3d?.id === dv.getUint32(HDR + 16, true)) {
+ 						this.stats.flushes++;
+-						try { this.#onFlush?.(r); } catch {}
++						try { this.onFlush?.(r); } catch {}
+ 					}
+ 					return this.#toBackend(req, GPU_RESP.ERR_INVALID_RESOURCE_ID);
+ 				}
+ 				if (this.#scanout?.res === res) {
+ 					this.stats.flushes++;
+-					try { this.#onFlush?.(r); } catch {}
++					// The guest names a part of the resource; the screen can be a part of it too.
++					const s = this.#scanout.rect, x = Math.max(r.x, s.x), y = Math.max(r.y, s.y);
++					const width = Math.min(r.x + r.width, s.x + s.width) - x, height = Math.min(r.y + r.height, s.y + s.height) - y;
++					if (width > 0 && height > 0) try { this.onFlush?.({ x: x - s.x, y: y - s.y, width, height }); } catch {}
+ 				}
+ 				return resp(GPU_RESP.OK_NODATA);
+ 			}
+@@ -575,7 +689,10 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 			if (!s) this.#display.setScanout(null);
+ 		}
+ 		if (!s) {
+-			if (was) this.#display.setScanout(null);
++			if (was) {
++				this.#display.setScanout(null);
++				try { this.onScanout?.(); } catch {}
++			}
+ 			return;
+ 		}
+ 		const { res, rect } = s;
+@@ -587,6 +704,7 @@ export class VirtioGpu implements VirtioDeviceModel {
+ 			mode: { width: rect.width, height: rect.height, stride, format: FOURCC_XRGB8888 },
+ 			pixels: () => res.host!.subarray(start),
+ 		});
++		try { this.onScanout?.(); } catch {}
+ 	}
+ 
+ 	/** A backend's resource on the scanout: the display gets its mode and no pixels (the renderer presents it). */
+diff --git a/js/web/audio.ts b/js/web/audio.ts
+index 6f47e67..556822d 100644
+--- a/js/web/audio.ts
++++ b/js/web/audio.ts
+@@ -195,6 +195,8 @@ export interface AudioOut extends SoundSink {
+ 	readonly playing: boolean;
+ 	/** Silences the output; the guest's stream goes on. */
+ 	muted: boolean;
++	/** 0 to 1, for the time when it is not muted. */
++	volume: number;
+ 	/**
+ 	 * Start or resume the output: call it from a click or key handler (a
+ 	 * play button). Not needed for gestures that reach the document, which
+@@ -241,7 +243,7 @@ export function createAudioOut(opts: AudioOutOptions = {}): AudioOut {
+ 	const holdS = opts.holdSeconds !== undefined && opts.holdSeconds >= 0 ? opts.holdSeconds : HOLD_S;
+ 	let state: AudioOutState = "idle", told: AudioOutState = "idle";
+ 	let saidWaiting = false;
+-	let muted = opts.muted ?? false;
++	let muted = opts.muted ?? false, volume = 1;
+ 	let failed = false, closed = false;
+ 	let ctx: AudioContext | null = null;
+ 	let gain: GainNode | null = null;
+@@ -440,7 +442,7 @@ export function createAudioOut(opts: AudioOutOptions = {}): AudioOut {
+ 		ctx = c;
+ 		c.addEventListener("statechange", onContextState);
+ 		gain = c.createGain();
+-		gain.gain.value = muted ? 0 : 1;
++		gain.gain.value = muted ? 0 : volume;
+ 		gain.connect(c.destination);
+ 		mode = c.audioWorklet && globalThis.isSecureContext ? "worklet" : "buffers";
+ 		log(`[audio] AudioContext ${c.sampleRate} Hz, ${mode === "worklet" ? "AudioWorklet" : "scheduled buffers (no AudioWorklet here)"}, ` +
+@@ -537,10 +539,15 @@ export function createAudioOut(opts: AudioOutOptions = {}): AudioOut {
+ 		},
+ 		get state() { return state; },
+ 		get playing() { return playing; },
++		get volume() { return volume; },
++		set volume(v: number) {
++			volume = Math.min(1, Math.max(0, v));
++			if (gain && !muted) gain.gain.value = volume;
++		},
+ 		get muted() { return muted; },
+ 		set muted(on: boolean) {
+ 			muted = on;
+-			if (gain) gain.gain.value = on ? 0 : 1;
++			if (gain) gain.gain.value = on ? 0 : volume;
+ 		},
+ 		resume,
+ 		stats: () => ({

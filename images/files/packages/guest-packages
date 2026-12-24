@@ -127,6 +127,11 @@ busy() {
 . "${0%/*}/packages-tool"
 
 case $op in
+room)
+	# Only the package tool calls this (apt.sh).
+	tool_room
+	exit
+	;;
 broken)
 	# For guest-repair.service. It waits, without a lock, until nobody installs:
 	# there is no second look before the next start.
@@ -137,11 +142,6 @@ broken)
 		sleep 5
 	done
 	tool_broken
-	exit
-	;;
-room)
-	# From apt itself, with the log of the call that runs.
-	tool_room "$@"
 	exit
 	;;
 repair)
