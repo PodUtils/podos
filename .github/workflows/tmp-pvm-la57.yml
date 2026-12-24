@@ -1,0 +1,55 @@
+# Temporary, on wip/pvm-74 only: the tests of pvm-nested.sh on the port
+# without the fixes (RED), each alone because one can end the host, then all
+# tests on the pair of the run in GREEN.
+name: tmp-pvm-la57
+on:
+  push:
+    branches: [wip/pvm-74]
+    paths: [.github/workflows/tmp-pvm-la57.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  RED: "51521583212"
+  GREEN: "51541439350"
+jobs:
+  nested:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The pairs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sudo chmod 666 /dev/kvm
+          grep -m1 'model name' /proc/cpuinfo; grep -m1 -o ' la57' /proc/cpuinfo || echo "no la57"
+          w="$RUNNER_TEMP/pvm"; mkdir -p "$w"
+          for p in "red $RED" "green $GREEN"; do
+            set -- $p; [ -n "${2:-}" ] || continue
+            gh run download "$2" -R "$GITHUB_REPOSITORY" -p 'kernel-pvm-*' -D "$w/$1"
+            dpkg-deb -x "$w/$1"/kernel-pvm-host/linux-image-*.deb "$w/$1/root"
+          done
+          bash -c 'work="$1"; . kernels/lib.sh; ensure_zig "$1/tools"' _ "$w"
+      - name: The tests
+        run: |
+          set +e -u
+          w="$RUNNER_TEMP/pvm"
+          run() { # run PAIR LABEL
+            m="$w/$1/root"; [ -d "$m/lib/modules" ] || m="$m/usr"
+            kernels/linux/boot/pvm-nested.sh "$w/$1/kernel-pvm-host/bzImage" "$m" "$w/$1/kernel-pvm-guest/bzImage" "$w/$1-$2" "$w/tools/zig/zig" >"$w/$1-$2.log" 2>&1
+            echo "##### $1 $2: exit $?"; grep -a 'podos-pvm\|pvm-guest:\|PVM-HOST\|pvm-nested:\|cut here\|BUG:\|Oops\|panic\|double fault\|RIP:\|podos-boot: bpf' "$w/$1-$2.log" | cut -c1-260 | awk '!s[$0]++' | head -60
+            grep -aq 'PVM-HOST-' "$w/$1-$2.log" || { echo "--- tail"; tail -n 25 "$w/$1-$2.log" | cut -c1-200; }
+          }
+          for t in stale-nopcid recycle cpuid bench idle boot; do PVM_TESTS=$t BOOT_TIMEOUT=240 run red $t; done
+          if [ -d "$w/green" ]; then
+            PVM_LEVELS=4 BOOT_TIMEOUT=600 run green kvm4
+            if grep -qw la57 /proc/cpuinfo; then PVM_LEVELS=5 BOOT_TIMEOUT=600 run green kvm5; fi
+            [ "${{ matrix.copy }}" != 1 ] || PVM_ACCEL=tcg PVM_LEVELS=5 PVM_TESTS="boot idle" BOOT_TIMEOUT=900 run green tcg5
+          fi
+# run 3
