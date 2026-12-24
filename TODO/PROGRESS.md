@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 104 entries: 19 open, 10 partial, 0 blocked, 75 done.
+`TODO/INDEX.md` holds 107 entries: 19 open, 13 partial, 0 blocked, 75 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -97,12 +97,17 @@ each sibling issue addressed to podos, with its state.
     moment, and its OOM killer does not wait. First count how often.
 26. T-099 (P2, M1): `uml-inproc` stands still while the host refuses one more
     thread. Do it in the next series, with its author.
-27. T-101 (P2, M1): `vm.yml` can take the image of an earlier run. Do it
-    after the `vm-*` release: it changes the release workflow.
+27. T-101 (P2, M1, partial): `vm.yml` can take the image of an earlier run.
+    No full run with `image_run` has finished.
 28. T-103 (P2, M1): After a panic of a `uml-inproc` guest, the host process
     does not end. Find why, and give the fix to the author of the series.
-29. T-104 (P2, M1): The link of a UML kernel uses the GNU ld of the host;
-    Ubuntu 22.04 fails. Pin it, or check the version.
+29. T-104 (P2, M1, partial): The link of a UML kernel uses the GNU ld of the
+    host. The build now stops below GNU ld 2.42; the pin stays.
+30. T-145 (P2, M2): The disk of a UML kernel does not see that its file grew.
+31. T-146 (P3, M2): The UML kernels make 13 network interfaces that nobody
+    asked for.
+32. T-147 (P3, M2): The host can only read on the console that it is short of
+    memory.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

@@ -591,7 +591,7 @@ were found in the move to Linux 7.4:
 * `0082` (T-140): with no COW file, a discard of up to 128 MiB is one
   `fallocate()` of the host.
 * `0083` to `0085` (T-141, `boot/hostfs.sh`): hostfs, see below.
-* `0086` (T-142, `boot/grow.sh`): a disk grows while the guest runs:
+* `0086` (T-145, `boot/grow.sh`): a disk grows while the guest runs:
 
 ```sh
 truncate -s 100G disk                       # on the host

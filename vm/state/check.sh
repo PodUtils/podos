@@ -60,7 +60,7 @@ for n in $(seq "${SAVES:-10}"); do
 	echo "${r#vm-state: saved }" >"$w/seed/rw/saved"
 	sleep 1
 done
-# The disk grows while a save runs (patch 0086 of the UML series, T-142).
+# The disk grows while a save runs (patch 0086 of the UML series, T-145).
 rm -f "$top/grown"
 (until [ -e "$top/grown" ]; do state save "$w/disk" "$st" --map "$w/run/dirty" --program "$w/linux" || exit 1; done) >"$top/grow.txt" 2>&1 &
 saves=$!

@@ -1,0 +1,15 @@
+[Unit]
+Description=Let the file system of / take all of its disk
+Documentation=file:/usr/lib/podos/vm-seed
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/podos/vm-seed grow
+TimeoutStartSec=600
+
+[Install]
+WantedBy=sysinit.target

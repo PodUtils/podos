@@ -1,44 +1,185 @@
 #!/bin/bash
 # SPDX-License-Identifier: 0BSD
-# The seed of the host (vm/README.md, "The seed"): a directory of the host,
-# read through hostfs. The kernel command line names it:
-# podos.hostseed=DIR (colab.seed=DIR is the same).
+# The seed of the host (vm/SEED.md): a directory of the host, read through
+# hostfs. The kernel command line names it: podos.hostseed=DIR
 #
-#   vm-seed [boot]   the name, the keys, the mounts, the package mirror;
-#                    the first boot also makes the SSH host keys
+#   vm-seed grow     the file system of / takes all of its disk
+#   vm-seed [boot]   the SSH host keys on the first boot, the sysctl words of
+#                    the command line, then all files of the seed
 #   vm-seed keys     add the keys of stdin for root and agent
 #   vm-seed tailnet  join the tailnet with rw/ts-key and delete that file
 #   vm-seed alive    write the time to rw/alive every 10 s
+#   vm-seed path     print the directory of the seed, or nothing
 set -uo pipefail
-seed=$(sed -nE 's/.*\b(podos\.hostseed|colab\.seed)=([^ ]*).*/\2/p' /proc/cmdline)
+VERSION=2 # of the seed (vm/SEED.md)
+own=/var/lib/podos-vm           # what this machine has taken already
+run=/run/podos-vm               # what the seed says in this life
+bundle=/etc/ssl/certs/ca-certificates.crt
+seed=$(sed -nE 's/^(.* )?podos\.hostseed=([^ ]*).*/\2/p' /proc/cmdline)
+
+# A finding for the host: the journal and rw/problems.
+problem() { echo "vm-seed: $*" >&2; mkdir -p "$run" && echo "$*" >>"$run/problems"; }
+
+# put FILE < CONTENT: 0 when that changed the file. Never half a file.
+put() {
+	local t
+	mkdir -p "$(dirname "$1")" && t=$(mktemp "$1.XXXXXX") && cat >"$t" || return 1
+	if cmp -s "$t" "$1"; then rm -f "$t"; return 1; fi
+	chmod 644 "$t" && mv "$t" "$1"
+}
 
 # A key that is there stays, a new one is added one time.
 keys() {
 	local k h
-	while read -r k; do
+	while read -r k || [ -n "$k" ]; do
 		[ -n "$k" ] || continue
 		for h in /root /home/agent; do
-			grep -qxF "$k" "$h/.ssh/authorized_keys" 2>/dev/null && continue
+			grep -qxF -- "$k" "$h/.ssh/authorized_keys" 2>/dev/null && continue
 			install -d -m 700 "$h/.ssh"
 			echo "$k" >>"$h/.ssh/authorized_keys"
 		done
 	done
-	chmod 600 /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys
+	for h in /root /home/agent; do [ ! -e "$h/.ssh/authorized_keys" ] || chmod 600 "$h/.ssh/authorized_keys"; done
 	chown -R agent:agent /home/agent/.ssh
 }
 
-boot() {
-	local s=/run/podos-vm-seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
-	mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s" || return 0
-	if [ -s "$s/hostname" ]; then
-		n=$(cat "$s/hostname")
-		[ "$(cat /etc/hostname 2>/dev/null)" = "$n" ] || echo "$n" >/etc/hostname
-		hostname "$n"
-		if ! grep -qE "^127\.0\.1\.1[[:space:]]+$n( |\$)" /etc/hosts; then
-			sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts
-			echo "127.0.1.1 $n" >>/etc/hosts
-		fi
+# The disk can be larger than at the last boot: the host makes its file longer.
+grow() {
+	local dev type have want
+	read -r dev type < <(findmnt -nro SOURCE,FSTYPE /)
+	[ "$type" = ext4 ] && [ -b "$dev" ] || return 0
+	have=$(($(stat -f -c '%b * %S' /))) want=$(blockdev --getsize64 "$dev") || return 1
+	# statfs() leaves out what ext4 needs for itself: ask ext4 before a change.
+	[ $((want - have)) -gt $((16 << 20)) ] || return 0
+	have=$(dumpe2fs -h "$dev" 2>/dev/null | awk -F: '$1 == "Block count" { b = $2 } $1 == "Block size" { print b * $2 }')
+	[ $((want - ${have:-0})) -gt $((16 << 20)) ] || return 0
+	echo "vm-seed: / grows from $((${have:-0} >> 20)) to $((want >> 20)) MiB"
+	resize2fs "$dev"
+}
+
+name() {
+	[ "$(cat /etc/hostname 2>/dev/null)" = "$1" ] || echo "$1" >/etc/hostname
+	hostname "$1"
+	if ! grep -qE "^127\.0\.1\.1[[:space:]]+$1( |\$)" /etc/hosts; then
+		sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts
+		echo "127.0.1.1 $1" >>/etc/hosts
 	fi
+}
+
+# once/: a name or a key that this machine has taken before is not taken again.
+# So the owner of the machine can change the one and delete the other.
+once() {
+	local n k new=$run/keys.new
+	if [ -s "$1/hostname" ]; then
+		n=$(head -n 1 "$1/hostname")
+		if [ "$(cat "$own/hostname" 2>/dev/null)" != "$n" ]; then name "$n" && put "$own/hostname" <<<"$n"; fi
+	fi
+	[ -s "$1/authorized_keys" ] || return 0
+	mkdir -p "$own" && : >>"$own/authorized_keys" && : >"$new"
+	while read -r k || [ -n "$k" ]; do
+		[ -z "$k" ] || grep -qxF -- "$k" "$own/authorized_keys" "$new" || echo "$k" >>"$new"
+	done <"$1/authorized_keys"
+	keys <"$new" && cat "$new" >>"$own/authorized_keys"
+	rm -f "$new"
+}
+
+# The certificates of ca/: each file is PEM with one or more CA certificates.
+# What is no longer in the seed leaves the trust store.
+authorities() {
+	local to=/usr/local/share/ca-certificates t f c n
+	t=$(mktemp -d) || return 1
+	for f in "$1"/ca/*.crt; do
+		[ -s "$f" ] || continue
+		n=0
+		awk -v d="$t/part." '/-----BEGIN CERTIFICATE-----/ { n++; on = 1 } on { print >(d n) } /-----END CERTIFICATE-----/ { on = 0 }' "$f"
+		for c in "$t"/part.*; do
+			[ -e "$c" ] || continue
+			n=$((n + 1))
+			if openssl x509 -in "$c" -noout -checkend 0 >/dev/null 2>&1 && [[ $(openssl x509 -in "$c" -noout -ext basicConstraints 2>/dev/null) == *CA:TRUE* ]]; then
+				openssl x509 -in "$c" -out "$t/podos-vm-seed-$(openssl x509 -in "$c" -noout -fingerprint -sha256 | tr -dc '0-9A-F' | tail -c 32).crt"
+			else
+				problem "ca/${f##*/}: certificate $n is no CA certificate that is valid now"
+			fi
+			rm -f "$c"
+		done
+		[ "$n" -gt 0 ] || problem "ca/${f##*/}: no certificate in PEM form"
+	done
+	if ! diff -q <(cd "$t" && cat podos-vm-seed-*.crt 2>/dev/null) <(cat "$to"/podos-vm-seed-*.crt 2>/dev/null) >/dev/null; then
+		rm -f "$to"/podos-vm-seed-*.crt
+		for c in "$t"/podos-vm-seed-*.crt; do [ ! -e "$c" ] || install -D -m 644 "$c" "$to/"; done
+		update-ca-certificates >/dev/null 2>&1 || problem "ca: update-ca-certificates failed"
+	fi
+	rm -rf "${t:?}"
+}
+
+# The proxy and the trust store for every program: /etc/environment (each
+# login, cron, sudo), $run/environment (Docker, containerd, tailscaled) and apt.
+environment() {
+	local k v f=/etc/environment a='# podos-vm-seed: begin' z='# podos-vm-seed: end' apt=/etc/apt/apt.conf.d/95podos-vm-seed
+	: >"$run/environment"
+	: >"$run/apt"
+	if [ -s "$1/proxy" ]; then
+		while IFS='=' read -r k v || [ -n "$k" ]; do
+			case $k in '' | '#'*) continue ;; esac
+			if ! [[ $k =~ ^(http_proxy|https_proxy|no_proxy)$ && $v =~ ^[][A-Za-z0-9._~:/@%,*+-]+$ ]]; then problem "proxy: not http_proxy=, https_proxy= or no_proxy= with a value: ${k:0:40}"; continue; fi
+			printf '%s=%s\n' "$k" "$v" "${k^^}" "$v" >>"$run/environment"
+			case $k in http_proxy | https_proxy) echo "Acquire::${k%_proxy}::Proxy \"$v\";" >>"$run/apt" ;; esac
+		done <"$1/proxy"
+		[ ! -s "$run/environment" ] || echo NODE_USE_ENV_PROXY=1 >>"$run/environment"
+	fi
+	# Programs with a trust store of their own: they take that of the system.
+	if compgen -G '/usr/local/share/ca-certificates/podos-vm-seed-*.crt' >/dev/null; then
+		printf "%s=$bundle\n" SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE PIP_CERT NODE_EXTRA_CA_CERTS >>"$run/environment"
+	fi
+	{
+		sed "/^$a\$/,/^$z\$/d" "$f" 2>/dev/null
+		[ ! -s "$run/environment" ] || { echo "$a"; cat "$run/environment"; echo "$z"; }
+	} | put "$f"
+	if [ -s "$run/apt" ]; then put "$apt" <"$run/apt"; else rm -f "$apt"; fi
+	rm -f "$run/apt"
+	[ -s "$run/environment" ] || rm -f "$run/environment"
+}
+
+# ipv6: ADDRESS/PREFIX GATEWAY [RESOLVER]: beside the fixed IPv4 of netplan.
+ipv6() {
+	local addr via dns more d=/run/systemd/network/10-netplan-eth0.network.d
+	[ -s "$1/ipv6" ] || return 0
+	read -r addr via dns more <"$1/ipv6"
+	if ! python3 -Ic 'import ipaddress, sys
+ipaddress.IPv6Interface(sys.argv[1]); assert "/" in sys.argv[1]
+[ipaddress.IPv6Address(a) for a in sys.argv[2:] if a or a is sys.argv[2]]' "$addr" "$via" "$dns" 2>/dev/null || [ -n "$more" ]; then
+		problem "ipv6: not ADDRESS/PREFIX GATEWAY [RESOLVER]"
+		return 0
+	fi
+	{
+		printf '[Network]\nLinkLocalAddressing=ipv6\n'
+		[ -z "$dns" ] || echo "DNS=$dns"
+		printf '[Address]\nAddress=%s\nDuplicateAddressDetection=none\n[Route]\nGateway=%s\nGatewayOnLink=yes\n' "$addr" "$via"
+	} | put "$d/50-podos-vm-seed.conf"
+}
+
+# What the host reads: the version of the seed that this image takes, the
+# public host keys, and what was wrong. All of it is there before sshd starts.
+publish() {
+	local s=$run/rw
+	mkdir -p "$s" && mount -t hostfs -o "$seed/rw" none "$s" 2>/dev/null || return 0
+	if echo "$VERSION" >"$s/version.new" 2>/dev/null; then
+		mv "$s/version.new" "$s/version"
+		cat /etc/ssh/ssh_host_*_key.pub >"$s/ssh-host-keys.new" && mv "$s/ssh-host-keys.new" "$s/ssh-host-keys"
+		if [ -s "$run/problems" ]; then cp "$run/problems" "$s/problems.new" && mv "$s/problems.new" "$s/problems"; else rm -f "$s/problems"; fi
+	fi
+	umount "$s"
+}
+
+boot() {
+	local s=$run/seed n m mods apt=/etc/apt/sources.list.d/ubuntu.sources
+	mkdir -p "$s" && mount -t hostfs -o "ro,$seed" none "$s" || return 0
+	rm -f "$run/problems"
+	if [ -s "$s/version" ]; then
+		n=$(head -n 1 "$s/version")
+		[[ $n =~ ^[0-9]{1,6}$ ]] && [ "$n" -le "$VERSION" ] || problem "version: this image takes the seed up to version $VERSION, not '${n:0:20}': it ignores the files that it does not know"
+	fi
+	[ ! -s "$s/hostname" ] || name "$(cat "$s/hostname")"
 	# What is built into the kernel, so that "modprobe overlay" succeeds.
 	mods=/lib/modules/$(uname -r)
 	if [ -s "$s/modules/modules.builtin" ] && ! cmp -s "$s/modules/modules.builtin" "$mods/modules.builtin"; then
@@ -51,6 +192,10 @@ boot() {
 		touch /etc/apt/.podos-vm-mirror
 	fi
 	[ ! -s "$s/authorized_keys" ] || keys <"$s/authorized_keys"
+	once "$s/once"
+	authorities "$s"
+	environment "$s"
+	ipv6 "$s"
 	# For the notice at login (/etc/update-motd.d/55-podos-vm).
 	for n in expires notice; do
 		[ ! -s "$s/$n" ] || install -D -m 644 "$s/$n" "/etc/podos-vm/$n"
@@ -59,10 +204,19 @@ boot() {
 		while read -r n m; do
 			[ -n "$m" ] || continue
 			mkdir -p "$m"
-			mountpoint -q "$m" || mount -t hostfs -o "$n" none "$m"
+			mountpoint -q "$m" || mount -t hostfs -o "$n" none "$m" || problem "mounts: $n cannot be mounted on $m"
 		done <"$s/mounts"
 	fi
 	umount "$s"
+	publish
+}
+
+# The words sysctl.NAME=VALUE of the command line win over the defaults of the
+# image (/usr/lib/sysctl.d/60-podos-vm.conf), and /etc/sysctl.d over both.
+words() {
+	tr ' ' '\n' </proc/cmdline | sed -nE 's/^sysctl\.([A-Za-z0-9_.\/-]+)=([^"]+)$/\1 = \2/p' >"$run/sysctl"
+	[ ! -s "$run/sysctl" ] || { mkdir -p /run/sysctl.d && cp "$run/sysctl" /run/sysctl.d/61-podos-vm-cmdline.conf; }
+	rm -f "$run/sysctl"
 }
 
 # known: wait until tailscaled is on the tailnet, at most 60 s. After a boot it
@@ -107,24 +261,34 @@ tailnet() {
 }
 
 alive() {
-	local s=/run/podos-vm-alive w
+	local s=/run/podos-vm-alive w a
 	mkdir -p "$s"
 	mountpoint -q "$s" || mount -t hostfs -o "$seed/rw" none "$s" || return 1
 	# read from a pipe that nobody writes: a sleep without a process
 	exec {w}<> <(:)
 	while :; do
 		echo "$EPOCHSECONDS" >"$s/alive.new" && mv "$s/alive.new" "$s/alive"
+		# A tailscaled that is slow, or that a person starts later, gets its
+		# address after "tailnet" has looked.
+		if [ ! -s "$s/tailnet-ip" ] && [ -e /sys/class/net/tailscale0 ]; then
+			a=$(ip -4 -o addr show dev tailscale0 2>/dev/null | sed -nE 's/.* inet ([0-9.]+).*/\1/p')
+			[ -z "$a" ] || { echo "$a" >"$s/tailnet-ip.alive" && mv "$s/tailnet-ip.alive" "$s/tailnet-ip"; }
+		fi
 		read -r -t 10 -u "$w" _ || true
 	done
 }
 
 case "${1:-boot}" in
+grow) grow ;;
 keys) keys ;;
 boot)
+	mkdir -p "$run"
+	words
 	[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null
 	[ -z "$seed" ] || boot
 	;;
 tailnet) tailnet ;;
 alive) alive ;;
-*) echo "usage: $0 [boot|keys|tailnet|alive]" >&2; exit 64 ;;
+path) echo "$seed" ;;
+*) echo "usage: $0 [grow|boot|keys|tailnet|alive|path]" >&2; exit 64 ;;
 esac
