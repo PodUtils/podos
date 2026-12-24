@@ -47,32 +47,55 @@ kill_stub() {
 	[ -z "$p" ] || kill -9 "$p"
 }
 
-# host_free: um_host_free= (patch 0070). The guest fills its memory with page
-# cache: it gives free pages back first, and keeps 384 MiB. Then the
-# /proc/meminfo that the kernel sees says that the host is short, in the plain
-# way and as lxcfs prints it over the limit of a container (T-102). The memory
-# file must shrink each time.
+# The memory file of the guest with the uml_dir $1, as a path of /proc.
+mem_file() {
+	local i
+	for i in "/proc/$(cat "$1/mode/pid")/fd/"*; do
+		case "$(readlink "$i")" in */vm_file-* | *"/#"* | */memfd:uml-physmem*) echo "$i"; return ;; esac
+	done
+}
+
+# host_free: um_host_free= (patch 0070) with files in place of those of the host.
+# The guest fills its memory with page cache: it gives free pages back first, and
+# keeps 384 MiB. Then the host gets short, and the memory file must shrink:
+#   plain, wrapped, minus  MemAvailable, also as lxcfs prints it over the limit of
+#                          a container (T-102)
+#   high                   memory.high of cgroup v2 in the cgroup above ours
+#   v1                     the limit of cgroup v1, a path that is only on the host,
+#                          and a level with the number for "no limit"
+# Before that nothing may go: cache and slab_reclaimable of a cgroup are free.
 host_free() {
-	local d="$dir/hostfree" v uml fd a b i
-	unshare --map-root-user -m mount --bind /dev/null /proc/meminfo 2>/dev/null || {
+	local d="$dir/hostfree" v uml fd a b i avail
+	unshare --map-root-user -m sh -c 'mount --bind /dev/null /proc/meminfo && mount -t tmpfs none /sys/fs/cgroup' 2>/dev/null || {
 		[ "${UML_TAP:-}" != require ] || { echo "check.sh: hostfree needs a user namespace that can mount over /proc/meminfo" >&2; exit 1; }
 		echo "boot check $target: hostfree: skipped: no user namespace that can mount over /proc/meminfo"
 		return 0
 	}
-	for v in "102400" "18446744073709551573" "-43"; do
-		rm -rf "$d" && mkdir -p "$d"
+	for v in plain wrapped minus high v1; do
+		rm -rf "$d" && mkdir -p "$d/cg/box/in" "$d/cg/memory"
 		truncate -s 900M "$d/disk.img"
 		printf 'MemTotal: 16000000 kB\nMemFree: 9000000 kB\nMemAvailable: 9000000 kB\n' >"$d/meminfo"
+		avail=9000000
+		case "$v" in
+		plain) avail=102400 ;;
+		wrapped) avail=18446744073709551573 ;;
+		minus) avail=-43 ;;
+		high) echo 0::/box/in >"$d/cgroup"; echo max | tee "$d/cg/box/memory.max" >"$d/cg/box/in/memory.max"
+			echo 2000000000 >"$d/cg/box/memory.high"; echo 1900000000 >"$d/cg/box/memory.current"
+			printf 'anon 1\ninactive_file 600000000\nactive_file 300000000\nslab_reclaimable 700000000\n' >"$d/cg/box/memory.stat" ;;
+		v1) printf '5:cpu:/\n4:memory:/docker/0123\n0::/\n' >"$d/cgroup"
+			echo 2000000000 >"$d/cg/memory/memory.limit_in_bytes"; echo 1900000000 >"$d/cg/memory/memory.usage_in_bytes"
+			printf 'inactive_file 0\ntotal_inactive_file 900000000\ntotal_active_file 700000000\n' >"$d/cg/memory/memory.stat"
+			mkdir -p "$d/cg/memory/docker" && echo 9223372036854771712 >"$d/cg/memory/docker/memory.limit_in_bytes" ;;
+		esac
+		[ -e "$d/cgroup" ] || printf '0::/\n' >"$d/cgroup"
 		(
 			for _ in $(seq 400); do [ -e "$d/cached" ] && break; sleep 0.1; done
-			uml="$(cat "$dir/mode-hostfree/uml/mode/pid" 2>/dev/null)"
-			fd=""
-			for i in "/proc/$uml/fd/"*; do
-				case "$(readlink "$i")" in */vm_file-* | *"/#"* | */memfd:uml-physmem*) fd="$i" ;; esac
-			done
+			fd="$(mem_file "$dir/mode-hostfree/uml")"
 			a="$(stat -L -c %b "$fd")"
-			# In place: the kernel has this file as its /proc/meminfo.
-			printf 'MemTotal: 16000000 kB\nMemFree: 1000 kB\nMemAvailable: %s kB\n' "$v" >"$d/meminfo"
+			# In place: the kernel has these files as those of its host.
+			printf 'MemTotal: 16000000 kB\nMemFree: 1000 kB\nMemAvailable: %s kB\n' "$avail" >"$d/meminfo"
+			for i in "$d/cg/box/memory.stat" "$d/cg/memory/memory.stat"; do [ ! -e "$i" ] || echo 'anon 1900000000' >"$i"; done
 			b="$a"
 			for i in $(seq 100); do
 				b="$(stat -L -c %b "$fd")"
@@ -82,17 +105,48 @@ host_free() {
 			echo "$((a / 2048)) $((b / 2048)) $((i * 100))" >"$d/result"
 			: >"$d/end"
 		) &
-		printf '#!/bin/sh\nmount --bind "%s/meminfo" /proc/meminfo && exec "$@"\n' "$d" >"$d/front.sh"
+		# The words are those of mode_boot: timeout -k 10 SECS KERNEL... The kernel
+		# keeps the process ID of the inner shell, whose cgroup file is replaced.
+		cat >"$d/front.sh" <<-X
+			t="\$4"; shift 4
+			mount --bind "$d/meminfo" /proc/meminfo && mount --bind "$d/cg" /sys/fs/cgroup || exit 9
+			exec timeout -k 10 "\$t" sh -c 'mount --bind "$d/cgroup" /proc/\$\$/cgroup && exec "\$@"' sh "\$@"
+		X
 		mode_boot hostfree 90 "unshare --map-root-user -m sh $d/front.sh" \
 			"mem=1G um_host_free=1000 ubd0=$d/disk.img $1" "hostfree 800 /dev/ubda $d 60"
 		wait
 		read -r a b i <"$d/result"
-		echo "boot check $target: hostfree: MemAvailable $v kB: the memory file went from $a to $b MiB in $i ms"
-		if [ $((a - b)) -lt 300 ]; then
-			echo "boot check $target: fail: hostfree: the page cache did not go back" >&2
+		echo "boot check $target: hostfree: $v: the memory file went from $a to $b MiB in $i ms"
+		if [ "$a" -lt 700 ] || [ $((a - b)) -lt 300 ]; then
+			echo "boot check $target: fail: hostfree: $v: the page cache went back too early, or not at all" >&2
 			exit 1
 		fi
 	done
+	rm -rf "$d"
+}
+
+# host_limit: a guest of 1 GiB in a real cgroup with a limit of 800 MiB and no swap
+# reads a disk of 900 MiB. The first boot has no um_host_free=: the host must end
+# it, else this limit proves nothing. Then with um_host_free=250 it must go on.
+host_limit() {
+	local d="$dir/hostlimit" rc=0 run
+	run="sudo -n systemd-run --scope -q --collect -p MemoryMax=800M -p MemorySwapMax=0 -p OOMPolicy=continue --uid=$(id -u) --gid=$(id -g) env TMPDIR=/dev/shm"
+	# shellcheck disable=SC2086 # a list of words
+	if [ ! -e /sys/fs/cgroup/cgroup.controllers ] || ! $run true 2>/dev/null; then
+		[ "${UML_TAP:-}" != require ] || { echo "check.sh: hostlimit needs cgroup v2, systemd and sudo" >&2; exit 1; }
+		echo "boot check $target: hostlimit: skipped: no cgroup v2 with systemd and sudo"
+		return 0
+	fi
+	rm -rf "$d" && mkdir -p "$d"
+	truncate -s 900M "$d/disk.img"
+	: >"$d/end"
+	(mode_boot hostlimit 90 "$run" "mem=1G ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5") >"$d/red.log" 2>&1 || rc=$?
+	if [ "$rc" = 0 ] || grep -aq 'in the page cache' "$dir/mode-hostlimit/console.log"; then
+		echo "boot check $target: fail: hostlimit: the limit did not end a guest without um_host_free=" >&2
+		exit 1
+	fi
+	echo "boot check $target: hostlimit: without um_host_free= the host ends the guest: $(grep -a 'fail: hostlimit' "$d/red.log" | cut -c1-120)"
+	mode_boot hostlimit 90 "$run" "mem=1G um_host_free=250 ubd0=$d/disk.img $1" "hostfree 900 /dev/ubda $d 5" "threads 3 4"
 	rm -rf "$d"
 }
 
@@ -108,6 +162,7 @@ mode_checks() {
 	mode_boot stubkill 120 "" "$on" "reap 60 threads 600 8" "threads 3 4"
 	wait
 	host_free "$on"
+	host_limit "$on"
 	# No tmpfs where this user can make a file: the memory goes to a memfd
 	# (patch 0065), not to a file on a disk, and the kernel starts.
 	if unshare --map-root-user -m true 2>/dev/null; then

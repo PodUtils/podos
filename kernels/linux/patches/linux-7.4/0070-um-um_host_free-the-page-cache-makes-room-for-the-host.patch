@@ -12,18 +12,27 @@ has left. When that is less, it takes free pages and pages of the page cache and
 punches them out of the memory file; when the host has room again, the guest gets
 them back. They show as "Balloon" in /proc/meminfo.
 
-What the host has left is the smaller one of MemAvailable and of what the memory
-limits of our cgroup leave (cgroup v2). A MemAvailable with a minus or above
-MemTotal counts as 0: lxcfs prints such a number when a container is over its
-limit.
+What the host has left (host_avail.c) is the least of MemAvailable and of what
+each memory limit of our cgroup and of those above it leaves: memory.max and
+memory.high of cgroup v2, or the limit of v1. Page cache and slab_reclaimable of the
+cgroup count as free. The memory file does not on a tmpfs. The limits are looked up
+once a second. A MemAvailable with a minus or above MemTotal counts as 0: lxcfs
+prints such a number when a container is over its limit. The rules are those of
+uml-inproc (T-102).
+
+Reproducer: host_limit in kernels/linux/boot/umlmodes.sh. In a cgroup with a limit
+below mem=, a guest that reads a large disk is ended by the host. With
+um_host_free= it goes on.
 
 Off by default. Useless on gVisor, whose /proc/meminfo shows the memory of
 another computer.
 ---
- arch/um/Kconfig            |  10 ++
- arch/um/kernel/Makefile    |   1 +
- arch/um/kernel/host_free.c | 310 +++++++++++++++++++++++++++++++++++++++++++++
- 3 files changed, 321 insertions(+)
+ arch/um/Kconfig              |  10 +++
+ arch/um/include/shared/mem.h |   3 +
+ arch/um/kernel/Makefile      |   1 +
+ arch/um/kernel/host_avail.c  | 166 +++++++++++++++++++++++++++++++++++++++
+ arch/um/kernel/host_free.c   | 183 +++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 363 insertions(+)
 
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
 index 7245e3a..ed17c2d 100644
@@ -46,28 +55,212 @@ index 7245e3a..ed17c2d 100644
  config MCONSOLE
  	bool "Management console"
  	depends on PROC_FS
+diff --git a/arch/um/include/shared/mem.h b/arch/um/include/shared/mem.h
+index ad28e1d..ffbf46d 100644
+--- a/arch/um/include/shared/mem.h
++++ b/arch/um/include/shared/mem.h
+@@ -20,4 +20,7 @@ static inline void *uml_to_virt(unsigned long phys)
+ 	return((void *) uml_physmem + phys);
+ }
+ 
++/* What the host has left for us, in MB, or -1 (host_avail.c) */
++long um_host_available(void);
++
+ #endif
 diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
-index 13fb252..5e19705 100644
+index 13fb252..4c2f5e6 100644
 --- a/arch/um/kernel/Makefile
 +++ b/arch/um/kernel/Makefile
 @@ -31,6 +31,7 @@ obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
  obj-$(CONFIG_STACKTRACE) += stacktrace.o
  obj-$(CONFIG_SMP) += smp.o
  obj-$(CONFIG_PAGE_REPORTING) += free_report.o
-+obj-$(CONFIG_UML_HOST_FREE) += host_free.o
++obj-$(CONFIG_UML_HOST_FREE) += host_free.o host_avail.o
  
  USER_OBJS := config.o
  
-diff --git a/arch/um/kernel/host_free.c b/arch/um/kernel/host_free.c
+diff --git a/arch/um/kernel/host_avail.c b/arch/um/kernel/host_avail.c
 new file mode 100644
-index 0000000..c1aca6a
+index 0000000..b4d4c9a
 --- /dev/null
-+++ b/arch/um/kernel/host_free.c
-@@ -0,0 +1,310 @@
++++ b/arch/um/kernel/host_avail.c
+@@ -0,0 +1,166 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ * um_host_free=MB: what the host must have left (MemAvailable of its
-+ * /proc/meminfo, and the memory limit of our cgroup). 0, the default: do not look.
++ * What the host has left for this kernel: the least of MemAvailable and of what
++ * each memory limit of our cgroup and of those above it leaves (cgroup v2:
++ * memory.max and memory.high; v1). In a container /proc/meminfo is often that of
++ * the whole machine, and the host ends the guest at the limit of the container.
++ * At memory.high it ends nobody, but it holds up each who takes memory.
++ *
++ * Page cache and slab_reclaimable of a cgroup can go, as in MemAvailable: they
++ * count as free. The memory file of the guest does not where it lies on a tmpfs or
++ * is a memfd: that is anonymous memory for the host. Swap never counts.
++ */
++
++#include <linux/ctype.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/limits.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <mem.h>
++#include <os.h>
++
++#define TEXT 8192
++static char *text;		/* the file that was read last */
++
++static char path[288];		/* our cgroup; name[] is a file in it or above it */
++static char name[320];
++static bool v1;
++static struct {
++	int len;		/* the directory is so much of path */
++	long long limit;	/* bytes */
++} level[8];
++static int levels;
++
++static bool read_host(const char *file)
++{
++	int fd = os_open_file(file, of_cloexec(of_read(OPENFLAGS())), 0), n;
++
++	if (fd < 0)
++		return false;
++	do {
++		n = os_read_file(fd, text, TEXT - 1);
++	} while (n == -EINTR);
++	os_close_file(fd);
++	if (n <= 0)
++		return false;
++	text[n] = 0;
++	return true;
++}
++
++static bool read_level(int len, const char *file)
++{
++	snprintf(name, sizeof(name), "%.*s/%s", len, path, file);
++	return read_host(name);
++}
++
++/* The number behind key at the start of a line, or none. One with a minus is 0 */
++static long long number_of(const char *key, long long none)
++{
++	const char *p = text;
++	int n = strlen(key);
++
++	while (p && strncmp(p, key, n)) {
++		p = strchr(p, '\n');
++		if (p)
++			p++;
++	}
++	if (!p)
++		return none;
++	p = skip_spaces(p + n);
++	if (*p == '-')
++		return 0;
++	if (!isdigit(*p))
++		return none;
++	return min(simple_strtoull(p, NULL, 10), (unsigned long long)LLONG_MAX);
++}
++
++/*
++ * Which levels have a limit below the memory of the machine (v1 has 2^63 less a
++ * page for "none"). A path that is not there is that of the host, seen from a
++ * container: then what is mounted is our own cgroup, so go up to what is there.
++ */
++static void find_limits(long long total)
++{
++	char *p = NULL;
++	int root, len;
++
++	levels = 0;
++	if (!read_host("/proc/self/cgroup"))
++		return;
++	p = strstr(text, ":memory:");
++	v1 = p;
++	if (p) {
++		p += strlen(":memory:");
++	} else {
++		p = strstr(text, "0::/");
++		if (!p)
++			return;
++		p += strlen("0::");
++	}
++	*strchrnul(p, '\n') = 0;
++	root = len = strscpy(path, v1 ? "/sys/fs/cgroup/memory" : "/sys/fs/cgroup");
++	if (strlen(p) < sizeof(path) - root)
++		len += strscpy(path + root, p, sizeof(path) - root);
++
++	while (len >= root && levels < ARRAY_SIZE(level)) {
++		long long limit = LLONG_MAX;
++
++		if (path[len - 1] == '/')
++			len--;
++		if (read_level(len, v1 ? "memory.limit_in_bytes" : "memory.max"))
++			limit = number_of("", LLONG_MAX);
++		if (!v1 && read_level(len, "memory.high"))
++			limit = min(limit, number_of("", LLONG_MAX));
++		if (limit <= total) {
++			level[levels].len = len;
++			level[levels++].limit = limit;
++		}
++		while (--len >= root && path[len] != '/')
++			;
++	}
++}
++
++/*
++ * In MB, or -1: the host does not say. For one thread that can sleep. The limits
++ * are looked up once a second, for they can change while we run.
++ */
++long um_host_available(void)
++{
++	static unsigned long seen;
++	static long long total;
++	long long have;
++	int i;
++
++	if (!text)
++		text = kmalloc(TEXT, GFP_KERNEL);
++	if (!text || !read_host("/proc/meminfo"))
++		return -1;
++	have = number_of("MemAvailable:", -1);
++	if (have < 0)
++		return -1;
++	total = number_of("MemTotal:", LLONG_MAX >> 10);
++	/*
++	 * lxcfs prints a negative number of a container over its limit as an
++	 * unsigned one of 16 EiB, at the moment when nothing is left (T-102).
++	 */
++	have = have > total ? 0 : have << 10;
++
++	if (!seen || time_after(jiffies, seen + HZ)) {
++		seen = jiffies | 1;
++		find_limits(total << 10);
++	}
++	for (i = 0; i < levels; i++) {
++		long long used;
++
++		if (!read_level(level[i].len, v1 ? "memory.usage_in_bytes" : "memory.current"))
++			continue;
++		used = number_of("", 0);
++		if (read_level(level[i].len, "memory.stat"))
++			used -= number_of(v1 ? "total_inactive_file " : "inactive_file ", 0) +
++				number_of(v1 ? "total_active_file " : "active_file ", 0) +
++				number_of("slab_reclaimable ", 0);
++		have = min(have, max(level[i].limit - max(used, 0LL), 0LL));
++	}
++	return have >> 20;
++}
+diff --git a/arch/um/kernel/host_free.c b/arch/um/kernel/host_free.c
+new file mode 100644
+index 0000000..132d382
+--- /dev/null
++++ b/arch/um/kernel/host_free.c
+@@ -0,0 +1,183 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * um_host_free=MB: what the host must have left (host_avail.c: its MemAvailable,
++ * and the memory limits of our cgroup). 0, the default: do not look.
 + *
 + * The memory of the guest is a file on the host, and what the guest has used once
 + * stays there: its page cache takes all of mem= in the end. When something else on
@@ -75,15 +268,14 @@ index 0000000..c1aca6a
 + * reporting (free_report.c) does not help: a page of the cache is not free, and
 + * what becomes free is reported two seconds later.
 + *
-+ * So a thread looks ten times a second. When the host has less than that, it takes
-+ * pages from the guest, the free ones and then the page cache's, and punches them
-+ * out of the memory file at once; when the host has room again, the guest gets them
-+ * back. That is a balloon, driven by the guest. The guest keeps KEEP_MB for its
++ * So a thread looks ten times a second, and sooner while what the host has goes
++ * down fast. When the host has less than that, it takes pages from the guest, the
++ * free ones and then the page cache's, and punches them out of the memory file at
++ * once; when the host has room again, the guest gets them back. That is a balloon, driven by the guest. The guest keeps KEEP_MB for its
 + * programs. When they want more, they get pages back while the host has some to
 + * give; else the OOM killer of the guest ends one of them, not the host's all.
 + */
 +
-+#include <linux/ctype.h>
 +#include <linux/delay.h>
 +#include <linux/init.h>
 +#include <linux/kthread.h>
@@ -93,7 +285,6 @@ index 0000000..c1aca6a
 +#include <linux/oom.h>
 +#include <linux/sched.h>
 +#include <linux/spinlock.h>
-+#include <linux/string.h>
 +#include <linux/vmstat.h>
 +#include <linux/writeback.h>
 +#include <mem.h>
@@ -102,6 +293,7 @@ index 0000000..c1aca6a
 +#define KEEP_MB		384	/* what the guest keeps for its programs */
 +#define ORDER		4	/* the largest blocks to take: 64 KiB */
 +#define ROUND_MB	256
++#define FAST_MB		16	/* gone since the last look: look again soon */
 +#define MB(pages)	((pages) >> (20 - PAGE_SHIFT))
 +#define PAGES(mb)	((unsigned long)(mb) << (20 - PAGE_SHIFT))
 +#define TAKE		(GFP_HIGHUSER | __GFP_NOWARN | __GFP_NORETRY | __GFP_NOMEMALLOC)
@@ -114,132 +306,6 @@ index 0000000..c1aca6a
 +static DEFINE_SPINLOCK(taken_lock);
 +static unsigned long taken;	/* pages */
 +static long last_have;		/* what the thread has seen last */
-+#define TEXT 8192
-+static char *text;
-+
-+/* The text of a small file of the host; its length, or -1 */
-+static int read_host(const char *path, char *buf, int size)
-+{
-+	int fd = os_open_file(path, of_cloexec(of_read(OPENFLAGS())), 0), n;
-+
-+	if (fd < 0)
-+		return -1;
-+	do {
-+		n = os_read_file(fd, buf, size - 1);
-+	} while (n == -EINTR);
-+	os_close_file(fd);
-+	if (n < 0)
-+		return -1;
-+	buf[n] = 0;
-+	return n;
-+}
-+
-+/*
-+ * The number behind KEY at the start of a line, or -1. A container over its limit
-+ * has a negative MemAvailable in the /proc/meminfo of lxcfs, printed as an unsigned
-+ * number of 16 EiB at the moment when nothing is left (T-102). So a number with a
-+ * minus or without a sensible size is 0.
-+ */
-+static long long number_of(const char *text, const char *key)
-+{
-+	const char *p = text;
-+	int n = strlen(key);
-+	unsigned long long v;
-+
-+	while (p && strncmp(p, key, n)) {
-+		p = strchr(p, '\n');
-+		if (p)
-+			p++;
-+	}
-+	if (!p)
-+		return -1;
-+	p = skip_spaces(p + n);
-+	if (*p == '-')
-+		return 0;
-+	if (!isdigit(*p))
-+		return -1;
-+	v = simple_strtoull(p, NULL, 10);
-+	return v >> 62 ? 0 : v;
-+}
-+
-+/* What the machine can give, in MB, or -1: it does not say */
-+static long machine_available(void)
-+{
-+	long long total, have;
-+
-+	if (read_host("/proc/meminfo", text, TEXT) <= 0)
-+		return -1;
-+	total = number_of(text, "MemTotal:");
-+	have = number_of(text, "MemAvailable:");
-+	if (have < 0)
-+		return -1;
-+	if (total > 0 && have > total)
-+		have = 0;
-+	return have >> 10;
-+}
-+
-+/*
-+ * What the memory limits of our cgroup and of those above it leave, in MB, or
-+ * LONG_MAX: no limit (cgroup v2). The host takes back the pages of files; the
-+ * guest's own memory is a file on a tmpfs, and does not count as one.
-+ */
-+static long cgroup_available(void)
-+{
-+	static char path[256] = "/sys/fs/cgroup";
-+	const int root = strlen("/sys/fs/cgroup");
-+	static bool looked;
-+	long left = LONG_MAX;
-+	int len;
-+
-+	if (!looked) {
-+		char *p, *e;
-+
-+		looked = true;
-+		if (read_host("/proc/self/cgroup", text, TEXT) > 0) {
-+			p = strstr(text, "0::/");
-+			e = p ? strchr(p, '\n') : NULL;
-+			if (e && (p == text || p[-1] == '\n') && e - p - 3 < (int)sizeof(path) - root - 32) {
-+				*e = 0;
-+				strcpy(path + root, p + 3);
-+			}
-+		}
-+	}
-+	len = strlen(path);
-+	while (len > root && path[len - 1] == '/')
-+		len--;
-+	for (;;) {
-+		long long max, now, file;
-+
-+		strcpy(path + len, "/memory.max");
-+		max = read_host(path, text, TEXT) > 0 ? number_of(text, "") : -1;
-+		if (max >= 0) {
-+			strcpy(path + len, "/memory.current");
-+			now = read_host(path, text, TEXT) > 0 ? number_of(text, "") : 0;
-+			strcpy(path + len, "/memory.stat");
-+			if (read_host(path, text, TEXT) > 0) {
-+				file = number_of(text, "inactive_file ");
-+				now -= max(file, 0LL);
-+				file = number_of(text, "active_file ");
-+				now -= max(file, 0LL);
-+			}
-+			left = min(left, (long)(max(max - now, 0LL) >> 20));
-+		}
-+		path[len] = 0;
-+		if (len <= root)
-+			break;
-+		while (len > root && path[len] != '/')
-+			len--;
-+	}
-+	return left;
-+}
-+
-+/* MB, or -1: the host does not say. The thread alone calls it: one buffer */
-+static long host_available(void)
-+{
-+	long have = machine_available();
-+
-+	return have < 0 ? have : min(have, cgroup_available());
-+}
 +
 +/* A block: the largest that is free, else a page out of the page cache, whose reclaim makes more of them free. Its pages, or 0 */
 +static unsigned long take(void)
@@ -317,11 +383,14 @@ index 0000000..c1aca6a
 +
 +static int host_free_thread(void *unused)
 +{
-+	while (!kthread_should_stop()) {
-+		long want = READ_ONCE(um_host_free), have = want ? host_available() : LONG_MAX;
-+		unsigned long n = 0, end, got;
-+		unsigned int pause = want ? 100 : 1000;
++	long before = 0;
 +
++	while (!kthread_should_stop()) {
++		long want = READ_ONCE(um_host_free), have = want ? um_host_available() : LONG_MAX;
++		unsigned long n = 0, end, got;
++		unsigned int pause = !want ? 1000 : before - have >= FAST_MB ? 10 : 100;
++
++		before = have;
 +		WRITE_ONCE(last_have, want ? have : 0);
 +		if (have < 0) {
 +			pr_warn("um_host_free: off: no MemAvailable in the host's /proc/meminfo\n");
@@ -361,9 +430,6 @@ index 0000000..c1aca6a
 +
 +	for (i = 0; i <= ORDER; i++)
 +		INIT_LIST_HEAD(&blocks[i]);
-+	text = kmalloc(TEXT, GFP_KERNEL);
-+	if (!text)
-+		return -ENOMEM;
 +	register_oom_notifier(&host_free_nb);
 +	t = kthread_run(host_free_thread, NULL, "um-host-free");
 +	if (IS_ERR(t))

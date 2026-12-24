@@ -677,7 +677,7 @@ mode can have: the lines with "both".
 | threads side by side (`0066`, `0067`) | on in seccomp mode | the threads of one guest program run at the same time, at most one for each UML CPU. `uml_threads=1`: one after the other. `uml_threads=N`: at most N |
 | a gVisor host (`0062`, `0073`), both | on | the kernel runs in a gVisor sandbox (systrap), in seccomp and in ptrace mode |
 | `hostdev=PATH[:NAME],...` (`0068`) | off | character devices of the host in the guest, such as a GPU. It needs `seccomp=on` |
-| `um_host_free=MB` (`0070`), both | off | free pages and page cache of the guest go back while the host has less than MB left |
+| `um_host_free=MB` (`0070`), both | off | free pages and page cache of the guest go back while the host has less than MB left: MemAvailable, and what each memory limit of the cgroup and of those above it leaves (v2: `memory.max`, `memory.high`; v1) |
 | the data of a trap (`0063`), both | on | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
 | `/proc/cpuinfo` (`0064`), both | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
 | the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
@@ -713,6 +713,12 @@ faster (`0069`).
 **gVisor.** `um_host_free=` is of no use there: `/proc/meminfo` of the sandbox
 shows the memory of another computer. A system call costs about 12 us in seccomp
 mode and 64 us in ptrace mode (runsc 20261221.0 on a GitHub runner).
+
+**A container with a memory limit.** Give the word `um_host_free=` there. The page
+cache of the guest fills `mem=` in the end, and the host ends the guest at the
+limit of the container when that is lower. 250 is a good number for a limit of
+800 MiB. The guest keeps 384 MiB for its programs, so a limit below 700 MiB needs
+a smaller `mem=` too.
 
 **`hostdev=`.** `ioctl()` and `mmap()` of the device run in the host process of
 the guest program, which has the memory of the program at the same addresses. So
