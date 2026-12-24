@@ -20,20 +20,22 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
            refuses filters and close_range() it runs with a warning, and only
            with --no-namespaces
 No case needs the network of the host, a namespace or root.
+VM_KEEP=1 keeps the work directory.
 Exit codes: 0 every case passes, 1 a case fails, 64 usage.
 """
 
 import ctypes
 import os
 import platform
-import shutil
 import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from workdir import workdir  # noqa: E402
 
 GUEST, GW = "192.168.127.2", "192.168.127.1"
 MAC = bytes.fromhex("5a94efe40cee")
@@ -181,7 +183,12 @@ def main(argv):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 64
     passt = os.path.abspath(argv[1])
-    d = tempfile.mkdtemp(prefix="passt-check-")
+    with workdir("passt-check-") as d:
+        check(passt, d)
+    return 0
+
+
+def check(passt, d):
     if os.geteuid() == 0:  # passt drops root to nobody
         os.chmod(d, 0o777)
     p = None
@@ -260,8 +267,6 @@ def main(argv):
     finally:
         if p and p.poll() is None:
             p.terminate()
-        shutil.rmtree(d, ignore_errors=True)
-    return 0
 
 
 if __name__ == "__main__":
