@@ -23,12 +23,12 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile |    3 ++-
  arch/um/inproc/eyes.c   |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h   |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c | 2148 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2149 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c   |   19 +++++++++++++++++++
  arch/um/inproc/user.h   |    2 ++
  mm/page_reporting.c     |   22 ++++++++++++++++++++++
  mm/shmem.c              |    8 ++++++++
- 8 files changed, 2684 insertions(+), 1 deletions(-)
+ 8 files changed, 2685 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -543,10 +543,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..54f3a6f7de9f3590960ca860de4c3d4cc405bca7
+index 0000000000000000000000000000000000000000..7b8c0147d6aa1abd7b23e55a07f9220fbc892e29
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2148 @@
+@@ -0,0 +1,2149 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -2522,7 +2522,8 @@ index 0000000000000000000000000000000000000000..54f3a6f7de9f3590960ca860de4c3d4c
 +				gave_since = jiffies;
 +			}
 +			gave += got;
-+			if (gave >= UM_GAVE) {
++			/* pieces that are at the host now count too: one call there can take longer than a second. But not a minute */
++			if (gave >= UM_GAVE || (READ_ONCE(page_reporting_out) && time_before(jiffies, blamed + 60 * HZ))) {
 +				gave = 0;
 +				gave_since = jiffies;
 +			}
