@@ -98,7 +98,9 @@ def modes_of(karch, conf, packaged):
     def on(*names):
         return any(conf.get("CONFIG_" + n) == "y" for n in names)
     if karch == "um":
-        return ["uml-inproc"] if on("UML_INPROC") else ["uml-ptrace", "uml-seccomp"]
+        # The targets with SMP carry the patches of seccomp mode. uml accepts
+        # seccomp=on too, but loses a stub at a SIGBUS (T-160): no mode of it.
+        return ["uml-inproc"] if on("UML_INPROC") else ["uml-ptrace"] + ["uml-seccomp"] * on("SMP")
     modes = ["host"] if packaged else []
     if on("PVM_GUEST"):
         modes.append("pvm-guest")

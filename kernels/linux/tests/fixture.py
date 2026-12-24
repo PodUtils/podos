@@ -15,7 +15,7 @@ VIRTIO = SMP + "CONFIG_VIRTIO_PCI=y\n"
 STUB = "refused uml-ptrace ptrace fail\nrefused uml-ptrace memfd ok\nrefused uml-seccomp seccomp-filter fail\n"
 # target: arch, boot image, .config, compiler words, record, other files.
 TARGETS = {
-    "uml": ("um", "linux", "", "", "boot uml-ptrace 1\nboot uml-seccomp 1\n" + STUB + "gvisor uml-ptrace fail\n", ()),
+    "uml": ("um", "linux", "", "", "boot uml-ptrace 1\nrefused uml-ptrace ptrace fail\nrefused uml-ptrace memfd ok\ngvisor uml-ptrace fail\n", ()),
     "uml-smp": ("um", "linux", SMP, "", "boot uml-seccomp 4\nboot uml-seccomp 2\nboot uml-seccomp 2\nboot uml-ptrace 1\n" + STUB, ()),
     "uml-inproc": ("um", "linux", SMP + "CONFIG_UML_INPROC=y\n", "",
                    "boot uml-inproc 2\nrefused uml-inproc syscall-user-dispatch fail\ngvisor uml-inproc fail\n", ()),

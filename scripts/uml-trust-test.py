@@ -33,13 +33,13 @@ class UmlTrust(unittest.TestCase):
                     self.assertEqual({m["trust_note"] for m in modes}, {None})
                     self.assertNotIn("one trust domain", notes)
                     continue
-                self.assertEqual([m["mode"] for m in modes], ["uml-ptrace", "uml-seccomp"])
+                smp = target != "uml"
+                self.assertEqual([m["mode"] for m in modes], ["uml-ptrace"] + ["uml-seccomp"] * smp)
                 self.assertIn("outer sandbox", modes[0]["trust_note"])
-                for phrase in PHRASES:
+                for phrase in PHRASES * smp:
                     self.assertIn(phrase, modes[1]["trust_note"])
-                    if target.startswith("uml-smp"):
-                        self.assertIn(phrase, notes)
-                if target == "uml":
+                    self.assertIn(phrase, notes)
+                if not smp:
                     self.assertNotIn("uml-smp and uml-smp-bbr3 require", notes)
 
 

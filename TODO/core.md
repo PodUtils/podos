@@ -8593,3 +8593,41 @@ Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
 ```sh
 kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
 ```
+
+# T-160: The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS
+
+**Source:** `boot/record.sh` on Linux 7.4 (T-085), run 51548548171, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml` with `seccomp=on` boots and fails the check `sigbus`: `Unexpectedly lost MM
+child! Affected tasks will segfault`, `wait_stub_done_seccomp : failed to wait for
+stub`, `the child died by signal 11`. Nothing tells the user that this mode is
+not one of `uml`.
+
+## Premise
+
+Read, not run for `uml-smp`: `uml.env` does not list the patches of seccomp mode (0015 to 0017, 0019, 0020,
+0022, 0023, 0033, 0035, 0037, 0039, 0042, 0055), and `uml-smp.env` does not list
+those of ptrace mode (0025, 0026, 0041). So the ptrace mode of `uml-smp` has no
+filter in its stub, and the stub keeps the memory file open. The boot check of
+`uml-smp` runs few boots with `seccomp=off`.
+
+## Approach
+
+1. Give all UML targets with stubs one series, with each patch right in both
+   modes. Then `uml-smp` with `ncpus=1` replaces `uml`, or `uml` has both modes.
+2. If that is not possible, each kernel refuses the mode that it does not carry,
+   with one line and an exit code.
+3. Change `modes_of()` of `kernels/linux/bootreq.py` to the result.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the kernel ends with one line
+```

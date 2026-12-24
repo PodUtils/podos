@@ -832,7 +832,7 @@ launcher choose a kernel and a mode from the manifest alone.
 | --- | --- |
 | `cpu_isa_level` | the least CPU that runs the kernel, from the `-march=` or `-mcpu=` of `init/main.o` and `CONFIG_X86_REQUIRED_FEATURE_*`. For a guest it is the CPU that the hypervisor shows |
 | `static_release_compliant` | `true`: the program has no `PT_INTERP` and no `DT_NEEDED`, and `check-static.sh` passed for each program of a package. The build stops when one is not static |
-| `modes` | one object for each way to run the kernel, from its `.config`. The first is the default |
+| `modes` | one object for each way to run the kernel, from its `.config`. The first is the default. `uml` has `uml-ptrace` only: it does not carry the patches of seccomp mode (T-160) |
 
 Each object of `modes`:
 

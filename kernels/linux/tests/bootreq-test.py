@@ -60,7 +60,7 @@ class KernelManifest(unittest.TestCase):
 
     def test_each_target(self):
         want = {
-            "uml": ("x86-64-v1", ["uml-ptrace", "uml-seccomp"], [1]),
+            "uml": ("x86-64-v1", ["uml-ptrace"], [1]),
             "uml-smp": ("x86-64-v1", ["uml-ptrace", "uml-seccomp"], [1]),
             "uml-inproc": ("x86-64-v1", ["uml-inproc"], [2]),
             "native-x86_64": ("x86-64-v1", ["host", "kvm-guest", "tcg-guest"], []),
@@ -124,9 +124,10 @@ class KernelManifest(unittest.TestCase):
             "an empty record": ("tcg-arm64", {"record": ""}, "no boot"),
             "an unknown line": ("tcg-arm64", {"record": "boot tcg-guest two\n"}, "unknown line"),
             "a mode of another kernel": ("tcg-arm64", {"record": "boot kvm-guest 2\n"}, "does not have"),
-            "a UML mode that no boot proved": ("uml", {"record": "boot uml-ptrace 1\n" + STUB}, "uml-seccomp"),
-            "a UML mode with no refusal": ("uml", {"record": ptrace}, "no refusal"),
-            "a refusal that nothing needs": ("uml", {"record": ptrace + STUB.replace("fail", "ok")}, "has a boot, needs"),
+            "a UML mode that no boot proved": ("uml-smp", {"record": "boot uml-ptrace 1\n" + STUB}, "uml-seccomp"),
+            "seccomp mode of uml": ("uml", {"record": "boot uml-ptrace 1\nboot uml-seccomp 1\n" + STUB}, "does not have: uml-seccomp"),
+            "a UML mode with no refusal": ("uml-smp", {"record": ptrace}, "no refusal"),
+            "a refusal that nothing needs": ("uml-smp", {"record": ptrace + STUB.replace("fail", "ok")}, "has a boot, needs"),
             "more CPUs than the kernel has": ("tcg-arm64", {"record": "boot tcg-guest 9\n"}, "above ncpus_max"),
             "two CPUs with ptrace": ("uml-smp", {"record": "boot uml-ptrace 2\nboot uml-seccomp 2\n" + STUB}, "above ncpus_max"),
             "a dynamic program": ("uml", {"image": elf([(3, b"/lib/ld.so\0")])}, "PT_INTERP"),
@@ -214,15 +215,15 @@ class KernelManifest(unittest.TestCase):
         """--verify over the assets that release-assets.sh makes."""
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "in"))
-            for t in ("uml", "uml-inproc", "pvm-guest", "lkl"):
+            for t in ("uml-smp", "uml-inproc", "pvm-guest", "lkl"):
                 self.assertEqual(make(d, t)[0], 0)
                 os.rename(os.path.join(d, t), os.path.join(d, "in", "lkl" if t == "lkl" else "kernel-" + t))
             out = os.path.join(d, "out")
             assets = [os.path.join(os.path.dirname(LINUX), "release-assets.sh"), os.path.join(d, "in"), out]
             subprocess.run(assets, check=True, stdout=subprocess.DEVNULL)
-            names = [f"{t}-artifact.json" for t in ("lkl", "pvm-guest", "uml", "uml-inproc")]
+            names = [f"{t}-artifact.json" for t in ("lkl", "pvm-guest", "uml-inproc", "uml-smp")]
             self.assertEqual(bootreq.verify(out), (names, []))
-            path = os.path.join(out, "uml-artifact.json")
+            path = os.path.join(out, "uml-smp-artifact.json")
             with open(path, encoding="utf-8") as f:
                 good = json.load(f)
             edits = {
@@ -239,7 +240,7 @@ class KernelManifest(unittest.TestCase):
                     write(path, json.dumps(man))
                     self.assertEqual(len(bootreq.verify(out)[1]), 1)
             # A wrong manifest stops the assets of a release.
-            write(os.path.join(d, "in", "kernel-uml", "artifact.json"), json.dumps(man))
+            write(os.path.join(d, "in", "kernel-uml-smp", "artifact.json"), json.dumps(man))
             self.assertNotEqual(subprocess.run(assets, check=False, capture_output=True).returncode, 0)
 
 

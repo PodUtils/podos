@@ -55,9 +55,10 @@ try() {
 	rm -rf "$d/uml" && mkdir -p "$d/uml"
 	# A process of a failed boot must not live on: the kernel ends by its name,
 	# and its stubs with it (PR_SET_PDEATHSIG).
+	# The subshell puts the line of bash about an aborted kernel into the log.
 	# shellcheck disable=SC2086 # $w is a list of words.
-	env -i PATH=/usr/bin:/bin HOME="$d/uml" TMPDIR="$dir/tmp" timeout -k 5 40 "$d/hostneeds" "$2" "$d/linux" mem=512M ncpus="$3" $w \
-		initrd="$d/init.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=rec panic=-1 </dev/null >"$log" 2>&1 || true
+	(env -i PATH=/usr/bin:/bin HOME="$d/uml" TMPDIR="$dir/tmp" timeout -k 5 40 "$d/hostneeds" "$2" "$d/linux" mem=512M ncpus="$3" $w \
+		initrd="$d/init.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$d/uml" umid=rec panic=-1 </dev/null; exit) >"$log" 2>&1 || true
 	pkill -KILL -f "^$d/linux " 2>/dev/null || true
 	grep -aq 'PODOS-BOOT-OK' "$log" && grep -aqF "$(inlog "$1")" "$log"
 }
@@ -86,7 +87,7 @@ uml() {
 	(cd "$d/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
 	case "$target" in
 	uml-inproc) modes=uml-inproc lim=2 ;;
-	uml) modes="uml-ptrace uml-seccomp" ;;
+	uml) modes=uml-ptrace ;; # bootreq.py, modes_of()
 	*) modes="uml-ptrace uml-seccomp" lim=2 ;;
 	esac
 	for m in $modes; do
