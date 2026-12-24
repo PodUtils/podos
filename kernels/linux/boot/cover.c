@@ -249,15 +249,9 @@ static int thpsplit(void *arg)
 	return bad != 0 || kb < 0;
 }
 
-static int folios(void *arg)
-{
-	(void)arg;
-	return folio_check();
-}
-
 int thpsplit_check(void)
 {
-	return in_child("thpsplit", thpsplit, NULL, 60) | in_child("folios", folios, NULL, 60);
+	return in_child("thpsplit", thpsplit, NULL, 60) | in_child("folios", folio_check, NULL, 60);
 }
 
 // One line of a file of "NAME VALUE" lines (/proc/vmstat, memory.stat).
