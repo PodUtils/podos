@@ -7,7 +7,7 @@
 # second boot adds kw.cache=12 to the command line of the first and checks
 # that the kernel takes it: the caches of kwemu can grow from 9 to 12 MiB, so
 # the kernel lends 2816 KiB of the reserve to the guest. A third one has
-# kw.cache=build (the runner of podvm): the caches have 24 MiB from the start.
+# kw.cache=build (the runner of podvm): the caches can grow to 24 MiB.
 #
 #   kernels/unkernel/smoke/smoke.sh SRC BUNDLE IMAGE ZIG WORKDIR
 #
@@ -81,7 +81,7 @@ cache() { # cache VALUE PATTERN: the kernel takes VALUE, and a line has PATTERN
 	fi
 }
 cache 12 ' 2816K cma-reserved'
-cache build 'kw cache[[:space:]]*: 24 of 24 MiB'
+cache build 'kw cache[[:space:]]*: [0-9]+ of 24 MiB'
 if [ "$bad" != 0 ]; then
 	echo "smoke: fail (node exit $rc); the last console lines:" >&2
 	tail -n 30 <<<"$log" >&2
