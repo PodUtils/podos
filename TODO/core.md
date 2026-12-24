@@ -8584,7 +8584,7 @@ Open: hours of load on a real machine.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8607,6 +8607,11 @@ that do not nest (`um_topology_init()`).
 ```sh
 taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
 ```
+
+## Done
+
+2026-12-24. The warning meant more: all programs ran on CPU 0 (T-213, patch
+`linux-7.4/inproc/0136`). Guest CPUs on one host CPU are threads of one core now.
 
 # T-122: uml-inproc: the host ends a process of the guest with SIGSEGV
 
@@ -10554,9 +10559,9 @@ kernels/linux/boot/hostrows.sh uml-smp .work/linux/out/uml-smp/linux .work/hosts
 minutes for each target.
 
 The table then found one more fault: a stub that the host refuses left its MM on
-`mm_list` (Linux 7.4 has the fault). A guest at a limit of processes that the kernel
+`mm_list` (Linux 7.4 has the fault, T-150). A guest at a limit of processes that the kernel
 does not know stood still (`seccomp=on`) or ended with 11 after its power-off
-(`seccomp=off`): the line `hidden-limit`, run 51674042776. With patch `0134`
+(`seccomp=off`): the line `hidden-limit`, run 51674042776. With the fix (patch `0060`)
 `uml` passes 29 of 29 and `uml-smp` 60 of 60 (run 51674053522); `uml-inproc` passes the
 line without it.
 
@@ -10587,7 +10592,7 @@ of T-210.
 2. Patch `linux-7.4/0131`: `os_host_check()` tries each need of the mode. 14: the
    host refuses it, 15: the host has too little of it, with the line
    `um: host: NEED: ...`. `KERNEL --check-host` prints the tests for all modes.
-3. The memory file is a memfd where no tmpfs has room for it.
+3. The memory file is a memfd where no tmpfs has room for it (patch `0065`).
 4. `uml-inproc`: the patches `inproc/0109` and `0110` without their own tests
    (they replace step 1 and 2 of T-158).
 
@@ -10667,7 +10672,7 @@ not nest, `build_sched_domains()` warns and gives up, and nothing balances.
 
 ## Approach
 
-Patch `linux-7.4/inproc/0130`: an empty set before the call, and guest CPUs on one
+Patch `linux-7.4/inproc/0136`: an empty set before the call, and guest CPUs on one
 host CPU are threads of one core.
 
 ## Prove
