@@ -8818,7 +8818,7 @@ kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the k
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8845,6 +8845,26 @@ work directory only.
 ```sh
 UML_POWEROFFS=500 kernels/linux/build.sh uml-smp boot   # each power-off ends
 ```
+
+## Done
+
+2026-12-24, branch `wip/perf`, patch `linux-7.4/0120` (`uml-smp`,
+`uml-smp-bbr3`). The cause, from a boot that did not end (1 of 300 power-offs on
+a host with 4 busy CPUs; `boot/umlstack.py` and `gdb`):
+
+* `machine_power_off()` on CPU 0 killed the stub of each process while CPU 1 ran
+  init. Init got a SIGSEGV, and CPU 1 panicked ("Attempted to kill init!").
+* The panic stopped CPU 0 in `os_exit()`, in a write to stderr with the lock of
+  that stream held. CPU 1 then waited for the lock in `fflush(NULL)`.
+* When CPU 0 does not hold the lock, UML ends with SIGABRT and not with 0.
+
+`0120`: the CPU that exits stops the others first and waits for them. The check
+`exit_boots` (`boot/slowerr.py`) makes the case certain: init makes system calls
+on the other CPU, and nobody reads stderr for 3 s. The kernel of run 51596361011
+ends 0 of 6 such boots with 0, the new one 12 of 12, and 4 of 4 with `ncpus=4`.
+Then 3000 of 3000 power-offs of a busy guest ended (8 at once). The check of
+T-113 now prints the console, the threads and their stacks for a boot that does
+not end.
 
 # T-169: UML page-table synchronization updates
 
