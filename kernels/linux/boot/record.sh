@@ -60,12 +60,14 @@ try() {
 }
 
 # box SECONDS PROGRAM [ARG...]: a program of $d/box in a gVisor sandbox. The
-# caller judges the output: gvisor.sh can fail after the program ended.
+# caller judges the output: gvisor.sh can fail after the program ended. The
+# output goes through a pipe: the sandbox writes a file at its own offset, over
+# the lines of others.
 box() {
 	sudo -n true || return 1
 	local s="$1"
 	shift
-	"$here/gvisor.sh" "$work" "$d/box" "$s" "$@" || true
+	{ "$here/gvisor.sh" "$work" "$d/box" "$s" "$@" 2>&1 || true; } | cat
 }
 
 uml() {
@@ -103,6 +105,7 @@ uml() {
 				con0=fd:0,fd:1 con=null uml_dir=/tmp/uml umid=rec panic=-1 >"$d/$m-gvisor.log" 2>&1 || true
 			grep -aq 'PODOS-BOOT-OK' "$d/$m-gvisor.log" || rc=fail
 			say "gvisor $m $rc"
+			[ $rc = ok ] || echo "boot record $target: gVisor: $m: $(grep -a "Kernel panic\|Attempted to kill" "$d/$m-gvisor.log" | head -n 1 | cut -c1-160)"
 		elif [ "${UML_GVISOR:-}" = require ]; then
 			tail -n 5 "$d/gvisor.log" >&2 || true
 			fail "UML_GVISOR=require, but no gVisor sandbox starts"
