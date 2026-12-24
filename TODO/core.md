@@ -6922,9 +6922,13 @@ Steps 1 to 3 and 6 are done, and step 7 for `uml-smp`: the release
 files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
-Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
-of Colab, also with `uml-inproc` (`vm-20261218-b1258e1`), and GitHub #64: a
-limit for the time that the machine stands still (`save --still MS`).
+GitHub #64 is done: `save --still MS` limits the time that the machine stands
+still. `vm/state/check.sh` passes with `uml-smp` and `uml` (ptrace mode) of
+Linux 7.4 and with `uml-inproc` of `vm-20261218-b1258e1` (2026-12-24).
+
+Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes of
+Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
+`uml` with the map.
 
 ## Prove
 
@@ -7933,6 +7937,12 @@ kernels/linux/boot/discard.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG 
 kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux WORKDIR ZIG
 ```
 
+## Correction
+
+2026-12-24. Patches `0080` to `0082` pass in the boot check of `uml`, `uml-smp`
+and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
+on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
+
 # T-141: hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77)
 
 **Source:** GitHub #77
@@ -7967,6 +7977,12 @@ The launchers that put links into `DIR` need `hostfs=DIR,links`.
 kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
 ```
 
+## Correction
+
+2026-12-24. Patches `0083` to `0085` pass in the same run. The check also blocks
+`openat2()` with a seccomp filter. Open: `uml-inproc` on 7.4, a run on gVisor,
+and the flag `links` in the launchers.
+
 # T-142: The disk of a running UML guest cannot grow
 
 **Source:** `ToolKit#170`, 2026-12-24
@@ -7997,3 +8013,9 @@ again when the disk grows during a save. `boot/grow.sh` tests it.
 ```sh
 kernels/linux/boot/grow.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
 ```
+
+## Correction
+
+2026-12-24. Patch `0086` passes in the same run. `vm/state/check.sh` grows the
+disk of a real machine during its saves, and the other host gets the larger
+disk (`uml-smp` 7.4). Open: `uml-inproc` on 7.4.
