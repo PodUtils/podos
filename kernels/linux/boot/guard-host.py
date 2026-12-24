@@ -13,6 +13,7 @@ the console of the guest:
   host take MB RATE    somebody outside takes MB MiB at RATE MiB a second
   host leave MB RATE S somebody outside takes all but MB MiB, and for S seconds
                        also what the guest gives back; at most RATE a second
+  host drip MB EVERY S somebody outside takes MB MiB at once, every EVERY seconds, for S seconds
   host free            somebody outside gives all back
   host mark NAME       the least from here on has this name in the result
 
@@ -273,7 +274,7 @@ def main():
         with open(f"{d}/group", "w") as f:
             f.write(cg.group)
     lock = threading.Lock()
-    hold = {"want": 0.0, "rate": 0.0, "have": 0.0, "left": None, "until": 0.0, "mark": "start"}
+    hold = {"want": 0.0, "rate": 0.0, "have": 0.0, "left": None, "until": 0.0, "mark": "start", "drip": (0.0, 0.0, 0.0), "next": 0.0}
     env = {"PATH": "/usr/bin:/bin", "HOME": here, "TMPDIR": os.environ.get("TMPDIR", "/dev/shm") if real else f"{d}/tmp"}
     if cg:  # the shell keeps its number: the file is over its /proc/PID/cgroup before the kernel begins.
         # mount(2), as above: a sandbox can refuse the newer calls of mount(8)
@@ -295,6 +296,8 @@ def main():
                     hold.update(want=hold["have"] + float(a[0]) * 1024, rate=float(a[1]) * 1024, left=None)
                 elif m[1] == "leave":
                     hold.update(left=float(a[0]) * 1024, rate=float(a[1]) * 1024, until=time.time() + float(a[2]))
+                elif m[1] == "drip":
+                    hold.update(drip=(float(a[0]) * 1024, float(a[1]), time.time() + float(a[2])), next=time.time())
                 elif m[1] == "free":
                     hold.update(want=0.0, have=0.0, left=None)
                 elif m[1] == "mark":
@@ -313,6 +316,9 @@ def main():
         late += step > 0.05
         step = min(step, 0.05)      # a pause of the whole test machine: the guest stood still too
         with lock:
+            drip, every, end = hold["drip"]
+            while hold["next"] <= at < end:
+                hold.update(next=hold["next"] + every, have=hold["have"] + drip, want=hold["want"] + drip)
             have = (free << 10) - used - hold["have"]
             if hold["left"] is not None and at < hold["until"]:
                 more = min(max(have - hold["left"], 0), hold["rate"] * step)

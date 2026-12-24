@@ -213,6 +213,15 @@ sleep 1.3
 given
 sleep 12
 given
+# The same at 30 MiB/s, always in one piece: the speed of one moment says that the
+# host is dry soon, that of a second does not.
+= drizzle 12700 4900 4096 nobody 1000 given=800
+loop 1600 45
+sleep 18
+given
+host drip 3 0.1 20
+sleep 22
+given
 # Fast, with a full cache.
 = fast 12700 7000 4096 nobody 100
 read 3400
@@ -243,6 +252,19 @@ work 20
 # host: Linux ends nobody, for what is on its way comes back (T-098).
 = refill 30000 28000 1024 nobody 20000 none=refill:.[1-9][0-9]*.of page_reporting.hold_ms=100
 refill 20 60
+# The guest is full of page cache, clean or just written: that goes, and nobody
+# is ended while there is some (T-098).
+= fullcache 30000 28000 2048 nobody 20000
+read 3000
+take one 1500 600 0
+wait one 20
+sleep 2
+= fulldirty 30000 28000 2048 nobody 20000 ext4
+files 2500 512 25
+sleep 8
+take one 1400 600 0
+wait one 40
+sleep 2
 # Builds: inodes, a cache in small pieces, dirty pages. Then somebody outside
 # takes the memory while they go on. No call and no round of the guard takes long.
 = aged 6000 5200 4096 nobody 100 most=1000 ext4

@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [real, table-released, table-new, fill, cost, swapfull-1, swapfull-2]
+        what: [real, table-released, table-new, fill, cost, swapfull-1, swapfull-2, sample]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run
@@ -98,6 +98,7 @@ jobs:
               curl -fsSL -o "$RUNNER_TEMP/k/v9" https://github.com/PodUtils/podos/releases/download/vm-20261218-b15ffec/uml-inproc-linux
               echo "6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161  $RUNNER_TEMP/k/v9" | sha256sum -c -
               for r in $(seq 8); do for k in v9 released new; do check "" $k $r refill; done; done
+              for k in v9 released old new; do check "" $k 9 wrap drizzle fullcache fulldirty; done
               grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-v9-sim-*/guard/refill.log | sed 's/^/v9 /'
               grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-released-sim-*/guard/refill.log | sed 's/^/released /'
               grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-new-sim-*/guard/refill.log | sed 's/^/new /' ;;
@@ -107,6 +108,7 @@ jobs:
               chmod 755 "$RUNNER_TEMP"/k/*
               kernels/linux/boot/guard-cost.sh "$RUNNER_TEMP/cost" "$RUNNER_TEMP/zstd.tgz" 9 "$RUNNER_TEMP/k/old" "$RUNNER_TEMP/k/new" ;;
             swapfull-*) for r in $(seq 20); do check "" new $r v2swapfull; done ;;
+            sample) for r in $(seq 25); do check "" new $r sample; done ;;
             table-released) check "" released 1 ;;
             table-new) for r in 1 2; do check "" new $r; done ;;
             esac
