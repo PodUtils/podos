@@ -44,7 +44,7 @@ start() {
 	# shellcheck disable=SC2086 # VM_WORDS is a list of words.
 	(cd "$w/run" && exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$w/run" TMPDIR=/dev/shm ${VM_ENV-GLIBC_TUNABLES=glibc.pthread.rseq=0} ${VM_WRAP:-} "$w/linux" "mem=${VM_MEM:-3G}" "ncpus=$cpus" seccomp=on \
 		"ubd0=$w/disk" root=/dev/ubda rw rootflags=noinit_itable "uml_dir=$w/run" umid=vm con0=null,fd:1 con=null \
-		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs=$w" podos.hostseed=/seed ${VM_WORDS:-}) \
+		"vec0:transport=bess,dst=$w/run/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520" "hostfs.seed=$w/seed" podos.hostseed=/seed ${VM_WORDS:-}) \
 		>>"$w/console" 2>&1 </dev/null &
 	vm=$! pids+=("$!")
 	login

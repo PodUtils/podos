@@ -1,8 +1,9 @@
 # The seed: what the host tells the machine
 
 The seed is a directory of the host. `podos.hostseed=DIR` on the kernel
-command line names it, below `hostfs=` (in QEMU: below the 9p share with the
-tag of its first name). `/usr/lib/podos/vm-seed` in the image reads it at each
+command line names it, below the `hostfs.NAME=` of its first name:
+`hostfs.seed=/host/path podos.hostseed=/seed` (in QEMU: below the 9p share with
+the tag of that name). `/usr/lib/podos/vm-seed` in the image reads it at each
 boot, before the network, SSH and Docker. A machine without a seed boots too.
 
 ## Versions
@@ -24,7 +25,7 @@ The machine only reads these files. It takes them at each boot.
 | --- | --- | --- |
 | `hostname` | 1 | the name of the machine |
 | `authorized_keys` | 1 | each line is added for root and agent, when it is not there. A key that the owner of the machine takes out comes back at the next boot: use `once/` for it |
-| `mounts` | 1 | lines `DIRECTORY PLACE`: hostfs mounts of the host |
+| `mounts` | 1 | lines `/NAME[/DIRECTORY] PLACE`: `NAME` is a share of the host (`hostfs.NAME=`) |
 | `mirror` | 1 | the address of a package mirror, one time for each machine |
 | `modules/modules.builtin*` | 1 | what is built into the kernel, so that `modprobe NAME` succeeds. Each kernel release has these files |
 | `expires` | 1 | the time at which the machine ends, as `date -d` reads it, for the login |

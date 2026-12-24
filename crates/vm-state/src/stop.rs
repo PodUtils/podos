@@ -10,15 +10,18 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Whether the process `pid` runs the program `exe`.
+pub fn runs(pid: i32, exe: &str) -> io::Result<bool> {
+    let want = std::fs::metadata(exe)?;
+    Ok(std::fs::metadata(format!("/proc/{pid}/exe")).is_ok_and(|m| (m.dev(), m.ino()) == (want.dev(), want.ino())))
+}
+
 /// The processes that run the program `exe`.
 fn of_program(exe: &str) -> io::Result<BTreeSet<i32>> {
-    let want = std::fs::metadata(exe)?;
     let mut v = BTreeSet::new();
     for e in read_dir("/proc")? {
         let Some(pid) = e?.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
-        if let Ok(m) = std::fs::metadata(format!("/proc/{pid}/exe"))
-            && (m.dev(), m.ino()) == (want.dev(), want.ino())
-        {
+        if runs(pid, exe)? {
             v.insert(pid);
         }
     }
@@ -49,7 +52,9 @@ pub struct Stopped {
 }
 
 impl Stopped {
-    pub fn new(exe: &str) -> io::Result<Stopped> {
+    /// `None`: they did not all stand still within `limit`, for example because
+    /// one waits for the disk, and they go on.
+    pub fn new(exe: &str, limit: Option<Duration>) -> io::Result<Option<Stopped>> {
         let guard = Command::new("/proc/self/exe").arg("guard").stdin(Stdio::piped()).process_group(0).spawn()?;
         let mut s = Stopped { pids: BTreeSet::new(), guard, since: Instant::now() };
         // A process can start another one until it stands still. So only a
@@ -66,6 +71,9 @@ impl Stopped {
                 signal(*pid, Signal::STOP);
                 s.pids.insert(*pid);
             }
+            if limit.is_some_and(|l| s.since.elapsed() > l) {
+                return Ok(None);
+            }
             if s.since.elapsed() > Duration::from_secs(5) {
                 return Err(io::Error::other("the processes of the guest do not stop"));
             }
@@ -74,7 +82,7 @@ impl Stopped {
         if s.pids.is_empty() {
             return Err(io::Error::other(format!("no process runs {exe}")));
         }
-        Ok(s)
+        Ok(Some(s))
     }
 
     /// The time that they stand still by now.

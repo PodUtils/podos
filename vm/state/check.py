@@ -21,6 +21,112 @@ import time
 
 MIB = 1 << 20
 
+# A program that looks like the kernel of a guest: a map of changed parts in its
+# memory (ubd.dirty=). It takes commands: "mark N", "again" (another start: a new
+# nonce), and "wait FIFO" (a thread that cannot be stopped, as one that waits for
+# the disk: the kernel does not stop a vfork() parent).
+GUEST = """
+import os, sys, threading
+file, size, parts = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+memory, starts = os.memfd_create("memory"), 0
+def start():
+    global starts
+    starts += 1
+    nonce = f"{starts:016x}"
+    os.pwrite(memory, nonce.encode() + bytes(parts), 0)
+    with open(file + ".new", "w") as f:
+        f.write(f"podos-ubd-dirty 1 {os.getpid()} {memory} 0 {parts} 20 {size} {nonce}\\n")
+    os.rename(file + ".new", file)
+start()
+print("ok", flush=True)
+for line in sys.stdin:
+    word, _, arg = line.strip().partition(" ")
+    if word == "mark":
+        os.pwrite(memory, b"\\1", 16 + int(arg))
+    elif word == "again":
+        start()
+    elif word == "wait":
+        act = [(os.POSIX_SPAWN_OPEN, 9, arg, os.O_RDONLY, 0)]
+        threading.Thread(target=os.posix_spawn, args=("/bin/true", ["true"], {}), kwargs={"file_actions": act}, daemon=True).start()
+    print("ok", flush=True)
+"""
+
+
+def live(d, tool, image, run, digest):
+    """The saves of a guest that runs, with a program that plays its kernel."""
+    disk, st, out, dirty, kernel, fifo = (f"{d}/{n}" for n in ("disk", "live", "out", "dirty", "kernel", "fifo"))
+    shutil.copyfile(image, disk)
+    run("init", image, st, "test-image")
+    shutil.copy(os.path.realpath(sys.executable), kernel)
+    size = os.path.getsize(disk)
+    env = {**os.environ, "PYTHONHOME": sys.base_prefix}
+    p = subprocess.Popen([kernel, "-c", GUEST, dirty, str(size), str(size // MIB)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    words = ["save", disk, st, "--map", dirty, "--program", kernel]
+
+    def tell(line):
+        p.stdin.write(line + "\n")
+        p.stdin.flush()
+        assert p.stdout.readline() == "ok\n"
+
+    def write(part, mark=True):
+        with open(disk, "r+b") as f:
+            f.seek(part * MIB)
+            f.write(os.urandom(4096))
+        if mark:
+            tell(f"mark {part}")
+
+    def right(what):
+        shutil.copyfile(image, out)
+        run("restore", st, out)
+        assert digest(out) == digest(disk), what
+
+    try:
+        assert p.stdout.readline() == "ok\n"
+        assert "read all" in run(*words)
+        write(3)
+        assert "by the map" in run(*words)
+        right("a save by the map")
+
+        # Another start between two saves: the marks before it say nothing.
+        write(5, mark=False)
+        tell("again")
+        assert "read all" in run(*words)
+        right("a save after another start")
+
+        # A thread that waits for the disk: the limit holds, and nothing is lost.
+        os.mkfifo(fifo)
+        write(7)
+        tell(f"wait {fifo}")
+        time.sleep(0.3)
+        t = time.monotonic()
+        assert "did not stop in time" in run(*words, "--still", "200", want=3)
+        assert time.monotonic() - t < 2, "a save with --still 200 took too long"
+        os.close(os.open(fifo, os.O_WRONLY))
+        time.sleep(0.3)
+        assert "by the map" in run(*words, "--still", "5000")
+        right("the save after one that was refused")
+
+        # A file that somebody else wrote: it names a file of another process, where
+        # marks would be written, or it is a link.
+        line = open(dirty).read().split()
+        victim = f"{d}/victim"
+        with open(victim, "wb") as f:
+            f.write(line[8].encode() + b"\1" * (size // MIB))
+        before = digest(victim)
+        with open(victim, "r+b") as f:
+            forged = f"{d}/forged"
+            with open(forged, "w") as g:
+                g.write(" ".join([*line[:2], str(os.getpid()), str(f.fileno()), *line[4:]]) + "\n")
+            assert "no guest runs" in run("save", disk, st, "--map", forged, "--program", kernel, want=1)
+        assert digest(victim) == before, "vm-state wrote to a file that a forged map named"
+        os.symlink(dirty, f"{d}/link")
+        assert "it is no file" in run("save", disk, st, "--map", f"{d}/link", "--program", kernel, want=1)
+    finally:
+        p.kill()
+        p.wait()
+    assert "no guest runs" in run(*words, want=1)
+    print("vm-state check: a guest that runs: the map, another start, --still with a thread that does not stop, a forged map")
+
 
 def main():
     if len(sys.argv) != 2:
@@ -132,6 +238,8 @@ def main():
             assert "another vm-state" in run("verify", st, want=1)
         run("verify", st)
         print("vm-state check: damage, another image and a second program are refused")
+
+        live(d, tool, image, run, digest)
 
         # A full disk of the host: the save fails, the old state holds.
         small = f"{d}/small"

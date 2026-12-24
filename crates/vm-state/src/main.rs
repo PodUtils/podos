@@ -115,10 +115,10 @@ fn save(disk: &str, dir: &str, live: Option<Live>) -> io::Result<String> {
             return Ok(done);
         }
     }
-    Err(io::Error::other("the disk of the guest grew during each of three saves"))
+    Err(io::Error::other("the disk of the guest grew, or the guest started again, during each of three saves"))
 }
 
-/// `None`: the disk grew meanwhile. The state is as before, and the next save
+/// `None`: the disk grew meanwhile, or the guest started again. The state is as before, and the next save
 /// reads the whole disk, because the marks that this one took are lost.
 fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<String>> {
     let t0 = Instant::now();
@@ -129,7 +129,7 @@ fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<Str
     let length = file.metadata()?.len();
     let map = match live {
         Some(l) => {
-            Map::open(&l.map)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
+            Map::open(&l.map, &l.program)?.ok_or_else(|| io::Error::other("no guest runs with this map of changed parts"))?.into()
         }
         None => None::<Map>,
     };
@@ -185,8 +185,13 @@ fn try_save(disk: &str, dir: &str, live: &Option<Live>) -> io::Result<Option<Str
             let why = format!("{left} MiB are left, and the machine would stand still for {t} ms, not {limit} ms");
             return refuse(&s, &[], why);
         }
-        let still = stop::Stopped::new(&live.program)?;
-        if Map::open(&live.map)?.is_some_and(|now| now.size != size) {
+        let Some(still) = stop::Stopped::new(&live.program, live.limit)? else {
+            return refuse(&s, &[], "the machine did not stop in time: it waits for its disk".into());
+        };
+        // Another start of the guest, or a disk that grew: what was copied is of no
+        // one moment.
+        let now = Map::open(&live.map, &live.program)?.ok_or_else(|| io::Error::other("the guest ended during the save"))?;
+        if now.nonce != map.nonce || now.size != size {
             return Ok(None);
         }
         let v = map.take()?;

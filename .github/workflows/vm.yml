@@ -210,7 +210,7 @@ jobs:
           sudo ip link set podos6 up
           for a in 2001:db8:76::1/64 fd76::1/64; do sudo ip -6 addr add "$a" dev podos6 nodad; done
           export VM_IPV6="2001:db8:76::1 fd76::1"
-          sudo -E env VM_SKIP="$UML_SMP_SKIP" vm/boot/check.sh linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm
+          sudo -E vm/boot/check.sh linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm
           if [ -f dl/vm-kernel/linux ]; then
             sudo -E env VM_REBOOT_EXITS=1 VM_INCUS=1 vm/boot/check.sh dl/vm-kernel/linux dl/vm-passt-amd64/passt-linux-amd64 \
               dl/vm-image/ubuntu-vm-amd64.ext4.zst /tmp/vm

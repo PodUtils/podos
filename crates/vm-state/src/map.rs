@@ -2,6 +2,7 @@
 //! The map of changed parts that the kernel of the guest keeps
 //! (`ubd.dirty=FILE`, the comment in `arch/um/drivers/ubd_dirty.c`).
 use crate::disk::PART;
+use crate::stop;
 use std::fs::{File, OpenOptions, read_to_string};
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -21,8 +22,13 @@ fn bad(what: &str) -> io::Error {
 }
 
 impl Map {
-    /// `Ok(None)`: the guest that wrote `file` does not run.
-    pub fn open(file: &str) -> io::Result<Option<Map>> {
+    /// `Ok(None)`: the guest that wrote `file` does not run. The line names a
+    /// process and one of its files, and marks are written there: so `file` is no
+    /// link, and the process runs `program`.
+    pub fn open(file: &str, program: &str) -> io::Result<Option<Map>> {
+        if std::fs::symlink_metadata(file).is_ok_and(|m| !m.is_file()) {
+            return Err(bad("it is no file"));
+        }
         let line = match read_to_string(file) {
             Ok(l) => l,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -37,7 +43,11 @@ impl Map {
         if 1 << num(shift)?.min(63) != PART || num(len)? != size.div_ceil(PART) {
             return Err(bad("the file has another format"));
         }
-        let path = format!("/proc/{}/fd/{}", num(pid)?, num(fd)?);
+        let owner = i32::try_from(num(pid)?).map_err(|_| bad("the file has another format"))?;
+        if !stop::runs(owner, program)? {
+            return Ok(None);
+        }
+        let path = format!("/proc/{owner}/fd/{}", num(fd)?);
         let Ok(memory) = OpenOptions::new().read(true).write(true).open(path) else { return Ok(None) };
         let mut head = [0; 16];
         // The process can have ended, and its number can be of another one.
