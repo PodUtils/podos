@@ -31,7 +31,7 @@ if [ ! -x "$runsc" ]; then
 fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
 id="podos-$$"
-trap 'sudo "$runsc" --root "$b/state" delete --force "$id" >/dev/null 2>&1 || true; sudo rm -rf "$b"' EXIT
+trap 'sudo "$runsc" --root "$b/state" delete --force "$id" >/dev/null 2>&1 || true; sudo umount "$b/state/null-netns" 2>/dev/null || true; sudo rm -rf "$b"' EXIT
 mkdir -p "$b/state"
 cp -a "$files" "$b/rootfs"
 mkdir -p "$b/rootfs/tmp" "$b/rootfs/proc" "$b/rootfs/dev" "$b/rootfs/sys"
