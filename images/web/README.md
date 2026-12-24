@@ -42,7 +42,7 @@ for this. The leaf takes a first boot from 27 starts of `systemd-executor` to
 15, and from 1,836 to 1,469 million user instructions up to the prompt.
 
 `kwroot.sh record` boots the image and writes `boot-files.arm64` again, the
-files that a boot reads. Do it after a change of what a boot runs: a list
+files that a boot and `guest settings` read. Do it after a change of what they run: a list
 that is behind costs a few more requests, nothing else.
 
 Address space layout randomisation is off in the guest by default, a choice

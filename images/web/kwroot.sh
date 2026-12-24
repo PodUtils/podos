@@ -49,10 +49,13 @@ work="${PODOS_WORK:-$repo/.work/images}/kwroot"
 src="$work/unkernel" name="${KWROOT_NAME:-debian}"
 case $name in *[!a-z0-9]*) die "KWROOT_NAME $name: letters and digits only" 64 ;; esac
 
-# The sources of upstream at the pin, with the patches for the image tools.
+# The sources of upstream at the pin, with the patches for the image tools and
+# those for js/core, which `record` boots the bundle with.
 sources() {
-	local p u="$repo/kernels/unkernel/patches/unkernel" want
-	want="$UNKERNEL_COMMIT $(cat "$u"/*image.sh*.patch "$u"/*env.sh*.patch | sha256sum | cut -c1-16)"
+	local p u="$repo/kernels/unkernel/patches/unkernel" want list
+	mapfile -t list < <(grep -lE '^\+\+\+ b/(guest/lib/image\.sh|kernel/tools/env\.sh|js/core/)' "$u"/*.patch)
+	[ "${#list[@]}" -gt 0 ] || die "no patches for the image tools in $u"
+	want="$UNKERNEL_COMMIT $(cat "${list[@]}" | sha256sum | cut -c1-16)"
 	[ "$(cat "$src/.podos" 2>/dev/null)" != "$want" ] || return 0
 	log "the image tools of $UNKERNEL_REPO at ${UNKERNEL_COMMIT:0:8}" >&2
 	mkdir -p "$src"
@@ -62,7 +65,7 @@ sources() {
 	git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$UNKERNEL_COMMIT"
 	git -C "$src" checkout -q --force --detach FETCH_HEAD
 	[ "$(git -C "$src" rev-parse HEAD)" = "$UNKERNEL_COMMIT" ] || die "$src is not at $UNKERNEL_COMMIT" 2
-	for p in "$u"/*image.sh*.patch "$u"/*env.sh*.patch; do
+	for p in "${list[@]}"; do
 		git -C "$src" apply "$p" || die "patch does not apply: ${p##*/}"
 	done
 	printf '%s\n' "$want" >"$src/.podos"
@@ -144,11 +147,14 @@ fi
 . "$src/guest/lib/env.sh"
 # shellcheck disable=SC1091
 . "$src/guest/lib/image.sh"
-# The functions of upstream read these.
+# The functions of upstream read these. A traced boot is slow, and the work of
+# each day, 15 s after a boot, must not get into the list.
 # shellcheck disable=SC2034
-KW_TRACE_BOOT=(--net --mem 512 --append "$(cat "$dir/cmdline")")
+KW_TRACE_BOOT=(--net --mem 512 --append "$(cat "$dir/cmdline") systemd.mask=guest-maintenance.timer systemd.mask=guest-repair.timer")
+# The settings of a user belong to the first start of a machine.
 # shellcheck disable=SC2034
-KW_BOOT_SCRIPT='/usr/lib/podos/guest ready' KW_BOOT_FILES=usr/share/terminfo/x/xterm-256color
+KW_BOOT_SCRIPT='/usr/lib/podos/guest ready; /usr/lib/podos/guest settings --host web --name User --zone Etc/UTC --keyboard us --language C.UTF-8' \
+	KW_BOOT_FILES=usr/share/terminfo/x/xterm-256color
 mzblocks=0
 id=$(tag_tar "$tar" "$KW_DISTRO_OUT/$name.tar")
 uuid=$(printf '%s' "$id" | sha256sum | sed -E 's/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*/\1-\2-4\3-8\4-\5/')
@@ -163,8 +169,8 @@ if [ "$mode" = record ]; then
 	{
 		echo "# SPDX-License-Identifier: 0BSD"
 		echo "# The files that a boot of the image web on the unkernel bundle reads up to"
-		echo "# the prompt: the image has them first, and a page fetches them in one"
-		echo "# request. Recorded by images/web/kwroot.sh record; do not edit by hand."
+		echo "# the prompt, and guest settings after it: the image has them first, and a page"
+		echo "# fetches them in one request. Recorded by images/web/kwroot.sh record; do not edit by hand."
 		grep -v '^#' "$KW_DISTRO_DIR/boot-files"
 	} >"$dir/boot-files.arm64"
 	log "recorded $dir/boot-files.arm64"
