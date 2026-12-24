@@ -133,8 +133,8 @@ hosted notebooks (GitHub #76); podos has not measured them again.
   kernel process.
 
 **The memory of the host.** `uml-inproc` writes one line to
-`UML_DIR/UMID/memory` (the words `uml_dir=` and `umid=`), at the latest one
-second after a change:
+`UML_DIR/UMID/memory` (the words `uml_dir=` and `umid=`), one second after a
+change, and some seconds after it when the host is very busy or its disk slow:
 
 ```text
 state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
@@ -144,7 +144,7 @@ state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
 | --- | --- |
 | `ok` | nothing |
 | `short` | other programs on the host have the memory. The machine has given its page cache back and is slower |
-| `grown` | programs in the machine take more than the host has. The largest of them can be ended |
+| `grown` | programs in the machine, or files in its `/dev/shm`, take more than the host has. The program that has grown can be ended, and `/dev/shm` can be full |
 | `full` | the machine has used all of its `mem=` |
 
 * Read the line when you want to know, for example each ten seconds. It has 128

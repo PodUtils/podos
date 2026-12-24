@@ -1278,7 +1278,19 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   when the programs of the guest have grown since the host last had its reserve:
   by a quarter of the reserve, or by half of what the host has left when that is
   less. It ends the program that has grown. When a child writes to memory that a
-  fork left shared, it ends one of those that forked.
+  fork left shared, it ends one of those that forked. While 4 MiB in a second
+  still go back, the programs wait and nobody is ended, unless the host has less
+  than 32 MiB left.
+* Files in a tmpfs and shared memory do not come back when a program ends. When
+  they have grown on a short host, a tmpfs has no more room: a write gives
+  `ENOSPC`, a touch of shared memory `SIGBUS`. First this is so for files above
+  16 MiB, and for all when a quarter of the reserve is left.
+* Limit: other memory of the guest kernel (pipes, sockets) that grows on a short
+  host is not stopped.
+* Host threads that carry no guest CPU read the files of the host
+  (`arch/um/inproc/eyes.c`). A slow host holds up no guest CPU with them. When the
+  guard is busy and the host falls to half of the reserve, one of these threads
+  stops the programs that take memory.
 * A program with a negative `oom_score_adj` counts for less, in proportion to
   its own size: with -500 for half. A program with -1000 stays.
 * A guest that starts on a host without the reserve has 384 MiB for its
@@ -1302,7 +1314,7 @@ state=grown host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
 | --- | --- |
 | `ok` | the host has its reserve |
 | `short` | the host is short, and the guest has not grown |
-| `grown` | the host is short, and programs of the guest have grown |
+| `grown` | the host is short, and programs, or files in a tmpfs, of the guest have grown |
 | `full` | the guest has used all of its `mem=` |
 
 `host_mib` is what the host has left, `ended` the number of programs that the
@@ -1313,8 +1325,9 @@ of any size: `guard-host.py` puts its own files over `/proc/meminfo` and
 `/sys/fs/cgroup` in a user namespace. `GUARD_REAL=docker` or `cgroup` takes a real
 limit and the OOM killer of the host. `boot/guard-tests.txt` has the tests.
 `boot/guard-cost.sh` runs the same work with two kernels and prints the times.
-The words `page_reporting.hold_ms=N` are for the test `refill` only: free memory
-stays away for N ms longer on its way to the host.
+Two words are for the tests only: with `page_reporting.hold_ms=N` free memory
+stays away for N ms longer on its way to the host, and with
+`um.slow_shares_ms=N` a look at the shares of a program takes N ms longer.
 
 * The `oom_score_adj` of a program also sets that of its host process: 0 is
   500 (`um.oom_score_adj=N` sets another value), -1000 is 50, 1000 is 1000.

@@ -21,14 +21,14 @@ or on its way to the host. The guard counts it as free, and the OOM killer of
 Linux takes it back before it ends a program.
 ---
  arch/um/inproc/Makefile |    3 ++-
- arch/um/inproc/eyes.c   |  405 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/eyes.h   |   64 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/eyes.c   |  417 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/eyes.h   |   66 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/memory.c | 2148 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c   |   19 +++++++++++++++++++
  arch/um/inproc/user.h   |    2 ++
  mm/page_reporting.c     |   22 ++++++++++++++++++++++
  mm/shmem.c              |    8 ++++++++
- 8 files changed, 2670 insertions(+), 1 deletions(-)
+ 8 files changed, 2684 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -48,10 +48,10 @@ diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
  CFLAGS_trap.o := $(CFLAGS_NO_HARDENING) -fno-omit-frame-pointer
 diff --git a/arch/um/inproc/eyes.c b/arch/um/inproc/eyes.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b2735804817216
+index 0000000000000000000000000000000000000000..b4ba71672dac8347e59c7c912cd1ff8e955c080d
 --- /dev/null
 +++ b/arch/um/inproc/eyes.c
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,417 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The eyes of the memory guard (memory.c).
@@ -69,6 +69,7 @@ index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b27358
 +#include <linux/kernel.h>
 +#include <linux/ktime.h>
 +#include <linux/mm.h>
++#include <linux/moduleparam.h>
 +#include <linux/string.h>
 +#include <linux/wait.h>
 +#include <asm/inproc.h>
@@ -78,6 +79,9 @@ index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b27358
 +#include "eyes.h"
 +#include "hostcall.h"
 +#include "user.h"
++
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
 +
 +/* A small file of the host, read in one go. Returns its length, with a 0 behind it. */
 +static int um_host_file(const char *path, char *buf, int size)
@@ -280,8 +284,12 @@ index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b27358
 +	return rss > shared ? rss - shared : 0;
 +}
 +
++static unsigned int um_slow_ms;
++module_param_named(slow_shares_ms, um_slow_ms, uint, 0644);	/* um.slow_shares_ms=N, for tests: the shares of one program take so much longer */
++
 +void um_see_pids(void *arg)
 +{
++	struct timespec64 ts = ns_to_timespec64((s64)READ_ONCE(um_slow_ms) * NSEC_PER_MSEC);
 +	struct um_pid_job *j = arg;
 +	u64 start = os_nsecs();
 +	int i;
@@ -289,6 +297,8 @@ index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b27358
 +	for (i = 0; i < j->nr; i++) {
 +		if (READ_ONCE(j->stop) || (j->budget && i >= j->least && os_nsecs() - start > j->budget))
 +			break;
++		if (j->exact && um_slow_ms)
++			hsys3(__NR_nanosleep, &ts, 0, 0);
 +		j->list[i].pages = min(um_pid_pages(j->list[i].pid, j->exact), (unsigned long)U32_MAX);
 +		smp_store_release(&j->done, i + 1);
 +	}
@@ -354,8 +364,10 @@ index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b27358
 +			 */
 +			if (watch && READ_ONCE(e->asked) == asked && os_nsecs() - READ_ONCE(e->when) > 30 * NSEC_PER_MSEC) {
 +				um_see_host(NULL);
-+				if (um_seen.hard < READ_ONCE(um_alarm_below))
++				if (um_seen.hard < READ_ONCE(um_alarm_below) && !READ_ONCE(um_memory_full)) {
 +					WRITE_ONCE(um_alarm, 1);
++					cmpxchg(&um_memory_full, UM_STOP_NONE, UM_STOP_GROWING);
++				}
 +			}
 +			continue;
 +		}
@@ -459,10 +471,10 @@ index 0000000000000000000000000000000000000000..3a4d5bd18b799a316600e42320b27358
 +}
 diff --git a/arch/um/inproc/eyes.h b/arch/um/inproc/eyes.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..41c62cae980ef982e80b5bc365fa8de98439f463
+index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0acaeb967
 --- /dev/null
 +++ b/arch/um/inproc/eyes.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,66 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * The eyes of the memory guard: host threads of the first process that read the files of the host for it (eyes.c).
@@ -505,6 +517,8 @@ index 0000000000000000000000000000000000000000..41c62cae980ef982e80b5bc365fa8de9
 +	int done;		/* so many have an answer */
 +};
 +
++enum { UM_STOP_NONE, UM_STOP_GROWING, UM_STOP_ALL };	/* um_memory_full: um_memory_stop() */
++
 +/* Run fn(arg) on the thread. False: it is still at the last one. Nobody but one task asks an eye. */
 +bool um_eye_ask(int nr, void (*fn)(void *arg), void *arg);
 +/* Wait for it, so many ticks at most. True: it is done. */
@@ -529,7 +543,7 @@ index 0000000000000000000000000000000000000000..41c62cae980ef982e80b5bc365fa8de9
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c11fcc75ad41a38ba2cb0704f99137ab330bc79
+index 0000000000000000000000000000000000000000..54f3a6f7de9f3590960ca860de4c3d4cc405bca7
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
 @@ -0,0 +1,2148 @@
@@ -840,7 +854,6 @@ index 0000000000000000000000000000000000000000..2c11fcc75ad41a38ba2cb0704f99137a
 +static unsigned long um_exact_guest;	/* and what the guest used */
 +static unsigned long um_host_low(void), um_host_soft(void), um_soft(void);
 +static u64 um_stop_start;
-+enum { UM_STOP_NONE, UM_STOP_GROWING, UM_STOP_ALL };	/* um_memory_full: um_memory_stop() */
 +
 +/*
 + * The host falls: is there something to do that does not wait for the end of an exact look? Near its reserve, and where the guest has page
@@ -1507,8 +1520,6 @@ index 0000000000000000000000000000000000000000..2c11fcc75ad41a38ba2cb0704f99137a
 +	u64 run;
 +
 +	/* should the guard fail, the guest goes on at a crawl (each who waits looks every UM_WAIT_LOOK) */
-+	if (!full && READ_ONCE(um_alarm))	/* the guard is busy, and the host falls: um_eye_thread() */
-+		full = UM_STOP_GROWING;
 +	if (!full || time_after(jiffies, READ_ONCE(um_memory_beat) + 5 * HZ) || fatal_signal_pending(current))
 +		return false;
 +	if (full == UM_STOP_ALL || !mm)
@@ -2125,7 +2136,7 @@ index 0000000000000000000000000000000000000000..2c11fcc75ad41a38ba2cb0704f99137a
 +				return images + had - min(had, held);
 +			if (um_dirty() > (SZ_16M >> PAGE_SHIFT))
 +				wakeup_flusher_threads(WB_REASON_VMSCAN);
-+			else
++			else if (um_unreturned() < (SZ_16M >> PAGE_SHIFT))	/* else pieces are free and still go: until nothing comes for a second */
 +				um_nothing_left = true;
 +			return images + had - min(had, held);
 +		}
@@ -2356,6 +2367,13 @@ index 0000000000000000000000000000000000000000..2c11fcc75ad41a38ba2cb0704f99137a
 +			um_nap(HZ);
 +			continue;
 +		}
++		if (READ_ONCE(um_alarm)) {	/* the stop was made by the thread that looks at the host: um_eye_thread() */
++			WRITE_ONCE(um_alarm, 0);
++			um_nr_alarms++;
++			um_nr_stops++;
++			um_stopped = jiffies;
++			um_stop_start = ktime_get_ns();
++		}
 +		if (um_memory_full && time_after(jiffies, um_stopped + 10 * HZ)) {
 +			/* nothing to take back and nobody to end: to wait on would be for ever */
 +			pr_warn_ratelimited("um-memory: no room after ten seconds, the programs go on\n");
@@ -2368,11 +2386,7 @@ index 0000000000000000000000000000000000000000..2c11fcc75ad41a38ba2cb0704f99137a
 +		um_look_cost += ktime_get_ns() - now;
 +		um_shm_check();
 +		WRITE_ONCE(um_alarm_below, um_host_avail < 2 * low ? low / 2 : 0);
-+		if (READ_ONCE(um_alarm)) {
-+			um_nr_alarms++;
-+			um_memory_stop(max(um_memory_full, UM_STOP_GROWING));
-+			WRITE_ONCE(um_alarm, 0);
-+		} else if (um_host_late && um_host_avail < 2 * low && ktime_get_ns() - um_host_late > 200 * NSEC_PER_MSEC) {
++		if (um_host_late && um_host_avail < 2 * low && ktime_get_ns() - um_host_late > 200 * NSEC_PER_MSEC) {
 +			um_memory_stop(max(um_memory_full, UM_STOP_GROWING));	/* the host does not even say what it has */
 +		}
 +		guest = um_guest_used();
