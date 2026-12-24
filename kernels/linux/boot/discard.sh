@@ -62,6 +62,9 @@ if [ "${DISCARD_CALLS:-}" != off ] && command -v strace >/dev/null; then
 	run=()
 	n="$(sed -n 's/^.*discard: .* in \([0-9]*\) discards.*$/\1/p' "$d/calls.log" | awk '{ n += $1 } END { print n + 0 }')"
 	c="$(awk -v disk="\"$d/disk\"" '
+		# strace cuts a call in two when another thread makes one meanwhile.
+		/open/ && index($0, disk) && /<unfinished \.\.\.>$/ { cut[$1] = 1; next }
+		/open[a-z]* resumed>/ && ($1 in cut) { delete cut[$1]; if (match($0, /= [0-9]+$/)) fd[substr($0, RSTART + 2)] = 1; next }
 		/open/ && index($0, disk) && match($0, /= [0-9]+$/) { fd[substr($0, RSTART + 2)] = 1; next }
 		/PUNCH_HOLE/ && match($0, /fallocate\([0-9]+/) { if (substr($0, RSTART + 10, RLENGTH - 10) in fd) n++ }
 		END { print n + 0 }' "$d/trace")"
