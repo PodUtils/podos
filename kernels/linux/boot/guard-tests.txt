@@ -242,8 +242,6 @@ work 20
 # A full guest fills the same memory again and again, while it goes back to the
 # host: Linux ends nobody, for what is on its way comes back (T-098).
 = refill 30000 28000 1024 nobody 20000 none=refill:.[1-9][0-9]*.of
-crowd idle 100 0 0
-sleep 1
 refill 20 60
 # Builds: inodes, a cache in small pieces, dirty pages. Then somebody outside
 # takes the memory while they go on. No call and no round of the guard takes long.

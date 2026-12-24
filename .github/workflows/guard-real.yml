@@ -15,7 +15,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [new, old]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Host packages
@@ -24,19 +28,24 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
             libdw-dev e2fsprogs
+      # The series before the change of the guard: the same but for 0115.
+      - if: matrix.kernel == 'old'
+        run: |
+          git fetch -q --depth 1 origin 9565b7cef584df95e7267d0a5fdbb87381b4b72f
+          git checkout -q FETCH_HEAD -- kernels/linux/patches/linux-7.4/inproc
       - name: Build
         run: |
           for s in source config kernel dist; do kernels/linux/build.sh uml-inproc $s; done
-          mkdir k && cp "$PODOS_WORK/out/uml-inproc/linux" k/new
+          mkdir k && cp "$PODOS_WORK/out/uml-inproc/linux" "k/${{ matrix.kernel }}"
         env:
           JOBS: "4"
           PODOS_WORK: ${{ runner.temp }}/linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kernel-new
+          name: kernel-${{ matrix.kernel }}
           path: k
       - name: The boot check
-        if: always()
+        if: matrix.kernel == 'new'
         run: kernels/linux/build.sh uml-inproc boot
         env:
           PODOS_WORK: ${{ runner.temp }}/linux
@@ -48,15 +57,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [real, table-released, table-new, fill]
+        what: [real, table-released, table-new, fill, cost, swapfull-1, swapfull-2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run
         run: |
           sudo apt-get install -y -q --no-install-recommends cpio >/dev/null
           gh run download "$GITHUB_RUN_ID" -n kernel-new -D "$RUNNER_TEMP/a/new"
-          # The series at d928287, without the change of the guard.
-          gh run download 51545051043 -n kernel-base -D "$RUNNER_TEMP/a/base" && mkdir "$RUNNER_TEMP/k" && mv "$RUNNER_TEMP"/a/*/* "$RUNNER_TEMP/k/"
+          gh run download "$GITHUB_RUN_ID" -n kernel-old -D "$RUNNER_TEMP/a/old"
+          mkdir "$RUNNER_TEMP/k" && mv "$RUNNER_TEMP"/a/*/* "$RUNNER_TEMP/k/"
           # The released kernel vm-20261218-b1258e1.
           curl -fsSL -o "$RUNNER_TEMP/k/released" https://github.com/PodUtils/podos/releases/download/vm-20261218-b1258e1/uml-inproc-linux
           echo "ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e  $RUNNER_TEMP/k/released" | sha256sum -c -
@@ -83,31 +92,21 @@ jobs:
                 check cgroup $k $r v2 v2cache v2high
               done; done
               check cgroup new 4 v2highfull
-              for r in 1 2 3; do for k in released base new; do check "" $k $r room roomv2; done; done
+              for r in 1 2 3; do for k in released old new; do check "" $k $r room roomv2; done; done
               ;;
-            fill) # T-098: a full guest whose host stops and continues it
+            fill) # T-098: a full guest whose free memory is on its way to the host
               curl -fsSL -o "$RUNNER_TEMP/k/v9" https://github.com/PodUtils/podos/releases/download/vm-20261218-b15ffec/uml-inproc-linux
               echo "6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161  $RUNNER_TEMP/k/v9" | sha256sum -c -
+              for r in $(seq 8); do for k in v9 released new; do check "" $k $r refill; done; done
+              grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-v9-sim-*/guard/refill.log | sed 's/^/v9 /'
+              grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-released-sim-*/guard/refill.log | sed 's/^/released /'
+              grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-new-sim-*/guard/refill.log | sed 's/^/new /' ;;
+            cost)
+              curl -fsSL -o "$RUNNER_TEMP/zstd.tgz" https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+              echo "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3  $RUNNER_TEMP/zstd.tgz" | sha256sum -c -
               chmod 755 "$RUNNER_TEMP"/k/*
-              d="$RUNNER_TEMP/fill" b="$PWD/kernels/linux/boot"; mkdir -p "$d/root"
-              "$RUNNER_TEMP/linux/tools/zig/zig" cc -target x86_64-linux-musl -static -Os -o "$d/root/init" "$b"/{init,kcheck,feat,net,bench,umlmem,tlbsmp,unmap2,filemap,inproc,textpatch,textpatch2,hostvdso,sigbus,nxjump,sigload,cover,fusemap}.c
-              echo "fill 7" >"$d/root/checks"
-              (cd "$d/root" && printf 'init\nchecks\n' | cpio -o -H newc --quiet -R 0:0) >"$d/i.cpio"
-              one() { # KERNEL ROUND
-                local w="$d/$1-$2" k rc=0
-                mkdir -p "$w/run"; cp "$RUNNER_TEMP/k/$1" "$w/linux"
-                env -i PATH=/usr/bin:/bin HOME="$w" TMPDIR=/dev/shm timeout -k 5 60 "$w/linux" mem=1G ncpus=2 initrd="$d/i.cpio" con0=fd:0,fd:1 con=null \
-                  uml_dir="$w/run" umid=f panic=-1 </dev/null >"$w/log" 2>&1 & k=$!
-                sleep 1
-                while sleep 0.15 && kill -0 $k 2>/dev/null; do pkill -STOP -f "^$w/linux " || true; sleep 0.03; pkill -CONT -f "^$w/linux " || true; done
-                wait $k || rc=$?
-                if [ $rc = 0 ] && grep -aq PODOS-BOOT-OK "$w/log"; then echo "fill $1 $2 ok"; else echo "fill $1 $2 FAIL rc $rc: $(grep -a 'fail:\|Killed process\|not syncing' "$w/log" | head -n 2 | tr '\n' ' ')"; fi
-                rm -f "$w/linux"
-              }
-              set +e
-              for r in $(seq 40); do one v9 $r & one new $r & wait; [ $((r % 2)) = 0 ] || one released $r; done | tee "$d/count"
-              for k in v9 released new; do echo "$k: $(grep -c "^fill $k .*FAIL" "$d/count") of $(grep -c "^fill $k " "$d/count") failed"; done
-              set -e ;;
+              kernels/linux/boot/guard-cost.sh "$RUNNER_TEMP/cost" "$RUNNER_TEMP/zstd.tgz" 9 "$RUNNER_TEMP/k/old" "$RUNNER_TEMP/k/new" ;;
+            swapfull-*) for r in $(seq 20); do check "" new $r v2swapfull; done ;;
             table-released) check "" released 1 ;;
             table-new) for r in 1 2; do check "" new $r; done ;;
             esac
