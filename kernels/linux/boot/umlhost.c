@@ -32,6 +32,7 @@
 #define GET_ENTROPY _IOR('R', 0x00, int)	// RNDGETENTCNT: the host writes an int
 
 int umlhost_check(const char *line);
+int benchthreads_check(const char *line);	// benchthreads.c
 
 #define FAIL(...) do { \
 	printf("podos-boot: hostdev: "); \
@@ -194,5 +195,5 @@ int umlhost_check(const char *line)
 		return access(ZERO, F_OK) == 0 || access("/sys/class/hostdev", F_OK) == 0;
 	if (sscanf(line, "hostfree %d %63s %255s %d", &a, dev, dir, &b) == 4)
 		return hostfree(a, dev, dir, b);
-	return -1;
+	return benchthreads_check(line);
 }

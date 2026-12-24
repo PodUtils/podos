@@ -119,7 +119,7 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c" "$here/umlthreads.c" "$here/umlstress.c" "$here/umlhost.c"
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/inproc.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/cover.c" "$here/fusemap.c" "$here/umlthreads.c" "$here/umlstress.c" "$here/umlhost.c" "$here/benchthreads.c"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 case "$target" in
@@ -157,7 +157,7 @@ uml*)
 	# nxjump.c).
 	# trapnr, cpuinfo: what a program sees of a seccomp trap and of the CPU
 	# (patches 0063 and 0064; umlthreads.c).
-	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" trapnr cpuinfo "idle 1500" "bench 300" >>"$dir/root/checks"
+	printf '%s\n' "vdso" "hostvdso 1" "sigbus" "nxjump" "pgtables 1000" trapnr cpuinfo "idle 1500" "bench 300" "benchthreads 200 4" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
