@@ -8081,7 +8081,7 @@ gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -8106,6 +8106,12 @@ patch.
 3. Run a `gre` pair in a network namespace, with a packet whose key is wrong.
 4. Run each check on a kernel without patch `0011`, and keep those that fail
    there.
+
+Done on 2026-12-24: step 1 and step 2, as `vecnet` (`boot/vecnet.c`). It fails
+on a kernel without part 5 of `0011` (14 of 14 boots). It also found a fault
+that was not known: `bess` lost its network after a down and up or a reboot (part 6).
+Not done: step 3. The TX timer, the lock in a freed queue, and the packet with
+a bad header still have no check that fails without their fix.
 
 ## Prove
 
@@ -8158,7 +8164,7 @@ of 92 and 0 of 108. The boot check does not measure this.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8189,6 +8195,14 @@ the same address.
 ```sh
 kernels/linux/build.sh uml-smp boot   # the new check fails without the change
 ```
+
+## Done
+
+2026-12-24, on a Google Colab runtime. Each child that was forked inside the
+host clock function died: 1858 of 1858. With `0057` as it is now each stub has
+its vDSO at one address: 0 of 2167 died. `forksig` in the noperso boots of
+`uml`, `uml-smp` and `uml-smp-bbr3` checks it. The time to start a process does
+not change beyond the noise of that host (4 runs each, under load).
 
 # T-113: A host SIGTERM or SIGINT can cost the last writes of a UML guest
 

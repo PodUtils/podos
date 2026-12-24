@@ -134,11 +134,17 @@ static int run(int secs)
 		munmap(q, LEN);
 		rounds++;
 		clock_gettime(CLOCK_MONOTONIC, &t);
-	} while (t.tv_sec - t0.tv_sec < secs);
+		// 10 rounds are the least that tests something. A loaded host needs
+		// more time for them: seen 1.7 s for one round.
+	} while (t.tv_sec - t0.tv_sec < secs || (rounds < 10 && t.tv_sec - t0.tv_sec < 6 * secs));
 	stop = 1;
 	pthread_join(b, NULL);
 	printf("podos-boot: unmap2: %ld rounds; an unmapped range was readable in %ld, private memory was lost in %ld\n", rounds, stale, lost);
-	if (rounds < 10 || stale || lost) {
+	if (rounds < 10) {
+		printf("podos-boot: unmap2: fail: fewer than 10 rounds in %d s: too few to test the flush\n", 6 * secs);
+		return 1;
+	}
+	if (stale || lost) {
 		printf("podos-boot: unmap2: fail: a flush did not reach a range that two threads unmapped at once\n");
 		return 1;
 	}

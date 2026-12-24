@@ -44,7 +44,7 @@ pack() { # pack DIR FILE: an initramfs
 }
 rm -rf "$dir" && mkdir -p "$dir/guest" "$dir/small" "$dir/host/args" "$dir/host/modules" "$dir/host/qemu/bin" "$dir/host/qemu/share/qemu"
 cfiles=()
-for f in init kcheck feat net bench umlmem tlbsmp unmap2 inproc hostvdso sigbus nxjump sigload cover fusemap; do
+for f in init kcheck feat net bench umlmem tlbsmp unmap2 refill refill_upper inproc hostvdso sigbus nxjump sigload vecnet forksig cover fusemap; do
 	[ ! -f "$src/$f.c" ] || cfiles+=("$src/$f.c")
 done
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/guest/init" "${cfiles[@]}"

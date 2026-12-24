@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**120 entries: 20 open, 23 partial, 0 blocked, 77 done.**
+**120 entries: 18 open, 24 partial, 0 blocked, 78 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 1 | 10 | 0 | 31 | 42 |
-| P2 | 7 | 10 | 0 | 35 | 52 |
-| P3 | 12 | 3 | 0 | 11 | 26 |
-| All | 20 | 23 | 0 | 77 | 120 |
+| P2 | 6 | 11 | 0 | 35 | 52 |
+| P3 | 11 | 3 | 0 | 12 | 26 |
+| All | 18 | 24 | 0 | 78 | 120 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -148,9 +148,9 @@ There is no `XL`: split larger work into two entries.
 | [T-106](core.md) | P2 | S | M2 | feature | partial | Build each image in a container, for both architectures |
 | [T-107](core.md) | P1 | M | M2 | feature | partial | The image web: a stock systemd for a browser tab |
 | [T-108](core.md) | P1 | M | M3 | feature | partial | The golden snapshot and the system checks of the image web in each release |
-| [T-110](core.md) | P2 | S | M1 | measurement | open | No check runs the faults of the vector driver that patch 0011 fixes |
+| [T-110](core.md) | P2 | S | M1 | measurement | partial | No check runs the faults of the vector driver that patch 0011 fixes |
 | [T-111](core.md) | P1 | M | M1 | defect | done | An idle UML kernel loses the wake of a disk request or a packet |
-| [T-112](core.md) | P3 | M | M1 | defect | open | A guest signal handler that interrupts the host clock function and forks |
+| [T-112](core.md) | P3 | M | M1 | defect | done | A guest signal handler that interrupts the host clock function and forks |
 | [T-113](core.md) | P1 | M | M1 | defect | done | A host SIGTERM or SIGINT can cost the last writes of a UML guest |
 | [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
 | [T-116](core.md) | P1 | L | M1 | defect | open | PVM: a guest can take the host down, and fixes of virt-pvm are missing |
