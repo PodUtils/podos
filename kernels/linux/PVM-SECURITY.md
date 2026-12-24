@@ -19,10 +19,9 @@ guest on it that you do not trust. T-116 lists the other open faults.
 
 | Question | State | Evidence |
 | --- | --- | --- |
-| CPU-buffer clearing on PVM guest entry | Open. Found by grep, not confirmed with the PVM authors. | Neither `virt-pvm/linux` `pvm-612` nor `kholia/linux` `pvm-730` contains `CLEAR_CPU_BUFFERS`, `x86_clear_cpu_buffers` or an L1D flush on the guest-entry path (`arch/x86/kvm/pvm/`, `entry_64_switcher.S`, `entry_64_pvm.S`). VMX does both before a VM entry. |
-| TSA and VMSCAPE mitigations | The podos `pvm-host` sets `CONFIG_MITIGATION_TSA=y` and `CONFIG_MITIGATION_VMSCAPE=y`, and the build checks both. Whether the mitigations cover the PVM entry and exit paths is open. | The cocoonstack 6.12.33 host kernel sets neither. |
+| Mitigations on the PVM entry and exit paths | In the podos port since patch `0033` (host) and `0035` (guest). Reviewed by nobody of the PVM project. | See "Mitigations of the switcher". `virt-pvm/linux` `pvm-612` and `kholia/linux` `pvm-730` have none of `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and `CLEAR_CPU_BUFFERS` there. |
+| L1D flush before the guest entry | Open. VMX has one for L1TF. `kvm_pvm` has none. | Read in `arch/x86/kvm/pvm/`. |
 | Host `WARNING` from a guest that never enters PVM mode | Seen on the cocoonstack 6.12.33 host kernel only. The 7.3.6 `pvm-730` host kernel reset the same guest with no warning and no taint. | A SeaBIOS guest under QEMU left `kvm_pvm: Inject event in non-PVM mode` and a `WARNING` in `__kvm_gpc_refresh` (taint 512). With `panic_on_warn=1` this is a host crash. |
-| Later `virt-pvm` fixes | Open, also in the port to 7.4. `pvm-730` lacks ten later `virt-pvm` fixes. Two of them stop a guest-controlled host oops (a non-canonical GS base that reaches `WRMSR`, `virt-pvm/linux#37`). | `PodUtils/podvm#715`, first comment. |
 
 ## The port to Linux 7.4
 
@@ -66,10 +65,10 @@ line, as on 7.3.6. Files with a large change in 7.4 that PVM also touches:
   shadow stacks, as on 7.3.6. Not measured: a host CPU with user shadow stacks.
 
 `linux/boot/pvm-nested.sh` boots `pvm-guest` under `pvm-host` with `kvm_pvm` as
-the only KVM module, and runs the boot check of the guest inside. It needs
-`/dev/kvm`: under TCG the host VM stops after its `/init` starts, also with
-the released pair of 7.3.6. `kernels.yml` runs it on each build of the two
-targets.
+the only KVM module, and runs the boot check of the guest and the tests of
+T-116 inside. `kernels.yml` runs it on each build of the two targets: under KVM
+with 4 page table levels, under KVM with 5 levels where the CPU has them, and
+under TCG with 5 levels and a guest of 5 and of 4 levels.
 
 Measured on 2026-12-24 (run 51528079905, the kernels of run 51521583212): the
 7.4 pair passes on Intel Xeon 6975P-C and on AMD EPYC 7763, 9V74 and 9V45, with
@@ -131,8 +130,49 @@ Not taken:
 | `49419d1bfc42` | types of a header for user space; no change of the code |
 | `58902213f660`, `628879594246`, `a7dc7566a6d0` (#25) | a fixed address window for live migration between hosts. It refuses a host with memory KASLR. podos keeps KASLR and has no live migration |
 
+## The tests of the faults
+
+`boot/pvm-guest.c` and `boot/pvm-tests.c`, on 2026-12-24. "Before" is the port
+with `0001` and `0002` only (run 51521583212), "after" has the fixes to `0036`.
+Before and after ran on the same machine (run 51545992232).
+
+| Fault | Before | After |
+| --- | --- | --- |
+| #43, guest with `nopcid` | 2560 of 2560 accesses used a mapping that was gone, on each host with 4 levels | 0 |
+| #44, 10 processes on one CPU | 7732 and 12019 reads gave the memory of another process on AMD EPYC 7763 and 9V74; 0 on Intel Xeon 6975P-C | 0 |
+| #34 | a program of the host gets SIGSEGV for `CPUID` after the guest ended, on Intel | no signal. The AMD hosts offer no CPUID faulting to the guest: no result |
+| #42, a root at 64 GiB in a guest of 1 GiB | the host VM ends at once on the AMD hosts; on Intel Xeon 6975P-C the host survived | only the guest ends |
+
+## Mitigations of the switcher
+
+The test prints the bytes of the switcher from the memory of the running
+kernel. In them, after the alternatives:
+
+* on AMD EPYC 7763 (`Safe RET`), the call of the function that untrains the
+  return predictor, before the first `RET`;
+* with the CPU model Skylake (`mds: Vulnerable: Clear CPU buffers attempted`),
+  `VERW` between the last `SWAPGS` and the return to the guest;
+* objtool no longer reports `switcher_enter_guest: RET before UNTRAIN`.
+
+Not seen in a running kernel: the loop that clears the branch history, and the
+IBPB on a VM exit. No attack was tried.
+
+The cost of patches `0003` to `0036` together: the median of 3 rounds, before and
+after on the same host, a guest with one CPU, nested under KVM (run
+51549158620). "Skylake" is the same host with that CPU model.
+
+| Host | System call | with a hypercall | Page fault | Process switch |
+| --- | --- | --- | --- | --- |
+| Xeon Platinum 8573C | +7 %, +11 % | +7 %, +1 % | +1 %, +4 % | +2 %, +6 % |
+| Xeon Platinum 8573C, Skylake | +12 %, +8 % | +1 %, +1 % | +4 %, +3 % | 0 %, +1 % |
+| Xeon 6975P-C | +1 % | 0 % | +1 % | +1 % |
+| Xeon 6975P-C, Skylake | +7 % | 0 % | +1 % | 0 % |
+| EPYC 9V45 | +13 % | +4 % | -1 % | +3 % |
+
 ## Rules for a host that uses this package
 
+* Do not restore a snapshot of a guest on another host (`virt-pvm/linux#7`,
+  `#25`, `#28`): the address range and the TSC differ. Not tested by podos.
 * Boot guests by direct kernel boot only (Cloud Hypervisor, Firecracker,
   or QEMU with `qboot.rom`). Never let a guest choose its firmware.
 * Do not set `panic_on_warn=1` on a PVM host.
