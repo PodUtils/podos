@@ -308,6 +308,8 @@ jobs:
             echo "(container, TCG, KVM where the runner has it, and UML on amd64; TCG on arm64)."
             echo "The *-rung.json files hold the verify line of each rung."
             echo
+            echo "unkernel-sdk.tar.gz is the JavaScript SDK for unkernel.wasm and unkernel64.wasm (kernels/unkernel/patches/README.md). Move the SDK together with the kernel: an SDK of an earlier release, or the npm package unkernel, does not have each function that this kernel calls."
+            echo
             echo "web-arm64.kwroot.erofs is the root of the image web for unkernel.wasm, and web-golden.* its golden snapshot (images/web/README.md): the first start of a new machine. web-checks-node.json and web-checks-chromium.json hold the result of its system checks."
             echo
             echo "## The Incus profile (opt-in)"

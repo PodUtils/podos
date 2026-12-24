@@ -22,7 +22,7 @@ licence of each file).
 | `0011-base-initramfs-more-than-one-read-only-layer-under-the-root.patch` | podos: features of a system as files that a host attaches (each erofs with the label `kwlayer-NN`), and no installation in the guest. 0009 and 0010 are for the packs of kwemu | GPL-2.0-or-later | Attach two erofs images with the labels `kwlayer-10` and `kwlayer-20`: their files are in the root, and those of 20 hide those of 10. Start the same disk without one of them: safe mode, and the changes of the user stay |
 | `0012-base-initramfs-swap-on-zram-also-for-a-guest-with-much-memory.patch` | podos: a guest with 4 GiB or more had no swap with `kw.zram=50%` | GPL-2.0-or-later | Boot `unkernel64.wasm` with 6144 MiB and `kw.zram=50%`: `/proc/swaps` has three devices; without the patch none, and `/run/kw-overlay.msg` says "cannot swap on /dev/zram0" |
 | `0013-js-core-a-snapshot-with-no-copy-of-the-memory.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: a snapshot with `inPlace`, then a restore with `load` |
-| `0014-js-the-screen-in-a-snapshot-and-small-steps-of-the-wheel.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: four quarters of a click give 120 small steps and one click. The screen in a snapshot needs a desktop: the tests of `PodUtils/bunix` have it |
+| `0014-js-the-screen-in-a-snapshot-and-small-steps-of-the-wheel.patch` | podos, taken from `PodUtils/bunix` at `81d4437` (branch `try/desktop-next`; `main` has it without the wheel) | GPL-2.0-or-later | `smoke/sdk.mjs`: four quarters of a click give 120 small steps and one click. The screen in a snapshot needs a desktop: the tests of `PodUtils/bunix` have it |
 | `0015-js-core-a-hold-that-wakes.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: a line of input calls `onHeldIrq`, and the clock of the guest does not jump after `continue-still` |
 | `0016-base-the-link-takes-the-MTU-of-the-lease.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | Boot with `net: { kind: "net", mtu: 1380 }`: `/sys/class/net/eth0/mtu` is 1380; without the patch 1500 (`smoke/sdk.mjs`) |
 | `0017-js-one-line-for-a-kernel-of-another-SDK.patch` | podos | GPL-2.0-or-later, `js/core/host-abi.ts` 0BSD | Start a bundle whose section `unkernel.hostabi` has another number, or that imports an unknown function: `createKernel()` ends with one line that says so (`smoke/sdk.mjs`) |
@@ -30,8 +30,13 @@ licence of each file).
 
 The release has the SDK that fits the kernel: `unkernel-sdk.tar.gz` holds the
 sources of `js/` with the patches above. Node 24.20 or later runs them as they
-are (`import "./unkernel-sdk/js/node.ts"`, outside of `node_modules`). Take
-the kernel and the SDK of one release. Raise `HOST_ABI` in `0017` when an
+are (`import "./unkernel-sdk/js/node.ts"`, outside of `node_modules`).
+
+Move the SDK together with the kernel. An SDK from before the pin does not
+know each function of this kernel: at `f06079e9`, and in the npm package
+`unkernel` 0.3.0-261202, `wasm_sync_begin` and `wasm_sync_end` are missing. Such an
+SDK writes a warning at the start, and the kernel ends when the host asks for a
+sync. Raise `HOST_ABI` in `0017` when an
 import or a structure that both sides read changes.
 
 A kernel that is built with `KWEMU_PACK=1` (the default of patch 0009) imports
