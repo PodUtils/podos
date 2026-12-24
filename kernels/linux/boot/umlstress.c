@@ -192,6 +192,10 @@ int stress_check(int secs, int n)
 	if (n < 1 || n > MAXT - 2 || secs < 1)
 		return 1;
 	signal(SIGUSR1, on_usr1);
+	stop = bad = 0;
+	shared = 0;
+	for (int i = 0; i < 6; i++)
+		rounds[i] = 0;
 	for (long i = 0; i < n; i++)
 		if (pthread_create(&t[k], NULL, f[i % 4], (void *)(i + 1)) == 0)
 			k++;
@@ -212,5 +216,5 @@ int stress_check(int secs, int n)
 		BAD("%d of %d threads started", k, n + 2);
 	printf("podos-boot: threads: %d for %d s: maps %ld heap %ld locks %ld fpu %ld forks %ld signals %ld: %s\n", n, secs,
 	       rounds[0], rounds[1], rounds[2], rounds[3], rounds[4], rounds[5], bad ? "bad" : "ok");
-	return bad || !rounds[0] || !rounds[4];
+	return bad || !rounds[0] || (n > 1 && !rounds[1]) || (n > 2 && !rounds[2]) || (n > 3 && !rounds[3]) || !rounds[4] || !rounds[5];
 }

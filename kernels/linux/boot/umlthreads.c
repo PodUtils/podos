@@ -10,6 +10,8 @@
 //   scatter PAGES N      N threads that start one after the other, each with
 //                        PAGES scattered pages of its own: past the mapping
 //                        limit of the host, each page keeps its value
+//   scatterm N PAGES T   scatter PAGES T in N processes, one after the other: a
+//                        program gets its threads at the mapping limit
 //   preempt S            two busy programs on CPU 0, one of them with two
 //                        threads: each goes on, and init wakes up
 //   forklimit N          forks until the host refuses, N rounds, then a fork
@@ -170,6 +172,30 @@ static int scatter(long pages, int n)
 	printf("podos-boot: scatter: %d threads, %ld pages each: %lld ms, %lu wrong pages\n", n, pages,
 	       (now_us() - t0) / 1000, wrong);
 	return wrong != 0;
+}
+
+static int scatterm(int procs, long pages, int n)
+{
+	int bad = 0, st;
+
+	for (int i = 0; i < procs; i++) {
+		pid_t p;
+
+		fflush(stdout);
+		p = fork();
+		if (p == 0) {
+			if (freopen("/dev/null", "w", stdout) == NULL)
+				_exit(3);
+			_exit(scatter(pages + i * 7, n));
+		}
+		st = -1;
+		if (p > 0)
+			waitpid(p, &st, 0);
+		bad += st != 0;
+	}
+	printf("podos-boot: scatterm: %d processes with %d threads, %ld pages each: %d with a wrong page or a fault\n",
+	       procs, n, pages, bad);
+	return bad != 0;
 }
 
 // ---- preempt --------------------------------------------------------------
@@ -378,7 +404,7 @@ static int reap(int secs, const char *line)
 int umlthreads_check(const char *line)
 {
 	long a;
-	int b, n = 0;
+	int b, c, n = 0;
 
 	if (sscanf(line, "reap %d %n", &b, &n) == 1 && n > 0)
 		return reap(b, line + n);
@@ -387,6 +413,8 @@ int umlthreads_check(const char *line)
 		return sidebyside(a, b);
 	if (sscanf(line, "threads %ld %d", &a, &b) == 2)
 		return stress_check(a, b);
+	if (sscanf(line, "scatterm %d %ld %d", &c, &a, &b) == 3)
+		return scatterm(c, a, b);
 	if (sscanf(line, "scatter %ld %d", &a, &b) == 2)
 		return scatter(a, b);
 	if (sscanf(line, "preempt %d", &b) == 1)
