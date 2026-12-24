@@ -7682,8 +7682,9 @@ Two more causes, shown on 2026-12-24 and 2026-12-25:
 Patch `linux-7.4/inproc/0115`:
 
 1. The guard counts memory in the lists of the CPUs and on its way to the host as
-   free. Free memory that the host still holds does not make the guest full: it
-   goes back, and nobody waits or ends for it.
+   free. Free memory that the host still holds does not make the guest full:
+   programs that take memory wait while it goes back, so that all fits into
+   `mem=`, and none is ended for it.
 2. An OOM notifier empties the lists of the CPUs, and waits for the host, before
    Linux ends a program. It empties the lists 500 times in a second at most.
 3. The test `refill` of `check-guard.sh` fills the last 110 MiB again and again

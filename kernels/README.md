@@ -1419,7 +1419,8 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
 * Memory can be free and in no free list: up to an eighth of `mem=` in the lists
   of the guest CPUs, and up to 128 MiB on its way to the host. The guard counts
   it as free. The OOM killer of Linux takes it back before it ends a program.
-  Free memory that the host still holds does not make the guest full.
+  Free memory that the host still holds does not make the guest full: programs
+  that take memory wait while it goes back, and none is ended for it.
 * Of a crowd that forked, the guard reads the shares of as many as fit into 50 ms
   and reckons the others. Growth must be larger than the error of that number.
 
