@@ -63,7 +63,9 @@ def receive(source, target):
             invalid("The image metadata exceeds the size limit.")
         return data
     with target.open("wb") as dst:
-        return copy(source, dst)
+        # A registry says how much comes.
+        total = int(getattr(source, "headers", {}).get("Content-Length") or 0)
+        return copy(source, dst, what="get", total=total)
 
 
 class Redirect(urllib.request.HTTPRedirectHandler):
