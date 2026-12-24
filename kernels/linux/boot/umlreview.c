@@ -12,6 +12,8 @@
 //                  /dev/zero of the host): a range that cannot be pinned makes the
 //                  call fail, and memory that is only readable can be pinned
 //   hostdevfd      an ioctl() that makes a FD (TIOCGPTPEER of /dev/ptmx) fails
+//   toggle MIB THP  a measurement: mprotect() of touched memory to read-only and
+//                  back, then one write. THP 0 or 1: with huge pages
 //   netdevs        no network device but lo and vec*
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -111,6 +113,33 @@ static int forkstorm(int secs)
 	return p < 0 || waitpid(p, &st, 0) != p || st || !ok;
 }
 
+static int toggle(long mib, int thp)
+{
+	size_t n = mib << 20;
+	char *m = mmap(NULL, n + (2 << 20), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	struct timespec a, b;
+	long r, worst = 0, all = 0;
+
+	if (m == MAP_FAILED)
+		return 1;
+	m = (char *)(((uintptr_t)m + (2 << 20) - 1) & ~((uintptr_t)(2 << 20) - 1));
+	madvise(m, n, thp ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
+	memset(m, 1, n);
+	for (r = 0; r < 20; r++) {
+		clock_gettime(CLOCK_MONOTONIC, &a);
+		if (mprotect(m, n, PROT_READ) || m[n / 2] != 1 || mprotect(m, n, PROT_READ | PROT_WRITE))
+			return 1;
+		m[n / 2 + PG * r] = 1;
+		clock_gettime(CLOCK_MONOTONIC, &b);
+		long us = (b.tv_sec - a.tv_sec) * 1000000 + (b.tv_nsec - a.tv_nsec) / 1000;
+		all += us;
+		worst = us > worst ? us : worst;
+	}
+	SAY("toggle: %ld MiB, huge pages %d: mean %ld us, worst %ld us", mib, thp, all / r, worst);
+	munmap(m, n);
+	return 0;
+}
+
 static void mount_dev(void)
 {
 	struct stat st;
@@ -201,11 +230,14 @@ static int netdevs(void)
 int umlreview_check(const char *line)
 {
 	long a;
+	int b;
 
 	if (sscanf(line, "anon %ld", &a) == 1)
 		return anon(a);
 	if (sscanf(line, "batch %ld", &a) == 1)
 		return batch(a);
+	if (sscanf(line, "toggle %ld %d", &a, &b) == 2)
+		return toggle(a, b);
 	if (sscanf(line, "forkstorm %ld", &a) == 1)
 		return forkstorm(a);
 	if (strncmp(line, "hostdevpin", 10) == 0)
