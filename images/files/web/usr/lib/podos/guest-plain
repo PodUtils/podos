@@ -1,8 +1,9 @@
 #!/run/kw-lower/bin/busybox sh
 # SPDX-License-Identifier: 0BSD
-# What the host asks of a guest that has no systemd, whatever its init is: an
-# imported container image, for example. It needs only the busybox of the
-# initramfs. guest-import puts it in the place of `guest`. The operations and
+# What the host asks of an imported Linux, whatever its init and its programs
+# are. It needs only the busybox of the initramfs; with systemd it asks that
+# for the end of the boot and for the power off. guest-import puts it in the
+# place of `guest`, whose units only our own images have. The operations and
 # results are those of images/files/guest/usr/lib/podos/guest, which has the
 # contract; what this system does not have (settings, packages, a new identity)
 # is not in the limits of its descriptor.
@@ -160,14 +161,25 @@ serve() {
 case $op in
 serve) serve; exit 0 ;;
 ready)
+	if [ -d /run/systemd/system ]; then
+		# A system with a failed unit is ready too, and it says so.
+		state=$($B timeout "$limit" systemctl is-system-running --wait 2>/dev/null)
+		case $state in running | degraded) ;; *) fault running timeout ;; esac
+	else
+		state=running
+	fi
 	read -r release </proc/sys/kernel/osrelease
 	read -r _ kib _ </proc/meminfo
-	more=",\"state\":\"running\",\"kernel\":\"$release\",\"cpus\":$($B nproc),\"memoryMiB\":$((kib / 1024))"
+	more=",\"state\":\"$state\",\"kernel\":\"$release\",\"cpus\":$($B nproc),\"memoryMiB\":$((kib / 1024))"
 	;;
 checkpoint | suspend) write_out ;;
 resume) ;;
 space) space "${2:-}" || fault space exit $? ;;
 stop)
+	if [ -d /run/systemd/system ]; then
+		systemctl poweroff --no-block >/dev/null 2>&1 || fault poweroff exit $?
+		result
+	fi
 	# The result comes first. The file systems end clean: written, then read-only.
 	write_out
 	(
