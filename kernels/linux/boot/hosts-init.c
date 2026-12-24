@@ -5,6 +5,8 @@
 //
 //   hi.procs=N    start processes that sleep, until there are N or the kernel
 //                 refuses one. At least 50 must run, and all of them must end
+//   hi.threads=N  the same with threads: processes of 8 threads that all work
+//                 for two seconds, up to N threads
 //   hi.spread=S   one busy process, then one for each CPU, S seconds each. It
 //                 prints the CPUs that the busy ones used and the work that
 //                 they did together, as a multiple of the work of the one
@@ -142,6 +144,56 @@ static int procs(long want)
 	return n < 50 || ended != n;
 }
 
+static double work_end;
+
+static void *worker(void *p)
+{
+	while (now() < work_end) {
+		char *m = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		if (m != MAP_FAILED) {
+			memset(m, 1, 65536);
+			munmap(m, 65536);
+		}
+		sched_yield();
+	}
+	return p;
+}
+
+static int threads(long want)
+{
+	int *n = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	long made = 0, ended = 0;
+	double t = now();
+	int e = 0, st;
+
+	work_end = t + 2;
+	for (; made < want / 8; made++) {
+		pid_t p = fork();
+
+		if (!p) {
+			pthread_t w[7];
+			int k, have = 0;
+
+			for (k = 0; k < 7; k++)
+				have += !pthread_create(&w[have], NULL, worker, NULL);
+			__atomic_add_fetch(n, have + 1, __ATOMIC_SEQ_CST);
+			worker(NULL);
+			for (k = 0; k < have; k++)
+				pthread_join(w[k], NULL);
+			_exit(0);
+		}
+		if (p < 0) {
+			e = errno;
+			break;
+		}
+	}
+	while (wait(&st) > 0)
+		ended += !st;
+	printf("hosts: threads: %d of %ld in %ld processes, %.1f s: %s\n", *n, want, made, now() - t, e ? strerror(e) : "each process started");
+	return ended != made;
+}
+
 // Busy for s seconds from start on: the rounds go to *work, the CPUs to *cpus.
 static void burn(double start, long s, unsigned long *work, unsigned long *cpus)
 {
@@ -214,6 +266,8 @@ int main(int argc, char **argv)
 	bad = crowd();
 	if (word("hi.procs="))
 		bad += procs(word("hi.procs="));
+	if (word("hi.threads="))
+		bad += threads(word("hi.threads="));
 	if (word("hi.spread="))
 		bad += spread(word("hi.spread="), word("hi.work="));
 	// The guest must still make processes.

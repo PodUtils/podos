@@ -9133,3 +9133,152 @@ kernels/linux/build.sh uml boot   # segbase: as on a native kernel
 
 2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
 `pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
+
+# T-210: No check of podos runs a UML kernel on a host that refuses things
+
+**Source:** GitHub `PodUtils/podvm#801`, and the tests that two launchers make before each start, 2026-12-24
+**Category:** defect
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The boot checks run on hosts that allow everything. The users run the UML kernels
+in notebooks, containers with no root and sandboxes, and find the faults first.
+A kernel that cannot run there ended in another way each time, so each launcher
+has tests of its own.
+
+## Premise
+
+`kernels/linux/boot/hostrows.sh` on the kernels of runs 51640988184 and
+51637018433 (one host with a rootless Docker, no cgroups):
+
+| Host | What the kernels did |
+| --- | --- |
+| root read-only, or no `/dev/shm` | exit code 1 and no line |
+| each tmpfs with `noexec` | exit code 1, `Operation not permitted` |
+| no memory that is writable and executable (`PR_SET_MDWE`) | SIGSEGV and no line |
+| no `seccomp()`, `close_range()` (`uml`), `execveat()` | a panic of init, and a process that did not end in 60 s |
+| 20 processes | `uml-smp`, `uml-inproc`: no end in 60 s |
+
+A Docker with its defaults, the refusals of a Colab runtime, a first process that
+collects nothing, and refused `memfd_create()`, `sched_setaffinity()` or
+`personality()` were no fault.
+
+## Approach
+
+1. `boot/hostrows.txt`: one line for each host, with what must come out. The guest
+   works, or the kernel ends with one line and a fixed exit code.
+2. The job `hosts` of `kernels.yml`.
+3. The fixes: T-211, T-212, T-213.
+4. `kernels/HOSTS.md`: the limits with their sources.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-smp .work/linux/out/uml-smp/linux .work/hosts ZIG
+```
+
+# T-211: A UML kernel does not say what the host refuses
+
+**Source:** T-210, T-158 and the launchers of GitHub #76, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+There was no list of exit codes for all UML kernels: a panic gave 134 with `uml`
+and `uml-smp` and 11 with `uml-inproc`, and `noreboot` gave 0 for a reboot. A
+refusal of the host had no code and mostly no line.
+
+## Premise
+
+Read in `arch/um/os-Linux/start_up.c`, `mem.c` and `util.c`, and seen in the table
+of T-210.
+
+## Approach
+
+1. Patch `linux-7.4/0130`: `exit_codes.h`, 10 for a reboot with `noreboot`, 11 for a
+   panic.
+2. Patch `linux-7.4/0131`: `os_host_check()` tries each need of the mode. 14: the
+   host refuses it, 15: the host has too little of it, with the line
+   `um: host: NEED: ...`. `KERNEL --check-host` prints the tests for all modes.
+3. The memory file is a memfd where no tmpfs has room for it.
+4. `uml-inproc`: the patches `inproc/0109` and `0110` without their own tests
+   (they replace step 1 and 2 of T-158).
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml .work/linux/out/uml/linux .work/hosts ZIG
+```
+
+# T-212: The CPUs and threads of a UML guest do not follow the host
+
+**Source:** GitHub #67, #76, and T-210, 2026-12-24
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+With no `ncpus=` a guest had one CPU. `nproc` of a container shows the CPUs of the
+machine, not its quota, so a launcher that uses it gives too many. The limit of
+threads in the guest came from its memory, not from `RLIMIT_NPROC` or `pids.max`.
+
+## Premise
+
+`uml_ncpus` starts with 1, and `set_max_threads()` in `kernel/fork.c` reads the
+memory only.
+
+## Approach
+
+Patch `linux-7.4/0131`: the affinity mask and `cpu.max` (or `cpu.cfs_quota_us`) give
+the CPUs; the room below `RLIMIT_NPROC` and `pids.max` gives `kernel.threads-max`.
+The words of the command line win.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 pids-500 nproc-500
+```
+
+# T-213: uml-inproc uses one host CPU when it has more guest CPUs than the host
+
+**Source:** The check of T-212 (T-121 saw the warning only), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+With 8 guest CPUs on 4 host CPUs, 8 busy programs ran on CPU 0 of the guest and did
+the work of 1.0 to 1.1 CPUs. With 4 guest CPUs they did 2.5 on the same busy host,
+and `uml-smp` with 8 did 2.2 to 2.4.
+
+## Premise
+
+`um_host_cpu()` in `arch/um/inproc/user.c` calls `sched_getaffinity()` with no C
+library, and the host writes 8 bytes of a set of 128. The rest is what the stack held:
+CPUs that do not exist. So two guest CPUs on one host CPU are not seen, the masks do
+not nest, `build_sched_domains()` warns and gives up, and nothing balances.
+
+## Approach
+
+Patch `linux-7.4/inproc/0130`: an empty set before the call, and guest CPUs on one
+host CPU are threads of one core.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG cpus-8 cpus-8-quota
+```

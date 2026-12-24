@@ -90,7 +90,7 @@ one() {
 	*) [ "$res" != "$want" ] || code=pass ;;
 	esac
 	case "$res" in
-	ok | end:*) line="$(grep -a '^hosts: \(cpus\|threads-max\|procs\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | tr '\n' ';')" ;;
+	ok | end:*) line="$(grep -a '^hosts: \(cpus\|threads-max\|procs\|threads:\|spread\)' "$log" | sed 's/\r$//; s/^hosts: //' | tr '\n' ';')" ;;
 	[0-9]*) ;;
 	*) line="$(grep -a 'panic\|efused\|denied\|not permitted\|rror\|ailed' "$log" | sed 's/\r$//' | sed -n 1p || true)" ;;
 	esac

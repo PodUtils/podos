@@ -119,10 +119,10 @@ index f8d672d..bed7bca 100644
  
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 new file mode 100644
-index 0000000..344db7b
+index 0000000..766aab3
 --- /dev/null
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,659 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -720,8 +720,9 @@ index 0000000..344db7b
 + * limit the guest gets EAGAIN from its own kernel, which each program knows, and the host never refuses one.
 + *
 + * Each process of the guest has one process of the host. The threads of the kernel have none, but they count
-+ * in the guest. UML_INPROC: a process of the guest can have one thread of the host for each CPU that works
-+ * in it at the same time.
++ * in the guest. The threads of a program count too, and need none, so this is less than the host allows:
++ * who needs more threads in few programs sets kernel.threads-max. UML_INPROC: a process has as many
++ * threads of the host as CPUs work in it at the same time, and one more when another CPU changes its memory.
 + */
 +#define KERNEL_THREADS	64	/* the fewest that a guest has */
 +#define OWN_TASKS	16	/* the stubs of the pool, the thread for the disks, helpers */
@@ -734,7 +735,8 @@ index 0000000..344db7b
 +
 +	left -= OWN_TASKS + 2 * cpus;
 +#ifdef CONFIG_UML_INPROC
-+	left = left * 4 / 5 / cpus;
++	if (cpus > 1)
++		left = left * 2 / 3;
 +#endif
 +	if (left < 16)
 +		left = 16;

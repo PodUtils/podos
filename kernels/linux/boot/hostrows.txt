@@ -30,9 +30,9 @@ colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok 
 reboot         | - | none | noreboot hi.reboot=1 | end:10 | end:10 | end:10 | end:10
 panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11 | end:11
 # Limits of processes and CPUs
-pids-500       | --pids-limit 500 | none | hi.procs=1000 | ok | ok | ok | ok
+pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
-nproc-500      | --user 4243:4243 | nproc=500 | hi.procs=1000 | ok | ok | ok | ok
+nproc-500      | --user 4243:4243 | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 nproc-20       | --user 4244:4244 | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
 cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
 cpus-8         | alone | none | ncpus=8 hi.spread=3 hi.work=25 | ok | ok | - | -

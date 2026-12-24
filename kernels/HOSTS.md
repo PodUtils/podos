@@ -1,0 +1,101 @@
+# The hosts of a UML kernel
+
+`uml`, `uml-smp` and `uml-inproc` are programs of a host, and most hosts refuse
+something. This page lists what they refuse, what a kernel does then, how it
+ends, and how a launcher asks before the start.
+
+## Ask before the start
+
+```sh
+KERNEL --check-host      # starts no guest, takes some 10 ms
+```
+
+```text
+host cpus 2 (affinity 8, quota 1.50)
+host processes 480 (pids.max of the cgroup: 500)
+host memory 11872 MiB
+host mappings 65530 (vm.max_map_count)
+need processes ok
+need wx-memory ok
+need ptrace refused: ptrace() of a child: Operation not permitted; allow it (...)
+...
+mode inproc ok
+mode seccomp ok
+mode ptrace refused: ptrace
+```
+
+* `host` lines: the limits. `cpus` is what a guest gets with no `ncpus=`.
+  `processes` is the room that is left, or `no limit is known`. `memory` is the
+  least of `MemAvailable` and the room in the cgroup.
+* `need` lines: one test for each thing that a mode of UML needs.
+* `mode` lines: `inproc` is `uml-inproc`, `seccomp` is `uml-smp` with
+  `seccomp=on`, `ptrace` is `uml` (`uml-smp` answers for its own `seccomp=off`).
+  Each kernel tests all three, so one program is enough to choose.
+* The exit code is 0 when this kernel runs in one of its modes, else 14 or 15.
+
+A limit that a host does not show is not found (Codex-like containers end at about
+32,000 processes and say `pids.max` is `max`).
+
+## The end of a kernel
+
+One list for `uml`, `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
+`linux-7.4/0130`):
+
+| Exit code | What | What a launcher does |
+| --- | --- | --- |
+| 0 | the guest powered off (or `/proc/exitcode` of the guest) | nothing |
+| 1 | a wrong command line, or a power-off for a host signal that took more than 30 s | read the last line of stderr |
+| 10 | the guest wants a reboot: `uml-inproc`, and the others with `noreboot` | start it again |
+| 11 | the guest panicked | start it again, later each time |
+| 12, 13 | `uml-inproc`: a host process was lost; a guest CPU stood still | keep the `um:` lines, start it again |
+| 14 | the host refuses what this mode needs | take another mode or kernel, or change the host. A second try ends the same way |
+| 15 | the host has too little: processes, or room for the memory file | raise the limit, give less with `mem=`, or wait |
+| 134 | a panic, where the limit of core files is not 0: there is a core as large as `mem=` | as 11. Use `ulimit -c 0` |
+| other, such as 137 | a signal of the host ended the kernel (often its OOM killer) | start it again, later each time |
+
+With 14 and 15 the last line on stderr is always this one, and the only one of its
+form:
+
+```text
+um: host: NEED: what is refused; what to do
+```
+
+`NEED` is `processes`, `cpu`, `wx-memory`, `memory-file`,
+`syscall-user-dispatch`, `seccomp-filter`, `ptrace`, `execveat` or `close-range`.
+
+## The defaults follow the host
+
+| What | Default |
+| --- | --- |
+| CPUs, with no `ncpus=` | the CPUs of the affinity mask, at most the CPU quota rounded up (1.5 gives 2), at most those of the kernel. One in ptrace mode |
+| `kernel.threads-max` | below the limit of processes (`RLIMIT_NPROC` for a user that is not root, `pids.max` of each cgroup that the container shows). At the limit a program gets `EAGAIN` from the guest. Threads count as processes do, so set it higher for few programs with many threads |
+| the memory file | `TMPDIR`, `/dev/shm` or `/tmp`, when it is a tmpfs without `noexec` and with room for `mem=`; else a memfd; else a file in `TMPDIR` or `/tmp` |
+
+## What the hosts refuse
+
+| Host | Limit | Source |
+| --- | --- | --- |
+| Colab and similar notebooks (runtime of 2026-12-22) | `unshare()`, `setns()`, `clone()` with a namespace, `sethostname()`: EPERM. Each mount but tmpfs and FUSE: EACCES. `open_tree()`, `fsopen()`, `clone3()`, Landlock: ENOSYS. A seccomp listener: EBUSY. `userfaultfd()`, `io_uring_setup()`, `bpf()`, `personality()`: EPERM. `vm.max_map_count` 65530, 2 hyperthreads of one core, `/dev/shm` with `noexec`, the cgroup read-only | PodUtils/podvm#801 and its comments |
+| Docker, default profile | what is not in the list: EPERM; `clone3()`: ENOSYS. `personality()` only with 0, 8, 0x20000, 0x20008 and 0xffffffff: random addresses stay on. Allowed: `ptrace()` (Linux 4.8 and later), one more filter, `memfd_create()`, `execveat()`, `close_range()`, `sched_setaffinity()`. `/dev/shm` of 64 MB with `noexec`, no core limit | `seccomp/default.json` of `moby/profiles` |
+| Podman, default profile | the same calls allowed; ENOSYS for the others; `unshare()` and `clone3()` allowed | `pkg/seccomp/seccomp.json` of `containers/common` |
+| Kubernetes, level "restricted" | no root, all capabilities dropped (so no `CAP_SYS_NICE`), `no_new_privs`, the profile of the runtime; often `readOnlyRootFilesystem` and a limit of processes for each pod | the Pod Security Standards |
+| Containers of coding agents | about 32,000 processes that nothing shows, a first process that collects no orphans, a TLS proxy, `cpu.max` below the CPUs that `nproc` shows | measured on such a host, 2026-12-24 |
+| A CPU quota (`docker --cpus`, `limits.cpu`) | `nproc` shows all CPUs of the machine; `cpu.max` stops the process for the rest of each period | `cgroup-v2.rst` of Linux |
+| A limit of processes (`docker --pids-limit`, `TasksMax=`, `ulimit -u`) | `clone()`: EAGAIN | `cgroup-v2.rst`, `setrlimit(2)` |
+| Yama, `kernel.yama.ptrace_scope` | 1: a parent can trace its child, which is all that `uml` needs. 2: only with `CAP_SYS_PTRACE`. 3: nobody | `Yama.rst` of Linux, `yama_ptrace_traceme()` |
+| systemd `MemoryDenyWriteExecute=`, SELinux without `execmem` | no memory that is writable and executable | `PR_SET_MDWE` in `prctl(2)` |
+| WSL2 | nothing of this list: seccomp, memfd, Yama, tmpfs and the CPU bandwidth controller are in its kernel. Not booted | `config-wsl` of `microsoft/WSL2-Linux-Kernel` (6.18) |
+| gVisor | `linux/boot/gvisor.sh` | |
+
+## The check
+
+`linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG [NAME...]` boots a kernel on each
+host of `linux/boot/hostrows.txt`: a container of Docker with the limits of the
+line, and a seccomp filter of `linux/boot/hostneeds.c` for what Docker cannot
+refuse. A line says for each mode what must come out: the guest runs its checks
+(`linux/boot/hosts-init.c`) and ends with the right code, or the kernel ends
+with one line and 14 or 15. A hang, a crash, a panic or a second line is a fault.
+Add a line for each new kind of host.
+
+The job `hosts` of `kernels.yml` runs it for each UML target of a run. With the
+input `hosts=RUN:TARGET` it takes the kernels of earlier runs and builds nothing.
