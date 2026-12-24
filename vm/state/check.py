@@ -10,6 +10,7 @@ the same time must be refused. Exit codes: 0 pass, 1 fail, 64 usage.
 """
 import fcntl
 import hashlib
+import io
 import os
 import random
 import re
@@ -96,6 +97,37 @@ def live(d, tool, image, run, digest):
         assert "read all" in run(*words)
         right("a save after another start")
 
+        # Another start in the middle of a save. The new guest writes a part that the
+        # save has read, and then one that it has not: the state must have none, the
+        # first or both of them, and never the second one alone.
+        with open(disk, "r+b") as f:
+            f.write(os.urandom(size))
+        tell("again")
+        t = time.monotonic()
+        run(*words)
+        took = time.monotonic() - t
+        for k in range(30):
+            tell("again")
+            can = [digest(disk)]
+            with open(disk, "rb") as f:
+                f.seek(size - 2 * MIB)
+                last = f.read(4096)
+            q = subprocess.Popen(words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(took * (k + 1) / 31)
+            tell("again")
+            write(1)
+            write(size // MIB - 2)
+            can.append(digest(disk))
+            with open(disk, "rb") as f:  # the disk with the first of them only
+                h = hashlib.file_digest(io.BytesIO(f.read(size - 2 * MIB) + last + f.read()[len(last):]), "sha256")
+            can.append(h.hexdigest())
+            said = q.communicate()[0]
+            shutil.copyfile(image, out)
+            run("restore", st, out)
+            assert q.returncode or digest(out) in can, f"start {k} in the middle of a save: the state is of two moments: {said}"
+        run(*words)
+        right("the save after another start in the middle of one")
+
         # A process that waits for the disk: the limit holds, and nothing is lost.
         os.mkfifo(fifo)
         write(7)
@@ -128,7 +160,7 @@ def live(d, tool, image, run, digest):
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
     assert "no guest runs" in run(*words, want=1)
-    print("vm-state check: a guest that runs: the map, another start, --still with a process that does not stop, a forged map")
+    print("vm-state check: a guest that runs: the map, another start, another start in the middle of a save, --still with a process that does not stop, a forged map")
 
 
 def main():
