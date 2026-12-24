@@ -33,7 +33,7 @@ def erofs(path, label, aufs, work):
     if aufs:
         args.append("--aufs")
     if tool([*args,dest,path], "pack", stdout=subprocess.DEVNULL):
-        raise Fault("erofs","Cannot build the EROFS volume. Check disk space and the EROFS tools.")
+        raise Fault("erofs","Cannot build the EROFS volume.")
     path.unlink()
     return dest
 

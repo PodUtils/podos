@@ -4,6 +4,7 @@
 # an installation always brings all packages to the newest version.
 
 # "Packages (3) a-1 b-2 c-3", then "a-1 downloading..." and "installing a...".
+# When all is there already, pacman says "there is nothing to do" and no size.
 pacman_progress() {
 	all=1 got=0 put=0 download="0 B" space=""
 	while read -r a b rest; do
@@ -17,6 +18,7 @@ pacman_progress() {
 					$2 in u { printf "%s %.0f B\n", (NR==1 ? "Download size:" : "Space needed:"), ($1>0 ? $1*u[$2] : 0) }' >&2
 			fi
 			;;
+		"there is") printf 'Download size: 0 B\nSpace needed: 0 B\n' >&2 ;;
 		"Packages ("*) all=${b#(} all=${all%)} ;;
 		*" downloading...") got=$((got + 1)); [ $got -gt $all ] || line $((got * 40 / all)) "$a" ;;
 		"installing "* | "upgrading "* | "reinstalling "* | "removing "*)

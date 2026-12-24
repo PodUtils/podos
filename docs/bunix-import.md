@@ -45,6 +45,16 @@ disk for writable data. Each additional attached disk needs a free slot.
 
 On failure the maker exits with a nonzero status. Its last line has the shape
 `{"ok":false,"code":"architecture","detail":"The image has no arm64 Linux system."}`.
+
+| Code | What it means for the person |
+| --- | --- |
+| `source` | there is no such file or public image (HTTP 401, 403, 404) |
+| `network` | the line to the registry broke three times; try again |
+| `registry` | the registry answered with another error |
+| `archive`, `architecture`, `digest` | the source is damaged or no Linux; is not for arm64; does not match its sum |
+| `space` | the data disk is full |
+| `busy`, `missing`, `erofs`, `io`, `usage` | another import runs; a tool is missing; a fault of the maker or of the disk |
+
 A lost session can end without a result. Publish a machine only after a
 successful exit and an exact match of every size and digest in order. On a
 cut, discard partial volumes. Retry with the same source. A complete volume
