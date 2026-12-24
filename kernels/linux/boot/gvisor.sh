@@ -9,7 +9,7 @@
 #
 # FILES is a directory: the root of the sandbox is a copy of it, with a
 # tmpfs on /tmp. PROGRAM is a path in it. With FILES "/" the sandbox sees the
-# files of this host, writes to them, and has its network (runsc do). The
+# files of this host, writes to them, and has its network. The
 # standard output of this script has all that the program prints. The output goes
 # through a pipe: the sandbox writes a file at its own offset, over the lines of
 # others. It needs root (sudo). GVISOR_NEWEST=1: the newest release of gVisor in
@@ -41,26 +41,25 @@ if [ ! -x "$runsc" ]; then
 	mv "$(dirname "$f")"/* "${runsc%/*}/"
 fi
 echo "gvisor: $("$runsc" --version | head -n 1), $GVISOR_URL" >&2
-if [ "$files" = / ]; then
-	rc=0
-	# "runsc do" gives the sandbox an /etc/resolv.conf of its own that only root can
-	# read. passt runs as another user and then has no DNS server to forward to.
-	set -- /bin/sh -c 'chmod a+r /etc/resolv.conf 2>/dev/null; exec "$@"' sh "$@"
-	sudo timeout -k 10 "$secs" "$runsc" --platform=systrap --network=host --ignore-cgroups "do" --force-overlay=false --cwd "$PWD" -- "$@" </dev/null 2>&1 | cat || rc=$?
-	exit "$rc"
-fi
 b="$(mktemp -d "$work/gvisor.XXXXXX")"
 id="podos-$$"
 trap 'sudo "$runsc" --root "$b/state" delete --force "$id" >/dev/null 2>&1 || true; sudo umount "$b/state/null-netns" 2>/dev/null || true; sudo rm -rf "$b"' EXIT
 mkdir -p "$b/state"
-cp -a "$files" "$b/rootfs"
-mkdir -p "$b/rootfs/tmp" "$b/rootfs/proc" "$b/rootfs/dev" "$b/rootfs/sys"
-python3 -I - "$b/config.json" "$@" <<'P'
-import json, sys
+if [ "$files" = / ]; then
+	# Not "runsc do": it gives the sandbox an /etc/resolv.conf that only root can
+	# read, and passt, which runs as another user, then has no DNS server.
+	net=(--network=host --overlay2=none)
+else
+	net=(--network=none)
+	cp -a "$files" "$b/rootfs"
+	mkdir -p "$b/rootfs/tmp" "$b/rootfs/proc" "$b/rootfs/dev" "$b/rootfs/sys"
+fi
+python3 -I - "$b/config.json" "$files" "$PWD" "$@" <<'P'
+import json, os, sys
 spec = {
     "ociVersion": "1.0.0",
     "process": {
-        "user": {"uid": 0, "gid": 0}, "args": sys.argv[2:], "cwd": "/",
+        "user": {"uid": 0, "gid": 0}, "args": sys.argv[4:], "cwd": "/",
         "env": ["PATH=/", "TMPDIR=/tmp", "HOME=/tmp"],
         "rlimits": [{"type": "RLIMIT_NOFILE", "hard": 4096, "soft": 1024}],
     },
@@ -73,9 +72,17 @@ spec = {
     ],
     "linux": {"namespaces": [{"type": t} for t in ("pid", "ipc", "uts", "mount", "network")]},
 }
+if sys.argv[2] == "/":
+    caps = ["CAP_" + c for c in """CHOWN DAC_OVERRIDE DAC_READ_SEARCH FOWNER FSETID KILL SETGID SETUID SETPCAP
+        SETFCAP NET_BIND_SERVICE NET_ADMIN NET_RAW SYS_CHROOT SYS_PTRACE SYS_ADMIN SYS_RESOURCE MKNOD""".split()]
+    spec["process"].update(cwd=sys.argv[3], env=["PATH=" + os.environ["PATH"], "HOME=/root"],
+                           capabilities={k: caps for k in ("bounding", "effective", "permitted")})
+    spec["root"]["path"] = "/"
+    spec["mounts"] = [m for m in spec["mounts"] if m["destination"] == "/proc"]
+    spec["linux"]["namespaces"] = [n for n in spec["linux"]["namespaces"] if n["type"] != "network"]
 json.dump(spec, open(sys.argv[1], "w"))
 P
 rc=0
-sudo timeout -k 10 "$secs" "$runsc" --root "$b/state" --platform=systrap --network=none --ignore-cgroups \
+sudo timeout -k 10 "$secs" "$runsc" --root "$b/state" --platform=systrap "${net[@]}" --ignore-cgroups \
 	run --bundle "$b" "$id" </dev/null 2>&1 | cat || rc=$?
 exit "$rc"

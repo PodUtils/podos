@@ -14,13 +14,19 @@ turnstile; the other threads get it, see the same and end, too. In ptrace mode
 a stub that is gone no longer panics the guest. A fork whose new stub ends at
 its start fails with EAGAIN.
 
+A stub that dies while it works on a queue does not clear restart_wait. The
+kernel clears it then, and userspace() ends the task when the queue has an
+error. Without that the guest panicked: "Flag to only run syscalls in child was
+not cleared!".
+
 Found by reading. A test that ended the stub of a program with threads did not
-show the hang on the kernels without this patch.
+show the hang on the kernels without this patch. The boot check stubkill
+(umlmodes.sh) ends such a stub.
 ---
- arch/um/os-Linux/internal.h     |  4 +-
- arch/um/os-Linux/skas/mem.c     | 22 +++++++--
- arch/um/os-Linux/skas/process.c | 98 +++++++++++++++++++++++++++--------------
- 3 files changed, 85 insertions(+), 39 deletions(-)
+ arch/um/os-Linux/internal.h     |   4 +-
+ arch/um/os-Linux/skas/mem.c     |  23 +++++++--
+ arch/um/os-Linux/skas/process.c | 102 ++++++++++++++++++++++++++--------------
+ 3 files changed, 90 insertions(+), 39 deletions(-)
 
 diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
 index f329c9e..5e84455 100644
@@ -38,7 +44,7 @@ index f329c9e..5e84455 100644
  /*
   * smp.c
 diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
-index 4edf989..41a902e 100644
+index 4edf989..c1f90aa 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
 @@ -89,16 +89,20 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
@@ -64,7 +70,7 @@ index 4edf989..41a902e 100644
  		if (n < 0) {
  			printk(UM_KERN_ERR "Registers -\n");
  			for (i = 0; i < MAX_REG_NR; i++)
-@@ -108,11 +112,23 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+@@ -108,11 +112,24 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
  		}
  
  		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
@@ -83,6 +89,7 @@ index 4edf989..41a902e 100644
 +gone:
 +	/* The stub made nothing. userspace() ends the task: a lock can be held here */
 +	if (err) {
++		proc_data->restart_wait = 0;	/* the stub did not live to clear it */
 +		mm_idp->syscall_data_len = err;
 +		mm_idp->syscall_fd_num = 0;
 +		return err;
@@ -90,10 +97,10 @@ index 4edf989..41a902e 100644
  
  	/*
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 8906d9a..d2623c9 100644
+index fe1cebb..a95ff64 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -120,9 +120,16 @@ static int ptrace_dump_regs(int pid)
+@@ -121,9 +121,16 @@ static int ptrace_dump_regs(int pid)
  /* Signals that the stub will finish with - anything else is an error */
  #define STUB_DONE_MASK (1 << SIGTRAP)
  
@@ -112,7 +119,7 @@ index 8906d9a..d2623c9 100644
  
  	while (1) {
  		CATCH_EINTR(n = waitpid(pid, &status, WUNTRACED | __WALL));
-@@ -136,12 +143,12 @@ void wait_stub_done(int pid)
+@@ -137,12 +144,12 @@ void wait_stub_done(int pid)
  		if (err) {
  			printk(UM_KERN_ERR "%s : continue failed, errno = %d\n",
  			       __func__, errno);
@@ -127,7 +134,7 @@ index 8906d9a..d2623c9 100644
  
  bad_wait:
  	err = ptrace_dump_regs(pid);
-@@ -150,10 +157,11 @@ bad_wait:
+@@ -151,10 +158,11 @@ void wait_stub_done(int pid)
  		       -err);
  	printk(UM_KERN_ERR "%s : failed to wait for SIGTRAP, pid = %d, n = %d, errno = %d, status = 0x%x\n",
  	       __func__, pid, n, errno, status);
@@ -141,7 +148,7 @@ index 8906d9a..d2623c9 100644
  {
  	struct stub_data *data = (void *)mm_idp->stack;
  	int ret;
-@@ -280,18 +288,13 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+@@ -281,18 +289,13 @@ void wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  		goto out_kill;
  	}
  
@@ -162,7 +169,7 @@ index 8906d9a..d2623c9 100644
  }
  
  extern unsigned long current_stub_stack(void);
-@@ -300,7 +303,7 @@ extern unsigned long current_stub_stack(void);
+@@ -301,7 +304,7 @@ extern unsigned long current_stub_stack(void);
   * The stub handler of SIG (SIGSEGV or SIGBUS) writes the fault data of
   * the host signal frame to the stub stack page and stops with SIGTRAP.
   */
@@ -171,7 +178,7 @@ index 8906d9a..d2623c9 100644
  {
  	int err;
  
-@@ -308,15 +311,18 @@ static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
+@@ -309,15 +312,18 @@ static void get_skas_faultinfo(int pid, int sig, struct faultinfo *fi)
  	if (err) {
  		printk(UM_KERN_ERR "Failed to continue stub, pid = %d, "
  		       "errno = %d\n", pid, errno);
@@ -192,7 +199,7 @@ index 8906d9a..d2623c9 100644
  }
  
  static void handle_trap(struct uml_pt_regs *regs)
-@@ -897,7 +903,14 @@ int start_userspace(struct mm_id *mm_id)
+@@ -915,7 +921,14 @@ int start_userspace(struct mm_id *mm_id)
  	}
  
  	if (using_seccomp) {
@@ -208,7 +215,7 @@ index 8906d9a..d2623c9 100644
  	} else {
  		do {
  			CATCH_EINTR(n = waitpid(mm_id->pid, &status,
-@@ -988,13 +1001,28 @@ static void stub_clear_reused(struct stub_data *d)
+@@ -1006,13 +1019,28 @@ static void stub_clear_reused(struct stub_data *d)
  	d->from_pool = 0;
  }
  
@@ -239,7 +246,17 @@ index 8906d9a..d2623c9 100644
  extern unsigned long tt_extra_sched_jiffies;
  
  /*
-@@ -1093,8 +1121,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1105,14 +1133,17 @@ void userspace(struct uml_pt_regs *regs)
+ 				continue;
+ 			}
+ 
++			/* The stub died with it, or the host refused more than room */
++			if (mm_id->syscall_data_len < 0)
++				userspace_fatal(mm_id);
++
+ 			if (proc_data->from_pool)
+ 				stub_clear_reused(proc_data);
+ 			err = set_stub_state(regs, proc_data, singlestepping());
  			if (err) {
  				printk(UM_KERN_ERR "%s - failed to set regs: %d",
  				       __func__, err);
@@ -249,7 +266,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			/* Must have been reset by the syscall caller */
-@@ -1106,8 +1133,10 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1124,8 +1155,10 @@ void userspace(struct uml_pt_regs *regs)
  			__atomic_store_n(&proc_data->sleep_hint, 0, __ATOMIC_RELAXED);
  
  			userspace_wait = 1;
@@ -261,7 +278,7 @@ index 8906d9a..d2623c9 100644
  			um_tlb_stub_exit(mm_id);
  
  			sig = proc_data->signal;
-@@ -1129,7 +1158,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1147,7 +1180,7 @@ void userspace(struct uml_pt_regs *regs)
  				       __func__);
  				syscall_stub_dump_error(mm_id);
  				mm_id->syscall_data_len = proc_data->err;
@@ -270,7 +287,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			mm_id->syscall_data_len = 0;
-@@ -1139,7 +1168,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1157,7 +1190,7 @@ void userspace(struct uml_pt_regs *regs)
  			if (err) {
  				printk(UM_KERN_ERR "%s - failed to get regs: %d",
  				       __func__, err);
@@ -279,7 +296,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			if (proc_data->si_offset > sizeof(proc_data->sigstack) - sizeof(*si))
-@@ -1172,7 +1201,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1190,7 +1223,7 @@ void userspace(struct uml_pt_regs *regs)
  			if (err) {
  				printk(UM_KERN_ERR "%s - Error flushing stub syscalls: %d",
  					__func__, -err);
@@ -288,7 +305,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			/*
-@@ -1186,13 +1215,13 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1204,13 +1237,13 @@ void userspace(struct uml_pt_regs *regs)
  			if (os_ptrace(PTRACE_SETREGS, pid, 0, regs->gp)) {
  				printk(UM_KERN_ERR "%s - ptrace set regs failed, errno = %d\n",
  				       __func__, errno);
@@ -304,7 +321,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			if (singlestepping())
-@@ -1203,7 +1232,7 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1221,7 +1254,7 @@ void userspace(struct uml_pt_regs *regs)
  			if (os_ptrace(op, pid, 0, 0)) {
  				printk(UM_KERN_ERR "%s - ptrace continue failed, op = %d, errno = %d\n",
  				       __func__, op, errno);
@@ -313,7 +330,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			userspace_wait = 1;
-@@ -1212,20 +1241,20 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1230,20 +1263,20 @@ void userspace(struct uml_pt_regs *regs)
  			if (err < 0) {
  				printk(UM_KERN_ERR "%s - wait failed, errno = %d\n",
  				       __func__, errno);
@@ -337,7 +354,7 @@ index 8906d9a..d2623c9 100644
  			}
  
  			if (WIFSTOPPED(status)) {
-@@ -1258,9 +1287,10 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1276,9 +1309,10 @@ void userspace(struct uml_pt_regs *regs)
  					 * frame: else it is of the last
  					 * SIGSEGV.
  					 */

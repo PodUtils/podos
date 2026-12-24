@@ -59,6 +59,11 @@ chmod 755 "$vm"
 top="$(git -C "$here" rev-parse --show-toplevel)"
 git -C "$top" cat-file -e "$GVISOR_DISK_COMMIT^{commit}" 2>/dev/null || git -C "$top" fetch -q --depth 1 origin "$GVISOR_DISK_COMMIT"
 mkdir "$vm/src" && git -C "$top" archive "$GVISOR_DISK_COMMIT" vm/boot | tar -C "$vm/src" -xf -
+# That script shares a directory with uml_dir in it. The kernel refuses that now
+# (patch 0084): share the seed alone, under the name that the disk asks for.
+# shellcheck disable=SC2016 # words of that script
+sed -i 's|"hostfs=$w" podos.hostseed=/seed|"hostfs.seed=$w/seed" podos.hostseed=/seed|' "$vm/src/vm/boot/machine.sh"
+grep -q 'hostfs.seed=' "$vm/src/vm/boot/machine.sh" || { echo "gvisor check: no hostfs= word in the script of $GVISOR_DISK_COMMIT" >&2; exit 1; }
 rc=0
 "$here/gvisor.sh" "$dir" / 1500 /bin/bash "$vm/src/vm/boot/check.sh" "$image" "$passt" "$disk" "$vm" 2>&1 || rc=$?
 if [ "$rc" != 0 ]; then
