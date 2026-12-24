@@ -15,15 +15,16 @@ export default {
 			printf '[Socket]\nListenStream=127.0.0.1:7413\nAccept=yes\n' >/run/systemd/system/t13-echo.socket
 			printf '[Service]\nExecStart=/bin/sh -c "read -r x; echo $$x"\nStandardInput=socket\nStandardOutput=socket\n' >/run/systemd/system/t13-echo@.service
 			systemctl daemon-reload; systemctl start t13-echo.socket
-			systemd-run -q --unit=t13-run sh -c 'i=0; while :; do i=$((i + 1)); echo $i >/run/t13-count; sleep 0.2; done'`);
+			systemd-run -q --unit=t13-run sh -c 'i=0; while :; do i=$((i + 1)); echo $i 1<>/run/t13-count; sleep 0.2; done'`);
 		// Stopped programs: a job of the console (Ctrl-Z), a service with four
-		// threads (SIGSTOP), and one that gets SIGCONT while it is stored.
-		const loop = (f) => `i=0; while :; do i=$((i + 1)); echo $i >${f}; sleep 0.1; done`;
+		// threads (SIGSTOP), and one that gets SIGCONT while it is stored. The
+		// file with the count is never empty: the stop can come at any moment.
+		const loop = (f) => `i=0; while :; do i=$((i + 1)); echo $i 1<>${f}; sleep 0.1; done`;
 		await a.until("loginctl list-sessions --no-legend | grep -q @CONSOLE@", 60000);
 		await a.port.write(`sh -c '${loop("/tmp/t13-job")}'\r`);
 		await a.until("test -s /tmp/t13-job", 20000);
 		await a.port.write("\x1a");
-		await a.must(`printf '%s\\n' 'import threading, time' 'n = [0] * 4' 'def f(i):' '    while True:' '        n[i] += 1' '        time.sleep(0.1)' '        open("/run/t13-py", "w").write(str(min(n)))' '[threading.Thread(target=f, args=(i,)).start() for i in range(4)]' >/run/t13.py
+		await a.must(`printf '%s\\n' 'import os, threading, time' 'n = [0] * 4' 'def f(i):' '    while True:' '        n[i] += 1' '        time.sleep(0.1)' '        new = f"/run/t13-py.{i}"; open(new, "w").write(str(min(n))); os.replace(new, "/run/t13-py")' '[threading.Thread(target=f, args=(i,)).start() for i in range(4)]' >/run/t13.py
 			systemd-run -q --unit=t13-py python3 -I /run/t13.py`);
 		await a.until("test -s /run/t13-py", 20000);
 		await a.must("systemctl kill -s STOP t13-py; sleep 0.5");
