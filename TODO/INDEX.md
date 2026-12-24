@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**137 entries: 29 open, 27 partial, 0 blocked, 81 done.**
+**137 entries: 29 open, 26 partial, 0 blocked, 82 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 1 | 1 |
 | P1 | 2 | 10 | 0 | 33 | 45 |
-| P2 | 10 | 13 | 0 | 35 | 58 |
+| P2 | 10 | 12 | 0 | 36 | 58 |
 | P3 | 17 | 4 | 0 | 12 | 33 |
-| All | 29 | 27 | 0 | 81 | 137 |
+| All | 29 | 26 | 0 | 82 | 137 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ There is no `XL`: split larger work into two entries.
 | [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
-| [T-130](core.md) | P2 | M | M2 | defect | partial | unkernel: a save is refused while a program is traced or its vfork parent waits |
+| [T-130](core.md) | P2 | M | M2 | defect | done | unkernel: a save is refused while a program is traced or its vfork parent waits |
 | [T-131](core.md) | P3 | L | M2 | feature | open | unkernel: a stored machine starts only with the same count of CPUs |
 | [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
 | [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |

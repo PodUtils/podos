@@ -8463,7 +8463,7 @@ gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8480,11 +8480,11 @@ not park after 1995 ms` for a write that the host has for 5 s.
 
 ## Approach
 
-1. In the branch: linux/0014. The parent of a vfork child parks in its wait, with
+1. linux/0014. The parent of a vfork child parks in its wait, with
    its state on the heap, and the child parks as each other task.
-2. In the branch: linux/0015. A task in `ptrace_stop()` stays there and counts as
+2. linux/0015. A task in `ptrace_stop()` stays there and counts as
    parked. After a restore it goes on behind the stop on a fresh stack.
-3. In the branch: linux/0016. While the host has a disk request, a phase waits up
+3. linux/0016. While the host has a disk request, a phase waits up
    to 15 s in place of 2 s.
 4. The stops at an event, and FUSE: T-185.
 
@@ -8493,6 +8493,13 @@ not park after 1995 ms` for a write that the host has for 5 s.
 ```sh
 kernels/unkernel/build.sh sdk    # park: pass, with 1 CPU and with 2
 ```
+
+## Done
+
+2026-12-24. Linux 0014, 0015 and 0016 of the unkernel, in `dc3f405`. Run 51647750030
+passed `smoke/park.mjs` with one CPU and with two: nine kinds of stops of a tracer and
+a stopped vfork child, each with a snapshot and with two restores, and a write that
+the host has for 5 s. The web checks of run 51656026367 used that bundle.
 
 # T-131: unkernel: a stored machine starts only with the same count of CPUs
 
@@ -9149,7 +9156,8 @@ of the trial. The system checks have not run on it. Three tests are open.
 
 1. In the branch: linux/0017 and unkernel/0022, from `PodUtils/bunix`.
 2. In the branch: check 22 saves and returns five times with caches that have grown
-   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies.
+   to 24 MiB, with both forms of the kernel. Check 16 makes 20 copies. Both passed in
+   run 51656026367.
 3. Measure the save and the first 10 s after the return, with and without, in a
    browser on a host with no other load.
 
