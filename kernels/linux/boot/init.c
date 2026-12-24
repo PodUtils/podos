@@ -17,15 +17,18 @@
 // mapping limit make progress) or "ext4rw DEV N" (write N files to the
 // ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c)
 // or "unmap2 S" (two threads unmap at once: unmap2.c)
-// or "growmap", "around", "chunk S", "swapped" or "hugezap S" (mappings of files: filemap.c)
-// or "panic" (the kernel panics; the host looks at its exit code)
+// or "growmap", "around", "chunk S", "swapped" or "hugezap S" (mappings of
+// files: filemap.c) or "panic" (the host looks at the exit code) or "refill S",
+// "upper S" or "low S" (memory that was given back is gone, also behind the upper
+// page tables and at the lowest address: refill.c, refill_upper.c)
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
 // guest code has the fault address of the host: sigbus.c) or "nxjump",
 // "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
-// "uffd" or "xt6" (feat.c),
+// "forksig S" (forksig.c), "uffd" or "xt6" (feat.c),
+// "vecnet IF PEER" (the vector driver: vecnet.c),
 // "sigload DEV" (writes until the host sends a signal: sigload.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
@@ -73,11 +76,15 @@ int nxjump_check(void);
 int pgtables_check(int n);
 int badexec_check(int ms);
 int sigload_check(const char *dev);
+int vecnet_check(const char *ifname, const char *peer);
+int forksig_check(int secs);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
 int filemap_check(const char *line);
+int refill_check(int secs);
+int refill_upper_check(const char *part, int secs);
 int inproc_check(const char *line);
 int textpatch_check(const char *line);
 int freerep_check(long mib, const char *dir, int secs);
@@ -372,6 +379,10 @@ static int list_check(const char *path)
 			ok = file_has(a, b);
 		else if (sscanf(line, "net %255s %63s %63s", a, b, c) == 3)
 			ok = !net_check(a, b, c);
+		else if (sscanf(line, "vecnet %255s %63s", a, b) == 2)
+			ok = !vecnet_check(a, b);
+		else if (sscanf(line, "forksig %d", &ms) == 1)
+			ok = !forksig_check(ms);
 		else if (sscanf(line, "cpu %d", &ms) == 1)
 			ok = ms > 0 && cpu_check(ms);
 		else if (sscanf(line, "bench %d", &ms) == 1)
@@ -417,6 +428,10 @@ static int list_check(const char *path)
 		else if (!strncmp(line, "growmap", 7) || !strncmp(line, "around", 6) || !strncmp(line, "swapped", 7) ||
 			 !strncmp(line, "chunk ", 6) || !strncmp(line, "hugezap ", 8))
 			ok = !filemap_check(line);
+		else if (sscanf(line, "refill %d", &ms) == 1)
+			ok = !refill_check(ms);
+		else if (sscanf(line, "upper %d", &ms) == 1 || sscanf(line, "low %d", &ms) == 1)
+			ok = !refill_upper_check(line[0] == 'u' ? "upper" : "low", ms);
 		else if (!strncmp(line, "guestpages", 10) || !strncmp(line, "cowprot", 7) || !strncmp(line, "forkcow", 7) ||
 			 !strncmp(line, "badframe", 8) || !strncmp(line, "fill ", 5) || !strncmp(line, "stacks", 6) || !strncmp(line, "aged ", 5) || !strncmp(line, "takes ", 6))
 			ok = !inproc_check(line);	// inproc.c
@@ -465,7 +480,7 @@ int main(int argc, char **argv)
 	}
 	bad |= tuning_check() | jit_check() | ext_check() | ikconfig_check();
 	if (exists("/modules.order")) {
-		bad |= uffd_check() | (host_check() != 1);
+		bad |= uffd_check() | vmalloc_check() | (host_check() != 1);
 		goto out;
 	}
 	bad |= modules_check() | features_check();

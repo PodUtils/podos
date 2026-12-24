@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 120 entries: 20 open, 23 partial, 0 blocked, 77 done.
+`TODO/INDEX.md` holds 127 entries: 22 open, 24 partial, 0 blocked, 81 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -8,6 +8,11 @@ the current state only; git keeps the history.
 
 ## State
 
+* Work continues on the work order below. The page-table and PVM update series
+  are merged on `main`: T-169 since `747dc03` (patches `linux-7.4/0100` to
+  `0103`) and T-116 since `44dae7a` (`0003` to `0043`; `pvm-host` keeps
+  `HOLD=` for the open points); see `TODO/core.md`. `docs/HANDOFF.md`,
+  "State on 2026-12-24", has each branch, its proof and what is open.
 * `kernels/` builds every kernel target (the unkernel bundle, `pvm-guest`,
   five `tcg-*`, `pvm-host`, `native-*`, `uml`, `uml-smp`,
   `uml-smp-bbr3`, LKL). `images/` builds `agent-box`, `agent-box-dev`
@@ -18,8 +23,8 @@ the current state only; git keeps the history.
 * The latest release is `podos-20261216-ad0aa94` (run 49869377304): the first
   with patches 0034 to 0048, the new options of the UML kernels, the COW check
   and the storage tools of QEMU. Its boot checks prove fourteen entries.
-* `main` holds two patches more: 0049 (the map for `vm-state`, T-088) and 0050
-  (a flush reaches the disk of the host, T-091).
+* `main` is on Linux 7.4 for each target but LKL and `uml-inproc`, and has QEMU
+  11.2.0. No release has them.
 * `vm-20261218-b1258e1` is the newest release of `vm/` (T-094): an Ubuntu
   disk, passt, `vm-state` and the kernel `uml-inproc` (T-095, version 10 of
   its series). `vm-20261218-b15ffec` has the same disk, passt and `vm-state`
@@ -108,30 +113,34 @@ each sibling issue addressed to podos, with its state.
     asked for.
 32. T-147 (P3, M2): The host can only read on the console that it is short of
     memory.
-33. T-110 (P2, M1): No check runs the faults of the vector driver that patch
-    0011 fixes.
-34. T-112 (P3, M1): A guest signal handler that interrupts the host clock
-    function and forks.
-35. T-105 (P1, M1, partial): The unkernel bundle for a distribution with
+33. T-110 (P2, M1, partial): No check runs the faults of the vector driver that
+    patch 0011 fixes.
+34. T-105 (P1, M1, partial): The unkernel bundle for a distribution with
     systemd.
-36. T-106 (P2, M2, partial): Build each image in a container, for both
+35. T-106 (P2, M2, partial): Build each image in a container, for both
     architectures.
-37. T-107 (P1, M2, partial): The image web: a stock systemd for a browser tab.
-38. T-108 (P1, M3, partial): The golden snapshot and the system checks of the
+36. T-107 (P1, M2, partial): The image web: a stock systemd for a browser tab.
+37. T-108 (P1, M3, partial): The golden snapshot and the system checks of the
     image web in each release.
-39. T-115 (P3, M2): The LKL library is on Linux 6.18: its port to 7.4 hangs
+38. T-115 (P3, M2): The LKL library is on Linux 6.18: its port to 7.4 hangs
     before init.
-40. T-116 (P1, M1): PVM: a guest can take the host down, and fixes of virt-pvm
-    are missing.
-41. T-117 (P1, M1, partial): tcg-riscv64: the first JITed BPF program panics
-    the kernel.
-42. T-140 (P1, M1, partial): A discard sends the same free area again for each
+39. T-116 (P1, M1, partial): PVM host interface updates and open review items.
+40. T-140 (P1, M1, partial): A discard sends the same free area again for each
     deleted file.
-43. T-141 (P1, M1, partial): hostfs lets the guest leave hostfs=DIR, and has
-    no attributes (GitHub #77).
+41. T-141 (P1, M1, partial): hostfs share handling and attributes (GitHub #77).
+42. T-157 (P1, M3): The released reader of podcrates reads no manifest of
+    podos-artifact-2.
+43. T-158 (P2, M1): uml-inproc does not check that the host has FSGSBASE and
+    XSAVE.
+44. T-159 (P2, M3): No boot check proves the mode pvm-guest, and a runner can
+    skip gVisor.
+45. T-160 (P2, M1): The kernel uml accepts seccomp=on, and its guest then
+    loses a process at a SIGBUS.
+46. T-161 (P1, M1): uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does
+    not end.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
-None open.
+None.

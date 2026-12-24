@@ -332,7 +332,7 @@ jobs:
             echo
             echo "## Manifests and the UML and LKL assets"
             echo
-            echo "Each TARGET-artifact.json (schema podos-artifact-1, kernels/README.md) gives the role, size and SHA-256 of each file of its target. SHA256SUMS holds each sum below and has a keyless cosign signature."
+            echo "Each TARGET-artifact.json (schema podos-artifact-2, kernels/README.md) gives the role, size and SHA-256 of each file of its target. SHA256SUMS holds each sum below and has a keyless cosign signature."
             echo
             echo "| Asset | SHA-256 |"
             echo "| --- | --- |"

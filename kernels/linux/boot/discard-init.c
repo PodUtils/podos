@@ -133,13 +133,14 @@ static void *syncer(void *arg)
 static double quiet(unsigned long long before, double start, double limit)
 {
 	struct stat_line a = disk(), b;
-	double last = start;
+	// seen: the freeing itself can take longer than the second without one.
+	double last = start, seen = now();
 
-	while (now() - last < (a.ios == before ? 20 : 1) && now() - start < limit) {
+	while (now() - seen < (a.ios == before ? 20 : 1) && now() - start < limit) {
 		usleep(50000);
 		b = disk();
 		if (b.ios != a.ios)
-			last = now();
+			last = seen = now();
 		a = b;
 	}
 	return last - start;

@@ -124,7 +124,7 @@ def image_dir(d, image, arch, alg_sb, rungs, mounts=()):
 
 
 def kernel(d, target, decoders, boot="bzImage"):
-    """A kernel manifest in the old format, with a TARGET-config asset."""
+    """The fields of a kernel manifest that sets.py reads, with a TARGET-config asset."""
     data = f"kernel {target}".encode()
     put(d, f"{target}-{boot}", data)
     opts = dict(KCONF)
@@ -132,8 +132,8 @@ def kernel(d, target, decoders, boot="bzImage"):
     if decoders is not None:
         conf += "CONFIG_EROFS_FS=y\n" + "".join(f"{opts[x]}=y\n" for x in decoders)
     put(d, f"{target}-config", conf.encode())
-    doc = {"schema": "podos-artifact-1", "target": target, "release": "7.3.7-podos", "arch": "x86",
-           "linking": "none", "vcpus_max": 8,
+    doc = {"schema": "podos-artifact-2", "kind": "kernel", "target": target, "release": "7.3.7-podos", "arch": "x86",
+           "linking": "none",
            "files": [{"role": "kernel", "asset": f"{target}-{boot}", "size": len(data), "sha256": sha(data)},
                      {"role": "kconfig", "asset": f"{target}-config", "size": len(conf), "sha256": sha(conf.encode())}]}
     put(d, f"{target}-artifact.json", json.dumps(doc).encode())
@@ -193,9 +193,9 @@ def test_image_and_sets():
               "uml-linux", "uml-smp-bbr3-linux", "uml-smp-linux"])
         case("kernels table", doc["kernels"]["uml-smp-linux"],
              {"target": "uml-smp", "erofs_decoders": ["lz4", "lzma"], "ikconfig": "proc"})
-        case("kernel manifests keep the old fields",
+        case("sets.py does not write a kernel manifest",
              sorted(json.load(open(os.path.join(d, "uml-artifact.json")))),
-             ["arch", "files", "linking", "release", "schema", "target", "vcpus_max"])
+             ["arch", "files", "kind", "linking", "release", "schema", "target"])
         case("set none for arm64", SETS.build(d, "podos-test", "arm64"), None)
         case("set digest is stable", SETS.build(d, "podos-test", "amd64")["set_digest"], doc["set_digest"])
         # Each change of a member changes the digest; the order does not.

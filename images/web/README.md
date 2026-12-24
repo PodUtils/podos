@@ -55,7 +55,7 @@ files tell it what it needs:
 
 | File | Schema | From | What |
 | --- | --- | --- | --- |
-| `unkernel-artifact.json` | `podos-artifact-1` | `kernels/unkernel/artifact.py` | the variants of the kernel bundle: width and limit of the memory, the most CPUs, SHA-256 |
+| `unkernel-artifact.json` | `podos-artifact-2` | `kernels/unkernel/artifact.py` | the variants of the kernel bundle: width and limit of the memory, the most CPUs, SHA-256 |
 | `web-arm64.kwroot.json` | `podos-machine-1` | `kwroot.sh` | the engine, the guest CPU, the root with its SHA-256, the label of each disk role, the kernel command line, the console, the account, the place for folders of the PC (`folders`), the path, the version and the time limits of the guest program, the parts of the checks |
 | `web-set.json` | `podos-set-1` | `describe.py` | the two above, and the abilities of the kernel, the packs, and each golden snapshot with its kernel, memory, CPUs, devices and restore ABI |
 

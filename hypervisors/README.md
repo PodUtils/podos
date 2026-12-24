@@ -276,7 +276,7 @@ of podos are 0BSD.
 after `release-assets.sh`) writes `NAME-ARCH-artifact.json` for each build:
 NAME `qemu`, `qemu-pcache`, `qemu-pcid`, `cloud-hypervisor`,
 `firecracker`, `r64m` or `arm64emu-user`, ARCH the host architecture. The schema is
-`podos-artifact-1` of the kernel targets (`kernels/README.md`), with
+`podos-artifact-2` of the kernel targets (`kernels/README.md`), with `kind` `build`,
 `version` and the host `arch`, and `linking` always `static`. Each file
 has `role`, `asset`, `size` and `sha256`. Roles: `binary` (an archive of
 executables; `members` lists its files), `data` (the firmware archive),

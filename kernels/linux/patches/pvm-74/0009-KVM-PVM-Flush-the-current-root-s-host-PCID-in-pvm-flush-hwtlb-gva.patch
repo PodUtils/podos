@@ -1,0 +1,32 @@
+From: Rob Stolarz <rob@depot.dev>
+Subject: [PATCH] KVM: PVM: Flush the current root's host PCID in pvm_flush_hwtlb_gva()
+
+virt-pvm/linux commit 375ddfec75d2 (branch pvm-612). It applies to 7.4 as it
+is.
+
+pvm_flush_hwtlb_gva() issues INVPCID for the address in the host PCIDs
+of the cached previous roots only.  The host PCID of the current root
+is not flushed.  The VMX and SVM flush_tlb_gva hooks flush the current
+context, and callers such as kvm_mmu_invalidate_addr() rely on that
+when no SPTE changes and therefore no remote flush is requested.
+
+Flush the address in the current root's host PCID as well.
+
+Link: https://github.com/virt-pvm/linux/issues/44
+Signed-off-by: Rob Stolarz <rob@depot.dev>
+Signed-off-by: Hou Wenlong <houwenlong.hwl@antgroup.com>
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -632,6 +632,10 @@ static void pvm_flush_hwtlb_gva(struct kvm_vcpu *vcpu, gva_t addr)
+ 		return;
+ 	}
+ 
++	/* The current root is cached in the hardware TLB like any other. */
++	invpcid_flush_one(guest_pcid_to_host_pcid(pvm, kvm_get_active_pcid(vcpu),
++						  is_smod(pvm)), addr);
++
+ 	for (i = 0; i < KVM_MMU_NUM_PREV_ROOTS; i++) {
+ 		if (VALID_PAGE(mmu->prev_roots[i].hpa)) {
+ 			u32 pcid = kvm_get_pcid(vcpu, mmu->prev_roots[i].pgd);

@@ -1,0 +1,68 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Do not follow HWCR.CPUID_USER_DIS of the guest
+
+cpuid_fault_enabled() is also true when the guest sets HWCR.CPUID_USER_DIS, and
+KVM offers that feature (GP_ON_USER_CPUID) on each host. set_cpuid_intercept()
+then turns CPUID faulting on in the hardware at the next switch to the guest.
+When the guest clears the bit, reset_cpuid_intercept() sees no reason to turn it
+off, and each program of the host on that CPU gets SIGSEGV for CPUID: the fault
+of virt-pvm/linux#34 by another way. On an AMD host the write goes to an MSR
+that the CPU does not have.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -188,12 +188,24 @@ static void __set_cpuid_faulting(bool on)
+ 	wrmsrq(MSR_MISC_FEATURES_ENABLES, msrval);
+ }
+ 
++/*
++ * cpuid_fault_enabled() also looks at HWCR.CPUID_USER_DIS, which PVM does not
++ * offer (pvm_set_cpu_caps()) and does not follow in the hardware. Only the MSR
++ * that pvm_update_guest_cpuid_faulting() handles may decide here: else a guest
++ * that sets and clears the HWCR bit leaves CPUID faulting on for the host.
++ */
++static bool pvm_guest_cpuid_faulting(struct kvm_vcpu *vcpu)
++{
++	return vcpu->arch.msr_misc_features_enables &
++	       MSR_MISC_FEATURES_ENABLES_CPUID_FAULT;
++}
++
+ static void reset_cpuid_intercept(struct kvm_vcpu *vcpu)
+ {
+ 	if (test_thread_flag(TIF_NOCPUID))
+ 		return;
+ 
+-	if (enable_cpuid_intercept || cpuid_fault_enabled(vcpu))
++	if (enable_cpuid_intercept || pvm_guest_cpuid_faulting(vcpu))
+ 		__set_cpuid_faulting(false);
+ }
+ 
+@@ -202,13 +214,13 @@ static void set_cpuid_intercept(struct kvm_vcpu *vcpu)
+ 	if (test_thread_flag(TIF_NOCPUID))
+ 		return;
+ 
+-	if (enable_cpuid_intercept || cpuid_fault_enabled(vcpu))
++	if (enable_cpuid_intercept || pvm_guest_cpuid_faulting(vcpu))
+ 		__set_cpuid_faulting(true);
+ }
+ 
+ static int pvm_update_guest_cpuid_faulting(struct kvm_vcpu *vcpu, struct msr_data *info)
+ {
+-	bool guest_enabled = cpuid_fault_enabled(vcpu);
++	bool guest_enabled = pvm_guest_cpuid_faulting(vcpu);
+ 	bool set_enabled = info->data & MSR_MISC_FEATURES_ENABLES_CPUID_FAULT;
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 	int ret;
+@@ -3005,6 +3017,9 @@ static __init void pvm_set_cpu_caps(void)
+ 	/* PVM hypervisor hasn't implemented LAM so far */
+ 	kvm_cpu_cap_clear(X86_FEATURE_LAM);
+ 
++	/* The hardware does not follow HWCR.CPUID_USER_DIS of the guest. */
++	kvm_cpu_cap_clear(X86_FEATURE_GP_ON_USER_CPUID);
++
+ 	/* Don't expose MSR_IA32_DEBUGCTLMSR related features. */
+ 	kvm_cpu_cap_clear(X86_FEATURE_BUS_LOCK_DETECT);
+ 
