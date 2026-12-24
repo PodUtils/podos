@@ -76,10 +76,10 @@ index 027f9d1..7792653 100644
  	err = os_set_exec_close(fd);
  	if (err < 0) {
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 84b010c..5da5b63 100644
+index 506c3da..533f4b9 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -427,6 +427,11 @@ static int __init init_stub_exe_fd(void)
+@@ -430,6 +430,11 @@ static int __init init_stub_exe_fd(void)
  	stub_exe_fd = memfd_create("uml-userspace",
  				   MFD_EXEC | MFD_CLOEXEC | MFD_ALLOW_SEALING);
  

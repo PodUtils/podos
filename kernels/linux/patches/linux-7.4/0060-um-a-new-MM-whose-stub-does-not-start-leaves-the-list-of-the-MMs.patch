@@ -30,10 +30,10 @@ index 0c1059b..338a9cc 100644
   out:
  	return ret;
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index ca39857..1642e12 100644
+index ee138d6..cf9aee9 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -838,6 +838,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -841,6 +841,7 @@ int start_userspace(struct mm_id *mm_id)
  		err = -errno;
  		printk(UM_KERN_ERR "%s : socketpair failed, errno = %d\n",
  		       __func__, errno);
@@ -41,7 +41,7 @@ index ca39857..1642e12 100644
  		return err;
  	}
  
-@@ -888,6 +889,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -891,6 +892,7 @@ int start_userspace(struct mm_id *mm_id)
  		err = -errno;
  		printk(UM_KERN_ERR "%s : clone failed, errno = %d\n",
  		       __func__, errno);
@@ -49,7 +49,7 @@ index ca39857..1642e12 100644
  		goto out_close;
  	}
  
-@@ -943,6 +945,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -946,6 +948,7 @@ int start_userspace(struct mm_id *mm_id)
  	return 0;
  
  out_kill:

@@ -188,7 +188,7 @@ index b653421..0aae07d 100644
  void initial_jmpbuf_unlock(void);
  void kill_off_stubs(void);
 diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
-index a923af8..e4968bb 100644
+index c4a3866..ae4201e 100644
 --- a/arch/um/include/shared/skas/stub-data.h
 +++ b/arch/um/include/shared/skas/stub-data.h
 @@ -24,14 +24,20 @@
@@ -217,7 +217,7 @@ index a923af8..e4968bb 100644
  #define FUTEX_IN_CHILD 0
  #define FUTEX_IN_KERN 1
  
-@@ -60,6 +66,7 @@ enum stub_syscall_type {
+@@ -66,6 +72,7 @@ enum stub_syscall_type {
  	STUB_SYSCALL_UNSET = 0,
  	STUB_SYSCALL_MMAP,
  	STUB_SYSCALL_MUNMAP,
@@ -225,7 +225,7 @@ index a923af8..e4968bb 100644
  };
  
  struct stub_syscall {
-@@ -99,6 +106,13 @@ struct stub_data {
+@@ -105,6 +112,13 @@ struct stub_data {
  	unsigned int kern_sleeping;
  	/* STUB_KICK_SIGNAL is on its way: not a second one */
  	unsigned int kicked;
@@ -577,7 +577,7 @@ index d3e3efe..16c2edb 100644
  		while (num_fds)
  			stub_syscall2(__NR_close, fd_map[--num_fds], 0);
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 50517dd..bf69030 100644
+index 3719715..57994e8 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
 @@ -1,6 +1,7 @@
@@ -588,7 +588,7 @@ index 50517dd..bf69030 100644
  #include <asm/unistd.h>
  #include <sysdep/stub.h>
  #include <stub-data.h>
-@@ -105,7 +106,9 @@ static unsigned long host_vdso_clock_gettime(void)
+@@ -206,7 +207,9 @@ static unsigned long host_vdso_clock_gettime(unsigned long min)
   *    stub, so no call can map over or remove the stub pages;
   *  - arch_prctl() with ARCH_SET_FS or ARCH_SET_GS (set_thread_area() on
   *    i386) (stub_seccomp_restore_state());
@@ -599,7 +599,7 @@ index 50517dd..bf69030 100644
   * Each other call from the stub code page, and each call of another ABI
   * from it, kills the process. The kernel then sees a dead stub, and the
   * guest process gets SIGSEGV.
-@@ -125,6 +128,9 @@ enum {
+@@ -226,6 +229,9 @@ enum {
  	SSF_ARCH, SSF_ARCH_OK,
  	SSF_NR, SSF_SIGRETURN, SSF_FUTEX, SSF_MMAP, SSF_MUNMAP, SSF_TLS,
  	SSF_RECVMSG, SSF_CLOSE,
@@ -609,7 +609,7 @@ index 50517dd..bf69030 100644
  	SSF_FUTEX_OP, SSF_FUTEX_WAIT, SSF_FUTEX_WAKE,
  #ifndef __i386__
  	SSF_TLS_CODE, SSF_TLS_FS, SSF_TLS_GS,
-@@ -213,7 +219,24 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
+@@ -314,7 +320,24 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start)
  		[SSF_RECVMSG] = SSF_JEQ(SSF_RECVMSG, __NR_recvmsg,
  					SSF_RECV_FD, SSF_CLOSE),
  		[SSF_CLOSE] = SSF_JEQ(SSF_CLOSE, __NR_close,
@@ -979,7 +979,7 @@ index 6d668bd..0a75397 100644
  		mm_idp->syscall_data_len = 0;
  	}
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 37e5b36..7567a81 100644
+index c9acc0e..6d6bea2 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
 @@ -294,6 +294,9 @@ out_kill:
@@ -992,7 +992,7 @@ index 37e5b36..7567a81 100644
  	return -ESRCH;
  }
  
-@@ -715,7 +718,7 @@ static void pair_pin_stub(struct mm_id *mm_id)
+@@ -718,7 +721,7 @@ static void pair_pin_stub(struct mm_id *mm_id)
  	if (!pair_on() || mm_id->pair_cpu == cpu + 1)
  		return;
  	mm_id->pair_cpu = cpu + 1;
@@ -1001,7 +1001,7 @@ index 37e5b36..7567a81 100644
  }
  
  static int __init uml_spin_setup(char *line, int *add)
-@@ -904,13 +907,13 @@ int start_userspace(struct mm_id *mm_id)
+@@ -907,13 +910,13 @@ int start_userspace(struct mm_id *mm_id)
  		goto out_close;
  	}
  
@@ -1018,7 +1018,7 @@ index 37e5b36..7567a81 100644
  			goto out_close;
  		}
  	} else {
-@@ -974,6 +977,66 @@ out_close:
+@@ -977,6 +980,66 @@ out_close:
  	return err;
  }
  
@@ -1085,7 +1085,7 @@ index 37e5b36..7567a81 100644
  /*
   * A stub from the pool: clear what the previous process left in the siginfo
   * and in the mcontext fields that set_stub_state() does not write
-@@ -1001,24 +1064,6 @@ static void stub_clear_reused(struct stub_data *d)
+@@ -1004,24 +1067,6 @@ static void stub_clear_reused(struct stub_data *d)
   */
  __thread int userspace_wait;
  
@@ -1110,7 +1110,7 @@ index 37e5b36..7567a81 100644
  /*
   * The host refused a mapping of the last batch of stub calls (ENOMEM: the
   * host limit vm.max_map_count, or host memory). Drop the rest of the
-@@ -1041,6 +1086,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
+@@ -1044,6 +1089,57 @@ static void evict_host_mappings(struct mm_id *mm_id)
  	unmap(mm_id, 0, task_size);
  }
  
@@ -1168,7 +1168,7 @@ index 37e5b36..7567a81 100644
  void userspace(struct uml_pt_regs *regs)
  {
  	int err, status, op;
-@@ -1052,14 +1148,19 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1055,14 +1151,19 @@ void userspace(struct uml_pt_regs *regs)
  	interrupt_end();
  
  	while (1) {
@@ -1192,7 +1192,7 @@ index 37e5b36..7567a81 100644
  
  		/*
  		 * When we are in time-travel mode, userspace can theoretically
-@@ -1095,9 +1196,11 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1098,9 +1199,11 @@ void userspace(struct uml_pt_regs *regs)
  			/*
  			 * From here on an interrupt stops the guest code
  			 * (um_alarm_stub()). One that came before has only left
@@ -1205,7 +1205,7 @@ index 37e5b36..7567a81 100644
  				um_tlb_stub_exit(mm_id);
  				exit_turnstile(mm_id);
  				interrupt_end();
-@@ -1155,6 +1258,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1158,6 +1261,9 @@ void userspace(struct uml_pt_regs *regs)
  			if (proc_data->err == -ENOMEM) {
  				proc_data->err = 0;
  				evict_host_mappings(mm_id);

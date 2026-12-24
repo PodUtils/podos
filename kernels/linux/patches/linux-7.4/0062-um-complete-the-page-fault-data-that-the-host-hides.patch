@@ -78,10 +78,10 @@ index 0b0fdc5..281181f 100644
  
  	/* enable signals if sig isn't IRQ signal */
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 03ef0a5..84b010c 100644
+index 31278a3..506c3da 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -1175,6 +1175,9 @@ void userspace(struct uml_pt_regs *regs)
+@@ -1178,6 +1178,9 @@ void userspace(struct uml_pt_regs *regs)
  				mcontext_t *mcontext = (void *)&proc_data->sigstack[proc_data->mctx_offset];
  
  				GET_FAULTINFO_FROM_MC(regs->faultinfo, mcontext);
