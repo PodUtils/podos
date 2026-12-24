@@ -8594,7 +8594,9 @@ kernels/linux/build.sh uml-inproc boot
 ## Correction
 
 2026-12-25, Linux 7.4. `spawn-burst` (5 guest CPUs, 12 GB) ended the released
-kernel after about 2 minutes on a leased machine. The boot check passes (run 51637018433).
+kernel after about 2 minutes on a leased machine. The new one lived for
+50 minutes on the same machine and lost no program in 51 rounds. The boot check
+passes, and the VM image with it (run 51655717460).
 Open: hours of load on a real machine.
 
 # T-121: uml-inproc warns at the boot with more guest CPUs than host CPUs
@@ -9197,7 +9199,7 @@ kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the k
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9224,6 +9226,26 @@ work directory only.
 ```sh
 UML_POWEROFFS=500 kernels/linux/build.sh uml-smp boot   # each power-off ends
 ```
+
+## Done
+
+2026-12-24, branch `wip/perf`, patch `linux-7.4/0120` (`uml-smp`,
+`uml-smp-bbr3`). The cause, from a boot that did not end (1 of 300 power-offs on
+a host with 4 busy CPUs; `boot/umlstack.py` and `gdb`):
+
+* `machine_power_off()` on CPU 0 killed the stub of each process while CPU 1 ran
+  init. Init got a SIGSEGV, and CPU 1 panicked ("Attempted to kill init!").
+* The panic stopped CPU 0 in `os_exit()`, in a write to stderr with the lock of
+  that stream held. CPU 1 then waited for the lock in `fflush(NULL)`.
+* When CPU 0 does not hold the lock, UML ends with SIGABRT and not with 0.
+
+`0120`: the CPU that exits stops the others first and waits for them. The check
+`exit_boots` (`boot/slowerr.py`) makes the case certain: init makes system calls
+on the other CPU, and nobody reads stderr for 3 s. The kernel of run 51596361011
+ends 0 of 6 such boots with 0, the new one 12 of 12, and 4 of 4 with `ncpus=4`.
+Then 3000 of 3000 power-offs of a busy guest ended (8 at once). The check of
+T-113 now prints the console, the threads and their stacks for a boot that does
+not end.
 
 # T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
 
@@ -9450,7 +9472,8 @@ vm/state/check.sh KERNEL PASST IMAGE VM-STATE WORKDIR   # the save after one wit
 
 ## Done
 
-2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it.
+2026-12-25. Patch `inproc/0125`. `grow.sh` is red on the kernel without it and
+green with it, and `vm/state/check.sh` passes (run 51655717460).
 
 # T-190: The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need
 
@@ -9630,6 +9653,46 @@ kernels/linux/build.sh uml boot   # segbase: as on a native kernel
 
 2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
 `pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
+
+# T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
+
+**Source:** the work on T-161, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A panic on one CPU of `uml-inproc` stops the other CPUs with an IPI, wherever they
+are, and does not wait for them. A stopped CPU can hold the lock of a stream of the
+C library. `uml_abort()` then calls `fflush(NULL)`, which waits for that lock for
+ever, and only SIGKILL ends the kernel.
+
+## Premise
+
+Read in the code of the 7.4 port, not run: `smp_send_stop()` of
+`arch/um/kernel/smp.c` only sends, `uml_abort()` of `arch/um/os-Linux/util.c` has
+`fflush(NULL)`, and `os_exit()` turns interrupts on, so the IPI reaches a CPU in its
+write to stderr. `uml-smp` had the same three, and stood still by them (T-161). Its
+trigger is not here: `uml-inproc` has no stubs that the CPU that exits can kill
+under a running init. Another panic at that time is enough.
+
+## Approach
+
+1. Take these parts of `linux-7.4/0120`: `smp_send_stop()` waits until the other
+   CPUs stand, the exit keeps interrupts off, and `uml_abort()` does not wait for a
+   lock. Look if a CPU that stands can hold a lock that `um_go_home()` or an exit
+   call wants.
+2. Run `boot/slowerr.py` in `check-inproc.sh`, with a guest that panics (sysrq `c`)
+   on one CPU while another one powers off.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
+```
 
 # T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
 

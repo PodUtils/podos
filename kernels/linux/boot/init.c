@@ -19,7 +19,7 @@
 // guest code on the other CPU: tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO
 // only for the clock: hostvdso.c) or "sigbus" (its fault address: sigbus.c) or "nxjump", "pgtables
 // N" or "badexec MS" (nxjump.c) or "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6"
-// (feat.c), "nat" (nat.c), "segbase" (segbase.c), "vecnet IF PEER" (vecnet.c), "sigload DEV"
+// (feat.c), "nat" (nat.c), "oddflags S" (oddflags.c), "segbase" (segbase.c), "vecnet IF PEER" (vecnet.c), "sigload DEV"
 // (writes until the host sends a signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or
 // "forkburst N MS" (cover.c) or "noarg PREFIX" (no word of the argv or the environment of init
 // starts with PREFIX) or "reboot DIR" (the first boot starts 12 processes, ends them, and reboots;
@@ -75,6 +75,7 @@ int refill_check(int secs);
 int refill_upper_check(const char *part, int secs);
 int inproc_check(const char *line);
 int textpatch_check(const char *line);
+int oddflags_check(int secs);
 int freerep_check(long mib, const char *dir, int secs);
 int fusemap_check(void);
 int thpsplit_check(void);
@@ -422,6 +423,8 @@ static int list_check(const char *path)
 			ok = !inproc_check(line);	// inproc.c
 		else if (!strncmp(line, "textpatch", 9))
 			ok = !textpatch_check(line);
+		else if (sscanf(line, "oddflags %d", &ms) == 1)
+			ok = !oddflags_check(ms);
 		else if (sscanf(line, "noarg %255s", a) == 1)
 			ok = !noarg_check(a);
 		else if (sscanf(line, "reboot %255s", a) == 1)

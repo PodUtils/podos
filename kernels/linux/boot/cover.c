@@ -8,7 +8,7 @@
 //   address and then a growth, an MADV_DONTNEED and a munmap() of part of
 //   a huge page. After each step each page must hold its expected words,
 //   a write to a read-only page must give SIGSEGV, and a forked child must
-//   read the same contents.
+//   read the same contents. Then the same with folios of 64 KiB (folios.c).
 //
 //   "swapthp DEV MIB LIMIT": swap and zswap with THP. The check writes a
 //   swap header to the block device DEV and turns swap on. A child in a
@@ -251,7 +251,7 @@ static int thpsplit(void *arg)
 
 int thpsplit_check(void)
 {
-	return in_child("thpsplit", thpsplit, NULL, 60);
+	return in_child("thpsplit", thpsplit, NULL, 60) | in_child("folios", folio_check, NULL, 60);
 }
 
 // One line of a file of "NAME VALUE" lines (/proc/vmstat, memory.stat).
