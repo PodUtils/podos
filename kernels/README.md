@@ -7,7 +7,7 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/0001` (PVM of `kholia/linux` `pvm-730`, merged by podos) and `linux/patches/linux-7.4/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/0001` (PVM of `kholia/linux` `pvm-730`, merged by podos), `0030` and `0031`, and `linux/patches/linux-7.4/0007` and `0044` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
 | `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044` | `Image` | QEMU `virt` under TCG |
 | `tcg-riscv64` | Linux 7.4 plus `0044` and `0090` | `Image` | QEMU `virt` under TCG |
 | `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006` and `0044` | `vmlinux` | QEMU `virt` under TCG |

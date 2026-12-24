@@ -239,13 +239,93 @@ static int bpf_run_check(void)
 	return 0;
 }
 
+// 1 when a JITed program does not reach the per-CPU memory of its own CPU:
+// it writes 0x5a00 + the CPU number to a per-CPU array, and user space reads
+// the array. The JIT makes the address from the per-CPU offset of the kernel,
+// which it cut to 32 bits in a PIE kernel (pvm-guest, T-116).
+static int bpf_percpu_check(void)
+{
+	static uint64_t val[4096];
+	struct bpf_insn prog[] = {
+		{.code = BPF_ST | BPF_MEM | BPF_W, .dst_reg = BPF_REG_10, .off = -4, .imm = 0},
+		{.code = BPF_ALU64 | BPF_MOV | BPF_X, .dst_reg = BPF_REG_2, .src_reg = BPF_REG_10},
+		{.code = BPF_ALU64 | BPF_ADD | BPF_K, .dst_reg = BPF_REG_2, .imm = -4},
+		{.code = BPF_LD | BPF_DW | BPF_IMM, .dst_reg = BPF_REG_1, .src_reg = BPF_PSEUDO_MAP_FD},
+		{0},
+		{.code = BPF_JMP | BPF_CALL, .imm = BPF_FUNC_map_lookup_elem},
+		{.code = BPF_JMP | BPF_JNE | BPF_K, .dst_reg = BPF_REG_0, .off = 2, .imm = 0},
+		{.code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = BPF_REG_0, .imm = 1},
+		{.code = BPF_JMP | BPF_EXIT},
+		{.code = BPF_ALU64 | BPF_MOV | BPF_X, .dst_reg = BPF_REG_6, .src_reg = BPF_REG_0},
+		{.code = BPF_JMP | BPF_CALL, .imm = BPF_FUNC_get_smp_processor_id},
+		{.code = BPF_ALU64 | BPF_ADD | BPF_K, .dst_reg = BPF_REG_0, .imm = 0x5a00},
+		{.code = BPF_STX | BPF_MEM | BPF_DW, .dst_reg = BPF_REG_6, .src_reg = BPF_REG_0},
+		{.code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = BPF_REG_0, .imm = 42},
+		{.code = BPF_JMP | BPF_EXIT},
+	};
+	static char vlog[4096];
+	unsigned long mask, one;
+	char data[64] = {0};
+	union bpf_attr a;
+	unsigned int cpu, zero = 0;
+	int map, fd, r, bad = 0;
+
+	// Stay on one CPU, the last one that is allowed.
+	if (syscall(SYS_sched_getaffinity, 0, sizeof(mask), &mask) <= 0)
+		return 1;
+	for (cpu = 63; cpu > 0 && !(mask >> cpu & 1); cpu--)
+		;
+	one = 1UL << cpu;
+	syscall(SYS_sched_setaffinity, 0, sizeof(one), &one);
+	memset(&a, 0, sizeof(a));
+	a.map_type = BPF_MAP_TYPE_PERCPU_ARRAY;
+	a.key_size = 4;
+	a.value_size = 8;
+	a.max_entries = 1;
+	map = syscall(SYS_bpf, BPF_MAP_CREATE, &a, sizeof(a));
+	prog[3].imm = map;
+	memset(&a, 0, sizeof(a));
+	a.prog_type = BPF_PROG_TYPE_SOCKET_FILTER;
+	a.insns = (uintptr_t)prog;
+	a.insn_cnt = sizeof(prog) / sizeof(prog[0]);
+	a.license = (uintptr_t)"GPL";
+	a.log_buf = (uintptr_t)vlog;
+	a.log_size = sizeof(vlog);
+	a.log_level = 1;
+	fd = map < 0 ? -1 : syscall(SYS_bpf, BPF_PROG_LOAD, &a, sizeof(a));
+	if (fd < 0) {
+		printf("podos-boot: bpf: per-CPU load: %s: %s\n", strerror(errno), vlog);
+		return 1;
+	}
+	memset(&a, 0, sizeof(a));
+	a.test.prog_fd = fd;
+	a.test.data_in = (uintptr_t)data;
+	a.test.data_size_in = sizeof(data);
+	r = syscall(SYS_bpf, BPF_PROG_TEST_RUN, &a, sizeof(a));
+	if (r != 0 || a.test.retval != 42)
+		bad = 1;
+	memset(&a, 0, sizeof(a));
+	a.map_fd = map;
+	a.key = (uintptr_t)&zero;
+	a.value = (uintptr_t)val;
+	if (syscall(SYS_bpf, BPF_MAP_LOOKUP_ELEM, &a, sizeof(a)) != 0 || val[cpu] != 0x5a00 + cpu)
+		bad = 1;
+	if (bad)
+		printf("podos-boot: bpf: per-CPU array on CPU %u: run %d, value %#llx\n", cpu, r,
+		       (unsigned long long)val[cpu]);
+	close(fd);
+	close(map);
+	syscall(SYS_sched_setaffinity, 0, sizeof(mask), &mask);
+	return bad;
+}
+
 int features_check(void)
 {
 	static const char *path[] = {
 		"/dev/loop-control", "/proc/sys/fs/binfmt_misc/register", "/sys/fs/cgroup/cgroup.controllers",
 		"/proc/self/timens_offsets", NULL,
 	};
-	int bad = uffd_check() | xt6_check() | bpf_run_check(), i, fd;
+	int bad = uffd_check() | xt6_check() | bpf_run_check() | bpf_percpu_check(), i, fd;
 	struct timespec ts;
 
 	mkdir("/dev", 0755);
@@ -272,6 +352,6 @@ int features_check(void)
 		bad = 1;
 	}
 	if (!bad)
-		printf("podos-boot: features: userfaultfd, a BPF program with a helper, inotify, kcmp, loop, binfmt_misc, timers of 1 ns\n");
+		printf("podos-boot: features: userfaultfd, BPF programs with a helper and a per-CPU array, inotify, kcmp, loop, binfmt_misc, timers of 1 ns\n");
 	return bad;
 }
