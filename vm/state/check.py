@@ -10,16 +10,158 @@ the same time must be refused. Exit codes: 0 pass, 1 fail, 64 usage.
 """
 import fcntl
 import hashlib
+import io
 import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
 MIB = 1 << 20
+
+# A program that looks like the kernel of a guest: a map of changed parts in its
+# memory (ubd.dirty=). It takes commands: "mark N", "again" (another start: a new
+# nonce), and "wait FIFO" (a process that cannot be stopped, as one that waits for
+# the disk: Linux does not stop the parent of a vfork()).
+GUEST = """
+import os, sys
+file, size, parts = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+starts = 0
+def start():
+    global starts, memory
+    starts += 1
+    memory = os.memfd_create("memory")  # that of the start before stays as it is
+    nonce = f"{starts:016x}"
+    os.pwrite(memory, nonce.encode() + bytes(parts), 0)
+    with open(file + ".new", "w") as f:
+        f.write(f"podos-ubd-dirty 1 {os.getpid()} {memory} 0 {parts} 20 {size} {nonce}\\n")
+    os.rename(file + ".new", file)
+start()
+print("ok", flush=True)
+for line in sys.stdin:
+    word, _, arg = line.strip().partition(" ")
+    if word == "mark":
+        os.pwrite(memory, b"\\1", 16 + int(arg))
+    elif word == "again":
+        start()
+    elif word == "wait":
+        act = [(os.POSIX_SPAWN_OPEN, 9, arg, os.O_RDONLY, 0)]
+        if os.fork() == 0:
+            os.posix_spawn("/bin/true", ["true"], {}, file_actions=act)
+            os._exit(0)
+    print("ok", flush=True)
+"""
+
+
+def live(d, tool, image, run, digest):
+    """The saves of a guest that runs, with a program that plays its kernel."""
+    disk, st, out, dirty, kernel, fifo = (f"{d}/{n}" for n in ("disk", "live", "out", "dirty", "kernel", "fifo"))
+    shutil.copyfile(image, disk)
+    run("init", image, st, "test-image")
+    shutil.copy(os.path.realpath(sys.executable), kernel)
+    size = os.path.getsize(disk)
+    env = {**os.environ, "PYTHONHOME": sys.base_prefix}
+    p = subprocess.Popen([kernel, "-c", GUEST, dirty, str(size), str(size // MIB)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+    words = ["save", disk, st, "--map", dirty, "--program", kernel]
+
+    def tell(line):
+        p.stdin.write(line + "\n")
+        p.stdin.flush()
+        assert p.stdout.readline() == "ok\n"
+
+    def write(part, mark=True):
+        with open(disk, "r+b") as f:
+            f.seek(part * MIB)
+            f.write(os.urandom(4096))
+        if mark:
+            tell(f"mark {part}")
+
+    def right(what):
+        shutil.copyfile(image, out)
+        run("restore", st, out)
+        assert digest(out) == digest(disk), what
+
+    try:
+        assert p.stdout.readline() == "ok\n"
+        assert "read all" in run(*words)
+        write(3)
+        assert "by the map" in run(*words)
+        right("a save by the map")
+
+        # Another start between two saves: the marks before it say nothing.
+        write(5, mark=False)
+        tell("again")
+        assert "read all" in run(*words)
+        right("a save after another start")
+
+        # Another start in the middle of a save. The new guest writes a part that the
+        # save has read, and then one that it has not: the state must have none, the
+        # first or both of them, and never the second one alone.
+        with open(disk, "r+b") as f:
+            f.write(os.urandom(size))
+        tell("again")
+        t = time.monotonic()
+        run(*words)
+        took = time.monotonic() - t
+        for k in range(30):
+            tell("again")
+            can = [digest(disk)]
+            with open(disk, "rb") as f:
+                f.seek(size - 2 * MIB)
+                last = f.read(4096)
+            q = subprocess.Popen([tool, *words], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(took * (k + 1) / 31)
+            tell("again")
+            write(1)
+            write(size // MIB - 2)
+            can.append(digest(disk))
+            with open(disk, "rb") as f:  # the disk with the first of them only
+                h = hashlib.file_digest(io.BytesIO(f.read(size - 2 * MIB) + last + f.read()[len(last):]), "sha256")
+            can.append(h.hexdigest())
+            said = q.communicate()[0]
+            shutil.copyfile(image, out)
+            run("restore", st, out)
+            assert q.returncode or digest(out) in can, f"start {k} in the middle of a save: the state is of two moments: {said}"
+        run(*words)
+        right("the save after another start in the middle of one")
+
+        # A process that waits for the disk: the limit holds, and nothing is lost.
+        os.mkfifo(fifo)
+        write(7)
+        tell(f"wait {fifo}")
+        time.sleep(0.3)
+        t = time.monotonic()
+        assert "did not stop in time" in run(*words, "--still", "200", want=3)
+        assert time.monotonic() - t < 2, "a save with --still 200 took too long"
+        os.close(os.open(fifo, os.O_WRONLY))
+        time.sleep(0.3)
+        assert "by the map" in run(*words, "--still", "5000")
+        right("the save after one that was refused")
+
+        # A file that somebody else wrote: it names a file of another process, where
+        # marks would be written, or it is a link.
+        line = open(dirty).read().split()
+        victim = f"{d}/victim"
+        with open(victim, "wb") as f:
+            f.write(line[8].encode() + b"\1" * (size // MIB))
+        before = digest(victim)
+        with open(victim, "r+b") as f:
+            forged = f"{d}/forged"
+            with open(forged, "w") as g:
+                g.write(" ".join([*line[:2], str(os.getpid()), str(f.fileno()), *line[4:]]) + "\n")
+            assert "no guest runs" in run("save", disk, st, "--map", forged, "--program", kernel, want=1)
+        assert digest(victim) == before, "vm-state wrote to a file that a forged map named"
+        os.symlink(dirty, f"{d}/link")
+        assert "it is no file" in run("save", disk, st, "--map", f"{d}/link", "--program", kernel, want=1)
+    finally:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+    assert "no guest runs" in run(*words, want=1)
+    print("vm-state check: a guest that runs: the map, another start, another start in the middle of a save, --still with a process that does not stop, a forged map")
 
 
 def main():
@@ -104,6 +246,7 @@ def main():
             r = restored()
             assert r in (old, new), f"kill {k}: the state is neither the old nor the new one"
             both[r == new] += 1
+            t *= 0.9 if r == new else 1.1  # half of the kills early, also on a busy host
             run("save", disk, st)
             assert restored() == new, f"kill {k}: the next save is wrong"
         assert min(both) > 5, f"the kills came too early or too late: {both}"
@@ -131,6 +274,8 @@ def main():
             assert "another vm-state" in run("verify", st, want=1)
         run("verify", st)
         print("vm-state check: damage, another image and a second program are refused")
+
+        live(d, tool, image, run, digest)
 
         # A full disk of the host: the save fails, the old state holds.
         small = f"{d}/small"

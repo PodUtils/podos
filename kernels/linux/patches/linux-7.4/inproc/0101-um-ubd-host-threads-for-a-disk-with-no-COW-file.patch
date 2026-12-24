@@ -7,11 +7,11 @@ goes back to the CPU that made it. An fdatasync() of the host delays no
 other request. With no room on the host a write waits and tries again: an
 I/O error would end the journal of the guest. A discard covers up to 1 GiB.
 ---
- arch/um/drivers/ubd_kern.c | 228 ++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 223 insertions(+), 5 deletions(-)
+ arch/um/drivers/ubd_kern.c | 223 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 220 insertions(+), 3 deletions(-)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357e528f214 100644
+index 85f48c1bc5d6fa52b2ebd927f0bcd13c9b1f44b4..362e12035501ba0affeb1a1d4e545c5336a5add4 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
 @@ -42,6 +42,16 @@
@@ -31,7 +31,7 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  #include <os.h>
  #include "cow.h"
  
-@@ -64,6 +74,11 @@ struct io_thread_req {
+@@ -70,6 +80,11 @@ struct io_thread_req {
  	int sectorsize;
  	int error;
  
@@ -43,29 +43,17 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  	int desc_cnt;
  	/* io_desc has to be the last element of the struct */
  	struct io_desc io_desc[];
-@@ -845,8 +860,9 @@ static int ubd_add(int n, char **error_out)
- 	if (ubd_dev->cow.file)
- 		lim.max_hw_sectors = 8 * sizeof(long);
- 	if (!ubd_dev->no_trim) {
--		lim.max_hw_discard_sectors = UBD_MAX_REQUEST;
--		lim.max_write_zeroes_sectors = UBD_MAX_REQUEST;
-+		/* one fallocate() whatever the length; with a COW file, the bitmap has room for a small one only */
-+		lim.max_hw_discard_sectors = ubd_dev->cow.file ? UBD_MAX_REQUEST : SZ_1G >> SECTOR_SHIFT;
-+		lim.max_write_zeroes_sectors = lim.max_hw_discard_sectors;
- 	}
- 
- 	err = ubd_file_size(ubd_dev, &ubd_dev->size);
-@@ -1114,6 +1130,9 @@ static int __init ubd_driver_init(void)
+@@ -1236,6 +1251,9 @@ static int __init ubd_driver_init(void)
  		/* Letting ubd=sync be like using ubd#s= instead of ubd#= is
  		 * enough. So use anyway the io thread. */
  	}
 +#ifdef CONFIG_UML_INPROC
 +	ubd_start_workers();
 +#endif
- 	err = start_io_thread(&io_td, &thread_fd);
+ 	err = start_io_thread(&io_td, &thread_fd, pipe_sndbuf);
  	if (err < 0) {
  		printk(KERN_ERR
-@@ -1257,6 +1276,143 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+@@ -1414,6 +1432,143 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
  	return io_req;
  }
  
@@ -209,7 +197,7 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  static int ubd_submit_request(struct ubd *dev, struct request *req)
  {
  	int segs = 0;
-@@ -1280,6 +1436,10 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+@@ -1437,6 +1592,10 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
  	if (segs)
  		ubd_map_req(dev, io_req, req);
  
@@ -220,7 +208,7 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  	ret = os_write_file(thread_fd, &io_req, sizeof(io_req));
  	if (ret != sizeof(io_req)) {
  		if (ret != -EAGAIN)
-@@ -1298,6 +1458,12 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1457,6 +1616,12 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
  
  	blk_mq_start_request(req);
  
@@ -233,7 +221,7 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  	spin_lock_irq(&ubd_dev->lock);
  
  	switch (req_op(req)) {
-@@ -1409,6 +1575,58 @@ static int update_bitmap(struct io_thread_req *req, struct io_desc *segment)
+@@ -1568,6 +1733,58 @@ static int update_bitmap(struct io_thread_req *req, struct io_desc *segment)
  	return map_error(0);
  }
  
@@ -292,9 +280,9 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  static void do_io(struct io_thread_req *req, struct io_desc *desc)
  {
  	char *buf = NULL;
-@@ -1454,8 +1672,8 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
- 			if (n < len) memset(&buf[n], 0, len - n);
+@@ -1625,8 +1842,8 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  			break;
+ 		}
  		case REQ_OP_WRITE:
 -			n = os_pwrite_file(req->fds[bit], buf, len, off);
 -			if(n != len){
@@ -303,7 +291,7 @@ index e2cc1f1af5906045df8d0e541b0727dfdabb3c71..75b29e9ac44fc0e1cc3d213724617357
  				req->error = map_error(-n);
  				return;
  			}
-@@ -1468,7 +1686,7 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1639,7 +1856,7 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  			}
  			break;
  		case REQ_OP_WRITE_ZEROES:

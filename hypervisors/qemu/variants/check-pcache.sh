@@ -10,8 +10,8 @@
 # with an empty cache, with the warm cache, and with QEMU_PCACHE_VERIFY=1
 # (translate again and compare). Each run must give the same output, the
 # cache must hold files after the first run with it, and the verify mode must
-# find no block that differs and more than 90% in the warm cache. A run with a gdbstub must not use the blocks of
-# the other runs.
+# find no block that differs and more than 90% in the warm cache. A run
+# with a gdbstub must not use the blocks of the other runs. Then pcache-tcg.sh runs the TCG tests of upstream.
 # Exit codes: 0 pass, 1 a check failed, 64 usage.
 set -eu
 [ "$#" -eq 3 ] || { echo "usage: check-pcache.sh DIST RELEASE ARCH" >&2; exit 64; }
@@ -88,4 +88,5 @@ EOF
 }
 smoke "$work/bin/qemu-x86_64" "$work/bin/qemu-img"
 smoke "$work/bin/qemu-aarch64" "$work/guest/bin/qemu-img"
+bash "$(dirname "$0")/pcache-tcg.sh" "$dist" "$release" "$arch" || die "the TCG tests of upstream fail with the cache"
 echo "check: qemu-pcache $release linux-$arch: the cache passes"

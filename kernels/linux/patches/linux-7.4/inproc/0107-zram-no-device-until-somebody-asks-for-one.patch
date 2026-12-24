@@ -6,10 +6,10 @@ The driver is built in. A machine shows no zram0 that nobody has made.
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
-index 30f11e36d19c784e8ee0ac5266a1f7cfaddef237..e019a53150c2709fd54cca656c33f77032b77f01 100644
+index ab064c84b0922bdd59d42a93253d28981e9d9c91..b65b03ec3dfaa3fc868062312f6cd1e6ad49fbc9 100644
 --- a/drivers/block/zram/zram_drv.c
 +++ b/drivers/block/zram/zram_drv.c
-@@ -47,7 +47,7 @@ static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
+@@ -48,7 +48,7 @@ static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
  #define ZRAM_MAX_ALGO_NAME_SZ	128
  
  /* Module params (documentation at end) */

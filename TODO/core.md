@@ -6903,9 +6903,13 @@ Steps 1 to 3 and 6 are done, and step 7 for `uml-smp`: the release
 files (a save at one host, a restore at a second; the restored disk has 0
 blocks of difference). The same test passes with `uml-inproc`.
 
-Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes
-of Colab, also with `uml-inproc` (`vm-20261218-b1258e1`), and GitHub #64: a
-limit for the time that the machine stands still (`save --still MS`).
+GitHub #64 is done: `save --still MS` limits the time that the machine stands
+still. `vm/state/check.sh` passes with `uml-smp` and `uml` (ptrace mode) of
+Linux 7.4 and with `uml-inproc` of `vm-20261218-b1258e1` (2026-12-24).
+
+Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes of
+Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
+`uml` with the map.
 
 ## Prove
 
@@ -8385,113 +8389,6 @@ old boot check loaded no BPF program that the JIT compiles.
 gh workflow run kernels.yml -f targets=tcg-riscv64 -f unkernel=false -f lkl=false   # podos-boot: features: ... a BPF program
 ```
 
-# T-145: The disk of a UML kernel does not see that its file grew
-
-**Source:** A launcher whose machine filled its disk, 2026-12-24
-**Category:** feature
-**Milestone:** M2
-**Priority:** P2
-**Effort:** M
-**Status:** open
-
-## Problem
-
-The image lets `/` grow at boot (`vm-seed grow`). A machine that runs cannot
-get more room: the guest keeps the size of the disk from its start.
-
-## Premise
-
-`ubd_add()` in `arch/um/drivers/ubd_kern.c` is the only place that reads the size
-of the file (`ubd_file_size()`) and calls `set_capacity()`. `ubd_config()` of the
-management console refuses a disk that is in use. ext4 grows while it is
-mounted (`resize2fs`).
-
-## Approach
-
-1. Let the guest ask for the size again: a write to a file in
-   `/sys/block/ubda/`, or the `config` command of the console with the same file.
-   Only a larger size counts: `set_capacity_and_notify()`.
-2. The map of the changed parts (patch 0049) must get the new size too.
-3. `podos-vm-alive.service` of the image asks each 10 s and calls `vm-seed grow`.
-
-## Prove
-
-```sh
-truncate -s +1G disk    # on the host, with a writer in the guest
-# in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
-```
-
-# T-146: The UML kernels make 13 network interfaces that nobody asked for
-
-**Source:** The command lines of the launchers, 2026-12-24
-**Category:** defect
-**Milestone:** M2
-**Priority:** P3
-**Effort:** S
-**Status:** open
-
-## Problem
-
-A machine starts with `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0`, `gre0`,
-`gretap0`, `erspan0`, `ip_vti0`, `ip6_vti0`, `sit0`, `ip6tnl0` and `ip6gre0`. Each
-new network namespace gets the tunnels again. A usual server has none of
-them, because there these drivers are modules.
-
-## Premise
-
-Measured with `uml-inproc-linux` of `vm-20261218-b1258e1`: with the words
-`fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0`, only `lo`,
-`eth0` and `tailscale0` are there, a new namespace has only `lo`, and
-`ip link add dummy7 type dummy` works.
-
-## Approach
-
-1. Make these values the defaults of the UML targets that build the drivers in
-   (`CONFIG_*` has no option for them: a small patch, or the command line that
-   UML adds to that of the user).
-2. Take the row out of `vm/README.md`.
-
-## Prove
-
-```sh
-# in the guest, with no such word on the command line:
-ip -br link | wc -l     # 3 or less, with no Docker
-```
-
-# T-147: The host can only read on the console that it is short of memory
-
-**Source:** The launchers, 2026-12-24
-**Category:** feature
-**Milestone:** M2
-**Priority:** P3
-**Effort:** S
-**Status:** open
-
-## Problem
-
-When others on the host take its memory, `uml-inproc` gives memory back and
-says `um-memory: the host has been short` on the console. A launcher counts
-these lines to tell the people in the machine. A change of the text breaks it.
-
-## Premise
-
-`/proc/inproc_memory` in the guest has the numbers of the guard. The image can
-write to `rw/` of the seed (`vm/SEED.md`).
-
-## Approach
-
-1. A line in `/proc/inproc_memory` with the state now: `short` or not, and the
-   number of times.
-2. `vm-seed alive` writes it to `rw/memory` when it changes. The seed gets a new
-   version.
-3. The text on the console stays as it is.
-
-## Prove
-
-```sh
-vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
-```
-
 # T-120: uml-inproc: a guest CPU enters the host process of a program that ends
 
 **Source:** GitHub #69; ends of guests on hosted notebooks and leased machines
@@ -8586,73 +8483,6 @@ that do not nest (`um_topology_init()`).
 
 ```sh
 taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
-```
-
-# T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
-
-**Source:** `check-guard.sh`, 2026-12-24 (GitHub #78, limit 4)
-**Category:** defect
-**Milestone:** M2
-**Priority:** P3
-**Effort:** M
-**Status:** open
-
-## Problem
-
-A child writes to memory that a fork left shared, and the host gets short. The
-guard ends one of the programs that forked, by their size. An idle program that
-has forked and is larger goes first.
-
-## Premise
-
-The numbers of each process have the shared memory in them before the child
-writes. So no program shows growth. `um_pick()` leaves out only the programs
-that never forked. In the first form of the test `forkidle` the idle program was
-itself a child without an `exec`, and it was ended.
-
-## Approach
-
-1. Keep for each large forked program the share that the last exact look found
-   (`Pss_Anon`), and move it with the mark.
-2. Choose by the growth of that share.
-
-## Prove
-
-```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle   # with "take idle" as a child without an exec
-```
-
-# T-163: uml-inproc: one limit of the memory guard is not shown yet
-
-**Source:** GitHub #78, limit 6
-**Category:** defect
-**Milestone:** M2
-**Priority:** P3
-**Effort:** S
-**Status:** open
-
-## Problem
-
-The guard reads the shares of some forked programs and reckons the others from
-them. The sum of a crowd can move when a member of the sample ends, although no
-program grew. A program can then be ended without need.
-
-## Premise
-
-Not shown: the test `sample` ended nobody, on the released kernel `ee8373f5` and
-on the kernels with the change of GitHub #78. In some runs on a loaded host the
-guard said `grown` for a moment, so programs waited. The code did not change.
-
-## Approach
-
-1. Run `sample` for an hour with more unequal members.
-2. Only when it fails: keep for each program what its last exact look found, and
-   move the mark by what the change of members makes.
-
-## Prove
-
-```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample
 ```
 
 # T-122: uml-inproc: the host ends a process of the guest with SIGSEGV
@@ -8842,6 +8672,225 @@ first form of the patch (`8763546`).
 
 2026-12-24: `0119`. The full boot check passes.
 
+# T-140: A discard sends the same free area again for each deleted file
+
+**Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+A guest had its root on an ext4 with the mount option `discard`. 42 GB were
+deleted. 40 minutes later a kworker still sent discards, 1.4 TB in all on a
+disk of 53 GB. The I/O pressure was 60 to 75 %, an `fsync()` took 70 to 320 ms,
+and logins timed out. A remount with `nodiscard` did not stop it.
+
+## Premise
+
+Measured in a small guest with the released kernel:
+
+* 2000 deleted files of 16 KiB (32 MB) sent 60 GB. The queue was empty after
+  21 s, and the worst `fsync()` took 581 ms.
+* The count of sectors is right: `strace` on the host saw `fallocate()` calls
+  for the same number of bytes.
+* 599 discards were 285712 `fallocate()` calls.
+
+Three causes:
+
+1. ext4, since commit 68da4c44b994 and also in 7.4: `ext4_try_to_trim_range()`
+   discards from a freed extent to the end of the free area around it.
+2. `inproc/0101`: a discard of up to 1 GiB, but `do_io()` cuts it by a mask
+   that has room for 64 sectors, and reads past it.
+3. `ext4_discard_work()` does not look at the mount option.
+
+## Approach
+
+Patches `0080` to `0082` of `linux-7.4`, and `boot/discard.sh`. `inproc/0101`
+must lose its own limit of a discard in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/discard.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+kernels/linux/boot/check-inproc.sh uml-inproc .work/linux/out/uml-inproc/linux WORKDIR ZIG
+```
+
+## Correction
+
+2026-12-24. Patches `0080` to `0082` pass in the boot check of `uml`, `uml-smp`
+and `uml-smp-bbr3` on Linux 7.4 (run 51517038912). The three fixes also passed
+on `uml-inproc` 7.3.7. Open: `uml-inproc` on 7.4.
+
+# T-141: hostfs lets the guest leave hostfs=DIR, and has no attributes (GitHub #77)
+
+**Source:** GitHub #77
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+`hostfs=DIR` reads as a limit. Root in the guest can leave it, and
+`setfattr -n user.x` on a file of a share fails.
+
+## Premise
+
+Run with the released `uml-inproc` of `vm-20261218-b1258e1`: a mount of a link
+with a full path gave a directory beside `DIR`. A second mount that replaced a
+directory by a link did the same for a path that the first mount knew. The
+guest made, truncated, changed and deleted files of the host there. A `touch`
+of the guest did not reach the host.
+
+## Approach
+
+Patches `0083` to `0085` of `linux-7.4`, and `boot/hostfs.sh`. The host names its
+shares (`hostfs=DIR`, `hostfs.NAME=DIR`, mconsole), and nothing else can be
+mounted. Each call finds its file from the directory of the share and follows no
+link. `/dev/mem` and `/proc/kcore` are off: root wrote to the memory of the kernel
+through them. The machine of `vm/` shares its seed, and no longer the directory
+with its disk and its SSH key. `inproc/0108` and `gpu/0211` must lose
+`hostfs_owner=` and the check of `..` in the move to 7.4.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostfs.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+```
+
+## Correction
+
+2026-12-24. An independent review found the first form of these patches not
+sufficient: `/dev/mem`, a flag `links` that led out, a directory that the host
+moved, device nodes and setuid files of a kernel that is root, and the layout of
+the machine. `boot/hostfs.sh` does each of these attacks, and the kernel before
+the change fails them. A second review found that a share could still depend on
+what a guest can write (a link in its path, a share in another one, `uml_dir` in a
+share), and that a chmod of a held directory made a setuid file. The kernel now
+refuses to start with such shares. Open: `uml-inproc` on 7.4, and a run on gVisor (the runsc
+job of `wip/gpu`).
+
+# T-145: The disk of a UML kernel does not see that its file grew
+
+**Source:** A launcher whose machine filled its disk, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+The image lets `/` grow at boot (`vm-seed grow`). A machine that runs cannot
+get more room: the guest keeps the size of the disk from its start.
+
+## Premise
+
+`ubd_add()` in `arch/um/drivers/ubd_kern.c` is the only place that reads the size
+of the file (`ubd_file_size()`) and calls `set_capacity()`. `ubd_config()` of the
+management console refuses a disk that is in use. ext4 grows while it is
+mounted (`resize2fs`).
+
+## Approach
+
+1. Let the guest ask for the size again: a write to a file in
+   `/sys/block/ubda/`, or the `config` command of the console with the same file.
+   Only a larger size counts: `set_capacity_and_notify()`.
+2. The map of the changed parts (patch 0049) must get the new size too.
+3. `podos-vm-alive.service` of the image asks each 10 s and calls `vm-seed grow`.
+
+## Prove
+
+```sh
+kernels/linux/boot/grow.sh uml-smp .work/linux/out/uml-smp/linux WORKDIR ZIG ncpus=2 seccomp=on
+truncate -s +1G disk    # on the host, with a writer in the guest
+# in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
+```
+
+## Correction
+
+2026-12-24. Patch `0086` of `linux-7.4`: `/sys/block/ubdX/rescan` and the mconsole
+command `config ubdN=rescan`. The map of `ubd.dirty=` grows too, and `vm-state`
+begins again when the disk grows during a save. `boot/grow.sh` passes for `uml`,
+`uml-smp` and `uml-smp-bbr3` (run 51517038912), and `vm/state/check.sh` grows the
+disk of a real machine during its saves. `vm-seed alive` asks each 10 s, and
+`vm-seed grow` asks at once. Open: `uml-inproc` on 7.4.
+
+# T-146: The UML kernels make 13 network interfaces that nobody asked for
+
+**Source:** The command lines of the launchers, 2026-12-24
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A machine starts with `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0`, `gre0`,
+`gretap0`, `erspan0`, `ip_vti0`, `ip6_vti0`, `sit0`, `ip6tnl0` and `ip6gre0`. Each
+new network namespace gets the tunnels again. A usual server has none of
+them, because there these drivers are modules.
+
+## Premise
+
+Measured with `uml-inproc-linux` of `vm-20261218-b1258e1`: with the words
+`fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0`, only `lo`,
+`eth0` and `tailscale0` are there, a new namespace has only `lo`, and
+`ip link add dummy7 type dummy` works.
+
+## Approach
+
+1. Make these values the defaults of the UML targets that build the drivers in
+   (`CONFIG_*` has no option for them: a small patch, or the command line that
+   UML adds to that of the user).
+2. Take the row out of `vm/README.md`.
+
+## Prove
+
+```sh
+# in the guest, with no such word on the command line:
+ip -br link | wc -l     # 3 or less, with no Docker
+```
+
+# T-147: The host can only read on the console that it is short of memory
+
+**Source:** The launchers, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+When others on the host take its memory, `uml-inproc` gives memory back and
+says `um-memory: the host has been short` on the console. A launcher counts
+these lines to tell the people in the machine. A change of the text breaks it.
+
+## Premise
+
+`/proc/inproc_memory` in the guest has the numbers of the guard. The image can
+write to `rw/` of the seed (`vm/SEED.md`).
+
+## Approach
+
+1. A line in `/proc/inproc_memory` with the state now: `short` or not, and the
+   number of times.
+2. `vm-seed alive` writes it to `rw/memory` when it changes. The seed gets a new
+   version.
+3. The text on the console stays as it is.
+
+## Prove
+
+```sh
+vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
+```
+
 # T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
 
 **Source:** Kernel logs of hosted machines, 2026-12-24
@@ -8967,4 +9016,71 @@ to say anything.
 
 ```sh
 # red with a delay after the unlock in zap_huge_pmd(), green with the fix
+```
+
+# T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
+
+**Source:** `check-guard.sh`, 2026-12-24 (GitHub #78, limit 4)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A child writes to memory that a fork left shared, and the host gets short. The
+guard ends one of the programs that forked, by their size. An idle program that
+has forked and is larger goes first.
+
+## Premise
+
+The numbers of each process have the shared memory in them before the child
+writes. So no program shows growth. `um_pick()` leaves out only the programs
+that never forked. In the first form of the test `forkidle` the idle program was
+itself a child without an `exec`, and it was ended.
+
+## Approach
+
+1. Keep for each large forked program the share that the last exact look found
+   (`Pss_Anon`), and move it with the mark.
+2. Choose by the growth of that share.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle   # with "take idle" as a child without an exec
+```
+
+# T-163: uml-inproc: one limit of the memory guard is not shown yet
+
+**Source:** GitHub #78, limit 6
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The guard reads the shares of some forked programs and reckons the others from
+them. The sum of a crowd can move when a member of the sample ends, although no
+program grew. A program can then be ended without need.
+
+## Premise
+
+Not shown: the test `sample` ended nobody, on the released kernel `ee8373f5` and
+on the kernels with the change of GitHub #78. In some runs on a loaded host the
+guard said `grown` for a moment, so programs waited. The code did not change.
+
+## Approach
+
+1. Run `sample` for an hour with more unequal members.
+2. Only when it fails: keep for each program what its last exact look found, and
+   move the mark by what the change of members makes.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample
 ```

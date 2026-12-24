@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 10:02:20 +0545
+Subject: [PATCH 85/86] um: hostfs: the attributes user.* of a file are those
+ of the host
+
+setfattr on a hostfs gave "Operation not supported", so rsync -X and tar
+--xattrs lost the marks of a file in a shared directory.
+
+The attributes user.* now go to the host. The others (security.*,
+trusted.*, system.*) say something about rights, which are the matter of
+the host: the guest does not see them and cannot set them.
+---
+ fs/hostfs/hostfs.h          |  6 +++
+ fs/hostfs/hostfs_kern.c     | 90 +++++++++++++++++++++++++++++++++++++
+ fs/hostfs/hostfs_user.c     | 47 +++++++++++++++++++
+ fs/hostfs/hostfs_user_exp.c |  4 ++
+ 4 files changed, 147 insertions(+)
+
+diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
+index 569cd0a..da41624 100644
+--- a/fs/hostfs/hostfs.h
++++ b/fs/hostfs/hostfs.h
+@@ -83,5 +83,11 @@ extern int do_statfs(int root, char *path, long *bsize_out, long long *blocks_ou
+ 		     long long *bfree_out, long long *bavail_out,
+ 		     long long *files_out, long long *ffree_out,
+ 		     void *fsid_out, int fsid_size, long *namelen_out);
++extern int get_xattr(int root, char *path, const char *name, void *value,
++		     unsigned long size);
++extern int set_xattr(int root, char *path, const char *name, const void *value,
++		     unsigned long size, int create, int replace);
++extern int remove_xattr(int root, char *path, const char *name);
++extern long list_xattr(int root, char *path, char *list, unsigned long size);
+ 
+ #endif
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index 880a05d..866a529 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -21,6 +21,7 @@
+ #include <linux/namei.h>
+ #include <linux/ctype.h>
+ #include <linux/mutex.h>
++#include <linux/xattr.h>
+ #include "hostfs.h"
+ #include "mconsole_kern.h"
+ #include <init.h>
+@@ -1043,9 +1044,96 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 	return 0;
+ }
+ 
++/*
++ * The attributes user.* are those of the host. The others say something about
++ * rights, which are the matter of the host: they are not shown and not taken.
++ */
++static int hostfs_xattr_get(const struct xattr_handler *handler,
++			    struct dentry *dentry, struct inode *inode,
++			    const char *name, void *buffer, size_t size)
++{
++	char *path = dentry_name(dentry);
++	int err;
++
++	if (!path)
++		return -ENOMEM;
++	err = get_xattr(host_root(inode->i_sb), path, xattr_full_name(handler, name), buffer, size);
++	__putname(path);
++	return err;
++}
++
++static int hostfs_xattr_set(const struct xattr_handler *handler,
++			    const struct mnt_idmap *idmap, struct dentry *dentry,
++			    struct inode *inode, const char *name,
++			    const void *value, size_t size, int flags)
++{
++	char *path = dentry_name(dentry);
++	int err;
++
++	if (!path)
++		return -ENOMEM;
++	name = xattr_full_name(handler, name);
++	if (value)
++		err = set_xattr(host_root(inode->i_sb), path, name, value, size,
++				flags & XATTR_CREATE, flags & XATTR_REPLACE);
++	else
++		err = remove_xattr(host_root(inode->i_sb), path, name);
++	__putname(path);
++	return err;
++}
++
++static const struct xattr_handler hostfs_user_xattr = {
++	.prefix	= XATTR_USER_PREFIX,
++	.get	= hostfs_xattr_get,
++	.set	= hostfs_xattr_set,
++};
++
++static const struct xattr_handler * const hostfs_xattrs[] = {
++	&hostfs_user_xattr,
++	NULL
++};
++
++static ssize_t hostfs_listxattr(struct dentry *dentry, char *buffer, size_t size)
++{
++	struct inode *inode = d_inode(dentry);
++	char *path, *all = NULL, *s;
++	ssize_t n, len, used = 0;
++
++	if (!S_ISREG(inode->i_mode) && !S_ISDIR(inode->i_mode))
++		return 0;
++	path = dentry_name(dentry);
++	if (!path)
++		return -ENOMEM;
++	/* Most files have none: ask for the size first. */
++	n = list_xattr(host_root(inode->i_sb), path, NULL, 0);
++	if (n > 0) {
++		all = kvmalloc(XATTR_LIST_MAX, GFP_KERNEL);
++		n = all ? list_xattr(host_root(inode->i_sb), path, all, XATTR_LIST_MAX) : -ENOMEM;
++	}
++	__putname(path);
++	for (s = all; n > 0 && s < all + n; s += len) {
++		len = strnlen(s, all + n - s) + 1;
++		if (strncmp(s, XATTR_USER_PREFIX, XATTR_USER_PREFIX_LEN))
++			continue;
++		if (buffer && used + len > size) {
++			n = -ERANGE;
++			break;
++		}
++		if (buffer)
++			memcpy(buffer + used, s, len);
++		used += len;
++	}
++	kvfree(all);
++	/* A file that the user may not read, and a host with no attributes */
++	if (n == -EOPNOTSUPP || n == -EACCES)
++		return 0;
++	return n < 0 ? n : used;
++}
++
+ static const struct inode_operations hostfs_iops = {
+ 	.permission	= hostfs_permission,
+ 	.setattr	= hostfs_setattr,
++	.listxattr	= hostfs_listxattr,
+ };
+ 
+ static const struct inode_operations hostfs_dir_iops = {
+@@ -1060,6 +1148,7 @@ static const struct inode_operations hostfs_dir_iops = {
+ 	.rename		= hostfs_rename2,
+ 	.permission	= hostfs_permission,
+ 	.setattr	= hostfs_setattr,
++	.listxattr	= hostfs_listxattr,
+ };
+ 
+ static const char *hostfs_get_link(struct dentry *dentry,
+@@ -1104,6 +1193,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 	sb->s_blocksize_bits = 10;
+ 	sb->s_magic = HOSTFS_SUPER_MAGIC;
+ 	sb->s_op = &hostfs_sbops;
++	sb->s_xattr = hostfs_xattrs;
+ 	sb->s_d_flags = DCACHE_DONTCACHE;
+ 	sb->s_maxbytes = MAX_LFS_FILESIZE;
+ 	sb->s_time_gran = 1;
+diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
+index 6745cc6..0fc5d1b 100644
+--- a/fs/hostfs/hostfs_user.c
++++ b/fs/hostfs/hostfs_user.c
+@@ -14,6 +14,7 @@
+ #include <sys/time.h>
+ #include <sys/types.h>
+ #include <sys/vfs.h>
++#include <sys/xattr.h>
+ #include <sys/syscall.h>
+ #include <linux/limits.h>
+ #include <linux/openat2.h>
+@@ -763,3 +764,49 @@ int do_statfs(int root, char *path, long *bsize_out, long long *blocks_out,
+ 
+ 	return 0;
+ }
++
++/*
++ * The attributes of a file or a directory. The host asks for the right to
++ * read or to write the file, whatever the FD is for: with a file that can
++ * only be written, a change of an attribute works too.
++ */
++static int xattr_fd(int root, char *path, int change)
++{
++	int fd = open_file_or_dir(root, path, O_RDONLY, 1);
++
++	if (fd == -EACCES && change)
++		fd = open_file_or_dir(root, path, O_WRONLY, 1);
++	return fd;
++}
++
++int get_xattr(int root, char *path, const char *name, void *value,
++	      unsigned long size)
++{
++	int fd = xattr_fd(root, path, 0);
++
++	return fd < 0 ? fd : done(-1, fd, fgetxattr(fd, name, value, size));
++}
++
++int set_xattr(int root, char *path, const char *name, const void *value,
++	      unsigned long size, int create, int replace)
++{
++	int fd = xattr_fd(root, path, 1);
++
++	return fd < 0 ? fd : done(-1, fd, fsetxattr(fd, name, value, size,
++						    (create ? XATTR_CREATE : 0) |
++						    (replace ? XATTR_REPLACE : 0)));
++}
++
++int remove_xattr(int root, char *path, const char *name)
++{
++	int fd = xattr_fd(root, path, 1);
++
++	return fd < 0 ? fd : done(-1, fd, fremovexattr(fd, name));
++}
++
++long list_xattr(int root, char *path, char *list, unsigned long size)
++{
++	int fd = xattr_fd(root, path, 0);
++
++	return fd < 0 ? fd : done(-1, fd, flistxattr(fd, list, size));
++}
+diff --git a/fs/hostfs/hostfs_user_exp.c b/fs/hostfs/hostfs_user_exp.c
+index 64c11ec..896ce4d 100644
+--- a/fs/hostfs/hostfs_user_exp.c
++++ b/fs/hostfs/hostfs_user_exp.c
+@@ -32,3 +32,7 @@ EXPORT_SYMBOL_GPL(hostfs_do_readlink);
+ EXPORT_SYMBOL_GPL(rename_file);
+ EXPORT_SYMBOL_GPL(rename2_file);
+ EXPORT_SYMBOL_GPL(do_statfs);
++EXPORT_SYMBOL_GPL(get_xattr);
++EXPORT_SYMBOL_GPL(set_xattr);
++EXPORT_SYMBOL_GPL(remove_xattr);
++EXPORT_SYMBOL_GPL(list_xattr);
+-- 
+2.56.1
+

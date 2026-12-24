@@ -16,6 +16,10 @@
 //   chunk S    pages of a private mapping of a program file that the kernel
 //              took over are given back, while another thread faults beside
 //              them. Each page then has the contents of the file again.
+//   swapped    a page of a private mapping of a program file that the kernel
+//              took over and that the program wrote goes to the swap (zram).
+//              Then the program touches a page beside it. The written page must
+//              keep its contents, and not show the bytes of the file.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -25,6 +29,9 @@
 #include <string.h>
 #include <sys/klog.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/swap.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -35,10 +42,11 @@
 #define WRITERS 3
 #define THREADS 7
 
-int growmap_check(void);
-int around_check(void);
-int chunk_check(int secs);
-int hugezap_check(int secs);
+static int growmap_check(void);
+static int around_check(void);
+static int chunk_check(int secs);
+static int swapped_check(void);
+static int hugezap_check(int secs);
 
 static int bad_lines(void)	// what the kernel log has of leaked pages
 {
@@ -78,7 +86,7 @@ static int grow(int file, long from, long to)
 	return !!wrong;
 }
 
-int growmap_check(void)
+static int growmap_check(void)
 {
 	static const long from[] = {1, 11, 16, 31, 100};
 	int before = bad_lines(), failed = 0, st, after;
@@ -110,7 +118,7 @@ int growmap_check(void)
 	return 0;
 }
 
-int around_check(void)
+static int around_check(void)
 {
 	char *low = (char *)0x5f000000, *high = (char *)0x7f000000;
 	int file = memfd_create("around", 0);
@@ -156,7 +164,7 @@ static void *taker(void *arg)
 	return NULL;
 }
 
-int chunk_check(int secs)
+static int chunk_check(int secs)
 {
 	int page[PAGE / sizeof(int)] = {0};
 	pthread_t t[2];
@@ -219,6 +227,90 @@ static void *writer(void *arg)
 	return map;	// not NULL: it came to the end
 }
 
+static int put(const char *path, const char *text)
+{
+	int f = open(path, O_WRONLY), ok = f >= 0 && write(f, text, strlen(text)) > 0;
+
+	if (f >= 0)
+		close(f);
+	return ok;
+}
+
+static int zram_swap(void)	// 64 MiB of swap in compressed memory
+{
+	unsigned int head[PAGE / 4] = {0};
+	char name[64];
+	FILE *f = fopen("/sys/class/zram-control/hot_add", "r");
+	int n = -1, dev;
+
+	if (!f || fscanf(f, "%d", &n) != 1)
+		return 0;
+	fclose(f);
+	snprintf(name, sizeof(name), "/sys/block/zram%d/disksize", n);
+	if (!put(name, "64M"))
+		return 0;
+	head[256] = 1;			// version
+	head[257] = (64 << 20) / PAGE - 1;	// the last page
+	memcpy((char *)head + PAGE - 10, "SWAPSPACE2", 10);
+	snprintf(name, sizeof(name), "/dev/zram%d", n);
+	dev = open(name, O_WRONLY);
+	n = dev >= 0 && write(dev, head, PAGE) == PAGE && !fsync(dev);
+	if (dev >= 0)
+		close(dev);
+	return n && !swapon(name, 0);
+}
+
+static int swapped_check(void)
+{
+	enum { AT = 20 * CHUNK, PAGES = 40 * CHUNK, SPOT = AT + 9 };	// behind the 4 MiB that a new mapping gets at once
+	int page[PAGE / sizeof(int)] = {0}, lost = 0, out = 0;
+	volatile int *p;
+	char line[64], me[32];
+
+	if (!zram_swap()) {
+		printf("podos-boot: swapped: fail: no swap\n");
+		return 1;
+	}
+	mkdir("/swapped", 0755);
+	mount("cg", "/swapped", "cgroup2", 0, NULL);
+	put("/swapped/cgroup.subtree_control", "+memory");
+	mkdir("/swapped/one", 0755);
+	snprintf(me, sizeof(me), "%d", getpid());
+	put("/swapped/one/cgroup.procs", me);
+	for (int round = 0; round < 10; round++) {
+		fd = open("/chunk", O_RDWR | O_CREAT | O_TRUNC, 0700);
+		for (int i = 0; i < PAGES; i++) {
+			page[0] = i + 1;
+			if (write(fd, page, PAGE) != PAGE)
+				return 1;
+		}
+		map = mmap(NULL, PAGES * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+		if (map == MAP_FAILED)
+			return 1;
+		p = (volatile int *)(map + SPOT * PAGE);
+		syscall(SYS_futex, p, FUTEX_WAKE, 1, 0, 0, 0);	// the kernel takes the page over
+		*p = -7 - round;
+		put("/swapped/one/memory.reclaim", "32M swappiness=200");
+		FILE *f = fopen("/swapped/one/memory.swap.current", "r");
+		if (f && fgets(line, sizeof(line), f))
+			out += atol(line) > 0;
+		if (f)
+			fclose(f);
+		(void)*(volatile char *)(map + (AT + 30) * PAGE);
+		lost += *p != -7 - round;
+		munmap(map, PAGES * PAGE);
+		close(fd);
+		unlink("/chunk");	// the kernel keeps its copy of a file that it has seen
+	}
+	put("/swapped/cgroup.procs", me);
+	printf("podos-boot: swapped: 10 rounds, the page was in the swap in %d, its contents were lost in %d\n", out, lost);
+	if (lost || !out) {
+		printf("podos-boot: swapped: fail: %s\n", lost ? "a page in the swap lost what the program wrote" : "nothing went to the swap");
+		return 1;
+	}
+	return 0;
+}
+
 static long huge_mapped(void)
 {
 	FILE *f = fopen("/proc/vmstat", "r");
@@ -233,7 +325,7 @@ static long huge_mapped(void)
 	return n;
 }
 
-int hugezap_check(int secs)
+static int hugezap_check(int secs)
 {
 	long before = huge_mapped(), huge;
 	int failed = 0;
@@ -282,3 +374,18 @@ int main(int argc, char **argv)
 	return growmap_check() | chunk_check(secs) | hugezap_check(secs) | around_check();
 }
 #endif
+
+int filemap_check(const char *line)
+{
+	int secs;
+
+	if (sscanf(line, "chunk %d", &secs) == 1)
+		return chunk_check(secs);
+	if (sscanf(line, "hugezap %d", &secs) == 1)
+		return hugezap_check(secs);
+	if (!strncmp(line, "growmap", 7))
+		return growmap_check();
+	if (!strncmp(line, "around", 6))
+		return around_check();
+	return swapped_check();
+}

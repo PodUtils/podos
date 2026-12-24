@@ -38,15 +38,15 @@ and SIGUSR2 hold up each other, and nothing blocks the signals of faults.
 reaper shows the signal stacks of a process that such a signal has ended.
 ---
  arch/um/inproc/Makefile   |   13 +
- arch/um/inproc/cpu.c      |  825 +++++++++++++++++
+ arch/um/inproc/cpu.c      |  830 +++++++++++++++++
  arch/um/inproc/entry.S    |  297 ++++++
  arch/um/inproc/fault.c    |  198 ++++
  arch/um/inproc/host.c     | 2021 +++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/hostcall.h |   92 ++
- arch/um/inproc/trap.c     |  704 ++++++++++++++
- arch/um/inproc/user.c     |  335 +++++++
- arch/um/inproc/user.h     |   36 +
- 9 files changed, 4521 insertions(+)
+ arch/um/inproc/trap.c     |  718 +++++++++++++++
+ arch/um/inproc/user.c     |  362 ++++++++
+ arch/um/inproc/user.h     |   37 +
+ 9 files changed, 4568 insertions(+)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 new file mode 100644
@@ -69,10 +69,10 @@ index 0000000000000000000000000000000000000000..6042bd7d8758a0dbdcdfe46e31b8be05
 +include $(srctree)/arch/um/scripts/Makefile.rules
 diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6d58fb319ff96a67dc99e819f7687e7575ae022
+index 0000000000000000000000000000000000000000..53878f450f10f43d853aa512be6cfb9c1eb0d3dd
 --- /dev/null
 +++ b/arch/um/inproc/cpu.c
-@@ -0,0 +1,825 @@
+@@ -0,0 +1,830 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Guest CPUs of CONFIG_UML_INPROC: requests between them, idling, the timer, and the start of the kernel and of the
@@ -790,26 +790,31 @@ index 0000000000000000000000000000000000000000..d6d58fb319ff96a67dc99e819f7687e7
 +	return n == (long)UM_LOW_START ? 0 : n;
 +}
 +
-+int __init start_uml(void)
++void __init __noreturn start_uml(void)
 +{
 +	int err;
 +
++	uml_finishsetup();	/* the notifier of a panic, and the shares of hostfs */
 +	if (brk_start - UM_LOW_START > physmem_size || physmem_size < SZ_64M) {
 +		os_warn("um: mem= is too small\n");
-+		return 1;
++		h_exit_group(1);
 +	}
 +	err = um_share_image();
 +	if (err) {
-+		os_warn("um: cannot share the kernel image: %d\n", err);
-+		return 1;
++		os_warn("um: the host refuses shared memory that is writable and executable (%d): this kernel cannot run here\n", err);
++		h_exit_group(1);
 +	}
 +	um_signals_init();
-+	err = um_host_boot();
-+	if (!err)
-+		err = um_image_init();
++	/* before the first process: nothing has to end then */
++	err = um_image_init();
 +	if (err) {
-+		os_warn("um: no first process: %d\n", err);
-+		return 1;
++		os_warn("um: the host gives no file for the programs (%d): it refuses memfd_create(), and TMPDIR is on no tmpfs\n", err);
++		h_exit_group(1);
++	}
++	err = um_host_boot();
++	if (err) {
++		os_warn("um: the host refuses a process (%d): a limit of processes?\n", err);
++		h_exit_group(1);
 +	}
 +	init_task.thread_info.cpu = 0;
 +	um_set_current(&init_task);
@@ -3532,10 +3537,10 @@ index 0000000000000000000000000000000000000000..f70dd782d2d609437a565bdad3b54618
 +#endif
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3
+index 0000000000000000000000000000000000000000..28b2117fe0e515949d70a46ebaf244a6edb20c4a
 --- /dev/null
 +++ b/arch/um/inproc/trap.c
-@@ -0,0 +1,704 @@
+@@ -0,0 +1,718 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host signals of CONFIG_UML_INPROC: the interrupts (SIGUSR1), the system calls that are not rewritten (SIGSYS), page
@@ -3563,6 +3568,7 @@ index 0000000000000000000000000000000000000000..fe1d0dfdffc6f0f66edf22cec3bf29e2
 +#include <asm/unistd.h>
 +#include <asm/siginfo.h>
 +#include <asm/tlbflush.h>
++#include <arch.h>
 +#include <as-layout.h>
 +#include <kern_util.h>
 +#include <irq_user.h>
@@ -3981,10 +3987,24 @@ index 0000000000000000000000000000000000000000..fe1d0dfdffc6f0f66edf22cec3bf29e2
 +	panic("%s at %pS", why, (void *)f->gp[HOST_IP]);
 +}
 +
++/* For arch_fixup(): the registers of a struct um_kframe, by the numbers that instructions use */
++unsigned long *mc_reg(void *mc, int nr)
++{
++	static const u8 where[16] = {
++		HOST_AX, HOST_CX, HOST_DX, HOST_BX, HOST_SP, HOST_BP, HOST_SI, HOST_DI,
++		HOST_R8, HOST_R9, HOST_R10, HOST_R11, HOST_R12, HOST_R13, HOST_R14, HOST_R15,
++	};
++
++	return &((unsigned long *)mc)[where[nr & 15]];
++}
++
++void mc_set_rip(void *mc, void *target)
++{
++	((unsigned long *)mc)[HOST_IP] = (unsigned long)target;
++}
++
 +static void um_kernel_fault(struct um_kframe *f)
 +{
-+	const struct exception_table_entry *e;
-+
 +	if (f->irq_on)
 +		arch_local_irq_enable();
 +	if (f->sig == SIGSEGV && f->trap_no == 14 && f->cr2 < TASK_SIZE && !um_kernel_addr(f->cr2) &&
@@ -3996,12 +4016,11 @@ index 0000000000000000000000000000000000000000..fe1d0dfdffc6f0f66edf22cec3bf29e2
 +		UM_TRACE("kfault", f->cr2);
 +		um_handle_fault(f->cr2, f->error_code, NULL, &ip);
 +		UM_TRACE("kfaulted", 0);
-+		f->gp[HOST_IP] = ip;
-+	} else {
-+		e = search_exception_tables(f->gp[HOST_IP]);
-+		if (!e)
-+			um_die(f, "a fault in the kernel");
-+		f->gp[HOST_IP] = um_ex_fixup(e);
++		/* a bad address: an entry can also ask for a value in a register */
++		if (ip != f->gp[HOST_IP] && !arch_fixup(f->gp[HOST_IP], f->gp, f->cr2))
++			um_die(f, "a kernel access to guest memory with a fix-up of an unknown type");
++	} else if (!arch_fixup(f->gp[HOST_IP], f->gp, f->cr2)) {
++		um_die(f, "a fault in the kernel");
 +	}
 +	/* as before the fault; what came in between runs now */
 +	if (f->irq_on)
@@ -4242,10 +4261,10 @@ index 0000000000000000000000000000000000000000..fe1d0dfdffc6f0f66edf22cec3bf29e2
 +}
 diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c6c691fbdc3aad57ca8cf8d4c30090850b3c513c
+index 0000000000000000000000000000000000000000..2d8148702cb927f7f7d27b03861f43cceb4c77b6
 --- /dev/null
 +++ b/arch/um/inproc/user.c
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,362 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* What CONFIG_UML_INPROC needs of the C library: threads with thread-local storage, epoll, the host vDSO */
 +#define _GNU_SOURCE
@@ -4256,11 +4275,13 @@ index 0000000000000000000000000000000000000000..c6c691fbdc3aad57ca8cf8d4c3009085
 +#include <pthread.h>
 +#include <sched.h>
 +#include <signal.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <stdint.h>
 +#include <string.h>
 +#include <unistd.h>
 +#include <sys/auxv.h>
++#include <sys/prctl.h>
 +#include <sys/rseq.h>
 +#include <sys/syscall.h>
 +#include <linux/futex.h>
@@ -4467,17 +4488,17 @@ index 0000000000000000000000000000000000000000..c6c691fbdc3aad57ca8cf8d4c3009085
 +void *sbrk(intptr_t inc) __attribute__((alias("__sbrk")));
 +
 +static char main_stack[512 << 10] __attribute__((aligned(4096)));
-+static int (*main_fn)(int, char **, char **);
-+static int main_argc, main_ret;
++static void (*main_fn)(int, char **, char **);
++static int main_argc;
 +static char **main_argv, **main_envp;
 +
 +static void *main_thread(void *unused)
 +{
-+	main_ret = main_fn(main_argc, main_argv, main_envp);
++	main_fn(main_argc, main_argv, main_envp);	/* it does not come back */
 +	return NULL;
 +}
 +
-+int um_run_main(int (*fn)(int, char **, char **), int argc, char **argv, char **envp)
++int um_run_main(void (*fn)(int, char **, char **), int argc, char **argv, char **envp)
 +{
 +	pthread_attr_t attr;
 +	pthread_t t;
@@ -4489,10 +4510,35 @@ index 0000000000000000000000000000000000000000..c6c691fbdc3aad57ca8cf8d4c3009085
 +	um_stop_rseq();
 +	pthread_attr_init(&attr);
 +	pthread_attr_setstack(&attr, main_stack, sizeof(main_stack));
-+	if (pthread_create(&t, &attr, main_thread, NULL))
++	errno = pthread_create(&t, &attr, main_thread, NULL);
++	if (errno) {
++		dprintf(2, "um: the host refuses a thread (%s): a limit of processes?\n", strerror(errno));
 +		return 1;
++	}
 +	pthread_join(t, NULL);
-+	return main_ret;
++	return 1;
++}
++
++/* One line and exit code 1 for what the host lacks: without it the first use would end this process with a signal (T-158) */
++static void refuse(const char *what)
++{
++	dprintf(2, "um: this kernel cannot run here: %s\n", what);
++	_exit(1);
++}
++
++void um_check_host(void)
++{
++	unsigned int a = 1, b, c = 0, d;
++
++	asm volatile("cpuid" : "+a" (a), "=b" (b), "+c" (c), "=d" (d));
++	if (!(c & (1u << 27)))			/* OSXSAVE */
++		refuse("the CPU has no XSAVE, or the host does not turn it on");
++	if (!(getauxval(AT_HWCAP2) & 2))	/* HWCAP2_FSGSBASE */
++		refuse("programs cannot use the FSGSBASE instructions: a CPU without them, a host before Linux 5.9, or nofsgsbase");
++	/* on for no system call at all, and off again */
++	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, 1UL, ~0UL - 1, NULL))
++		refuse("the host refuses prctl(PR_SET_SYSCALL_USER_DISPATCH), which needs Linux 5.11");
++	prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0UL, 0UL, NULL);
 +}
 +
 +void um_prepare_libc(void)
@@ -4583,10 +4629,10 @@ index 0000000000000000000000000000000000000000..c6c691fbdc3aad57ca8cf8d4c3009085
 +}
 diff --git a/arch/um/inproc/user.h b/arch/um/inproc/user.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..31f2011408ab0cb61feefb22bd1901ed5c340326
+index 0000000000000000000000000000000000000000..7ed2f89d8bde557cbda4589a0881428bb0bd8866
 --- /dev/null
 +++ b/arch/um/inproc/user.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,37 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/* Between the kernel side of CONFIG_UML_INPROC and user.c, which uses the C library */
 +#ifndef __UM_INPROC_USER_H
@@ -4603,8 +4649,9 @@ index 0000000000000000000000000000000000000000..31f2011408ab0cb61feefb22bd1901ed
 +void um_profile_thread(void);
 +void ubd_worker(void);
 +void um_prepare_libc(void);
++void um_check_host(void);
 +void um_stop_rseq(void);
-+int um_run_main(int (*fn)(int, char **, char **), int argc, char **argv, char **envp);
++int um_run_main(void (*fn)(int, char **, char **), int argc, char **argv, char **envp);
 +unsigned long um_host_vdso_clock_gettime(void);
 +void um_io_done(void);
 +extern unsigned char um_init_xstate[];

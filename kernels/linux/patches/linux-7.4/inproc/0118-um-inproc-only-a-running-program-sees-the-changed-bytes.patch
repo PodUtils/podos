@@ -826,10 +826,10 @@ index c055d8990b2c64627553be3a649984abac2146dc..52031cd109ffc0ae5344a5f763400882
  
  void um_patch_stats(struct seq_file *m)
 diff --git a/mm/vma.c b/mm/vma.c
-index 29da1ebf6dbe201815104362f2415f8f16e0af60..2e8cb101e87e325ef26708281f72bc8c1f1646ef 100644
+index 87accca767e8f6ca3bdae3183411514fd1ddefa9..9bbe3adc31e0f6b9193df5c4830e78a1697c8387 100644
 --- a/mm/vma.c
 +++ b/mm/vma.c
-@@ -2985,6 +2985,7 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+@@ -3155,6 +3155,7 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
  			return error;
  	}
  #ifdef CONFIG_UML_INPROC

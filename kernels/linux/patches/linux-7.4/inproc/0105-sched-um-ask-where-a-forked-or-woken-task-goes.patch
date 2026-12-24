@@ -7,7 +7,7 @@ arch/um/inproc/sched.c keep a task on the CPU of its parent or waker.
  1 file changed, 11 insertions(+)
 
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index d1ea0e53f1657e4debc79094d017c237b033ffc8..ec5249db667147fefff7c1de07448f8e94aaba97 100644
+index 96e6a3b1b38cab03fadffab8a136179c67d40b5f..41bd47af60f60cc16960ae94b01424c82be04df2 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -58,6 +58,9 @@
@@ -20,7 +20,7 @@ index d1ea0e53f1657e4debc79094d017c237b033ffc8..ec5249db667147fefff7c1de07448f8e
  #include "stats.h"
  #include "autogroup.h"
  
-@@ -9939,6 +9942,14 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
+@@ -9926,6 +9929,14 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
  	 * required for stable ->cpus_allowed
  	 */
  	lockdep_assert_held(&p->pi_lock);

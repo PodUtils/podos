@@ -23,35 +23,37 @@ names do not change: a consumer pins a tag and the sums.
 zstd -d --long=27 ubuntu-vm-amd64.ext4.zst -o disk && truncate -s 100G disk
 passt-linux-amd64 -f -s net.sock --seqpacket --no-namespaces --fence -4 -a 192.168.127.2 -n 255.255.255.0 \
   -g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t 127.0.0.1/2022:22 &
-GLIBC_TUNABLES=glibc.pthread.rseq=0 uml-inproc-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
-  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs=$PWD podos.hostseed=/seed
+GLIBC_TUNABLES=glibc.pthread.rseq=0 uml-smp-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
+  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs.seed=$PWD/seed podos.hostseed=/seed
 ssh -p 2022 agent@127.0.0.1
 ```
 
 `seed/authorized_keys` must hold a key: the image has no password and no key.
 `SEED.md` has all files of the seed.
 
-The machine lets its file system grow at each boot when the host has made the
-file longer. The host needs no `resize2fs`. Make the file longer only while the
-machine is off: the disk driver does not see a new size (T-145).
+`hostfs.NAME=DIR` shares a directory of the host, and the machine mounts it as
+`/NAME`. More directories: `hostfs.work=/home/me/work` and the line
+`/work /home/agent/work` in the file `mounts` of the seed. For a machine that
+runs, `uml_mconsole` does `config hostfs.NAME=DIR` and `remove hostfs.NAME`.
+`DIR` exists, is a full path with no symbolic link, and is in no other share.
+Find it out one time, before the first start, and store it.
+
+Never share the directory with the disk, the kernel, `uml_dir`, the file of
+`ubd.dirty=` or a private key. And do not take the shares for a wall:
+
+* With `uml-smp` and `uml-inproc` each program in the machine, not only root, can
+  take over the guest kernel. It then acts on the host as the user of the kernel.
+  So run the kernel as a user who can reach nothing else that matters.
+
+`truncate -s 200G disk` on the host gives the machine more room at each moment.
+The host needs no `resize2fs`. A machine that runs looks at the size of the file
+each 10 s and lets `/` grow. A machine with no seed does it at its next boot, or
+when the host calls `vm-seed grow`. A disk cannot get smaller.
 
 `GLIBC_TUNABLES` is for each of the UML kernels: the C library in it then
 registers no `rseq` area with the host. `uml-inproc-linux` gives such an area
 back by itself, so there it is a second guard. The guest does not see the
 variable.
-
-The exit code of `uml-inproc-linux`:
-
-| Code | Meaning |
-| --- | --- |
-| 0 | the guest is off |
-| 1 | the kernel cannot start here, or a power-off for a host signal took more than 30 s |
-| 10 | the guest wants a reboot: start it again |
-| 11 | the kernel of the guest has panicked |
-| 12 | a host process of the guest was lost, or its state was wrong. The last `um:` line on stderr says why |
-| 137 | `SIGKILL` to the first process: from outside, or from the guest itself when its first process did not end in 8 s |
-
-When the first process ends, the host ends all other processes of the guest.
 
 IPv6: leave `-4` out, add `-a ADDRESS -g fe80::1`, and write
 `ADDRESS/64 fe80::1` to the file `ipv6` of the seed. passt then opens IPv6
@@ -72,7 +74,7 @@ things depend on the host, so no file of a release can do them.
 | `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
-| `hostfs_owner=1000` | files of the host belong to `agent` | no effect (GitHub #75) |
+| `hostfs_owner=1000` | files of the host belong to `agent` | the same |
 | `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | the same |
 | `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
 
@@ -114,14 +116,18 @@ hosted notebooks (GitHub #76); podos has not measured them again.
 | 10 | `reboot` | start passt and the kernel again (`uml-inproc`) |
 | 0 | `reboot` | the same (`uml-smp` and `uml` with `noreboot`) |
 | 0 | `poweroff`, `halt` | stay off |
-| other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time |
+| 11 (`uml-inproc`) | none | the kernel of the guest has panicked: start it again, later each time |
+| 12 (`uml-inproc`) | none | a host process of the guest was lost, or its state was wrong. The last `um:` line on stderr says why. Start it again, later each time |
+| 1 | none | the kernel cannot start on this host, and the last line on stderr says why. Or a power-off for a host signal took more than 30 s |
+| other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time. `uml-inproc` ends itself with 137 when its first process did not end in 8 s |
 
 * Delete `rw/end`, `rw/alive`, `rw/tailnet-ip`, `rw/ssh-host-keys` and
   `rw/problems` before each start.
 * A machine hangs when `rw/alive` is older than two minutes and port 22 does not
   answer. One of the two alone can be a busy machine.
-* After `Kernel panic - not syncing` on the console, end the process: it can
-  stay (T-103).
+* After `Kernel panic - not syncing` on the console, end the process of `uml-smp`
+  and `uml`: it can stay (T-103). `uml-inproc` ends with 11, and the host ends its
+  other processes with the first one.
 * End what is left of the kernel program before the next start.
 * A power-off from outside: `systemctl poweroff` through SSH, or SIGTERM to the
   kernel process.

@@ -122,10 +122,10 @@ index 2b917c156d6811fd43940be51256789dc03672a3..b6fbcd835f9ef82166d429619a631d2e
  	wrfsbase %rax
  	xorl	%ebp, %ebp
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
-index 3d9bd789590bb45fc381fcd50a5bbbd1b983a7f1..52a6fbfeb789dcb349c334f419ca404e4f0dcb04 100644
+index cee1f1f7006fbea95c63885114552b18433f0b77..3dbf5abb38f41883aaa778468ef03b47e07da231 100644
 --- a/arch/um/inproc/trap.c
 +++ b/arch/um/inproc/trap.c
-@@ -552,6 +552,8 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+@@ -566,6 +566,8 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
  	struct um_kframe *f;
  	u32 used = (unsigned long)ht + UM_HT_SIZE - (unsigned long)uc;
  

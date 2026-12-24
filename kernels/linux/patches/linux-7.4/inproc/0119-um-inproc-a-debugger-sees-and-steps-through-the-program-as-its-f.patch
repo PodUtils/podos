@@ -392,10 +392,10 @@ index 52031cd109ffc0ae5344a5f7634008825905d27f..3bfbe3cb24d511a9e542611b810b28d1
  	vma = vma_lookup(mm, ip);
  	if (vma && (vma->vm_flags & (VM_UMIMG | VM_EXEC | VM_WRITE)) == (VM_UMIMG | VM_EXEC)) {
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
-index fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3..3d9bd789590bb45fc381fcd50a5bbbd1b983a7f1 100644
+index 28b2117fe0e515949d70a46ebaf244a6edb20c4a..cee1f1f7006fbea95c63885114552b18433f0b77 100644
 --- a/arch/um/inproc/trap.c
 +++ b/arch/um/inproc/trap.c
-@@ -47,6 +47,7 @@ void um_spawn_thread(void);
+@@ -48,6 +48,7 @@ void um_spawn_thread(void);
  int um_do_syscall(unsigned long *gp);
  bool um_is_stub(unsigned long ip);
  void um_exit_work(void);
@@ -403,7 +403,7 @@ index fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3..3d9bd789590bb45fc381fcd50a5bbbd1
  
  static __always_inline void um_xrstor(const void *state)
  {
-@@ -155,8 +156,8 @@ static noinline void um_syscall_slow(struct pt_regs *regs)
+@@ -156,8 +157,8 @@ static noinline void um_syscall_slow(struct pt_regs *regs)
  	handle_syscall(&regs->regs);
  }
  
@@ -414,7 +414,7 @@ index fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3..3d9bd789590bb45fc381fcd50a5bbbd1
  {
  	struct pt_regs *regs = container_of((struct uml_pt_regs *)gp, struct pt_regs, regs);
  	struct task_struct *t = current;
-@@ -197,6 +198,18 @@ int __used um_do_syscall(unsigned long *gp)
+@@ -198,6 +199,18 @@ int __used um_do_syscall(unsigned long *gp)
  	UM_TRACE("ret", gp[HOST_AX]);
  	if (unlikely(nr == __NR_rt_sigreturn || nr == __NR_execve || nr == __NR_execveat))
  		full = 1;
@@ -433,7 +433,7 @@ index fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3..3d9bd789590bb45fc381fcd50a5bbbd1
  
  	arch_local_irq_disable();
  	if (unlikely((READ_ONCE(ti->flags) & (_TIF_WORK_MASK | _TIF_SINGLESTEP)) || t->thread.fp_in_mem ||
-@@ -271,11 +284,30 @@ void __used um_exit_work(void)
+@@ -272,11 +285,30 @@ void __used um_exit_work(void)
  		arch_local_irq_enable();	/* runs what is pending */
  		if (flags & _TIF_NEED_RESCHED)
  			schedule();
@@ -465,7 +465,7 @@ index fe1d0dfdffc6f0f66edf22cec3bf29e221f473d3..3d9bd789590bb45fc381fcd50a5bbbd1
  	if (unlikely(READ_ONCE(current->mm->context.hp->keeping)))
  		um_drop_late(current->mm);
  	if (current->thread.fp_in_mem) {
-@@ -620,6 +652,11 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+@@ -634,6 +666,11 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
  		um_user_trap(um_bad_exit);
  	}
  

@@ -30,10 +30,10 @@ Reproducer: the check "hugezap" (kernels/linux/boot/filemap.c).
  3 files changed, 60 insertions(+), 36 deletions(-)
 
 diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
-index e9498b9d6646f7f1a04a05520c962a93d2d540a5..c674c1a65ad42eea381acc380c6426936a8e6b8d 100644
+index 76761c11cfc501261d27ccca61fb4ecb2fcb806a..46b7cf51bae60765c6a32edd702e9b7c108fad5d 100644
 --- a/arch/um/include/asm/pgtable.h
 +++ b/arch/um/include/asm/pgtable.h
-@@ -368,6 +368,11 @@ static inline void set_pmd_at(struct mm_struct *mm, unsigned long addr,
+@@ -382,6 +382,11 @@ static inline void set_pmd_at(struct mm_struct *mm, unsigned long addr,
  
  #define update_mmu_cache_pmd(vma, addr, pmd) do { } while (0)
  

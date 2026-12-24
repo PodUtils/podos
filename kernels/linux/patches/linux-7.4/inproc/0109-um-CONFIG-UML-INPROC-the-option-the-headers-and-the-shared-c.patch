@@ -19,14 +19,14 @@ arch/um/inproc must do differently.
  arch/um/include/asm/mmu.h               |  38 ++++
  arch/um/include/asm/mmu_context.h       |  22 ++
  arch/um/include/asm/page.h              |   2 +-
- arch/um/include/asm/perf_event.h        |  17 ++
+ arch/um/include/asm/perf_event.h        |  18 +-
  arch/um/include/asm/pgtable.h           |  26 +++
  arch/um/include/asm/processor-generic.h |  29 ++-
  arch/um/include/asm/stacktrace.h        |   3 +-
  arch/um/include/asm/syscall-generic.h   |   3 +-
  arch/um/include/asm/tlbflush.h          |  25 +++
  arch/um/include/asm/topology.h          |  28 +++
- arch/um/include/asm/uaccess.h           | 109 +++++++++
+ arch/um/include/asm/uaccess.h           | 111 ++++++++++
  arch/um/include/shared/as-layout.h      |   4 +
  arch/um/include/shared/mem.h            |  17 ++
  arch/um/include/shared/smp.h            |  10 +
@@ -35,17 +35,17 @@ arch/um/inproc must do differently.
  arch/um/kernel/free_report.c            |  22 ++
  arch/um/kernel/mem.c                    |  14 +-
  arch/um/kernel/physmem.c                |   8 +
- arch/um/kernel/process.c                |  44 +++-
+ arch/um/kernel/process.c                |  27 ++-
  arch/um/kernel/reboot.c                 |  12 +
  arch/um/kernel/signal.c                 |   7 +
  arch/um/kernel/stacktrace.c             |   9 +
  arch/um/kernel/sysrq.c                  |   7 +
  arch/um/kernel/time.c                   |  16 +-
- arch/um/kernel/um_arch.c                |  60 +++++
+ arch/um/kernel/um_arch.c                |  64 ++++++
  arch/um/os-Linux/Makefile               |   9 +-
  arch/um/os-Linux/file.c                 |   4 +
  arch/um/os-Linux/irq.c                  |   8 +
- arch/um/os-Linux/main.c                 |  19 ++
+ arch/um/os-Linux/main.c                 |  21 ++
  arch/um/os-Linux/mem.c                  |  31 +++
  arch/um/os-Linux/process.c              |   2 +
  arch/um/os-Linux/start_up.c             |  10 +-
@@ -59,7 +59,7 @@ arch/um/inproc must do differently.
  arch/x86/um/signal.c                    |  10 +
  arch/x86/um/syscalls_64.c               |  13 ++
  arch/x86/um/vdso/vma.c                  |  32 +++
- 52 files changed, 1151 insertions(+), 27 deletions(-)
+ 52 files changed, 1146 insertions(+), 24 deletions(-)
 
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3ea474fc3 100644
@@ -71,7 +71,7 @@ index 6cf0c1e5927b273626b5bf964952c524e3a207c3..22f120ca648de081d1a891c1fef23dc3
  obj-y += kernel/ drivers/ os-Linux/
 +obj-$(CONFIG_UML_INPROC) += inproc/
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
-index d9541d13d9eb06ed3bc06fd01bff4dbb525a3d24..28003188c785b71047b47110790930151efd10ed 100644
+index 7245e3ada1c5a7e8f3f23cb28dece946172e4361..de86058b6832590d1b3397a43efa59c303b4eeb0 100644
 --- a/arch/um/Kconfig
 +++ b/arch/um/Kconfig
 @@ -15,8 +15,10 @@ config UML
@@ -84,15 +84,15 @@ index d9541d13d9eb06ed3bc06fd01bff4dbb525a3d24..28003188c785b71047b4711079093015
 +	select ARCH_HAS_STRNLEN_USER if !UML_INPROC
 +	select GENERIC_STRNCPY_FROM_USER if UML_INPROC
 +	select GENERIC_STRNLEN_USER if UML_INPROC
- 	select ARCH_HAS_STRICT_KERNEL_RWX
+ 	select ARCH_HAS_STRICT_KERNEL_RWX if MMU
  	select HAVE_ARCH_AUDITSYSCALL
- 	select HAVE_ARCH_KASAN if X86_64
-@@ -37,7 +39,12 @@ config UML
+ 	select HAVE_ARCH_KASAN if X86_64 && MMU
+@@ -38,7 +40,12 @@ config UML
  	select ARCH_SUPPORTS_LTO_CLANG_THIN
  	select TRACE_IRQFLAGS_SUPPORT
  	select TTY # Needed for line.c
--	select HAVE_ARCH_VMAP_STACK
-+	select HAVE_ARCH_VMAP_STACK if !UML_INPROC
+-	select HAVE_ARCH_VMAP_STACK if MMU
++	select HAVE_ARCH_VMAP_STACK if MMU && !UML_INPROC
 +	select ARCH_SUPPORTS_SCHED_SMT if UML_INPROC
 +	select ARCH_WANT_DEFAULT_TOPDOWN_MMAP_LAYOUT if UML_INPROC
 +	select HAVE_PERF_EVENTS if UML_INPROC
@@ -101,7 +101,7 @@ index d9541d13d9eb06ed3bc06fd01bff4dbb525a3d24..28003188c785b71047b4711079093015
  	select HAVE_RUST
  	select ARCH_HAS_UBSAN
  	select HAVE_ARCH_TRACEHOOK
-@@ -131,6 +138,29 @@ config NR_CPUS
+@@ -136,6 +143,29 @@ config NR_CPUS
  
  source "arch/$(HEADER_ARCH)/um/Kconfig"
  
@@ -132,7 +132,7 @@ index d9541d13d9eb06ed3bc06fd01bff4dbb525a3d24..28003188c785b71047b4711079093015
  	bool
  
 diff --git a/arch/um/Makefile b/arch/um/Makefile
-index e0f0c2545381d2113900d60fc8caef8bc46fa3db..05e0d8be586d65f0df5b29a788159a5b33748dae 100644
+index c6da0a78637e5d6eff1d89b67da29df7ba9d2629..238ec3004645c8a173fb8e64732cd1739ed010a2 100644
 --- a/arch/um/Makefile
 +++ b/arch/um/Makefile
 @@ -41,6 +41,11 @@ else
@@ -205,7 +205,7 @@ index 159a29b3d4cc596bc5c04dd5171c3b4d9d336c6f..61c93e4c2e12fb9ed52e3fcca6179799
  #define current get_current()
  
 diff --git a/arch/um/include/asm/fpu/api.h b/arch/um/include/asm/fpu/api.h
-index 07fc1ea5c068bbe1fc2e8636853cdab8b2380e6f..a1469c4dcac09a500a9fe3c19b96aaf8437659af 100644
+index 1447dd2d35bd35b8bbe9c6414e3ddcf61c43dd64..01271807c2136b30aa9db37030b9567ed2f9d284 100644
 --- a/arch/um/include/asm/fpu/api.h
 +++ b/arch/um/include/asm/fpu/api.h
 @@ -19,6 +19,15 @@
@@ -633,7 +633,7 @@ index 31e49e0894c5e7ccf842ae81f9bfbe0af5958f49..444260acd02f5bb83add8a04ea4dc3ab
  #define ARCH_IRQ_DISABLED	0
  
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index c04b684d7136bd0011073e36a0896dc9748fb409..950073e6c96630c6df604861bba92568b04f2294 100644
+index a6d7ca3571a4a138adc6ddd634ee5e66eb0508aa..a5efbc905595373845f140f6c0dea7ecd4cca573 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
 @@ -6,6 +6,43 @@
@@ -680,7 +680,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..950073e6c96630c6df604861bba92568
  #include "linux/types.h"
  #include <linux/mutex.h>
  #include <linux/spinlock.h>
-@@ -36,5 +73,6 @@ typedef struct mm_context {
+@@ -44,5 +81,6 @@ typedef struct mm_context {
  		.turnstile = __MUTEX_INITIALIZER(mm.context.turnstile),	\
  		.sync_tlb_lock = __SPIN_LOCK_INITIALIZER(mm.context.sync_tlb_lock), \
  	}
@@ -688,7 +688,7 @@ index c04b684d7136bd0011073e36a0896dc9748fb409..950073e6c96630c6df604861bba92568
  
  #endif
 diff --git a/arch/um/include/asm/mmu_context.h b/arch/um/include/asm/mmu_context.h
-index c727e56ba116ce47cde3a36223d3a7f102b54de6..367212a58a3a26b7f725a1957d3c5e7ef577e25b 100644
+index 528b217da285b017c83b8a5e19f902f1cd6f5490..964a87187a84bac8b3edc9485a5c21b349216df2 100644
 --- a/arch/um/include/asm/mmu_context.h
 +++ b/arch/um/include/asm/mmu_context.h
 @@ -10,12 +10,34 @@
@@ -725,7 +725,7 @@ index c727e56ba116ce47cde3a36223d3a7f102b54de6..367212a58a3a26b7f725a1957d3c5e7e
 +#endif
  }
  
- #define init_new_context init_new_context
+ #ifdef CONFIG_MMU
 diff --git a/arch/um/include/asm/page.h b/arch/um/include/asm/page.h
 index 89c75595c35d8ca1704f191ffbd383e03c949634..6d7ac6d48f60e08d9455751203e5020a285383ac 100644
 --- a/arch/um/include/asm/page.h
@@ -740,19 +740,22 @@ index 89c75595c35d8ca1704f191ffbd383e03c949634..6d7ac6d48f60e08d9455751203e5020a
  
  typedef unsigned long phys_t;
 diff --git a/arch/um/include/asm/perf_event.h b/arch/um/include/asm/perf_event.h
-new file mode 100644
-index 0000000000000000000000000000000000000000..f40b295b751770a044dbb89c5239998966c41e8f
---- /dev/null
+index 9f774e2db1989a7214139c2c4e8a499fafc27281..f40b295b751770a044dbb89c5239998966c41e8f 100644
+--- a/arch/um/include/asm/perf_event.h
 +++ b/arch/um/include/asm/perf_event.h
-@@ -0,0 +1,17 @@
-+/* SPDX-License-Identifier: GPL-2.0 */
+@@ -1,7 +1,17 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+-#ifndef __UM_PERF_EVENT_H
+-#define __UM_PERF_EVENT_H
 +#ifndef __ASM_UM_PERF_EVENT_H
 +#define __ASM_UM_PERF_EVENT_H
 +/* Software events only: there is no hardware counter here */
-+
+ 
+-/* nothing here - clearly no real hardware support */
 +#ifdef CONFIG_PERF_EVENTS
 +#include <sysdep/ptrace_user.h>
-+
+ 
+-#endif /* __UM_PERF_EVENT_H */
 +#define perf_arch_fetch_caller_regs(r, __ip)	do {				\
 +	(r)->regs.gp[HOST_IP] = (__ip);						\
 +	(r)->regs.gp[HOST_SP] = (unsigned long)__builtin_frame_address(0);	\
@@ -763,10 +766,10 @@ index 0000000000000000000000000000000000000000..f40b295b751770a044dbb89c52399989
 +
 +#endif
 diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
-index 0e77f7a076581482bbef394ba2c2bdc5261c9999..e9498b9d6646f7f1a04a05520c962a93d2d540a5 100644
+index e1c61b7b726b888b40c8a0ca0833bfdb5800100a..76761c11cfc501261d27ccca61fb4ecb2fcb806a 100644
 --- a/arch/um/include/asm/pgtable.h
 +++ b/arch/um/include/asm/pgtable.h
-@@ -25,6 +25,12 @@
+@@ -26,6 +26,12 @@
  #define _PAGE_SWP_EXCLUSIVE	0x400
  /* in a PMD: a huge leaf (2 MiB), not a pointer to a page table */
  #define _PAGE_PSE	0x200
@@ -779,7 +782,7 @@ index 0e77f7a076581482bbef394ba2c2bdc5261c9999..e9498b9d6646f7f1a04a05520c962a93
  
  #if CONFIG_PGTABLE_LEVELS == 4
  #include <asm/pgtable-4level.h>
-@@ -50,7 +56,11 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
+@@ -51,7 +57,11 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
  
  #define VMALLOC_OFFSET	(__va_space)
  #define VMALLOC_START	((high_physmem + VMALLOC_OFFSET) & ~(VMALLOC_OFFSET-1))
@@ -791,7 +794,7 @@ index 0e77f7a076581482bbef394ba2c2bdc5261c9999..e9498b9d6646f7f1a04a05520c962a93
  #define MODULES_VADDR	VMALLOC_START
  #define MODULES_END	VMALLOC_END
  
-@@ -73,7 +83,16 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
+@@ -79,7 +89,16 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
   * get..
   */
  
@@ -808,7 +811,7 @@ index 0e77f7a076581482bbef394ba2c2bdc5261c9999..e9498b9d6646f7f1a04a05520c962a93
  
  #define pmd_none(x)	(!((unsigned long)pmd_val(x) & ~_PAGE_NEEDSYNC))
  #define	pmd_bad(x)	((pmd_val(x) & (~PAGE_MASK & ~_PAGE_USER)) != _KERNPG_TABLE)
-@@ -440,4 +459,11 @@ static inline pte_t pte_swp_clear_exclusive(pte_t pte)
+@@ -454,4 +473,11 @@ static inline pte_t pte_swp_clear_exclusive(pte_t pte)
  	return pte;
  }
  
@@ -906,10 +909,10 @@ index bcd73bcfe5771e955ea0082493808bf3361ff844..a87e22673a5c3f692e21eccb510b5ba6
  
  static inline long syscall_get_error(struct task_struct *task,
 diff --git a/arch/um/include/asm/tlbflush.h b/arch/um/include/asm/tlbflush.h
-index f8adb06eaee0ed54d08f544242a6e410ff146078..c0b47160a9f94ff6cd4cb77c04c5fc3d1c60eeaa 100644
+index ceb957b02c946555ed308bfeb0ed6fa8ddceaaa4..ef3041e44c8086621a982bd3021511dc8aa0a1d9 100644
 --- a/arch/um/include/asm/tlbflush.h
 +++ b/arch/um/include/asm/tlbflush.h
-@@ -38,6 +38,30 @@
+@@ -40,6 +40,30 @@
  
  extern int um_tlb_sync(struct mm_struct *mm);
  
@@ -940,13 +943,14 @@ index f8adb06eaee0ed54d08f544242a6e410ff146078..c0b47160a9f94ff6cd4cb77c04c5fc3d
  #ifdef CONFIG_SMP
  extern void um_tlb_flush_wait(struct mm_struct *mm);
  extern void um_uaccess_begin(struct mm_struct *mm);
-@@ -73,5 +97,6 @@ static inline void flush_tlb_kernel_range(unsigned long start,
+@@ -75,6 +99,7 @@ static inline void flush_tlb_kernel_range(unsigned long start,
  	/* Kernel needs to be synced immediately */
  	um_tlb_sync(&init_mm);
  }
 +#endif
  
- #endif
+ #else /* !CONFIG_MMU */
+ 
 diff --git a/arch/um/include/asm/topology.h b/arch/um/include/asm/topology.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..ab6d53bf7e177a374a719a834ae5270c2de24c5f
@@ -982,7 +986,7 @@ index 0000000000000000000000000000000000000000..ab6d53bf7e177a374a719a834ae5270c
 +
 +#endif
 diff --git a/arch/um/include/asm/uaccess.h b/arch/um/include/asm/uaccess.h
-index 4417c8b1d37a6d8105feb9fa4e74a8e5b5fd6e76..4c5b663967a78c5c1eb85181e99cb192ff57ebda 100644
+index e493596f6663c87b985d485e45d99f36248937cb..dc7f0b5ccf46a9ec7db8cf49f6d27a59a134c588 100644
 --- a/arch/um/include/asm/uaccess.h
 +++ b/arch/um/include/asm/uaccess.h
 @@ -11,6 +11,90 @@
@@ -1076,17 +1080,19 @@ index 4417c8b1d37a6d8105feb9fa4e74a8e5b5fd6e76..4c5b663967a78c5c1eb85181e99cb192
  #define __under_task_size(addr, size) \
  	(((unsigned long) (addr) < TASK_SIZE) && \
  	 (((unsigned long) (addr) + (size)) < TASK_SIZE))
-@@ -22,6 +106,7 @@ extern unsigned long raw_copy_from_user(void *to, const void __user *from, unsig
+@@ -23,19 +107,45 @@ extern unsigned long raw_copy_from_user(void *to, const void __user *from, unsig
  extern unsigned long raw_copy_to_user(void __user *to, const void *from, unsigned long n);
  extern unsigned long __clear_user(void __user *mem, unsigned long len);
  static inline int __access_ok(const void __user *ptr, unsigned long size);
 +#endif
++#endif
  
++#if defined(CONFIG_MMU) || defined(CONFIG_UML_INPROC)
  /* Teach asm-generic/uaccess.h that we have C functions for these. */
  #define __access_ok __access_ok
-@@ -31,12 +116,35 @@ static inline int __access_ok(const void __user *ptr, unsigned long size);
+ #define __clear_user __clear_user
  
- #include <asm-generic/uaccess.h>
+ #define INLINE_COPY_USER
  
 +#ifdef CONFIG_UML_INPROC
 +static __always_inline int __access_ok(const void __user *ptr, unsigned long size)
@@ -1120,18 +1126,19 @@ index 4417c8b1d37a6d8105feb9fa4e74a8e5b5fd6e76..4c5b663967a78c5c1eb85181e99cb192
  #define __get_kernel_nofault(dst, src, type, err_label)			\
  do {									\
  	int __faulted;							\
-@@ -62,5 +170,6 @@ do {									\
- 	barrier();							\
+@@ -62,6 +172,7 @@ do {									\
  	current->thread.segv_continue = NULL;				\
  } while (0)
+ #endif
 +#endif
  
- #endif
+ #include <asm-generic/uaccess.h>
+ 
 diff --git a/arch/um/include/shared/as-layout.h b/arch/um/include/shared/as-layout.h
-index 02ef258e3395e090a0367e343915c16a083ac917..84ba19bcf7ee0e80d7459c956d48030d308f06a3 100644
+index 7c4ccb6d9d37f7ccf6255f1b28e71c1911a95495..e904dd59a94519b24ca2fd3099710888cb09008a 100644
 --- a/arch/um/include/shared/as-layout.h
 +++ b/arch/um/include/shared/as-layout.h
-@@ -38,6 +38,10 @@ extern unsigned long long physmem_size;
+@@ -39,6 +39,10 @@ extern unsigned long long physmem_size;
  
  extern unsigned long high_physmem;
  extern unsigned long uml_physmem;
@@ -1197,24 +1204,28 @@ index 06e3faa950913a6ce83ff7b2139391b41dbf35b0..5f2e50f177cb77a26d50c7d8a282b8b2
  void uml_ipi_handler(int vector);
  
 diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
-index fa0cdf88dc2db8601c4a912bb0006df8c87df48b..41ea0eaf3912de7be02f23ee3d0b7387cb8e4278 100644
+index 13fb2529fdc67fcf5ea1e28321d04118b442906c..5e27c97c94cbcb5b01884069e0a5339d23ffb020 100644
 --- a/arch/um/kernel/Makefile
 +++ b/arch/um/kernel/Makefile
-@@ -15,17 +15,24 @@ CPPFLAGS_vmlinux.lds := -DSTART=$(LDS_START)		\
+@@ -15,21 +15,28 @@ CPPFLAGS_vmlinux.lds := -DSTART=$(LDS_START)		\
  always-$(KBUILD_BUILTIN) := vmlinux.lds
  
  obj-y = config.o exec.o exitcode.o irq.o ksyms.o mem.o \
 -	physmem.o process.o ptrace.o reboot.o sigio.o \
--	signal.o sysrq.o time.o tlb.o trap.o \
+-	signal.o sysrq.o time.o trap.o \
 -	um_arch.o umid.o kmsg_dump.o capflags.o skas/
 +	physmem.o process.o ptrace.o reboot.o \
 +	signal.o sysrq.o time.o \
 +	um_arch.o umid.o kmsg_dump.o capflags.o
  obj-y += load_file.o
 +ifdef CONFIG_UML_INPROC
-+obj-y += skas/syscall.o
++obj-y += mem-pgtable.o skas/syscall.o
 +else
-+obj-y += sigio.o tlb.o trap.o skas/
++obj-y += sigio.o trap.o skas/
+ obj-$(CONFIG_MMU) += mem-pgtable.o tlb.o trap-mmu.o
+ ifneq ($(CONFIG_MMU),y)
+ obj-y += trap-nommu.o
+ endif
 +endif
  
  obj-$(CONFIG_BLK_DEV_INITRD) += initrd.o
@@ -1318,10 +1329,10 @@ index 602a94fdecc7962bb09c382503595b1aa4ef91d1..9c96832c37b8624f24b02b0ea884285e
  		(PAGE_SIZE << page_reporting_order) >> 10);
  	return 0;
 diff --git a/arch/um/kernel/mem.c b/arch/um/kernel/mem.c
-index 1eef0e42ef5dba4b3cbc5ec4ddf1189c16c6d3d8..f1e4c8d3c7e59b1a9f2ec8122213ae9bbb9f349b 100644
+index 2219827ac3adaf58948821f50f64f278a4540ff8..bae2d742d36556903526ac7f542f9f3eaed99a5c 100644
 --- a/arch/um/kernel/mem.c
 +++ b/arch/um/kernel/mem.c
-@@ -64,8 +64,14 @@ void __init arch_mm_preinit(void)
+@@ -63,9 +63,15 @@ void __init arch_mm_preinit(void)
  	/* Map in the area just after the brk now that kmalloc is about
  	 * to be turned on.
  	 */
@@ -1331,7 +1342,8 @@ index 1eef0e42ef5dba4b3cbc5ec4ddf1189c16c6d3d8..f1e4c8d3c7e59b1a9f2ec8122213ae9b
  	brk_end = PAGE_ALIGN((unsigned long) sbrk(0));
 +#endif
 +#ifndef CONFIG_UML_INPROC
- 	map_memory(brk_end, __pa(brk_end), uml_reserved - brk_end, 1, 1, 0);
+ 	map_memory(brk_end, __pa(brk_end), uml_reserved - brk_end, 1, 1,
+ 		   !IS_ENABLED(CONFIG_MMU));
 +#endif
  	memblock_free((void *)brk_end, uml_reserved - brk_end);
  	uml_reserved = brk_end;
@@ -1348,7 +1360,7 @@ index 1eef0e42ef5dba4b3cbc5ec4ddf1189c16c6d3d8..f1e4c8d3c7e59b1a9f2ec8122213ae9b
  }
  
  /*
-@@ -135,5 +145,7 @@ void mark_rodata_ro(void)
+@@ -106,5 +116,7 @@ void mark_rodata_ro(void)
  	unsigned long rodata_start = PFN_ALIGN(__start_rodata);
  	unsigned long rodata_end = PFN_ALIGN(__end_rodata);
  
@@ -1358,7 +1370,7 @@ index 1eef0e42ef5dba4b3cbc5ec4ddf1189c16c6d3d8..f1e4c8d3c7e59b1a9f2ec8122213ae9b
 +		os_protect_memory((void *)rodata_start, rodata_end - rodata_start, 1, 0, 0);
  }
 diff --git a/arch/um/kernel/physmem.c b/arch/um/kernel/physmem.c
-index 0a36c733252265896e05fda03845a7e505b2c3e4..8b0abf8263b05b6ca1cd6f73bfa98a087ac07bc0 100644
+index 276342e3317274da153d2821b9e00aeaa9e38012..721bde7a73b2ac02f20549b50c4b025a369f0441 100644
 --- a/arch/um/kernel/physmem.c
 +++ b/arch/um/kernel/physmem.c
 @@ -17,6 +17,9 @@
@@ -1391,7 +1403,7 @@ index 0a36c733252265896e05fda03845a7e505b2c3e4..8b0abf8263b05b6ca1cd6f73bfa98a08
  	memblock_add(__pa(start), len);
  	memblock_reserve(__pa(start), reserve);
 diff --git a/arch/um/kernel/process.c b/arch/um/kernel/process.c
-index 2d2522fbb080fc0c13e58a573d11ff0566951d1d..47bd68530a89f52cf0fddd22283828094e293b18 100644
+index 3e9b13ca0512bf6e7a54bd00f3f94647c18ec3dc..667aa850d865b3ee769695022d521b2f1fa7194c 100644
 --- a/arch/um/kernel/process.c
 +++ b/arch/um/kernel/process.c
 @@ -38,6 +38,11 @@
@@ -1470,56 +1482,22 @@ index 2d2522fbb080fc0c13e58a573d11ff0566951d1d..47bd68530a89f52cf0fddd2228382809
  
  int __uml_cant_sleep(void) {
  	return in_atomic() || irqs_disabled() || in_interrupt();
-@@ -291,13 +315,13 @@ unsigned long arch_align_stack(unsigned long sp)
- 
- unsigned long __get_wchan(struct task_struct *p)
- {
--	unsigned long stack_page, sp, ip;
-+	unsigned long stack_page, sp, ip, ret = 0;
- 	bool seen_sched = 0;
- 
--	stack_page = (unsigned long) task_stack_page(p);
--	/* Bail if the process has no kernel stack for some reason */
--	if (stack_page == 0)
-+	/* Bail if the process has no kernel stack any more, and keep it meanwhile */
-+	if (!try_get_task_stack(p))
- 		return 0;
-+	stack_page = (unsigned long) task_stack_page(p);
- 
- 	sp = p->thread.switch_buf->JB_SP;
- 	/*
-@@ -305,18 +329,22 @@ unsigned long __get_wchan(struct task_struct *p)
- 	 * stack for some reason
- 	 */
- 	if (sp < stack_page)
--		return 0;
-+		goto out;
- 
- 	while (sp < stack_page + THREAD_SIZE) {
- 		ip = *((unsigned long *) sp);
+@@ -308,8 +332,9 @@ static unsigned long ___get_wchan(struct task_struct *p)
  		if (in_sched_functions(ip))
  			/* Ignore everything until we're above the scheduler */
  			seen_sched = 1;
 -		else if (kernel_text_address(ip) && seen_sched)
--			return ip;
 +		else if (kernel_text_address(ip) && seen_sched) {
-+			ret = ip;
-+			break;
+ 			return ip;
 +		}
  
  		sp += sizeof(unsigned long);
  	}
- 
--	return 0;
-+out:
-+	put_task_stack(p);
-+	return ret;
- }
 diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
-index f37e4d45d8801d93b4b2e4101de116d3d6be781c..8969c745d5c3101b2b21976e3b8808ea03ce34bd 100644
+index e1fb4c3827ce2ae94470a7abd33550c6384e91e3..c30febc987136c115076437ebcf8a610840fa875 100644
 --- a/arch/um/kernel/reboot.c
 +++ b/arch/um/kernel/reboot.c
-@@ -15,13 +15,18 @@
+@@ -17,13 +17,18 @@
  #include <irq_kern.h>
  #include <kern_util.h>
  #include <os.h>
@@ -1538,7 +1516,7 @@ index f37e4d45d8801d93b4b2e4101de116d3d6be781c..8969c745d5c3101b2b21976e3b8808ea
  	struct task_struct *p;
  	int pid;
  
-@@ -40,10 +45,14 @@ static void kill_off_processes(void)
+@@ -42,10 +47,14 @@ static void kill_off_processes(void)
  		os_kill_ptraced_process(pid, 1);
  	}
  	read_unlock(&tasklist_lock);
@@ -1553,7 +1531,7 @@ index f37e4d45d8801d93b4b2e4101de116d3d6be781c..8969c745d5c3101b2b21976e3b8808ea
  	kmalloc_ok = 0;
  	do_uml_exitcalls();
  	kill_off_processes();
-@@ -101,6 +110,9 @@ static void power_off_timeout(struct work_struct *work)
+@@ -103,6 +112,9 @@ static void power_off_timeout(struct work_struct *work)
  {
  	pr_emerg("The power-off for a host signal did not end in %d s: UML exits now\n",
  		 POWER_OFF_TIMEOUT_S);
@@ -1625,7 +1603,7 @@ index fd3b61b3d4d2bd836e354d0e4c42dcc82c1c1c40..1eb5e974be532ba1c75f45a786531d41
  
  static void save_addr(void *data, unsigned long address, int reliable)
 diff --git a/arch/um/kernel/sysrq.c b/arch/um/kernel/sysrq.c
-index 13ee5666668dd450ed377289a3c222b566467c16..637bcfbd5aa9cfed41fd24e0dd1eaec30b0c0924 100644
+index 5a2c28e0929492c2330f4cdb4673b72b83ea0161..6f25aaf64fff289528f370d83f88c18a22ba1f6b 100644
 --- a/arch/um/kernel/sysrq.c
 +++ b/arch/um/kernel/sysrq.c
 @@ -30,8 +30,11 @@ void show_stack(struct task_struct *task, unsigned long *stack,
@@ -1657,10 +1635,10 @@ index 13ee5666668dd450ed377289a3c222b566467c16..637bcfbd5aa9cfed41fd24e0dd1eaec3
 +		put_task_stack(task);
  }
 diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
-index 38490195e64370f04d833930f8206e4492f1c060..38a6ac28c1711380494c078d483414e9b19e9b12 100644
+index ac8b8a1503c4fe1148ccb794f9a1f85e94e4e2e6..e294eddf3b7981e39ad718bb91380ae87659ce05 100644
 --- a/arch/um/kernel/time.c
 +++ b/arch/um/kernel/time.c
-@@ -873,10 +873,12 @@ static irqreturn_t um_timer(int irq, void *dev)
+@@ -882,10 +882,12 @@ static irqreturn_t um_timer(int irq, void *dev)
  	 * With infinite CPU time-travel, we can only get here when userspace
  	 * is not executing. Do not notify there and avoid spurious scheduling.
  	 */
@@ -1668,12 +1646,12 @@ index 38490195e64370f04d833930f8206e4492f1c060..38a6ac28c1711380494c078d483414e9
  	if (time_travel_mode != TT_MODE_INFCPU &&
  	    time_travel_mode != TT_MODE_EXTERNAL &&
  	    get_current()->mm)
- 		os_alarm_process(get_current()->mm->context.id.pid);
+ 		os_alarm_process(current_mm_id()->pid);
 +#endif
  
  	evt->event_handler(evt);
  
-@@ -908,6 +910,10 @@ static u64 timer_read(struct clocksource *cs)
+@@ -917,6 +919,10 @@ static u64 timer_read(struct clocksource *cs)
  }
  
  int um_host_clock;
@@ -1684,7 +1662,7 @@ index 38490195e64370f04d833930f8206e4492f1c060..38a6ac28c1711380494c078d483414e9
  
  #ifdef CONFIG_GENERIC_GETTIMEOFDAY
  static int um_vdso_hostclock = 1;
-@@ -968,9 +974,17 @@ static void __init um_timer_init(void)
+@@ -977,9 +983,17 @@ static void __init um_timer_init(void)
  	}
  
  #ifdef CONFIG_GENERIC_GETTIMEOFDAY
@@ -1704,7 +1682,7 @@ index 38490195e64370f04d833930f8206e4492f1c060..38a6ac28c1711380494c078d483414e9
  		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
  		um_host_clock = 1;
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
-index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ededf7fc85 100644
+index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f56ae902be 100644
 --- a/arch/um/kernel/um_arch.c
 +++ b/arch/um/kernel/um_arch.c
 @@ -20,6 +20,7 @@
@@ -1715,18 +1693,19 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  
  #include <asm/processor.h>
  #include <asm/cpufeature.h>
-@@ -35,6 +36,10 @@
+@@ -35,6 +36,11 @@
  #include <os.h>
  
  #include "um_arch.h"
 +#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
 +void um_early_init(void);
 +unsigned long um_host_vdso_base(void);
 +#endif
  
  #define DEFAULT_COMMAND_LINE_ROOT "root=98:0"
  #define DEFAULT_COMMAND_LINE_CONSOLE "console=tty0"
-@@ -68,8 +73,17 @@ EXPORT_SYMBOL(boot_cpu_data);
+@@ -73,8 +79,17 @@ EXPORT_SYMBOL(boot_cpu_data);
  /* Changed in setup_arch, which is called in early boot */
  static char host_info[(__NEW_UTS_LEN + 1) * 5];
  
@@ -1744,7 +1723,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  	int i = 0;
  
  #if IS_ENABLED(CONFIG_SMP)
-@@ -123,6 +137,12 @@ const struct seq_operations cpuinfo_op = {
+@@ -128,6 +143,12 @@ const struct seq_operations cpuinfo_op = {
  
  /* Set in linux_main */
  unsigned long uml_physmem;
@@ -1757,7 +1736,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  EXPORT_SYMBOL(uml_physmem);
  
  unsigned long uml_reserved; /* Also modified in mem_init */
-@@ -231,6 +251,16 @@ static void __init uml_postsetup(void)
+@@ -236,6 +257,17 @@ static void __init uml_postsetup(void)
  static int panic_exit(struct notifier_block *self, unsigned long unused1,
  		      void *unused2)
  {
@@ -1766,6 +1745,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
 +	unsigned long calls[16];
 +	int i, n = stack_trace_save(calls, ARRAY_SIZE(calls), 1);
 +
++	um_end_soon(UM_EXIT_PANIC);	/* also when nobody reads what is written now */
 +	um_hprintf("um: the kernel of the guest has panicked: %s (CPU %d, %s[%d])\n", unused2 ? (char *)unused2 : "", raw_smp_processor_id(),
 +		   current->comm, current->pid);
 +	for (i = 0; i < n; i++)
@@ -1774,7 +1754,17 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  	kmsg_dump(KMSG_DUMP_PANIC);
  	bust_spinlocks(1);
  	bust_spinlocks(0);
-@@ -312,6 +342,9 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -257,7 +289,9 @@ void uml_finishsetup(void)
+ 
+ 	uml_postsetup();
+ 
++#ifndef CONFIG_UML_INPROC	/* there start_uml() calls it, and goes on by itself */
+ 	new_thread_handler();
++#endif
+ }
+ 
+ /* Set during early boot */
+@@ -393,6 +427,9 @@ void __init linux_main(int argc, char **argv, char **envp)
  	unsigned int i;
  	int add;
  
@@ -1784,10 +1774,10 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  	for (i = 1; i < argc; i++) {
  		if ((i == 1) && (argv[i][0] == ' '))
  			continue;
-@@ -327,6 +360,11 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -408,6 +445,11 @@ void __init linux_main(int argc, char **argv, char **envp)
  		add_arg(DEFAULT_COMMAND_LINE_CONSOLE);
  
- 	host_task_size = get_top_address(envp);
+ 	host_task_size = os_top_address(get_top_address(envp), STUB_SIZE);
 +#ifdef CONFIG_UML_INPROC
 +	/* the vDSO of the host stays mapped in every process: it must not lie where the programs are */
 +	if (um_host_vdso_base() && um_host_vdso_base() - SZ_1M < host_task_size)
@@ -1796,7 +1786,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  	/* reserve a few pages for the stubs */
  	stub_start = host_task_size - STUB_SIZE;
  	host_task_size = stub_start;
-@@ -347,7 +385,12 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -428,7 +470,12 @@ void __init linux_main(int argc, char **argv, char **envp)
  
  	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
  
@@ -1809,7 +1799,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  
  	/*
  	 * Increase physical memory size for exec-shield users
-@@ -369,13 +412,22 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -450,13 +497,22 @@ void __init linux_main(int argc, char **argv, char **envp)
  	setup_machinename(init_utsname()->machine);
  
  	physmem_size = PAGE_ALIGN(physmem_size);
@@ -1832,7 +1822,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  	high_physmem = uml_physmem + physmem_size;
  
  	start_vm = VMALLOC_START;
-@@ -386,6 +438,10 @@ int __init linux_main(int argc, char **argv, char **envp)
+@@ -467,6 +523,10 @@ void __init linux_main(int argc, char **argv, char **envp)
  	avail = stack - start_vm;
  	if (physmem_size > avail)
  		virtmem_size = avail;
@@ -1843,7 +1833,7 @@ index e4ee693961e4e70addfb107faa490f189c2f29af..d448953688fa46c97b6f1e7ac89166ed
  	end_vm = start_vm + virtmem_size;
  
  	if (virtmem_size < physmem_size)
-@@ -409,7 +465,11 @@ void __init setup_arch(char **cmdline_p)
+@@ -490,7 +550,11 @@ void __init setup_arch(char **cmdline_p)
  	u8 rng_seed[32];
  
  	stack_protections((unsigned long) init_task.stack);
@@ -1916,32 +1906,34 @@ index cf7e49c08b210d7c0902b9e416955317f3f04584..1d1999836662728ab54b97bbec4f3996
  
  static struct epoll_event epoll_events[MAX_EPOLL_EVENTS];
 diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
-index 66e69b6fdcfe80db3afa747f584ec2de225d4861..720747ff974ff2b7d90fce07dc14e4fd87480bcd 100644
+index 1900f10be25e398374fc919dea945651055b0c8a..e70806dc52c1602a63dd02ad3771a502c465cce9 100644
 --- a/arch/um/os-Linux/main.c
 +++ b/arch/um/os-Linux/main.c
-@@ -119,6 +119,11 @@ static void __init setup_env_path(void)
+@@ -192,6 +192,12 @@ static void __init reset_signals(void)
  	}
  }
  
 +#ifdef CONFIG_UML_INPROC
 +extern void um_prepare_libc(void);
-+extern int um_run_main(int (*fn)(int, char **, char **), int argc, char **argv, char **envp);
++extern void um_check_host(void);
++extern int um_run_main(void (*fn)(int, char **, char **), int argc, char **argv, char **envp);
 +#endif
 +
- int __init main(int argc, char **argv, char **envp)
- {
- 	char **new_argv;
-@@ -139,6 +144,9 @@ int __init main(int argc, char **argv, char **envp)
+ static char **new_argv;
+ 
+ /*
+@@ -256,6 +262,10 @@ int __init main(int argc, char **argv, char **envp)
  		execve(buf, argv, envp);
  	}
  
 +#ifdef CONFIG_UML_INPROC
++	um_check_host();
 +	um_prepare_libc();
 +#endif
  	set_stklim();
  
  	setup_env_path();
-@@ -169,7 +177,12 @@ int __init main(int argc, char **argv, char **envp)
+@@ -286,7 +296,12 @@ int __init main(int argc, char **argv, char **envp)
  	scan_elf_aux(envp);
  
  	change_sig(SIGPIPE, 0);
@@ -1949,12 +1941,12 @@ index 66e69b6fdcfe80db3afa747f584ec2de225d4861..720747ff974ff2b7d90fce07dc14e4fd
 +	/* the copies: they are on the heap, which every process will share */
 +	_exit(um_run_main(linux_main, argc, new_argv, envp));	/* it comes back only if it cannot start */
 +#else
- 	ret = linux_main(argc, argv, envp);
+ 	linux_main(argc, argv, envp);
 +#endif
+ }
  
- 	/*
- 	 * Disable SIGPROF - I have no idea why libc doesn't do this or turn
-@@ -273,6 +286,12 @@ void __wrap_free(void *ptr)
+ void os_exit(bool reboot)
+@@ -394,6 +409,12 @@ void __wrap_free(void *ptr)
  	 * there is a possibility for memory leaks.
  	 */
  
@@ -2091,10 +2083,10 @@ index 054ac03bbf5eebef1a25d853e6ab9d18e1ad1841..df298662d81ad68133654afb3588e191
 +#endif
  }
 diff --git a/arch/um/os-Linux/time.c b/arch/um/os-Linux/time.c
-index 989aa93da03c9ffd26cd8c7813a0f4ab449e2310..ce9221d4b191c6b58cc9d25c70ed4e8b1c3e6c16 100644
+index 9bb15210ba2485a5c212022f03ed2c3e4d99b51b..6a3219d72b8f265a2973c6634982b4b2bf06b028 100644
 --- a/arch/um/os-Linux/time.c
 +++ b/arch/um/os-Linux/time.c
-@@ -21,7 +21,9 @@
+@@ -22,7 +22,9 @@
  #include <string.h>
  #include "internal.h"
  
@@ -2104,7 +2096,7 @@ index 989aa93da03c9ffd26cd8c7813a0f4ab449e2310..ce9221d4b191c6b58cc9d25c70ed4e8b
  
  static inline long long timespec_to_ns(const struct timespec *ts)
  {
-@@ -36,6 +38,7 @@ long long os_persistent_clock_emulation(void)
+@@ -37,6 +39,7 @@ long long os_persistent_clock_emulation(void)
  	return timespec_to_ns(&realtime_tp);
  }
  
@@ -2112,7 +2104,7 @@ index 989aa93da03c9ffd26cd8c7813a0f4ab449e2310..ce9221d4b191c6b58cc9d25c70ed4e8b
  #ifndef sigev_notify_thread_id
  #define sigev_notify_thread_id _sigev_un._tid
  #endif
-@@ -101,6 +104,7 @@ void os_timer_disable(int cpu)
+@@ -102,6 +105,7 @@ void os_timer_disable(int cpu)
  	memset(&its, 0, sizeof(struct itimerspec));
  	timer_settime(event_high_res_timer[cpu], 0, &its, NULL);
  }
@@ -2120,7 +2112,7 @@ index 989aa93da03c9ffd26cd8c7813a0f4ab449e2310..ce9221d4b191c6b58cc9d25c70ed4e8b
  
  long long os_nsecs(void)
  {
-@@ -139,6 +143,7 @@ int os_host_clock_in_vdso(void)
+@@ -140,6 +144,7 @@ int os_host_clock_in_vdso(void)
  	return 0;
  }
  
@@ -2128,9 +2120,9 @@ index 989aa93da03c9ffd26cd8c7813a0f4ab449e2310..ce9221d4b191c6b58cc9d25c70ed4e8b
  static __thread int wake_signals;
  
  void os_idle_prepare(void)
-@@ -190,3 +195,4 @@ void os_idle_sleep(void)
+@@ -216,3 +221,4 @@ void os_idle_sleep(void)
  	/* Restore the signal mask. */
- 	sigprocmask(SIG_UNBLOCK, &set, NULL);
+ 	sigprocmask(SIG_SETMASK, &old, NULL);
  }
 +#endif
 diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
@@ -2157,7 +2149,7 @@ index e3ad71a0d13c41456064545aec8b9a35570f0300..89b2b88a6285e6e735fd059ca3245fb2
  
  	/*
 diff --git a/arch/x86/um/Makefile b/arch/x86/um/Makefile
-index f9ea75bf43aca3cc8701662e7cbea6c31ea05f7c..eccf97690fed35316b88578bf8a0e766da8d39dd 100644
+index 21b0dccc387d49f9609347aeb8c6cdd9bb28d068..626dc8276cab27c6ab80f71a91da7d2ad5aabb81 100644
 --- a/arch/x86/um/Makefile
 +++ b/arch/x86/um/Makefile
 @@ -11,7 +11,7 @@ endif
@@ -2184,7 +2176,7 @@ index f9ea75bf43aca3cc8701662e7cbea6c31ea05f7c..eccf97690fed35316b88578bf8a0e766
 +
  subarch-$(CONFIG_MODULES) += ../kernel/module.o
  
- USER_OBJS := bugs_$(BITS).o ptrace_user.o fault.o
+ USER_OBJS := bugs_$(BITS).o ptrace_user.o
 diff --git a/arch/x86/um/asm/processor.h b/arch/x86/um/asm/processor.h
 index e222d2ae28fd77abaef53664805547670155155e..6b9ab89f214cdf25f5a3b9269d0c75d4851e9654 100644
 --- a/arch/x86/um/asm/processor.h
@@ -2333,7 +2325,7 @@ index 6a00a28c9cca77ff2124c8718dcae84b8dae24b5..180deb0ab2ae6c23ac565ec2a334913f
  			(unsigned long) arg2;
  		ret = 0;
 diff --git a/arch/x86/um/vdso/vma.c b/arch/x86/um/vdso/vma.c
-index 9694ce8c075d717891b2c5f59e16059767ade3e5..3abda842ebce390d02a9fab66e13c55e99d07341 100644
+index c65aedf122c6c93956a18dfda70e1008ed1b7cae..8e4fbd53eacb25a37dcf9350fe3c293d2362b0b8 100644
 --- a/arch/x86/um/vdso/vma.c
 +++ b/arch/x86/um/vdso/vma.c
 @@ -11,6 +11,9 @@
@@ -2344,9 +2336,9 @@ index 9694ce8c075d717891b2c5f59e16059767ade3e5..3abda842ebce390d02a9fab66e13c55e
 +#include <linux/time_namespace.h>
 +#include <asm/inproc.h>
  
- /*
-  * The top of the address space: the vvar pages, then the vDSO (up to
-@@ -35,6 +38,23 @@ static int __init init_vdso(void)
+ #ifndef CONFIG_MMU
+ #error "The vvar pages of this vDSO need CONFIG_MMU"
+@@ -39,6 +42,23 @@ static int __init init_vdso(void)
  
  	um_vdso_addr = task_size - UM_VDSO_PAGES * PAGE_SIZE;
  
@@ -2370,7 +2362,7 @@ index 9694ce8c075d717891b2c5f59e16059767ade3e5..3abda842ebce390d02a9fab66e13c55e
  	for (i = 0; i < um_vdso_npages; i++) {
  		unsigned long n = min_t(unsigned long, PAGE_SIZE, size - i * PAGE_SIZE);
  
-@@ -70,6 +90,18 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+@@ -74,6 +94,18 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
  		VM_READ|VM_EXEC|
  		VM_MAYREAD|VM_MAYWRITE|VM_MAYEXEC,
  		&vdso_mapping);

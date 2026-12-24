@@ -35,7 +35,7 @@ index f6f75d206762ac6f1452b1c8f6269a4cb15a9b58..992131fa7f4fca9431e24921517db2a9
  	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->start_code : 1) : 0);
  	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->end_code : 1) : 0);
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index 1455de58e53cf0446e1674cdbfd096cfdf2acaa9..69497529c31539e1814c1a851349aeb150a6944d 100644
+index 7685660c36241e500628f228bc030278d84939db..df54cdbb43b5c5bd78c8437ca0e25688c16b6627 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -101,6 +101,9 @@
@@ -104,7 +104,7 @@ index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2d1c25c5e1b2461ce5a8d88692116d04
  		    global_node_page_state(NR_FILE_MAPPED));
  	show_val_kb(m, "Shmem:          ", i.sharedram);
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
-index a0b12cfb34c32bbeb06a9022469f6999be8f4815..ba810e6be4dc4df5007787069d83c87327f22ff2 100644
+index b87d3e86442d0cf0f604ddeeb30c956deb6bbde5..65b2ca3c338fbc2e3bb794be132435039f3386d9 100644
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
 @@ -28,6 +28,11 @@

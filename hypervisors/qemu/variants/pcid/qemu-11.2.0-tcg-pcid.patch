@@ -388,17 +388,17 @@ index d79eae58d..1fed159f3 100644
  static inline void tlb_set_dirty1_locked(CPUTLBEntry *tlb_entry,
                                           vaddr addr)
 diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
-index 4313864d2..520df5d24 100644
+index 5e28bbde5..0bf7dc9f9 100644
 --- a/accel/tcg/tb-maint.c
 +++ b/accel/tcg/tb-maint.c
-@@ -780,6 +780,7 @@ void tb_flush__exclusive_or_serial(void)
- 
-     CPU_FOREACH(cpu) {
-         tcg_flush_jmp_cache(cpu);
-+        tlb_ctx_tb_flush(cpu);
+@@ -783,6 +783,7 @@ void tb_flush__exclusive_or_serial(void)
+     WITH_RCU_READ_LOCK_GUARD() {
+         CPU_FOREACH(cpu) {
+             tcg_flush_jmp_cache(cpu);
++            tlb_ctx_tb_flush(cpu);
+         }
      }
  
-     qht_reset_size(&tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
 diff --git a/accel/tcg/trace-events b/accel/tcg/trace-events
 index 0816cafd3..b9b1021ba 100644
 --- a/accel/tcg/trace-events

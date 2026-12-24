@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """Cut the tree of uml-inproc into the patches of
-kernels/linux/patches/linux-7.3.7/inproc/ (kernels/README.md, "uml-inproc").
+kernels/linux/patches/linux-7.4/inproc/ (kernels/README.md, "uml-inproc").
 
     inproc-split.py TREE BASE HEAD OUT
 
-TREE is a git tree of Linux 7.3.7, BASE the commit with the patches of
+TREE is a git tree of Linux 7.4, BASE the commit with the patches of
 uml-smp, HEAD the finished tree. The table below is the cut: each changed
 file belongs to one patch. The series compiles as a whole only: the new
 files of arch/um/inproc use each other. The tool writes OUT/NNNN-*.patch,

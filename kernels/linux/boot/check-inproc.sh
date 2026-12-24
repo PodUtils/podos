@@ -28,7 +28,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" growmap around "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "forkcow 250 8" "bench 300" "badframe" "stacks" "textpatch" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "forkcow 250 8" "bench 300" "badframe" "stacks" "textpatch" "swapped" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -168,6 +168,30 @@ if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
 	fail "short: exit $rc"
 fi
 echo "boot check $target: short: $(grep -a 'takes:' "$log" | sed 's/.*takes: //' | paste -sd';' | sed 's/;/; /g')"
+# refused (T-158): on a host that refuses what this kernel needs, it says so in
+# one line and ends with 1. Once it hung, or ended with a signal.
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/refuse" "$here/refuse.c" && chmod 755 "$dir/refuse"
+for what in memfd:1 wx:13 threads:11 processes:11 sud:22 waitid:22; do
+	log="$dir/refused.log" rc=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/run" timeout -k 5 20 "$dir/refuse" "$what" "$dir/linux" mem=512M ncpus=2 \
+		initrd="$dir/short.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=refused panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+	[ "$rc" = 1 ] && grep -aq '^um: .*\(refuses\|gives no file\)' "$log" || { tail -n 5 "$log" | cut -c1-200 >&2; fail "refused $what: exit $rc"; }
+done
+echo "boot check $target: refused: memfd, writable and executable memory, threads, processes, syscall user dispatch and waitid: one line, exit 1"
+# panicked (T-103): the first process ends with 11, and no other one stays.
+printf '%s\n' "panic" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/panic.cpio.gz"
+log="$dir/panic.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 60 "$dir/linux" mem=512M ncpus=2 \
+	initrd="$dir/panic.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=panic panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+sleep 0.5
+[ "$rc" = 11 ] || fail "panicked: exit $rc, not 11"
+! pgrep -f "^$dir/linux " >/dev/null || fail "panicked: a process of the guest is left"
+echo "boot check $target: panicked: exit 11, no process is left"
+# Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
+"$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+"$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+"$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 # A parent that blocks all signals, and power-offs by a host signal (T-113).
 image="$dir/linux"
 . "$here/umlsig.sh"
