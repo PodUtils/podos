@@ -20,8 +20,8 @@
 // or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
 // tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO of
 // the stub only for the clock: hostvdso.c) or "sigbus" (a SIGBUS of
-// guest code has the fault address of the host: sigbus.c) or "nxjump" or
-// "pgtables N" (nxjump.c) or "thpsplit",
+// guest code has the fault address of the host: sigbus.c) or "nxjump",
+// "pgtables N" or "badexec MS" (nxjump.c) or "thpsplit",
 // "fusemap" (a delayed read of a mapped FUSE file: fusemap.c),
 // "swapthp DEV MIB LIMIT" or "forkburst N MS" (cover.c) or "noarg
 // PREFIX" (no word of the argv or the environment of init starts with PREFIX) or "reboot
@@ -66,6 +66,7 @@ int hostvdso_check(int strict);
 int sigbus_check(void);
 int nxjump_check(void);
 int pgtables_check(int n);
+int badexec_check(int ms);
 int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
@@ -383,6 +384,8 @@ static int list_check(void)
 			ok = !nxjump_check();
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
 			ok = !pgtables_check(ms);
+		else if (sscanf(line, "badexec %d", &ms) == 1)
+			ok = ms > 0 && !badexec_check(ms);
 		else if (strcmp(line, "fusemap\n") == 0)
 			ok = !fusemap_check();
 		else if (strncmp(line, "thpsplit", 8) == 0)
