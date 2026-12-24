@@ -61,6 +61,8 @@ a file that the guest made was not open for append.
 At its end the kernel removed all files of its directory in uml_dir. It
 followed a link in place of that directory, and then removed the files of
 somebody else.
+With no HOME and no uml_dir= the kernel died at boot. It now runs without that
+directory, and without mconsole.
 
 A touch() of the guest (a time with no value) now also reaches the host, and
 a time keeps its nanoseconds. A create that fails after the open of the host
@@ -68,13 +70,13 @@ does not keep the descriptor, and no descriptor stays open over an exec.
 ---
  arch/um/include/shared/os.h |   5 +
  arch/um/os-Linux/main.c     |  41 ++
- arch/um/os-Linux/umid.c     |  54 +--
+ arch/um/os-Linux/umid.c     |  62 +--
  fs/hostfs/Makefile          |   1 +
  fs/hostfs/hostfs.h          |  46 ++-
  fs/hostfs/hostfs_kern.c     | 639 ++++++++++++++++++++++---------
  fs/hostfs/hostfs_user.c     | 728 ++++++++++++++++++++++++++----------
  fs/hostfs/hostfs_user_exp.c |   6 +
- 8 files changed, 1119 insertions(+), 401 deletions(-)
+ 8 files changed, 1126 insertions(+), 402 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index 4d23b09..c3af7d5 100644
@@ -145,10 +147,19 @@ index f920367..7c212f2 100644
  {
  	int ret, i;
 diff --git a/arch/um/os-Linux/umid.c b/arch/um/os-Linux/umid.c
-index 6b488be..0cca70f 100644
+index 6b488be..cb40ee6 100644
 --- a/arch/um/os-Linux/umid.c
 +++ b/arch/um/os-Linux/umid.c
-@@ -72,51 +72,55 @@ err:
+@@ -30,6 +30,8 @@ static int __init make_uml_dir(void)
+ 	char dir[512] = { '\0' };
+ 	int len, err;
+ 
++	if (!uml_dir)
++		return -ENOENT;
+ 	if (*uml_dir == '~') {
+ 		char *home = getenv("HOME");
+ 
+@@ -72,51 +74,55 @@ err:
  	return err;
  }
  
@@ -229,6 +240,26 @@ index 6b488be..0cca70f 100644
  	closedir(directory);
  	return ret;
  }
+@@ -258,7 +264,9 @@ static int __init make_umid(void)
+ 	if (umid_setup)
+ 		return 0;
+ 
+-	make_uml_dir();
++	err = make_uml_dir();
++	if (err)
++		return err;
+ 
+ 	if (*umid == '\0') {
+ 		strscpy(tmp, uml_dir);
+@@ -393,6 +401,8 @@ static void remove_umid_dir(void)
+ {
+ 	char *dir, err;
+ 
++	if (!uml_dir)
++		return;
+ 	dir = malloc(strlen(uml_dir) + UMID_LEN + 1);
+ 	if (!dir)
+ 		return;
 diff --git a/fs/hostfs/Makefile b/fs/hostfs/Makefile
 index 16be592..69198f2 100644
 --- a/fs/hostfs/Makefile
