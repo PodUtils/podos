@@ -9248,3 +9248,42 @@ is. `check-inproc.sh` and `record.sh` do not run the check `sigbus` for this tar
 # "sigbus" in /checks of the static init, ncpus=1, 2 and 4: the guest lives
 kernels/linux/boot/check-inproc.sh uml-inproc linux /tmp/w zig | grep 'sigbus:'
 ```
+
+# T-182: The check hostvdso fails at times where the host refuses personality()
+
+**Source:** `kernels.yml` runs 51556485737 (`uml-smp`) and 51632656300 (`uml`), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+In a boot of `noperso_boots` the check `hostvdso 0` says "CPUTIME through the host
+vDSO: rc 0, 3418352399685726059.140187732465104 s". The call gives 0, and the
+result is what was on the stack before. The boot check of the target fails then.
+
+## Premise
+
+Measured: one boot in each of two runs on GitHub runners, with the same wrong value.
+The first run had none of the patches 0060 to 0076, so they are not the cause. On
+a test machine 25 boots of `uml` of `main` and 25 with these patches, with 10 checks
+each, had no failure. Two causes are possible, and neither is shown: the check
+takes a wrong pointer for the host function (`host_field()` takes the first word
+in the vvar pages that looks like one), or the program does not see a write of the
+kernel.
+
+## Approach
+
+1. Print the field and the function in the failure line, and the mappings of the
+   stub at that address. Run the boots on a runner until it comes again.
+2. When the pointer is wrong: read its place from the arch data of the vDSO, not by
+   a search. When it is right: look for a lost sync of a page of the stack.
+
+## Prove
+
+```sh
+# noperso_boots with 200 boots on a GitHub runner: each passes
+kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'noperso: 6 boots pass'
+```
