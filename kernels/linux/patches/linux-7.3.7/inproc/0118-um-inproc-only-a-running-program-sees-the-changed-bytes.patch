@@ -1,0 +1,701 @@
+Subject: [PATCH] um: inproc: only a running program sees the changed bytes
+
+Every private mapping of a file that has an image showed the jumps of patch.c,
+and so did a shared mapping of a file that is open to read only: such a mapping
+has VM_MAYSHARE and no VM_SHARED. A tool that maps a program and writes it out
+again (git, a linker, strip) could put them on a disk.
+
+Shared mappings have the page cache now. A private mapping sees the image of a
+rewritten text only when it runs the program: executable, all of the text, at
+the address that the program has. Any other one gets its own pages with the
+bytes of the file. The text does not change while such a mapping of it is there.
+---
+ arch/um/include/asm/inproc.h |   1 +
+ arch/um/inproc/image.c       | 172 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++----
+ arch/um/inproc/image.h       |   2 +
+ arch/um/inproc/patch.c       |  23 +++++------
+ 4 files changed, 180 insertions(+), 18 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index e2a13d8..172aebc 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -278,6 +278,7 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf);
+ unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags);
+ void um_image_free(struct inode *inode);
++void um_image_exec_changed(struct vm_area_struct *vma, bool was_exec);
+ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long address, bool write, int *ret);
+ int um_dump_host(unsigned long addr, void *buf);
+ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write);
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index 884e317..a9fa090 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -2,7 +2,10 @@
+ /*
+  * Program images of CONFIG_UML_INPROC: a copy of each program file and library, contiguous in one host file, so that a
+  * segment is one private host mapping, with the host's page faults and copy on write. The copy belongs to the inode.
+- * It may differ from the file: rewritten system calls (patch.c). read() never sees it.
++ * It may differ from the file: rewritten system calls (patch.c). Only a mapping that runs the program sees that: a whole
++ * text segment, executable, where the program wants it. read() and shared mappings have the page cache, and any other
++ * private mapping of the text gets pages of its own with the bytes of the file (um_image_own()): a program that reads or
++ * copies a program (git, a linker, an emulator) must not find jumps into this kernel in it (T-128).
+  *
+  * The copies are memory of the host that no page of the guest stands for, so they are counted here (um_image_pages) and
+  * given back here: the copy of a file that has changed as soon as nobody has it mapped, and any copy that nobody has mapped
+@@ -81,7 +84,8 @@ unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned lo
+ {
+ 	struct inode *inode;
+ 
+-	if (!file || (vm_flags & (VM_SHARED | VM_HUGETLB)))
++	/* a shared mapping of a file that is open to read only has no VM_SHARED */
++	if (!file || (vm_flags & (VM_SHARED | VM_MAYSHARE | VM_HUGETLB)))
+ 		return vm_flags;
+ 	inode = d_real_inode(file->f_path.dentry);
+ 	if (!um_image_possible(inode))
+@@ -413,6 +417,140 @@ static int um_prot(struct vm_area_struct *vma)
+ 	       (vma->vm_flags & VM_EXEC ? PROT_EXEC : 0);
+ }
+ 
++/* n bytes of the file itself, within one page. The caller may sleep. */
++int um_file_bytes(struct file *file, u64 pos, void *buf, int n)
++{
++	struct address_space *mapping = file->f_mapping;
++	struct folio *folio;
++
++	if (pos >= i_size_read(mapping->host)) {
++		memset(buf, 0, n);
++		return 0;
++	}
++	folio = shmem_mapping(mapping) ? shmem_read_folio(mapping, pos >> PAGE_SHIFT) : read_mapping_folio(mapping, pos >> PAGE_SHIFT, file);
++	if (IS_ERR(folio))
++		return PTR_ERR(folio);
++	memcpy(buf, folio_address(folio) + offset_in_folio(folio, pos), n);
++	folio_put(folio);
++	return 0;
++}
++
++/* Is this one VMA that runs the program? For a text with stubs in the kernel any part of it will do, at its address. */
++bool um_image_runs(struct um_image *img, struct vm_area_struct *vma)
++{
++	u64 from = (u64)vma->vm_pgoff << PAGE_SHIFT;
++
++	if (!(vma->vm_flags & VM_EXEC))
++		return false;
++	if (img->fixed)
++		return vma->vm_start - from == img->bias;
++	return from <= round_down(img->text_start, PAGE_SIZE) &&
++	       from + (vma->vm_end - vma->vm_start) >= round_up(img->text_end, PAGE_SIZE);
++}
++
++/*
++ * [*from, *to): the text in the file, when vma has a part of it and must not see what was changed there. A program may have
++ * its text in pieces, since an mprotect() of a part: then the pieces lie as one, and one is executable. except: does not count.
++ */
++static bool um_image_hidden(struct um_image *img, struct vm_area_struct *vma, struct vm_area_struct *except, u64 *from, u64 *to)
++{
++	unsigned long base = vma->vm_start - ((unsigned long)vma->vm_pgoff << PAGE_SHIFT), at, end;
++	struct vm_area_struct *v;
++	bool exec = false;
++
++	if (img->elf != 1)
++		return false;
++	*from = round_down(img->text_start, PAGE_SIZE);
++	*to = round_up(img->text_end, PAGE_SIZE);
++	if (um_vma_pos(vma, vma->vm_end) <= *from || um_vma_pos(vma, vma->vm_start) >= *to)
++		return false;
++	if (vma != except && um_image_runs(img, vma))
++		return false;
++	if (img->fixed && base != img->bias)
++		return true;
++	end = base + *to;
++	for (at = base + *from; at < end; at = v->vm_end) {
++		v = vma_lookup(vma->vm_mm, at);
++		if (!v || !(v->vm_flags & VM_UMIMG) || file_inode(v->vm_file) != file_inode(vma->vm_file) ||
++		    v->vm_start - ((unsigned long)v->vm_pgoff << PAGE_SHIFT) != base)
++			return true;
++		exec |= v != except && (v->vm_flags & VM_EXEC);
++	}
++	return !exec;
++}
++
++/*
++ * A page of the text as the file has it, for this process alone. It is made at a place of this guest CPU and then moved, so
++ * that no other thread sees it half full. Runs in the process of vma.
++ */
++static int um_image_own(struct vm_area_struct *vma, unsigned long page)
++{
++	void *buf = (void *)__get_free_page(GFP_KERNEL);
++	unsigned long at, flags;
++	int err;
++	long ret;
++
++	if (!buf)
++		return -ENOMEM;
++	err = um_file_bytes(vma->vm_file, um_vma_pos(vma, page), buf, PAGE_SIZE);
++	if (err)
++		goto out;
++	um_seg_lose(vma->vm_mm->context.hp);
++	um_map_begin(vma->vm_mm, page, page + PAGE_SIZE, &flags);
++	preempt_disable();
++	at = TASK_SIZE + (raw_smp_processor_id() + 1) * PMD_SIZE;
++	ret = h_mmap(at, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
++	if (ret == (long)at) {
++		memcpy((void *)at, buf, PAGE_SIZE);
++		h_mprotect(at, PAGE_SIZE, um_prot(vma));
++		ret = hsys(__NR_mremap, at, PAGE_SIZE, PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_FIXED, page, 0);
++	}
++	preempt_enable();
++	um_map_end(vma->vm_mm, flags);
++	err = ret < 0 && ret > -4096 ? ret : 0;
++out:
++	free_page((unsigned long)buf);
++	return err;
++}
++
++/*
++ * mprotect() has made vma executable, or took that from it. If it held the bytes of the file up to now, it stays with them
++ * for good, and if it ran the program, with those of the image: a jump from one kind of page must not lead to the other.
++ * So nothing of the text is left for a later fault.
++ */
++void um_image_exec_changed(struct vm_area_struct *vma, bool was_exec)
++{
++	struct um_image *img = um_image_of(vma);
++	unsigned long addr;
++	u64 from, to, pos;
++	unsigned char vec;
++	bool own;
++
++	if (!img)
++		return;
++	mutex_lock(&img->lock);
++	own = um_image_hidden(img, vma, was_exec ? NULL : vma, &from, &to);
++	mutex_unlock(&img->lock);
++	if (!own)		/* pieces of a program that runs, or nothing is changed yet */
++		return;
++	for (addr = vma->vm_start; addr < vma->vm_end; addr += PAGE_SIZE) {
++		pos = um_vma_pos(vma, addr);
++		if (pos < from || pos >= to || hsys3(__NR_mincore, addr, PAGE_SIZE, &vec) != -ENOMEM)
++			continue;
++		if (!was_exec) {
++			um_image_own(vma, addr);
++			continue;
++		}
++		mutex_lock(&img->lock);
++		if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT)) {
++			um_seg_lose(vma->vm_mm->context.hp);
++			h_mmap(addr, PAGE_SIZE, um_prot(vma), MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, um_image_fd, img->base + pos);
++		}
++		mutex_unlock(&img->lock);
++		cond_resched();
++	}
++}
++
+ /*
+  * Map [start, end) of vma from its image. A new mapping copies at most 4 MiB of the file now; what is missing stays
+  * unmapped until its first access (fault), which maps the whole chunk, or only the page if the rest is mapped already:
+@@ -425,6 +563,7 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 	unsigned long addr, next, run = start;
+ 	int budget = 16, err = 0, prot = um_prot(vma);
+ 	struct um_hproc *hp = vma->vm_mm->context.hp;
++	u64 from = 0, to = 0;		/* the part of it that gets pages of its own, on faults */
+ 	unsigned long flags;
+ 	long ret;
+ 
+@@ -440,11 +579,21 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 			err = -EFAULT;
+ 			goto out;
+ 		}
++		if (!um_image_hidden(img, vma, NULL, &from, &to))
++			from = to = 0;
++		if (pos >= from && pos < to) {
++			err = um_image_own(vma, start);
++			goto out;
++		}
+ 		err = um_image_fill(img, vma->vm_file, chunk);
+ 		if (err)
+ 			goto out;
+ 		hi = min(vma->vm_end, um_image_chunk_end(vma, start));
+ 		lo = start - min_t(u64, start - vma->vm_start, pos & (UM_CHUNK_SIZE - 1));
++		if (pos < from)
++			hi = min_t(u64, hi, start + (from - pos));
++		else if (to)
++			lo = max_t(u64, lo, start - (pos - to));
+ 		um_map_begin(vma->vm_mm, lo, hi, &flags);
+ 		ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
+ 			     img->base + um_vma_pos(vma, lo));
+@@ -472,12 +621,19 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		if (err)
+ 			goto out;
+ 	}
++	if (!um_image_hidden(img, vma, NULL, &from, &to))
++		from = to = 0;
+ 	for (addr = start; addr < end; addr = next) {
+-		unsigned long chunk = um_vma_pos(vma, addr) >> UM_CHUNK_SHIFT;
+-		bool have = chunk < img->nr_chunks && test_bit(chunk, img->filled);
++		u64 pos = um_vma_pos(vma, addr);
++		unsigned long chunk = pos >> UM_CHUNK_SHIFT;
++		bool own = pos >= from && pos < to, have = !own && chunk < img->nr_chunks && test_bit(chunk, img->filled);
+ 
+ 		next = min(end, um_image_chunk_end(vma, addr));
+-		if (!have && chunk < img->nr_chunks && budget > 0) {
++		if (pos < from)
++			next = min_t(u64, next, addr + (from - pos));
++		else if (own)
++			next = min_t(u64, next, addr + (to - pos));
++		if (!have && !own && chunk < img->nr_chunks && budget > 0) {
+ 			budget--;
+ 			have = !um_image_fill(img, vma->vm_file, chunk);
+ 		}
+@@ -505,13 +661,15 @@ out:
+ int um_image_read(struct vm_area_struct *vma, unsigned long addr, void *buf)
+ {
+ 	struct um_image *img = um_image_of(vma);
+-	u64 pos = um_vma_pos(vma, addr);
++	u64 pos = um_vma_pos(vma, addr), from, to;
+ 	long ret = -EFAULT;
+ 
+ 	if (!img)
+ 		return -ENOMEM;
+ 	mutex_lock(&img->lock);
+-	if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT))
++	if (um_image_hidden(img, vma, NULL, &from, &to) && pos >= from && pos < to)
++		ret = um_file_bytes(vma->vm_file, pos, buf, PAGE_SIZE) ? -EFAULT : PAGE_SIZE;
++	else if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT))
+ 		ret = hsys(__NR_pread64, um_image_fd, buf, PAGE_SIZE, img->base + pos, 0, 0);
+ 	mutex_unlock(&img->lock);
+ 	return ret == PAGE_SIZE ? 0 : -EFAULT;
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+index 61575a9..1487f26 100644
+--- a/arch/um/inproc/image.h
++++ b/arch/um/inproc/image.h
+@@ -58,6 +58,8 @@ unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr)
+ struct um_image *um_image_of(struct vm_area_struct *vma);
+ int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
+ int um_image_init(void);
++bool um_image_runs(struct um_image *img, struct vm_area_struct *vma);
++int um_file_bytes(struct file *file, u64 pos, void *buf, int n);
+ void um_fail_free(struct um_image *img);
+ 
+ #endif
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index c56c30b..f5e7e74 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -706,17 +706,16 @@ static int um_way2(const u8 *w, int site, int len)
+ }
+ 
+ /*
+- * Can every process that has the site mapped get to a new stub in the text? Not one that has only a part of the text, and not
+- * one that has written to these pages, or may do so: it has its own copy of them, from before the stub.
++ * May the text change now? Not while somebody has it mapped who does not run it, but reads it, or has it in parts or at
++ * another address: some of the pages of the image may be mapped there, from before the first change. And can every process
++ * get to a new stub? Not one that has written to its page, or may do so: it has its own copy of it, from before the stub.
+  */
+-static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
++static bool um_all_see(struct um_image *img, u64 at, int n)
+ {
+ 	struct address_space *mapping = img->mapping;
+ 	struct vm_area_struct *vma;
+ 	bool all = true;
+ 
+-	if (img->fixed)
+-		return true;
+ 	if (!i_mmap_trylock_read(mapping))
+ 		return false;
+ 	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
+@@ -724,9 +723,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
+ 
+ 		if (!(vma->vm_flags & VM_UMIMG))
+ 			continue;
+-		if (at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))
++		if (from >= round_up(img->text_end, PAGE_SIZE) || to <= round_down(img->text_start, PAGE_SIZE))
++			continue;
++		if (!um_image_runs(img, vma))
+ 			all = false;
+-		if ((vma->vm_flags & VM_EXEC) && site >= from && site < to && !(at >= from && at + n <= to))
++		if (!img->fixed && at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))
+ 			all = false;
+ 		if (!all)
+ 			break;
+@@ -830,7 +831,7 @@ again:
+ 		if (!at) {
+ 			why = "no room left";
+ 			um_cave_put(img, at2, 14);
+-		} else if (!um_all_see(img, pos, at, n) || (at2 && !um_all_see(img, pos, at2, 14))) {
++		} else if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14))) {
+ 			goto wait;
+ 		} else if (um_copy_run(stub, w, x, site, from, at)) {
+ 			u8 b[16];
+@@ -844,7 +845,7 @@ again:
+ 			if (!(at2 && um_poke(img, at2, rest, 14, false)) && !um_poke(img, at, stub, n, false)) {
+ 				/* a copy made meanwhile has no stub, but then the VMA says so now */
+ 				smp_mb();
+-				if (!um_all_see(img, pos, at, n) || (at2 && !um_all_see(img, pos, at2, 14)))
++				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14)))
+ 					goto wait;
+ 				if (!um_poke(img, from, b, xlen, true))
+ 					way = 1;
+@@ -866,11 +867,11 @@ again:
+ 			n = lea_jmp(stub, at, pos + 2);
+ 			put32(jmp + 1, at - (gap + 5));
+ 			hop[1] = gap - (pos + 2);
+-			if (!um_all_see(img, pos, at, n) || !um_all_see(img, pos, gap, 5))
++			if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
+ 				goto wait;
+ 			if (!um_poke(img, at, stub, n, false) && !um_poke(img, gap, jmp, 5, false)) {
+ 				smp_mb();
+-				if (!um_all_see(img, pos, at, n) || !um_all_see(img, pos, gap, 5))
++				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
+ 					goto wait;
+ 				if (!um_poke(img, pos, hop, 2, true))
+ 					way = 2;
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index e2a13d8..172aebc 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -278,6 +278,7 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf);
+ unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags);
+ void um_image_free(struct inode *inode);
++void um_image_exec_changed(struct vm_area_struct *vma, bool was_exec);
+ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long address, bool write, int *ret);
+ int um_dump_host(unsigned long addr, void *buf);
+ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write);
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index 884e317..a9fa090 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -2,7 +2,10 @@
+ /*
+  * Program images of CONFIG_UML_INPROC: a copy of each program file and library, contiguous in one host file, so that a
+  * segment is one private host mapping, with the host's page faults and copy on write. The copy belongs to the inode.
+- * It may differ from the file: rewritten system calls (patch.c). read() never sees it.
++ * It may differ from the file: rewritten system calls (patch.c). Only a mapping that runs the program sees that: a whole
++ * text segment, executable, where the program wants it. read() and shared mappings have the page cache, and any other
++ * private mapping of the text gets pages of its own with the bytes of the file (um_image_own()): a program that reads or
++ * copies a program (git, a linker, an emulator) must not find jumps into this kernel in it (T-128).
+  *
+  * The copies are memory of the host that no page of the guest stands for, so they are counted here (um_image_pages) and
+  * given back here: the copy of a file that has changed as soon as nobody has it mapped, and any copy that nobody has mapped
+@@ -81,7 +84,8 @@ unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned lo
+ {
+ 	struct inode *inode;
+ 
+-	if (!file || (vm_flags & (VM_SHARED | VM_HUGETLB)))
++	/* a shared mapping of a file that is open to read only has no VM_SHARED */
++	if (!file || (vm_flags & (VM_SHARED | VM_MAYSHARE | VM_HUGETLB)))
+ 		return vm_flags;
+ 	inode = d_real_inode(file->f_path.dentry);
+ 	if (!um_image_possible(inode))
+@@ -413,6 +417,140 @@ static int um_prot(struct vm_area_struct *vma)
+ 	       (vma->vm_flags & VM_EXEC ? PROT_EXEC : 0);
+ }
+ 
++/* n bytes of the file itself, within one page. The caller may sleep. */
++int um_file_bytes(struct file *file, u64 pos, void *buf, int n)
++{
++	struct address_space *mapping = file->f_mapping;
++	struct folio *folio;
++
++	if (pos >= i_size_read(mapping->host)) {
++		memset(buf, 0, n);
++		return 0;
++	}
++	folio = shmem_mapping(mapping) ? shmem_read_folio(mapping, pos >> PAGE_SHIFT) : read_mapping_folio(mapping, pos >> PAGE_SHIFT, file);
++	if (IS_ERR(folio))
++		return PTR_ERR(folio);
++	memcpy(buf, folio_address(folio) + offset_in_folio(folio, pos), n);
++	folio_put(folio);
++	return 0;
++}
++
++/* Is this one VMA that runs the program? For a text with stubs in the kernel any part of it will do, at its address. */
++bool um_image_runs(struct um_image *img, struct vm_area_struct *vma)
++{
++	u64 from = (u64)vma->vm_pgoff << PAGE_SHIFT;
++
++	if (!(vma->vm_flags & VM_EXEC))
++		return false;
++	if (img->fixed)
++		return vma->vm_start - from == img->bias;
++	return from <= round_down(img->text_start, PAGE_SIZE) &&
++	       from + (vma->vm_end - vma->vm_start) >= round_up(img->text_end, PAGE_SIZE);
++}
++
++/*
++ * [*from, *to): the text in the file, when vma has a part of it and must not see what was changed there. A program may have
++ * its text in pieces, since an mprotect() of a part: then the pieces lie as one, and one is executable. except: does not count.
++ */
++static bool um_image_hidden(struct um_image *img, struct vm_area_struct *vma, struct vm_area_struct *except, u64 *from, u64 *to)
++{
++	unsigned long base = vma->vm_start - ((unsigned long)vma->vm_pgoff << PAGE_SHIFT), at, end;
++	struct vm_area_struct *v;
++	bool exec = false;
++
++	if (img->elf != 1)
++		return false;
++	*from = round_down(img->text_start, PAGE_SIZE);
++	*to = round_up(img->text_end, PAGE_SIZE);
++	if (um_vma_pos(vma, vma->vm_end) <= *from || um_vma_pos(vma, vma->vm_start) >= *to)
++		return false;
++	if (vma != except && um_image_runs(img, vma))
++		return false;
++	if (img->fixed && base != img->bias)
++		return true;
++	end = base + *to;
++	for (at = base + *from; at < end; at = v->vm_end) {
++		v = vma_lookup(vma->vm_mm, at);
++		if (!v || !(v->vm_flags & VM_UMIMG) || file_inode(v->vm_file) != file_inode(vma->vm_file) ||
++		    v->vm_start - ((unsigned long)v->vm_pgoff << PAGE_SHIFT) != base)
++			return true;
++		exec |= v != except && (v->vm_flags & VM_EXEC);
++	}
++	return !exec;
++}
++
++/*
++ * A page of the text as the file has it, for this process alone. It is made at a place of this guest CPU and then moved, so
++ * that no other thread sees it half full. Runs in the process of vma.
++ */
++static int um_image_own(struct vm_area_struct *vma, unsigned long page)
++{
++	void *buf = (void *)__get_free_page(GFP_KERNEL);
++	unsigned long at, flags;
++	int err;
++	long ret;
++
++	if (!buf)
++		return -ENOMEM;
++	err = um_file_bytes(vma->vm_file, um_vma_pos(vma, page), buf, PAGE_SIZE);
++	if (err)
++		goto out;
++	um_seg_lose(vma->vm_mm->context.hp);
++	um_map_begin(vma->vm_mm, page, page + PAGE_SIZE, &flags);
++	preempt_disable();
++	at = TASK_SIZE + (raw_smp_processor_id() + 1) * PMD_SIZE;
++	ret = h_mmap(at, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
++	if (ret == (long)at) {
++		memcpy((void *)at, buf, PAGE_SIZE);
++		h_mprotect(at, PAGE_SIZE, um_prot(vma));
++		ret = hsys(__NR_mremap, at, PAGE_SIZE, PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_FIXED, page, 0);
++	}
++	preempt_enable();
++	um_map_end(vma->vm_mm, flags);
++	err = ret < 0 && ret > -4096 ? ret : 0;
++out:
++	free_page((unsigned long)buf);
++	return err;
++}
++
++/*
++ * mprotect() has made vma executable, or took that from it. If it held the bytes of the file up to now, it stays with them
++ * for good, and if it ran the program, with those of the image: a jump from one kind of page must not lead to the other.
++ * So nothing of the text is left for a later fault.
++ */
++void um_image_exec_changed(struct vm_area_struct *vma, bool was_exec)
++{
++	struct um_image *img = um_image_of(vma);
++	unsigned long addr;
++	u64 from, to, pos;
++	unsigned char vec;
++	bool own;
++
++	if (!img)
++		return;
++	mutex_lock(&img->lock);
++	own = um_image_hidden(img, vma, was_exec ? NULL : vma, &from, &to);
++	mutex_unlock(&img->lock);
++	if (!own)		/* pieces of a program that runs, or nothing is changed yet */
++		return;
++	for (addr = vma->vm_start; addr < vma->vm_end; addr += PAGE_SIZE) {
++		pos = um_vma_pos(vma, addr);
++		if (pos < from || pos >= to || hsys3(__NR_mincore, addr, PAGE_SIZE, &vec) != -ENOMEM)
++			continue;
++		if (!was_exec) {
++			um_image_own(vma, addr);
++			continue;
++		}
++		mutex_lock(&img->lock);
++		if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT)) {
++			um_seg_lose(vma->vm_mm->context.hp);
++			h_mmap(addr, PAGE_SIZE, um_prot(vma), MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, um_image_fd, img->base + pos);
++		}
++		mutex_unlock(&img->lock);
++		cond_resched();
++	}
++}
++
+ /*
+  * Map [start, end) of vma from its image. A new mapping copies at most 4 MiB of the file now; what is missing stays
+  * unmapped until its first access (fault), which maps the whole chunk, or only the page if the rest is mapped already:
+@@ -425,6 +563,7 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 	unsigned long addr, next, run = start;
+ 	int budget = 16, err = 0, prot = um_prot(vma);
+ 	struct um_hproc *hp = vma->vm_mm->context.hp;
++	u64 from = 0, to = 0;		/* the part of it that gets pages of its own, on faults */
+ 	unsigned long flags;
+ 	long ret;
+ 
+@@ -440,11 +579,21 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 			err = -EFAULT;
+ 			goto out;
+ 		}
++		if (!um_image_hidden(img, vma, NULL, &from, &to))
++			from = to = 0;
++		if (pos >= from && pos < to) {
++			err = um_image_own(vma, start);
++			goto out;
++		}
+ 		err = um_image_fill(img, vma->vm_file, chunk);
+ 		if (err)
+ 			goto out;
+ 		hi = min(vma->vm_end, um_image_chunk_end(vma, start));
+ 		lo = start - min_t(u64, start - vma->vm_start, pos & (UM_CHUNK_SIZE - 1));
++		if (pos < from)
++			hi = min_t(u64, hi, start + (from - pos));
++		else if (to)
++			lo = max_t(u64, lo, start - (pos - to));
+ 		um_map_begin(vma->vm_mm, lo, hi, &flags);
+ 		ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
+ 			     img->base + um_vma_pos(vma, lo));
+@@ -472,12 +621,19 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		if (err)
+ 			goto out;
+ 	}
++	if (!um_image_hidden(img, vma, NULL, &from, &to))
++		from = to = 0;
+ 	for (addr = start; addr < end; addr = next) {
+-		unsigned long chunk = um_vma_pos(vma, addr) >> UM_CHUNK_SHIFT;
+-		bool have = chunk < img->nr_chunks && test_bit(chunk, img->filled);
++		u64 pos = um_vma_pos(vma, addr);
++		unsigned long chunk = pos >> UM_CHUNK_SHIFT;
++		bool own = pos >= from && pos < to, have = !own && chunk < img->nr_chunks && test_bit(chunk, img->filled);
+ 
+ 		next = min(end, um_image_chunk_end(vma, addr));
+-		if (!have && chunk < img->nr_chunks && budget > 0) {
++		if (pos < from)
++			next = min_t(u64, next, addr + (from - pos));
++		else if (own)
++			next = min_t(u64, next, addr + (to - pos));
++		if (!have && !own && chunk < img->nr_chunks && budget > 0) {
+ 			budget--;
+ 			have = !um_image_fill(img, vma->vm_file, chunk);
+ 		}
+@@ -505,13 +661,15 @@ out:
+ int um_image_read(struct vm_area_struct *vma, unsigned long addr, void *buf)
+ {
+ 	struct um_image *img = um_image_of(vma);
+-	u64 pos = um_vma_pos(vma, addr);
++	u64 pos = um_vma_pos(vma, addr), from, to;
+ 	long ret = -EFAULT;
+ 
+ 	if (!img)
+ 		return -ENOMEM;
+ 	mutex_lock(&img->lock);
+-	if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT))
++	if (um_image_hidden(img, vma, NULL, &from, &to) && pos >= from && pos < to)
++		ret = um_file_bytes(vma->vm_file, pos, buf, PAGE_SIZE) ? -EFAULT : PAGE_SIZE;
++	else if (!um_image_fill(img, vma->vm_file, pos >> UM_CHUNK_SHIFT))
+ 		ret = hsys(__NR_pread64, um_image_fd, buf, PAGE_SIZE, img->base + pos, 0, 0);
+ 	mutex_unlock(&img->lock);
+ 	return ret == PAGE_SIZE ? 0 : -EFAULT;
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+index 61575a9..1487f26 100644
+--- a/arch/um/inproc/image.h
++++ b/arch/um/inproc/image.h
+@@ -58,6 +58,8 @@ unsigned long um_image_chunk_end(struct vm_area_struct *vma, unsigned long addr)
+ struct um_image *um_image_of(struct vm_area_struct *vma);
+ int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
+ int um_image_init(void);
++bool um_image_runs(struct um_image *img, struct vm_area_struct *vma);
++int um_file_bytes(struct file *file, u64 pos, void *buf, int n);
+ void um_fail_free(struct um_image *img);
+ 
+ #endif
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index c56c30b..f5e7e74 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -706,17 +706,16 @@ static int um_way2(const u8 *w, int site, int len)
+ }
+ 
+ /*
+- * Can every process that has the site mapped get to a new stub in the text? Not one that has only a part of the text, and not
+- * one that has written to these pages, or may do so: it has its own copy of them, from before the stub.
++ * May the text change now? Not while somebody has it mapped who does not run it, but reads it, or has it in parts or at
++ * another address: some of the pages of the image may be mapped there, from before the first change. And can every process
++ * get to a new stub? Not one that has written to its page, or may do so: it has its own copy of it, from before the stub.
+  */
+-static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
++static bool um_all_see(struct um_image *img, u64 at, int n)
+ {
+ 	struct address_space *mapping = img->mapping;
+ 	struct vm_area_struct *vma;
+ 	bool all = true;
+ 
+-	if (img->fixed)
+-		return true;
+ 	if (!i_mmap_trylock_read(mapping))
+ 		return false;
+ 	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
+@@ -724,9 +723,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
+ 
+ 		if (!(vma->vm_flags & VM_UMIMG))
+ 			continue;
+-		if (at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))
++		if (from >= round_up(img->text_end, PAGE_SIZE) || to <= round_down(img->text_start, PAGE_SIZE))
++			continue;
++		if (!um_image_runs(img, vma))
+ 			all = false;
+-		if ((vma->vm_flags & VM_EXEC) && site >= from && site < to && !(at >= from && at + n <= to))
++		if (!img->fixed && at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))
+ 			all = false;
+ 		if (!all)
+ 			break;
+@@ -830,7 +831,7 @@ again:
+ 		if (!at) {
+ 			why = "no room left";
+ 			um_cave_put(img, at2, 14);
+-		} else if (!um_all_see(img, pos, at, n) || (at2 && !um_all_see(img, pos, at2, 14))) {
++		} else if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14))) {
+ 			goto wait;
+ 		} else if (um_copy_run(stub, w, x, site, from, at)) {
+ 			u8 b[16];
+@@ -844,7 +845,7 @@ again:
+ 			if (!(at2 && um_poke(img, at2, rest, 14, false)) && !um_poke(img, at, stub, n, false)) {
+ 				/* a copy made meanwhile has no stub, but then the VMA says so now */
+ 				smp_mb();
+-				if (!um_all_see(img, pos, at, n) || (at2 && !um_all_see(img, pos, at2, 14)))
++				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14)))
+ 					goto wait;
+ 				if (!um_poke(img, from, b, xlen, true))
+ 					way = 1;
+@@ -866,11 +867,11 @@ again:
+ 			n = lea_jmp(stub, at, pos + 2);
+ 			put32(jmp + 1, at - (gap + 5));
+ 			hop[1] = gap - (pos + 2);
+-			if (!um_all_see(img, pos, at, n) || !um_all_see(img, pos, gap, 5))
++			if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
+ 				goto wait;
+ 			if (!um_poke(img, at, stub, n, false) && !um_poke(img, gap, jmp, 5, false)) {
+ 				smp_mb();
+-				if (!um_all_see(img, pos, at, n) || !um_all_see(img, pos, gap, 5))
++				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
+ 					goto wait;
+ 				if (!um_poke(img, pos, hop, 2, true))
+ 					way = 2;
+diff --git a/mm/mprotect.c b/mm/mprotect.c
+--- a/mm/mprotect.c
++++ b/mm/mprotect.c
+@@ -846,6 +846,8 @@ mprotect_fixup(struct vma_iterator *vmi, struct mmu_gather *tlb,
+ 	change_protection(tlb, vma, start, end, mm_cp_flags);
+ #ifdef CONFIG_UML_INPROC
+ 	um_vma_protect(vma, start, end);
++	if ((vma->vm_flags & VM_UMIMG) && vma_flags_test(&old_vma_flags, VMA_EXEC_BIT) != !!(vma->vm_flags & VM_EXEC))
++		um_image_exec_changed(vma, vma_flags_test(&old_vma_flags, VMA_EXEC_BIT));
+ #endif
+ 
+ 	if (vma_flags_test(&old_vma_flags, VMA_ACCOUNT_BIT) &&

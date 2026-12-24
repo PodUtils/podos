@@ -1,0 +1,650 @@
+Subject: [PATCH] um: inproc: a debugger sees and steps through the program as its file has it
+
+A single step through a rewritten system call went on into the kernel with the
+trap flag of the CPU set, and the machine ended with a panic. A step now runs
+the copy of the instruction in the stub and ends at the next instruction of the
+program, or behind the system call. A trap flag in the kernel is dropped.
+
+ptrace and /proc/PID/mem read the bytes of the file. A write puts the rewritten
+sites of that page back for this process, so that a breakpoint on any
+instruction is reached. Text that a debugger has written to gets no new stubs.
+---
+ arch/um/inproc/image.h |  6 ++++++
+ arch/um/inproc/mm.c    | 63 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/patch.c | 82 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++---
+ arch/um/inproc/trap.c  | 31 ++++++++++++++++++++++++++++++-
+ 4 files changed, 178 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+index 1487f26..ef2810b 100644
+--- a/arch/um/inproc/image.h
++++ b/arch/um/inproc/image.h
+@@ -48,6 +48,11 @@ struct um_image {
+ 	int nr_caves;
+ 	unsigned long cc_chunk;		/* 1 + the last part searched for padding of breakpoints */
+ 	struct um_fail __rcu *failed;
++	struct um_site {		/* what was changed, apart from stubs */
++		u32 pos, len;
++	} *sites;
++	int nr_sites;
++	u64 poked_lo, poked_hi;		/* text that a debugger has written to, in some process: no new stubs there */
+ };
+ 
+ extern int um_image_fd;
+@@ -59,6 +64,7 @@ struct um_image *um_image_of(struct vm_area_struct *vma);
+ int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
+ int um_image_init(void);
+ bool um_image_runs(struct um_image *img, struct vm_area_struct *vma);
++bool um_site_bytes(struct um_image *img, struct file *file, int i, u64 *pos, int *len, u8 *now, u8 *was);
+ int um_file_bytes(struct file *file, u64 pos, void *buf, int n);
+ void um_fail_free(struct um_image *img);
+ 
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index a795d08..c836585 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -1048,6 +1048,64 @@ static void um_unprotect_fn(void *p)
+ 	h_mprotect(a->addr & PAGE_MASK, PAGE_SIZE, a->prot);
+ }
+ 
++/*
++ * A debugger finds the program as its file has it, not the jumps of patch.c: what it reads, it writes back later, and a
++ * breakpoint on an instruction that a stub has a copy of would never be reached. So the sites in the pages that it writes to
++ * become what they were, for this process alone. What the process has changed itself stays. map_lock is held.
++ * read: buf has what was read. write: before a write to the host page. take: buf is a page that the guest kernel takes over.
++ */
++enum um_debug_what { UM_DEBUG_READ, UM_DEBUG_WRITE, UM_DEBUG_TAKE };
++
++static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, u8 *buf, int len, enum um_debug_what what)
++{
++	u64 from = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (addr - vma->vm_start), to = from + len, pos;
++	struct um_image *img = READ_ONCE(file_inode(vma->vm_file)->i_um_image);
++	u8 now[16], was[16], has[16];
++	int i, k, n;
++
++	if (!img || (vma->vm_flags & (VM_UMIMG | VM_EXEC)) != (VM_UMIMG | VM_EXEC))
++		return;
++	mutex_lock(&img->lock);
++	if (what != UM_DEBUG_READ) {
++		from = round_down(from, PAGE_SIZE);
++		to = round_up(to, PAGE_SIZE);
++		img->poked_lo = img->poked_hi ? min(img->poked_lo, from) : from;
++		img->poked_hi = max(img->poked_hi, to);
++	}
++	for (i = 0; um_site_bytes(img, vma->vm_file, i, &pos, &n, now, was); i++) {
++		struct um_copy_args a = { .addr = vma->vm_start + (pos - ((u64)vma->vm_pgoff << PAGE_SHIFT)), .len = n, .prot = um_vma_prot(vma) };
++
++		if (!n || pos + n <= from || pos >= to)
++			continue;
++		if (what != UM_DEBUG_WRITE) {
++			if (what == UM_DEBUG_TAKE && (pos < from || pos + n > to))
++				continue;	/* the other half would stay in the other page */
++			for (k = 0; k < n && (pos + k < from || pos + k >= to || buf[pos + k - from] == now[k]); k++)
++				;
++			if (k < n)
++				continue;
++			for (k = 0; k < n; k++)
++				if (pos + k >= from && pos + k < to)
++					buf[pos + k - from] = was[k];
++			continue;
++		}
++		if (a.addr < vma->vm_start || a.addr + n > vma->vm_end)
++			continue;
++		a.buf = has;
++		um_in_mm(mm, um_peek_fn, &a);
++		if (a.left || memcmp(has, now, n))
++			continue;
++		/* a site can lie in two pages */
++		for (k = 0; k < n; k += a.len) {
++			struct um_copy_args w = { .addr = a.addr + k, .buf = was + k, .write = 1, .prot = a.prot };
++
++			w.len = a.len = min_t(int, n - k, PAGE_SIZE - offset_in_page(w.addr));
++			um_in_mm(mm, um_copy_fn, &w);
++		}
++	}
++	mutex_unlock(&img->lock);
++}
++
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ {
+ 	struct vm_area_struct *vma = vmf->vma;
+@@ -1094,6 +1152,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ 		} else if (a.left) {
+ 			memset(a.buf, 0, PAGE_SIZE);	/* a hole */
+ 		}
++		um_debug_sites(mm, vma, addr, a.buf, PAGE_SIZE, UM_DEBUG_TAKE);
+ 	}
+ 	__folio_mark_uptodate(folio);
+ 
+@@ -1143,8 +1202,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
+ 	mutex_lock(&mm->context.map_lock);
+ 	if (pte_none(um_read_pte(mm, addr & PAGE_MASK))) {
+ 		a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
++		if (write)
++			um_debug_sites(mm, vma, addr, NULL, a.len, UM_DEBUG_WRITE);
+ 		um_in_mm(mm, write ? um_copy_fn : um_peek_fn, &a);
+ 		done = a.left ? 0 : a.len;
++		if (done && !write)
++			um_debug_sites(mm, vma, addr, buf, done, UM_DEBUG_READ);
+ 	}
+ 	mutex_unlock(&mm->context.map_lock);
+ 	return done;
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index f5e7e74..88637d6 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -153,6 +153,30 @@ void um_fail_free(struct um_image *img)
+ 	RCU_INIT_POINTER(img->failed, NULL);
+ 	if (t)
+ 		kvfree_rcu(t, rcu);
++	kvfree(img->sites);
++	img->sites = NULL;
++	img->nr_sites = 0;
++	img->poked_lo = img->poked_hi = 0;
++}
++
++/* Before a site changes: a debugger must find the old bytes (um_access_host()). False: no memory, and so no change. */
++static bool um_site_add(struct um_image *img, u64 pos, int len)
++{
++	int n = img->nr_sites;
++
++	if (!(n & (n - 1)) && (!n || n >= 32)) {	/* full at 32, 64, 128 ... */
++		struct um_site *s = kvmalloc_array(n ? 2 * n : 32, sizeof(*s), GFP_KERNEL);
++
++		if (!s)
++			return false;
++		if (n)
++			memcpy(s, img->sites, n * sizeof(*s));
++		kvfree(img->sites);
++		img->sites = s;
++	}
++	img->sites[n] = (struct um_site){ pos, len };
++	img->nr_sites = n + 1;
++	return true;
+ }
+ 
+ /*
+@@ -183,6 +207,25 @@ static unsigned long um_stub_alloc(int n)
+ 	return at;
+ }
+ 
++/*
++ * The i-th change in the image: where, the bytes now, and those of the file (up to 16). False: there is no such change.
++ * img->lock is held.
++ */
++bool um_site_bytes(struct um_image *img, struct file *file, int i, u64 *pos, int *len, u8 *now, u8 *was)
++{
++	int n;
++
++	if (i >= img->nr_sites)
++		return false;
++	*pos = img->sites[i].pos;
++	*len = img->sites[i].len;
++	n = min_t(int, *len, PAGE_SIZE - offset_in_page(*pos));
++	if (hsys(__NR_pread64, um_image_fd, now, *len, img->base + *pos, 0, 0) != *len || um_file_bytes(file, *pos, was, n) ||
++	    (n < *len && um_file_bytes(file, *pos + n, was + n, *len - n)))
++		*len = 0;
++	return true;
++}
++
+ #define WIN_BEFORE	256
+ #define WIN_AFTER	160
+ 
+@@ -716,6 +759,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
+ 	struct vm_area_struct *vma;
+ 	bool all = true;
+ 
++	if (!img->fixed && at < img->poked_hi && at + n > img->poked_lo)
++		return false;
+ 	if (!i_mmap_trylock_read(mapping))
+ 		return false;
+ 	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
+@@ -847,7 +892,7 @@ again:
+ 				smp_mb();
+ 				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14)))
+ 					goto wait;
+-				if (!um_poke(img, from, b, xlen, true))
++				if (um_site_add(img, from, xlen) && !um_poke(img, from, b, xlen, true))
+ 					way = 1;
+ 			}
+ 		}
+@@ -873,7 +918,7 @@ again:
+ 				smp_mb();
+ 				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
+ 					goto wait;
+-				if (!um_poke(img, pos, hop, 2, true))
++				if (um_site_add(img, pos, 2) && !um_poke(img, pos, hop, 2, true))
+ 					way = 2;
+ 			}
+ 		}
+@@ -979,6 +1024,37 @@ void um_patch_hide(unsigned long *gp)
+ 	}
+ }
+ 
++/*
++ * A debugger lets the program run for one instruction. The jump to a stub must not count as one, nor may the trap flag of
++ * the CPU come into the kernel with the jump at the end of a stub. So the step runs the copy of the instruction in the
++ * stub, and um_patch_hide() makes the address behind it that of the program: the next step runs the program itself. True:
++ * the instruction is a system call that has become a jump, and the caller makes the call.
++ */
++bool um_patch_step(unsigned long *gp)
++{
++	unsigned long ip = gp[HOST_IP], hidden[MAX_REG_NR], at;
++	u8 b[14];
++
++	if (!um_read_code(b, ip, 2))
++		return false;
++	if (b[0] == 0xeb) {
++		at = ip + 2 + (s8)b[1];
++		if (!um_read_code(b, at, 5) || b[0] != 0xe9)
++			return false;
++		at += 5 + get_unaligned((s32 *)(b + 1));
++		return um_read_code(b, at, 14) && b[0] == 0x48 && b[1] == 0x8d && b[2] == 0x0d && um_is_entry_jmp(b + 7) &&
++		       at + 7 + get_unaligned((s32 *)(b + 3)) == ip + 2;
++	}
++	if (b[0] != 0xe9 || !um_read_code(b, ip, 5))
++		return false;
++	at = ip + 5 + get_unaligned((s32 *)(b + 1));
++	hidden[HOST_IP] = at;
++	um_patch_hide(hidden);
++	if (hidden[HOST_IP] == ip)
++		gp[HOST_IP] = at;
++	return false;
++}
++
+ /* Where the program is, as it would be without stubs */
+ unsigned long um_user_ip(struct task_struct *tsk)
+ {
+@@ -1003,7 +1079,7 @@ void um_patch_syscall(unsigned long ip)
+ 	struct um_image *img;
+ 	u64 pos;
+ 
+-	if (!um_patching || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
++	if (!um_patching || test_thread_flag(TIF_SINGLESTEP) || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
+ 		return;
+ 	vma = vma_lookup(mm, ip);
+ 	if (vma && (vma->vm_flags & (VM_UMIMG | VM_EXEC | VM_WRITE)) == (VM_UMIMG | VM_EXEC)) {
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 19d17b9..278675e 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -47,6 +47,7 @@ void um_spawn_thread(void);
+ int um_do_syscall(unsigned long *gp);
+ bool um_is_stub(unsigned long ip);
+ void um_exit_work(void);
++bool um_patch_step(unsigned long *gp);
+ 
+ static __always_inline void um_xrstor(const void *state)
+ {
+@@ -197,6 +198,9 @@ int __used um_do_syscall(unsigned long *gp)
+ 	UM_TRACE("ret", gp[HOST_AX]);
+ 	if (unlikely(nr == __NR_rt_sigreturn || nr == __NR_execve || nr == __NR_execveat))
+ 		full = 1;
++	/* one step of a debugger ends behind the system call, as the hardware has it */
++	if (unlikely(READ_ONCE(ti->flags) & _TIF_SINGLESTEP))
++		force_sig_fault(SIGTRAP, TRAP_TRACE, (void __user *)gp[HOST_IP]);
+ 
+ 	arch_local_irq_disable();
+ 	if (unlikely((READ_ONCE(ti->flags) & (_TIF_WORK_MASK | _TIF_SINGLESTEP)) || t->thread.fp_in_mem ||
+@@ -271,11 +275,31 @@ again:
+ 		arch_local_irq_enable();	/* runs what is pending */
+ 		if (flags & _TIF_NEED_RESCHED)
+ 			schedule();
+-		if (flags & (_TIF_SIGPENDING | _TIF_NOTIFY_SIGNAL))
++		if (flags & (_TIF_SIGPENDING | _TIF_NOTIFY_SIGNAL)) {
++			if (unlikely(current->ptrace))
++				um_patch_hide(regs->regs.gp);	/* the debugger looks before a handler runs */
+ 			do_signal(regs);
++		}
+ 		if (flags & _TIF_NOTIFY_RESUME)
+ 			resume_user_mode_work(regs);
+ 	}
++	if (unlikely(test_thread_flag(TIF_SINGLESTEP))) {
++		unsigned long *gp = regs->regs.gp;
++		bool call;
++
++		arch_local_irq_enable();
++		call = um_patch_step(gp);
++		arch_local_irq_disable();
++		if (call) {
++			gp[HOST_ORIG_AX] = gp[HOST_AX];
++			gp[HOST_AX] = -ENOSYS;
++			gp[HOST_IP] += 2;
++			um_do_syscall(gp);	/* its way out was the last one */
++			return;
++		}
++		if ((read_thread_flags() & _TIF_WORK_MASK) || READ_ONCE(um_this_vcpu()->pending))
++			goto again;
++	}
+ 	if (unlikely(READ_ONCE(current->mm->context.hp->keeping)))
+ 		um_drop_late(current->mm);
+ 	if (current->thread.fp_in_mem) {
+@@ -578,6 +602,11 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 		um_user_trap(um_bad_exit);
+ 	}
+ 
++	if (sig == SIGTRAP && sc->trapno == 1) {
++		/* the trap flag of a program has come along with its jump: never a reason to end the machine */
++		sc->flags &= ~X86_EFLAGS_TF;
++		return;
++	}
+ 	if (sig == SIGSYS) {
+ 		/* the host vDSO made a system call for the kernel */
+ 		sc->ax = hsys(sc->ax, sc->di, sc->si, sc->dx, sc->r10, sc->r8, sc->r9);
+
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+index 1487f26..ef2810b 100644
+--- a/arch/um/inproc/image.h
++++ b/arch/um/inproc/image.h
+@@ -48,6 +48,11 @@ struct um_image {
+ 	int nr_caves;
+ 	unsigned long cc_chunk;		/* 1 + the last part searched for padding of breakpoints */
+ 	struct um_fail __rcu *failed;
++	struct um_site {		/* what was changed, apart from stubs */
++		u32 pos, len;
++	} *sites;
++	int nr_sites;
++	u64 poked_lo, poked_hi;		/* text that a debugger has written to, in some process: no new stubs there */
+ };
+ 
+ extern int um_image_fd;
+@@ -59,6 +64,7 @@ struct um_image *um_image_of(struct vm_area_struct *vma);
+ int um_image_fill(struct um_image *img, struct file *file, unsigned long chunk);
+ int um_image_init(void);
+ bool um_image_runs(struct um_image *img, struct vm_area_struct *vma);
++bool um_site_bytes(struct um_image *img, struct file *file, int i, u64 *pos, int *len, u8 *now, u8 *was);
+ int um_file_bytes(struct file *file, u64 pos, void *buf, int n);
+ void um_fail_free(struct um_image *img);
+ 
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index a795d08..c836585 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -1048,6 +1048,64 @@ static void um_unprotect_fn(void *p)
+ 	h_mprotect(a->addr & PAGE_MASK, PAGE_SIZE, a->prot);
+ }
+ 
++/*
++ * A debugger finds the program as its file has it, not the jumps of patch.c: what it reads, it writes back later, and a
++ * breakpoint on an instruction that a stub has a copy of would never be reached. So the sites in the pages that it writes to
++ * become what they were, for this process alone. What the process has changed itself stays. map_lock is held.
++ * read: buf has what was read. write: before a write to the host page. take: buf is a page that the guest kernel takes over.
++ */
++enum um_debug_what { UM_DEBUG_READ, UM_DEBUG_WRITE, UM_DEBUG_TAKE };
++
++static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, u8 *buf, int len, enum um_debug_what what)
++{
++	u64 from = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (addr - vma->vm_start), to = from + len, pos;
++	struct um_image *img = READ_ONCE(file_inode(vma->vm_file)->i_um_image);
++	u8 now[16], was[16], has[16];
++	int i, k, n;
++
++	if (!img || (vma->vm_flags & (VM_UMIMG | VM_EXEC)) != (VM_UMIMG | VM_EXEC))
++		return;
++	mutex_lock(&img->lock);
++	if (what != UM_DEBUG_READ) {
++		from = round_down(from, PAGE_SIZE);
++		to = round_up(to, PAGE_SIZE);
++		img->poked_lo = img->poked_hi ? min(img->poked_lo, from) : from;
++		img->poked_hi = max(img->poked_hi, to);
++	}
++	for (i = 0; um_site_bytes(img, vma->vm_file, i, &pos, &n, now, was); i++) {
++		struct um_copy_args a = { .addr = vma->vm_start + (pos - ((u64)vma->vm_pgoff << PAGE_SHIFT)), .len = n, .prot = um_vma_prot(vma) };
++
++		if (!n || pos + n <= from || pos >= to)
++			continue;
++		if (what != UM_DEBUG_WRITE) {
++			if (what == UM_DEBUG_TAKE && (pos < from || pos + n > to))
++				continue;	/* the other half would stay in the other page */
++			for (k = 0; k < n && (pos + k < from || pos + k >= to || buf[pos + k - from] == now[k]); k++)
++				;
++			if (k < n)
++				continue;
++			for (k = 0; k < n; k++)
++				if (pos + k >= from && pos + k < to)
++					buf[pos + k - from] = was[k];
++			continue;
++		}
++		if (a.addr < vma->vm_start || a.addr + n > vma->vm_end)
++			continue;
++		a.buf = has;
++		um_in_mm(mm, um_peek_fn, &a);
++		if (a.left || memcmp(has, now, n))
++			continue;
++		/* a site can lie in two pages */
++		for (k = 0; k < n; k += a.len) {
++			struct um_copy_args w = { .addr = a.addr + k, .buf = was + k, .write = 1, .prot = a.prot };
++
++			w.len = a.len = min_t(int, n - k, PAGE_SIZE - offset_in_page(w.addr));
++			um_in_mm(mm, um_copy_fn, &w);
++		}
++	}
++	mutex_unlock(&img->lock);
++}
++
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ {
+ 	struct vm_area_struct *vma = vmf->vma;
+@@ -1094,6 +1152,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ 		} else if (a.left) {
+ 			memset(a.buf, 0, PAGE_SIZE);	/* a hole */
+ 		}
++		um_debug_sites(mm, vma, addr, a.buf, PAGE_SIZE, UM_DEBUG_TAKE);
+ 	}
+ 	__folio_mark_uptodate(folio);
+ 
+@@ -1143,8 +1202,12 @@ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned lo
+ 	mutex_lock(&mm->context.map_lock);
+ 	if (pte_none(um_read_pte(mm, addr & PAGE_MASK))) {
+ 		a.len = min_t(unsigned long, len, PAGE_SIZE - (addr & ~PAGE_MASK));
++		if (write)
++			um_debug_sites(mm, vma, addr, NULL, a.len, UM_DEBUG_WRITE);
+ 		um_in_mm(mm, write ? um_copy_fn : um_peek_fn, &a);
+ 		done = a.left ? 0 : a.len;
++		if (done && !write)
++			um_debug_sites(mm, vma, addr, buf, done, UM_DEBUG_READ);
+ 	}
+ 	mutex_unlock(&mm->context.map_lock);
+ 	return done;
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index f5e7e74..88637d6 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -153,6 +153,30 @@ void um_fail_free(struct um_image *img)
+ 	RCU_INIT_POINTER(img->failed, NULL);
+ 	if (t)
+ 		kvfree_rcu(t, rcu);
++	kvfree(img->sites);
++	img->sites = NULL;
++	img->nr_sites = 0;
++	img->poked_lo = img->poked_hi = 0;
++}
++
++/* Before a site changes: a debugger must find the old bytes (um_access_host()). False: no memory, and so no change. */
++static bool um_site_add(struct um_image *img, u64 pos, int len)
++{
++	int n = img->nr_sites;
++
++	if (!(n & (n - 1)) && (!n || n >= 32)) {	/* full at 32, 64, 128 ... */
++		struct um_site *s = kvmalloc_array(n ? 2 * n : 32, sizeof(*s), GFP_KERNEL);
++
++		if (!s)
++			return false;
++		if (n)
++			memcpy(s, img->sites, n * sizeof(*s));
++		kvfree(img->sites);
++		img->sites = s;
++	}
++	img->sites[n] = (struct um_site){ pos, len };
++	img->nr_sites = n + 1;
++	return true;
+ }
+ 
+ /*
+@@ -183,6 +207,25 @@ static unsigned long um_stub_alloc(int n)
+ 	return at;
+ }
+ 
++/*
++ * The i-th change in the image: where, the bytes now, and those of the file (up to 16). False: there is no such change.
++ * img->lock is held.
++ */
++bool um_site_bytes(struct um_image *img, struct file *file, int i, u64 *pos, int *len, u8 *now, u8 *was)
++{
++	int n;
++
++	if (i >= img->nr_sites)
++		return false;
++	*pos = img->sites[i].pos;
++	*len = img->sites[i].len;
++	n = min_t(int, *len, PAGE_SIZE - offset_in_page(*pos));
++	if (hsys(__NR_pread64, um_image_fd, now, *len, img->base + *pos, 0, 0) != *len || um_file_bytes(file, *pos, was, n) ||
++	    (n < *len && um_file_bytes(file, *pos + n, was + n, *len - n)))
++		*len = 0;
++	return true;
++}
++
+ #define WIN_BEFORE	256
+ #define WIN_AFTER	160
+ 
+@@ -716,6 +759,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
+ 	struct vm_area_struct *vma;
+ 	bool all = true;
+ 
++	if (!img->fixed && at < img->poked_hi && at + n > img->poked_lo)
++		return false;
+ 	if (!i_mmap_trylock_read(mapping))
+ 		return false;
+ 	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
+@@ -847,7 +892,7 @@ again:
+ 				smp_mb();
+ 				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, 14)))
+ 					goto wait;
+-				if (!um_poke(img, from, b, xlen, true))
++				if (um_site_add(img, from, xlen) && !um_poke(img, from, b, xlen, true))
+ 					way = 1;
+ 			}
+ 		}
+@@ -873,7 +918,7 @@ again:
+ 				smp_mb();
+ 				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
+ 					goto wait;
+-				if (!um_poke(img, pos, hop, 2, true))
++				if (um_site_add(img, pos, 2) && !um_poke(img, pos, hop, 2, true))
+ 					way = 2;
+ 			}
+ 		}
+@@ -979,6 +1024,37 @@ void um_patch_hide(unsigned long *gp)
+ 	}
+ }
+ 
++/*
++ * A debugger lets the program run for one instruction. The jump to a stub must not count as one, nor may the trap flag of
++ * the CPU come into the kernel with the jump at the end of a stub. So the step runs the copy of the instruction in the
++ * stub, and um_patch_hide() makes the address behind it that of the program: the next step runs the program itself. True:
++ * the instruction is a system call that has become a jump, and the caller makes the call.
++ */
++bool um_patch_step(unsigned long *gp)
++{
++	unsigned long ip = gp[HOST_IP], hidden[MAX_REG_NR], at;
++	u8 b[14];
++
++	if (!um_read_code(b, ip, 2))
++		return false;
++	if (b[0] == 0xeb) {
++		at = ip + 2 + (s8)b[1];
++		if (!um_read_code(b, at, 5) || b[0] != 0xe9)
++			return false;
++		at += 5 + get_unaligned((s32 *)(b + 1));
++		return um_read_code(b, at, 14) && b[0] == 0x48 && b[1] == 0x8d && b[2] == 0x0d && um_is_entry_jmp(b + 7) &&
++		       at + 7 + get_unaligned((s32 *)(b + 3)) == ip + 2;
++	}
++	if (b[0] != 0xe9 || !um_read_code(b, ip, 5))
++		return false;
++	at = ip + 5 + get_unaligned((s32 *)(b + 1));
++	hidden[HOST_IP] = at;
++	um_patch_hide(hidden);
++	if (hidden[HOST_IP] == ip)
++		gp[HOST_IP] = at;
++	return false;
++}
++
+ /* Where the program is, as it would be without stubs */
+ unsigned long um_user_ip(struct task_struct *tsk)
+ {
+@@ -1003,7 +1079,7 @@ void um_patch_syscall(unsigned long ip)
+ 	struct um_image *img;
+ 	u64 pos;
+ 
+-	if (!um_patching || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
++	if (!um_patching || test_thread_flag(TIF_SINGLESTEP) || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
+ 		return;
+ 	vma = vma_lookup(mm, ip);
+ 	if (vma && (vma->vm_flags & (VM_UMIMG | VM_EXEC | VM_WRITE)) == (VM_UMIMG | VM_EXEC)) {
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 19d17b9..278675e 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -47,6 +47,7 @@ void um_spawn_thread(void);
+ int um_do_syscall(unsigned long *gp);
+ bool um_is_stub(unsigned long ip);
+ void um_exit_work(void);
++bool um_patch_step(unsigned long *gp);
+ 
+ static __always_inline void um_xrstor(const void *state)
+ {
+@@ -197,6 +198,9 @@ int __used um_do_syscall(unsigned long *gp)
+ 	UM_TRACE("ret", gp[HOST_AX]);
+ 	if (unlikely(nr == __NR_rt_sigreturn || nr == __NR_execve || nr == __NR_execveat))
+ 		full = 1;
++	/* one step of a debugger ends behind the system call, as the hardware has it */
++	if (unlikely(READ_ONCE(ti->flags) & _TIF_SINGLESTEP))
++		force_sig_fault(SIGTRAP, TRAP_TRACE, (void __user *)gp[HOST_IP]);
+ 
+ 	arch_local_irq_disable();
+ 	if (unlikely((READ_ONCE(ti->flags) & (_TIF_WORK_MASK | _TIF_SINGLESTEP)) || t->thread.fp_in_mem ||
+@@ -271,11 +275,31 @@ again:
+ 		arch_local_irq_enable();	/* runs what is pending */
+ 		if (flags & _TIF_NEED_RESCHED)
+ 			schedule();
+-		if (flags & (_TIF_SIGPENDING | _TIF_NOTIFY_SIGNAL))
++		if (flags & (_TIF_SIGPENDING | _TIF_NOTIFY_SIGNAL)) {
++			if (unlikely(current->ptrace))
++				um_patch_hide(regs->regs.gp);	/* the debugger looks before a handler runs */
+ 			do_signal(regs);
++		}
+ 		if (flags & _TIF_NOTIFY_RESUME)
+ 			resume_user_mode_work(regs);
+ 	}
++	if (unlikely(test_thread_flag(TIF_SINGLESTEP))) {
++		unsigned long *gp = regs->regs.gp;
++		bool call;
++
++		arch_local_irq_enable();
++		call = um_patch_step(gp);
++		arch_local_irq_disable();
++		if (call) {
++			gp[HOST_ORIG_AX] = gp[HOST_AX];
++			gp[HOST_AX] = -ENOSYS;
++			gp[HOST_IP] += 2;
++			um_do_syscall(gp);	/* its way out was the last one */
++			return;
++		}
++		if ((read_thread_flags() & _TIF_WORK_MASK) || READ_ONCE(um_this_vcpu()->pending))
++			goto again;
++	}
+ 	if (unlikely(READ_ONCE(current->mm->context.hp->keeping)))
+ 		um_drop_late(current->mm);
+ 	if (current->thread.fp_in_mem) {
+@@ -578,6 +602,11 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 		um_user_trap(um_bad_exit);
+ 	}
+ 
++	if (sig == SIGTRAP && sc->trapno == 1) {
++		/* the trap flag of a program has come along with its jump: never a reason to end the machine */
++		sc->flags &= ~X86_EFLAGS_TF;
++		return;
++	}
+ 	if (sig == SIGSYS) {
+ 		/* the host vDSO made a system call for the kernel */
+ 		sc->ax = hsys(sc->ax, sc->di, sc->si, sc->dx, sc->r10, sc->r8, sc->r9);
