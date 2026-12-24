@@ -8768,7 +8768,7 @@ with no lock.
 
 ## Approach
 
-`linux-7.4/0061` to `0071`, `0074` to `0077`, and `0072` for ptrace mode, in `uml`,
+`linux-7.4/0061` to `0071`, `0074` to `0078`, and `0072` for ptrace mode, in `uml`,
 `uml-smp` and `uml-smp-bbr3`. `um_host_free=` (`0070`) works by itself: the guest keeps a
 reserve of the host free, 5 % of the smaller of `mem=` and what the host or the
 limit of its container has, from 128 MB to 1 GB. There is no target `uml-gpu`. `hostfs_owner=` is part of the hostfs
@@ -8780,6 +8780,14 @@ are gone (2026-12-24): `0072` took `0100` out of `uml` again (T-169: 17 of 83 ro
 of `refill` read freed pages, then 0 of 81); a stub that the host ended while it
 worked on a queue made the guest panic (`0061`: 6 of 20 starts with 8 CPUs, then
 0 of 20); the alignment check flag (T-180).
+
+Two reviews (2026-12-24) found more, and each point is fixed. Shown before and
+after on a test machine: a stub that the host ends in a full batch of mappings, or
+at its start, hung the guest for ever with one CPU (`0061`); a pin of memory for a
+device that failed was only a line in the log (`0068`); a reserve above the memory
+of the host ended programs, and one failed look at the host switched it off
+(`0070`); a write after `mprotect()` of 1 GiB took 55 ms (`0069`, now 2.5 ms). The
+checks are in `kernels/linux/boot/umlreview.c` and `umlmodes.sh`.
 
 ## Prove
 
@@ -8857,6 +8865,10 @@ Measured on 2026-12-24 on a machine with no GPU: each step of the test but the
 container, with a CUDA library that computes on the CPU and with `/dev/zero` under
 the names of the devices.
 
+An event of the driver that the kernel took before the program asked is kept for
+the program now (`hostdev_irq()`). Read in the source of the driver, not shown:
+`cuda.py ... blocking` is the test for it on a GPU.
+
 ## Approach
 
 1. Run `kernels/linux/boot/gpu-test.sh` on a machine with a T4, on plain Linux and in a gVisor
@@ -8923,9 +8935,9 @@ kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep fork_4t /tmp/w/uml-
 The stub makes the `ioctl()` of a host device with all its signals blocked, and
 the thread of the UML CPU sleeps until it is done. An `ioctl()` that waits for
 something (`KVM_RUN`, a read of an event) holds that CPU, a signal does not end
-it, and each TLB flush of the program spins until it ends. A file descriptor
-that an `ioctl()` makes stays in the stub, under a number that the guest does not
-have. `kernels/README.md` says so.
+it, and each TLB flush of the program spins until it ends. An `ioctl()` that makes
+a file descriptor fails: the file would be in the stub only. `kernels/README.md`
+says so.
 
 ## Premise
 
