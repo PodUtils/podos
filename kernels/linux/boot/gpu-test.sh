@@ -55,7 +55,8 @@ finish() {
 	fi
 	cleanup
 	cp "$w/console" "$out/console.txt" 2>/dev/null
-	rm -rf "${w:?}" "$out/driver"
+	rm -rf "${w:?}"
+	[ ! -f "$out/driver/.podos-driver-files" ] || rm -rf "$out/driver"
 	echo "logs: $out"
 	if [ "$fails" = 0 ]; then echo PASS; exit 0; else echo "FAIL: $fails"; exit 1; fi
 }

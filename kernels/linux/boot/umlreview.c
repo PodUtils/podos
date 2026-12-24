@@ -218,7 +218,7 @@ static int hostdevpin(void)
 	return e[0] != ENOTTY || e[1] != ENOTTY || strstr(log, "could not be pinned") || e[2] == ENOTTY || !e[2] || e[3] == ENOTTY || !e[3];
 }
 
-static int hostdevfd(void)
+static int fd_child(void)
 {
 	int p = (mount_dev(), open("/dev/podos-ptmx", O_RDWR | O_CLOEXEC | O_NOCTTY)), zero = 0, r;
 
@@ -233,8 +233,24 @@ static int hostdevfd(void)
 			return 1;
 		}
 	}
-	SAY("hostdevfd: a call that makes a FD fails");
 	return 0;
+}
+
+// Children, one after the other: a later one gets the host process of an earlier one.
+static int hostdevfd(void)
+{
+	int st, bad = 0;
+
+	for (int i = 0; i < 6; i++) {
+		pid_t p = fork();
+
+		if (p == 0)
+			_exit(fd_child());
+		bad |= p < 0 || waitpid(p, &st, 0) != p || st;
+	}
+	if (!bad)
+		SAY("hostdevfd: a call that makes a FD fails, in each of 6 programs");
+	return bad;
 }
 
 static int netdevs(void)

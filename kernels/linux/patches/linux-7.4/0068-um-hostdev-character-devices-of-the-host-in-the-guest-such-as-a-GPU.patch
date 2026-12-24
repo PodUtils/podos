@@ -41,7 +41,7 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
 ---
  arch/um/drivers/Kconfig                 |    9 +
  arch/um/drivers/Makefile                |    2 +
- arch/um/drivers/hostdev_kern.c          | 1332 +++++++++++++++++++++++++++++++
+ arch/um/drivers/hostdev_kern.c          | 1340 +++++++++++++++++++++++++++++++
  arch/um/drivers/hostdev_user.c          |  103 +++
  arch/um/include/asm/mmu.h               |    3 +
  arch/um/include/asm/mmu_context.h       |   19 +-
@@ -57,7 +57,7 @@ Tesla T4 and an L4: CUDA, PyTorch, unified, pinned and registered memory, Docker
  arch/um/kernel/trap-mmu.c               |   38 +
  arch/um/os-Linux/skas/mem.c             |   43 +
  arch/um/os-Linux/skas/process.c         |    6 +-
- 18 files changed, 1825 insertions(+), 26 deletions(-)
+ 18 files changed, 1833 insertions(+), 26 deletions(-)
 
 diff --git a/arch/um/drivers/Kconfig b/arch/um/drivers/Kconfig
 index 9bb575f..177bc58 100644
@@ -101,10 +101,10 @@ index 7582803..54a0678 100644
  obj-$(CONFIG_UML_PCI) += virt-pci.o
 diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
 new file mode 100644
-index 0000000..4f57d2b
+index 0000000..127f6cc
 --- /dev/null
 +++ b/arch/um/drivers/hostdev_kern.c
-@@ -0,0 +1,1332 @@
+@@ -0,0 +1,1340 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Character devices of the host in the guest: hostdev=PATH[:NAME][,...]
@@ -526,7 +526,9 @@ index 0000000..4f57d2b
 +	/* The last user of the MM: its slots are free, but one that died with its turnstile held */
 +	if (READ_ONCE(mm->context.id.pid) > 0 && mutex_trylock(__get_turnstile(&mm->context.id))) {
 +		host_call(&mm->context.id, __NR_munmap, 0, TASK_SIZE, 0, 0, 0, 0);
-+		host_call(&mm->context.id, __NR_close_range, 0, STUB_FD_RESERVED, 0, 0, 0, 0);
++		/* The stub can go to the pool: 0 stays in use there, too */
++		host_call(&mm->context.id, __NR_close_range, 1, STUB_FD_RESERVED, 0, 0, 0, 0);
++		hostdev_drop(&mm->context.id, 0);
 +		exit_turnstile(&mm->context.id);
 +	}
 +	spin_lock(&mirror_lock);
@@ -926,7 +928,7 @@ index 0000000..4f57d2b
 +	struct mm_id *id;
 +	unsigned int evictions, icmd = cmd;
 +	unsigned long iarg = arg;
-+	u32 h[3];
++	u32 h[4];
 +	long ret = -EFAULT;
 +	int fd;
 +
@@ -1023,7 +1025,7 @@ index 0000000..4f57d2b
 +		spin_unlock(&hf->pin_lock);
 +	}
 +	if (!ret && _IOC_TYPE(icmd) == NV_IOCTL_MAGIC && _IOC_NR(icmd) == NV_ESC_RM_FREE &&
-+	    !copy_from_user(h, (void __user *)iarg, sizeof(h)))
++	    !copy_from_user(h, (void __user *)iarg, sizeof(h)) && !h[3])	/* its status: it was freed */
 +		hostdev_pins_freed(hf, h[0], h[2]);
 +	return ret;
 +}
@@ -1140,6 +1142,12 @@ index 0000000..4f57d2b
 +		if (!hf->irq) {
 +			int irq = um_request_irq(UM_IRQ_ALLOC, hf->fd, IRQ_READ, hostdev_irq, 0, "hostdev", hf);
 +
++			/*
++			 * To register asks the driver, and that can take an event
++			 * that came before. Nobody can tell: say once that there
++			 * may be one. A program looks what it is.
++			 */
++			WRITE_ONCE(hf->event, 1);
 +			WRITE_ONCE(hf->irq, irq > 0 ? irq : -1);
 +		}
 +		mutex_unlock(&hf->irq_mutex);
@@ -1729,10 +1737,10 @@ index 7c7e9c6..9b70bd4 100644
  # cannot be done for this code since we embed/move the stub
  CFLAGS_stub.o += $(call cc-option, -ftrivial-auto-var-init=uninitialized)
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index fc1468c..a90aede 100644
+index b80cfed..22f5d07 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
-@@ -253,6 +253,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -255,6 +255,8 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	mutex_init(&mm->context.sync_mutex);
  	mm->context.nr_stubs = 1;
  	mm->context.syncing = 0;
