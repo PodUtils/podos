@@ -28,7 +28,7 @@ shift 3
 tests="$here/guard-tests.txt"
 [ $# -gt 0 ] || mapfile -t names < <(sed -n 's/^= \([a-z0-9-]*\) .*/\1/p' "$tests")
 [ $# -eq 0 ] || names=("$@")
-"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Wextra -o "$dir/init" "$here/guard.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Wextra -o "$dir/init" "$here/guard.c" "$here/guard-fill.c"
 [ -f "$dir/disk.img" ] || truncate -s 8G "$dir/disk.img"
 cp "$image" "$dir/linux" && chmod 755 "$dir/linux"
 
@@ -64,7 +64,7 @@ for t in "${names[@]}"; do
 	log="$dir/$t.log" rc=0
 	given="" none="" most="" after="" dryms="" cpu="" state="" swap=0
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=* | pressure=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; dryms=*) dryms="${w#dryms=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | stale=* | pressure=* | guests=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; dryms=*) dryms="${w#dryms=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue

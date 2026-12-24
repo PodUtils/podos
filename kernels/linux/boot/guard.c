@@ -15,6 +15,10 @@
 //   work S                  as a build: programs of 4 MiB, two at a time, for S
 //                           seconds. How many, and what the guard took of the CPUs
 //   refill N MB             N times: a file in a tmpfs takes all that is free but MB MiB
+//   kill NAME               NAME is ended by somebody else than the guard
+//   shm NAME MB RATE        a program writes MB MiB to a file in a tmpfs, and says how much it got
+//   map NAME MB RATE        the same in shared memory (mmap)
+//   bomb S                  a fork bomb for S seconds: each child makes two more and takes 1 MiB
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
 //   sleep S, wait NAME S    wait until NAME has all of its memory, or has ended
@@ -35,17 +39,17 @@
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/sysinfo.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "guard.h"
 
 #define MOST 512
 static struct prog { char name[16]; pid_t pid; } progs[MOST];
 static int nr;
 static struct shared { volatile int done[MOST]; volatile int kid[MOST]; } *sh;
 
-static double now(void)
+double now(void)
 {
 	struct timespec t;
 
@@ -53,7 +57,7 @@ static double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
-static void nap(double s)
+void nap(double s)
 {
 	struct timespec t = { (time_t)s, (long)((s - (time_t)s) * 1e9) };
 
@@ -70,14 +74,14 @@ static void put(const char *path, const char *s)
 	close(fd);
 }
 
-static char *some(long mb)
+char *some(long mb)
 {
 	char *p = mmap(0, (size_t)mb << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	return p == MAP_FAILED ? NULL : p;
 }
 
-static void touch(char *p, long mb, double rate, int v)
+void touch(char *p, long mb, double rate, int v)
 {
 	double t = now();
 
@@ -213,73 +217,6 @@ static void reads(long mb, double secs)
 	} while (now() < end);
 	printf("guard: read %ld MiB in %.1f s\n", n, now() - t);
 	close(fd);
-}
-
-// What builds leave: inodes, a cache in small pieces, dirty pages.
-static void files(int n, int kb, double secs)
-{
-	static char buf[1 << 16];
-	double end = now() + secs;
-	char path[64];
-	int fd, i, round;
-
-	mkdir("/mnt", 0755);
-	if (mount("/dev/ubdb", "/mnt", "ext4", 0, 0))
-		printf("guard: files: no ext4 on /dev/ubdb\n");
-	for (round = 0; now() < end; round++)
-		for (i = 0; i < n && now() < end; i++) {
-			snprintf(path, sizeof(path), "/mnt/%d", i / 1000);
-			if (!round && i % 1000 == 0)
-				mkdir(path, 0755);
-			snprintf(path, sizeof(path), "/mnt/%d/%d", i / 1000, i);
-			if (round & 1 && i & 1) {
-				unlink(path);
-				continue;
-			}
-			fd = open(path, (round & 1 ? O_RDONLY : O_RDWR | O_CREAT) | O_CLOEXEC, 0644);
-			for (int k = 0; k < kb; k += 64)
-				if ((round & 1 ? read(fd, buf, sizeof(buf)) : write(fd, buf, (size_t)(kb - k < 64 ? kb - k : 64) << 10)) < 0)
-					printf("guard: files: %s has a fault\n", path);
-			close(fd);
-		}
-	printf("guard: files: %d rounds of %d\n", round, n);
-}
-
-// A file in a tmpfs takes all that is free but "keep" MiB. Then its last 110 MiB go and come again, n times: they fit each time,
-// also while free memory is on its way to the host (T-098). That is 2 s after a large free, up to 128 MiB at a time.
-static int refill_to(int fd, long mb)
-{
-	static char buf[1 << 20];
-	int st;
-	pid_t p = fork();	// the OOM killer ends it, and the next round goes on
-
-	for (; !p && mb > 0; mb--)
-		if (write(fd, buf, sizeof(buf)) != sizeof(buf))
-			_exit(1);
-	if (!p)
-		_exit(0);
-	waitpid(p, &st, 0);
-	return st != 0;
-}
-
-static void refill(int n, long keep)
-{
-	struct sysinfo si;
-	int fd, bad;
-	off_t end;
-
-	mkdir("/fill", 0755);
-	if (mount("fill", "/fill", "tmpfs", 0, "size=100%") || (fd = open("/fill/f", O_RDWR | O_CREAT, 0600)) < 0 || sysinfo(&si))
-		return (void)printf("guard: refill: no tmpfs\n");
-	bad = refill_to(fd, (long)(si.freeram >> 20) - keep);
-	end = lseek(fd, 0, SEEK_CUR);
-	for (int i = 0; i < n; i++) {
-		if (ftruncate(fd, end - (110 << 20)) || lseek(fd, 0, SEEK_END) < 0)
-			bad++;
-		nap(1.9 + i % 10 * 0.02);
-		bad += refill_to(fd, 110);
-	}
-	printf("guard: refill: %d of %d rounds had no memory\n", bad, n);
 }
 
 // ms that the thread um-memory has run
@@ -418,6 +355,25 @@ static void run(char *line)
 		work(y);
 	} else if (!strcmp(w, "refill") && sscanf(line, "%*s %ld %lf", &x, &y) == 2) {
 		refill((int)x, (long)y);
+	} else if (!strcmp(w, "kill") && sscanf(line, "%*s %15s", a) == 1) {
+		for (int i = nr - 1; i >= 0; i--)
+			if (progs[i].pid && !strcmp(progs[i].name, a)) {
+				kill(progs[i].pid, SIGTERM);
+				progs[i].pid = 0;	// not "ended": the script did it
+				break;
+			}
+	} else if ((!strcmp(w, "shm") || !strcmp(w, "map")) && sscanf(line, "%*s %15s %ld %lf", a, &x, &y) == 3) {
+		int me = nr;
+
+		if (start(a)) {
+			shared_memory(a, *w == 'm', x, y);
+			sh->done[me] = 1;
+			for (;;)
+				pause();
+		}
+	} else if (!strcmp(w, "bomb") && sscanf(line, "%*s %lf", &y) == 1) {
+		if (start("bomb"))
+			bomb(y);
 	} else if (!strcmp(w, "low") && sscanf(line, "%*s %ld", &x) == 1) {
 		snprintf(text, sizeof(text), "%ld", x);
 		put("/sys/module/um/parameters/host_low", text);

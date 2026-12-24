@@ -108,7 +108,7 @@ jobs:
               chmod 755 "$RUNNER_TEMP"/k/*
               kernels/linux/boot/guard-cost.sh "$RUNNER_TEMP/cost" "$RUNNER_TEMP/zstd.tgz" 9 "$RUNNER_TEMP/k/old" "$RUNNER_TEMP/k/new" ;;
             swapfull-*) for r in $(seq 20); do check "" new $r v2swapfull; done ;;
-            sample) for r in $(seq 20); do for k in released new; do check "" $k $r sample; done; done ;;
+            sample) for r in $(seq 12); do for k in released new; do check "" $k $r sample sample2; done; done ;;
             table-released) check "" released 1 ;;
             table-new) for r in 1 2; do check "" new $r; done ;;
             esac

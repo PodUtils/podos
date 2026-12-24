@@ -14,6 +14,7 @@ the console of the guest:
   host leave MB RATE S somebody outside takes all but MB MiB, and for S seconds
                        also what the guest gives back; at most RATE a second
   host drip MB EVERY S somebody outside takes MB MiB at once, every EVERY seconds, for S seconds
+  host limit MB        view=v2: the limit of the cgroup is MB MiB from now on
   host free            somebody outside gives all back
   host mark NAME       the least from here on has this name in the result
 
@@ -32,6 +33,7 @@ KEY=VALUE:
   swap=MB, pressure=N  the cgroup may use so much swap (v2), and all its programs
                        have stood still for N percent of the time. What is free
                        of the swap counts in "least" and "dry"
+  guests=2             a second guest runs the same script beside the first one, with a log of its own (LOG.2)
   stale=MB             page cache of others in the cgroup, which can go
 
 The last line of LOG and of the output: least=MIB (the least that the host had),
@@ -191,7 +193,7 @@ class Guest:
     time, and says how much is counted twice. A process that it has not seen yet comes from a fork: all it has is shared."""
 
     def __init__(self, exe):
-        self.exe, self.fds = exe, None      # the files that have no name any more: the memory file, the program copies
+        self.exe, self.fds, self.mains = exe, {}, []     # the files that have no name any more: the memory file, the program copies
         self.tables, self.twice, self.page = 0, {}, os.sysconf("SC_PAGESIZE") >> 10
         threading.Thread(target=self.shares, daemon=True).start()
 
@@ -232,20 +234,22 @@ class Guest:
         for p in self.pids():
             has = self.quick(p)
             private += has - min(self.twice.get(p, has), has)
-            if not self.fds:
+        for p in map(str, self.mains):      # the first process of each guest: all others have the same files
+            if not self.fds.get(p):
                 try:
-                    self.fds = [f"/proc/{p}/fd/{n}" for n in os.listdir(f"/proc/{p}/fd")
-                                if os.readlink(f"/proc/{p}/fd/{n}").endswith("(deleted)")]
+                    self.fds[p] = [f"/proc/{p}/fd/{n}" for n in os.listdir(f"/proc/{p}/fd")
+                                   if os.readlink(f"/proc/{p}/fd/{n}").endswith("(deleted)")]
                 except OSError:
                     pass
         seen = {}
-        for fd in self.fds or []:
-            try:
-                s = os.stat(fd)
-                seen[(s.st_dev, s.st_ino)] = s.st_blocks // 2
-            except OSError:
-                self.fds = None
-                break
+        for p, fds in self.fds.items():
+            for fd in fds:
+                try:
+                    st = os.stat(fd)
+                    seen[(st.st_dev, st.st_ino)] = st.st_blocks // 2
+                except OSError:
+                    self.fds[p] = []
+                    break
         return sum(seen.values()) + private
 
 
@@ -277,13 +281,17 @@ def main():
         with open(f"{d}/group", "w") as f:
             f.write(cg.group)
     lock = threading.Lock()
-    hold = {"want": 0.0, "rate": 0.0, "have": 0.0, "left": None, "until": 0.0, "mark": "start", "drip": (0.0, 0.0, 0.0), "next": 0.0}
+    hold = {"want": 0.0, "rate": 0.0, "have": 0.0, "left": None, "until": 0.0, "mark": "start", "drip": (0.0, 0.0, 0.0), "next": 0.0, "cut": 0}
     env = {"PATH": "/usr/bin:/bin", "HOME": here, "TMPDIR": os.environ.get("TMPDIR", "/dev/shm") if real else f"{d}/tmp"}
     if cg:  # the shell keeps its number: the file is over its /proc/PID/cgroup before the kernel begins.
         # mount(2), as above: a sandbox can refuse the newer calls of mount(8)
         cmd = ["/bin/sh", "-c", f'LIBMOUNT_FORCE_MOUNT2=always mount --bind {d}/group /proc/$$/cgroup && exec "$@"', "sh", *cmd]
     # nice: an old number in /proc/meminfo is a fault of the test, not of the guest
     run = subprocess.Popen(["nice", "-n", "10", *cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    runs = [run]
+    if keys.get("guests") == "2":
+        second = [w.replace("umid=guard", "umid=guard2") for w in cmd]
+        runs.append(subprocess.Popen(["nice", "-n", "10", *second], stdin=subprocess.DEVNULL, stdout=open(sys.argv[1] + ".2", "wb"), stderr=subprocess.STDOUT, env=env))
     began = time.time()
 
     def console():
@@ -301,6 +309,10 @@ def main():
                     hold.update(left=float(a[0]) * 1024, rate=float(a[1]) * 1024, until=time.time() + float(a[2]))
                 elif m[1] == "drip":
                     hold.update(drip=(float(a[0]) * 1024, float(a[1]), time.time() + float(a[2])), next=time.time())
+                elif m[1] == "limit" and cg:
+                    hold.update(cut=(total - int(a[0])) << 10)
+                    cg.limit = int(a[0]) << 10
+                    cg.put(f"{cg.dirs[1]}/memory.max", str(int(a[0]) << 20))
                 elif m[1] == "free":
                     hold.update(want=0.0, have=0.0, left=None)
                 elif m[1] == "mark":
@@ -309,8 +321,9 @@ def main():
     t = threading.Thread(target=console)
     t.start()
     guest, least, dry, dry_for, longest, late, last, said = Guest(os.path.realpath(sys.argv[cut + 1])), {}, 0, 0.0, 0.0, 0, time.time(), 0.0
+    guest.mains = [r.pid for r in runs]
     state = State(cmd)
-    while run.poll() is None:
+    while any(r.poll() is None for r in runs):
         state.look()
         used = guest.used()
         at = time.time()
@@ -322,7 +335,8 @@ def main():
             drip, every, end = hold["drip"]
             while hold["next"] <= at < end:
                 hold.update(next=hold["next"] + every, have=hold["have"] + drip, want=hold["want"] + drip)
-            have = (free << 10) - used - hold["have"]
+            cut = hold["cut"]
+            have = (free << 10) - used - hold["have"] - cut
             if hold["left"] is not None and at < hold["until"]:
                 more = min(max(have - hold["left"], 0), hold["rate"] * step)
                 hold["have"] += more
@@ -342,7 +356,7 @@ def main():
             dry_for += step
         least[mark] = min(least.get(mark, have), have)
         if cg:
-            cg.set(((total + swap) << 10) - have + stale, stale)
+            cg.set(((total + swap) << 10) - have - cut + stale, stale)
         elif info:
             info.set(have, view == "lxcfs")
         if at - said > 0.25:

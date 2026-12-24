@@ -23,10 +23,85 @@ sleep 14
 # One large program takes the last of the host. An idle one of the same size stays.
 = large 6000 3600 4096 taker 200 state=ok,short,grown
 take idle 1200 0 0
-ready idle 20
+ready idle 60
 sleep 3
 take taker 2400 300 0
 wait taker 60
+sleep 4
+# A large host: the reserve is 900 MiB there too, and more than that is left.
+= bighost 262144 9500 6144 nobody 5000 state=ok
+take taker 4000 600 0
+wait taker 60
+sleep 3
+# A program with much memory ends, and somebody outside takes some at that moment.
+# What the dead one had is still at the host: the idle one is not to blame.
+= exits 12000 7850 8192 nobody 1
+take idle 3400 0 0
+ready idle 60
+sleep 2
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+# The guest has page cache in small pieces, and it goes back slowly: a program that
+# needs it waits, and nobody is ended while some goes.
+= cachefirst 6000 3600 4096 nobody 1 page_reporting.hold_ms=50 ext4
+files 40000 48 25
+sleep 28
+take taker 1700 1000 0
+wait taker 100
+sleep 3
+# A file in a tmpfs and shared memory take the host: they get no more room, and
+# nobody else is ended.
+= shm 6000 3500 4096 nobody 100
+take idle 300 0 0
+ready idle 60
+sleep 2
+shm writer 3100 1000
+wait writer 100
+sleep 4
+= shmap 6000 3500 4096 nobody 100
+take idle 300 0 0
+ready idle 60
+sleep 2
+map mapper 3100 1000
+wait mapper 100
 sleep 4
 # The guest is full, and the host has room.
 = full 30000 28000 1024 taker 20000 state=ok,full
@@ -99,7 +174,7 @@ sleep 3
 # reserve: the one that grows goes before the host has nothing left.
 = danger 7200 3000 4096 taker 60
 take idle 600 0 0
-ready idle 20
+ready idle 60
 sleep 2
 host leave 950 1500 4
 sleep 5
@@ -123,26 +198,51 @@ sleep 5
 # The host lacks a few MiB of its reserve: that is no reason to end somebody.
 = nearly 7200 3000 4096 nobody 800
 take idle 500 0 0
-ready idle 20
+ready idle 60
 sleep 2
 host leave 1180 1500 4
 sleep 5
 take taker 300 100 0
 wait taker 60
 sleep 5
+# The limit of the cgroup changes while the guest runs: it counts at once.
+= newlimit 6000 5900 4096 taker 60 view=v2
+take idle 500 0 0
+ready idle 60
+sleep 2
+host limit 2500
+sleep 2
+take taker 2200 300 0
+wait taker 60
+sleep 3
+# Two guests on one host, each with a program that takes: the host is never dry.
+= two 6000 4000 4096 taker 100 guests=2
+take idle 200 0 0
+ready idle 60
+sleep 2
+take taker 2600 250 0
+wait taker 100
+sleep 8
+# A fork bomb on a short host: the idle program stays, and the guest answers after.
+= bomb 6000 2400 4096 nobody|bomb 100
+take idle 700 0 0
+ready idle 60
+sleep 2
+bomb 8
+sleep 14
 # A crowd takes the memory (make -j): those that take it go, not the idle program.
 = crowd 6000 2300 4096 job[0-9]+(_job[0-9]+)* 100
 take idle 500 0 0
-ready idle 20
+ready idle 60
 sleep 3
 crowd job 8 160 80
-sleep 10
+sleep 25
 # A protected server forks and the child writes to all: no small program goes for it.
 = protected 6000 2500 4096 server\+?(_server\+?)? 100
 crowd shell 10 2 0
 take server0 20 0 0
 fork server 1400 300 -500
-ready server 20
+ready server 60
 sleep 3
 go
 sleep 12
@@ -155,16 +255,16 @@ sleep 4
 # A fork whose child writes to all, beside a larger idle program.
 = forkidle 6000 3900 4096 big\+?(_big\+?)? 100
 take idle 1400 0 0
-ready idle 20
+ready idle 60
 fork big 1200 300 0
-ready big 20
+ready big 60
 sleep 3
 go
 sleep 12
 # The program that takes the memory may not be ended: then one goes that can help.
 = never 6000 2300 4096 idle 100
 take idle 500 0 0
-ready idle 20
+ready idle 60
 sleep 3
 take taker 1500 200 -1000
 wait taker 10
@@ -183,10 +283,19 @@ sleep 8
 # somebody outside takes the memory: nobody goes.
 = sample 7200 4500 4096 nobody 0
 churn kids 100 20 4 45
-ready kids 40
+ready kids 60
 sleep 8
 host leave 700 800 20
 sleep 28
+# More of them, and more that they share: half of what each has was written by itself, so
+# to reckon the sum from a part of them is wrong by hundreds of MiB.
+= sample2 7200 4900 4096 nobody -9999 after=-9999
+churn kids 60 60 3 60
+ready kids 60
+sleep 12
+host mark after
+host leave 700 800 30
+sleep 36
 # Programs read the same files all the time, and somebody outside takes a little
 # at once, now and then, above the reserve: what is in use stays in the cache.
 = drips 12700 3900 4096 nobody 1000 given=800
