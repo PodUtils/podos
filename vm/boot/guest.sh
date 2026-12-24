@@ -19,12 +19,8 @@ t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -
 t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -qx "DefaultOOMScoreAdjust=0"'
 # mount(8) starts /usr/sbin/mount.hostfs: with a kernel that has hostfs, the kernel mounts.
 t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs -o ro,/seed none /mnt/seed && findmnt -no FSTYPE,OPTIONS /mnt/seed | grep -E "^hostfs +ro" && test "$(cat /mnt/seed/hostname)" = "$(hostname)" && ! touch /mnt/seed/rw/no 2>/dev/null && test ! -e /run/hostfs && umount /mnt/seed'
-# A supervisor takes its prefix P from a P-firstboot: the whole set of P must work.
-for p in $(cd /usr/local/sbin && ls -- *-firstboot); do
-	p=${p%-firstboot}
-	t "the names of $p" sh -c "echo '# no key' | /usr/local/sbin/$p-firstboot keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys && systemctl start $p-tailnet && grep -qF -- '|$p.seed' /etc/systemd/system/podos-vm-alive.service"
-done
-t "colab-firstboot and podos-vm-firstboot" test -x /usr/local/sbin/colab-firstboot -a -x /usr/local/sbin/podos-vm-firstboot
+t "vm-seed keys: a key that the host adds now" sh -c "echo '# no key' | /usr/lib/podos/vm-seed keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys"
+t "podos-vm-tailnet starts" systemctl start podos-vm-tailnet
 t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE /)") && b=$(dumpe2fs -h "$(findmnt -nro SOURCE /)" 2>/dev/null | sed -n "s/^Block count: *//p") && test "$((b * 4096))" = "$d" && test "$d" -gt 9000000000'
 t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -qx 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
 t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep -q "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep -q "via fe80::1 dev eth0"'

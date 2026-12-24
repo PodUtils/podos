@@ -12,8 +12,7 @@
 #   2  the state stays, what the owner of the machine changed stays, a proxy
 #      in the seed. The machine fills its disk and powers off
 #   3  the host makes the disk longer: there is room again. No proxy any more
-# Then a file system check on the host. Each life uses another word for the
-# seed: podos.hostseed=, colab.seed=, podos-vm.seed=.
+# Then a file system check on the host.
 # Variables: VM_MEM (default 3G), VM_CPUS (default: at most 4), VM_OFFLINE=1
 # (no check that needs the internet), VM_WORDS (more words for the kernel),
 # VM_SKIP (names of checks, with commas), VM_REBOOT_EXITS=1 (the kernel ends
@@ -122,7 +121,7 @@ printf '%s\n' https_proxy=http://proxy.invalid:3128 http_proxy=http://proxy.inva
 own "$w/seed"
 # This life has no GLIBC_TUNABLES: people start the kernel without it too.
 VM_WORDS="$words$([ "${VM_REBOOT_EXITS:-}" = 1 ] || echo " noreboot")"
-VM_ENV="" VM_SEED=colab.seed start
+VM_ENV="" start
 g 'grep -qx kept /root/kept && [ "$(hostname)" = vm-second ]' || die "the state after a reboot"
 pass "reboot: the state stays"
 has "$w/key-once" && ! has "$w/key-gone" || die "once/: a key that the owner has taken out is there again"
@@ -142,7 +141,7 @@ if [ -n "${VM_IPV6:-}" ]; then
 	VM_PASST="-a 2001:db8:127::2 -g fe80::1"
 	for a in $VM_IPV6; do python3 -I -m http.server --bind "$a" --directory "$w/run" $((port + 201)) >>"$w/http6.log" 2>&1 & pids+=("$!"); done
 fi
-VM_SEED=podos-vm.seed start
+start
 if [ -n "${VM_IPV6:-}" ]; then
 	g "curl -fsS -m 20 -o /dev/null 'http://[${VM_IPV6% *}]:$((port + 201))/' && ! curl -fsS -m 5 -o /dev/null 'http://[${VM_IPV6#* }]:$((port + 201))/' 2>/dev/null" ||
 		die "IPv6: $(g 'ip -6 addr show dev eth0; ip -6 route') $(cat "$w/http6.log")"

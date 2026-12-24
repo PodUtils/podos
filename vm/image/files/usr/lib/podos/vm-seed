@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: 0BSD
 # The seed of the host (vm/SEED.md): a directory of the host, read through
 # hostfs. The kernel command line names it: podos.hostseed=DIR
-# (podos-vm.seed=DIR and colab.seed=DIR are the same).
 #
 #   vm-seed grow     the file system of / takes all of its disk
 #   vm-seed [boot]   the SSH host keys on the first boot, the sysctl words of
@@ -16,7 +15,7 @@ VERSION=2 # of the seed (vm/SEED.md)
 own=/var/lib/podos-vm           # what this machine has taken already
 run=/run/podos-vm               # what the seed says in this life
 bundle=/etc/ssl/certs/ca-certificates.crt
-seed=$(sed -nE 's/^(.* )?(podos\.hostseed|podos-vm\.seed|colab\.seed)=([^ ]*).*/\3/p' /proc/cmdline)
+seed=$(sed -nE 's/^(.* )?podos\.hostseed=([^ ]*).*/\2/p' /proc/cmdline)
 
 # A finding for the host: the journal and rw/problems.
 problem() { echo "vm-seed: $*" >&2; mkdir -p "$run" && echo "$*" >>"$run/problems"; }

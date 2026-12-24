@@ -54,7 +54,7 @@ things depend on the host, so no file of a release can do them.
 
 | Word | `uml-inproc` | `uml-smp`, `uml` |
 | --- | --- | --- |
-| `noreboot` | not needed | the kernel ends at a reboot. Without it, it starts again in place, and `passt` of this version keeps the network (patch `0008`). An older passt does not: then the word is necessary |
+| `noreboot` | not needed | the kernel ends at a reboot. Without it, it starts again in place, and `passt` keeps the network (patch `0008`) |
 | `page_reporting.page_reporting_order=4` | no: it has its own guard | free memory goes back to the host in pieces of 64 KiB, not of 2 MiB. After hours of work few pieces of 2 MiB are left |
 | `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
 | `seccomp=on` | no effect | `uml-smp` needs it |

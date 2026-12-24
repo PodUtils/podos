@@ -43,6 +43,7 @@ that apply to each session.
 | 2026-12-24 | Pull requests #70, #81 and #71 | podos takes the work of these pull requests into `main`. Compare again with their heads shortly before a release and merge what is new. Then say on the pull request that the work is on `main`, so that its author can close the rest. |
 | 2026-12-24 | Publish and comment | The session publishes the releases of podos when the gates and the machine tests pass, and comments on and closes issues, with no further question to the owner. |
 | 2026-12-24 | Worker models | Opus 5.6, high: each implementation and deep review. Sonnet 5.6, medium: recon and housekeeping. The PC of the owner is a thin client: build and test on remote machines only. |
+| 2026-12-24 | No backwards compatibility | "no need to support backwards compa/legacy, any such consumers will switch to newest kernel anyway". Keep no old name, alias, option or format. The release notes say in one line what a consumer must change. |
 
 ## Calls made without a ruling
 

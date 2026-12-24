@@ -22,13 +22,7 @@ install -d -m 700 /root/.ssh
 chmod 440 /etc/sudoers.d/90-agent
 chmod 600 /etc/netplan/50-podos-vm.yaml
 chmod 755 /etc/update-motd.d/55-podos-vm
-# The place where a supervisor of the host can look for the end time.
-ln -sfn podos-vm /etc/colab-machine
 install -d -m 755 /etc/podos-vm
-# The names that a supervisor of the host calls. One finds its prefix PREFIX
-# from a PREFIX-firstboot in this directory: then PREFIX.seed= on the command
-# line and PREFIX-tailnet.service must be there too (vm/boot/guest.sh).
-for p in colab podos-vm; do ln -sfn /usr/lib/podos/vm-seed "/usr/local/sbin/$p-firstboot"; done
 
 systemctl enable -q podos-vm-grow podos-vm-seed podos-vm-tailnet podos-vm-alive ssh.service systemd-networkd systemd-resolved \
 	systemd-timesyncd docker containerd cron fstrim.timer tailscaled

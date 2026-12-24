@@ -1,9 +1,7 @@
 [Unit]
 Description=Tell the host that this machine runs (it can restart one that hangs)
 After=podos-vm-seed.service
-ConditionKernelCommandLine=|podos.hostseed
-ConditionKernelCommandLine=|podos-vm.seed
-ConditionKernelCommandLine=|colab.seed
+ConditionKernelCommandLine=podos.hostseed
 
 [Service]
 ExecStart=/usr/lib/podos/vm-seed alive

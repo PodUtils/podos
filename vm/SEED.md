@@ -5,17 +5,14 @@ command line names it, below `hostfs=` (in QEMU: below the 9p share with the
 tag of its first name). `/usr/lib/podos/vm-seed` in the image reads it at each
 boot, before the network, SSH and Docker. A machine without a seed boots too.
 
-`podos-vm.seed=DIR` and `colab.seed=DIR` are other names of the same word.
-
 ## Versions
 
 This text is version 2. `ubuntu-vm-amd64-artifact.json` holds the version that
-an image takes (`seed.version`; an image without this field takes version 1),
-and the machine writes it to `rw/version` at each boot.
+an image takes (`seed.version`), and the machine writes it to `rw/version` at
+each boot. An image takes one version: a host writes for the image that it
+starts.
 
-* Each file is optional. An image ignores a file that it does not know. So a
-  new version adds files, and a host can write for the newest version.
-* A file that is there keeps its name and its form in all versions.
+* Each file is optional. An image ignores a file that it does not know.
 * The host can write `version` with the version that it means. When the image
   takes less, `rw/problems` says so. The machine boots all the same.
 
@@ -85,10 +82,6 @@ the memory of the guest, and the checksums on the disk do not fit then.
 
 ## What the host can call, as root through SSH
 
-* `podos-vm-firstboot keys`, keys on its input: adds them now.
+* `/usr/lib/podos/vm-seed keys`, keys on its input: adds them now.
 * `systemctl start podos-vm-tailnet`: does `rw/ts-key` and `rw/tailnet-ip` now.
 * `mount -t hostfs -o /DIRECTORY none PLACE`: a directory that came later.
-
-`colab-firstboot` and `colab-tailnet.service` are the same. For each name
-`PREFIX-firstboot` in `/usr/local/sbin`, the word `PREFIX.seed=` and the unit
-`PREFIX-tailnet` exist too. `vm/boot/guest.sh` checks each set.
