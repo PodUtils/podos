@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: seccomp mode: the signal handler of the stub runs with no alignment check
+
+A guest program can set the alignment check flag (EFLAGS.AC). The host starts
+the signal handler of the stub with the flags of the code that it stopped, and
+the handler has all signals blocked. One unaligned access of the handler then
+gives a SIGBUS that nobody can take, and the host ends the stub: "Unexpectedly
+lost MM child!", and the guest program dies by SIGSEGV.
+
+The compiler makes such an access. It merged the stores to spin_skip and
+spin_miss into one of 8 bytes, for the case that the kernel makes the stub wait
+three times in a row. After a change of struct stub_data these two fields were
+no longer at a multiple of 8.
+
+Clear the flag at the start of the handler. The flags of the guest are in the
+signal frame, and the return from the signal brings them back.
+
+Reproducer: the check "sigbus" (kernels/linux/boot/sigbus.c), 8 processes with
+unaligned reads.
+---
+ arch/um/kernel/skas/stub.c          |  2 ++
+ arch/x86/um/shared/sysdep/stub_32.h | 13 +++++++++++++
+ arch/x86/um/shared/sysdep/stub_64.h | 16 ++++++++++++++++
+ 3 files changed, 31 insertions(+)
+
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 074723f..189f4a4 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -151,6 +151,8 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ 	int num_fds;
+ 	long res;
+ 
++	stub_clear_align_check(uc->uc_mcontext.gregs[REG_EFL]);
++
+ 	if (sig == STUB_KICK_SIGNAL) {
+ 		__atomic_store_n(&d->kicked, 0, __ATOMIC_SEQ_CST);
+ 		sig = SIGALRM;
+diff --git a/arch/x86/um/shared/sysdep/stub_32.h b/arch/x86/um/shared/sysdep/stub_32.h
+index 2ed578e..c3ec1ee 100644
+--- a/arch/x86/um/shared/sysdep/stub_32.h
++++ b/arch/x86/um/shared/sysdep/stub_32.h
+@@ -107,6 +107,19 @@ static __always_inline long stub_clone_thread(unsigned long sp)
+ 	return -38; /* ENOSYS: UML has no SMP on i386 */
+ }
+ 
++/*
++ * The host starts a signal handler with the alignment check (EFLAGS.AC) of the
++ * code that it stopped. The handler of the stub has all signals blocked: one
++ * unaligned access of it then ends the stub. The compiler makes such accesses:
++ * it merges two stores to fields that lie side by side.
++ */
++static __always_inline void stub_clear_align_check(unsigned long flags)
++{
++	if (__builtin_expect(flags & 0x40000, 0))
++		__asm__ volatile ("pushfl ; andl $~0x40000,(%%esp) ; popfl"
++			: : : "memory", "cc");
++}
++
+ static __always_inline void trap_myself(void)
+ {
+ 	__asm("int3");
+diff --git a/arch/x86/um/shared/sysdep/stub_64.h b/arch/x86/um/shared/sysdep/stub_64.h
+index 10d0870..bbe9de9 100644
+--- a/arch/x86/um/shared/sysdep/stub_64.h
++++ b/arch/x86/um/shared/sysdep/stub_64.h
+@@ -139,6 +139,22 @@ static __always_inline long stub_clone_thread(unsigned long sp)
+ 	return ret;
+ }
+ 
++/*
++ * The host starts a signal handler with the alignment check (EFLAGS.AC) of the
++ * code that it stopped. The handler of the stub has all signals blocked: one
++ * unaligned access of it then ends the stub. The compiler makes such accesses:
++ * it merges two stores to fields that lie side by side.
++ */
++static __always_inline void stub_clear_align_check(unsigned long flags)
++{
++	if (__builtin_expect(flags & 0x40000, 0))
++		__asm__ volatile (	/* 128: the red zone */
++			"leaq -128(%%rsp),%%rsp ; pushfq ;"
++			"andl $~0x40000,(%%rsp) ; popfq ;"
++			"leaq 128(%%rsp),%%rsp"
++			: : : "memory", "cc");
++}
++
+ static __always_inline void trap_myself(void)
+ {
+ 	__asm("int3");

@@ -46,7 +46,9 @@ uml_checks() {
 	# host (patch 0043; sigbus.c).
 	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
 	# nxjump.c).
-	printf '%s\n' "vdso" "hostvdso 1" "forksig 1" "sigbus" "nxjump" "pgtables 1000" "idle 1500" "bench 300" >>"$dir/root/checks"
+	# trapnr, cpuinfo: what a program sees of a seccomp trap and of the CPU
+	# (patches 0063 and 0064; umlthreads.c).
+	printf '%s\n' "vdso" "hostvdso 1" "forksig 1" "sigbus" "nxjump" "pgtables 1000" trapnr cpuinfo netdevs "idle 1500" "bench 300" "benchthreads 200 4" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.
@@ -155,7 +157,7 @@ uml_stub_filter() {
 				echo "boot check $target: fail: the seccomp filter of the seccomp stub (stubfilter-seccomp.c)" >&2
 				exit 1
 			fi
-			echo "boot check $target: stub filter: $(grep -c '^stubfilter-seccomp: pass' "$dir/stubfilter/log.txt") cases pass (mmap, munmap over the stub or with another FD or flags: killed; guest calls: trapped)"
+			echo "boot check $target: stub filter: $(grep -c '^stubfilter-seccomp: pass' "$dir/stubfilter/log.txt") cases pass (mmap, munmap over the stub or with another FD or flags, clone of a process: killed; guest calls: trapped; the calls of hostdev= only with it)"
 		else
 			echo "boot check $target: stub filter: skipped: no STUB_SRC"
 		fi
@@ -191,18 +193,24 @@ uml_results() {
 		echo "boot check $target: fail: a stub process holds an FD of the kernel between batches, or no stub found: ${held:-no stub}" >&2
 		exit 1
 	fi
+	# uml-smp without hostdev=: the socket and the memory file, no other FD.
+	other="$(awk '{ for (i = 3; i <= NF; i++) if ($i !~ /^[03]:/) print "stub " $2 " FD " $i }' "$dir/stubfd.txt" | sort -u)"
+	if [ "$target" != uml ] && [ -n "$other" ]; then
+		echo "boot check $target: fail: a stub holds another FD of the kernel: $other" >&2
+		exit 1
+	fi
 	# Each stub runs under a seccomp filter (Seccomp: 2): in seccomp
 	# mode the filter of the hand-off, in ptrace mode the filter of patch
 	# 0026 (T-062), which kills the stub on an escaped host call.
 	nofilter="$(awk '$3 != 2 { print "stub " $2 " Seccomp: " ($3 == "" ? "none" : $3) }' "$dir/stubsec.txt" | sort -u)"
 	echo "boot check $target: stub seccomp: $(awk '{ print $3 }' "$dir/stubsec.txt" | sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')"
-	if [ "$target" = uml ] && [ -n "$nofilter" ]; then
+	if [ -n "$nofilter" ]; then
 		echo "boot check $target: fail: a stub runs without a seccomp filter: $nofilter" >&2
 		exit 1
 	fi
 	uml_maps_check
 	pmode=seccomp; ! grep -aq 'UML userspace mode: ptrace' "$dir/boot2.log" || pmode=ptrace
-	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode"
+	pool_check "$dir/console.log" "$dir/pool.txt" "$pmode" 1
 	case "$target ${UML_EXTRA:-} ${UML_SMP4:-}" in
 	uml-smp\ *ncpus=* | uml-smp\ *seccomp=off* | uml-smp\ *off) echo "boot check $target: ncpus=4: skipped (UML_EXTRA or UML_SMP4)" ;;
 	uml-smp\ *) grep -aq 'PODOS-BOOT-OK' "$dir/console.log" && smp4_boot ;;

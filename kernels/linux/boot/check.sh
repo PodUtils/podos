@@ -50,7 +50,7 @@ set -euo pipefail
 target="$1" image="$2" dir="$3/$1" zig="$4"
 here="$(cd "$(dirname "$0")" && pwd)"
 # The parts of a UML target: its checks, its boots, and what they use.
-for f in umlchecks umlboots umlstubs cover umlsig umlnet; do
+for f in umlchecks umlboots umlmodes umlstubs cover umlsig umlnet; do
 	# shellcheck disable=SC1090 # The files are in this directory.
 	. "$here/$f.sh"
 done
@@ -125,7 +125,9 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
-"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "$here/init.c" "$here/kcheck.c" "$here/feat.c" "$here/nat.c" "$here/segbase.c" "$here/folios.c" "$here/net.c" "$here/bench.c" "$here/umlmem.c" "$here/tlbsmp.c" "$here/unmap2.c" "$here/filemap.c" "$here/refill.c" "$here/refill_upper.c" "$here/inproc.c" "$here/textpatch.c" "$here/textpatch2.c" "$here/oddflags.c" "$here/hostvdso.c" "$here/sigbus.c" "$here/nxjump.c" "$here/sigload.c" "$here/vecnet.c" "$here/forksig.c" "$here/cover.c" "$here/fusemap.c"
+. "$here/initsrc.sh"
+# shellcheck disable=SC2154 # initsrc.sh sets init_src.
+"$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "${init_src[@]}"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" \
 	"$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null || exit 1
 ns=()	# uml_checks sets it: a network namespace with a tap
@@ -241,6 +243,11 @@ fi
 # The self test of patch 0051: a wrong fixup panics, no line means no test.
 if [ -n "$mode_line" ] && ! grep -aqF "UML exception table: self test passed" "$dir/boot2.log"; then
 	echo "boot check $target: fail: no kernel-log line of the self test of the exception table (patch 0051)" >&2
+	exit 1
+fi
+# The self test of patch 0075: an irq_work in a timer leaves the interrupts on.
+if [ -n "$mode_line" ] && ! grep -aqF "UML irq_work: self test passed" "$dir/boot2.log"; then
+	echo "boot check $target: fail: no kernel-log line of the self test of the irq_work (patch 0075)" >&2
 	exit 1
 fi
 if [ "${target%%-*}" = uml ]; then

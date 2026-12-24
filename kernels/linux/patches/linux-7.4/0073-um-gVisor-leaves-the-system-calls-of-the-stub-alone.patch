@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: gVisor leaves the system calls of the stub alone
+
+gVisor (systrap) rewrites "mov $nr,%eax ; syscall" in the code of a program into
+a jump through a table, which it maps at a random page between 0x60000 and
+0x70000 of the program. Since 2026-10-06 the table is sealed. The first munmap()
+of a new stub, which clears its whole address space, then failed with EPERM, and
+the guest ended at its first program: "Attempted to kill init!
+exitcode=0x0000000b". Seen with runsc release-20261221.0.
+
+The rewrite is wrong for a stub in any case: guest code, and the code of the stub
+itself, lie in pages of the memory file that all stubs share, and the table lies
+at another address in each stub.
+
+gVisor does not rewrite the calls of a program that sets its GS base. So the stub
+sets it to 0 in its first call, and no call of the stub code has the form that
+gVisor looks for.
+
+This depends on gVisor, read in release-20261221.0:
+pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go (PatchSyscall(): "Check if
+syscall patching is disabled"; trapTableAddrRange; Sealed) and
+pkg/sentry/syscalls/linux/sys_tls_amd64.go (ARCH_SET_GS: UserModifiedGS()). The
+seal came with gVisor commit c89b5d137. The gvisor job of kernels.yml runs a
+pinned runsc, and the newest one, to see a change early.
+---
+ arch/um/kernel/skas/stub_exe.c      | 12 ++++++++++++
+ arch/x86/um/shared/sysdep/stub_64.h |  7 ++++++-
+ 2 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index 82d902c..70532a1 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -497,6 +497,18 @@ noinline static void real_init(void)
+ 		.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO | 0x04000000,
+ 	};
+ 
++#ifdef __x86_64__
++	/*
++	 * gVisor rewrites system call instructions of a program into jumps to a
++	 * table that it maps between 0x60000 and 0x70000 of the program and seals:
++	 * munmap() of a range with the table in it fails with EPERM. The table lies
++	 * elsewhere in each process, and guest code is in pages that several stubs
++	 * share. A program that sets its GS base is left alone, so this is the first
++	 * call. It changes nothing on Linux: the base is 0.
++	 */
++	stub_syscall2(__NR_arch_prctl, ARCH_SET_GS, 0);
++#endif
++
+ 	/* set a nice name */
+ 	stub_syscall2(__NR_prctl, PR_SET_NAME, (unsigned long)"uml-userspace");
+ 
+diff --git a/arch/x86/um/shared/sysdep/stub_64.h b/arch/x86/um/shared/sysdep/stub_64.h
+index 981b1ed..10d0870 100644
+--- a/arch/x86/um/shared/sysdep/stub_64.h
++++ b/arch/x86/um/shared/sysdep/stub_64.h
+@@ -16,7 +16,12 @@
+ #define MMAP_OFFSET(o) (o)
+ 
+ #define __syscall_clobber "r11","rcx","memory"
+-#define __syscall "syscall"
++/*
++ * The nop: gVisor rewrites a "mov $nr,%eax ; syscall" of a program in place. The
++ * page of the stub code is one for all stubs, and what it writes is right for one
++ * of them only (real_init()).
++ */
++#define __syscall "nop ; syscall"
+ 
+ static __always_inline long stub_syscall0(long syscall)
+ {

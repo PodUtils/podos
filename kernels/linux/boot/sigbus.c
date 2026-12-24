@@ -8,6 +8,10 @@
 //    host gives the stub SIGBUS (BUS_ADRALN) with si_addr NULL, and UML
 //    relays it (relay_signal()). Before patch 0043 the guest got the
 //    address of an earlier fault.
+//  - The same read in 8 processes for a second (patch 0076): the handler of the
+//    stub starts with the flag of the guest code. An unaligned access of its own
+//    then ends the stub. It has some paths that it seldom takes, such as the end
+//    of a long wait for the kernel, so many processes share the CPUs here.
 // hostvdso.c checks a SIGBUS that the host gives for a host [vvar] page.
 #include <fcntl.h>
 #include <setjmp.h>
@@ -17,6 +21,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define AC_FLAG 0x40000UL
@@ -102,13 +107,19 @@ static int alignment_check(void)
 #endif
 }
 
-static int child(void)
+static void handlers(void)
 {
 	struct sigaction sa = {.sa_sigaction = bus_handler, .sa_flags = SA_SIGINFO};
-	int ac;
 
 	sigaction(SIGBUS, &sa, NULL);
 	sigaction(SIGSEGV, &sa, NULL);
+}
+
+static int child(void)
+{
+	int ac;
+
+	handlers();
 	if (truncated_map())
 		return 1;
 	ac = alignment_check();
@@ -118,6 +129,35 @@ static int child(void)
 	       "%s\n", ac ? "no alignment check on this CPU" :
 			    "an unaligned read with the alignment check gives SIGBUS at (nil)");
 	return 0;
+}
+
+// 0 when 8 processes live through a second of unaligned reads.
+static int alignment_load(void)
+{
+	int st, dead = 0, wrong = 0;
+
+	for (int i = 0; i < 8; i++) {
+		pid_t c = fork();
+
+		if (c < 0)
+			return 1;
+		if (c == 0) {
+			handlers();
+			for (time_t end = time(NULL) + 2; time(NULL) < end;)
+				for (int k = 0; k < 100; k++)
+					if (alignment_check() == 1)
+						_exit(1);
+			_exit(0);
+		}
+	}
+	while (wait(&st) > 0) {
+		dead += WIFSIGNALED(st);
+		wrong += WIFEXITED(st) && WEXITSTATUS(st);
+	}
+	if (dead || wrong)
+		printf("podos-boot: sigbus: of 8 processes with unaligned reads %d died by a signal, %d got a wrong one\n",
+		       dead, wrong);
+	return dead || wrong;
 }
 
 // 0 when each SIGBUS of the guest has the fault address of the host.
@@ -142,5 +182,5 @@ int sigbus_check(void)
 		       WIFSIGNALED(st) ? WTERMSIG(st) : -1);
 		return 1;
 	}
-	return WEXITSTATUS(st);
+	return WEXITSTATUS(st) || alignment_load();
 }
