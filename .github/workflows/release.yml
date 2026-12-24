@@ -14,6 +14,10 @@ on:
         description: "Publish the artifacts of this earlier run of release.yml (its id), whose jobs but publish all passed; build nothing"
         type: string
         default: ""
+      publish:
+        description: "false: a candidate, from any branch: build, check and collect the assets, but sign and publish nothing"
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -224,18 +228,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FROM: ${{ inputs.from_run }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -eu
           # The signer is release.yml at refs/heads/main, and the Fulcio
           # certificate names GITHUB_SHA: the release commit must be that
           # commit, so that a consumer can bind the signature to the tag.
-          [ "$GITHUB_REF" = refs/heads/main ] || { echo "release: dispatch release.yml on main, not $GITHUB_REF" >&2; exit 1; }
+          [ "$PUBLISH" = false ] || [ "$GITHUB_REF" = refs/heads/main ] || { echo "release: dispatch release.yml on main, not $GITHUB_REF" >&2; exit 1; }
           if [ -z "$FROM" ]; then echo "SRC_SHA=$GITHUB_SHA" >>"$GITHUB_ENV"; exit 0; fi
           case $FROM in *[!0-9]*) echo "from_run is a run id, not '$FROM'" >&2; exit 1 ;; esac
           path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .path)
           [ "$path" = .github/workflows/release.yml ] || { echo "run $FROM is of $path, not release.yml" >&2; exit 1; }
           # Each job of that run but publish passed (or was skipped).
-          bad=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/jobs?per_page=100&filter=latest" \
+          bad=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/jobs?per_page=100&filter=latest" \
             --jq '.jobs[] | select(.name != "publish" and .conclusion != "success" and .conclusion != "skipped") | .name')
           [ -z "$bad" ] || { echo "jobs of run $FROM did not pass: $bad" >&2; exit 1; }
           src=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .head_sha)
@@ -270,9 +275,11 @@ jobs:
           kernels/release-assets.sh dl assets
           hypervisors/release-assets.sh dl assets
           python3 -I hypervisors/artifact.py assets "$tag"
-          for d in dl/image-* dl/rungs-* dl/incus-* dl/web; do
+          # web-set comes after web: its web-set.json also names the forms of a
+          # machine that passed (profiles).
+          for d in dl/image-* dl/rungs-* dl/incus-* dl/web dl/web-set dl/web-checks-node dl/web-checks-chromium; do
             # A run of from_run before T-048 has no incus-* artifacts, and
-            # one before T-108 no web.
+            # one before T-108 no web*.
             [ -d "$d" ] || continue
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
@@ -288,6 +295,10 @@ jobs:
             case "$f" in SHA256SUMS | RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac
           done >"$RUNNER_TEMP/sums" && mv "$RUNNER_TEMP/sums" SHA256SUMS)
           python3 -I scripts/release-index.py --verify assets --commit "$SRC_SHA"
+          python3 -I kernels/sets.py --verify assets
+          # GitHub refuses an asset of 2 GiB or more, after the tag is there.
+          big=$(find assets -type f -size +2047M)
+          [ -z "$big" ] || { echo "release: too large for a release asset: $big" >&2; exit 1; }
           {
             echo
             echo "## Images"
@@ -331,13 +342,28 @@ jobs:
             done
             for f in assets/*.BUILDINFO.txt; do echo; echo '```text'; cat "$f"; echo '```'; done
           } >>assets/RELEASE-NOTES.md
+      # What a release of this commit would say; the files are in the
+      # artifacts of the jobs.
+      - if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate
+          path: |
+            assets/SHA256SUMS
+            assets/RELEASE-NOTES.md
+            assets/*.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: inputs.publish
         with:
           subject-checksums: assets/SHA256SUMS
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        if: inputs.publish
         with:
           cosign-release: v3.1.4
       - name: The signature of SHA256SUMS
+        if: inputs.publish
         run: |
           set -eu
           cd assets
@@ -347,6 +373,7 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-github-workflow-sha "$SRC_SHA" SHA256SUMS
       - name: Release
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -382,7 +409,7 @@ jobs:
             { echo "release: cannot mark $TAG as the latest release" >&2; exit 1; }
           echo "release: $TAG is the latest release"
       - name: Images on ghcr.io
-        if: inputs.ghcr
+        if: inputs.publish && inputs.ghcr
         env:
           TOKEN: ${{ github.token }}
         run: |

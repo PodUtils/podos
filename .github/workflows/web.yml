@@ -26,7 +26,8 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: web-${{ github.ref }}-${{ github.event_name }}
+  # The workflow is the caller: a release does not wait for a run of images.yml.
+  group: web-${{ github.workflow }}-${{ github.ref }}-${{ inputs.kernels_run }}-${{ inputs.images_run }}
   cancel-in-progress: false
 jobs:
   web:

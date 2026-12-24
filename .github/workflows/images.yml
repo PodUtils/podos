@@ -50,10 +50,16 @@ jobs:
       - id: m
         env:
           WANT: ${{ inputs.images }}
+          RELEASE: ${{ inputs.release }}
+          GUI_REF: ${{ inputs.gui_ref }}
         run: |
           set -eu
           inc="" checks=""
+          # A release has files from pins of this repository only.
+          [ "$RELEASE" != true ] || [ -z "$GUI_REF" ] || { echo "no release with gui_ref" >&2; exit 64; }
           for i in $WANT; do
+            # The layers of two systems have the same file names.
+            case "$RELEASE:$i" in true:*-features | true:none) echo "no release of $i" >&2; exit 64 ;; esac
             case "$i" in
             none) continue ;; # only the checks of web_run
             agent-box | agent-box-dev | host | web) ;;
@@ -248,7 +254,8 @@ jobs:
 
   release:
     needs: build
-    if: inputs.release
+    # A status function: with none, GitHub skips this job when gui is skipped.
+    if: ${{ !cancelled() && needs.build.result == 'success' && inputs.release }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
