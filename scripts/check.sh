@@ -16,7 +16,7 @@
 #   manifests  the table tests: the release manifests, the UML trust
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
-#            the vDSO clock fixture
+#            the layers of images/systems, the vDSO clock fixture
 #   seed     the table tests of the machine seed and the data disk key
 #            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
@@ -112,7 +112,8 @@ check_kernel() {
 check_manifests() {
 	for t in scripts/manifests-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
-		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py; do
+		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py \
+		images/systems/layers_test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
 	done
 	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }

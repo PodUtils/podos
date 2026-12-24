@@ -22,7 +22,7 @@ licence of each file).
 | `0011-base-initramfs-more-than-one-read-only-layer-under-the-root.patch` | podos: features of a system as files that a host attaches (each erofs with the label `kwlayer-NN`), and no installation in the guest. 0009 and 0010 are for the packs of kwemu | GPL-2.0-or-later | Attach two erofs images with the labels `kwlayer-10` and `kwlayer-20`: their files are in the root, and those of 20 hide those of 10. Start the same disk without one of them: safe mode, and the changes of the user stay |
 | `0012-base-initramfs-swap-on-zram-also-for-a-guest-with-much-memory.patch` | podos: a guest with 4 GiB or more had no swap with `kw.zram=50%` | GPL-2.0-or-later | Boot `unkernel64.wasm` with 6144 MiB and `kw.zram=50%`: `/proc/swaps` has three devices; without the patch none, and `/run/kw-overlay.msg` says "cannot swap on /dev/zram0" |
 
-A kernel that is built with `KWEMU_PACK=1` (the default of patch 0010) imports
+A kernel that is built with `KWEMU_PACK=1` (the default of patch 0009) imports
 three `kw_host_pack_*` functions, so its host needs the `js/core` of the same
 patch series, also when no pack is loaded. `KWEMU_PACK=0` builds a kernel
 without these imports. Without a pack such a kernel is not slower: a boot to
