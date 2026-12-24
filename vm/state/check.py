@@ -112,7 +112,7 @@ def live(d, tool, image, run, digest):
             with open(disk, "rb") as f:
                 f.seek(size - 2 * MIB)
                 last = f.read(4096)
-            q = subprocess.Popen(words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            q = subprocess.Popen([tool, *words], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             time.sleep(took * (k + 1) / 31)
             tell("again")
             write(1)
