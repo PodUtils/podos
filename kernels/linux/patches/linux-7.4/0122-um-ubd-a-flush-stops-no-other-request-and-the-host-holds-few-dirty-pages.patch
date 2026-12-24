@@ -985,7 +985,7 @@ diff --git a/arch/um/drivers/ubd_user.c b/arch/um/drivers/ubd_user.c
  {
 -	kernel_pollfd.events = POLLOUT;
 -	return poll(&kernel_pollfd, 1, timeout);
-+	char buf[4096], *p = buf, *end;
++	char buf[1400], *p = buf, *end;	/* what is asked for is in the first lines */
 +	unsigned long v;
 +	int fd, n;
 +
