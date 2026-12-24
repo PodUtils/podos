@@ -43,6 +43,10 @@ disk with the flag s, and with ubd.flush=0.
   vm.dirty_ratio=2, as on Google Colab, it is some hundred MB, and in a cgroup with
   little memory much less. Beyond it a line that the guest prints to its console, in
   a file on the same disk, waits for the disk too.
+- The host threads put what is done on a list with a cmpxchg that always has the lock
+  prefix. The one of the kernel has none in a UML without SMP, but these threads
+  run on several CPUs of the host in each UML. With llist_add_batch() a request got
+  lost on `uml`, and the guest slept for good (the check swapthp, 6 of 6 boots).
 - The host call sync_file_range() does this with no commit of the host's journal.
   UML makes it by its number: the kernel has a function of that name, and UML is
   one program with the C library. The call works on the pages of the very file: on
@@ -59,9 +63,9 @@ Reproducer: kernels/linux/boot/ubdsync.sh. With an fdatasync() of the host that
 takes 2 s, a read beside a flush took 2.7 s without this patch.
 ---
  arch/um/drivers/ubd.h      |  29 +-
- arch/um/drivers/ubd_kern.c | 523 ++++++++++++++++++++++++++++--------
- arch/um/drivers/ubd_user.c | 241 ++++++++++++++---
- 3 files changed, 641 insertions(+), 152 deletions(-)
+ arch/um/drivers/ubd_kern.c | 539 ++++++++++++++++++++++++++++--------
+ arch/um/drivers/ubd_user.c | 241 ++++++++++++++--
+ 3 files changed, 657 insertions(+), 152 deletions(-)
 
 diff --git a/arch/um/drivers/ubd.h b/arch/um/drivers/ubd.h
 --- a/arch/um/drivers/ubd.h
@@ -492,7 +496,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	nsectors = desc->length / req->sectorsize;
  	start = 0;
  	do {
-@@ -1663,74 +1788,240 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1663,74 +1788,256 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  	req->error = update_bitmap(req, desc);
  }
  
@@ -517,14 +521,35 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	}
 +}
 +
++/*
++ * llist_add_batch() for host threads: true when the list was empty. A UML without
++ * SMP has a cmpxchg() with no lock prefix, but these threads run on several CPUs
++ * of the host in each UML. xchg() always locks.
+  */
+-int kernel_fd = -1;
++static bool ubd_done_add(struct llist_node *first, struct llist_node *last)
++{
++	struct llist_node *old = READ_ONCE(ubd_done.first);
+ 
+-/* Only changed by the io thread. XXX: currently unused. */
+-static int io_count;
++	do {
++		WRITE_ONCE(last->next, old);
++	} while (!__atomic_compare_exchange_n(&ubd_done.first, &old, first, false,
++					      __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
++	return !old;
++}
+ 
+-void *io_thread(void *arg)
 +/* Give the requests from first to last (a list) back to the kernel. */
 +static void ubd_give_back(struct io_thread_req *first, struct io_thread_req *last)
-+{
+ {
+-	int n, count, written, res;
 +	/*
 +	 * Ring only for the first one of the list. If the bell is full, the
 +	 * kernel has not answered it yet.
 +	 */
-+	if (first && llist_add_batch(&last->done, &first->done, &ubd_done))
++	if (first && ubd_done_add(&last->done, &first->done))
 +		os_write_file(ubd_bell[1], "", 1);
 +}
 +
@@ -596,8 +621,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 + * The write thread waits. It says so before it asks, and the flush thread takes
 + * the question back before it looks if somebody waits: so either a write-out
 + * comes after this, or the one under way sees it.
-  */
--int kernel_fd = -1;
++ */
 +static void ubd_wait_for_disk(struct ubd *dev)
 +{
 +	while (ubd_backlog(dev) >= 100) {
@@ -611,22 +635,18 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +static void ubd_ask_host(struct ubd *dev)
 +{
 +	unsigned long dirty = (unsigned long) host_dirty << 20;
- 
--/* Only changed by the io thread. XXX: currently unused. */
--static int io_count;
++
 +	WRITE_ONCE(dev->room, max((dirty ?: ubd_host_dirty()) / 2, UBD_HOLD_TINY));
 +	dev->room_at = os_nsecs();
 +}
- 
--void *io_thread(void *arg)
++
 +/*
 + * The flush thread: bring the file to the disk, for a flush of the guest (sync)
 + * or on the way, and see how fast the disk is. The writes counted so far are in
 + * the file, so they are on the disk after it.
 + */
 +static int ubd_to_disk(struct ubd *dev, bool sync, int *needs_sync)
- {
--	int n, count, written, res;
++{
 +	unsigned long upto = READ_ONCE(dev->written), bytes = upto - dev->on_disk;
 +	long long t = os_nsecs();
 +	unsigned long rate;
@@ -731,20 +751,11 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  		}
 +		ubd_give_back(first, last);
 +	}
- 
--		written = 0;
++
 +	return NULL;
 +}
  
--		do {
--			res = os_write_file(kernel_fd,
--					    ((char *) io_req_buffer) + written,
--					    n - written);
--			if (res >= 0) {
--				written += res;
--			}
--			if (written < n) {
--				ubd_write_poll(-1);
+-		written = 0;
 +/*
 + * The flushes of the guest, and the write-outs that the write thread asks for (no
 + * request). Both are here so that no error is lost: the host reports a failed
@@ -756,7 +767,16 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	struct ubd *dev = c->disk;
 +	int needs_sync = ubd_needs_sync(dev->fd), lost = 0;
 +	int n, i, err;
-+
+ 
+-		do {
+-			res = os_write_file(kernel_fd,
+-					    ((char *) io_req_buffer) + written,
+-					    n - written);
+-			if (res >= 0) {
+-				written += res;
+-			}
+-			if (written < n) {
+-				ubd_write_poll(-1);
 +	os_fix_helper_thread_signals();
 +	ubd_ask_host(dev);
 +
