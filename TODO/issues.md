@@ -56,15 +56,20 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #63 | coord | COORD-017: pod-todo takes the tag vm-DATE-SHA for a numbered release (to podcrates) | open | |
 | #64 | report | vm-state save: let the caller limit how long the machine stands still | open | T-088 |
 | #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | open | T-088, T-091 |
-| #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | open | T-098 |
+| #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | open | T-098, T-103 |
 | #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | open | T-099 |
 | #68 | report | uml-inproc: a program in a time namespace could read the clock from a freed page of the guest (cured in vm-20261218-b15ffec) | closed (`vm-20261218-b15ffec`) | T-100 |
-| #69 | report | uml-inproc: the guest ends itself when a host thread of a guest CPU goes away in a burst of short-lived threaded programs, with memory free | open | T-095 |
+| #69 | report | uml-inproc: the guest ends itself when a host thread of a guest CPU goes away in a burst of short-lived threaded programs, with memory free | open | T-120 |
+| #72 | report | uml, uml-smp: the first program of the guest ends on a gVisor host (no trap number and no error code in the signal context) | open | T-150, T-152 |
+| #73 | report | uml-smp: the threads of one guest process never run at the same time; a patch gives each its own host thread (3.9 times the work with 4 threads) | open | T-151 |
+| #74 | report | uml, uml-smp: page cache never goes back to the host, and the host's OOM killer ends the guest; a patch adds um_host_free= | open | T-151 |
+| #75 | report | uml-smp: Chrome's sandbox, kubelet and shared folders: syscall_rollback(), /proc/cpuinfo and hostfs_owner= | open | T-150, T-151 |
 | #76 | report | vm: what a launcher must still set from outside: Docker at -10 with no start limit, ip_forward before Docker, noreboot for uml-smp, the size of mem= | open | T-094, T-097 |
+| #77 | report | hostfs: no extended attributes in a share (an untested draft), and a link inside the share leads a mount out of hostfs=DIR | open | T-141 |
 | #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | open | T-095, T-102 |
 
 #49 to #62, #70, #71 and #81 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),
 #56 and #60 (T-071), #57 (T-072, T-073), #58 (T-086) and #62 (T-072) are
-merged; #50 (T-085) is closed and not merged. #70, #81
+merged; #50 (T-085) is closed and not merged. #70, #81 (T-105 to T-108)
 and #71 are open: podos takes their work into `main`.

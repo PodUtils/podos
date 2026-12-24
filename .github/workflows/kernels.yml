@@ -94,9 +94,10 @@ jobs:
       - name: Build, check and boot
         run: kernels/linux/build.sh "${{ matrix.target }}" all
         env:
-          # UML_GVISOR: require comes here with the target uml-gpu (T-159).
           PODOS_WORK: ${{ runner.temp }}/linux
           UML_MAPLIMIT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/record.sh: a runner can start a gVisor sandbox (T-159).
+          UML_GVISOR: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/discard.sh counts the calls of the host with strace.
           DISCARD_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/hostfs.sh runs a kernel as root too.
@@ -113,7 +114,7 @@ jobs:
     needs: [plan, linux]
     if: contains(fromJSON(needs.plan.outputs.targets), 'uml-inproc')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -137,6 +138,49 @@ jobs:
         with:
           name: guard-logs
           path: ${{ runner.temp }}/*/guard/*.log
+
+  # The UML kernels in a gVisor sandbox (kernels/linux/boot/gvisor-check.sh).
+  # They depend on rules of gVisor (patch linux-7.4/0073), so the newest release
+  # runs beside the pinned one: it may fail, and it shows a change early.
+  gvisor:
+    needs: [plan, linux]
+    if: always() && needs.linux.result != 'cancelled' && contains(needs.plan.outputs.targets, '"uml')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: ${{ matrix.runsc == 'newest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runsc: [pinned, newest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "kernel-uml*"
+          path: dl
+      - name: Boot in the sandbox, then the Ubuntu disk with Docker
+        env:
+          GVISOR_NEWEST: ${{ matrix.runsc == 'newest' && '1' || '' }}
+          GH_TOKEN: ${{ github.token }}
+          PODOS_WORK: ${{ runner.temp }}/gvisor
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cpio zstd
+          work="$PODOS_WORK"; mkdir -p "$work"
+          . kernels/lib.sh
+          . kernels/linux/boot/gvisor.env
+          ensure_zig "$work/tools"
+          disk="$(fetch "$GVISOR_DISK_URL" "$GVISOR_DISK_SHA256")"
+          passt="$(fetch "$GVISOR_PASST_URL" "$GVISOR_PASST_SHA256")"
+          n=0
+          # uml-inproc needs syscall user dispatch, which gVisor has not.
+          for t in uml uml-smp uml-smp-bbr3; do
+            [ -f "dl/kernel-$t/linux" ] || continue
+            n=$((n + 1))
+            kernels/linux/boot/gvisor-check.sh "$t" "dl/kernel-$t/linux" "$work" "$work/tools/zig/zig" "$passt" "$disk"
+          done
+          echo "gvisor: $n kernels"
 
   unkernel:
     if: inputs.unkernel
@@ -233,7 +277,7 @@ jobs:
           nested tcg 5 "boot idle" host,la57=off
 
   release:
-    needs: [linux, unkernel, lkl, pvm-nested]
+    needs: [linux, gvisor, unkernel, lkl, pvm-nested]
     if: always() && inputs.release && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:

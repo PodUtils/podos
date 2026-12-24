@@ -10,7 +10,8 @@ a task goes on for sure when the host ends the request.
 
 kwblk counts the requests that the host has. While there is one and a task that
 has not parked sleeps in D state, a phase of the cycle waits up to 15 s in place
-of 2 s, and the next phase gets its full time. A task in D state with no disk
+of 2 s, and the next phase gets its full time. The cycle has three such waits (the
+user tasks, the work under way, the kernel threads), so a refusal can take 45 s. A task in D state with no disk
 request (a server on the network that does not answer) still ends the cycle
 after 2 s.
 
@@ -25,13 +26,14 @@ diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
 index 06e0213..a40b746 100644
 --- a/arch/wasm/kernel/park.c
 +++ b/arch/wasm/kernel/park.c
-@@ -33,6 +33,10 @@
+@@ -33,6 +33,11 @@
   * counts as parked. Only a restore gives it a fresh stack, for the moment
   * when the tracer lets it go on (kw_stop_resume()).
   *
 + * The host can take longer than KW_PARK_TIMEOUT for a disk request (a flush
 + * of a slow drive). While it has one and a task sleeps in D state, a phase
-+ * waits up to KW_PARK_DISK_TIMEOUT, and the next phase gets its full time.
++ * waits up to KW_PARK_DISK_TIMEOUT, and the next phase gets its full time: a
++ * refusal can take three times that.
 + *
   * A task that does not park within KW_PARK_TIMEOUT (at an event stop, in a
   * D-state sleep, a kernel thread without a park point, a FUSE request whose
