@@ -349,7 +349,7 @@ identity)
 	# The console is the last step: ready is a session on it. NAME.ref is a
 	# FIFO: a read of it would wait. Then the manager of the user has a session
 	# and needs no lingering.
-	step console systemctl restart --no-block "$console" systemd-journald.service &&
+	step console systemctl restart --no-block "$console" systemd-journald.service guest-journal.service &&
 		step session sh -c 'until grep -qs "^TTY=$1" /run/systemd/sessions/*[0-9]; do sleep 0.05; done' - "$tty" || {
 		systemctl stop "$console" >>$log 2>&1
 		result
