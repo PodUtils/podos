@@ -11,9 +11,12 @@ export default {
 		await m.until("ip -4 route | grep -q '^default'", 60000, sh);
 		const r = await m.sh(`/usr/lib/podos/guest install ${names}`, { ...sh, timeout: 600000 });
 		t.ok(`guest install ${names}`, r.ok, `${r.out}\n${r.err}`);
-		const said = `${r.out}\n${r.err}`, number = (s) => Number(said.match(new RegExp(`${s}: ([0-9]+) B`))?.[1] ?? NaN);
-		t.ok("it says the bytes to fetch and the bytes on the disk", number("Download size") > 1000 && number("Space needed") > 10000, said);
-		t.info("sizes", `${number("Download size")} B to fetch, ${number("Space needed")} B on the disk`);
+		// The words of apt (its two styles) and of guest-packages for the others.
+		const said = `${r.out}\n${r.err}`, unit = { B: 1, kB: 1e3, MB: 1e6, GB: 1e9 };
+		const number = (words) => { const [, n, u] = said.match(new RegExp(`(?:${words})([0-9.,]+) ([kMG]?B)`)) ?? []; return n ? Math.round(Number(n.replaceAll(",", "")) * unit[u]) : NaN; };
+		const load = number("Need to get |Download size: "), space = number("After this operation, |Space needed: ");
+		t.ok("it says the bytes to fetch and the bytes on the disk", load > 1000 && space > 10000, said);
+		t.info("sizes", `${load} B to fetch, ${space} B on the disk`);
 		await m.kill();
 	},
 };
