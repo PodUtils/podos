@@ -66,7 +66,7 @@ echo "check: the CPU model max under TCG has pcid=true (qemu-11.1.3.1: pcid=$sto
 cp "$here/pcid-test.S" "$work/"
 docker run --rm -v "$work:/w" "$IMAGE" /bin/sh -c "apk add -q clang lld && cd /w &&
 	clang --target=i386-none-elf -c -o pcid-test.o pcid-test.S &&
-	ld.lld -m elf_i386 -N -Ttext=0x100000 -e _start -o pcid-test.elf pcid-test.o &&
+	ld.lld -m elf_i386 -N --image-base=0x100000 -Ttext=0x100000 -e _start -o pcid-test.elf pcid-test.o &&
 	chown $(id -u):$(id -g) pcid-test.elf pcid-test.o"
 rc=0
 timeout 60 "$qemu" -accel tcg -cpu max -m 64 -display none -nodefaults -kernel "$work/pcid-test.elf" \
