@@ -157,10 +157,14 @@ mode_checks() {
 	[ "$target" != uml ] || on=""
 	# ptrace mode: the timer must stop a busy program.
 	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "threadtrace 3" "threadexec 3" nohostdev
-	mkdir -p "$dir/mode-stubkill" && : >"$dir/mode-stubkill/console.log"
-	(sleep 1; kill_stub "$dir/mode-stubkill") &
-	mode_boot stubkill 120 "" "$on" "reap 60 threads 600 8" "threads 3 4"
-	wait
+	# 16 threads on 8 CPUs, three times: the stub must also be able to die while
+	# one CPU has a queue for it, or waits for it with a lock held (0061, 0077).
+	for us in 1 2 3; do
+		mkdir -p "$dir/mode-stubkill" && : >"$dir/mode-stubkill/console.log"
+		(sleep 1; kill_stub "$dir/mode-stubkill") &
+		mode_boot stubkill 120 "" "${on/ncpus=2/ncpus=8}" "reap 60 threads 600 16" "threads 2 8"
+		wait
+	done
 	host_free "$on"
 	host_limit "$on"
 	# An irq_work waits for no tick of the timer (patch 0075): the start of nbd
