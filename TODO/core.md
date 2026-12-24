@@ -7688,7 +7688,7 @@ kernels/linux/build.sh uml-inproc boot   # stopgo passes 50 times
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7703,17 +7703,29 @@ queue held. `um_spawn_thread()` gets an error from `clone()` and is asked
 again. The CPU that uses the only thread can want that lock. `um_hp_new()`
 waits for the zygote in the same way.
 
+2026-12-25, shown each time with `ulimit -u 60` (and 45), `ncpus=4` and 24 programs of
+8 threads. Two CPUs spin in `um_claim()` below `um_switch_mm()` with the lock of a run
+queue held. The CPUs that have the only threads of those two processes want that
+lock in `wake_up_new_task()`. The watcher (`inproc/0126`) shows these calls and ends the
+guest with exit code 13 after 60 s. Before it, the guest stood until the host had
+room.
+
 ## Approach
 
-1. Give each host process a second thread before it is needed, or let a CPU
-   that cannot enter a process run something else.
-2. Until then set `kernel.threads-max` of the guest below the limit of the
-   host at the start, and say in `vm/README.md` what room the guest needs.
+1. Done: exit code 13 (`inproc/0126`), and a line that the host refuses a thread
+   (`inproc/0139`).
+2. No wait with the lock of a run queue: when there is no thread, `um_switch_mm()` goes
+   to the first process, where each guest CPU has a thread of its own.
+   `finish_arch_post_lock_switch()` then enters the process of the program, with no
+   lock held and with interrupts on.
+3. The same for a visit (`um_run_held()`), which can hold the lock of a page table: ask
+   the guest CPU that is in the process to do the work.
+4. A program whose second thread never gets a host thread ends, not the guest.
 
 ## Prove
 
 ```sh
-vm/boot/check.sh KERNEL PASST IMAGE .work   # with a unit at its limit of tasks
+# as a user of its own on the host: ulimit -u 60, ncpus=4, 24 programs of 8 threads: each second a round
 ```
 
 # T-100: uml-inproc: a program in a time namespace can spin for ever in the vDSO
