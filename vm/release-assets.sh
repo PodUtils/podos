@@ -21,7 +21,10 @@ for f in "$in"/vm-*/*; do
 	if [ -e "$out/$b" ]; then cmp -s "$f" "$out/$b" || { echo "vm assets: $b differs between two builds" >&2; exit 1; }; fi
 	cp "$f" "$out/$b"
 done
-for b in passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json; do
+# The names are a contract: launchers pin a tag, these names and the sums.
+names="passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json"
+[ ! -f "$out/uml-inproc-linux" ] || names="$names uml-inproc-modules.builtin uml-inproc-modules.builtin.modinfo"
+for b in $names; do
 	[ -s "$out/$b" ] || { echo "vm assets: no $b in $in" >&2; exit 1; }
 done
 (cd "$out" && rm -f SHA256SUMS && for f in *; do case $f in RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac; done >../vm-sums && mv ../vm-sums SHA256SUMS)
