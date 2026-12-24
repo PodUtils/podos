@@ -11,11 +11,35 @@ its first segment for minutes and never sends the next one. The connection
 stands still until the peer sends something, which it does not do when it
 waits for that next segment.
 
-RFC 9293, 3.10.7.4: a segment that is not acceptable gets an ACK.
+What TCP asks of each side:
+
+- The guest sends again what has no ACK, the first segment first, and doubles
+  the time between two tries (RFC 9293, 3.8.1, RFC 6298, 5.5). It does.
+- passt answers a segment that is not acceptable, such as old data, with an
+  ACK (RFC 9293, 3.10.7.4). It did so only for a segment of at most one byte.
+
+The other frames to the guest that can get lost, as read in the code:
+
+- Data and FIN: the timer of ACK_FROM_TAP_DUE sends them again after 1 s, 2 s
+  and so on. What the socket did not take also goes back (tcp_revert_seq()),
+  and the next segment of the guest clears STALLED.
+- SYN and SYN-ACK: the same timer.
+- The ACK for a SYN-ACK or for a FIN with no data, and a window update: the
+  guest sends a segment with an old number and at most one byte (the SYN-ACK
+  or the FIN again, a probe of the zero window), and passt sends an ACK.
+- The ACK for a FIN with data: the same fault as here, and this patch cures
+  it. A FIN that comes with old data only is not taken, gets the ACK for the
+  data, and comes again alone.
+- The two ACKs for a gap: the guest sends the missing segment by its timer,
+  and that is new data.
+
+A frame from the guest that gets lost is new data when it comes again.
 
 Seen with OpenSSH in a machine whose CPUs were busy: 9 of some 6600 logins stood
 still. The guest had 968 bytes not acknowledged, 776 of them had reached the
-client, and it had sent them 7 times.
+client, and it had sent them 7 times. Also with a relay that loses 3 % of the
+frames to the guest: 1 of 1967 connections, for 130 s until the client sent
+one more byte. vm/passt/check.py has the case "resend".
 ---
  tcp.c | 11 +++++++++--
  1 file changed, 9 insertions(+), 2 deletions(-)
