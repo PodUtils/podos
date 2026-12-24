@@ -17,16 +17,28 @@ licence of each file).
 | `0006-kernel-build.sh-build-lld-without-the-git-revision-i.patch` | podos (T-015): upstream applies its lld patches with `git am` (new commits with the build time), and `LLVM_APPEND_VC_REV` puts that commit in the lld version of the kernel banner | GPL-2.0-or-later | Build `unkernel.wasm` twice with a fresh `vendor/build/lld22` and compare: without the patch the banner strings `LLD 22.1.8 (... HASH)` differ (178 bytes between `kernels-20261202-656c3b3` and `podos-20261202-3faa81e`). |
 | `0007-kernel-tools-env.sh-try-a-failed-empty-or-wrong-down.patch` | podos: `0009` and `0012` of the series on `f06079e9` in one patch. Release run 47254201053 failed when snapshot.debian.org answered a transient HTTP 404 for a pinned package list, and run 48118087158 when git.kernel.org answered with HTTP 200 and an empty body. `fetch_verified` now tries the whole download, and its checksum, 5 times | GPL-2.0-or-later | Source `fetch_verified` of `kernel/tools/env.sh` and call it with a URL that answers 404 (`https://snapshot.debian.org/archive/debian/20261116T000000Z/dists/trixie/NOPE`): with the patch it prints `try 1 of 5` to `try 5 of 5` and returns 1; without it, one 404 ends the build. Then serve a directory with an empty file by `python3 -m http.server` and call it with that URL and the SHA-256 of the real file: with the patch it prints `checksum mismatch` and tries again. Drop the patch when upstream retries both. |
 | `0008-kwtty-keep-the-session-server-from-the-out-of-memory-killer.patch` | podos, a full tmpfs on a guest of 256 MiB made the kernel kill `kwtty`, and the host lost each session | GPL-2.0-or-later | In a session, `cat /proc/$(pgrep -o kwtty)/oom_score_adj` prints -1000 and `cat /proc/self/oom_score_adj` prints 0; without the patch both print 0 . |
-| `0009-kwemu-packs-of-guest-code-translated-ahead-of-time.patch` | podos, for the pack compiler `aot/` of `PodUtils/bunix` | GPL-2.0-or-later | `strings -n 20 unkernel.wasm \| grep kwpack=` prints the layout that a pack needs; without the patch nothing. The kernel then imports `kw_host_pack_*`, so a host needs the `js/core` of `0010`, also without packs. `KWEMU_PACK=0 kernel/build.sh kernel` leaves the option out. |
+| `0009-kwemu-packs-of-guest-code-translated-ahead-of-time.patch` | podos, for the pack compiler `aot/` of `PodUtils/bunix` | GPL-2.0-or-later | `strings -n 20 unkernel.wasm \| grep kwpack=` prints the layout that a pack needs; without the patch nothing. `KWEMU_PACK=0 kernel/build.sh kernel` leaves the option out. |
 | `0010-js-core-the-host-side-of-packs.patch` | podos | 0BSD (`js/core/pack.ts`), the licence of each other file | Boot with `createKernel({ packs: { packs: [module] } })`: `stats().packs.active` is 1. With `cpus: 2` it is 0, the error code is `abi`, and the guest runs as without the pack. |
 | `0011-base-initramfs-more-than-one-read-only-layer-under-the-root.patch` | podos: features of a system as files that a host attaches (each erofs with the label `kwlayer-NN`), and no installation in the guest. 0009 and 0010 are for the packs of kwemu | GPL-2.0-or-later | Attach two erofs images with the labels `kwlayer-10` and `kwlayer-20`: their files are in the root, and those of 20 hide those of 10. Start the same disk without one of them: safe mode, and the changes of the user stay |
 | `0012-base-initramfs-swap-on-zram-also-for-a-guest-with-much-memory.patch` | podos: a guest with 4 GiB or more had no swap with `kw.zram=50%` | GPL-2.0-or-later | Boot `unkernel64.wasm` with 6144 MiB and `kw.zram=50%`: `/proc/swaps` has three devices; without the patch none, and `/run/kw-overlay.msg` says "cannot swap on /dev/zram0" |
+| `0013-js-core-a-snapshot-with-no-copy-of-the-memory.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: a snapshot with `inPlace`, then a restore with `load` |
+| `0014-js-the-screen-in-a-snapshot-and-small-steps-of-the-wheel.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: four quarters of a click give 120 small steps and one click. The screen in a snapshot needs a desktop: the tests of `PodUtils/bunix` have it |
+| `0015-js-core-a-hold-that-wakes.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | `smoke/sdk.mjs`: a line of input calls `onHeldIrq`, and the clock of the guest does not jump after `continue-still` |
+| `0016-base-the-link-takes-the-MTU-of-the-lease.patch` | podos, taken from `PodUtils/bunix` | GPL-2.0-or-later | Boot with `net: { kind: "net", mtu: 1380 }`: `/sys/class/net/eth0/mtu` is 1380; without the patch 1500 (`smoke/sdk.mjs`) |
+| `0017-js-one-line-for-a-kernel-of-another-SDK.patch` | podos | GPL-2.0-or-later, `js/core/host-abi.ts` 0BSD | Start a bundle whose section `unkernel.hostabi` has another number, or that imports an unknown function: `createKernel()` ends with one line that says so (`smoke/sdk.mjs`) |
+| `0018-kwemu-packs-only-on-a-host-that-has-them.patch` | podos | GPL-2.0-or-later | Boot the bundle with the `js/` of upstream at the pin: it runs. Without the patch the kernel calls a function that this host does not have, and ends (`smoke/sdk.mjs`) |
+
+The release has the SDK that fits the kernel: `unkernel-sdk.tar.gz` holds the
+sources of `js/` with the patches above. Node 24.20 or later runs them as they
+are (`import "./unkernel-sdk/js/node.ts"`, outside of `node_modules`). Take
+the kernel and the SDK of one release. Raise `HOST_ABI` in `0017` when an
+import or a structure that both sides read changes.
 
 A kernel that is built with `KWEMU_PACK=1` (the default of patch 0009) imports
-three `kw_host_pack_*` functions, so its host needs the `js/core` of the same
-patch series, also when no pack is loaded. `KWEMU_PACK=0` builds a kernel
-without these imports. Without a pack such a kernel is not slower: a boot to
-`running` took 4,298 ms against 4,302 ms (6 pairs in turns, 2026-12-23).
+three `kw_host_pack_*` functions. It calls them only on a host that says that
+it has them, so it also runs on the SDK of upstream at the pin, with no packs.
+Without a pack such a kernel is not slower: a boot to `running` took 4,298 ms
+against 4,302 ms (6 pairs in turns, 2026-12-23).
 
 Dropped with the pin `0f20c071`:
 

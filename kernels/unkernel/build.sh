@@ -4,7 +4,7 @@
 # with the kwemu aarch64 CPU) and the arm64 distro images, from the pinned
 # upstream commit (pin.env) plus the podos patch series (patches/).
 #
-#   kernels/unkernel/build.sh [all|toolchain|source|kernel|bundle|smoke|forms|dist]  (default: all)
+#   kernels/unkernel/build.sh [all|toolchain|source|kernel|bundle|smoke|forms|sdk|dist]  (default: all)
 #
 # Steps:
 #   toolchain  fetch clang (LLVM release), Zig and Node (kernels/toolchain.env)
@@ -15,8 +15,10 @@
 #              distro images (for work on the kernel)
 #   smoke      boot the bundle with the Debian image under Node and check the
 #              release, kwemu top-byte-ignore and the 9p lag (smoke/smoke.sh);
-#              boot each form of the kernel (smoke/forms.sh)
+#              boot each form of the kernel (smoke/forms.sh); check that the
+#              SDK of the series and the kernel fit together (smoke/sdk.mjs)
 #   forms      the second part of smoke alone
+#   sdk        the third part of smoke alone
 #   dist       copy the artifacts to $OUT and write SHA256SUMS
 #
 # Variables:
@@ -139,12 +141,33 @@ step_smoke() {
 	"$here/smoke/smoke.sh" "$src" "$b/bundle/unkernel.wasm" "$b/distro/debian.erofs" \
 		"$tools/zig/zig" "$work" | tee "$work/smoke.txt"
 	step_forms | tee -a "$work/smoke.txt"
+	step_sdk | tee -a "$work/smoke.txt"
 }
 
 step_forms() {
 	use_toolchain
 	[ -f "$src/vendor/build/bundle/unkernel64.wasm" ] || bundle64 >&2
 	"$here/smoke/forms.sh" "$src" "$src/vendor/build/bundle"
+}
+
+# The SDK of the series on its kernel, and the SDK of upstream at the pin,
+# which knows no packs, on the same kernel.
+step_sdk() {
+	use_toolchain
+	local d="$work/smoke-sdk"
+	rm -rf "${d:?}" && mkdir -p "$d/upstream"
+	git -C "$src" archive "$UNKERNEL_COMMIT" js | tar -x -C "$d/upstream"
+	"$ZIG" cc -target aarch64-linux-musl -static -O2 -Wall -Werror -o "$d/input" "$here/smoke/input.c"
+	timeout 900 node "$here/smoke/sdk.mjs" "$src" "$src/vendor/build/bundle/unkernel.wasm" "$d/upstream" "$d/input"
+}
+
+# The SDK that fits the kernel of this build: the sources of js/ with the
+# patches of podos, and the tools for the data disk. The links to files of a
+# build are left out. A tree has no commit id and no time of its own.
+sdk_tar() {
+	git -C "$src" archive --format=tar --mtime="@1767225600 +0000" --prefix=unkernel-sdk/ 'HEAD^{tree}' \
+		js kernel/tools package.json LICENSE LICENSE-MIT THIRD-PARTY.md \
+		':!js/unkernel.wasm' ':!js/virgl.wasm' ':!js/virgl.mjs' | gzip -9n
 }
 
 step_dist() {
@@ -156,6 +179,7 @@ step_dist() {
 	done
 	[ -f "$out/alpine.erofs" ] && [ -f "$out/debian.erofs" ] ||
 		die "the distro images are missing in $b/distro"
+	sdk_tar >"$out/unkernel-sdk.tar.gz"
 	cp "$b/kernel/.config" "$out/config-up"
 	cp "$b/kernel-smp/.config" "$out/config-smp"
 	[ -f "$work/smoke.txt" ] && cp "$work/smoke.txt" "$out/smoke.txt"
@@ -181,6 +205,7 @@ kernel) step_kernel ;;
 bundle) step_bundle ;;
 smoke) step_smoke ;;
 forms) step_forms ;;
+sdk) step_sdk ;;
 dist) use_toolchain; step_dist ;;
-*) echo "usage: $0 [all|toolchain|source|kernel|bundle|smoke|forms|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|toolchain|source|kernel|bundle|smoke|forms|sdk|dist]" >&2; exit 64 ;;
 esac
