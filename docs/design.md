@@ -108,6 +108,7 @@ package freshness only.
 | `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box`, `agent-box-dev` |
 | `dev` | the check tools of the PodUtils repositories: rustup with the pinned toolchain and the musl targets, zig, cargo-zigbuild, cargo-deny, actionlint, shellcheck, node, clang, lld, musl-tools, groff, mandoc, qemu-img (`images/README.md`) | `agent-box-dev` |
 | `host` | `podssh` from its pinned release (`/usr/local/bin`) | `host` |
+| `web` | on `base` alone: resolved, the user D-Bus, the user `user` (uid 1000) with sudo and no password, networkd, a console login, the units and presets of a machine in a browser tab (`images/web/README.md`) | `web` |
 
 On 2026-12-05 the `host` layer holds `podssh` only. It holds no `podnode`,
 `~/AGENTS.md`, `pod` sudoers rule or host tuning unit.

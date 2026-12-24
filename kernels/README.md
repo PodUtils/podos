@@ -889,7 +889,11 @@ boots LKL in the process and calls `getpid` (pid 1). The release has
 `uname -r` ends in `-podos`, that a load through a pointer with a tagged
 top byte works (`smoke/tbi.c`, kwemu top-byte-ignore), and that a file the
 host makes shows in the guest in less than 200 ms (`smoke/lag.c`,
-`negtimeout=0`).
+`negtimeout=0`). Then `unkernel/smoke/forms.sh` boots `unkernel.wasm` (32-bit
+memory) and `unkernel64.wasm` (64-bit memory), each with one CPU and with
+two. `unkernel/OPTIONS.md` has the options of the bundle and what each costs.
+`unkernel-artifact.json` (`unkernel/artifact.py`) names the variants of the
+bundle: the width of the memory, its limit, the most CPUs and the SHA-256.
 
 ## Fragments
 

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "python",
+  "title": "Python",
+  "line": "Run Python and create virtual environments.",
+  "needs": [],
+  "layer": 62,
+  "memoryMiB": 512,
+  "caches": []
+}

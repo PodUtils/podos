@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Undroid <undroid@localhost>
-Date: Wed, 2 Dec 2026 08:50:16 +0000
+Date: Wed, 23 Dec 2026 00:00:00 +0000
 Subject: [PATCH] kwemu: ignore the top byte of a data address (TBI0)
 
 arm64 Linux runs EL0 with TCR_EL1.TBI0, so bits 63..56 of a data address
@@ -11,16 +11,17 @@ fast paths and the inline lookups of the JIT do not change; a flush
 matches any tag. Instruction fetches keep the full address.
 
 Source: PycKamil/undroid at af35b0a99357e9638bd2371576fd21ac4c54ec4d,
-patches/unkernel/0001-kwemu-top-byte-ignore.patch (MIT), unmodified.
+patches/unkernel/0001-kwemu-top-byte-ignore.patch (MIT), rebased on
+0f20c071 (the reverse map of the write TLB).
 ---
  src/emu/kwemu.zig | 20 +++++++++++++++-----
  1 file changed, 15 insertions(+), 5 deletions(-)
 
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index b355dea..834c07a 100644
+index d41aa3d..fbb5aff 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
-@@ -46,6 +46,13 @@ const invalid_tag = std.math.maxInt(u64);
+@@ -83,6 +83,13 @@ const invalid_tag = std.math.maxInt(u64);
  /// Write-TLB tag flag: the page holds decoded code, so stores must take the
  /// slow path (which invalidates the affected blocks). Never matches a vpn.
  const code_flag: u64 = 1 << 63;
@@ -34,19 +35,19 @@ index b355dea..834c07a 100644
  
  /// Data TLB entry: host address = va +% add.
  const Tlb = extern struct { tag: u64, add: u64 };
-@@ -371,8 +378,9 @@ pub const Cpu = extern struct {
+@@ -608,8 +615,9 @@ pub const Cpu = extern struct {
          while (true) : (vpn += 1) {
              const i: usize = @intCast(vpn & (tlb_n - 1));
              const d: usize = @intCast(vpn & (dtlb_n - 1));
 -            if (self.priv.tlb_r[d].tag == vpn) self.priv.tlb_r[d].tag = invalid_tag;
--            if (self.priv.tlb_w[d].tag & ~code_flag == vpn) self.priv.tlb_w[d].tag = invalid_tag;
+-            if (self.priv.tlb_w[d].tag & ~code_flag == vpn) {
 +            // Any tag of the page (the same slot: the index bits are below the tag).
 +            if (self.priv.tlb_r[d].tag & tbi_vpn_mask == vpn) self.priv.tlb_r[d].tag = invalid_tag;
-+            if (self.priv.tlb_w[d].tag & ~code_flag & tbi_vpn_mask == vpn) self.priv.tlb_w[d].tag = invalid_tag;
-             for (self.priv.tlb_x[2 * i ..][0..2]) |*x| {
-                 if (x.tag == vpn) {
-                     x.tag = invalid_tag;
-@@ -484,12 +492,14 @@ pub const Cpu = extern struct {
++            if (self.priv.tlb_w[d].tag & ~code_flag & tbi_vpn_mask == vpn) {
+                 self.rmapUnlink(d);
+                 self.priv.tlb_w[d].tag = invalid_tag;
+             }
+@@ -735,12 +743,14 @@ pub const Cpu = extern struct {
              .exec => count(self, "walks_x", 1),
          }
          // User addresses are the whole 48 bits the four levels index (as
@@ -64,6 +65,3 @@ index b355dea..834c07a 100644
              const e = hostLoad(u64, self.phys_base +% table +% idx * 8);
              if (e & pte_v == 0) return self.fault(va, access);
              if (e & (pte_r | pte_w | pte_x) != 0) {
--- 
-2.43.0
-

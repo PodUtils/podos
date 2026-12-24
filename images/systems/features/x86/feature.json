@@ -1,0 +1,10 @@
+{
+	"format": 1,
+	"id": "x86",
+	"title": "x86-64 Linux programs",
+	"line": "Run x86-64 Linux command-line tools with Box64.",
+	"needs": [],
+	"layer": 85,
+	"memoryMiB": 512,
+	"caches": []
+}

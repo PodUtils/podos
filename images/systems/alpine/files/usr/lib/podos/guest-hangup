@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# End what runs on a terminal and all programs of the user, also those that left
+# the terminal, and wait until init has started the login of the console again.
+#
+#   guest-hangup TTY
+#   guest-hangup up TTY    wait until a program of the user runs on the terminal
+on() { for p in /proc/[0-9]*; do [ "$(readlink "$p/fd/0" 2>/dev/null)" != "/dev/$1" ] || echo "${p##*/}"; done; }
+of_user() { awk '/^Uid:/ && $2 == @UID@ { split(FILENAME, a, "/"); print a[3] }' /proc/[0-9]*/status 2>/dev/null; }
+if [ "$1" = up ]; then
+	until [ -n "$(on "$2")" ] && [ -n "$(for p in $(on "$2"); do of_user | grep -x "$p"; done)" ]; do sleep 0.1; done
+	exit 0
+fi
+old="$(on "$1") $(of_user)"
+kill -HUP $old 2>/dev/null
+for p in $old; do
+	n=0
+	while kill -0 "$p" 2>/dev/null; do
+		n=$((n + 1))
+		[ $n != 20 ] || kill -KILL "$p"
+		sleep 0.1
+	done
+done
+until [ -n "$(on "$1")" ]; do sleep 0.1; done
+[ -z "$(of_user)" ]

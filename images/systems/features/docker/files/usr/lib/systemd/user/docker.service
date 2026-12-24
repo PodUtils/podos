@@ -1,0 +1,11 @@
+[Unit]
+Description=Docker Engine for the current user
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/lib/podos/dockerd-rootless --data-root=/data/lib/user-containers/docker
+Delegate=yes
+KillMode=mixed
+TimeoutStartSec=180

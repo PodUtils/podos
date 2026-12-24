@@ -18,12 +18,12 @@ Android's init only.
  1 file changed, 3 insertions(+)
 
 diff --git a/arch/wasm/Kconfig b/arch/wasm/Kconfig
-index ec1eda88f..417dec28c 100644
+index e63a2ff6f..8fdba1182 100644
 --- a/arch/wasm/Kconfig
 +++ b/arch/wasm/Kconfig
-@@ -42,6 +42,9 @@ config WASM
- 	select HAVE_PAGE_SIZE_4KB
+@@ -43,6 +43,9 @@ config WASM
  	select VMALLOC_FLAT
+ 	select CMA
  	select HAVE_ARCH_MMAP_RND_BITS
 +	# wasm loads and stores need no alignment (as on arm64): the kernel
 +	# can take its direct unaligned paths (lz4 and zstd of erofs, BPF).
@@ -31,6 +31,3 @@ index ec1eda88f..417dec28c 100644
  	select LOCK_MM_AND_FIND_VMA
  	select GENERIC_SMP_IDLE_THREAD if SMP
  	select ARCH_USE_QUEUED_RWLOCKS if SMP
--- 
-2.43.0
-
