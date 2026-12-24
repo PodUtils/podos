@@ -56,11 +56,22 @@ if [ -n "${SYSROOT:-}" ]; then
 	llvm+=("CC=$tools/llvm/bin/clang --sysroot=$sysroot")
 fi
 
+# check_ld: a UML binary is linked by clang as a program of the host, and clang
+# takes ld from PATH. GNU ld 2.38 breaks the last link of vmlinux (T-104):
+# 2.42 (Ubuntu 24.04) and 2.44 (Debian 13) give the same kernel.
+check_ld() {
+	local v
+	v="$(ld --version 2>/dev/null | sed -nE '1s/^GNU ld .* ([0-9]+\.[0-9]+)[0-9.]*$/\1/p')" || true
+	[ -n "$v" ] && [ "$(printf '%s\n' 2.42 "$v" | sort -V | head -n 1)" = 2.42 ] ||
+		die "the link of $target needs GNU ld 2.42 or later as ld, and this host has ${v:-none}: build on Ubuntu 24.04 or Debian 13" 64
+}
+
 # ensure_sysroot: unpack the pinned packages of SYSROOT_DEBS once; the
 # stamp holds their sums, so a new pin unpacks again.
 ensure_sysroot() {
 	local n u s f sums=""
 	[ -n "$sysroot" ] || return 0
+	check_ld
 	for n in $SYSROOT_DEBS; do s="SYSROOT_${n}_SHA256"; sums="$sums ${!s}"; done
 	[ "$(cat "$sysroot/.podos-sums" 2>/dev/null)" = "$sums" ] && return 0
 	log "sysroot $SYSROOT: $SYSROOT_DEBS"

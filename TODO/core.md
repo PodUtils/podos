@@ -7204,11 +7204,22 @@ Step 4 is done: `vm-20261218-b15ffec` has the kernel `uml-inproc-linux`.
 The newest release is `vm-20261218-b1258e1`: version 10 of that kernel, and
 the disk, passt and `vm-state` of `vm-20261218-b15ffec` with the same bytes.
 
-Left for the next release: a drop-in for
-`docker.service` with `OOMScoreAdjust=0` in the image, and a check in
-`vm/boot/guest.sh`. BuildKit gives each step of `docker build` the score of
-`dockerd`, -500, and the guard of `uml-inproc` can then end smaller programs
-first (measured 2026-12-17: `docker run` and `podman build` have 0).
+BuildKit gives each step of `docker build` the score of `dockerd`, -500, and the
+guard of `uml-inproc` can then end smaller programs first (measured 2026-12-17:
+`docker run` and `podman build` have 0). With 0, a crowd of small programs
+outlives `dockerd` (GitHub #76).
+
+On `main`, for the next release (GitHub #76):
+
+* The image: Docker has the score -10 and no start limit, forwarding is on
+  before Docker starts, `vm.dirty_bytes` is 200 MB, and `/` grows at boot.
+* The seed has version 2 (`vm/SEED.md`): the public host keys, a CA, a proxy,
+  IPv6, names and keys that count one time, and `rw/problems`.
+* passt patch `0008`: a UML kernel that restarts in place keeps its network.
+* `vm/README.md`, "What a launcher must do".
+
+The released disk fails the new checks: the score is -500, the policy of
+`FORWARD` is `DROP`, and Docker stays down after three kills. Left: a release.
 
 ## Prove
 
@@ -7726,7 +7737,7 @@ snapshot server hung for 55 min, then answered 503.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7751,6 +7762,7 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
 3. The summary of the run, a line beside `SHA256SUMS`, and the release notes
    name the run that the image comes from. `HOLD` and the boot job stay as
    now.
+   Done: `vm/earlier-image.sh`. On `main` it takes only a run of `main`.
 4. Later, for image builds outside `vm.yml` too: a mirror of the packages of
    the snapshot that podos keeps.
 
@@ -7863,7 +7875,7 @@ timeout 30 ./linux mem=1G panic=-1 ...; echo $?    # not 124 or 137
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -7876,7 +7888,7 @@ uses a tool that podos does not pin, and the result can depend on the host.
 
 ## Premise
 
-Not shown: a UML kernel is a host program, and `arch/um` links it with
+A UML kernel is a host program, and `arch/um` links it with
 `$(CC)`. The pinned clang has no `-fuse-ld=lld` for that link, so it takes
 `ld` from `PATH`.
 
@@ -7887,6 +7899,12 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 2. Make it use the pinned `ld.lld`, or check the version of the host `ld`
    in `build.sh` and stop with a one-line error.
 3. Build `uml-inproc` on Ubuntu 22.04 and on Debian 13: the same SHA-256.
+
+Step 2 is done with the check: `check_ld` in `build.sh` wants GNU ld 2.42. On
+Ubuntu 22.04 (2.38) it stops with one line and exit code 64, on Ubuntu 24.04
+(2.42) and Debian 13 (2.44) it goes on. Left: a pinned `ld` for this link, so
+that the host does not count at all. `ld.lld` gives another kernel: it needs all
+boot checks.
 
 ## Prove
 
@@ -7964,6 +7982,35 @@ container, and the table of the host stays as it is.
    snapshot and `arch-ns.py` for the namespace.
 2. Compare the files of a build in the container with those of `images.yml`.
 
+# T-145: The disk of a UML kernel does not see that its file grew
+
+**Source:** A launcher whose machine filled its disk, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The image lets `/` grow at boot (`vm-seed grow`). A machine that runs cannot
+get more room: the guest keeps the size of the disk from its start.
+
+## Premise
+
+`ubd_add()` in `arch/um/drivers/ubd_kern.c` is the only place that reads the size
+of the file (`ubd_file_size()`) and calls `set_capacity()`. `ubd_config()` of the
+management console refuses a disk that is in use. ext4 grows while it is
+mounted (`resize2fs`).
+
+## Approach
+
+1. Let the guest ask for the size again: a write to a file in
+   `/sys/block/ubda/`, or the `config` command of the console with the same file.
+   Only a larger size counts: `set_capacity_and_notify()`.
+2. The map of the changed parts (patch 0049) must get the new size too.
+3. `podos-vm-alive.service` of the image asks each 10 s and calls `vm-seed grow`.
+
 ## Prove
 
 ```sh
@@ -8002,6 +8049,75 @@ reaches `running`. Each start of a unit costs about 25 million instructions of
 2. `images/web/kwroot.sh`: the root for the bundle, the files of a boot first.
 3. Build it with `images.yml` for both architectures, and compare two builds.
 4. Run the cross-rung check with it (`release.yml`, job `rungs`).
+
+truncate -s +1G disk    # on the host, with a writer in the guest
+# in the guest within 20 s: df shows 1 GiB more, and e2fsck is clean after the power-off
+```
+
+# T-146: The UML kernels make 13 network interfaces that nobody asked for
+
+**Source:** The command lines of the launchers, 2026-12-24
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A machine starts with `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0`, `gre0`,
+`gretap0`, `erspan0`, `ip_vti0`, `ip6_vti0`, `sit0`, `ip6tnl0` and `ip6gre0`. Each
+new network namespace gets the tunnels again. A usual server has none of
+them, because there these drivers are modules.
+
+## Premise
+
+Measured with `uml-inproc-linux` of `vm-20261218-b1258e1`: with the words
+`fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0`, only `lo`,
+`eth0` and `tailscale0` are there, a new namespace has only `lo`, and
+`ip link add dummy7 type dummy` works.
+
+## Approach
+
+1. Make these values the defaults of the UML targets that build the drivers in
+   (`CONFIG_*` has no option for them: a small patch, or the command line that
+   UML adds to that of the user).
+2. Take the row out of `vm/README.md`.
+
+## Prove
+
+```sh
+# in the guest, with no such word on the command line:
+ip -br link | wc -l     # 3 or less, with no Docker
+```
+
+# T-147: The host can only read on the console that it is short of memory
+
+**Source:** The launchers, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+When others on the host take its memory, `uml-inproc` gives memory back and
+says `um-memory: the host has been short` on the console. A launcher counts
+these lines to tell the people in the machine. A change of the text breaks it.
+
+## Premise
+
+`/proc/inproc_memory` in the guest has the numbers of the guard. The image can
+write to `rw/` of the seed (`vm/SEED.md`).
+
+## Approach
+
+1. A line in `/proc/inproc_memory` with the state now: `short` or not, and the
+   number of times.
+2. `vm-seed alive` writes it to `rw/memory` when it changes. The seed gets a new
+   version.
+3. The text on the console stays as it is.
 
 ## Prove
 
@@ -8050,4 +8166,6 @@ one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
 
 ```sh
 gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
+
+vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
 ```

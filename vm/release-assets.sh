@@ -5,6 +5,8 @@
 #
 #   vm/release-assets.sh IN OUT
 #
+# IMAGE_RUN (environment): the run of vm.yml that made the image, when it was
+# not this one. The notes name it.
 # Exit codes: 0 done, 1 an input is missing or two copies differ, 64 usage.
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 IN OUT" >&2; exit 64; }
@@ -19,7 +21,10 @@ for f in "$in"/vm-*/*; do
 	if [ -e "$out/$b" ]; then cmp -s "$f" "$out/$b" || { echo "vm assets: $b differs between two builds" >&2; exit 1; }; fi
 	cp "$f" "$out/$b"
 done
-for b in passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json; do
+# The names are a contract: launchers pin a tag, these names and the sums.
+names="passt-linux-amd64 vm-state-linux-amd64 ubuntu-vm-amd64.ext4.zst ubuntu-vm-amd64-artifact.json"
+[ ! -f "$out/uml-inproc-linux" ] || names="$names uml-inproc-modules.builtin uml-inproc-modules.builtin.modinfo"
+for b in $names; do
 	[ -s "$out/$b" ] || { echo "vm assets: no $b in $in" >&2; exit 1; }
 done
 (cd "$out" && rm -f SHA256SUMS && for f in *; do case $f in RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac; done >../vm-sums && mv ../vm-sums SHA256SUMS)
@@ -42,6 +47,7 @@ done
 		echo
 		echo "The image and passt booted together in this run, with the uml-smp kernel of vm/boot/kernel.env."
 	fi
+	[ -z "${IMAGE_RUN:-}" ] || printf '\nThe image comes from run %s of vm.yml: `vm/image/` is the same there and here.\n' "$IMAGE_RUN"
 	echo
 	echo '```text'
 	cat "$out/SHA256SUMS"
