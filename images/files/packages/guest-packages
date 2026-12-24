@@ -9,6 +9,8 @@
 #                                    package of the image stays: "kept":["git"]
 #                                    When a program that the user installed needs
 #                                    one, all stay: "needed":["my-tool"]
+#   guest-packages broken            does a cut need a repair? Exit 0: yes. No output
+#   guest-packages repair            repair it (guest-repair.service, after a boot)
 #   guest-packages manual            list packages the user added to this selection
 #   guest-packages check             the home can be written, and all packages are whole
 #   guest-packages try COMMAND...    run a program as the user of the console: does it start?
@@ -26,7 +28,7 @@ set -u
 op=${1:-}
 [ $# = 0 ] || shift
 usage() {
-	echo "usage: guest-packages install NAME...|remove NAME...|manual|check|try COMMAND..." >&2
+	echo "usage: guest-packages install NAME...|remove NAME...|broken|repair|manual|check|try COMMAND..." >&2
 	exit 64
 }
 # now: hundredths of a second since the start of the kernel, with no process
@@ -116,6 +118,14 @@ as_user() {
 . "${0%/*}/packages-tool"
 
 case $op in
+broken)
+	tool_broken
+	exit
+	;;
+repair)
+	tool_repair
+	sync
+	;;
 install)
 	names "$@"
 	tool_install "$@"

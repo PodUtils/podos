@@ -21,6 +21,19 @@ export default {
 		const r = await m.sh(`${cfg.machine.agent.path} install cron`, { timeout: 900000 });
 		t.ok("guest install repairs it and installs the package", r.ok && (await m.sh("systemctl is-active cron")).out === "active", (r.out + r.err).slice(-1200));
 		t.ok("dpkg and apt find nothing wrong", (await m.sh("dpkg --audit; apt-get check >/dev/null 2>&1 || echo depends; dpkg-query -W -f '\${db:Status-Eflag}\n' | grep -vx ok")).out === "", (await m.sh("dpkg --audit; apt-get check")).out.slice(-600));
+		// The same in the terminal of the user, and the browser dies. The next start repairs it by itself.
+		const again = await m.sh(`cd /run/t-packages; cp ./docker.io_*.deb /var/cache/apt/archives/; for n in 1 2 3 4 5 6 7 8; do
+			dpkg --unpack ./docker.io_*.deb >/run/unpack 2>&1 & p=$!
+			for i in $(seq 400); do grep -q Unpacking /run/unpack && break; sleep 0.02; done; sleep 0.$n
+			kill -9 $p $(pgrep -P $p) 2>/dev/null; wait $p 2>/dev/null
+			dpkg-query -W -f '\${db:Status-Eflag} \${Package}\n' | grep '^reinstreq' && sync && exit
+		done; cat /run/unpack; exit 1`, { timeout: 300000 });
+		t.ok("a second kill, with all that the package needs", again.ok, again.out + again.err);
 		await m.kill();
+		const n = await Machine.start(host, { disk: "torn", packages: true });
+		await n.booted();
+		t.ok("after the next start apt is good again, and nobody did anything", await n.until("systemctl show -P Result -P ActiveState guest-repair.service | grep -q inactive && [ -z \"$(dpkg --audit)\" ] && apt-get check >/dev/null 2>&1", 180000), (await n.sh("dpkg --audit | head -5; systemctl status guest-repair.timer guest-repair.service --no-pager | tail -30")).out);
+		t.ok("no unit has failed", (await n.sh("systemctl --failed --no-legend --plain")).out === "", (await n.sh("systemctl --failed --no-legend --plain")).out);
+		await n.kill();
 	},
 };

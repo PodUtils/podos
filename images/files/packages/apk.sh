@@ -56,6 +56,8 @@ tool_install() {
 	apk --no-progress update >&2 && apk_estimate "$@" || echo "apk: package sizes unavailable" >&2
 	apk_run add "$@" || fault install "$(why)" 1
 }
+tool_broken() { return 1; }
+tool_repair() { :; }
 tool_versions() { for p; do apk list --installed "$p" 2>/dev/null | awk -v p="$p" '{ v = substr($1, length(p) + 2); print p "=" v }'; done; }
 tool_remove() { apk_run del "$@" || fault remove "$(why)" 1; }
 # For the build of the image. /etc/apk/world has what the image wants, so apk
