@@ -50,6 +50,9 @@ The host needs no `resize2fs`. A machine that runs looks at the size of the file
 each 10 s and lets `/` grow. A machine with no seed does it at its next boot, or
 when the host calls `vm-seed grow`. A disk cannot get smaller.
 
+`uml-smp-linux` also starts in a gVisor sandbox, where `uml-inproc-linux` cannot
+run.
+
 `GLIBC_TUNABLES` is for each of the UML kernels: the C library in it then
 registers no `rseq` area with the host. `uml-inproc-linux` gives such an area
 back by itself, so there it is a second guard. The guest does not see the
@@ -71,11 +74,13 @@ things depend on the host, so no file of a release can do them.
 | --- | --- | --- |
 | `noreboot` | not needed | the kernel ends at a reboot. Without it, it starts again in place, and `passt` keeps the network (patch `0008`) |
 | `page_reporting.page_reporting_order=4` | no: it has its own guard | free memory goes back to the host in pieces of 64 KiB, not of 2 MiB. After hours of work few pieces of 2 MiB are left |
+| `um_host_free=MB` | no: it has its own guard | not needed: the guest leaves memory for the host by itself, also in a container with a limit (`kernels/README.md`). The word sets how much, 0 is off |
 | `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
+| `uml_threads=N` | no effect | `uml-smp`: turn it on (N = `ncpus`) when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls. Leave it off (the default) when they map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `seccomp=on` | no effect | `uml-smp` needs it |
 | `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
 | `hostfs_owner=1000` | files of the host belong to `agent` | the same |
-| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | the same |
+| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | not needed: this is their default. `ip tunnel add` needs `fb_tunnels=initns`; `ip link add NAME type ipip` does not |
 | `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
 
 `sysctl.NAME=VALUE` wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the
@@ -90,7 +95,8 @@ free on the host (in a container: at most its own limit), and leave out:
   512 MB for each CPU, at most a quarter of the memory of the host, and never
   less than 1.3 GB. With 1 GB on 8 CPUs, a thousand small programs
   emptied a host in 18 s;
-* 1 GB more for `uml-smp` and `uml`: they give no page cache back (GitHub #74).
+* 1 GB more for a `uml-smp` or `uml` of a release before `um_host_free=` worked by
+  itself (GitHub #74): they give no page cache back.
 
 As a formula in MB: `mem = (free - 150 - reserve) * 1000 / 1018`. Do not start a
 machine while less than 1.5 GB are free. The numbers are of launchers on
@@ -213,6 +219,43 @@ names a file of words that must not occur either.
 ### The seed
 
 `SEED.md`: what the host tells the machine, and what the machine tells the host.
+
+## A GPU of the host (`vm/gpu/`)
+
+`uml-smp-linux` gives the guest an NVIDIA GPU of the host (no other maker) with `hostdev=`
+(`kernels/README.md`, read the limits there). The host user needs the right to
+open the devices, and nothing else: no root, no `/dev/kvm`. A gVisor sandbox
+with a GPU works in the same way.
+
+| File | What |
+| --- | --- |
+| `devices.sh` | prints the value of `hostdev=`: each NVIDIA device that this user can open |
+| `driver-files.sh DIR` | copies the user-space part of the driver of the host. The programs of the guest need it in exactly the version of the kernel module of the host |
+| `cuda.py` | a CUDA test with the library of the driver alone |
+| `pins.env` | the versions and digests of what the test downloads |
+
+`kernels/linux/boot/gpu-test.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` is the whole
+test with no person in it: PASS or FAIL as the last line, each step in
+`WORKDIR/result.tsv`.
+
+The steps, as that test does them:
+
+1. Host: `hostdev=$(sh vm/gpu/devices.sh)` goes to the command line of the kernel,
+   with `seccomp=on`. `uml_threads=8` lets the threads of a program run side by
+   side, which a loader of training data needs (`kernels/README.md`, "Threads").
+2. Host: `sh vm/gpu/driver-files.sh driver`, at each start: the driver of a hosted
+   machine can change between two starts.
+3. Guest: `driver/` goes to `/usr/local/nvidia`, its `lib` into
+   `/etc/ld.so.conf.d/`, then `ldconfig`.
+4. Guest, for containers: the NVIDIA container toolkit, `nvidia-ctk cdi generate
+   --library-search-path /usr/local/nvidia/lib`, then
+   `docker run --device nvidia.com/gpu=all`.
+
+For a start with no step by hand, the disk still needs two parts, which podos
+does not ship yet (T-153): the toolkit as a pinned package in the image, and a
+unit that takes `driver/` from the seed at each boot and writes the CDI file.
+The start of the kernel itself with the right words is the work of the launcher
+of the consumer.
 
 ## A machine that moves between hosts
 

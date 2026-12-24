@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: a memfd for the guest memory where no tmpfs is usable
+
+A tmpfs is usable when it is large enough for mem= (Docker gives 64 MiB to
+/dev/shm), not mounted noexec, and this user can make a file there. This holds
+for TMPDIR, too. Without one the guest memory was
+a file on a disk. The host writes that back, which stalls the guest, and a
+device cannot keep its pages: Linux refuses a long-term pin of file pages of
+a disk. A memfd needs no directory. uml_tmpdir= still forces a directory.
+
+A tmpfs where this user can make no file is not usable either: in a gVisor
+sandbox /dev/shm belongs to root, and the kernel of an ordinary user ended with
+"cannot create /dev/shm/vm_file".
+
+Reproducer: the checks memfd, memfd-noexec and memfd-small in umlmodes.sh.
+
+Also: no MFD_EXEC for the stub where the host does not know it.
+---
+ arch/um/os-Linux/mem.c          | 65 +++++++++++++++++++++++++++++++++++++----
+ arch/um/os-Linux/skas/process.c |  5 ++++
+ 2 files changed, 65 insertions(+), 5 deletions(-)
+
+diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
+index 027f9d1..a6d7671 100644
+--- a/arch/um/os-Linux/mem.c
++++ b/arch/um/os-Linux/mem.c
+@@ -19,6 +19,7 @@
+ #include <init.h>
+ #include <kern_util.h>
+ #include <os.h>
++#include <asm/unistd.h>
+ #include "internal.h"
+ 
+ /*
+@@ -58,7 +59,10 @@ void kasan_map_memory(void *start, size_t len)
+ /* Set by make_tempfile() during early boot. */
+ char *tempdir = NULL;
+ 
+-/* Check if dir is on tmpfs. Return 0 if yes, -1 if no or error. */
++/*
++ * Check if dir is on tmpfs and we can make a file there (in a sandbox /dev/shm
++ * can belong to root). Return 0 if yes, -1 if no or error.
++ */
+ static int __init check_tmpfs(const char *dir)
+ {
+ 	struct statfs st;
+@@ -68,6 +72,8 @@ static int __init check_tmpfs(const char *dir)
+ 		os_info("%s\n", strerror(errno));
+ 	} else if (st.f_type != TMPFS_MAGIC) {
+ 		os_info("no\n");
++	} else if (access(dir, W_OK | X_OK) < 0) {
++		os_info("yes, but no file can be made there: %s\n", strerror(errno));
+ 	} else {
+ 		os_info("OK\n");
+ 		return 0;
+@@ -166,7 +172,7 @@ static char * __init choose_tempdir(void)
+ 		dir = getenv(vars[i]);
+ 		if ((dir != NULL) && (*dir != '\0')) {
+ 			os_info("%s\n", dir);
+-			if (check_tmpfs(dir) >= 0)
++			if (tmpfs_usable(dir) >= 0)
+ 				goto done;
+ 			env_dir = dir;
+ 			break;
+@@ -184,7 +190,7 @@ static char * __init choose_tempdir(void)
+ 			 */
+ 			if (env_dir != NULL) {
+ 				os_warn("UML: the tempdir %s", env_dir);
+-				os_warn(" is not on tmpfs; the memory file goes to %s (tmpfs)\n",
++				os_warn(" is not on tmpfs, or not on a usable one; the memory file goes to %s (tmpfs)\n",
+ 					dir);
+ 				os_warn("UML: the host writes back a memory file on a disk, which can stall the guest; uml_tmpdir=DIR forces a directory\n");
+ 			}
+@@ -285,11 +291,53 @@ static int __init create_tmp_file(unsigned long long len)
+ 	return fd;
+ }
+ 
++#ifndef MFD_EXEC
++#define MFD_EXEC 0x0010U
++#endif
++
++/*
++ * The tempdir is on no usable tmpfs: a memfd needs no directory and is memory. A file
++ * on a disk is written back by the host, and a device cannot keep its pages
++ * (hostdev_kern.c): Linux refuses a long-term pin of pages of a file on a disk.
++ */
++static int __init create_mem_memfd(unsigned long long len)
++{
++	static int usable = -1;
++	void *p;
++	int fd;
++
++	if (tempdir == NULL)
++		tempdir = choose_tempdir();
++	/* noexec, or too small for mem=, is not usable either */
++	if (usable < 0)
++		usable = uml_tmpdir != NULL || (tempdir != NULL && tmpfs_usable(tempdir) == 0);
++	if (usable)
++		return -1;
++	fd = syscall(__NR_memfd_create, "uml-physmem", 1 /* MFD_CLOEXEC */ | MFD_EXEC);
++	if (fd < 0)
++		fd = syscall(__NR_memfd_create, "uml-physmem", 1);
++	if (fd < 0)
++		return -1;
++	p = MAP_FAILED;
++	if (ftruncate(fd, len) == 0)
++		p = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, fd, 0);
++	if (p == MAP_FAILED) {
++		close(fd);
++		return -1;
++	}
++	munmap(p, UM_KERN_PAGE_SIZE);
++	return fd;
++}
++
+ int __init create_mem_file(unsigned long long len)
+ {
+ 	int err, fd;
+ 
+-	fd = create_tmp_file(len);
++	fd = create_mem_memfd(len);
++	if (fd < 0)
++		fd = create_tmp_file(len);
++	else
++		os_info("The memory file is a memfd\n");
+ 
+ 	err = os_set_exec_close(fd);
+ 	if (err < 0) {
+@@ -302,8 +350,15 @@ int __init create_mem_file(unsigned long long len)
+ void __init check_tmpexec(void)
+ {
+ 	void *addr;
+-	int err, fd = create_tmp_file(UM_KERN_PAGE_SIZE);
++	int err, fd;
+ 
++	/* The memory goes to a memfd: it can be mapped with PROT_EXEC */
++	fd = create_mem_memfd(UM_KERN_PAGE_SIZE);
++	if (fd >= 0) {
++		close(fd);
++		return;
++	}
++	fd = create_tmp_file(UM_KERN_PAGE_SIZE);
+ 	addr = mmap(NULL, UM_KERN_PAGE_SIZE,
+ 		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
+ 	os_info("Checking PROT_EXEC mmap in %s...", tempdir);
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 86b8368..448f245 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -453,6 +453,11 @@ static int __init init_stub_exe_fd(void)
+ 	stub_exe_fd = memfd_create("uml-userspace",
+ 				   MFD_EXEC | MFD_CLOEXEC | MFD_ALLOW_SEALING);
+ 
++	/* An older host, and gVisor, know no MFD_EXEC: a memfd is executable there */
++	if (stub_exe_fd < 0 && errno == EINVAL)
++		stub_exe_fd = memfd_create("uml-userspace",
++					   MFD_CLOEXEC | MFD_ALLOW_SEALING);
++
+ 	if (stub_exe_fd < 0) {
+ 		printk(UM_KERN_INFO "Could not create executable memfd, using temporary file!");
+ 

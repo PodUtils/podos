@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: smp: a TLB flush does not wait for a stub that has ended
+
+The host can end a stub at any time: its OOM killer does. A TLB flush waits
+until no guest code runs with the old mappings, and it can hold the page table
+lock then. When the stub had just ended, the slot stayed marked as running until
+the SIGCHLD handler looked at it. That signal goes to one thread of the kernel
+process. When this CPU spins for the page table lock with its interrupts off,
+the handler does not run, the flusher does not let go of the lock, and the guest
+stands still for ever.
+
+Ask the host each time the flusher repeats its kick (os_stub_gone()). A stub that
+has ended runs no guest code. A slot that waits for the queue of another one asks,
+too.
+
+uml_threads_test=l:<ms> is a test aid: the kernel sees the end of a stub that much
+later, and not while a TLB flush waits. That is the case above, each time.
+
+Reproducer: the check late-end (umlmodes.sh).
+---
+ arch/um/include/asm/mmu.h |  3 +++
+ arch/um/kernel/skas/mmu.c | 28 +++++++++++++++++++++++++---
+ arch/um/kernel/tlb.c      | 32 +++++++++++++++++++++++++-------
+ 3 files changed, 53 insertions(+), 10 deletions(-)
+
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index fa34b7f..e11061b 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -48,6 +48,9 @@ typedef struct mm_context {
+ #endif /* !CONFIG_MMU */
+ } mm_context_t;
+ 
++extern atomic_t um_flush_waits;	/* SMP */
++DECLARE_PER_CPU(int, um_flush_here);
++
+ #define mm_id_context(ID) \
+ 	container_of((ID)->first ?: (ID), struct mm_context, id)
+ 
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 22f5d07..3554781 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -18,6 +18,7 @@
+ #include <skas.h>
+ #include <stub-data.h>
+ #include <init.h>
++#include <linux/delay.h>
+ 
+ /* Ensure the stub_data struct covers the allocated area */
+ static_assert(sizeof(struct stub_data) == STUB_DATA_PAGES * UM_KERN_PAGE_SIZE);
+@@ -433,9 +434,10 @@ static int __init uml_threads_test_setup(char *line, int *add)
+ }
+ 
+ __uml_setup("uml_threads_test=", uml_threads_test_setup,
+-"uml_threads_test=r:<n> or d:<n>\n"
++"uml_threads_test=r:<n>, d:<n> or l:<ms>\n"
+ "    A test aid. When a program gets its n-th host thread more: r: the host\n"
+-"    refuses what is queued for the stub, d: the stub dies.\n\n"
++"    refuses what is queued for the stub, d: the stub dies. l: the kernel sees\n"
++"    the end of a stub ms later, and not while a TLB flush waits for a stub.\n\n"
+ );
+ 
+ static int __init uml_threads_setup(char *line, int *add)
+@@ -497,11 +499,31 @@ struct mm_id *um_stub_get(void)
+ 	return mm_stub(ctx, slot);
+ }
+ 
++/*
++ * Any slot: one that has seen the end of the stub by itself (os_stub_gone()) has the
++ * pid -1 already, slot 0 too, and the others still wait to be told.
++ */
++static bool mm_has_stub(struct mm_context *ctx, pid_t pid)
++{
++	for (int i = 0; i < ctx->nr_stubs; i++)
++		if (READ_ONCE(mm_stub(ctx, i)->pid) == pid)
++			return true;
++	return ctx->adding && READ_ONCE(ctx->adding->pid) == pid;
++}
++
+ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+ {
+ 	struct mm_context *mm_context;
+ 	pid_t pid;
+ 
++#ifdef CONFIG_SMP
++	/* As on a CPU that spins for a lock of another flusher: it cannot come here before */
++	if (unlikely(um_test_kind == 'l')) {
++		mdelay(um_test_slot);
++		while (atomic_read(&um_flush_waits) > this_cpu_read(um_flush_here))
++			cpu_relax();
++	}
++#endif
+ 	guard(spinlock)(&mm_list_lock);
+ 
+ 	while ((pid = os_reap_child()) > 0) {
+@@ -524,7 +546,7 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+ 		}
+ 
+ 		list_for_each_entry(mm_context, &mm_list, list) {
+-			if (mm_context->id.pid == pid) {
++			if (mm_has_stub(mm_context, pid)) {
+ 				struct stub_data *stub_data;
+ 				printk("Unexpectedly lost MM child! Affected tasks will segfault.");
+ 
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 4814622..8dbcc37 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -386,6 +386,10 @@ void um_uaccess_end(void)
+ 	preempt_enable();
+ }
+ 
++/* How many TLB flushes wait for a stub now: for the test aid uml_threads_test=l */
++atomic_t um_flush_waits;
++DEFINE_PER_CPU(int, um_flush_here);	/* this CPU is one of them */
++
+ int um_more_slots(struct mm_id *mm_id)
+ {
+ 	return smp_load_acquire(&mm_id_context(mm_id)->nr_stubs) > 1;
+@@ -411,6 +415,9 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+ 	return NULL;
+ }
+ 
++/* About 1 ms of spinning between two looks whether a kick got lost */
++#define UM_TLB_KICK_SPINS (1UL << 16)
++
+ /*
+  * Take sync_mutex at a moment when no other slot has a queue that is not made.
+  * ATOMIC: false when that is not now.
+@@ -418,7 +425,7 @@ static struct mm_id *other_batch(struct mm_context *ctx, struct mm_id *mm_id)
+ static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
+ {
+ 	struct mm_id *id;
+-	unsigned long end;
++	unsigned long end, n;
+ 
+ 	for (;;) {
+ 		if (!atomic)
+@@ -436,9 +443,11 @@ static bool sync_lock(struct mm_context *ctx, struct mm_id *mm_id, bool atomic)
+ 		if (atomic)
+ 			return false;
+ 		end = jiffies + 10 * HZ;
+-		while (READ_ONCE(slot_data(id)->batch) && READ_ONCE(id->pid) > 0) {
++		for (n = 1; READ_ONCE(slot_data(id)->batch) && READ_ONCE(id->pid) > 0; n++) {
+ 			cpu_relax();
+ 			cond_resched();
++			if (!(n % UM_TLB_KICK_SPINS) && os_stub_gone(id))
++				break;
+ 			WARN_ONCE(time_after(jiffies, end),
+ 				  "slot %d of %s has not made its mappings for 10 s\n",
+ 				  id->slot, current->comm);
+@@ -532,9 +541,6 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
+ 	this_cpu_write(um_running_stub, NULL);
+ }
+ 
+-/* About 1 ms of spinning between two looks whether a kick got lost */
+-#define UM_TLB_KICK_SPINS (1UL << 16)
+-
+ void um_tlb_flush_wait(struct mm_struct *mm)
+ {
+ 	struct mm_context *ctx = &mm->context;
+@@ -560,13 +566,25 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+ 		if (WARN_ON_ONCE(READ_ONCE(id->cpu) == self + 1))
+ 			continue;
+ 		/* The stub stops on the kick and hands over to its CPU */
++		atomic_inc(&um_flush_waits);
++		this_cpu_write(um_flush_here, 1);
+ 		os_kick_stub(id);
+ 		for (n = 1; READ_ONCE(id->seq) == seq &&
+ 		     READ_ONCE(id->pid) > 0; n++) {
+ 			cpu_relax();
+-			if (!(n % UM_TLB_KICK_SPINS))
+-				os_kick_stub(id);
++			if (n % UM_TLB_KICK_SPINS)
++				continue;
++			os_kick_stub(id);
++			/*
++			 * SIGCHLD marks a stub that has ended. It can wait on a
++			 * CPU that spins with its interrupts off for a lock that
++			 * the caller holds, so look here, too.
++			 */
++			if (os_stub_gone(id))
++				break;
+ 		}
++		this_cpu_write(um_flush_here, 0);
++		atomic_dec(&um_flush_waits);
+ 	}
+ 
+ 	for_each_online_cpu(cpu) {

@@ -34,7 +34,7 @@ wait_file() {
 # The inode alone is not unique: each tmpfs counts its own inodes.
 memfd() {
 	local ino path f
-	read -r ino path < <(awk '$6 ~ /\/(vm_file-|#[0-9]+$)/ { print $5, $6; exit }' "/proc/$1/maps" 2>/dev/null)
+	read -r ino path < <(awk '$6 ~ /\/(vm_file-|#[0-9]+$|memfd:uml-physmem)/ { print $5, $6; exit }' "/proc/$1/maps" 2>/dev/null)
 	[ -n "$path" ] || return 1
 	for f in "/proc/$1/fd/"*; do
 		case "$(readlink "$f")" in "$path" | "$path (deleted)") ;; *) continue ;; esac

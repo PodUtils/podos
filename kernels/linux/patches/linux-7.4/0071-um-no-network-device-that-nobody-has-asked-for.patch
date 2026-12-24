@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: no network device that nobody has asked for
+
+dummy, ifb, bonding and the IP tunnels are built in. Each of them made devices
+at boot (dummy0, ifb0, ifb1, bond0, tunl0, gre0, sit0, ...), the tunnels in each
+new network namespace, too. UML users gave dummy.numdummies=0 ifb.numifbs=0
+bonding.max_bonds=0 fb_tunnels=none by hand.
+
+These are the defaults of UML now. A value on the command line still wins, "ip
+link add" works as before, and net.core.fb_tunnels_only_for_init_net can be
+changed at run time.
+---
+ drivers/net/bonding/bond_main.c | 3 ++-
+ drivers/net/dummy.c             | 3 ++-
+ drivers/net/ifb.c               | 3 ++-
+ net/core/sysctl_net_core.c      | 3 ++-
+ 4 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/net/bonding/bond_main.c b/drivers/net/bonding/bond_main.c
+index 042d7c7..f109d4f 100644
+--- a/drivers/net/bonding/bond_main.c
++++ b/drivers/net/bonding/bond_main.c
+@@ -97,7 +97,8 @@
+ 
+ /* monitor all links that often (in milliseconds). <=0 disables monitoring */
+ 
+-static int max_bonds	= BOND_DEFAULT_MAX_BONDS;
++/* UML: the driver is built in, and nobody has asked for a device */
++static int max_bonds	= IS_ENABLED(CONFIG_UML) ? 0 : BOND_DEFAULT_MAX_BONDS;
+ static int tx_queues	= BOND_DEFAULT_TX_QUEUES;
+ static int num_peer_notif = 1;
+ static int miimon;
+diff --git a/drivers/net/dummy.c b/drivers/net/dummy.c
+index 36a4e85..bfe275d 100644
+--- a/drivers/net/dummy.c
++++ b/drivers/net/dummy.c
+@@ -44,7 +44,8 @@
+ 
+ #define DRV_NAME	"dummy"
+ 
+-static int numdummies = 1;
++/* UML: the driver is built in, and nobody has asked for a device */
++static int numdummies = IS_ENABLED(CONFIG_UML) ? 0 : 1;
+ 
+ /* fake multicast ability */
+ static int set_multicast_list(struct net_device *dev,
+diff --git a/drivers/net/ifb.c b/drivers/net/ifb.c
+index 43aa1bf..e7b1b0f 100644
+--- a/drivers/net/ifb.c
++++ b/drivers/net/ifb.c
+@@ -395,7 +395,8 @@ static struct rtnl_link_ops ifb_link_ops __read_mostly = {
+  * Note that these legacy devices have one queue.
+  * Prefer something like : ip link add ifb10 numtxqueues 8 type ifb
+  */
+-static int numifbs = 2;
++/* UML: the driver is built in, and nobody has asked for a device */
++static int numifbs = IS_ENABLED(CONFIG_UML) ? 0 : 2;
+ module_param(numifbs, int, 0);
+ MODULE_PARM_DESC(numifbs, "Number of ifb devices");
+ 
+diff --git a/net/core/sysctl_net_core.c b/net/core/sysctl_net_core.c
+index 473c162..e01b245 100644
+--- a/net/core/sysctl_net_core.c
++++ b/net/core/sysctl_net_core.c
+@@ -41,7 +41,8 @@ static int netdev_budget_usecs_min = 2 * USEC_PER_SEC / HZ;
+ 
+ static int net_msg_warn;	/* Unused, but still a sysctl */
+ 
+-int sysctl_fb_tunnels_only_for_init_net __read_mostly = 0;
++/* UML: the tunnel drivers are built in, and nobody has asked for tunl0, gre0 and the like */
++int sysctl_fb_tunnels_only_for_init_net __read_mostly = IS_ENABLED(CONFIG_UML) ? 2 : 0;
+ EXPORT_SYMBOL(sysctl_fb_tunnels_only_for_init_net);
+ 
+ /* 0 - Keep current behavior:

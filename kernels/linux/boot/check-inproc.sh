@@ -23,7 +23,9 @@ fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 
 rm -rf "${dir:?}" && mkdir -p "$dir/root" "$dir/run" "$dir/tmp"
 dir="$(realpath "$dir")"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "$here"/{init,kcheck,feat,nat,segbase,folios,net,bench,umlmem,tlbsmp,unmap2,filemap,refill,refill_upper,inproc,textpatch,textpatch2,oddflags,bigrange,hostvdso,sigbus,nxjump,sigload,vecnet,forksig,cover,fusemap}.c
+. "$here/initsrc.sh"
+# shellcheck disable=SC2154 # initsrc.sh sets init_src.
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/root/init" "${init_src[@]}"
 READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../../scripts/check-static.sh" "$dir/root/init" >/dev/null
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \

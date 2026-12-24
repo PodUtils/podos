@@ -3,7 +3,7 @@
 # The gate of podos: the checks that CI runs on each push (ci.yml), and that
 # a session runs before a push. Each check prints one line per fault.
 #
-#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]
+#   scripts/check.sh [all|lines|shell|actions|pins|kernel|manifests|seed|systems|dropin|boot|commits|record] [REV...]
 #
 #   lines    a source file has at most 500 lines (AGENTS.md, section 1), and
 #            no tracked file has a conflict marker of git
@@ -22,7 +22,9 @@
 #   manifests  the table tests: the release manifests, the UML trust
 #            note, the UML base and checkpoint tools, the parsers of the
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
-#            the layers of images/systems, the vDSO clock fixture
+#            the vDSO clock fixture
+#   systems  the layers and the kept package files of images/systems
+#            (layers_test.py, kept-test.sh), and of the copies of kernels/kept.sh
 #   seed     the table tests of the machine seed and the data disk key
 #            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
@@ -93,7 +95,7 @@ check_pipes() {
 # The parts of all at the same time; each has its log, printed in this order.
 check_all() {
 	logs=$(mktemp -d) || { bad "no temporary directory"; return; }
-	parts="lines shell actions pins kernel manifests seed dropin boot commits record"
+	parts="lines shell actions pins kernel manifests seed systems dropin boot commits record"
 	for p in $parts; do
 		(
 			if [ "$p" = commits ]; then sh "$root/scripts/check.sh" "$p" "$@"; else sh "$root/scripts/check.sh" "$p"; fi >"$logs/$p" 2>&1
@@ -161,8 +163,7 @@ check_kernel() {
 check_manifests() {
 	for t in scripts/manifests-test.py kernels/linux/tests/bootreq-test.py scripts/uml-trust-test.py images/boot/uml-base-test.py \
 		kernels/checkpoint/test.py kernels/linux/boot/pin-spread-test.py \
-		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py \
-		images/systems/layers_test.py; do
+		kernels/tests/getcpu/report_test.py hypervisors/qemu/storage-manifest-test.py; do
 		out=$(python3 -I "$t" 2>&1) || { echo "$out" | tail -n 20 >&2; bad "the table tests of $t failed"; }
 	done
 	command -v cc >/dev/null || { echo "check: manifests: skip: no cc for the vDSO clock fixture"; return; }
@@ -177,6 +178,15 @@ check_seed() {
 	sh images/boot/data-disk-test.sh || bad "the data disk seed tests failed"
 }
 
+check_systems() {
+	out=$(bash kernels/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "kernels/kept-test.sh failed"; }
+	bash kernels/kept.sh check kernels/unkernel/sources.list || bad "a file of the unkernel build has one source only (locks.yml, the system unkernel, keeps a copy)"
+	out=$(python3 -I images/systems/layers_test.py 2>&1) || { echo "$out" | tail -n 20 >&2; bad "images/systems/layers_test.py failed"; }
+	out=$(bash images/systems/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "images/systems/kept-test.sh failed"; }
+	# A lock with no release that keeps its files is a pin that goes away.
+	for s in arch alpine; do bash images/systems/kept.sh check "$s" || bad "the package files of $s are not kept"; done
+}
+
 check_dropin() {
 	sh images/boot/dropin-test.sh >/dev/null || bad "the drop-in test failed (images/boot/dropin-test.sh)"
 }
@@ -188,18 +198,17 @@ check_boot() {
 	zig="${PODOS_WORK:-$root/.work/linux}/tools/zig/zig"
 	[ -x "$zig" ] || { echo "check: boot: skip: no pinned zig at $zig (kernels/linux/build.sh TARGET source installs it)"; return; }
 	b=kernels/linux/boot
-	files=$(sed -n 's|.*"\$zig" cc .* -o "\$dir/root/init" ||p' $b/check.sh | grep -o '"\$here/[^"]*"' | sed 's|"\$here/||; s|"$||')
-	[ -n "$files" ] || { bad "boot: no source file in the zig cc line of $b/check.sh"; return; }
+	# shellcheck disable=SC2016 # words of the inner shell
+	files=$(bash -c 'here=$1; . "$1/initsrc.sh" && echo "${init_src[@]}"' _ "$b")
+	[ -n "$files" ] || { bad "boot: no source file in $b/initsrc.sh"; return; }
 	tmp=$(mktemp -d) || { bad "boot: no temporary directory"; return; }
 	# Run the native child controls before cross-compiling the guest init.
 	"$zig" cc -target native-linux-musl -static -Os -Werror -o "$tmp/bench-child-test" "$b/bench-child-test.c" &&
 		"$tmp/bench-child-test" >"$tmp/child.log" 2>&1 ||
 		{ cat "$tmp/child.log" 2>/dev/null >&2; bad "boot: fork/exec benchmark controls"; }
 	for t in x86_64 aarch64 riscv64 powerpc64le s390x loongarch64; do
-		srcs=""
-		for f in $files; do srcs="$srcs $b/$f"; done
 		# shellcheck disable=SC2086
-		"$zig" cc -target "$t-linux-musl" -static -Os -Werror -o "$tmp/init" $srcs >"$tmp/log" 2>&1 ||
+		"$zig" cc -target "$t-linux-musl" -static -Os -Werror -o "$tmp/init" $files >"$tmp/log" 2>&1 ||
 			{ head -n 5 "$tmp/log" >&2; bad "boot: $t-linux-musl: /init does not build"; }
 	done
 	rm -rf "$tmp"
@@ -228,11 +237,12 @@ pins) check_pins ;;
 kernel) check_kernel ;;
 manifests) check_manifests ;;
 seed) check_seed ;;
+systems) check_systems ;;
 dropin) check_dropin ;;
 boot) check_boot ;;
 commits) check_commits "$@" ;;
 record) check_record ;;
-*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|dropin|boot|commits|record] [REV...]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|lines|shell|actions|pins|kernel|manifests|seed|systems|dropin|boot|commits|record] [REV...]" >&2; exit 64 ;;
 esac
 [ "$fail" = 0 ] && echo "check: $what: pass"
 exit "$fail"

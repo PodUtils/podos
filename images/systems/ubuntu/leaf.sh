@@ -13,7 +13,8 @@ root=$1
 die() { echo "ubuntu: $*" >&2; exit 1; }
 in_root() { env -i PATH=/usr/sbin:/usr/bin LC_ALL=C SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" chroot "$root" "$@"; }
 
-# files/web is for apt and the packages of Debian, which Ubuntu shares.
+# files/web is for apt and the packages of Debian, which Ubuntu shares. The maker
+# of `guest import` is in it too (check 21).
 "$here/../lib/systemd.sh" "$root" "$repo/images/files/web" "$here/files"
 rm -f "$root/etc/default/locale"
 echo "LANG=$WEB_LOCALE" >"$root/etc/default/locale"
