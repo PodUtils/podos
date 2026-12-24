@@ -46,6 +46,9 @@ tool_install() {
 	pac -Syu --needed ${cut:+"$cut"} "$@" || fault install "$(why)" 1
 	find /var/cache/pacman/pkg -mindepth 1 -delete
 }
+# pacman writes its database after the files; an installation again heals a cut.
+tool_broken() { return 1; }
+tool_repair() { :; }
 tool_versions() { pacman -Q "$@" 2>/dev/null | tr ' ' '='; }
 # Not -n: what the user has edited in /etc stays, as NAME.pacsave.
 tool_remove() { pac -Rs "$@" || fault remove "$(why)" 1; }

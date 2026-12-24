@@ -1,0 +1,10 @@
+# Behind the prompt, before the work of the day.
+[Unit]
+Description=Look for packages that a cut has left half installed
+
+[Timer]
+OnBootSec=8
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target
