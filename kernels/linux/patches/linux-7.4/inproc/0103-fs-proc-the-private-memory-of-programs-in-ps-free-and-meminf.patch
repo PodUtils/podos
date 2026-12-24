@@ -1,0 +1,137 @@
+Subject: [PATCH] fs: proc: the private memory of programs in ps, free and meminfo
+
+The numbers of /proc must hold the memory that the host has for the guest,
+else each program shows an RSS near zero.
+---
+ fs/proc/array.c    |  7 ++++++-
+ fs/proc/base.c     |  6 ++++++
+ fs/proc/meminfo.c  | 13 +++++++++++--
+ fs/proc/task_mmu.c |  7 +++++++
+ 4 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/fs/proc/array.c b/fs/proc/array.c
+index f6f75d206762ac6f1452b1c8f6269a4cb15a9b58..992131fa7f4fca9431e24921517db2a9f98f520e 100644
+--- a/fs/proc/array.c
++++ b/fs/proc/array.c
+@@ -96,6 +96,11 @@
+ 
+ #include <asm/processor.h>
+ #include "internal.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#else
++#define um_mm_count_host(mm) do { } while (0)
++#endif
+ 
+ void proc_task_name(struct seq_file *m, struct task_struct *p, bool escape)
+ {
+@@ -610,7 +615,7 @@ static int do_task_stat(struct seq_file *m, struct pid_namespace *ns,
+ 	seq_put_decimal_ull(m, " ", 0);
+ 	seq_put_decimal_ull(m, " ", start_time);
+ 	seq_put_decimal_ull(m, " ", vsize);
+-	seq_put_decimal_ull(m, " ", mm ? get_mm_rss(mm) : 0);
++	seq_put_decimal_ull(m, " ", mm ? ({ um_mm_count_host(mm); get_mm_rss(mm); }) : 0);
+ 	seq_put_decimal_ull(m, " ", rsslim);
+ 	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->start_code : 1) : 0);
+ 	seq_put_decimal_ull(m, " ", mm ? (permitted ? mm->end_code : 1) : 0);
+diff --git a/fs/proc/base.c b/fs/proc/base.c
+index 7685660c36241e500628f228bc030278d84939db..df54cdbb43b5c5bd78c8437ca0e25688c16b6627 100644
+--- a/fs/proc/base.c
++++ b/fs/proc/base.c
+@@ -101,6 +101,9 @@
+ #include <uapi/linux/lsm.h>
+ #include <trace/events/oom.h>
+ #include "internal.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#endif
+ #include "fd.h"
+ 
+ #include "../../lib/kstrtox.h"
+@@ -1156,6 +1159,9 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
+ 	if (!legacy && has_capability_noaudit(current, CAP_SYS_RESOURCE))
+ 		task->signal->oom_score_adj_min = (short)oom_adj;
+ 	trace_oom_score_adj_update(task);
++#ifdef CONFIG_UML_INPROC
++	um_score_changed(task);
++#endif
+ 
+ 	if (mm) {
+ 		struct task_struct *p;
+diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
+index b2813ff13cb23bb26985bd6cfd6cd6a46cdb49ca..2d1c25c5e1b2461ce5a8d88692116d04672259d9 100644
+--- a/fs/proc/meminfo.c
++++ b/fs/proc/meminfo.c
+@@ -20,6 +20,14 @@
+ #include <linux/zswap.h>
+ #include <asm/page.h>
+ #include "internal.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#define um_image_held() atomic_long_read(&um_image_pages)
++#else
++#define um_private_pages() 0
++#define um_private_refresh() do { } while (0)
++#define um_image_held() 0
++#endif
+ 
+ void __attribute__((weak)) arch_report_meminfo(struct seq_file *m)
+ {
+@@ -41,6 +49,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 	unsigned long sreclaimable, sunreclaim;
+ 	int lru;
+ 
++	um_private_refresh();
+ 	si_meminfo(&i);
+ 	si_swapinfo(&i);
+ 	committed = vm_memory_committed();
+@@ -61,7 +70,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 	show_val_kb(m, "MemFree:        ", i.freeram);
+ 	show_val_kb(m, "MemAvailable:   ", available);
+ 	show_val_kb(m, "Buffers:        ", i.bufferram);
+-	show_val_kb(m, "Cached:         ", cached);
++	show_val_kb(m, "Cached:         ", cached + um_image_held());
+ 	show_val_kb(m, "SwapCached:     ", total_swapcache_pages());
+ 	show_val_kb(m, "Active:         ", pages[LRU_ACTIVE_ANON] +
+ 					   pages[LRU_ACTIVE_FILE]);
+@@ -99,7 +108,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 	show_val_kb(m, "Writeback:      ",
+ 		    global_node_page_state(NR_WRITEBACK));
+ 	show_val_kb(m, "AnonPages:      ",
+-		    global_node_page_state(NR_ANON_MAPPED));
++		    global_node_page_state(NR_ANON_MAPPED) + um_private_pages());
+ 	show_val_kb(m, "Mapped:         ",
+ 		    global_node_page_state(NR_FILE_MAPPED));
+ 	show_val_kb(m, "Shmem:          ", i.sharedram);
+diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
+index b87d3e86442d0cf0f604ddeeb30c956deb6bbde5..65b2ca3c338fbc2e3bb794be132435039f3386d9 100644
+--- a/fs/proc/task_mmu.c
++++ b/fs/proc/task_mmu.c
+@@ -28,6 +28,11 @@
+ #include <asm/tlb.h>
+ #include <asm/tlbflush.h>
+ #include "internal.h"
++#ifdef CONFIG_UML_INPROC
++#include <asm/inproc.h>
++#else
++#define um_mm_count_host(mm) do { } while (0)
++#endif
+ 
+ #define SENTINEL_VMA_END	-1
+ #define SENTINEL_VMA_GATE	-2
+@@ -39,6 +44,7 @@ void task_mem(struct seq_file *m, struct mm_struct *mm)
+ 	unsigned long text, lib, swap, anon, file, shmem;
+ 	unsigned long hiwater_vm, total_vm, hiwater_rss, total_rss;
+ 
++	um_mm_count_host(mm);
+ 	anon = get_mm_counter_sum(mm, MM_ANONPAGES);
+ 	file = get_mm_counter_sum(mm, MM_FILEPAGES);
+ 	shmem = get_mm_counter_sum(mm, MM_SHMEMPAGES);
+@@ -95,6 +101,7 @@ unsigned long task_statm(struct mm_struct *mm,
+ 			 unsigned long *shared, unsigned long *text,
+ 			 unsigned long *data, unsigned long *resident)
+ {
++	um_mm_count_host(mm);
+ 	*shared = get_mm_counter_sum(mm, MM_FILEPAGES) +
+ 			get_mm_counter_sum(mm, MM_SHMEMPAGES);
+ 	*text = (PAGE_ALIGN(mm->end_code) - (mm->start_code & PAGE_MASK))

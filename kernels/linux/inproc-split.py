@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """Cut the tree of uml-inproc into the patches of
-kernels/linux/patches/linux-7.3.7/inproc/ (kernels/README.md, "uml-inproc").
+kernels/linux/patches/linux-7.4/inproc/ (kernels/README.md, "uml-inproc").
 
     inproc-split.py TREE BASE HEAD OUT
 
-TREE is a git tree of Linux 7.3.7, BASE the commit with the patches of
+TREE is a git tree of Linux 7.4, BASE the commit with the patches of
 uml-smp, HEAD the finished tree. The table below is the cut: each changed
 file belongs to one patch. The series compiles as a whole only: the new
 files of arch/um/inproc use each other. The tool writes OUT/NNNN-*.patch,
@@ -75,7 +75,38 @@ arch/um/inproc must do differently.""",
 runs its context: a switch of the MM wakes a parked thread of the other
 process, which goes on with the same kernel stack. Interrupts are host
 signals. A system call is a jump from a rewritten instruction, or a SIGSYS.
-When the host kills a process, its guest CPU goes on and the program ends.""",
+
+A host process has a count of its users: the MM, and each guest CPU that is
+in it. At zero one of its threads empties it for the next program or ends
+it, so the count never rises from zero (um_hp_hold() refuses that, with a
+stack trace). There is no way into a process by a bare pointer:
+um_switch_mm() and um_mm_lost(), for the program that runs next, and
+um_tlb_flush_now(), um_in_mm() and um_unmap_vdso(), for a visit, get a
+reference from um_hp_tryget() of mm.c, under the lock of the MM.
+um_hp_enter_first() and um_run_home() go to the first process, which stays.
+A new process from um_hp_new() has the count 1, for its MM.
+The guard of memory.c and sched.c read numbers of a process and never
+enter it.
+A process ends only when each of its other threads is parked: one of them
+can be about to wake a guest CPU.
+
+A host thread of the first process reads the exit status of each other one
+(um_reaper_thread()). That alone tells an end from outside from a
+retirement: a probe of a pid does not, and the block of a thread can have
+a new owner. After an end from outside the guest CPU goes on and the
+program ends. In the middle of the kernel the guest ends, with the exit
+code 12. After a panic the code is 11. The blocks of a process go back only
+after its exit status is read and when no guest CPU points to them. The
+first process can be the init of a PID namespace: orphans are its children
+then, and SIGKILL from a child has no effect on it.
+
+The host ends a process with SIGSEGV when a signal frame does not fit on
+the signal stack, or when a signal of a fault is blocked. A frame has the
+whole vector state, 3.2 KB with AVX-512, and a host that gives the machine
+little time puts one frame on the other before a handler runs. So SIGUSR1
+and SIGUSR2 hold up each other, and nothing blocks the signals of faults.
+/proc/inproc says how much of the signal stack was in use at most. The
+reaper shows the signal stacks of a process that such a signal has ended.""",
      ["arch/um/inproc/entry.S", "arch/um/inproc/host.c", "arch/um/inproc/hostcall.h", "arch/um/inproc/trap.c",
       "arch/um/inproc/fault.c", "arch/um/inproc/cpu.c", "arch/um/inproc/user.c", "arch/um/inproc/user.h",
       "arch/um/inproc/Makefile"]),
@@ -83,7 +114,19 @@ When the host kills a process, its guest CPU goes on and the program ends.""",
      """Private memory belongs to the host. Page cache, shared memory and each page
 that the guest kernel pins are guest pages with a page table entry, and
 um_tlb_sync() brings the host mappings up to date before a guest page is
-freed.""",
+freed.
+
+A CPU that takes a page from another program (writeback, reclaim,
+compaction, truncate) holds locks that keep the VMA, not the MM. The
+program can end at the same time, and exit_mmap() gives its host process
+up first. So such a CPU takes a reference with mm->context.hp_lock
+(um_hp_tryget()), under which the MM gives up its own. That lock is the
+innermost one: callers hold page table locks, the locks of rmap or a
+runqueue, and nothing is taken under it.
+A dying MM needs no visit. No task has it any more, so no CPU runs its
+program and the kernel does not use its addresses. Its host process ends,
+or loses its guest pages before the next program can get it. So the page
+can be freed.""",
      ["arch/um/inproc/mm.c", "arch/um/inproc/futex.c"]),
     ("um: inproc: program files are mapped from a copy in one host file",
      """Each segment of a program is one private mapping of the host. The copies are

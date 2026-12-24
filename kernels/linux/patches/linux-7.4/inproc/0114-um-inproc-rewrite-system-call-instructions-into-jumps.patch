@@ -1,0 +1,1245 @@
+Subject: [PATCH] um: inproc: rewrite system call instructions into jumps
+
+The first run of a syscall instruction raises SIGSYS. The kernel then puts a
+jump to a stub into the copy of the program file, when it can prove that
+nothing else uses the bytes. All other instructions keep their trap.
+---
+ arch/um/inproc/patch.c | 1230 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1230 insertions(+)
+
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c055d8990b2c64627553be3a649984abac2146dc
+--- /dev/null
++++ b/arch/um/inproc/patch.c
+@@ -0,0 +1,1230 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Rewriting system calls of guest programs into jumps (CONFIG_UML_INPROC).
++ *
++ * The first execution of a syscall instruction raises SIGSYS. If it lies in the text of a program image, the image is
++ * changed, once for all processes and all later ones. A jump leads to a stub in bytes of the text that nothing uses (at a
++ * fixed distance, whatever address the file is mapped at), or in the kernel for a program with a fixed address. The stub
++ * jumps through a pointer at a fixed low address to um_entry_start, with the return address in %rcx: a system call destroys
++ * %rcx anyway, and no stack is touched, so a red zone is safe.
++ *
++ * The rule: no byte after the syscall instruction ever changes. What follows it may be the start of another function, the
++ * target of a jump from anywhere, of a pointer, of a jump table, of an unwinder, or a return address, and no look at the
++ * code can exclude that (T-127). Two ways, in this order:
++ *  1. One instruction of 5 bytes or more before the syscall becomes the jump, when only instructions that load registers
++ *     (um_movable()) lie between the two. The stub holds copies of it and of those. All others stay as they are, the syscall too: whoever jumps
++ *     to one of them runs the old code to its end, and traps.
++ *     Nobody enters inside of the one that is replaced: programs jump to starts of instructions, and it is one instruction.
++ *     That it is one is proven, not guessed: an instruction has at most 15 bytes, so one of any 15 bytes in a row is a
++ *     start, and from each of the 15 the decoder comes to the same place (um_starts()). The one known case of a jump
++ *     into an instruction, past its lock prefix, writes to memory: such instructions are not replaced.
++ *  2. The syscall (2 bytes) becomes a short jump to 5 dead bytes near it, which hold the long jump. Dead are breakpoints
++ *     behind the end of a function, and NOPs between the end that a symbol gives and the next multiple of 16: other NOPs may
++ *     be the start of a function or the target of a branch.
++ * Everything else keeps its trap, and so does rt_sigreturn: unwinders know a signal frame by the bytes of that call.
++ */
++#include <linux/elf.h>
++#include <linux/fs.h>
++#include <linux/mm.h>
++#include <linux/mman.h>
++#include <linux/pagemap.h>
++#include <linux/sched/mm.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/slab.h>
++#include <linux/smp.h>
++#include <linux/sort.h>
++#include <linux/uaccess.h>
++#include <asm/insn.h>
++#include <asm/inproc.h>
++#include <as-layout.h>
++#include <init.h>
++#include "hostcall.h"
++#include "image.h"
++
++/* read by the stubs: jmp *um_entry_ptr */
++void *um_entry_ptr = um_entry_start;
++static unsigned long um_nr_patched[3], um_nr_unpatched;
++static struct um_left {
++	char name[24];
++	u32 pos, nr;
++	const char *why;
++} um_left[40];
++
++/* What was rewritten, for the one who looks for a mistake in it: /proc/inproc_sites */
++static struct um_done {
++	char name[20];
++	u32 pos, at, at2;
++	u16 nr;
++	u8 way, n;
++} um_done[2048];
++static atomic_t um_nr_done = ATOMIC_INIT(0);
++u32 um_way3_seq;		/* stays 0: no task can be in the middle of a site (um_exit_work()) */
++
++static int um_sites_show(struct seq_file *m, void *unused)
++{
++	int i, n = min(atomic_read(&um_nr_done), (int)ARRAY_SIZE(um_done));
++
++	for (i = 0; i < n; i++)
++		seq_printf(m, "%s %#x way %u stub %#x %u %#x call %u\n", um_done[i].name, um_done[i].pos, um_done[i].way, um_done[i].at,
++			   um_done[i].n, um_done[i].at2, um_done[i].nr);
++	return 0;
++}
++
++static int __init um_sites_init(void)
++{
++	proc_create_single("inproc_sites", 0444, NULL, um_sites_show);
++	return 0;
++}
++late_initcall(um_sites_init);
++
++static void um_note_left(struct file *file, u64 pos, u32 nr, const char *why)
++{
++	struct um_left *l = &um_left[um_nr_unpatched++ % ARRAY_SIZE(um_left)];
++
++	strscpy(l->name, file->f_path.dentry->d_name.name, sizeof(l->name));
++	l->pos = pos;
++	l->nr = nr;
++	l->why = why;
++}
++
++/* ---- sites that stay as they are ---- */
++
++static u32 um_fail_slot(const struct um_fail *t, u32 pos)
++{
++	return (pos * 0x9e3779b1u) >> 7 & t->mask;
++}
++
++static bool um_failed(struct um_image *img, u32 pos)
++{
++	const struct um_fail *t;
++	bool found = false;
++	u32 i, v;
++
++	rcu_read_lock();
++	t = rcu_dereference(img->failed);
++	if (t)
++		for (i = um_fail_slot(t, pos); (v = READ_ONCE(t->e[i])); i = (i + 1) & t->mask)
++			if (v == pos + 1) {
++				found = true;
++				break;
++			}
++	rcu_read_unlock();
++	return found;
++}
++
++static void um_fail_put(struct um_fail *t, u32 v)
++{
++	u32 i = um_fail_slot(t, v - 1);
++
++	while (t->e[i])
++		i = (i + 1) & t->mask;
++	WRITE_ONCE(t->e[i], v);
++	t->n++;
++}
++
++/* img->lock is held */
++static void um_fail_add(struct um_image *img, u32 pos)
++{
++	struct um_fail *t = rcu_dereference_protected(img->failed, true), *n;
++	u32 size = t ? t->mask + 1 : 0, i;
++
++	if (!t || t->n * 2 >= size) {
++		size = size ? size * 2 : 64;
++		n = kvzalloc(struct_size(n, e, size), GFP_KERNEL);
++		if (!n)
++			return;
++		n->mask = size - 1;
++		for (i = 0; t && i <= t->mask; i++)
++			if (t->e[i])
++				um_fail_put(n, t->e[i]);
++		rcu_assign_pointer(img->failed, n);
++		if (t)
++			kvfree_rcu(t, rcu);
++		t = n;
++	}
++	um_fail_put(t, pos + 1);
++}
++
++void um_fail_free(struct um_image *img)
++{
++	struct um_fail *t = rcu_dereference_protected(img->failed, true);
++
++	RCU_INIT_POINTER(img->failed, NULL);
++	if (t)
++		kvfree_rcu(t, rcu);
++}
++
++/*
++ * ---- room for stubs ----
++ *
++ * A program with a fixed address (not PIE: most static ones) is at the same place in every process, and so is the kernel,
++ * within reach of a jump: its stubs lie here. A shared library or a PIE needs them in its own text: unused bytes there.
++ */
++#define UM_STUB_BLOCK	2048
++#define UM_NR_BLOCKS	(SZ_1M / UM_STUB_BLOCK)
++
++static u8 um_stubs[SZ_1M] __aligned(64);
++static DECLARE_BITMAP(um_stub_used, UM_NR_BLOCKS);
++static DEFINE_SPINLOCK(um_stubs_lock);
++
++bool um_is_stub(unsigned long ip)
++{
++	return ip - (unsigned long)um_stubs < sizeof(um_stubs);
++}
++
++static int um_block_get(void)
++{
++	int i;
++
++	spin_lock(&um_stubs_lock);
++	i = find_first_zero_bit(um_stub_used, UM_NR_BLOCKS);
++	if (i < UM_NR_BLOCKS)
++		__set_bit(i, um_stub_used);
++	spin_unlock(&um_stubs_lock);
++	return i;
++}
++
++/* img->lock is held. The room belongs to the image, some at most (UM_IMG_BLOCKS), and goes with it: um_stub_free(). */
++static unsigned long um_stub_alloc(struct um_image *img, int n)
++{
++	int i;
++
++	n = round_up(n, 16);
++	if (!img->stubs.nr || img->stubs.used + n > UM_STUB_BLOCK) {
++		if (img->stubs.nr == UM_IMG_BLOCKS)
++			return 0;
++		i = um_block_get();
++		/* the copies of programs that nobody runs go first, the oldest ones (this image is locked, and stays) */
++		if (i == UM_NR_BLOCKS && um_image_shrink(SZ_16M >> PAGE_SHIFT))
++			i = um_block_get();
++		if (i == UM_NR_BLOCKS)
++			return 0;
++		img->stubs.block[img->stubs.nr++] = i;
++		img->stubs.used = 0;
++	}
++	img->stubs.used += n;
++	return (unsigned long)um_stubs + img->stubs.block[img->stubs.nr - 1] * UM_STUB_BLOCK + img->stubs.used - n;
++}
++
++/* No process has the copy of the program mapped any more, so none is in its stubs, or can come there */
++void um_stub_free(struct um_stub_room *room)
++{
++	int i;
++
++	spin_lock(&um_stubs_lock);
++	for (i = 0; i < room->nr; i++)
++		__clear_bit(room->block[i], um_stub_used);
++	spin_unlock(&um_stubs_lock);
++	room->nr = 0;
++}
++
++#define UM_RUN_MAX	40	/* bytes before a syscall that a stub copies */
++#define WIN_BEFORE	160
++#define WIN_AFTER	160
++
++static int um_img_read(struct um_image *img, void *buf, size_t n, u64 pos)
++{
++	return hsys(__NR_pread64, um_image_fd, buf, n, img->base + pos, 0, 0) == n ? 0 : -EIO;
++}
++
++static bool is_nop(struct insn *i)
++{
++	u8 op = i->opcode.bytes[0];
++
++	return op == 0x90 || op == 0xcc || (op == 0x0f && i->opcode.bytes[1] == 0x1f);
++}
++
++static int um_cave_cmp(const void *a, const void *b)
++{
++	const struct um_cave *x = a, *y = b;
++
++	return x->pos < y->pos ? -1 : x->pos > y->pos;
++}
++
++/*
++ * The padding after each function of the dynamic symbol table, which gives its exact end, up to the next multiple of 16.
++ * Padding that only looks like the end of a function may be executed (the alignment of a loop, a label before it), so what
++ * has no symbol is left alone. NOPs behind the multiple of 16 may be the start of a function that has no symbol.
++ */
++static void um_find_gaps(struct um_image *img, struct file *file, struct elf64_phdr *ph, int nph, struct elf64_phdr *text)
++{
++	u64 symtab = 0, strtab = 0, soff = 0, n;
++	struct elf64_sym *sym;
++	int i, k, room;
++	Elf64_Dyn dyn[64];
++
++	for (i = 0; i < nph; i++)
++		if (ph[i].p_type == PT_DYNAMIC)
++			break;
++	if (i == nph || um_image_fill(img, file, ph[i].p_offset >> UM_CHUNK_SHIFT) ||
++	    um_image_fill(img, file, (ph[i].p_offset + sizeof(dyn)) >> UM_CHUNK_SHIFT) ||
++	    um_img_read(img, dyn, sizeof(dyn), ph[i].p_offset))
++		return;
++	for (k = 0; k < ARRAY_SIZE(dyn) && dyn[k].d_tag != DT_NULL; k++) {
++		if (dyn[k].d_tag == DT_SYMTAB)
++			symtab = dyn[k].d_un.d_ptr;
++		if (dyn[k].d_tag == DT_STRTAB)
++			strtab = dyn[k].d_un.d_ptr;
++	}
++	/* linkers put the strings right after the symbols */
++	if (!symtab || strtab <= symtab || (strtab - symtab) / sizeof(*sym) > 20000)
++		return;
++	for (i = 0; i < nph; i++)
++		if (ph[i].p_type == PT_LOAD && symtab >= ph[i].p_vaddr && strtab <= ph[i].p_vaddr + ph[i].p_filesz)
++			soff = ph[i].p_offset + symtab - ph[i].p_vaddr;
++	n = (strtab - symtab) / sizeof(*sym);
++	if (!soff)
++		return;
++	for (i = soff >> UM_CHUNK_SHIFT; i <= (soff + n * sizeof(*sym)) >> UM_CHUNK_SHIFT; i++)
++		if (um_image_fill(img, file, i))
++			return;
++	sym = kvmalloc_array(n, sizeof(*sym), GFP_KERNEL);
++	if (!sym)
++		return;
++	if (um_img_read(img, sym, n * sizeof(*sym), soff))
++		goto out;
++	room = 2048;
++	for (i = 0; i < n && img->nr_caves < room; i++) {
++		u64 pos;
++		u8 b[5 + 32], *a = b + 5;
++		int q = 0, room16;
++		struct insn in;
++
++		if (ELF64_ST_TYPE(sym[i].st_info) != STT_FUNC || !sym[i].st_size || sym[i].st_shndx == SHN_UNDEF ||
++		    sym[i].st_value < text->p_vaddr || sym[i].st_value + sym[i].st_size + 80 > text->p_vaddr + text->p_filesz)
++			continue;
++		pos = text->p_offset + sym[i].st_value + sym[i].st_size - text->p_vaddr;
++		room16 = round_up(pos, 16) - pos;
++		if (room16 < 5 || sym[i].st_size < 5)
++			continue;
++		if (um_image_fill(img, file, (pos - 5) >> UM_CHUNK_SHIFT) || um_image_fill(img, file, (pos + 32) >> UM_CHUNK_SHIFT) ||
++		    um_img_read(img, b, sizeof(b), pos - 5))
++			break;
++		/* ret, jmp or ud2 before it: nothing runs on into the padding */
++		if (a[-1] != 0xc3 && a[-5] != 0xe9 && a[-2] != 0xeb && !(a[-2] == 0x0f && a[-1] == 0x0b))
++			continue;
++		while (q < room16 && !insn_decode(&in, a + q, 32 - q, INSN_MODE_64) && is_nop(&in))
++			q += in.length;
++		if (q >= room16)
++			img->caves[img->nr_caves++] = (struct um_cave){ pos, room16 };
++		if (!(i & 255))
++			cond_resched();
++	}
++	/* aliases: the same gap once */
++	sort(img->caves, img->nr_caves, sizeof(*img->caves), um_cave_cmp, NULL);
++	for (i = k = 0; i < img->nr_caves; i++)
++		if (!k || img->caves[i].pos >= img->caves[k - 1].pos + img->caves[k - 1].len)
++			img->caves[k++] = img->caves[i];
++	img->nr_caves = k;
++	/* the end of a symbol inside of another function is no end */
++	for (i = 0; i < n && k; i++) {
++		u64 from = text->p_offset + sym[i].st_value - text->p_vaddr;
++		int lo = 0, hi = k;
++
++		if (ELF64_ST_TYPE(sym[i].st_info) != STT_FUNC || sym[i].st_value < text->p_vaddr)
++			continue;
++		while (lo < hi) {
++			int m = (lo + hi) / 2;
++
++			if (img->caves[m].pos <= from)
++				lo = m + 1;
++			else
++				hi = m;
++		}
++		for (; lo < k && img->caves[lo].pos < from + sym[i].st_size; lo++)
++			img->caves[lo].len = 0;
++	}
++out:
++	kvfree(sym);
++}
++
++/* Is nothing there but zeros, breakpoints or NOPs? A stub that somebody still runs would not be. */
++static bool um_dead(const u8 *b, int n)
++{
++	struct insn in;
++	int i;
++
++	if (!memchr_inv(b, 0, n) || !memchr_inv(b, 0xcc, n))
++		return true;
++	for (i = 0; i < n && !insn_decode(&in, b + i, n - i, INSN_MODE_64) && is_nop(&in); i += in.length)
++		;
++	return i >= n;
++}
++
++/*
++ * Before bytes of c are used. The list is ours, and the bytes are asked too: two stubs in one place would be the end of a
++ * program. NOPs become breakpoints, for what is left of them is no NOP. False: c is gone.
++ */
++static bool um_cave_check(struct um_image *img, struct um_cave *c)
++{
++	u8 b[UM_RUN_MAX + 16];
++	int n = min_t(int, c->len, sizeof(b));
++
++	if (!um_img_read(img, b, n, c->pos) && um_dead(b, n)) {
++		if (b[0] == 0xcc || !b[0])
++			return true;
++		memset(b, 0xcc, n);
++		if (c->len == n && hsys(__NR_pwrite64, um_image_fd, b, n, img->base + c->pos, 0, 0) == n)
++			return true;
++	}
++	c->len = 0;
++	return false;
++}
++
++/* n unused bytes of the text: the smallest piece that is large enough. 0: none. */
++static u64 um_cave_get(struct um_image *img, int n)
++{
++	struct um_cave *best, *c;
++	u64 pos;
++
++	if (img->fixed) {
++		pos = um_stub_alloc(img, n);
++		return pos ? pos - img->bias : 0;
++	}
++again:
++	best = NULL;
++	for (c = img->caves; c < img->caves + img->nr_caves; c++)
++		if (c->len >= n && (!best || c->len < best->len))
++			best = c;
++	if (!best)
++		return 0;
++	if (!um_cave_check(img, best))
++		goto again;
++	pos = best->pos;
++	best->pos += n;
++	best->len -= n;
++	return pos;
++}
++
++/*
++ * Go and LLVM fill the space between functions with breakpoints. A long run of them is nothing else; its first bytes may
++ * be the end of the last instruction. Looked for near the site when there is no room elsewhere.
++ */
++static bool um_find_breakpoints(struct um_image *img, u64 pos)
++{
++	u64 at = max(round_down(pos, UM_CHUNK_SIZE), img->text_start), end = min(round_down(pos, UM_CHUNK_SIZE) + UM_CHUNK_SIZE, img->text_end);
++	unsigned long chunk = pos >> UM_CHUNK_SHIFT;
++	int had = img->nr_caves, run = 0, i, n;
++	u8 *b;
++
++	if (img->fixed)
++		return false;
++	/* each part one time: what is used by then would be found again beside it, and be in the list twice */
++	if (!img->searched)
++		img->searched = kvcalloc(BITS_TO_LONGS(img->nr_chunks), sizeof(long), GFP_KERNEL);
++	if (!img->searched || test_and_set_bit(chunk, img->searched))
++		return false;
++	b = kmalloc(PAGE_SIZE, GFP_KERNEL);
++	if (!b)
++		return false;
++	for (; at < end; at += n) {
++		n = min_t(u64, PAGE_SIZE, end - at);
++		if (um_img_read(img, b, n, at))
++			break;
++		for (i = 0; i < n; i++) {
++			if (b[i] == 0xcc) {
++				run++;
++				continue;
++			}
++			/* up to a multiple of 16: the next function may begin with a breakpoint */
++			run -= min_t(int, run, (at + i) & 15);
++			if (run >= 8 + 19 && img->nr_caves < 2048)
++				img->caves[img->nr_caves++] = (struct um_cave){ round_down(at + i, 16) - run + 8, run - 8 };
++			run = 0;
++		}
++	}
++	kfree(b);
++	return img->nr_caves > had;
++}
++
++/* Bytes that no stub uses in the end. They may hold one by now, which no site leads to. */
++static void um_cave_put(struct um_image *img, u64 pos, int n)
++{
++	u8 b[UM_RUN_MAX + 16];
++
++	if (!pos || img->fixed || img->nr_caves >= 2048 || n > sizeof(b))
++		return;
++	memset(b, 0xcc, n);
++	if (hsys(__NR_pwrite64, um_image_fd, b, n, img->base + pos, 0, 0) == n)
++		img->caves[img->nr_caves++] = (struct um_cave){ pos, n };
++}
++
++/* Way 2 has found 5 bytes itself: they are in no list from now on */
++static void um_cave_take(struct um_image *img, u64 pos)
++{
++	struct um_cave *c;
++
++	for (c = img->caves; !img->fixed && c < img->caves + img->nr_caves; c++) {
++		if (pos + 5 <= c->pos || pos >= c->pos + c->len)
++			continue;
++		if (pos + 5 < c->pos + c->len) {
++			c->len = c->pos + c->len - (pos + 5);	/* what lies before it is lost */
++			c->pos = pos + 5;
++		} else {
++			c->len = pos > c->pos ? pos - c->pos : 0;
++		}
++	}
++}
++
++/* 5 bytes of a gap that lies whole or in part within reach of a short jump from the end of the syscall at end. 0: none. */
++static u64 um_gap_near(struct um_image *img, u64 end)
++{
++	struct um_cave *c;
++
++	for (c = img->caves; !img->fixed && c < img->caves + img->nr_caves; c++) {
++		if (c->len >= 5 && c->len < 16 && c->pos + 128 >= end && c->pos <= end + 127 && um_cave_check(img, c)) {
++			c->pos += 5;
++			c->len -= 5;
++			return c->pos - 5;
++		}
++	}
++	return 0;
++}
++
++static struct elf64_phdr *um_image_phdrs(struct um_image *img, struct file *file, struct elf64_hdr *eh)
++{
++	struct elf64_phdr *ph;
++
++	if (um_image_fill(img, file, 0) || um_img_read(img, eh, sizeof(*eh), 0))
++		return NULL;
++	if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_phentsize != sizeof(*ph) || !eh->e_phnum || eh->e_phnum > 64 ||
++	    eh->e_phoff + eh->e_phnum * sizeof(*ph) > min_t(u64, img->size, UM_CHUNK_SIZE))
++		return NULL;
++	ph = kmalloc_array(eh->e_phnum, sizeof(*ph), GFP_KERNEL);
++	if (ph && um_img_read(img, ph, eh->e_phnum * sizeof(*ph), eh->e_phoff)) {
++		kfree(ph);
++		ph = NULL;
++	}
++	return ph;
++}
++
++/* Where the text of the program is: the largest segment that is executable. img->lock is held. */
++void um_image_elf(struct um_image *img, struct file *file)
++{
++	struct elf64_phdr *ph, *text = NULL;
++	struct elf64_hdr eh;
++	int i;
++
++	img->elf = -1;
++	ph = um_image_phdrs(img, file, &eh);
++	if (!ph)
++		return;
++	for (i = 0; i < eh.e_phnum; i++)
++		if (ph[i].p_type == PT_LOAD && (ph[i].p_flags & PF_X) && (!text || ph[i].p_filesz > text->p_filesz))
++			text = &ph[i];
++	if (text && text->p_filesz && text->p_filesz < U32_MAX && text->p_offset < U32_MAX - text->p_filesz &&
++	    text->p_offset + text->p_filesz <= img->size) {
++		img->text_start = text->p_offset;
++		img->text_end = text->p_offset + text->p_filesz;
++		if (eh.e_type == ET_EXEC && text->p_vaddr + text->p_filesz < UM_LOW_START) {
++			img->bias = text->p_vaddr - text->p_offset;
++			img->fixed = true;
++		}
++		img->elf = 1;
++	}
++	kfree(ph);
++}
++
++/* The unused bytes of the text */
++static bool um_image_caves(struct um_image *img, struct file *file)
++{
++	u64 end = img->text_end, tail = round_up(end, PAGE_SIZE);
++	struct elf64_phdr *ph, *text = NULL;
++	struct elf64_hdr eh;
++	int i;
++
++	img->caves = kvmalloc_array(2049, sizeof(*img->caves), GFP_KERNEL);
++	if (!img->caves)
++		return false;
++	ph = um_image_phdrs(img, file, &eh);
++	if (!ph)
++		return true;
++	for (i = 0; i < eh.e_phnum; i++)
++		if (ph[i].p_type == PT_LOAD && (ph[i].p_flags & PF_X) && ph[i].p_offset == img->text_start)
++			text = &ph[i];
++	if (text)
++		um_find_gaps(img, file, ph, eh.e_phnum, text);
++
++	/* the rest of the last page, if no other segment has it and the image does, also past the end of the file */
++	for (i = 0; i < eh.e_phnum; i++)
++		if (ph[i].p_type == PT_LOAD && ph[i].p_filesz && ph[i].p_offset < tail && ph[i].p_offset + ph[i].p_filesz > end)
++			break;
++	if (i == eh.e_phnum && tail - end >= 14 && !um_image_fill(img, file, (tail - 1) >> UM_CHUNK_SHIFT)) {
++		u8 *b = kmalloc(tail - end, GFP_KERNEL);
++
++		/* parts of the file that no program has mapped may lie there */
++		if (b) {
++			memset(b, 0xcc, tail - end);
++			if (hsys(__NR_pwrite64, um_image_fd, b, tail - end, img->base + end, 0, 0) == tail - end)
++				img->caves[img->nr_caves++] = (struct um_cave){ end, tail - end };
++			kfree(b);
++		}
++	}
++	kfree(ph);
++	return true;
++}
++
++/* A writable view of the image page(s) at pos, above the guest's address space; one for each guest CPU */
++static u8 *um_image_poke_map(struct um_image *img, u64 pos, unsigned long *va)
++{
++	unsigned long at = TASK_SIZE + (raw_smp_processor_id() + 1) * PMD_SIZE;
++
++	if (h_mmap(at, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, um_image_fd,
++		   img->base + round_down(pos, PAGE_SIZE)) != (long)at)
++		return NULL;
++	*va = at;
++	return (u8 *)at + (pos & ~PAGE_MASK);
++}
++
++static void um_sync_core(void *unused)
++{
++	u32 a = 0, b, c = 0, d;
++
++	asm volatile("cpuid" : "+a" (a), "=b" (b), "+c" (c), "=d" (d) : : "memory");
++}
++
++/* A site is being changed byte by byte: a breakpoint on it means "try again" (um_patch_breakpoint()) */
++static atomic_t um_int3_active = ATOMIC_INIT(0);
++
++/*
++ * Write a stub, or (live) a site. Other processors may be executing the site. Within 8 aligned bytes it changes in one
++ * store. Else as text_poke does it: a breakpoint over the first byte, the rest, the first byte, and after each step every
++ * guest CPU takes an interrupt, which makes it forget what it has fetched.
++ */
++static int um_poke(struct um_image *img, u64 pos, const u8 *bytes, int n, bool live)
++{
++	unsigned long va;
++	u8 *p;
++
++	if (img->fixed && um_is_stub(pos + img->bias)) {
++		memcpy((void *)(pos + img->bias), bytes, n);
++		return 0;
++	}
++	preempt_disable();
++	p = um_image_poke_map(img, pos, &va);
++	if (!p) {
++		preempt_enable();
++		return -ENOMEM;
++	}
++	if (!live) {
++		memcpy(p, bytes, n);
++	} else if (((unsigned long)p & 7) + n <= 8) {
++		u64 *w = (u64 *)((unsigned long)p & ~7UL), v = *w;
++
++		memcpy((u8 *)&v + ((unsigned long)p & 7), bytes, n);
++		WRITE_ONCE(*w, v);
++	} else {
++		atomic_inc(&um_int3_active);
++		smp_mb__after_atomic();
++		WRITE_ONCE(*p, 0xcc);
++		on_each_cpu(um_sync_core, NULL, 1);
++		memcpy(p + 1, bytes + 1, n - 1);
++		on_each_cpu(um_sync_core, NULL, 1);
++		WRITE_ONCE(*p, bytes[0]);
++		on_each_cpu(um_sync_core, NULL, 1);
++		atomic_dec(&um_int3_active);
++	}
++	h_munmap(va, 2 * PAGE_SIZE);
++	preempt_enable();
++	return 0;
++}
++
++/* A breakpoint trap of guest code. True: it was ours, and the instruction runs again. */
++bool um_patch_breakpoint(unsigned long *gp)
++{
++	u8 op;
++
++	if (gp[HOST_IP] - 1 >= TASK_SIZE || __get_user(op, (u8 __user *)(gp[HOST_IP] - 1)))
++		return false;
++	if (op == 0xcc && !atomic_read(&um_int3_active))
++		return false;		/* a debugger's */
++	if (op == 0x03 && !__get_user(op, (u8 __user *)(gp[HOST_IP] - 2)) && op == 0xcd)
++		return false;		/* the long form, int $3 as CD 03: never ours */
++	gp[HOST_IP]--;
++	cond_resched();
++	return true;
++}
++
++static void put32(u8 *p, s64 v)
++{
++	s32 w = v;
++
++	memcpy(p, &w, 4);
++}
++
++/* The end of a stub: lea ret(%rip), %rcx; jmp *um_entry_ptr */
++#define UM_STUB_END	14
++
++static void lea_jmp(u8 *b, u64 at, u64 ret)
++{
++	b[0] = 0x48; b[1] = 0x8d; b[2] = 0x0d;
++	put32(b + 3, ret - (at + 7));
++	b[7] = 0xff; b[8] = 0x24; b[9] = 0x25;
++	put32(b + 10, (unsigned long)&um_entry_ptr);
++}
++
++static bool is_end(struct insn *i)
++{
++	u8 op = i->opcode.bytes[0];
++
++	return op == 0xc3 || op == 0xc2 || op == 0xe9 || op == 0xeb || op == 0xf4 || op == 0xcc ||
++	       (op == 0x0f && i->opcode.bytes[1] == 0x0b) || (op == 0xff && (X86_MODRM_REG(i->modrm.value) & 6) == 4);
++}
++
++/* The target of a relative branch, or 0 */
++static u64 branch_to(struct insn *i, u64 pos)
++{
++	u8 op = i->opcode.bytes[0];
++
++	if (op == 0xeb || op == 0xe9 || op == 0xe8 || (op & 0xf0) == 0x70 || (op >= 0xe0 && op <= 0xe3) ||
++	    (op == 0x0f && (i->opcode.bytes[1] & 0xf0) == 0x80))
++		return pos + i->length + i->immediate.value;
++	return 0;
++}
++
++/*
++ * May a stub run a copy of this instruction, in another place? It loads registers, or puts one into the frame of its
++ * function, as the cancellation points of musl do. No jump, no push, and no other write to memory: a restartable sequence
++ * (rseq) ends with one, and the kernel would not find the program in the sequence while the stub runs it.
++ */
++static bool um_movable(struct insn *i)
++{
++	u8 op = i->opcode.bytes[0], reg = X86_MODRM_REG(i->modrm.value);
++	bool to_reg = X86_MODRM_MOD(i->modrm.value) == 3;
++	int k;
++
++	if (i->vex_prefix.nbytes || i->rex_prefix.nbytes > 1)
++		return false;
++	/* an address into %rcx, which the call destroys: only the end of a stub does that (um_patch_hide()) */
++	if (op == 0x8d && insn_rip_relative(i) && reg == 1 && !X86_REX_R(i->rex_prefix.value))
++		return false;
++	if (op == 0x0f && i->opcode.bytes[1] == 0x1e && i->prefixes.nbytes == 1 && i->prefixes.bytes[0] == 0xf3 && i->modrm.value == 0xfa)
++		return true;		/* endbr64 */
++	for (k = 0; k < i->prefixes.nbytes && k < 4; k++)
++		if (i->prefixes.bytes[k] != 0x66 && i->prefixes.bytes[k] != 0x64 && i->prefixes.bytes[k] != 0x2e)
++			return false;	/* above all lock: programs jump past it */
++	if (op == 0x0f) {
++		op = i->opcode.bytes[1];
++		return op == 0x1f || (op & 0xf0) == 0x40 || op == 0xaf || op == 0xb6 || op == 0xb7 || op == 0xbe || op == 0xbf;
++	}
++	if ((op & 0xf8) == 0xb8 || op == 0x8b || op == 0x8d || op == 0x63 || op == 0x90 || op == 0x98 || op == 0x99)
++		return true;
++	if (op < 0x40 && ((op & 7) == 3 || (op & 7) == 5))	/* add, or, adc, sbb, and, sub, xor, cmp: into a register */
++		return true;
++	if (op == 0x85 || op == 0x39 || op == 0xa9)		/* test, cmp */
++		return true;
++	if ((op < 0x40 && (op & 7) == 1) || op == 0x81 || op == 0x83 || op == 0xc1 || op == 0xd1)
++		return to_reg;
++	/* disp(%rsp), with no index */
++	if ((op == 0x89 || (op == 0xc7 && !reg)) && X86_MODRM_RM(i->modrm.value) == 4 && i->sib.value == 0x24 && !(i->rex_prefix.value & 3))
++		return true;
++	return to_reg && (op == 0x89 || (op == 0xc7 && !reg) || (op == 0xf7 && reg < 4));
++}
++
++/*
++ * Is x the start of an instruction for sure? size[]: the length of what begins at each byte of the window, 0 for nothing. An
++ * instruction has 15 bytes at most, so 15 bytes in a row that all lead the decoder to x have a true start among them.
++ */
++static bool um_starts(const u8 *size, int x, bool text_start)
++{
++	bool to[WIN_BEFORE];
++	int o, run = 0;
++
++	for (o = x - 1; o >= 0; o--) {
++		to[o] = size[o] && (o + size[o] == x || (o + size[o] < x && to[o + size[o]]));
++		run = to[o] ? run + 1 : 0;
++		if (run == 15)
++			return true;
++	}
++	/* the text begins before the 15th: its first byte is a start */
++	return text_start && (!x || to[0]);
++}
++
++/* The first byte of a relative branch, or of a prefix that one may have */
++static bool um_maybe_branch(u8 b)
++{
++	return (b & 0xf0) == 0x70 || (b >= 0xe0 && b <= 0xe3) || b == 0xe8 || b == 0xe9 || b == 0xeb || b == 0x0f || b == 0x2e ||
++	       b == 0x3e || b == 0xf2;
++}
++
++/* Way 1. The instruction before the site (at pos) that becomes the jump, or -1; *n is its length. */
++static int um_way1(const u8 *w, int site, int len, u64 pos, bool text_start, int *n)
++{
++	u8 size[WIN_BEFORE] = { };
++	struct insn in;
++	int o, x, p;
++	bool hidden;
++
++	for (o = 0; o < site; o++)
++		if (!insn_decode(&in, w + o, len - o, INSN_MODE_64))
++			size[o] = in.length;
++	for (x = site - 5; x >= 0 && x >= site - UM_RUN_MAX; x--) {
++		if (size[x] < 5)
++			continue;
++		/* a process can have its own copy of one of two pages, and would run half of the jump */
++		if (offset_in_page(pos - site + x) + size[x] > PAGE_SIZE)
++			continue;
++		for (p = x; p < site; p += size[p])
++			if (!size[p] || insn_decode(&in, w + p, len - p, INSN_MODE_64) || !um_movable(&in))
++				break;
++		if (p != site || !um_starts(size, x, text_start))
++			continue;
++		hidden = false;
++		/* hand-written code can hide a second instruction in the first: a branch near it would say so */
++		for (o = 0; o < len - 16; o++) {
++			u64 t;
++
++			if (o < site && !um_maybe_branch(w[o]))
++				continue;
++			if (insn_decode(&in, w + o, len - o, INSN_MODE_64)) {
++				if (o > site)
++					break;		/* behind the site the decoder is in step, up to here */
++				continue;
++			}
++			t = branch_to(&in, o);
++			if (t > x && t < x + size[x] && (o >= site || um_starts(size, o, text_start))) {
++				hidden = true;
++				break;
++			}
++			if (o >= site)
++				o += in.length - 1;
++		}
++		if (hidden)
++			continue;
++		*n = size[x];
++		return x;
++	}
++	return -1;
++}
++
++/* Copies of the instructions in w[x, site) for a stub at "at"; x lies at pos in the file. False: one cannot reach its data. */
++static bool um_copy_run(u8 *to, const u8 *w, int x, int site, u64 pos, u64 at)
++{
++	struct insn in;
++	int p;
++
++	memcpy(to, w + x, site - x);
++	for (p = x; p < site; p += in.length) {
++		s64 d;
++
++		if (insn_decode(&in, w + p, site - p, INSN_MODE_64))
++			return false;
++		if (!insn_rip_relative(&in))
++			continue;
++		d = (s64)in.displacement.value + (s64)(pos - at);
++		if (d != (s32)d)
++			return false;
++		put32(to + p - x + insn_offset_displacement(&in), d);
++	}
++	return true;
++}
++
++/* Way 2. Breakpoints behind the end of a function: what fills the space between two functions of Go and LLD. Or -1. */
++static int um_way2(const u8 *w, int site, int len, u64 pos)
++{
++	struct insn in;
++	int p = site + 2, q;
++	bool dead = false;
++
++	while (p < site + 2 + 127 - 5 && p < len) {
++		for (q = p; dead && q < len && w[q] == 0xcc; q++)
++			;
++		/* below the next multiple of 16: the next function may begin with a breakpoint */
++		if (q - p >= 5 && ((pos - site + p) & 15) <= 11)
++			return p;
++		if (insn_decode(&in, w + p, len - p, INSN_MODE_64))
++			return -1;
++		dead = is_end(&in);
++		p += in.length;
++	}
++	return -1;
++}
++
++/*
++ * Can every process that has the site mapped get to a new stub in the text? Not one that has only a part of the text, and not
++ * one that has written to these pages, or may do so: it has its own copy of them, from before the stub.
++ */
++static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
++{
++	struct address_space *mapping = img->mapping;
++	struct vm_area_struct *vma;
++	bool all = true;
++
++	if (img->fixed)
++		return true;
++	if (!i_mmap_trylock_read(mapping))
++		return false;
++	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
++		u64 from = (u64)vma->vm_pgoff << PAGE_SHIFT, to = from + (vma->vm_end - vma->vm_start);
++
++		if (!(vma->vm_flags & VM_UMIMG))
++			continue;
++		if (at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))
++			all = false;
++		if ((vma->vm_flags & VM_EXEC) && site >= from && site < to && !(at >= from && at + n <= to))
++			all = false;
++		if (!all)
++			break;
++	}
++	i_mmap_unlock_read(mapping);
++	return all;
++}
++
++/*
++ * The bytes around ip as this process has them: u[site] is the first one of the syscall. Pages that are not there, or not
++ * now, make *before and *after smaller. False: not even the syscall.
++ */
++static bool um_own_bytes(u8 *u, int site, unsigned long ip, int *before, int *after)
++{
++	int down = min_t(int, *before, offset_in_page(ip)), up = min_t(int, *after, PAGE_SIZE - offset_in_page(ip));
++
++	if (copy_from_user_nofault(u + site - down, (void __user *)(ip - down), down + up))
++		return false;
++	if (up < *after && !copy_from_user_nofault(u + site + up, (void __user *)(ip + up), *after - up))
++		up = *after;
++	if (down < *before && !copy_from_user_nofault(u + site - *before, (void __user *)(ip - *before), *before - down))
++		down = *before;
++	*before = down;
++	*after = up;
++	return up >= 2;
++}
++
++/* A process that has other bytes there than the image: not looked at again for a second */
++static struct um_wait {
++	struct mm_struct *mm;
++	u64 pos;
++	unsigned long until;
++} um_waits[64];
++
++static int um_patch_image(struct um_image *img, struct file *file, u64 pos, unsigned long ip, struct vm_area_struct *vma, u32 nr)
++{
++	static const u8 nops[5][4] = { { }, { 0x90 }, { 0x66, 0x90 }, { 0x0f, 0x1f, 0x00 }, { 0x0f, 0x1f, 0x40, 0x00 } };
++	u8 stub[UM_RUN_MAX + 32], rest[UM_STUB_END], jmp[5] = { 0xe9 }, hop[2] = { 0xeb };
++	int before, after, len, way = 0, n, pad, i, site, x, xlen, run;
++	const char *why = "no way fits";
++	struct um_wait *later = &um_waits[((unsigned long)vma->vm_mm / sizeof(struct mm_struct) + pos) % ARRAY_SIZE(um_waits)];
++	u64 at, at2, gap;
++	u8 *w = NULL, *u;
++
++	if (um_failed(img, pos) || (img->wait && time_before(jiffies, img->wait)) ||
++	    (later->mm == vma->vm_mm && later->pos == pos && time_before(jiffies, later->until)))
++		return -1;
++again:
++	at = at2 = gap = 0;
++	n = 0;
++	if (!img->elf)
++		um_image_elf(img, file);
++	if (img->elf > 0 && !img->fixed && !img->caves && !um_image_caves(img, file))
++		return -1;
++	if (img->elf < 0 || pos < img->text_start || pos + 2 > img->text_end) {
++		why = img->elf < 0 ? "not an ELF file with one text segment" : "not in the text";
++		goto fail;
++	}
++	if (nr == __NR_rt_sigreturn) {
++		why = "unwinders read it";
++		goto fail;
++	}
++	before = min3((u64)WIN_BEFORE, pos - img->text_start, (u64)(ip - vma->vm_start));
++	after = min3((u64)WIN_AFTER, img->text_end - pos, (u64)(vma->vm_end - ip));
++	w = kmalloc(2 * (WIN_BEFORE + WIN_AFTER), GFP_KERNEL);
++	if (!w)
++		return -1;
++	u = w + WIN_BEFORE + WIN_AFTER;
++	/* That the site is an instruction is known of the bytes that have trapped, so the image must have the same ones */
++	if (!um_own_bytes(u, WIN_BEFORE, ip, &before, &after))
++		goto other;
++	u += WIN_BEFORE - before;
++	site = before;
++	len = before + after;
++	if (um_image_fill(img, file, (pos - before) >> UM_CHUNK_SHIFT) || um_image_fill(img, file, (pos - before + len - 1) >> UM_CHUNK_SHIFT) ||
++	    um_img_read(img, w, len, pos - before))
++		goto fail;
++	if (w[site] != 0x0f || w[site + 1] != 0x05) {	/* another process was first */
++		kfree(w);
++		return 0;
++	}
++	if (memcmp(u, w, len))
++		goto other;
++	x = um_way1(w, site, len, pos, before == pos - img->text_start, &xlen);
++	run = site - x;
++	if (x >= 0) {
++		u64 from = pos - run;
++
++		n = run + UM_STUB_END;
++		at = um_cave_get(img, n);
++		if (at) {
++			lea_jmp(stub + run, at + run, pos + 2);
++		} else if ((at2 = um_cave_get(img, UM_STUB_END)) && (at = um_cave_get(img, run + 5))) {
++			/* in two pieces: the copies and a jump, and the rest */
++			lea_jmp(rest, at2, pos + 2);
++			stub[run] = 0xe9;
++			put32(stub + run + 1, at2 - (at + run + 5));
++			n = run + 5;
++		}
++		if (!at) {
++			why = "no room left";
++			um_cave_put(img, at2, UM_STUB_END);
++		} else if (!um_all_see(img, pos, at, n) || (at2 && !um_all_see(img, pos, at2, UM_STUB_END))) {
++			goto wait;
++		} else if (um_copy_run(stub, w, x, site, from, at)) {
++			u8 b[16];
++
++			put32(jmp + 1, at - (from + 5));
++			memcpy(b, jmp, 5);
++			for (i = 5; i < xlen; i += pad) {
++				pad = min(xlen - i, 4);
++				memcpy(b + i, nops[pad], pad);
++			}
++			if (!(at2 && um_poke(img, at2, rest, UM_STUB_END, false)) && !um_poke(img, at, stub, n, false)) {
++				/* a copy made meanwhile has no stub, but then the VMA says so now */
++				smp_mb();
++				if (!um_all_see(img, pos, at, n) || (at2 && !um_all_see(img, pos, at2, UM_STUB_END)))
++					goto wait;
++				if (!um_poke(img, from, b, xlen, true))
++					way = 1;
++			}
++		}
++	}
++	if (!way) {
++		at2 = 0;
++		pad = offset_in_page(pos) == PAGE_SIZE - 1 ? 0 : um_way2(w, site, len, pos);
++		gap = !pad ? 0 : pad > 0 ? pos - site + pad : um_gap_near(img, pos + 2);
++		if (pad > 0)
++			um_cave_take(img, gap);
++		n = UM_STUB_END;
++		at = gap ? um_cave_get(img, n) : 0;
++		if (gap && !at) {
++			why = "no room left";
++			um_cave_put(img, gap, 5);
++		}
++		if (at) {
++			lea_jmp(stub, at, pos + 2);
++			put32(jmp + 1, at - (gap + 5));
++			hop[1] = gap - (pos + 2);
++			if (!um_all_see(img, pos, at, n) || !um_all_see(img, pos, gap, 5))
++				goto wait;
++			if (!um_poke(img, at, stub, n, false) && !um_poke(img, gap, jmp, 5, false)) {
++				smp_mb();
++				if (!um_all_see(img, pos, at, n) || !um_all_see(img, pos, gap, 5))
++					goto wait;
++				if (!um_poke(img, pos, hop, 2, true))
++					way = 2;
++			}
++		}
++	}
++	if (way) {
++		struct um_done *d = &um_done[(atomic_inc_return(&um_nr_done) - 1) % ARRAY_SIZE(um_done)];
++
++		strscpy(d->name, file->f_path.dentry->d_name.name, sizeof(d->name));
++		d->pos = pos;
++		d->at = at;
++		d->at2 = way == 2 ? gap : at2;
++		d->nr = nr;
++		d->way = way;
++		d->n = n;
++		um_nr_patched[way]++;
++		kfree(w);
++		return 0;
++	}
++	/* the kernel has no room now, and may have some when other programs have ended */
++	if (img->fixed && !strcmp(why, "no room left") && img->stubs.nr < UM_IMG_BLOCKS)
++		goto wait;
++fail:
++	kfree(w);
++	w = NULL;
++	if (!strcmp(why, "no room left") && um_find_breakpoints(img, pos)) {
++		why = "no way fits";
++		goto again;
++	}
++	um_note_left(file, pos, nr, why);
++	um_fail_add(img, pos);
++	return -1;
++other:
++	*later = (struct um_wait){ vma->vm_mm, pos, jiffies + HZ };
++	kfree(w);
++	return -1;
++wait:
++	/* no room, or some process has its own copy of the page for the stub: to ask all takes time. Not again for a second */
++	um_cave_put(img, at, n);
++	um_cave_put(img, at2, UM_STUB_END);
++	um_cave_put(img, gap, 5);
++	kfree(w);
++	img->wait = (jiffies + HZ) ?: 1;
++	return -1;
++}
++
++static bool um_patching = true;
++
++static bool um_read_code(void *to, unsigned long from, int n)
++{
++	if (um_is_stub(from)) {
++		memcpy(to, (void *)from, n);
++		return true;
++	}
++	return from < TASK_SIZE && !um_kernel_addr(from) && !copy_from_user(to, (void __user *)from, n);
++}
++
++/* b holds the 7 bytes of "jmp *um_entry_ptr", which no other code contains */
++static bool um_is_entry_jmp(const u8 *b)
++{
++	return b[0] == 0xff && b[1] == 0x24 && b[2] == 0x25 && get_unaligned((u32 *)(b + 3)) == (u32)(unsigned long)&um_entry_ptr;
++}
++
++/* No byte after a syscall changes: a task returns to where it came from, and none is in the middle of a site */
++void um_patch_return(unsigned long *gp)
++{
++}
++
++void um_patch_middle(unsigned long *gp)
++{
++}
++
++/* The bytes at an address of the program or of a stub; what is not there reads as zeros. False: not even the first one. */
++static bool um_peek_code(u8 *b, unsigned long at)
++{
++	int n = min_t(int, 15, PAGE_SIZE - offset_in_page(at));
++
++	memset(b, 0, 16);
++	if (!um_read_code(b, at, n))
++		return false;
++	if (n < 15 && !um_read_code(b + n, at + n, 15 - n))
++		memset(b + n, 0, 15 - n);
++	return true;
++}
++
++static bool um_is_lea(const u8 *b)
++{
++	return b[0] == 0x48 && b[1] == 0x8d && b[2] == 0x0d;
++}
++
++static unsigned long um_jump_to(const u8 *b, unsigned long at)
++{
++	return b[0] == 0xe9 ? at + 5 + get_unaligned((s32 *)(b + 1)) : at + 2 + (s8)b[1];
++}
++
++/*
++ * For a signal handler: it gets the address in the program, not one in a stub. The C library looks whether a cancellable
++ * system call was interrupted, and an unwinder looks for the function.
++ *
++ * A stub is: copies, lea ret(%rip), %rcx, and the jump into the kernel. The copies are as long as in the program, so the way
++ * to the lea is the way to the syscall. A jump can lie before the lea. No copy is a lea into %rcx, so a
++ * jump that leads straight to one is a jump of a stub; a jump of the program, to a site or to anywhere, leads to something
++ * else, and its address stays.
++ */
++void um_patch_hide(unsigned long *gp)
++{
++	unsigned long at = gp[HOST_IP], far = 0, ret;
++	struct insn in;
++	u8 b[16];
++
++	for (;;) {
++		if (!um_peek_code(b, at))
++			return;
++		if (um_is_lea(b))
++			break;
++		if (um_is_entry_jmp(b)) {	/* between the lea and the kernel */
++			if (!far)
++				gp[HOST_IP] = gp[HOST_CX] - 2;
++			return;
++		}
++		if (b[0] == 0xe9) {
++			at = um_jump_to(b, at);
++			if (!um_peek_code(b, at) || !um_is_lea(b))
++				return;
++			break;
++		}
++		if (insn_decode(&in, b, 15, INSN_MODE_64) || !um_movable(&in))
++			return;
++		at += in.length;
++		far += in.length;
++		if (far > UM_RUN_MAX)
++			return;
++	}
++	ret = at + 7 + get_unaligned((s32 *)(b + 3));
++	if (um_is_entry_jmp(b + 7))
++		gp[HOST_IP] = ret - 2 - far;
++}
++
++/* Where the program is, as it would be without stubs */
++unsigned long um_user_ip(struct task_struct *tsk)
++{
++	unsigned long gp[MAX_REG_NR];
++
++	gp[HOST_IP] = tsk->thread.regs.regs.gp[HOST_IP];
++	gp[HOST_CX] = tsk->thread.regs.regs.gp[HOST_CX];
++	if (tsk == current && current->mm && !pagefault_disabled() && !in_interrupt())
++		um_patch_hide(gp);
++	return gp[HOST_IP];
++}
++
++unsigned long um_user_sp(struct task_struct *tsk)
++{
++	return tsk->thread.regs.regs.gp[HOST_SP];
++}
++
++/*
++ * A site is looked at when it has trapped this often within a second. Most sites of a program run once or twice, when it
++ * starts and when it ends: they would cost more than their traps, and take the room for stubs from those that count. What
++ * stays below that costs its traps, some 20 us in a second. Sites that share a counter are looked at sooner, never later.
++ */
++#define UM_PATCH_AFTER	16
++
++static bool um_often(u64 site)
++{
++	static struct {
++		u32 since, n;
++	} seen[4096];
++	u32 i = (site * 0x9e3779b97f4a7c15ULL) >> 52, now = jiffies;
++
++	if (now - READ_ONCE(seen[i].since) >= HZ) {
++		WRITE_ONCE(seen[i].since, now);
++		WRITE_ONCE(seen[i].n, 0);
++	}
++	return ++seen[i].n >= UM_PATCH_AFTER;
++}
++
++/* The syscall instruction at ip has trapped. Runs as the task, with interrupts on. */
++void um_patch_syscall(unsigned long ip)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	struct um_image *img;
++	u64 pos;
++
++	if (!um_patching || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
++		return;
++	vma = vma_lookup(mm, ip);
++	if (vma && (vma->vm_flags & (VM_UMIMG | VM_EXEC | VM_WRITE)) == (VM_UMIMG | VM_EXEC)) {
++		img = um_image_of(vma);
++		pos = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (ip - vma->vm_start);
++		if (img && !um_failed(img, pos) && um_often(img->base + pos)) {
++			mutex_lock(&img->lock);
++			if (!img->fixed || ip == pos + img->bias)
++				um_patch_image(img, vma->vm_file, pos, ip, vma, current->thread.regs.regs.gp[HOST_ORIG_AX]);
++			mutex_unlock(&img->lock);
++		}
++	}
++	mmap_read_unlock(mm);
++}
++
++void um_patch_stats(struct seq_file *m)
++{
++	int i;
++
++	seq_printf(m, "syscall sites: before %lu pad %lu, left to trap %lu\n", um_nr_patched[1], um_nr_patched[2],
++		   um_nr_unpatched);
++	for (i = 0; i < ARRAY_SIZE(um_left) && i < um_nr_unpatched; i++)
++		seq_printf(m, "left: %s+%#x call %u: %s\n", um_left[i].name, um_left[i].pos, um_left[i].nr, um_left[i].why);
++}
++
++static int __init um_patch_setup(char *line, int *add)
++{
++	*add = 0;
++	um_patching = line[0] != '0';
++	return 0;
++}
++__uml_setup("uml_patch=", um_patch_setup,
++"uml_patch=<0|1>\n"
++"    Rewrite the system call instructions of guest programs into jumps (default 1).\n\n"
++);
