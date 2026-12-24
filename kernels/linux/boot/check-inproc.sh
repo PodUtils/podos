@@ -171,7 +171,7 @@ if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
 fi
 echo "boot check $target: short: $(grep -a 'takes:' "$log" | sed 's/.*takes: //' | paste -sd';' | sed 's/;/; /g')"
 # refused (T-158): on a host that refuses what this kernel needs, it says so in
-# one line and ends with 1. Once it hung, or ended with a signal.
+# one line and ends with 14 or 15 (kernels/HOSTS.md). Once it hung, or ended with a signal.
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/refuse" "$here/refuse.c" && chmod 755 "$dir/refuse"
 # With no memfd the kernel takes a tmpfs, for example /dev/shm, and runs. So for memfd
 # uml_tmpdir= names a directory that cannot hold the file of 1 EiB for the programs.
@@ -186,9 +186,9 @@ for what in "${whats[@]}"; do
 	[ "$what" != memfd:1 ] || more=("uml_tmpdir=$dir/run")
 	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/run" timeout -k 5 20 "$dir/refuse" "$what" "$dir/linux" mem=512M ncpus=2 \
 		initrd="$dir/short.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=refused panic=-1 "${more[@]}" </dev/null >"$log" 2>&1 || rc=$?
-	[ "$rc" = 1 ] && grep -aq '^um: .*\(refuses\|gives no file\)' "$log" || { tail -n 5 "$log" | cut -c1-200 >&2; fail "refused $what: exit $rc"; }
+	{ [ "$rc" = 14 ] || [ "$rc" = 15 ]; } && [ "$(grep -ac '^um: host: ' "$log")" = 1 ] || { tail -n 5 "$log" | cut -c1-200 >&2; fail "refused $what: exit $rc"; }
 done
-echo "boot check $target: refused: ${whats[*]%%:*}: one line, exit 1 for each"
+echo "boot check $target: refused: ${whats[*]%%:*}: one line, exit 14 or 15 for each"
 # panicked (T-103): the first process ends with 11, and no other one stays.
 printf '%s\n' "panic" >"$dir/root/checks"
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/panic.cpio.gz"

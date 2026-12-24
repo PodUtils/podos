@@ -1,0 +1,1057 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: test what the host refuses before the start, and keep its limits
+
+UML runs in containers, notebooks and sandboxes that refuse things. It
+found that out late, and each time in another way (kernels/linux/boot/
+hostrows.txt): a panic of init and then a process that did not end when
+seccomp() was refused, SIGSEGV with no line when no memory may be written
+and executed, exit code 1 with no line on a root that is read-only, a panic
+at a limit of processes.
+
+os_host_check() (hostcheck.c) now tries each thing that the chosen mode
+needs. The first one that is refused ends the start with one line and a
+fixed exit code, 14 (refused) or 15 (too little of it):
+
+  um: host: NEED: what is refused; what to do
+
+"--check-host" prints the limits of the host and the result of each test for
+each mode of UML. A program that starts UML needs no tests of its own.
+
+The defaults follow the host:
+- with no ncpus= the guest gets the CPUs of the affinity mask, but not more
+  than the CPU quota of the cgroup, rounded up. Before it got one. In ptrace
+  mode it has one CPU.
+- kernel.threads-max of the guest is below the limit of processes
+  (RLIMIT_NPROC, pids.max). A guest at the limit gets EAGAIN from its own
+  kernel. The value can be changed as always.
+- where the memory cannot go to a memfd (patch 0065) and the directory has no
+  room for it, the start ends. Before the guest died later, by SIGBUS.
+- a host with no close_range() runs ptrace mode as before, but its stubs
+  inherit no file.
+
+Reproducer: kernels/linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG.
+---
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -199,6 +199,15 @@
+ 
+ /* start_up.c */
+ extern void os_early_checks(void);
++extern int os_seccomp_wanted(void);
++
++/* hostcheck.c */
++extern unsigned int um_host_tasks;
++extern void os_host_check(int ncpus_given);
++extern int os_host_cpus(void);
++extern void __attribute__((noreturn)) os_refuse(int code, const char *need, const char *fmt, ...)
++	__attribute__((format(printf, 3, 4)));
++
+ extern void os_check_bugs(void);
+ extern void check_host_supports_tls(int *supports_tls, int *tls_min);
+ extern void get_host_cpu_features(
+diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
+--- a/arch/um/kernel/um_arch.c
++++ b/arch/um/kernel/um_arch.c
+@@ -351,6 +351,18 @@
+ 	new_thread_handler();
+ }
+ 
++/*
++ * No more threads than the host has processes for (os-Linux/hostcheck.c). The threads of the kernel need none,
++ * and they are here now. sysctl.kernel.threads-max= of the command line comes later, and wins.
++ */
++static int __init um_limit_threads(void)
++{
++	if (um_host_tasks)
++		limit_max_threads(um_host_tasks);
++	return 0;
++}
++late_initcall_sync(um_limit_threads);
++
+ /* Set during early boot */
+ unsigned long stub_start;
+ unsigned long task_size;
+@@ -482,12 +494,13 @@
+ 	unsigned long host_task_size;
+ 	unsigned long stack;
+ 	unsigned int i;
+-	int add;
++	int add, ncpus_given = 0;
+ 
+ 	for (i = 1; i < argc; i++) {
+ 		if ((i == 1) && (argv[i][0] == ' '))
+ 			continue;
+ 		add = 1;
++		ncpus_given |= !strncmp(argv[i], "ncpus=", 6);
+ 		uml_checksetup(argv[i], &add);
+ 		if (add)
+ 			add_arg(argv[i]);
+@@ -515,6 +528,7 @@
+ 	task_size = task_size & PGDIR_MASK;
+ 
+ 	/* OS sanity checks that need to happen before the kernel runs */
++	os_host_check(ncpus_given);
+ 	os_early_checks();
+ 
+ 	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
+diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
+--- a/arch/um/os-Linux/Makefile
++++ b/arch/um/os-Linux/Makefile
+@@ -6,7 +6,7 @@
+ # Don't instrument UML-specific code
+ KCOV_INSTRUMENT                := n
+ 
+-obj-y = elf_aux.o execvp.o file.o helper.o irq.o main.o mem.o process.o \
++obj-y = elf_aux.o execvp.o file.o helper.o hostcheck.o irq.o main.o mem.o process.o \
+ 	registers.o sigio.o signal.o start_up.o time.o tty.o \
+ 	umid.o user_syms.o util.o skas/
+ 
+@@ -16,7 +16,7 @@
+ 
+ obj-$(CONFIG_SMP) += smp.o
+ 
+-USER_OBJS := $(user-objs-y) elf_aux.o execvp.o file.o helper.o irq.o \
++USER_OBJS := $(user-objs-y) elf_aux.o execvp.o file.o helper.o hostcheck.o irq.o \
+ 	main.o mem.o process.o registers.o sigio.o signal.o start_up.o time.o \
+ 	tty.o umid.o util.o smp.o
+ 
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -0,0 +1,693 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * What this kernel needs of the host, tested before it starts.
++ *
++ * A container, a notebook or a sandbox refuses things, each host others. Without
++ * a test the kernel found out much later: it ended with a panic of the guest, by
++ * a signal, with no line at all, or it did not end. So os_host_check() tries each
++ * thing that the chosen mode needs. The first one that is refused ends the start
++ * with one line on stderr and a fixed exit code (exit_codes.h):
++ *
++ *	um: host: NEED: what is refused; what to do
++ *
++ * "--check-host" tries all of them for each mode of UML and prints the results,
++ * so that a program which starts UML does not need tests of its own.
++ *
++ * The limits of the host are here too: how many CPUs and how many processes this
++ * kernel may use.
++ */
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <sched.h>
++#include <signal.h>
++#include <stdarg.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/auxv.h>
++#include <sys/mman.h>
++#include <sys/prctl.h>
++#include <sys/ptrace.h>
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <sys/wait.h>
++#include <linux/filter.h>
++#include <linux/seccomp.h>
++#include <exit_codes.h>
++#include <init.h>
++#include <os.h>
++#include <smp.h>
++#include "internal.h"
++
++#ifndef PR_SET_SYSCALL_USER_DISPATCH
++#define PR_SET_SYSCALL_USER_DISPATCH	59
++#define PR_SYS_DISPATCH_OFF		0
++#define PR_SYS_DISPATCH_ON		1
++#endif
++#ifndef PTRACE_SYSEMU
++#define PTRACE_SYSEMU			31
++#endif
++#ifndef MFD_EXEC
++#define MFD_EXEC			0x0010U
++#endif
++
++/* ---- the limits of the host ---- */
++
++/* The first line of a small file; its length, or -1 */
++static int __init read_line(const char *path, char *buf, int size)
++{
++	int fd = open(path, O_RDONLY | O_CLOEXEC), n;
++
++	if (fd < 0)
++		return -1;
++	n = read(fd, buf, size - 1);
++	close(fd);
++	if (n < 0)
++		return -1;
++	buf[n] = 0;
++	buf[strcspn(buf, "\n")] = 0;
++	return strlen(buf);
++}
++
++/* The number in DIR/FILE; -1: no such file, or no number ("max") */
++static long long __init read_number(const char *dir, const char *file)
++{
++	static char path[PATH_MAX + 64] __initdata;
++	char buf[64], *end;
++	long long v;
++
++	snprintf(path, sizeof(path), "%s/%s", dir, file);
++	if (read_line(path, buf, sizeof(buf)) <= 0)
++		return -1;
++	v = strtoll(buf, &end, 10);
++	return end == buf || v < 0 ? -1 : v;
++}
++
++/* LIST, "a,b", has WORD */
++static int __init in_list(const char *list, const char *word)
++{
++	size_t n = strlen(word);
++
++	for (; list; list = strchr(list, ','), list = list ? list + 1 : NULL)
++		if (!strncmp(list, word, n) && (!list[n] || list[n] == ','))
++			return 1;
++	return 0;
++}
++
++/*
++ * Call fn for the cgroup of this process and for each parent, as far as the
++ * container shows them: cgroup v2, and v1 with the controller CTL. The path of
++ * /proc/self/cgroup can be one of the host that is not there. The root of the mount is
++ * the cgroup of the container then, and it is always one of the calls.
++ */
++static void __init for_each_cgroup(const char *ctl, void (*fn)(const char *dir))
++{
++	static char line[PATH_MAX] __initdata, dir[PATH_MAX + 64] __initdata;
++	char *list, *path;
++	FILE *f = fopen("/proc/self/cgroup", "re");
++	int root;
++
++	while (f && fgets(line, sizeof(line), f)) {
++		line[strcspn(line, "\n")] = 0;
++		list = strchr(line, ':');
++		path = list ? strchr(list + 1, ':') : NULL;
++		if (!path)
++			continue;
++		*path++ = 0;
++		if (!*++list)
++			root = snprintf(dir, sizeof(dir), "/sys/fs/cgroup");
++		else if (in_list(list, ctl))
++			root = snprintf(dir, sizeof(dir), "/sys/fs/cgroup/%s", ctl);
++		else
++			continue;
++		snprintf(dir + root, sizeof(dir) - root, "%s", strcmp(path, "/") ? path : "");
++		for (;;) {
++			fn(dir);
++			if (strlen(dir) <= root)
++				break;
++			*strrchr(dir, '/') = 0;
++		}
++	}
++	if (f)
++		fclose(f);
++}
++
++static int host_affinity __initdata;	/* CPUs of the affinity mask */
++static long quota_centi __initdata;	/* the CPU quota in 1/100 of a CPU, 0: none */
++static int host_cpus = 1;
++static long long tasks_max __initdata = -1, tasks_left __initdata = -1;	/* -1: no limit is known */
++static const char *tasks_by __initdata = "";
++static long long memory_left __initdata = -1;
++
++static void __init cgroup_cpu(const char *dir)
++{
++	static char path[PATH_MAX + 80] __initdata;
++	char buf[64], *end;
++	long long quota = -1, period = 0;
++
++	snprintf(path, sizeof(path), "%s/cpu.max", dir);
++	if (read_line(path, buf, sizeof(buf)) > 0) {
++		if (buf[0] != 'm') {
++			quota = strtoll(buf, &end, 10);
++			period = strtoll(end, NULL, 10);
++		}
++	} else {
++		quota = read_number(dir, "cpu.cfs_quota_us");
++		period = read_number(dir, "cpu.cfs_period_us");
++	}
++	if (quota > 0 && period > 0 && (!quota_centi || quota * 100 / period < quota_centi))
++		quota_centi = quota * 100 / period > 0 ? quota * 100 / period : 1;
++}
++
++static void __init cgroup_pids(const char *dir)
++{
++	long long max = read_number(dir, "pids.max"), now = read_number(dir, "pids.current");
++
++	if (max < 0 || now < 0 || (tasks_left >= 0 && max - now >= tasks_left))
++		return;
++	tasks_max = max;
++	tasks_left = max > now ? max - now : 0;
++	tasks_by = "pids.max of the cgroup";
++}
++
++static void __init cgroup_memory(const char *dir)
++{
++	long long max = read_number(dir, "memory.max"), now = read_number(dir, "memory.current");
++
++	if (max < 0) {
++		max = read_number(dir, "memory.limit_in_bytes");
++		now = read_number(dir, "memory.usage_in_bytes");
++	}
++	if (max < 0 || now < 0 || (memory_left >= 0 && max - now >= memory_left))
++		return;
++	memory_left = max > now ? max - now : 0;
++}
++
++/* The threads of this user that /proc shows */
++static long long __init user_tasks(void)
++{
++	char path[300], line[256];
++	unsigned int uid = getuid(), u;
++	long long n = 0;
++	struct dirent *e;
++	DIR *d = opendir("/proc");
++	FILE *f;
++	int t, mine;
++
++	while (d && (e = readdir(d))) {
++		if (e->d_name[0] < '1' || e->d_name[0] > '9')
++			continue;
++		snprintf(path, sizeof(path), "/proc/%s/status", e->d_name);
++		f = fopen(path, "re");
++		mine = 0;
++		while (f && fgets(line, sizeof(line), f)) {
++			if (sscanf(line, "Uid: %u", &u) == 1)
++				mine = u == uid;
++			else if (sscanf(line, "Threads: %d", &t) == 1)
++				break;
++			t = 1;
++		}
++		if (mine)
++			n += t;
++		if (f)
++			fclose(f);
++	}
++	if (d)
++		closedir(d);
++	return n;
++}
++
++static void __init read_limits(void)
++{
++	unsigned long mask[128] = { 0 };
++	struct rlimit lim;
++	char line[128];
++	long n, i;
++	FILE *f;
++
++	/* raw: this name is also a function of the kernel */
++	n = syscall(__NR_sched_getaffinity, 0, sizeof(mask), mask);
++	for (i = 0; i < (long)(n / sizeof(long)); i++)
++		host_affinity += __builtin_popcountl(mask[i]);
++	if (host_affinity < 1)
++		host_affinity = 1;
++	for_each_cgroup("cpu", cgroup_cpu);
++	/* a part of a CPU counts as one: 1.5 CPUs do more work on two CPUs than on one */
++	host_cpus = host_affinity;
++	if (quota_centi && (quota_centi + 99) / 100 < host_cpus)
++		host_cpus = (quota_centi + 99) / 100;
++
++	for_each_cgroup("pids", cgroup_pids);
++	/* The host does not hold this limit against root. */
++	if (getuid() && !getrlimit(RLIMIT_NPROC, &lim) && lim.rlim_cur != RLIM_INFINITY &&
++	    (tasks_left < 0 || lim.rlim_cur < tasks_left + 32768)) {
++		long long left = (long long)lim.rlim_cur - user_tasks();
++
++		if (tasks_left < 0 || left < tasks_left) {
++			tasks_max = lim.rlim_cur;
++			tasks_left = left > 0 ? left : 0;
++			tasks_by = "RLIMIT_NPROC";
++		}
++	}
++
++	for_each_cgroup("memory", cgroup_memory);
++	f = fopen("/proc/meminfo", "re");
++	while (f && fgets(line, sizeof(line), f)) {
++		if (strncmp(line, "MemAvailable:", 13))
++			continue;
++		n = strtol(line + 13, NULL, 10);
++		if (memory_left < 0 || n * 1024 < memory_left)
++			memory_left = n * 1024LL;
++		break;
++	}
++	if (f)
++		fclose(f);
++}
++
++/* The CPUs that this process may use: its affinity mask and the CPU quota of its cgroups */
++int os_host_cpus(void)
++{
++	return host_cpus;
++}
++
++/* ---- the needs ---- */
++
++#define MODE_INPROC	1
++#define MODE_SECCOMP	2
++#define MODE_PTRACE	4
++#define MODE_ALL	7
++
++/*
++ * The one-CPU kernel is the one for programs that nobody trusts: its stubs have a filter in ptrace mode
++ * too, and keep no file open (stub_exe.c). A kernel with more CPUs does without in ptrace mode.
++ */
++#ifdef CONFIG_SMP
++#define MODE_STUB_FILTER	MODE_SECCOMP
++#else
++#define MODE_STUB_FILTER	(MODE_SECCOMP | MODE_PTRACE)
++#endif
++
++/* What the last test found: the reason of a refusal */
++static char why[512] __initdata;
++
++static int __init refused(const char *fmt, ...)
++{
++	va_list ap;
++
++	va_start(ap, fmt);
++	vsnprintf(why, sizeof(why), fmt, ap);
++	va_end(ap);
++	return UML_EXIT_REFUSED;
++}
++
++static int __init need_wx(void)
++{
++	static const unsigned char ret = 0xc3;
++	void *p = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC,
++		       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++
++	if (p == MAP_FAILED)
++		return refused("mmap() of memory that is writable and executable: %s; allow it (SELinux: execmem, systemd: MemoryDenyWriteExecute=no)",
++			       strerror(errno));
++	memcpy(p, &ret, 1);
++	((void (*)(void))p)();
++	munmap(p, UM_KERN_PAGE_SIZE);
++	return 0;
++}
++
++static int __init need_memory_file(void)
++{
++	return os_check_mem_file(why, sizeof(why));
++}
++
++/* In a child: a filter that gives an error of its own for getppid() */
++static int __init need_seccomp(void)
++{
++	struct sock_filter filter[] = {
++		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EXDEV),
++		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++	};
++	struct sock_fprog prog = { .len = 4, .filter = filter };
++	int pid, n, status;
++
++	pid = fork();
++	if (!pid) {
++		prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
++		if (syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog))
++			_exit(errno ? errno : 255);
++		_exit(syscall(__NR_getppid) == -1 && errno == EXDEV ? 0 : 254);
++	}
++	if (pid < 0)
++		return refused("fork(): %s", strerror(errno));
++	CATCH_EINTR(n = waitpid(pid, &status, 0));
++	if (n == pid && WIFEXITED(status) && !WEXITSTATUS(status))
++		return 0;
++	return refused("one more seccomp filter: %s; allow seccomp(), or take ptrace mode (seccomp=off)",
++		       n == pid && WIFEXITED(status) && WEXITSTATUS(status) < 254 ? strerror(WEXITSTATUS(status)) : "it has no effect");
++}
++
++static int __init need_dispatch(void)
++{
++	/* on for no system call at all, and off again */
++	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, 1UL, ~0UL - 1, NULL))
++		return refused("prctl(PR_SET_SYSCALL_USER_DISPATCH): %s; it needs Linux 5.11 and a sandbox that allows it, or take uml-smp or uml",
++			       strerror(errno));
++	prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0UL, 0UL, NULL);
++	return 0;
++}
++
++static int __init need_ptrace(void)
++{
++	int pid, n, status, err;
++
++	pid = fork();
++	if (!pid) {
++		if (ptrace(PTRACE_TRACEME, 0, 0, 0))
++			_exit(errno ? errno : 255);
++		kill(getpid(), SIGSTOP);
++		syscall(__NR_getppid);
++		_exit(0);
++	}
++	if (pid < 0)
++		return refused("fork(): %s", strerror(errno));
++	CATCH_EINTR(n = waitpid(pid, &status, WUNTRACED));
++	if (n == pid && WIFEXITED(status))
++		return refused("ptrace() of a child: %s; allow it (kernel.yama.ptrace_scope of 0 or 1), or take uml-inproc or uml-smp with seccomp=on",
++			       strerror(WEXITSTATUS(status)));
++	err = 0;
++	if (ptrace(PTRACE_SYSEMU, pid, 0, 0))
++		err = errno;
++	else
++		CATCH_EINTR(n = waitpid(pid, &status, WUNTRACED));
++	kill(pid, SIGKILL);
++	CATCH_EINTR(waitpid(pid, &n, 0));
++	if (err || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)
++		return refused("ptrace(PTRACE_SYSEMU): %s; take uml-inproc or uml-smp with seccomp=on", err ? strerror(err) : "it has no effect");
++	return 0;
++}
++
++/* An empty program: ENOEXEC (or ETXTBSY, for an open file) says that the host was ready to run what is in it */
++static int __init runs(int fd)
++{
++	char *const none[] = { NULL };
++	int err;
++
++	if (fd < 0)
++		return 0;
++	syscall(__NR_execveat, fd, "", none, none, AT_EMPTY_PATH);
++	err = errno;
++	close(fd);
++	errno = err;
++	return err == ENOEXEC || err == ETXTBSY;
++}
++
++static int __init need_execveat(void)
++{
++	int fd = memfd_create("uml-userspace", MFD_EXEC | MFD_CLOEXEC);
++
++	if (fd < 0 && errno == EINVAL)	/* an older host, and gVisor */
++		fd = memfd_create("uml-userspace", MFD_CLOEXEC);
++	if (runs(fd) || runs(os_exec_tempfile()))
++		return 0;
++	return refused("execveat() of a memfd or of a file in the temporary directory: %s; allow execveat(), and memfd_create() or a TMPDIR without noexec",
++		       strerror(errno));
++}
++
++/* UML_INPROC keeps the program files in one file with room for all of them (um_image_init()) */
++static int __init need_image_file(void)
++{
++	int fd = memfd_create("um-image", MFD_CLOEXEC), err = errno;
++
++	if (fd < 0)
++		fd = os_exec_tempfile();
++	if (fd >= 0 && !ftruncate(fd, 1LL << 60)) {
++		close(fd);
++		return 0;
++	}
++	if (fd >= 0)
++		close(fd);
++	return refused("memfd_create(): %s, and TMPDIR is on no tmpfs; allow memfd_create(), or give TMPDIR a tmpfs without noexec",
++		       strerror(err));
++}
++
++/* UML_INPROC finds with it that a process of the guest has ended */
++static int __init need_waitid(void)
++{
++	siginfo_t si;
++
++	if (!waitid(P_ALL, 0, &si, WEXITED | WNOHANG) || errno == ECHILD)
++		return 0;
++	return refused("waitid(): %s; allow it, or take uml-smp or uml", strerror(errno));
++}
++
++static int __init need_close_range(void)
++{
++	if (syscall(__NR_close_range, ~0U - 1, ~0U, 0))
++		return refused("close_range(): %s; it needs Linux 5.9 and a sandbox that allows it", strerror(errno));
++	return 0;
++}
++
++static int __init need_cpu(void)
++{
++#ifdef __x86_64__
++	unsigned int a = 1, b, c = 0, d;
++
++	asm volatile("cpuid" : "+a" (a), "=b" (b), "+c" (c), "=d" (d));
++	if (!(c & (1u << 27)))			/* OSXSAVE */
++		return refused("XSAVE: the CPU has none, or the host does not turn it on; take uml-smp or uml");
++	if (!(getauxval(AT_HWCAP2) & 2))	/* HWCAP2_FSGSBASE */
++		return refused("the FSGSBASE instructions: a CPU without them, a host before Linux 5.9, or nofsgsbase; take uml-smp or uml");
++#endif
++	return 0;
++}
++
++/*
++ * The fewest processes that a guest can do anything with, beside its CPUs. The limit
++ * can be one that nothing shows, so this makes as many processes for a moment.
++ */
++#define FEW_TASKS	48
++
++static int __init need_tasks(void)
++{
++	int pids[FEW_TASKS], n, i, err = 0;
++
++	if (tasks_left >= 0 && tasks_left < FEW_TASKS) {
++		refused("%lld more processes (%s: %lld), and a guest needs %d at least; raise the limit", tasks_left, tasks_by,
++			tasks_max, FEW_TASKS);
++		return UML_EXIT_SHORT;
++	}
++	for (n = 0; n < FEW_TASKS; n++) {
++		pids[n] = fork();
++		if (!pids[n]) {
++			prctl(PR_SET_PDEATHSIG, SIGKILL);
++			for (;;)
++				pause();
++		}
++		if (pids[n] < 0) {
++			err = errno;
++			break;
++		}
++	}
++	for (i = 0; i < n; i++)
++		kill(pids[i], SIGKILL);
++	for (i = 0; i < n; i++)
++		CATCH_EINTR(waitpid(pids[i], NULL, 0));
++	if (!err)
++		return 0;
++	refused("fork() after %d processes: %s, and a guest needs %d at least; raise the limit of processes", n, strerror(err), FEW_TASKS);
++	return UML_EXIT_SHORT;
++}
++
++static const struct {
++	const char *name;
++	int modes;
++	int (*test)(void);
++} needs[] = {
++	{ "processes", MODE_ALL, need_tasks },
++	{ "cpu", MODE_INPROC, need_cpu },
++	{ "wx-memory", MODE_ALL, need_wx },
++	{ "memory-file", MODE_ALL, need_memory_file },
++	{ "memfd", MODE_INPROC, need_image_file },
++	{ "syscall-user-dispatch", MODE_INPROC, need_dispatch },
++	{ "waitid", MODE_INPROC, need_waitid },
++	{ "seccomp-filter", MODE_STUB_FILTER, need_seccomp },
++	{ "ptrace", MODE_PTRACE, need_ptrace },
++	{ "execveat", MODE_SECCOMP | MODE_PTRACE, need_execveat },
++	{ "close-range", MODE_STUB_FILTER, need_close_range },
++};
++#define NEEDS ((int)(sizeof(needs) / sizeof(needs[0])))
++
++/* The end of the start: one line, and the exit code */
++void os_refuse(int code, const char *need, const char *fmt, ...)
++{
++	char line[768];
++	va_list ap;
++	int n;
++
++	n = snprintf(line, sizeof(line), "um: host: %s: ", need);
++	va_start(ap, fmt);
++	n += vsnprintf(line + n, sizeof(line) - n, fmt, ap);
++	va_end(ap);
++	if (n > (int)sizeof(line) - 2)
++		n = sizeof(line) - 2;
++	line[n++] = '\n';
++	fflush(stdout);
++	if (write(2, line, n) != n)
++		_exit(code);
++	_exit(code);
++}
++
++static int check_only __initdata;
++
++static int __init check_host_setup(char *line, int *add)
++{
++	*add = 0;
++	check_only = 1;
++	return 0;
++}
++
++__uml_setup("--check-host", check_host_setup,
++"--check-host\n"
++"    Tests what each mode of UML needs of this host, and starts no guest. The\n"
++"    lines \"host NAME VALUE\" are the limits, \"need NAME ok\" or \"need NAME\n"
++"    refused: WHY\" the tests, and \"mode NAME ok\" or \"mode NAME refused: NEED\n"
++"    ...\" the result for inproc (uml-inproc), seccomp (uml-smp seccomp=on) and\n"
++"    ptrace (uml). The exit code is 0 when this kernel runs in one of its modes,\n"
++"    14 when the host refuses what it needs, and 15 when it has too little of it.\n\n"
++);
++
++static void __init print_limits(void)
++{
++	printf("host cpus %d (affinity %d, quota ", host_cpus, host_affinity);
++	if (quota_centi)
++		printf("%ld.%02ld)\n", quota_centi / 100, quota_centi % 100);
++	else
++		printf("none)\n");
++	if (tasks_left >= 0)
++		printf("host processes %lld (%s: %lld)\n", tasks_left, tasks_by, tasks_max);
++	else
++		printf("host processes no limit is known\n");
++	if (memory_left >= 0)
++		printf("host memory %lld MiB\n", memory_left >> 20);
++	printf("host mappings %lld (vm.max_map_count)\n", read_number("/proc/sys/vm", "max_map_count"));
++}
++
++static void __init __attribute__((noreturn)) check_host(void)
++{
++	static const struct {
++		const char *name;
++		int mode;
++	} modes[] = { { "inproc", MODE_INPROC }, { "seccomp", MODE_SECCOMP }, { "ptrace", MODE_PTRACE } };
++#ifdef CONFIG_UML_INPROC
++	const int own = MODE_INPROC;
++#elif defined(CONFIG_SMP)
++	const int own = MODE_SECCOMP | MODE_PTRACE;
++#else
++	const int own = MODE_PTRACE;
++#endif
++	int code[NEEDS], i, m, end = -1, worst;
++
++	/* what the tests say on the way is not for the reader of the results */
++	i = open("/dev/null", O_WRONLY | O_CLOEXEC);
++	if (i >= 0)
++		dup2(i, 2);
++	print_limits();
++	for (i = 0; i < NEEDS; i++) {
++		code[i] = needs[i].test();
++		if (code[i])
++			printf("need %s refused: %s\n", needs[i].name, why);
++		else
++			printf("need %s ok\n", needs[i].name);
++		fflush(stdout);		/* before the next fork() */
++	}
++	for (m = 0; m < 3; m++) {
++		worst = 0;
++		for (i = 0; i < NEEDS; i++) {
++			if (!code[i] || !(needs[i].modes & modes[m].mode))
++				continue;
++			if (!worst)
++				printf("mode %s refused:", modes[m].name);
++			printf(" %s", needs[i].name);
++			if (code[i] > worst)
++				worst = code[i];
++		}
++		if (!worst)
++			printf("mode %s ok", modes[m].name);
++		printf("\n");
++		if ((modes[m].mode & own) && (end < 0 || worst < end))
++			end = worst;
++	}
++	fflush(stdout);
++	_exit(end);
++}
++
++/*
++ * The threads that the guest may have beside those of its kernel (kernel.threads-max), when the host has a limit
++ * of processes: at that limit the guest gets EAGAIN from its own kernel, which each program knows, and the host
++ * never refuses one.
++ *
++ * Each process of the guest has one process of the host. The threads of a program count too, and need none, so
++ * this is less than the host allows: who needs more threads in few programs sets kernel.threads-max.
++ * UML_INPROC: a process has as many threads of the host as CPUs work in it at the same time, and one more when
++ * another CPU changes its memory.
++ */
++#define OWN_TASKS	16	/* the stubs of the pool, the thread for the disks, helpers */
++
++unsigned int um_host_tasks;	/* 0: no limit is known */
++
++static unsigned int __init guest_tasks(long long left)
++{
++	left -= OWN_TASKS + 2 * uml_ncpus;
++#ifdef CONFIG_UML_INPROC
++	if (uml_ncpus > 1)
++		left = left * 2 / 3;
++#endif
++	if (left < 16)
++		left = 16;
++	return left < 0x3fffffff ? left : 0;
++}
++
++/*
++ * The start of the kernel on this host. seccomp: 0 off, 1 when it works, 2 on. ncpus_given: the command line
++ * has an ncpus=. Without it the guest gets the CPUs that this process may use, and not more
++ * than the kernel has.
++ */
++void __init os_host_check(int ncpus_given)
++{
++	int seccomp = 0, mode, i, code;
++
++	read_limits();
++	if (check_only)
++		check_host();
++#ifdef CONFIG_UML_INPROC
++	mode = MODE_INPROC;
++#else
++	seccomp = os_seccomp_wanted();
++	mode = seccomp ? MODE_SECCOMP : MODE_PTRACE;
++#endif
++	for (i = 0; i < NEEDS; i++) {
++		if (!(needs[i].modes & mode))
++			continue;
++		code = needs[i].test();
++		if (!code)
++			continue;
++		if (seccomp == 1 && mode == MODE_SECCOMP && !(needs[i].modes & MODE_PTRACE)) {
++			mode = MODE_PTRACE;	/* seccomp=auto: from the first need again */
++			i = -1;
++			continue;
++		}
++		os_refuse(code, needs[i].name, "%s", why);
++	}
++#ifdef CONFIG_SMP
++	if (!ncpus_given)
++		uml_ncpus = mode == MODE_PTRACE ? 1 : host_cpus < CONFIG_NR_CPUS ? host_cpus : CONFIG_NR_CPUS;
++#endif
++	if (tasks_left >= 0)
++		um_host_tasks = guest_tasks(tasks_left);
++}
+diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
+--- a/arch/um/os-Linux/internal.h
++++ b/arch/um/os-Linux/internal.h
+@@ -14,7 +14,8 @@
+ /*
+  * mem.c
+  */
+-void check_tmpexec(void);
++int os_check_mem_file(char *why, int size);
++int os_exec_tempfile(void);
+ 
+ /*
+  * signal.c
+diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
+--- a/arch/um/os-Linux/mem.c
++++ b/arch/um/os-Linux/mem.c
+@@ -16,6 +16,7 @@
+ #include <sys/statvfs.h>
+ #include <linux/magic.h>
+ #include <as-layout.h>
++#include <exit_codes.h>
+ #include <init.h>
+ #include <kern_util.h>
+ #include <os.h>
+@@ -83,7 +84,7 @@
+ 
+ /*
+  * A tmpfs that can hold the memory file: it allows PROT_EXEC mappings
+- * (check_tmpexec() exits without them) and has space for mem=. A smaller
++ * (os_check_mem_file() refuses it else) and has space for mem=. A smaller
+  * tmpfs (Docker gives 64 MiB to /dev/shm) gives SIGBUS when the guest
+  * touches the memory that does not fit.
+  */
+@@ -269,23 +270,18 @@
+ 
+ 	fd = make_tempfile(TEMPNAME_TEMPLATE);
+ 	if (fd < 0)
+-		exit(1);
++		return -1;
+ 
+ 	/*
+ 	 * Seek to len - 1 because writing a character there will
+ 	 * increase the file size by one byte, to the desired length.
+ 	 */
+-	if (lseek64(fd, len - 1, SEEK_SET) < 0) {
+-		perror("lseek64");
+-		exit(1);
+-	}
+-
+ 	zero = 0;
+-
+-	err = write(fd, &zero, 1);
+-	if (err != 1) {
+-		perror("write");
+-		exit(1);
++	if (lseek64(fd, len - 1, SEEK_SET) < 0 || write(fd, &zero, 1) != 1) {
++		err = errno;
++		close(fd);
++		errno = err;
++		return -1;
+ 	}
+ 
+ 	return fd;
+@@ -338,6 +334,9 @@
+ 		fd = create_tmp_file(len);
+ 	else
+ 		os_info("The memory file is a memfd\n");
++	if (fd < 0)
++		os_refuse(UML_EXIT_SHORT, "memory-file", "%llu MiB for mem= in %s: %s; give less with mem=, or another TMPDIR",
++			  len >> 20, tempdir, strerror(errno));
+ 
+ 	err = os_set_exec_close(fd);
+ 	if (err < 0) {
+@@ -347,31 +346,53 @@
+ 	return fd;
+ }
+ 
+-void __init check_tmpexec(void)
++/*
++ * Can the memory file be made, and can its pages be written and executed? 0, or the exit code, and the
++ * reason in why.
++ */
++int __init os_check_mem_file(char *why, int size)
+ {
++	unsigned long long avail;
++	struct statvfs sv;
+ 	void *addr;
+-	int err, fd;
++	int fd;
+ 
+ 	/* The memory goes to a memfd: it can be mapped with PROT_EXEC */
+ 	fd = create_mem_memfd(UM_KERN_PAGE_SIZE);
+ 	if (fd >= 0) {
+ 		close(fd);
+-		return;
++		return 0;
+ 	}
+ 	fd = create_tmp_file(UM_KERN_PAGE_SIZE);
+-	addr = mmap(NULL, UM_KERN_PAGE_SIZE,
+-		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
+-	os_info("Checking PROT_EXEC mmap in %s...", tempdir);
++	if (fd < 0) {
++		snprintf(why, size, "a file for the memory of the guest in %s: %s; allow memfd_create(), or give TMPDIR a tmpfs without noexec",
++			 tempdir, strerror(errno));
++		return UML_EXIT_REFUSED;
++	}
++	addr = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, fd, 0);
+ 	if (addr == MAP_FAILED) {
+-		err = errno;
+-		os_warn("%s\n", strerror(err));
++		snprintf(why, size, "an executable mapping of a file in %s: %s; mount it without noexec, allow memfd_create(), or give another TMPDIR",
++			 tempdir, strerror(errno));
+ 		close(fd);
+-		if (err == EPERM)
+-			os_warn("%s must be not mounted noexec\n", tempdir);
+-		exit(1);
++		return UML_EXIT_REFUSED;
+ 	}
+-	os_info("OK\n");
+ 	munmap(addr, UM_KERN_PAGE_SIZE);
+-
++	/* uml_tmpdir= is the word of somebody who knows the directory */
++	if (!uml_tmpdir && !fstatvfs(fd, &sv)) {
++		avail = (unsigned long long) sv.f_bavail * sv.f_frsize;
++		if (avail < physmem_size) {
++			snprintf(why, size, "%s has %llu MiB free, and mem= is %llu MiB; allow memfd_create(), give less with mem=, or another TMPDIR",
++				 tempdir, avail >> 20, physmem_size >> 20);
++			close(fd);
++			return UML_EXIT_SHORT;
++		}
++	}
+ 	close(fd);
++	return 0;
++}
++
++/* A file that the stubs run from, on a host with no memfd */
++int __init os_exec_tempfile(void)
++{
++	return make_tempfile("/uml-userspace-XXXXXX");
+ }
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -417,7 +418,9 @@
+ 	 * and then unsetting it on all memory related FDs.
+ 	 * This is not strictly necessary from a safety perspective.
+ 	 */
+-	syscall(__NR_close_range, 0, ~0U, CLOSE_RANGE_CLOEXEC);
++	if (syscall(__NR_close_range, 0, ~0U, CLOSE_RANGE_CLOEXEC))
++		for (ret = 0; ret < 1024; ret++)	/* a host without it */
++			fcntl(ret, F_SETFD, FD_CLOEXEC);
+ 
+ 	fcntl(init_data.stub_data_fd, F_SETFD, 0);
+ 
+diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
+--- a/arch/um/os-Linux/start_up.c
++++ b/arch/um/os-Linux/start_up.c
+@@ -20,6 +20,7 @@
+ #include <sys/resource.h>
+ #include <asm/ldt.h>
+ #include <asm/unistd.h>
++#include <exit_codes.h>
+ #include <init.h>
+ #include <os.h>
+ #include <smp.h>
+@@ -440,6 +441,12 @@
+ 	return 0;
+ }
+ 
++/* seccomp= of the command line: 0 off, 1 auto, 2 on */
++int __init os_seccomp_wanted(void)
++{
++	return seccomp_config;
++}
++
+ __uml_setup("seccomp=", uml_seccomp_config,
+ "seccomp=<on/auto/off>\n"
+ "    Configure whether or not SECCOMP is used. With SECCOMP, userspace\n"
+@@ -467,11 +474,7 @@
+ 	/* Print out the core dump limits early */
+ 	check_coredump_limit();
+ 
+-	/* Need to check this early because mmapping happens before the
+-	 * kernel is running.
+-	 */
+-	check_tmpexec();
+-
++	/* os_host_check() has tried each thing one time before this */
+ 	if (seccomp_config) {
+ 		if (init_seccomp()) {
+ 			using_seccomp = 1;
+@@ -479,11 +482,17 @@
+ 		}
+ 
+ 		if (seccomp_config == 2)
+-			fatal("SECCOMP userspace requested but not functional!\n");
++			os_refuse(UML_EXIT_REFUSED, "seccomp-filter",
++				  "a process that a filter stops does not come back as it must; take ptrace mode (seccomp=off)");
++#ifdef CONFIG_SMP
++		if (uml_ncpus > 1)
++			os_warn("um: seccomp=auto gives ptrace mode on this host: one CPU\n");
++		uml_ncpus = 1;
++#endif
+ 	}
+ 
+ 	if (uml_ncpus > 1)
+-		fatal("SMP is not supported with PTRACE userspace.\n");
++		fatal("um: ncpus=%d needs seccomp=on: ptrace mode has one CPU\n", uml_ncpus);
+ 
+ 	using_seccomp = 0;
+ 	check_ptrace();
+diff --git a/include/linux/thread_info.h b/include/linux/thread_info.h
+--- a/include/linux/thread_info.h
++++ b/include/linux/thread_info.h
+@@ -229,6 +229,7 @@
+ #endif
+ 
+ void arch_task_cache_init(void); /* for CONFIG_SH */
++void limit_max_threads(unsigned int more); /* for CONFIG_UML */
+ void arch_release_task_struct(struct task_struct *tsk);
+ int arch_dup_task_struct(struct task_struct *dst,
+ 				struct task_struct *src);
+diff --git a/kernel/fork.c b/kernel/fork.c
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -816,6 +816,15 @@
+ 	max_threads = clamp_t(u64, threads, MIN_THREADS, MAX_THREADS);
+ }
+ 
++/*
++ * No more than this many threads beside those that run now. For an architecture that knows a limit
++ * of its host (UML), at the end of the initcalls.
++ */
++void __init limit_max_threads(unsigned int more)
++{
++	max_threads = clamp_t(u64, (u64)nr_threads + more, MIN_THREADS, max_threads);
++}
++
+ #ifdef CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT
+ /* Initialized by the architecture: */
+ int arch_task_struct_size __read_mostly;

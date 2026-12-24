@@ -1,0 +1,98 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: one list of exit codes for a program that starts UML
+
+The exit code of UML said little: SIGABRT (134) after a panic, 0 for a
+power-off and also for a reboot with "noreboot". The program that started
+UML had to read the console.
+
+exit_codes.h is one list for all modes. A panic ends UML with 11, as in
+UML_INPROC. Only where the limit of a core file is not 0 it still aborts and
+leaves a core. A reboot with "noreboot" ends it with 10. /proc/exitcode of
+the guest wins over 0 and 10, as before.
+
+Reproducer: kernels/linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG reboot panic
+---
+
+diff --git a/arch/um/include/shared/exit_codes.h b/arch/um/include/shared/exit_codes.h
+--- a/arch/um/include/shared/exit_codes.h
++++ b/arch/um/include/shared/exit_codes.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __UM_EXIT_CODES_H
++#define __UM_EXIT_CODES_H
++
++/*
++ * How a UML kernel ends, for the program that started it. One list for all
++ * modes. A power-off gives uml_exitcode, which is 0 unless the guest wrote
++ * another one to /proc/exitcode.
++ */
++#define UML_EXIT_OFF		0	/* the guest has powered off */
++#define UML_EXIT_START		1	/* a wrong command line, or a start that failed for another reason */
++#define UML_EXIT_REBOOT		10	/* the guest wants a reboot, and does not do it in place (noreboot, UML_INPROC) */
++#define UML_EXIT_PANIC		11	/* the guest has panicked */
++#define UML_EXIT_LOST		12	/* UML_INPROC: a host process of the guest was ended from outside, in the kernel of the guest */
++#define UML_EXIT_STUCK		13	/* UML_INPROC: a guest CPU stood still, and the watcher ended the guest */
++#define UML_EXIT_REFUSED	14	/* the host refuses what this mode needs: "um: host: NEED: ..." on stderr */
++#define UML_EXIT_SHORT		15	/* the host has too little of it: the same line */
++
++#endif
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -22,6 +22,7 @@
+ #include <sys/socket.h>
+ #include <asm/unistd.h>
+ #include <as-layout.h>
++#include <exit_codes.h>
+ #include <init.h>
+ #include <kern_util.h>
+ #include <mem.h>
+@@ -1615,6 +1526,8 @@
+ 
+ void reboot_skas(void)
+ {
++	if (noreboot && !uml_exitcode)
++		uml_exitcode = UML_EXIT_REBOOT;
+ 	initial_jmpbuf_lock();
+ 	UML_LONGJMP(&initial_jmpbuf, noreboot ? INIT_JMP_HALT : INIT_JMP_REBOOT);
+ 	/* unreachable */
+diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
+--- a/arch/um/os-Linux/util.c
++++ b/arch/um/os-Linux/util.c
+@@ -13,9 +13,11 @@
+ #include <termios.h>
+ #include <sys/wait.h>
+ #include <sys/mman.h>
++#include <sys/resource.h>
+ #include <sys/utsname.h>
+ #include <sys/random.h>
+ #include <init.h>
++#include <exit_codes.h>
+ #include <os.h>
+ 
+ void stack_protections(unsigned long address)
+@@ -87,6 +89,13 @@
+ 		 host.release, host.version, host.machine);
+ }
+ 
++static int core_wanted(void)
++{
++	struct rlimit core;
++
++	return getrlimit(RLIMIT_CORE, &core) || core.rlim_cur;
++}
++
+ /*
+  * We cannot use glibc's abort(). It makes use of tgkill() which
+  * has no effect within UML's kernel threads.
+@@ -109,6 +118,10 @@
+ 	if (!sigemptyset(&sig) && !sigaddset(&sig, SIGABRT))
+ 		sigprocmask(SIG_UNBLOCK, &sig, 0);
+ 
++	/* A core with the memory of the guest only where somebody wants cores */
++	if (!core_wanted())
++		_exit(UML_EXIT_PANIC);
++
+ 	for (;;)
+ 		if (kill(getpid(), SIGABRT) < 0)
+ 			exit(127);

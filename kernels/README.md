@@ -14,9 +14,9 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112` and `0113` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112` and `0113` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112` and `0113` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112` and `0121` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` and `0121` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
-| `uml-inproc` | Linux 7.4 plus the patches of `uml-smp` without `0111`, `0120` and `0121`, plus `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121`, `0130`, `0131` and `0133` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120`, `0121` and `0130` to `0133` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
 
@@ -107,13 +107,16 @@ signed `SHA256SUMS` into `qemu.env`.
 For a non-destructive copy of one running machine’s disk, see the
 [host-side UML COW copy procedure](checkpoint/README.md).
 
+`HOSTS.md` lists what the hosts refuse, what a kernel does then, its exit codes,
+and `KERNEL --check-host`. The table below is about directories and words.
+
 A UML kernel is a host process. These five conditions of the host must
 hold. Each one failed a boot on a Google Colab CPU runtime (a Docker
 container with no KVM, no `CAP_NET_ADMIN`, `/dev/shm` mounted `noexec`).
 
 | # | Requirement | Symptom | Remedy |
 | --- | --- | --- | --- |
-| 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Patch `0034` does not use a `noexec` tmpfs (the kernel log says `/dev/shm is mounted noexec: not used`). With an older kernel, set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
+| 1 | `TMPDIR` allows exec | `Checking PROT_EXEC mmap in /dev/shm/... Operation not permitted` | Since patch `0131` the kernel takes a memfd when each tmpfs has `noexec`. With an older kernel, set `TMPDIR` to a directory on a file system without `noexec`, such as a tmpfs mounted without `noexec`. |
 | 2 | `HOME` or `uml_dir=` is writable | `Failed to mkdir '/root/.uml/': Permission denied`, then `Kernel panic - not syncing: Segfault with no mm` | Set `HOME`, or pass `uml_dir=DIR` with a writable `DIR`. |
 | 3 | The working directory is enterable | `absolutize : Can't cd to '/root' - errno = 13`, then `Failed to open 'COW', errno = 22` | `ubd0=COW,BACKING` resolves `BACKING` against the working directory. Run the kernel from a directory that the process can enter, or give absolute paths. |
 | 4 | hostfs takes `-o hostfs=PATH` | `hostfs: Unknown parameter` | On 7.3 and later (the new mount API) write `mount -t hostfs -o hostfs=PATH none DIR`, not `-o PATH`. `PATH` is below the `hostfs=` of the kernel command line. |
@@ -163,16 +166,18 @@ stalled it also with the file on a tmpfs (T-063, T-075).
 Patch `0034` (each UML target) chooses the directory of the file:
 
 1. `uml_tmpdir=DIR` on the command line: `DIR`, a tmpfs or not.
-2. The first of `TMPDIR`, `TMP` and `TEMP` that is set, when it is on a
-   tmpfs. A `huge=always` tmpfs (below) goes here.
+2. The first of `TMPDIR`, `TMP` and `TEMP` that is set, when it is a
+   tmpfs that is not mounted `noexec` and has free space for `mem=`. A
+   `huge=always` tmpfs (below) goes here.
 3. `/dev/shm`, then `/tmp`: the first that is a tmpfs, is not mounted
-   `noexec` and has free space for `mem=`. When step 2 found a directory
-   that is not on tmpfs, the kernel log says `UML: the tempdir DIR is not
-   on tmpfs; the memory file goes to /dev/shm (tmpfs)`.
-4. Else the directory of step 2, or `/tmp`, with the line `Warning:
-   tempdir DIR is not on tmpfs`. Then give the guest a tmpfs: for
-   example `mount -t tmpfs -o size=SIZE tmpfs DIR` as root, with SIZE at
-   least `mem=`, and `TMPDIR=DIR`.
+   `noexec` and has free space for `mem=`. When step 2 found another
+   directory, the kernel log says `the memory file goes to /dev/shm (tmpfs)`.
+4. Else a memfd, which needs no directory (patch `0065`): `The memory file is a
+   memfd`.
+5. On a host with no `memfd_create()`: the directory of step 2, or `/tmp`, with
+   the line `Warning: tempdir DIR is not on tmpfs`, when it has room for `mem=`.
+   Then give the guest a tmpfs: for example `mount -t tmpfs -o size=SIZE tmpfs
+   DIR` as root, with SIZE at least `mem=`, and `TMPDIR=DIR`.
 
 The boot check runs each UML target with `TMPDIR` on a directory of the
 work directory. When that is not a tmpfs, it requires the line of step 3
@@ -702,6 +707,11 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0113` (T-190, `tcg-*`, `native-*`, `pvm-guest`, `uml-inproc`): the kernel puts
   the values of the enums into the format of a trace event in one pass, not in one
   pass for each enum.
+* `0130`, `0131` (T-211, T-212, each UML target): one list of exit codes, and the
+  test of the host before the start (`HOSTS.md`). `0132` (seccomp mode): the spin
+  uses the same count of CPUs. `0133`: no segment of the program is writable and
+  executable, so it can start where the host forbids that. Check
+  `boot/hostrows.sh`.
 
 `uml-smp` and `uml-smp-bbr3` carry `0120` (T-161): the CPU that powers off,
 reboots or gives up stops the other CPUs before it kills the stubs. Without it
@@ -1119,8 +1129,8 @@ Each object of `modes`:
 | `needs` | what the host must allow (below) |
 | `cpu_flags` | flags of `/proc/cpuinfo` that the host needs beside the level: `fsgsbase` and `xsave` for `uml-inproc` (its entry code has `wrfsbase`, `xgetbv` and `xsave64` with no other way), and `fsgsbase`, `rdtscp`, `cx16` of `kvm_pvm` for the mode `host` of `pvm-host` |
 | `gvisor` | UML: whether the kernel boots in a gVisor sandbox (`linux/boot/gvisor.sh`, the platform systrap). `null`: not checked |
-| `host_tasks` | UML: `process`: the host has one process for each guest process, and in seccomp mode up to 8 more. `process-cpu`: the same with up to one thread for each guest CPU in each process, and up to 32 processes more. Keep `kernel.threads-max` of the guest below the limit of the host (GitHub #67) |
-| `memory_file` | UML: `tmpfs`: the guest memory needs a tmpfs without `noexec` and with room for `mem=` (`TMPDIR`, `/dev/shm` or `/tmp`), else it goes to a file on a disk. `memfd`: without such a tmpfs it goes to a memfd |
+| `host_tasks` | UML: `process`: the host has one process for each guest process, and in seccomp mode up to 8 more. `process-cpu`: the same with up to one thread for each guest CPU in each process, and up to 32 processes more. With no other word, `kernel.threads-max` of the guest is below the limit that the host shows (`HOSTS.md`) |
+| `memory_file` | UML: `memfd`: the guest memory goes to a tmpfs without `noexec` and with room for `mem=` (`TMPDIR`, `/dev/shm` or `/tmp`), and without one to a memfd |
 | `virtio` | a VM guest: the virtio transports that are built in (`pci`, `mmio`, `ccw`) |
 
 `needs` of a VM guest is `kvm` (a `/dev/kvm` on VMX, SVM or arm64 EL2) or
@@ -1135,7 +1145,7 @@ need. A launcher tests the same call:
 | `ptrace` | `ptrace()` on a child |
 | `seccomp-filter` | one more filter: `seccomp(SECCOMP_SET_MODE_FILTER)` |
 | `syscall-user-dispatch` | `prctl(PR_SET_SYSCALL_USER_DISPATCH)`, Linux 5.11 and later |
-| `wx-memory` | `mmap()` with `PROT_WRITE` and `PROT_EXEC`, of memory and of a file in `TMPDIR` (a `noexec` directory refuses it) |
+| `wx-memory` | `mmap()` with `PROT_WRITE` and `PROT_EXEC`, of memory and of the memory file |
 | `memfd` | `memfd_create()` |
 | `execveat` | `execveat()` of a file descriptor with `AT_EMPTY_PATH` |
 | `close-range` | `close_range()`, Linux 5.9 and later |

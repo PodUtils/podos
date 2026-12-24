@@ -1,0 +1,67 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: inproc: with more guest CPUs than host CPUs all of them work
+
+With 8 guest CPUs on 4 host CPUs the kernel warned in
+build_sched_domains(), and all programs stayed on CPU 0: 8 busy programs did
+the work of one CPU.
+
+um_host_cpu() asked the host for the affinity mask with the raw system call,
+which writes only as many words as the host has CPUs for. The rest of the set
+was what the stack held: host CPUs that do not exist. So two guest CPUs on one
+host CPU were not seen, and the masks of cores and caches did not nest. The
+scheduler then has no domains, and balances nothing.
+
+The set is now empty before the call. The guest CPUs that share a host CPU are
+threads of one core for the scheduler, so 4 busy programs get 4 host CPUs.
+
+Reproducer: kernels/linux/boot/hostrows.sh uml-inproc IMAGE WORKDIR ZIG cpus-8
+---
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -493,11 +493,24 @@
+ 	bool one_each = um_pin;
+ 	int cpu, other;
+ 
+-	/* more guest CPUs than host CPUs, or not pinned: nothing is known about who shares a core */
+ 	for_each_possible_cpu(cpu)
+ 		for_each_possible_cpu(other)
+ 			if (cpu != other && um_host_cpu(cpu) == um_host_cpu(other))
+ 				one_each = false;
++	if (um_pin && !one_each) {
++		/*
++		 * More guest CPUs than host CPUs. Those on one host CPU are threads of one core for the scheduler: it uses
++		 * each host CPU before it uses one for two tasks. Who shares a cache is not known then, and the masks of
++		 * the levels must nest: else there are no scheduling domains, and all tasks stay on CPU 0.
++		 */
++		for_each_possible_cpu(cpu) {
++			for_each_possible_cpu(other)
++				if (um_host_cpu(cpu) == um_host_cpu(other))
++					cpumask_set_cpu(other, &um_smt_map[cpu]);
++			cpumask_copy(&um_llc_map[cpu], cpu_possible_mask);
++		}
++		goto done;
++	}
+ 	/* by the caches: a virtual machine often does not say which of its CPUs are threads of one core */
+ 	for_each_possible_cpu(cpu) {
+ 		if (!one_each || !um_read_host_cpus("/sys/devices/system/cpu/cpu%d/cache/index0/shared_cpu_list",
+@@ -509,6 +522,7 @@
+ 			cpumask_copy(&um_llc_map[cpu], cpu_possible_mask);
+ 		cpumask_or(&um_llc_map[cpu], &um_llc_map[cpu], &um_smt_map[cpu]);
+ 	}
++done:
+ 	pr_info("um: CPU 0 shares a core with %*pbl, a cache with %*pbl\n", cpumask_pr_args(&um_smt_map[0]),
+ 		cpumask_pr_args(&um_llc_map[0]));
+ }
+diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
+--- a/arch/um/inproc/user.c
++++ b/arch/um/inproc/user.c
+@@ -53,7 +53,7 @@
+ int um_host_cpu(int cpu)
+ {
+ 	static int cpus[CPU_SETSIZE], n;
+-	cpu_set_t set;
++	cpu_set_t set = { };	/* the host writes only the words that it has CPUs for */
+ 	int i;
+ 
+ 	if (!n) {
