@@ -223,7 +223,7 @@ index 99cc11b..cc468d2 100644
  }
  
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index a3e7277..79d70c8 100644
+index 52031cd..3bfbe3c 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
 @@ -153,6 +153,74 @@ void um_fail_free(struct um_image *img)
@@ -301,7 +301,7 @@ index a3e7277..79d70c8 100644
  }
  
  /*
-@@ -619,6 +687,18 @@ static int um_poke(struct um_image *img, u64 pos, const u8 *bytes, int n, bool l
+@@ -630,6 +698,18 @@ static int um_poke(struct um_image *img, u64 pos, const u8 *bytes, int n, bool l
  	return 0;
  }
  
@@ -320,7 +320,7 @@ index a3e7277..79d70c8 100644
  /* A breakpoint trap of guest code. True: it was ours, and the instruction runs again. */
  bool um_patch_breakpoint(unsigned long *gp)
  {
-@@ -842,6 +922,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
+@@ -855,6 +935,8 @@ static bool um_all_see(struct um_image *img, u64 at, int n)
  
  	if (img->fixed)
  		return true;
@@ -329,7 +329,7 @@ index a3e7277..79d70c8 100644
  	if (!i_mmap_trylock_read(mapping))
  		return false;
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
-@@ -982,7 +1064,7 @@ again:
+@@ -996,7 +1078,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || (at2 && !um_all_see(img, at2, UM_STUB_END)))
  					goto wait;
@@ -338,7 +338,7 @@ index a3e7277..79d70c8 100644
  					way = 1;
  			}
  		}
-@@ -1009,7 +1091,7 @@ again:
+@@ -1023,7 +1105,7 @@ again:
  				smp_mb();
  				if (!um_all_see(img, at, n) || !um_all_see(img, gap, 5))
  					goto wait;
@@ -347,7 +347,7 @@ index a3e7277..79d70c8 100644
  					way = 2;
  			}
  		}
-@@ -1144,6 +1226,33 @@ void um_patch_hide(unsigned long *gp)
+@@ -1161,6 +1243,33 @@ void um_patch_hide(unsigned long *gp)
  		gp[HOST_IP] = ret - 2 - far;
  }
  
@@ -381,7 +381,7 @@ index a3e7277..79d70c8 100644
  /* Where the program is, as it would be without stubs */
  unsigned long um_user_ip(struct task_struct *tsk)
  {
-@@ -1191,7 +1300,7 @@ void um_patch_syscall(unsigned long ip)
+@@ -1208,7 +1317,7 @@ void um_patch_syscall(unsigned long ip)
  	bool promote = false;
  	u64 pos;
  

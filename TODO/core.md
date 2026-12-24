@@ -7912,19 +7912,24 @@ These limits stay, on the released kernel too:
    goes on.
 4. `rt_sigreturn` keeps its trap (about 2 us for each signal), because
    unwinders compare the 9 bytes of that call.
-5. While a process has its own copy of the last page of a text (it made the
-   page writable), no process gets new stubs there: sites that are not
+5. A process that made the last page of a text writable, or put other memory
+   over a part of the text, or whose text a debugger wrote to in more than 16
+   pages, stops new stubs in that text for all processes. Sites that are not
    rewritten yet keep their trap. No program gets a wrong result.
 6. The proof that an instruction begins at an address looks at the bytes before
    it. 15 bytes or more of data right before a function, whose first bytes
    decode in another step, could defeat it. No such program is known.
+7. The second copy of a text (patch `0118`) is memory of the host that no cgroup
+   of the guest is charged for, as the first copy.
+8. DynamoRIO, Pin and other tools with a dynamic loader that translate a program
+   see the jumps. They were not run.
 
 ## Premise
 
 Shown for 3: a case that maps the file, unmaps all but the first page and
 calls the site gives signal 11 for ET_DYN and the right result for ET_EXEC,
-the same on the released kernel. 1 and 2 follow from the design and were not
-run. No program that does 1, 2 or 3 is known.
+the same on the released kernel. 1, 2 and 8 follow from the design and were
+not run. No program that does 1, 2 or 3 is known.
 
 ## Approach
 

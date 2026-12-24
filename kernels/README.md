@@ -912,7 +912,7 @@ fault of this kernel that lost memory or ended the machine:
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`) |
 | `aged` | all that the machine takes from its host fits into `mem=`, also with its free memory in pieces of 64 KiB (`host-memory.py`) |
 | `short` | a host that stays short of memory: the guest loses no small program, and the machine goes on |
-| `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 23 cases (T-127, T-128, T-129) |
+| `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 26 cases (T-127, T-128, T-129) |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
 
@@ -928,7 +928,10 @@ the reason. The rules:
   from each of 15 bytes in a row, so that it is one instruction for sure.
 * Else the `syscall` becomes a short jump into dead bytes near it. All other
   sites keep the trap.
-* A rewritten call keeps the flags, as the instruction does (patch `0120`).
+* A rewritten call keeps the flags, as the instruction does (patch `0120`). The
+  kernel itself never runs with the alignment check or the direction flag of a
+  program: up to `vm-20261218-b1258e1` a program that set the alignment check
+  could end the machine.
 * `rt_sigreturn` always keeps the trap, because unwinders know a signal frame
   by the 9 bytes of that call. A signal with its handler costs 3.7 us instead
   of 1.7 us (glibc) for that.
@@ -942,9 +945,11 @@ the reason. The rules:
   that read a program through `mmap()` after the program had run could store
   changed bytes: `git hash-object -w` did. Compare such objects with the file.
 * Known limits (T-127): a program that reads, copies or checks its own code in
-  memory finds the jumps. A shared library or PIE that unmaps the end of its
-  own text gets a SIGSEGV. `uml_patch=0` on the kernel command line switches
-  the rewriting off for the whole guest.
+  memory finds the jumps, and so does a tool with a dynamic loader that maps
+  programs to translate them (DynamoRIO, Pin). A shared library or PIE that
+  takes the end of its own text away gets a SIGSEGV. For these, start the guest
+  with `uml_patch=0`: it switches the rewriting off for the whole guest, and
+  each system call then costs about 1.3 us more.
 
 **Memory.** The kernel thread `um-memory` keeps all that the machine takes
 from its host within `mem=`, and it gives memory back when the host gets

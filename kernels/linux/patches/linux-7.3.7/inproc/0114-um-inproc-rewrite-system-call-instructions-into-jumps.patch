@@ -21,7 +21,7 @@ belong to the image and go with it.
  arch/um/inproc/image.c | 10 ++++++++--
  arch/um/inproc/image.h | 14 +++++++++++++-
  2 files changed, 21 insertions(+), 3 deletions(-)
- arch/um/inproc/patch.c | 1216 new lines
+ arch/um/inproc/patch.c | 1230 new lines
 
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
 index 884e317..56c72c0 100644
@@ -114,7 +114,7 @@ diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
 new file mode 100644
 --- /dev/null
 +++ b/arch/um/inproc/patch.c
-@@ -0,0 +1,1216 @@
+@@ -0,0 +1,1230 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Rewriting system calls of guest programs into jumps (CONFIG_UML_INPROC).
@@ -290,6 +290,18 @@ new file mode 100644
 +	return ip - (unsigned long)um_stubs < sizeof(um_stubs);
 +}
 +
++static int um_block_get(void)
++{
++	int i;
++
++	spin_lock(&um_stubs_lock);
++	i = find_first_zero_bit(um_stub_used, UM_NR_BLOCKS);
++	if (i < UM_NR_BLOCKS)
++		__set_bit(i, um_stub_used);
++	spin_unlock(&um_stubs_lock);
++	return i;
++}
++
 +/* img->lock is held. The room belongs to the image, some at most (UM_IMG_BLOCKS), and goes with it: um_stub_free(). */
 +static unsigned long um_stub_alloc(struct um_image *img, int n)
 +{
@@ -299,11 +311,10 @@ new file mode 100644
 +	if (!img->stubs.nr || img->stubs.used + n > UM_STUB_BLOCK) {
 +		if (img->stubs.nr == UM_IMG_BLOCKS)
 +			return 0;
-+		spin_lock(&um_stubs_lock);
-+		i = find_first_zero_bit(um_stub_used, UM_NR_BLOCKS);
-+		if (i < UM_NR_BLOCKS)
-+			__set_bit(i, um_stub_used);
-+		spin_unlock(&um_stubs_lock);
++		i = um_block_get();
++		/* the copies of programs that nobody runs go first, the oldest ones (this image is locked, and stays) */
++		if (i == UM_NR_BLOCKS && um_image_shrink(SZ_16M >> PAGE_SHIFT))
++			i = um_block_get();
 +		if (i == UM_NR_BLOCKS)
 +			return 0;
 +		img->stubs.block[img->stubs.nr++] = i;
@@ -1133,6 +1144,9 @@ new file mode 100644
 +		kfree(w);
 +		return 0;
 +	}
++	/* the kernel has no room now, and may have some when other programs have ended */
++	if (img->fixed && !strcmp(why, "no room left") && img->stubs.nr < UM_IMG_BLOCKS)
++		goto wait;
 +fail:
 +	kfree(w);
 +	w = NULL;
@@ -1148,7 +1162,7 @@ new file mode 100644
 +	kfree(w);
 +	return -1;
 +wait:
-+	/* some process has its own copy of the page for the stub. To ask all processes takes time: not again for a second */
++	/* no room, or some process has its own copy of the page for the stub: to ask all takes time. Not again for a second */
 +	um_cave_put(img, at, n);
 +	um_cave_put(img, at2, UM_STUB_END);
 +	um_cave_put(img, gap, 5);

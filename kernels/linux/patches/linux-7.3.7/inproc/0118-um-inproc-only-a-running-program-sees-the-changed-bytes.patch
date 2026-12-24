@@ -27,8 +27,8 @@ in use (keep.c), so that a start of a program does not get slower.
  arch/um/inproc/image.h       |   6 +-
  arch/um/inproc/keep.c        |  67 ++++++++++++++----
  arch/um/inproc/mm.c          |   4 +-
- arch/um/inproc/patch.c       |  56 ++++++++++-----
- 6 files changed, 305 insertions(+), 74 deletions(-)
+ arch/um/inproc/patch.c       |  57 ++++++++++-----
+ 6 files changed, 307 insertions(+), 73 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index e2a13d8..9edd7bc 100644
@@ -678,42 +678,45 @@ index a795d08..99cc11b 100644
  			t->fault_addr = page;
  			t->fault_count = 0;
 diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
-index 93706ec..a3e7277 100644
+index c055d89..52031cd 100644
 --- a/arch/um/inproc/patch.c
 +++ b/arch/um/inproc/patch.c
-@@ -831,10 +831,10 @@ static int um_way2(const u8 *w, int site, int len, u64 pos)
+@@ -842,11 +842,13 @@ static int um_way2(const u8 *w, int site, int len, u64 pos)
  }
  
  /*
 - * Can every process that has the site mapped get to a new stub in the text? Not one that has only a part of the text, and not
 - * one that has written to these pages, or may do so: it has its own copy of them, from before the stub.
 + * Can every process that runs this text get to a new stub in it? Not one that has written to the page of the stub, or may do
-+ * so: it has its own copy of it, from before the stub. All others have the whole text of the image (um_image_choose()).
++ * so: it has its own copy of it, from before the stub. And not one that no longer has all of the text: um_image_choose() has
++ * seen all of it, but the program may have put something else over a part since, or taken it away.
   */
 -static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
 +static bool um_all_see(struct um_image *img, u64 at, int n)
  {
++	u64 text = round_down(img->text_start, PAGE_SIZE), text_end = round_up(img->text_end, PAGE_SIZE);
  	struct address_space *mapping = img->mapping;
  	struct vm_area_struct *vma;
-@@ -847,14 +847,11 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
+ 	bool all = true;
+@@ -858,14 +860,12 @@ static bool um_all_see(struct um_image *img, u64 site, u64 at, int n)
  	mapping_rmap_tree_foreach(vma, mapping, 0, ULONG_MAX) {
  		u64 from = (u64)vma->vm_pgoff << PAGE_SHIFT, to = from + (vma->vm_end - vma->vm_start);
  
 -		if (!(vma->vm_flags & VM_UMIMG))
--			continue;
++		if ((vma->vm_flags & (VM_UMIMG | VM_UMFILE)) != VM_UMIMG || from >= text_end || to <= text)
+ 			continue;
 -		if (at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))
--			all = false;
--		if ((vma->vm_flags & VM_EXEC) && site >= from && site < to && !(at >= from && at + n <= to))
-+		if ((vma->vm_flags & (VM_UMIMG | VM_UMFILE)) == VM_UMIMG && at < to && at + n > from &&
-+		    (vma->vm_flags & (VM_WRITE | VM_ACCOUNT))) {
++		if (from > text || to < text_end || (at < to && at + n > from && (vma->vm_flags & (VM_WRITE | VM_ACCOUNT)))) {
  			all = false;
+-		if ((vma->vm_flags & VM_EXEC) && site >= from && site < to && !(at >= from && at + n <= to))
+-			all = false;
 -		if (!all)
  			break;
 +		}
  	}
  	i_mmap_unlock_read(mapping);
  	return all;
-@@ -886,18 +883,33 @@ static struct um_wait {
+@@ -897,18 +897,33 @@ static struct um_wait {
  	unsigned long until;
  } um_waits[64];
  
@@ -750,7 +753,7 @@ index 93706ec..a3e7277 100644
  		return -1;
  again:
  	at = at2 = gap = 0;
-@@ -954,7 +966,7 @@ again:
+@@ -965,7 +980,7 @@ again:
  		if (!at) {
  			why = "no room left";
  			um_cave_put(img, at2, UM_STUB_END);
@@ -759,7 +762,7 @@ index 93706ec..a3e7277 100644
  			goto wait;
  		} else if (um_copy_run(stub, w, x, site, from, at)) {
  			u8 b[16];
-@@ -968,7 +980,7 @@ again:
+@@ -979,7 +994,7 @@ again:
  			if (!(at2 && um_poke(img, at2, rest, UM_STUB_END, false)) && !um_poke(img, at, stub, n, false)) {
  				/* a copy made meanwhile has no stub, but then the VMA says so now */
  				smp_mb();
@@ -768,7 +771,7 @@ index 93706ec..a3e7277 100644
  					goto wait;
  				if (!um_poke(img, from, b, xlen, true))
  					way = 1;
-@@ -991,11 +1003,11 @@ again:
+@@ -1002,11 +1017,11 @@ again:
  			lea_jmp(stub, at, pos + 2);
  			put32(jmp + 1, at - (gap + 5));
  			hop[1] = gap - (pos + 2);
@@ -782,7 +785,7 @@ index 93706ec..a3e7277 100644
  					goto wait;
  				if (!um_poke(img, pos, hop, 2, true))
  					way = 2;
-@@ -1027,7 +1039,7 @@ fail:
+@@ -1041,7 +1056,7 @@ fail:
  	um_fail_add(img, pos);
  	return -1;
  other:
@@ -791,7 +794,7 @@ index 93706ec..a3e7277 100644
  	kfree(w);
  	return -1;
  wait:
-@@ -1176,6 +1188,7 @@ void um_patch_syscall(unsigned long ip)
+@@ -1190,6 +1205,7 @@ void um_patch_syscall(unsigned long ip)
  	struct mm_struct *mm = current->mm;
  	struct vm_area_struct *vma;
  	struct um_image *img;
@@ -799,7 +802,7 @@ index 93706ec..a3e7277 100644
  	u64 pos;
  
  	if (!um_patching || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
-@@ -1185,13 +1198,20 @@ void um_patch_syscall(unsigned long ip)
+@@ -1199,13 +1215,20 @@ void um_patch_syscall(unsigned long ip)
  		img = um_image_of(vma);
  		pos = ((u64)vma->vm_pgoff << PAGE_SHIFT) + (ip - vma->vm_start);
  		if (img && !um_failed(img, pos) && um_often(img->base + pos)) {

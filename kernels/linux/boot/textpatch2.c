@@ -11,6 +11,10 @@
 //   split     an instruction across two pages, and a process has its own copy
 //             of one of them
 //   own       a process has its own copy of the page where the stubs go
+//   part      a process has put other memory over that page
+//   control   system calls with the alignment check and the direction flag
+//             set, under signals: the machine goes on
+//   cached    600 programs whose files stay: the last one gets room for stubs
 //   dontneed  MADV_DONTNEED on a mapping to read: the bytes of the file again
 //   many      2000 programs, one after the other: each gets room for its stubs
 //   hog       a process that only reads the file does not stop the rewriting
@@ -28,7 +32,10 @@ CODE(flags, FILL
 	L(g_r11) " push %rdi\n popfq\n mov $186, %eax\n syscall\n cld\n mov %r11, %rax\n ret\n" FILL);
 // no instruction of 5 bytes before the syscall, and breakpoints behind the end
 CODE(hop, FILL " .balign 16, 0x90\n" L(h_site) " mov %esi, %eax\n" L(h_sys) " syscall\n" L(h_after) " ret\n .fill 11, 1, 0xcc\n" FILL);
-extern const char t_far[], t_jmp[], f_copy[], t_mid[], t_sys[], t_after[], g_flags[], g_r11[], h_site[], h_sys[], h_after[];
+// control(flags, nr, a1, a2, a3, a4): the call with these flags, and clean ones after it
+CODE(control, FILL L(a_call) " mov %rsi, %rax\n mov %rdi, %r11\n mov %rdx, %rdi\n mov %rcx, %rsi\n mov %r8, %rdx\n mov %r9, %r10\n"
+	" push %r11\n popfq\n .byte 0x48, 0x8d, 0x80, 0, 0, 0, 0\n" L(a_sys) " syscall\n push $0x202\n popfq\n ret\n" FILL);
+extern const char a_call[], a_sys[], t_far[], t_jmp[], f_copy[], t_mid[], t_sys[], t_after[], g_flags[], g_r11[], h_site[], h_sys[], h_after[];
 
 static volatile long go_to, seen;
 static void to_there(int s, siginfo_t *si, void *u)	// goes on at go_to, with SIGUSR2 waiting: it comes at that address
@@ -167,7 +174,7 @@ static void prepare_caves(void)
 }
 
 // A process that runs the program, and then gets an own copy of the page at own; others make the function at far a site.
-static long far, own, far_is;
+static long far, own, far_is, over;
 static void far_arm(void) { load(); for (int i = 0; i < ARM; i++) WANT("the function", call_at(far), far_is); }
 static void own_page(void)
 {
@@ -183,6 +190,13 @@ static void own_page(void)
 		load();
 		for (int i = 0; i < ARM; i++)
 			WANT("the first function", call_at(0), 0);
+		if (over) {
+			static char copy[PG];
+
+			memcpy(copy, text + own, PG);
+			mmap(text + own, PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+			memcpy(text + own, copy, PG);
+		}
 		mprotect(text + own, PG, PROT_READ | PROT_WRITE | PROT_EXEC);
 		*(volatile char *)(text + own + PG - 1) = 1;
 		mprotect(text + own, PG, PROT_READ | PROT_EXEC);
@@ -202,8 +216,9 @@ static void own_page(void)
 	WANT("the end of the process with the copy", st, 0);
 }
 #define SPLIT (2 * PG - 2)	// 2 bytes of the mov are in the second page
-static void probe_split(void) { far = SPLIT, own = 2 * PG, far_is = 7; own_page(); }
-static void probe_own(void) { far = 64, own = PG, far_is = 2; own_page(); }	// the second page is the last one, with the stubs
+static void probe_split(void) { far = SPLIT, own = 2 * PG, far_is = 7, over = 0; own_page(); }
+static void probe_part(void) { far = 64, own = PG, far_is = 2, over = 1; own_page(); }
+static void probe_own(void) { far = 64, own = PG, far_is = 2, over = 0; own_page(); }	// the second page is the last one, with the stubs
 
 static void arm_far(void) { load(); for (int i = 0; i < ARM; i++) WANT("the site", AT(f_site)(3, 0), tid() + 8); }
 static void probe_dontneed(void)
@@ -256,6 +271,62 @@ static void probe_many(void)
 	WANT("sites of the last program that were rewritten", sites() - before > 20, 1);
 }
 
+static void probe_cached(void)	// the files of make() get another name each, and stay
+{
+	static char name[32];
+	long before = 0;
+
+	alarm(60);
+	for (int i = 0; i < 600 && !bad; i++) {
+		snprintf(name, sizeof(name), "cached%d", i);
+		if (make(name, big, big + 40 * 64, f.fixed))
+			_exit(93);
+		if (i == 599) {
+			usleep(1200000);	// what was in use a moment ago keeps its room
+			before = sites();
+		}
+		one_program();
+	}
+	WANT("sites of the last program that were rewritten", sites() - before > 20, 1);
+}
+
+typedef long (*call6)(long, long, long, long, long, long);
+static void nothing2(int s) { (void)s; }
+static void probe_control(void)
+{
+	static const long sets[] = { 0x40202, 0x602, 0x40602, 0x4202 };	// AC, DF, both, NT
+	struct itimerval it = { { 0, 150 }, { 0, 150 } };
+	struct sigaction a = { .sa_handler = nothing2, .sa_flags = SA_RESTART };
+	char odd[256] __attribute__((aligned(8)));
+	call6 call;
+	pid_t k;
+
+	alarm(60);
+	load();
+	call = (call6)AT(a_call);
+	strcpy(odd + 1, "/proc/self/stat");
+	sigaction(SIGUSR1, &a, 0);
+	setitimer(ITIMER_PROF, &it, 0);
+	signal(SIGPROF, SIG_IGN);
+	k = fork();	// signals from the other CPU, while the parent goes in and out of the kernel
+	if (!k)
+		for (pid_t p = getppid(); getppid() == p;)
+			kill(p, SIGUSR1);
+	for (int n = 0; n < 4; n++)
+		for (time_t end = time(0) + 2; time(0) < end;)
+			for (int i = 0; i < 200; i++) {
+				long fd = call(sets[n], SYS_openat, AT_FDCWD, (long)(odd + 1), O_RDONLY, 0);
+
+				WANT("read() with these flags", call(sets[n], SYS_read, fd, (long)(odd + 33), 101, 0) > 20, 1);
+				WANT("close() with these flags", call(sets[n], SYS_close, fd, 0, 0, 0), 0);
+				if (bad)
+					goto out;
+			}
+out:
+	kill(k, SIGKILL);
+	waitpid(k, 0, 0);
+}
+
 static void probe_hog(void)
 {
 	long before = sites();
@@ -299,8 +370,11 @@ const struct tp_case more_cases[] = {
 	{ "caves", big, big + BIG, NULL, probe_caves, 1 },
 	{ "split", big, big + 3 * PG, NULL, probe_split, 1 },
 	{ "own", big, big + PG + 100, NULL, probe_own, 1 },
+	{ "part", big, big + PG + 100, NULL, probe_part, 1 },
 	{ "dontneed", c_enter, e_enter, arm_far, probe_dontneed, 1 },
 	{ "many", big, big + 40 * 64, NULL, probe_many, 1 },
+	{ "cached", big, big + 40 * 64, NULL, probe_cached, 1 },
+	{ "control", c_control, e_control, NULL, probe_control, 1 },
 	{ "hog", c_enter, e_enter, NULL, probe_hog, 1 },
 	{ "writable", c_enter, e_enter, NULL, probe_writable, 1 },
 	{ "emulator", c_enter, e_enter, arm_far, probe_emulator, 1 },
@@ -312,7 +386,7 @@ void tp_prepare(const char *name)	// the contents of the programs that are made 
 	prepare_caves();
 	if (!strcmp(name, "split"))
 		put(SPLIT, 7);
-	if (!strcmp(name, "many"))
+	if (!strcmp(name, "many") || !strcmp(name, "cached"))
 		for (int i = 0; i < 40; i++)
 			put(i * 64, i);
 }

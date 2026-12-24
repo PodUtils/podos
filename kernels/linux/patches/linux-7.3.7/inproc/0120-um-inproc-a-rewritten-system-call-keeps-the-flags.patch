@@ -6,11 +6,12 @@ rustix crate says preserves_flags for its system calls. The way out loads them
 with sahf, because popfq is slow; popfq is for the rare ones (direction,
 alignment check). It costs 3 to 5 ns for each call.
 ---
- arch/um/inproc/entry.S | 36 +++++++++++++++++++++++++++++++-----
- 1 file changed, 31 insertions(+), 5 deletions(-)
+ arch/um/inproc/entry.S | 46 ++++++++++++++++++++++++++++++++++++++++------
+ arch/um/inproc/trap.c  |  2 ++
+ 2 files changed, 42 insertions(+), 6 deletions(-)
 
 diff --git a/arch/um/inproc/entry.S b/arch/um/inproc/entry.S
-index 2b917c1..d520072 100644
+index 2b917c1..b6fbcd8 100644
 --- a/arch/um/inproc/entry.S
 +++ b/arch/um/inproc/entry.S
 @@ -15,16 +15,18 @@
@@ -44,7 +45,20 @@ index 2b917c1..d520072 100644
  	pushq	%rbx
  	pushq	%rbp
  	pushq	%r12
-@@ -63,6 +65,17 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
+@@ -49,7 +51,11 @@ SYM_CODE_START(um_entry_start)
+ 	movq	%rax, GP(21)(%rdi)
+ 	movq	%gs:VC_LIBC_FS, %rax
+ 	wrfsbase %rax
+-	cld
++	testl	$0x44000, GP(18)(%rdi)	/* AC, NT: C code must not run with them */
++	jz	1f
++	pushq	$2
++	popfq
++1:	cld
+ SYM_INNER_LABEL(um_entry_end, SYM_L_GLOBAL)
+ 	call	um_do_syscall
+ 	testl	%eax, %eax
+@@ -63,6 +69,17 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
  	movq	%gs:VC_GP, %rsp
  	movq	GP(21)(%rsp), %rcx
  	wrfsbase %rcx
@@ -62,7 +76,7 @@ index 2b917c1..d520072 100644
  	movq	GP(10)(%rsp), %rax
  	movq	GP(7)(%rsp), %r10
  	movq	GP(8)(%rsp), %r9
-@@ -71,7 +84,6 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
+@@ -71,7 +88,6 @@ SYM_INNER_LABEL(um_crit_start, SYM_L_GLOBAL)
  	movq	GP(13)(%rsp), %rsi
  	movq	GP(14)(%rsp), %rdi
  	movq	GP(16)(%rsp), %rcx
@@ -70,7 +84,7 @@ index 2b917c1..d520072 100644
  	movq	GP(19)(%rsp), %rsp
  	jmp	*%rcx
  
-@@ -101,6 +113,20 @@ SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
+@@ -101,11 +117,27 @@ SYM_INNER_LABEL(um_exit_full, SYM_L_GLOBAL)
  	popq	%rdi
  	addq	$8, %rsp
  	iretq
@@ -91,3 +105,32 @@ index 2b917c1..d520072 100644
  SYM_INNER_LABEL(um_crit_end, SYM_L_GLOBAL)
  
  SYM_INNER_LABEL(um_exit_again, SYM_L_GLOBAL)
+ 	movl	$UM_IN_KERNEL, %gs:VC_MODE
+ 	movq	%gs:VC_KSTACK, %rsp
++	pushq	$2			/* an interrupt on the way out: the flags of the program may be loaded (DF, AC) */
++	popfq
+ 	movq	%gs:VC_LIBC_FS, %rax
+ 	wrfsbase %rax
+ 	xorl	%ebp, %ebp
+@@ -117,6 +149,8 @@ SYM_CODE_END(um_entry_start)
+ SYM_CODE_START(um_user_trap)
+ 	movl	$UM_IN_KERNEL, %gs:VC_MODE
+ 	movq	%gs:VC_KSTACK, %rsp
++	pushq	$2
++	popfq
+ 	movq	%gs:VC_LIBC_FS, %rax
+ 	wrfsbase %rax
+ 	xorl	%ebp, %ebp
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index f19baba..36010bf 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -540,6 +540,8 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 	struct um_vcpu *v;
+ 	struct um_kframe *f;
+ 
++	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
++	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
+ 	if (sig == SIGUSR2) {
+ 		um_spawn_thread();
+ 		return;
