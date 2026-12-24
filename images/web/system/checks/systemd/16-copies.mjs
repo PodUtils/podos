@@ -15,6 +15,8 @@ export default {
 			const at = performance.now();
 			const u = await Machine.start(host, { disk: "copies", restore: "copies" });
 			const mac = `02:00:00:00:01:${(i + 16).toString(16)}`;
+			// On a busy host the journald of the template removes its mark late.
+			if (i === 1) await u.must("rm -f /run/systemd/journal/flushed");
 			const r = await u.op(`--mac ${mac} identity`);
 			ready.push(Math.round(performance.now() - at));
 			// The prompt is there now: the first name that a program asks for.

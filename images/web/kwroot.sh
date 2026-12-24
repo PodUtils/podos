@@ -118,6 +118,8 @@ if "./usr/lib/podos/guest-ports" in names:
     setup["container-ports"] = 30
 if "./usr/lib/podos/guest-packages" in names:
     setup.update({"install": 900, "remove": 600, "check": 180, "try": 150, "manual": 180})
+if "./usr/lib/podos/guest-import/__main__.py" in names:
+    setup["import"] = 600
 json.dump({
     "schema": "podos-machine-1", "engine": "unkernel", "arch": "arm64",
     "root": {"asset": os.path.basename(out) + ".erofs", "size": os.path.getsize(out + ".erofs"),
