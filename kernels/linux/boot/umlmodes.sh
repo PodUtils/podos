@@ -165,6 +165,14 @@ mode_checks() {
 		mode_boot stubkill 120 "" "${on/ncpus=2/ncpus=8 uml_threads=8}" "reap 60 threads 600 16" "threads 2 8"
 		wait
 	done
+	# The kernel sees the end of the stub late, and not while a TLB flush waits for
+	# it: without 0077 the guest then stands still for ever.
+	if [ "$target" != uml ]; then
+		mkdir -p "$dir/mode-late-end" && : >"$dir/mode-late-end/console.log"
+		(sleep 1; kill_stub "$dir/mode-late-end") &
+		mode_boot late-end 60 "" "seccomp=on ncpus=8 uml_threads=8 uml_threads_test=l:300" "reap 30 threads 600 16" "threads 2 8"
+		wait
+	fi
 	host_free "$on"
 	host_limit "$on"
 	# An irq_work waits for no tick of the timer (patch 0075): the start of nbd

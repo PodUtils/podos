@@ -135,7 +135,7 @@ index 3c4e55e..eb50cf0 100644
  extern void new_thread(void *stack, jmp_buf *buf, void (*handler)(void));
  extern void switch_threads(jmp_buf *me, jmp_buf *you);
 diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
-index bd25b4c..fd18b44 100644
+index b2ffcc3..785cfbc 100644
 --- a/arch/um/include/shared/skas/mm_id.h
 +++ b/arch/um/include/shared/skas/mm_id.h
 @@ -18,8 +18,26 @@
@@ -166,7 +166,7 @@ index bd25b4c..fd18b44 100644
  	unsigned long stack;
  	int syscall_data_len;
  
-@@ -37,6 +55,7 @@ struct mm_id {
+@@ -38,6 +56,7 @@ struct mm_id {
  };
  
  struct mutex *__get_turnstile(struct mm_id *mm_id);
@@ -260,7 +260,7 @@ index bb2c219..8ca1b92 100644
  			WRITE_ONCE(sd->sleep_hint, 1);
  	}
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
-index 338a9cc..720c06d 100644
+index 867c66f..db1ee1a 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
 @@ -17,10 +17,15 @@
@@ -279,16 +279,16 @@ index 338a9cc..720c06d 100644
  static spinlock_t mm_list_lock;
  static struct list_head mm_list;
  
-@@ -58,6 +63,8 @@ static bool stub_pool_get(struct mm_id *id, struct list_head *list)
- 	id->syscall_data_len = 0;
+@@ -59,6 +64,8 @@ static bool stub_pool_get(struct mm_id *id, struct list_head *list)
  	id->syscall_fd_num = 0;
  	id->pair_cpu = 0;
+ 	id->nr_maps = 0;
 +	id->seq = 0;
 +	id->cpu = 0;
  	sd->err = 0;
  	sd->syscall_data_len = 0;
  	sd->restart_wait = 0;
-@@ -120,8 +127,7 @@ void kill_off_stubs(void)
+@@ -121,8 +128,7 @@ void kill_off_stubs(void)
  		os_kill_ptraced_process(pids[--n], 1);
  }
  
@@ -298,7 +298,7 @@ index 338a9cc..720c06d 100644
  {
  	struct stub_data *sd = (void *)id->stack;
  
-@@ -138,11 +144,19 @@ static bool stub_pool_put(struct mm_id *id)
+@@ -139,11 +145,19 @@ static bool stub_pool_put(struct mm_id *id)
  	return true;
  }
  
@@ -321,7 +321,7 @@ index 338a9cc..720c06d 100644
  }
  
  void enter_turnstile(struct mm_id *mm_id)
-@@ -202,11 +216,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+@@ -231,11 +245,19 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	unsigned long stack = 0;
  	int ret = -ENOMEM;
  
@@ -344,7 +344,7 @@ index 338a9cc..720c06d 100644
  
  	if (stub_pool_get(new_id, &mm->context.list)) {
  		/*
-@@ -284,6 +306,156 @@ void destroy_context(struct mm_struct *mm)
+@@ -315,6 +337,156 @@ void destroy_context(struct mm_struct *mm)
  		os_close_file(mmu->id.sock);
  
  	free_pages(mmu->id.stack, ilog2(STUB_DATA_PAGES));
@@ -501,7 +501,7 @@ index 338a9cc..720c06d 100644
  }
  
  static irqreturn_t mm_sigchld_irq(int irq, void* dev)
-@@ -320,11 +492,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+@@ -351,11 +523,19 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
  				/* Marks the MM as dead */
  				mm_context->id.pid = -1;
  
@@ -977,7 +977,7 @@ index 1072889..7628bac 100644
  
  void os_alarm_process(int pid)
 diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
-index c1f90aa..ff5e04c 100644
+index b26b170..7a1af48 100644
 --- a/arch/um/os-Linux/skas/mem.c
 +++ b/arch/um/os-Linux/skas/mem.c
 @@ -149,6 +149,7 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)

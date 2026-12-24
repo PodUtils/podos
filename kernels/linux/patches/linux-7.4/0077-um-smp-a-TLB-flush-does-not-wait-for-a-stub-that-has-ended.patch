@@ -15,12 +15,30 @@ Ask the host each time the flusher repeats its kick. A stub that has ended runs 
 guest code. The status stays for the handler.
 
 Reproducer: the check stubkill (umlmodes.sh) with 8 CPUs and 16 threads.
----
- arch/um/include/shared/os.h |  1 +
- arch/um/kernel/tlb.c        | 12 ++++++++++--
- arch/um/os-Linux/process.c  | 13 +++++++++++++
- 3 files changed, 24 insertions(+), 2 deletions(-)
 
+uml_threads_test=l:<ms> is a test aid: the kernel sees the end of a stub that much
+later, and not while a TLB flush waits. That is the case above, each time.
+---
+ arch/um/include/asm/mmu.h   |  2 ++
+ arch/um/include/shared/os.h |  1 +
+ arch/um/kernel/skas/mmu.c   | 14 ++++++++++++--
+ arch/um/kernel/tlb.c        | 17 +++++++++++++++--
+ arch/um/os-Linux/process.c  | 13 +++++++++++++
+ 5 files changed, 43 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index fa34b7f..c125850 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -48,6 +48,8 @@ typedef struct mm_context {
+ #endif /* !CONFIG_MMU */
+ } mm_context_t;
+ 
++extern atomic_t um_flush_waits;	/* SMP */
++
+ #define mm_id_context(ID) \
+ 	container_of((ID)->first ?: (ID), struct mm_context, id)
+ 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index a7bf5f5..7860f07 100644
 --- a/arch/um/include/shared/os.h
@@ -33,11 +51,66 @@ index a7bf5f5..7860f07 100644
  extern void os_kill_process(int pid, int reap_child);
  extern void os_kill_ptraced_process(int pid, int reap_child);
  
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index ad55a0a..dc405bc 100644
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -18,6 +18,7 @@
+ #include <skas.h>
+ #include <stub-data.h>
+ #include <init.h>
++#include <linux/delay.h>
+ 
+ /* Ensure the stub_data struct covers the allocated area */
+ static_assert(sizeof(struct stub_data) == STUB_DATA_PAGES * UM_KERN_PAGE_SIZE);
+@@ -427,9 +428,10 @@ static int __init uml_threads_test_setup(char *line, int *add)
+ }
+ 
+ __uml_setup("uml_threads_test=", uml_threads_test_setup,
+-"uml_threads_test=r:<n> or d:<n>\n"
++"uml_threads_test=r:<n>, d:<n> or l:<ms>\n"
+ "    A test aid. When a program gets its n-th host thread more: r: the host\n"
+-"    refuses what is queued for the stub, d: the stub dies.\n\n"
++"    refuses what is queued for the stub, d: the stub dies. l: the kernel sees\n"
++"    the end of a stub ms later, and not while a TLB flush waits for a stub.\n\n"
+ );
+ 
+ static int __init uml_threads_setup(char *line, int *add)
+@@ -496,6 +498,14 @@ static irqreturn_t mm_sigchld_irq(int irq, void* dev)
+ 	struct mm_context *mm_context;
+ 	pid_t pid;
+ 
++#ifdef CONFIG_SMP
++	/* As on a CPU that spins for a lock of the flusher: it cannot come here before */
++	if (unlikely(um_test_kind == 'l')) {
++		mdelay(um_test_slot);
++		while (atomic_read(&um_flush_waits))
++			cpu_relax();
++	}
++#endif
+ 	guard(spinlock)(&mm_list_lock);
+ 
+ 	while ((pid = os_reap_child()) > 0) {
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 4814622..9ff6e7d 100644
+index 4814622..b08b69c 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
-@@ -564,8 +564,16 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+@@ -386,6 +386,9 @@ void um_uaccess_end(void)
+ 	preempt_enable();
+ }
+ 
++/* How many TLB flushes wait for a stub now: for the test aid uml_threads_test=l */
++atomic_t um_flush_waits;
++
+ int um_more_slots(struct mm_id *mm_id)
+ {
+ 	return smp_load_acquire(&mm_id_context(mm_id)->nr_stubs) > 1;
+@@ -560,13 +563,23 @@ void um_tlb_flush_wait(struct mm_struct *mm)
+ 		if (WARN_ON_ONCE(READ_ONCE(id->cpu) == self + 1))
+ 			continue;
+ 		/* The stub stops on the kick and hands over to its CPU */
++		atomic_inc(&um_flush_waits);
+ 		os_kick_stub(id);
  		for (n = 1; READ_ONCE(id->seq) == seq &&
  		     READ_ONCE(id->pid) > 0; n++) {
  			cpu_relax();
@@ -54,8 +127,10 @@ index 4814622..9ff6e7d 100644
 +			if (os_stub_gone(id))
 +				break;
  		}
++		atomic_dec(&um_flush_waits);
  	}
  
+ 	for_each_online_cpu(cpu) {
 diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
 index 7628bac..17a6520 100644
 --- a/arch/um/os-Linux/process.c
