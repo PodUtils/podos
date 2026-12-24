@@ -7886,3 +7886,42 @@ Not shown: a UML kernel is a host program, and `arch/um` links it with
 ```sh
 kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/linux   # the same on both hosts
 ```
+
+# T-110: No check runs the faults of the vector driver that patch 0011 fixes
+
+**Source:** The move of the UML targets to Linux 7.4, 2026-12-24
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Patch `linux-7.4/0011` fixes five faults of the vector network driver. The
+boot check moves packets on `bess` and `tap`, but it passes without this
+patch too. A new kernel version can bring a fault back, and no check sees it.
+
+## Premise
+
+Read in the source of 7.4: the TX timer that stays off after a down and an
+up, the second free of a packet with a bad header, the header size of `gre`
+and `l2tpv3`, and the lock in a freed queue (`ethtool -S` on a device that is
+down). Seen one time in a boot check of `uml`: `vec0: Budget exhausted after
+napi rescheduled`. Not measured: each of these faults on a kernel without the
+patch.
+
+## Approach
+
+1. Add a check to `/init`: set `vec0` down and up two times, read its
+   statistics while it is down (`ETHTOOL_GSTATS`), then ping the peer.
+2. Let the peer of `uml-net.py` send a burst of more than 64 frames.
+3. Run a `gre` pair in a network namespace, with a packet whose key is wrong.
+4. Run each check on a kernel without patch `0011`, and keep those that fail
+   there.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # passes with the patch, fails without it
+```
