@@ -5,7 +5,9 @@
 # DOCKER   options of "docker run". A word "host:NAME=VALUE" is a sysctl of the
 #          host (it needs sudo); "alone": no other line runs beside it. The
 #          user is 4242:4242 with no capability and no-new-privileges, unless
-#          --user says something else. "-": no option
+#          --user says something else. "--user own": a user that no other
+#          container has (RLIMIT_NPROC counts all processes of a user of the
+#          host). "-": no option
 # WORDS    what hostneeds.c refuses
 # KERNEL   words for the command line of the kernel (hi.*: hosts-init.c). With
 #          hi.spread= the guest must do 3/4 of the work that the same number of
@@ -34,8 +36,8 @@ panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11 | end:11
 # Limits of processes and CPUs
 pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
-nproc-500      | --user 4243:4243 | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
-nproc-20       | --user 4244:4244 | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
+nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
+nproc-20       | --user own | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
 cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
 cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | - | -
 cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 | ok | ok | - | -

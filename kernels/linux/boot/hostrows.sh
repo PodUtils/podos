@@ -65,7 +65,7 @@ one() {
 	local mode="$1" name="$2" w="$4" kernel="$5" want="$6" log="$d/log/$1-$2.log" c="$tag-$1-$2" o opts=() rc=0 t0 ms line res code=FAIL need own did
 	case "$3" in *--user*) ;; *) opts=(--user 4242:4242) ;; esac
 	case "$3" in *--cap-add*) ;; *--user*0:0*) opts+=(--security-opt no-new-privileges) ;; *) opts+=(--cap-drop ALL --security-opt no-new-privileges) ;; esac
-	for o in $3; do case "$o" in host:* | alone) ;; *) opts+=("$o") ;; esac; done
+	for o in $3; do case "$o" in host:* | alone) ;; own) opts+=("$uid:$uid") ;; *) opts+=("$o") ;; esac; done
 	case "$mode" in seccomp) kernel="seccomp=on $kernel" ;; ptrace) [ "$target" = uml ] || kernel="seccomp=off ncpus=1 $kernel" ;; esac
 	[ "$mode" = ptrace ] || kernel="${HOSTROWS_NCPUS:+ncpus=$HOSTROWS_NCPUS} $kernel"
 	own=0
@@ -111,7 +111,7 @@ one() {
 }
 
 : >"$d/result.txt"
-jobs="${HOSTROWS_JOBS:-$(nproc)}"
+jobs="${HOSTROWS_JOBS:-$(nproc)}" uid=5000
 rows() { grep -v '^#' "$here/hostrows.txt" | sed 's/ *| */|/g; s/ *$//'; }
 # The lines with a sysctl of the host, and those that measure, come last, one after the other.
 for pass in together alone; do
@@ -132,6 +132,7 @@ for pass in together alone; do
 			[ "$target" != uml ] || want="$one"
 			[ "$want" != - ] || continue
 			while [ "$(jobs -rp | wc -l)" -ge "$([ $pass = alone ] && echo 1 || echo "$jobs")" ]; do wait -n || true; done
+			uid=$((uid + 1))
 			one "$m" "$name" "$opt" "$w" "$kernel" "$want" &
 		done
 	done < <(rows)
