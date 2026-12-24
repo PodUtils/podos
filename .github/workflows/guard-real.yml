@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: 0BSD
-# The memory guard of uml-inproc against a real memory limit and the real OOM
-# killer of a host (kernels/linux/boot/check-guard.sh, GUARD_REAL).
+# The memory guard of uml-inproc (kernels/linux/boot/check-guard.sh): against
+# hosts of any size, and against a real memory limit with the real OOM killer.
 name: guard-real
 on:
   push:
@@ -8,67 +8,89 @@ on:
     paths: [".github/workflows/guard-real.yml"]
 permissions:
   contents: read
-  actions: read
-env:
-  # A run whose artifact "kernel" is tested. Empty: build it here.
-  KERNEL_RUN: ""
 concurrency:
   group: guard-real-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  real:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        kernel: [new, base]
+    env:
+      # The series without the change of the guard.
+      BASE: d928287af0d1c6652c3f817bba16d30171ec17c8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The kernel of an earlier run
-        if: env.KERNEL_RUN != ''
-        run: |
-          gh run download "$KERNEL_RUN" -n kernel -D "$RUNNER_TEMP/linux/out/uml-inproc"
-          . kernels/lib.sh && work="$RUNNER_TEMP/linux" && ensure_zig "$RUNNER_TEMP/linux/tools"
-        env:
-          GH_TOKEN: ${{ github.token }}
       - name: Host packages
-        if: env.KERNEL_RUN == ''
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
             libdw-dev e2fsprogs
       - name: Build
-        if: env.KERNEL_RUN == ''
-        run: for s in source config kernel dist; do kernels/linux/build.sh uml-inproc $s; done
+        run: |
+          if [ "$KERNEL" = base ]; then
+            git fetch -q --depth 1 origin "$BASE" && git checkout -q "$BASE" -- kernels/linux/patches/linux-7.3.7/inproc
+          fi
+          for s in source config kernel dist; do kernels/linux/build.sh uml-inproc $s; done
+          mkdir k && cp "$PODOS_WORK/out/uml-inproc/linux" "k/$KERNEL"
         env:
           JOBS: "4"
+          KERNEL: ${{ matrix.kernel }}
           PODOS_WORK: ${{ runner.temp }}/linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: env.KERNEL_RUN == ''
         with:
-          name: kernel
-          path: ${{ runner.temp }}/linux/out/uml-inproc/linux
-      - name: The released kernel and this one, three times each
+          name: kernel-${{ matrix.kernel }}
+          path: k
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [real, table-released, table-new, cost]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run
         run: |
+          gh run download "$GITHUB_RUN_ID" -D "$RUNNER_TEMP/a" && mkdir "$RUNNER_TEMP/k" && mv "$RUNNER_TEMP"/a/*/* "$RUNNER_TEMP/k/"
           # The released kernel vm-20261218-b1258e1.
-          curl -fsSL -o "$RUNNER_TEMP/released" https://github.com/PodUtils/podos/releases/download/vm-20261218-b1258e1/uml-inproc-linux
-          echo "ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e  $RUNNER_TEMP/released" | sha256sum -c -
-          cp "$RUNNER_TEMP/linux/out/uml-inproc/linux" "$RUNNER_TEMP/new"
-          uname -r; free -m; stat -fc %T /sys/fs/cgroup; docker version --format '{{.Server.Version}}'
-          docker pull -q "$GUARD_DOCKER"
-          zig="$(ls "$RUNNER_TEMP"/linux/tools/zig/zig)"
-          for r in 1 2 3; do for k in released new; do for how in docker cgroup; do
-            tests=(v2 v2cache)
-            [ $how = docker ] || tests+=(v2high)
-            [ "$how$r" != cgroup1 ] || tests+=(v2highfull)
-            echo "=== round $r: $k, $how"
-            GUARD_REAL=$how kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/$k" "$RUNNER_TEMP/r-$k-$how-$r" "$zig" "${tests[@]}" || true
-          done; done; done 2>&1 | tee "$RUNNER_TEMP/result.txt"
-          sudo dmesg | grep -a "Memory cgroup out of memory" | tail -n 60 | cut -c1-200 | tee -a "$RUNNER_TEMP/result.txt" || true
+          curl -fsSL -o "$RUNNER_TEMP/k/released" https://github.com/PodUtils/podos/releases/download/vm-20261218-b1258e1/uml-inproc-linux
+          echo "ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e  $RUNNER_TEMP/k/released" | sha256sum -c -
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          (work="$RUNNER_TEMP/linux" && . kernels/lib.sh && ensure_zig "$RUNNER_TEMP/linux/tools")
+          uname -r; free -m; nproc; sha256sum "$RUNNER_TEMP"/k/*
+          check() { # HOW KERNEL ROUND TEST...
+            local how=$1 k=$2 r=$3; shift 3
+            echo "=== round $r: $k, ${how:-simulated}"
+            GUARD_REAL=$how kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/$k" "$RUNNER_TEMP/r-$k-${how:-sim}-$r" "$RUNNER_TEMP/linux/tools/zig/zig" "$@" || true
+          }
+          {
+            case "$WHAT" in
+            real)
+              docker pull -q "$GUARD_DOCKER"
+              for r in 1 2 3; do for k in released new; do
+                check docker $k $r v2 v2cache
+                check cgroup $k $r v2 v2cache v2high
+              done; done
+              check cgroup new 4 v2highfull
+              ;;
+            table-*) for r in 1 2; do check "" "${WHAT#table-}" $r; done ;;
+            cost) for r in 1 2 3; do for k in released base new; do check "" $k $r room roomv2 roomcache; done; done ;;
+            esac
+            sudo dmesg | grep -a "Memory cgroup out of memory" | tail -n 60 | cut -c1-200 || true
+          } 2>&1 | tee "$RUNNER_TEMP/result.txt"
         env:
+          WHAT: ${{ matrix.what }}
           GUARD_DOCKER: python:3.13-slim
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: guard-real
+          name: result-${{ matrix.what }}
           path: |
             ${{ runner.temp }}/result.txt
             ${{ runner.temp }}/r-*/guard/*.log

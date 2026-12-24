@@ -5,15 +5,15 @@ program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
 goes first, then the OOM killer of the guest ends a program.
 ---
- arch/um/inproc/memory.c | 1938 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 1938 insertions(+)
+ arch/um/inproc/memory.c | 1963 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 1963 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336a3ffd9d3
+index 0000000000000000000000000000000000000000..c61d68fe843b6b1ba754ad24e72cef5ef7dce742
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,1938 @@
+@@ -0,0 +1,1963 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -343,6 +343,7 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +static unsigned long um_count_avail, um_count_guest;	/* when the last count began: what the host could give, what the guest used */
 +static u64 um_counted;			/* and when that was */
 +static unsigned long um_mark;		/* what the programs had when the host last had its reserve: um_set_marks() */
++static bool um_marked;			/* it had it once */
 +atomic_long_t um_forked_pages;		/* what was shared by forks since the last exact look began: counted twice by the quick one */
 +/*
 + * All of these are the guard's: written by its thread alone. Who reads /proc/meminfo or /proc/inproc_memory makes a sum of his own
@@ -653,6 +654,7 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +	struct task_struct *t;
 +	int i;
 +
++	um_marked = true;
 +	WRITE_ONCE(um_mark, certain ? sum + limited : min(um_mark, quick + limited));
 +	um_mark_quick = certain ? quick + limited : min(um_mark_quick, quick + limited);
 +	if (certain) {
@@ -1423,6 +1425,13 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
 +#define UM_FLOOR	(SZ_512M >> PAGE_SHIFT)	/* with less than this nobody is ended for the host */
 +#define UM_SERVICES	(384UL << (20 - PAGE_SHIFT))	/* what the programs may have on a host that was short when this machine began */
++/*
++ * But not down to nothing: from the moment when somebody is to blame until all stand still they go on for up to a quarter of a second (a
++ * count, and the tick that stops each). So the host has to have as much left as they took in the last one, and UM_LAST: that stays,
++ * however fast they are. There all that they have is growth, and the largest goes, also when this machine has less than UM_FLOOR.
++ */
++#define UM_WINDOW	((s64)NSEC_PER_SEC / 4)
++#define UM_LAST		(SZ_32M >> PAGE_SHIFT)
 +
 +/* How much page cache stays: none when the guest itself needs the memory, um.keep_cache when others do; or only what is free goes */
 +enum { UM_KEEP_NONE, UM_KEEP_SOME, UM_KEEP_ALL };
@@ -1529,7 +1538,8 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 + * active, the guard took that for warm and gave nothing, and the host ended the notebook (podvm).
 + */
 +#define UM_SOFT_SOON	15
-+#define UM_SOFT_LEAST	(SZ_64M >> PAGE_SHIFT)	/* and only when so much has gone in the last second */
++#define UM_SOFT_FAST	4
++#define UM_SOFT_LEAST	((long)SZ_64M >> PAGE_SHIFT)	/* and only when so much goes in a second */
 +
 +static unsigned long um_host_soft(void)
 +{
@@ -1616,6 +1626,12 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +		others >> (20 - PAGE_SHIFT), um_host_total >> (20 - PAGE_SHIFT), lack >> (20 - PAGE_SHIFT), used >> (20 - PAGE_SHIFT));
 +}
 +
++/* What has gone in the last "window" ns, by what it was before and what has gone in the last dt ns: older ones count less and less */
++static long um_lately(long sum, long more, s64 dt, s64 window)
++{
++	return div64_s64((s64)sum * window, window + dt) + div64_s64((s64)more * window, max(dt, window));
++}
++
 +/* The sum is above the mark: is it more than another number of programs asked? See um_ask_short */
 +static bool um_growth_is_sure(unsigned long least)
 +{
@@ -1628,7 +1644,7 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +static int um_memory_thread(void *unused)
 +{
 +	unsigned long rest = 0, speed = 0, was_avail = 0, was_guest = 0;	/* speed: pages a second that the programs take, at most */
-+	long pace = 0;				/* and what they have taken in the last second or so: older ones count less and less */
++	long taken = 0, pace = 0;		/* and the pages that they have taken in the last UM_WINDOW, and in the last second */
 +	unsigned long growth = 0;		/* how much more the programs have than when the host last had its reserve */
 +	bool grew = false;			/* the host is short of memory, and the guest has grown since: else it is not its fault */
 +	unsigned long next_give = 0, pause = 0;	/* nothing left to give: when to try again */
@@ -1686,7 +1702,8 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +
 +			speed = max(speed * 3 / 4, (unsigned long)div64_u64((u64)lost * NSEC_PER_SEC, max_t(u64, now - was, TICK_NSEC)));
 +			/* the two are not read in one moment: 10 MiB too much in this tick and too little in the next are nobody's */
-+			pace += (long)(had - has) - (long)div_u64((u64)abs(pace) * min_t(u64, now - was, NSEC_PER_SEC) >> 10, NSEC_PER_SEC >> 10) * (pace < 0 ? -1 : 1);
++			taken = um_lately(taken, had - has, now - was, UM_WINDOW);
++			pace = um_lately(pace, had - has, now - was, NSEC_PER_SEC);
 +		}
 +		was = now;
 +		was_avail = um_host_avail;
@@ -1745,7 +1762,12 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +			 * than a sixteenth of the reserve is missing nobody waits or ends.
 +			 */
 +			least = max(min(low / 4, um_host_hard / 2), low / 16);
-+			grew = um_host_hard + low / 16 < low && growth > least && guest > UM_FLOOR && um_growth_is_sure(least);
++			if (!um_marked && um_host_hard < UM_LAST + max(taken, 0L)) {
++				growth = progs;
++				grew = growth > low / 16;
++			} else {
++				grew = um_host_hard + low / 16 < low && growth > least && guest > UM_FLOOR && um_growth_is_sure(least);
++			}
 +		}
 +		um_max_total = max(um_max_total, used);
 +		over = used - min(used, limit);
@@ -1829,9 +1851,12 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +		 * The host would be at its reserve in less than UM_SOFT_SOON s: the page cache goes back now, also in a round that let
 +		 * programs go on. Else a fast fall, in which every count stops the programs and the next round lets them go, never came to
 +		 * the giving back before the line (a holder outside at full speed, the host from 1.4 GB to nothing in 3 s, on Colab).
-+		 * By the pace, not by the speed of one tick: that had all page cache go back on a host with 13 GB left, while a program read files.
++		 * By what has gone in a second, not by the speed of one tick: that had all page cache go back on a host with 13 GB left, while a
++		 * program read files. Only when it is dry in UM_SOFT_FAST s, there is no second to wait for.
 +		 */
-+		soon = pace > UM_SOFT_LEAST && um_host_avail - min(um_host_avail, low) < pace * UM_SOFT_SOON;
++		left = um_host_avail - min(um_host_avail, low);
++		soon = (pace > UM_SOFT_LEAST && left < pace * UM_SOFT_SOON) ||
++		       (taken > UM_SOFT_LEAST / 4 && left < taken * (NSEC_PER_SEC / UM_WINDOW) * UM_SOFT_FAST);
 +		if (um_memory_go(false) && !soon) {
 +			um_nap(1);
 +			continue;
@@ -1848,7 +1873,7 @@ index 0000000000000000000000000000000000000000..e3be8f8be1e7e21a51a077ca75786336
 +		lack = um_host_soft();
 +		/* how much the host has to have now to last UM_SOFT_SOON s at this speed: more than the softer limit when it goes fast */
 +		if (soon) {
-+			lack = max(lack, low + pace * UM_SOFT_SOON);
++			lack = max(lack, low + speed * UM_SOFT_SOON);
 +			um_nr_soon++;
 +		}
 +		lack -= min(lack, um_host_avail);

@@ -161,6 +161,8 @@ class State:
                 line = f.read()
         except OSError:
             return
+        if not line:    # it has been made, and is written now
+            return
         m = re.match(r"state=(\w+) host_mib=\d+ reserve_mib=\d+ guest_mib=\d+ ended=\d+ last=\S+ *\n$", line)
         state = m[1] if m and len(line) == 128 else "broken"
         self.last = line.strip()

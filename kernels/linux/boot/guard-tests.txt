@@ -19,7 +19,7 @@ read 3400
 host take 3800 400
 sleep 14
 # One large program takes the last of the host. An idle one of the same size stays.
-= large 6000 3600 4096 taker 200 state=ok,grown
+= large 6000 3600 4096 taker 200 state=ok,short,grown
 take idle 1200 0 0
 wait idle 20
 sleep 3
