@@ -7664,24 +7664,31 @@ has punched the holes. Until then no one can allocate these up to 128 MiB, and
 the allocator does not wait for them. The check stops all processes of the
 guest for 30 ms at a time, which makes that time longer.
 
-A second cause, shown on 2026-12-24: the lists of the guest CPUs. Linux lets
-them hold an eighth of all memory, and empties them only when reclaim gives
-something. A guest of 1 GiB that was full of tmpfs files ended a program with
-14 MiB in the free lists and 54 MiB in the lists of the CPUs.
+Two more causes, shown on 2026-12-24 and 2026-12-25:
+
+1. The lists of the guest CPUs. Linux lets them hold an eighth of all memory, and
+   empties them only when reclaim gives something. A guest of 1 GiB that was full
+   of tmpfs files ended a program with 14 MiB in the free lists and 54 MiB in the
+   lists of the CPUs.
+2. The guard. It took free memory that the host still held for memory in use,
+   called the guest full, and ended a program with 68 to 97 MiB free.
 
 ## Approach
 
 Patch `linux-7.4/inproc/0115`:
 
 1. The guard counts memory in the lists of the CPUs and on its way to the host as
-   free.
+   free. Free memory that the host still holds does not make the guest full: it
+   goes back, and nobody waits or ends for it.
 2. An OOM notifier empties the lists of the CPUs, and waits for the host, before
    Linux ends a program. It empties the lists 500 times in a second at most.
 3. The test `refill` of `check-guard.sh` fills the last 110 MiB again and again
    while they go back to the host. `page_reporting.hold_ms=100` makes that time
    longer.
 
-RESULTS-098
+Rounds with an ended program: released kernel `ee8373f5` 28 of 160 on a runner of
+GitHub (run 51643425160) and 27 of 160 on a leased machine. Patch `0115` with all
+three: 0 of 160 on the same leased machine.
 
 ## Prove
 

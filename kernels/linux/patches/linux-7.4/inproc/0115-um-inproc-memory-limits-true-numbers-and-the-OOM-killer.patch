@@ -15,16 +15,16 @@ Memory can be free and not in the free lists: in the lists of the other CPUs,
 or on its way to the host. The guard counts it as free, and the OOM killer of
 Linux takes it back before it ends a program.
 ---
- arch/um/inproc/memory.c | 2085 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2107 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
  mm/page_reporting.c | 22 +
- 2 files changed, 2107 insertions(+)
+ 2 files changed, 2129 insertions(+)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c41abd3fa
+index 0000000000000000000000000000000000000000..081da71eeb38da0f504a421097809cf8b3c82ec7
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2085 @@
+@@ -0,0 +1,2107 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -430,6 +430,17 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 +	unsigned long total = totalram_pages();
 +
 +	return max(total - min(total, um_free_pages()), um_held()) + atomic_long_read(&um_image_pages);
++}
++
++/*
++ * What of that is free here, and the host has it still. The guest can use it again and takes nothing from the host for that. So it is no
++ * reason to call the guest full: a guest with 97 MiB free, which did not go back at once, had a program ended for it (T-098 of podos).
++ */
++static unsigned long um_unreturned(void)
++{
++	unsigned long total = totalram_pages(), held = um_held();
++
++	return held - min(held, total - min(total, um_free_pages()));
 +}
 +
 +static unsigned long um_pid_pages(int pid, bool exact)
@@ -1120,7 +1131,7 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 + */
 +static bool um_memory_go(bool all)
 +{
-+	unsigned long low = um_host_low(), limit = totalram_pages() - totalram_pages() / 64, guest;
++	unsigned long low = um_host_low(), limit = totalram_pages() - totalram_pages() / 64 + um_unreturned(), guest;
 +	long from = um_host_rest;
 +	int full = um_memory_full, n = UM_GO_AT_ONCE;
 +	bool slept = false;
@@ -1797,7 +1808,8 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 +	um_round_start = jiffies;
 +	current->flags |= PF_MEMALLOC;		/* it never waits for the memory that it is to make */
 +	while (!kthread_should_stop()) {
-+		unsigned long total = totalram_pages(), limit = total - total / 64, low = um_host_low();
++		/* limit and total for the sum of what the host has for this guest, with what is free here and still there */
++		unsigned long extra = um_unreturned(), total = totalram_pages() + extra, limit = total - totalram_pages() / 64, low = um_host_low();
 +		unsigned long over, lack, guest, grown, took, used, most, left, wait, age, got, progs, least;
 +		bool count, last;
 +		u64 now;
@@ -1847,7 +1859,7 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 +		age = nsecs_to_jiffies(now - um_counted);
 +		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
 +			((most > limit || (um_host_avail < low && (grew || took > min(low / 16, um_host_hard / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
-+			took > max(rest / 2, total / 512);
++			took > max(rest / 2, totalram_pages() / 512);
 +		if (count) {
 +			/* what the programs take until the count is done, with an exact look if one may come: that can be a second and more */
 +			bool exact = um_exact_due(um_host_avail, low, now);
@@ -1855,11 +1867,14 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 +			u64 blind = exact ? min_t(u64, max_t(u64, um_exact_cost, min(um_small_forked * NSEC_PER_MSEC, UM_EXACT_BUDGET)), UM_EXACT_BLIND) : 0;
 +			unsigned long soon = div64_u64((u64)speed * (um_private_cost + blind + 2 * TICK_NSEC), NSEC_PER_SEC);
 +
-+			if (soon > total / 512 && (used + soon > limit || um_host_hard < low + soon))
++			if (soon > totalram_pages() / 512 && (used + soon > limit || um_host_hard < low + soon))
 +				um_memory_stop(um_host_avail < low && grew ? UM_STOP_ALL : max(um_memory_full, UM_STOP_GROWING));
 +			um_nr_counts++;
 +			um_step("count");
 +			used = um_memory_used(false);
++			extra = um_unreturned();	/* a count takes a while */
++			total = totalram_pages() + extra;
++			limit = total - totalram_pages() / 64;
 +			if (used > limit) {
 +				/*
 +				 * The exact look can take a while, and programs would fill a GiB meanwhile: so they wait, should it be true. If
@@ -2000,6 +2015,14 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 +		/* half of the time that the rest lasts at 8 GiB a second */
 +		left = min(limit - min(limit, most), um_host_avail - min(um_host_avail, low));
 +		wait = clamp(left * HZ / UM_FILL_PAGES / 2, 1UL, (unsigned long)HZ);
++		/* all together more than mem=, and some of it is free here: that goes back, and nobody waits for it */
++		if (extra > (SZ_16M >> PAGE_SHIFT) && used > limit - extra && time_after_eq(jiffies, pieces_next)) {
++			lack = min(extra, used - (limit - extra));
++			if (um_memory_reclaim(lack, false, UM_KEEP_ALL, 30) < lack / 2)
++				pieces_next = jiffies + 2 * HZ;
++			um_nap(1);
++			continue;
++		}
 +		lack = um_host_soft();
 +		/* how much the host has to have now to last UM_SOFT_SOON s at this speed: more than the softer limit when it goes fast */
 +		if (soon) {
@@ -2011,11 +2034,10 @@ index 0000000000000000000000000000000000000000..0b8e0490f3404a874c9a24d62acf348c
 +			bool fast = speed / 10 > (SZ_32M >> PAGE_SHIFT) || soon;
 +			/* what was read once; all page cache when it goes fast, or the host is short before the guard has begun */
 +			unsigned long cold = fast ? um_soft() : global_node_page_state(NR_INACTIVE_FILE), keep = (unsigned long)um_keep_mib << (20 - PAGE_SHIFT), seen;
-+			unsigned long spare = cold - min(cold, keep), pieces = total - min(total, um_free_pages());
++			unsigned long spare = cold - min(cold, keep), pieces = um_unreturned();
 +
 +			lack = min(lack, max(lack / 16, speed / 10));
 +			/* what is free here and not there goes back however little cache there is, and takes none of it along */
-+			pieces = um_held() - min(um_held(), pieces);
 +			if ((spare <= (SZ_1M >> PAGE_SHIFT) || (!fast && time_before(jiffies, soft_next))) && lack > (SZ_1M >> PAGE_SHIFT) && pieces > (SZ_16M >> PAGE_SHIFT) && (fast || time_after_eq(jiffies, pieces_next))) {
 +				um_nr_soft++;
 +				got = um_memory_reclaim(min(lack, pieces), false, UM_KEEP_ALL, fast ? 200 : 30);
