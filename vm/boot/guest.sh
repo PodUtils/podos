@@ -14,9 +14,9 @@ s=$(systemctl is-system-running)
 [ "$(hostname)" = vm-check ] && getent hosts vm-check >/dev/null && ok "name from the seed" || bad "name: $(hostname)"
 [ -s /run/../etc/machine-id ] && [ -s /etc/ssh/ssh_host_ed25519_key ] && ok "machine id and host keys of its own" || bad "machine id or host keys"
 [ "$(id -u agent)" = 1000 ] && ok "agent is uid 1000" || bad agent
-t "the notice at login" sh -c 'run-parts /etc/update-motd.d | grep -q "h [0-9]*m left"'
+t "the notice at login" sh -c 'test -n "$(run-parts /etc/update-motd.d | grep "h [0-9]*m left")"'
 t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -p MainPID --value tailscaled)/oom_score_adj"
-t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -qx "DefaultOOMScoreAdjust=0"'
+t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -x "DefaultOOMScoreAdjust=0"'
 # mount(8) starts /usr/sbin/mount.hostfs: with a kernel that has hostfs, the kernel mounts.
 t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs -o ro,/seed none /mnt/seed && findmnt -no FSTYPE,OPTIONS /mnt/seed | grep -E "^hostfs +ro" && test "$(cat /mnt/seed/hostname)" = "$(hostname)" && ! touch /mnt/seed/rw/no 2>/dev/null && test ! -e /run/hostfs && umount /mnt/seed'
 # The disk, the kernel, passt and the SSH key of the host lie beside the seed.
@@ -25,8 +25,8 @@ t "no way to the memory of the kernel" sh -c 'rm -f /tmp/mem && mknod /tmp/mem c
 t "vm-seed keys: a key that the host adds now" sh -c "echo '# no key' | /usr/lib/podos/vm-seed keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys"
 t "podos-vm-tailnet starts" systemctl start podos-vm-tailnet
 t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE /)") && b=$(dumpe2fs -h "$(findmnt -nro SOURCE /)" 2>/dev/null | sed -n "s/^Block count: *//p") && test "$((b * 4096))" = "$d" && test "$d" -gt 9000000000'
-t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -qx 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
-t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep -q "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep -q "via fe80::1 dev eth0"'
+t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -x 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
+t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep "via fe80::1 dev eth0"'
 t "sysctl: the image, then the command line" sh -c 'test "$(sysctl -n vm.dirty_bytes vm.dirty_background_bytes | paste -sd,)" = 209715200,41943040'
 t "no variable of the host" sh -c '! tr "\0" "\n" </proc/1/environ | grep TUNABLES'
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
@@ -51,6 +51,14 @@ t "docker: a build, and its steps have the score -10" sh -c 'cd "$(mktemp -d)" &
 # The package has 3 starts in 60 s, and then Docker stays down.
 t "docker: it starts again however often it ends" sh -c 'for i in 1 2 3 4 5; do p=$(systemctl show -p MainPID --value docker) && kill -KILL "$p" || exit 1
 	for j in $(seq 100); do n=$(systemctl show -p MainPID --value docker); test "$n" != 0 -a "$n" != "$p" && systemctl -q is-active docker && break; sleep 0.3; done; done; docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
+# The rules of ip6tables: MASQUERADE for the network, and DNAT for a port that
+# is published on an address of this machine (T-097).
+t "docker: a network with IPv6" bash -c 'ip link add six0 type dummy && ip link set six0 up && ip addr add fd00:99::1/64 dev six0 nodad &&
+	docker network create --ipv6 --subnet fd00:70d:1::/64 six && ip6tables -t nat -S POSTROUTING | grep -e "-s fd00:70d:1::/64 .*-j MASQUERADE" &&
+	docker run -d --name six --network six -p "[fd00:99::1]:8066:80" local/busybox /bin/sh -c "while :; do echo six | nc -l -p 80; done" &&
+	ip6tables -t nat -S DOCKER | grep -e "--dport 8066 .*-j DNAT" &&
+	for i in $(seq 50); do test "$(timeout 2 cat </dev/tcp/fd00:99::1/8066)" = six && exit 0; sleep 0.2; done; exit 1'
+docker rm -f six >/dev/null 2>&1; docker network rm six >/dev/null 2>&1; ip link del six0 2>/dev/null
 t "podman: run" sh -c "tar -C $d -c . | podman import -q - local/busybox && podman run --rm localhost/local/busybox /bin/sh -c 'echo in' | grep -x in"
 t "a compiler" sh -c 'cd /tmp && echo "int main(void){return 0;}" >a.c && gcc a.c -o a && ./a'
 t "python venv" python3 -m venv /tmp/venv

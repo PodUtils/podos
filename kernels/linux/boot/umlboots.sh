@@ -12,6 +12,7 @@ uml_more_boots() {
 	same_src_boots "${w[@]}"
 	blocked_boot "${w[@]}"
 	power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
+	[ "$target" = uml ] || exit_boots 5 "${w[@]}"
 	# Discards of the disk, hostfs (#77), and the growth of the disk.
 	# strace, which counts the discards, and ptrace mode do not go together.
 	[ "$target" != uml ] || export DISCARD_CALLS=off

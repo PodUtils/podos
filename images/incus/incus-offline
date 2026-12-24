@@ -111,7 +111,7 @@ ready() {
 	! grep -q 'type: nic' <<<"$out" || die "not ready: the default profile has a NIC" 15
 	grep -q 'type: disk' <<<"$out" || die "not ready: the default profile has no root disk" 15
 	[ -z "$(incus config get core.https_address 2>/dev/null)" ] || die "not ready: core.https_address is set" 15
-	! ss -Hltnp 2>/dev/null | grep -q incusd || die "not ready: incusd listens on TCP" 15
+	! grep -q incusd < <(ss -Hltnp 2>/dev/null) || die "not ready: incusd listens on TCP" 15
 	[ "$(incus network list -f csv 2>/dev/null | awk -F, '$3 == "YES"' | wc -l)" = 0 ] ||
 		die "not ready: a managed network exists" 15
 	say "ready: ${v% }; storage default (dir); profile default (root disk, no NIC); no TCP listener"

@@ -52,7 +52,7 @@ check() { # check NAME PATTERN
 check "release ends in -podos" '^7\.[0-9]+\.[0-9]+-podos'
 check "kwemu top-byte-ignore" '^tbi-ok 42'
 check "the guest reached the end" '^SMOKE-DONE'
-lag="$(grep -aoE '^lag-ms [0-9.]+' <<<"$log" | awk '{print $2}' | head -1 || true)"
+lag="$(grep -aoE '^lag-ms [0-9.]+' <<<"$log" | awk '{print $2}' | sed -n 1p || true)"
 if [ -n "$lag" ] && awk -v l="$lag" -v m="$max_lag_ms" 'BEGIN { exit !(l < m) }'; then
 	echo "smoke: 9p lag ${lag} ms (limit ${max_lag_ms} ms): pass"
 else
@@ -61,7 +61,7 @@ else
 fi
 # More boots: the command line of the first without kw.user (cli.ts appends
 # it again), plus a kw.cache=.
-base="$(grep -aoE '^cmdline: .*' <<<"$log" | head -1 | sed -E 's/^cmdline: //; s/ ?kw\.user=[^ ]*//')"
+base="$(grep -aoE '^cmdline: .*' <<<"$log" | sed -n 1p | sed -E 's/^cmdline: //; s/ ?kw\.user=[^ ]*//')"
 cache() { # cache VALUE PATTERN: the kernel takes VALUE, and a line has PATTERN
 	local text
 	set +e
