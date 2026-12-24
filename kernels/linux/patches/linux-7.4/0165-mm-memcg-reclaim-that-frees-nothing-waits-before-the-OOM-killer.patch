@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] mm: memcg: reclaim that frees nothing waits before the OOM killer
+
+A program in a cgroup with memory.max could be killed while its memory could go to a
+free swap device. khugepaged locks the anon_vma of a whole mapping while it makes a
+huge page. Reclaim leaves each page alone whose anon_vma is locked
+(folio_referenced() gives -1). So it frees nothing, and try_charge_memcg() tries 16
+times without a sleep and calls the OOM killer. khugepaged runs with nice 19: with
+one CPU it does not run before that.
+
+Now the task sleeps for one tick before it tries again after a round that freed
+nothing. A real OOM kill comes up to 16 ticks later.
+
+Measured with the check swapthp (192 MiB of huge pages, memory.max 64 MiB, a swap
+disk), one CPU, UML: 30 of 48 runs were killed when khugepaged looked for work each
+millisecond, 2 of 48 with its default, 0 of 48 when it slept.
+
+Origin: podos, T-215. Linux 7.4 has this fault.
+
+Reproducer: swapthp (kernels/linux/boot/cover.c) with ncpus=1 and 1 in
+/sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs.
+---
+ mm/memcontrol.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/mm/memcontrol.c b/mm/memcontrol.c
+index ec5acc3..e058d63 100644
+--- a/mm/memcontrol.c
++++ b/mm/memcontrol.c
+@@ -2806,8 +2806,16 @@ static int try_charge_memcg(struct mem_cgroup *memcg, gfp_t gfp_mask,
+ 	if (nr_reclaimed && nr_pages <= (1 << PAGE_ALLOC_COSTLY_ORDER))
+ 		goto retry;
+ 
+-	if (nr_retries--)
++	if (nr_retries--) {
++		/*
++		 * Reclaim freed nothing. Somebody can hold what it needs: it
++		 * leaves each page alone whose anon_vma is locked, and
++		 * khugepaged (nice 19) locks that of a whole mapping. With one
++		 * CPU, 16 rounds without a sleep are over before it runs again.
++		 */
++		schedule_timeout_killable(1);
+ 		goto retry;
++	}
+ 
+ 	if (gfp_mask & __GFP_RETRY_MAYFAIL)
+ 		goto nomem;
