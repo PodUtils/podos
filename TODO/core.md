@@ -1350,6 +1350,30 @@ its output with a run on the host.
 kernels/lkl/runner/build.sh all   # a static runner runs a static program
 ```
 
+## Note
+
+What a static runner needs from the library of T-115 (read in the source on
+2026-12-25, nothing built):
+
+1. No processes. `arch/lkl` starts kernel threads and the tasks of host
+   threads only: `copy_thread()` takes a function, not a register set. `fork`,
+   `clone` with a new address space, and `execve` of a program have no form.
+   The runner must refuse them with one line, or run them as host processes.
+2. A thread of the program gets a task by itself: `lkl_syscall()` makes one for
+   each host thread that calls it (`new_host_task()`), and ends it with the
+   thread. The runner passes `clone(CLONE_VM | CLONE_THREAD)` and `futex` to the
+   host.
+3. Memory. The library has no MMU (`CONFIG_MMU` is not set). `mmap`, `mprotect`,
+   `brk` and `munmap` go to the host. A mapping of a file of LKL is a copy.
+4. Signals. LKL delivers none to the program (the comment in
+   `syscalls_init()`): the runner keeps them on the host.
+5. A static decoder of x86-64 instructions for the rewrite, and a seccomp trap
+   (`SIGSYS`) for the call sites that it does not find. The library calls the
+   host through musl: these calls need a way past the filter (a range of
+   addresses, as `SECCOMP_RET_TRAP` with the instruction pointer).
+6. The TLS of the program and of the runner are two: a call must set `FS` to
+   the runner before `lkl_syscall()` and back after it.
+
 ## Start condition
 
 A project of PodUtils asks to use the runner (a COORD issue to podos).
@@ -3374,6 +3398,11 @@ zig. That tree does not build with 0.17.1 either:
 4. `zig cc` 0.17.1 builds `kernels/unkernel/smoke/input.c` and
    `kernels/unkernel/smoke/park.c` for `aarch64-linux-musl`. The guest
    programs of upstream and the `/init` of the boot check were not tried.
+
+Read on 2026-12-25: the head of the upstream tree (`56e03f9d13`) still wants
+0.16. `setup.sh` takes `ZIG_VERSION%.*` (0.16), and `build.zig` has
+`orelse .ReleaseFast` (line 29) and `b.getInstallPath(.prefix, "")` (line
+168), the two places that stop 0.17.1. So the start condition is not met.
 
 The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
 zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
@@ -8133,6 +8162,11 @@ Ubuntu 22.04 (2.38) it stops with one line and exit code 64, on Ubuntu 24.04
 that the host does not count at all. `ld.lld` gives another kernel: it needs all
 boot checks.
 
+Since 2026-12-25 `build.sh` gives clang the pinned `lld` as `ld` (`-B`, `use_lld`), and
+`check_ld` is gone. NOT PROVEN YET: the last link of `uml`, the boot checks of `uml`,
+`uml-smp` and `uml-inproc`, and the same bytes on Ubuntu 22.04 and 24.04. Do not merge it
+before that.
+
 ## Prove
 
 ```sh
@@ -9184,7 +9218,7 @@ gh workflow run images.yml -f images="debian-features ubuntu-features arch-featu
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9210,6 +9244,23 @@ that stopped, in a loop.
    verify mode on each build. Keep the output of a run that stops.
 2. When it stops again, run it in a loop in a debug build with core files,
    and read the backtrace.
+
+## Done
+
+Measured on 2026-12-25 on a Linux 6.18 x86_64 test machine: `tb-link` for riscv64 under a
+debug build of qemu-pcache 11.2.0 (`--enable-debug-tcg`, glibc) with the patches of
+today. Each round runs it with no cache, an empty cache, the warm cache, and two times in
+the verify mode.
+
+* The first loop: 1093 rounds, about 5460 runs, no SIGSEGV.
+* The second loop, with `alarm(60)`: 2200 rounds, 11000 runs, each with status 0 (it was
+  still running when this was written).
+
+So the fault did not come back. Its cause is not known.
+
+The test ends itself with `alarm(2)`. A machine under load reaches that limit: 33 runs of
+the first loop ended with SIGALRM (status 142), with no cache too. `pcache-tcg.sh` gives
+the test 50 s.
 
 ## Prove
 

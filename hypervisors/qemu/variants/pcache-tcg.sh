@@ -31,6 +31,10 @@ zig=$work/zig/zig
 export ZIG_GLOBAL_CACHE_DIR=$work/zc ZIG_LOCAL_CACHE_DIR=$work/zc
 tar -xJf "$dist/../source/qemu-$PKG_VERSION.tar.xz" -C "$work" "qemu-$PKG_VERSION/tests/tcg"
 tcg=$work/qemu-$PKG_VERSION/tests/tcg
+# tb-link ends itself after 2 s. On a loaded machine that is a slow run, not a
+# fault (T-135). The limit of one.sh is 60 s.
+sed -i 's/alarm(2);/alarm(50);/' "$tcg/multiarch/tb-link.c"
+grep -q 'alarm(50);' "$tcg/multiarch/tb-link.c" || die "tb-link.c of upstream has another alarm"
 
 triple() {
 	case $1 in
