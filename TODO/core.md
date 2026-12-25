@@ -12709,7 +12709,7 @@ gh workflow run images.yml -f images="agent-box-browser agent-box-dind"
 **Milestone:** M1
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -12743,13 +12743,52 @@ gh workflow run images.yml -f images="agent-box-browser agent-box-dind"
    `close()`, and not at the `write()` that made it.
 6. A mount option for the present way, for a share that both sides write.
 
+What `linux-7.4/0183` does, and where it is not the plan:
+
+- The bytes go to the host 20 ms after the first of them and not after a pause: a program
+  that writes all the time would else keep them for ever. 1 MiB does not wait for that.
+- `mmap()` and a lock write nothing out. The pages of a mapping are those of `write()`, and a
+  lock of the guest is not seen by the host.
+- A change of times, modes or owner and a new link write out too, and so does a `stat()`
+  that asks for a time. The time of a file is then the same before and after `close()`;
+  before, it was another one for 50 of 50 files.
+- `writethrough` is a flag of the share and an option of the mount. `append` implies it.
+- `write()` waits for the host as before for the first bytes of an empty file, with less than
+  128 MiB of room on the host, and after an error (60 s for no room and a quota, else 10 s).
+
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc boot   # hostjob: files, held
+kernels/linux/build.sh uml-smp boot      # hostwrite; hostjob: files, held
+kernels/linux/build.sh uml-inproc boot
 ```
 
 And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
+
+The first form had four faults that this check did not see and a second reader found: old
+memory of the guest in the file of the host after a short `write()`; an error that a child
+took from its parent; zeros in place of a line of the host after `fstat()`; and the bytes of a
+file in another one after a rename on the host. Each one has a case now, and `random` lets the
+guest and the host change one file by chance.
+
+2026-12-25, a leased machine, `uml-smp` and `uml-inproc` with 2 CPUs. Red on the present kernels:
+`held` of `hostjob` (the longest `write()` 2971 and 2428 ms while the host holds the file) and
+`times`. Red on kernels with one fault put in (`uml-smp`): whole pages to the host, no write-back
+at `close()`, none at `rename()`, the length of the host taken always, several passes at a
+time. Green on both new kernels: all boots of `hostwrite`, and `random` with 6 seeds of 40 s
+(10,200 rounds, 249,000 calls). `random` found the fault in 3 of 3 faulty kernels.
+
+A halt by mconsole: a program writes a number to a share, and then to a second mount with
+`writethrough`. 6 of 6 halts kept the first number. Without the repair 5 of 6 lost some. No boot
+check does this.
+
+The speed, 2026-12-25, a leased machine with nothing else to do, in turns, up to the end of
+`close()`, on the disk: 4 KiB on `uml-inproc` 198 MB/s before `0140` (range 121 to 610), 191 with
+it (88 to 498), 448 with `0183` (156 to 540), 11 rounds. An earlier series the same day gave 201,
+86 and 234. The other sizes are in `kernels/README.md`. New files of 4 KiB on a tmpfs: 29,940,
+22,472 and 25,739 a second (5 rounds).
+
+Open: the whole boot check of `uml` and `uml-smp-bbr3` with the last form, and a release with it.
 
 # T-231: uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it
 
