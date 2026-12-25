@@ -16,7 +16,9 @@
 # faults of T-116: "stale" and "stale-nopcid" (a user page that is gone, with
 # and without PCID), "recycle" (a process reads the memory of another), "cpuid"
 # (CPUID faulting stays in the guest), "idle" (a root outside of the memory ends
-# the guest, not the host) and "bench".
+# the guest, not the host) and "bench". "abi" (pvm-abi.c) and "stress" (pvm-stress.c)
+# have a small VMM of their own (pvm-vm.c) and no Linux guest: they use the interface
+# in the ways that a hostile guest can.
 #
 # Variables: PVM_ACCEL (kvm, the default, or tcg), PVM_TESTS (the guests to
 # run, default all), PVM_LEVELS (4 or 5: the page table levels of the host; the
@@ -55,7 +57,7 @@ pack "$dir/guest" "$dir/guest.cpio.gz"
 "$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/small/init" "$here/pvm-guest.c"
 pack "$dir/small" "$dir/host/small.cpio.gz"
 
-"$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/host/init" "$here/pvm-outer.c" "$here/pvm-tests.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -o "$dir/host/init" "$here"/pvm-{outer,tests,vm,abi,stress}.c
 m="$(echo "$mods"/lib/modules/*)"
 [ -f "$m/modules.dep" ] || depmod -b "$mods" "${m##*/}"
 line="$(grep -E '(^|/)kvm-pvm\.ko[^:]*:' "$m/modules.dep")" || { echo "pvm-nested: no kvm-pvm module in $m" >&2; exit 1; }
@@ -86,9 +88,9 @@ args recycle 1 file:/tmp/recycle.log /small.cpio.gz pvmtest=recycle
 args cpuid 1 file:/tmp/cpuid.log /small.cpio.gz pvmtest=cpuid
 args bench 1 file:/tmp/bench.log /small.cpio.gz pvmtest=bench
 args idle 1 file:/tmp/idle.log /small.cpio.gz pvmtest=idle -gdb unix:/tmp/gdb,server=on,wait=off
-tests="${PVM_TESTS:-boot stale stale-nopcid recycle cpuid bench idle}"
+tests="${PVM_TESTS:-boot stale stale-nopcid recycle cpuid bench idle abi stress}"
 for t in $tests; do
-	[ -f "$dir/host/args/$t" ] || { echo "pvm-nested: PVM_TESTS: no test $t" >&2; exit 64; }
+	[ "$t" = abi ] || [ "$t" = stress ] || [ -f "$dir/host/args/$t" ] || { echo "pvm-nested: PVM_TESTS: no test $t" >&2; exit 64; }
 	echo "$t" >>"$dir/host/tests"
 done
 pack "$dir/host" "$dir/host.cpio.gz"
