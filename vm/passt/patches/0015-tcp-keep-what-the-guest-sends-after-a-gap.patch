@@ -29,9 +29,10 @@ data in a slot is a part of what was offered, and there is room for it when the
 gap closes. The data of a 17th connection with a gap, more than 32 separate
 ranges, and data more than 4 MiB after the gap are thrown away as before, and the
 guest sends them again. But a slot that got nothing for more than a second goes to
-the new connection: else 16 that stand still would block all others. So a guest can make passt take 64 MiB more at most. The memory is not used
-before the first gap, and goes back when the gap closes, at a reset, at the close,
-and when a client connects; up to 256 KiB for each slot stay.
+the new connection: else 16 that stand still would block all others. So a guest
+can make passt take 64 MiB more at most. The memory is not used before the first
+gap, and goes back when the gap closes, at a reset, at the close, and when a
+client connects; up to 256 KiB for each slot stay.
 
 What can go wrong: a byte at a wrong place would be data that is wrong at the
 server. vm/passt/check.py has the case "gap", which compares each byte. tcp_ooo.c
