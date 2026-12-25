@@ -13593,6 +13593,48 @@ grep -c invlpgb /proc/cpuinfo   # on the host: not 0
 kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG   # pass
 ```
 
+# T-300: The check of a full disk raced with the repair of the system and with journald
+
+**Source:** Run 51814539400 of `release.yml`, job `web / checks (node-debian, node)`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+Check 15 was red in two points: `E: Could not get lock /var/lib/dpkg/lock-frontend. It is
+held by process 669 (dpkg)`, and "journald writes again". The bundle and the image had the
+bytes of `podos-20261225-013ed82`, where it was green.
+
+## Premise
+
+Measured on a rootless host with those files. `guest-repair.timer` fires 8 s after the
+boot, and the unit waits until no package tool runs. Then it runs `dpkg --configure -a`,
+for 1 to 5 s after the room is back, while the check does the same by hand. journald reads
+the free space every 30 s. A rotation before that deletes the files that it has just
+archived ("max 16M, 0B free"), and the check found none: 2 of 8 rounds with no apt.
+
+## Approach
+
+1. The check stops the timer and starts the unit itself. The unit must leave whole packages.
+2. The error of dpkg must name the missing room. The exit code 2 of a held lock is not enough.
+3. The check of journald waits until journald sees the room.
+4. `DPkg::Lock::Timeout "60"` in the images `web` and `ubuntu`: apt waits for that repair.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --src SRC --bundle unkernel.wasm --image web-arm64.kwroot.erofs --packages webpkgs.ext4 --only 15
+```
+
+## Done
+
+2026-12-25. With the image of the release, the new line "apt waits for another package
+tool" is red (exit 100, the lock). With the setting in the same machine, the whole check is
+green (9 lines). Not run yet: an image that is built with the setting, and Chrome.
+
 # T-330: UML: TCP connections of the guest hang for minutes after passt stood still under full load
 
 **Source:** The load test of the release candidate, 2026-12-25

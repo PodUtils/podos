@@ -4,3 +4,6 @@ Acquire::PDiffs "false";
 Acquire::Languages "none";
 // A slow or proxied network: try again.
 Acquire::Retries "3";
+// After a full disk or a cut, the system repairs its packages by itself
+// (guest-repair.service). Wait for that, and do not end at once with "Could not get lock".
+DPkg::Lock::Timeout "60";
