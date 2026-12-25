@@ -87,7 +87,7 @@ export w port
 # The disk takes the driver from the seed by itself (podos-vm-gpu.service).
 guest_driver() {
 	g 'systemctl is-active podos-vm-gpu >/dev/null || { journalctl -b -u podos-vm-gpu -o cat --no-pager | tail -n 1; exit 1; }
-		[ -s /etc/cdi/nvidia.yaml ] || { echo "no CDI file"; exit 1; }; cat /usr/local/nvidia/version'
+		[ -s /run/cdi/nvidia.yaml ] || { echo "no CDI file"; exit 1; }; cat /usr/local/nvidia/version'
 }
 export -f guest_driver; export out
 step guest-driver 180 bash -c guest_driver || finish

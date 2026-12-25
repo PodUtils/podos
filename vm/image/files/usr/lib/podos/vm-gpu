@@ -15,7 +15,7 @@
 set -uo pipefail
 to=/usr/local/nvidia
 ld=/etc/ld.so.conf.d/podos-vm-nvidia.conf
-cdi=/etc/cdi/nvidia.yaml
+cdi=/run/cdi/nvidia.yaml
 run=/run/podos-vm
 seed="${1:-}"
 

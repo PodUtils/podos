@@ -50,8 +50,13 @@ Changes since `vm-20261225-dac5838`.
 
 | Before | Now |
 | --- | --- |
+| the seed has version 2 | version 3, with `driver/` (`vm/SEED.md`). A launcher that compares `seed.version` takes 3 |
 
 ### New
 
+* **A GPU of the host with no step in the guest** (T-153, `uml-smp` and NVIDIA only): put the output
+  of `vm-gpu-driver-files.sh` into `driver/` of the seed. The disk has the NVIDIA container
+  toolkit, and `docker run --device nvidia.com/gpu=all` gets the GPU. The scripts `vm-gpu-*` are in
+  the release. This start has not run with a real GPU yet.
 * passt can be updated under a running machine: stop it, start the new one on the same socket
   path, and the machine has its network again after about a second (T-233, `vm/README.md`).

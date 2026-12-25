@@ -9644,12 +9644,15 @@ blocking` passes on the T4; no test shows a lost event without it.
 
 1. Run `kernels/linux/boot/gpu-test.sh` in a gVisor sandbox with a GPU, and for
    hours. Measure `cuda.py ... blocking` on the host too.
-2. Put the NVIDIA container toolkit into the disk as pinned packages
-   (`vm/image/packages.list`), not configured.
-3. A unit in the disk: when the seed has the directory `driver`, put it in
-   place, run `ldconfig`, write the CDI file and restart Docker. It does so
-   again when the file `version` changes.
-4. The files of `vm/gpu/` go into the vm release, for the launcher of a consumer.
+2. The NVIDIA container toolkit is in the disk as pinned packages (`vm/image/pin.env`), not
+   as the runtime of Docker. Written on 2026-12-26.
+3. `podos-vm-gpu.service` in the disk: when the seed has the directory `driver`, it goes in
+   place before Docker starts, and the CDI file is written at each boot. Written on
+   2026-12-26. Tested with a fake driver, a fake device and a stub of `nvidia-ctk`. Not
+   shown: a real GPU, and a Docker container that gets it with no NVIDIA runtime.
+4. `devices.sh`, `driver-files.sh` and `cuda.py` go into the vm release as `vm-gpu-NAME`.
+   Written on 2026-12-26.
+5. Run `gpu-test.sh` again on a host with a GPU: it uses the steps 2 and 3 now.
 
 ## Prove
 

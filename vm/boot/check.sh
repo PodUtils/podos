@@ -200,8 +200,8 @@ g '[ "$https_proxy$HTTPS_PROXY" = http://proxy.invalid:3128http://proxy.invalid:
 g '[ "$(grep -c "^URIs: http://mirror.invalid/ubuntu\$" /etc/apt/sources.list.d/ubuntu.sources)" = 2 ]' || die "the mirror of the seed"
 pass "the proxy and the mirror of the seed: logins, Docker, apt"
 grep -q '^driver: the seed has driver/, and the machine has no /dev/nvidiactl' "$w/seed/rw/problems" || die "driver/: rw/problems: $(cat "$w/seed/rw/problems")"
-g '[ "$(cat /usr/local/nvidia/lib/libcuda.so.1)" = library ] && [ "$(nvidia-smi)" = "driver tool" ] && [ ! -e /etc/cdi/nvidia.yaml ] &&
-	grep -qx /usr/local/nvidia/lib /etc/ld.so.conf.d/podos-vm-nvidia.conf && nvidia-ctk --version >/dev/null && systemctl is-active docker >/dev/null &&
+g '[ "$(cat /usr/local/nvidia/lib/libcuda.so.1)" = library ] && [ "$(nvidia-smi)" = "driver tool" ] && [ ! -e /run/cdi/nvidia.yaml ] &&
+	grep -qx /usr/local/nvidia/lib /etc/ld.so.conf.d/podos-vm-nvidia.conf && nvidia-ctk --version >/dev/null && [ "$(systemctl is-enabled nvidia-cdi-refresh.path)" = masked ] && systemctl is-active docker >/dev/null &&
 	n=$(stat -c %i /usr/local/nvidia/version) && ! /usr/lib/podos/vm-gpu 2>/dev/null && [ "$(stat -c %i /usr/local/nvidia/version)" = "$n" ]' ||
 	die "driver/: $(g 'ls -lR /usr/local/nvidia; journalctl -b -u podos-vm-gpu --no-pager | tail')"
 pass "the driver of a GPU goes in place one time, and a machine with no GPU says so"

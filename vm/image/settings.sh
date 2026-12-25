@@ -41,6 +41,11 @@ done
 # This machine has none, and a power-off waited up to 30 s for it.
 systemctl mask -q finalrd.service getty@tty1.service systemd-udev-settle.service setvtrgb.service
 
+# podos-vm-gpu writes the CDI file, with the path of the driver from the seed. The
+# unit of the package would write a second one with the same devices, and Docker
+# then takes neither.
+systemctl mask -q nvidia-cdi-refresh.path nvidia-cdi-refresh.service
+
 mkdir -p /usr/share/podos
 dpkg-query -W -f '${Package} ${Version}\n' | LC_ALL=C sort >/usr/share/podos/ubuntu-vm.packages
 apt-get clean
