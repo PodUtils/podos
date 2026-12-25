@@ -11069,3 +11069,59 @@ scripts/check-patches.sh   # exit 0, "0 in upstream" for each pinned version
   both are reported (the first does not go off alone).
 
 A patch that upstream has with another text is not found: read upstream for it.
+
+# T-225: um x86: arch_fixup() reads the exception table in an old form (GitHub #79)
+
+**Source:** GitHub #79
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+`arch/x86/um/fault.c` had its own entry of two longs. The entries of x86 are
+three `int`, each relative to its own field. A fault of the kernel at an
+instruction with an entry went on at a wrong address. The issue asks for
+`asm/extable.h` with the relative fixup address, a check that the include
+works there, and a test that faults at an entry in `uml` and `uml-smp`.
+
+## Premise
+
+Read on 2026-12-25: `linux-7.4/0051` is in the lists of `uml`, `uml-smp`,
+`uml-smp-bbr3` and `uml-inproc`, and `kernels/linux/boot/check.sh` requires
+the line of its self test for the first three.
+
+## Approach
+
+`linux-7.4/0051` (in main before this entry). Each ask:
+
+* The private structure is gone. `fault.c` includes `asm/extable.h`, and it is
+  a file of the kernel side now (no longer in `USER_OBJS`).
+* The fixup address is `&fixup->fixup + fixup->fixup`. It goes to the mcontext
+  that the host resumes: the registers that the issue writes to had no effect.
+* `segv()` asks the table before each panic.
+* `arch_fixup_test()` faults at entries at each boot and panics on a wrong
+  result. `uml-inproc` calls the same `arch_fixup()` from its own handler.
+
+The field reports of the issue are of GitHub #69: their author withdrew them.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all       # boot check: the line of the self test
+kernels/linux/build.sh uml-smp all
+```
+
+## Done
+
+2026-12-25. Commit: `linux-7.4/0051`, in main before this entry.
+
+* Green: run 51697497414 of `kernels.yml` (commit `d80c36bd`): the boot checks
+  of `uml`, `uml-smp`, `uml-smp-bbr3` and `uml-inproc` pass; the first three
+  require the line of the self test.
+* Green and red on a test machine: a `uml` kernel prints
+  `UML exception table: self test passed`. With the call of `arch_fixup()` in
+  `segv()` turned off, the same kernel stops with
+  `Kernel panic - not syncing: Segfault with no mm`.
