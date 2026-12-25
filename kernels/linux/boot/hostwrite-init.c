@@ -34,6 +34,21 @@ static long now_ms(clockid_t c)
 	return t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+// Until the host refuses what is behind 1 MiB of a file, or takes it again. 0: it did not come to that in 30 s
+static int limited(int want)
+{
+	long end = now_ms(CLOCK_MONOTONIC) + 30000;
+	int fd, is = !want;
+
+	while (is != want && now_ms(CLOCK_MONOTONIC) < end) {
+		usleep(50000);
+		fd = open("/h/probe", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		is = pwrite(fd, "", 1, 2 << 20) < 0 && errno == EFBIG;
+		close(fd);
+	}
+	return is == want;
+}
+
 // The host takes nothing behind 1 MiB of a file (limit-file.py)
 static int errors(void)
 {
@@ -41,7 +56,8 @@ static int errors(void)
 	int fd, i, bad = 0, r, err, refused = 0;
 
 	printf("hostwrite: begins\n");
-	sleep(2);
+	if (!limited(1))
+		return 1;
 	fd = open("/h/closed", O_WRONLY | O_CREAT, 0644);
 	r = pwrite(fd, b, 100, 2 << 20);
 	err = r == 100 ? close(fd) ? errno : 0 : errno;
@@ -75,7 +91,8 @@ static int errors(void)
 	bad |= refused != 20;
 	close(fd);
 	printf("hostwrite: ends\n");
-	sleep(1);
+	if (!limited(0))
+		return 1;
 	fd = open("/h/after", O_WRONLY | O_CREAT, 0644);
 	bad |= pwrite(fd, b, 10, 2 << 20) != 10 || close(fd);
 	return bad;
@@ -202,10 +219,12 @@ static int edges(void)
 
 shared:
 	fd = open("/h/shared", O_RDWR | O_CREAT, 0644);
-	if (write(fd, "guest\n", 6) != 6 || link("/h/shared", "/h/shared2"))
+	// The read brings the page into the cache, with zeros behind the line
+	if (write(fd, "guest\n", 6) != 6 || pread(fd, b, 100, 0) != 6 || link("/h/shared", "/h/shared2"))
 		return 1;
 	printf("hostwrite: begins\n");
-	sleep(2);	// the host adds "host\n"
+	for (i = 0; i < 600 && access("/h/added", F_OK); i++)	// the host adds "host\n", and says so
+		usleep(50000);
 	r = fstat(fd, &st) ? -1 : pread(fd, b, 100, 0);
 	if (r != st.st_size || (r != 6 && r != 11) || memcmp(b, "guest\nhost\n", r)) {
 		printf("hostwrite: edges: after the host has added a line, fstat() says %d bytes, and byte 6 of %d is %d\n", (int)st.st_size, r, b[6]);

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: 0BSD
 """hostwrite-user.py add LOG SHARE: the program of the host for hostwrite.sh. After
 the line "begins" in LOG it adds a line to SHARE/shared, a file that a program of the
-guest has open. Exit codes: 0 done, 1 no such line in 60 s, 64 usage."""
+guest has open, and then makes SHARE/added. Exit codes: 0 done, 1 no such line in 60 s, 64 usage."""
 import sys
 import time
 
@@ -25,6 +25,7 @@ def main(argv):
         return 1
     with open(argv[3] + "/shared", "a") as f:
         f.write("host\n")
+    open(argv[3] + "/added", "w").close()
     return 0
 
 
