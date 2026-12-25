@@ -669,17 +669,22 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   the console and for hostfs. The host can hold a writer up for a minute, and a
   guest CPU that waits there hears no interrupt. The program waits as before.
   To hand a write over costs time. One call takes up to 1 MiB, so large writes
-  gain, and small ones on `uml-inproc` lose. MB/s for `write()` on hostfs,
-  medians of nine rounds in turns on a hosted runner with 4 CPUs:
+  gain. **Small writes on a share are slower**: `write()` of 4 KiB on `uml-inproc` has
+  54 % of the speed that it had on ext4 (single rounds: 178 to 880 MB/s). That is the price for a guest that the host
+  cannot stop with a slow disk (T-230). MB/s for `write()` on hostfs, medians of 7
+  rounds in turns on a hosted runner with 4 CPUs:
 
 | `write()` of | The share is on | `uml-inproc`, without | with | `uml`, without | with |
 | --- | --- | --- | --- | --- | --- |
-| 4 KiB | ext4 | 879 | 47 | 127 | 124 |
-| 64 KiB | ext4 | 627 | 425 | 682 | 819 |
-| 1 MiB | ext4 | 602 | 2000 | 967 | 2336 |
-| 4 KiB | tmpfs | 622 | 49 | 126 | 119 |
-| 64 KiB | tmpfs | 1171 | 552 | 786 | 762 |
-| 1 MiB | tmpfs | 1174 | 1571 | 1196 | 1673 |
+| 4 KiB | ext4 | 917 | 492 | 140 | 130 |
+| 64 KiB | ext4 | 941 | 808 | 841 | 1012 |
+| 1 MiB | ext4 | 930 | 1579 | 1286 | 1581 |
+| 4 KiB | tmpfs | 918 | 456 | 136 | 129 |
+| 64 KiB | tmpfs | 1192 | 818 | 956 | 955 |
+| 1 MiB | tmpfs | 1130 | 1055 | 1558 | 1511 |
+
+  4 KiB on ext4 with a quota of 1.5 CPUs (`cpu.max`): 922 without and 278 with. With as many
+  busy programs on the host as it has CPUs: 312 and 55.
 
 #### Page tables
 
