@@ -9209,7 +9209,7 @@ ip -br link | wc -l     # 3 or less, with no Docker
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** done
+**Status:** partial
 
 ## Problem
 
@@ -9219,20 +9219,28 @@ these lines to tell the people in the machine. A change of the text breaks it.
 
 ## Premise
 
-The kernel has the directory of the guest on the host (`UML_DIR/UMID`), so no
-program in the image is needed.
+`/proc/inproc_memory` in the guest has the numbers of the guard. The image can
+write to `rw/` of the seed (`vm/SEED.md`).
 
 ## Approach
 
-Patch `linux-7.4/inproc/0115`: `um-memory` writes one line of 128 characters to
-`UML_DIR/UMID/memory`, with fixed keys: `state`, `host_mib`, `reserve_mib`,
-`guest_mib`, `ended`, `last`. `vm/README.md` tells a launcher how to read it. The
-text on the console is for people and can change.
+1. `vm-seed alive` reads from `/proc/inproc_memory` what the host has and below
+   which size it is short, and writes `host_free_mb=` and `host_short=` to `rw/state`.
+   Done. `vm/boot/check.sh` fails when the text of the kernel changes.
+2. For the host: `um-memory` writes one line of 128 characters to
+   `UML_DIR/UMID/memory`, with fixed keys: `state`, `host_mib`, `reserve_mib`,
+   `guest_mib`, `ended`, `last` (patch `linux-7.4/inproc/0115`). `vm/README.md` tells a
+   launcher how to read it. Done. `check-guard.sh` checks the states, the count and
+   the last name.
+3. Left: the image still reads two sentences of `/proc/inproc_memory`. Put the same
+   line there, and let `vm-seed` read it.
+4. The text on the console stays as it is.
 
 ## Prove
 
 ```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG large full never   # the states, the count and the last name are checked
+vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/state says host_short=1, then 0
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG large full never
 ```
 
 # T-150: A fork that the host refuses leaves a freed MM in the list of the UML kernel
