@@ -1,0 +1,40 @@
+# Each week: two builds of the image web from the same inputs give the same bytes, on
+# amd64 and on arm64 (images/repeat.sh). A build of images.yml and a release build each
+# image once, so they take no longer. A red run is the message: no issue.
+name: repeat
+on:
+  schedule:
+    - cron: "23 4 * * 2"
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "The image (agent-box, agent-box-dev, host or web)"
+        default: web
+permissions:
+  contents: read
+concurrency:
+  group: repeat-${{ github.ref }}-${{ inputs.image }}
+  cancel-in-progress: false
+jobs:
+  repeat:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mmdebstrap debian-archive-keyring \
+            erofs-utils e2fsprogs python3 xz-utils zstd
+      - name: Two builds, the same bytes
+        env:
+          IMAGE: ${{ inputs.image || 'web' }}
+          ARCH: ${{ matrix.arch }}
+        run: sudo env PODOS_WORK="$RUNNER_TEMP/images" images/repeat.sh "$IMAGE" "$ARCH"
