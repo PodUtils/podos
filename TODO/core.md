@@ -9575,15 +9575,17 @@ write to `rw/` of the seed (`vm/SEED.md`).
    line there, and let `vm-seed` read it.
 4. The text on the console stays as it is.
 
-Result (2026-12-25): point 3 is done. The first line of `/proc/inproc_memory` is that of
-the file for the host (patch `linux-7.4/inproc/0164`), and `vm-seed` reads it.
-
 ## Prove
 
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/state says host_short=1, then 0
 kernels/linux/boot/check-guard.sh IMAGE .work ZIG large full never
 ```
+
+## Done
+
+2026-12-25. Point 3 is done. The first line of `/proc/inproc_memory` is that of
+the file for the host (patch `linux-7.4/inproc/0164`), and `vm-seed` reads it.
 
 # T-150: A fork that the host refuses leaves a freed MM in the list of the UML kernel
 
@@ -10175,7 +10177,15 @@ Done in part: a crowd of forked programs that are smaller than 16 MiB each is
 judged by its session, before the largest program of all is taken. Three of 20
 fork bombs had ended the idle program (run 51726073180).
 
-Result (2026-12-25): the share of each program does not do it: half of what a parent has
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle forkidle2 rpools rold rstale rstaleidle rmix
+```
+
+## Done
+
+2026-12-25. The share of each program does not do it: half of what a parent has
 goes to its child at the fork, and comes back when the child ends. The sum of the
 shares of a whole family of forks grows only by a write. Patch `linux-7.4/inproc/0163`
 gives each family a number, remembers the sum of each at the mark, and ends the
@@ -10185,12 +10195,6 @@ child without an `exec` that is larger: it was ended without the patch.
 The second reading found three more ways to end the wrong program, each with a test that
 is red without its repair: several families that grew together (`rpools`), marks from
 long ago (`rold`), and large programs reckoned from a part (`rstale`).
-
-## Prove
-
-```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle forkidle2 rpools rold rstale rstaleidle rmix
-```
 
 # T-163: uml-inproc: the memory guard ends programs of a crowd that does not grow
 
@@ -10690,18 +10694,20 @@ other kernels.
 2. When it fails: empty the lists one time in `__alloc_pages_may_oom()`, as a patch
    for all targets. Look first if a newer Linux has it.
 
-Result (2026-12-25): the steps of `refill` do not show it on `uml-smp` (0 of 40), for they wait
-2 s after each free, and the lists get empty by themselves meanwhile. When another CPU
-wants the memory at once, Linux ended a program in 29 and 20 of 60 rounds, and init in a
-third run (1 GiB, 4 CPUs). Patch `linux-7.4/0200`, for each target: 0 of 180 rounds. A guest
-that is really full loses its largest program as before. Linux master of 2026-12-16 has
-the same code as 7.4.
-
 ## Prove
 
 ```sh
 kernels/linux/boot/pcpfull.sh NAME IMAGE .work ZIG ncpus=4 seccomp=on   # uml-smp: 0 of 60 rounds had no memory
 ```
+
+## Done
+
+2026-12-25. The steps of `refill` do not show it on `uml-smp` (0 of 40), for they wait
+2 s after each free, and the lists get empty by themselves meanwhile. When another CPU
+wants the memory at once, Linux ended a program in 29 and 20 of 60 rounds, and init in a
+third run (1 GiB, 4 CPUs). Patch `linux-7.4/0200`, for each target: 0 of 180 rounds. A guest
+that is really full loses its largest program as before. Linux master of 2026-12-16 has
+the same code as 7.4.
 
 # T-177: uml-inproc: memory of the guest kernel that grows on a short host is not stopped
 
@@ -10731,7 +10737,15 @@ the sum.
    value at the mark. When that has grown and programs and files have not, stop
    those that take memory in the kernel.
 
-Result (2026-12-25): shown, and worse than by reading. With pipes that nobody reads,
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes socks pipesout   # the host keeps 100 MiB
+```
+
+## Done
+
+2026-12-25. Shown, and worse than by reading. With pipes that nobody reads,
 and with sockets, the host had nothing left for 6.6 and 4.8 s, and the guard ended an
 idle program that was larger. The hog went on.
 
@@ -10742,12 +10756,6 @@ all programs for who has it in pipes and sockets, and ends that one. The host ke
 
 Left out: other memory of the kernel (page tables, inodes) belongs to no file. The
 guard ends nobody for it.
-
-## Prove
-
-```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes socks pipesout   # the host keeps 100 MiB
-```
 
 # T-178: uml-inproc and uml-smp: a guest CPU makes the holes for free memory
 
@@ -10777,18 +10785,20 @@ when the file is on a disk, the call can sleep. The host threads of
 2. Make the holes on a host thread, a batch at a time. The worker sleeps
    meanwhile.
 
-Result (2026-12-25): shown with a host that holds one hole up for 4 s (`slowcall`, `hold=`):
-the clock of a guest CPU stood still for 4005 ms on `uml-smp`, 4001 ms on `uml-inproc`
-and 4019 ms on `uml`. With patch `linux-7.4/0143` a host thread makes the holes, up to 32 in
-one job: 46 ms on `uml-smp` and 50 ms on `uml-inproc`. The guard of `uml-inproc` gives
-free pieces back by itself. It has a thread of the guest for that and looks at the
-host meanwhile (`linux-7.4/inproc/0162`).
-
 ## Prove
 
 ```sh
 kernels/linux/boot/hostjob.sh NAME IMAGE .work ZIG ncpus=2   # "a hole: N ms" stays below 1000
 ```
+
+## Done
+
+2026-12-25. Shown with a host that holds one hole up for 4 s (`slowcall`, `hold=`):
+the clock of a guest CPU stood still for 4005 ms on `uml-smp`, 4001 ms on `uml-inproc`
+and 4019 ms on `uml`. With patch `linux-7.4/0143` a host thread makes the holes, up to 32 in
+one job: 46 ms on `uml-smp` and 50 ms on `uml-inproc`. The guard of `uml-inproc` gives
+free pieces back by itself. It has a thread of the guest for that and looks at the
+host meanwhile (`linux-7.4/inproc/0162`).
 
 # T-179: uml-inproc: a fork bomb makes a short host dry for seconds
 
@@ -10824,7 +10834,15 @@ thousands of programs share only about. The log shows two causes:
 2. When the host is dry, end as much as is missing, not half of it.
 3. With a real memory limit (`GUARD_REAL=cgroup`), see if the guest survives.
 
-Result (2026-12-25): the two causes above are the smaller part. With the number of the
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # stopped= stays below 6000
+```
+
+## Done
+
+2026-12-25. The two causes above are the smaller part. With the number of the
 cgroup of a quiet machine in place of the simulated one (`count=machine`), the
 host was not dry with either kernel. The guest was: all its programs stood still
 for 16 to 18 of 20 s, in 91 to 121 rounds, because the bomb came back after each
@@ -10837,12 +10855,6 @@ each time that it comes back, and the newest go first. The bomb is over after 5 
 6 rounds. The test `bomb` runs for 20 s now, and fails when the programs are
 stopped for more than 6 s (`stopped=`): 16215, 18299, 18433 and 17036 ms without the patch,
 2967, 2956 and 3029 ms with it.
-
-## Prove
-
-```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # stopped= stays below 6000
-```
 
 # T-180: uml-smp: a program with the alignment check flag loses its stub
 

@@ -7,62 +7,90 @@ names and options: move to the newest release.
 
 ## podos releases
 
-Changes since `podos-20261225-013ed82`.
+Changes since `podos-20261225-8e8451e`.
 
 ### Update for these faults
-
-* **`uml`, `uml-smp`, `uml-smp-bbr3`: the guest could panic when the network stalled**: the
-  program at the other end of its socket took no packets for more than half a second while
-  the guest sent UDP at full speed. Closed (T-234). Take `vec=0` out again.
-* **`uml`, `uml-smp`, `uml-smp-bbr3`: TCP uploads lost packets.** With an MTU of 1500 one
-  upload could fall below 1 MiB/s. The driver keeps its packets now (T-235). For a guest behind
-  passt take `passt` of the new `vm-*` release too: it threw away data as well.
-* **A guest with one CPU stood still while the other end of its network took no packets.**
-  Closed (T-237).
 
 * **`uml`, `uml-smp`, `uml-smp-bbr3`: the guest did not see a packet that had arrived**, until
   the next one came. With little traffic that was a stand-still. It came some times in a
   minute under load, in each release so far. Closed (T-241).
+* **Data loss: a file on a shared folder lost bytes** that a guest program added, with no
+  error, when a program looked at a second hard link of the file at that moment. `uml-smp`,
+  `uml-smp-bbr3`, `uml-inproc`. Closed (T-270). Look at files with more than one name that
+  grew on a share.
+* **Damaged files: the host replaced a file that the guest had open** (log rotation, an
+  editor), and the guest then wrote into the new file, over its bytes. Also a single file
+  that is mounted into a container. Each UML kernel. Closed (T-274).
+* **Data loss, `uml-inproc`: `mremap()` that moved memory could lose the data.** When the
+  kernel found no memory for it (for example at a cgroup limit), the call failed with
+  `ENOMEM` and the program then read zeros. Closed (T-167).
+* **`uml-inproc` ended with exit code 15 when the host refused one more thread or process.**
+  The machine goes on now. At the limit a `fork()` or `exec` fails, and programs with threads
+  are slower (T-099).
+* **`uml-inproc`: a `write()` whose buffer ends at memory with no access could hang for ever.**
+  Closed (T-272).
+* **`uml-inproc` on a short host:** a fork bomb, or a program that filled pipes or sockets,
+  could leave the host with no memory, or end an idle program. The guard ends the program
+  that takes the memory now (T-162, T-177, T-179).
+* **All Linux kernels: a program could be ended while memory was free** in the lists of other
+  CPUs. Closed (T-176).
+* **`uml`, `uml-smp`, `uml-smp-bbr3`, `uml-inproc`: the whole guest could stand still** while
+  the host was slow to take free memory back. A host thread does that work now (T-178).
+* **A limit for the size of a file on the host (`ulimit -f`) ended the UML kernel** at a write
+  to a share. The program in the guest gets an error now (T-271).
+* **UML kernels: a use of freed memory at an interrupt**, found by reading. Closed (T-236).
+* **`liblkl.a`: a virtio device could lose a wake-up**, and `/proc/kallsyms` gave wrong
+  addresses. Closed (T-115).
+* **`uml`, `uml-smp`, `uml-smp-bbr3`: an idle guest showed a load of its own.** Closed.
 
 ### What you must change
 
 | Before | Now |
 | --- | --- |
+| a program of the host sees the bytes of a guest on a share when `write()` returns | it sees them at `close()`, `fsync()` or some milliseconds later. An error of the host can show only at the next `write()`, `fsync()` or `close()`. A `kill -9` of the kernel can lose what was not closed or synced: usually the last 20 ms, about 1 s or more while the host holds the file. For the old way add `,writethrough`: `hostfs.NAME=DIR,writethrough` |
+| `liblkl.a` and its headers of Linux 6.18 | Linux 7.4: build your program again with the new headers |
 
 ### New
 
-* The network of a guest connects again by itself when the program at the other end of its
-  socket (passt) ends and starts again: about a second after it is back (T-233). TCP
-  connections through it are lost. The first start of the interface still needs a peer.
-* **`agent-box-browser` and `agent-box-dind`**: `agent-box` with Chromium, and with Docker for the box
-  itself (compose, buildx, and Docker without root in a container). On ghcr.io they have the tags
-  `browser-debian13` and `dind-debian13` of `agent-box` (`images/README.md`, T-232).
-* podos builds go on when a mirror drops a package or a file: each pinned download has a second
-  source, or a copy at podos (T-093). A consumer changes nothing.
+* **Small writes on a shared folder are fast again** (T-230): `write()` of 4 KiB gives
+  234 MB/s on `uml-inproc` (86 in `podos-20261225-013ed82`) and 291 on `uml-smp` (101).
+* `apt` in the images `web` and `ubuntu` waits up to 60 s for another package tool, and does
+  not end at once with `Could not get lock`.
 
 ## vm releases
 
-Changes since `vm-20261225-dac5838`.
+Changes since `vm-20261225-8e8451e`.
 
 ### Update for these faults
 
-* **The machine could panic when the network stalled.** Closed (T-234): take `vec=0` out again.
-* **Uploads lost packets**, in the kernel and in passt. Closed in both (T-235): take the new
-  kernel and the new `passt` together. The MTU of 65520 stays the fastest.
-* **TCP connections hung for minutes after passt got no CPU for some seconds** under full load.
-  The queue of the interface is `fq` now, not the `fq_codel` of Ubuntu (T-330). In a machine that
-  runs, until its next boot: `tc qdisc replace dev eth0 root fq limit 20000 flow_limit 10000`.
-  Do not leave out the limits: `fq` alone loses bursts of UDP.
-  This is for the programs of the machine itself: 0 of 44 connections hung, 10 of 36 before.
-  **Known:** connections of a container can still hang when passt stands still for several
-  seconds under a flood of UDP. The next release takes that up.
+* **Data loss: a file on a share lost bytes** that a program added, with no error, when a
+  program looked at a second hard link of it at that moment. Closed (T-270).
+* **Damaged files: the host replaced a file on a share that the machine had open**, and the
+  machine then wrote into the new file. Closed (T-274).
+* **Data loss: `mremap()` that moved memory could lose the data**: `ENOMEM`, and then zeros.
+  Closed (T-167).
+* **The machine ended with exit code 15 when the host refused one more thread or process.**
+  It goes on now. At the limit a `fork()` or `exec` fails in the machine (T-099).
+* **A `write()` whose buffer ends at memory with no access could hang for ever.** Closed
+  (T-272).
+* **On a short host** a fork bomb, or a program that filled pipes or sockets, could leave the
+  host with no memory, or end an idle program. Closed (T-162, T-177, T-179).
+* **A program could be ended while memory was free** in the machine (T-176), and the machine
+  could stand still while the host was slow to take free memory back (T-178). Closed.
+* **A limit for the size of a file on the host ended the machine** at a write to a share.
+  Closed (T-271).
+* **Known:** connections of a container can still hang when passt stands still for several
+  seconds under a flood of UDP.
 
 ### What you must change
 
 | Before | Now |
 | --- | --- |
+| a program of the host sees the bytes of a file on a share when `write()` returns | at `close()`, `fsync()` or some milliseconds later. A `kill -9` of the machine can lose what was not closed or synced. For the old way add `,writethrough` to the share |
+| a program reads all of `/proc/inproc_memory` | read its first line only (`state=... host_mib=...`). The text of the other lines can change |
 
 ### New
 
-* passt can be updated under a running machine: stop it, start the new one on the same socket
-  path, and the machine has its network again after about a second (T-233, `vm/README.md`).
+* **Small writes on a share are fast again** (T-230).
+* On a short host the guard can end a program for the memory that it holds in pipes and
+  sockets.

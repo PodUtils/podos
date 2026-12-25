@@ -21,7 +21,7 @@ TMPDIR="$d/tmp" timeout -k 10 120 "$image" mem=1G "$@" initrd="$d/init.cpio.gz" 
 	uml_dir="$d/uml" umid=pcpfull panic=-1 </dev/null >"$d/log" 2>&1 || rc=$?
 said="$(sed -n 's/.*\(pcpfull: [0-9]* of .*\)/\1/p' "$d/log" | tr -d '\r')"
 if [ "$rc" != 0 ] || [[ $said != "pcpfull: 0 of "*"is ended" ]]; then
-	grep -a 'pcpfull:\|Killed process\|free_pcp:' "$d/log" | head -n 8 | cut -c1-200 >&2 || true
+	grep -a 'pcpfull:\|Killed process\|free_pcp:' "$d/log" | sed -n '1,8p' | cut -c1-200 >&2 || true
 	echo "boot check $name: fail: ${said:-pcpfull: exit $rc, no answer}" >&2
 	exit 1
 fi

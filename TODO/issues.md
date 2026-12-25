@@ -57,7 +57,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #64 | report | vm-state save: let the caller limit how long the machine stands still | closed (`vm-20261225-dac5838`) | T-088 |
 | #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | closed (`podos-20261225-013ed82`) | T-088, T-091 |
 | #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | closed (`vm-20261225-dac5838`) | T-098, T-103 |
-| #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | open | T-099 |
+| #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | closed (the release after `podos-20261225-8e8451e`) | T-099 |
 | #68 | report | uml-inproc: a program in a time namespace could read the clock from a freed page of the guest (cured in vm-20261218-b15ffec) | closed (`vm-20261218-b15ffec`) | T-100 |
 | #69 | report | uml-inproc: the guest ends itself when a host thread of a guest CPU goes away in a burst of short-lived threaded programs, with memory free | open | T-120 |
 | #72 | report | uml, uml-smp: the first program of the guest ends on a gVisor host (no trap number and no error code in the signal context) | closed (`podos-20261225-013ed82`) | T-150, T-152 |
@@ -66,7 +66,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #75 | report | uml-smp: Chrome's sandbox, kubelet and shared folders: syscall_rollback(), /proc/cpuinfo and hostfs_owner= | closed (`podos-20261225-013ed82`, `vm-20261225-dac5838`) | T-150, T-151 |
 | #76 | report | vm: what a launcher must still set from outside: Docker at -10 with no start limit, ip_forward before Docker, noreboot for uml-smp, the size of mem= | closed (`vm-20261225-dac5838`) | T-094, T-097 |
 | #77 | report | hostfs: no extended attributes in a share (an untested draft), and a link inside the share leads a mount out of hostfs=DIR | closed (`podos-20261225-013ed82`; T-141 has the share checks in gVisor) | T-141 |
-| #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | open | T-095, T-102 |
+| #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | closed (the release after `vm-20261225-8e8451e`) | T-095, T-102 |
 | #79 | report | um x86: arch_fixup() reads the exception table in a form that it no longer has | closed (`podos-20261225-013ed82`) | T-225 |
 | #80 | report | Linux 7.4, QEMU 11.2.0 and unkernel are out: which patches of podos they have, and which need a rebase | closed (`podos-20261225-013ed82`) | T-224 |
 | #82 | coord | COORD-018: uml-inproc no longer writes past a syscall instruction (to podnet) | open (answers `PodUtils/podnet#1029`) | T-127, T-128 |
