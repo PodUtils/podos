@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**226 entries: 47 open, 24 partial, 0 blocked, 155 done.**
+**226 entries: 46 open, 24 partial, 0 blocked, 156 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 10 | 0 | 64 | 75 |
 | P2 | 13 | 10 | 0 | 64 | 87 |
-| P3 | 33 | 4 | 0 | 25 | 62 |
-| All | 47 | 24 | 0 | 155 | 226 |
+| P3 | 32 | 4 | 0 | 26 | 62 |
+| All | 46 | 24 | 0 | 156 | 226 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -194,7 +194,7 @@ There is no `XL`: split larger work into two entries.
 | [T-171](core.md) | P2 | S | M1 | defect | done | The heap and .bss have exec permission in each UML kernel |
 | [T-172](core.md) | P2 | M | M1 | defect | done | uml-inproc: the waits with no bound, and what ends each |
 | [T-175](core.md) | P3 | M | M2 | research | partial | uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host |
-| [T-176](core.md) | P3 | S | M2 | defect | open | A full guest of the other kernels can end a program while memory is free in the lists of its CPUs |
+| [T-176](core.md) | P3 | S | M2 | defect | done | A full guest of the other kernels can end a program while memory is free in the lists of its CPUs |
 | [T-177](core.md) | P3 | M | M2 | defect | done | uml-inproc: memory of the guest kernel that grows on a short host is not stopped |
 | [T-178](core.md) | P2 | M | M2 | defect | done | uml-inproc and uml-smp: a guest CPU makes the holes for free memory |
 | [T-179](core.md) | P3 | M | M2 | defect | done | uml-inproc: a fork bomb makes a short host dry for seconds |

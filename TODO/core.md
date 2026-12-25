@@ -10667,7 +10667,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG aged   # with "files" for six 
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10690,10 +10690,17 @@ other kernels.
 2. When it fails: empty the lists one time in `__alloc_pages_may_oom()`, as a patch
    for all targets. Look first if a newer Linux has it.
 
+Result (2026-12-25): the steps of `refill` do not show it on `uml-smp` (0 of 40), for they wait
+2 s after each free, and the lists get empty by themselves meanwhile. When another CPU
+wants the memory at once, Linux ended a program in 29 and 20 of 60 rounds, and init in a
+third run (1 GiB, 4 CPUs). Patch `linux-7.4/0200`, for each target: 0 of 180 rounds. A guest
+that is really full loses its largest program as before. Linux master of 2026-12-16 has
+the same code as 7.4.
+
 ## Prove
 
 ```sh
-# "refill 20 60" in a uml-smp guest of 1 GiB: 0 of 20 rounds had no memory
+kernels/linux/boot/pcpfull.sh NAME IMAGE .work ZIG ncpus=4 seccomp=on   # uml-smp: 0 of 60 rounds had no memory
 ```
 
 # T-177: uml-inproc: memory of the guest kernel that grows on a short host is not stopped
@@ -13707,10 +13714,20 @@ Shown on 2026-12-25: one byte in each 2 MiB of a GiB under a limit of 64 MiB, no
 Linux splits huge pages that are mostly zero when a cgroup needs memory, but only when
 `khugepaged/max_ptes_none` is below 511.
 
+Tried on 2026-12-25, not merged: a change of `thp_underused()` for UML only, which takes 409
+in place of the default of `max_ptes_none` where a page is split under pressure.
+`khugepaged` keeps its default. The program was ended in 3 of 3 runs without it and in 0
+of 3 with it (4 s for 512 places, on a busy machine). A build of zstd under 100 MiB took
+39.8 s without and 39.2 s with it (medians of 5), but it split no page
+(`thp_underused_split_page` 0), so that says nothing about the cost of a split.
+
+By reading: with 409 as the default `khugepaged` makes no huge pages below 2 MiB any more
+and prints a warning.
+
 ## Approach
 
-1. Set `khugepaged/max_ptes_none` to 409 in `uml` and `uml-smp`, in the kernel or in the
-   images. Then no page with more than 409 unused parts stays whole under pressure.
+1. Change only the step that splits, as above. Measure it with a program that has huge
+   pages in use at its limit, and count the splits.
 2. Measure first what it costs a build and a database without a limit: `khugepaged` then
    makes fewer huge pages.
 3. Look at the targets with `madvise`: a program can ask for huge pages there too.

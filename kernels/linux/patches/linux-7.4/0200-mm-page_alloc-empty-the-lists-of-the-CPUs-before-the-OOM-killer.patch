@@ -1,0 +1,81 @@
+Subject: [PATCH] mm: page_alloc: empty the lists of the CPUs before the OOM killer
+
+Each CPU keeps free pages in lists of its own, all CPUs together up to an eighth of
+a zone (pcp->high_max). No other CPU can take them from there. An allocation that
+finds nothing in the free lists reclaims memory, and only when that gave something
+does __alloc_pages_direct_reclaim() empty the lists of all CPUs. When there is
+nothing to reclaim (no swap, and the memory is full of tmpfs files) nobody does,
+and Linux ends a program while that memory is free.
+
+Now __alloc_pages_may_oom() empties the lists one time, as its last step before
+out_of_memory(), and looks into the free lists once more. When the page is there,
+nobody is ended.
+
+Measured on uml-smp, 1 GiB, 4 CPUs, no swap, full of tmpfs files but for 40 MiB: one
+CPU frees 110 MiB, and a program on another CPU takes them at once. In 60 rounds
+Linux ended 29 and 20 programs, and once init, with 33 to 39 MiB in the lists of the
+CPUs. With this patch: 0 of 180 rounds. A program that really takes all memory is
+ended as before.
+
+What it costs: nothing, but at the step that would end a program. A guest that never
+gets there never runs it. There it runs each time that an allocation asks for the
+OOM killer, also again while a program that was ended is still on its way out. Only
+who has oom_lock does it: one at a time, and all others wait a tick and try again. So
+no storm of drains is expected, but 64 and more CPUs were not measured. The time goes by
+the pages in the lists, not by the number of CPUs: 0.2 ms in the median of 70 drains
+with 4 and 8 CPUs, at most 2.3 ms, for 29575 pages (115 MiB). By reading: the limit of
+an eighth is for all CPUs together (zone_highsize(), but for a least of 252 pages for
+each CPU), so 64 CPUs have no more pages
+in their lists than 4, and what is left for each empty CPU is to read one counter
+for each zone. A machine of 64 GiB with full lists would need some 160 ms, one
+time, and then it has 8 GiB free.
+
+Locks: drain_all_pages(NULL) takes pcpu_drain_mutex with a trylock and returns when
+somebody else has it, so nobody waits for that mutex with oom_lock held, and no
+circle can come of it. Inside it takes the lock of one list and the lock of the zone,
+as get_page_from_freelist() does a few lines above, also with oom_lock held. Nothing
+in the drain takes oom_lock, allocates or sleeps.
+
+What can go wrong:
+- While another CPU drains, this one does not, and can still end a program. That is
+  as before.
+- The watermark of the second look is the lowest one, that of the slow path of each
+  allocation. The look above it takes the highest one, because it asks another
+  question: whether a program that was just ended has made room.
+- Requests that never get to the OOM killer (__GFP_NORETRY, large orders,
+  __GFP_RETRY_MAYFAIL, __GFP_THISNODE) leave before this step.
+- A limit of a cgroup does not come here: it has a path of its own.
+
+Compared with Linux master of 2026-12-16 (b19b4bb118): __alloc_pages_may_oom(),
+__alloc_pages_direct_reclaim() and __drain_all_pages() are the same as in 7.4.
+Drop this patch when a release passes the reproducer.
+
+Reproducer: kernels/linux/boot/pcpfull.sh NAME IMAGE WORKDIR ZIG
+---
+ mm/page_alloc.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 2fef4092c913c1c06d827a37e8af60641129b44e..14fd477e43367f45063bed83e390683dfea584dc 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -4129,6 +4129,19 @@ __alloc_pages_may_oom(gfp_t gfp_mask, unsigned int order,
+ 	 * failures more gracefully we should just bail out here.
+ 	 */
+ 
++	/*
++	 * Free pages can be in the lists of other CPUs, up to an eighth of
++	 * the memory. __alloc_pages_direct_reclaim() empties these lists
++	 * only when reclaim has given something. Where there is nothing to
++	 * reclaim (no swap, all memory in a tmpfs) nobody has done it yet.
++	 */
++	drain_all_pages(NULL);
++	page = get_page_from_freelist((gfp_mask | __GFP_HARDWALL) &
++				      ~__GFP_DIRECT_RECLAIM, order,
++				      ac->alloc_flags|ALLOC_WMARK_MIN|ALLOC_CPUSET, ac);
++	if (page)
++		goto out;
++
+ 	/* Exhausted what can be done so it's blame time */
+ 	if (out_of_memory(&oc) ||
+ 	    WARN_ON_ONCE_GFP(gfp_mask & __GFP_NOFAIL, gfp_mask)) {
