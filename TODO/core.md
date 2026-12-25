@@ -12089,4 +12089,5 @@ kernels/linux/build.sh uml-smp boot   # forkframe
 2026-12-25, a leased machine, `um.test_fault_us=1000`, 2 and 4 CPUs. A kernel that gives up
 after the second look: the program died after 7 to 18 forks in 4 of 4 runs, and reads
 failed. With `0151`: 6,000 to 14,000 forks in each of 4 runs, no error. A second worker
-had the same with a delay of its own. With one CPU the delay shows nothing.
+had the same with a delay of its own. `uml` with one CPU, where the check sleeps: the twin
+that gives up died after 5 and 49 forks; with `0152` 2,792 and 2,917 forks, no error.
