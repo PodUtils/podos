@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: a task has its time to park after its disk request
+
+A cycle waits up to 15 s for a task that sleeps on a disk request of the host.
+But when the request ended after the 2 s of the phase, the phase was over in the
+same moment: the task ran, and was not at its park point yet. On a busy host the
+snapshot ended with "dd[106]:R did not park after 4839 ms".
+
+The phase now lasts 2 s from the last moment when a task waited for the disk.
+
+What can go wrong: a refusal takes up to 2 s longer for each of the three waits
+(17 s, not 15 s). The limit of 15 s for the disk itself stays.
+
+Reproducer: smoke/park.mjs, "a disk request that the host has for 5 s", on a host
+with more load than CPUs.
+---
+ arch/wasm/kernel/park.c | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index d420f5082..61d2fb32a 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -629,11 +629,19 @@ static int kw_park_phase(int *flag, int value, unsigned long *deadline)
+ 	int left;
+ 
+ 	WRITE_ONCE(*flag, value);
+-	while ((left = kw_park_kick(kthreads)) &&
+-	       (time_before(jiffies, *deadline) ||
+-		(kw_park_left_blocked && atomic_read(&kw_park_disk) &&
+-		 time_before(jiffies, last))))
++	while ((left = kw_park_kick(kthreads))) {
++		/*
++		 * The task that waits for the disk needs its time after the end of
++		 * the request too: to run, and to come to its park point.
++		 */
++		if (kw_park_left_blocked && atomic_read(&kw_park_disk) &&
++		    time_before(jiffies, last) &&
++		    time_before(*deadline, jiffies + KW_PARK_TIMEOUT))
++			*deadline = jiffies + KW_PARK_TIMEOUT;
++		if (!time_before(jiffies, *deadline))
++			break;
+ 		schedule_timeout_idle(1);	/* each parking task wakes us */
++	}
+ 	if (!left && !time_before(jiffies, *deadline)) {
+ 		*deadline = jiffies + KW_PARK_TIMEOUT;
+ 		kw_park_t0 = ktime_get_ns();
+-- 
+2.43.0
+

@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] park, wasm: the programs that wait for a FUSE daemon park first
+
+A program in a read of a FUSE file (sshfs, rclone, an AppImage) blocked a
+snapshot: the cycle parked the daemon too, so the answer never came. The cycle
+also interrupted the wait, and a daemon may end such a request with EINTR.
+
+A cycle has two rounds for user tasks now. The first one asks only the tasks that
+have sent a request to a FUSE daemon since their start, and does not interrupt
+one that waits. The daemon and its helpers run on and answer. The second round
+parks all others.
+
+What can go wrong: a task that sends its first request between the rounds, a
+daemon that is a client of its own mount, and a daemon that waits longer than 2 s
+for its network. Each ends the cycle with -EBUSY, as before, and nothing is lost.
+A task that is no FUSE client parks some ms later than before only when a client
+waits.
+
+Reproducer: smoke/park.mjs, "a program that waits for a FUSE daemon".
+
+Ability: park-fuse
+---
+ arch/wasm/include/asm/processor.h |  1 +
+ arch/wasm/kernel/park.c           | 28 +++++++++++++++++++++++-----
+ arch/wasm/kernel/process.c        |  1 +
+ fs/fuse/dev.c                     |  3 +++
+ include/linux/kw_park.h           | 20 +++++++++++++++++++-
+ 5 files changed, 47 insertions(+), 6 deletions(-)
+
+diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
+index 6a35fa2e3..258d8f30f 100644
+--- a/arch/wasm/include/asm/processor.h
++++ b/arch/wasm/include/asm/processor.h
+@@ -59,6 +59,7 @@ struct thread_struct {
+ 	int park_state;		/* KW_PARK_* (asm/park.h) */
+ 	int park_wait;		/* asleep in kw_park_wait_done() */
+ 	struct kw_stop stop;	/* in ptrace_stop() (linux/kw_park.h) */
++	int fuse_client;	/* has asked a FUSE daemon: KW_FUSE_* (linux/kw_park.h) */
+ 	int exec_pid;		/* an exec to report: its old pid + 1 (ptrace_exec_event()) */
+ #ifdef CONFIG_SMP
+ 	/* The CPU whose host thread holds the task's wasm stack (process.c). */
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index d2baafd54..d420f5082 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -562,6 +562,19 @@ static bool kw_park_blocked(struct task_struct *t)
+  * (other sleeps, such as kthread()'s wait for its first wakeup, may not be
+  * woken early). Returns how many are left and names the first.
+  */
++bool kw_park_asked(void)
++{
++	return READ_ONCE(kw_park_users) != KW_PARK_CLIENTS ||
++	       current->thread.fuse_client;
++}
++
++void kw_park_fuse(bool waits)
++{
++	WRITE_ONCE(current->thread.fuse_client,
++		   waits ? KW_FUSE_CLIENT | KW_FUSE_WAITS : KW_FUSE_CLIENT);
++}
++EXPORT_SYMBOL_GPL(kw_park_fuse);
++
+ static int kw_park_kick(bool kthreads)
+ {
+ 	struct task_struct *g, *t;
+@@ -577,13 +590,16 @@ static int kw_park_kick(bool kthreads)
+ 		    !!(t->flags & PF_KTHREAD) != kthreads ||
+ 		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE)
+ 			continue;
++		if (!kthreads && READ_ONCE(kw_park_users) == KW_PARK_CLIENTS &&
++		    !READ_ONCE(t->thread.fuse_client))
++			continue;
+ 		if (kw_park_stopped(t)) {
+ 			stopped++;
+ 			continue;
+ 		}
+ 		if (kthreads) {
+ 			wake_up_state(t, TASK_INTERRUPTIBLE | TASK_NOLOAD);
+-		} else {
++		} else if (!(READ_ONCE(t->thread.fuse_client) & KW_FUSE_WAITS)) {
+ 			set_notify_signal(t);
+ 			kw_park_unstop(t);
+ 			if (READ_ONCE(t->thread.park_wait))
+@@ -606,12 +622,13 @@ static int kw_park_kick(bool kthreads)
+ 	return left;
+ }
+ 
+-static int kw_park_phase(int *flag, bool kthreads, unsigned long *deadline)
++static int kw_park_phase(int *flag, int value, unsigned long *deadline)
+ {
+ 	unsigned long last = jiffies + KW_PARK_DISK_TIMEOUT;
++	bool kthreads = flag == &kw_park_kthreads;
+ 	int left;
+ 
+-	WRITE_ONCE(*flag, 1);
++	WRITE_ONCE(*flag, value);
+ 	while ((left = kw_park_kick(kthreads)) &&
+ 	       (time_before(jiffies, *deadline) ||
+ 		(kw_park_left_blocked && atomic_read(&kw_park_disk) &&
+@@ -787,11 +804,12 @@ static void kw_park_cycle(void)
+ 	kw_park_nr_users = kw_park_nr_kthreads = 0;
+ 	kw_park_nr_free = 0;	/* /proc/kwpark: this cycle's snapshot's */
+ 	kw_park_wiped = 0;
+-	if (!kw_park_phase(&kw_park_users, false, &deadline)) {
++	if (!kw_park_phase(&kw_park_users, KW_PARK_CLIENTS, &deadline) &&
++	    !kw_park_phase(&kw_park_users, KW_PARK_ALL, &deadline)) {
+ 		if (kw_park_drop)
+ 			deadline = kw_park_drop_caches(deadline);
+ 		deadline = kw_park_settle_work(deadline);
+-		parked = !kw_park_phase(&kw_park_kthreads, true, &deadline);
++		parked = !kw_park_phase(&kw_park_kthreads, KW_PARK_ALL, &deadline);
+ 	}
+ 	if (parked) {
+ 		strscpy(kw_park_blocker, "-");
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index aecda3b5f..d5684aee9 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -443,6 +443,7 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
+ 	memset(&p->thread.stop, 0, sizeof(p->thread.stop));
+ 	p->thread.park_wait = 0;
+ 	p->thread.exec_pid = 0;
++	p->thread.fuse_client = 0;
+ 
+ 	if (unlikely(args->fn)) {
+ 		/* Kernel thread (or user worker). */
+diff --git a/fs/fuse/dev.c b/fs/fuse/dev.c
+index 115841edb..3f06d902c 100644
+--- a/fs/fuse/dev.c
++++ b/fs/fuse/dev.c
+@@ -9,6 +9,7 @@
+ #include "dev_uring_i.h"
+ 
+ #include <linux/init.h>
++#include <linux/kw_park.h>
+ #include <linux/module.h>
+ #include <linux/poll.h>
+ #include <linux/sched/signal.h>
+@@ -776,7 +777,9 @@ static void __fuse_request_send(struct fuse_req *req)
+ 	set_bit(FR_SYNC_WAKEUP, &req->flags);
+ 	fuse_send_one(fiq, req);
+ 
++	kw_park_fuse(true);
+ 	request_wait_answer(req);
++	kw_park_fuse(false);
+ 	/* Pairs with smp_wmb() in fuse_request_end() */
+ 	smp_rmb();
+ }
+diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
+index 92a5f0c47..cb17f1a65 100644
+--- a/include/linux/kw_park.h
++++ b/include/linux/kw_park.h
+@@ -49,6 +49,20 @@ void ptrace_exec_event(void);
+  */
+ extern atomic_t kw_park_disk;
+ 
++/*
++ * A task that waits for the answer of a FUSE daemon can park only behind it, so the
++ * daemon must still run then. A cycle parks the tasks that have asked a daemon
++ * first (kw_park_users is KW_PARK_CLIENTS), and all others after them. While it
++ * waits, no cycle interrupts it: the daemon could end the request with EINTR.
++ */
++#define KW_PARK_ALL	1
++#define KW_PARK_CLIENTS	2
++#define KW_FUSE_CLIENT	1	/* has asked a daemon since its start */
++#define KW_FUSE_WAITS	2	/* and waits for the answer now */
++
++bool kw_park_asked(void);
++void kw_park_fuse(bool waits);
++
+ static inline void kw_park_disk_start(void)
+ {
+ 	atomic_inc(&kw_park_disk);
+@@ -99,7 +113,7 @@ static inline bool kw_park_pending(void)
+  */
+ static inline bool kw_park_users_pending(void)
+ {
+-	return unlikely(READ_ONCE(kw_park_users));
++	return unlikely(READ_ONCE(kw_park_users)) && kw_park_asked();
+ }
+ 
+ /*
+@@ -117,6 +131,10 @@ static inline void kw_park_point(int (*fn)(void *), void *arg)
+ 		kw_park_kthread(fn, arg);
+ }
+ #else
++static inline void kw_park_fuse(bool waits)
++{
++}
++
+ static inline void kw_stop_rest(int (*fn)(void *), void *arg)
+ {
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,534 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: podos <podos@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ptrace, wasm: a task at an event stop does not block a snapshot
+
+A program that its tracer holds at an event (gdb: catch fork, catch exec; a
+sandbox with a seccomp filter) blocked each snapshot: the rest of the fork, the
+exec or the exit has its state on the stack, and a restore loses the stack.
+
+Each event has its rest off the stack now:
+- fork, vfork, clone and the end of a vfork: clone_rest() has the child, the
+  pid and the completion on the heap, for a parent that is traced. A fork with
+  no tracer does what it did before.
+- exec: the event comes at the end of the system call, when nothing of the exec
+  is on the stack. The tracer sees the same registers and the same memory. The
+  order of the event and of proc_exec_connector() changes.
+- exit: the rest of do_exit() needs only the exit code.
+- a seccomp filter: the rest is the check of the new system call number and
+  the call, as after an entry stop.
+
+kw_park_kick() looks a second time when it has left out a task in a stop and
+found no other one: a tracer that parked behind the first look may have let that
+task go on.
+
+What can go wrong: a rest that runs two times or never (the heap object is freed
+in vfork_resume() alone, and the stack does not touch it after that); a child
+that completes a vfork while its parent parks (complete_vfork_done() holds the
+lock of the child, as for the patch "let a vfork child and its parent park");
+an exec event with no tracer (exec_pid is set only for a traced task, and
+copy_thread() clears it). With no memory for clone_rest() a cycle that meets the
+stop ends with -EBUSY, as before. Not covered: PTRACE_SYSEMU.
+
+Reproducer: smoke/park.mjs, "programs at an event of their tracer".
+
+Ability: park-events
+---
+ arch/wasm/include/asm/park.h      | 12 ++++++++--
+ arch/wasm/include/asm/processor.h |  1 +
+ arch/wasm/kernel/park.c           | 35 ++++++++++++++++++++++-----
+ arch/wasm/kernel/process.c        |  1 +
+ arch/wasm/kernel/traps.c          | 13 ++++++++--
+ fs/exec.c                         |  9 +++++++
+ include/linux/kw_park.h           | 13 ++++++++++
+ include/linux/seccomp.h           |  7 ++++++
+ kernel/exit.c                     | 21 +++++++++++++++-
+ kernel/fork.c                     | 50 ++++++++++++++++++++++++++++++++++++---
+ kernel/seccomp.c                  | 10 ++++++++
+ kernel/signal.c                   | 32 +++++++++++++++++++++++--
+ 12 files changed, 188 insertions(+), 16 deletions(-)
+
+diff --git a/arch/wasm/include/asm/park.h b/arch/wasm/include/asm/park.h
+index eae1c6db3..e0c7c9649 100644
+--- a/arch/wasm/include/asm/park.h
++++ b/arch/wasm/include/asm/park.h
+@@ -28,11 +28,13 @@ struct task_struct;
+  * needs nothing of the stack:
+  */
+ enum kw_stop_site {
+-	KW_STOP_NONE,		/* elsewhere (an event of fork, exec or exit) */
++	KW_STOP_NONE,		/* elsewhere */
+ 	KW_STOP_ENTRY,		/* before a system call */
+ 	KW_STOP_EXIT,		/* after a system call */
+ 	KW_STOP_SIGNAL,		/* a signal for the tracer: a breakpoint, a step */
+ 	KW_STOP_TRAP,		/* a group stop, PTRACE_INTERRUPT */
++	KW_STOP_SECCOMP,	/* the event of a seccomp filter, before a system call */
++	KW_STOP_REST,		/* an event within a system call: @fn has the rest of it */
+ };
+ 
+ struct kw_stop {
+@@ -41,6 +43,12 @@ struct kw_stop {
+ 	int signr;		/* a signal that get_signal() takes next */
+ 	int retval;		/* a system call that waits for its restart ... */
+ 	unsigned long pc;	/* ... at this address */
++	/*
++	 * Set around the report of an event (kw_stop_rest()): what comes behind it, with
++	 * its state in @arg, off the stack. The result is that of the system call.
++	 */
++	int (*fn)(void *);
++	void *arg;
+ };
+ 
+ /* Two places for a siginfo, at the end of the stack. */
+@@ -65,7 +73,7 @@ void __noreturn kw_park_resume(struct task_struct *prev);
+ /* __ret_from_fork() of a restored task that a tracer holds in a stop. */
+ void __noreturn kw_stop_resume(struct task_struct *prev);
+ /* traps.c: the rest of a system call after its entry stop. */
+-void kw_syscall_resume(struct pt_regs *regs, bool permit);
++void kw_syscall_resume(struct pt_regs *regs, bool permit, bool seccomp);
+ /* signal.c: a system call whose restart was under way at the stop. */
+ void kw_signal_rewind(struct pt_regs *regs);
+ /* kw_resume (entry.S): a restored snapshot starts here, on CPU 0. */
+diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
+index 670008fd1..6a35fa2e3 100644
+--- a/arch/wasm/include/asm/processor.h
++++ b/arch/wasm/include/asm/processor.h
+@@ -59,6 +59,7 @@ struct thread_struct {
+ 	int park_state;		/* KW_PARK_* (asm/park.h) */
+ 	int park_wait;		/* asleep in kw_park_wait_done() */
+ 	struct kw_stop stop;	/* in ptrace_stop() (linux/kw_park.h) */
++	int exec_pid;		/* an exec to report: its old pid + 1 (ptrace_exec_event()) */
+ #ifdef CONFIG_SMP
+ 	/* The CPU whose host thread holds the task's wasm stack (process.c). */
+ 	int stack_cpu;
+diff --git a/arch/wasm/kernel/park.c b/arch/wasm/kernel/park.c
+index ec6bbfa1c..d2baafd54 100644
+--- a/arch/wasm/kernel/park.c
++++ b/arch/wasm/kernel/park.c
+@@ -38,7 +38,7 @@
+  * waits up to KW_PARK_DISK_TIMEOUT, and the next phase gets its full time: a
+  * refusal can take three times that.
+  *
+- * A task that does not park within KW_PARK_TIMEOUT (at an event stop, in a
++ * A task that does not park within KW_PARK_TIMEOUT (in a
+  * D-state sleep, a kernel thread without a park point, a FUSE request whose
+  * daemon is parked) ends the cycle: everything is resumed and the result is
+  * -EBUSY, naming the task.
+@@ -400,8 +400,17 @@ void __noreturn kw_stop_resume(struct task_struct *prev)
+ 	while (READ_ONCE(kw_park_restored))
+ 		schedule_timeout_idle(1);
+ 	site = ptrace_stop_restored(&permit);
+-	if (site == KW_STOP_ENTRY) {
+-		kw_syscall_resume(regs, permit);
++	if (site == KW_STOP_ENTRY || site == KW_STOP_SECCOMP) {
++		kw_syscall_resume(regs, permit, site == KW_STOP_SECCOMP);
++		user_mode_loop(regs);
++	}
++	if (site == KW_STOP_REST) {
++		struct kw_stop *stop = &current->thread.stop;
++		int (*fn)(void *) = stop->fn;
++
++		stop->fn = NULL;
++		regs->user.x[0] = fn(stop->arg);
++		syscall_exit_to_user_mode(regs);
+ 		user_mode_loop(regs);
+ 	}
+ 	if (site != KW_STOP_EXIT) {
+@@ -556,16 +565,22 @@ static bool kw_park_blocked(struct task_struct *t)
+ static int kw_park_kick(bool kthreads)
+ {
+ 	struct task_struct *g, *t;
+-	int left = 0;
++	bool again = false;
++	int left, stopped;
+ 
++retry:
++	left = stopped = 0;
+ 	kw_park_left_blocked = false;
+ 	rcu_read_lock();
+ 	for_each_process_thread(g, t) {
+ 		if (t == current || t->exit_state ||
+ 		    !!(t->flags & PF_KTHREAD) != kthreads ||
+-		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE ||
+-		    kw_park_stopped(t))
++		    READ_ONCE(t->thread.park_state) != KW_PARK_NONE)
+ 			continue;
++		if (kw_park_stopped(t)) {
++			stopped++;
++			continue;
++		}
+ 		if (kthreads) {
+ 			wake_up_state(t, TASK_INTERRUPTIBLE | TASK_NOLOAD);
+ 		} else {
+@@ -580,6 +595,14 @@ static int kw_park_kick(bool kthreads)
+ 			kw_park_record(t);
+ 	}
+ 	rcu_read_unlock();
++	/*
++	 * A tracer that has parked behind this pass may have let a task go on that the
++	 * pass left out. All tracers are parked now, so the next pass sees the truth.
++	 */
++	if (!left && stopped && !again) {
++		again = true;
++		goto retry;
++	}
+ 	return left;
+ }
+ 
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index 21db75abe..aecda3b5f 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -442,6 +442,7 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
+ 	task_thread_info(p)->flags |= _TIF_NEVER_RUN;
+ 	memset(&p->thread.stop, 0, sizeof(p->thread.stop));
+ 	p->thread.park_wait = 0;
++	p->thread.exec_pid = 0;
+ 
+ 	if (unlikely(args->fn)) {
+ 		/* Kernel thread (or user worker). */
+diff --git a/arch/wasm/kernel/traps.c b/arch/wasm/kernel/traps.c
+index dd2e60a80..b42fc451c 100644
+--- a/arch/wasm/kernel/traps.c
++++ b/arch/wasm/kernel/traps.c
+@@ -157,6 +157,11 @@ static __always_inline void run_syscall(struct pt_regs *regs, long nr, bool perm
+ 		if (nr >= 0 && nr < NR_syscalls) {
+ 			nr = array_index_nospec(nr, NR_syscalls);
+ 			regs->user.x[0] = ((syscall_t)sys_call_table[nr])(regs);
++#ifdef CONFIG_KW_PARK
++			/* fs/exec.c: the report of an exec, off its stack. */
++			if (unlikely(current->thread.exec_pid))
++				ptrace_exec_event();
++#endif
+ 		} else {
+ 			regs->user.x[0] = -ENOSYS;
+ 		}
+@@ -192,15 +197,19 @@ static void do_syscall(struct pt_regs *regs)
+ #ifdef CONFIG_KW_PARK
+ /*
+  * The rest of do_syscall() on a fresh stack, after the entry stop of a tracer
+- * (kw_stop_resume()): the work behind that stop, then the call. The tracer may
++ * (kw_stop_resume()), or after the stop of a seccomp filter: the work behind that
++ * stop, then the call. The tracer may
+  * have changed the number and the arguments.
+  */
+-void kw_syscall_resume(struct pt_regs *regs, bool permit)
++void kw_syscall_resume(struct pt_regs *regs, bool permit, bool seccomp)
+ {
+ 	unsigned long work = READ_ONCE(current_thread_info()->syscall_work);
+ 
+ 	work &= SYSCALL_WORK_SECCOMP | SYSCALL_WORK_SYSCALL_TRACEPOINT |
+ 		SYSCALL_WORK_SYSCALL_AUDIT;
++	/* The filter has run: this is the stop of its event. */
++	if (seccomp)
++		work &= ~SYSCALL_WORK_SECCOMP;
+ 	if (permit && work)
+ 		permit = syscall_trace_enter(regs, work, regs->syscallno);
+ 	run_syscall(regs, syscall_get_nr(current, regs), permit);
+diff --git a/fs/exec.c b/fs/exec.c
+index e738144ce..981179c12 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1838,7 +1838,16 @@ static int exec_binprm(struct linux_binprm *bprm)
+ 
+ 	audit_bprm(bprm);
+ 	trace_sched_process_exec(current, old_pid, bprm);
++#ifdef CONFIG_KW_PARK
++	/*
++	 * The end of the system call reports it (ptrace_exec_event()): there a park cycle
++	 * can leave the task in its stop. Nothing but the clean-up of the exec lies between.
++	 */
++	if (current->ptrace)
++		current->thread.exec_pid = old_vpid + 1;
++#else
+ 	ptrace_event(PTRACE_EVENT_EXEC, old_vpid);
++#endif
+ 	proc_exec_connector(current);
+ 	return 0;
+ }
+diff --git a/include/linux/kw_park.h b/include/linux/kw_park.h
+index a3cc086cd..92a5f0c47 100644
+--- a/include/linux/kw_park.h
++++ b/include/linux/kw_park.h
+@@ -34,6 +34,15 @@ extern int kw_park_users;
+ /* A task in a stop of a tracer, after a restore (asm/park.h, kernel/signal.c). */
+ int ptrace_stop_restored(bool *permit);
+ 
++/*
++ * Around the report of an event to a tracer within a system call: a task that loses
++ * its stack in that stop goes on in fn(arg), whose return value is that of the system
++ * call. What fn needs must be in @arg, off the stack.
++ */
++void kw_stop_rest(int (*fn)(void *), void *arg);
++/* The event of an exec, when nothing of the exec is on the stack any more. */
++void ptrace_exec_event(void);
++
+ /*
+  * Disk requests that the host has and has not ended (kwblk). A task that waits
+  * for one goes on for sure, so a cycle gives it more time.
+@@ -108,6 +117,10 @@ static inline void kw_park_point(int (*fn)(void *), void *arg)
+ 		kw_park_kthread(fn, arg);
+ }
+ #else
++static inline void kw_stop_rest(int (*fn)(void *), void *arg)
++{
++}
++
+ static inline void kw_park_disk_start(void)
+ {
+ }
+diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
+index fcb3eb982..032b03eb6 100644
+--- a/include/linux/seccomp.h
++++ b/include/linux/seccomp.h
+@@ -23,6 +23,12 @@
+ #include <asm/seccomp.h>
+ 
+ extern bool __seccomp_permit_syscall(void);
++#ifdef CONFIG_SECCOMP_FILTER
++/* kernel/signal.c, ptrace_stop_restored(): the system call after the event of a filter. */
++bool seccomp_permit_restored(void);
++#else
++static inline bool seccomp_permit_restored(void) { return true; }
++#endif
+ 
+ #ifdef CONFIG_HAVE_ARCH_SECCOMP_FILTER
+ static __always_inline bool seccomp_permit_syscall(void)
+@@ -55,6 +61,7 @@ static inline bool seccomp_permit_syscall(void) { return true; }
+ static inline void secure_computing_strict(int this_syscall) { return; }
+ #endif
+ static inline bool __seccomp_permit_syscall(void) { return true; }
++static inline bool seccomp_permit_restored(void) { return true; }
+ 
+ static inline long prctl_get_seccomp(void)
+ {
+diff --git a/kernel/exit.c b/kernel/exit.c
+index 25a68e1a9..a6a801442 100644
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -58,6 +58,7 @@
+ #include <linux/writeback.h>
+ #include <linux/shm.h>
+ #include <linux/kcov.h>
++#include <linux/kw_park.h>
+ #include <linux/kmsan.h>
+ #include <linux/random.h>
+ #include <linux/rcuwait.h>
+@@ -903,11 +904,18 @@ static void synchronize_group_exit(struct task_struct *tsk, long code)
+ 		coredump_task_exit(tsk, core_state);
+ }
+ 
++static void __noreturn do_exit_rest(long code);
++
++/* A task that a park cycle (linux/kw_park.h) took out of the stop below. */
++static int __maybe_unused exit_resume(void *arg)
++{
++	do_exit_rest((long)arg);
++}
++
+ void __noreturn do_exit(long code)
+ {
+ 	struct task_struct *tsk = current;
+ 	struct kthread *kthread;
+-	int group_dead;
+ 
+ 	WARN_ON(irqs_disabled());
+ 	WARN_ON(tsk->plug);
+@@ -920,7 +928,18 @@ void __noreturn do_exit(long code)
+ 	kmsan_task_exit(tsk);
+ 
+ 	synchronize_group_exit(tsk, code);
++	if (!(tsk->flags & (PF_KTHREAD | PF_USER_WORKER)))
++		kw_stop_rest(exit_resume, (void *)code);
+ 	ptrace_event(PTRACE_EVENT_EXIT, code);
++	kw_stop_rest(NULL, NULL);
++	do_exit_rest(code);
++}
++
++static void __noreturn do_exit_rest(long code)
++{
++	struct task_struct *tsk = current;
++	int group_dead;
++
+ 	user_events_exit(tsk);
+ 
+ 	io_uring_files_cancel();
+diff --git a/kernel/fork.c b/kernel/fork.c
+index 0512e02e9..2323db7dd 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -1466,13 +1466,35 @@ static int vfork_resume(void *arg)
+ 	struct pid *pid = w->pid;
+ 	pid_t nr = pid_vnr(pid);
+ 
+-	if (!wait_for_vfork_done(w->child, &w->done, pid, w))
++	if (w->child && !wait_for_vfork_done(w->child, &w->done, pid, w)) {
++		w->child = NULL;
++		kw_stop_rest(vfork_resume, w);
+ 		ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
++		kw_stop_rest(NULL, NULL);
++	}
+ 	kfree(w);
+ 	put_pid(pid);
+ 	return nr;
+ }
+ 
++/*
++ * For a parent that a tracer stops at the events of its fork: what comes behind
++ * them, off the stack. NULL when there is no memory: then a park cycle that meets
++ * such a stop ends with -EBUSY.
++ */
++static struct vfork_wait *clone_rest(struct task_struct *child, struct pid *pid,
++				     bool vfork)
++{
++	struct vfork_wait *w = kmalloc(sizeof(*w), GFP_KERNEL | __GFP_NOWARN);
++
++	if (!w)
++		return NULL;
++	init_completion(&w->done);
++	w->child = vfork ? child : NULL;
++	w->pid = pid;
++	return w;
++}
++
+ /*
+  * Park the parent. Returns when the child is done first, when there is no
+  * memory (the wait goes on, and the cycle asks again), or when the park is
+@@ -1523,6 +1545,17 @@ static int vfork_sleep(struct task_struct *child, struct completion *vfork,
+ 	return ret;
+ }
+ #else
++static int vfork_resume(void *arg)
++{
++	return 0;
++}
++
++static struct vfork_wait *clone_rest(struct task_struct *child, struct pid *pid,
++				     bool vfork)
++{
++	return NULL;
++}
++
+ static int vfork_sleep(struct task_struct *child, struct completion *vfork,
+ 		       struct pid *pid, struct vfork_wait *w, unsigned int state)
+ {
+@@ -2838,6 +2871,7 @@ pid_t kernel_clone(struct kernel_clone_args *args)
+ {
+ 	u64 clone_flags = args->flags;
+ 	struct completion vfork;
++	struct vfork_wait *rest = NULL;
+ 	struct pid *pid;
+ 	struct task_struct *p;
+ 	int trace = 0;
+@@ -2906,8 +2940,10 @@ pid_t kernel_clone(struct kernel_clone_args *args)
+ 	if (clone_flags & CLONE_PARENT_SETTID)
+ 		put_user(nr, args->parent_tid);
+ 
++	if (unlikely(current->ptrace) && !(current->flags & (PF_KTHREAD | PF_USER_WORKER)))
++		rest = clone_rest(p, pid, clone_flags & CLONE_VFORK);
+ 	if (clone_flags & CLONE_VFORK) {
+-		p->vfork_done = &vfork;
++		p->vfork_done = rest ? &rest->done : &vfork;
+ 		init_completion(&vfork);
+ 		get_task_struct(p);
+ 	}
+@@ -2922,8 +2958,16 @@ pid_t kernel_clone(struct kernel_clone_args *args)
+ 	wake_up_new_task(p);
+ 
+ 	/* forking complete and child started to run, tell ptracer */
+-	if (unlikely(trace))
++	if (unlikely(trace)) {
++		if (rest)
++			kw_stop_rest(vfork_resume, rest);
+ 		ptrace_event_pid(trace, pid);
++		kw_stop_rest(NULL, NULL);
++	}
++
++	/* The rest does not go back to this stack, whether a park took it or not. */
++	if (rest)
++		return vfork_resume(rest);
+ 
+ 	if (clone_flags & CLONE_VFORK) {
+ 		if (!wait_for_vfork_done(p, &vfork, pid, NULL))
+diff --git a/kernel/seccomp.c b/kernel/seccomp.c
+index 94c7ba80a..7ee79b623 100644
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -1374,6 +1374,16 @@ static bool __seccomp_filter(int this_syscall, const bool recheck_after_trace)
+ 	seccomp_log(this_syscall, 0, action, match ? match->log : false);
+ 	return false;
+ }
++
++#ifdef CONFIG_KW_PARK
++/* What comes behind the event of SECCOMP_RET_TRACE above, for a task that lost its stack. */
++bool seccomp_permit_restored(void)
++{
++	int nr = syscall_get_nr(current, current_pt_regs());
++
++	return !fatal_signal_pending(current) && nr >= 0 && __seccomp_filter(nr, true);
++}
++#endif
+ #else
+ static bool __seccomp_filter(int this_syscall, const bool recheck_after_trace)
+ {
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 180cd6fac..57e6260fd 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2452,9 +2452,13 @@ static int ptrace_stop_site(int exit_code, int why, unsigned long message)
+ 		return KW_STOP_NONE;
+ 	if (why == CLD_STOPPED)
+ 		return KW_STOP_TRAP;
+-	/* An event has its number above the signal. */
+-	if (why != CLD_TRAPPED || exit_code >> 8)
++	if (why != CLD_TRAPPED)
+ 		return KW_STOP_NONE;
++	/* An event has its number above the signal. */
++	if (exit_code >> 8 == PTRACE_EVENT_SECCOMP)
++		return KW_STOP_SECCOMP;
++	if (exit_code >> 8)
++		return current->thread.stop.fn ? KW_STOP_REST : KW_STOP_NONE;
+ 	if (!message)
+ 		return KW_STOP_SIGNAL;
+ 	if (test_syscall_work(SYSCALL_EMU))
+@@ -2466,6 +2470,28 @@ static void ptrace_stop_set_site(int site)
+ {
+ 	WRITE_ONCE(current->thread.stop.site, site);
+ }
++
++void kw_stop_rest(int (*fn)(void *), void *arg)
++{
++	current->thread.stop.arg = arg;
++	current->thread.stop.fn = fn;
++}
++
++static int ptrace_exec_rest(void *arg)
++{
++	/* The start of the program, or what the tracer made of it. */
++	return current_pt_regs()->user.x[0];
++}
++
++void ptrace_exec_event(void)
++{
++	unsigned long message = current->thread.exec_pid - 1;
++
++	current->thread.exec_pid = 0;
++	kw_stop_rest(ptrace_exec_rest, NULL);
++	ptrace_event(PTRACE_EVENT_EXEC, message);
++	kw_stop_rest(NULL, NULL);
++}
+ #else
+ static int ptrace_stop_site(int exit_code, int why, unsigned long message)
+ {
+@@ -2939,6 +2965,8 @@ int ptrace_stop_restored(bool *permit)
+ 			send_sig(signr, current, 1);
+ 		*permit = !fatal_signal_pending(current);
+ 	}
++	if (site == KW_STOP_SECCOMP)
++		*permit = seccomp_permit_restored();
+ 	return site;
+ }
+ 
+-- 
+2.43.0
+
