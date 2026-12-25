@@ -266,8 +266,13 @@ jobs:
           path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .path)
           [ "$path" = .github/workflows/release.yml ] || { echo "run $FROM is of $path, not release.yml" >&2; exit 1; }
           # Each job of that run but publish passed (or was skipped).
-          bad=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/jobs?per_page=100&filter=latest" \
-            --jq '.jobs[] | select(.name != "publish" and .conclusion != "success" and .conclusion != "skipped") | .name')
+          # Small pages: GitHub ends an answer with 100 of these jobs at 10 s (HTTP 502).
+          for try in 1 2 3 4 5; do
+            bad=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/jobs?per_page=20&filter=latest" \
+              --jq '.jobs[] | select(.name != "publish" and .conclusion != "success" and .conclusion != "skipped") | .name') && break
+            [ "$try" != 5 ] || { echo "GitHub does not give the jobs of run $FROM" >&2; exit 1; }
+            sleep 20
+          done
           [ -z "$bad" ] || { echo "jobs of run $FROM did not pass: $bad" >&2; exit 1; }
           src=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq .head_sha)
           [ "$src" = "$GITHUB_SHA" ] || {
