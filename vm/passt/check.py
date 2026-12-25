@@ -50,7 +50,7 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")]
 from workdir import workdir  # noqa: E402
 
 GUEST, GW = "192.168.127.2", "192.168.127.1"
