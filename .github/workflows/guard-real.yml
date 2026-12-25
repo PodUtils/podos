@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: 0BSD
+# The memory guard of uml-inproc (kernels/linux/boot/check-guard.sh): against
+# hosts of any size, and against a real memory limit with the real OOM killer.
+name: guard-real
+on:
+  push:
+    branches: ["wip/inproc-mem*"]
+    paths: [".github/workflows/guard-real.yml", "kernels/linux/patches/linux-7.4/inproc/**"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: guard-real-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [new, old]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
+            libdw-dev e2fsprogs
+      # The series before the change of the guard: the same but for 0115.
+      - if: matrix.kernel == 'old'
+        run: |
+          git fetch -q --depth 1 origin 9565b7cef584df95e7267d0a5fdbb87381b4b72f
+          git checkout -q FETCH_HEAD -- 'kernels/linux/patches/linux-7.4/inproc/0115*'
+      - name: Build
+        run: |
+          for s in source config kernel; do kernels/linux/build.sh uml-inproc $s; done
+          mkdir k && "$PODOS_WORK/tools/llvm/bin/llvm-objcopy" --strip-debug "$PODOS_WORK/build/uml-inproc/linux" "k/${{ matrix.kernel }}"
+        env:
+          JOBS: "4"
+          PODOS_WORK: ${{ runner.temp }}/linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel-${{ matrix.kernel }}
+          path: k
+      - name: The boot check
+        if: matrix.kernel == 'new'
+        run: kernels/linux/build.sh uml-inproc boot
+        env:
+          PODOS_WORK: ${{ runner.temp }}/linux
+  test:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [real, table-released, table-new, fill, cost, swapfull-1, swapfull-2, sample, bomb-new, bomb-b62]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run
+        run: |
+          sudo apt-get install -y -q --no-install-recommends cpio >/dev/null
+          gh run download "$GITHUB_RUN_ID" -n kernel-new -D "$RUNNER_TEMP/a/new"
+          gh run download "$GITHUB_RUN_ID" -n kernel-old -D "$RUNNER_TEMP/a/old"
+          mkdir "$RUNNER_TEMP/k" && mv "$RUNNER_TEMP"/a/*/* "$RUNNER_TEMP/k/"
+          # The released kernel vm-20261218-b1258e1.
+          curl -fsSL -o "$RUNNER_TEMP/k/released" https://github.com/PodUtils/podos/releases/download/vm-20261218-b1258e1/uml-inproc-linux
+          echo "ee8373f54b1eee3b4d1207052952e5e51c3b55650d148c53c38ced06cd8da08e  $RUNNER_TEMP/k/released" | sha256sum -c -
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          (work="$RUNNER_TEMP/linux" && . kernels/lib.sh && ensure_zig "$RUNNER_TEMP/linux/tools")
+          uname -r; free -m; nproc; sha256sum "$RUNNER_TEMP"/k/*
+          check() { # HOW KERNEL ROUND TEST...
+            local how=$1 k=$2 r=$3; shift 3
+            echo "=== round $r: $k, ${how:-simulated}"
+            GUARD_REAL=$how kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/$k" "$RUNNER_TEMP/r-$k-${how:-sim}-$r" "$RUNNER_TEMP/linux/tools/zig/zig" "$@" || [ "$k" != new ] || echo "$k ${how:-simulated} $r: $*" >>"$RUNNER_TEMP/failed"
+          }
+          {
+            case "$WHAT" in
+            real)
+              docker pull -q "$GUARD_DOCKER"
+              swapon --show
+              # A fast swap: the disk of a runner is slow, and slow swap is no room.
+              sudo swapoff -a
+              if sudo modprobe zram && z="$(sudo zramctl -f -s 4G)"; then sudo mkswap "$z" >/dev/null && sudo swapon "$z"; else
+                echo "no zram: a swap file"; sudo fallocate -l 4G /swap4; sudo chmod 600 /swap4; sudo mkswap /swap4 >/dev/null; sudo swapon /swap4; fi
+              swapon --show
+              for r in 1 2 3; do for k in released new; do
+                check docker $k $r v2 v2cache v2swap v2swapfull
+                check cgroup $k $r v2 v2cache v2high
+              done; done
+              check cgroup new 4 v2highfull
+              for r in 1 2 3; do for k in released old new; do check "" $k $r room roomv2; done; done
+              ;;
+            fill) # T-098: a full guest whose free memory is on its way to the host
+              curl -fsSL -o "$RUNNER_TEMP/k/v9" https://github.com/PodUtils/podos/releases/download/vm-20261218-b15ffec/uml-inproc-linux
+              echo "6c05c6b584c45276ef879eb818e09de75fa358a33ac089d0ca4811856a83a161  $RUNNER_TEMP/k/v9" | sha256sum -c -
+              for r in $(seq 8); do for k in v9 released new; do check "" $k $r refill; done; done
+              for k in v9 released old new; do check "" $k 9 wrap circles drizzle fullcache fulldirty full sample sample sample; done
+              grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-v9-sim-*/guard/refill.log | sed 's/^/v9 /'
+              grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-released-sim-*/guard/refill.log | sed 's/^/released /'
+              grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-new-sim-*/guard/refill.log | sed 's/^/new /' ;;
+            cost)
+              curl -fsSL -o "$RUNNER_TEMP/zstd.tgz" https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+              echo "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3  $RUNNER_TEMP/zstd.tgz" | sha256sum -c -
+              chmod 755 "$RUNNER_TEMP"/k/*
+              kernels/linux/boot/guard-cost.sh "$RUNNER_TEMP/cost" "$RUNNER_TEMP/zstd.tgz" 9 "$RUNNER_TEMP/k/old" "$RUNNER_TEMP/k/new" ;;
+            swapfull-*) for r in $(seq 20); do check "" new $r v2swapfull; done ;;
+            sample) for r in $(seq 12); do for k in released new; do check "" $k $r sample sample2; done; done ;;
+            bomb-*) # b62: the guard at b62f87e2, with which a guest stood still one time
+              gh run download 51709757920 -n kernel-new -D "$RUNNER_TEMP/a/b62" && mv "$RUNNER_TEMP/a/b62/new" "$RUNNER_TEMP/k/b62" && chmod 755 "$RUNNER_TEMP/k/b62"
+              for r in $(seq 20); do check "" "${WHAT#bomb-}" $r bomb; done
+              tail -n 60 "$RUNNER_TEMP"/r-*/guard/*.threads || true ;;
+            table-released) check "" released 1 ;;
+            table-new) for r in 1 2; do check "" new $r; done ;;
+            esac
+            sudo dmesg | grep -a "Memory cgroup out of memory" | tail -n 60 | cut -c1-200 || true
+          } 2>&1 | tee "$RUNNER_TEMP/result.txt"
+          # A test that fails with the new kernel fails the job. The others show what the old ones do.
+          if [ -s "$RUNNER_TEMP/failed" ]; then echo "failed with the new kernel:"; cat "$RUNNER_TEMP/failed"; exit 1; fi
+        env:
+          WHAT: ${{ matrix.what }}
+          GUARD_DOCKER: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-${{ matrix.what }}
+          path: |
+            ${{ runner.temp }}/result.txt
+            ${{ runner.temp }}/r-*/guard/*.log
+            ${{ runner.temp }}/r-*/guard/*.threads
