@@ -42,6 +42,10 @@ Changes since `vm-20261225-dac5838`.
 * **The machine could panic when the network stalled.** Closed (T-234): take `vec=0` out again.
 * **Uploads lost packets**, in the kernel and in passt. Closed in both (T-235): take the new
   kernel and the new `passt` together. The MTU of 65520 stays the fastest.
+* **TCP connections hung for minutes after passt got no CPU for some seconds** under full load.
+  The queue of the interface is `fq` now, not the `fq_codel` of Ubuntu (T-330). In a machine that
+  runs, and in an older disk: `tc qdisc replace dev eth0 root fq`, and
+  `net.core.default_qdisc = fq` in `/etc/sysctl.d/60-fq.conf`.
 
 ### What you must change
 

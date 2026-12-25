@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 17:00:00 +0000
+Subject: [PATCH] tcp: a window below one segment gets an update
+
+passt sends an update of the window by itself only when the last window was 0.
+But the last window can also be more than 0 and less than one segment:
+tcp_wnd_from_sndbuf() allows that when passt has sent nothing for ten round
+trips, and the window of the peer can be that small. A program that stops to
+read for a moment was enough: the window stood at 1280 bytes with segments of
+1460, all data went to the program later, and the guest got no update. Linux as
+the guest finds the room with its probe timer (200 ms and more).
+
+So look again also for such a window, while data is on its way to the peer.
+Not for a connection with none on its way: with an MTU of 65520 many peers have a
+window below one segment for ever, and 20 such idle connections would take 40 % of
+a CPU.
+
+vm/passt/check.py has the case "pause".
+---
+ tcp.c | 35 +++++++++++++++++++++++++++++++----
+ 1 file changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+--- a/tcp.c
++++ b/tcp.c
+@@ -1028,6 +1028,28 @@
+ }
+ 
+ /**
++ * tcp_wnd_update_due() - Is there a reason to look at the window for the tap again?
++ * @conn:	Connection pointer
++ * @tinfo:	tcp_info from kernel
++ *
++ * The guest sends no whole segment into a window below one segment, and no event
++ * tells that there is more room. While data is on its way to the peer the room
++ * can grow, so look again. With none on its way only the peer can open the
++ * window: the probe of the guest finds that, and an idle connection to a peer
++ * with a small window has no timer.
++ *
++ * Return: true if the window is zero, or below one segment with data on its way
++ */
++static bool tcp_wnd_update_due(const struct tcp_tap_conn *conn,
++			       const struct tcp_info_linux *tinfo)
++{
++	uint32_t wnd = (uint32_t)conn->wnd_to_tap << conn->ws_to_tap;
++
++	return !wnd || (wnd < (uint32_t)MSS_GET(conn) &&
++			(tinfo->tcpi_unacked || tinfo->tcpi_notsent_bytes));
++}
++
++/**
+  * tcp_wnd_from_sndbuf() - Calculate window from available send buffer space
+  * @s:		Socket file descriptor
+  * @conn:	Connection pointer
+@@ -1236,7 +1258,7 @@
+ 	 *   https://sourceforge.net/p/cppcheck/discussion/general/thread/f5b1a00646/
+ 	 */
+ 	/* cppcheck-suppress [knownConditionTrueFalse, unmatchedSuppression] */
+-	if (!conn->wnd_to_tap)
++	if (tcp_wnd_update_due(conn, tinfo))
+ 		conn_flag(c, conn, ACK_TO_TAP_DUE, now);
+ 
+ out:
+@@ -1317,7 +1339,8 @@
+ 	int s = conn->sock;
+ 
+ 	if (SEQ_GE(conn->seq_ack_to_tap, conn->seq_from_tap) &&
+-	    !flags && conn->wnd_to_tap) {
++	    !flags && (uint32_t)conn->wnd_to_tap << conn->ws_to_tap >=
++		      (uint32_t)MSS_GET(conn)) {
+ 		conn_flag(c, conn, ~ACK_TO_TAP_DUE, now);
+ 		return 0;
+ 	}
+@@ -1330,8 +1353,12 @@
+ 	if (!(conn->flags & LOCAL))
+ 		tcp_rtt_dst_check(conn, &tinfo);
+ 
+-	if (!tcp_update_seqack_wnd(c, conn, !!flags, &tinfo, now) && !flags)
++	if (!tcp_update_seqack_wnd(c, conn, !!flags, &tinfo, now) && !flags) {
++		if (SEQ_GE(conn->seq_ack_to_tap, conn->seq_from_tap) &&
++		    !tcp_wnd_update_due(conn, &tinfo))
++			conn_flag(c, conn, ~ACK_TO_TAP_DUE, now);
+ 		return 0;
++	}
+ 
+ 	*optlen = 0;
+ 	if (flags & SYN) {
+@@ -1371,7 +1398,7 @@
+ 
+ 	if (th->ack) {
+ 		if (SEQ_GE(conn->seq_ack_to_tap, conn->seq_from_tap) &&
+-		    conn->wnd_to_tap)
++		    !tcp_wnd_update_due(conn, &tinfo))
+ 			conn_flag(c, conn, ~ACK_TO_TAP_DUE, now);
+ 		else
+ 			conn_flag(c, conn, ACK_TO_TAP_DUE, now);

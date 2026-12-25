@@ -13123,4 +13123,59 @@ kernels/linux/build.sh uml-smp boot      # vecnet: "a process stood still for"
 2026-12-25, a leased machine, `uml-smp`, passt stopped for 2 s. Without the patch a process stood
 still for 1.43 s with one CPU, with it 0.07 s. passt stopped for 12 s, one CPU, UDP: without it the
 guest sent no more in the last 2 s of the test in 5 of 9 boots of two older versions, with it it did in
-4 of 4.
+4 of 4. `uml` with one CPU, `vecnet`: 0.04 s and no packet
+dropped with the patch, 1.94 s and 1536 dropped without it.
+
+# T-330: UML: TCP connections of the guest hang for minutes after passt stood still under full load
+
+**Source:** The load test of the release candidate, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+passt gets no CPU for 3 to 13 s (SIGSTOP) while the guest sends TCP and floods UDP. Afterwards some
+of the TCP connections on which the guest sends hang for a minute or more: 10 of 36 with a stop
+of 5 s.
+
+## Premise
+
+Captures in the guest and at passt show the same segments: the driver loses none. The trace
+`skb:kfree_skb` names the queue of the guest (`QDISC_DROP`).
+
+- `fq_codel` drops a packet by its age. After the stop all packets that wait are old. The
+  kernels have `CONFIG_DEFAULT_NET_SCH="fq"`, but `/etc/sysctl.d/10-bufferbloat.conf` of Ubuntu
+  sets `fq_codel`.
+- passt keeps nothing that comes after a gap. It sends two repeated ACKs, and Linux wants three.
+  It remembers the last one by 8 bits of the sequence number: with segments of 61440 bytes these
+  never change, so a later gap gets none. Only the timer of the guest is left, which doubles.
+
+`tc -s qdisc` does not count these drops: it showed 1 of 5.
+
+| Queue, passt | hanging connections, stop of 5 s | 13 s |
+| --- | --- | --- |
+| `fq_codel`, 0010 | 10 of 36 | |
+| `pfifo`, 0010 | 0 of 12 | |
+| `fq`, 0010 | 0 of 32 | 0 of 12 |
+| `fq_codel`, more repeated ACKs (a test) | 1 of 16 | |
+
+`uml-inproc` with 4 CPUs, one series after the other, `fq` set by hand in the running guest.
+
+## Approach
+
+1. The disk of the VM: `net.core.default_qdisc = fq` in `/usr/lib/sysctl.d/60-podos-vm.conf`,
+   which sorts after the file of Ubuntu.
+2. passt: three repeated ACKs for each gap, remembered by the whole number.
+
+## Prove
+
+```sh
+vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age"
+vm/passt/check.py PASST                       # gap
+```
+
+2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as
+the disk is, and green after a cold boot with the new file. Not run: an image that was built with it.
