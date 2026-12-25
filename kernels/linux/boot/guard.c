@@ -19,7 +19,7 @@
 //   kill NAME               NAME is ended by somebody else than the guard
 //   shm NAME MB RATE        a program writes MB MiB to a file in a tmpfs, and says how much it got
 //   map NAME MB RATE        the same in shared memory (mmap)
-//   keep, herd, twice, sparse, monitor, pipes, socks: guard-fill.c
+//   keep, twice, sparse, monitor, pipes, socks: guard-fill.c. shell, server, herd, reader: guard-forks.c
 //   remove                  the file of "shm" is removed
 //   small NAME MB RATE      the same in files of 256 KiB
 //   buffers NAME RATE       a database: 100 MiB of shared memory, then RATE MiB more in a second, until it has 512
@@ -50,10 +50,9 @@
 #include <unistd.h>
 #include "guard.h"
 
-#define MOST 512
 static struct prog { char name[16]; pid_t pid; } progs[MOST];
 static int nr;
-static struct shared { volatile int done[MOST]; volatile int kid[MOST]; } *sh;
+struct shared *sh;
 
 double now(void)
 {
@@ -347,8 +346,8 @@ static void run(char *line)
 
 	if (sscanf(line, "%15s", w) != 1 || *w == '#')
 		return;
-	if (!strcmp(w, "take") && sscanf(line, "%*s %15s %ld %lf %7s", a, &x, &y, adj) >= 3) {
-		again("take", a, x, y, adj, 1);
+	if ((!strcmp(w, "take") || !strcmp(w, "shell") || !strcmp(w, "server")) && sscanf(line, "%*s %15s %ld %lf %7s", a, &x, &y, adj) >= 3) {
+		again(w, a, x, y, adj, 1);
 	} else if (!strcmp(w, "fork") && sscanf(line, "%*s %15s %ld %lf %7s", a, &x, &y, adj) >= 3) {
 		again("fork", a, x, y, adj, 1);
 	} else if (!strcmp(w, "go")) {
@@ -466,6 +465,7 @@ int main(int argc, char **argv)
 			once(argv[2], atol(argv[4]));
 			_exit(0);
 		}
+		programs(argv);
 		if (!strcmp(argv[1], "fork"))
 			forks(argv[2], atoi(argv[3]), atol(argv[4]), atof(argv[5]));
 		takes(atoi(argv[3]), atol(argv[4]), atof(argv[5]));

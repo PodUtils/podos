@@ -30,7 +30,7 @@ tests="$dir/tests"
 cat "$here"/guard-tests*.txt >"$tests"
 [ $# -gt 0 ] || mapfile -t names < <(sed -n 's/^= \([a-z0-9-]*\) .*/\1/p' "$tests")
 [ $# -eq 0 ] || names=("$@")
-"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Wextra -o "$dir/init" "$here/guard.c" "$here/guard-fill.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Wextra -o "$dir/init" "$here/guard.c" "$here/guard-fill.c" "$here/guard-forks.c"
 [ -f "$dir/disk.img" ] || truncate -s 8G "$dir/disk.img"
 cp "$image" "$dir/linux" && chmod 755 "$dir/linux"
 

@@ -1577,7 +1577,8 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   by a quarter of the reserve, or by half of what the host has left when that is
   less. It ends the program that has grown. When that one had grown by little of
   what is missing (a fork bomb), others of its session go with it, the newest
-  first, until half of what is missing comes back. A crowd stays to blame for ten
+  first, until half of what is missing comes back. A program that has started
+  another one (a shell, `make`) goes only when it has grown much itself. A crowd stays to blame for ten
   seconds: each time that it comes back, twice as much of it goes. While 4 MiB in a second still go back, the programs wait and nobody is
   ended, unless the host has less than 32 MiB left.
 * Files in a tmpfs and shared memory do not come back when a program ends. When
@@ -1592,8 +1593,8 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   short of memory: no more room for a file in shared memory (inode N) ...`.
 * What waits in pipes and sockets is memory of the guest kernel. When that has
   grown on a short host, the guard ends the program that has most of what is new
-  there. Nobody is ended when pipes and sockets explain less than half of the
-  growth.
+  there. What is in a pipe counts for who can write to it, not for a slow reader.
+  Nobody is ended when pipes and sockets explain less than half of the growth.
 * Limit: when more than four programs share the open files of such pipes, nobody
   is ended for them.
 * Host threads that carry no guest CPU read the files of the host
@@ -1610,7 +1611,7 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   grown most loses programs, not a new small service beside it. When a child
   writes to memory that a fork left shared, no single program shows growth. Then
   the guard compares what each family of forks has by share, in all, and ends the
-  youngest large program of the family that has grown. When its programs are small,
+  youngest large program of the family that has grown most. When its programs are small,
   the session with most forked memory loses programs. When nothing of this explains
   the growth, the largest program is ended, and the kernel log says so.
 * A program with a negative `oom_score_adj` counts for less, in proportion to

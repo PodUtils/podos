@@ -2,7 +2,6 @@
 // What fills files, shared memory and the process table, for guard.c.
 //
 //   keep NAME MB 0          as "take", but as a child of init that has not run a program of its own (no exec)
-//   herd NAME N MB          MB of memory and N children, which write to all of it in the same 5 s, 10 s after the start
 //   twice NAME MB 0         shared memory that is mapped two times, to write and to execute, as a JIT has it
 //   sparse NAME MB LIMIT    in a cgroup with LIMIT MiB: one byte in each 2 MiB of MB MiB
 //   monitor NAME N 0        reads /proc/meminfo N times in a second
@@ -212,33 +211,6 @@ static void small_files(const char *name, long mb, double rate)
 	fflush(stdout);
 }
 
-// More children than the guard can ask in one look, and no single one of them takes much
-static void herd(long n, long mb)
-{
-	double begin = now() + 10;
-	char *p = some(mb);
-	long made = 0;
-
-	touch(p, mb, 0, 1);
-	for (long i = 0; i < n; i++) {
-		pid_t k = fork();
-
-		if (!k) {
-			nap(begin - now());
-			nap((double)i / (double)n * 5.0 / (double)(mb * 16));	// not all at the same moment
-			for (long j = 0; j < mb * 16; j++) {	// 64 KiB at a time
-				memset(p + (j << 16), 2, 1 << 16);
-				nap(5.0 / (double)(mb * 16));
-			}
-			for (;;)
-				pause();
-		}
-		made += k > 0;
-	}
-	printf("guard: herd: %ld of %ld children, %.1f s before they write\n", made, n, begin - now());
-	fflush(stdout);
-}
-
 // A JIT writes its code at one address and runs it at another. The memory is there once
 static void mapped_twice(const char *name, long mb)
 {
@@ -339,7 +311,7 @@ void stuck_threads(void)
 
 int is_fill(const char *how)
 {
-	return !strcmp(how, "shm") || !strcmp(how, "map") || !strcmp(how, "small") || !strcmp(how, "keep") || !strcmp(how, "monitor") || !strcmp(how, "herd") || !strcmp(how, "twice") || !strcmp(how, "sparse") || !strcmp(how, "pipes") || !strcmp(how, "socks");
+	return !strcmp(how, "shm") || !strcmp(how, "map") || !strcmp(how, "small") || !strcmp(how, "keep") || !strcmp(how, "monitor") || is_forks(how) || !strcmp(how, "twice") || !strcmp(how, "sparse") || !strcmp(how, "pipes") || !strcmp(how, "socks");
 }
 
 void fill(const char *how, const char *name, long mb, double rate)
@@ -350,8 +322,8 @@ void fill(const char *how, const char *name, long mb, double rate)
 		touch(some(mb), mb, rate, 1);
 	else if (!strcmp(how, "monitor"))
 		monitor(mb);
-	else if (!strcmp(how, "herd"))
-		herd(mb, (long)rate);
+	else if (is_forks(how))
+		forks_of(how, mb, rate);
 	else if (!strcmp(how, "twice"))
 		mapped_twice(name, mb);
 	else if (!strcmp(how, "sparse"))

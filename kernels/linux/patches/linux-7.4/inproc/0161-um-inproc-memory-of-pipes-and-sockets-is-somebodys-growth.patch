@@ -20,6 +20,9 @@ What can go wrong:
   while the host had its reserve, and only what is more counts. The walk for
   that is made only when the kernel has 64 MiB more than at its start: every
   ten seconds, and every second when the host has little.
+- What is in a pipe belongs to who can write to it: a slow reader is not to blame.
+  When nobody can write any more it belongs to nobody: the memory stays until it is
+  read or the reader ends, and no one is ended for it.
 - A file that several programs have open is shared among them. When more than
   four of them share all, nobody is ended for it: too late, not wrong.
 - The walk holds a reference to one file at a time and no lock. The numbers of a
@@ -29,10 +32,10 @@ What can go wrong:
 Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG pipes socks pipesout
 ---
  arch/um/inproc/Makefile |   2 +-
- arch/um/inproc/held.c   | 144 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/held.h   |  12 ++++++
- arch/um/inproc/memory.c |  87 ++++++++++++++++++++++++++++++++++++++---
- 4 files changed, 239 insertions(+), 6 deletions(-)
+ arch/um/inproc/held.c   | 171 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/held.h   |  12 +++++
+ arch/um/inproc/memory.c |  87 +++++++++++++++++++++++++++++++++--
+ 4 files changed, 266 insertions(+), 6 deletions(-)
  create mode 100644 arch/um/inproc/held.c
  create mode 100644 arch/um/inproc/held.h
 
@@ -49,10 +52,10 @@ index 49bc7f1c5f1113544fda93b57c39b2fcf209a17f..084d18ab388ac7fb70e99ca24dfb981c
  
 diff --git a/arch/um/inproc/held.c b/arch/um/inproc/held.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..868d12e7792a33b166c43f222cf9ad8e0e10d211
+index 0000000000000000000000000000000000000000..7e65f0b168f28f69bef22361ec24a27185ca35a2
 --- /dev/null
 +++ b/arch/um/inproc/held.c
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,171 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What programs have in the kernel of the guest: full pipes and sockets (CONFIG_UML_INPROC).
@@ -82,9 +85,10 @@ index 0000000000000000000000000000000000000000..868d12e7792a33b166c43f222cf9ad8e
 +#define UM_HELD_SOME	(SZ_4M >> PAGE_SHIFT)	/* less is not remembered */
 +#define UM_HELD_BUDGET	(200 * NSEC_PER_MSEC)	/* a walk ends then, with what it has found: too little, so nobody is ended by mistake */
 +
-+/* What each had when the host last had its reserve */
++/* What each had when the host last had its reserve. A walk can end before the last program: up to which PID it came, and when it was */
 +static struct um_held_mark { int pid; u64 born; unsigned long pages; } um_held_marks[256];
-+static int um_nr_held_marks;
++static int um_nr_held_marks, um_held_reached;
++static u64 um_held_when;
 +
 +static unsigned long um_held_file(struct file *file)
 +{
@@ -94,9 +98,14 @@ index 0000000000000000000000000000000000000000..868d12e7792a33b166c43f222cf9ad8e
 +	struct sock *sk;
 +
 +	if (pipe) {
++		unsigned int writers = READ_ONCE(pipe->writers);
++
++		/* Who writes has filled it, and not a slow reader. When the writer has ended it is nobody's, or the reader would go next */
++		if (!writers || !(file->f_mode & FMODE_WRITE))
++			return 0;
 +		/* read with no lock: a number that is wrong for a moment does no harm */
 +		pages = min_t(unsigned int, READ_ONCE(pipe->head) - READ_ONCE(pipe->tail), READ_ONCE(pipe->ring_size));
-+		users *= max(READ_ONCE(pipe->files), 1U);
++		users *= writers;
 +	} else if ((sock = sock_from_file(file)) && (sk = READ_ONCE(sock->sk))) {
 +		pages = ((unsigned long)max(READ_ONCE(sk->sk_wmem_queued), sk_wmem_alloc_get(sk)) + sk_rmem_alloc_get(sk)) >> PAGE_SHIFT;
 +	}
@@ -147,17 +156,34 @@ index 0000000000000000000000000000000000000000..868d12e7792a33b166c43f222cf9ad8e
 +
 +void um_held_mark(void)
 +{
-+	u64 end = ktime_get_ns() + UM_HELD_BUDGET;
-+	struct task_struct *t;
-+	int nr = 1, n = 0;
++	static struct um_held_mark old[ARRAY_SIZE(um_held_marks)];
++	int nr = 1, n = 0, i, was = um_nr_held_marks;
++	struct task_struct *t = NULL;
++	u64 end;
 +
-+	while (n < ARRAY_SIZE(um_held_marks) && ktime_get_ns() < end && (t = um_held_next(&nr))) {
-+		unsigned long pages = um_held_by(t, end);
++	memcpy(old, um_held_marks, was * sizeof(*old));
++	um_held_when = ktime_get_ns();
++	end = um_held_when + UM_HELD_BUDGET;
++	um_held_reached = INT_MAX;
++	for (;;) {
++		unsigned long pages;
 +
++		if (n == ARRAY_SIZE(um_held_marks) || ktime_get_ns() > end) {
++			um_held_reached = nr - 1;
++			break;
++		}
++		t = um_held_next(&nr);
++		if (!t)
++			break;
++		pages = um_held_by(t, end);
 +		if (pages >= UM_HELD_SOME)
 +			um_held_marks[n++] = (struct um_held_mark){ .pid = task_pid_nr(t), .born = t->start_time, .pages = pages };
 +		put_task_struct(t);
 +	}
++	/* who was not reached keeps the mark that it had */
++	for (i = 0; i < was && n < ARRAY_SIZE(um_held_marks); i++)
++		if (old[i].pid > um_held_reached)
++			um_held_marks[n++] = old[i];
 +	um_nr_held_marks = n;
 +}
 +
@@ -178,7 +204,11 @@ index 0000000000000000000000000000000000000000..868d12e7792a33b166c43f222cf9ad8e
 +
 +		for (i = 0; i < um_nr_held_marks; i++)
 +			if (um_held_marks[i].pid == task_pid_nr(t) && um_held_marks[i].born == t->start_time)
-+				pages -= min(pages, um_held_marks[i].pages);
++				break;
++		if (i < um_nr_held_marks)
++			pages -= min(pages, um_held_marks[i].pages);
++		else if (task_pid_nr(t) > um_held_reached && t->start_time < um_held_when)
++			pages = 0;		/* it was there already, and nobody knows what it had */
 +		sum += pages;
 +		weight = adj < 0 ? pages - pages * -adj / 1000 : pages;
 +		if (weight > best_weight && !is_global_init(t) && adj != OOM_SCORE_ADJ_MIN) {
@@ -216,7 +246,7 @@ index 0000000000000000000000000000000000000000..26c65167b8d256e79d93bfb2d446ced6
 +
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2 100644
+index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94adcca5e7b 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -34,6 +34,7 @@
@@ -283,7 +313,7 @@ index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb96
  	um_quick_sum = n + limited - gone;
  	um_gone_sum = gone;
  	WRITE_ONCE(um_limited_sum, limited);
-@@ -1647,8 +1683,27 @@ static void um_end_for_host(unsigned long growth)
+@@ -1648,8 +1684,27 @@ static void um_end_for_host(unsigned long growth)
  	um_wait_victim();
  }
  
@@ -312,7 +342,7 @@ index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb96
  {
  	unsigned long freed = 0, end = jiffies + 2 * HZ, total = totalram_pages();
  	static unsigned long since;	/* since when the memory of ended programs is waited for */
-@@ -1670,6 +1725,10 @@ static void um_memory_oom(unsigned long over, unsigned long growth)	/* growth: f
+@@ -1671,6 +1726,10 @@ static void um_memory_oom(unsigned long over, unsigned long growth)	/* growth: f
  	 * was counted would seem to have nothing, and the choice would fall on somebody else.
  	 */
  	schedule_timeout_uninterruptible(2 * UM_ROUND);
@@ -323,7 +353,7 @@ index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb96
  	um_private_look(false);
  	if (growth) {
  		um_end_for_host(growth);
-@@ -2117,6 +2176,7 @@ static int um_memory_thread(void *unused)
+@@ -2118,6 +2177,7 @@ static int um_memory_thread(void *unused)
  	long was_rest = 0, taken = 0, pace = 0;	/* and the pages that they have taken in the last UM_WINDOW, and in the last second */
  	unsigned long growth = 0;		/* how much more the programs have than when the host last had its reserve */
  	bool blamed_growth = false;		/* somebody has grown in this shortage: who is ended stays a question of growth until it is over */
@@ -331,7 +361,7 @@ index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb96
  	bool grew = false;			/* the host is short of memory, and the guest has grown since: else it is not its fault */
  	unsigned long next_give = 0, pause = 0;	/* nothing left to give: when to try again */
  	unsigned long short_since = 0;		/* the host is short through somebody else */
-@@ -2208,7 +2268,8 @@ static int um_memory_thread(void *unused)
+@@ -2209,7 +2269,8 @@ static int um_memory_thread(void *unused)
  		age = nsecs_to_jiffies(now - um_counted);
  		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
  			((most > fits || (um_host_avail < low && (grew || took > min(low / 16, um_host_hard / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
@@ -341,7 +371,7 @@ index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb96
  		if (count) {
  			/* what the programs take until the count is done. An exact look can take a second more, but um_watch() is awake then */
  			unsigned long soon = div64_u64((u64)speed * (um_private_cost + 2 * UM_ROUND_NS), NSEC_PER_SEC);
-@@ -2260,6 +2321,20 @@ static int um_memory_thread(void *unused)
+@@ -2261,6 +2322,20 @@ static int um_memory_thread(void *unused)
  			if (last && !um_marked)
  				growth = progs;
  			grew = um_host_hard + low / 16 < low && growth > least && (last || guest > UM_FLOOR) && (!um_marked || um_growth_is_sure(growth, least));
@@ -362,13 +392,13 @@ index fb912c9fef29ad08f083a7b08a5729f7ae8dafa0..0fcb4ccb410a3d4ee7f8228b67d5fb96
  		}
  		um_max_total = max(um_max_total, used);
  		over = used - min(used, limit);
-@@ -2345,10 +2420,12 @@ static int um_memory_thread(void *unused)
+@@ -2346,10 +2421,12 @@ static int um_memory_thread(void *unused)
  					 * Both the host is short and mem= is used up: the one that has grown, not the largest one. And that mem=
  					 * is used up has to be more than the error of the sum.
  					 */
 -					if (grew || (blamed_growth && growth > least && over > um_sum_error()))
 -						um_memory_oom(min(lack, growth), growth);
-+					if (held && !over)
++					if (held)
 +						um_memory_oom(min(lack, held), 0, held);
 +					else if (grew || (blamed_growth && growth > least && over > um_sum_error()))
 +						um_memory_oom(min(lack, growth), growth, 0);

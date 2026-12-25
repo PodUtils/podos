@@ -9,10 +9,10 @@ too.
  1 file changed, 12 insertions(+), 2 deletions(-)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index 18dfd1084991370a959ba00ca1a5e694e8bfcf47..c48ed9d1486776710a2364d2dcd6a3b54d6496e5 100644
+index 2a6d94d854f58525a3343013935c39d6c9e3fdbe..6df05ea5f8f452086fcdefac00b7e26dd0b661c5 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
-@@ -1633,6 +1633,13 @@ static void um_note_ended(void)
+@@ -1658,6 +1658,13 @@ static void um_note_ended(void)
  	rcu_read_unlock();
  }
  
@@ -26,7 +26,7 @@ index 18dfd1084991370a959ba00ca1a5e694e8bfcf47..c48ed9d1486776710a2364d2dcd6a3b5
  static void um_tell_host(const char *state)
  {
  	static unsigned long next, avail, ended;
-@@ -1647,8 +1654,7 @@ static void um_tell_host(const char *state)
+@@ -1672,8 +1679,7 @@ static void um_tell_host(const char *state)
  	ended = um_nr_ooms;
  	avail = um_host_avail;
  	next = jiffies + HZ;
@@ -36,7 +36,7 @@ index 18dfd1084991370a959ba00ca1a5e694e8bfcf47..c48ed9d1486776710a2364d2dcd6a3b5
  	memset(line + n, ' ', 127 - n);
  	line[127] = '\n';
  	um_eye_ask(UM_EYE_SAY, um_say, NULL);
-@@ -2719,7 +2725,11 @@ static int um_memory_thread(void *unused)
+@@ -2745,7 +2751,11 @@ static int um_memory_thread(void *unused)
  
  static int um_memory_show(struct seq_file *m, void *unused)
  {

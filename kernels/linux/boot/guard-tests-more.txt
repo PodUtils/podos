@@ -79,3 +79,52 @@ sleep 3
 take taker 2400 300 0
 wait taker 60
 sleep 4
+# A shell starts programs on a host where others have left little: these go, and the shell, which
+# shares memory with them since the fork, stays.
+= rshell 6000 2400 4096 nobody|cc[0-9] 1 none=ended.bash
+take idle 700 0 0
+ready idle 60
+shell bash 9 32 0
+ready bash 60
+sleep 4
+host leave 330 800 60
+sleep 4
+go
+sleep 14
+# Three families of forks write to what they share, a third each, beside a larger program that
+# has never forked.
+= rpools 8000 4300 6144 (pool.\+?_?)+ 1
+take idle 1300 0 0
+ready idle 60
+fork poola 500 150 0
+fork poolb 500 150 0
+fork poolc 500 150 0
+ready poolc 60
+sleep 4
+go
+sleep 16
+# The workers of a server have taken much long ago, and now the child of another one writes. To
+# ask one program what it shares takes 15 ms: not all fit into a short look.
+= rstale 8000 4600 6144 big\+?(_big\+?)? 1 um.slow_shares_ms=15
+server srv 6 250 0
+fork big 1100 300 0
+ready srv 90
+go
+sleep 20
+# The guest is full of pipes, and the host is short too.
+= rpipesfull 6000 2700 2560 hog 1
+take idle 900 0 0
+ready idle 60
+take small 40 0 0
+ready small 60
+sleep 3
+pipes hog 2400 500
+wait hog 60
+sleep 14
+# A program fills pipes that a slow daemon reads: the daemon is not to blame.
+= rreader 6000 2600 4096 nobody|daemon 1 none=ended.daemon
+take idle 300 0 0
+ready idle 60
+sleep 3
+reader daemon 1900 400
+sleep 14

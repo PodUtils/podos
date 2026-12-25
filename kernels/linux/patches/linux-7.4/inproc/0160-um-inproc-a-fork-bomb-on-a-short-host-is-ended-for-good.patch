@@ -11,7 +11,8 @@ for 16 to 18 s. Three causes:
   time, twice as much of it goes, and smaller ones too.
 - A child has the mark of its parent, so one of a fork bomb shows 1 MiB of
   growth, while the largest one shows 15. It stayed, for it had less than half
-  of that. Now one that shares memory since a fork goes when it has grown.
+  of that. Now one that was forked and runs no program of its own
+  (PF_FORKNOEXEC) goes when it has grown.
 - The walk ended the oldest first. In a bomb those wait for their children, and
   the ones that fork went on. Now the newest go first.
 
@@ -21,10 +22,11 @@ has nothing left and the guest has no page cache to give, one round less goes by
 before somebody is ended, and all that is missing goes, not half of it.
 
 What can go wrong:
-- Another program of the same session that has forked, has no exec behind it and
-  has grown since the mark can go with the crowd. Who has grown nothing, who has
-  run a program of its own (exec) and is small, who is in another session, and
-  who has a negative oom_score_adj stays, as before.
+- Another program of the same session that was forked, has no exec behind it and
+  has grown since the mark can go with the crowd, after all that are newer. A
+  shell, make or the first program of a container has run an exec: it goes only
+  when it has grown by half of what the largest one has, as before. Who is in
+  another session or has a negative oom_score_adj stays.
 - A program that starts within ten seconds after a crowd was ended counts as
   growth if the host gets short again. It did already while the host stayed
   short.
@@ -33,11 +35,11 @@ Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG bomb
 on a quiet machine: "stopped=" is 16215 to 18433 ms without this patch
 and 2956 to 3029 ms with it.
 ---
- arch/um/inproc/memory.c | 121 +++++++++++++++++++++++++++++++++++++++++++++++++++++---------------
- 1 file changed, 95 insertions(+), 26 deletions(-)
+ arch/um/inproc/memory.c | 122 +++++++++++++++++++++++++++++++++++++++++++++++++++++---------------
+ 1 file changed, 96 insertions(+), 26 deletions(-)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7ae8dafa0 100644
+index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa251e082a6 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -640,6 +640,15 @@ static unsigned long um_put_right(unsigned long quick)
@@ -99,16 +101,17 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
  				if (pick)
  					put_task_struct(pick);
  				pick = get_task_struct(p);
-@@ -1502,37 +1531,53 @@ static int um_end_one(struct task_struct *pick)
+@@ -1502,37 +1531,54 @@ static int um_end_one(struct task_struct *pick)
  #define UM_CROWD	256
  
  /*
 - * Of the crowd of this one, those that have at least half of what it has go too, until this much comes back. In one walk: a walk for
 - * each took half a second for 256 of 6000, and the host was dry for twenty.
-+ * What comes back when this one of a crowd ends; 0: it stays. It goes when it has at least "least" more than at its mark. One that shares
-+ * memory since a fork has the mark of its parent, and shows little of what it has taken: it goes when it has grown at all.
++ * What comes back when this one of a crowd ends; 0: it stays. It goes when it has grown by at least half of what the first one has. One that
++ * was forked and runs no program of its own has the mark of its parent, and shows little of what it has taken: it goes when it has grown at
++ * all, or has at least "least". Not the parent: a shell, make or the first program of a container shares memory with its children too.
 + */
-+static long um_crowd_part(struct task_struct *t, struct task_struct *first, struct pid *id, long least)
++static long um_crowd_part(struct task_struct *t, struct task_struct *first, struct pid *id, long half, long least)
 +{
 +	struct task_struct *p;
 +	long has, size;
@@ -122,7 +125,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
 +	forked = READ_ONCE(p->mm->context.forked);
 +	has = um_grown_since(p->mm);
 +	size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
-+	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (forked ? has > 0 || size >= least : has >= least);
++	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (forked && (t->flags & PF_FORKNOEXEC) ? has > 0 || size >= least : has >= half);
 +	task_unlock(p);
 +	return go ? max(um_crowd_frees(forked, has, size), 1L) : 0;
 +}
@@ -135,7 +138,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
 -static int um_end_crowd(struct task_struct *first, long amount, unsigned long *freed, unsigned long want, int most)
 +static int um_end_crowd(struct task_struct *first, long amount, unsigned long *freed, unsigned long want)
  {
-+	long least = max(amount >> (um_crowd_times + 1), 1L), all = 0, part;
++	long half = max(amount / 2, 1L), least = max(amount >> (um_crowd_times + 1), 1L), all = 0, part;
  	struct task_struct *t;
  	struct pid *id;
  	int n = 0;
@@ -150,7 +153,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
 -
 -		if (n >= most || *freed >= want)
 +	for_each_process(t)
-+		all += um_crowd_part(t, first, id, least);
++		all += um_crowd_part(t, first, id, half, least);
 +	for_each_process(t) {		/* the list begins with the oldest */
 +		if (all <= 0)
  			break;
@@ -165,7 +168,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
 -		go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (has >= max(amount / 2, 1L) || (forked && has <= 0 && size >= amount / 2));
 -		task_unlock(p);
 -		if (!go)
-+		part = um_crowd_part(t, first, id, least);
++		part = um_crowd_part(t, first, id, half, least);
 +		all -= part;
 +		if (!part || all >= (long)want)
  			continue;
@@ -174,7 +177,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
  		do_send_sig_info(SIGKILL, SEND_SIG_PRIV, t, PIDTYPE_TGID);
  		n++;
  	}
-@@ -1540,6 +1585,27 @@ static int um_end_crowd(struct task_struct *first, long amount, unsigned long *f
+@@ -1540,6 +1586,27 @@ static int um_end_crowd(struct task_struct *first, long amount, unsigned long *f
  	return n;
  }
  
@@ -202,7 +205,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
  static void um_end_for_host(unsigned long growth)
  {
  	unsigned long low = um_host_low(), lack, freed;
-@@ -1555,8 +1621,11 @@ static void um_end_for_host(unsigned long growth)
+@@ -1555,8 +1622,11 @@ static void um_end_for_host(unsigned long growth)
  		return;
  	freed = um_oom_frees;
  	if (um_end_one(pick) > 0 && um_oom_grown) {
@@ -216,7 +219,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
  		while (freed < lack / 2 && more < UM_CROWD) {
  			put_task_struct(pick);
  			pick = um_pick(growth, lack);
-@@ -1716,7 +1785,6 @@ module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
+@@ -1716,7 +1786,6 @@ module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
   * host never had its reserve, all that they have is growth.
   */
  #define UM_WINDOW	((s64)NSEC_PER_SEC / 4)
@@ -224,7 +227,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7
  
  /* How much page cache stays: none when the guest itself needs the memory, um.keep_cache when others do; or only what is free goes */
  enum { UM_KEEP_NONE, UM_KEEP_SOME, UM_KEEP_ALL };
-@@ -2258,7 +2326,8 @@ static int um_memory_thread(void *unused)
+@@ -2258,7 +2327,8 @@ static int um_memory_thread(void *unused)
  				gave_since = jiffies;
  			}
  			if (um_nothing_left || time_after(jiffies, gave_since + HZ) || (um_host_hard < UM_LAST && got < lack / 2))

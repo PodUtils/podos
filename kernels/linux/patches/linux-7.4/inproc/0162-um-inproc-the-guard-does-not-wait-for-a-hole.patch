@@ -27,8 +27,8 @@ Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG busy cachefirst 
  arch/um/inproc/memory.c      | 67 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++----
  arch/um/kernel/free_report.c | 19 +++++++++++++++---
  arch/um/os-Linux/file.c      |  9 +++++++++
- mm/page_reporting.c          |  8 +++-----
- 5 files changed, 94 insertions(+), 12 deletions(-)
+ mm/page_reporting.c          | 12 ++++++------
+ 5 files changed, 97 insertions(+), 13 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 index 267f9e4b24b66d78728b43eeb338a202903556d5..d209681af3b7b9fc2b306c9a4709dcb7c434ee8c 100644
@@ -45,7 +45,7 @@ index 267f9e4b24b66d78728b43eeb338a202903556d5..d209681af3b7b9fc2b306c9a4709dcb7
  };
  void os_falloc_punch_all(void *holes);
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index 0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2..a625d7c26fe29e54788ac595fc54d8c32721bb7c 100644
+index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d3f6bb2b8 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -10,6 +10,7 @@
@@ -64,7 +64,7 @@ index 0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2..a625d7c26fe29e54788ac595fc54d8c3
  extern bool um_reporting;
  
  /* Free pages in the lists of the guest CPUs: up to an eighth of all memory, and no other CPU gets them (pcp->high_max of Linux) */
-@@ -1776,6 +1778,60 @@ static void um_say_disk_full(void)
+@@ -1777,6 +1779,60 @@ static void um_say_disk_full(void)
  static int um_small = 2;	/* 16 KiB. With 64 KiB a cache broken up page by page gave so little that 2 GiB more of it had to go (cachefull.sh hard) */
  module_param_named(small_piece, um_small, int, 0644);	/* um.small_piece=ORDER */
  
@@ -125,7 +125,7 @@ index 0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2..a625d7c26fe29e54788ac595fc54d8c3
  /*
   * Give back the free pieces of this size and above, until "end". Not where a hole costs the host more than it is worth: below
   * 100 MiB a second it is better to end a program. With 2000 processes that is the case below 64 KiB.
-@@ -1812,14 +1868,12 @@ static bool um_give_back(int order, int top, u64 end)
+@@ -1813,14 +1869,12 @@ static bool um_give_back(int order, int top, u64 end)
  		return true;
  	}
  	WRITE_ONCE(um_memory_beat, jiffies);
@@ -141,7 +141,7 @@ index 0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2..a625d7c26fe29e54788ac595fc54d8c3
  	WRITE_ONCE(um_memory_beat, jiffies);
  	return done;
  }
-@@ -1900,7 +1954,8 @@ static unsigned long um_memory_reclaim(unsigned long want, bool swap, int keep,
+@@ -1901,7 +1955,8 @@ static unsigned long um_memory_reclaim(unsigned long want, bool swap, int keep,
  		if (busy) {
  			held = um_held();
  			n = images + had - min(had, held);
@@ -151,7 +151,7 @@ index 0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2..a625d7c26fe29e54788ac595fc54d8c3
  				return n;
  		}
  		used = totalram_pages() - min(totalram_pages(), um_free_pages());
-@@ -2554,6 +2609,7 @@ static int um_memory_show(struct seq_file *m, void *unused)
+@@ -2555,6 +2610,7 @@ static int um_memory_show(struct seq_file *m, void *unused)
  		   um_host_soft() >> (20 - PAGE_SHIFT), um_nr_soft, um_soft_given >> (20 - PAGE_SHIFT), um_nr_circles, um_nr_trims);
  	seq_printf(m, "reclaim calls over the round's time: %lu, the longest %lu ms\n", um_nr_cache_late, um_cache_most);
  	seq_printf(m, "the host fell while the guard was busy: %lu times\n", um_nr_alarms);
@@ -159,7 +159,7 @@ index 0fcb4ccb410a3d4ee7f8228b67d5fb969f5f51b2..a625d7c26fe29e54788ac595fc54d8c3
  	seq_printf(m, "a tmpfs was full for want of memory on the host: %lu times\n", um_nr_shm);
  	seq_printf(m, "out of memory while memory was free in the lists of the CPUs or on its way to the host: %lu times\n", um_nr_oom_waits);
  	seq_printf(m, "soft: waits %ld s more for circles, the pause %lu s; %lu rounds with the host dry in less than %d s\n",
-@@ -2582,6 +2638,9 @@ static int __init um_memory_init(void)
+@@ -2583,6 +2639,9 @@ static int __init um_memory_init(void)
  	if (umid_file_name("memory", um_say_path, sizeof(um_say_path)))
  		*um_say_path = 0;
  	proc_create_single("inproc_memory", 0444, NULL, um_memory_show);
@@ -246,7 +246,7 @@ index 26d831b9d00a7eabb430d12756ed0c8e72f7d307..10553c21a4ea88e88affc92f8d3874e7
  }
  
 diff --git a/mm/page_reporting.c b/mm/page_reporting.c
-index 8e282c1d0ee8ba461be3e22cee28d9ce3cd24414..21bcebf74c07f5ab70793d300e64b751f4634cc4 100644
+index 8e282c1d0ee8ba461be3e22cee28d9ce3cd24414..03d19c4ff2e902159a10a4d3ed77307e8ec1979a 100644
 --- a/mm/page_reporting.c
 +++ b/mm/page_reporting.c
 @@ -354,15 +354,14 @@ static DEFINE_MUTEX(page_reporting_run);
@@ -267,15 +267,18 @@ index 8e282c1d0ee8ba461be3e22cee28d9ce3cd24414..21bcebf74c07f5ab70793d300e64b751
  	static struct scatterlist sgl[PAGE_REPORTING_CAPACITY];
  	struct page_reporting_dev_info *prdev;
  	unsigned int old, i;
-@@ -370,10 +369,9 @@ bool page_reporting_now(unsigned int order, unsigned int top)
+@@ -370,10 +369,11 @@ bool page_reporting_now(unsigned int order, unsigned int top)
  	int err;
  
  	if (!mutex_trylock(&page_reporting_run)) {
 -		WRITE_ONCE(um_holes_until, 1);
-+		um_holes_stop();
- 		for (i = 0; i < HZ / 10 && !mutex_trylock(&page_reporting_run); i++)
+-		for (i = 0; i < HZ / 10 && !mutex_trylock(&page_reporting_run); i++)
++		/* again and again: a stop that comes between two reports is forgotten */
++		for (i = 0; i < HZ / 10 && !mutex_trylock(&page_reporting_run); i++) {
++			um_holes_stop();
  			schedule_timeout_uninterruptible(1);
 -		WRITE_ONCE(um_holes_until, until);
++		}
  		if (i == HZ / 10)
  			return false;
  	}
