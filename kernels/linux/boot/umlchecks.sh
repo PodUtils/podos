@@ -128,9 +128,8 @@ uml_stub_filter() {
 			on { print } on && f && /^}$/ { exit } /^static __always_inline long ptrace_filter_install/ { f = 1 }' \
 			"$STUB_SRC" >"$dir/stubfilter/spf.inc"
 		grep -q 'ptrace_filter_install' "$dir/stubfilter/spf.inc" ||
-			{ echo "boot check $target: fail: no ptrace_filter_install() in $STUB_SRC (patches 0026, 0161)" >&2; exit 1; }
-		"$zig" cc -target x86_64-linux-musl -static -O2 -I"$dir/stubfilter" -DPOPULATE="$([ "$target" = uml ] && echo KILL || echo ALLOW)" \
-			-o "$dir/stubfilter/stubfilter" "$here/stubfilter.c"
+			{ echo "boot check $target: fail: no ptrace_filter_install() in $STUB_SRC (patch 0161)" >&2; exit 1; }
+		"$zig" cc -target x86_64-linux-musl -static -O2 -I"$dir/stubfilter" -o "$dir/stubfilter/stubfilter" "$here/stubfilter.c"
 		if ! timeout 60 "$dir/stubfilter/stubfilter" >"$dir/stubfilter/log.txt" 2>&1; then
 			sed 's/^/boot check: /' "$dir/stubfilter/log.txt" >&2
 			echo "boot check $target: fail: the seccomp filter of the ptrace stub (stubfilter.c)" >&2
@@ -204,7 +203,7 @@ uml_results() {
 	# Each stub runs under a seccomp filter of its own (Seccomp: 2, and more
 	# filters than the kernel process has: a container gives its filter to
 	# both): in seccomp mode the filter of the hand-off, in ptrace mode the
-	# filter of patches 0026 and 0161 (T-062), which kills the stub on an
+	# filter of patch 0161 (T-062), which kills the stub on an
 	# escaped host call.
 	nofilter="$(awk '$3 != 2 || $4 < 1 { print "stub " $2 " Seccomp: " ($3 == "" ? "none" : $3) ", filters of its own: " ($4 == "" ? "?" : $4) }' "$dir/stubsec.txt" | sort -u)"
 	echo "boot check $target: stub seccomp: $(awk '{ print $3 }' "$dir/stubsec.txt" | sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')"

@@ -233,7 +233,7 @@ mode_words() {
 # its parent gets the status: no thread stays behind a lock (0061, 0072).
 mode_checks() {
 	local on="${mwords[*]}" us n block
-	[ "$target" = uml ] || mode_words
+	mode_words
 	# ptrace mode: the timer must stop a busy program.
 	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "stackfork 3 3" "threadtrace 3" "threadexec 3" nohostdev
 	# 16 threads on 8 CPUs, three times: the stub must also be able to die while

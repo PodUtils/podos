@@ -30,7 +30,7 @@
 # (umlstubs.sh) permits; six short boots check the same where the host
 # refuses personality() (patch 0054; not with UML_EXTRA).
 # STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c: in ptrace mode
-# the check cuts the seccomp filter of the ptrace stub (patches 0026, 0161) out
+# the check cuts the seccomp filter of the ptrace stub (patch 0161) out
 # of it and runs it in a host test program (stubfilter.c). In seccomp
 # mode it does the same with the filter of the seccomp stub
 # (patch 0039, stubfilter-seccomp.c). Without STUB_SRC the check skips
@@ -61,7 +61,6 @@ done
 # ptrace mode of uml-smp, for untrusted code: build.sh runs both.
 umode=seccomp mwords=(ncpus=2 seccomp=on)
 [ "${UML_MODE:-}" != ptrace ] || umode=ptrace mwords=(seccomp=never)
-[ "$target" != uml ] || umode=ptrace mwords=()
 timeout_s="${BOOT_TIMEOUT:-300}"
 mem=1G
 
@@ -72,7 +71,7 @@ native-x86_64) triple=x86_64-linux-musl
 	qemu=(x86_64 -M pc -cpu max) console=ttyS0 swap=virtio-blk-pci ;;
 native-arm64) triple=aarch64-linux-musl
 	qemu=(aarch64 -M virt -cpu max) console=ttyAMA0 swap=virtio-blk-pci ;;
-uml | uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
+uml-smp | uml-smp-bbr3) triple=x86_64-linux-musl
 	# UML runs as an ordinary process: no QEMU, no virtio.
 	qemu=() console= ;;
 pvm-host) triple=x86_64-linux-musl
@@ -223,11 +222,14 @@ fi
 # A UML kernel reports its user-space mode in one fixed kernel-log line
 # (patch linux-7.4/0005); podvm reads it from /dev/kmsg.
 case "$target" in
-uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
 uml-*) mode_line="UML userspace mode: seccomp, ncpus 2" trust_line="UML untrusted code: no, each program can act as root of the guest"
 	[ "$umode" != ptrace ] || mode_line="UML userspace mode: ptrace, ncpus 1" trust_line="UML untrusted code: yes, inside an outer sandbox" ;;
-*) mode_line="" ;;
+*) mode_line="" trust_line="" ;;
 esac
+if [ -n "$trust_line" ] && ! grep -aqF "$trust_line" "$dir/boot2.log"; then
+	echo "boot check $target: fail: no kernel-log line \"$trust_line\" (patch 0163)" >&2
+	exit 1
+fi
 if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
 	echo "boot check $target: fail: no kernel-log line \"$mode_line\"" >&2
 	exit 1

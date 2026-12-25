@@ -5,7 +5,7 @@
 #
 #   kernels/linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG [NAME...]
 #
-# In each mode of TARGET (uml: ptrace, uml-smp*: seccomp and ptrace, uml-inproc:
+# In each mode of TARGET (uml-smp*: seccomp and ptrace, uml-inproc:
 # inproc) the kernel must do what the line says: it works, or it ends within
 # some seconds with a fixed exit code and one line that names what the host
 # refuses. A hang, a crash, or a panic is a fault. HOSTROWS_JOBS containers run
@@ -26,7 +26,6 @@ d="$(mktemp -d "$(realpath "$3")/$1/hosts.XXXXXX")"
 here="$(cd "$(dirname "$0")" && pwd)"
 shift 4
 case "$target" in
-uml) modes=ptrace ;;
 uml-smp*) modes="seccomp ptrace" ;;
 uml-inproc) modes=inproc ;;
 *) echo "hostrows.sh: $target is not a UML target" >&2; exit 64 ;;
@@ -103,7 +102,7 @@ one() {
 	case "$3" in *--user*) ;; *) opts=(--user 4242:4242) ;; esac
 	case "$3" in *--cap-add*) ;; *--user*0:0*) opts+=(--security-opt no-new-privileges) ;; *) opts+=(--cap-drop ALL --security-opt no-new-privileges) ;; esac
 	for o in $3; do case "$o" in host:* | alone) ;; own) opts+=("$uid:$uid") ;; *) opts+=("$o") ;; esac; done
-	case "$mode" in seccomp) kernel="seccomp=on $kernel" ;; ptrace) [ "$target" = uml ] || kernel="seccomp=off ncpus=1 $kernel" ;; esac
+	case "$mode" in seccomp) kernel="seccomp=on $kernel" ;; ptrace) kernel="seccomp=off ncpus=1 $kernel" ;; esac
 	[ "$mode" = ptrace ] || kernel="${HOSTROWS_NCPUS:+ncpus=$HOSTROWS_NCPUS} $kernel"
 	if [[ "$kernel" == *hi.spread=* ]]; then
 		own="$(docker run --rm ${HOSTROWS_RUNTIME:+--runtime=$HOSTROWS_RUNTIME} --network none -v "$d/box:/box:ro" "${opts[@]}" "$tag" /box/hosts-init -spread 3 8 | rounds)"
@@ -153,7 +152,7 @@ rows() { grep -v '^#' "${HOSTROWS_TABLE:-$here/hostrows.txt}" | sed 's/ *| */|/g
 # The lines with a sysctl of the host, and those that measure, come last, one after the other.
 for pass in together alone; do
 	# shellcheck disable=SC2034 # ${!m} reads the columns of the modes.
-	while IFS='|' read -r name opt w kernel inproc seccomp ptrace one; do
+	while IFS='|' read -r name opt w kernel inproc seccomp ptrace; do
 		[ $# -eq 0 ] || [[ " $* " == *" $name "* ]] || continue
 		sysctl="$(echo "$opt" | grep -o 'host:[^ ]*' || true)"
 		[ "$opt" != - ] || opt=
@@ -167,7 +166,6 @@ for pass in together alone; do
 		[ -z "$sysctl" ] || sudo sysctl -qw "${sysctl#host:}"
 		for m in $modes; do
 			want="${!m}"
-			[ "$target" != uml ] || want="$one"
 			[ "$want" != - ] || continue
 			while [ "$(jobs -rp | wc -l)" -ge "$([ $pass = alone ] && echo 1 || echo "$jobs")" ]; do wait -n || true; done
 			uid=$((uid + 1))

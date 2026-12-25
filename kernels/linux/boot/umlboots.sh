@@ -26,7 +26,7 @@ uml_more_boots() {
 uml_last_boots() {
 	# The COW file of ubd: three boots, the bitmap, e2fsck (cow.sh, T-087).
 	case "$target:${UML_EXTRA:-}${UML_MODE:-}" in
-	uml: | uml-smp-bbr3:) "$here/cow.sh" "$target" "$image" "$dir" "$zig" ;;
+	uml-smp-bbr3:) "$here/cow.sh" "$target" "$image" "$dir" "$zig" ;;
 	uml-smp:) for w in "ncpus=1 seccomp=on" "ncpus=4 seccomp=on"; do
 			# shellcheck disable=SC2086 # $w is a list of words.
 			"$here/cow.sh" "$target" "$image" "$dir" "$zig" $w

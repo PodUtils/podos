@@ -61,7 +61,6 @@ class KernelManifest(unittest.TestCase):
 
     def test_each_target(self):
         want = {
-            "uml": ("x86-64-v1", ["uml-ptrace"], [1]),
             "uml-smp": ("x86-64-v1", ["uml-ptrace", "uml-seccomp"], [1]),
             "uml-inproc": ("x86-64-v1", ["uml-inproc"], [2]),
             "native-x86_64": ("x86-64-v1", ["host", "kvm-guest", "tcg-guest"], []),
@@ -94,7 +93,7 @@ class KernelManifest(unittest.TestCase):
         self.assertEqual(rows["uml-seccomp"]["ncpus_verified"], [2, 4])
         self.assertEqual((rows["uml-ptrace"]["ncpus_max"], rows["uml-seccomp"]["ncpus_max"]), (1, 8))
         self.assertEqual((rows["uml-ptrace"]["needs"], rows["uml-seccomp"]["needs"]), (["ptrace"], ["seccomp-filter"]))
-        self.assertEqual((rows["uml-ptrace"]["cmdline"], rows["uml-seccomp"]["cmdline"]), (["seccomp=off"], ["seccomp=on"]))
+        self.assertEqual((rows["uml-ptrace"]["cmdline"], rows["uml-seccomp"]["cmdline"]), (["seccomp=never"], ["seccomp=on"]))
         # No sandbox on the host of the check: not known, which is not false.
         self.assertIsNone(rows["uml-ptrace"]["gvisor"])
         one = manifest("uml-inproc")["boot_requirements"]["modes"][0]
@@ -121,20 +120,20 @@ class KernelManifest(unittest.TestCase):
             "a required CPU feature": ("native-x86_64", {"conf": "CONFIG_X86_REQUIRED_FEATURE_MOVBE=y\n"}, "MOVBE"),
             "riscv without an FPU": ("tcg-riscv64", {"conf": "CONFIG_FPU=n\n"}, "no CPU level"),
             "riscv with vectors": ("tcg-riscv64", {"march": " -march=rv64imacv"}, "no CPU level"),
-            "an old record": ("uml", {"stale": True}, "not of this kernel"),
+            "an old record": ("uml-smp", {"stale": True}, "not of this kernel"),
             "an empty record": ("tcg-arm64", {"record": ""}, "no boot"),
             "an unknown line": ("tcg-arm64", {"record": "boot tcg-guest two\n"}, "unknown line"),
             "a mode of another kernel": ("tcg-arm64", {"record": "boot kvm-guest 2\n"}, "does not have"),
             "a UML mode that no boot proved": ("uml-smp", {"record": "boot uml-ptrace 1\n" + STUB}, "uml-seccomp"),
-            "seccomp mode of uml": ("uml", {"record": "boot uml-ptrace 1\nboot uml-seccomp 1\n" + STUB}, "does not have: uml-seccomp"),
+            "a mode of the stub in inproc": ("uml-inproc", {"record": "boot uml-inproc 2\nboot uml-seccomp 1\n" + STUB}, "does not have"),
             "a UML mode with no refusal": ("uml-smp", {"record": ptrace}, "no refusal"),
             "a refusal that nothing needs": ("uml-smp", {"record": ptrace + STUB.replace("fail", "ok")}, "has a boot, needs"),
             "more CPUs than the kernel has": ("tcg-arm64", {"record": "boot tcg-guest 9\n"}, "above ncpus_max"),
             "two CPUs with ptrace": ("uml-smp", {"record": "boot uml-ptrace 2\nboot uml-seccomp 2\n" + STUB}, "above ncpus_max"),
-            "a dynamic program": ("uml", {"image": elf([(3, b"/lib/ld.so\0")])}, "PT_INTERP"),
-            "a library": ("uml", {"image": elf([(2, struct.pack("<QQQQ", 1, 5, 0, 0))])}, "DT_NEEDED"),
-            "no ELF program": ("uml", {"image": b"#!/bin/sh\n"}, "ELF64"),
-            "wrfsbase in a stub kernel": ("uml", {"image": elf(body=b"\xf3\x48\x0f\xae\xd1")}, "wrfsbase"),
+            "a dynamic program": ("uml-smp", {"image": elf([(3, b"/lib/ld.so\0")])}, "PT_INTERP"),
+            "a library": ("uml-smp", {"image": elf([(2, struct.pack("<QQQQ", 1, 5, 0, 0))])}, "DT_NEEDED"),
+            "no ELF program": ("uml-smp", {"image": b"#!/bin/sh\n"}, "ELF64"),
+            "wrfsbase in a stub kernel": ("uml-smp", {"image": elf(body=b"\xf3\x48\x0f\xae\xd1")}, "wrfsbase"),
             "no wrfsbase in inproc": ("uml-inproc", {"image": elf()}, "wrfsbase"),
         }
         for name, (target, change, why) in table.items():
@@ -147,13 +146,13 @@ class KernelManifest(unittest.TestCase):
             write(os.path.join(d, "linux"), elf())
             write(os.path.join(d, "config"), "")
             env = dict(os.environ, BOOT_RECORD=os.path.join(d, "none"))
-            p = subprocess.run([sys.executable, "-I", os.path.join(LINUX, "artifact.py"), d, "uml", "t", "um", "linux", "static"],
+            p = subprocess.run([sys.executable, "-I", os.path.join(LINUX, "artifact.py"), d, "uml-smp", "t", "um", "linux", "static"],
                                env=env, capture_output=True, text=True, check=False)
             self.assertEqual(p.returncode, 1)
             self.assertIn("run the boot step first", p.stderr)
 
     def test_static_pie_is_static(self):
-        self.assertEqual(manifest("uml", image=elf([(2, struct.pack("<QQQQ", 5, 1, 0, 0))]))["linking"], "static")
+        self.assertEqual(manifest("uml-smp", image=elf([(2, struct.pack("<QQQQ", 5, 1, 0, 0))]))["linking"], "static")
 
     def test_contradictions(self):
         self.refuse(manifest("uml-smp"), {

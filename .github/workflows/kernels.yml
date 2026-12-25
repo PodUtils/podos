@@ -68,9 +68,9 @@ jobs:
           done
           echo "targets=$(printf '%s\n' $WANT | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" >>"$GITHUB_OUTPUT"
           # The UML kernels for the job "hosts": of this run, or RUN:TARGET.
-          [ -n "$HOSTS" ] || HOSTS="$(printf '%s\n' $WANT | sed -nE "s/^(uml|uml-smp|uml-smp-bbr3|uml-inproc)$/$GITHUB_RUN_ID:\1/p")"
+          [ -n "$HOSTS" ] || HOSTS="$(printf '%s\n' $WANT | sed -nE "s/^(uml-smp|uml-smp-bbr3|uml-inproc)$/$GITHUB_RUN_ID:\1/p")"
           for t in $HOSTS; do
-            [[ "$t" =~ ^[0-9]+:uml(-smp|-smp-bbr3|-inproc)?$ ]] || { echo "hosts: not RUN:TARGET: $t" >&2; exit 64; }
+            [[ "$t" =~ ^[0-9]+:uml-(smp|smp-bbr3|inproc)$ ]] || { echo "hosts: not RUN:TARGET: $t" >&2; exit 64; }
           done
           echo "hosts=$(printf '%s\n' $HOSTS | python3 -c 'import json,sys; print(json.dumps([dict(zip(("run", "target"), w.split(":"))) for w in sys.stdin.read().split()]))')" >>"$GITHUB_OUTPUT"
 
@@ -193,7 +193,7 @@ jobs:
           passt="$(fetch "$GVISOR_PASST_URL" "$GVISOR_PASST_SHA256")"
           n=0
           # uml-inproc needs syscall user dispatch, which gVisor has not.
-          for t in uml uml-smp uml-smp-bbr3; do
+          for t in uml-smp uml-smp-bbr3; do
             [ -f "dl/kernel-$t/linux" ] || continue
             n=$((n + 1))
             kernels/linux/boot/gvisor-check.sh "$t" "dl/kernel-$t/linux" "$work" "$work/tools/zig/zig" "$passt" "$disk"

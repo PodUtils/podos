@@ -49,15 +49,12 @@ echo "gvisor check $target: ${o##*$'\n'}"
 # 2000 ms: in ptrace mode a third of the user time counts as system time there (T-184),
 # and the 30 ticks of 300 ms went below the half that the check wants, by chance.
 common=("cpu 2000" vdso trapnr cpuinfo sigbus nxjump "preempt 3" "threads 10 8" "bench 300")
-boot ptrace "" "${common[@]}"
-if [ "$target" != uml ]; then
-	boot one-cpu "seccomp=on ncpus=1" "${common[@]}" "threads 10 24"
-	boot four-cpus "seccomp=on ncpus=4 uml_threads=4" "${common[@]}" "threads 10 24" "tlbsmp 10" "unmap2 5" thpsplit "forkburst 64 500" \
-		"sidebyside 4 ${UML_SIDE:-20}" "benchthreads 200 4"
-fi
+boot ptrace seccomp=never "${common[@]}"
+boot one-cpu "seccomp=on ncpus=1" "${common[@]}" "threads 10 24"
+boot four-cpus "seccomp=on ncpus=4 uml_threads=4" "${common[@]}" "threads 10 24" "tlbsmp 10" "unmap2 5" thpsplit "forkburst 64 500" \
+	"sidebyside 4 ${UML_SIDE:-20}" "benchthreads 200 4"
 [ $# -eq 6 ] || exit 0
 passt="$(realpath "$5")" disk="$(realpath "$6")"
-[ "$target" != uml ] || { echo "gvisor check uml: the disk: not run (ptrace mode, one CPU: it takes too long)"; exit 0; }
 # The machine runs as uid 1000, which cannot enter each work directory.
 vm="$(mktemp -d /var/tmp/podos-gvisor.XXXXXX)"
 trap 'sudo rm -rf "$vm"' EXIT
