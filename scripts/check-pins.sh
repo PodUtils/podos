@@ -57,7 +57,7 @@ commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
 
 # one SET KEY KIND LICENCE PATH URL [REF]: one line for a pin; 1 when no source has it.
 one() {
-	copy=$(cat kernels/kept/*.list | awk -v k="$2" '$1 == k { print $2 } $1 == k { k = "" }')
+	copy=$(cat kernels/kept/*.list 2>/dev/null | awk -v k="$2" '$1 == k { print $2 } $1 == k { k = "" }')
 	copy=${copy:+https://github.com/PodUtils/podos/releases/download/$copy}
 	case "$3" in *git) commit_ok "$6" "$2" || tag_ok "$6" "$2" "${7:-}" ;; *) url_ok "$6" ;; esac && first=1 || first=0
 	if [ -n "$copy" ] && ! head_ok "$copy"; then
@@ -93,7 +93,12 @@ image() {
 }
 
 case "${1:-}" in
-one | mirror | image) "$@"; exit $? ;;
+one | mirror | image)
+	"$@"
+	rc=$?
+	echo "done: $1"
+	exit "$rc"
+	;;
 '') ;;
 *) echo "usage: $0" >&2; exit 64 ;;
 esac
@@ -120,12 +125,12 @@ trap 'rm -rf "$t"' EXIT
 	else
 		echo "check-pins: no skopeo: the container images are not checked" >&2
 	fi
-} >"$t/todo" || exit 1
+} | sed "s/ *$//" >"$t/todo" # xargs joins a line that ends with a blank to the next one
 [ -s "$t/pins" ] || exit 1
 rc=0
 xargs -P 8 -L 1 sh "$0" <"$t/todo" >"$t/out" || rc=1
 LC_ALL=C sort "$t/out" | grep '^pin: ' || true
-LC_ALL=C sort "$t/out" | grep -v '^pin: ' || true
-# A line for each check, or the check itself has a fault.
-[ "$(cut -d: -f1,2 "$t/out" | grep -c .)" -ge "$(wc -l <"$t/todo")" ] || { echo "check-pins: a check gave no answer" >&2; rc=1; }
+LC_ALL=C sort "$t/out" | grep -v -e '^pin: ' -e '^done: ' || true
+# Each check came to its end, or this script has a fault.
+[ "$(grep -c '^done: ' "$t/out")" = "$(wc -l <"$t/todo")" ] || { echo "check-pins: a check gave no answer" >&2; rc=1; }
 exit "$rc"
