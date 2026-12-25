@@ -20,9 +20,13 @@ Not for uml-inproc: gVisor does not have what that needs (syscall user dispatch)
 
 Origin: podos, found with patch 0122.
 
-Reproducer: the boot of an Ubuntu disk on gVisor in a loop (kernels/linux/boot/
-gvisor-check.sh with DISK). A kernel with 0122 and without this patch stood still in
-some of 100 boots.
+A host must put an event into the epoll FD before it sends the signal, or tell its
+listeners in the order in which they came.
+
+Reproducer: kernels/linux/boot/sigorder.c. On gVisor (release-20261221.0) 38 of 6 million
+events had no signal after them in the old order, and none of 6 million in the new one.
+A kernel with 0122 and without this patch did not reach the login on gVisor in 2 of 22
+boots, and with it in 75 of 75 it did.
 ---
  arch/um/include/shared/os.h |  1 +
  arch/um/kernel/irq.c        |  3 +++

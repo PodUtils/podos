@@ -800,13 +800,14 @@ ubd disk. Beside 100 writers and a write-out of 1.5 s the longest read took 0.5 
 Check `boot/ubdsync.sh`; it delays calls of the host with `boot/slowcall.c`, which needs
 seccomp notifications (Linux 5.5) and goes with ptrace mode too.
 
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0126` (T-198), for gVisor: the signal of an
+interrupt comes after the epoll FD knows of the event, so no interrupt gets lost. When
+the host loses one all the same, `ubd` finds out after 2 s
+(`/sys/module/ubd/parameters/late` counts that). Check: `boot/sigorder.c` in
+`boot/gvisor-check.sh`.
+
 Each UML target carries `0123`, for the network driver: `ethtool -S` on a device while
 packets come could stop the guest for ever. Check: `vecnet` (`boot/vecnet.c`).
-
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0126` (T-198): on gVisor the signal for an
-interrupt could come before the epoll FD knew of the event, and the guest waited for
-ever. The signal is the last now. `uml-inproc` does not run on gVisor. Check:
-`boot/gvisor-check.sh`.
 
 Each UML target carries `0125`: 250 ticks in a second, not 100. A program that wakes up
 on a busy guest waits for the next tick, and a login starts many. Median of a login
