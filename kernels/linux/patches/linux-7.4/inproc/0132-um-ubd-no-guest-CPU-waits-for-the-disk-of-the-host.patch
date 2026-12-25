@@ -1,0 +1,390 @@
+Subject: [PATCH] um: ubd: no guest CPU of uml-inproc waits for the disk of the host
+
+A guest CPU did each write of up to 64 KiB itself, with pwritev(). The host lets
+a writer wait when it has too many dirty pages, and for the lock of the file
+while another write waits like that. That wait takes no signal: the CPU heard no
+interrupt, and all others soon waited for it. The machine stood still for as long
+as the disk of the host took. RCU said "1-...0" for that CPU. Seen for 62 s on a
+hosted notebook (the threads of the kernel in balance_dirty_pages() and
+ovl_write_iter()), and for 229 s with a host that held the lock on purpose.
+
+- A guest CPU writes only when the host can do it without a wait
+  (RWF_NOWAIT). XFS does that. ext4, tmpfs and overlay refuse the flag: the disk
+  remembers it and does not ask again. All other writes go to the host threads,
+  and the task sleeps in the guest.
+- At most four of the six threads are at a write or a flush, and one at a
+  discard. The last one is for reads.
+- A discard has a list of its own and goes before the writes: when the file
+  system of the host is full, the writes wait for the room that it gives. A
+  thread that looks for the next small write does not take one. This helps
+  while the disk has a free tag: 64 writes that wait hold all tags, and then no
+  discard gets in (T-223).
+- To wake a thread and to be woken takes longer than the write itself. So a
+  thread looks for the next request before it sleeps, while a guest CPU sleeps
+  and leaves its host CPU: 10 us at first, longer after each hit, at most
+  um.disk_poll_us=200. The guest CPU looks 10 us whether its small write is done.
+  That is the longest that it ever waits. The requests of one batch
+  (blk_mq_queue_data.last) wake one thread, one time. That is also so when the
+  last request of the batch ends on the guest CPU at once: those before it can
+  be with the threads.
+
+A guest CPU still asks for a small read itself (preadv2 with RWF_NOWAIT). When the
+page is not in the cache of the host, that call also starts the readahead of the
+host, and this can sleep for a free request of its disk or for a block of the file
+system. It does not wait for the throttle of writers or for the lock of the file (T-222).
+
+The cost, medians on 4 host CPUs with an overlay file system: see
+kernels/README.md, "The disk of uml-inproc".
+
+Reproducers: the checks "helddisk", "batch" and "diskfull"
+(kernels/linux/boot/stands.c).
+---
+ arch/um/drivers/ubd_kern.c | 231 ++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 208 insertions(+), 23 deletions(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb635815e1 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -84,6 +84,7 @@ struct io_thread_req {
+ 	struct io_thread_req *next;
+ 	struct llist_node done;
+ 	int cpu;
++	int state;
+ #endif
+ 	int desc_cnt;
+ 	/* io_desc has to be the last element of the struct */
+@@ -185,6 +186,9 @@ struct ubd {
+ 	struct gendisk *disk;
+ 	struct blk_mq_tag_set tag_set;
+ 	spinlock_t lock;
++#ifdef CONFIG_UML_INPROC
++	bool no_nowait;		/* a write without a wait (RWF_NOWAIT) is not possible on this file system */
++#endif
+ };
+ 
+ #define DEFAULT_COW { \
+@@ -947,7 +951,14 @@ static bool flush = true;
+ module_param(flush, bool, 0444);
+ MODULE_PARM_DESC(flush, "0: a flush of the guest does not sync the file of the host");
+ 
++#ifdef CONFIG_UML_INPROC
++static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx);
++#endif
++
+ static const struct blk_mq_ops ubd_mq_ops = {
++#ifdef CONFIG_UML_INPROC
++	.commit_rqs = ubd_commit_rqs,
++#endif
+ 	.queue_rq = ubd_queue_rq,
+ };
+ 
+@@ -1436,18 +1447,46 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+ static void do_io(struct io_thread_req *req, struct io_desc *desc);
+ 
+ /*
+- * A disk without a COW file: UBD_WORKERS host threads take the requests from one queue, and a finished one goes back to
+- * the guest CPU that made it. No pipe and no epoll set on the way, and an fdatasync() of the host delays nobody else.
+- * Small writes, and reads that the host has in its page cache, are done by the guest CPU itself.
++ * A disk without a COW file: UBD_WORKERS host threads take the requests, and a finished one goes back to the guest CPU that
++ * made it. No pipe and no epoll set on the way, and an fdatasync() of the host delays nobody else.
++ *
++ * No guest CPU ever waits for the disk of the host. The host lets a writer wait when it has too many dirty pages, or for the lock of
++ * the file while another write is held up like that. That wait takes no signal, so the CPU would hear no interrupt, and all others
++ * would wait for it soon: seen for more than a minute. So a guest CPU does a small request itself only when the host can do it without
++ * a wait (RWF_NOWAIT). ext4, tmpfs and overlay refuse that for writes; XFS takes it.
+  */
+ #define UBD_WORKERS	6
++#define UBD_SLOW	4		/* of them at most at a write or a flush, and one at a discard: the last one is for reads */
+ #define UBD_INLINE	(64 << 10)
+ #define UBD_WRITEBACK	(256 << 10)
+ 
+ static arch_spinlock_t ubd_q_lock = __ARCH_SPIN_LOCK_UNLOCKED;
+-static struct io_thread_req *ubd_q_head, **ubd_q_tail = &ubd_q_head;
++static struct ubd_list {
++	struct io_thread_req *head, **tail;
++} ubd_reads = { .tail = &ubd_reads.head }, ubd_slow = { .tail = &ubd_slow.head }, ubd_trims = { .tail = &ubd_trims.head };
+ static u32 ubd_q_seq;
+ static int ubd_q_idle, ubd_workers;
++static int ubd_at_slow, ubd_at_trim;	/* threads at a request of ubd_slow, of ubd_trims */
++static int ubd_at_small;	/* of these, at a small write */
++static bool ubd_polls;		/* a thread looks at the lists, and needs no wake-up */
++
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++/* A program that writes and syncs in turns has its next request soon: how long a thread looks for it at most before it sleeps */
++#define UBD_LOOK_LEAST	(10 * NSEC_PER_USEC)
++#define UBD_LOOK_MOST	(1000 * NSEC_PER_USEC)
++static unsigned int ubd_poll_us = 200;
++module_param_named(disk_poll_us, ubd_poll_us, uint, 0644);
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX KBUILD_MODNAME "."
++
++/*
++ * A small write is mostly done in some microseconds when a thread looks for one, or is at another small one. To wake a thread and to be
++ * woken takes ten times as long. So the guest CPU waits that long, and no longer: then the task sleeps until the thread sends the
++ * request back.
++ */
++#define UBD_WAIT_NS	(10 * NSEC_PER_USEC)
++enum { UBD_SENT, UBD_WAITED_FOR, UBD_FINISHED };	/* io_thread_req.state */
+ static DEFINE_PER_CPU(struct llist_head, ubd_done);
+ 
+ struct ubd_iov {
+@@ -1476,29 +1515,116 @@ static long ubd_vec(struct io_thread_req *r, bool nowait)
+ 	if (req_op(r->req) == REQ_OP_READ)
+ 		return hsys(__NR_preadv2, r->fds[0], v, r->desc_cnt, r->offset, 0, nowait ? 8 /* RWF_NOWAIT */ : 0) == total ?
+ 			0 : -EAGAIN;
++	if (nowait) {
++		long n = hsys(__NR_pwritev2, r->fds[0], v, r->desc_cnt, r->offset, 0, 8 /* RWF_NOWAIT */);
++
++		/* a part of it: all of it again, on a thread */
++		return n == total ? total : n < 0 ? n : -EAGAIN;
++	}
+ 	return hsys(__NR_pwritev, r->fds[0], v, r->desc_cnt, r->offset, 0, 0) == total ? total : -EAGAIN;
+ }
+ 
++/*
++ * The next request for a thread. The lock is held. A discard comes before the writes, on a thread that no write can take: when the file
++ * system of the host is full, the writes wait for the room that it gives. "hot": this thread has just done a small one, and looks for the next:
++ * it leaves the discard to another one, for the hole that it makes in the file takes longer than a write.
++ */
++static struct io_thread_req *ubd_take(bool hot)
++{
++	struct ubd_list *l = NULL;
++	struct io_thread_req *r;
++
++	if (ubd_reads.head) {
++		l = &ubd_reads;
++	} else if (ubd_trims.head && !ubd_at_trim && !hot) {
++		l = &ubd_trims;
++		ubd_at_trim++;
++	} else if (ubd_slow.head && ubd_at_slow < UBD_SLOW) {
++		l = &ubd_slow;
++		ubd_at_slow++;
++	} else {
++		return NULL;
++	}
++	r = l->head;
++	l->head = r->next;
++	if (!l->head)
++		l->tail = &l->head;
++	return r;
++}
++
++/* Is there one that a further thread can take? The lock is held. */
++static bool ubd_more(void)
++{
++	return ubd_reads.head || (ubd_trims.head && !ubd_at_trim) || (ubd_slow.head && ubd_at_slow < UBD_SLOW);
++}
++
++/* A guest CPU that sleeps leaves its host CPU to a thread that looks. When none does, that thread takes the time from who makes the requests. */
++static bool ubd_cpu_free(void)
++{
++	int cpu;
++
++	for (cpu = 0; cpu < uml_ncpus; cpu++)
++		if (READ_ONCE(um_vcpus[cpu].idle))
++			return true;
++	return false;
++}
++
++/* The lock is held, also on return. Not while another thread does the same. */
++static void ubd_look_for_more(void)
++{
++	static u64 look = UBD_LOOK_LEAST;	/* longer after each time that it was worth it, shorter after the others */
++	u64 until;
++
++	if (ubd_polls || !READ_ONCE(ubd_poll_us) || !ubd_cpu_free())
++		return;
++	ubd_polls = true;
++	arch_spin_unlock(&ubd_q_lock);
++	until = os_nsecs() + min(look, READ_ONCE(ubd_poll_us) * 1000ULL);
++	while (!READ_ONCE(ubd_reads.head) && !(READ_ONCE(ubd_slow.head) && READ_ONCE(ubd_at_slow) < UBD_SLOW) && os_nsecs() < until && ubd_cpu_free())
++		asm volatile("pause");
++	ubd_q_lock_spin();
++	ubd_polls = false;
++	look = ubd_reads.head || ubd_slow.head ? min(look * 2, UBD_LOOK_MOST) : max(look / 2, UBD_LOOK_LEAST);
++}
++
+ void ubd_worker(void)
+ {
+ 	struct io_thread_req *r;
++	bool slow = false, trim = false, small = false, more = false, wake;
+ 	int i;
+ 
+ 	for (;;) {
+ 		ubd_q_lock_spin();
+-		while (!(r = ubd_q_head)) {
+-			u32 seq = ubd_q_seq;
+-
++		ubd_at_slow -= slow;
++		ubd_at_trim -= trim;
++		ubd_at_small -= small;
++		while (!(r = ubd_take(more))) {
++			u32 seq;
++
++			if (more) {
++				more = false;
++				ubd_look_for_more();
++				continue;
++			}
++			seq = ubd_q_seq;
+ 			ubd_q_idle++;
+ 			arch_spin_unlock(&ubd_q_lock);
+ 			h_futex_wait(&ubd_q_seq, seq, NULL);
+ 			ubd_q_lock_spin();
+ 			ubd_q_idle--;
+ 		}
+-		ubd_q_head = r->next;
+-		if (!ubd_q_head)
+-			ubd_q_tail = &ubd_q_head;
++		/* this thread may stay at its request for long, and who came while a thread looked for more has woken nobody */
++		wake = ubd_q_idle && !ubd_polls && ubd_more();
++		if (wake)
++			ubd_q_seq++;
++		trim = req_op(r->req) == REQ_OP_DISCARD;
++		slow = req_op(r->req) != REQ_OP_READ && !trim;
++		more = blk_rq_bytes(r->req) <= UBD_INLINE && (req_op(r->req) == REQ_OP_WRITE || req_op(r->req) == REQ_OP_READ);
++		small = more && req_op(r->req) == REQ_OP_WRITE;
++		ubd_at_small += small;
+ 		arch_spin_unlock(&ubd_q_lock);
++		if (wake)
++			h_futex_wake(&ubd_q_seq);
+ 
+ 		switch (req_op(r->req)) {
+ 		case REQ_OP_FLUSH:
+@@ -1519,6 +1645,9 @@ void ubd_worker(void)
+ 			for (i = 0; !r->error && i < r->desc_cnt; i++)
+ 				do_io(r, &r->io_desc[i]);
+ 		}
++		/* the guest CPU still looks at it, and ends it */
++		if (xchg(&r->state, UBD_FINISHED) == UBD_WAITED_FOR)
++			continue;
+ 		i = r->cpu;
+ 		if (llist_add(&r->done, &per_cpu(ubd_done, i)))
+ 			um_kick_host(i, UM_PEND_BLK);
+@@ -1545,31 +1674,87 @@ static void __init ubd_start_workers(void)
+ 		ubd_workers++;
+ }
+ 
+-static int ubd_submit_inproc(struct io_thread_req *r)
++/* For who has put requests into the lists and woken nobody */
++static void ubd_wake_for_more(void)
+ {
+-	bool idle;
++	bool wake;
+ 
+-	if (blk_rq_bytes(r->req) <= UBD_INLINE && r->desc_cnt &&
+-	    (req_op(r->req) == REQ_OP_WRITE || req_op(r->req) == REQ_OP_READ) && ubd_vec(r, true) >= 0) {
+-		ubd_end_request(r);
+-		return 0;
++	ubd_q_lock_spin();
++	wake = ubd_q_idle && !ubd_polls && ubd_more();
++	if (wake)
++		ubd_q_seq++;
++	arch_spin_unlock(&ubd_q_lock);
++	if (wake)
++		h_futex_wake(&ubd_q_seq);
++}
++
++/*
++ * The last request of a batch is done here already, and wakes nobody. Those before it can be in the lists: this CPU has put them there, so it
++ * sees them without the lock.
++ */
++static void ubd_wake_for_rest(void)
++{
++	if (READ_ONCE(ubd_reads.head) || READ_ONCE(ubd_slow.head) || READ_ONCE(ubd_trims.head))
++		ubd_wake_for_more();
++}
++
++/* A batch ends without a request that says "last" */
++static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx)
++{
++	if (ubd_workers)
++		ubd_wake_for_more();
++}
++
++/* last: no further request comes at once. Else the next one, or ubd_commit_rqs(), wakes a thread for all of them. */
++static int ubd_submit_inproc(struct ubd *dev, struct io_thread_req *r, bool last)
++{
++	bool idle, wait, read = req_op(r->req) == REQ_OP_READ, write = req_op(r->req) == REQ_OP_WRITE && !READ_ONCE(dev->no_nowait);
++	bool trim = req_op(r->req) == REQ_OP_DISCARD;
++	struct ubd_list *l = read ? &ubd_reads : trim ? &ubd_trims : &ubd_slow;
++
++	if (blk_rq_bytes(r->req) <= UBD_INLINE && r->desc_cnt && (read || write)) {
++		long n = ubd_vec(r, true);
++
++		if (n >= 0) {
++			ubd_end_request(r);
++			if (last)
++				ubd_wake_for_rest();
++			return 0;
++		}
++		if (write && n != -EAGAIN)	/* the file system of the host does not have it: do not ask again */
++			WRITE_ONCE(dev->no_nowait, true);
+ 	}
+ 	r->cpu = raw_smp_processor_id();
+ 	r->next = NULL;
+ 	ubd_q_lock_spin();
+-	*ubd_q_tail = r;
+-	ubd_q_tail = &r->next;
+-	idle = ubd_q_idle;
++	*l->tail = r;
++	l->tail = &r->next;
++	wait = last && (ubd_polls || ubd_at_small) && ubd_at_slow < UBD_SLOW && req_op(r->req) == REQ_OP_WRITE && blk_rq_bytes(r->req) <= UBD_INLINE;
++	idle = last && ubd_q_idle && (trim || (!ubd_polls && !wait));
++	r->state = wait ? UBD_WAITED_FOR : UBD_SENT;
+ 	if (idle)
+ 		ubd_q_seq++;
+ 	arch_spin_unlock(&ubd_q_lock);
+ 	if (idle)
+ 		h_futex_wake(&ubd_q_seq);
++	if (wait) {
++		u64 until = os_nsecs() + UBD_WAIT_NS;
++
++		while (READ_ONCE(r->state) != UBD_FINISHED && os_nsecs() < until)
++			cpu_relax();
++		if (xchg(&r->state, UBD_SENT) == UBD_FINISHED) {
++			ubd_end_request(r);
++			ubd_wake_for_rest();
++			return 0;
++		}
++		/* the thread hangs at its own: wake another one for this */
++		ubd_wake_for_more();
++	}
+ 	return 0;
+ }
+ #endif
+ 
+-static int ubd_submit_request(struct ubd *dev, struct request *req)
++static int ubd_submit_request(struct ubd *dev, struct request *req, bool last)
+ {
+ 	int segs = 0;
+ 	struct io_thread_req *io_req;
+@@ -1594,7 +1779,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+ 
+ #ifdef CONFIG_UML_INPROC
+ 	if (!dev->cow.file && ubd_workers)
+-		return ubd_submit_inproc(io_req);
++		return ubd_submit_inproc(dev, io_req, last);
+ #endif
+ 	ret = os_write_file(thread_fd, &io_req, sizeof(io_req));
+ 	if (ret != sizeof(io_req)) {
+@@ -1619,7 +1804,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+ #ifdef CONFIG_UML_INPROC
+ 	/* without the lock, which is for the COW bitmap: the request may end right here */
+ 	if (!ubd_dev->cow.file && ubd_workers)
+-		return ubd_submit_request(ubd_dev, req) < 0 ? BLK_STS_RESOURCE : BLK_STS_OK;
++		return ubd_submit_request(ubd_dev, req, bd->last) < 0 ? BLK_STS_RESOURCE : BLK_STS_OK;
+ #endif
+ 
+ 	spin_lock_irq(&ubd_dev->lock);
+@@ -1630,7 +1815,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+ 	case REQ_OP_WRITE:
+ 	case REQ_OP_DISCARD:
+ 	case REQ_OP_WRITE_ZEROES:
+-		ret = ubd_submit_request(ubd_dev, req);
++		ret = ubd_submit_request(ubd_dev, req, bd->last);
+ 		break;
+ 	default:
+ 		WARN_ON_ONCE(1);

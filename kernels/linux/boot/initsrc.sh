@@ -5,6 +5,6 @@
 init_src=()
 for f in init kcheck feat nat segbase folios net bench umlmem tlbsmp unmap2 filemap refill refill_upper inproc \
 	textpatch textpatch2 oddflags bigrange swapwin hostvdso sigbus nxjump sigload vecnet forksig cover fusemap benchthreads \
-	umlthreads umlstress umltrace umlreview umlhost; do
+	umlthreads umlstress umltrace umlreview umlhost stands; do
 	init_src+=("$here/$f.c")
 done

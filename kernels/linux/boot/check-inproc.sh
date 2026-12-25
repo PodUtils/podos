@@ -255,10 +255,76 @@ if command -v prlimit >/dev/null; then
 else
 	echo "boot check $target: few processes: skipped: no prlimit"
 fi
-# Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
+# helddisk (T-207): the host makes the writes to the file of a disk wait. The
+# programs that write wait, and no guest CPU: each clock goes on. Without that
+# the machine stood still as long as the host held the file, up to minutes.
+truncate -s 256M "$dir/held.img" && cp "$here/hold-file.py" "$dir/" && chmod 644 "$dir/hold-file.py"
+[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/held.img"
+echo "helddisk /dev/ubda 12" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/helddisk.cpio.gz"
+log="$dir/helddisk.log" rc=0
+: >"$log"
+"${as[@]}" python3 -I "$dir/hold-file.py" "$log" "$dir/held.img" 8 &
+k=$!
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=512M ncpus=3 "ubd0=$dir/held.img" \
+	initrd="$dir/helddisk.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=helddisk panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+wait "$k" || fail "helddisk: the program that holds the file did not see the start"
+said="$(grep -a -m1 'helddisk: .* writes' "$log" | sed 's/.*helddisk: //' || true)"
+[ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "helddisk: exit $rc: ${said:-no answer}"
+long="$(sed -n 's/.* writes, the longest \([0-9]*\) ms.*/\1/p' <<<"$said")"
+if [ "${long:-0}" -lt 1000 ]; then said="$said (this host held no write for a second: it shows nothing)"; fi
+echo "boot check $target: helddisk: $said"
+rm -f "$dir/held.img"
+# diskerror (T-207): the host refuses writes behind the middle of the disk. The
+# threads that write are not the CPU that asked: each error must find its request.
+truncate -s 64M "$dir/error.img" && cp "$here/limit-file.py" "$dir/" && chmod 644 "$dir/limit-file.py"
+[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/error.img"
+echo "diskerror /dev/ubda" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/diskerror.cpio.gz"
+log="$dir/diskerror.log" rc=0
+: >"$log"
+"${as[@]}" python3 -I "$dir/limit-file.py" "$log" "$dir/linux" $((32 << 20)) &
+k=$!
+# The host also sends SIGXFSZ for its limit, which a bad disk does not: ignored.
+(
+	trap '' XFSZ
+	exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=512M ncpus=2 "ubd0=$dir/error.img" \
+		initrd="$dir/diskerror.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=diskerror panic=-1 </dev/null >"$log" 2>&1
+) || rc=$?
+wait "$k" || fail "diskerror: the host could not set its limit"
+said="$(grep -a -m1 'diskerror: of 100' "$log" | sed 's/.*diskerror: //' || true)"
+[ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "diskerror: exit $rc: ${said:-no answer}"
+echo "boot check $target: diskerror: $said"
+rm -f "$dir/error.img"
+# diskfull, batch (T-207): strace is the host that has no room for the first 8
+# writes of each thread, and the one that has only each third read in its cache.
+if command -v strace >/dev/null; then
+	for what in "diskfull pwrite64,pwritev,pwritev2:error=ENOSPC:when=1..8" "batch preadv2:retval=4096:when=3+3"; do
+		inject="${what#* }" what="${what%% *}"
+		truncate -s 256M "$dir/$what.img"
+		[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/$what.img"
+		echo "$what /dev/ubda" >"$dir/root/checks"
+		(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/$what.cpio.gz"
+		log="$dir/$what.log" rc=0
+		"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 \
+			strace -f -qq -o /dev/null -P "$dir/$what.img" -e "trace=${inject%%:*}" -e signal=none -e "inject=$inject" "$dir/linux" mem=512M ncpus=2 "ubd0=$dir/$what.img" \
+			initrd="$dir/$what.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" "umid=$what" panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+		said="$(grep -a -m1 "podos-boot: $what: " "$log" | sed "s/.*podos-boot: $what: //" || true)"
+		[ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "$what: exit $rc: ${said:-no answer}"
+		echo "boot check $target: $what: $said"
+		rm -f "$dir/$what.img"
+	done
+elif [ "${DISCARD_CALLS:-}" = require ]; then
+	fail "DISCARD_CALLS=require, but the host has no strace"
+else
+	echo "boot check $target: diskfull, batch: skipped: no strace on the host"
+fi
+# Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh),
+# and what host threads write for the console and hostfs (hostjob.sh, T-207).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+"$here/hostjob.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 # A parent that blocks all signals, and power-offs by a host signal (T-113).
 image="$dir/linux"
 . "$here/umlsig.sh"

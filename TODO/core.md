@@ -11014,72 +11014,83 @@ cmp /sys/kernel/modules.builtin.modinfo TARGET-modules.builtin.modinfo   # the s
 modinfo -k "$(uname -r)" overlay                     # name, file, licence
 ```
 
-# T-207: uml-inproc 7.3.7 stands still after the start and stop of containers
+# T-207: uml-inproc stands still while the host holds back a write to its disk
 
-**Source:** A hosted notebook with a test kernel, 2026-12-24
+**Source:** Two hosted notebooks with a test kernel, 2026-12-24
 **Category:** defect
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
-A machine with the test kernel `e426d0d6` (7.3.7, all fixes of T-120 and T-122)
-stood still after 71 minutes. Its launcher ended it after 120 s with no sign of
-life. The load was small: six containers (two PostgreSQL, Redis, two small
-servers, one Spark worker with a limit of 2 CPUs) that were made and removed each 2 to 3
-minutes, and `docker stats` each second, on 8 guest CPUs and 8 host CPUs.
+A machine with the test kernel `e426d0d6` (7.3.7) stood still after 71 minutes with
+a small load of containers, until its launcher ended it after 120 s with no sign of life.
+A second one stood still for 62 s and went on. The console of the first:
 
 ```text
-rcu: INFO: rcu_sched detected stalls on CPUs/tasks:
 rcu: 	1-...0: (1 GPs behind) idle=ff34/1/0x4000000000000000 softirq=88137/88137 fqs=2348
 rcu: 	(detected by 2, t=13168 jiffies, g=160913, q=2913 ncpus=8)
-rcu: rcu_sched kthread timer wakeup didn't happen for 1854 jiffies!
-rcu: 	Possible timer handling issue on cpu=6 timer-softirq=61831
 ```
 
 ## Premise
 
-1. CPU 1 took no request (`1-...0`: its irq_work waits) for about 131 s, and
-   CPU 6 ran no timer for the last 18 s.
-2. `RCU_CPU_STALL_TIMEOUT` is 21 s, and the first line came after 131 s. Only a
-   CPU with a tick makes that check, and an idle one has none. So the other CPUs
-   were probably idle and not waiting for a lock. By reading, not measured.
-3. It is not a CPU whose host process has ended (T-120): the reaper of this kernel
-   says that on the console, and the console has no such line.
-4. One stuck CPU is enough for all of it. With one CPU stopped on purpose
-   (`um.stand_still`, 7.4) the console has the same line, `1-...0`, and an idle machine
-   runs no timeout and gives no login within a second. By reading: a CPU that is not
-   idle handles the timers of the idle ones, so CPU 6 need not have stood still.
-5. The cause is not known.
+1. The host threads of the second machine were in `balance_dirty_pages()` and
+   `ovl_write_iter()`: the six disk threads, and guest CPUs in `ubd_submit_inproc()`,
+   in the console and in hostfs. A guest CPU did each write of up to 64 KiB itself.
+2. That wait takes no signal. The CPU hears no interrupt, and the others soon wait
+   for it.
+3. Shown on `e426d0d6` with no change: a host process held the lock of the file of the
+   disk with writes of 2 GiB. After 21 s the console had
+   `1-...0: (1 GPs behind) idle=5eac/1/0x4000000000000000`. No login and no clock for
+   229 s, then the machine went on.
+4. The first machine has no record of its threads. The same cause is likely and not
+   proven. The second one stood still under a small load: a job of Spark and PostgreSQL
+   below 1 GB in all, with many small `fsync()` writes, and then containers that were
+   removed and created. So a host can hold a writer back long before its own limit for
+   dirty pages, for example by the limit of a cgroup or a slow share of the disk. On another host of the same kind the longest wait of 4 KiB was 2.7 s
+   with 120 GiB written at 350 MB/s.
 
-Ruled out so far, each with no stop:
-
-| Kernel | Load | Amount |
-| --- | --- | --- |
-| `e426d0d6` | three stacks of six containers, up 10 to 50 s | 137 rounds |
-| `e426d0d6` | one stack, up 40 to 200 s, `docker stats`, 8 mostly idle CPUs | 27 rounds, 55 min |
-| `e426d0d6` | two stacks, 4 CPUs | 55 rounds |
-| 7.4, windows held open | a fault of vmalloc memory, 30 ms | 1,044 times, about 7,700 lost requests |
-| 7.4, windows held open | the claim of a thread, 300 us | 114,000 times |
-| 7.4, windows held open | the hand-over, 300 us | 47,000 times |
-| 7.4, windows held open | the end of a process, 300 us | 2,600 times |
-| 7.4, windows held open | the flush of vmalloc memory, 3 ms | 77 times |
-| 7.4 | reads of `memory.current` while programs of that cgroup end | 4.4 million reads, 12,000 ends |
-| 7.4 | programs at the hard memory limit of their cgroup | 2 min |
+What did not stop `e426d0d6`: 164 rounds of the same containers, and 16,789 short lives
+of a container (cgroup with a CPU quota and a memory limit, namespaces, veth,
+overlay, kill, removal). What did not stop 7.4 either: five windows held open in the hand-over
+of guest CPUs, 288,000 times in all.
 
 ## Approach
 
-1. Repeat the load, and look at the host threads before the machine is ended.
-2. Hold windows open in a test kernel: the fault of vmalloc memory, the claim of a
-   thread, the hand-over, the end of a process, the flush of vmalloc memory.
-3. The watcher of T-208, so that the next one says where it stands.
+1. `inproc/0132`: a guest CPU writes to the disk only with `RWF_NOWAIT`, else a host
+   thread does it. `kernels/README.md` has the cost.
+2. `0140`: the console, when it is a file, and `write()` and `fsync()` on hostfs go to host
+   threads, for each UML target.
+3. `inproc/0141`: reads have a queue and tags of their own. With 80 writers and the file
+   held, the longest read took 2,351 ms before and 151 ms after.
+4. Left: open, close, read, stat, readdir and changes of names on hostfs still run on the
+   guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
+5. Left: the disk threads hold the guest back before the host does (the rule of
+   `0122`).
+6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
+   `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
+   looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
+   33 to 16 on `uml-inproc`, on a host with other load.
 
 ## Prove
 
-The program or setting of the approach that makes it come, red before and green
-after.
+```sh
+kernels/linux/build.sh uml-inproc boot   # helddisk: the clock of each CPU goes on while a write waits
+                                         # diskerror: a refused write fails in the program that made it
+                                         # batch: no read of a batch waits until somebody reads again
+                                         # diskfull: a discard does not wait for writes that wait for room
+```
+
+2026-12-24, 7.4, the host holds one file for about 100 s, the old kernel and the new one
+side by side:
+
+| The file | Logins, old | Longest gap, old | Logins, new | Longest gap, new |
+| --- | --- | --- | --- | --- |
+| the disk | 3 of 18 | 98 s | 42 of 42 | 0.27 s |
+| the console | 3 of 20 | 98 s | 45 of 45 | 0.09 s |
+| a file on hostfs | 2 of 20 | 93 s | 39 of 39 | 0.10 s |
 
 # T-208: uml-inproc says nothing when a guest CPU stands still
 
@@ -11110,7 +11121,8 @@ the kernel any more.
    that run. After `um.stuck_end=60` seconds the guest ends with exit code 13.
 2. A host that holds the thread up does not end the guest: the thread is stopped or
    traced, gets no CPU, or waits in a call of the host that is no futex. The rounds
-   count and not the time, so a stop of all processes does not count.
+   count and not the time, so a stop of all processes does not count. A host that does
+   not name the call (gVisor): only the marks of the kernel for its own futexes count.
 3. `vm/README.md`: the exit code.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
 
@@ -11545,3 +11557,136 @@ kernels/linux/build.sh uml-smp all && objdump -d "$PODOS_WORK/out/uml-smp/linux"
 `uml-smp-bbr3`; 7 `mfence` are left. The header of the patch has the gains and names
 each place that needs a full barrier. A second reader found no place without one.
 `uml-inproc` does not have it yet (T-216).
+
+# T-221: uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts
+
+**Source:** T-207, 2026-12-25
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+Since `inproc/0132` each write to the disk goes to a host thread, because a guest CPU
+that waits in the host hears no interrupt. Small commits pay for that: SQLite makes 0.70
+to 0.75 of the commits that it made before, `pg_test_fsync` 0.63 (`kernels/README.md`).
+
+## Premise
+
+A guest CPU is no host thread: it moves between them. For a CPU in idle
+`um_checkpointed()` already stores where it goes on, and `um_rescue()` lets its home
+thread go on there when the host has ended the first one.
+
+## Approach
+
+1. Before the write the CPU stores its context and says "in the host since T". The
+   write runs with no lock held and with interrupts as they are.
+2. Who wants the CPU (a kick, the timer thread) and finds it there for more than 1 ms takes it over:
+   the home thread goes on after the call with "the request is on its way".
+3. The first thread comes back from the write, sees that it has lost the CPU, ends the
+   request as a disk thread does, and parks. One atomic exchange decides who was first.
+4. The thread that hangs is one of the process of a program. A new thread for that
+   process is made in a signal handler of its first thread (`um_spawn_thread()`), and
+   a thread in state D runs none. So a process gets its second thread before its CPU
+   writes for the first time, and `um_claim()` asks a thread that does not wait.
+5. A process with a thread in the host must not go into the pool or end
+   (`um_hp_recycle()` waits for each thread to park).
+6. Open: a process with two threads is not used again for the next program
+   (`um_hp_reusable()`), so an exec after it costs more. Measure `fork_exec`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # helddisk stays green
+```
+
+`pgbench`, SQLite and `pg_test_fsync` in turns against a kernel without `inproc/0132`: not
+more than 5 % slower. And the windows of T-207 held open again, with one more between the
+write and the exchange.
+
+---
+
+# T-222: UML: calls of the host that can wait and that a guest CPU still makes
+
+**Source:** T-207, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A guest CPU that waits in the host without a signal holds up all others (T-207).
+Patches `0140`, `inproc/0132` and `inproc/0141` moved the writes to host threads.
+These calls are left:
+
+1. hostfs: open, close, read, stat, readdir, and the changes of names and modes. A
+   read waits for the disk of the host, and a create or a rename for its journal.
+2. The disk of `uml-inproc`: `preadv2()` with `RWF_NOWAIT` starts the readahead of the
+   host when the page is not in its cache. That can sleep for a request of the
+   disk or for a block of the file system.
+
+## Premise
+
+Both are from reading the code. No standstill of this kind is recorded.
+`um_host_run()` of `0140` lets a host thread make a call while the task sleeps.
+These calls of hostfs come from a task that may sleep.
+
+## Approach
+
+1. Give `read_folio` of hostfs a readahead of up to 1 MiB in one call, and let a host
+   thread make it. A page for each call would cost as much as for the writes.
+2. Then open, stat, readdir and the changes of names. Measure `find` and `tar` on a share.
+3. For the disk: no flag of `preadv2()` forbids the readahead. Measure what it costs when
+   a thread makes each read that misses, with `cachestat()` before it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hostjob, with a host whose reads are slow
+```
+
+---
+
+# T-223: uml-inproc: 64 writes that wait for room on the host keep each discard out
+
+**Source:** T-207, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+When the file system of the host is full, a write of the guest waits until there
+is room. A discard gives room. Patch `inproc/0132` lets a discard go before the
+writes, on a thread of its own. But each request needs a tag of the block layer
+first, and writes and discards share 64 tags. When 64 writes wait, they have all
+tags. The discard waits for a tag, so it does not get to the threads, and the
+guest cannot make the room itself.
+
+## Premise
+
+The check `diskfull` with other sizes, the host without room for 8 s:
+
+| writes in flight | the discard |
+| --- | --- |
+| 8 x 256 KiB (32 requests) | 25 ms |
+| 8 x 1 MiB (128 requests) | 7207 ms: as long as the writes |
+
+## Approach
+
+1. Keep tags free for discards. The block layer gives a queue of its own only to
+   reads and to polled requests (`HCTX_TYPE_READ`, `HCTX_TYPE_POLL`).
+2. Or give back the tag of a write that waits for room: end the request in the
+   driver, and submit its data again when there is room.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # diskfull, with writes of 1 MiB
+```

@@ -665,6 +665,21 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
   A smaller file is refused, and so is a disk with a COW file. The map of
   `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+* `0140` (T-207, `boot/hostjob.sh`): a host thread writes to a file of the host, for
+  the console and for hostfs. The host can hold a writer up for a minute, and a
+  guest CPU that waits there hears no interrupt. The program waits as before.
+  To hand a write over costs time. One call takes up to 1 MiB, so large writes
+  gain, and small ones on `uml-inproc` lose. MB/s for `write()` on hostfs,
+  medians of nine rounds in turns on a hosted runner with 4 CPUs:
+
+| `write()` of | The share is on | `uml-inproc`, without | with | `uml`, without | with |
+| --- | --- | --- | --- | --- | --- |
+| 4 KiB | ext4 | 879 | 47 | 127 | 124 |
+| 64 KiB | ext4 | 627 | 425 | 682 | 819 |
+| 1 MiB | ext4 | 602 | 2000 | 967 | 2336 |
+| 4 KiB | tmpfs | 622 | 49 | 126 | 119 |
+| 64 KiB | tmpfs | 1171 | 552 | 786 | 762 |
+| 1 MiB | tmpfs | 1174 | 1571 | 1196 | 1673 |
 
 #### Page tables
 
@@ -1386,6 +1401,10 @@ fault of this kernel that lost memory or ended the machine:
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
 | `standstill` | a guest CPU that spins for ever with interrupts off: the kernel names the function, and the machine ends with exit code 13 (patch `inproc/0126`) |
+| `helddisk` | the host holds the file of the disk while 80 programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
+| `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
+| `batch` | three reads in one `io_submit()`, and the host has only the last one in its cache: all three end (patch `inproc/0132`). It needs `strace` on the host |
+| `diskfull` | the host has no room, and eight programs wait with their writes: a discard goes before them (patch `inproc/0132`). It needs `strace` on the host |
 | `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
@@ -1404,6 +1423,40 @@ fault of this kernel that lost memory or ended the machine:
 | `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 26 cases (T-127, T-128, T-129) |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
+
+**The disk of uml-inproc.** No guest CPU waits for the disk of the host (patch
+`inproc/0132`). The host holds a writer back when it has too many dirty pages, and
+that wait takes no signal. A guest CPU that wrote by itself then heard no interrupt,
+and the machine stood still until the disk had caught up. Now a guest CPU writes only
+with `RWF_NOWAIT`. XFS takes that for writes. ext4, tmpfs and overlay (Google
+Colab, containers) refuse it, and each write goes to one of six host threads.
+
+That costs time for each small commit. Medians of four rounds in turns, a kernel
+without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
+`barrier=0`:
+
+| Load | Without | With | Ratio |
+| --- | --- | --- | --- |
+| `pgbench`, 1 client | 1428/s | 1427/s | 1.00 |
+| `pgbench`, 4 clients | 3312/s | 3543/s | 1.07 |
+| SQLite, one insert for each commit, 1 process | 1618/s | 1137/s | 0.70 |
+| the same, 4 processes | 4268/s | 3194/s | 0.75 |
+| `pg_test_fsync`, `fdatasync` of 8 KiB | 176,888/s | 111,942/s | 0.63 |
+| 4 KiB and `fdatasync()`, 1 process | 32,814/s | 22,015/s | 0.67 |
+| the same, 4 processes | 101,844/s | 55,332/s | 0.54 |
+
+These numbers are without `inproc/0141` (a queue of its own for reads). In three more
+rounds in turns that patch gave SQLite 1.31 (1 process) and 1.13 (4 processes),
+`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave.
+
+The write into the page cache of the host takes 3 to 4 us, and to hand it over
+takes as long again. An idle machine took 2.9 % of one CPU without it, and 3.4 %
+with an earlier form that always looked for 200 us. `um.disk_poll_us` (200) is how long a thread looks for the next request at
+most.
+
+While the host held the file of the disk for 99 s, the kernel without the patch let
+in 3 of 18 logins, and a clock stood still for 98 s. With it 42 of 42 came in, the
+slowest in 0.7 s, and the longest gap of a clock was 0.27 s.
 
 **System calls.** A `syscall` instruction traps (SIGSYS), which costs about
 1.3 us. When a site has trapped 16 times within a second, the kernel puts a
