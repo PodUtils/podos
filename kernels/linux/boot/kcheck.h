@@ -26,6 +26,8 @@ int nxlimit_check(void);
 int nxjump_exec(void);
 int bigrange_check(void);
 int populate_check(void);
+// forkframe.c
+int forkframe_check(void);
 int gsinsn_check(void);
 // filemap.c, swapwin.c
 int zram_swap(void);

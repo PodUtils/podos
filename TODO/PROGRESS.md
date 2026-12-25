@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 190 entries: 41 open, 40 partial, 0 blocked, 109 done.
+`TODO/INDEX.md` holds 191 entries: 41 open, 41 partial, 0 blocked, 109 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -209,6 +209,8 @@ each sibling issue addressed to podos, with its state.
     each discard out.
 81. T-230 (P2, M1): UML: a write-back for hostfs, so that small writes on a
     share are fast again.
+82. T-231 (P1, M1, partial): uml-smp: a program that forks and gets signals
+    can end with SIGSEGV, and init with it.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

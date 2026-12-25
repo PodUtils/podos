@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**190 entries: 41 open, 40 partial, 0 blocked, 109 done.**
+**191 entries: 41 open, 41 partial, 0 blocked, 109 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 20 | 0 | 45 | 66 |
+| P1 | 1 | 21 | 0 | 45 | 67 |
 | P2 | 14 | 16 | 0 | 48 | 78 |
 | P3 | 26 | 4 | 0 | 14 | 44 |
-| All | 41 | 40 | 0 | 109 | 190 |
+| All | 41 | 41 | 0 | 109 | 191 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -230,3 +230,4 @@ There is no `XL`: split larger work into two entries.
 | [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
 | [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
+| [T-231](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |

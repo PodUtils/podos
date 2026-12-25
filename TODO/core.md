@@ -12057,3 +12057,48 @@ kernels/linux/build.sh uml-inproc boot   # hostjob: files, held
 ```
 
 And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
+
+# T-231: uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it
+
+**Source:** Run 51687237931 of `kernels.yml`, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The boot of `uml-smp` with 4 CPUs died one time at the start of the check `threads`:
+"Attempted to kill init! exitcode=0x0000000b". A loop of that boot met it again in 1 of
+248 boots without `uml_threads=` and in 0 of 248 with it.
+
+## Premise
+
+`maybe_map()` in `arch/um/kernel/skas/uaccess.c` handles a page fault, and then looks at the
+page tables one time more. When another thread forks between the two, the page is
+read-only again, for the copy on write. The copy to the program then failed. A system
+call gave `EFAULT` for good memory. For the frame of a signal the program got SIGSEGV with
+no message. The second look asks for a writable page since patch `0030`, so each release
+with that has the fault: the released `uml-smp` ended a test program in 1 of 12 and 1 of 3
+rounds. A load on the host makes it more frequent.
+
+`uml-inproc` does not have it. The futex functions run with page faults switched off, and
+their callers try again.
+
+## Approach
+
+`linux-7.4/0151`: fault again until the access works, the fault is a real one, or the task
+is killed. `um.test_fault_us=` waits after each fault, for the check. `linux-7.4/0152` is the
+same for `uml`, whose file differs; there the check sleeps.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # forkframe
+```
+
+2026-12-25, a leased machine, `um.test_fault_us=1000`, 2 and 4 CPUs. A kernel that gives up
+after the second look: the program died after 7 to 18 forks in 4 of 4 runs, and reads
+failed. With `0151`: 6,000 to 14,000 forks in each of 4 runs, no error. A second worker
+had the same with a delay of its own. With one CPU the delay shows nothing.

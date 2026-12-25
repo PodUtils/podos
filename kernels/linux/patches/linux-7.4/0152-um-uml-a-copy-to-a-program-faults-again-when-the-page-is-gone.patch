@@ -1,0 +1,85 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: uml: a copy to a program faults again when the page is gone once more
+
+This is linux-7.4/0151 for the kernel with one CPU, whose uaccess.c differs. The header
+of that patch has the fault. With one CPU another thread runs between the page fault and
+the next look only when the fault sleeps: for the lock of the address space, for memory,
+or for the disk.
+
+um.test_fault_us= sleeps there, and does not only wait, so that the other thread runs.
+
+Origin: podos, T-231.
+
+Reproducer: the check "forkframe" (kernels/linux/boot/forkframe.c).
+---
+ arch/um/kernel/skas/uaccess.c | 40 ++++++++++++++++++++++++++++++--------
+ 1 file changed, 32 insertions(+), 8 deletions(-)
+
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -3,12 +3,14 @@
+  * Copyright (C) 2002 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/err.h>
+ #include <asm/cpufeature.h>
+ #include <linux/highmem.h>
+ #include <linux/mm.h>
+ #include <linux/module.h>
+ #include <linux/sched.h>
++#include <linux/sched/signal.h>
+ #include <asm/current.h>
+ #include <asm/page.h>
+ #include <kern_util.h>
+@@ -88,19 +90,41 @@
+ 	return pte_page(pte);
+ }
+ 
++/*
++ * For the check "forkframe": um.test_fault_us=N sleeps so long between a fault and
++ * the next look, in which another thread can fork
++ */
++static unsigned int test_fault_us;
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++module_param(test_fault_us, uint, 0600);
++
++/*
++ * The page that virt maps to, after a fault if needed. A fault can sleep, and
++ * then another thread can take the page away again before this one looks: a
++ * fork() makes it read-only for the copy on write, reclaim and khugepaged unmap
++ * it. Then fault again, as the instruction of a native kernel does.
++ */
+ static struct page *maybe_map(unsigned long virt, int is_write)
+ {
+-	struct page *page = user_page(virt, is_write);
+-	int err, dummy_code;
++	struct page *page;
++	int dummy_code;
++	bool first;
+ 
+-	if (page == NULL) {
+-		err = handle_page_fault(virt, 0, is_write, 1, &dummy_code);
+-		if (err)
+-			return NULL;
++	for (first = true;; first = false) {
+ 		page = user_page(virt, is_write);
++		if (page)
++			return page;
++		if (!first) {
++			if (fatal_signal_pending(current))
++				return NULL;
++			cond_resched();
++		}
++		if (handle_page_fault(virt, 0, is_write, 1, &dummy_code))
++			return NULL;
++		if (unlikely(test_fault_us))
++			fsleep(min(test_fault_us, 1000U));
+ 	}
+-
+-	return page;
+ }
+ 
+ static int do_op_one_page(unsigned long addr, int len, int is_write,

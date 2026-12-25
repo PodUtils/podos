@@ -23,6 +23,8 @@ Changes since `podos-20261216-ad0aa94`.
 * **`uml`, `uml-smp`: a disk request could wait up to 18 s.** Closed (T-111).
 * **`uml`, `uml-smp` on gVisor: a device could stand still for good**, because gVisor
   signals before the event is there. Closed (T-202, `linux-7.4/0126`).
+* **`uml`, `uml-smp`: a program with threads could die with SIGSEGV, or get EFAULT from a
+  system call, while one of its threads made a fork.** Closed (T-231).
 * **`uml`, `uml-smp`: `ethtool -S` on the network device under traffic could stop the guest
   for good.** Closed.
 * **`qemu-pcid` 11.1.3 could run old code after `INVLPG` of a large page**, and the
