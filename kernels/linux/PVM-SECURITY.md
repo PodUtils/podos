@@ -8,25 +8,60 @@ open review items below before running other code in a PVM guest.
 
 The target has `HOLD=`: it builds by name only. A review on 2026-12-24 found
 open interface items in `kvm_pvm`; the `pvm-host` package of
-`podos-20261216-ad0aa94` and of each earlier release has the same items. T-116
-lists the open items. `pvm-guest` holds no `kvm_pvm` code.
+`podos-20261216-ad0aa94` and of each earlier release has the same items.
+Patches `0044` to `0053` close them. `HOLD=` stays until a second person has
+read these patches (T-116). `pvm-guest` holds no `kvm_pvm` code.
 
-## Open review items
+## The review items
 
-The PVM host interface review items remain open, so `pvm-host` keeps `HOLD=`:
+Each item has a patch and a test. `boot/pvm-abi.c` and `boot/pvm-stress.c` are the
+tests `abi` and `stress` of `boot/pvm-nested.sh`: a small VMM (`boot/pvm-vm.c`) that
+uses the interface in the ways that no Linux guest does. "Red" is the result of
+the test on `pvm-host` with `0001` to `0043`.
 
-* PVCS lifetime while a memory slot changes.
-* Paging-mode and CR3 validation in `handle_hc_load_pagetables()`.
-* `SYSRET` selector frame checks on the full entry path.
-* `STAR` and the DS selector.
-* `TSC_AUX` and CPUID-faulting MSR write status.
-* L1D flush before guest entry.
-* Host `WARNING` when a guest does not enter PVM mode.
+| Item | Patch | Test | Red |
+| --- | --- | --- | --- |
+| PVCS lifetime while the memory of the VMM goes away | `0045` | `stress reap` | `WARNING` in `gfn_to_pfn_cache_invalidate_start()`: the page goes while the vCPU is in the guest |
+| PVCS lifetime while a memory slot changes | none: `0011` and `0024` hold | `stress slots` | no fault of the page; a `WARNING`, closed by `0052` |
+| Paging mode and CR3 in `handle_hc_load_pagetables()` | `0046` | `abi pgtbl` | CR4.LA57 changed with a refused PGD; a table of 5 levels loaded as one of 4 |
+| `SYSRET` and the selectors of the frame | `0047` | `abi sysret` | CS `0x23` ran as `0x33` |
+| `STAR` and a NULL SS | `0048` | `abi star` | CS `0xfff8` taken |
+| `TSC_AUX` and CPUID faulting: the status of the write | `0049` | `abi cpuidfault` | CPUID faulting offered on a CPU that is not from Intel, and a write that did nothing gave 0 |
+| L1D flush before guest entry | none: not needed (below) | none | none |
+| Host `WARNING` when a guest does not enter PVM mode | `0052` | `abi rerun`, `abi realirq` | a `WARNING`, and `Inject event in non-PVM mode` |
+
+The review of the whole module for this work found more:
+
+| Item | Patch | Test | Red |
+| --- | --- | --- | --- |
+| On an AMD CPU with `INVLPGB` a guest and a process of the host can have the same PCID, and so read and write the memory of each other | `0044` | none: no machine has it | not shown |
+| On a CPU with IBT a guest could write `MSR_IA32_U_CET` | `0050` | `abi cet` | not shown: no CPU of a run offers IBT |
+| On a CPU with Meltdown a guest can read all memory of the host, and nothing said so | `0051` | the module load with `PVM_CPU=Skylake-Server` | the module loads |
+| The handler of the last host interrupt ran again for each round of the emulator | `0052` | `abi staleirq` | 5125 calls for 5000 rounds in 0.56 s |
+| The top page table is a copy: memory hotplug would break it | `0053` | none: Kconfig rules it out | not possible in this kernel |
+
+### Why there is no L1D flush
+
+`kvm_intel` flushes the L1D cache for L1TF because a guest with EPT writes its own
+page tables. With `ept=0` it does not flush (`VMENTER_L1D_FLUSH_EPT_DISABLED`):
+the CPU then uses only the shadow page tables that KVM writes. PVM always has
+shadow page tables. KVM writes no address of the guest into an entry that is not
+present, other than in an MMIO entry, which `shadow_nonpresent_or_rsvd_mask`
+covers. This is read in the source; no test shows it.
+
+### Mitigations
 
 Mitigations on the PVM entry and exit paths are in the podos port since patch
 `0033` (host) and `0035` (guest). Reviewed by nobody of the PVM project.
 `virt-pvm/linux` `pvm-612` and `kholia/linux` `pvm-730` have none of
 `UNTRAIN_RET`, `CLEAR_BRANCH_HISTORY` and `CLEAR_CPU_BUFFERS` there.
+
+### The hang on a CPU with 5-level paging
+
+The nested check hung on Intel Xeon Platinum 8370C and Xeon 6973P-C. The cause is
+the guest and not the CPU: with 5-level paging it moved to a wrong address
+(`0037`), and `0025` repairs the host side. Each host with `la57` had it, and TCG
+shows it with `PVM_LEVELS=5`.
 
 ## The port to Linux 7.4
 
@@ -182,8 +217,9 @@ after on the same host, a guest with one CPU, nested under KVM (run
   or QEMU with `qboot.rom`). Never let a guest choose its firmware.
 * Do not set `panic_on_warn=1` on a PVM host.
 * On an Intel host that reports `Mitigation: PTI`, `kvm_pvm` needs
-  `pti=off` on the host command line. That removes the Meltdown
-  mitigation of the host. Record this choice per host.
+  `pti=off` on the host command line and its parameter `allow_meltdown=1`. That
+  removes the Meltdown mitigation of the host: each guest can read all memory of the
+  host. Do it only for guests that you trust. Record this choice per host.
 * On a host CPU with FRED (`fred` in `/proc/cpuinfo`), `kvm_pvm` needs
   `fred=off` on the host command line. The kernel has `X86_FRED=y` and
   uses FRED where the CPU has it.
