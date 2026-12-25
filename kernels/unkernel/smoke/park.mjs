@@ -2,21 +2,22 @@
 // SPDX-License-Identifier: 0BSD
 // A snapshot of a guest with programs that stand still: held by a tracer (gdb,
 // strace), in the wait for a vfork child, and in the wait for a slow disk
-// (patches/linux/0014 to 0016). Each goes on after the snapshot and after a
-// restore.
+// (patches/linux/0014 to 0016), at an event of its tracer and in the wait for a
+// FUSE daemon (0018, 0019). Each goes on after the snapshot and after a restore.
 //
-//   node park.mjs SRC BUNDLE PARK [CPUS]
+//   node park.mjs SRC BUNDLE PARK PARK-EVENTS [CPUS]
 //
-// PARK is the static program of park.c for the guest. One line for each test.
+// PARK and PARK-EVENTS are the static programs of park.c and park-events.c for the
+// guest. One line for each test.
 // Exit codes: 0 pass, 1 a test failed, 64 usage.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [src, bundle, park, cpus = "1"] = process.argv.slice(2);
-if (!park) { console.error("usage: park.mjs SRC BUNDLE PARK [CPUS]"); process.exit(64); }
+const [src, bundle, park, events, cpus = "1"] = process.argv.slice(2);
+if (!events) { console.error("usage: park.mjs SRC BUNDLE PARK PARK-EVENTS [CPUS]"); process.exit(64); }
 const sdk = await import(pathToFileURL(path.resolve(src, "js/node.ts")).href);
-const bytes = readFileSync(bundle), program = readFileSync(park).toString("base64");
+const bytes = readFileSync(bundle);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let bad = 0;
 const say = (ok, name, detail) => { if (!ok) bad++; console.log(`park: ${name}: ${ok ? "pass" : `fail: ${detail}`}`); };
@@ -32,9 +33,9 @@ const until = async (what, f, ms = 30000) => {
 };
 const test = async (name, f) => { try { await f(name); } catch (e) { say(false, name, String(e.message ?? e)); } };
 
-/** A machine where the programs of PARK stand still. */
-async function still(mode) {
-	const vm = await boot();
+/** A machine where the programs of FILE stand still. */
+async function still(file, mode) {
+	const vm = await boot(), program = readFileSync(file).toString("base64");
 	for (let i = 0; i < program.length; i += 60000) await sh(vm, `echo ${program.slice(i, i + 60000)} >>/tmp/p64`);
 	await sh(vm, `base64 -d /tmp/p64 >/tmp/park && chmod 755 /tmp/park && mkdir -p /tmp/m && (/tmp/park ${mode} /tmp/m >/tmp/out 2>&1 &)`);
 	await until(`the programs of ${mode} stand still`, () => vm.exec("test", ["-e", "/tmp/m/ready"]).then((r) => r.exitCode === 0));
@@ -48,16 +49,17 @@ async function go(vm) {
 	if (lines.length < 2) throw new Error("no line of a program");
 	return lines.filter((l) => l !== "end" && !l.endsWith(" ok")).join("; ");
 }
-for (const [mode, what] of [["traced", "programs that a tracer holds"], ["vfork", "a stopped vfork child and its parent"]]) {
+for (const [file, mode, what] of [[park, "traced", "programs that a tracer holds"], [park, "vfork", "a stopped vfork child and its parent"],
+	[events, "events", "programs at an event of their tracer"], [events, "fuse", "a program that waits for a FUSE daemon"]]) {
 	await test(`${what}: a snapshot, and they go on`, async (name) => {
-		const vm = await still(mode);
+		const vm = await still(file, mode);
 		await vm.snapshot();
 		const wrong = await go(vm);
 		say(!wrong, name, wrong);
 		vm.stop();
 	});
 	await test(`${what}: a restore, a second one from that machine, and they go on`, async (name) => {
-		let vm = await still(mode);
+		let vm = await still(file, mode);
 		for (let i = 0; i < 2; i++) {
 			const snap = await vm.snapshot({ stop: true });
 			await vm.exited;

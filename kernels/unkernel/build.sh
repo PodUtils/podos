@@ -244,11 +244,13 @@ step_sdk() {
 	git -C "$src" archive "$UNKERNEL_COMMIT" js | tar -x -C "$d/upstream"
 	"$ZIG" cc -target aarch64-linux-musl -static -O2 -Wall -Werror -o "$d/input" "$here/smoke/input.c"
 	timeout 900 node "$here/smoke/sdk.mjs" "$src" "$src/vendor/build/bundle/unkernel.wasm" "$d/upstream" "$d/input"
-	"$ZIG" cc -target aarch64-linux-musl -static -O2 -Wall -Werror -o "$d/park" "$here/smoke/park.c"
-	local cpus
+	local cpus p
+	for p in park park-events; do
+		"$ZIG" cc -target aarch64-linux-musl -static -O2 -Wall -Werror -o "$d/$p" "$here/smoke/$p.c"
+	done
 	for cpus in 1 2; do
 		echo "park: $cpus CPU"
-		timeout 900 node "$here/smoke/park.mjs" "$src" "$src/vendor/build/bundle/unkernel.wasm" "$d/park" "$cpus"
+		timeout 900 node "$here/smoke/park.mjs" "$src" "$src/vendor/build/bundle/unkernel.wasm" "$d/park" "$d/park-events" "$cpus"
 	done
 }
 
