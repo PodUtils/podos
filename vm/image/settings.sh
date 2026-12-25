@@ -22,6 +22,10 @@ install -d -m 700 /root/.ssh
 chmod 440 /etc/sudoers.d/90-agent
 chmod 600 /etc/netplan/50-podos-vm.yaml
 chmod 755 /etc/update-motd.d/55-podos-vm
+# Each login ran five programs for the notice, and waited for them. Now vm-seed
+# writes /run/motd.dynamic at boot and later, and a login only prints it.
+sed -i 's#pam_motd.so *motd=/run/motd.dynamic$#& noupdate#' /etc/pam.d/sshd /etc/pam.d/login
+[ "$(cat /etc/pam.d/sshd /etc/pam.d/login | grep -c 'motd=/run/motd.dynamic noupdate$')" = 2 ]
 install -d -m 755 /etc/podos-vm
 
 systemctl enable -q podos-vm-grow podos-vm-seed podos-vm-tailnet podos-vm-alive ssh.service systemd-networkd systemd-resolved \
@@ -33,7 +37,9 @@ for u in lvm2-monitor.service blk-availability.service open-iscsi.service iscsid
 	keyboard-setup.service nfs-client.target nfs-blkmap.service rpcbind.service rpcbind.socket; do
 	systemctl disable -q "$u" 2>/dev/null || true
 done
-systemctl mask -q getty@tty1.service systemd-udev-settle.service setvtrgb.service
+# finalrd copies a root into /run for a shutdown with an initramfs, LVM or iSCSI.
+# This machine has none, and a power-off waited up to 30 s for it.
+systemctl mask -q finalrd.service getty@tty1.service systemd-udev-settle.service setvtrgb.service
 
 mkdir -p /usr/share/podos
 dpkg-query -W -f '${Package} ${Version}\n' | LC_ALL=C sort >/usr/share/podos/ubuntu-vm.packages

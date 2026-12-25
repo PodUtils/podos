@@ -1,9 +1,9 @@
 [Unit]
 Description=Join the tailnet with the key that the host gives one time
 Documentation=file:/usr/lib/podos/vm-seed
-After=tailscaled.service network-online.target
+After=podos-vm-seed.service tailscaled.service network-online.target
 Wants=tailscaled.service network-online.target
-ConditionKernelCommandLine=podos.hostseed
+ConditionPathExists=/run/podos-vm/seeded
 
 [Service]
 Type=oneshot

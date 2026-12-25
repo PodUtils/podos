@@ -1,6 +1,7 @@
 # The hosts of hostrows.txt inside a gVisor sandbox (HOSTROWS_RUNTIME=runsc,
-# T-210): the same columns. gVisor has no PR_SET_MDWE and no Yama, and its speed
-# is not measured. It has no syscall user dispatch, so uml-inproc ends on each line.
+# T-210): the same columns. gVisor has no PR_SET_MDWE and no Yama, its /tmp is always
+# a tmpfs, and a limit of the cgroup holds for the sandbox itself. It has no syscall
+# user dispatch, so uml-inproc ends on each line.
 #
 docker         | --user 0:0 --cap-add ALL | none | - | 14:syscall-user-dispatch | ok | ok | ok
 restricted     | - | none | - | 14:syscall-user-dispatch | ok | ok | ok
@@ -11,18 +12,18 @@ noreap         | - | noreap | hi.procs=300 | 14:syscall-user-dispatch | ok | ok 
 colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | 14:syscall-user-dispatch | ok | ok | ok
 reboot         | - | none | noreboot hi.reboot=1 | 14:syscall-user-dispatch | end:10 | end:10 | end:10
 panic          | - | none | hi.panic=1 | 14:syscall-user-dispatch | end:11 | end:11 | end:11
-pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | 14:syscall-user-dispatch | ok | ok | ok
-pids-20        | --pids-limit 20 | none | - | 15:processes | 15:processes | 15:processes | 15:processes
+exitcode       | - | none | hi.exitcode=3 | 14:syscall-user-dispatch | end:3 | end:3 | end:3
 nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | 14:syscall-user-dispatch | ok | ok | ok
 hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | 14:syscall-user-dispatch | ok | ok | ok
-nproc-20       | --user own | nproc=20 | - | 15:processes | 15:processes | 15:processes | 15:processes
+nproc-3        | --user own | nproc=3 | - | 14:syscall-user-dispatch | 15:processes | 15:processes | 15:processes
+nproc-30       | --user own | nproc=30 | hi.small=1 | 14:syscall-user-dispatch | ok | ok | ok
 cpus-1.5       | --cpus 1.5 | none | - | 14:syscall-user-dispatch | ok:ncpus 2 | ok | ok
+mem-128        | - | none | mem=128M hi.small=1 | 14:syscall-user-dispatch | ok | ok | ok
 ptrace         | - | ptrace | - | 14:syscall-user-dispatch | ok | 14:ptrace | 14:ptrace
 seccomp        | - | seccomp-filter | - | 14:syscall-user-dispatch | 14:seccomp-filter | ok | 14:seccomp-filter
 dispatch       | - | syscall-user-dispatch | - | 14:syscall-user-dispatch | ok | ok | ok
-wx-memory      | - | wx-memory | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
-memfd          | - | memfd | - | 14:memfd | ok | ok | ok
-no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
+wx-memory      | - | wx-memory | - | 14:syscall-user-dispatch | 14:wx-memory | 14:wx-memory | 14:wx-memory
+memfd          | - | memfd | - | 14:syscall-user-dispatch | ok | ok | ok
 execveat       | - | execveat | - | 14:syscall-user-dispatch | 14:execveat | 14:execveat | 14:execveat
 close-range    | - | close-range | - | 14:syscall-user-dispatch | 14:close-range | ok | 14:close-range
 affinity       | - | sched-setaffinity | - | 14:syscall-user-dispatch | ok | ok | ok

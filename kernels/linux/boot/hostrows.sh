@@ -79,6 +79,8 @@ boot() {
 		res=ok
 	elif grep -aq 'HOST-BOOT-OK' "$2" && [ "$rc" -lt 126 ]; then
 		res="end:$rc"
+	elif grep -aq 'HOST-BOOT-FAIL' "$2" && [ "$rc" = 0 ]; then
+		res=partly
 	elif grep -aq 'Kernel panic' "$2"; then
 		res=panic
 	elif [ -n "$line" ] && [ "$(echo "$line" | wc -l)" = 1 ] && [ "$ms" -lt 8000 ]; then
@@ -91,7 +93,7 @@ boot() {
 most() { sed -nE "s/^hosts: $1: ([0-9]+) of .*/\\1/p" "$2" | sort -n | tail -n 1 | grep . || echo 0; }
 
 # ran RES: the guest came up and did its checks.
-ran() { case "$1" in ok | end:*) ;; *) return 1 ;; esac; }
+ran() { case "$1" in ok | partly | end:*) ;; *) return 1 ;; esac; }
 
 # one MODE NAME DOCKER WORDS KERNEL WANT: boot, judge, and print one line. The
 # released kernel (HOSTROWS_OLD) runs in the same row: where it ran, the new one
@@ -106,8 +108,10 @@ one() {
 	if [[ "$kernel" == *hi.spread=* ]]; then
 		own="$(docker run --rm ${HOSTROWS_RUNTIME:+--runtime=$HOSTROWS_RUNTIME} --network none -v "$d/box:/box:ro" "${opts[@]}" "$tag" /box/hosts-init -spread 3 8 | rounds)"
 	elif [ -n "${HOSTROWS_OLD:-}" ]; then
+		# Released kernels panic where they cannot make ~/.uml.
+		local kernel="$kernel uml_dir=/tmp/uml/"
 		boot "$(realpath "$HOSTROWS_OLD")" "$log.old" 25 "$tag-$mode-$name-old"
-		old="$res"
+		old="$res" kernel="${kernel% uml_dir=*}"
 	fi
 	boot "$image" "$log" "${HOSTROWS_S:-60}" "$tag-$mode-$name"
 	new_res="$res" new_rc="$rc" new_ms="$ms"

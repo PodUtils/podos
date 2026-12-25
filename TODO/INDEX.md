@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**163 entries: 37 open, 32 partial, 0 blocked, 94 done.**
+**167 entries: 40 open, 33 partial, 0 blocked, 94 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 18 | 0 | 39 | 58 |
-| P2 | 13 | 11 | 0 | 39 | 63 |
-| P3 | 23 | 3 | 0 | 14 | 40 |
-| All | 37 | 32 | 0 | 94 | 163 |
+| P1 | 2 | 18 | 0 | 39 | 59 |
+| P2 | 15 | 11 | 0 | 39 | 65 |
+| P3 | 23 | 4 | 0 | 14 | 41 |
+| All | 40 | 33 | 0 | 94 | 167 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -171,7 +171,7 @@ There is no `XL`: split larger work into two entries.
 | [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
-| [T-147](core.md) | P3 | S | M2 | feature | open | The host can only read on the console that it is short of memory |
+| [T-147](core.md) | P3 | S | M2 | feature | partial | The host can only read on the console that it is short of memory |
 | [T-150](core.md) | P1 | S | M1 | defect | partial | A fork that the host refuses leaves a freed MM in the list of the UML kernel |
 | [T-151](core.md) | P1 | M | M1 | feature | partial | The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75) |
 | [T-152](core.md) | P1 | S | M1 | defect | partial | gVisor maps a sealed table into each stub, and no UML kernel starts there |
@@ -203,3 +203,7 @@ There is no `XL`: split larger work into two entries.
 | [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |
 | [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |
 | [T-195](core.md) | P2 | S | M1 | defect | open | uml-inproc can stand still when two of its CPUs end the kernel at once |
+| [T-200](core.md) | P3 | M | M2 | defect | open | No UML kernel starts in a machine of uml-inproc |
+| [T-201](core.md) | P2 | M | M2 | feature | open | Words that each launcher gives and that the UML kernels can know |
+| [T-202](core.md) | P1 | M | M2 | defect | open | A sync in a UML guest waits for the page cache of the host, up to a minute |
+| [T-203](core.md) | P2 | S | M2 | feature | open | A UML kernel does not tell its guest what is built into it |

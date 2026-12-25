@@ -1920,17 +1920,18 @@ diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
  static char **new_argv;
  
  /*
-@@ -293,6 +298,9 @@
+@@ -293,6 +298,10 @@
  		execve(buf, argv, envp);
  	}
  
 +#ifdef CONFIG_UML_INPROC
++	os_host_first(argc, argv);
 +	um_prepare_libc();
 +#endif
  	set_stklim();
  
  	setup_env_path();
-@@ -323,7 +331,12 @@
+@@ -323,7 +332,12 @@
  	scan_elf_aux(envp);
  
  	change_sig(SIGPIPE, 0);
@@ -1943,7 +1944,7 @@ diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
  }
  
  void os_exit(bool reboot)
-@@ -433,6 +446,12 @@
+@@ -433,6 +447,12 @@
  	 * there is a possibility for memory leaks.
  	 */
  

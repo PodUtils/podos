@@ -1,4 +1,5 @@
 {
   "registry-mirrors": ["https://mirror.gcr.io"],
-  "log-driver": "local"
+  "log-driver": "local",
+  "shutdown-timeout": 60
 }

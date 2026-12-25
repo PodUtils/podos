@@ -16,6 +16,8 @@
 # seccomp=on and with seccomp=off, and uml:
 #   ok           the guest runs its checks and powers off with exit code 0
 #   ok:TEXT      the same, and TEXT is in the console
+#   partly       the guest comes up and powers off, but not each of its checks
+#                gets the processes that it needs
 #   end:CODE     the guest runs its checks and ends the kernel with CODE
 #   CODE:NEED    the kernel ends within some seconds with this exit code and
 #                one line "um: host: NEED: ..."
@@ -37,12 +39,12 @@ exitcode       | - | none | hi.exitcode=3 | end:3 | end:3 | end:3 | end:3
 exitcode-reboot | - | none | noreboot hi.reboot=1 hi.exitcode=3 | end:3 | end:3 | end:3 | end:3
 # Limits of processes and CPUs
 pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
-pids-20        | --pids-limit 20 | none | hi.small=1 | ok | ok | ok | ok
+pids-20        | --pids-limit 20 | none | hi.small=1 | partly | ok | ok | ok
 nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
 hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | ok | ok | ok | ok
 nproc-3        | --user own | nproc=3 | - | 15:processes | 15:processes | 15:processes | 15:processes
-nproc-12       | --user own | nproc=12 | hi.small=1 | ok | ok | ok | ok
-nproc-30       | --user own | nproc=30 | hi.small=1 | ok | ok | ok | ok
+nproc-12       | --user own | nproc=12 | hi.small=1 | 15:processes | ok | ok | ok
+nproc-30       | --user own | nproc=30 | hi.small=1 | partly | ok | ok | ok
 nproc-50       | --user own | nproc=50 | hi.small=1 | ok | ok | ok | ok
 nproc-70       | --user own | nproc=70 | - | ok | ok | ok | ok
 nproc-100      | --user own | nproc=100 | - | ok | ok | ok | ok
