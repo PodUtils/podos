@@ -8,6 +8,9 @@ or while the socket of the host is full (patch 0015).
   lost     two gaps, each with 20 segments after it: each one gets three repeated ACKs, as
            Linux wants before it sends again, and the missing segment alone closes it
   late     the same, and the segments come in the opposite order: nothing is sent again
+  both     the missing data and what passt has kept come again in one segment, on 16
+           connections: passt forgets what it kept, and the 17th finds room. Else the old
+           data went to the server 4 GiB later, when the numbers came round
   full     a guest that sends more than the window: all of it reaches the server
   random   16 connections, for each one segments in a random order, some lost at first,
            some two times, some that overlap, and with numbers that go over 2^32. The
@@ -97,6 +100,16 @@ def late(g):
     check.need(until(u, 20 * MSS) and right(u, 20 * MSS), "gap: late: 20 segments in the opposite order: each byte is right")
 
 
+def both(g):
+    for k in range(17):
+        u = slow.Upload(g, 4760 + k, MSS)
+        send(u, 1000, 2000)
+        send(u, 0, 2000 if k < 16 else 1000)
+        if not until(u, 2000, 1) or not right(u, 2000):
+            check.need(False, f"gap: both: connection {k + 1}: the ACK is {u.acked} and not 2000")
+    check.need(True, "gap: both: kept data that comes again takes no room")
+
+
 def full(g):
     u = slow.Upload(g, 4702, MSS)
     n = 0
@@ -165,6 +178,7 @@ def cases(g, seed):
         print("passt check: gap: again with IPv6")
     lost(g)
     late(g)
+    both(g)
     full(g)
     r, sent, again = random.Random(seed), 0, 0
     for k in range(16):

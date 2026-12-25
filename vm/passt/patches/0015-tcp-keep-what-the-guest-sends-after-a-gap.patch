@@ -35,7 +35,9 @@ gap, and goes back when the gap closes, at a reset, at the close, and when a
 client connects; up to 256 KiB for each slot stay.
 
 What can go wrong: a byte at a wrong place would be data that is wrong at the
-server. vm/passt/check.py has the case "gap", which compares each byte. tcp_ooo.c
+server. So a slot never holds anything before the next byte that passt expects:
+the guest can send kept data again, and old ranges would look new when the
+sequence numbers have come round after 4 GiB. vm/passt/check.py has the case "gap", which compares each byte. tcp_ooo.c
 was run against a model with ASan and UBSan, with numbers that wrap, and passt as
 a whole against a guest that sends nonsense. tcp_epoll_ctl() after each full
 sendmsg() looks useless and is not: the kernel makes the send buffer larger only
@@ -44,12 +46,12 @@ after a look at the socket has found it full. Without it an upload to a server a
 ---
  Makefile       |   4 +-
  tap.c          |   3 +
- tcp.c          | 199 +++++++++++++++++++++++++++++++++++-----------
+ tcp.c          | 202 ++++++++++++++++++++++++++++++++++----------
  tcp_conn.h     |  12 ++-
  tcp_internal.h |   1 +
- tcp_ooo.c      | 244 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- tcp_ooo.h      |  17 ++++
- 7 files changed, 429 insertions(+), 51 deletions(-)
+ tcp_ooo.c      | 263 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tcp_ooo.h      |  18 ++++
+ 7 files changed, 452 insertions(+), 51 deletions(-)
 
 diff --git a/Makefile b/Makefile
 --- a/Makefile
@@ -293,7 +295,7 @@ diff --git a/tcp.c b/tcp.c
  
  		if (!len)
  			continue;
-@@ -2248,48 +2322,57 @@ eintr:
+@@ -2248,48 +2322,60 @@ eintr:
  		if (errno == EINTR)
  			goto eintr;
  
@@ -348,6 +350,9 @@ diff --git a/tcp.c b/tcp.c
 -		if (conn->seq_dup_ack_approx != (conn->seq_from_tap & 0xff)) {
 -			conn->seq_dup_ack_approx = conn->seq_from_tap & 0xff;
 -			if (tcp_send_flag(c, conn, ACK | DUP_ACK, now))
++	/* The guest might have sent data again that we keep */
++	tcp_ooo_trim(conn);
++
 +	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap)) {
 +		tcp_keep_from_tap(conn, p, idx, now);
 +
@@ -381,7 +386,7 @@ diff --git a/tcp.c b/tcp.c
  	}
  
  	if (ack && conn->events & TAP_FIN_SENT &&
-@@ -2304,8 +2387,13 @@ out:
+@@ -2304,8 +2390,13 @@ out:
  		/* The guest sends old data again when our ACK got lost. We have
  		 * recorded that ACK as sent, so nothing is due: without a new
  		 * one the guest repeats this segment, and nothing after it.
@@ -396,7 +401,7 @@ diff --git a/tcp.c b/tcp.c
  			return -1;
  	}
  
-@@ -2338,6 +2426,8 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
+@@ -2338,6 +2429,8 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
  
  	conn->seq_init_from_tap = ntohl(th->seq) + 1;
  	conn->seq_from_tap = conn->seq_init_from_tap;
@@ -405,7 +410,7 @@ diff --git a/tcp.c b/tcp.c
  	conn->seq_ack_to_tap = conn->seq_from_tap;
  
  	conn_event(c, conn, ESTABLISHED, now);
-@@ -2965,9 +3055,26 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
+@@ -2965,9 +3058,26 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
  			tcp_data_from_sock(c, conn, now);
  
  		if (events & EPOLLOUT) {
@@ -435,7 +440,7 @@ diff --git a/tcp.c b/tcp.c
  				tcp_rst(c, conn, now);
  				return;
  			}
-@@ -3743,7 +3850,6 @@ int tcp_flow_migrate_source(int fd, struct tcp_tap_conn *conn)
+@@ -3743,7 +3853,6 @@ int tcp_flow_migrate_source(int fd, struct tcp_tap_conn *conn)
  		.sndbuf			= htonl(conn->sndbuf),
  
  		.flags			= conn->flags,
@@ -443,7 +448,7 @@ diff --git a/tcp.c b/tcp.c
  
  		.wnd_from_tap		= htons(conn->wnd_from_tap),
  		.wnd_to_tap		= htons(conn->wnd_to_tap),
-@@ -4017,7 +4123,6 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+@@ -4017,7 +4126,6 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
  	conn->sndbuf			= htonl(t.sndbuf);
  
  	conn->flags			= t.flags;
@@ -451,7 +456,7 @@ diff --git a/tcp.c b/tcp.c
  
  	MSS_SET(conn,			  ntohl(t.tap_mss));
  
-@@ -4027,6 +4132,8 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+@@ -4027,6 +4135,8 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
  	conn->seq_to_tap		= ntohl(t.seq_to_tap);
  	conn->seq_ack_from_tap		= ntohl(t.seq_ack_from_tap);
  	conn->seq_from_tap		= ntohl(t.seq_from_tap);
@@ -531,7 +536,7 @@ diff --git a/tcp_ooo.c b/tcp_ooo.c
 new file mode 100644
 --- /dev/null
 +++ b/tcp_ooo.c
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,263 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +/* PASST - Plug A Simple Socket Transport
@@ -576,6 +581,10 @@ new file mode 100644
 +
 +/**
 + * struct tcp_ooo - Data of one connection after conn->seq_from_tap
++ *
++ * No range has a byte before conn->seq_from_tap, see tcp_ooo_trim(): sequence
++ * numbers come round, and old data would look like new data then.
++ *
 + * @conn:	Connection that has this slot, or NULL
 + * @since:	Time of the last write, seconds
 + * @n:		Number of ranges
@@ -632,6 +641,32 @@ new file mode 100644
 +	for (i = 0; i < TCP_OOO_SLOTS; i++)
 +		if (tcp_ooo[i].conn)
 +			tcp_ooo_drop(tcp_ooo[i].conn);
++}
++
++/**
++ * tcp_ooo_trim() - Forget what is before conn->seq_from_tap
++ * @conn:	Connection pointer
++ *
++ * To be called each time that conn->seq_from_tap moved.
++ */
++void tcp_ooo_trim(struct tcp_tap_conn *conn)
++{
++	struct tcp_ooo *o;
++	unsigned i;
++
++	if (!conn->ooo)
++		return;
++
++	o = &tcp_ooo[conn->ooo - 1];
++	for (i = 0; i < o->n && SEQ_LE(o->r[i].to, conn->seq_from_tap); i++)
++		;
++	o->n -= i;
++	memmove(&o->r[0], &o->r[i], o->n * sizeof(o->r[0]));
++
++	if (!o->n)
++		tcp_ooo_drop(conn);
++	else if (SEQ_LT(o->r[0].from, conn->seq_from_tap))
++		o->r[0].from = conn->seq_from_tap;
 +}
 +
 +/**
@@ -726,27 +761,18 @@ new file mode 100644
 + */
 +int tcp_ooo_send(struct tcp_tap_conn *conn)
 +{
-+	struct tcp_ooo *o;
-+	uint8_t *buf;
-+
-+	if (!conn->ooo)
-+		return 0;
-+
-+	o = &tcp_ooo[conn->ooo - 1];
-+	buf = tcp_ooo_buf[conn->ooo - 1];
-+
-+	while (o->n && SEQ_LE(o->r[0].from, conn->seq_from_tap)) {
++	while (conn->ooo) {
 +		uint32_t off = conn->seq_from_tap % TCP_OOO_SIZE, len;
++		struct tcp_ooo *o = &tcp_ooo[conn->ooo - 1];
++		uint8_t *buf = tcp_ooo_buf[conn->ooo - 1];
 +		struct iovec iov[2];
 +		struct msghdr mh = { .msg_iov = iov, .msg_iovlen = 1 };
 +		ssize_t n;
 +
-+		if (SEQ_GE(conn->seq_from_tap, o->r[0].to)) {
-+			memmove(&o->r[0], &o->r[1], --o->n * sizeof(o->r[0]));
-+			continue;
-+		}
++		if (o->r[0].from != conn->seq_from_tap)
++			return 0;
 +
-+		len = o->r[0].to - conn->seq_from_tap;
++		len = MIN(o->r[0].to - conn->seq_from_tap, TCP_OOO_SIZE);
 +		iov[0].iov_base = buf + off;
 +		iov[0].iov_len = MIN(len, TCP_OOO_SIZE - off);
 +		if (len > iov[0].iov_len) {
@@ -767,12 +793,10 @@ new file mode 100644
 +		}
 +
 +		conn->seq_from_tap += n;
++		tcp_ooo_trim(conn);
 +		if (n < (ssize_t)len)
 +			return 1;
 +	}
-+
-+	if (!o->n)
-+		tcp_ooo_drop(conn);
 +
 +	return 0;
 +}
@@ -780,7 +804,7 @@ diff --git a/tcp_ooo.h b/tcp_ooo.h
 new file mode 100644
 --- /dev/null
 +++ b/tcp_ooo.h
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,18 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#ifndef TCP_OOO_H
@@ -792,6 +816,7 @@ new file mode 100644
 +
 +void tcp_ooo_drop(struct tcp_tap_conn *conn);
 +void tcp_ooo_drop_all(void);
++void tcp_ooo_trim(struct tcp_tap_conn *conn);
 +void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
 +		 const struct iov_tail *data, size_t len,
 +		 const struct timespec *now);
