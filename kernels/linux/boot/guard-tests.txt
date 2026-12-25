@@ -9,7 +9,7 @@
 # eighth of TOTAL, at most 900 MiB. given: the most page cache that may go back
 # between two lines "given". most: the longest round of the guard, and the longest
 # call of the reclaim, in ms. ext4: /dev/ubdb is an empty ext4.
-# state: what the file for the host said, each state once, in this order.
+# state: what the file for the host said, each state once, in this order (a regular expression).
 # none: a line of the console that is a fault (a regular expression, no space).
 # cpu: the most that the guard may run in "work", in ms, more than a thread that only wakes.
 # after: the host may be dry, but it has so many MiB after "host mark after".

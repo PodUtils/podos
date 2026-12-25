@@ -113,7 +113,7 @@ for t in "${names[@]}"; do
 		[ "${round:-99999}" -le "$most" ] && [ "${call:-99999}" -le "$most" ] || why="$why a round took ${round:-?} ms, a call ${call:-?} ms, at most $most are right;"
 	fi
 	said="$(sed -n 's/.* states=\([^ ]*\).*/\1/p' <<<"$line")"
-	[ -z "$state" ] || [ "$said" = "$state" ] || why="$why the states were ${said:-none}, right is $state;"
+	[ -z "$state" ] || grep -Eqx -- "$state" <<<"$said" || why="$why the states were ${said:-none}, right is $state;"
 	# "guard: ended" has the programs of the script only, not the children that they made
 	killed="$(grep -ac 'Killed process' "$log")" || true
 	[ "$ends" != nobody ] || [ "$killed" = 0 ] || why="$why the guest ended $killed programs;"

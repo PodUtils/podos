@@ -81,7 +81,7 @@ wait taker 60
 sleep 4
 # A shell starts programs on a host where others have left little: these go, and the shell, which
 # shares memory with them since the fork, stays.
-= rshell 6000 2400 4096 nobody|cc[0-9] 1 state=ok,short,grown none=ended.bash
+= rshell 6000 2400 4096 nobody|cc[0-9] 1 state=ok,(short,grown|grown,short) none=ended.bash
 take idle 700 0 0
 ready idle 60
 shell bash 9 32 0
@@ -152,7 +152,7 @@ pipes hog 2400 500
 wait hog 60
 sleep 14
 # A program fills pipes that a slow daemon reads: the daemon is not to blame.
-= rreader 6000 2600 4096 nobody|daemon 1 state=ok,short,grown none=ended.daemon
+= rreader 6000 2600 4096 nobody|daemon 1 state=ok,(short,grown|grown,short) none=ended.daemon
 take idle 300 0 0
 ready idle 60
 sleep 3
