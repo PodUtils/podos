@@ -157,7 +157,7 @@ There is no `XL`: split larger work into two entries.
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
 | [T-120](core.md) | P1 | M | M1 | defect | partial | uml-inproc: a guest CPU enters the host process of a program that ends |
-| [T-121](core.md) | P3 | S | M1 | defect | done | uml-inproc warns at the boot with more guest CPUs than host CPUs |
+| [T-121](core.md) | P2 | S | M1 | defect | done | uml-inproc warns at the boot with more guest CPUs than host CPUs |
 | [T-122](core.md) | P1 | M | M1 | defect | partial | uml-inproc: the host ends a process of the guest with SIGSEGV |
 | [T-127](core.md) | P3 | M | M1 | defect | open | uml-inproc: a program that reads, copies or cuts its own code meets the jumps |
 | [T-128](core.md) | P1 | M | M1 | defect | done | uml-inproc: a mapping that only reads a program shows changed bytes |
@@ -207,7 +207,7 @@ There is no `XL`: split larger work into two entries.
 | [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |
 | [T-195](core.md) | P2 | S | M1 | defect | done | uml-inproc can stand still when two of its CPUs end the kernel at once |
 | [T-196](core.md) | P2 | S | M1 | defect | open | A UML guest whose memory file is on a disk stands still when the host throttles writers |
-| [T-197](core.md) | P3 | S | M2 | performance | open | The network driver of UML keeps a batch of packets behind a stopped queue |
+| [T-197](core.md) | P3 | S | M2 | feature | open | The network driver of UML keeps a batch of packets behind a stopped queue |
 | [T-198](core.md) | P1 | S | M1 | defect | done | On gVisor a UML guest can wait for ever for an interrupt whose signal came too early |
 | [T-200](core.md) | P3 | M | M2 | defect | open | No UML kernel starts in a machine of uml-inproc |
 | [T-201](core.md) | P2 | M | M2 | feature | open | Words that each launcher gives and that the UML kernels can know |
@@ -229,4 +229,4 @@ There is no `XL`: split larger work into two entries.
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |
 | [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
-| [T-230](core.md) | P2 | L | M1 | performance | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
+| [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |

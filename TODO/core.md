@@ -10521,11 +10521,6 @@ The check `segbase` (`kernels/linux/boot/segbase.c`) passes on a host kernel
 kernels/linux/build.sh uml boot   # segbase: as on a native kernel
 ```
 
-## Done
-
-2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
-`pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
-
 ## Correction
 
 2026-12-25. Step 3: `inproc/0142`. A program of `uml-inproc` can have a base of `%gs`, and
@@ -10542,6 +10537,11 @@ is not mapped (check `gsinsn`). A first form lost a race: when a kick of the hos
 the fault of that instruction, the guest panicked all the same. Not covered: `wrgsbase` with an address that is mapped and
 writable. The way in does not fault there, writes into that memory, and the guest
 panics. `AT_HWCAP2` is 0, so a program that asks does not use the instruction.
+
+## Done
+
+2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
+`pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
 
 # T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
 
@@ -10638,7 +10638,7 @@ kernels/linux/build.sh uml-smp boot
 # T-197: The network driver of UML keeps a batch of packets behind a stopped queue
 
 **Source:** the work on the ticks (patch `0125`), 2026-12-25
-**Category:** performance
+**Category:** feature
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
@@ -10708,6 +10708,18 @@ first, and none when the epoll FD was. On Linux 0 of 400000 in both orders.
 
 A host must put an event into the epoll FD before it sends the signal, or tell its
 listeners in the order in which they came.
+
+## Approach
+
+1. Ask for the signal after the epoll FD knows the file, and again after each change.
+2. Let a driver look for itself when a signal does not come.
+3. Count events with no signal after them on each host that the checks run on.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml-smp KERNEL WORKDIR ZIG PASST DISK.ext4.zst   # the login of the disk, and "sigorder"
+```
 
 ## Done
 
@@ -12000,7 +12012,7 @@ kernels/linux/build.sh uml-smp all
 # T-230: UML: a write-back for hostfs, so that small writes on a share are fast again
 
 **Source:** T-207, 2026-12-25
-**Category:** performance
+**Category:** feature
 **Milestone:** M1
 **Priority:** P2
 **Effort:** L
