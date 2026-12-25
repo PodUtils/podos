@@ -223,8 +223,13 @@ names a file of words that must not occur either.
 
 `uml-smp-linux` gives the guest an NVIDIA GPU of the host (no other maker) with `hostdev=`
 (`kernels/README.md`, read the limits there). The host user needs the right to
-open the devices, and nothing else: no root, no `/dev/kvm`. A gVisor sandbox
-with a GPU works in the same way.
+open the devices, and nothing else: no root, no `/dev/kvm`.
+
+The whole test below passed on a Tesla T4 with the driver 580.82.07 (2026-12-25,
+20 minutes): CUDA in the guest and in a Docker container, killed programs, memory
+pressure. Copies of pinned memory ran at 11.9 GB/s, on the host at 12.4 GB/s. Not
+tested: other models, two GPUs, two guests with one GPU, graphics, a gVisor sandbox
+with a GPU (T-153).
 
 | File | What |
 | --- | --- |

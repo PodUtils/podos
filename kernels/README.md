@@ -917,7 +917,7 @@ address space for each program. Read this before you use it:
 * The host needs a limit of 1024 open files or more (`ulimit -Hn`).
 * `hostdev_trace` in `/sys/module/kernel/parameters/` prints each call.
 
-`vm/README.md` has the way to a GPU with the disk of podos.
+`vm/README.md` has the way to a GPU with the disk of podos, and what was tested.
 
 ### What `uml-inproc` has more
 

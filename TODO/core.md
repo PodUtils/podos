@@ -9347,27 +9347,42 @@ kernels/linux/boot/gvisor-check.sh uml-smp linux /tmp/w zig passt-linux-amd64 ub
 
 `uml-smp` gives the guest an NVIDIA GPU of the host (`hostdev=`,
 `linux-7.4/0068`). A person still has to copy the driver files into the guest,
-install the container toolkit and write the CDI file. The present form of the
-patch has not run on a GPU: it is a rework of the patches 0203, 0204, 0206 and
-0209 of PR #71, which ran on a Tesla T4 and an L4.
+install the container toolkit and write the CDI file.
 
 ## Premise
 
 Read: a program in the guest needs the user-space files of the driver in the
 version of the kernel module of the host, so an image cannot hold them.
-Not measured: the present form on a GPU.
+Measured on 2026-12-25 on a Tesla T4 (driver 580.82.07, host kernel 6.6, 2 CPUs,
+13 GB of memory) with the kernel `2736d55c8129` of run 51668707461: each of the 22
+steps of `gpu-test.sh` passes, in 20 minutes. CUDA in one and in 8 threads, with
+threads that sleep until an event of the GPU, programs that `kill -9` ends in their
+work, memory pressure while the GPU reads a mapped file that the program can only
+read (61 to 62 reads, the same bytes), and a Docker container with the GPU. No
+pin of memory failed, and the kernel log of the guest has no warning. That host has
+a `/dev/shm` with `noexec`: the guest memory was in a memfd (`0065`).
+
+| Copy, GB/s | Host | Guest |
+| --- | --- | --- |
+| pinned memory, to the GPU and back | 12.4 and 13.1 | 11.9 and 12.8 |
+| ordinary memory, to the GPU and back | 4.6 and 4.4 | 4.1 and 3.7 |
+| pinned memory, a program that sleeps until the event | not measured | 2.7 and 2.6 |
+
+One run on one machine. Not shown: another model or driver version, two GPUs, two
+guests with one GPU, hours of work, a gVisor sandbox with a GPU, graphics, and what
+the last line of the table costs on the host.
 Measured on 2026-12-24 on a machine with no GPU: each step of the test but the
 container, with a CUDA library that computes on the CPU and with `/dev/zero` under
 the names of the devices.
 
 An event of the driver that the kernel took before the program asked is kept for
-the program now (`hostdev_irq()`). Read in the source of the driver, not shown:
-`cuda.py ... blocking` is the test for it on a GPU.
+the program now (`hostdev_irq()`). Read in the source of the driver. `cuda.py ...
+blocking` passes on the T4; no test shows a lost event without it.
 
 ## Approach
 
-1. Run `kernels/linux/boot/gpu-test.sh` on a machine with a T4, on plain Linux and in a gVisor
-   sandbox: one to two hours, no person in it.
+1. Run `kernels/linux/boot/gpu-test.sh` in a gVisor sandbox with a GPU, and for
+   hours. Measure `cuda.py ... blocking` on the host too.
 2. Put the NVIDIA container toolkit into the disk as pinned packages
    (`vm/image/packages.list`), not configured.
 3. A unit in the disk: when the seed has the directory `driver`, put it in
