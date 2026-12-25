@@ -6,11 +6,17 @@
 //
 // "helddisk DEV S" (T-207): programs write 4 KiB to DEV with O_DIRECT for S
 // seconds, while the host holds the lock of the file of that disk
-// (hold-file.py). A clock runs on each guest CPU. A write can take as
+// (hold-file.py).
+//
+// "diskerror DEV" (T-207): the host refuses writes behind the middle of DEV for
+// a while (limit-file.py). A host thread makes the write, and its error must
+// come to the program that wrote: below the limit each write is done, a write
+// over the limit and one behind it fail, and afterwards all is written again. A clock runs on each guest CPU. A write can take as
 // long as the host wants, but no clock may stand still with it: the CPU that
 // wrote waited in the host itself, and took no interrupt. Then all others
 // waited for it.
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
@@ -26,9 +32,10 @@
 
 int stands_check(const char *line);
 
-#define WRITERS 4
+#define WRITERS 80	// more than the 64 tags of a queue
 static struct shared {
 	long writes[WRITERS], longest[WRITERS], failed;
+	long reads, read_longest;
 	long gap[64];
 	int stop;
 } *sh;
@@ -54,13 +61,35 @@ static void writer(const char *dev, int nr)
 	while (!__atomic_load_n(&sh->stop, __ATOMIC_RELAXED)) {
 		long t = now_us();
 
-		if (pwrite(fd, b, 4096, (nr * 1000L + sh->writes[nr] % 1000) * 4096) != 4096)
+		if (pwrite(fd, b, 4096, (nr * 500L + sh->writes[nr] % 500) * 4096) != 4096)
 			sh->failed = 1;
 		t = now_us() - t;
 		if (t > sh->longest[nr])
 			sh->longest[nr] = t;
 		sh->writes[nr]++;
 		usleep(200);
+	}
+	_exit(0);
+}
+
+// A read needs no lock of the file: it does not wait behind the writes
+static void reader(const char *dev)
+{
+	char *b = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	int fd = open(dev, O_RDONLY | O_DIRECT);
+
+	if (fd < 0 || b == MAP_FAILED)
+		_exit(1);
+	while (!__atomic_load_n(&sh->stop, __ATOMIC_RELAXED)) {
+		long t = now_us();
+
+		if (pread(fd, b, 4096, (200L << 20) + sh->reads % 1000 * 4096) != 4096)
+			sh->failed = 1;
+		t = now_us() - t;
+		if (t > sh->read_longest)
+			sh->read_longest = t;
+		sh->reads++;
+		usleep(1000);
 	}
 	_exit(0);
 }
@@ -91,7 +120,7 @@ static int helddisk(const char *dev, int seconds)
 	int cpus = (int)sysconf(_SC_NPROCESSORS_ONLN), i, worst = 0;
 	long longest = 0, writes = 0, end;
 	pthread_t t[64];
-	pid_t p[WRITERS];
+	pid_t p[WRITERS + 1];
 
 	mkdir("/dev", 0755);
 	mount("dev", "/dev", "devtmpfs", 0, NULL);	// no harm when it is there
@@ -102,8 +131,10 @@ static int helddisk(const char *dev, int seconds)
 	sh = mmap(NULL, sizeof(*sh), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	if (sh == MAP_FAILED || cpus < 1 || cpus > 64)
 		return 1;
-	for (i = 0; i < WRITERS; i++) {
+	for (i = 0; i <= WRITERS; i++) {
 		p[i] = fork();
+		if (p[i] == 0 && i == WRITERS)
+			reader(dev);
 		if (p[i] == 0)
 			writer(dev, i);
 		if (p[i] < 0)
@@ -130,9 +161,63 @@ static int helddisk(const char *dev, int seconds)
 		if (sh->longest[i] > longest)
 			longest = sh->longest[i];
 	}
-	printf("podos-boot: helddisk: %ld writes, the longest %ld ms; the clock of CPU %d stood still for %ld ms at most\n", writes,
-	       longest / 1000, worst, sh->gap[worst] / 1000);
-	return sh->failed || sh->gap[worst] > 700000;
+	waitpid(p[WRITERS], NULL, 0);
+	printf("podos-boot: helddisk: %ld writes, the longest %ld ms; %ld reads, the longest %ld ms; the clock of CPU %d stood still for %ld ms at most\n",
+	       writes, longest / 1000, sh->reads, sh->read_longest / 1000, worst, sh->gap[worst] / 1000);
+	return sh->failed || sh->gap[worst] > 700000 || sh->read_longest > 700000;
+}
+
+// 0: written and read back; EILSEQ: "written", and it is not there; else the
+// error that the program got
+static int put(int fd, char *b, char *back, size_t n, off_t at, int mark)
+{
+	memset(b, mark, n);
+	errno = 0;
+	if (pwrite(fd, b, n, at) != (ssize_t)n)
+		return errno ? errno : EIO;
+	return pread(fd, back, n, at) == (ssize_t)n && !memcmp(b, back, n) ? 0 : EILSEQ;
+}
+
+static int refused(int err)
+{
+	return err && err != EILSEQ;
+}
+
+static int diskerror(const char *dev)
+{
+	long big = 64 << 10, size, mid;
+	char *b = mmap(NULL, 2 * big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *back = b + big;
+	int fd, i, below = 0, over = 0, behind = 0;
+
+	mkdir("/dev", 0755);
+	mount("dev", "/dev", "devtmpfs", 0, NULL);
+	fd = open(dev, O_RDWR | O_DIRECT);
+	size = lseek(fd, 0, SEEK_END);
+	if (fd < 0 || b == MAP_FAILED || size < (4 << 20))
+		return 1;
+	mid = size / 2;
+	if (put(fd, b, back, big, mid - big / 2, 1) || put(fd, b, back, 4096, size - 4096, 1))
+		return 1;
+	printf("podos-boot: diskerror: begins\n");
+	fflush(stdout);
+	for (i = 0; i < 600 && !put(fd, b, back, 4096, size - 4096, 2 + i % 9); i++)
+		usleep(50000);	// until the host has its limit
+	if (i == 600) {
+		printf("podos-boot: diskerror: the host set no limit\n");
+		return 1;
+	}
+	for (i = 0; i < 100; i++) {
+		below += !put(fd, b, back, i % 2 ? big : 4096, i * big % (mid - big), 3 + i);
+		over += refused(put(fd, b, back, big, mid - big / 2, 3 + i));
+		behind += refused(put(fd, b, back, i % 2 ? big : 4096, mid + i * big % (mid - big), 3 + i));
+	}
+	printf("podos-boot: diskerror: of 100 each: %d below the limit written, %d over it and %d behind it refused\n", below, over, behind);
+	fflush(stdout);
+	for (i = 0; i < 600 && put(fd, b, back, 4096, size - 4096, 5); i++)
+		usleep(50000);	// until the limit is gone
+	i = put(fd, b, back, big, mid - big / 2, 6);
+	printf("podos-boot: diskerror: without the limit: %s\n", i ? strerror(i) : "written");
+	return below != 100 || over != 100 || behind != 100 || i;
 }
 
 // -1: not a line of this file
@@ -143,5 +228,7 @@ int stands_check(const char *line)
 
 	if (!strncmp(line, "standstill", 10))	// never comes back
 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
+	if (sscanf(line, "diskerror %31s", dev) == 1)
+		return diskerror(dev);
 	return sscanf(line, "helddisk %31s %d", dev, &s) == 2 ? helddisk(dev, s) : -1;
 }

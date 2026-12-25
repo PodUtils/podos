@@ -1334,7 +1334,8 @@ fault of this kernel that lost memory or ended the machine:
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
 | `standstill` | a guest CPU that spins for ever with interrupts off: the kernel names the function, and the machine ends with exit code 13 (patch `inproc/0126`) |
-| `helddisk` | the host holds the file of the disk while four programs write to it: they wait, and the clock of each guest CPU goes on (patch `inproc/0132`) |
+| `helddisk` | the host holds the file of the disk while four programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
+| `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
 | `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
@@ -1371,6 +1372,10 @@ without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
 | `pg_test_fsync`, `fdatasync` of 8 KiB | 176,888/s | 111,942/s | 0.63 |
 | 4 KiB and `fdatasync()`, 1 process | 32,814/s | 22,015/s | 0.67 |
 | the same, 4 processes | 101,844/s | 55,332/s | 0.54 |
+
+These numbers are without `inproc/0141` (a queue of its own for reads). In three more
+rounds in turns that patch gave SQLite 1.31 (1 process) and 1.13 (4 processes),
+`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave.
 
 The write into the page cache of the host takes 3 to 4 us, and to hand it over
 takes as long again. An idle machine took 2.9 % of one CPU without it, and 3.4 %

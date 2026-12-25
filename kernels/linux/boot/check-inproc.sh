@@ -233,10 +233,31 @@ k=$!
 wait "$k" || fail "helddisk: the program that holds the file did not see the start"
 said="$(grep -a -m1 'helddisk: .* writes' "$log" | sed 's/.*helddisk: //')"
 [ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "helddisk: exit $rc: ${said:-no answer}"
-long="$(sed -n 's/.*the longest \([0-9]*\) ms.*/\1/p' <<<"$said")"
+long="$(sed -n 's/.* writes, the longest \([0-9]*\) ms.*/\1/p' <<<"$said")"
 if [ "${long:-0}" -lt 1000 ]; then said="$said (this host held no write for a second: it shows nothing)"; fi
 echo "boot check $target: helddisk: $said"
 rm -f "$dir/held.img"
+# diskerror (T-207): the host refuses writes behind the middle of the disk. The
+# threads that write are not the CPU that asked: each error must find its request.
+truncate -s 64M "$dir/error.img" && cp "$here/limit-file.py" "$dir/" && chmod 644 "$dir/limit-file.py"
+[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/error.img"
+echo "diskerror /dev/ubda" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/diskerror.cpio.gz"
+log="$dir/diskerror.log" rc=0
+: >"$log"
+"${as[@]}" python3 -I "$dir/limit-file.py" "$log" "$dir/linux" $((32 << 20)) &
+k=$!
+# The host also sends SIGXFSZ for its limit, which a bad disk does not: ignored.
+(
+	trap '' XFSZ
+	exec "${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 120 "$dir/linux" mem=512M ncpus=2 "ubd0=$dir/error.img" \
+		initrd="$dir/diskerror.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=diskerror panic=-1 </dev/null >"$log" 2>&1
+) || rc=$?
+wait "$k" || fail "diskerror: the host could not set its limit"
+said="$(grep -a -m1 'diskerror: of 100' "$log" | sed 's/.*diskerror: //')"
+[ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "diskerror: exit $rc: ${said:-no answer}"
+echo "boot check $target: diskerror: $said"
+rm -f "$dir/error.img"
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2

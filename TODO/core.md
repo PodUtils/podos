@@ -10430,20 +10430,18 @@ of guest CPUs, 288,000 times in all.
    thread does it. `kernels/README.md` has the cost.
 2. `0140`: the console, when it is a file, and `write()` and `fsync()` on hostfs go to host
    threads, for each UML target.
-3. Left: open, close, truncate and changes of names on hostfs still run on the guest CPU.
-4. Left: the disk threads hold the guest back before the host does (the rule of
+3. `inproc/0141`: reads have a queue and tags of their own. With 80 writers and the file
+   held, the longest read took 2,351 ms before and 151 ms after.
+4. Left: open, close, truncate and changes of names on hostfs still run on the guest CPU.
+5. Left: the disk threads hold the guest back before the host does (the rule of
    `0122`).
-5. Left, not for the next release: the old speed with no wait. The guest CPU writes
-   itself, and when that takes too long, another host thread takes over the guest
-   CPU, as for a CPU in idle (`um_checkpointed()`). A thread in state D cannot make a
-   new thread for its process (`um_spawn_thread()` runs in a signal handler), so a process
-   needs a second thread before its CPU writes, and `um_claim()` must ask one that
-   does not wait.
+6. The old speed with no wait: T-221.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # helddisk: the clock of each CPU goes on while a write waits
+                                         # diskerror: a refused write fails in the program that made it
 ```
 
 2026-12-24, 7.4, the host holds one file for about 100 s, the old kernel and the new one
@@ -10767,3 +10765,51 @@ is in kwinput, in the X server or in GTK is not known. Not run by podos.
 ```sh
 # 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
 ```
+
+# T-221: uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts
+
+**Source:** T-207, 2026-12-25
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+Since `inproc/0132` each write to the disk goes to a host thread, because a guest CPU
+that waits in the host hears no interrupt. Small commits pay for that: SQLite makes 0.70
+to 0.75 of the commits that it made before, `pg_test_fsync` 0.63 (`kernels/README.md`).
+
+## Premise
+
+A guest CPU is no host thread: it moves between them. For a CPU in idle
+`um_checkpointed()` already stores where it goes on, and `um_rescue()` lets its home
+thread go on there when the host has ended the first one.
+
+## Approach
+
+1. Before the write the CPU stores its context and says "in the host since T". The
+   write runs with no lock held and with interrupts as they are.
+2. Who wants the CPU (a kick, the timer thread) and finds it there for more than 1 ms takes it over:
+   the home thread goes on after the call with "the request is on its way".
+3. The first thread comes back from the write, sees that it has lost the CPU, ends the
+   request as a disk thread does, and parks. One atomic exchange decides who was first.
+4. The thread that hangs is one of the process of a program. A new thread for that
+   process is made in a signal handler of its first thread (`um_spawn_thread()`), and
+   a thread in state D runs none. So a process gets its second thread before its CPU
+   writes for the first time, and `um_claim()` asks a thread that does not wait.
+5. A process with a thread in the host must not go into the pool or end
+   (`um_hp_recycle()` waits for each thread to park).
+6. Open: a process with two threads is not used again for the next program
+   (`um_hp_reusable()`), so an exec after it costs more. Measure `fork_exec`.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # helddisk stays green
+```
+
+`pgbench`, SQLite and `pg_test_fsync` in turns against a kernel without `inproc/0132`: not
+more than 5 % slower. And the windows of T-207 held open again, with one more between the
+write and the exchange.
