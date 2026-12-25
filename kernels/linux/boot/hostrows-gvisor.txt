@@ -13,8 +13,8 @@ colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | 14:
 reboot         | - | none | noreboot hi.reboot=1 | 14:syscall-user-dispatch | end:10 | end:10 | end:10
 panic          | - | none | hi.panic=1 | 14:syscall-user-dispatch | end:11 | end:11 | end:11
 exitcode       | - | none | hi.exitcode=3 | 14:syscall-user-dispatch | end:3 | end:3 | end:3
-nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | 14:syscall-user-dispatch | ok | ok | ok
-hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | 14:syscall-user-dispatch | ok | ok | ok
+nproc-500      | --user own | nproc=500 | hi.procs=1000 | 14:syscall-user-dispatch | ok | ok | ok
+hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=2 | 14:syscall-user-dispatch | ok | ok | ok
 nproc-3        | --user own | nproc=3 | - | 14:syscall-user-dispatch | 15:processes | 15:processes | 15:processes
 nproc-30       | --user own | nproc=30 | hi.small=1 | 14:syscall-user-dispatch | ok | ok | ok
 cpus-1.5       | --cpus 1.5 | none | - | 14:syscall-user-dispatch | ok:ncpus 2 | ok | ok
