@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**209 entries: 49 open, 24 partial, 0 blocked, 136 done.**
+**212 entries: 49 open, 26 partial, 0 blocked, 137 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 10 | 0 | 59 | 70 |
-| P2 | 15 | 10 | 0 | 58 | 83 |
-| P3 | 33 | 4 | 0 | 17 | 54 |
-| All | 49 | 24 | 0 | 136 | 209 |
+| P1 | 1 | 11 | 0 | 59 | 71 |
+| P2 | 14 | 11 | 0 | 59 | 84 |
+| P3 | 34 | 4 | 0 | 17 | 55 |
+| All | 49 | 26 | 0 | 137 | 212 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ There is no `XL`: split larger work into two entries.
 | [T-156](core.md) | P2 | S | M1 | feature | done | The usual UML kernels lack options that a distribution uses |
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
 | [T-158](core.md) | P2 | S | M1 | defect | partial | uml-inproc does not check that the host has FSGSBASE and XSAVE |
-| [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
+| [T-159](core.md) | P2 | S | M3 | feature | done | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-162](core.md) | P3 | M | M2 | defect | open | uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory |
@@ -241,7 +241,7 @@ There is no `XL`: split larger work into two entries.
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
 | [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | done | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
-| [T-232](core.md) | P2 | M | M2 | feature | open | No image of podos has a browser, or Docker for a box of its own |
+| [T-232](core.md) | P2 | M | M2 | feature | partial | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
 | [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
 | [T-235](core.md) | P1 | M | M1 | defect | partial | UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s |
@@ -249,3 +249,6 @@ There is no `XL`: split larger work into two entries.
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
+| [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
+| [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
+| [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |

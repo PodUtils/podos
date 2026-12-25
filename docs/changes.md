@@ -30,6 +30,9 @@ Changes since `podos-20261225-013ed82`.
 * The network of a guest connects again by itself when the program at the other end of its
   socket (passt) ends and starts again: about a second after it is back (T-233). TCP
   connections through it are lost. The first start of the interface still needs a peer.
+* **`agent-box-browser` and `agent-box-dind`**: `agent-box` with Chromium, and with Docker for the box
+  itself (compose, buildx, and Docker without root in a container). On ghcr.io they have the tags
+  `browser-debian13` and `dind-debian13` of `agent-box` (`images/README.md`, T-232).
 * podos builds go on when a mirror drops a package or a file: each pinned download has a second
   source, or a copy at podos (T-093). A consumer changes nothing.
 

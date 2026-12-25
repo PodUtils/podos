@@ -8,6 +8,7 @@
 #   images/hooks/customize.sh agent ROOT
 #   images/hooks/customize.sh host ROOT PODSSH_BINARY
 #   images/hooks/customize.sh dev ROOT DEV_INPUTS TRIPLE RUST_VERSION TARGETS
+#   images/hooks/customize.sh browser|dind ROOT
 #   images/hooks/customize.sh web ROOT
 #
 # Each step is deterministic: no time stamps, no random data, no keys.
@@ -18,7 +19,7 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 step="${1:-}"
 root="${2:-}"
-[ -n "$step" ] && [ -d "$root" ] || { echo "usage: $0 base|build|agent|host|dev|web ROOT ..." >&2; exit 64; }
+[ -n "$step" ] && [ -d "$root" ] || { echo "usage: $0 base|build|agent|host|dev|browser|dind|web ROOT ..." >&2; exit 64; }
 # One spelling of the root (no trailing slash, no symlink): the Rust
 # installer writes it into its manifests, and the build step removes it.
 root=$(cd "$root" && pwd -P)
@@ -155,6 +156,25 @@ dev)
 	tar -xzf "$in/node.tar.gz" -C "$root/usr/local" --no-same-owner --no-overwrite-dir
 	echo agent-box-dev >"$root/etc/podos-image"
 	;;
+browser)
+	rm -f "$root/var/log/fontconfig.log"
+	echo agent-box-browser >"$root/etc/podos-image"
+	;;
+dind)
+	copy_files dind
+	# newuidmap and newgidmap of Debian are setuid. In a container without
+	# CAP_SYS_ADMIN the kernel then refuses the map, because root does not own
+	# the new namespace. With a file capability the program keeps the uid of the
+	# user, and needs less. The value is cap_setuid+ep and cap_setgid+ep.
+	python3 -I - "$root" <<'P'
+import os, struct, sys
+for name, bit in (("newuidmap", 7), ("newgidmap", 6)):
+    path = f"{sys.argv[1]}/usr/bin/{name}"
+    os.chmod(path, 0o755)
+    os.setxattr(path, "security.capability", struct.pack("<5I", 0x02000001, 1 << bit, 0, 0, 0))
+P
+	echo agent-box-dind >"$root/etc/podos-image"
+	;;
 web) "$here/hooks/web.sh" "$root" ;;
-*) echo "usage: $0 base|build|agent|host|dev|web ROOT ..." >&2; exit 64 ;;
+*) echo "usage: $0 base|build|agent|host|dev|browser|dind|web ROOT ..." >&2; exit 64 ;;
 esac

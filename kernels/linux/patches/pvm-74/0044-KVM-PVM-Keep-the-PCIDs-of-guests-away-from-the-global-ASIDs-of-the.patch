@@ -1,0 +1,84 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Keep the PCIDs of guests away from the global ASIDs of the host
+
+Since Linux 6.15 a process with threads on many CPUs gets a global ASID on an
+AMD CPU with INVLPGB: a PCID from 7 to 2046, with no flush when a CPU loads it.
+kvm_pvm gives its guests the PCIDs from 8 to 2047 and also loads them with no
+flush. A vCPU and a process of the host can so have the same PCID on one CPU.
+The guest, which is in user mode, then uses the TLB entries of that process,
+and the process uses those of the guest: each reads and writes the memory of
+the other.
+
+Give the host the PCIDs below 512 and the guests those from 512. The host keeps
+503 global ASIDs; a process that gets none is flushed with IPIs, as before 6.15.
+A CPU has 192 ASIDs for vCPUs and not 255, so it flushes all of them a
+little more often.
+
+Read in the source, not seen: no machine of podos has INVLPGB, and KVM does not
+show it to a guest. BUILD_BUG_ON() keeps the two ranges apart.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/include/asm/tlbflush.h b/arch/x86/include/asm/tlbflush.h
+--- a/arch/x86/include/asm/tlbflush.h
++++ b/arch/x86/include/asm/tlbflush.h
+@@ -59,6 +59,13 @@ static inline void cr4_clear_bits(unsigned long mask)
+ 	local_irq_restore(flags);
+ }
+ 
++/*
++ * kvm_pvm tags the TLB entries of its guests with the PCIDs from here to 2047,
++ * and with the same PCIDs + 2048. The host must not use them for a process: a
++ * guest and that process would then share TLB entries.
++ */
++#define PVM_GUEST_PCID_BASE	512
++
+ #ifndef MODULE
+ /*
+  * 6 because 6 should be plenty and struct tlb_state will fit in two cache
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -3381,11 +3381,10 @@ static void pvm_exit(void)
+ }
+ module_exit(pvm_exit);
+ 
+-#define TLB_NR_DYN_ASIDS	6
+-
+ static int __init hardware_cap_check(void)
+ {
+-	BUILD_BUG_ON(NUM_PVM_GUEST_PCID_INDEX <= TLB_NR_DYN_ASIDS);
++	BUILD_BUG_ON(PVM_ASID_MIN * NUM_PVM_GUEST_PCID_INDEX != PVM_GUEST_PCID_BASE);
++	BUILD_BUG_ON(PVM_ASID_MIN >= PVM_ASID_MAX);
+ #ifdef CONFIG_PAGE_TABLE_ISOLATION
+ 	BUILD_BUG_ON(PVM_GUEST_PTI_PCID_BIT != X86_CR3_PTI_PCID_USER_BIT);
+ #endif
+diff --git a/arch/x86/kvm/pvm/pvm.h b/arch/x86/kvm/pvm/pvm.h
+--- a/arch/x86/kvm/pvm/pvm.h
++++ b/arch/x86/kvm/pvm/pvm.h
+@@ -83,7 +83,7 @@ int host_mmu_init(void);
+ #define PVM_GUEST_PCID_INDEX_MASK	(NUM_PVM_GUEST_PCID_INDEX - 1)
+ #define PVM_GUEST_PCID_MASK		(PVM_GUEST_PCID_INDEX_MASK | PVM_GUEST_PTI_PCID_MASK)
+ 
+-#define PVM_ASID_MIN			1
++#define PVM_ASID_MIN			(PVM_GUEST_PCID_BASE / NUM_PVM_GUEST_PCID_INDEX)
+ #define PVM_ASID_MAX			(((1U << PVM_GUEST_PTI_PCID_BIT) - 1) / NUM_PVM_GUEST_PCID_INDEX)
+ #define PVM_ASID_GEN_RESERVED		0
+ #define PVM_ASID_GEN_INIT		1
+diff --git a/arch/x86/mm/tlb.c b/arch/x86/mm/tlb.c
+--- a/arch/x86/mm/tlb.c
++++ b/arch/x86/mm/tlb.c
+@@ -108,7 +108,12 @@
+  * for them being zero-based.  Another -1 is because PCID 0 is reserved for
+  * use by non-PCID-aware users.
+  */
+-#define MAX_ASID_AVAILABLE ((1 << CR3_AVAIL_PCID_BITS) - 2)
++#if IS_ENABLED(CONFIG_KVM_PVM)
++/* The PCIDs from PVM_GUEST_PCID_BASE belong to the guests of kvm_pvm. */
++# define MAX_ASID_AVAILABLE (PVM_GUEST_PCID_BASE - 2)
++#else
++# define MAX_ASID_AVAILABLE ((1 << CR3_AVAIL_PCID_BITS) - 2)
++#endif
+ 
+ /*
+  * Given @asid, compute kPCID

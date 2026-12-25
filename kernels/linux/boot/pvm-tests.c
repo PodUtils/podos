@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -45,6 +46,20 @@ pid_t hog(int cpu)
 			;
 	}
 	return pid;
+}
+
+static void nothing(int sig)
+{
+	(void)sig;
+}
+
+void alarm_on(int hz)
+{
+	struct itimerval t = {{0, hz ? 1000000 / hz : 0}, {0, hz ? 1000000 / hz : 0}};
+	struct sigaction sa = {.sa_handler = nothing};
+
+	sigaction(SIGALRM, &sa, NULL);
+	setitimer(ITIMER_REAL, &t, NULL);
 }
 
 // The number of CPUs on which a program of the host gets a signal for CPUID.

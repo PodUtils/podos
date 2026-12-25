@@ -1,0 +1,28 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Not in a kernel with memory hotplug
+
+host_mmu_init() copies the top page table of the kernel once, when the module
+loads, and each guest runs on that copy. Memory that the host gets later can need
+a new top entry (each covers 512 GiB with 4 levels). The switcher then faults on
+the PVCS page in that memory while it has the page table of the guest, and the
+host stops.
+
+The kernels of podos have no memory hotplug, so none is affected. Say it in
+Kconfig, so that no later configuration brings the fault in.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/Kconfig b/arch/x86/kvm/Kconfig
+--- a/arch/x86/kvm/Kconfig
++++ b/arch/x86/kvm/Kconfig
+@@ -180,6 +180,10 @@ config KVM_AMD_SEV
+ config KVM_PVM
+ 	tristate "Pagetable-based PV Virtual Machine"
+ 	depends on KVM && X86_64
++	# kvm_pvm copies the top page table of the kernel when it loads. Memory that
++	# comes later can need a new entry there, and the switcher writes the PVCS
++	# through that mapping.
++	depends on !MEMORY_HOTPLUG
+ 	select X86_FRED
+ 	help
+ 	  Provides Pagetable-based PV Virtual Machine for KVM.

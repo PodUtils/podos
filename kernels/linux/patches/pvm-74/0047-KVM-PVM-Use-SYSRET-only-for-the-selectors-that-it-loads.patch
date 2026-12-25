@@ -1,0 +1,52 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Use SYSRET only for the selectors that it loads
+
+The path from the hypervisor to the guest used SYSRET when RCX and R11 fit RIP
+and RFLAGS, and did not look at CS and SS of the frame. SYSRET always gives the
+64-bit code segment. A 32-bit program of the guest that the guest kernel starts
+with such registers ran as 64-bit code. The direct switch tests the selectors
+in the PVCS already.
+
+Compare both selectors, and take IRET for all others. load_regs() writes the
+whole slots, so a comparison of 32 bits needs no prefix.
+
+Test: "abi sysret" of kernels/linux/boot/pvm-abi.c.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/entry/entry_64_switcher.S b/arch/x86/entry/entry_64_switcher.S
+--- a/arch/x86/entry/entry_64_switcher.S
++++ b/arch/x86/entry/entry_64_switcher.S
+@@ -257,6 +257,15 @@ SYM_INNER_LABEL(entry_SYSRETQ_switcher_unsafe_stack, SYM_L_GLOBAL)
+ 	cmpq	%r11, EFLAGS-RIP(%rsp)
+ 	jne	native_irq_return_iret
+ 
++	/*
++	 * SYSRETQ always loads __USER_CS and __USER_DS. The hypervisor can ask
++	 * for other selectors, e.g. __USER32_CS: only IRET loads those.
++	 */
++	cmpl	$__USER_CS, CS-RIP(%rsp)
++	jne	native_irq_return_iret
++	cmpl	$__USER_DS, SS-RIP(%rsp)
++	jne	native_irq_return_iret
++
+ 	cmpq	%rcx, RIP-RIP(%rsp)
+ 	jne	native_irq_return_iret
+ 	/*
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -2633,10 +2633,11 @@ static __always_inline void load_regs(struct kvm_vcpu *vcpu, struct pt_regs *gue
+ {
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 
+-	guest->ss = pvm->hw_ss;
++	/* The whole slot: the switcher compares more than 16 bits. */
++	guest->ssx = pvm->hw_ss;
+ 	guest->sp = vcpu->arch.regs[VCPU_REGS_RSP];
+ 	guest->flags = (pvm->rflags & SWITCH_ENTER_EFLAGS_ALLOWED) | SWITCH_ENTER_EFLAGS_FIXED;
+-	guest->cs = pvm->hw_cs;
++	guest->csx = pvm->hw_cs;
+ 	guest->ip = vcpu->arch.rip;
+ 	guest->orig_ax = -1;
+ 	guest->di = vcpu->arch.regs[VCPU_REGS_RDI];

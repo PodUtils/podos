@@ -8612,10 +8612,11 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 
 ## Approach
 
-1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
-2. Give the nested check a test for each item that fails without the fix.
-3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
-   clear line.
+1. Done: take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
+2. Done: give the nested check a test for each item that fails without the fix. Two
+   need `boot/pvm-inject.diff`, which plays a CPU that no runner is: `TSC_AUX` (`0049`) and
+   `0050`. Three have none: the L1D flush, `0044` and `0053` (`PVM-SECURITY.md`).
+3. Done: the cause of the hang on the Xeon 8370C (below).
 4. Remove `HOLD` from `pvm-host.env` after a second review.
 
 ## Prove
@@ -8636,20 +8637,28 @@ has a patch, in the build after `549de14`:
 * `0043`: vmalloc area size after KASLR; `vmalloc_check()` in `boot/feat.c`
   tests it.
 
-`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for
-these open review items (`kernels/linux/PVM-SECURITY.md`):
+`main` has `0003` to `0043` since `44dae7a`.
 
-* PVCS lifetime while a memory slot changes.
-* Paging-mode and CR3 validation in `handle_hc_load_pagetables()`.
-* `SYSRET` selector frame checks on the full entry path.
-* `STAR` and the DS selector.
-* `TSC_AUX` and CPUID-faulting MSR write status.
-* L1D flush before guest entry.
-* Host `WARNING` when a guest does not enter PVM mode.
+2026-12-25. Patches `0044` to `0053` close the open items and what a review of the
+whole module found. `kernels/linux/PVM-SECURITY.md` has a table with the patch, the
+test and the red result of each, the CPU models, and the list of what a hostile guest
+can try. The nested check has the tests `abi` and `stress`. They fail before the patches
+and pass after them on 16 runners with 6 CPU models.
 
-2026-12-25, from T-190: `pvm-host` takes `UPROBE_EVENTS` and `FTRACE_SYSCALLS` from
-`bpf-ext.config`, and no build of it with these options is on record. The build and the nested
-check of this entry must prove them.
+The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and `0037`
+repair. The Xeon 6973P-C hung in the same way and passes now.
+
+The second review found no error in `0044` to `0053`. It could not finish the rest, so
+`HOLD` stays. Left, in this order:
+
+1. **Needs: a person** who knows the entry code of x86. They read
+   `entry_64_switcher.S`, the changes of PVM in `entry_64.S` and `calling.h`, and
+   `pvm_vcpu_run_noinstr()`. Another agent does not replace this.
+2. A full review of the races of the shadow page tables and of late TLB flushes, the
+   common emulator, the mitigations of a host that is itself a VM, the end of a VM,
+   and the limits of memory.
+3. The runs that no machine of podos can do (T-280).
+4. Then remove `HOLD` from `pvm-host.env`.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
@@ -9941,7 +9950,7 @@ with `-cpu max,-xsave`: each time one line that names the feature, the exit code
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9957,16 +9966,23 @@ Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
 
 ## Approach
 
-1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
-   Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
+1. Done: the job `pvm-nested` of `kernels.yml` boots `pvm-host` in QEMU, loads
+   `kvm_pvm`, and boots `pvm-guest` in it. `bootreq.py --boot` then adds the boot to
+   the manifest of `pvm-guest`. The job runs only when the run has both targets, so a
+   release has the value when `HOLD` of `pvm-host` is gone (T-116).
 2. Done: `UML_GVISOR: require` in the `linux` job of `kernels.yml`. There is no
    target `uml-gpu`: `uml` and `uml-smp` run in the sandbox (T-152).
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: "bootreq.py: boot pvm-guest 2"
 ```
+
+## Done
+
+2026-12-25. Run 51818199202: the manifest of `pvm-guest` has `ncpus_verified` `[2]` for
+the mode `pvm-guest`, and its `SHA256SUMS` holds.
 
 # T-160: The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS
 
@@ -12674,7 +12690,7 @@ vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR    # one part on 
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -12684,23 +12700,54 @@ answered neither.
 
 ## Premise
 
-`agent-box-dev` has the tools of a developer, and no browser. The disk of `vm/` has Docker,
-the OCI images do not. Not looked at yet: which of the two podinit still wants after
-`PodUtils/podvm#783`, how large each layer gets, and whether the sandbox of Chromium
-works in each rung.
+podinit#6 names the packages of `+dind`: `docker.io`, `docker-cli`, `docker-compose`,
+`docker-buildx`, `iptables`, `kmod`. All but compose and buildx are in `agent-box` already. It
+names no package of `+browser`.
+
+A box that is itself a container without root has only the ids below 65536, and parts
+of its `/sys` are covered. Debian gives a user the ids from 100000, and `runc` cannot
+mount `/sys` there. So Docker without root needs another range and `crun`.
 
 ## Approach
 
-1. Ask podinit in #3 which variants it takes, and when.
-2. Build each one as a layer on `agent-box`, as `agent-box-dev` is built: pinned packages, the
-   trust check, a smoke test (`chromium --headless` prints a page; `docker run` in the box).
-3. Add them to `images.yml` and to the set descriptors.
+1. `agent-box-browser` and `agent-box-dind`: one layer each on `agent-box`. `podos-docker` starts
+   Docker in a box with no systemd, and says why when it cannot.
+2. A smoke test in the build (`images/boot/browsersmoke.sh`, `dindsmoke.sh`), in a booted guest
+   (`smoke-uml.sh`), and in a container with no `--privileged` (`dind-container.sh`).
+3. Both in `images.yml`, `release.yml`, the image manifests and the set descriptors.
+4. What an answer of podinit can change: the name of a tag, a package more in a list
+   (`images/layers/browser.list`, `dind.list`), or `xvfb` for a browser with a window.
 
 ## Prove
 
 ```sh
 gh workflow run images.yml -f images="agent-box-browser agent-box-dind"
 ```
+
+## Done
+
+2026-12-25, on x86_64 with Linux 6.18, in a container of a Docker without root. Sizes for amd64:
+
+| | OCI archive | erofs | ext4.zst | The layer |
+| --- | --- | --- | --- | --- |
+| `agent-box`, before and after | 608 MB | 908 MB | 511 MB | |
+| `agent-box-browser` | 913 MB | 1339 MB | 769 MB | 304 MB |
+| `agent-box-dind` | 661 MB | 984 MB | 556 MB | 52 MB |
+
+The OCI archive of `agent-box` has the SHA-256 of the release `podos-20261225-013ed82`. Half
+of the browser layer is Chromium; `libgbm1` brings Mesa and LLVM.
+
+In a guest of `uml-smp`: Chromium with its sandbox prints a page whose script ran and makes a
+picture; Docker builds, runs and composes as root, without root with `runc`, and
+without root with a covered `/sys` with `crun`.
+
+Two builds of each root have the same SHA-256. Run 51827686706 (amd64 and arm64, green) also shows
+Docker as root in the build container, and Docker without root in a container with no
+`--privileged`, on both. Its OCI archive of `agent-box-browser-amd64` is the one of the other host,
+byte for byte. That container test failed first: the setuid `newuidmap` of Debian needs
+`CAP_SYS_ADMIN` there, so the image gives it the file capability `cap_setuid`.
+
+Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` and `kvm`.
 
 # T-230: UML: a write-back for hostfs, so that small writes on a share are fast again
 
@@ -12902,6 +12949,39 @@ panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through 
 of 1, 10 and 70 s; after UDP nothing stayed in flight. After a stop of 70 s some TCP connections
 still wait 80 s later, with and without the patch: the guest doubles the time between its tries,
 up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
+
+# T-290: docker load takes no OCI archive of podos
+
+**Source:** the work on T-232, 2026-12-25
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`docker load -i agent-box-amd64.oci.tar` ends with "invalid archive: does not contain a
+manifest.json" on a Docker 29.9.2 with its own image store. A person without `skopeo` or `podman`
+cannot use the archive of a release offline.
+
+## Premise
+
+`docker load` wants the file `manifest.json` of the older format. It can name the blobs of
+the OCI layout, so the archive grows by some hundred bytes. `images/boot/dind-container.sh`
+adds it to a copy. The digest of the image does not change; the SHA-256 of the
+archive does. `docker save` writes both forms into one archive.
+
+## Approach
+
+1. `images/tools/oci.py` writes `manifest.json` too, and `ocicheck.py` checks that both name the
+   same blobs.
+
+## Prove
+
+```sh
+docker load -i agent-box-amd64.oci.tar && podman load -i agent-box-amd64.oci.tar
+```
 
 # T-218: Downloads of a build that have one source and no pin of podos
 
@@ -13144,6 +13224,45 @@ still for 1.43 s with one CPU, with it 0.07 s. passt stopped for 12 s, one CPU, 
 guest sent no more in the last 2 s of the test in 5 of 9 boots of two older versions, with it it did in
 4 of 4. `uml` with one CPU, `vecnet`: 0.04 s and no packet
 dropped with the patch, 1.94 s and 1536 dropped without it.
+
+# T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
+
+**Source:** The review of the whole module for T-116, 2026-12-25
+**Category:** measurement
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Three facts of `pvm-host` are read in the source or measured on another CPU only:
+
+* `pvm-74/0044` keeps the PCIDs of guests away from the global ASIDs of the host.
+  Only an AMD CPU with `INVLPGB` (Zen 3 and later) on bare metal has global ASIDs.
+* Each run of the nested check has a hypervisor below `pvm-host`.
+* The 5-level hang was seen on a Xeon Platinum 8370C. The repair (`0025`, `0037`)
+  passed on a Xeon Platinum 8573C, on a Xeon 6973P-C, which hung too, and under TCG.
+
+## Premise
+
+No machine of the fleet of podos has KVM or bare metal. The runners of GitHub give
+one of at least seven CPU models by chance, and KVM shows no `INVLPGB` to a guest.
+
+## Approach
+
+1. Boot the `pvm-host` package on an AMD server with `invlpgb` in `/proc/cpuinfo`.
+   Run `boot/pvm-outer.c` there with all tests, beside a program of the host with
+   threads on each CPU that checks its own memory.
+2. Read the CPU model in the log of each run of `pvm-nested`. Record the first pass
+   on an 8370C here.
+
+## Prove
+
+```sh
+grep -c invlpgb /proc/cpuinfo   # on the host: not 0
+kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG   # pass
+```
 
 # T-330: UML: TCP connections of the guest hang for minutes after passt stood still under full load
 

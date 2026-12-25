@@ -1,0 +1,107 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Handle no old exit and give no warning when the guest does not run
+
+pvm_vcpu_run() returns with no entry when the vCPU is not in PVM mode or has no
+PVCS page. The vector of the last exit stayed, and the exit handlers used it
+again:
+
+* After an exit by an interrupt and a reset of the vCPU, each round of the
+  emulator called the handler of that interrupt, with no interrupt. After a
+  machine check it called kvm_machine_check().
+* After a hypercall with no PVCS page the hypercall ran again.
+
+A guest could also fill the log of the host. A PVCS address outside of its memory
+and one more KVM_RUN gave a WARN(), which stops a host with panic_on_warn. An
+interrupt for a vCPU in real mode gave a warning each time.
+
+Use a vector that says that there was no exit. End such a guest with no line in
+the log.
+
+Test: "abi rerun", "abi staleirq" and "abi realirq" of
+kernels/linux/boot/pvm-abi.c.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -1638,13 +1638,13 @@ static int do_pvm_event(struct kvm_vcpu *vcpu, int vector,
+ 	 * Unlike in VMX, the injected event is delivered by the guest before
+ 	 * VM entry, so it is not allowed to inject event in non-PVM mode.
+ 	 * Although, we have attempted to switch to PVM mode before event
+-	 * injection, the VMM may still inject event in non-PVM mode, so issue
+-	 * a warning for VMM in such cases. Also, try to swith to PVM mode if
+-	 * something is broken in the hypervisor.
++	 * injection, the VMM may still inject event in non-PVM mode. The event
++	 * then has no place to go to, so it ends the guest. A guest can make this
++	 * happen at will: no line in the log of the host.
+ 	 */
+-	if (unlikely(to_pvm(vcpu)->non_pvm_mode)) {
+-		pr_warn_ratelimited("Inject event in non-PVM mode");
+-		try_to_convert_to_pvm_mode(vcpu);
++	if (unlikely(to_pvm(vcpu)->non_pvm_mode) && !try_to_convert_to_pvm_mode(vcpu)) {
++		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
++		return 1;
+ 	}
+ 
+ 	return __do_pvm_event(vcpu, !is_smod(to_pvm(vcpu)), vector, has_error_code, error_code);
+@@ -2431,6 +2431,9 @@ static int pvm_handle_exit(struct kvm_vcpu *vcpu, fastpath_t exit_fastpath)
+ 	if (unlikely(pvm->non_pvm_mode))
+ 		return handle_non_pvm_mode(vcpu);
+ 
++	if (unlikely(exit_reason == PVM_NO_EXIT_VECTOR))
++		return 1;
++
+ 	if (exit_reason == PVM_SYSCALL_VECTOR)
+ 		return handle_exit_syscall(vcpu);
+ 	else if (exit_reason >= 0 && exit_reason < FIRST_EXTERNAL_VECTOR)
+@@ -2798,6 +2801,13 @@ static fastpath_t pvm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 	bool is_smod_before_run = is_smod(pvm);
+ 
++	/*
++	 * Each return before the guest runs must not leave the vector of the
++	 * last exit: the exit handlers would handle that exit again, e.g. call
++	 * the handler of an interrupt that did not come.
++	 */
++	pvm->exit_vector = PVM_NO_EXIT_VECTOR;
++
+ 	/*
+ 	 * Don't enter guest if guest state is invalid, let the exit handler
+ 	 * start emulation until we arrive back to a valid state.
+@@ -2808,9 +2818,10 @@ static fastpath_t pvm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+ 	/*
+ 	 * Per to PVM specification, if the GPC of PVCS is invalid, meaning
+ 	 * 'pvcs_gpc.khva' is NULL, then 'pvm->msr_vcpu_struct' must also be
+-	 * NULL.
++	 * NULL. A VMM that calls KVM_RUN again after the shutdown of such a guest
++	 * comes here.
+ 	 */
+-	if (WARN_ON_ONCE(!pvm->pvcs_gpc.khva && pvm->msr_vcpu_struct)) {
++	if (unlikely(!pvm->pvcs_gpc.khva && pvm->msr_vcpu_struct)) {
+ 		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
+ 		return EXIT_FASTPATH_NONE;
+ 	}
+diff --git a/arch/x86/kvm/pvm/pvm.h b/arch/x86/kvm/pvm/pvm.h
+--- a/arch/x86/kvm/pvm/pvm.h
++++ b/arch/x86/kvm/pvm/pvm.h
+@@ -25,6 +25,9 @@
+ #define PVM_SYSCALL_VECTOR		SWITCH_EXIT_REASONS_SYSCALL
+ #define PVM_FAILED_VMENTRY_VECTOR	SWITCH_EXIT_REASONS_FAILED_VMETNRY
+ 
++/* pvm_vcpu_run() did not enter the guest: no exit is there to handle. */
++#define PVM_NO_EXIT_VECTOR		1026
++
+ #define PVM_EXIT_REASONS_SHIFT		16
+ #define PVM_EXIT_REASONS_SYSCALL	(1UL << PVM_EXIT_REASONS_SHIFT)
+ #define PVM_EXIT_REASONS_HYPERCALL	(2UL << PVM_EXIT_REASONS_SHIFT)
+@@ -56,7 +59,8 @@
+ 	{ PVM_EXIT_REASONS_ERETU, "ERETU" },		\
+ 	{ PVM_EXIT_REASONS_INTERRUPT, "INTERRUPT" },	\
+ 	{ PVM_EXIT_REASONS_INT80, "INT80" },		\
+-	{ PVM_FAILED_VMENTRY_VECTOR, "FAILED_VMENTRY" }
++	{ PVM_FAILED_VMENTRY_VECTOR, "FAILED_VMENTRY" },	\
++	{ PVM_NO_EXIT_VECTOR, "NO_EXIT" }
+ 
+ #define PT_L4_SHIFT		39
+ #define PT_L4_SIZE		(1UL << PT_L4_SHIFT)

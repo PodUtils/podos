@@ -1,0 +1,9 @@
+# The browser layer (image agent-box-browser): Chromium for tests with a page
+# (PodUtils/podinit#6). chromium-sandbox is the setuid helper for a kernel
+# that gives a user no user namespace. The fonts give text, and colour emoji.
+chromium
+chromium-sandbox
+chromium-driver
+fonts-liberation
+fonts-dejavu-core
+fonts-noto-color-emoji

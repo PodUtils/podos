@@ -1,0 +1,22 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Refuse a MSR_STAR that gives a NULL supervisor SS
+
+The supervisor SS of a guest is its CS + 8, in 16 bits. CS 0xfff8 gives the NULL
+selector, which the comment there rules out; the code tested CS only.
+
+Test: "abi star" of kernels/linux/boot/pvm-abi.c.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -1085,7 +1085,7 @@ static int pvm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		 * must be the same as the host USER_CS/DS.
+ 		 */
+ 		if (!msr_info->host_initiated) {
+-			if (!kernel_cs_by_msr(data))
++			if (!kernel_cs_by_msr(data) || !kernel_ds_by_msr(data))
+ 				return 1;
+ 			if (user_cs_by_msr(data) != __USER_CS)
+ 				return 1;
