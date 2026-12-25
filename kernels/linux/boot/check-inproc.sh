@@ -271,8 +271,11 @@ done
 # boots of the old kernel).
 cp "$here/limit-procs.py" "$dir/" && chmod 644 "$dir/limit-procs.py"
 # "pair": who spins in the kernel for the owner of a mutex must not keep the thread that
-# this owner waits for.
-for how in "" blink pair; do
+# this owner waits for. Both threads have some 160 gaps of more than 50 ms in 8 s when
+# he does. A busy host makes up to 90 too, so one of three boots with 60 at most is enough.
+gaps=""
+for how in "" blink pair pair pair; do
+	[ "$how" != pair ] || [ "${gaps:-61}" -gt 60 ] || continue
 	word="" n=4
 	case "$how" in
 	blink) echo "turns 1 8 10 blink" >"$dir/root/checks" && word=blink ;;
@@ -296,7 +299,9 @@ for how in "" blink pair; do
 	grep -aq '^um: the host refuses one more' "$log" || fail "turns $how: the host refused nothing: does the guest run as root?"
 	if kernel_faults "$log" >&2; then fail "turns $how: a fault in the kernel log"; fi
 	echo "boot check $target: turns${how:+ ($how)}: $said"
+	[ "$how" != pair ] || gaps="$(sed -n 's/.* \([0-9]*\) gaps of .*/\1/p' <<<"$said")"
 done
+[ "${gaps:-61}" -le 60 ] || fail "turns (pair): $gaps gaps of more than 50 ms in the last of three boots: who waits for a mutex keeps the thread of its owner"
 # no process left (T-099): the host makes no more processes, and ends those that the guest
 # has. The next program then waits for a process that never comes, with interrupts off.
 # The kernel ends by itself, with 15 and a last line that names the limit.
