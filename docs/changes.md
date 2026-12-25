@@ -38,7 +38,7 @@ Changes since `podos-20261216-ad0aa94`.
 | `TMPDIR` had to be a tmpfs without `noexec` | the kernel looks for one, and else takes a memfd |
 | a separate kernel or a patch for gVisor and for a GPU | `uml-smp` runs in a gVisor sandbox. `hostdev=` gives the guest an NVIDIA GPU of the host (`vm/README.md`) |
 | `seccomp=on` for `uml` | `uml` has ptrace mode only (T-160). Use `uml-smp` with `seccomp=on` |
-| Linux 7.3.7 in file names and in `uname -r` | 7.4. LKL stays on 6.18 |
+| Linux 7.3.7 in file names and in `uname -r` | 7.4. LKL stays on 6.18. `uname -v` starts with `#1.MARK`, a digest of what podos puts into the build, and the version of a `.deb` ends with it: `7.4.0-podos-1.MARK` |
 | `qemu-11.1.3-*`, `firecracker-1.18.0-*`, `r64m-0.2.0-alpha.1-*` | `qemu-11.2.0-*`, `firecracker-1.19.0-*`, `r64m-0.2.0-beta.2-*` |
 | the schema `podos-artifact-1` | `podos-artifact-2`, with `kind`: `kernel`, `library`, `build`, `image`, `set`, `wasm_bundle` or `vm_image` |
 | `vcpus_max` and `uml.*` in a kernel manifest | `boot_requirements.modes[]` with `mode` (the first one is the default), `ncpus_max`, `log_line` and `trust_note` |

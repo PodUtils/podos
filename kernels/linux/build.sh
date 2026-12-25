@@ -45,9 +45,12 @@ kout="$work/build/$target"
 # An unpatched tree is shared by the targets that use it.
 if [ -n "${PATCHES:-}" ]; then ksrc="$work/src/$SRC_NAME-$target"; else ksrc="$work/src/$SRC_NAME"; fi
 
-# The mark in "uname -v" (#1-MARK): the first 8 digits of a SHA-256 over what
+# The mark in "uname -v" (#1.MARK): the first 8 digits of a SHA-256 over what
 # podos puts into the build. The same inputs give the same mark, on each host.
-# PODOS_MARK: another one, for a test build of a changed tree.
+# PODOS_MARK: another one, for a test build of a changed tree. A dot before it, and
+# the same text in the version of the Debian package: the rules of that package take
+# KBUILD_BUILD_VERSION from what follows the last "-" there. With another value the
+# package gets a kernel that is linked again, not the one that booted.
 mark="${PODOS_MARK:-$(cd "$here" && {
 	cat "targets/$target.env" ../toolchain.env
 	for f in ${FRAGMENTS:-}; do cat "fragments/$f"; done
@@ -133,7 +136,7 @@ make_k() {
 	make -C "$ksrc" O="$kout" ARCH="$KARCH" "${llvm[@]}" LOCALVERSION= \
 		RUSTC=podos-no-rustc BINDGEN=podos-no-bindgen \
 		KCFLAGS="$prefix_map" KAFLAGS="$prefix_map" HOSTCFLAGS="$prefix_map" \
-		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION="1-$mark" \
+		KBUILD_BUILD_USER=podos KBUILD_BUILD_HOST=podos KBUILD_BUILD_VERSION="1.$mark" \
 		KBUILD_BUILD_TIMESTAMP="$(LC_ALL=C date -u -d "@$SRC_EPOCH")" "$@"
 }
 
@@ -299,7 +302,7 @@ step_dist() {
 		hsr="$(ensure_host_sysroot "$tools" "$harch")"
 		EXTMOD_HOSTCC="$(host_cc "$tools" "$harch")" \
 			EXTMOD_HOSTPKG_CONFIG="env PKG_CONFIG_LIBDIR=$hsr/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$hsr pkg-config --static" \
-			make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1" \
+			make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1.$mark" \
 			KDEB_SOURCENAME="${DEB_SOURCENAME:-linux-podos}" KDEB_CHANGELOG_DIST=podos KDEB_COMPRESS=xz \
 			SOURCE_DATE_EPOCH="$SRC_EPOCH" \
 			DPKG_FLAGS=-d
@@ -316,7 +319,7 @@ step_dist() {
 	{
 		echo "target $target: $TARGET_DESC"
 		echo "release $(make_k -s kernelrelease)"
-		echo "mark $mark (uname -v: #1-$mark)"
+		echo "mark $mark (uname -v: #1.$mark)"
 		case "$SRC_KIND" in
 		tarball) echo "source $SRC_URL sha256 $SRC_SHA256" ;;
 		git) echo "source $SRC_URL commit $SRC_COMMIT" ;;
