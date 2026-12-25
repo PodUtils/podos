@@ -58,7 +58,11 @@ calls="" can=0
 if [ "${UBDSYNC_CALLS:-}" != off ] && [ "$can" = 0 ]; then
 	for disk in "$d/disk" "$d/cow,$d/disk"; do
 		new
+		# With no hold: a fast host takes 128 MiB in this time, and then a write
+		# waits for the disk, as it must.
+		extra+=(ubd.hold=0)
 		slow lat "$disk" fdatasync:delay=2000
+		unset "extra[-1]"
 		read -r f r w <<<"$(line flush | sed -E 's/[^0-9]+/ /g')"
 		[ "$f" -ge 1900 ] || fail "lat: the flush took $f ms: slowcall did not delay it"
 		{ [ "$r" -lt 1000 ] && [ "$w" -lt 1000 ]; } || fail "lat: beside a flush of $f ms a read took $r ms and a write $w ms"
