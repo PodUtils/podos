@@ -68,7 +68,8 @@ class Kept:
                 self.open()
             except OSError as e:
                 log(f"the copy of podos: {e}")
-            member = self.names.get(path.lstrip("/"))
+            # apt writes + and ~ as %2b and %7e; the tar has the real names.
+            member = self.names.get(urllib.parse.unquote(path).lstrip("/"))
             if member is None:
                 return False
             out.seek(0)

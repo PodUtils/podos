@@ -35,7 +35,8 @@ python3 -I "$t/server.py" "$t/asked" >"$t/port" & server=$!
 for _ in $(seq 50); do [ -s "$t/port" ] || sleep 0.1; done
 at="http://127.0.0.1:$(cat "$t/port")"
 mkdir -p "$t/tmp" "$t/kept/archive/d" && echo "kept archive/d/f" >"$t/kept/archive/d/f"
-tar -C "$t/kept" -cf "$t/kept.tar" ./archive/d/f
+echo "kept plus" >"$t/kept/archive/d/a+b~1.deb"
+tar -C "$t/kept" -cf "$t/kept.tar" ./archive/d
 kept_env() { printf 'PACKAGES_URL=file://%s\nPACKAGES_SHA256=%s\n' "$t/kept.tar" "${1:-$(sha256sum <"$t/kept.tar" | cut -c1-64)}" >"$t/kept.env"; }
 kept_env
 # ask HOSTS PATH [VARIABLE=VALUE...]: the code and the body that a build gets.
@@ -55,6 +56,7 @@ say "a bad host" "second archive/d/f 200second archive/d/f " "$(ask "$at/e503,$a
 say "is asked once, not for each file" 1 "$(grep -c e503 "$t/asked")"
 say "no host: the copy" "kept archive/d/f 200" "$(ask "$at/e503" $f)"
 say "a host that has lost the file: the copy" "kept archive/d/f 200" "$(ask "$at/empty" $f)"
+say "a name that apt escapes" "kept plus 200" "$(ask "$at/e503" /archive/d/a%2bb%7e1.deb)"
 say "the copy alone" "kept archive/d/f 200" "$(ask "$at/good" $f PODOS_KEPT_ONLY=1)"
 say "a file that no source has" "404" "$(ask "$at/good" /archive/d/none | grep -o '[0-9]*$')"
 say "no host and no copy" "503" "$(KEPT_ENV='' ask "$at/e503" $f | grep -o '[0-9]*$')"
@@ -74,6 +76,8 @@ say "a copy with another SHA-256 is not used" "503" "$(ask "$at/e503" $f | grep 
 say "a path outside the archives" "404" "$(ask "$at/good" /other/f | grep -o '[0-9]*$')"
 ask "$at/good" $f PODOS_MIRROR_RECORD="$t/record" >/dev/null
 say "the record" "good archive/d/f" "$(cat "$t/record$f")"
+ask "$at/good" /archive/d/c%2bd%7e1.deb PODOS_MIRROR_RECORD="$t/record" >/dev/null
+say "the record has the real name" "c+d~1.deb f " "$(cd "$t/record/archive/d" && printf '%s ' *)"
 # The names in an image do not depend on the mirror.
 r="$t/root" l="$t/root/var/lib/apt/lists"
 mkdir -p "$r/etc/apt" "$l"

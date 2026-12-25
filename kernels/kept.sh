@@ -35,13 +35,12 @@ pins="${KEPT_PINS:-$repo/scripts/pins.py}"
 
 if [ "$mode" = unused ]; then
 	git -C "$repo" fetch -q --tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/podos-pull/*'
-	mapfile -t refs < <(git -C "$repo" for-each-ref --format='%(refname)' refs/tags refs/remotes/origin refs/podos-pull | grep -v '/HEAD$')
+	# The tag of a packages release is at some commit of main, and nobody builds from it.
+	mapfile -t refs < <(git -C "$repo" for-each-ref --format='%(refname)' refs/tags refs/remotes/origin refs/podos-pull | grep -v -e '/HEAD$' -e '^refs/tags/packages-')
 	gh api --paginate "repos/PodUtils/podos/releases?per_page=100" --jq '.[] | select(.tag_name | startswith("packages-")) | .tag_name' |
 		while read -r tag; do
 			n=0 one=''
 			for r in "${refs[@]}"; do
-				# The tag of the release itself is no user of it.
-				[ "$r" != "refs/tags/$tag" ] || continue
 				if git -C "$repo" grep -qF "$tag/" "$r" -- kernels/kept.list 'kernels/kept/*.list' 'images/*kept.env' 'vm/*kept.env' 2>/dev/null; then n=$((n + 1)) one="$r"; fi
 			done
 			if [ "$n" = 0 ]; then echo "$tag: unused"; else echo "$tag: named by $n, for example ${one#refs/}"; fi
