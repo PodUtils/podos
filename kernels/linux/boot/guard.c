@@ -6,7 +6,8 @@
 //                           once), with this oom_score_adj, and then sleeps
 //   fork NAME MB RATE ADJ   a program with MB MiB forks, and the child writes to
 //                           all of it at RATE. The child is NAME+
-//   crowd NAME N MB RATE    N programs of "take", NAME0 and so on
+//   crowd NAME N MB RATE    N programs of "take", NAME0 and so on, in one session
+//   services NAME N MB      the same at once, each in a session of its own
 //   churn NAME N MB OWN S   a program with MB MiB keeps N children, each with 1 to
 //                           OWN MiB of its own; one ends and one comes, 20 a second
 //   read MB [again S]       read the disk: page cache of MB MiB; again and again for S s
@@ -18,8 +19,9 @@
 //   kill NAME               NAME is ended by somebody else than the guard
 //   shm NAME MB RATE        a program writes MB MiB to a file in a tmpfs, and says how much it got
 //   map NAME MB RATE        the same in shared memory (mmap)
+//   remove                  the file of "shm" is removed
 //   small NAME MB RATE      the same in files of 256 KiB
-//   buffers NAME            a database: 100 MiB of shared memory, then one more each second
+//   buffers NAME RATE       a database: 100 MiB of shared memory, then RATE MiB more in a second, until it has 512
 //   bomb S                  a fork bomb for S seconds: each child makes two more and takes 1 MiB
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
@@ -112,13 +114,15 @@ static int start(const char *name)
 }
 
 // The same as a program that has been started: what it has is its own
-static void again(const char *how, const char *name, long mb, double rate, const char *adj)
+static void again(const char *how, const char *name, long mb, double rate, const char *adj, int service)
 {
 	char w[3][32];
 	int me = nr;
 
 	if (!start(name))
 		return;
+	if (service)
+		setsid();	// a session of its own, as a service or a login has. A crowd is one session
 	put("/proc/self/oom_score_adj", adj);
 	snprintf(w[0], sizeof(w[0]), "%d", me);
 	snprintf(w[1], sizeof(w[1]), "%ld", mb);
@@ -342,17 +346,25 @@ static void run(char *line)
 	if (sscanf(line, "%15s", w) != 1 || *w == '#')
 		return;
 	if (!strcmp(w, "take") && sscanf(line, "%*s %15s %ld %lf %7s", a, &x, &y, adj) >= 3) {
-		again("take", a, x, y, adj);
+		again("take", a, x, y, adj, 1);
 	} else if (!strcmp(w, "fork") && sscanf(line, "%*s %15s %ld %lf %7s", a, &x, &y, adj) >= 3) {
-		again("fork", a, x, y, adj);
+		again("fork", a, x, y, adj, 1);
 	} else if (!strcmp(w, "go")) {
 		sh->kid[0] = 1;		// the forks begin
 	} else if (!strcmp(w, "crowd") && sscanf(line, "%*s %7s %ld %lf %lf", a, &x, &y, &z) == 4) {
 		for (long i = 0; i < x && nr < MOST; i++) {
 			snprintf(text, sizeof(text), "%.8s%ld", a, i);
 			text[15] = 0;
-			again("take", text, (long)y, z, "0");
+			again("take", text, (long)y, z, "0", 0);
 		}
+	} else if (!strcmp(w, "services") && sscanf(line, "%*s %7s %ld %lf", a, &x, &y) == 3) {
+		for (long i = 0; i < x && nr < MOST; i++) {
+			snprintf(text, sizeof(text), "%.8s%ld", a, i);
+			text[15] = 0;
+			again("take", text, (long)y, 0, "0", 1);
+		}
+	} else if (!strcmp(w, "remove")) {
+		remove_shared();
 	} else if (!strcmp(w, "churn") && sscanf(line, "%*s %15s %ld %lf %lf %lf", a, &x, &y, &z, &u) == 5) {
 		churn(a, (int)x, (long)y, (int)z, u);
 	} else if (!strcmp(w, "read") && sscanf(line, "%*s %ld again %lf", &x, &y) >= 1) {
@@ -392,11 +404,11 @@ static void run(char *line)
 			for (;;)
 				pause();
 		}
-	} else if (!strcmp(w, "buffers") && sscanf(line, "%*s %15s", a) == 1) {
+	} else if (!strcmp(w, "buffers") && sscanf(line, "%*s %15s %lf", a, &y) == 2) {
 		int me = nr;
 
 		if (start(a)) {
-			buffers(a, &sh->done[me]);
+			buffers(a, &sh->done[me], y);
 			for (;;)
 				pause();
 		}

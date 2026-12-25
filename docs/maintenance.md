@@ -178,6 +178,9 @@ Before a release request:
    package, so its pins go away often.
 3. Check that `git diff` of `.github/workflows` between the commit and
    `main` is empty (see below).
+4. Read `docs/changes.md`: it names each change that a consumer must follow, and the
+   release notes start with it. After the release, empty its lists and name the new
+   release in "Changes since".
 
 After the release run, check the published release:
 

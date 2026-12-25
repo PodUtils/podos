@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PG 4096UL
@@ -205,7 +206,8 @@ int stress_check(int secs, int n)
 		k++;
 	if (pthread_create(&t[k], NULL, t_signals, &t[0]) == 0)
 		k++;
-	for (int i = 0; i < secs * 10 && !stop; i++)
+	// By the clock: with one host thread for all, each sleep ends late.
+	for (time_t end = time(NULL) + secs; time(NULL) < end && !stop;)
 		usleep(100000);
 	stop = 1;
 	// The thread that sends signals to t[0] first: t[0] must live until then.

@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: x86: smp: the barriers between CPUs as on native x86
+
+arch/x86/um/asm/barrier.h defines mb(), rmb() and wmb() only. With SMP, asm-generic
+then makes each barrier between CPUs from them: an mfence in each smp_mb(),
+smp_load_acquire(), smp_store_release() and smp_mb__before_atomic(), an lfence in
+each smp_rmb(). uml-smp had 9048 mfence instructions, the kernel without SMP has 7.
+The scheduler, RCU, the page cache and each spin_unlock() paid for them, also with
+one CPU.
+
+The CPUs of the guest are threads of the host. x86 orders loads with loads and stores
+with stores, so a barrier of the compiler is enough for all but a store before a
+load. These are the definitions of arch/x86/include/asm/barrier.h: smp_mb() is a
+locked add to the stack, a full barrier. mb(), rmb() and wmb() do not change.
+
+Who counts on more than that? Read in uml-smp and uml-inproc, each use in arch/um and
+each place where the other side is no CPU of the guest:
+
+- A store, then a load of another word. Each has a full barrier of its own:
+  um_uaccess_begin() against um_tlb_flush_wait(); enter_quick() and
+  __um_tlb_stub_enter() against the marks of a flush; um_evict_mappings() against
+  hostdev_ioctl(); the two marks of ubd_dirty_mark(); um_timer_set() against
+  um_timer_thread(); um_switch_mm() against um_tlb_flush_now(); um_ended() against
+  um_claim(); um_memory_go() against the sleepers (all smp_mb()). The idle sleep and
+  the kick of uml-inproc (arch_cpu_idle(), um_kick_host()) and set_current_state()
+  use xchg(), cmpxchg() or __atomic_fetch_or().
+- The stub and its futex words, the kick, the hand-off (0017, 0022, 0067, 0074):
+  os-Linux/ and stub.c use __atomic with SEQ_CST and none of these macros. They do
+  not change.
+- Signals of the host on the same thread need the order of the compiler only. A
+  signal or a futex wake for another thread is a system call: the host orders it.
+- Memory that the host kernel or another process reads (sendmmsg(), a pipe, ubd.dirty,
+  a futex): normal memory with the same rules. vector_enqueue() keeps its wmb().
+- membarrier() needs a full barrier between the change of rq->curr and guest code.
+  Native x86 has the write of CR3, UML had the mfence of spin_unlock() by chance.
+  um_tlb_stub_enter() and um_switch_mm() have an smp_mb() there.
+- Non-temporal stores need an sfence. Only memcpy() and memset() of the C library
+  make them, and each path ends with one.
+
+Measured on a GitHub runner (AMD EPYC 7763, 4 CPUs), old and new in turns, 6 rounds
+each: the change of the median. "=": the interval of 95 % includes 0.
+
+  uml-smp, seccomp mode, ncpus=    1        2        4
+  getppid                        -4.3 %   -4.6 %   -3.8 %
+  fork                           -8.6 %   -6.1 %   -7.4 %
+  fork+exec                      -6.1 %   -4.7 %   -9.1 %
+  mmap+munmap                    -6.5 %   -6.7 %  -10.0 %
+  page fault                     -4.2 %     =        =
+  context switch                 -3.5 %   -4.0 %   -3.4 %
+  pipe, 64 KiB                     =     -29.1 %  -22.2 %
+  4 threads, futex               -6.3 %     =        =
+  200 times /bin/true in sh      -2.5 %     =        =
+  make (Lua, -O0)                -2.2 %     =        =
+
+uml-inproc: fork+exec of the bench took 10 to 22 % longer in most runs of a first
+measurement. These kernels filled 4 MiB of memory at each fork (um_map_hot()). With
+inproc/0134, which takes that out, fork+exec is level (-2.5 % and -1.2 %, T-216).
+
+Origin: podos, T-217. Linux 7.4 has this fault.
+
+Reproducer: llvm-objdump -d linux | grep -c mfence
+---
+ arch/x86/um/asm/barrier.h | 34 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 34 insertions(+)
+
+diff --git a/arch/x86/um/asm/barrier.h b/arch/x86/um/asm/barrier.h
+index b51aefd..b5d2197 100644
+--- a/arch/x86/um/asm/barrier.h
++++ b/arch/x86/um/asm/barrier.h
+@@ -24,6 +24,40 @@
+ 
+ #endif /* CONFIG_X86_32 */
+ 
++/*
++ * Between the CPUs of the guest, which are threads of the host, the same as
++ * arch/x86/include/asm/barrier.h: x86 orders loads with loads and stores with
++ * stores by itself. Without these asm-generic takes mb() for each of them: an
++ * mfence in each smp_load_acquire() and smp_store_release().
++ */
++#ifdef CONFIG_X86_32
++#define __smp_mb()	asm volatile("lock addl $0,-4(%%esp)" ::: "memory", "cc")
++#else
++#define __smp_mb()	asm volatile("lock addl $0,-4(%%rsp)" ::: "memory", "cc")
++#endif
++#define __smp_rmb()	barrier()
++#define __smp_wmb()	barrier()
++#define __smp_store_mb(var, value) do { (void)xchg(&var, value); } while (0)
++
++#define __smp_store_release(p, v)					\
++do {									\
++	compiletime_assert_atomic_type(*p);				\
++	barrier();							\
++	WRITE_ONCE(*p, v);						\
++} while (0)
++
++#define __smp_load_acquire(p)						\
++({									\
++	typeof(*p) ___p1 = READ_ONCE(*p);				\
++	compiletime_assert_atomic_type(*p);				\
++	barrier();							\
++	___p1;								\
++})
++
++/* Atomic operations are already serializing on x86 */
++#define __smp_mb__before_atomic()	do { } while (0)
++#define __smp_mb__after_atomic()	do { } while (0)
++
+ #include <asm-generic/barrier.h>
+ 
+ #endif

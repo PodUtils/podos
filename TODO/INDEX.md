@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**172 entries: 40 open, 33 partial, 0 blocked, 99 done.**
+**176 entries: 39 open, 34 partial, 0 blocked, 103 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 2 | 18 | 0 | 43 | 63 |
-| P2 | 15 | 11 | 0 | 39 | 65 |
+| P1 | 1 | 18 | 0 | 44 | 63 |
+| P2 | 15 | 12 | 0 | 42 | 69 |
 | P3 | 23 | 4 | 0 | 15 | 42 |
-| All | 40 | 33 | 0 | 99 | 172 |
+| All | 39 | 34 | 0 | 103 | 176 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -114,7 +114,7 @@ There is no `XL`: split larger work into two entries.
 | [T-072](core.md) | P2 | S | M1 | defect | done | CPUSETS, CFS_BANDWIDTH, FANOTIFY and bridge VLAN filtering in the UML kernels (GitHub #42) |
 | [T-073](core.md) | P3 | M | M2 | feature | done | Incus in agent-box: the root size, an Incus layer, and the FORWARD policy of Docker (GitHub #42) |
 | [T-074](core.md) | P1 | S | M1 | defect | done | The fixes of an independent review of the series of GitHub #36 for uml-smp (patch 0035) |
-| [T-075](core.md) | P2 | M | M2 | defect | open | docker.service does not finish its start under UML when the host CPUs are busy |
+| [T-075](core.md) | P2 | M | M2 | defect | done | docker.service does not finish its start under UML when the host CPUs are busy |
 | [T-076](core.md) | P3 | S | M2 | defect | done | The words uml_spin= and uml_pin= go on to the init of the guest |
 | [T-077](core.md) | P2 | M | M2 | defect | done | user_page() of UML uses a guest page with no reference |
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
@@ -131,7 +131,7 @@ There is no `XL`: split larger work into two entries.
 | [T-089](core.md) | P2 | S | M1 | feature | done | qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47) |
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |
 | [T-091](core.md) | P2 | S | M1 | defect | partial | A flush of the guest does not sync the ubd file of the host |
-| [T-092](core.md) | P2 | S | M1 | defect | open | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
+| [T-092](core.md) | P2 | S | M1 | defect | done | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
 | [T-093](core.md) | P2 | S | M1 | defect | partial | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
 | [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
@@ -203,12 +203,16 @@ There is no `XL`: split larger work into two entries.
 | [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |
 | [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |
 | [T-195](core.md) | P2 | S | M1 | defect | open | uml-inproc can stand still when two of its CPUs end the kernel at once |
+| [T-196](core.md) | P2 | S | M1 | defect | open | A UML guest whose memory file is on a disk stands still when the host throttles writers |
 | [T-200](core.md) | P3 | M | M2 | defect | open | No UML kernel starts in a machine of uml-inproc |
 | [T-201](core.md) | P2 | M | M2 | feature | open | Words that each launcher gives and that the UML kernels can know |
-| [T-202](core.md) | P1 | M | M2 | defect | open | A sync in a UML guest waits for the page cache of the host, up to a minute |
+| [T-202](core.md) | P1 | M | M2 | defect | done | A sync in a UML guest waits for the page cache of the host, up to a minute |
 | [T-203](core.md) | P2 | S | M2 | feature | open | A UML kernel does not tell its guest what is built into it |
 | [T-210](core.md) | P1 | M | M3 | defect | done | No check of podos runs a UML kernel on a host that refuses things |
 | [T-211](core.md) | P1 | M | M1 | defect | done | A UML kernel does not say what the host refuses |
 | [T-212](core.md) | P1 | S | M1 | feature | done | The CPUs of a UML guest do not follow the host |
 | [T-213](core.md) | P1 | S | M1 | defect | done | uml-inproc uses one host CPU when it has more guest CPUs than the host |
 | [T-214](core.md) | P3 | S | M2 | feature | open | A UML guest with no mem= gets 64 MB, and each launcher has a formula |
+| [T-215](core.md) | P2 | S | M1 | defect | partial | A program under memory.max is killed while the swap has room |
+| [T-216](core.md) | P2 | S | M1 | measurement | open | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
+| [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |

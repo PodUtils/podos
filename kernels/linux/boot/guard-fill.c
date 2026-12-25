@@ -127,8 +127,8 @@ void shared_memory(const char *name, int mapped, long mb, double rate)
 	fflush(stdout);
 }
 
-// The buffers of a database: shared memory of 512 MiB of which 100 are in use, and a new page 50 times in a second.
-void buffers(const char *name, volatile int *ready)
+// The buffers of a database: shared memory of 512 MiB of which 100 are in use, and new pages at RATE MiB a second.
+void buffers(const char *name, volatile int *ready, double rate)
 {
 	shared_name = name;
 	signal(SIGBUS, no_room);
@@ -139,9 +139,15 @@ void buffers(const char *name, volatile int *ready)
 		shared_mb = i >> 8;
 		if (i == 100 << 8)
 			*ready = 1;
-		if (i >= 100 << 8)
-			nap(0.02);
+		if (i >= 100 << 8 && !(i & 15))
+			nap(1 / rate / 16);
 	}
+}
+
+void remove_shared(void)
+{
+	mkdir("/shm", 0755);
+	unlink("/shm/f");
 }
 
 // A crowd of small files in a tmpfs, as a build makes them

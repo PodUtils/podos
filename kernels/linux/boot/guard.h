@@ -11,7 +11,8 @@ void touch(char *p, long mb, double rate, int v);
 void files(int n, int kb, double secs);
 void refill(int n, long keep);
 void shared_memory(const char *name, int mapped, long mb, double rate);
-void buffers(const char *name, volatile int *ready);
+void buffers(const char *name, volatile int *ready, double rate);
+void remove_shared(void);
 void small_files(const char *name, long mb, double rate);
 void bomb(double secs);
 

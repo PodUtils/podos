@@ -98,6 +98,15 @@ sleep 3
 take taker 2900 1000 0
 wait taker 60
 sleep 4
+# The host never says what one program shares: the guard goes on without it, nothing
+# waits for ever, and who has taken the memory is ended.
+= stucklook 6000 3300 4096 taker 60 um.slow_shares_ms=600000
+fork old 200 0 0
+ready old 60
+sleep 3
+take taker 2900 1000 0
+wait taker 60
+sleep 4
 # The guard is busy for most of a second in each round, for free pieces go to the host
 # slowly. Who takes memory meanwhile is stopped.
 = busy 6000 3600 4096 taker 60 page_reporting.hold_ms=800
@@ -124,17 +133,33 @@ sleep 4
 # A program fills a tmpfs, and a database beside it goes on touching new pages of its
 # shared buffers: only the first one has no more room.
 = innocent 6000 3500 4096 nobody 100 none=base.got.*signal state=ok,short,grown
-buffers base
+buffers base 4
 ready base 60
 shm writer 3300 1000
 wait writer 100
 sleep 5
 = innocent2 6000 3500 4096 nobody 100 none=base.got.*signal state=ok,short,grown
-buffers base
+buffers base 4
 ready base 60
 map mapper 3300 1000
 wait mapper 100
 sleep 5
+# A program filled shared memory and has ended: there is room for new files and new shared
+# memory again, though the host is still short.
+= latch 6000 3500 4096 nobody -9999 after=100 none=late.*(signal|No.space)
+sleep 2
+map hog 2000 300
+sleep 1
+host leave 60 20000 6
+sleep 7
+host drip -400 60 1
+sleep 4
+shm late 10 100
+wait late 20
+map late2 10 100
+wait late2 20
+host mark after
+sleep 1
 # A crowd of small files in a tmpfs.
 = smallfiles 6000 3500 4096 nobody 40
 small writer 3500 800
@@ -280,6 +305,18 @@ ready idle 60
 sleep 3
 crowd job 8 160 80
 sleep 25
+# A crowd of small programs on a short host, and new services beside it that are a little
+# larger than each of them: the crowd goes, for it has grown by more.
+= services 6000 2400 4096 job[0-9]+(_job[0-9]+)* -9999 after=100
+sleep 2
+host leave 720 20000 2
+sleep 3
+services svc 5 10
+sleep 1
+crowd job 100 8 0
+sleep 12
+host mark after
+sleep 1
 # A protected server forks and the child writes to all: no small program goes for it.
 = protected 6000 2500 4096 server\+?(_server\+?)? 100
 crowd shell 10 2 0

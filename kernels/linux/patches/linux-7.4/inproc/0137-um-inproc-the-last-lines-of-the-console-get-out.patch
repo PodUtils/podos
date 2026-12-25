@@ -1,0 +1,26 @@
+Subject: [PATCH] um: inproc: the last lines of the console get out before the guest ends
+
+With patch 0140 a host thread writes the output of a console that is a file. When
+the guest ends without the common way out (um_end_guest(): a lost process, a guest
+CPU that stands still), give it one second for what it still has.
+---
+ arch/um/inproc/host.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 40a5cd856c4f67ad01949501e9203d4a9a9d0943..db12d2f913bac91497f50642b35c683af5a3dfdb 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -1537,9 +1537,11 @@ void __noreturn um_end_guest(int code)
+ 
+ 	if (um_end_wanted())
+ 		code = um_end_code;		/* the first reason counts */
+-	if (hsys3(__NR_getpid, 0, 0, 0) == um_main_pid)
++	if (hsys3(__NR_getpid, 0, 0, 0) == um_main_pid) {
++		os_out_flush(1000);		/* the last lines of the console */
+ 		for (;;)
+ 			h_exit_group(code);
++	}
+ 	WRITE_ONCE(um_end_at, 1);
+ 	smp_store_release(&um_end_code, code);
+ 	/*

@@ -67,7 +67,7 @@ int maplimit_check(long pages, int secs);
 int ext4_check(const char *dev, int n);
 int tlbsmp_check(int secs);
 int unmap2_check(int secs);
-int filemap_check(const char *line);
+int filemap_check(const char *line), stands_check(const char *line);
 int refill_check(int secs);
 int refill_upper_check(const char *part, int secs);
 int inproc_check(const char *line);
@@ -396,8 +396,6 @@ static int list_check(const char *path)
 			ok = !hostvdso_check(ms);
 		else if (strcmp(line, "panic\n") == 0)	/* never comes back */
 			ok = !write(open("/proc/sysrq-trigger", O_WRONLY), "c", 1);
-		else if (strcmp(line, "standstill\n") == 0)	/* nor this: a CPU of uml-inproc spins */
-			ok = !write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1);
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
 			ok = !pgtables_check(ms);
 		else if (sscanf(line, "badexec %d", &ms) == 1)
@@ -412,7 +410,7 @@ static int list_check(const char *path)
 			ok = !tlbsmp_check(ms);
 		else if (sscanf(line, "unmap2 %d", &ms) == 1)
 			ok = !unmap2_check(ms);
-		else if ((ms = filemap_check(line)) >= 0)
+		else if ((ms = filemap_check(line)) >= 0 || (ms = stands_check(line)) >= 0)	// stands.c: standstill, helddisk
 			ok = !ms;
 		else if (sscanf(line, "refill %d", &ms) == 1)
 			ok = !refill_check(ms);
