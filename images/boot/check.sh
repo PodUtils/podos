@@ -10,7 +10,7 @@
 #           kvm        QEMU with KVM (needs a working /dev/kvm)
 #           uml        User-Mode Linux, a full systemd boot (amd64 only)
 #   KERNEL  the kernel of the rung: bzImage or Image of native-ARCH for tcg
-#           and kvm, the uml binary for uml; unused for container
+#           and kvm, the uml-smp binary for uml; unused for container
 #
 # A machine rung boots a copy of IMAGE.ext4 with podos.verify on the
 # command line; podos-verify.service prints the line and powers off.
@@ -89,7 +89,7 @@ uml)
 	[ "$arch" = amd64 ] || { echo "boot/check.sh: uml runs on amd64 only" >&2; exit 64; }
 	cp --sparse=always "$img" "$disk"
 	[ "$fixture" = cycle ] && add_fixture "$disk"
-	timeout "$timeout_s" "$kernel" mem=2G ubd0="$disk" root=/dev/ubda rw con0=fd:0,fd:1 con=null \
+	timeout "$timeout_s" "$kernel" mem=2G seccomp=never ubd0="$disk" root=/dev/ubda rw con0=fd:0,fd:1 con=null \
 		podos.verify panic=-1 </dev/null >"$log" 2>&1
 	rm -f "$disk"
 	;;

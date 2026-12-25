@@ -146,12 +146,12 @@ def sums(d):
     put(d, "SHA256SUMS", "".join(lines).encode())
 
 
-def fixture(d, alg_sb, mounts=("uml", "uml-smp", "uml-smp-bbr3"), uml_decoders=("lz4", "lzma")):
+def fixture(d, alg_sb, mounts=("uml-smp", "uml-smp-bbr3"), uml_decoders=("lz4", "lzma")):
     image_dir(d, "agent-box", "amd64", alg_sb, ["container", "tcg", "uml"], mounts)
     image_dir(d, "host", "amd64", alg_sb, ["container", "kvm", "tcg", "uml"])
     for t in ("native-x86_64", "pvm-guest"):
         kernel(d, t, ["lz4", "lzma", "zstd"])
-    for t in ("uml", "uml-smp", "uml-smp-bbr3"):
+    for t in ("uml-smp", "uml-smp-bbr3"):
         kernel(d, t, list(uml_decoders), boot="linux")
     IMG.run(d, "podos-test", "ghcr.io/podutils/podos")
 
@@ -166,7 +166,7 @@ def test_image_and_sets():
         fixture(d, lz4)
         man = json.load(open(os.path.join(d, "agent-box-amd64-artifact.json")))
         case("image trust", man["trust"], "untrusted_sandbox")
-        case("image rungs", man["rungs"], ["container", "tcg", "uml", "erofs-uml", "erofs-uml-smp", "erofs-uml-smp-bbr3"])
+        case("image rungs", man["rungs"], ["container", "tcg", "uml", "erofs-uml-smp", "erofs-uml-smp-bbr3"])
         case("image oci", man["oci"], {"manifest_digest": "sha256:" + sha(b"agent-box-amd64"),
                                        "reference": "ghcr.io/podutils/podos/agent-box:debian13-amd64"})
         case("image ext4", man["ext4"], {"sha256": sha(b"raw"), "size": 4096, "mtime": 1796083200, "label": "podos", "unpack": "zstd -d"})
@@ -178,26 +178,24 @@ def test_image_and_sets():
         want = sorted([
             ("agent-box", "kvm", "native-x86_64", "ext4.zst", "unqualified"),
             ("agent-box", "tcg", "native-x86_64", "ext4.zst", "qualified"),
-            ("agent-box", "uml", "uml", "ext4.zst", "qualified"),
-            ("agent-box", "uml", "uml", "erofs", "qualified"),
+            ("agent-box", "uml", "uml-smp", "ext4.zst", "qualified"),
             ("agent-box", "uml", "uml-smp", "erofs", "qualified"),
             ("agent-box", "uml", "uml-smp-bbr3", "erofs", "qualified"),
             ("agent-box", "pvm", "pvm-guest", "erofs", "unqualified"),
             ("host", "kvm", "native-x86_64", "ext4.zst", "qualified"),
             ("host", "tcg", "native-x86_64", "ext4.zst", "qualified"),
-            ("host", "uml", "uml", "ext4.zst", "qualified"),
-            ("host", "uml", "uml", "erofs", "unqualified"),
+            ("host", "uml", "uml-smp", "ext4.zst", "qualified"),
             ("host", "uml", "uml-smp", "erofs", "unqualified"),
             ("host", "uml", "uml-smp-bbr3", "erofs", "unqualified"),
             ("host", "pvm", "pvm-guest", "erofs", "unqualified")])
         case("set tuples", got, want)
         case("set members", [f["asset"] for f in doc["files"]],
              ["agent-box-amd64.erofs", "agent-box-amd64.ext4.zst", "host-amd64.ext4.zst", "native-x86_64-bzImage",
-              "uml-linux", "uml-smp-bbr3-linux", "uml-smp-linux"])
+              "uml-smp-bbr3-linux", "uml-smp-linux"])
         case("kernels table", doc["kernels"]["uml-smp-linux"],
              {"target": "uml-smp", "erofs_decoders": ["lz4", "lzma"], "ikconfig": "proc"})
         case("sets.py does not write a kernel manifest",
-             sorted(json.load(open(os.path.join(d, "uml-artifact.json")))),
+             sorted(json.load(open(os.path.join(d, "uml-smp-artifact.json")))),
              ["arch", "files", "kind", "linking", "release", "schema", "target"])
         case("set none for arm64", SETS.build(d, "podos-test", "arm64"), None)
         case("set digest is stable", SETS.build(d, "podos-test", "amd64")["set_digest"], doc["set_digest"])
@@ -246,7 +244,7 @@ def test_verify_faults(d):
     sums(d)
     case("verify: a wrong set digest fails", any("set digest" in x for x in SETS.verify(d)[2]), True)
     bad = copy.deepcopy(doc)
-    bad["kernels"]["uml-linux"]["erofs_decoders"] = ["lz4", "lzma", "zstd"]
+    bad["kernels"]["uml-smp-linux"]["erofs_decoders"] = ["lz4", "lzma", "zstd"]
     put(d, "set-amd64-artifact.json", json.dumps(bad).encode())
     sums(d)
     case("verify: a changed kernels table fails", any("kernels table" in x for x in SETS.verify(d)[2]), True)
@@ -260,7 +258,7 @@ def test_incompatible(lz4):
         # A Zstd image, kernels without the Zstd decoder, no erofs rung line.
         fixture(d, zstd, mounts=())
         doc = SETS.build(d, "podos-test", "amd64")
-        t = [x for x in doc["tuples"] if x["profile"] == "agent-box" and x["kernel"] == "uml" and x["format"] == "erofs"][0]
+        t = [x for x in doc["tuples"] if x["profile"] == "agent-box" and x["kernel"] == "uml-smp" and x["format"] == "erofs"][0]
         case("incompatible status", (t["status"], t["erofs"]["missing"]), ("incompatible", ["zstd"]))
         p = [x for x in doc["tuples"] if x["kernel"] == "pvm-guest"][0]
         case("pvm-guest decodes zstd", (p["status"], p["erofs"]["compatible"]), ("unqualified", True))
@@ -273,7 +271,7 @@ def test_incompatible(lz4):
     with tempfile.TemporaryDirectory() as d:
         fixture(d, lz4, mounts=(), uml_decoders=())
         doc = SETS.build(d, "podos-test", "amd64")
-        t = [x for x in doc["tuples"] if x["kernel"] == "uml-smp" and x["profile"] == "host"][0]
+        t = [x for x in doc["tuples"] if x["kernel"] == "uml-smp" and x["profile"] == "host" and x["format"] == "erofs"][0]
         case("no LZ4 decoder", (t["status"], t["erofs"]["missing"]), ("incompatible", ["lz4"]))
 
 
