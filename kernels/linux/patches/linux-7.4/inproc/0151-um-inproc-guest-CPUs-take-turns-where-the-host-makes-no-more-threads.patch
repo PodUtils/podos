@@ -124,8 +124,8 @@ index 49bc7f1c5..9710a6aac 100644
 +++ b/arch/um/inproc/Makefile
 @@ -1,5 +1,5 @@
  # SPDX-License-Identifier: GPL-2.0
--obj-y := entry.o host.o trap.o fault.o futex.o mm.o image.o keep.o patch.o cpu.o trace.o sched.o memory.o eyes.o user.o
-+obj-y := entry.o host.o turn.o trap.o fault.o futex.o mm.o image.o keep.o patch.o cpu.o trace.o sched.o memory.o eyes.o user.o
+-obj-y := entry.o host.o trap.o fault.o futex.o mm.o image.o keep.o patch.o cpu.o trace.o sched.o memory.o held.o eyes.o user.o
++obj-y := entry.o host.o turn.o trap.o fault.o futex.o mm.o image.o keep.o patch.o cpu.o trace.o sched.o memory.o held.o eyes.o user.o
  
  USER_OBJS := user.o
  

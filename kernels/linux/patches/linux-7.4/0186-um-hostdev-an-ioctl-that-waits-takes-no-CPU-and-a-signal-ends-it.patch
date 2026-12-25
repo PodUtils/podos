@@ -44,6 +44,8 @@ What stays: a driver that waits with signals off cannot be stopped. A call that 
 its slot: when each slot of a program has one, its other threads do not run. With
 uml_threads=1 the first such call is enough.
 ---
+diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
+index 127f6cc..2718401 100644
 --- a/arch/um/drivers/hostdev_kern.c
 +++ b/arch/um/drivers/hostdev_kern.c
 @@ -20,9 +20,9 @@
@@ -59,7 +61,7 @@ uml_threads=1 the first such call is enough.
   */
  
  #include <linux/cdev.h>
-@@ -359,15 +359,18 @@ static void hostdev_map_cut(struct hostd
+@@ -359,15 +359,18 @@ static void hostdev_map_cut(struct hostdev_mm *hm, unsigned long start, unsigned
   */
  static void hostdev_wait_calls(struct mm_context *ctx, struct mm_id *self)
  {
@@ -81,7 +83,7 @@ uml_threads=1 the first such call is enough.
  	}
  }
  
-@@ -808,6 +811,45 @@ static bool hostdev_new_fd(struct mm_id
+@@ -808,6 +811,45 @@ static bool hostdev_new_fd(struct mm_id *id, struct hostdev_mm *hm, long ret)
  	return host_call(id, __NR_close, ret, 0, 0, 0, 0, 0) == 0;
  }
  
@@ -127,7 +129,7 @@ uml_threads=1 the first such call is enough.
  static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
  {
  	struct hostdev_file *hf = file->private_data;
-@@ -816,7 +858,7 @@ static long hostdev_ioctl(struct file *f
+@@ -816,7 +858,7 @@ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg
  	struct hostdev_uses *u;
  	struct hostdev_pin *pin;
  	struct hostdev_mm *hm;
@@ -178,9 +180,11 @@ uml_threads=1 the first such call is enough.
  	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
  		hostdev_uses_again(u);
  		goto again;
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index d68fce1..a07e84b 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
-@@ -38,6 +38,7 @@ typedef struct mm_context {
+@@ -39,6 +39,7 @@ typedef struct mm_context {
  
  	struct hostdev_mm *hostdev;	/* hostdev_kern.c: NULL without open host devices */
  	unsigned int evictions;		/* how often um_evict_mappings() was called */
@@ -188,9 +192,11 @@ uml_threads=1 the first such call is enough.
  
  #ifndef CONFIG_MMU
  	unsigned long   end_brk;
+diff --git a/arch/um/include/shared/hostdev.h b/arch/um/include/shared/hostdev.h
+index 152d565..795e682 100644
 --- a/arch/um/include/shared/hostdev.h
 +++ b/arch/um/include/shared/hostdev.h
-@@ -19,6 +19,14 @@ extern void hostdev_proc_add(const char
+@@ -19,6 +19,14 @@ extern void hostdev_proc_add(const char *path, int dir);
  /* The stub makes one call of the host; the caller holds the turnstile */
  extern long stub_host_syscall(struct mm_id *mm_idp, long nr, long a1, long a2,
  			      long a3, long a4, long a5, long a6);
@@ -205,6 +211,8 @@ uml_threads=1 the first such call is enough.
  extern int stub_send_fd(struct mm_id *mm_idp, int fd, int to);
  
  extern int um_fault_in(unsigned long addr, unsigned long len);
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index 273d215..db98781 100644
 --- a/arch/um/include/shared/skas/mm_id.h
 +++ b/arch/um/include/shared/skas/mm_id.h
 @@ -48,7 +48,12 @@ struct mm_id {
@@ -220,10 +228,12 @@ uml_threads=1 the first such call is enough.
 +	int in_host_call;
  	unsigned long stack;
  	int syscall_data_len;
- 
+ 	int fill;	/* 0 or STUB_PROT_FILL, for map() */
+diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
+index 6a6894b..8db6c4f 100644
 --- a/arch/um/kernel/skas/mmu.c
 +++ b/arch/um/kernel/skas/mmu.c
-@@ -258,6 +258,7 @@ int init_new_context(struct task_struct
+@@ -258,6 +258,7 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
  	mm->context.syncing = 0;
  	mm->context.hostdev = NULL;
  	mm->context.evictions = 0;
@@ -241,9 +251,11 @@ uml_threads=1 the first such call is enough.
  		if (ctx->nr_stubs > n || READ_ONCE(ctx->id.pid) <= 0)
  			goto got;
  		id = stub_add(ctx);
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index de893ff..d332087 100644
 --- a/arch/um/kernel/skas/stub.c
 +++ b/arch/um/kernel/skas/stub.c
-@@ -123,6 +123,20 @@ stub_syscall_handler(void)
+@@ -183,6 +183,20 @@ stub_syscall_handler(void)
  	trap_myself();
  }
  
@@ -264,9 +276,11 @@ uml_threads=1 the first such call is enough.
  void __section(".__syscall_stub")
  stub_signal_interrupt(int sig, siginfo_t *info, void *p)
  {
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index b3dad7b..f72227f 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
-@@ -541,13 +541,42 @@ void um_tlb_stub_exit(struct mm_id *mm_i
+@@ -553,13 +553,42 @@ void um_tlb_stub_exit(struct mm_id *mm_id)
  	this_cpu_write(um_running_stub, NULL);
  }
  
@@ -310,7 +324,7 @@ uml_threads=1 the first such call is enough.
  		return;
  	guard(preempt)();
  	self = smp_processor_id();
-@@ -557,7 +586,7 @@ void um_tlb_flush_wait(struct mm_struct
+@@ -569,7 +598,7 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  		struct mm_id *id = mm_stub(ctx, slot);
  
  		seq = READ_ONCE(id->seq);
@@ -319,7 +333,7 @@ uml_threads=1 the first such call is enough.
  			continue;
  		/*
  		 * An interrupt on the CPU that waits for the stub cannot wait
-@@ -568,13 +597,15 @@ void um_tlb_flush_wait(struct mm_struct
+@@ -580,13 +609,15 @@ void um_tlb_flush_wait(struct mm_struct *mm)
  		/* The stub stops on the kick and hands over to its CPU */
  		atomic_inc(&um_flush_waits);
  		this_cpu_write(um_flush_here, 1);
@@ -338,9 +352,11 @@ uml_threads=1 the first such call is enough.
  			/*
  			 * SIGCHLD marks a stub that has ended. It can wait on a
  			 * CPU that spins with its interrupts off for a lock that
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 1159f45..7903c80 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -1094,6 +1094,85 @@ static int unscheduled_userspace_iterati
+@@ -1143,6 +1143,85 @@ static unsigned long fp_states;
  
  extern unsigned long tt_extra_sched_jiffies;
  

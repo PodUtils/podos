@@ -30,7 +30,7 @@ Reproducer: "turns" in kernels/linux/boot/check-inproc.sh.
  4 files changed, 119 insertions(+), 6 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index a31907a19..97b88c6d0 100644
+index a31907a..97b88c6 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -255,6 +255,8 @@ void um_hp_enter_first(void);
@@ -43,11 +43,11 @@ index a31907a19..97b88c6d0 100644
  void um_mm_lost(struct mm_struct *mm);
  void __noreturn um_end_guest(int code);
 diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
-index a5efbc905..0268cf5a8 100644
+index bd8424c..cc5458a 100644
 --- a/arch/um/include/asm/mmu.h
 +++ b/arch/um/include/asm/mmu.h
-@@ -27,6 +27,7 @@ typedef struct mm_context {
- 	u64 seen, ran;			/* the stamp of the last look (um_ran()); how long it had run at the one from which it is reckoned, ns */
+@@ -29,6 +29,7 @@ typedef struct mm_context {
+ 	u32 share, share_look;		/* pages by share, by the look of this number (um_family_pick()) */
  	bool steady;			/* it has run since and has not grown */
  	long host_pages;		/* private pages of the host that MM_ANONPAGES counts now */
 +	bool promised;			/* an exec: an empty host process is kept for it (um_hp_promise()) */
@@ -55,7 +55,7 @@ index a5efbc905..0268cf5a8 100644
  	struct mutex map_lock;		/* holes in host memory are filled one at a time */
  
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index b34d52362..ee7226121 100644
+index b34d523..ee72261 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -6,6 +6,7 @@
@@ -205,7 +205,7 @@ index b34d52362..ee7226121 100644
  		if (hp && likely(!READ_ONCE(hp->dead)))
  			break;
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index 3c0847f69..f123e04d8 100644
+index 611c276..193ae77 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -42,6 +42,8 @@ struct um_hproc *um_hp_new(const void *key);
@@ -242,7 +242,7 @@ index 3c0847f69..f123e04d8 100644
  	/* from here on nobody gets a new reference by way of the mm: its own can go */
  	if (hp)
  		um_hp_detach(hp);
-@@ -168,6 +179,10 @@ void um_switch_mm(struct mm_struct *next)
+@@ -177,6 +188,10 @@ void um_switch_mm(struct mm_struct *next)
  		/* kept mappings are host memory: not under a limit */
  		ctx->hp = um_hp_new(next->exe_file && !ctx->guest_mem ? file_inode(rcu_access_pointer(next->exe_file)) : NULL);
  		ctx->exec = true;
