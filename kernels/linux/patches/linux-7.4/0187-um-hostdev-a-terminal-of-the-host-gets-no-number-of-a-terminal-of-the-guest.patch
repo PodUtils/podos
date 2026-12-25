@@ -10,7 +10,7 @@ below 120 do: such a device gets another major.
 ---
 --- a/arch/um/drivers/hostdev_kern.c
 +++ b/arch/um/drivers/hostdev_kern.c
-@@ -1325,7 +1325,9 @@ static void __init hostdev_add(char *pat
+@@ -1330,7 +1330,9 @@ static void __init hostdev_add(char *pat
  		if (hostdevs[i].host_major == maj)
  			d->devt = MKDEV(MAJOR(hostdevs[i].devt), min);
  	d->host_major = maj;

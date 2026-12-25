@@ -9751,6 +9751,8 @@ CPU hangs, and one with two CPUs says `rcu_sched self-detected stall on CPU`.
 sleeps while it waits. Measured with 1, 2 and 4 CPUs: `kill -9` ends the program after 5 to
 28 ms, a signal with a handler after 5 to 8 ms, and a sleep beside the call is at most 9 ms late.
 Another thread that maps memory waits 24 to 91 ms at most.
+A signal that comes before the host has made the call gives no EINTR: 0 of some 150000 short calls
+beside a timer of 1 ms (`hostdevsig`), about 300 of 100000 with the first form of the patch.
 `linux-7.4/0187`: such a device (`/dev/pts/N`) made the guest panic at its start.
 
 The whole boot check of `uml-smp` passes with both patches on a clean tree, and `gpu-test.sh`

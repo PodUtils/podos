@@ -17,7 +17,9 @@ signal frame tells whether the host has made the call.
  - For two ticks the CPU waits as before, so a short call costs the same. After that
    the task sleeps for a tick between two looks.
  - A signal for the program gives the kick. The program gets EINTR, or the call
-   again with SA_RESTART.
+   again with SA_RESTART. When the kick came before the call, the host has done nothing: the
+   kernel then makes the call after the handler, and the program sees no EINTR.
+ - A short call does not see a signal that is there already: the first look is after 50 us.
  - A flush gives the kick to a call that lasts more than about 10 ms. The call is then
    made again, after a tick. The program does not see that.
  - A thread that waits for its first slot (uml_threads=) gets the first one in between.
@@ -38,11 +40,25 @@ What can go wrong, and what is done about it:
    starts again, too. A driver that has done a part of its work and then says EINTR
    would do that part twice: natively a signal at that moment has the same effect.
 
-What stays: a driver that waits with signals off cannot be stopped. With uml_threads=1
-the other threads of the program do not run while the call waits.
+What stays: a driver that waits with signals off cannot be stopped. A call that waits holds
+its slot: when each slot of a program has one, its other threads do not run. With
+uml_threads=1 the first such call is enough.
 ---
 --- a/arch/um/drivers/hostdev_kern.c
 +++ b/arch/um/drivers/hostdev_kern.c
+@@ -20,9 +20,9 @@
+  * What a driver keeps after the call is known for NVIDIA only: with another driver
+  * that writes to memory of the program later, the memory can have a new owner then.
+  *
+- * The limits: the stub makes the call with its signals blocked, and the CPU of
+- * the guest waits for it. So an ioctl() that waits for something takes a CPU of
+- * the guest and cannot be interrupted. An ioctl() that makes a FD fails.
++ * The limits: an ioctl() that waits holds its slot of the program. When each slot has
++ * one (with uml_threads=1 the first is enough), the other threads of the program wait. A
++ * signal ends the call only when the driver lets it. An ioctl() that makes a FD fails.
+  */
+ 
+ #include <linux/cdev.h>
 @@ -359,15 +359,18 @@ static void hostdev_map_cut(struct hostd
   */
  static void hostdev_wait_calls(struct mm_context *ctx, struct mm_id *self)
@@ -65,7 +81,7 @@ the other threads of the program do not run while the call waits.
  	}
  }
  
-@@ -808,6 +811,41 @@ static bool hostdev_new_fd(struct mm_id
+@@ -808,6 +811,45 @@ static bool hostdev_new_fd(struct mm_id
  	return host_call(id, __NR_close, ret, 0, 0, 0, 0, 0) == 0;
  }
  
@@ -86,7 +102,9 @@ the other threads of the program do not run while the call waits.
 +	if (ret)
 +		return ret;
 +	smp_store_release(&id->in_host_call, 2);	/* um_host_call_over() */
-+	for (;;) {
++	/* A short call does not see a signal that is there already, as on the host */
++	ret = os_stub_call_wait(id, 50 * NSEC_PER_USEC);
++	while (!ret) {
 +		bool wait = time_before(jiffies, quick) && !need_resched() && !signal_pending(current);
 +
 +		ret = os_stub_call_wait(id, wait ? NSEC_PER_MSEC : 0);
@@ -96,7 +114,9 @@ the other threads of the program do not run while the call waits.
 +		if (signal_pending(current) ||
 +		    (!wait && !id->slot && atomic_read(&current->mm->context.want_first))) {
 +			os_kick_stub(id);
-+			schedule_timeout_uninterruptible(1);
++			ret = os_stub_call_wait(id, 50 * NSEC_PER_USEC);
++			if (!ret)
++				schedule_timeout_uninterruptible(1);
 +		} else if (!wait) {
 +			schedule_timeout_interruptible(1);
 +		}
@@ -107,7 +127,7 @@ the other threads of the program do not run while the call waits.
  static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
  {
  	struct hostdev_file *hf = file->private_data;
-@@ -816,7 +854,7 @@ static long hostdev_ioctl(struct file *f
+@@ -816,7 +858,7 @@ static long hostdev_ioctl(struct file *f
  	struct hostdev_uses *u;
  	struct hostdev_pin *pin;
  	struct hostdev_mm *hm;
@@ -116,7 +136,7 @@ the other threads of the program do not run while the call waits.
  	int tries = 0;
  	struct mm_id *id;
  	unsigned int evictions, icmd = cmd;
-@@ -875,17 +913,17 @@ again:
+@@ -875,17 +917,17 @@ again:
  		ret = -ESRCH;
  	} else {
  		um_tlb_stub_enter(id);
@@ -142,7 +162,7 @@ the other threads of the program do not run while the call waits.
  		um_tlb_stub_exit(id);
  	}
  	if (fd == STUB_TMP_FD)
-@@ -893,6 +931,14 @@ again:
+@@ -893,6 +935,15 @@ again:
  	if (ret > 0 && fd >= 0 && hostdev_new_fd(id, hm, ret))
  		ret = -EOPNOTSUPP;
  	exit_turnstile(id);
@@ -152,7 +172,8 @@ the other threads of the program do not run while the call waits.
 +			hostdev_uses_again(u);
 +			goto again;
 +		}
-+		ret = -ERESTARTSYS;
++		/* The host has done nothing: the program must not see that */
++		ret = made ? -ERESTARTSYS : -ERESTARTNOINTR;
 +	}
  	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
  		hostdev_uses_again(u);

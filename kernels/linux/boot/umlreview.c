@@ -17,6 +17,7 @@
 //                  call fail, and memory that is only readable can be pinned
 //   hostdevwait N  an ioctl() of the host that waits (waitdev.py): it takes no CPU, a
 //                  signal ends it, with N = 2 another thread maps memory beside it
+//   hostdevsig S   S seconds of short calls of the host beside a timer: none gives EINTR
 //   hostdevfd      an ioctl() that makes a FD (TIOCGPTPEER of /dev/ptmx) fails
 //   toggle MIB THP  a measurement: mprotect() of touched memory to read-only and
 //                  back, then one write. THP 0 or 1: with huge pages
@@ -35,6 +36,7 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -410,6 +412,32 @@ static int hostdevwait(int threads)
 	return bad | wait_one(0, threads > 1, 0, 5000);
 }
 
+// A signal that comes while the kernel prepares the call: the host has made nothing yet,
+// so the program must not see EINTR from a call that never waits.
+static int hostdevsig(int secs)
+{
+	struct sigaction sa = { .sa_handler = on_usr1 };	// no SA_RESTART
+	struct itimerval on = { { 0, 1000 }, { 0, 1000 } }, off = { 0 };
+	int fd = (mount_dev(), open("/dev/podos-random", O_RDWR)), bits;
+	long calls = 0, eintr = 0, other = 0;
+	struct timespec t;
+
+	if (fd < 0)
+		return 1;
+	sigaction(SIGALRM, &sa, NULL);
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	setitimer(ITIMER_REAL, &on, NULL);
+	for (; since(&t) < secs * 1000L; calls++)
+		if (ioctl(fd, _IOR('R', 0x00, int), &bits)) {	// RNDGETENTCNT
+			eintr += errno == EINTR;
+			other += errno != EINTR;
+		}
+	setitimer(ITIMER_REAL, &off, NULL);
+	close(fd);
+	SAY("hostdevsig: %ld short calls beside a timer of 1 ms: %ld times EINTR, %ld other errors", calls, eintr, other);
+	return !calls || eintr || other;
+}
+
 static int netdevs(void)
 {
 	DIR *d = opendir("/sys/class/net");
@@ -449,6 +477,8 @@ int umlreview_check(const char *line)
 		return hostdevpin();
 	if (sscanf(line, "hostdevwait %d", &b) == 1)
 		return hostdevwait(b);
+	if (sscanf(line, "hostdevsig %d", &b) == 1)
+		return hostdevsig(b);
 	if (strncmp(line, "hostdevfd", 9) == 0)
 		return hostdevfd();
 	if (strncmp(line, "netdevs", 7) == 0)

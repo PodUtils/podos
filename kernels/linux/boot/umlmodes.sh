@@ -286,7 +286,7 @@ mode_checks() {
 	mode_boot refused-2 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=r:1" "newthread 40" "threads 5 8"
 	mode_boot refused-3 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=r:2" "threads 5 8"
 	mode_boot dying-stub 120 "" "seccomp=on ncpus=4 uml_threads=4 uml_threads_test=d:1" "newthread 10" "reap 30 threads 5 8"
-	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8" hostdevpin
+	mode_boot hostdev 120 "" "$on hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 1" "hostdev 8" hostdevpin "hostdevsig 3"
 	mode_boot hostdev-fd 60 "" "$on hostdev=/dev/ptmx:podos-ptmx" hostdevfd "threads 2 4"
 	mode_boot hostdev-threads 120 "" "seccomp=on ncpus=4 uml_threads=4 hostdev=/dev/zero:podos-zero,/dev/urandom:podos-random" "hostdev 8" "threads 5 8"
 	# An ioctl() of the host that waits, on one CPU and beside another thread. The

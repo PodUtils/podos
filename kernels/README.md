@@ -1026,9 +1026,9 @@ address space for each program. Read this before you use it:
   a NAME (`hostdev=/dev/fuse:host-fuse`).
 * An `ioctl()` that waits takes no CPU of the guest, and a signal ends it (`0186`). When it
   lasts more than about 10 ms, a change of the mappings of the program can end it, too, and
-  the kernel makes it again: a timeout in it then starts again. With `uml_threads=1` the
-  other threads of the program wait for its end. A driver that waits with signals off
-  cannot be stopped.
+  the kernel makes it again: a timeout in it then starts again. When as many threads of a
+  program as `uml_threads=` are in such calls, its other threads wait: with `uml_threads=1` one
+  is enough. A driver that waits with signals off cannot be stopped.
 * A terminal of the host (`/dev/pts/N`) needs a NAME, and has another major number in the guest
   (`0187`).
 * `uml-inproc` and `uml` have no `hostdev=`.
