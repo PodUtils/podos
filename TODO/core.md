@@ -7227,7 +7227,7 @@ to five times when a measurement says nothing. A wrong clock still fails at once
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7267,11 +7267,16 @@ snapshot.debian.org: never.
 
 So each file and commit of the pin files has a copy at podos, but `rar`, whose licence
 forbids one (`scripts/pins.py`,
-`kernels/kept/`, 9 releases of run 51707712152), the packages of the two Ubuntu images are in
-a tar of their own, and the packages of Debian come from a second host with the same bytes
+`kernels/kept/`, run 51707712152), the packages of the two Ubuntu images are in tars
+of their own (runs 51793732244 and 51794863524), and the packages of Debian come from a second host with the same bytes
 (`images/tools/mirror.py`). `docs/maintenance.md` has the rules. Proved: all 164 copies of
 `kernels/kept` come from the releases alone with the right checksum, and `passt`,
 `arm64emu-user` (amd64) and the tree of LKL are the same from the copies alone.
+The builds with the new way give the files of `podos-20261225-013ed82` and
+`vm-20261225-dac5838` byte for byte: Cloud Hypervisor, Firecracker, r64m, arm64emu-user and QEMU for
+amd64 (run 51793751597), `uml`, LKL and the `Image` of `native-arm64` (51793748127), agent-box, web and ubuntu
+(51800776176), the VM image and `passt` for amd64 (51794991392). Each Ubuntu root is also the same
+from the tar alone.
 `pins.yml` asks for each pin once a week. T-218 has the downloads that no pin file names.
 
 # T-094: The parts of a VM that is an ordinary process: an Ubuntu disk and passt
@@ -7961,8 +7966,9 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
    Shown by run 51644729360 with the image of run 51639500548 (2026-12-24): the job
    `image` takes it in 14 s, and it boots with `uml-smp`. Not shown: the line in the
    release notes, because the job `assets` waits for `uml-inproc` on 7.4.
-4. Later, for image builds outside `vm.yml` too: a mirror of the packages of
-   the snapshot that podos keeps.
+4. For image builds outside `vm.yml` too: a mirror of the packages of the snapshot that
+   podos keeps. Done on 2026-12-25: `vm/image/kept.env` and
+   `images/systems/ubuntu/kept.env` (`images/tools/mirror.py`, T-093).
 
 ## Prove
 
@@ -12411,6 +12417,40 @@ kernels/linux/build.sh uml-smp all
 
 ---
 
+# T-236: um_free_irq() frees an entry that the handler of SIGIO can still have
+
+**Source:** the review of `linux-7.4/0127`, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`um_free_irq()` frees the `irq_entry` of a file. CPU 0 can be in `irq_io_loop()` at that
+moment, in the softirqs of `irq_exit()`, and writes to the entry after that. Each time that the
+network connects again (`0127`) it goes this way.
+
+## Premise
+
+By reading, on Linux 7.4 as it is. It never showed: 0 of about 530 connections in the review,
+and none in 1000 times down and up with the window widened to 5 ms, so something on the CPU
+that frees may wait for the handler. A repair with `kfree_rcu()` was written, and in one early
+build with it 488 of 965 `ip link set up` failed, with no cause found.
+
+## Approach
+
+1. Find what makes the freeing CPU wait, or show that nothing does.
+2. Keep the entries and use them again for the next file, or free them after a grace period in
+   which the handler counts as a reader.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet with a widened window: no write to a freed entry (KASAN)
+```
+
 # T-238: The checks of the hostfs shares never ran on gVisor
 
 **Source:** T-141 (GitHub #77), 2026-12-25
@@ -12604,6 +12644,105 @@ failed. With `0151`: 6,000 to 14,000 forks in each of 4 runs, no error. A second
 had the same with a delay of its own. `uml` with one CPU, where the check sleeps: the twin
 that gives up died after 5 and 49 forks; with `0152` 2,792 and 2,917 forks, no error.
 
+# T-233: UML: the program at the other end of the network socket can be updated under a running guest
+
+**Source:** A consumer, 2026-12-25
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+When passt ended and started again, the guest had no network until somebody set its interface
+down and up. The kernel log said `sendmmsg err=-32`.
+
+## Premise
+
+After an error of a call of the host the vector driver stops the interrupts of its FDs and gives
+`NETDEV_TX_BUSY` for each packet. Nothing connects again. The end of the file of a
+`SOCK_SEQPACKET` socket looked like empty packets. A guest with one CPU stood still in the check,
+until its time limit.
+
+## Approach
+
+`linux-7.4/0127`, for the `bess` transport: a work item takes the carrier away, closes the FDs
+and tries to connect one time in a second. The kernel log has one line when the peer goes and one
+when it is back. The other transports stay as they were. `ip link set up` still fails when no
+peer listens. passt patch `0008` is about a connection from the same process while the old one is
+still there; a passt that starts new does not need it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet (vecpeer.c)
+kernels/linux/build.sh uml-inproc boot
+```
+
+## Done
+
+2026-12-25, two leased machines, `uml-smp` and `uml-inproc` with 2 CPUs. passt ended 3 times and
+started at once, with a new inode each time. Without `0127` no new TCP connection worked in the
+16 s after the first end. With it the gaps were 1.0 to 1.3 s. passt away for 30 s: a gap of 30.7
+to 31.1 s, in 6 of 6 boots with 1, 2 and 4 CPUs. passt killed while the send queue was full: 18 of
+18 times the network came back, in at most 2.4 s, of which 1 s is the stop before the kill.
+
+# T-234: UML: the guest panics when the network peer takes no packets for half a second
+
+**Source:** The check of T-233, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+"BUG: failure at lib/dynamic_queue_limits.c:99/dql_completed()!" and a panic, when passt was
+stopped for 2 s while the guest sent UDP at full speed. The released `uml-smp` (podos-20261216)
+and `uml-inproc` (vm-20261218) did it in 8 of 8 boots with 2 CPUs. With TCP alone it did not show
+in 10 boots.
+
+## Premise
+
+The driver counts the bytes in its send queue wrong in three places. The work after a TX timeout
+(0.5 s) sets the count to 0 with packets in the queue: the panic. A packet that the full queue
+drops is counted with another lock than the packets that go out: counts get lost, and 1.5 to
+4.5 MB stayed in flight after a flood of 9 s on `uml-inproc`. And a device that goes down leaves
+the packets of its queue in the count; this one was found by reading.
+
+## Approach
+
+`linux-7.4/0128`: the driver has no TX timeout any more, because nothing is lost and nothing is to
+reset; a drop takes the lock of the completions; and the close sets the count to 0. The statistics
+(`ethtool -S`) take no lock now: with the new lock of a drop their order stopped an SMP guest for
+ever. For older kernels, `vec=0` in the options of the
+network device goes round it: no panic in 10 of 10 boots.
+
+A peer that takes nothing for more than a second gives one line in the kernel log for each such
+time, not one each second.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet (vecpeer.c)
+```
+
+## Done
+
+2026-12-25, two leased machines. Without `0128` the case "reads nothing for 2 s" panics on
+`uml-smp` and `uml-inproc` (2 CPUs), and a stop of passt panics `uml` in 2 of 2 boots. With the
+first part alone, "stay in flight after a flood" is red on `uml-smp` with 2 and 4 CPUs. With
+`0128` both cases are green on the three targets. The statistics beside a full queue: the guest
+stood still in 9 of 9 boots of a first version of `0128` with a load made for it, and in 0 of 4
+now; `vecnet` finds it on `uml-smp` and `uml-inproc`. Without the third part 92288 bytes stayed
+after a down and up. 54 boots of that first version of `uml-smp` and `uml-inproc` had no
+panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through passt, and stops
+of 1, 10 and 70 s; after UDP nothing stayed in flight. After a stop of 70 s some TCP connections
+still wait 80 s later, with and without the patch: the guest doubles the time between its tries,
+up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
+
 # T-218: Downloads of a build that have one source and no pin of podos
 
 **Source:** The work on T-093, 2026-12-25
@@ -12646,4 +12785,78 @@ that they delete no version. The list of the apk packages of two builds was not 
 
 ```sh
 PODOS_KEPT_ONLY=1 hypervisors/qemu/build.sh amd64   # with docker.io and the Alpine mirror blocked
+```
+
+# T-219: Zig stopped one unkernel build with "No available targets"
+
+**Source:** Run 51793748127 of `kernels.yml`, first attempt, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The job `unkernel` stopped after 27 minutes, after the kernels and before the guest
+programs, in the pinned Zig 0.16.0:
+
+```
+error: sub-compilation of compiler_rt failed
+    note: LLVM failed to parse 'aarch64-unknown-linux5.10.0-gnu2.36.0': No available targets are compatible with triple "aarch64-unknown-linux5.10.0-gnu2.36.0"
+    note: failed to link with LLD: UnableToWriteArchive
+```
+
+## Premise
+
+The second attempt of the same commit passed. No log of the 183 failed runs before has this
+text. 60 compilations for `aarch64-linux-gnu.2.36` with an empty cache each, on another
+host, had no fault. Not proved: that Zig fills its list of targets while a second thread
+reads it.
+
+## Approach
+
+1. When it comes again: note the command and the number of threads.
+2. Fill the cache of Zig with one small program for each target before the build, so
+   that no compilation of `compiler_rt` runs beside another one.
+
+## Prove
+
+```sh
+grep -L "No available targets" LOGS   # the logs of the job unkernel of 20 runs
+```
+
+# T-220: The headers package of a native kernel can hold a temporary file of kbuild
+
+**Source:** Run 51793748127 of `kernels.yml`, second attempt, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`linux-headers-7.4.0-podos_7.4.0-podos-1.8c04eb99_arm64.deb` is not the same in each
+build. The one of this run has a file more than that of `podos-20261225-013ed82`:
+`arch/arm64/include/generated/uapi/asm/.tmp_swab.h`. The other 7942 files, the image package
+and `Image` are the same. `native-arm64-artifact.json` has the SHA-256 of the package, so it
+differs too.
+
+## Premise
+
+kbuild writes a generated header as `.tmp_NAME` first and then compares or renames it.
+By reading: the target of the package copies the directory while another job of the same
+`make` does that. Not shown with a slow step in between.
+
+## Approach
+
+1. Make the generated headers before the package, in a `make` of their own.
+2. Or leave each `.tmp_*` out of the copy, in patch 0008 of `linux-7.4`.
+3. A check: no file `.tmp_*` in a package.
+
+## Prove
+
+```sh
+dpkg-deb -c linux-headers-*_arm64.deb | grep -c '/\.tmp_'    # 0, in 10 builds
 ```

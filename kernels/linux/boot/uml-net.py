@@ -9,7 +9,9 @@
 # frame per message, the bess transport of the vector driver), answer
 # ARP requests and ICMP echo requests for ADDR, and stop after SECONDS. A
 # guest that closes the socket (its interface goes down) can connect again.
-# An echo request with the id 0x5442 gets 400 replies (vecnet.c).
+# An echo request with the id 0x5442 gets 400 replies (vecnet.c). One with the id
+# 0x5443 gets none: the peer goes, and comes back as vecpeer.c says. One with the
+# id 0x5444 gets 400 echo requests: the guest must answer them.
 # It is a minimal peer for a check, not a network stack: for a real
 # network give the guest slirp4netns --target-type=bess (kernels/README.md).
 # tap: make the tap IFNAME in the current network namespace (root or
@@ -60,20 +62,65 @@ def answer(f, ip):
 
 
 def burst(r):
-    """If r is an echo reply with the id 0x5442."""
+    """The frame to send 400 times when r is an echo reply with the id 0x5442 (r)
+    or 0x5444 (an echo request made of r), or None."""
     icmp = 14 + (r[14] & 15) * 4
-    return r[12:14] == b"\x08\x00" and r[icmp + 4 : icmp + 6] == b"\x54\x42"
+    if r[12:14] != b"\x08\x00" or r[icmp + 4 : icmp + 6] not in (b"\x54\x42", b"\x54\x44"):
+        return None
+    if r[icmp + 5] == 0x42:
+        return r
+    q = bytearray(r)
+    q[icmp], q[icmp + 2 : icmp + 4] = 8, b"\0\0"
+    q[icmp + 2 : icmp + 4] = struct.pack("!H", csum(bytes(q[icmp:])))
+    return bytes(q)
 
 
-def bess(path, addr, seconds):
-    ip = socket.inet_aton(addr)
-    end = time.monotonic() + seconds
+def listen(path):
     if os.path.lexists(path):
         os.unlink(path)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     srv.bind(path)
     srv.listen(1)
-    srv.settimeout(seconds)
+    return srv
+
+
+def go(f):
+    """The kind and the seconds, if f tells the peer to go (vecpeer.c)."""
+    icmp = 14 + (f[14] & 15) * 4 if len(f) > 14 else 0
+    if f[12:14] == b"\x08\x00" and f[23] == 1 and f[icmp : icmp + 1] == b"\x08" and f[icmp + 4 : icmp + 6] == b"\x54\x43":
+        return f[icmp + 6], f[icmp + 7]
+    return None
+
+
+def away(path, srv, conn, kind, seconds):
+    """The peer goes; the socket that listens, and the connection if it stays."""
+    if kind in (4, 5):
+        time.sleep(seconds)
+        return srv, conn
+    if kind == 2:
+        time.sleep(1)
+    conn.close()
+    if kind == 1:
+        return srv, None
+    srv.close()
+    if kind != 3:
+        time.sleep(seconds)
+        return listen(path), None
+    srv = listen(path)
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        srv.settimeout(max(0.01, end - time.monotonic()))
+        try:
+            srv.accept()[0].close()
+        except socket.timeout:
+            break
+    return srv, None
+
+
+def bess(path, addr, seconds):
+    ip = socket.inet_aton(addr)
+    end = time.monotonic() + seconds
+    srv = listen(path)
     conn = None
     replies = 0
     while time.monotonic() < end:
@@ -86,9 +133,13 @@ def bess(path, addr, seconds):
             f = conn.recv(65536)
             if not f:
                 raise ConnectionResetError
+            if go(f):
+                srv, conn = away(path, srv, conn, *go(f))
+                continue
             r = answer(f, ip)
-            for _ in range(0 if not r else 400 if burst(r) else 1):
-                conn.send(r)
+            many = burst(r) if r else None
+            for _ in range(0 if not r else 400 if many else 1):
+                conn.send(many or r)
                 replies += 1
         except socket.timeout:
             break

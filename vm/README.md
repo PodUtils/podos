@@ -233,6 +233,12 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0008` | a UML kernel that restarts in place connects again and never closed its old socket: the new connection takes its place. Only the same process can do that |
 | `0009` | an ACK for the guest got lost, and the guest sends the data again: it gets the ACK again. Before, one login of some 700 beside busy CPUs stood still for a minute or more |
 
+passt can be updated under a running guest, with a kernel that has patch
+`linux-7.4/0127` (T-233): end it, and start the new one with the same words on the same
+socket path. The guest has no carrier meanwhile, and connects again within about a second.
+The TCP connections through passt are lost: passt has them in its memory. The first
+`ip link set eth0 up`, and so the start of the guest, needs a passt that listens.
+
 `vm/passt/check.py PASST` plays the guest and checks these cases, with no
 network and no privilege. The program is one static file (musl, the pinned
 Zig). Two builds give the same bytes.

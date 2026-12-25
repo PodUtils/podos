@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**202 entries: 49 open, 35 partial, 0 blocked, 118 done.**
+**207 entries: 52 open, 34 partial, 0 blocked, 121 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 16 | 0 | 50 | 67 |
-| P2 | 16 | 14 | 0 | 52 | 82 |
-| P3 | 32 | 5 | 0 | 14 | 51 |
-| All | 49 | 35 | 0 | 118 | 202 |
+| P1 | 1 | 16 | 0 | 51 | 68 |
+| P2 | 16 | 13 | 0 | 54 | 83 |
+| P3 | 35 | 5 | 0 | 14 | 54 |
+| All | 52 | 34 | 0 | 121 | 207 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ There is no `XL`: split larger work into two entries.
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |
 | [T-091](core.md) | P2 | S | M1 | defect | done | A flush of the guest does not sync the ubd file of the host |
 | [T-092](core.md) | P2 | S | M1 | defect | done | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
-| [T-093](core.md) | P2 | S | M1 | defect | partial | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
+| [T-093](core.md) | P2 | S | M1 | defect | done | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
 | [T-094](core.md) | P1 | M | M2 | feature | done | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
@@ -232,6 +232,8 @@ There is no `XL`: split larger work into two entries.
 | [T-216](core.md) | P2 | S | M1 | measurement | done | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
 | [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |
 | [T-218](core.md) | P3 | M | M2 | feature | open | Downloads of a build that have one source and no pin of podos |
+| [T-219](core.md) | P3 | S | M2 | defect | open | Zig stopped one unkernel build with "No available targets" |
+| [T-220](core.md) | P3 | S | M2 | defect | open | The headers package of a native kernel can hold a temporary file of kbuild |
 | [T-221](core.md) | P2 | L | M1 | feature | open | uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts |
 | [T-222](core.md) | P2 | M | M1 | defect | open | UML: calls of the host that can wait and that a guest CPU still makes |
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |
@@ -240,5 +242,8 @@ There is no `XL`: split larger work into two entries.
 | [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | open | No image of podos has a browser, or Docker for a box of its own |
+| [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
+| [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
+| [T-236](core.md) | P3 | S | M1 | defect | open | um_free_irq() frees an entry that the handler of SIGIO can still have |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |

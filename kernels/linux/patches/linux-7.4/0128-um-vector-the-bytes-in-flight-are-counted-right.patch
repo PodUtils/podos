@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 12:30:00 +0000
+Subject: [PATCH] um: vector: the bytes in flight are counted right
+
+The driver tells the network core how many bytes are in its send queue (BQL,
+lib/dynamic_queue_limits.c). It did that wrong in three places:
+
+1. The work after a TX timeout set the count to 0 with packets in the queue.
+   When they went out, dql_completed() found more bytes than were sent, and the
+   guest panicked: "BUG: failure at lib/dynamic_queue_limits.c:99/
+   dql_completed()!". A TX timeout came when the program at the other end took
+   nothing for 0.5 s and the guest went on to send: a passt that was stopped
+   for 2 s under a flood of UDP was enough. Nothing is lost at such a time, and
+   there is nothing to reset. So the driver has no TX timeout any more. It
+   polls while packets wait, and writes one line for a stall of more than a
+   second; the watchdog of the network core wrote one each second.
+2. vector_enqueue() counted a packet that it dropped as complete, with the
+   tail lock. consume_vector_skbs() does the same on another CPU with the head
+   lock, and BQL takes one completion at a time. Counts got lost, and bytes
+   stayed in flight for ever: 1.5 to 4.5 MB after a flood of 9 s on
+   uml-inproc. Take the head lock for it.
+3. vector_net_close() frees the packets in the queue and left them in the
+   count. Set it to 0 there.
+
+With 2 a reply to a packet takes the head lock of the TX queue below
+vector_poll(), which has the one of the RX queue. vector_get_ethtool_stats()
+took them in the other order, and "ethtool -S" under load stopped the guest. It
+only reads words that live as long as the device: it takes no lock now.
+
+Origin: podos (T-234). Linux 7.4 has all three, and 7.3.7 showed the first two.
+
+Reproducer: "vecnet" of kernels/linux/boot/vecnet.c and vecpeer.c, with 2 CPUs.
+1: "reads nothing for 2 s" panics. 2 and 3: "bytes stay in flight". The lock
+order: the guest stands still after "reads nothing for 2 s".
+---
+ arch/um/drivers/vector_kern.c | 76 +++++++++++++++++---------------
+ arch/um/drivers/vector_kern.h |  6 ++-
+ 2 files changed, 44 insertions(+), 38 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -370,12 +370,21 @@ static int vector_enqueue(struct vector_queue *qi, struct sk_buff *skb)
+ 	return queue_depth;
+ drop:
+ 	qi->dev->stats.tx_dropped++;
++	spin_unlock(&qi->tail_lock);
+ 	if (skb != NULL) {
+ 		packet_len = skb->len;
+ 		dev_consume_skb_any(skb);
++		/*
++		 * BQL takes one completion at a time: consume_vector_skbs() on
++		 * another CPU does its own under this lock. Without it counts get
++		 * lost, and bytes stay in flight for ever. This can run below
++		 * vector_poll(), which has the lock of the RX queue: so nobody
++		 * may take that one with this one held.
++		 */
++		spin_lock(&qi->head_lock);
+ 		netdev_completed_queue(qi->dev, 1, packet_len);
++		spin_unlock(&qi->head_lock);
+ 	}
+-	spin_unlock(&qi->tail_lock);
+ 	return queue_depth;
+ }
+ 
+@@ -427,6 +436,27 @@ static bool vector_peer_error(struct vector_private *vp, int err)
+ 				err == -ENOTCONN || err == -ECONNREFUSED);
+ }
+ 
++/*
++ * The peer takes nothing: the packets wait in the queue and go out later, so
++ * there is nothing to repair, and the watchdog of the network core is not in
++ * use. One line for each stall of more than a second.
++ */
++static void vector_look_for_stall(struct vector_private *vp, bool stalled)
++{
++	if (!stalled) {
++		vp->stalled = false;
++		vp->stall_said = false;
++	} else if (!vp->stalled) {
++		vp->stalled = true;
++		vp->stall_since = jiffies;
++	} else if (!vp->stall_said && time_after(jiffies, vp->stall_since + HZ)) {
++		vp->stall_said = true;
++		vp->estats.tx_timeout_count++;
++		if (net_ratelimit())
++			netdev_warn(vp->dev, "the host takes no packets, they wait\n");
++	}
++}
++
+ static int vector_send(struct vector_queue *qi)
+ {
+ 	struct vector_private *vp = netdev_priv(qi->dev);
+@@ -473,6 +503,7 @@ static int vector_send(struct vector_queue *qi)
+ 				}
+ 				result = send_len;
+ 			}
++			vector_look_for_stall(vp, result == 0);
+ 			if (result > 0) {
+ 				consume_vector_skbs(qi, result, READ_ONCE(vp->peer_lost));
+ 				/* This is equivalent to an TX IRQ.
+@@ -1234,6 +1265,10 @@ static int vector_net_close(struct net_device *dev)
+ 	if (vp->tx_queue != NULL)
+ 		destroy_queue(vp->tx_queue);
+ 	vp->tx_queue = NULL;
++	/* The packets that were in it are gone */
++	netdev_reset_queue(dev);
++	vp->stalled = false;
++	vp->stall_said = false;
+ 	kfree(vp->fds);
+ 	vp->fds = NULL;
+ 	vp->in_error = false;
+@@ -1276,15 +1311,6 @@ static int vector_poll(struct napi_struct *napi, int budget)
+ 	return work_done;
+ }
+ 
+-static void vector_reset_tx(struct work_struct *work)
+-{
+-	struct vector_private *vp =
+-		container_of(work, struct vector_private, reset_tx);
+-	netdev_reset_queue(vp->dev);
+-	netif_start_queue(vp->dev);
+-	netif_wake_queue(vp->dev);
+-}
+-
+ /* NAPI and the IRQs for the FDs. After an error vector_net_close() cleans up. */
+ static int vector_start_fds(struct vector_private *vp)
+ {
+@@ -1512,15 +1538,6 @@ static void vector_net_set_multicast_list(struct net_device *dev)
+ 	return;
+ }
+ 
+-static void vector_net_tx_timeout(struct net_device *dev, unsigned int txqueue)
+-{
+-	struct vector_private *vp = netdev_priv(dev);
+-
+-	vp->estats.tx_timeout_count++;
+-	netif_trans_update(dev);
+-	schedule_work(&vp->reset_tx);
+-}
+-
+ static netdev_features_t vector_fix_features(struct net_device *dev,
+ 	netdev_features_t features)
+ {
+@@ -1660,22 +1677,12 @@ static void vector_get_ethtool_stats(struct net_device *dev,
+ {
+ 	struct vector_private *vp = netdev_priv(dev);
+ 
+-	/* Stats are modified in the dequeue portions of
+-	 * rx/tx which are protected by the head locks
+-	 * grabbing these locks here ensures they are up
+-	 * to date. vector_poll() takes them in a softirq: with softirqs
+-	 * on, one that comes here would wait for this CPU for ever.
++	/*
++	 * No lock: each number is one word, and they live as long as the device.
++	 * The locks of the queues are taken in the order RX, TX by a poll that
++	 * answers a packet, and a reader stopped it for ever.
+ 	 */
+-
+-	if (vp->tx_queue)
+-		spin_lock_bh(&vp->tx_queue->head_lock);
+-	if (vp->rx_queue)
+-		spin_lock_bh(&vp->rx_queue->head_lock);
+ 	memcpy(tmp_stats, &vp->estats, sizeof(struct vector_estats));
+-	if (vp->rx_queue)
+-		spin_unlock_bh(&vp->rx_queue->head_lock);
+-	if (vp->tx_queue)
+-		spin_unlock_bh(&vp->tx_queue->head_lock);
+ }
+ 
+ static int vector_get_coalesce(struct net_device *netdev,
+@@ -1722,7 +1729,6 @@ static const struct net_device_ops vector_netdev_ops = {
+ 	.ndo_stop		= vector_net_close,
+ 	.ndo_start_xmit		= vector_net_start_xmit,
+ 	.ndo_set_rx_mode	= vector_net_set_multicast_list,
+-	.ndo_tx_timeout		= vector_net_tx_timeout,
+ 	.ndo_set_mac_address	= eth_mac_addr,
+ 	.ndo_validate_addr	= eth_validate_addr,
+ 	.ndo_fix_features	= vector_fix_features,
+@@ -1843,7 +1849,6 @@ static void vector_eth_configure(
+ 	vp->req_size	= get_req_size(def);
+ 
+ 	dev->features = dev->hw_features = (NETIF_F_SG | NETIF_F_FRAGLIST);
+-	INIT_WORK(&vp->reset_tx, vector_reset_tx);
+ 	INIT_DELAYED_WORK(&vp->peer_work, vector_peer_work);
+ 	vp->has_peer	= uml_vector_has_peer(def);
+ 
+@@ -1852,7 +1857,6 @@ static void vector_eth_configure(
+ 	/* FIXME */
+ 	dev->netdev_ops = &vector_netdev_ops;
+ 	dev->ethtool_ops = &vector_net_ethtool_ops;
+-	dev->watchdog_timeo = (HZ >> 1);
+ 	/* primary IRQ - fixme */
+ 	dev->irq = 0; /* we will adjust this once opened */
+ 
+diff --git a/arch/um/drivers/vector_kern.h b/arch/um/drivers/vector_kern.h
+--- a/arch/um/drivers/vector_kern.h
++++ b/arch/um/drivers/vector_kern.h
+@@ -82,8 +82,6 @@ struct vector_private {
+ 
+ 	struct timer_list tl;
+ 
+-	/* Scheduled "remove device" work */
+-	struct work_struct reset_tx;
+ 	struct vector_fds *fds;
+ 
+ 	struct vector_queue *rx_queue;
+@@ -122,6 +120,10 @@ struct vector_private {
+ 	bool in_write_poll;
+ 	bool in_error;
+ 
++	/* The host takes no packets: since when, and is it in the log */
++	unsigned long stall_since;
++	bool stalled, stall_said;
++
+ 	/* A peer that can go and come back (bess), see vector_peer_work() */
+ 	bool has_peer;
+ 	int peer_lost;
