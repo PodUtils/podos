@@ -11022,20 +11022,19 @@ With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
 kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill 0
 ```
 
-# T-216: uml-inproc: the start of a program waits for the host to fill kernel memory
+# T-216: 0164 in uml-inproc: measure it again on a kernel with inproc/0134
 
 **Source:** The measurement of `linux-7.4/0164` on `uml-inproc`, 2026-12-25
 **Category:** measurement
 **Milestone:** M1
 **Priority:** P2
-**Effort:** M
+**Effort:** S
 **Status:** open
 
 ## Problem
 
 `uml-inproc` does not have `linux-7.4/0164`, the barriers of native x86. With it most
-operations gain, but fork+exec of the bench gets slower. The cause is not known. And a
-fork with a new host process takes more than 1 ms, most of it in one step.
+operations gain, but fork+exec of the bench gets slower, and no cause is shown.
 
 ## Premise
 
@@ -11056,16 +11055,15 @@ two kernels differ in 0164 and 0165 only:
   new process fills the busy kernel memory, 2 blocks of 2 MiB (`um_map_hot()`,
   `MADV_POPULATE_WRITE`), and the guest CPU waits for it.
 
-Not measured: how many busy blocks (`/proc/inproc`, first line) each kernel has in the
-first case. A sample of the host chooses them, so another number of blocks can be the
-whole difference. That is a guess.
+`inproc/0134` takes `um_map_hot()` out. The number of blocks came from samples of the
+host, so it can have been another one in each kernel. Then the difference came with
+`um_map_hot()` and not with 0164. That is not shown.
 
 ## Approach
 
-1. Read `/proc/inproc` in the first case with both kernels. When the numbers differ,
-   0164 is not the cause: put it into `uml-inproc.env`.
-2. Measure a start with 0, 1 and 2 blocks filled ahead, with the page faults that come
-   later, and let the guest CPU not wait for it.
+Compare `uml-inproc` with and without 0164, both with `inproc/0134`, the root on ext4.
+When fork+exec is level, put 0164 into `uml-inproc.env`. When not, look for what
+fork+exec waits for with `um.trace=1` in that case.
 
 ## Prove
 
