@@ -27,7 +27,7 @@ rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp" "$d/share"
 s="$(mktemp -d /tmp/podos-lostio.XXXXXX)" peers=()
 trap 'kill "${peers[@]}" 2>/dev/null || true; rm -rf "$s"' EXIT
 for i in flood:0 flood:1 echo:2; do
-	python3 -I "$here/lostio.py" "${i%:*}" "$s/${i#*:}" $((secs + 90)) &
+	python3 -I "$here/lostio.py" "${i%:*}" "$s/${i#*:}" "$secs" &
 	peers+=($!)
 done
 for _ in $(seq 100); do [ ! -S "$s/0" ] || [ ! -S "$s/1" ] || [ ! -S "$s/2" ] || break; sleep 0.1; done
@@ -38,9 +38,9 @@ env TMPDIR="$d/tmp" timeout -k 10 $((secs + 80)) "$image" mem=256M "$@" "hostfs.
 	"uml_dir=$d/uml" umid=lostio panic=-1 </dev/null >"$d/log" 2>&1 || rc=$?
 line="$(tr -d '\r' <"$d/log" | grep -aE '^lostio: (pass|fail)' | sed -n 1p || true)"
 if [ -z "$line" ]; then
+	# The flood has ended by now, so this is no guest that gets no CPU: it hangs, or it died.
 	tail -n 8 "$d/log" | cut -c1-200 >&2
-	echo "boot check $name: fail: lostio: exit $rc with no result" >&2
-	exit 1
+	line="lostio: fail: the guest gave no result in $((secs + 80)) s (exit $rc)"
 fi
 echo "boot check $name: $line"
 case "$line" in
