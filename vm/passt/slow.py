@@ -7,12 +7,16 @@
 The window for the guest becomes less than one segment, and mostly not zero. When the
 server reads again, passt says so. The guest here never asks for it: a real one asks
 after 200 ms and more (patch 0011).
+And while its window is shut (patch 0014):
+  again    data for the guest that got lost comes again
+  cost     passt looks at such a server less than 50 times in a second
 Exit codes: 0 it passes, 1 it fails, 64 usage.
 """
 
 import os
 import socket
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
@@ -30,7 +34,7 @@ class Upload:
         _, self.peer, _, opts, _ = g.recv(sport, options=True)
         self.shift, self.limit = check.scale(opts), g.window
         self.server, _ = s.accept()
-        self.sent, self.acked, self.window = 0, 0, g.window
+        self.sent, self.acked, self.window, self.data = 0, 0, g.window, 0
         g.send(check.GW, sport, self.port, check.ACK, 1001, self.peer + 1)
 
     def go(self, seconds, end=lambda: False):
@@ -48,10 +52,11 @@ class Upload:
         self.g.s.settimeout(seconds)
         self.quiet = False
         try:
-            _, _, ack, _, _ = self.g.recv(self.sport)
+            _, _, ack, data, _ = self.g.recv(self.sport)
         except TimeoutError:
             self.quiet = True
             return
+        self.data += bool(data)
         self.acked, self.window = ack - 1001 & 0xFFFFFFFF, self.g.window << self.shift
         self.limit = max(self.limit, self.acked + self.window)
 
@@ -65,6 +70,11 @@ class Upload:
         except BlockingIOError:
             return n
         return n
+
+
+def wakes(pid):
+    """How often this process has slept."""
+    return int(check.status(pid, "voluntary_ctxt_switches"))
 
 
 def main(argv):
@@ -82,6 +92,15 @@ def main(argv):
                 u.go(1.5, lambda u=u: u.window >= u.mss)
                 check.need(shut < mss <= u.window, f"slow: segments of {mss} bytes: the window was {shut}, the server "
                            f"read {took} bytes, and now it is {u.window}")
+            u = Upload(g, 4510, 1460)
+            u.go(0.3)
+            u.server.sendall(b"answer")
+            a, t = wakes(p.pid), time.time()
+            while time.time() < t + 3:
+                u.hear(0.2)
+            rate = (wakes(p.pid) - a) / (time.time() - t)
+            check.need(u.window < 1460 and u.data > 1, f"slow: again: the window is {u.window}, and lost data came {u.data} times in 3 s")
+            check.need(rate < 50, f"slow: cost: passt woke up {rate:.0f} times in a second")
         finally:
             p.terminate()
     return 0
