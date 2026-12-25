@@ -49,7 +49,7 @@ nproc-100      | --user own | nproc=100 | - | ok | ok | ok | ok
 sleepers       | --pids-limit 500 | none | hi.sleepers=800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800
 again          | --user own | nproc=150 | hostfs.hi=/tmp hi.again=2 hi.small=1 | - | ok:boot 3 | ok:boot 3 | ok:boot 3
 cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
-cpus-64        | - | none | ncpus=64 | ok:cpus 0-63 | ok:cpus 0-7 | - | -
+cpus-64        | - | none | ncpus=64 hi.small=1 | ok:cpus 0-63 | ok:cpus 0-7 | - | -
 mem-128        | - | none | mem=128M hi.small=1 | ok | ok | ok | ok
 mem-96         | - | none | mem=96M ncpus=8 hi.small=1 | ok | ok | - | -
 cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | - | -
