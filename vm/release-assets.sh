@@ -30,13 +30,15 @@ done
 (cd "$out" && rm -f SHA256SUMS && for f in *; do case $f in RELEASE-NOTES.md) ;; *) sha256sum -- "$f" ;; esac; done >../vm-sums && mv ../vm-sums SHA256SUMS)
 {
 	echo "Parts of a VM that is an ordinary process: no /dev/kvm, no root, no namespace (vm/README.md)."
+	awk '/^## /{ on = ($0 == "## vm releases"); next } on { sub(/^###/, "##"); print }' "$(dirname "$0")/../docs/changes.md"
+	echo "## The parts"
 	echo
 	echo "* \`ubuntu-vm-amd64.ext4.zst\`: the root disk, Ubuntu 24.04 server with Docker, Podman, Tailscale and Node.js. Unpack it with \`zstd -d --long=27\`. It holds no key, no machine id and no state of any machine (vm/image/audit.sh)."
 	echo "* \`passt-linux-ARCH\`: its network, one static program, with the patches of vm/passt/patches. \`passt-*.tar.xz\` is its source."
 	echo "* \`vm-state-linux-ARCH\`: saves the disk of a running machine as a directory, and restores it on another host (vm/STATE.md)."
 	echo
 	if [ -f "$out/uml-inproc-linux" ]; then
-		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It is new. It passes its checks on hosts with Linux 6.12, 6.18 and 7.3 (TODO/core.md, T-095). \`vm-state\` can save it while it runs."
+		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It passes its checks on hosts with Linux 6.12, 6.18 and 7.3 (TODO/core.md, T-095). \`vm-state\` can save it while it runs."
 		echo "  Known: a program that seals a new memfd while memory is very short can get EBUSY. An old runc (1.1) then fails to start a container: start it again. The runc of this image does not do this."
 		echo "  Known: while the host is short of memory and a program of the guest reads /proc/meminfo some 50 times in a second, the kernel can end another program than the one that takes the memory."
 		echo
