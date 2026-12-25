@@ -9478,7 +9478,8 @@ without it had 13 such devices.
 
 2026-12-25. `linux-7.4/0071` is in `uml`, `uml-smp`, `uml-smp-bbr3` and `uml-inproc`. The
 check `netdevs` (`kernels/linux/boot/umlreview.c`) fails on each network device but `lo` and
-`vec*`. It is in the list of each of these four kernels, and each boot check of `podos-20261225-013ed82` (run
+`vec*`. It is in the list of each of these four kernels, and each boot check of
+`podos-20261225-013ed82` (run
 51774233266, commit `013ed82e`)
 says `every check of /checks passed`. `vm/README.md` gives the new default.
 
