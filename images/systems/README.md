@@ -35,22 +35,23 @@ for apt, pacman and apk.
 
 | System | Pin | A build next year |
 | --- | --- | --- |
-| Ubuntu | a day of snapshot.ubuntu.com | works, the service keeps old days |
+| Ubuntu | a day of snapshot.ubuntu.com | works: the service keeps old days, and a release keeps the packages of the image |
 | Arch | `packages.lock`: each file with its SHA-256 | works: a release keeps the files that the mirror drops |
 | Alpine | the same | the same |
 
 The mirrors of Arch and Alpine drop a version some days after the next one comes. So a
-prerelease `packages-DATE-SHA` keeps each file of the locks in `SYSTEM-packages-ID.tar`,
+prerelease `packages-SYSTEM-ID` keeps each file of the locks in `SYSTEM-packages-ID.tar`,
 some 830 MiB, and `SYSTEM/kept.env` has its URL and SHA-256 (`kept.sh`; ID is a hash of
 the pins). `ci.sh` takes the files from there before a build, and from the mirror only
 when the release does not answer. The files are those of the distribution, unchanged.
-`SYSTEM-packages-ID.licenses.txt` has the licence of each. Debian and Ubuntu need no
-copy: snapshot.debian.org and snapshot.ubuntu.com keep each version. Ubuntu promises that
-for two years.
+`SYSTEM-packages-ID.licenses.txt` has the licence of each. Debian and Ubuntu come through
+a mirror on the build host (`../tools/mirror.py`): from snapshot.debian.org or its second host,
+and from snapshot.ubuntu.com or the release that `ubuntu/kept.env` names. The packages of
+the features of Ubuntu have no copy.
 
-A new pin: dispatch `locks.yml`, from `main` or from a branch. It publishes the prerelease, and its artifact
+A new pin: dispatch `locks.yml` with the set `arch` or `alpine`, from `main` or from a branch. It publishes the prerelease, and its artifact
 `locks-SYSTEM` is a patch for the locks and `kept.env`. Apply it, build, and run the
-checks. With the same packages as before it makes nothing. `relock.sh SYSTEM OUT TAG` does
+checks. With the same packages as before it makes nothing. `relock.sh SYSTEM OUT` does
 the same work on a machine, without the release. The gate is red for locks that no
 release keeps (`kept.sh check`). From a branch that changes a workflow, the tag is at the
 head of `main`, because GitHub lets no run tag such a commit; the notes name the commit of

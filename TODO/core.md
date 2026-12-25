@@ -10459,7 +10459,7 @@ node images/web/system/run.mjs --only 19    # the old connections end, a new one
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -10485,6 +10485,14 @@ cost is the difference of two bundles.
 ```sh
 kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
 ```
+
+## Done
+
+2026-12-25, steps 2 and 3. Run 51686821752 built the bundle, one with no linux/0013, and
+one with no linux/0012 and no `HID_MULTITOUCH`, and ran them in turns for 14 rounds with the
+first bundle twice. `OPTIONS.md` has the numbers. linux/0013 stays: 200 starts take 16 % less
+time with 2 CPUs and 25 % less with 4. The other two cost 24 kB and no time.
+Left: the park patches 0014 to 0016, and the wheel apart from the fingers.
 
 # T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
 
@@ -10960,4 +10968,48 @@ prints the memory that is left (`host memory`), which the formula needs.
 
 ```sh
 kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with docker --memory
+```
+
+# T-218: Downloads of a build that have one source and no pin of podos
+
+**Source:** The work on T-093, 2026-12-25
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`scripts/pins.py` knows the files and commits of the pin files. These downloads of a build
+are not in it, and have no second source:
+
+- the packages of Alpine that `hypervisors/qemu/container.sh` installs with `apk add`. They
+  have no pin at all: the mirror gives the newest of the branch, so the same commit can
+  give another QEMU a month later;
+- the container images by digest (Alpine for QEMU, Debian for the image tools, three
+  images of the web checks): docker.io only;
+- the crates of Cloud Hypervisor, Firecracker and r64m: crates.io, by `Cargo.lock`;
+- the Rust toolchains that `rustup` installs, and the files of `images/tools/rustdist.py`:
+  static.rust-lang.org, by the checksums of a pinned manifest;
+- the packages of the features of Ubuntu (`images/systems/features-in.sh`), in no release.
+
+## Premise
+
+Read in the logs of all 183 failed runs from 2026-12-02 to 2026-12-24 but those of
+issue-sync: none of these hosts stopped a job. crates.io and static.rust-lang.org say
+that they delete no version. The list of the apk packages of two builds was not compared.
+
+## Approach
+
+1. `apk add` from a lock with a SHA-256 for each file, as in `images/systems/alpine`, and the
+   files in the set `hypervisors`.
+2. The container images as OCI archives in a set of their own, and `docker load` when
+   the registry does not answer.
+3. `cargo vendor` tars only when crates.io has failed once.
+
+## Prove
+
+```sh
+PODOS_KEPT_ONLY=1 hypervisors/qemu/build.sh amd64   # with docker.io and the Alpine mirror blocked
 ```

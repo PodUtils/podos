@@ -47,6 +47,18 @@ The row `containers and netdev` is the difference of two bundles of CI (runs
 51326775944 and 51382368216), not a run of `measure.sh`. Not measured yet:
 ip6tables, `SYN_COOKIES` and `INET_DIAG_DESTROY`.
 
+## The input and scheduler patches
+
+Medians of 14 rounds in turns on one runner (run 51686821752); the
+bundle was in each round twice, and the two differ by some 5 %.
+
+| Without it | the bundle | gzip -9 | What the bundle has with it |
+| --- | ---: | ---: | --- |
+| `linux/0013` (the choice of a CPU) | -119 | +25 | 200 starts of a program, one after the other: 105 ms, not 126 ms, with 2 CPUs; 95 ms, not 128 ms, with 4. With 1 CPU, 4 shells at once, pipes and `md5sum`: no difference |
+| `linux/0012` (the wheel) and `HID_MULTITOUCH`, together | -23,843 | -10,410 | small steps of the wheel, and several fingers. No difference in boot, speed or memory |
+
+The park patches `linux/0014` to `0016` are not measured (T-188).
+
 ## BPF
 
 `BPF_SYSCALL` is the largest option, and it is on. It gives the units of
