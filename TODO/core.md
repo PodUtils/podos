@@ -11067,8 +11067,19 @@ of guest CPUs, 288,000 times in all.
    held, the longest read took 2,351 ms before and 151 ms after.
 4. Left: open, close, read, stat, readdir and changes of names on hostfs still run on the
    guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
-5. Left: the disk threads hold the guest back before the host does (the rule of
-   `0122`).
+5. Left, and not for the next release: the disk threads hold the guest back before the
+   host does (the rule of `0122`). For six disk threads in place of one:
+   - The counters of the rule are shared by all threads: `__atomic` functions.
+   - A write that waits must not keep one of the two threads that are free for reads. Four
+     writes at most are at a thread now, so the wait belongs into these four.
+   - Give the request back before the long wait, and after the short sleep. Else 64
+     writes that wait hold all tags (T-223).
+   - Fall back from `sync_file_range()` to `fdatasync()` only on ENOSYS, EPERM, EINVAL and
+     ESPIPE. Each other error belongs to the next flush of the guest: the host reports it
+     one time.
+   - Reads have tags of their own already (`inproc/0141`).
+   - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
+     comes only when the list was empty.
 6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
    `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
    looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
