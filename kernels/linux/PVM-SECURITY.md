@@ -111,8 +111,8 @@ shows it with `PVM_LEVELS=5`.
 | TCG (`-cpu max`) | 1 | 5 | `abi` fails | `boot`, `idle` and `abi` pass |
 
 "All" is each test of `pvm-nested.sh`, and each run also has the CPU model Skylake-Server
-on the same machine. In `abi`, each run before the patches fails `star`, `pgtbl`, `sysret`,
-`rerun`, `staleirq` and `realirq`. `cpuidfault` fails on the AMD CPUs with
+on the same machine. In `abi`, each of the 8 runners fails `star`, `pgtbl`, `sysret`,
+`rerun`, `staleirq` and `realirq` before the patches. `cpuidfault` fails on the AMD CPUs with
 `setcpuid=cpuid_fault` only. `stress reap` needs an exact moment: before the patch it failed on
 2 of the 8 runners (EPYC 7763 and 9V74) and under TCG, and passed on the 6 others.
 
