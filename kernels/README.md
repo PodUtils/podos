@@ -663,6 +663,18 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0140` (T-207, `boot/hostjob.sh`): a host thread writes to a file of the host, for
   the console and for hostfs. The host can hold a writer up for a minute, and a
   guest CPU that waits there hears no interrupt. The program waits as before.
+  To hand a write over costs time. One call takes up to 1 MiB, so large writes
+  gain, and small ones on `uml-inproc` lose. MB/s for `write()` on hostfs,
+  medians of nine rounds in turns on a hosted runner with 4 CPUs:
+
+| `write()` of | The share is on | `uml-inproc`, without | with | `uml`, without | with |
+| --- | --- | --- | --- | --- | --- |
+| 4 KiB | ext4 | 879 | 47 | 127 | 124 |
+| 64 KiB | ext4 | 627 | 425 | 682 | 819 |
+| 1 MiB | ext4 | 602 | 2000 | 967 | 2336 |
+| 4 KiB | tmpfs | 622 | 49 | 126 | 119 |
+| 64 KiB | tmpfs | 1171 | 552 | 786 | 762 |
+| 1 MiB | tmpfs | 1174 | 1571 | 1196 | 1673 |
 
 #### Page tables
 

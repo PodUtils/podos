@@ -10439,7 +10439,10 @@ of guest CPUs, 288,000 times in all.
    guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
 5. Left: the disk threads hold the guest back before the host does (the rule of
    `0122`).
-6. The old speed with no wait: T-221.
+6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
+   `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
+   looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
+   33 to 16 on `uml-inproc`, on a host with other load.
 
 ## Prove
 
