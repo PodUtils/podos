@@ -9634,9 +9634,37 @@ a `/dev/shm` with `noexec`: the guest memory was in a memfd (`0065`).
 | ordinary memory, to the GPU and back | 4.6 and 4.4 | 4.1 and 3.7 |
 | pinned memory, a program that sleeps until the event | not measured | 2.7 and 2.6 |
 
-One run on one machine. Not shown: another model or driver version, two GPUs, two
-guests with one GPU, hours of work, a gVisor sandbox with a GPU, graphics, and what
-the last line of the table costs on the host.
+Measured on 2026-12-25 on two machines of the same kind, with the disk of `f656ca63` and no step by
+hand:
+
+* `gpu-test.sh` as a whole: PASS, with the kernel of run 51833444832 and `mem=3000M`.
+* One disk, five boots. Boot 1 copies the driver (756 MiB), and `docker run --device
+  nvidia.com/gpu=all` has CUDA. Boot 2 copies nothing. Boot 3, with another text in the file
+  `version`, copies again. Boot 4 with no GPU, and boot 5 with no `driver/`, give one line in
+  `rw/problems`.
+* Two guests with one GPU at the same time: 75 and 67 rounds in 30 s, no wrong sum.
+* `kill -9` of a program of one guest (3 times) and of the whole guest in its work: the other
+  guest goes on, and the host has no GPU process of the dead guest after 1.2 s.
+* A guest in a gVisor sandbox: CUDA with 1 and 4 threads and with threads that sleep. The
+  released `runsc` does not start on that machine, a container that refuses new
+  namespaces. So it was a build of the branch `go` of gVisor with no namespaces, no seccomp
+  notify, two files in `/sys/module`, and the driver ABI of 580.95.05. The copy of the driver
+  took 4 minutes, so the unit has 900 s now. `docker run` with the GPU in that guest gave no
+  output in 4.5 minutes, one try, cause not known.
+
+Copies and rounds of `cuda.py` in 10 s, host and guest in turn on a quiet machine, the median of 5
+runs in the guest and 10 on the host:
+
+| | Host | Guest, `uml_threads=1` | Guest, `uml_threads=4` |
+| --- | --- | --- | --- |
+| pinned memory, to the GPU and back, GB/s | 12.1 and 13.0 | 10.5 and 11.0 | 10.9 and 11.6 |
+| ordinary memory, GB/s | 4.2 and 4.6 | 4.0 and 4.4 | 4.5 and 4.5 |
+| pinned memory, the program sleeps until the event, GB/s | 12.0 and 12.9 | 2.7 and 2.7 | 2.7 and 2.7 |
+| rounds with 1 thread | 172 | 59 | 57 |
+| rounds with 4 threads | 180 | 50 | 66 |
+
+Not shown: another model or driver version, two GPUs, hours of work, a released `runsc`,
+graphics. T-310 has the slow rows of the table.
 Measured on 2026-12-24 on a machine with no GPU: each step of the test but the
 container, with a CUDA library that computes on the CPU and with `/dev/zero` under
 the names of the devices.
@@ -9647,19 +9675,10 @@ blocking` passes on the T4; no test shows a lost event without it.
 
 ## Approach
 
-1. Run `kernels/linux/boot/gpu-test.sh` in a gVisor sandbox with a GPU, and for
-   hours. Measure `cuda.py ... blocking` on the host too.
-2. The NVIDIA container toolkit is in the disk as pinned packages (`vm/image/pin.env`), not
-   as the runtime of Docker. Written on 2026-12-26.
-3. `podos-vm-gpu.service` in the disk: when the seed has the directory `driver`, it goes in
-   place before Docker starts, and the CDI file is written at each boot. Written on
-   2026-12-26. `vm/boot/check.sh` passes with a disk of this commit on `uml-smp`, with no
-   internet: the driver goes in place one time, `rw/problems` says that there is no GPU, and a
-   container gets a CDI device with no other runtime. A fake device and a stub of
-   `nvidia-ctk` show the rest of the script. Not shown: a real GPU.
-4. `devices.sh`, `driver-files.sh` and `cuda.py` go into the vm release as `vm-gpu-NAME`.
-   Written on 2026-12-26.
-5. Run `gpu-test.sh` again on a host with a GPU: it uses the steps 2 and 3 now.
+1. Run `gpu-test.sh` in a gVisor sandbox for an hour. It needs a host where the released
+   `runsc` starts, with a driver of its list (`runsc nvproxy list-supported-drivers`). Look at
+   `docker run` with the GPU there.
+2. Run it on another model, and on a host with two GPUs.
 
 ## Prove
 
@@ -9709,7 +9728,7 @@ kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep fork_4t /tmp/w/uml-
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9722,21 +9741,60 @@ says so.
 
 ## Premise
 
-Read in `linux-7.4/0068`. A GPU has no such call in normal work: the CUDA tests
-of PR #71 did not meet one.
+Shown on 2026-12-25 with a terminal of the host whose writer is stuck (`waitdev.py`):
+`ioctl(TCXONC)` waits for that writer. With the kernel before the repair, a guest with one
+CPU hangs, and one with two CPUs says `rcu_sched self-detected stall on CPU`.
 
 ## Approach
 
-1. Let the kick signal through while the stub makes the call, and give
-   `-EINTR` to the guest when a signal waits for it.
-2. Take a new file descriptor of the stub over its socket into a file of the
-   guest, for a list of calls that make one.
+`linux-7.4/0186`: the stub makes the call as guest code, so the kick ends it, and the task
+sleeps while it waits. Measured with 1, 2 and 4 CPUs: `kill -9` ends the program after 5 to
+28 ms, a signal with a handler after 5 to 8 ms, and a sleep beside the call is at most 9 ms late.
+Another thread that maps memory waits 24 to 91 ms at most.
+`linux-7.4/0187`: such a device (`/dev/pts/N`) made the guest panic at its start.
+
+@NEWK@An `ioctl()` that makes a file descriptor still fails with `EOPNOTSUPP`. No user of a GPU has
+asked for one: `kernels/README.md` names it as a limit.
 
 ## Prove
 
 ```sh
-# a device whose ioctl() waits: kill -9 of the guest program ends it within 1 s
-kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev: pass'
+kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev-wait: pass'
+```
+
+# T-310: hostdev=: a program that sleeps until the GPU is ready copies slowly
+
+**Source:** The speed test of T-153, 2026-12-25
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+With `CU_CTX_SCHED_BLOCKING_SYNC` a program sleeps in `poll()` until the GPU has an event. Copies
+of pinned memory then run at a fifth of the speed of the host. Many short calls are slow, too:
+the rounds of `cuda.py` in the table of T-153.
+
+## Premise
+
+Measured: 5 rounds in turn on a quiet machine (T-153). Read in `hostdev_tick()`
+(`linux-7.4/0068`): nothing wakes the guest when the device has an event. It asks the host once
+in each tick of 4 ms. A copy in several parts waits for a tick at each part. Not
+measured: how many parts a copy has, and where the time of the rounds goes.
+
+## Approach
+
+1. Put the device into the epoll set of the UML interrupts (SIGIO), so that an event wakes the
+   waiting program at once. Keep the tick as a fallback for a driver with no wake-up.
+2. Count the calls of one round of `cuda.py` (`hostdev_trace=1`) and their time, on the host with
+   `strace -c`.
+
+## Prove
+
+```sh
+cuda.py 10 4 16 blocking    # in the guest: pinned memory at 80 % of the speed of the host or more
 ```
 
 # T-156: The usual UML kernels lack options that a distribution uses
