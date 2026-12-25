@@ -44,8 +44,8 @@ Changes since `vm-20261225-dac5838`.
   kernel and the new `passt` together. The MTU of 65520 stays the fastest.
 * **TCP connections hung for minutes after passt got no CPU for some seconds** under full load.
   The queue of the interface is `fq` now, not the `fq_codel` of Ubuntu (T-330). In a machine that
-  runs, and in an older disk: `tc qdisc replace dev eth0 root fq`, and
-  `net.core.default_qdisc = fq` in `/etc/sysctl.d/60-fq.conf`.
+  runs, until its next boot: `tc qdisc replace dev eth0 root fq limit 20000 flow_limit 10000`.
+  Do not leave out the limits: `fq` alone loses bursts of UDP.
 
 ### What you must change
 

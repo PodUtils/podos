@@ -13078,6 +13078,9 @@ to a server at 20 ms whose line drops packets, 4 rounds of 2 s in turns on a bus
 
 In a series of 5 rounds before that, one upload with `0010` sent 1751 segments again in 2 of 5 rounds.
 
+The cost: with a maximum of `tcp_wmem` of 200 to 400 KB and an MTU of 65520 uploads were about 20 %
+slower. With the default of 4 MB there is none.
+
 Open: the table below with these patches on a quiet machine, and IPv6.
 
 ## Prove
@@ -13183,6 +13186,8 @@ Captures in the guest and at passt show the same segments: the driver loses none
 
 1. The disk of the VM: `net.core.default_qdisc = fq` in `/usr/lib/sysctl.d/60-podos-vm.conf`,
    which sorts after the file of Ubuntu.
+   `fq` holds 100 packets of one flow by default. `[FairQueueing]` of systemd-networkd sets 10000
+   for `eth0`, and 20000 for all flows, so that one flow does not fill the queue.
 2. passt: three repeated ACKs for each gap, remembered by the whole number. Written as patch `0012`
    on the branch `wip/w-net`, not released: it does not end the hangs. With `fq_codel`, `uml-inproc`
    with 3 CPUs and a stop of 5 s, in turns, 4 of 24 connections hung without it and 5 of 16 with it. In
@@ -13190,10 +13195,25 @@ Captures in the guest and at passt show the same segments: the driver loses none
    stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
    uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
 
+UDP with packets of 1400 bytes, 3 rounds, packets lost (median), in the VM with 3 CPUs:
+
+| From, what | `fq_codel` | `fq` | `fq`, 1000 | `fq`, 10000 |
+| --- | --- | --- | --- | --- |
+| container, 1000 at once | 0 | 494 | 0 | 0 |
+| container, 5000 at once | 0 | 2379 | 541 | 0 |
+| container, 200 Mbit/s for 2 s (about 35000) | 1 | 6049 | 0 | 0 |
+| container, 800 Mbit/s for 2 s (about 125000) | 11850 | 57742 | 26866 | 6184 |
+| guest, 1000 at once | 0 | 394 | 0 | 0 |
+| guest, 5000 at once | 0 | 3768 | 3251 | 0 |
+| guest, 200 Mbit/s for 2 s | 1 | 4409 | 0 | 0 |
+| guest, 800 Mbit/s for 2 s | 165 | 40971 | 39472 | 0 |
+
+A burst of 200 packets lost nothing with any of them.
+
 ## Prove
 
 ```sh
-vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age"
+vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age, with room for a burst"
 ```
 
 2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as

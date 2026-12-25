@@ -21,13 +21,12 @@ read: 7 of 120 lost data, and 0 of 120 now. Uploads of a UML guest with an MTU o
 
 What can go wrong: a line with more than 3.5 MiB on its way gets up to an eighth
 less than before with a send buffer of 4 MiB. The number of buffers is never taken
-as more than fits, so at least half of the free space is offered.
+as more than fits: of the space that is left, at least 53 % is offered for segments
+of 1460 bytes, and 30 % for 536. With a tcp_wmem maximum of 200 to 400 KB and an
+MTU of 65520 uploads were about 20 % slower.
 
 vm/passt/check.py has the cases "window" and "pause".
 ---
-22dbd00 q13b
-38a7251 rv11
-57beb17 p10
  tcp.c | 32 +++++++++++++++++++++++++++-----
  1 file changed, 27 insertions(+), 5 deletions(-)
 

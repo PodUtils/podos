@@ -300,6 +300,9 @@ names a file of words that must not occur either.
   `fq_codel` of Ubuntu drops packets by their age: after passt stood still for 5 s
   under full load, 10 of 36 TCP connections hung for a minute or more, and 0 of 44
   with `fq` (T-330).
+  Its limit for one flow is 10000 packets, for `eth0` only
+  (`/etc/systemd/network/10-netplan-eth0.network.d/50-podos-vm.conf`): with the
+  default of 100, bursts of UDP lost most of their packets.
 * Writers wait when 200 MB are not on the disk yet (`vm.dirty_bytes`, the same
   file). On a slow disk of the host (some 10 MB/s) a login fell from 16 s to half
   a second, `docker stop` from 30 s to 5 to 10 s, and builds took the same time.
