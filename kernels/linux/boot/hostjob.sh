@@ -13,7 +13,8 @@
 #              host holds its file: each line arrives
 #   panic      5 panics: each line of the kernel log before them arrives
 #   files      a truncate beside a write-back leaves the file short, and a file
-#              has the data of a copy in memory after 1500 changes
+#              has the data of a copy in memory after 1500 changes, with mmap()
+#              and without
 #   held       the host holds the file of the console, then one on hostfs: the
 #              clock of each guest CPU goes on
 # Exit codes: 0 pass, 1 fail, 64 usage.
@@ -83,5 +84,5 @@ for what in console hostfs; do
 	ok || fail "held: $what: exit $rc"
 	said="$said; $what: $(sed -n 's/.*hostjob: held: .*stood still for \([0-9]*\) ms.*/\1 ms/p' "$log" | tail -n 1)"
 done
-echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
+echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 2 times 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
 rm -rf "${d:?}"

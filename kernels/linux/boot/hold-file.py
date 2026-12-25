@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""hold-file.py LOG FILE SECONDS [keep]: hold the lock of FILE as a host does that
+"""hold-file.py LOG FILE SECONDS [keep] [WRITERS]: hold the lock of FILE as a host does that
 is slow to write (the checks helddisk and hostjob, T-207).
 
 It waits for a line with ": begins" in LOG. Then for SECONDS four
-processes write 256 MiB again and again behind the end of FILE. The host holds
+processes, or WRITERS, write 256 MiB again and again behind the end of FILE. The host holds
 the lock of the inode from the start of each write() to its end, so a write of
-the guest waits behind them. A part of the file that is written again needs no
+the guest waits behind them: about 0.1 to 0.3 s for each of them. A part of the file that is written again needs no
 more room on the disk. At the end the file has its old size. Not so with "keep":
 then the guest still writes to the file, and the caller cuts it later.
 Exit codes: 0 done, 1 no such line in 60 s, 64 usage."""
@@ -17,7 +17,9 @@ import time
 
 
 def main():
-    if len(sys.argv) != 4 and sys.argv[4:] != ["keep"]:
+    keep = sys.argv[4:5] == ["keep"]
+    more = sys.argv[5 if keep else 4 :]
+    if len(sys.argv) < 4 or len(more) > 1 or not all(x.isdigit() for x in more):
         print(__doc__, file=sys.stderr)
         return 64
     log, name, seconds = sys.argv[1], sys.argv[2], float(sys.argv[3])
@@ -33,7 +35,7 @@ def main():
     data = memoryview(mmap.mmap(-1, 256 << 20))
     end = time.monotonic() + seconds
     children = []
-    for _ in range(4):
+    for _ in range(int(more[0]) if more else 4):
         pid = os.fork()
         if pid == 0:
             fd = os.open(name, os.O_WRONLY)
@@ -43,7 +45,7 @@ def main():
         children.append(pid)
     for pid in children:
         os.waitpid(pid, 0)
-    if len(sys.argv) == 4:
+    if not keep:
         os.truncate(name, size)
     return 0
 

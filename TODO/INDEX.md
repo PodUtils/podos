@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**220 entries: 48 open, 29 partial, 0 blocked, 143 done.**
+**220 entries: 47 open, 30 partial, 0 blocked, 143 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 2 | 13 | 0 | 60 | 75 |
-| P2 | 14 | 12 | 0 | 60 | 86 |
+| P2 | 13 | 13 | 0 | 60 | 86 |
 | P3 | 32 | 4 | 0 | 21 | 57 |
-| All | 48 | 29 | 0 | 143 | 220 |
+| All | 47 | 30 | 0 | 143 | 220 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -239,7 +239,7 @@ There is no `XL`: split larger work into two entries.
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |
 | [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
-| [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
+| [T-230](core.md) | P2 | L | M1 | feature | partial | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | done | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | partial | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |

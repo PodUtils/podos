@@ -1,13 +1,26 @@
 // SPDX-License-Identifier: 0BSD
-// The /init of hostwrite.sh (T-270, T-271, T-274): programs of the guest write to a
-// file on hostfs while its name, its length or its place on the host changes.
-// Words of the command line:
+// The /init of hostwrite.sh (T-230, T-270, T-271, T-274): programs of the guest write
+// to files on hostfs, and the bytes stay in the guest for some milliseconds.
+// hostwrite-user.py is the other half, on the host, and hostwrite-bytes.c has the
+// functions that write and write. Words of the command line:
 //
+//   mode=log     append records to /h/log, and make files under other names with a
+//                rename, until the host kills the guest. "ack log N": the host has
+//                N bytes. "ack file N": the host has the file /h/f/N
+//   mode=held    a line each millisecond to /h/held, which the host holds, until the host
+//                kills the guest. "ack held N MS": N lines are written at this time
+//   mode=both    write to the even slots of /h/both, while a program of the host
+//                writes to the odd ones. At the end /h/want has the even ones
 //   mode=error   the host refuses what is behind 1 MiB of a file: the call says so
+//   mode=seen    lines with the time of day to /h/seen, and no close()
+//   mode=order   append to /h/order for 4 s, while three programs call fsync(): the
+//                bytes get to the host in their order
 //   mode=edges   a write() that ends in the middle, beside older bytes of the same page;
 //                a line that the host adds to a file that is open here; another file
 //                of the host under the name of one that is open or mounted here
 //   mode=names   appends to a file, while its other name is looked up
+//   mode=times   the time of a file before and after its close()
+//   through=1    mount with "writethrough"
 //
 // Lines "hostwrite: ..." say what was found. The last line is PODOS-BOOT-OK or
 // PODOS-BOOT-FAIL.
@@ -25,8 +38,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "hostwrite.h"
 
-static long now_ms(clockid_t c)
+long now_ms(clockid_t c)
 {
 	struct timespec t;
 
@@ -49,6 +63,15 @@ static int limited(int want)
 	return is == want;
 }
 
+// A file whose next write() stays in the guest: it is not the first one, and the last error is longer ago than the kernel remembers it
+static int late(const char *name)
+{
+	int fd = open(name, O_WRONLY | O_CREAT, 0644);
+
+	sleep(11);
+	return write(fd, "first", 5) == 5 ? fd : -1;
+}
+
 // The host takes nothing behind 1 MiB of a file (limit-file.py)
 static int errors(void)
 {
@@ -58,18 +81,18 @@ static int errors(void)
 	printf("hostwrite: begins\n");
 	if (!limited(1))
 		return 1;
-	fd = open("/h/closed", O_WRONLY | O_CREAT, 0644);
+	fd = late("/h/closed");
 	r = pwrite(fd, b, 100, 2 << 20);
 	err = r == 100 ? close(fd) ? errno : 0 : errno;
 	printf("hostwrite: error: 100 bytes, then close(): %s\n", strerror(err));
 	bad |= err != EFBIG;
-	fd = open("/h/synced", O_WRONLY | O_CREAT, 0644);
+	fd = late("/h/synced");
 	r = pwrite(fd, b, 100, 2 << 20);
 	err = r == 100 ? fsync(fd) ? errno : 0 : errno;
 	r = close(fd);
 	printf("hostwrite: error: 100 bytes, then fsync(): %s; and close(): %d\n", strerror(err), r);
 	bad |= err != EFBIG || r;
-	fd = open("/h/forked", O_WRONLY | O_CREAT, 0644);
+	fd = late("/h/forked");
 	r = pwrite(fd, b, 100, 2 << 20);
 	if (fork() == 0)
 		_exit(0);	// it closes the file too, and must not take the error with it
@@ -272,9 +295,25 @@ static int names(void)
 	return lost;
 }
 
+static int times(void)
+{
+	struct stat st, later;
+	int fd, i, moved = 0;
+
+	for (i = 0; i < 50; i++) {
+		fd = open("/h/time", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (write(fd, "0123456789", 10) != 10 || write(fd, "more", 4) != 4 || fstat(fd, &st) || close(fd) || stat("/h/time", &later))
+			return 1;
+		moved += st.st_mtim.tv_sec != later.st_mtim.tv_sec || st.st_mtim.tv_nsec != later.st_mtim.tv_nsec || st.st_size != 14;
+		usleep(5000);
+	}
+	printf("hostwrite: times: %d of 50 files had another time after close()\n", moved);
+	return moved;
+}
+
 int main(void)
 {
-	const char *mode = getenv("mode");
+	const char *mode = getenv("mode"), *through = getenv("through");
 	int bad = 1, fd;
 
 	mkdir("/dev", 0755);
@@ -286,16 +325,27 @@ int main(void)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (!mode)
 		mode = "";
-	if (mount("none", "/h", "hostfs", 0, "/"))
+	if (mount("none", "/h", "hostfs", 0, through ? "/,writethrough" : "/"))
 		printf("hostwrite: no hostfs: %s\n", strerror(errno));
 	else if (!strcmp(mode, "error"))
 		bad = errors();
 	else if (!strcmp(mode, "edges"))
 		bad = edges();
+	else if (!strcmp(mode, "log"))
+		bad = log_until_killed(!!through);
+	else if (!strcmp(mode, "held"))
+		bad = held_until_killed();
+	else if (!strcmp(mode, "both"))
+		bad = both_sides();
+	else if (!strcmp(mode, "seen"))
+		bad = seen();
+	else if (!strcmp(mode, "order"))
+		bad = order();
+	else if (!strcmp(mode, "times"))
+		bad = times();
 	else if (!strcmp(mode, "names"))
 		bad = names();
 	printf("\n%s\n", bad ? "PODOS-BOOT-FAIL" : "PODOS-BOOT-OK");
-	sync();
-	reboot(RB_POWER_OFF);
+	reboot(RB_POWER_OFF);	// with no sync(): the kernel does what is needed
 	return 0;
 }

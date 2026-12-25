@@ -9,7 +9,7 @@
 //   mode=panic   numbered lines to the kernel log, and then init ends
 //   mode=files   on hostfs: a truncate beside a write-back; then writes of all
 //                sizes, stores to mapped pages and truncates in turns, against a
-//                copy in memory
+//                copy in memory; then the same with write() only and an empty cache
 //   mode=held    write to /h/held, or to the console with what=console, while the
 //                host holds that file. The clock of each guest CPU goes on
 //
@@ -155,19 +155,22 @@ static int same(const char *when, int fd, const char *model, long size, int step
 	return 0;
 }
 
-static int against_a_copy(int steps)
+// "mapped": also stores to mapped pages. Else each page has bytes of write() only, and at times nothing of the rest of the page is in the cache
+static int against_a_copy(int steps, int mapped)
 {
 	char *model = calloc(1, 2 * FILE_MAX_SIZE), *src = malloc(1 << 20), *m;
-	int fd = open("/h/data", O_RDWR | O_CREAT | O_TRUNC, 0644), i;
+	int fd = open("/h/data", O_RDWR | O_CREAT | O_TRUNC, 0644), drop = open("/proc/sys/vm/drop_caches", O_WRONLY), i;
 	long size = 0, at, n;
 
-	m = mmap(NULL, FILE_MAX_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (fd < 0 || !model || !src || m == MAP_FAILED)
+	m = mapped ? mmap(NULL, FILE_MAX_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : NULL;
+	if (fd < 0 || drop < 0 || !model || !src || m == MAP_FAILED)
 		return -1;
-	srandom(207);
+	srandom(207 + mapped);
 	for (i = 0; i < steps; i++) {
 		at = random() % (FILE_MAX_SIZE / 2);
-		n = 1 + (random() % 3 ? random() % 9000 : random() % (1 << 20));
+		n = 1 + (random() % 3 ? random() % (mapped ? 9000 : 300) : random() % (1 << 20));
+		if (!mapped && random() % 8 == 0 && (fsync(fd) || write(drop, "1", 1) != 1))
+			return -1;
 		switch (random() % 6) {
 		case 0:		// shorter or longer
 			if (ftruncate(fd, at))
@@ -177,7 +180,7 @@ static int against_a_copy(int steps)
 			size = at;
 			break;
 		case 1:		// a store to mapped pages
-			if (at + n > size)
+			if (!mapped || at + n > size)
 				break;
 			memset(m + at, i, n);
 			memset(model + at, i, n);
@@ -185,7 +188,7 @@ static int against_a_copy(int steps)
 				msync(m, FILE_MAX_SIZE, MS_ASYNC);
 			break;
 		case 2:		// the source is the same file
-			if (n + 4096 > size)
+			if (!mapped || n + 4096 > size)
 				break;
 			at = random() % (size - n);
 			memcpy(src, model + at, n);
@@ -212,12 +215,14 @@ static int against_a_copy(int steps)
 		if (i % 20 == 0 && same("in the cache", fd, model, size, i))
 			return -1;
 	}
-	munmap(m, FILE_MAX_SIZE);
-	fsync(fd);
-	i = open("/proc/sys/vm/drop_caches", O_WRONLY);
-	if (i < 0 || write(i, "3", 1) != 1)
+	if (mapped)
+		munmap(m, FILE_MAX_SIZE);
+	if (fsync(fd) || write(drop, "3", 1) != 1 || same("on the host", fd, model, size, steps))
 		return -1;
-	return same("on the host", fd, model, size, steps);
+	free(model);
+	free(src);
+	close(drop);
+	return close(fd);
 }
 
 static int held(const char *name)
@@ -298,7 +303,7 @@ int main(void)
 	} else if (mount("none", "/h", "hostfs", 0, "")) {
 		printf("hostjob: no hostfs: %s\n", strerror(errno));
 	} else if (!strcmp(mode, "files")) {
-		bad = cut_beside_write_back(400) || against_a_copy(1500);
+		bad = cut_beside_write_back(400) || against_a_copy(1500, 1) || against_a_copy(1500, 0);
 	} else if (!strcmp(mode, "held")) {
 		bad = held(what ? "/dev/console" : "/h/held");
 	}
