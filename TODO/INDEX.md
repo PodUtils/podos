@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**199 entries: 47 open, 42 partial, 0 blocked, 110 done.**
+**199 entries: 47 open, 43 partial, 0 blocked, 109 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 21 | 0 | 45 | 67 |
-| P2 | 15 | 17 | 0 | 49 | 81 |
+| P2 | 15 | 18 | 0 | 48 | 81 |
 | P3 | 31 | 4 | 0 | 14 | 49 |
-| All | 47 | 42 | 0 | 110 | 199 |
+| All | 47 | 43 | 0 | 109 | 199 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -137,7 +137,7 @@ There is no `XL`: split larger work into two entries.
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
 | [T-097](core.md) | P2 | S | M1 | defect | done | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
-| [T-098](core.md) | P2 | M | M1 | defect | done | A guest can end a program while its free memory goes back to the host |
+| [T-098](core.md) | P2 | M | M1 | defect | partial | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | partial | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
 | [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |

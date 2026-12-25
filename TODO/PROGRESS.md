@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 199 entries: 47 open, 42 partial, 0 blocked, 110 done.
+`TODO/INDEX.md` holds 199 entries: 47 open, 43 partial, 0 blocked, 109 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -225,6 +225,8 @@ each sibling issue addressed to podos, with its state.
     seconds.
 89. T-232 (P2, M2): No image of podos has a browser, or Docker for a box of
     its own.
+90. T-098 (P2, M1, partial): A guest can end a program while its free memory
+    goes back to the host.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

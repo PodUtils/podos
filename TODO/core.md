@@ -7713,7 +7713,7 @@ connects to a port that is published on an IPv6 address: it passed with the
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** done
+**Status:** partial
 
 ## Problem
 
@@ -7781,7 +7781,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG refill fullcache fulldirty   #
 2026-12-25. Patch `inproc/0115`. `refill` on GitHub runners: 0 of 160 rounds ended a program
 or found no memory, the released kernel 26 of 160 (run 51734042724). The job `guard` of
 `kernels.yml` runs the table with it on each build of `uml-inproc`: 0 of 56 tests failed (run
-51745206861).
+51745206861). Open: a release, then GitHub #66 closes.
 
 # T-099: uml-inproc stands still while the host refuses one more thread
 
