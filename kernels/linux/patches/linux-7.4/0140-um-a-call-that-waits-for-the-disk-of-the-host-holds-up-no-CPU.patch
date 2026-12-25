@@ -28,7 +28,8 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
   file, from a buffer of 256 KiB, in the order in which it came. A pipe, a terminal
   or a socket is written to as before.
 - When the buffer is full, a write to a tty waits: the line keeps the rest and looks
-  again after one tick. printk cannot wait. What has no room is dropped, and what the
+  again after one tick. printk cannot wait. 64 KiB of the buffer are for it, so a program
+  that floods its tty does not take its room. What has no room is dropped, and what the
   host refuses (ENOSPC) is lost too: a line in the output says how many bytes.
 - Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
   panic, before os_dump_core() ends the threads. After that each write is direct.
@@ -50,12 +51,12 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/kernel/um_arch.c    |   1 +
  arch/um/os-Linux/Makefile   |   3 +
  arch/um/os-Linux/file.c     |   1 +
- arch/um/os-Linux/hostjob.c  | 381 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/hostjob.c  | 382 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
  fs/hostfs/hostfs.h          |   1 +
- fs/hostfs/hostfs_kern.c     | 309 +++++++++++++++++++++++++++--------
+ fs/hostfs/hostfs_kern.c     | 310 +++++++++++++++++++++++++++--------
  fs/hostfs/hostfs_user.c     |  26 +++
- 14 files changed, 822 insertions(+), 70 deletions(-)
+ 14 files changed, 824 insertions(+), 70 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -374,10 +375,10 @@ index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..b63af467278fb0281f69c4ed27555b30
  
 diff --git a/arch/um/os-Linux/hostjob.c b/arch/um/os-Linux/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df3623fb14
+index 0000000000000000000000000000000000000000..03e86b9b9b0d46adfd1dfcdde5cdabceca28fa7b
 --- /dev/null
 +++ b/arch/um/os-Linux/hostjob.c
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,382 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host threads for calls that can wait in the host, and for the output of a console that is a file.
@@ -569,6 +570,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +/* ---- output to a file: nobody waits for it, and its order stays ---- */
 +
 +#define OUT_SIZE	(256 << 10)	/* a power of two */
++#define OUT_KEPT	(64 << 10)	/* of it for printk and UML itself: a program that floods its tty takes all the rest, and waits */
 +
 +static char out_ring[OUT_SIZE];
 +static unsigned long out_head, out_tail;	/* bytes put in; bytes written */
@@ -666,13 +668,13 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +	return fd >= 0 && fd < (int)sizeof(out_kind) && get(out_kind[fd]) > 0 && __atomic_load_n(&out_runs, __ATOMIC_ACQUIRE);
 +}
 +
-+/* out_lock is held. 0: no room */
-+static int out_put(int fd, const void *buf, unsigned long n)
++/* out_lock is held. 0: no room. "keep" is what must stay free behind it. */
++static int out_put(int fd, const void *buf, unsigned long n, unsigned long keep)
 +{
 +	struct out_rec rec = { .fd = fd, .len = n };
 +	unsigned long head = get(out_head);
 +
-+	if (OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) < n + sizeof(rec))
++	if (OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) < n + sizeof(rec) + keep)
 +		return 0;
 +	ring_put(head, &rec, sizeof(rec));
 +	ring_put(head + sizeof(rec), buf, n);
@@ -695,7 +697,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +		return -1;
 +	on = um_set_signals(0);
 +	lock(&out_lock);
-+	ret = out_put(fd, buf, n);
++	ret = out_put(fd, buf, n, drop ? 0 : OUT_KEPT);
 +	unlock(&out_lock);
 +	um_set_signals(on);
 +	if (ret) {
@@ -719,7 +721,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +	if (!os_out_is_file(fd))
 +		return 0;
 +	if (try_lock(&out_lock)) {
-+		ok = out_put(fd, buf, n);
++		ok = out_put(fd, buf, n, 0);
 +		unlock(&out_lock);
 +	}
 +	if (!ok)
@@ -784,10 +786,18 @@ index da416242a05d618e2886ac4fb3e59b354157910a..e2f9d93eddf8c71eaafe9254e171fc3c
  		      int len);
  extern int lseek_file(int fd, long long offset, int whence);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba04189cdf0e34 100644
+index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..b6573c6dcf8dac5d1063a666a2b28c78834bd191 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
-@@ -52,6 +52,7 @@ struct hostfs_inode_info {
+@@ -13,6 +13,7 @@
+ #include <linux/pagemap.h>
+ #include <linux/statfs.h>
+ #include <linux/slab.h>
++#include <linux/uio.h>
+ #include <linux/seq_file.h>
+ #include <linux/writeback.h>
+ #include <linux/mount.h>
+@@ -52,6 +53,7 @@ struct hostfs_inode_info {
  	fmode_t mode;
  	struct inode vfs_inode;
  	struct mutex open_mutex;
@@ -795,7 +805,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	dev_t dev;
  	struct hostfs_timespec btime;
  };
-@@ -370,6 +371,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+@@ -370,6 +372,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
  	hi->dev = 0;
  	inode_init_once(&hi->vfs_inode);
  	mutex_init(&hi->open_mutex);
@@ -803,7 +813,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	return &hi->vfs_inode;
  }
  
-@@ -505,10 +507,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
+@@ -505,10 +508,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
  	return 0;
  }
  
@@ -826,7 +836,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	int ret;
  
  	ret = file_write_and_wait_range(file, start, end);
-@@ -516,18 +530,21 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+@@ -516,18 +531,21 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
  		return ret;
  
  	inode_lock(inode);
@@ -851,7 +861,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	.mmap_prepare	= generic_file_mmap_prepare,
  	.open		= hostfs_open,
  	.release	= hostfs_file_release,
-@@ -542,34 +559,115 @@ static const struct file_operations hostfs_dir_fops = {
+@@ -542,34 +560,115 @@ static const struct file_operations hostfs_dir_fops = {
  	.fsync		= hostfs_fsync,
  };
  
@@ -986,7 +996,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  }
  
  static int hostfs_read_folio(struct file *file, struct folio *folio)
-@@ -591,55 +689,102 @@ static int hostfs_read_folio(struct file *file, struct folio *folio)
+@@ -591,55 +690,102 @@ static int hostfs_read_folio(struct file *file, struct folio *folio)
  	return ret;
  }
  
@@ -1127,7 +1137,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	.migrate_folio	= filemap_migrate_folio,
  };
  
-@@ -971,16 +1116,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+@@ -971,16 +1117,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
  	return err;
  }
  
@@ -1160,7 +1170,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	err = setattr_prepare(&nop_mnt_idmap, dentry, attr);
  	if (err)
  		return err;
-@@ -1029,15 +1188,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -1029,15 +1189,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	name = dentry_name(dentry);
  	if (name == NULL)
  		return -ENOMEM;
