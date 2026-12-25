@@ -58,6 +58,8 @@ Changes since `podos-20261225-8e8451e`.
   234 MB/s on `uml-inproc` (86 in `podos-20261225-013ed82`) and 291 on `uml-smp` (101).
 * `apt` in the images `web` and `ubuntu` waits up to 60 s for another package tool, and does
   not end at once with `Could not get lock`.
+* `uml-smp`: a call of a GPU, or of another device of the host, that waits holds no CPU of the guest and
+  ends with a signal (T-155). `hostdev=/dev/pts/N` does not end the start any more.
 * `docker load -i IMAGE-ARCH.oci.tar` works (T-290). The digests of the images do not change by it.
 * `native-*`, `tcg-*` and `pvm-guest` have IPIP, GRE and the IPv6 tunnel, as UML has. A new network
   namespace, and so each container, still has only `lo` (T-191).
@@ -112,4 +114,5 @@ through it end then (`vm/README.md`).
 * **A GPU of the host with no step in the guest** (T-153, `uml-smp` and NVIDIA only): put the output
   of `vm-gpu-driver-files.sh` into `driver/` of the seed. The disk has the NVIDIA container
   toolkit, and `docker run --device nvidia.com/gpu=all` gets the GPU. The scripts `vm-gpu-*` are in
-  the release. This start has not run with a real GPU yet.
+  the release. Shown on a Tesla T4 with driver 580.82.07, also with two guests on one GPU. A
+  program that sleeps until the GPU is ready copies slower than on the host (T-310).
