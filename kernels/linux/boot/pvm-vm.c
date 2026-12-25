@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -57,19 +56,37 @@ int vm_slot(struct vm *v, int slot, uint64_t gpa, uint64_t size, unsigned int fl
 	return ioctl(v->fd, KVM_SET_USER_MEMORY_REGION, &r);
 }
 
+// The CPUID of KVM, for all guests of this VMM.
+struct kvm_cpuid2 *vm_cpuid(struct vm *v)
+{
+	static uint64_t buf[(sizeof(struct kvm_cpuid2) + 256 * sizeof(struct kvm_cpuid_entry2)) / 8 + 1];
+	struct kvm_cpuid2 *c = (struct kvm_cpuid2 *)buf;
+
+	c->nent = 256;
+	return ioctl(v->kvm, KVM_GET_SUPPORTED_CPUID, c) ? NULL : c;
+}
+
 static int set_cpuid(struct vm *v)
 {
-	struct { struct kvm_cpuid2 h; struct kvm_cpuid_entry2 e[256]; } *c = calloc(1, sizeof(*c));
-	int r;
+	struct kvm_cpuid2 *c = vm_cpuid(v);
 
-	c->h.nent = 256;
-	r = ioctl(v->kvm, KVM_GET_SUPPORTED_CPUID, c);
-	for (unsigned int i = 0; !r && i < c->h.nent; i++)
-		if (c->e[i].function == 7 && c->e[i].index == 0)
-			v->la57 = c->e[i].ecx >> 16 & 1;
-	r = r || ioctl(v->vcpu, KVM_SET_CPUID2, c);
-	free(c);
-	return r;
+	for (unsigned int i = 0; c && i < c->nent; i++)
+		if (c->entries[i].function == 7 && c->entries[i].index == 0)
+			v->la57 = c->entries[i].ecx >> 16 & 1;
+	return !c || ioctl(v->vcpu, KVM_SET_CPUID2, c);
+}
+
+int vm_msr(struct vm *v, uint32_t index, uint64_t *value)
+{
+	uint64_t buf[(sizeof(struct kvm_msrs) + sizeof(struct kvm_msr_entry)) / 8] = {0};
+	struct kvm_msrs *m = (struct kvm_msrs *)buf;
+
+	m->nmsrs = 1;
+	m->entries[0].index = index;
+	if (ioctl(v->vcpu, KVM_GET_MSRS, m) != 1)
+		return -1;
+	*value = m->entries[0].data;
+	return 0;
 }
 
 int vm_open(struct vm *v)

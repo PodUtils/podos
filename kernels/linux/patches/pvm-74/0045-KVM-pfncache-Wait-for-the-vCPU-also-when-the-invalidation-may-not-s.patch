@@ -1,0 +1,94 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: pfncache: Wait for the vCPU also when the invalidation may not sleep
+
+The switcher writes the PVCS page through its kernel address while the guest
+runs. An invalidation of that page must so wait until the vCPU has left the
+guest. With may_block false it did not wait: it took the caller for the OOM
+reaper and all vCPUs for stopped, and gave a WARN() when one was not.
+
+process_mrelease() makes the same call at once after a SIGKILL. The vCPU can
+then still be in the guest: the host frees the page, gives it to another owner,
+and the switcher writes registers of the guest into it. The WARN() also stops a
+host with panic_on_warn.
+
+Always wait. The wait is for an IPI and does not sleep; the same notifier does it
+for the TLB in kvm_flush_remote_tlbs(), whatever may_block is.
+
+Test: "stress reap" of kernels/linux/boot/pvm-stress.c.
+
+podos change, T-116.
+---
+diff --git a/virt/kvm/kvm_main.c b/virt/kvm/kvm_main.c
+--- a/virt/kvm/kvm_main.c
++++ b/virt/kvm/kvm_main.c
+@@ -757,8 +757,7 @@ static int kvm_mmu_notifier_invalidate_range_start(struct mmu_notifier *mn,
+ 	 * mn_active_invalidate_count (see above) instead of
+ 	 * mmu_invalidate_in_progress.
+ 	 */
+-	gfn_to_pfn_cache_invalidate_start(kvm, range->start, range->end,
+-					  hva_range.may_block);
++	gfn_to_pfn_cache_invalidate_start(kvm, range->start, range->end);
+ 
+ 	/*
+ 	 * If one or more memslots were found and thus zapped, notify arch code
+diff --git a/virt/kvm/kvm_mm.h b/virt/kvm/kvm_mm.h
+--- a/virt/kvm/kvm_mm.h
++++ b/virt/kvm/kvm_mm.h
+@@ -61,14 +61,12 @@ kvm_pfn_t hva_to_pfn(struct kvm_follow_pfn *kfp);
+ #ifdef CONFIG_HAVE_KVM_PFNCACHE
+ void gfn_to_pfn_cache_invalidate_start(struct kvm *kvm,
+ 				       unsigned long start,
+-				       unsigned long end,
+-				       bool may_block);
++				       unsigned long end);
+ void gfn_to_pfn_cache_invalidate_all(struct kvm *kvm);
+ #else
+ static inline void gfn_to_pfn_cache_invalidate_start(struct kvm *kvm,
+ 						     unsigned long start,
+-						     unsigned long end,
+-						     bool may_block)
++						     unsigned long end)
+ {
+ }
+ static inline void gfn_to_pfn_cache_invalidate_all(struct kvm *kvm) { }
+diff --git a/virt/kvm/pfncache.c b/virt/kvm/pfncache.c
+--- a/virt/kvm/pfncache.c
++++ b/virt/kvm/pfncache.c
+@@ -35,7 +35,7 @@ void gfn_to_pfn_cache_invalidate_all(struct kvm *kvm)
+  * MMU notifier 'invalidate_range_start' hook.
+  */
+ void gfn_to_pfn_cache_invalidate_start(struct kvm *kvm, unsigned long start,
+-				       unsigned long end, bool may_block)
++				       unsigned long end)
+ {
+ 	DECLARE_BITMAP(vcpu_bitmap, KVM_MAX_VCPUS);
+ 	struct gfn_to_pfn_cache *gpc;
+@@ -86,22 +86,13 @@ void gfn_to_pfn_cache_invalidate_start(struct kvm *kvm, unsigned long start,
+ 	if (evict_vcpus) {
+ 		/*
+ 		 * KVM needs to ensure the vCPU is fully out of guest context
+-		 * before allowing the invalidation to continue.
++		 * before allowing the invalidation to continue.  This holds
++		 * for the OOM reaper and process_mrelease() too: they can come
++		 * before a vCPU has seen its SIGKILL, and they free the page
++		 * next.  The wait is for an IPI and does not sleep, like the one
++		 * of kvm_flush_remote_tlbs() in the same notifier.
+ 		 */
+-		unsigned int req = kvm_gpc_refresh_request();
+-		bool called;
+-
+-		/*
+-		 * If the OOM reaper is active, then all vCPUs should have
+-		 * been stopped already, so perform the request without
+-		 * KVM_REQUEST_WAIT and be sad if any needed to be IPI'd.
+-		 */
+-		if (!may_block)
+-			req &= ~KVM_REQUEST_WAIT;
+-
+-		called = kvm_make_vcpus_request_mask(kvm, req, vcpu_bitmap);
+-
+-		WARN_ON_ONCE(called && !may_block);
++		kvm_make_vcpus_request_mask(kvm, kvm_gpc_refresh_request(), vcpu_bitmap);
+ 	}
+ }
+ 

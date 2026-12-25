@@ -7,6 +7,7 @@
 #include "pvm-vm.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <time.h>
@@ -190,15 +191,15 @@ static int realirq(struct vm *v)
 // Linux sets the same feature bit for an AMD CPU, which has it in another MSR.
 static int cpuidfault(struct vm *v)
 {
-	struct { struct kvm_msrs h; struct kvm_msr_entry e; } m = {.h.nmsrs = 1, .e.index = 0xce};
+	uint64_t info;
 	unsigned int a = 0, b, c = 0, d;
 	int offered;
 	int64_t r = 0;
 
 	__asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
-	if (ioctl(v->vcpu, KVM_GET_MSRS, &m) != 1)
+	if (vm_msr(v, 0xce, &info))
 		return printf("podos-pvm: abi cpuidfault: no MSR 0xce\n"), 1;
-	offered = m.e.data >> 31 & 1;
+	offered = info >> 31 & 1;
 	vm_call(v, HC_WRMSR, 0x140, 1, 0, &r);
 	printf("podos-pvm: abi cpuidfault: %s CPU, offered %d, the write gives %lld\n",
 	       b == 0x756e6547 ? "Intel" : "other", offered, (long long)r);
@@ -211,14 +212,13 @@ static int cpuidfault(struct vm *v)
 // and a write to MSR_IA32_U_CET would stay in the CPU after the guest.
 static int cet(struct vm *v)
 {
-	struct { struct kvm_cpuid2 h; struct kvm_cpuid_entry2 e[256]; } c = {.h.nent = 256};
+	struct kvm_cpuid2 *c = vm_cpuid(v);
 	int bad = 0;
 	int64_t r = 0;
 
-	ioctl(v->kvm, KVM_GET_SUPPORTED_CPUID, &c);
-	for (unsigned int i = 0; i < c.h.nent; i++)
-		if (c.e[i].function == 7 && c.e[i].index == 0)
-			bad = (c.e[i].ecx >> 7 & 1) | (c.e[i].edx >> 20 & 1) << 1;
+	for (unsigned int i = 0; c && i < c->nent; i++)
+		if (c->entries[i].function == 7 && c->entries[i].index == 0)
+			bad = (c->entries[i].ecx >> 7 & 1) | (c->entries[i].edx >> 20 & 1) << 1;
 	vm_call(v, HC_WRMSR, 0x6a0, 4, 0, &r);
 	if (bad || r == 0)
 		printf("podos-pvm: abi cet: offered %d, the write gives %lld\n", bad, (long long)r);

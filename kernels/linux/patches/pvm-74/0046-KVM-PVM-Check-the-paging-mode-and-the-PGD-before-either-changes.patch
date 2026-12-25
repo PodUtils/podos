@@ -1,0 +1,68 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Check the paging mode and the PGD before either changes
+
+PVM_HC_LOAD_PGTBL sets CR4.LA57 and CR3 in one step. It set CR4 first, and then
+returned with no error when the PGD had a reserved bit: the vCPU went on with
+the old page table in the other paging mode. A request for 5 levels from a
+guest that has no LA57 loaded a table of 5 levels as one of 4. Unknown flags had
+no answer.
+
+Check all of it first. Give #GP, as MOV to CR3 and to CR4 do, and change nothing.
+
+Test: "abi pgtbl" of kernels/linux/boot/pvm-abi.c.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -1845,16 +1845,27 @@ static void pvm_flush_tlb_guest_current(struct kvm_vcpu *vcpu)
+  *	flags:	bit0: flush the TLBs tagged with current PCID.
+  *		bit1: 4 (bit1=0) or 5 (bit1=1 && cpuid_has(LA57)) level paging.
+  *	pgd: to be loaded into CR3.
++ *
++ * A request that is not valid changes nothing and gives #GP, as MOV to CR3 does.
++ * To go on with no error would leave the guest on the page table of before.
+  */
+ static int handle_hc_load_pagetables(struct kvm_vcpu *vcpu, unsigned long flags,
+ 				     unsigned long pgd)
+ {
+ 	unsigned long cr4 = vcpu->arch.cr4;
+ 
++	if (flags & ~(PVM_LOAD_PGTBL_FLAGS_TLB | PVM_LOAD_PGTBL_FLAGS_LA57))
++		goto invalid;
++
+ 	if (!(flags & PVM_LOAD_PGTBL_FLAGS_LA57))
+ 		cr4 &= ~X86_CR4_LA57;
+ 	else if (guest_cpu_cap_has(vcpu, X86_FEATURE_LA57))
+ 		cr4 |= X86_CR4_LA57;
++	else
++		goto invalid;
++
++	if (!kvm_vcpu_is_legal_cr3(vcpu, pgd))
++		goto invalid;
+ 
+ 	if (cr4 != vcpu->arch.cr4) {
+ 		vcpu->arch.cr4 = cr4;
+@@ -1862,10 +1873,6 @@ static int handle_hc_load_pagetables(struct kvm_vcpu *vcpu, unsigned long flags,
+ 		kvm_make_request(KVM_REQ_TLB_FLUSH_GUEST, vcpu);
+ 	}
+ 
+-	/* As kvm_set_cr3() does: a pgd with reserved bits changes nothing. */
+-	if (!kvm_vcpu_is_legal_cr3(vcpu, pgd))
+-		return 1;
+-
+ 	kvm_mmu_new_pgd(vcpu, pgd);
+ 	vcpu->arch.cr3 = pgd;
+ 	kvm_register_mark_dirty(vcpu, VCPU_REG_CR3);
+@@ -1874,6 +1881,10 @@ static int handle_hc_load_pagetables(struct kvm_vcpu *vcpu, unsigned long flags,
+ 		pvm_flush_tlb_guest_current(vcpu);
+ 
+ 	return 1;
++
++invalid:
++	kvm_inject_gp(vcpu, 0);
++	return 1;
+ }
+ 
+ /*

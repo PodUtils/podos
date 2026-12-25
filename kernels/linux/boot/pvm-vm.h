@@ -58,6 +58,8 @@ int vm_run(struct vm *v);
 int vm_call(struct vm *v, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2, int64_t *ret);
 int vm_user(struct vm *v, uint16_t cs, uint64_t rip);
 int vm_slot(struct vm *v, int slot, uint64_t gpa, uint64_t size, unsigned int flags);
+int vm_msr(struct vm *v, uint32_t index, uint64_t *value);
+struct kvm_cpuid2 *vm_cpuid(struct vm *v);
 void vm_real_mode(struct vm *v, uint64_t rip);
 static inline struct pvcs *vm_pvcs(struct vm *v)
 {
