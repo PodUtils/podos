@@ -104,6 +104,7 @@ def both(g):
     for k in range(17):
         u = slow.Upload(g, 4760 + k, MSS)
         send(u, 1000, 2000)
+        u.hear(1)  # the ACK for the gap: passt has it now, and not both in one batch
         send(u, 0, 2000 if k < 16 else 1000)
         if not until(u, 2000, 1) or not right(u, 2000):
             check.need(False, f"gap: both: connection {k + 1}: the ACK is {u.acked} and not 2000")
