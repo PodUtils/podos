@@ -33,7 +33,11 @@ Why nobody saw it: when the network connects again by itself (0127), the work th
 closes the device was queued on the first CPU by the poll, so it runs there, after the
 handler. It needs a "down" on another CPU while packets come.
 
-Linux 7.4 has this fault. For each UML target; with one CPU it cannot happen.
+With one CPU it can happen too: a SIGIO that comes in the softirqs of irq_exit() runs
+the handler inside itself, and free_irqs() at its end frees the interrupts of consoles
+that were closed, while the outer loop has their entries. Read, not seen.
+
+Linux 7.4 has this fault. For each UML target.
 
 Origin: podos, T-236.
 

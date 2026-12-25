@@ -153,7 +153,9 @@ jobs:
         if: failure()
         with:
           name: guard-logs
-          path: ${{ runner.temp }}/*/guard/*.log
+          path: |
+            ${{ runner.temp }}/*/guard/*.log
+            ${{ runner.temp }}/linux/hostcpu/*.log
 
   # The UML kernels in a gVisor sandbox (kernels/linux/boot/gvisor-check.sh).
   # They depend on rules of gVisor (patch linux-7.4/0073), so the newest release
