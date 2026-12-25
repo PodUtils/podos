@@ -10894,8 +10894,12 @@ kernels/linux/build.sh tcg-arm64 all   # a fentry program runs
 
 ## Done
 
-2026-12-26: `tcg-*` has the tracer. The check `fentry` (`kernels/linux/boot/fentry.c`) loads a program at
-the start and one at the end of a kernel function, and counts its calls: 3 of 3 on `tcg-arm64`.
+2026-12-26. Decision: `tcg-*` keeps no tracer. Each instruction is emulated there, a call
+gets up to 10 % longer, and nobody asked for these programs. `pvm-guest` has it as a
+trial: when its boot check fails, the option goes away again.
+
+The check `fentry` (`kernels/linux/boot/fentry.c`) loads a program at
+the start and one at the end of a kernel function, and counts its calls. A trial build of `tcg-arm64` with the tracer gave 3 of 3; a kernel with none skips the check.
 The cost on `tcg-arm64`, one CPU, 1 ns for each instruction (`-icount shift=0`):
 
 | | Without | With |
@@ -10908,8 +10912,9 @@ The cost on `tcg-arm64`, one CPU, 1 ns for each instruction (`-icount shift=0`):
 | a new UDP socket | 5376 ns | 5900 ns |
 
 `fork`, `exec` and `wait` take 164 to 171 us with each kernel: no difference. In real time on a shared
-machine no difference was larger than the noise (10 runs each). Open: the other `tcg-*` targets
-and `pvm-guest`, which no run has built with the tracer yet.
+machine no difference was larger than the noise (10 runs each).
+
+Open: the boot check of `pvm-guest` and of `native-*`, which have not been built with `fentry.c` yet.
 
 # T-193: uml and uml-smp take a segment base that an x86 kernel refuses
 
