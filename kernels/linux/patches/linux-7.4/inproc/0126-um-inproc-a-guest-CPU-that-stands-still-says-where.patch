@@ -46,11 +46,11 @@ index 0f50d4dbda32ceae8f7cbb03c678c3275a089e1a..547b689f2f22ebfc4674acd7f52864e2
  	unsigned long nr_handoff, nr_sigsys, nr_segv, nr_kick, nr_clone, nr_poll_hit, nr_sleep;
  } ____cacheline_aligned;
  
-@@ -267,6 +269,7 @@ bool um_hp_hold(struct um_hproc *hp);
- /* The exit code of the first process, for who has started the guest: 0 it is off, 10 start it again (reboot_skas()), and: */
- #define UM_EXIT_PANIC	11	/* the guest has panicked */
- #define UM_EXIT_LOST	12	/* a host process of the guest was ended from outside in the middle of the guest's kernel */
-+#define UM_EXIT_STUCK	13	/* a guest CPU stood still in the kernel: the lines before the end say where */
+@@ -269,6 +271,7 @@ bool um_hp_hold(struct um_hproc *hp);
+ #define UM_EXIT_PANIC	UML_EXIT_PANIC
+ #define UM_EXIT_LOST	UML_EXIT_LOST
+ #define UM_EXIT_REBOOT	UML_EXIT_REBOOT
++#define UM_EXIT_STUCK	UML_EXIT_STUCK
  int um_host_prealloc(int threads);
  void um_host_refill(void);
  int um_ended_pids(int *pids, int max, bool pool);
