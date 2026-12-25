@@ -9920,7 +9920,7 @@ the flags as `cpu_flags`.
 ## Prove
 
 ```sh
-# in a QEMU guest with -cpu max,-fsgsbase: one line that names FSGSBASE, and the exit code
+kernels/linux/boot/hostcpu.sh linux /tmp/w zig   # a kernel of uml-inproc: 4 lines with "pass"
 ```
 
 ## Correction
@@ -9933,6 +9933,20 @@ each`. Not proved: the refusal for FSGSBASE and for XSAVE, which no run has show
 it, boot the released `uml-inproc-linux` in a QEMU guest with `-cpu max,-fsgsbase` and again
 with `-cpu max,-xsave`: each time one line that names the feature, the exit code of a refusal
 (`kernels/HOSTS.md`), no SIGILL.
+
+## Done
+
+2026-12-25. `linux-7.4/0131` (T-121) has the tests; each ends with exit code 14 and
+one line. `hostcpu.sh` boots `native-x86_64` in QEMU (TCG) with one feature off and
+starts the kernel in it. The job `guard` of `kernels.yml` runs it.
+
+| Machine | `vm-20261218-b1258e1` | `podos-20261225-013ed82` |
+| --- | --- | --- |
+| `-cpu max` | boots, 0 | boots, 0 |
+| `-cpu max,-fsgsbase`, or the word `nofsgsbase` | SIGILL | 14, `um: host: cpu: the FSGSBASE instructions` |
+| `-cpu max,-xsave` | SIGILL | 14, `um: host: cpu: XSAVE` |
+
+Syscall user dispatch: the line `dispatch` of `hostrows.txt`.
 
 # T-159: No boot check proves the mode pvm-guest, and a runner can skip gVisor
 
@@ -12577,7 +12591,7 @@ kernels/linux/build.sh uml-smp all
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -12601,8 +12615,20 @@ build with it 488 of 965 `ip link set up` failed, with no cause found.
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-smp boot      # vecnet with a widened window: no write to a freed entry (KASAN)
+# udelay(5000) after do_IRQ() in irq_io_loop(), slab_debug=FZPU, ncpus=2: a peer floods the
+# bess socket, and a program on CPU 1 sets vec0 down and up: no "Poison overwritten"
 ```
+
+## Done
+
+2026-12-25. `linux-7.4/0170`: an entry is never freed; the next file takes it. With the
+window `uml-smp` without it wrote to freed entries in 2 of 2 runs ("First byte 0x1
+instead of 0x6b"), and with it there was no report in 391 times down and up.
+
+Step 1: when the network connects again by itself, the work that closes the device runs on
+CPU 0, after the handler. A `down` on another CPU, while packets come, has no such order.
+`kfree_rcu()` cannot help: the handler reads its events before `irq_enter()`, where RCU
+does not watch an idle CPU.
 
 # T-238: The checks of the hostfs shares never ran on gVisor
 
