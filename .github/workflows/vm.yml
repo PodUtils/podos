@@ -165,7 +165,9 @@ jobs:
           chmod +x "state/vm-state-linux-${{ matrix.arch }}"
           vm/state/check.py "state/vm-state-linux-${{ matrix.arch }}"
           chmod +x "passt/passt-linux-${{ matrix.arch }}"
-          vm/passt/check.py "passt/passt-linux-${{ matrix.arch }}"
+          # The case "remote" wants a network namespace with a tun.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+          PASST_REMOTE=require vm/passt/check.py "passt/passt-linux-${{ matrix.arch }}"
 
   image:
     if: ${{ !inputs.publish_run }}

@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 15:00:00 +0000
+Subject: [PATCH] tcp: the window for the guest is never above the free send
+ buffer
+
+passt keeps no data of the guest: what the socket of the host does not take,
+sendmsg() leaves, and passt throws it away with all that follows. passt has no
+selective ACK, and one duplicate ACK is not enough for a fast retransmit: the
+guest waits for its timer (200 ms), and after a second gap for one timer for
+each segment. So passt may not offer more than its socket takes. It did, in two
+cases:
+
+1. For a peer on this host, or one with a very short round trip, it offered the
+   window of that peer, and did not look at its own send buffer. The window
+   grew to 15 MiB, and the send buffer has 4 MiB at most. Of 4 uploads of a UML
+   guest to a listener on the same host 2 stood at 0.2 and 59 MiB/s, the others
+   had 730 and 780. tcp_wnd_from_sndbuf() gives the smaller one of the two
+   already: use it for each peer.
+2. For all other peers tcp_wnd_from_sndbuf() takes the bytes in the queue away
+   from 75 % of the send buffer. With more than that in the queue the result was
+   below zero, in a number with no sign: 4294926384. So passt offered the whole
+   window of the peer, 14 MB. It goes this way only when the queue got shorter
+   between SIOCOUTQ and SO_MEMINFO. About one of 8 uploads of 5 s to a server
+   with a round trip of 20 ms had such a loss. Now the window is 0 then, until
+   the queue is shorter.
+
+And one case in which it offered too little: room for one segment of 1460 bytes
+became 1280 by the scale of the window. That is less than a segment, and not
+zero, so passt sent no update later: the guest waited for its probe timer. One
+upload of a guest with an MTU of 1500 to that server ran at 30 MiB/s, and now at
+104, the speed of the line. The rule that less than a segment is a window of 0
+looks at the number after the scale now.
+
+vm/passt/check.py has the cases "window" and "remote".
+---
+ tcp.c | 12 +++++-------
+ 1 file changed, 5 insertions(+), 7 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+--- a/tcp.c
++++ b/tcp.c
+@@ -1067,7 +1067,8 @@ static uint32_t tcp_wnd_from_sndbuf(int s, struct tcp_tap_conn *conn,
+ 		if (wmemq > sndbuf) {
+ 			limit = 0;
+ 		} else if (!sendq || !mss || wmemq <= sendq) {
+-			limit = SNDBUF_GET(conn) - wmemq;
++			limit = SNDBUF_GET(conn);
++			limit = wmemq < limit ? limit - wmemq : 0;
+ 		} else {
+ 			uint32_t used_segs = MAX(sendq / mss, 1);
+ 			uint32_t overhead = (wmemq - sendq) / used_segs;
+@@ -1104,8 +1105,8 @@ static uint32_t tcp_wnd_from_sndbuf(int s, struct tcp_tap_conn *conn,
+ 	 *   but we won't send enough to fill one because we're stuck
+ 	 *   with pending data in the outbound queue
+ 	 */
+-	if (limit < (uint32_t)MSS_GET(conn) && sendq &&
+-	    tinfo->tcpi_last_data_sent < rtt_ms_ceiling * 10)
++	if ((limit >> conn->ws_to_tap << conn->ws_to_tap) < (uint32_t)MSS_GET(conn) &&
++	    sendq && tinfo->tcpi_last_data_sent < rtt_ms_ceiling * 10)
+ 		limit = 0;
+ 
+ 	return MIN(tinfo->tcpi_snd_wnd, limit);
+@@ -1220,10 +1221,7 @@ int tcp_update_seqack_wnd(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		}
+ 	}
+ 
+-	if ((conn->flags & LOCAL) || tcp_rtt_dst_low(conn))
+-		new_wnd_to_tap = tinfo->tcpi_snd_wnd;
+-	else
+-		new_wnd_to_tap = tcp_wnd_from_sndbuf(s, conn, tinfo);
++	new_wnd_to_tap = tcp_wnd_from_sndbuf(s, conn, tinfo);
+ 
+ 	new_wnd_to_tap = MIN(new_wnd_to_tap, MAX_WINDOW);
+ 	if (!(conn->events & ESTABLISHED))

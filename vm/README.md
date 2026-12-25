@@ -232,6 +232,7 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0007` | with `--no-namespaces` only: a host that refuses seccomp filters or `close_range()` gives a warning, not an end. `--fence` is not a part of the filter |
 | `0008` | a UML kernel that restarts in place connects again and never closed its old socket: the new connection takes its place. Only the same process can do that |
 | `0009` | an ACK for the guest got lost, and the guest sends the data again: it gets the ACK again. Before, one login of some 700 beside busy CPUs stood still for a minute or more |
+| `0010` | the window for the guest fits the free send buffer of the socket. Before, passt offered more, threw away what did not fit, and an upload to a program on the same host could fall to less than 1 MiB/s; and with an MTU of 1500 the window stood below one segment, so an upload to a far server ran at a third of the line |
 
 passt can be updated under a running guest, with a kernel that has patch
 `linux-7.4/0127` (T-233): end it, and start the new one with the same words on the same
@@ -240,7 +241,8 @@ The TCP connections through passt are lost: passt has them in its memory. The fi
 `ip link set eth0 up`, and so the start of the guest, needs a passt that listens.
 
 `vm/passt/check.py PASST` plays the guest and checks these cases, with no
-network and no privilege. The program is one static file (musl, the pinned
+network and no privilege. Only the case of a far server (`remote.py`) wants a network
+namespace of its own; without one it is skipped. The program is one static file (musl, the pinned
 Zig). Two builds give the same bytes.
 
 ## The disk (`vm/image/`)

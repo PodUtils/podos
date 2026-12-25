@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 16:00:00 +0000
+Subject: [PATCH] um: vector: stop a full queue, and do not poll for a host that is full
+
+1. The send queue has 64 places. When it was full the driver dropped the
+   packet. It never stopped the queue, as a driver must. BQL hid that for
+   large packets: with an MTU of 1500 its limit is more than 64 packets. passt
+   has no selective ACK, so TCP needs a timer for most lost packets: one upload
+   ran at 3 MiB/s, where a download had 380. Now the queue stops when it is
+   full and goes on when half is free. No packet is dropped.
+2. While the host took no more packets, vector_poll() scheduled itself again
+   at once, and vector_net_start_xmit() the poll. That took a whole CPU of the
+   guest for as long as the peer read nothing, and a guest with one CPU stood
+   still: no program ran, and the clock of the guest did not go on. The FD has
+   an interrupt for "the host takes packets again". Use that one, and look
+   each tick for a host that loses it (gVisor, 0126).
+3. The driver keeps a packet back when the stack says that more follow. When
+   BQL stopped the queue after such a packet, no other one came, and the kept
+   ones waited for the timer. Send them when the queue is stopped. And the
+   timer had the absolute time 2, which is always over: it is one tick now, and
+   "ethtool -C vec0 tx-usecs" has an effect.
+
+The poll can set the timer now: so stop NAPI first and the timer after that.
+
+Origin: podos (T-235, T-237, T-197). Linux 7.4 has all three.
+
+Reproducer: "vecnet" of kernels/linux/boot/vecnet.c and vecpeer.c, "the peer
+reads nothing for 2 s": with ncpus=1 a process must go on meanwhile, and
+tx_dropped must stay as it was.
+---
+ arch/um/drivers/vector_kern.c | 74 +++++++++++++++++++++++++++------
+ 1 file changed, 61 insertions(+), 13 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -457,6 +457,37 @@ static void vector_look_for_stall(struct vector_private *vp, bool stalled)
+ 	}
+ }
+ 
++/*
++ * vector_net_start_xmit() stops the queue when it is full. Wake it when half is
++ * free: so a wake is good for more than one packet.
++ */
++static bool vector_has_room(struct vector_queue *qi)
++{
++	return atomic_read(&qi->queue_depth) <= qi->max_depth / 2;
++}
++
++static void vector_wake_tx(struct vector_queue *qi)
++{
++	/* The room first, then the look if the queue is stopped */
++	smp_mb();
++	if (netif_queue_stopped(qi->dev) && vector_has_room(qi))
++		netif_wake_queue(qi->dev);
++}
++
++/*
++ * Packets are left in the queue. When the host takes no more, the interrupt of
++ * the FD tells when it does; the timer is for a host that loses one. A poll that
++ * tries again at once would take the CPU: a guest with one stood still. When it is
++ * another CPU that has the queue, the poll comes back for what it did not see.
++ */
++static void vector_send_later(struct vector_private *vp)
++{
++	if (!READ_ONCE(vp->in_write_poll))
++		napi_schedule(&vp->napi);
++	else if (!timer_pending(&vp->tl))
++		mod_timer(&vp->tl, jiffies + 1);
++}
++
+ static int vector_send(struct vector_queue *qi)
+ {
+ 	struct vector_private *vp = netdev_priv(qi->dev);
+@@ -515,7 +546,7 @@ static int vector_send(struct vector_queue *qi)
+ 				vp->estats.tx_queue_running_average =
+ 					(vp->estats.tx_queue_running_average + result) >> 1;
+ 			}
+-			netif_wake_queue(qi->dev);
++			vector_wake_tx(qi);
+ 			/* if TX is busy, break out of the send loop,
+ 			 *  poll write IRQ will reschedule xmit for us.
+ 			 */
+@@ -1120,7 +1151,7 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
+ static int vector_net_start_xmit(struct sk_buff *skb, struct net_device *dev)
+ {
+ 	struct vector_private *vp = netdev_priv(dev);
+-	int queue_depth = 0;
++	int queue_depth;
+ 
+ 	if (READ_ONCE(vp->peer_lost)) {
+ 		dev->stats.tx_dropped++;
+@@ -1147,14 +1178,26 @@ static int vector_net_start_xmit(struct sk_buff *skb, struct net_device *dev)
+ 	netdev_sent_queue(vp->dev, skb->len);
+ 	queue_depth = vector_enqueue(vp->tx_queue, skb);
+ 
+-	if (queue_depth < vp->tx_queue->max_depth && netdev_xmit_more()) {
+-		mod_timer(&vp->tl, vp->coalesce);
++	if (queue_depth >= vp->tx_queue->max_depth) {
++		/* One more would be lost, and TCP waits long for a lost one. */
++		netif_stop_queue(dev);
++		smp_mb__after_atomic();
++		if (vector_has_room(vp->tx_queue))
++			netif_start_queue(dev);
++	}
++
++	/*
++	 * More packets follow: send them together. But not when the queue is
++	 * stopped, by the lines above or by BQL: then no other one comes.
++	 */
++	if (netdev_xmit_more() &&
++	    !netif_xmit_stopped(netdev_get_tx_queue(dev, 0))) {
++		if (!timer_pending(&vp->tl))
++			mod_timer(&vp->tl, jiffies + vp->coalesce);
+ 		return NETDEV_TX_OK;
+-	} else {
+-		queue_depth = vector_send(vp->tx_queue);
+-		if (queue_depth > 0)
+-			napi_schedule(&vp->napi);
+ 	}
++	if (vector_send(vp->tx_queue) > 0)
++		vector_send_later(vp);
+ 
+ 	return NETDEV_TX_OK;
+ }
+@@ -1231,8 +1274,6 @@ static int vector_net_close(struct net_device *dev)
+ 	/* It takes the RTNL lock with a trylock only, so this can wait for it. */
+ 	cancel_delayed_work_sync(&vp->peer_work);
+ 	netif_stop_queue(dev);
+-	/* Not a shutdown: vector_net_open() starts this timer again. */
+-	timer_delete_sync(&vp->tl);
+ 
+ 	vp->opened = false;
+ 
+@@ -1242,6 +1283,11 @@ static int vector_net_close(struct net_device *dev)
+ 	vector_free_irqs(vp);
+ 	/* vector_net_open() may fail before setting up NAPI */
+ 	vector_stop_napi(vp);
++	/*
++	 * After the poll, which can set it. Not a shutdown: vector_net_open()
++	 * starts this timer again.
++	 */
++	timer_delete_sync(&vp->tl);
+ 	/* It can have come while this function waited for the poll. */
+ 	cancel_delayed_work_sync(&vp->peer_work);
+ 	if (vp->fds->rx_fd > 0 && vp->bpf)
+@@ -1304,7 +1350,9 @@ static int vector_poll(struct napi_struct *napi, int budget)
+ 	if (err > 0)
+ 		work_done += err;
+ 
+-	if (tx_enqueued || err > 0)
++	if (tx_enqueued)
++		vector_send_later(vp);
++	if (err > 0)
+ 		napi_schedule(napi);
+ 	if (work_done < budget)
+ 		napi_complete_done(napi, work_done);
+@@ -1396,9 +1444,9 @@ static void vector_peer_work(struct work_struct *work)
+ 		vp->peer_said_gone = true;
+ 		netif_carrier_off(dev);
+ 		netif_tx_disable(dev);
+-		timer_delete_sync(&vp->tl);
+ 		vector_free_irqs(vp);
+ 		vector_stop_napi(vp);
++		timer_delete_sync(&vp->tl);
+ 		vector_close_fds(vp->fds);
+ 		/* This drops all. A reader of the statistics can have the lock. */
+ 		local_bh_disable();
+@@ -1845,7 +1893,7 @@ static void vector_eth_configure(
+ 	 * is 16 byte aligned all the time
+ 	 */
+ 	vp->headroom	= get_headroom(def);
+-	vp->coalesce	= 2;
++	vp->coalesce	= 1;
+ 	vp->req_size	= get_req_size(def);
+ 
+ 	dev->features = dev->hw_features = (NETIF_F_SG | NETIF_F_FRAGLIST);

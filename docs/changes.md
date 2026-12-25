@@ -14,6 +14,11 @@ Changes since `podos-20261225-013ed82`.
 * **`uml`, `uml-smp`, `uml-smp-bbr3`: the guest could panic when the network stalled**: the
   program at the other end of its socket took no packets for more than half a second while
   the guest sent UDP at full speed. Closed (T-234). Take `vec=0` out again.
+* **`uml`, `uml-smp`, `uml-smp-bbr3`: TCP uploads lost packets.** With an MTU of 1500 one
+  upload could fall below 1 MiB/s. The driver keeps its packets now (T-235). For a guest behind
+  passt take `passt` of the new `vm-*` release too: it threw away data as well.
+* **A guest with one CPU stood still while the other end of its network took no packets.**
+  Closed (T-237).
 
 ### What you must change
 
@@ -25,6 +30,8 @@ Changes since `podos-20261225-013ed82`.
 * The network of a guest connects again by itself when the program at the other end of its
   socket (passt) ends and starts again: about a second after it is back (T-233). TCP
   connections through it are lost. The first start of the interface still needs a peer.
+* podos builds go on when a mirror drops a package or a file: each pinned download has a second
+  source, or a copy at podos (T-093). A consumer changes nothing.
 
 ## vm releases
 
@@ -33,6 +40,8 @@ Changes since `vm-20261225-dac5838`.
 ### Update for these faults
 
 * **The machine could panic when the network stalled.** Closed (T-234): take `vec=0` out again.
+* **Uploads lost packets**, in the kernel and in passt. Closed in both (T-235): take the new
+  kernel and the new `passt` together. The MTU of 65520 stays the fastest.
 
 ### What you must change
 

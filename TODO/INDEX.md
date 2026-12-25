@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**207 entries: 52 open, 34 partial, 0 blocked, 121 done.**
+**209 entries: 51 open, 35 partial, 0 blocked, 123 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 16 | 0 | 51 | 68 |
+| P1 | 1 | 17 | 0 | 52 | 70 |
 | P2 | 16 | 13 | 0 | 54 | 83 |
-| P3 | 35 | 5 | 0 | 14 | 54 |
-| All | 52 | 34 | 0 | 121 | 207 |
+| P3 | 34 | 5 | 0 | 15 | 54 |
+| All | 51 | 35 | 0 | 123 | 209 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -214,7 +214,7 @@ There is no `XL`: split larger work into two entries.
 | [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |
 | [T-195](core.md) | P2 | S | M1 | defect | done | uml-inproc can stand still when two of its CPUs end the kernel at once |
 | [T-196](core.md) | P2 | S | M1 | defect | open | A UML guest whose memory file is on a disk stands still when the host throttles writers |
-| [T-197](core.md) | P3 | S | M2 | feature | open | The network driver of UML keeps a batch of packets behind a stopped queue |
+| [T-197](core.md) | P3 | S | M2 | feature | done | The network driver of UML keeps a batch of packets behind a stopped queue |
 | [T-198](core.md) | P1 | S | M1 | defect | done | On gVisor a UML guest can wait for ever for an interrupt whose signal came too early |
 | [T-200](core.md) | P3 | M | M2 | defect | open | No UML kernel starts in a machine of uml-inproc |
 | [T-201](core.md) | P2 | M | M2 | feature | open | Words that each launcher gives and that the UML kernels can know |
@@ -244,6 +244,8 @@ There is no `XL`: split larger work into two entries.
 | [T-232](core.md) | P2 | M | M2 | feature | open | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
 | [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
+| [T-235](core.md) | P1 | M | M1 | defect | partial | UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s |
 | [T-236](core.md) | P3 | S | M1 | defect | open | um_free_irq() frees an entry that the handler of SIGIO can still have |
+| [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |

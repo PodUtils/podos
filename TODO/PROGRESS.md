@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 207 entries: 52 open, 34 partial, 0 blocked, 121 done.
+`TODO/INDEX.md` holds 209 entries: 51 open, 35 partial, 0 blocked, 123 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -153,49 +153,49 @@ each sibling issue addressed to podos, with its state.
     UML kernel.
 63. T-172 (P2, M1, partial): uml-inproc: the waits with no bound, and what
     ends each.
-64. T-197 (P3, M2): The network driver of UML keeps a batch of packets behind
-    a stopped queue.
-65. T-207 (P1, M1, partial): uml-inproc stands still while the host holds back
+64. T-207 (P1, M1, partial): uml-inproc stands still while the host holds back
     a write to its disk.
-66. T-208 (P1, M1, partial): uml-inproc says nothing when a guest CPU stands
+65. T-208 (P1, M1, partial): uml-inproc says nothing when a guest CPU stands
     still.
-67. T-209 (P2, M1, partial): uml-inproc: two faults of requests between
+66. T-209 (P2, M1, partial): uml-inproc: two faults of requests between
     threads, found by reading.
-68. T-221 (P2, M1): uml-inproc: a guest CPU writes to the disk itself, and
+67. T-221 (P2, M1): uml-inproc: a guest CPU writes to the disk itself, and
     another host thread takes it over when that lasts.
-69. T-222 (P2, M1): UML: calls of the host that can wait and that a guest CPU
+68. T-222 (P2, M1): UML: calls of the host that can wait and that a guest CPU
     still makes.
-70. T-223 (P3, M1): uml-inproc: 64 writes that wait for room on the host keep
+69. T-223 (P3, M1): uml-inproc: 64 writes that wait for room on the host keep
     each discard out.
-71. T-230 (P2, M1): UML: a write-back for hostfs, so that small writes on a
+70. T-230 (P2, M1): UML: a write-back for hostfs, so that small writes on a
     share are fast again.
-72. T-231 (P1, M1, partial): uml-smp: a program that forks and gets signals
+71. T-231 (P1, M1, partial): uml-smp: a program that forks and gets signals
     can end with SIGSEGV, and init with it.
-73. T-162 (P3, M2): uml-inproc: the guard cannot tell which of the forked
+72. T-162 (P3, M2): uml-inproc: the guard cannot tell which of the forked
     programs has taken the shared memory.
-74. T-163 (P2, M2, partial): uml-inproc: the memory guard ends programs of a
+73. T-163 (P2, M2, partial): uml-inproc: the memory guard ends programs of a
     crowd that does not grow.
-75. T-175 (P3, M2): uml-inproc: the speed of the memory guard on an aged
+74. T-175 (P3, M2): uml-inproc: the speed of the memory guard on an aged
     guest, and what each program costs the host.
-76. T-176 (P3, M2): A full guest of the other kernels can end a program while
+75. T-176 (P3, M2): A full guest of the other kernels can end a program while
     memory is free in the lists of its CPUs.
-77. T-177 (P3, M2): uml-inproc: memory of the guest kernel that grows on a
+76. T-177 (P3, M2): uml-inproc: memory of the guest kernel that grows on a
     short host is not stopped.
-78. T-178 (P2, M2): uml-inproc and uml-smp: a guest CPU makes the holes for
+77. T-178 (P2, M2): uml-inproc and uml-smp: a guest CPU makes the holes for
     free memory.
-79. T-179 (P3, M2): uml-inproc: a fork bomb makes a short host dry for
+78. T-179 (P3, M2): uml-inproc: a fork bomb makes a short host dry for
     seconds.
-80. T-232 (P2, M2): No image of podos has a browser, or Docker for a box of
+79. T-232 (P2, M2): No image of podos has a browser, or Docker for a box of
     its own.
-81. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
-82. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
-83. T-236 (P3, M1): um_free_irq() frees an entry that the handler of SIGIO can
+80. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
+81. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
+82. T-236 (P3, M1): um_free_irq() frees an entry that the handler of SIGIO can
     still have.
-84. T-218 (P3, M2): Downloads of a build that have one source and no pin of
+83. T-218 (P3, M2): Downloads of a build that have one source and no pin of
     podos.
-85. T-219 (P3, M2): Zig stopped one unkernel build with "No available targets".
-86. T-220 (P3, M2): The headers package of a native kernel can hold a temporary
+84. T-219 (P3, M2): Zig stopped one unkernel build with "No available targets".
+85. T-220 (P3, M2): The headers package of a native kernel can hold a temporary
     file of kbuild.
+86. T-235 (P1, M1, partial): UML: TCP through passt loses packets, and an
+    upload can fall below 1 MiB/s.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

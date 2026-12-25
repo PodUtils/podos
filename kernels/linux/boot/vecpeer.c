@@ -15,15 +15,19 @@
 //  4  the peer reads nothing for SECONDS while the guest sends, and then goes on
 //     (T-234, patch 0128). The driver set the bytes in flight to 0 with packets in
 //     the queue, and the guest panicked in dql_completed() when they went out. The
-//     kernel log has at most one line for the pause. After it four processes send more than
+//     kernel log has one line for the pause. The driver polled all the time, and
+//     a guest with one CPU stood still until the peer read again: so a process
+//     looks at the clock meanwhile (T-237, patch 0129). After it four processes send more than
 //     the queue takes: the driver counted each packet that it dropped with no lock,
 //     and bytes stayed in flight for ever. Meanwhile the peer sends echo requests
 //     and a process reads the statistics: the reply to a request, for a full
-//     queue, and the reader waited for the lock of each other.
+//     queue, and the reader waited for the lock of each other. And no packet is
+//     dropped: the driver stops its queue before it is full (T-235, patch 0129).
 //  5  as 4, and the guest sets the interface down and up while the queue is full:
 //     the packets that are thrown away do not stay in flight.
 // In 0 to 3 the carrier goes and comes back, an echo request gets its reply, and
 // the kernel log has one line for the end and one for the return.
+#define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -162,6 +166,48 @@ static long left_in_flight(const char *ifname, const char *peer)
 	return old < 0 || limits(ifname, "limit_min", v) < 0 ? -1 : left;
 }
 
+// A process that wakes each 10 ms: the longest time that it did not run comes
+// through the pipe when that is closed at the other end.
+static pid_t watch_clock(int *fd)
+{
+	int in[2], out[2];
+	pid_t p;
+
+	if (pipe2(in, O_CLOEXEC | O_NONBLOCK) != 0 || pipe2(out, O_CLOEXEC) != 0 || (p = fork()) < 0)
+		return -1;
+	if (p == 0) {
+		double last = now(), most = 0, t;
+		char c;
+
+		close(in[1]);
+		while (read(in[0], &c, 1) != 0) {
+			usleep(10000);
+			t = now();
+			most = t - last > most ? t - last : most;
+			last = t;
+		}
+		_exit(write(out[1], &most, sizeof(most)) != sizeof(most));
+	}
+	close(in[0]);
+	close(out[1]);
+	fd[0] = out[0];
+	fd[1] = in[1];
+	return p;
+}
+
+static long dropped(const char *ifname)
+{
+	char p[96], b[32] = "";
+	int fd;
+
+	snprintf(p, sizeof(p), "/sys/class/net/%s/statistics/tx_dropped", ifname);
+	fd = open(p, O_RDONLY | O_CLOEXEC);
+	if (fd < 0 || read(fd, b, sizeof(b) - 1) < 1)
+		return -1;
+	close(fd);
+	return atol(b);
+}
+
 int vecpeer_check(const char *ifname, const char *peer, int away)
 {
 	int bad = 0;
@@ -172,6 +218,11 @@ int vecpeer_check(const char *ifname, const char *peer, int away)
 		int must = secs && (kind == 0 || kind == 2), n = kind < 4;
 		double t, end, took;
 		long left;
+
+		long lost = dropped(ifname);
+		double still = 0;
+		int fd[2];
+		pid_t w = kind == 4 ? watch_clock(fd) : 0;
 
 		lines(ifname, a);
 		vecnet_echo(peer, 0x5443, kind << 8 | secs, 0);
@@ -192,10 +243,22 @@ int vecpeer_check(const char *ifname, const char *peer, int away)
 		for (end = now() + secs + 6; now() < end && !reply;)
 			reply = vecnet_echo(peer, 0x5441, 0, 1) == 1;
 		took = now() - t;
+		if (w > 0) {
+			close(fd[1]);
+			if (read(fd[0], &still, sizeof(still)) != sizeof(still))
+				still = 99;
+			close(fd[0]);
+			waitpid(w, NULL, 0);
+		}
 		left = kind == 4 ? left_in_flight(ifname, peer) : kind == 5 ? limits(ifname, "inflight", NULL) : 0;
 		if (left != 0) {
 			printf("podos-boot: vecnet %s: %ld bytes stay in flight\n", ifname, left);
 			bad = 1;
+		}
+		if (kind == 4) {
+			lost = dropped(ifname) - lost;
+			printf("podos-boot: vecnet %s: a process stood still for %.2f s at most, %ld packets dropped\n", ifname, still, lost);
+			bad |= w < 0 || still > 1 || lost != 0;
 		}
 		sleep(2);
 		on = carrier(ifname);
@@ -206,7 +269,7 @@ int vecpeer_check(const char *ifname, const char *peer, int away)
 		       ifname, i == LONG && away ? "is away for long" : cases[i].what, reply ? "a reply" : "NO REPLY", took,
 		       off ? "off" : must ? "NOT OFF" : "not seen off", on == 1 ? "on" : "NOT ON", b[0], b[1], b[2], b[3]);
 		fflush(stdout);
-		bad |= !reply || (must && !off) || on != 1 || b[0] != n || b[1] != n || (kind == 4 && b[2] > 1) || b[3] != 0;
+		bad |= !reply || (must && !off) || on != 1 || b[0] != n || b[1] != n || (kind == 4 && b[2] != 1) || b[3] != 0;
 		if (!reply)
 			return 1;
 	}
