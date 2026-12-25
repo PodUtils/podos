@@ -118,7 +118,7 @@ t0=$(date +%s) rc=0
 timeout "${BOOT_TIMEOUT:-900}" "$qemu" -accel "$accel" -M q35 -cpu "$cpu" -m 4G -smp 4 -nodefaults -display none -serial stdio \
 	-no-reboot -kernel "$host" -initrd "$dir/host.cpio.gz" \
 	-append "console=ttyS0 panic=-1 pti=off fred=off ${PVM_APPEND:-}" </dev/null >"$dir/console.log" 2>&1 || rc=$?
-grep -a 'podos-pvm\|pvm-guest:\|podos-boot\|PODOS-BOOT\|PVM-HOST\|kvm_pvm' "$dir/console.log" || true
+grep -a 'podos-pvm\|pvm-guest:\|podos-boot\|PODOS-BOOT\|PVM-HOST\|kvm_pvm\|WARNING: \|BUG: \|unchecked MSR' "$dir/console.log" || true
 case " $tests " in *" boot "*) boot=PODOS-BOOT-OK ;; *) boot=PVM-HOST-OK ;; esac
 if grep -aq "$boot" "$dir/console.log" && grep -aq "kvm_pvm is loaded, ${PVM_LEVELS:-[45]}-level" "$dir/console.log" && grep -aq 'PVM-HOST-OK' "$dir/console.log" && [ "$rc" = 0 ]; then
 	echo "pvm-nested: pass in $(($(date +%s) - t0)) s ($accel)"

@@ -55,4 +55,12 @@ jobs:
           PVM_LEVELS=4 PVM_CPU=Skylake-Server,vmx=off,svm=off run green skylake
           PVM_LEVELS=4 PVM_APPEND=setcpuid=cpuid_fault PVM_TESTS=abi run green setcpuid
           PVM_LEVELS=4 PVM_APPEND=setcpuid=cpuid_fault PVM_TESTS=abi run red setcpuid
+          mkdir -p "$w/logs"
+          for l in red-abi red-stress red-setcpuid green-kvm4 green-kvm5; do [ ! -f "$w/$l/pvm-nested/console.log" ] || cp "$w/$l/pvm-nested/console.log" "$w/logs/$l.log"; done
           exit $bad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: consoles-${{ matrix.copy }}
+          path: ${{ runner.temp }}/pvm/logs
+# run 2
