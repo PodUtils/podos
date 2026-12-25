@@ -1094,7 +1094,8 @@ python3 -I kernels/linux/boot/cowcheck.py box.cow   # exit 0: "bad=0"; exit 1: b
   boots of one COW file with a small pipe buffer, `cowcheck.py` and
   `e2fsck` after each boot, and a comparison of each file. A kernel without
   patch `0047` fails it.
-* `uml-inproc` opens no COW file yet (`errno = 14`, T-095).
+* `uml-inproc` runs the same check with 2 CPUs. It opens a COW file since patch `0142`, which
+  reads the bitmap through a buffer.
 
 ## The network of a UML kernel
 
