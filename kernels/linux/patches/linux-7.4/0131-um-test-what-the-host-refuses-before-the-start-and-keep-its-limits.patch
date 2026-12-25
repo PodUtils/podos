@@ -29,6 +29,8 @@ limits the number too: 32 MB for each CPU, and with ncpus= what still boots.
 Also:
 - where the memory cannot go to a memfd (patch 0065) and the directory has no
   room for it, the start ends. Before the guest died later, by SIGBUS.
+- a tmpfs is taken only when a file of it can be written and executed, and else
+  a memfd. A tmpfs with exactly mem= free is large enough.
 - a host with no close_range() runs ptrace mode as before, but its stubs
   inherit no file.
 
@@ -969,17 +971,77 @@ diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
  	}
  
  	return fd;
-@@ -338,6 +334,9 @@
+@@ -295,6 +291,28 @@
+ #define MFD_EXEC 0x0010U
+ #endif
+ 
++static int dir_usable __initdata = -1;	/* 1: the memory file goes to the tempdir, 0: no, a memfd is better */
++
++/*
++ * A page of a file in the tempdir can be written and executed. The room was looked at before
++ * this file is there: a tmpfs of exactly mem= is large enough.
++ */
++static int __init tempdir_works(void)
++{
++	void *p = MAP_FAILED;
++	int fd = create_tmp_file(UM_KERN_PAGE_SIZE), err;
++
++	if (fd < 0)
++		return 0;
++	p = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, fd, 0);
++	err = errno;
++	if (p != MAP_FAILED)
++		munmap(p, UM_KERN_PAGE_SIZE);
++	close(fd);
++	errno = err;
++	return p != MAP_FAILED;
++}
++
+ /*
+  * The tempdir is on no usable tmpfs: a memfd needs no directory and is memory. A file
+  * on a disk is written back by the host, and a device cannot keep its pages
+@@ -302,16 +320,16 @@
+  */
+ static int __init create_mem_memfd(unsigned long long len)
+ {
+-	static int usable = -1;
+ 	void *p;
+ 	int fd;
+ 
+ 	if (tempdir == NULL)
+ 		tempdir = choose_tempdir();
+ 	/* noexec, or too small for mem=, is not usable either */
+-	if (usable < 0)
+-		usable = uml_tmpdir != NULL || (tempdir != NULL && tmpfs_usable(tempdir) == 0);
+-	if (usable)
++	if (dir_usable < 0)
++		dir_usable = uml_tmpdir != NULL ||
++			     (tempdir != NULL && tmpfs_usable(tempdir) == 0 && tempdir_works());
++	if (dir_usable)
+ 		return -1;
+ 	fd = syscall(__NR_memfd_create, "uml-physmem", 1 /* MFD_CLOEXEC */ | MFD_EXEC);
+ 	if (fd < 0)
+@@ -338,6 +356,19 @@
  		fd = create_tmp_file(len);
  	else
  		os_info("The memory file is a memfd\n");
++	/* Others took the room of the tmpfs since it was chosen */
++	if (fd < 0 && dir_usable > 0 && !uml_tmpdir) {
++		int err = errno;
++
++		dir_usable = 0;
++		fd = create_mem_memfd(len);
++		if (fd >= 0)
++			os_info("No file can be made in %s any more (%s): the memory file is a memfd\n", tempdir, strerror(err));
++		errno = err;
++	}
 +	if (fd < 0)
 +		os_refuse(UML_EXIT_SHORT, "memory-file", "%llu MiB for mem= in %s: %s; give less with mem=, or another TMPDIR",
 +			  len >> 20, tempdir, strerror(errno));
  
  	err = os_set_exec_close(fd);
  	if (err < 0) {
-@@ -347,31 +346,71 @@
+@@ -347,31 +378,64 @@
  	return fd;
  }
  
@@ -990,10 +1052,10 @@ diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
 + */
 +int __init os_check_mem_file(char *why, int size)
  {
+-	void *addr;
+-	int err, fd;
 +	unsigned long long avail;
 +	struct statvfs sv;
- 	void *addr;
--	int err, fd;
 +	int fd;
  
  	/* The memory goes to a memfd: it can be mapped with PROT_EXEC */
@@ -1003,41 +1065,39 @@ diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
 -		return;
 +		return 0;
  	}
- 	fd = create_tmp_file(UM_KERN_PAGE_SIZE);
+-	fd = create_tmp_file(UM_KERN_PAGE_SIZE);
 -	addr = mmap(NULL, UM_KERN_PAGE_SIZE,
 -		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
 -	os_info("Checking PROT_EXEC mmap in %s...", tempdir);
-+	if (fd < 0) {
-+		snprintf(why, size, "a file for the memory of the guest in %s: %s; allow memfd_create(), or give TMPDIR a tmpfs without noexec",
-+			 tempdir, strerror(errno));
-+		return UML_EXIT_REFUSED;
-+	}
-+	addr = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, fd, 0);
- 	if (addr == MAP_FAILED) {
+-	if (addr == MAP_FAILED) {
 -		err = errno;
 -		os_warn("%s\n", strerror(err));
-+		snprintf(why, size, "an executable mapping of a file in %s: %s; mount it without noexec, allow memfd_create(), or give another TMPDIR",
-+			 tempdir, strerror(errno));
- 		close(fd);
+-		close(fd);
 -		if (err == EPERM)
 -			os_warn("%s must be not mounted noexec\n", tempdir);
 -		exit(1);
-+		return UML_EXIT_REFUSED;
- 	}
--	os_info("OK\n");
- 	munmap(addr, UM_KERN_PAGE_SIZE);
-+	/* uml_tmpdir= is the word of somebody who knows the directory */
-+	if (!uml_tmpdir && !fstatvfs(fd, &sv)) {
++	/* A tmpfs that has room and works */
++	if (dir_usable > 0 && !uml_tmpdir)
++		return 0;
++	/*
++	 * A directory on a disk, or a tmpfs that is too small, on a host with no memfd. The room first: the test
++	 * file takes a page. uml_tmpdir= is the word of somebody who knows the directory.
++	 */
++	if (!uml_tmpdir && !statvfs(tempdir, &sv)) {
 +		avail = (unsigned long long) sv.f_bavail * sv.f_frsize;
 +		if (avail < physmem_size) {
 +			snprintf(why, size, "%s has %llu MiB free, and mem= is %llu MiB; allow memfd_create(), give less with mem=, or another TMPDIR",
 +				 tempdir, avail >> 20, physmem_size >> 20);
-+			close(fd);
 +			return UML_EXIT_SHORT;
 +		}
-+	}
-+	close(fd);
-+	return 0;
+ 	}
+-	os_info("OK\n");
+-	munmap(addr, UM_KERN_PAGE_SIZE);
++	if (tempdir_works())
++		return 0;
++	snprintf(why, size, "a file in %s that can be written and executed: %s; mount it without noexec, allow memfd_create(), or give TMPDIR a tmpfs",
++		 tempdir, strerror(errno));
++	return UML_EXIT_REFUSED;
 +}
 +
 +/*

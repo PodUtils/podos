@@ -30,6 +30,8 @@ read-only      | --read-only | none | - | ok | ok | ok | ok
 no-shm         | --read-only --ipc none | none | - | ok | ok | ok | ok
 noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | none | - | ok | ok | ok | ok
 tmpdir         | -e TMPDIR=/dev/shm | none | - | ok | ok | ok | ok
+tmpfs-exact    | --tmpfs /mem:exec,size=512m,mode=1777 -e TMPDIR=/mem | none | - | ok | ok | ok | ok
+tmpfs-no-file  | --tmpfs /mem:exec,size=600m,nr_inodes=1,mode=1777 -e TMPDIR=/mem | none | - | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd
 noreap         | - | noreap | hi.procs=300 | ok | ok | ok | ok
 colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok | ok | ok | ok
 # The exit codes of a guest that does not power off
