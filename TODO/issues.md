@@ -30,7 +30,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #23 | report | Qualify an opt-in Incus container profile with an offline payload | closed (T-048 done in `podos-20261208-22f8048`) | T-048 |
 | #24 | report | Published UML kernel cannot mount the unkernel Zstd EROFS image | closed (T-041 and T-044 done) | T-041, T-044 |
 | #25 | tracker | Meta: open issues of podos and of the siblings addressed to podos (2026-12-08) | open | T-026, T-038, T-040, T-041, T-042, T-043, T-044, T-045, T-046, T-047, T-048 |
-| #26 | coord | COORD-012: podos signs at main and binds the commit of the tag; Index::signed_as and the set schema of #308 (to podcrates) | open (asks `PodUtils/podcrates#308`) | T-044, T-045, T-046 |
+| #26 | coord | COORD-012: podos signs at main and binds the commit of the tag; Index::signed_as and the set schema of #308 (to podcrates) | closed (the version 1 schema and the signer are done; #44 has version 2) | T-044, T-045, T-046 |
 | #27 | request | [test machine] requested: podos T-043 and T-040: image and kernel builds | closed (T-043 and T-049 ran on it) | |
 | #28 | coord | COORD-013: podos keeps zig 0.16.0 for the unkernel tree; cargo-nextest follows with T-043 (to static-pkgs) | closed (both asks of `PodUtils/static-pkgs#32` answered) | T-043, T-049 |
 | #29 | request | [test machine] requested: podos T-048: a KVM VM for the Incus canary | closed (the KVM canary of T-048 passed) | |
@@ -54,19 +54,23 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | closed (the next release carries the assets) | T-089 |
 | #48 | report | Checked cold-start profiles for session tooling and distribution development | open | T-090 |
 | #63 | coord | COORD-017: pod-todo takes the tag vm-DATE-SHA for a numbered release (to podcrates) | open | |
-| #64 | report | vm-state save: let the caller limit how long the machine stands still | open | T-088 |
-| #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | open | T-088, T-091 |
-| #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | open | T-098, T-103 |
+| #64 | report | vm-state save: let the caller limit how long the machine stands still | closed (`vm-20261225-dac5838`) | T-088 |
+| #65 | report | uml-smp and uml: a release with ubd.dirty=, so that vm-state can save their machines while they run | closed (`podos-20261225-013ed82`) | T-088, T-091 |
+| #66 | report | uml-inproc: a full guest can end a program while its free memory goes back to the host | closed (`vm-20261225-dac5838`) | T-098, T-103 |
 | #67 | report | uml-inproc: the machine stands still while the host refuses one more thread | open | T-099 |
 | #68 | report | uml-inproc: a program in a time namespace could read the clock from a freed page of the guest (cured in vm-20261218-b15ffec) | closed (`vm-20261218-b15ffec`) | T-100 |
 | #69 | report | uml-inproc: the guest ends itself when a host thread of a guest CPU goes away in a burst of short-lived threaded programs, with memory free | open | T-120 |
-| #72 | report | uml, uml-smp: the first program of the guest ends on a gVisor host (no trap number and no error code in the signal context) | open | T-150, T-152 |
-| #73 | report | uml-smp: the threads of one guest process never run at the same time; a patch gives each its own host thread (3.9 times the work with 4 threads) | open | T-151 |
-| #74 | report | uml, uml-smp: page cache never goes back to the host, and the host's OOM killer ends the guest; a patch adds um_host_free= | open | T-151 |
-| #75 | report | uml-smp: Chrome's sandbox, kubelet and shared folders: syscall_rollback(), /proc/cpuinfo and hostfs_owner= | open | T-150, T-151 |
-| #76 | report | vm: what a launcher must still set from outside: Docker at -10 with no start limit, ip_forward before Docker, noreboot for uml-smp, the size of mem= | open | T-094, T-097 |
-| #77 | report | hostfs: no extended attributes in a share (an untested draft), and a link inside the share leads a mount out of hostfs=DIR | open | T-141 |
+| #72 | report | uml, uml-smp: the first program of the guest ends on a gVisor host (no trap number and no error code in the signal context) | closed (`podos-20261225-013ed82`) | T-150, T-152 |
+| #73 | report | uml-smp: the threads of one guest process never run at the same time; a patch gives each its own host thread (3.9 times the work with 4 threads) | closed (`podos-20261225-013ed82`; T-183 has the open cost) | T-151 |
+| #74 | report | uml, uml-smp: page cache never goes back to the host, and the host's OOM killer ends the guest; a patch adds um_host_free= | closed (`podos-20261225-013ed82`) | T-151 |
+| #75 | report | uml-smp: Chrome's sandbox, kubelet and shared folders: syscall_rollback(), /proc/cpuinfo and hostfs_owner= | closed (`podos-20261225-013ed82`, `vm-20261225-dac5838`) | T-150, T-151 |
+| #76 | report | vm: what a launcher must still set from outside: Docker at -10 with no start limit, ip_forward before Docker, noreboot for uml-smp, the size of mem= | closed (`vm-20261225-dac5838`) | T-094, T-097 |
+| #77 | report | hostfs: no extended attributes in a share (an untested draft), and a link inside the share leads a mount out of hostfs=DIR | closed (`podos-20261225-013ed82`; T-141 has the share checks in gVisor) | T-141 |
 | #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | open | T-095, T-102 |
+| #79 | report | um x86: arch_fixup() reads the exception table in a form that it no longer has | closed (`podos-20261225-013ed82`) | T-225 |
+| #80 | report | Linux 7.4, QEMU 11.2.0 and unkernel are out: which patches of podos they have, and which need a rebase | closed (`podos-20261225-013ed82`) | T-115, T-224 |
+| #82 | coord | COORD-018: uml-inproc no longer writes past a syscall instruction (to podnet) | open (answers `PodUtils/podnet#1029`) | T-127, T-128 |
+| #83 | coord | COORD-019: podvm owns the launcher of a VM that is an ordinary process; podos gives it one contract (to podvm) | open | T-201 |
 
 #49 to #62, #70, #71 and #81 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),

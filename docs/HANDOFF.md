@@ -23,9 +23,9 @@ The newest releases are `podos-20261225-013ed82` (run 51774233266, published by 
 | --- | --- | --- |
 | `wip/sources` | second sources for each download, a store of copies in `packages-*` prereleases (T-093) | apply the lists of the two Ubuntu sets, merge `main`, the gate, one CI run for each changed build |
 | `wip/stubs` | `uml-smp` in place of `uml`: one kernel for both modes (T-160) | measure ptrace mode again on the present tree |
-| `wip/net` | the network of a UML guest connects again by itself (0127, T-233), no panic when it stalls (0128, T-234) | a CI run for all four UML kernels, then merge: for the next release |
-| `wip/net-2` | the loss of packets of TCP through passt (T-235), a peer that never reads (T-237) | measure with a remote server and an MTU of 65520 |
-| `wip/hz`, patch 0124 | the network driver sends a batch at a stopped queue (T-197) | see T-235: it can replace this patch |
+| `wip/net` | the network of a UML guest connects again by itself (0127), no panic when it stalls (0128) | a CI run for all four UML kernels, then merge: for the next release |
+| `wip/net-2` | the loss of packets of TCP through passt, a peer that never reads | measure with a remote server and an MTU of 65520 |
+| `wip/hz`, patch 0124 | the network driver sends a batch at a stopped queue (T-197) | `wip/net-2` can replace this patch |
 
 All other `wip/*` branches are merged. Delete no `packages-*` release that `main` or a
 tag names, and no `vm-*` release that has an image (`docs/maintenance.md`).
