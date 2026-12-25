@@ -104,7 +104,7 @@ These words change a default:
 | `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
 | `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
-| `sysctl.kernel.threads-max=N` | `uml-inproc` | the host limits processes, and `uml-inproc` ends at the limit with exit code 15 after a minute (T-099): 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. With `uml-smp` and `uml` a `fork()` fails at the limit, and the machine goes on |
+| `sysctl.kernel.threads-max=N` | `uml-inproc` | the host limits processes. At the limit a `fork()` or an `exec` fails, and programs with threads get slower on `uml-inproc` (T-099). With 4/5 of the limit, divided by `ncpus`, no program comes there | a value from the size of the memory. The machine goes on at the limit |
 | `sysctl.NAME=VALUE` | all | wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the image. `/etc/sysctl.d` in the machine wins over both | the image: `vm.dirty_bytes` 200 MB, forwarding on |
 | `uml_dir=DIR umid=NAME` | all | the place of the socket for `uml_mconsole` | `~/.uml/` and a name by chance |
 

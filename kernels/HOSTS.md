@@ -36,8 +36,11 @@ mode ptrace refused: ptrace
 A limit that a host does not show is not found (Codex-like containers end at about
 32,000 processes and say `pids.max` is `max`). At a limit of processes `fork()` fails
 in the guest, one line in the kernel log says so, and the guest goes on. The threads
-of a program do not count: they need no process of the host each. `uml-inproc` can
-stand still there, and ends after a minute with exit code 15 (T-099): leave it room.
+of a program do not count: they need no process of the host each. In
+`uml-inproc` a program with threads needs one host thread for each guest CPU that runs
+it. When the host refuses one, the guest CPUs take turns in that program (`inproc/0151`):
+it goes on, but slower. An `exec` fails with ENOMEM when the host has refused each new process for a
+second and none is left in stock (`inproc/0152`).
 
 Each test runs in a child, so a seccomp profile that ends a program for a call gives a
 `refused` line too.

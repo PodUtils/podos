@@ -7818,7 +7818,7 @@ or found no memory, the released kernel 26 of 160 (run 51734042724). The job `gu
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7844,19 +7844,40 @@ room.
 
 1. Done: the guest ends (`inproc/0126`), with exit code 15 and a line that names the limit,
    for a thread and for a process (`inproc/0139` and `0147`; boot check "few processes").
-2. No wait with the lock of a run queue: when there is no thread, `um_switch_mm()` goes
-   to the first process, where each guest CPU has a thread of its own.
-   `finish_arch_post_lock_switch()` then enters the process of the program, with no
-   lock held and with interrupts on.
-3. The same for a visit (`um_run_held()`), which can hold the lock of a page table: ask
-   the guest CPU that is in the process to do the work.
-4. A program whose second thread never gets a host thread ends, not the guest.
+2. Done: `inproc/0151`. `um_switch_mm()` looks for a thread for a short time only. Without
+   one the CPU goes to the first process, where each guest CPU has a thread of its own.
+   `um_finish_switch()` waits, with no lock held and with interrupts on, and other tasks
+   run on that CPU meanwhile. A CPU in the process that runs another task leaves
+   it. One that runs the program gives way at its next tick.
+3. Done: `inproc/0151`. A visit (`um_run_in_mm()`) that finds no thread asks the guest CPU
+   in the process to do the work, in an interrupt.
+4. Not needed. Each process has one thread, so a program whose second thread never comes
+   goes on with that one. No program ends for it.
+5. Done: `inproc/0152`. An `exec` fails when the host makes no more processes. It waited in
+   `um_hp_new()` with interrupts off before.
 
 ## Prove
 
 ```sh
-# as a user of its own on the host: ulimit -u 60, ncpus=4, 24 programs of 8 threads: each second a round
+kernels/linux/build.sh uml-inproc boot   # turns: 12 programs of 8 threads while the host refuses each new thread and process
 ```
+
+## Done
+
+2026-12-25, patches `inproc/0150` to `0152`, on a leased machine (AMD EPYC 9V74, 5 CPUs),
+4 guest CPUs. The limit of processes is 1 for all processes of the guest, so the host refuses each new one.
+
+| `turns` | Without the patches | With them |
+| --- | --- | --- |
+| 12 programs of 8 threads, 10 s | exit code 15 after 25 s | passes, the longest standstill of a thread 568 ms |
+| 24 programs of 8 threads, 15 s | not run | passes, 1120 ms |
+| 1 program of 8 threads, the limit goes and comes back each 20 ms | exit code 13 in 3 of 12 | passes, 5 of 5 |
+
+In 10 s guest CPUs waited 1,324 times for a turn and gave way 6,129 times, and the CPU
+inside did 5,951 changes of mappings for others (`/proc/inproc`).
+
+Left as it was: `um_mm_lost()` still waits for an empty process with interrupts off, when
+the host has ended a process of the guest and refuses each new one. The watcher ends the guest with 15 then.
 
 # T-100: uml-inproc: a program in a time namespace can spin for ever in the vDSO
 
@@ -10057,7 +10078,7 @@ for i in $(seq 20); do kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample;
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10087,19 +10108,27 @@ Linux 7.4.
 
 1. Patch `inproc/0121`: call `um_vma_map()` after the entries have moved.
 2. The check `growmap` in the boot check (`boot/filemap.c`).
-3. Open, found by reading: when `move_page_tables()` fails, generic code moves
-   the entries back, but nobody moves the private memory at the host back
-   (`um_vma_move()`). It needs a failed allocation of a page table.
+3. Done: `inproc/0153`. When `move_page_tables()` finds no memory for a page table, generic
+   code moves the entries back. The private memory at the host moves back too now. Before,
+   the program lost all of it, and the call only said ENOMEM.
+4. The check `moveback` (`boot/moveback.c`).
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
+                                         # moveback: no page is lost
 ```
 
 ## Correction
 
-2026-12-25. `growmap` passes on 7.4 (run 51637018433). Open: step 3.
+2026-12-25. `growmap` passes on 7.4 (run 51637018433).
+
+## Done
+
+2026-12-25. Steps 1 and 2 are in `vm-20261225-dac5838`. Step 3, `moveback` with 1 and 2 guest CPUs: `mremap()` of
+1 GiB in a cgroup with a limit of 1 MiB fails. Without `inproc/0153` 512 of 512 private
+pages of the program are lost, with it 0.
 
 # T-168: uml-inproc: a huge page stays mapped at the host after it was freed
 
@@ -10320,7 +10349,7 @@ kernels/linux/build.sh uml-smp boot   # nxjump limit
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10334,8 +10363,8 @@ name of the function. It does not end a guest that the host holds up.
 
 | Wait | For | What ends it |
 | --- | --- | --- |
-| `um_claim()` | a thread of a host process | 13. The cure is T-099 |
-| `um_hp_new()`, also from `um_mm_lost()` | the zygote | 13. The zygote ends with the first process |
+| `um_claim()` | a thread of a host process | some ms, then the CPU goes to the first process and waits there with interrupts on (`inproc/0151`, T-099). An `exec` waits for a visit in its new process, which is short |
+| `um_hp_new()` | the zygote | an `exec` has waited before, asleep, and can fail (`inproc/0152`). From `um_mm_lost()`: 15 when the host makes no process, else 13 |
 | `seg_lock()` | another CPU in one host call | the host call; 13 |
 | `list_lock()` (`um_list_lock`) | another CPU that takes a host process from a list or puts one back | a few instructions with interrupts off; 13 when that CPU is gone |
 | `um_gs_begin()` | another thread of the program that maps one page | one host call; 13 |
@@ -10356,13 +10385,18 @@ name of the function. It does not end a guest that the host holds up.
 
 1. Done: `inproc/0130` for `MAP_POPULATE`, `mlock()`, `madvise()` and `munmap()`.
 2. The disk write of a guest CPU, the console and hostfs: T-207 and its patches.
-3. T-099: no wait for a thread that the host refuses.
+3. Done: `inproc/0150` to `0152`, no wait for a thread or a process that the host refuses (T-099).
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc boot   # bigrange, standstill, few processes
+kernels/linux/build.sh uml-inproc boot   # bigrange, standstill, turns, helddisk
 ```
+
+## Done
+
+2026-12-25. Steps 1 and 2 are in `vm-20261225-dac5838`. Step 3: the check `turns` (T-099).
+Calls on hostfs that a guest CPU still makes itself are T-222.
 
 # T-175: uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host
 
@@ -11781,7 +11815,7 @@ while the guest works.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -11809,14 +11843,22 @@ and that one waits for this CPU. The second one is by reading.
 
 1. `inproc/0127`: the handler holds up the kicks while it maps the memory, and sends
    one to itself for what is pending.
-2. Do not write over a spare block; count `coming` down for each block that no
-   thread was made for.
+2. `inproc/0150`: `hp->spare` is a list. A block that got no thread goes back into it and
+   still counts in `coming`, and the next signal makes a thread for each block.
 
 ## Prove
 
 ```sh
 cat /sys/module/um/parameters/d_lost   # a test kernel with the window held open: above 0 before, 0 after
+kernels/linux/build.sh uml-inproc boot   # turns (blink): the limit of the host goes and comes back each 20 ms
 ```
+
+## Done
+
+2026-12-25. The first fault: `inproc/0127`, in `vm-20261225-dac5838`. The second one is shown now, and not only
+read. One program of 8 threads on 4 guest CPUs, and a limit of processes that goes and comes back each
+20 ms: without `inproc/0150` 3 of 12 guests ended with 13, long after the host had room again. The watcher
+said `users 5 threads 2 coming 2 asked 0`: a CPU waited for a block that was lost. With the patch 5 of 5 pass.
 
 # T-210: No check of podos runs a UML kernel on a host that refuses things
 

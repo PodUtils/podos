@@ -1472,7 +1472,8 @@ fault of this kernel that lost memory or ended the machine:
 | `populate` | the host fills the pages of `MADV_POPULATE_WRITE`; `mlock()` of memory with no access is an error, and `MLOCK_ONFAULT` fills nothing (patches `inproc/0133` and `0146`) |
 | `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
 | `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
-| few processes | the host refuses each new process while the guest runs: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
+| `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, and `fork()` and `exec` fail with an error (T-099, T-209, patches `inproc/0150` to `0152`) |
+| `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |

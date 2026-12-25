@@ -1,0 +1,243 @@
+Subject: [PATCH] um: inproc: an exec fails where the host makes no more processes
+
+um_hp_new() gives an exec an empty host process. It comes too late for an error, and it
+waited for the zygote with interrupts off. While the host refuses each new process, the
+guest stood still and ended.
+
+An exec now asks for its process when it makes the mm. There it can sleep and fail.
+um_hp_promise() counts the empty processes that are promised, so that um_hp_new() finds one.
+When there is none, processes that wait with the mappings of an earlier program are
+emptied. When the host has refused for a second, the exec fails with ENOMEM. A fork fails
+with EAGAIN already.
+
+What can go wrong:
+
+- A program that takes long to load, for example from a FUSE file system, keeps its promise
+  that long. The zygote makes the usual stock besides the promised ones, so that the next
+  exec does not wait for it.
+- A promise that nobody gives back: um_switch_mm() does it when the process is there, and
+  destroy_context() when the exec has failed.
+- um_mm_lost() takes an empty process with no promise. Then one exec can wait in
+  um_hp_new() as before. It needs a process that the host has just ended.
+
+Reproducer: "turns" in kernels/linux/boot/check-inproc.sh.
+---
+ arch/um/include/asm/inproc.h |  2 +
+ arch/um/include/asm/mmu.h    |  1 +
+ arch/um/inproc/host.c        | 99 +++++++++++++++++++++++++++++++++++++++++---
+ arch/um/inproc/mm.c          | 17 +++++++-
+ 4 files changed, 113 insertions(+), 6 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index a31907a19..97b88c6d0 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -255,6 +255,8 @@ void um_hp_enter_first(void);
+ enum um_entered { UM_ENTERED, UM_IS_LOST, UM_NO_THREAD };
+ enum um_entered um_hp_enter_held(struct um_hproc *hp, bool wait);
+ bool um_mm_enter(struct mm_struct *mm, bool wait);
++int um_hp_promise(void);
++void um_hp_promised(void);
+ struct um_hproc *um_hp_tryget(struct mm_struct *mm, bool busy);
+ void um_mm_lost(struct mm_struct *mm);
+ void __noreturn um_end_guest(int code);
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index a5efbc905..0268cf5a8 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -27,6 +27,7 @@ typedef struct mm_context {
+ 	u64 seen, ran;			/* the stamp of the last look (um_ran()); how long it had run at the one from which it is reckoned, ns */
+ 	bool steady;			/* it has run since and has not grown */
+ 	long host_pages;		/* private pages of the host that MM_ANONPAGES counts now */
++	bool promised;			/* an exec: an empty host process is kept for it (um_hp_promise()) */
+ 	bool exec;			/* a new program, whose stack is not in place yet: nothing is mapped */
+ 	struct mutex map_lock;		/* holes in host memory are filled one at a time */
+ 
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 7ee04f583..29f2c6c1c 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -6,6 +6,7 @@
+  * Code that runs on a host thread without a guest CPU (um_child(), um_park() and what they call) must not touch
+  * %gs or %fs: no current, no spinlock_t, no per-CPU data, no printk. Its lists are under arch_spinlock_t.
+  */
++#include <linux/delay.h>
+ #include <linux/moduleparam.h>
+ #include <linux/oom.h>
+ #include <linux/mm.h>
+@@ -64,6 +65,7 @@ int um_nr_ht, um_ht_low;
+ static int um_ht_reserve, um_ht_more = 24;	/* as many above um_ht_low when it is filled */
+ #define UM_HP_LOW	(UM_POOL_LOW + 3)	/* of the blocks for processes: for the zygote */
+ static u32 um_zyg_seq;
++static int um_promises;		/* empty processes that an exec counts on (um_hp_promise()), under um_list_lock */
+ u32 um_sig_most;		/* the most that any thread had in use of its signal stack */
+ unsigned long um_nr_usr2;	/* requests for one more thread */
+ static int um_nr_zygote_made;
+@@ -767,7 +769,8 @@ static void __noreturn um_zygote(void)
+ 
+ 	for (;;) {
+ 		seq = READ_ONCE(um_zyg_seq);
+-		while (READ_ONCE(um_nr_clean) < UM_POOL_LOW + 3) {
++		/* besides those that are promised: a program can take long to load, and the next exec must not wait for that */
++		while (READ_ONCE(um_nr_clean) < UM_POOL_LOW + 3 + READ_ONCE(um_promises)) {
+ 			struct um_hproc *hp = um_hp_get(0);
+ 			struct um_hthread *ht = um_ht_get(um_ht_reserve);
+ 			int n = READ_ONCE(um_nr_zygote_made), t;
+@@ -1186,6 +1189,90 @@ void um_run_home(void (*fn)(void *), void *arg)
+ 	local_irq_restore(flags);
+ }
+ 
++static void um_zygote_wake(void)
++{
++	__atomic_add_fetch(&um_zyg_seq, 1, __ATOMIC_SEQ_CST);
++	h_futex_wake(&um_zyg_seq);
++}
++
++/* The host makes no process: one that waits with the mappings of its last program gets empty, for any other one. Interrupts are off. */
++static void um_empty_one(void)
++{
++	struct um_hproc **p, **last = NULL, *hp = NULL;
++
++	list_lock();
++	for (p = &um_hp_pool; *p; p = &(*p)->next)
++		if ((*p)->key)
++			last = p;
++	if (last) {
++		hp = *last;
++		*last = hp->next;
++		um_nr_pool--;
++		hp->loose = true;
++	}
++	list_unlock();
++	if (hp) {
++		smp_store_release(&hp->slot[0]->go, UM_GO_EMPTY);
++		h_futex_wake(&hp->slot[0]->go);
++	}
++}
++
++/*
++ * For an exec, while it can still fail: um_hp_new() comes too late for that, and waits with interrupts off. One of the empty processes is for
++ * this program from now on. When there is none, and for a second the host has refused each new one, the exec fails.
++ */
++int um_hp_promise(void)
++{
++	unsigned long flags;
++	unsigned int n;
++	u64 since = 0;
++	bool ok, low;
++
++	for (n = 0; ; n++) {
++		local_irq_save(flags);
++		list_lock();
++		ok = um_nr_clean > um_promises;
++		um_promises += ok;
++		low = um_nr_clean - um_promises < UM_POOL_LOW;
++		list_unlock();
++		if (!ok && n >= 1000 && um_refused_within(NSEC_PER_SEC))
++			um_empty_one();
++		local_irq_restore(flags);
++		if (low && !(n % 100)) {
++			if (!ok && um_host_prealloc(1))		/* others may have taken the blocks for it */
++				return -ENOMEM;
++			um_zygote_wake();
++		}
++		if (ok)
++			return 0;
++		if (n < 1000) {		/* the zygote needs some 100 us */
++			cpu_relax();
++			continue;
++		}
++		if (!um_refused_within(NSEC_PER_SEC))
++			since = 0;
++		else if (!since)
++			since = os_nsecs();
++		else if (os_nsecs() - since > NSEC_PER_SEC)
++			return -EAGAIN;
++		if (fatal_signal_pending(current))
++			return -EINTR;
++		usleep_range(50, 200);
++	}
++}
++
++/* The exec has its process, or has failed */
++void um_hp_promised(void)
++{
++	unsigned long flags;
++
++	local_irq_save(flags);
++	list_lock();
++	um_promises--;
++	list_unlock();
++	local_irq_restore(flags);
++}
++
+ /* A process for a new program: one that has run it before, or an empty one */
+ struct um_hproc *um_hp_new(const void *key)
+ {
+@@ -1212,11 +1299,13 @@ struct um_hproc *um_hp_new(const void *key)
+ 			um_nr_clean -= !hp->key;
+ 		}
+ 		list_unlock();
+-		if (READ_ONCE(um_nr_clean) < UM_POOL_LOW && !(spins++ % 100000)) {
+-			if (!hp)
++		if (READ_ONCE(um_nr_clean) - READ_ONCE(um_promises) < UM_POOL_LOW && !(spins++ % 100000)) {
++			if (!hp) {
+ 				um_stock_now();
+-			__atomic_add_fetch(&um_zyg_seq, 1, __ATOMIC_SEQ_CST);
+-			h_futex_wake(&um_zyg_seq);
++				if (um_refused_within(NSEC_PER_SEC))
++					um_empty_one();
++			}
++			um_zygote_wake();
+ 		}
+ 		if (hp && likely(!READ_ONCE(hp->dead)))
+ 			break;
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 3c0847f69..f123e04d8 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -42,6 +42,8 @@ struct um_hproc *um_hp_new(const void *key);
+ 
+ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ {
++	int err;
++
+ 	memset(&mm->context, 0, sizeof(mm->context));
+ 	spin_lock_init(&mm->context.sync_tlb_lock);
+ 	spin_lock_init(&mm->context.hp_lock);
+@@ -51,7 +53,12 @@ int init_new_context(struct task_struct *task, struct mm_struct *mm)
+ 		mm->context.guest_mem = current->mm && current->mm->context.guest_mem;
+ 	else
+ 		mm->context.guest_mem = um_memcg_limited();
+-	return um_host_prealloc(1);
++	err = um_host_prealloc(1);
++	if (!err && task == current) {
++		err = um_hp_promise();
++		mm->context.promised = !err;
++	}
++	return err;
+ }
+ 
+ void destroy_context(struct mm_struct *mm)
+@@ -64,6 +71,10 @@ void destroy_context(struct mm_struct *mm)
+ 	WRITE_ONCE(mm->context.dead, true);
+ 	WRITE_ONCE(mm->context.hp, NULL);
+ 	spin_unlock_irqrestore(&mm->context.hp_lock, flags);
++	if (mm->context.promised) {
++		mm->context.promised = false;
++		um_hp_promised();
++	}
+ 	/* from here on nobody gets a new reference by way of the mm: its own can go */
+ 	if (hp)
+ 		um_hp_detach(hp);
+@@ -168,6 +179,10 @@ void um_switch_mm(struct mm_struct *next)
+ 		/* kept mappings are host memory: not under a limit */
+ 		ctx->hp = um_hp_new(next->exe_file && !ctx->guest_mem ? file_inode(rcu_access_pointer(next->exe_file)) : NULL);
+ 		ctx->exec = true;
++		if (ctx->promised) {
++			ctx->promised = false;
++			um_hp_promised();
++		}
+ 		if (current->mm == next)
+ 			um_score_task(current);
+ 	}

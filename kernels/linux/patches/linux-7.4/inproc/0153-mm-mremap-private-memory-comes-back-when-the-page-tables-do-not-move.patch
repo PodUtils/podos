@@ -1,0 +1,36 @@
+Subject: [PATCH] mm: mremap: private memory comes back when the page tables do not move
+
+copy_vma_and_data() moves the private memory of a program at the host first, and then the
+page tables. When there is no memory for a page table on the way, it moves the entries
+back and removes the new mapping. Nobody moved the private memory back: it was
+at the new address, and went with the new mapping. mremap() said ENOMEM, and the program read
+zeros where its data had been.
+
+um_vma_move() now runs in the other direction too, before the entries go back, as on the
+way there. Pages of the guest whose entries have not moved are not mapped at the host for a
+moment. The page tables allow them, so the first access maps them again (um_remap_page()).
+
+What can go wrong: the host refuses the way back. The old range is a hole that the first
+move has left, so it needs no more mappings than before that.
+
+Reproducer: "moveback" in kernels/linux/boot/check-inproc.sh: 512 of 512 private pages of a
+program were lost.
+---
+ mm/mremap.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/mm/mremap.c b/mm/mremap.c
+index 79b1d079f..8f7408a95 100644
+--- a/mm/mremap.c
++++ b/mm/mremap.c
+@@ -1328,6 +1328,10 @@ static int copy_vma_and_data(struct vma_remap_struct *vrm,
+ 		 * which will succeed since page tables still there,
+ 		 * and then proceed to unmap new area instead of old.
+ 		 */
++#ifdef CONFIG_UML_INPROC
++		/* first, as on the way there: the private memory of the whole range is at the new address */
++		um_vma_move(new_vma, vma, vrm->new_addr, vrm->addr, vrm->old_len);
++#endif
+ 		pmc_revert.need_rmap_locks = true;
+ 		move_page_tables(&pmc_revert);
+ 
