@@ -544,7 +544,7 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc221cb5254ed5535daca1b626e7c904ca93997f
+index 0000000000000000000000000000000000000000..cbb82e0a13be035b9859705ef43a284cbd77d92e
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
 @@ -0,0 +1,2441 @@
@@ -1922,7 +1922,7 @@ index 0000000000000000000000000000000000000000..bc221cb5254ed5535daca1b626e7c904
 +		}
 +		if (most[GROWN] >= max(growth / 4, enough)) {
 +			least = growth / 4;
-+		} else if (sum >= growth / 2) {
++		} else if (sum > 0 && sum >= growth / 2) {
 +			how = CROWD;
 +			least = 1;
 +		} else if (explained < growth / 2 && most[SHARED] >= enough) {
@@ -2826,8 +2826,8 @@ index 0000000000000000000000000000000000000000..bc221cb5254ed5535daca1b626e7c904
 +					 * Both the host is short and mem= is used up: the one that has grown, not the largest one. And that mem=
 +					 * is used up has to be more than the error of the sum.
 +					 */
-+					if (blamed_growth && (grew || over > um_sum_error()))
-+						um_memory_oom(min(lack, growth), max(growth, 1UL));
++					if (grew || (blamed_growth && growth > least && over > um_sum_error()))
++						um_memory_oom(min(lack, growth), growth);
 +					else if (over > um_sum_error())
 +						um_memory_oom(over, 0);
 +					hungry = lack && grew ? 2 : 0;
