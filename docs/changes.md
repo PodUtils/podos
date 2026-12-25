@@ -34,6 +34,10 @@ Changes since `podos-20261225-013ed82`.
   itself (compose, buildx, and Docker without root in a container). On ghcr.io they have the tags
   `browser-debian13` and `dind-debian13` of `agent-box` (`images/README.md`, T-232).
 * `docker load -i IMAGE-ARCH.oci.tar` works (T-290). The digests of the images do not change by it.
+* `native-*`, `tcg-*` and `pvm-guest` have IPIP, GRE and the IPv6 tunnel, as UML has. A new network
+  namespace has only `lo`: `net.core.fb_tunnels_only_for_init_net` is 1. In a container
+  `ip link add NAME type ipip` works; `ip tunnel add` needs that value at 0 before the container
+  starts (T-191).
 * podos builds go on when a mirror drops a package or a file: each pinned download has a second
   source, or a copy at podos (T-093). A consumer changes nothing.
 

@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 18:00:00 +0000
+Subject: [PATCH] net: no fallback tunnel device in a new network namespace
+
+The kernels of podos have no modules. So IPIP, GRE, SIT and the IPv6 tunnel are built
+in, or are left out. Built in, each one makes its fallback device (tunl0, gre0,
+gretap0, erspan0, sit0, ip6tnl0) in each new network namespace, so in each container.
+On a distribution that happens only after something loaded the module.
+
+Now net.core.fb_tunnels_only_for_init_net is 1 from the start: only the first
+namespace has these devices. The kernel has this setting since 4.17. Nothing else
+changes.
+
+What can go wrong: `ip tunnel add NAME mode ipip` (an ioctl) asks the device tunl0 of
+its own namespace. In a new namespace it now says "No such device". `ip link add NAME
+type ipip` (netlink) works there, and flannel and Calico make their device so (read in
+their source). In the first namespace both work. That is why the value is not 2, as it
+is for UML (0071): "ip tunnel add NAME mode sit" works on a machine today. All cases
+were run with the values 1 and 2 on uml-smp. Who needs the old form in a container sets
+the value to 0 before the namespace is made: with sysctl, or with
+sysctl.net.core.fb_tunnels_only_for_init_net=0 on the kernel command line.
+
+Origin: podos, T-191.
+
+Reproducer: the check netns (kernels/linux/boot/feat.c).
+---
+ net/core/sysctl_net_core.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+--- a/net/core/sysctl_net_core.c
++++ b/net/core/sysctl_net_core.c
+@@ -41,7 +41,10 @@
+ 
+ static int net_msg_warn;	/* Unused, but still a sysctl */
+ 
+-int sysctl_fb_tunnels_only_for_init_net __read_mostly = 0;
++/* podos: the tunnel drivers are built in, so a new network namespace, and with
++ * it each container, would get tunl0, gre0, gretap0, erspan0, sit0 and ip6tnl0.
++ */
++int sysctl_fb_tunnels_only_for_init_net __read_mostly = 1;
+ EXPORT_SYMBOL(sysctl_fb_tunnels_only_for_init_net);
+ 
+ /* 0 - Keep current behavior:
