@@ -4,6 +4,11 @@
 // "standstill" (T-208): a CPU spins for ever with interrupts off. The kernel
 // says so and ends; the host looks at the exit code.
 //
+// "stophandoff S" (T-208): two programs on one CPU wake each other for S seconds.
+// The kernel stops the process that a guest CPU leaves, one time, before that
+// one has woken the next (um.stop_handoff). A host can do that at any moment.
+// The caller lets it go on later. The guest is healthy and must live.
+//
 // "helddisk DEV S" (T-207): programs write 4 KiB to DEV with O_DIRECT for S
 // seconds, while the host holds the lock of the file of that disk
 // (hold-file.py). A clock runs on each guest CPU. A write can take as long as
@@ -325,6 +330,47 @@ static int batch(const char *dev)
 }
 
 // -1: not a line of this file
+static int stophandoff(int secs)
+{
+	int a[2], b[2], fd = open("/sys/module/um/parameters/stop_handoff", O_WRONLY);
+	long t, last, longest = 0, end;
+	cpu_set_t set;
+	char c = 'x';
+	pid_t p;
+
+	if (fd < 0 || pipe(a) || pipe(b))
+		return 1;
+	CPU_ZERO(&set);
+	CPU_SET(1, &set);
+	fflush(stdout);
+	p = fork();
+	if (p < 0 || sched_setaffinity(0, sizeof(set), &set))
+		return 1;
+	if (p == 0) {
+		close(a[1]);
+		close(b[0]);
+		while (read(a[0], &c, 1) == 1 && write(b[1], &c, 1) == 1)
+			;
+		_exit(0);
+	}
+	last = now_us();
+	end = last + secs * 1000000L;
+	if (write(fd, "1", 1) != 1)
+		return 1;
+	do {
+		if (write(a[1], &c, 1) != 1 || read(b[0], &c, 1) != 1)
+			return 1;
+		t = now_us();
+		if (t - last > longest)
+			longest = t - last;
+		last = t;
+	} while (t < end);
+	close(a[1]);
+	waitpid(p, NULL, 0);
+	printf("podos-boot: stophandoff: the guest CPU stood still for %ld s\n", longest / 1000000);
+	return longest < 20000000;
+}
+
 int stands_check(const char *line)
 {
 	char dev[32];
@@ -332,6 +378,8 @@ int stands_check(const char *line)
 
 	if (!strncmp(line, "standstill", 10))	// never comes back
 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
+	if (sscanf(line, "stophandoff %d", &s) == 1)
+		return stophandoff(s);
 	if (sscanf(line, "diskerror %31s", dev) == 1)
 		return diskerror(dev);
 	if (sscanf(line, "diskfull %31s", dev) == 1)

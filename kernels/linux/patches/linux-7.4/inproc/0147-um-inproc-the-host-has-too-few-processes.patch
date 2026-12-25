@@ -5,20 +5,20 @@ process: um_zygote() left its loop without a word. A guest started with "prlimit
 --nproc=50" ended with 13 and named no limit.
 
 Both write a line now. When the guest then ends because its CPUs stand still, and the
-last try to make a thread or a process was refused, the exit code is 15, "the host
-has too little", and the last line has the form of the other ones for that code: "um:
-host: NEED: ..." (kernels/HOSTS.md).
+last try to make a thread or a process was refused, less than 10 s ago, the exit code is
+15, "the host has too little", and the last line has the form of the other ones for that
+code: "um: host: NEED: ..." (kernels/HOSTS.md).
 
 Reproducer: "few processes" in kernels/linux/boot/check-inproc.sh.
 ---
- arch/um/inproc/host.c | 34 +++++++++++++++++++++++++++++-----
- 1 file changed, 29 insertions(+), 5 deletions(-)
+ arch/um/inproc/host.c | 42 +++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 37 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index c6f7819..4c0d673 100644
+index 6c6404c..e78e697 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
-@@ -720,6 +720,22 @@ void __noreturn um_child(struct um_hthread *ht)
+@@ -723,6 +723,30 @@ void __noreturn um_child(struct um_hthread *ht)
  }
  
  /* The zygote: a process with nothing but the kernel's mappings, the parent image of every process for an exec */
@@ -26,13 +26,21 @@ index c6f7819..4c0d673 100644
 + * The host refuses one more thread or process. The guest CPUs that wait for it say nothing, and can wait for ever. One line for that;
 + * and when the guest ends because they stand still, its exit code says that the host has too little (um_check_stuck()).
 + */
-+static int um_refused;
++static u64 um_refused;		/* when that was last, 0: the last try was no refusal */
++
++/* Who waits asks again all the time. So an old refusal has nothing to do with a CPU that stands still now. */
++static bool um_refuses(void)
++{
++	u64 at = READ_ONCE(um_refused);
++
++	return at && os_nsecs() - at < 10 * NSEC_PER_SEC;
++}
 +
 +static void um_say_refused(const char *what, long err)
 +{
 +	static int said;
 +
-+	WRITE_ONCE(um_refused, 1);
++	WRITE_ONCE(um_refused, os_nsecs());
 +	if (!xchg(&said, 1))
 +		um_hprintf("um: the host refuses one more %s (%ld): programs wait for it. A limit of processes (pids.max, TasksMax=, ulimit -u)?\n",
 +			   what, err);
@@ -41,7 +49,7 @@ index c6f7819..4c0d673 100644
  static void __noreturn um_zygote(void)
  {
  	u32 seq;
-@@ -730,6 +746,7 @@ static void __noreturn um_zygote(void)
+@@ -733,6 +757,7 @@ static void __noreturn um_zygote(void)
  			struct um_hproc *hp = um_hp_get(0);
  			struct um_hthread *ht = um_ht_get(um_ht_reserve);
  			int n = READ_ONCE(um_nr_zygote_made), t;
@@ -49,7 +57,7 @@ index c6f7819..4c0d673 100644
  
  			if (!hp || !ht) {
  				if (hp)
-@@ -743,12 +760,15 @@ static void __noreturn um_zygote(void)
+@@ -746,12 +771,15 @@ static void __noreturn um_zygote(void)
  			hp->clean = true;
  			um_nr_zyg++;
  			__atomic_add_fetch(&um_clones, 1, __ATOMIC_SEQ_CST);
@@ -66,7 +74,7 @@ index c6f7819..4c0d673 100644
  			for (t = 0; t < 100000 && READ_ONCE(um_nr_zygote_made) == n; t++)
  				asm volatile("pause");
  			__atomic_sub_fetch(&um_clones, 1, __ATOMIC_SEQ_CST);
-@@ -807,7 +827,6 @@ void um_spawn_thread(void)
+@@ -810,7 +838,6 @@ void um_spawn_thread(void)
  	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
  	struct um_hproc *hp = self->hp;
  	struct um_hthread *ht;
@@ -74,7 +82,7 @@ index c6f7819..4c0d673 100644
  	long err;
  
  	/* first: who puts the next spare after this line sends a signal of its own */
-@@ -820,9 +839,9 @@ void um_spawn_thread(void)
+@@ -823,9 +850,9 @@ void um_spawn_thread(void)
  	err = um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
  	if (err < 0) {
  		WRITE_ONCE(hp->spare, ht);
@@ -87,11 +95,11 @@ index c6f7819..4c0d673 100644
  	}
  }
  
-@@ -1911,6 +1930,11 @@ static void um_check_stuck(void)
+@@ -1927,6 +1954,11 @@ static void um_check_stuck(void)
  			if (other != cpu && !READ_ONCE(um_vcpus[other].idle) && READ_ONCE(um_vcpus[other].ht))
  				um_show_cpu(&um_vcpus[other]);
  		if (end > 0 && seen[cpu].own >= end * second) {
-+			if (READ_ONCE(um_refused)) {	/* the form of os-Linux/hostcheck.c, for who reads the last line */
++			if (um_refuses()) {	/* the form of os-Linux/hostcheck.c, for who reads the last line */
 +				um_hprintf("um: host: processes: guest CPU %d stands still, for the host refuses one more process or thread; raise its limit (pids.max, TasksMax=, ulimit -u) or give fewer CPUs with ncpus=\n",
 +					   cpu);
 +				um_end_guest(UML_EXIT_SHORT);

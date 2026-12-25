@@ -6,7 +6,8 @@ the way into the kernel, which finds the guest CPU by that base, and the guest
 panicked. The same with "wrgsbase" and an address that is not mapped.
 
 The handler sees a foreign base at that instruction now. It gives the kernel its
-base back when that of the program is 0, and sends the call the slow way when not.
+base back when that of the program is 0, and sends the call the slow way when not. A
+base from arch_prctl() that the program then sets to 0 stays 0.
 
 Not covered: "wrgsbase" with an address that is mapped and writable. There the
 first instruction does not fault. It writes 4 bytes 80 bytes behind the base, and the
@@ -15,13 +16,33 @@ AT_HWCAP2 does not offer the instruction.
 
 Reproducer: the check "gsinsn" (kernels/linux/boot/segbase.c).
 ---
- arch/um/inproc/trap.c | 19 +++++++++++++++++--
- 1 file changed, 17 insertions(+), 2 deletions(-)
+ arch/um/inproc/trap.c | 36 ++++++++++++++++++++++++++++--------
+ 1 file changed, 28 insertions(+), 8 deletions(-)
 
 diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
-index 1fea768..37588ab 100644
+index 1fea768..48e0eb4 100644
 --- a/arch/um/inproc/trap.c
 +++ b/arch/um/inproc/trap.c
+@@ -614,8 +614,8 @@ static void um_kick_again(struct um_vcpu *v, struct um_hthread *ht)
+ 		h_tgkill(ht->pid, ht->tid, SIGUSR1);
+ }
+ 
+-/* gs: the base of %gs of the program, 0: it had none */
+-static __always_inline void um_signal_in(int sig, struct siginfo *si, struct ucontext *uc, struct um_hthread *ht, unsigned long gs)
++/* foreign: %gs did not have our base. gs: the base that the program had then, 0 after "mov $0, %gs" */
++static __always_inline void um_signal_in(int sig, struct siginfo *si, struct ucontext *uc, struct um_hthread *ht, unsigned long gs, bool foreign)
+ {
+ 	struct sigcontext *sc = &uc->uc_mcontext;
+ 	/* the stubs of programs with a fixed address are guest code, though they lie here (patch.c) */
+@@ -693,7 +693,7 @@ static __always_inline void um_signal_in(int sig, struct siginfo *si, struct uco
+ 
+ 		um_copy_regs(r->gp, sc);
+ 		asm volatile("rdfsbase %0" : "=r" (r->gp[HOST_FS_BASE]));
+-		if (unlikely(gs))
++		if (unlikely(foreign))
+ 			r->gp[HOST_GS_BASE] = gs;
+ 		r->is_user = 1;
+ 		r->syscall = -1;
 @@ -781,6 +781,7 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
  {
  	struct um_hthread *ht = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
@@ -30,7 +51,7 @@ index 1fea768..37588ab 100644
  
  	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
  	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
-@@ -788,12 +789,26 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+@@ -788,14 +789,33 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
  	if ((unsigned long)ht + UM_HT_SIZE - (unsigned long)uc < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid &&
  	    READ_ONCE(ht->running)) {
  		asm volatile("rdgsbase %0" : "=r" (gs));
@@ -48,14 +69,24 @@ index 1fea768..37588ab 100644
 +	 * next rewritten system call then faults in the first instruction of the way in, with all registers of the program. With a base
 +	 * of 0 that instruction runs again, now with ours. With another one the call goes the way of such programs.
 +	 */
-+	if (unlikely(foreign) && ip == (unsigned long)um_entry_start) {
-+		if (gs)
-+			ip = uc->uc_mcontext.ip = (unsigned long)um_entry_gs;
-+		if (sig == SIGSEGV || sig == SIGBUS)
-+			goto out;
++	if (unlikely(foreign) && ip == (unsigned long)um_entry_start && (sig == SIGSEGV || sig == SIGBUS)) {
++		if (!gs) {
++			ht->vcpu->gp[HOST_GS_BASE] = 0;
++			return;
++		}
++		ip = uc->uc_mcontext.ip = (unsigned long)um_entry_gs;
++		goto out;
  	}
- 	um_signal_in(sig, si, uc, ht, gs);
+-	um_signal_in(sig, si, uc, ht, gs);
+-	/* it goes on where it was */
+-	if (unlikely(gs) && uc->uc_mcontext.ip == ip)
++	um_signal_in(sig, si, uc, ht, gs, foreign);
 +out:
- 	/* it goes on where it was */
- 	if (unlikely(gs) && uc->uc_mcontext.ip == ip)
++	/*
++	 * It goes on where it was, also with a base of 0: that can be the first instruction of this handler, for the fault above. The host
++	 * runs the handler of a kick first when both come together.
++	 */
++	if (unlikely(foreign) && uc->uc_mcontext.ip == ip)
  		asm volatile("wrgsbase %0" : : "r" (gs) : "memory");
+ }
+ 

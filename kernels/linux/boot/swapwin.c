@@ -6,8 +6,10 @@
 // (patch inproc/0145). um.test_unmap_us= holds reclaim between the unmap of a page
 // and its swap entry, so that the moment is long enough to be met.
 //
-// Reclaim takes the pages in some order. When two of them are gone, the next one
-// is known: this program touches the page beside that one, and reads it.
+// Reclaim takes the pages in some order. When two of them are gone, the next ones are
+// known. The kernel holds the first access back for as long as reclaim, before it looks
+// at the page beside it. So this program touches the page beside the second next
+// one: the look comes when that one is on its way.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -128,7 +130,7 @@ static int child(int seconds)
 					seen[i] = 1, now = i;
 			if (now < 0)
 				continue;
-			next = last < 0 ? -1 : 2 * now - last;
+			next = last < 0 ? -1 : 3 * now - 2 * last;
 			last = now;
 			if (next < 0 || next >= SPOTS || seen[next])
 				continue;

@@ -4,6 +4,8 @@
 //
 //   mode=burst   1 MiB of numbered lines to the console, while the host holds
 //                its file for the first seconds
+//   mode=printk  300 lines to the kernel log, while another program floods the
+//                console and the host holds its file
 //   mode=panic   numbered lines to the kernel log, and then init ends
 //   mode=files   on hostfs: a truncate beside a write-back; then writes of all
 //                sizes, stores to mapped pages and truncates in turns, against a
@@ -17,6 +19,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,6 +69,31 @@ static int burst(void)
 	}
 	bad |= all(fd, b, n);
 	return bad;
+}
+
+static int printk_beside_flood(void)
+{
+	int fd = open("/dev/kmsg", O_WRONLY), con = open("/dev/console", O_WRONLY);
+	static char b[4096];
+	pid_t p;
+
+	memset(b, '.', sizeof(b));
+	b[sizeof(b) - 1] = '\n';
+	printf("hostjob: begins\n");
+	sleep(2);
+	p = fork();
+	if (p == 0)
+		for (;;)
+			if (write(con, b, sizeof(b)) < 0)
+				_exit(1);
+	sleep(1);	// the flood has all the room that it can get
+	for (int i = 0; i < 300; i++) {
+		dprintf(fd, "<1>P%05d %060d", i, 0);
+		usleep(1000);
+	}
+	sleep(1);
+	kill(p, SIGKILL);
+	return p < 0 || fd < 0 || waitpid(p, NULL, 0) != p;
 }
 
 static int cut_beside_write_back(int files)
@@ -265,6 +293,8 @@ int main(void)
 	}
 	if (!strcmp(mode, "burst")) {
 		bad = burst();
+	} else if (!strcmp(mode, "printk")) {
+		bad = printk_beside_flood();
 	} else if (mount("none", "/h", "hostfs", 0, "")) {
 		printf("hostjob: no hostfs: %s\n", strerror(errno));
 	} else if (!strcmp(mode, "files")) {

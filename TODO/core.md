@@ -3360,6 +3360,21 @@ three steps. The patched LLVM and the kernel stage pass in each run.
 The boot check of `tcg-arm64` was not run: it needs the same pin and the
 unkernel build is the blocker.
 
+Measured again on 2026-12-25 with the pin `0f20c07` and the unkernel patches
+of podos, on a Linux 6.18 x86_64 test machine, with the upstream tarballs of
+zig. That tree does not build with 0.17.1 either:
+
+1. `zig build -Dkwemu-jit=true` (the step of `setup.sh` that makes
+   libkwemu; `kernel/build.sh` runs `zig build` too) exits 0 with 0.16.0. With
+   0.17.1 it exits 1:
+   `build.zig:29:148: error: no field named 'ReleaseFast' in enum 'lang.Optimize'`.
+2. With the enum names changed in a copy, the next error is
+   `build.zig:169:21: error: no field or member function named 'getInstallPath' in 'Build'`.
+3. `setup.sh --check` with 0.17.1: `is not Zig 0.16.x`.
+4. `zig cc` 0.17.1 builds `kernels/unkernel/smoke/input.c` and
+   `kernels/unkernel/smoke/park.c` for `aarch64-linux-musl`. The guest
+   programs of upstream and the `/init` of the boot check were not tried.
+
 The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
 zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
 
@@ -9100,6 +9115,46 @@ Debian and has failed once (run 51448376347).
 gh workflow run images.yml -f images="debian-features ubuntu-features arch-features alpine-features" -f kernels_run=ID
 ```
 
+# T-135: tb-link of riscv64 stopped once under qemu-pcache, not explained
+
+**Source:** the runs of the TCG tests of upstream for GitHub #80, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`tests/tcg/multiarch/tb-link.c` for riscv64 stopped one time with SIGSEGV
+(exit 139). It ran in a debug build (`--enable-debug-tcg`, glibc) of
+qemu-pcache 11.2.0, with a warm cache and `QEMU_PCACHE_VERIFY=1`. The run
+compared 1368 blocks and found all of them equal. There is no backtrace.
+
+## Premise
+
+Seen once, not explained. Measured after it, in the debug build with the
+later fixes of the cache: 0 of 1800 runs stopped with patch 0005 of
+`hypervisors/qemu/patches/`, and 0 of 1800 without it (600 each with no
+cache, a warm cache and the verify mode; run 51562048475). So patch 0005 is
+not shown to be the cure. Without patch 0005, `munmap-pthread` stops in 1 of
+5 runs of a release build; its backtrace is `target_munmap`,
+`tb_invalidate_phys_range`, `tb_jmp_cache_inval_tb`. Not measured: the build
+that stopped, in a loop.
+
+## Approach
+
+1. `hypervisors/qemu/variants/check-pcache.sh` runs `tb-link` for each guest with the cache and in the
+   verify mode on each build. Keep the output of a run that stops.
+2. When it stops again, run it in a loop in a debug build with core files,
+   and read the backtrace.
+
+## Prove
+
+```sh
+PODOS_QEMU_VARIANT=pcache hypervisors/qemu/build.sh amd64   # pcache-tcg: riscv64: no status differs
+```
+
 # T-140: A discard sends the same free area again for each deleted file
 
 **Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
@@ -10492,7 +10547,8 @@ rewritten, 0.06 us for a normal program.
 Step 3, second part: `inproc/0148`. A program can change `%gs` with an instruction, and the
 kernel does not hear of it. `mov $0, %gs` ended the guest with a panic at the next
 rewritten system call. That call works now, also after `wrgsbase` with an address that
-is not mapped (check `gsinsn`). Not covered: `wrgsbase` with an address that is mapped and
+is not mapped (check `gsinsn`). A first form lost a race: when a kick of the host came together with
+the fault of that instruction, the guest panicked all the same. Not covered: `wrgsbase` with an address that is mapped and
 writable. The way in does not fault there, writes into that memory, and the guest
 panics. `AT_HWCAP2` is 0, so a program that asks does not use the instruction.
 
@@ -11100,8 +11156,23 @@ of guest CPUs, 288,000 times in all.
    held, the longest read took 2,351 ms before and 151 ms after.
 4. Left: open, close, read, stat, readdir and changes of names on hostfs still run on the
    guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
-5. Left: the disk threads hold the guest back before the host does (the rule of
-   `0122`).
+5. Left, and not for the next release: the disk threads hold the guest back before the
+   host does (the rule of `0122`). For six disk threads in place of one:
+   - The counters of the rule are shared by all threads: `__atomic` functions.
+   - A write that waits must not keep one of the two threads that are free for reads. Four
+     writes at most are at a thread now, so the wait belongs into these four.
+   - Give the request back before the long wait, and after the short sleep. Else 64
+     writes that wait hold all tags (T-223).
+   - Fall back from `sync_file_range()` to `fdatasync()` only on ENOSYS, EPERM, EINVAL and
+     ESPIPE. Each other error belongs to the next flush of the guest: the host reports it
+     one time.
+   - Reads have tags of their own already (`inproc/0141`).
+   - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
+     comes only when the list was empty.
+7. A ring of the host that gets lost heals. `0140` and `inproc/0132` rang for finished work
+   only when the list was empty. Shown with kernels that lose rings on purpose: with each
+   7th one of `0140` lost, `hostjob.sh` hung, and with each 500th one of `inproc/0132` lost a
+   loop of `fdatasync()` never ended (2 of 2). Now both go on.
 6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
    `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
    looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
@@ -11158,11 +11229,15 @@ the kernel any more.
    not name the call (gVisor): only the marks of the kernel for its own futexes count.
 3. `vm/README.md`: the exit code.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
+5. The boot check `stophandoff`: the host stops the process that a guest CPU leaves, in
+   the middle of the hand-over (`um.stop_handoff`). The watcher ended a healthy guest
+   there: 3 of 3 with a script that searches this moment.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # standstill: exit 13, and the kernel names the function
+                                         # stophandoff: a CPU that the host holds up does not end the guest
 ```
 
 2026-12-24, 7.4, 4 host CPUs. The boot check passes. With `um.stuck_end=15` the exit code
@@ -11730,6 +11805,115 @@ The check `diskfull` with other sizes, the host without room for 8 s:
 kernels/linux/build.sh uml-inproc boot   # diskfull, with writes of 1 MiB
 ```
 
+# T-224: No check says that upstream has a patch of podos (GitHub #80)
+
+**Source:** GitHub #80
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+Linux 7.4 had four fixes of the series of `uml-smp`, and QEMU 11.2.0 had one
+of `qemu-pcache`. A patch of a commit that the new version has can still apply
+forward, so the build does not tell. Ask 2 of GitHub #80 wants a step that
+tries each patch in reverse on a new upstream version.
+
+## Premise
+
+Read on 2026-12-25: `kernels/linux/check-patches.sh` checks the patch lists of
+the targets, not upstream. `scripts/check-pins.sh` fetches no file of a tree.
+
+## Approach
+
+A script of its own, `scripts/check-patches.sh`, a step of the job `pins` of
+`.github/workflows/ci.yml`. It tries each patch in reverse on the pinned and
+on the newest upstream version of each tree with patches. It fails for a patch
+that the pinned version has, and it has another exit code for a version that it
+could not fetch.
+
+## Prove
+
+```sh
+scripts/check-patches.sh   # exit 0, "0 in upstream" for each pinned version
+```
+
+## Done
+
+2026-12-25. Runs on a Linux 6.18 test machine, of all names:
+
+* Exit 0 in 160 s. 0 patches in a pinned version: qemu 11.2.0 (5, and with the
+  variants 18 and 6), linux 7.4 (181), lkl (2), passt (9), unkernel (22),
+  the Linux patches of the unkernel bundle (17), pahole 1.32 (2). 0 patches in
+  the head of lkl, passt, unkernel and Linux. No newer tag than the pin for
+  qemu, Linux and pahole.
+* With the upstream commit `ecd11d50eec4` of Linux 7.4 added to the list of
+  `uml`, and the commit `6b5c644ccbed` of `lkl/linux` added to the patches of
+  lkl: each is reported, exit 1. Without them: exit 0.
+* With git.kernel.org set to a host that does not exist: `NOT CHECKED`, exit 2.
+* Two added patches that pahole 1.32 has, the second on the lines of the first:
+  both are reported (the first does not go off alone).
+
+A patch that upstream has with another text is not found: read upstream for it.
+
+# T-225: um x86: arch_fixup() reads the exception table in an old form (GitHub #79)
+
+**Source:** GitHub #79
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+`arch/x86/um/fault.c` had its own entry of two longs. The entries of x86 are
+three `int`, each relative to its own field. A fault of the kernel at an
+instruction with an entry went on at a wrong address. The issue asks for
+`asm/extable.h` with the relative fixup address, a check that the include
+works there, and a test that faults at an entry in `uml` and `uml-smp`.
+
+## Premise
+
+Read on 2026-12-25: `linux-7.4/0051` is in the lists of `uml`, `uml-smp`,
+`uml-smp-bbr3` and `uml-inproc`, and `kernels/linux/boot/check.sh` requires
+the line of its self test for the first three.
+
+## Approach
+
+`linux-7.4/0051` (in main before this entry). Each ask:
+
+* The private structure is gone. `fault.c` includes `asm/extable.h`, and it is
+  a file of the kernel side now (no longer in `USER_OBJS`).
+* The fixup address is `&fixup->fixup + fixup->fixup`. It goes to the mcontext
+  that the host resumes: the registers that the issue writes to had no effect.
+* `segv()` asks the table before each panic.
+* `arch_fixup_test()` faults at entries at each boot and panics on a wrong
+  result. `uml-inproc` calls the same `arch_fixup()` from its own handler.
+
+The field reports of the issue are of GitHub #69: their author withdrew them.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all       # boot check: the line of the self test
+kernels/linux/build.sh uml-smp all
+```
+
+## Done
+
+2026-12-25. Commit: `linux-7.4/0051`, in main before this entry.
+
+* Green: run 51697497414 of `kernels.yml` (commit `d80c36bd`): the boot checks
+  of `uml`, `uml-smp`, `uml-smp-bbr3` and `uml-inproc` pass; the first three
+  require the line of the self test.
+* Green and red on a test machine: a `uml` kernel prints
+  `UML exception table: self test passed`. With the call of `arch_fixup()` in
+  `segv()` turned off, the same kernel stops with
+  `Kernel panic - not syncing: Segfault with no mm`.
+
 # T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
 
 **Source:** `check-guard.sh`, 2026-12-24 (GitHub #78, limit 4)
@@ -11757,6 +11941,10 @@ itself a child without an `exec`, and it was ended.
 1. Keep for each large forked program the share that the last exact look found
    (`Pss_Anon`), and move it with the mark.
 2. Choose by the growth of that share.
+
+Done in part: a crowd of forked programs that are smaller than 16 MiB each is
+judged by its session, before the largest program of all is taken. Three of 20
+fork bombs had ended the idle program (run 51726073180).
 
 ## Prove
 
@@ -11829,13 +12017,18 @@ GitHub #78:
 1. The first giving back on a guest that has worked for hours: about 300 MiB/s.
    A program outside that takes memory faster empties the host.
 2. One `smaps_rollup` of one program: 20 to 50 ms for each GiB. A host thread
-   reads it now, and the guard looks at the host meanwhile. But nobody is ended
-   for shared memory before it has an answer.
+   reads it now, and the guard looks at the host meanwhile. After 2 s with no
+   answer the guard goes on without it, and says so (test `stucklook`).
 3. Page tables of the host: programs keep the memory of the guest mapped. 2 GiB
    of page tables came in 209 s.
 4. Writable and executable memory that is mapped two times counts two times.
 5. A program under a small memory limit, with huge pages set to `always`, is
    ended at its limit for memory that it does not use.
+6. Not explained: in one of two fork bombs of run 51709757920 the guest stood
+   still from second 14 to the end of the test. Its console and its memory did
+   not change for 140 s. The guard could wait for ever for one `smaps_rollup`
+   then, which fits, but nothing proves it. `guard-host.py` writes what each host
+   thread does when it comes again (`TEST.log.threads`).
 
 ## Premise
 

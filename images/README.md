@@ -32,7 +32,7 @@ The `dev` step of `hooks/customize.sh` installs these pins of `pin.env`.
 | cargo-deny | 0.22.2 | `PodUtils/static-pkgs` release `cargo-deny-0.22.2.1` |
 | actionlint | 1.7.12 | `PodUtils/static-pkgs` release `actionlint-1.7.12.1` |
 | shellcheck | 0.12.0 | `PodUtils/static-pkgs` release `shellcheck-0.12.0` (before the Debian shellcheck of `build` in `PATH`) |
-| node | 26.14.0 | `PodUtils/static-pkgs` release `node-26.14.0` |
+| node | 26.14.0 (with the Temporal API) | `PodUtils/static-pkgs` release `node-26.14.0.1` |
 
 The Rust of the `build` layer goes away in `dev`: rustup takes its names
 in `/usr/local/bin` (the proxies are links to `/usr/local/bin/rustup`).

@@ -8,9 +8,11 @@ did that: the console, when the FD is a file, also with the lock of the line and
 interrupts off; and hostfs, for the writes and fsync() of a program.
 
 - um_host_run() lets a host thread make the call, and the task sleeps. Four
-  threads serve these calls. When one of them is awake, the CPU looks 10 us whether
-  the call is done: most are, and nobody has to be woken. hostfs uses it for
-  write, fsync and truncate.
+  threads serve these calls. hostfs uses it for write, fsync and truncate.
+- To wake a thread and then the task takes longer than a small write. So a thread looks
+  for the next call before it sleeps, and the CPU looks whether a write of up to 64 KiB
+  is done: up to 50 us each, half of that after each miss, and then only each 16th
+  time. Both must look: two that sleep between each call never get out of that again.
 - What these threads share they read and write with the atomic functions of the
   compiler, also under their lock. GCC 14 removed a counter that was plain, and the
   first write on hostfs hung.
@@ -28,10 +30,14 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
   file, from a buffer of 256 KiB, in the order in which it came. A pipe, a terminal
   or a socket is written to as before.
 - When the buffer is full, a write to a tty waits: the line keeps the rest and looks
-  again after one tick. printk cannot wait. What has no room is dropped, and what the
+  again after one tick. printk cannot wait. 64 KiB of the buffer are for it, so a program
+  that floods its tty does not take its room. What has no room is dropped, and what the
   host refuses (ENOSPC) is lost too: a line in the output says how many bytes.
 - Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
   panic, before os_dump_core() ends the threads. After that each write is direct.
+- A ring of the host can get lost (a signal, a futex), and the bell for finished calls
+  rings only for the first one. So a task that waits looks for both again each 100 ms,
+  and the thread of the console each 2 s.
 - Where nothing may sleep (early boot, a panic), the call is made directly.
 - os_out_say() is for a line of UML itself, from any thread and any signal handler: it
   waits for no lock and for no file.
@@ -44,18 +50,18 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/drivers/chan_user.c |   9 ++
  arch/um/drivers/line.c      |  38 ++++-
  arch/um/drivers/line.h      |   1 +
- arch/um/include/shared/os.h |  23 +++
+ arch/um/include/shared/os.h |  41 +++++
  arch/um/kernel/Makefile     |   2 +
- arch/um/kernel/hostjob.c    |  96 +++++++++++
+ arch/um/kernel/hostjob.c    | 120 ++++++++++++++
  arch/um/kernel/um_arch.c    |   1 +
  arch/um/os-Linux/Makefile   |   3 +
  arch/um/os-Linux/file.c     |   1 +
- arch/um/os-Linux/hostjob.c  | 381 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/hostjob.c  | 386 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
  fs/hostfs/hostfs.h          |   1 +
- fs/hostfs/hostfs_kern.c     | 309 +++++++++++++++++++++++++++--------
+ fs/hostfs/hostfs_kern.c     | 311 +++++++++++++++++++++++++++--------
  fs/hostfs/hostfs_user.c     |  26 +++
- 14 files changed, 822 insertions(+), 70 deletions(-)
+ 14 files changed, 871 insertions(+), 70 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -188,10 +194,10 @@ index e8bd6f3dfb507771e1d7f9e89252904e14240199..e5dbdbbdb5b2c81da217780c4505f0cf
  };
  
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..580a6d86338afd7fc668b14ed46c6fde727d8fca 100644
+index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..b6398bfb571fb345d9ad0a2d11d785718866bee3 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -310,6 +310,29 @@ extern void os_timer_disable(int cpu);
+@@ -310,6 +310,47 @@ extern void os_timer_disable(int cpu);
  extern long long os_persistent_clock_emulation(void);
  extern long long os_nsecs(void);
  
@@ -203,7 +209,7 @@ index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..580a6d86338afd7fc668b14ed46c6fde
 +	int state;
 +	struct os_job *next;
 +};
-+int os_job_submit(struct os_job *j);
++int os_job_submit(struct os_job *j, int look);
 +void os_job_missed(void);
 +struct os_job *os_jobs_done(void);
 +int os_jobs_start(int bell);
@@ -213,8 +219,26 @@ index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..580a6d86338afd7fc668b14ed46c6fde
 +void os_out_forget(int fd);
 +void os_out_flush(int ms);
 +int os_out_start(void);
++/*
++ * Look for something that comes soon, before a sleep: 50 us, which is longer than the host takes to wake a thread. After 8 misses in a row not at
++ * all, only each 16th time as a try. So on a host with no free CPU, or with a quota, it costs little. Not a shorter look after each miss: one that is
++ * shorter than the way to wake a thread misses each time.
++ */
++#define OS_LOOK_NS	50000
++#define OS_LOOK_MISSES	8
++static inline int os_look(int *left, unsigned int *tries)
++{
++	return __atomic_load_n(left, __ATOMIC_RELAXED) > 0 || !(__atomic_add_fetch(tries, 1, __ATOMIC_RELAXED) % 16) ? OS_LOOK_NS : 0;
++}
++
++static inline void os_looked(int *left, int hit)
++{
++	int n = __atomic_load_n(left, __ATOMIC_RELAXED);
++
++	__atomic_store_n(left, hit ? OS_LOOK_MISSES : n > 0 ? n - 1 : 0, __ATOMIC_RELAXED);
++}
 +/* kernel/hostjob.c */
-+void um_host_run(void (*fn)(void *), void *arg);
++void um_host_run(void (*fn)(void *), void *arg, int quick);
 +void um_host_stop(int ms);
 +
 +
@@ -236,10 +260,10 @@ index 4c2f5e65135262774e789440f14f884b19a6e18b..8af16b94e22262aee239191e313e7540
  targets := config.c config.tmp capflags.c
 diff --git a/arch/um/kernel/hostjob.c b/arch/um/kernel/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e342273dfc5e3c086dab510fdcd49c7378e6bd33
+index 0000000000000000000000000000000000000000..2080dd28ca816dd0f2a4c847dd94c8b0d31e32bd
 --- /dev/null
 +++ b/arch/um/kernel/hostjob.c
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,120 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* A call of the host that can wait there runs on a host thread, and the task sleeps in the guest (os-Linux/hostjob.c) */
 +#include <linux/completion.h>
@@ -252,56 +276,80 @@ index 0000000000000000000000000000000000000000..e342273dfc5e3c086dab510fdcd49c73
 +#include <init.h>
 +#include <os.h>
 +
-+#define LOOK_NS	(10 * NSEC_PER_USEC)
-+
 +struct host_job {
 +	struct os_job os;		/* the first member */
 +	struct completion done;
 +};
 +
 +static bool ready;
++static int look_left = OS_LOOK_MISSES;
++static unsigned int look_tries;
 +
-+/* fn uses no function of the kernel, and arg is memory of the kernel. It sleeps, and no signal ends that. */
-+void um_host_run(void (*fn)(void *), void *arg)
++static void host_jobs_done(void)
++{
++	struct os_job *j, *next;
++
++	for (j = os_jobs_done(); j; j = next) {
++		next = j->next;
++		complete(&container_of(j, struct host_job, os)->done);
++	}
++}
++
++/*
++ * fn uses no function of the kernel, and arg is memory of the kernel. It sleeps, and no signal ends that. "quick": most calls of this kind take some
++ * microseconds. Then the CPU looks whether it is done, also while a thread has to be woken for it: two that sleep between each call never get out of
++ * that again, and a write of 4 KiB takes 80 us.
++ */
++void um_host_run(void (*fn)(void *), void *arg, int quick)
 +{
 +	struct host_job j = { .os = { .fn = fn, .arg = arg } };
 +	unsigned long flags;
-+	bool look;
++	int look = 0;
 +
 +	if (!ready || irqs_disabled() || in_atomic() || system_state > SYSTEM_RUNNING || oops_in_progress) {
 +		fn(arg);
 +		return;
 +	}
 +	init_completion(&j.done);
++	if (quick)
++		look = os_look(&look_left, &look_tries);
 +	local_irq_save(flags);
-+	look = os_job_submit(&j.os);
++	os_job_submit(&j.os, look);
 +	local_irq_restore(flags);
 +	if (look) {
-+		u64 until = os_nsecs() + LOOK_NS;
++		u64 until = os_nsecs() + look;
++		bool hit;
 +
 +		while (READ_ONCE(j.os.state) != OS_JOB_DONE && os_nsecs() < until)
 +			cpu_relax();
-+		if (xchg(&j.os.state, OS_JOB_SENT) == OS_JOB_DONE)
++		hit = xchg(&j.os.state, OS_JOB_SENT) == OS_JOB_DONE;
++		os_looked(&look_left, hit);
++		if (hit)
 +			return;
 +		local_irq_save(flags);
 +		os_job_missed();
 +		local_irq_restore(flags);
 +	}
-+	wait_for_completion(&j.done);
++	/*
++	 * A ring of the host can get lost: the bell for a job that is done, which rings only for the first one in the list, or the futex of a
++	 * thread. Who waits looks for both from time to time. So no job waits for ever for a ring that nobody repeats.
++	 */
++	while (!wait_for_completion_timeout(&j.done, HZ / 10 + 1)) {
++		host_jobs_done();
++		local_irq_save(flags);
++		os_job_missed();
++		local_irq_restore(flags);
++	}
 +}
 +EXPORT_SYMBOL_GPL(um_host_run);
 +
 +static irqreturn_t host_job_irq(int irq, void *fd)
 +{
-+	struct os_job *j, *next;
 +	char b[16];
 +
 +	while (os_read_file((long)fd, b, sizeof(b)) > 0)
 +		;
-+	for (j = os_jobs_done(); j; j = next) {
-+		next = j->next;
-+		complete(&container_of(j, struct host_job, os)->done);
-+	}
++	host_jobs_done();
 +	return IRQ_HANDLED;
 +}
 +
@@ -374,10 +422,10 @@ index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..b63af467278fb0281f69c4ed27555b30
  
 diff --git a/arch/um/os-Linux/hostjob.c b/arch/um/os-Linux/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df3623fb14
+index 0000000000000000000000000000000000000000..f4ee02e67c8124ccb748098322c6f73c03e3f34a
 --- /dev/null
 +++ b/arch/um/os-Linux/hostjob.c
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,386 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host threads for calls that can wait in the host, and for the output of a console that is a file.
@@ -423,9 +471,9 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +}
 +
 +/* Not the private form: with CONFIG_UML_INPROC a guest CPU can be in another host process */
-+static void sleep_on(unsigned int *seq, unsigned int seen)
++static void sleep_on(unsigned int *seq, unsigned int seen, const struct timespec *most)
 +{
-+	syscall(SYS_futex, seq, FUTEX_WAIT, seen, NULL, NULL, 0);
++	syscall(SYS_futex, seq, FUTEX_WAIT, seen, most, NULL, 0);
 +}
 +
 +static void wake_one(unsigned int *seq)
@@ -436,7 +484,6 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +/* ---- calls that a task waits for (kernel/hostjob.c) ---- */
 +
 +#define JOB_THREADS	4
-+#define JOB_LOOK_NS	50000	/* a program that writes piece by piece has its next one soon */
 +
 +/*
 + * Words that several threads use, also under the lock. syscall() is declared as a function that calls nothing here, so a compiler takes a plain
@@ -451,6 +498,8 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +static unsigned int job_seq;
 +static int job_idle, job_busy, job_looks;
 +static int job_bell = -1;
++static int job_look = OS_LOOK_MISSES;	/* of a thread that looks for the next job: os_look() */
++static unsigned int job_tries;
 +
 +static struct os_job *job_take(void)
 +{
@@ -467,7 +516,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +static void *job_thread(void *unused)
 +{
 +	struct os_job *j, *old;
-+	int more = 0, wake;
++	int more = 0, wake, look;
 +
 +	os_fix_helper_thread_signals();
 +	lock(&job_lock);
@@ -475,22 +524,24 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +		while (!(j = job_take())) {
 +			unsigned int seen;
 +
-+			if (more && !get(job_looks)) {
-+				long long until = os_nsecs() + JOB_LOOK_NS;
++			look = more && !get(job_looks) ? os_look(&job_look, &job_tries) : 0;
++			more = 0;
++			if (look) {
++				long long until = os_nsecs() + look;
 +
-+				more = 0;
 +				set(job_looks, 1);
 +				unlock(&job_lock);
 +				while (!get(job_head) && os_nsecs() < until)
 +					__builtin_ia32_pause();
 +				lock(&job_lock);
 +				set(job_looks, 0);
++				os_looked(&job_look, !!get(job_head));
 +				continue;
 +			}
 +			seen = get(job_seq);
 +			add(job_idle, 1);
 +			unlock(&job_lock);
-+			sleep_on(&job_seq, seen);
++			sleep_on(&job_seq, seen, NULL);
 +			lock(&job_lock);
 +			add(job_idle, -1);
 +		}
@@ -517,24 +568,24 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +	return NULL;
 +}
 +
-+/* Interrupts are off. 1: the caller looks at the state of the job for a moment (os_job_missed()); 0: it only sleeps. */
-+int os_job_submit(struct os_job *j)
++/* Interrupts are off. With "look" the caller looks at the state of the job for a moment, and then calls os_job_missed(). */
++int os_job_submit(struct os_job *j, int look)
 +{
-+	int look, wake, busy;
++	int wake, busy;
 +
 +	j->next = NULL;
 +	lock(&job_lock);
 +	busy = get(job_busy);
-+	look = get(job_looks) || (busy && busy < JOB_THREADS);
 +	set(j->state, look ? OS_JOB_LOOKED_AT : OS_JOB_SENT);
 +	set(*get(job_tail), j);
 +	set(job_tail, &j->next);
-+	wake = !look && get(job_idle);
++	/* a thread that looks takes it, and one that is at a job has most often just done it, and comes for this one */
++	wake = get(job_idle) && !get(job_looks) && !(look && busy);
 +	add(job_seq, wake);
 +	unlock(&job_lock);
 +	if (wake)
 +		wake_one(&job_seq);
-+	return look;
++	return wake;
 +}
 +
 +/* The caller has looked long enough: a thread that hangs at its own job does not take this one. Interrupts are off. */
@@ -569,6 +620,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +/* ---- output to a file: nobody waits for it, and its order stays ---- */
 +
 +#define OUT_SIZE	(256 << 10)	/* a power of two */
++#define OUT_KEPT	(64 << 10)	/* of it for printk and UML itself: a program that floods its tty takes all the rest, and waits */
 +
 +static char out_ring[OUT_SIZE];
 +static unsigned long out_head, out_tail;	/* bytes put in; bytes written */
@@ -616,6 +668,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +
 +static void *out_thread(void *unused)
 +{
++	static const struct timespec two = { .tv_sec = 2 };
 +	static char b[4096];
 +	struct out_rec rec;
 +	unsigned long lost, n, at, bad;
@@ -626,7 +679,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +
 +		if (__atomic_load_n(&out_head, __ATOMIC_ACQUIRE) == get(out_tail)) {
 +			__atomic_store_n(&out_asleep, 1, __ATOMIC_SEQ_CST);
-+			sleep_on(&out_seq, seen);
++			sleep_on(&out_seq, seen, &two);	/* nobody waits for the output, and so nobody would repeat a ring that got lost */
 +			__atomic_store_n(&out_asleep, 0, __ATOMIC_SEQ_CST);
 +			continue;
 +		}
@@ -666,13 +719,13 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +	return fd >= 0 && fd < (int)sizeof(out_kind) && get(out_kind[fd]) > 0 && __atomic_load_n(&out_runs, __ATOMIC_ACQUIRE);
 +}
 +
-+/* out_lock is held. 0: no room */
-+static int out_put(int fd, const void *buf, unsigned long n)
++/* out_lock is held. 0: no room. "keep" is what must stay free behind it. */
++static int out_put(int fd, const void *buf, unsigned long n, unsigned long keep)
 +{
 +	struct out_rec rec = { .fd = fd, .len = n };
 +	unsigned long head = get(out_head);
 +
-+	if (OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) < n + sizeof(rec))
++	if (OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) < n + sizeof(rec) + keep)
 +		return 0;
 +	ring_put(head, &rec, sizeof(rec));
 +	ring_put(head + sizeof(rec), buf, n);
@@ -695,7 +748,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +		return -1;
 +	on = um_set_signals(0);
 +	lock(&out_lock);
-+	ret = out_put(fd, buf, n);
++	ret = out_put(fd, buf, n, drop ? 0 : OUT_KEPT);
 +	unlock(&out_lock);
 +	um_set_signals(on);
 +	if (ret) {
@@ -719,7 +772,7 @@ index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df
 +	if (!os_out_is_file(fd))
 +		return 0;
 +	if (try_lock(&out_lock)) {
-+		ok = out_put(fd, buf, n);
++		ok = out_put(fd, buf, n, 0);
 +		unlock(&out_lock);
 +	}
 +	if (!ok)
@@ -784,10 +837,18 @@ index da416242a05d618e2886ac4fb3e59b354157910a..e2f9d93eddf8c71eaafe9254e171fc3c
  		      int len);
  extern int lseek_file(int fd, long long offset, int whence);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba04189cdf0e34 100644
+index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..c8f014f4c892b474696789be7439d07e7293ac88 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
-@@ -52,6 +52,7 @@ struct hostfs_inode_info {
+@@ -13,6 +13,7 @@
+ #include <linux/pagemap.h>
+ #include <linux/statfs.h>
+ #include <linux/slab.h>
++#include <linux/uio.h>
+ #include <linux/seq_file.h>
+ #include <linux/writeback.h>
+ #include <linux/mount.h>
+@@ -52,6 +53,7 @@ struct hostfs_inode_info {
  	fmode_t mode;
  	struct inode vfs_inode;
  	struct mutex open_mutex;
@@ -795,7 +856,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	dev_t dev;
  	struct hostfs_timespec btime;
  };
-@@ -370,6 +371,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+@@ -370,6 +372,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
  	hi->dev = 0;
  	inode_init_once(&hi->vfs_inode);
  	mutex_init(&hi->open_mutex);
@@ -803,7 +864,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	return &hi->vfs_inode;
  }
  
-@@ -505,10 +507,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
+@@ -505,10 +508,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
  	return 0;
  }
  
@@ -826,13 +887,13 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	int ret;
  
  	ret = file_write_and_wait_range(file, start, end);
-@@ -516,18 +530,21 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+@@ -516,18 +531,21 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
  		return ret;
  
  	inode_lock(inode);
 -	ret = fsync_file(HOSTFS_I(inode)->fd, datasync);
 +	c.fd = HOSTFS_I(inode)->fd;
-+	um_host_run(hostfs_do_fsync, &c);
++	um_host_run(hostfs_do_fsync, &c, false);
  	inode_unlock(inode);
  
 -	return ret;
@@ -851,7 +912,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	.mmap_prepare	= generic_file_mmap_prepare,
  	.open		= hostfs_open,
  	.release	= hostfs_file_release,
-@@ -542,34 +559,115 @@ static const struct file_operations hostfs_dir_fops = {
+@@ -542,34 +560,116 @@ static const struct file_operations hostfs_dir_fops = {
  	.fsync		= hostfs_fsync,
  };
  
@@ -860,6 +921,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
 + * page cache of the host, so one call takes many pages.
 + */
 +#define HOSTFS_PIECES	256
++#define HOSTFS_QUICK	(64 << 10)
 +
 +struct hostfs_run {
 +	int max, n;
@@ -930,7 +992,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
 +	}
 +	if (r->n) {
 +		r->fd = hi->fd;
-+		um_host_run(hostfs_do_write, r);
++		um_host_run(hostfs_do_write, r, r->len <= HOSTFS_QUICK);
 +		if (r->ret != r->len)
 +			err = r->ret < 0 ? r->ret : -EIO;
 +	}
@@ -986,7 +1048,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  }
  
  static int hostfs_read_folio(struct file *file, struct folio *folio)
-@@ -591,55 +689,102 @@ static int hostfs_read_folio(struct file *file, struct folio *folio)
+@@ -591,55 +691,102 @@ static int hostfs_read_folio(struct file *file, struct folio *folio)
  	return ret;
  }
  
@@ -1056,7 +1118,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
 +		if (!r.n)
 +			continue;
 +		at = r.n;
-+		um_host_run(hostfs_do_write, &r);
++		um_host_run(hostfs_do_write, &r, r.len <= HOSTFS_QUICK);
 +		if (r.ret != r.len) {
 +			iov_iter_revert(from, r.len - max(r.ret, 0));
 +			err = r.ret < 0 ? r.ret : -EIO;
@@ -1127,7 +1189,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	.migrate_folio	= filemap_migrate_folio,
  };
  
-@@ -971,16 +1116,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+@@ -971,16 +1118,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
  	return err;
  }
  
@@ -1160,7 +1222,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
  	err = setattr_prepare(&nop_mnt_idmap, dentry, attr);
  	if (err)
  		return err;
-@@ -1029,15 +1188,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -1029,15 +1190,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	name = dentry_name(dentry);
  	if (name == NULL)
  		return -ENOMEM;
@@ -1173,7 +1235,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba0418
 +	if (attr->ia_valid & ATTR_SIZE) {
 +		/* no write-back is on its way now, and the next one sees the new length */
 +		down_write(&HOSTFS_I(inode)->cut);
-+		um_host_run(hostfs_do_set_attr, &call);		/* the host waits for the lock of the file */
++		um_host_run(hostfs_do_set_attr, &call, true);		/* the host waits for the lock of the file */
 +		cut = !call.ret && attr->ia_size != old;
 +		if (cut)
 +			i_size_write(inode, attr->ia_size);

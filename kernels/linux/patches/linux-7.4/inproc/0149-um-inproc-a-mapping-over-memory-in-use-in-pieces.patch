@@ -12,7 +12,7 @@ Reproducer: the check "bigrange".
  3 files changed, 15 insertions(+), 2 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 5511a9c..fe46f7a 100644
+index cec7008..2b7dcac 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -304,6 +304,7 @@ void um_sync_before_fork(struct mm_struct *mm);
@@ -24,7 +24,7 @@ index 5511a9c..fe46f7a 100644
  void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
  		 unsigned long len);
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index c4903c5..2c46f3d 100644
+index 13233c9..fc6e300 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -793,6 +793,18 @@ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long

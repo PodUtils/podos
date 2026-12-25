@@ -8,6 +8,8 @@
 //  - A burst: the peer (uml-net.py) sends 400 replies for one request with
 //    the id 0x5442, more than the driver takes in one poll. The kernel log
 //    must have no "Budget exhausted" (check.sh).
+//  - The statistics while such bursts come (patch 0123): the driver took a lock
+//    that the interrupt of a packet wants too, and the CPU waited for itself.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <linux/ethtool.h>
@@ -16,11 +18,14 @@
 #include <netinet/ip.h>
 #include <netinet/ip_icmp.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define BURST 400
@@ -102,7 +107,9 @@ static int echo(const char *peer, int id, int max)
 
 int vecnet_check(const char *ifname, const char *peer)
 {
-	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), n = 0, one, many;
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), n = 0, one, many, bursts = 0;
+	time_t end;
+	pid_t p;
 
 	for (int i = 0; i < 2; i++) {
 		if (set_up(s, ifname, 0) != 0 || (n = stats(s, ifname)) <= 0 || set_up(s, ifname, 1) != 0) {
@@ -112,8 +119,20 @@ int vecnet_check(const char *ifname, const char *peer)
 	}
 	one = echo(peer, 0x5441, 1);
 	many = echo(peer, 0x5442, BURST);
-	printf("podos-boot: vecnet %s: %d statistics while down, %d reply after two times down and up, %d of %d in a burst\n",
-	       ifname, n, one, many, BURST);
+	p = fork();
+	if (p == 0)
+		while (stats(s, ifname) == n)
+			;
+	for (end = time(NULL) + 4; p > 0 && time(NULL) < end; bursts++)
+		if (echo(peer, 0x5442, BURST) < 1)
+			break;
+	n = p > 0 && waitpid(p, NULL, WNOHANG) == 0 ? n : -1;
+	if (p > 0) {
+		kill(p, SIGKILL);
+		waitpid(p, NULL, 0);
+	}
+	printf("podos-boot: vecnet %s: %d statistics while down, %d reply after two times down and up, %d of %d in a burst, "
+	       "%d bursts beside a reader of the statistics\n", ifname, n, one, many, BURST, bursts);
 	close(s);
-	return one != 1 || many < BURST / 2;
+	return one != 1 || many < BURST / 2 || n < 1 || bursts < 2;
 }
