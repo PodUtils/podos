@@ -13225,10 +13225,20 @@ Shown on 2026-12-25: one byte in each 2 MiB of a GiB under a limit of 64 MiB, no
 Linux splits huge pages that are mostly zero when a cgroup needs memory, but only when
 `khugepaged/max_ptes_none` is below 511.
 
+Tried on 2026-12-25, not merged: a change of `thp_underused()` for UML only, which takes 409
+in place of the default of `max_ptes_none` where a page is split under pressure.
+`khugepaged` keeps its default. The program was ended in 3 of 3 runs without it and in 0
+of 3 with it (4 s for 512 places, on a busy machine). A build of zstd under 100 MiB took
+39.8 s without and 39.2 s with it (medians of 5), but it split no page
+(`thp_underused_split_page` 0), so that says nothing about the cost of a split.
+
+By reading: with 409 as the default `khugepaged` makes no huge pages below 2 MiB any more
+and prints a warning.
+
 ## Approach
 
-1. Set `khugepaged/max_ptes_none` to 409 in `uml` and `uml-smp`, in the kernel or in the
-   images. Then no page with more than 409 unused parts stays whole under pressure.
+1. Change only the step that splits, as above. Measure it with a program that has huge
+   pages in use at its limit, and count the splits.
 2. Measure first what it costs a build and a database without a limit: `khugepaged` then
    makes fewer huge pages.
 3. Look at the targets with `madvise`: a program can ask for huge pages there too.
