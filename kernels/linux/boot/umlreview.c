@@ -8,6 +8,8 @@
 //                  host ends the stub meanwhile ("reap 30 batch 600")
 //   flush S        12 threads that only change the rights of a page each: nearly
 //                  always one of them waits for the others in a TLB flush
+//   stackfork S N  one thread writes to its stack all the time, and N threads
+//                  fork: each fork takes the right to write from each page
 //   forkstorm S    forks for S seconds while the host ends new stubs: a child may
 //                  die, a fork may fail, init goes on, and a fork works at the end
 //   hostdevpin     memory that a device keeps (the form of an NVIDIA call, on
@@ -103,6 +105,64 @@ static int flush(long secs)
 	for (int i = 0; i < 12; i++)
 		pthread_join(t[i], NULL);
 	return 0;
+}
+
+static volatile int stop_forks;
+static volatile long nr_forks, bad_children;
+
+static __attribute__((noinline)) long deep(int n, long x)
+{
+	volatile long room[128];	// 1 KiB: 16 calls write to 4 pages
+
+	for (int i = 0; i < 128; i += 32)
+		room[i] = x + n + i;
+	if (n > 0 && deep(n - 1, x) != x + n - 1)
+		return -1;
+	for (int i = 0; i < 128; i += 32)
+		if (room[i] != x + n + i)
+			return -1;
+	return x + n;
+}
+
+static void *forker(void *arg)
+{
+	long x = (long)arg << 32;
+	int st;
+
+	while (!stop_forks) {
+		pid_t p = fork();
+
+		if (p == 0)
+			_exit(deep(4, x) != x + 4);
+		if (p < 0 || waitpid(p, &st, 0) != p || st)
+			__atomic_add_fetch(&bad_children, 1, __ATOMIC_SEQ_CST);
+		__atomic_add_fetch(&nr_forks, 1, __ATOMIC_SEQ_CST);
+		x++;
+		if (deep(4, x) != x + 4)
+			__atomic_add_fetch(&bad_children, 1, __ATOMIC_SEQ_CST);
+	}
+	return NULL;
+}
+
+static int stackfork(long secs, int n)
+{
+	time_t end = time(NULL) + secs;
+	pthread_t t[32];
+	long rounds = 0, wrong = 0;
+
+	stop_forks = 0;
+	n = n < 32 ? n : 32;
+	for (int i = 0; i < n; i++)
+		if (pthread_create(&t[i], NULL, forker, (void *)(long)(i + 1)))
+			return 1;
+	while (time(NULL) < end)
+		for (int i = 0; i < 1000; i++, rounds++)
+			wrong += deep(16, rounds) != rounds + 16;
+	stop_forks = 1;
+	for (int i = 0; i < n; i++)
+		pthread_join(t[i], NULL);
+	SAY("stackfork: %ld rounds on the stack beside %ld forks of %d threads: %ld wrong, %ld bad children", rounds, nr_forks, n, wrong, bad_children);
+	return wrong || bad_children;
 }
 
 // 24 children live at the same time: more than the pool has stubs, so new ones start.
@@ -278,6 +338,8 @@ int umlreview_check(const char *line)
 
 	if (sscanf(line, "anon %ld", &a) == 1)
 		return anon(a);
+	if (sscanf(line, "stackfork %ld %d", &a, &b) == 2)
+		return stackfork(a, b);
 	if (sscanf(line, "flush %ld", &a) == 1)
 		return flush(a);
 	if (sscanf(line, "batch %ld", &a) == 1)
