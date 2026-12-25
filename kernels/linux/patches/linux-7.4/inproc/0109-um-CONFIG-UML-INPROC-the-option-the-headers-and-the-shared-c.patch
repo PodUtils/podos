@@ -32,7 +32,7 @@ arch/um/inproc must do differently.
  arch/um/include/shared/smp.h            |  10 +
  arch/um/kernel/Makefile                 |  13 +-
  arch/um/kernel/exec.c                   |   3 +
- arch/um/kernel/free_report.c            |  22 ++
+ arch/um/kernel/free_report.c            |  22 ++++++++++++++++++++++
  arch/um/kernel/mem.c                    |  14 +-
  arch/um/kernel/physmem.c                |   8 +
  arch/um/kernel/process.c                |  27 ++-
@@ -1256,7 +1256,7 @@ index 13812fa97eeea1a8f52646be3b4375fa8cb0ceac..d44dbbc7f2da5e7ad33465edc710e6ab
  
  void start_thread(struct pt_regs *regs, unsigned long eip, unsigned long esp)
 diff --git a/arch/um/kernel/free_report.c b/arch/um/kernel/free_report.c
-index 602a94fdecc7962bb09c382503595b1aa4ef91d1..9c96832c37b8624f24b02b0ea884285e8e7cd026 100644
+index 81906cf325a0e8689d0909b8dc6fd6b9ab63ccdc..a906c6d00b4223fd9395b21b138146620ab39199 100644
 --- a/arch/um/kernel/free_report.c
 +++ b/arch/um/kernel/free_report.c
 @@ -23,6 +23,7 @@
@@ -1275,7 +1275,7 @@ index 602a94fdecc7962bb09c382503595b1aa4ef91d1..9c96832c37b8624f24b02b0ea884285e
  
  static int uml_free_report(struct page_reporting_dev_info *prdev,
  			   struct scatterlist *sgl, unsigned int nents);
-@@ -56,13 +58,24 @@ static struct page_reporting_dev_info uml_pr_dev = {
+@@ -56,10 +58,20 @@ static struct page_reporting_dev_info uml_pr_dev = {
   */
  static void uml_free_report_off(struct work_struct *work)
  {
@@ -1293,25 +1293,29 @@ index 602a94fdecc7962bb09c382503595b1aa4ef91d1..9c96832c37b8624f24b02b0ea884285e
 +u64 um_holes_until;
 +unsigned long um_nr_holes;
 +
+ /*
+  * Each hole is a call of the host that can sleep there: at the limit of a cgroup, or when the memory file is on a disk. A guest CPU that waits
+  * in it takes no interrupt, and soon all others wait for it. So a host thread makes them, a batch at a time, and this task sleeps.
+@@ -69,6 +81,7 @@ static struct os_holes uml_holes;	/* one report runs at a time */
  static int uml_free_report(struct page_reporting_dev_info *prdev,
  			   struct scatterlist *sgl, unsigned int nents)
  {
 +	u64 start = ktime_get_ns(), until = READ_ONCE(um_holes_until);
+ 	struct os_holes *h = &uml_holes;
  	struct scatterlist *sg;
  	unsigned long long offset;
- 	unsigned long phys;
-@@ -70,6 +83,8 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
- 	int fd, err;
- 
- 	for_each_sg(sgl, sg, nents, i) {
-+		if (until && ktime_get_ns() > until)
-+			return -EAGAIN;		/* the rest is not reported */
- 		phys = page_to_phys(sg_page(sg));
- 		/*
- 		 * Each page of the buddy allocator is above the kernel image
-@@ -92,6 +107,12 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
- 		}
- 		cond_resched();
+@@ -94,6 +107,8 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 		h->hole[h->nr].at = offset;
+ 		h->hole[h->nr++].len = sg->length;
+ 	}
++	if (until && ktime_get_ns() > until)
++		return -EAGAIN;		/* these are not reported */
+ 	if (h->nr)
+ 		um_host_run(os_falloc_punch_all, h, 0);
+ 	if (h->err) {
+@@ -102,6 +117,12 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 		schedule_work(&uml_free_report_off_work);
+ 		return h->err;
  	}
 +	um_nr_holes += nents;
 +	if (nents) {
@@ -1322,7 +1326,7 @@ index 602a94fdecc7962bb09c382503595b1aa4ef91d1..9c96832c37b8624f24b02b0ea884285e
  	return 0;
  }
  
-@@ -112,6 +133,7 @@ static int __init uml_free_report_init(void)
+@@ -122,6 +143,7 @@ static int __init uml_free_report_init(void)
  		pr_warn("UML: free page reporting: off: register error %d\n", err);
  		return 0;
  	}

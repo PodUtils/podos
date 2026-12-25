@@ -16,6 +16,8 @@
 #              has the data of a copy in memory after 1500 changes
 #   held       the host holds the file of the console, then one on hostfs: the
 #              clock of each guest CPU goes on
+#   holes      the same while the host holds up a hole in the memory file, which
+#              gives free memory back (T-178, patch 0143)
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: $0 NAME IMAGE WORKDIR ZIG [WORD ...]" >&2; exit 64; }
@@ -24,6 +26,7 @@ mkdir -p "$3/hostjob"
 d="$(realpath "$3/hostjob")"
 shift 4
 here="$(cd "$(dirname "$0")" && pwd)" words=("$@")
+under=() mem=""
 rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp" "$d/share"
 "$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/root/init" "$here/hostjob-init.c"
 (cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
@@ -34,7 +37,7 @@ fail() {
 }
 boot() { # boot WORDS...: one guest; rc is its exit code
 	rc=0
-	env TMPDIR="$d/tmp" timeout -k 10 180 "$image" mem=256M "$@" "${words[@]}" "hostfs=$d/share" "initrd=$d/init.cpio.gz" \
+	env TMPDIR="$d/tmp" timeout -k 10 180 "${under[@]}" "$image" mem="${mem:-256M}" "$@" "${words[@]}" "hostfs=$d/share" "initrd=$d/init.cpio.gz" \
 		con0=fd:0,fd:1 con=null "uml_dir=$d/uml" umid=hostjob panic=-1 </dev/null >"$log" 2>&1 || rc=$?
 }
 held_boot() { # held_boot FILE SECONDS WORDS...: the host holds FILE from the line "begins" on
@@ -83,5 +86,18 @@ for what in console hostfs; do
 	ok || fail "held: $what: exit $rc"
 	said="$said; $what: $(sed -n 's/.*hostjob: held: .*stood still for \([0-9]*\) ms.*/\1 ms/p' "$log" | tail -n 1)"
 done
+
+log="$d/holes.log" can=0
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$d/slowcall" "$here/slowcall.c"
+"$d/slowcall" "$d/calls" fallocate:hold=1@1 -- true >/dev/null 2>&1 || can=$?
+if [ "$can" = 0 ]; then
+	under=("$d/slowcall" "$d/calls" fallocate:hold=4000@3 --) mem=640M
+	boot mode=holes
+	ok || fail "holes: exit $rc"
+	[ "$(grep -c '^do fallocate' "$d/calls")" -ge 3 ] || fail "holes: no memory went back to the host"
+	said="$said; a hole: $(sed -n 's/.*hostjob: held: .*stood still for \([0-9]*\) ms.*/\1 ms/p' "$log" | tail -n 1)"
+else
+	said="$said; a hole: not run, this host cannot hold up a call"
+fi
 echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
 rm -rf "${d:?}"
