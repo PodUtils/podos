@@ -11154,14 +11154,12 @@ of guest CPUs, 288,000 times in all.
    - Reads have tags of their own already (`inproc/0141`).
    - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
      comes only when the list was empty.
+6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs:
+   T-230.
 7. A ring of the host that gets lost heals. `0140` and `inproc/0132` rang for finished work
    only when the list was empty. Shown with kernels that lose rings on purpose: with each
    7th one of `0140` lost, `hostjob.sh` hung, and with each 500th one of `inproc/0132` lost a
    loop of `fdatasync()` never ended (2 of 2). Now both go on.
-6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
-   `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
-   looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
-   33 to 16 on `uml-inproc`, on a host with other load.
 
 ## Prove
 
@@ -11898,3 +11896,54 @@ kernels/linux/build.sh uml-smp all
   `UML exception table: self test passed`. With the call of `arch_fixup()` in
   `segv()` turned off, the same kernel stops with
   `Kernel panic - not syncing: Segfault with no mm`.
+
+---
+
+# T-230: UML: a write-back for hostfs, so that small writes on a share are fast again
+
+**Source:** T-207, 2026-12-25
+**Category:** performance
+**Milestone:** M1
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+`write()` of 4 KiB on hostfs of `uml-inproc` gives 492 MB/s on ext4, and gave 917 before
+`0140`. `cp`, compilers and programs that write a log into a shared folder feel that. Each
+`write()` goes to a host thread, and the program waits until the host has the bytes.
+
+## Premise
+
+1. A guest CPU must not write itself: the host can hold it up for a minute (T-207).
+2. The copy into the page cache of the host takes 3 to 5 us. To hand the write over and to
+   hear of its end takes longer than that.
+3. Larger pieces cost less: 1 MiB in one call gives 1579 MB/s, and gave 930 before.
+4. Both sides look up to 50 us before they sleep. That gave 492 MB/s in place of 40, but
+   single rounds go from 178 to 880, and with a quota of 1.5 CPUs or a busy host it is less. A look of the
+   thread alone made `uml-inproc` slower (40 to 25 MB/s).
+
+## Approach
+
+1. `write()` copies into the pages of the guest, marks them as dirty and returns.
+   `hostfs_writepages()` already gives up to 1 MiB to the host in one call.
+2. Write only the bytes that the guest has written, and not whole pages: the host can use
+   the same file. So keep the range of each dirty page, or read the page before the first
+   write into it.
+3. Flush at `close()`, `fsync()`, `sync()`, a truncate and a rename, before an `mmap()`
+   and a lock of the file, and after some milliseconds without a write.
+4. Say what the host sees when: today it has the bytes when `write()` returns. Then it
+   has them at `close()`, or after that time. A program of the host that follows a log sees it
+   that much later.
+5. An error of the host (no room, a quota) comes at the next `write()`, `fsync()` or
+   `close()`, and not at the `write()` that made it.
+6. A mount option for the present way, for a share that both sides write.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hostjob: files, held
+```
+
+And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
