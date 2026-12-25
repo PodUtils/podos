@@ -1,0 +1,46 @@
+Subject: [PATCH] um: ubd: the bitmap of a COW file is read through a buffer
+
+The bitmap of a COW file is memory of vmalloc(). The host read the file straight into
+it. On uml-inproc each host process maps such a page at its first use in the kernel,
+so the host found no page there, and no COW disk opened: "Can't open: errno = 14".
+Read it page by page into memory of kmalloc(), and copy it.
+
+Reproducer: a boot of uml-inproc with ubd0=COW,BACKING.
+---
+ arch/um/drivers/ubd_kern.c | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index 85f48c1bc5d6fa52b2ebd927f0bcd13c9b1f44b4..e3de36a538af971ac4b79a1d15a9e70de6a1e418 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -552,15 +552,23 @@ out:
+ 	return os_file_size(file, size_out);
+ }
+ 
++/* buf is of vmalloc(). With CONFIG_UML_INPROC the host does not have such a page before the kernel has used it here, and says -EFAULT. */
+ static int read_cow_bitmap(int fd, void *buf, int offset, int len)
+ {
+-	int err;
+-
+-	err = os_pread_file(fd, buf, len, offset);
+-	if (err < 0)
+-		return err;
++	void *page = kmalloc(PAGE_SIZE, GFP_KERNEL);
++	int err = page ? 0 : -ENOMEM, done, n;
+ 
+-	return 0;
++	for (done = 0; !err && done < len; done += n) {
++		n = min_t(int, len - done, PAGE_SIZE);
++		err = os_pread_file(fd, page, n, (unsigned long long)offset + done);
++		if (err < 0)
++			break;
++		memset(page + err, 0, n - err);
++		memcpy(buf + done, page, n);
++		err = 0;
++	}
++	kfree(page);
++	return err;
+ }
+ 
+ static int backing_file_mismatch(char *file, __u64 size, time64_t mtime)

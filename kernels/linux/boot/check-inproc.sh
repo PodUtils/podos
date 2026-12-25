@@ -353,6 +353,8 @@ fi
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostjob.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+# The COW file of a disk: three boots, the bitmap, e2fsck.
+"$here/cow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 # A parent that blocks all signals, and power-offs by a host signal (T-113).
 image="$dir/linux"
 . "$here/umlsig.sh"

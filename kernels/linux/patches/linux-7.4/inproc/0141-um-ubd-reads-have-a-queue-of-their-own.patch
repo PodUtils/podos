@@ -8,16 +8,20 @@ two host threads are kept free for reads. Give reads a queue of their own
 With the file of the disk held by the host and 80 programs that write, the longest
 of the reads took 2351 ms before and 127 to 151 ms with this patch.
 
+A disk with a COW file sends all requests through one pipe. When it is full, the answer
+is BLK_STS_RESOURCE now: BLK_STS_DEV_RESOURCE waits for the end of a request of the same
+queue, and the pipe can be full of requests of the other one.
+
 With two hardware queues the block layer takes no I/O scheduler by default, where it
 took mq-deadline for one.
 
 Reproducer: the check "helddisk" (kernels/linux/boot/stands.c).
 ---
- arch/um/drivers/ubd_kern.c | 19 +++++++++++++++++++
- 1 file changed, 19 insertions(+)
+ arch/um/drivers/ubd_kern.c | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index f9a5e087a8fdd4b0f05546cea210f3b07b291aa1..650c471bdc19746c1572478ec95818a4f9bd0104 100644
+index f9a5e087a8fdd4b0f05546cea210f3b07b291aa1..27a302a11a470ca0afe575fde481c3dabcd882c6 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
 @@ -956,9 +956,24 @@ static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx);
@@ -56,3 +60,13 @@ index f9a5e087a8fdd4b0f05546cea210f3b07b291aa1..650c471bdc19746c1572478ec95818a4
  
  	err = blk_mq_alloc_tag_set(&ubd_dev->tag_set);
  	if (err)
+@@ -1864,7 +1883,8 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+ 		if (ret == -ENOMEM)
+ 			res = BLK_STS_RESOURCE;
+ 		else
+-			res = BLK_STS_DEV_RESOURCE;
++			/* not DEV_RESOURCE: that waits for a request of the same queue to end, and the pipe can be full of those of the other one */
++			res = BLK_STS_RESOURCE;
+ 	}
+ 
+ 	return res;
