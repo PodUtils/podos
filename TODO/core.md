@@ -8207,7 +8207,12 @@ container, and the table of the host stays as it is.
 
 1. `images/tools/container.sh ARCH COMMAND`, with `Dockerfile` from the pinned
    snapshot and `arch-ns.py` for the namespace.
-2. Compare the files of a build in the container with those of `images.yml`.
+2. Compare the files of a build in the container with those of `images.yml`. Done on
+   2026-12-26, amd64: the OCI archives of `agent-box` and `agent-box-browser` and the lists of
+   packages are the same bytes. The erofs and ext4 files are not: a runner has erofs-utils
+   1.7.1 and e2fsprogs 1.47.0, the container 1.8.6 and 1.47.2.
+3. So `images.yml` builds in the container too, and the versions of a runner no longer
+   matter. A native build there makes no user namespace. Not run yet.
 
 ## Prove
 
