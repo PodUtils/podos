@@ -10,20 +10,26 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
 - um_host_run() lets a host thread make the call, and the task sleeps. Four
   threads serve these calls. When one of them is awake, the CPU looks 10 us whether
   the call is done: most are, and nobody has to be woken. hostfs uses it for
-  write and fsync.
+  write, fsync and truncate.
+- A write-back on hostfs sleeps now, so a truncate could cut the file on the host in
+  the middle of it, and the late write made the file long again, with the old data.
+  Now a truncate waits for the write-backs of the file, and each of them looks at the
+  length under the same lock. O_TRUNC is a truncate here, and hostfs has no
+  fallocate(). A file that is removed, or whose name another file takes, keeps its FD,
+  and a late write-back goes to that. A write-back ends at the length that the guest
+  knows, so it does not touch what the host appends.
 - The console cannot sleep. A thread of its own writes what goes to a regular
-  file, from a buffer of 256 KiB, in the order in which it came. What does not fit
-  is dropped, and a line in the output says how many bytes. A pipe, a terminal or a
-  socket is written to as before.
+  file, from a buffer of 256 KiB, in the order in which it came. A pipe, a terminal
+  or a socket is written to as before.
+  What does not fit is dropped, and a line in the output says how many bytes.
 - Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
   panic. After that each write is direct.
 - Where nothing may sleep (early boot, a panic), the call is made directly.
 
-Still made by the guest CPU: open, close, truncate and the changes of names and
-modes on hostfs.
+Still made by the guest CPU: open, close, read, stat, readdir and the changes of names
+and modes on hostfs (T-222).
 
-Reproducer: kernels/linux/boot/stands.c with the file of the console, or of a
-hostfs share, held by the host.
+Reproducer: kernels/linux/boot/hostjob.sh.
 ---
  arch/um/drivers/chan_user.c |   5 +
  arch/um/include/shared/os.h |  20 +++
@@ -33,8 +39,8 @@ hostfs share, held by the host.
  arch/um/os-Linux/file.c     |   1 +
  arch/um/os-Linux/hostjob.c  | 309 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
- fs/hostfs/hostfs_kern.c     |  43 +++++-
- 9 files changed, 482 insertions(+), 4 deletions(-)
+ fs/hostfs/hostfs_kern.c     | 111 +++++++++++++---
+ 9 files changed, 535 insertions(+), 19 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..3d002ddd814c59b94ad07f71f700b9ae407ac362 100644
@@ -563,10 +569,26 @@ index 91089d4fe743332f433ce23a700e55c8c660dfac..7620eb4e0d08fad7dd3d8c109e089223
  }
  
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d74db1d30c81a691493e69866f371cc0e6a1d2f9 100644
+index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889abf5be2ed6 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
-@@ -505,10 +505,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
+@@ -52,6 +52,7 @@ struct hostfs_inode_info {
+ 	fmode_t mode;
+ 	struct inode vfs_inode;
+ 	struct mutex open_mutex;
++	struct rw_semaphore cut;	/* read: a write-back is on its way to the host; write: the length of the file changes */
+ 	dev_t dev;
+ 	struct hostfs_timespec btime;
+ };
+@@ -370,6 +371,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+ 	hi->dev = 0;
+ 	inode_init_once(&hi->vfs_inode);
+ 	mutex_init(&hi->open_mutex);
++	init_rwsem(&hi->cut);
+ 	return &hi->vfs_inode;
+ }
+ 
+@@ -505,10 +507,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
  	return 0;
  }
  
@@ -589,7 +611,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d74db1d30c81a691493e69866f371cc0
  	int ret;
  
  	ret = file_write_and_wait_range(file, start, end);
-@@ -516,10 +528,11 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+@@ -516,10 +530,11 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
  		return ret;
  
  	inode_lock(inode);
@@ -603,7 +625,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d74db1d30c81a691493e69866f371cc0
  }
  
  static const struct file_operations hostfs_file_fops = {
-@@ -542,6 +555,28 @@ static const struct file_operations hostfs_dir_fops = {
+@@ -542,26 +557,54 @@ static const struct file_operations hostfs_dir_fops = {
  	.fsync		= hostfs_fsync,
  };
  
@@ -632,16 +654,42 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d74db1d30c81a691493e69866f371cc0
  static int hostfs_writepages(struct address_space *mapping,
  		struct writeback_control *wbc)
  {
-@@ -560,7 +595,7 @@ static int hostfs_writepages(struct address_space *mapping,
- 			count = i_size - pos;
+ 	struct inode *inode = mapping->host;
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+ 	struct folio *folio = NULL;
+-	loff_t i_size = i_size_read(inode);
+ 	int err = 0;
  
- 		buffer = kmap_local_folio(folio, 0);
+ 	while ((folio = writeback_iter(mapping, wbc, folio, &err))) {
+ 		loff_t pos = folio_pos(folio);
+ 		size_t count = folio_size(folio);
+ 		char *buffer;
+-		int ret;
+-
+-		if (count > i_size - pos)
+-			count = i_size - pos;
+-
+-		buffer = kmap_local_folio(folio, 0);
 -		ret = write_file(HOSTFS_I(inode)->fd, &pos, buffer, count);
-+		ret = hostfs_write(HOSTFS_I(inode)->fd, &pos, buffer, count);
- 		kunmap_local(buffer);
+-		kunmap_local(buffer);
++		int ret = 0;
++
++		/*
++		 * This sleeps in the write. A truncate must not come between the look at the length and the end of the write: the
++		 * write would make the file of the host long again, with the old data.
++		 */
++		down_read(&hi->cut);
++		count = min_t(loff_t, count, max(i_size_read(inode) - pos, 0));
++		if (count) {
++			buffer = kmap_local_folio(folio, 0);
++			ret = hostfs_write(hi->fd, &pos, buffer, count);
++			kunmap_local(buffer);
++		}
++		up_read(&hi->cut);
  		folio_unlock(folio);
  		if (ret != count) {
-@@ -616,7 +651,7 @@ static int hostfs_write_end(const struct kiocb *iocb,
+ 			err = ret < 0 ? ret : -EIO;
+@@ -616,7 +659,7 @@ static int hostfs_write_end(const struct kiocb *iocb,
  	int err;
  
  	buffer = kmap_local_folio(folio, from);
@@ -650,3 +698,73 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d74db1d30c81a691493e69866f371cc0
  	kunmap_local(buffer);
  
  	if (!folio_test_uptodate(folio) && err == folio_size(folio))
+@@ -971,16 +1014,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+ 	return err;
+ }
+ 
++struct hostfs_set_attr {
++	int root, fd, append, special, ret;
++	char *name;
++	struct hostfs_iattr *attrs;
++};
++
++static void hostfs_do_set_attr(void *arg)
++{
++	struct hostfs_set_attr *c = arg;
++
++	c->ret = set_attr(c->root, c->name, c->attrs, c->fd, c->append, c->special);
++}
++
+ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 			  struct dentry *dentry, struct iattr *attr)
+ {
+ 	struct inode *inode = d_inode(dentry);
+ 	struct hostfs_iattr attrs;
++	struct hostfs_set_attr call = { .attrs = &attrs, .fd = HOSTFS_I(inode)->fd };
++	loff_t old = i_size_read(inode);
++	bool cut = false;
+ 	char *name;
+ 	int err;
+ 
+-	int fd = HOSTFS_I(inode)->fd;
+-
+ 	err = setattr_prepare(&nop_mnt_idmap, dentry, attr);
+ 	if (err)
+ 		return err;
+@@ -1029,15 +1086,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 	name = dentry_name(dentry);
+ 	if (name == NULL)
+ 		return -ENOMEM;
+-	err = set_attr(host_root(inode->i_sb), name, &attrs, fd,
+-		       HOSTFS_SB(inode->i_sb)->append, HOSTFS_SB(inode->i_sb)->special);
++	call.root = host_root(inode->i_sb);
++	call.name = name;
++	call.append = HOSTFS_SB(inode->i_sb)->append;
++	call.special = HOSTFS_SB(inode->i_sb)->special;
++	if (attr->ia_valid & ATTR_SIZE) {
++		/* no write-back is on its way now, and the next one sees the new length */
++		down_write(&HOSTFS_I(inode)->cut);
++		um_host_run(hostfs_do_set_attr, &call);		/* the host waits for the lock of the file */
++		cut = !call.ret && attr->ia_size != old;
++		if (cut)
++			i_size_write(inode, attr->ia_size);
++		up_write(&HOSTFS_I(inode)->cut);
++	} else {
++		hostfs_do_set_attr(&call);
++	}
+ 	__putname(name);
++	err = call.ret;
+ 	if (err)
+ 		return err;
+ 
+-	if ((attr->ia_valid & ATTR_SIZE) &&
+-	    attr->ia_size != i_size_read(inode))
+-		truncate_setsize(inode, attr->ia_size);
++	if (cut) {	/* not under the lock: this waits for each page, and a write-back with a page waits for the lock */
++		if (attr->ia_size > old)
++			pagecache_isize_extended(inode, old, attr->ia_size);
++		truncate_pagecache(inode, attr->ia_size);
++	}
+ 
+ 	setattr_copy(&nop_mnt_idmap, inode, attr);
+ 	mark_inode_dirty(inode);

@@ -660,6 +660,9 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
   A smaller file is refused, and so is a disk with a COW file. The map of
   `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+* `0140` (T-207, `boot/hostjob.sh`): a host thread writes to a file of the host, for
+  the console and for hostfs. The host can hold a writer up for a minute, and a
+  guest CPU that waits there hears no interrupt. The program waits as before.
 
 #### Page tables
 
