@@ -12025,12 +12025,12 @@ GitHub #78:
 5. A program under a small memory limit, with huge pages set to `always`, is
    ended at its limit for memory that it does not use.
 6. Not fully explained, and not a fault of the guard: with the series before
-   `inproc-5` a guest stood still in 4 of 20 fork bombs (run 51726073180, kernel
-   of b62f87e), and in one of two before (run 51709757920). All host threads
-   slept in a futex. The threads of both guest CPUs were in `um_park_loop()`: a
+   `inproc-5` a guest stood still in 10 of 40 fork bombs (runs 51726073180 and
+   51734042724, kernel of b62f87e). In the first four, all host threads slept in
+   a futex. The threads of both guest CPUs were in `um_park_loop()`: a
    CPU was given to a host process and did not come back. The five threads of the
    guard had no question to answer, so no read of `smaps_rollup` was the cause.
-   On top of `inproc-5` it came in 0 of 20. Which patch cures it was not tested.
+   On top of `inproc-5` it came in 0 of 40. Which patch cures it was not tested.
 
 ## Premise
 
