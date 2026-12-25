@@ -383,8 +383,16 @@ page, and `kill(own PID, SIGSTOP)`, `exit_group()`, `time()`,
 `gettimeofday()` and `getcpu()` from any address. Each other call kills
 the stub. On a host that refuses one more filter ptrace mode goes on without it, and the
 kernel log says `UML untrusted code: no, the host refuses a seccomp filter for the stub`.
-Only with `seccomp=never` the kernel ends there, with exit code 14. The boot check makes two
-checks of the filter:
+Only with `seccomp=never` the kernel ends there: that word is for untrusted code.
+
+| The host refuses | `uml` of `podos-20261225-013ed82` | `seccomp=off`, or no word | `seccomp=never` |
+| --- | --- | --- | --- |
+| `close_range()` | exit code 14 | starts, with all protection | starts, with all protection |
+| one more seccomp filter | exit code 14 | starts, and the kernel log says that the filter is missing | exit code 14 |
+| the same, and ends the program for the call | exit code 14 | as above | exit code 14 |
+| `close_range()`, and ends the program for it | exit code 14 | exit code 14 | exit code 14 |
+
+The boot check makes two checks of the filter:
 
 * It cuts the filter out of the patched `stub_exe.c` (`STUB_SRC`, set by
   `build.sh`) and runs it in a host test program

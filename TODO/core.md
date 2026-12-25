@@ -10056,9 +10056,21 @@ kernels/linux/build.sh uml-smp all   # the whole boot check in both modes, ptrac
   `fork()`, fork and exec, and `vfork()` and exec: 0.5 to 2.1 % slower, inside the spread of
   the boots. Page faults on single pages with huge pages off: 4 % slower. The guest reads the
   clock in 26 ns, as with `uml`.
+* The part `flood` of `ubdsync` failed one time in ptrace mode, on a host with a load of 11: a
+  read waited 1899 ms (the limit is 1000). On a quiet host: 11 to 53 ms, and 12 to 43 ms with
+  `uml`. With ten busy programs beside it: 84 to 297 ms, and 75 to 486 ms. Taken for load.
 * `0174` can leave old numbers in the registers of a program when a place is forgotten. The
   check `fpregs` fails without each of the four resets, and when the code of the stub uses an
   FP register.
+
+Ptrace mode of `uml-smp` on hosts that refuse something, each cell from a run:
+
+| The host refuses | `uml` of `podos-20261225-013ed82` | `seccomp=off`, or no word | `seccomp=never` |
+| --- | --- | --- | --- |
+| `close_range()` | exit code 14 | starts, with all protection | starts, with all protection |
+| one more seccomp filter | exit code 14 | starts, and the kernel log says that the filter is missing | exit code 14 |
+| the same, and ends the program for the call | exit code 14 | as above | exit code 14 |
+| `close_range()`, and ends the program for it | exit code 14 | exit code 14 | exit code 14 |
 
 T-201, step 1: a kernel for both modes cannot take the mode from its name. With no word it
 starts in ptrace mode, the safe one.
