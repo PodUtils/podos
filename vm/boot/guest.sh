@@ -53,6 +53,10 @@ fi
 d=$(mktemp -d) && mkdir "$d/bin" && cp /usr/bin/busybox "$d/bin/" && for a in sh ls cat nc; do ln -s busybox "$d/bin/$a"; done
 t "docker: import" sh -c "tar -C $d -c . | docker import - local/busybox"
 t "docker: run" sh -c 'docker run --rm local/busybox /bin/sh -c "echo in" | grep -x in'
+# A GPU comes into a container as a CDI device (vm-gpu writes the file), with no
+# other runtime: here a device that is only a variable.
+t "docker: a CDI device of /run/cdi" sh -c 'mkdir -p /run/cdi && printf "{\"cdiVersion\":\"0.6.0\",\"kind\":\"podos.test/gpu\",\"devices\":[{\"name\":\"all\",\"containerEdits\":{\"env\":[\"PODOS_CDI=yes\"]}}]}" >/run/cdi/podos-test.json &&
+	docker run --rm --device podos.test/gpu=all local/busybox /bin/sh -c "echo \$PODOS_CDI" | grep -x yes; r=$?; rm -f /run/cdi/podos-test.json; exit $r'
 t "docker: forwarding is on, and FORWARD stays open" sh -c 'test "$(sysctl -n net.ipv4.ip_forward)" = 1 && iptables -S FORWARD | grep -x -- "-P FORWARD ACCEPT"'
 t "docker: a build, and its steps have the score -10" sh -c 'cd "$(mktemp -d)" && printf "FROM local/busybox\nRUN [\"/bin/busybox\", \"grep\", \"-qx\", \"--\", \"-10\", \"/proc/self/oom_score_adj\"]\n" >Dockerfile && docker build -q .'
 # The package has 3 starts in 60 s, and then Docker stays down.
