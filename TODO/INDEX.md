@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**199 entries: 47 open, 43 partial, 0 blocked, 109 done.**
+**199 entries: 47 open, 41 partial, 0 blocked, 111 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 21 | 0 | 45 | 67 |
-| P2 | 15 | 18 | 0 | 48 | 81 |
+| P2 | 15 | 16 | 0 | 50 | 81 |
 | P3 | 31 | 4 | 0 | 14 | 49 |
-| All | 47 | 43 | 0 | 109 | 199 |
+| All | 47 | 41 | 0 | 111 | 199 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -120,7 +120,7 @@ There is no `XL`: split larger work into two entries.
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
 | [T-079](core.md) | P3 | S | M2 | defect | done | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
 | [T-080](core.md) | P3 | S | M2 | defect | done | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
-| [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
+| [T-081](core.md) | P2 | S | M1 | defect | done | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
 | [T-082](core.md) | P3 | S | M2 | research | done | A pooled stub keeps the host mappings of the MM it served |
 | [T-083](core.md) | P3 | S | M2 | defect | done | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | done | The gate builds the /init of the boot check for each architecture |
@@ -137,7 +137,7 @@ There is no `XL`: split larger work into two entries.
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
 | [T-097](core.md) | P2 | S | M1 | defect | done | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
-| [T-098](core.md) | P2 | M | M1 | defect | partial | A guest can end a program while its free memory goes back to the host |
+| [T-098](core.md) | P2 | M | M1 | defect | done | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | partial | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
 | [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |

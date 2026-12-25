@@ -6450,7 +6450,7 @@ release that runs these checks.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6540,7 +6540,7 @@ now, and both record `boot kvm-guest 2` (run 51640988184). In that run each of
 the 11 targets writes to the swap device with `oom_kill 0`:
 `tcg-s390x` (virtio-blk-ccw) pswpout 20590, `tcg-loongarch64` 5145.
 
-Open: a release.
+Released in `podos-20261225-013ed82`.
 
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
@@ -7713,7 +7713,7 @@ connects to a port that is published on an IPv6 address: it passed with the
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7781,7 +7781,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG refill fullcache fulldirty   #
 2026-12-25. Patch `inproc/0115`. `refill` on GitHub runners: 0 of 160 rounds ended a program
 or found no memory, the released kernel 26 of 160 (run 51734042724). The job `guard` of
 `kernels.yml` runs the table with it on each build of `uml-inproc`: 0 of 56 tests failed (run
-51745206861). Open: a release, then GitHub #66 closes.
+51745206861). Released in `vm-20261225-dac5838`.
 
 # T-099: uml-inproc stands still while the host refuses one more thread
 
