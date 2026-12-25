@@ -3,9 +3,11 @@
 // calls take longer or fail (ubdsync.sh). Unlike strace it goes together with
 // ptrace mode: the filter is seccomp, and threads of this process answer.
 //   CALL:delay=MS       the call starts MS later
+//   CALL:hold=MS@N      the N-th one (from 1) starts MS later, and no signal ends that
+//                       wait: a host that holds a call up (Linux 5.19)
 //   CALL:error=NAME@N   the N-th one (from 1) is not made and gives this error
 //   CALL:log            nothing but the line in LOG
-// CALL: fdatasync, sync_file_range, pwrite64. LOG gets a line "go CALL A0 A1 A2 A3"
+// CALL: fdatasync, sync_file_range, pwrite64, fallocate. LOG gets a line "go CALL A0 A1 A2 A3"
 // when a call comes and "do CALL ..." when it goes on, in their true order.
 // Exit code: that of the program (128 + signal), 77: the host cannot do this.
 #include <errno.h>
@@ -32,6 +34,7 @@ static struct rule {
 	{"fdatasync", SYS_fdatasync, 0, 0, 0, 0, 0},
 	{"sync_file_range", SYS_sync_file_range, 0, 0, 0, 0, 0},
 	{"pwrite64", SYS_pwrite64, 0, 0, 0, 0, 0},
+	{"fallocate", SYS_fallocate, 0, 0, 0, 0, 0},
 };
 #define RULES (sizeof(rules) / sizeof(rules[0]))
 
@@ -39,6 +42,11 @@ static const struct {
 	const char *name;
 	int nr;
 } errors[] = {{"EIO", EIO}, {"ENODATA", ENODATA}, {"ENOSPC", ENOSPC}, {"ENOSYS", ENOSYS}};
+
+#ifndef SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV
+#define SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV (1UL << 5)
+#endif
+static unsigned long hold;	// a flag of the filter
 
 static int listener;
 static FILE *log_file;
@@ -50,6 +58,7 @@ static void *serve(void *arg)
 		struct seccomp_notif q = {0};
 		struct seccomp_notif_resp a = {0};
 		struct rule *r = rules;
+		int now;
 		unsigned long long *v = (unsigned long long *)q.data.args;
 
 		if (ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, &q)) {
@@ -61,11 +70,12 @@ static void *serve(void *arg)
 			r++;
 		fprintf(log_file, "go %s %llu %llu %llu %llu\n", r->name, v[0], v[1], v[2], v[3]);
 		a.id = q.id;
-		if (r->error && __atomic_add_fetch(&r->seen, 1, __ATOMIC_SEQ_CST) == r->at) {
+		now = !r->at || __atomic_add_fetch(&r->seen, 1, __ATOMIC_SEQ_CST) == r->at;
+		if (r->error && now) {
 			a.error = -r->error;
 		} else {
 			a.flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
-			if (r->delay)
+			if (r->delay && now)
 				nanosleep(&(struct timespec){r->delay / 1000, r->delay % 1000 * 1000000L}, NULL);
 			fprintf(log_file, "do %s %llu %llu %llu %llu\n", r->name, v[0], v[1], v[2], v[3]);
 		}
@@ -87,6 +97,8 @@ static int parse(char *s)
 		if (!strcmp(what, "log"))
 			return 0;
 		if (sscanf(what, "delay=%d", &r->delay) == 1)
+			return 0;
+		if (sscanf(what, "hold=%d@%d", &r->delay, &r->at) == 2 && (hold = SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV))
 			return 0;
 		at = strchr(what, '@');
 		if (strncmp(what, "error=", 6) || !at)
@@ -122,7 +134,7 @@ static int start_filter(int sock)
 	prog.len = n;
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
 		return -1;
-	fd = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_NEW_LISTENER, &prog);
+	fd = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_NEW_LISTENER | hold, &prog);
 	if (fd < 0)
 		return -1;
 	h->cmsg_level = SOL_SOCKET;

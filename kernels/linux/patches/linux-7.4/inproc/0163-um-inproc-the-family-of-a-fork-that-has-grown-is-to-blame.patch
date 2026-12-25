@@ -1,0 +1,467 @@
+Subject: [PATCH] um: inproc: the family of a fork that has grown is to blame
+
+A child writes to memory that a fork left shared, and the host gets short. The
+number of each process had that memory before, so none shows growth. The guard
+took the largest program that had forked: an idle one that had forked long ago
+and was larger was ended.
+
+The sum of what a family has by share (Pss) grows, and only by such writes: a fork
+does not change it, nor does the end of a child that shared all. Now programs
+that forks made of one have a number in common until an exec. The guard keeps
+the sum of each family from when the host last had its reserve. When the families
+that have grown explain at least half of the growth together, the one that has
+grown most loses its youngest large program: the child that writes, not the server
+that made it.
+
+For that all large programs that have forked must have been asked what they share.
+So a look has a second of time for them, not 50 ms. The guard looks at the host
+meanwhile and breaks the look off when that falls. To reckon them from a part was
+wrong too: five equal workers of a server gave an error of 0, a family beside
+them that wrote 1100 MiB was reckoned 300 MiB too small, and the host stayed short
+for good. The small ones still get 50 ms, and all are asked when there is growth
+that may be the error of that part.
+
+When all were asked and no family of large programs explains the growth, it was
+none of them. Then only the small ones are judged, by their session: 1500 children
+with 2 MiB each wrote to what a fork had left shared, and an idle program of 700 MiB
+that had forked was ended for it, in 4 of 4 runs. When that explains nothing either,
+the largest of those that have forked goes, and nobody who never forked.
+
+Longer looks are further apart, up to ten seconds while the host has its reserve, and
+the marks of all programs waited for them. An idle program was ended for what it
+had taken 16 s before the host got short. The number of a program that shares nothing
+is right in each count, so its mark now moves up in each count, and the mark of
+the sum by what all such programs have more than at the last exact look. A count
+comes sooner after growth, when the host has less than eight times its reserve.
+
+What can go wrong:
+- A family with no mark of its own (it is new, or the last look was broken off for
+  30 s) counts from what its members had at the mark, together. That is too much
+  when they share, so its growth is seen late. No old mark is used: what a server
+  took long ago would be its growth.
+- With many large programs that have forked a look takes up to a second, at most a
+  quarter of the time while the host is short, and a twentieth else. It is a thread of
+  the host that reads.
+- Programs smaller than 16 MiB are in no sum. A crowd of them is judged by its
+  session, as before.
+
+Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG forkidle2 forkidle herd rpools rstale rstaleidle
+---
+ arch/um/include/asm/mmu.h |   2 +
+ arch/um/inproc/memory.c   | 229 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ arch/um/inproc/mm.c       |   9 +++
+ 3 files changed, 234 insertions(+), 6 deletions(-)
+
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index a5efbc905595373845f140f6c0dea7ecd4cca573..bd8424c92a70482f9a847dae43176a22e9333890 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -25,6 +25,8 @@ typedef struct mm_context {
+ 	u32 at_mark;			/* and when the host last had its reserve: what is more has grown since */
+ 	u32 counted;			/* and at the one from which its growth is reckoned, and one; 0: not counted yet */
+ 	u64 seen, ran;			/* the stamp of the last look (um_ran()); how long it had run at the one from which it is reckoned, ns */
++	u32 family;			/* the programs that forks made of one have the same, not 0; until an exec */
++	u32 share, share_look;		/* pages by share, by the look of this number (um_family_pick()) */
+ 	bool steady;			/* it has run since and has not grown */
+ 	long host_pages;		/* private pages of the host that MM_ANONPAGES counts now */
+ 	bool exec;			/* a new program, whose stack is not in place yet: nothing is mapped */
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index 822a86609274951c88b34193d17dc06d6d832c9d..327e65c4f289bdc6511eea6795c10104174c34f7 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -319,7 +319,8 @@ static unsigned long um_unreturned(void)
+ /*
+  * How many are asked goes by what it costs. The host walks all that a process has mapped, the memory of the guest too: 0.1 ms each in a
+  * guest that has just started, 10 and more after hours of work, and 256 of them took 3.4 s, in which the guard did not see that somebody
+- * outside wanted the memory. So each part, the small ones and the large ones, ends after 50 ms, but not before a few are asked.
++ * outside wanted the memory. So the part of the small ones ends after 50 ms, but not before a few are asked, and that of the large ones
++ * after a second.
+  *
+  * When some were not asked the sum has an error, and so has the mark. With 8 of a hundred children that came and went, half of which
+  * had written to what they shared, it was larger than a quarter of the reserve: nobody grew, and the guard ended up to four of them
+@@ -424,6 +425,26 @@ static int um_ask_order(const void *a, const void *b)
+ 	return cmp_int(((const struct um_ask *)a)->key, ((const struct um_ask *)b)->key);
+ }
+ 
++/*
++ * What the large programs of a family have by share, together. A family are the programs that forks made of one, without an exec. The number
++ * of each process has what a fork left shared as its own, so no single one grows when a child writes to that. The sum of the shares does,
++ * and nothing else moves it: not a fork, and not the end of a child that shared all. So this says which of the forked programs has taken
++ * the memory (um_family_pick()).
++ */
++atomic_t um_families = ATOMIC_INIT(0);			/* the last number that one has got: arch_dup_mmap() */
++static struct um_family { u32 id; unsigned long pages; } um_family_marks[128];
++static int um_nr_family_marks;
++static u64 um_marked_when, um_family_marked;	/* ns, as task->start_time */
++static u32 um_share_look;			/* the number of the last look that asked all large ones; 0: it asked a part only */
++static u32 um_share_looks;
++static bool um_share_all;			/* each look is to ask the small ones too, all of them */
++/*
++ * The large ones are all asked, if a second is enough: the guard looks at the host meanwhile (um_watch()), and breaks the look off when that
++ * falls. To reckon them from a part is good for a crowd of equal ones only. With 50 ms five equal workers of a server were asked, which gave
++ * an error of 0, and the family beside it that wrote 1100 MiB was reckoned 300 MiB too small: it had not grown, and the host stayed short.
++ */
++#define UM_SHARE_BUDGET	(NSEC_PER_SEC)
++
+ static unsigned long um_exact_part(int nr, bool large)
+ {
+ 	static struct um_ask ask[UM_ASK_MOST];	/* the guard's thread alone, and that of UM_EYE_EXACT until it is done */
+@@ -470,7 +491,9 @@ static unsigned long um_exact_part(int nr, bool large)
+ 		return alone + all;
+ 	}
+ 	sort(ask, n, sizeof(*ask), um_ask_order, NULL);
+-	job = (struct um_pid_job){ .list = ask, .nr = n, .least = um_ask_least[large], .budget = UM_EXACT_BUDGET, .exact = true };
++	job = (struct um_pid_job){ .list = ask, .nr = n, .least = um_ask_least[large], .budget = large || um_share_all ? UM_SHARE_BUDGET : UM_EXACT_BUDGET, .exact = true };
++	if (large)
++		um_share_look = 0;
+ 	um_eye_ask(UM_EYE_EXACT, um_see_pids, &job);
+ 	moved = start = ktime_get_ns();
+ 	done = 0;
+@@ -499,8 +522,14 @@ static unsigned long um_exact_part(int nr, bool large)
+ 		quick_of[asked] = um_looks[ask[k].i].pages;
+ 		exact_of[asked] = min(ask[k].pages, quick_of[asked]);
+ 		quick += quick_of[asked];
++		if (large) {
++			WRITE_ONCE(um_looks[ask[k].i].mm->context.share, exact_of[asked]);
++			WRITE_ONCE(um_looks[ask[k].i].mm->context.share_look, um_share_looks + 1);
++		}
+ 		exact += exact_of[asked++];
+ 	}
++	if (large && !broken && done == n && n == forked)
++		um_share_look = ++um_share_looks;
+ 	if (!quick || broken)
+ 		return alone + all;
+ 	shared = (quick - exact) / asked;
+@@ -643,6 +672,27 @@ static unsigned long um_put_right(unsigned long quick)
+ 	return quick >= was ? sum + (quick - was) : mult_frac(quick, sum, was);
+ }
+ 
++static void um_mark_families(int nr)
++{
++	int i, k, n = 0;
++
++	for (i = 0; i < nr; i++) {
++		struct mm_struct *mm = um_looks[i].mm;
++
++		if (!mm || !mm->context.family || mm->context.share_look != um_share_look)
++			continue;
++		for (k = 0; k < n && um_family_marks[k].id != mm->context.family; k++)
++			;
++		if (k == n) {
++			if (n == ARRAY_SIZE(um_family_marks))
++				continue;
++			um_family_marks[n++] = (struct um_family){ .id = mm->context.family };
++		}
++		um_family_marks[k].pages += mm->context.share;
++	}
++	um_nr_family_marks = n;
++}
++
+ static unsigned long um_crowd_ended;	/* jiffies | 1, when some of a crowd were ended last; 0: never */
+ #define UM_CROWD_STAYS	(10 * HZ)	/* so long it stays to blame */
+ static int um_crowd_times;		/* and so often it came back meanwhile, 3 at most */
+@@ -697,6 +747,9 @@ static void um_mark_kernel(void)
+ static void um_set_marks(int nr, unsigned long quick, unsigned long sum, unsigned long limited, bool certain)
+ {
+ 	struct task_struct *t;
++	static unsigned long base = ULONG_MAX, base_quick = ULONG_MAX, base_part[2], base_owns[2];	/* at the last certain mark */
++	unsigned long owns[2] = { };	/* small and large ones that share nothing */
++	bool own;		/* the marks of those that share nothing move up all the same */
+ 	int i;
+ 
+ 	/*
+@@ -705,6 +758,9 @@ static void um_set_marks(int nr, unsigned long quick, unsigned long sum, unsigne
+ 	 */
+ 	if (um_crowd_blamed())
+ 		certain = false;
++	own = !certain && !um_crowd_blamed();
++	if (!um_marked)
++		base = base_quick = um_mark;	/* what the services may have */
+ 	um_marked = true;
+ 	um_mark_kernel();
+ 	WRITE_ONCE(um_mark, certain ? sum + limited : min(um_mark, quick + limited));
+@@ -712,6 +768,13 @@ static void um_set_marks(int nr, unsigned long quick, unsigned long sum, unsigne
+ 	if (certain) {
+ 		memcpy(um_error_mark, um_error_last, sizeof(um_error_mark));
+ 		memcpy(um_part_mark, um_part_last, sizeof(um_part_mark));
++		um_marked_when = ktime_get_ns();
++		if (um_share_look) {
++			um_mark_families(nr);
++			um_family_marked = um_marked_when;
++		} else if (um_marked_when - um_family_marked > 30 * NSEC_PER_SEC) {
++			um_nr_family_marks = 0;		/* no mark is better than one from long ago. That of the look before is good */
++		}
+ 	}
+ 	for (i = 0; i < nr; i++) {
+ 		struct mm_struct *mm = um_looks[i].mm;
+@@ -720,8 +783,40 @@ static void um_set_marks(int nr, unsigned long quick, unsigned long sum, unsigne
+ 		if (!mm)
+ 			continue;
+ 		has = um_looks[i].pages + get_mm_counter(mm, MM_SWAPENTS);
+-		if (certain || has < mm->context.at_mark)
++		if (certain || has < mm->context.at_mark) {
+ 			WRITE_ONCE(mm->context.at_mark, has);
++		} else if (own && !um_looks[i].forked) {
++			/*
++			 * It shares nothing, so its number is right in each count, and nobody has to wait for an exact look. These can be ten
++			 * seconds apart, and an idle program was ended for what it had taken sixteen seconds before the host got short.
++			 */
++			WRITE_ONCE(mm->context.at_mark, has);
++		}
++		if (!um_looks[i].forked)
++			owns[um_looks[i].pages >= UM_LOOK_LARGE] += has;
++	}
++	/*
++	 * The marks of the sums go up with those, else that growth would have no owner: by how much all that share nothing have more together
++	 * than at the last certain mark. Not by each one that comes: programs of a build come and go, and the mark went up with each of them.
++	 */
++	if (certain) {
++		base = um_mark;
++		base_quick = um_mark_quick;
++		memcpy(base_part, um_part_mark, sizeof(base_part));
++		memcpy(base_owns, owns, sizeof(base_owns));
++	} else if (own) {
++		unsigned long all = quick + limited, more = owns[0] + owns[1] - min(owns[0] + owns[1], base_owns[0] + base_owns[1]);
++
++		/* what is not theirs can only fall */
++		base = min(base, all - min(all, more));
++		base_quick = min(base_quick, all - min(all, more));
++		WRITE_ONCE(um_mark, base + more);
++		um_mark_quick = base_quick + more;
++		for (i = 0; i < 2; i++)
++			um_part_mark[i] = base_part[i] + owns[i] - min(owns[i], base_owns[i]);
++	} else {
++		base = min(base, um_mark);
++		base_quick = min(base_quick, um_mark_quick);
+ 	}
+ 	if (!limited)
+ 		return;
+@@ -1275,6 +1370,7 @@ static bool um_wait_victim(void)
+ static struct task_struct *um_oom_pick;	/* under oom_lock */
+ static long um_oom_amount;
+ static bool um_oom_grown;		/* it was chosen because it has grown */
++static bool um_oom_unsure;		/* it is a forked one, by its size only: not all large ones were asked what they share */
+ static bool um_oom_crowd;		/* it is one of a crowd: the others of its session can go with it */
+ static long um_oom_frees;		/* what comes back when it ends: all that it has, or only the growth when some may be shared */
+ 
+@@ -1392,6 +1488,93 @@ static long um_crowd_frees(bool forked, long has, long size)
+ 	return has > 0 ? min(has, um_forked_frees(size)) : um_forked_frees(size);
+ }
+ 
++/* An oom_score_adj counts in proportion to the amount: see um_oom_pick */
++static long um_weigh(long weight, long adj)
++{
++	return weight + (adj < 0 ? weight * adj / 1000 : min(weight, adj * (long)(totalram_pages() / 1000)));
++}
++
++/*
++ * It is large and was asked what it shares, so the sum of its family says whether it has grown. When that explains nothing it was somebody
++ * else, whatever the size of this one: 1500 children with 2 MiB each wrote to what they shared, and an idle program of 700 MiB was ended.
++ */
++static bool um_family_judged(struct mm_struct *mm, long size)
++{
++	return um_share_look && READ_ONCE(mm->context.share_look) == um_share_look && size >= UM_LOOK_LARGE;
++}
++
++/*
++ * The family that has grown most, when all together have grown by at least half of what is new: the youngest of those in it that have about as much as the largest.
++ * That is the child that writes, and not the server that made it. NULL: no family explains it, or not all large programs were asked. Under RCU.
++ */
++static struct task_struct *um_family_pick(long growth)
++{
++	static struct um_now { u32 id; long pages, mark, most, weight; int adj; } now[128];
++	struct task_struct *t, *p, *pick = NULL;
++	int i, n = 0, best = -1, pass;
++	long all = 0;
++
++	if (!um_share_look)
++		return NULL;
++	for (pass = 0; pass < 2; pass++) {
++		for_each_process(t) {
++			mm_context_t *c;
++
++			p = find_lock_task_mm(t);
++			if (!p)
++				continue;
++			c = &p->mm->context;
++			if (!c->family || c->share_look != um_share_look || in_vfork(p) || um_ends(t))
++				goto next;
++			if (pass) {
++				if (c->family == now[best].id && (long)c->share >= now[best].most - now[best].most / 4 && !is_global_init(t) &&
++				    t->signal->oom_score_adj != OOM_SCORE_ADJ_MIN && !mm_flags_test(MMF_OOM_SKIP, p->mm)) {
++					if (pick)
++						put_task_struct(pick);
++					pick = get_task_struct(p);
++					um_oom_amount = c->share;
++				}
++				goto next;
++			}
++			for (i = 0; i < n && now[i].id != c->family; i++)
++				;
++			if (i == n) {
++				if (n == ARRAY_SIZE(now))
++					goto next;
++				now[n++] = (struct um_now){ .id = c->family, .adj = OOM_SCORE_ADJ_MIN };
++			}
++			now[i].pages += c->share;
++			now[i].most = max(now[i].most, (long)c->share);
++			now[i].adj = max(now[i].adj, (int)t->signal->oom_score_adj);
++			/*
++			 * With no mark of the family: what each had that is older. What a fork had left shared is in it once for each, so
++			 * this is too much rather than too little. Who came later has the mark of its parent.
++			 */
++			if (t->start_time < um_marked_when)
++				now[i].mark += c->at_mark;
++			else
++				now[i].mark = max(now[i].mark, (long)c->at_mark);
++next:
++			task_unlock(p);
++		}
++		for (i = 0; !pass && i < n; i++) {
++			int k;
++
++			for (k = 0; k < um_nr_family_marks; k++)
++				if (um_family_marks[k].id == now[i].id)
++					now[i].mark = um_family_marks[k].pages;
++			now[i].pages -= now[i].mark;
++			all += max(now[i].pages, 0L);
++			now[i].weight = um_weigh(now[i].pages, now[i].adj);
++			if (best < 0 || now[i].weight > now[best].weight)
++				best = i;
++		}
++		if (best < 0 || all < growth / 2 || now[best].pages < SZ_16M >> PAGE_SHIFT)
++			break;
++	}
++	return pick;
++}
++
+ /* The one to end, with a hold on it, and what it has in um_oom_amount; or NULL */
+ static struct task_struct *um_pick(long growth, long lack)
+ {
+@@ -1401,6 +1584,7 @@ static struct task_struct *um_pick(long growth, long lack)
+ 	int pass, i;
+ 
+ 	memset(um_sessions, 0, sizeof(um_sessions));
++	um_oom_unsure = false;
+ 	rcu_read_lock();
+ 	for (pass = 0; pass < 2; pass++) {
+ 		for_each_process(t) {
+@@ -1416,6 +1600,8 @@ static struct task_struct *um_pick(long growth, long lack)
+ 			has[SIZE] = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
+ 			has[GROWN] = has[SIZE] < UM_SMALL ? 0 : has[CROWD];
+ 			has[SHARED] = has[FORKED] = READ_ONCE(p->mm->context.forked) ? has[SIZE] : 0;
++			if (um_family_judged(p->mm, has[SIZE]))
++				has[FORKED] = 0;
+ 			if (!pass)
+ 				explained += max(has[CROWD], 0L);
+ 			if (adj == OOM_SCORE_ADJ_MIN)
+@@ -1435,7 +1621,7 @@ static struct task_struct *um_pick(long growth, long lack)
+ 			weight = has[how];
+ 			if (weight <= 0 || weight < least)
+ 				goto next;
+-			weight += adj < 0 ? weight * adj / 1000 : min(weight, adj * (long)(totalram_pages() / 1000));
++			weight = um_weigh(weight, adj);
+ 			if (weight >= best) {		/* of two that share, the child: it comes later */
+ 				best = weight;
+ 				um_oom_amount = has[how];
+@@ -1462,11 +1648,22 @@ next:
+ 		} else if (sum > 0 && sum >= growth / 2) {
+ 			how = CROWD;
+ 			least = 1;
+-		} else if (explained < growth / 2 && most[SHARED] >= enough) {
++		} else if (explained < growth / 2 && most[SHARED] >= enough && (pick = um_family_pick(growth))) {
++			how = SHARED;
++			um_oom_frees = 0;
++			break;
++		} else if (explained < growth / 2 && most[SHARED] >= enough && !um_share_look) {
+ 			how = SHARED;
++			um_oom_unsure = true;
+ 		} else if (explained < growth / 2 && most[FORKED] >= enough) {	/* a fork bomb: each has less, together they have it */
+ 			how = FORKED;
+ 			least = 1;
++		} else if (explained < growth / 2 && most[SHARED] >= enough) {
++			/*
++			 * A family that has grown can seem not to have: without a mark of its own it has one that is too high. But one of those that
++			 * forked it is, for what the others have taken is seen. So the largest of them, and nobody who never forked.
++			 */
++			how = SHARED;
+ 		} else {
+ 			how = SIZE;
+ 			pr_info("um-memory: the largest program is ended: of %lu MiB that are new, those that may be ended have taken %lu\n",
+@@ -1607,7 +1804,8 @@ static long um_crowd_part(struct task_struct *t, struct task_struct *first, stru
+ 	forked = READ_ONCE(p->mm->context.forked);
+ 	has = um_grown_since(p->mm);
+ 	size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
+-	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (forked && (t->flags & PF_FORKNOEXEC) ? has > 0 || size >= least : has >= half);
++	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) &&
++	     (forked && (t->flags & PF_FORKNOEXEC) ? has > 0 || (size >= least && !um_family_judged(p->mm, size)) : has >= half);
+ 	task_unlock(p);
+ 	return go ? max(um_crowd_frees(forked, has, size), 1L) : 0;
+ }
+@@ -1676,6 +1874,12 @@ static void um_end_for_host(unsigned long growth)
+ 		return;
+ 	lack = low - um_host_hard;
+ 	pick = um_pick(growth, lack);
++	if (pick && um_oom_unsure) {	/* all stand still: a second for the right one is well spent */
++		put_task_struct(pick);
++		um_share_all = true;
++		um_private_look(true);
++		pick = um_pick(growth, lack);
++	}
+ 	if (!pick)
+ 		return;
+ 	freed = um_oom_frees;
+@@ -2339,6 +2543,11 @@ static int um_memory_thread(void *unused)
+ 		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
+ 			((most > fits || (um_host_avail < low && (grew || took > min(low / 16, um_host_hard / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
+ 			took > max(rest / 2, totalram_pages() / 512) ||
++			/*
++			 * The marks have to be from after what programs took while there was enough. On a slow host a count takes 0.3 s and
++			 * comes every five seconds, and an idle program was ended for what it had long had. Not where the host has plenty.
++			 */
++			(took > low / 4 && um_host_avail < 8 * low && age > nsecs_to_jiffies(um_private_cost * 8)) ||
+ 			(um_host_avail < low && um_kernel_pages() > um_kernel_count + min(low / 16, um_host_hard / 4));
+ 		if (count) {
+ 			/* what the programs take until the count is done. An exact look can take a second more, but um_watch() is awake then */
+@@ -2391,6 +2600,14 @@ static int um_memory_thread(void *unused)
+ 			if (last && !um_marked)
+ 				growth = progs;
+ 			grew = um_host_hard + low / 16 < low && growth > least && (last || guest > UM_FLOOR) && (!um_marked || um_growth_is_sure(growth, least));
++			/*
++			 * There is growth, and it may be the error of a look that asked a part only. Then all looks ask all until the host has
++			 * its reserve again: with one of them the next round was not sure any more, and let all go.
++			 */
++			if (um_host_hard + low / 16 >= low)
++				um_share_all = false;
++			else if (!grew && growth > least && um_marked)
++				um_share_all = true;
+ 			held = um_kernel_pages();
+ 			held -= min(held, um_kernel_mark);
+ 			if (held > least && um_marked && um_host_hard + low / 16 < low && (last || guest > UM_FLOOR) && !(grew && growth > held)) {
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index fc6e300e7a18eb2f2066f3924336c11fbda12b8b..2e670ab018afa67e3db1ef99730adba342d8ba0d 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -123,6 +123,8 @@ void arch_exit_mmap(struct mm_struct *mm)
+ 	destroy_context(mm);
+ }
+ 
++extern atomic_t um_families;	/* memory.c */
++
+ int arch_dup_mmap(struct mm_struct *oldmm, struct mm_struct *mm)
+ {
+ 	struct um_hproc *hp = um_hp_fork(oldmm, mm);
+@@ -131,6 +133,13 @@ int arch_dup_mmap(struct mm_struct *oldmm, struct mm_struct *mm)
+ 		return PTR_ERR(hp);
+ 	mm->context.hp = hp;
+ 	mm->context.at_mark = READ_ONCE(oldmm->context.at_mark);	/* it has what its parent has */
++	if (!READ_ONCE(oldmm->context.family)) {
++		int id = atomic_inc_return(&um_families);
++
++		cmpxchg(&oldmm->context.family, 0, id ? id : 1);
++	}
++	mm->context.family = READ_ONCE(oldmm->context.family);
++	mm->context.share_look = 0;
+ 	atomic_long_add(READ_ONCE(oldmm->context.pages), &um_forked_pages);
+ 	return 0;
+ }

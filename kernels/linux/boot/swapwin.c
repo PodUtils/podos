@@ -30,6 +30,7 @@
 #define PART 64L	// pages of the file that the host maps at once
 #define SPOTS 16
 #define PARTS (20 + 8 * SPOTS)	// a new mapping gets the first 16 parts at once
+#define ENOUGH 50	// looks: with fewer the check says nothing
 #define HOLD "/sys/module/um/parameters/test_unmap_us"
 
 static volatile int phase;	// 1: reclaim is asked for, 2: it is done, 3: the end
@@ -105,7 +106,8 @@ static int child(int seconds)
 		printf("podos-boot: swapwin: fail: no cgroup with a memory limit\n");
 		return 1;
 	}
-	for (; msec() < end; round++) {
+	/* a slow host meets the moment less often: 38 times in 12 s on a runner that did half of the rounds of others */
+	for (; msec() < end || (looks < ENOUGH && msec() < end + 48e3); round++) {
 		int fd = open("/chunk", O_RDWR | O_CREAT | O_TRUNC, 0700), seen[SPOTS] = {0}, last = -1;
 		double most = msec() + 400;
 
@@ -154,9 +156,9 @@ static int child(int seconds)
 	pthread_join(t, NULL);
 	printf("podos-boot: swapwin: %d rounds, %ld looks beside a page on its way to the swap: %ld saw the bytes of the file, %ld pages lost\n",
 	       round, looks, wrong, lost);
-	if (looks < 50)
+	if (looks < ENOUGH)
 		printf("podos-boot: swapwin: fail: too few looks\n");
-	return looks < 50 || wrong || lost;
+	return looks < ENOUGH || wrong || lost;
 }
 
 int swapwin_check(void)

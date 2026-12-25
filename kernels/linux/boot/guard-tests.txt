@@ -1,6 +1,6 @@
 # The tests of check-guard.sh; the lines of a test are for guard.c.
 #
-#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [none=RE] [ext4] [after=MB] [dryms=MS]
+#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [count=machine] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [none=RE] [ext4] [after=MB] [dryms=MS] [stopped=MS]
 #   [WORDS OF THE KERNEL]
 #
 # The host has TOTAL MiB and FREE of them left, the guest has mem=MEM. ENDS: who
@@ -9,11 +9,12 @@
 # eighth of TOTAL, at most 900 MiB. given: the most page cache that may go back
 # between two lines "given". most: the longest round of the guard, and the longest
 # call of the reclaim, in ms. ext4: /dev/ubdb is an empty ext4.
-# state: what the file for the host said, each state once, in this order.
+# state: what the file for the host said, each state once, in this order (a regular expression).
 # none: a line of the console that is a fault (a regular expression, no space).
 # cpu: the most that the guard may run in "work", in ms, more than a thread that only wakes.
 # after: the host may be dry, but it has so many MiB after "host mark after".
 # dryms: the longest time in ms that it may be dry in all.
+# stopped: the longest time in ms that the guard may stop the programs in all.
 #
 # Page cache: a full cache goes back when somebody outside wants the memory.
 = cache 6000 5500 4096 nobody 100
@@ -301,18 +302,6 @@ sleep 2
 take taker 2600 250 0
 wait taker 100
 sleep 8
-# A fork bomb on a short host: the idle program stays, and the guest answers after.
-# guard-host.py cannot follow thousands of programs that share memory, so what the host
-# has meanwhile says little.
-= bomb 6000 2400 4096 nobody|bomb -9999 after=600
-take idle 700 0 0
-ready idle 60
-sleep 2
-bomb 8
-wait bomb 100
-sleep 4
-host mark after
-sleep 1
 # A crowd takes the memory (make -j): those that take it go, not the idle program.
 = crowd 6000 2300 4096 job[0-9]+(_job[0-9]+)* 100
 take idle 500 0 0
@@ -357,8 +346,9 @@ sleep 3
 go
 sleep 25
 # Many small children write to the memory that a fork left shared: no single one shows
-# growth. The crowd goes, not the larger idle program, and no more of it than has to.
-= copies 6000 2900 4096 copies 100 none=ended.([6-9][0-9]|[0-9]{3,}).more
+# growth. The crowd goes, its newest first, not the larger idle program, and no more of it than
+# has to. That it goes the host says: without that it has nothing left.
+= copies 6000 2900 4096 nobody|copies 100 none=ended.idle|ended.([6-9][0-9]|[0-9]{3,}).more
 take idle 700 0 0
 ready idle 60
 sleep 2

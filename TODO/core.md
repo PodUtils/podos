@@ -9548,7 +9548,7 @@ says `every check of /checks passed`. `vm/README.md` gives the new default.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9571,9 +9571,12 @@ write to `rw/` of the seed (`vm/SEED.md`).
    `guest_mib`, `ended`, `last` (patch `linux-7.4/inproc/0115`). `vm/README.md` tells a
    launcher how to read it. Done. `check-guard.sh` checks the states, the count and
    the last name.
-3. Left: the image still reads two sentences of `/proc/inproc_memory`. Put the same
+3. The image read two sentences of `/proc/inproc_memory`. Put the same
    line there, and let `vm-seed` read it.
 4. The text on the console stays as it is.
+
+Result (2026-12-25): point 3 is done. The first line of `/proc/inproc_memory` is that of
+the file for the host (patch `linux-7.4/inproc/0164`), and `vm-seed` reads it.
 
 ## Prove
 
@@ -10147,7 +10150,7 @@ not end.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10172,10 +10175,21 @@ Done in part: a crowd of forked programs that are smaller than 16 MiB each is
 judged by its session, before the largest program of all is taken. Three of 20
 fork bombs had ended the idle program (run 51726073180).
 
+Result (2026-12-25): the share of each program does not do it: half of what a parent has
+goes to its child at the fork, and comes back when the child ends. The sum of the
+shares of a whole family of forks grows only by a write. Patch `linux-7.4/inproc/0163`
+gives each family a number, remembers the sum of each at the mark, and ends the
+youngest large program of the family that has grown. The test `forkidle2` has an idle
+child without an `exec` that is larger: it was ended without the patch.
+
+The second reading found three more ways to end the wrong program, each with a test that
+is red without its repair: several families that grew together (`rpools`), marks from
+long ago (`rold`), and large programs reckoned from a part (`rstale`).
+
 ## Prove
 
 ```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle   # with "take idle" as a child without an exec
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle forkidle2 rpools rold rstale rstaleidle rmix
 ```
 
 # T-163: uml-inproc: the memory guard ends programs of a crowd that does not grow
@@ -10219,10 +10233,18 @@ shared are seen later than before.
 
 Result: 40 of 40 runs of `sample` ended nobody (runs 51643425160 and 51656203900).
 
+Result (2026-12-25), for what was left: 1500 children write 2 MiB each to memory that a
+fork left shared (test `herd`). The guard cannot ask all of them in 50 ms. It saw
+the growth in time, but ended an idle program of 700 MiB that had forked too, in each
+run. Now large programs are judged by the sum of their family, and when no family has
+grown only the small ones are left (`linux-7.4/inproc/0163`). The crowd goes, and the
+host keeps 500 to 556 MiB of its reserve of 750.
+
 ## Prove
 
 ```sh
 for i in $(seq 20); do kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample; done   # no program is ended
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG herd   # the idle program stays
 ```
 
 ## Done
@@ -10577,7 +10599,7 @@ has these points.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -10611,8 +10633,15 @@ Measured in passing on a runner of GitHub with 4 CPUs, 2026-12-24:
 | 1 | 1119 MiB/s over a second after 45 s of small files on an ext4; 3400 MiB/s with a clean cache | `aged`, `fast` |
 | 2 | 7.4 ms for 2600 MiB in a parent and its child, 17.6 ms for 2273 MiB in 100 children | `forkidle`, `sample` |
 
+Points 4 and 5, 2026-12-25, on `uml-inproc` with the tests `twice` and `sparse`:
+
+| Point | Result |
+| --- | --- |
+| 4 | Not so: a guest of 1 GiB has 600 MiB of shared memory at two addresses, to write and to execute, and its state is `ok`. The memory counts one time |
+| 5 | By default a program that writes one byte in each 2 MiB of a GiB has 34 MiB, under a limit of 64. With huge pages set to `always` it is ended, and on `uml-smp` too: Linux does that (T-260) |
+
 A guest of 45 s is not one that has worked for hours. `guard-host.py` prints the
-most page tables of each test (`page-tables=`). Points 4 and 5 were not run.
+most page tables of each test (`page-tables=`). 
 
 ## Approach
 
@@ -10623,7 +10652,7 @@ most page tables of each test (`page-tables=`). Points 4 and 5 were not run.
    cost first.
 3. For 3: a limit for the page tables. The guard drops the mapping of the memory
    file in programs that sleep, as `um_trim_first()` does for the first process.
-4. For 4 and 5: a small program for each, then a test in `guard-tests.txt`.
+4. For 4 and 5: done.
 
 ## Prove
 
@@ -10674,7 +10703,7 @@ other kernels.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10695,10 +10724,22 @@ the sum.
    value at the mark. When that has grown and programs and files have not, stop
    those that take memory in the kernel.
 
+Result (2026-12-25): shown, and worse than by reading. With pipes that nobody reads,
+and with sockets, the host had nothing left for 6.6 and 4.8 s, and the guard ended an
+idle program that was larger. The hog went on.
+
+Patch `linux-7.4/inproc/0161` (`arch/um/inproc/held.c`): the guard keeps a mark for the
+memory of the guest kernel. When that has grown, it looks through the open files of
+all programs for who has it in pipes and sockets, and ends that one. The host keeps
+547 to 677 MiB. Nobody is ended when only others take the memory (`pipesout`).
+
+Left out: other memory of the kernel (page tables, inodes) belongs to no file. The
+guard ends nobody for it.
+
 ## Prove
 
 ```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes   # a new test: the host keeps 100 MiB
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes socks pipesout   # the host keeps 100 MiB
 ```
 
 # T-178: uml-inproc and uml-smp: a guest CPU makes the holes for free memory
@@ -10708,7 +10749,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes   # a new test: the host
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10729,10 +10770,17 @@ when the file is on a disk, the call can sleep. The host threads of
 2. Make the holes on a host thread, a batch at a time. The worker sleeps
    meanwhile.
 
+Result (2026-12-25): shown with a host that holds one hole up for 4 s (`slowcall`, `hold=`):
+the clock of a guest CPU stood still for 4005 ms on `uml-smp`, 4001 ms on `uml-inproc`
+and 4019 ms on `uml`. With patch `linux-7.4/0143` a host thread makes the holes, up to 32 in
+one job: 46 ms on `uml-smp` and 50 ms on `uml-inproc`. The guard of `uml-inproc` gives
+free pieces back by itself. It has a thread of the guest for that and looks at the
+host meanwhile (`linux-7.4/inproc/0162`).
+
 ## Prove
 
 ```sh
-# "a hole costs it" and the longest hole in /proc/inproc_memory; no RCU stall while the thread sleeps for 10 s
+kernels/linux/boot/hostjob.sh NAME IMAGE .work ZIG ncpus=2   # "a hole: N ms" stays below 1000
 ```
 
 # T-179: uml-inproc: a fork bomb makes a short host dry for seconds
@@ -10742,7 +10790,7 @@ when the file is on a disk, the call can sleep. The host threads of
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10769,10 +10817,24 @@ thousands of programs share only about. The log shows two causes:
 2. When the host is dry, end as much as is missing, not half of it.
 3. With a real memory limit (`GUARD_REAL=cgroup`), see if the guest survives.
 
+Result (2026-12-25): the two causes above are the smaller part. With the number of the
+cgroup of a quiet machine in place of the simulated one (`count=machine`), the
+host was not dry with either kernel. The guest was: all its programs stood still
+for 16 to 18 of 20 s, in 91 to 121 rounds, because the bomb came back after each
+round. Causes: all marks moved up as soon as the host had its reserve, so what was
+left began at no growth; a child shows 1 MiB of growth and the largest one 15, so
+the small ones stayed; the oldest were ended first, and those only wait.
+
+Patch `linux-7.4/inproc/0160`: a crowd stays to blame for ten seconds, more of it goes
+each time that it comes back, and the newest go first. The bomb is over after 5 or
+6 rounds. The test `bomb` runs for 20 s now, and fails when the programs are
+stopped for more than 6 s (`stopped=`): 16215, 18299, 18433 and 17036 ms without the patch,
+2967, 2956 and 3029 ms with it.
+
 ## Prove
 
 ```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # dry-ms= stays below 2000 in 20 of 20 runs
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # stopped= stays below 6000
 ```
 
 # T-180: uml-smp: a program with the alignment check flag loses its stub
@@ -13612,6 +13674,118 @@ room for one, unless its limit is lower than what runs already. The check `no pr
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # no process left: the guest goes on, and only the program is gone
+```
+
+# T-260: A program under a small memory limit is ended for huge pages that it does not use
+
+**Source:** T-175, point 5, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+With `transparent_hugepage/enabled` at `always`, a program that writes a little in many
+places gets 2 MiB for each. Under `memory.max` it is ended for memory that it does
+not use. `uml` and `uml-smp` have `always` as their default
+(`kernels/linux/fragments/uml.config`). Heaps with many arenas (a JVM, Go, Node) in a
+container with a small limit do this.
+
+## Premise
+
+Shown on 2026-12-25: one byte in each 2 MiB of a GiB under a limit of 64 MiB, no swap.
+
+| Kernel | `enabled` | `max_ptes_none` | Result |
+| --- | --- | --- | --- |
+| `uml-smp` | as it starts | 511 (default) | ended at 64 MiB |
+| `uml-inproc` | as it starts (64 KiB pages) | 511 | lives, 34 MiB at most |
+| `uml-inproc` | `always` | 511 | ended at 64 MiB |
+| `uml-smp`, `uml-inproc` | `always` | 409 | lives, 64 MiB at most |
+
+Linux splits huge pages that are mostly zero when a cgroup needs memory, but only when
+`khugepaged/max_ptes_none` is below 511.
+
+## Approach
+
+1. Set `khugepaged/max_ptes_none` to 409 in `uml` and `uml-smp`, in the kernel or in the
+   images. Then no page with more than 409 unused parts stays whole under pressure.
+2. Measure first what it costs a build and a database without a limit: `khugepaged` then
+   makes fewer huge pages.
+3. Look at the targets with `madvise`: a program can ask for huge pages there too.
+
+## Prove
+
+```sh
+# the lines "sparse sparse 1024 64" of guard.c in a uml-smp guest: the program is not ended
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG sparse   # uml-inproc
+```
+
+# T-261: uml-inproc: who fills pipes is not found after a walk that was cut off
+
+**Source:** The reading of `inproc/0161`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The guard walks through the open files of all programs to mark what each has in pipes
+and sockets. A walk ends after 200 ms. Who was not reached has no mark, and counts for
+nothing until the next one. When the host gets short in that time, nobody is ended, and
+the host stays short until the program goes by itself. That is late, not wrong.
+
+## Premise
+
+Seen on a slow machine in 1 of 8 runs of `rreader`: the writer had 1900 MiB in pipes, and
+the host stayed at 218 of 750 MiB for 40 s. That the walk was cut off is a guess.
+
+## Approach
+
+1. A line in `/proc/inproc_memory`: the mark of the kernel memory, its growth, the sum and
+   the best of the last choice, and how far the last walk came.
+2. After a walk that did not reach all, walk again in the next round.
+
+## Prove
+
+```sh
+for i in $(seq 20); do kernels/linux/boot/check-guard.sh IMAGE .work ZIG rreader; done   # the writer is ended each time
+```
+
+# T-262: A guest that is full of pipes ends its largest programs, not the one that fills them
+
+**Source:** The reading of `inproc/0161`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program fills pipes until the guest has used its `mem=`, and the host has room. The OOM
+killer of Linux goes by the size of the programs, and a pipe is in no size. An idle program
+of 900 MiB and one of 40 MiB were ended before the one with 1500 MiB in pipes.
+
+## Premise
+
+Shown on 2026-12-25 on `uml-inproc`, before and after `inproc/0161`: the test
+`rpipesfull` with 3150 MiB free on the host. By reading, each Linux does this.
+
+## Approach
+
+1. In `uml-inproc`: when the guest is full and the kernel memory has grown by most of
+   what is new, take the choice of `um_held_pick()`.
+2. For the other kernels: look what Linux master does. A limit for each user exists
+   (`fs.pipe-user-pages-soft`), but not for root.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG rpipesfull   # with FREE 3150: only "hog" is ended
 ```
 
 # T-270: UML: a file on a share loses data when its other hard link is looked up

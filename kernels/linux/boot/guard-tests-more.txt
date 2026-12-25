@@ -1,0 +1,214 @@
+# More tests of check-guard.sh; guard-tests.txt says what the words mean.
+#
+# A program fills pipes: only the kernel of the guest has this memory. It goes, and not the
+# larger idle one, nor the one that had as much in pipes before the host was short.
+= pipes 6000 3700 4096 hog 100
+take idle 900 0 0
+ready idle 60
+pipes keeper 400 2000
+ready keeper 60
+sleep 3
+pipes hog 3300 500
+wait hog 60
+sleep 4
+# The same in sockets.
+= socks 6000 3700 4096 hog 100
+take idle 900 0 0
+ready idle 60
+socks keeper 400 2000
+ready keeper 60
+sleep 3
+socks hog 3300 500
+wait hog 60
+sleep 4
+# Somebody outside takes the memory, and a program has much in pipes since long: nobody goes.
+= pipesout 6000 3700 4096 nobody 0
+take idle 300 0 0
+ready idle 60
+pipes keeper 900 2000
+ready keeper 60
+sleep 3
+host leave 300 500 12
+sleep 16
+# A fork bomb on a short host: the idle program stays, the bomb is ended for good and does
+# not come back in round after round, and the guest answers meanwhile.
+= bomb 6000 2400 4096 nobody|bomb 1 count=machine after=600 stopped=6000 none=ended.idle
+take idle 700 0 0
+ready idle 60
+sleep 2
+bomb 20
+wait bomb 100
+sleep 4
+host mark after
+sleep 1
+# A child writes to the memory that a fork left shared. A larger idle program beside it has
+# also forked long ago: the numbers of each process do not tell the two apart.
+= forkidle2 6000 3900 4096 big\+?(_big\+?)? 100
+keep idle 1400 0
+ready idle 60
+fork big 1200 300 0
+ready big 60
+sleep 3
+go
+sleep 25
+# A JIT maps its memory two times. It counts one time: a guest of 1 GiB is not full with 600 MiB of it.
+= twice 30000 28000 1024 nobody 20000 state=ok none=(no.memfd|no.two)
+twice jit 600 0
+wait jit 60
+sleep 3
+# One byte in each 2 MiB of a GiB, under a limit of 64 MiB: the program is not ended for memory
+# that it does not use. (With transparent_hugepage/enabled=always Linux ends it on each kernel.)
+= sparse 30000 28000 2048 nobody 20000 none=cannot.write
+sparse sparse 1024 64
+wait sparse 60
+sleep 1
+# 1500 children write to the memory that a fork left shared, all at once, and the guard cannot
+# ask all of them what they share in one look. The idle program stays, and the host is not dry.
+= herd 6000 3000 4096 nobody|herd 50 count=machine none=ended.idle
+keep idle 700 0
+ready idle 60
+herd herd 1500 2
+sleep 35
+# A program reads /proc/meminfo 50 times in a second while another one takes the memory: that
+# one is ended all the same, and not the larger idle one.
+= monitor 6000 3600 4096 taker 100 none=no./proc
+take idle 1200 0 0
+ready idle 60
+monitor watch 50 0
+sleep 3
+take taker 2400 300 0
+wait taker 60
+sleep 4
+# A shell starts programs on a host where others have left little: these go, and the shell, which
+# shares memory with them since the fork, stays.
+= rshell 6000 2400 4096 nobody|cc[0-9] 1 state=ok,(short,grown|grown,short) none=ended.bash
+take idle 700 0 0
+ready idle 60
+shell bash 9 32 0
+ready bash 60
+sleep 4
+host leave 330 800 60
+sleep 4
+go
+sleep 14
+# Three families of forks write to what they share, a third each, beside a larger program that
+# has never forked.
+= rpools 8000 4300 6144 (pool.\+?_?)+ 1
+take idle 1300 0 0
+ready idle 60
+fork poola 500 150 0
+fork poolb 500 150 0
+fork poolc 500 150 0
+ready poolc 60
+sleep 4
+go
+sleep 30
+# The workers of a server have taken much long ago, and now the child of another one writes. To
+# ask one program what it shares takes 15 ms: not all fit into a short look.
+= rstale 8000 4600 6144 big\+?(_big\+?)? 1 um.slow_shares_ms=15
+server srv 6 250 0
+fork big 1100 300 0
+ready srv 90
+go
+sleep 30
+# The same beside a program that has never forked and is the largest.
+= rstaleidle 9500 6100 7644 big\+?(_big\+?)? 1 um.slow_shares_ms=15 none=ended.idle
+take idle 1500 0 0
+ready idle 60
+server srv 6 250 0
+fork big 1100 300 0
+ready srv 90
+go
+sleep 30
+# The same with less room: the host is short some seconds after all have their memory. What the
+# idle one took before that is nobody's growth.
+= rmix 8000 5450 7680 big\+?(_big\+?)? 1 um.slow_shares_ms=15 none=ended.idle
+take idle 1500 0 0
+ready idle 90
+server srv 6 250 0
+fork big 1100 300 0
+ready srv 90
+go
+sleep 40
+# To ask what the server and its workers share takes a second, so there is one look in ten. A
+# program takes its memory between two of them, and five seconds later somebody outside takes
+# the rest: nobody here has grown since.
+= rold 8000 5450 7680 nobody 1 um.slow_shares_ms=120
+server srv 6 100 0
+ready srv 90
+take idle 1200 0 0
+ready idle 60
+sleep 5
+host leave 600 4000 10
+sleep 14
+# Programs come and go beside two that share 2500 MiB, and then one takes the host: it is
+# stopped in time, for the mark does not go up with each one that came.
+= rratchet 8000 5200 7680 taker 450 um.slow_shares_ms=500
+fork base 2500 1 0
+ready base 90
+go
+sleep 14
+take joba 700 0 0
+ready joba 60
+sleep 1.1
+kill joba
+sleep 0.2
+take jobb 700 0 0
+ready jobb 60
+sleep 1.1
+kill jobb
+sleep 0.2
+take jobc 700 0 0
+ready jobc 60
+sleep 1.1
+kill jobc
+sleep 0.2
+take jobd 700 0 0
+ready jobd 60
+sleep 1.1
+kill jobd
+sleep 0.2
+take jobe 700 0 0
+ready jobe 60
+sleep 1.1
+kill jobe
+sleep 0.2
+take taker 2580 500 0
+wait taker 60
+sleep 6
+# The guest is full of pipes, and the host is short too.
+= rpipesfull 6000 2700 2560 hog 1
+take idle 900 0 0
+ready idle 60
+take small 40 0 0
+ready small 60
+sleep 3
+pipes hog 2400 500
+wait hog 60
+sleep 14
+# A program fills pipes that a slow daemon reads: the daemon is not to blame.
+= rreader 6000 2600 4096 nobody|daemon 1 state=ok,(short,grown|grown,short) none=ended.daemon
+take idle 300 0 0
+ready idle 60
+sleep 3
+reader daemon 1900 400
+sleep 14
+# The bomb and the pipes at the limit of a cgroup. With a real one (GUARD_REAL=cgroup) the host
+# would end the guest. With half of the memory of "bomb" the guard waits longer for the host to
+# free thousands of ended processes: 8 to 11 s in all, and 44 to 98 s before inproc/0160.
+= v2bomb 3000 2900 4096 nobody|bomb 1 view=v2 count=machine after=300 stopped=25000 none=ended.idle
+take idle 500 0 0
+ready idle 60
+sleep 2
+bomb 20
+wait bomb 100
+sleep 4
+host mark after
+sleep 1
+= v2pipes 3000 2900 4096 hog 60 view=v2
+take idle 600 0 0
+ready idle 60
+sleep 3
+pipes hog 3000 500
+wait hog 60
+sleep 4

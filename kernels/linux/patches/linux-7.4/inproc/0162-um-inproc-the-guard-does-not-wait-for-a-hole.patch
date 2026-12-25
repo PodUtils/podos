@@ -1,0 +1,284 @@
+Subject: [PATCH] um: inproc: the memory guard does not wait for a hole that the host holds up
+
+The guard gives free pieces back by itself, and slept until their holes were
+made. With a host that holds one up it did not look at the host, and nobody was
+stopped or ended meanwhile.
+
+Now the kernel thread um-holes does this for it. The guard waits until the time
+of its round is over, looks at the host each 10 ms meanwhile, and goes on
+without. While a hole is held up it gives no page cache back: what is free cannot
+get to the host, so the cache would go for nothing. A job of holes ends between
+two of them when its time is over or somebody waits for the free lists, and not
+only between two jobs.
+
+/proc/inproc_memory says how long the longest hole took, and how often the guard
+went on without.
+
+What can go wrong:
+- Each pass over the free lists is two switches between threads longer, some
+  20 us.
+- A job that ends early reports none of its pages as given back. Those that are
+  holes already are offered again: one more call for each, and no data is lost,
+  for nobody has the pages.
+
+Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG busy cachefirst aged fast
+---
+ arch/um/include/shared/os.h  |  3 +++
+ arch/um/inproc/memory.c      | 67 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++----
+ arch/um/kernel/free_report.c | 19 +++++++++++++++---
+ arch/um/os-Linux/file.c      |  9 +++++++++
+ mm/page_reporting.c          | 12 ++++++------
+ 5 files changed, 97 insertions(+), 13 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 267f9e4b24b66d78728b43eeb338a202903556d5..d209681af3b7b9fc2b306c9a4709dcb7c434ee8c 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -194,6 +194,9 @@ struct os_holes {
+ 	int fd, nr;
+ 	int done;		/* so many are made */
+ 	int err;		/* what the host said to the one after them */
++	int stop;		/* set meanwhile: no more of them */
++	long long until;	/* os_nsecs(), and none after that; 0: no end */
++	long long longest;	/* ns: the longest one so far */
+ 	struct { unsigned long long at; int len; } hole[32];
+ };
+ void os_falloc_punch_all(void *holes);
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index b27651067c8ae65f0fff8e49e70c694b27d03b71..822a86609274951c88b34193d17dc06d6d832c9d 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -10,6 +10,7 @@
+  *    looks), memory.current of a cgroup, free (no more is free than the host has);
+  *  - when the host runs low, the guest gives back its page cache, and ends the largest program before the host does it.
+  */
++#include <linux/completion.h>
+ #include <linux/freezer.h>
+ #include <linux/hash.h>
+ #include <linux/init.h>
+@@ -231,6 +232,7 @@ extern unsigned long page_reporting_out, page_reporting_back;
+ extern unsigned long um_hole_ns, um_hole_when;		/* kernel/free_report.c */
+ extern u64 um_holes_until;
+ extern unsigned long um_nr_holes;
++u64 um_hole_longest(void);
+ extern bool um_reporting;
+ 
+ /* Free pages in the lists of the guest CPUs: up to an eighth of all memory, and no other CPU gets them (pcp->high_max of Linux) */
+@@ -1797,6 +1799,60 @@ static void um_say_disk_full(void)
+ static int um_small = 2;	/* 16 KiB. With 64 KiB a cache broken up page by page gave so little that 2 GiB more of it had to go (cachefull.sh hard) */
+ module_param_named(small_piece, um_small, int, 0644);	/* um.small_piece=ORDER */
+ 
++/*
++ * A host thread makes the holes (free_report.c), and who gives them to it sleeps until they are made. The host can hold one up for seconds, and
++ * the guard has to look at the host meanwhile. So a thread of the guest does this for the guard.
++ */
++static struct { int order, top; u64 end; bool done; } um_holes_job;
++static DECLARE_COMPLETION(um_holes_go);
++static DECLARE_COMPLETION(um_holes_done);
++static struct task_struct *um_holes_task;
++static bool um_holes_out;		/* the guard's: the last ones are not made yet */
++static unsigned long um_nr_holes_held;
++#define UM_HOLES_LATE	(20 * NSEC_PER_MSEC)
++
++static int um_holes_thread(void *unused)
++{
++	sched_set_fifo_low(current);
++	for (;;) {
++		wait_for_completion_state(&um_holes_go, TASK_IDLE);	/* no load, and no hung task */
++		WRITE_ONCE(um_holes_until, um_holes_job.end);
++		um_holes_job.done = page_reporting_now(um_holes_job.order, um_holes_job.top);
++		WRITE_ONCE(um_holes_until, 0);
++		complete(&um_holes_done);
++	}
++	return 0;
++}
++
++/* False: somebody else is at it, or the host holds one up */
++static bool um_make_holes(int order, int top, u64 end)
++{
++	bool done;
++
++	if (!um_holes_task) {
++		WRITE_ONCE(um_holes_until, end);
++		done = page_reporting_now(order, top);
++		WRITE_ONCE(um_holes_until, 0);
++		return done;
++	}
++	if (um_holes_out && !try_wait_for_completion(&um_holes_done))
++		return false;
++	um_holes_job.order = order;
++	um_holes_job.top = top;
++	um_holes_job.end = end;
++	um_holes_out = true;
++	complete(&um_holes_go);
++	while (!wait_for_completion_timeout(&um_holes_done, UM_ROUND)) {
++		um_watch();
++		if (ktime_get_ns() > end + UM_HOLES_LATE) {
++			um_nr_holes_held++;
++			return false;
++		}
++	}
++	um_holes_out = false;
++	return um_holes_job.done;
++}
++
+ /*
+  * Give back the free pieces of this size and above, until "end". Not where a hole costs the host more than it is worth: below
+  * 100 MiB a second it is better to end a program. With 2000 processes that is the case below 64 KiB.
+@@ -1833,14 +1889,12 @@ static bool um_give_back(int order, int top, u64 end)
+ 		return true;
+ 	}
+ 	WRITE_ONCE(um_memory_beat, jiffies);
+-	WRITE_ONCE(um_holes_until, end);
+ 	um_host_look();
+ 	um_shm_check();
+ 	um_tell_again();
+ 	um_step("free pieces");
+-	done = page_reporting_now(order, top);
++	done = um_make_holes(order, top, end);
+ 	um_step("after free pieces");
+-	WRITE_ONCE(um_holes_until, 0);
+ 	WRITE_ONCE(um_memory_beat, jiffies);
+ 	return done;
+ }
+@@ -1921,7 +1975,8 @@ static unsigned long um_memory_reclaim(unsigned long want, bool swap, int keep,
+ 		if (busy) {
+ 			held = um_held();
+ 			n = images + had - min(had, held);
+-			if (keep == UM_KEEP_ALL || n >= want || time_after(jiffies, end))
++			/* while the host holds a hole up nothing goes to it, and the cache would go for nothing */
++			if (keep == UM_KEEP_ALL || n >= want || time_after(jiffies, end) || um_holes_out)
+ 				return n;
+ 		}
+ 		used = totalram_pages() - min(totalram_pages(), um_free_pages());
+@@ -2569,6 +2624,7 @@ static int um_memory_show(struct seq_file *m, void *unused)
+ 		   um_host_soft() >> (20 - PAGE_SHIFT), um_nr_soft, um_soft_given >> (20 - PAGE_SHIFT), um_nr_circles, um_nr_trims);
+ 	seq_printf(m, "reclaim calls over the round's time: %lu, the longest %lu ms\n", um_nr_cache_late, um_cache_most);
+ 	seq_printf(m, "the host fell while the guard was busy: %lu times\n", um_nr_alarms);
++	seq_printf(m, "the longest hole: %llu us; the host held one up for longer than the guard waits: %lu times\n", um_hole_longest() / 1000, um_nr_holes_held);
+ 	seq_printf(m, "a tmpfs was full for want of memory on the host: %lu times\n", um_nr_shm);
+ 	seq_printf(m, "out of memory while memory was free in the lists of the CPUs or on its way to the host: %lu times\n", um_nr_oom_waits);
+ 	seq_printf(m, "soft: waits %ld s more for circles, the pause %lu s; %lu rounds with the host dry in less than %d s\n",
+@@ -2597,6 +2653,9 @@ static int __init um_memory_init(void)
+ 	if (umid_file_name("memory", um_say_path, sizeof(um_say_path)))
+ 		*um_say_path = 0;
+ 	proc_create_single("inproc_memory", 0444, NULL, um_memory_show);
++	um_holes_task = kthread_run(um_holes_thread, NULL, "um-holes");
++	if (IS_ERR(um_holes_task))
++		um_holes_task = NULL;
+ 	return PTR_ERR_OR_ZERO(kthread_run(um_memory_thread, NULL, "um-memory"));
+ }
+ late_initcall(um_memory_init);
+diff --git a/arch/um/kernel/free_report.c b/arch/um/kernel/free_report.c
+index a906c6d00b4223fd9395b21b138146620ab39199..6a501641b680d4a00fcac3366bab1c160162e037 100644
+--- a/arch/um/kernel/free_report.c
++++ b/arch/um/kernel/free_report.c
+@@ -78,6 +78,18 @@ unsigned long um_nr_holes;
+  */
+ static struct os_holes uml_holes;	/* one report runs at a time */
+ 
++/* No more holes in this report: somebody waits for the free lists */
++void um_holes_stop(void)
++{
++	WRITE_ONCE(uml_holes.stop, 1);
++}
++
++/* ns: the longest hole so far */
++u64 um_hole_longest(void)
++{
++	return READ_ONCE(uml_holes.longest);
++}
++
+ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 			   struct scatterlist *sgl, unsigned int nents)
+ {
+@@ -90,7 +102,8 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 	int fd;
+ 
+ 	BUILD_BUG_ON(ARRAY_SIZE(h->hole) < PAGE_REPORTING_CAPACITY);
+-	h->nr = h->done = h->err = 0;
++	h->nr = h->done = h->err = h->stop = 0;
++	h->until = until ? os_nsecs() + max_t(s64, until - start, 1) : 0;
+ 	for_each_sg(sgl, sg, nents, i) {
+ 		phys = page_to_phys(sg_page(sg));
+ 		/*
+@@ -107,10 +120,10 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 		h->hole[h->nr].at = offset;
+ 		h->hole[h->nr++].len = sg->length;
+ 	}
+-	if (until && ktime_get_ns() > until)
+-		return -EAGAIN;		/* these are not reported */
+ 	if (h->nr)
+ 		um_host_run(os_falloc_punch_all, h, 0);
++	if (h->err == -EAGAIN)
++		return h->err;		/* all of them are offered again, those that are made too */
+ 	if (h->err) {
+ 		pr_warn("UML: free page reporting: off: the host refused to punch a hole in the memory file (%d)\n",
+ 			h->err);
+diff --git a/arch/um/os-Linux/file.c b/arch/um/os-Linux/file.c
+index 26d831b9d00a7eabb430d12756ed0c8e72f7d307..10553c21a4ea88e88affc92f8d3874e797d51b40 100644
+--- a/arch/um/os-Linux/file.c
++++ b/arch/um/os-Linux/file.c
+@@ -630,9 +630,14 @@ int os_falloc_punch(int fd, unsigned long long offset, int len)
+ void os_falloc_punch_all(void *holes)
+ {
+ 	struct os_holes *h = holes;
++	long long start = os_nsecs(), now;
+ 	int err;
+ 
+ 	for (; h->done < h->nr; h->done++) {
++		if (__atomic_load_n(&h->stop, __ATOMIC_RELAXED) || (h->until && start > h->until)) {
++			h->err = -EAGAIN;
++			return;
++		}
+ 		do {
+ 			err = os_falloc_punch(h->fd, h->hole[h->done].at, h->hole[h->done].len);
+ 		} while (err == -EINTR);
+@@ -640,6 +645,10 @@ void os_falloc_punch_all(void *holes)
+ 			h->err = err;
+ 			return;
+ 		}
++		now = os_nsecs();
++		if (now - start > h->longest)
++			h->longest = now - start;
++		start = now;
+ 	}
+ }
+ 
+diff --git a/mm/page_reporting.c b/mm/page_reporting.c
+index 8e282c1d0ee8ba461be3e22cee28d9ce3cd24414..03d19c4ff2e902159a10a4d3ed77307e8ec1979a 100644
+--- a/mm/page_reporting.c
++++ b/mm/page_reporting.c
+@@ -354,15 +354,14 @@ static DEFINE_MUTEX(page_reporting_run);
+ 
+ /*
+  * Report the free pieces of these orders now, in this task. The worker does the large ones only, and may wait for a CPU with the
+- * lock held: it is asked to end (um_holes_until). False: it did not, and nothing was done. A pass takes a sixteenth of each list,
++ * lock held: it is asked to end (um_holes_stop()). False: it did not, and nothing was done. A pass takes a sixteenth of each list,
+  * so there are some of them. report() says when it is enough.
+  */
+ static unsigned int page_reporting_top = NR_PAGE_ORDERS;	/* only under the lock */
+-extern u64 um_holes_until;
++void um_holes_stop(void);
+ 
+ bool page_reporting_now(unsigned int order, unsigned int top)
+ {
+-	u64 until = um_holes_until;
+ 	static struct scatterlist sgl[PAGE_REPORTING_CAPACITY];
+ 	struct page_reporting_dev_info *prdev;
+ 	unsigned int old, i;
+@@ -370,10 +369,11 @@ bool page_reporting_now(unsigned int order, unsigned int top)
+ 	int err;
+ 
+ 	if (!mutex_trylock(&page_reporting_run)) {
+-		WRITE_ONCE(um_holes_until, 1);
+-		for (i = 0; i < HZ / 10 && !mutex_trylock(&page_reporting_run); i++)
++		/* again and again: a stop that comes between two reports is forgotten */
++		for (i = 0; i < HZ / 10 && !mutex_trylock(&page_reporting_run); i++) {
++			um_holes_stop();
+ 			schedule_timeout_uninterruptible(1);
+-		WRITE_ONCE(um_holes_until, until);
++		}
+ 		if (i == HZ / 10)
+ 			return false;
+ 	}

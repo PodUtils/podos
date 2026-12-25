@@ -12,6 +12,8 @@
 //                copy in memory; then the same with write() only and an empty cache
 //   mode=held    write to /h/held, or to the console with what=console, while the
 //                host holds that file. The clock of each guest CPU goes on
+//   mode=holes   256 MiB are used and free again, and go back to the host, which
+//                holds up one of the calls. The clocks go on
 //
 // Lines "hostjob: ..." say what was found. The last line is PODOS-BOOT-OK or
 // PODOS-BOOT-FAIL.
@@ -225,10 +227,22 @@ static int against_a_copy(int steps, int mapped)
 	return close(fd);
 }
 
-static int held(const char *name)
+// Memory that was used and is free: the kernel gives it back to the host
+static void use_and_free(void)
+{
+	size_t n = 256 << 20;
+	char *m = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+	if (m == MAP_FAILED)
+		return;
+	memset(m, 1, n);
+	munmap(m, n);
+}
+
+static int held(const char *name)	// NULL: the holes
 {
 	long *longest = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0), gap = 0;
-	int cpus = sysconf(_SC_NPROCESSORS_ONLN), fd = open(name, O_WRONLY | O_CREAT, 0644), i;
+	int cpus = sysconf(_SC_NPROCESSORS_ONLN), fd = name ? open(name, O_WRONLY | O_CREAT, 0644) : -1, i;
 	long end = now_ms() + 14000, slowest = 0, writes = 0;
 	pid_t p[65];
 
@@ -254,7 +268,11 @@ static int held(const char *name)
 		}
 	}
 	printf("hostjob: begins\n");
-	while (now_ms() < end) {
+	if (!name) {
+		use_and_free();
+		sleep(12);
+	}
+	while (name && now_ms() < end) {
 		long t = now_ms();
 
 		if (write(fd, "a line for the host to hold up\n", 31) != 31)
@@ -300,6 +318,8 @@ int main(void)
 		bad = burst();
 	} else if (!strcmp(mode, "printk")) {
 		bad = printk_beside_flood();
+	} else if (!strcmp(mode, "holes")) {
+		bad = held(NULL);
 	} else if (mount("none", "/h", "hostfs", 0, "")) {
 		printf("hostjob: no hostfs: %s\n", strerror(errno));
 	} else if (!strcmp(mode, "files")) {

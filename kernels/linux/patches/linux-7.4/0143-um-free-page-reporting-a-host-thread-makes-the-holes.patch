@@ -1,0 +1,134 @@
+Subject: [PATCH] um: free page reporting: a host thread makes the holes, not a guest CPU
+
+Free page reporting gives free memory back to the host with
+fallocate(FALLOC_FL_PUNCH_HOLE) on the memory file, one call for each piece. The
+guest CPU that ran its work made these calls. The host can hold one up: at the
+memory limit of a cgroup, when the file is on a disk, or while it splits a large
+page. That CPU took no interrupt meanwhile, and the others soon waited for it.
+
+Now a host thread makes up to 32 holes in one job (um_host_run(), patch 0140),
+and the work sleeps until they are made.
+
+What can go wrong:
+- The pages are off the free lists while their holes are made, as before. With a
+  host that holds a call up they stay off for longer: up to 64 MiB for pieces of
+  2 MiB. The job cannot be taken back, for the host may still make the hole.
+- Four threads serve these jobs, and hostfs uses them too. When the host holds up
+  four writes at the same time, free memory goes back later. Nobody waits for it.
+- When the guest ends or in a panic, um_host_run() makes the calls directly.
+- An error of the host ends the reporting, as before. The holes before it are made.
+
+Reproducer: kernels/linux/boot/hostjob.sh NAME IMAGE WORKDIR ZIG, boot "holes": the
+host holds one hole up for 4 s, and the clock of each guest CPU goes on. The longest
+stop of a clock: uml-smp 4005 ms without this patch and 46 ms with it, uml-inproc
+4001 ms and 50 ms, uml 4019 ms without it.
+---
+ arch/um/include/shared/os.h  |  8 ++++++++
+ arch/um/kernel/free_report.c | 32 +++++++++++++++++++++-----------
+ arch/um/os-Linux/file.c      | 16 ++++++++++++++++
+ 3 files changed, 45 insertions(+), 11 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 100739a6fd20dccf5cfc0b31e54be17f13764de7..267f9e4b24b66d78728b43eeb338a202903556d5 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -189,6 +189,14 @@ extern unsigned os_major(unsigned long long dev);
+ extern unsigned os_minor(unsigned long long dev);
+ extern unsigned long long os_makedev(unsigned major, unsigned minor);
+ extern int os_falloc_punch(int fd, unsigned long long offset, int count);
++/* Holes that one host thread makes, one after the other: for um_host_run() */
++struct os_holes {
++	int fd, nr;
++	int done;		/* so many are made */
++	int err;		/* what the host said to the one after them */
++	struct { unsigned long long at; int len; } hole[32];
++};
++void os_falloc_punch_all(void *holes);
+ extern int os_falloc_zeroes(int fd, unsigned long long offset, int count);
+ extern int os_eventfd(unsigned int initval, int flags);
+ extern int os_sendmsg_fds(int fd, const void *buf, unsigned int len,
+diff --git a/arch/um/kernel/free_report.c b/arch/um/kernel/free_report.c
+index 602a94fdecc7962bb09c382503595b1aa4ef91d1..81906cf325a0e8689d0909b8dc6fd6b9ab63ccdc 100644
+--- a/arch/um/kernel/free_report.c
++++ b/arch/um/kernel/free_report.c
+@@ -60,15 +60,24 @@ static void uml_free_report_off(struct work_struct *work)
+ }
+ static DECLARE_WORK(uml_free_report_off_work, uml_free_report_off);
+ 
++/*
++ * Each hole is a call of the host that can sleep there: at the limit of a cgroup, or when the memory file is on a disk. A guest CPU that waits
++ * in it takes no interrupt, and soon all others wait for it. So a host thread makes them, a batch at a time, and this task sleeps.
++ */
++static struct os_holes uml_holes;	/* one report runs at a time */
++
+ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 			   struct scatterlist *sgl, unsigned int nents)
+ {
++	struct os_holes *h = &uml_holes;
+ 	struct scatterlist *sg;
+ 	unsigned long long offset;
+ 	unsigned long phys;
+ 	unsigned int i;
+-	int fd, err;
++	int fd;
+ 
++	BUILD_BUG_ON(ARRAY_SIZE(h->hole) < PAGE_REPORTING_CAPACITY);
++	h->nr = h->done = h->err = 0;
+ 	for_each_sg(sgl, sg, nents, i) {
+ 		phys = page_to_phys(sg_page(sg));
+ 		/*
+@@ -81,16 +90,17 @@ static int uml_free_report(struct page_reporting_dev_info *prdev,
+ 		if (WARN_ON_ONCE(phys < PFN_PHYS(min_low_pfn) || fd < 0 ||
+ 				 phys + sg->length > physmem_size))
+ 			continue;
+-		do {
+-			err = os_falloc_punch(fd, offset, sg->length);
+-		} while (err == -EINTR);
+-		if (err < 0) {
+-			pr_warn("UML: free page reporting: off: the host refused to punch a hole in the memory file (%d)\n",
+-				err);
+-			schedule_work(&uml_free_report_off_work);
+-			return err;
+-		}
+-		cond_resched();
++		h->fd = fd;
++		h->hole[h->nr].at = offset;
++		h->hole[h->nr++].len = sg->length;
++	}
++	if (h->nr)
++		um_host_run(os_falloc_punch_all, h, 0);
++	if (h->err) {
++		pr_warn("UML: free page reporting: off: the host refused to punch a hole in the memory file (%d)\n",
++			h->err);
++		schedule_work(&uml_free_report_off_work);
++		return h->err;
+ 	}
+ 	return 0;
+ }
+diff --git a/arch/um/os-Linux/file.c b/arch/um/os-Linux/file.c
+index f7934006fff15e215abfcd9b7bc505cf5ca9013a..26d831b9d00a7eabb430d12756ed0c8e72f7d307 100644
+--- a/arch/um/os-Linux/file.c
++++ b/arch/um/os-Linux/file.c
+@@ -627,6 +627,22 @@ int os_falloc_punch(int fd, unsigned long long offset, int len)
+ 	return n;
+ }
+ 
++void os_falloc_punch_all(void *holes)
++{
++	struct os_holes *h = holes;
++	int err;
++
++	for (; h->done < h->nr; h->done++) {
++		do {
++			err = os_falloc_punch(h->fd, h->hole[h->done].at, h->hole[h->done].len);
++		} while (err == -EINTR);
++		if (err < 0) {
++			h->err = err;
++			return;
++		}
++	}
++}
++
+ int os_falloc_zeroes(int fd, unsigned long long offset, int len)
+ {
+ 	int n = fallocate(fd, FALLOC_FL_ZERO_RANGE|FALLOC_FL_KEEP_SIZE, offset, len);

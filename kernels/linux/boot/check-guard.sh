@@ -6,7 +6,7 @@
 #
 #   kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG [TEST...]
 #
-# Each test of guard-tests.txt is one boot. It says what the host has, what the
+# Each test of guard-tests*.txt is one boot. It says what the host has, what the
 # programs of the guest do, who has to be ended, and what the host has to keep.
 # "Dry": the host had nothing left, and a real one ends a program of its own
 # choice then. That is always a fault. The console and the numbers of each test
@@ -17,6 +17,7 @@
 # TOTAL MiB and the real OOM killer of the host, in a container of GUARD_DOCKER (an
 # image with python3) or in a cgroup of their own (needs sudo and cgroup v2). A
 # process that the host ends counts as "dry".
+# Run one test at a time: some take what the guest has from the cgroup of this machine.
 # Exit codes: 0 pass, 1 fail, 64 usage, 77 the host has no user namespaces.
 set -euo pipefail
 [ $# -ge 3 ] || { echo "usage: $0 IMAGE WORKDIR ZIG [TEST...]" >&2; exit 64; }
@@ -25,10 +26,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$2/guard" && dir="$(realpath "$2/guard")"
 shift 3
 [ -n "${GUARD_REAL:-}" ] || unshare -Urmpf --mount-proc true 2>/dev/null || { echo "check-guard: skipped: no user namespaces"; exit 77; }
-tests="$here/guard-tests.txt"
+tests="$dir/tests"
+cat "$here"/guard-tests*.txt >"$tests"
 [ $# -gt 0 ] || mapfile -t names < <(sed -n 's/^= \([a-z0-9-]*\) .*/\1/p' "$tests")
 [ $# -eq 0 ] || names=("$@")
-"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Wextra -o "$dir/init" "$here/guard.c" "$here/guard-fill.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Wextra -o "$dir/init" "$here/guard.c" "$here/guard-fill.c" "$here/guard-forks.c"
 [ -f "$dir/disk.img" ] || truncate -s 8G "$dir/disk.img"
 cp "$image" "$dir/linux" && chmod 755 "$dir/linux"
 
@@ -62,9 +64,9 @@ for t in "${names[@]}"; do
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"
 	log="$dir/$t.log" rc=0
-	given="" none="" most="" after="" dryms="" cpu="" state="" swap=0
+	given="" none="" most="" after="" dryms="" stopped="" cpu="" state="" swap=0
 	keys=("initrd=$dir/$t/init.cpio") args=()
-	for w in $words; do case "$w" in view=* | stale=* | pressure=* | guests=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; dryms=*) dryms="${w#dryms=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
+	for w in $words; do case "$w" in view=* | count=* | stale=* | pressure=* | guests=*) keys+=("$w") ;; swap=*) keys+=("$w") swap="${w#swap=}" ;; given=*) given="${w#given=}" ;; none=*) none="${w#none=}" ;; most=*) most="${w#most=}" ;; after=*) after="${w#after=}" ;; dryms=*) dryms="${w#dryms=}" ;; stopped=*) stopped="${w#stopped=}" ;; cpu=*) cpu="${w#cpu=}" ;; state=*) state="${w#state=}" ;; ext4) args+=("ubd1=$dir/$t/ext4.img") ;; *) args+=("$w") ;; esac; done
 	if [[ " $words " == *" ext4 "* ]] && ! ext4 "$dir/$t/ext4.img"; then
 		echo "guard skipped $t: no mkfs.ext4 on this host, and no GUARD_EXT4"
 		continue
@@ -81,6 +83,7 @@ for t in "${names[@]}"; do
 	least="$(sed -n 's/^host: least=\(-\{0,1\}[0-9]*\) .*/\1/p' <<<"$line")" dry="$(sed -n 's/.* dry=\([0-9]*\) .*/\1/p' <<<"$line")"
 	why=""
 	grep -aq 'guard: end$' "$log" || why="$why the guest did not come to its end (exit $rc);"
+	grep -aq 'guard: stuck: ' "$log" && why="$why a thread of the kernel sleeps in state D: $(sed -n 's/.*guard: stuck: \([^)]*)\).*/\1/p' "$log" | paste -sd' ');"
 	grep -aq 'guard: not prepared' "$log" && why="$why not prepared: this machine was too slow, the test says nothing;"
 	if [ -n "$after" ]; then
 		now="$(sed -n 's/.* least-after=\(-\{0,1\}[0-9]*\) .*/\1/p' <<<"$line")"
@@ -88,10 +91,16 @@ for t in "${names[@]}"; do
 	else
 		[ "${dry:-1}" = 0 ] || why="$why the host was dry;"
 	fi
+	[ -z "${GUARD_REAL:-}" ] || [ -z "$after" ] || [ "${dry:-1}" = 0 ] || why="$why the host has ended ${dry:-?} processes;"
 	[ "${least:--1}" -ge "$keep" ] || why="$why the host kept ${least:-nothing}, not $keep MiB;"
 	grep -Eqx -- "${ends//_/ }" <<<"${ended:-nobody}" || why="$why ended: ${ended:-nobody}, right is ${ends//_/ };"
 	was="$(sed -n 's/.* dry-ms=\([0-9]*\) .*/\1/p' <<<"$line")"
 	[ -z "$dryms" ] || [ "${was:-99999}" -le "$dryms" ] || why="$why the host was dry for ${was:-?} ms, at most $dryms are right;"
+	if [ -n "$stopped" ]; then
+		was="$(sed -n 's/.*guard: | stopped for \([0-9]*\) ms.*/\1/p' "$log" | tail -n 1)"
+		line="$line stopped=${was:-?}ms"
+		[ "${was:-99999}" -le "$stopped" ] || why="$why the programs were stopped for ${was:-?} ms, at most $stopped are right;"
+	fi
 	if [ -n "$none" ] && grep -aE -m 1 "$none" "$log" >"$dir/$t/none"; then why="$why$(sed 's/.*guard://' "$dir/$t/none");"; fi
 	if [ -n "$given" ]; then
 		back="$(sed -n 's/.*guard: given \([0-9]*\) MiB.*/\1/p' "$log" | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')"
@@ -104,7 +113,7 @@ for t in "${names[@]}"; do
 		[ "${round:-99999}" -le "$most" ] && [ "${call:-99999}" -le "$most" ] || why="$why a round took ${round:-?} ms, a call ${call:-?} ms, at most $most are right;"
 	fi
 	said="$(sed -n 's/.* states=\([^ ]*\).*/\1/p' <<<"$line")"
-	[ -z "$state" ] || [ "$said" = "$state" ] || why="$why the states were ${said:-none}, right is $state;"
+	[ -z "$state" ] || grep -Eqx -- "$state" <<<"$said" || why="$why the states were ${said:-none}, right is $state;"
 	# "guard: ended" has the programs of the script only, not the children that they made
 	killed="$(grep -ac 'Killed process' "$log")" || true
 	[ "$ends" != nobody ] || [ "$killed" = 0 ] || why="$why the guest ended $killed programs;"

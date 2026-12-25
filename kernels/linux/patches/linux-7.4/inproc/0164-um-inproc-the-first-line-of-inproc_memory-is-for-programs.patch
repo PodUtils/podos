@@ -1,0 +1,50 @@
+Subject: [PATCH] um: inproc: the first line of /proc/inproc_memory is for programs
+
+The file for the host, UML_DIR/UMID/memory, has one line with fixed keys. In the
+guest a program had to search the sentences of /proc/inproc_memory for the same
+numbers, and a change of the text broke it. Now that line is the first one there
+too.
+---
+ arch/um/inproc/memory.c | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index 327e65c4f289bdc6511eea6795c10104174c34f7..8561ea065e6ba0d81a979c9b8a0310d789888ce8 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -1726,6 +1726,13 @@ static void um_note_ended(void)
+ 	rcu_read_unlock();
+ }
+ 
++/* The line for programs: in the file for the host, and the first one of /proc/inproc_memory. The keys and their order stay */
++static int um_state_line(char *line, int size, const char *state)
++{
++	return scnprintf(line, size, "state=%s host_mib=%lu reserve_mib=%lu guest_mib=%lu ended=%lu last=%s", state, READ_ONCE(um_host_avail) >> (20 - PAGE_SHIFT),
++			 um_host_low() >> (20 - PAGE_SHIFT), (um_guest_used() + READ_ONCE(um_private_sum)) >> (20 - PAGE_SHIFT), um_nr_ooms, um_last_ended);
++}
++
+ static void um_tell_host(const char *state)
+ {
+ 	static unsigned long next, avail, ended;
+@@ -1740,8 +1747,7 @@ static void um_tell_host(const char *state)
+ 	ended = um_nr_ooms;
+ 	avail = um_host_avail;
+ 	next = jiffies + HZ;
+-	n = scnprintf(line, sizeof(um_say_line), "state=%s host_mib=%lu reserve_mib=%lu guest_mib=%lu ended=%lu last=%s", state, avail >> (20 - PAGE_SHIFT),
+-		      um_host_low() >> (20 - PAGE_SHIFT), (um_guest_used() + um_private_sum) >> (20 - PAGE_SHIFT), ended, um_last_ended);
++	n = um_state_line(line, sizeof(um_say_line), state);
+ 	memset(line + n, ' ', 127 - n);
+ 	line[127] = '\n';
+ 	um_eye_ask(UM_EYE_SAY, um_say, NULL);
+@@ -2819,7 +2825,11 @@ static int um_memory_thread(void *unused)
+ 
+ static int um_memory_show(struct seq_file *m, void *unused)
+ {
++	char line[129];
++
+ 	um_reader_look();
++	um_state_line(line, sizeof(line), READ_ONCE(um_state));
++	seq_printf(m, "%s\n", line);
+ 	seq_printf(m, "private memory of programs: %lu MiB, looked up in %llu us; largest total %lu of %lu MiB\n",
+ 		   um_private_pages() >> (20 - PAGE_SHIFT), um_private_cost / 1000, um_max_total >> (20 - PAGE_SHIFT),
+ 		   totalram_pages() >> (20 - PAGE_SHIFT));

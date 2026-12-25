@@ -334,8 +334,9 @@ look() {
 		echo "failed=$(timeout 60 systemctl list-units --failed --plain --no-legend 2>/dev/null | awk '{ printf "%s%s", s, $1; s = " " }')"
 		# errors=remount-ro of /etc/fstab: the machine runs, and stores nothing.
 		case ,$(findmnt -nro OPTIONS /), in *,ro,*) echo root=ro ;; *) echo root=rw ;; esac
-		[ ! -r /proc/inproc_memory ] || sed -nE 's/.* it is short below ([0-9]+) MiB.*/low \1/p; s/.*; the host has ([0-9]+) of [0-9]+ MiB$/free \1/p' /proc/inproc_memory |
-			awk '{ v[$1] = $2 } END { if ("free" in v && "low" in v) printf "host_free_mb=%d\nhost_short=%d\n", v["free"], v["free"] < v["low"] }'
+		# Its first line is that of UML_DIR/UMID/memory: state=ok host_mib=N reserve_mib=N ...
+		[ ! -r /proc/inproc_memory ] || sed -nE '1s/^state=[a-z]+ host_mib=([0-9]+) reserve_mib=([0-9]+) .*/\1 \2/p' /proc/inproc_memory |
+			awk '{ printf "host_free_mb=%d\nhost_short=%d\n", $1, $1 < $2 }'
 	} | move "$run/look"
 }
 
