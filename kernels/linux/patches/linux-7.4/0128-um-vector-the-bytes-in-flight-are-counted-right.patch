@@ -22,7 +22,7 @@ lib/dynamic_queue_limits.c). It did that wrong in three places:
 3. vector_net_close() frees the packets in the queue and left them in the
    count. Set it to 0 there. And wait for the work of 1 before NAPI goes away.
 
-Origin: podos (T-234). Linux 7.3.7 and 7.4 have all three.
+Origin: podos (T-234). Linux 7.4 has all three, and 7.3.7 showed the first two.
 
 Reproducer: "vecnet" of kernels/linux/boot/vecnet.c and vecpeer.c, the cases
 "reads nothing for 2 s" and "stay in flight after a flood", with 2 CPUs.
