@@ -11664,6 +11664,9 @@ the kernel any more.
 6. The watcher asks the host about each process of the guest before it blames the guest. A
    guest CPU waits for a thread that is no guest CPU in the hand-over, in `um_claim()`,
    `um_gs_begin()`, a fork, for the zygote, and for `um_list_lock`.
+7. Nothing comes after the line `um: host: ...` when the guest ends with 15 (`inproc/0126`
+   and `0147`). A thread that is asked for its stack now says so after it has printed it, and
+   `os_out_last()` drops what other threads print from then on.
 
 ## Prove
 
@@ -11691,6 +11694,17 @@ A healthy guest with four busy loops, `um.stuck_end=60`:
 
 The first form ended the guest with gdb on one process: CPU 0 spun for a lock that
 the CPU in that process had. So no guest ends while the host holds up any of its CPUs.
+
+2026-12-25, the last line, on a hosted machine with an AMD EPYC 7B12: the check "few
+processes" with kernels whose printer of a stack takes 20.1 to 21.0 ms before its first
+line. The watcher looks each 20 ms, so the stack comes just after the host line then. With
+no delay, or 1 ms, the fault does not show in 14 rounds.
+
+| Kernel | Rounds | With one or two lines after the host line |
+| --- | --- | --- |
+| before the repair | 16 | 7 |
+| with the repair | 20 | 0 |
+| only `os_out_last()`, and no wait for the stack | 20 | 0 |
 
 Left: a quota in `cpu.max` of 5 % on a host that allows one, and a save of `vm-state`
 while the guest works.
