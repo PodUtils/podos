@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       images:
-        description: "Images, space-separated (agent-box agent-box-dev host web; ubuntu arch alpine, SYSTEM-features)"
-        default: "agent-box agent-box-dev host web"
+        description: "Images, space-separated (agent-box agent-box-dev agent-box-browser agent-box-dind host web; ubuntu arch alpine, SYSTEM-features)"
+        default: "agent-box agent-box-dev agent-box-browser agent-box-dind host web"
       release:
         description: "Publish a release with the images (tag images-DATE-SHA)"
         type: boolean
@@ -29,7 +29,7 @@ on:
     inputs:
       images:
         type: string
-        default: "agent-box agent-box-dev host web"
+        default: "agent-box agent-box-dev agent-box-browser agent-box-dind host web"
       release:
         type: boolean
         default: false
@@ -66,7 +66,7 @@ jobs:
             case "$RELEASE:$i" in true:*-features | true:none) echo "no release of $i" >&2; exit 64 ;; esac
             case "$i" in
             none) continue ;; # only the checks of web_run
-            agent-box | agent-box-dev | host | web) ;;
+            agent-box | agent-box-dev | agent-box-browser | agent-box-dind | host | web) ;;
             # images/systems: for the unkernel bundle, so arm64 only.
             ubuntu | arch | alpine | debian-features | ubuntu-features | arch-features | alpine-features)
               inc="$inc{\"image\":\"$i\",\"arch\":\"arm64\",\"runner\":\"ubuntu-24.04-arm\"},"
@@ -154,6 +154,16 @@ jobs:
             ;;
           *) sudo env PODOS_WORK="$PODOS_WORK" images/build.sh "$IMAGE" "$ARCH" all ;;
           esac
+      # Docker in a box that is an ordinary container of this runner.
+      - name: Docker without root in a container
+        if: matrix.image == 'agent-box-dind'
+        run: |
+          [ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] ||
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo images/boot/dind-container.sh "$RUNNER_TEMP/images/out/$IMAGE-$ARCH/$IMAGE-$ARCH.oci.tar"
+        env:
+          IMAGE: ${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
       - name: Owner of the output
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/images/out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

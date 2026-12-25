@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 210 entries: 49 open, 24 partial, 0 blocked, 137 done.
+`TODO/INDEX.md` holds 211 entries: 49 open, 25 partial, 0 blocked, 137 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -167,6 +167,7 @@ each sibling issue addressed to podos, with its state.
     upload can fall below 1 MiB/s.
 73. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
     an 8370C.
+74. T-290 (P3, M2): docker load takes no OCI archive of podos.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

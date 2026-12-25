@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 HEX = r"[0-9a-f]{64}"
-IMAGE = r"(?:agent-box(?:-dev)?|host)-(?:amd64|arm64)"
+IMAGE = r"(?:agent-box(?:-dev|-browser|-dind)?|host)-(?:amd64|arm64)"
 META_LIMIT = 2 << 20
 
 

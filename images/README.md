@@ -8,6 +8,8 @@ arm64.
 | --- | --- | --- |
 | `agent-box` | `base`, `build`, `agent` | the untrusted box of an agent: podvm's container and VM rungs, the throwaway machines of PodUtils/podvm#716, the box of PodUtils/podinit#6 |
 | `agent-box-dev` | `base`, `build`, `agent`, `dev` | the dev profile of `agent-box` (GitHub #21): the check scripts of the PodUtils repositories run in it with no package installed at run time |
+| `agent-box-browser` | `base`, `build`, `agent`, `browser` | `agent-box` with Chromium, for tests with a page (PodUtils/podinit#6, `+browser`) |
+| `agent-box-dind` | `base`, `build`, `agent`, `dind` | `agent-box` with Docker for the box itself, also with no systemd and no root (PodUtils/podinit#6, `+dind`) |
 | `web` | `base`, `web` | the system of the browser product: stock systemd on the unkernel bundle in a tab, or on another small engine ([web/README.md](web/README.md)) |
 | `host` | `base`, `build`, `host` | the trusted host image of `podinit adopt` and `replace` (PodUtils/podinit#7) |
 
@@ -47,6 +49,41 @@ network. `RUSTUP_HOME` is `/usr/local/rustup`, owned by `agent` (uid
 profile. `CARGO_HOME` is the default `~/.cargo` of each user.
 cargo-nextest is not in the layer: no check script or workflow of
 podcrates, podvm, podssh or podnet calls it (read on 2026-12-08).
+
+## The variants with a browser and with Docker
+
+A variant is `agent-box` and one more layer. The layers below have the same digests, so a
+host that has `agent-box` downloads the last layer only.
+
+**`agent-box-browser`** (`layers/browser.list`): `chromium`, `chromedriver` and fonts
+(Liberation, DejaVu, colour emoji). Fonts for Chinese, Japanese and Korean are not in it
+(90 MB): install `fonts-noto-cjk`. Chromium has its sandbox on. It needs a user namespace, or
+the setuid helper of `chromium-sandbox`. A container engine with its default seccomp profile
+gives neither: then give the container a profile that allows user namespaces, or start
+Chromium with `--no-sandbox` and rely on the box. No file of the image switches the sandbox off.
+A container has a `/dev/shm` of 64 MB: use `--shm-size=1g`, or `--disable-dev-shm-usage`.
+
+**`agent-box-dind`** (`layers/dind.list`): `docker compose`, `docker buildx` and what Docker
+without root needs. In a machine systemd starts Docker. In a container with no systemd, run
+
+```sh
+eval "$(podos-docker --env)"    # starts Docker, waits for it, sets DOCKER_HOST
+docker run --rm hello-world
+```
+
+`podos-docker` takes the first way that this box allows, and says which one:
+
+| The box | Docker runs |
+| --- | --- |
+| a machine, or a container with systemd | as root, by systemd |
+| a privileged container | as root |
+| a container that allows user namespaces | without root (rootlesskit, slirp4netns, fuse-overlayfs or overlay2) |
+| a container with one id, or with no user namespace | not at all: exit code 69 and the reason |
+
+For the third way an engine must allow `unshare`, `mount`, `/dev/net/tun` and `/dev/fuse`. For
+Docker as the engine of the box: `--security-opt seccomp=unconfined --security-opt
+apparmor=unconfined --security-opt systempaths=unconfined --device /dev/net/tun --device
+/dev/fuse`. `NoNewPrivs` stops this way: `newuidmap` then gets no capability.
 
 No image holds an SSH host key, a machine id, an `authorized_keys` file or
 tailnet state. The `agent-box` and `agent-box-dev` images also hold no `AGENTS.md`, no
@@ -95,7 +132,7 @@ other bridges. See [the isolated UML test](#the-uml-test).
 
 ```sh
 sudo images/build.sh agent-box amd64      # roots, layers, formats, check, smoke, dist
-sudo images/build.sh agent-box-dev amd64  # also builds the root of agent-box
+sudo images/build.sh agent-box-dev amd64  # also builds the root of agent-box; so do -browser and -dind
 sudo images/build.sh host arm64           # on an arm64 host, or with qemu-user in binfmt_misc
 ```
 
@@ -216,7 +253,12 @@ step runs with no network (a new network namespace). For `agent-box-dev`
 it runs `boot/devsmoke.sh` as `agent`: each tool prints its version, the
 pinned programs are static, and a test crate with a `rust-toolchain.toml`
 builds to a static program with `cargo build`, `cargo zigbuild` and
-`zig cc` for the musl target of the architecture.
+`zig cc` for the musl target of the architecture. For `agent-box-browser` and
+`agent-box-dind` it runs `boot/browsersmoke.sh` and `boot/dindsmoke.sh` with the tree as the root of
+new namespaces (`boot/boxrun.sh`): the kernel gives a program in a chroot no user namespace.
+`boot/smoke-uml.sh` runs the same tests in a booted guest, and `boot/dind-container.sh` runs
+Docker in a container with no `--privileged`. A build host whose containers get no cgroup
+needs `PODOS_SMOKE_LIMITED=1`: the output then says that no container ran.
 `release.yml` runs the check for each image on amd64 (`container`, `tcg`,
 `kvm` when the runner has KVM, `uml`) and on arm64 (`tcg`) and publishes each
 line as `IMAGE-ARCH-RUNG.json`.
@@ -349,7 +391,8 @@ early steps (`scripts/check.sh seed`).
 `release.yml` publishes the OCI images on `ghcr.io/podutils/podos/IMAGE` as
 one index of both architectures. The tags are `debian13`, `debian13-ARCH`,
 and the release tag. `agent-box-dev` goes to `ghcr.io/podutils/podos/agent-box`
-with the tags `dev-debian13`, `dev-debian13-ARCH` and `dev-TAG`.
+with the tags `dev-debian13`, `dev-debian13-ARCH` and `dev-TAG`. `agent-box-browser` and
+`agent-box-dind` have the same tags with `browser-` and `dind-`.
 
 ## The Incus profile (opt-in)
 

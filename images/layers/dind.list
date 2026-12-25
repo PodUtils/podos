@@ -1,0 +1,12 @@
+# The dind layer (image agent-box-dind): Docker for a box of its own
+# (PodUtils/podinit#6). docker.io, docker-cli, iptables and kmod are in the
+# layers below. The packages from uidmap on are for Docker without root, and
+# crun for a box where runc cannot mount /sys (podos-docker).
+docker-compose
+docker-buildx
+dbus-user-session
+uidmap
+rootlesskit
+slirp4netns
+fuse-overlayfs
+crun
