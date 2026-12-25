@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112` and `0113` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112` and `0113` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112` and `0113` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121`, `0130`, `0131`, `0133` and `0134` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120`, `0121` and `0130` to `0135` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121`, `0122`, `0130`, `0131`, `0133` and `0134` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0122` and `0130` to `0135` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008` and `0044` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -160,8 +160,9 @@ on 2026-12-09 on a cloud container (host kernel 6.18, `/tmp` on ext4),
 `agent-box` under `uml-smp-linux` of `podos-20261209-fdc1262`: in one
 boot with `TMPDIR` on ext4, `docker.service` did not finish its start in
 240 s; with `TMPDIR=/dev/shm` it started 5 s after the kernel start.
-Later boots with the file on ext4 started it in 5 s, and busy host CPUs
-stalled it also with the file on a tmpfs (T-063, T-075).
+Later boots with the file on ext4 started it in 5 s (T-063). These boots were
+judged by the console, and on a busy host systemd prints no line for a unit that
+starts after the login prompt: ask `systemctl is-active` (T-075).
 
 Patch `0034` (each UML target) chooses the directory of the file:
 
@@ -239,9 +240,8 @@ modes; the cost is in system calls and process creation (fork+exec,
 pipes). The boot time of the full image is not reached on this host:
 `docker.service` does not finish its start in 15 minutes (ptrace) or in 2
 minutes (seccomp), so the table masks `docker.service`, `docker.socket`
-and `containerd.service`. The cause is not proven: the memory file on
-ext4 (the host `TMPDIR`) and busy host CPUs are measured candidates
-("The memory file of a UML kernel", above; T-063, T-075). Another job can share this host; its load
+and `containerd.service`. That was judged by the console, which can miss the line
+(T-075); it is not measured again. Another job can share this host; its load
 changes timing by a few percent.
 
 User time: guest user code runs in a stub process, and the UML kernel of
@@ -736,6 +736,26 @@ The memory that this costs, measured on 2026-12-24 (`uml-smp`, 170 small
 programs, 5 boots each): 8 to 9 MiB more of private memory, 1.2 % of
 `MemAvailable` with `mem=1G` and 0.7 % with `mem=2G`. Linux turns all sizes off
 in a guest with less than 512 MiB.
+In a cgroup with 256 MiB and no swap, Java, PostgreSQL, Redis, a Go server, Python
+and gcc took 0.3 to 7 MiB more at their peak, with no OOM kill. A program that
+touches one page in each 64 KiB of many mappings below 2 MiB takes 16 times the
+memory: 8000 such pages gave an OOM kill, and 33 MiB with `thp_anon=2M:inherit`. In a
+mapping of 2 MiB or more the huge pages do the same, with this patch or without.
+
+Each UML target carries `0122` (T-202): each disk has a host thread for its
+writes, one for its reads and one for its flushes, so a flush stops no other
+request. The host does not collect more writes of the guest than its disk takes in
+1.5 s: `ubd.hold=MS` (1500). The kernel measures the disk, so a write on a fast one
+waits only behind some hundred MB or more. It also stays below half of what the
+host takes before it slows down each writer (`vm.dirty_ratio` and
+`vm.dirty_background_ratio` of the host, or of its cgroup: Google Colab has 2 and 1
+percent). Busy disks share that. `ubd.hold=0` turns this off;
+`ubd.flush=0` and the flag `s` do too. Reads have a queue of their own, so writes that
+wait take no place from them; with two queues Linux uses the I/O scheduler `none` for a
+ubd disk. Beside 100 writers and a write-out of 1.5 s the longest read took 0.5 s with
+`none` and 1.3 s with `mq-deadline`; with one queue it took 2.8 s. An error of the host for a write that came late is that of the next flush.
+Check `boot/ubdsync.sh`; it delays calls of the host with `boot/slowcall.c`, which needs
+seccomp notifications (Linux 5.5) and goes with ptrace mode too.
 
 #### hostfs
 

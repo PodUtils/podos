@@ -5941,7 +5941,7 @@ UML_EXTRA=seccomp=off kernels/linux/boot/check.sh uml-smp BUILT-linux WORK ZIG
 **Milestone:** M2
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -6031,6 +6031,31 @@ a bad boot.
 # With 4 busy host loops on a 4-vCPU host, agent-box under uml-smp
 # (ncpus=4) has docker.service active in at most 4 times the idle time.
 ```
+
+## Done
+
+2026-12-24. The kernel is not at fault: docker starts, and only its console line is
+missing. Each boot below ran `agent-box` of `podos-20261216-ad0aa94` on 4 host CPUs
+with 4 busy loops, Linux 7.4 (the kernels of run 51639828304 and of `wip/perf`). A
+unit in the guest waited for `docker.service` and wrote to `/dev/console`:
+
+| Kernel | Options | docker active, no job left | "Started docker.service" on the console |
+| --- | --- | --- | --- |
+| `uml` | default | 6 of 6, at 69 to 116 s | 0 of 6 |
+| `uml-smp` | `ncpus=4 uml_spin=0` | 6 of 6, at 13 to 27 s | 0 of 6 |
+| `uml-smp` | `ncpus=4` | 3 of 3, at 15 to 20 s | 0 of 3 |
+| `uml` | `systemd.mask=getty@tty1.service` | 4 of 4 | 4 of 4 |
+
+PID 1 stops its status lines itself. `getty@tty1` has `Type=idle`: it waits at
+most 5 s for the other jobs. When it gives up, `manager_dispatch_idle_pipe_fd()` of
+systemd 257 sets `no_console_output`, so that the lines do not spill into the
+login prompt, and `manager_should_show_status()` prints none from then on. On a busy
+host docker needs more than these 5 s. The lines come back at the stop, when the
+getty has ended.
+
+The `futex_wait` of all threads of dockerd in the first report is what an idle
+dockerd looks like. A test must not judge a unit by the console: ask `systemctl
+is-active`, or mask the getty.
 
 # T-076: The words uml_spin= and uml_pin= go on to the init of the guest
 
@@ -7103,7 +7128,7 @@ strace -f -e trace=fsync,fdatasync -o trace ./linux ubd0=box.cow,BACKING ...   #
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -7148,6 +7173,29 @@ not known. Patches 0046 and 0047 change the ubd driver only.
 ```sh
 for i in $(seq 100); do kernels/linux/build.sh uml-smp boot || break; done   # 100 passes on a busy host
 ```
+
+## Done
+
+2026-12-24. Not seen again, and the cause is not known. All runs: `tlbsmp 10`, `vdso`
+and `hostvdso` three times in each boot, `seccomp=on ncpus=2`, four boots at a time on
+4 host CPUs with 4 busy loops.
+
+* The kernel of that time (commit 16220cc, Linux 7.3.7 with 0046 and 0047): 60 boots,
+  no fault. In 99 of the 180 checks the stub gave no host clock, so 81 made the call.
+* Linux 7.4 with the patches of 2026-12-24: 100 boots, 300 checks, each with 1000
+  calls: no lost result in 300000 calls.
+
+So nothing proves that a patch has cured it. Patch 0048 came after the first report:
+the sync takes its mark out of an entry atomically, and without it a changed entry can
+keep its old mapping. That fits a write that goes to an old page, but it is a guess.
+
+The check now writes a pattern before each call. At a fault it prints the number of the
+call, if nothing was written, the address, and the page entry. When that line comes,
+open this entry again.
+
+One of the 100 boots failed in the check `vdso`: "measurement inconclusive". The host had
+stopped the guest inside each window of the measurement. The check now measures again up
+to five times when a measurement says nothing. A wrong clock still fails at once.
 
 # T-093: The unkernel build stops when git.kernel.org gives an empty file for some minutes
 
@@ -10306,6 +10354,46 @@ under a running init. Another panic at that time is enough.
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 ```
 
+# T-196: A UML guest whose memory file is on a disk stands still when the host throttles writers
+
+**Source:** the work on T-202, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+UML keeps the memory of the guest in a file. With `uml_tmpdir=` on a
+disk, that file is on a disk. The guest then dirties pages of a
+host file with each first store to a page. When the host has too many dirty pages it
+stops the thread that stores (`balance_dirty_pages()`), here a CPU of the guest or a
+guest process, at any place in its code. The guest is told nothing of this: the
+kernel log has `Warning: tempdir DIR is not on tmpfs`, with no word on the cost.
+
+## Premise
+
+Read in the code: patch `0034` takes the first usable tmpfs, patch `0065` a memfd when
+there is none. Only `uml_tmpdir=` still takes a directory on a disk. A host can be strict: Google Colab has `vm.dirty_ratio=2`. Other writes of a
+guest CPU that a host can stop (a console in a file, hostfs) have a patch of their own.
+Not measured: how long a guest stands still for this reason.
+
+## Approach
+
+1. Done by patch `0065`: a memfd comes before a file on a disk. It is a tmpfs of the
+   host with no mount. What stays is `uml_tmpdir=` on a disk.
+2. When the file is on a disk in spite of that, say in one line at the boot what it
+   costs: the guest can stand still while the host writes to that disk.
+
+## Prove
+
+```sh
+# No usable tmpfs, vm.dirty_ratio=2, and a program of the host that writes to the disk:
+# the kernel takes a memfd, and no CPU of the guest waits in balance_dirty_pages().
+kernels/linux/build.sh uml-smp boot
+```
+
 # T-184: On gVisor the ptrace mode counts a third of the user time as system time
 
 **Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
@@ -10623,7 +10711,7 @@ uml-smp-linux ncpus=2 ubd0=disk rw ...   # it boots in seccomp mode
 **Milestone:** M2
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10670,6 +10758,26 @@ of the disk does nothing else in that time.
 ```sh
 VM_DISK_MBS=40 vm/boot/latency.sh KERNEL PASST IMAGE.ext4.zst WORKDIR   # passes with the limits of the script itself
 ```
+
+## Done
+
+2026-12-25. Patch `0122` (`kernels/README.md`): host threads of their own for the writes,
+the reads and the flushes of a disk, and no more writes in the host than its disk takes
+in 1.5 s. Measured on GitHub runners, disk of 40 MB/s, `uml-smp` with and without it:
+
+| | without | with |
+| --- | --- | --- |
+| longest login while 4 GB are written, 4 boots each (run 51692152550) | 0.7 to 24.4 s | 0.3 to 1.5 s |
+| longest `sync` in these boots | 53 to 55 s | 13 to 15 s |
+| longest `sync` beside a program that appends for 100 s, 2 boots | 67 and 77 s | 15 and 18 s |
+
+A native kernel under KVM on a disk that QEMU limits to 40 MB/s took 24 and 39 s for
+the last line. No loss over 3 % that is separate from the noise in writes, reads, sqlite
+and 4 KiB with a flush, on a tmpfs and on the disk of the runner.
+
+Beside 20 busy services a login waits for the CPU, not for the disk. The limits of
+`latency.sh` say how they were chosen. `uml-inproc` has disk threads of its own
+(`inproc/0101`).
 
 # T-203: A UML kernel does not tell its guest what is built into it
 

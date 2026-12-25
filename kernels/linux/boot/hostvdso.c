@@ -20,10 +20,12 @@
 //    with no backing gives SIGBUS: the guest must get it with si_addr in
 //    the page read, and the stub must live (patch 0042 for seccomp mode,
 //    T-079; patch 0043 for the address in ptrace mode, T-080).
+#include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/auxv.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -75,6 +77,18 @@ static uintptr_t host_field(void)
 	return 0;
 }
 
+// The entry of the page in /proc/self/pagemap.
+static unsigned long long page_entry(const void *p)
+{
+	unsigned long long e = 0;
+	int fd = open("/proc/self/pagemap", O_RDONLY);
+
+	if (fd < 0 || pread(fd, &e, sizeof(e), (uintptr_t)p / 4096 * 8) != sizeof(e))
+		e = ~0ULL;
+	close(fd);
+	return e;
+}
+
 static int child(int strict)
 {
 	struct sigaction sa = {.sa_sigaction = probe_sig, .sa_flags = SA_SIGINFO};
@@ -96,12 +110,19 @@ static int child(int strict)
 		printf("podos-boot: hostvdso: the stub gives no host function (the system call clock)\n");
 		return 0;
 	}
-	rc = ((host_fn)fn)(CLOCK_PROCESS_CPUTIME_ID, &h);
-	syscall(SYS_clock_gettime, CLOCK_PROCESS_CPUTIME_ID, &s);
-	if (rc != 0 || s.tv_sec - h.tv_sec > 1 || h.tv_sec > s.tv_sec) {
-		printf("podos-boot: hostvdso: CPUTIME through the host vDSO: rc %ld, %lld.%09ld s; system call %lld.%09ld s\n",
-		       rc, (long long)h.tv_sec, h.tv_nsec, (long long)s.tv_sec, s.tv_nsec);
-		return 1;
+	// Once a call gave 0 and no time (T-092): look at many calls, and say if the
+	// words of the caller are the old ones, and where they are.
+	for (int i = 0; i < 1000; i++) {
+		memset(&h, 0x5a, sizeof(h));
+		rc = ((host_fn)fn)(CLOCK_PROCESS_CPUTIME_ID, &h);
+		syscall(SYS_clock_gettime, CLOCK_PROCESS_CPUTIME_ID, &s);
+		if (rc != 0 || s.tv_sec - h.tv_sec > 1 || h.tv_sec > s.tv_sec) {
+			printf("podos-boot: hostvdso: CPUTIME through the host vDSO: call %d, rc %ld, %lld.%09ld s%s; "
+			       "system call %lld.%09ld s; at %p, page %#llx\n", i, rc, (long long)h.tv_sec, h.tv_nsec,
+			       h.tv_sec == 0x5a5a5a5a5a5a5a5aLL ? " (nothing was written)" : "",
+			       (long long)s.tv_sec, s.tv_nsec, (void *)&h, page_entry(&h));
+			return 1;
+		}
 	}
 	sig = sigsetjmp(probe_env, 1);
 	if (!sig)

@@ -36,11 +36,11 @@ Changes since `podos-20261216-ad0aa94`.
 | a reboot with `noreboot` ended with 0, a panic with 134 or a signal | 10 is a reboot, 11 a panic, 14 "the host refuses what this mode needs", 15 "the host has too little" (`kernels/HOSTS.md`). With 14 and 15 one line `um: host:` says what and why |
 | tests of the host in a launcher, a formula for `ncpus=` and for `mem=` | `KERNEL --check-host` answers in less than a second. With no `ncpus=` the guest gets the CPUs that the host gives, also under a quota |
 | `TMPDIR` had to be a tmpfs without `noexec` | the kernel looks for one, and else takes a memfd |
-| a separate kernel or a patch for gVisor and for a GPU | `uml-smp` runs in a gVisor sandbox. `hostdev=` gives the guest an NVIDIA GPU of the host (`vm/README.md`) |
+| a separate kernel or a patch for gVisor and for a GPU | `uml-smp` runs in a gVisor sandbox. `hostdev=` gives the guest an NVIDIA GPU of the host. Tested on one Tesla T4 (`vm/README.md`, T-153) |
 | `seccomp=on` for `uml` | `uml` has ptrace mode only (T-160). Use `uml-smp` with `seccomp=on` |
 | Linux 7.3.7 in file names and in `uname -r` | 7.4. LKL stays on 6.18 |
 | `qemu-11.1.3-*`, `firecracker-1.18.0-*`, `r64m-0.2.0-alpha.1-*` | `qemu-11.2.0-*`, `firecracker-1.19.0-*`, `r64m-0.2.0-beta.2-*` |
-| the schema `podos-artifact-1` | `podos-artifact-2`, with `kind`: `kernel`, `library`, `build`, `image`, `set`, `wasm_bundle` or `vm_image` |
+| the schema `podos-artifact-1`. `pod-release` of podcrates and what uses it cannot read the new one yet (T-157) | `podos-artifact-2`, with `kind`: `kernel`, `library`, `build`, `image`, `set`, `wasm_bundle` or `vm_image` |
 | `vcpus_max` and `uml.*` in a kernel manifest | `boot_requirements.modes[]` with `mode` (the first one is the default), `ncpus_max`, `log_line` and `trust_note` |
 | the npm package `unkernel`, or an older SDK, with a new `unkernel.wasm` | `unkernel-sdk.tar.gz` of the same release: move both together |
 | `kw.cache=build` | a size from 9 to 24, or no word |
@@ -49,6 +49,8 @@ Changes since `podos-20261216-ad0aa94`.
 
 * `uml-smp`: `uml_threads=N` lets the threads of one program run side by side. It is
   experimental: read "Threads" in `kernels/README.md` before you use it.
+* `uml`, `uml-smp`: a `sync` waits only for its own data, and not for what the host has
+  collected: at most 15 s where it took 55 s, on a disk of 40 MB/s (T-202, `ubd.hold=`).
 * `uml`, `uml-smp`: page cache goes back to the host when it gets short of memory
   (`um_host_free=`). A disk of the guest grows while the guest runs.
 * The guest kernels have the options that Docker, k3s, Incus, LVM and eBPF tools ask
