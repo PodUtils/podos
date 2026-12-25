@@ -31,10 +31,10 @@ index dfa3ede..5511a9c 100644
  unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags);
  void um_image_free(struct inode *inode);
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index 1f4ba69..d3bcfa4 100644
+index 619ae33..c4903c5 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
-@@ -618,6 +618,8 @@ struct um_map_args {
+@@ -619,6 +619,8 @@ struct um_map_args {
  	unsigned long start, end, to;
  	int flags;
  	bool again;		/* the host said EAGAIN to a part of the range */
@@ -43,7 +43,7 @@ index 1f4ba69..d3bcfa4 100644
  };
  
  static void um_map_anon(void *p)
-@@ -745,7 +747,7 @@ static void um_in_pieces(struct mm_struct *mm, void (*fn)(void *), struct um_map
+@@ -746,7 +748,7 @@ static void um_in_pieces(struct mm_struct *mm, void (*fn)(void *), struct um_map
  	unsigned long at = a->start, end = a->end, piece = SZ_4M;
  	u64 t;
  
@@ -52,7 +52,7 @@ index 1f4ba69..d3bcfa4 100644
  		a->start = at;
  		a->end = end - at > piece ? ALIGN_DOWN(at + piece, PMD_SIZE) : end;
  		t = ktime_get_ns();
-@@ -960,6 +962,35 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
+@@ -961,6 +963,35 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
  	return a.again ? -EAGAIN : 0;
  }
  
