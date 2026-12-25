@@ -11,7 +11,8 @@
 # refuses. A hang, a crash, or a panic is a fault. HOSTROWS_JOBS containers run
 # at the same time (default: the CPUs of the host). A line that this host cannot
 # make (no cgroups, no yama, no sudo) is skipped; HOSTROWS=require makes that a
-# failure. HOSTROWS_NCPUS= gives ncpus= (default: none, the kernel chooses).
+# failure. HOSTROWS_S: the longest time for a guest (default 180 s; a thousand processes in
+# ptrace mode took up to 62 s on a runner). HOSTROWS_NCPUS= gives ncpus= (default: none, the kernel chooses).
 # HOSTROWS_OLD names the image of a released kernel, which runs in each row too: the
 # new one must not do worse. HOSTROWS_RUNTIME names a runtime of Docker, for example runsc (gVisor), and
 # HOSTROWS_TABLE another table. Docker runs the containers. The image is made here, so it needs no network.
@@ -112,7 +113,7 @@ one() {
 		boot "$(realpath "$HOSTROWS_OLD")" "$log.old" 25 "$tag-$mode-$name-old"
 		old="$res" kernel="${kernel% uml_dir=*}"
 	fi
-	boot "$image" "$log" "${HOSTROWS_S:-60}" "$tag-$mode-$name"
+	boot "$image" "$log" "${HOSTROWS_S:-180}" "$tag-$mode-$name"
 	new_res="$res" new_rc="$rc" new_ms="$ms"
 	case "$want" in
 	ok:*) [ "$res" != ok ] || ! grep -aq "${want#ok:}" "$log" || code=pass ;;

@@ -247,6 +247,9 @@ After a change of a pin:
    `scripts/check.sh systems` names them.
 3. Apply the patch in each artifact `locks-SET`. The gate is red until then.
 
+`repeat.yml` builds the image `web` two times for each architecture each Tuesday
+(`images/repeat.sh`). It is red when a file differs.
+
 `pins.yml` runs `scripts/check-pins.sh` each Monday. It is red when a file, a commit, a
 copy, a dated archive or a container image cannot be had. A line `gone:` names a source
 that is gone while the copy is there: no build needs a change for it.

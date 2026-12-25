@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""limit-file.py LOG KERNEL BYTES: the host refuses writes of the program KERNEL
+"""limit-file.py LOG KERNEL BYTES [WORD]: the host refuses writes of the program KERNEL
 behind BYTES of a file, as a bad or a full disk does (the check diskerror,
-T-207).
+T-207, and with WORD the check hostwrite, T-230).
 
 It waits for the line "diskerror: begins" in LOG and sets RLIMIT_FSIZE of the
 first process whose program is KERNEL. A write over the limit is short, and one
 behind it fails with EFBIG. The limit goes when the guest has printed its
-counts. Exit codes: 0 done, 1 no such line or process in 60 s, 64 usage."""
+counts. With WORD the lines are "WORD: begins" and "WORD: ends". Exit codes: 0 done, 1 no such line or process in 60 s, 64 usage."""
 import glob
 import os
 import resource
@@ -40,18 +40,21 @@ def first_process(kernel):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         print(__doc__, file=sys.stderr)
         return 64
     log, kernel, size = sys.argv[1], os.path.realpath(sys.argv[2]), int(sys.argv[3])
-    if not wait_for(log, b"diskerror: begins"):
+    begins, ends = b"diskerror: begins", b"diskerror: of 100 each"
+    if len(sys.argv) == 5:
+        begins, ends = (("%s: %s" % (sys.argv[4], w)).encode() for w in ("begins", "ends"))
+    if not wait_for(log, begins):
         return 1
     pid = first_process(kernel)
     if pid is None:
         return 1
     old = resource.prlimit(pid, resource.RLIMIT_FSIZE)
     resource.prlimit(pid, resource.RLIMIT_FSIZE, (size, old[1]))
-    done = wait_for(log, b"diskerror: of 100 each")
+    done = wait_for(log, ends)
     resource.prlimit(pid, resource.RLIMIT_FSIZE, old)
     return 0 if done else 1
 

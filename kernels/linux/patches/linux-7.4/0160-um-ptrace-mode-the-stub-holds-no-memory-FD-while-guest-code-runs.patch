@@ -18,7 +18,8 @@ mmap() has no recvmsg(): syscall_fd_num tells the stub.
 Seccomp mode does not change: its stub keeps the memory FD on purpose (0016), and
 is for one trust domain only.
 
-A host without close_range(): userspace_tramp() has closed all but two FDs then, and the
+A host without close_range(): userspace_tramp() goes through /proc/self/fd and lets all but
+two FDs close at the exec, also those that the launcher left open, with any number. The
 stub closes the one of the memory by its number.
 
 Cost: one sendmsg() in the kernel, one recvmsg() and one close() in the stub for
@@ -34,13 +35,13 @@ both modes. Not in Linux mainline.
 Reproducer: the list of the FDs of the stubs in kernels/linux/boot/check.sh with
 seccomp=off. Without the patch: 3 -> /tmp/#NNN (deleted). With it: only the socket.
 ---
- arch/um/kernel/skas/mmu.c       | 2 +-
- arch/um/kernel/skas/stub.c      | 112 ++++++++++++++++++++++++++++++------------------------------
- arch/um/kernel/skas/stub_exe.c  | 17 ++++++++++++-----
- arch/um/os-Linux/internal.h     | 1 +
- arch/um/os-Linux/skas/mem.c     | 35 ++++++++++++++---------------------
- arch/um/os-Linux/skas/process.c | 82 ++++++++++++++++++++++++++++++------------------------------
- 6 files changed, 136 insertions(+), 113 deletions(-)
+ arch/um/kernel/skas/mmu.c       |   2 +-
+ arch/um/kernel/skas/stub.c      | 112 +++++++++++++++++++++-----------------
+ arch/um/kernel/skas/stub_exe.c  |  17 ++++--
+ arch/um/os-Linux/internal.h     |   1 +
+ arch/um/os-Linux/skas/mem.c     |  35 +++++-------
+ arch/um/os-Linux/skas/process.c | 117 ++++++++++++++++++++++++++--------------
+ 6 files changed, 168 insertions(+), 116 deletions(-)
 
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
 index 38bcefa..6a6894b 100644
@@ -325,10 +326,18 @@ index fe409cb..6c85e8a 100644
  		if (phys_fd == prev_fd) {
  			sc->mem.length += len;
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 3e2ec21..e8e9ab0 100644
+index 3e2ec21..e5069b2 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -163,6 +163,48 @@ bad_wait:
+@@ -16,6 +16,7 @@
+ #include <fcntl.h>
+ #include <mem_user.h>
+ #include <sys/mman.h>
++#include <sys/resource.h>
+ #include <sys/personality.h>
+ #include <sys/wait.h>
+ #include <sys/stat.h>
+@@ -163,6 +164,48 @@ bad_wait:
  	return -ESRCH;
  }
  
@@ -377,7 +386,7 @@ index 3e2ec21..e8e9ab0 100644
  /* 0, or -ESRCH: the stub is gone, see wait_stub_done() */
  int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  {
-@@ -172,40 +214,10 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+@@ -172,40 +215,10 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  	do {
  		/* No wait for a stub is without a limit: see os_stub_gone() */
  		const struct timespec look = { .tv_nsec = 200 * 1000 * 1000 };
@@ -419,7 +428,55 @@ index 3e2ec21..e8e9ab0 100644
  			data->signal = 0;
  			__atomic_store_n(&data->futex, FUTEX_IN_CHILD,
  					 __ATOMIC_SEQ_CST);
-@@ -800,7 +812,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -348,6 +361,36 @@ extern char __syscall_stub_start[];
+ 
+ static int stub_exe_fd;
+ 
++/*
++ * Each FD of the caller closes at its exec, also one that the launcher left open. The
++ * caller shares the memory of the kernel and has one page of stack: no malloc() here.
++ */
++static void cloexec_all(void)
++{
++	char buf[256] __attribute__((aligned(8)));	/* of struct linux_dirent64 */
++	struct rlimit lim;
++	int dir, n, at;
++	unsigned long fd;
++
++	if (!syscall(__NR_close_range, 0, ~0U, CLOSE_RANGE_CLOEXEC))
++		return;
++	/* A host without it. This list has the FDs above a limit that somebody lowered, too */
++	dir = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++	if (dir >= 0) {
++		while ((n = syscall(__NR_getdents64, dir, buf, sizeof(buf))) > 0)
++			for (at = 0; at < n; at += *(unsigned short *)(buf + at + 16))
++				if (buf[at + 19] != '.')	/* the name */
++					fcntl(atoi(buf + at + 19), F_SETFD, FD_CLOEXEC);
++		close(dir);
++		if (!n)
++			return;
++	}
++	if (getrlimit(RLIMIT_NOFILE, &lim) || lim.rlim_max > 1UL << 20)
++		lim.rlim_max = 1UL << 20;
++	for (fd = 0; fd < lim.rlim_max; fd++)
++		fcntl(fd, F_SETFD, FD_CLOEXEC);
++}
++
+ struct tramp_data {
+ 	struct stub_data *stub_data;
+ 	/* 0 is inherited, 1 is the kernel side */
+@@ -418,9 +461,7 @@ static int userspace_tramp(void *data)
+ 	 * and then unsetting it on all memory related FDs.
+ 	 * This is not strictly necessary from a safety perspective.
+ 	 */
+-	if (syscall(__NR_close_range, 0, ~0U, CLOSE_RANGE_CLOEXEC))
+-		for (ret = 0; ret < 1024; ret++)	/* a host without it */
+-			fcntl(ret, F_SETFD, FD_CLOEXEC);
++	cloexec_all();
+ 
+ 	fcntl(init_data.stub_data_fd, F_SETFD, 0);
+ 
+@@ -800,7 +841,7 @@ int start_userspace(struct mm_id *mm_id)
  	/* set stack pointer to the end of the stack page, so it can grow downwards */
  	sp = (unsigned long)stack + UM_KERN_PAGE_SIZE;
  
@@ -428,7 +485,7 @@ index 3e2ec21..e8e9ab0 100644
  	if (socketpair(AF_UNIX, SOCK_STREAM, 0, tramp_data.sockpair)) {
  		err = -errno;
  		printk(UM_KERN_ERR "%s : socketpair failed, errno = %d\n",
-@@ -914,10 +926,8 @@ int start_userspace(struct mm_id *mm_id)
+@@ -914,10 +955,8 @@ int start_userspace(struct mm_id *mm_id)
  	}
  
  	close(tramp_data.sockpair[0]);

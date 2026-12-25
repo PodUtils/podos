@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**212 entries: 49 open, 26 partial, 0 blocked, 137 done.**
+**220 entries: 47 open, 30 partial, 0 blocked, 143 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 11 | 0 | 59 | 71 |
-| P2 | 14 | 11 | 0 | 59 | 84 |
-| P3 | 34 | 4 | 0 | 17 | 55 |
-| All | 49 | 26 | 0 | 137 | 212 |
+| P1 | 2 | 13 | 0 | 60 | 75 |
+| P2 | 13 | 13 | 0 | 60 | 86 |
+| P3 | 32 | 4 | 0 | 21 | 57 |
+| All | 47 | 30 | 0 | 143 | 220 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -152,7 +152,7 @@ There is no `XL`: split larger work into two entries.
 | [T-111](core.md) | P1 | M | M1 | defect | done | An idle UML kernel loses the wake of a disk request or a packet |
 | [T-112](core.md) | P3 | M | M1 | defect | done | A guest signal handler that interrupts the host clock function and forks |
 | [T-113](core.md) | P1 | M | M1 | defect | done | A host SIGTERM or SIGINT can cost the last writes of a UML guest |
-| [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
+| [T-115](core.md) | P3 | M | M2 | feature | done | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
 | [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
@@ -232,23 +232,31 @@ There is no `XL`: split larger work into two entries.
 | [T-216](core.md) | P2 | S | M1 | measurement | done | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
 | [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |
 | [T-218](core.md) | P3 | M | M2 | feature | open | Downloads of a build that have one source and no pin of podos |
-| [T-219](core.md) | P3 | S | M2 | defect | open | Zig stopped one unkernel build with "No available targets" |
-| [T-220](core.md) | P3 | S | M2 | defect | open | The headers package of a native kernel can hold a temporary file of kbuild |
+| [T-219](core.md) | P3 | S | M2 | defect | done | Zig stopped one unkernel build with "No available targets" |
+| [T-220](core.md) | P3 | S | M2 | defect | done | The headers package of a native kernel can hold a temporary file of kbuild |
 | [T-221](core.md) | P2 | L | M1 | feature | open | uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts |
 | [T-222](core.md) | P2 | M | M1 | defect | open | UML: calls of the host that can wait and that a guest CPU still makes |
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |
 | [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
-| [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
+| [T-230](core.md) | P2 | L | M1 | feature | partial | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | done | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | partial | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
 | [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
 | [T-235](core.md) | P1 | M | M1 | defect | partial | UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s |
-| [T-236](core.md) | P3 | S | M1 | defect | open | um_free_irq() frees an entry that the handler of SIGIO can still have |
+| [T-236](core.md) | P3 | S | M1 | defect | done | um_free_irq() frees an entry that the handler of SIGIO can still have |
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
+| [T-241](core.md) | P1 | S | M1 | defect | done | uml, uml-smp: an event of the host gets lost when the handler of SIGIO runs inside itself |
+| [T-242](core.md) | P3 | S | M1 | measurement | open | uml-smp: a write to a hostfs share was still open after 5 s, on a kernel that waits in each poll |
+| [T-270](core.md) | P1 | S | M1 | defect | partial | UML: a file on a share loses data when its other hard link is looked up |
+| [T-271](core.md) | P2 | S | M1 | defect | partial | UML: a limit for the size of a file on the host ends the guest |
+| [T-272](core.md) | P1 | S | M1 | defect | open | uml-inproc: a write() from memory that ends at a page with no access never returns |
+| [T-273](core.md) | P3 | S | M2 | defect | open | UML: a program that opens a name on a share gets the file that had this name before |
+| [T-274](core.md) | P1 | S | M1 | defect | partial | UML: a program writes into another file of the host after a rename there |
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
+| [T-300](core.md) | P2 | S | M2 | defect | done | The check of a full disk raced with the repair of the system and with journald |
 | [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |

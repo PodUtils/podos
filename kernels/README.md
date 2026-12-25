@@ -687,7 +687,7 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   To hand a write over costs time. One call takes up to 1 MiB, so large writes
   gain. **Small writes on a share are slower**: `write()` of 4 KiB on `uml-inproc` has
   54 % of the speed that it had on ext4 (single rounds: 178 to 880 MB/s). That is the price for a guest that the host
-  cannot stop with a slow disk (T-230). MB/s for `write()` on hostfs, medians of 7
+  cannot stop with a slow disk. `0183` below gives the speed back (T-230). MB/s for `write()` on hostfs, medians of 7
   rounds in turns on a hosted runner with 4 CPUs:
 
 | `write()` of | The share is on | `uml-inproc`, without | with | `uml`, without | with |
@@ -701,6 +701,26 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
   4 KiB on ext4 with a quota of 1.5 CPUs (`cpu.max`): 922 without and 278 with. With as many
   busy programs on the host as it has CPUs: 312 and 55.
+
+* `0180` to `0182` (T-270, T-271, T-274, `boot/hostwrite.sh`): a file on hostfs keeps its
+  bytes when another name of it is looked up (`0180`) and when the host gives its name to
+  another file (`0182`). A host with a limit for the size of a file (`ulimit -f`) refuses a
+  write with `EFBIG`; before, its signal ended the kernel (`0181`).
+* `0183` (T-230, `boot/hostwrite.sh`): the bytes of a `write()` on hostfs stay
+  in the guest for up to 20 ms. See "hostfs" below for what the host sees when. MB/s for
+  `write()`, up to the end of `close()`, medians of 11 rounds in turns (`uml-inproc`) and 7
+  (`uml-smp`), 2 guest CPUs, a leased machine with 5 CPUs and nothing else to do. The rounds
+  differ by a factor of 2 to 10, so read the order and not the digits:
+
+| `write()` of | `uml-inproc` before `0140` | with `0140` | with `0183` | `uml-smp` before `0140` (7.3.7) | with `0140` | with `0183` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 bytes | 55 | 19 | 232 | 23 | 17 | 31 |
+| 4 KiB | 198 | 191 | 448 | 160 | 105 | 222 |
+| 64 KiB | 246 | 121 | 502 | 461 | 153 | 1100 |
+| 1 MiB | 468 | 291 | 820 | 957 | 135 | 1253 |
+
+  Up to the last `write()` alone it is 538 MB/s for 4 KiB on `uml-inproc` with `0183`. With
+  5 busy programs on the host, 4 KiB on `uml-inproc`: 59, 38 and 94 (an earlier form of `0183`).
 
 #### Page tables
 
@@ -905,6 +925,37 @@ names `hostfs.<name>=`.
   Without it a device node, a chmod to setuid or setgid, and a write to such a
   file give `EPERM`: the host limits those file modes by default. `mknod` of a
   usual file makes it without these bits. A directory can have the setgid bit.
+  `,writethrough`: see the next points.
+* The host has the bytes of a `write()` (`0183`):
+  - at the latest when `close()`, `fsync()`, `sync()`, a truncate, a rename, a new link, a
+    change of the times or modes, or a `stat()` that asks for the times returns, and before
+    a power-off;
+  - without one of these, about 20 ms after the `write()`, or when 1 MiB has come together.
+    A program of the host saw a line 26 ms after the `write()` (the median of 100), and 3 ms
+    with `writethrough`. With a busy host it is later (0.6 s seen);
+  - at once for the first `write()` of an empty file, and when the host has less than 128 MiB
+    of room;
+  - of a file that only grows, always a part from its start, with no hole.
+
+  **When the kernel of the guest is killed (`kill -9`), a program of the guest can lose what it
+  wrote in the last 20 ms or so and has not closed or synced.** When the host is slow or holds
+  the file, it can lose such bytes for as long as the host does that. A program that goes on to
+  write to the file waits after 1 s, so it loses about the last second at most. Before `0183` such a kill lost nothing that `write()` had taken. After `close()` or
+  `fsync()` nothing is lost by a kill. Between two files there is no order without them: a later
+  `write()` to one file can be on the host, and an earlier one to another file not. When the host itself loses power, only `fsync()` keeps the
+  bytes, as before. The host gets the bytes that the guest wrote and none beside them, so a program of the host can write
+  to other places of the same file. A page that a guest program changes by `mmap()` goes out
+  whole. A flag file that a program makes before it closes the data file can be on the host
+  before the data. A second mount of the same directory in the guest sees the bytes as late as
+  the host does.
+* An error of the host (no room, a quota) can come at the next `write()`, `fsync()` or
+  `close()` of that file, and not at the `write()` that it belongs to. A program that looks at
+  none of them does not hear of it. After that each `write()` on the mount waits for the host and
+  gives its own error: for 60 s after "no room" and "quota", else for 10 s.
+* `writethrough` as a flag of the share (`hostfs.NAME=DIR,writethrough`) or as an option of the
+  mount (`-o hostfs=/NAME,writethrough`): the host has the bytes when `write()` returns, and
+  `write()` gives each error. Take it for a file that the host follows at once. Small writes are
+  slower then. A share with `append` always works so.
 * A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
   init=/init`, and `rootflags=/SUB` for a directory in it.
 * No link leads out of a share. The kernel opens the directory of a share one
@@ -1363,13 +1414,22 @@ tests.
 
 ## The LKL library
 
-`lkl/build.sh` builds the Linux Kernel Library of `lkl/linux` at the
-commit of `lkl/pin.env` (Linux 6.18.0) for x86_64 musl with the pinned
-LLVM, `HZ=100` (`lkl/lkl.config`), against a musl sysroot of the pinned
-Debian snapshot. Patches `lkl/patches/0001` (accept the target
-`x86_64-linux-musl`) and `0002` (`sys/types.h` in `lkl.h`) make the musl
-build work. The smoke test links `lkl/smoke.c` static against `liblkl.a`,
-boots LKL in the process and calls `getpid` (pid 1). The release has
+`lkl/build.sh` builds the Linux Kernel Library for x86_64 musl with the
+pinned LLVM, `HZ=100` (`lkl/lkl.config`), against a musl sysroot of the
+pinned Debian snapshot. The source is Linux 7.4 of kernel.org (`lkl/pin.env`)
+with the patches of `lkl/patches/`. `lkl/linux` has no tree after 6.18, so
+`0001` is its port to 7.4: the library of `lkl/linux` at `LKL_COMMIT`, with
+the changes for 7.4 and musl. `0002` to `0004` are repairs of podos and of
+LKL. When `lkl/linux` has a new commit, `scripts/check-patches.sh lkl` says so.
+
+The step `smoke` links `lkl/smoke.c` static against `liblkl.a`, boots LKL in
+the process and calls `getpid` (pid 1). The step `check` (`lkl/check.sh`)
+builds the tests of LKL as static programs and runs them with no root: boot
+(files, epoll, threads), a disk with ext4, btrfs, XFS and VFAT, and the
+network in one kernel and between two kernels. It needs `mkfs` for the four
+file systems. `virtio-race.c` then counts lost wake-ups of a virtio device, and
+`kallsyms.c` compares the names of `/proc/kallsyms` with the symbols of the program.
+The names of data are not in it: `lkl.o` moves the data when a program links it. The release has
 `lkl-liblkl.a` (no debug info), `lkl-headers.tar.gz`, `lkl-config`,
 `lkl-BUILDINFO.txt` and `lkl-artifact.json` (roles `library`, `headers`;
 `linking` `static`). No `liblkl.so`. A consumer links with

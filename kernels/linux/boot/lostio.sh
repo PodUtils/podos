@@ -9,9 +9,9 @@
 #   kernels/linux/boot/lostio.sh NAME IMAGE WORKDIR ZIG [WORD ...]
 #
 # NAME is a label for the lines. The WORDs go to the kernel. LOSTIO_S: the seconds
-# (default 25). One green run does not prove that the fault is absent: without the patch
-# a run saw 2 to 5 such replies, so about 86 to 99 of 100 runs find it. For a proof run it
-# for some minutes.
+# (default 25). One green run does not prove that the fault is absent: 7 of 16 runs on
+# kernels without the patch found it. A flood with no pause finds it more often, but on a
+# slow host a guest with one CPU then runs no program at all. For a proof: some minutes.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: $0 NAME IMAGE WORKDIR ZIG [WORD ...]" >&2; exit 64; }

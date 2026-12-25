@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 """The peers of lostio.sh, each on a bess socket: flood sends small frames as fast as
-the guest takes them for 10 ms, then nothing for 10 ms, so that a guest with one CPU on a
+the guest takes them for 40 ms, then nothing for 10 ms, so that a guest with one CPU on a
 slow host still runs its programs. It ends SECONDS after the guest has come. echo sends
 each frame of the type 0x88b6 back after 0 to 3 ms.
 
@@ -22,7 +22,7 @@ def serve(kind, c, end, secs):
     while time.monotonic() < end:
         try:
             if kind == "flood":
-                pause = time.monotonic() + 0.01
+                pause = time.monotonic() + 0.04
                 while time.monotonic() < pause:
                     c.send(FRAME)
                 time.sleep(0.01)

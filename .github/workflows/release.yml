@@ -120,6 +120,7 @@ jobs:
         run: |
           set -eu
           w="$RUNNER_TEMP/erofs"
+          export UML_ARGS=seccomp=never # as UML_MOUNT of kernels/sets.py
           # The negative fixture: DEFLATE, which no podos kernel decodes.
           mkdir -p "$w/fx/etc" && echo ID=podos-fixture >"$w/fx/etc/os-release" && seq 1 100000 >"$w/fx/pad"
           mkfs.erofs --quiet -zdeflate -T0 --all-root "$w/deflate.erofs" "$w/fx"

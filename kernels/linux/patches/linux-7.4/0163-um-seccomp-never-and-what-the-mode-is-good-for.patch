@@ -21,9 +21,9 @@ Origin: podos, T-160. Not in Linux mainline.
 
 Reproducer: linux seccomp=never seccomp=on; echo $?
 ---
- arch/um/include/shared/os.h   | 1 +
- arch/um/kernel/skas/process.c | 5 +++++
- arch/um/os-Linux/hostcheck.c  | 4 ++--
+ arch/um/include/shared/os.h   |  1 +
+ arch/um/kernel/skas/process.c |  5 +++++
+ arch/um/os-Linux/hostcheck.c  |  4 ++--
  arch/um/os-Linux/start_up.c   | 24 +++++++++++++++++++++---
  4 files changed, 29 insertions(+), 5 deletions(-)
 
@@ -40,7 +40,7 @@ index 76149f9..47ff4b6 100644
  /* hostcheck.c */
  extern void os_host_check(int ncpus_given);
 diff --git a/arch/um/kernel/skas/process.c b/arch/um/kernel/skas/process.c
-index 7fb3010..e5b148e 100644
+index 7fb3010..7022bc8 100644
 --- a/arch/um/kernel/skas/process.c
 +++ b/arch/um/kernel/skas/process.c
 @@ -58,11 +58,16 @@ void initial_jmpbuf_unlock(void)
@@ -55,13 +55,13 @@ index 7fb3010..e5b148e 100644
  		using_seccomp ? "seccomp" : "ptrace", uml_ncpus);
 +	pr_info("UML untrusted code: %s\n", using_seccomp ?
 +		"no, each program can act as root of the guest" : stub_no_filter ?
-+		"no, the host refuses a seccomp filter for the stub: a call that escapes ptrace() can reach the memory of the guest kernel" :
++		"no, the host refuses a seccomp filter for the stub: a call that escapes ptrace() can be any call that the outer sandbox permits" :
 +		"yes, inside an outer sandbox");
  	return 0;
  }
  early_initcall(uml_mode_report);
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
-index 21ee404..8e7e855 100644
+index eb47df4..9420f38 100644
 --- a/arch/um/os-Linux/hostcheck.c
 +++ b/arch/um/os-Linux/hostcheck.c
 @@ -781,11 +781,11 @@ void __init os_host_check(int ncpus_given)

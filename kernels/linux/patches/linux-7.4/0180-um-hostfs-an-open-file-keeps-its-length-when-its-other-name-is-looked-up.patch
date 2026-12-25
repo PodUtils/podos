@@ -1,0 +1,131 @@
+Subject: [PATCH] um: hostfs: an open file keeps its length when its other name is looked up
+
+A look at the second hard link of a file asks the host for its length, finds the inode
+in use, and gives it that length. When another CPU has written to the end of the file
+since the host answered, the length is old. The file is cut in the guest, and the next
+write with O_APPEND goes over bytes that are there. They are lost, also on the host,
+and no call gives an error. A loop of 10-byte writes beside a loop of stat() lost bytes
+26 to 439 times in 3 s on uml-smp and uml-inproc. uml has one CPU and did not show it.
+
+hi->seq counts each write and each truncate of the guest. hostfs_refresh() reads it, asks
+the host, and takes the answer only when the number is the same. The inode is known only
+after the first question, so an inode in use costs a second one.
+
+When the length has changed on the host, the page at the old end has zeros behind it.
+A program would read them in place of the bytes of the host, and a store by mmap() would
+send them there. The clean pages from the smaller end on go away first.
+
+What can go wrong:
+- A look at the name waits for a page that is on its way to the host, in
+  invalidate_inode_pages2_range(). It holds the lock of the directory then. A write-back
+  takes no such lock.
+- A dirty page stays, with what the program stored there. That is as before.
+
+Reproducer: kernels/linux/boot/hostwrite.sh, the boots "names" and "edges".
+---
+ fs/hostfs/hostfs_kern.c | 49 +++++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 43 insertions(+), 6 deletions(-)
+
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index c8f014f..b6d74a7 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -54,6 +54,7 @@ struct hostfs_inode_info {
+ 	struct inode vfs_inode;
+ 	struct mutex open_mutex;
+ 	struct rw_semaphore cut;	/* read: a write-back is on its way to the host; write: the length of the file changes */
++	unsigned int seq;		/* counts what the guest has done to the length or the bytes; under i_lock */
+ 	dev_t dev;
+ 	struct hostfs_timespec btime;
+ };
+@@ -373,6 +374,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+ 	inode_init_once(&hi->vfs_inode);
+ 	mutex_init(&hi->open_mutex);
+ 	init_rwsem(&hi->cut);
++	hi->seq = 0;
+ 	return &hi->vfs_inode;
+ }
+ 
+@@ -613,6 +615,16 @@ static void hostfs_do_write(void *arg)
+ 	r->ret = write_pieces(r->fd, &pos, r->v, r->n);
+ }
+ 
++/* The file has these bytes, and is as long as that at least. What the host has said about it before this is old: hostfs_refresh(). */
++static void hostfs_changed(struct inode *inode, loff_t end)
++{
++	spin_lock(&inode->i_lock);
++	HOSTFS_I(inode)->seq++;
++	if (end > i_size_read(inode))
++		i_size_write(inode, end);
++	spin_unlock(&inode->i_lock);
++}
++
+ /* The pages of a run have the mark of a write-back, and no lock */
+ static int hostfs_write_back(struct inode *inode, struct hostfs_run *r)
+ {
+@@ -752,8 +764,7 @@ static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
+ 			err = r.ret < 0 ? r.ret : -EIO;
+ 		}
+ 		written += max(r.ret, 0);
+-		if (iocb->ki_pos + written > i_size_read(inode))
+-			i_size_write(inode, iocb->ki_pos + written);
++		hostfs_changed(inode, iocb->ki_pos + written);
+ 		for (i = 0; i < at; i++) {
+ 			struct folio *folio = r.of[i];
+ 
+@@ -860,6 +871,32 @@ static int hostfs_inode_test(struct inode *inode, void *data)
+ 	       HOSTFS_I(inode)->btime.tv_nsec == st->btime.tv_nsec;
+ }
+ 
++/*
++ * Ask the host about an inode that is in use here. A write() or a truncate at the same moment knows the length better than the host did when it
++ * answered, and an old length would cut the file: the next write() goes over bytes that are there.
++ */
++static void hostfs_refresh(struct inode *inode, int root, char *name)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	loff_t size = i_size_read(inode);
++	struct hostfs_stat st;
++	unsigned int seq = READ_ONCE(hi->seq);
++
++	smp_mb();	/* the number, and then the question */
++	if (stat_file(root, name, &st))
++		return;
++	/*
++	 * Another length: the page at the old end has zeros behind it, and the host has bytes there now. Or the pages behind the new end would come back
++	 * when the file grows again. Pages with something for the host stay.
++	 */
++	if (st.size != size && S_ISREG(inode->i_mode))
++		invalidate_inode_pages2_range(inode->i_mapping, min_t(loff_t, size, st.size) >> PAGE_SHIFT, -1);
++	spin_lock(&inode->i_lock);
++	if (seq == hi->seq && hostfs_inode_test(inode, &st))
++		hostfs_inode_update(inode, &st);
++	spin_unlock(&inode->i_lock);
++}
++
+ static struct inode *hostfs_iget(struct super_block *sb, char *name)
+ {
+ 	struct inode *inode;
+@@ -877,9 +914,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
+ 	if (inode_state_read_once(inode) & I_NEW) {
+ 		unlock_new_inode(inode);
+ 	} else {
+-		spin_lock(&inode->i_lock);
+-		hostfs_inode_update(inode, &st);
+-		spin_unlock(&inode->i_lock);
++		hostfs_refresh(inode, host_root(sb), name);
+ 	}
+ 
+ 	return inode;
+@@ -1199,8 +1234,10 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 		down_write(&HOSTFS_I(inode)->cut);
+ 		um_host_run(hostfs_do_set_attr, &call, true);		/* the host waits for the lock of the file */
+ 		cut = !call.ret && attr->ia_size != old;
+-		if (cut)
++		if (cut) {
++			hostfs_changed(inode, 0);
+ 			i_size_write(inode, attr->ia_size);
++		}
+ 		up_write(&HOSTFS_I(inode)->cut);
+ 	} else {
+ 		hostfs_do_set_attr(&call);

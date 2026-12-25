@@ -310,7 +310,7 @@ jobs:
       - name: Host packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends flex bison bc
+          sudo apt-get install -y -q --no-install-recommends flex bison bc e2fsprogs btrfs-progs xfsprogs dosfstools
       - name: Build, smoke-test
         run: kernels/lkl/build.sh all
         env:

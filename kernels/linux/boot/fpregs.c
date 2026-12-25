@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // The check "fpregs" (init.c), x86_64: the FP registers of a thread are its own. A UML
 // kernel saves and loads them itself, and in ptrace mode it leaves them in the host
-// process when nobody else used it (patch linux-7.4/0174). Each step loads the 16 XMM
-// registers and MXCSR, makes one system call with no C code in between, and reads
+// process when nobody else used it (patch linux-7.4/0174). Each step loads the vector
+// registers as wide as the CPU has them (XMM, YMM or ZMM), MXCSR, and a number and the
+// control word of the x87, makes one system call with no C code in between, and reads
 // them back:
 //  - 4 threads of one program with values of their own, over system calls that
 //    let another thread run, that change a mapping, and over page faults;
@@ -11,6 +12,9 @@
 //  - a program whose debugger reads and sets them, and one whose debugger skips an
 //    instruction with a bad address, so that no signal and no mapping comes of it;
 //  - an exec(): the new program starts with the default of MXCSR.
+#ifdef __x86_64__
+#include <cpuid.h>
+#endif
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -32,16 +36,57 @@
 #define MXCSR 0x1f80U	// the default; bits 13 and 14: how to round
 
 struct fp {
-	uint8_t xmm[16][16];
+	uint8_t v[32][64];	// the first 16 bytes of the first 16: XMM
 	uint32_t mxcsr;
+	uint16_t cw;
+	double x87;
 };
 
+static int width, regs;		// of a register, in bytes; how many there are
+
 #define EACH(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15)
-#define LOAD(n) "movdqu 16*" #n "(%%r12), %%xmm" #n "\n"
-#define SAVE(n) "movdqu %%xmm" #n ", 16*" #n "(%%r13)\n"
+#define MORE(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(24) X(25) X(26) X(27) X(28) X(29) X(30) X(31)
+#define LOAD(n) "movdqu 64*" #n "(%%r12), %%xmm" #n "\n"
+#define SAVE(n) "movdqu %%xmm" #n ", 64*" #n "(%%r13)\n"
+#define LOADY(n) "vmovdqu 64*" #n "(%%r12), %%ymm" #n "\n"
+#define SAVEY(n) "vmovdqu %%ymm" #n ", 64*" #n "(%%r13)\n"
+#define LOADZ(n) "vmovdqu64 64*" #n "(%%r12), %%zmm" #n "\n"
+#define SAVEZ(n) "vmovdqu64 %%zmm" #n ", 64*" #n "(%%r13)\n"
 #define NAME(n) "xmm" #n,
 
 static const uint32_t normal = MXCSR;
+static const uint16_t normal_cw = 0x37f;
+_Static_assert(__builtin_offsetof(struct fp, mxcsr) == 2048 && __builtin_offsetof(struct fp, cw) == 2052 &&
+	       __builtin_offsetof(struct fp, x87) == 2056, "the numbers in CALL");
+
+// What the CPU has and the kernel shows.
+static void look(void)
+{
+	unsigned a, b, c, d, low = 0, high;
+
+	width = 16;
+	regs = 16;
+	__cpuid(1, a, b, c, d);
+	if (!(c & 1u << 27) || !(c & 1u << 28))	// OSXSAVE, AVX
+		return;
+	__asm__ volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+	if ((low & 6) != 6)
+		return;
+	width = 32;
+	__cpuid_count(7, 0, a, b, c, d);
+	if ((low & 0xe6) == 0xe6 && b & 1u << 16) {	// AVX512F
+		width = 64;
+		regs = 32;
+	}
+}
+
+#define CALL(LOADS, SAVES) \
+	__asm__ volatile("lea 1f(%%rip), %%rbx\n fldl 2056(%%r12)\n fldcw 2052(%%r12)\n" LOADS \
+			 "ldmxcsr 2048(%%r12)\n movb $1, (%[t])\n 1: syscall\n" SAVES \
+			 "stmxcsr 2048(%%r13)\n fnstcw 2052(%%r13)\n fstpl 2056(%%r13)\n ldmxcsr %[n]\n fldcw %[w]\n" \
+			 : "=a"(ret) : "a"(nr), "D"(a), "r"(rsi), "d"(c), "r"(r12), "r"(r13), [t] "r"(touch), [n] "m"(normal), \
+			   [w] "m"(normal_cw) \
+			 : EACH(NAME) "rbx", "rcx", "r11", "st", "memory", "cc")
 
 // Load IN, write a byte to TOUCH, make the system call NR, save to OUT. RBX has the
 // address after the write, for a debugger.
@@ -52,24 +97,39 @@ static long call(const struct fp *in, struct fp *out, char *touch, long nr, long
 	register struct fp *r13 __asm__("r13") = out;
 	long ret;
 
-	__asm__ volatile("lea 1f(%%rip), %%rbx\n" EACH(LOAD) "ldmxcsr 256(%%r12)\n movb $1, (%[t])\n 1: syscall\n"
-			 EACH(SAVE) "stmxcsr 256(%%r13)\n ldmxcsr %[n]\n"
-			 : "=a"(ret) : "a"(nr), "D"(a), "r"(rsi), "d"(c), "r"(r12), "r"(r13), [t] "r"(touch), [n] "m"(normal)
-			 : EACH(NAME) "rbx", "rcx", "r11", "memory", "cc");
+	switch (width) {
+	case 16: CALL(EACH(LOAD), EACH(SAVE)); break;
+	case 32: CALL(EACH(LOADY), EACH(SAVEY)); break;
+	default: CALL(EACH(LOADZ) MORE(LOADZ), EACH(SAVEZ) MORE(SAVEZ)); break;
+	}
 	return ret;
 }
 
 static void fill(struct fp *f, unsigned seed)
 {
-	for (int i = 0; i < 16; i++)
-		for (int k = 0; k < 16; k++)
-			f->xmm[i][k] = seed * 37 + i * 16 + k;
+	for (int i = 0; i < 32; i++)
+		for (int k = 0; k < 64; k++)
+			f->v[i][k] = seed * 37 + i * 16 + k * 3;
 	f->mxcsr = MXCSR | (seed & 3) << 13;
+	f->cw = normal_cw | (seed & 3) << 10;
+	f->x87 = seed + 0.5;
 }
 
 static int same(const struct fp *a, const struct fp *b)
 {
-	return !memcmp(a->xmm, b->xmm, sizeof(a->xmm)) && a->mxcsr == b->mxcsr;
+	for (int i = 0; i < regs; i++)
+		if (memcmp(a->v[i], b->v[i], width))
+			return 0;
+	return a->mxcsr == b->mxcsr && a->cw == b->cw && a->x87 == b->x87;
+}
+
+// OUT: IN after somebody has set the XMM registers and MXCSR to those of X.
+static void mix(struct fp *out, const struct fp *in, const struct fp *x)
+{
+	*out = *in;
+	for (int i = 0; i < 16; i++)
+		memcpy(out->v[i], x->v[i], 16);
+	out->mxcsr = x->mxcsr;
 }
 
 static volatile long rounds, wrong;
@@ -114,7 +174,8 @@ static void handler(int sig, siginfo_t *si, void *p)
 	(void)si;
 	call(&junk, &out, &c, SYS_getppid, 0, 0, 0);
 	if (change) {
-		memcpy(uc->uc_mcontext.fpregs->_xmm, set.xmm, sizeof(set.xmm));
+		for (int i = 0; i < 16; i++)
+			memcpy(&uc->uc_mcontext.fpregs->_xmm[i], set.v[i], 16);
 		uc->uc_mcontext.fpregs->mxcsr = set.mxcsr;
 	}
 }
@@ -122,25 +183,29 @@ static void handler(int sig, siginfo_t *si, void *p)
 static int traced(const struct fp *in)
 {
 	struct user_fpregs_struct r;
-	struct fp out;
+	struct fp out, want;
 	pid_t p;
 	int st, end;
 	char c;
 
+	mix(&want, in, &set);
 	p = fork();
 	if (p < 0)
 		return 1;
 	if (!p) {
 		ptrace(PTRACE_TRACEME, 0, 0, 0);
 		call(in, &out, &c, SYS_kill, getpid(), SIGSTOP, 0);
-		_exit(!same(&out, &set));
+		_exit(!same(&out, &want));
 	}
 	if (waitpid(p, &st, 0) != p || !WIFSTOPPED(st) || ptrace(PTRACE_GETFPREGS, p, 0, &r))
 		return 1;
-	st = memcmp(r.xmm_space, in->xmm, sizeof(in->xmm)) || r.mxcsr != in->mxcsr;
+	st = r.mxcsr != in->mxcsr || r.cwd != in->cw;
+	for (int i = 0; i < 16; i++)
+		st |= memcmp((char *)r.xmm_space + 16 * i, in->v[i], 16) != 0;
 	if (st)
 		printf("podos-boot: fpregs: a debugger reads other registers than the program has\n");
-	memcpy(r.xmm_space, set.xmm, sizeof(set.xmm));
+	for (int i = 0; i < 16; i++)
+		memcpy((char *)r.xmm_space + 16 * i, set.v[i], 16);
 	r.mxcsr = set.mxcsr;
 	if (ptrace(PTRACE_SETFPREGS, p, 0, &r) || ptrace(PTRACE_CONT, p, 0, 0))
 		return 1;
@@ -184,11 +249,12 @@ int fpregs_check(void)
 	static char *const args[] = {"/init", "-fpregs", NULL};
 	int bad[6] = {0}, st;
 	pthread_t t[THREADS];
-	struct fp in, out;
+	struct fp in, out, want;
 	void *r;
 	long p;
 	char c;
 
+	look();
 	rounds = wrong = 0;
 	for (uintptr_t i = 0; i < THREADS; i++)
 		if (pthread_create(&t[i], NULL, thread, (void *)i))
@@ -205,7 +271,8 @@ int fpregs_check(void)
 		fill(&in, i);
 		change = i & 1;
 		call(&in, &out, &c, SYS_tkill, syscall(SYS_gettid), SIGUSR1, 0);
-		bad[1] += !same(&out, change ? &set : &in);
+		mix(&want, &in, &set);
+		bad[1] += !same(&out, change ? &want : &in);
 		// The same registers again, with nothing in between.
 		call(&out, &in, &c, SYS_getppid, 0, 0, 0);
 		bad[1] += !same(&out, &in);
@@ -230,9 +297,9 @@ int fpregs_check(void)
 		_exit(2);
 	}
 	bad[4] = p < 0 || waitpid(p, &st, 0) != p || st;
-	printf("podos-boot: fpregs: %ld rounds of %d threads, %ld with registers of another; faults: threads %d, "
+	printf("podos-boot: fpregs: %d registers of %d bits and the x87: %ld rounds of %d threads, %ld with registers of another; faults: threads %d, "
 	       "signals %d, fork %d, debugger %d, skipped fault %d, exec %d\n",
-	       rounds, THREADS, wrong, bad[0], bad[1], bad[2], bad[3], bad[5], bad[4]);
+	       regs, width * 8, rounds, THREADS, wrong, bad[0], bad[1], bad[2], bad[3], bad[5], bad[4]);
 	return bad[0] || bad[1] || bad[2] || bad[3] || bad[4] || bad[5];
 }
 #else

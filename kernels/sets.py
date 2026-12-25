@@ -33,7 +33,7 @@ ARCHS = ("amd64", "arm64")
 FORMATS = {"ext4.zst": "ext4_zst", "erofs": "erofs", "oci.tar": "oci_archive"}
 BOOT = "root=/dev/vda rw console={c} podos.verify panic=-1"
 UML_BOOT = "mem=2G seccomp=never ubd0=DISK root=/dev/ubda rw con0=fd:0,fd:1 con=null podos.verify panic=-1"
-UML_MOUNT = "mem=512M ubd0r=IMAGE initrd=INITRAMFS con0=fd:0,fd:1 con=null panic=-1"
+UML_MOUNT = "mem=512M seccomp=never ubd0r=IMAGE initrd=INITRAMFS con0=fd:0,fd:1 con=null panic=-1"
 # The checks of release.yml (job rungs): (arch, rung, kernel target,
 # format, init, console, command line, evidence, proof). The evidence is
 # the release asset that the check writes: {p} is the profile. A check

@@ -1,23 +1,25 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # Build the Linux Kernel Library (LKL) of podos: a static liblkl.a and its
-# headers for x86_64 musl, HZ=100, from the pinned lkl/linux commit
-# (pin.env) plus the podos patches (patches/), with the pinned LLVM.
+# headers for x86_64 musl, HZ=100, from the pinned Linux of kernel.org
+# (pin.env) plus LKL_LINUX_PATCHES and patches/, which hold the port of
+# lkl/linux to it, with the pinned LLVM.
 #
-#   kernels/lkl/build.sh [all|toolchain|source|lib|smoke|dist]  (default: all)
+#   kernels/lkl/build.sh [all|toolchain|source|lib|smoke|check|dist]  (default: all)
 #
 # Steps:
 #   toolchain  LLVM (kernels/toolchain.env) and a musl sysroot: musl-dev and
 #              linux-libc-dev of the pinned Debian snapshot, with the
 #              compiler-rt start files and builtins of the LLVM release
-#   source     fetch LKL_COMMIT (checked) and apply patches/ (git am)
+#   source     fetch LKL_SRC_URL (checked) and apply patches/
 #   lib        liblkl.a with arch/lkl defconfig plus lkl.config
 #   smoke      link smoke.c static against liblkl.a, boot LKL, call getpid
+#   check      the tests of LKL as static programs (check.sh)
 #   dist       liblkl.a (no debug info), headers.tar.gz, config,
 #              BUILDINFO.txt, artifact.json and SHA256SUMS in $OUT
 #
 # Variables: PODOS_WORK (default .work/lkl), PODOS_DL, OUT, JOBS.
-# Exit codes: 0 done, 1 a step or the smoke test failed, 2 a pin or a
+# Exit codes: 0 done, 1 a step or a test failed, 2 a pin or a
 # checksum is wrong, 64 usage.
 set -euo pipefail
 
@@ -66,24 +68,27 @@ step_toolchain() {
 	mv "$sr.tmp" "$sr"
 }
 
-git_podos() {
-	git -C "$src" -c user.name=podos -c user.email=podos@localhost -c commit.gpgsign=false "$@"
-}
+# The patches in their order, as paths from kernels/.
+patches=()
+for p in $LKL_LINUX_PATCHES; do patches+=("linux/patches/$p"); done
+for p in "$here"/patches/*.patch; do patches+=("lkl/patches/${p##*/}"); done
 
 step_source() {
-	local p
-	if [ ! -d "$src/.git" ]; then
-		log "fetch $LKL_REPO at $LKL_COMMIT"
-		checkout_commit "$src" "$LKL_REPO" "$LKL_COMMIT"
-	fi
-	if ! git -C "$src" rev-parse -q --verify podos >/dev/null; then
-		[ "$(git -C "$src" rev-parse HEAD)" = "$LKL_COMMIT" ] || die "$src is not at $LKL_COMMIT" 2
-		git_podos checkout -q -b podos
-		for p in "$here"/patches/*.patch; do
-			git_podos am -q --committer-date-is-author-date "$p" || die "patch does not apply: $p"
+	local f p sums
+	# A changed patch needs a fresh tree: patches do not unapply.
+	sums="$(cd "$here/.." && sha256sum "${patches[@]}" | sha256sum)"
+	if [ "$(cat "$src/.podos-patches" 2>/dev/null)" != "$sums" ]; then
+		log "source ${LKL_SRC_URL##*/} into $src"
+		f="$(fetch "$LKL_SRC_URL" "$LKL_SRC_SHA256")"
+		rm -rf "$src" "$src.tmp" && mkdir -p "$src.tmp"
+		tar -xJf "$f" -C "$src.tmp" --strip-components=1
+		for p in "${patches[@]}"; do
+			patch -d "$src.tmp" -p1 --forward --quiet <"$here/../$p" || die "patch does not apply: $p"
 		done
+		printf '%s\n' "$sums" >"$src.tmp/.podos-patches"
+		mv "$src.tmp" "$src"
 	fi
-	log "source: $(git -C "$src" rev-parse --short HEAD) on $LKL_COMMIT"
+	log "source: ${LKL_SRC_URL##*/} with LKL of $LKL_COMMIT"
 }
 
 make_lkl() {
@@ -98,11 +103,16 @@ make_lkl() {
 }
 
 step_lib() {
-	cat "$src/arch/lkl/configs/defconfig" "$here/lkl.config" >"$src/arch/lkl/configs/podos_defconfig"
+	local def="$src/arch/lkl/configs/podos_defconfig"
+	cat "$src/arch/lkl/configs/defconfig" "$here/lkl.config" >"$def.new"
+	# tools/lkl makes .config only when there is none.
+	cmp -s "$def.new" "$def" || rm -f "$src/.config"
+	mv "$def.new" "$def"
 	log "liblkl.a (JOBS=$jobs)"
 	make_lkl "$src/tools/lkl/liblkl.a"
 	grep -qx 'CONFIG_HZ=100' "$src/.config" || die "the LKL .config has no CONFIG_HZ=100"
 	grep -qx 'CONFIG_DEBUG_INFO_NONE=y' "$src/.config" || die "the LKL .config builds debug info"
+	grep -qx '# CONFIG_KALLSYMS_ALL is not set' "$src/.config" || die "the LKL .config keeps the names of data symbols"
 }
 
 step_smoke() {
@@ -123,6 +133,10 @@ step_smoke() {
 	esac
 }
 
+step_check() {
+	"$here/check.sh" "$llvm" "$sr" "$src/tools/lkl" "$src/tools/lkl/include" "$src/tools/lkl/liblkl.a" "$work/check"
+}
+
 step_dist() {
 	local inc="$src/tools/lkl/include"
 	rm -rf "$out" && mkdir -p "$out"
@@ -134,11 +148,12 @@ step_dist() {
 		--exclude='*.cmd' --exclude=.gitignore -cf - . | gzip -n -9 >"$out/headers.tar.gz"
 	cp "$src/.config" "$out/config"
 	{
-		echo "lkl $LKL_REPO commit $LKL_COMMIT"
-		(cd "$here" && sha256sum pin.env lkl.config smoke.c patches/*.patch)
+		echo "source $LKL_SRC_URL sha256 $LKL_SRC_SHA256"
+		echo "lkl https://github.com/lkl/linux commit $LKL_COMMIT, ported by patches/0001"
+		(cd "$here/.." && sha256sum lkl/{pin.env,lkl.config,smoke.c,check.sh,virtio-race.c,kallsyms.c} "${patches[@]}")
 		"$llvm/bin/clang" --version | sed -n 1p
 		echo "musl-dev ${MUSL_DEV_AMD64_URL##*/} sha256 $MUSL_DEV_AMD64_SHA256"
-		[ -f "$work/smoke.txt" ] && cat "$work/smoke.txt"
+		cat "$work/smoke.txt" "$work/check/check.txt"
 	} >"$out/BUILDINFO.txt"
 	python3 -I "$repo/kernels/linux/artifact.py" "$out" lkl "$(make -s -C "$src" kernelversion)" \
 		lkl liblkl.a static "x86_64 musl: a static Linux Kernel Library (liblkl.a), HZ=100" ||
@@ -149,11 +164,12 @@ step_dist() {
 }
 
 case "${1:-all}" in
-all) step_toolchain; step_source; step_lib; step_smoke; step_dist ;;
+all) step_toolchain; step_source; step_lib; step_smoke; step_check; step_dist ;;
 toolchain) step_toolchain ;;
 source) step_source ;;
 lib) step_lib ;;
 smoke) step_smoke ;;
+check) step_check ;;
 dist) step_dist ;;
-*) echo "usage: $0 [all|toolchain|source|lib|smoke|dist]" >&2; exit 64 ;;
+*) echo "usage: $0 [all|toolchain|source|lib|smoke|check|dist]" >&2; exit 64 ;;
 esac

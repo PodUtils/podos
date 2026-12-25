@@ -8296,6 +8296,13 @@ reaches `running`. Each start of a unit costs about 25 million instructions of
 3. Build it with `images.yml` for both architectures, and compare two builds.
 4. Run the cross-rung check with it (`release.yml`, job `rungs`).
 
+Done, 2026-12-25: steps 1, 2 and 4, in the release `podos-20261225-013ed82` (run
+51774233266, job `rungs (web)`). Step 3: `images/repeat.sh IMAGE ARCH` builds two times and
+compares each file, and `repeat.yml` runs it each Tuesday for both architectures. amd64
+passed on a rootless docker with Linux 6.18: 5 files with the same bytes. For arm64 the
+runs 51750443508, 51774233266 and 51800776176, of three commits, gave the same four
+files. Left: the first run of `repeat.yml`.
+
 ## Prove
 
 ```sh
@@ -8539,49 +8546,68 @@ the disk. The kernels of 7.3.7 fail the same check.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
-`liblkl.a` is on Linux 6.18.0, and each other kernel of podos is on 7.x.
-`lkl/linux` has no tree after 6.18 (read on 2026-12-24: master `276e63de2375`
-is 6.18.0). A port by podos builds and links on 7.4, but the smoke program
-hangs. The library stays on the pin of `kernels/lkl/pin.env`.
+`liblkl.a` was on Linux 6.18.0, and each other kernel of podos is on 7.x. The
+smoke program of a port to 7.4 stopped before its first call.
 
 ## Premise
 
-The branch `wip/lkl74` holds the port. Its patch `linux-7.4/0001` of LKL is
-`lkl/linux` master merged onto v7.4 (9 conflicts). Its patch `0002` lets the
-kernel program `kallsyms` read a vmlinux of the type `ET_REL`. `LKL_TRIAL=7.4` of
-`kernels/lkl/build.sh` builds it.
+`lkl/linux` has no tree after 6.18 (master `0c39b6fbf482`, read on 2026-12-25), so
+podos keeps the port as `0001` of `kernels/lkl/patches/`.
 
-Measured in run 51524497569 with `loglevel=8 initcall_debug`: each initcall
-returns, and the last line is `Run /init as init process`. No panic and no
-warning follows. Two stack snapshots, 4 s apart, show the thread of the idle
-task in `do_idle()` (`tick_nohz_next_event()`, `arch_cpu_idle_enter()`), with
-23 s of CPU time. Each other thread waits on a futex. The main thread waits in
-`lkl_start_kernel()` for `init_sem`, which `lkl_run_init()` posts.
-
-So the init task sleeps between `kernel_execve("/init")` and the `sem_up()` of
-`lkl_run_init()`. The idle task spins because `wakeup_idle_host_task()` does
-nothing before `syscalls_init()`. That is a result, not the cause.
-
-Not known: what the init task waits for. 7.4 changed `begin_new_exec()`: it
-closes files and cancels io_uring earlier, `exec_mmap()` allocates a
-`task_exec_state`, and `setup_new_exec()` releases the old address space.
+The cause: `lkl_run_init()` set `init_pid_ns.child_reaper` to 0 and then started
+`idle_host_task`. `alloc_pid()` of 7.4 gives -EINVAL for each PID but 1 in a
+namespace with no reaper; 6.18 asks that for `set_tid` only. The result was not
+read. With no `idle_host_task` nothing gives the CPU of LKL to a host thread. Task
+1 did not sleep in `begin_new_exec()`: a debugger shows that `lkl_start_kernel()`
+returned and that the first `lkl_syscall()` waited.
 
 ## Approach
 
-1. Print the state and the kernel stack of task 1 from the idle task, or put
-   `lkl_printf()` between the steps of `begin_new_exec()`.
-2. Fix the wait in `arch/lkl`, or drop the port when `lkl/linux` has a tree on
-   7.4 or later.
+1. Patch `0003`: `child_reaper` stays PID 1, and a failure there is a panic with
+   one line.
+2. Patch `0004`: barriers for the virtio devices (pull request 660 of `lkl/linux`).
+3. `0112` and `0113` of `kernels/linux/patches/linux-7.4`: a shorter boot.
+4. `kernels/lkl/check.sh`: the tests of LKL as static programs, `virtio-race.c` and
+   `kallsyms.c`, in each build.
+5. The 6.18 pin, its patches and its kept copy are deleted.
 
 ## Prove
 
 ```sh
-LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
+kernels/lkl/build.sh all   # smoke, then 9 lines "check: ..."
 ```
+
+## Done
+
+Measured on 2026-12-25 on a Linux 6.18 x86_64 test machine with 5 CPUs:
+
+* Without `0003` the smoke program stops for 120 s; with it, `lkl-getpid 1`. No other
+  change between the two runs.
+* `check.sh` passes on the released 6.18 library and on this one: boot 35 tests, disk
+  10 each with ext4, btrfs, XFS and VFAT, net 11 each on loopback and on a pipe.
+* No hang: 100 of 100 smoke runs, 150 of 150 boot tests, and 100 of 100 for loopback
+  and for each file system.
+* Two clean builds in two directories give the same bytes in each file.
+* Speed, 6.18 against 7.4: `getpid` 48 to 89 ns against 47 to 77 ns (medians of five
+  runs), boot 82 ms against 55 ms (median of 15, with `0112` and `0113`).
+* `liblkl.a` is 21.8 MB; it was 20.6 MB. The three largest causes: 0.72 MB of
+  `.rela.data`, because `kallsyms` of 7.4 makes a relocation for each name (a linked
+  program has none of them); 0.37 MB more code in `.text`; 0.20 MB of its relocations.
+  `KALLSYMS_ALL` is off, and `0002` drops the names of data: 1.04 MB less.
+* `virtio-race.c`, 1000000 rounds on x86_64: the released 6.18 library lost 4836 to
+  5988 kicks in three runs, and this one 0. A lost kick is a request that waits for ever.
+* `kallsyms.c`: 22121 of 51238 names had a wrong address before the change of `0002`,
+  and 0 after it. The 6.18 library has the same fault.
+
+`CONFIG_CRYPTO` is not set on 7.4. On 6.18 only Btrfs selected it, for its checksums; on
+7.4 Btrfs takes them from `lib/crypto`. The disk test passes on Btrfs with each of
+`crc32c`, `xxhash`, `sha256` and `blake2b`. The file `/proc/crypto` is gone. No program
+could use an algorithm of that list: the socket for it (`AF_ALG`, `CRYPTO_USER_API`) was
+off on 6.18 too. `CRYPTO_ANSI_CPRNG` of the LKL configuration does not exist on 7.4.
 
 # T-116: PVM host interface updates and open review items
 
@@ -12906,7 +12932,7 @@ Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` a
 **Milestone:** M1
 **Priority:** P2
 **Effort:** L
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -12940,13 +12966,54 @@ Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` a
    `close()`, and not at the `write()` that made it.
 6. A mount option for the present way, for a share that both sides write.
 
+What `linux-7.4/0183` does, and where it is not the plan:
+
+- The bytes go to the host 20 ms after the first of them and not after a pause: a program
+  that writes all the time would else keep them for ever. 1 MiB does not wait for that.
+- `mmap()` and a lock write nothing out. The pages of a mapping are those of `write()`, and a
+  lock of the guest is not seen by the host.
+- A change of times, modes or owner and a new link write out too, and so does a `stat()`
+  that asks for a time. The time of a file is then the same before and after `close()`;
+  before, it was another one for 50 of 50 files.
+- `writethrough` is a flag of the share and an option of the mount. `append` implies it.
+- `write()` waits for the host as before for the first bytes of an empty file, with less than
+  128 MiB of room on the host, after an error (60 s for no room and a quota, else 10 s), and
+  when a byte of the file waits for more than 1 s. So a program still waits while the host
+  holds its file; the guest CPUs do not.
+
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc boot   # hostjob: files, held
+kernels/linux/build.sh uml-smp boot      # hostwrite; hostjob: files, held
+kernels/linux/build.sh uml-inproc boot
 ```
 
 And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
+
+The first form had four faults that this check did not see and a second reader found: old
+memory of the guest in the file of the host after a short `write()`; an error that a child
+took from its parent; zeros in place of a line of the host after `fstat()`; and the bytes of a
+file in another one after a rename on the host. Each one has a case now, and `random` lets the
+guest and the host change one file by chance.
+
+2026-12-25, a leased machine, `uml-smp` and `uml-inproc` with 2 CPUs. Red on the present kernels:
+`times`. Red on a form with no limit of 1 s: `held`, 3 of 3 runs (the writes of more than 2 s
+were gone); green with it, 4 of 4, and at most about 1 s was gone. Red on kernels with one fault put in (`uml-smp`): whole pages to the host, no write-back
+at `close()`, none at `rename()`, the length of the host taken always, several passes at a
+time. Green on both new kernels: all boots of `hostwrite`, and `random` with 6 seeds of 40 s
+(10,200 rounds, 249,000 calls). `random` found the fault in 3 of 3 faulty kernels.
+
+A halt by mconsole: a program writes a number to a share, and then to a second mount with
+`writethrough`. 6 of 6 halts kept the first number. Without the repair 5 of 6 lost some. No boot
+check does this.
+
+The speed, 2026-12-25, a leased machine with nothing else to do, in turns, up to the end of
+`close()`, on the disk: 4 KiB on `uml-inproc` 198 MB/s before `0140` (range 121 to 610), 191 with
+it (88 to 498), 448 with `0183` (156 to 540), 11 rounds. An earlier series the same day gave 201,
+86 and 234. The other sizes are in `kernels/README.md`. New files of 4 KiB on a tmpfs: 29,940,
+22,472 and 25,739 a second (5 rounds).
+
+Open: the whole boot check of `uml` and `uml-smp-bbr3` with the last form, and a release with it.
 
 # T-231: uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it
 
@@ -13184,7 +13251,7 @@ PODOS_KEPT_ONLY=1 hypervisors/qemu/build.sh amd64   # with docker.io and the Alp
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -13216,6 +13283,19 @@ reads it.
 grep -L "No available targets" LOGS   # the logs of the job unkernel of 20 runs
 ```
 
+## Done
+
+2026-12-25. The cause is in the source of Zig 0.16.0. The threads of `prelink_group` call
+`initializeLLVMTarget()` with no lock (`src/codegen/llvm.zig`, `src/link/Lld.zig`), and
+`TargetRegistry::RegisterTarget()` of LLVM is not safe for threads. A thread that stops
+before `FirstTarget = &T` for `arm64_32` takes `aarch64` out of the list when it goes on, and
+its name stays set, so nobody adds it again. A copy of that function with a stop at that
+place gives the same text each time. Not shown: the fault in the binary of Zig itself.
+
+`kernels/unkernel/tools/zig-retry.c` runs each Zig of the build. After this text and no
+other it runs the command again one time and prints a line. `zig-retry-test.sh` has eight
+cases, and the smoke test runs them.
+
 # T-220: The headers package of a native kernel can hold a temporary file of kbuild
 
 **Source:** Run 51793748127 of `kernels.yml`, second attempt, 2026-12-25
@@ -13223,7 +13303,7 @@ grep -L "No available targets" LOGS   # the logs of the job unkernel of 20 runs
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -13235,21 +13315,34 @@ differs too.
 
 ## Premise
 
-kbuild writes a generated header as `.tmp_NAME` first and then compares or renames it.
-By reading: the target of the package copies the directory while another job of the same
-`make` does that. Not shown with a slow step in between.
+`debian/rules` makes the packages side by side. `binary-libc-dev` runs
+`headers_install`, and `filechk` writes each wrapper header of
+`generated/uapi/asm` again: first `.tmp_NAME.h`, then a comparison, then it removes
+the file. `binary-headers` copies that directory with `tar` at the same time. podos
+built `linux-libc-dev` and deleted it.
 
 ## Approach
 
-1. Make the generated headers before the package, in a `make` of their own.
-2. Or leave each `.tmp_*` out of the copy, in patch 0008 of `linux-7.4`.
-3. A check: no file `.tmp_*` in a package.
+`linux-7.4/0004`: with `KDEB_NO_LIBC_DEV` set, `mkdebian` names no `linux-libc-dev`,
+so nothing writes headers during the copy. `build.sh` sets it, and stops when a
+headers package holds a `.tmp_*`.
 
 ## Prove
 
 ```sh
-dpkg-deb -c linux-headers-*_arm64.deb | grep -c '/\.tmp_'    # 0, in 10 builds
+dpkg-deb -c linux-headers-*.deb | grep -c '/\.tmp_'    # 0
 ```
+
+## Done
+
+Measured on 2026-12-25 with a small x86_64 kernel, `make -j4 bindeb-pkg`, and a
+`sleep 0.3` in `filechk` between the temporary file and its comparison:
+
+* Without the variable, two builds gave packages with 2 and 3 files `.tmp_*.h`
+  and two SHA-256.
+* With it, 3 builds gave no such file and one SHA-256 (`7a610ec8ed7133e7...`).
+
+Not run: a full build of `native-arm64` and `native-x86_64` with the patch.
 
 # T-235: UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s
 
@@ -13374,6 +13467,204 @@ guest sent no more in the last 2 s of the test in 5 of 9 boots of two older vers
 4 of 4. `uml` with one CPU, `vecnet`: 0.04 s and no packet
 dropped with the patch, 1.94 s and 1536 dropped without it.
 
+# T-270: UML: a file on a share loses data when its other hard link is looked up
+
+**Source:** the work on T-230, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program of the guest writes to the end of a file on hostfs. Another one looks at a second
+hard link of that file (`stat`, `ls -l`, `find`) at the same moment. The file gets its old
+length back in the guest, and the next `write()` with `O_APPEND` goes over bytes that are
+there. Those bytes are lost, also on the host, and no call gives an error.
+
+## Premise
+
+`hostfs_iget()` asks the host for the length, finds the inode in use, and sets its length to
+that answer. A `write()` on another CPU has made the file longer since then.
+
+How often the file was cut in 3 s, with a program that writes 10 bytes at a time and one that
+calls `stat()` on the other name (`hostwrite`, mode `names`):
+
+| Kernel | Release | Cuts |
+| --- | --- | --- |
+| `uml-smp` | `podos-20261202-3faa81e`, the first | 72 |
+| `uml-smp` | `podos-20261216-ad0aa94` | 439 |
+| `uml-smp` | `podos-20261225-013ed82` | 26 |
+| `uml-inproc` | `podos-20261225-013ed82`, the first | 138 |
+| `uml` | `podos-20261216-ad0aa94`, `podos-20261225-013ed82` | 0 |
+
+`uml` has one CPU, and nothing between the answer and its use lets another task run. A file
+with one name is safe while it is open: its name is not looked up again. `uml-smp-bbr3` has the
+code of `uml-smp` and was not run.
+
+## Approach
+
+`linux-7.4/0180`: `hostfs_refresh()` takes the answer of the host only when no `write()` and no
+truncate came since the question. When the length has changed on the host, the clean pages
+from the smaller end on go away: the page at the old end has zeros where the host has bytes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # hostwrite: names
+```
+
+2026-12-26, a leased machine: 955 and 93 cuts on the kernels of `086f5142` for `uml-smp` and
+`uml-inproc`, 0 with `0180`. Open: a release with it.
+
+# T-271: UML: a limit for the size of a file on the host ends the guest
+
+**Source:** the work on T-230, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+On a host with `ulimit -f`, a write behind the limit ends the UML kernel with SIGXFSZ (exit
+153). The guest has no message and no chance to write its other data.
+
+## Premise
+
+The kernel neither took the signal nor ignored it. It lives when its parent ignores the
+signal, as Python and some shells of hosted machines do. So the check `diskerror` passed, and
+`hostwrite` passed or failed by the machine that started it.
+
+## Approach
+
+`linux-7.4/0181`: ignore SIGXFSZ. The write fails with `EFBIG`, and the program of the guest
+gets an error.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # hostwrite: error, started with the usual action of the signal
+```
+
+2026-12-25: without `0181` the kernels of `uml-smp` and `uml-inproc` ended in 1 of 1 run each.
+With it the check passes. Open: a release with it.
+
+# T-272: uml-inproc: a write() from memory that ends at a page with no access never returns
+
+**Source:** the work on T-230, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program calls `write()` with a buffer of which the first bytes can be read and the rest is
+in a page with `PROT_NONE`. Linux writes the good bytes and returns their number. On
+`uml-inproc` the call never returns, and no signal ends it.
+
+## Premise
+
+Seen on a tmpfs of the guest and on hostfs, with the kernel of `086f5142` and with one of
+2026-12-24 from before `0140`, in 1 of 1 run each. A buffer with no good byte gives `EFAULT` at
+once. `uml-smp` returns 10 for 10 good bytes.
+
+Not looked at: why. The loop of a write asks `fault_in_iov_iter_readable()`, and then copies with
+page faults off. When the first says "all is there" and the copy gives nothing, the loop goes
+round for ever.
+
+## Approach
+
+Find what `fault_in_readable()` does for such a page on `uml-inproc`.
+
+## Prove
+
+```c
+m = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+memset(m, 'g', 4096);
+mprotect(m + 4096, 4096, PROT_NONE);
+pwrite(fd, m + 4086, 100, 0);   /* must be 10 */
+```
+
+And `boot/hostwrite.sh` runs its short write on `uml-inproc` too (`noshort`).
+
+# T-273: UML: a program that opens a name on a share gets the file that had this name before
+
+**Source:** the review of the write-back of hostfs (T-230), 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program of the guest has a file of a share open. The host renames it and makes a new one with
+that name, as for a log. Another program of the guest opens the name and gets the old file, as
+long as the first one has it open.
+
+## Premise
+
+Read in the code. The guest keeps a name while the file is in use, and hostfs has no
+`d_revalidate()`. Bytes do not go into the wrong file any more (`linux-7.4/0182`).
+
+## Approach
+
+`d_revalidate()` for a file, not for a directory: ask the host for the inode of the name. It
+costs one call for each open of a file that is in use.
+
+## Prove
+
+`boot/hostwrite.sh`, `edges`: a reader of `/h/w` after the rename gets `new`.
+
+# T-274: UML: a program writes into another file of the host after a rename there
+
+**Source:** the review of the write-back of hostfs (T-230), 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program of the guest has a file on a share open to write only. The host renames it and
+makes a new one with the old name, as for a log. Another program of the guest opens that name
+to read. From then on, the first program writes into the new file, over its bytes, and the
+renamed file misses them. No call gives an error.
+
+## Premise
+
+The second open needs more rights than the FD of the inode has. `hostfs_open()` opened the name
+again and put the result under the inode with `dup3()`, and did not look which file it was.
+
+Run on `uml-smp` and `uml-inproc` of `086f5142`: the renamed file had "old" and not "oldmore", the
+new one "newmore" and not "new". A program that had the old file open to read got the bytes
+of the new one. The function is that of upstream Linux. The check is red on `uml-smp` of
+`podos-20261202-3faa81e` (the first release), `podos-20261216-ad0aa94` and
+`podos-20261225-013ed82`, on `uml` of the last two, and on `uml-inproc` of the last one.
+
+A file that is mounted by itself (`docker run -v FILE:FILE`) has the same fault, with no second
+program: read it, let the host replace it, and append to it. When nobody has read it before, the
+bytes go into the middle of the new file: "a l+nger one" for "a longer one" and a "+".
+
+## Approach
+
+`linux-7.4/0182`: compare the two files. When they differ, look the name up again. Who has no
+name to look up gets the file that is open.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # hostwrite: edges
+```
+
+2026-12-26: red on both kernels before, green with `0182`. Open: a release with it.
+
 # T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
 
 **Source:** The review of the whole module for T-116, 2026-12-25
@@ -13412,6 +13703,48 @@ one of at least seven CPU models by chance, and KVM shows no `INVLPGB` to a gues
 grep -c invlpgb /proc/cpuinfo   # on the host: not 0
 kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG   # pass
 ```
+
+# T-300: The check of a full disk raced with the repair of the system and with journald
+
+**Source:** Run 51814539400 of `release.yml`, job `web / checks (node-debian, node)`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+Check 15 was red in two points: `E: Could not get lock /var/lib/dpkg/lock-frontend. It is
+held by process 669 (dpkg)`, and "journald writes again". The bundle and the image had the
+bytes of `podos-20261225-013ed82`, where it was green.
+
+## Premise
+
+Measured on a rootless host with those files. `guest-repair.timer` fires 8 s after the
+boot, and the unit waits until no package tool runs. Then it runs `dpkg --configure -a`,
+for 1 to 5 s after the room is back, while the check does the same by hand. journald reads
+the free space every 30 s. A rotation before that deletes the files that it has just
+archived ("max 16M, 0B free"), and the check found none: 2 of 8 rounds with no apt.
+
+## Approach
+
+1. The check stops the timer and starts the unit itself. The unit must leave whole packages.
+2. The error of dpkg must name the missing room. The exit code 2 of a held lock is not enough.
+3. The check of journald waits until journald sees the room.
+4. `DPkg::Lock::Timeout "60"` in the images `web` and `ubuntu`: apt waits for that repair.
+
+## Prove
+
+```sh
+node images/web/system/run.mjs --src SRC --bundle unkernel.wasm --image web-arm64.kwroot.erofs --packages webpkgs.ext4 --only 15
+```
+
+## Done
+
+2026-12-25. With the image of the release, the new line "apt waits for another package
+tool" is red (exit 100, the lock). With the setting in the same machine, the whole check is
+green (9 lines). Not run yet: an image that is built with the setting, and Chrome.
 
 # T-330: UML: TCP connections of the guest hang for minutes after passt stood still under full load
 
