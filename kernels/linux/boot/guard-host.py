@@ -253,6 +253,31 @@ class Guest:
         return sum(seen.values()) + private
 
 
+def threads(guest, path):
+    """What each host thread of a guest that stands still does: how many of a kind, then one line for each of the first process"""
+    kinds, lines = {}, []
+    for p in guest.pids():
+        try:
+            tasks = os.listdir(f"/proc/{p}/task")
+        except OSError:
+            continue
+        for t in tasks:
+            has = []
+            for name in ("stat", "wchan", "syscall"):
+                try:
+                    with open(f"/proc/{p}/task/{t}/{name}") as f:
+                        has.append(f.read().strip())
+                except OSError:
+                    has.append("?")
+            stat = has[0].rsplit(") ", 1)[-1].split(" ")
+            kind = f"{stat[0]} {has[1]} syscall {has[2].split(' ')[0]}"
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if int(p) in guest.mains or stat[0] in "RD":
+                lines.append(f"{p} {t} {stat[0]} utime {stat[11] if len(stat) > 11 else '?'} {has[1]} {has[2][:120]}")
+    with open(path, "w") as f:
+        f.write("".join(f"{n} threads: {k}\n" for k, n in sorted(kinds.items(), key=lambda x: -x[1])) + "\n".join(lines[:200]) + "\n")
+
+
 def main():
     cut = sys.argv.index("--")
     log, total, free = open(sys.argv[1], "w", buffering=1), int(sys.argv[2]), int(sys.argv[3])
@@ -323,10 +348,16 @@ def main():
     guest, least, dry, dry_for, longest, late, last, said = Guest(os.path.realpath(sys.argv[cut + 1])), {}, 0, 0.0, 0.0, 0, time.time(), 0.0
     guest.mains = [r.pid for r in runs]
     state = State(cmd)
+    moved, was, shown, lines_of_host = time.time(), None, False, 0
     while any(r.poll() is None for r in runs):
         state.look()
         used = guest.used()
         at = time.time()
+        if (used >> 10, log.tell() - lines_of_host) != was:
+            was, moved = (used >> 10, log.tell() - lines_of_host), at
+        elif at - moved > 60 and not shown:     # neither the console nor the memory has moved for a minute
+            shown = True
+            threads(guest, sys.argv[1] + ".threads")
         step, last = at - last, at
         longest = max(longest, step)
         late += step > 0.05
@@ -361,7 +392,7 @@ def main():
             info.set(have, view == "lxcfs")
         if at - said > 0.25:
             said = at
-            log.write(f"{at - began:7.2f} host: has {have >> 10} MiB, the guest {used >> 10}, others {int(hold['have']) >> 10}\n")
+            lines_of_host += log.write(f"{at - began:7.2f} host: has {have >> 10} MiB, the guest {used >> 10}, others {int(hold['have']) >> 10}\n")
         time.sleep(0.002)
     t.join()
     if real:
