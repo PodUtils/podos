@@ -30,6 +30,8 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
 - Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
   panic, before os_dump_core() ends the threads. After that each write is direct.
 - Where nothing may sleep (early boot, a panic), the call is made directly.
+- os_out_say() is for a line of UML itself, from any thread and any signal handler: it
+  waits for no lock and for no file.
 
 Still made by the guest CPU: open, close, read, stat, readdir and the changes of names
 and modes on hostfs (T-222).
@@ -39,16 +41,16 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/drivers/chan_user.c |   9 ++
  arch/um/drivers/line.c      |  38 ++++-
  arch/um/drivers/line.h      |   1 +
- arch/um/include/shared/os.h |  22 +++
+ arch/um/include/shared/os.h |  23 +++
  arch/um/kernel/Makefile     |   2 +
- arch/um/kernel/hostjob.c    |  96 +++++++++++++
+ arch/um/kernel/hostjob.c    |  96 +++++++++++
  arch/um/kernel/um_arch.c    |   1 +
  arch/um/os-Linux/Makefile   |   3 +
  arch/um/os-Linux/file.c     |   1 +
- arch/um/os-Linux/hostjob.c  | 335 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/hostjob.c  | 381 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
- fs/hostfs/hostfs_kern.c     | 111 ++++++++++++---
- 12 files changed, 598 insertions(+), 22 deletions(-)
+ fs/hostfs/hostfs_kern.c     | 111 ++++++++++---
+ 12 files changed, 645 insertions(+), 22 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -181,10 +183,10 @@ index e8bd6f3dfb507771e1d7f9e89252904e14240199..e5dbdbbdb5b2c81da217780c4505f0cf
  };
  
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
-index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..3e46e09668d07aeb1aa1a8ad52810f61d46268d6 100644
+index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..580a6d86338afd7fc668b14ed46c6fde727d8fca 100644
 --- a/arch/um/include/shared/os.h
 +++ b/arch/um/include/shared/os.h
-@@ -310,6 +310,28 @@ extern void os_timer_disable(int cpu);
+@@ -310,6 +310,29 @@ extern void os_timer_disable(int cpu);
  extern long long os_persistent_clock_emulation(void);
  extern long long os_nsecs(void);
  
@@ -202,6 +204,7 @@ index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..3e46e09668d07aeb1aa1a8ad52810f61
 +int os_jobs_start(int bell);
 +int os_out_file(int fd, const void *buf, unsigned long n, int drop);
 +int os_out_is_file(int fd);
++int os_out_say(int fd, const void *buf, unsigned long n);
 +void os_out_forget(int fd);
 +void os_out_flush(int ms);
 +int os_out_start(void);
@@ -366,10 +369,10 @@ index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..b63af467278fb0281f69c4ed27555b30
  
 diff --git a/arch/um/os-Linux/hostjob.c b/arch/um/os-Linux/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b8f1dfd59c5bd13f04aea8434181f1aca2c84a6
+index 0000000000000000000000000000000000000000..fd1f4213ef15ffdf4e711f4b1f0814df3623fb14
 --- /dev/null
 +++ b/arch/um/os-Linux/hostjob.c
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,381 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host threads for calls that can wait in the host, and for the output of a console that is a file.
@@ -394,6 +397,19 @@ index 0000000000000000000000000000000000000000..9b8f1dfd59c5bd13f04aea8434181f1a
 +	while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE))
 +		while (__atomic_load_n(l, __ATOMIC_RELAXED))
 +			__builtin_ia32_pause();
++}
++
++/* For a caller that may have interrupted the holder on this very thread */
++static int try_lock(int *l)
++{
++	int i;
++
++	for (i = 0; i < 100000; i++) {
++		if (!__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE))
++			return 1;
++		__builtin_ia32_pause();
++	}
++	return 0;
 +}
 +
 +static void unlock(int *l)
@@ -626,10 +642,38 @@ index 0000000000000000000000000000000000000000..9b8f1dfd59c5bd13f04aea8434181f1a
 +	return NULL;
 +}
 +
++static int out_look(int fd)
++{
++	int known = fd >= 0 && fd < (int)sizeof(out_kind), kind = known ? get(out_kind[fd]) : 0;
++	struct stat st;
++
++	if (!kind) {
++		kind = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? 1 : -1;
++		if (known)
++			set(out_kind[fd], kind);
++	}
++	return kind > 0;
++}
++
 +/* Does a thread write what goes to this FD? Known after the first write. */
 +int os_out_is_file(int fd)
 +{
 +	return fd >= 0 && fd < (int)sizeof(out_kind) && get(out_kind[fd]) > 0 && __atomic_load_n(&out_runs, __ATOMIC_ACQUIRE);
++}
++
++/* out_lock is held. 0: no room */
++static int out_put(int fd, const void *buf, unsigned long n)
++{
++	struct out_rec rec = { .fd = fd, .len = n };
++	unsigned long head = get(out_head);
++
++	if (OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) < n + sizeof(rec))
++		return 0;
++	ring_put(head, &rec, sizeof(rec));
++	ring_put(head + sizeof(rec), buf, n);
++	__atomic_store_n(&out_head, head + sizeof(rec) + n, __ATOMIC_RELEASE);
++	__atomic_add_fetch(&out_seq, 1, __ATOMIC_SEQ_CST);
++	return n;
 +}
 +
 +/*
@@ -638,43 +682,46 @@ index 0000000000000000000000000000000000000000..9b8f1dfd59c5bd13f04aea8434181f1a
 + */
 +int os_out_file(int fd, const void *buf, unsigned long n, int drop)
 +{
-+	struct out_rec rec = { .fd = fd, .len = n };
-+	unsigned long room, head;
-+	int on, ret = n;
++	int on, ret;
 +
 +	if (!__atomic_load_n(&out_runs, __ATOMIC_ACQUIRE) || !n || n > OUT_SIZE / 2)
 +		return -1;
-+	if (fd < 0 || fd >= (int)sizeof(out_kind) || !get(out_kind[fd])) {
-+		struct stat st;
-+		int file = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
-+
-+		if (fd >= 0 && fd < (int)sizeof(out_kind))
-+			set(out_kind[fd], file ? 1 : -1);
-+		if (!file)
-+			return -1;
-+	} else if (get(out_kind[fd]) < 0) {
++	if (!out_look(fd))
 +		return -1;
-+	}
 +	on = um_set_signals(0);
 +	lock(&out_lock);
-+	head = get(out_head);
-+	room = OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE));
-+	if (room < n + sizeof(rec)) {
-+		if (drop)
-+			__atomic_add_fetch(&out_lost, n, __ATOMIC_SEQ_CST);
-+		else
-+			ret = 0;
-+	} else {
-+		ring_put(head, &rec, sizeof(rec));
-+		ring_put(head + sizeof(rec), buf, n);
-+		__atomic_store_n(&out_head, head + sizeof(rec) + n, __ATOMIC_RELEASE);
-+	}
-+	__atomic_add_fetch(&out_seq, 1, __ATOMIC_SEQ_CST);
++	ret = out_put(fd, buf, n);
 +	unlock(&out_lock);
 +	um_set_signals(on);
-+	if (__atomic_load_n(&out_asleep, __ATOMIC_SEQ_CST))
-+		wake_one(&out_seq);
++	if (ret) {
++		if (__atomic_load_n(&out_asleep, __ATOMIC_SEQ_CST))
++			wake_one(&out_seq);
++	} else if (drop) {
++		__atomic_add_fetch(&out_lost, n, __ATOMIC_SEQ_CST);
++		ret = n;
++	}
 +	return ret;
++}
++
++/*
++ * The same for a line of UML itself, from any thread and also from a signal handler: it waits for nothing. 1: taken, or lost and counted.
++ * 0: the caller writes it.
++ */
++int os_out_say(int fd, const void *buf, unsigned long n)
++{
++	int ok = 0;
++
++	if (!os_out_is_file(fd))
++		return 0;
++	if (try_lock(&out_lock)) {
++		ok = out_put(fd, buf, n);
++		unlock(&out_lock);
++	}
++	if (!ok)
++		__atomic_add_fetch(&out_lost, n, __ATOMIC_SEQ_CST);
++	else if (__atomic_load_n(&out_asleep, __ATOMIC_SEQ_CST))
++		wake_one(&out_seq);
++	return 1;
 +}
 +
 +/* The FD is closed: its number can name something else next */
@@ -701,8 +748,10 @@ index 0000000000000000000000000000000000000000..9b8f1dfd59c5bd13f04aea8434181f1a
 +	struct os_helper_thread *td;
 +	int err = os_run_helper_thread(&td, out_thread, NULL);
 +
-+	if (!err)
++	if (!err) {
++		out_look(2);		/* for os_out_say() */
 +		__atomic_store_n(&out_runs, 1, __ATOMIC_RELEASE);
++	}
 +	return err;
 +}
 diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c

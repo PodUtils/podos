@@ -18,16 +18,25 @@ sleeps on a futex, which only this kernel wakes. A thread that is stopped or
 traced, that gets no CPU, or that waits in another call of the host gives one
 line.
 
+The watcher must not wait for the host itself. When stderr is a file, its lines go
+through the buffer of 0140, and another thread writes them. When the host does not take
+them, they are lost, and the guest still ends. A pipe that nobody reads costs a line
+200 ms, and the next lines nothing.
+
+A host without /proc/PID/task/TID/syscall (gVisor) does not say that a thread sleeps on
+a futex. Then the kernel's own words decide: a CPU in idle, and a thread that has no
+CPU, sleep on one.
+
 Reproducer: echo 1 >/sys/module/um/parameters/stand_still (the check
 "standstill" of the boot check).
 ---
  arch/um/include/asm/inproc.h |   3 +
- arch/um/inproc/host.c        | 192 +++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/host.c        | 200 +++++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/trap.c        |  24 ++++++
- 3 files changed, 219 insertions(+)
+ 3 files changed, 227 insertions(+)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 0f50d4dbda32ceae8f7cbb03c678c3275a089e1a..547b689f2f22ebfc4674acd7f52864e2db323dc5 100644
+index 91ba96a75eb5a627e28fd340b958b9730c5a1ca2..49b5451edacb1fa4b3d3780c77295cf535c351a2 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -85,6 +85,7 @@ struct um_hthread {
@@ -55,10 +64,20 @@ index 0f50d4dbda32ceae8f7cbb03c678c3275a089e1a..547b689f2f22ebfc4674acd7f52864e2
  void um_host_refill(void);
  int um_ended_pids(int *pids, int max, bool pool);
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a4325cf294b 100644
+index 03992f70296a9860f51e9db331065c0866f08f6c..dc1e2d96d8ebe5db4f2dd1a9cd466dff4903e0fd 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
-@@ -222,6 +222,7 @@ static void um_ht_init(struct um_hthread *ht)
+@@ -90,6 +90,9 @@ void um_hprintf(const char *fmt, ...)
+ 	va_start(ap, fmt);
+ 	n = vscnprintf(buf, sizeof(buf), fmt, ap);
+ 	va_end(ap);
++	/* a file: the host can hold up who writes it, and this can be the watcher that has to end the guest (os-Linux/hostjob.c) */
++	if (os_out_say(2, buf, n))
++		return;
+ 	/* a pipe that is full because nobody reads it must not hold up the end of the guest: the line is lost then */
+ 	for (i = 0; i < 20; i++) {
+ 		ready = hsys3(__NR_poll, &pfd, 1, READ_ONCE(stuck) ? 0 : 200);
+@@ -222,6 +225,7 @@ static void um_ht_init(struct um_hthread *ht)
  	ht->vcpu = NULL;
  	ht->next = NULL;
  	ht->step = "made";
@@ -66,7 +85,7 @@ index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a43
  	ht->sig_most = 0;
  }
  
-@@ -1806,6 +1807,196 @@ static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
+@@ -1806,6 +1810,201 @@ static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
  	um_end_guest(UM_EXIT_LOST);
  }
  
@@ -149,6 +168,7 @@ index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a43
 +{
 +	char buf[240], *p;
 +	unsigned long before = *ran;
++	struct um_vcpu *v;
 +	int i;
 +
 +	*state = '-';
@@ -173,7 +193,11 @@ index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a43
 +		return *ran - before >= UM_STUCK_RAN;
 +	case 'S':
 +		um_host_says(ht, "syscall", buf, sizeof(buf));
-+		return simple_strtoul(buf, &p, 10) == __NR_futex && p != buf;
++		if (buf[0])
++			return simple_strtoul(buf, &p, 10) == __NR_futex && p != buf;
++		/* the host does not say it (gVisor has no such file): a CPU in idle, and a thread that waits for a CPU, sleep on a futex */
++		v = READ_ONCE(ht->vcpu);
++		return !READ_ONCE(ht->running) || (v && READ_ONCE(v->idle));
 +	case 'Z': case 'X':
 +		return true;
 +	}
@@ -263,7 +287,7 @@ index 03992f70296a9860f51e9db331065c0866f08f6c..30e5906d2180273c89e2a53342521a43
  void um_reaper_thread(void)
  {
  	int si[32], ret = um_wait_end(0, si, true);
-@@ -1843,6 +2034,7 @@ void um_reaper_thread(void)
+@@ -1843,6 +2042,7 @@ void um_reaper_thread(void)
  				um_check_wake(v, ht);
  		}
  		um_reap_dead();
