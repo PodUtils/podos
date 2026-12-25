@@ -13,21 +13,37 @@ the trust of a guest, and nothing said so.
   for the mode first (0131), so this comes before each test of the host.
 - A second line in the kernel log, after that of the mode: "UML untrusted code: yes, inside
   an outer sandbox" or "UML untrusted code: no, each program can act as root of the
-  guest". The line of the mode stays as it was: programs read it.
+  guest". In ptrace mode on a host that refuses the filter of 0161: "no, the host
+  refuses a seccomp filter for the stub: ...".
+- seccomp=never ends with exit code 14 on such a host, as the target uml did. The line of the mode stays as it was: programs read it.
 
 Origin: podos, T-160. Not in Linux mainline.
 
 Reproducer: linux seccomp=never seccomp=on; echo $?
 ---
- arch/um/kernel/skas/process.c |  3 +++
- arch/um/os-Linux/start_up.c   | 18 +++++++++++++++---
- 2 files changed, 18 insertions(+), 3 deletions(-)
+ arch/um/include/shared/os.h   | 1 +
+ arch/um/kernel/skas/process.c | 5 +++++
+ arch/um/os-Linux/hostcheck.c  | 4 ++--
+ arch/um/os-Linux/start_up.c   | 24 +++++++++++++++++++++---
+ 4 files changed, 29 insertions(+), 5 deletions(-)
 
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 76149f9..47ff4b6 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -201,6 +201,7 @@ void *os_mremap_rw_shared(void *old_addr, size_t old_size, size_t new_size);
+ /* start_up.c */
+ extern void os_early_checks(void);
+ extern int os_seccomp_wanted(void);
++extern int os_seccomp_never(void);
+ 
+ /* hostcheck.c */
+ extern void os_host_check(int ncpus_given);
 diff --git a/arch/um/kernel/skas/process.c b/arch/um/kernel/skas/process.c
-index 7fb3010..607c3f7 100644
+index 7fb3010..e5b148e 100644
 --- a/arch/um/kernel/skas/process.c
 +++ b/arch/um/kernel/skas/process.c
-@@ -58,11 +58,14 @@ void initial_jmpbuf_unlock(void)
+@@ -58,11 +58,16 @@ void initial_jmpbuf_unlock(void)
   * number of CPUs, so that the init of a guest can read the mode from
   * /dev/kmsg before it starts a payload. os_early_checks() chooses the mode
   * before printk works, so the line comes from an initcall.
@@ -38,11 +54,32 @@ index 7fb3010..607c3f7 100644
  	pr_info("UML userspace mode: %s, ncpus %d\n",
  		using_seccomp ? "seccomp" : "ptrace", uml_ncpus);
 +	pr_info("UML untrusted code: %s\n", using_seccomp ?
-+		"no, each program can act as root of the guest" : "yes, inside an outer sandbox");
++		"no, each program can act as root of the guest" : stub_no_filter ?
++		"no, the host refuses a seccomp filter for the stub: a call that escapes ptrace() can reach the memory of the guest kernel" :
++		"yes, inside an outer sandbox");
  	return 0;
  }
  early_initcall(uml_mode_report);
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+index 21ee404..8e7e855 100644
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -781,11 +781,11 @@ void __init os_host_check(int ncpus_given)
+ 		if (!((needs[i].modes | needs[i].killed | needs[i].wanted) & mode))
+ 			continue;
+ 		code = run_test(i);
+-		if (code && (needs[i].wanted & mode)) {
++		if (code && (needs[i].wanted & mode) && !os_seccomp_never()) {
+ 			stub_no_filter = 1;	/* the only one of its kind */
+ 			continue;
+ 		}
+-		if (!code || (!(needs[i].modes & mode) && !test_killed))
++		if (!code || (!((needs[i].modes | needs[i].wanted) & mode) && !test_killed))
+ 			continue;
+ 		if (seccomp == 1 && mode == MODE_SECCOMP && !(needs[i].modes & MODE_PTRACE)) {
+ 			mode = MODE_PTRACE;	/* seccomp=auto: from the first need again */
 diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
+index 2423f94..7ad6dd4 100644
 --- a/arch/um/os-Linux/start_up.c
 +++ b/arch/um/os-Linux/start_up.c
 @@ -423,6 +423,7 @@ void  __init get_host_cpu_features(
@@ -53,7 +90,7 @@ diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
  
  static int __init uml_seccomp_config(char *line, int *add)
  {
-@@ -430,25 +431,36 @@ static int __init uml_seccomp_config(cha
+@@ -430,25 +431,42 @@ static int __init uml_seccomp_config(char *line, int *add)
  
  	if (strcmp(line, "off") == 0)
  		seccomp_config = 0;
@@ -84,6 +121,12 @@ diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
  	return seccomp_config;
  }
  
++/* Untrusted code: no start without the filter of the stub */
++int __init os_seccomp_never(void)
++{
++	return seccomp_never;
++}
++
  __uml_setup("seccomp=", uml_seccomp_config,
 -"seccomp=<on/auto/off>\n"
 +"seccomp=<on/auto/off/never>\n"

@@ -10042,7 +10042,8 @@ kernels/linux/build.sh uml-smp all   # the whole boot check in both modes, ptrac
 
 * `linux-7.4/0160` to `0163`: in ptrace mode the stub keeps no memory FD and has a filter, the
   guest reads the host clock, and `seccomp=never` refuses each other mode.
-  `0131` tests a filter and `close_range()` for ptrace mode too.
+  A host that refuses the filter: ptrace mode goes on without it and says so in the kernel
+  log, and `seccomp=never` ends with 14. `close_range()` is not needed.
 * The series was slower than `uml` at first: 2 to 9 % for a system call. `0171` (`current`
   with no call), `0172` (no lock when nothing is to be synced), `0173` (no filling after a
   flush) and `0174` (the FP registers stay in the stub) turned that round.

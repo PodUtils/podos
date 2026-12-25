@@ -30,7 +30,7 @@ mode ptrace refused: ptrace
 * `need` lines: one test for each thing that a mode of UML needs.
 * `mode` lines: `inproc` is `uml-inproc`, `seccomp` is `uml-smp` with
   `seccomp=on`, `ptrace` is `uml-smp` with
-  `seccomp=never`.
+  `seccomp=off`; `seccomp=never` needs `seccomp-filter` too.
   Each kernel tests all three, so one program is enough to choose.
 * The exit code is 0 when this kernel runs in one of its modes, else 14 or 15.
 

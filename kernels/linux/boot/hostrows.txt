@@ -63,17 +63,18 @@ cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 | ok | ok | -
 yama-1         | host:kernel.yama.ptrace_scope=1 | none | - | ok | ok | ok
 yama-2         | host:kernel.yama.ptrace_scope=2 | none | - | ok | ok | 14:ptrace
 ptrace         | - | ptrace | - | ok | ok | 14:ptrace
-seccomp        | - | seccomp-filter | - | ok | 14:seccomp-filter | 14:seccomp-filter
+seccomp        | - | seccomp-filter | - | ok | 14:seccomp-filter | ok:UML untrusted code: no, the host refuses
+never          | - | seccomp-filter | seccomp=never | - | - | 14:seccomp-filter
 dispatch       | - | syscall-user-dispatch | - | 14:syscall-user-dispatch | ok | ok
 wx-memory      | - | wx-memory | - | 14:wx-memory | 14:wx-memory | 14:wx-memory
 mdwe           | - | mdwe | - | 14:wx-memory | 14:wx-memory | 14:wx-memory
 memfd          | - | memfd | - | 14:memfd | ok | ok
 no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file
 execveat       | - | execveat | - | ok | 14:execveat | 14:execveat
-close-range    | - | close-range | - | ok | 14:close-range | 14:close-range
+close-range    | - | close-range | - | ok | 14:close-range | ok:UML untrusted code: yes
 kill-close     | - | close-range,kill | - | ok | 14:close-range | 14:close-range
 kill-memfd     | - | memfd,kill | - | 14:memory-file | 14:memory-file | 14:memory-file
 kill-ptrace    | - | ptrace,kill | - | ok | ok | 14:ptrace
-kill-seccomp   | - | seccomp-filter,kill | - | ok | 14:seccomp-filter | 14:seccomp-filter
+kill-seccomp   | - | seccomp-filter,kill | - | ok | 14:seccomp-filter | ok:UML untrusted code: no, the host refuses
 affinity       | - | sched-setaffinity | - | ok | ok | ok
 personality    | - | personality | - | ok | ok | ok

@@ -18,6 +18,9 @@ mmap() has no recvmsg(): syscall_fd_num tells the stub.
 Seccomp mode does not change: its stub keeps the memory FD on purpose (0016), and
 is for one trust domain only.
 
+A host without close_range(): userspace_tramp() has closed all but two FDs then, and the
+stub closes the one of the memory by its number.
+
 Cost: one sendmsg() in the kernel, one recvmsg() and one close() in the stub for
 each batch with an mmap(). The kernel keeps one host socket for each guest MM.
 
@@ -31,13 +34,13 @@ both modes. Not in Linux mainline.
 Reproducer: the list of the FDs of the stubs in kernels/linux/boot/check.sh with
 seccomp=off. Without the patch: 3 -> /tmp/#NNN (deleted). With it: only the socket.
 ---
- arch/um/kernel/skas/mmu.c       |   2 +-
- arch/um/kernel/skas/stub.c      | 112 ++++++++++++++++++++++------------------
- arch/um/kernel/skas/stub_exe.c  |  15 ++++--
- arch/um/os-Linux/internal.h     |   1 +
- arch/um/os-Linux/skas/mem.c     |  35 +++++--------
- arch/um/os-Linux/skas/process.c |  82 ++++++++++++++++-------------
- 6 files changed, 134 insertions(+), 113 deletions(-)
+ arch/um/kernel/skas/mmu.c       | 2 +-
+ arch/um/kernel/skas/stub.c      | 112 ++++++++++++++++++++++++++++++------------------------------
+ arch/um/kernel/skas/stub_exe.c  | 17 ++++++++++++-----
+ arch/um/os-Linux/internal.h     | 1 +
+ arch/um/os-Linux/skas/mem.c     | 35 ++++++++++++++---------------------
+ arch/um/os-Linux/skas/process.c | 82 ++++++++++++++++++++++++++++++------------------------------
+ 6 files changed, 136 insertions(+), 113 deletions(-)
 
 diff --git a/arch/um/kernel/skas/mmu.c b/arch/um/kernel/skas/mmu.c
 index 38bcefa..6a6894b 100644
@@ -156,7 +159,7 @@ index b9a4595..8b86622 100644
  	long res;
  
  	stub_clear_align_check(uc->uc_mcontext.gregs[REG_EFL]);
-@@ -207,39 +248,10 @@ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+@@ -207,39 +248,10 @@ restart_wait:
  	if (res < 0 && res != -EAGAIN)
  		stub_syscall1(__NR_exit_group, 1);
  
@@ -200,7 +203,7 @@ index b9a4595..8b86622 100644
  	if (res < 0 || d->restart_wait) {
  		/* Report SIGSYS if we restart. */
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 4f7adfd..57ad10c 100644
+index 4f7adfd..065311e 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
 @@ -532,11 +532,8 @@ noinline static void real_init(void)
@@ -217,7 +220,7 @@ index 4f7adfd..57ad10c 100644
  
  	/* map stub code + data */
  	res = stub_syscall6(STUB_MMAP_NR,
-@@ -585,6 +582,14 @@ noinline static void real_init(void)
+@@ -585,6 +582,16 @@ noinline static void real_init(void)
  		res = stub_syscall3(__NR_close_range, mem + 1, ~0U, 0);
  		if (res != 0)
  			stub_syscall1(__NR_exit, 13);
@@ -227,16 +230,18 @@ index 4f7adfd..57ad10c 100644
 +		 * this process, and the memory FD gives all memory of the kernel.
 +		 */
 +		res = stub_syscall3(__NR_close_range, 1, ~0U, 0);
++		if (res != 0)	/* a host without it: userspace_tramp() left this one only */
++			res = stub_syscall2(__NR_close, init_data.stub_data_fd, 0);
 +		if (res != 0)
 +			stub_syscall1(__NR_exit, 13);
  	}
  
  	/* setup signal stack inside stub data */
 diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
-index 5e84455..3aab5e7 100644
+index 70d0726..4b6d039 100644
 --- a/arch/um/os-Linux/internal.h
 +++ b/arch/um/os-Linux/internal.h
-@@ -27,6 +27,7 @@ int os_signals_pending(void);
+@@ -28,6 +28,7 @@ int os_signals_pending(void);
   */
  extern __thread int userspace_wait;
  int wait_stub_done(int pid);
@@ -279,7 +284,7 @@ index fe409cb..6c85e8a 100644
  		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
  		if (err && errno == ESRCH) {
  			err = -ESRCH;
-@@ -155,8 +154,7 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+@@ -155,8 +154,7 @@ gone:
  		mm_idp->syscall_data_len = 0;
  	}
  
@@ -320,10 +325,10 @@ index fe409cb..6c85e8a 100644
  		if (phys_fd == prev_fd) {
  			sc->mem.length += len;
 diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
-index 2af94b4..95df324 100644
+index 3e2ec21..e8e9ab0 100644
 --- a/arch/um/os-Linux/skas/process.c
 +++ b/arch/um/os-Linux/skas/process.c
-@@ -162,6 +162,48 @@ int wait_stub_done(int pid)
+@@ -163,6 +163,48 @@ bad_wait:
  	return -ESRCH;
  }
  
@@ -372,7 +377,7 @@ index 2af94b4..95df324 100644
  /* 0, or -ESRCH: the stub is gone, see wait_stub_done() */
  int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  {
-@@ -171,40 +213,10 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+@@ -172,40 +214,10 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
  	do {
  		/* No wait for a stub is without a limit: see os_stub_gone() */
  		const struct timespec look = { .tv_nsec = 200 * 1000 * 1000 };
@@ -414,7 +419,7 @@ index 2af94b4..95df324 100644
  			data->signal = 0;
  			__atomic_store_n(&data->futex, FUTEX_IN_CHILD,
  					 __ATOMIC_SEQ_CST);
-@@ -876,7 +888,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -800,7 +812,7 @@ int start_userspace(struct mm_id *mm_id)
  	/* set stack pointer to the end of the stack page, so it can grow downwards */
  	sp = (unsigned long)stack + UM_KERN_PAGE_SIZE;
  
@@ -423,7 +428,7 @@ index 2af94b4..95df324 100644
  	if (socketpair(AF_UNIX, SOCK_STREAM, 0, tramp_data.sockpair)) {
  		err = -errno;
  		printk(UM_KERN_ERR "%s : socketpair failed, errno = %d\n",
-@@ -996,10 +1008,8 @@ int start_userspace(struct mm_id *mm_id)
+@@ -914,10 +926,8 @@ int start_userspace(struct mm_id *mm_id)
  	}
  
  	close(tramp_data.sockpair[0]);

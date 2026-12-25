@@ -106,7 +106,7 @@ diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 --- a/arch/um/os-Linux/hostcheck.c
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,806 @@
+@@ -0,0 +1,803 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -402,11 +402,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +#define MODE_PTRACE	4
 +#define MODE_ALL	7
 +
-+/*
-+ * The stubs of both modes have a filter and close the files that they do not need (stub_exe.c). In ptrace
-+ * mode they run programs that nobody trusts.
-+ */
-+#define MODE_STUB_FILTER	(MODE_SECCOMP | MODE_PTRACE)
++/* A stub in seccomp mode cannot do without these. For ptrace mode see linux-7.4/0160 and 0161 */
++#define MODE_STUB_FILTER	MODE_SECCOMP
 +
 +/* What the last test found: the reason of a refusal. In memory that a child shares (run_test()) */
 +#define WHY_SIZE	512
@@ -467,8 +464,8 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +	if (n == pid && WIFEXITED(status) && !WEXITSTATUS(status))
 +		return 0;
 +	if (n == pid && WIFSIGNALED(status))
-+		return refused("seccomp(): the host ended the test with signal %d; allow it, or take uml-inproc", WTERMSIG(status));
-+	return refused("one more seccomp filter: %s; allow seccomp(), or take uml-inproc",
++		return refused("seccomp(): the host ended the test with signal %d; allow it, or take ptrace mode (seccomp=off)", WTERMSIG(status));
++	return refused("one more seccomp filter: %s; allow seccomp(), or take ptrace mode (seccomp=off)",
 +		       n == pid && WIFEXITED(status) && WEXITSTATUS(status) < 254 ? strerror(WEXITSTATUS(status)) : "it has no effect");
 +}
 +

@@ -20,11 +20,12 @@ nproc-30       | --user own | nproc=30 | hi.small=1 | 14:cpu | ok | ok
 cpus-1.5       | --cpus 1.5 | none | - | 14:cpu | ok:ncpus 2 | ok
 mem-128        | - | none | mem=128M hi.small=1 | 14:cpu | ok | ok
 ptrace         | - | ptrace | - | 14:cpu | ok | 14:ptrace
-seccomp        | - | seccomp-filter | - | 14:cpu | 14:seccomp-filter | 14:seccomp-filter
+seccomp        | - | seccomp-filter | - | 14:cpu | 14:seccomp-filter | ok:UML untrusted code: no, the host refuses
+never          | - | seccomp-filter | seccomp=never | - | - | 14:seccomp-filter
 dispatch       | - | syscall-user-dispatch | - | 14:cpu | ok | ok
 wx-memory      | - | wx-memory | - | 14:cpu | 14:wx-memory | 14:wx-memory
 memfd          | - | memfd | - | 14:cpu | ok | ok
 execveat       | - | execveat | - | 14:cpu | 14:execveat | 14:execveat
-close-range    | - | close-range | - | 14:cpu | 14:close-range | 14:close-range
+close-range    | - | close-range | - | 14:cpu | 14:close-range | ok:UML untrusted code: yes
 affinity       | - | sched-setaffinity | - | 14:cpu | ok | ok
 personality    | - | personality | - | 14:cpu | ok | ok

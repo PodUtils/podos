@@ -381,8 +381,10 @@ The filter permits `recvmsg()` on FD 0, `close()`, `munmap()` and
 `mmap()` (`MAP_SHARED | MAP_FIXED`, with `MAP_POPULATE` or not, below the stub) from the stub code
 page, and `kill(own PID, SIGSTOP)`, `exit_group()`, `time()`,
 `gettimeofday()` and `getcpu()` from any address. Each other call kills
-the stub. A host that refuses one more filter or `close_range()` gives exit code 14:
-`uml-inproc` needs neither. The boot check makes two checks of the filter:
+the stub. On a host that refuses one more filter ptrace mode goes on without it, and the
+kernel log says `UML untrusted code: no, the host refuses a seccomp filter for the stub`.
+Only with `seccomp=never` the kernel ends there, with exit code 14. The boot check makes two
+checks of the filter:
 
 * It cuts the filter out of the patched `stub_exe.c` (`STUB_SRC`, set by
   `build.sh`) and runs it in a host test program

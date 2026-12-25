@@ -32,7 +32,7 @@ Changes since `podos-20261225-013ed82`.
 | `seccomp=off` for untrusted code | `seccomp=never`. It ends the kernel when another word asks for seccomp mode; of the other words the last one wins |
 | `modes[].cmdline` of `uml-ptrace` in a manifest: `seccomp=off` | `seccomp=never`. The kernel of an older release does not know this word |
 | `agent-box-amd64-erofs-uml.txt` and the tuples with `kernel: uml` in `set-amd64-artifact.json` | gone. The rung `uml` stays; its kernel is `uml-smp` |
-| ptrace mode of `uml-smp` on a host that refuses `close_range()` or one more seccomp filter | exit code 14, as `uml` had. `uml-inproc` needs neither |
+| `uml` on a host that refuses one more seccomp filter: exit code 14 | the same with `seccomp=never`. With `seccomp=off` the guest starts, for trusted code: the kernel log says that the filter is missing. A host that only refuses `close_range()` is enough for both |
 
 ### New
 

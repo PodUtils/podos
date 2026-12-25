@@ -20,6 +20,10 @@ permits:
 Each other call, and each call of another ABI, ends the stub process. The guest
 process then gets SIGSEGV.
 
+A host that refuses one more filter: ptrace mode goes on without it, as before this
+patch, and the kernel log says so (0163). os_host_check() finds that out, so that the stub
+does not try where a profile ends the program for the call. seccomp=never does not go on.
+
 MAP_POPULATE is harmless here. It only makes the host fill the new mapping at once,
 with the pages that the first touch of each page gives. FD, offset, address and
 protection are those of the same mmap() without it, and the filter checks the same
@@ -35,11 +39,39 @@ Reproducer: kernels/linux/boot/stubfilter.c runs the filter of this file in a
 program of the host. The boot check counts the filters of each stub: one more than
 its own process has.
 ---
- arch/um/kernel/skas/stub_exe.c | 170 ++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 168 insertions(+), 2 deletions(-)
+ arch/um/include/shared/skas/skas.h      | 1 +
+ arch/um/include/shared/skas/stub-data.h | 1 +
+ arch/um/kernel/skas/stub_exe.c          | 171 ++++++++++++++++++++++++++++++--
+ arch/um/os-Linux/hostcheck.c            | 10 ++++++++--
+ arch/um/os-Linux/skas/process.c         | 4 ++++
+ 5 files changed, 183 insertions(+), 4 deletions(-)
 
+diff --git a/arch/um/include/shared/skas/skas.h b/arch/um/include/shared/skas/skas.h
+index cce9709..82e8ea9 100644
+--- a/arch/um/include/shared/skas/skas.h
++++ b/arch/um/include/shared/skas/skas.h
+@@ -9,6 +9,7 @@
+ #include <sysdep/ptrace.h>
+ 
+ extern int using_seccomp;
++extern int stub_no_filter;
+ 
+ extern void new_thread_handler(void);
+ extern void handle_syscall(struct uml_pt_regs *regs);
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 8ee6ca7..2989517 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -49,6 +49,7 @@ struct stub_init_data {
+ 	int seccomp;
+ 	int hostdev;	/* the stub makes other calls, too (hostdev_kern.c) */
+ 	int threads;	/* the stub makes threads (uml_threads=) */
++	int no_filter;	/* ptrace mode: the host refuses a filter (os_host_check()) */
+ 
+ 	unsigned long stub_start;
+ 
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
-index 57ad10c..b0b3f8b 100644
+index 065311e..f4de372 100644
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
 @@ -205,6 +205,162 @@ static unsigned long host_vdso_clock_gettime(const struct stub_init_data *init)
@@ -205,7 +237,7 @@ index 57ad10c..b0b3f8b 100644
  /*
   * The seccomp filter of the stub in seccomp mode.
   *
-@@ -669,7 +825,8 @@ noinline static void real_init(void)
+@@ -671,7 +827,8 @@ noinline static void real_init(void)
  
  	/*
  	 * If in seccomp mode, install the SECCOMP filter and trigger a syscall.
@@ -215,7 +247,7 @@ index 57ad10c..b0b3f8b 100644
  	 */
  	if (init_data.seccomp) {
  		if (seccomp_filter_install(init_data.stub_start, init_data.hostdev, init_data.threads) != 0)
-@@ -677,9 +834,18 @@ noinline static void real_init(void)
+@@ -679,9 +836,19 @@ noinline static void real_init(void)
  
  		/* Fall through, the exit syscall will cause SIGSYS */
  	} else {
@@ -228,10 +260,77 @@ index 57ad10c..b0b3f8b 100644
 +		 * Guest code runs in this process: a host system call that
 +		 * escapes PTRACE_SYSEMU must not reach the memory file.
 +		 */
-+		if (ptrace_filter_install(init_data.stub_start, pid) != 0)
++		if (!init_data.no_filter &&
++		    ptrace_filter_install(init_data.stub_start, pid) != 0)
 +			stub_syscall1(__NR_exit, 25);
 +
 +		stub_syscall2(__NR_kill, pid, SIGSTOP);
  	}
  
  	stub_syscall1(__NR_exit, 30);
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+index 90fd1e1..21ee404 100644
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -41,6 +41,7 @@
+ #include <init.h>
+ #include <os.h>
+ #include <smp.h>
++#include <skas.h>
+ #include "internal.h"
+ 
+ #ifndef PR_SET_SYSCALL_USER_DISPATCH
+@@ -524,6 +525,7 @@ static const struct {
+ 	int modes;
+ 	int (*test)(void);
+ 	int killed;	/* modes that do without the call, but not when the host ends the program for it */
++	int wanted;	/* modes that are safer with it, and go on without */
+ } needs[] = {
+ 	{ "processes", MODE_ALL, need_tasks },
+ 	{ "cpu", MODE_INPROC, need_cpu },
+@@ -532,7 +534,7 @@ static const struct {
+ 	{ "memfd", MODE_INPROC, need_image_file },
+ 	{ "syscall-user-dispatch", MODE_INPROC, need_dispatch },
+ 	{ "waitid", MODE_INPROC, need_waitid },
+-	{ "seccomp-filter", MODE_STUB_FILTER, need_seccomp },
++	{ "seccomp-filter", MODE_STUB_FILTER, need_seccomp, 0, MODE_PTRACE },
+ 	{ "ptrace", MODE_PTRACE, need_ptrace },
+ 	{ "execveat", MODE_SECCOMP | MODE_PTRACE, need_execveat },
+ 	{ "close-range", MODE_STUB_FILTER, need_close_range, MODE_PTRACE },
+@@ -776,9 +778,13 @@ void __init os_host_check(int ncpus_given)
+ 	uml_seccomp_mode = mode == MODE_SECCOMP;
+ #endif
+ 	for (i = 0; i < NEEDS; i++) {
+-		if (!((needs[i].modes | needs[i].killed) & mode))
++		if (!((needs[i].modes | needs[i].killed | needs[i].wanted) & mode))
+ 			continue;
+ 		code = run_test(i);
++		if (code && (needs[i].wanted & mode)) {
++			stub_no_filter = 1;	/* the only one of its kind */
++			continue;
++		}
+ 		if (!code || (!(needs[i].modes & mode) && !test_killed))
+ 			continue;
+ 		if (seccomp == 1 && mode == MODE_SECCOMP && !(needs[i].modes & MODE_PTRACE)) {
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index e8e9ab0..6dc215a 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -388,6 +388,9 @@ static int host_random(void)
+ 	return known;
+ }
+ 
++/* ptrace mode: the host refuses one more seccomp filter, and the guest runs without */
++int stub_no_filter;
++
+ static int userspace_tramp(void *data)
+ {
+ 	struct tramp_data *tramp_data = data;
+@@ -397,6 +400,7 @@ static int userspace_tramp(void *data)
+ 		.seccomp = using_seccomp,
+ 		.hostdev = uml_hostdev,
+ 		.threads = um_max_slots > 1,
++		.no_filter = stub_no_filter,
+ 		.stub_start = STUB_START,
+ 		.host_vdso_min = task_size,
+ 		.host_random = host_random(),
