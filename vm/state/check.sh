@@ -47,7 +47,8 @@ start
 g 'mkdir -p /var/lib/load && cat >/var/lib/load/load.py' <"$here/guest-load.py"
 g 'set -e; d=$(mktemp -d); mkdir $d/bin; cp /usr/bin/busybox $d/bin/; ln -s busybox $d/bin/sh; tar -C $d -c . | docker import - local/busybox >/dev/null
 	docker run -d --name keep --restart always -v keep:/data local/busybox /bin/sh -c "while :; do echo x >>/data/log; /bin/busybox sleep 0.1; done" >/dev/null
-	systemd-run -q --unit load python3 /var/lib/load/load.py run'
+	systemd-run -q --unit load python3 /var/lib/load/load.py run
+	for i in $(seq 240); do [ ! -s /run/ack ] || exit 0; sleep 0.5; done; exit 1' || die "the load does not start"
 sleep 3
 ack=0
 for n in $(seq "${SAVES:-10}"); do

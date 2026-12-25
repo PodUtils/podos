@@ -133,7 +133,8 @@ of a user namespace, so the table of the host does not change.
 The `publish` job of `release.yml` adds `IMAGE-ARCH-artifact.json`
 (`images/artifact.py`; the fields are in `kernels/README.md`, "The
 manifest of each image"): each file with its role and SHA-256, the trust
-class, the OCI manifest digest, the EROFS algorithms and the rungs.
+class, the OCI manifest digest, the size, SHA-256 and mtime of the unpacked
+ext4 image, the EROFS algorithms and the rungs.
 
 Each file is deterministic: `SOURCE_DATE_EPOCH` of `pin.env` for each time
 stamp, a UUID derived from the name for each file system, sorted tars with
@@ -167,14 +168,14 @@ python3 -I images/uml-base.py verify "$DIR/$manifest" "$DIR/$image.ext4" --manif
 ```
 
 `prepare` verifies the manifest pin, its entries for BUILDINFO and the
-compressed image, and the decompressed SHA-256 from BUILDINFO. It sets the
-mtime to the image's `SOURCE_DATE_EPOCH` from the same BUILDINFO. It
+compressed image, and the size and SHA-256 of the unpacked image (`ext4` in the
+manifest). It sets the canonical mtime of the same field. It
 exposes the file read-only (0444) after verification. It never replaces
 an existing destination. Read-only permissions do not prevent the owner
 from changing the file. Use `verify` before accepting a backed machine.
 This mode reads the base without changing its bytes, mtime or mode. Both
 commands print the raw size, SHA-256, mtime, manifest pin and release in
-JSON. Neither command signs inputs or changes the signed manifest format.
+JSON. Neither command signs inputs.
 
 Keep machine identity and SSH keys in the seed, not in the base.
 Do not edit the base with `debugfs`, even if the edit uses a fixed time.

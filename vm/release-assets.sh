@@ -39,11 +39,10 @@ done
 		echo "* \`uml-inproc-linux\`: its kernel, one static program. **Guest programs and the guest kernel are not protected from each other**: each program in the guest can read and write the kernel and each other program, with the rights of the host user that runs it. Use one machine for one person, one agent or one job (kernels/README.md, uml-inproc). It is new. It passes its checks on hosts with Linux 6.12, 6.18 and 7.3 (TODO/core.md, T-095). \`vm-state\` can save it while it runs."
 		echo "  Known: a program that seals a new memfd while memory is very short can get EBUSY. An old runc (1.1) then fails to start a container: start it again. The runc of this image does not do this."
 		echo "  Known: while the host is short of memory and a program of the guest reads /proc/meminfo some 50 times in a second, the kernel can end another program than the one that takes the memory."
-		echo "  Start it with \`GLIBC_TUNABLES=glibc.pthread.rseq=0\` in its environment (vm/README.md, Use)."
 		echo
 		echo "The three parts booted together in this run. The image and passt also booted with uml-smp of the same commit."
 	else
-		echo "\`vm-state\` saves a *running* machine only with a kernel that has \`ubd.dirty=\` (patch 0049). No release has one yet. With another kernel, save after the machine has powered off."
+		echo "\`vm-state\` saves a *running* machine only with a kernel that has \`ubd.dirty=\` (patch 0049). With another kernel, save after the machine has powered off."
 		echo
 		echo "The image and passt booted together in this run, with uml-smp of the same commit."
 	fi

@@ -14,8 +14,12 @@ s=$(systemctl is-system-running)
 [ "$(hostname)" = vm-check ] && getent hosts vm-check >/dev/null && ok "name from the seed" || bad "name: $(hostname)"
 [ -s /run/../etc/machine-id ] && [ -s /etc/ssh/ssh_host_ed25519_key ] && ok "machine id and host keys of its own" || bad "machine id or host keys"
 [ "$(id -u agent)" = 1000 ] && ok "agent is uid 1000" || bad agent
-t "the notice at login" sh -c 'test -n "$(run-parts /etc/update-motd.d | grep "h [0-9]*m left")"'
+t "the notice at login" sh -c 'grep "h [0-9]*m left" /run/motd.dynamic && ! grep -E "pam_motd.so.*dynamic *\$" /etc/pam.d/sshd /etc/pam.d/login'
 t "tailscaled outlives a full memory" grep -qx -- -900 "/proc/$(systemctl show -p MainPID --value tailscaled)/oom_score_adj"
+t "sshd outlives a full memory, its sessions do not" sh -c 'grep -qx -- -1000 "/proc/$(systemctl show -p MainPID --value ssh)/oom_score_adj" && grep -qx 0 /proc/self/oom_score_adj'
+t "the way in has a slice of its own, with 10 times the share" sh -c 'cd /sys/fs/cgroup && grep -qx 1000 login.slice/cpu.weight && grep -qx 1000 init.scope/cpu.weight && for u in ssh systemd-logind dbus tailscaled podos-vm-alive; do grep -q . "login.slice/$u.service/cgroup.procs" || { echo "$u"; exit 1; }; done'
+# Tailscale SSH: a login shell that is a child of tailscaled (login or su -l).
+t "a login by tailscaled does not outlive a full memory" sh -c 'for u in root agent; do test "$(systemd-run -q --wait --pipe -p OOMScoreAdjust=-900 su -l "$u" -c "cat /proc/self/oom_score_adj")" = 0 || exit 1; done'
 t "a session is no first victim" sh -c 'systemctl start user@1000 && test "$(cat "/proc/$(systemctl show -p MainPID --value user@1000)/oom_score_adj")" = 0 && runuser -u agent -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show -p DefaultOOMScoreAdjust | grep -x "DefaultOOMScoreAdjust=0"'
 # mount(8) starts /usr/sbin/mount.hostfs: with a kernel that has hostfs, the kernel mounts.
 t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs -o ro,/seed none /mnt/seed && findmnt -no FSTYPE,OPTIONS /mnt/seed | grep -E "^hostfs +ro" && test "$(cat /mnt/seed/hostname)" = "$(hostname)" && ! touch /mnt/seed/rw/no 2>/dev/null && test ! -e /run/hostfs && umount /mnt/seed'
@@ -23,14 +27,16 @@ t "hostfs: the mount of the kernel" sh -c 'mkdir -p /mnt/seed && mount -t hostfs
 t "hostfs: the seed, and nothing else of the host" sh -c 'mkdir -p /mnt/no && ! mount -t hostfs -o / none /mnt/no 2>/dev/null && ! mount -t hostfs -o /seed/.. none /mnt/no 2>/dev/null && ! mount -t hostfs -o /disk none /mnt/no 2>/dev/null && ! mountpoint -q /mnt/no'
 t "no way to the memory of the kernel" sh -c 'rm -f /tmp/mem && mknod /tmp/mem c 1 1 && ! head -c 1 /tmp/mem >/dev/null 2>&1 && ! test -e /proc/kcore; r=$?; rm -f /tmp/mem; exit $r'
 t "vm-seed keys: a key that the host adds now" sh -c "echo '# no key' | /usr/lib/podos/vm-seed keys && grep -qx '# no key' /home/agent/.ssh/authorized_keys && sed -i '/^# no key\$/d' /root/.ssh/authorized_keys /home/agent/.ssh/authorized_keys"
+t "vm-seed keys: a file whose last line has no end" sh -c 'f=/root/.ssh/authorized_keys && cp $f /root/ak && printf "# last" >>$f && echo "# new" | /usr/lib/podos/vm-seed keys && grep -qx "# last" $f && grep -qx "# new" $f; r=$?; cat /root/ak >$f; rm /root/ak; sed -i "/^# new\$/d" /home/agent/.ssh/authorized_keys; exit $r'
+if [ -e "/lib/modules/$(uname -r)/modules.builtin" ]; then t "modprobe of a built-in driver" modprobe overlay; else echo "vm check: SKIP: modprobe: no modules/ in the seed"; fi
 t "podos-vm-tailnet starts" systemctl start podos-vm-tailnet
 t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE /)") && b=$(dumpe2fs -h "$(findmnt -nro SOURCE /)" 2>/dev/null | sed -n "s/^Block count: *//p") && test "$((b * 4096))" = "$d" && test "$d" -gt 9000000000'
 t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -x 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
 t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep "via fe80::1 dev eth0"'
 t "sysctl: the image, then the command line" sh -c 'test "$(sysctl -n vm.dirty_bytes vm.dirty_background_bytes | paste -sd,)" = 209715200,41943040'
-t "no variable of the host" sh -c '! tr "\0" "\n" </proc/1/environ | grep TUNABLES'
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
-t "root mounted with discard" sh -c 'findmnt -no OPTIONS / | grep discard'
+# noinit_itable is in the superblock: no word of the command line sets it.
+t "root mounted with discard and noinit_itable" sh -c 'findmnt -no OPTIONS / | grep discard && grep -qx noinit_itable "/proc/fs/ext4/$(basename "$(findmnt -nro SOURCE /)")/options" && ! pgrep ext4lazyinit'
 t "DNS of the host" getent ahosts localhost
 t "no way to a server of the host" sh -c "! timeout 5 bash -c 'echo GET >/dev/tcp/127.0.0.1/$HOST_PORT' && ! timeout 5 bash -c 'echo GET >/dev/tcp/192.168.127.1/$HOST_PORT'"
 t "no way to the metadata address" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80'"
