@@ -39,6 +39,24 @@ each place where the other side is no CPU of the guest:
 - Non-temporal stores need an sfence. Only memcpy() and memset() of the C library
   make them, and each path ends with one.
 
+Measured on a GitHub runner (AMD EPYC 7763, 4 CPUs), old and new in turns, 6 rounds
+each: the change of the median. "=": the interval of 95 % includes 0.
+
+  uml-smp, seccomp mode, ncpus=    1        2        4
+  getppid                        -4.3 %   -4.6 %   -3.8 %
+  fork                           -8.6 %   -6.1 %   -7.4 %
+  fork+exec                      -6.1 %   -4.7 %   -9.1 %
+  mmap+munmap                    -6.5 %   -6.7 %  -10.0 %
+  page fault                     -4.2 %     =        =
+  context switch                 -3.5 %   -4.0 %   -3.4 %
+  pipe, 64 KiB                     =     -29.1 %  -22.2 %
+  4 threads, futex               -6.3 %     =        =
+  200 times /bin/true in sh      -2.5 %     =        =
+  make (Lua, -O0)                -2.2 %     =        =
+
+uml-inproc does not take this patch: most operations gain there too, but fork+exec
+of the bench takes 12 to 22 % longer, and the cause is not known (T-216).
+
 Origin: podos, T-160. Linux 7.4 has this fault.
 
 Reproducer: llvm-objdump -d linux | grep -c mfence
