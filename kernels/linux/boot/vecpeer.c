@@ -13,17 +13,21 @@
 //     is full. Then as 0.
 //  3  as 0, and then for SECONDS the peer closes each connection at once.
 //  4  the peer reads nothing for SECONDS while the guest sends, and then goes on
-//     (T-234, patch 0128). After 0.5 s the network core calls the driver (NETDEV
-//     WATCHDOG); it set the bytes in flight to 0 with packets in the queue, and
-//     the guest panicked in dql_completed() when they went out. After the pause
-//     four processes send more than the queue takes: the driver counted each
-//     packet that it dropped with no lock, and bytes stayed in flight for ever.
-//  5  as 4, and the guest sets the interface down and up while the queue is full.
+//     (T-234, patch 0128). The driver set the bytes in flight to 0 with packets in
+//     the queue, and the guest panicked in dql_completed() when they went out. The
+//     kernel log has at most one line for the pause. After it four processes send more than
+//     the queue takes: the driver counted each packet that it dropped with no lock,
+//     and bytes stayed in flight for ever. Meanwhile the peer sends echo requests
+//     and a process reads the statistics: the reply to a request, for a full
+//     queue, and the reader waited for the lock of each other.
+//  5  as 4, and the guest sets the interface down and up while the queue is full:
+//     the packets that are thrown away do not stay in flight.
 // In 0 to 3 the carrier goes and comes back, an echo request gets its reply, and
 // the kernel log has one line for the end and one for the return.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <linux/ethtool.h>
 #include <linux/sockios.h>
 #include <net/if.h>
@@ -41,6 +45,7 @@
 
 int vecnet_set_up(int s, const char *ifname, int up);
 int vecnet_echo(const char *peer, int id, int seq, int max);
+int vecnet_stats(int s, const char *ifname);
 
 static const struct {
 	int kind, seconds;
@@ -78,22 +83,20 @@ static int carrier(const char *ifname)
 	return e == 0 ? (int)v.data : -1;
 }
 
-// The lines of the driver for IF in the kernel log: gone, back, all others but
-// those of the network core for a peer that does not read.
-static void lines(const char *ifname, int n[3])
+// The lines of the driver for IF in the kernel log: gone, back, a peer that does
+// not read, all others.
+static void lines(const char *ifname, int n[4])
 {
 	static char log[1 << 20];
 	char mark[IFNAMSIZ + 24];
 	int len = klogctl(3, log, sizeof(log) - 1);
 
-	n[0] = n[1] = n[2] = 0;
+	n[0] = n[1] = n[2] = n[3] = 0;
 	log[len > 0 ? len : 0] = 0;
 	snprintf(mark, sizeof(mark), " %s: ", ifname);
 	for (char *l = strtok(log, "\n"); l; l = strtok(NULL, "\n"))
-		if (strstr(l, "NETDEV WATCHDOG"))
-			continue;
-		else if (strstr(l, "bess open") || (strstr(l, "uml-vector") && strstr(l, mark)))
-			n[strstr(l, "the peer has gone") ? 0 : strstr(l, "the peer is back") ? 1 : 2]++;
+		if (strstr(l, "bess open") || (strstr(l, "uml-vector") && strstr(l, mark)))
+			n[strstr(l, "the peer has gone") ? 0 : strstr(l, "the peer is back") ? 1 : strstr(l, "takes no packets") ? 2 : 3]++;
 }
 
 // Fill the send queue for a while: the peer does not read.
@@ -132,13 +135,24 @@ static long left_in_flight(const char *ifname, const char *peer)
 {
 	long old = limits(ifname, "limit_min", "100000000"), left = -1;
 	char v[32];
-	pid_t p[SENDERS];
+	pid_t p[SENDERS], reader;
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 
 	for (int i = 0; i < SENDERS; i++)
 		if ((p[i] = fork()) == 0) {
 			flood(peer, 4, i ? 60 : 1400);
 			_exit(0);
 		}
+	if ((reader = fork()) == 0)
+		while (vecnet_stats(s, ifname) > 0)
+			;
+	for (double end = now() + 4; now() < end; usleep(50000))
+		vecnet_echo(peer, 0x5444, 0, 0);
+	if (reader > 0) {
+		kill(reader, SIGKILL);
+		waitpid(reader, NULL, 0);
+	}
+	close(s);
 	for (int i = 0; i < SENDERS; i++)
 		if (p[i] > 0)
 			waitpid(p[i], NULL, 0);
@@ -154,7 +168,7 @@ int vecpeer_check(const char *ifname, const char *peer, int away)
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		int kind = cases[i].kind, secs = away && i == LONG ? away : cases[i].seconds;
-		int a[3], b[3], off = 0, reply = 0, on;
+		int a[4], b[4], off = 0, reply = 0, on;
 		int must = secs && (kind == 0 || kind == 2), n = kind < 4;
 		double t, end, took;
 		long left;
@@ -178,20 +192,21 @@ int vecpeer_check(const char *ifname, const char *peer, int away)
 		for (end = now() + secs + 6; now() < end && !reply;)
 			reply = vecnet_echo(peer, 0x5441, 0, 1) == 1;
 		took = now() - t;
-		if (kind == 4 && (left = left_in_flight(ifname, peer)) != 0) {
-			printf("podos-boot: vecnet %s: %ld bytes stay in flight after a flood\n", ifname, left);
+		left = kind == 4 ? left_in_flight(ifname, peer) : kind == 5 ? limits(ifname, "inflight", NULL) : 0;
+		if (left != 0) {
+			printf("podos-boot: vecnet %s: %ld bytes stay in flight\n", ifname, left);
 			bad = 1;
 		}
 		sleep(2);
 		on = carrier(ifname);
 		lines(ifname, b);
-		for (int k = 0; k < 3; k++)
+		for (int k = 0; k < 4; k++)
 			b[k] -= a[k];
-		printf("podos-boot: vecnet %s: the peer %s: %s after %.1f s, carrier %s and %s, %d line gone, %d back, %d other\n",
+		printf("podos-boot: vecnet %s: the peer %s: %s after %.1f s, carrier %s and %s, %d line gone, %d back, %d of a pause, %d other\n",
 		       ifname, i == LONG && away ? "is away for long" : cases[i].what, reply ? "a reply" : "NO REPLY", took,
-		       off ? "off" : must ? "NOT OFF" : "not seen off", on == 1 ? "on" : "NOT ON", b[0], b[1], b[2]);
+		       off ? "off" : must ? "NOT OFF" : "not seen off", on == 1 ? "on" : "NOT ON", b[0], b[1], b[2], b[3]);
 		fflush(stdout);
-		bad |= !reply || (must && !off) || on != 1 || b[0] != n || b[1] != n || (n && b[2] != 0);
+		bad |= !reply || (must && !off) || on != 1 || b[0] != n || b[1] != n || (kind == 4 && b[2] > 1) || b[3] != 0;
 		if (!reply)
 			return 1;
 	}

@@ -10,7 +10,8 @@
 # ARP requests and ICMP echo requests for ADDR, and stop after SECONDS. A
 # guest that closes the socket (its interface goes down) can connect again.
 # An echo request with the id 0x5442 gets 400 replies (vecnet.c). One with the id
-# 0x5443 gets none: the peer goes, and comes back as vecpeer.c says.
+# 0x5443 gets none: the peer goes, and comes back as vecpeer.c says. One with the
+# id 0x5444 gets 400 echo requests: the guest must answer them.
 # It is a minimal peer for a check, not a network stack: for a real
 # network give the guest slirp4netns --target-type=bess (kernels/README.md).
 # tap: make the tap IFNAME in the current network namespace (root or
@@ -61,9 +62,17 @@ def answer(f, ip):
 
 
 def burst(r):
-    """If r is an echo reply with the id 0x5442."""
+    """The frame to send 400 times when r is an echo reply with the id 0x5442 (r)
+    or 0x5444 (an echo request made of r), or None."""
     icmp = 14 + (r[14] & 15) * 4
-    return r[12:14] == b"\x08\x00" and r[icmp + 4 : icmp + 6] == b"\x54\x42"
+    if r[12:14] != b"\x08\x00" or r[icmp + 4 : icmp + 6] not in (b"\x54\x42", b"\x54\x44"):
+        return None
+    if r[icmp + 5] == 0x42:
+        return r
+    q = bytearray(r)
+    q[icmp], q[icmp + 2 : icmp + 4] = 8, b"\0\0"
+    q[icmp + 2 : icmp + 4] = struct.pack("!H", csum(bytes(q[icmp:])))
+    return bytes(q)
 
 
 def listen(path):
@@ -128,8 +137,9 @@ def bess(path, addr, seconds):
                 srv, conn = away(path, srv, conn, *go(f))
                 continue
             r = answer(f, ip)
-            for _ in range(0 if not r else 400 if burst(r) else 1):
-                conn.send(r)
+            many = burst(r) if r else None
+            for _ in range(0 if not r else 400 if many else 1):
+                conn.send(many or r)
                 replies += 1
         except socket.timeout:
             break

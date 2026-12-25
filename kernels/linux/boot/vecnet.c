@@ -48,7 +48,7 @@ int vecnet_set_up(int s, const char *ifname, int up)
 }
 
 // The number of statistics that the driver gives, or -1.
-static int stats(int s, const char *ifname)
+int vecnet_stats(int s, const char *ifname)
 {
 	struct ethtool_drvinfo info = {.cmd = ETHTOOL_GDRVINFO};
 	struct ethtool_stats *st;
@@ -117,7 +117,7 @@ int vecnet_check(const char *ifname, const char *peer)
 	pid_t p;
 
 	for (int i = 0; i < 2; i++) {
-		if (vecnet_set_up(s, ifname, 0) != 0 || (n = stats(s, ifname)) <= 0 || vecnet_set_up(s, ifname, 1) != 0) {
+		if (vecnet_set_up(s, ifname, 0) != 0 || (n = vecnet_stats(s, ifname)) <= 0 || vecnet_set_up(s, ifname, 1) != 0) {
 			printf("podos-boot: vecnet %s: down, statistics (%d), up: %s\n", ifname, n, strerror(errno));
 			return 1;
 		}
@@ -126,7 +126,7 @@ int vecnet_check(const char *ifname, const char *peer)
 	many = vecnet_echo(peer, 0x5442, 0, BURST);
 	p = fork();
 	if (p == 0)
-		while (stats(s, ifname) == n)
+		while (vecnet_stats(s, ifname) == n)
 			;
 	for (end = time(NULL) + 4; p > 0 && time(NULL) < end; bursts++)
 		if (vecnet_echo(peer, 0x5442, 0, BURST) < 1)

@@ -12560,12 +12560,14 @@ the packets of its queue in the count; this one was found by reading.
 
 ## Approach
 
-`linux-7.4/0128`: the timeout keeps the count and only looks again, a drop takes the lock of the
-completions, and the close sets the count to 0. For older kernels, `vec=0` in the options of the
+`linux-7.4/0128`: the driver has no TX timeout any more, because nothing is lost and nothing is to
+reset; a drop takes the lock of the completions; and the close sets the count to 0. The statistics
+(`ethtool -S`) take no lock now: with the new lock of a drop their order stopped an SMP guest for
+ever. For older kernels, `vec=0` in the options of the
 network device goes round it: no panic in 10 of 10 boots.
 
-A stop of the peer still writes one `NETDEV WATCHDOG` line about each second while the guest
-sends.
+A peer that takes nothing for more than a second gives one line in the kernel log for each such
+time, not one each second.
 
 ## Prove
 
@@ -12576,7 +12578,10 @@ kernels/linux/build.sh uml-smp boot      # vecnet (vecpeer.c)
 2026-12-25, two leased machines. Without `0128` the case "reads nothing for 2 s" panics on
 `uml-smp` and `uml-inproc` (2 CPUs), and a stop of passt panics `uml` in 2 of 2 boots. With the
 first part alone, "stay in flight after a flood" is red on `uml-smp` with 2 and 4 CPUs. With
-`0128` both cases are green on the three targets. 54 boots of `uml-smp` and `uml-inproc` had no
+`0128` both cases are green on the three targets. The statistics beside a full queue: the guest
+stood still in 9 of 9 boots of a first version of `0128` with a load made for it, and in 0 of 4
+now; `vecnet` finds it on `uml-smp` and `uml-inproc`. Without the third part 92288 bytes stayed
+after a down and up. 54 boots of that first version of `uml-smp` and `uml-inproc` had no
 panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through passt, and stops
 of 1, 10 and 70 s; after UDP nothing stayed in flight. After a stop of 70 s some TCP connections
 still wait 80 s later, with and without the patch: the guest doubles the time between its tries,

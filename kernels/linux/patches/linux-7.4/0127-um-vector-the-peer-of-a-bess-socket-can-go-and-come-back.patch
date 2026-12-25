@@ -16,13 +16,15 @@ away, closes the FDs with their interrupts, drops what is in the queue, and
 tries to connect at once and then one time in a second. When there is a peer
 it asks for new interrupts, gives the carrier back and polls one time, because
 the peer can have sent before the interrupt was there. Packets for a peer that
-is away are dropped and counted in tx_dropped.
+is away, and those in the queue, are dropped and counted in tx_dropped.
 
  - A device that is connected pays one test of a word for each packet. The
    work item does not run, but for one look a second after a new connection.
  - The kernel log has one line when the peer goes and one when it has been
    back for a second. A peer that takes each connection and closes it gets one
-   try a second and no more lines.
+   try a second and no more lines. When a try fails for another reason than a
+   peer that is away, such as no free FD or a src= that another process has, one
+   more line gives the error, each time that the reason changes.
  - The new socket does not block: a peer that listens and does not accept
    holds up no CPU.
  - The first connection stays as it was: "ip link set up" fails when no peer
@@ -36,16 +38,40 @@ Origin: podos (T-233).
 Reproducer: "vecnet" of kernels/linux/boot/vecnet.c and vecpeer.c with
 kernels/linux/boot/uml-net.py as the peer. Without this patch: "NO REPLY".
 ---
- arch/um/drivers/vector_kern.c | 304 +++++++++++++++++++++++++--------
- arch/um/drivers/vector_kern.h |   8 +
- arch/um/drivers/vector_user.c |  59 ++++++-
+ arch/um/drivers/vector_kern.c | 326 ++++++++++++++++++++++++--------
+ arch/um/drivers/vector_kern.h |   9 +
+ arch/um/drivers/vector_user.c |  96 ++++++++--
  arch/um/drivers/vector_user.h |   7 +
- 4 files changed, 294 insertions(+), 84 deletions(-)
+ 4 files changed, 338 insertions(+), 100 deletions(-)
 
 diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 --- a/arch/um/drivers/vector_kern.c
 +++ b/arch/um/drivers/vector_kern.c
-@@ -407,6 +407,22 @@ static int consume_vector_skbs(struct vector_queue *qi, int count)
+@@ -379,7 +379,7 @@ drop:
+ 	return queue_depth;
+ }
+ 
+-static int consume_vector_skbs(struct vector_queue *qi, int count)
++static int consume_vector_skbs(struct vector_queue *qi, int count, bool lost)
+ {
+ 	struct sk_buff *skb;
+ 	int skb_index;
+@@ -394,8 +394,12 @@ static int consume_vector_skbs(struct vector_queue *qi, int count)
+ 		*(qi->skbuff_vector + skb_index) = NULL;
+ 		dev_consume_skb_any(skb);
+ 	}
+-	qi->dev->stats.tx_bytes += bytes_compl;
+-	qi->dev->stats.tx_packets += count;
++	if (lost) {
++		qi->dev->stats.tx_dropped += count;
++	} else {
++		qi->dev->stats.tx_bytes += bytes_compl;
++		qi->dev->stats.tx_packets += count;
++	}
+ 	netdev_completed_queue(qi->dev, count, bytes_compl);
+ 	return vector_advancehead(qi, count);
+ }
+@@ -407,6 +411,22 @@ static int consume_vector_skbs(struct vector_queue *qi, int count)
   */
  
  
@@ -68,7 +94,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  static int vector_send(struct vector_queue *qi)
  {
  	struct vector_private *vp = netdev_priv(qi->dev);
-@@ -425,7 +441,9 @@ static int vector_send(struct vector_queue *qi)
+@@ -425,7 +445,9 @@ static int vector_send(struct vector_queue *qi)
  			if (send_len + qi->head > qi->max_depth)
  				send_len = qi->max_depth - qi->head;
  			/* Try to TX as many packets as possible */
@@ -79,7 +105,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  				result = uml_vector_sendmmsg(
  					 vp->fds->tx_fd,
  					 send_from,
-@@ -441,10 +459,14 @@ static int vector_send(struct vector_queue *qi)
+@@ -441,14 +463,18 @@ static int vector_send(struct vector_queue *qi)
  			 * them all TX-ed and blame the network.
  			 */
  			if (result < 0) {
@@ -98,7 +124,12 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  				result = send_len;
  			}
  			if (result > 0) {
-@@ -867,9 +889,15 @@ static int vector_legacy_rx(struct vector_private *vp)
+-				consume_vector_skbs(qi, result);
++				consume_vector_skbs(qi, result, READ_ONCE(vp->peer_lost));
+ 				/* This is equivalent to an TX IRQ.
+ 				 * Restart the upper layers to feed us
+ 				 * more packets.
+@@ -867,9 +893,15 @@ static int vector_legacy_rx(struct vector_private *vp)
  		vp->dev->stats.rx_dropped++;
  	}
  
@@ -116,7 +147,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  		return pkt_len;
  	}
  
-@@ -942,7 +970,9 @@ static int writev_tx(struct vector_private *vp, struct sk_buff *skb)
+@@ -942,7 +974,9 @@ static int writev_tx(struct vector_private *vp, struct sk_buff *skb)
  drop:
  	vp->dev->stats.tx_dropped++;
  	consume_skb(skb);
@@ -127,7 +158,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  		vp->in_error = true;
  	return pkt_len;
  }
-@@ -975,7 +1005,9 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
+@@ -975,7 +1009,9 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
  	packet_count = uml_vector_recvmmsg(
  		vp->fds->rx_fd, qi->mmsg_vector, budget, 0);
  
@@ -138,7 +169,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  		vp->in_error = true;
  
  	if (packet_count <= 0)
-@@ -1032,6 +1064,9 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
+@@ -1032,6 +1068,9 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
  			 */
  			if (skb != NULL)
  				dev_kfree_skb_irq(skb);
@@ -148,7 +179,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  		}
  		(*skbuff_vector) = NULL;
  		/* Move to the next buffer element */
-@@ -1052,6 +1087,12 @@ static int vector_net_start_xmit(struct sk_buff *skb, struct net_device *dev)
+@@ -1052,6 +1091,12 @@ static int vector_net_start_xmit(struct sk_buff *skb, struct net_device *dev)
  	struct vector_private *vp = netdev_priv(dev);
  	int queue_depth = 0;
  
@@ -161,7 +192,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  	if (vp->in_error) {
  		deactivate_fd(vp->fds->rx_fd, vp->rx_irq);
  		if ((vp->fds->rx_fd != vp->fds->tx_fd) && (vp->tx_irq != 0))
-@@ -1116,10 +1157,44 @@ static irqreturn_t vector_tx_interrupt(int irq, void *dev_id)
+@@ -1116,10 +1161,44 @@ static irqreturn_t vector_tx_interrupt(int irq, void *dev_id)
  
  static int irq_rr;
  
@@ -206,7 +237,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  	netif_stop_queue(dev);
  	/* Not a shutdown: vector_net_open() starts this timer again. */
  	timer_delete_sync(&vp->tl);
-@@ -1129,35 +1204,14 @@ static int vector_net_close(struct net_device *dev)
+@@ -1129,35 +1208,14 @@ static int vector_net_close(struct net_device *dev)
  	if (vp->fds == NULL)
  		return 0;
  
@@ -249,17 +280,18 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  	if (vp->bpf != NULL)
  		kfree(vp->bpf->filter);
  	kfree(vp->bpf);
-@@ -1179,6 +1233,9 @@ static int vector_net_close(struct net_device *dev)
+@@ -1179,6 +1237,10 @@ static int vector_net_close(struct net_device *dev)
  	kfree(vp->fds);
  	vp->fds = NULL;
  	vp->in_error = false;
 +	vp->peer_lost = 0;
++	vp->peer_err = 0;
 +	vp->peer_closed = false;
 +	vp->peer_said_gone = false;
  	return 0;
  }
  
-@@ -1189,6 +1246,10 @@ static int vector_poll(struct napi_struct *napi, int budget)
+@@ -1189,6 +1251,10 @@ static int vector_poll(struct napi_struct *napi, int budget)
  	int err;
  	bool tx_enqueued = false;
  
@@ -270,7 +302,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  	if ((vp->options & VECTOR_TX) != 0)
  		tx_enqueued = (vector_send(vp->tx_queue) > 0);
  	if ((vp->options & VECTOR_RX) > 0) {
-@@ -1219,6 +1280,132 @@ static void vector_reset_tx(struct work_struct *work)
+@@ -1219,6 +1285,141 @@ static void vector_reset_tx(struct work_struct *work)
  	netif_wake_queue(vp->dev);
  }
  
@@ -332,6 +364,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 +	struct vector_private *vp = container_of(to_delayed_work(work),
 +						 struct vector_private, peer_work);
 +	struct net_device *dev = vp->dev;
++	int err;
 +
 +	/* vector_net_close() has the lock and waits for this function. */
 +	if (!rtnl_trylock()) {
@@ -375,8 +408,14 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 +	 * peer_lost is 0: so a peer that hangs up at once gets one try a second.
 +	 */
 +	schedule_delayed_work(&vp->peer_work, HZ);
-+	if (uml_vector_user_reopen(vp->parsed, vp->fds) < 0)
++	err = uml_vector_user_reopen(vp->parsed, vp->fds);
++	if (err < 0) {
++		/* No file, or nobody who listens: that is a peer that is away. */
++		if (err != -ENOENT && err != -ECONNREFUSED && err != vp->peer_err)
++			netdev_warn(dev, "cannot connect to the peer again (%d), and tries on\n", err);
++		vp->peer_err = err;
 +		goto out;
++	}
 +	netdev_reset_queue(dev);
 +	if (vector_start_fds(vp) < 0) {
 +		vector_free_irqs(vp);
@@ -388,6 +427,8 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 +		uml_vector_attach_bpf(vp->fds->rx_fd, vp->bpf);
 +	vp->peer_closed = false;
 +	vp->peer_away = jiffies - vp->peer_since;
++	vp->peer_err = 0;
++	vp->in_error = false;	/* that was an error of the old FDs */
 +	/* From here on packets go to the new FDs */
 +	smp_store_release(&vp->peer_lost, 0);
 +	netif_carrier_on(dev);
@@ -403,7 +444,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  static int vector_net_open(struct net_device *dev)
  {
  	struct vector_private *vp = netdev_priv(dev);
-@@ -1267,45 +1454,9 @@ static int vector_net_open(struct net_device *dev)
+@@ -1267,45 +1468,9 @@ static int vector_net_open(struct net_device *dev)
  		if (vp->header_txbuffer == NULL)
  			goto out_close;
  	}
@@ -451,7 +492,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  
  	if ((vp->options & VECTOR_QDISC_BYPASS) != 0) {
  		if (!uml_raw_enable_qdisc_bypass(vp->fds->rx_fd))
-@@ -1317,6 +1468,7 @@ static int vector_net_open(struct net_device *dev)
+@@ -1317,6 +1482,7 @@ static int vector_net_open(struct net_device *dev)
  	if (vp->bpf != NULL)
  		uml_vector_attach_bpf(vp->fds->rx_fd, vp->bpf);
  
@@ -459,7 +500,7 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
  	netif_start_queue(dev);
  	vector_reset_stats(vp);
  
-@@ -1678,6 +1830,8 @@ static void vector_eth_configure(
+@@ -1678,6 +1844,8 @@ static void vector_eth_configure(
  
  	dev->features = dev->hw_features = (NETIF_F_SG | NETIF_F_FRAGLIST);
  	INIT_WORK(&vp->reset_tx, vector_reset_tx);
@@ -471,13 +512,14 @@ diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
 diff --git a/arch/um/drivers/vector_kern.h b/arch/um/drivers/vector_kern.h
 --- a/arch/um/drivers/vector_kern.h
 +++ b/arch/um/drivers/vector_kern.h
-@@ -122,6 +122,14 @@ struct vector_private {
+@@ -122,6 +122,15 @@ struct vector_private {
  	bool in_write_poll;
  	bool in_error;
  
 +	/* A peer that can go and come back (bess), see vector_peer_work() */
 +	bool has_peer;
 +	int peer_lost;
++	int peer_err;		/* why the last try failed */
 +	bool peer_closed;	/* the FDs and the IRQs are away */
 +	bool peer_said_gone;	/* the log has "gone", and not yet "back" */
 +	unsigned long peer_since, peer_away;
@@ -489,34 +531,42 @@ diff --git a/arch/um/drivers/vector_kern.h b/arch/um/drivers/vector_kern.h
 diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
 --- a/arch/um/drivers/vector_user.c
 +++ b/arch/um/drivers/vector_user.c
-@@ -331,7 +331,7 @@ hybrid_cleanup:
+@@ -329,24 +329,28 @@ hybrid_cleanup:
+  * A connect() with another socket type tells: ECONNREFUSED for a file with no
+  * socket behind it, EPROTOTYPE for a live SOCK_SEQPACKET socket (gVisor gives
   * ECONNREFUSED for both: there only the lock protects it).
-  * Returns the FD of the lock, or -1 with a line in the kernel log.
+- * Returns the FD of the lock, or -1 with a line in the kernel log.
++ * Returns the FD of the lock, or -errno; not quiet: with a line in the kernel log.
   */
 -static int unix_take_src(const struct sockaddr_un *addr)
 +static int unix_take_src(const struct sockaddr_un *addr, bool quiet)
  {
  	char lock[sizeof(addr->sun_path) + 8];
  	struct stat st;
-@@ -340,13 +340,15 @@ static int unix_take_src(const struct sockaddr_un *addr)
+-	int fd, probe, err;
++	int fd, probe, err, ret = -EADDRINUSE;
+ 
  	snprintf(lock, sizeof(lock), "%s.lock", addr->sun_path);
  	fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
  	if (fd < 0) {
 -		printk(UM_KERN_ERR "bess open: cannot open %s, errno = %d", lock, errno);
+-		return -1;
++		ret = -errno;
 +		if (!quiet)
-+			printk(UM_KERN_ERR "bess open: cannot open %s, errno = %d", lock, errno);
- 		return -1;
++			printk(UM_KERN_ERR "bess open: cannot open %s, errno = %d", lock, -ret);
++		return ret;
  	}
  	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
  		if (errno == EWOULDBLOCK)
  			goto in_use;
 -		printk(UM_KERN_ERR "bess open: cannot lock %s, errno = %d", lock, errno);
++		ret = -errno;
 +		if (!quiet)
-+			printk(UM_KERN_ERR "bess open: cannot lock %s, errno = %d", lock, errno);
++			printk(UM_KERN_ERR "bess open: cannot lock %s, errno = %d", lock, -ret);
  		goto fail;
  	}
  	if (lstat(addr->sun_path, &st) < 0 || !S_ISSOCK(st.st_mode))
-@@ -362,13 +364,19 @@ static int unix_take_src(const struct sockaddr_un *addr)
+@@ -362,13 +366,19 @@ static int unix_take_src(const struct sockaddr_un *addr)
  		unlink(addr->sun_path);
  	return fd;
  in_use:
@@ -525,7 +575,8 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
 +		printk(UM_KERN_ERR "bess open: src=%s is in use by another process", addr->sun_path);
  fail:
  	close(fd);
- 	return -1;
+-	return -1;
++	return ret;
  }
  
 -static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
@@ -538,7 +589,24 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
  {
  	int fd = -1;
  	int socktype;
-@@ -393,6 +401,8 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+@@ -380,12 +390,14 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 	dst = uml_vector_fetch_arg(ifspec, "dst");
+ 	result = alloc_fds();
+ 	if (result == NULL) {
+-		printk(UM_KERN_ERR "unix open:cannot allocate remote addr");
++		if (!again)
++			printk(UM_KERN_ERR "unix open:cannot allocate remote addr");
+ 		goto unix_cleanup;
+ 	}
+ 	remote_addr = uml_kmalloc(sizeof(struct sockaddr_un), UM_GFP_KERNEL);
+ 	if (remote_addr == NULL) {
+-		printk(UM_KERN_ERR "unix open:cannot allocate remote addr");
++		if (!again)
++			printk(UM_KERN_ERR "unix open:cannot allocate remote addr");
+ 		goto unix_cleanup;
+ 	}
+ 
+@@ -393,10 +405,13 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
  	case ID_BESS:
  		/* The next kernel of a reboot in place must not inherit it */
  		socktype = SOCK_SEQPACKET | SOCK_CLOEXEC;
@@ -547,17 +615,43 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
  		if ((src != NULL) && (strlen(src) <= MAX_UN_LEN)) {
  			local_addr = uml_kmalloc(sizeof(struct sockaddr_un), UM_GFP_KERNEL);
  			if (local_addr == NULL) {
-@@ -421,18 +431,22 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+-				printk(UM_KERN_ERR "bess open:cannot allocate local addr");
++				if (!again)
++					printk(UM_KERN_ERR "bess open:cannot allocate local addr");
+ 				goto unix_cleanup;
+ 			}
+ 			local_addr->sun_family = AF_UNIX;
+@@ -414,25 +429,37 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 
+ 	fd = socket(AF_UNIX, socktype, 0);
+ 	if (fd == -1) {
+-		printk(UM_KERN_ERR
+-			"unix open: could not open socket, error = %d",
+-			-errno
+-		);
++		if (again)
++			*again = -errno;
++		else
++			printk(UM_KERN_ERR
++				"unix open: could not open socket, error = %d",
++				-errno
++			);
  		goto unix_cleanup;
  	}
  	if (local_addr != NULL) {
 -		result->lock_fd = unix_take_src(local_addr);
+-		if (result->lock_fd < 0)
 +		result->lock_fd = unix_take_src(local_addr, again != NULL);
- 		if (result->lock_fd < 0)
++		if (result->lock_fd < 0) {
++			if (again)
++				*again = result->lock_fd;
  			goto unix_cleanup;
++		}
  		if (bind(fd, (struct sockaddr *) local_addr, sizeof(struct sockaddr_un))) {
 -			printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
-+			if (!again)
++			if (again)
++				*again = -errno;
++			else
 +				printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
  			goto unix_cleanup;
  		}
@@ -573,7 +667,7 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
  			goto unix_cleanup;
  		}
  		break;
-@@ -820,7 +834,7 @@ struct vector_fds *uml_vector_user_open(
+@@ -820,7 +847,7 @@ struct vector_fds *uml_vector_user_open(
  	if (strncmp(transport, TRANS_L2TPV3, TRANS_L2TPV3_LEN) == 0)
  		return user_init_socket_fds(parsed, ID_L2TPV3);
  	if (strncmp(transport, TRANS_BESS, TRANS_BESS_LEN) == 0)
@@ -582,7 +676,7 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
  	if (strncmp(transport, TRANS_FD, TRANS_FD_LEN) == 0)
  		return user_init_fd_fds(parsed);
  	if (strncmp(transport, TRANS_VDE, TRANS_VDE_LEN) == 0)
-@@ -829,6 +843,31 @@ struct vector_fds *uml_vector_user_open(
+@@ -829,6 +856,31 @@ struct vector_fds *uml_vector_user_open(
  }
  
  
@@ -597,7 +691,7 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
 +int uml_vector_user_reopen(struct arglist *parsed, struct vector_fds *fds)
 +{
 +	struct vector_fds *new;
-+	int err = -EINVAL;
++	int err = -ENOMEM;
 +
 +	new = user_init_unix_fds(parsed, ID_BESS, &err);
 +	if (!new)
@@ -614,7 +708,7 @@ diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
  int uml_vector_sendmsg(int fd, void *hdr, int flags)
  {
  	int n;
-@@ -850,6 +889,8 @@ int uml_vector_recvmsg(int fd, void *hdr, int flags)
+@@ -850,6 +902,8 @@ int uml_vector_recvmsg(int fd, void *hdr, int flags)
  	CATCH_EINTR(n = readv(fd, msg->msg_iov, msg->msg_iovlen));
  	if ((n < 0) && (errno == EAGAIN))
  		return 0;

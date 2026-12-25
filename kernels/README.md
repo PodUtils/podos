@@ -813,14 +813,16 @@ Each UML target carries `0127` (T-233): the program at the other end of a `bess`
 socket can end and start again under a running guest, for example for an update of
 passt. Meanwhile the interface has no carrier, and packets are dropped. The driver
 tries to connect one time in a second. The kernel log says `the peer has gone` and `the
-peer is back after N s`. passt has the state of the TCP connections in its memory: open
+peer is back after N s`, and one line more when a try fails for another reason than a peer
+that is away. passt has the state of the TCP connections in its memory: open
 them again after its restart. Two limits stay: `ip link set eth0 up` fails when no peer listens,
 and the peer must be there at the start of the guest. Before `0127` the log said
 `sendmmsg err=-32`, and only a down and up of the interface gave the network back.
 
 Each UML target carries `0128` (T-234): a peer that took no packets for more than 0.5 s
 while the guest sent UDP at full speed could make the guest panic with `BUG: failure at
-lib/dynamic_queue_limits.c`. With an older kernel, add `vec=0` to the options of the
+lib/dynamic_queue_limits.c`. Now the packets wait, and the kernel log says one time `the
+host takes no packets, they wait`. With an older kernel, add `vec=0` to the options of the
 network device: the driver then sends each packet with a call of its own. Check for both:
 `vecnet` (`boot/vecpeer.c`).
 
