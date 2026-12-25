@@ -89,7 +89,12 @@ await g.kill(); await up;
 console.log(`info  the upgrade had ${n} packages; the kill came at: ${at}`);
 g = await start();
 say(g.ready.ok, "the machine starts after a kill in the middle of an upgrade", JSON.stringify(g.ready));
-await ok(g, "dpkg finishes what the kill cut", "dpkg --configure -a >/tmp/c 2>&1; tail -2 /tmp/c; DEBIAN_FRONTEND=noninteractive apt-get -y -q -f install >/tmp/f 2>&1 || { tail -8 /tmp/f; dpkg-query -W -f '${db:Status-Eflag} ${Package}\\n' | grep -v '^ok'; false; }");
+// The system repairs it by itself (guest-repair.timer). A package whose files dpkg was replacing just
+// then needs a new unpacking: `dpkg --configure -a` and `apt-get -f install` alone end with a fault there.
+await ok(g, "the machine repairs by itself what the kill cut", `for i in $(seq 900); do
+	[ "$(systemctl show -P ConditionTimestampMonotonic guest-repair.service)" = 0 ] || [ "$(systemctl show -P ActiveState guest-repair.service)" = activating ] || break
+	sleep 1
+done; dpkg --audit; ls /var/lib/dpkg/updates; dpkg-query -W -f '\${db:Status-Eflag} \${db:Status-Status} \${Package}\n' | grep -v '^ok installed\|^ok config-files'; systemctl show -P Result guest-repair.service | grep -vx success && journalctl -u guest-repair -n 20 --no-pager; true`, "");
 await ok(g, "full-upgrade ends well", `${apt} full-upgrade >/tmp/u 2>&1; r=$?; tail -3 /tmp/u; exit $r`);
 await ok(g, "after the upgrade: no word from dpkg --audit, apt-get check good", "dpkg --audit; apt-get check >/dev/null && echo good", "good");
 await ok(g, "after the upgrade: each file is as its package says", "dpkg --verify | grep -v ' c /'", "");
