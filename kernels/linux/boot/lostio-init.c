@@ -2,8 +2,10 @@
 // The init of lostio.sh: requests over an interface that nothing else uses, while the
 // peers of two more flood theirs, and a program writes to a hostfs share. The driver
 // hears of a frame one time. When it does not, the reply lies in the socket of the host
-// until the next frame comes. So a request with no reply in 3 s is asked about: one more
-// frame goes out, and a reply that comes at once with it had been there.
+// until the next frame comes. A host with no time for the guest can take seconds, too, but
+// it comes back by itself. So after 15 s with no reply one more frame goes out, and a
+// reply that comes at once with it had been there. The first such case ends the run.
+// The run counts only when the share works and there were enough requests and writes.
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <net/ethernet.h>
@@ -15,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
@@ -25,6 +28,7 @@
 #define TYPE 0x88b6	// lostio.py sends frames of this type back
 
 static unsigned char mine[6];
+static volatile long *writes;	// shared with the writer
 
 static double now(void)
 {
@@ -75,6 +79,8 @@ static void writer(void)
 	for (long n = 0; f >= 0; n++)
 		if (pwrite(f, b, sizeof(b), n % 64 * 4096) != sizeof(b) || fsync(f) != 0)
 			break;
+		else
+			*writes = n + 1;
 	perror("lostio: the share");
 	_exit(1);
 }
@@ -83,13 +89,17 @@ int main(void)
 {
 	int s = socket(AF_INET, SOCK_DGRAM, 0), secs = atoi(getenv("lostio") ?: "25"), up = 0;
 	struct sockaddr_ll a = {.sll_family = AF_PACKET, .sll_protocol = htons(TYPE)};
-	long asked = 0, slow = 0, lost = 0;
+	long asked = 0;
+	const char *end = "pass";
 	unsigned n = 1;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	mkdir("/share", 0755);
-	if (mount("none", "/share", "hostfs", 0, "lostio") != 0)
-		perror("lostio: mount");
+	writes = mmap(NULL, sizeof(*writes), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (writes == MAP_FAILED || mount("none", "/share", "hostfs", 0, "lostio") != 0) {
+		perror("lostio: fail: the share");
+		reboot(RB_POWER_OFF);
+	}
 	for (int i = 0; i < 3; i++) {
 		struct ifreq r = {0};
 
@@ -104,23 +114,26 @@ int main(void)
 	a.sll_ifindex = if_nametoindex("vec2");
 	s = socket(AF_PACKET, SOCK_RAW, htons(TYPE));
 	if (up != 3 || s < 0 || bind(s, (void *)&a, sizeof(a)) != 0) {
-		printf("lostio: %d of 3 interfaces are up\n", up);
+		printf("lostio: fail: %d of 3 interfaces are up\n", up);
 		reboot(RB_POWER_OFF);
 	}
 	signal(SIGCHLD, SIG_IGN);
 	if (fork() == 0)
 		writer();
-	for (double end = now() + secs; now() < end; n += 2, asked++) {
+	for (double stop = now() + secs; now() < stop; n += 2, asked++) {
 		ask(s, n);
-		if (reply(s, n, 3000))
+		if (reply(s, n, 15000))
 			continue;
 		ask(s, n + 1);
-		if (reply(s, n, 1000))
-			lost++;
-		else
-			slow++;
+		end = reply(s, n, 1000) ? "fail: a reply was there for 15 s, and was seen with the next frame only"
+					: "fail: a reply did not come in 16 s";
+		break;
 	}
-	printf("lostio: %ld requests, %ld replies were seen with the next frame only, %ld did not come\n", asked, lost, slow);
+	if (end[0] == 'p' && asked < 4L * secs)
+		end = "fail: too few requests for a result";
+	if (end[0] == 'p' && *writes < secs)
+		end = "fail: too few writes to the share for a result";
+	printf("lostio: %s (%ld requests, %ld writes)\n", end, asked, *writes);
 	reboot(RB_POWER_OFF);
 	return 1;
 }

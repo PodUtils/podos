@@ -9,7 +9,9 @@
 #   kernels/linux/boot/lostio.sh NAME IMAGE WORKDIR ZIG [WORD ...]
 #
 # NAME is a label for the lines. The WORDs go to the kernel. LOSTIO_S: the seconds
-# (default 25). Without the patch a run of 25 s sees some such replies, not in each run.
+# (default 25). One green run does not prove that the fault is absent: without the patch
+# a run saw 2 to 5 such replies, so about 86 to 99 of 100 runs find it. For a proof run it
+# for some minutes.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: $0 NAME IMAGE WORKDIR ZIG [WORD ...]" >&2; exit 64; }
@@ -34,7 +36,7 @@ env TMPDIR="$d/tmp" timeout -k 10 $((secs + 80)) "$image" mem=256M "$@" "hostfs.
 	"vec0:transport=bess,dst=$s/0,mac=5a:94:ef:e4:0c:e0" "vec1:transport=bess,dst=$s/1,mac=5a:94:ef:e4:0c:e1" \
 	"vec2:transport=bess,dst=$s/2,mac=5a:94:ef:e4:0c:e2" "initrd=$d/init.cpio.gz" con0=fd:0,fd:1 con=null \
 	"uml_dir=$d/uml" umid=lostio panic=-1 </dev/null >"$d/log" 2>&1 || rc=$?
-line="$(tr -d '\r' <"$d/log" | grep -a '^lostio: [0-9]* requests' || true)"
+line="$(tr -d '\r' <"$d/log" | grep -aE '^lostio: (pass|fail)' | sed -n 1p || true)"
 if [ -z "$line" ]; then
 	tail -n 8 "$d/log" | cut -c1-200 >&2
 	echo "boot check $name: fail: lostio: exit $rc with no result" >&2
@@ -42,6 +44,6 @@ if [ -z "$line" ]; then
 fi
 echo "boot check $name: $line"
 case "$line" in
-*" requests, 0 replies were seen with the next frame only, 0 did not come") ;;
-*) echo "boot check $name: fail: lostio: an event of the host was lost, or a reply" >&2; exit 1 ;;
+"lostio: pass "*) ;;
+*) echo "boot check $name: fail: $line" >&2; exit 1 ;;
 esac
