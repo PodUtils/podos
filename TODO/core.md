@@ -12676,6 +12676,46 @@ released `uml`, 2 of 824 on `uml-smp`, and 0 of 12,995 with the patch.
 
 It can be the cause of stand-stills that nobody could explain. That is not shown for one of them.
 
+# T-242: uml-smp: a write to a hostfs share was still open after 5 s, on a kernel that waits in each poll
+
+**Source:** the runs with a window for T-241, 2026-12-25
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program writes 4 KiB to a hostfs share and calls `fsync()`, again and again. In some runs one
+such round had not ended after 5 s, while the rest of the guest went on.
+
+## Premise
+
+Seen only on kernels with `udelay(3000)` at the start of `vector_poll()`, with `ncpus=2
+seccomp=on`, on a host with 5 CPUs and a load of 9 to 13: 3 of 6 runs of 25 to 30 s. One of
+the 3 was a kernel with `linux-7.4/0175`, so the lost events of T-241 are not the cause there.
+Not seen with one CPU, nor in 12 runs of 40 to 60 s without the wait.
+
+Likely, not shown: the softirqs keep CPU 0 for most of the time, and the writer or the thread
+that ends its call is on that CPU. `0140` looks at the call each 100 ms, but from the task
+that waits, so it needs that CPU too.
+
+## Approach
+
+1. Make the kernel with the wait, run the case, and print the stack and the CPU of the
+   writer when a round takes 5 s (`/proc/PID/stack`, `sysrq-t`).
+2. When it is starvation: close this entry. When the call has ended on the host and the
+   waiter does not see it: repair `hostjob.c`.
+
+## Prove
+
+```sh
+# udelay(3000) at the start of vector_poll(); a peer that sends 3 frames each 20 ms to each of
+# two interfaces, and lostio-init.c with a print when a round of writer() takes 5 s
+kernels/linux/boot/lostio.sh uml-smp linux /tmp/w zig ncpus=2 seccomp=on
+```
+
 # T-238: The checks of the hostfs shares never ran on gVisor
 
 **Source:** T-141 (GitHub #77), 2026-12-25
