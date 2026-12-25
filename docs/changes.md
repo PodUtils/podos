@@ -49,7 +49,9 @@ Changes since `vm-20261225-dac5838`.
   The queue of the interface is `fq` now, not the `fq_codel` of Ubuntu (T-330). In a machine that
   runs, until its next boot: `tc qdisc replace dev eth0 root fq limit 20000 flow_limit 10000`.
   Do not leave out the limits: `fq` alone loses bursts of UDP.
-  Connections of a container can still hang after such a stop (T-330).
+  This is for the programs of the machine itself: 0 of 44 connections hung, 10 of 36 before.
+  **Known:** connections of a container can still hang when passt stands still for several
+  seconds under a flood of UDP. The next release takes that up.
 
 ### What you must change
 
