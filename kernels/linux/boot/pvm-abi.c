@@ -201,6 +201,33 @@ static int cpuidfault(struct vm *v)
 	return (offered && b != 0x756e6547) || (r == 0) != offered;
 }
 
+// The answer to a write of TSC_AUX must be what the CPU did. No CPU refuses a
+// value of 32 bits: pvm-inject.diff makes the host refuse AUX_REFUSED.
+static int tscaux(struct vm *v)
+{
+	enum { AUX_REFUSED = 0xbad };
+	static const uint64_t value[] = {0x123, AUX_REFUSED, 0x456};
+	uint64_t told = 0, cpu, msr;
+	int bad = 0;
+
+	for (int i = 0; i < 3; i++) {
+		int64_t r = -1;
+
+		vm_call(v, HC_WRMSR, 0xc0000103, value[i], 0, &r);
+		if (r == 0)
+			told = value[i];
+		else if (value[i] != AUX_REFUSED)
+			bad = 1;
+		if (vm_aux(v, &cpu) != P_CALL || vm_msr(v, 0xc0000103, &msr) || cpu != told || msr != told) {
+			printf("podos-pvm: abi tscaux: the write of %#llx gives %lld, the CPU has %#llx, the MSR reads %#llx\n",
+			       (unsigned long long)value[i], (long long)r, (unsigned long long)cpu, (unsigned long long)msr);
+			bad = 1;
+		} else if (r)
+			printf("podos-pvm: abi tscaux: the host refuses %#llx, and the guest knows it\n", (unsigned long long)value[i]);
+	}
+	return bad;
+}
+
 // A guest has no shadow stack and no IBT: the shadow MMU has no page for the one,
 // and a write to MSR_IA32_U_CET would stay in the CPU after the guest.
 static int cet(struct vm *v)
@@ -222,7 +249,7 @@ int run_abi(void)
 {
 	static const struct { const char *name; int (*run)(struct vm *); } t[] = {
 		{"star", star}, {"pgtbl", pgtbl}, {"sysret", sysret}, {"rerun", rerun}, {"staleirq", staleirq},
-		{"realirq", realirq}, {"cpuidfault", cpuidfault}, {"cet", cet},
+		{"realirq", realirq}, {"cpuidfault", cpuidfault}, {"tscaux", tscaux}, {"cet", cet},
 	};
 	int bad = 0;
 

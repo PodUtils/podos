@@ -13,7 +13,7 @@ modprobe kvm_pvm" kvm.ko still said that TDP is on, so the guest got the
 features that shadow paging does not have.
 
 Test: "abi cet" of kernels/linux/boot/pvm-abi.c. It fails before the patch only on
-a CPU that has IBT.
+a CPU that has IBT, or with kernels/linux/boot/pvm-inject.diff, which plays one.
 
 podos change, T-116.
 ---

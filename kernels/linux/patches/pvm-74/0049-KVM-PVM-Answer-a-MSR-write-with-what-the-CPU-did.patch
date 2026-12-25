@@ -7,15 +7,17 @@ in TSC_AUX, or CPUID faulting that did not fault.
 
 CPUID faulting is worse on an AMD CPU with CPUID_USER_DIS (Zen 5). Linux sets
 X86_FEATURE_CPUID_FAULT for it since 7.1, so kvm_pvm offered the feature and wrote
-MSR 0x140, which an AMD CPU does not have. Each such write is a #GP in the host
-with a trace in its log, at each switch to that guest.
+MSR 0x140, which an AMD CPU does not have. Each such write must be a #GP in the host
+with a trace in its log, at each switch to that guest. That is read and not seen:
+under KVM an AMD CPU takes the write and does nothing.
 
 Offer CPUID faulting on an Intel CPU only. Use the safe access, keep the old
 value when the CPU refuses the new one, and give the guest the error.
 
 Test: "abi cpuidfault" of kernels/linux/boot/pvm-abi.c, with setcpuid=cpuid_fault
-on a host that is not Intel. No test makes a CPU refuse TSC_AUX: KVM cuts the
-value to 32 bits first, and each CPU takes those.
+on a host that is not Intel. "abi tscaux" for TSC_AUX: each CPU takes the 32 bits that
+KVM leaves of the value, so it fails before the patch only with
+kernels/linux/boot/pvm-inject.diff, which plays a CPU that refuses one.
 
 podos change, T-116.
 ---

@@ -42,6 +42,7 @@ static void fill_memory(struct vm *v)
 	put(v, G_LSTAR, "\xe6\x13\xeb\xfe", 4);		     // out; jmp .
 	put(v, G_RETU, "\x0f\x05\x0f\x0b", 4);		     // syscall; ud2
 	put(v, G_FAST, "\xe9\xfb\xfd\xff\xff", 5);	     // jmp G_RETU
+	put(v, G_AUX, "\x0f\x01\xf9\xe6\x10\xeb\xfe", 7);	     // rdtscp; out; jmp .
 	put(v, G_USER, "\xe6\x11\xeb\xfc", 4);		     // out; jmp: a #GP in user mode
 	put(v, G_USER + 0x100, "\x0f\x05\xeb\xfc", 4);	     // syscall; jmp
 }
@@ -181,6 +182,21 @@ int vm_call(struct vm *v, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2, in
 	end = vm_run(v);
 	if (ret && !ioctl(v->vcpu, KVM_GET_REGS, &r))
 		*ret = r.rax;
+	return end;
+}
+
+// What the CPU has in TSC_AUX while the guest runs.
+int vm_aux(struct vm *v, uint64_t *aux)
+{
+	struct kvm_regs r = {.rip = G_AUX, .rsp = G_STACK + 0x800, .rflags = 2};
+	int end;
+
+	if (ioctl(v->vcpu, KVM_SET_REGS, &r))
+		return END_ERROR;
+	end = vm_run(v);
+	if (ioctl(v->vcpu, KVM_GET_REGS, &r))
+		return END_ERROR;
+	*aux = r.rcx;
 	return end;
 }
 

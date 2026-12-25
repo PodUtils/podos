@@ -8613,9 +8613,9 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 ## Approach
 
 1. Done: take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
-2. Done: give the nested check a test for each item that fails without the fix. Five
-   have none, because no machine or no guest can show the fault: the L1D flush,
-   `TSC_AUX`, `0044`, `0050` and `0053` (`PVM-SECURITY.md`).
+2. Done: give the nested check a test for each item that fails without the fix. Two
+   need `boot/pvm-inject.diff`, which plays a CPU that no runner is: `TSC_AUX` (`0049`) and
+   `0050`. Three have none: the L1D flush, `0044` and `0053` (`PVM-SECURITY.md`).
 3. Done: the cause of the hang on the Xeon 8370C (below).
 4. Remove `HOLD` from `pvm-host.env` after a second review.
 
@@ -8641,19 +8641,24 @@ has a patch, in the build after `549de14`:
 
 2026-12-25. Patches `0044` to `0053` close the open items and what a review of the
 whole module found. `kernels/linux/PVM-SECURITY.md` has a table with the patch, the
-test and the red result of each, and the list of what a hostile guest can try.
-The nested check has the tests `abi` and `stress`. Run 51818199202 is green with
-all of them on an AMD EPYC 7763.
+test and the red result of each, the CPU models, and the list of what a hostile guest
+can try. The nested check has the tests `abi` and `stress`. They fail before the patches
+and pass after them on 16 runners with 6 CPU models.
 
-The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and
-`0037` repair. The other facts that no machine could show are in T-280.
+The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and `0037`
+repair. The Xeon 6973P-C hung in the same way and passes now.
 
-Left: a second person reads `0044` to `0053`. Then `HOLD` goes from
-`pvm-host.env`.
+The second review found no error in `0044` to `0053`. It could not finish the rest, so
+`HOLD` stays. Left, in this order:
 
-2026-12-25, from T-190: `pvm-host` takes `UPROBE_EVENTS` and `FTRACE_SYSCALLS` from
-`bpf-ext.config`, and no build of it with these options is on record. The build and the nested
-check of this entry must prove them.
+1. **Needs: a person** who knows the entry code of x86. They read
+   `entry_64_switcher.S`, the changes of PVM in `entry_64.S` and `calling.h`, and
+   `pvm_vcpu_run_noinstr()`. Another agent does not replace this.
+2. A full review of the races of the shadow page tables and of late TLB flushes, the
+   common emulator, the mitigations of a host that is itself a VM, the end of a VM,
+   and the limits of memory.
+3. The runs that no machine of podos can do (T-280).
+4. Then remove `HOLD` from `pvm-host.env`.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
@@ -13153,7 +13158,7 @@ Three facts of `pvm-host` are read in the source or measured on another CPU only
   Only an AMD CPU with `INVLPGB` (Zen 3 and later) on bare metal has global ASIDs.
 * Each run of the nested check has a hypervisor below `pvm-host`.
 * The 5-level hang was seen on a Xeon Platinum 8370C. The repair (`0025`, `0037`)
-  passed on a Xeon Platinum 8573C and under TCG.
+  passed on a Xeon Platinum 8573C, on a Xeon 6973P-C, which hung too, and under TCG.
 
 ## Premise
 

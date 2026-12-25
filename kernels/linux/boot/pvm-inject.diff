@@ -1,0 +1,34 @@
+Test only: never in a target. A pvm-host kernel with this change plays two CPUs that
+no machine of podos is (T-116): one that refuses the value 0xbad in TSC_AUX, and one
+that shows IBT. "abi tscaux" and "abi cet" of pvm-abi.c then fail without the patches
+pvm-74/0049 and 0050, and pass with them.
+
+    patch -p1 -d TREE <kernels/linux/boot/pvm-inject.diff   # then build and run pvm-nested.sh
+
+---
+diff --git a/arch/x86/kvm/cpuid.c b/arch/x86/kvm/cpuid.c
+--- a/arch/x86/kvm/cpuid.c
++++ b/arch/x86/kvm/cpuid.c
+@@ -1295,6 +1295,9 @@ void kvm_initialize_cpu_caps(void)
+ 		kvm_cpu_cap_clear(X86_FEATURE_RDTSCP);
+ 		kvm_cpu_cap_clear(X86_FEATURE_RDPID);
+ 	}
++
++	/* Test only: a CPU that has IBT. */
++	kvm_cpu_cap_set(X86_FEATURE_IBT);
+ }
+ EXPORT_SYMBOL_FOR_KVM_INTERNAL(kvm_initialize_cpu_caps);
+ 
+diff --git a/arch/x86/kvm/msrs.c b/arch/x86/kvm/msrs.c
+--- a/arch/x86/kvm/msrs.c
++++ b/arch/x86/kvm/msrs.c
+@@ -154,6 +154,9 @@ int kvm_set_user_return_msr(unsigned slot, u64 value, u64 mask)
+ 	value = (value & mask) | (msrs->values[slot].host & ~mask);
+ 	if (value == msrs->values[slot].curr)
+ 		return 0;
++	/* Test only: a CPU that refuses this value. */
++	if (kvm_uret_msrs_list[slot] == MSR_TSC_AUX && value == 0xbad)
++		return 1;
+ 	err = wrmsrq_safe(kvm_uret_msrs_list[slot], value);
+ 	if (err)
+ 		return 1;
