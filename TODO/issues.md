@@ -50,7 +50,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #43 | request | [test machine] requested: T-075, Docker under UML with busy host CPUs | closed (released) | |
 | #44 | coord | COORD-016: boot_requirements and the roles of the PVM kernels: the answer to COORD-182 (to podcrates) | open (answers `PodUtils/podcrates#327`) | T-085 |
 | #45 | report | uml, uml-smp: the ubd COW file loses bitmap bits on disk, so a later boot of the COW reads stale blocks from the backing file (ext4 checksum errors) | closed (`podos-20261216-ad0aa94`) | T-086, T-087 |
-| #46 | report | Persistent UML machines: a COW that moves between hosts needs the backing mtime in the manifest, an unmodified base, a data-disk seed and a static mconsole client | open | T-086, T-087, T-088 |
+| #46 | report | Persistent UML machines: a COW that moves between hosts needs the backing mtime in the manifest, an unmodified base, a data-disk seed and a static mconsole client | open | T-086, T-087, T-088, T-239 |
 | #47 | report | hypervisors/qemu: ship qemu-storage-daemon (with the FUSE export) and qemu-nbd beside qemu-img | closed (the next release carries the assets) | T-089 |
 | #48 | report | Checked cold-start profiles for session tooling and distribution development | open | T-090 |
 | #63 | coord | COORD-017: pod-todo takes the tag vm-DATE-SHA for a numbered release (to podcrates) | open | |
@@ -68,7 +68,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #77 | report | hostfs: no extended attributes in a share (an untested draft), and a link inside the share leads a mount out of hostfs=DIR | closed (`podos-20261225-013ed82`; T-141 has the share checks in gVisor) | T-141 |
 | #78 | report | uml-inproc: the memory guard after version 10: six limits with their causes and the designed changes | open | T-095, T-102 |
 | #79 | report | um x86: arch_fixup() reads the exception table in a form that it no longer has | closed (`podos-20261225-013ed82`) | T-225 |
-| #80 | report | Linux 7.4, QEMU 11.2.0 and unkernel are out: which patches of podos they have, and which need a rebase | closed (`podos-20261225-013ed82`) | T-115, T-224 |
+| #80 | report | Linux 7.4, QEMU 11.2.0 and unkernel are out: which patches of podos they have, and which need a rebase | closed (`podos-20261225-013ed82`) | T-224 |
 | #82 | coord | COORD-018: uml-inproc no longer writes past a syscall instruction (to podnet) | open (answers `PodUtils/podnet#1029`) | T-127, T-128 |
 | #83 | coord | COORD-019: podvm owns the launcher of a VM that is an ordinary process; podos gives it one contract (to podvm) | open | T-201 |
 
