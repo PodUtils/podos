@@ -198,7 +198,7 @@ def derive(man, conf, image, built, march):
             "cpu_flags": built["host_flags"] if mode == "host" else cpu_flags(mode, image),
             "gvisor": rec["gvisor"].get(mode),
             "host_tasks": {"uml-inproc": "process-cpu"}.get(mode, "process") if uml else None,
-            "memory_file": {"uml-inproc": "memfd"}.get(mode, "tmpfs") if uml else None,
+            "memory_file": "memfd" if uml else None,
             "virtio": [] if uml or mode == "host" else virtio_of(conf),
         })
     if man["linking"] == "static":

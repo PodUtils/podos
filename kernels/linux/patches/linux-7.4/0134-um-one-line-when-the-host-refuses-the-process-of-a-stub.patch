@@ -1,0 +1,31 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: one line when the host refuses the process of a stub
+
+At a limit of processes of the host each fork() of the guest wrote a line with
+a function name and an errno to the kernel log. Now one line in 10 seconds says
+what the host refuses and what that means in the guest.
+
+Reproducer: kernels/linux/boot/hostrows.sh uml-smp IMAGE WORKDIR ZIG nproc-500
+---
+
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -931,8 +842,15 @@
+ 		    (void *)&tramp_data);
+ 	if (mm_id->pid < 0) {
+ 		err = -errno;
+-		printk(UM_KERN_ERR "%s : clone failed, errno = %d\n",
+-		       __func__, errno);
++		/* Each fork() of the guest can come here: one line in 10 s */
++		static long long said;
++
++		if (!said || os_nsecs() - said > 10000000000LL) {
++			said = os_nsecs();
++			errno = -err;
++			printk(UM_KERN_WARNING "UML: the host refuses one more process (errno %d: a limit of processes, or memory): fork() fails in the guest until there is room\n",
++			       errno);
++		}
+ 		munmap(stack, UM_KERN_PAGE_SIZE);
+ 		goto out_close;
+ 	}

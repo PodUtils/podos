@@ -106,7 +106,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-kernel-smp
-          path: ${{ runner.temp }}/linux/out/uml-smp/linux
+          path: ${{ runner.temp }}/linux/out/uml-smp
           if-no-files-found: error
 
   passt:
@@ -235,6 +235,8 @@ jobs:
           export VM_IPV6="2001:db8:76::1 fd76::1"
           set -- dl/test-kernel-smp/linux dl/vm-passt-amd64/passt-linux-amd64 dl/vm-image/ubuntu-vm-amd64.ext4.zst
           sudo -E vm/boot/check.sh "$@" /tmp/vm
+          # A login while the disk or the CPUs are busy, on a disk with 40 MB/s (T-202).
+          sudo env VM_DISK_MBS=40 VM_CPUS=3 vm/boot/latency.sh "$@" /tmp/vm
           # The state of a machine goes to another host (vm/STATE.md).
           sudo vm/state/check.sh "$@" dl/vm-state-amd64/vm-state-linux-amd64 /tmp/vm
 

@@ -13,7 +13,8 @@ Roles of a file: oci_archive, erofs, ext4_zst, packages, buildinfo, rung;
 web-arm64 also has erofs_kwroot and kwroot_descriptor (the root image of the
 unkernel bundle, images/web/kwroot.sh).
 The OCI manifest digest comes from index.json of the OCI archive and must
-equal the "OCI manifest" line of the BUILDINFO. With --ghcr, the manifest
+equal the "OCI manifest" line of the BUILDINFO, which also gives "ext4": the
+SHA-256, the size and the mtime of the unpacked ext4 image. With --ghcr, the manifest
 names the tag of the architecture that release.yml pushes to REPO
 (skopeo copy --preserve-digests keeps the digest). The digest of the
 index of both architectures is not known here: release.yml makes it
@@ -102,12 +103,25 @@ def oci_digest(path):
     return d
 
 
-def buildinfo_digest(path):
+def buildinfo(path, iid):
+    """What only the build knows: the digest of the OCI manifest, and the raw
+    ext4 image. A COW file is valid against exactly these bytes with exactly
+    this mtime (the COW header of User-Mode Linux has the mtime)."""
     with open(path, encoding="utf-8") as f:
-        found = [line.split()[2] for line in f if line.startswith("OCI manifest ")]
-    if len(found) != 1:
-        raise Fault("the BUILDINFO has not one OCI manifest line")
-    return found[0]
+        text = f.read()
+
+    def one(what, pattern):
+        found = re.findall(pattern, text, re.M)
+        if len(found) != 1:
+            raise Fault(f"{iid}: the BUILDINFO has not one {what} line")
+        return found[0]
+
+    digest = one("OCI manifest", r"^OCI manifest (\S+)$")
+    epoch = one("image", rf"^image {re.escape(iid)}: .*, SOURCE_DATE_EPOCH ([0-9]{{1,10}})$")
+    total, size = one("ext4", r"^ext4 \(decompressed\) sha256 ([0-9a-f]{64}), ([1-9][0-9]*) bytes; .+$")
+    if int(epoch) > 0xffffffff:
+        raise Fault(f"{iid}: the mtime {epoch} does not fit into a COW header")
+    return digest, {"sha256": total, "size": int(size), "mtime": int(epoch), "label": "podos", "unpack": "zstd -d"}
 
 
 def entry(d, name, role):
@@ -137,7 +151,7 @@ def manifest(d, release, image, arch, ghcr):
     for n in mounts:
         files.append(entry(d, n, "rung"))
     digest = oci_digest(os.path.join(d, f"{iid}.oci.tar"))
-    told = buildinfo_digest(os.path.join(d, f"{iid}.BUILDINFO.txt"))
+    told, ext4 = buildinfo(os.path.join(d, f"{iid}.BUILDINFO.txt"), iid)
     if told != digest:
         raise Fault(f"{iid}: the OCI archive has the manifest {digest}, the BUILDINFO names {told}")
     with open(os.path.join(d, f"{iid}.erofs"), "rb") as f:
@@ -159,6 +173,7 @@ def manifest(d, release, image, arch, ghcr):
         "linking": "none",
         "trust": trust,
         "oci": oci,
+        "ext4": ext4,
         "erofs_algorithms": algs,
         "rungs": rungs + [n[len(iid) + 1:-4] for n in mounts],
         "files": files,

@@ -44,7 +44,7 @@ def main(argv):
         "ext4": {"sha256": os.environ["EXT4_SUM"], "size": int(os.environ["EXT4_SIZE"]), "mtime": epoch,
                  "label": "podos-vm", "unpack": "zstd -d --long=27"},
         # VERSION of files/usr/lib/podos/vm-seed (vm/SEED.md).
-        "seed": {"version": seed_version(), "word": "podos.hostseed"},
+        "seed": {"version": seed_version(), "share": "hostfs.seed"},
         "files": files,
     }
     with open(os.path.join(d, name + "-artifact.json"), "w", encoding="utf-8") as f:
