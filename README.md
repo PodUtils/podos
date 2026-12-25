@@ -24,7 +24,7 @@ holds the open work.
     (`kernels/linux/PVM-SECURITY.md`);
   * `tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`, `tcg-ppc64le` and
     `tcg-s390x`: guests for QEMU under TCG;
-  * `uml`, `uml-smp` and `uml-smp-bbr3`: User-Mode Linux as a static host
+  * `uml-smp` and `uml-smp-bbr3`: User-Mode Linux as a static host
     program;
   * the unkernel bundle (`unkernel.wasm`, Linux on wasm64 with the kwemu
     CPU, `unkernel64.wasm` for a guest of more than 4 GiB, and two erofs

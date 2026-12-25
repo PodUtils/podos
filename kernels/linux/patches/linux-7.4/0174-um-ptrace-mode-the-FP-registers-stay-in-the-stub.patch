@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 18:00:00 +0000
+Subject: [PATCH] um: ptrace mode: the FP registers stay in the stub when it
+ still has them
+
+In ptrace mode each return to guest code wrote the whole FP state of the thread to the
+stub, 2.4 kB with AVX-512, also after a system call that nobody else's code came
+between. It was a fifth of a system call.
+
+Each state that the kernel reads from a stub gets a number that was never used before.
+The thread (uml_pt_regs.fp_state) and the stub (mm_id.fp_state) keep it. When both have
+the same number, the registers of the stub are those of the thread, and the write is
+left out. The number names the contents, not the thread: a fork() copies both.
+
+The number goes to 0, which means "write them", in four places. A kernel without any
+one of them fails the check "fpregs" of the boot check (kernels/linux/boot/fpregs.c):
+- the return from a signal handler (200 of 200 wrong without it);
+- a debugger that sets the registers of a thread (20 of 20);
+- a SIGSEGV or SIGBUS of the stub: the host clears the registers for the handler of the
+  stub. A debugger can skip the instruction, and then nothing else is written (20 of 20);
+- a new stub: a fork() copies the MM of the parent, and the number in it (50 of 50).
+
+Two places need none:
+- exec(): the program gets a new MM, so a new stub. No thread returns to the old MM
+  after flush_thread();
+- a batch of host calls in the stub: its code is built without FP instructions. The
+  check fails when that changes (9311 rounds wrong with one PXOR in run_batch()).
+
+A new kernel thread has 0 from INIT_THREAD. Another thread of the program that runs in
+the same stub leaves another number there.
+
+What can go wrong: a new place that writes to fp[] of a thread and keeps the number.
+The program would go on with old registers.
+
+ptrace mode has one CPU, and no interrupt touches the counter. Seccomp mode does not
+change: there the stub keeps the state in its signal frame.
+
+Origin: podos, T-160. For uml-smp and uml-smp-bbr3.
+---
+ arch/um/include/shared/skas/mm_id.h |  1 +
+ arch/um/os-Linux/skas/process.c     | 18 +++++++++++++++++-
+ arch/x86/um/ptrace.c                |  2 ++
+ arch/x86/um/shared/sysdep/ptrace.h  |  6 ++++++
+ arch/x86/um/signal.c                |  1 +
+ 5 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index 15ef814..273d215 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -52,6 +52,7 @@ struct mm_id {
+ 	unsigned long stack;
+ 	int syscall_data_len;
+ 	int fill;	/* 0 or STUB_PROT_FILL, for map() */
++	unsigned long fp_state;	/* ptrace mode: what its FP registers hold (uml_pt_regs), 0: not known */
+ 
+ 	/* Only used with SECCOMP mode */
+ 	int sock;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index ce4b293..fa06dd2 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -798,6 +798,8 @@ int start_userspace(struct mm_id *mm_id)
+ 	unsigned long sp;
+ 	int status, n, err;
+ 
++	mm_id->fp_state = 0;	/* a fork() copies the MM of the parent, and this */
++
+ 	/* setup a temporary stack page */
+ 	stack = mmap(NULL, UM_KERN_PAGE_SIZE,
+ 		     PROT_READ | PROT_WRITE | PROT_EXEC,
+@@ -1103,6 +1105,9 @@ static void __attribute__((noreturn)) userspace_fatal(struct mm_id *mm_id)
+ 
+ static int unscheduled_userspace_iterations;
+ 
++/* The last number that uml_pt_regs.fp_state got */
++static unsigned long fp_states;
++
+ extern unsigned long tt_extra_sched_jiffies;
+ 
+ void userspace(struct uml_pt_regs *regs)
+@@ -1305,7 +1310,14 @@ void userspace(struct uml_pt_regs *regs)
+ 				userspace_fatal(mm_id);
+ 			}
+ 
+-			if (put_fp_registers(pid, regs->fp)) {
++			/*
++			 * After a system call the stub still has the registers of
++			 * this thread, if no other thread ran in it. The code of
++			 * the stub has no FP instruction. To write them is a
++			 * fifth of a system call.
++			 */
++			if ((!regs->fp_state || regs->fp_state != mm_id->fp_state) &&
++			    put_fp_registers(pid, regs->fp)) {
+ 				printk(UM_KERN_ERR "%s - ptrace set fp regs failed, errno = %d\n",
+ 				       __func__, errno);
+ 				userspace_fatal(mm_id);
+@@ -1343,6 +1355,8 @@ void userspace(struct uml_pt_regs *regs)
+ 				       __func__, errno);
+ 				userspace_fatal(mm_id);
+ 			}
++			/* One CPU in ptrace mode, and an interrupt does not come here */
++			regs->fp_state = mm_id->fp_state = ++fp_states;
+ 
+ 			if (WIFSTOPPED(status)) {
+ 				sig = WSTOPSIG(status);
+@@ -1374,6 +1388,8 @@ void userspace(struct uml_pt_regs *regs)
+ 					 * frame: else it is of the last
+ 					 * SIGSEGV.
+ 					 */
++					if (sig == SIGSEGV || sig == SIGBUS)
++						mm_id->fp_state = 0;	/* the host clears them for the handler */
+ 					if ((sig == SIGSEGV || sig == SIGBUS) &&
+ 					    get_skas_faultinfo(pid, sig,
+ 							       &regs->faultinfo))
+diff --git a/arch/x86/um/ptrace.c b/arch/x86/um/ptrace.c
+index 2635ca2..ba4531f 100644
+--- a/arch/x86/um/ptrace.c
++++ b/arch/x86/um/ptrace.c
+@@ -153,6 +153,7 @@ static int fpregs_legacy_set(struct task_struct *target,
+ 	const struct user_i387_struct *from;
+ 	struct user_i387_struct buf;
+ 
++	target->thread.regs.regs.fp_state = 0;
+ 	if (ubuf) {
+ 		if (copy_from_user(&buf, ubuf, sizeof(buf)))
+ 			return -EFAULT;
+@@ -230,6 +231,7 @@ static int generic_fpregs_set(struct task_struct *target,
+ {
+ 	void *fpregs = task_pt_regs(target)->regs.fp;
+ 
++	task_pt_regs(target)->regs.fp_state = 0;
+ 	return user_regset_copyin(&pos, &count, &kbuf, &ubuf,
+ 				  fpregs, 0, regset->size * regset->n);
+ }
+diff --git a/arch/x86/um/shared/sysdep/ptrace.h b/arch/x86/um/shared/sysdep/ptrace.h
+index 572ea2d..4027489 100644
+--- a/arch/x86/um/shared/sysdep/ptrace.h
++++ b/arch/x86/um/shared/sysdep/ptrace.h
+@@ -51,6 +51,12 @@ struct uml_pt_regs {
+ 	struct faultinfo faultinfo;
+ 	long syscall;
+ 	int is_user;
++	/*
++	 * ptrace mode: the number of the contents of fp[], or 0. A stub with the same
++	 * number (mm_id.fp_state) has them in its registers. Who writes to fp[] of a
++	 * thread that goes on in the same MM sets it to 0 first.
++	 */
++	unsigned long fp_state;
+ 
+ 	/* Dynamically sized FP registers (holds an XSTATE) */
+ 	unsigned long fp[];
+diff --git a/arch/x86/um/signal.c b/arch/x86/um/signal.c
+index 827efda..f49d3d0 100644
+--- a/arch/x86/um/signal.c
++++ b/arch/x86/um/signal.c
+@@ -88,6 +88,7 @@ static int copy_sc_from_user(struct pt_regs *regs,
+ 	from_fp64 = (void __user *)sc.fpstate;
+ #endif
+ 
++	regs->regs.fp_state = 0;
+ 	err = copy_from_user(regs->regs.fp, from_fp64, host_fp_size);
+ 	if (err)
+ 		return 1;

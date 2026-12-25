@@ -44,7 +44,7 @@ booted() {
 }
 
 # The words that start a UML mode, and its name in the kernel log.
-words() { case "$1" in uml-ptrace) echo "seccomp=off" ;; uml-seccomp) echo "seccomp=on" ;; esac; }
+words() { case "$1" in uml-ptrace) echo "seccomp=never" ;; uml-seccomp) echo "seccomp=on" ;; esac; }
 inlog() { case "$1" in uml-ptrace) echo "mode: ptrace," ;; uml-seccomp) echo "mode: seccomp," ;; *) echo "in the kernel's process," ;; esac; }
 
 # try MODE NEED NCPUS: boot in MODE on a host that refuses NEED ("none").
@@ -85,8 +85,7 @@ uml() {
 	(cd "$d/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
 	case "$target" in
 	uml-inproc) modes=uml-inproc lim=2 ;;
-	uml) modes=uml-ptrace ;; # bootreq.py, modes_of()
-	*) modes="uml-ptrace uml-seccomp" lim=2 ;;
+	*) modes="uml-ptrace uml-seccomp" lim=2 ;; # bootreq.py, modes_of()
 	esac
 	for m in $modes; do
 		for n in $(seq "$([ "$m" = uml-ptrace ] && echo 1 || echo "$lim")"); do
@@ -140,7 +139,6 @@ rm -f "$rec" "$rec.new"
 say "image $(sha256sum <"$image" | cut -d' ' -f1)"
 case "$target" in
 uml-inproc) booted uml-inproc "$dir/console.log"; uml ;;
-uml) booted "$(uml_mode "$dir/boot2.log")" "$dir/boot2.log"; uml ;;
 uml-*)
 	booted "$(uml_mode "$dir/boot2.log")" "$dir/boot2.log"
 	[ ! -f "$dir/smp4/console.log" ] || booted uml-seccomp "$dir/smp4/console.log"

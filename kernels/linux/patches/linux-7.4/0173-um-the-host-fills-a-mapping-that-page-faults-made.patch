@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 18:00:00 +0000
+Subject: [PATCH] um: the host fills a mapping that page faults made, not one
+ that a flush makes again
+
+0069 lets the host fill mappings of 64 KiB and more that can be written, because a
+program that got them by a page fault is about to use them. The same rule hit
+mprotect(): a range that was mapped before is mapped again with other rights, and the
+program touches a page of it, or none.
+
+flush_tlb_range() and flush_tlb_mm() leave a mark now, and the next sync asks for no
+filling. A mapping that comes from page faults alone is filled as before. The mark is a
+hint only: when a sync of another CPU takes it, a mapping is filled or not, and it is
+right in both cases.
+
+Origin: podos, T-160. For uml-smp and uml-smp-bbr3.
+---
+ arch/um/include/asm/mmu.h               | 1 +
+ arch/um/include/asm/tlbflush.h          | 1 +
+ arch/um/include/shared/skas/mm_id.h     | 1 +
+ arch/um/include/shared/skas/stub-data.h | 6 ++++++
+ arch/um/kernel/skas/stub.c              | 5 +++--
+ arch/um/kernel/tlb.c                    | 3 +++
+ arch/um/os-Linux/skas/mem.c             | 2 ++
+ 7 files changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index e11061b..d68fce1 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -35,6 +35,7 @@ typedef struct mm_context {
+ 	spinlock_t sync_tlb_lock;
+ 	unsigned long sync_tlb_range_from;
+ 	unsigned long sync_tlb_range_to;
++	bool sync_flushed;	/* a part of it was mapped before: STUB_PROT_FILL */
+ 
+ 	struct hostdev_mm *hostdev;	/* hostdev_kern.c: NULL without open host devices */
+ 	unsigned int evictions;		/* how often um_evict_mappings() was called */
+diff --git a/arch/um/include/asm/tlbflush.h b/arch/um/include/asm/tlbflush.h
+index ceb957b..addac0a 100644
+--- a/arch/um/include/asm/tlbflush.h
++++ b/arch/um/include/asm/tlbflush.h
+@@ -63,6 +63,7 @@ static inline void flush_tlb_page(struct vm_area_struct *vma,
+ static inline void flush_tlb_range(struct vm_area_struct *vma,
+ 				   unsigned long start, unsigned long end)
+ {
++	WRITE_ONCE(vma->vm_mm->context.sync_flushed, true);
+ 	um_tlb_mark_sync(vma->vm_mm, start, end);
+ 	um_tlb_flush_wait(vma->vm_mm);
+ }
+diff --git a/arch/um/include/shared/skas/mm_id.h b/arch/um/include/shared/skas/mm_id.h
+index e772370..15ef814 100644
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -51,6 +51,7 @@ struct mm_id {
+ 	int in_host_call;	/* the host works on the memory of the program for this slot */
+ 	unsigned long stack;
+ 	int syscall_data_len;
++	int fill;	/* 0 or STUB_PROT_FILL, for map() */
+ 
+ 	/* Only used with SECCOMP mode */
+ 	int sock;
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+index 8ee6ca7..9da465c 100644
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -86,6 +86,12 @@ struct stub_init_data {
+  * before (mprotect()), and to fill 1 GiB takes 50 ms, with the signals blocked.
+  */
+ #define STUB_POPULATE_MAX (2UL << 20)
++/*
++ * In mem.prot: page faults alone made this mapping, so the program is about to
++ * use it. After a flush (mprotect(), fork()) the range was mapped before, and the
++ * program may touch one page of it, or none.
++ */
++#define STUB_PROT_FILL 0x40000000
+ 
+ enum stub_syscall_type {
+ 	STUB_SYSCALL_UNSET = 0,
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index 8b86622..de893ff 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -52,9 +52,10 @@ static __always_inline int syscall_handler(struct stub_data *d, int fd_map[STUB_
+ 
+ 			res = stub_syscall6(STUB_MMAP_NR,
+ 					    sc->mem.addr, sc->mem.length,
+-					    sc->mem.prot,
++					    sc->mem.prot & ~STUB_PROT_FILL,
+ 					    MAP_SHARED | MAP_FIXED |
+-					    (sc->mem.length >= STUB_POPULATE_MIN &&
++					    ((sc->mem.prot & STUB_PROT_FILL) &&
++					     sc->mem.length >= STUB_POPULATE_MIN &&
+ 					     sc->mem.length <= STUB_POPULATE_MAX &&
+ 					     (sc->mem.prot & PROT_WRITE) ? MAP_POPULATE : 0),
+ 					    fd, sc->mem.offset);
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 106dae0..b3dad7b 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -261,6 +261,8 @@ static int tlb_sync(struct mm_struct *mm, struct mm_id *id)
+ 		return 0;
+ 
+ 	ops.mm_idp = id;
++	id->fill = READ_ONCE(mm->context.sync_flushed) ? 0 : STUB_PROT_FILL;
++	WRITE_ONCE(mm->context.sync_flushed, false);
+ 	if (mm == &init_mm) {
+ 		ops.mmap = kern_map;
+ 		ops.unmap = kern_unmap;
+@@ -314,6 +316,7 @@ void flush_tlb_all(void)
+ void flush_tlb_mm(struct mm_struct *mm)
+ {
+ 	/* A detached VMA can still have mappings in the stub. */
++	WRITE_ONCE(mm->context.sync_flushed, true);
+ 	um_tlb_mark_sync(mm, 0, TASK_SIZE);
+ 	um_tlb_flush_wait(mm);
+ }
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 6c85e8a..3d809ee 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -305,6 +305,8 @@ int map(struct mm_id *mm_idp, unsigned long virt, unsigned long len, int prot,
+ {
+ 	struct stub_syscall *sc;
+ 
++	prot |= mm_idp->fill;
++
+ 	/* Compress with previous syscall if that is possible */
+ 	sc = syscall_stub_get_previous(mm_idp, STUB_SYSCALL_MMAP, virt);
+ 	if (sc && sc->mem.prot == prot &&

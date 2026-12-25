@@ -14,8 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` to `0123`, `0125` to `0131`, `0133`, `0134`, `0140`, `0142`, `0143`, `0150`, `0152`, `0165`, `0170`, `0175`, `0180` to `0183` and `0200` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0164`, `0165`, `0170`, `0175`, `0180` to `0183`, `0186`, `0187` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0160` to `0165`, `0170` to `0175`, `0180` to `0183`, `0186`, `0187` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung. SMP in seccomp mode (`seccomp=on`), trusted images only. Ptrace mode (`seccomp=never`), one CPU, untrusted images inside an outer sandbox |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0053`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044`, `0165` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -203,6 +202,12 @@ gets new host pages. To touch 256 MiB again after the free took 118 to
 147 ms, and 79 to 89 ms with `uml_free_report=0`. The bench of the boot
 check did not change beyond its spread.
 
+The numbers below that name `uml` are of the target with one CPU and ptrace mode that
+`uml-smp` with `seccomp=never` has replaced (T-160). Against it that mode needs, in
+instructions of the host with all its processes: 25 % less for a system call, 5 % less for
+a `fork()`, 3 % less for fork and exec, and 4 % less with `vfork()` (QEMU `-icount`,
+2026-12-25). New memory is written in a third of the time.
+
 Measured by a user on one host (a Google Colab CPU runtime, a Docker
 container on a Container-Optimized OS VM, no KVM) on 2026-12-08, with
 `podos-20261208-766fa28`. podos did not measure these numbers. They show
@@ -223,7 +228,7 @@ overlay, `mem=1G`, `init=/bin/sh`, commands through the console, wall time
 measured by the host). The native column runs the same commands in the
 host shell (dash).
 
-| Measure | ptrace (`uml-linux`, `seccomp=off`, one CPU) | seccomp (`uml-smp-linux`, `seccomp=on ncpus=4`) | Native |
+| Measure | ptrace (`uml`, one CPU) | seccomp (`uml-smp-linux`, `seccomp=on ncpus=4`) | Native |
 | --- | --- | --- | --- |
 | 1,000 fork+exec of `/bin/true` | 7.32 s | 5.10 s | 1.17 s |
 | Boot to `graphical.target` (docker and containerd masked) | 12.9 s | 4.5 s | not applicable |
@@ -272,7 +277,7 @@ checks (`linux/boot/bench.c`, `linux/boot/init.c`):
   three boots with the host clock.
 * `idle 1500`: `/init` prints a line and sleeps 1.5 s. Meanwhile
   `check.sh` lists the FDs of each stub process (`uml-userspace`, a
-  child of the UML process) three times into `stubfd.txt`. For `uml`
+  child of the UML process) three times into `stubfd.txt`. In ptrace mode
   the check fails when no stub is found or a stub holds an FD other
   than 0 in each sample (T-061).
 * `bench 300`: the mean cost of a system call (`getppid`),
@@ -319,29 +324,29 @@ guest with less than 512 MiB of RAM.
 lazily, the stub keeps the physical memory FD, each side of the hand-off
 spins before it sleeps, destroyed stubs go to a pool of 8, an old PTE
 gives no host access, and the vDSO reads the host clock through the host
-vDSO. `uml` takes the parts that apply to ptrace mode on their own
-(`0014`, `0018`, `0021`); each UML target takes `0024`. Kernel
-parameters of the series:
+vDSO. Kernel parameters of the series:
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
 | `uml_spin=N` | 1000 when the process may use at least as many host CPUs as UML has (its affinity, capped by the cgroup v2 `cpu.max` of its cgroup and each parent), else 0 | iterations of PAUSE that each side of the seccomp hand-off spins before it sleeps; give `uml_spin=0` on a host with a small CPU quota |
 | `uml_pin=0\|1` | on when the process may use at least two host CPUs for each UML CPU | seccomp mode: pin each UML CPU thread to a host CPU and the stubs that it resumes to a second host CPU (patch `0033`, T-066); the kernel log and the bench lines say `UML CPU pinning: on, ...` or `off (...)`; give `uml_pin=0` when other work uses the same host CPUs |
-| `vdso_hostclock=off` | on | each `clock_gettime()` traps into the UML kernel; the kernel log says `vDSO clock: system call`; `uml` takes it too (`0041`) |
+| `vdso_hostclock=off` | on | each `clock_gettime()` traps into the UML kernel; the kernel log says `vDSO clock: system call`; in both modes (`0162`) |
+| `seccomp=never` | off | ptrace mode, and the kernel ends with exit code 1 when `seccomp=on` or `seccomp=auto` is there too, before or after it (`0163`). For guests with untrusted code |
 
 `uml-smp` and `uml-smp-bbr3` carry `0016` (p2): the stub keeps the
 physical memory FD open, so a guest process that jumps into the stub
 code can map all memory of the UML kernel. This is one reason why
-`uml-smp` is for trusted images only. `uml`, the target for untrusted
-images, does not carry `0016`.
+seccomp mode is for trusted images only. In ptrace mode the stub does not
+keep it (`0160`).
 
 Trust inside a `uml-smp` guest (T-068, GitHub #40): guest user code runs
 in the host process of its stub, and in seccomp mode that process holds
 the guest memory file as FD 3. Thus each local user of a `uml-smp` guest
 can read and write all guest memory, the guest kernel too: each local
 user is root to the guest. Use a `uml-smp` guest for one agent or one
-job. For users who do not trust each other, use `uml` (ptrace mode,
-patches `0025` and `0026`) or a VM.
+job. For users who do not trust each other, use ptrace mode (`seccomp=never`,
+patches `0160` and `0161`) or a VM. The kernel log says it: `UML untrusted code: yes,
+inside an outer sandbox`, or `no, each program can act as root of the guest`.
 
 `uml-smp` and `uml-smp-bbr3` carry `0039` (T-068): the seccomp filter of
 the stub checks the arguments of each call from the stub code page. It
@@ -357,26 +362,37 @@ stays possible. The boot check cuts the filter out of the patched
 `stub_exe.c` and runs it in a host test program
 (`linux/boot/stubfilter-seccomp.c`, 42 cases).
 
-`uml` carries `0025` (T-061): in ptrace mode the stub holds no FD of the
+`0160` (T-061, T-160): in ptrace mode the stub holds no FD of the
 UML kernel between batches. It keeps only FD 0, a socket to the kernel.
 Before each batch with an `mmap()` the kernel sends the physical memory
 FD over that socket (`SCM_RIGHTS`), as in seccomp mode, and the stub
 closes it after the batch. The stub pages and the guest pages stay
 shared mappings of the physical memory file. The `idle` check of the
-boot check lists the FDs of each stub process while `/init` sleeps; for
-`uml` a stub that holds an FD other than 0 fails the check. `uml-smp`
-shows FD 3 there, on purpose (`0016`).
+boot check lists the FDs of each stub process while `/init` sleeps; in
+ptrace mode a stub that holds an FD other than 0 fails the check. Seccomp
+mode shows FD 3 there, on purpose (`0016`).
 
-`uml` carries `0026` (T-062): in ptrace mode the stub also installs a
+`0161` (T-062, T-160): in ptrace mode the stub also installs a
 seccomp filter, so a host system call of guest code that escapes
 `PTRACE_SYSEMU` cannot remap the physical memory file
 (`remap_file_pages()`, `mremap()`). The host stops a `PTRACE_SYSEMU`
 call before seccomp runs, so guest system calls do not run the filter.
 The filter permits `recvmsg()` on FD 0, `close()`, `munmap()` and
-`mmap()` (`MAP_SHARED | MAP_FIXED`, below the stub) from the stub code
+`mmap()` (`MAP_SHARED | MAP_FIXED`, with `MAP_POPULATE` or not, below the stub) from the stub code
 page, and `kill(own PID, SIGSTOP)`, `exit_group()`, `time()`,
 `gettimeofday()` and `getcpu()` from any address. Each other call kills
-the stub. The boot check of `uml` makes two checks of it:
+the stub. On a host that refuses one more filter ptrace mode goes on without it, and the
+kernel log says `UML untrusted code: no, the host refuses a seccomp filter for the stub`.
+Only with `seccomp=never` the kernel ends there: that word is for untrusted code.
+
+| The host refuses | `uml` of `podos-20261225-013ed82` | `seccomp=off`, or no word | `seccomp=never` |
+| --- | --- | --- | --- |
+| `close_range()` | exit code 14 | starts, with all protection | starts, with all protection |
+| one more seccomp filter | exit code 14 | starts, and the kernel log says that the filter is missing | exit code 14 |
+| the same, and ends the program for the call | exit code 14 | as above | exit code 14 |
+| `close_range()`, and ends the program for it | exit code 14 | exit code 14 | exit code 14 |
+
+The boot check makes two checks of the filter:
 
 * It cuts the filter out of the patched `stub_exe.c` (`STUB_SRC`, set by
   `build.sh`) and runs it in a host test program
@@ -385,17 +401,17 @@ the stub. The boot check of `uml` makes two checks of it:
   calls of the stub pass, and a call that `PTRACE_SYSEMU` traps does not
   reach the filter.
 * The `idle` check reads the `Seccomp:` line of each stub process into
-  `stubsec.txt`. For `uml` a stub without a filter (`Seccomp:` other
+  `stubsec.txt`. A stub without a filter of its own (`Seccomp:` other
   than 2) fails the check.
 
-`uml` carries `0041` (T-060): `0023` for ptrace mode, so the vDSO of
-`uml` reads the host clock through the host vDSO too. The stub keeps only
+`0162` (T-060, T-160): in ptrace mode too the guest vDSO reads the host
+clock through the host vDSO. The stub keeps only
 the host `[vvar]`, `[vvar_vclock]` and `[vdso]` above `TASK_SIZE` (the
 kernel reads `/proc/PID/maps` of each new stub); its start stack goes.
 With the system call clock the stub keeps no host page. Guest code can
 read the host clock data and run the host vDSO code: a host process reads
 the same, and a system call of that code stops at `PTRACE_SYSEMU` like
-each guest system call, so the filter of `0026` needs no change. The boot
+each guest system call, so the filter of `0161` needs no change. The boot
 check of each UML target runs `hostvdso` (`linux/boot/hostvdso.c`):
 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` through the host function
 gives the guest CPU time and the stub lives; a bad pointer gives
@@ -408,7 +424,7 @@ the memory file, `[vsyscall]`, and with the host clock `[vdso]` and `[vvar]`. Me
 26.7 to 32.5 us), and 27.0 us with `vdso_hostclock=off`.
 
 `uml-smp` and `uml-smp-bbr3` carry `0042` (T-079): `stub_host_vdso()` of
-`0041` for seccomp mode. Each stub keeps only the host `[vvar]`,
+the host clock in both modes. Each stub keeps only the host `[vvar]`,
 `[vvar_vclock]` and `[vdso]` above `TASK_SIZE`; its start stack (with
 `AT_RANDOM`) goes. Both unmaps end at or below the stub pages, so the
 filter of `0039` permits them. In ptrace mode (`seccomp=off`) or with the
@@ -424,7 +440,7 @@ the `si_addr` of the host siginfo of the stub, not the address of the
 fault data in the registers. In ptrace mode the kernel also reads the
 fault data of a `SIGBUS` through the stub handler, as for `SIGSEGV`, and
 reads the siginfo before that handler runs. The stub handler makes no
-system call, so the filter of `0026` needs no change. Before `0043` a
+system call, so the filter of `0161` needs no change. Before `0043` a
 `SIGBUS` of a host `[vvar]` page in ptrace mode had the address of the
 last `SIGSEGV`, and in both modes a `SIGBUS` of the alignment check, a
 `SIGILL`, a `SIGFPE` or a `SIGTRAP` had the address of an earlier page
@@ -564,12 +580,12 @@ Each UML target also carries `0049` (T-088): `ubd.dirty=FILE` keeps a map of
 the parts of `ubda` that the guest changed, for `vm-state` (`vm/STATE.md`).
 `vm/state/check.sh` tests it. It does not work with a COW file.
 
-`uml`, `uml-smp` and `uml-smp-bbr3` also carry `0050` (T-091): an `fsync()` of
+`uml-smp` and `uml-smp-bbr3` also carry `0050` (T-091): an `fsync()` of
 the guest waits for the disk of the host. Before it, a power loss of the host
 could lose what the guest believed to be safe. For a guest whose disk is thrown
 away, `ubd.flush=0` gives the old speed.
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry four patches for faults that
+`uml-smp` and `uml-smp-bbr3` carry four patches for faults that
 were found in the move to Linux 7.4:
 
 * `0051` (GitHub #79): a kernel fault at an instruction with an exception
@@ -601,7 +617,7 @@ were found in the move to Linux 7.4:
 never ran guest code (a failed `execve()`) loses its start stack too before
 the next process gets it (`badexec` in `noperso_boots`).
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0057`: on a host that refuses
+`uml-smp` and `uml-smp-bbr3` carry `0057`: on a host that refuses
 `personality()`, each stub moves its host vDSO to one address above the guest
 addresses. Before, a host with a new kernel (seen: Linux 7.0) put it lower for
 about half of the processes, and their clock was a system call. And a guest
@@ -609,13 +625,13 @@ process that was forked in a signal handler while its parent read the clock
 died (T-112). The kernel log says `UML: a stub moved its host vDSO above the
 guest addresses`, and the boot check requires that line.
 
-`0056` (`uml-smp`, `uml-smp-bbr3`) and `0058` (`uml`) repair the idle sleep
+`0056` repairs the idle sleep
 (T-111). The end of a disk request or a network packet that came just before
 the sleep was lost until the next timer of the guest: one request in some
 thousands took up to 0.5 s, in one case 18.6 s. Under the same load the
 longest request is now about 20 ms.
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0059` (T-113): a host `SIGTERM` or
+`uml-smp` and `uml-smp-bbr3` carry `0059` (T-113): a host `SIGTERM` or
 `SIGINT` ends the guest with its data on the disk. Before it, a guest with no
 working `/sbin/poweroff` lost each write since its last sync, and `uml` could
 panic at the signal. With an older kernel, run `sync` in the guest before the
@@ -643,7 +659,7 @@ in `uml`). With 7.3.7 it costs that, or as much as a system call, by the
 random addresses of the boot (`0054`). Writes of 128 KiB to `ubd` have two
 modes on both kernels, about 0.1 ms (`uml`: 0.3 ms) and 0.3 to 1.8 ms. The slow mode came more
 often with 7.4 (18 of 69 samples, 8 of 69 with 7.3.7). Its cause is the lost
-wake that `0056` and `0058` repair; this table is from before them.
+wake that `0056` repairs; this table is from before them.
 
 `0080` to `0086` are for each UML target:
 
@@ -796,7 +812,7 @@ Each UML target carries `0150` (T-171): the heap and the `.bss` of a program hav
 no exec permission, as on native x86. A program that writes code asks for
 `PROT_EXEC`. Check `nxjump limit` (`boot/nxjump.c`).
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0121` (T-070): private memory comes in folios of 16,
+`uml-smp` and `uml-smp-bbr3` carry `0121` (T-070): private memory comes in folios of 16,
 32 and 64 KiB too, not only of 4 KiB and 2 MiB. One fault and one host mapping
 then serve up to 16 pages. The sizes follow
 `/sys/kernel/mm/transparent_hugepage/enabled`. To turn one off in the guest:
@@ -830,7 +846,7 @@ ubd disk. Beside 100 writers and a write-out of 1.5 s the longest read took 0.5 
 Check `boot/ubdsync.sh`; it delays calls of the host with `boot/slowcall.c`, which needs
 seccomp notifications (Linux 5.5) and goes with ptrace mode too.
 
-`uml`, `uml-smp` and `uml-smp-bbr3` carry `0126` (T-198), for gVisor: the signal of an
+`uml-smp` and `uml-smp-bbr3` carry `0126` (T-198), for gVisor: the signal of an
 interrupt comes after the epoll FD knows of the event, so no interrupt gets lost. When
 the host loses one all the same, `ubd` finds out after 2 s
 (`/sys/module/ubd/parameters/late` counts that). Check: `boot/sigorder.c` in
@@ -862,7 +878,7 @@ fall to less than 1 MiB/s. And it waits for the interrupt of the host when that 
 packets. Before, it polled: that took a whole CPU of the guest, and a guest with one CPU
 stood still until the peer read again. Check: `vecnet`.
 
-`uml-smp` and `uml-smp-bbr3` carry `0151`, and `uml` carries `0152` (T-231): a copy to the memory of a program
+`uml-smp` and `uml-smp-bbr3` carry `0151` (T-231): a copy to the memory of a program
 faults again when another thread has forked just after the page fault. Before, a system
 call could give `EFAULT` for good memory, and a program that was to get a signal could end
 with SIGSEGV; when that was init, the guest panicked. Each release with `0030` has that
@@ -1002,8 +1018,8 @@ SIGTERM with SMP: stop them with SIGKILL or a `poweroff` in the guest.
 
 ## Programs with threads, a gVisor host, devices of the host
 
-These parts are in `uml-smp` and `uml-smp-bbr3`. `uml` has those that ptrace
-mode can have: the lines with "both".
+These parts are in `uml-smp` and `uml-smp-bbr3`. Ptrace mode has the lines with
+"both".
 
 | Word, or what | Default | Effect |
 | --- | --- | --- |
@@ -1105,11 +1121,11 @@ address space for each program. Read this before you use it:
 
 ### What `uml-inproc` has more
 
-podvm starts `uml` and `uml-smp` for one short task, so they stay small and start
+podvm starts `uml-smp` for one short task, so it stays small and starts
 fast. `uml-inproc` is a machine for long work and has the whole `vm.config`. A
-consumer that changes from it to `uml` or `uml-smp` loses:
+consumer that changes from it to `uml-smp` loses:
 
-| What | Not in `uml`, `uml-smp`, `uml-smp-bbr3` |
+| What | Not in `uml-smp` and `uml-smp-bbr3` |
 | --- | --- |
 | File systems | XFS, F2FS, NTFS3, HFS+, NFS (client and server), CIFS, CephFS, virtiofs, fs-verity, fscrypt |
 | Disks | RAID, bcache, `dm-verity`, `dm-integrity`, `dm-cache`, `dm-raid`, multipath, VDO, SCSI and the iSCSI target, RAM disks |
@@ -1195,7 +1211,7 @@ older kernel:
 
 | Kernel | `src=` given | no `src=` |
 | --- | --- | --- |
-| `uml`, `uml-smp` | no network after a down and up, or a reboot | no network after a reboot, when the peer serves one connection at a time |
+| `uml-smp` | no network after a down and up, or a reboot | no network after a reboot, when the peer serves one connection at a time |
 | `uml-inproc` (it ends at a reboot, with exit code 10) | no network after a down and up, or at the next start | not affected |
 
 Remove the `src=` file on the host before a start of such a kernel, or give no
@@ -1263,7 +1279,7 @@ UML process of the run stays. When the kernel logs `algorithm N isn't
 enabled`, the check prints `fail: missing decoder: the kernel lacks EROFS
 algorithm N (NAME)` and exits with code 3. Without `ZIG` the script
 fetches the pinned Zig. The `rungs` job of `release.yml` runs the check
-for `uml`, `uml-smp` and `uml-smp-bbr3` on `alpine.erofs` (Zstd) and
+for `uml-smp` and `uml-smp-bbr3` on `alpine.erofs` (Zstd) and
 `agent-box-amd64.erofs` (LZ4), and expects exit code 3 for a DEFLATE
 fixture.
 
@@ -1297,7 +1313,7 @@ launcher choose a kernel and a mode from the manifest alone.
 | --- | --- |
 | `cpu_isa_level` | the least CPU that runs the kernel, from the `-march=` or `-mcpu=` of `init/main.o` and `CONFIG_X86_REQUIRED_FEATURE_*`. For a guest it is the CPU that the hypervisor shows |
 | `static_release_compliant` | `true`: the program has no `PT_INTERP` and no `DT_NEEDED`, and `check-static.sh` passed for each program of a package. The build stops when one is not static |
-| `modes` | one object for each way to run the kernel, from its `.config`. The first is the default. `uml` has `uml-ptrace` only: it does not carry the patches of seccomp mode (T-160) |
+| `modes` | one object for each way to run the kernel, from its `.config`. The first is the default. `uml-smp` has `uml-ptrace` (`seccomp=never`) and `uml-seccomp` (`seccomp=on`) |
 
 Each object of `modes`:
 
@@ -1399,7 +1415,7 @@ the SHA-256 (64 lowercase hex digits) of the canonical JSON of the
 members: a list of `{"asset": NAME, "sha256": HEX}`, one per member,
 sorted by `asset`, written with sorted keys, no spaces (separators `,`
 and `:`) and ASCII only. Example:
-`[{"asset":"native-x86_64-bzImage","sha256":"..."},{"asset":"uml-linux","sha256":"..."}]`.
+`[{"asset":"native-x86_64-bzImage","sha256":"..."},{"asset":"uml-smp-linux","sha256":"..."}]`.
 The size, the role and the tuples are not in the digest: the signed
 `SHA256SUMS` covers the descriptor itself.
 
@@ -1458,15 +1474,15 @@ kernel for another SDK is refused with one line.
 | `host-x86.config`, `host-arm64.config` | `pvm-host`, `native-x86_64`; `native-arm64` | KVM (x86_64: both vendor modules, ata_piix and the mitigations of `PVM-SECURITY.md`; arm64: built in) |
 | `native.config` | `native-*` | after the host and guest fragments: the host kernel is also a direct-boot guest (`-podos` local version, an initramfs) |
 | `netfilter.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml*` | netfilter, conntrack, NAT and WireGuard built in, for Docker, Incus and nftables in a guest: IPv4 and IPv6 rules of xtables on nf_tables and the legacy tables, `ipset`, policy routing, macvlan, ipvlan, vxlan, HTB, TBF and BPF on `clsact`, IPVS, XFRM with ESP, `nf_tables` for a bridge and for a device, AF_XDP and netkit |
-| `programs.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml`, `uml-smp*` | what else the programs of a consumer need (T-190): Btrfs, device mapper (crypt, snapshot, thin, verity), nbd, fs-verity, CUSE, the AF_ALG sockets, `kcmp()`, task accounting |
+| `programs.config` | `pvm-guest`, `tcg-*`, `native-*`, `uml-smp*` | what else the programs of a consumer need (T-190): Btrfs, device mapper (crypt, snapshot, thin, verity), nbd, fs-verity, CUSE, the AF_ALG sockets, `kcmp()`, task accounting |
 | `guest.config` | `pvm-guest`, `tcg-*`, `native-*` | the devices of podvm's machine tier (virtio-blk, virtio-net, virtio-serial, 9p over virtio, vsock), no modules, an initramfs, `/proc/config.gz`, the EROFS decoders LZ4, LZMA and Zstd, the built-in tuning of PodUtils/podos#1, `userfaultfd` and `CHECKPOINT_RESTORE` for CRIU, `inotify`, loop devices, high-resolution timers, 9p over vsock, no audit |
 | `pvm-guest.config` | `pvm-guest` | Firecracker devices: virtio-mmio with devices on the command line, 8250 serial without the IRQ probe, i8042 |
 | `tcg.config` | `tcg-*` | leave out what only real hardware needs |
 | `tcg-ARCH.config` | `tcg-ARCH` | the platform devices of the QEMU machine (`tcg-arm64`, `tcg-riscv64`, `tcg-loongarch64`: the generic ECAM PCI host bridge of the device tree) |
 | `uml.config` | `uml*` | static link, no modules, `ubd`, `hostfs`, the vector network driver, the file systems of podvm's images (EROFS with LZ4, LZMA and Zstd), containers (cgroups with `cpu.max` and cpusets, fanotify, namespaces, seccomp, Landlock), 802.1Q and bridge VLAN filtering (with `netfilter.config`), THP `always` (patch `linux-7.4/0030`) |
 | `uml-smp.config` | `uml-smp`, `uml-smp-bbr3` | `SMP` for seccomp mode (`NR_CPUS=8`) |
-| `uml-distro.config` | `uml`, `uml-smp`, `uml-smp-bbr3` | the part of `vm.config` that costs little: `ipset`, IPVS, routing by rules, tunnels, traffic control, LVM and encrypted disks, zram, FAT, exFAT and Btrfs. The section "What `uml-inproc` has more" has the rest |
-| `uml-stub.config` | `uml`, `uml-smp`, `uml-smp-bbr3` | `UML_HOST_FREE` (`um_host_free=`) |
+| `uml-distro.config` | `uml-smp` and `uml-smp-bbr3` | the part of `vm.config` that costs little: `ipset`, IPVS, routing by rules, tunnels, traffic control, LVM and encrypted disks, zram, FAT, exFAT and Btrfs. The section "What `uml-inproc` has more" has the rest |
+| `uml-stub.config` | `uml-smp` and `uml-smp-bbr3` | `UML_HOST_FREE` (`um_host_free=`) |
 | `uml-hostdev.config` | `uml-smp`, `uml-smp-bbr3` | `UML_HOSTDEV` (`hostdev=`) |
 | `bbr3.config` | `uml-smp-bbr3` | `TCP_CONG_BBR3=y`; the default congestion control stays `bbr` |
 | `btf.config` | each Linux target | BTF (`/sys/kernel/btf/vmlinux`) from the DWARF of the build; `build.sh` strips the DWARF from each shipped ELF file, and a `.deb` target ships no `-dbg` package |

@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 18:00:00 +0000
+Subject: [PATCH] um: smp: current and the number of the CPU cost one
+ instruction, not a call
+
+With SMP, uml_curr_cpu() was a function in another file, and each "current",
+smp_processor_id() and per-CPU access called it. A system call has some hundred of
+them. The kernel with one CPU has a constant there, so it was 2 to 5 % faster in each
+system call.
+
+The number is in the thread-local storage of the host thread that is the CPU. The
+kernel is a static program, so its place is known at the link: one mov from %fs. The
+asm is volatile, as a call was: a task that sleeps can go on in another thread.
+
+Guest code does not change %fs of these threads: it runs in the stub processes.
+uml-inproc, where it does, has a way of its own and does not take this patch.
+
+Origin: podos, T-160. For uml-smp and uml-smp-bbr3.
+---
+ arch/um/include/shared/smp.h | 13 ++++++++++++-
+ arch/um/kernel/smp.c         |  2 --
+ arch/um/os-Linux/smp.c       |  9 ++-------
+ 3 files changed, 14 insertions(+), 10 deletions(-)
+
+diff --git a/arch/um/include/shared/smp.h b/arch/um/include/shared/smp.h
+index 06e3faa..cbd0494 100644
+--- a/arch/um/include/shared/smp.h
++++ b/arch/um/include/shared/smp.h
+@@ -6,7 +6,18 @@
+ 
+ extern int uml_ncpus;
+ 
+-int uml_curr_cpu(void);
++/*
++ * The number of the CPU is in the thread-local storage of its host thread
++ * (os-Linux/smp.c). Each "current" reads it: one instruction, and no call. volatile:
++ * a task that sleeps can go on in another thread.
++ */
++static __always_inline int uml_curr_cpu(void)
++{
++	int cpu;
++
++	asm volatile("movl %%fs:uml_this_cpu@tpoff, %0" : "=r" (cpu));
++	return cpu;
++}
+ void uml_start_secondary(void *opaque);
+ void uml_ipi_handler(int vector);
+ 
+diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
+index 890da61..3e76adc 100644
+--- a/arch/um/kernel/smp.c
++++ b/arch/um/kernel/smp.c
+@@ -250,5 +250,3 @@ __uml_setup("ncpus=", uml_ncpus_setup,
+ "    number of supported virtual processors can be obtained by querying\n"
+ "    the CONFIG_NR_CPUS option using --showconfig.\n\n"
+ );
+-
+-EXPORT_SYMBOL(uml_curr_cpu);
+diff --git a/arch/um/os-Linux/smp.c b/arch/um/os-Linux/smp.c
+index d338b91..6475a34 100644
+--- a/arch/um/os-Linux/smp.c
++++ b/arch/um/os-Linux/smp.c
+@@ -19,12 +19,7 @@ struct cpu_thread_data {
+ 	sigset_t sigset;
+ };
+ 
+-static __thread int __curr_cpu;
+-
+-int uml_curr_cpu(void)
+-{
+-	return __curr_cpu;
+-}
++__thread int uml_this_cpu;	/* uml_curr_cpu() reads it */
+ 
+ static pthread_t cpu_threads[CONFIG_NR_CPUS];
+ 
+@@ -32,7 +27,7 @@ static void *cpu_thread(void *arg)
+ {
+ 	struct cpu_thread_data *data = arg;
+ 
+-	__curr_cpu = data->cpu;
++	uml_this_cpu = data->cpu;
+ 
+ 	uml_start_secondary(data);
+ 

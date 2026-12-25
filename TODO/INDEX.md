@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**228 entries: 43 open, 24 partial, 0 blocked, 161 done.**
+**228 entries: 42 open, 24 partial, 0 blocked, 162 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 14 | 9 | 0 | 66 | 89 |
+| P2 | 13 | 9 | 0 | 67 | 89 |
 | P3 | 28 | 7 | 0 | 27 | 62 |
-| All | 43 | 24 | 0 | 161 | 228 |
+| All | 42 | 24 | 0 | 162 | 228 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -183,7 +183,7 @@ There is no `XL`: split larger work into two entries.
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
 | [T-158](core.md) | P2 | S | M1 | defect | partial | uml-inproc does not check that the host has FSGSBASE and XSAVE |
 | [T-159](core.md) | P2 | S | M3 | feature | done | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
-| [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
+| [T-160](core.md) | P2 | S | M1 | defect | done | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-162](core.md) | P3 | M | M2 | defect | done | uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory |
 | [T-163](core.md) | P2 | S | M2 | defect | done | uml-inproc: the memory guard ends programs of a crowd that does not grow |

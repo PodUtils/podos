@@ -91,7 +91,7 @@ if [ "$uml_smp" = 1 ]; then
 		echo
 		echo "With seccomp=on, uml-smp and uml-smp-bbr3 require one trust domain."
 		echo "Trust the image and all code and users in the guest as guest root. Do not share the guest between tenants."
-		echo "For untrusted code use the one-CPU uml target in ptrace mode inside an outer sandbox, or use a VM."
+		echo "For untrusted code use ptrace mode (seccomp=never, one CPU) inside an outer sandbox, or use a VM."
 		echo
 	} >>"$notes"
 fi

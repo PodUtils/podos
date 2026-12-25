@@ -259,6 +259,10 @@ step_kernel() {
 step_boot() {
 	ensure_tools "$tools"
 	ensure_sysroot
+	# uml-smp has two modes: first the whole check of ptrace mode, for untrusted code.
+	if [ "$target" = uml-smp ]; then
+		UML_MODE=ptrace STUB_SRC="$ksrc/arch/um/kernel/skas/stub_exe.c" "$here/boot/check.sh" "$target" "$kout/$BOOT_IMAGE" "$work/boot-ptrace" "$tools/zig/zig" || exit 4
+	fi
 	MODDIR="$kout/modinst" STUB_SRC="$ksrc/arch/um/kernel/skas/stub_exe.c" "$here/boot/check.sh" "$target" "$kout/$BOOT_IMAGE" "$work/boot" "$tools/zig/zig" || exit 4
 }
 
@@ -280,6 +284,7 @@ step_dist() {
 	for i in ${EXTRA_DIST:-}; do cp "$kout/$i" "$out/${i##*/}"; done
 	# The numbers of the bench of a UML boot check (boot/check.sh).
 	[ ! -f "$work/boot/$target/bench.txt" ] || cp "$work/boot/$target/bench.txt" "$out/bench.txt"
+	[ ! -f "$work/boot-ptrace/$target/bench.txt" ] || cat "$work/boot-ptrace/$target/bench.txt" >>"$out/bench.txt"
 	for i in ${STATIC_IMAGES:-}; do
 		READELF="$tools/llvm/bin/llvm-readelf" "$repo/scripts/check-static.sh" "$out/$i" ||
 			die "$i is not static"

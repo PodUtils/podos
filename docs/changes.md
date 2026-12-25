@@ -47,6 +47,11 @@ Changes since `podos-20261225-8e8451e`.
 
 | Before | Now |
 | --- | --- |
+| the kernel `uml-linux`, and `uml-artifact.json`, `uml-config`, `uml-bench.txt`, `uml-BUILDINFO.txt`, `uml-modules.builtin*` | gone. Take `uml-smp-*` and give `seccomp=never`: ptrace mode, one CPU, for untrusted code. System calls cost a quarter less there |
+| `seccomp=off` for untrusted code | `seccomp=never`. It ends the kernel when another word asks for seccomp mode; of the other words the last one wins |
+| `modes[].cmdline` of `uml-ptrace` in a manifest: `seccomp=off` | `seccomp=never`. The kernel of an older release does not know this word |
+| `agent-box-amd64-erofs-uml.txt` and the tuples with `kernel: uml` in `set-amd64-artifact.json` | gone. The rung `uml` stays; its kernel is `uml-smp` |
+| `uml` on a host that refuses one more seccomp filter: exit code 14 | the same with `seccomp=never`. With `seccomp=off` the guest starts, for trusted code: the kernel log says that the filter is missing. A host that only refuses `close_range()` is enough for both |
 | a program of the host sees the bytes of a guest on a share when `write()` returns | it sees them at `close()`, `fsync()` or some milliseconds later. An error of the host can show only at the next `write()`, `fsync()` or `close()`. A `kill -9` of the kernel can lose what was not closed or synced: usually the last 20 ms, about 1 s or more while the host holds the file. For the old way add `,writethrough`: `hostfs.NAME=DIR,writethrough` |
 | `liblkl.a` and its headers of Linux 6.18 | Linux 7.4: build your program again with the new headers |
 | `native-*`, `tcg-*`, `pvm-guest`: `ip tunnel add` in a new network namespace | use `ip link add NAME type ipip` (or `gre`, `sit`) there, or set `net.core.fb_tunnels_only_for_init_net=0` before the namespace is made (T-191). The first namespace is as before |
@@ -54,6 +59,9 @@ Changes since `podos-20261225-8e8451e`.
 
 ### New
 
+* **`uml-smp` is the kernel for both modes** (T-160): `seccomp=on` for trusted images, with up
+  to 8 CPUs, and `seccomp=never` for untrusted ones. The kernel log has a second line, `UML
+  untrusted code: yes, inside an outer sandbox` or `no, ...`; the line of the mode is the same.
 * **Small writes on a shared folder are fast again** (T-230): `write()` of 4 KiB gives
   234 MB/s on `uml-inproc` (86 in `podos-20261225-013ed82`) and 291 on `uml-smp` (101).
 * `apt` in the images `web` and `ubuntu` waits up to 60 s for another package tool, and does

@@ -29,8 +29,8 @@ native-*,pvm-guest,tcg-* INOTIFY_USER HIGH_RES_TIMERS BLK_DEV_LOOP
 
 # What the programs of the consumers need in a guest (T-190; netfilter.config
 # and programs.config): Docker, Podman, Incus, k3s, LVM, LUKS, eBPF tools.
-native-*,pvm-guest,tcg-*,uml,uml-smp* USERFAULTFD CHECKPOINT_RESTORE BTRFS_FS BLK_DEV_NBD
-native-*,pvm-guest,tcg-*,uml,uml-smp* BLK_DEV_DM DM_CRYPT DM_SNAPSHOT DM_THIN_PROVISIONING DM_VERITY FS_VERITY
+native-*,pvm-guest,tcg-*,uml-smp* USERFAULTFD CHECKPOINT_RESTORE BTRFS_FS BLK_DEV_NBD
+native-*,pvm-guest,tcg-*,uml-smp* BLK_DEV_DM DM_CRYPT DM_SNAPSHOT DM_THIN_PROVISIONING DM_VERITY FS_VERITY
 native-*,pvm-guest,tcg-*,uml* IP_VS NETFILTER_XT_MATCH_IPVS XFRM_USER INET_ESP NF_TABLES_BRIDGE NF_TABLES_NETDEV
 native-*,pvm-guest,tcg-*,uml* NF_NAT NFT_MASQ IP6_NF_NAT VXLAN MACVLAN IPVLAN GENEVE NET_IPIP NET_IPGRE IPV6_TUNNEL
 native-*,pvm-guest,tcg-* CGROUP_HUGETLB UPROBE_EVENTS FTRACE_SYSCALLS

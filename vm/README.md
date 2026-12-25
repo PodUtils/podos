@@ -83,8 +83,8 @@ launcher: `PodUtils/podvm` starts machines.
 | Word | Kernel | Why | Without the word |
 | --- | --- | --- | --- |
 | `mem=N` | all | the memory of the machine ("The size of `mem=`") | 64 MB: too little for this disk |
-| `ncpus=N` | `uml-inproc`, `uml-smp` | fewer CPUs than the host gives | the CPUs that the host gives (`kernels/HOSTS.md`), for `uml-smp` with `seccomp=on` at most 8. `uml` always has one |
-| `seccomp=on` | `uml-smp` | the mode of this kernel | one CPU, and a slower mode. `uml-inproc` ignores the word. Never give it to `uml` (T-160): that is the kernel for a host that refuses one more filter |
+| `ncpus=N` | `uml-inproc`, `uml-smp` | fewer CPUs than the host gives | the CPUs that the host gives (`kernels/HOSTS.md`), for `uml-smp` with `seccomp=on` at most 8. Ptrace mode always has one |
+| `seccomp=on` | `uml-smp` | the mode of this kernel | one CPU, and a slower mode. `uml-inproc` ignores the word. For untrusted code give `seccomp=never` (`SECURITY.md`) |
 | `ubd0=FILE rw` | all | the disk | no root file system: a panic |
 | `con0=null,fd:1 con=null` | all | the console goes to the standard output, and nothing reads the standard input | the console reads the standard input too, and each more console takes a terminal of the host |
 | `vec0:transport=bess,dst=SOCKET,mac=5a:94:ef:e4:0c:ee,mtu=65520` | all | the network. The image knows the interface by this address | no network |
@@ -98,10 +98,10 @@ These words change a default:
 | `hostfs_owner=1000` | all | files of the shares belong to `agent` | they have the owner that they have on the host |
 | `rootflags=barrier=0` | all | the host and its disk go away together: a flush does not wait for the disk of the host | each flush of the machine is an `fdatasync()` of the disk file |
 | `ubd.dirty=FILE` | all | `vm-state` saves a machine that runs (`STATE.md`) | a save only after a power-off |
-| `noreboot` | `uml-smp`, `uml` | the kernel ends at a reboot, for a launcher that wants other words then | it starts again in place, and passt keeps the network. `uml-inproc` always ends |
-| `page_reporting.page_reporting_order=4` | `uml-smp`, `uml` | free memory goes back to the host in pieces of 64 KiB. After hours of work few pieces of 2 MiB are left | pieces of 2 MiB. `uml-inproc` has its own guard |
+| `noreboot` | `uml-smp` | the kernel ends at a reboot, for a launcher that wants other words then | it starts again in place, and passt keeps the network. `uml-inproc` always ends |
+| `page_reporting.page_reporting_order=4` | `uml-smp` | free memory goes back to the host in pieces of 64 KiB. After hours of work few pieces of 2 MiB are left | pieces of 2 MiB. `uml-inproc` has its own guard |
 | `fb_tunnels=initns` | all | `ip tunnel add` needs it. `ip link add NAME type ipip` does not | no `bond0`, `ifb0`, `tunl0` and ten more that nobody asked for: the default of these kernels (T-146) |
-| `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
+| `um_host_free=MB` | `uml-smp` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
 | `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
 | `sysctl.kernel.threads-max=N` | `uml-inproc` | the host limits processes. At the limit a `fork()` or an `exec` fails, and programs with threads get slower on `uml-inproc` (T-099). With 4/5 of the limit, divided by `ncpus`, no program comes there | a value from the size of the memory. The machine goes on at the limit |
@@ -132,7 +132,7 @@ left. Start no machine while the result is below 1 GB.
   CPUs, a thousand small programs emptied a host in 18 s (GitHub #76, not measured
   again).
 * Each kernel gives memory back when the host gets short: `uml-inproc` by its
-  guard, `uml-smp` and `uml` by `um_host_free=`. A `uml-smp` or `uml` of a release
+  guard, `uml-smp` by `um_host_free=`. A `uml-smp` of a release
   before that word gives no page cache back (GitHub #74): take 1 GB more off `free`
   there.
 
@@ -169,12 +169,12 @@ state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
   NAME[PID] gets ENOSPC or SIGBUS`. A database beside it that touches some new pages
   of its buffers goes on, up to 16 MiB of them. When the file is removed, there is
   room for new files again.
-* `uml-smp` and `uml` write no such file. The text of `um-memory:` on the console
+* `uml-smp` writes no such file. The text of `um-memory:` on the console
   can change: do not search for it.
 
 ### The end of a life
 
-| What happened | `uml-inproc` | `uml-smp`, `uml` | What to do |
+| What happened | `uml-inproc` | `uml-smp` | What to do |
 | --- | --- | --- | --- |
 | `reboot` | 10 | it goes on in place. With `noreboot`: 10 | start passt and the kernel again |
 | `poweroff`, `halt`, SIGTERM or SIGINT to the kernel | 0 | 0 | stay off |
@@ -210,7 +210,7 @@ life before ended, and, with `uml-inproc`, whether the host is short of memory.
 * Room on the disk of the host. When it is full, each write of the machine waits.
   A file `rw/notice` shows the people in it a text at the next login.
 * Which kernel: the fastest one that the host allows, in the order `uml-inproc`,
-  `uml-smp`, `uml`. `KERNEL --check-host` of any of them says which can run here
+  `uml-smp` with `seccomp=on`, `uml-smp` with `seccomp=never`. `KERNEL --check-host` of any of them says which can run here
   (`mode inproc ok`), and why not (`kernels/HOSTS.md`). A launcher needs no tests of
   its own.
 * Do not run a kernel as root of the host. No UML kernel starts in a machine of

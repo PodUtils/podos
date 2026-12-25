@@ -35,7 +35,7 @@ UML_MODES = ("uml-ptrace", "uml-seccomp", "uml-inproc")
 # pvm-guest, "Trust" in kernels/README.md for UML.
 GRADES = {"host": "none", "kvm-guest": "untrusted", "tcg-guest": "untrusted", "pvm-guest": "trusted",
           "uml-ptrace": "trusted", "uml-seccomp": "trusted", "uml-inproc": "trusted"}
-CMDLINE = {"uml-ptrace": ["seccomp=off"], "uml-seccomp": ["seccomp=on"]}
+CMDLINE = {"uml-ptrace": ["seccomp=never"], "uml-seccomp": ["seccomp=on"]}
 VM_NEEDS = {"kvm-guest": ["kvm"], "pvm-guest": ["kvm-pvm"]}
 # The line of the kernel log that names the mode (patch linux-7.4/0005).
 LOG_LINES = {"uml-ptrace": "UML userspace mode: ptrace, ncpus {ncpus}",
@@ -46,7 +46,7 @@ TRUST_NOTES = {
     "uml-seccomp": (
         "seccomp=on requires one trust domain: trust the image and all code and users in the guest. "
         "Each guest user must be trusted as guest root. Do not share the guest between tenants. "
-        "For untrusted code use the one-CPU uml target in ptrace mode inside an outer sandbox, or use a VM."),
+        "For untrusted code use ptrace mode (seccomp=never, one CPU) inside an outer sandbox, or use a VM."),
     "uml-inproc": (
         "Guest programs and the guest kernel share one address space: each program in the guest can read and "
         "write the guest kernel and each other program. It acts with the rights of the host user that runs the "
@@ -103,9 +103,8 @@ def modes_of(karch, conf, packaged):
     def on(*names):
         return any(conf.get("CONFIG_" + n) == "y" for n in names)
     if karch == "um":
-        # The targets with SMP carry the patches of seccomp mode. uml accepts
-        # seccomp=on too, but loses a stub at a SIGBUS (T-160): no mode of it.
-        return ["uml-inproc"] if on("UML_INPROC") else ["uml-ptrace"] + ["uml-seccomp"] * on("SMP")
+        # One kernel for both modes of the stub (T-160).
+        return ["uml-inproc"] if on("UML_INPROC") else ["uml-ptrace", "uml-seccomp"]
     modes = ["host"] if packaged else []
     if on("PVM_GUEST"):
         modes.append("pvm-guest")

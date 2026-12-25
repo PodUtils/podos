@@ -17,7 +17,7 @@ PHRASES = ("one trust domain", "guest root", "Do not share", "outer sandbox")
 
 class UmlTrust(unittest.TestCase):
     def test_release_flavors(self):
-        for target in ("uml", "uml-smp", "native-x86_64"):
+        for target in ("uml-smp", "native-x86_64"):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 code, _, err = make(tmp, target)
@@ -33,14 +33,12 @@ class UmlTrust(unittest.TestCase):
                     self.assertEqual({m["trust_note"] for m in modes}, {None})
                     self.assertNotIn("one trust domain", notes)
                     continue
-                smp = target != "uml"
-                self.assertEqual([m["mode"] for m in modes], ["uml-ptrace"] + ["uml-seccomp"] * smp)
+                self.assertEqual([m["mode"] for m in modes], ["uml-ptrace", "uml-seccomp"])
+                self.assertEqual(modes[0]["cmdline"], ["seccomp=never"])
                 self.assertIn("outer sandbox", modes[0]["trust_note"])
-                for phrase in PHRASES * smp:
+                for phrase in PHRASES:
                     self.assertIn(phrase, modes[1]["trust_note"])
                     self.assertIn(phrase, notes)
-                if not smp:
-                    self.assertNotIn("uml-smp and uml-smp-bbr3 require", notes)
 
 
 if __name__ == "__main__":

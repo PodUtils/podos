@@ -8,7 +8,8 @@
 # process (uml-userspace, a child of the UML process) three times, 0.4 s
 # apart, into $dir/stubfd.txt: "SAMPLE STUBPID FD:TARGET ...". Bounded by
 # $timeout_s; it ends early when the UML process ends. It also writes
-# the Seccomp: value of each stub to $dir/stubsec.txt (T-062), and to
+# the Seccomp: value of each stub and the number of its own filters (those that
+# the kernel process does not have) to $dir/stubsec.txt (T-062), and to
 # $dir/stubmaps.txt the name of each mapping of each stub, one time each,
 # with _ for a blank: a memory file (DIR/vm_file-* or, with O_TMPFILE,
 # DIR/#INODE), [vdso], [stack], a program, and [anon] for a mapping with no
@@ -16,7 +17,7 @@
 # holds the start of the stack, which the stub pages can replace);
 # $dir/umlvm.txt gets the memory file of the UML process.
 stub_fds() {
-	local out="$dir/stubfd.txt" uml="" i p c pp f t fds -
+	local out="$dir/stubfd.txt" uml="" i p c pp f t fds own -
 	# A process, an FD or a map can go while this reads it: no fault, also
 	# when the caller runs under set -e.
 	set +e
@@ -28,6 +29,7 @@ stub_fds() {
 	done
 	uml="$(cat "$dir/uml/boot/pid" 2>/dev/null)" || return 0
 	awk '$6 ~ /\/(vm_file-|#[0-9]+$|memfd:uml-physmem)/ { print $6; exit }' "/proc/$uml/maps" >"$dir/umlvm.txt" 2>/dev/null
+	own="$(awk '$1 == "Seccomp_filters:" { print $2 }' "/proc/$uml/status" 2>/dev/null)"
 	for i in 1 2 3; do
 		for p in /proc/[0-9]*; do
 			{ read -r _ c _ pp _ <"$p/stat"; } 2>/dev/null || continue
@@ -40,7 +42,7 @@ stub_fds() {
 			# The seccomp mode of the stub: 2 (a filter) in both modes.
 			# Each host thread of it (patch 0067) has the filter.
 			for t in "$p"/task/[0-9]*; do
-				echo "$i ${p#/proc/} $(awk '$1 == "Seccomp:" { print $2 }' "$t/status" 2>/dev/null)" >>"$dir/stubsec.txt"
+				echo "$i ${p#/proc/} $(awk -v own="${own:-0}" '$1 == "Seccomp:" { m = $2 } $1 == "Seccomp_filters:" { n = $2 - own } END { print m, n }' "$t/status" 2>/dev/null)" >>"$dir/stubsec.txt"
 			done
 			echo "$i ${p#/proc/} $(awk '{ n = $6; for (i = 7; i <= NF; i++) if ($i != "(deleted)") n = n "_" $i; m[n == "" ? "[anon]" : n] = 1 }
 				END { for (k in m) printf " %s", k }' "$p/maps" 2>/dev/null)" >>"$dir/stubmaps.txt"
@@ -119,7 +121,7 @@ noperso_boots() {
 	"$zig" cc -target x86_64-linux-musl -static -Os -o "$d/noperso" "$here/noperso.c"
 	cp "$dir/root/init" "$d/root/init" && printf '%s\n' "vdso" "hostvdso 0" "forksig 2" "badexec 3000" >"$d/root/checks"
 	(cd "$d/root" && printf 'checks\ninit\n' | cpio -o -H newc --quiet) >"$d/init.cpio"
-	[ "$target" = uml ] || words=(ncpus=2 seccomp=on)
+	words=("${mwords[@]}")
 	for k in $(seq "$1"); do
 		rm -rf "$d/uml" && mkdir -p "$d/uml"
 		: >"$d/stubfd.txt"; : >"$d/stubsec.txt"; : >"$d/stubmaps.txt"; : >"$d/umlvm.txt"

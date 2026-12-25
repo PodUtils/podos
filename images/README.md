@@ -233,7 +233,7 @@ root on one rung and keeps the JSON line of `/usr/lib/podos/verify`
 (`files/base/`) in `WORKDIR/RUNG.json`. The rungs are `container` (a
 chroot in new PID and mount namespaces, root needed), `tcg` (a full systemd
 boot under QEMU), `kvm` (QEMU with `/dev/kvm`), and `uml` (amd64 only). The
-machine rungs use the kernels `native-ARCH` and `uml`, and the static QEMU of
+machine rungs use the kernels `native-ARCH` and `uml-smp` (`seccomp=never`), and the static QEMU of
 a podos release (`kernels/linux/boot/qemu.sh`), not the QEMU of the host.
 `images/boot/compare.py` checks that the lines of all rungs agree.
 

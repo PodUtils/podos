@@ -25,7 +25,7 @@ describe what exists. The record (`TODO/`) holds the open work.
 | `machine` with PVM | `pvm-guest` (x86_64) on a `pvm-host` host | erofs root plus a data disk |
 | `machine` with TCG, own architecture | `pvm-guest` (x86_64), `native-x86_64`, `tcg-arm64` | erofs root plus a data disk |
 | `machine` with TCG, foreign architecture | `tcg-riscv64`, `tcg-loongarch64`, `tcg-ppc64le`, `tcg-s390x` | erofs root of that architecture |
-| `uml` | `uml`, `uml-smp`, `uml-smp-bbr3` (`ARCH=um`, x86_64; T-004) | erofs root |
+| `uml` | `uml-smp`, `uml-smp-bbr3` (`ARCH=um`, x86_64; T-004) | erofs root |
 | `unkernel` | `unkernel.wasm` (Linux 7.3 on wasm64) | the arm64 erofs images of unkernel (`alpine.erofs`, `debian.erofs`) |
 | a root host that replaces its kernel | `pvm-host` package (T-010) or the `native-*` package (T-003) | the host image (podinit `adopt` and `replace`) |
 
@@ -65,9 +65,9 @@ No PVM tree is on 7.4: podos merged `kholia/linux` `pvm-730` (7.3.6) onto it
 ### UML (T-004)
 
 * SMP UML needs seccomp mode, which upstream calls fit only for trusted
-  user space. podos builds two UML profiles from one tree: `uml-smp`
-  (seccomp, trusted images only) and `uml` (ptrace, one CPU), which podvm
-  runs inside an outer sandbox for untrusted images.
+  user space. One kernel has both modes (T-160): `uml-smp` with `seccomp=on`
+  for trusted images only, and with `seccomp=never` (ptrace, one CPU), which
+  podvm runs inside an outer sandbox for untrusted images.
 * The UML binary is a host program and must be static
   (`CONFIG_STATIC_LINK=y`, checked by `scripts/check-static.sh`).
 * Network: the vector driver with its `bess` transport on a Unix socket,

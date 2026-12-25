@@ -1,6 +1,6 @@
 # The hosts of hostrows.sh (T-210), one for each line:
 #
-#   NAME | DOCKER | WORDS | KERNEL | inproc | seccomp | ptrace | one
+#   NAME | DOCKER | WORDS | KERNEL | inproc | seccomp | ptrace
 #
 # DOCKER   options of "docker run". A word "host:NAME=VALUE" is a sysctl of the
 #          host (it needs sudo); "alone": no other line runs beside it. The
@@ -12,8 +12,8 @@
 # KERNEL   words for the command line of the kernel (hi.*: hosts-init.c). With
 #          hi.spread= the guest must do 3/4 of the work that the same number of
 #          processes does in this container with no guest
-# inproc, seccomp, ptrace, one: what must come out for uml-inproc, uml-smp with
-# seccomp=on and with seccomp=off, and uml:
+# inproc, seccomp, ptrace: what must come out for uml-inproc, and for uml-smp with
+# seccomp=on and with seccomp=off:
 #   ok           the guest runs its checks and powers off with exit code 0
 #   ok:TEXT      the same, and TEXT is in the console
 #   ok!TEXT      the same, and TEXT is not in the console
@@ -25,55 +25,56 @@
 #   -            not tried
 #
 # Containers
-docker         | --user 0:0 --cap-add ALL | none | - | ok | ok | ok | ok
-restricted     | - | none | - | ok | ok | ok | ok
-read-only      | --read-only | none | - | ok | ok | ok | ok
-no-shm         | --read-only --ipc none | none | - | ok | ok | ok | ok
-noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | none | - | ok | ok | ok | ok
-tmpdir         | -e TMPDIR=/dev/shm | none | - | ok | ok | ok | ok
-tmpfs-exact    | --tmpfs /mem:exec,size=512m,mode=1777 -e TMPDIR=/mem | none | - | ok!is a memfd | ok!is a memfd | ok!is a memfd | ok!is a memfd
-tmpfs-no-file  | --tmpfs /mem:exec,size=600m,nr_inodes=1,mode=1777 -e TMPDIR=/mem | none | - | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd
-noreap         | - | noreap | hi.procs=300 | ok | ok | ok | ok
-colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok | ok | ok | ok
+docker         | --user 0:0 --cap-add ALL | none | - | ok | ok | ok
+restricted     | - | none | - | ok | ok | ok
+read-only      | --read-only | none | - | ok | ok | ok
+no-shm         | --read-only --ipc none | none | - | ok | ok | ok
+noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | none | - | ok | ok | ok
+tmpdir         | -e TMPDIR=/dev/shm | none | - | ok | ok | ok
+tmpfs-exact    | --tmpfs /mem:exec,size=512m,mode=1777 -e TMPDIR=/mem | none | - | ok!is a memfd | ok!is a memfd | ok!is a memfd
+tmpfs-no-file  | --tmpfs /mem:exec,size=600m,nr_inodes=1,mode=1777 -e TMPDIR=/mem | none | - | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd
+noreap         | - | noreap | hi.procs=300 | ok | ok | ok
+colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok | ok | ok
 # The exit codes of a guest that does not power off
-reboot         | - | none | noreboot hi.reboot=1 | end:10 | end:10 | end:10 | end:10
-panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11 | end:11
-exitcode       | - | none | hi.exitcode=3 | end:3 | end:3 | end:3 | end:3
-exitcode-reboot | - | none | noreboot hi.reboot=1 hi.exitcode=3 | end:3 | end:3 | end:3 | end:3
+reboot         | - | none | noreboot hi.reboot=1 | end:10 | end:10 | end:10
+panic          | - | none | hi.panic=1 | end:11 | end:11 | end:11
+exitcode       | - | none | hi.exitcode=3 | end:3 | end:3 | end:3
+exitcode-reboot | - | none | noreboot hi.reboot=1 hi.exitcode=3 | end:3 | end:3 | end:3
 # Limits of processes and CPUs
-pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
-pids-20        | --pids-limit 20 | none | hi.small=1 | ran | ok | ok | ok
-nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok | ok
-hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | ok | ok | ok | ok
-nproc-3        | --user own | nproc=3 | - | 15:processes | 15:processes | 15:processes | 15:processes
-nproc-12       | --user own | nproc=12 | hi.small=1 | 15:processes | ok | ok | ok
-nproc-30       | --user own | nproc=30 | hi.small=1 | ran | ok | ok | ok
-nproc-50       | --user own | nproc=50 | hi.small=1 | ok | ok | ok | ok
-nproc-70       | --user own | nproc=70 | - | ok | ok | ok | ok
-nproc-100      | --user own | nproc=100 | - | ok | ok | ok | ok
-sleepers       | --pids-limit 500 | none | hi.sleepers=800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800
-again          | --user own | nproc=150 | hostfs.hi=/tmp hi.again=2 hi.small=1 | - | ok:boot 3 | ok:boot 3 | ok:boot 3
-cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok | ok
-cpus-64        | - | none | ncpus=64 hi.small=1 | ok:cpus 0-63 | ok:cpus 0-7 | - | -
-mem-128        | - | none | mem=128M hi.small=1 | ok | ok | ok | ok
-mem-96         | - | none | mem=96M ncpus=8 hi.small=1 | ran | ok | - | -
-cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | - | -
-cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 | ok | ok | - | -
+pids-500       | --pids-limit 500 | none | hi.procs=1000 hi.threads=1000 | ok | ok | ok
+pids-20        | --pids-limit 20 | none | hi.small=1 | ran | ok | ok
+nproc-500      | --user own | nproc=500 | hi.procs=1000 hi.threads=1000 | ok | ok | ok
+hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=8 | ok | ok | ok
+nproc-3        | --user own | nproc=3 | - | 15:processes | 15:processes | 15:processes
+nproc-12       | --user own | nproc=12 | hi.small=1 | 15:processes | ok | ok
+nproc-30       | --user own | nproc=30 | hi.small=1 | ran | ok | ok
+nproc-50       | --user own | nproc=50 | hi.small=1 | ok | ok | ok
+nproc-70       | --user own | nproc=70 | - | ok | ok | ok
+nproc-100      | --user own | nproc=100 | - | ok | ok | ok
+sleepers       | --pids-limit 500 | none | hi.sleepers=800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800 | ok:sleepers: 800 of 800
+again          | --user own | nproc=150 | hostfs.hi=/tmp hi.again=2 hi.small=1 | - | ok:boot 3 | ok:boot 3
+cpus-1.5       | --cpus 1.5 | none | - | ok:ncpus 2 | ok:ncpus 2 | ok
+cpus-64        | - | none | ncpus=64 hi.small=1 | ok:cpus 0-63 | ok:cpus 0-7 | -
+mem-128        | - | none | mem=128M hi.small=1 | ok | ok | ok
+mem-96         | - | none | mem=96M ncpus=8 hi.small=1 | ran | ok | -
+cpus-8         | alone | none | ncpus=8 hi.spread=3 | ok | ok | -
+cpus-8-quota   | alone --cpus 2 | none | ncpus=8 hi.spread=3 | ok | ok | -
 # What a sandbox refuses
-yama-1         | host:kernel.yama.ptrace_scope=1 | none | - | ok | ok | ok | ok
-yama-2         | host:kernel.yama.ptrace_scope=2 | none | - | ok | ok | 14:ptrace | 14:ptrace
-ptrace         | - | ptrace | - | ok | ok | 14:ptrace | 14:ptrace
-seccomp        | - | seccomp-filter | - | ok | 14:seccomp-filter | ok | 14:seccomp-filter
-dispatch       | - | syscall-user-dispatch | - | 14:syscall-user-dispatch | ok | ok | ok
-wx-memory      | - | wx-memory | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
-mdwe           | - | mdwe | - | 14:wx-memory | 14:wx-memory | 14:wx-memory | 14:wx-memory
-memfd          | - | memfd | - | 14:memfd | ok | ok | ok
-no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
-execveat       | - | execveat | - | ok | 14:execveat | 14:execveat | 14:execveat
-close-range    | - | close-range | - | ok | 14:close-range | ok | 14:close-range
-kill-close     | - | close-range,kill | - | ok | 14:close-range | 14:close-range | 14:close-range
-kill-memfd     | - | memfd,kill | - | 14:memory-file | 14:memory-file | 14:memory-file | 14:memory-file
-kill-ptrace    | - | ptrace,kill | - | ok | ok | 14:ptrace | 14:ptrace
-kill-seccomp   | - | seccomp-filter,kill | - | ok | 14:seccomp-filter | ok | 14:seccomp-filter
-affinity       | - | sched-setaffinity | - | ok | ok | ok | ok
-personality    | - | personality | - | ok | ok | ok | ok
+yama-1         | host:kernel.yama.ptrace_scope=1 | none | - | ok | ok | ok
+yama-2         | host:kernel.yama.ptrace_scope=2 | none | - | ok | ok | 14:ptrace
+ptrace         | - | ptrace | - | ok | ok | 14:ptrace
+seccomp        | - | seccomp-filter | - | ok | 14:seccomp-filter | ok:UML untrusted code: no, the host refuses
+never          | - | seccomp-filter | seccomp=never | - | - | 14:seccomp-filter
+dispatch       | - | syscall-user-dispatch | - | 14:syscall-user-dispatch | ok | ok
+wx-memory      | - | wx-memory | - | 14:wx-memory | 14:wx-memory | 14:wx-memory
+mdwe           | - | mdwe | - | 14:wx-memory | 14:wx-memory | 14:wx-memory
+memfd          | - | memfd | - | 14:memfd | ok | ok
+no-memory-file | --read-only --ipc none | memfd | - | 14:memory-file | 14:memory-file | 14:memory-file
+execveat       | - | execveat | - | ok | 14:execveat | 14:execveat
+close-range    | - | close-range | - | ok | 14:close-range | ok:UML untrusted code: yes
+kill-close     | - | close-range,kill | - | ok | 14:close-range | 14:close-range
+kill-memfd     | - | memfd,kill | - | 14:memory-file | 14:memory-file | 14:memory-file
+kill-ptrace    | - | ptrace,kill | - | ok | ok | 14:ptrace
+kill-seccomp   | - | seccomp-filter,kill | - | ok | 14:seccomp-filter | ok:UML untrusted code: no, the host refuses
+affinity       | - | sched-setaffinity | - | ok | ok | ok
+personality    | - | personality | - | ok | ok | ok
