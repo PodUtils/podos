@@ -234,6 +234,7 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0009` | an ACK for the guest got lost, and the guest sends the data again: it gets the ACK again. Before, one login of some 700 beside busy CPUs stood still for a minute or more |
 | `0010` | the window for the guest fits the free send buffer of the socket. Before, passt offered more, threw away what did not fit, and an upload to a program on the same host could fall to less than 1 MiB/s; and with an MTU of 1500 the window stood below one segment, so an upload to a far server ran at a third of the line |
 | `0011` | a program of the host that read nothing for a moment left a window of less than one segment behind, and no update followed: the guest found the room with its probe timer only, after 200 ms and more |
+| `0013` | the window leaves room for what the kernel keeps beside the data. Before, some uploads with segments of 1460 bytes lost data inside the window that passt had offered |
 
 passt can be updated under a running guest, with a kernel that has patch
 `linux-7.4/0127` (T-233): end it, and start the new one with the same words on the same

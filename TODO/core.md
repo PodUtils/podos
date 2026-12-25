@@ -13061,9 +13061,24 @@ guest waited for its probe timer.
 `0010`: the window is never above the free send buffer, and a window below one segment is 0, so
 that an update follows. A queue of 256 places gave nothing that is separate from the noise.
 
-Open: passt takes the overhead of the send buffer for single small segments too low. A guest in
-Python that sends frames of 1460 bytes one by one lost data after some MiB. No upload of a UML
-guest showed it.
+passt patch `0013`: the share of the send buffer that the kernel needs beside the data was taken from
+the queue as it was. passt offered up to 97 % of the free space, and then lost data in two cases. Data
+that goes out at once needs 832 bytes more for each packet, for as many packets as the congestion
+window allows. And when the line to a far server drops packets, the kernel splits its buffers to send
+parts again. Now the window leaves room for both. `0011`: a window below one segment gets an update.
+
+Uploads that lost data, of a guest in Python with segments of 1460 bytes, to a server of the same host
+that stops to read: 7 of 120 without `0013`, 0 of 120 with it. Uploads of `uml-smp` (2 CPUs, MTU 1500)
+to a server at 20 ms whose line drops packets, 4 rounds of 2 s in turns on a busy machine:
+
+| passt | 1 upload: MiB/s, segments sent again | 4 uploads |
+| --- | --- | --- |
+| `0010` | 71 (52 to 82), 0 | 91 (64 to 122), 1305 |
+| `0011` and `0013` | 73 (62 to 94), 0 | 85 (59 to 105), 22 |
+
+In a series of 5 rounds before that, one upload with `0010` sent 1751 segments again in 2 of 5 rounds.
+
+Open: the table below with these patches on a quiet machine, and IPv6.
 
 ## Prove
 
@@ -13168,13 +13183,17 @@ Captures in the guest and at passt show the same segments: the driver loses none
 
 1. The disk of the VM: `net.core.default_qdisc = fq` in `/usr/lib/sysctl.d/60-podos-vm.conf`,
    which sorts after the file of Ubuntu.
-2. passt: three repeated ACKs for each gap, remembered by the whole number.
+2. passt: three repeated ACKs for each gap, remembered by the whole number. Written as patch `0012`
+   on the branch `wip/w-net`, not released: it does not end the hangs. With `fq_codel`, `uml-inproc`
+   with 3 CPUs and a stop of 5 s, in turns, 4 of 24 connections hung without it and 5 of 16 with it. In
+   one of them the guest had sent the missing segment again, that one was dropped too, and its timer
+   stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
+   uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
 
 ## Prove
 
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age"
-vm/passt/check.py PASST                       # gap
 ```
 
 2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as

@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 18:30:00 +0000
+Subject: [PATCH] tcp: room in the send buffer for what the kernel adds
+
+The window for the guest is what fits in the free send buffer. The share that
+the kernel needs beside the data was taken from the queue as it was at that
+moment, and that is no sign of what comes. passt threw data away then:
+
+- With 35 KiB in one large buffer the share was 2 %, so passt offered 97 % of the
+  free space. The data then went out at once, in about 100 buffers with 832 bytes
+  beside the data of each. There can be as many of these as the congestion window
+  has room for, and the kernel gives that number: take it.
+- When a packet gets lost on the way to a far server, the kernel splits its large
+  buffers to send parts of them again, and the queue grows with no new data. Seen:
+  150 KiB in a buffer of 4 MiB. Keep an eighth for that.
+
+Uploads with segments of 1460 bytes to a listener of the same host that stops to
+read: 7 of 120 lost data, and 0 of 120 now. Uploads of a UML guest with an MTU of
+1500 to a server at 20 ms whose line drops packets: see T-235.
+
+What can go wrong: a line with more than 3.5 MiB on its way gets up to an eighth
+less than before with a send buffer of 4 MiB. The number of buffers is never taken
+as more than fits, so at least half of the free space is offered.
+
+vm/passt/check.py has the cases "window" and "pause".
+---
+22dbd00 q13b
+38a7251 rv11
+57beb17 p10
+ tcp.c | 32 +++++++++++++++++++++++++++-----
+ 1 file changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+--- a/tcp.c
++++ b/tcp.c
+@@ -352,6 +352,8 @@ enum {
+ #define INACTIVITY_INTERVAL		7200		/* s */
+ #define	KEEPALIVE_INTERVAL		30		/* s */
+ 
++#define SKB_OVERHEAD			1280 /* bytes, at most */
++
+ #define LOW_RTT_TABLE_SIZE		8
+ #define LOW_RTT_THRESHOLD		10 /* us */
+ 
+@@ -1092,12 +1094,32 @@ static uint32_t tcp_wnd_from_sndbuf(int s, struct tcp_tap_conn *conn,
+ 			limit = SNDBUF_GET(conn);
+ 			limit = wmemq < limit ? limit - wmemq : 0;
+ 		} else {
+-			uint32_t used_segs = MAX(sendq / mss, 1);
+-			uint32_t overhead = (wmemq - sendq) / used_segs;
+-			uint32_t remaining = sndbuf - wmemq;
+-			uint32_t avail_segs = remaining / (mss + overhead);
++			limit = sndbuf - wmemq;
++		}
+ 
+-			limit = avail_segs * mss;
++		/* What the kernel sends at once is a buffer of its own for each
++		 * sendmsg(), with as little as one segment, until the peer
++		 * acknowledges it. There can be as many of them as the
++		 * congestion window has room for. All other data is packed in
++		 * large buffers. The queue as it is now doesn't tell which of
++		 * the two the data will be that the guest sends next.
++		 *
++		 * And the kernel splits the large ones to send a part again, so
++		 * the queue grows with no new data: keep an eighth for that.
++		 */
++		if (mss) {
++			uint32_t segs = 0, spare = sndbuf / 8;
++
++			if (tinfo->tcpi_snd_cwnd > tinfo->tcpi_unacked)
++				segs = tinfo->tcpi_snd_cwnd -
++				       tinfo->tcpi_unacked;
++
++			if (sendq)
++				limit = limit > spare ? limit - spare : 0;
++			segs = MIN(segs, limit / (mss + SKB_OVERHEAD));
++			limit -= segs * SKB_OVERHEAD;
++			if (sendq)
++				limit = limit / mss * mss;
+ 		}
+ 	}
+ 
