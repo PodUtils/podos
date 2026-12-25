@@ -260,7 +260,8 @@ for where in 1 2; do
 		grep -a '^um:' "$log" | sed -n 1,12p | cut -c1-200 >&2
 		fail "stophandoff $where: exit $rc, stopped process ${stopped:-none}: ${said:-no answer}"
 	fi
-	grep -aq '^um: the host holds up guest CPU 1' "$log" || fail "stophandoff $where: the kernel does not say that the host holds up CPU 1"
+	# The stop hits the next process that a guest CPU leaves: that can be either of the two.
+	grep -aq '^um: the host holds up guest CPU [01]' "$log" || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
 	echo "boot check $target: stophandoff: $said, and the guest lives"
 done
 # few processes (T-099): from now on the host refuses each new process and thread. The
