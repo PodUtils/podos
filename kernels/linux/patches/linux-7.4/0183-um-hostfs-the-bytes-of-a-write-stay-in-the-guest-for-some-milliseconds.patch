@@ -35,8 +35,10 @@ What can go wrong, and why it does not:
 - A page with some bytes of a write() and no others is not up to date. A read of it
   writes the range out, and then takes the page from the host.
 - The guest or its host process is killed. The host then lacks what programs wrote in the
-  last 20 ms or so, and at most in the last second or so when the host holds the file (the
-  boot "held"). It never lacks something that a close(), fsync() or rename() stands for. Between
+  last 20 ms or so. When the host holds the file it can lack more: for a program that goes on
+  to write there, the last second or so, because write() waits then (the boot "held"); for a
+  program that has stopped to write there, all that it has not closed or synced, for as long
+  as the host holds the file. It never lacks something that a close(), fsync() or rename() stands for. Between
   files there is no order: a later write() to one file can be there, and an earlier one to
   another file not. A file that only grew has no hole: one pass of write-back at a time, each from the
   start of the file, and only over the pages that were dirty when it began. With several at
