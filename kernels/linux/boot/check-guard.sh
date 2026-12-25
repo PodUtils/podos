@@ -44,7 +44,7 @@ launcher() {
 	local cg=/sys/fs/cgroup/podos-guard
 	case "${GUARD_REAL:-}" in
 	"") launch=(unshare -Urmpf --mount-proc) ;;
-	docker) launch=(docker run --rm --memory "${1}m" --memory-swap "$(($1 + $4))m" --tmpfs "/mem:exec,mode=1777,size=${2}m" -e TMPDIR=/mem --user "$(id -u):$(id -g)" -v "$dir:$dir" -v "$here:$here:ro" "$GUARD_DOCKER") ;;
+	docker) launch=(docker run --rm --memory "${1}m" --memory-swap "$(($1 + $4))m" --tmpfs "/mem:exec,mode=1777,size=$(($2 + 64))m" -e TMPDIR=/mem --user "$(id -u):$(id -g)" -v "$dir:$dir" -v "$here:$here:ro" "$GUARD_DOCKER") ;;
 	cgroup)
 		sudo -n sh -c "[ ! -d $cg ] || rmdir $cg; mkdir $cg && echo ${4}M >$cg/memory.swap.max && echo ${1}M >$cg/memory.$3"
 		# shellcheck disable=SC2016 # the inner shell expands them
