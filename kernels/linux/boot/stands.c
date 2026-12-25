@@ -6,18 +6,24 @@
 //
 // "helddisk DEV S" (T-207): programs write 4 KiB to DEV with O_DIRECT for S
 // seconds, while the host holds the lock of the file of that disk
-// (hold-file.py).
+// (hold-file.py). A clock runs on each guest CPU. A write can take as long as
+// the host wants, but no clock may stand still with it: the CPU that wrote
+// waited in the host itself, and took no interrupt. Then all others waited for
+// it.
 //
 // "diskerror DEV" (T-207): the host refuses writes behind the middle of DEV for
 // a while (limit-file.py). A host thread makes the write, and its error must
 // come to the program that wrote: below the limit each write is done, a write
-// over the limit and one behind it fail, and afterwards all is written again. A clock runs on each guest CPU. A write can take as
-// long as the host wants, but no clock may stand still with it: the CPU that
-// wrote waited in the host itself, and took no interrupt. Then all others
-// waited for it.
+// over the limit and one behind it fail, and afterwards all is written again.
+//
+// "batch DEV" (T-207): three reads in one io_submit(). The host has each third
+// read in its cache and no other (the caller sees to that with strace). One more
+// read in each round moves that place, so the last of three is the one with the
+// data in some rounds. Each read ends, and none waits until somebody reads again.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/aio_abi.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -26,6 +32,7 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -167,6 +174,13 @@ static int helddisk(const char *dev, int seconds)
 	return sh->failed || sh->gap[worst] > 700000 || sh->read_longest > 700000;
 }
 
+static int open_disk(const char *dev, int flags)
+{
+	mkdir("/dev", 0755);
+	mount("dev", "/dev", "devtmpfs", 0, NULL);
+	return open(dev, flags);
+}
+
 // 0: written and read back; EILSEQ: "written", and it is not there; else the
 // error that the program got
 static int put(int fd, char *b, char *back, size_t n, off_t at, int mark)
@@ -189,9 +203,7 @@ static int diskerror(const char *dev)
 	char *b = mmap(NULL, 2 * big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *back = b + big;
 	int fd, i, below = 0, over = 0, behind = 0;
 
-	mkdir("/dev", 0755);
-	mount("dev", "/dev", "devtmpfs", 0, NULL);
-	fd = open(dev, O_RDWR | O_DIRECT);
+	fd = open_disk(dev, O_RDWR | O_DIRECT);
 	size = lseek(fd, 0, SEEK_END);
 	if (fd < 0 || b == MAP_FAILED || size < (4 << 20))
 		return 1;
@@ -220,6 +232,40 @@ static int diskerror(const char *dev)
 	return below != 100 || over != 100 || behind != 100 || i;
 }
 
+static int batch(const char *dev)
+{
+	static const long at[3] = { 10 << 20, 12 << 20, 14 << 20 };
+	char *b = mmap(NULL, 3 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
+	int fd = open_disk(dev, O_RDONLY | O_DIRECT), i, round, n, least = 3;
+	struct timespec three = { .tv_sec = 3 };
+	struct io_event ev[3];
+	aio_context_t ctx = 0;
+	struct iocb cb[3], *list[3];
+
+	if (fd < 0 || b == MAP_FAILED || syscall(SYS_io_setup, 8, &ctx))
+		return 1;
+	for (round = 0; round < 9; round++) {
+		if (pread(fd, b, 4096, (20 << 20) + round * 65536) != 4096)
+			return 1;
+		usleep(300000);	// the threads of the disk sleep again
+		for (i = 0; i < 3; i++) {
+			cb[i] = (struct iocb){ .aio_fildes = fd, .aio_lio_opcode = IOCB_CMD_PREAD, .aio_buf = (unsigned long)(b + i * 4096),
+					       .aio_nbytes = 4096, .aio_offset = at[i] + round * 65536 };
+			list[i] = &cb[i];
+		}
+		if (syscall(SYS_io_submit, ctx, 3, list) != 3)
+			return 1;
+		n = (int)syscall(SYS_io_getevents, ctx, 3, 3, ev, &three);
+		if (n < least)
+			least = n;
+		if (n < 3)
+			break;
+	}
+	printf("podos-boot: batch: %d of 3 reads ended in the worst round\n", least);
+	fflush(stdout);
+	return least != 3;
+}
+
 // -1: not a line of this file
 int stands_check(const char *line)
 {
@@ -230,5 +276,7 @@ int stands_check(const char *line)
 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
 	if (sscanf(line, "diskerror %31s", dev) == 1)
 		return diskerror(dev);
+	if (sscanf(line, "batch %31s", dev) == 1)
+		return batch(dev);
 	return sscanf(line, "helddisk %31s %d", dev, &s) == 2 ? helddisk(dev, s) : -1;
 }

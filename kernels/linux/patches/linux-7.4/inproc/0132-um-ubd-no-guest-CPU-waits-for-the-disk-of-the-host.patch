@@ -21,18 +21,20 @@ ovl_write_iter()), and for 229 s with a host that held the lock on purpose.
   and leaves its host CPU: 10 us at first, longer after each hit, at most
   um.disk_poll_us=200. The guest CPU looks 10 us whether its small write is done.
   That is the longest that it ever waits. The requests of one batch
-  (blk_mq_queue_data.last) wake one thread, one time.
+  (blk_mq_queue_data.last) wake one thread, one time. That is also so when the
+  last request of the batch ends on the guest CPU at once: those before it can
+  be with the threads.
 
 The cost, medians on 4 host CPUs with an overlay file system: see
 kernels/README.md, "The disk of uml-inproc".
 
-Reproducer: the check "helddisk" (kernels/linux/boot/stands.c).
+Reproducers: the checks "helddisk" and "batch" (kernels/linux/boot/stands.c).
 ---
- arch/um/drivers/ubd_kern.c | 211 ++++++++++++++++++++++++++++++++++++++++-----
- 1 file changed, 188 insertions(+), 23 deletions(-)
+ arch/um/drivers/ubd_kern.c | 224 ++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 201 insertions(+), 23 deletions(-)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac1dbfa984 100644
+index 362e12035501ba0affeb1a1d4e545c5336a5add4..ba9bd68f2b07591771d64fdb709112d7446ebba0 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
 @@ -84,6 +84,7 @@ struct io_thread_req {
@@ -245,7 +247,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
  		i = r->cpu;
  		if (llist_add(&r->done, &per_cpu(ubd_done, i)))
  			um_kick_host(i, UM_PEND_BLK);
-@@ -1545,31 +1667,74 @@ static void __init ubd_start_workers(void)
+@@ -1545,31 +1667,87 @@ static void __init ubd_start_workers(void)
  		ubd_workers++;
  }
  
@@ -269,6 +271,16 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
 +		h_futex_wake(&ubd_q_seq);
 +}
 +
++/*
++ * The last request of a batch is done here already, and wakes nobody. Those before it can be in the lists: this CPU has put them there, so it
++ * sees them without the lock.
++ */
++static void ubd_wake_for_rest(void)
++{
++	if (READ_ONCE(ubd_reads.head) || READ_ONCE(ubd_slow.head) || READ_ONCE(ubd_trims.head))
++		ubd_wake_for_more();
++}
++
 +/* A batch ends without a request that says "last" */
 +static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx)
 +{
@@ -288,6 +300,8 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
 +
 +		if (n >= 0) {
 +			ubd_end_request(r);
++			if (last)
++				ubd_wake_for_rest();
 +			return 0;
 +		}
 +		if (write && n != -EAGAIN)	/* the file system of the host does not have it: do not ask again */
@@ -316,6 +330,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
 +			cpu_relax();
 +		if (xchg(&r->state, UBD_SENT) == UBD_FINISHED) {
 +			ubd_end_request(r);
++			ubd_wake_for_rest();
 +			return 0;
 +		}
 +		/* the thread hangs at its own: wake another one for this */
@@ -330,7 +345,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
  {
  	int segs = 0;
  	struct io_thread_req *io_req;
-@@ -1594,7 +1759,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+@@ -1594,7 +1772,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
  
  #ifdef CONFIG_UML_INPROC
  	if (!dev->cow.file && ubd_workers)
@@ -339,7 +354,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
  #endif
  	ret = os_write_file(thread_fd, &io_req, sizeof(io_req));
  	if (ret != sizeof(io_req)) {
-@@ -1619,7 +1784,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1619,7 +1797,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
  #ifdef CONFIG_UML_INPROC
  	/* without the lock, which is for the COW bitmap: the request may end right here */
  	if (!ubd_dev->cow.file && ubd_workers)
@@ -348,7 +363,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..8fdfc021744afb71d666077efd59b8ac
  #endif
  
  	spin_lock_irq(&ubd_dev->lock);
-@@ -1630,7 +1795,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1630,7 +1808,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
  	case REQ_OP_WRITE:
  	case REQ_OP_DISCARD:
  	case REQ_OP_WRITE_ZEROES:

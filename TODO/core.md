@@ -10442,6 +10442,7 @@ of guest CPUs, 288,000 times in all.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # helddisk: the clock of each CPU goes on while a write waits
                                          # diskerror: a refused write fails in the program that made it
+                                         # batch: no read of a batch waits until somebody reads again
 ```
 
 2026-12-24, 7.4, the host holds one file for about 100 s, the old kernel and the new one
