@@ -76,11 +76,12 @@ jobs:
             d=vm/image
             [ "$SET" != ubuntu ] || d=images/systems/ubuntu
             if images/tools/kept-debs.sh check "$d"; then exit 0; fi
-            # Two builds of the packages: one from the server, then one from the tar alone.
+            # Two builds: one from the server, then one from the tar alone. The finished
+            # roots are compared: packages.tar of ubuntu has the logs of its build.
             root() {
               export PODOS_WORK="$RUNNER_TEMP/$1"
               mkdir -p "$PODOS_WORK"
-              if [ "$SET" = ubuntu ]; then images/systems/build.sh ubuntu packages; r="$PODOS_WORK/systems/ubuntu/packages.tar"
+              if [ "$SET" = ubuntu ]; then images/systems/build.sh ubuntu packages; images/systems/build.sh ubuntu root; r="$PODOS_WORK/systems/ubuntu/root.tar"
               else sudo --preserve-env=PODOS_WORK,PODOS_MIRROR_RECORD,PODOS_MIRROR_KEPT,PODOS_KEPT_ONLY vm/image/build.sh root; r="$PODOS_WORK/image/root.tar"; fi
               sudo sha256sum "$r" | cut -c1-64 >"$RUNNER_TEMP/$1.sum"
             }
