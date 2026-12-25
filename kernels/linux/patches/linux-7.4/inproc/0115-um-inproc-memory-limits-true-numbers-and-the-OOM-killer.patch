@@ -23,13 +23,13 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile  |    3 ++-
  arch/um/inproc/eyes.c    |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h    |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c  | 2277 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c  | 2292 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c    |   19 +++++++++++++++++++
  arch/um/inproc/user.h    |    2 ++
  include/linux/shmem_fs.h |    4 ++++
  mm/page_reporting.c      |   22 ++++++++++++++++++++++
  mm/shmem.c               |    8 ++++++++
- 9 files changed, 2817 insertions(+), 1 deletions(-)
+ 9 files changed, 2832 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -544,10 +544,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..329bec8fd91a923003a6f35dbc18f853052b7eec
+index 0000000000000000000000000000000000000000..383d172d75ba25ace408d10cd402f8d3d2d8cbfe
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2277 @@
+@@ -0,0 +1,2292 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -2200,7 +2200,9 @@ index 0000000000000000000000000000000000000000..329bec8fd91a923003a6f35dbc18f853
 +		 * (podvm). So while the host has its reserve, 16 MiB a call, and less after a call that took long (um_cache_took()).
 +		 */
 +		took = ktime_get_ns();
-+		if ((keep == UM_KEEP_SOME && um_soft() < (unsigned long)um_keep_mib << (20 - PAGE_SHIFT)) ||
++		/* a call that finds nothing walks all the same: 3 s beside a fork bomb, with the host dry */
++		if ((um_soft() < UM_GAVE && !(swap && get_nr_swap_pages() > 0)) ||
++		    (keep == UM_KEEP_SOME && um_soft() < (unsigned long)um_keep_mib << (20 - PAGE_SHIFT)) ||
 +		    !try_to_free_mem_cgroup_pages(root_mem_cgroup, clamp((want - n) * 5 / 4, SWAP_CLUSTER_MAX,
 +								 min(um_cache_call, (READ_ONCE(um_host_avail) >= um_host_low() ? SZ_16M : SZ_64M) >> PAGE_SHIFT)),
 +						  GFP_KERNEL, (swap ? MEMCG_RECLAIM_MAY_SWAP : 0) | MEMCG_RECLAIM_PROACTIVE, NULL)) {
@@ -2419,6 +2421,12 @@ index 0000000000000000000000000000000000000000..329bec8fd91a923003a6f35dbc18f853
 +static long um_lately(long sum, long more, s64 dt, s64 window)
 +{
 +	return div64_s64((s64)sum * window, window + dt) + div64_s64((s64)more * window, max(dt, window));
++}
++
++/* The error of the last sum: four sigma, as below. 0 when all were asked */
++static unsigned long um_sum_error(void)
++{
++	return 4 * int_sqrt64((u64)um_error_last[0] * um_error_last[0] + (u64)um_error_last[1] * um_error_last[1]);
 +}
 +
 +/*
@@ -2669,8 +2677,15 @@ index 0000000000000000000000000000000000000000..329bec8fd91a923003a6f35dbc18f853
 +				} else if (count) {
 +					um_memory_stop(UM_STOP_ALL);
 +					um_step("end a program");
-+					um_memory_oom(over ?: min(lack, growth), over ? 0 : growth);
-+					hungry = over ? 0 : 2;
++					/*
++					 * Both the host is short and mem= is used up: the one that has grown, not the largest one. And that mem=
++					 * is used up has to be more than the error of the sum.
++					 */
++					if (lack && grew)
++						um_memory_oom(min(lack, growth), growth);
++					else if (over > um_sum_error())
++						um_memory_oom(over, 0);
++					hungry = lack && grew ? 2 : 0;
 +				}
 +			}
 +			um_nap(1);

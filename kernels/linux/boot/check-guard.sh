@@ -118,9 +118,9 @@ for t in "${names[@]}"; do
 		esac
 	fi
 	if [ -n "$cpu" ]; then
-		read -r n ran < <(sed -n 's/.*guard: work: \([0-9]*\) programs.* ran for \([0-9]*\) ms.*/\1 \2/p' "$log") || true
-		line="$line programs=${n:-0} guard-ran=${ran:-?}ms"
-		[ "${ran:-99999}" -le "$cpu" ] || why="$why the guard ran for ${ran:-?} ms, at most $cpu are right;"
+		read -r n ran idle < <(sed -n 's/.*guard: work: \([0-9]*\) programs.* the guard ran for \([0-9]*\) ms, an idle thread for \([0-9]*\) ms.*/\1 \2 \3/p' "$log") || true
+		line="$line programs=${n:-0} guard-ran=${ran:-?}ms idle-thread=${idle:-?}ms"
+		[ "${ran:-99999}" -le "$((cpu + ${idle:-0}))" ] || why="$why the guard ran for ${ran:-?} ms, at most $cpu more than an idle thread are right;"
 	fi
 	rm -f "$dir/$t/ext4.img"
 	if [ -z "$why" ]; then r=ok; else r=FAIL bad=$((bad + 1)); fi

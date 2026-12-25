@@ -1418,6 +1418,8 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   (`arch/um/inproc/eyes.c`). A slow host holds up no guest CPU with them. When the
   guard is busy and the host falls to half of the reserve, one of these threads
   stops the programs that take memory.
+* When the guest itself has used up `mem=` and the host has room, the largest
+  program is ended, as Linux does it. When both are short, the one that has grown.
 * A program with a negative `oom_score_adj` counts for less, in proportion to
   its own size: with -500 for half. A program with -1000 stays.
 * A guest that starts on a host without the reserve has 384 MiB for its

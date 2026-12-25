@@ -11,7 +11,7 @@
 # call of the reclaim, in ms. ext4: /dev/ubdb is an empty ext4.
 # state: what the file for the host said, each state once, in this order.
 # none: a line of the console that is a fault (a regular expression, no space).
-# cpu: the most that the guard may run in "work", in ms.
+# cpu: the most that the guard may run in "work", in ms, more than a thread that only wakes.
 # after: the host may be dry, but it has so many MiB after "host mark after".
 # dryms: the longest time in ms that it may be dry in all.
 #

@@ -221,21 +221,11 @@ static void reads(long mb, double secs)
 	close(fd);
 }
 
-// ms that the thread um-memory has run
-static double guard_ran(void)
+static double ran_ms(int pid)
 {
-	static int pid;
 	char path[64], text[64] = "";
 	FILE *f;
 
-	for (int i = 2; !pid && i < 5000; i++) {
-		snprintf(path, sizeof(path), "/proc/%d/comm", i);
-		f = fopen(path, "re");
-		if (f && fgets(text, sizeof(text), f) && !strcmp(text, "um-memory\n"))
-			pid = i;
-		if (f)
-			fclose(f);
-	}
 	snprintf(path, sizeof(path), "/proc/%d/schedstat", pid);
 	f = fopen(path, "re");
 	if (!f || !fgets(text, sizeof(text), f))
@@ -245,10 +235,35 @@ static double guard_ran(void)
 	return atof(text) / 1e6;
 }
 
+static int guard_pid(void)
+{
+	char path[64], text[64] = "";
+	FILE *f;
+
+	for (int i = 2; i < 5000; i++) {
+		snprintf(path, sizeof(path), "/proc/%d/comm", i);
+		f = fopen(path, "re");
+		if (f && fgets(text, sizeof(text), f) && !strcmp(text, "um-memory\n")) {
+			fclose(f);
+			return i;
+		}
+		if (f)
+			fclose(f);
+	}
+	return 0;
+}
+
+// The clock of the scheduler goes in ticks of 10 ms. A thread that wakes 8 times in a second and does nothing shows 100 ms and more
+// after 20 s on a busy host. So one of these runs beside the guard, which looks and counts as often.
 static void work(double secs)
 {
-	double t = now(), ran = guard_ran();
-	int n = 0, going = 0;
+	int n = 0, going = 0, guard = guard_pid();
+	double t = now(), ran = ran_ms(guard);
+	pid_t idler = fork();
+
+	if (!idler)
+		for (;;)
+			nap(0.12);
 
 	while (now() < t + secs || going) {
 		if (going < 2 && now() < t + secs) {
@@ -264,7 +279,8 @@ static void work(double secs)
 		if (waitpid(-1, NULL, 0) > 0)
 			going--, n++;
 	}
-	printf("guard: work: %d programs in %.1f s, the guard ran for %.0f ms\n", n, now() - t, guard_ran() - ran);
+	printf("guard: work: %d programs in %.1f s, the guard ran for %.0f ms, an idle thread for %.0f ms\n", n, now() - t, ran_ms(guard) - ran, ran_ms(idler));
+	kill(idler, SIGKILL);
 }
 
 // Who has ended meanwhile, and not by himself?
