@@ -12077,7 +12077,8 @@ their callers try again.
 ## Approach
 
 `linux-7.4/0151`: fault again until the access works, the fault is a real one, or the task
-is killed. `um.test_fault_us=` waits after each fault, for the check.
+is killed. `um.test_fault_us=` waits after each fault, for the check. `linux-7.4/0152` is the
+same for `uml`, whose file differs; there the check sleeps.
 
 ## Prove
 
