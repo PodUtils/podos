@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**199 entries: 47 open, 43 partial, 0 blocked, 109 done.**
+**200 entries: 47 open, 44 partial, 0 blocked, 109 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 21 | 0 | 45 | 67 |
 | P2 | 15 | 18 | 0 | 48 | 81 |
-| P3 | 31 | 4 | 0 | 14 | 49 |
-| All | 47 | 43 | 0 | 109 | 199 |
+| P3 | 31 | 5 | 0 | 14 | 50 |
+| All | 47 | 44 | 0 | 109 | 200 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -206,7 +206,7 @@ There is no `XL`: split larger work into two entries.
 | [T-185](core.md) | P3 | M | M2 | defect | open | unkernel: a program at an event stop of its tracer still refuses a save |
 | [T-186](core.md) | P2 | M | M2 | feature | partial | unkernel: a save writes the code caches of each CPU |
 | [T-187](core.md) | P3 | S | M2 | feature | partial | images: resume --new-link ends the connections made since the return too |
-| [T-188](core.md) | P3 | S | M1 | measurement | open | unkernel: the cost of the wheel, of touch and of linux/0013 is not measured |
+| [T-188](core.md) | P3 | S | M1 | measurement | partial | unkernel: the cost of the wheel, of touch and of linux/0013 is not measured |
 | [T-189](core.md) | P3 | M | M2 | defect | open | unkernel: a desktop gets a key before an earlier click with XInput 2 |
 | [T-190](core.md) | P1 | M | M1 | defect | partial | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
 | [T-191](core.md) | P3 | M | M2 | feature | open | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
@@ -231,6 +231,7 @@ There is no `XL`: split larger work into two entries.
 | [T-215](core.md) | P2 | S | M1 | defect | partial | A program under memory.max is killed while the swap has room |
 | [T-216](core.md) | P2 | S | M1 | measurement | done | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
 | [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |
+| [T-218](core.md) | P3 | M | M2 | feature | open | Downloads of a build that have one source and no pin of podos |
 | [T-221](core.md) | P2 | L | M1 | feature | open | uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts |
 | [T-222](core.md) | P2 | M | M1 | defect | open | UML: calls of the host that can wait and that a guest CPU still makes |
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |

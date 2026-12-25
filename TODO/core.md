@@ -7240,20 +7240,31 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
    a fault stops the job in the first minutes.
 2. Give each git.kernel.org file a second source with the same SHA-256.
 
-The same fault stopped a job of release run 49869377304 on 2026-12-16: one
-refused connection of fedorapeople.org (pahole). `fetch()` of `kernels/lib.sh`
-now tries for about five minutes and takes only the pinned bytes. Steps 1
-and 2 for the unkernel build are in the branch: `kernels/unkernel/sources.list`
-has each download, `build.sh fetch` gets all of them first, and a release of podos
-keeps a copy of each (`kernels/kept.sh`). On 2026-12-24 the mirror of Alpine deleted
-`busybox-static-1.37.0-r32.apk`, which stopped run 51622145192. Left: the same store
-for the files of `images/`, `hypervisors/` and the other targets.
+3. The same for each other build, with one release of podos for each set of files.
 
 ## Prove
 
 ```sh
 kernels/unkernel/build.sh all   # with git.kernel.org blocked: the second source gives the file
 ```
+
+## Done
+
+2026-12-25. The logs of the 183 failed runs from 2026-12-02 to 2026-12-24 (without
+issue-sync) name the sources that failed. Gone for good: `busybox-static` r31 and r32 of
+Alpine (runs 47493668576 and 51622145192), `base-3-3` of Arch (51524368188). Failed for a
+time: snapshot.ubuntu.com for an hour (50160031051), git.kernel.org (49834046410),
+fedorapeople.org (49869377304), sourceware.org (48021405558, 48216831435).
+snapshot.debian.org: never.
+
+So each file and commit of the pin files has a copy at podos, but `rar`, whose licence
+forbids one (`scripts/pins.py`,
+`kernels/kept/`, 9 releases of run 51707712152), the packages of the two Ubuntu images are in
+a tar of their own, and the packages of Debian come from a second host with the same bytes
+(`images/tools/mirror.py`). `docs/maintenance.md` has the rules. Proved: all 164 copies of
+`kernels/kept` come from the releases alone with the right checksum, and `passt`,
+`arm64emu-user` (amd64) and the tree of LKL are the same from the copies alone.
+`pins.yml` asks for each pin once a week. T-218 has the downloads that no pin file names.
 
 # T-094: The parts of a VM that is an ordinary process: an Ubuntu disk and passt
 
