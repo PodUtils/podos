@@ -19,6 +19,7 @@ target="$1" image="$(realpath "$2")" dir="$3/$1" zig="$4"
 here="$(cd "$(dirname "$0")" && pwd)"
 timeout_s="${BOOT_TIMEOUT:-300}"
 # The parts that it shares with check.sh ask for the mode of the stub.
+# shellcheck disable=SC2034 # umlsig.sh reads it.
 umode=inproc
 fail() { echo "boot check $target: fail: $*" >&2; exit 1; }
 [ -f "$image" ] || fail "no image $image"
