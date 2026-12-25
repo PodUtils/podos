@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**219 entries: 51 open, 29 partial, 0 blocked, 139 done.**
+**220 entries: 50 open, 29 partial, 0 blocked, 141 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 2 | 13 | 0 | 60 | 75 |
-| P2 | 14 | 12 | 0 | 59 | 85 |
-| P3 | 35 | 4 | 0 | 18 | 57 |
-| All | 51 | 29 | 0 | 139 | 219 |
+| P2 | 14 | 12 | 0 | 60 | 86 |
+| P3 | 34 | 4 | 0 | 19 | 57 |
+| All | 50 | 29 | 0 | 141 | 220 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -232,7 +232,7 @@ There is no `XL`: split larger work into two entries.
 | [T-216](core.md) | P2 | S | M1 | measurement | done | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
 | [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |
 | [T-218](core.md) | P3 | M | M2 | feature | open | Downloads of a build that have one source and no pin of podos |
-| [T-219](core.md) | P3 | S | M2 | defect | open | Zig stopped one unkernel build with "No available targets" |
+| [T-219](core.md) | P3 | S | M2 | defect | done | Zig stopped one unkernel build with "No available targets" |
 | [T-220](core.md) | P3 | S | M2 | defect | open | The headers package of a native kernel can hold a temporary file of kbuild |
 | [T-221](core.md) | P2 | L | M1 | feature | open | uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts |
 | [T-222](core.md) | P2 | M | M1 | defect | open | UML: calls of the host that can wait and that a guest CPU still makes |
@@ -258,4 +258,5 @@ There is no `XL`: split larger work into two entries.
 | [T-274](core.md) | P1 | S | M1 | defect | partial | UML: a program writes into another file of the host after a rename there |
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
+| [T-300](core.md) | P2 | S | M2 | defect | done | The check of a full disk raced with the repair of the system and with journald |
 | [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |

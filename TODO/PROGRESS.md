@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 219 entries: 51 open, 29 partial, 0 blocked, 139 done.
+`TODO/INDEX.md` holds 220 entries: 50 open, 29 partial, 0 blocked, 141 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
