@@ -16,7 +16,8 @@ take without a word. When that is less than the reserve, it takes free pages and
 punches them out of the memory file. When the host itself has less than the
 reserve, pages of the page cache go too. When there is room again, the guest gets
 them back. They show as "Balloon" in /proc/meminfo. With 1 GB more than needed
-the thread looks once a second.
+the thread looks once a second. It sleeps as an idle one (TASK_IDLE): with msleep() each
+guest showed a load of 1 more than it had.
 
 What the host has left (host_avail.c) is the least of MemAvailable and of what
 each memory limit of our cgroup and of those above it leaves: memory.max and
@@ -348,8 +349,8 @@ index 0000000..7c9b132
 + * to 1 GB. On a host with room this is one look a second.
 + */
 +
-+#include <linux/delay.h>
 +#include <linux/init.h>
++#include <linux/jiffies.h>
 +#include <linux/kthread.h>
 +#include <linux/list.h>
 +#include <linux/mm.h>
@@ -493,7 +494,7 @@ index 0000000..7c9b132
 +		reserve = READ_ONCE(um_host_free);
 +		if (reserve <= 0) {
 +			give(ULONG_MAX);
-+			msleep(1000);
++			schedule_timeout_idle(msecs_to_jiffies(1000));
 +			continue;
 +		}
 +		have = um_host_available(&hard, NULL);
@@ -502,7 +503,7 @@ index 0000000..7c9b132
 +			if (!told)
 +				pr_warn("um_host_free: the host does not say what it has: ask again\n");
 +			told = true;
-+			msleep(1000);
++			schedule_timeout_idle(msecs_to_jiffies(1000));
 +			continue;
 +		}
 +		WRITE_ONCE(last_hard, hard);
@@ -524,7 +525,7 @@ index 0000000..7c9b132
 +				/* The reclaim is behind, or what is left is dirty */
 +				wakeup_flusher_threads(WB_REASON_VMSCAN);
 +				if (got) {
-+					msleep(1);
++					schedule_timeout_idle(msecs_to_jiffies(1));
 +					continue;
 +				}
 +			}
@@ -532,7 +533,7 @@ index 0000000..7c9b132
 +			/* Not all at once: who has just given memory back may want it again */
 +			give(PAGES(min(spare - reserve / 4, (long)ROUND_MB)));
 +		}
-+		msleep(!taken && spare > FAR_MB ? 1000 : 100);
++		schedule_timeout_idle(msecs_to_jiffies(!taken && spare > FAR_MB ? 1000 : 100));
 +	}
 +	return 0;
 +}
