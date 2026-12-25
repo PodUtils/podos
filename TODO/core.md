@@ -11003,7 +11003,7 @@ kernels/linux/build.sh uml-smp boot
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -11026,6 +11026,12 @@ UDP to the host through passt, on a busy machine, `uml-smp` with HZ=100:
   kicks of the timer went down by 48 %. So a loss is possible, and it is not in a release.
 
 ## Approach
+
+Done as a part of `linux-7.4/0129` (T-235), 2026-12-25: the driver sends the batch when its queue
+is stopped, and the timer is one tick. 64 bytes there and back through passt, `uml-smp`, exchanges
+in a second, medians before and after: one CPU 7490 and 8799, four CPUs 5507 and 5187 (8 rounds,
+the ranges overlap), two CPUs 6105 and 6390 (5 to 6 rounds). So the loss of 59 % with two CPUs did
+not come again. The steps that were planned:
 
 1. Measure on a quiet host, with two and more CPUs, 20 rounds.
 2. Find why the exchange of small packets got slower, or that it did not.
@@ -12717,3 +12723,105 @@ panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through 
 of 1, 10 and 70 s; after UDP nothing stayed in flight. After a stop of 70 s some TCP connections
 still wait 80 s later, with and without the patch: the guest doubles the time between its tries,
 up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
+
+# T-235: UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s
+
+**Source:** The check of T-234, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+TCP connections of a UML guest through passt sent 21,000 to 83,000 segments again in 100 s. With
+an MTU of 1500 one upload ran at 0.1 to 14 MiB/s, where a download had 320 to 480.
+
+## Premise
+
+Counters of TCP, the qdisc, the driver and passt, for each direction by itself. A download loses
+nothing. An upload loses packets in two places, and none in the qdisc:
+
+- The driver drops a packet when its 64 places are full, and never stops the queue. With an MTU of
+  1500 the byte limit of the network core is more than 64 packets, so it does not help. With 65520
+  it does: no drop there.
+- passt throws away what the send buffer of its socket does not take, with all that follows. It
+  offered a server on the same host the window of that server, up to 15 MiB, and the buffer has
+  4 MiB at most. For a far server its number went below zero now and then, with the same effect:
+  about one upload of 5 s in eight, with an MTU of 65520 too.
+
+passt has no selective ACK and sends one duplicate ACK for a gap. So the guest needs its timer
+(200 ms and more) for most lost packets, and after a second gap one timer for each segment.
+
+One upload to a far server with an MTU of 1500 stayed slow without any loss. The window of passt
+stood at 1280 bytes: room for one segment of 1460, made smaller by the scale of the window. The
+guest waited for its probe timer.
+
+## Approach
+
+`linux-7.4/0129`: stop the queue when it is full, and wake it when half is free. passt patch
+`0010`: the window is never above the free send buffer, and a window below one segment is 0, so
+that an update follows. A queue of 256 places gave nothing that is separate from the noise.
+
+Open: passt takes the overhead of the send buffer for single small segments too low. A guest in
+Python that sends frames of 1460 bytes one by one lost data after some MiB. No upload of a UML
+guest showed it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet: "0 packets dropped"
+vm/passt/check.py PASST                  # window, remote (remote.py)
+```
+
+2026-12-25, two leased machines, medians in MiB/s, before and after both patches, no segment sent
+again after them:
+
+| Server, MTU, `uml-smp` with 2 CPUs | 1 upload | 4 uploads | 1 download | 4 downloads |
+| --- | --- | --- | --- | --- |
+| far (20 ms, 1 Gbit/s), 1500 | 3.0, 104 | 13, 109 | 108, 109 | 114, 114 |
+| far, 65520 | 102, 108 | 109, 111 | 101, 103 | 104, 106 |
+| same host, 1500 | 1.4, 578 | 36, 744 | 394, 393 | 441, 396 |
+| same host, 65520 | 628, 933 | 1232, 1264 | 835, 1036 | 1113, 916 |
+
+A program of the host gets 100 to 107 from the far server. The uploads of `uml-inproc` to the same
+host: 10 to 765 with an MTU of 1500, 797 to 1094 with 65520; its downloads with 65520 are the same
+(1191 and 1178, 7 rounds). With 1 and 4 CPUs the picture is the same. The packets for the far
+server wait in a small program with a tun, and the downloads were measured before the last part of
+`0010`. Four downloads from the same host, `uml-smp`, with it: 763 and 755 (8 rounds).
+
+# T-237: UML: a guest with one CPU stands still while the network peer takes no packets
+
+**Source:** The review of T-234, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+A peer that takes no packets costs one CPU of the guest at 100 %. With one CPU no program of the
+guest runs, and its clock does not go on.
+
+## Premise
+
+`vector_poll()` schedules itself again at once when packets are left, also when the host has just
+refused them. `vector_net_start_xmit()` does the same.
+
+## Approach
+
+`linux-7.4/0129`: wait for the interrupt that says that the host takes packets again, and look one
+time in a tick for a host that loses it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet: "a process stood still for"
+```
+
+2026-12-25, a leased machine, `uml-smp`, passt stopped for 2 s. Without the patch a process stood
+still for 1.43 s with one CPU, with it 0.07 s. passt stopped for 12 s, one CPU, UDP: without it the
+guest sent no more in the last 2 s of the test in 5 of 9 boots of two older versions, with it it did in
+4 of 4.
