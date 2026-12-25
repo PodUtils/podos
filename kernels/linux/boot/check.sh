@@ -127,6 +127,8 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
+# Some faults depend on the CPU of the host: name it.
+echo "boot check $target: host $(uname -r), $(nproc) CPUs of $(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | sed -n 1p)"
 . "$here/initsrc.sh"
 # shellcheck disable=SC2154 # initsrc.sh sets init_src.
 "$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "${init_src[@]}"
@@ -283,6 +285,13 @@ fi
 if [ "${target%%-*}" = uml ]; then
 	uml_results
 	uml_more_boots
+fi
+# What the kernel says of a fault of its own: no target may have such a line.
+. "$here/klog.sh"
+if faults="$(kernel_faults "$dir/console.log")"; then
+	echo "boot check $target: a fault in the kernel log:" >&2
+	echo "$faults" >&2
+	exit 1
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	# Not "&&": set -e does not work in a function of such a list.

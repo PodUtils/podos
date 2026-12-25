@@ -3,15 +3,22 @@
 // ARCH_GET_GS and a bad ARCH_SET_FS answers as a native kernel does, and the
 // base that it sets is the base that a %gs access uses: in the same thread,
 // over a fork, in two threads with a base each, and after an exec, which
-// clears it. Wine, Firefox and some JIT compilers set %gs.
+// clears it. Wine, Firefox and some JIT compilers set %gs. First, 40 programs
+// set the first base of their process in 4 threads at the same moment.
+//
+// The check "gsinsn", for uml-inproc: programs change %gs with an instruction, and
+// the kernel does not hear of it. Their next system calls work all the same (patch
+// inproc/0148). It once ended the machine.
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "kcheck.h"
@@ -63,6 +70,47 @@ static void *thread(void *arg)
 	return (void *)miss;
 }
 
+static pthread_barrier_t gate;
+static void *first(void *arg)
+{
+	uint64_t cell[2] = {(uintptr_t)arg, 0};
+	long miss = 0;
+
+	pthread_barrier_wait(&gate);
+	if (set(ARCH_SET_GS, (unsigned long)cell) != 0)
+		return (void *)1;
+	for (int i = 0; i < 300; i++)
+		miss += syscall(SYS_gettid) <= 0 || load() != cell[0];
+	return (void *)miss;
+}
+
+static int first_bases(void)
+{
+	int st = 0, failed = 0;
+
+	for (int n = 0; n < 40; n++) {
+		pid_t p = fork();
+
+		if (p == 0) {
+			pthread_t t[4];
+			void *r;
+			long miss = 0;
+
+			pthread_barrier_init(&gate, NULL, 4);
+			for (long i = 0; i < 4; i++)
+				if (pthread_create(&t[i], NULL, first, (void *)(i + 1)) != 0)
+					_exit(2);
+			for (int i = 0; i < 4; i++) {
+				pthread_join(t[i], &r);
+				miss += (long)r;
+			}
+			_exit(miss != 0);
+		}
+		failed += p < 0 || waitpid(p, &st, 0) != p || st != 0;
+	}
+	return failed;
+}
+
 // "/init -gsbase", after an exec: 0 when the base is 0.
 int segbase_exec(void) { return get() != 0; }
 
@@ -81,6 +129,7 @@ int segbase_check(void)
 	bad = 0;
 	if (high != MAP_FAILED)
 		munmap(high, 4096);
+	want("programs of 4 threads that lost a base", first_bases(), 0);
 	want("ARCH_SET_GS of 0", set(ARCH_SET_GS, 0), 0);
 	want("ARCH_GET_GS after 0", get(), 0);
 	want("ARCH_SET_GS of an address", set(ARCH_SET_GS, (unsigned long)cell), 0);
@@ -119,9 +168,79 @@ int segbase_check(void)
 		printf("podos-boot: segbase: ARCH_SET_GS and ARCH_GET_GS as on a native kernel\n");
 	return bad;
 }
+
+// "mov $0, %gs" sets the base to 0 on an Intel CPU and on AMD from Zen 2 on (Zen 2 has no
+// CPUID bit for it). An older AMD CPU keeps the base. The kernel must say what the CPU
+// did. Between the two instructions a signal can come, and then the program reads the
+// base of the kernel: so one right answer of 20 is enough.
+static int same_base(void *base)
+{
+	uint64_t now = 1, after = 0;
+
+	for (int i = 0; i < 20 && now != after; i++) {
+		set(ARCH_SET_GS, (unsigned long)base);
+		__asm__ volatile("mov %1, %%gs\nrdgsbase %0" : "=r"(now) : "r"(0));
+		after = get();
+	}
+	printf("podos-boot: gsinsn: mov $0, %%gs: this CPU %s the base\n", now == (unsigned long)base ? "keeps" : now ? "changes" : "clears");
+	fflush(stdout);
+	return now == after;
+}
+
+static void no_instruction(int sig) { _exit(sig == SIGILL ? 77 : 1); }
+static void nothing(int sig) { (void)sig; }
+
+int gsinsn_check(void)
+{
+	static const char *const what[] = {"mov $0, %gs", "wrgsbase with an address that is not mapped", "mov $0, %gs after ARCH_SET_GS"};
+	int st[3];
+
+	fflush(stdout);
+	for (int k = 0; k < 3; k++) {
+		pid_t p = fork();
+
+		if (p == 0) {
+			uint64_t base = 0x5000;
+			long n = 0;
+
+			// timers: a kick of the host comes together with the fault of the first instruction
+			struct itimerval often = {{0, 100}, {0, 100}};
+
+			signal(SIGILL, no_instruction);
+			signal(SIGALRM, nothing);
+			setitimer(ITIMER_REAL, &often, NULL);
+			for (int i = 0; i < 100000; i++)	// a busy place gets the fast way into the kernel
+				n += syscall(SYS_getppid) > 0;
+			for (int i = 0; i < 100000; i++) {
+				if (k == 2)
+					set(ARCH_SET_GS, (unsigned long)&base);
+				if (k != 1)
+					__asm__ volatile("mov %0, %%gs" : : "r"(0));
+				else
+					__asm__ volatile("wrgsbase %0" : : "r"(base));
+				n += syscall(SYS_getppid) > 0;
+				n += syscall(SYS_getppid) > 0;
+			}
+			if (k == 1)
+				__asm__ volatile("rdgsbase %0" : "=r"(base));
+			if (k == 2 && !same_base(&base))
+				_exit(3);
+			_exit(n != 300000 || base != 0x5000);
+		}
+		if (p < 0 || waitpid(p, &st[k], 0) != p)
+			st[k] = -1;
+		if (st[k] != 0 && !(WIFEXITED(st[k]) && WEXITSTATUS(st[k]) == 77)) {
+			printf("podos-boot: gsinsn: fail: %s: the program ended with %#x\n", what[k], st[k]);
+			return 1;
+		}
+	}
+	printf("podos-boot: gsinsn: system calls work after \"mov $0, %%gs\"%s\n", st[1] ? "; this CPU has no wrgsbase" : " and after wrgsbase");
+	return 0;
+}
 #else
 int segbase_exec(void) { return 0; }
 int segbase_check(void) { return 0; }
+int gsinsn_check(void) { return 0; }
 #endif
 
 #ifdef SEGBASE_MAIN

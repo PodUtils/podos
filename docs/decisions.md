@@ -58,6 +58,9 @@ Each call stays in force until the owner rules otherwise.
 | 2026-12-03 | C5 | Under the ruling "Ownership of the distribution", a hypervisor is a virtual machine monitor or an emulator that runs a guest (QEMU, Cloud Hypervisor, Firecracker). A manager that drives one (Incus) and a device back end (virtiofsd, passt) are tools: they stay with static-pkgs. |
 | 2026-12-09 | C6 | Each release of `release.yml` is the latest release of GitHub, not a prerelease (T-046, GitHub #22): `https://github.com/PodUtils/podos/releases/latest/download/release-index.json` is the fixed URL of the newest signed index, because `pod-release` v0.91.0 resolves only semver tags and a separate pointer file would carry no signature. `kernels.yml` and `images.yml` still make prereleases. |
 | 2026-12-23 | C7 | The kernel bundle, the image `web`, its golden snapshot and its system checks belong to podos (the ruling "Ownership of the distribution"); `PodUtils/bunix` holds the page and pins a release. The image is a leaf of `images/`, not a tree of its own, so one build, one trust check and one release serve each image. This work came as a pull request, which the owner allowed for the projects of PodUtils on 2026-12-23. |
+| 2026-12-25 | C8 | No CPU of a UML guest waits for the disk of the host: a host thread makes each write, flush and discard, also a small one. This costs `uml-inproc` about a tenth in SQLite and half in `write()` of 4 KiB on a shared directory (T-207, T-230). A machine that stands still costs more. |
+| 2026-12-25 | C9 | The UML kernels have `HZ=250`. A login beside busy CPUs takes a third of the time of `HZ=100`, and builds and computing cost at most 3 % and most often nothing. `HZ=1000` cost up to 5 % in a CPU quota. |
+| 2026-12-25 | C10 | A fault with no known cause stops a release, also when it is rare or only on one kind of host. Take the change out that brought it, or find the cause. |
 
 ## Superseded
 

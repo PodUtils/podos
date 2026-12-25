@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121`, `0122`, `0130`, `0131`, `0133`, `0134` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0122`, `0130` to `0135`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` to `0123`, `0125`, `0126`, `0130`, `0131`, `0133`, `0134`, `0140`, `0142`, `0150` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125`, `0126`, `0130` to `0135`, `0140`, `0142`, `0150`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -665,6 +665,26 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
   A smaller file is refused, and so is a disk with a COW file. The map of
   `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+* `0140` (T-207, `boot/hostjob.sh`): a host thread writes to a file of the host, for
+  the console and for hostfs. The host can hold a writer up for a minute, and a
+  guest CPU that waits there hears no interrupt. The program waits as before.
+  To hand a write over costs time. One call takes up to 1 MiB, so large writes
+  gain. **Small writes on a share are slower**: `write()` of 4 KiB on `uml-inproc` has
+  54 % of the speed that it had on ext4 (single rounds: 178 to 880 MB/s). That is the price for a guest that the host
+  cannot stop with a slow disk (T-230). MB/s for `write()` on hostfs, medians of 7
+  rounds in turns on a hosted runner with 4 CPUs:
+
+| `write()` of | The share is on | `uml-inproc`, without | with | `uml`, without | with |
+| --- | --- | --- | --- | --- | --- |
+| 4 KiB | ext4 | 917 | 492 | 140 | 130 |
+| 64 KiB | ext4 | 941 | 808 | 841 | 1012 |
+| 1 MiB | ext4 | 930 | 1579 | 1286 | 1581 |
+| 4 KiB | tmpfs | 918 | 456 | 136 | 129 |
+| 64 KiB | tmpfs | 1192 | 818 | 956 | 955 |
+| 1 MiB | tmpfs | 1130 | 1055 | 1558 | 1511 |
+
+  4 KiB on ext4 with a quota of 1.5 CPUs (`cpu.max`): 922 without and 278 with. With as many
+  busy programs on the host as it has CPUs: 312 and 55.
 
 #### Page tables
 
@@ -697,8 +717,15 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
 * `0110` (T-193, each UML target): `arch_prctl()`, `clone()` and
   ptrace refuse a segment base outside the user addresses, as an x86 kernel
-  does. Check `segbase` (`boot/segbase.c`), not for `uml-inproc`: a program that
-  sets a base of `%gs` other than 0 ends there with SIGSYS.
+  does. Check `segbase` (`boot/segbase.c`). In `uml-inproc` a program with a base
+  of `%gs` pays about 1.3 us more for each system call (patch `inproc/0142`). Such
+  a program must set the base with `arch_prctl()`. The kernel does not hear of an
+  instruction that changes `%gs`. After `mov $0, %gs`, or `wrgsbase` with an address
+  that is not mapped, the next system call works (patch `inproc/0148`). After
+  `wrgsbase` with an address that is mapped and writable, it writes 4 bytes 80 bytes
+  behind the base and 8 bytes 8 bytes behind it, and ends the guest: a panic, exit
+  code 11. A program must look at `AT_HWCAP2` before it uses `wrgsbase`, and that says
+  no.
 * `0111` (T-082, seccomp mode): a stub with more than 256 mappings unmaps the
   guest range before it goes to the stub pool, not when a new process takes it.
   Check `forkburst`.
@@ -715,7 +742,7 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   `ptrace()` at the end of a stub. Check
   `boot/hostrows.sh`.
 
-`0164` (T-217, `uml-smp`, `uml-smp-bbr3`; not `uml-inproc`: T-216): the barriers between the
+`0164` (T-216, T-217, `uml-smp`, `uml-smp-bbr3`, `uml-inproc`): the barriers between the
 CPUs of the guest are those of native x86. Before it each `smp_load_acquire()` and
 `smp_store_release()` was an `mfence`: 9048 in `uml-smp`, now 7. The header of the patch
 names each place that needs more than x86 gives by itself.
@@ -735,7 +762,11 @@ and not with 0, and one power-off of some hundreds did not end. Check
 end makes the boot check print the console, the threads and their stacks
 (`boot/umlstack.py PID`, which helps with each UML process that stands still).
 
-Each UML target carries `0121` (T-070): private memory comes in folios of 16,
+Each UML target carries `0150` (T-171): the heap and the `.bss` of a program have
+no exec permission, as on native x86. A program that writes code asks for
+`PROT_EXEC`. Check `nxjump limit` (`boot/nxjump.c`).
+
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0121` (T-070): private memory comes in folios of 16,
 32 and 64 KiB too, not only of 4 KiB and 2 MiB. One fault and one host mapping
 then serve up to 16 pages. The sizes follow
 `/sys/kernel/mm/transparent_hugepage/enabled`. To turn one off in the guest:
@@ -768,6 +799,29 @@ ubd disk. Beside 100 writers and a write-out of 1.5 s the longest read took 0.5 
 `none` and 1.3 s with `mq-deadline`; with one queue it took 2.8 s. An error of the host for a write that came late is that of the next flush.
 Check `boot/ubdsync.sh`; it delays calls of the host with `boot/slowcall.c`, which needs
 seccomp notifications (Linux 5.5) and goes with ptrace mode too.
+
+`uml`, `uml-smp` and `uml-smp-bbr3` carry `0126` (T-198), for gVisor: the signal of an
+interrupt comes after the epoll FD knows of the event, so no interrupt gets lost. When
+the host loses one all the same, `ubd` finds out after 2 s
+(`/sys/module/ubd/parameters/late` counts that). Check: `boot/sigorder.c` in
+`boot/gvisor-check.sh`.
+
+Each UML target carries `0123`, for the network driver: `ethtool -S` on a device while
+packets come could stop the guest for ever. Check: `vecnet` (`boot/vecnet.c`).
+
+Each UML target carries `0125`: 250 ticks in a second, not 100. A program that wakes up
+on a busy guest waits for the next tick, and a login starts many. Median of a login
+beside 20 services that compute, 3 guest CPUs, 6 boots each on GitHub runners:
+
+| | HZ=100 | HZ=250 | HZ=1000 |
+| --- | --- | --- | --- |
+| `uml-smp` | 2.6 to 3.4 s | 0.9 to 1.2 s | 0.38 to 0.60 s |
+| `uml-inproc` | 1.7 to 2.8 s | 0.43 to 0.71 s | 0.24 to 0.38 s |
+
+`make` took at most 2.9 % longer with HZ=250 (the median of one runner, -1.1 to +5.6 %)
+and up to 5.4 % with HZ=1000. An idle guest costs the host the same. The guests for
+QEMU have the value of their base config. HZ has no prompt for UML: a config file cannot
+change it, the default in `arch/um/Kconfig` must.
 
 #### hostfs
 
@@ -868,7 +922,7 @@ mode can have: the lines with "both".
 | `hostdev=PATH[:NAME],...` (`0068`) | off | character devices of the host in the guest, such as a GPU. It needs `seccomp=on` |
 | `um_host_free=MB` (`0070`), both | by itself | this much memory of the host stays free: the guest gives free pages and page cache back. Without the word it is 5 % of the smaller of `mem=` and what the host or the limit of its container has, from 128 MB to 1 GB. 0: off |
 | the data of a trap (`0063`), both | on | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
-| `/proc/cpuinfo` (`0064`), both | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
+| `/proc/cpuinfo` (`0064`, and `inproc/0143`), all three | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
 | the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
 | network devices (`0071`), both | none | no `dummy0`, `ifb0`, `ifb1`, `bond0`, `tunl0` and the like at boot. `dummy.numdummies=1`, `ifb.numifbs=2`, `bonding.max_bonds=1` and `fb_tunnels=initns` bring them back. `ip link add NAME type ipip` works without them; the old `ip tunnel add` asks `tunl0` and needs `fb_tunnels=initns` |
 
@@ -1374,10 +1428,22 @@ fault of this kernel that lost memory or ended the machine:
 | `chunk` | a page of a program file that the kernel took over, and that was given back, is not mapped any more (patch `inproc/0123`) |
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
+| `standstill` | a guest CPU that spins for ever with interrupts off: the kernel names the function, and the machine ends with exit code 13 (patch `inproc/0126`) |
+| `stophandoff` | the host stops the process that a guest CPU leaves for 30 s, in the middle of the hand-over: the kernel says that the host holds up that CPU, and the guest lives (patch `inproc/0126`) |
+| `helddisk` | the host holds the file of the disk while 80 programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
+| `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
+| `batch` | three reads in one `io_submit()`, and the host has only the last one in its cache: all three end (patch `inproc/0132`). It needs `strace` on the host |
+| `diskfull` | the host has no room, and eight programs wait with their writes: a discard goes before them (patch `inproc/0132`). It needs `strace` on the host |
 | `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
+| `nxjump`, `nxjump limit` | a jump into a private, a shared and a memfd page without exec permission gives SIGSEGV, also in a program under a memory limit, and in its heap (patches `inproc/0128` and `0150`) |
+| `bigrange` | `MAP_POPULATE`, `mlock()`, `MADV_DONTNEED` and `munmap()` of 384 MiB, and `mmap(MAP_FIXED)` over that much in use, do not hold up the two CPUs (patches `inproc/0130` and `0149`) |
+| `populate` | the host fills the pages of `MADV_POPULATE_WRITE`; `mlock()` of memory with no access is an error, and `MLOCK_ONFAULT` fills nothing (patches `inproc/0133` and `0146`) |
+| `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
+| `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
+| few processes | the host refuses each new process while the guest runs: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
@@ -1386,6 +1452,40 @@ fault of this kernel that lost memory or ended the machine:
 | `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 26 cases (T-127, T-128, T-129) |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
+
+**The disk of uml-inproc.** No guest CPU waits for the disk of the host (patch
+`inproc/0132`). The host holds a writer back when it has too many dirty pages, and
+that wait takes no signal. A guest CPU that wrote by itself then heard no interrupt,
+and the machine stood still until the disk had caught up. Now a guest CPU writes only
+with `RWF_NOWAIT`. XFS takes that for writes. ext4, tmpfs and overlay (Google
+Colab, containers) refuse it, and each write goes to one of six host threads.
+
+That costs time for each small commit. Medians of four rounds in turns, a kernel
+without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
+`barrier=0`:
+
+| Load | Without | With | Ratio |
+| --- | --- | --- | --- |
+| `pgbench`, 1 client | 1428/s | 1427/s | 1.00 |
+| `pgbench`, 4 clients | 3312/s | 3543/s | 1.07 |
+| SQLite, one insert for each commit, 1 process | 1618/s | 1137/s | 0.70 |
+| the same, 4 processes | 4268/s | 3194/s | 0.75 |
+| `pg_test_fsync`, `fdatasync` of 8 KiB | 176,888/s | 111,942/s | 0.63 |
+| 4 KiB and `fdatasync()`, 1 process | 32,814/s | 22,015/s | 0.67 |
+| the same, 4 processes | 101,844/s | 55,332/s | 0.54 |
+
+These numbers are without `inproc/0141` (a queue of its own for reads). In three more
+rounds in turns that patch gave SQLite 1.31 (1 process) and 1.13 (4 processes),
+`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave.
+
+The write into the page cache of the host takes 3 to 4 us, and to hand it over
+takes as long again. An idle machine took 2.9 % of one CPU without it, and 3.4 %
+with an earlier form that always looked for 200 us. `um.disk_poll_us` (200) is how long a thread looks for the next request at
+most.
+
+While the host held the file of the disk for 99 s, the kernel without the patch let
+in 3 of 18 logins, and a clock stood still for 98 s. With it 42 of 42 came in, the
+slowest in 0.7 s, and the longest gap of a clock was 0.27 s.
 
 **System calls.** A `syscall` instruction traps (SIGSYS), which costs about
 1.3 us. When a site has trapped 16 times within a second, the kernel puts a

@@ -1,0 +1,1305 @@
+Subject: [PATCH] um: a call that waits for the disk of the host does not hold up a guest CPU
+
+The host lets a writer wait when it has too many dirty pages, for as long as its
+disk takes. That wait takes no signal, and O_NONBLOCK does not help for a regular
+file. A guest CPU that wrote to a file of the host waited there: it heard no
+interrupt, RCU reported a stall, and the other CPUs soon waited for it. Two places
+did that: the console, when the FD is a file, also with the lock of the line and
+interrupts off; and hostfs, for the writes and fsync() of a program.
+
+- um_host_run() lets a host thread make the call, and the task sleeps. Four
+  threads serve these calls. hostfs uses it for write, fsync and truncate.
+- To wake a thread and then the task takes longer than a small write. So a thread looks
+  for the next call before it sleeps, and the CPU looks whether a write of up to 64 KiB
+  is done: up to 50 us each, half of that after each miss, and then only each 16th
+  time. Both must look: two that sleep between each call never get out of that again.
+- What these threads share they read and write with the atomic functions of the
+  compiler, also under their lock. GCC 14 removed a counter that was plain, and the
+  first write on hostfs hung.
+- To hand a write over takes longer than to copy a page. So hostfs gives the host
+  up to 1 MiB in one call, for a write() and for a write-back. A write() still
+  sends only the bytes of the program, and is on the host when it returns.
+- A write-back on hostfs sleeps now, so a truncate could cut the file on the host in
+  the middle of it, and the late write made the file long again, with the old data.
+  Now a truncate waits for the write-backs of the file, and each of them looks at the
+  length under the same lock. O_TRUNC is a truncate here, and hostfs has no
+  fallocate(). A file that is removed, or whose name another file takes, keeps its FD,
+  and a late write-back goes to that. A write-back ends at the length that the guest
+  knows, so it does not touch what the host appends.
+- The console cannot sleep. A thread of its own writes what goes to a regular
+  file, from a buffer of 256 KiB, in the order in which it came. A pipe, a terminal
+  or a socket is written to as before.
+- When the buffer is full, a write to a tty waits: the line keeps the rest and looks
+  again after one tick. printk cannot wait. 64 KiB of the buffer are for it, so a program
+  that floods its tty does not take its room. What has no room is dropped, and what the
+  host refuses (ENOSPC) is lost too: a line in the output says how many bytes.
+- Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
+  panic, before os_dump_core() ends the threads. After that each write is direct.
+- A ring of the host can get lost (a signal, a futex), and the bell for finished calls
+  rings only for the first one. So a task that waits looks for both again each 100 ms,
+  and the thread of the console each 2 s.
+- Where nothing may sleep (early boot, a panic), the call is made directly.
+- os_out_say() is for a line of UML itself, from any thread and any signal handler: it
+  waits for no lock and for no file.
+
+Still made by the guest CPU: open, close, read, stat, readdir and the changes of names
+and modes on hostfs (T-222).
+
+Reproducer: kernels/linux/boot/hostjob.sh.
+---
+ arch/um/drivers/chan_user.c |   9 ++
+ arch/um/drivers/line.c      |  38 ++++-
+ arch/um/drivers/line.h      |   1 +
+ arch/um/include/shared/os.h |  41 +++++
+ arch/um/kernel/Makefile     |   2 +
+ arch/um/kernel/hostjob.c    | 120 ++++++++++++++
+ arch/um/kernel/um_arch.c    |   1 +
+ arch/um/os-Linux/Makefile   |   3 +
+ arch/um/os-Linux/file.c     |   1 +
+ arch/um/os-Linux/hostjob.c  | 386 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/main.c     |   1 +
+ fs/hostfs/hostfs.h          |   1 +
+ fs/hostfs/hostfs_kern.c     | 311 +++++++++++++++++++++++++++--------
+ fs/hostfs/hostfs_user.c     |  26 +++
+ 14 files changed, 871 insertions(+), 70 deletions(-)
+
+diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
+index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
+--- a/arch/um/drivers/chan_user.c
++++ b/arch/um/drivers/chan_user.c
+@@ -16,6 +16,7 @@
+ 
+ void generic_close(int fd, void *unused)
+ {
++	os_out_forget(fd);
+ 	close(fd);
+ }
+ 
+@@ -40,6 +41,11 @@ int generic_write(int fd, const __u8 *buf, size_t n, void *unused)
+ 	int written = 0;
+ 	int err;
+ 
++	/* a write to a file can wait for the disk of the host: a thread does it. 0: no room, line.c comes again */
++	err = os_out_file(fd, buf, n, 0);
++	if (err >= 0)
++		return err;
++
+ 	/* The FD may be in blocking mode, as such, need to retry short writes,
+ 	 * they may have been interrupted by a signal.
+ 	 */
+@@ -89,6 +95,9 @@ int generic_console_write(int fd, const char *buf, int n)
+ 	struct termios save, new;
+ 	int err;
+ 
++	err = os_out_file(fd, buf, n, 1);	/* printk cannot wait */
++	if (err >= 0)
++		return err;
+ 	if (isatty(fd)) {
+ 		sigemptyset(&no_sigio);
+ 		sigaddset(&no_sigio, SIGIO);
+diff --git a/arch/um/drivers/line.c b/arch/um/drivers/line.c
+index c851a592809cc9ac7614c3eb50db4e5c8c5b08ce..b11f30683a8aafb301f4e1b11ddb2cfedbaccae1 100644
+--- a/arch/um/drivers/line.c
++++ b/arch/um/drivers/line.c
+@@ -165,13 +165,39 @@ static int flush_buffer(struct line *line)
+ 	return line->head == line->tail;
+ }
+ 
++/*
++ * A file gives no interrupt when it can be written to again. So look one tick later when the thread that writes it (os-Linux/hostjob.c) had no
++ * room for all. The lock of the line is held.
++ */
++static void line_rest(struct line *line, bool all)
++{
++	if (!all && line->chan_out && os_out_is_file(line->chan_out->fd_out))
++		schedule_delayed_work(&line->rest, 1);
++}
++
++static void line_rest_work(struct work_struct *work)
++{
++	struct line *line = container_of(to_delayed_work(work), struct line, rest);
++	unsigned long flags;
++	int err;
++
++	spin_lock_irqsave(&line->lock, flags);
++	err = flush_buffer(line);
++	if (err < 0 && err != -EAGAIN)
++		line->head = line->tail = line->buffer;
++	line_rest(line, err);
++	spin_unlock_irqrestore(&line->lock, flags);
++	if (err)
++		tty_port_tty_wakeup(&line->port);
++}
++
+ void line_flush_buffer(struct tty_struct *tty)
+ {
+ 	struct line *line = tty->driver_data;
+ 	unsigned long flags;
+ 
+ 	spin_lock_irqsave(&line->lock, flags);
+-	flush_buffer(line);
++	line_rest(line, flush_buffer(line));
+ 	spin_unlock_irqrestore(&line->lock, flags);
+ }
+ 
+@@ -188,7 +214,7 @@ ssize_t line_write(struct tty_struct *tty, const u8 *buf, size_t len)
+ {
+ 	struct line *line = tty->driver_data;
+ 	unsigned long flags;
+-	int n, ret = 0;
++	int n, ret = 0, all = len;
+ 
+ 	spin_lock_irqsave(&line->lock, flags);
+ 	if (line->head != line->tail)
+@@ -206,6 +232,7 @@ ssize_t line_write(struct tty_struct *tty, const u8 *buf, size_t len)
+ 		if (len > 0)
+ 			ret += buffer_data(line, buf + n, len);
+ 	}
++	line_rest(line, line->head == line->tail && ret >= all);
+ out_up:
+ 	spin_unlock_irqrestore(&line->lock, flags);
+ 	return ret;
+@@ -359,8 +386,12 @@ void close_lines(struct line *lines, int nlines)
+ {
+ 	int i;
+ 
+-	for(i = 0; i < nlines; i++)
++	um_host_stop(5000);	/* the guest ends: then the rest of each line goes to its file directly */
++	for(i = 0; i < nlines; i++) {
++		if (lines[i].chan_out && lines[i].chan_out->fd_out >= 0)
++			flush_buffer(&lines[i]);
+ 		close_chan(&lines[i]);
++	}
+ }
+ 
+ int setup_one_line(struct line *lines, int n, char *init,
+@@ -565,6 +596,7 @@ int register_lines(struct line_driver *line_driver,
+ 		tty_port_init(&lines[i].port);
+ 		lines[i].port.ops = &line_port_ops;
+ 		spin_lock_init(&lines[i].lock);
++		INIT_DELAYED_WORK(&lines[i].rest, line_rest_work);
+ 		lines[i].driver = line_driver;
+ 		INIT_LIST_HEAD(&lines[i].chan_list);
+ 	}
+diff --git a/arch/um/drivers/line.h b/arch/um/drivers/line.h
+index e8bd6f3dfb507771e1d7f9e89252904e14240199..e5dbdbbdb5b2c81da217780c4505f0cf64cc22fb 100644
+--- a/arch/um/drivers/line.h
++++ b/arch/um/drivers/line.h
+@@ -53,6 +53,7 @@ struct line {
+ 
+ 	int sigio;
+ 	struct delayed_work task;
++	struct delayed_work rest;	/* output for a file that had no room */
+ 	const struct line_driver *driver;
+ };
+ 
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 69337ea5a18a4fcc9189ce42ec6695d5b3ecf1e5..b6398bfb571fb345d9ad0a2d11d785718866bee3 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -310,6 +310,47 @@ extern void os_timer_disable(int cpu);
+ extern long long os_persistent_clock_emulation(void);
+ extern long long os_nsecs(void);
+ 
++/* hostjob.c: calls that can wait in the host, and the output of a console that is a file */
++enum { OS_JOB_SENT, OS_JOB_LOOKED_AT, OS_JOB_DONE };
++struct os_job {
++	void (*fn)(void *arg);
++	void *arg;
++	int state;
++	struct os_job *next;
++};
++int os_job_submit(struct os_job *j, int look);
++void os_job_missed(void);
++struct os_job *os_jobs_done(void);
++int os_jobs_start(int bell);
++int os_out_file(int fd, const void *buf, unsigned long n, int drop);
++int os_out_is_file(int fd);
++int os_out_say(int fd, const void *buf, unsigned long n);
++void os_out_forget(int fd);
++void os_out_flush(int ms);
++int os_out_start(void);
++/*
++ * Look for something that comes soon, before a sleep: 50 us, which is longer than the host takes to wake a thread. After 8 misses in a row not at
++ * all, only each 16th time as a try. So on a host with no free CPU, or with a quota, it costs little. Not a shorter look after each miss: one that is
++ * shorter than the way to wake a thread misses each time.
++ */
++#define OS_LOOK_NS	50000
++#define OS_LOOK_MISSES	8
++static inline int os_look(int *left, unsigned int *tries)
++{
++	return __atomic_load_n(left, __ATOMIC_RELAXED) > 0 || !(__atomic_add_fetch(tries, 1, __ATOMIC_RELAXED) % 16) ? OS_LOOK_NS : 0;
++}
++
++static inline void os_looked(int *left, int hit)
++{
++	int n = __atomic_load_n(left, __ATOMIC_RELAXED);
++
++	__atomic_store_n(left, hit ? OS_LOOK_MISSES : n > 0 ? n - 1 : 0, __ATOMIC_RELAXED);
++}
++/* kernel/hostjob.c */
++void um_host_run(void (*fn)(void *), void *arg, int quick);
++void um_host_stop(int ms);
++
++
+ /* skas/mem.c */
+ int syscall_stub_flush(struct mm_id *mm_idp);
+ struct stub_syscall *syscall_stub_alloc(struct mm_id *mm_idp);
+diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
+index 4c2f5e65135262774e789440f14f884b19a6e18b..8af16b94e22262aee239191e313e7540d226cd41 100644
+--- a/arch/um/kernel/Makefile
++++ b/arch/um/kernel/Makefile
+@@ -35,6 +35,8 @@ obj-$(CONFIG_UML_HOST_FREE) += host_free.o host_avail.o
+ 
+ USER_OBJS := config.o
+ 
++obj-y += hostjob.o
++
+ include $(srctree)/arch/um/scripts/Makefile.rules
+ 
+ targets := config.c config.tmp capflags.c
+diff --git a/arch/um/kernel/hostjob.c b/arch/um/kernel/hostjob.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2080dd28ca816dd0f2a4c847dd94c8b0d31e32bd
+--- /dev/null
++++ b/arch/um/kernel/hostjob.c
+@@ -0,0 +1,120 @@
++// SPDX-License-Identifier: GPL-2.0
++/* A call of the host that can wait there runs on a host thread, and the task sleeps in the guest (os-Linux/hostjob.c) */
++#include <linux/completion.h>
++#include <linux/export.h>
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/sched.h>
++#include <irq_kern.h>
++#include <irq_user.h>
++#include <init.h>
++#include <os.h>
++
++struct host_job {
++	struct os_job os;		/* the first member */
++	struct completion done;
++};
++
++static bool ready;
++static int look_left = OS_LOOK_MISSES;
++static unsigned int look_tries;
++
++static void host_jobs_done(void)
++{
++	struct os_job *j, *next;
++
++	for (j = os_jobs_done(); j; j = next) {
++		next = j->next;
++		complete(&container_of(j, struct host_job, os)->done);
++	}
++}
++
++/*
++ * fn uses no function of the kernel, and arg is memory of the kernel. It sleeps, and no signal ends that. "quick": most calls of this kind take some
++ * microseconds. Then the CPU looks whether it is done, also while a thread has to be woken for it: two that sleep between each call never get out of
++ * that again, and a write of 4 KiB takes 80 us.
++ */
++void um_host_run(void (*fn)(void *), void *arg, int quick)
++{
++	struct host_job j = { .os = { .fn = fn, .arg = arg } };
++	unsigned long flags;
++	int look = 0;
++
++	if (!ready || irqs_disabled() || in_atomic() || system_state > SYSTEM_RUNNING || oops_in_progress) {
++		fn(arg);
++		return;
++	}
++	init_completion(&j.done);
++	if (quick)
++		look = os_look(&look_left, &look_tries);
++	local_irq_save(flags);
++	os_job_submit(&j.os, look);
++	local_irq_restore(flags);
++	if (look) {
++		u64 until = os_nsecs() + look;
++		bool hit;
++
++		while (READ_ONCE(j.os.state) != OS_JOB_DONE && os_nsecs() < until)
++			cpu_relax();
++		hit = xchg(&j.os.state, OS_JOB_SENT) == OS_JOB_DONE;
++		os_looked(&look_left, hit);
++		if (hit)
++			return;
++		local_irq_save(flags);
++		os_job_missed();
++		local_irq_restore(flags);
++	}
++	/*
++	 * A ring of the host can get lost: the bell for a job that is done, which rings only for the first one in the list, or the futex of a
++	 * thread. Who waits looks for both from time to time. So no job waits for ever for a ring that nobody repeats.
++	 */
++	while (!wait_for_completion_timeout(&j.done, HZ / 10 + 1)) {
++		host_jobs_done();
++		local_irq_save(flags);
++		os_job_missed();
++		local_irq_restore(flags);
++	}
++}
++EXPORT_SYMBOL_GPL(um_host_run);
++
++static irqreturn_t host_job_irq(int irq, void *fd)
++{
++	char b[16];
++
++	while (os_read_file((long)fd, b, sizeof(b)) > 0)
++		;
++	host_jobs_done();
++	return IRQ_HANDLED;
++}
++
++/* The guest ends: from now on each call is direct. What the thread for the console still has gets this long. */
++void um_host_stop(int ms)
++{
++	ready = false;
++	os_out_flush(ms);
++}
++
++static void host_jobs_exit(void)
++{
++	um_host_stop(5000);
++}
++__uml_exitcall(host_jobs_exit);
++
++static int __init host_jobs_init(void)
++{
++	int fds[2], err;
++
++	if (os_out_start())
++		pr_warn("um: no host thread for the console: a CPU that writes to a file waits for the disk of the host\n");
++	err = os_pipe(fds, 1, 1);
++	if (err)
++		return err;
++	os_set_fd_block(fds[0], 0);
++	os_set_fd_block(fds[1], 0);
++	err = um_request_irq(UM_IRQ_ALLOC, fds[0], IRQ_READ, host_job_irq, 0, "hostjob", (void *)(long)fds[0]);
++	if (err < 0)
++		return err;
++	ready = os_jobs_start(fds[1]) > 0;
++	return 0;
++}
++subsys_initcall(host_jobs_init);
+diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
+index 74f02b07ed23993dd21e0ec20b995b0f3f422348..7106195af37ea6d396864a12e1d2cbd572e82619 100644
+--- a/arch/um/kernel/um_arch.c
++++ b/arch/um/kernel/um_arch.c
+@@ -330,6 +330,7 @@ static int panic_exit(struct notifier_block *self, unsigned long unused1,
+ 	kmsg_dump(KMSG_DUMP_PANIC);
+ 	bust_spinlocks(1);
+ 	bust_spinlocks(0);
++	um_host_stop(2000);	/* the lines of the panic: os_dump_core() ends the thread that writes them */
+ 	uml_exitcode = 1;
+ 	os_dump_core();
+ 
+diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
+index f8d672d570d9b69ea7ba124b4bf4030d3c97de51..c3d96e9b0140c8f6e744646c8e3093bf9c64e63a 100644
+--- a/arch/um/os-Linux/Makefile
++++ b/arch/um/os-Linux/Makefile
+@@ -20,4 +20,7 @@ USER_OBJS := $(user-objs-y) elf_aux.o execvp.o file.o helper.o irq.o \
+ 	main.o mem.o process.o registers.o sigio.o signal.o start_up.o time.o \
+ 	tty.o umid.o util.o smp.o
+ 
++obj-y += hostjob.o
++USER_OBJS += hostjob.o
++
+ include $(srctree)/arch/um/scripts/Makefile.rules
+diff --git a/arch/um/os-Linux/file.c b/arch/um/os-Linux/file.c
+index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..b63af467278fb0281f69c4ed27555b3069c0c139 100644
+--- a/arch/um/os-Linux/file.c
++++ b/arch/um/os-Linux/file.c
+@@ -238,6 +238,7 @@ int os_dup_file(int fd)
+ 
+ void os_close_file(int fd)
+ {
++	os_out_forget(fd);
+ 	close(fd);
+ }
+ 
+diff --git a/arch/um/os-Linux/hostjob.c b/arch/um/os-Linux/hostjob.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4ee02e67c8124ccb748098322c6f73c03e3f34a
+--- /dev/null
++++ b/arch/um/os-Linux/hostjob.c
+@@ -0,0 +1,386 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Host threads for calls that can wait in the host, and for the output of a console that is a file.
++ *
++ * A write to a file of the host waits when the host has too many dirty pages, for as long as its disk takes: seen for more than a minute.
++ * That wait takes no signal. When a guest CPU makes the call, it hears no interrupt, and the other CPUs soon wait for it.
++ */
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/futex.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <sys/syscall.h>
++#include <time.h>
++#include <unistd.h>
++#include <kern_util.h>
++#include <os.h>
++
++static void lock(int *l)
++{
++	while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE))
++		while (__atomic_load_n(l, __ATOMIC_RELAXED))
++			__builtin_ia32_pause();
++}
++
++/* For a caller that may have interrupted the holder on this very thread */
++static int try_lock(int *l)
++{
++	int i;
++
++	for (i = 0; i < 100000; i++) {
++		if (!__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE))
++			return 1;
++		__builtin_ia32_pause();
++	}
++	return 0;
++}
++
++static void unlock(int *l)
++{
++	__atomic_store_n(l, 0, __ATOMIC_RELEASE);
++}
++
++/* Not the private form: with CONFIG_UML_INPROC a guest CPU can be in another host process */
++static void sleep_on(unsigned int *seq, unsigned int seen, const struct timespec *most)
++{
++	syscall(SYS_futex, seq, FUTEX_WAIT, seen, most, NULL, 0);
++}
++
++static void wake_one(unsigned int *seq)
++{
++	syscall(SYS_futex, seq, FUTEX_WAKE, 1, NULL, NULL, 0);
++}
++
++/* ---- calls that a task waits for (kernel/hostjob.c) ---- */
++
++#define JOB_THREADS	4
++
++/*
++ * Words that several threads use, also under the lock. syscall() is declared as a function that calls nothing here, so a compiler takes a plain
++ * job_idle++ before a futex and job_idle-- after it as nothing at all, and removes both. GCC 14 does, and then nobody was woken.
++ */
++#define get(x)		__atomic_load_n(&(x), __ATOMIC_RELAXED)
++#define set(x, v)	__atomic_store_n(&(x), v, __ATOMIC_RELAXED)
++#define add(x, n)	__atomic_add_fetch(&(x), n, __ATOMIC_RELAXED)
++
++static int job_lock;
++static struct os_job *job_head, **job_tail = &job_head, *job_done;
++static unsigned int job_seq;
++static int job_idle, job_busy, job_looks;
++static int job_bell = -1;
++static int job_look = OS_LOOK_MISSES;	/* of a thread that looks for the next job: os_look() */
++static unsigned int job_tries;
++
++static struct os_job *job_take(void)
++{
++	struct os_job *j = get(job_head);
++
++	if (j) {
++		set(job_head, j->next);
++		if (!j->next)
++			set(job_tail, &job_head);
++	}
++	return j;
++}
++
++static void *job_thread(void *unused)
++{
++	struct os_job *j, *old;
++	int more = 0, wake, look;
++
++	os_fix_helper_thread_signals();
++	lock(&job_lock);
++	for (;;) {
++		while (!(j = job_take())) {
++			unsigned int seen;
++
++			look = more && !get(job_looks) ? os_look(&job_look, &job_tries) : 0;
++			more = 0;
++			if (look) {
++				long long until = os_nsecs() + look;
++
++				set(job_looks, 1);
++				unlock(&job_lock);
++				while (!get(job_head) && os_nsecs() < until)
++					__builtin_ia32_pause();
++				lock(&job_lock);
++				set(job_looks, 0);
++				os_looked(&job_look, !!get(job_head));
++				continue;
++			}
++			seen = get(job_seq);
++			add(job_idle, 1);
++			unlock(&job_lock);
++			sleep_on(&job_seq, seen, NULL);
++			lock(&job_lock);
++			add(job_idle, -1);
++		}
++		/* this one may take long, and who came while a thread looked has woken nobody */
++		wake = get(job_head) && get(job_idle) && !get(job_looks);
++		add(job_seq, wake);
++		add(job_busy, 1);
++		unlock(&job_lock);
++		if (wake)
++			wake_one(&job_seq);
++		j->fn(j->arg);
++		more = 1;
++		if (__atomic_exchange_n(&j->state, OS_JOB_DONE, __ATOMIC_SEQ_CST) != OS_JOB_LOOKED_AT) {
++			old = __atomic_load_n(&job_done, __ATOMIC_RELAXED);
++			do {
++				j->next = old;
++			} while (!__atomic_compare_exchange_n(&job_done, &old, j, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
++			if (!old)
++				CATCH_EINTR(write(job_bell, "", 1));
++		}
++		lock(&job_lock);
++		add(job_busy, -1);
++	}
++	return NULL;
++}
++
++/* Interrupts are off. With "look" the caller looks at the state of the job for a moment, and then calls os_job_missed(). */
++int os_job_submit(struct os_job *j, int look)
++{
++	int wake, busy;
++
++	j->next = NULL;
++	lock(&job_lock);
++	busy = get(job_busy);
++	set(j->state, look ? OS_JOB_LOOKED_AT : OS_JOB_SENT);
++	set(*get(job_tail), j);
++	set(job_tail, &j->next);
++	/* a thread that looks takes it, and one that is at a job has most often just done it, and comes for this one */
++	wake = get(job_idle) && !get(job_looks) && !(look && busy);
++	add(job_seq, wake);
++	unlock(&job_lock);
++	if (wake)
++		wake_one(&job_seq);
++	return wake;
++}
++
++/* The caller has looked long enough: a thread that hangs at its own job does not take this one. Interrupts are off. */
++void os_job_missed(void)
++{
++	int wake;
++
++	lock(&job_lock);
++	wake = get(job_head) && get(job_idle) && !get(job_looks);
++	add(job_seq, wake);
++	unlock(&job_lock);
++	if (wake)
++		wake_one(&job_seq);
++}
++
++struct os_job *os_jobs_done(void)
++{
++	return __atomic_exchange_n(&job_done, NULL, __ATOMIC_SEQ_CST);
++}
++
++int os_jobs_start(int bell)
++{
++	struct os_helper_thread *td;
++	int i, n = 0;
++
++	job_bell = bell;
++	for (i = 0; i < JOB_THREADS; i++)
++		n += !os_run_helper_thread(&td, job_thread, NULL);
++	return n;
++}
++
++/* ---- output to a file: nobody waits for it, and its order stays ---- */
++
++#define OUT_SIZE	(256 << 10)	/* a power of two */
++#define OUT_KEPT	(64 << 10)	/* of it for printk and UML itself: a program that floods its tty takes all the rest, and waits */
++
++static char out_ring[OUT_SIZE];
++static unsigned long out_head, out_tail;	/* bytes put in; bytes written */
++static unsigned long out_lost;
++static unsigned int out_seq;
++static int out_lock, out_runs, out_asleep;
++static signed char out_kind[64];	/* by FD: 1 a regular file, -1 something else, 0 not known */
++
++struct out_rec {
++	int fd;
++	unsigned int len;
++};
++
++static void ring_put(unsigned long at, const void *from, unsigned long n)
++{
++	unsigned long i = at % OUT_SIZE, first = n < OUT_SIZE - i ? n : OUT_SIZE - i;
++
++	memcpy(out_ring + i, from, first);
++	memcpy(out_ring, (const char *)from + first, n - first);
++}
++
++static void ring_get(unsigned long at, void *to, unsigned long n)
++{
++	unsigned long i = at % OUT_SIZE, first = n < OUT_SIZE - i ? n : OUT_SIZE - i;
++
++	memcpy(to, out_ring + i, first);
++	memcpy((char *)to + first, out_ring, n - first);
++}
++
++/* How many bytes the host did not take, for example because its disk is full */
++static unsigned long write_all(int fd, const char *b, unsigned long n)
++{
++	while (n) {
++		ssize_t r = write(fd, b, n);
++
++		if (r < 0 && errno == EINTR)
++			continue;
++		if (r <= 0)
++			break;
++		b += r;
++		n -= r;
++	}
++	return n;
++}
++
++static void *out_thread(void *unused)
++{
++	static const struct timespec two = { .tv_sec = 2 };
++	static char b[4096];
++	struct out_rec rec;
++	unsigned long lost, n, at, bad;
++
++	os_fix_helper_thread_signals();
++	for (;;) {
++		unsigned int seen = __atomic_load_n(&out_seq, __ATOMIC_SEQ_CST);
++
++		if (__atomic_load_n(&out_head, __ATOMIC_ACQUIRE) == get(out_tail)) {
++			__atomic_store_n(&out_asleep, 1, __ATOMIC_SEQ_CST);
++			sleep_on(&out_seq, seen, &two);	/* nobody waits for the output, and so nobody would repeat a ring that got lost */
++			__atomic_store_n(&out_asleep, 0, __ATOMIC_SEQ_CST);
++			continue;
++		}
++		ring_get(get(out_tail), &rec, sizeof(rec));
++		for (at = get(out_tail) + sizeof(rec), bad = 0; rec.len; rec.len -= n, at += n) {
++			n = rec.len < sizeof(b) ? rec.len : sizeof(b);
++			ring_get(at, b, n);
++			bad += write_all(rec.fd, b, n);
++		}
++		__atomic_store_n(&out_tail, at, __ATOMIC_RELEASE);
++		lost = __atomic_exchange_n(&out_lost, 0, __ATOMIC_SEQ_CST);
++		/* the line says it as soon as the host takes one again */
++		if (lost && write_all(rec.fd, b, snprintf(b, sizeof(b), "\n[%lu bytes of output are lost here: the host did not take them]\n", lost)))
++			bad += lost;
++		if (bad)
++			__atomic_add_fetch(&out_lost, bad, __ATOMIC_SEQ_CST);
++	}
++	return NULL;
++}
++
++static int out_look(int fd)
++{
++	int known = fd >= 0 && fd < (int)sizeof(out_kind), kind = known ? get(out_kind[fd]) : 0;
++	struct stat st;
++
++	if (!kind) {
++		kind = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? 1 : -1;
++		if (known)
++			set(out_kind[fd], kind);
++	}
++	return kind > 0;
++}
++
++/* Does a thread write what goes to this FD? Known after the first write. */
++int os_out_is_file(int fd)
++{
++	return fd >= 0 && fd < (int)sizeof(out_kind) && get(out_kind[fd]) > 0 && __atomic_load_n(&out_runs, __ATOMIC_ACQUIRE);
++}
++
++/* out_lock is held. 0: no room. "keep" is what must stay free behind it. */
++static int out_put(int fd, const void *buf, unsigned long n, unsigned long keep)
++{
++	struct out_rec rec = { .fd = fd, .len = n };
++	unsigned long head = get(out_head);
++
++	if (OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) < n + sizeof(rec) + keep)
++		return 0;
++	ring_put(head, &rec, sizeof(rec));
++	ring_put(head + sizeof(rec), buf, n);
++	__atomic_store_n(&out_head, head + sizeof(rec) + n, __ATOMIC_RELEASE);
++	__atomic_add_fetch(&out_seq, 1, __ATOMIC_SEQ_CST);
++	return n;
++}
++
++/*
++ * How many bytes are taken: all, or 0 when there is no room and the caller comes again. With "drop" (printk, which cannot wait) all: what has no
++ * room is lost and counted. -1: the caller writes it, because the FD is no regular file or there is no thread.
++ */
++int os_out_file(int fd, const void *buf, unsigned long n, int drop)
++{
++	int on, ret;
++
++	if (!__atomic_load_n(&out_runs, __ATOMIC_ACQUIRE) || !n || n > OUT_SIZE / 2)
++		return -1;
++	if (!out_look(fd))
++		return -1;
++	on = um_set_signals(0);
++	lock(&out_lock);
++	ret = out_put(fd, buf, n, drop ? 0 : OUT_KEPT);
++	unlock(&out_lock);
++	um_set_signals(on);
++	if (ret) {
++		if (__atomic_load_n(&out_asleep, __ATOMIC_SEQ_CST))
++			wake_one(&out_seq);
++	} else if (drop) {
++		__atomic_add_fetch(&out_lost, n, __ATOMIC_SEQ_CST);
++		ret = n;
++	}
++	return ret;
++}
++
++/*
++ * The same for a line of UML itself, from any thread and also from a signal handler: it waits for nothing. 1: taken, or lost and counted.
++ * 0: the caller writes it.
++ */
++int os_out_say(int fd, const void *buf, unsigned long n)
++{
++	int ok = 0;
++
++	if (!os_out_is_file(fd))
++		return 0;
++	if (try_lock(&out_lock)) {
++		ok = out_put(fd, buf, n, 0);
++		unlock(&out_lock);
++	}
++	if (!ok)
++		__atomic_add_fetch(&out_lost, n, __ATOMIC_SEQ_CST);
++	else if (__atomic_load_n(&out_asleep, __ATOMIC_SEQ_CST))
++		wake_one(&out_seq);
++	return 1;
++}
++
++/* The FD is closed: its number can name something else next */
++void os_out_forget(int fd)
++{
++	if (fd >= 0 && fd < (int)sizeof(out_kind))
++		set(out_kind[fd], 0);
++}
++
++/* Before this process ends, on any thread of any process of it: what is in the ring gets this long. After that each write is direct. */
++void os_out_flush(int ms)
++{
++	struct timespec ts = { .tv_nsec = 1000000 };
++
++	__atomic_store_n(&out_runs, 0, __ATOMIC_SEQ_CST);
++	while (ms-- > 0 && __atomic_load_n(&out_head, __ATOMIC_ACQUIRE) != __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE)) {
++		wake_one(&out_seq);
++		syscall(SYS_nanosleep, &ts, NULL);
++	}
++}
++
++int os_out_start(void)
++{
++	struct os_helper_thread *td;
++	int err = os_run_helper_thread(&td, out_thread, NULL);
++
++	if (!err) {
++		out_look(2);		/* for os_out_say() */
++		__atomic_store_n(&out_runs, 1, __ATOMIC_RELEASE);
++	}
++	return err;
++}
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+index 91089d4fe743332f433ce23a700e55c8c660dfac..7620eb4e0d08fad7dd3d8c109e089223a47c848a 100644
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -63,6 +63,7 @@ static void last_ditch_exit(int sig)
+ 
+ void os_hard_exit(int code)
+ {
++	os_out_flush(1000);
+ 	_exit(code);
+ }
+ 
+diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
+index da416242a05d618e2886ac4fb3e59b354157910a..e2f9d93eddf8c71eaafe9254e171fc3c93ea7584 100644
+--- a/fs/hostfs/hostfs.h
++++ b/fs/hostfs/hostfs.h
+@@ -61,6 +61,7 @@ extern void close_file(void *stream);
+ extern int replace_file(int oldfd, int fd);
+ extern void close_dir(void *stream);
+ extern int read_file(int fd, unsigned long long *offset, char *buf, int len);
++extern int write_pieces(int fd, unsigned long long *offset, void *pieces, int n);
+ extern int write_file(int fd, unsigned long long *offset, const char *buf,
+ 		      int len);
+ extern int lseek_file(int fd, long long offset, int whence);
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..c8f014f4c892b474696789be7439d07e7293ac88 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -13,6 +13,7 @@
+ #include <linux/pagemap.h>
+ #include <linux/statfs.h>
+ #include <linux/slab.h>
++#include <linux/uio.h>
+ #include <linux/seq_file.h>
+ #include <linux/writeback.h>
+ #include <linux/mount.h>
+@@ -52,6 +53,7 @@ struct hostfs_inode_info {
+ 	fmode_t mode;
+ 	struct inode vfs_inode;
+ 	struct mutex open_mutex;
++	struct rw_semaphore cut;	/* read: a write-back is on its way to the host; write: the length of the file changes */
+ 	dev_t dev;
+ 	struct hostfs_timespec btime;
+ };
+@@ -370,6 +372,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+ 	hi->dev = 0;
+ 	inode_init_once(&hi->vfs_inode);
+ 	mutex_init(&hi->open_mutex);
++	init_rwsem(&hi->cut);
+ 	return &hi->vfs_inode;
+ }
+ 
+@@ -505,10 +508,22 @@ static int hostfs_file_release(struct inode *inode, struct file *file)
+ 	return 0;
+ }
+ 
++struct hostfs_sync {
++	int fd, datasync, ret;
++};
++
++static void hostfs_do_fsync(void *arg)
++{
++	struct hostfs_sync *c = arg;
++
++	c->ret = fsync_file(c->fd, c->datasync);
++}
++
+ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+ 			int datasync)
+ {
+ 	struct inode *inode = file->f_mapping->host;
++	struct hostfs_sync c = { .datasync = datasync };
+ 	int ret;
+ 
+ 	ret = file_write_and_wait_range(file, start, end);
+@@ -516,18 +531,21 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+ 		return ret;
+ 
+ 	inode_lock(inode);
+-	ret = fsync_file(HOSTFS_I(inode)->fd, datasync);
++	c.fd = HOSTFS_I(inode)->fd;
++	um_host_run(hostfs_do_fsync, &c, false);
+ 	inode_unlock(inode);
+ 
+-	return ret;
++	return c.ret;
+ }
+ 
++static ssize_t hostfs_write_iter(struct kiocb *iocb, struct iov_iter *from);
++
+ static const struct file_operations hostfs_file_fops = {
+ 	.llseek		= generic_file_llseek,
+ 	.splice_read	= filemap_splice_read,
+ 	.splice_write	= iter_file_splice_write,
+ 	.read_iter	= generic_file_read_iter,
+-	.write_iter	= generic_file_write_iter,
++	.write_iter	= hostfs_write_iter,
+ 	.mmap_prepare	= generic_file_mmap_prepare,
+ 	.open		= hostfs_open,
+ 	.release	= hostfs_file_release,
+@@ -542,34 +560,116 @@ static const struct file_operations hostfs_dir_fops = {
+ 	.fsync		= hostfs_fsync,
+ };
+ 
++/*
++ * What can wait for the disk of the host: a host thread does it, and the task sleeps. To hand a write over takes longer than to copy a page to the
++ * page cache of the host, so one call takes many pages.
++ */
++#define HOSTFS_PIECES	256
++#define HOSTFS_QUICK	(64 << 10)
++
++struct hostfs_run {
++	int max, n;
++	loff_t pos;		/* of the first byte */
++	size_t len;
++	struct folio **of;
++	struct kvec *v;
++	int fd, ret;
++	struct folio *one_of;
++	struct kvec one_v;
++};
++
++/* With no memory it goes page by page */
++static void hostfs_run_init(struct hostfs_run *r, int max, gfp_t gfp)
++{
++	void *mem = NULL;
++
++	*r = (struct hostfs_run){ .max = clamp(max, 1, HOSTFS_PIECES) };
++	if (r->max > 1)
++		mem = kmalloc_array(r->max, sizeof(*r->v) + sizeof(*r->of), gfp | __GFP_NOWARN);
++	if (!mem)
++		r->max = 1;
++	r->v = mem ?: &r->one_v;
++	r->of = mem ? (void *)(r->v + r->max) : &r->one_of;
++}
++
++static void hostfs_run_free(struct hostfs_run *r)
++{
++	if (r->v != &r->one_v)
++		kfree(r->v);
++}
++
++static void hostfs_run_add(struct hostfs_run *r, struct folio *folio, size_t from, size_t len)
++{
++	r->of[r->n] = folio;
++	r->v[r->n++] = (struct kvec){ .iov_base = folio_address(folio) + from, .iov_len = len };
++	r->len += len;
++}
++
++static void hostfs_do_write(void *arg)
++{
++	struct hostfs_run *r = arg;
++	unsigned long long pos = r->pos;
++
++	r->ret = write_pieces(r->fd, &pos, r->v, r->n);
++}
++
++/* The pages of a run have the mark of a write-back, and no lock */
++static int hostfs_write_back(struct inode *inode, struct hostfs_run *r)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	int i, n = r->n, err = 0;
++	loff_t left;
++
++	/*
++	 * This sleeps in the write. A truncate must not come between the look at the length and the end of the write: the write would make
++	 * the file of the host long again, with the old data.
++	 */
++	down_read(&hi->cut);
++	left = max(i_size_read(inode) - r->pos, 0);
++	if (left < r->len) {
++		r->len = left;
++		for (i = 0; i < n && left; i++) {
++			r->v[i].iov_len = min_t(loff_t, r->v[i].iov_len, left);
++			left -= r->v[i].iov_len;
++		}
++		r->n = i;
++	}
++	if (r->n) {
++		r->fd = hi->fd;
++		um_host_run(hostfs_do_write, r, r->len <= HOSTFS_QUICK);
++		if (r->ret != r->len)
++			err = r->ret < 0 ? r->ret : -EIO;
++	}
++	up_read(&hi->cut);
++	if (err)
++		mapping_set_error(inode->i_mapping, err);
++	for (i = 0; i < n; i++)
++		folio_end_writeback(r->of[i]);
++	r->n = r->len = 0;
++	return err;
++}
++
+ static int hostfs_writepages(struct address_space *mapping,
+ 		struct writeback_control *wbc)
+ {
+ 	struct inode *inode = mapping->host;
+ 	struct folio *folio = NULL;
+-	loff_t i_size = i_size_read(inode);
+-	int err = 0;
++	struct hostfs_run r;
++	int err = 0, last;
+ 
++	hostfs_run_init(&r, min_t(unsigned long, mapping->nrpages, HOSTFS_PIECES), GFP_NOFS);
+ 	while ((folio = writeback_iter(mapping, wbc, folio, &err))) {
+-		loff_t pos = folio_pos(folio);
+-		size_t count = folio_size(folio);
+-		char *buffer;
+-		int ret;
+-
+-		if (count > i_size - pos)
+-			count = i_size - pos;
+-
+-		buffer = kmap_local_folio(folio, 0);
+-		ret = write_file(HOSTFS_I(inode)->fd, &pos, buffer, count);
+-		kunmap_local(buffer);
++		if (r.n && (r.n == r.max || folio_pos(folio) != r.pos + r.len))
++			err = hostfs_write_back(inode, &r);
++		if (!r.n)
++			r.pos = folio_pos(folio);
++		folio_start_writeback(folio);
+ 		folio_unlock(folio);
+-		if (ret != count) {
+-			err = ret < 0 ? ret : -EIO;
+-			mapping_set_error(mapping, err);
+-		}
++		hostfs_run_add(&r, folio, 0, folio_size(folio));
+ 	}
+-
+-	return err;
++	last = r.n ? hostfs_write_back(inode, &r) : 0;
++	hostfs_run_free(&r);
++	return err ?: last;
+ }
+ 
+ static int hostfs_read_folio(struct file *file, struct folio *folio)
+@@ -591,55 +691,102 @@ static int hostfs_read_folio(struct file *file, struct folio *folio)
+ 	return ret;
+ }
+ 
+-static int hostfs_write_begin(const struct kiocb *iocb,
+-			      struct address_space *mapping,
+-			      loff_t pos, unsigned len,
+-			      struct folio **foliop, void **fsdata)
++/*
++ * The bytes of a write() go to the host before it returns, and only these bytes: the host may use the file too. The pages in the cache get them on
++ * the way. They stay locked until the host has them.
++ */
++static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
+ {
+-	pgoff_t index = pos >> PAGE_SHIFT;
+-
+-	*foliop = __filemap_get_folio(mapping, index, FGP_WRITEBEGIN,
+-			mapping_gfp_mask(mapping));
+-	if (IS_ERR(*foliop))
+-		return PTR_ERR(*foliop);
+-	return 0;
++	struct address_space *mapping = iocb->ki_filp->f_mapping;
++	struct inode *inode = mapping->host;
++	/* no wait for a write-back while pages are locked here: that one can wait for such a lock */
++	gfp_t gfp = mapping_gfp_mask(mapping) & ~__GFP_FS;
++	ssize_t written = 0, err = 0;
++	struct hostfs_run r;
++
++	hostfs_run_init(&r, DIV_ROUND_UP(offset_in_page(iocb->ki_pos) + min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE), PAGE_SIZE),
++			GFP_KERNEL);
++	r.fd = HOSTFS_I(inode)->fd;
++	while (iov_iter_count(from) && !err) {
++		size_t want = min_t(size_t, iov_iter_count(from), r.max * PAGE_SIZE), at;
++		int i;
++
++		if (fatal_signal_pending(current)) {
++			err = -EINTR;
++			break;
++		}
++		/* before the locks: a fault can need one of these pages. In the copy it only makes that short. */
++		if (fault_in_iov_iter_readable(from, want) == want) {
++			err = -EFAULT;
++			break;
++		}
++		r.n = r.len = 0;
++		r.pos = iocb->ki_pos + written;
++		while (r.n < r.max && iov_iter_count(from)) {
++			loff_t pos = r.pos + r.len;
++			size_t off = offset_in_page(pos), len = min_t(size_t, PAGE_SIZE - off, iov_iter_count(from)), copied;
++			struct folio *folio = __filemap_get_folio(mapping, pos >> PAGE_SHIFT, FGP_WRITEBEGIN, gfp);
++
++			if (IS_ERR(folio)) {
++				err = PTR_ERR(folio);
++				break;
++			}
++			folio_wait_writeback(folio);	/* it has the old bytes, and must not come after these */
++			copied = copy_folio_from_iter_atomic(folio, off, len, from);
++			flush_dcache_folio(folio);
++			if (!copied) {
++				folio_unlock(folio);
++				folio_put(folio);
++				break;
++			}
++			hostfs_run_add(&r, folio, off, copied);
++			if (copied < len)
++				break;
++		}
++		if (!r.n)
++			continue;
++		at = r.n;
++		um_host_run(hostfs_do_write, &r, r.len <= HOSTFS_QUICK);
++		if (r.ret != r.len) {
++			iov_iter_revert(from, r.len - max(r.ret, 0));
++			err = r.ret < 0 ? r.ret : -EIO;
++		}
++		written += max(r.ret, 0);
++		if (iocb->ki_pos + written > i_size_read(inode))
++			i_size_write(inode, iocb->ki_pos + written);
++		for (i = 0; i < at; i++) {
++			struct folio *folio = r.of[i];
++
++			/* the whole page is new, and the host has it */
++			if (r.pos <= folio_pos(folio) && r.pos + max(r.ret, 0) >= folio_pos(folio) + folio_size(folio))
++				folio_mark_uptodate(folio);
++			folio_unlock(folio);
++			folio_put(folio);
++		}
++		cond_resched();
++	}
++	hostfs_run_free(&r);
++	iocb->ki_pos += written;
++	return written ?: err;
+ }
+ 
+-static int hostfs_write_end(const struct kiocb *iocb,
+-			    struct address_space *mapping,
+-			    loff_t pos, unsigned len, unsigned copied,
+-			    struct folio *folio, void *fsdata)
++static ssize_t hostfs_write_iter(struct kiocb *iocb, struct iov_iter *from)
+ {
+-	struct inode *inode = mapping->host;
+-	void *buffer;
+-	size_t from = offset_in_folio(folio, pos);
+-	int err;
+-
+-	buffer = kmap_local_folio(folio, from);
+-	err = write_file(FILE_HOSTFS_I(iocb->ki_filp)->fd, &pos, buffer, copied);
+-	kunmap_local(buffer);
+-
+-	if (!folio_test_uptodate(folio) && err == folio_size(folio))
+-		folio_mark_uptodate(folio);
+-
+-	/*
+-	 * If err > 0, write_file has added err to pos, so we are comparing
+-	 * i_size against the last byte written.
+-	 */
+-	if (err > 0 && (pos > inode->i_size))
+-		inode->i_size = pos;
+-	folio_unlock(folio);
+-	folio_put(folio);
++	struct inode *inode = iocb->ki_filp->f_mapping->host;
++	ssize_t ret;
+ 
+-	return err;
++	inode_lock(inode);
++	ret = generic_write_checks(iocb, from);
++	if (ret > 0)
++		ret = file_remove_privs(iocb->ki_filp) ?: file_update_time(iocb->ki_filp) ?: hostfs_perform_write(iocb, from);
++	inode_unlock(inode);
++	return ret > 0 ? generic_write_sync(iocb, ret) : ret;
+ }
+ 
+ static const struct address_space_operations hostfs_aops = {
+ 	.writepages 	= hostfs_writepages,
+ 	.read_folio	= hostfs_read_folio,
+ 	.dirty_folio	= filemap_dirty_folio,
+-	.write_begin	= hostfs_write_begin,
+-	.write_end	= hostfs_write_end,
+ 	.migrate_folio	= filemap_migrate_folio,
+ };
+ 
+@@ -971,16 +1118,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+ 	return err;
+ }
+ 
++struct hostfs_set_attr {
++	int root, fd, append, special, ret;
++	char *name;
++	struct hostfs_iattr *attrs;
++};
++
++static void hostfs_do_set_attr(void *arg)
++{
++	struct hostfs_set_attr *c = arg;
++
++	c->ret = set_attr(c->root, c->name, c->attrs, c->fd, c->append, c->special);
++}
++
+ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 			  struct dentry *dentry, struct iattr *attr)
+ {
+ 	struct inode *inode = d_inode(dentry);
+ 	struct hostfs_iattr attrs;
++	struct hostfs_set_attr call = { .attrs = &attrs, .fd = HOSTFS_I(inode)->fd };
++	loff_t old = i_size_read(inode);
++	bool cut = false;
+ 	char *name;
+ 	int err;
+ 
+-	int fd = HOSTFS_I(inode)->fd;
+-
+ 	err = setattr_prepare(&nop_mnt_idmap, dentry, attr);
+ 	if (err)
+ 		return err;
+@@ -1029,15 +1190,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 	name = dentry_name(dentry);
+ 	if (name == NULL)
+ 		return -ENOMEM;
+-	err = set_attr(host_root(inode->i_sb), name, &attrs, fd,
+-		       HOSTFS_SB(inode->i_sb)->append, HOSTFS_SB(inode->i_sb)->special);
++	call.root = host_root(inode->i_sb);
++	call.name = name;
++	call.append = HOSTFS_SB(inode->i_sb)->append;
++	call.special = HOSTFS_SB(inode->i_sb)->special;
++	if (attr->ia_valid & ATTR_SIZE) {
++		/* no write-back is on its way now, and the next one sees the new length */
++		down_write(&HOSTFS_I(inode)->cut);
++		um_host_run(hostfs_do_set_attr, &call, true);		/* the host waits for the lock of the file */
++		cut = !call.ret && attr->ia_size != old;
++		if (cut)
++			i_size_write(inode, attr->ia_size);
++		up_write(&HOSTFS_I(inode)->cut);
++	} else {
++		hostfs_do_set_attr(&call);
++	}
+ 	__putname(name);
++	err = call.ret;
+ 	if (err)
+ 		return err;
+ 
+-	if ((attr->ia_valid & ATTR_SIZE) &&
+-	    attr->ia_size != i_size_read(inode))
+-		truncate_setsize(inode, attr->ia_size);
++	if (cut) {	/* not under the lock: this waits for each page, and a write-back with a page waits for the lock */
++		if (attr->ia_size > old)
++			pagecache_isize_extended(inode, old, attr->ia_size);
++		truncate_pagecache(inode, attr->ia_size);
++	}
+ 
+ 	setattr_copy(&nop_mnt_idmap, inode, attr);
+ 	mark_inode_dirty(inode);
+diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
+index 0fc5d1bfd3f2fe371678812acfc67da1d62c6686..a5dbb49059932ca933bc3471aec863bb9aee5157 100644
+--- a/fs/hostfs/hostfs_user.c
++++ b/fs/hostfs/hostfs_user.c
+@@ -13,6 +13,7 @@
+ #include <sys/stat.h>
+ #include <sys/time.h>
+ #include <sys/types.h>
++#include <sys/uio.h>
+ #include <sys/vfs.h>
+ #include <sys/xattr.h>
+ #include <sys/syscall.h>
+@@ -455,6 +456,31 @@ int read_file(int fd, unsigned long long *offset, char *buf, int len)
+ 	return n;
+ }
+ 
++/* An array of struct iovec, which it changes. How much the host took, or its error when that is nothing. */
++int write_pieces(int fd, unsigned long long *offset, void *pieces, int n)
++{
++	struct iovec *v = pieces;
++	int done = 0;
++
++	while (n) {
++		ssize_t r = pwritev(fd, v, n, *offset);
++
++		if (r < 0 && errno == EINTR)
++			continue;
++		if (r <= 0)
++			return done ? done : r ? -errno : -EIO;
++		*offset += r;
++		done += r;
++		for (; n && r >= (ssize_t)v->iov_len; v++, n--)
++			r -= v->iov_len;
++		if (n) {
++			v->iov_base = (char *)v->iov_base + r;
++			v->iov_len -= r;
++		}
++	}
++	return done;
++}
++
+ int write_file(int fd, unsigned long long *offset, const char *buf, int len)
+ {
+ 	int n;

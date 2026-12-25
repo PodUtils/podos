@@ -1,0 +1,425 @@
+Subject: [PATCH] um: inproc: a guest CPU that stands still says where, and the guest ends
+
+A guest CPU that spins with interrupts off for ever, or whose host thread is
+gone, stops the others one by one. The machine then stands still with no line
+that says why, until a launcher ends it from outside.
+
+The timer asks a CPU that runs for a tick 100 times a second. The reaper now
+looks in each of its rounds whether a CPU with a request has taken one since.
+After 200 rounds (10 s or more) it writes the state of that CPU and of the
+others that run: the task, the host thread and its process, what the host says
+about the thread, and the calls that the thread is in. After um.stuck_end=60
+seconds it ends the guest with exit code 13. With um.stuck_end=0 it does not.
+
+A host that holds a thread up does not end the guest. The reaper counts its
+rounds and not the time, so a stop of all processes or a host that sleeps does
+not count. And the guest ends only when its thread is gone, uses CPU time, or
+sleeps on a futex, which only this kernel wakes. A thread that is stopped or
+traced, that gets no CPU, or that waits in another call of the host gives one
+line.
+
+In the middle of a hand-over the CPU belongs to a thread that still sleeps on its
+futex, and only the thread that leaves can wake it. The host can stop that one, for
+example with a debugger. So the watcher asks the host about both. Before, it ended
+a healthy guest after 60 s. um.stop_handoff=1 stops the leaving process one time, there.
+
+The watcher must not wait for the host itself. When stderr is a file, its lines go
+through the buffer of 0140, and another thread writes them. When the host does not take
+them in one second at the end, they are lost, and the kernel calls its exit all the
+same. The parent sees the exit code when the host lets go of the thread that writes. A pipe
+that nobody reads costs a line 200 ms, and the next lines nothing.
+
+A host without /proc/PID/task/TID/syscall (gVisor) does not say that a thread sleeps on
+a futex. Then the marks of the kernel decide, which are set just before the futex: a
+thread that is parked, and a CPU that sleeps in idle. Each other sleep counts as a call
+of the host.
+
+Reproducers: the checks "standstill" and "stophandoff" of the boot check.
+---
+ arch/um/include/asm/inproc.h |   3 +
+ arch/um/inproc/cpu.c         |   1 -
+ arch/um/inproc/host.c        | 232 +++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/hostcall.h    |   2 +
+ arch/um/inproc/trap.c        |  24 +++++
+ 5 files changed, 261 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index d33fe68d72cea5cfd16ba403e16144f2948d23d0..56417574254da386fea58f9f28d378b6d5dd4387 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -85,6 +85,7 @@ struct um_hthread {
+ 	struct um_vcpu *vcpu;	/* the guest CPU to run when it wakes */
+ 	struct um_hthread *next;
+ 	const char *step;	/* what it did last, for the report of its end */
++	int show;			/* the next SIGUSR2 is to say where this thread is */
+ 	u32 sig_most;		/* the most bytes of its signal stack that were in use when a handler began */
+ };
+ 
+@@ -196,6 +197,7 @@ struct um_vcpu {
+ 	u64 idle_since;
+ 	u64 poll_ns;
+ 	int prof;			/* the next SIGUSR1 is a sample (trace.c) */
++	u32 served;			/* requests taken: a CPU that takes none stands still (um_check_stuck()) */
+ 	unsigned long nr_handoff, nr_sigsys, nr_segv, nr_kick, nr_clone, nr_poll_hit, nr_sleep;
+ } ____cacheline_aligned;
+ 
+@@ -269,6 +271,7 @@ bool um_hp_hold(struct um_hproc *hp);
+ #define UM_EXIT_PANIC	UML_EXIT_PANIC
+ #define UM_EXIT_LOST	UML_EXIT_LOST
+ #define UM_EXIT_REBOOT	UML_EXIT_REBOOT
++#define UM_EXIT_STUCK	UML_EXIT_STUCK
+ int um_host_prealloc(int threads);
+ void um_host_refill(void);
+ int um_ended_pids(int *pids, int max, bool pool);
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+index ed2457adb21f16e6f85a807658a95b0c72d7c1b1..67b51aab0ae983e7bfea6a8a1ec3dbe555e4962b 100644
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -41,7 +41,6 @@
+ #include "image.h"
+ #include "user.h"
+ 
+-enum { UM_AWAKE, UM_POLLING, UM_SLEEPING };
+ 
+ void um_on_stack(unsigned long sp, void (*fn)(void)) __noreturn;
+ void um_signals_init(void);
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 03992f70296a9860f51e9db331065c0866f08f6c..5f8df8522b28886a63eb790d216acef38ec9cdc2 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -90,6 +90,9 @@ void um_hprintf(const char *fmt, ...)
+ 	va_start(ap, fmt);
+ 	n = vscnprintf(buf, sizeof(buf), fmt, ap);
+ 	va_end(ap);
++	/* a file: the host can hold up who writes it, and this can be the watcher that has to end the guest (os-Linux/hostjob.c) */
++	if (os_out_say(2, buf, n))
++		return;
+ 	/* a pipe that is full because nobody reads it must not hold up the end of the guest: the line is lost then */
+ 	for (i = 0; i < 20; i++) {
+ 		ready = hsys3(__NR_poll, &pfd, 1, READ_ONCE(stuck) ? 0 : 200);
+@@ -222,6 +225,7 @@ static void um_ht_init(struct um_hthread *ht)
+ 	ht->vcpu = NULL;
+ 	ht->next = NULL;
+ 	ht->step = "made";
++	ht->show = 0;
+ 	ht->sig_most = 0;
+ }
+ 
+@@ -1010,6 +1014,9 @@ static struct um_hthread *um_claim(struct um_hproc *hp, struct um_vcpu *v)
+ 	}
+ }
+ 
++/* For a test: um.stop_handoff=1 stops the process that a guest CPU leaves, one time, as a host can at any moment (um_guest_holds_cpu()) */
++static int um_stop_handoff;
++
+ static void um_handoff(struct um_vcpu *v, struct um_hthread *from, struct um_hthread *to, int release)
+ {
+ 	if (to->fresh) {
+@@ -1031,6 +1038,8 @@ static void um_handoff(struct um_vcpu *v, struct um_hthread *from, struct um_hth
+ 	smp_wmb();
+ 	v->ht = to;
+ 	v->nr_handoff++;
++	if (unlikely(READ_ONCE(um_stop_handoff)) && from->pid != um_main_pid && xchg(&um_stop_handoff, 0))
++		hsys3(__NR_kill, from->pid, SIGSTOP, 0);
+ 	UM_TRACE(release ? "handoff" : "visit", (u64)v->cpu << 48 | (u64)(u32)from->tid << 24 | (u32)to->tid);
+ 	um_handoff_asm(from, to, release);
+ 	UM_TRACE("handed", v->cpu);
+@@ -1806,6 +1815,228 @@ static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
+ 	um_end_guest(UM_EXIT_LOST);
+ }
+ 
++/*
++ * ---- a guest CPU that stands still ----
++ *
++ * The timer asks a CPU that runs for a tick a hundred times a second. One that takes no request for seconds spins with interrupts off, for a
++ * lock that nobody gives back, or its host thread is gone. The others wait for it sooner or later, and nothing says why. So the reaper says
++ * it, and ends the guest: who has started it can start it again.
++ *
++ * A host that holds a thread up is no reason for that. The reaper counts its own rounds and not the time, so a stop of all processes, or
++ * a host that sleeps, does not count. And it asks the host about the thread (um_guest_holds()).
++ */
++#define UM_STUCK_LOOK	(10 * (int)(NSEC_PER_SEC / UM_ROUND_NS))	/* rounds from one look at the thread to the next */
++#define UM_STUCK_RAN	10	/* ticks of the host, 100 a second, that a thread runs in that time when it spins */
++static int um_stuck_end = 60;
++module_param_named(stuck_end, um_stuck_end, int, 0644);		/* um.stuck_end=SECONDS, 0: the guest goes on */
++
++/* What the host says about a thread, a file of /proc/PID/task/TID */
++static void um_host_says(struct um_hthread *ht, const char *what, char *buf, int size)
++{
++	char path[64];
++	int fd, n = 0;
++
++	snprintf(path, sizeof(path), "/proc/%d/task/%d/%s", ht->pid, ht->tid, what);
++	fd = hsys(__NR_openat, -100 /* AT_FDCWD */, path, 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0);
++	if (fd >= 0) {
++		n = hsys3(__NR_read, fd, buf, size - 1);
++		hsys3(__NR_close, fd, 0, 0);
++	}
++	buf[max(n, 0)] = 0;
++	strim(buf);
++}
++
++/* On a host thread with no guest CPU: no symbols here, um_say_where() has them */
++static void um_show_cpu(struct um_vcpu *v)
++{
++	struct timespec64 ts = { .tv_nsec = 20 * NSEC_PER_MSEC };
++	struct task_struct *t = READ_ONCE(v->current_task);
++	struct um_hthread *ht = READ_ONCE(v->ht);
++	struct um_hproc *hp = ht->hp;
++	char stat[200], wchan[40], call[120], *state;
++	unsigned long *sp;
++	int i;
++
++	um_hprintf("um:  CPU %d: task %.15s %d, irq_on %d pending %x idle %d mode %d; thread %d of process %d: go %d claim %d running %d parked %d, last step %s\n",
++		   v->cpu, t->comm, t->pid, v->irq_on, v->pending, v->idle, v->mode, ht->tid, ht->pid, ht->go, ht->claim, ht->running,
++		   ht->parked, ht->step ? ht->step : "-");
++	if (hp)		/* none: the block of the thread is free again, and the guest CPU still points to it */
++		um_hprintf("um:   its process: users %d threads %d coming %d asked %d detached %d dead %d retired %d; blocks: process %d thread %d empty %d\n",
++			   atomic_read(&hp->users), atomic_read(&hp->nslots), atomic_read(&hp->coming), hp->asked, hp->detached, hp->dead, hp->retired,
++			   um_nr_hp, um_nr_ht, um_nr_clean);
++	um_host_says(ht, "stat", stat, sizeof(stat));
++	if (!stat[0]) {
++		um_hprintf("um:   the host has no such thread; the last hand-over left at\n");
++		sp = (unsigned long *)READ_ONCE(v->handoff_sp);
++		for (i = 6; um_kernel_addr((unsigned long)sp) && i < 14; i += 4)
++			um_hprintf("um:   %lx %lx %lx %lx\n", sp[i], sp[i + 1], sp[i + 2], sp[i + 3]);
++		return;
++	}
++	state = strrchr(stat, ')');
++	um_host_says(ht, "wchan", wchan, sizeof(wchan));
++	um_host_says(ht, "syscall", call, sizeof(call));
++	um_hprintf("um:   on the host: state %c, waits in %s, system call %s\n", state && state[1] ? state[2] : '?', wchan[0] ? wchan : "-",
++		   call[0] ? call : "-");
++	/* the thread itself says where it is; one that sleeps in the host for good does not */
++	WRITE_ONCE(ht->show, 1);
++	h_tgkill(ht->pid, ht->tid, SIGUSR2);
++	for (i = 0; i < 25 && READ_ONCE(ht->show); i++)
++		hsys3(__NR_nanosleep, &ts, 0, 0);
++	if (xchg(&ht->show, 0))
++		um_hprintf("um:   it does not answer\n");
++}
++
++/* In um_park_loop() with nothing to do, or in idle: both set their mark just before the futex */
++static bool um_on_futex(struct um_hthread *ht)
++{
++	struct um_vcpu *v = READ_ONCE(ht->vcpu);
++
++	return (READ_ONCE(ht->parked) && !READ_ONCE(ht->go)) || (READ_ONCE(ht->running) && v && READ_ONCE(v->idle) == UM_SLEEPING);
++}
++
++/*
++ * Is it the guest itself that stands still? Yes: the thread is gone, it spins, or it sleeps on a futex, which only this kernel wakes. No, or
++ * not known: it is stopped or traced, the host gives it no CPU, or it waits in another call of the host. *ran: its CPU time so far.
++ */
++static bool um_guest_holds(struct um_hthread *ht, unsigned long *ran, char *state)
++{
++	char buf[240], *p;
++	unsigned long before = *ran;
++	int i;
++
++	*state = '-';
++	if (hsys3(__NR_tkill, ht->tid, 0, 0) == -ESRCH)
++		return true;
++	um_host_says(ht, "stat", buf, sizeof(buf));
++	p = strrchr(buf, ')');
++	if (!p || !p[1])
++		return false;
++	p += 2;
++	*state = *p;
++	for (i = 0; i < 11 && p; i++) {		/* to utime and stime */
++		p = strchr(p, ' ');
++		p = p ? p + 1 : NULL;
++	}
++	if (!p)
++		return false;
++	*ran = simple_strtoul(p, &p, 10);
++	*ran += simple_strtoul(skip_spaces(p), NULL, 10);
++	switch (*state) {
++	case 'R':
++		return *ran - before >= UM_STUCK_RAN;
++	case 'S':
++		um_host_says(ht, "syscall", buf, sizeof(buf));
++		if (buf[0])
++			return simple_strtoul(buf, &p, 10) == __NR_futex && p != buf;
++		/* the host does not say it (gVisor has no such file): then only the two that are sure to sleep on a futex */
++		return um_on_futex(ht);
++	case 'Z': case 'X':
++		return true;
++	}
++	return false;
++}
++
++/*
++ * The same for a guest CPU, and who has it. In the middle of a hand-over um_vcpu.ht is the thread that gets the CPU already, and sleeps on its futex.
++ * Only the thread that leaves can wake it. When the host has stopped that one, the host holds up the CPU, and not the guest.
++ */
++static bool um_guest_holds_cpu(struct um_vcpu *v, unsigned long ran[2], struct um_hthread **who, char *state)
++{
++	struct um_hthread *from;
++
++	*who = READ_ONCE(v->ht);
++	if (!um_guest_holds(*who, &ran[0], state))
++		return false;
++	from = READ_ONCE(v->leaving);
++	if (READ_ONCE((*who)->running) || !from || from == *who)
++		return true;
++	*who = from;
++	return um_guest_holds(from, &ran[1], state);
++}
++
++static struct um_stuck {
++	u32 served;
++	int rounds, own;	/* since it took a request; those in which the guest itself stood still */
++	unsigned long handoffs, ran[2];
++} um_stuck[CONFIG_NR_CPUS];
++
++/* Does the host hold up another CPU? That one can have the lock for which this one spins (seen with a debugger on one process). */
++static bool um_host_holds_other(int cpu)
++{
++	int other;
++
++	for (other = 0; other < uml_ncpus; other++) {
++		unsigned long ran[2] = { um_stuck[other].ran[0], um_stuck[other].ran[1] };
++		struct um_hthread *who;
++		char state;
++
++		if (other != cpu && um_stuck[other].rounds >= (int)(NSEC_PER_SEC / UM_ROUND_NS) &&
++		    !um_guest_holds_cpu(&um_vcpus[other], ran, &who, &state))
++			return true;
++	}
++	return false;
++}
++
++static void um_check_stuck(void)
++{
++	struct um_stuck *seen = um_stuck;
++	const int second = NSEC_PER_SEC / UM_ROUND_NS;
++	int cpu, other, end = READ_ONCE(um_stuck_end);
++	struct um_hthread *who;
++	char state;
++
++	for (cpu = 0; cpu < uml_ncpus; cpu++) {
++		struct um_vcpu *v = &um_vcpus[cpu];
++		u32 served = READ_ONCE(v->served);
++		unsigned long handoffs = READ_ONCE(v->nr_handoff);
++
++		if (!READ_ONCE(v->pending) || served != seen[cpu].served || handoffs != seen[cpu].handoffs) {
++			seen[cpu].served = served;
++			seen[cpu].handoffs = handoffs;
++			seen[cpu].rounds = seen[cpu].own = 0;
++			continue;
++		}
++		seen[cpu].rounds++;
++		if (seen[cpu].rounds == second)
++			um_guest_holds_cpu(v, seen[cpu].ran, &who, &state);
++		if (seen[cpu].rounds % UM_STUCK_LOOK)
++			continue;
++		if (!um_guest_holds_cpu(v, seen[cpu].ran, &who, &state)) {
++			if (seen[cpu].rounds == UM_STUCK_LOOK)
++				um_hprintf("um: the host holds up guest CPU %d for %d s: thread %d, state %c\n", cpu, UM_STUCK_LOOK / second, who->tid, state);
++			seen[cpu].own = 0;
++			continue;
++		}
++		if (um_host_holds_other(cpu)) {
++			seen[cpu].own = 0;
++			continue;
++		}
++		seen[cpu].own += UM_STUCK_LOOK;
++		if (seen[cpu].own != UM_STUCK_LOOK && !(end > 0 && seen[cpu].own >= end * second))
++			continue;
++		um_hprintf("um: guest CPU %d has stood still for %d s\n", cpu, seen[cpu].own / second);
++		um_show_cpu(v);
++		for (other = 0; other < uml_ncpus; other++)
++			if (other != cpu && !READ_ONCE(um_vcpus[other].idle) && READ_ONCE(um_vcpus[other].ht))
++				um_show_cpu(&um_vcpus[other]);
++		if (end > 0 && seen[cpu].own >= end * second) {
++			um_hprintf("um: guest CPU %d stands still: the guest ends\n", cpu);
++			um_end_guest(UM_EXIT_STUCK);
++		}
++	}
++}
++
++/* For a test of that: um.stand_still=1 is a CPU that spins with interrupts off, and never comes back */
++static int um_stand_still(const char *val, const struct kernel_param *kp)
++{
++	local_irq_disable();
++	for (;;)
++		cpu_relax();
++}
++static const struct kernel_param_ops um_stand_still_ops = { .set = um_stand_still };
++module_param_cb(stand_still, &um_stand_still_ops, NULL, 0200);
++module_param_named(stop_handoff, um_stop_handoff, int, 0200);
++
+ void um_reaper_thread(void)
+ {
+ 	int si[32], ret = um_wait_end(0, si, true);
+@@ -1843,6 +2074,7 @@ void um_reaper_thread(void)
+ 				um_check_wake(v, ht);
+ 		}
+ 		um_reap_dead();
++		um_check_stuck();
+ 		if (!busy && !READ_ONCE(um_hp_limbo) && !um_end_wanted())
+ 			ts.tv_nsec *= UM_ROUND_IDLE;
+ 		h_futex_wait(&um_reap_seq, seq, &ts);
+diff --git a/arch/um/inproc/hostcall.h b/arch/um/inproc/hostcall.h
+index f70dd782d2d609437a565bdad3b54618b8f243a2..497f500746d107021f92c78215069dc41081105d 100644
+--- a/arch/um/inproc/hostcall.h
++++ b/arch/um/inproc/hostcall.h
+@@ -49,6 +49,8 @@ static __always_inline long h_madvise(unsigned long addr, unsigned long len, int
+ 	return hsys3(__NR_madvise, addr, len, advice);
+ }
+ 
++enum { UM_AWAKE, UM_POLLING, UM_SLEEPING };	/* um_vcpu.idle */
++
+ static __always_inline long h_futex_wait(u32 *p, u32 val, void *timeout)
+ {
+ 	return hsys(__NR_futex, p, FUTEX_WAIT, val, timeout, 0, 0);
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 3dbf5abb38f41883aaa778468ef03b47e07da231..9030c7b30d3a93b00afc2860b2feb49e5b0af1a3 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -347,6 +347,7 @@ void um_do_pending(struct uml_pt_regs *regs)
+ 	u32 p;
+ 
+ 	while ((p = xchg(&v->pending, 0))) {
++		WRITE_ONCE(v->served, v->served + 1);
+ #ifdef CONFIG_BLK_DEV_UBD
+ 		if (p & UM_PEND_BLK)
+ 			ubd_done_irq(regs);
+@@ -520,6 +521,27 @@ static void um_kernel_fault(struct um_kframe *f)
+ 
+ /* ---- the handler ---- */
+ 
++/* For um_check_stuck(), on the thread that stands still: the calls that it is in. The kernel has frame pointers. */
++static void um_say_where(unsigned long ip, unsigned long bp, unsigned long sp)
++{
++	char line[230];
++	int i, n = scnprintf(line, sizeof(line), "%pS", (void *)ip);
++
++	for (i = 0; i < 24 && um_kernel_addr(bp) && !(bp & 7) && bp >= sp && bp < sp + THREAD_SIZE; i++) {
++		unsigned long *f = (unsigned long *)bp;
++
++		if (n > sizeof(line) - 60) {
++			um_hprintf("um:   %s\n", line);
++			n = 0;
++		}
++		n += scnprintf(line + n, sizeof(line) - n, " < %pS", (void *)f[1]);
++		if (f[0] <= bp)
++			break;
++		bp = f[0];
++	}
++	um_hprintf("um:   %s\n", line);
++}
++
+ static __always_inline void um_copy_regs(unsigned long *gp, struct sigcontext *sc)
+ {
+ 	gp[HOST_R15] = sc->r15;
+@@ -587,6 +609,8 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 	if (sig == SIGUSR2) {
+ 		if (unlikely(um_end_now()))		/* never returns in the first process */
+ 			um_end_guest(UM_EXIT_LOST);
++		if (unlikely(READ_ONCE(ht->show)) && xchg(&ht->show, 0))
++			um_say_where(sc->ip, sc->bp, sc->sp);
+ 		um_spawn_thread();
+ 		return;
+ 	}

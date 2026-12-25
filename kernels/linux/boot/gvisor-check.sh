@@ -41,6 +41,11 @@ boot() {
 	echo "gvisor check $target: $n: pass"
 }
 
+# The order that UML asks for (patch 0126): no event without a signal after it.
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/files/sigorder" "$here/sigorder.c"
+o="$("$here/gvisor.sh" "$dir" "$dir/files" 300 /sigorder epoll 500000 2>&1)" || { echo "gvisor check $target: fail: ${o##*$'\n'}" >&2; exit 1; }
+echo "gvisor check $target: ${o##*$'\n'}"
+
 # 2000 ms: in ptrace mode a third of the user time counts as system time there (T-184),
 # and the 30 ticks of 300 ms went below the half that the check wants, by chance.
 common=("cpu 2000" vdso trapnr cpuinfo sigbus nxjump "preempt 3" "threads 10 8" "bench 300")

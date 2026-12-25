@@ -21,7 +21,7 @@
 //   forklimit N          forks until the host refuses, N rounds, then a fork
 //                        must work again
 //   trapnr               the SIGSYS handler of SECCOMP_RET_TRAP finds the
-//                        number and the address of the call
+//                        number and the address of the call, at a busy place too
 //   reap S LINE          LINE in a child, whose host processes the host ends:
 //                        within S seconds init must get its exit status
 //   cpuinfo              /proc/cpuinfo has the clock and the flags of the CPU
@@ -378,7 +378,7 @@ __attribute__((noinline)) static long trapped_call(void)
 	return ret;
 }
 
-static int trapnr(void)
+static int trap_once(long warm)	// so many calls first: uml-inproc rewrites a busy place
 {
 	struct sock_filter f[] = {
 		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
@@ -388,16 +388,16 @@ static int trapnr(void)
 	};
 	struct sock_fprog prog = { sizeof(f) / sizeof(f[0]), f };
 	int st = 0;
-	pid_t p;
 
 	fflush(stdout);
-	p = fork();
+	pid_t p = fork();
 	if (p == 0) {
 		struct sigaction sa = { .sa_sigaction = on_sys, .sa_flags = SA_SIGINFO };
-		long ret;
-		int ok;
+		long ret, ok;
 
 		sigaction(SIGSYS, &sa, NULL);
+		while (warm-- > 0)
+			trapped_call();
 		if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog))
 			_exit(2);
 		ret = trapped_call();
@@ -408,6 +408,11 @@ static int trapnr(void)
 		_exit(!ok);
 	}
 	return p < 0 || waitpid(p, &st, 0) != p || st != 0;
+}
+
+static int trapnr(void)
+{
+	return trap_once(0) + trap_once(100000);
 }
 #else
 static int trapnr(void)

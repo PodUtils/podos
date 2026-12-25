@@ -100,7 +100,7 @@ These words change a default:
 | `ubd.dirty=FILE` | all | `vm-state` saves a machine that runs (`STATE.md`) | a save only after a power-off |
 | `noreboot` | `uml-smp`, `uml` | the kernel ends at a reboot, for a launcher that wants other words then | it starts again in place, and passt keeps the network. `uml-inproc` always ends |
 | `page_reporting.page_reporting_order=4` | `uml-smp`, `uml` | free memory goes back to the host in pieces of 64 KiB. After hours of work few pieces of 2 MiB are left | pieces of 2 MiB. `uml-inproc` has its own guard |
-| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | `uml-inproc` | none of 13 unused interfaces (T-146) | `bond0`, `ifb0`, `tunl0` and ten more. For `uml-smp` and `uml` these values are the default: `ip tunnel add` needs `fb_tunnels=initns` there, and `ip link add NAME type ipip` does not |
+| `fb_tunnels=initns` | all | `ip tunnel add` needs it. `ip link add NAME type ipip` does not | no `bond0`, `ifb0`, `tunl0` and ten more that nobody asked for: the default of these kernels (T-146) |
 | `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
 | `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
@@ -146,9 +146,9 @@ left. Start no machine while the result is below 1 GB.
 | a host process of the machine was lost, or its state was wrong | 12 | - | the same. The last `um:` line on the console says why |
 | the host killed it | 137, also when its first process did not end in 8 s | 137 | the same |
 | no disk at `ubd0=` | 11 | 11 | a panic: the console says `Unable to mount root fs` |
-| a guest CPU stood still, and the watcher ended the machine | 13 | - | keep the `um:` lines of the console, and start again |
+| a guest CPU stood still for a minute, and the watcher ended the machine (`um.stuck_end=SECONDS`, 0: never) | 13 | - | keep the `um:` lines of the console, and start again |
 | the host refuses what this kernel needs | 14 | 14 | take the next kernel: a new start ends the same way. The line `um: host:` says what is refused and what to do |
-| the host has too little: processes, or room for the memory | 15 | 15 | the same line: raise the limit or give less with `mem=` |
+| the host has too little: processes (for `uml-inproc` also while it runs), or room for the memory | 15 | 15 | the same line: raise the limit or give less with `mem=` |
 | the kernel refuses a word, or a power-off for a signal took more than 30 s | 1 | 1 | read the last lines of the console |
 
 `rw/state` of the seed says the rest (`SEED.md`): `state=starting`, `running` or

@@ -21,6 +21,10 @@ Changes since `podos-20261216-ad0aa94`.
   when the guest has no program `/sbin/poweroff` that works. Closed (T-113). With an
   older kernel, run `sync` in the guest first.
 * **`uml`, `uml-smp`: a disk request could wait up to 18 s.** Closed (T-111).
+* **`uml`, `uml-smp` on gVisor: a device could stand still for good**, because gVisor
+  signals before the event is there. Closed (T-202, `linux-7.4/0126`).
+* **`uml`, `uml-smp`: `ethtool -S` on the network device under traffic could stop the guest
+  for good.** Closed.
 * **`qemu-pcid` 11.1.3 could run old code after `INVLPG` of a large page**, and the
   user-mode emulators could crash when a thread ended while another one unmapped code.
   Closed in 11.2.0.
@@ -58,6 +62,10 @@ Changes since `podos-20261216-ad0aa94`.
   collected: at most 15 s where it took 55 s, on a disk of 40 MB/s (T-202, `ubd.hold=`).
 * `uml`, `uml-smp`: page cache goes back to the host when it gets short of memory
   (`um_host_free=`). A disk of the guest grows while the guest runs.
+* The UML kernels have a tick of 4 ms, not 10: beside busy CPUs a login takes a third of
+  the time.
+* The heap and `.bss` of a program can no longer be run as code in the UML kernels, as on
+  each x86 kernel (T-171).
 * The guest kernels have the options that Docker, k3s, Incus, LVM and eBPF tools ask
   for (T-190).
 * `agent-box-dev`: Node.js 26.14.0 has the API `Temporal`.
@@ -77,6 +85,14 @@ Changes since `vm-20261218-b1258e1`. The kernel is Linux 7.4 now.
   fault rare in an older kernel, and does not close it.
 * **Root in the machine could mount each directory of the host** that the user of the
   kernel can reach. Closed: see "podos releases".
+* **The machine could stand still for a minute, or for good, while the host held back
+  writes to its disk** (T-207). A host with a low `vm.dirty_ratio`, such as Google Colab,
+  did that under a small database. Closed: no CPU of the guest waits for that disk.
+* **The machine could stand still or end (exit 139) when many processes start and end**
+  (T-099, T-120, T-122), and a program could end it with one instruction, a debugger with
+  one step (T-129, T-193). Closed, but for one rare instruction (`kernels/README.md`).
+* **Static programs with musl could die with exit 132 or 139** (T-127,
+  PodUtils/podnet#1029). Closed: take `uml_patch=0` out again.
 * **passt: a connection, such as a login, could stand still for a minute or more**
   beside busy CPUs. Take the new `passt-linux-*` also for an older machine: its command
   line is the same.
@@ -92,6 +108,7 @@ Changes since `vm-20261218-b1258e1`. The kernel is Linux 7.4 now.
 | `rw/alive`, `rw/end`, and their deletion before a start | `rw/state` with `time=` and `state=`. It is of this life when it is newer than the start of the kernel |
 | a wait with no limit for the first sign of life | end the machine after 10 minutes with no `rw/state` of this life, and read the console |
 | exit 137 after a panic or a lost process | 10 a reboot, 11 a panic, 12 a lost host process, 13 a guest CPU stood still, 14 and 15 the host (`vm/README.md`) |
+| `shmem_enabled=deny` as a cure | leave it out |
 | `e2fsck` and `resize2fs` after `truncate` | only `truncate`: `/` grows at boot and while the machine runs |
 | names, keys, a proxy and a CA, set by SSH | `once/hostname`, `once/authorized_keys`, `proxy` and `ca/*.crt` of the seed |
 | the host key, read from the disk with `debugfs` | `rw/ssh-host-keys` |
@@ -106,3 +123,8 @@ Changes since `vm-20261218-b1258e1`. The kernel is Linux 7.4 now.
   is saved, try again.
 * A login beside 20 busy services takes about 1 s (it took 2.4 s, and more with the
   notice of Ubuntu).
+* A watcher ends the machine with exit 13 when a guest CPU stands still for a minute, and
+  says why on the console (T-208).
+* A disk with a COW file opens in `uml-inproc` too.
+* Known: `write()` of 4 KiB on a shared directory has about half the speed of before in
+  `uml-inproc`, and less on a busy host (T-230). Large writes are faster.
