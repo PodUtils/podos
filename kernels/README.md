@@ -1549,7 +1549,7 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   when the programs of the guest have grown since the host last had its reserve:
   by a quarter of the reserve, or by half of what the host has left when that is
   less. It ends the program that has grown. When that one had grown by little of
-  what is missing (a fork bomb), up to 256 others that have grown go with it.
+  what is missing (a fork bomb), up to 1024 others of its session go with it.
   When a child writes to memory that a fork left shared, it ends one of those that
   forked. While 4 MiB in a second still go back, the programs wait and nobody is
   ended, unless the host has less than 32 MiB left.
@@ -1557,7 +1557,8 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   they have grown on a short host, the file that has grown gets no more room: a
   write gives `ENOSPC`, a touch of shared memory `SIGBUS`. Growth is counted for
   each file from the time when the host was last above its reserve. A file must
-  have a quarter of all growth, and 16 MiB. When a quarter of the reserve is left,
+  have a quarter of all growth, and 16 MiB. This begins when less than half of
+  the reserve is left and page cache cannot help. When a quarter is left,
   16 MiB are enough, and a file that is new since then gets 1 MiB, or nothing when
   an eighth is left. A program that touches some new pages of older shared memory
   gets them. The kernel log has one line for each file: `um-memory: the host is
