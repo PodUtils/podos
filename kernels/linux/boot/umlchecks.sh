@@ -46,9 +46,10 @@ uml_checks() {
 	# host (patch 0043; sigbus.c).
 	# nxjump, pgtables: two faults of Linux 7.4 (patches 0053 and 0052;
 	# nxjump.c).
+	# forkframe: a signal beside a fork of another thread (patch 0151).
 	# trapnr, cpuinfo: what a program sees of a seccomp trap and of the CPU
 	# (patches 0063 and 0064; umlthreads.c).
-	printf '%s\n' "vdso" "hostvdso 1" "forksig 1" "sigbus" "nxjump" "nxjump limit" "pgtables 1000" trapnr cpuinfo netdevs "idle 1500" "bench 300" "benchthreads 200 4" >>"$dir/root/checks"
+	printf '%s\n' "vdso" "hostvdso 1" "forksig 1" forkframe "sigbus" "nxjump" "nxjump limit" "pgtables 1000" trapnr cpuinfo netdevs "idle 1500" "bench 300" "benchthreads 200 4" >>"$dir/root/checks"
 	# freerep (T-069): the guest touches and frees 256 MiB; the memory
 	# file of the UML process on the host must shrink by 3/4 of it in 30 s
 	# (patch 0040; freerep.sh). With uml_free_report=0 it must not.

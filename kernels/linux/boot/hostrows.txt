@@ -16,6 +16,7 @@
 # seccomp=on and with seccomp=off, and uml:
 #   ok           the guest runs its checks and powers off with exit code 0
 #   ok:TEXT      the same, and TEXT is in the console
+#   ok!TEXT      the same, and TEXT is not in the console
 #   ran          the guest comes up and powers off with exit code 0, but some of
 #                its checks may not get the processes that they need
 #   end:CODE     the guest runs its checks and ends the kernel with CODE
@@ -30,6 +31,8 @@ read-only      | --read-only | none | - | ok | ok | ok | ok
 no-shm         | --read-only --ipc none | none | - | ok | ok | ok | ok
 noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | none | - | ok | ok | ok | ok
 tmpdir         | -e TMPDIR=/dev/shm | none | - | ok | ok | ok | ok
+tmpfs-exact    | --tmpfs /mem:exec,size=512m,mode=1777 -e TMPDIR=/mem | none | - | ok!is a memfd | ok!is a memfd | ok!is a memfd | ok!is a memfd
+tmpfs-no-file  | --tmpfs /mem:exec,size=600m,nr_inodes=1,mode=1777 -e TMPDIR=/mem | none | - | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd | ok:memory file is a memfd
 noreap         | - | noreap | hi.procs=300 | ok | ok | ok | ok
 colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | ok | ok | ok | ok
 # The exit codes of a guest that does not power off

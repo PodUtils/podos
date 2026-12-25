@@ -1,0 +1,108 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: a copy to a program faults again when the page is gone once more
+
+UML copies to and from the memory of a program through its own mapping of the page.
+When the page tables do not allow the access, it handles a page fault and looks at
+them one time more. Between the two another thread can fork(): that makes the page
+read-only again, for the copy on write. The second look then found no writable page,
+and the copy failed, for memory with nothing wrong.
+
+A system call then gave EFAULT. When the copy was the frame of a signal, the program
+got SIGSEGV with no message, and when that program was init the guest panicked:
+"Attempted to kill init! exitcode=0x0000000b". Reclaim and khugepaged can take the page
+away in the same moment.
+
+A native kernel runs the instruction again, and faults again. Do the same here, until
+the access works, the fault is a real one, or the task is killed.
+
+The fault is ours, from patch 0030: that made the second look ask for a writable page.
+Linux 7.4 asks only whether there is a page, gives no error, and can write into a page
+that a child shares. With one CPU it can happen too: a fault can sleep while compaction
+moves the page, and the page is read-only after that. uml-inproc does not have it: it
+writes to the memory of the program itself. The futex functions run with page faults
+switched off, and their callers try again.
+
+Origin: podos, T-231. Seen without it in 1 of 496 boots with 8 threads that
+fork and get signals. um.test_fault_us=1000 waits after each fault, and then a program that
+does this lives for some ten forks.
+
+Reproducer: the check "forkframe" (kernels/linux/boot/forkframe.c), which sets that.
+---
+ arch/um/kernel/skas/uaccess.c | 39 +++++++++++++++++++++++++++------------
+ 1 file changed, 27 insertions(+), 12 deletions(-)
+
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -3,12 +3,14 @@
+  * Copyright (C) 2002 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/err.h>
+ #include <asm/cpufeature.h>
+ #include <linux/highmem.h>
+ #include <linux/mm.h>
+ #include <linux/module.h>
+ #include <linux/sched.h>
++#include <linux/sched/signal.h>
+ #include <asm/current.h>
+ #include <asm/page.h>
+ #include <kern_util.h>
+@@ -89,31 +91,44 @@
+ 	return pte_page(pte);
+ }
+ 
++/* For the check "forkframe": um.test_fault_us=N waits so long between a fault and the next look, in which another thread can fork */
++static unsigned int test_fault_us;
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++module_param(test_fault_us, uint, 0600);
++
+ /*
+  * The page that virt maps to, after a fault if needed. On success the
+  * caller uses the page until maybe_map_end(): a TLB flush of the MM on
+  * another CPU waits until then (um_uaccess_begin()), so the page is not
+  * freed or copied away while the caller uses it.
++ *
++ * After the fault another thread can take the page away again before this one
++ * looks: a fork() makes it read-only for the copy on write, reclaim and
++ * khugepaged unmap it. Then fault again, as the instruction of a native kernel does.
+  */
+ static struct page *maybe_map(unsigned long virt, int is_write)
+ {
+ 	struct page *page;
+-	int err, dummy_code;
++	int dummy_code;
++	bool first;
+ 
+-	um_uaccess_begin(current->mm);
+-	page = user_page(virt, is_write);
+-	if (page == NULL) {
+-		um_uaccess_end();
+-		err = handle_page_fault(virt, 0, is_write, 1, &dummy_code);
+-		if (err)
+-			return NULL;
++	for (first = true;; first = false) {
+ 		um_uaccess_begin(current->mm);
+ 		page = user_page(virt, is_write);
+-		if (page == NULL)
+-			um_uaccess_end();
++		if (page)
++			return page;
++		um_uaccess_end();
++		if (!first) {
++			if (fatal_signal_pending(current))
++				return NULL;
++			cond_resched();
++		}
++		if (handle_page_fault(virt, 0, is_write, 1, &dummy_code))
++			return NULL;
++		if (unlikely(test_fault_us))
++			udelay(min(test_fault_us, 1000U));
+ 	}
+-
+-	return page;
+ }
+ 
+ static void maybe_map_end(void)

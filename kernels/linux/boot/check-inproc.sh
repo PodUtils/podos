@@ -243,7 +243,7 @@ log="$dir/stophandoff.log" rc=0
 k=$! stopped=""
 for _ in $(seq 300); do
 	for p in $(pgrep -f "^$dir/linux "); do
-		! sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | grep -q '^T' || stopped="$p"
+		[[ "$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null)" != T* ]] || stopped="$p"
 	done
 	[ -z "$stopped" ] || break
 	sleep 0.1
@@ -255,7 +255,7 @@ fi
 wait "$k" || rc=$?
 said="$(grep -a -m1 'podos-boot: stophandoff: ' "$log" | sed 's/.*stophandoff: //' || true)"
 if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
-	grep -a '^um:' "$log" | head -n 12 | cut -c1-200 >&2
+	grep -a '^um:' "$log" | sed -n 1,12p | cut -c1-200 >&2
 	fail "stophandoff: exit $rc, stopped process ${stopped:-none}: ${said:-no answer}"
 fi
 grep -aq '^um: the host holds up guest CPU 1' "$log" || fail "stophandoff: the kernel does not say that the host holds up CPU 1"
@@ -275,7 +275,7 @@ if command -v prlimit >/dev/null; then
 	for p in $(pgrep -f "^$dir/linux "); do ! "${as[@]}" prlimit --pid "$p" --nproc=1:1 || n=$((n + 1)); done
 	wait "$k" || rc=$?
 	[ "$n" -gt 1 ] || fail "few processes: the limit was set for $n processes only"
-	if [ "$rc" != 15 ] || ! tail -n 1 "$log" | grep -aq '^um: host: processes: '; then
+	if [ "$rc" != 15 ] || [[ "$(tail -n 1 "$log" | tr -d '\0')" != 'um: host: processes: '* ]]; then
 		grep -a '^um:\|podos-boot' "$log" | tail -n 12 | cut -c1-200 >&2
 		fail "few processes: exit $rc, not 15 with a line that names the limit"
 	fi

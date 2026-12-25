@@ -7595,6 +7595,12 @@ kernels/linux/build.sh uml-inproc all   # runs check-inproc.sh
 vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 ```
 
+2026-12-25, Linux 7.4. Run 51732633590 of `kernels.yml` (commit `b53bf533`) is green for
+`uml-inproc`: the whole boot check on an Intel Xeon (459 s, 50 of 50 power-offs), and 25 of
+25 rows of the hosts that refuse things. The kernel has the SHA-256 `6c8626ab…`, the same
+as from a leased machine. There the boot check passed on an AMD EPYC of Zen 4, and on one
+of Zen 2. This kernel has `HZ=250` and `inproc/0126` to `0149`.
+
 # T-096: The TLB sync of UML can undo a change of a page table entry
 
 **Source:** The review of T-095 (2026-12-16)
@@ -9253,6 +9259,24 @@ mode changes that affected setuid behavior. The kernel now refuses to start with
 `uml-inproc` on 7.4 passes `hostfs.sh` (run 51637018433).
 Open: a run on gVisor (the runsc job of `wip/gpu`).
 
+2026-12-25. The cost of `0085` (the attributes `user.*`): 2,000 files on a share, two
+`uml-inproc` kernels that differ in this patch only, in turns, on a leased machine with
+no other work (EPYC 9V74, `ncpus=2`). The time of one call, the median of 10 boots:
+
+| Call | without `0085` | with it |
+| --- | --- | --- |
+| `stat` | 6.7 us | 6.7 us |
+| `open`, `close` | 10.5 us | 11.6 us |
+| `open`, `read`, `close` | 13.9 us | 14.7 us |
+| `open`, `write`, `close` | 15.0 us | 15.1 us |
+| `listxattr` | 5.5 us | 9.1 us |
+| `getxattr` of `security.selinux` | 5.9 us | 6.4 us |
+
+The boots of the two kernels overlap in each line, least in `listxattr`, which asks
+the host now.
+By reading, `0085` adds nothing to `stat` and `open`. `ls -l` of 2,000 files asks for the
+attributes: about 7 ms more.
+
 # T-145: The disk of a UML kernel does not see that its file grew
 
 **Source:** A launcher whose machine filled its disk, 2026-12-24
@@ -10644,6 +10668,96 @@ Not measured: how long a guest stands still for this reason.
 kernels/linux/build.sh uml-smp boot
 ```
 
+# T-197: The network driver of UML keeps a batch of packets behind a stopped queue
+
+**Source:** the work on the ticks (patch `0125`), 2026-12-25
+**Category:** performance
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`vector_net_start_xmit()` keeps a packet back when the stack says that more follow, and
+a timer sends it when none comes. Two things are wrong there:
+
+- The byte queue limit can stop the queue after such a packet. No other one comes then,
+  and the batch waits for the timer: up to one tick.
+- `mod_timer(&vp->tl, vp->coalesce)` sets the absolute time 2, which is always over. The
+  timer runs at the next tick, whatever `ethtool -C` with `tx-usecs` says.
+
+## Premise
+
+Read in the code of Linux 7.4. Patch `0124` on the branch `wip/hz` sends the batch when
+the queue is stopped, and sets the timer to `jiffies` + one tick. Measured with TCP and
+UDP to the host through passt, on a busy machine, `uml-smp` with HZ=100:
+
+- One CPU, 14 rounds: -2.4 to +3.8 %, no difference that is separate from the noise.
+- Two CPUs, 4 rounds: 64 bytes there and back took 59 % longer (+18 to +409 %), and the
+  kicks of the timer went down by 48 %. So a loss is possible, and it is not in a release.
+
+## Approach
+
+1. Measure on a quiet host, with two and more CPUs, 20 rounds.
+2. Find why the exchange of small packets got slower, or that it did not.
+3. Take the patch only when nothing is lost.
+
+## Prove
+
+```sh
+# TCP both ways, 64 bytes there and back, 16 streams of 200 bytes, UDP: two kernels in turns
+kernels/linux/build.sh uml-smp boot    # "vecnet" passes
+```
+
+# T-198: On gVisor a UML guest can wait for ever for an interrupt whose signal came too early
+
+**Source:** The job `gvisor (pinned)` of `kernels.yml`, run 51708943916, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+An Ubuntu disk did not get to its login on gVisor in 2 of 22 boots. The network, the
+login manager and all other services stood in their start.
+
+## Premise
+
+A kernel that prints the state of a late request showed it (run 51728076408): the host
+threads of `ubd` were idle, the list of finished requests was not empty, the byte that
+rings for it was unread in its socket, and each request was under way.
+
+UML gets an interrupt by SIGIO, and the handler asks an epoll FD which file it is.
+Linux puts the event into the epoll FD first and then sends the signal. gVisor
+(`release-20261221.0`, `pkg/waiter/waiter.go`) tells the listeners of a file in the
+order in which they came, and UML asked for the signal first. The handler ran on another
+CPU before the event was in the epoll FD, found nothing, and no second signal came.
+`boot/sigorder.c` shows it with no UML, 3 runs of 2 million events in each order
+(run 51734380660): 9, 10 and 19 had no signal after them when the signal was asked for
+first, and none when the epoll FD was. On Linux 0 of 400000 in both orders.
+
+A host must put an event into the epoll FD before it sends the signal, or tell its
+listeners in the order in which they came.
+
+## Done
+
+2026-12-25.
+
+1. Patch `0126`: after each change in the epoll FD, UML asks for the signal again, so
+   it is the last in the row. For `uml`, `uml-smp` and `uml-smp-bbr3`: `uml-inproc` does
+   not run on gVisor. It covers the disk, the network, the console and hostfs.
+2. Patch `0122`: `ubd` looks at its list when a request is under way for 2 s. A kernel
+   that loses each 2000th ring on purpose hangs without this, and with it goes on: the
+   longest request took 3.2 s. `ubd.late` counts these looks.
+3. `gvisor-check.sh` counts events with no signal after them, in the order that UML asks
+   for.
+4. The Ubuntu disk on gVisor with both patches (run 51734380660): 75 of 75 boots reached
+   the login, and `ubd.late` was 0 in each: `0126` alone was enough there. Without them 2
+   of 22 boots in this loop stood still, and before that one boot of the CI.
+
 # T-184: On gVisor the ptrace mode counts a third of the user time as system time
 
 **Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
@@ -11029,6 +11143,8 @@ Beside 20 busy services a login waits for the CPU, not for the disk. The limits 
 `latency.sh` say how they were chosen. `uml-inproc` has disk threads of its own
 (`inproc/0101`).
 
+A kernel with the first form of `0122` stood still on gVisor in some boots: T-198.
+
 # T-203: A UML kernel does not tell its guest what is built into it
 
 **Source:** The first machine that got `uml-inproc` 7.4 in place of 7.3.7, 2026-12-24
@@ -11169,14 +11285,12 @@ of guest CPUs, 288,000 times in all.
    - Reads have tags of their own already (`inproc/0141`).
    - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
      comes only when the list was empty.
+6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs:
+   T-230.
 7. A ring of the host that gets lost heals. `0140` and `inproc/0132` rang for finished work
    only when the list was empty. Shown with kernels that lose rings on purpose: with each
    7th one of `0140` lost, `hostjob.sh` hung, and with each 500th one of `inproc/0132` lost a
    loop of `fdatasync()` never ended (2 of 2). Now both go on.
-6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
-   `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
-   looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
-   33 to 16 on `uml-inproc`, on a host with other load.
 
 ## Prove
 
@@ -11913,6 +12027,102 @@ kernels/linux/build.sh uml-smp all
   `UML exception table: self test passed`. With the call of `arch_fixup()` in
   `segv()` turned off, the same kernel stops with
   `Kernel panic - not syncing: Segfault with no mm`.
+
+---
+
+# T-230: UML: a write-back for hostfs, so that small writes on a share are fast again
+
+**Source:** T-207, 2026-12-25
+**Category:** performance
+**Milestone:** M1
+**Priority:** P2
+**Effort:** L
+**Status:** open
+
+## Problem
+
+`write()` of 4 KiB on hostfs of `uml-inproc` gives 492 MB/s on ext4, and gave 917 before
+`0140`. `cp`, compilers and programs that write a log into a shared folder feel that. Each
+`write()` goes to a host thread, and the program waits until the host has the bytes.
+
+## Premise
+
+1. A guest CPU must not write itself: the host can hold it up for a minute (T-207).
+2. The copy into the page cache of the host takes 3 to 5 us. To hand the write over and to
+   hear of its end takes longer than that.
+3. Larger pieces cost less: 1 MiB in one call gives 1579 MB/s, and gave 930 before.
+4. Both sides look up to 50 us before they sleep. That gave 492 MB/s in place of 40, but
+   single rounds go from 178 to 880, and with a quota of 1.5 CPUs or a busy host it is less. A look of the
+   thread alone made `uml-inproc` slower (40 to 25 MB/s).
+
+## Approach
+
+1. `write()` copies into the pages of the guest, marks them as dirty and returns.
+   `hostfs_writepages()` already gives up to 1 MiB to the host in one call.
+2. Write only the bytes that the guest has written, and not whole pages: the host can use
+   the same file. So keep the range of each dirty page, or read the page before the first
+   write into it.
+3. Flush at `close()`, `fsync()`, `sync()`, a truncate and a rename, before an `mmap()`
+   and a lock of the file, and after some milliseconds without a write.
+4. Say what the host sees when: today it has the bytes when `write()` returns. Then it
+   has them at `close()`, or after that time. A program of the host that follows a log sees it
+   that much later.
+5. An error of the host (no room, a quota) comes at the next `write()`, `fsync()` or
+   `close()`, and not at the `write()` that made it.
+6. A mount option for the present way, for a share that both sides write.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hostjob: files, held
+```
+
+And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
+
+# T-231: uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it
+
+**Source:** Run 51687237931 of `kernels.yml`, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The boot of `uml-smp` with 4 CPUs died one time at the start of the check `threads`:
+"Attempted to kill init! exitcode=0x0000000b". A loop of that boot met it again in 1 of
+248 boots without `uml_threads=` and in 0 of 248 with it.
+
+## Premise
+
+`maybe_map()` in `arch/um/kernel/skas/uaccess.c` handles a page fault, and then looks at the
+page tables one time more. When another thread forks between the two, the page is
+read-only again, for the copy on write. The copy to the program then failed. A system
+call gave `EFAULT` for good memory. For the frame of a signal the program got SIGSEGV with
+no message. The second look asks for a writable page since patch `0030`, so each release
+with that has the fault: the released `uml-smp` ended a test program in 1 of 12 and 1 of 3
+rounds. A load on the host makes it more frequent.
+
+`uml-inproc` does not have it. The futex functions run with page faults switched off, and
+their callers try again.
+
+## Approach
+
+`linux-7.4/0151`: fault again until the access works, the fault is a real one, or the task
+is killed. `um.test_fault_us=` waits after each fault, for the check. `linux-7.4/0152` is the
+same for `uml`, whose file differs; there the check sleeps.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # forkframe
+```
+
+2026-12-25, a leased machine, `um.test_fault_us=1000`, 2 and 4 CPUs. A kernel that gives up
+after the second look: the program died after 7 to 18 forks in 4 of 4 runs, and reads
+failed. With `0151`: 6,000 to 14,000 forks in each of 4 runs, no error. A second worker
+had the same with a delay of its own. With one CPU the delay shows nothing.
 
 # T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
 

@@ -1,0 +1,84 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: on gVisor an interrupt gets lost when its signal comes too early
+
+UML asks for SIGIO on each file that brings interrupts, and the handler asks one
+epoll FD which file it is. That is edge-triggered: each event is there once.
+
+Linux puts an event into the epoll FD before it sends the signal. gVisor tells all who
+listen to a file one after the other, in the order in which they came, and
+activate_fd() asked for the signal first. So the signal went out, the handler on
+another CPU of the host found nothing in the epoll FD and left, and the event came
+there after that. The next SIGIO of any other file showed it. When none came, the
+guest waited for ever: a boot stood still when ubd lost a ring before the network was
+up, with the byte unread in its socket.
+
+Now UML turns O_ASYNC off and on again after each change in the epoll FD, so the
+signal is the last in the row. One SIGIO to itself covers what came in between. On
+Linux this changes nothing.
+
+Not for uml-inproc: gVisor does not have what that needs (syscall user dispatch).
+
+Origin: podos, found with patch 0122.
+
+A host must put an event into the epoll FD before it sends the signal, or tell its
+listeners in the order in which they came.
+
+Reproducer: kernels/linux/boot/sigorder.c. On gVisor (release-20261221.0) 38 of 6 million
+events had no signal after them in the old order, and none of 6 million in the new one.
+A kernel with 0122 and without this patch did not reach the login on gVisor in 2 of 22
+boots, and with it in 75 of 75 it did.
+---
+ arch/um/include/shared/os.h |  1 +
+ arch/um/kernel/irq.c        |  3 +++
+ arch/um/os-Linux/file.c     | 15 +++++++++++++++
+ 3 files changed, 19 insertions(+)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -172,6 +172,7 @@ extern int os_file_modtime(const char *file, long long *modtime);
+ extern int os_pipe(int *fd, int stream, int close_on_exec);
+ extern int os_set_fd_async(int fd);
+ extern int os_clear_fd_async(int fd);
++extern void os_fd_async_last(int fd);
+ extern int os_set_fd_block(int fd, int blocking);
+ extern int os_accept_connection(int fd);
+ extern int os_create_unix_socket(const char *file, int len, int close_on_exec);
+diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
+--- a/arch/um/kernel/irq.c
++++ b/arch/um/kernel/irq.c
+@@ -284,6 +284,9 @@ static bool update_irq_entry(struct irq_entry *entry)
+ 	if (events) {
+ 		/* will modify (instead of add) if needed */
+ 		os_add_epoll_fd(events, entry->fd, entry);
++		os_fd_async_last(entry->fd);
++		/* What came in the meantime had no signal. */
++		send_sigio_to_self();
+ 		return true;
+ 	}
+ 
+diff --git a/arch/um/os-Linux/file.c b/arch/um/os-Linux/file.c
+--- a/arch/um/os-Linux/file.c
++++ b/arch/um/os-Linux/file.c
+@@ -418,6 +418,21 @@ int os_set_fd_async(int fd)
+ 	return 0;
+ }
+ 
++/*
++ * gVisor tells all who listen to a file one after the other, in the order in which
++ * they came. The signal must be the last: its handler asks the epoll FD, which has
++ * to know of the event by then, and no second signal comes.
++ */
++void os_fd_async_last(int fd)
++{
++	int flags = fcntl(fd, F_GETFL);
++
++	if (flags < 0 || !(flags & O_ASYNC))
++		return;
++	fcntl(fd, F_SETFL, flags & ~O_ASYNC);
++	fcntl(fd, F_SETFL, flags);
++}
++
+ int os_clear_fd_async(int fd)
+ {
+ 	int flags;

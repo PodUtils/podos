@@ -75,7 +75,7 @@ um: host: NEED: what is refused; what to do
 | What | Default |
 | --- | --- |
 | CPUs, with no `ncpus=` | the CPUs of the affinity mask, at most the CPU quota rounded up (1.5 gives 2), at most those of the kernel, and one for each 32 MB of `mem=` after the first. One in ptrace mode, and one when fewer than 256 processes are left. With `ncpus=`, a number for which `mem=` is too small gets smaller, with one line |
-| the memory file | `TMPDIR`, `/dev/shm` or `/tmp`, when it is a tmpfs without `noexec` and with room for `mem=`; else a memfd; else a file in `TMPDIR` or `/tmp` |
+| the memory file | `TMPDIR`, `/dev/shm` or `/tmp`, when it is a tmpfs without `noexec`, with room for `mem=` (exactly `mem=` is enough), and a file can be made there; else a memfd; else a file in `TMPDIR` or `/tmp` |
 
 ## What the hosts refuse
 

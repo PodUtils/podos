@@ -159,11 +159,16 @@ state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
 * When `ended` is larger than before, the guard has ended a program: `last` has
   its PID in the guest and its name. The number begins at 0 with each start.
 * Before the start there is no file, or an old one after a hard end: delete it.
+* `reserve_mib` is what the machine leaves to others: an eighth of the memory of
+  the host, or of its limit, and at most 900 MiB. Below it the state is not `ok`.
 * On a short host only the file or the shared memory that has grown gets no more
-  room: its writer gets `ENOSPC`, or `SIGBUS` at a touch, and the kernel log of the
-  machine says `um-memory: the host is short of memory: no more room for a file in
-  shared memory (inode N) ... NAME[PID] gets ENOSPC or SIGBUS`. A database beside it
-  that touches some new pages of its buffers goes on, up to 16 MiB of them.
+  room: its writer gets `ENOSPC`, or `SIGBUS` at a touch. This begins when less than
+  half of the reserve is left and page cache cannot help, and always when less than
+  a quarter is left. The kernel log of the machine says `um-memory: the host is
+  short of memory: no more room for a file in shared memory (inode N) ...
+  NAME[PID] gets ENOSPC or SIGBUS`. A database beside it that touches some new pages
+  of its buffers goes on, up to 16 MiB of them. When the file is removed, there is
+  room for new files again.
 * `uml-smp` and `uml` write no such file. The text of `um-memory:` on the console
   can change: do not search for it.
 
