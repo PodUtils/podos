@@ -3,7 +3,8 @@
 // "uffd": userfaultfd() resolves a missing page of a second thread
 // (T-083); "xt6": nf_tables offers the xtables matches and targets of
 // Docker, kube-proxy and Tailscale for IPv4 and for IPv6 (T-097).
-// features_check() runs these two, nat.c, segbase.c, a BPF program that calls a helper, and the
+// features_check() runs these two, "netns" (a new network namespace has no device but
+// lo, T-191), nat.c, segbase.c, a BPF program that calls a helper, and the
 // system calls of systemd and CRIU.
 #include <arpa/inet.h>
 #include <errno.h>
@@ -27,6 +28,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "kcheck.h"
@@ -393,13 +395,48 @@ int vmalloc_check(void)
 #endif
 }
 
+// netns_check: each container gets a new network namespace. A tunnel driver that is
+// built in must not put its fallback device there (linux-7.4/0190, 0071).
+int netns_check(void)
+{
+	char line[256];
+	int st = 1, n = 0;
+	pid_t pid;
+	FILE *f;
+
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		if (syscall(SYS_unshare, 0x40000000) != 0) {	// CLONE_NEWNET
+			printf("podos-boot: netns: unshare: %s\n", strerror(errno));
+			fflush(stdout);
+			_exit(1);
+		}
+		f = fopen("/proc/self/net/dev", "r");
+		while (f && fgets(line, sizeof(line), f)) {
+			if (!strchr(line, ':'))
+				continue;	// the two lines of the head
+			n++;
+			if (!strstr(line, " lo:"))
+				printf("podos-boot: netns: a new network namespace has %s", line);
+		}
+		fflush(stdout);
+		_exit(n != 1);
+	}
+	if (pid < 0 || waitpid(pid, &st, 0) != pid || st != 0) {
+		printf("podos-boot: netns: a new network namespace has not only lo\n");
+		return 1;
+	}
+	return 0;
+}
+
 int features_check(void)
 {
 	static const char *path[] = {
 		"/dev/loop-control", "/proc/sys/fs/binfmt_misc/register", "/sys/fs/cgroup/cgroup.controllers",
 		"/proc/self/timens_offsets", NULL,
 	};
-	int bad = uffd_check() | xt6_check() | nat_check() | segbase_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
+	int bad = uffd_check() | xt6_check() | netns_check() | fentry_check() | nat_check() | segbase_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
 	struct timespec ts;
 
 	mkdir("/dev", 0755);

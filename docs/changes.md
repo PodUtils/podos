@@ -49,6 +49,8 @@ Changes since `podos-20261225-8e8451e`.
 | --- | --- |
 | a program of the host sees the bytes of a guest on a share when `write()` returns | it sees them at `close()`, `fsync()` or some milliseconds later. An error of the host can show only at the next `write()`, `fsync()` or `close()`. A `kill -9` of the kernel can lose what was not closed or synced: usually the last 20 ms, about 1 s or more while the host holds the file. For the old way add `,writethrough`: `hostfs.NAME=DIR,writethrough` |
 | `liblkl.a` and its headers of Linux 6.18 | Linux 7.4: build your program again with the new headers |
+| `native-*`, `tcg-*`, `pvm-guest`: `ip tunnel add` in a new network namespace | use `ip link add NAME type ipip` (or `gre`, `sit`) there, or set `net.core.fb_tunnels_only_for_init_net=0` before the namespace is made (T-191). The first namespace is as before |
+| the SHA-256 of `IMAGE-ARCH.oci.tar`, `.erofs` and `.ext4.zst` | each changes once with this release, also where the packages are the same: the archive has one more file (T-290), and the images are built with the tools of the pinned container (T-106). The digest of an OCI image does not change by it |
 
 ### New
 
@@ -56,6 +58,9 @@ Changes since `podos-20261225-8e8451e`.
   234 MB/s on `uml-inproc` (86 in `podos-20261225-013ed82`) and 291 on `uml-smp` (101).
 * `apt` in the images `web` and `ubuntu` waits up to 60 s for another package tool, and does
   not end at once with `Could not get lock`.
+* `docker load -i IMAGE-ARCH.oci.tar` works (T-290). The digests of the images do not change by it.
+* `native-*`, `tcg-*` and `pvm-guest` have IPIP, GRE and the IPv6 tunnel, as UML has. A new network
+  namespace, and so each container, still has only `lo` (T-191).
 
 ## vm releases
 
@@ -97,9 +102,14 @@ through it end then (`vm/README.md`).
 | --- | --- |
 | a program of the host sees the bytes of a file on a share when `write()` returns | at `close()`, `fsync()` or some milliseconds later. A `kill -9` of the machine can lose what was not closed or synced. For the old way add `,writethrough` to the share |
 | a program reads all of `/proc/inproc_memory` | read its first line only (`state=... host_mib=...`). The text of the other lines can change |
+| the seed has version 2 | version 3, with `driver/` (`vm/SEED.md`). A launcher that compares `seed.version` takes 3 |
 
 ### New
 
 * **Small writes on a share are fast again** (T-230).
 * On a short host the guard can end a program for the memory that it holds in pipes and
   sockets.
+* **A GPU of the host with no step in the guest** (T-153, `uml-smp` and NVIDIA only): put the output
+  of `vm-gpu-driver-files.sh` into `driver/` of the seed. The disk has the NVIDIA container
+  toolkit, and `docker run --device nvidia.com/gpu=all` gets the GPU. The scripts `vm-gpu-*` are in
+  the release. This start has not run with a real GPU yet.

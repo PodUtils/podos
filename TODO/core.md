@@ -8278,7 +8278,12 @@ container, and the table of the host stays as it is.
 
 1. `images/tools/container.sh ARCH COMMAND`, with `Dockerfile` from the pinned
    snapshot and `arch-ns.py` for the namespace.
-2. Compare the files of a build in the container with those of `images.yml`.
+2. Compare the files of a build in the container with those of `images.yml`. Done on
+   2026-12-26, amd64: the OCI archives of `agent-box` and `agent-box-browser` and the lists of
+   packages are the same bytes. The erofs and ext4 files are not: a runner has erofs-utils
+   1.7.1 and e2fsprogs 1.47.0, the container 1.8.6 and 1.47.2.
+3. So `images.yml` builds in the container too, and the versions of a runner no longer
+   matter. A native build there makes no user namespace. Not run yet.
 
 ## Prove
 
@@ -9784,12 +9789,17 @@ blocking` passes on the T4; no test shows a lost event without it.
 
 1. Run `kernels/linux/boot/gpu-test.sh` in a gVisor sandbox with a GPU, and for
    hours. Measure `cuda.py ... blocking` on the host too.
-2. Put the NVIDIA container toolkit into the disk as pinned packages
-   (`vm/image/packages.list`), not configured.
-3. A unit in the disk: when the seed has the directory `driver`, put it in
-   place, run `ldconfig`, write the CDI file and restart Docker. It does so
-   again when the file `version` changes.
-4. The files of `vm/gpu/` go into the vm release, for the launcher of a consumer.
+2. The NVIDIA container toolkit is in the disk as pinned packages (`vm/image/pin.env`), not
+   as the runtime of Docker. Written on 2026-12-26.
+3. `podos-vm-gpu.service` in the disk: when the seed has the directory `driver`, it goes in
+   place before Docker starts, and the CDI file is written at each boot. Written on
+   2026-12-26. `vm/boot/check.sh` passes with a disk of this commit on `uml-smp`, with no
+   internet: the driver goes in place one time, `rw/problems` says that there is no GPU, and a
+   container gets a CDI device with no other runtime. A fake device and a stub of
+   `nvidia-ctk` show the rest of the script. Not shown: a real GPU.
+4. `devices.sh`, `driver-files.sh` and `cuda.py` go into the vm release as `vm-gpu-NAME`.
+   Written on 2026-12-26.
+5. Run `gpu-test.sh` again on a host with a GPU: it uses the steps 2 and 3 now.
 
 ## Prove
 
@@ -11094,7 +11104,7 @@ linux (tcg-arm64)` passed, and the gate runs `kernels/linux/check-builtin.sh fra
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -11114,9 +11124,10 @@ without them. Object sizes were measured with the configuration of `uml-smp`.
 
 ## Approach
 
-1. IPIP and GRE: change the default of `net.core.fb_tunnels_only_for_init_net`
-   to 2 (no such device in any namespace), then build them in.
-2. AppArmor: measure the cost of the LSM hooks and of `AUDIT` on `bench.c`.
+1. IPIP, GRE and the IPv6 tunnel are in `netfilter.config`. The default of
+   `net.core.fb_tunnels_only_for_init_net` is 1 (`linux-7.4/0190`): no such device in a new
+   namespace. UML had them already, with the value 2 (`0071`).
+2. AppArmor stays off. Measured: see "Done".
 3. Add XFS, NFS or SCTP when a consumer asks for one, with its size.
 
 ## Prove
@@ -11125,6 +11136,28 @@ without them. Object sizes were measured with the configuration of `uml-smp`.
 kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
 ```
 
+## Done
+
+2026-12-26, `tcg-arm64`, one CPU, 1 ns for each instruction:
+
+| | Before | IPIP, GRE, IPv6 tunnel | and AppArmor with AUDIT, no profile |
+| --- | --- | --- | --- |
+| image | 23.65 MB | 23.78 MB | 24.18 MB |
+| start of `/init` | 130.6 ms | 131.8 ms | 132.8 ms |
+| `stat` | 1948 ns | 1949 ns | 2033 ns |
+| read of 4 KiB | 963 ns | 963 ns | 1057 ns |
+| one byte through a pipe | 1446 ns | 1446 ns | 1634 ns |
+| open and close | 3134 ns | 3134 ns | 3266 ns |
+
+AppArmor makes each call 4 to 13 % slower before a profile is loaded, and Docker, Podman, Incus and k3s
+start without it. `uml-inproc` has it. Not measured: `bench.c` on UML.
+
+The check `netns` (`kernels/linux/boot/feat.c`) fails with the value 0 (it names `tunl0`, `gre0` and four
+more) and passes with 1. With 1, `ip tunnel add` works in the first namespace only, and
+`ip link add ... type ipip` in each one. With 2 the first form works nowhere, also not for `sit`.
+
+Open: a build of the other targets with these options.
+
 # T-192: No fentry programs of BPF on tcg-* and pvm-guest
 
 **Source:** the work on T-190
@@ -11132,7 +11165,7 @@ kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -11157,6 +11190,30 @@ has tested that. Neither cost is measured.
 ```sh
 kernels/linux/build.sh tcg-arm64 all   # a fentry program runs
 ```
+
+## Done
+
+2026-12-26. Decision: `tcg-*` keeps no tracer. Each instruction is emulated there, a call
+gets up to 10 % longer, and nobody asked for these programs. `pvm-guest` has it as a
+trial: when its boot check fails, the option goes away again.
+
+The check `fentry` (`kernels/linux/boot/fentry.c`) loads a program at
+the start and one at the end of a kernel function, and counts its calls. A trial build of `tcg-arm64` with the tracer gave 3 of 3; a kernel with none skips the check.
+The cost on `tcg-arm64`, one CPU, 1 ns for each instruction (`-icount shift=0`):
+
+| | Without | With |
+| --- | --- | --- |
+| image | 23.78 MB | 25.82 MB |
+| start of `/init` | 131.8 ms | 134.7 ms |
+| `getppid` | 337 ns | 341 ns |
+| open and close | 3134 ns | 3298 ns |
+| one byte through a pipe | 1446 ns | 1506 ns |
+| a new UDP socket | 5376 ns | 5900 ns |
+
+`fork`, `exec` and `wait` take 164 to 171 us with each kernel: no difference. In real time on a shared
+machine no difference was larger than the noise (10 runs each).
+
+Open: the boot check of `pvm-guest` and of `native-*`, which have not been built with `fentry.c` yet.
 
 # T-193: uml and uml-smp take a segment base that an x86 kernel refuses
 
@@ -12363,7 +12420,7 @@ kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -12390,12 +12447,12 @@ only, runs that ended with an OOM kill:
 
 With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
 
-The cure is partial, by reading: with one CPU a busy program can keep `khugepaged`
-(nice 19) from running in the 16 waits. Not measured.
+By reading, a busy program could keep `khugepaged` (nice 19) from running in the 16 waits when
+there is one CPU. It did not happen in 8 runs beside three busy programs ("Done").
 
 ## Approach
 
-1. Measure a build under a memory limit, and `swapthp` under QEMU with one CPU.
+1. Measure a build under a memory limit, and `swapthp` under QEMU with one CPU. Done.
 2. Linux has this fault on each target. Drop the patch when a release of Linux passes
    the check.
 
@@ -12404,6 +12461,19 @@ The cure is partial, by reading: with one CPU a busy program can keep `khugepage
 ```sh
 kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill 0
 ```
+
+## Done
+
+2026-12-26, one CPU, kernels with `0165`, no OOM kill in any run:
+
+| Load | Runs |
+| --- | --- |
+| `swapthp` (192 MiB, limit 64 MiB), `tcg-arm64` under QEMU | 12 |
+| the same load, `uml-smp` | 12 |
+| the same load beside three busy programs, `uml-smp` | 8 |
+| three `g++` at once, limit 160 MiB, up to 512 MiB in the swap, `uml-smp` | 3 |
+
+These runs have no counterpart without the patch; the table above has one.
 
 # T-216: 0164 in uml-inproc: measure it again on a kernel with inproc/0134
 
@@ -13299,7 +13369,7 @@ up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -13324,6 +13394,12 @@ archive does. `docker save` writes both forms into one archive.
 ```sh
 docker load -i agent-box-amd64.oci.tar && podman load -i agent-box-amd64.oci.tar
 ```
+
+## Done
+
+2026-12-26: `oci.py` writes `manifest.json`, and `ocicheck.py` refuses an archive where the two do not
+name the same blobs. A small archive loads and runs with Docker 29.9.2, and `skopeo` 1.18.0 reads the
+same digest from it. Open: `podman load`, not run, and a release.
 
 # T-218: Downloads of a build that have one source and no pin of podos
 

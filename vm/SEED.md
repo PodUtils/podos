@@ -14,7 +14,7 @@ seed boots too, and says so on the console.
 
 ## Versions
 
-This text is version 2. `ubuntu-vm-amd64-artifact.json` holds the version that
+This text is version 3. `ubuntu-vm-amd64-artifact.json` holds the version that
 an image takes (`seed.version`), and the machine writes it to `rw/state`. An image takes one version: a host writes for the image that it
 starts.
 
@@ -40,6 +40,7 @@ The machine only reads these files. It takes them at each boot.
 | `once/authorized_keys` | 2 | keys that the machine takes one time each. A key that the owner takes out stays out |
 | `ca/*.crt` | 2 | CA certificates (PEM, one or more in a file) for the trust store of the system, for example of a proxy that opens TLS |
 | `proxy` | 2 | lines `http_proxy=URL`, `https_proxy=URL`, `no_proxy=LIST` |
+| `driver/` | 3 | the user-space part of the NVIDIA driver of the host, as `vm/gpu/driver-files.sh` makes it (`README.md`, "A GPU of the host"). It goes to `/usr/local/nvidia` again when it changes |
 | `ipv6` | 2 | one line `ADDRESS/PREFIX GATEWAY [RESOLVER]`: IPv6 beside the fixed IPv4 |
 
 `ca/`: each certificate must be a CA and valid now, else `rw/problems` names

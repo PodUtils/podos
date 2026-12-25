@@ -152,7 +152,9 @@ jobs:
             # shellcheck disable=SC2086 # names with spaces between them
             images/systems/ci.sh "$IMAGE" $SELECTIONS
             ;;
-          *) sudo env PODOS_WORK="$PODOS_WORK" images/build.sh "$IMAGE" "$ARCH" all ;;
+          # The container has the tools of the pinned snapshot: another host makes the
+          # same bytes (T-106).
+          *) images/tools/container.sh "$ARCH" images/build.sh "$IMAGE" "$ARCH" all ;;
           esac
       # Docker in a box that is an ordinary container of this runner.
       - name: Docker without root in a container

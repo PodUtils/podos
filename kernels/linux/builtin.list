@@ -32,9 +32,9 @@ native-*,pvm-guest,tcg-* INOTIFY_USER HIGH_RES_TIMERS BLK_DEV_LOOP
 native-*,pvm-guest,tcg-*,uml,uml-smp* USERFAULTFD CHECKPOINT_RESTORE BTRFS_FS BLK_DEV_NBD
 native-*,pvm-guest,tcg-*,uml,uml-smp* BLK_DEV_DM DM_CRYPT DM_SNAPSHOT DM_THIN_PROVISIONING DM_VERITY FS_VERITY
 native-*,pvm-guest,tcg-*,uml* IP_VS NETFILTER_XT_MATCH_IPVS XFRM_USER INET_ESP NF_TABLES_BRIDGE NF_TABLES_NETDEV
-native-*,pvm-guest,tcg-*,uml* NF_NAT NFT_MASQ IP6_NF_NAT VXLAN MACVLAN IPVLAN GENEVE
+native-*,pvm-guest,tcg-*,uml* NF_NAT NFT_MASQ IP6_NF_NAT VXLAN MACVLAN IPVLAN GENEVE NET_IPIP NET_IPGRE IPV6_TUNNEL
 native-*,pvm-guest,tcg-* CGROUP_HUGETLB UPROBE_EVENTS FTRACE_SYSCALLS
-native-* FUNCTION_TRACER DYNAMIC_FTRACE FPROBE
+native-*,pvm-guest FUNCTION_TRACER DYNAMIC_FTRACE FPROBE
 
 # /proc/config.gz: pod-guest reads the config of a lone kernel file.
 native-*,pvm-guest,tcg-*,pvm-host IKCONFIG IKCONFIG_PROC

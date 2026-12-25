@@ -7,7 +7,8 @@
 oci-layout is version 1.0.0; each descriptor of index.json, of each
 manifest and of its config names a blob of that digest and size; each
 diff_id of the config is the SHA-256 of the decompressed layer at its
-place. Prints one line per fault.
+place. manifest.json (for `docker load`) names the blobs of the one manifest.
+Prints one line per fault.
 
 Exit codes: 0 the layout holds, 1 a fault, 64 usage.
 """
@@ -43,22 +44,27 @@ def main(argv):
     try:
         layout = json.load(open(os.path.join(d, "oci-layout")))
         index = json.load(open(os.path.join(d, "index.json")))
+        docker = json.load(open(os.path.join(d, "manifest.json")))
     except (OSError, ValueError) as e:
         print(f"ocicheck: {e}")
         return 1
     if layout.get("imageLayoutVersion") != "1.0.0":
         faults.append("oci-layout is not version 1.0.0")
+    want = []
     for m in index.get("manifests", []):
         manifest = json.loads(blob(m) or b"{}")
         config = json.loads(blob(manifest.get("config", {"digest": ":", "size": 0})) or b"{}")
         diff_ids = config.get("rootfs", {}).get("diff_ids", [])
         layers = manifest.get("layers", [])
+        want.append([x.get("digest", "").replace(":", "/") for x in [manifest.get("config", {}), *layers]])
         if len(diff_ids) != len(layers):
             faults.append(f"{len(layers)} layers, {len(diff_ids)} diff_ids")
         for layer, diff_id in zip(layers, diff_ids):
             raw = gzip.decompress(blob(layer))
             if "sha256:" + hashlib.sha256(raw).hexdigest() != diff_id:
                 faults.append(f"layer {layer['digest']} does not match diff_id {diff_id}")
+    if [[x.removeprefix("blobs/") for x in [m.get("Config", ""), *m.get("Layers", [])]] for m in docker] != want:
+        faults.append("manifest.json does not name the blobs of index.json")
     for f in faults:
         print(f"ocicheck: {d}: {f}")
     if not faults:

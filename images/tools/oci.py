@@ -7,7 +7,9 @@
 Each layer is compressed with gzip (level 9, no name, mtime 0). The
 config and the manifest are canonical JSON (sorted keys, no spaces).
 OUTDIR gets oci-layout, index.json (with REF as the ref name) and
-blobs/sha256/. It prints the digest of the manifest.
+blobs/sha256/. manifest.json names the same blobs for `docker load`, whose own
+store takes no OCI layout; other programs ignore it. It prints the digest of
+the manifest.
 
 Exit codes: 0 done, 1 a layer cannot be read, 64 usage.
 """
@@ -34,6 +36,10 @@ def put(out, data):
     with open(path, "wb") as f:
         f.write(data)
     return {"digest": "sha256:" + d, "size": len(data)}
+
+
+def blob_path(desc):
+    return "blobs/" + desc["digest"].replace(":", "/")
 
 
 def main(argv):
@@ -90,6 +96,8 @@ def main(argv):
     with open(os.path.join(out, "index.json"), "wb") as f:
         f.write(canon({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
                        "manifests": [mdesc]}))
+    with open(os.path.join(out, "manifest.json"), "wb") as f:
+        f.write(canon([{"Config": blob_path(cdesc), "RepoTags": [ref], "Layers": [blob_path(d) for d in descs]}]))
     with open(os.path.join(out, "oci-layout"), "wb") as f:
         f.write(canon({"imageLayoutVersion": "1.0.0"}))
     print(mdesc["digest"])

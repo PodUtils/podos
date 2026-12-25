@@ -367,30 +367,29 @@ with a GPU (T-153).
 | `devices.sh` | prints the value of `hostdev=`: each NVIDIA device that this user can open |
 | `driver-files.sh DIR` | copies the user-space part of the driver of the host. The programs of the guest need it in exactly the version of the kernel module of the host |
 | `cuda.py` | a CUDA test with the library of the driver alone |
-| `pins.env` | the versions and digests of what the test downloads |
+| `pins.env` | the image that the test downloads, by its digest |
 
 `kernels/linux/boot/gpu-test.sh KERNEL PASST IMAGE WORKDIR [MINUTES]` is the whole
 test with no person in it: PASS or FAIL as the last line, each step in
 `WORKDIR/result.tsv`.
 
-The steps, as that test does them:
+What the launcher does. The three scripts are files of the `vm-*` release, `vm-gpu-NAME`:
 
-1. Host: `hostdev=$(sh vm/gpu/devices.sh)` goes to the command line of the kernel,
+1. `hostdev=$(sh devices.sh)` goes to the command line of the kernel,
    with `seccomp=on`. `uml_threads=8` lets the threads of a program run side by
    side, which a loader of training data needs (`kernels/README.md`, "Threads").
-2. Host: `sh vm/gpu/driver-files.sh driver`, at each start: the driver of a hosted
+2. `sh driver-files.sh SEED/driver`, at each start: the driver of a hosted
    machine can change between two starts.
-3. Guest: `driver/` goes to `/usr/local/nvidia`, its `lib` into
-   `/etc/ld.so.conf.d/`, then `ldconfig`.
-4. Guest, for containers: the NVIDIA container toolkit, `nvidia-ctk cdi generate
-   --library-search-path /usr/local/nvidia/lib`, then
-   `docker run --device nvidia.com/gpu=all`.
 
-For a start with no step by hand, the disk still needs two parts, which podos
-does not ship yet (T-153): the toolkit as a pinned package in the image, and a
-unit that takes `driver/` from the seed at each boot and writes the CDI file.
-The start of the kernel itself with the right words is the work of the launcher
-of the consumer.
+What the disk does at each boot (`podos-vm-gpu.service`), before Docker starts: `driver/`
+goes to `/usr/local/nvidia` when it is new, its programs into the `PATH`, its libraries into
+the cache of `ldconfig`. The NVIDIA container toolkit is in the disk, and writes the CDI file for the
+devices that are there. Then `docker run --device nvidia.com/gpu=all` works. The disk
+does not make NVIDIA the runtime of Docker. `/` needs room for the driver (0.5 to 1 GB).
+
+When a part is missing, `rw/problems` of the seed has a line `driver: ` with the reason,
+and the machine boots all the same. This start with no step by hand has run on machines with
+no GPU only (`vm/boot/check.sh`). The T4 test above did the same steps by hand.
 
 ## A machine that moves between hosts
 

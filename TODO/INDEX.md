@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**227 entries: 46 open, 22 partial, 0 blocked, 159 done.**
+**227 entries: 43 open, 24 partial, 0 blocked, 160 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 13 | 10 | 0 | 65 | 88 |
-| P3 | 32 | 4 | 0 | 26 | 62 |
-| All | 46 | 22 | 0 | 159 | 227 |
+| P2 | 13 | 9 | 0 | 66 | 88 |
+| P3 | 29 | 7 | 0 | 26 | 62 |
+| All | 43 | 24 | 0 | 160 | 227 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -209,8 +209,8 @@ There is no `XL`: split larger work into two entries.
 | [T-188](core.md) | P3 | S | M1 | measurement | partial | unkernel: the cost of the wheel, of touch and of linux/0013 is not measured |
 | [T-189](core.md) | P3 | M | M2 | defect | open | unkernel: a desktop gets a key before an earlier click with XInput 2 |
 | [T-190](core.md) | P1 | M | M1 | defect | done | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
-| [T-191](core.md) | P3 | M | M2 | feature | open | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
-| [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |
+| [T-191](core.md) | P3 | M | M2 | feature | partial | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
+| [T-192](core.md) | P3 | M | M2 | feature | partial | No fentry programs of BPF on tcg-* and pvm-guest |
 | [T-193](core.md) | P2 | S | M1 | defect | done | uml and uml-smp take a segment base that an x86 kernel refuses |
 | [T-195](core.md) | P2 | S | M1 | defect | done | uml-inproc can stand still when two of its CPUs end the kernel at once |
 | [T-196](core.md) | P2 | S | M1 | defect | open | A UML guest whose memory file is on a disk stands still when the host throttles writers |
@@ -228,7 +228,7 @@ There is no `XL`: split larger work into two entries.
 | [T-212](core.md) | P1 | S | M1 | feature | done | The CPUs of a UML guest do not follow the host |
 | [T-213](core.md) | P1 | S | M1 | defect | done | uml-inproc uses one host CPU when it has more guest CPUs than the host |
 | [T-214](core.md) | P3 | S | M2 | feature | open | A UML guest with no mem= gets 64 MB, and each launcher has a formula |
-| [T-215](core.md) | P2 | S | M1 | defect | partial | A program under memory.max is killed while the swap has room |
+| [T-215](core.md) | P2 | S | M1 | defect | done | A program under memory.max is killed while the swap has room |
 | [T-216](core.md) | P2 | S | M1 | measurement | done | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
 | [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |
 | [T-218](core.md) | P3 | M | M2 | feature | open | Downloads of a build that have one source and no pin of podos |
@@ -263,7 +263,7 @@ There is no `XL`: split larger work into two entries.
 | [T-273](core.md) | P3 | S | M2 | defect | open | UML: a program that opens a name on a share gets the file that had this name before |
 | [T-274](core.md) | P1 | S | M1 | defect | partial | UML: a program writes into another file of the host after a rename there |
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
-| [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
+| [T-290](core.md) | P3 | S | M2 | feature | partial | docker load takes no OCI archive of podos |
 | [T-300](core.md) | P2 | S | M2 | defect | done | The check of a full disk raced with the repair of the system and with journald |
 | [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
 | [T-331](core.md) | P2 | S | M1 | defect | done | passt resets a connection when a program of the guest reads nothing for four minutes |

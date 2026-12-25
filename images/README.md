@@ -160,7 +160,7 @@ of a user namespace, so the table of the host does not change.
 
 | File | Format |
 | --- | --- |
-| `IMAGE-ARCH.oci.tar` | an OCI image layout (one gzip layer per podos layer) in a tar; `skopeo copy oci-archive:IMAGE-ARCH.oci.tar ...` or `podman load` reads it |
+| `IMAGE-ARCH.oci.tar` | an OCI image layout (one gzip layer per podos layer) in a tar; `docker load`, `podman load` and `skopeo copy oci-archive:IMAGE-ARCH.oci.tar ...` read it |
 | `IMAGE-ARCH.erofs` | the root as erofs (lz4hc), for the machine, uml and unkernel rungs |
 | `IMAGE-ARCH.ext4.zst` | the root as ext4 (zstd-compressed: a release asset is at most 2 GiB), for rungs without erofs and for the cross-rung check |
 | `web-arm64.kwroot.erofs` | the root of `web` for the unkernel bundle (`web/kwroot.sh`): erofs with zstd, the label `kwroot` and the files of a boot first; `web-arm64.kwroot.json` describes it for a host |
