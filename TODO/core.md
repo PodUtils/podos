@@ -12646,6 +12646,52 @@ CPU 0, after the handler. A `down` on another CPU, while packets come, has no su
 `kfree_rcu()` cannot help: the handler reads its events before `irq_enter()`, where RCU
 does not watch an idle CPU.
 
+# T-241: uml, uml-smp: an event of the host gets lost when the handler of SIGIO runs inside itself
+
+**Source:** the review of `linux-7.4/0170`, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+The handler takes up to 64 events of the host into one static array. The softirqs after an
+interrupt run with the interrupts on, so a second SIGIO can run the handler inside itself,
+and it writes over the events of the first run. The host reports each event one time.
+
+What a user sees: a reply of the network that has arrived is not seen until the next frame
+comes. A guest that waits for that reply alone stands still until somebody sends again.
+A disk request can wait for 2 s and a call for the host for 0.1 s, until the look of
+`0122` and `0140`. The lost event can also be that of the console or of a power-off by
+SIGTERM; nobody looks again there.
+
+## Premise
+
+Linux 7.4 as it is, and 4.17: each podos release of `uml`, `uml-smp` and `uml-smp-bbr3`.
+`uml-inproc` does not have it: its I/O thread waits for the end of the handler.
+
+## Approach
+
+Each run of the handler has its own events, on its stack.
+
+## Prove
+
+```sh
+kernels/linux/boot/lostio.sh uml-smp linux /tmp/w zig ncpus=2 seccomp=on
+```
+
+## Done
+
+2026-12-25. `linux-7.4/0175`. A kernel that counts lost 13 of 384,345 events in 2 minutes with
+150 frames in a second, and 521 of 1,703,660 under a flood, with nothing slowed down. With
+3 ms more in each poll: 25 of 15,477 without the patch, 0 of 20,544 with it. The check
+`lostio` of the boot check: 5 of 613 replies were seen with the next frame only on the
+released `uml`, 2 of 824 on `uml-smp`, and 0 of 12,995 with the patch.
+
+It can be the cause of stand-stills that nobody could explain. That is not shown for one of them.
+
 # T-238: The checks of the hostfs shares never ran on gVisor
 
 **Source:** T-141 (GitHub #77), 2026-12-25
