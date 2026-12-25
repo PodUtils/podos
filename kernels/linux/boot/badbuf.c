@@ -214,6 +214,9 @@ static long s_sockopt(char *b, int n, char *got)
 	close(s);
 	return r;
 }
+#ifndef SYS_fstat	// loongarch64 has none; the check runs on uml-inproc only
+#define SYS_fstat (-1)
+#endif
 static long s_stat(char *b, int n, char *got) { (void)got, (void)n; return syscall(SYS_fstat, file, b); }	// not that of the C library, which writes to b itself
 static long s_sleep(char *b, int n, char *got) { (void)got, (void)n; return syscall(SYS_nanosleep, b, NULL); }
 static long s_cwd(char *b, int n, char *got) { (void)got; return syscall(SYS_getcwd, b, n); }
