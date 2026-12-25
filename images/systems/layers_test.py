@@ -2,14 +2,20 @@
 # SPDX-License-Identifier: 0BSD
 """Random trees for layers.py: a base, two features and a selection. `rest`
 itself compares the merged tree with the reference and ends with 1 if one path
-differs; this also makes sure that it can see a fault.
+differs; this also makes sure that it can see a fault. And the faults that
+release-assets.py must see.
 
     layers_test.py [ROUNDS]
 """
 import contextlib
+import hashlib
+import importlib.util
 import io
+import json
 import os
+from pathlib import Path
 import random
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -77,6 +83,46 @@ def run(*a):
         return layers.main(["layers.py", *a])
 
 
+def assets_test():
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("release_assets", os.path.join(here, "release-assets.py"))
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    base = hashlib.sha256(b"root").hexdigest()
+
+    def result(change):
+        with tempfile.TemporaryDirectory() as d:
+            source, assets = Path(d, "dl/image-debian-features-arm64"), Path(d, "assets")
+            source.mkdir(parents=True)
+            assets.mkdir()
+            names = ("debian-code", "debian-code.select")
+            for n in names:
+                (source / f"{n}.erofs").write_bytes(n.encode())
+            (source / "SHA256SUMS").write_text("of the job")
+            (source / "web-arm64.kwroot.erofs").write_bytes(b"image")
+            (source / "web-arm64.kwroot.json").write_text(json.dumps({"root": {"id": f"debian-13-{base[:16]}"}}))
+            for p in source.glob("web-*"):
+                shutil.copyfile(p, assets / p.name)
+            (source / "debian-code.json").write_text(json.dumps({"base": base, "layers": [
+                {"name": n, "sha256": hashlib.sha256(n.encode()).hexdigest()} for n in names]}))
+            change(source, assets)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = tool.main(["release-assets.py", str(source.parent), str(assets)])
+            return rc, len(list(assets.iterdir()))
+
+    assert result(lambda s, a: None) == (0, 5)
+    for what, change in (
+            ("another image in the release", lambda s, a: (a / "web-arm64.kwroot.erofs").write_bytes(b"other")),
+            ("no image in the release", lambda s, a: [p.unlink() for p in a.iterdir()]),
+            ("a layer of another name", lambda s, a: (s / "debian-code.erofs").rename(s / "code.erofs")),
+            ("another layer", lambda s, a: (s / "debian-code.erofs").write_bytes(b"other")),
+            ("a layer of another system", lambda s, a: (a / "debian-code.erofs").write_bytes(b"other")),
+            ("another root", lambda s, a: (s / "web-arm64.kwroot.json").write_text('{"root": {"id": "debian-13-0"}}')),
+            ("no selection", lambda s, a: (s / "debian-code.json").unlink())):
+        rc, count = result(change)
+        assert rc == 1 and count <= 3, what
+
+
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     with tempfile.TemporaryDirectory() as d:
@@ -100,6 +146,7 @@ def main():
         save(p("base"), change(r, {}, 12))
         save(p("a"), change(r, change(r, {}, 12), 9))
         assert run("rest", "99", "s", p("a"), p("ls"), p("base")) == 1
+    assets_test()
     print(f"layers_test: {rounds} rounds, all good")
 
 

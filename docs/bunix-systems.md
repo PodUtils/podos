@@ -20,9 +20,9 @@ Use the release kernel and its matching SDK to boot a fresh data disk with the s
 ```sh
 dir=.work/images/out/ubuntu-features-arm64
 MEM=1024 LONG=1 timeout 240 node images/systems/features-test.mjs \
-  "$SDK" "$BUNDLE" "$dir/ubuntu-arm64.kwroot.erofs" "$dir/desktop.json" --checks-only
+  "$SDK" "$BUNDLE" "$dir/ubuntu-arm64.kwroot.erofs" "$dir/ubuntu-desktop.json" --checks-only
 ```
 
 The final selection supplies its package database and generated caches. The guest subtracts the base and selection package lists from the package manager's manual list. On a fresh selection, `guest manual` must return an empty packages array.
 
-Read `desktop.sizes.tsv` for the size of each disk. The EROFS column gives transfer bytes. The other columns count regular file bytes before compression. The boot column counts full files named in the recorded boot list. Documents and locales remain available from the distribution archive.
+Read `ubuntu-desktop.sizes.tsv` for the size of each disk. The EROFS column gives transfer bytes. The other columns count regular file bytes before compression. The boot column counts full files named in the recorded boot list. Documents and locales remain available from the distribution archive.

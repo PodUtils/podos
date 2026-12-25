@@ -62,8 +62,7 @@ jobs:
           # A release has files from pins of this repository only.
           [ "$RELEASE" != true ] || [ -z "$GUI_REF" ] || { echo "no release with gui_ref" >&2; exit 64; }
           for i in $WANT; do
-            # The layers of two systems have the same file names.
-            case "$RELEASE:$i" in true:*-features | true:none) echo "no release of $i" >&2; exit 64 ;; esac
+            case "$RELEASE:$i" in true:none) echo "no release of $i" >&2; exit 64 ;; esac
             case "$i" in
             none) continue ;; # only the checks of web_run
             agent-box | agent-box-dev | host | web) ;;
@@ -220,10 +219,13 @@ jobs:
           set -eu
           mkdir assets
           for d in dl/image-*; do
+            # The layers of the systems: release-assets.py.
+            case "$d" in *-features-arm64) continue ;; esac
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
             done
           done
+          python3 -I images/systems/release-assets.py dl assets
           (cd assets && sha256sum -- * >SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
           {
             echo "Userland images of podos, built by images/build.sh: Debian 13 from a pinned snapshot."

@@ -223,7 +223,7 @@ for host in node chromium; do
     node --experimental-wasm-jspi "$checks/layers.mjs" --host "$host" "$SDK" "$KERNEL" \
         "$IMAGE" "$WORK/trial.ext4" --base || exit 1
     node --experimental-wasm-jspi "$checks/layers.mjs" --host "$host" "$SDK" "$KERNEL" \
-        "$IMAGE" "$WORK/trial.ext4" "$LAYERS/x86.erofs" "$LAYERS/x86.select.erofs" || exit 1
+        "$IMAGE" "$WORK/trial.ext4" "$LAYERS/debian-x86.erofs" "$LAYERS/debian-x86.select.erofs" || exit 1
 done
 ```
 

@@ -16,9 +16,10 @@
 # system. That root is the reference. From it come one layer for each feature
 # (the files that it adds) and one small layer for the selection: the package
 # database, the caches, the users, and whatever else depends on all of it.
-# Output in $PODOS_WORK/systems/SYSTEM/layers: NAME.erofs (label kwlayer-NN)
-# and SELECTION.json, which names the layers with their SHA-256 in order, and in
-# `base` the hash of the root: the id of an image ends with its first 16 digits.
+# Output in $PODOS_WORK/systems/SYSTEM/layers: SYSTEM-FEATURE.erofs (label kwlayer-NN),
+# SYSTEM-SELECTION.select.erofs and SYSTEM-SELECTION.json, which names the layers with
+# their SHA-256 in order, and in `base` the hash of the root: the id of an image ends
+# with its first 16 digits. A file name has "_" for the "+" of a selection.
 # Variables: PODOS_WORK, BASE (the root tar of the system; default that of
 # build.sh). Exit codes: 0 done, 1 a step failed, 64 usage.
 set -euo pipefail
@@ -122,6 +123,7 @@ layer_erofs() { # layer_erofs NAME NN
 sum "$base"
 for s in "$@"; do
 	all=$(sorted "$s")
+	id="$system-${all//+/_}"
 	layers=() names=()
 	for f in ${all//+/ }; do
 		# The layer of a feature is the same in each selection: it is what the
@@ -129,25 +131,25 @@ for s in "$@"; do
 		own=$(sorted "$f") under=$base
 		root "$own"; upper=$r
 		[ "$own" = "$f" ] || { root "${own%+*}"; under=$r; }
-		layer "$f" "$(field "$f" layer)" new "$system-$f" "$upper" "$under"
-		layers+=("$w/$f.tar") names+=("$f")
+		layer "$system-$f" "$(field "$f" layer)" new "$system-$f" "$upper" "$under"
+		layers+=("$w/$system-$f.tar") names+=("$system-$f")
 	done
 	root "$all"
-	layer "$all.select" 99 rest "$system-$all" "$r" "$base" "${layers[@]}"
+	layer "$id.select" 99 rest "$system-$all" "$r" "$base" "${layers[@]}"
 	log "$system: $all: the mounted files against the reference"
-	"$repo/images/systems/layers-mount.sh" "$r" "$w" "$all.select" "${names[@]}" "$base"
-	python3 -I - "$w" "$system" "$all" "$(cut -c1-64 "$base.sum")" "${names[@]}" "$all.select" <<'PY'
+	"$repo/images/systems/layers-mount.sh" "$r" "$w" "$id.select" "${names[@]}" "$base"
+	python3 -I - "$w" "$system" "$all" "$id" "$(cut -c1-64 "$base.sum")" "${names[@]}" "$id.select" <<'PY'
 import hashlib, json, os, sys
-w, system, name, base, *layers = sys.argv[1:]
+w, system, name, file, base, *layers = sys.argv[1:]
 def about(n):
     path = f"{w}/{n}.erofs"
     with open(path, "rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
     return {"name": n, "sha256": digest, "size": os.stat(path).st_size}
 json.dump({"schema": "podos-selection-1", "system": system, "base": base, "features": name.split("+"),
-           "layers": [about(n) for n in layers]}, open(f"{w}/{name}.json", "w"), indent=1)
+           "layers": [about(n) for n in layers]}, open(f"{w}/{file}.json", "w"), indent=1)
 PY
 	boot="$here/$system/boot-files.arm64"
 	[ "$system" != debian ] || boot="$repo/images/web/boot-files.arm64"
-	python3 -I "$here/layer-sizes.py" "$w/$all.json" "$boot" >"$w/$all.sizes.tsv"
+	python3 -I "$here/layer-sizes.py" "$w/$id.json" "$boot" >"$w/$id.sizes.tsv"
 done

@@ -54,7 +54,7 @@ jobs:
     with:
       # The systems of images/systems: a name that goes from this line is not in
       # the release, and nothing else changes.
-      images: "agent-box agent-box-dev host web ubuntu arch alpine"
+      images: "agent-box agent-box-dev host web ubuntu arch alpine debian-features ubuntu-features arch-features alpine-features"
       release: false
 
   hypervisors:
@@ -300,10 +300,13 @@ jobs:
             # A run of from_run before T-048 has no incus-* artifacts, and
             # one before T-108 no web*.
             [ -d "$d" ] || continue
+            # The layers of the systems: release-assets.py.
+            case "$d" in *-features-arm64) continue ;; esac
             for f in "$d"/*; do
               case "${f##*/}" in SHA256SUMS) ;; *) cp "$f" assets/ ;; esac
             done
           done
+          python3 -I images/systems/release-assets.py dl assets
           # The image manifests and the set descriptors (T-044) go into SHA256SUMS.
           python3 -I images/artifact.py assets "$tag" ${{ inputs.ghcr && '--ghcr ghcr.io/podutils/podos' || '' }}
           python3 -I kernels/sets.py assets "$tag"
@@ -331,6 +334,8 @@ jobs:
             echo "web-arm64.kwroot.erofs is the root of the image web for unkernel.wasm, and web-golden.* its golden snapshot (images/web/README.md): the first start of a new machine. web-checks-node.json and web-checks-chromium.json hold the result of its system checks."
             echo
             echo "ubuntu-, arch- and alpine-arm64.kwroot.erofs are systems for the same kernel and the same host (images/systems/README.md). Each passed the checks of its descriptor in Node, and the general ones in Chrome."
+            echo
+            echo "SYSTEM-FEATURE.erofs and SYSTEM-FEATURE.select.erofs are the layers of a feature (code, containers, docker; x86 for debian) for the image of that system in this release: debian is web-arm64.kwroot.erofs. SYSTEM-FEATURE.json names them in the order of the disks. SYSTEM-root.tar.zst is the root that they were made from: images/systems/features.sh makes more selections from it (BASE), with no build of the image."
             for s in arch alpine; do
               (. "images/systems/$s/kept.env" && echo "The package files of $s are kept in $PACKAGES_URL, because its mirror drops old versions.")
             done
