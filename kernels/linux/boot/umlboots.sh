@@ -19,6 +19,8 @@ uml_more_boots() {
 	[ "$target" != uml ] || export DISCARD_CALLS=off
 	# The other modes and hosts, programs with threads, hostdev= (umlmodes.sh).
 	! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || mode_checks
+	# Free pages in the lists of other CPUs (T-176).
+	[ "$target" = uml ] || "$here/pcpfull.sh" "$target" "$image" "$dir" "$zig" ncpus=4 seccomp=on
 	for s in discard ubdsync hostfs grow hostjob; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
 }
 
