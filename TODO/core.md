@@ -13195,6 +13195,14 @@ Captures in the guest and at passt show the same segments: the driver loses none
    stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
    uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
 
+Open: TCP of a container. It still hangs with each queue, and nothing is dropped there. Captures in
+the container, at `eth0` and at passt show why. After a timeout Linux gives a connection a new hash
+(`net.core.txrehash`). The packets of a container belong to no socket on `eth0`, so the queue sorts
+them by that hash, and new ones overtake 64 KiB of the old flow, by up to half a second. passt keeps
+nothing after this gap. In 5 s stops with the flood from the guest and the limits below 11 of 24 such
+connections hung. `fq_codel` sorts all packets by the hash, `fq` those of the guest by the socket.
+Ways: `0012`, or passt keeps what comes after a gap, or `net.core.txrehash=0` in each container.
+
 UDP with packets of 1400 bytes, 3 rounds, packets lost (median), in the VM with 3 CPUs:
 
 | From, what | `fq_codel` | `fq` | `fq`, 1000 | `fq`, 10000 |
