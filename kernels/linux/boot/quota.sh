@@ -55,7 +55,7 @@ after="$(sed -n 's/^usage_usec //p' "$cg/cpu.stat")"
 sudo -n sh -c "echo max >'$cg/cpu.max'"
 wait "$k" || rc=$?
 grep -a '^um: the host holds\|^um: guest CPU\|stood still' "$log" | sed -n 1,6p || true
-took=$(((after - before) / (secs * 10)))	# thousandths of one CPU
+took=$(((after - before) / (secs * 1000)))	# us in so many s: thousandths of one CPU
 [ "$took" -le 100 ] || fail "the quota did not hold: $took thousandths of a CPU: this shows nothing"
 [ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || { tail -n 8 "$log" | cut -c1-200 >&2; fail "exit $rc after $secs s with 5 % of a CPU"; }
 echo "quota: $secs s with $took thousandths of one CPU, um.stuck_end=15: the guest goes on, $(grep -a -m1 'podos-boot: preempt' "$log" | sed 's/.*preempt: //')"
