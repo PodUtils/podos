@@ -13195,7 +13195,8 @@ Captures in the guest and at passt show the same segments: the driver loses none
    stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
    uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
 
-Open: TCP of a container. It still hangs with each queue, and nothing is dropped there. Captures in
+For the programs of the machine itself the hangs are gone with step 1. Open: TCP of a container, after
+a stop of several seconds under a flood of UDP. It still hangs with each queue, and nothing is dropped there. Captures in
 the container, at `eth0` and at passt show why. After a timeout Linux gives a connection a new hash
 (`net.core.txrehash`). The packets of a container belong to no socket on `eth0`, so the queue sorts
 them by that hash, and new ones overtake 64 KiB of the old flow, by up to half a second. passt keeps
