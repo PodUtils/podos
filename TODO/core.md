@@ -10372,8 +10372,13 @@ kernels/linux/build.sh uml boot   # segbase: as on a native kernel
 threads set the first one of their process at the same moment; `segbase` tests that
 now. With 1, 2 and 4 CPUs, 40 programs of 4 threads under timer signals and forks had
 0 wrong reads. `getppid()` on a leased machine: 1.1 us with a base, 0.9 us not
-rewritten, 0.06 us for a normal program. Not covered: a program that uses the
-instruction `wrgsbase` and never calls `arch_prctl()`.
+rewritten, 0.06 us for a normal program.
+
+Not covered: a program that uses the instruction `wrgsbase` and never calls
+`arch_prctl()`. Its next system call ends the guest with a panic and exit code 11, at
+`um_entry_start` or in `um_signal()`. When a timer signal comes before that call, the
+kernel sees the base and the program goes on (6 of 6). `AT_HWCAP2` is 0, so a
+program that asks does not use the instruction.
 
 # T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
 

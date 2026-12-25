@@ -693,7 +693,11 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 * `0110` (T-193, each UML target): `arch_prctl()`, `clone()` and
   ptrace refuse a segment base outside the user addresses, as an x86 kernel
   does. Check `segbase` (`boot/segbase.c`). In `uml-inproc` a program with a base
-  of `%gs` pays about 1.3 us more for each system call (patch `inproc/0138`).
+  of `%gs` pays about 1.3 us more for each system call (patch `inproc/0138`). Such
+  a program must set the base with `arch_prctl()`. After the bare instruction
+  `wrgsbase`, the next system call ends the guest: a panic, exit code 11. The
+  auxiliary vector (`AT_HWCAP2`) says that the instruction is not available, as a
+  program must check before it uses it.
 * `0111` (T-082, seccomp mode): a stub with more than 256 mappings unmaps the
   guest range before it goes to the stub pool, not when a new process takes it.
   Check `forkburst`.
