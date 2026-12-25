@@ -38,20 +38,21 @@ Changes since `podos-20261225-013ed82`.
 
 ## vm releases
 
-Changes since `vm-20261225-dac5838`.
+Changes since `vm-20261225-8e8451e`.
 
 ### Update for these faults
 
-* **The machine could panic when the network stalled.** Closed (T-234): take `vec=0` out again.
-* **Uploads lost packets**, in the kernel and in passt. Closed in both (T-235): take the new
-  kernel and the new `passt` together. The MTU of 65520 stays the fastest.
-* **TCP connections hung for minutes after passt got no CPU for some seconds** under full load.
-  The queue of the interface is `fq` now, not the `fq_codel` of Ubuntu (T-330). In a machine that
-  runs, until its next boot: `tc qdisc replace dev eth0 root fq limit 20000 flow_limit 10000`.
-  Do not leave out the limits: `fq` alone loses bursts of UDP.
-  This is for the programs of the machine itself: 0 of 44 connections hung, 10 of 36 before.
-  **Known:** connections of a container can still hang when passt stands still for several
-  seconds under a flood of UDP. The next release takes that up.
+* **TCP connections of a container hung when passt stood still for some seconds** under a flood of
+  UDP: 56 of 72 before, 0 of 64 now (T-330). passt keeps what the guest sends after a gap. It can take
+  64 MiB of memory more for that, only while there are gaps.
+* **Data for the guest that got lost did not come again** while a server of the same connection read
+  nothing. Closed. And such a server costs passt no CPU any more: it was 11 % of one for each
+  connection.
+* **passt reset a connection after 246 s when a program in the machine read nothing**: a paused
+  download, a pager, a stopped process. It stays open now (T-331).
+
+Only `passt` changes for these. It can be updated under a running machine, and the TCP connections
+through it end then (`vm/README.md`).
 
 ### What you must change
 
@@ -59,6 +60,3 @@ Changes since `vm-20261225-dac5838`.
 | --- | --- |
 
 ### New
-
-* passt can be updated under a running machine: stop it, start the new one on the same socket
-  path, and the machine has its network again after about a second (T-233, `vm/README.md`).
