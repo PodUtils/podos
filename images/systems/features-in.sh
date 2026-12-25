@@ -73,7 +73,7 @@ pacman_install() {
 }
 apk_install() {
 	locked "$ALPINE_MIRROR"
-	in_root sh -c 'cd /tmp/repo/aarch64 && apk index -q --allow-untrusted -o APKINDEX.tar.gz *.apk' || return 1
+	in_root sh -c 'cd /tmp/repo/aarch64 && apk index -q --allow-untrusted --rewrite-arch aarch64 -o APKINDEX.tar.gz *.apk' || return 1
 	in_root apk add --allow-untrusted --no-network --no-cache --repositories-file /dev/null --repository /tmp/repo "${packages[@]}" || return 1
 	rm -f "$root/var/log/apk.log"
 }
