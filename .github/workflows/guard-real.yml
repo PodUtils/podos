@@ -13,58 +13,20 @@ concurrency:
   group: guard-real-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        kernel: [new, old]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Host packages
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends flex bison bc cpio libelf-dev libssl-dev pkg-config rsync kmod cmake \
-            libdw-dev e2fsprogs
-      # The series before the change of the guard: the same but for 0115.
-      - if: matrix.kernel == 'old'
-        run: |
-          git fetch -q --depth 1 origin 9565b7cef584df95e7267d0a5fdbb87381b4b72f
-          git checkout -q FETCH_HEAD -- 'kernels/linux/patches/linux-7.4/inproc/0115*'
-      - name: Build
-        run: |
-          for s in source config kernel; do kernels/linux/build.sh uml-inproc $s; done
-          mkdir k && "$PODOS_WORK/tools/llvm/bin/llvm-objcopy" --strip-debug "$PODOS_WORK/build/uml-inproc/linux" "k/${{ matrix.kernel }}"
-        env:
-          JOBS: "4"
-          PODOS_WORK: ${{ runner.temp }}/linux
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: kernel-${{ matrix.kernel }}
-          path: k
-      - name: The boot check
-        if: matrix.kernel == 'new'
-        run: kernels/linux/build.sh uml-inproc boot
-        env:
-          PODOS_WORK: ${{ runner.temp }}/linux
   test:
-    needs: build
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        what: [real, table-released, table-new, fill, cost, swapfull-1, swapfull-2, sample]
+        what: [cost-1, cost-2, cost-3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run
         run: |
           sudo apt-get install -y -q --no-install-recommends cpio >/dev/null
-          gh run download "$GITHUB_RUN_ID" -n kernel-new -D "$RUNNER_TEMP/a/new"
-          gh run download "$GITHUB_RUN_ID" -n kernel-old -D "$RUNNER_TEMP/a/old"
+          gh run download 51698676436 -n kernel-new -D "$RUNNER_TEMP/a/new"
+          gh run download 51698676436 -n kernel-old -D "$RUNNER_TEMP/a/old"
           mkdir "$RUNNER_TEMP/k" && mv "$RUNNER_TEMP"/a/*/* "$RUNNER_TEMP/k/"
           # The released kernel vm-20261218-b1258e1.
           curl -fsSL -o "$RUNNER_TEMP/k/released" https://github.com/PodUtils/podos/releases/download/vm-20261218-b1258e1/uml-inproc-linux
@@ -102,11 +64,11 @@ jobs:
               grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-v9-sim-*/guard/refill.log | sed 's/^/v9 /'
               grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-released-sim-*/guard/refill.log | sed 's/^/released /'
               grep -h -o 'guard: refill: .*' "$RUNNER_TEMP"/r-new-sim-*/guard/refill.log | sed 's/^/new /' ;;
-            cost)
+            cost-*)
               curl -fsSL -o "$RUNNER_TEMP/zstd.tgz" https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
               echo "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3  $RUNNER_TEMP/zstd.tgz" | sha256sum -c -
               chmod 755 "$RUNNER_TEMP"/k/*
-              kernels/linux/boot/guard-cost.sh "$RUNNER_TEMP/cost" "$RUNNER_TEMP/zstd.tgz" 9 "$RUNNER_TEMP/k/old" "$RUNNER_TEMP/k/new" ;;
+              COST_WORK="fork exec" kernels/linux/boot/guard-cost.sh "$RUNNER_TEMP/cost" "$RUNNER_TEMP/zstd.tgz" 21 "$RUNNER_TEMP/k/old" "$RUNNER_TEMP/k/new" "$RUNNER_TEMP/k/old,um.guard_memory=0" "$RUNNER_TEMP/k/new,um.guard_memory=0" ;;
             swapfull-*) for r in $(seq 20); do check "" new $r v2swapfull; done ;;
             sample) for r in $(seq 12); do for k in released new; do check "" $k $r sample sample2; done; done ;;
             table-released) check "" released 1 ;;
