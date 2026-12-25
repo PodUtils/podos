@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**212 entries: 49 open, 26 partial, 0 blocked, 137 done.**
+**212 entries: 48 open, 26 partial, 0 blocked, 138 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 11 | 0 | 59 | 71 |
 | P2 | 14 | 11 | 0 | 59 | 84 |
-| P3 | 34 | 4 | 0 | 17 | 55 |
-| All | 49 | 26 | 0 | 137 | 212 |
+| P3 | 33 | 4 | 0 | 18 | 55 |
+| All | 48 | 26 | 0 | 138 | 212 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -245,7 +245,7 @@ There is no `XL`: split larger work into two entries.
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
 | [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
 | [T-235](core.md) | P1 | M | M1 | defect | partial | UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s |
-| [T-236](core.md) | P3 | S | M1 | defect | open | um_free_irq() frees an entry that the handler of SIGIO can still have |
+| [T-236](core.md) | P3 | S | M1 | defect | done | um_free_irq() frees an entry that the handler of SIGIO can still have |
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |

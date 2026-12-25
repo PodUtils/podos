@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 212 entries: 49 open, 26 partial, 0 blocked, 137 done.
+`TODO/INDEX.md` holds 212 entries: 48 open, 26 partial, 0 blocked, 138 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -156,19 +156,17 @@ each sibling issue addressed to podos, with its state.
     its own.
 66. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
 67. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
-68. T-236 (P3, M1): um_free_irq() frees an entry that the handler of SIGIO can
-    still have.
-69. T-218 (P3, M2): Downloads of a build that have one source and no pin of
+68. T-218 (P3, M2): Downloads of a build that have one source and no pin of
     podos.
-70. T-219 (P3, M2): Zig stopped one unkernel build with "No available targets".
-71. T-220 (P3, M2): The headers package of a native kernel can hold a temporary
+69. T-219 (P3, M2): Zig stopped one unkernel build with "No available targets".
+70. T-220 (P3, M2): The headers package of a native kernel can hold a temporary
     file of kbuild.
-72. T-235 (P1, M1, partial): UML: TCP through passt loses packets, and an
+71. T-235 (P1, M1, partial): UML: TCP through passt loses packets, and an
     upload can fall below 1 MiB/s.
-73. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
+72. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
     an 8370C.
-74. T-290 (P3, M2): docker load takes no OCI archive of podos.
-75. T-330 (P1, M1, partial): UML: TCP connections of the guest hang for
+73. T-290 (P3, M2): docker load takes no OCI archive of podos.
+74. T-330 (P1, M1, partial): UML: TCP connections of the guest hang for
     minutes after passt stood still under full load.
 
 New asks of podvm (#2) and podinit (#3) come first.
