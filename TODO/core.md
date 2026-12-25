@@ -7595,6 +7595,12 @@ kernels/linux/build.sh uml-inproc all   # runs check-inproc.sh
 vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 ```
 
+2026-12-25, Linux 7.4. Run 51732633590 of `kernels.yml` (commit `b53bf533`) is green for
+`uml-inproc`: the whole boot check on an Intel Xeon (459 s, 50 of 50 power-offs), and 25 of
+25 rows of the hosts that refuse things. The kernel has the SHA-256 `6c8626ab…`, the same
+as from a leased machine. There the boot check passed on an AMD EPYC of Zen 4, and on one
+of Zen 2. This kernel has `HZ=250` and `inproc/0126` to `0149`.
+
 # T-096: The TLB sync of UML can undo a change of a page table entry
 
 **Source:** The review of T-095 (2026-12-16)
