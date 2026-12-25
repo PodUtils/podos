@@ -29,7 +29,7 @@ fail() {
 	echo "boot check $name: fail: hostwrite: $*" >&2
 	exit 1
 }
-user() { said="$(python3 -I "$here/hostwrite-user.py" "$1" "$log" "$d/share")"; }
+user() { python3 -I "$here/hostwrite-user.py" "$1" "$log" "$d/share"; }
 begin() { # begin NAME: an empty share and a new log
 	log="$d/$1.log" rc=0
 	rm -rf "$d/share" && mkdir "$d/share" && : >"$log"
