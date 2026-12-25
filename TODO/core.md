@@ -12804,7 +12804,7 @@ PODOS_KEPT_ONLY=1 hypervisors/qemu/build.sh amd64   # with docker.io and the Alp
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -12835,6 +12835,19 @@ reads it.
 ```sh
 grep -L "No available targets" LOGS   # the logs of the job unkernel of 20 runs
 ```
+
+## Done
+
+2026-12-25. The cause is in the source of Zig 0.16.0. The threads of `prelink_group` call
+`initializeLLVMTarget()` with no lock (`src/codegen/llvm.zig`, `src/link/Lld.zig`), and
+`TargetRegistry::RegisterTarget()` of LLVM is not safe for threads. A thread that stops
+before `FirstTarget = &T` for `arm64_32` takes `aarch64` out of the list when it goes on, and
+its name stays set, so nobody adds it again. A copy of that function with a stop at that
+place gives the same text each time. Not shown: the fault in the binary of Zig itself.
+
+`kernels/unkernel/tools/zig-retry.c` runs each Zig of the build. After this text and no
+other it runs the command again one time and prints a line. `zig-retry-test.sh` has eight
+cases, and the smoke test runs them.
 
 # T-220: The headers package of a native kernel can hold a temporary file of kbuild
 

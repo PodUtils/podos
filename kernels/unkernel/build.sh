@@ -117,8 +117,15 @@ step_listed() {
 }
 
 use_toolchain() {
-	export PATH="$tools/llvm/bin:$tools/zig:$tools/node/bin:$PATH"
-	export ZIG="$tools/zig/zig"
+	# Zig through a program that tries again after a known fault of it (T-219).
+	local z="$tools/zig-retry" c="$here/tools/zig-retry.c"
+	if [ ! -x "$z/zig" ] || [ "$c" -nt "$z/zig" ]; then
+		mkdir -p "$z"
+		"$tools/zig/zig" cc -target "$(uname -m)-linux-musl" -static -s -O2 -Wall -Werror -D_GNU_SOURCE \
+			"-DZIG_REAL=\"$tools/zig/zig\"" -o "$z/zig.new" "$c"
+		mv "$z/zig.new" "$z/zig"
+	fi
+	export PATH="$tools/llvm/bin:$z:$tools/node/bin:$PATH" ZIG="$z/zig"
 	use_sources
 }
 
@@ -216,6 +223,7 @@ step_smoke() {
 	local b="$src/vendor/build"
 	"$here/smoke/smoke.sh" "$src" "$b/bundle/unkernel.wasm" "$b/distro/debian.erofs" \
 		"$tools/zig/zig" "$work" | tee "$work/smoke.txt"
+	"$here/tools/zig-retry-test.sh" "$tools/zig/zig" cc -target "$(uname -m)-linux-musl" -static | tee -a "$work/smoke.txt"
 	step_forms | tee -a "$work/smoke.txt"
 	step_sdk | tee -a "$work/smoke.txt"
 }
