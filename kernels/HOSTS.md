@@ -55,7 +55,7 @@ One list for `uml`, `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
 | 11 | the guest panicked | start it again, later each time |
 | 12, 13 | `uml-inproc`: a host process was lost; a guest CPU stood still | keep the `um:` lines, start it again |
 | 14 | the host refuses what this mode needs | take another mode or kernel, or change the host. A second try ends the same way |
-| 15 | the host has too little: processes (`uml` needs 3, `uml-smp` 4, `uml-inproc` 8 to boot), or room for the memory file | raise the limit, give less with `mem=`, or wait |
+| 15 | the host has too little: processes (`uml` needs 3, `uml-smp` 4, `uml-inproc` 8 to boot), or room for the memory file. `uml-inproc` also later: its CPUs stood still because the host refused a process or a thread | raise the limit, give less with `mem=`, or wait |
 | 134 | a panic, where the limit of core files is not 0: there is a core as large as `mem=`. Not as the first process of a container: there it is 11 | as 11. Use `ulimit -c 0` |
 | other, such as 137 | a signal of the host ended the kernel (often its OOM killer) | start it again, later each time |
 

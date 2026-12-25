@@ -4,17 +4,18 @@ inproc/0139 wrote a line when the host refuses a thread, but not when it refuses
 process: um_zygote() left its loop without a word. A guest started with "prlimit
 --nproc=50" ended with 13 and named no limit.
 
-Both write the line now, in the form of the other lines about the host ("um: host:
-NEED: ..."). When the guest then ends because its CPUs stand still, and the last try to
-make a thread or a process was refused, the exit code is 15: the host has too little.
+Both write a line now. When the guest then ends because its CPUs stand still, and the
+last try to make a thread or a process was refused, the exit code is 15, "the host
+has too little", and the last line has the form of the other ones for that code: "um:
+host: NEED: ..." (kernels/HOSTS.md).
 
 Reproducer: "few processes" in kernels/linux/boot/check-inproc.sh.
 ---
- arch/um/inproc/host.c | 34 +++++++++++++++++++++++++++-------
- 1 file changed, 27 insertions(+), 7 deletions(-)
+ arch/um/inproc/host.c | 34 +++++++++++++++++++++++++++++-----
+ 1 file changed, 29 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index c6f7819..1f8fe3f 100644
+index c6f7819..4c0d673 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -720,6 +720,22 @@ void __noreturn um_child(struct um_hthread *ht)
@@ -33,7 +34,7 @@ index c6f7819..1f8fe3f 100644
 +
 +	WRITE_ONCE(um_refused, 1);
 +	if (!xchg(&said, 1))
-+		um_hprintf("um: host: processes: the host refuses one more %s (%ld) and programs wait for it; raise its limit of processes (pids.max, TasksMax=, ulimit -u)\n",
++		um_hprintf("um: the host refuses one more %s (%ld): programs wait for it. A limit of processes (pids.max, TasksMax=, ulimit -u)?\n",
 +			   what, err);
 +}
 +
@@ -86,15 +87,15 @@ index c6f7819..1f8fe3f 100644
  	}
  }
  
-@@ -1911,8 +1930,9 @@ static void um_check_stuck(void)
+@@ -1911,6 +1930,11 @@ static void um_check_stuck(void)
  			if (other != cpu && !READ_ONCE(um_vcpus[other].idle) && READ_ONCE(um_vcpus[other].ht))
  				um_show_cpu(&um_vcpus[other]);
  		if (end > 0 && seen[cpu].own >= end * second) {
--			um_hprintf("um: guest CPU %d stands still: the guest ends\n", cpu);
--			um_end_guest(UM_EXIT_STUCK);
-+			um_hprintf("um: guest CPU %d stands still%s: the guest ends\n", cpu,
-+				   READ_ONCE(um_refused) ? ", and the host refuses it a process" : "");
-+			um_end_guest(READ_ONCE(um_refused) ? UML_EXIT_SHORT : UM_EXIT_STUCK);
++			if (READ_ONCE(um_refused)) {	/* the form of os-Linux/hostcheck.c, for who reads the last line */
++				um_hprintf("um: host: processes: guest CPU %d stands still, for the host refuses one more process or thread; raise its limit (pids.max, TasksMax=, ulimit -u) or give fewer CPUs with ncpus=\n",
++					   cpu);
++				um_end_guest(UML_EXIT_SHORT);
++			}
+ 			um_hprintf("um: guest CPU %d stands still: the guest ends\n", cpu);
+ 			um_end_guest(UM_EXIT_STUCK);
  		}
- 	}
- }

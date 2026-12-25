@@ -699,10 +699,13 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   ptrace refuse a segment base outside the user addresses, as an x86 kernel
   does. Check `segbase` (`boot/segbase.c`). In `uml-inproc` a program with a base
   of `%gs` pays about 1.3 us more for each system call (patch `inproc/0142`). Such
-  a program must set the base with `arch_prctl()`. After the bare instruction
-  `wrgsbase`, the next system call ends the guest: a panic, exit code 11. The
-  auxiliary vector (`AT_HWCAP2`) says that the instruction is not available, as a
-  program must check before it uses it.
+  a program must set the base with `arch_prctl()`. The kernel does not hear of an
+  instruction that changes `%gs`. After `mov $0, %gs`, or `wrgsbase` with an address
+  that is not mapped, the next system call works (patch `inproc/0148`). After
+  `wrgsbase` with an address that is mapped and writable, it writes 4 bytes 80 bytes
+  behind the base and 8 bytes 8 bytes behind it, and ends the guest: a panic, exit
+  code 11. A program must look at `AT_HWCAP2` before it uses `wrgsbase`, and that says
+  no.
 * `0111` (T-082, seccomp mode): a stub with more than 256 mappings unmaps the
   guest range before it goes to the stub pool, not when a new process takes it.
   Check `forkburst`.
@@ -1356,7 +1359,11 @@ fault of this kernel that lost memory or ended the machine:
 | `forkcow` | memory that processes share after a fork counts one time |
 | `badframe` | a bad signal frame ends the program, not the machine |
 | `nxjump`, `nxjump limit` | a jump into a private, a shared and a memfd page without exec permission gives SIGSEGV, also in a program under a memory limit, and in its heap (patches `inproc/0128` and `0150`) |
-| `bigrange` | `MAP_POPULATE`, `mlock()`, `MADV_DONTNEED` and `munmap()` of 384 MiB do not hold up the two CPUs (patch `inproc/0130`) |
+| `bigrange` | `MAP_POPULATE`, `mlock()`, `MADV_DONTNEED` and `munmap()` of 384 MiB, and `mmap(MAP_FIXED)` over that much in use, do not hold up the two CPUs (patches `inproc/0130` and `0149`) |
+| `populate` | the host fills the pages of `MADV_POPULATE_WRITE`; `mlock()` of memory with no access is an error, and `MLOCK_ONFAULT` fills nothing (patches `inproc/0133` and `0146`) |
+| `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
+| `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
+| few processes | the host refuses each new process while the guest runs: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |

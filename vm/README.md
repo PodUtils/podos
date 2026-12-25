@@ -148,7 +148,7 @@ left. Start no machine while the result is below 1 GB.
 | no disk at `ubd0=` | 11 | 11 | a panic: the console says `Unable to mount root fs` |
 | a guest CPU stood still for a minute, and the watcher ended the machine (`um.stuck_end=SECONDS`, 0: never) | 13 | - | keep the `um:` lines of the console, and start again |
 | the host refuses what this kernel needs | 14 | 14 | take the next kernel: a new start ends the same way. The line `um: host:` says what is refused and what to do |
-| the host has too little: processes, or room for the memory | 15 | 15 | the same line: raise the limit or give less with `mem=` |
+| the host has too little: processes (for `uml-inproc` also while it runs), or room for the memory | 15 | 15 | the same line: raise the limit or give less with `mem=` |
 | the kernel refuses a word, or a power-off for a signal took more than 30 s | 1 | 1 | read the last lines of the console |
 
 `rw/state` of the seed says the rest (`SEED.md`): `state=starting`, `running` or

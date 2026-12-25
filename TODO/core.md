@@ -7718,8 +7718,8 @@ room.
 
 ## Approach
 
-1. Done: exit code 13 (`inproc/0126`), and a line that the host refuses a thread
-   (`inproc/0139`).
+1. Done: the guest ends (`inproc/0126`), with exit code 15 and a line that names the limit,
+   for a thread and for a process (`inproc/0139` and `0147`; boot check "few processes").
 2. No wait with the lock of a run queue: when there is no thread, `um_switch_mm()` goes
    to the first process, where each guest CPU has a thread of its own.
    `finish_arch_post_lock_switch()` then enters the process of the program, with no
@@ -10023,6 +10023,10 @@ name of the function. It does not end a guest that the host holds up.
 | `um_claim()` | a thread of a host process | 13. The cure is T-099 |
 | `um_hp_new()`, also from `um_mm_lost()` | the zygote | 13. The zygote ends with the first process |
 | `seg_lock()` | another CPU in one host call | the host call; 13 |
+| `list_lock()` (`um_list_lock`) | another CPU that takes a host process from a list or puts one back | a few instructions with interrupts off; 13 when that CPU is gone |
+| `um_gs_begin()` | another thread of the program that maps one page | one host call; 13 |
+| a fault in a part of a program file | reclaim, for the lock of the page table | one page of reclaim, with interrupts on (`inproc/0145`) |
+| `mmap(MAP_FIXED)` over more than 4 MiB in use | the host | in pieces since `inproc/0149`; a loader still does it in one call |
 | `um_tlb_sync()` | the lock of the address space at the host | the call of the other CPU, which is short since `inproc/0130` |
 | `um_hp_fork()`, a list of more than some 230 ranges | the child to read it | interrupts are on; the reaper marks a child that has ended |
 | `um_hp_fork()`, the `clone()` | the host copies the page tables | one call that cannot be cut: about 10 ms for each GiB that is in use |
@@ -10043,7 +10047,7 @@ name of the function. It does not end a guest that the host holds up.
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc boot   # bigrange, standstill
+kernels/linux/build.sh uml-inproc boot   # bigrange, standstill, few processes
 ```
 
 # T-180: uml-smp: a program with the alignment check flag loses its stub
@@ -10389,11 +10393,12 @@ now. With 1, 2 and 4 CPUs, 40 programs of 4 threads under timer signals and fork
 0 wrong reads. `getppid()` on a leased machine: 1.1 us with a base, 0.9 us not
 rewritten, 0.06 us for a normal program.
 
-Not covered: a program that uses the instruction `wrgsbase` and never calls
-`arch_prctl()`. Its next system call ends the guest with a panic and exit code 11, at
-`um_entry_start` or in `um_signal()`. When a timer signal comes before that call, the
-kernel sees the base and the program goes on (6 of 6). `AT_HWCAP2` is 0, so a
-program that asks does not use the instruction.
+Step 3, second part: `inproc/0148`. A program can change `%gs` with an instruction, and the
+kernel does not hear of it. `mov $0, %gs` ended the guest with a panic at the next
+rewritten system call. That call works now, also after `wrgsbase` with an address that
+is not mapped (check `gsinsn`). Not covered: `wrgsbase` with an address that is mapped and
+writable. The way in does not fault there, writes into that memory, and the guest
+panics. `AT_HWCAP2` is 0, so a program that asks does not use the instruction.
 
 # T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
 

@@ -243,9 +243,11 @@ if command -v prlimit >/dev/null; then
 	k=$!
 	for _ in $(seq 300); do ! grep -aq 'podos-boot: Linux' "$log" 2>/dev/null || break; sleep 0.1; done
 	sleep 1
-	for p in $(pgrep -f "^$dir/linux "); do prlimit --pid "$p" --nproc=1:1 2>/dev/null || true; done
+	n=0
+	for p in $(pgrep -f "^$dir/linux "); do ! "${as[@]}" prlimit --pid "$p" --nproc=1:1 || n=$((n + 1)); done
 	wait "$k" || rc=$?
-	if [ "$rc" != 15 ] || ! grep -aq '^um: host: processes: the host refuses' "$log"; then
+	[ "$n" -gt 1 ] || fail "few processes: the limit was set for $n processes only"
+	if [ "$rc" != 15 ] || ! tail -n 1 "$log" | grep -aq '^um: host: processes: '; then
 		grep -a '^um:\|podos-boot' "$log" | tail -n 12 | cut -c1-200 >&2
 		fail "few processes: exit $rc, not 15 with a line that names the limit"
 	fi
