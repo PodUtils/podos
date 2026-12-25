@@ -11,14 +11,14 @@ code: "um: host: NEED: ..." (kernels/HOSTS.md).
 
 Reproducer: "few processes" in kernels/linux/boot/check-inproc.sh.
 ---
- arch/um/inproc/host.c | 42 +++++++++++++++++++++++++++++++++++++-----
- 1 file changed, 37 insertions(+), 5 deletions(-)
+ arch/um/inproc/host.c | 43 ++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 38 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 6c6404c..e78e697 100644
+index 7d91f12f1f6d2cf7867dc136210c1f1a5483a361..f2978887d6b28e1ff671eb901b843861d16b1b6d 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
-@@ -723,6 +723,30 @@ void __noreturn um_child(struct um_hthread *ht)
+@@ -736,6 +736,30 @@ void __noreturn um_child(struct um_hthread *ht)
  }
  
  /* The zygote: a process with nothing but the kernel's mappings, the parent image of every process for an exec */
@@ -49,7 +49,7 @@ index 6c6404c..e78e697 100644
  static void __noreturn um_zygote(void)
  {
  	u32 seq;
-@@ -733,6 +757,7 @@ static void __noreturn um_zygote(void)
+@@ -746,6 +770,7 @@ static void __noreturn um_zygote(void)
  			struct um_hproc *hp = um_hp_get(0);
  			struct um_hthread *ht = um_ht_get(um_ht_reserve);
  			int n = READ_ONCE(um_nr_zygote_made), t;
@@ -57,7 +57,7 @@ index 6c6404c..e78e697 100644
  
  			if (!hp || !ht) {
  				if (hp)
-@@ -746,12 +771,15 @@ static void __noreturn um_zygote(void)
+@@ -759,12 +784,15 @@ static void __noreturn um_zygote(void)
  			hp->clean = true;
  			um_nr_zyg++;
  			__atomic_add_fetch(&um_clones, 1, __ATOMIC_SEQ_CST);
@@ -74,7 +74,7 @@ index 6c6404c..e78e697 100644
  			for (t = 0; t < 100000 && READ_ONCE(um_nr_zygote_made) == n; t++)
  				asm volatile("pause");
  			__atomic_sub_fetch(&um_clones, 1, __ATOMIC_SEQ_CST);
-@@ -810,7 +838,6 @@ void um_spawn_thread(void)
+@@ -823,7 +851,6 @@ void um_spawn_thread(void)
  	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
  	struct um_hproc *hp = self->hp;
  	struct um_hthread *ht;
@@ -82,7 +82,7 @@ index 6c6404c..e78e697 100644
  	long err;
  
  	/* first: who puts the next spare after this line sends a signal of its own */
-@@ -823,9 +850,9 @@ void um_spawn_thread(void)
+@@ -836,9 +863,9 @@ void um_spawn_thread(void)
  	err = um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
  	if (err < 0) {
  		WRITE_ONCE(hp->spare, ht);
@@ -95,11 +95,12 @@ index 6c6404c..e78e697 100644
  	}
  }
  
-@@ -1927,6 +1954,11 @@ static void um_check_stuck(void)
+@@ -2040,6 +2067,12 @@ static void um_check_stuck(void)
  			if (other != cpu && !READ_ONCE(um_vcpus[other].idle) && READ_ONCE(um_vcpus[other].ht))
  				um_show_cpu(&um_vcpus[other]);
  		if (end > 0 && seen[cpu].own >= end * second) {
 +			if (um_refuses()) {	/* the form of os-Linux/hostcheck.c, for who reads the last line */
++				os_out_last();
 +				um_hprintf("um: host: processes: guest CPU %d stands still, for the host refuses one more process or thread; raise its limit (pids.max, TasksMax=, ulimit -u) or give fewer CPUs with ncpus=\n",
 +					   cpu);
 +				um_end_guest(UML_EXIT_SHORT);
