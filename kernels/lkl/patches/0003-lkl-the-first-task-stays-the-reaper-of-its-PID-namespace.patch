@@ -1,0 +1,42 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] lkl: the first task stays the reaper of its PID namespace
+
+lkl_run_init() set init_pid_ns.child_reaper to 0 and then started
+idle_host_task. alloc_pid() of 7.4 gives -EINVAL for each PID but 1 in a
+namespace that has no reaper. 6.18 asks that only for a PID that the caller
+chose (clone3 with set_tid). So idle_host_task did not start, the result of
+syscalls_init() was dropped, and nothing gave the CPU of LKL to a host thread:
+the idle task ran in a loop, and the first lkl_syscall() waited for ever.
+
+Leave child_reaper as fork set it: PID 1. This task is host0, which does not
+exit, so find_child_reaper() never looks for another one. A failure of
+syscalls_init() is a panic with one line now, not a hang.
+
+What can go wrong: a task whose parent ends goes to host0 now, where it had
+the parent NULL before. SIGCHLD is ignored there, so it is reaped at its end.
+The tests many_syscall_threads and new_tgid_threads of tools/lkl/tests/boot.c
+make and end such tasks.
+
+Reproducer: kernels/lkl/build.sh smoke. Without this patch it stops after
+120 s with no line "lkl-getpid 1".
+---
+diff --git a/arch/lkl/kernel/setup.c b/arch/lkl/kernel/setup.c
+index 3af214e03da57d80478a429fbe404a6074f1dcb0..c243520f7a6a5102738a4ff0eb4a2381517dd2cd 100644
+--- a/arch/lkl/kernel/setup.c
++++ b/arch/lkl/kernel/setup.c
+@@ -188,9 +188,12 @@ static int lkl_run_init(struct linux_binprm *bprm)
+ 
+ 	set_binfmt(&lkl_run_init_binfmt);
+ 
+-	init_pid_ns.child_reaper = 0;
+-
+-	syscalls_init();
++	/*
++	 * This task stays the reaper of init_pid_ns: alloc_pid() makes no
++	 * task but PID 1 in a namespace with no reaper.
++	 */
++	if (syscalls_init())
++		panic("lkl: cannot start the tasks for the calls of the host");
+ 
+ 	/* The host takes over this task; nobody will join its old thread. */
+ 	if (lkl_ops->thread_detach)

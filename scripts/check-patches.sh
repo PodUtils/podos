@@ -190,7 +190,20 @@ set_linux() {
 	done
 }
 
-set_lkl() { . kernels/lkl/pin.env; by_commit lkl "$LKL_REPO" "$LKL_COMMIT" "$root"/kernels/lkl/patches/*.patch; }
+# LKL is a port of lkl/linux to a release of kernel.org: later commits of
+# lkl/linux are not in it.
+set_lkl() {
+	local new tag
+	. kernels/lkl/pin.env
+	tag=${LKL_SRC_URL##*/linux-}
+	tagged lkl "$LINUX_REPO" "v${tag%.tar.xz}" 'v[0-9]*' "$root"/kernels/lkl/patches/*.patch
+	if ! net git ls-remote https://github.com/lkl/linux.git HEAD >"$work/head"; then
+		skip lkl "no HEAD of lkl/linux: $(tail -n 1 "$work/err")"
+		return
+	fi
+	new=$(cut -f1 "$work/head")
+	[ "$new" = "$LKL_COMMIT" ] || echo "check-patches: lkl: lkl/linux is at $new, and patches/0001 ports $LKL_COMMIT: read the commits between them"
+}
 set_passt() { . vm/passt/pin.env; by_commit passt "$PASST_REPO" "$PASST_COMMIT" "$root"/vm/passt/patches/*.patch; }
 set_unkernel() { . kernels/unkernel/pin.env; by_commit unkernel "$UNKERNEL_REPO" "$UNKERNEL_COMMIT" "$root"/kernels/unkernel/patches/unkernel/*.patch; }
 

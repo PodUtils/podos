@@ -8475,49 +8475,60 @@ the disk. The kernels of 7.3.7 fail the same check.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
-`liblkl.a` is on Linux 6.18.0, and each other kernel of podos is on 7.x.
-`lkl/linux` has no tree after 6.18 (read on 2026-12-24: master `276e63de2375`
-is 6.18.0). A port by podos builds and links on 7.4, but the smoke program
-hangs. The library stays on the pin of `kernels/lkl/pin.env`.
+`liblkl.a` was on Linux 6.18.0, and each other kernel of podos is on 7.x. The
+smoke program of a port to 7.4 stopped before its first call.
 
 ## Premise
 
-The branch `wip/lkl74` holds the port. Its patch `linux-7.4/0001` of LKL is
-`lkl/linux` master merged onto v7.4 (9 conflicts). Its patch `0002` lets the
-kernel program `kallsyms` read a vmlinux of the type `ET_REL`. `LKL_TRIAL=7.4` of
-`kernels/lkl/build.sh` builds it.
+`lkl/linux` has no tree after 6.18 (master `0c39b6fbf482`, read on 2026-12-25), so
+podos keeps the port as `kernels/lkl/patches/0001`.
 
-Measured in run 51524497569 with `loglevel=8 initcall_debug`: each initcall
-returns, and the last line is `Run /init as init process`. No panic and no
-warning follows. Two stack snapshots, 4 s apart, show the thread of the idle
-task in `do_idle()` (`tick_nohz_next_event()`, `arch_cpu_idle_enter()`), with
-23 s of CPU time. Each other thread waits on a futex. The main thread waits in
-`lkl_start_kernel()` for `init_sem`, which `lkl_run_init()` posts.
-
-So the init task sleeps between `kernel_execve("/init")` and the `sem_up()` of
-`lkl_run_init()`. The idle task spins because `wakeup_idle_host_task()` does
-nothing before `syscalls_init()`. That is a result, not the cause.
-
-Not known: what the init task waits for. 7.4 changed `begin_new_exec()`: it
-closes files and cancels io_uring earlier, `exec_mmap()` allocates a
-`task_exec_state`, and `setup_new_exec()` releases the old address space.
+The cause: `lkl_run_init()` set `init_pid_ns.child_reaper` to 0 and then started
+`idle_host_task`. `alloc_pid()` of 7.4 gives -EINVAL for each PID but 1 in a
+namespace with no reaper; 6.18 asks that for `set_tid` only. The result was not
+read. With no `idle_host_task` nothing gives the CPU of LKL to a host thread. Task
+1 did not sleep in `begin_new_exec()`: a debugger shows that `lkl_start_kernel()`
+returned and that the first `lkl_syscall()` waited.
 
 ## Approach
 
-1. Print the state and the kernel stack of task 1 from the idle task, or put
-   `lkl_printf()` between the steps of `begin_new_exec()`.
-2. Fix the wait in `arch/lkl`, or drop the port when `lkl/linux` has a tree on
-   7.4 or later.
+1. Patch `0003`: `child_reaper` stays PID 1, and a failure there is a panic with
+   one line.
+2. Patch `0004`: barriers for the virtio devices (pull request 660 of `lkl/linux`).
+3. `0112` and `0113` of `kernels/linux/patches/linux-7.4`: a shorter boot.
+4. `kernels/lkl/check.sh`: the tests of LKL as static programs, in each build.
+5. The 6.18 pin, its patches and its kept copy are deleted.
+
+## Done
+
+Measured on 2026-12-25 on a Linux 6.18 x86_64 test machine with 5 CPUs:
+
+* Without `0003` the smoke program stops for 120 s; with it, `lkl-getpid 1`. No other
+  change between the two runs.
+* `check.sh` passes on the released 6.18 library and on this one: boot 35 tests, disk
+  10 each with ext4, btrfs, XFS and VFAT, net 11 each on loopback and on a pipe.
+* No hang: 100 of 100 smoke runs, 150 of 150 boot tests, and 100 of 100 for loopback
+  and for each file system.
+* Two clean builds in two directories give the same bytes in each file.
+* Speed, 6.18 against 7.4: `getpid` 48 to 89 ns against 47 to 77 ns (medians of five
+  runs), boot 82 ms against 55 ms (median of 15, with `0112` and `0113`).
+* `liblkl.a` is 22.8 MB; it was 20.6 MB.
+
+7.4 selects no `CONFIG_CRYPTO` for the file systems: they use the library functions.
+LKL had no call that reaches it (no `AF_ALG`). `/proc/crypto` is gone.
+
+Not measured: `0004` on an arm64 host. podos releases x86_64 only.
 
 ## Prove
 
 ```sh
-LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
+kernels/lkl/build.sh all   # smoke, then 7 lines "check: ... tests pass"
 ```
+
 
 # T-116: PVM host interface updates and open review items
 

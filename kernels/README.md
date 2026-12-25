@@ -1346,13 +1346,20 @@ tests.
 
 ## The LKL library
 
-`lkl/build.sh` builds the Linux Kernel Library of `lkl/linux` at the
-commit of `lkl/pin.env` (Linux 6.18.0) for x86_64 musl with the pinned
-LLVM, `HZ=100` (`lkl/lkl.config`), against a musl sysroot of the pinned
-Debian snapshot. Patches `lkl/patches/0001` (accept the target
-`x86_64-linux-musl`) and `0002` (`sys/types.h` in `lkl.h`) make the musl
-build work. The smoke test links `lkl/smoke.c` static against `liblkl.a`,
-boots LKL in the process and calls `getpid` (pid 1). The release has
+`lkl/build.sh` builds the Linux Kernel Library for x86_64 musl with the
+pinned LLVM, `HZ=100` (`lkl/lkl.config`), against a musl sysroot of the
+pinned Debian snapshot. The source is Linux 7.4 of kernel.org (`lkl/pin.env`)
+with the patches of `lkl/patches/`. `lkl/linux` has no tree after 6.18, so
+`0001` is its port to 7.4: the library of `lkl/linux` at `LKL_COMMIT`, with
+the changes for 7.4 and musl. `0002` to `0004` are repairs of podos and of
+LKL. When `lkl/linux` has a new commit, `scripts/check-patches.sh lkl` says so.
+
+The step `smoke` links `lkl/smoke.c` static against `liblkl.a`, boots LKL in
+the process and calls `getpid` (pid 1). The step `check` (`lkl/check.sh`)
+builds the tests of LKL as static programs and runs them with no root: boot
+(files, epoll, threads), a disk with ext4, btrfs, XFS and VFAT, and the
+network in one kernel and between two kernels. It needs `mkfs` for the four
+file systems. The release has
 `lkl-liblkl.a` (no debug info), `lkl-headers.tar.gz`, `lkl-config`,
 `lkl-BUILDINFO.txt` and `lkl-artifact.json` (roles `library`, `headers`;
 `linking` `static`). No `liblkl.so`. A consumer links with

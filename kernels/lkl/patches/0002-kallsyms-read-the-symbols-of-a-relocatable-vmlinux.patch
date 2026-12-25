@@ -1,0 +1,45 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] kallsyms: read the symbols of a relocatable vmlinux (LKL)
+
+LKL links vmlinux with "ld -r": the file is of the type ET_REL, and the
+value of each symbol is relative to its section. scripts/kallsyms of 7.4
+reads the ELF file itself, not the output of nm, takes only ET_EXEC and
+ET_DYN, and uses the bare value. Take ET_REL too, and add the address of the
+section, as nm does.
+
+Reproducer: build liblkl.a on Linux 7.4 without this patch: the link stops
+with "Invalid ELF type file .tmp_vmlinux1".
+---
+diff --git a/scripts/kallsyms-sysmap.c b/scripts/kallsyms-sysmap.c
+index 1cb3b177515754e84adf4f2952686da24e189c15..f824df340ffc28a119f18a0565c44727f7c419e4 100644
+--- a/scripts/kallsyms-sysmap.c
++++ b/scripts/kallsyms-sysmap.c
+@@ -198,6 +198,9 @@ static struct sysmap_symbol *elf_read_symbols(const struct elf_file *elf,
+ 					   size_t *nr_kept)
+ {
+ 	struct sysmap_symbol *syms = xmalloc(elf->nr_syms * sizeof(*syms));
++	Elf_Ehdr *ehdr = elf->base;
++	/* LKL links vmlinux with -r: its symbols are relative to a section. */
++	const bool rel = elf_parser.r2(&ehdr->e32.e_type) == ET_REL;
+ 	size_t i, n = 0;
+ 
+ 	for (i = 1; i < elf->nr_syms; i++) {
+@@ -209,6 +212,8 @@ static struct sysmap_symbol *elf_read_symbols(const struct elf_file *elf,
+ 			continue;
+ 
+ 		syms[n].addr = sym_value(sym);
++		if (rel && sym_shndx(sym) < elf->shnum)
++			syms[n].addr += shdr_addr(elf_section(elf, sym_shndx(sym)));
+ 		syms[n].name = name;
+ 		syms[n].type = type;
+ 		n++;
+@@ -224,7 +229,8 @@ struct sysmap *sysmap_read(const char *path)
+ 	struct sysmap *map = xcalloc(1, sizeof(*map));
+ 
+ 	/* The names point into the mapping; keep it until the map is freed. */
+-	if (elf_open_ro(path, (1 << ET_EXEC) | (1 << ET_DYN), &map->elf))
++	if (elf_open_ro(path, (1 << ET_EXEC) | (1 << ET_DYN) | (1 << ET_REL),
++			&map->elf))
+ 		exit(EXIT_FAILURE);
+ 	map->syms = elf_read_symbols(&map->elf, &map->nr_syms);
+ 	map->addr_width = elf_map_long_size(map->elf.base) * 2;

@@ -9,8 +9,8 @@ tar. So the linux-headers package can hold a .tmp_NAME.h, and two builds
 of the same tree give two packages.
 
 With KDEB_NO_LIBC_DEV set, mkdebian does not name linux-libc-dev, so
-nothing writes headers while binary-headers copies them. podos does not
-ship that package.
+nothing writes headers while binary-headers copies them. No release of podos
+has that package (build.sh deleted it after each build), so nothing is lost.
 
 What can go wrong: a build that needs linux-libc-dev and sets the variable
 gets no such package. Without the variable nothing changes.
