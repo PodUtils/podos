@@ -91,29 +91,34 @@ def check_meta(args):
         seen.add(file_id(f))
     if len(raw) != info["size"] or hashlib.sha256(raw).hexdigest() != info["sha256"]:
         raise Fault("BUILDINFO does not match the manifest")
-    lines = raw.decode("utf-8").splitlines()
-    header = unique([s for s in lines if s.startswith("image ")], "image line")
-    digest = unique([s for s in lines if s.startswith("ext4 (decompressed)")], "ext4 digest line")
-    hm = re.fullmatch(rf"image {re.escape(iid)}: [^\n]+, SOURCE_DATE_EPOCH ([0-9]{{1,10}})", header)
-    dm = re.fullmatch(rf"ext4 \(decompressed\) sha256 ({HEX}); .+", digest)
-    if not hm or not dm or int(hm[1]) > 0xffffffff:
-        raise Fault("invalid image, ext4 sha256 or canonical mtime in BUILDINFO")
-    return doc["release"], packed, dm[1], int(hm[1]), seen
+    return doc["release"], packed, raw_ext4(doc), seen
 
 
-def check_base(f, digest, epoch):
+def raw_ext4(doc):
+    """The unpacked image: a COW file is valid against exactly this one."""
+    e = doc.get("ext4")
+    if (not isinstance(e, dict) or type(e.get("size")) is not int or e["size"] <= 0
+            or type(e.get("mtime")) is not int or not 0 <= e["mtime"] <= 0xffffffff
+            or not isinstance(e.get("sha256"), str) or not re.fullmatch(HEX, e["sha256"])):
+        raise Fault("the manifest has no valid ext4 sha256, size and canonical mtime")
+    return e
+
+
+def check_base(f, want):
     s = os.fstat(f.fileno())
-    if s.st_size == 0 or s.st_mode & 0o222 or s.st_mtime_ns != epoch * 10**9:
-        raise Fault("base must be nonempty, read-only and have the exact release mtime")
-    if hashlib.file_digest(f, "sha256").hexdigest() != digest:
-        raise Fault("decompressed base does not match BUILDINFO")
-    return s.st_size
+    epoch = want["mtime"]
+    if s.st_size != want["size"]:
+        raise Fault("the decompressed base does not have the size in the manifest")
+    if s.st_mode & 0o222 or s.st_mtime_ns != epoch * 10**9:
+        raise Fault("base must be read-only and have the exact release mtime")
+    if hashlib.file_digest(f, "sha256").hexdigest() != want["sha256"]:
+        raise Fault("decompressed base does not match the manifest")
 
 
 def run(args):
-    release, packed, digest, epoch, seen = check_meta(args)
+    release, packed, want, seen = check_meta(args)
     report = {"release": release, "manifest_sha256": args.manifest_sha256,
-              "ext4_sha256": digest, "mtime": epoch}
+              "ext4_sha256": want["sha256"], "mtime": want["mtime"], "size": want["size"]}
     data = None
     if args.data_disk:
         with regular(args.data_disk) as f:
@@ -133,7 +138,7 @@ def run(args):
         with regular(args.base) as f:
             if file_id(f) == data:
                 raise Fault("data disk is the base")
-            report["size"] = check_base(f, digest, epoch)
+            check_base(f, want)
     else:
         if os.path.lexists(args.base):
             raise Fault("destination exists; use verify to check it")
@@ -149,8 +154,8 @@ def run(args):
                                stdout=stage, check=True)
                 stage.seek(0)
                 os.fchmod(stage.fileno(), 0o444)
-                os.utime(stage.fileno(), ns=(epoch * 10**9,) * 2)
-                report["size"] = check_base(stage, digest, epoch)
+                os.utime(stage.fileno(), ns=(want["mtime"] * 10**9,) * 2)
+                check_base(stage, want)
                 os.fsync(stage.fileno())
                 # Publish only after verification. link() never replaces a name.
                 os.link(stage.name, args.base)

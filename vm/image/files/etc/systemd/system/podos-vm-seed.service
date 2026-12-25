@@ -9,7 +9,7 @@ Before=sysinit.target systemd-sysctl.service ssh.service systemd-networkd.servic
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/lib/podos/vm-seed boot
-TimeoutStartSec=300
+TimeoutStartSec=900
 
 [Install]
 WantedBy=sysinit.target
