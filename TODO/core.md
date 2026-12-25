@@ -10575,7 +10575,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG aged   # with "files" for six 
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10598,10 +10598,17 @@ other kernels.
 2. When it fails: empty the lists one time in `__alloc_pages_may_oom()`, as a patch
    for all targets. Look first if a newer Linux has it.
 
+Result (2026-12-25): the steps of `refill` do not show it on `uml-smp` (0 of 40), for they wait
+2 s after each free, and the lists get empty by themselves meanwhile. When another CPU
+wants the memory at once, Linux ended a program in 29 and 20 of 60 rounds, and init in a
+third run (1 GiB, 4 CPUs). Patch `linux-7.4/0200`, for each target: 0 of 180 rounds. A guest
+that is really full loses its largest program as before. Linux master of 2026-12-16 has
+the same code as 7.4.
+
 ## Prove
 
 ```sh
-# "refill 20 60" in a uml-smp guest of 1 GiB: 0 of 20 rounds had no memory
+kernels/linux/boot/pcpfull.sh NAME IMAGE .work ZIG ncpus=4 seccomp=on   # uml-smp: 0 of 60 rounds had no memory
 ```
 
 # T-177: uml-inproc: memory of the guest kernel that grows on a short host is not stopped
