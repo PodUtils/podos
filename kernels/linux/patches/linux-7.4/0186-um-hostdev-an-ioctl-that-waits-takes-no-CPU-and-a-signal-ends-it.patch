@@ -1,0 +1,407 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 20:00:00 +0000
+Subject: [PATCH] um: hostdev=: an ioctl() that waits takes no CPU, and a signal ends it
+
+The stub made the ioctl() of a host device in its signal handler, with all signals
+blocked, and the thread of the UML CPU slept until the end. An ioctl() that waits
+then held that CPU. kill -9 did not end it, and a TLB flush of the program on
+another CPU waited with preemption off ("rcu_sched self-detected stall").
+
+Now the kernel starts the call as it starts guest code: the registers have the
+arguments, and the address is that of a syscall instruction in the stub page with a
+ud2 behind it. The signals of the stub are open there, so the kick that stops guest
+code ends the call, when the driver lets a signal do that. The address in the
+signal frame tells whether the host has made the call.
+
+ - For two ticks the CPU waits as before, so a short call costs the same. After that
+   the task sleeps for a tick between two looks.
+ - A signal for the program gives the kick. The program gets EINTR, or the call
+   again with SA_RESTART.
+ - A flush gives the kick to a call that lasts more than about 10 ms. The call is then
+   made again, after a tick. The program does not see that.
+ - A thread that waits for its first slot (uml_threads=) gets the first one in between.
+
+What can go wrong, and what is done about it:
+
+ - The task sleeps while its slot is odd, and a flush can spin on the only CPU. So the
+   flush looks at the word of the hand-off itself (um_host_call_over()): when the stub
+   has stopped, the host works on no memory for this slot. in_host_call is 2 only
+   after the stub got the word to go, so the state from before the call is not
+   taken for the end. The next call of the slot starts after a new look at the marks.
+ - With one CPU a flush had nothing to wait for. With hostdev= it looks now.
+ - An interrupt of the CPU must not kick a call whose task sleeps, or a task that runs
+   there later: um_running_stub and mm_id.cpu are cleared before the start.
+ - What was queued for the stub is made before the call and not with it, because the other
+   slots wait for the queue and the task may sleep.
+ - A call that ends with EINTR and no signal is made again. A timeout of such a call
+   starts again, too. A driver that has done a part of its work and then says EINTR
+   would do that part twice: natively a signal at that moment has the same effect.
+
+What stays: a driver that waits with signals off cannot be stopped. With uml_threads=1
+the other threads of the program do not run while the call waits.
+---
+--- a/arch/um/drivers/hostdev_kern.c
++++ b/arch/um/drivers/hostdev_kern.c
+@@ -359,15 +359,18 @@ static void hostdev_map_cut(struct hostd
+  */
+ static void hostdev_wait_calls(struct mm_context *ctx, struct mm_id *self)
+ {
+-	unsigned long end = jiffies + 5 * HZ;
++	unsigned long end = jiffies + 5 * HZ, kick = jiffies + HZ / 50;
+ 	int i;
+ 
+ 	for (i = 0; i < ctx->nr_stubs; i++) {
+ 		struct mm_id *id = mm_stub(ctx, i);
+ 
+-		while (id != self && READ_ONCE(id->in_host_call) && READ_ONCE(id->pid) > 0 &&
+-		       time_before(jiffies, end))
++		while (id != self && READ_ONCE(id->in_host_call) && !um_host_call_over(id) &&
++		       READ_ONCE(id->pid) > 0 && time_before(jiffies, end)) {
+ 			cpu_relax();
++			if (READ_ONCE(id->in_host_call) == 2 && time_after(jiffies, kick))
++				os_kick_stub(id);
++		}
+ 	}
+ }
+ 
+@@ -808,6 +811,41 @@ static bool hostdev_new_fd(struct mm_id
+ 	return host_call(id, __NR_close, ret, 0, 0, 0, 0, 0) == 0;
+ }
+ 
++/*
++ * The ioctl() itself. A short one is waited for as each call of the stub. After two
++ * ticks, or when somebody else wants the CPU, the task sleeps between two looks. A
++ * signal for the program ends the call, when the driver lets it. ID: its queue is
++ * empty, in_host_call is 1. MADE: false when nothing was done.
++ */
++static long hostdev_call(struct mm_id *id, int fd, unsigned int cmd, unsigned long arg, bool *made)
++{
++	unsigned long quick = jiffies + 2;
++	int ret;
++
++	*made = true;
++	um_tlb_stub_sleeps(id);
++	ret = os_stub_call_start(id, &current->thread.regs.regs, __NR_ioctl, fd, cmd, arg);
++	if (ret)
++		return ret;
++	smp_store_release(&id->in_host_call, 2);	/* um_host_call_over() */
++	for (;;) {
++		bool wait = time_before(jiffies, quick) && !need_resched() && !signal_pending(current);
++
++		ret = os_stub_call_wait(id, wait ? NSEC_PER_MSEC : 0);
++		if (ret)
++			break;
++		/* Another thread gets no slot of its own while this call holds the first one */
++		if (signal_pending(current) ||
++		    (!wait && !id->slot && atomic_read(&current->mm->context.want_first))) {
++			os_kick_stub(id);
++			schedule_timeout_uninterruptible(1);
++		} else if (!wait) {
++			schedule_timeout_interruptible(1);
++		}
++	}
++	return ret < 0 ? ret : os_stub_call_result(id, made);
++}
++
+ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ {
+ 	struct hostdev_file *hf = file->private_data;
+@@ -816,7 +854,7 @@ static long hostdev_ioctl(struct file *f
+ 	struct hostdev_uses *u;
+ 	struct hostdev_pin *pin;
+ 	struct hostdev_mm *hm;
+-	bool ready = false;
++	bool ready = false, made;
+ 	int tries = 0;
+ 	struct mm_id *id;
+ 	unsigned int evictions, icmd = cmd;
+@@ -875,17 +913,17 @@ again:
+ 		ret = -ESRCH;
+ 	} else {
+ 		um_tlb_stub_enter(id);
++		/* The queue first, also when no call follows: the other slots wait for it */
++		made = !id->syscall_data_len || !um_stub_settle(id);
+ 		WRITE_ONCE(id->in_host_call, 1);
+ 		smp_mb(); /* the call before the look at the evictions: um_evict_mappings() */
+-		ready = hostdev_ready(u) && READ_ONCE(mm->context.evictions) == evictions;
+-		if (ready || tries >= 50)
+-			ret = stub_host_syscall(id, __NR_ioctl, fd, cmd, arg, 0, 0, 0);
+-		WRITE_ONCE(id->in_host_call, 0);
+-		/* What is queued is made in each case, or the call was not made: again */
+-		if (!hostdev_made(id)) {
+-			ready = false;
+-			ret = -ENOMEM;
++		ready = made && hostdev_ready(u) && READ_ONCE(mm->context.evictions) == evictions;
++		ret = -ENOMEM;
++		if (ready || (made && tries >= 50)) {
++			ret = hostdev_call(id, fd, cmd, arg, &made);
++			ready = true;
+ 		}
++		WRITE_ONCE(id->in_host_call, 0);
+ 		um_tlb_stub_exit(id);
+ 	}
+ 	if (fd == STUB_TMP_FD)
+@@ -893,6 +931,14 @@ again:
+ 	if (ret > 0 && fd >= 0 && hostdev_new_fd(id, hm, ret))
+ 		ret = -EOPNOTSUPP;
+ 	exit_turnstile(id);
++	if (ready && ret == -EINTR && READ_ONCE(id->pid) > 0) {
++		if (!signal_pending(current)) {		/* the kick of a flush, or for a slot */
++			schedule_timeout_uninterruptible(1);
++			hostdev_uses_again(u);
++			goto again;
++		}
++		ret = -ERESTARTSYS;
++	}
+ 	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
+ 		hostdev_uses_again(u);
+ 		goto again;
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -38,6 +38,7 @@ typedef struct mm_context {
+ 
+ 	struct hostdev_mm *hostdev;	/* hostdev_kern.c: NULL without open host devices */
+ 	unsigned int evictions;		/* how often um_evict_mappings() was called */
++	atomic_t want_first;		/* a thread waits for slot 0 to add a slot: hostdev_call() */
+ 
+ #ifndef CONFIG_MMU
+ 	unsigned long   end_brk;
+--- a/arch/um/include/shared/hostdev.h
++++ b/arch/um/include/shared/hostdev.h
+@@ -19,6 +19,14 @@ extern void hostdev_proc_add(const char
+ /* The stub makes one call of the host; the caller holds the turnstile */
+ extern long stub_host_syscall(struct mm_id *mm_idp, long nr, long a1, long a2,
+ 			      long a3, long a4, long a5, long a6);
++/* An ioctl() that a kick can end: start it, look at it, take its result */
++struct uml_pt_regs;
++extern int os_stub_call_start(struct mm_id *mm_idp, struct uml_pt_regs *regs,
++			      long nr, long a1, long a2, long a3);
++extern int os_stub_call_wait(struct mm_id *mm_idp, long nsec);
++extern long os_stub_call_result(struct mm_id *mm_idp, _Bool *made);
++extern void um_tlb_stub_sleeps(struct mm_id *mm_id);
++extern _Bool um_host_call_over(struct mm_id *mm_id);
+ extern int stub_send_fd(struct mm_id *mm_idp, int fd, int to);
+ 
+ extern int um_fault_in(unsigned long addr, unsigned long len);
+--- a/arch/um/include/shared/skas/mm_id.h
++++ b/arch/um/include/shared/skas/mm_id.h
+@@ -48,7 +48,12 @@ struct mm_id {
+ 	 */
+ 	unsigned long seq;
+ 	int cpu;
+-	int in_host_call;	/* the host works on the memory of the program for this slot */
++	/*
++	 * The host works on the memory of the program for this slot. 2: an ioctl()
++	 * that has started. Its task may sleep, so a flush looks by itself whether it
++	 * has ended (um_host_call_over()).
++	 */
++	int in_host_call;
+ 	unsigned long stack;
+ 	int syscall_data_len;
+ 
+--- a/arch/um/kernel/skas/mmu.c
++++ b/arch/um/kernel/skas/mmu.c
+@@ -258,6 +258,7 @@ int init_new_context(struct task_struct
+ 	mm->context.syncing = 0;
+ 	mm->context.hostdev = NULL;
+ 	mm->context.evictions = 0;
++	atomic_set(&mm->context.want_first, 0);
+ 	mm->context.adding = NULL;
+ 	mm->context.refused = false;
+ 	spin_lock_init(&mm->context.sync_tlb_lock);
+@@ -474,7 +475,9 @@ struct mm_id *um_stub_get(void)
+ 	if (using_seccomp && n < min3((int)num_online_cpus(), CONFIG_NR_CPUS, um_max_slots) &&
+ 	    (!READ_ONCE(ctx->refused) || time_after(jiffies, READ_ONCE(ctx->refused_at) + HZ))) {
+ 		slot = 0;
++		atomic_inc(&ctx->want_first);
+ 		mutex_lock(&ctx->turnstile[0]);
++		atomic_dec(&ctx->want_first);
+ 		if (ctx->nr_stubs > n || READ_ONCE(ctx->id.pid) <= 0)
+ 			goto got;
+ 		id = stub_add(ctx);
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -123,6 +123,20 @@ stub_syscall_handler(void)
+ 	trap_myself();
+ }
+ 
++#ifdef CONFIG_UML_HOSTDEV
++/*
++ * hostdev=: an ioctl() of the host that a signal can end. The kernel starts it as it
++ * starts guest code, with the arguments in the registers, so the signals of the
++ * stub are open and a kick (os_kick_stub()) stops it. ud2 is the end: SIGILL. The
++ * address tells whether the call was made (os_stub_call_result()).
++ */
++asm(".pushsection .__syscall_stub,\"ax\",@progbits\n"
++    ".globl stub_host_call, stub_host_call_end\n"
++    "stub_host_call: syscall\n"
++    "stub_host_call_end: ud2\n"
++    ".popsection");
++#endif
++
+ void __section(".__syscall_stub")
+ stub_signal_interrupt(int sig, siginfo_t *info, void *p)
+ {
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -541,13 +541,42 @@ void um_tlb_stub_exit(struct mm_id *mm_i
+ 	this_cpu_write(um_running_stub, NULL);
+ }
+ 
++/*
++ * hostdev=: the task that waits for an ioctl() in this slot may sleep. Then an interrupt
++ * of this CPU has nothing to stop, and the CPU is not the one that ends the wait.
++ */
++void um_tlb_stub_sleeps(struct mm_id *mm_id)
++{
++	WRITE_ONCE(mm_id->cpu, 0);
++	this_cpu_write(um_running_stub, NULL);
++}
++
++/*
++ * Has the ioctl() of this slot ended, while its task did not get a CPU yet? The host
++ * then works on no memory for it, and the task only takes the result: before the
++ * next call it makes seq even. The order: in_host_call is 2 after the stub got the word
++ * to go, so FUTEX_IN_KERN is the answer to that word and not what was there before.
++ */
++bool um_host_call_over(struct mm_id *id)
++{
++	return smp_load_acquire(&id->in_host_call) == 2 &&
++	       __atomic_load_n(&slot_data(id)->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_KERN;
++}
++
++/*
++ * The calls of a GPU end by themselves, most in microseconds: only one that lasts gets
++ * the kick, and hostdev_ioctl() makes it again when the program has no signal.
++ */
++#define UM_HOST_CALL_KICKS 10
++
+ void um_tlb_flush_wait(struct mm_struct *mm)
+ {
+ 	struct mm_context *ctx = &mm->context;
+ 	unsigned long seq, gen, n;
+ 	int cpu, self, slot;
+ 
+-	if (mm == &init_mm || num_online_cpus() < 2)
++	/* With one CPU only an ioctl() of the host can still be on its way */
++	if (mm == &init_mm || (num_online_cpus() < 2 && !uml_hostdev))
+ 		return;
+ 	guard(preempt)();
+ 	self = smp_processor_id();
+@@ -557,7 +586,7 @@ void um_tlb_flush_wait(struct mm_struct
+ 		struct mm_id *id = mm_stub(ctx, slot);
+ 
+ 		seq = READ_ONCE(id->seq);
+-		if (!(seq & 1))
++		if (!(seq & 1) || um_host_call_over(id))
+ 			continue;
+ 		/*
+ 		 * An interrupt on the CPU that waits for the stub cannot wait
+@@ -568,13 +597,15 @@ void um_tlb_flush_wait(struct mm_struct
+ 		/* The stub stops on the kick and hands over to its CPU */
+ 		atomic_inc(&um_flush_waits);
+ 		this_cpu_write(um_flush_here, 1);
+-		os_kick_stub(id);
+-		for (n = 1; READ_ONCE(id->seq) == seq &&
++		if (!READ_ONCE(id->in_host_call))
++			os_kick_stub(id);
++		for (n = 1; READ_ONCE(id->seq) == seq && !um_host_call_over(id) &&
+ 		     READ_ONCE(id->pid) > 0; n++) {
+ 			cpu_relax();
+ 			if (n % UM_TLB_KICK_SPINS)
+ 				continue;
+-			os_kick_stub(id);
++			if (!READ_ONCE(id->in_host_call) || n >= UM_HOST_CALL_KICKS * UM_TLB_KICK_SPINS)
++				os_kick_stub(id);
+ 			/*
+ 			 * SIGCHLD marks a stub that has ended. It can wait on a
+ 			 * CPU that spins with its interrupts off for a lock that
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -1094,6 +1094,85 @@ static int unscheduled_userspace_iterati
+ 
+ extern unsigned long tt_extra_sched_jiffies;
+ 
++#ifdef CONFIG_UML_HOSTDEV
++extern char stub_host_call[], stub_host_call_end[];
++#define STUB_ADDR(sym) (STUB_CODE + (unsigned long)(sym) - (unsigned long)__syscall_stub_start)
++
++/*
++ * The stub makes the call as if it were guest code (stub.c). REGS: those of the
++ * program, for all that the call does not need. Nothing may be queued for the stub.
++ */
++int os_stub_call_start(struct mm_id *mm_idp, struct uml_pt_regs *regs,
++		       long nr, long a1, long a2, long a3)
++{
++	struct stub_data *d = (void *)mm_idp->stack;
++	unsigned long gp[MAX_REG_NR];
++	int err;
++
++	memcpy(gp, regs->gp, sizeof(gp));
++	regs->gp[HOST_IP] = STUB_ADDR(stub_host_call);
++	regs->gp[HOST_AX] = nr;
++	regs->gp[HOST_DI] = a1;
++	regs->gp[HOST_SI] = a2;
++	regs->gp[HOST_DX] = a3;
++	if (d->from_pool)
++		stub_clear_reused(d);
++	err = set_stub_state(regs, d, 0);
++	memcpy(regs->gp, gp, sizeof(gp));
++	if (err)
++		return err;
++	d->syscall_data_len = 0;
++	d->syscall_fd_num = 0;
++	d->signal = 0;
++	__atomic_store_n(&d->sleep_hint, 0, __ATOMIC_RELAXED);
++	__atomic_store_n(&d->futex, FUTEX_IN_CHILD, __ATOMIC_SEQ_CST);
++	if (__atomic_load_n(&d->child_sleeping, __ATOMIC_SEQ_CST))
++		CATCH_EINTR(syscall(__NR_futex, &d->futex, FUTEX_WAKE, 1, NULL, NULL, 0));
++	return 0;
++}
++
++/* 1: the call has ended, 0: not in NSEC, or an interrupt came, -ESRCH: the stub has ended */
++int os_stub_call_wait(struct mm_id *mm_idp, long nsec)
++{
++	struct stub_data *d = (void *)mm_idp->stack;
++	const struct timespec limit = { .tv_nsec = nsec };
++	unsigned int i;
++
++	for (i = 0; nsec && i < uml_spin &&
++	     __atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) == FUTEX_IN_CHILD; i++)
++		__builtin_ia32_pause();
++	if (__atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) != FUTEX_IN_CHILD)
++		return 1;
++	if (nsec) {
++		__atomic_store_n(&d->kern_sleeping, 1, __ATOMIC_SEQ_CST);
++		syscall(__NR_futex, &d->futex, FUTEX_WAIT, FUTEX_IN_CHILD, &limit, NULL, 0);
++		__atomic_store_n(&d->kern_sleeping, 0, __ATOMIC_RELAXED);
++		if (__atomic_load_n(&d->futex, __ATOMIC_ACQUIRE) != FUTEX_IN_CHILD)
++			return 1;
++	}
++	return __READ_ONCE(mm_idp->pid) < 0 || os_stub_gone(mm_idp) ? -ESRCH : 0;
++}
++
++/* MADE: false when the signal came first, and the host has done nothing */
++long os_stub_call_result(struct mm_id *mm_idp, _Bool *made)
++{
++	struct stub_data *d = (void *)mm_idp->stack;
++	mcontext_t *mc = (void *)&d->sigstack[d->mctx_offset];
++	unsigned long ip;
++
++	*made = 1;
++	if (d->mctx_offset > sizeof(d->sigstack) - sizeof(*mc))
++		return -EIO;
++	ip = mc->gregs[REG_RIP];
++	if (ip == STUB_ADDR(stub_host_call_end))
++		return mc->gregs[REG_RAX];
++	if (ip != STUB_ADDR(stub_host_call))
++		return -EIO;
++	*made = 0;
++	return -EINTR;
++}
++#endif
++
+ void userspace(struct uml_pt_regs *regs)
+ {
+ 	int err, status, op;

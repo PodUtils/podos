@@ -91,7 +91,7 @@ guest_driver() {
 		[ -s /run/cdi/nvidia.yaml ] || { echo "no CDI file"; exit 1; }; cat /usr/local/nvidia/version'
 }
 export -f guest_driver; export out
-step guest-driver 330 bash -c guest_driver || finish
+step guest-driver 930 bash -c guest_driver || finish
 g 'cat >/usr/local/bin/cuda.py; chmod 755 /usr/local/bin/cuda.py' <"$gpu/cuda.py"
 [ ! -e "$out/driver/bin/nvidia-smi" ] || step guest-smi 120 bash -c 'guest nvidia-smi -L'
 step guest-cuda 300 bash -c 'guest cuda.py 20 1'

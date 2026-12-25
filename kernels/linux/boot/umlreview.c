@@ -15,6 +15,8 @@
 //   hostdevpin     memory that a device keeps (the form of an NVIDIA call, on
 //                  /dev/zero of the host): a range that cannot be pinned makes the
 //                  call fail, and memory that is only readable can be pinned
+//   hostdevwait N  an ioctl() of the host that waits (waitdev.py): it takes no CPU, a
+//                  signal ends it, with N = 2 another thread maps memory beside it
 //   hostdevfd      an ioctl() that makes a FD (TIOCGPTPEER of /dev/ptmx) fails
 //   toggle MIB THP  a measurement: mprotect() of touched memory to read-only and
 //                  back, then one write. THP 0 or 1: with huge pages
@@ -313,6 +315,101 @@ static int hostdevfd(void)
 	return bad;
 }
 
+static void on_usr1(int sig) { (void)sig; }
+
+static long since(const struct timespec *t)
+{
+	struct timespec n;
+
+	clock_gettime(CLOCK_MONOTONIC, &n);
+	return (n.tv_sec - t->tv_sec) * 1000 + (n.tv_nsec - t->tv_nsec) / 1000000;
+}
+
+static _Atomic int call_ended;
+
+// The longest time of a mapping, or -1 when the call had ended before: then nothing
+// was beside it. The call is on its way again after each pause.
+static void *map_beside(void *arg)
+{
+	long max = 0, ms;
+	struct timespec t;
+
+	usleep(200000);
+	for (int i = 0; i < 20; i++) {
+		char *p;
+
+		usleep(12000);
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		p = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+			break;
+		p[0] = p[(1 << 20) - 1] = 1;
+		munmap(p, 1 << 20);
+		ms = since(&t);
+		max = ms > max ? ms : max;
+	}
+	*(long *)arg = call_ended ? -1 : max;
+	return NULL;
+}
+
+// The exit code: 0 the call ended well, 1 no device, 2 EINTR, 3 another error.
+static int wait_child(int map)
+{
+	struct sigaction sa = { .sa_handler = on_usr1 };
+	long ms = -1;
+	pthread_t th;
+	int fd = (mount_dev(), open("/dev/podos-waits", O_RDWR | O_NOCTTY)), r;
+
+	sigaction(SIGUSR1, &sa, NULL);
+	if (fd < 0 || (map && pthread_create(&th, NULL, map_beside, &ms)))
+		return 1;
+	r = ioctl(fd, _IO('T', 0x0A), 2);	// TCXONC, TCIOFF
+	r = !r ? 0 : errno == EINTR ? 2 : 3;
+	call_ended = 1;
+	if (map) {
+		pthread_join(th, NULL);
+		SAY("hostdevwait: 20 mappings beside the call, the longest %ld ms", ms);
+		if (ms < 0 || ms > 500)
+			return 4;
+	}
+	return r;
+}
+
+// SIG: what ends the child after 1 s. MAX: the milliseconds that this may take.
+static int wait_one(int sig, int map, int want, long max)
+{
+	struct timespec t;
+	long beside, ms;
+	int st = -1;
+	pid_t p = fork();
+
+	if (p == 0)
+		_exit(wait_child(map));
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	sleep(1);
+	beside = since(&t) - 1000;
+	if (waitpid(p, &st, WNOHANG)) {
+		SAY("hostdevwait: the call did not wait (status %x)", st);
+		return 1;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	if (sig)
+		kill(p, sig);
+	else
+		SAY("hostdevwait: let it end");
+	waitpid(p, &st, 0);
+	ms = since(&t);
+	SAY("hostdevwait: a sleep beside it was %ld ms late; signal %d: status %x after %ld ms", beside, sig, st, ms);
+	return st != want || ms > max || beside > 500;
+}
+
+static int hostdevwait(int threads)
+{
+	int bad = wait_one(SIGKILL, 0, SIGKILL, 1000) | wait_one(SIGUSR1, 0, 2 << 8, 1000);
+
+	return bad | wait_one(0, threads > 1, 0, 5000);
+}
+
 static int netdevs(void)
 {
 	DIR *d = opendir("/sys/class/net");
@@ -350,6 +447,8 @@ int umlreview_check(const char *line)
 		return forkstorm(a);
 	if (strncmp(line, "hostdevpin", 10) == 0)
 		return hostdevpin();
+	if (sscanf(line, "hostdevwait %d", &b) == 1)
+		return hostdevwait(b);
 	if (strncmp(line, "hostdevfd", 9) == 0)
 		return hostdevfd();
 	if (strncmp(line, "netdevs", 7) == 0)

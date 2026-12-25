@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 20:00:00 +0000
+Subject: [PATCH] um: hostdev=: a terminal of the host gets no number of a terminal of the guest
+
+hostdev=/dev/pts/0 took the number 136:0 before the terminals of the guest asked for
+theirs, and the guest ended at its start: "Kernel panic - not syncing: Couldn't
+register Unix98 pts driver". The majors 128 to 143 belong to the guest now, as those
+below 120 do: such a device gets another major.
+---
+--- a/arch/um/drivers/hostdev_kern.c
++++ b/arch/um/drivers/hostdev_kern.c
+@@ -1325,7 +1325,9 @@ static void __init hostdev_add(char *pat
+ 		if (hostdevs[i].host_major == maj)
+ 			d->devt = MKDEV(MAJOR(hostdevs[i].devt), min);
+ 	d->host_major = maj;
+-	err = MAJOR(d->devt) < 120 ? -EBUSY : register_chrdev_region(d->devt, 1, s);
++	/* 128 to 143: the terminals of the guest. It panics when it does not get them */
++	i = MAJOR(d->devt);
++	err = i < 120 || (i >= 128 && i < 144) ? -EBUSY : register_chrdev_region(d->devt, 1, s);
+ 	if (err)	/* taken, or a number of the kernel's own devices, which come after this */
+ 		err = alloc_chrdev_region(&d->devt, min, 1, s);
+ 	if (!err) {

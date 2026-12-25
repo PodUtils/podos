@@ -9,7 +9,8 @@ ConditionPathExists=/run/podos-vm/seeded
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/lib/podos/vm-gpu
-TimeoutStartSec=300
+# In a gVisor sandbox the copy of the driver took 4 minutes.
+TimeoutStartSec=900
 
 [Install]
 WantedBy=multi-user.target
