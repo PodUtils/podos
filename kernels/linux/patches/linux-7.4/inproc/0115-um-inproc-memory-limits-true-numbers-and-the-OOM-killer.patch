@@ -23,12 +23,12 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile |    3 ++-
  arch/um/inproc/eyes.c   |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h   |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c | 2178 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c | 2231 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c   |   19 +++++++++++++++++++
  arch/um/inproc/user.h   |    2 ++
  mm/page_reporting.c     |   22 ++++++++++++++++++++++
  mm/shmem.c              |    8 ++++++++
- 8 files changed, 2714 insertions(+), 1 deletions(-)
+ 8 files changed, 2767 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -543,10 +543,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576ada61b75f
+index 0000000000000000000000000000000000000000..f346da25aaa9087d3282a81a27ef82aeac66c5b6
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2178 @@
+@@ -0,0 +1,2231 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -655,11 +655,38 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +	add_mm_counter(mm, MM_ANONPAGES, now - old);
 +}
 +
-+/* The caller holds a user of mm, so that it does not end meanwhile. He sleeps. */
++static void um_reader_look(void);
++static unsigned long um_reader_sum, um_reader_seen;
++
++/*
++ * The caller holds a user of mm, so that it does not end meanwhile. He sleeps.
++ *
++ * A question to the thread costs some 15 us more than the read. ps and top read one program after the other: with the ninth in a tick all
++ * are read in one go, and the next ones take what was found, for a tenth of a second.
++ */
 +void um_mm_count_host(struct mm_struct *mm)
 +{
-+	if (mm && mm != &init_mm)
-+		um_mm_set_host(mm, um_mm_host_pages(mm));
++	static unsigned long tick;
++	static int asks;
++
++	if (!mm || mm == &init_mm)
++		return;
++	if (READ_ONCE(tick) != jiffies) {
++		WRITE_ONCE(tick, jiffies);
++		WRITE_ONCE(asks, 0);
++	}
++	if (mm != current->mm) {
++		unsigned long seen = READ_ONCE(um_reader_seen);
++
++		if (READ_ONCE(asks) >= 8 && (!seen || time_after(jiffies, seen + HZ / 10))) {
++			um_reader_look();
++			seen = READ_ONCE(um_reader_seen);
++		}
++		if (READ_ONCE(asks) >= 8 && seen && time_before_eq(jiffies, seen + HZ / 10) && READ_ONCE(mm->context.host_pages) > 0)
++			return;
++	}
++	WRITE_ONCE(asks, asks + 1);
++	um_mm_set_host(mm, um_mm_host_pages(mm));
 +}
 +
 +void um_mm_uncount_host(struct mm_struct *mm)
@@ -794,7 +821,6 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 + * (um_reader_look()) and writes nothing that the guard reads. When readers made its counts, a monitor set back its clock, put off its
 + * exact looks and moved its marks, and the guard did not see that programs grow.
 + */
-+static unsigned long um_reader_sum, um_reader_seen;
 +static unsigned long um_memory_beat;			/* when the guard last did something */
 +
 +/*
@@ -1353,6 +1379,8 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +	for (i = 0; i < nr; i++) {
 +		n += looks[i].pages;
 +		if (looks[i].mm)
++			um_mm_set_host(looks[i].mm, looks[i].pages);
++		if (looks[i].mm)
 +			mmdrop(looks[i].mm);
 +		looks[i].mm = NULL;
 +		if (!(i & 63))
@@ -1613,6 +1641,7 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +}
 +
 +extern long um_oom_size;	/* mm/oom_kill.c */
++static bool um_ends(struct task_struct *t);
 +bool um_oom_asks;	/* under oom_lock: it is the guard, and if there is nobody to end that is no reason for a panic */
 +
 +/*
@@ -1632,7 +1661,7 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +
 +	rcu_read_lock();
 +	for_each_process(t) {
-+		struct task_struct *p = tsk_is_oom_victim(t) ? find_lock_task_mm(t) : NULL;
++		struct task_struct *p = um_ends(t) ? find_lock_task_mm(t) : NULL;
 +
 +		if (p) {
 +			task_unlock(p);
@@ -1682,7 +1711,8 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 + */
 +static struct task_struct *um_oom_pick;	/* under oom_lock */
 +static long um_oom_amount;
-+static bool um_oom_grown;		/* it has grown by so much: that comes back when it ends. Else it is what it has, shared or not */
++static bool um_oom_grown;		/* it was chosen because it has grown */
++static long um_oom_frees;		/* what comes back when it ends: all that it has, or only the growth when some may be shared */
 +
 +static long um_grown_since(struct mm_struct *mm)
 +{
@@ -1745,6 +1775,12 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +
 +static struct notifier_block um_oom_nb = { .notifier_call = um_oom_wait };
 +
++/* It has been ended, by whomever, and is on its way out */
++static bool um_ends(struct task_struct *t)
++{
++	return tsk_is_oom_victim(t) || (READ_ONCE(t->signal->flags) & SIGNAL_GROUP_EXIT);
++}
++
 +/* The one to end, with a hold on it, and what it has in um_oom_amount; or NULL */
 +static struct task_struct *um_pick(long growth, long lack)
 +{
@@ -1761,7 +1797,7 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +
 +			if (!p)
 +				continue;
-+			if (in_vfork(p) || mm_flags_test(MMF_OOM_SKIP, p->mm) || tsk_is_oom_victim(t))
++			if (in_vfork(p) || mm_flags_test(MMF_OOM_SKIP, p->mm) || um_ends(t))
 +				goto next;
 +			has[GROWN] = um_grown_since(p->mm);
 +			has[SIZE] = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
@@ -1784,6 +1820,7 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +			if (weight >= best) {		/* of two that share, the child: it comes later */
 +				best = weight;
 +				um_oom_amount = has[how];
++				um_oom_frees = has[SHARED] ? has[GROWN] : has[SIZE];
 +				if (pick)
 +					put_task_struct(pick);
 +				pick = get_task_struct(p);
@@ -1904,12 +1941,53 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +	return 1;
 +}
 +
++/*
++ * For the host one is ended, and then there is a new count. But when it has grown by little of what is missing, others that have grown go with
++ * it: of a fork bomb one MiB went in each round, and the host was dry for minutes. Only who has grown: the next largest did nothing.
++ */
++#define UM_CROWD	256
++
++static void um_end_for_host(unsigned long growth)
++{
++	unsigned long low = um_host_low(), lack, freed;
++	struct task_struct *pick;
++	int more = 0;
++
++	um_host_look();		/* what the last one had may have come back meanwhile */
++	if (um_host_hard + low / 16 >= low)
++		return;
++	lack = low - um_host_hard;
++	pick = um_pick(growth, lack);
++	if (!pick)
++		return;
++	freed = um_oom_frees;
++	if (um_end_one(pick) > 0 && um_oom_grown) {
++		while (freed < lack / 2 && more < UM_CROWD) {
++			put_task_struct(pick);
++			pick = um_pick(growth, lack);
++			if (!pick || !um_oom_grown)
++				break;
++			freed += um_oom_frees;
++			more++;
++			do_send_sig_info(SIGKILL, SEND_SIG_PRIV, pick, PIDTYPE_TGID);
++			if (!(more & 15))
++				cond_resched();
++		}
++		if (more) {
++			um_nr_ooms += more;
++			pr_err("um-memory: ended %d more that have grown, with some %lu MiB\n", more, freed >> (20 - PAGE_SHIFT));
++		}
++	}
++	if (pick)
++		put_task_struct(pick);
++	um_wait_victim();
++}
++
 +/* End programs until about so many pages are free. All others wait meanwhile: the caller has stopped them. */
 +static void um_memory_oom(unsigned long over, unsigned long growth)	/* growth: for the host, since the mark; 0: the guest is full */
 +{
 +	unsigned long freed = 0, end = jiffies + 2 * HZ, total = totalram_pages();
 +	static unsigned long since;	/* since when the memory of ended programs is waited for */
-+	struct task_struct *pick;
 +	bool small = false;
 +
 +	/*
@@ -1929,35 +2007,10 @@ index 0000000000000000000000000000000000000000..bcc531f9f654c6532f1d94cdecac576a
 +	 */
 +	schedule_timeout_uninterruptible(2);
 +	um_private_look(false);
-+	/*
-+	 * For the host: one, then a new count. But when it had grown by little of what is missing, the next one with the next tick: of a fork
-+	 * bomb one in each round went, of a MiB each, and the host was dry for minutes.
-+	 */
-+	while (growth && time_before(jiffies, end)) {
-+		unsigned long low = um_host_low(), lack;
-+		int ended;
-+
-+		um_host_look();		/* what the last one had may have come back meanwhile */
-+		if (um_host_hard + low / 16 >= low)
-+			return;
-+		lack = low - um_host_hard;
-+		pick = um_pick(growth, lack);
-+		if (!pick)
-+			return;
-+		ended = um_end_one(pick);
-+		put_task_struct(pick);
-+		if (!ended)
-+			return;
-+		if (ended > 0)
-+			freed += um_oom_grown ? um_oom_amount : lack;
-+		if (freed >= lack || um_oom_amount >= lack / 8) {
-+			um_wait_victim();
-+			return;
-+		}
-+		schedule_timeout_uninterruptible(1);
-+	}
-+	if (growth)
++	if (growth) {
++		um_end_for_host(growth);
 +		return;
++	}
 +	/* a crowd of small ones: some more at a time, for each count takes a while */
 +	while (freed < over + (small ? total / 128 : 0) && time_before(jiffies, end)) {
 +		int ended = um_end_one(NULL);

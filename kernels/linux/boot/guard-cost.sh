@@ -85,7 +85,10 @@ P
 chmod 755 "$dir/init"
 bad=0
 for r in $(seq "$rounds"); do
-	for k in "$@"; do
+	order=("$@")
+	# each second round the other way round: who comes later is not always the same
+	[ $((r % 2)) = 1 ] || mapfile -t order < <(printf '%s\n' "$@" | tac)
+	for k in "${order[@]}"; do
 		n="$(basename "$k")" run="/tmp/guard-cost.$$"
 		mkdir -p "$run"
 		TMPDIR=/dev/shm timeout -k 5 400 "$k" mem=4G ncpus=4 root=none rootfstype=hostfs hostfs=/ ro init="$dir/init" ubd0r="$dir/disk.img" \

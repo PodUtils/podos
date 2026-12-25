@@ -243,12 +243,17 @@ take taker 2600 250 0
 wait taker 100
 sleep 8
 # A fork bomb on a short host: the idle program stays, and the guest answers after.
-= bomb 6000 2400 4096 nobody|bomb 100
+# guard-host.py cannot follow thousands of programs that share memory, so what the host
+# has meanwhile says little.
+= bomb 6000 2400 4096 nobody|bomb -9999 after=600
 take idle 700 0 0
 ready idle 60
 sleep 2
 bomb 8
-sleep 14
+wait bomb 100
+sleep 4
+host mark after
+sleep 1
 # A crowd takes the memory (make -j): those that take it go, not the idle program.
 = crowd 6000 2300 4096 job[0-9]+(_job[0-9]+)* 100
 take idle 500 0 0
@@ -355,7 +360,7 @@ sleep 22
 given
 # Two loops read more than the cache holds, on a host with room above its reserve:
 # the cache comes as fast as it goes, and nobody outside takes anything.
-= circles 8000 5600 4096 nobody 1000 given=800
+= circles 8000 5600 4096 nobody 1000 given=1600
 loop 6000 40
 loop 6000 40
 sleep 10

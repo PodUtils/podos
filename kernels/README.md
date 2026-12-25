@@ -1397,10 +1397,11 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
 * When nothing more goes back, the guard ends one program at a time, and only
   when the programs of the guest have grown since the host last had its reserve:
   by a quarter of the reserve, or by half of what the host has left when that is
-  less. It ends the program that has grown. When a child writes to memory that a
-  fork left shared, it ends one of those that forked. While 4 MiB in a second
-  still go back, the programs wait and nobody is ended, unless the host has less
-  than 32 MiB left.
+  less. It ends the program that has grown. When that one had grown by little of
+  what is missing (a fork bomb), up to 256 others that have grown go with it.
+  When a child writes to memory that a fork left shared, it ends one of those that
+  forked. While 4 MiB in a second still go back, the programs wait and nobody is
+  ended, unless the host has less than 32 MiB left.
 * Files in a tmpfs and shared memory do not come back when a program ends. When
   they have grown on a short host, a tmpfs has no more room: a write gives
   `ENOSPC`, a touch of shared memory `SIGBUS`. First this is so for files above
