@@ -11112,6 +11112,10 @@ Beside 20 busy services a login waits for the CPU, not for the disk. The limits 
 
 A kernel with the first form of `0122` stood still on gVisor in some boots: T-198.
 
+Known, not explained: on 2026-12-24 one login took 17.5 s (run 51680913727, `uml-smp` with
+`0122`, the disk at 40 MB/s, beside a write of 4 GB and 20 busy services, with the passt that
+sends a lost ACK again). The other 620 logins in 26 such boots took up to 9.7 s.
+
 # T-203: A UML kernel does not tell its guest what is built into it
 
 **Source:** The first machine that got `uml-inproc` 7.4 in place of 7.3.7, 2026-12-24
