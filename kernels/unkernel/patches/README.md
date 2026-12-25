@@ -116,12 +116,11 @@ Drop a patch only when a newer upstream commit passes its reproducer
 ## The files that a build downloads
 
 `../sources.list` has each file and commit that the build takes, and podos keeps a
-copy of each in a release (`../../kept.list`, `../../kept.sh`). `build.sh fetch` gets
+copy of each in a release (`../../kept/unkernel.list`, `../../kept.sh`). `build.sh fetch` gets
 all of them before it builds anything. A source that gives no answer or other bytes
 is no fault: the copy takes its place, with the same checksum.
 
 After a change of a pin: change the line in `sources.list` and dispatch `locks.yml`
-with the system `unkernel`. Its artifact `locks-unkernel` is a patch for `kept.list`.
+with the set `unkernel`. Its artifact `locks-unkernel` is a patch for that list.
 A build that takes a file with no line ends with a fault, and its artifact
-`unkernel-downloads` has the line. `scripts/check-pins.sh` names each pin with one
-source only.
+`unkernel-downloads` has the line. `docs/maintenance.md` has the rules.

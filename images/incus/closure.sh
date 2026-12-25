@@ -43,7 +43,10 @@ done
 roots="${INCUS_ROOTS:-incus-base incus-client dnsmasq-base}"
 fixture=busybox-static
 work="${PODOS_WORK:-$repo/.work/incus}/$image-$arch"
-snap="https://snapshot.debian.org/archive"
+# chroot.sh has started the mirror: the chroot has no python3.
+. "$here/../tools/mirror.sh"
+mirror_start
+snap="$PODOS_MIRROR/archive"
 rm -rf "$work/base" "$work/apt" "$work/tree"
 mkdir -p "$work/base/admin/updates" "$work/apt" "$work/dl" "$out"
 

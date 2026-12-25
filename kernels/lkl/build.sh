@@ -74,13 +74,7 @@ step_source() {
 	local p
 	if [ ! -d "$src/.git" ]; then
 		log "fetch $LKL_REPO at $LKL_COMMIT"
-		rm -rf "$src.tmp" && mkdir -p "$src.tmp"
-		git -C "$src.tmp" init -q
-		git -C "$src.tmp" remote add origin "$LKL_REPO"
-		git -C "$src.tmp" fetch -q --depth 1 origin "$LKL_COMMIT"
-		git -C "$src.tmp" checkout -q --detach FETCH_HEAD
-		[ "$(git -C "$src.tmp" rev-parse HEAD)" = "$LKL_COMMIT" ] || die "$LKL_REPO did not give $LKL_COMMIT" 2
-		mv "$src.tmp" "$src"
+		checkout_commit "$src" "$LKL_REPO" "$LKL_COMMIT"
 	fi
 	if ! git -C "$src" rev-parse -q --verify podos >/dev/null; then
 		[ "$(git -C "$src" rev-parse HEAD)" = "$LKL_COMMIT" ] || die "$src is not at $LKL_COMMIT" 2

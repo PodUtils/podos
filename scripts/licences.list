@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: 0BSD
+# The licence of each file and commit that the builds of podos download
+# (scripts/pins.py): "PATTERN LICENCE", the first line that fits the URL. LICENCE is
+# an SPDX expression with _ for a space, or a word that images/systems/kept-notes.sh
+# explains (Alpine, Debian, Ubuntu, Key). podos publishes a copy of each file but
+# NO-COPY: read the licence before you add a line. When it asks for the source code,
+# the file must be the source, or the notes must say where the source is.
+https://snapshot.debian.org/*/pool/non-free/r/rar/* NO-COPY
+https://snapshot.debian.org/* Debian
+https://snapshot.ubuntu.com/* Ubuntu
+https://dl-cdn.alpinelinux.org/* Alpine
+https://github.com/llvm/* Apache-2.0_WITH_LLVM-exception
+https://ziglang.org/* MIT
+https://nodejs.org/* MIT
+https://deb.nodesource.com/gpgkey/* Key
+https://deb.nodesource.com/* MIT
+https://cdn.kernel.org/pub/linux/kernel/* GPL-2.0-only
+https://github.com/lkl/linux.git GPL-2.0-only
+https://fedorapeople.org/~acme/dwarves/* GPL-2.0-only
+https://github.com/madler/zlib/* Zlib
+https://sourceware.org/elfutils/* GPL-3.0-or-later_AND_LGPL-3.0-or-later
+https://github.com/google/gvisor/* Apache-2.0
+https://github.com/sylirre/arm64emu-user.git Apache-2.0
+https://github.com/y6ui3i/r64m.git MIT
+https://github.com/cloud-hypervisor/* Apache-2.0_AND_BSD-3-Clause
+https://github.com/firecracker-microvm/* Apache-2.0
+https://gitlab.com/qemu-project/qemu.git GPL-2.0-only
+https://download.qemu.org/* GPL-2.0-only
+https://gitlab.com/qemu-project/libslirp.git BSD-3-Clause
+https://download.gnome.org/sources/glib/* LGPL-2.1-or-later
+https://pagure.io/libaio.git LGPL-2.1-or-later
+https://github.com/libfuse/libfuse.git LGPL-2.1-only_AND_GPL-2.0-only
+https://static.rust-lang.org/* MIT_OR_Apache-2.0
+https://packages.mozilla.org/* MPL-2.0
+https://ppa.launchpadcontent.net/fex-emu/* MIT
+https://github.com/neovim/neovim/* Apache-2.0
+https://download.docker.com/linux/ubuntu/gpg Key
+https://download.docker.com/* Apache-2.0
+https://pkgs.tailscale.com/*.gpg Key
+https://pkgs.tailscale.com/* BSD-3-Clause
+https://passt.top/* GPL-2.0-or-later_AND_BSD-3-Clause

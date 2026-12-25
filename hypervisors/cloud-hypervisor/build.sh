@@ -40,12 +40,7 @@ target="$work/cloud-hypervisor/target"
 source_tree() {
 	if [ ! -d "$src/.git" ]; then
 		log "fetch $CH_REPO $CH_TAG"
-		rm -rf "$src.tmp" && mkdir -p "$src.tmp"
-		git -C "$src.tmp" init -q
-		git -C "$src.tmp" remote add origin "$CH_REPO"
-		git -C "$src.tmp" fetch -q --depth 1 origin "refs/tags/$CH_TAG:refs/tags/$CH_TAG"
-		git -C "$src.tmp" -c advice.detachedHead=false checkout -q "refs/tags/$CH_TAG"
-		mv "$src.tmp" "$src"
+		checkout_commit "$src" "$CH_REPO" "$CH_COMMIT" "refs/tags/$CH_TAG"
 	fi
 	[ "$(git -C "$src" rev-parse HEAD)" = "$CH_COMMIT" ] || die "$CH_TAG of $CH_REPO is not $CH_COMMIT" 2
 }

@@ -78,16 +78,19 @@ apk_install() {
 	rm -f "$root/var/log/apk.log"
 }
 
+. "$repo/images/tools/mirror.sh"
 case $system in
 debian)
-	s="https://snapshot.debian.org/archive" k=/usr/share/keyrings/debian-archive-keyring.gpg
+	mirror_start
+	s="$PODOS_MIRROR/archive" k=/usr/share/keyrings/debian-archive-keyring.gpg
 	parts=$(. "$repo/images/web/settings.env" && echo "$WEB_COMPONENTS")
 	printf "deb [check-valid-until=no signed-by=$k] %s\n" "$s/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE $parts" \
 		"$s/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates $parts" "$s/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security $parts" >"$root/tmp/sources"
 	;;
 ubuntu)
+	mirror_start
 	for s in "$UBUNTU_SUITE" "$UBUNTU_SUITE-updates" "$UBUNTU_SUITE-security"; do
-		echo "deb [check-valid-until=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT $s $UBUNTU_COMPONENTS"
+		echo "deb [check-valid-until=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] $PODOS_MIRROR/ubuntu/$UBUNTU_SNAPSHOT $s $UBUNTU_COMPONENTS"
 	done >"$root/tmp/sources"
 	;;
 arch) install=pacman_install ;;

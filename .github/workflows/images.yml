@@ -96,11 +96,10 @@ jobs:
           path: gui
       - run: |
           set -eu
-          . kernels/toolchain.env
-          curl -fsSL --retry 5 -o zig.tar.xz "$ZIG_URL"
-          echo "$ZIG_SHA256  zig.tar.xz" | sha256sum -c -
-          mkdir zig && tar -xJf zig.tar.xz -C zig --strip-components=1
-          export PATH="$PWD/zig:$PATH"
+          work="$RUNNER_TEMP/tools"
+          . kernels/lib.sh
+          ensure_zig "$work"
+          export PATH="$work/zig:$PATH"
           mkdir -p gui/node_modules
           OUT="$PWD/out" ARCH=arm64 NODE_PATH_DIR="$PWD/gui/node_modules" gui/desktop/build.sh features
           ls out/features

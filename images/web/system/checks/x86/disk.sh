@@ -14,21 +14,11 @@ stage=$(mktemp -d "$PWD/stage.XXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 root=$stage/root
 mkdir -p "$root"/{arm,amd64,packages}
-fetch_package() {
-    local sha=$1 url=$2 file=dl/${2##*/}
-    if ! { test -f "$file" && echo "$sha  $file" | sha256sum --check --status; }; then
-        curl -qfLsS --retry 2 --max-time 180 "$url" -o "$stage/package"
-        echo "$sha  $stage/package" | sha256sum --check --status || {
-            echo "wrong SHA-256 for ${url##*/}" >&2
-            return 1
-        }
-        mv "$stage/package" "$file"
-    fi
-    echo "$file: OK"
-}
+# shellcheck disable=SC2034 # lib.sh reads it
+work=$PWD
+. "$here/../../../../../kernels/lib.sh"
 while read -r sha url; do
-    fetch_package "$sha" "$url"
-    file=dl/${url##*/}
+    file=$(fetch "$url" "$sha")
     case "$file" in
         */box64_*|*_all.deb) cp "$file" "$root/packages/" ;;
     esac
@@ -58,8 +48,7 @@ size=128M
 if [[ ${2:-} == --appimages ]]; then
     mkdir "$root/appimages"
     while read -r sha url; do
-        fetch_package "$sha" "$url"
-        cp "dl/${url##*/}" "$root/appimages/"
+        cp "$(fetch "$url" "$sha")" "$root/appimages/"
     done < "$here/appimages.lock"
     cp "$here/edit.sh" "$root/appimages/"
     size=160M

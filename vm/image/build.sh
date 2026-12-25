@@ -27,6 +27,7 @@ step="${1:-all}"
 work="${PODOS_WORK:-$repo/.work/vm}"
 . "$repo/kernels/lib.sh"
 . "$here/pin.env"
+. "$repo/images/tools/mirror.sh"
 export SOURCE_DATE_EPOCH
 id=ubuntu-vm-amd64
 w="$work/image"
@@ -64,7 +65,9 @@ inputs() {
 }
 
 step_root() {
-	local inc mirror="https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT" comp="main universe" d="$w/in"
+	local inc mirror comp="main universe" d="$w/in"
+	mirror_start "$here/kept.env"
+	mirror="$PODOS_MIRROR/ubuntu/$UBUNTU_SNAPSHOT"
 	inputs "$d"
 	inc="$(grep -v -e '^#' -e '^$' "$here/packages.list" | paste -sd, -)"
 	log "mmdebstrap $UBUNTU_SUITE at $UBUNTU_SNAPSHOT"

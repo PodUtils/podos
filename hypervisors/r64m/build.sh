@@ -39,12 +39,7 @@ target="$work/r64m/target"
 source_tree() {
 	if [ ! -d "$src/.git" ]; then
 		log "fetch $R64M_REPO $R64M_TAG"
-		rm -rf "$src.tmp" && mkdir -p "$src.tmp"
-		git -C "$src.tmp" init -q
-		git -C "$src.tmp" remote add origin "$R64M_REPO"
-		git -C "$src.tmp" fetch -q --depth 1 origin "refs/tags/$R64M_TAG:refs/tags/$R64M_TAG"
-		git -C "$src.tmp" -c advice.detachedHead=false checkout -q "refs/tags/$R64M_TAG"
-		mv "$src.tmp" "$src"
+		checkout_commit "$src" "$R64M_REPO" "$R64M_COMMIT" "refs/tags/$R64M_TAG"
 	fi
 	[ "$(git -C "$src" rev-parse HEAD)" = "$R64M_COMMIT" ] || die "$R64M_TAG of $R64M_REPO is not $R64M_COMMIT" 2
 	[ -f "$src/Cargo.lock" ] || die "$R64M_TAG has no Cargo.lock" 2

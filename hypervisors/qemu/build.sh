@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # Build the static QEMU of podos for one host in its pinned container, then
 # check the assets on this host.
@@ -15,11 +15,13 @@
 # so that a release holds them beside QEMU.
 # Needs docker, python3, and readelf or llvm-readelf for the check.
 # Exit codes: 0 built and checked, 1 the build or a check failed, 64 usage.
-set -eu
+set -euo pipefail
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 amd64|arm64 [OUT]" >&2; exit 64; }
 arch=$1
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+work="${PODOS_WORK:-$root/.work/hypervisors}"
+. "$root/kernels/lib.sh"
 . "$here/pin.env"
 variant=${PODOS_QEMU_VARIANT:-}
 if [ -n "$variant" ]; then
@@ -60,8 +62,20 @@ env=$out/.env
 	echo "PKG_OUT_OWNER=$(id -u):$(id -g)"
 	[ -z "${PKG_PATCHES:-}" ] || echo "PKG_PATCHES=$PKG_PATCHES"
 } >"$env"
+# Each source, before the build: from its own server, or from the copy of podos.
+src="$work/qemu-sources"
+rm -rf "$src" && mkdir -p "$src/git"
+source_file() { cp "$(fetch "$1" "$2")" "$src/${1##*/}"; }
+source_git() { fetch_commit "$src/git/$2" "$1" "$2" "refs/tags/$3"; }
+source_file "$PKG_SOURCE_TARBALL" "$PKG_SOURCE_TARBALL_SHA256"
+source_file "$PKG_SOURCE_SIGNATURE" "$PKG_SOURCE_SIGNATURE_SHA256"
+source_file "$DEP_GLIB_TARBALL" "$DEP_GLIB_TARBALL_SHA256"
+source_git "$PKG_SOURCE_REPO" "$PKG_SOURCE_COMMIT" "$PKG_SOURCE_REF"
+source_git "$DEP_LIBSLIRP_REPO" "$DEP_LIBSLIRP_COMMIT" "$DEP_LIBSLIRP_REF"
+source_git "$DEP_LIBAIO_REPO" "$DEP_LIBAIO_COMMIT" "$DEP_LIBAIO_REF"
+source_git "$DEP_LIBFUSE_REPO" "$DEP_LIBFUSE_COMMIT" "$DEP_LIBFUSE_REF"
 echo "build.sh: $PKG_NAME $release for $platform in $IMAGE"
-docker run --rm --platform "$platform" --env-file "$env" -v "$here:/recipe:ro" -v "$out:/out" \
+docker run --rm --platform "$platform" --env-file "$env" -v "$here:/recipe:ro" -v "$src:/sources:ro" -v "$out:/out" \
 	"$IMAGE" /bin/sh /recipe/container.sh
 rm -f "$env"
 PKG_NAME=$PKG_NAME PKG_TARGETS=$PKG_TARGETS sh "$here/check.sh" "$out/dist" "$release" "$arch"

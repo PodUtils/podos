@@ -62,6 +62,8 @@ jobs:
           set -- --src "$SRC" --bundle dl/unkernel/unkernel.wasm --image "dl/image/$SYSTEM-arm64.kwroot.erofs" --json "out/$SYSTEM-$HOST.json"
           general=g1,g2,g3,g4,g5,g6,g8 systemd=,1,2,3,4,5,6,7,8,9,10,13,16,19
           grep -q '"systemd"' "dl/image/$SYSTEM-arm64.kwroot.json" || systemd=
+          # Check 22 fills the caches of the emulator with the python3 of Debian and Ubuntu.
+          [ "$SYSTEM" != ubuntu ] || systemd="$systemd,22"
           # An image that offers to make volumes from the Linux of a user.
           import=
           ! grep -q '"import"' "dl/image/$SYSTEM-arm64.kwroot.json" || import=,21

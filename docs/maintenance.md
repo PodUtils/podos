@@ -220,30 +220,40 @@ earlier try made the release, it uploads the missing assets.
 
 ### The files that a build downloads
 
-A prerelease `packages-DATE-SHA` keeps copies of files that a third party can
-delete. `locks.yml` makes it. It is never the latest release (decision C6).
-`fetch()` and `fetch_commit()` of `kernels/lib.sh` take a copy when the first source
-does not give the pinned bytes, and print one line. A copy with another SHA-256 stops
-the build.
+A server deletes a file or goes away. So each file and commit that a build downloads has
+a second source. A build takes it when the first one does not give the pinned bytes, and
+prints one line. `PODOS_KEPT_ONLY=1` makes a build use the copies alone.
 
-To add a file:
+| What | Where the pin is | Second source |
+| --- | --- | --- |
+| files and commits | the pin files that `scripts/pins.py` reads, in the sets `tools`, `kernels`, `unkernel`, `hypervisors`, `images`, `checks`, `vm` | the release that `kernels/kept/SET.list` names |
+| packages of Debian | the date in `images/pin.env` | snapshot-cloudflare.debian.org, another network with the same bytes (`images/tools/mirror.py`) |
+| packages of Ubuntu | the date in `images/systems/ubuntu/system.env` and `vm/image/pin.env` | the release that `kept.env` beside it names |
+| packages of Arch and Alpine | `images/systems/SYSTEM/*.lock` | the release that `images/systems/SYSTEM/kept.env` names |
 
-1. Read its licence. Put no file into the store whose licence forbids a copy. When
-   the licence asks for the source code, add that as a line of the kind `source`.
-2. Add a line to `kernels/unkernel/sources.list`, or to a list of the same form for
-   another build (`kernels/kept.sh`).
-3. Dispatch `locks.yml` with the system `unkernel`. It takes only the files that have
-   no copy.
-4. Apply the patch in the artifact `locks-unkernel`, which adds the lines to
-   `kernels/kept.list`. The gate is red until each line has its copy.
+A release `packages-SET-ID` is a prerelease and never the latest release (decision C6). ID
+is a hash of the content, so a set gets a new release when a file of it changes, and only
+then. A copy with another SHA-256 is not used. The packages of Debian have no copy at
+podos: 590 MiB for the images of one release, and no run of podos failed because of
+snapshot.debian.org from 2026-12-02 to 2026-12-24.
 
-Delete a `packages-*` release only when no tag, no branch and no open pull request of
-podos names it. A build of an old tag needs its files. This must print nothing:
+After a change of a pin:
 
-```sh
-git fetch -q --tags origin
-git grep -l packages-DATE-SHA $(git tag) $(git branch -r | grep -v HEAD) -- kernels/kept.list 'images/systems/*/kept.env'
-```
+1. For a new URL, read the licence and add a line to `scripts/licences.list`. A file whose
+   licence forbids a copy gets `NO-COPY`. When the licence asks for the source code, add
+   that as a line of the kind `source` (`kernels/unkernel/sources.list`).
+2. Push a branch and dispatch `locks.yml` with the names of the sets that changed:
+   `gh workflow run locks.yml --ref BRANCH -f sets="kernels vm" -f relock=false`.
+   `scripts/check.sh systems` names them.
+3. Apply the patch in each artifact `locks-SET`. The gate is red until then.
+
+`pins.yml` runs `scripts/check-pins.sh` each Monday. It is red when a file, a commit, a
+copy, a dated archive or a container image cannot be had. A line `gone:` names a source
+that is gone while the copy is there: no build needs a change for it.
+
+`kernels/kept.sh unused` prints each `packages-*` release that no tag, no branch and no pull
+request of podos names; `pins.yml` runs it too. Delete a release only when it prints
+`unused`: a build of an old tag needs its files.
 
 ### A candidate of vm.yml
 

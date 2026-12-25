@@ -45,12 +45,7 @@ jobs="${JOBS:-2}"
 source_tree() {
 	if [ ! -d "$src/.git" ]; then
 		log "fetch $A64_REPO $A64_COMMIT"
-		rm -rf "$src.tmp" && mkdir -p "$src.tmp"
-		git -C "$src.tmp" init -q
-		git -C "$src.tmp" remote add origin "$A64_REPO"
-		git -C "$src.tmp" fetch -q --depth 1 origin "$A64_COMMIT"
-		git -C "$src.tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
-		mv "$src.tmp" "$src"
+		checkout_commit "$src" "$A64_REPO" "$A64_COMMIT"
 	fi
 	[ "$(git -C "$src" rev-parse HEAD)" = "$A64_COMMIT" ] || die "$src is not at $A64_COMMIT" 2
 }

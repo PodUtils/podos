@@ -25,6 +25,7 @@ tag="podos-image-build:$(cat "$here/Dockerfile" "$repo/images/pin.env" | sha256s
 	"$docker" build -q -t "$tag" --build-arg "SNAPSHOT=$DEBIAN_SNAPSHOT" - <"$here/Dockerfile" >&2
 exec "$docker" run --rm --privileged --network host --name "podos-image-build-$$" \
 	-e PODOS_WORK="$work" -e PODOS_DL="$work/dl" -e OWNER="$(id -u):$(id -g)" \
+	-e PODOS_KEPT_ONLY -e PODOS_MIRROR_HOSTS -e PODOS_MIRROR_RECORD -e PODOS_MIRROR_KEPT \
 	-v "$repo:$repo:ro" -v "$work:$work" -w "$repo" "$tag" \
 	sh -c 'rc=0; python3 -I "$0" "$@" || rc=$?; chown -R "$OWNER" "$PODOS_WORK/out" "$PODOS_WORK/dl" 2>/dev/null; chown "$OWNER" "$PODOS_WORK" "$PODOS_WORK"/* 2>/dev/null; exit $rc' \
 	"$here/arch-ns.py" "$@"

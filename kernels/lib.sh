@@ -10,12 +10,12 @@ log() { printf '=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { echo "${0##*/}: $*" >&2; exit "${2:-1}"; }
 
 # kept KEY: the copy that podos keeps of a file (KEY is its SHA-256) or of a
-# commit, as "URL SHA256", from kept.list (kernels/kept.sh). Fails when there is
+# commit, as "URL SHA256", from kept/SET.list (kernels/kept.sh). Fails when there is
 # none. A line with no SHA-256 for its asset is no copy (kept.sh check names it).
 # KEPT_BASE is another place of the releases (kernels/kept-test.sh).
 kept() {
-	awk -v k="$1" -v b="${KEPT_BASE:-https://github.com/PodUtils/podos/releases/download}" \
-		'$1 == k { s = $3 == "" ? $1 : $3; if (length(s) == 64) { print b "/" $2, s; found = 1 } exit } END { exit !found }' "${KEPT_LIST:-$kernels_dir/kept.list}" 2>/dev/null
+	cat "${KEPT_DIR:-$kernels_dir/kept}"/*.list 2>/dev/null | awk -v k="$1" -v b="${KEPT_BASE:-https://github.com/PodUtils/podos/releases/download}" \
+		'$1 == k { s = $3 == "" ? $1 : $3; if (length(s) == 64) { print b "/" $2, s; found = 1 } k = "" } END { exit !found }'
 }
 
 # fetch URL SHA256: download into the cache once, check the sum each time,
@@ -23,15 +23,22 @@ kept() {
 # does, and a line says so. A copy with another sum is a fault at once.
 # PODOS_KEPT_ONLY=1 asks for the copy alone. Exit 2 on a wrong sum.
 fetch() {
-	local url="$1" sum="$2" dl="${PODOS_DL:-$work/dl}" f wait copy from
-	local part got
+	local url="$1" sum="$2" f wait copy from
+	local dl="${PODOS_DL:-$work/dl}" part got
+	# Another tool can put a file into the cache under its own name. Two files can have
+	# one name, so a download has a directory of its own.
+	for f in "$dl/${url##*/}" "$dl/${sum:0:12}/${url##*/}"; do
+		if [ -f "$f" ] && echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+			printf '%s\n' "$f"
+			return
+		fi
+	done
+	dl="${f%/*}"
 	copy=$(kept "$sum") && copy=${copy% *} || copy=''
 	[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || [ -n "$copy" ] || die "podos keeps no copy of $url"
-	f="$dl/${url##*/}"
 	mkdir -p "$dl"
-	# Two releases can name an asset the same: a cached file with another
-	# sum is downloaded again.
-	if [ -f "$f" ] && ! echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+	# A cached file that is damaged is downloaded again.
+	if [ -f "$f" ]; then
 		[[ ${PODOS_OFFLINE:-0} != 1 ]] || die "offline: cached SHA-256 differs: $f" 2
 		rm -f "$f"
 	fi
@@ -70,22 +77,20 @@ fetch() {
 	printf '%s\n' "$f"
 }
 
-# fetch_commit DIR URL COMMIT REF: a bare repository DIR with COMMIT, without its
-# history, as REF. When URL does not give it, the copy of podos does. git names
-# each object by its hash, so the bytes are right from either.
+# fetch_commit DIR URL COMMIT [REF]: a bare repository DIR with COMMIT, without its
+# history, as REF (default refs/heads/pin). A tag stays what it is in URL, because a
+# build can ask `git describe`. When URL does not give it, the copy of podos does. git
+# names each object by its hash, so the bytes are right from either.
 fetch_commit() {
-	local d="$1" url="$2" c="$3" ref="$4" n copy f
-	git -C "$d" cat-file -e "$c^{commit}" 2>/dev/null && return 0
+	local d="$1" url="$2" c="$3" ref="${4:-refs/heads/pin}" n copy f
+	[ "$(git -C "$d" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)" != "$c" ] || return 0
 	mkdir -p "$(dirname "$d")"
 	copy=$(kept "$c") || copy=''
 	for n in 1 2 3; do
 		[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || break
 		rm -rf "$d.tmp"
 		git init -q --bare "$d.tmp"
-		if timeout 900 git -C "$d.tmp" -c http.lowSpeedLimit=1 -c "http.lowSpeedTime=${PODOS_FETCH_STALL:-60}" fetch -q --depth 1 "$url" "$c"; then
-			git -C "$d.tmp" update-ref "$ref" "$c"
-			break
-		fi
+		if remote_commit "$d.tmp" "$url" "$c" "$ref"; then break; fi
 		rm -rf "$d.tmp"
 		[ -z "$copy" ] || break
 		[ "$n" = 3 ] || { log "no commit $c from $url, the next try in $((n * 20)) s" >&2; sleep "${PODOS_FETCH_WAIT:-$((n * 20))}"; }
@@ -104,6 +109,44 @@ fetch_commit() {
 	git -C "$d.tmp" config uploadpack.allowAnySHA1InWant true
 	rm -rf "$d"
 	mv "$d.tmp" "$d"
+}
+
+# remote_commit DIR URL COMMIT REF [ARG...]: COMMIT of URL as REF in the repository
+# DIR, with these arguments of git fetch. A server that stands still is given up.
+remote_commit() {
+	local d="$1" url="$2" c="$3" ref="$4" from="+$3:$4"
+	shift 4
+	case "$ref" in refs/tags/*) from="+$ref:$ref" ;; esac
+	set -- git -C "$d" -c http.lowSpeedLimit=1 -c "http.lowSpeedTime=${PODOS_FETCH_STALL:-60}" fetch -q --no-tags "$@"
+	# A server of dumb HTTP has no shallow fetch: take the history of the tag.
+	timeout 900 "$@" --depth 1 "$url" "$from" || { [ "$ref" != "${ref#refs/tags/}" ] && timeout 900 "$@" "$url" "$from"; } || return 1
+	[ "$(git -C "$d" rev-parse "$ref^{commit}")" = "$c" ] || { log "$ref of $url is not $c" >&2; return 1; }
+}
+
+# checkout_commit DIR URL COMMIT [REF]: a working tree DIR at COMMIT, from URL or from
+# the copy of podos.
+checkout_commit() {
+	local d="$1" b="$work/git/${3:0:12}" ref="${4:-refs/heads/pin}"
+	fetch_commit "$b" "$2" "$3" "$ref"
+	rm -rf "$d.tmp" && mkdir -p "$d.tmp"
+	git -C "$d.tmp" init -q
+	git -C "$d.tmp" remote add origin "$2"
+	remote_commit "$d.tmp" "file://$b" "$3" "$ref" || die "cannot check out $3" 2
+	git -C "$d.tmp" -c advice.detachedHead=false -c core.autocrlf=false checkout -q --detach "$3"
+	rm -rf "$d" "$b"
+	mv "$d.tmp" "$d"
+}
+
+# partial_commit DIR URL COMMIT REF: COMMIT in the repository DIR without its files,
+# which git then takes one by one: for a few files of a large tree.
+partial_commit() {
+	local b="$work/git/${3:0:12}"
+	git -C "$1" remote add origin "$2" 2>/dev/null || git -C "$1" remote set-url origin "$2"
+	if [ "${PODOS_KEPT_ONLY:-0}" = 1 ] || ! remote_commit "$1" origin "$3" "$4" --filter=blob:none; then
+		fetch_commit "$b" "$2" "$3" "$4"
+		git -C "$1" remote set-url origin "file://$b"
+		remote_commit "$1" origin "$3" "$4" --filter=blob:none || die "cannot fetch $3" 2
+	fi
 }
 
 # ensure_zig DIR: the pinned Zig in DIR/zig.
@@ -230,13 +273,11 @@ ensure_compiler_rt() {
 				log "fetch compiler-rt of llvmorg-$LLVM_VERSION" >&2
 				rm -rf "$s" && mkdir -p "$s"
 				git -C "$s" init -q
-				git -C "$s" remote add origin "$LLVM_REPO"
 				# Only the blobs of the sparse paths: the full tree is about 2 GB.
-				git -C "$s" fetch -q --depth 1 --filter=blob:none origin "refs/tags/llvmorg-$LLVM_VERSION" ||
-					die "cannot fetch llvmorg-$LLVM_VERSION"
+				partial_commit "$s" "$LLVM_REPO" "$LLVM_COMMIT" "refs/tags/llvmorg-$LLVM_VERSION"
 				git -C "$s" sparse-checkout set --no-cone /cmake/ /llvm/cmake/ /third-party/siphash/ \
 					/compiler-rt/cmake/ /compiler-rt/include/ /compiler-rt/lib/builtins/
-				git -C "$s" -c advice.detachedHead=false checkout -q FETCH_HEAD || die "cannot check out llvmorg-$LLVM_VERSION"
+				git -C "$s" -c advice.detachedHead=false checkout -q "$LLVM_COMMIT" || die "cannot check out llvmorg-$LLVM_VERSION"
 			fi
 			[ "$(git -C "$s" rev-parse HEAD)" = "$LLVM_COMMIT" ] || die "llvmorg-$LLVM_VERSION is not $LLVM_COMMIT" 2
 			log "compiler-rt builtins and crt objects for $triple" >&2

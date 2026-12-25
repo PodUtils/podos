@@ -1,23 +1,19 @@
 #!/bin/sh
 # SPDX-License-Identifier: 0BSD
-# Check over the network that each pin of the kernel targets still answers:
-# each *_URL of a pin file (an HTTP HEAD that follows redirects, else a GET
-# of one byte), and each commit (a fetch of the commit object alone). The SHA-256 of each file is
-# checked when a build fetches it (kernels/lib.sh fetch). Then each file and
-# commit of the unkernel build (kernels/unkernel/sources.list). A file that is
-# gone is no fault when podos keeps a copy (kernels/kept.list) that answers. A
-# line "one source only" names a file with no copy: when a third party deletes
-# it, the build stops.
+# Check over the network that each file and commit that a build downloads can still be
+# had (scripts/pins.py names them), that the copy of podos answers (kernels/kept/), and
+# that the dated archives and the pinned container images answer. pins.yml runs it each
+# week, so that a pin which goes away is known before a release needs it. A source that
+# is gone is no fault while podos keeps a copy: the build takes the copy, and the
+# last lines name it. The SHA-256 of a file is checked when a build takes it.
 #
 #   scripts/check-pins.sh
 #
-# Exit codes: 0 every pin answers, 1 a pin does not, 64 usage.
+# Exit codes: 0 each pin can be had, 1 one cannot, 64 usage.
 set -u
 
-[ "$#" -eq 0 ] || { echo "usage: $0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
-fail=0
 
 head_ok() { # head_ok URL: 0 when the URL answers 200 after redirects
 	# A store can refuse a request for a short time (sourceware.org did, with
@@ -59,73 +55,82 @@ commit_ok() { # commit_ok REPO-URL SHA: fetch the commit object only
 	return "$rc"
 }
 
-# answers FILE URL KEY [COMMIT]: the source answers, or the copy that podos keeps of
-# KEY (a SHA-256 or a commit) does. Names a file that has one source only.
-answers() {
-	copy=$(awk -v k="$3" 'k != "" && $1 == k { print $2; exit }' kernels/kept.list)
+# one SET KEY KIND LICENCE PATH URL [REF]: one line for a pin; 1 when no source has it.
+one() {
+	copy=$(cat kernels/kept/*.list 2>/dev/null | awk -v k="$2" '$1 == k { print $2 } $1 == k { k = "" }')
 	copy=${copy:+https://github.com/PodUtils/podos/releases/download/$copy}
-	if [ -n "${4:-}" ]; then commit_ok "$2" "$4"; else url_ok "$2"; fi && first=1 || first=0
+	case "$3" in *git) commit_ok "$6" "$2" || tag_ok "$6" "$2" "${7:-}" ;; *) url_ok "$6" ;; esac && first=1 || first=0
 	if [ -n "$copy" ] && ! head_ok "$copy"; then
-		echo "check-pins: $1: the copy of $2 does not answer: $copy" >&2
+		echo "check-pins: $1: the copy of $6 does not answer: $copy"
 		return 1
 	fi
 	case "$first:${copy:+copy}" in
-	1:copy) echo "pin: $1: $2${4:+ $4}: ok, and podos keeps a copy" ;;
-	1:) echo "pin: $1: $2${4:+ $4}: ok, one source only" ;;
-	0:copy) echo "pin: $1: $2${4:+ $4}: does not answer, podos keeps a copy" ;;
-	*) echo "check-pins: $1: $2${4:+ $4} does not answer, and podos keeps no copy" >&2; return 1 ;;
+	1:*) echo "pin: $1: $6: ok${copy:+, and podos keeps a copy}" ;;
+	0:copy) echo "gone: $1: $6 does not answer, podos keeps a copy" ;;
+	*) echo "check-pins: $1: $6 does not answer, and podos keeps no copy"; return 1 ;;
 	esac
 }
 
-for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/lkl/pin.env kernels/linux/boot/qemu.env \
-	kernels/linux/targets/*.env; do
-	# Each file is a plain list of NAME=VALUE lines (and comments).
-	urls=$(grep -E '^[A-Z0-9_]+_URL=' "$f" | sed 's/^[A-Z0-9_]*_URL=//')
-	kind=$(sed -n 's/^SRC_KIND=//p' "$f")
-	for u in $urls; do
-		if [ "$kind" = git ] && grep -q "^SRC_URL=$u$" "$f"; then
-			c=$(sed -n 's/^SRC_COMMIT=//p' "$f")
-			answers "$f" "$u" "$c" "$c" || fail=1
-		else
-			v=$(grep -F "_URL=$u" "$f" | head -n 1) v=${v%%_URL=*}
-			answers "$f" "$u" "$(sed -n "s/^${v}_SHA256=//p" "$f")" || fail=1
-		fi
+# tag_ok REPO COMMIT TAG: a server of dumb HTTP cannot fetch by commit.
+tag_ok() { [ -n "$3" ] && [ "$(git ls-remote "$1" "$3^{}" "$3" 2>/dev/null | sort -k2 | tail -n 1 | cut -f1)" = "$2" ]; }
+
+# mirror NAME URL...: one of the hosts of a dated archive answers.
+mirror() {
+	name=$1 n=0
+	shift
+	for u in "$@"; do
+		if head_ok "$u"; then echo "pin: $name: $u: ok"; n=1; else echo "gone: $name: $u does not answer"; fi
 	done
-	for p in UNKERNEL LKL; do
-		repo=$(sed -n "s/^${p}_REPO=//p" "$f")
-		[ -n "$repo" ] || continue
-		c=$(sed -n "s/^${p}_COMMIT=//p" "$f")
-		answers "$f" "$repo" "$c" "$c" || fail=1
+	[ "$n" = 1 ] || { echo "check-pins: $name: no host answers"; return 1; }
+}
+
+# image REF: the registry has the image of a digest. Its limit for a host is no fault.
+image() {
+	out=$(skopeo inspect --raw --retry-times 3 "docker://$1" 2>&1) && { echo "pin: image: $1: ok"; return 0; }
+	case "$out" in *toomanyrequests*) echo "pin: image: $1: not checked, the limit of the registry"; return 0 ;; esac
+	echo "check-pins: image: $1 does not answer"
+	return 1
+}
+
+case "${1:-}" in
+one | mirror | image)
+	"$@"
+	rc=$?
+	echo "done: $1"
+	exit "$rc"
+	;;
+'') ;;
+*) echo "usage: $0" >&2; exit 64 ;;
+esac
+t=$(mktemp -d) || exit 1
+trap 'rm -rf "$t"' EXIT
+{
+	python3 -I scripts/pins.py >"$t/pins" || exit 1
+	sed 's/^/one /' "$t/pins"
+	. images/pin.env
+	for s in debian:"$DEBIAN_SUITE" debian:"$DEBIAN_SUITE-updates" debian-security:"$DEBIAN_SUITE-security"; do
+		p="${s%%:*}/$DEBIAN_SNAPSHOT/dists/${s#*:}/InRelease"
+		echo "mirror $s https://snapshot.debian.org/archive/$p https://snapshot-cloudflare.debian.org/archive/$p"
 	done
-done
-# The hypervisors (hypervisors/*/pin.env): each tarball and signature URL,
-# and each pinned commit of a git source.
-for f in hypervisors/*/pin.env; do
-	for u in $(grep -E '^[A-Z0-9_]+_(TARBALL|SIGNATURE)=' "$f" | sed 's/^[A-Z0-9_]*=//'); do
-		if head_ok "$u"; then echo "pin: $f: $u: ok"; else echo "check-pins: $f: $u does not answer 200" >&2; fail=1; fi
+	for f in images/systems/ubuntu vm/image; do
+		p=$(sed -n 's/^UBUNTU_SNAPSHOT=//p' "$f"/system.env "$f"/pin.env 2>/dev/null)
+		s=$(sed -n 's/^UBUNTU_SUITE=//p' "$f"/system.env "$f"/pin.env 2>/dev/null)
+		echo "mirror $f https://snapshot.ubuntu.com/ubuntu/$p/dists/$s-updates/InRelease $(sed -n 's/^PACKAGES_URL=//p' "$f/kept.env" 2>/dev/null)"
 	done
-	for p in $(grep -oE '^[A-Z0-9_]+_COMMIT=' "$f" | sed 's/_COMMIT=$//'); do
-		r=$(sed -n "s/^${p}_REPO=//p" "$f")
-		c=$(sed -n "s/^${p}_COMMIT=//p" "$f")
-		t=$(sed -n "s/^${p}_REF=//p" "$f")
-		[ -n "$r" ] || continue
-		if [ -n "$t" ]; then
-			# A tag pin: the peeled commit of the tag (git ls-remote also works
-			# on a server of dumb HTTP, which cannot fetch by commit).
-			got=$(git ls-remote "$r" "refs/tags/$t^{}" "refs/tags/$t" 2>/dev/null | sort -k2 | tail -1 | cut -f1)
-			if [ "$got" = "$c" ]; then echo "pin: $f: $r $t = $c: ok"; else echo "check-pins: $f: $t of $r is ${got:-missing}, not $c" >&2; fail=1; fi
-		elif commit_ok "$r" "$c"; then echo "pin: $f: $r $c: ok"; else echo "check-pins: $f: no commit $c in $r" >&2; fail=1; fi
-	done
-done
-# The unkernel build: what its own pin files name, and the files that apt of the
-# Debian image asks for.
-while read -r key kind _ path url _; do
-	case "$key" in '' | '#'*) continue ;; esac
-	[ "$path" != tool ] || continue # toolchain.env, above
-	if [ "$kind" != "${kind%git}" ]; then
-		answers kernels/unkernel/sources.list "$url" "$key" "$key" || fail=1
+	for f in arch alpine; do echo "mirror $f $(sed -n 's/^PACKAGES_URL=//p' "images/systems/$f/kept.env")"; done
+	if command -v skopeo >/dev/null; then
+		{ sed -n 's/^IMAGE=//p' hypervisors/qemu/pin.env; sed -n 's/^FROM /docker.io\/library\//p' images/tools/Dockerfile
+			awk '/^IMAGES$/ { exit } /<<.IMAGES/ { on = 1; next } on { print "docker.io/library/" $1 "@sha256:" $3 }' images/web/system/checks/containers/fixtures.sh
+		} | sed -E 's/:[^:@/]+@/@/; s/^/image /'
 	else
-		answers kernels/unkernel/sources.list "$url" "$key" || fail=1
+		echo "check-pins: no skopeo: the container images are not checked" >&2
 	fi
-done <kernels/unkernel/sources.list
-exit "$fail"
+} | sed "s/ *$//" >"$t/todo" # xargs joins a line that ends with a blank to the next one
+[ -s "$t/pins" ] || exit 1
+rc=0
+xargs -P 8 -L 1 sh "$0" <"$t/todo" >"$t/out" || rc=1
+LC_ALL=C sort "$t/out" | grep '^pin: ' || true
+LC_ALL=C sort "$t/out" | grep -v -e '^pin: ' -e '^done: ' || true
+# Each check came to its end, or this script has a fault.
+[ "$(grep -c '^done: ' "$t/out")" = "$(wc -l <"$t/todo")" ] || { echo "check-pins: a check gave no answer" >&2; rc=1; }
+exit "$rc"

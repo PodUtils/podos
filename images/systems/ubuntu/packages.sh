@@ -13,7 +13,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 out="$1" work="$(dirname "$1")"
 . "$repo/kernels/lib.sh"
-snap="https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT"
+. "$repo/images/tools/mirror.sh"
+mirror_start "$here/kept.env"
+snap="$PODOS_MIRROR/ubuntu/$UBUNTU_SNAPSHOT"
 deb=$(fetch "$UBUNTU_KEYRING_URL" "$UBUNTU_KEYRING_SHA256")
 keys=$(mktemp -d)
 trap 'rm -r "${keys:?}"' EXIT
@@ -27,7 +29,7 @@ log "mmdebstrap arm64: Ubuntu $UBUNTU_SUITE at $UBUNTU_SNAPSHOT"
 mmdebstrap --mode=root --variant=minbase --architectures=arm64 --include="$include" \
 	--keyring="$keys/usr/share/keyrings/ubuntu-archive-keyring.gpg" \
 	--aptopt='Acquire::Check-Valid-Until "false"' --aptopt='Acquire::Retries "8"' \
-	--skip=output/dev --skip=cleanup/apt/lists --skip=check/qemu \
+	--skip=output/dev --skip=cleanup/apt/lists --skip=check/qemu --customize-hook="'$repo/images/tools/mirror.sh' \"\$1\"" \
 	"$UBUNTU_SUITE" "$out" "${src[@]}" >"$work/packages.log" 2>&1 ||
 	{ grep -v '^[IW]:' "$work/packages.log" | tail -n 30 >&2; die "mmdebstrap failed (log: $work/packages.log)"; }
 tar -xOf "$out" ./var/lib/dpkg/status |

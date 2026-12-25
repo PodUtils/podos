@@ -7227,7 +7227,7 @@ to five times when a measurement says nothing. A wrong clock still fails at once
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7248,20 +7248,36 @@ try. Some minutes after the failure, the same URL gave the pinned bytes
    a fault stops the job in the first minutes.
 2. Give each git.kernel.org file a second source with the same SHA-256.
 
-The same fault stopped a job of release run 49869377304 on 2026-12-16: one
-refused connection of fedorapeople.org (pahole). `fetch()` of `kernels/lib.sh`
-now tries for about five minutes and takes only the pinned bytes. Steps 1
-and 2 for the unkernel build are in the branch: `kernels/unkernel/sources.list`
-has each download, `build.sh fetch` gets all of them first, and a release of podos
-keeps a copy of each (`kernels/kept.sh`). On 2026-12-24 the mirror of Alpine deleted
-`busybox-static-1.37.0-r32.apk`, which stopped run 51622145192. Left: the same store
-for the files of `images/`, `hypervisors/` and the other targets.
+3. The same for each other build, with one release of podos for each set of files.
 
 ## Prove
 
 ```sh
 kernels/unkernel/build.sh all   # with git.kernel.org blocked: the second source gives the file
 ```
+
+## Done
+
+2026-12-25. The logs of the 183 failed runs from 2026-12-02 to 2026-12-24 (without
+issue-sync) name the sources that failed. Gone for good: `busybox-static` r31 and r32 of
+Alpine (runs 47493668576 and 51622145192), `base-3-3` of Arch (51524368188). Failed for a
+time: snapshot.ubuntu.com for an hour (50160031051), git.kernel.org (49834046410),
+fedorapeople.org (49869377304), sourceware.org (48021405558, 48216831435).
+snapshot.debian.org: never.
+
+So each file and commit of the pin files has a copy at podos, but `rar`, whose licence
+forbids one (`scripts/pins.py`,
+`kernels/kept/`, run 51707712152), the packages of the two Ubuntu images are in tars
+of their own (runs 51793732244 and 51794863524), and the packages of Debian come from a second host with the same bytes
+(`images/tools/mirror.py`). `docs/maintenance.md` has the rules. Proved: all 164 copies of
+`kernels/kept` come from the releases alone with the right checksum, and `passt`,
+`arm64emu-user` (amd64) and the tree of LKL are the same from the copies alone.
+The builds with the new way give the files of `podos-20261225-013ed82` and
+`vm-20261225-dac5838` byte for byte: Cloud Hypervisor, Firecracker, r64m, arm64emu-user and QEMU for
+amd64 (run 51793751597), `uml`, LKL and the `Image` of `native-arm64` (51793748127), agent-box, web and ubuntu
+(51800776176), the VM image and `passt` for amd64 (51794991392). Each Ubuntu root is also the same
+from the tar alone.
+`pins.yml` asks for each pin once a week. T-218 has the downloads that no pin file names.
 
 # T-094: The parts of a VM that is an ordinary process: an Ubuntu disk and passt
 
@@ -7950,8 +7966,9 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
    Shown by run 51644729360 with the image of run 51639500548 (2026-12-24): the job
    `image` takes it in 14 s, and it boots with `uml-smp`. Not shown: the line in the
    release notes, because the job `assets` waits for `uml-inproc` on 7.4.
-4. Later, for image builds outside `vm.yml` too: a mirror of the packages of
-   the snapshot that podos keeps.
+4. For image builds outside `vm.yml` too: a mirror of the packages of the snapshot that
+   podos keeps. Done on 2026-12-25: `vm/image/kept.env` and
+   `images/systems/ubuntu/kept.env` (`images/tools/mirror.py`, T-093).
 
 ## Prove
 
@@ -11251,7 +11268,7 @@ node images/web/system/run.mjs --only 19    # the old connections end, a new one
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -11277,6 +11294,14 @@ cost is the difference of two bundles.
 ```sh
 kernels/unkernel/measure.sh build touch && kernels/unkernel/measure.sh boot 11 touch && kernels/unkernel/measure.sh table
 ```
+
+## Done
+
+2026-12-25, steps 2 and 3. Run 51686821752 built the bundle, one with no linux/0013, and
+one with no linux/0012 and no `HID_MULTITOUCH`, and ran them in turns for 14 rounds with the
+first bundle twice. `OPTIONS.md` has the numbers. linux/0013 stays: 200 starts take 16 % less
+time with 2 CPUs and 25 % less with 4. The other two cost 24 kB and no time.
+Left: the park patches 0014 to 0016, and the wheel apart from the fingers.
 
 # T-189: unkernel: a desktop gets a key before an earlier click with XInput 2
 
@@ -12717,3 +12742,121 @@ panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through 
 of 1, 10 and 70 s; after UDP nothing stayed in flight. After a stop of 70 s some TCP connections
 still wait 80 s later, with and without the patch: the guest doubles the time between its tries,
 up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
+
+# T-218: Downloads of a build that have one source and no pin of podos
+
+**Source:** The work on T-093, 2026-12-25
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`scripts/pins.py` knows the files and commits of the pin files. These downloads of a build
+are not in it, and have no second source:
+
+- the packages of Alpine that `hypervisors/qemu/container.sh` installs with `apk add`. They
+  have no pin at all: the mirror gives the newest of the branch, so the same commit can
+  give another QEMU a month later;
+- the container images by digest (Alpine for QEMU, Debian for the image tools, three
+  images of the web checks): docker.io only;
+- the crates of Cloud Hypervisor, Firecracker and r64m: crates.io, by `Cargo.lock`;
+- the Rust toolchains that `rustup` installs, and the files of `images/tools/rustdist.py`:
+  static.rust-lang.org, by the checksums of a pinned manifest;
+- the packages of the features of Ubuntu (`images/systems/features-in.sh`), in no release.
+
+## Premise
+
+Read in the logs of all 183 failed runs from 2026-12-02 to 2026-12-24 but those of
+issue-sync: none of these hosts stopped a job. crates.io and static.rust-lang.org say
+that they delete no version. The list of the apk packages of two builds was not compared.
+
+## Approach
+
+1. `apk add` from a lock with a SHA-256 for each file, as in `images/systems/alpine`, and the
+   files in the set `hypervisors`.
+2. The container images as OCI archives in a set of their own, and `docker load` when
+   the registry does not answer.
+3. `cargo vendor` tars only when crates.io has failed once.
+
+## Prove
+
+```sh
+PODOS_KEPT_ONLY=1 hypervisors/qemu/build.sh amd64   # with docker.io and the Alpine mirror blocked
+```
+
+# T-219: Zig stopped one unkernel build with "No available targets"
+
+**Source:** Run 51793748127 of `kernels.yml`, first attempt, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The job `unkernel` stopped after 27 minutes, after the kernels and before the guest
+programs, in the pinned Zig 0.16.0:
+
+```
+error: sub-compilation of compiler_rt failed
+    note: LLVM failed to parse 'aarch64-unknown-linux5.10.0-gnu2.36.0': No available targets are compatible with triple "aarch64-unknown-linux5.10.0-gnu2.36.0"
+    note: failed to link with LLD: UnableToWriteArchive
+```
+
+## Premise
+
+The second attempt of the same commit passed. No log of the 183 failed runs before has this
+text. 60 compilations for `aarch64-linux-gnu.2.36` with an empty cache each, on another
+host, had no fault. Not proved: that Zig fills its list of targets while a second thread
+reads it.
+
+## Approach
+
+1. When it comes again: note the command and the number of threads.
+2. Fill the cache of Zig with one small program for each target before the build, so
+   that no compilation of `compiler_rt` runs beside another one.
+
+## Prove
+
+```sh
+grep -L "No available targets" LOGS   # the logs of the job unkernel of 20 runs
+```
+
+# T-220: The headers package of a native kernel can hold a temporary file of kbuild
+
+**Source:** Run 51793748127 of `kernels.yml`, second attempt, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`linux-headers-7.4.0-podos_7.4.0-podos-1.8c04eb99_arm64.deb` is not the same in each
+build. The one of this run has a file more than that of `podos-20261225-013ed82`:
+`arch/arm64/include/generated/uapi/asm/.tmp_swab.h`. The other 7942 files, the image package
+and `Image` are the same. `native-arm64-artifact.json` has the SHA-256 of the package, so it
+differs too.
+
+## Premise
+
+kbuild writes a generated header as `.tmp_NAME` first and then compares or renames it.
+By reading: the target of the package copies the directory while another job of the same
+`make` does that. Not shown with a slow step in between.
+
+## Approach
+
+1. Make the generated headers before the package, in a `make` of their own.
+2. Or leave each `.tmp_*` out of the copy, in patch 0008 of `linux-7.4`.
+3. A check: no file `.tmp_*` in a package.
+
+## Prove
+
+```sh
+dpkg-deb -c linux-headers-*_arm64.deb | grep -c '/\.tmp_'    # 0, in 10 builds
+```

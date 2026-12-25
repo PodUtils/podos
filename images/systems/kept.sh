@@ -7,10 +7,10 @@
 #
 #   images/systems/kept.sh get SYSTEM           before a build: the files of the tar go
 #                                               to $PODOS_DL
-#   images/systems/kept.sh put SYSTEM OUT TAG   write OUT/SYSTEM-packages-ID.tar with each
+#   images/systems/kept.sh put SYSTEM OUT       write OUT/SYSTEM-packages-ID.tar with each
 #                                               file of the locks, its SHA-256 list (.txt),
 #                                               the licence of each package (.licenses.txt),
-#                                               and SYSTEM/kept.env for the release TAG
+#                                               and SYSTEM/kept.env and OUT/tag for the release packages-SYSTEM-ID
 #   images/systems/kept.sh check SYSTEM         kept.env belongs to the locks (no network)
 #
 # ID is a hash of the names and checksums. `get` asks the release first. When it does
@@ -22,10 +22,10 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-mode="${1:-}" system="${2:-}" out="${3:-}" tag="${4:-}"
-case "$mode:$system:${out:+out}:${tag:+tag}" in
-get:arch:: | get:alpine:: | check:arch:: | check:alpine:: | put:arch:out:tag | put:alpine:out:tag) ;;
-*) echo "usage: $0 get|check arch|alpine | put arch|alpine OUT TAG" >&2; exit 64 ;;
+mode="${1:-}" system="${2:-}" out="${3:-}"
+case "$mode:$system:${out:+out}:$#" in
+get:arch::2 | get:alpine::2 | check:arch::2 | check:alpine::2 | put:arch:out:3 | put:alpine:out:3) ;;
+*) echo "usage: $0 get|check arch|alpine | put arch|alpine OUT" >&2; exit 64 ;;
 esac
 work="${PODOS_WORK:-$repo/.work/images}"
 export PODOS_DL="${PODOS_DL:-$work/dl}"
@@ -49,10 +49,11 @@ files() {
 	} | LC_ALL=C sort -u
 }
 name="$system-packages-$(files | cut -d' ' -f1,2 | sha256sum | cut -c1-12).tar"
+id="${name##*-}" id="${id%.tar}" tag="packages-$system-${id}"
 fits() { [ "${PACKAGES_URL##*/}" = "$name" ] && [[ $PACKAGES_SHA256 =~ ^[0-9a-f]{64}$ ]]; }
 
 if [ "$mode" = check ]; then
-	fits || die "$system: kept.env does not belong to the locks: no release keeps $name (locks.yml makes it)"
+	{ fits && [[ $PACKAGES_URL = */"$tag"/* ]]; } || die "$system: kept.env does not belong to the locks: no release keeps $name (locks.yml makes it)"
 	exit 0
 fi
 mkdir -p "$PODOS_DL"
@@ -108,6 +109,7 @@ while read -r f; do
 		k == "url" { u = v }
 		END { print f "\t" (l == "" ? "not named" : l) "\t" u }' <<<"$info"
 done <"$t/list" >"$out/${name%.tar}.licenses.txt"
+echo "$tag" >"$out/tag"
 sum=$(sha256sum <"$out/$name" | cut -c1-64)
 cat >"$pin" <<P
 # SPDX-License-Identifier: 0BSD

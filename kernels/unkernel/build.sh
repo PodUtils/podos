@@ -67,6 +67,10 @@ step_fetch() {
 	grep -q "^LLVM_COMMIT=$(awk '$2 == "git" && $4 == "llvm" { print $1 }' "$here/sources.list")$" "$src/kernel/build.sh" ||
 		die "sources.list has another LLVM than $src/kernel/build.sh" 2
 	log "fetch the files of sources.list"
+	for p in "$LLVM_URL $LLVM_SHA256" "$ZIG_URL $ZIG_SHA256" "$NODE_URL $NODE_SHA256"; do
+		fetch "${p% *}" "${p#* }" >/dev/null &
+		pids+=($!)
+	done
 	while read -r key kind _ path url ref; do
 		case "$kind" in
 		git) listed_git "$path" & ;;
@@ -83,12 +87,7 @@ step_fetch() {
 
 fetch_one() { # fetch_one SHA256 PATH URL
 	local f
-	if [ "$2" = tool ]; then
-		fetch "$3" "$1" >/dev/null
-		return
-	fi
-	# Files of two places can have one name.
-	f=$(PODOS_DL="${PODOS_DL:-$work/dl}/${1:0:16}" fetch "$3" "$1")
+	f=$(fetch "$3" "$1")
 	mkdir -p "$(dirname "$src/vendor/$2")"
 	ln -f "$f" "$src/vendor/$2" 2>/dev/null || cp "$f" "$src/vendor/$2"
 }

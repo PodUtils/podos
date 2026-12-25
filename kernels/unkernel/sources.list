@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: 0BSD
 # Each download of the unkernel build: "KEY KIND LICENCE PATH URL [REF]"
-# (kernels/kept.sh).
+# (scripts/pins.py).
 # KEY is the SHA-256, or the commit for the kind git. PATH is the place in vendor/ of
-# the upstream tree, or "tool" for a tool of kernels/toolchain.env. `build.sh fetch`
-# takes all of them before it builds anything, and `build.sh listed` fails when a
-# build took a file that is not here.
+# the upstream tree. `build.sh fetch` takes all of them, and the tools of
+# kernels/toolchain.env, before it builds anything. `build.sh listed` fails when a build
+# took a file that is not here.
 0f20c0710b13033d052ebf693d8bf69aa5c400b8 git GPL-2.0-or-later unkernel https://github.com/pithings/unkernel
 5c986616994475d0e5f56f22dfddd2fadcd2c07b git GPL-2.0-only linux https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 ca7933e47d3a3451d81e72ac174dcb5aa28b59d1 git Apache-2.0_WITH_LLVM-exception llvm https://github.com/llvm/llvm-project.git refs/tags/llvmorg-22.1.8
-df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384 file Apache-2.0_WITH_LLVM-exception tool https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-Linux-X64.tar.xz
-70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 file MIT tool https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
-4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb file MIT tool https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
 dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8 file GPL-2.0-only downloads/busybox-static-1.37.0-r35.apk https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-static-1.37.0-r35.apk
 1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd file Apache-2.0 downloads/binaryen-version_134.a-x86_64-linux.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz
 7d135aa2550326a5acf20f53c518aea5a8900015ce50700044e40f818c31dd80 file GPL-2.0-or-later downloads/erofs-utils-1.9.4.tar.gz https://github.com/erofs/erofs-utils/archive/refs/tags/v1.9.4.tar.gz
