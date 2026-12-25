@@ -20,6 +20,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
+import guest6  # noqa: E402
 
 
 class Upload:
@@ -27,10 +28,10 @@ class Upload:
 
     def __init__(self, g, sport, mss, isn=1000):
         self.g, self.sport, self.mss, self.isn = g, sport, mss, isn
-        s = socket.create_server(("127.0.0.1", 0))
+        s = guest6.listen() if g.gw == guest6.GW else socket.create_server(("127.0.0.1", 0))
         self.port = s.getsockname()[1]
         g.s.settimeout(5)
-        g.send(check.GW, sport, self.port, check.SYN, isn, wscale=8, mss=mss)
+        g.send(g.gw, sport, self.port, check.SYN, isn, wscale=8, mss=mss)
         _, self.peer, _, opts, _ = g.recv(sport, options=True)
         self.shift, self.limit = check.scale(opts), g.window
         self.server, _ = s.accept()
@@ -40,7 +41,7 @@ class Upload:
     def send(self, data, at):
         """These bytes, from this place in the stream on."""
         self.g.s.settimeout(5)
-        self.g.send(check.GW, self.sport, self.port, check.ACK, (self.isn + 1 + at) % 2**32, self.peer + 1, data)
+        self.g.send(self.g.gw, self.sport, self.port, check.ACK, (self.isn + 1 + at) % 2**32, self.peer + 1, data)
 
     def go(self, seconds, end=lambda: False):
         """Send, until passt has said nothing for this time or end() is true."""
@@ -87,27 +88,32 @@ def main(argv):
         return 64
     with check.workdir("passt-check-") as d:
         os.chmod(d, 0o777)
-        p, g = check.start(argv[1], d, "-m", "65520")
-        try:
-            for k, mss in enumerate((61440, 61440, 61440, 1460)):
-                u = Upload(g, 4500 + k, mss)
-                u.go(0.3)
-                shut, took = u.window, u.read()
-                u.go(1.5, lambda u=u: u.window >= u.mss)
-                check.need(shut < mss <= u.window, f"slow: segments of {mss} bytes: the window was {shut}, the server "
-                           f"read {took} bytes, and now it is {u.window}")
-            u = Upload(g, 4510, 1460)
-            u.go(0.3)
-            u.server.sendall(b"answer")
-            a, t = wakes(p.pid), time.time()
-            while time.time() < t + 3:
-                u.hear(0.2)
-            rate = (wakes(p.pid) - a) / (time.time() - t)
-            check.need(u.window < 1460 and u.data > 1, f"slow: again: the window is {u.window}, and lost data came {u.data} times in 3 s")
-            check.need(rate < 50, f"slow: cost: passt woke up {rate:.0f} times in a second")
-        finally:
-            p.terminate()
+        for start, name in ((check.start, "slow"), (guest6.start, "IPv6: slow")) if guest6.here() else ((check.start, "slow"),):
+            p, g = start(argv[1], d, "-m", "65520")
+            try:
+                cases(p, g, name)
+            finally:
+                p.terminate()
     return 0
+
+
+def cases(p, g, name):
+    for k, mss in enumerate((61440, 61440, 61440, 1460)):
+        u = Upload(g, 4500 + k, mss)
+        u.go(0.3)
+        shut, took = u.window, u.read()
+        u.go(1.5, lambda u=u: u.window >= u.mss)
+        check.need(shut < mss <= u.window, f"{name}: segments of {mss} bytes: the window was {shut}, the server "
+                   f"read {took} bytes, and now it is {u.window}")
+    u = Upload(g, 4510, 1460)
+    u.go(0.3)
+    u.server.sendall(b"answer")
+    a, t = wakes(p.pid), time.time()
+    while time.time() < t + 3:
+        u.hear(0.2)
+    rate = (wakes(p.pid) - a) / (time.time() - t)
+    check.need(u.window < 1460 and u.data > 1, f"{name}: again: the window is {u.window}, and lost data came {u.data} times in 3 s")
+    check.need(rate < 50, f"{name}: cost: passt woke up {rate:.0f} times in a second")
 
 
 if __name__ == "__main__":

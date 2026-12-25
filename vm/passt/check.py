@@ -21,6 +21,8 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   slow     the same without chance: the server reads nothing until the window has settled
            (slow.py)
   gap      data of the guest in another order, missing, or with the socket full (gap.py)
+  IPv6     tcp, refused, window, slow and gap again with IPv6 (guest6.py), where the
+           host has it
   remote   the same to a server that is far away (remote.py), in a network
            namespace. Skipped where the host gives no such namespace;
            PASST_REMOTE=require makes that a failure
@@ -65,6 +67,8 @@ def csum(b):
 
 
 class Guest:
+    gw = GW
+
     def __init__(self, path):
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.s.settimeout(5)
@@ -109,31 +113,39 @@ class Guest:
                 return
 
     def send(self, dst, sport, dport, flags, seq, ack=0, data=b"", wscale=None, mss=1460):
-        opt = struct.pack("!BBH", 2, 4, mss) if flags & SYN else b""
-        opt += bytes((1, 3, 3, wscale)) if wscale is not None else b""
-        t = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, (20 + len(opt)) // 4 << 4, flags, 65535, 0, 0) + opt + data
+        t = segment(sport, dport, flags, seq, ack, data, wscale, mss)
         ph = socket.inet_aton(GUEST) + socket.inet_aton(dst) + struct.pack("!BBH", 0, 6, len(t))
         t = t[:16] + struct.pack("!H", csum(ph + t)) + t[18:]
         ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(t), 1, 0, 64, 6, 0) + socket.inet_aton(GUEST) + socket.inet_aton(dst)
         ip = ip[:10] + struct.pack("!H", csum(ip)) + ip[12:]
         self.s.send(self.gwmac + MAC + b"\x08\x00" + ip + t)
 
+    def tcp(self, f):
+        """The TCP segment of a frame, or None."""
+        if f[12:14] != b"\x08\x00" or f[23] != 6:
+            return None
+        return f[14 + (f[14] & 15) * 4:14 + struct.unpack("!H", f[16:18])[0]]
+
     def recv(self, port, options=False):
         """The next TCP segment to a port of the guest: flags, seq, ack, data (or the
         options), source port. Its window is in self.window."""
         end = time.time() + 5
         while time.time() < end:
-            f = self.s.recv(65536)
-            if f[12:14] != b"\x08\x00" or f[23] != 6:
+            t = self.tcp(self.s.recv(65536))
+            if t is None:
                 continue
-            h = 14 + (f[14] & 15) * 4
-            sp, dp, seq, ack, off, fl = struct.unpack("!HHIIBB", f[h:h + 14])
+            sp, dp, seq, ack, off, fl, window = struct.unpack("!HHIIBBH", t[:16])
             if dp == port:
-                self.window = struct.unpack("!H", f[h + 14:h + 16])[0]
-                if options:
-                    return fl, seq, ack, f[h + 20:h + (off >> 4) * 4], sp
-                return fl, seq, ack, f[h + (off >> 4) * 4:14 + struct.unpack("!H", f[16:18])[0]], sp
+                self.window, off = window, (off >> 4) * 4
+                return fl, seq, ack, t[20:off] if options else t[off:], sp
         raise SystemExit(f"check: no TCP segment for port {port}")
+
+
+def segment(sport, dport, flags, seq, ack, data, wscale, mss):
+    """A TCP segment with no checksum."""
+    opt = struct.pack("!BBH", 2, 4, mss) if flags & SYN else b""
+    opt += bytes((1, 3, 3, wscale)) if wscale is not None else b""
+    return struct.pack("!HHIIBBHHH", sport, dport, seq, ack, (20 + len(opt)) // 4 << 4, flags, 65535, 0, 0) + opt + data
 
 
 def scale(o):
@@ -313,6 +325,11 @@ def main(argv):
     passt = os.path.abspath(argv[1])
     with workdir("passt-check-") as d:
         check(passt, d)
+        import guest6  # it needs this file
+        if guest6.here():
+            guest6.cases(passt, d)
+        else:
+            print("passt check: IPv6: skipped: this host has none")
     here = os.path.dirname(os.path.abspath(__file__))
     if any(subprocess.run([sys.executable, "-I", os.path.join(here, part), passt]).returncode for part in ("slow.py", "gap.py")):
         return 1

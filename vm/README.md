@@ -245,7 +245,7 @@ The TCP connections through passt are lost: passt has them in its memory. The fi
 `ip link set eth0 up`, and so the start of the guest, needs a passt that listens.
 
 `vm/passt/check.py PASST` plays the guest and checks these cases, with no
-network and no privilege. Only the case of a far server (`remote.py`) wants a network
+network and no privilege, with IPv4 and IPv6. Only the case of a far server (`remote.py`) wants a network
 namespace of its own; without one it is skipped. The program is one static file (musl, the pinned
 Zig). Two builds give the same bytes.
 

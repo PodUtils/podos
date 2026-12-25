@@ -13081,7 +13081,8 @@ In a series of 5 rounds before that, one upload with `0010` sent 1751 segments a
 The cost: with a maximum of `tcp_wmem` of 200 to 400 KB and an MTU of 65520 uploads were about 20 %
 slower. With the default of 4 MB there is none.
 
-Open: the table below with these patches on a quiet machine, and IPv6.
+`check.py` has the cases for data with IPv6 too (`guest6.py`). Open: the table below with these patches on
+a quiet machine.
 
 ## Prove
 

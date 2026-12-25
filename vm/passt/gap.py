@@ -24,6 +24,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
+import guest6  # noqa: E402
 import slow  # noqa: E402
 
 MSS = 61440
@@ -150,32 +151,39 @@ def main(argv):
     seed = int(argv[2]) if len(argv) == 3 else 2
     with check.workdir("passt-check-") as d:
         os.chmod(d, 0o777)
-        p, g = check.start(argv[1], d, "-m", "65520")
-        try:
-            lost(g)
-            late(g)
-            full(g)
-            r, sent, again = random.Random(seed), 0, 0
-            for k in range(16):
-                ok, total, n = mixed(g, 4710 + k, r, r.choice((536, 1460, 9000, MSS)))
-                sent, again = sent + total, again + n
-                if not ok:
-                    check.need(False, f"gap: random: connection {k} of seed {seed}: a byte of {total} is wrong or missing")
-            check.need(True, f"gap: random: 16 connections, {sent} bytes, {again} segments sent again: each byte is right")
-            us = [slow.Upload(g, 4730 + k, MSS) for k in range(20)]
-            for u in us:
-                for n in range(1, 6):
-                    send(u, n * MSS, (n + 1) * MSS)
-            for u in us:
-                end = time.time() + 5
-                while u.acked < 6 * MSS and time.time() < end:
-                    n = u.acked // MSS
-                    send(u, n * MSS, (n + 1) * MSS)
-                    until(u, 6 * MSS, 0.3)
-            check.need(all(right(u, 6 * MSS) for u in us), "gap: many: 20 connections with a gap at the same time: each byte is right")
-        finally:
-            p.terminate()
+        for start in (check.start, guest6.start) if guest6.here() else (check.start,):
+            p, g = start(argv[1], d, "-m", "65520")
+            try:
+                cases(g, seed)
+            finally:
+                p.terminate()
     return 0
+
+
+def cases(g, seed):
+    if g.gw == guest6.GW:
+        print("passt check: gap: again with IPv6")
+    lost(g)
+    late(g)
+    full(g)
+    r, sent, again = random.Random(seed), 0, 0
+    for k in range(16):
+        ok, total, n = mixed(g, 4710 + k, r, r.choice((536, 1460, 9000, MSS)))
+        sent, again = sent + total, again + n
+        if not ok:
+            check.need(False, f"gap: random: connection {k} of seed {seed}: a byte of {total} is wrong or missing")
+    check.need(True, f"gap: random: 16 connections, {sent} bytes, {again} segments sent again: each byte is right")
+    us = [slow.Upload(g, 4730 + k, MSS) for k in range(20)]
+    for u in us:
+        for n in range(1, 6):
+            send(u, n * MSS, (n + 1) * MSS)
+    for u in us:
+        end = time.time() + 5
+        while u.acked < 6 * MSS and time.time() < end:
+            n = u.acked // MSS
+            send(u, n * MSS, (n + 1) * MSS)
+            until(u, 6 * MSS, 0.3)
+    check.need(all(right(u, 6 * MSS) for u in us), "gap: many: 20 connections with a gap at the same time: each byte is right")
 
 
 if __name__ == "__main__":
