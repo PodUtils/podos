@@ -715,14 +715,17 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   `ptrace()` at the end of a stub. Check
   `boot/hostrows.sh`.
 
-`0164` (T-160, `uml-smp`, `uml-smp-bbr3`; not `uml-inproc`: T-216): the barriers between the
+`0164` (T-217, `uml-smp`, `uml-smp-bbr3`; not `uml-inproc`: T-216): the barriers between the
 CPUs of the guest are those of native x86. Before it each `smp_load_acquire()` and
-`smp_store_release()` was an `mfence`, 9048 in the kernel. The header of the patch
+`smp_store_release()` was an `mfence`: 9048 in `uml-smp`, now 7. The header of the patch
 names each place that needs more than x86 gives by itself.
 
-`0165` (T-215, each target): a program under `memory.max` with room in the swap is
-not killed while `khugepaged` holds the lock of its memory. A real OOM kill comes up
-to 16 ticks later. Check `swapthp` (`boot/cover.c`), with `khugepaged` busy.
+`0165` (T-215, each target): a charge of a memory cgroup that reclaim cannot help
+waits 10 ms before it tries again. So a program under `memory.max` with room in the
+swap mostly lives when `khugepaged` holds the lock of its memory. It can still be
+killed when another busy program keeps `khugepaged` (nice 19) off the only CPU. A
+real OOM kill comes up to 0.32 s later. Huge pages do not wait. Check `swapthp`
+(`boot/cover.c`), with `khugepaged` busy.
 
 `uml-smp` and `uml-smp-bbr3` carry `0120` (T-161): the CPU that powers off,
 reboots or gives up stops the other CPUs before it kills the stubs. Without it

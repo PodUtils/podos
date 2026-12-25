@@ -11059,14 +11059,45 @@ two kernels differ in 0164 and 0165 only:
 host, so it can have been another one in each kernel. Then the difference came with
 `um_map_hot()` and not with 0164. That is not shown.
 
+Another candidate, from the review of 0164 (a model with two processes on an EPYC, not
+the kernel): `um_park_loop()` sets `parked` before the thread sleeps. A pin
+(`sched_setaffinity()`) right after that takes 59 us on average, and 7 us when it
+comes 2 us later. With 0164 the other CPU could see `parked` sooner.
+
 ## Approach
 
 Compare `uml-inproc` with and without 0164, both with `inproc/0134`, the root on ext4.
 When fork+exec is level, put 0164 into `uml-inproc.env`. When not, look for what
-fork+exec waits for with `um.trace=1` in that case.
+fork+exec waits for with `um.trace=1` in that case, and try a pin that comes later.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc all && grep fork_exec "$PODOS_WORK/boot/uml-inproc/bench.txt"
 ```
+
+# T-217: uml-smp: an mfence in each barrier between the CPUs of the guest
+
+**Source:** The comparison of `uml-smp` in ptrace mode with `uml` (T-160), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+`uml-smp` was slower than `uml` in most operations, also with one CPU.
+
+## Premise
+
+`arch/x86/um/asm/barrier.h` defines `mb()`, `rmb()` and `wmb()` only, so asm-generic
+makes an `mfence` of each `smp_mb()`, `smp_load_acquire()` and `smp_store_release()`:
+9048 in `uml-smp`, 16069 in `uml-inproc`.
+
+## Done
+
+2026-12-25. `linux-7.4/0164` takes the definitions of native x86 for `uml-smp` and
+`uml-smp-bbr3`; 7 `mfence` are left. The header of the patch has the gains and names
+each place that needs a full barrier. A second reader found no place without one.
+`uml-inproc` does not have it yet (T-216).

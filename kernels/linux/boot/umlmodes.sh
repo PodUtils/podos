@@ -214,7 +214,7 @@ mode_checks() {
 	local on="seccomp=on ncpus=2" us n block
 	[ "$target" != uml ] || on=""
 	# ptrace mode: the timer must stop a busy program.
-	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "threadtrace 3" "threadexec 3" nohostdev
+	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "stackfork 3 3" "threadtrace 3" "threadexec 3" nohostdev
 	# 16 threads on 8 CPUs, three times: the stub must also be able to die while
 	# one CPU has a queue for it, or waits for it with a lock held (0061, 0077).
 	for us in 1 2 3; do
@@ -272,11 +272,11 @@ mode_checks() {
 	else
 		mode_boot few-tasks 120 "prlimit --nproc=$(($(ps -L --no-headers -u "$(id -u)" | wc -l) + 60))" "$on sysctl.kernel.threads-max=5000" "forklimit 5" "threads 3 4"
 	fi
-	[ "$target" != uml ] || return 0
 	# Swap and huge pages under a limit with one CPU (T-215, patch 0165).
 	truncate -s 256M "$dir/swap1.img"
-	mode_boot swap-one-cpu 200 "" "seccomp=on ncpus=1 mem=1G ubd0=$dir/swap1.img" "swapthp /dev/ubda 192 64" "swapthp /dev/ubda 192 64" "swapthp /dev/ubda 192 64"
+	mode_boot swap-one-cpu 200 "" "${on/ncpus=2/ncpus=1} mem=1G ubd0=$dir/swap1.img" "swapthp /dev/ubda 192 64" "swapthp /dev/ubda 192 64" "swapthp /dev/ubda 192 64"
 	rm -f "$dir/swap1.img"
+	[ "$target" != uml ] || return 0
 	mode_boot one-cpu 90 "" "seccomp=on ncpus=1" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
 	# The stub has no FD above 3 without hostdev= (a host with ulimit -n 256).
 	mode_boot few-files 60 "prlimit --nofile=256" "$on uml_threads=2" "threads 3 8"
