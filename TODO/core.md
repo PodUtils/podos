@@ -8500,7 +8500,8 @@ returned and that the first `lkl_syscall()` waited.
    one line.
 2. Patch `0004`: barriers for the virtio devices (pull request 660 of `lkl/linux`).
 3. `0112` and `0113` of `kernels/linux/patches/linux-7.4`: a shorter boot.
-4. `kernels/lkl/check.sh`: the tests of LKL as static programs, in each build.
+4. `kernels/lkl/check.sh`: the tests of LKL as static programs, `virtio-race.c` and
+   `kallsyms.c`, in each build.
 5. The 6.18 pin, its patches and its kept copy are deleted.
 
 ## Done
@@ -8516,17 +8517,25 @@ Measured on 2026-12-25 on a Linux 6.18 x86_64 test machine with 5 CPUs:
 * Two clean builds in two directories give the same bytes in each file.
 * Speed, 6.18 against 7.4: `getpid` 48 to 89 ns against 47 to 77 ns (medians of five
   runs), boot 82 ms against 55 ms (median of 15, with `0112` and `0113`).
-* `liblkl.a` is 22.8 MB; it was 20.6 MB.
+* `liblkl.a` is 21.8 MB; it was 20.6 MB. The three largest causes: 0.72 MB of
+  `.rela.data`, because `kallsyms` of 7.4 makes a relocation for each name (a linked
+  program has none of them); 0.37 MB more code in `.text`; 0.20 MB of its relocations.
+  `KALLSYMS_ALL` is off, and `0002` drops the names of data: 1.04 MB less.
+* `virtio-race.c`, 1000000 rounds on x86_64: the released 6.18 library lost 4836 to
+  5988 kicks in three runs, and this one 0. A lost kick is a request that waits for ever.
+* `kallsyms.c`: 22121 of 51238 names had a wrong address before the change of `0002`,
+  and 0 after it. The 6.18 library has the same fault.
 
-7.4 selects no `CONFIG_CRYPTO` for the file systems: they use the library functions.
-LKL had no call that reaches it (no `AF_ALG`). `/proc/crypto` is gone.
-
-Not measured: `0004` on an arm64 host. podos releases x86_64 only.
+`CONFIG_CRYPTO` is not set on 7.4. On 6.18 only Btrfs selected it, for its checksums; on
+7.4 Btrfs takes them from `lib/crypto`. The disk test passes on Btrfs with each of
+`crc32c`, `xxhash`, `sha256` and `blake2b`. The file `/proc/crypto` is gone. No program
+could use an algorithm of that list: the socket for it (`AF_ALG`, `CRYPTO_USER_API`) was
+off on 6.18 too. `CRYPTO_ANSI_CPRNG` of the LKL configuration does not exist on 7.4.
 
 ## Prove
 
 ```sh
-kernels/lkl/build.sh all   # smoke, then 7 lines "check: ... tests pass"
+kernels/lkl/build.sh all   # smoke, then 9 lines "check: ..."
 ```
 
 

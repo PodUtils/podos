@@ -12,8 +12,10 @@ Origin: github.com/lkl/linux pull request 660, open on 2026-12-25.
 What can go wrong: a full barrier costs some ns for each request. The fields
 are the same, so the format of the ring does not change.
 
-Reproducer: none here for x86. The race test of the pull request (arm64) lost
-57767 of 2000000 interrupts without the patch and 0 with it.
+Reproducer: kernels/lkl/build.sh check, which runs kernels/lkl/virtio-race.c.
+On x86_64, in 1000000 rounds, the library without the patch lost 4836 to 5988
+kicks in three runs, and with it 0. "virtio-race 1000000 weak" gives the
+driver the barrier that it had without barrier.h: 55 to 75 kicks lost.
 ---
 diff --git a/arch/lkl/include/asm/barrier.h b/arch/lkl/include/asm/barrier.h
 new file mode 100644

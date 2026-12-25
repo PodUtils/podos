@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # Run the tests of LKL (tools/lkl/tests) as static musl programs on a
-# liblkl.a: boot, disk (ext4, btrfs, xfs, vfat) and net (loopback, pipe).
+# liblkl.a: boot, disk (ext4, btrfs, xfs, vfat) and net (loopback, pipe). Then
+# virtio-race.c: no wake-up is lost between LKL and a device (patches/0004), and
+# kallsyms.c: each name in /proc/kallsyms has its true address (patches/0002).
 #
 #   kernels/lkl/check.sh LLVM SYSROOT TOOLS_LKL INCLUDE LIB WORK
 #
@@ -26,6 +28,8 @@ cc=("$llvm/bin/clang" --target=x86_64-linux-musl "--sysroot=$sr" -resource-dir "
 for p in boot disk net-test; do
 	"${cc[@]}" -o "$work/$p" "$t/$p.c" "$t/test.c" "$t/cla.c" "$lib" || die "cannot build $p"
 done
+"${cc[@]}" "-I$t/../lib" -o "$work/virtio-race" "$(dirname "$0")/virtio-race.c" "$lib" || die "cannot build virtio-race"
+"${cc[@]}" -o "$work/kallsyms" "$(dirname "$0")/kallsyms.c" "$lib" || die "cannot build kallsyms"
 
 # The output of a test is TAP: "1..N # NAME", then "ok" or "not ok". A
 # program that stops early gives fewer results than N.
@@ -65,3 +69,14 @@ peer=$!
 trap 'kill $peer 2>/dev/null || true' EXIT
 sleep 3
 run "net pipe" "$work/net-test" --backend pipe --ifname "$work/b|$work/a" --ip 192.168.13.2 --netmask-len 24 --dst 192.168.13.1
+timeout 180 "$work/virtio-race" 1000000 >"$work/race.log" || die "$(cat "$work/race.log")"
+echo "check: $(cat "$work/race.log")" | tee -a "$work/check.txt"
+# comm wants the order of sort. A name that two functions have can be at
+# either address, so the pair of name and address is compared.
+export LC_ALL=C
+timeout 60 "$work/kallsyms" 2>/dev/null | awk 'NF == 3 { print $1, $3 }' | sort -u >"$work/names"
+"$llvm/bin/llvm-nm" "$work/kallsyms" | awk '{ print $1, $3 }' | sort -u >"$work/nm"
+n=$(wc -l <"$work/names")
+wrong=$(comm -23 "$work/names" "$work/nm" | wc -l)
+[ "$n" -gt 10000 ] && [ "$wrong" = 0 ] || die "kallsyms: $wrong of $n names have a wrong address"
+echo "check: kallsyms: each name has its address" | tee -a "$work/check.txt"

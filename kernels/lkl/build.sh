@@ -103,11 +103,16 @@ make_lkl() {
 }
 
 step_lib() {
-	cat "$src/arch/lkl/configs/defconfig" "$here/lkl.config" >"$src/arch/lkl/configs/podos_defconfig"
+	local def="$src/arch/lkl/configs/podos_defconfig"
+	cat "$src/arch/lkl/configs/defconfig" "$here/lkl.config" >"$def.new"
+	# tools/lkl makes .config only when there is none.
+	cmp -s "$def.new" "$def" || rm -f "$src/.config"
+	mv "$def.new" "$def"
 	log "liblkl.a (JOBS=$jobs)"
 	make_lkl "$src/tools/lkl/liblkl.a"
 	grep -qx 'CONFIG_HZ=100' "$src/.config" || die "the LKL .config has no CONFIG_HZ=100"
 	grep -qx 'CONFIG_DEBUG_INFO_NONE=y' "$src/.config" || die "the LKL .config builds debug info"
+	grep -qx '# CONFIG_KALLSYMS_ALL is not set' "$src/.config" || die "the LKL .config keeps the names of data symbols"
 }
 
 step_smoke() {
@@ -145,7 +150,7 @@ step_dist() {
 	{
 		echo "source $LKL_SRC_URL sha256 $LKL_SRC_SHA256"
 		echo "lkl https://github.com/lkl/linux commit $LKL_COMMIT, ported by patches/0001"
-		(cd "$here/.." && sha256sum lkl/{pin.env,lkl.config,smoke.c,check.sh} "${patches[@]}")
+		(cd "$here/.." && sha256sum lkl/{pin.env,lkl.config,smoke.c,check.sh,virtio-race.c,kallsyms.c} "${patches[@]}")
 		"$llvm/bin/clang" --version | sed -n 1p
 		echo "musl-dev ${MUSL_DEV_AMD64_URL##*/} sha256 $MUSL_DEV_AMD64_SHA256"
 		cat "$work/smoke.txt" "$work/check/check.txt"

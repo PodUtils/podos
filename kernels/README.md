@@ -1359,7 +1359,9 @@ the process and calls `getpid` (pid 1). The step `check` (`lkl/check.sh`)
 builds the tests of LKL as static programs and runs them with no root: boot
 (files, epoll, threads), a disk with ext4, btrfs, XFS and VFAT, and the
 network in one kernel and between two kernels. It needs `mkfs` for the four
-file systems. The release has
+file systems. `virtio-race.c` then counts lost wake-ups of a virtio device, and
+`kallsyms.c` compares the names of `/proc/kallsyms` with the symbols of the program.
+The names of data are not in it: `lkl.o` moves the data when a program links it. The release has
 `lkl-liblkl.a` (no debug info), `lkl-headers.tar.gz`, `lkl-config`,
 `lkl-BUILDINFO.txt` and `lkl-artifact.json` (roles `library`, `headers`;
 `linking` `static`). No `liblkl.so`. A consumer links with
