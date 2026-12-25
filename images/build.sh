@@ -6,8 +6,9 @@
 #
 #   images/build.sh IMAGE ARCH [all|roots|layers|formats|check|smoke|dist|profile]
 #
-#   IMAGE  agent-box, agent-box-dev (agent-box with the dev layer), host or
-#          web (images/web/README.md)
+#   IMAGE  agent-box; agent-box-dev, agent-box-browser or agent-box-dind
+#          (agent-box with one more layer: dev, browser or dind); host; or web
+#          (images/web/README.md)
 #   ARCH   amd64 or arm64 (the host must run the architecture: natively, or
 #          with qemu-user in binfmt_misc)
 #
@@ -37,8 +38,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 image="${1:-}" arch="${2:-}" step="${3:-all}"
 case "$image:$arch" in
-agent-box:amd64 | agent-box:arm64 | agent-box-dev:amd64 | agent-box-dev:arm64 | host:amd64 | host:arm64 | web:amd64 | web:arm64) ;;
-*) echo "usage: $0 agent-box|agent-box-dev|host|web amd64|arm64 [all|roots|layers|formats|check|smoke|dist|profile]" >&2; exit 64 ;;
+agent-box:a??64 | agent-box-dev:a??64 | agent-box-browser:a??64 | agent-box-dind:a??64 | host:a??64 | web:a??64) ;;
+*) echo "usage: $0 agent-box|agent-box-dev|agent-box-browser|agent-box-dind|host|web amd64|arm64 [all|roots|layers|formats|check|smoke|dist|profile]" >&2; exit 64 ;;
 esac
 work="${PODOS_WORK:-$repo/.work/images}"
 . "$repo/kernels/lib.sh"
@@ -50,7 +51,7 @@ export SOURCE_DATE_EPOCH
 stack="base build" user=agent
 case "$image" in
 agent-box) leaves="agent" below=build ;;
-agent-box-dev) leaves="agent dev" below=agent-box ;;
+agent-box-*) leaves="agent ${image#agent-box-}" below=agent-box ;;
 host) leaves="host" below=build user="" ;;
 web) stack="base" leaves="web" below=base user="$(. "$here/web/settings.env" && echo "$WEB_USER")"
 	components="$(. "$here/web/settings.env" && echo "$WEB_COMPONENTS")" ;;
@@ -62,6 +63,7 @@ mkdir -p "$w"
 case "$arch" in
 amd64) triple=x86_64-unknown-linux-gnu ;;
 arm64) triple=aarch64-unknown-linux-gnu ;;
+*) echo "build.sh: unknown architecture $arch (amd64 or arm64)" >&2; exit 64 ;;
 esac
 pkgs() { { grep -v -e '^#' -e '^$' "$here/layers/$1.list" || true; } | paste -sd, -; }
 . "$here/tools/mirror.sh"
@@ -84,6 +86,7 @@ mmdebstrap_root() {
 		agent) hooks+=(--customize-hook="\"$hook\" agent \"\$1\"") ;;
 		host) hooks+=(--customize-hook="\"$hook\" host \"\$1\" \"$podssh\"") ;;
 		web) hooks+=(--customize-hook="\"$hook\" web \"\$1\"") parts="$components" ;;
+		browser | dind) hooks+=(--customize-hook="\"$hook\" $l \"\$1\"") ;;
 		dev) hooks+=(--customize-hook="\"$hook\" dev \"\$1\" \"$devin\" $triple $RUST_VERSION \"$RUST_MUSL_TARGETS\"") ;;
 		esac
 	done
@@ -174,10 +177,10 @@ step_roots() {
 		podssh="$(pinned PODSSH)"
 		[ -f "$w/root-build.tar" ] || mmdebstrap_root "$w/root-build.tar" base build
 	fi
-	if [ "$image" = agent-box-dev ]; then
+	if [ "$below" = agent-box ]; then
 		[ -f "$w/root-agent-box.tar" ] || mmdebstrap_root "$w/root-agent-box.tar" base build agent
-		dev_inputs
 	fi
+	[ "$image" != agent-box-dev ] || dev_inputs
 	# shellcheck disable=SC2086
 	mmdebstrap_root "$w/root-$image.tar" $stack $leaves
 	[ -z "${devin:-}" ] || rm -rf "$devin"
@@ -193,7 +196,7 @@ step_layers() {
 	python3 -I "$here/tools/layerdiff.py" - "$w/root-base.tar" "$w/layer-base.tar" "$SOURCE_DATE_EPOCH"
 	[ "$stack" = base ] ||
 		python3 -I "$here/tools/layerdiff.py" "$w/root-base.tar" "$w/root-build.tar" "$w/layer-build.tar" "$SOURCE_DATE_EPOCH"
-	if [ "$image" = agent-box-dev ]; then
+	if [ "$below" = agent-box ]; then
 		python3 -I "$here/tools/layerdiff.py" "$w/root-build.tar" "$w/root-agent-box.tar" "$w/layer-agent.tar" "$SOURCE_DATE_EPOCH"
 	fi
 	python3 -I "$here/tools/layerdiff.py" "$w/root-$below.tar" "$w/root-$image.tar" "$w/layer-${leaves##* }.tar" "$SOURCE_DATE_EPOCH"
@@ -238,8 +241,10 @@ step_formats() {
 }
 
 step_check() {
-	# agent-box-dev keeps the trust line of agent-box.
-	python3 -I "$here/tools/trustcheck.py" "$w/root-$image.tar" "${image%-dev}" || exit 3
+	# Each variant keeps the trust line of agent-box.
+	local line="$image"
+	[ "$below" != agent-box ] || line=agent-box
+	python3 -I "$here/tools/trustcheck.py" "$w/root-$image.tar" "$line" || exit 3
 }
 
 step_smoke() {
@@ -249,11 +254,16 @@ step_smoke() {
 	agent-box) cmds='id agent; rustc --version; cargo --version; docker --version; nft --version; wg --version; sudo -V | sed -n 1p; test -x /usr/lib/podos/swapfile' ;;
 	host) cmds='podssh --version; rustc --version; nft --version' ;;
 	web) cmds="id $user"'; sudo -V | sed -n 1p; systemctl --version | sed -n 1p; networkctl --version | sed -n 1p; resolvectl --version | sed -n 1p; test -s /usr/lib/udev/hwdb.bin; apt-cache policy nginx | grep Candidate' ;;
-	agent-box-dev)
-		install -m 755 "$here/boot/devsmoke.sh" "$tree/tmp/podos-devsmoke.sh"
-		cmds="id agent; test -x /usr/lib/podos/swapfile; su - agent -c 'sh /tmp/podos-devsmoke.sh ${triple/-gnu/-musl} $RUST_VERSION'"
-		;;
+	agent-box-dev) cmds="id agent; test -x /usr/lib/podos/swapfile; su - agent -c 'sh /podos-smoke.sh ${triple/-gnu/-musl} $RUST_VERSION'" ;;
+	agent-box-browser) cmds="su - agent -c 'sh /podos-smoke.sh'" ;;
+	agent-box-dind) cmds="sh /podos-smoke.sh" ;;
 	esac
+	# A new UTS namespace with the host name of the image (etc/hosts): the
+	# output must not hold the name of the build host. A new network
+	# namespace: no tool may reach the network (the dev tools work offline).
+	local run=(unshare --uts --net /bin/sh -c 'hostname podos && exec chroot "$1" /bin/sh -ec "$2"' - "$tree")
+	case "$image" in agent-box-browser | agent-box-dind) run=("$here/boot/boxrun.sh" "$tree" /bin/sh -ec) ;; esac
+	[ "$below" != agent-box ] || install -m 755 "$here/boot/${image#agent-box-}smoke.sh" "$tree/podos-smoke.sh"
 	log "smoke $image-$arch: $cmds"
 	# /proc: glibc resolves $ORIGIN of a program (rustc) through it.
 	mount -t proc proc "$tree/proc"
@@ -265,11 +275,7 @@ step_smoke() {
 	mount --rbind /dev "$tree/dev"
 	mount --make-rslave "$tree/dev"
 	rc=0
-	# A new UTS namespace with the host name of the image (etc/hosts): the
-	# output must not hold the name of the build host. A new network
-	# namespace: no tool may reach the network (the dev tools work offline).
-	unshare --uts --net /bin/sh -c 'hostname podos && exec chroot "$1" /bin/sh -ec "$2"' - "$tree" "$cmds" \
-		>"$w/smoke-$image.txt" 2>&1 || rc=$?
+	"${run[@]}" "$cmds" >"$w/smoke-$image.txt" 2>&1 || rc=$?
 	# A shell that is not interactive prints nothing on stdout (no motd, no
 	# banner of a profile file): scripts parse its output (GitHub #21).
 	local sh quiet='bash -l -c true;sh -c true;sh -l -c true'
@@ -288,7 +294,7 @@ step_smoke() {
 	# In a user namespace (tools/container.sh) the mounts below /dev are one
 	# locked group: umount takes them only together with the top one.
 	umount -R "$tree/dev" 2>/dev/null || umount -l "$tree/dev"
-	rm -f "$tree/tmp/podos-devsmoke.sh"
+	rm -f "$tree/podos-smoke.sh"
 	# No ordering cycle in the units of the image, and the cycle fixture
 	# must make the unit check fail.
 	"$here/boot/units.sh" "$tree" >>"$w/smoke-$image.txt" 2>&1 || rc=4
@@ -324,7 +330,7 @@ step_dist() {
 		[ "$image" != agent-box-dev ] || echo "rustup $RUSTUP_VERSION; zig $ZIG_VERSION;" \
 			"cargo-zigbuild $CARGO_ZIGBUILD_VERSION; cargo-deny $CARGO_DENY_VERSION; actionlint $ACTIONLINT_VERSION;" \
 			"shellcheck $SHELLCHECK_VERSION; node $NODE_VERSION"
-		(cd "$here" && sha256sum pin.env layers/*.list hooks/*.sh web/*.list tools/*.py boot/devsmoke.sh)
+		(cd "$here" && sha256sum pin.env layers/*.list hooks/*.sh web/*.list tools/*.py boot/*smoke.sh boot/boxrun.sh)
 		[ -f "$w/smoke-$image.txt" ] && sed 's/^/smoke: /' "$w/smoke-$image.txt"
 	} >"$out/$id.BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)

@@ -105,8 +105,10 @@ package freshness only.
 | --- | --- | --- |
 | `base` | Debian `minbase`, systemd, `ca-certificates`, `curl`, `git`, `iproute2`, `nftables`, `iptables`, `wireguard-tools`, `openssh-server`, `sudo`, `zstd`, `earlyoom`, the TCP defaults per network namespace, SSH host keys made at first boot, `podos-verify` (the cross-rung check) | both |
 | `build` | `build-essential`, `pkg-config`, CMake, Ninja, Python, `jq`, `shellcheck`, the Rust toolchain pinned by version, `docker.io` with `docker-cli` | both |
-| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box`, `agent-box-dev` |
+| `agent` | the user `agent` (uid 1000, groups `sudo` and `docker`) with password-less sudo inside the box, `/workspace`, a first-boot swapfile for a VM (RAM size, at most 4 GiB and half the free space) | `agent-box` and its variants |
 | `dev` | the check tools of the PodUtils repositories: rustup with the pinned toolchain and the musl targets, zig, cargo-zigbuild, cargo-deny, actionlint, shellcheck, node, clang, lld, musl-tools, groff, mandoc, qemu-img (`images/README.md`) | `agent-box-dev` |
+| `browser` | Chromium with its sandbox, chromedriver and fonts | `agent-box-browser` |
+| `dind` | compose, buildx, the parts of Docker without root, and `podos-docker` | `agent-box-dind` |
 | `host` | `podssh` from its pinned release (`/usr/local/bin`) | `host` |
 | `web` | on `base` alone: resolved, the user D-Bus, the user `user` (uid 1000) with sudo and no password, networkd, a console login, the units and presets of a machine in a browser tab (`images/web/README.md`) | `web` |
 
@@ -144,8 +146,8 @@ digests.
   `SHA256SUMS.sigstore.json` (keyless cosign by the workflow) and build
   provenance. Each kernel and hypervisor build has a manifest
   `NAME-artifact.json` (schema `podos-artifact-2`).
-* The OCI images on `ghcr.io/podutils/podos/agent-box` (the tags `dev-*`
-  hold `agent-box-dev`) and `.../host` (T-006).
+* The OCI images on `ghcr.io/podutils/podos/agent-box` (the tags `dev-*`,
+  `browser-*` and `dind-*` hold the variants) and `.../host` (T-006).
   The kernels are release assets only.
 * One release carries each kernel target, the LKL library, each image
   format, each hypervisor, and the cross-rung check: the same image boots

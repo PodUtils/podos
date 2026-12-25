@@ -1,0 +1,105 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Start Docker in this box and wait until it answers. In a machine systemd
+# starts Docker, and this has nothing to do. In a container with no systemd
+# nobody does.
+#
+#   podos-docker          start Docker, print one line on how it runs
+#   podos-docker --env    the same, and print the line for `eval` on stdout
+#
+# As root (or with sudo) it starts dockerd when this box may mount, make
+# networks and make cgroups: a machine or a privileged container. Else it starts Docker
+# without root (rootlesskit), which needs user namespaces and 65536 ids. A box
+# that is itself a container without root has only the ids below 65536: the
+# range of the user in /etc/subuid and /etc/subgid then moves there (with sudo).
+# The log: /var/log/podos-docker.log, or podos-docker.log in the runtime
+# directory of the user.
+# Exit codes: 0 Docker answers, 1 it does not start (the last lines of the
+# log are on stderr), 64 usage, 69 this box can run no Docker.
+set -u
+
+case "${1:-}" in
+'') env=0 ;;
+--env) env=1 ;;
+*) echo "usage: podos-docker [--env]" >&2; exit 64 ;;
+esac
+
+say() { echo "podos-docker: $*" >&2; }
+answers() { DOCKER_HOST="$1" timeout 10 docker version >/dev/null 2>&1; }
+done_() {
+	say "Docker answers at $1 ($2, storage $(DOCKER_HOST="$1" docker info -f '{{.Driver}}' 2>/dev/null))"
+	[ "$env" = 0 ] || echo "export DOCKER_HOST=$1"
+	exit 0
+}
+# wait_for HOST LOG HOW: up to 60 s.
+wait_for() {
+	i=0
+	while [ $i -lt 120 ]; do
+		! answers "$1" || done_ "$1" "$3"
+		sleep 0.5
+		i=$((i + 1))
+	done
+	say "no answer after 60 s ($3); the end of $2:"
+	tail -n 15 "$2" >&2
+	exit 1
+}
+
+root=unix:///var/run/docker.sock
+run="${XDG_RUNTIME_DIR:-}"
+[ -n "$run" ] && [ -w "$run" ] || run="/tmp/podos-docker-$(id -u)"
+user="unix://$run/docker.sock"
+# Another user can make a directory in /tmp first: do not trust its socket.
+if [ -e "$run" ] || [ -L "$run" ]; then
+	[ -d "$run" ] && [ ! -L "$run" ] && [ "$(stat -c %u "$run")" = "$(id -u)" ] || { say "$run is there and is not a directory of this user"; exit 1; }
+fi
+! answers "$root" || done_ "$root" "it ran before"
+! answers "$user" || done_ "$user" "it ran before"
+
+if [ "$(id -u)" = 0 ]; then
+	as=
+elif sudo -n true 2>/dev/null; then
+	as="sudo -n"
+else
+	as=none
+fi
+if [ "$as" != none ]; then
+	if [ -d /run/systemd/system ]; then
+		$as systemctl start docker.service || { say "systemctl start docker.service failed"; exit 1; }
+		wait_for "$root" /dev/null systemd
+	fi
+	# dockerd needs all three. A box without them gets the way below.
+	# shellcheck disable=SC2016
+	if $as unshare --mount --net sh -c 'mount -t tmpfs podos /mnt && ip link add podos0 type bridge || exit 1
+		c=/sys/fs/cgroup; [ ! -e $c/cgroup.procs ] || { mkdir $c/podos-try && rmdir $c/podos-try; }' 2>/dev/null; then
+		$as sh -c 'rm -f /var/run/docker.pid; exec setsid dockerd >/var/log/podos-docker.log 2>&1 </dev/null' &
+		wait_for "$root" /var/log/podos-docker.log "as root"
+	fi
+fi
+
+if [ "$(id -u)" = 0 ]; then
+	say "this box may not mount, make networks or make cgroups: run it as a user, or give the box these rights"
+	exit 69
+fi
+unshare --user true 2>/dev/null || { say "this box gives no user namespace (seccomp of the engine?), and root may not mount"; exit 69; }
+me=$(id -un) uid=$(id -u)
+for k in uid gid; do
+	# The ids of this box: 0 to END - 1.
+	end=$(sort -n "/proc/self/${k}_map" | awk '$1 == e + 0 { e += $3 } END { printf "%.0f", e }')
+	awk -F: -v u="$me" -v e="$end" '$1 == u { n += $3; if ($2 + $3 > e) bad = 1 } END { exit !(n >= 65534 && !bad) }' \
+		"/etc/sub$k" 2>/dev/null && continue
+	[ "$end" -ge 65536 ] || { say "this box has $end ids, and Docker without root needs 65536"; exit 69; }
+	[ "$as" != none ] || { say "/etc/sub$k gives $me no range below $end, and only root can change it"; exit 69; }
+	# shellcheck disable=SC2016
+	$as sh -c 'sed -i "/^$1:/d" "$2" && printf "%s:1:%d\n%s:%d:%d\n" "$1" $(($3 - 1)) "$1" $(($3 + 1)) $((65535 - $3)) >>"$2"' \
+		- "$me" "/etc/sub$k" "$uid" || { say "cannot write /etc/sub$k"; exit 1; }
+	say "/etc/sub$k: the range of $me is below 65536 now, as this box has no higher ids"
+done
+# In a container the kernel can refuse a new sysfs, because parts of /sys are
+# covered. runc stops there. crun takes the /sys of the box.
+set --
+unshare --user --map-root-user --net --mount mount -t sysfs podos /sys 2>/dev/null ||
+	set -- --add-runtime crun=/usr/bin/crun --default-runtime crun
+[ -d "$run" ] || mkdir -m 700 "$run" || { say "cannot make $run"; exit 1; }
+XDG_RUNTIME_DIR="$run" PATH="$PATH:/usr/sbin:/sbin" setsid /usr/share/docker.io/contrib/dockerd-rootless.sh "$@" \
+	>"$run/podos-docker.log" 2>&1 </dev/null &
+wait_for "$user" "$run/podos-docker.log" "without root"

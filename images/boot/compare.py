@@ -8,7 +8,7 @@ The "userland" object must be the same on each rung, and no rung may show
 a systemd ordering cycle. On each machine rung (not container) the kernel
 must show the tuning of podos (zswap on with zstd, bbr, fq), no unit or
 mount may have failed, and /dev/pts must work. On a machine rung of
-agent-box and agent-box-dev, the swap file must be on, with vm.swappiness 100 and
+agent-box and its variants, the swap file must be on, with vm.swappiness 100 and
 vm.page-cluster 0. Prints one line per rung and one per fault. A line
 with none of "cycles", "failed_mounts" and "devpts" comes from a release
 before the systemd checks (T-042): it passes those three checks with a
@@ -61,9 +61,9 @@ def main(argv):
             if not legacy and r.get("devpts") is not True:
                 faults.append(f"{rung}: /dev/pts does not work (devpts {r.get('devpts')!r})")
             noswap = "swap_kib" not in r and not any(x in k for x in ("swappiness", "page_cluster"))
-            if noswap and u.get("image") in ("agent-box", "agent-box-dev"):
+            if noswap and str(u.get("image")).startswith("agent-box"):
                 print(f"compare: {rung}: no swap fields (a release before T-042)")
-            elif u.get("image") in ("agent-box", "agent-box-dev"):
+            elif str(u.get("image")).startswith("agent-box"):
                 for key, val in {"swappiness": "100", "page_cluster": "0"}.items():
                     if k.get(key) != val:
                         faults.append(f"{rung}: vm {key} is {k.get(key)!r}, not {val!r}")

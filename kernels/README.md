@@ -1288,10 +1288,10 @@ the assets of the `publish` job of `release.yml`. Fields:
 | Field | Value |
 | --- | --- |
 | `kind` | `image` |
-| `target`, `description`, `release`, `arch` | the image (`agent-box`, `agent-box-dev`, `host`), its layers, the release tag, `amd64` or `arm64` |
+| `target`, `description`, `release`, `arch` | the image (`agent-box`, `agent-box-dev`, `agent-box-browser`, `agent-box-dind`, `host`), its layers, the release tag, `amd64` or `arm64` |
 | `linking` | `none` |
 | `files` | roles `oci_archive` (`.oci.tar`), `erofs`, `ext4_zst`, `packages` (`.packages.txt`), `buildinfo`, and `rung` (each rung line of the release) |
-| `trust` | `trusted_host` (`host`) or `untrusted_sandbox` (`agent-box`, `agent-box-dev`) |
+| `trust` | `trusted_host` (`host`) or `untrusted_sandbox` (`agent-box` and its variants) |
 | `oci` | `manifest_digest`: the digest of the image manifest in `index.json` of the OCI archive (it must equal the `OCI manifest` line of the BUILDINFO); `reference`: with `--ghcr`, the tag of the architecture on ghcr.io. `release.yml` pushes with `skopeo copy --preserve-digests` and stops when the tag has another digest. The digest of the index of both architectures is not in the manifest: `release.yml` makes the index after the release |
 | `ext4` | the unpacked `.ext4.zst`: `sha256`, `size`, the canonical `mtime` (seconds, `SOURCE_DATE_EPOCH`), `label`, `unpack`. A COW file of a UML kernel is valid against exactly these bytes with this mtime: set it on each host (`images/uml-base.py`). The manifest of the VM disk has the same field |
 | `erofs_algorithms` | the compression algorithms of the `.erofs` from its superblock: with `COMPR_CFGS` the bits of `available_compr_algs`; else `lz4` when `ZERO_PADDING` is set (mkfs.erofs sets it on a compressed image), else none |
