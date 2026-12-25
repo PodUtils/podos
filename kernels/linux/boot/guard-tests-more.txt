@@ -1,0 +1,81 @@
+# More tests of check-guard.sh; guard-tests.txt says what the words mean.
+#
+# A program fills pipes: only the kernel of the guest has this memory. It goes, and not the
+# larger idle one, nor the one that had as much in pipes before the host was short.
+= pipes 6000 3700 4096 hog 100
+take idle 900 0 0
+ready idle 60
+pipes keeper 400 2000
+ready keeper 60
+sleep 3
+pipes hog 3300 500
+wait hog 60
+sleep 4
+# The same in sockets.
+= socks 6000 3700 4096 hog 100
+take idle 900 0 0
+ready idle 60
+socks keeper 400 2000
+ready keeper 60
+sleep 3
+socks hog 3300 500
+wait hog 60
+sleep 4
+# Somebody outside takes the memory, and a program has much in pipes since long: nobody goes.
+= pipesout 6000 3700 4096 nobody 0
+take idle 300 0 0
+ready idle 60
+pipes keeper 900 2000
+ready keeper 60
+sleep 3
+host leave 300 500 12
+sleep 16
+# A fork bomb on a short host: the idle program stays, the bomb is ended for good and does
+# not come back in round after round, and the guest answers meanwhile.
+= bomb 6000 2400 4096 nobody|bomb 1 count=machine after=600 stopped=6000 none=ended.idle
+take idle 700 0 0
+ready idle 60
+sleep 2
+bomb 20
+wait bomb 100
+sleep 4
+host mark after
+sleep 1
+# A child writes to the memory that a fork left shared. A larger idle program beside it has
+# also forked long ago: the numbers of each process do not tell the two apart.
+= forkidle2 6000 3900 4096 big\+?(_big\+?)? 100
+keep idle 1400 0
+ready idle 60
+fork big 1200 300 0
+ready big 60
+sleep 3
+go
+sleep 25
+# A JIT maps its memory two times. It counts one time: a guest of 1 GiB is not full with 600 MiB of it.
+= twice 30000 28000 1024 nobody 20000 state=ok none=(no.memfd|no.two)
+twice jit 600 0
+wait jit 60
+sleep 3
+# One byte in each 2 MiB of a GiB, under a limit of 64 MiB: the program is not ended for memory
+# that it does not use. (With transparent_hugepage/enabled=always Linux ends it on each kernel.)
+= sparse 30000 28000 2048 nobody 20000 none=cannot.write
+sparse sparse 1024 64
+wait sparse 60
+sleep 1
+# 1500 children write to the memory that a fork left shared, all at once, and the guard cannot
+# ask all of them what they share in one look. The idle program stays, and the host is not dry.
+= herd 6000 3000 4096 nobody|herd 50 count=machine none=ended.idle
+keep idle 700 0
+ready idle 60
+herd herd 1500 2
+sleep 35
+# A program reads /proc/meminfo 50 times in a second while another one takes the memory: that
+# one is ended all the same, and not the larger idle one.
+= monitor 6000 3600 4096 taker 100 none=no./proc
+take idle 1200 0 0
+ready idle 60
+monitor watch 50 0
+sleep 3
+take taker 2400 300 0
+wait taker 60
+sleep 4

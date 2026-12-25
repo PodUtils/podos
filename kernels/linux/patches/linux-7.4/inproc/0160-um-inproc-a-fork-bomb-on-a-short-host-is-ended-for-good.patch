@@ -1,0 +1,236 @@
+Subject: [PATCH] um: inproc: a fork bomb on a short host is ended for good
+
+The memory guard ended a part of a fork bomb in each round, and the bomb came
+back: 91 to 121 rounds in 20 s, in which all programs of the guest stood still
+for 16 to 18 s. Three causes:
+
+- As soon as the host had its reserve again, all marks moved up. What was left
+  of the bomb began at no growth, was let go, and doubled in the time of one
+  count. Now a crowd stays to blame for ten seconds: a mark can fall
+  meanwhile, but not rise. Each time that the same session comes back in that
+  time, twice as much of it goes, and smaller ones too.
+- A child has the mark of its parent, so one of a fork bomb shows 1 MiB of
+  growth, while the largest one shows 15. It stayed, for it had less than half
+  of that. Now one that shares memory since a fork goes when it has grown.
+- The walk ended the oldest first. In a bomb those wait for their children, and
+  the ones that fork went on. Now the newest go first.
+
+What a forked program gives back is reckoned by its part of what all programs
+have for themselves: 70 of them counted for 376 MiB and gave 90. When the host
+has nothing left and the guest has no page cache to give, one round less goes by
+before somebody is ended, and all that is missing goes, not half of it.
+
+What can go wrong:
+- Another program of the same session that has forked, has no exec behind it and
+  has grown since the mark can go with the crowd. Who has grown nothing, who has
+  run a program of its own (exec) and is small, who is in another session, and
+  who has a negative oom_score_adj stays, as before.
+- A program that starts within ten seconds after a crowd was ended counts as
+  growth if the host gets short again. It did already while the host stayed
+  short.
+
+Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG bomb
+on a quiet machine: "stopped=" is 16215 to 18433 ms without this patch
+and 2956 to 3029 ms with it.
+---
+ arch/um/inproc/memory.c | 121 +++++++++++++++++++++++++++++++++++++++++++++++++++++---------------
+ 1 file changed, 95 insertions(+), 26 deletions(-)
+
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index cbb82e0a13be035b9859705ef43a284cbd77d92e..fb912c9fef29ad08f083a7b08a5729f7ae8dafa0 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -640,6 +640,15 @@ static unsigned long um_put_right(unsigned long quick)
+ 	return quick >= was ? sum + (quick - was) : mult_frac(quick, sum, was);
+ }
+ 
++static unsigned long um_crowd_ended;	/* jiffies | 1, when some of a crowd were ended last; 0: never */
++#define UM_CROWD_STAYS	(10 * HZ)	/* so long it stays to blame */
++static int um_crowd_times;		/* and so often it came back meanwhile, 3 at most */
++
++static bool um_crowd_blamed(void)
++{
++	return um_crowd_ended && time_before(jiffies, um_crowd_ended + UM_CROWD_STAYS);
++}
++
+ /*
+  * The marks, from which growth is reckoned: what all programs have, and each of them, while the host has its reserve. A mark that is
+  * too high is the worse error: what programs take up to it is not seen, and the host runs dry. Right after a fork the quick number
+@@ -654,6 +663,12 @@ static void um_set_marks(int nr, unsigned long quick, unsigned long sum, unsigne
+ 	struct task_struct *t;
+ 	int i;
+ 
++	/*
++	 * Some of a crowd were ended, and the host has its reserve again: what is left of a fork bomb would begin at no growth, and took a GiB
++	 * in 0.3 s each time. So it stays to blame for a while: a mark can fall, but not rise.
++	 */
++	if (um_crowd_blamed())
++		certain = false;
+ 	um_marked = true;
+ 	WRITE_ONCE(um_mark, certain ? sum + limited : min(um_mark, quick + limited));
+ 	um_mark_quick = certain ? quick + limited : min(um_mark_quick, quick + limited);
+@@ -1308,6 +1323,17 @@ static long um_forked_frees(long size)
+ 	return max_t(long, mult_frac((unsigned long)size, min(own, all), all), SZ_1M >> PAGE_SHIFT);
+ }
+ 
++/*
++ * The same for one of a crowd. A child has the mark of its parent, and what the parent took since then is growth of both, though there is
++ * one of it: 70 programs of a fork bomb counted for 376 MiB and gave 90. So no more than its part of what all have for themselves.
++ */
++static long um_crowd_frees(bool forked, long has, long size)
++{
++	if (!forked)
++		return size;
++	return has > 0 ? min(has, um_forked_frees(size)) : um_forked_frees(size);
++}
++
+ /* The one to end, with a hold on it, and what it has in um_oom_amount; or NULL */
+ static struct task_struct *um_pick(long growth, long lack)
+ {
+@@ -1355,7 +1381,10 @@ static struct task_struct *um_pick(long growth, long lack)
+ 			if (weight >= best) {		/* of two that share, the child: it comes later */
+ 				best = weight;
+ 				um_oom_amount = has[how];
+-				um_oom_frees = !has[SHARED] ? has[SIZE] : has[CROWD] > 0 ? has[CROWD] : how == FORKED ? um_forked_frees(has[SIZE]) : 0;
++				if (how == CROWD || how == FORKED)
++					um_oom_frees = um_crowd_frees(has[SHARED], has[CROWD], has[SIZE]);
++				else
++					um_oom_frees = !has[SHARED] ? has[SIZE] : max(has[CROWD], 0L);
+ 				if (pick)
+ 					put_task_struct(pick);
+ 				pick = get_task_struct(p);
+@@ -1502,37 +1531,53 @@ static int um_end_one(struct task_struct *pick)
+ #define UM_CROWD	256
+ 
+ /*
+- * Of the crowd of this one, those that have at least half of what it has go too, until this much comes back. In one walk: a walk for
+- * each took half a second for 256 of 6000, and the host was dry for twenty.
++ * What comes back when this one of a crowd ends; 0: it stays. It goes when it has at least "least" more than at its mark. One that shares
++ * memory since a fork has the mark of its parent, and shows little of what it has taken: it goes when it has grown at all.
++ */
++static long um_crowd_part(struct task_struct *t, struct task_struct *first, struct pid *id, long least)
++{
++	struct task_struct *p;
++	long has, size;
++	bool forked, go;
++
++	if (!id || t == first || is_global_init(t) || task_session(t) != id || t->signal->oom_score_adj < 0 || um_ends(t))
++		return 0;
++	p = find_lock_task_mm(t);
++	if (!p)
++		return 0;
++	forked = READ_ONCE(p->mm->context.forked);
++	has = um_grown_since(p->mm);
++	size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
++	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (forked ? has > 0 || size >= least : has >= least);
++	task_unlock(p);
++	return go ? max(um_crowd_frees(forked, has, size), 1L) : 0;
++}
++
++/*
++ * Others of the crowd of this one go too, until this much comes back, the newest first. In a fork bomb those are the ones that fork: the
++ * old ones wait for their children, and with them gone the bomb went on as before. In a build it is the work that has just begun. In two
++ * walks: a walk for each took half a second for 256 of 6000, and the host was dry for twenty.
+  */
+-static int um_end_crowd(struct task_struct *first, long amount, unsigned long *freed, unsigned long want, int most)
++static int um_end_crowd(struct task_struct *first, long amount, unsigned long *freed, unsigned long want)
+ {
++	long least = max(amount >> (um_crowd_times + 1), 1L), all = 0, part;
+ 	struct task_struct *t;
+ 	struct pid *id;
+ 	int n = 0;
+ 
++	want -= min(want, *freed);
+ 	rcu_read_lock();
+ 	id = task_session(first);
+-	for_each_process(t) {
+-		struct task_struct *p;
+-		long has, size;
+-		bool forked, go;
+-
+-		if (n >= most || *freed >= want)
++	for_each_process(t)
++		all += um_crowd_part(t, first, id, least);
++	for_each_process(t) {		/* the list begins with the oldest */
++		if (all <= 0)
+ 			break;
+-		if (!id || t == first || is_global_init(t) || task_session(t) != id || t->signal->oom_score_adj < 0 || um_ends(t))
+-			continue;
+-		p = find_lock_task_mm(t);
+-		if (!p)
+-			continue;
+-		forked = READ_ONCE(p->mm->context.forked);
+-		has = um_grown_since(p->mm);
+-		size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
+-		go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (has >= max(amount / 2, 1L) || (forked && has <= 0 && size >= amount / 2));
+-		task_unlock(p);
+-		if (!go)
++		part = um_crowd_part(t, first, id, least);
++		all -= part;
++		if (!part || all >= (long)want)
+ 			continue;
+-		*freed += !forked ? size : has > 0 ? has : um_forked_frees(size);
++		*freed += part;
+ 		do_send_sig_info(SIGKILL, SEND_SIG_PRIV, t, PIDTYPE_TGID);
+ 		n++;
+ 	}
+@@ -1540,6 +1585,27 @@ static int um_end_crowd(struct task_struct *first, long amount, unsigned long *f
+ 	return n;
+ }
+ 
++#define UM_LAST		(SZ_32M >> PAGE_SHIFT)	/* the host has nothing left: see UM_WINDOW */
++
++/*
++ * How much of a crowd goes: half of what is missing, for what comes back is reckoned only. All of it when the host has nothing left. And
++ * twice as much each time that the same crowd is the one to blame again within ten seconds: what is left of a fork bomb doubles in the
++ * time of one count, and with the same half each time the host was dry again and again.
++ */
++static unsigned long um_crowd_want(struct task_struct *first, unsigned long lack)
++{
++	static int session;
++	int id;
++
++	rcu_read_lock();
++	id = pid_nr(task_session(first));
++	rcu_read_unlock();
++	um_crowd_times = id == session && um_crowd_blamed() ? min(um_crowd_times + 1, 3) : 0;
++	session = id;
++	um_crowd_ended = jiffies | 1;
++	return (um_host_hard < UM_LAST ? lack : lack / 2) << um_crowd_times;
++}
++
+ static void um_end_for_host(unsigned long growth)
+ {
+ 	unsigned long low = um_host_low(), lack, freed;
+@@ -1555,8 +1621,11 @@ static void um_end_for_host(unsigned long growth)
+ 		return;
+ 	freed = um_oom_frees;
+ 	if (um_end_one(pick) > 0 && um_oom_grown) {
+-		if (um_oom_crowd)
+-			more = um_end_crowd(pick, um_oom_amount, &freed, lack / 2, UM_CROWD * 4);
++		if (um_oom_crowd) {
++			unsigned long want = um_crowd_want(pick, lack);
++
++			more = um_end_crowd(pick, um_oom_amount, &freed, want);
++		}
+ 		while (freed < lack / 2 && more < UM_CROWD) {
+ 			put_task_struct(pick);
+ 			pick = um_pick(growth, lack);
+@@ -1716,7 +1785,6 @@ module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
+  * host never had its reserve, all that they have is growth.
+  */
+ #define UM_WINDOW	((s64)NSEC_PER_SEC / 4)
+-#define UM_LAST		(SZ_32M >> PAGE_SHIFT)
+ 
+ /* How much page cache stays: none when the guest itself needs the memory, um.keep_cache when others do; or only what is free goes */
+ enum { UM_KEEP_NONE, UM_KEEP_SOME, UM_KEEP_ALL };
+@@ -2258,7 +2326,8 @@ static int um_memory_thread(void *unused)
+ 				gave_since = jiffies;
+ 			}
+ 			if (um_nothing_left || time_after(jiffies, gave_since + HZ) || (um_host_hard < UM_LAST && got < lack / 2))
+-				hungry++;
++				/* the host has nothing left and there is nothing to give: the next round, which has the exact look, ends somebody */
++				hungry = um_nothing_left && um_host_hard < UM_LAST ? max(hungry + 1, 2) : hungry + 1;
+ 			else
+ 				hungry = 0;
+ 			if (hungry > 2) {

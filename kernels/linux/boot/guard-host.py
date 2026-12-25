@@ -34,6 +34,9 @@ KEY=VALUE:
                        have stood still for N percent of the time. What is free
                        of the swap counts in "least" and "dry"
   guests=2             a second guest runs the same script beside the first one, with a log of its own (LOG.2)
+  count=machine        what the guest has is what the cgroup of the caller has more than at the start.
+                       To ask thousands of processes what they share takes seconds, and the
+                       numbers of the host are old then. Without memory.current: as without the word
   stale=MB             page cache of others in the cgroup, which can go
 
 The last line of LOG and of the output: least=MIB (the least that the host had),
@@ -165,6 +168,25 @@ class Real:
         del self.blocks[int(kib) >> 13:]
 
 
+class Machine:
+    """What our cgroup has more than at the start, without page cache. The files are opened before others lie over them."""
+
+    def __init__(self):
+        with open("/proc/self/cgroup") as f:
+            unit = re.search(r"^0::(/.*)$", f.read(), re.M)[1].rstrip("/")
+        d = next(d for d in (f"/sys/fs/cgroup{unit}", "/sys/fs/cgroup") if os.path.exists(f"{d}/memory.current"))
+        self.files = [open(f"{d}/memory.{n}", "rb", buffering=0) for n in ("current", "stat")]
+        self.first = self.now()
+
+    def now(self):
+        current, stat = (os.pread(f.fileno(), 65536, 0) for f in self.files)
+        cache = sum(int(re.search(rb"^" + k + rb" (\d+)$", stat, re.M)[1]) for k in (b"inactive_file", b"active_file", b"slab_reclaimable"))
+        return (int(current) - cache) >> 10
+
+    def used(self):
+        return max(self.now() - self.first, 0)
+
+
 class State:
     """The file in which the guard tells its host how it is"""
 
@@ -284,7 +306,12 @@ def main():
     keys = dict(a.split("=", 1) for a in sys.argv[4:cut])
     cmd, view, swap = sys.argv[cut + 1:], keys.get("view", "meminfo"), int(keys.get("swap", 0))
     group, real = view[:2] in ("v1", "v2"), Real() if view == "real" else None
-    here = os.path.dirname(os.path.abspath(sys.argv[1]))
+    here, machine = os.path.dirname(os.path.abspath(sys.argv[1])), None
+    if keys.get("count") == "machine":
+        try:
+            machine = Machine()
+        except (OSError, TypeError, StopIteration):
+            log.write("host: no memory.current: the processes of the guest say what it has\n")
     if "initrd" in keys:
         cpio(keys["initrd"], *(os.path.join(os.path.dirname(keys["initrd"]), n) for n in ("init", "script")))
     d = f"{here}/fake"
@@ -351,7 +378,7 @@ def main():
     moved, was, shown, lines_of_host = time.time(), None, False, 0
     while any(r.poll() is None for r in runs):
         state.look()
-        used = guest.used()
+        used = machine.used() if machine else guest.used()
         at = time.time()
         if (used >> 10, log.tell() - lines_of_host) != was:
             was, moved = (used >> 10, log.tell() - lines_of_host), at

@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 // What fills files, shared memory and the process table, for guard.c.
+//
+//   keep NAME MB 0          as "take", but as a child of init that has not run a program of its own (no exec)
+//   herd NAME N MB          MB of memory and N children, which write to all of it in the same 5 s, 10 s after the start
+//   twice NAME MB 0         shared memory that is mapped two times, to write and to execute, as a JIT has it
+//   sparse NAME MB LIMIT    in a cgroup with LIMIT MiB: one byte in each 2 MiB of MB MiB
+//   monitor NAME N 0        reads /proc/meminfo N times in a second
+//   pipes NAME MB RATE      fills pipes that nobody reads, 1 MiB in each: only the kernel of the guest has this memory
+//   socks NAME MB RATE      the same in sockets
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -9,6 +17,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
 #include <sys/wait.h>
@@ -95,8 +105,35 @@ static void no_room(int sig)
 	_exit(0);
 }
 
+// Pipes or sockets, 1 MiB in each, that nobody reads. No program and no file has this memory
+static void kernel_memory(const char *name, int socks, long mb, double rate)
+{
+	static char buf[1 << 16];
+	struct rlimit most = { 65536, 65536 };
+	double t = now();
+	long kb = 0;
+
+	if (setrlimit(RLIMIT_NOFILE, &most))
+		printf("guard: %s: no more than the usual number of files\n", name);
+	for (; kb < mb << 10; nap(t + (double)kb / 1024 / rate - now())) {
+		int fd[2], size = 4 << 20, n = 0;
+
+		if (socks ? socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fd) : pipe2(fd, O_NONBLOCK))
+			break;
+		if (socks ? setsockopt(fd[0], SOL_SOCKET, SO_SNDBUFFORCE, &size, sizeof(size)) : fcntl(fd[0], F_SETPIPE_SZ, 1 << 20) < 0)
+			break;
+		while (n < 16 && write(fd[!socks], buf, sizeof(buf)) == sizeof(buf))
+			n++;
+		if (!n)
+			break;
+		kb += n * 64;
+	}
+	printf("guard: %s got %ld of %ld MiB in %s\n", name, kb >> 10, mb, socks ? "sockets" : "pipes");
+	fflush(stdout);
+}
+
 // A file in a tmpfs, or shared memory. No room is an answer (ENOSPC, SIGBUS), and the program says how much it had.
-void shared_memory(const char *name, int mapped, long mb, double rate)
+static void shared_memory(const char *name, int mapped, long mb, double rate)
 {
 	static char buf[1 << 20];
 	double t = now();
@@ -151,7 +188,7 @@ void remove_shared(void)
 }
 
 // A crowd of small files in a tmpfs, as a build makes them
-void small_files(const char *name, long mb, double rate)
+static void small_files(const char *name, long mb, double rate)
 {
 	static char buf[1 << 18];
 	double t = now();
@@ -173,6 +210,156 @@ void small_files(const char *name, long mb, double rate)
 	}
 	printf("guard: %s got %ld of %ld MiB in small files\n", name, n / 4, mb);
 	fflush(stdout);
+}
+
+// More children than the guard can ask in one look, and no single one of them takes much
+static void herd(long n, long mb)
+{
+	double begin = now() + 10;
+	char *p = some(mb);
+	long made = 0;
+
+	touch(p, mb, 0, 1);
+	for (long i = 0; i < n; i++) {
+		pid_t k = fork();
+
+		if (!k) {
+			nap(begin - now());
+			nap((double)i / (double)n * 5.0 / (double)(mb * 16));	// not all at the same moment
+			for (long j = 0; j < mb * 16; j++) {	// 64 KiB at a time
+				memset(p + (j << 16), 2, 1 << 16);
+				nap(5.0 / (double)(mb * 16));
+			}
+			for (;;)
+				pause();
+		}
+		made += k > 0;
+	}
+	printf("guard: herd: %ld of %ld children, %.1f s before they write\n", made, n, begin - now());
+	fflush(stdout);
+}
+
+// A JIT writes its code at one address and runs it at another. The memory is there once
+static void mapped_twice(const char *name, long mb)
+{
+	size_t n = (size_t)mb << 20, sum = 0;
+	int fd = memfd_create("code", MFD_CLOEXEC);
+	char *w, *x;
+
+	if (fd < 0 || ftruncate(fd, (off_t)n))
+		return (void)printf("guard: %s: no memfd\n", name);
+	w = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	x = mmap(0, n, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+	if (w == MAP_FAILED || x == MAP_FAILED)
+		return (void)printf("guard: %s: no two mappings\n", name);
+	touch(w, mb, 0, 1);
+	for (size_t i = 0; i < n; i += 4096)
+		sum += (size_t)x[i];
+	printf("guard: %s has %ld MiB at two addresses, %zu of %zu pages are right\n", name, mb, sum, n >> 12);
+}
+
+static void put_in(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+
+	if (fd < 0 || write(fd, text, strlen(text)) < 0)
+		printf("guard: cannot write %s: %s\n", path, strerror(errno));
+	close(fd);
+}
+
+// A heap with many arenas: little is used, and it lies far apart
+static void sparse(const char *name, long mb, long limit)
+{
+	char text[32];
+
+	mkdir("/cg", 0755);
+	mount("cg", "/cg", "cgroup2", 0, 0);
+	put_in("/cg/cgroup.subtree_control", "+memory");
+	mkdir("/cg/small", 0755);
+	snprintf(text, sizeof(text), "%ldM", limit);
+	put_in("/cg/small/memory.max", text);
+	put_in("/cg/small/cgroup.procs", "0");
+	snprintf(text, sizeof(text), "%ld", mb);
+	execl("/init", "init", "once", name, "0", text, "0", NULL);	// the guest has the memory from the next exec on
+}
+
+// What a program does that has just been started, and then it ends
+void once(const char *name, long mb)
+{
+	char *p = some(mb), text[32] = "";
+	int fd;
+
+	if (strcmp(name, "sparse"))
+		return touch(p, mb, 0, 1);
+	for (long i = 0; i < mb; i += 2)
+		p[i << 20] = 1;
+	fd = open("/cg/small/memory.peak", O_RDONLY | O_CLOEXEC);
+	if (fd < 0 || read(fd, text, sizeof(text) - 1) < 0)
+		printf("guard: sparse: no memory.peak\n");
+	printf("guard: sparse has written %ld places in %ld MiB, and had %ld MiB at most\n", mb / 2, mb, atol(text) >> 20);
+	fflush(stdout);
+}
+
+static void monitor(long hz)
+{
+	static char text[8192];
+
+	for (;; nap(1.0 / (double)hz)) {
+		int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+
+		if (fd < 0 || read(fd, text, sizeof(text)) <= 0)
+			printf("guard: monitor: no /proc/meminfo\n");
+		close(fd);
+	}
+}
+
+// A thread of the kernel that waits for work must not count as load, nor as hung after two minutes
+void stuck_threads(void)
+{
+	for (int pid = 2; pid < 400; pid++) {
+		char path[32], text[128];
+		int look = 0;
+
+		for (; look < 20; look++) {
+			int fd, n;
+
+			snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+			fd = open(path, O_RDONLY | O_CLOEXEC);
+			n = fd < 0 ? 0 : (int)read(fd, text, sizeof(text) - 1);
+			close(fd);
+			text[n > 0 ? n : 0] = 0;
+			if (n <= 0 || !strstr(text, ") D "))
+				break;
+			nap(0.02);
+		}
+		if (look == 20)
+			printf("guard: stuck: %s\n", text);
+	}
+}
+
+int is_fill(const char *how)
+{
+	return !strcmp(how, "shm") || !strcmp(how, "map") || !strcmp(how, "small") || !strcmp(how, "keep") || !strcmp(how, "monitor") || !strcmp(how, "herd") || !strcmp(how, "twice") || !strcmp(how, "sparse") || !strcmp(how, "pipes") || !strcmp(how, "socks");
+}
+
+void fill(const char *how, const char *name, long mb, double rate)
+{
+	if (!strcmp(how, "small"))
+		small_files(name, mb, rate);
+	else if (!strcmp(how, "keep"))
+		touch(some(mb), mb, rate, 1);
+	else if (!strcmp(how, "monitor"))
+		monitor(mb);
+	else if (!strcmp(how, "herd"))
+		herd(mb, (long)rate);
+	else if (!strcmp(how, "twice"))
+		mapped_twice(name, mb);
+	else if (!strcmp(how, "sparse"))
+		sparse(name, mb, (long)rate);
+	else if (!strcmp(how, "pipes") || !strcmp(how, "socks"))
+		kernel_memory(name, *how == 's', mb, rate);
+	else
+		shared_memory(name, *how == 'm', mb, rate);
 }
 
 // Each child makes two more and takes 1 MiB. The first one ends them all after a while: they are a group.

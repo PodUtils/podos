@@ -19,6 +19,7 @@
 //   kill NAME               NAME is ended by somebody else than the guard
 //   shm NAME MB RATE        a program writes MB MiB to a file in a tmpfs, and says how much it got
 //   map NAME MB RATE        the same in shared memory (mmap)
+//   keep, herd, twice, sparse, monitor, pipes, socks: guard-fill.c
 //   remove                  the file of "shm" is removed
 //   small NAME MB RATE      the same in files of 256 KiB
 //   buffers NAME RATE       a database: 100 MiB of shared memory, then RATE MiB more in a second, until it has 512
@@ -393,14 +394,11 @@ static void run(char *line)
 				progs[i].pid = 0;	// not "ended": the script did it
 				break;
 			}
-	} else if ((!strcmp(w, "shm") || !strcmp(w, "map") || !strcmp(w, "small")) && sscanf(line, "%*s %15s %ld %lf", a, &x, &y) == 3) {
+	} else if (is_fill(w) && sscanf(line, "%*s %15s %ld %lf", a, &x, &y) == 3) {
 		int me = nr;
 
 		if (start(a)) {
-			if (*w == 's' && w[1] == 'm')
-				small_files(a, x, y);
-			else
-				shared_memory(a, *w == 'm', x, y);
+			fill(w, a, x, y);
 			sh->done[me] = 1;
 			for (;;)
 				pause();
@@ -465,7 +463,7 @@ int main(int argc, char **argv)
 	if (argc == 6 && getpid() != 1) {
 		prctl(PR_SET_NAME, argv[2]);
 		if (!strcmp(argv[1], "once")) {
-			touch(some(atol(argv[4])), atol(argv[4]), 0, 1);
+			once(argv[2], atol(argv[4]));
 			_exit(0);
 		}
 		if (!strcmp(argv[1], "fork"))
@@ -490,6 +488,7 @@ int main(int argc, char **argv)
 			printf(" %s", progs[i].name);
 	printf("\n");
 	numbers();
+	stuck_threads();
 	printf("guard: end\n");
 	fflush(stdout);
 	reboot(RB_POWER_OFF);

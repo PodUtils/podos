@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` to `0123`, `0125` to `0129`, `0130`, `0131`, `0133`, `0134`, `0140`, `0142`, `0150`, `0152` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0129`, `0130` to `0135`, `0140`, `0142`, `0150`, `0151`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` to `0123`, `0125` to `0129`, `0130`, `0131`, `0133`, `0134`, `0140`, `0142`, `0143`, `0150`, `0152` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0129`, `0130` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -665,6 +665,9 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
 
   A smaller file is refused, and so is a disk with a COW file. The map of
   `ubd.dirty=` has room for a disk of 1 TiB, or twice the size of a larger one.
+* `0143` (T-178, `boot/hostjob.sh`, boot `holes`): a host thread also makes the holes in
+  the memory file, with which free memory goes back to the host, up to 32 in one
+  job. A guest CPU made them before, and stood still while the host held one up.
 * `0140` (T-207, `boot/hostjob.sh`): a host thread writes to a file of the host, for
   the console and for hostfs. The host can hold a writer up for a minute, and a
   guest CPU that waits there hears no interrupt. The program waits as before.
@@ -1573,9 +1576,9 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   when the programs of the guest have grown since the host last had its reserve:
   by a quarter of the reserve, or by half of what the host has left when that is
   less. It ends the program that has grown. When that one had grown by little of
-  what is missing (a fork bomb), up to 1024 others of its session go with it.
-  When a child writes to memory that a fork left shared, it ends one of those that
-  forked. While 4 MiB in a second still go back, the programs wait and nobody is
+  what is missing (a fork bomb), others of its session go with it, the newest
+  first, until half of what is missing comes back. A crowd stays to blame for ten
+  seconds: each time that it comes back, twice as much of it goes. While 4 MiB in a second still go back, the programs wait and nobody is
   ended, unless the host has less than 32 MiB left.
 * Files in a tmpfs and shared memory do not come back when a program ends. When
   they have grown on a short host, the file that has grown gets no more room: a
@@ -1587,8 +1590,12 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   an eighth is left. A program that touches some new pages of older shared memory
   gets them. The kernel log has one line for each file: `um-memory: the host is
   short of memory: no more room for a file in shared memory (inode N) ...`.
-* Limit: other memory of the guest kernel (pipes, sockets) that grows on a short
-  host is not stopped.
+* What waits in pipes and sockets is memory of the guest kernel. When that has
+  grown on a short host, the guard ends the program that has most of what is new
+  there. Nobody is ended when pipes and sockets explain less than half of the
+  growth.
+* Limit: when more than four programs share the open files of such pipes, nobody
+  is ended for them.
 * Host threads that carry no guest CPU read the files of the host
   (`arch/um/inproc/eyes.c`). A slow host holds up no guest CPU with them. When the
   guard is busy and the host falls to half of the reserve, one of these threads
@@ -1600,10 +1607,12 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
 * When the guest itself has used up `mem=` and the host has room, the largest
   program is ended, as Linux does it. When both are short, the one that has grown.
 * A crowd (a build, a fork bomb) is judged by its session: the session that has
-  grown most loses programs, not a new small service beside it. When forked
-  programs write to memory that they share, no single one shows growth: the
-  session with most forked memory loses programs. When neither explains the
-  growth, the largest program is ended, and the kernel log says so.
+  grown most loses programs, not a new small service beside it. When a child
+  writes to memory that a fork left shared, no single program shows growth. Then
+  the guard compares what each family of forks has by share, in all, and ends the
+  youngest large program of the family that has grown. When its programs are small,
+  the session with most forked memory loses programs. When nothing of this explains
+  the growth, the largest program is ended, and the kernel log says so.
 * A program with a negative `oom_score_adj` counts for less, in proportion to
   its own size: with -500 for half. A program with -1000 stays.
 * A guest that starts on a host without the reserve has 384 MiB for its
@@ -1617,8 +1626,9 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
 * Of a crowd that forked, the guard reads the shares of as many as fit into 50 ms
   and reckons the others. Growth must be larger than the error of that number.
 
-`/proc/inproc_memory` shows the numbers in the guest. For the host, the file
-`UML_DIR/UMID/memory` has one line of 128 characters:
+`/proc/inproc_memory` shows the numbers in the guest. Its first line is for
+programs, and the text of the others can change. For the host, the file
+`UML_DIR/UMID/memory` has the same line, of 128 characters:
 
 ```text
 state=grown host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
@@ -1637,7 +1647,7 @@ guard has ended, and `last` the PID in the guest and the name of the last one.
 `boot/check-guard.sh IMAGE WORKDIR ZIG [TEST...]` tests the guard against a host
 of any size: `guard-host.py` puts its own files over `/proc/meminfo` and
 `/sys/fs/cgroup` in a user namespace. `GUARD_REAL=docker` or `cgroup` takes a real
-limit and the OOM killer of the host. `boot/guard-tests.txt` has the tests.
+limit and the OOM killer of the host. `boot/guard-tests*.txt` have the tests.
 `boot/guard-cost.sh` runs the same work with two kernels and prints the times.
 Two words are for the tests only: with `page_reporting.hold_ms=N` free memory
 stays away for N ms longer on its way to the host, and with
@@ -1646,8 +1656,5 @@ stays away for N ms longer on its way to the host, and with
 * The `oom_score_adj` of a program also sets that of its host process: 0 is
   500 (`um.oom_score_adj=N` sets another value), -1000 is 50, 1000 is 1000.
   Init and the first process keep the one that the kernel was started with.
-* Known limit: while the host is short and a program of the guest reads
-  `/proc/meminfo` some 50 times in a second, the guard can end another
-  program than the one that takes the memory.
 
 `vm.config` holds what the kernel of a cloud VM has and is no hardware.
