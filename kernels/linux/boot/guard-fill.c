@@ -320,7 +320,7 @@ void stuck_threads(void)
 		char path[32], text[128];
 		int look = 0;
 
-		for (; look < 20; look++) {
+		for (; look < 200; look++) {	// 4 s: page_reporting.hold_ms= of a test sleeps for 2.5
 			int fd, n;
 
 			snprintf(path, sizeof(path), "/proc/%d/stat", pid);
@@ -332,7 +332,7 @@ void stuck_threads(void)
 				break;
 			nap(0.02);
 		}
-		if (look == 20)
+		if (look == 200)
 			printf("guard: stuck: %s\n", text);
 	}
 }
