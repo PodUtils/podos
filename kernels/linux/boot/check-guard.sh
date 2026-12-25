@@ -91,6 +91,7 @@ for t in "${names[@]}"; do
 	else
 		[ "${dry:-1}" = 0 ] || why="$why the host was dry;"
 	fi
+	[ -z "${GUARD_REAL:-}" ] || [ -z "$after" ] || [ "${dry:-1}" = 0 ] || why="$why the host has ended ${dry:-?} processes;"
 	[ "${least:--1}" -ge "$keep" ] || why="$why the host kept ${least:-nothing}, not $keep MiB;"
 	grep -Eqx -- "${ends//_/ }" <<<"${ended:-nobody}" || why="$why ended: ${ended:-nobody}, right is ${ends//_/ };"
 	was="$(sed -n 's/.* dry-ms=\([0-9]*\) .*/\1/p' <<<"$line")"

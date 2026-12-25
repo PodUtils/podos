@@ -143,7 +143,7 @@ jobs:
           rc=0
           kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/sim" "$zig" || rc=1
           GUARD_REAL=docker kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/docker" "$zig" v2 v2cache || rc=1
-          GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/cgroup" "$zig" v2 v2cache v2high || rc=1
+          GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/cgroup" "$zig" v2 v2cache v2high v2bomb v2pipes || rc=1
           exit $rc
         env:
           GUARD_DOCKER: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f

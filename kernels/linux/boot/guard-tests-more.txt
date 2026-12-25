@@ -128,3 +128,21 @@ ready idle 60
 sleep 3
 reader daemon 1900 400
 sleep 14
+# The bomb and the pipes at the limit of a cgroup. With a real one (GUARD_REAL=cgroup) the host
+# would end the guest.
+= v2bomb 3000 2900 4096 nobody|bomb 1 view=v2 count=machine after=300 stopped=8000 none=ended.idle
+take idle 500 0 0
+ready idle 60
+sleep 2
+bomb 20
+wait bomb 100
+sleep 4
+host mark after
+sleep 1
+= v2pipes 3000 2900 4096 hog 60 view=v2
+take idle 600 0 0
+ready idle 60
+sleep 3
+pipes hog 3000 500
+wait hog 60
+sleep 4

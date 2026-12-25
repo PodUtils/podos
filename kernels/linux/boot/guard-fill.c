@@ -285,7 +285,7 @@ static void monitor(long hz)
 	}
 }
 
-// A thread of the kernel that waits for work must not count as load, nor as hung after two minutes
+// A thread of UML that waits for work must not count as load, nor as hung after two minutes. Others may wait for a disk
 void stuck_threads(void)
 {
 	for (int pid = 2; pid < 400; pid++) {
@@ -300,7 +300,7 @@ void stuck_threads(void)
 			n = fd < 0 ? 0 : (int)read(fd, text, sizeof(text) - 1);
 			close(fd);
 			text[n > 0 ? n : 0] = 0;
-			if (n <= 0 || !strstr(text, ") D "))
+			if (n <= 0 || !strstr(text, "(um-") || !strstr(text, ") D "))
 				break;
 			nap(0.02);
 		}
