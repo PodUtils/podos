@@ -290,6 +290,25 @@ for how in "" blink; do
 	if kernel_faults "$log" >&2; then fail "turns $how: a fault in the kernel log"; fi
 	echo "boot check $target: turns${how:+ ($how)}: $said"
 done
+# no process left (T-099): the host makes no more processes, and ends those that the guest
+# has. The next program then waits for a process that never comes, with interrupts off.
+# The kernel ends by itself, with 15 and a last line that names the limit.
+echo "turns 2 8 60" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/noproc.cpio.gz"
+log="$dir/noproc.log" rc=0
+: >"$log" && { [ "${#as[@]}" = 0 ] || chown 1000:1000 "$log"; }
+"${as[@]}" python3 -I "$dir/limit-procs.py" "$log" "$dir/linux" kill &
+k=$!
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
+	initrd="$dir/noproc.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=noproc panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+wait "$k" || fail "no process left: the host could not set its limit"
+if [ "$rc" != 15 ] || [[ "$(tail -n 1 "$log" | tr -d '\0')" != 'um: host: processes: '* ]]; then
+	grep -a '^um:' "$log" | tail -n 12 | cut -c1-200 >&2
+	fail "no process left: exit $rc, not 15 with a line that names the limit"
+fi
+sleep 0.5
+! pgrep -f "^$dir/linux " >/dev/null || fail "no process left: a process of the guest is left"
+echo "boot check $target: no process left: exit 15, and the last line names the limit"
 # helddisk (T-207): the host makes the writes to the file of a disk wait. The
 # programs that write wait, and no guest CPU: each clock goes on. Without that
 # the machine stood still as long as the host held the file, up to minutes.

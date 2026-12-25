@@ -1094,7 +1094,6 @@ python3 -I kernels/linux/boot/cowcheck.py box.cow   # exit 0: "bad=0"; exit 1: b
   boots of one COW file with a small pipe buffer, `cowcheck.py` and
   `e2fsck` after each boot, and a comparison of each file. A kernel without
   patch `0047` fails it.
-* `uml-inproc` opens no COW file yet (`errno = 14`, T-095).
 
 ## The network of a UML kernel
 
@@ -1473,6 +1472,7 @@ fault of this kernel that lost memory or ended the machine:
 | `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
 | `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
 | `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, and `fork()` and `exec` fail with an error (T-099, T-209, patches `inproc/0150` to `0152`) |
+| no process left | the host makes no more processes and ends those of the guest: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
