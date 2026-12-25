@@ -10103,10 +10103,14 @@ gives each family a number, remembers the sum of each at the mark, and ends the
 youngest large program of the family that has grown. The test `forkidle2` has an idle
 child without an `exec` that is larger: it was ended without the patch.
 
+The second reading found three more ways to end the wrong program, each with a test that
+is red without its repair: several families that grew together (`rpools`), marks from
+long ago (`rold`), and large programs reckoned from a part (`rstale`).
+
 ## Prove
 
 ```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle forkidle2
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle forkidle2 rpools rold rstale rstaleidle rmix
 ```
 
 # T-163: uml-inproc: the memory guard ends programs of a crowd that does not grow

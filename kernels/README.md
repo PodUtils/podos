@@ -1624,8 +1624,10 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   it as free. The OOM killer of Linux takes it back before it ends a program.
   Free memory that the host still holds does not make the guest full: programs
   that take memory wait while it goes back, and none is ended for it.
-* Of a crowd that forked, the guard reads the shares of as many as fit into 50 ms
-  and reckons the others. Growth must be larger than the error of that number.
+* Of the programs that forked, the guard asks the host what each one shares: all
+  large ones (16 MiB and more), for up to a second, and as many small ones as fit
+  into 50 ms. It reckons the other small ones. Growth must be larger than the error
+  of that number, and when it may be that error, all are asked.
 
 `/proc/inproc_memory` shows the numbers in the guest. Its first line is for
 programs, and the text of the others can change. For the host, the file
