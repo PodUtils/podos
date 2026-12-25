@@ -11,7 +11,8 @@ queue held, and the watcher ended the guest with 13:
 
 hp->spare is a list now. A block that got no thread goes back to its head, and the handler
 makes threads for all blocks in it. The handler takes no lock: it can have
-interrupted who holds um_list_lock.
+interrupted who holds um_list_lock. When the program ends, blocks that got no thread go back
+to the stock (um_spare_free()), so that the process can be used again.
 
 What can go wrong: a block on two lists. A block is in the list, or with the handler that
 took all of them, or it belongs to a thread. Nobody takes a single block out, so
@@ -19,11 +20,11 @@ the compare in um_spare_put() needs no counter. um_hp_free_blocks() walks the li
 
 Reproducer: "turns ... blink" in kernels/linux/boot/check-inproc.sh. With one program of
 8 threads, 3 of 12 guests ended without this patch.
+
 ---
  arch/um/include/asm/inproc.h |  2 +-
- arch/um/inproc/host.c        | 57 +++++++++++++++++++++++++++++++-------------
- list                         |  7 ++++++
- 3 files changed, 49 insertions(+), 17 deletions(-)
+ arch/um/inproc/host.c        | 75 ++++++++++++++++++++++++++++++++++----------
+ 2 files changed, 60 insertions(+), 17 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index 2b7dcacec..b47970a4e 100644
@@ -39,10 +40,42 @@ index 2b7dcacec..b47970a4e 100644
  	struct um_hproc *next, *hash, *next_dead;	/* a list that it is in; the table by pid; the reaper's list */
  	/* what a fork child must not inherit */
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 00521a9ad..7b27a51e1 100644
+index 00521a9ad..a19a46f0e 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
-@@ -845,27 +845,46 @@ static void um_zygote_start(void)
+@@ -535,6 +535,22 @@ int um_ended_pids(int *pids, int max, bool pool)
+ 	return n;
+ }
+ 
++/*
++ * The program has ended, and the host has made no thread for these blocks. They go back to the stock: a process that has one is not used
++ * again, and where the host refuses threads it may refuse the next process too. No guest CPU asks for a thread here any more, and a signal
++ * that is still on its way finds an empty list.
++ */
++static void um_spare_free(struct um_hproc *hp)
++{
++	struct um_hthread *ht, *next;
++
++	for (ht = xchg(&hp->spare, NULL); ht; ht = next) {
++		next = ht->next;
++		atomic_dec(&hp->coming);
++		um_ht_put(ht);
++	}
++}
++
+ /*
+  * Nothing uses the process any more: make it ready for the next exec, or end it. Runs on one of its own threads. "empty":
+  * it was in the pool with mappings, for too long.
+@@ -553,6 +569,8 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 	}
+ 	if (hp->gs)
+ 		um_gs_end(hp);
++	if (atomic_read(&hp->nslots) == 1)
++		um_spare_free(hp);
+ 	if (um_hp_reusable(hp) && !hp->gs) {
+ 		if (!hp->vdso)		/* pages of a time namespace that may be gone: um_drop_top() */
+ 			um_drop_top(NULL);
+@@ -845,27 +863,46 @@ static void um_zygote_start(void)
  	um_zygote();
  }
  
@@ -102,7 +135,7 @@ index 00521a9ad..7b27a51e1 100644
  	}
  }
  
-@@ -1590,6 +1609,7 @@ static void um_hp_free_blocks(struct um_hproc *hp)
+@@ -1590,6 +1627,7 @@ static void um_hp_free_blocks(struct um_hproc *hp)
  {
  	struct um_vcpu *v = um_vcpu_in(hp);
  	struct um_hproc **p;
@@ -110,7 +143,7 @@ index 00521a9ad..7b27a51e1 100644
  	int i;
  
  	if (unlikely(v)) {	/* the count of its users was wrong. That CPU runs no more, and its block must have no other owner. */
-@@ -1602,9 +1622,14 @@ static void um_hp_free_blocks(struct um_hproc *hp)
+@@ -1602,9 +1640,14 @@ static void um_hp_free_blocks(struct um_hproc *hp)
  		;
  	if (*p)
  		*p = hp->hash;
@@ -128,16 +161,3 @@ index 00521a9ad..7b27a51e1 100644
  		if (!ht)
  			continue;
  		ht->next = um_ht_free;
-diff --git a/list b/list
-new file mode 100644
-index 000000000..fbce48f73
---- /dev/null
-+++ b/list
-@@ -0,0 +1,7 @@
-+arch/um/inproc/host.c
-+arch/um/inproc/mm.c
-+arch/um/inproc/trap.c
-+arch/um/include/asm/mmu.h
-+arch/um/include/asm/mmu_context.h
-+arch/um/include/asm/inproc.h
-+arch/um/include/asm/processor-generic.h

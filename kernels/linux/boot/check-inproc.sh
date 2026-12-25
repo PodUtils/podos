@@ -270,15 +270,22 @@ done
 # limit that goes and comes, one program shows a lost thread block the best (3 of 12
 # boots of the old kernel).
 cp "$here/limit-procs.py" "$dir/" && chmod 644 "$dir/limit-procs.py"
-for how in "" blink; do
-	if [ -z "$how" ]; then echo "turns 12 8 10"; else echo "turns 1 8 10"; fi >"$dir/root/checks"
+# "pair": who spins in the kernel for the owner of a mutex must not keep the thread that
+# this owner waits for.
+for how in "" blink pair; do
+	word="" n=4
+	case "$how" in
+	blink) echo "turns 1 8 10 blink" >"$dir/root/checks" && word=blink ;;
+	pair) echo "turns 1 2 8" >"$dir/root/checks" && n=2 ;;
+	*) echo "turns 12 8 10" >"$dir/root/checks" ;;
+	esac
 	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/turns.cpio.gz"
 	log="$dir/turns$how.log" rc=0
 	: >"$log" && { [ "${#as[@]}" = 0 ] || chown 1000:1000 "$log"; }
 	# shellcheck disable=SC2086 # no word, or one
-	"${as[@]}" python3 -I "$dir/limit-procs.py" "$log" "$dir/linux" $how &
+	"${as[@]}" python3 -I "$dir/limit-procs.py" "$log" "$dir/linux" $word &
 	k=$!
-	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 120 "$dir/linux" mem=1G ncpus=4 um.stuck_end=30 \
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 120 "$dir/linux" mem=1G "ncpus=$n" um.stuck_end=30 \
 		initrd="$dir/turns.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=turns panic=-1 </dev/null >"$log" 2>&1 || rc=$?
 	wait "$k" || fail "turns: the host could not set its limit"
 	said="$(grep -a -m1 'podos-boot: turns: [0-9]' "$log" | sed 's/.*turns: //' || true)"

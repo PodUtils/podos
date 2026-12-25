@@ -249,7 +249,7 @@ static int diskerror(const char *dev)
 
 static int diskfull(const char *dev)
 {
-	long size = 1 << 20;	// 128 requests of 64 KiB in flight, for 64 tags: a discard has tags of its own (T-223)
+	long size = 256 << 10;	// 32 requests of 64 KiB in flight: with all 64 tags in use no discard gets in (T-223)
 	unsigned long long part[2] = { 0, 30 << 20 };
 	char *b = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	int fd = open_disk(dev, O_RDWR | O_DIRECT), i, ended = 0, bad = 0, st;

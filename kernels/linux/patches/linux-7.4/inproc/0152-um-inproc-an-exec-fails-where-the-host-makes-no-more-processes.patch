@@ -7,7 +7,7 @@ guest stood still and ended.
 An exec now asks for its process when it makes the mm. There it can sleep and fail.
 um_hp_promise() counts the empty processes that are promised, so that um_hp_new() finds one.
 When there is none, processes that wait with the mappings of an earlier program are
-emptied. When the host has refused for a second, the exec fails with ENOMEM. A fork fails
+emptied, one for each exec that waits. When the host has refused for a second, the exec fails with ENOMEM. A fork fails
 with EAGAIN already.
 
 What can go wrong:
@@ -21,12 +21,13 @@ What can go wrong:
   um_hp_new() as before. It needs a process that the host has just ended.
 
 Reproducer: "turns" in kernels/linux/boot/check-inproc.sh.
+
 ---
- arch/um/include/asm/inproc.h |  2 +
- arch/um/include/asm/mmu.h    |  1 +
- arch/um/inproc/host.c        | 99 +++++++++++++++++++++++++++++++++++++++++---
- arch/um/inproc/mm.c          | 17 +++++++-
- 4 files changed, 113 insertions(+), 6 deletions(-)
+ arch/um/include/asm/inproc.h |   2 +
+ arch/um/include/asm/mmu.h    |   1 +
+ arch/um/inproc/host.c        | 105 ++++++++++++++++++++++++++++++++++++++++---
+ arch/um/inproc/mm.c          |  17 ++++++-
+ 4 files changed, 119 insertions(+), 6 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index a31907a19..97b88c6d0 100644
@@ -54,7 +55,7 @@ index a5efbc905..0268cf5a8 100644
  	struct mutex map_lock;		/* holes in host memory are filled one at a time */
  
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 7ee04f583..29f2c6c1c 100644
+index b34d52362..ee7226121 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -6,6 +6,7 @@
@@ -73,7 +74,7 @@ index 7ee04f583..29f2c6c1c 100644
  u32 um_sig_most;		/* the most that any thread had in use of its signal stack */
  unsigned long um_nr_usr2;	/* requests for one more thread */
  static int um_nr_zygote_made;
-@@ -767,7 +769,8 @@ static void __noreturn um_zygote(void)
+@@ -785,7 +787,8 @@ static void __noreturn um_zygote(void)
  
  	for (;;) {
  		seq = READ_ONCE(um_zyg_seq);
@@ -83,7 +84,7 @@ index 7ee04f583..29f2c6c1c 100644
  			struct um_hproc *hp = um_hp_get(0);
  			struct um_hthread *ht = um_ht_get(um_ht_reserve);
  			int n = READ_ONCE(um_nr_zygote_made), t;
-@@ -1186,6 +1189,90 @@ void um_run_home(void (*fn)(void *), void *arg)
+@@ -1204,11 +1207,99 @@ void um_run_home(void (*fn)(void *), void *arg)
  	local_irq_restore(flags);
  }
  
@@ -122,6 +123,7 @@ index 7ee04f583..29f2c6c1c 100644
 +int um_hp_promise(void)
 +{
 +	unsigned long flags;
++	unsigned long again = 0;	/* jiffies: no other process gets empty for this exec before that */
 +	unsigned int n;
 +	u64 since = 0;
 +	bool ok, low;
@@ -133,8 +135,10 @@ index 7ee04f583..29f2c6c1c 100644
 +		um_promises += ok;
 +		low = um_nr_clean - um_promises < UM_POOL_LOW;
 +		list_unlock();
-+		if (!ok && n >= 1000 && um_refused_within(NSEC_PER_SEC))
++		if (!ok && n >= 1000 && (!again || time_after(jiffies, again)) && um_refused_within(NSEC_PER_SEC)) {
 +			um_empty_one();
++			again = jiffies + HZ / 4;
++		}
 +		local_irq_restore(flags);
 +		if (low && !(n % 100)) {
 +			if (!ok && um_host_prealloc(1))		/* others may have taken the blocks for it */
@@ -174,7 +178,13 @@ index 7ee04f583..29f2c6c1c 100644
  /* A process for a new program: one that has run it before, or an empty one */
  struct um_hproc *um_hp_new(const void *key)
  {
-@@ -1212,11 +1299,13 @@ struct um_hproc *um_hp_new(const void *key)
+ 	struct um_hproc *hp, **p, **any;
+ 	unsigned long flags, spins = 0;
++	bool emptied = false;
+ 
+ 	local_irq_save(flags);
+ 	for (;;) {
+@@ -1230,11 +1321,15 @@ struct um_hproc *um_hp_new(const void *key)
  			um_nr_clean -= !hp->key;
  		}
  		list_unlock();
@@ -185,8 +195,10 @@ index 7ee04f583..29f2c6c1c 100644
  				um_stock_now();
 -			__atomic_add_fetch(&um_zyg_seq, 1, __ATOMIC_SEQ_CST);
 -			h_futex_wake(&um_zyg_seq);
-+				if (um_refused_within(NSEC_PER_SEC))
-+					um_empty_one();
++				if (!emptied && um_refused_within(NSEC_PER_SEC)) {
++					um_empty_one();		/* one is enough for one program */
++					emptied = true;
++				}
 +			}
 +			um_zygote_wake();
  		}

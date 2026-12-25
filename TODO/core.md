@@ -7895,9 +7895,12 @@ Python that start and end, `pgbench`, and a host that holds the disk, stops proc
 passt. 91,081 forks, 598 waits for a turn, 0 faults in the kernel log, 0 failed logins but for 2 beside an
 ended passt, exit code 0, and a clean disk. A clean build from the patch files passes the whole boot check (659 s).
 
-Left as it was: `um_mm_lost()` still waits for an empty process with interrupts off, when
-the host has ended a process of the guest and refuses each new one. The watcher ends the guest with 15 then
-(check "no process left").
+A second person read the patches, and found that a task that spins in the kernel for the owner of a mutex
+kept the thread that this owner waited for (`FUTEX_LOCK_PI`, and the same in a mutex and an rwsem). Two threads
+at one mutex with priority inheritance, 2 guest CPUs, 8 s: 167 and 172 gaps of more than 50 ms before, 13 and 16
+with the end of the spin, and three times the steps (`turns 1 2 8`).
+
+Left: T-252.
 
 # T-100: uml-inproc: a program in a time namespace can spin for ever in the vDSO
 
@@ -8886,7 +8889,7 @@ Open: hours of load under a CPU limit, and step 5.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** done
+**Status:** open
 
 ## Problem
 
@@ -8925,13 +8928,10 @@ not run. No program that does 1, 2 or 3 is known.
 
 ## Approach
 
-1. Done: `inproc/0156`. A program that sets the flag `0x10000000` with `personality()` has its text as
-   the file has it, and so have its children and what it loads. Its system calls trap. This is the
-   answer to 1, 2 and 8.
-2. Done: `inproc/0156`. When a part of a text goes, the rest of it gets the bytes of the file first.
-3. For 4 there is no way. An unwinder reads the 9 bytes at the return address of the handler, and the
-   `ret` of the handler runs the same 9 bytes. So the `syscall` there must stay, wherever they lie.
-4. 5, 6 and 7 stay as they are: they cost speed or memory, and no program gets a wrong result.
+1. A switch for one program, for example a `prctl()` before `exec`, that gives
+   its mappings the unchanged text (`VM_UMFILE` of patch `0118`).
+2. For 3: give the rest of the text its own pages when a part is unmapped.
+3. For 4: look for a way that leaves the 9 bytes as they are.
 
 ## Prove
 
@@ -8947,13 +8947,6 @@ next signal was there before the handler was done. On a runner of GitHub the
 program did 2,400 to 7,800 calls in a run, with more than a million signals.
 Each 16 signals now wait for a call that is done: 550,000 to 700,000 calls with
 as many signals (run 51637018433). The released kernel still ends in this case.
-
-## Done
-
-2026-12-25. `textpatch` has the cases `cut` and `asfile`, each for a file with a fixed address and one without.
-Without the patch the program of `cut` ended with signal 11 (without a fixed address), and that of `asfile`
-found 47 other bytes in its text, and its copy of a function ended with signal 11. With it all
-28 cases pass. DynamoRIO and Pin were not run.
 
 # T-128: uml-inproc: a mapping that only reads a program shows changed bytes
 
@@ -12393,7 +12386,7 @@ kernels/linux/build.sh uml-inproc boot   # hostjob, with a host whose reads are 
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** done
+**Status:** open
 
 ## Problem
 
@@ -12415,20 +12408,16 @@ The check `diskfull` with other sizes, the host without room for 8 s:
 
 ## Approach
 
-1. Done: `inproc/0155`. Discards have a queue of the block layer and 64 tags of their own, as
-   reads have since `inproc/0141`. The block layer has a type of queue for that now
-   (`HCTX_TYPE_DISCARD`). Not the queue of the reads: a large `fstrim` would hold up each read.
+1. Keep tags free for discards. The block layer gives a queue of its own only to
+   reads and to polled requests (`HCTX_TYPE_READ`, `HCTX_TYPE_POLL`).
+2. Or give back the tag of a write that waits for room: end the request in the
+   driver, and submit its data again when there is room.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # diskfull, with writes of 1 MiB
 ```
-
-## Done
-
-2026-12-25. `diskfull` with 8 writers of 1 MiB (128 requests for 64 tags), the host without room for
-8 s: the discard took 6050 ms without the patch and 15 ms with it. All 8 writers ended with no error.
 
 # T-224: No check says that upstream has a patch of podos (GitHub #80)
 
@@ -13213,3 +13202,36 @@ And `boot/hostwrite.sh` runs its short write on `uml-inproc` too (`noshort`).
 write into a page that is there, `writev()` and a write of `io_uring`. 39 of the reads each of `read()` and `io_uring` took
 less than they could. With it 0 of 17 fail and none takes less, as on Linux 6.18 on the same machine
 (which has no `io_uring` there).
+
+# T-252: uml-inproc: a guest CPU whose process the host has ended waits for a new one with interrupts off
+
+**Source:** T-099 and its review, 2026-12-26
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The host ends a process of the guest, for example in its OOM killer, and makes no new one. The guest
+stands still and ends with exit code 15 after `um.stuck_end`.
+
+## Premise
+
+`um_mm_lost()` takes an empty process with `um_hp_new()`, which waits for the zygote with interrupts off. It
+runs from `um_switch_mm()`, `um_run_held()` and `um_lost_user()`. The program ends anyway, but the kernel needs a
+process for it until then. Both have to come together: a host that has just ended a process has
+room for one, unless its limit is lower than what runs already. The check `no process left` does just that.
+
+## Approach
+
+1. `um_lost_user()` can sleep: ask for the process as `um_hp_promise()` does, with interrupts on.
+2. In the other two places the task is at home already. Leave it there without a process, marked as lost, and
+   let it end in `um_exit_work()` with no access to its memory.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # no process left: the guest goes on, and only the program is gone
+```

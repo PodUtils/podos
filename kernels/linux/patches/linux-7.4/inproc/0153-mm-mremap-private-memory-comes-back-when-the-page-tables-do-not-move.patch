@@ -15,6 +15,7 @@ move has left, so it needs no more mappings than before that.
 
 Reproducer: "moveback" in kernels/linux/boot/check-inproc.sh: 512 of 512 private pages of a
 program were lost.
+
 ---
  mm/mremap.c | 4 ++++
  1 file changed, 4 insertions(+)

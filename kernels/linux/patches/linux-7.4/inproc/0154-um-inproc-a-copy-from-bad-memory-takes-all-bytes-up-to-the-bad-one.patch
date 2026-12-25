@@ -15,6 +15,7 @@ the exception table before.
 Reproducer: "badbuf" in kernels/linux/boot/check-inproc.sh: 17 calls (write, writev, io_uring,
 pipe, sockets, read, ioctl and others), each with 0 to 17 good bytes at the border. write,
 pwrite into a page, writev and io_uring did not return without this patch.
+
 ---
  arch/um/inproc/entry.S | 7 +++++--
  1 file changed, 5 insertions(+), 2 deletions(-)

@@ -1461,7 +1461,7 @@ fault of this kernel that lost memory or ended the machine:
 | `helddisk` | the host holds the file of the disk while 80 programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
 | `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
 | `batch` | three reads in one `io_submit()`, and the host has only the last one in its cache: all three end (patch `inproc/0132`). It needs `strace` on the host |
-| `diskfull` | the host has no room, and eight programs wait with their writes: a discard goes before them, also when 128 requests of writes wait (patches `inproc/0132` and `0155`). It needs `strace` on the host |
+| `diskfull` | the host has no room, and eight programs wait with their writes: a discard goes before them (patch `inproc/0132`). It needs `strace` on the host |
 | `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |
@@ -1471,7 +1471,7 @@ fault of this kernel that lost memory or ended the machine:
 | `populate` | the host fills the pages of `MADV_POPULATE_WRITE`; `mlock()` of memory with no access is an error, and `MLOCK_ONFAULT` fills nothing (patches `inproc/0133` and `0146`) |
 | `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
 | `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
-| `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, and `fork()` and `exec` fail with an error (T-099, T-209, patches `inproc/0150` to `0152`) |
+| `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, `fork()` and `exec` fail with an error, and who spins for the owner of a mutex does not keep the thread that this owner needs (T-099, T-209, patches `inproc/0150` to `0152`) |
 | no process left | the host makes no more processes and ends those of the guest: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `badbuf` | 17 system calls with a buffer that ends at a page with no access: each one returns, with all bytes up to the bad one or with EFAULT, as Linux on x86 does (T-272, patch `inproc/0154`) |
 | `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`) |
@@ -1480,7 +1480,7 @@ fault of this kernel that lost memory or ended the machine:
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
 | `aged` | all that the machine takes from its host fits into `mem=`, also with its free memory in pieces of 64 KiB (`host-memory.py`) |
 | `short` | a host that stays short of memory: the guest loses no small program, and the machine goes on |
-| `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 28 cases (T-127, T-128, T-129) |
+| `textpatch` | a program whose system calls the kernel has rewritten does what its file says, from each way in: `boot/textpatch.c` and `boot/textpatch2.c` list the 26 cases (T-127, T-128, T-129) |
 | `stopgo` | all host processes stop and go on many times; nearly all memory keeps its contents (`fill`). One boot without and one with the random addresses of the host (`noperso.c`) |
 | `rseq` | no host thread keeps an `rseq` area (`rseq-look.py` asks the host). A host with a 7.x kernel ended the machine for it |
 
@@ -1549,20 +1549,12 @@ the reason. The rules:
 * The releases up to `vm-20261218-b1258e1` have none of these rules. A tool
   that read a program through `mmap()` after the program had run could store
   changed bytes: `git hash-object -w` did. Compare such objects with the file.
-* A shared library or PIE has its stubs in its own text. When it takes a part of
-  that text away, the rest gets the bytes of the file first (patch `0156`). Up to
-  `vm-20261225-dac5838` the program ended with SIGSEGV.
-* A program that reads, copies or checks its own code in memory finds the jumps,
-  and so does a tool with a dynamic loader that maps programs to translate them
-  (DynamoRIO, Pin; not run). The flag `0x10000000` of `personality(2)` leaves
-  the text of one program, of its children and of all that they load as the files have
-  it (patch `0156`, T-127). Each of its system calls then costs about 1.3 us more:
-
-  ```sh
-  python3 -c 'import ctypes,os,sys; ctypes.CDLL(None).personality(0x10000000); os.execvp(sys.argv[1], sys.argv[1:])' PROGRAM ARGS
-  ```
-
-  `uml_patch=0` does the same for the whole guest.
+* Known limits (T-127): a program that reads, copies or checks its own code in
+  memory finds the jumps, and so does a tool with a dynamic loader that maps
+  programs to translate them (DynamoRIO, Pin). A shared library or PIE that
+  takes the end of its own text away gets a SIGSEGV. For these, start the guest
+  with `uml_patch=0`: it switches the rewriting off for the whole guest, and
+  each system call then costs about 1.3 us more.
 
 **Memory.** The kernel thread `um-memory` keeps all that the machine takes
 from its host within `mem=`, and it gives memory back when the host gets

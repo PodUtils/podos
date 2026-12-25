@@ -13,7 +13,9 @@ Each process has one thread at least, so its program can go on:
   waits there as if it were preempted, so other tasks run on that CPU.
 - Who waits asks the CPUs in the process, once in a tick. One that runs another task
   leaves the process. One that runs the program leaves it on its way to user mode, and
-  waits for its next turn. So two threads that spin for each other both go on.
+  waits for its next turn. So two threads that spin for each other both go on. The request also
+  sets need_resched: a task that spins in the kernel for the owner of a mutex, while that owner
+  waits for this very thread, sleeps then.
 - Who changes the mappings of a program from outside (um_run_in_mm()) asks the CPU in the
   process to do that in an interrupt, as for a flush of a TLB on hardware.
 - An idle CPU leaves the process of its last program while the host refuses.
@@ -37,18 +39,19 @@ What can go wrong, and what excludes it:
 
 /proc/inproc counts the three ways. Reproducer: "turns" in
 kernels/linux/boot/check-inproc.sh: 12 programs of 8 threads end the guest with 15 without
-this patch. With it the longest standstill of a thread was 0.3 to 1.1 s.
+this patch. With it the longest standstill of a thread is below 1 s.
+
 ---
  arch/um/include/asm/inproc.h            |  14 ++-
  arch/um/include/asm/mmu_context.h       |   3 +
  arch/um/include/asm/processor-generic.h |   1 +
  arch/um/inproc/Makefile                 |   2 +-
  arch/um/inproc/cpu.c                    |   2 +-
- arch/um/inproc/host.c                   | 160 ++++++++++++++++++++--------
+ arch/um/inproc/host.c                   | 160 ++++++++++++++++++++-------
  arch/um/inproc/mm.c                     |  63 +++++++----
  arch/um/inproc/trap.c                   |   5 +
- arch/um/inproc/turn.c                   | 179 ++++++++++++++++++++++++++++++++
- 9 files changed, 364 insertions(+), 65 deletions(-)
+ arch/um/inproc/turn.c                   | 185 ++++++++++++++++++++++++++++++++
+ 9 files changed, 370 insertions(+), 65 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index b47970a4e..a31907a19 100644
@@ -140,7 +143,7 @@ index 7cf9a44f9..902f9a940 100644
  
  	um_checkpointed(um_idle_wait, v);
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
-index 7b27a51e1..7ee04f583 100644
+index a19a46f0e..b34d52362 100644
 --- a/arch/um/inproc/host.c
 +++ b/arch/um/inproc/host.c
 @@ -278,6 +278,7 @@ static void um_hp_init(struct um_hproc *hp, struct um_hthread *ht)
@@ -151,7 +154,7 @@ index 7b27a51e1..7ee04f583 100644
  	hp->next = NULL;
  	hp->ready = 0;
  	hp->stay = -1;
-@@ -740,7 +741,7 @@ void __noreturn um_child(struct um_hthread *ht)
+@@ -758,7 +759,7 @@ void __noreturn um_child(struct um_hthread *ht)
   * The host refuses one more thread or process. The guest CPUs that wait for it say nothing, and can wait for ever. One line for that;
   * and when the guest ends because they stand still, its exit code says that the host has too little (um_check_stuck()).
   */
@@ -160,7 +163,7 @@ index 7b27a51e1..7ee04f583 100644
  
  /* Who waits asks again all the time. So an old refusal has nothing to do with a CPU that stands still now. */
  static bool um_refuses(void)
-@@ -940,11 +941,46 @@ bool um_hp_hold(struct um_hproc *hp)
+@@ -958,11 +959,46 @@ bool um_hp_hold(struct um_hproc *hp)
  	return false;
  }
  
@@ -210,7 +213,7 @@ index 7b27a51e1..7ee04f583 100644
  	int i, n;
  
  	if (hp == &um_hp0) {
-@@ -978,7 +1014,7 @@ static struct um_hthread *um_claim(struct um_hproc *hp, struct um_vcpu *v)
+@@ -996,7 +1032,7 @@ static struct um_hthread *um_claim(struct um_hproc *hp, struct um_vcpu *v)
  		 * the mm: while there are more of them than threads, one more is needed, whoever of the waiting CPUs gets
  		 * the next. The thread that the signal interrupts makes it.
  		 */
@@ -219,7 +222,7 @@ index 7b27a51e1..7ee04f583 100644
  			int want = min(atomic_read(&hp->users) - (READ_ONCE(hp->detached) ? 0 : 1), UM_HP_SLOTS);
  
  			if (atomic_inc_return(&hp->coming) + atomic_read(&hp->nslots) <= want &&
-@@ -998,6 +1034,8 @@ static struct um_hthread *um_claim(struct um_hproc *hp, struct um_vcpu *v)
+@@ -1016,6 +1052,8 @@ static struct um_hthread *um_claim(struct um_hproc *hp, struct um_vcpu *v)
  				h_tgkill(hp->pid, hp->slot[0]->tid, SIGUSR2);
  			}
  		}
@@ -228,7 +231,7 @@ index 7b27a51e1..7ee04f583 100644
  		cpu_relax();
  	}
  }
-@@ -1042,9 +1080,9 @@ static void um_check_vm_gen(void)
+@@ -1060,9 +1098,9 @@ static void um_check_vm_gen(void)
  
  /*
   * Move this guest CPU into the process hp for good. The caller holds hp, and the hold is that of the CPU then. Interrupts are off.
@@ -240,7 +243,7 @@ index 7b27a51e1..7ee04f583 100644
  {
  	struct um_vcpu *v = um_this_vcpu();
  	struct um_hthread *from = v->ht, *to;
-@@ -1052,9 +1090,13 @@ bool um_hp_enter_held(struct um_hproc *hp)
+@@ -1070,9 +1108,13 @@ bool um_hp_enter_held(struct um_hproc *hp)
  
  	if (from->hp != hp) {
  		UM_TRACE("enter", (u64)v->cpu << 48 | hp->pid);
@@ -256,7 +259,7 @@ index 7b27a51e1..7ee04f583 100644
  		um_fpu_save(current);
  		um_handoff(v, from, to, 1);
  		here = v->ht == to;	/* else um_rescue() has sent the CPU home */
-@@ -1062,14 +1104,14 @@ bool um_hp_enter_held(struct um_hproc *hp)
+@@ -1080,14 +1122,14 @@ bool um_hp_enter_held(struct um_hproc *hp)
  		atomic_dec(&hp->users);		/* not the last one: this CPU is in it */
  	}
  	um_check_vm_gen();
@@ -273,7 +276,7 @@ index 7b27a51e1..7ee04f583 100644
  }
  
  static void um_drop_first(void *range)
-@@ -1094,9 +1136,9 @@ void um_trim_first(unsigned long start, unsigned long len)
+@@ -1112,9 +1154,9 @@ void um_trim_first(unsigned long start, unsigned long len)
  
  /*
   * Run fn in the process hp, then come back. fn does not sleep. The caller holds hp (um_hp_hold()), and the hold is gone when this
@@ -285,7 +288,7 @@ index 7b27a51e1..7ee04f583 100644
  {
  	struct um_vcpu *v = um_this_vcpu();
  	struct um_hthread *from = v->ht, *to;
-@@ -1105,7 +1147,11 @@ void um_run_held(struct um_hproc *hp, void (*fn)(void *), void *arg)
+@@ -1123,7 +1165,11 @@ void um_run_held(struct um_hproc *hp, void (*fn)(void *), void *arg)
  		fn(arg);
  		atomic_dec(&hp->users);		/* not the last one: this CPU is in it */
  	} else {
@@ -298,7 +301,7 @@ index 7b27a51e1..7ee04f583 100644
  		if (to) {
  			um_fpu_save(current);
  			um_handoff(v, from, to, 0);
-@@ -1126,6 +1172,7 @@ void um_run_held(struct um_hproc *hp, void (*fn)(void *), void *arg)
+@@ -1144,6 +1190,7 @@ void um_run_held(struct um_hproc *hp, void (*fn)(void *), void *arg)
  			}
  		}
  	}
@@ -306,7 +309,7 @@ index 7b27a51e1..7ee04f583 100644
  }
  
  /* The same in the first process, which stays */
-@@ -1135,7 +1182,7 @@ void um_run_home(void (*fn)(void *), void *arg)
+@@ -1153,7 +1200,7 @@ void um_run_home(void (*fn)(void *), void *arg)
  
  	local_irq_save(flags);
  	if (um_hp_hold(&um_hp0))
@@ -315,7 +318,7 @@ index 7b27a51e1..7ee04f583 100644
  	local_irq_restore(flags);
  }
  
-@@ -1179,6 +1226,7 @@ struct um_hproc *um_hp_new(const void *key)
+@@ -1197,6 +1244,7 @@ struct um_hproc *um_hp_new(const void *key)
  	}
  	hp->next = NULL;
  	hp->clean = false;
@@ -323,7 +326,7 @@ index 7b27a51e1..7ee04f583 100644
  	hp->key = key;
  	hp->started = jiffies;
  	hp->loading = true;
-@@ -1341,15 +1389,7 @@ void um_hp_detach(struct um_hproc *hp)
+@@ -1359,15 +1407,7 @@ void um_hp_detach(struct um_hproc *hp)
  	 */
  	if (um_hp_is_here(hp))
  		um_hp_enter_first();
@@ -340,7 +343,7 @@ index 7b27a51e1..7ee04f583 100644
  	local_irq_restore(flags);
  }
  
-@@ -1362,27 +1402,64 @@ static arch_spinlock_t um_lost_lock = __ARCH_SPIN_LOCK_UNLOCKED;
+@@ -1380,27 +1420,64 @@ static arch_spinlock_t um_lost_lock = __ARCH_SPIN_LOCK_UNLOCKED;
   * finish what it does for its tasks; none of them returns to the program (um_exit_work()). Interrupts are off; the caller
   * may hold the lock of a run queue.
   */
@@ -422,7 +425,7 @@ index 7b27a51e1..7ee04f583 100644
  	spin_lock(&mm->context.sync_tlb_lock);
  	mm->context.sync_tlb_range_from = 0;
  	mm->context.sync_tlb_range_to = STACK_TOP;
-@@ -2286,6 +2363,7 @@ static int um_stats_show(struct seq_file *m, void *unused)
+@@ -2304,6 +2381,7 @@ static int um_stats_show(struct seq_file *m, void *unused)
  	seq_printf(m, "host mappings: kept %lu made %lu; resets in place %lu\n", um_nr_kept, um_nr_mapped, um_nr_reset);
  	seq_printf(m, "processes: fork %lu zygote %lu recycled %lu exited %lu pool %d (empty %d); blocks: process %d thread %d; vmalloc generation %u\n",
  		   um_nr_fork, um_nr_zyg, um_nr_recycled, um_nr_exited, um_nr_pool, um_nr_clean, um_nr_hp, um_nr_ht, um_vm_gen);
@@ -582,10 +585,10 @@ index 27dc8b635..95b0b1fe3 100644
  		arch_local_irq_enable();	/* runs what is pending */
 diff --git a/arch/um/inproc/turn.c b/arch/um/inproc/turn.c
 new file mode 100644
-index 000000000..527ea1b13
+index 000000000..25703f97f
 --- /dev/null
 +++ b/arch/um/inproc/turn.c
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,185 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * A host that makes no more threads (CONFIG_UML_INPROC): the guest CPUs take turns in the process of a program.
@@ -642,6 +645,12 @@ index 000000000..527ea1b13
 +	if (current->mm == a->mm && !current->thread.turn) {
 +		WRITE_ONCE(hp->wanted, 1);
 +		set_thread_flag(TIF_NOTIFY_RESUME);	/* by way of um_exit_work() */
++		/*
++		 * It can also spin in the kernel for the owner of a sleeping lock, a mutex, an rwsem or a futex with priority inheritance,
++		 * as long as that one is on a CPU. The owner can be the one that waits for this thread. This ends the spin.
++		 */
++		set_tsk_need_resched(current);
++		set_preempt_need_resched();
 +	} else if (irq_fpu_usable()) {		/* else the vector registers of the kernel would stay behind */
 +		um_hp_enter_first();
 +	}

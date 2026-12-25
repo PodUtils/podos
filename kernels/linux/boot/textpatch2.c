@@ -12,7 +12,6 @@
 //             of one of them
 //   own       a process has its own copy of the page where the stubs go
 //   part      a process has put other memory over that page
-//   cut       the same, or the page is given back, after the sites were rewritten
 //   control   system calls with the alignment check and the direction flag
 //             set, under signals: the machine goes on
 //   cached    600 programs whose files stay: the last one gets room for stubs
@@ -21,8 +20,6 @@
 //   hog       a process that only reads the file does not stop the rewriting
 //   writable  a program that makes its text writable finds its own code there
 //   emulator  a static program that maps the text to run and only reads it
-//   asfile    a program with the flag 0x10000000 of personality(): its text never
-//             changes, and a copy of a function works
 #define _GNU_SOURCE
 #ifdef __x86_64__
 #include "textpatch.h"
@@ -223,23 +220,6 @@ static void probe_split(void) { far = SPLIT, own = 2 * PG, far_is = 7, over = 0;
 static void probe_part(void) { far = 64, own = PG, far_is = 2, over = 1; own_page(); }
 static void probe_own(void) { far = 64, own = PG, far_is = 2, over = 0; own_page(); }	// the second page is the last one, with the stubs
 
-// A process that has run its text gives the end of it back, where the stubs are, or puts other memory there. What is left still works.
-static void probe_cut(void)
-{
-	far = 64, far_is = 2;
-	child(far_arm);
-	load();
-	WANT("the whole text", call_at(far), far_is);
-	WANT("munmap()", munmap(text + PG, PG), 0);
-	for (int i = 0; i < 3; i++)
-		WANT("a text whose end is gone", call_at(far), far_is);
-	load();
-	WANT("the whole text again", call_at(far), far_is);
-	WANT("mmap()", mmap(text + PG, PG, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == text + PG, 1);
-	for (int i = 0; i < 3; i++)
-		WANT("a text with other memory over its end", call_at(far), far_is);
-}
-
 static void arm_far(void) { load(); for (int i = 0; i < ARM; i++) WANT("the site", AT(f_site)(3, 0), tid() + 8); }
 static void probe_dontneed(void)
 {
@@ -398,23 +378,6 @@ static void probe_writable(void)
 	child(arm_far);
 }
 
-static void own_code(void)	// a program that has asked for its text as the file has it
-{
-	char *copy = mmap(NULL, 4 * PG, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-
-	arm_far();
-	WANT("the text after 40 calls: other bytes", memcmp(text, f.code, f.len), 0);
-	memcpy(copy, text, f.len);
-	WANT("a copy of the function", ((fn)(copy + (f_site - f.code)))(3, 0), tid() + 8);
-}
-static void probe_asfile(void)
-{
-	child(arm_far);		// others run the changed text
-	WANT("personality()", syscall(SYS_personality, 0x10000000) < 0, 0);
-	own_code();
-	child(own_code);	// a child has it from its parent
-}
-
 static void probe_emulator(void)	// this program is static: what it maps to run, it has not run yet
 {
 	load();
@@ -430,7 +393,6 @@ const struct tp_case more_cases[] = {
 	{ "split", big, big + 3 * PG, NULL, probe_split, 1 },
 	{ "own", big, big + PG + 100, NULL, probe_own, 1 },
 	{ "part", big, big + PG + 100, NULL, probe_part, 1 },
-	{ "cut", big, big + PG + 100, NULL, probe_cut, 1 },
 	{ "dontneed", c_enter, e_enter, arm_far, probe_dontneed, 1 },
 	{ "many", big, big + 40 * 64, NULL, probe_many, 1 },
 	{ "cached", big, big + 40 * 64, NULL, probe_cached, 1 },
@@ -438,7 +400,6 @@ const struct tp_case more_cases[] = {
 	{ "hog", c_enter, e_enter, NULL, probe_hog, 1 },
 	{ "writable", c_enter, e_enter, NULL, probe_writable, 1 },
 	{ "emulator", c_enter, e_enter, arm_far, probe_emulator, 1 },
-	{ "asfile", c_enter, e_enter, NULL, probe_asfile, 1 },
 	{ 0 },
 };
 

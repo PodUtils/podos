@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // A check of uml-inproc on a host that makes no more threads (T-099, T-209).
 //
-// "turns P T S": P programs start with one thread each. Then this prints
+// "turns P T S [blink]": P programs start with one thread each. Then this prints
 // "podos-boot: turns: ready", and the host lowers its limit of processes within
 // 3 s. After that each program starts T threads, which work for S seconds:
 //
@@ -11,13 +11,21 @@
 //   - one reads pages of a file that all programs share, while the first process
 //     takes these pages away again and again: that changes the mappings of all
 //     programs from outside, with the lock of a page table held;
+//   - two share a mutex with priority inheritance. Who waits for it spins in the kernel
+//     while the owner is on a CPU, and the owner can be there and wait for the thread;
 //   - the others lock, wait and wake each other.
 //
-// The guest goes on: each thread does a step at least each 10 s, each page has
+// With T = 2 there are only the two with that mutex, for 2 guest CPUs, and the
+// first process sleeps: each time that it wakes, a spin would end by itself. They
+// may have 5 gaps of more than 50 ms in a second at most, both together (20 without
+// the end of the spin, 2 with it).
+//
+// The guest goes on: each thread does a step at least each 10 s by its own clock, each page has
 // what was written to it, and nobody is ended. The first process also forks and
 // loads programs all the time. The host may refuse that, with an error and not
 // with a standstill. The kernel must have made guest CPUs wait and give way: else
-// the host refused nothing, and this shows nothing. Afterwards each program ends, the host gives room again
+// the host refused nothing, and this shows nothing. With "blink" the limit goes and comes
+// back each 20 ms, and a CPU can get its thread before another one has to give way. Afterwards each program ends, the host gives room again
 // ("podos-boot: turns: over"), and a new program can start.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -46,8 +54,8 @@ int badbuf_check(const char *dir);	// badbuf.c
 #define FILE_PAGES 64
 
 static struct shared {
-	atomic_long steps[MAXP][MAXT];
-	atomic_int stop, wrong, refused;
+	atomic_long steps[MAXP][MAXT], longest[MAXP][MAXT];	// ms from one step to the next
+	atomic_int stop, wrong, refused, gaps;
 } *sh;
 static int me, nthreads;
 static unsigned char *filemap;
@@ -64,23 +72,40 @@ static long now_ms(void)
 	return t.tv_sec * 1000L + t.tv_nsec / 1000000;
 }
 
+// One step of thread nr is done. *t: when the last one was, 0 at the start.
+static long step(int nr, long *t)
+{
+	long now = now_ms(), gap = *t ? now - *t : 0;
+
+	*t = now;
+	if (gap > atomic_load(&sh->longest[me][nr]))
+		atomic_store(&sh->longest[me][nr], gap);
+	if (gap > 50 && (nr == 4 || nr == 5))
+		atomic_fetch_add(&sh->gaps, 1);
+	return atomic_fetch_add(&sh->steps[me][nr], 1);
+}
+
 // Two threads that wait for each other with no call of the kernel.
 static void spin(int nr)
 {
+	long t = 0;
+
 	while (!atomic_load(&sh->stop)) {
 		long b = atomic_load(&ball);
 
 		if ((b & 1) == nr) {
 			atomic_store(&ball, b + 1);
-			atomic_fetch_add(&sh->steps[me][nr], 1);
+			step(nr, &t);
 		}
 	}
 }
 
 static void maps(int nr)
 {
+	long t = 0;
+
 	while (!atomic_load(&sh->stop)) {
-		long v = atomic_fetch_add(&sh->steps[me][nr], 1), i;
+		long v = step(nr, &t), i;
 		long *p = mmap(NULL, 32 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 		if (p == MAP_FAILED)
@@ -99,6 +124,8 @@ static void maps(int nr)
 // Each byte of the file is 0 or 0x5a, whoever has taken the page away.
 static void reads(int nr)
 {
+	long t = 0;
+
 	while (!atomic_load(&sh->stop)) {
 		for (int i = 0; i < FILE_PAGES; i++) {
 			unsigned char c = *(volatile unsigned char *)(filemap + i * PG);
@@ -108,19 +135,45 @@ static void reads(int nr)
 			if (i % 8 == me % 8)
 				*(volatile unsigned char *)(filemap + i * PG) = 0x5a;
 		}
-		atomic_fetch_add(&sh->steps[me][nr], 1);
+		step(nr, &t);
+	}
+}
+
+static pthread_mutex_t heir;	// PTHREAD_PRIO_INHERIT
+
+static void burn(long us)
+{
+	struct timespec a, b;
+
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	do
+		clock_gettime(CLOCK_MONOTONIC, &b);
+	while ((b.tv_sec - a.tv_sec) * 1000000L + (b.tv_nsec - a.tv_nsec) / 1000 < us);
+}
+
+static void inherits(int nr)
+{
+	long t = 0;
+
+	while (!atomic_load(&sh->stop)) {
+		pthread_mutex_lock(&heir);
+		burn(2000);
+		pthread_mutex_unlock(&heir);
+		burn(500);
+		step(nr, &t);
 	}
 }
 
 static void pass(int nr)
 {
-	int n = nthreads - 4;
+	int n = nthreads - 6;
+	long t = 0;
 
 	pthread_mutex_lock(&lock);
 	while (!atomic_load(&sh->stop)) {
-		if (turn % n == nr - 4) {
+		if (turn % n == nr - 6) {
 			turn++;
-			atomic_fetch_add(&sh->steps[me][nr], 1);
+			step(nr, &t);
 			pthread_cond_broadcast(&cond);
 		} else {
 			pthread_cond_wait(&cond, &lock);
@@ -132,7 +185,7 @@ static void pass(int nr)
 
 static void *work(void *arg)
 {
-	int nr = (int)(long)arg;
+	int nr = (int)(long)arg + (nthreads == 2 ? 4 : 0);
 
 	if (nr < 2)
 		spin(nr);
@@ -140,6 +193,8 @@ static void *work(void *arg)
 		maps(nr);
 	else if (nr == 3)
 		reads(nr);
+	else if (nr < 6)
+		inherits(nr);
 	else
 		pass(nr);
 	return NULL;
@@ -147,11 +202,16 @@ static void *work(void *arg)
 
 static void program(int go)
 {
+	pthread_mutexattr_t a;
 	pthread_t t[MAXT];
 	char c;
 
 	if (read(go, &c, 1) != 0)	// the other end is closed: all start
 		_exit(2);
+	pthread_mutexattr_init(&a);
+	pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);
+	if (pthread_mutex_init(&heir, &a))
+		_exit(4);
 	for (long i = 0; i < nthreads; i++)
 		if (pthread_create(&t[i], NULL, work, (void *)i))
 			_exit(3);
@@ -179,7 +239,7 @@ static int one_more(void)
 }
 
 // How often the kernel took the ways that this check is for: a line of /proc/inproc.
-static int paths(void)
+static int paths(int blink)
 {
 	unsigned long waits = 0, ways = 0, inside = 0;
 	char line[256];
@@ -190,17 +250,16 @@ static int paths(void)
 	if (f)
 		fclose(f);
 	printf("podos-boot: turns: the kernel: %lu waits for a turn, %lu times gave way, %lu calls by the CPU inside\n", waits, ways, inside);
-	return !waits || !ways;
+	return !waits || (!ways && !blink);
 }
 
-static int turns(int procs, int threads, int secs)
+static int turns(int procs, int threads, int secs, int blink)
 {
-	static long last[MAXP][MAXT], seen[MAXP][MAXT];
 	long t0, now, longest = 0, least = -1;
-	int fds[2], fd, st, bad = 0, ran = 0, refused = 0, late = 0, i, k;
+	int fds[2], fd, st, bad = 0, ran = 0, refused = 0, late = 0, first = threads == 2 ? 4 : 0, i, k;
 	pid_t pid[MAXP];
 
-	if (procs < 1 || procs > MAXP || threads < 6 || threads > MAXT || pipe(fds))
+	if (procs < 1 || procs > MAXP || (threads < 8 && threads != 2) || threads > MAXT || pipe(fds))
 		return 1;
 	nthreads = threads;
 	mkdir("/turns", 0755);
@@ -228,9 +287,9 @@ static int turns(int procs, int threads, int secs)
 	close(fds[0]);
 	close(fds[1]);
 	t0 = now_ms();
-	for (i = 0; i < procs * MAXT; i++)
-		seen[i / MAXT][i % MAXT] = t0;
-	for (now = t0; now - t0 < secs * 1000L; now = now_ms()) {
+	if (threads == 2)
+		sleep(secs);
+	for (now = now_ms(); now - t0 < secs * 1000L; now = now_ms()) {
 		int r = one_more();
 
 		ran += r == 0;
@@ -240,23 +299,7 @@ static int turns(int procs, int threads, int secs)
 			fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (k * 7 % FILE_PAGES) * PG, PG);
 			usleep(1000);
 		}
-		for (i = 0; i < procs; i++)
-			for (k = 0; k < threads; k++) {
-				long s = atomic_load(&sh->steps[i][k]);
-
-				now = now_ms();
-				if (s != last[i][k]) {
-					last[i][k] = s;
-					seen[i][k] = now;
-				}
-				if (now - seen[i][k] > longest)
-					longest = now - seen[i][k];
-			}
 	}
-	for (i = 0; i < procs; i++)
-		for (k = 0; k < threads; k++)
-			if (least < 0 || last[i][k] < least)
-				least = last[i][k];
 	atomic_store(&sh->stop, 1);
 	for (i = 0; i < procs; i++) {
 		st = -1;
@@ -266,15 +309,22 @@ static int turns(int procs, int threads, int secs)
 			bad++;
 		}
 	}
+	for (i = 0; i < procs; i++)
+		for (k = first; k < first + threads; k++) {
+			long n = atomic_load(&sh->steps[i][k]), gap = atomic_load(&sh->longest[i][k]);
+
+			least = least < 0 || n < least ? n : least;
+			longest = gap > longest ? gap : longest;
+		}
 	printf("podos-boot: turns: over\n");	// the host gives room again
 	fflush(stdout);
 	for (i = 0; i < 100 && (late = one_more()) == 7; i++)
 		usleep(100000);
 	printf("podos-boot: turns: %d programs of %d threads, %d s: the longest standstill of a thread %ld ms, at least %ld steps, "
-	       "%d wrong pages; %d programs started and %d were refused; %d of %d could not load another program; a program after it: %s\n",
-	       procs, threads, secs, longest, least, atomic_load(&sh->wrong), ran, refused, atomic_load(&sh->refused), procs,
+	       "%d wrong pages, %d gaps of 50 ms at a mutex that inherits; %d programs started and %d were refused; %d of %d could not load another program; a program after it: %s\n",
+	       procs, threads, secs, longest, least, atomic_load(&sh->wrong), atomic_load(&sh->gaps), ran, refused, atomic_load(&sh->refused), procs,
 	       late ? "no" : "yes");
-	return paths() || bad || late || longest > 10000 || least < 1 || atomic_load(&sh->wrong);
+	return paths(blink) || bad || late || longest > 10000 || least < 1 || (threads == 2 && atomic_load(&sh->gaps) > 5 * secs) || atomic_load(&sh->wrong);
 }
 
 // 0 pass, 1 fail, -1 not a check of this file.
@@ -285,5 +335,5 @@ int turns_check(const char *line)
 
 	if (sscanf(line, "badbuf %63s", dir) == 1)
 		return badbuf_check(dir);
-	return sscanf(line, "turns %d %d %d", &p, &t, &s) == 3 ? turns(p, t, s) : -1;
+	return sscanf(line, "turns %d %d %d", &p, &t, &s) == 3 ? turns(p, t, s, !!strstr(line, "blink")) : -1;
 }
