@@ -18,6 +18,8 @@
 //   kill NAME               NAME is ended by somebody else than the guard
 //   shm NAME MB RATE        a program writes MB MiB to a file in a tmpfs, and says how much it got
 //   map NAME MB RATE        the same in shared memory (mmap)
+//   small NAME MB RATE      the same in files of 256 KiB
+//   buffers NAME            a database: 100 MiB of shared memory, then one more each second
 //   bomb S                  a fork bomb for S seconds: each child makes two more and takes 1 MiB
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
@@ -362,12 +364,23 @@ static void run(char *line)
 				progs[i].pid = 0;	// not "ended": the script did it
 				break;
 			}
-	} else if ((!strcmp(w, "shm") || !strcmp(w, "map")) && sscanf(line, "%*s %15s %ld %lf", a, &x, &y) == 3) {
+	} else if ((!strcmp(w, "shm") || !strcmp(w, "map") || !strcmp(w, "small")) && sscanf(line, "%*s %15s %ld %lf", a, &x, &y) == 3) {
 		int me = nr;
 
 		if (start(a)) {
-			shared_memory(a, *w == 'm', x, y);
+			if (*w == 's' && w[1] == 'm')
+				small_files(a, x, y);
+			else
+				shared_memory(a, *w == 'm', x, y);
 			sh->done[me] = 1;
+			for (;;)
+				pause();
+		}
+	} else if (!strcmp(w, "buffers") && sscanf(line, "%*s %15s", a) == 1) {
+		int me = nr;
+
+		if (start(a)) {
+			buffers(a, &sh->done[me]);
 			for (;;)
 				pause();
 		}

@@ -1404,9 +1404,14 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   forked. While 4 MiB in a second still go back, the programs wait and nobody is
   ended, unless the host has less than 32 MiB left.
 * Files in a tmpfs and shared memory do not come back when a program ends. When
-  they have grown on a short host, a tmpfs has no more room: a write gives
-  `ENOSPC`, a touch of shared memory `SIGBUS`. First this is so for files above
-  16 MiB, and for all when a quarter of the reserve is left.
+  they have grown on a short host, the file that has grown gets no more room: a
+  write gives `ENOSPC`, a touch of shared memory `SIGBUS`. Growth is counted for
+  each file from the time when the host was last above its reserve. A file must
+  have a quarter of all growth, and 16 MiB. When a quarter of the reserve is left,
+  16 MiB are enough, and a file that is new since then gets 1 MiB, or nothing when
+  an eighth is left. A program that touches some new pages of older shared memory
+  gets them. The kernel log has one line for each file: `um-memory: the host is
+  short of memory: no more room for a file in shared memory (inode N) ...`.
 * Limit: other memory of the guest kernel (pipes, sockets) that grows on a short
   host is not stopped.
 * Host threads that carry no guest CPU read the files of the host

@@ -138,9 +138,9 @@ left. Start no machine while the result is below 1 GB.
 
 ### The memory of the host
 
-`uml-inproc` writes one line to
-`UML_DIR/UMID/memory` (the words `uml_dir=` and `umid=`), one second after a
-change, and some seconds after it when the host is very busy or its disk slow:
+`uml-inproc` writes one line to `UML_DIR/UMID/memory` (the words `uml_dir=` and
+`umid=`), one second after a change, and some seconds after it when the host is
+very busy or its disk slow:
 
 ```text
 state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
@@ -150,7 +150,7 @@ state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
 | --- | --- |
 | `ok` | nothing |
 | `short` | other programs on the host have the memory. The machine has given its page cache back and is slower |
-| `grown` | programs in the machine, or files in its `/dev/shm`, take more than the host has. The program that has grown can be ended, and `/dev/shm` can be full |
+| `grown` | programs in the machine, or files in its `/dev/shm`, take more than the host has. The program that has grown can be ended |
 | `full` | the machine has used all of its `mem=` |
 
 * Read the line when you want to know, for example each ten seconds. It has 128
@@ -159,6 +159,11 @@ state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
 * When `ended` is larger than before, the guard has ended a program: `last` has
   its PID in the guest and its name. The number begins at 0 with each start.
 * Before the start there is no file, or an old one after a hard end: delete it.
+* On a short host only the file or the shared memory that has grown gets no more
+  room: its writer gets `ENOSPC`, or `SIGBUS` at a touch, and the kernel log of the
+  machine says `um-memory: the host is short of memory: no more room for a file in
+  shared memory (inode N) ... NAME[PID] gets ENOSPC or SIGBUS`. A database beside it
+  that touches some new pages of its buffers goes on, up to 16 MiB of them.
 * `uml-smp` and `uml` write no such file. The text of `um-memory:` on the console
   can change: do not search for it.
 

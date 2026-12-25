@@ -121,6 +121,25 @@ sleep 2
 map mapper 3100 1000
 wait mapper 100
 sleep 4
+# A program fills a tmpfs, and a database beside it goes on touching new pages of its
+# shared buffers: only the first one has no more room.
+= innocent 6000 3500 4096 nobody 100 none=base.got.*signal state=ok,short,grown
+buffers base
+ready base 60
+shm writer 3300 1000
+wait writer 100
+sleep 5
+= innocent2 6000 3500 4096 nobody 100 none=base.got.*signal state=ok,short,grown
+buffers base
+ready base 60
+map mapper 3300 1000
+wait mapper 100
+sleep 5
+# A crowd of small files in a tmpfs.
+= smallfiles 6000 3500 4096 nobody 40
+small writer 3500 800
+wait writer 100
+sleep 4
 # The guest is full, and the host has room.
 = full 30000 28000 1024 taker 20000 state=ok,full
 take idle 300 0 0

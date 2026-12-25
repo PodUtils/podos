@@ -9,8 +9,8 @@ When the host is short, the least of MemAvailable and of what the memory
 limits of the cgroup leave counts. Page cache goes back, then the program that
 has grown is ended, and nobody while cache still goes back. What programs take
 is seen also while it goes to the swap of the cgroup. Files in a tmpfs and
-shared memory come back with nobody's end: when they have grown on a short
-host, a tmpfs has no more room. The file memory beside the others of the umid
+shared memory come back with nobody's end: when one has grown on a short
+host, it gets no more room. The file memory beside the others of the umid
 tells the host how it is.
 
 Host threads without a guest CPU read the files of the host (eyes.c). A guest
@@ -20,15 +20,16 @@ Memory can be free and not in the free lists: in the lists of the other CPUs,
 or on its way to the host. The guard counts it as free, and the OOM killer of
 Linux takes it back before it ends a program.
 ---
- arch/um/inproc/Makefile |    3 ++-
- arch/um/inproc/eyes.c   |  417 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/eyes.h   |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c | 2231 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/user.c   |   19 +++++++++++++++++++
- arch/um/inproc/user.h   |    2 ++
- mm/page_reporting.c     |   22 ++++++++++++++++++++++
- mm/shmem.c              |    8 ++++++++
- 8 files changed, 2767 insertions(+), 1 deletions(-)
+ arch/um/inproc/Makefile  |    3 ++-
+ arch/um/inproc/eyes.c    |  417 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/eyes.h    |   66 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c  | 2277 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/user.c    |   19 +++++++++++++++++++
+ arch/um/inproc/user.h    |    2 ++
+ include/linux/shmem_fs.h |    4 ++++
+ mm/page_reporting.c      |   22 ++++++++++++++++++++++
+ mm/shmem.c               |    8 ++++++++
+ 9 files changed, 2817 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -543,10 +544,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f346da25aaa9087d3282a81a27ef82aeac66c5b6
+index 0000000000000000000000000000000000000000..329bec8fd91a923003a6f35dbc18f853052b7eec
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2231 @@
+@@ -0,0 +1,2277 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -576,6 +577,7 @@ index 0000000000000000000000000000000000000000..f346da25aaa9087d3282a81a27ef82ae
 +#include <linux/seqlock.h>
 +#include <linux/sched/mm.h>
 +#include <linux/sched/signal.h>
++#include <linux/shmem_fs.h>
 +#include <linux/swap.h>
 +#include <linux/backing-dev.h>
 +#include <linux/writeback.h>
@@ -2276,19 +2278,49 @@ index 0000000000000000000000000000000000000000..f346da25aaa9087d3282a81a27ef82ae
 +
 +/*
 + * Files in a tmpfs and shared memory are guest pages that nothing gives back, and to end the program that writes them frees no file. So
-+ * when the host is short and they have grown since it had its reserve, by as much as makes a program guilty, a tmpfs is full for this
-+ * guest, though it has room in mem=: a write gives ENOSPC, a touch SIGBUS, as at its size limit. That hits who fills it. First for files
-+ * above 16 MiB, for all when the host has a quarter of its reserve left.
++ * when the host is short and they have grown since it had its reserve, by as much as makes a program guilty, there is no more room for the
++ * one that has grown, though there is some in mem=: a write gives ENOSPC, a touch SIGBUS, as at the size limit of a tmpfs.
++ *
++ * Only for that one. A database that touches a new page of its buffers in that moment gets it from the reserve: a SIGBUS would end all of
++ * it. What counts is by how much this file has grown since the host was last above its reserve, from the first page that it takes after
++ * that. First it has to be a quarter of all growth, and 16 MiB; when a quarter of the reserve is left, 16 MiB. A crowd of small new files
++ * (a build) empties the host too: then new files get 1 MiB, and nothing more when an eighth is left. Older files are not hit by that.
 + */
 +#define UM_SHM_LARGE	(SZ_16M >> PAGE_SHIFT)
-+static unsigned long um_shm_most = ULONG_MAX;	/* pages that one file may have now */
++#define UM_SHM_SMALL	(SZ_1M >> PAGE_SHIFT)
++static bool um_shm_short;			/* the host is below its reserve */
++static u32 um_shm_epoch;			/* each time that this begins */
++static struct timespec64 um_shm_since;		/* and when it did: files that are newer are new */
++static unsigned long um_shm_most = ULONG_MAX, um_shm_new = ULONG_MAX;	/* pages by which a file, and a new one, may have grown */
 +static unsigned long um_shm_mark, um_nr_shm;
 +
-+bool um_shmem_full(unsigned long pages)		/* mm/shmem.c */
++bool um_shmem_full(struct inode *inode, long pages)		/* mm/shmem.c */
 +{
-+	if (likely(pages <= READ_ONCE(um_shm_most)))
++	struct shmem_inode_info *info = SHMEM_I(inode);
++	unsigned long has, grown;
++	bool newer;
++	u32 epoch;
++
++	if (likely(!READ_ONCE(um_shm_short)))
++		return false;
++	smp_rmb();
++	epoch = READ_ONCE(um_shm_epoch);
++	has = READ_ONCE(info->alloced);
++	newer = timespec64_compare(&info->i_crtime, &um_shm_since) > 0;
++	if (READ_ONCE(info->um_epoch) != epoch) {	/* two at once write the same */
++		WRITE_ONCE(info->um_at, newer ? 0 : has);
++		WRITE_ONCE(info->um_epoch, epoch);
++	}
++	has += pages;
++	grown = has - min(has, READ_ONCE(info->um_at));
++	if (grown <= (newer ? READ_ONCE(um_shm_new) : READ_ONCE(um_shm_most)))
 +		return false;
 +	um_nr_shm++;
++	if (READ_ONCE(info->um_told) != epoch) {
++		WRITE_ONCE(info->um_told, epoch);
++		pr_warn_ratelimited("um-memory: the host is short of memory: no more room for a file in shared memory (inode %lu) that has grown by %lu MiB. %s[%d] gets ENOSPC or SIGBUS\n",
++				    inode->i_ino, grown >> (20 - PAGE_SHIFT), current->comm, task_tgid_nr(current));
++	}
 +	return true;
 +}
 +
@@ -2299,19 +2331,34 @@ index 0000000000000000000000000000000000000000..f346da25aaa9087d3282a81a27ef82ae
 +
 +static void um_shm_check(void)
 +{
-+	unsigned long low = um_host_low(), has = global_node_page_state(NR_SHMEM), least = max(min(low / 4, um_host_hard / 2), low / 16), most = um_shm_most;
++	unsigned long low = um_host_low(), has = global_node_page_state(NR_SHMEM), least = max(min(low / 4, um_host_hard / 2), low / 16);
++	unsigned long grown, most = um_shm_most, new = um_shm_new;
 +
 +	if (um_host_hard >= low) {
 +		um_shm_mark = has;
-+		most = ULONG_MAX;
-+	} else if (has > um_shm_mark + least && um_host_hard < low / 4) {
-+		most = 0;
-+	} else if (has > um_shm_mark + least && um_host_hard + low / 16 < low && most) {
-+		/* while there is much cache it goes back first; a tmpfs grows by a GiB in a second, the cache goes as fast */
-+		if (um_soft() < low / 4 || um_host_hard < low / 2)
-+			most = UM_SHM_LARGE;
++		WRITE_ONCE(um_shm_short, false);
++		WRITE_ONCE(um_shm_most, ULONG_MAX);
++		WRITE_ONCE(um_shm_new, ULONG_MAX);
++		return;
++	}
++	if (!um_shm_short) {
++		ktime_get_real_ts64(&um_shm_since);
++		WRITE_ONCE(um_shm_epoch, um_shm_epoch + 1);
++		smp_wmb();
++		WRITE_ONCE(um_shm_short, true);
++	}
++	grown = has - min(has, um_shm_mark);
++	if (grown <= least || um_host_hard + low / 16 >= low)
++		return;
++	/* while there is much cache it goes back first; a tmpfs grows by a GiB in a second, the cache goes as fast */
++	if (um_shm_grown() || um_soft() < low / 4 || um_host_hard < low / 2)
++		most = new = max(grown / 4, UM_SHM_LARGE);
++	if (um_host_hard < low / 4) {
++		most = UM_SHM_LARGE;
++		new = um_host_hard < low / 8 ? 0 : UM_SHM_SMALL;
 +	}
 +	WRITE_ONCE(um_shm_most, most);
++	WRITE_ONCE(um_shm_new, new);
 +}
 +
 +static unsigned int um_trim = 256;
@@ -2819,6 +2866,20 @@ diff --git a/arch/um/inproc/user.h b/arch/um/inproc/user.h
  void um_profile_thread(void);
  void ubd_worker(void);
  void um_prepare_libc(void);
+diff --git a/include/linux/shmem_fs.h b/include/linux/shmem_fs.h
+--- a/include/linux/shmem_fs.h
++++ b/include/linux/shmem_fs.h
+@@ -51,6 +51,10 @@ struct shmem_inode_info {
+ 	pgoff_t			fallocend;	/* highest fallocate endindex */
+ 	unsigned int		fsflags;	/* for FS_IOC_[SG]ETFLAGS */
+ 	atomic_t		stop_eviction;	/* hold when working on inode */
++#ifdef CONFIG_UML_INPROC
++	u32			um_epoch, um_told;	/* the shortage of the host for which um_at is, and that was reported */
++	unsigned long		um_at;		/* alloced when it began: um_shmem_full() */
++#endif
+ #ifdef CONFIG_TMPFS_QUOTA
+ 	struct dquot __rcu	*i_dquot[MAXQUOTAS];
+ #endif
 diff --git a/mm/page_reporting.c b/mm/page_reporting.c
 --- a/mm/page_reporting.c
 +++ b/mm/page_reporting.c
@@ -2887,7 +2948,7 @@ diff --git a/mm/shmem.c b/mm/shmem.c
  #include "internal.h"
  
 +#ifdef CONFIG_UML_INPROC
-+bool um_shmem_full(unsigned long pages);	/* arch/um/inproc/memory.c: the host has no more for files */
++bool um_shmem_full(struct inode *inode, long pages);	/* arch/um/inproc/memory.c: the host has no more for this file */
 +#endif
 +
  #define VM_ACCT(size)    (PAGE_ALIGN(size) >> PAGE_SHIFT)
@@ -2898,7 +2959,7 @@ diff --git a/mm/shmem.c b/mm/shmem.c
  	int err = -ENOSPC;
  
 +#ifdef CONFIG_UML_INPROC
-+	if (um_shmem_full(READ_ONCE(info->alloced) + pages))
++	if (um_shmem_full(inode, pages))
 +		return err;
 +#endif
  	if (shmem_acct_blocks(info->flags, pages))

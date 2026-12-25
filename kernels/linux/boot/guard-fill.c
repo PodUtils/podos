@@ -115,11 +115,57 @@ void shared_memory(const char *name, int mapped, long mb, double rate)
 		if (mapped)
 			for (long j = 0; j < 1 << 20; j += 4096)
 				shared[(shared_mb << 20) + j] = 1;
-		else if (write(fd, buf, sizeof(buf)) != sizeof(buf))
+		else if (write(fd, buf, sizeof(buf)) != sizeof(buf)) {
+			errno = 0;
+			if (write(fd, buf, sizeof(buf)) >= 0)	// the first one was cut short: this one says why
+				errno = 0;
 			break;
+		}
 		nap(t + (double)(shared_mb + 1) / rate - now());
 	}
 	printf("guard: %s got %ld of %ld MiB%s%s\n", name, shared_mb, mb, shared_mb < mb ? ": " : "", shared_mb < mb ? strerror(errno) : "");
+	fflush(stdout);
+}
+
+// The buffers of a database: shared memory of 512 MiB of which 100 are in use, and a new page 50 times in a second.
+void buffers(const char *name, volatile int *ready)
+{
+	shared_name = name;
+	signal(SIGBUS, no_room);
+	shared = mmap(0, 512 << 20, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	madvise(shared, 512 << 20, MADV_NOHUGEPAGE);	// each new page is asked for
+	for (long i = 0; i < 512 << 8; i++) {
+		shared[i << 12] = 1;
+		shared_mb = i >> 8;
+		if (i == 100 << 8)
+			*ready = 1;
+		if (i >= 100 << 8)
+			nap(0.02);
+	}
+}
+
+// A crowd of small files in a tmpfs, as a build makes them
+void small_files(const char *name, long mb, double rate)
+{
+	static char buf[1 << 18];
+	double t = now();
+	char path[32];
+	long n = 0;
+
+	mkdir("/shm", 0755);
+	if (mount("shm", "/shm", "tmpfs", 0, "size=100%"))
+		printf("guard: shm: no tmpfs\n");
+	for (; n < mb * 4; n++) {
+		int fd;
+
+		snprintf(path, sizeof(path), "/shm/%ld", n);
+		fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+		if (fd < 0 || write(fd, buf, sizeof(buf)) != sizeof(buf))
+			break;
+		close(fd);
+		nap(t + (double)(n + 1) / 4 / rate - now());
+	}
+	printf("guard: %s got %ld of %ld MiB in small files\n", name, n / 4, mb);
 	fflush(stdout);
 }
 
