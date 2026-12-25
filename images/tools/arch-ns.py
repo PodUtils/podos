@@ -8,7 +8,8 @@ the programs of another architecture through qemu-user.
 Linux 6.7 and later keep one binfmt_misc table for each user namespace that
 mounts it. So the handler is private to the command: the table of the host
 does not change, and the host needs no qemu. The user namespace maps the
-ids 0 to 65535 to themselves; that needs root (a privileged container).
+ids 0 to 65535 to themselves; that needs root (a privileged container, of a
+rootless docker too).
 On a host of that architecture the command runs with no handler.
 Exit codes: the exit code of the command, 69 when the host cannot do this.
 """
@@ -42,6 +43,20 @@ def die(text):
 def mount(source, target, fstype, flags=0):
     if libc.mount(source.encode(), target.encode(), fstype.encode() if fstype else None, flags, None):
         die(f"mount {target}: {os.strerror(ctypes.get_errno())}")
+
+
+def identity(path):
+    """The ids 0 to 65535 to themselves, with one line for each range of the map of this
+    namespace: a line that spans two of them is refused (rootless docker has four)."""
+    out = []
+    with open(path) as f:
+        for first, _, count in (map(int, line.split()) for line in f):
+            end = min(first + count, 65536)
+            if first < end:
+                out.append((first, first, end - first))
+    if sum(n for _, _, n in out) != 65536:
+        die(f"{path} does not have the ids 0 to 65535")
+    return "".join("%d %d %d\n" % x for x in out)
 
 
 def main():
@@ -82,8 +97,9 @@ def main():
         die("cannot make a user namespace")
     try:
         for name in ("uid_map", "gid_map"):
+            lines = identity(f"/proc/self/{name}")
             with open(f"/proc/{child}/{name}", "w") as f:
-                f.write("0 0 65536")
+                f.write(lines)
     except OSError as e:
         os.kill(child, signal.SIGKILL)
         die(f"cannot map the ids: {e} (needs root)")
