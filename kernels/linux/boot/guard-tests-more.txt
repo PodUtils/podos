@@ -194,8 +194,9 @@ sleep 3
 reader daemon 1900 400
 sleep 14
 # The bomb and the pipes at the limit of a cgroup. With a real one (GUARD_REAL=cgroup) the host
-# would end the guest.
-= v2bomb 3000 2900 4096 nobody|bomb 1 view=v2 count=machine after=300 stopped=8000 none=ended.idle
+# would end the guest. With half of the memory of "bomb" the guard waits longer for the host to
+# free thousands of ended processes: 8 to 11 s in all, and 44 to 98 s before inproc/0160.
+= v2bomb 3000 2900 4096 nobody|bomb 1 view=v2 count=machine after=300 stopped=25000 none=ended.idle
 take idle 500 0 0
 ready idle 60
 sleep 2
