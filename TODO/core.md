@@ -3360,6 +3360,21 @@ three steps. The patched LLVM and the kernel stage pass in each run.
 The boot check of `tcg-arm64` was not run: it needs the same pin and the
 unkernel build is the blocker.
 
+Measured again on 2026-12-25 with the pin `0f20c07` and the unkernel patches
+of podos, on a Linux 6.18 x86_64 test machine, with the upstream tarballs of
+zig. That tree does not build with 0.17.1 either:
+
+1. `zig build -Dkwemu-jit=true` (the step of `setup.sh` that makes
+   libkwemu; `kernel/build.sh` runs `zig build` too) exits 0 with 0.16.0. With
+   0.17.1 it exits 1:
+   `build.zig:29:148: error: no field named 'ReleaseFast' in enum 'lang.Optimize'`.
+2. With the enum names changed in a copy, the next error is
+   `build.zig:169:21: error: no field or member function named 'getInstallPath' in 'Build'`.
+3. `setup.sh --check` with 0.17.1: `is not Zig 0.16.x`.
+4. `zig cc` 0.17.1 builds `kernels/unkernel/smoke/input.c` and
+   `kernels/unkernel/smoke/park.c` for `aarch64-linux-musl`. The guest
+   programs of upstream and the `/init` of the boot check were not tried.
+
 The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
 zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
 
