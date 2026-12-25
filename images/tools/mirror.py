@@ -16,6 +16,7 @@ PODOS_KEPT_ONLY=1: the tar alone. PODOS_MIRROR_HOSTS: other hosts, for the test,
 Exit codes: 0 the parent is gone, 64 usage.
 """
 import argparse
+import base64
 import hashlib
 import http.client
 import http.server
@@ -76,6 +77,19 @@ class Kept:
             return True
 
 
+def connect(u):
+    """A connection to the host of the URL u, through the proxy of the environment."""
+    kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    proxy = urllib.request.getproxies().get("https")
+    if u.scheme != "https" or not proxy or urllib.request.proxy_bypass(u.hostname):
+        return kind(u.netloc, timeout=STALL)
+    p = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    c = kind(p.hostname, p.port or 3128, timeout=STALL)
+    word = f"{urllib.parse.unquote(p.username)}:{urllib.parse.unquote(p.password or '')}" if p.username else ""
+    c.set_tunnel(u.hostname, u.port or 443, {"Proxy-Authorization": "Basic " + base64.b64encode(word.encode()).decode()} if word else {})
+    return c
+
+
 def download(base, path, out):
     """The HTTP status, after redirects; the body of a 200 is in out, whole."""
     url, began = base + path, time.monotonic()
@@ -86,8 +100,7 @@ def download(base, path, out):
             key = (u.scheme, u.netloc)
             c = None if fresh else pool.get(key)
             if c is None:
-                kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-                c, fresh = kind(u.netloc, timeout=STALL), True
+                c, fresh = connect(u), True
             try:
                 c.request("GET", u.path + (f"?{u.query}" if u.query else ""), headers={"User-Agent": "podos-mirror"})
                 r = c.getresponse()

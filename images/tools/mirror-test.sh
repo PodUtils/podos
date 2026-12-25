@@ -7,6 +7,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 t=$(mktemp -d)
 server=''
+# shellcheck disable=SC2086 # two numbers
 trap 'kill $server; rm -rf "${t:?}"' EXIT
 bad=0
 say() { if [ "$2" = "$3" ]; then echo "mirror-test: $1: pass"; else echo "mirror-test: $1: fail: want $2, got $3" >&2; bad=1; fi; }
@@ -57,6 +58,17 @@ say "a host that has lost the file: the copy" "kept archive/d/f 200" "$(ask "$at
 say "the copy alone" "kept archive/d/f 200" "$(ask "$at/good" $f PODOS_KEPT_ONLY=1)"
 say "a file that no source has" "404" "$(ask "$at/good" /archive/d/none | grep -o '[0-9]*$')"
 say "no host and no copy" "503" "$(KEPT_ENV='' ask "$at/e503" $f | grep -o '[0-9]*$')"
+# A proxy sees CONNECT for an https host, and never a request for the mirror itself.
+: >"$t/connect"
+python3 -I -c 'import socket, sys
+s = socket.create_server(("127.0.0.1", 0)); print(s.getsockname()[1], flush=True)
+while True:
+    c, _ = s.accept(); line = c.recv(4096).split(b"\r\n")[0].decode(); print(line, file=open(sys.argv[1], "a")); c.sendall(b"HTTP/1.1 502 no\r\n\r\n"); c.close()' "$t/connect" >"$t/proxy" &
+server="$server $!"
+for _ in $(seq 50); do [ -s "$t/proxy" ] || sleep 0.1; done
+p="http://127.0.0.1:$(cat "$t/proxy")"
+say "a proxy that fails: the copy" "kept archive/d/f 200" "$(ask https://archive.invalid $f https_proxy="$p" http_proxy="$p" no_proxy= NO_PROXY=)"
+say "the proxy is asked for the host alone" "CONNECT archive.invalid:443" "$(sort -u "$t/connect" | sed 's/ HTTP.*//')"
 kept_env "$(printf '0%.0s' $(seq 64))"
 say "a copy with another SHA-256 is not used" "503" "$(ask "$at/e503" $f | grep -o '[0-9]*$')"
 say "a path outside the archives" "404" "$(ask "$at/good" /other/f | grep -o '[0-9]*$')"

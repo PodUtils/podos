@@ -23,6 +23,8 @@ mirror_start() {
 	[ -s "$d/port" ] || { echo "mirror.sh: the mirror does not start" >&2; return 1; }
 	PODOS_MIRROR="http://127.0.0.1:$(cat "$d/port")"
 	export PODOS_MIRROR
+	# A proxy of the build host is for the mirror, not for the way to it.
+	export no_proxy="${no_proxy:+$no_proxy,}127.0.0.1" NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1"
 }
 
 # mirror_name ROOT: the names of the real archives in the sources and the package lists
