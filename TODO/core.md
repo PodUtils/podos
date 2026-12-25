@@ -11021,3 +11021,52 @@ With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
 ```sh
 kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill 0
 ```
+
+# T-216: uml-inproc: the start of a program waits for the host to fill kernel memory
+
+**Source:** The measurement of `linux-7.4/0164` on `uml-inproc`, 2026-12-25
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`uml-inproc` does not have `linux-7.4/0164`, the barriers of native x86. With it most
+operations gain, but fork+exec of the bench gets slower. The cause is not known. And a
+fork with a new host process takes more than 1 ms, most of it in one step.
+
+## Premise
+
+Measured on GitHub runners (AMD EPYC), old and new in turns; the two kernels differ in
+0164 and 0165 only:
+
+* Root on ext4, 3 runs: fork+exec 1.4 to 1.9 ms, with 0164 12 to 22 % longer. 200 times
+  `/bin/true` in a shell, 0.35 ms each: 6 to 9 % shorter. `make` of Lua: up to 2 %
+  shorter.
+* The initramfs as root, 3 boots each (run 51712074942): no difference, 1.47 ms with
+  both. So the effect needs something of the first case.
+* Longer waits in `um_handoff()` and `um_claim()` change nothing: 2.5 times the rounds
+  (run 51706427520).
+* `um.trace=1` in the second case: each step of a start takes the same time in both
+  kernels. 2.1 of 3.55 million cycles lie between `child:map` and `child:ready`: the
+  new process fills the busy kernel memory, 2 blocks of 2 MiB (`um_map_hot()`,
+  `MADV_POPULATE_WRITE`), and the guest CPU waits for it.
+
+Not measured: how many busy blocks (`/proc/inproc`, first line) each kernel has in the
+first case. A sample of the host chooses them, so another number of blocks can be the
+whole difference. That is a guess.
+
+## Approach
+
+1. Read `/proc/inproc` in the first case with both kernels. When the numbers differ,
+   0164 is not the cause: put it into `uml-inproc.env`.
+2. Measure a start with 0, 1 and 2 blocks filled ahead, with the page faults that come
+   later, and let the guest CPU not wait for it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc all && grep fork_exec "$PODOS_WORK/boot/uml-inproc/bench.txt"
+```
