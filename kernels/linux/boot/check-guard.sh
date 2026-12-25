@@ -57,7 +57,7 @@ bad=0
 for t in "${names[@]}"; do
 	head="$(grep "^= $t " "$tests")" || { echo "check-guard: no test $t" >&2; exit 64; }
 	# = NAME TOTAL FREE MEM ENDS KEEP [KEY=VALUE...]
-	read -r _ name total free mem ends keep words <<<"$head"
+	read -r _ _ total free mem ends keep words <<<"$head"
 	rm -rf "${dir:?}/$t" && mkdir -p "$dir/$t/run"
 	cp "$dir/init" "$dir/$t/init"
 	sed -n "/^= $t /,/^= /p" "$tests" | sed '1d;/^= /d' >"$dir/$t/script"

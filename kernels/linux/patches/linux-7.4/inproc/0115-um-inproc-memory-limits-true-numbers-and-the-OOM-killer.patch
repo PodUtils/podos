@@ -3055,27 +3055,21 @@ diff --git a/arch/um/inproc/user.h b/arch/um/inproc/user.h
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 --- a/arch/um/os-Linux/hostcheck.c
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -714,14 +714,20 @@
- }
- 
- /*
+@@ -717,8 +717,14 @@
   * With no ncpus=: the CPUs that this process may use. But who had one CPU here before must not get worse:
   * under a small limit of processes the guest still has one, because each more needs processes too.
   */
  #define FEW_LEFT	256
- 
++
 +/* Then each part of the kernel that can do without threads of the host makes none */
 +int __init os_host_few_tasks(void)
 +{
 +	return tasks_left >= 0 && tasks_left < FEW_LEFT;
 +}
-+
+ 
  static void __init choose_cpus(int given, int mode)
  {
  	/* A default is no reason to take much of the memory of a small guest; a word is */
- 	int most = memory_cpus(given ? 3 : 32);
- 
- 	if (!given)
 diff --git a/include/linux/shmem_fs.h b/include/linux/shmem_fs.h
 --- a/include/linux/shmem_fs.h
 +++ b/include/linux/shmem_fs.h
