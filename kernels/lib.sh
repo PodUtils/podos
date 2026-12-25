@@ -10,12 +10,12 @@ log() { printf '=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { echo "${0##*/}: $*" >&2; exit "${2:-1}"; }
 
 # kept KEY: the copy that podos keeps of a file (KEY is its SHA-256) or of a
-# commit, as "URL SHA256", from kept.list (kernels/kept.sh). Fails when there is
+# commit, as "URL SHA256", from kept/SET.list (kernels/kept.sh). Fails when there is
 # none. A line with no SHA-256 for its asset is no copy (kept.sh check names it).
 # KEPT_BASE is another place of the releases (kernels/kept-test.sh).
 kept() {
-	awk -v k="$1" -v b="${KEPT_BASE:-https://github.com/PodUtils/podos/releases/download}" \
-		'$1 == k { s = $3 == "" ? $1 : $3; if (length(s) == 64) { print b "/" $2, s; found = 1 } exit } END { exit !found }' "${KEPT_LIST:-$kernels_dir/kept.list}" 2>/dev/null
+	cat "${KEPT_DIR:-$kernels_dir/kept}"/*.list 2>/dev/null | awk -v k="$1" -v b="${KEPT_BASE:-https://github.com/PodUtils/podos/releases/download}" \
+		'$1 == k { s = $3 == "" ? $1 : $3; if (length(s) == 64) { print b "/" $2, s; found = 1 } k = "" } END { exit !found }'
 }
 
 # fetch URL SHA256: download into the cache once, check the sum each time,

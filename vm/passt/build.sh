@@ -37,10 +37,7 @@ version="$PASST_VERSION.$PASST_REBUILD"
 
 ensure_zig "$tools"
 log "passt $version for $triple"
-rm -rf "$src" && mkdir -p "$src"
-git -C "$src" init -q
-git -C "$src" fetch -q --depth 1 "$PASST_REPO" "$PASST_COMMIT"
-git -C "$src" -c advice.detachedHead=false -c core.autocrlf=false checkout -q FETCH_HEAD
+checkout_commit "$src" "$PASST_REPO" "$PASST_COMMIT"
 [ "$(git -C "$src" rev-parse HEAD)" = "$PASST_COMMIT" ] || die "$PASST_REPO did not give $PASST_COMMIT" 2
 SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)"
 export SOURCE_DATE_EPOCH

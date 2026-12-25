@@ -46,7 +46,9 @@ t=$(mktemp -d)
 trap 'rm -r "${t:?}"' EXIT
 mkdir -p "$t"/{state/lists/partial,cache/archives/partial,disk}
 cp "$w/webpkgs-status" "$t/status"
-snap=https://snapshot.debian.org/archive
+. "$repo/images/tools/mirror.sh"
+mirror_start
+snap="$PODOS_MIRROR/archive"
 printf 'deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] %s\n' \
 	"$snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE main" "$snap/debian/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-updates main" \
 	"$snap/debian-security/$DEBIAN_SNAPSHOT $DEBIAN_SUITE-security main" >"$t/sources.list"

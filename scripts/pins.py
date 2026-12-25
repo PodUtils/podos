@@ -5,6 +5,7 @@ pin files themselves: one line "SET KEY KIND LICENCE PATH URL [REF]".
 
     scripts/pins.py [SET...]          the lines of these sets (default: all)
     scripts/pins.py --id SET          the id of the content of a set
+    scripts/pins.py --sets            the names of the sets
     scripts/pins.py --self-test       the table test of the reader
 
 KEY is the SHA-256 of a file, or the commit of a git source. KIND is `file` or
@@ -31,8 +32,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The order matters: a key that two sets name belongs to the first one.
 SETS = {
-    "kernels": ["kernels/toolchain.env", "kernels/linux/targets/*.env", "kernels/lkl/pin.env", "kernels/linux/boot/qemu.env",
-                "kernels/linux/boot/gvisor.env"],
+    "tools": ["kernels/toolchain.env"],
+    "kernels": ["kernels/linux/targets/*.env", "kernels/lkl/pin.env", "kernels/linux/boot/qemu.env", "kernels/linux/boot/gvisor.env"],
     "unkernel": ["kernels/unkernel/sources.list"],
     "hypervisors": ["hypervisors/*/pin.env"],
     "images": ["images/pin.env", "images/systems/*/system.env", "images/systems/ubuntu/firefox.deb.lock"],
@@ -121,7 +122,7 @@ def pins(read, names, table):
 
 def identity(rows):
     """The id of a set: it changes when a file or a commit of the set changes, and only then."""
-    return hashlib.sha256("\n".join(sorted(r[1] for r in rows if r[2] != "own")).encode()).hexdigest()[:10]
+    return hashlib.sha256("\n".join(sorted(r[1] for r in rows if r[2] != "own" and r[3] != "NO-COPY")).encode()).hexdigest()[:10]
 
 
 def load():
@@ -143,16 +144,16 @@ def self_test():
             return str(e).split(":")[0]
     env = "kernels/toolchain.env"
     cases = [
-        ("a file", {env: f"A_URL=https://x/f\nA_SHA256={a}\n"}, [("kernels", "a", "file", "f", "")]),
+        ("a file", {env: f"A_URL=https://x/f\nA_SHA256={a}\n"}, [("tools", "a", "file", "f", "")]),
         ("a file for each architecture", {env: f"A_URL_amd64=https://x/f\nA_SHA256_amd64={a}\nA_URL_arm64=https://x/g\nA_SHA256_arm64={b}\n"},
-         [("kernels", "a", "file", "f", ""), ("kernels", "b", "file", "g", "")]),
-        ("a value with an earlier name", {env: f"P=https://x\nA_URL=$P/f\nA_SHA256={a}\n"}, [("kernels", "a", "file", "f", "")]),
-        ("a commit with its tag", {env: f"A_REPO=https://x/r.git\nA_TAG=v1\nA_COMMIT={c}\n"}, [("kernels", "c", "git", "r", "refs/tags/v1")]),
+         [("tools", "a", "file", "f", ""), ("tools", "b", "file", "g", "")]),
+        ("a value with an earlier name", {env: f"P=https://x\nA_URL=$P/f\nA_SHA256={a}\n"}, [("tools", "a", "file", "f", "")]),
+        ("a commit with its tag", {env: f"A_REPO=https://x/r.git\nA_TAG=v1\nA_COMMIT={c}\n"}, [("tools", "c", "git", "r", "refs/tags/v1")]),
         ("a tarball and its signature", {env: f"A_TARBALL=https://x/t\nA_TARBALL_SHA256={a}\nA_SIGNATURE=https://x/s\nA_SIGNATURE_SHA256={b}\n"},
-         [("kernels", "a", "file", "t", ""), ("kernels", "b", "file", "s", "")]),
-        ("a file of PodUtils", {env: f"A_URL=https://github.com/PodUtils/p/releases/download/t/f\nA_SHA256={a}\n"}, [("kernels", "a", "own", "f", "")]),
+         [("tools", "a", "file", "t", ""), ("tools", "b", "file", "s", "")]),
+        ("a file of PodUtils", {env: f"A_URL=https://github.com/PodUtils/p/releases/download/t/f\nA_SHA256={a}\n"}, [("tools", "a", "own", "f", "")]),
         ("a key of two sets", {env: f"A_URL=https://x/f\nA_SHA256={a}\n", "vm/image/pin.env": f"A_URL=https://x/f\nA_SHA256={a}\n"},
-         [("kernels", "a", "file", "f", "")]),
+         [("tools", "a", "file", "f", "")]),
         ("a lock file", {"images/web/system/checks/x86/packages.lock": f"{a} https://x/f\n"}, [("checks", "a", "file", "f", "")]),
         ("a URL with no checksum", {env: "A_URL=https://x/f\n"}, env),
         ("a commit that is a branch", {env: "A_REPO=https://x/r\nA_COMMIT=main\n"}, env),
@@ -170,6 +171,9 @@ def main(argv):
     if argv == ["--self-test"]:
         return self_test()
     try:
+        if argv == ["--sets"]:
+            print(*SETS)
+            return 0
         rows = load()
         if len(argv) == 2 and argv[0] == "--id" and argv[1] in SETS:
             print(identity([r for r in rows if r[0] == argv[1]]))

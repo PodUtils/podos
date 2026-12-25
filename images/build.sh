@@ -64,7 +64,7 @@ amd64) triple=x86_64-unknown-linux-gnu ;;
 arm64) triple=aarch64-unknown-linux-gnu ;;
 esac
 pkgs() { { grep -v -e '^#' -e '^$' "$here/layers/$1.list" || true; } | paste -sd, -; }
-snap="https://snapshot.debian.org/archive"
+. "$here/tools/mirror.sh"
 hook="$here/hooks/customize.sh"
 
 # mmdebstrap_root OUT LAYER...: a root tar with the packages and the hooks
@@ -72,7 +72,9 @@ hook="$here/hooks/customize.sh"
 mmdebstrap_root() {
 	local outtar="$1" inc="" parts=main l p
 	shift
-	local hooks=()
+	mirror_start
+	local snap="$PODOS_MIRROR/archive"
+	local hooks=(--customize-hook="\"$here/tools/mirror.sh\" \"\$1\"")
 	for l in "$@"; do
 		p="$(pkgs "$l")"
 		[ -z "$p" ] || inc="$inc,$p"

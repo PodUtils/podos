@@ -3,10 +3,10 @@
 # Move the pins of a system whose mirror drops old versions to the packages of
 # today: packages.lock, features.lock and system.env.
 #
-#   images/systems/relock.sh arch|alpine OUT TAG
+#   images/systems/relock.sh arch|alpine OUT
 #
 # It changes the three files in images/systems/SYSTEM, and writes OUT/SYSTEM-packages-ID.tar
-# and kept.env for the release TAG (kept.sh put). With the same packages as before it
+# and kept.env (kept.sh put). With the same packages as before it
 # changes nothing. Build and check the system before a commit. Needs curl, python3, gpg, gpgv and dpkg, and about 3 GB of disk.
 # Variables: PODOS_WORK, PODOS_DL. Exit codes: 0 done, 1 a step failed, 2 a checksum
 # is wrong, 64 usage.
@@ -14,8 +14,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-system="${1:-}" out="${2:-}" tag="${3:-}"
-case "$system:${out:+out}:${tag:+tag}" in arch:out:tag | alpine:out:tag) ;; *) echo "usage: $0 arch|alpine OUT TAG" >&2; exit 64 ;; esac
+system="${1:-}" out="${2:-}"
+case "$system:${out:+out}" in arch:out | alpine:out) ;; *) echo "usage: $0 arch|alpine OUT" >&2; exit 64 ;; esac
 work="${PODOS_WORK:-$repo/.work/images}"
 export PODOS_DL="${PODOS_DL:-$work/dl}"
 . "$repo/kernels/lib.sh"
@@ -84,5 +84,5 @@ if [ "$same" = yes ] && "$here/kept.sh" check "$system" 2>/dev/null; then
 	log "$system: the packages have not changed"
 	exit 0
 fi
-"$here/kept.sh" put "$system" "$out" "$tag"
+"$here/kept.sh" put "$system" "$out"
 log "$system: $(wc -l <"$d/packages.lock") packages, $(wc -l <"$d/features.lock") with the features"

@@ -26,7 +26,9 @@ die() { echo "chroot.sh: $1" >&2; exit "${2:-1}"; }
 command -v mmdebstrap >/dev/null || die "the tool mmdebstrap is not installed"
 work="${PODOS_WORK:-$repo/.work/incus}"
 root="$work/tools"
-snap="https://snapshot.debian.org/archive"
+. "$here/../tools/mirror.sh"
+mirror_start
+snap="$PODOS_MIRROR/archive"
 mkdir -p "$out" "$work"
 base="$(cd "$(dirname "$base")" && pwd)/$(basename "$base")"
 out="$(cd "$out" && pwd)"
@@ -77,7 +79,7 @@ cp -L /etc/resolv.conf "$root/etc/resolv.conf"
 
 # 3. closure.sh in the chroot, with its own work directory.
 rc=0
-chroot "$root" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 \
+chroot "$root" /usr/bin/env -i PODOS_MIRROR="$PODOS_MIRROR" PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 \
 	PODOS_WORK=/work ${INCUS_ROOTS:+INCUS_ROOTS="$INCUS_ROOTS"} \
 	/bin/bash /podos/images/incus/closure.sh "/base/$(basename "$base")" "$image" "$arch" /out || rc=$?
 exit "$rc"
