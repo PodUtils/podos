@@ -352,11 +352,13 @@ else
 	echo "boot check $target: diskfull, batch: skipped: no strace on the host"
 fi
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh),
-# and what host threads write for the console and hostfs (hostjob.sh, T-207).
+# what host threads write for the console and hostfs (hostjob.sh, T-207), and
+# writes on hostfs while the host changes the file (hostwrite.sh, T-270).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/grow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostjob.sh" "$target" "$image" "$dir" "$zig" ncpus=2
+"$here/hostwrite.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 # The COW file of a disk: three boots, the bitmap, e2fsck.
 "$here/cow.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 # A parent that blocks all signals, and power-offs by a host signal (T-113).

@@ -686,6 +686,11 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   4 KiB on ext4 with a quota of 1.5 CPUs (`cpu.max`): 922 without and 278 with. With as many
   busy programs on the host as it has CPUs: 312 and 55.
 
+* `0180` to `0182` (T-270, T-271, T-274, `boot/hostwrite.sh`): a file on hostfs keeps its
+  bytes when another name of it is looked up (`0180`) and when the host gives its name to
+  another file (`0182`). A host with a limit for the size of a file (`ulimit -f`) refuses a
+  write with `EFBIG`; before, its signal ended the kernel (`0181`).
+
 #### Page tables
 
 `0100` to `0103` (T-169) are for each UML target:

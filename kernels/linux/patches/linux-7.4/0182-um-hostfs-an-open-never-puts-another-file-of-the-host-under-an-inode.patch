@@ -1,0 +1,118 @@
+Subject: [PATCH] um: hostfs: an open never puts another file of the host under an inode
+
+A program of the guest has a file open to write, and the host gives its name to a new
+file, as for a log. Another program of the guest then opens the name. The guest still
+has the name in use, so hostfs_open() opened the new file and put it under the old inode
+with dup3(). From then on the first program wrote into the new file, over its bytes. The
+other way round a program that read the old file got the new one.
+
+- hostfs_open() compares the inode and the device of what it has opened with those of the
+  file that is open under its inode now. When they differ, it drops the name and returns
+  ESTALE. The VFS then looks the name up again, and the new file gets an inode of its own.
+- A file that is open to write is open to read too, on the host. Say so in hi->mode: no
+  reader needs a second open.
+
+What can go wrong: a file system of the host that gives another number for the same file.
+An overlay can do that when somebody opens a file of a lower layer to write. So the
+comparison is with the FD that is open, which changes along, and not with what was known. A
+reader and a writer of such a file saw the same bytes in a container. With no file open
+under the inode, there is no comparison: nothing can go to a wrong place then, and a file
+system with a new number at each look still works.
+
+A reader that opens the name while the old file is in use can still get the old file
+(T-273).
+
+Reproducer: kernels/linux/boot/hostwrite.sh, the boot "edges".
+---
+ fs/hostfs/hostfs.h      |  1 +
+ fs/hostfs/hostfs_kern.c | 28 +++++++++++++++++++++++++++-
+ fs/hostfs/hostfs_user.c | 10 ++++++++++
+ 3 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
+index e2f9d93..2a1f583 100644
+--- a/fs/hostfs/hostfs.h
++++ b/fs/hostfs/hostfs.h
+@@ -49,6 +49,7 @@ extern int dup_dir(int fd);
+  */
+ extern int check_dir(int root, char *path);
+ extern int stat_file(int root, char *path, struct hostfs_stat *p);
++extern int stat_fd(int fd, struct hostfs_stat *p);
+ extern int access_file(int root, char *path, int r, int w, int x);
+ extern int open_file(int root, char *path, int r, int w, int append,
+ 		     int special);
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index b6d74a7..41047c5 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -443,6 +443,20 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
+ 	return 0;
+ }
+ 
++/*
++ * Is the new FD the file that is open under this inode? The host can give the name to another file. Ask what the open one is now, and not what was known:
++ * an overlay of the host can give the same file another number once somebody has opened it to write. With none open, nothing can go to a wrong place.
++ */
++static bool hostfs_same(struct inode *inode, int fd)
++{
++	struct hostfs_stat st, old;
++	int have = HOSTFS_I(inode)->fd;
++
++	if (have == -1)
++		return true;
++	return !stat_fd(fd, &st) && !stat_fd(have, &old) && st.ino == old.ino && st.dev.maj == old.dev.maj && st.dev.min == old.dev.min;
++}
++
+ static int hostfs_open(struct inode *ino, struct file *file)
+ {
+ 	char *name;
+@@ -461,8 +475,10 @@ retry:
+ 
+ 	if (mode & FMODE_READ)
+ 		r = 1;
+-	if (mode & FMODE_WRITE)
++	if (mode & FMODE_WRITE) {
+ 		r = w = 1;
++		mode |= FMODE_READ;	/* what it is open for then: no second open for a reader */
++	}
+ 
+ 	name = dentry_name(file_dentry(file));
+ 	if (name == NULL)
+@@ -475,6 +491,16 @@ retry:
+ 		return fd;
+ 
+ 	mutex_lock(&HOSTFS_I(ino)->open_mutex);
++	/*
++	 * The host has another file under this name now, and this one is still open here. Its bytes must not go into the other file. The name is looked
++	 * up again: that gives an inode of its own.
++	 */
++	if (!hostfs_same(ino, fd)) {
++		mutex_unlock(&HOSTFS_I(ino)->open_mutex);
++		close_file(&fd);
++		d_drop(file_dentry(file));
++		return -ESTALE;
++	}
+ 	/* somebody else had handled it first? */
+ 	if ((mode & HOSTFS_I(ino)->mode) == mode) {
+ 		mutex_unlock(&HOSTFS_I(ino)->open_mutex);
+diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
+index a5dbb49..abd93ca 100644
+--- a/fs/hostfs/hostfs_user.c
++++ b/fs/hostfs/hostfs_user.c
+@@ -363,6 +363,16 @@ int stat_file(int root, char *path, struct hostfs_stat *p)
+ 	return err;
+ }
+ 
++int stat_fd(int fd, struct hostfs_stat *p)
++{
++	struct statx buf;
++
++	if (statx(fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_BTIME, &buf))
++		return -errno;
++	statx_to_hostfs(&buf, p);
++	return 0;
++}
++
+ int access_file(int root, char *path, int r, int w, int x)
+ {
+ 	int fd, err, mode = 0;
