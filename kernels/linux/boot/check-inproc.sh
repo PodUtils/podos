@@ -232,6 +232,34 @@ if [ "$rc" != 13 ] || ! grep -aq '^um:   um_stand_still+' "$log"; then
 fi
 ! pgrep -f "^$dir/linux " >/dev/null || fail "standstill: a process of the guest is left"
 echo "boot check $target: standstill: exit 13, and the kernel names the function"
+# stophandoff (T-208): the host stops the process that a guest CPU leaves, in the
+# middle of the hand-over, for 30 s. The host holds up that CPU, and not the
+# guest: it lives, although um.stuck_end is 12. Once the watcher ended it.
+printf '%s\n' "stophandoff 34" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/stophandoff.cpio.gz"
+log="$dir/stophandoff.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 120 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
+	initrd="$dir/stophandoff.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=stophandoff panic=-1 </dev/null >"$log" 2>&1 &
+k=$! stopped=""
+for _ in $(seq 300); do
+	for p in $(pgrep -f "^$dir/linux "); do
+		! sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | grep -q '^T' || stopped="$p"
+	done
+	[ -z "$stopped" ] || break
+	sleep 0.1
+done
+if [ -n "$stopped" ]; then
+	sleep 30
+	"${as[@]}" kill -CONT "$stopped" 2>/dev/null || true
+fi
+wait "$k" || rc=$?
+said="$(grep -a -m1 'podos-boot: stophandoff: ' "$log" | sed 's/.*stophandoff: //' || true)"
+if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
+	grep -a '^um:' "$log" | head -n 12 | cut -c1-200 >&2
+	fail "stophandoff: exit $rc, stopped process ${stopped:-none}: ${said:-no answer}"
+fi
+grep -aq '^um: the host holds up guest CPU 1' "$log" || fail "stophandoff: the kernel does not say that the host holds up CPU 1"
+echo "boot check $target: stophandoff: $said, and the guest lives"
 # few processes (T-099): from now on the host refuses each new process and thread. The
 # guest stands still then, with a line that says why, and ends with 15.
 if command -v prlimit >/dev/null; then

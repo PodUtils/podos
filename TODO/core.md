@@ -11136,11 +11136,15 @@ the kernel any more.
    not name the call (gVisor): only the marks of the kernel for its own futexes count.
 3. `vm/README.md`: the exit code.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
+5. The boot check `stophandoff`: the host stops the process that a guest CPU leaves, in
+   the middle of the hand-over (`um.stop_handoff`). The watcher ended a healthy guest
+   there: 3 of 3 with a script that searches this moment.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # standstill: exit 13, and the kernel names the function
+                                         # stophandoff: a CPU that the host holds up does not end the guest
 ```
 
 2026-12-24, 7.4, 4 host CPUs. The boot check passes. With `um.stuck_end=15` the exit code
