@@ -10998,17 +10998,21 @@ Reclaim leaves each page alone whose `anon_vma` is locked, so it frees nothing, 
 `try_charge_memcg()` calls the OOM killer after 16 rounds with no sleep. `khugepaged`
 has nice 19 and does not run before that when there is one CPU.
 
-`linux-7.4/0165` lets the task sleep for one tick before it tries again after a round
-that freed nothing. Measured on 2026-12-25 with `swapthp` (192 MiB of huge pages,
+`linux-7.4/0165` lets the task sleep for 10 ms before it tries again after a round
+that freed nothing, but not for a huge page: its first form did, and the first touch
+of each huge page at the limit took 0.3 s. Measured on 2026-12-25 with `swapthp` (192 MiB of huge pages,
 `memory.max` 64 MiB, `khugepaged` busy), one CPU, two kernels that differ in this patch
 only, runs that ended with an OOM kill:
 
 | Mode | Without 0165 | With 0165 |
 | --- | --- | --- |
-| ptrace | 27 of 48 | 0 of 48 |
-| seccomp | 17 of 48 | 0 of 48 |
+| ptrace | 30 of 48 | 0 of 48 |
+| seccomp | 26 of 48 | 0 of 48 |
 
 With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
+
+The cure is partial, by reading: with one CPU a busy program can keep `khugepaged`
+(nice 19) from running in the 16 waits. Not measured.
 
 ## Approach
 

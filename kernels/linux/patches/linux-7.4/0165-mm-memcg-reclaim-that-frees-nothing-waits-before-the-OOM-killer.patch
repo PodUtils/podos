@@ -25,7 +25,9 @@ This makes the kill rare, not impossible: with one CPU another busy program can 
 khugepaged from running in the 16 waits.
 
 Measured with the check swapthp (192 MiB of huge pages, memory.max 64 MiB, a swap
-disk, khugepaged busy), one CPU, UML: RESULT
+disk, khugepaged busy), one CPU, UML, runs with an OOM kill: 30 of 48 in ptrace mode
+and 26 of 48 in seccomp mode without this patch, 0 of 96 with it. The first touch of a
+huge page at a limit with no swap: 0.1 to 2.5 ms without it, 0.1 to 0.6 ms with it.
 
 Origin: podos, T-215. Linux 7.4 has this fault.
 
