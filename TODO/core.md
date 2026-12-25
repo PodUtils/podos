@@ -13232,3 +13232,69 @@ Linux splits huge pages that are mostly zero when a cgroup needs memory, but onl
 # the lines "sparse sparse 1024 64" of guard.c in a uml-smp guest: the program is not ended
 kernels/linux/boot/check-guard.sh IMAGE .work ZIG sparse   # uml-inproc
 ```
+
+# T-261: uml-inproc: who fills pipes is not found after a walk that was cut off
+
+**Source:** The reading of `inproc/0161`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The guard walks through the open files of all programs to mark what each has in pipes
+and sockets. A walk ends after 200 ms. Who was not reached has no mark, and counts for
+nothing until the next one. When the host gets short in that time, nobody is ended, and
+the host stays short until the program goes by itself. That is late, not wrong.
+
+## Premise
+
+Seen on a slow machine in 1 of 8 runs of `rreader`: the writer had 1900 MiB in pipes, and
+the host stayed at 218 of 750 MiB for 40 s. That the walk was cut off is a guess.
+
+## Approach
+
+1. A line in `/proc/inproc_memory`: the mark of the kernel memory, its growth, the sum and
+   the best of the last choice, and how far the last walk came.
+2. After a walk that did not reach all, walk again in the next round.
+
+## Prove
+
+```sh
+for i in $(seq 20); do kernels/linux/boot/check-guard.sh IMAGE .work ZIG rreader; done   # the writer is ended each time
+```
+
+# T-262: A guest that is full of pipes ends its largest programs, not the one that fills them
+
+**Source:** The reading of `inproc/0161`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program fills pipes until the guest has used its `mem=`, and the host has room. The OOM
+killer of Linux goes by the size of the programs, and a pipe is in no size. An idle program
+of 900 MiB and one of 40 MiB were ended before the one with 1500 MiB in pipes.
+
+## Premise
+
+Shown on 2026-12-25 on `uml-inproc`, before and after `inproc/0161`: the test
+`rpipesfull` with 3150 MiB free on the host. By reading, each Linux does this.
+
+## Approach
+
+1. In `uml-inproc`: when the guest is full and the kernel memory has grown by most of
+   what is new, take the choice of `um_held_pick()`.
+2. For the other kernels: look what Linux master does. A limit for each user exists
+   (`fs.pipe-user-pages-soft`), but not for root.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG rpipesfull   # with FREE 3150: only "hog" is ended
+```
