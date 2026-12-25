@@ -176,6 +176,24 @@ void small_files(const char *name, long mb, double rate)
 }
 
 // Each child makes two more and takes 1 MiB. The first one ends them all after a while: they are a group.
+void copies(long n, long mb)
+{
+	char *p = some(mb);
+
+	touch(p, mb, 0, 1);
+	nap(3);
+	for (long i = 0; i < n; i++) {
+		if (!fork()) {
+			touch(p, mb, 0, 2);
+			for (;;)
+				pause();
+		}
+		nap(0.05);
+	}
+	for (;;)
+		pause();
+}
+
 void bomb(double secs)
 {
 	pid_t first;

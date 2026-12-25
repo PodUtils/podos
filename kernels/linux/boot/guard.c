@@ -22,6 +22,7 @@
 //   remove                  the file of "shm" is removed
 //   small NAME MB RATE      the same in files of 256 KiB
 //   buffers NAME RATE       a database: 100 MiB of shared memory, then RATE MiB more in a second, until it has 512
+//   copies NAME N MB        MB of memory, then N children that write to all of it, 20 in a second
 //   bomb S                  a fork bomb for S seconds: each child makes two more and takes 1 MiB
 //   low MB                  um.host_low from now on
 //   host WORDS              for guard-host.py, which acts on it
@@ -412,6 +413,9 @@ static void run(char *line)
 			for (;;)
 				pause();
 		}
+	} else if (!strcmp(w, "copies") && sscanf(line, "%*s %15s %ld %lf", a, &x, &y) == 3) {
+		if (start(a))
+			copies(x, y);
 	} else if (!strcmp(w, "bomb") && sscanf(line, "%*s %lf", &y) == 1) {
 		if (start("bomb"))
 			bomb(y);

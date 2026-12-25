@@ -23,13 +23,13 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile  |    3 ++-
  arch/um/inproc/eyes.c    |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h    |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c  | 2430 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c  | 2441 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c    |   19 +++++++++++++++++++
  arch/um/inproc/user.h    |    2 ++
  include/linux/shmem_fs.h |    4 ++++
  mm/page_reporting.c      |   22 ++++++++++++++++++++++
  mm/shmem.c               |    8 ++++++++
- 9 files changed, 2970 insertions(+), 1 deletions(-)
+ 9 files changed, 2981 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -544,10 +544,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b1bb42c57c344ce3485755d3ced9f723a616f7e
+index 0000000000000000000000000000000000000000..bc221cb5254ed5535daca1b626e7c904ca93997f
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2430 @@
+@@ -0,0 +1,2441 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1847,6 +1847,17 @@ index 0000000000000000000000000000000000000000..6b1bb42c57c344ce3485755d3ced9f72
 +	return &um_sessions[k];
 +}
 +
++/*
++ * What comes back when a program ends that shares memory with others and shows no growth: by the part that all programs have for themselves
++ * at the last exact look. With 1 MiB for each, 111 children of 12 MiB were ended where 20 were enough.
++ */
++static long um_forked_frees(long size)
++{
++	unsigned long own = um_programs(), all = max(um_quick_sum, 1UL);
++
++	return max_t(long, mult_frac((unsigned long)size, min(own, all), all), SZ_1M >> PAGE_SHIFT);
++}
++
 +/* The one to end, with a hold on it, and what it has in um_oom_amount; or NULL */
 +static struct task_struct *um_pick(long growth, long lack)
 +{
@@ -1894,7 +1905,7 @@ index 0000000000000000000000000000000000000000..6b1bb42c57c344ce3485755d3ced9f72
 +			if (weight >= best) {		/* of two that share, the child: it comes later */
 +				best = weight;
 +				um_oom_amount = has[how];
-+				um_oom_frees = has[SHARED] ? max(has[CROWD], how == FORKED ? SZ_1M >> PAGE_SHIFT : 0L) : has[SIZE];
++				um_oom_frees = !has[SHARED] ? has[SIZE] : has[CROWD] > 0 ? has[CROWD] : how == FORKED ? um_forked_frees(has[SIZE]) : 0;
 +				if (pick)
 +					put_task_struct(pick);
 +				pick = get_task_struct(p);
@@ -2071,7 +2082,7 @@ index 0000000000000000000000000000000000000000..6b1bb42c57c344ce3485755d3ced9f72
 +		task_unlock(p);
 +		if (!go)
 +			continue;
-+		*freed += forked ? max(has, SZ_1M >> PAGE_SHIFT) : size;
++		*freed += !forked ? size : has > 0 ? has : um_forked_frees(size);
 +		do_send_sig_info(SIGKILL, SEND_SIG_PRIV, t, PIDTYPE_TGID);
 +		n++;
 +	}
