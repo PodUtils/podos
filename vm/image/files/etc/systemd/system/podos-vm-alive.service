@@ -1,11 +1,12 @@
 [Unit]
-Description=Tell the host that this machine runs (it can restart one that hangs)
+Description=Tell the host the state of this machine (rw/state of the seed)
 After=podos-vm-seed.service
-ConditionKernelCommandLine=podos.hostseed
+ConditionPathExists=/run/podos-vm/seeded
 
 [Service]
 ExecStart=/usr/lib/podos/vm-seed alive
-Restart=always
+Restart=on-failure
+Slice=login.slice
 OOMScoreAdjust=-900
 
 [Install]

@@ -1,0 +1,27 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp mode ends a stub with no ptrace()
+
+os_kill_ptraced_process() sends SIGKILL, and then PTRACE_KILL and PTRACE_CONT for a
+process that is traced and stopped. In seccomp mode no stub is traced, and both
+calls gave ESRCH. A host whose seccomp profile ends a program for ptrace() ended the
+guest there with SIGSYS, at the end of its first program.
+
+Reproducer: kernels/linux/boot/hostrows.sh uml-smp IMAGE WORKDIR ZIG kill-ptrace
+---
+
+diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
+--- a/arch/um/os-Linux/process.c
++++ b/arch/um/os-Linux/process.c
+@@ -104,8 +104,10 @@
+ 	enabled = um_set_signals(0);
+ 
+ 	kill(pid, SIGKILL);
+-	ptrace(PTRACE_KILL, pid);
+-	ptrace(PTRACE_CONT, pid);
++	if (!using_seccomp) {
++		ptrace(PTRACE_KILL, pid);
++		ptrace(PTRACE_CONT, pid);
++	}
+ 	if (reap_child)
+ 		CATCH_EINTR(waitpid(pid, NULL, __WALL));
+ 

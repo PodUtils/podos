@@ -265,11 +265,12 @@ mode_checks() {
 		echo "boot check $target: memfd: skipped: no user namespace that can mount"
 	fi
 	# A fork that the host refuses (T-150): the limit counts the tasks of the
-	# user, and root has none.
+	# user, and root has none. The guest must not know the limit here: else its own
+	# kernel refuses first (patch 0131).
 	if [ "$(id -u)" = 0 ]; then
 		echo "boot check $target: few-tasks: skipped: root has no limit of tasks"
 	else
-		mode_boot few-tasks 120 "prlimit --nproc=$(($(ps -L --no-headers -u "$(id -u)" | wc -l) + 60))" "$on" "forklimit 5" "threads 3 4"
+		mode_boot few-tasks 120 "prlimit --nproc=$(($(ps -L --no-headers -u "$(id -u)" | wc -l) + 60))" "$on sysctl.kernel.threads-max=5000" "forklimit 5" "threads 3 4"
 	fi
 	[ "$target" != uml ] || return 0
 	# Swap and huge pages under a limit with one CPU (T-215, patch 0165).

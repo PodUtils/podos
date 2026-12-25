@@ -6,7 +6,8 @@ A disk of 96 MiB changes at random between saves: writes, zeros, parts that
 go back to the image, a larger disk. Each state must restore to the same
 bytes. A save that is killed at a random moment must leave the state before
 it or the new one, and so must one on a full disk. A damaged state, another image and a second program at
-the same time must be refused. Exit codes: 0 pass, 1 fail, 64 usage.
+the same time must be refused. VM_KEEP=1 keeps the work directory.
+Exit codes: 0 pass, 1 fail, 64 usage.
 """
 import fcntl
 import hashlib
@@ -18,8 +19,10 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from workdir import workdir  # noqa: E402
 
 MIB = 1 << 20
 
@@ -169,7 +172,13 @@ def main():
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 64
     tool = os.path.abspath(sys.argv[1])
-    d = tempfile.mkdtemp(prefix="vm-state-")
+    with workdir("vm-state-check-") as d:
+        check(tool, d)
+    print("vm-state check: pass")
+    return 0
+
+
+def check(tool, d):
     rnd = random.Random(46)
     image, disk, st, out = (f"{d}/{n}" for n in ("image", "disk", "state", "out"))
 
@@ -204,110 +213,105 @@ def main():
         run("restore", st, out)
         return digest(out)
 
-    try:
-        with open(image, "wb") as f:
-            f.truncate(96 * MIB)
-            for p in rnd.sample(range(96), 40):
-                f.seek(p * MIB + rnd.randrange(MIB // 2))
-                f.write(rnd.randbytes(100000))
-        shutil.copyfile(image, disk)
-        run("save", disk, st, want=1)
-        run("init", image, st, "test-image")
-        run("init", image, st, "test-image", want=1)
-        run("restore", st, disk, want=1)
+    with open(image, "wb") as f:
+        f.truncate(96 * MIB)
+        for p in rnd.sample(range(96), 40):
+            f.seek(p * MIB + rnd.randrange(MIB // 2))
+            f.write(rnd.randbytes(100000))
+    shutil.copyfile(image, disk)
+    run("save", disk, st, want=1)
+    run("init", image, st, "test-image")
+    run("init", image, st, "test-image", want=1)
+    run("restore", st, disk, want=1)
 
-        for k in range(30):
-            change(rnd.randrange(12))
-            if k == 15:
-                os.truncate(disk, 130 * MIB + 4096)
-            run("save", disk, st)
-            assert restored() == digest(disk), f"round {k}: the restored disk differs"
-            run("verify", st)
-        assert "0 MiB changed" in run("save", disk, st)
-        names = subprocess.run(["find", st, "-type", "f"], capture_output=True, text=True).stdout.split()
-        held = int(re.search(r"\((\d+) with data", run("show", st))[1])
-        assert len(names) == held + 3, f"{len(names)} files for {held} parts"
-        print(f"vm-state check: 30 changes: each state restores the same bytes ({held} parts held)")
-
-        change(20)
-        t = time.monotonic()
+    for k in range(30):
+        change(rnd.randrange(12))
+        if k == 15:
+            os.truncate(disk, 130 * MIB + 4096)
         run("save", disk, st)
-        t = time.monotonic() - t
-        both = [0, 0]
-        for k in range(80):
-            old = digest(disk)
-            change(20)
-            new = digest(disk)
-            p = subprocess.Popen([tool, "save", disk, st], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(t * (0.2 + 1.1 * rnd.random()))
-            p.kill()
-            p.wait()
-            run("verify", st)
-            r = restored()
-            assert r in (old, new), f"kill {k}: the state is neither the old nor the new one"
-            both[r == new] += 1
-            t *= 0.9 if r == new else 1.1  # half of the kills early, also on a busy host
-            run("save", disk, st)
-            assert restored() == new, f"kill {k}: the next save is wrong"
-        assert min(both) > 5, f"the kills came too early or too late: {both}"
-        print(f"vm-state check: 80 kills: {both[0]} left the old state, {both[1]} the new one, the next save is right")
-
-        part = next(n for n in names if "/parts/" in n and os.path.exists(n))
-        keep = open(part, "rb").read()
-        for what, b in (("changed", bytes([keep[0] ^ 1]) + keep[1:]), ("short", keep[:-1]), ("missing", None)):
-            os.unlink(part) if b is None else open(part, "wb").write(b)
-            run("verify", st, want=2)
-            shutil.copyfile(image, out)
-            run("restore", st, out, want=2)
-            assert os.path.getsize(out) == 0, f"a disk from a {what} part can start"
-            open(part, "wb").write(keep)
-        m = f"{st}/manifest"
-        keep = open(m).read()
-        open(m, "w").write(keep.replace("generation ", "generation 1", 1))
-        run("show", st, want=2)
-        open(m, "w").write(keep)
-        shutil.copyfile(disk, out)
-        assert "not the unmodified image test-image" in run("restore", st, out, want=2)
-        assert digest(out) == digest(disk), "a refused disk changed"
-        with open(f"{st}/lock") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            assert "another vm-state" in run("verify", st, want=1)
+        assert restored() == digest(disk), f"round {k}: the restored disk differs"
         run("verify", st)
-        print("vm-state check: damage, another image and a second program are refused")
+    assert "0 MiB changed" in run("save", disk, st)
+    names = subprocess.run(["find", st, "-type", "f"], capture_output=True, text=True).stdout.split()
+    held = int(re.search(r"\((\d+) with data", run("show", st))[1])
+    assert len(names) == held + 3, f"{len(names)} files for {held} parts"
+    print(f"vm-state check: 30 changes: each state restores the same bytes ({held} parts held)")
 
-        live(d, tool, image, run, digest)
+    change(20)
+    t = time.monotonic()
+    run("save", disk, st)
+    t = time.monotonic() - t
+    both = [0, 0]
+    for k in range(80):
+        old = digest(disk)
+        change(20)
+        new = digest(disk)
+        p = subprocess.Popen([tool, "save", disk, st], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(t * (0.2 + 1.1 * rnd.random()))
+        p.kill()
+        p.wait()
+        run("verify", st)
+        r = restored()
+        assert r in (old, new), f"kill {k}: the state is neither the old nor the new one"
+        both[r == new] += 1
+        t *= 0.9 if r == new else 1.1  # half of the kills early, also on a busy host
+        run("save", disk, st)
+        assert restored() == new, f"kill {k}: the next save is wrong"
+    assert min(both) > 5, f"the kills came too early or too late: {both}"
+    print(f"vm-state check: 80 kills: {both[0]} left the old state, {both[1]} the new one, the next save is right")
 
-        # A full disk of the host: the save fails, the old state holds.
-        small = f"{d}/small"
-        os.mkdir(small)
-        if subprocess.run(["mount", "-t", "tmpfs", "-o", "size=60m", "small", small], capture_output=True).returncode:
-            print("vm-state check: a full disk of the host: skipped (no right to mount)")
-        else:
-            try:
-                st = f"{small}/state"
-                shutil.copyfile(image, disk)
-                run("init", image, st, "test-image")
-                change(8)
-                run("save", disk, st)
-                old = digest(disk)
-                with open(disk, "r+b") as f:
-                    for p in range(90):
-                        f.seek(p * MIB)
-                        f.write(rnd.randbytes(MIB))
-                assert "space" in run("save", disk, st, want=1)
-                run("verify", st)
-                assert restored() == old, "a save on a full disk changed the state"
-                shutil.copyfile(image, disk)
-                change(3)
-                run("save", disk, st)
-                assert restored() == digest(disk), "the save after a full disk is wrong"
-            finally:
-                subprocess.run(["umount", small], check=True)
-            print("vm-state check: a full disk of the host: the save fails, the old state holds, the next save is right")
-    finally:
-        shutil.rmtree(d)
-    print("vm-state check: pass")
-    return 0
+    part = next(n for n in names if "/parts/" in n and os.path.exists(n))
+    keep = open(part, "rb").read()
+    for what, b in (("changed", bytes([keep[0] ^ 1]) + keep[1:]), ("short", keep[:-1]), ("missing", None)):
+        os.unlink(part) if b is None else open(part, "wb").write(b)
+        run("verify", st, want=2)
+        shutil.copyfile(image, out)
+        run("restore", st, out, want=2)
+        assert os.path.getsize(out) == 0, f"a disk from a {what} part can start"
+        open(part, "wb").write(keep)
+    m = f"{st}/manifest"
+    keep = open(m).read()
+    open(m, "w").write(keep.replace("generation ", "generation 1", 1))
+    run("show", st, want=2)
+    open(m, "w").write(keep)
+    shutil.copyfile(disk, out)
+    assert "not the unmodified image test-image" in run("restore", st, out, want=2)
+    assert digest(out) == digest(disk), "a refused disk changed"
+    with open(f"{st}/lock") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert "another vm-state" in run("verify", st, want=1)
+    run("verify", st)
+    print("vm-state check: damage, another image and a second program are refused")
+
+    live(d, tool, image, run, digest)
+
+    # A full disk of the host: the save fails, the old state holds.
+    small = f"{d}/small"
+    os.mkdir(small)
+    if subprocess.run(["mount", "-t", "tmpfs", "-o", "size=60m", "small", small], capture_output=True).returncode:
+        print("vm-state check: a full disk of the host: skipped (no right to mount)")
+    else:
+        try:
+            st = f"{small}/state"
+            shutil.copyfile(image, disk)
+            run("init", image, st, "test-image")
+            change(8)
+            run("save", disk, st)
+            old = digest(disk)
+            with open(disk, "r+b") as f:
+                for p in range(90):
+                    f.seek(p * MIB)
+                    f.write(rnd.randbytes(MIB))
+            assert "space" in run("save", disk, st, want=1)
+            run("verify", st)
+            assert restored() == old, "a save on a full disk changed the state"
+            shutil.copyfile(image, disk)
+            change(3)
+            run("save", disk, st)
+            assert restored() == digest(disk), "the save after a full disk is wrong"
+        finally:
+            subprocess.run(["umount", small], check=True)
+        print("vm-state check: a full disk of the host: the save fails, the old state holds, the next save is right")
 
 
 if __name__ == "__main__":

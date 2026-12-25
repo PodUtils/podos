@@ -111,7 +111,8 @@ add_modules() {
 
 # tmpdir_expect: the kernel-log line of patch 0034 for TMPDIR=$dir/tmp,
 # or nothing when $dir/tmp is a tmpfs. The kernel takes the first of
-# /dev/shm and /tmp that is a tmpfs without noexec with space for mem=.
+# /dev/shm and /tmp that is a tmpfs without noexec with space for mem=,
+# else a memfd (patch 0065).
 tmpdir_expect() {
 	local d
 	[ "$(stat -f -c %T "$dir/tmp")" != tmpfs ] || return 0
@@ -122,7 +123,7 @@ tmpdir_expect() {
 		echo "the memory file goes to $d (tmpfs)"
 		return 0
 	done
-	echo "Warning: tempdir $dir/tmp is not on tmpfs"
+	echo "The memory file is a memfd"
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"

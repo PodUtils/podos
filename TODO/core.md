@@ -6931,8 +6931,8 @@ refuses a field that it does not know. The release
 3. `kernels/checkpoint/capture.py` copies a live COW by reflink, and
    `kernels/checkpoint/README.md` gives the steps (#61). Done.
 4. Put the mtime and the SHA-256 of the decompressed ext4 in
-   `IMAGE-ARCH-artifact.json` when the reader of podcrates accepts them
-   (with the fields of T-085).
+   `IMAGE-ARCH-artifact.json`: the field `ext4`, also with the size. Done:
+   `images/artifact.py`, and `images/uml-base.py` reads it there.
 5. Boot one COW on two hosts, each with its own prepared base.
 6. For the machine of `vm/`, a state with no COW file (`vm/STATE.md`): the map
    `ubd.dirty=` (patch 0049), the program `vm-state`, and the test with two
@@ -6949,8 +6949,7 @@ GitHub #64 is done: `save --still MS` limits the time that the machine stands
 still. `vm/state/check.sh` passes with `uml-smp` and `uml` (ptrace mode) of
 Linux 7.4 and with `uml-inproc` of `vm-20261218-b1258e1` (2026-12-24).
 
-Left: step 4 (with the fields of T-085), step 5, step 7 on two runtimes of
-Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
+Left: step 5, step 7 on two runtimes of Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
 `uml` with the map.
 
 ## Prove
@@ -7247,7 +7246,14 @@ On `main`, for the next release (GitHub #76):
 * The seed has version 2 (`vm/SEED.md`): the public host keys, a CA, a proxy,
   IPv6, names and keys that count one time, and `rw/problems`.
 * passt patch `0008`: a UML kernel that restarts in place keeps its network.
-* `vm/README.md`, "What a launcher must do".
+* `vm/README.md`, "What a launcher does": one table of the words, one formula for
+  `mem=`, the exit codes of each kernel.
+* The share `hostfs.seed=` is the seed. No other word names it, and `root=`,
+  `rootflags=noinit_itable`, `noreboot` and `GLIBC_TUNABLES` are not needed.
+* `rw/state`: ready, the units that failed, a sign of life, the end of the life
+  before, a host that is short of memory.
+* The way into the machine has 10 times the share of a busy service, and
+  `vm/boot/latency.sh` measures logins and `sync` under load.
 
 The released disk fails the new checks: the score is -500, the policy of
 `FORWARD` is `DROP`, and Docker stays down after three kills. Left: a release.
@@ -7821,6 +7827,9 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
    name the run that the image comes from. `HOLD` and the boot job stay as
    now.
    Done: `vm/earlier-image.sh`. On `main` it takes only a run of `main`.
+   Shown by run 51644729360 with the image of run 51639500548 (2026-12-24): the job
+   `image` takes it in 14 s, and it boots with `uml-smp`. Not shown: the line in the
+   release notes, because the job `assets` waits for `uml-inproc` on 7.4.
 4. Later, for image builds outside `vm.yml` too: a mirror of the packages of
    the snapshot that podos keeps.
 
@@ -8584,7 +8593,7 @@ Open: hours of load on a real machine.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8607,6 +8616,11 @@ that do not nest (`um_topology_init()`).
 ```sh
 taskset -c 0,1 ./linux mem=1G ncpus=5 ... | grep -c build_sched_domains   # 0
 ```
+
+## Done
+
+2026-12-24. The warning meant more: all programs ran on CPU 0 (T-213, patch
+`linux-7.4/inproc/0136`). Guest CPUs on one host CPU are threads of one core now.
 
 # T-122: uml-inproc: the host ends a process of the guest with SIGSEGV
 
@@ -9147,6 +9161,7 @@ them, because there these drivers are modules.
 
 ## Premise
 
+`uml` and `uml-smp` have only `dummy0` and `sit0` (measured 2026-12-24).
 Measured with `uml-inproc-linux` of `vm-20261218-b1258e1`: with the words
 `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0`, only `lo`,
 `eth0` and `tailscale0` are there, a new namespace has only `lo`, and
@@ -9154,9 +9169,8 @@ Measured with `uml-inproc-linux` of `vm-20261218-b1258e1`: with the words
 
 ## Approach
 
-1. Make these values the defaults of the UML targets that build the drivers in
-   (`CONFIG_*` has no option for them: a small patch, or the command line that
-   UML adds to that of the user).
+1. Make these values the defaults of `uml-inproc`: an embedded bootconfig, with no
+   patch (T-201).
 2. Take the row out of `vm/README.md`.
 
 ## Prove
@@ -9173,7 +9187,7 @@ ip -br link | wc -l     # 3 or less, with no Docker
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -9188,16 +9202,17 @@ write to `rw/` of the seed (`vm/SEED.md`).
 
 ## Approach
 
-1. A line in `/proc/inproc_memory` with the state now: `short` or not, and the
-   number of times.
-2. `vm-seed alive` writes it to `rw/memory` when it changes. The seed gets a new
-   version.
+1. `vm-seed alive` reads from `/proc/inproc_memory` what the host has and below
+   which size it is short, and writes `host_free_mb=` and `host_short=` to `rw/state`.
+   Done. `vm/boot/check.sh` fails when the text of the kernel changes.
+2. The kernel says it in lines `NAME VALUE`, not in a text for people. Then the
+   image reads those.
 3. The text on the console stays as it is.
 
 ## Prove
 
 ```sh
-vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/memory says short, then not
+vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/state says host_short=1, then 0
 ```
 
 # T-150: A fork that the host refuses leaves a freed MM in the list of the UML kernel
@@ -10517,4 +10532,447 @@ is in kwinput, in the X server or in GTK is not known. Not run by podos.
 
 ```sh
 # 1000 pairs of a click and a key: xinput test-xi2 prints each click first.
+```
+
+# T-200: No UML kernel starts in a machine of uml-inproc
+
+**Source:** The boot test of `vm/` on a test machine with `uml-inproc`, 2026-12-24
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+In a machine of `uml-inproc`, each static program with a fixed address near
+`0x60000000` ends at its start: `execve()` gives `ENOMEM`, and the program gets a
+SIGSEGV. The UML kernels `uml`, `uml-smp` and `uml-inproc` are such programs. So
+there is no UML in UML, and the user gets no reason.
+
+## Premise
+
+Measured on 2026-12-24 in a guest of `uml-inproc` 7.3.7 (commit `e426d0d6`), with
+one static program of 1 KB, linked at different addresses (`-Ttext-segment=`):
+
+| Address | Result |
+| --- | --- |
+| `0x400000`, `0x10000000`, `0x50000000`, `0x5f000000` | it runs, exit 0 |
+| `0x60000000`, `0x61000000` | `execve(...) = -1 ENOMEM`, exit 139 |
+| `0x64000000`, `0x70000000`, `0x100000000` | it runs, exit 0 |
+
+`uml-inproc-linux` is linked at `0x60000000` and has 47 MB, and it shares the address
+space with the programs of the guest. The range that is not free is that of the
+guest kernel. A program that the linker can move (PIE) does not have the fault.
+
+## Approach
+
+1. Link the guest kernel of `uml-inproc` where no usual program is, for example
+   above the user addresses of the guest or at an address that only this kernel
+   takes. The small code model (patch 0031) needs it below 2 GB: then take a
+   range that the other UML kernels do not have.
+2. Until then `execve()` prints one line to the kernel log: the address, and that
+   the kernel of the machine is there.
+3. A row in `kernels/README.md` for `uml-inproc`.
+
+## Prove
+
+```sh
+# in a guest of uml-inproc
+gcc -static -nostdlib -fno-pie -no-pie -Wl,-Ttext-segment=0x60000000 -o p a.c && ./p; echo $?   # 0
+uml-smp-linux --version; echo $?                                                                # 0
+```
+
+# T-201: Words that each launcher gives and that the UML kernels can know
+
+**Source:** The command lines of the launchers (GitHub #76), 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+`vm/README.md`, "The words of the command line", has words with one right value
+for a kernel. A launcher that does not know them gets a slower machine or none.
+
+## Premise
+
+Measured on 2026-12-24 with `uml` and `uml-smp` of run 51596361011 and with
+`uml-inproc` of run 51521705248, each with a static `/init` that prints what it sees:
+
+* `uml-smp ncpus=2` with no `seccomp=on` ends with the code 1: `SMP is not
+  supported with PTRACE userspace`. `uml` takes `seccomp=on` and must not (T-160).
+* Without `mem=` a machine has 64 MB. `uml-inproc` then panics at once.
+* `page_reporting_order` is 9 (2 MiB) in each kernel. The launchers give 4.
+* `uml-inproc` makes 13 unused interfaces (T-146).
+* `kernel.threads-max` comes from `mem=` only, not from the limits of the host
+  (T-099).
+
+## Approach
+
+1. The mode comes from the target: `uml-smp` starts as with `seccomp=on`, and
+   `uml` refuses the word (with T-160).
+2. `CONFIG_BOOT_CONFIG`, `CONFIG_BOOT_CONFIG_FORCE` and `CONFIG_BOOT_CONFIG_EMBED`
+   with one file for each target: `kernel.page_reporting.page_reporting_order = 4`
+   and the four words of T-146. Read in the source, not
+   run: no patch is needed, and a word of the user wins, because it comes later.
+3. `mem=auto`: the formula of `vm/README.md`, from `MemAvailable` and the limit of the
+   cgroup.
+4. At boot, `threads-max` gets at most 4/5 of the smaller one of `RLIMIT_NPROC` and
+   `pids.max`, divided by `ncpus`.
+5. Take each word that is a default out of `vm/README.md`.
+
+## Prove
+
+```sh
+uml-smp-linux ncpus=2 ubd0=disk rw ...   # it boots in seccomp mode
+# in the guest: cat /sys/module/page_reporting/parameters/page_reporting_order   # 4
+```
+
+# T-202: A sync in a UML guest waits for the page cache of the host, up to a minute
+
+**Source:** `vm/boot/latency.sh`, 2026-12-24 (GitHub #76; launchers see logins that take 10 to 60 s)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P1
+**Effort:** M
+**Status:** open
+
+## Problem
+
+While a program in the machine writes 4 GB to a slow disk of the host, a `sync`
+in the machine takes up to 57 s, and one login of some hundred takes 10 s.
+`vm.dirty_bytes` of the guest is 200 MB, which is 5 s of that disk.
+
+## Premise
+
+Measured on 2026-12-24, run 51630254153, `uml-smp` on GitHub runners. "40 MB/s":
+the host limits the disk by `io.max`, 3 rounds in alternation on each of 2
+runners. "No limit": 5 rounds on a third runner.
+
+| | `ubd0=` | `ubd0s=` (`O_SYNC`) |
+| --- | --- | --- |
+| longest `sync` of each round, 40 MB/s | 30 to 57 s | 11 to 40 s |
+| longest `sync` of each round, no limit | 5 to 10 s | 16 to 30 s |
+| longest login while 4 GB are written, 40 MB/s | 2.4 to 10.5 s | 0.3 to 0.6 s |
+| 4 GB and a `sync`, 40 MB/s | 110 to 115 s | 134 to 329 s |
+| 4 GB and a `sync`, no limit | 19 to 23 s | 230 to 241 s |
+
+`O_SYNC` shows the cause and is no cure: it takes ten times as long on a fast disk.
+
+In run 51653445326 one login took 55 s: the machine had no answer for it until a
+`sync` of 57 s was over (`/proc/pressure/io`: `full avg10=96.52`).
+
+A write of `ubd` is done when it is in the page cache of the host. So the guest
+sees a fast disk, and its limit of dirty pages holds nothing back. The host
+collects up to its own limit, some GB. A flush of the guest is an `fdatasync()`
+of the disk file (patch 0050): it waits for all of that, and the one I/O thread
+of the disk does nothing else in that time.
+
+## Approach
+
+1. In the I/O thread of `ubd`, for a disk that is not `s`: after each 16 MB of
+   writes, `sync_file_range(SYNC_FILE_RANGE_WRITE)` for these, and
+   `SYNC_FILE_RANGE_WAIT_BEFORE` for the 16 MB before. The host then holds at most
+   some 32 MB that are not on the disk, and the writes are still large.
+2. Compare it with both columns above, and on a fast disk with no limit.
+3. Take the larger limits out of `vm.yml`.
+
+## Prove
+
+```sh
+VM_DISK_MBS=40 vm/boot/latency.sh KERNEL PASST IMAGE.ext4.zst WORKDIR   # passes with the limits of the script itself
+```
+
+# T-203: A UML kernel does not tell its guest what is built into it
+
+**Source:** The first machine that got `uml-inproc` 7.4 in place of 7.3.7, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`modprobe NAME` succeeds for a built-in driver only when
+`/lib/modules/RELEASE/modules.builtin` has its name. The host gives this file by the
+seed (`modules/`), and it belongs to one kernel file. An operator who changed the
+kernel only had to copy the files by hand. The machine cannot see that a list is of
+another kernel.
+
+## Premise
+
+Each UML target releases `TARGET-modules.builtin` and
+`TARGET-modules.builtin.modinfo` (`EXTRA_DIST`; before 2026-12-25 only
+`uml-inproc`), so a launcher can renew them with the kernel file. This is for the
+time until the guest needs no file from outside.
+
+Read and measured on 2026-12-24: `modules.builtin.modinfo` of `uml-inproc` has the
+section `.modinfo` of the kernel, and 739 of its entries are `NAME.file=PATH`, from
+which Kbuild makes `modules.builtin` (733 lines) too. So one block of data in the
+kernel is enough for both files. Today the link leaves this section out of the
+program.
+
+Read in Linux 7.4: the linker script gives `.modinfo` the type `INFO`
+(`MODINFO` in `vmlinux.lds.h`), so it is in the file `vmlinux.unstripped` and not in
+the memory of the kernel. `Makefile.vmlinux` of the kernel tree makes `modules.builtin.modinfo`
+from that section, makes `modules.builtin` from this file with `tr` and `sed`, and
+then takes the section out of `vmlinux` (`remove-section-y := .modinfo`). A UML
+kernel can read its own program at each time: `/proc/self/exe` of the host.
+
+## Approach
+
+The owner of the UML patches takes steps 1 to 3, in this order. Nothing in `vm/`
+must change before step 4.
+
+1. `Makefile.vmlinux`: for `ARCH=um`, `remove-section-y` keeps `.modinfo`. The
+   program gets 175 kB longer, and the kernel takes no more memory. Look that no
+   later step of `kernels/linux/build.sh` strips it, and that two builds still give
+   the same bytes.
+2. A small driver in `arch/um/`: at the start it opens `/proc/self/exe` with
+   `os_open_file()`, finds the section by the ELF section headers, and keeps the
+   descriptor, the offset and the size. A program with no such section gives one
+   line in the kernel log, and no file.
+3. The driver shows the section as `/sys/kernel/modules.builtin.modinfo` (mode 0444, a
+   binary attribute with its size, `os_pread_file()` for each read). `uml-inproc`
+   closes descriptors that it does not know in its host processes: read it in the
+   first process only, or copy it to `vmalloc()` memory at the first open.
+4. `vm-seed boot`: when that file is there, write it to
+   `/lib/modules/RELEASE/modules.builtin.modinfo`, make `modules.builtin` with the `tr` and
+   `sed` of the Makefile, and call `depmod`, only when they differ. The seed is then
+   not asked.
+5. `modules/` goes out of the seed and of `machine.sh`, `EXTRA_DIST` out of the UML
+   targets, and the line on `modules/` out of `vm/README.md`.
+
+If step 2 is refused on a host with no `/proc`, the second way is a loaded section:
+`.modinfo` in `RO_DATA` between two symbols. It costs 175 kB of memory, and
+`remove-section-y` must then not touch it.
+
+## Prove
+
+```sh
+# in a machine with no modules/ in its seed, with each of the three kernels
+modprobe overlay && modprobe br_netfilter; echo $?   # 0
+cmp /sys/kernel/modules.builtin.modinfo TARGET-modules.builtin.modinfo   # the same as in the release
+modinfo -k "$(uname -r)" overlay                     # name, file, licence
+```
+
+# T-210: No check of podos runs a UML kernel on a host that refuses things
+
+**Source:** GitHub `PodUtils/podvm#801`, and the tests that two launchers make before each start, 2026-12-24
+**Category:** defect
+**Milestone:** M3
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+The boot checks run on hosts that allow everything. The users run the UML kernels
+in notebooks, containers with no root and sandboxes, and find the faults first.
+A kernel that cannot run there ended in another way each time, so each launcher
+has tests of its own.
+
+## Premise
+
+`kernels/linux/boot/hostrows.sh` on the kernels of runs 51640988184 and
+51637018433 (one host with a rootless Docker, no cgroups):
+
+| Host | What the kernels did |
+| --- | --- |
+| root read-only, or no `/dev/shm` | exit code 1 and no line |
+| each tmpfs with `noexec` | exit code 1, `Operation not permitted` |
+| no memory that is writable and executable (`PR_SET_MDWE`) | SIGSEGV and no line |
+| no `seccomp()`, `close_range()` (`uml`), `execveat()` | a panic of init, and a process that did not end in 60 s |
+| 20 processes | `uml-smp`, `uml-inproc`: no end in 60 s |
+
+A Docker with its defaults, the refusals of a Colab runtime, a first process that
+collects nothing, and refused `memfd_create()`, `sched_setaffinity()` or
+`personality()` were no fault.
+
+## Approach
+
+1. `boot/hostrows.txt`: one line for each host, with what must come out. The guest
+   works, or the kernel ends with one line and a fixed exit code.
+2. The job `hosts` of `kernels.yml`.
+3. The fixes: T-211, T-212, T-213.
+4. `kernels/HOSTS.md`: the limits with their sources.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-smp .work/linux/out/uml-smp/linux .work/hosts ZIG
+```
+
+## Done
+
+2026-12-24. The table has 31 lines. Before (run 51656366170, kernels of runs
+51640988184 and 51637018433) 16 lines of 28 were red with `uml`, 29 of 58 with
+`uml-smp`, 14 of 30 with `uml-inproc`. After: `uml` 28 of 28 and `uml-smp` 58 of 58
+(run 51666003622), `uml-inproc` 30 of 30 (run 51667675836). The job takes 2 to 4
+minutes for each target.
+
+The table then found one more fault: a stub that the host refuses left its MM on
+`mm_list` (Linux 7.4 has the fault, T-150). A guest at a limit of processes that the kernel
+does not know stood still (`seccomp=on`) or ended with 11 after its power-off
+(`seccomp=off`): the line `hidden-limit`, run 51674042776. With the fix (patch `0060`)
+`uml` passes 29 of 29 and `uml-smp` 60 of 60 (run 51674053522); `uml-inproc` passes the
+line without it.
+
+# T-211: A UML kernel does not say what the host refuses
+
+**Source:** T-210, T-158 and the launchers of GitHub #76, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** done
+
+## Problem
+
+There was no list of exit codes for all UML kernels: a panic gave 134 with `uml`
+and `uml-smp` and 11 with `uml-inproc`, and `noreboot` gave 0 for a reboot. A
+refusal of the host had no code and mostly no line.
+
+## Premise
+
+Read in `arch/um/os-Linux/start_up.c`, `mem.c` and `util.c`, and seen in the table
+of T-210.
+
+## Approach
+
+1. Patch `linux-7.4/0130`: `exit_codes.h`, 10 for a reboot with `noreboot`, 11 for a
+   panic.
+2. Patch `linux-7.4/0131`: `os_host_check()` tries each need of the mode. 14: the
+   host refuses it, 15: the host has too little of it, with the line
+   `um: host: NEED: ...`. `KERNEL --check-host` prints the tests for all modes.
+3. The memory file is a memfd where no tmpfs has room for it (patch `0065`).
+4. `uml-inproc`: the patches `inproc/0109` and `0110` without their own tests
+   (they replace step 1 and 2 of T-158).
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml .work/linux/out/uml/linux .work/hosts ZIG
+```
+
+## Done
+
+2026-12-24. Patches `0130`, `0131` and `0133` (the program had one segment with the
+rights RWE, so a host with `PR_SET_MDWE` ended it in `execve()`). The CPU test of
+`--check-host` names FSGSBASE in a QEMU guest with `-cpu max,-fsgsbase` (`mode inproc
+refused: cpu`). XSAVE was not run: a guest with `-xsave` did not come up in 100 s.
+
+# T-212: The CPUs of a UML guest do not follow the host
+
+**Source:** GitHub #67, #76, and T-210, 2026-12-24
+**Category:** feature
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+With no `ncpus=` a guest had one CPU. `nproc` of a container shows the CPUs of the
+machine, not its quota, so a launcher that uses it gives too many. 
+## Premise
+
+`uml_ncpus` starts with 1.
+
+## Approach
+
+Patch `linux-7.4/0131`: the affinity mask and `cpu.max` (or `cpu.cfs_quota_us`) give
+the CPUs, and `mem=` limits them. The words of the command line win. A default never
+makes a guest worse: with fewer than 256 processes left it has one CPU, as before.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 cpus-64 mem-96
+```
+
+## Done
+
+2026-12-24. A first form also set `kernel.threads-max` below the limit of the host.
+An independent review found it worse than before: threads that sleep need no process
+of the host, the kernel threads did not fit (panics with limits of 50 to 70), and a
+user that is not root got half. It is gone. More than 32 CPUs never booted
+(`uml-inproc`): the per-CPU memory needed 8 MB in one piece (`inproc/0138`).
+
+# T-213: uml-inproc uses one host CPU when it has more guest CPUs than the host
+
+**Source:** The check of T-212 (T-121 saw the warning only), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+With 8 guest CPUs on 4 host CPUs, 8 busy programs ran on CPU 0 of the guest and did
+the work of 1.0 to 1.1 CPUs. With 4 guest CPUs they did 2.5 on the same busy host,
+and `uml-smp` with 8 did 2.2 to 2.4.
+
+## Premise
+
+`um_host_cpu()` in `arch/um/inproc/user.c` calls `sched_getaffinity()` with no C
+library, and the host writes 8 bytes of a set of 128. The rest is what the stack held:
+CPUs that do not exist. So two guest CPUs on one host CPU are not seen, the masks do
+not nest, `build_sched_domains()` warns and gives up, and nothing balances.
+
+## Approach
+
+Patch `linux-7.4/inproc/0136`: an empty set before the call, and guest CPUs on one
+host CPU are threads of one core.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG cpus-8 cpus-8-quota
+```
+
+## Done
+
+2026-12-24. 8 busy programs on 8 guest CPUs and 4 host CPUs do 99 % of the work that
+they do with no guest, and 99 % with a CPU quota of 2 (run 51667675836). `uml-smp`:
+98 % and 96 % (run 51666003622). A host with 8 CPUs and a quota of 2 was not at hand.
+
+# T-214: A UML guest with no mem= gets 64 MB, and each launcher has a formula
+
+**Source:** The formula for `mem=` in `vm/README.md` (GitHub #76), after T-212, 2026-12-24
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+CPUs and threads of a UML guest follow the host (T-212). The memory does not: with
+no `mem=` a guest gets 64 MB, and a launcher computes the size from what is free, the
+limit of its cgroup, the CPUs and the kernel.
+
+A second limit stays with the launcher: a limit of processes that the host does not
+show. `fork()` in the guest then gives `ENOMEM`, not `EAGAIN`, because `copy_mm()`
+knows no other error of `init_new_context()`.
+
+## Premise
+
+Read: `physmem_size` in `arch/um/kernel/um_arch.c` starts with 64 MB. `--check-host`
+prints the memory that is left (`host memory`), which the formula needs.
+
+## Approach
+
+1. Measure the formula of `vm/README.md` again, for each kernel.
+2. `mem=auto`: the kernel computes it from the numbers of `hostcheck.c`.
+
+## Prove
+
+```sh
+kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with docker --memory
 ```
