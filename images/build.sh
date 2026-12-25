@@ -298,7 +298,7 @@ step_smoke() {
 }
 
 step_dist() {
-	local id="$image-$arch" f ext4sum
+	local id="$image-$arch" f ext4sum ext4size
 	rm -rf "$out" && mkdir -p "$out"
 	for f in oci.tar erofs; do mv "$w/$id.$f" "$out/"; done
 	if [ "$id" = web-arm64 ]; then
@@ -309,6 +309,7 @@ step_dist() {
 	# time for one zstd version). The hash of the ext4 itself goes to
 	# BUILDINFO: it does not depend on the zstd version.
 	ext4sum=$(sha256sum <"$w/$id.ext4" | cut -c1-64)
+	ext4size=$(stat -c %s "$w/$id.ext4")
 	zstd -q -T1 -10 --no-progress -f "$w/$id.ext4" -o "$out/$id.ext4.zst"
 	rm -f "$w/$id.ext4"
 	tar -xOf "$w/root-$image.tar" ./var/lib/dpkg/status |
@@ -316,7 +317,7 @@ step_dist() {
 	{
 		echo "image $id: Debian $DEBIAN_SUITE at snapshot $DEBIAN_SNAPSHOT, SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
 		echo "OCI manifest $(cat "$w/$id.manifest-digest")"
-		echo "ext4 (decompressed) sha256 $ext4sum; $(zstd -V | sed -n 1p)"
+		echo "ext4 (decompressed) sha256 $ext4sum, $ext4size bytes; $(zstd -V | sed -n 1p)"
 		[ "$stack" = base ] || echo "Rust $RUST_VERSION; podssh $PODSSH_VERSION"
 		[ "$image" != agent-box-dev ] || echo "rustup $RUSTUP_VERSION; zig $ZIG_VERSION;" \
 			"cargo-zigbuild $CARGO_ZIGBUILD_VERSION; cargo-deny $CARGO_DENY_VERSION; actionlint $ACTIONLINT_VERSION;" \

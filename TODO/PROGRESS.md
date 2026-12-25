@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 163 entries: 37 open, 32 partial, 0 blocked, 94 done.
+`TODO/INDEX.md` holds 167 entries: 40 open, 33 partial, 0 blocked, 94 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -185,6 +185,13 @@ each sibling issue addressed to podos, with its state.
     unmap memory.
 69. T-184 (P3, M1): On gVisor the ptrace mode counts a third of the user time
     as system time.
+70. T-200 (P3, M2): No UML kernel starts in a machine of uml-inproc.
+71. T-201 (P2, M2): Words that each launcher gives and that the UML kernels
+    can know.
+72. T-202 (P1, M2): A sync in a UML guest waits for the page cache of the
+    host, up to a minute.
+73. T-203 (P2, M2): A UML kernel does not tell its guest what is built into
+    it.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

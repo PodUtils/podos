@@ -20,19 +20,30 @@ names do not change: a consumer pins a tag and the sums.
 ## Use
 
 ```sh
-zstd -d --long=27 ubuntu-vm-amd64.ext4.zst -o disk && truncate -s 100G disk
+zstd -d --long=27 --sparse ubuntu-vm-amd64.ext4.zst -o disk && truncate -s 100G disk
+mkdir -p seed/rw && cp ~/.ssh/id_ed25519.pub seed/authorized_keys
 passt-linux-amd64 -f -s net.sock --seqpacket --no-namespaces --fence -4 -a 192.168.127.2 -n 255.255.255.0 \
   -g 192.168.127.1 --no-map-gw --no-dhcp --dns-forward 192.168.127.1 -m 65520 -t 127.0.0.1/2022:22 &
-GLIBC_TUNABLES=glibc.pthread.rseq=0 uml-smp-linux mem=4G ncpus=4 seccomp=on ubd0=disk root=/dev/ubda rw rootflags=noinit_itable con0=null,fd:1 con=null \
-  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 hostfs.seed=$PWD/seed podos.hostseed=/seed
+uml-smp-linux mem=4G ncpus=4 seccomp=on ubd0=disk rw con0=null,fd:1 con=null hostfs.seed=$PWD/seed \
+  vec0:transport=bess,dst=$PWD/net.sock,mac=5a:94:ef:e4:0c:ee,mtu=65520 >console 2>&1 &
 ssh -p 2022 agent@127.0.0.1
+```
+
+The kernel must know `hostfs.NAME=` (patch `0084` of `linux-7.4`): each release
+after `vm-20261218-b1258e1` and `podos-20261216-ad0aa94`. An older one ignores the
+word: the machine then has no seed and no login, and root in it can mount each
+directory of the host. So a launcher looks first, and starts no other kernel:
+
+```sh
+uml-smp-linux --help | grep -F 'hostfs.<name>=' >/dev/null || echo "this kernel is too old" >&2
 ```
 
 `seed/authorized_keys` must hold a key: the image has no password and no key.
 `SEED.md` has all files of the seed.
 
 `hostfs.NAME=DIR` shares a directory of the host, and the machine mounts it as
-`/NAME`. More directories: `hostfs.work=/home/me/work` and the line
+`/NAME`. The share `seed` is the seed. More directories:
+`hostfs.work=/home/me/work` and the line
 `/work /home/agent/work` in the file `mounts` of the seed. For a machine that
 runs, `uml_mconsole` does `config hostfs.NAME=DIR` and `remove hostfs.NAME`.
 `DIR` exists, is a full path with no symbolic link, and is in no other share.
@@ -53,92 +64,81 @@ when the host calls `vm-seed grow`. A disk cannot get smaller.
 `uml-smp-linux` also starts in a gVisor sandbox, where `uml-inproc-linux` cannot
 run.
 
-`GLIBC_TUNABLES` is for each of the UML kernels: the C library in it then
-registers no `rseq` area with the host. `uml-inproc-linux` gives such an area
-back by itself, so there it is a second guard. The guest does not see the
-variable.
-
 IPv6: leave `-4` out, add `-a ADDRESS -g fe80::1`, and write
 `ADDRESS/64 fe80::1` to the file `ipv6` of the seed. passt then opens IPv6
 connections as the host does. With `--fence` only global addresses are open.
 Services of the host at its own global addresses are not closed, as with IPv4.
 
-## What a launcher must do
+## What a launcher does
 
-A launcher is the program that starts the machine again after a reboot. These
-things depend on the host, so no file of a release can do them.
+A launcher needs the kernel, the disk, passt, a seed directory and the command
+line of "Use". With each new kernel file it also renews `modules/` in the seed
+(`SEED.md`) from `TARGET-modules.builtin*` of the same release: the machine cannot
+know what is built into its kernel (T-203). It starts passt and the kernel, and it
+starts them again when the exit code says so. All else is in the image, the kernel or passt. podos has no
+launcher: `PodUtils/podvm` starts machines.
 
-**The words of the command line, for each kernel**
+### The words of the command line
 
-| Word | `uml-inproc` | `uml-smp`, `uml` |
-| --- | --- | --- |
-| `noreboot` | not needed | the kernel ends at a reboot. Without it, it starts again in place, and `passt` keeps the network (patch `0008`) |
-| `page_reporting.page_reporting_order=4` | no: it has its own guard | free memory goes back to the host in pieces of 64 KiB, not of 2 MiB. After hours of work few pieces of 2 MiB are left |
-| `um_host_free=MB` | no: it has its own guard | not needed: the guest leaves memory for the host by itself, also in a container with a limit (`kernels/README.md`). The word sets how much, 0 is off |
-| `ncpus=N` | the CPUs that the host gives | at most 8; `uml` has one CPU |
-| `uml_threads=N` | no effect | `uml-smp`: turn it on (N = `ncpus`) when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls. Leave it off (the default) when they map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
-| `seccomp=on` | no effect | `uml-smp` needs it |
-| `rootflags=...,barrier=0` | when the host and its disk go away together: a flush does not wait for the disk of the host | the same |
-| `hostfs_owner=1000` | files of the host belong to `agent` | the same |
-| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | no `bond0`, `dummy0`, `ifb0`, `ifb1`, `tunl0` and eight more unused interfaces. A program can still make each of them (T-146) | not needed: this is their default. `ip tunnel add` needs `fb_tunnels=initns`; `ip link add NAME type ipip` does not |
-| `um.oom_score_adj=N` | what a program with the score 0 has on the host (default 500) | no effect |
+| Word | Kernel | Why | Without the word |
+| --- | --- | --- | --- |
+| `mem=N` | all | the memory of the machine ("The size of `mem=`") | 64 MB: too little for this disk |
+| `ncpus=N` | `uml-inproc`, `uml-smp` | the CPUs that the host gives, for `uml-smp` at most 8 | one CPU. `uml` always has one |
+| `seccomp=on` | `uml-smp` | the mode of this kernel | with `ncpus=2` it ends with the code 1. `uml-inproc` ignores the word. Never give it to `uml` (T-160): that is the kernel for a host that refuses one more filter |
+| `ubd0=FILE rw` | all | the disk | no root file system: a panic |
+| `con0=null,fd:1 con=null` | all | the console goes to the standard output, and nothing reads the standard input | the console reads the standard input too, and each more console takes a terminal of the host |
+| `vec0:transport=bess,dst=SOCKET,mac=5a:94:ef:e4:0c:ee,mtu=65520` | all | the network. The image knows the interface by this address | no network |
+| `hostfs.seed=DIR` | all that name `hostfs.<name>=` in `--help` | the seed (`SEED.md`) | no key of a person: no login |
 
-`sysctl.NAME=VALUE` wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the
-image (`vm.dirty_bytes`, `net.ipv4.ip_forward`). `/etc/sysctl.d` in the machine
-wins over both.
+These words change a default:
 
-**The size of `mem=`.** Too much takes the host down with the guest. Take what is
-free on the host (in a container: at most its own limit), and leave out:
+| Word | Kernel | Why | Without the word |
+| --- | --- | --- | --- |
+| `hostfs.NAME=DIR` | all | one more directory of the host | no other share |
+| `hostfs_owner=1000` | all | files of the shares belong to `agent` | they have the owner that they have on the host |
+| `rootflags=barrier=0` | all | the host and its disk go away together: a flush does not wait for the disk of the host | each flush of the machine is an `fdatasync()` of the disk file |
+| `ubd.dirty=FILE` | all | `vm-state` saves a machine that runs (`STATE.md`) | a save only after a power-off |
+| `noreboot` | `uml-smp`, `uml` | the kernel ends at a reboot, for a launcher that wants other words then | it starts again in place, and passt keeps the network. `uml-inproc` always ends |
+| `page_reporting.page_reporting_order=4` | `uml-smp`, `uml` | free memory goes back to the host in pieces of 64 KiB. After hours of work few pieces of 2 MiB are left | pieces of 2 MiB. `uml-inproc` has its own guard |
+| `fb_tunnels=none dummy.numdummies=0 ifb.numifbs=0 bonding.max_bonds=0` | `uml-inproc` | none of 13 unused interfaces (T-146) | `bond0`, `ifb0`, `tunl0` and ten more. For `uml-smp` and `uml` these values are the default: `ip tunnel add` needs `fb_tunnels=initns` there, and `ip link add NAME type ipip` does not |
+| `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
+| `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
+| `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
+| `sysctl.kernel.threads-max=N` | all | the host limits processes: each thread of the machine can take one thread of the host for each CPU. 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. At the limit of the host `uml-inproc` stands still (T-099) |
+| `sysctl.NAME=VALUE` | all | wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the image. `/etc/sysctl.d` in the machine wins over both | the image: `vm.dirty_bytes` 200 MB, forwarding on |
+| `uml_dir=DIR umid=NAME` | all | the place of the socket for `uml_mconsole` | `~/.uml/` and a name by chance |
 
-* 150 MB for the kernel, and 18 MB for each GB of `mem=`;
-* a reserve for programs that take memory faster than the guard can stop them:
-  512 MB for each CPU, at most a quarter of the memory of the host, and never
-  less than 1.3 GB. With 1 GB on 8 CPUs, a thousand small programs
-  emptied a host in 18 s;
-* 1 GB more for a `uml-smp` or `uml` of a release before `um_host_free=` worked by
-  itself (GitHub #74): they give no page cache back.
+The environment: `TMPDIR` names a tmpfs without `noexec` and with room for
+`mem=`. Without it the kernel takes `/dev/shm`, then `/tmp`, when they are so.
+A tmpfs with `huge=always` makes the machine faster (`kernels/README.md`). No
+other variable is needed.
 
-As a formula in MB: `mem = (free - 150 - reserve) * 1000 / 1018`. Do not start a
-machine while less than 1.5 GB are free. The numbers are of launchers on
-hosted notebooks (GitHub #76); podos has not measured them again.
+### The size of `mem=`
 
-**The process on the host**
+```text
+mem = 0.98 * (free - reserve)
+reserve = the larger one of 1300 MB and min(512 MB * ncpus, 1/4 of the memory of the host)
+```
 
-* `TMPDIR` on a tmpfs without `noexec` and with room for `mem=`, with
-  `huge=always` when the host allows it (`kernels/README.md`).
-* No core file (`ulimit -c 0`): it is as large as `mem=`.
-* An `oom_score_adj` that ends other programs of the host first or last, as you
-  want it. Programs of the guest have a higher one than the kernel.
-* `sysctl.kernel.threads-max=N` when the host limits processes: each thread of
-  the guest can take one thread of the host for each CPU. 4/5 of the limit of
-  the host, divided by `ncpus`, is safe. At the limit the machine stands still
-  (T-099).
-* Room on the disk of the host. When it is full, each write of the guest waits.
+`free` is `MemAvailable` of the host, and in a container at most what its cgroup has
+left. Start no machine while the result is below 1 GB.
 
-**The end of a life.** Read the exit code, then `rw/end` of the seed:
+* A machine takes at most `mem=` from the host, and some MB more. Measured with
+  `mem=1G` and `mem=3G`, all of it in use by 1 and by 40 programs: at most 8 MB more,
+  for each of the three kernels. The host then has 4 to 14 MB of page tables for it,
+  and more when many programs share memory. For these are the 2 %.
+* The reserve is for the other programs of the host, and for the time until
+  `uml-inproc` has given memory back when they take it. With a reserve of 1 GB on 8
+  CPUs, a thousand small programs emptied a host in 18 s (GitHub #76, not measured
+  again).
+* Each kernel gives memory back when the host gets short: `uml-inproc` by its
+  guard, `uml-smp` and `uml` by `um_host_free=`. A `uml-smp` or `uml` of a release
+  before that word gives no page cache back (GitHub #74): take 1 GB more off `free`
+  there.
 
-| Exit code | `rw/end` | What to do |
-| --- | --- | --- |
-| 10 | `reboot` | start passt and the kernel again (`uml-inproc`) |
-| 0 | `reboot` | the same (`uml-smp` and `uml` with `noreboot`) |
-| 0 | `poweroff`, `halt` | stay off |
-| 11 (`uml-inproc`) | none | the kernel of the guest has panicked: start it again, later each time |
-| 12 (`uml-inproc`) | none | a host process of the guest was lost, or its state was wrong. The last `um:` line on stderr says why. Start it again, later each time |
-| 1 | none | the kernel cannot start on this host, and the last line on stderr says why. Or a power-off for a host signal took more than 30 s |
-| other, such as 137 or 139 | none | the machine did not shut down: start it again, later each time. `uml-inproc` ends itself with 137 when its first process did not end in 8 s |
+### The memory of the host
 
-* Delete `rw/end`, `rw/alive`, `rw/tailnet-ip`, `rw/ssh-host-keys` and
-  `rw/problems` before each start.
-* A machine hangs when `rw/alive` is older than two minutes and port 22 does not
-  answer. One of the two alone can be a busy machine.
-* After `Kernel panic - not syncing` on the console, end the process of `uml-smp`
-  and `uml`: it can stay (T-103). `uml-inproc` ends with 11, and the host ends its
-  other processes with the first one.
-* End what is left of the kernel program before the next start.
-* A power-off from outside: `systemctl poweroff` through SSH, or SIGTERM to the
-  kernel process.
-
-**The memory of the host.** `uml-inproc` writes one line to
+`uml-inproc` writes one line to
 `UML_DIR/UMID/memory` (the words `uml_dir=` and `umid=`), one second after a
 change, and some seconds after it when the host is very busy or its disk slow:
 
@@ -162,11 +162,45 @@ state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
 * `uml-smp` and `uml` write no such file. The text of `um-memory:` on the console
   can change: do not search for it.
 
-**The host that refuses things.** `uml-inproc` needs memory that is writable and
-executable, a `memfd` that programs run from, one more seccomp filter, syscall
-user dispatch, `sched_setaffinity()` and some hundred processes. `uml-smp` needs
-the same without syscall user dispatch, and `uml` (`seccomp=off`) no seccomp.
-Do not run a kernel as root of the host.
+### The end of a life
+
+| What happened | `uml-inproc` | `uml-smp`, `uml` | What to do |
+| --- | --- | --- | --- |
+| `reboot` | 10 | it goes on in place. With `noreboot`: 0, and `state=reboot` | start passt and the kernel again |
+| `poweroff`, `halt`, SIGTERM or SIGINT to the kernel | 0 | 0 | stay off |
+| a panic of the guest kernel | 11 | 134 | start again, later each time |
+| a host process of the machine was lost, or its state was wrong | 12 | - | the same. The last `um:` line on the console says why |
+| the host killed it | 137, also when its first process did not end in 8 s | 137 | the same |
+| no disk at `ubd0=` | 11 | 134 | a panic: the console says `Unable to mount root fs` |
+| the kernel cannot start on this host or refuses a word, or a power-off for a signal took more than 30 s | 1 | 1 | read the last lines of the console |
+
+`rw/state` of the seed says the rest (`SEED.md`): `state=starting`, `running` or
+`degraded` with the units that failed, the time of the last sign of life, how the
+life before ended, and, with `uml-inproc`, whether the host is short of memory.
+
+* `rw/state` belongs to this life when it is newer than the start of the kernel.
+  Delete nothing before a start.
+* A machine did not start when `rw/state` of this life is not there after 10
+  minutes. End it, read the console and start it again: a supervisor that waits
+  for the first sign with no limit waits for ever. When the machine cannot use the
+  seed, the console has a line `vm-seed: ` with the reason.
+* A machine hangs when `time=` is older than two minutes, or ten while
+  `state=starting`, and port 22 does not answer. One of the two alone can be a busy machine.
+* To power off: SIGTERM to the kernel process, or `systemctl poweroff` by SSH.
+* End what is left of the kernel program before the next start.
+
+### The host
+
+* No core file (`ulimit -c 0`): it is as large as `mem=`.
+* An `oom_score_adj` that ends other programs of the host first or last, as you
+  want it. Programs of the guest have a higher one than the kernel.
+* Room on the disk of the host. When it is full, each write of the machine waits.
+  A file `rw/notice` shows the people in it a text at the next login.
+* Which kernel: the fastest one that the host allows, in the order `uml-inproc`,
+  `uml-smp`, `uml`. `boot_requirements` in the manifest of each kernel says what the
+  host must allow (`needs`), and `kernels/README.md` has the call to test each need.
+* Do not run a kernel as root of the host. No UML kernel starts in a machine of
+  `uml-inproc` (T-200).
 
 ## The network program (`vm/passt/`)
 
@@ -183,6 +217,7 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0006` | gVisor: some versions accept `SO_PEEK_OFF` for TCP and ignore it, and then data goes over two times. passt asks whether the option reads back |
 | `0007` | with `--no-namespaces` only: a host that refuses seccomp filters or `close_range()` gives a warning, not an end. `--fence` is not a part of the filter |
 | `0008` | a UML kernel that restarts in place connects again and never closed its old socket: the new connection takes its place. Only the same process can do that |
+| `0009` | an ACK for the guest got lost, and the guest sends the data again: it gets the ACK again. Before, one login of some 700 beside busy CPUs stood still for a minute or more |
 
 `vm/passt/check.py PASST` plays the guest and checks these cases, with no
 network and no privilege. The program is one static file (musl, the pinned
@@ -230,12 +265,45 @@ names a file of words that must not occur either.
 * `docker.service` has the OOM score -10 and no start limit. With the -500 of
   the package, each step of `docker build` is ended after the small programs of
   the machine. With 0, a crowd of small programs outlives `dockerd`.
+* Docker takes up to 60 s to stop its containers (`shutdown-timeout`). With the 15 s
+  of Docker, a slow machine left a container that ignores SIGTERM behind, and the
+  power-off then waited 90 s more for it. `finalrd` is off: it has nothing to do
+  here, and took up to 30 s of each power-off.
 * Forwarding is on before Docker starts (`/usr/lib/sysctl.d/60-podos-vm.conf`).
   Docker then leaves the policy of `FORWARD` at `ACCEPT`, and Incus, LXD and
   libvirt have a network beside it.
 * Writers wait when 200 MB are not on the disk yet (`vm.dirty_bytes`, the same
   file). On a slow disk of the host (some 10 MB/s) a login fell from 16 s to half
   a second, `docker stop` from 30 s to 5 to 10 s, and builds took the same time.
+* SSH, logind, D-Bus, tailscaled and the state for the host are in `login.slice`,
+  with 10 times the share of the CPUs that `system.slice` with all containers has.
+  A login prints a finished notice and starts no program for it: `vm-seed` runs
+  `/etc/update-motd.d` once a minute ("A busy machine").
+
+### A busy machine
+
+`vm/boot/latency.sh KERNEL PASST IMAGE WORKDIR` logs in once a second and measures
+`sync`, while the machine writes 4 GB, while 20 services keep all CPUs busy, and
+during both. A fault is: a login of more than 2 s beside the write, a login beside
+both that takes half as long again as the longest one beside the services alone,
+and a `sync` of more than 30 s.
+
+Measured on GitHub runners with `uml-smp`, 3 CPUs and a disk with 40 MB/s: 5 rounds
+in alternation, run 51641287119. "Before" is the image with no `login.slice` and
+with the notice of Ubuntu.
+
+| | before | now |
+| --- | --- | --- |
+| a login, nothing else runs, median of a round | 0.27 to 0.37 s | 0.23 to 0.31 s |
+| beside 20 busy services, median | 4.4 to 5.9 s | 2.5 to 3.1 s |
+| the same and a write of 4 GB, median | 4.9 to 6.6 s | 2.6 to 2.9 s |
+| the same, the longest of all | 33 s | 8.9 s |
+| beside a write of 4 GB, median | 0.27 to 0.37 s | 0.22 to 0.31 s |
+| the same, the longest of all | 10.1 s | 9.7 s |
+| `sync` beside a write of 4 GB, the longest of a round | 43 to 63 s | 46 to 58 s |
+
+The last two rows do not come from the image: a `sync` waits for the page cache of
+the host (T-202).
 
 ### The seed
 
@@ -293,8 +361,10 @@ capability and logs in with SSH. `guest.sh` checks in the guest: systemd with
 no failed unit, the seed and its names, the capabilities of files, DNS, HTTPS,
 the fence, Docker and Podman with an image made in the guest, a compiler, Python
 and Node.js. Two more lives check the reboot, the proxy, a full disk that grows
-and IPv6 (`VM_IPV6`). `VM_INCUS=1` checks Incus beside Docker (`guest-incus.sh`).
-Then the machine powers off, and the host checks its file system.
+and IPv6 (`VM_IPV6`). The last one follows an end with no shutdown. `VM_INCUS=1`
+checks Incus beside Docker (`guest-incus.sh`).
+Then the machine powers off, and the host checks its file system. `latency.sh`
+measures logins ("A busy machine").
 
 `vm.yml` runs it with `uml-smp`, with `uml-inproc`, and with `uml-inproc` on a
 host with no network. With `image_run=RUN` it takes the image of an earlier run
