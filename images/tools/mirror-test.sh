@@ -25,7 +25,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if host == "moved":
             self.send_response(302); self.send_header("Location", "/good/" + path); self.send_header("Content-Length", "0"); self.end_headers(); return
         body = f"{host} {path}\n".encode().replace(b"moved", b"good")
-        self.send_response(200); self.send_header("Content-Length", str(len(body) + (100 if host == "cut" else 0))); self.end_headers()
+        self.send_response(200); self.send_header("Last-Modified", "Tue, 01 Dec 2026 00:00:00 GMT"); self.send_header("Content-Length", str(len(body) + (100 if host == "cut" else 0))); self.end_headers()
         self.wfile.write(body)
         self.close_connection = host == "cut"
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); s.daemon_threads = True
@@ -77,6 +77,8 @@ say "a path outside the archives" "404" "$(ask "$at/good" /other/f | grep -o '[0
 ask "$at/good" $f PODOS_MIRROR_RECORD="$t/record" >/dev/null
 say "the record" "good archive/d/f" "$(cat "$t/record$f")"
 ask "$at/good" /archive/d/c%2bd%7e1.deb PODOS_MIRROR_RECORD="$t/record" >/dev/null
+say "with the time of the server" 1796083200 "$(stat -c %Y "$t/record$f")"
+say "which the build gets" "Tue, 01 Dec 2026 00:00:00 GMT" "$(PODOS_MIRROR_HOSTS="archive=$at/good" bash -c '. "$1/mirror.sh"; mirror_start; curl -qsSI -X GET "$PODOS_MIRROR$2"' _ "$here" $f | tr -d '\r' | sed -n "s/^Last-Modified: //p")"
 say "the record has the real name" "c+d~1.deb f " "$(cd "$t/record/archive/d" && printf '%s ' *)"
 # The names in an image do not depend on the mirror.
 r="$t/root" l="$t/root/var/lib/apt/lists"

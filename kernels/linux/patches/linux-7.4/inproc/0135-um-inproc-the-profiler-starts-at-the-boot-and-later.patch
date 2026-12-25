@@ -1,0 +1,91 @@
+Subject: [PATCH] um: inproc: um.profile_us works on the command line and at run time
+
+The word on the command line came before the kernel can allocate memory, and
+ended the machine with a signal. A write to
+/sys/module/um/parameters/profile_us started the thread of the profiler from the
+host process of the program that wrote: the C library keeps the list of its
+threads in memory that only the first process has, and the guest panicked.
+
+Start it when the kernel is up, and from the first process.
+
+An interval of a second or more gave the host an invalid time, and the thread of the
+profiler never slept. It goes in seconds and nanoseconds now.
+
+Reproducer: echo 1000 >/sys/module/um/parameters/profile_us, and um.profile_us=1000.
+---
+ arch/um/inproc/trace.c | 35 +++++++++++++++++++++++++++--------
+ 1 file changed, 27 insertions(+), 8 deletions(-)
+
+diff --git a/arch/um/inproc/trace.c b/arch/um/inproc/trace.c
+index 3ee8753..5a18410 100644
+--- a/arch/um/inproc/trace.c
++++ b/arch/um/inproc/trace.c
+@@ -159,7 +159,7 @@ void um_profile_thread(void)
+ 	for (;;) {
+ 		u32 seq = READ_ONCE(um_prof_seq);
+ 		unsigned int us = READ_ONCE(um_profile_us);
+-		struct timespec64 ts = { .tv_nsec = us * 1000UL };
++		struct timespec64 ts = { .tv_sec = us / USEC_PER_SEC, .tv_nsec = us % USEC_PER_SEC * NSEC_PER_USEC };
+ 		int cpu;
+ 
+ 		if (!us || !um_prof) {
+@@ -179,18 +179,29 @@ void um_profile_thread(void)
+ 	}
+ }
+ 
+-static int um_profile_set(const char *val, const struct kernel_param *kp)
++/* In the first process: the C library keeps the stacks of its threads in memory that only that one has */
++static void um_profile_home(void *err)
+ {
+-	int err = param_set_uint(val, kp);
++	*(int *)err = um_start_profile_thread();
++}
++
++static int um_profile_start(void)
++{
++	int err = 0;
+ 
+-	if (err)
+-		return err;
+ 	if (um_profile_us && !um_prof) {
+-		um_prof = kvcalloc(UM_PROF_N, sizeof(*um_prof), GFP_KERNEL);
+-		if (!um_prof || um_start_profile_thread()) {
++		struct um_prof *p = kvcalloc(UM_PROF_N, sizeof(*p), GFP_KERNEL);
++
++		if (!p)
++			err = -ENOMEM;
++		else
++			um_run_home(um_profile_home, &err);
++		if (err) {
++			kvfree(p);
+ 			um_profile_us = 0;
+-			return -ENOMEM;
++			return err;
+ 		}
++		WRITE_ONCE(um_prof, p);
+ 	}
+ 	if (um_profile_us) {
+ 		memset(um_prof, 0, UM_PROF_N * sizeof(*um_prof));
+@@ -201,6 +212,14 @@ static int um_profile_set(const char *val, const struct kernel_param *kp)
+ 	return 0;
+ }
+ 
++static int um_profile_set(const char *val, const struct kernel_param *kp)
++{
++	int err = param_set_uint(val, kp);
++
++	/* a word of the command line comes before there is memory to allocate: um_profile_init() */
++	return err || system_state < SYSTEM_FREEING_INITMEM ? err : um_profile_start();
++}
++
+ static const struct kernel_param_ops um_profile_ops = { .set = um_profile_set, .get = param_get_uint };
+ module_param_cb(profile_us, &um_profile_ops, &um_profile_us, 0644);
+ 
+@@ -225,6 +244,6 @@ static int um_profile_show(struct seq_file *m, void *unused)
+ static int __init um_profile_init(void)
+ {
+ 	proc_create_single("inproc_profile", 0400, NULL, um_profile_show);
+-	return 0;
++	return um_profile_start();
+ }
+ late_initcall(um_profile_init);

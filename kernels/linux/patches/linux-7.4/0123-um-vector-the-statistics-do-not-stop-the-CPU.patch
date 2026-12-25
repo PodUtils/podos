@@ -1,0 +1,86 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: vector: the statistics do not stop the CPU
+
+"ethtool -S" on a network device of UML took the lock of the receive queue with
+softirqs on. vector_poll() takes the same lock in a softirq. When a packet came
+in that moment, the CPU waited for a lock that it held itself, for ever. With one
+CPU the guest stood still: no login, and no power-off by SIGTERM.
+
+Now vector_get_ethtool_stats() and vector_reset_stats() turn softirqs off while
+they have a lock of a queue. vector_send() takes the lock of the transmit queue
+with spin_trylock(), so it did not hang, but it is the same now.
+
+Linux 7.4 has this fault.
+
+Origin: podos. For each UML kernel.
+
+Reproducer: "vecnet" of kernels/linux/boot/vecnet.c with ncpus=1: a process reads the
+statistics while the peer sends bursts of 400 packets. Without this patch the
+guest hangs.
+---
+ arch/um/drivers/vector_kern.c | 19 ++++++++++---------
+ 1 file changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -112,7 +112,7 @@ static void vector_reset_stats(struct vector_private *vp)
+ 	 */
+ 
+ 	if (vp->rx_queue)
+-		spin_lock(&vp->rx_queue->head_lock);
++		spin_lock_bh(&vp->rx_queue->head_lock);
+ 
+ 	vp->estats.rx_queue_max = 0;
+ 	vp->estats.rx_queue_running_average = 0;
+@@ -120,14 +120,14 @@ static void vector_reset_stats(struct vector_private *vp)
+ 	vp->estats.sg_ok = 0;
+ 	vp->estats.sg_linearized = 0;
+ 	if (vp->rx_queue)
+-		spin_unlock(&vp->rx_queue->head_lock);
++		spin_unlock_bh(&vp->rx_queue->head_lock);
+ 
+ 	/* TX stats are modified with TX head_lock held
+ 	 * in vector_send when doing vector TX.
+ 	 */
+ 
+ 	if (vp->tx_queue)
+-		spin_lock(&vp->tx_queue->head_lock);
++		spin_lock_bh(&vp->tx_queue->head_lock);
+ 	vp->estats.tx_timeout_count = 0;
+ 	vp->estats.tx_restart_queue = 0;
+ 	vp->estats.tx_kicks = 0;
+@@ -136,7 +136,7 @@ static void vector_reset_stats(struct vector_private *vp)
+ 	vp->estats.tx_queue_max = 0;
+ 	vp->estats.tx_queue_running_average = 0;
+ 	if (vp->tx_queue)
+-		spin_unlock(&vp->tx_queue->head_lock);
++		spin_unlock_bh(&vp->tx_queue->head_lock);
+ 
+ }
+ 
+@@ -1497,18 +1497,19 @@ static void vector_get_ethtool_stats(struct net_device *dev,
+ 	/* Stats are modified in the dequeue portions of
+ 	 * rx/tx which are protected by the head locks
+ 	 * grabbing these locks here ensures they are up
+-	 * to date.
++	 * to date. vector_poll() takes them in a softirq: with softirqs
++	 * on, one that comes here would wait for this CPU for ever.
+ 	 */
+ 
+ 	if (vp->tx_queue)
+-		spin_lock(&vp->tx_queue->head_lock);
++		spin_lock_bh(&vp->tx_queue->head_lock);
+ 	if (vp->rx_queue)
+-		spin_lock(&vp->rx_queue->head_lock);
++		spin_lock_bh(&vp->rx_queue->head_lock);
+ 	memcpy(tmp_stats, &vp->estats, sizeof(struct vector_estats));
+ 	if (vp->rx_queue)
+-		spin_unlock(&vp->rx_queue->head_lock);
++		spin_unlock_bh(&vp->rx_queue->head_lock);
+ 	if (vp->tx_queue)
+-		spin_unlock(&vp->tx_queue->head_lock);
++		spin_unlock_bh(&vp->tx_queue->head_lock);
+ }
+ 
+ static int vector_get_coalesce(struct net_device *netdev,

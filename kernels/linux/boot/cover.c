@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // The coverage checks of the UML boot check (T-071; init.c reads them
-// from /checks) and of some QEMU targets (swapthp only, from /extra). Each test runs in a child, so that a fault kills the
-// child and fails the check, not init.
+// from /checks) and of some QEMU targets (swapthp only, from /extra). Each runs in a child: a fault does not end init.
 //
 //   "thpsplit": a 4 MiB region of two huge pages gets an mprotect() of
 //   part of a huge page, an mremap() of part of a huge page to a new
@@ -355,6 +354,7 @@ static int swapthp(void *arg)
 	return bad != 0;
 }
 
+#define KHUGEPAGED_SLEEP "/sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs"
 int swapthp_check(const char *dev, long mib, long limit)
 {
 	char buf[64];
@@ -363,21 +363,21 @@ int swapthp_check(const char *dev, long mib, long limit)
 
 	mkdir("/dev", 0755);
 	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);	// EBUSY when mounted
+	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	if (mkswap(dev) || swapon(dev, 0) != 0) {
 		printf("podos-boot: swapthp: swapon %s: %s\n", dev, strerror(errno));
 		return 1;
 	}
 	mkdir("/sys/fs/cgroup/swapthp", 0755);
 	snprintf(buf, sizeof(buf), "%ldM", limit);
-	if (write_file("/sys/fs/cgroup/cgroup.subtree_control", "+memory") ||
-	    write_file("/sys/fs/cgroup/swapthp/memory.max", buf)) {
-		swapoff(dev);
-		return 1;
-	}
+	if (write_file("/sys/fs/cgroup/cgroup.subtree_control", "+memory") || write_file("/sys/fs/cgroup/swapthp/memory.max", buf))
+		return swapoff(dev), 1;
 	out0 = stat_of("/proc/vmstat", "pswpout");
 	zout0 = stat_of("/proc/vmstat", "zswpout");
 	split0 = stat_of("/proc/vmstat", "thp_split_page");
 	swap_mib = mib;
+	// khugepaged looks for work all the time: it holds a lock that reclaim needs (T-215, patch 0165)
+	(void)(access(KHUGEPAGED_SLEEP, W_OK) || write_file(KHUGEPAGED_SLEEP, "1"));
 	bad = in_child("swapthp", swapthp, NULL, 180);
 	out1 = stat_of("/proc/vmstat", "pswpout") - out0;
 	zout1 = stat_of("/proc/vmstat", "zswpout") - zout0;

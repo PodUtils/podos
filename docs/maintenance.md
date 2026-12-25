@@ -176,8 +176,14 @@ Before a release request:
    first: the probe then also reads the pin files (`pins.sh`) of the
    patched unkernel tree. Alpine keeps only the newest revision of a
    package, so its pins go away often.
+   `scripts/check-patches.sh` tries each patch in reverse on the pinned and
+   the newest upstream version. Drop a patch that the pinned version has,
+   when its reproducer passes without it. Run it first when you move a pin.
 3. Check that `git diff` of `.github/workflows` between the commit and
    `main` is empty (see below).
+4. Read `docs/changes.md`: it names each change that a consumer must follow, and the
+   release notes start with it. After the release, empty its lists and name the new
+   release in "Changes since".
 
 After the release run, check the published release:
 

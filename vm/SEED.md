@@ -92,7 +92,7 @@ name that it does not know.
 | `seed=` | the version of the seed that the image takes |
 | `failed=` | the units that failed, with spaces between them |
 | `root=` | `rw`, or `ro` after a fault of the disk: the machine then stores nothing |
-| `host_free_mb=`, `host_short=` | `uml-inproc` only: the memory that the host has left, and `1` when that is less than the machine leaves to others. It then gives memory back |
+| `host_free_mb=`, `host_short=` | `uml-inproc` only: the memory that the host has left, and `1` when that is less than the machine leaves to others (at most 900 MiB, `README.md`). It then gives memory back |
 
 The host keys as a `known_hosts` file, for a login that trusts nothing else:
 

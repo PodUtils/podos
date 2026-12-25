@@ -11,7 +11,9 @@
 #            a reader that stops early (head, grep -q, grep -m) in a script
 #            with pipefail: the writer can get SIGPIPE, so the exit code of
 #            the pipe is a race
-#   actions  each `uses:` of a workflow names a full commit SHA
+#   actions  each `uses:` of a workflow names a full commit SHA, and a workflow
+#            that calls another one grants what its jobs ask for
+#            (workflow-permissions.py)
 #   pins     each URL of a pin file has a SHA-256 or a commit, and a licence
 #            (scripts/check-pins.sh also fetches them)
 #   kernel   the podos fragments of each kernel target set each NAME=y
@@ -125,6 +127,7 @@ check_actions() {
 		done
 	done)
 	[ -z "$out" ] || { echo "$out" | sed 's/^/check: /' >&2; fail=1; }
+	python3 -I scripts/workflow-permissions.py || bad "a call of a workflow grants too little (scripts/workflow-permissions.py)"
 }
 
 # Each URL of a pin file has a SHA-256, each repository a commit, and each a licence.

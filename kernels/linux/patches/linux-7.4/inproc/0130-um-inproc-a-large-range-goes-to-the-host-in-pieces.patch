@@ -1,0 +1,105 @@
+Subject: [PATCH] um: inproc: a large range goes to the host in pieces
+
+MAP_POPULATE, mlock(), munmap() and the advice of madvise() for private memory
+were one call of the host, whatever the size. 1 GiB of MAP_POPULATE took 15 s on
+a slow host. The guest CPU took no interrupt in that time, and another CPU that
+had to change a mapping of the same process stood in um_tlb_sync() with
+interrupts off, because the host holds the lock of the address space.
+
+Give the host 4 MiB at first, and more while it is fast.
+
+Reproducer: the check "bigrange" (kernels/linux/boot/bigrange.c).
+---
+ arch/um/inproc/mm.c | 50 ++++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 11d7f8c..afe4005 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -602,6 +602,7 @@ struct um_map_args {
+ 	struct vm_area_struct *vma;
+ 	unsigned long start, end, to;
+ 	int flags;
++	bool again;		/* the host said EAGAIN to a part of the range */
+ };
+ 
+ static void um_map_anon(void *p)
+@@ -718,6 +719,31 @@ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long e
+ 		um_tlb_flush_now(vma->vm_mm);
+ }
+ 
++/*
++ * One host call for a large range takes seconds, 15 s for MAP_POPULATE of 1 GiB on a slow host. This guest CPU takes no interrupt
++ * meanwhile, and a CPU that must change a mapping of the same process waits for it with interrupts off. So the range goes to the
++ * host in pieces, which grow while the host is fast: a range that is mostly empty can have terabytes. "fill" is a request that
++ * makes pages: its pieces stay small, and it stops for a program that ends.
++ */
++static void um_in_pieces(struct mm_struct *mm, void (*fn)(void *), struct um_map_args *a, bool fill)
++{
++	unsigned long at = a->start, end = a->end, piece = SZ_4M;
++	u64 t;
++
++	for (; at < end && !(fill && fatal_signal_pending(current)); at = a->end) {
++		a->start = at;
++		a->end = end - at > piece ? ALIGN_DOWN(at + piece, PMD_SIZE) : end;
++		t = ktime_get_ns();
++		um_in_mm(mm, fn, a);
++		t = ktime_get_ns() - t;
++		if (t > 4 * NSEC_PER_MSEC)
++			piece = max(piece / 2, SZ_4M);
++		else if (t < NSEC_PER_MSEC)
++			piece = min(piece * 2, fill ? SZ_32M : SZ_1G);
++		cond_resched();
++	}
++}
++
+ static void um_unmap_fn(void *p)
+ {
+ 	struct um_map_args *a = p;
+@@ -741,8 +767,12 @@ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 	/* the loader has done its work when the program gives something back */
+ 	if (hp && READ_ONCE(hp->keeping) && !a.flags && um_hp_is_here(hp) && !vma->vm_mm->context.dead)
+ 		um_seg_drop(hp);
+-	if (um_vma_is_host(vma) && !vma->vm_mm->context.dead && !vma->vm_mm->context.exec)
++	if (!um_vma_is_host(vma) || vma->vm_mm->context.dead || vma->vm_mm->context.exec)
++		return;
++	if (a.flags)	/* a loader: the list of kept mappings wants the range as a whole */
+ 		um_in_mm(vma->vm_mm, um_unmap_fn, &a);
++	else
++		um_in_pieces(vma->vm_mm, um_unmap_fn, &a, false);
+ }
+ 
+ static void um_protect_run(void *p, unsigned long start, unsigned long end)
+@@ -891,16 +921,28 @@ static void um_advise_fn(void *p)
+ 
+ 	if (a->flags == MADV_HUGEPAGE || a->flags == MADV_NOHUGEPAGE || a->flags == MADV_WIPEONFORK || a->flags == MADV_KEEPONFORK)
+ 		um_seg_lose(um_this_vcpu()->ht->hp);
+-	a->to = h_madvise(a->start, a->end - a->start, a->flags);
++	if (h_madvise(a->start, a->end - a->start, a->flags) == -EAGAIN)
++		a->again = true;
+ }
+ 
+ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long end, int behavior)
+ {
+ 	struct um_map_args a = { .vma = vma, .start = start, .end = end, .flags = behavior };
+ 
+-	if (um_vma_is_host(vma))
++	if (!um_vma_is_host(vma))
++		return 0;
++	switch (behavior) {
++	case MADV_HUGEPAGE:	/* a flag of the mapping: the host has no work with the pages, and pieces would split it */
++	case MADV_NOHUGEPAGE:
++	case MADV_WIPEONFORK:
++	case MADV_KEEPONFORK:
+ 		um_in_mm(vma->vm_mm, um_advise_fn, &a);
+-	return (int)a.to == -EAGAIN ? -EAGAIN : 0;
++		break;
++	default:
++		um_in_pieces(vma->vm_mm, um_advise_fn, &a, behavior == MADV_POPULATE_READ || behavior == MADV_POPULATE_WRITE ||
++			     behavior == MADV_COLLAPSE);
++	}
++	return a.again ? -EAGAIN : 0;
+ }
+ 
+ /*

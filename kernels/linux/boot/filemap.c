@@ -243,13 +243,14 @@ static int put(const char *path, const char *text)
 	return ok;
 }
 
-static int zram_swap(void)	// 64 MiB of swap in compressed memory
+int zram_swap(void)	// 64 MiB of swap in compressed memory
 {
 	unsigned int head[PAGE / 4] = {0};
 	char name[64];
 	FILE *f = fopen("/sys/class/zram-control/hot_add", "r");
 	int n = -1, dev;
 
+	mkdir("/dev", 0755), mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);	// EBUSY when mounted
 	if (!f || fscanf(f, "%d", &n) != 1)
 		return 0;
 	fclose(f);

@@ -8,7 +8,8 @@
 first one fails. /ubuntu/... is snapshot.ubuntu.com, which has no second host: the tar
 of --kept (images/tools/kept-debs.sh) has the files of one image. A host that
 stands still or gives an error is left out for five minutes. Nothing here checks a
-file: apt checks each one with the signature of the index, from any source.
+file: apt checks each one with the signature of the index, from any source. apt gives a
+package list the time that the server names, and an image keeps it: so does this.
 --record keeps each file that was asked for, under its path. DIR/port has the port, and
 stderr one line for each change of the source. The server ends with the process PID.
 PODOS_KEPT_ONLY=1: the tar alone. PODOS_MIRROR_HOSTS: other hosts, for the test, as
@@ -17,6 +18,7 @@ Exit codes: 0 the parent is gone, 64 usage.
 """
 import argparse
 import base64
+import email.utils
 import hashlib
 import http.client
 import http.server
@@ -75,6 +77,7 @@ class Kept:
             out.seek(0)
             out.truncate()
             shutil.copyfileobj(self.tar.extractfile(member), out)
+            out.when = int(member.mtime)
             return True
 
 
@@ -128,6 +131,8 @@ def download(base, path, out):
         if r.status in (301, 302, 303, 307, 308):
             url = urllib.parse.urljoin(url, r.headers["Location"])
             continue
+        when = r.headers["Last-Modified"]
+        out.when = int(email.utils.parsedate_to_datetime(when).timestamp()) if when else 0
         return r.status
     raise OSError("too many redirects")
 
@@ -182,7 +187,7 @@ def main():
             clean = urllib.parse.unquote(path)
             if prefix not in table or ".." in clean.split("/"):
                 return self.send_error(404)
-            with tempfile.TemporaryFile(dir=a.dir) as out:
+            with tempfile.NamedTemporaryFile(dir=a.dir) as out:
                 got = find(path, [] if only else table[prefix], kept, out)
                 if not got:
                     log(f"{'no source has' if got is False else 'no source answers for'} {path}")
@@ -194,10 +199,13 @@ def main():
                     out.seek(0)
                     with open(f"{to}.{threading.get_ident()}", "wb") as f:
                         shutil.copyfileobj(out, f)
+                    os.utime(f.name, (out.when, out.when))
                     os.replace(f.name, to)
                 out.seek(0)
                 self.send_response(200)
                 self.send_header("Content-Length", str(size))
+                if out.when:
+                    self.send_header("Last-Modified", email.utils.formatdate(out.when, usegmt=True))
                 self.end_headers()
                 shutil.copyfileobj(out, self.wfile, 1 << 18)
 

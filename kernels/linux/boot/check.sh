@@ -43,6 +43,7 @@
 # pvm-host runs swapthp on a virtio disk (swap= names the QEMU device;
 # /extra of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG
 # (T-081).
+# BOOT_SMP is the number of CPUs under QEMU (default 2).
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 
@@ -126,6 +127,8 @@ tmpdir_expect() {
 }
 
 rm -rf "$dir" && mkdir -p "$dir/root"
+# Some faults depend on the CPU of the host: name it.
+echo "boot check $target: host $(uname -r), $(nproc) CPUs of $(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | sed -n 1p)"
 . "$here/initsrc.sh"
 # shellcheck disable=SC2154 # initsrc.sh sets init_src.
 "$zig" cc -target "$triple" -static -Os -o "$dir/root/init" "${init_src[@]}"
@@ -187,7 +190,7 @@ uml) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1
 	"${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 uml-smp | uml-smp-bbr3) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G ncpus=2 seccomp=on \
 	initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null "${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
-*) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp 2 -nographic -no-reboot \
+*) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp "${BOOT_SMP:-2}" -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
 	-append "console=$console panic=-1 mitigations=off" </dev/null >"$dir/console.log" 2>&1 ;;
 esac
@@ -282,6 +285,13 @@ fi
 if [ "${target%%-*}" = uml ]; then
 	uml_results
 	uml_more_boots
+fi
+# What the kernel says of a fault of its own: no target may have such a line.
+. "$here/klog.sh"
+if faults="$(kernel_faults "$dir/console.log")"; then
+	echo "boot check $target: a fault in the kernel log:" >&2
+	echo "$faults" >&2
+	exit 1
 fi
 if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	# Not "&&": set -e does not work in a function of such a list.

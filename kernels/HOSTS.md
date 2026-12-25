@@ -37,7 +37,7 @@ A limit that a host does not show is not found (Codex-like containers end at abo
 32,000 processes and say `pids.max` is `max`). At a limit of processes `fork()` fails
 in the guest, one line in the kernel log says so, and the guest goes on. The threads
 of a program do not count: they need no process of the host each. `uml-inproc` can
-stand still there (T-099): leave it room.
+stand still there, and ends after a minute with exit code 15 (T-099): leave it room.
 
 Each test runs in a child, so a seccomp profile that ends a program for a call gives a
 `refused` line too.
@@ -55,7 +55,7 @@ One list for `uml`, `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
 | 11 | the guest panicked | start it again, later each time |
 | 12, 13 | `uml-inproc`: a host process was lost; a guest CPU stood still | keep the `um:` lines, start it again |
 | 14 | the host refuses what this mode needs | take another mode or kernel, or change the host. A second try ends the same way |
-| 15 | the host has too little: processes (`uml` needs 3, `uml-smp` 4, `uml-inproc` 8 to boot), or room for the memory file | raise the limit, give less with `mem=`, or wait |
+| 15 | the host has too little: processes (`uml` needs 3, `uml-smp` 4, `uml-inproc` 8 to boot), or room for the memory file. `uml-inproc` also later: its CPUs stood still because the host refused a process or a thread | raise the limit, give less with `mem=`, or wait |
 | 134 | a panic, where the limit of core files is not 0: there is a core as large as `mem=`. Not as the first process of a container: there it is 11 | as 11. Use `ulimit -c 0` |
 | other, such as 137 | a signal of the host ended the kernel (often its OOM killer) | start it again, later each time |
 
@@ -75,7 +75,7 @@ um: host: NEED: what is refused; what to do
 | What | Default |
 | --- | --- |
 | CPUs, with no `ncpus=` | the CPUs of the affinity mask, at most the CPU quota rounded up (1.5 gives 2), at most those of the kernel, and one for each 32 MB of `mem=` after the first. One in ptrace mode, and one when fewer than 256 processes are left. With `ncpus=`, a number for which `mem=` is too small gets smaller, with one line |
-| the memory file | `TMPDIR`, `/dev/shm` or `/tmp`, when it is a tmpfs without `noexec` and with room for `mem=`; else a memfd; else a file in `TMPDIR` or `/tmp` |
+| the memory file | `TMPDIR`, `/dev/shm` or `/tmp`, when it is a tmpfs without `noexec`, with room for `mem=` (exactly `mem=` is enough), and a file can be made there; else a memfd; else a file in `TMPDIR` or `/tmp` |
 
 ## What the hosts refuse
 

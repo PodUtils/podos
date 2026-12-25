@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""slowerr.py LOG PROGRAM WORD...: a power-off while nobody reads stderr.
+"""slowerr.py [--both] LOG PROGRAM WORD...: a power-off while nobody reads stderr.
 
 Starts the UML kernel PROGRAM with stdout in LOG and stderr in a pipe. When the
 guest runs (sigload.c), it fills the pipe, sends SIGTERM, and reads the pipe
@@ -10,6 +10,10 @@ there. No other CPU may run guest code then: it would panic and stop the CPU
 that exits, and nothing would end the process (T-161). Exit codes: 0 the
 kernel ended with 0 in 15 s, 1 it did not, 64 usage. A kernel that does not end
 stays: the caller looks at it and ends it (its PID is the last word of stdout).
+
+--both: no signal. The guest itself powers off and panics at the same time, on two
+CPUs ("sigload both:US"). It must end with 0 (the power-off was first) or with 11
+(the panic was), and not with the SIGKILL that is the last way out (T-195).
 """
 import os
 import signal
@@ -28,6 +32,9 @@ def wait_for(what, seconds):
 
 
 def main(argv):
+    both = argv[1:2] == ["--both"]
+    if both:
+        del argv[1]
     if len(argv) < 3:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 64
@@ -61,7 +68,8 @@ def main(argv):
     except BlockingIOError:
         pass
     os.close(fill)
-    p.send_signal(signal.SIGTERM)
+    if not both:
+        p.send_signal(signal.SIGTERM)
     time.sleep(3)
     end = time.monotonic() + 12
     while time.monotonic() < end and p.poll() is None:
@@ -71,10 +79,10 @@ def main(argv):
             pass
         time.sleep(0.05)
     if p.poll() is None:
-        print("slowerr: the kernel did not end in 15 s after SIGTERM", p.pid)
+        print("slowerr: the kernel did not end in 15 s after %s" % ("a power-off with a panic" if both else "SIGTERM"), p.pid)
         return 1
-    if p.returncode != 0:
-        print("slowerr: the kernel ended with %d, not 0" % p.returncode, p.pid)
+    if p.returncode not in ((0, 11) if both else (0,)):
+        print("slowerr: the kernel ended with %d, not %s" % (p.returncode, "0 or 11" if both else "0"), p.pid)
         return 1
     return 0
 

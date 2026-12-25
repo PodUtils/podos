@@ -112,6 +112,8 @@ jobs:
           UML_GVISOR: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/discard.sh counts the calls of the host with strace.
           DISCARD_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
+          # boot/ubdsync.sh delays them with seccomp notifications.
+          UBDSYNC_CALLS: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
           # boot/hostfs.sh runs a kernel as root too.
           HOSTFS_ROOT: ${{ startsWith(matrix.target, 'uml') && 'require' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -119,6 +121,37 @@ jobs:
           name: kernel-${{ matrix.target }}
           path: ${{ runner.temp }}/linux/out/${{ matrix.target }}
           if-no-files-found: error
+
+  # The memory guard of uml-inproc (um-memory) against hosts of any size, and
+  # against a real memory limit with the real OOM killer.
+  guard:
+    needs: [plan, linux]
+    if: contains(fromJSON(needs.plan.outputs.targets), 'uml-inproc')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kernel-uml-inproc
+          path: ${{ runner.temp }}/k
+      - name: The tests of the guard
+        run: |
+          (work="$RUNNER_TEMP/linux" && . kernels/lib.sh && ensure_zig "$RUNNER_TEMP/linux/tools")
+          zig="$RUNNER_TEMP/linux/tools/zig/zig"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          rc=0
+          kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/sim" "$zig" || rc=1
+          GUARD_REAL=docker kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/docker" "$zig" v2 v2cache || rc=1
+          GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh "$RUNNER_TEMP/k/linux" "$RUNNER_TEMP/cgroup" "$zig" v2 v2cache v2high || rc=1
+          exit $rc
+        env:
+          GUARD_DOCKER: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: guard-logs
+          path: ${{ runner.temp }}/*/guard/*.log
 
   # The UML kernels in a gVisor sandbox (kernels/linux/boot/gvisor-check.sh).
   # They depend on rules of gVisor (patch linux-7.4/0073), so the newest release

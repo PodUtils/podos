@@ -39,7 +39,8 @@ grep -q '\.deb$' "$out/list" || die "$record has no package"
 # The licences of these two parts can forbid a copy.
 if grep -E '/pool/(restricted|multiverse)/' "$out/list" >&2; then die "no copy of these packages"; fi
 tar="$out/$set-debs-$id.tar"
-tar --format=posix --pax-option=delete=atime,delete=ctime --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=644 \
+# Each file keeps the time that the server gave: apt puts it into the image.
+tar --format=posix --pax-option=delete=atime,delete=ctime --owner=0 --group=0 --numeric-owner --mode=644 \
 	-C "$record" --verbatim-files-from -T "$out/list" -cf "$tar"
 size=$(stat -c %s "$tar")
 [ "$size" -lt 2147483648 ] || die "$tar has $size bytes: a release takes less than 2 GiB for one file"

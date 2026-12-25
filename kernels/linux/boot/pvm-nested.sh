@@ -44,8 +44,11 @@ pack() { # pack DIR FILE: an initramfs
 }
 rm -rf "$dir" && mkdir -p "$dir/guest" "$dir/small" "$dir/host/args" "$dir/host/modules" "$dir/host/qemu/bin" "$dir/host/qemu/share/qemu"
 cfiles=()
-for f in init kcheck feat net bench umlmem tlbsmp unmap2 refill refill_upper inproc hostvdso sigbus nxjump sigload vecnet forksig cover fusemap folios; do
-	[ ! -f "$src/$f.c" ] || cfiles+=("$src/$f.c")
+. "$here/initsrc.sh"
+# shellcheck disable=SC2154 # initsrc.sh sets init_src.
+for f in "${init_src[@]}"; do
+	f="$src/${f##*/}"
+	[ ! -f "$f" ] || cfiles+=("$f")
 done
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/guest/init" "${cfiles[@]}"
 pack "$dir/guest" "$dir/guest.cpio.gz"

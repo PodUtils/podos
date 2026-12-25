@@ -1,0 +1,72 @@
+Subject: [PATCH] um: ubd: reads of uml-inproc have a queue of their own
+
+Reads and writes shared the 64 tags of one queue. When the host holds writes back,
+64 of them have all tags, and each read of the guest waited for a write, although
+two host threads are kept free for reads. Give reads a queue of their own
+(HCTX_TYPE_READ), and so 64 tags.
+
+With the file of the disk held by the host and 80 programs that write, the longest
+of the reads took 2351 ms before and 127 to 151 ms with this patch.
+
+A disk with a COW file sends all requests through one pipe. When it is full, the answer
+is BLK_STS_RESOURCE now: BLK_STS_DEV_RESOURCE waits for the end of a request of the same
+queue, and the pipe can be full of requests of the other one.
+
+With two hardware queues the block layer takes no I/O scheduler by default, where it
+took mq-deadline for one.
+
+Reproducer: the check "helddisk" (kernels/linux/boot/stands.c).
+---
+ arch/um/drivers/ubd_kern.c | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index f9a5e087a8fdd4b0f05546cea210f3b07b291aa1..27a302a11a470ca0afe575fde481c3dabcd882c6 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -956,9 +956,24 @@ static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx);
+ static enum blk_eh_timer_return ubd_timeout(struct request *req);
+ #endif
+ 
++#ifdef CONFIG_UML_INPROC
++/* Reads have a queue, and so tags, of their own. Else the writes that the host holds up have all of them, and each read waits too. */
++static void ubd_map_queues(struct blk_mq_tag_set *set)
++{
++	int i;
++
++	for (i = 0; i < set->nr_maps; i++) {	/* HCTX_TYPE_DEFAULT, HCTX_TYPE_READ */
++		set->map[i].nr_queues = 1;
++		set->map[i].queue_offset = i;
++		blk_mq_map_queues(&set->map[i]);
++	}
++}
++#endif
++
+ static const struct blk_mq_ops ubd_mq_ops = {
+ #ifdef CONFIG_UML_INPROC
+ 	.commit_rqs = ubd_commit_rqs,
++	.map_queues = ubd_map_queues,
+ 	.timeout = ubd_timeout,
+ #endif
+ 	.queue_rq = ubd_queue_rq,
+@@ -1013,6 +1028,10 @@ static int ubd_add(int n, char **error_out)
+ 	ubd_dev->tag_set.timeout = 2 * HZ;	/* ubd_timeout() */
+ #endif
+ 	ubd_dev->tag_set.nr_hw_queues = 1;
++#ifdef CONFIG_UML_INPROC
++	ubd_dev->tag_set.nr_hw_queues = 2;
++	ubd_dev->tag_set.nr_maps = 2;
++#endif
+ 
+ 	err = blk_mq_alloc_tag_set(&ubd_dev->tag_set);
+ 	if (err)
+@@ -1864,7 +1883,8 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+ 		if (ret == -ENOMEM)
+ 			res = BLK_STS_RESOURCE;
+ 		else
+-			res = BLK_STS_DEV_RESOURCE;
++			/* not DEV_RESOURCE: that waits for a request of the same queue to end, and the pipe can be full of those of the other one */
++			res = BLK_STS_RESOURCE;
+ 	}
+ 
+ 	return res;

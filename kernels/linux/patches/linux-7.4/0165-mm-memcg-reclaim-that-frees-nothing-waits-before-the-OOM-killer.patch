@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] mm: memcg: reclaim that frees nothing waits before the OOM killer
+
+A program in a cgroup with memory.max could be killed while its memory could go to a
+free swap device. khugepaged locks the anon_vma of a whole mapping while it makes a
+huge page. Reclaim leaves each page alone whose anon_vma is locked
+(folio_referenced() gives -1). So it frees nothing, and try_charge_memcg() tries 16
+times without a sleep and calls the OOM killer. khugepaged runs with nice 19: with
+one CPU it does not run before that.
+
+Now the task sleeps for 10 ms after a round that freed nothing, and counts as stalled
+on memory (PSI) in that time, as in the wait of memory.high. The time is in ms, so it
+is the same with each HZ: 16 waits take 0.16 s, and at most 0.32 s with HZ=100, where
+one tick is the shortest sleep. A real OOM kill comes later by that. khugepaged
+holds the lock while it copies one huge page; it needs the CPU for that, and the sleep
+gives it.
+
+Only charges of up to 8 pages wait. A charge for a huge page never gets to the OOM
+killer: small pages take its place. A wait there made the first touch of each huge
+page at the limit 0.3 s long.
+
+This makes the kill rare, not impossible: with one CPU another busy program can keep
+khugepaged from running in the 16 waits.
+
+Measured with the check swapthp (192 MiB of huge pages, memory.max 64 MiB, a swap
+disk, khugepaged busy), one CPU, UML, runs with an OOM kill: 30 of 48 in ptrace mode
+and 26 of 48 in seccomp mode without this patch, 0 of 96 with it. The first touch of a
+huge page at a limit with no swap: 0.1 to 2.5 ms without it, 0.1 to 0.6 ms with it.
+
+Origin: podos, T-215. Linux 7.4 has this fault.
+
+Reproducer: swapthp (kernels/linux/boot/cover.c) with one CPU.
+---
+ mm/memcontrol.c | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/mm/memcontrol.c b/mm/memcontrol.c
+index ec5acc3..b44e1b1 100644
+--- a/mm/memcontrol.c
++++ b/mm/memcontrol.c
+@@ -2705,6 +2705,12 @@ void __mem_cgroup_handle_over_high(gfp_t gfp_mask)
+ 	css_put(&memcg->css);
+ }
+ 
++/*
++ * How long a charge waits after a round of reclaim that freed nothing. All
++ * MAX_RECLAIM_RETRIES waits take 0.16 s, and 0.32 s with HZ=100.
++ */
++#define MEMCG_RETRY_WAIT_MS	10
++
+ static int try_charge_memcg(struct mem_cgroup *memcg, gfp_t gfp_mask,
+ 			    unsigned int nr_pages)
+ {
+@@ -2806,8 +2812,22 @@ static int try_charge_memcg(struct mem_cgroup *memcg, gfp_t gfp_mask,
+ 	if (nr_reclaimed && nr_pages <= (1 << PAGE_ALLOC_COSTLY_ORDER))
+ 		goto retry;
+ 
+-	if (nr_retries--)
++	if (nr_retries--) {
++		/*
++		 * Reclaim freed nothing. Somebody can hold what it needs: it
++		 * leaves each page alone whose anon_vma is locked, and
++		 * khugepaged (nice 19) locks that of a whole mapping. With one
++		 * CPU, all rounds without a sleep are over before it runs again.
++		 * Not for huge pages: they never get to the OOM killer, and
++		 * regular pages take their place.
++		 */
++		if (nr_pages <= (1 << PAGE_ALLOC_COSTLY_ORDER)) {
++			psi_memstall_enter(&pflags);
++			schedule_timeout_killable(msecs_to_jiffies(MEMCG_RETRY_WAIT_MS));
++			psi_memstall_leave(&pflags);
++		}
+ 		goto retry;
++	}
+ 
+ 	if (gfp_mask & __GFP_RETRY_MAYFAIL)
+ 		goto nomem;

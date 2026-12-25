@@ -1,0 +1,39 @@
+Subject: [PATCH] um: inproc: say that the host refuses one more thread
+
+When the host refuses a new thread (pids.max, TasksMax=, ulimit -u), guest CPUs
+spin for one, and the guest can stand still until the host has room again, or
+until the watcher ends it. Nothing said why. Write one line, one time.
+
+Reproducer: ulimit -u 60 and 24 programs of 8 threads with ncpus=4.
+---
+ arch/um/inproc/host.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 8694c68..589f692 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -806,6 +806,8 @@ void um_spawn_thread(void)
+ 	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
+ 	struct um_hproc *hp = self->hp;
+ 	struct um_hthread *ht;
++	static int said;
++	long err;
+ 
+ 	/* first: who puts the next spare after this line sends a signal of its own */
+ 	xchg(&hp->asked, 0);
+@@ -814,8 +816,13 @@ void um_spawn_thread(void)
+ 		return;
+ 	ht->hp = hp;
+ 	self->step = "new thread";
+-	if (um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht) < 0)
++	err = um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
++	if (err < 0) {
+ 		WRITE_ONCE(hp->spare, ht);
++		/* the guest CPUs that wait for it say nothing, and can wait for ever */
++		if (!xchg(&said, 1))
++			um_hprintf("um: the host refuses one more thread (%ld): a limit of processes (pids.max, TasksMax=, ulimit -u)? Programs wait for it\n", err);
++	}
+ }
+ 
+ /* ---- on a guest CPU ---- */

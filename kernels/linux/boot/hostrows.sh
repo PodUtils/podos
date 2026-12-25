@@ -40,7 +40,7 @@ cp "$d/root/init" "$d/box/hosts-init"
 chmod -R a+rX "$d/box"
 # The containers run as other users: each of them must reach the image.
 case "$(stat -c %A "$image")$(stat -c %A "$(dirname "$image")")" in
-*r-xd*r-x) ;;
+*r[-w]xd*r[-w][xt]) ;;
 *) echo "hostrows.sh: $image and its directory need the mode a+rX, and the image a+x" >&2; exit 64 ;;
 esac
 # A root with the directories of each image, and nothing in them.
@@ -117,6 +117,7 @@ one() {
 	new_res="$res" new_rc="$rc" new_ms="$ms"
 	case "$want" in
 	ok:*) [ "$res" != ok ] || ! grep -aq "${want#ok:}" "$log" || code=pass ;;
+	ok!*) [ "$res" != ok ] || grep -aq "${want#ok!}" "$log" || code=pass ;;
 	ran) case "$res" in ok | partly) code=pass ;; esac ;;
 	*) [ "$res" != "$want" ] || code=pass ;;
 	esac

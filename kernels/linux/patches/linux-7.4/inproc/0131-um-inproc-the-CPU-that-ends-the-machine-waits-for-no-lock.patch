@@ -1,0 +1,66 @@
+Subject: [PATCH] um: inproc: the CPU that ends the machine waits for the others, and for no lock of a stream
+
+The two parts of linux-7.4/0120 that this kernel needs: smp_send_stop() waits
+until the other CPUs stand, at most 1 s, and uml_abort() does not wait for the
+lock of a stream, which a CPU that stands can hold. The rest of 0120 is for
+stub processes.
+---
+ arch/um/inproc/cpu.c    | 11 ++++++++++-
+ arch/um/os-Linux/util.c |  9 ++++++++-
+ 2 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+index 53878f4..d6e0ee9 100644
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -8,6 +8,7 @@
+ #include <linux/kmsg_dump.h>
+ #include <linux/panic_notifier.h>
+ #include <linux/cpu.h>
++#include <linux/delay.h>
+ #include <linux/hardirq.h>
+ #include <linux/init.h>
+ #include <linux/mman.h>
+@@ -100,13 +101,21 @@ void arch_send_call_function_ipi_mask(const struct cpumask *mask)
+ 		um_kick(cpu, UM_PEND_CALL);
+ }
+ 
++/*
++ * Stop the other CPUs and wait until they stand, at most 1 s, as x86 does. A CPU takes the request with interrupts on only, so one
++ * that stands holds no lock that is taken with them off. It can hold any other lock: the caller must take none after this.
++ */
+ void smp_send_stop(void)
+ {
+-	int cpu, me = smp_processor_id();
++	int cpu, me, tries = 0;
+ 
++	guard(irqsave)();	/* two CPUs that stop each other do not both stand */
++	me = smp_processor_id();
+ 	for_each_online_cpu(cpu)
+ 		if (cpu != me)
+ 			um_kick(cpu, UM_PEND_STOP);
++	while (num_online_cpus() > 1 && tries++ < 10000)
++		udelay(100);
+ }
+ 
+ void um_ipi(u32 what, struct uml_pt_regs *regs)
+diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
+index 89b2b88..cf30d31 100644
+--- a/arch/um/os-Linux/util.c
++++ b/arch/um/os-Linux/util.c
+@@ -86,7 +86,14 @@ static inline void __attribute__ ((noreturn)) uml_abort(void)
+ {
+ 	sigset_t sig;
+ 
+-	fflush(NULL);
++	/*
++	 * Not fflush(NULL): a CPU that stands can hold the lock of a stream,
++	 * and this one would wait for it for ever.
++	 */
++	if (!ftrylockfile(stdout)) {
++		fflush_unlocked(stdout);
++		funlockfile(stdout);
++	}
+ 
+ 	if (!sigemptyset(&sig) && !sigaddset(&sig, SIGABRT))
+ 		sigprocmask(SIG_UNBLOCK, &sig, 0);

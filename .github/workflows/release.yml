@@ -27,9 +27,11 @@ jobs:
   kernels:
     if: inputs.from_run == ''
     uses: ./.github/workflows/kernels.yml
-    # The called workflow holds a release job (skipped here) that asks for
-    # these; a caller must grant what a called job asks for.
+    # The called workflow holds jobs (hosts, and release, which is skipped here)
+    # that ask for these; a caller must grant what a called job asks for
+    # (scripts/workflow-permissions.py).
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
