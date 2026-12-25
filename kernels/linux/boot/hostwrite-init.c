@@ -6,7 +6,7 @@
 //   mode=error   the host refuses what is behind 1 MiB of a file: the call says so
 //   mode=edges   a write() that ends in the middle, beside older bytes of the same page;
 //                a line that the host adds to a file that is open here; another file
-//                of the host under the name of one that is open here
+//                of the host under the name of one that is open or mounted here
 //   mode=names   appends to a file, while its other name is looked up
 //
 // Lines "hostwrite: ..." say what was found. The last line is PODOS-BOOT-OK or
@@ -128,6 +128,54 @@ static int rotate(void)
 	return bad + !has("/h2/r.1", "old") + !has("/h2/r", "NEW");
 }
 
+// The host gives the name NAME to another file, and calls the old one NAME.1
+static int replaced(const char *name, const char *text)
+{
+	char from[32], to[32];
+
+	snprintf(from, sizeof(from), "/h2/%s", name);
+	snprintf(to, sizeof(to), "/h2/%s.1", name);
+	return rename(from, to) || put(from, text, O_CREAT | O_EXCL);
+}
+
+// The same with a file that the guest cannot look up by its name again: one that is mounted by itself, as "docker run -v FILE:FILE" does, and /proc/self/fd
+static int no_name(void)
+{
+	char b[64], link[32];
+	int fd, again, n;
+
+	mkdir("/proc", 0755);
+	if (mount("proc", "/proc", "proc", 0, NULL) || put("/used", "", O_CREAT) || put("/fresh", "", O_CREAT) ||
+	    put("/h/used", "old", O_CREAT) || put("/h/fresh", "old", O_CREAT) || put("/h/fd", "old", O_CREAT) ||
+	    mount("/h/used", "/used", NULL, MS_BIND, NULL) || mount("/h/fresh", "/fresh", NULL, MS_BIND, NULL))
+		return 1;
+	fd = open("/used", O_RDONLY);
+	n = read(fd, b, sizeof(b));
+	close(fd);
+	if (n != 3 || replaced("used", "new") || replaced("fresh", "a longer one"))
+		return 1;
+	n = put("/used", "more", O_APPEND) || put("/fresh", "+", O_APPEND);
+	if (n)
+		printf("hostwrite: edges: a mounted file cannot be opened to write: %s\n", strerror(errno));
+	fd = open("/h/fd", O_RDONLY);
+	if (replaced("fd", "new"))
+		return 1;
+	snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+	again = open(link, O_RDWR | O_APPEND);
+	if (again < 0 || write(again, "more", 4) != 4) {
+		printf("hostwrite: edges: an open file cannot be opened to write: %s\n", strerror(errno));
+		n++;
+	}
+	close(again);
+	again = open(link, O_RDONLY);
+	n += again < 0 || close(again) || close(fd);
+	n += !has("/used", "oldmore");
+	umount("/used");
+	umount("/fresh");
+	return n + !has("/h2/used.1", "oldmore") + !has("/h2/used", "new") + !has("/h2/fresh.1", "old") + !has("/h2/fresh", "a longer one+") +
+	       !has("/h2/fd.1", "oldmore") + !has("/h2/fd", "new");
+}
+
 static int edges(void)
 {
 	char *m = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), b[8192];
@@ -170,6 +218,7 @@ shared:
 		bad++;
 	}
 	bad += rotate();
+	bad += no_name();
 	return bad || close(fd);
 }
 

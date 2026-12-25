@@ -12,61 +12,96 @@ other way round a program that read the old file got the new one.
 - A file that is open to write is open to read too, on the host. Say so in hi->mode: no
   reader needs a second open.
 
-What can go wrong: a file system of the host that gives another number for the same file.
-An overlay can do that when somebody opens a file of a lower layer to write. So the
-comparison is with the FD that is open, which changes along, and not with what was known. A
-reader and a writer of such a file saw the same bytes in a container. With no file open
-under the inode, there is no comparison: nothing can go to a wrong place then, and a file
-system with a new number at each look still works.
+- Some openers have no name that can be looked up again: a file that is mounted by itself
+  ("docker run -v FILE:FILE"), and /proc/self/fd. They get the file that is open, one time
+  more, through /proc/self/fd of the host. That is what each Linux does. For the same case
+  hostfs_permission() asks for the rights to the open file when the inode has no name; it
+  gave ENOMEM.
+- With no FD under the inode, what the open finds counts: the inode takes its length and its
+  times. A file that the host has replaced since the look at its name kept the old length,
+  and a write with O_APPEND went into its middle.
+
+What can go wrong:
+- A file system of the host that gives another number for the same file. An overlay can do
+  that when somebody opens a file of a lower layer to write. So the comparison is with the
+  FD that is open, which changes along, and not with what was known. A reader and a writer of
+  such a file saw the same bytes in a container.
+- A host with no /proc: a file that is mounted by itself and open to read cannot be opened
+  to write then, and the open gives ESTALE.
 
 A reader that opens the name while the old file is in use can still get the old file
 (T-273).
 
 Reproducer: kernels/linux/boot/hostwrite.sh, the boot "edges".
 ---
- fs/hostfs/hostfs.h      |  1 +
- fs/hostfs/hostfs_kern.c | 28 +++++++++++++++++++++++++++-
- fs/hostfs/hostfs_user.c | 10 ++++++++++
- 3 files changed, 38 insertions(+), 1 deletion(-)
+ fs/hostfs/hostfs.h      |  3 ++
+ fs/hostfs/hostfs_kern.c | 83 +++++++++++++++++++++++++++++++++++++++++--------
+ fs/hostfs/hostfs_user.c | 46 +++++++++++++++++++++++----
+ 3 files changed, 113 insertions(+), 19 deletions(-)
 
 diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
-index e2f9d93..2a1f583 100644
+index e2f9d93..b7ee9e1 100644
 --- a/fs/hostfs/hostfs.h
 +++ b/fs/hostfs/hostfs.h
-@@ -49,6 +49,7 @@ extern int dup_dir(int fd);
+@@ -49,7 +49,10 @@ extern int dup_dir(int fd);
   */
  extern int check_dir(int root, char *path);
  extern int stat_file(int root, char *path, struct hostfs_stat *p);
 +extern int stat_fd(int fd, struct hostfs_stat *p);
  extern int access_file(int root, char *path, int r, int w, int x);
++extern int access_open(int fd, int r, int w, int x);
++extern int reopen_file(int fd, int w, int append, int special);
  extern int open_file(int root, char *path, int r, int w, int append,
  		     int special);
+ extern void *open_dir(int root, char *path, int *err_out);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index b6d74a7..41047c5 100644
+index b6d74a7..725be76 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
-@@ -443,6 +443,20 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
+@@ -443,8 +443,42 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
  	return 0;
  }
  
++static int hostfs_inode_update(struct inode *ino, const struct hostfs_stat *st);
++
 +/*
-+ * Is the new FD the file that is open under this inode? The host can give the name to another file. Ask what the open one is now, and not what was known:
-+ * an overlay of the host can give the same file another number once somebody has opened it to write. With none open, nothing can go to a wrong place.
++ * Is the new FD the file that is open under this inode? Ask what the open one is now, and not what was known: an overlay of the host can give the same
++ * file another number once somebody has opened it to write.
 + */
 +static bool hostfs_same(struct inode *inode, int fd)
 +{
 +	struct hostfs_stat st, old;
-+	int have = HOSTFS_I(inode)->fd;
 +
-+	if (have == -1)
-+		return true;
-+	return !stat_fd(fd, &st) && !stat_fd(have, &old) && st.ino == old.ino && st.dev.maj == old.dev.maj && st.dev.min == old.dev.min;
++	return !stat_fd(fd, &st) && !stat_fd(HOSTFS_I(inode)->fd, &old) &&
++	       st.ino == old.ino && st.dev.maj == old.dev.maj && st.dev.min == old.dev.min;
++}
++
++/* The first FD of an inode. The host can have changed the file since the look at its name, or put another one there: this one counts, with its length. */
++static void hostfs_first_fd(struct inode *inode, int fd, fmode_t mode)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	unsigned int seq = READ_ONCE(hi->seq);
++	struct hostfs_stat st;
++
++	smp_mb();	/* the number, and then the question: hostfs_refresh() */
++	if (!stat_fd(fd, &st)) {
++		spin_lock(&inode->i_lock);
++		if (seq == hi->seq)
++			hostfs_inode_update(inode, &st);
++		spin_unlock(&inode->i_lock);
++	}
++	hi->fd = fd;
++	hi->mode = mode;
 +}
 +
  static int hostfs_open(struct inode *ino, struct file *file)
  {
++	struct dentry *dentry = file_dentry(file);
++	bool lost;
  	char *name;
-@@ -461,8 +475,10 @@ retry:
+ 	fmode_t mode;
+ 	int err;
+@@ -461,20 +495,40 @@ retry:
  
  	if (mode & FMODE_READ)
  		r = 1;
@@ -76,33 +111,88 @@ index b6d74a7..41047c5 100644
 +		mode |= FMODE_READ;	/* what it is open for then: no second open for a reader */
 +	}
  
- 	name = dentry_name(file_dentry(file));
- 	if (name == NULL)
-@@ -475,6 +491,16 @@ retry:
+-	name = dentry_name(file_dentry(file));
+-	if (name == NULL)
+-		return -ENOMEM;
+-
+-	fd = open_file(host_root(ino->i_sb), name, r, w, HOSTFS_SB(ino->i_sb)->append,
+-		       HOSTFS_SB(ino->i_sb)->special);
+-	__putname(name);
++	/*
++	 * A file that is open here, and whose name is no way to it: the name is gone, or the file is mounted by itself and the host can have given its
++	 * name to another file. As on each Linux the file stays the same one then.
++	 */
++	lost = READ_ONCE(HOSTFS_I(ino)->fd) != -1 && (d_unhashed(dentry) || dentry == file->f_path.mnt->mnt_root) && S_ISREG(ino->i_mode);
++	if (lost) {
++		fd = reopen_file(HOSTFS_I(ino)->fd, w, HOSTFS_SB(ino->i_sb)->append, HOSTFS_SB(ino->i_sb)->special);
++	} else {
++		name = dentry_name(dentry);
++		if (name == NULL)
++			return -ENOMEM;
++		fd = open_file(host_root(ino->i_sb), name, r, w, HOSTFS_SB(ino->i_sb)->append,
++			       HOSTFS_SB(ino->i_sb)->special);
++		__putname(name);
++	}
+ 	if (fd < 0)
  		return fd;
  
  	mutex_lock(&HOSTFS_I(ino)->open_mutex);
 +	/*
 +	 * The host has another file under this name now, and this one is still open here. Its bytes must not go into the other file. The name is looked
-+	 * up again: that gives an inode of its own.
++	 * up again, and that gives an inode of its own. Who comes back with the same dentry (/proc/self/fd) has no name to look up, and gets this file.
 +	 */
-+	if (!hostfs_same(ino, fd)) {
++	if (!lost && HOSTFS_I(ino)->fd != -1 && !hostfs_same(ino, fd)) {
 +		mutex_unlock(&HOSTFS_I(ino)->open_mutex);
 +		close_file(&fd);
-+		d_drop(file_dentry(file));
++		d_drop(dentry);
 +		return -ESTALE;
 +	}
  	/* somebody else had handled it first? */
  	if ((mode & HOSTFS_I(ino)->mode) == mode) {
  		mutex_unlock(&HOSTFS_I(ino)->open_mutex);
+@@ -488,7 +542,7 @@ retry:
+ 		goto retry;
+ 	}
+ 	if (HOSTFS_I(ino)->fd == -1) {
+-		HOSTFS_I(ino)->fd = fd;
++		hostfs_first_fd(ino, fd, mode);
+ 	} else {
+ 		err = replace_file(fd, HOSTFS_I(ino)->fd);
+ 		close_file(&fd);
+@@ -947,8 +1001,7 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+ 
+ 	mutex_lock(&HOSTFS_I(inode)->open_mutex);
+ 	if (HOSTFS_I(inode)->fd == -1) {
+-		HOSTFS_I(inode)->fd = fd;
+-		HOSTFS_I(inode)->mode = FMODE_READ | FMODE_WRITE;
++		hostfs_first_fd(inode, fd, FMODE_READ | FMODE_WRITE);
+ 		fd = -1;
+ 	}
+ 	mutex_unlock(&HOSTFS_I(inode)->open_mutex);
+@@ -1139,8 +1192,12 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+ 	if (desired & MAY_WRITE) w = 1;
+ 	if (desired & MAY_EXEC) x = 1;
+ 	name = inode_name(ino);
+-	if (name == NULL)
+-		return -ENOMEM;
++	if (name == NULL) {
++		/* The name is gone, and somebody has the file open: /proc/self/fd, or a file that is mounted by itself */
++		if (HOSTFS_I(ino)->fd == -1)
++			return -ESTALE;
++		return access_open(HOSTFS_I(ino)->fd, r, w, x) ?: generic_permission(&nop_mnt_idmap, ino, desired);
++	}
+ 
+ 	if (S_ISCHR(ino->i_mode) || S_ISBLK(ino->i_mode) ||
+ 	    S_ISFIFO(ino->i_mode) || S_ISSOCK(ino->i_mode))
 diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
-index a5dbb49..abd93ca 100644
+index a5dbb49..1816954 100644
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
-@@ -363,6 +363,16 @@ int stat_file(int root, char *path, struct hostfs_stat *p)
+@@ -363,9 +363,20 @@ int stat_file(int root, char *path, struct hostfs_stat *p)
  	return err;
  }
  
+-int access_file(int root, char *path, int r, int w, int x)
 +int stat_fd(int fd, struct hostfs_stat *p)
 +{
 +	struct statx buf;
@@ -113,6 +203,55 @@ index a5dbb49..abd93ca 100644
 +	return 0;
 +}
 +
- int access_file(int root, char *path, int r, int w, int x)
++/* The rights to an open file, whatever its name is now */
++int access_open(int fd, int r, int w, int x)
  {
- 	int fd, err, mode = 0;
+-	int fd, err, mode = 0;
++	int err, mode = 0;
+ 	char self[32];
+ 
+ 	if (r)
+@@ -374,16 +385,39 @@ int access_file(int root, char *path, int r, int w, int x)
+ 		mode |= W_OK;
+ 	if (x)
+ 		mode |= X_OK;
+-	fd = beneath(root, path, O_PATH);
+-	if (fd < 0)
+-		return fd;
+ 	err = syscall(SYS_faccessat2, fd, "", mode, AT_EMPTY_PATH);
+ 	/* Linux before 5.8, or the seccomp filter of an old container */
+ 	if (err < 0 && (errno == ENOSYS || errno == EPERM || errno == EINVAL) && have_proc) {
+ 		self_path(self, sizeof(self), fd);
+ 		err = access(self, mode);
+ 	}
+-	return done(-1, fd, err);
++	return err < 0 ? -errno : 0;
++}
++
++int access_file(int root, char *path, int r, int w, int x)
++{
++	int fd = beneath(root, path, O_PATH), err;
++
++	if (fd < 0)
++		return fd;
++	err = access_open(fd, r, w, x);
++	close(fd);
++	return err;
++}
++
++/* An open file one time more, to write too: with its name gone, or given to another file */
++int reopen_file(int fd, int w, int append, int special)
++{
++	int flags = (w ? O_RDWR : O_RDONLY) | (append ? O_APPEND : 0), err = may_open(fd, flags, special), new;
++	char self[32];
++
++	if (err)
++		return err;
++	if (!have_proc)
++		return -ESTALE;
++	self_path(self, sizeof(self), fd);
++	new = open64(self, flags | O_NOCTTY | O_CLOEXEC);
++	return new < 0 ? -errno : new;
+ }
+ 
+ int open_file(int root, char *path, int r, int w, int append, int special)

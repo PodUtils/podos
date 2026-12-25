@@ -13302,11 +13302,18 @@ again and put the result under the inode with `dup3()`, and did not look which f
 
 Run on `uml-smp` and `uml-inproc` of `086f5142`: the renamed file had "old" and not "oldmore", the
 new one "newmore" and not "new". A program that had the old file open to read got the bytes
-of the new one. The function is that of upstream Linux, so each release has it. Releases were not run.
+of the new one. The function is that of upstream Linux. The check is red on `uml-smp` of
+`podos-20261202-3faa81e` (the first release), `podos-20261216-ad0aa94` and
+`podos-20261225-013ed82`, on `uml` of the last two, and on `uml-inproc` of the last one.
+
+A file that is mounted by itself (`docker run -v FILE:FILE`) has the same fault, with no second
+program: read it, let the host replace it, and append to it. When nobody has read it before, the
+bytes go into the middle of the new file: "a l+nger one" for "a longer one" and a "+".
 
 ## Approach
 
-`linux-7.4/0182`: compare the two files. When they differ, look the name up again.
+`linux-7.4/0182`: compare the two files. When they differ, look the name up again. Who has no
+name to look up gets the file that is open.
 
 ## Prove
 
