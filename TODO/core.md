@@ -9653,8 +9653,10 @@ blocking` passes on the T4; no test shows a lost event without it.
    as the runtime of Docker. Written on 2026-12-26.
 3. `podos-vm-gpu.service` in the disk: when the seed has the directory `driver`, it goes in
    place before Docker starts, and the CDI file is written at each boot. Written on
-   2026-12-26. Tested with a fake driver, a fake device and a stub of `nvidia-ctk`. Not
-   shown: a real GPU, and a Docker container that gets it with no NVIDIA runtime.
+   2026-12-26. `vm/boot/check.sh` passes with a disk of this commit on `uml-smp`, with no
+   internet: the driver goes in place one time, `rw/problems` says that there is no GPU, and a
+   container gets a CDI device with no other runtime. A fake device and a stub of
+   `nvidia-ctk` show the rest of the script. Not shown: a real GPU.
 4. `devices.sh`, `driver-files.sh` and `cuda.py` go into the vm release as `vm-gpu-NAME`.
    Written on 2026-12-26.
 5. Run `gpu-test.sh` again on a host with a GPU: it uses the steps 2 and 3 now.
