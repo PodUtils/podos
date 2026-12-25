@@ -11,6 +11,9 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
   threads serve these calls. When one of them is awake, the CPU looks 10 us whether
   the call is done: most are, and nobody has to be woken. hostfs uses it for
   write, fsync and truncate.
+- What these threads share they read and write with the atomic functions of the
+  compiler, also under their lock. GCC 14 removed a counter that was plain, and the
+  first write on hostfs hung.
 - A write-back on hostfs sleeps now, so a truncate could cut the file on the host in
   the middle of it, and the late write made the file long again, with the old data.
   Now a truncate waits for the write-backs of the file, and each of them looks at the
@@ -34,7 +37,7 @@ and modes on hostfs (T-222).
 Reproducer: kernels/linux/boot/hostjob.sh.
 ---
  arch/um/drivers/chan_user.c |   9 ++
- arch/um/drivers/line.c      |  38 +++++-
+ arch/um/drivers/line.c      |  38 ++++-
  arch/um/drivers/line.h      |   1 +
  arch/um/include/shared/os.h |  22 +++
  arch/um/kernel/Makefile     |   2 +
@@ -42,10 +45,10 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/kernel/um_arch.c    |   1 +
  arch/um/os-Linux/Makefile   |   3 +
  arch/um/os-Linux/file.c     |   1 +
- arch/um/os-Linux/hostjob.c  | 325 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/hostjob.c  | 335 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
  fs/hostfs/hostfs_kern.c     | 111 ++++++++++++---
- 12 files changed, 588 insertions(+), 22 deletions(-)
+ 12 files changed, 598 insertions(+), 22 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -363,10 +366,10 @@ index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..b63af467278fb0281f69c4ed27555b30
  
 diff --git a/arch/um/os-Linux/hostjob.c b/arch/um/os-Linux/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0ab5aa8fcf
+index 0000000000000000000000000000000000000000..9b8f1dfd59c5bd13f04aea8434181f1aca2c84a6
 --- /dev/null
 +++ b/arch/um/os-Linux/hostjob.c
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,335 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host threads for calls that can wait in the host, and for the output of a console that is a file.
@@ -414,6 +417,14 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +#define JOB_THREADS	4
 +#define JOB_LOOK_NS	50000	/* a program that writes piece by piece has its next one soon */
 +
++/*
++ * Words that several threads use, also under the lock. syscall() is declared as a function that calls nothing here, so a compiler takes a plain
++ * job_idle++ before a futex and job_idle-- after it as nothing at all, and removes both. GCC 14 does, and then nobody was woken.
++ */
++#define get(x)		__atomic_load_n(&(x), __ATOMIC_RELAXED)
++#define set(x, v)	__atomic_store_n(&(x), v, __ATOMIC_RELAXED)
++#define add(x, n)	__atomic_add_fetch(&(x), n, __ATOMIC_RELAXED)
++
 +static int job_lock;
 +static struct os_job *job_head, **job_tail = &job_head, *job_done;
 +static unsigned int job_seq;
@@ -422,12 +433,12 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +
 +static struct os_job *job_take(void)
 +{
-+	struct os_job *j = job_head;
++	struct os_job *j = get(job_head);
 +
 +	if (j) {
-+		job_head = j->next;
-+		if (!job_head)
-+			job_tail = &job_head;
++		set(job_head, j->next);
++		if (!j->next)
++			set(job_tail, &job_head);
 +	}
 +	return j;
 +}
@@ -443,29 +454,29 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +		while (!(j = job_take())) {
 +			unsigned int seen;
 +
-+			if (more && !job_looks) {
++			if (more && !get(job_looks)) {
 +				long long until = os_nsecs() + JOB_LOOK_NS;
 +
 +				more = 0;
-+				job_looks = 1;
++				set(job_looks, 1);
 +				unlock(&job_lock);
-+				while (!__atomic_load_n(&job_head, __ATOMIC_RELAXED) && os_nsecs() < until)
++				while (!get(job_head) && os_nsecs() < until)
 +					__builtin_ia32_pause();
 +				lock(&job_lock);
-+				job_looks = 0;
++				set(job_looks, 0);
 +				continue;
 +			}
-+			seen = job_seq;
-+			job_idle++;
++			seen = get(job_seq);
++			add(job_idle, 1);
 +			unlock(&job_lock);
 +			sleep_on(&job_seq, seen);
 +			lock(&job_lock);
-+			job_idle--;
++			add(job_idle, -1);
 +		}
 +		/* this one may take long, and who came while a thread looked has woken nobody */
-+		wake = job_head && job_idle && !job_looks;
-+		job_seq += wake;
-+		job_busy++;
++		wake = get(job_head) && get(job_idle) && !get(job_looks);
++		add(job_seq, wake);
++		add(job_busy, 1);
 +		unlock(&job_lock);
 +		if (wake)
 +			wake_one(&job_seq);
@@ -480,7 +491,7 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +				CATCH_EINTR(write(job_bell, "", 1));
 +		}
 +		lock(&job_lock);
-+		job_busy--;
++		add(job_busy, -1);
 +	}
 +	return NULL;
 +}
@@ -488,16 +499,17 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +/* Interrupts are off. 1: the caller looks at the state of the job for a moment (os_job_missed()); 0: it only sleeps. */
 +int os_job_submit(struct os_job *j)
 +{
-+	int look, wake;
++	int look, wake, busy;
 +
 +	j->next = NULL;
 +	lock(&job_lock);
-+	look = job_looks || (job_busy && job_busy < JOB_THREADS);
-+	j->state = look ? OS_JOB_LOOKED_AT : OS_JOB_SENT;
-+	*job_tail = j;
-+	job_tail = &j->next;
-+	wake = !look && job_idle;
-+	job_seq += wake;
++	busy = get(job_busy);
++	look = get(job_looks) || (busy && busy < JOB_THREADS);
++	set(j->state, look ? OS_JOB_LOOKED_AT : OS_JOB_SENT);
++	set(*get(job_tail), j);
++	set(job_tail, &j->next);
++	wake = !look && get(job_idle);
++	add(job_seq, wake);
 +	unlock(&job_lock);
 +	if (wake)
 +		wake_one(&job_seq);
@@ -510,8 +522,8 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +	int wake;
 +
 +	lock(&job_lock);
-+	wake = job_head && job_idle && !job_looks;
-+	job_seq += wake;
++	wake = get(job_head) && get(job_idle) && !get(job_looks);
++	add(job_seq, wake);
 +	unlock(&job_lock);
 +	if (wake)
 +		wake_one(&job_seq);
@@ -591,14 +603,14 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +	for (;;) {
 +		unsigned int seen = __atomic_load_n(&out_seq, __ATOMIC_SEQ_CST);
 +
-+		if (__atomic_load_n(&out_head, __ATOMIC_ACQUIRE) == out_tail) {
++		if (__atomic_load_n(&out_head, __ATOMIC_ACQUIRE) == get(out_tail)) {
 +			__atomic_store_n(&out_asleep, 1, __ATOMIC_SEQ_CST);
 +			sleep_on(&out_seq, seen);
 +			__atomic_store_n(&out_asleep, 0, __ATOMIC_SEQ_CST);
 +			continue;
 +		}
-+		ring_get(out_tail, &rec, sizeof(rec));
-+		for (at = out_tail + sizeof(rec), bad = 0; rec.len; rec.len -= n, at += n) {
++		ring_get(get(out_tail), &rec, sizeof(rec));
++		for (at = get(out_tail) + sizeof(rec), bad = 0; rec.len; rec.len -= n, at += n) {
 +			n = rec.len < sizeof(b) ? rec.len : sizeof(b);
 +			ring_get(at, b, n);
 +			bad += write_all(rec.fd, b, n);
@@ -617,7 +629,7 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +/* Does a thread write what goes to this FD? Known after the first write. */
 +int os_out_is_file(int fd)
 +{
-+	return fd >= 0 && fd < (int)sizeof(out_kind) && out_kind[fd] > 0 && __atomic_load_n(&out_runs, __ATOMIC_ACQUIRE);
++	return fd >= 0 && fd < (int)sizeof(out_kind) && get(out_kind[fd]) > 0 && __atomic_load_n(&out_runs, __ATOMIC_ACQUIRE);
 +}
 +
 +/*
@@ -627,34 +639,35 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +int os_out_file(int fd, const void *buf, unsigned long n, int drop)
 +{
 +	struct out_rec rec = { .fd = fd, .len = n };
-+	unsigned long room;
++	unsigned long room, head;
 +	int on, ret = n;
 +
 +	if (!__atomic_load_n(&out_runs, __ATOMIC_ACQUIRE) || !n || n > OUT_SIZE / 2)
 +		return -1;
-+	if (fd < 0 || fd >= (int)sizeof(out_kind) || !out_kind[fd]) {
++	if (fd < 0 || fd >= (int)sizeof(out_kind) || !get(out_kind[fd])) {
 +		struct stat st;
 +		int file = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
 +
 +		if (fd >= 0 && fd < (int)sizeof(out_kind))
-+			out_kind[fd] = file ? 1 : -1;
++			set(out_kind[fd], file ? 1 : -1);
 +		if (!file)
 +			return -1;
-+	} else if (out_kind[fd] < 0) {
++	} else if (get(out_kind[fd]) < 0) {
 +		return -1;
 +	}
 +	on = um_set_signals(0);
 +	lock(&out_lock);
-+	room = OUT_SIZE - (out_head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE));
++	head = get(out_head);
++	room = OUT_SIZE - (head - __atomic_load_n(&out_tail, __ATOMIC_ACQUIRE));
 +	if (room < n + sizeof(rec)) {
 +		if (drop)
 +			__atomic_add_fetch(&out_lost, n, __ATOMIC_SEQ_CST);
 +		else
 +			ret = 0;
 +	} else {
-+		ring_put(out_head, &rec, sizeof(rec));
-+		ring_put(out_head + sizeof(rec), buf, n);
-+		__atomic_store_n(&out_head, out_head + sizeof(rec) + n, __ATOMIC_RELEASE);
++		ring_put(head, &rec, sizeof(rec));
++		ring_put(head + sizeof(rec), buf, n);
++		__atomic_store_n(&out_head, head + sizeof(rec) + n, __ATOMIC_RELEASE);
 +	}
 +	__atomic_add_fetch(&out_seq, 1, __ATOMIC_SEQ_CST);
 +	unlock(&out_lock);
@@ -668,7 +681,7 @@ index 0000000000000000000000000000000000000000..cc542347a849910f652334b3f6c36e0a
 +void os_out_forget(int fd)
 +{
 +	if (fd >= 0 && fd < (int)sizeof(out_kind))
-+		out_kind[fd] = 0;
++		set(out_kind[fd], 0);
 +}
 +
 +/* Before this process ends, on any thread of any process of it: what is in the ring gets this long. After that each write is direct. */
