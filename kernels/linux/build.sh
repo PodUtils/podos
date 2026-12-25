@@ -304,7 +304,7 @@ step_dist() {
 			EXTMOD_HOSTPKG_CONFIG="env PKG_CONFIG_LIBDIR=$hsr/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$hsr pkg-config --static" \
 			make_k -s -j"$jobs" bindeb-pkg KDEB_PKGVERSION="$(make_k -s kernelrelease)-1.$mark" \
 			KDEB_SOURCENAME="${DEB_SOURCENAME:-linux-podos}" KDEB_CHANGELOG_DIST=podos KDEB_COMPRESS=xz \
-			SOURCE_DATE_EPOCH="$SRC_EPOCH" \
+			SOURCE_DATE_EPOCH="$SRC_EPOCH" KDEB_NO_LIBC_DEV=1 \
 			DPKG_FLAGS=-d
 		rm -f "$work/build"/linux-image-*-dbg_*.deb
 		mv "$work/build"/linux-image-*.deb "$work/build"/linux-headers-*.deb "$out/"
@@ -313,8 +313,10 @@ step_dist() {
 		find "$work/build/headers-check" -type f -exec sh -c '[ "$(head -c 4 "$1" | tail -c 3)" = ELF ]' _ {} \; -print0 |
 			xargs -0 -r env READELF="$tools/llvm/bin/llvm-readelf" "$repo/scripts/check-static.sh" ||
 			die "the headers package holds a program that is not static"
+		[ -z "$(find "$work/build/headers-check" -name '.tmp_*')" ] ||
+			die "the headers package holds a temporary file of kbuild (.tmp_*, T-220)"
 		rm -rf "$work/build/headers-check"
-		rm -f "$work/build"/linux-libc-dev_*.deb "$work/build"/*.buildinfo "$work/build"/*.changes
+		rm -f "$work/build"/*.buildinfo "$work/build"/*.changes
 	fi
 	{
 		echo "target $target: $TARGET_DESC"

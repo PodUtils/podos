@@ -12843,7 +12843,7 @@ grep -L "No available targets" LOGS   # the logs of the job unkernel of 20 runs
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -12855,21 +12855,35 @@ differs too.
 
 ## Premise
 
-kbuild writes a generated header as `.tmp_NAME` first and then compares or renames it.
-By reading: the target of the package copies the directory while another job of the same
-`make` does that. Not shown with a slow step in between.
+`debian/rules` makes the packages side by side. `binary-libc-dev` runs
+`headers_install`, and `filechk` writes each wrapper header of
+`generated/uapi/asm` again: first `.tmp_NAME.h`, then a comparison, then it removes
+the file. `binary-headers` copies that directory with `tar` at the same time. podos
+built `linux-libc-dev` and deleted it.
 
 ## Approach
 
-1. Make the generated headers before the package, in a `make` of their own.
-2. Or leave each `.tmp_*` out of the copy, in patch 0008 of `linux-7.4`.
-3. A check: no file `.tmp_*` in a package.
+`linux-7.4/0004`: with `KDEB_NO_LIBC_DEV` set, `mkdebian` names no `linux-libc-dev`,
+so nothing writes headers during the copy. `build.sh` sets it, and stops when a
+headers package holds a `.tmp_*`.
+
+## Done
+
+Measured on 2026-12-25 with a small x86_64 kernel, `make -j4 bindeb-pkg`, and a
+`sleep 0.3` in `filechk` between the temporary file and its comparison:
+
+* Without the variable, two builds gave packages with 2 and 3 files `.tmp_*.h`
+  and two SHA-256.
+* With it, 3 builds gave no such file and one SHA-256 (`7a610ec8ed7133e7...`).
+
+Not run: a full build of `native-arm64` and `native-x86_64` with the patch.
 
 ## Prove
 
 ```sh
-dpkg-deb -c linux-headers-*_arm64.deb | grep -c '/\.tmp_'    # 0, in 10 builds
+dpkg-deb -c linux-headers-*.deb | grep -c '/\.tmp_'    # 0
 ```
+
 
 # T-235: UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s
 

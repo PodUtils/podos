@@ -1,0 +1,42 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] kbuild: deb-pkg: no linux-libc-dev package with KDEB_NO_LIBC_DEV
+
+debian/rules makes the packages side by side. binary-libc-dev runs
+headers_install, which writes each generated wrapper header again: filechk
+writes .tmp_NAME.h into arch/*/include/generated/uapi/asm, compares it and
+removes it. At the same time binary-headers copies that directory with
+tar. So the linux-headers package can hold a .tmp_NAME.h, and two builds
+of the same tree give two packages.
+
+With KDEB_NO_LIBC_DEV set, mkdebian does not name linux-libc-dev, so
+nothing writes headers while binary-headers copies them. podos does not
+ship that package.
+
+What can go wrong: a build that needs linux-libc-dev and sets the variable
+gets no such package. Without the variable nothing changes.
+
+Reproducer: put "sleep 1;" after "$(filechk_$(1)); } > $(tmp-target);" in
+scripts/Kbuild.include, run make -j4 bindeb-pkg, and list the files of the
+linux-headers package: without this patch it holds .tmp_*.h.
+---
+--- a/scripts/package/mkdebian
++++ b/scripts/package/mkdebian
+@@ -222,7 +222,7 @@
+  files, version: ${KERNELRELEASE}.
+ EOF
+ 
+-if [ "${SRCARCH}" != um ]; then
++if [ "${SRCARCH}" != um ] && [ -z "${KDEB_NO_LIBC_DEV:-}" ]; then
+ cat <<EOF >> debian/control
+ 
+ Package: linux-libc-dev
+@@ -234,7 +234,9 @@
+  are used by the installed headers for GNU glibc and other system libraries.
+ Multi-Arch: same
+ EOF
++fi
+ 
++if [ "${SRCARCH}" != um ]; then
+ if is_enabled CONFIG_MODULES; then
+ cat <<EOF >> debian/control
+ 
