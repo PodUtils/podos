@@ -15,6 +15,11 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   window   passt takes all that the guest sends within the window that it offers,
            and offers no more than its send buffer can have (tcp_wmem): 10 uploads
            of 48 MiB, always the whole window at once
+  pause    the same to a program that stops to read one time, until the window is 0: it
+           opens again by itself, and this guest never asks. And connections with no
+           traffic to a program with a small window cost passt no CPU
+  slow     the same without chance: the server reads nothing until the window has settled
+           (slow.py)
   remote   the same to a server that is far away (remote.py), in a network
            namespace. Skipped where the host gives no such namespace;
            PASST_REMOTE=require makes that a failure
@@ -130,16 +135,19 @@ class Guest:
         raise SystemExit(f"check: no TCP segment for port {port}")
 
 
-def upload(g, port, sport, total, dst=GW, patience=0.3, mss=1460):
-    """Send total bytes, always as much as the window allows. The bytes that passt took
-    before it asked for some again (total when it never did), and the greatest window."""
-    def scale(o):
-        while len(o) > 2 and o[0]:
-            if o[0] == 3:
-                return o[2]
-            o = o[1:] if o[0] == 1 else o[o[1]:]
-        return 0
+def scale(o):
+    """The scale of the window in the options of a SYN."""
+    while len(o) > 2 and o[0]:
+        if o[0] == 3:
+            return o[2]
+        o = o[1:] if o[0] == 1 else o[o[1]:]
+    return 0
 
+
+def upload(g, port, sport, total, dst=GW, patience=2, mss=1460):
+    """Send total bytes, always as much as the window allows. The bytes that passt took
+    before it asked for some again (total when it never did), and the greatest window.
+    The patience, in seconds, costs time only when passt is silent: a busy host is no fault."""
     isn, data = 1000, bytes(mss)
     g.send(dst, sport, port, SYN, isn, wscale=8, mss=mss)
     _, peer, _, opts, _ = g.recv(sport, options=True)
@@ -147,7 +155,7 @@ def upload(g, port, sport, total, dst=GW, patience=0.3, mss=1460):
     limit, last = g.window, time.time()
     g.send(dst, sport, port, ACK, isn + 1, peer + 1)
     g.s.settimeout(patience)
-    while acked < total and time.time() < last + 10 * patience:
+    while acked < total and time.time() < last + 3 * patience:
         while sent < total and sent + len(data) <= limit:
             g.send(dst, sport, port, ACK, isn + 1 + sent, peer + 1, data)
             sent += len(data)
@@ -166,21 +174,52 @@ def upload(g, port, sport, total, dst=GW, patience=0.3, mss=1460):
     return acked, most
 
 
-def swallow(sink):
-    """Take one connection and read all of it."""
+def swallow(sink, pause=None, g=None):
+    """Take one connection and read all of it, with one pause after so many bytes, until the window is 0."""
     c, _ = sink.accept()
-    while c.recv(1 << 20):
-        pass
+    n = 0
+    while b := c.recv(1 << 20):
+        n += len(b)
+        if pause and n > pause:
+            pause = None
+            end = time.time() + 5
+            while g.window and time.time() < end:
+                time.sleep(0.001)
+            time.sleep(0.05)
 
 
-def uploads(g, sink, n, what, *to, mss=1460):
+def idle(g, pid, n):
+    """n connections to a program with a window below one segment of an MTU of 65520."""
+    s, held = socket.socket(), []
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+    s.bind(("127.0.0.1", 0))
+    s.listen(n)
+    for sport in range(4600, 4600 + n):
+        g.send(GW, sport, s.getsockname()[1], SYN, 1000, wscale=8, mss=61440)
+        _, seq, _, _, _ = g.recv(sport)
+        g.send(GW, sport, s.getsockname()[1], ACK, 1001, seq + 1)
+        held.append(s.accept())
+        g.send(GW, sport, s.getsockname()[1], ACK | PSH, 1001, seq + 1, b"x" * 100)
+        g.recv(sport)
+
+    def ticks():
+        with open(f"/proc/{pid}/stat", encoding="ascii") as f:
+            return sum(map(int, f.read().rsplit(")", 1)[1].split()[11:13]))
+    time.sleep(1)
+    before = ticks()
+    time.sleep(2)
+    took = (ticks() - before) / os.sysconf("SC_CLK_TCK")
+    need(took < 0.2, f"pause: {n} connections with no traffic and a small window: {took:.2f} s of CPU in 2 s")
+
+
+def uploads(g, sink, n, what, *to, mss=1460, first=4300, pause=None, mib=48):
     """n times upload(): passt takes all, and offers no more than a send buffer can have."""
     with open("/proc/sys/net/ipv4/tcp_wmem", encoding="ascii") as f:
         room = int(f.read().split()[2])
-    total = (48 << 20) // mss * mss if mss == 1460 else mss * 4000
+    total = (mib << 20) // mss * mss if mss == 1460 else mss * 4000
     for k in range(n):
-        threading.Thread(target=swallow, args=(sink,), daemon=True).start()
-        took, most = upload(g, sink.getsockname()[1], 4300 + k, total, *to, mss=mss)
+        threading.Thread(target=swallow, args=(sink, pause and pause + k % 10 * 300000, g), daemon=True).start()
+        took, most = upload(g, sink.getsockname()[1], first + k, total, *to, mss=mss)
         need(took == total and most <= room,
              f"{what}: passt took {took >> 20} of {total >> 20} MiB and offered {most >> 10} KiB at most (send buffer: {room >> 10})")
 
@@ -273,11 +312,14 @@ def main(argv):
     passt = os.path.abspath(argv[1])
     with workdir("passt-check-") as d:
         check(passt, d)
+    here = os.path.dirname(os.path.abspath(__file__))
+    if subprocess.run([sys.executable, "-I", os.path.join(here, "slow.py"), passt]).returncode:
+        return 1
     ns = ["unshare", "--map-root-user", "--net"] if os.geteuid() else ["unshare", "--net"]
     if subprocess.run([*ns, sys.executable, "-I", "-c", "open('/dev/net/tun', 'r+b', 0)"], stderr=subprocess.DEVNULL).returncode:
         print("passt check: remote: skipped: no network namespace with a tun")
         return 1 if os.environ.get("PASST_REMOTE") == "require" else 0
-    return subprocess.run([*ns, sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "remote.py"), passt]).returncode
+    return subprocess.run([*ns, sys.executable, "-I", os.path.join(here, "remote.py"), passt]).returncode
 
 
 def check(passt, d):
@@ -352,6 +394,8 @@ def check(passt, d):
         need(brought(1, b"end"), "resend: data with a FIN: the host gets it one time")
 
         uploads(g, socket.create_server(("127.0.0.1", 0)), 10, "window")
+        uploads(g, socket.create_server(("127.0.0.1", 0)), 30, "pause", first=4500, pause=2 << 20, mib=16)
+        idle(g, p.pid, 20)
 
         c = socket.socket()
         c.setblocking(False)

@@ -233,6 +233,8 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0008` | a UML kernel that restarts in place connects again and never closed its old socket: the new connection takes its place. Only the same process can do that |
 | `0009` | an ACK for the guest got lost, and the guest sends the data again: it gets the ACK again. Before, one login of some 700 beside busy CPUs stood still for a minute or more |
 | `0010` | the window for the guest fits the free send buffer of the socket. Before, passt offered more, threw away what did not fit, and an upload to a program on the same host could fall to less than 1 MiB/s; and with an MTU of 1500 the window stood below one segment, so an upload to a far server ran at a third of the line |
+| `0011` | a program of the host that read nothing for a moment left a window of less than one segment behind, and no update followed: the guest found the room with its probe timer only, after 200 ms and more |
+| `0013` | the window leaves room for what the kernel keeps beside the data. Before, some uploads with segments of 1460 bytes lost data inside the window that passt had offered |
 
 passt can be updated under a running guest, with a kernel that has patch
 `linux-7.4/0127` (T-233): end it, and start the new one with the same words on the same
@@ -294,6 +296,13 @@ names a file of words that must not occur either.
 * Forwarding is on before Docker starts (`/usr/lib/sysctl.d/60-podos-vm.conf`).
   Docker then leaves the policy of `FORWARD` at `ACCEPT`, and Incus, LXD and
   libvirt have a network beside it.
+* The interface has the queue `fq` (`net.core.default_qdisc`, the same file). The
+  `fq_codel` of Ubuntu drops packets by their age: after passt stood still for 5 s
+  under full load, 10 of 36 TCP connections hung for a minute or more, and 0 of 44
+  with `fq` (T-330).
+  Its limit for one flow is 10000 packets, for `eth0` only
+  (`/etc/systemd/network/10-netplan-eth0.network.d/50-podos-vm.conf`): with the
+  default of 100, bursts of UDP lost most of their packets.
 * Writers wait when 200 MB are not on the disk yet (`vm.dirty_bytes`, the same
   file). On a slow disk of the host (some 10 MB/s) a login fell from 16 s to half
   a second, `docker stop` from 30 s to 5 to 10 s, and builds took the same time.

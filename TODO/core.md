@@ -13141,9 +13141,27 @@ guest waited for its probe timer.
 `0010`: the window is never above the free send buffer, and a window below one segment is 0, so
 that an update follows. A queue of 256 places gave nothing that is separate from the noise.
 
-Open: passt takes the overhead of the send buffer for single small segments too low. A guest in
-Python that sends frames of 1460 bytes one by one lost data after some MiB. No upload of a UML
-guest showed it.
+passt patch `0013`: the share of the send buffer that the kernel needs beside the data was taken from
+the queue as it was. passt offered up to 97 % of the free space, and then lost data in two cases. Data
+that goes out at once needs 832 bytes more for each packet, for as many packets as the congestion
+window allows. And when the line to a far server drops packets, the kernel splits its buffers to send
+parts again. Now the window leaves room for both. `0011`: a window below one segment gets an update.
+
+Uploads that lost data, of a guest in Python with segments of 1460 bytes, to a server of the same host
+that stops to read: 7 of 120 without `0013`, 0 of 120 with it. Uploads of `uml-smp` (2 CPUs, MTU 1500)
+to a server at 20 ms whose line drops packets, 4 rounds of 2 s in turns on a busy machine:
+
+| passt | 1 upload: MiB/s, segments sent again | 4 uploads |
+| --- | --- | --- |
+| `0010` | 71 (52 to 82), 0 | 91 (64 to 122), 1305 |
+| `0011` and `0013` | 73 (62 to 94), 0 | 85 (59 to 105), 22 |
+
+In a series of 5 rounds before that, one upload with `0010` sent 1751 segments again in 2 of 5 rounds.
+
+The cost: with a maximum of `tcp_wmem` of 200 to 400 KB and an MTU of 65520 uploads were about 20 %
+slower. With the default of 4 MB there is none.
+
+Open: the table below with these patches on a quiet machine, and IPv6.
 
 ## Prove
 
@@ -13203,7 +13221,8 @@ kernels/linux/build.sh uml-smp boot      # vecnet: "a process stood still for"
 2026-12-25, a leased machine, `uml-smp`, passt stopped for 2 s. Without the patch a process stood
 still for 1.43 s with one CPU, with it 0.07 s. passt stopped for 12 s, one CPU, UDP: without it the
 guest sent no more in the last 2 s of the test in 5 of 9 boots of two older versions, with it it did in
-4 of 4.
+4 of 4. `uml` with one CPU, `vecnet`: 0.04 s and no packet
+dropped with the patch, 1.94 s and 1536 dropped without it.
 
 # T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
 
@@ -13243,3 +13262,86 @@ one of at least seven CPU models by chance, and KVM shows no `INVLPGB` to a gues
 grep -c invlpgb /proc/cpuinfo   # on the host: not 0
 kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG   # pass
 ```
+
+# T-330: UML: TCP connections of the guest hang for minutes after passt stood still under full load
+
+**Source:** The load test of the release candidate, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** M
+**Status:** partial
+
+## Problem
+
+passt gets no CPU for 3 to 13 s (SIGSTOP) while the guest sends TCP and floods UDP. Afterwards some
+of the TCP connections on which the guest sends hang for a minute or more: 10 of 36 with a stop
+of 5 s.
+
+## Premise
+
+Captures in the guest and at passt show the same segments: the driver loses none. The trace
+`skb:kfree_skb` names the queue of the guest (`QDISC_DROP`).
+
+- `fq_codel` drops a packet by its age. After the stop all packets that wait are old. The
+  kernels have `CONFIG_DEFAULT_NET_SCH="fq"`, but `/etc/sysctl.d/10-bufferbloat.conf` of Ubuntu
+  sets `fq_codel`.
+- passt keeps nothing that comes after a gap. It sends two repeated ACKs, and Linux wants three.
+  It remembers the last one by 8 bits of the sequence number: with segments of 61440 bytes these
+  never change, so a later gap gets none. Only the timer of the guest is left, which doubles.
+
+`tc -s qdisc` does not count these drops: it showed 1 of 5.
+
+| Queue, passt | hanging connections, stop of 5 s | 13 s |
+| --- | --- | --- |
+| `fq_codel`, 0010 | 10 of 36 | |
+| `pfifo`, 0010 | 0 of 12 | |
+| `fq`, 0010 | 0 of 32 | 0 of 12 |
+| `fq_codel`, more repeated ACKs (a test) | 1 of 16 | |
+
+`uml-inproc` with 4 CPUs, one series after the other, `fq` set by hand in the running guest.
+
+## Approach
+
+1. The disk of the VM: `net.core.default_qdisc = fq` in `/usr/lib/sysctl.d/60-podos-vm.conf`,
+   which sorts after the file of Ubuntu.
+   `fq` holds 100 packets of one flow by default. `[FairQueueing]` of systemd-networkd sets 10000
+   for `eth0`, and 20000 for all flows, so that one flow does not fill the queue.
+2. passt: three repeated ACKs for each gap, remembered by the whole number. Written as patch `0012`
+   on the branch `wip/w-net`, not released: it does not end the hangs. With `fq_codel`, `uml-inproc`
+   with 3 CPUs and a stop of 5 s, in turns, 4 of 24 connections hung without it and 5 of 16 with it. In
+   one of them the guest had sent the missing segment again, that one was dropped too, and its timer
+   stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
+   uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
+
+Open: TCP of a container. It still hangs with each queue, and nothing is dropped there. Captures in
+the container, at `eth0` and at passt show why. After a timeout Linux gives a connection a new hash
+(`net.core.txrehash`). The packets of a container belong to no socket on `eth0`, so the queue sorts
+them by that hash, and new ones overtake 64 KiB of the old flow, by up to half a second. passt keeps
+nothing after this gap. In 5 s stops with the flood from the guest and the limits below 11 of 24 such
+connections hung. `fq_codel` sorts all packets by the hash, `fq` those of the guest by the socket.
+Ways: `0012`, or passt keeps what comes after a gap, or `net.core.txrehash=0` in each container.
+
+UDP with packets of 1400 bytes, 3 rounds, packets lost (median), in the VM with 3 CPUs:
+
+| From, what | `fq_codel` | `fq` | `fq`, 1000 | `fq`, 10000 |
+| --- | --- | --- | --- | --- |
+| container, 1000 at once | 0 | 494 | 0 | 0 |
+| container, 5000 at once | 0 | 2379 | 541 | 0 |
+| container, 200 Mbit/s for 2 s (about 35000) | 1 | 6049 | 0 | 0 |
+| container, 800 Mbit/s for 2 s (about 125000) | 11850 | 57742 | 26866 | 6184 |
+| guest, 1000 at once | 0 | 394 | 0 | 0 |
+| guest, 5000 at once | 0 | 3768 | 3251 | 0 |
+| guest, 200 Mbit/s for 2 s | 1 | 4409 | 0 | 0 |
+| guest, 800 Mbit/s for 2 s | 165 | 40971 | 39472 | 0 |
+
+A burst of 200 packets lost nothing with any of them.
+
+## Prove
+
+```sh
+vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age, with room for a burst"
+```
+
+2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as
+the disk is, and green after a cold boot with the new file. Not run: an image that was built with it.

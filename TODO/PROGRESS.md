@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 211 entries: 49 open, 25 partial, 0 blocked, 137 done.
+`TODO/INDEX.md` holds 212 entries: 49 open, 26 partial, 0 blocked, 137 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -168,6 +168,8 @@ each sibling issue addressed to podos, with its state.
 73. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
     an 8370C.
 74. T-290 (P3, M2): docker load takes no OCI archive of podos.
+75. T-330 (P1, M1, partial): UML: TCP connections of the guest hang for
+    minutes after passt stood still under full load.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

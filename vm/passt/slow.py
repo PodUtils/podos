@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""The case "slow" of check.py: a server on this host reads nothing for some time.
+
+    slow.py PASST
+
+The window for the guest becomes less than one segment, and mostly not zero. When the
+server reads again, passt says so. The guest here never asks for it: a real one asks
+after 200 ms and more (patch 0011).
+Exit codes: 0 it passes, 1 it fails, 64 usage.
+"""
+
+import os
+import socket
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check  # noqa: E402
+
+
+class Upload:
+    """A guest that sends whole segments only, as far as the window allows."""
+
+    def __init__(self, g, sport, mss):
+        self.g, self.sport, self.mss = g, sport, mss
+        s = socket.create_server(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        g.s.settimeout(5)
+        g.send(check.GW, sport, self.port, check.SYN, 1000, wscale=8, mss=mss)
+        _, self.peer, _, opts, _ = g.recv(sport, options=True)
+        self.shift, self.limit = check.scale(opts), g.window
+        self.server, _ = s.accept()
+        self.sent, self.acked, self.window = 0, 0, g.window
+        g.send(check.GW, sport, self.port, check.ACK, 1001, self.peer + 1)
+
+    def go(self, seconds, end=lambda: False):
+        """Send, until passt has said nothing for this time or end() is true."""
+        while not end():
+            while self.sent + self.mss <= self.limit:
+                self.g.s.settimeout(5)
+                self.g.send(check.GW, self.sport, self.port, check.ACK, 1001 + self.sent, self.peer + 1, bytes(self.mss))
+                self.sent += self.mss
+            self.hear(seconds)
+            if self.quiet:
+                return
+
+    def hear(self, seconds):
+        self.g.s.settimeout(seconds)
+        self.quiet = False
+        try:
+            _, _, ack, _, _ = self.g.recv(self.sport)
+        except TimeoutError:
+            self.quiet = True
+            return
+        self.acked, self.window = ack - 1001 & 0xFFFFFFFF, self.g.window << self.shift
+        self.limit = max(self.limit, self.acked + self.window)
+
+    def read(self):
+        """The server reads all that came."""
+        self.server.setblocking(False)
+        n = 0
+        try:
+            while b := self.server.recv(1 << 20):
+                n += len(b)
+        except BlockingIOError:
+            return n
+        return n
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 64
+    with check.workdir("passt-check-") as d:
+        os.chmod(d, 0o777)
+        p, g = check.start(argv[1], d, "-m", "65520")
+        try:
+            for k, mss in enumerate((61440, 61440, 61440, 1460)):
+                u = Upload(g, 4500 + k, mss)
+                u.go(0.3)
+                shut, took = u.window, u.read()
+                u.go(1.5, lambda u=u: u.window >= u.mss)
+                check.need(shut < mss <= u.window, f"slow: segments of {mss} bytes: the window was {shut}, the server "
+                           f"read {took} bytes, and now it is {u.window}")
+        finally:
+            p.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

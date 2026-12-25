@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**211 entries: 49 open, 25 partial, 0 blocked, 137 done.**
+**212 entries: 49 open, 26 partial, 0 blocked, 137 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 10 | 0 | 59 | 70 |
+| P1 | 1 | 11 | 0 | 59 | 71 |
 | P2 | 14 | 11 | 0 | 59 | 84 |
 | P3 | 34 | 4 | 0 | 17 | 55 |
-| All | 49 | 25 | 0 | 137 | 211 |
+| All | 49 | 26 | 0 | 137 | 212 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -251,3 +251,4 @@ There is no `XL`: split larger work into two entries.
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
 | [T-280](core.md) | P2 | S | M3 | task | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
+| [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
