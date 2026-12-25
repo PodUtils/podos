@@ -41,6 +41,7 @@ cp "$image" "$dir/linux" && chmod 755 "$dir/linux"
 log="$dir/console.log" rc=0
 : >"$log"
 # The shell goes into the cgroup first, so that each process of the guest starts there.
+# shellcheck disable=SC2024 # the log is a file of the user
 sudo -n sh -c 'echo $$ >"$1/cgroup.procs" && shift && exec "$@"' sh "$cg" setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups \
 	env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 "$((secs + 120))" "$dir/linux" mem=512M ncpus=2 um.stuck_end=15 \
 	initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=quota panic=-1 </dev/null >"$log" 2>&1 &
