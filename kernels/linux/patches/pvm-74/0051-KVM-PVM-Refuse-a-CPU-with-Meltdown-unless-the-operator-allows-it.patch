@@ -1,0 +1,53 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Refuse a CPU with Meltdown unless the operator allows it
+
+kvm_pvm refuses a host with KPTI, so the operator boots with pti=off. On a CPU
+with Meltdown (Intel before Cascade Lake) that takes the only protection away:
+the page table of a guest has the kernel of the host, and the guest is in user
+mode, so it can read all memory of the host. Nothing said so.
+
+Refuse to load on such a CPU, with one line. allow_meltdown=1 loads the module for
+an operator who trusts each guest.
+
+The comment also says why a guest needs no L1D flush: KVM has the same answer
+for kvm_intel with ept=0 (VMENTER_L1D_FLUSH_EPT_DISABLED).
+
+Test: the load of the module in kernels/linux/boot/pvm-outer.c, with a CPU model
+that has the fault (PVM_CPU=Skylake-Server).
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -38,6 +38,10 @@ MODULE_LICENSE("GPL");
+ static bool __read_mostly enable_cpuid_intercept = 0;
+ module_param_named(cpuid_intercept, enable_cpuid_intercept, bool, 0444);
+ 
++static bool __read_mostly allow_meltdown = 0;
++module_param(allow_meltdown, bool, 0444);
++MODULE_PARM_DESC(allow_meltdown, "Load on a CPU with Meltdown: each guest can then read all memory of the host");
++
+ static bool __read_mostly is_intel;
+ 
+ static inline bool is_smod(struct vcpu_pvm *pvm)
+@@ -3435,6 +3439,19 @@ static int __init hardware_cap_check(void)
+ 		pr_warn("Support for host KPTI is not included yet.\n");
+ 		return -EOPNOTSUPP;
+ 	}
++	/*
++	 * The page table of a guest maps the kernel of the host, and the guest
++	 * runs in user mode. Only KPTI would stop Meltdown.
++	 *
++	 * L1TF needs no flush of the L1D cache here, as in kvm_intel with ept=0: a
++	 * guest does not write the page tables that the CPU uses, and KVM puts
++	 * no address of the guest into an entry that is not present, other than
++	 * with shadow_nonpresent_or_rsvd_mask.
++	 */
++	if (boot_cpu_has_bug(X86_BUG_CPU_MELTDOWN) && !allow_meltdown) {
++		pr_err("This CPU has Meltdown: a guest could read all memory of the host. Load with allow_meltdown=1 only for guests that you trust.\n");
++		return -EOPNOTSUPP;
++	}
+ 	if (boot_cpu_has(X86_FEATURE_FRED)) {
+ 		pr_warn("Support for host FRED is not included yet.\n");
+ 		return -EOPNOTSUPP;

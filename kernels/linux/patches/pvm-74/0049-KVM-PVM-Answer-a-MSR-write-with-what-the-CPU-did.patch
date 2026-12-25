@@ -1,0 +1,136 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Answer a MSR write with what the CPU did
+
+A write of MSR_TSC_AUX and of MSR_MISC_FEATURES_ENABLES told the guest that it had
+worked, also when the CPU refused it. The guest then had a value of the host
+in TSC_AUX, or CPUID faulting that did not fault.
+
+CPUID faulting is worse on an AMD CPU with CPUID_USER_DIS (Zen 5). Linux sets
+X86_FEATURE_CPUID_FAULT for it since 7.1, so kvm_pvm offered the feature and wrote
+MSR 0x140, which an AMD CPU does not have. Each such write must be a #GP in the host
+with a trace in its log, at each switch to that guest. That is read and not seen:
+under KVM an AMD CPU takes the write and does nothing.
+
+Offer CPUID faulting on an Intel CPU only. Use the safe access, keep the old
+value when the CPU refuses the new one, and give the guest the error.
+
+Test: "abi cpuidfault" of kernels/linux/boot/pvm-abi.c, with setcpuid=cpuid_fault
+on a host that is not Intel. "abi tscaux" for TSC_AUX: each CPU takes the 32 bits that
+KVM leaves of the value, so it fails before the patch only with
+kernels/linux/boot/pvm-inject.diff, which plays a CPU that refuses one.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -178,14 +178,25 @@ static bool pvm_disallowed_va(struct kvm_vcpu *vcpu, u64 va)
+ 	return !pvm_guest_allowed_va(vcpu, va);
+ }
+ 
+-static void __set_cpuid_faulting(bool on)
++/*
++ * X86_FEATURE_CPUID_FAULT is also set for an AMD CPU with CPUID_USER_DIS in HWCR.
++ * That CPU does not have MSR_MISC_FEATURES_ENABLES, which PVM uses.
++ */
++static bool pvm_has_cpuid_faulting(void)
++{
++	return boot_cpu_data.x86_vendor == X86_VENDOR_INTEL &&
++	       boot_cpu_has(X86_FEATURE_CPUID_FAULT);
++}
++
++static int __set_cpuid_faulting(bool on)
+ {
+ 	u64 msrval;
+ 
+-	rdmsrq_safe(MSR_MISC_FEATURES_ENABLES, &msrval);
++	if (rdmsrq_safe(MSR_MISC_FEATURES_ENABLES, &msrval))
++		return 1;
+ 	msrval &= ~MSR_MISC_FEATURES_ENABLES_CPUID_FAULT;
+ 	msrval |= (on << MSR_MISC_FEATURES_ENABLES_CPUID_FAULT_BIT);
+-	wrmsrq(MSR_MISC_FEATURES_ENABLES, msrval);
++	return wrmsrq_safe(MSR_MISC_FEATURES_ENABLES, msrval) ? 1 : 0;
+ }
+ 
+ /*
+@@ -222,6 +233,7 @@ static int pvm_update_guest_cpuid_faulting(struct kvm_vcpu *vcpu, struct msr_dat
+ {
+ 	bool guest_enabled = pvm_guest_cpuid_faulting(vcpu);
+ 	bool set_enabled = info->data & MSR_MISC_FEATURES_ENABLES_CPUID_FAULT;
++	u64 old = vcpu->arch.msr_misc_features_enables;
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 	int ret;
+ 
+@@ -240,8 +252,10 @@ static int pvm_update_guest_cpuid_faulting(struct kvm_vcpu *vcpu, struct msr_dat
+ 
+ 	if (guest_enabled != set_enabled && !enable_cpuid_intercept &&
+ 	    !test_thread_flag(TIF_NOCPUID)) {
+-		if (pvm->loaded_cpu_state)
+-			__set_cpuid_faulting(set_enabled);
++		if (pvm->loaded_cpu_state && __set_cpuid_faulting(set_enabled)) {
++			vcpu->arch.msr_misc_features_enables = old;
++			return 1;
++		}
+ 	}
+ 
+ 	return 0;
+@@ -972,13 +986,17 @@ static inline bool is_pvm_feature_control_msr_valid(struct vcpu_pvm *pvm,
+ 	return !(msr_info->data & ~valid_bits);
+ }
+ 
+-static void pvm_update_uret_msr(struct vcpu_pvm *pvm, unsigned int slot,
+-				u64 data, u64 mask)
++static int pvm_update_uret_msr(struct vcpu_pvm *pvm, unsigned int slot,
++			       u64 data, u64 mask)
+ {
++	int ret = 0;
++
+ 	preempt_disable();
+ 	if (pvm->loaded_cpu_state)
+-		kvm_set_user_return_msr(slot, data, mask);
++		ret = kvm_set_user_return_msr(slot, data, mask);
+ 	preempt_enable();
++
++	return ret;
+ }
+ 
+ /*
+@@ -1113,8 +1131,9 @@ static int pvm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		pvm->unused_MSR_IA32_SYSENTER_ESP = data;
+ 		break;
+ 	case MSR_TSC_AUX:
+-		pvm->msr_tsc_aux = data;
+-		pvm_update_uret_msr(pvm, 1, data, -1ull);
++		ret = pvm_update_uret_msr(pvm, 1, data, -1ull);
++		if (!ret)
++			pvm->msr_tsc_aux = data;
+ 		break;
+ 	case MSR_IA32_DEBUGCTLMSR:
+ 		/* It is ignored now. */
+@@ -1129,7 +1148,7 @@ static int pvm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		break;
+ 	case MSR_PLATFORM_INFO:
+ 		if ((data & MSR_PLATFORM_INFO_CPUID_FAULT) &&
+-		     !boot_cpu_has(X86_FEATURE_CPUID_FAULT))
++		    !pvm_has_cpuid_faulting())
+ 			return 1;
+ 		ret = kvm_set_msr_common(vcpu, msr_info);
+ 		break;
+@@ -2907,7 +2926,7 @@ static void pvm_vcpu_reset(struct kvm_vcpu *vcpu, bool init_event)
+ 	 * as supported by default in kvm_arch_vcpu_create(). Therefore, it
+ 	 * should be cleared if the host doesn't support it.
+ 	 */
+-	if (!boot_cpu_has(X86_FEATURE_CPUID_FAULT))
++	if (!pvm_has_cpuid_faulting())
+ 		vcpu->arch.msr_platform_info &= ~MSR_PLATFORM_INFO_CPUID_FAULT;
+ 
+ 	// Non-PVM mode resets
+@@ -3425,7 +3444,7 @@ static int __init hardware_cap_check(void)
+ 		pr_warn("CMPXCHG16B is required for guest.\n");
+ 		return -EOPNOTSUPP;
+ 	}
+-	if (!boot_cpu_has(X86_FEATURE_CPUID_FAULT) && enable_cpuid_intercept) {
++	if (!pvm_has_cpuid_faulting() && enable_cpuid_intercept) {
+ 		pr_warn("Host doesn't support cpuid faulting.\n");
+ 		return -EOPNOTSUPP;
+ 	}

@@ -8612,10 +8612,11 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 
 ## Approach
 
-1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
-2. Give the nested check a test for each item that fails without the fix.
-3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
-   clear line.
+1. Done: take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
+2. Done: give the nested check a test for each item that fails without the fix. Two
+   need `boot/pvm-inject.diff`, which plays a CPU that no runner is: `TSC_AUX` (`0049`) and
+   `0050`. Three have none: the L1D flush, `0044` and `0053` (`PVM-SECURITY.md`).
+3. Done: the cause of the hang on the Xeon 8370C (below).
 4. Remove `HOLD` from `pvm-host.env` after a second review.
 
 ## Prove
@@ -8636,20 +8637,28 @@ has a patch, in the build after `549de14`:
 * `0043`: vmalloc area size after KASLR; `vmalloc_check()` in `boot/feat.c`
   tests it.
 
-`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for
-these open review items (`kernels/linux/PVM-SECURITY.md`):
+`main` has `0003` to `0043` since `44dae7a`.
 
-* PVCS lifetime while a memory slot changes.
-* Paging-mode and CR3 validation in `handle_hc_load_pagetables()`.
-* `SYSRET` selector frame checks on the full entry path.
-* `STAR` and the DS selector.
-* `TSC_AUX` and CPUID-faulting MSR write status.
-* L1D flush before guest entry.
-* Host `WARNING` when a guest does not enter PVM mode.
+2026-12-25. Patches `0044` to `0053` close the open items and what a review of the
+whole module found. `kernels/linux/PVM-SECURITY.md` has a table with the patch, the
+test and the red result of each, the CPU models, and the list of what a hostile guest
+can try. The nested check has the tests `abi` and `stress`. They fail before the patches
+and pass after them on 16 runners with 6 CPU models.
 
-2026-12-25, from T-190: `pvm-host` takes `UPROBE_EVENTS` and `FTRACE_SYSCALLS` from
-`bpf-ext.config`, and no build of it with these options is on record. The build and the nested
-check of this entry must prove them.
+The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and `0037`
+repair. The Xeon 6973P-C hung in the same way and passes now.
+
+The second review found no error in `0044` to `0053`. It could not finish the rest, so
+`HOLD` stays. Left, in this order:
+
+1. **Needs: a person** who knows the entry code of x86. They read
+   `entry_64_switcher.S`, the changes of PVM in `entry_64.S` and `calling.h`, and
+   `pvm_vcpu_run_noinstr()`. Another agent does not replace this.
+2. A full review of the races of the shadow page tables and of late TLB flushes, the
+   common emulator, the mitigations of a host that is itself a VM, the end of a VM,
+   and the limits of memory.
+3. The runs that no machine of podos can do (T-280).
+4. Then remove `HOLD` from `pvm-host.env`.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
@@ -9941,7 +9950,7 @@ with `-cpu max,-xsave`: each time one line that names the feature, the exit code
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9957,16 +9966,23 @@ Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
 
 ## Approach
 
-1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
-   Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
+1. Done: the job `pvm-nested` of `kernels.yml` boots `pvm-host` in QEMU, loads
+   `kvm_pvm`, and boots `pvm-guest` in it. `bootreq.py --boot` then adds the boot to
+   the manifest of `pvm-guest`. The job runs only when the run has both targets, so a
+   release has the value when `HOLD` of `pvm-host` is gone (T-116).
 2. Done: `UML_GVISOR: require` in the `linux` job of `kernels.yml`. There is no
    target `uml-gpu`: `uml` and `uml-smp` run in the sandbox (T-152).
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: "bootreq.py: boot pvm-guest 2"
 ```
+
+## Done
+
+2026-12-25. Run 51818199202: the manifest of `pvm-guest` has `ncpus_verified` `[2]` for
+the mode `pvm-guest`, and its `SHA256SUMS` holds.
 
 # T-160: The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS
 
@@ -13124,3 +13140,42 @@ kernels/linux/build.sh uml-smp boot      # vecnet: "a process stood still for"
 still for 1.43 s with one CPU, with it 0.07 s. passt stopped for 12 s, one CPU, UDP: without it the
 guest sent no more in the last 2 s of the test in 5 of 9 boots of two older versions, with it it did in
 4 of 4.
+
+# T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
+
+**Source:** The review of the whole module for T-116, 2026-12-25
+**Category:** task
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Three facts of `pvm-host` are read in the source or measured on another CPU only:
+
+* `pvm-74/0044` keeps the PCIDs of guests away from the global ASIDs of the host.
+  Only an AMD CPU with `INVLPGB` (Zen 3 and later) on bare metal has global ASIDs.
+* Each run of the nested check has a hypervisor below `pvm-host`.
+* The 5-level hang was seen on a Xeon Platinum 8370C. The repair (`0025`, `0037`)
+  passed on a Xeon Platinum 8573C, on a Xeon 6973P-C, which hung too, and under TCG.
+
+## Premise
+
+No machine of the fleet of podos has KVM or bare metal. The runners of GitHub give
+one of at least seven CPU models by chance, and KVM shows no `INVLPGB` to a guest.
+
+## Approach
+
+1. Boot the `pvm-host` package on an AMD server with `invlpgb` in `/proc/cpuinfo`.
+   Run `boot/pvm-outer.c` there with all tests, beside a program of the host with
+   threads on each CPU that checks its own memory.
+2. Read the CPU model in the log of each run of `pvm-nested`. Record the first pass
+   on an 8370C here.
+
+## Prove
+
+```sh
+grep -c invlpgb /proc/cpuinfo   # on the host: not 0
+kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG   # pass
+```

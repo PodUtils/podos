@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**209 entries: 49 open, 24 partial, 0 blocked, 136 done.**
+**210 entries: 49 open, 24 partial, 0 blocked, 137 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 10 | 0 | 59 | 70 |
-| P2 | 15 | 10 | 0 | 58 | 83 |
+| P2 | 15 | 10 | 0 | 59 | 84 |
 | P3 | 33 | 4 | 0 | 17 | 54 |
-| All | 49 | 24 | 0 | 136 | 209 |
+| All | 49 | 24 | 0 | 137 | 210 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ There is no `XL`: split larger work into two entries.
 | [T-156](core.md) | P2 | S | M1 | feature | done | The usual UML kernels lack options that a distribution uses |
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
 | [T-158](core.md) | P2 | S | M1 | defect | partial | uml-inproc does not check that the host has FSGSBASE and XSAVE |
-| [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
+| [T-159](core.md) | P2 | S | M3 | feature | done | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-162](core.md) | P3 | M | M2 | defect | open | uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory |
@@ -249,3 +249,4 @@ There is no `XL`: split larger work into two entries.
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
+| [T-280](core.md) | P2 | S | M3 | task | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |

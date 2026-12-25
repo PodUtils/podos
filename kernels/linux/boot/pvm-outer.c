@@ -6,11 +6,13 @@
 // Result lines: "podos-pvm: ..." and PVM-HOST-OK or PVM-HOST-FAIL.
 #define _GNU_SOURCE
 #include "pvm-tests.h"
+#include "pvm-vm.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/klog.h>
 #include <sys/mount.h>
@@ -23,17 +25,40 @@
 
 static char log_buf[4 << 20];
 
+// 1 when the CPU leaves the memory of the kernel readable to user mode (Meltdown).
+// Such a host runs with pti=off, and a guest is in user mode: kvm_pvm must refuse
+// to load there until the parameter says that the operator accepts it.
+static int has_meltdown(void)
+{
+	char b[64] = "";
+	int fd = open("/sys/devices/system/cpu/vulnerabilities/meltdown", O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0 || read(fd, b, sizeof(b) - 1) <= 0)
+		b[0] = 0;
+	if (fd >= 0)
+		close(fd);
+	return !strncmp(b, "Vulnerable", 10);
+}
+
 static int load_modules(void)
 {
 	char line[256];
 	FILE *f = fopen("/modules.order", "r");
-	int bad = !f;
+	int bad = !f, meltdown = has_meltdown();
 
 	while (f && fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\n")] = 0;
 		int fd = open(line, O_RDONLY | O_CLOEXEC);
+		int gated = meltdown && strstr(line, "kvm-pvm.ko") != NULL;
 
-		if (fd < 0 || syscall(SYS_finit_module, fd, "", 0) != 0) {
+		if (gated) {
+			int r = fd < 0 ? 0 : (int)syscall(SYS_finit_module, fd, "", 0);
+
+			printf("podos-pvm: meltdown: this CPU has it, and kvm_pvm %s\n", r ? "refuses to load: ok" : "loads: FAIL");
+			if (!r)
+				return 1;
+		}
+		if (fd < 0 || syscall(SYS_finit_module, fd, gated ? "allow_meltdown=1" : "", 0) != 0) {
 			printf("podos-pvm: cannot load %s: %s\n", line, strerror(errno));
 			bad = 1;
 		}
@@ -75,9 +100,16 @@ static pid_t start(const char *file)
 static int run_guest(void)
 {
 	time_t t0 = time(NULL);
-	pid_t pid = start("/args/boot");
+	char sha[80] = "";
+	FILE *f = fopen("/guest-image.sha256", "r");
+	pid_t pid;
 	int st;
 
+	if (f && fgets(sha, sizeof(sha), f))
+		printf("podos-pvm: guest-image %s", sha);
+	if (f)
+		fclose(f);
+	pid = start("/args/boot");
 	if (pid < 0 || waitpid(pid, &st, 0) != pid)
 		return 1;
 	printf("\npodos-pvm: the guest ended after %ld s, status %#x\n", (long)(time(NULL) - t0), st);
@@ -159,7 +191,14 @@ static int run_tests(void)
 
 	while (f && fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\n")] = 0;
-		bad |= !strcmp(line, "boot") ? run_guest() : run_test(line);
+		if (!strcmp(line, "boot"))
+			bad |= run_guest();
+		else if (!strcmp(line, "abi"))
+			bad |= run_abi();
+		else if (!strcmp(line, "stress"))
+			bad |= run_stress();
+		else
+			bad |= run_test(line);
 	}
 	if (!f)
 		return 1;
@@ -167,27 +206,37 @@ static int run_tests(void)
 	return bad;
 }
 
-// 1 when the kernel of the host reports a fault after the guest ran.
-static int log_check(void)
+// The number of faults in the kernel log of the host since its boot.
+int log_faults(int print)
 {
 	// "cut here" starts each WARN() and BUG(). The word WARNING alone is
 	// also in the SRSO message of a normal boot on an AMD CPU.
 	static const char *const fault[] = {
-		"[ cut here ]", "BUG:", "Oops", "general protection", "Call Trace:",
-		"Inject event in non-PVM mode", "host bug", "unknown exit_reason", "Unexpected #VE", NULL,
+		"[ cut here ]", "BUG:", "Oops", "general protection", "Call Trace:", "unchecked MSR access",
+		"Inject event in non-PVM mode", "host bug", "switcher bug", "unknown exit_reason", "Unexpected #VE", NULL,
 	};
-	int n = klogctl(3, log_buf, sizeof(log_buf) - 1), i, bad = 0;
-	char taint[32] = "";
-	int fd = open("/proc/sys/kernel/tainted", O_RDONLY);
+	int n = klogctl(3, log_buf, sizeof(log_buf) - 1), i, sum = 0;
 
 	if (n <= 0)
 		return 1;
 	log_buf[n] = 0;
 	for (i = 0; fault[i]; i++)
-		if (strstr(log_buf, fault[i])) {
-			printf("podos-pvm: the log of the host has \"%s\"\n", fault[i]);
-			bad = 1;
+		for (const char *p = log_buf; (p = strstr(p, fault[i])); p++) {
+			if (print)
+				printf("podos-pvm: the log of the host has \"%s\"\n", fault[i]);
+			sum++;
+			if (print)
+				break;
 		}
+	return sum;
+}
+
+static int log_check(void)
+{
+	int bad = log_faults(1) != 0, want = 0;
+	char taint[32] = "", cmdline[4096] = "";
+	int fd = open("/proc/sys/kernel/tainted", O_RDONLY);
+
 	if (fd >= 0) {
 		ssize_t len = read(fd, taint, sizeof(taint) - 1);
 
@@ -195,8 +244,15 @@ static int log_check(void)
 		taint[strcspn(taint, "\n")] = 0;
 		close(fd);
 	}
+	// setcpuid= is a test aid, and taints the kernel (TAINT_CPU_OUT_OF_SPEC).
+	fd = open("/proc/cmdline", O_RDONLY);
+	if (fd >= 0) {
+		if (read(fd, cmdline, sizeof(cmdline) - 1) > 0 && strstr(cmdline, "setcpuid="))
+			want = 4;
+		close(fd);
+	}
 	printf("podos-pvm: host taint %s\n", taint);
-	return bad || strcmp(taint, "0") != 0;
+	return bad || atoi(taint) != want;
 }
 
 static int five_levels(void)

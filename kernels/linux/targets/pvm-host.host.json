@@ -8,7 +8,7 @@
   {
    "option": "pti=off",
    "when": "/sys/devices/system/cpu/vulnerabilities/meltdown reads 'Mitigation: PTI' (an Intel CPU with Meltdown)",
-   "why": "kvm_pvm does not load while the host uses KPTI. The option removes the Meltdown mitigation of the host: record this choice for each host."
+   "why": "kvm_pvm does not load while the host uses KPTI. The option removes the Meltdown mitigation of the host, and each guest can then read all memory of the host. kvm_pvm refuses to load on such a CPU without its parameter allow_meltdown=1: set it only for guests that you trust, and record this choice for each host."
   },
   {
    "option": "fred=off",

@@ -1,0 +1,49 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Offer no shadow stack and no IBT to a guest
+
+VMX and SVM call kvm_setup_xss_caps(), which takes SHSTK and IBT away when KVM
+cannot keep their state. PVM did not call it, so a guest on a CPU with IBT saw
+IBT and could write MSR_IA32_U_CET. That MSR is part of the FPU state only when
+the CPU shows SHSTK too. On another one, e.g. a VM whose hypervisor hides SHSTK,
+the value of the guest stays in the CPU, and each program of the host then
+faults at its next indirect jump.
+
+pvm_set_cpu_caps() also ran before kvm_configure_mmu(). After "rmmod kvm_intel;
+modprobe kvm_pvm" kvm.ko still said that TDP is on, so the guest got the
+features that shadow paging does not have.
+
+Test: "abi cet" of kernels/linux/boot/pvm-abi.c. It fails before the patch only on
+a CPU that has IBT, or with kernels/linux/boot/pvm-inject.diff, which plays one.
+
+podos change, T-116.
+---
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -3137,6 +3137,9 @@ static __init void pvm_set_cpu_caps(void)
+ 	if (boot_cpu_has(X86_FEATURE_XSAVE) && boot_cpu_has(X86_FEATURE_OSPKE))
+ 		kvm_cpu_cap_set(X86_FEATURE_PKU);
+ 
++	/* No XSS: this takes shadow stacks and IBT away from the guest. */
++	kvm_setup_xss_caps();
++
+ 	kvm_finalize_cpu_caps();
+ }
+ 
+@@ -3144,10 +3147,14 @@ static __init int hardware_setup(void)
+ {
+ 	pvm_setup_user_return_msrs();
+ 
+-	pvm_set_cpu_caps();
+-
++	/*
++	 * Before the capabilities: they depend on tdp_enabled, which kvm.ko keeps
++	 * from kvm_intel or kvm_amd when only that module was unloaded.
++	 */
+ 	kvm_configure_mmu(false, 0, 0, 0);
+ 
++	pvm_set_cpu_caps();
++
+ 	enable_apicv = 0;
+ 
+ 	return 0;

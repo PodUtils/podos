@@ -9,6 +9,7 @@ manifests).
 """
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -242,6 +243,43 @@ class KernelManifest(unittest.TestCase):
             # A wrong manifest stops the assets of a release.
             write(os.path.join(d, "in", "kernel-uml-smp", "artifact.json"), json.dumps(man))
             self.assertNotEqual(subprocess.run(assets, check=False, capture_output=True).returncode, 0)
+
+
+class LaterBoot(unittest.TestCase):
+    """bootreq.py --boot: the boot of pvm-guest under pvm-host (T-159)."""
+
+    def test_boot(self):
+        good = "smp: Brought up 1 node, 4 CPUs\npodos-pvm: guest-image {sha}\n[ 0.1] smp: Brought up 1 node, 2 CPUs\r\nPODOS-BOOT-OK\n"
+        table = {
+            "good": ("pvm-guest", good, 0),
+            "another kernel": ("pvm-guest", good.replace("{sha}", "0" * 64), 1),
+            "no kernel named": ("pvm-guest", good.replace("guest-image", "image"), 1),
+            "the boot failed": ("pvm-guest", good.replace("BOOT-OK", "BOOT-FAIL"), 1),
+            "only the host has CPUs": ("pvm-guest", good.replace("[ 0.1] smp: Brought up 1 node, 2 CPUs", ""), 1),
+            "no such mode": ("host", good, 1),
+        }
+        for name, (mode, log, want) in table.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                self.assertEqual(make(d, "pvm-guest")[0], 0)
+                out = os.path.join(d, "pvm-guest")
+                with open(os.path.join(out, "artifact.json"), "rb") as f:
+                    before = f.read()
+                write(os.path.join(out, "SHA256SUMS"), "0" * 64 + "  artifact.json\n" + "1" * 64 + "  bzImage\n")
+                sha = {f["role"]: f["sha256"] for f in json.loads(before)["files"]}["kernel"]
+                write(os.path.join(d, "console"), log.replace("{sha}", sha))
+                p = subprocess.run([sys.executable, "-I", os.path.join(LINUX, "bootreq.py"), "--boot", out, mode, os.path.join(d, "console")],
+                                   capture_output=True, text=True, check=False)
+                self.assertEqual(p.returncode, want, p.stderr)
+                with open(os.path.join(out, "artifact.json"), "rb") as f:
+                    after = f.read()
+                if want:
+                    self.assertEqual(before, after)
+                    continue
+                rows = {r["mode"]: r["ncpus_verified"] for r in json.loads(after)["boot_requirements"]["modes"]}
+                self.assertEqual(rows["pvm-guest"], [2])
+                self.assertEqual(rows["tcg-guest"], [2])
+                with open(os.path.join(out, "SHA256SUMS"), encoding="ascii") as f:
+                    self.assertEqual(f.read(), hashlib.sha256(after).hexdigest() + "  artifact.json\n" + "1" * 64 + "  bzImage\n")
 
 
 if __name__ == "__main__":

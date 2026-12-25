@@ -343,6 +343,7 @@ jobs:
             echo "::group::$1, $2-level paging, guest CPU ${4:-host}"
             PVM_ACCEL="$1" PVM_LEVELS="$2" PVM_TESTS="${3:-}" PVM_GUEST_CPU="${4:-host}" kernels/linux/boot/pvm-nested.sh \
               dl/kernel-pvm-host/bzImage "$mods" dl/kernel-pvm-guest/bzImage "$w" "$w/tools/zig/zig"
+            [ "$1$2" != kvm4 ] || cp "$w/pvm-nested/console.log" "$w/boot-kvm.log"
             echo "::endgroup::"
           }
           # On a 5-level host a guest with 5 levels and one with 4 levels use
@@ -350,8 +351,21 @@ jobs:
           # Not each runner has la57: TCG has it always.
           nested kvm 4
           if grep -qw la57 /proc/cpuinfo; then nested kvm 5; else echo "this CPU has no la57: 5 levels under TCG only"; fi
-          nested tcg 5 "boot idle"
+          nested tcg 5 "boot idle abi"
           nested tcg 5 "boot idle" host,la57=off
+          # A CPU with Meltdown: kvm_pvm must refuse it, and load with its parameter.
+          PVM_CPU=Skylake-Server,vmx=off,svm=off nested tcg 4 "idle abi"
+          # Linux says "CPUID faulting" for a CPU that is not from Intel.
+          PVM_APPEND=setcpuid=cpuid_fault nested tcg 4 abi
+          # T-159: the manifest of pvm-guest gets the boot of the first check.
+          python3 -I kernels/linux/bootreq.py --boot dl/kernel-pvm-guest pvm-guest "$w/boot-kvm.log"
+      - name: The manifest of pvm-guest with this boot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel-pvm-guest
+          path: dl/kernel-pvm-guest
+          overwrite: true
+          if-no-files-found: error
 
   release:
     needs: [linux, gvisor, hosts, unkernel, lkl, pvm-nested]
