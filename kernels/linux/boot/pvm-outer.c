@@ -54,7 +54,7 @@ static int load_modules(void)
 		if (gated) {
 			int r = fd < 0 ? 0 : (int)syscall(SYS_finit_module, fd, "", 0);
 
-			printf("podos-pvm: meltdown: kvm_pvm %s on this CPU\n", r ? "refuses to load" : "loads: FAIL");
+			printf("podos-pvm: meltdown: this CPU has it, and kvm_pvm %s\n", r ? "refuses to load: ok" : "loads: FAIL");
 			if (!r)
 				return 1;
 		}
@@ -100,9 +100,16 @@ static pid_t start(const char *file)
 static int run_guest(void)
 {
 	time_t t0 = time(NULL);
-	pid_t pid = start("/args/boot");
+	char sha[80] = "";
+	FILE *f = fopen("/guest-image.sha256", "r");
+	pid_t pid;
 	int st;
 
+	if (f && fgets(sha, sizeof(sha), f))
+		printf("podos-pvm: guest-image %s", sha);
+	if (f)
+		fclose(f);
+	pid = start("/args/boot");
 	if (pid < 0 || waitpid(pid, &st, 0) != pid)
 		return 1;
 	printf("\npodos-pvm: the guest ended after %ld s, status %#x\n", (long)(time(NULL) - t0), st);

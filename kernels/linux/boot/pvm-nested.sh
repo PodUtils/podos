@@ -72,6 +72,8 @@ for f in qboot.rom bios-256k.bin linuxboot_dma.bin linuxboot.bin kvmvapic.bin pv
 	[ ! -f "${qemu%/bin/*}/share/qemu/$f" ] || cp "${qemu%/bin/*}/share/qemu/$f" "$dir/host/qemu/share/qemu/"
 done
 cp "$guest" "$dir/host/guest-image"
+# The host prints it before the boot of the guest: bootreq.py --boot reads it.
+sha256sum <"$guest" | cut -d' ' -f1 >"$dir/host/guest-image.sha256"
 cp "$dir/guest.cpio.gz" "$dir/host/guest.cpio.gz"
 # The guest boots with qboot: PVM-SECURITY.md allows no other firmware.
 args() { # args NAME CPUS SERIAL INITRD APPEND [MORE...]: the QEMU command of a guest

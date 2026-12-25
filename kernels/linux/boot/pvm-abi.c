@@ -132,40 +132,33 @@ static double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
-static double run_for(struct vm *v, double seconds)
-{
-	double t = now();
-
-	while (now() - t < seconds)
-		vm_run(v);
-	return now() - t;
-}
-
 // A reset takes the vCPU out of the PVM mode after an exit by the timer of the
 // host. The emulator then runs it, and no exit may call the timer handler again.
 static int staleirq(struct vm *v)
 {
+	enum { RUNS = 5000 };
 	struct kvm_regs r = {.rip = G_EVENT + 2, .rsp = G_STACK + 0x800, .rflags = 2};
-	unsigned long long a, b;
+	unsigned long long n;
 	double t;
-	int bad = 0;
+	int end = 0;
 
 	pin(2);
-	alarm_on(1000);
+	alarm_on(100);
 	ioctl(v->vcpu, KVM_SET_REGS, &r); // jmp .
-	run_for(v, 0.2);
-	memcpy(v->mem + 0x600, "\xeb\xfe", 2);
-	vm_real_mode(v, 0x600);
-	a = timer_irqs(2);
-	t = run_for(v, 0.5);
-	b = timer_irqs(2);
+	vm_run(v);
 	alarm_on(0);
+	memcpy(v->mem + 0x600, "\xe6\x10\xeb\xfc", 4); // out; jmp
+	vm_real_mode(v, 0x600);
+	n = timer_irqs(2);
+	t = now();
+	for (int i = 0; i < RUNS; i++)
+		end = vm_run(v);
+	t = now() - t;
+	n = timer_irqs(2) - n;
 	unpin();
-	// The host has 1000 ticks a second, and the alarm of this test as many.
-	bad = b - a > t * 5000;
-	if (bad)
-		printf("podos-pvm: abi staleirq: %llu timer interrupts in %.2f s\n", b - a, t);
-	return bad;
+	// The host has 1000 ticks a second.
+	printf("podos-pvm: abi staleirq: %llu timer interrupts in %.2f s and %d runs\n", n, t, RUNS);
+	return end != P_CALL || n > t * 1100 + RUNS / 2;
 }
 
 // An interrupt for a vCPU that is not in PVM mode has no PVCS to go to.

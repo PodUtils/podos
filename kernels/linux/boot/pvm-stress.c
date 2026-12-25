@@ -6,6 +6,7 @@
 #include "pvm-tests.h"
 #include "pvm-vm.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -95,38 +96,82 @@ static int slots(void)
 	return n == 0 || starts == NULL;
 }
 
-// process_mrelease() takes the memory of a VMM that has just got SIGKILL. The
+static void *sleeper(void *arg)
+{
+	for (;;)
+		pause();
+	return arg;
+}
+
+static void *run_forever(void *arg)
+{
+	pin(1);
+	vm_user(arg, 0x33, G_USER + 0x100);
+	for (;;)
+		vm_run(arg);
+	return NULL;
+}
+
+// The VMM of a round. SIGKILL goes to one thread after the other, and that of
+// the vCPU is the last: the others give the host time to take the memory.
+static void victim(int *ready)
+{
+	enum { SLEEPERS = 300 };
+	pthread_attr_t small;
+	pthread_t t;
+	struct vm v;
+
+	if (vm_open(&v))
+		_exit(1);
+	spin_setup(&v);
+	pthread_attr_init(&small);
+	pthread_attr_setstacksize(&small, 16384);
+	for (int i = 0; i < SLEEPERS; i++)
+		pthread_create(&t, &small, sleeper, NULL);
+	pthread_create(&t, NULL, run_forever, &v);
+	__atomic_store_n(ready, 1, __ATOMIC_SEQ_CST);
+	sleeper(NULL);
+}
+
+static void *take_memory(void *arg)
+{
+	int fd = *(int *)arg;
+	long r;
+
+	pin(2);
+	// EINVAL: the process has no SIGKILL yet.
+	do
+		r = syscall(SYS_process_mrelease, fd, 0);
+	while (r < 0 && errno != ESRCH);
+	return r == 0 ? arg : NULL;
+}
+
+// process_mrelease() takes the memory of a VMM as soon as it has a SIGKILL. The
 // vCPU can still be in the switcher, which then writes to a page of another owner.
 static int reap(void)
 {
-	enum { ROUNDS = 300 };
+	enum { ROUNDS = 40 };
 	int took = 0;
 
 	for (int i = 0; i < ROUNDS; i++) {
 		int *ready = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 		pid_t pid = fork();
+		void *got = NULL;
+		pthread_t t;
 		int fd, st;
 		double end;
 
-		if (pid == 0) {
-			struct vm v;
-
-			if (vm_open(&v))
-				_exit(1);
-			spin_setup(&v);
-			pin(1);
-			__atomic_store_n(ready, 1, __ATOMIC_SEQ_CST);
-			vm_user(&v, 0x33, G_USER + 0x100);
-			for (;;)
-				vm_run(&v);
-		}
-		pin(2);
+		if (pid == 0)
+			victim(ready);
 		fd = (int)syscall(SYS_pidfd_open, pid, 0);
-		for (end = now() + 5; now() < end && !__atomic_load_n(ready, __ATOMIC_SEQ_CST);)
-			;
-		usleep(200 + i * 7);
+		for (end = now() + 10; now() < end && !__atomic_load_n(ready, __ATOMIC_SEQ_CST);)
+			usleep(1000);
+		pthread_create(&t, NULL, take_memory, &fd);
+		pin(3);
+		usleep(20000);
 		syscall(SYS_pidfd_send_signal, fd, SIGKILL, NULL, 0);
-		took += syscall(SYS_process_mrelease, fd, 0) == 0;
+		pthread_join(t, &got);
+		took += got != NULL;
 		waitpid(pid, &st, 0);
 		close(fd);
 		munmap(ready, 4096);
@@ -221,15 +266,16 @@ static int fuzz(void)
 	double end = now() + 12;
 	int before = log_faults(0);
 
-	alarm_on(2000);
 	for (seed = 0x9e3779b97f4a7c15; now() < end; vms++) {
 		struct vm v;
 		uint64_t start = seed;
 
 		if (!vm_open(&v)) {
 			vm_setup(&v);
+			alarm_on(500);
 			for (int i = 0; i < 40; i++, steps++)
 				fuzz_step(&v);
+			alarm_on(0);
 		}
 		vm_close(&v);
 		if (log_faults(0) != before) {
@@ -237,7 +283,6 @@ static int fuzz(void)
 			break;
 		}
 	}
-	alarm_on(0);
 	printf("podos-pvm: stress fuzz: %lu steps in %lu guests\n", steps, vms);
 	return steps == 0;
 }

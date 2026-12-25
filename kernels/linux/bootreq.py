@@ -5,6 +5,7 @@ boot_requirements (T-085): what the kernel needs of its host, and what its
 boot check proved.
 
     bootreq.py --verify DIR
+    bootreq.py --boot DIR MODE CONSOLE
 
 artifact.py calls derive(). Each value comes from the build: the .config, the
 compiler flags of the tree, the boot image and the record of the boot checks
@@ -13,6 +14,10 @@ kernels/linux/kernel-manifest.schema.json gives the shape, and faults() the
 rules between the fields. --verify checks each manifest of a release in DIR
 (*-artifact.json): its schema and kind, and for a kernel also TARGET-config
 and the kernel asset when DIR holds them.
+--boot adds a boot that another job did after the build: pvm-nested.sh boots
+pvm-guest under pvm-host. DIR is the output of build.sh for the target, and
+CONSOLE holds the SHA-256 of the kernel that booted (the line "guest-image"),
+its line with the number of CPUs and PODOS-BOOT-OK (T-159).
 Exit codes: 0 no fault, 1 a fault, 64 usage.
 """
 
@@ -364,11 +369,48 @@ def verify(d):
     return found, out
 
 
+def add_boot(d, mode, console):
+    """Add the boot in MODE that CONSOLE shows to DIR/artifact.json and to its
+    line of DIR/SHA256SUMS. Returns the number of CPUs."""
+    path = os.path.join(d, "artifact.json")
+    with open(path, encoding="utf-8") as f:
+        man = json.load(f)
+    with open(console, encoding="utf-8", errors="replace") as f:
+        log = f.read()
+    # The host has such lines before it names the guest.
+    m = re.search(r"guest-image ([0-9a-f]{64})\s(.*)", log, re.S)
+    if not m or m[1] != {f["role"]: f["sha256"] for f in man["files"]}["kernel"]:
+        raise Fault(f"{console} is not of the kernel of {path}")
+    cpus = re.search(r"smp: Brought up \d+ nodes?, (\d+) CPUs?\s", m[2])
+    if not cpus or "PODOS-BOOT-OK" not in m[2]:
+        raise Fault(f"{console} shows no boot that passed")
+    row = [r for r in man["boot_requirements"]["modes"] if r["mode"] == mode]
+    if not row:
+        raise Fault(f"{path} has no mode {mode}")
+    row[0]["ncpus_verified"] = sorted({*row[0]["ncpus_verified"], int(cpus[1])})
+    bad = faults(man)
+    if bad:
+        raise Fault("; ".join(bad))
+    text = json.dumps(man, indent=1, sort_keys=True) + "\n"
+    sums = os.path.join(d, "SHA256SUMS")
+    with open(sums, encoding="ascii") as f:
+        lines = [x for x in f.read().splitlines() if x.split(None, 1)[1].lstrip("*") != "artifact.json"]
+    lines.append(f"{hashlib.sha256(text.encode()).hexdigest()}  artifact.json")
+    for name, data in ((path, text), (sums, "\n".join(sorted(lines, key=lambda x: x.split(None, 1)[1])) + "\n")):
+        with open(name + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(data)
+        os.replace(name + ".tmp", name)
+    return int(cpus[1])
+
+
 def main(argv):
-    if len(argv) != 3 or argv[1] != "--verify":
-        print("usage: bootreq.py --verify DIR", file=sys.stderr)
+    if not (len(argv) == 3 and argv[1] == "--verify") and not (len(argv) == 5 and argv[1] == "--boot"):
+        print("usage: bootreq.py --verify DIR | --boot DIR MODE CONSOLE", file=sys.stderr)
         sys.exit(64)
     try:
+        if argv[1] == "--boot":
+            print(f"bootreq.py: boot {argv[3]} {add_boot(*argv[2:])}")
+            return
         found, bad = verify(argv[2])
     except (OSError, ValueError, KeyError, TypeError, Fault) as e:
         print(f"bootreq.py: {type(e).__name__}: {e}", file=sys.stderr)
