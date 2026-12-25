@@ -141,6 +141,41 @@ ready idle 60
 sleep 5
 host leave 600 4000 10
 sleep 14
+# Programs come and go beside two that share 2500 MiB, and then one takes the host: it is
+# stopped in time, for the mark does not go up with each one that came.
+= rratchet 8000 5200 7680 taker 450 um.slow_shares_ms=500
+fork base 2500 1 0
+ready base 90
+go
+sleep 14
+take joba 700 0 0
+ready joba 60
+sleep 1.1
+kill joba
+sleep 0.2
+take jobb 700 0 0
+ready jobb 60
+sleep 1.1
+kill jobb
+sleep 0.2
+take jobc 700 0 0
+ready jobc 60
+sleep 1.1
+kill jobc
+sleep 0.2
+take jobd 700 0 0
+ready jobd 60
+sleep 1.1
+kill jobd
+sleep 0.2
+take jobe 700 0 0
+ready jobe 60
+sleep 1.1
+kill jobe
+sleep 0.2
+take taker 2580 500 0
+wait taker 60
+sleep 6
 # The guest is full of pipes, and the host is short too.
 = rpipesfull 6000 2700 2560 hog 1
 take idle 900 0 0

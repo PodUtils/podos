@@ -246,7 +246,7 @@ index 0000000000000000000000000000000000000000..26c65167b8d256e79d93bfb2d446ced6
 +
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94adcca5e7b 100644
+index f1e240b269f232d437f513adfcfc91b134e465cd..b27651067c8ae65f0fff8e49e70c694b27d03b71 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -34,6 +34,7 @@
@@ -313,7 +313,7 @@ index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94a
  	um_quick_sum = n + limited - gone;
  	um_gone_sum = gone;
  	WRITE_ONCE(um_limited_sum, limited);
-@@ -1648,8 +1684,27 @@ static void um_end_for_host(unsigned long growth)
+@@ -1668,8 +1704,27 @@ static void um_end_for_host(unsigned long growth)
  	um_wait_victim();
  }
  
@@ -342,7 +342,7 @@ index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94a
  {
  	unsigned long freed = 0, end = jiffies + 2 * HZ, total = totalram_pages();
  	static unsigned long since;	/* since when the memory of ended programs is waited for */
-@@ -1671,6 +1726,10 @@ static void um_memory_oom(unsigned long over, unsigned long growth)	/* growth: f
+@@ -1691,6 +1746,10 @@ static void um_memory_oom(unsigned long over, unsigned long growth)	/* growth: f
  	 * was counted would seem to have nothing, and the choice would fall on somebody else.
  	 */
  	schedule_timeout_uninterruptible(2 * UM_ROUND);
@@ -353,7 +353,7 @@ index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94a
  	um_private_look(false);
  	if (growth) {
  		um_end_for_host(growth);
-@@ -2118,6 +2177,7 @@ static int um_memory_thread(void *unused)
+@@ -2138,6 +2197,7 @@ static int um_memory_thread(void *unused)
  	long was_rest = 0, taken = 0, pace = 0;	/* and the pages that they have taken in the last UM_WINDOW, and in the last second */
  	unsigned long growth = 0;		/* how much more the programs have than when the host last had its reserve */
  	bool blamed_growth = false;		/* somebody has grown in this shortage: who is ended stays a question of growth until it is over */
@@ -361,7 +361,7 @@ index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94a
  	bool grew = false;			/* the host is short of memory, and the guest has grown since: else it is not its fault */
  	unsigned long next_give = 0, pause = 0;	/* nothing left to give: when to try again */
  	unsigned long short_since = 0;		/* the host is short through somebody else */
-@@ -2209,7 +2269,8 @@ static int um_memory_thread(void *unused)
+@@ -2223,7 +2283,8 @@ static int um_memory_thread(void *unused)
  		age = nsecs_to_jiffies(now - um_counted);
  		count = um_memory_full || age > max(nsecs_to_jiffies(um_private_cost * 20), (unsigned long)HZ) ||
  			((most > fits || (um_host_avail < low && (grew || took > min(low / 16, um_host_hard / 4)))) && age > nsecs_to_jiffies(um_private_cost * 4)) ||
@@ -371,7 +371,7 @@ index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94a
  		if (count) {
  			/* what the programs take until the count is done. An exact look can take a second more, but um_watch() is awake then */
  			unsigned long soon = div64_u64((u64)speed * (um_private_cost + 2 * UM_ROUND_NS), NSEC_PER_SEC);
-@@ -2261,6 +2322,20 @@ static int um_memory_thread(void *unused)
+@@ -2275,6 +2336,20 @@ static int um_memory_thread(void *unused)
  			if (last && !um_marked)
  				growth = progs;
  			grew = um_host_hard + low / 16 < low && growth > least && (last || guest > UM_FLOOR) && (!um_marked || um_growth_is_sure(growth, least));
@@ -392,7 +392,7 @@ index d4b12f5c86efaee4eb9c9598f892bfa251e082a6..e17423d5eb1e16ae92daf40a4acaa94a
  		}
  		um_max_total = max(um_max_total, used);
  		over = used - min(used, limit);
-@@ -2346,10 +2421,12 @@ static int um_memory_thread(void *unused)
+@@ -2360,10 +2435,12 @@ static int um_memory_thread(void *unused)
  					 * Both the host is short and mem= is used up: the one that has grown, not the largest one. And that mem=
  					 * is used up has to be more than the error of the sum.
  					 */

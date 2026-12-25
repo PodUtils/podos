@@ -21,6 +21,10 @@ have for themselves: 70 of them counted for 376 MiB and gave 90. When the host
 has nothing left and the guest has no page cache to give, one round less goes by
 before somebody is ended, and all that is missing goes, not half of it.
 
+A stop that the host thread of the alarm makes had no start of its own: the time of
+all stops was wrong, by the whole time since the boot, and an exact look from before
+the stop counted as made in it. Now whoever goes on with such a stop notes its start.
+
 What can go wrong:
 - Another program of the same session that was forked, has no exec behind it and
   has grown since the mark can go with the crowd, after all that are newer. A
@@ -35,11 +39,11 @@ Reproducer: kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG bomb
 on a quiet machine: "stopped=" is 16215 to 18433 ms without this patch
 and 2956 to 3029 ms with it.
 ---
- arch/um/inproc/memory.c | 122 +++++++++++++++++++++++++++++++++++++++++++++++++++++---------------
- 1 file changed, 96 insertions(+), 26 deletions(-)
+ arch/um/inproc/memory.c | 158 ++++++++++++++++++++++++++++++++++++++++++++++++++++----------------
+ 1 file changed, 121 insertions(+), 37 deletions(-)
 
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa251e082a6 100644
+index cbb82e0a13be035b9859705ef43a284cbd77d92e..f1e240b269f232d437f513adfcfc91b134e465cd 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -640,6 +640,15 @@ static unsigned long um_put_right(unsigned long quick)
@@ -71,7 +75,61 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
  	um_marked = true;
  	WRITE_ONCE(um_mark, certain ? sum + limited : min(um_mark, quick + limited));
  	um_mark_quick = certain ? quick + limited : min(um_mark_quick, quick + limited);
-@@ -1308,6 +1323,17 @@ static long um_forked_frees(long size)
+@@ -1068,8 +1083,26 @@ void um_memory_wait(void)
+ 		WRITE_ONCE(um_wait_most, start);
+ }
+ 
++/*
++ * The thread that looks at the host has made the stop (um_eye_thread()), and it cannot write down when. So whoever goes on with a stop does
++ * that first. Else its start was what the last stop had left there, and an exact look from before it counted as one made in it.
++ */
++static unsigned long um_nr_alarms;
++
++static void um_take_alarm(void)
++{
++	if (!READ_ONCE(um_alarm))
++		return;
++	WRITE_ONCE(um_alarm, 0);
++	um_nr_alarms++;
++	um_nr_stops++;
++	um_stopped = um_stop_began = jiffies;
++	um_stop_start = ktime_get_ns();
++}
++
+ static void um_memory_stop(int how)
+ {
++	um_take_alarm();
+ 	if (!um_memory_full) {
+ 		um_nr_stops++;
+ 		um_stopped = um_stop_began = jiffies;
+@@ -1098,12 +1131,14 @@ static bool um_memory_go(bool all)
+ 	long from = um_host_rest;
+ 	int full = um_memory_full, n = UM_GO_AT_ONCE;
+ 	bool slept = false;
++	u64 took;
+ 
+ 	if (!full)
+ 		return false;
+-	um_stop_start = ktime_get_ns() - um_stop_start;
+-	um_stop_time += um_stop_start;
+-	um_stop_most = max(um_stop_most, um_stop_start);
++	um_take_alarm();
++	took = ktime_get_ns() - um_stop_start;
++	um_stop_time += took;
++	um_stop_most = max(um_stop_most, took);
+ 	WRITE_ONCE(um_memory_full, UM_STOP_NONE);
+ 	smp_mb();
+ 	if (all) {
+@@ -1227,7 +1262,7 @@ long um_oom_points(struct mm_struct *mm, long points)
+  * So both come back first, and the allocation is tried again. Not without end: it takes another MiB in the lists of the CPUs, and when
+  * memory is really short nothing goes to the host (page_reporting_process_zone()). 5 s: who makes the holes may wait for a CPU of the host.
+  */
+-static unsigned long um_nr_oom_waits, um_nr_alarms;
++static unsigned long um_nr_oom_waits;
+ 
+ static int um_oom_wait(struct notifier_block *nb, unsigned long unused, void *freed)
+ {
+@@ -1308,6 +1343,17 @@ static long um_forked_frees(long size)
  	return max_t(long, mult_frac((unsigned long)size, min(own, all), all), SZ_1M >> PAGE_SHIFT);
  }
  
@@ -89,7 +147,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
  /* The one to end, with a hold on it, and what it has in um_oom_amount; or NULL */
  static struct task_struct *um_pick(long growth, long lack)
  {
-@@ -1355,7 +1381,10 @@ static struct task_struct *um_pick(long growth, long lack)
+@@ -1355,7 +1401,10 @@ static struct task_struct *um_pick(long growth, long lack)
  			if (weight >= best) {		/* of two that share, the child: it comes later */
  				best = weight;
  				um_oom_amount = has[how];
@@ -101,7 +159,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
  				if (pick)
  					put_task_struct(pick);
  				pick = get_task_struct(p);
-@@ -1502,37 +1531,54 @@ static int um_end_one(struct task_struct *pick)
+@@ -1502,37 +1551,54 @@ static int um_end_one(struct task_struct *pick)
  #define UM_CROWD	256
  
  /*
@@ -158,7 +216,10 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
 +		if (all <= 0)
  			break;
 -		if (!id || t == first || is_global_init(t) || task_session(t) != id || t->signal->oom_score_adj < 0 || um_ends(t))
--			continue;
++		part = um_crowd_part(t, first, id, half, least);
++		all -= part;
++		if (!part || all >= (long)want)
+ 			continue;
 -		p = find_lock_task_mm(t);
 -		if (!p)
 -			continue;
@@ -168,16 +229,13 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
 -		go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && (has >= max(amount / 2, 1L) || (forked && has <= 0 && size >= amount / 2));
 -		task_unlock(p);
 -		if (!go)
-+		part = um_crowd_part(t, first, id, half, least);
-+		all -= part;
-+		if (!part || all >= (long)want)
- 			continue;
+-			continue;
 -		*freed += !forked ? size : has > 0 ? has : um_forked_frees(size);
 +		*freed += part;
  		do_send_sig_info(SIGKILL, SEND_SIG_PRIV, t, PIDTYPE_TGID);
  		n++;
  	}
-@@ -1540,6 +1586,27 @@ static int um_end_crowd(struct task_struct *first, long amount, unsigned long *f
+@@ -1540,6 +1606,27 @@ static int um_end_crowd(struct task_struct *first, long amount, unsigned long *f
  	return n;
  }
  
@@ -205,7 +263,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
  static void um_end_for_host(unsigned long growth)
  {
  	unsigned long low = um_host_low(), lack, freed;
-@@ -1555,8 +1622,11 @@ static void um_end_for_host(unsigned long growth)
+@@ -1555,8 +1642,11 @@ static void um_end_for_host(unsigned long growth)
  		return;
  	freed = um_oom_frees;
  	if (um_end_one(pick) > 0 && um_oom_grown) {
@@ -219,7 +277,7 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
  		while (freed < lack / 2 && more < UM_CROWD) {
  			put_task_struct(pick);
  			pick = um_pick(growth, lack);
-@@ -1716,7 +1786,6 @@ module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
+@@ -1716,7 +1806,6 @@ module_param_named(keep_cache, um_keep_mib, uint, 0644);	/* um.keep_cache=MIB */
   * host never had its reserve, all that they have is growth.
   */
  #define UM_WINDOW	((s64)NSEC_PER_SEC / 4)
@@ -227,7 +285,22 @@ index cbb82e0a13be035b9859705ef43a284cbd77d92e..d4b12f5c86efaee4eb9c9598f892bfa2
  
  /* How much page cache stays: none when the guest itself needs the memory, um.keep_cache when others do; or only what is free goes */
  enum { UM_KEEP_NONE, UM_KEEP_SOME, UM_KEEP_ALL };
-@@ -2258,7 +2327,8 @@ static int um_memory_thread(void *unused)
+@@ -2090,13 +2179,7 @@ static int um_memory_thread(void *unused)
+ 			um_nap(HZ);
+ 			continue;
+ 		}
+-		if (READ_ONCE(um_alarm)) {	/* the stop was made by the thread that looks at the host: um_eye_thread() */
+-			WRITE_ONCE(um_alarm, 0);
+-			um_nr_alarms++;
+-			um_nr_stops++;
+-			um_stopped = um_stop_began = jiffies;
+-			um_stop_start = ktime_get_ns();
+-		}
++		um_take_alarm();
+ 		if (um_memory_full && (time_after(jiffies, um_stopped + 10 * HZ) || time_after(jiffies, um_stop_began + 60 * HZ))) {
+ 			/* nothing to take back and nobody to end: to wait on would be for ever. And never longer than a minute, whatever goes on */
+ 			pr_warn_ratelimited("um-memory: no room after %u seconds, the programs go on\n", jiffies_to_msecs(jiffies - um_stop_began) / 1000);
+@@ -2258,7 +2341,8 @@ static int um_memory_thread(void *unused)
  				gave_since = jiffies;
  			}
  			if (um_nothing_left || time_after(jiffies, gave_since + HZ) || (um_host_hard < UM_LAST && got < lack / 2))

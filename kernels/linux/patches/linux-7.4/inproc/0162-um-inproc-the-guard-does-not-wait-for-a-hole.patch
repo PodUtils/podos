@@ -45,7 +45,7 @@ index 267f9e4b24b66d78728b43eeb338a202903556d5..d209681af3b7b9fc2b306c9a4709dcb7
  };
  void os_falloc_punch_all(void *holes);
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d3f6bb2b8 100644
+index b27651067c8ae65f0fff8e49e70c694b27d03b71..822a86609274951c88b34193d17dc06d6d832c9d 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -10,6 +10,7 @@
@@ -64,7 +64,7 @@ index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d
  extern bool um_reporting;
  
  /* Free pages in the lists of the guest CPUs: up to an eighth of all memory, and no other CPU gets them (pcp->high_max of Linux) */
-@@ -1777,6 +1779,60 @@ static void um_say_disk_full(void)
+@@ -1797,6 +1799,60 @@ static void um_say_disk_full(void)
  static int um_small = 2;	/* 16 KiB. With 64 KiB a cache broken up page by page gave so little that 2 GiB more of it had to go (cachefull.sh hard) */
  module_param_named(small_piece, um_small, int, 0644);	/* um.small_piece=ORDER */
  
@@ -125,7 +125,7 @@ index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d
  /*
   * Give back the free pieces of this size and above, until "end". Not where a hole costs the host more than it is worth: below
   * 100 MiB a second it is better to end a program. With 2000 processes that is the case below 64 KiB.
-@@ -1813,14 +1869,12 @@ static bool um_give_back(int order, int top, u64 end)
+@@ -1833,14 +1889,12 @@ static bool um_give_back(int order, int top, u64 end)
  		return true;
  	}
  	WRITE_ONCE(um_memory_beat, jiffies);
@@ -141,7 +141,7 @@ index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d
  	WRITE_ONCE(um_memory_beat, jiffies);
  	return done;
  }
-@@ -1901,7 +1955,8 @@ static unsigned long um_memory_reclaim(unsigned long want, bool swap, int keep,
+@@ -1921,7 +1975,8 @@ static unsigned long um_memory_reclaim(unsigned long want, bool swap, int keep,
  		if (busy) {
  			held = um_held();
  			n = images + had - min(had, held);
@@ -151,7 +151,7 @@ index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d
  				return n;
  		}
  		used = totalram_pages() - min(totalram_pages(), um_free_pages());
-@@ -2555,6 +2610,7 @@ static int um_memory_show(struct seq_file *m, void *unused)
+@@ -2569,6 +2624,7 @@ static int um_memory_show(struct seq_file *m, void *unused)
  		   um_host_soft() >> (20 - PAGE_SHIFT), um_nr_soft, um_soft_given >> (20 - PAGE_SHIFT), um_nr_circles, um_nr_trims);
  	seq_printf(m, "reclaim calls over the round's time: %lu, the longest %lu ms\n", um_nr_cache_late, um_cache_most);
  	seq_printf(m, "the host fell while the guard was busy: %lu times\n", um_nr_alarms);
@@ -159,7 +159,7 @@ index e17423d5eb1e16ae92daf40a4acaa94adcca5e7b..6f7da3e8694c6189d932bfbecd7a3e8d
  	seq_printf(m, "a tmpfs was full for want of memory on the host: %lu times\n", um_nr_shm);
  	seq_printf(m, "out of memory while memory was free in the lists of the CPUs or on its way to the host: %lu times\n", um_nr_oom_waits);
  	seq_printf(m, "soft: waits %ld s more for circles, the pause %lu s; %lu rounds with the host dry in less than %d s\n",
-@@ -2583,6 +2639,9 @@ static int __init um_memory_init(void)
+@@ -2597,6 +2653,9 @@ static int __init um_memory_init(void)
  	if (umid_file_name("memory", um_say_path, sizeof(um_say_path)))
  		*um_say_path = 0;
  	proc_create_single("inproc_memory", 0444, NULL, um_memory_show);
