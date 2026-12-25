@@ -23,13 +23,13 @@ Linux takes it back before it ends a program.
  arch/um/inproc/Makefile  |    3 ++-
  arch/um/inproc/eyes.c    |  417 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/eyes.h    |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c  | 2374 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c  | 2378 ++++++++++++++++++++++++++++++++++++++++
  arch/um/inproc/user.c    |   19 +++++++++++++++++++
  arch/um/inproc/user.h    |    2 ++
  include/linux/shmem_fs.h |    4 ++++
  mm/page_reporting.c      |   22 ++++++++++++++++++++++
  mm/shmem.c               |    8 ++++++++
- 9 files changed, 2914 insertions(+), 1 deletions(-)
+ 9 files changed, 2918 insertions(+), 1 deletions(-)
 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
@@ -544,10 +544,10 @@ index 0000000000000000000000000000000000000000..b615a579eff36bdf3d6bb527ed2985a0
 +#endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8f0455a09280f0da347da32d1d68c1a264f363b
+index 0000000000000000000000000000000000000000..1d43a3bf6e9ddcedef63cdd60090de19ff044630
 --- /dev/null
 +++ b/arch/um/inproc/memory.c
-@@ -0,0 +1,2374 @@
+@@ -0,0 +1,2378 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Memory that the guest does not manage, and what it must know of it (CONFIG_UML_INPROC).
@@ -1839,7 +1839,11 @@ index 0000000000000000000000000000000000000000..c8f0455a09280f0da347da32d1d68c1a
 +		if (um_sessions[k].id == id)
 +			break;
 +	}
-+	return &um_sessions[k].grown;	/* with hundreds of sessions two can share one */
++	/*
++	 * After eight full ones this is the ninth, whoever has it, or nobody yet: with hundreds of sessions two can share a sum. Then a
++	 * program of the other one can be ended, as before there were sums.
++	 */
++	return &um_sessions[k].grown;
 +}
 +
 +/* The one to end, with a hold on it, and what it has in um_oom_amount; or NULL */
