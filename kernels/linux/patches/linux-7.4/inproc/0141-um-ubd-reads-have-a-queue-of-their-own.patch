@@ -17,11 +17,11 @@ Reproducer: the check "helddisk" (kernels/linux/boot/stands.c).
  1 file changed, 19 insertions(+)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index d1d42008724eeece8c9c72c6929277bb635815e1..574c87d544a06006733166cadc2fc2a6d08dbeec 100644
+index f9a5e087a8fdd4b0f05546cea210f3b07b291aa1..650c471bdc19746c1572478ec95818a4f9bd0104 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
-@@ -955,9 +955,24 @@ MODULE_PARM_DESC(flush, "0: a flush of the guest does not sync the file of the h
- static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx);
+@@ -956,9 +956,24 @@ static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx);
+ static enum blk_eh_timer_return ubd_timeout(struct request *req);
  #endif
  
 +#ifdef CONFIG_UML_INPROC
@@ -42,12 +42,12 @@ index d1d42008724eeece8c9c72c6929277bb635815e1..574c87d544a06006733166cadc2fc2a6
  #ifdef CONFIG_UML_INPROC
  	.commit_rqs = ubd_commit_rqs,
 +	.map_queues = ubd_map_queues,
+ 	.timeout = ubd_timeout,
  #endif
  	.queue_rq = ubd_queue_rq,
- };
-@@ -1008,6 +1023,10 @@ static int ubd_add(int n, char **error_out)
- 	ubd_dev->tag_set.numa_node = NUMA_NO_NODE;
- 	ubd_dev->tag_set.driver_data = ubd_dev;
+@@ -1013,6 +1028,10 @@ static int ubd_add(int n, char **error_out)
+ 	ubd_dev->tag_set.timeout = 2 * HZ;	/* ubd_timeout() */
+ #endif
  	ubd_dev->tag_set.nr_hw_queues = 1;
 +#ifdef CONFIG_UML_INPROC
 +	ubd_dev->tag_set.nr_hw_queues = 2;

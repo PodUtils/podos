@@ -33,6 +33,9 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
   host refuses (ENOSPC) is lost too: a line in the output says how many bytes.
 - Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
   panic, before os_dump_core() ends the threads. After that each write is direct.
+- A ring of the host can get lost (a signal, a futex), and the bell for finished calls
+  rings only for the first one. So a task that waits looks for both again each 100 ms,
+  and the thread of the console each 2 s.
 - Where nothing may sleep (early boot, a panic), the call is made directly.
 - os_out_say() is for a line of UML itself, from any thread and any signal handler: it
   waits for no lock and for no file.
@@ -47,16 +50,16 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/drivers/line.h      |   1 +
  arch/um/include/shared/os.h |  23 +++
  arch/um/kernel/Makefile     |   2 +
- arch/um/kernel/hostjob.c    |  96 +++++++++++
+ arch/um/kernel/hostjob.c    | 111 +++++++++++++
  arch/um/kernel/um_arch.c    |   1 +
  arch/um/os-Linux/Makefile   |   3 +
  arch/um/os-Linux/file.c     |   1 +
- arch/um/os-Linux/hostjob.c  | 382 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/os-Linux/hostjob.c  | 383 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
  fs/hostfs/hostfs.h          |   1 +
  fs/hostfs/hostfs_kern.c     | 310 +++++++++++++++++++++++++++--------
  fs/hostfs/hostfs_user.c     |  26 +++
- 14 files changed, 824 insertions(+), 70 deletions(-)
+ 14 files changed, 840 insertions(+), 70 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -237,10 +240,10 @@ index 4c2f5e65135262774e789440f14f884b19a6e18b..8af16b94e22262aee239191e313e7540
  targets := config.c config.tmp capflags.c
 diff --git a/arch/um/kernel/hostjob.c b/arch/um/kernel/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e342273dfc5e3c086dab510fdcd49c7378e6bd33
+index 0000000000000000000000000000000000000000..3b8b0128f45ebb7b560e738e32886171c4bc36de
 --- /dev/null
 +++ b/arch/um/kernel/hostjob.c
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,111 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* A call of the host that can wait there runs on a host thread, and the task sleeps in the guest (os-Linux/hostjob.c) */
 +#include <linux/completion.h>
@@ -261,6 +264,16 @@ index 0000000000000000000000000000000000000000..e342273dfc5e3c086dab510fdcd49c73
 +};
 +
 +static bool ready;
++
++static void host_jobs_done(void)
++{
++	struct os_job *j, *next;
++
++	for (j = os_jobs_done(); j; j = next) {
++		next = j->next;
++		complete(&container_of(j, struct host_job, os)->done);
++	}
++}
 +
 +/* fn uses no function of the kernel, and arg is memory of the kernel. It sleeps, and no signal ends that. */
 +void um_host_run(void (*fn)(void *), void *arg)
@@ -288,21 +301,26 @@ index 0000000000000000000000000000000000000000..e342273dfc5e3c086dab510fdcd49c73
 +		os_job_missed();
 +		local_irq_restore(flags);
 +	}
-+	wait_for_completion(&j.done);
++	/*
++	 * A ring of the host can get lost: the bell for a job that is done, which rings only for the first one in the list, or the futex of a
++	 * thread. Who waits looks for both from time to time. So no job waits for ever for a ring that nobody repeats.
++	 */
++	while (!wait_for_completion_timeout(&j.done, HZ / 10 + 1)) {
++		host_jobs_done();
++		local_irq_save(flags);
++		os_job_missed();
++		local_irq_restore(flags);
++	}
 +}
 +EXPORT_SYMBOL_GPL(um_host_run);
 +
 +static irqreturn_t host_job_irq(int irq, void *fd)
 +{
-+	struct os_job *j, *next;
 +	char b[16];
 +
 +	while (os_read_file((long)fd, b, sizeof(b)) > 0)
 +		;
-+	for (j = os_jobs_done(); j; j = next) {
-+		next = j->next;
-+		complete(&container_of(j, struct host_job, os)->done);
-+	}
++	host_jobs_done();
 +	return IRQ_HANDLED;
 +}
 +
@@ -375,10 +393,10 @@ index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..b63af467278fb0281f69c4ed27555b30
  
 diff --git a/arch/um/os-Linux/hostjob.c b/arch/um/os-Linux/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..03e86b9b9b0d46adfd1dfcdde5cdabceca28fa7b
+index 0000000000000000000000000000000000000000..41972a079a3942d7d9ec8b7bed02dfb5a23ea6e3
 --- /dev/null
 +++ b/arch/um/os-Linux/hostjob.c
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,383 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Host threads for calls that can wait in the host, and for the output of a console that is a file.
@@ -424,9 +442,9 @@ index 0000000000000000000000000000000000000000..03e86b9b9b0d46adfd1dfcdde5cdabce
 +}
 +
 +/* Not the private form: with CONFIG_UML_INPROC a guest CPU can be in another host process */
-+static void sleep_on(unsigned int *seq, unsigned int seen)
++static void sleep_on(unsigned int *seq, unsigned int seen, const struct timespec *most)
 +{
-+	syscall(SYS_futex, seq, FUTEX_WAIT, seen, NULL, NULL, 0);
++	syscall(SYS_futex, seq, FUTEX_WAIT, seen, most, NULL, 0);
 +}
 +
 +static void wake_one(unsigned int *seq)
@@ -491,7 +509,7 @@ index 0000000000000000000000000000000000000000..03e86b9b9b0d46adfd1dfcdde5cdabce
 +			seen = get(job_seq);
 +			add(job_idle, 1);
 +			unlock(&job_lock);
-+			sleep_on(&job_seq, seen);
++			sleep_on(&job_seq, seen, NULL);
 +			lock(&job_lock);
 +			add(job_idle, -1);
 +		}
@@ -618,6 +636,7 @@ index 0000000000000000000000000000000000000000..03e86b9b9b0d46adfd1dfcdde5cdabce
 +
 +static void *out_thread(void *unused)
 +{
++	static const struct timespec two = { .tv_sec = 2 };
 +	static char b[4096];
 +	struct out_rec rec;
 +	unsigned long lost, n, at, bad;
@@ -628,7 +647,7 @@ index 0000000000000000000000000000000000000000..03e86b9b9b0d46adfd1dfcdde5cdabce
 +
 +		if (__atomic_load_n(&out_head, __ATOMIC_ACQUIRE) == get(out_tail)) {
 +			__atomic_store_n(&out_asleep, 1, __ATOMIC_SEQ_CST);
-+			sleep_on(&out_seq, seen);
++			sleep_on(&out_seq, seen, &two);	/* nobody waits for the output, and so nobody would repeat a ring that got lost */
 +			__atomic_store_n(&out_asleep, 0, __ATOMIC_SEQ_CST);
 +			continue;
 +		}

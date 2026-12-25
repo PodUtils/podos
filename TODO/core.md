@@ -11080,6 +11080,10 @@ of guest CPUs, 288,000 times in all.
    - Reads have tags of their own already (`inproc/0141`).
    - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
      comes only when the list was empty.
+7. A ring of the host that gets lost heals. `0140` and `inproc/0132` rang for finished work
+   only when the list was empty. Shown with kernels that lose rings on purpose: with each
+   7th one of `0140` lost, `hostjob.sh` hung, and with each 500th one of `inproc/0132` lost a
+   loop of `fdatasync()` never ended (2 of 2). Now both go on.
 6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
    `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
    looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
