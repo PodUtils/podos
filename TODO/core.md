@@ -12099,7 +12099,7 @@ kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -12126,12 +12126,12 @@ only, runs that ended with an OOM kill:
 
 With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
 
-The cure is partial, by reading: with one CPU a busy program can keep `khugepaged`
-(nice 19) from running in the 16 waits. Not measured.
+By reading, a busy program could keep `khugepaged` (nice 19) from running in the 16 waits when
+there is one CPU. It did not happen in 8 runs beside three busy programs ("Done").
 
 ## Approach
 
-1. Measure a build under a memory limit, and `swapthp` under QEMU with one CPU.
+1. Measure a build under a memory limit, and `swapthp` under QEMU with one CPU. Done.
 2. Linux has this fault on each target. Drop the patch when a release of Linux passes
    the check.
 
@@ -12140,6 +12140,19 @@ The cure is partial, by reading: with one CPU a busy program can keep `khugepage
 ```sh
 kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill 0
 ```
+
+## Done
+
+2026-12-26, one CPU, kernels with `0165`, no OOM kill in any run:
+
+| Load | Runs |
+| --- | --- |
+| `swapthp` (192 MiB, limit 64 MiB), `tcg-arm64` under QEMU | 12 |
+| the same load, `uml-smp` | 12 |
+| the same load beside three busy programs, `uml-smp` | 8 |
+| three `g++` at once, limit 160 MiB, up to 512 MiB in the swap, `uml-smp` | 3 |
+
+These runs have no counterpart without the patch; the table above has one.
 
 # T-216: 0164 in uml-inproc: measure it again on a kernel with inproc/0134
 
