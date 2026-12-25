@@ -12273,22 +12273,64 @@ A guest CPU is no host thread: it moves between them. For a CPU in idle
 `um_checkpointed()` already stores where it goes on, and `um_rescue()` lets its home
 thread go on there when the host has ended the first one.
 
+2026-12-26, what the thread costs. The same kernel of 7.4, one time with the write of the guest CPU itself as before
+`inproc/0132` ("ceiling"). A leased machine with a quota of 4 CPUs, 4 guest CPUs, overlay, `barrier=0`, medians
+of 5 rounds in turns:
+
+| Load | `vm-20261218-b1258e1` | `vm-20261225-dac5838` | ceiling | ceiling to `vm-20261225` |
+| --- | --- | --- | --- | --- |
+| SQLite, 1 process | 2013/s | 1408/s | 2913/s | 2.07 |
+| SQLite, 4 processes | 5571/s | 2871/s | 7308/s | 2.55 |
+| 4 KiB and `fdatasync()`, 1 process | 29,453/s | 23,863/s | 33,038/s | 1.38 |
+| the same, 4 processes | 113,833/s | 51,746/s | 133,036/s | 2.57 |
+| 4 KiB with `O_DIRECT`, 1 process | 134,654/s | 198,903/s | 195,793/s | 0.98 |
+| the same, 4 processes | 168,224/s | 125,030/s | 225,375/s | 1.80 |
+
+The rounds differ by up to a factor of 2, and the order is the same in most of them. One write of 4 KiB with
+`fdatasync()` has the same median with and without the thread (11 us). The loss is in the slow tenth, and where
+the guest needs all CPUs of the host.
+
+What does not help:
+
+1. The guest CPU waits for the thread, first in a loop and then asleep, 1 ms at most: SQLite 1.24 and
+   0.93 of `vm-20261225`, 4 KiB and `fdatasync()` 0.78 and 0.66, `O_DIRECT` with 4 processes 0.46. A wait
+   takes the CPU from the thread or from the other programs.
+2. `RWF_NOWAIT`. The kernel asks for it with each small write already, until the host says one time that it
+   cannot. By the sources of Linux 5.10, 5.15, 6.1, 6.6, 6.12, 6.18 and 7.4, for writes into the page cache:
+
+   | The host file system | |
+   | --- | --- |
+   | XFS, btrfs | yes in 6.1 and later, not in 5.10 and 5.15 |
+   | ext4 | EOPNOTSUPP in all of them |
+   | overlay, tmpfs | EOPNOTSUPP: they do not say that they can (`FOP_BUFFER_WASYNC`) |
+
+   Asked on Linux 6.18: overlay and tmpfs refuse it. So containers and hosted notebooks have nothing of it.
+3. `io_uring` was not run. The host tries the same without a wait first, and then uses a thread of its own.
+
 ## Approach
 
-1. Before the write the CPU stores its context and says "in the host since T". The
-   write runs with no lock held and with interrupts as they are.
-2. Who wants the CPU (a kick, the timer thread) and finds it there for more than 1 ms takes it over:
-   the home thread goes on after the call with "the request is on its way".
-3. The first thread comes back from the write, sees that it has lost the CPU, ends the
-   request as a disk thread does, and parks. One atomic exchange decides who was first.
-4. The thread that hangs is one of the process of a program. A new thread for that
-   process is made in a signal handler of its first thread (`um_spawn_thread()`), and
-   a thread in state D runs none. So a process gets its second thread before its CPU
-   writes for the first time, and `um_claim()` asks a thread that does not wait.
-5. A process with a thread in the host must not go into the pool or end
-   (`um_hp_recycle()` waits for each thread to park).
-6. Open: a process with two threads is not used again for the next program
-   (`um_hp_reusable()`), so an exec after it costs more. Measure `fork_exec`.
+A take-over, with a hard limit of 5 ms for the wait (decision C8). It needs a time of its own.
+
+1. Before the write the guest CPU claims a second thread of the process that it is in. Without one the write
+   goes to a disk thread as now. A process gets its second thread after some small writes of its
+   own, and a kernel thread uses the home thread of the CPU. A CPU that is at home has no other
+   thread: disk thread.
+2. The CPU saves the vector registers and its context, as `um_checkpointed()` does, with interrupts off. The write
+   runs on the stack where the host thread parks, not on that of the task: the task goes on while the
+   write still runs. `running` of the thread is 0 meanwhile, so that a kick only leaves its request.
+3. The timer thread looks at each CPU at its tick. One that is in the host for more than 1 ms goes
+   on with the second thread, after the call, with "the request is on its way". One atomic exchange decides
+   who was first.
+4. The first thread comes back from the write, sees that it has lost the CPU, ends the request as a disk thread
+   does, and leaves the process with `um_park()`, which can be the last one in it.
+5. After a take-over no CPU writes by itself for a time that doubles, 1 s at first.
+6. The reaper must know the state "in the host": a process that the host ends there ends the guest, as now for
+   a CPU in the kernel.
+7. Open: a process with two threads is not used again for the next program (`um_hp_reusable()`), so an
+   `exec` after it costs more. Measure `fork_exec`.
+
+What can go wrong: two host threads for one guest CPU, a stack that both use, a claim that nobody gives
+back. Each needs a window that a test holds open, as in T-207.
 
 ## Prove
 
@@ -12296,8 +12338,7 @@ thread go on there when the host has ended the first one.
 kernels/linux/build.sh uml-inproc boot   # helddisk stays green
 ```
 
-`pgbench`, SQLite and `pg_test_fsync` in turns against a kernel without `inproc/0132`: not
-more than 5 % slower. And the windows of T-207 held open again, with one more between the
+`pgbench`, SQLite and `pg_test_fsync` in turns against the ceiling: not more than 15 % slower. And the windows of T-207 held open again, with one more between the
 write and the exchange.
 
 ---

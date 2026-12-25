@@ -1488,8 +1488,9 @@ fault of this kernel that lost memory or ended the machine:
 `inproc/0132`). The host holds a writer back when it has too many dirty pages, and
 that wait takes no signal. A guest CPU that wrote by itself then heard no interrupt,
 and the machine stood still until the disk had caught up. Now a guest CPU writes only
-with `RWF_NOWAIT`. XFS takes that for writes. ext4, tmpfs and overlay (Google
-Colab, containers) refuse it, and each write goes to one of six host threads.
+with `RWF_NOWAIT`. XFS and btrfs of Linux 6.1 and later take that for writes. ext4,
+tmpfs and overlay (Google Colab, containers) refuse it, and each write goes to one of
+six host threads.
 
 That costs time for each small commit. Medians of four rounds in turns, a kernel
 without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
@@ -1507,7 +1508,9 @@ without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
 
 These numbers are without `inproc/0141` (a queue of its own for reads). In three more
 rounds in turns that patch gave SQLite 1.31 (1 process) and 1.13 (4 processes),
-`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave.
+`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave. On a host
+with a quota of as many CPUs as the guest has, SQLite makes half of the commits that this kernel
+could make with writes of its own (T-221 has the table and the plan).
 
 The write into the page cache of the host takes 3 to 4 us, and to hand it over
 takes as long again. An idle machine took 2.9 % of one CPU without it, and 3.4 %
