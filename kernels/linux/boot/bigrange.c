@@ -8,13 +8,21 @@
 // third thread, on the CPU beside that of the request, maps and unmaps a page.
 // Its longest wait is only printed: it sleeps on the lock of the address space,
 // as it does on a native kernel, and its CPU is free.
-// MADV_POPULATE_WRITE must not take much longer than MAP_POPULATE: it once took
-// each page over into the memory of the guest (patch inproc/0133).
+// Then mmap(MAP_FIXED) over memory in use, five times (patch inproc/0149).
+//
+// The check "populate": MADV_POPULATE_WRITE is work of the host. It once took each
+// page over into the memory of the guest (patch inproc/0133). And the answers are
+// those of a native kernel (patch inproc/0146): mlock() of memory with no access is
+// an error, and mlock2(MLOCK_ONFAULT) fills nothing.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -71,7 +79,7 @@ static int child(void)
 	static const char *const name[] = {"MAP_POPULATE", "MADV_DONTNEED", "MADV_POPULATE_WRITE", "MADV_DONTNEED", "mlock", "munmap"};
 	pthread_t t[3];
 	char *p = NULL;
-	long first = 0;
+	long best = 1L << 40, best_took = 0;
 	int bad = 0;
 
 	alarm(120);
@@ -101,11 +109,28 @@ static int child(void)
 		}
 		if (p == MAP_FAILED)
 			break;
-		first = i ? first : took;
-		if (i == 2 && took > 8 * first + 200000) {
-			printf("podos-boot: bigrange: fail: MADV_POPULATE_WRITE is not work of the host\n");
-			bad = 1;
-		}
+	}
+	for (int i = 0; i < 5 && p != MAP_FAILED; i++) {
+		long took, most;
+
+		p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
+		if (p == MAP_FAILED)
+			break;
+		usleep(20000);
+		worst[0] = worst[1] = 0;
+		took = usec();
+		bad |= mmap(p, SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0) != p;
+		took = usec() - took;
+		usleep(20000);
+		most = worst[0] > worst[1] ? worst[0] : worst[1];
+		if (most < best)
+			best = most, best_took = took;
+		munmap(p, SIZE);
+	}
+	printf("podos-boot: bigrange: mmap(MAP_FIXED) over 384 MiB in use, the best of 5: %ld us; the longest sleep of 1 ms %ld us\n", best_took, best);
+	if (best > 10000 && best > best_took / 2) {
+		printf("podos-boot: bigrange: fail: the whole mapping was one call of the host\n");
+		bad = 1;
 	}
 	stop = 1;
 	for (int i = 0; i < 3; i++)
@@ -126,4 +151,46 @@ int bigrange_check(void)
 		_exit(st);
 	}
 	return k < 0 || waitpid(k, &st, 0) != k || st;
+}
+
+// A number of /proc/vmstat (pages of the guest) or of /proc/self/statm (field 2, the pages of this program)
+static long pages(const char *name)
+{
+	char buf[16384], *p = buf;
+	int fd = open(name ? "/proc/vmstat" : "/proc/self/statm", O_RDONLY), n = read(fd, buf, sizeof(buf) - 1);
+	long v = -1;
+
+	close(fd);
+	buf[n > 0 ? n : 0] = 0;
+	if (name && (p = strstr(buf, name)))
+		sscanf(p + strlen(name), "%ld", &v);
+	if (!name)
+		sscanf(buf, "%*d %ld", &v);
+	return v;
+}
+
+int populate_check(void)
+{
+	enum { LEN = 64 << 20, N = LEN / 4096 };
+	const int prot = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS;
+	char *a = mmap(NULL, LEN, prot, flags, -1, 0), *b = mmap(NULL, LEN, prot, flags, -1, 0), *c = mmap(NULL, LEN, PROT_NONE, flags, -1, 0);
+	long guest = pages("nr_anon_pages "), own = pages(NULL), took, filled, lazy;
+	int r1, r2, r3, e3;
+
+	r1 = madvise(a, LEN, 23 /* MADV_POPULATE_WRITE */);
+	took = pages("nr_anon_pages ") - guest;
+	filled = pages(NULL) - own;
+	own = pages(NULL);
+	r2 = syscall(SYS_mlock2, b, LEN, 1 /* MLOCK_ONFAULT */);
+	lazy = pages(NULL) - own;
+	r3 = mlock(c, LEN);
+	e3 = errno;
+	munmap(a, LEN), munmap(b, LEN), munmap(c, LEN);
+	printf("podos-boot: populate: %d pages: MADV_POPULATE_WRITE %d, %ld are there, %ld of them pages of the guest; MLOCK_ONFAULT %d, %ld are there; mlock with no access %d (%s)\n",
+	       N, r1, filled, took, r2, lazy, r3, r3 ? strerror(e3) : "no error");
+	if (r1 || r2 || !r3 || e3 != ENOMEM || filled < N * 3 / 4 || took > N / 4 || lazy > N / 4) {
+		printf("podos-boot: populate: fail\n");
+		return 1;
+	}
+	return 0;
 }

@@ -8,6 +8,9 @@ threads in memory that only the first process has, and the guest panicked.
 
 Start it when the kernel is up, and from the first process.
 
+An interval of a second or more gave the host an invalid time, and the thread of the
+profiler never slept. It goes in seconds and nanoseconds now.
+
 Reproducer: echo 1000 >/sys/module/um/parameters/profile_us, and um.profile_us=1000.
 ---
  arch/um/inproc/trace.c | 35 +++++++++++++++++++++++++++--------
@@ -17,6 +20,15 @@ diff --git a/arch/um/inproc/trace.c b/arch/um/inproc/trace.c
 index 3ee8753..5a18410 100644
 --- a/arch/um/inproc/trace.c
 +++ b/arch/um/inproc/trace.c
+@@ -159,7 +159,7 @@ void um_profile_thread(void)
+ 	for (;;) {
+ 		u32 seq = READ_ONCE(um_prof_seq);
+ 		unsigned int us = READ_ONCE(um_profile_us);
+-		struct timespec64 ts = { .tv_nsec = us * 1000UL };
++		struct timespec64 ts = { .tv_sec = us / USEC_PER_SEC, .tv_nsec = us % USEC_PER_SEC * NSEC_PER_USEC };
+ 		int cpu;
+ 
+ 		if (!us || !um_prof) {
 @@ -179,18 +179,29 @@ void um_profile_thread(void)
  	}
  }

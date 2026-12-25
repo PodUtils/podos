@@ -25,6 +25,11 @@ int nxjump_check(void);
 int nxlimit_check(void);
 int nxjump_exec(void);
 int bigrange_check(void);
+int populate_check(void);
+int gsinsn_check(void);
+// filemap.c, swapwin.c
+int zram_swap(void);
+int swapwin_check(void);
 // folios.c
 int folio_check(void *unused);
 #endif

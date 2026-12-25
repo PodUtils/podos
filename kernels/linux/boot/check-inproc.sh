@@ -30,7 +30,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" "nxjump" "nxjump limit" "bigrange" "oddflags 6" "stacks" "textpatch" "swapped" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -232,6 +232,27 @@ if [ "$rc" != 13 ] || ! grep -aq '^um:   um_stand_still+' "$log"; then
 fi
 ! pgrep -f "^$dir/linux " >/dev/null || fail "standstill: a process of the guest is left"
 echo "boot check $target: standstill: exit 13, and the kernel names the function"
+# few processes (T-099): from now on the host refuses each new process and thread. The
+# guest stands still then, with a line that says why, and ends with 15.
+if command -v prlimit >/dev/null; then
+	printf '%s\n' "idle 4000" "threads 20 8" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/few.cpio.gz"
+	log="$dir/few.log" rc=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=4 um.stuck_end=12 \
+		initrd="$dir/few.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=few panic=-1 </dev/null >"$log" 2>&1 &
+	k=$!
+	for _ in $(seq 300); do ! grep -aq 'podos-boot: Linux' "$log" 2>/dev/null || break; sleep 0.1; done
+	sleep 1
+	for p in $(pgrep -f "^$dir/linux "); do prlimit --pid "$p" --nproc=1:1 2>/dev/null || true; done
+	wait "$k" || rc=$?
+	if [ "$rc" != 15 ] || ! grep -aq '^um: host: processes: the host refuses' "$log"; then
+		grep -a '^um:\|podos-boot' "$log" | tail -n 12 | cut -c1-200 >&2
+		fail "few processes: exit $rc, not 15 with a line that names the limit"
+	fi
+	echo "boot check $target: few processes: exit 15, and the line names the limit"
+else
+	echo "boot check $target: few processes: skipped: no prlimit"
+fi
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2

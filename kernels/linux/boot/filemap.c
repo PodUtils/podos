@@ -243,7 +243,7 @@ static int put(const char *path, const char *text)
 	return ok;
 }
 
-static int zram_swap(void)	// 64 MiB of swap in compressed memory
+int zram_swap(void)	// 64 MiB of swap in compressed memory
 {
 	unsigned int head[PAGE / 4] = {0};
 	char name[64];

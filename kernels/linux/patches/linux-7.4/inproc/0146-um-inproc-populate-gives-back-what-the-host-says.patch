@@ -1,0 +1,156 @@
+Subject: [PATCH] um: inproc: MADV_POPULATE and mlock() give back what the host says
+
+inproc/0133 lets the host fill private memory, and dropped the answer: a host with no
+memory left, or a file that is shorter than its mapping, became a success. The
+error goes back to the caller now.
+
+Where nothing is mapped at the host, it stops with ENOMEM too: in a part of a
+program file that nobody has touched yet, and at a page in the swap. The rest of the
+part stayed empty. A read maps such a place, and then the host goes on.
+
+mlock2(MLOCK_ONFAULT) filled the whole range, because the hook came before the test
+for it. It comes after the tests now, also that for PROT_NONE.
+
+Reproducer: the check "populate" (kernels/linux/boot/bigrange.c).
+---
+ arch/um/include/asm/inproc.h |  1 +
+ arch/um/inproc/mm.c          | 33 ++++++++++++++++++++++++++++++++-
+ mm/gup.c                     | 29 ++++++++++++++++++++++-------
+ 3 files changed, 55 insertions(+), 8 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index dfa3ede..5511a9c 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -308,6 +308,7 @@ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned lo
+ void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+ 		 unsigned long len);
+ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long end, int behavior);
++int um_vma_populate(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool write, unsigned long *hole);
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf);
+ unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags);
+ void um_image_free(struct inode *inode);
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 1f4ba69..d3bcfa4 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -618,6 +618,8 @@ struct um_map_args {
+ 	unsigned long start, end, to;
+ 	int flags;
+ 	bool again;		/* the host said EAGAIN to a part of the range */
++	int err;		/* um_vma_populate() */
++	unsigned long hole;
+ };
+ 
+ static void um_map_anon(void *p)
+@@ -745,7 +747,7 @@ static void um_in_pieces(struct mm_struct *mm, void (*fn)(void *), struct um_map
+ 	unsigned long at = a->start, end = a->end, piece = SZ_4M;
+ 	u64 t;
+ 
+-	for (; at < end && !(fill && fatal_signal_pending(current)); at = a->end) {
++	for (; at < end && !a->err && !(fill && fatal_signal_pending(current)); at = a->end) {
+ 		a->start = at;
+ 		a->end = end - at > piece ? ALIGN_DOWN(at + piece, PMD_SIZE) : end;
+ 		t = ktime_get_ns();
+@@ -960,6 +962,35 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 	return a.again ? -EAGAIN : 0;
+ }
+ 
++static bool um_host_mapped(unsigned long page);
++
++static void um_populate_fn(void *p)
++{
++	struct um_map_args *a = p;
++	unsigned long addr;
++	long err = h_madvise(a->start, a->end - a->start, a->flags);
++
++	if (!err || err == -EINVAL || err == -EINTR || err == -EAGAIN)	/* a host before Linux 5.14: the first access brings the pages */
++		return;
++	a->err = err;
++	if (err != -ENOMEM)
++		return;
++	for (addr = a->start; addr < a->end && um_host_mapped(addr); addr += PAGE_SIZE)
++		;
++	if (addr < a->end)
++		a->hole = addr;
++}
++
++/* The host fills the range. Returns its error. *hole: the first page with no mapping at the host, for which it stopped */
++int um_vma_populate(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool write, unsigned long *hole)
++{
++	struct um_map_args a = { .vma = vma, .start = start, .end = end, .flags = write ? MADV_POPULATE_WRITE : MADV_POPULATE_READ };
++
++	um_in_pieces(vma->vm_mm, um_populate_fn, &a, true);
++	*hole = a.hole;
++	return a.err;
++}
++
+ /*
+  * The end of setup_arg_pages(). The arguments of the new program are guest pages, filled before it had a process. Give
+  * the whole stack to the host and copy them there: a guest page costs a mapping of its own, and more at each fork.
+diff --git a/mm/gup.c b/mm/gup.c
+index cb940ae..95e5201 100644
+--- a/mm/gup.c
++++ b/mm/gup.c
+@@ -1812,21 +1812,36 @@ retry:
+ #ifdef CONFIG_UML_INPROC
+ /*
+  * The host has the pages of a private range, and fills them. A part at a time: between two parts the mmap lock goes, so that others can
+- * change the mappings. Returns how many pages that was.
++ * change the mappings. Returns how many pages that was, or the error of the host.
++ *
++ * Where nothing is mapped at the host (a part of a file that nobody has touched yet, a page in the swap), the host stops. A read there
++ * maps it, as an access of the program would. That needs the mmap lock itself, and the caller comes back for the rest.
+  */
+ static long um_populate(struct vm_area_struct *vma, unsigned long start,
+ 			unsigned long end, bool write, int *locked)
+ {
+ 	struct mm_struct *mm = vma->vm_mm;
++	unsigned long hole = 0;
++	int err;
+ 
+ 	if (locked)
+ 		end = min(end, start + SZ_4M);
+-	um_vma_advise(vma, start, end, write ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
++	err = um_vma_populate(vma, start, end, write, &hole);
+ 	if (locked) {
+ 		mmap_read_unlock(mm);
+ 		*locked = 0;
+ 	}
+-	return (end - start) / PAGE_SIZE;
++	if (hole) {
++		if (!locked)
++			return (end - start) / PAGE_SIZE;	/* the program's first access brings it */
++		if (fatal_signal_pending(current))
++			return -EINTR;
++		if (fault_in_readable((const char __user *)hole, 1))
++			return -EFAULT;
++		end = hole;
++		err = 0;
++	}
++	return err ? err : (end - start) / PAGE_SIZE;
+ }
+ #endif
+ 
+@@ -1865,10 +1880,6 @@ long populate_vma_page_range(struct vm_area_struct *vma,
+ 	VM_WARN_ON_ONCE_VMA(end   > vma->vm_end, vma);
+ 	mmap_assert_locked(mm);
+ 
+-#ifdef CONFIG_UML_INPROC
+-	if (um_vma_is_host(vma))	/* MAP_POPULATE, mlock() */
+-		return um_populate(vma, start, end, vma->vm_flags & VM_WRITE, locked);
+-#endif
+ 	/*
+ 	 * Rightly or wrongly, the VM_LOCKONFAULT case has never used
+ 	 * faultin_page() to break COW, so it has no work to do here.
+@@ -1884,6 +1895,10 @@ long populate_vma_page_range(struct vm_area_struct *vma,
+ 	if (!vma_test(vma, VMA_MAYREAD_BIT))
+ 		return -EFAULT;
+ 
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vma))	/* MAP_POPULATE, mlock() */
++		return um_populate(vma, start, end, vma->vm_flags & VM_WRITE, locked);
++#endif
+ 	gup_flags = FOLL_TOUCH;
+ 	/*
+ 	 * We want to touch writable mappings with a write fault in order
