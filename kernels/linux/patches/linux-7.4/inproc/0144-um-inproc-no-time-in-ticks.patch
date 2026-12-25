@@ -1,0 +1,99 @@
+Subject: [PATCH] um: inproc: no time in ticks
+
+With HZ=1000 a tick is 1 ms and not 10 ms.
+
+- The mappings that a program inherits from the loader go after 30 ms. That was
+  written as 3 ticks.
+- The thread that serves the timers of the guest CPUs slept for a tick at most
+  while a CPU was busy, and a CPU that came back from idle left it asleep for up
+  to 2 ticks past its timer. It now sleeps until the next timer of a CPU that
+  runs. A CPU that sets an earlier one, or comes back from idle with one, wakes
+  it.
+
+A busy CPU has its next tick as a timer. So with a busy CPU the thread still
+wakes HZ times a second, one time for all CPUs.
+---
+ arch/um/inproc/cpu.c  | 15 ++++++++-------
+ arch/um/inproc/host.c |  2 +-
+ arch/um/inproc/trap.c |  2 +-
+ 3 files changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+index b31b5e5..fb0d87f 100644
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -145,7 +145,12 @@ void um_ipi(u32 what, struct uml_pt_regs *regs)
+ 	set_irq_regs(old_regs);
+ }
+ 
+-/* ---- the timer: one host thread serves the CPUs that run; an idle CPU looks after its own ---- */
++/*
++ * ---- the timer: one host thread serves the CPUs that run; an idle CPU looks after its own ----
++ *
++ * The thread sleeps until the next timer of a CPU that runs, whatever HZ is. Who sets an earlier one, or comes back from idle with one,
++ * wakes it. A CPU that is busy has its next tick there: so the thread wakes once for each tick, for all CPUs together.
++ */
+ 
+ static u32 um_timer_seq;
+ static u64 um_timer_wake;	/* when that thread looks next */
+@@ -175,7 +180,6 @@ void um_timer_thread(void)
+ 		u32 seq = READ_ONCE(um_timer_seq);
+ 		u64 now = os_nsecs(), next;
+ 		struct timespec64 ts;
+-		bool busy = false;
+ 		int cpu;
+ 
+ 		/*
+@@ -191,15 +195,12 @@ void um_timer_thread(void)
+ 
+ 			if (READ_ONCE(v->idle) != UM_AWAKE)
+ 				continue;
+-			busy = true;
+ 			if (um_timer_take(v, now))
+ 				um_kick_host(cpu, UM_PEND_TIMER);
+ 			at = READ_ONCE(v->timer_at);
+ 			if (at && at < next)
+ 				next = at;
+ 		}
+-		if (busy && next > now + NSEC_PER_SEC / HZ)
+-			next = now + NSEC_PER_SEC / HZ;
+ 		WRITE_ONCE(um_timer_wake, next);
+ 		ts = ns_to_timespec64(max_t(s64, next - now, 1000));
+ 		h_futex_wait(&um_timer_seq, seq, &ts);
+@@ -332,8 +333,8 @@ void arch_cpu_idle(void)
+ 	if (at) {
+ 		if (um_timer_take(v, now))
+ 			__atomic_fetch_or(&v->pending, UM_PEND_TIMER, __ATOMIC_SEQ_CST);
+-		else if (READ_ONCE(um_timer_wake) > now + 2 * NSEC_PER_SEC / HZ)
+-			um_timer_kick_thread();	/* it slept because every CPU was idle */
++		else if (READ_ONCE(um_timer_wake) > at + 20 * NSEC_PER_USEC)
++			um_timer_kick_thread();	/* it has passed over this CPU, which was idle */
+ 	}
+ }
+ 
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 3dc884e..c6f7819 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -1740,7 +1740,7 @@ static void um_check_wake(struct um_vcpu *v, struct um_hthread *ht)
+ /*
+  * ---- a guest CPU that stands still ----
+  *
+- * The timer asks a CPU that runs for a tick a hundred times a second. One that takes no request for seconds spins with interrupts off, for a
++ * The timer asks a CPU that runs for a tick HZ times a second. One that takes no request for seconds spins with interrupts off, for a
+  * lock that nobody gives back, or its host thread is gone. The others wait for it sooner or later, and nothing says why. So the reaper says
+  * it, and ends the guest: who has started it can start it again.
+  *
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index e261284..1fea768 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -226,7 +226,7 @@ static noinline void um_drop_late(struct mm_struct *mm)
+ {
+ 	struct um_hproc *hp = mm->context.hp;
+ 
+-	if (time_before(jiffies, hp->started + 3) || !mmap_read_trylock(mm))
++	if (time_before(jiffies, hp->started + msecs_to_jiffies(30)) || !mmap_read_trylock(mm))
+ 		return;
+ 	um_seg_drop(hp);
+ 	mmap_read_unlock(mm);

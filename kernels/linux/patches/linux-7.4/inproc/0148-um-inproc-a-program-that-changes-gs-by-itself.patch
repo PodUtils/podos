@@ -1,0 +1,61 @@
+Subject: [PATCH] um: inproc: a program that changes %gs with an instruction does not end the machine
+
+"mov $0, %gs" is an instruction that any program may use, and it sets the base of
+%gs to 0. The next rewritten system call then faulted at the first instruction of
+the way into the kernel, which finds the guest CPU by that base, and the guest
+panicked. The same with "wrgsbase" and an address that is not mapped.
+
+The handler sees a foreign base at that instruction now. It gives the kernel its
+base back when that of the program is 0, and sends the call the slow way when not.
+
+Not covered: "wrgsbase" with an address that is mapped and writable. There the
+first instruction does not fault. It writes 4 bytes 80 bytes behind the base, and the
+kernel goes on with a stack pointer from the memory of the program: a panic.
+AT_HWCAP2 does not offer the instruction.
+
+Reproducer: the check "gsinsn" (kernels/linux/boot/segbase.c).
+---
+ arch/um/inproc/trap.c | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 1fea768..37588ab 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -781,6 +781,7 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ {
+ 	struct um_hthread *ht = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
+ 	unsigned long gs = 0, ip = uc->uc_mcontext.ip;
++	bool foreign = false;
+ 
+ 	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
+ 	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
+@@ -788,12 +789,26 @@ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ 	if ((unsigned long)ht + UM_HT_SIZE - (unsigned long)uc < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid &&
+ 	    READ_ONCE(ht->running)) {
+ 		asm volatile("rdgsbase %0" : "=r" (gs));
+-		if (likely(gs == (unsigned long)ht->vcpu))
++		if (likely(gs == (unsigned long)ht->vcpu)) {
+ 			gs = 0;
+-		else
++		} else {
++			foreign = true;
+ 			asm volatile("wrgsbase %0" : : "r" (ht->vcpu) : "memory");
++		}
++	}
++	/*
++	 * A program can change the base with an instruction of its own, such as "mov $0, %gs", and the kernel does not hear of it. The
++	 * next rewritten system call then faults in the first instruction of the way in, with all registers of the program. With a base
++	 * of 0 that instruction runs again, now with ours. With another one the call goes the way of such programs.
++	 */
++	if (unlikely(foreign) && ip == (unsigned long)um_entry_start) {
++		if (gs)
++			ip = uc->uc_mcontext.ip = (unsigned long)um_entry_gs;
++		if (sig == SIGSEGV || sig == SIGBUS)
++			goto out;
+ 	}
+ 	um_signal_in(sig, si, uc, ht, gs);
++out:
+ 	/* it goes on where it was */
+ 	if (unlikely(gs) && uc->uc_mcontext.ip == ip)
+ 		asm volatile("wrgsbase %0" : : "r" (gs) : "memory");

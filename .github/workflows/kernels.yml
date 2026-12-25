@@ -15,6 +15,10 @@ on:
         description: "Build the static LKL library (liblkl.a for musl)"
         type: boolean
         default: true
+      hosts:
+        description: "Only the check of the hosts that refuse things, on kernels of earlier runs: RUN:TARGET ..."
+        type: string
+        default: ""
       release:
         description: "Publish a release with the artifacts (tag kernels-DATE-SHA)"
         type: boolean
@@ -37,7 +41,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: kernels-${{ github.ref }}-${{ github.event_name }}
+  group: kernels-${{ github.ref }}-${{ github.event_name }}${{ inputs.hosts && '-hosts' }}
   cancel-in-progress: false
 env:
   JOBS: "4"
@@ -46,21 +50,29 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       targets: ${{ steps.t.outputs.targets }}
+      hosts: ${{ steps.t.outputs.hosts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: t
         env:
           WANT: ${{ inputs.targets }}
+          HOSTS: ${{ inputs.hosts }}
         run: |
           all="$(cd kernels/linux/targets && ls -- *.env | sed 's/\.env$//')"
           # HOLD= in a target file: build it by name only, in no release.
           rel="$(cd kernels/linux/targets && grep -L '^HOLD=' -- *.env | sed 's/\.env$//')"
           [ -z "$WANT" ] || [ "$WANT" = all ] && WANT="$rel"
-          [ "$WANT" != none ] || WANT=""
+          [ "$WANT" != none ] && [ -z "$HOSTS" ] || WANT=""
           for t in $WANT; do
             echo "$all" | grep -qx "$t" || { echo "unknown target $t" >&2; exit 64; }
           done
           echo "targets=$(printf '%s\n' $WANT | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" >>"$GITHUB_OUTPUT"
+          # The UML kernels for the job "hosts": of this run, or RUN:TARGET.
+          [ -n "$HOSTS" ] || HOSTS="$(printf '%s\n' $WANT | sed -nE "s/^(uml|uml-smp|uml-smp-bbr3|uml-inproc)$/$GITHUB_RUN_ID:\1/p")"
+          for t in $HOSTS; do
+            [[ "$t" =~ ^[0-9]+:uml(-smp|-smp-bbr3|-inproc)?$ ]] || { echo "hosts: not RUN:TARGET: $t" >&2; exit 64; }
+          done
+          echo "hosts=$(printf '%s\n' $HOSTS | python3 -c 'import json,sys; print(json.dumps([dict(zip(("run", "target"), w.split(":"))) for w in sys.stdin.read().split()]))')" >>"$GITHUB_OUTPUT"
 
   linux:
     needs: plan
@@ -182,8 +194,71 @@ jobs:
           done
           echo "gvisor: $n kernels"
 
+  # Each UML kernel on hosts that refuse things (boot/hostrows.txt): it works,
+  # or it ends with one line and a fixed exit code (T-210).
+  hosts:
+    needs: [plan, linux]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.hosts != '[]' && (inputs.hosts != '' || needs.linux.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.hosts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kernel-${{ matrix.target }}
+          path: dl/${{ matrix.target }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - name: The hosts that refuse things
+        env:
+          HOSTROWS: require
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          w="$RUNNER_TEMP/hosts"
+          mkdir -p "$w"
+          bash -c 'work="$1"; . kernels/lib.sh; ensure_zig "$1/tools"' _ "$w"
+          chmod -R a+rX "dl/$TARGET" && chmod a+x "dl/$TARGET/linux"
+          # Colab and most container hosts have the default of Linux.
+          sudo sysctl -w vm.max_map_count=65530
+          # The released kernel in the same rows: the new one must not do worse.
+          old="$(bash -c 'work="$1"; . kernels/lib.sh; . kernels/linux/boot/hostrows-old.env; n="${2//-/_}"; u="OLD_${n}_URL" h="OLD_${n}_SHA256"
+            mkdir -p "$1/old"; cp "$(fetch "${!u}" "${!h}")" "$1/old/linux"; chmod 755 "$1/old" "$1/old/linux"; echo "$1/old/linux"' _ "$w" "$TARGET")"
+          HOSTROWS_OLD="$old" kernels/linux/boot/hostrows.sh "$TARGET" "dl/$TARGET/linux" "$w" "$w/tools/zig/zig"
+      # The pinned gVisor as a runtime of Docker. uml-inproc needs syscall user
+      # dispatch, which gVisor has not: its line says so.
+      - name: The same hosts in gVisor
+        if: ${{ !cancelled() }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          w="$RUNNER_TEMP/hosts"
+          mkdir -p "$w/none" && cp "$(ls -d "$w/$TARGET"/hosts.*/box | sed -n 1p)/hostneeds" "$w/none/"
+          kernels/linux/boot/gvisor.sh "$w" "$w/none" 60 /hostneeds list
+          runsc="$(ls "$w"/gvisor-*/runsc)"
+          sudo install -d /opt/runsc && sudo cp -r "$(dirname "$runsc")"/. /opt/runsc/ && sudo chmod -R a+rX /opt/runsc
+          printf '{"runtimes":{"runsc":{"path":"/opt/runsc/runsc","runtimeArgs":["--platform=systrap"]}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          export HOSTROWS=require HOSTROWS_RUNTIME=runsc HOSTROWS_TABLE=kernels/linux/boot/hostrows-gvisor.txt HOSTROWS_S=180
+          kernels/linux/boot/hostrows.sh "$TARGET" "dl/$TARGET/linux" "$w" "$w/tools/zig/zig"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: hosts-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/hosts/${{ matrix.target }}/hosts.*/result.txt
+            ${{ runner.temp }}/hosts/${{ matrix.target }}/hosts.*/log
+
   unkernel:
-    if: inputs.unkernel
+    if: inputs.unkernel && inputs.hosts == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -221,7 +296,7 @@ jobs:
           PODOS_WORK: ${{ runner.temp }}/unkernel
 
   lkl:
-    if: inputs.lkl
+    if: inputs.lkl && inputs.hosts == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -277,7 +352,7 @@ jobs:
           nested tcg 5 "boot idle" host,la57=off
 
   release:
-    needs: [linux, gvisor, unkernel, lkl, pvm-nested]
+    needs: [linux, gvisor, hosts, unkernel, lkl, pvm-nested]
     if: always() && inputs.release && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:

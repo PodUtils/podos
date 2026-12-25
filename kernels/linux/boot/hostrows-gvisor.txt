@@ -1,0 +1,30 @@
+# The hosts of hostrows.txt inside a gVisor sandbox (HOSTROWS_RUNTIME=runsc,
+# T-210): the same columns. gVisor has no PR_SET_MDWE and no Yama, its /tmp is always
+# a tmpfs, and a limit of the cgroup holds for the sandbox itself. It gives a
+# program no FSGSBASE and no syscall user dispatch, so uml-inproc ends on each line.
+#
+docker         | --user 0:0 --cap-add ALL | none | - | 14:cpu | ok | ok | ok
+restricted     | - | none | - | 14:cpu | ok | ok | ok
+read-only      | --read-only | none | - | 14:cpu | ok | ok | ok
+no-shm         | --read-only --ipc none | none | - | 14:cpu | ok | ok | ok
+noexec         | --read-only --tmpfs /tmp:rw,noexec,mode=1777 --shm-size 2g | none | - | 14:cpu | ok | ok | ok
+noreap         | - | noreap | hi.procs=300 | 14:cpu | ok | ok | ok
+colab          | --user 0:0 | namespaces,mounts,clone3,listener,extras | - | 14:cpu | ok | ok | ok
+reboot         | - | none | noreboot hi.reboot=1 | 14:cpu | end:10 | end:10 | end:10
+panic          | - | none | hi.panic=1 | 14:cpu | end:11 | end:11 | end:11
+exitcode       | - | none | hi.exitcode=3 | 14:cpu | end:3 | end:3 | end:3
+nproc-500      | --user own | nproc=500 | hi.procs=1000 | 14:cpu | ok | ok | ok
+hidden-limit   | --user own | nproc=300 | sysctl.kernel.threads-max=5000 hi.procs=1000 hi.rounds=2 | 14:cpu | ok | ok | ok
+nproc-3        | --user own | nproc=3 | - | 14:cpu | 15:processes | 15:processes | 15:processes
+nproc-30       | --user own | nproc=30 | hi.small=1 | 14:cpu | ok | ok | ok
+cpus-1.5       | --cpus 1.5 | none | - | 14:cpu | ok:ncpus 2 | ok | ok
+mem-128        | - | none | mem=128M hi.small=1 | 14:cpu | ok | ok | ok
+ptrace         | - | ptrace | - | 14:cpu | ok | 14:ptrace | 14:ptrace
+seccomp        | - | seccomp-filter | - | 14:cpu | 14:seccomp-filter | ok | 14:seccomp-filter
+dispatch       | - | syscall-user-dispatch | - | 14:cpu | ok | ok | ok
+wx-memory      | - | wx-memory | - | 14:cpu | 14:wx-memory | 14:wx-memory | 14:wx-memory
+memfd          | - | memfd | - | 14:cpu | ok | ok | ok
+execveat       | - | execveat | - | 14:cpu | 14:execveat | 14:execveat | 14:execveat
+close-range    | - | close-range | - | 14:cpu | 14:close-range | ok | 14:close-range
+affinity       | - | sched-setaffinity | - | 14:cpu | ok | ok | ok
+personality    | - | personality | - | 14:cpu | ok | ok | ok

@@ -1,0 +1,36 @@
+Subject: [PATCH] um: inproc: /proc/cpuinfo names UML
+
+The other UML kernels show the CPU of the host with the vendor "User Mode Linux"
+(linux-7.4/0064), by which systemd-detect-virt finds UML. uml-inproc showed the
+vendor of the host. systemd then took the machine for real hardware, and a unit
+with ConditionVirtualization=vm did not start.
+
+Reproducer: the check "cpuinfo" (kernels/linux/boot/umlthreads.c).
+---
+ arch/um/inproc/cpu.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+index 14c7183..b31b5e5 100644
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -801,8 +801,17 @@ bool um_show_host_cpu(struct seq_file *m, int cpu)
+ 		if (!line)
+ 			return false;
+ 		seq_printf(m, "processor\t: %d\n", cpu);
+-		seq_write(m, line + 1, (end ? end + 1 : p + strlen(p)) - (line + 1));
+-		seq_putc(m, '\n');
++		for (p = line + 1; *p && *p != '\n'; p = line + 1) {
++			line = strchrnul(p, '\n');
++			/* systemd and others find UML by this line, and virt-what by the word UML */
++			if (!strncmp(p, "vendor_id", 9))
++				seq_puts(m, "vendor_id\t: User Mode Linux\n");
++			else
++				seq_write(m, p, line - p + (*line != 0));
++			if (!*line)
++				break;
++		}
++		seq_puts(m, "platform\t: UML\n\n");
+ 		return true;
+ 	}
+ 	return false;

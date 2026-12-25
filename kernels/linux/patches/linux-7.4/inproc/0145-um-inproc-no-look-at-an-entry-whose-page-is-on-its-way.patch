@@ -1,0 +1,176 @@
+Subject: [PATCH] um: inproc: no look at an entry whose page is on its way to the swap
+
+Reclaim clears an entry, unmaps the page, and writes the swap entry after that, all
+with the lock of the page table. The first fault in 256 KiB of a program file asks
+whether a page of the guest is there, and looked without that lock. Between the
+unmap and the swap entry it saw an empty entry, and mapped the bytes of the file
+over the page: another thread could read them, or lose a write. inproc/0129 made
+that window smaller and did not close it. Now the lock is held for the look and
+for the mapping. A part of the file that crosses the end of a page table is cut
+there, so one lock is enough.
+
+A fault on a page that another thread has just given back, with the flush still to
+come, met the old mapping. After 16 such faults the protection of that mapping was
+changed to that of the VMA, and the page can be shared with a fork child: a write
+of one would reach the other. Now the first such fault does the flush. Found by
+reading in the review.
+
+Reproducer: the check "swapwin" (kernels/linux/boot/swapwin.c). um.test_unmap_us=
+holds the window open for it.
+---
+ arch/um/include/asm/inproc.h   |  1 +
+ arch/um/include/asm/tlbflush.h |  6 ++++++
+ arch/um/inproc/image.c         |  8 +++++++-
+ arch/um/inproc/mm.c            | 42 +++++++++++++++++++++++++++++++++++++++++-
+ 4 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index a9c6299..dfa3ede 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -296,6 +296,7 @@ extern u64 um_xmask;
+ /* mm.c */
+ bool um_vma_is_host(struct vm_area_struct *vma);
+ bool um_has_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end);
++pte_t *um_map_begin_beside(struct mm_struct *mm, unsigned long addr, spinlock_t **ptl, unsigned long *flags);
+ bool um_touch_ptes(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long set);
+ void um_map_begin(struct mm_struct *mm, unsigned long *flags);
+ void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags);
+diff --git a/arch/um/include/asm/tlbflush.h b/arch/um/include/asm/tlbflush.h
+index ef3041e..bdf3e29 100644
+--- a/arch/um/include/asm/tlbflush.h
++++ b/arch/um/include/asm/tlbflush.h
+@@ -47,6 +47,10 @@ extern void um_vmalloc_flush(void);
+ extern void flush_tlb_all(void);
+ extern void flush_tlb_mm(struct mm_struct *mm);
+ 
++/* For a test (mm.c) */
++extern unsigned int um_test_unmap_us;
++void um_test_unmapped(void);
++
+ static inline void flush_tlb_page(struct vm_area_struct *vma, unsigned long address)
+ {
+ 	um_tlb_mark_sync(vma->vm_mm, address & PAGE_MASK, (address & PAGE_MASK) + PAGE_SIZE);
+@@ -57,6 +61,8 @@ static inline void flush_tlb_range(struct vm_area_struct *vma, unsigned long sta
+ {
+ 	um_tlb_mark_sync(vma->vm_mm, start, end);
+ 	um_tlb_flush_now(vma->vm_mm);
++	if (unlikely(um_test_unmap_us))
++		um_test_unmapped();
+ }
+ 
+ static inline void flush_tlb_kernel_range(unsigned long start, unsigned long end)
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index d4eedec..ba98887 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -583,6 +583,8 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 	struct um_hproc *hp = vma->vm_mm->context.hp;
+ 	unsigned long flags, hole = 0, hole_end = 0;
+ 	struct um_place p;
++	spinlock_t *ptl;
++	pte_t *pte;
+ 	long ret;
+ 
+ 	if (!img)
+@@ -604,7 +606,9 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		hi = min(vma->vm_end, um_image_chunk_end(vma, start));
+ 		hi = min_t(u64, hi - start, p.to - pos) + start;
+ 		lo = start - min3((u64)(start - vma->vm_start), pos & (UM_CHUNK_SIZE - 1), pos - p.from);
+-		um_map_begin(vma->vm_mm, &flags);
++		lo = max(lo, start & PMD_MASK);		/* one page table, one lock */
++		hi = min(hi, pmd_addr_end(start, hi));
++		pte = um_map_begin_beside(vma->vm_mm, start, &ptl, &flags);
+ 		/*
+ 		 * A page of the guest beside this one can have no mapping at the host now: it is in the swap, or um_evict() took
+ 		 * it. The bytes of the file must not lie over it, not even until the next sync: another thread would read them,
+@@ -626,6 +630,8 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		if (ret < 0 && ret > -4096)
+ 			err = ret;
+ 		um_map_end(vma->vm_mm, lo, err ? lo : hi, flags);
++		if (pte)
++			pte_unmap_unlock(pte, ptl);
+ 		goto out;
+ 	}
+ 
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index afe4005..619ae33 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -10,6 +10,7 @@
+  *
+  * A cleared page table entry in host memory is a hole in the host mapping: _PAGE_HOLE says so until the next access.
+  */
++#include <linux/delay.h>
+ #include <linux/fs.h>
+ #include <linux/highmem.h>
+ #include <linux/mm.h>
+@@ -589,6 +590,21 @@ void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, un
+ 	spin_unlock_irqrestore(&mm->context.sync_tlb_lock, flags);
+ }
+ 
++/*
++ * The same for a mapping beside pages of the guest: with the lock of the page table of addr, too. Reclaim holds that from the moment
++ * when it clears an entry until it has written where the page is now, and takes the other lock in between, for its flush. So an entry
++ * that is empty here belongs to no page. NULL: there is no page table, and no page of the guest. The mapping must not leave the part
++ * of the address space that this page table is for.
++ */
++pte_t *um_map_begin_beside(struct mm_struct *mm, unsigned long addr, spinlock_t **ptl, unsigned long *flags)
++{
++	pmd_t *pmd = um_find_pmd(mm, addr);
++	pte_t *pte = pmd ? pte_offset_map_lock(mm, pmd, addr, ptl) : NULL;
++
++	um_map_begin(mm, flags);
++	return pte;
++}
++
+ enum um_debug_what {
+ 	UM_DEBUG_READ,		/* buf has len bytes that were read at addr */
+ 	UM_DEBUG_WRITE,		/* these pages are going to be written to, behind the back of the VMA */
+@@ -1110,7 +1126,7 @@ static pte_t um_read_pte(struct mm_struct *mm, unsigned long addr)
+ 
+ /*
+  * Does any page in [start, end) belong to the guest: in memory, in the swap, or taken away with the unmap still to come? The
+- * caller holds map_lock, so none becomes one meanwhile.
++ * caller holds map_lock, so none becomes one meanwhile, and the lock of the page table (um_map_begin_beside()).
+  */
+ bool um_has_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end)
+ {
+@@ -1144,6 +1160,15 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+ 	*err = 0;
+ 	if (!pte_none(pte))
+ 		return false;
++	if (pte_val(pte) & _PAGE_NEEDSYNC) {
++		/*
++		 * Another thread has given the page back, and its flush is still to come: what is mapped is a page of the guest,
++		 * which a fork child can share. Unmap it. No change of its protection below may make it writable.
++		 */
++		um_tlb_mark_sync(mm, page, page + PAGE_SIZE);
++		um_tlb_sync(mm);
++		return true;
++	}
+ 
+ 	if (t->fault_addr == page && t->fault_count < 8 && !(pte_val(pte) & _PAGE_HOLE) &&
+ 	    !(vma->vm_flags & VM_UMIMG)) {
+@@ -1180,6 +1205,21 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+ 	return true;
+ }
+ 
++/*
++ * For the check "swapwin": um.test_unmap_us=N holds reclaim for so long between the unmap of a page and the entry that says where the page
++ * is now. A look at such a page must wait for that entry.
++ */
++unsigned int um_test_unmap_us;
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++module_param_named(test_unmap_us, um_test_unmap_us, uint, 0600);
++
++void um_test_unmapped(void)
++{
++	if (current->flags & PF_MEMALLOC)
++		udelay(min(um_test_unmap_us, 5000U));
++}
++
+ /* ---- host memory that the guest kernel needs as a page ---- */
+ 
+ struct um_copy_args {

@@ -30,7 +30,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" "forkcow 250 8" "bench 300" "badframe" "sigbus" "oddflags 6" "stacks" "textpatch" "swapped" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -71,7 +71,8 @@ if ! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || [ "$rc" != 0 ]; then
 	fail "exit $rc after $((SECONDS - t0)) s"
 fi
 grep -aqF "$mode" "$dir/console.log" || fail "no kernel-log line \"$mode\""
-if grep -aE 'BUG:|WARNING: CPU|Oops|rcu: INFO' "$dir/console.log" | sed -n 1,5p | grep . >&2; then fail "a fault in the kernel log"; fi
+. "$here/klog.sh"
+if kernel_faults "$dir/console.log" >&2; then fail "a fault in the kernel log"; fi
 if [ "${#disk[@]}" -gt 0 ]; then
 	e2fsck -fn "$dir/ext4.img" >"$dir/e2fsck.txt" 2>&1 || { cat "$dir/e2fsck.txt" >&2; fail "e2fsck finds faults in the ext4 that the guest wrote"; }
 	echo "boot check $target: ext4rw: e2fsck of the host finds no fault"
@@ -170,8 +171,10 @@ if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
 	fail "short: exit $rc"
 fi
 echo "boot check $target: short: $(grep -a 'takes:' "$log" | sed 's/.*takes: //' | paste -sd';' | sed 's/;/; /g')"
+# The kernel log of each boot so far, not only of the first one.
+if kernel_faults "$dir"/{console,hugezap,stopgo-*,aged,short}.log >&2; then fail "a fault in the kernel log"; fi
 # refused (T-158): on a host that refuses what this kernel needs, it says so in
-# one line and ends with 1. Once it hung, or ended with a signal.
+# one line and ends with 14 or 15 (kernels/HOSTS.md). Once it hung, or ended with a signal.
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$dir/refuse" "$here/refuse.c" && chmod 755 "$dir/refuse"
 # With no memfd the kernel takes a tmpfs, for example /dev/shm, and runs. So for memfd
 # uml_tmpdir= names a directory that cannot hold the file of 1 EiB for the programs.
@@ -186,9 +189,9 @@ for what in "${whats[@]}"; do
 	[ "$what" != memfd:1 ] || more=("uml_tmpdir=$dir/run")
 	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/run" timeout -k 5 20 "$dir/refuse" "$what" "$dir/linux" mem=512M ncpus=2 \
 		initrd="$dir/short.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=refused panic=-1 "${more[@]}" </dev/null >"$log" 2>&1 || rc=$?
-	[ "$rc" = 1 ] && grep -aq '^um: .*\(refuses\|gives no file\)' "$log" || { tail -n 5 "$log" | cut -c1-200 >&2; fail "refused $what: exit $rc"; }
+	{ [ "$rc" = 14 ] || [ "$rc" = 15 ]; } && [ "$(grep -ac '^um: host: ' "$log")" = 1 ] || { tail -n 5 "$log" | cut -c1-200 >&2; fail "refused $what: exit $rc"; }
 done
-echo "boot check $target: refused: ${whats[*]%%:*}: one line, exit 1 for each"
+echo "boot check $target: refused: ${whats[*]%%:*}: one line, exit 14 or 15 for each"
 # panicked (T-103): the first process ends with 11, and no other one stays.
 printf '%s\n' "panic" >"$dir/root/checks"
 (cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/panic.cpio.gz"
@@ -199,6 +202,59 @@ sleep 0.5
 [ "$rc" = 11 ] || fail "panicked: exit $rc, not 11"
 ! pgrep -f "^$dir/linux " >/dev/null || fail "panicked: a process of the guest is left"
 echo "boot check $target: panicked: exit 11, no process is left"
+# both (T-195): one CPU powers off, so many microseconds later another one
+# panics, and nobody reads stderr for 3 s. The kernel ends by itself, with 0 or 11.
+cp "$here/slowerr.py" "$dir/" && chmod 644 "$dir/slowerr.py"
+for us in 0 700 3000 9000; do
+	printf '%s\n' "sigload both:$us" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/both.cpio.gz"
+	if ! o="$("${as[@]}" env HOME="$dir/run" TMPDIR="$dir/tmp" python3 -I "$dir/slowerr.py" --both "$dir/run/both.log" "$dir/linux" mem=128M ncpus=2 \
+		initrd="$dir/both.cpio.gz" con0=null,fd:1 con=null uml_dir="$dir/run" umid=both panic=-1)"; then
+		pkill -KILL -f "^$dir/linux " || true
+		tail -n 12 "$dir/run/both.log" | cut -c1-200 >&2
+		fail "both ($us us): ${o% *}"
+	fi
+	! pgrep -f "^$dir/linux " >/dev/null || fail "both ($us us): a process of the guest is left"
+done
+echo "boot check $target: both: 4 power-offs with a panic on the other CPU: each ended by itself"
+# standstill (T-208): a guest CPU that spins for ever with interrupts off. The
+# kernel says in which function it is, and ends with 13. Once the machine stood
+# still with no word until somebody ended it.
+printf '%s\n' "standstill" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/standstill.cpio.gz"
+log="$dir/standstill.log" rc=0
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 60 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
+	initrd="$dir/standstill.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=standstill panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+sleep 0.5
+if [ "$rc" != 13 ] || ! grep -aq '^um:   um_stand_still+' "$log"; then
+	grep -a '^um:' "$log" | tail -n 12 | cut -c1-200 >&2
+	fail "standstill: exit $rc, not 13 with the name of the function"
+fi
+! pgrep -f "^$dir/linux " >/dev/null || fail "standstill: a process of the guest is left"
+echo "boot check $target: standstill: exit 13, and the kernel names the function"
+# few processes (T-099): from now on the host refuses each new process and thread. The
+# guest stands still then, with a line that says why, and ends with 15.
+if command -v prlimit >/dev/null; then
+	printf '%s\n' "idle 4000" "threads 20 8" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/few.cpio.gz"
+	log="$dir/few.log" rc=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=4 um.stuck_end=12 \
+		initrd="$dir/few.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=few panic=-1 </dev/null >"$log" 2>&1 &
+	k=$!
+	for _ in $(seq 300); do ! grep -aq 'podos-boot: Linux' "$log" 2>/dev/null || break; sleep 0.1; done
+	sleep 1
+	n=0
+	for p in $(pgrep -f "^$dir/linux "); do ! "${as[@]}" prlimit --pid "$p" --nproc=1:1 || n=$((n + 1)); done
+	wait "$k" || rc=$?
+	[ "$n" -gt 1 ] || fail "few processes: the limit was set for $n processes only"
+	if [ "$rc" != 15 ] || ! tail -n 1 "$log" | grep -aq '^um: host: processes: '; then
+		grep -a '^um:\|podos-boot' "$log" | tail -n 12 | cut -c1-200 >&2
+		fail "few processes: exit $rc, not 15 with a line that names the limit"
+	fi
+	echo "boot check $target: few processes: exit 15, and the line names the limit"
+else
+	echo "boot check $target: few processes: skipped: no prlimit"
+fi
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
 "$here/hostfs.sh" "$target" "$image" "$dir" "$zig" ncpus=2

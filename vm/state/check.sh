@@ -28,6 +28,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$5" && top="$(realpath "$5")"
 what="vm state check" w="$top/host-a"
 . "$here/../boot/machine.sh"
+. "$here/../../kernels/linux/boot/klog.sh"
 PATH="$PATH:/usr/sbin:/sbin"
 st="$top/state" VM_WORDS=${VM_WORDS:-}
 rm -rf "$top/host-b"
@@ -92,7 +93,7 @@ g 'systemctl is-active -q load && [ -n "$(docker ps -q --filter name=keep)" ]' |
 [ "$(g cat /run/ack)" -gt "$ack" ] || die "the database stands still"
 log "host A: all processes are killed, the disk is deleted"
 cleanup; wait 2>/dev/null || true
-grep -aE 'BUG:|Oops|WARNING: CPU|rcu: INFO' "$w/console" | sed -n 1,5p | grep . && die "a fault in the kernel log"
+if kernel_faults "$w/console"; then die "a fault in the kernel log"; fi
 rm -rf "${w:?}"
 echo "$ack" >"$top/ack"
 fi

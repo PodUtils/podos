@@ -13,7 +13,8 @@
 #   keep          what mconsole changed holds after a reboot of the guest
 #   absent        a share whose directory comes later
 #   append        hostfs=DIR,append
-#   owner         the host moves a mounted directory out of DIR
+#   owner         uid 1000 works on a share with hostfs_owner=1000, and another
+#                 user may not. The host moves a mounted directory out of DIR
 #   super         device nodes and setuid files, also with a kernel that is root
 #                 on the host (needs root or sudo)
 #   closed, all   no hostfs= at all, and hostfs=/
@@ -21,6 +22,7 @@
 # HOSTFS_ROOT=require makes a missing root a failure.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
+umask 022	# the rights of the shares are part of the check
 [ $# -ge 4 ] || { echo "usage: $0 NAME IMAGE WORKDIR ZIG [WORD ...]" >&2; exit 64; }
 name="$1" image="$(realpath "$2")" zig="$4"
 mkdir -p "$3/hostfs"
@@ -30,7 +32,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 kernel=""
 fail() { [ -z "$kernel" ] || kill -KILL "$kernel" 2>/dev/null || true; echo "boot check $name: fail: hostfs: $*" >&2; exit 1; }
 rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp"
-"$zig" cc -target x86_64-linux-musl -static -Os -o "$d/root/init" "$here/hostfs-init.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -o "$d/root/init" "$here/hostfs-init.c" "$here/hostfs-user.c"
 "$zig" cc -target x86_64-linux-musl -static -Os -o "$d/no-openat2" "$here/no-openat2.c"
 (cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
 w="$d/w" words=("$@")
@@ -193,6 +195,8 @@ ends owner
 [ -e "$w/two/file" ] || fail "owner: the kernel removed files behind a link in place of its directory"
 rm -rf "$d/uml"
 [ ! -e "$w/away/after" ] || fail "owner: the guest wrote to a directory that is no longer in DIR"
+[ "$(cat "$w/share/host-file")" = changed ] && [ "$(stat -c '%a %u' "$w/share/left")" = "600 $(id -u)" ] && [ ! -e "$w/share/mine2" ] ||
+	fail "owner: the host does not have what uid 1000 of the guest did"
 
 if [ "$(id -u)" = 0 ]; then root=(env); elif sudo -n true 2>/dev/null; then root=(sudo -n); else root=(); fi
 for as in user root; do

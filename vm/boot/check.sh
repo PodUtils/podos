@@ -35,6 +35,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$4" && w="$(realpath "$4")/vm-check"
 export PATH="$PATH:/usr/sbin:/sbin"
 . "$here/machine.sh"
+. "$here/../../kernels/linux/boot/klog.sh"
 machine vm-check
 words=${VM_WORDS:-}
 log "unpack $(basename "$image")"
@@ -195,7 +196,7 @@ g '[ "$(grep -c "^URIs: http://mirror.invalid/ubuntu\$" /etc/apt/sources.list.d/
 pass "the proxy and the mirror of the seed: logins, Docker, apt"
 g 'hostname vm-owner && echo vm-owner >/etc/hostname; fallocate -l "$(df -B1 --output=avail / | tail -n 1)" /root/full; dd if=/dev/zero of=/root/rest bs=64k 2>/dev/null; sync
 	[ "$(df -k --output=avail / | tail -n 1)" -lt 100 ]' || die "the disk is not full"
-if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 0; fi
+if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 10; fi
 
 longer 1024
 rm "$w/seed/proxy"
@@ -248,6 +249,6 @@ pass "rw/ that the machine cannot write to: the console says it, and the state c
 pass "after an end without a shutdown the machine says last=lost"
 stop poweroff 0
 e2fsck -fn "$w/disk" >"$w/e2fsck" 2>&1 || { tail -n 20 "$w/e2fsck" >&2; die "e2fsck after the power-off"; }
-if grep -aE 'BUG:|Kernel panic|Oops|WARNING: CPU|segfault at' "$w/console" | sed -n 1,5p | grep .; then die "a fault in the kernel log"; fi
+if kernel_faults "$w/console" || grep -aE 'Kernel panic|segfault at' "$w/console"; then die "a fault in the kernel log"; fi
 log "pass"
 rm -rf "${w:?}"

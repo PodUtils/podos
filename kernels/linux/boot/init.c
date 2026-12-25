@@ -1,35 +1,34 @@
 // SPDX-License-Identifier: 0BSD
-// The /init of the boot check (check.sh): it confirms that the kernel has the file systems and the
-// virtio drivers of podvm's machine tier, prints one result line, and powers the machine off.
-// Built static with zig cc. With /modules.order (the pvm-host check) it loads each module of that
-// list in order and checks that kvm_pvm gives /dev/kvm instead. In both modes it checks the
-// built-in tuning of podos (GitHub #1). A file /checks replaces the default lists (UML: no virtio,
-// no THP): one check per line, "fs NAME", "path PATH" (exists), "file PATH TEXT" (contains TEXT)
-// or "net IF A.B.C.D/N PEER" (IF gets the address and PEER answers an ICMP echo request: net.c) or
-// "cpu MS" (a busy child gets at least half of MS ms as user time: on UML, patch linux-7.4/0012),
-// "bench MS" (print the cost of successful operations, no speed threshold) or "vdso" (the vDSO
-// clocks agree with the system call): bench.c, or "idle MS" (print a line and sleep MS ms;
-// check.sh lists the FDs of the UML stub processes then, never fails) or "maplimit PAGES S"
-// (scattered pages past the host mapping limit make progress) or "ext4rw DEV N" (write N files to
-// the ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c) or "unmap2 S" (two
-// threads unmap at once: unmap2.c) or "growmap", "around", "chunk S", "swapped", "remote [DEV]" or
-// "hugezap S" (mappings of files: filemap.c) or "panic" (the host looks at the exit code) or
-// "refill S", "upper S" or "low S" (memory that was given back is gone, also behind the upper page
-// tables and at the lowest address: refill.c, refill_upper.c) or "tlbsmp S" (a TLB flush reaches
-// guest code on the other CPU: tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO
-// only for the clock: hostvdso.c) or "sigbus" (its fault address: sigbus.c) or "nxjump", "pgtables
-// N" or "badexec MS" (nxjump.c) or "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6"
-// (feat.c), "nat" (nat.c), "oddflags S" (oddflags.c), "segbase" (segbase.c), "vecnet IF PEER" (vecnet.c), "sigload DEV"
-// (writes until the host sends a signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or
-// "forkburst N MS" (cover.c), a line of umlthreads.c or "noarg PREFIX" (no word of the argv or the environment of init
-// starts with PREFIX) or "reboot DIR" (the first boot starts 12 processes, ends them, and reboots;
-// the hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once: the
-// exec of the bench. A file /extra adds checks of the /checks format to the default lists. A file
-// /need-pci adds a check: the PCI bus must list a virtio device (vendor 0x1af4), which check.sh
-// gives to QEMU. Each target must answer a query of the BPF_CGROUP_DEVICE programs of the root
-// cgroup (runc and Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc skips
-// this check) and BTF (/sys/kernel/btf/vmlinux); each target but UML must run BPF programs with
-// the JIT only, offer sched_ext and BPF LSM, and give /proc/config.gz; a guest loads no module.
+// The /init of the boot check (check.sh): it confirms that the kernel has the file systems and the virtio
+// drivers of podvm's machine tier, prints one result line, and powers the machine off. Built static with
+// zig cc. With /modules.order (the pvm-host check) it loads each module of that list in order and checks
+// that kvm_pvm gives /dev/kvm instead. In both modes it checks the built-in tuning of podos (GitHub #1). A
+// file /checks replaces the default lists (UML: no virtio, no THP): one check per line, "fs NAME", "path
+// PATH" (exists), "file PATH TEXT" (contains TEXT) or "net IF A.B.C.D/N PEER" (IF gets the address and
+// PEER answers an ICMP echo request: net.c) or "cpu MS" (a busy child gets at least half of MS ms as user
+// time: on UML, patch linux-7.4/0012), "bench MS" (print the cost of successful operations, no speed
+// threshold) or "vdso" (the vDSO clocks agree with the system call): bench.c, or "idle MS" (print a line
+// and sleep MS ms; check.sh lists the FDs of the UML stub processes then, never fails) or "maplimit PAGES
+// S" (scattered pages past the host mapping limit make progress) or "ext4rw DEV N" (write N files to the
+// ext4 on DEV) or "freerep MIB DIR S" (free page reporting: umlmem.c) or "unmap2 S" (two threads unmap at
+// once: unmap2.c) or "growmap", "around", "chunk S", "swapped", "remote [DEV]" or "hugezap S" (mappings of
+// files: filemap.c) or "panic" or "standstill" (the host looks at the exit code) or "refill S", "upper S"
+// or "low S" (memory that was given back is gone, also behind the upper page tables and at the lowest
+// address: refill.c, refill_upper.c) or "tlbsmp S" (a TLB flush reaches guest code on the other CPU:
+// tlbsmp.c) or "hostvdso STRICT" (guest code reaches the host vDSO only for the clock: hostvdso.c) or
+// "sigbus" (its fault address: sigbus.c) or "nxjump [limit]", "pgtables N" or "badexec MS" (nxjump.c) or
+// "fusemap" (fusemap.c), "forksig S" (forksig.c), "uffd" or "xt6" (feat.c), "nat" (nat.c), "oddflags S"
+// (oddflags.c), "segbase" or "gsinsn" (segbase.c), "bigrange" or "populate" (bigrange.c), "swapwin" (swapwin.c), "vecnet IF PEER" (vecnet.c),
+// "sigload DEV" (writes until the host sends a signal: sigload.c), "thpsplit", "swapthp DEV MIB LIMIT" or
+// "forkburst N MS" (cover.c), a line of umlthreads.c or "noarg PREFIX" (no word of the argv or the
+// environment of init starts with PREFIX) or "reboot DIR" (the first boot starts 12 processes, ends them,
+// and reboots; the hostfs directory DIR holds the mark of the second boot). "/init -exit" exits at once:
+// the exec of the bench. A file /extra adds checks of the /checks format to the default lists. A file
+// /need-pci adds a check: the PCI bus must list a virtio device (vendor 0x1af4), which check.sh gives to
+// QEMU. Each target must answer a query of the BPF_CGROUP_DEVICE programs of the root cgroup (runc and
+// Docker need it) and have a clock after 1970 (from the RTC; a file /no-rtc skips this check) and BTF
+// (/sys/kernel/btf/vmlinux); each target but UML must run BPF programs with the JIT only, offer sched_ext
+// and BPF LSM, and give /proc/config.gz; a guest (no /modules.order) must load no module.
 #include <dirent.h>
 #include <errno.h>
 #include <linux/bpf.h>
@@ -59,7 +58,6 @@ int bench_run(int ms);
 int vdso_check(void);
 int hostvdso_check(int strict);
 int sigbus_check(void);
-int nxjump_check(void);
 int pgtables_check(int n);
 int badexec_check(int ms);
 int sigload_check(const char *dev);
@@ -349,9 +347,9 @@ static const struct {
 	const char *name;
 	int (*check)(void);
 } plain[] = {
-	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check},
+	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check}, {"nxjump limit\n", nxlimit_check},
 	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
-	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {NULL, NULL},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"swapwin\n", swapwin_check}, {NULL, NULL},
 };
 
 // Run the checks of the list file path; -1 when there is no such file.
@@ -398,6 +396,8 @@ static int list_check(const char *path)
 			ok = !hostvdso_check(ms);
 		else if (strcmp(line, "panic\n") == 0)	/* never comes back */
 			ok = !write(open("/proc/sysrq-trigger", O_WRONLY), "c", 1);
+		else if (strcmp(line, "standstill\n") == 0)	/* nor this: a CPU of uml-inproc spins */
+			ok = !write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1);
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
 			ok = !pgtables_check(ms);
 		else if (sscanf(line, "badexec %d", &ms) == 1)
@@ -456,8 +456,8 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
-	if (argc > 1 && strcmp(argv[1], "-gsbase") == 0)
-		return segbase_exec();
+	if (argc > 1 && (strcmp(argv[1], "-gsbase") == 0 || strcmp(argv[1], "-nxjump") == 0))
+		return argv[1][1] == 'g' ? segbase_exec() : nxjump_exec();
 	init_argv = argv;
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);

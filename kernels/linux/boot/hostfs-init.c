@@ -12,7 +12,8 @@
 //   mode=absent  the directory of hostfs.two= does not exist, but DIR/two does
 //   mode=wrong   a start that the kernel must refuse: what can be reached now?
 //   mode=append  hostfs=DIR,append
-//   mode=owner   the host moves a mounted directory out of DIR
+//   mode=owner   hostfs_owner=1000: the work of uid 1000 and of another user. The
+//                host moves a mounted directory out of DIR
 //   mode=super   device nodes and setuid files. special=1: with that flag
 //   mode=closed  nothing is shared
 //   mode=all     hostfs=/: each directory can be mounted
@@ -39,9 +40,11 @@
 #include <time.h>
 #include <unistd.h>
 
-static int bad, passed;
+void as_user(int uid, int mine);	// hostfs-user.c
+int bad;
+static int passed;
 
-static void ok(int good, const char *what)
+void ok(int good, const char *what)
 {
 	if (good) {
 		passed++;
@@ -73,7 +76,7 @@ static int mnt_new(const char *path, const char *at)
 	return err;
 }
 
-static int put(const char *path, const char *text)
+int put(const char *path, const char *text)
 {
 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644), n;
 
@@ -83,7 +86,7 @@ static int put(const char *path, const char *text)
 	return close(fd) || n != (int)strlen(text) ? -1 : 0;
 }
 
-static int has(const char *path, const char *text)
+int has(const char *path, const char *text)
 {
 	char buf[256] = "";
 	int fd = open(path, O_RDONLY), n;
@@ -378,6 +381,8 @@ static void owner(void)
 
 	ok(!stat("/a/host-file", &st) && st.st_uid == 1000 && st.st_gid == 1000, "hostfs_owner=1000");
 	ok(!chown("/a/host-file", 7, 7) && !stat("/a/host-file", &st) && st.st_uid == 1000, "chown changes nothing");
+	as_user(1000, 1);
+	as_user(1001, 0);
 	ok(!mkdir("/a/sub", 0755) && !mnt("/sub", "/x1") && !put("/x1/here", "here"), "owner: mount a directory");
 	ready("move");
 	for (i = 0; i < 400 && !access("/a/sub", F_OK); i++)

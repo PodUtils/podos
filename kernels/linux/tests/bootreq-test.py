@@ -206,7 +206,7 @@ class KernelManifest(unittest.TestCase):
 
     def test_the_needs_of_the_schema_are_those_of_the_check(self):
         with open(os.path.join(LINUX, "boot", "hostneeds.c"), encoding="utf-8") as f:
-            tested = set(re.findall(r'^\t\{ "([a-z-]+)", SYS_', f.read(), re.M))
+            tested = set(re.findall(r'^\t\{ "([a-z-]+)", SYS_', f.read().split('{ "", ')[0], re.M))
         words = set(SCHEMA["$defs"]["mode"]["properties"]["needs"]["items"]["enum"])
         self.assertEqual(tested, words - {"kvm", "kvm-pvm"})
         self.assertTrue(tested)

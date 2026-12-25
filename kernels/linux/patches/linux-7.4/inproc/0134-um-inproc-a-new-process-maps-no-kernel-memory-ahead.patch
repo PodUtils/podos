@@ -1,0 +1,166 @@
+Subject: [PATCH] um: inproc: a new process maps no kernel memory ahead
+
+Each new host process of a fork mapped the 2 MiB blocks of kernel memory that
+"nearly every fork touches" with madvise(MADV_POPULATE_WRITE). One fork in 32
+started without them, to see which these are, and only the first page of each
+block decided. When a fork uses that one page only, the host mapped 512 pages for
+it. Where the linker puts the data decides, so each build won or lost by chance.
+
+Take it out. fork and wait on a quiet host, ncpus=4, the median of 5 boots:
+
+                                     memory file with
+                                     small pages  huge pages
+  this list                          501 us       226 us
+  a list of blocks in full use       201 us       137 us
+  no list                            200 us       140 us
+
+fork and exec: 986, 604 and 595 us; 760, 414 and 418 us.
+---
+ arch/um/include/asm/inproc.h |  1 -
+ arch/um/inproc/host.c        | 84 +-------------------------------------------
+ 2 files changed, 1 insertion(+), 84 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 986e7a1..4ae3efd 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -136,7 +136,6 @@ struct um_hproc {
+ 	int end_code, end_status;	/* how it has ended: si_code and si_status of waitid() */
+ 	bool vdso;		/* the vDSO is mapped */
+ 	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
+-	bool sample;		/* it started without the busy blocks, to see which it needs */
+ 	struct um_hthread *slot[UM_HP_SLOTS];
+ 	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
+ 	int asked;		/* 1: the signal for it is on its way */
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 5fec2ca..e050c6f 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -275,7 +275,6 @@ static void um_hp_init(struct um_hproc *hp, struct um_hthread *ht)
+ 	hp->asked = 0;
+ 	hp->next = NULL;
+ 	hp->ready = 0;
+-	hp->sample = false;
+ 	hp->stay = -1;
+ 	hp->nwork = 0;
+ 	hp->work = NULL;
+@@ -408,81 +407,8 @@ void um_leave_if_short(void)
+ 	um_hp_enter_first();
+ }
+ 
+-/*
+- * The 2 MiB blocks of kernel memory that nearly every forked process touches: the image, slabs, page tables, stacks, struct
+- * pages. A new process has none of them mapped, and would take them one page fault at a time; one madvise() maps many.
+- * Which ones is measured: one fork in 32 starts without them, and looks at the end which blocks it has mapped.
+- */
+-#define UM_HOT_BLOCKS	(64UL << (30 - PMD_SHIFT))	/* up to 64 GiB of guest memory */
+-#define UM_HOT_MAX	96
+-struct um_hot {
+-	int n, blocks;
+-	struct um_range r[UM_HOT_MAX];
+-};
+-static struct um_hot um_hot_lists[2];
+-static struct um_hot *um_hot = &um_hot_lists[0];
+-static u8 um_hot_score[UM_HOT_BLOCKS];
+-static u32 um_hot_busy;
+-static unsigned long um_nr_samples;
+-
+-/* Where the kernel uses block b: the image at its low address, everything else in the direct map */
+-static unsigned long um_block_va(unsigned long b)
+-{
+-	unsigned long pa = b << PMD_SHIFT;
+-
+-	return pa < um_low_end - UM_LOW_START ? UM_LOW_START + pa : uml_physmem + pa;
+-}
+-
+-/* On a host thread of a process that has ended and started without the list */
+-static void um_hot_sample(void)
+-{
+-	struct um_hot *h = um_hot == &um_hot_lists[0] ? &um_hot_lists[1] : &um_hot_lists[0];
+-	unsigned long nr = min(physmem_size >> PMD_SHIFT, (unsigned long long)UM_HOT_BLOCKS), b, start;
+-	int fd;
+-
+-	if (xchg(&um_hot_busy, 1))
+-		return;
+-	fd = hsys(__NR_openat, -100 /* AT_FDCWD */, "/proc/self/pagemap", 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0);
+-	if (fd < 0)
+-		goto out;
+-	for (b = 0; b < nr; b++) {
+-		unsigned long va = um_block_va(b);
+-		u64 e = 0;
+-
+-		if (hsys(__NR_pread64, fd, &e, 8, (va >> PAGE_SHIFT) * 8, 0, 0) != 8)
+-			break;
+-		um_hot_score[b] = um_hot_score[b] * 3 / 4 + (e >> 63 ? 63 : 0);
+-	}
+-	hsys3(__NR_close, fd, 0, 0);
+-	um_nr_samples++;
+-	h->n = h->blocks = 0;
+-	for (b = 0; b < nr && h->n < UM_HOT_MAX; b++) {
+-		/* in more than half of the last samples; with few samples so far, in all of them */
+-		if (um_hot_score[b] < (um_nr_samples >= 4 ? 126 : 63))
+-			continue;
+-		for (start = b; b < nr && um_hot_score[b] >= (um_nr_samples >= 4 ? 126 : 63) &&
+-		     um_block_va(b) - um_block_va(start) == (b - start) << PMD_SHIFT; b++)
+-			;
+-		h->r[h->n++] = (struct um_range){ um_block_va(start), (b - start) << PMD_SHIFT };
+-		h->blocks += b - start;
+-		b--;		/* the loop goes on with this one */
+-	}
+-	smp_store_release(&um_hot, h);
+-out:
+-	smp_store_release(&um_hot_busy, 0);
+-}
+-
+ /* ---- on a host thread without a guest CPU ---- */
+ 
+-static void um_map_hot(void)
+-{
+-	struct um_hot *h = smp_load_acquire(&um_hot);
+-	int i;
+-
+-	for (i = 0; i < h->n; i++)
+-		h_madvise(h->r[i].start, h->r[i].len, MADV_POPULATE_WRITE);
+-}
+-
+ /*
+  * Signals off or on for this host thread; not the guest's interrupts. Never those of a fault or a system call: when one of them is
+  * blocked, the host ends the process and nobody hears why.
+@@ -620,10 +546,6 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 		hp->score = um_host_score(0, false);
+ 		um_write_score(0, hp->score);
+ 	}
+-	if (hp->sample) {
+-		hp->sample = false;
+-		um_hot_sample();
+-	}
+ 	if (um_hp_reusable(hp)) {
+ 		if (!hp->vdso)		/* pages of a time namespace that may be gone: um_drop_top() */
+ 			um_drop_top(NULL);
+@@ -772,9 +694,6 @@ void __noreturn um_child(struct um_hthread *ht)
+ 		hp->pid = ht->pid;
+ 		smp_store_release(&hp->ready, 1);
+ 		UM_TRACE("child:map", hp->nwork);
+-		ht->step = "map";
+-		if (!hp->sample)
+-			um_map_hot();
+ 		ht->step = "ready";
+ 		UM_TRACE("child:ready", 0);
+ 		if (hp->clean) {	/* from the zygote */
+@@ -1272,7 +1191,7 @@ struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm)
+ 		hp->vdso = false;
+ 	hp->nwork = n;
+ 	hp->work = work;
+-	hp->sample = !(um_nr_fork++ & 31);
++	um_nr_fork++;
+ 	/*
+ 	 * A child inherits the CPU that this thread is pinned to. Right if this CPU runs it next: the parent sleeps soon
+ 	 * (sched.c). Else it would wait there behind the parent: free both for the moment, and the host starts the child on
+@@ -2164,7 +2083,6 @@ static int um_stats_show(struct seq_file *m, void *unused)
+ {
+ 	int cpu;
+ 
+-	seq_printf(m, "busy kernel memory: %d blocks in %d ranges, %lu samples\n", um_hot->blocks, um_hot->n, um_nr_samples);
+ 	seq_printf(m, "host mappings: kept %lu made %lu; resets in place %lu\n", um_nr_kept, um_nr_mapped, um_nr_reset);
+ 	seq_printf(m, "processes: fork %lu zygote %lu recycled %lu exited %lu pool %d (empty %d); blocks: process %d thread %d; vmalloc generation %u\n",
+ 		   um_nr_fork, um_nr_zyg, um_nr_recycled, um_nr_exited, um_nr_pool, um_nr_clean, um_nr_hp, um_nr_ht, um_vm_gen);

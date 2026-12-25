@@ -1,0 +1,104 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: inproc: per-CPU memory for more than 32 CPUs
+
+With 40 or more guest CPUs each boot panicked: "percpu: allocation failed, size=192 align=64 atomic=0,
+failed to allocate new chunk", then BUG at sock_diag_init(). The per-CPU memory of this kernel is in the
+direct map (NEED_PER_CPU_KM), because an address of vmalloc() is not mapped in each host process at once.
+So a chunk needs contiguous pages: 27 for each CPU here, rounded up to a power of two. For 40 CPUs these are
+2048 pages, and the page allocator gives 1024 at most. With fewer CPUs a chunk needs 4 MB in one piece, which a
+guest that has run for a while may not have.
+
+A chunk now takes only the pages that it needs. When the page allocator has no such piece,
+alloc_contig_pages() makes one: it moves the pages that are in the way.
+
+Reproducer: kernels/linux/boot/hostrows.sh uml-inproc IMAGE WORKDIR ZIG cpus-64
+---
+diff --git a/arch/um/Kconfig b/arch/um/Kconfig
+--- a/arch/um/Kconfig
++++ b/arch/um/Kconfig
+@@ -155,6 +155,7 @@
+ 	bool "Run the kernel in the processes of its guests"
+ 	depends on X86_64 && SMP && STATIC_LINK && !MODULES && !KASAN
+ 	depends on !UML_TIME_TRAVEL_SUPPORT && !USERFAULTFD && !KSM
++	select MEMORY_ISOLATION		# alloc_contig_pages() for the per-CPU memory
+ 	help
+ 	  The kernel and its data are mapped in every host process, and a
+ 	  guest system call is a jump on the same host thread instead of a
+diff --git a/mm/percpu-km.c b/mm/percpu-km.c
+--- a/mm/percpu-km.c
++++ b/mm/percpu-km.c
+@@ -50,6 +50,30 @@
+ 	/* nada */
+ }
+ 
++/*
++ * Pages that follow each other, each of which can be freed on its own. The page allocator has pieces of
++ * 1 << MAX_PAGE_ORDER pages at most, and after some time perhaps none of the size that is asked for.
++ */
++static struct page *pcpu_km_alloc_pages(int nr_pages, gfp_t gfp)
++{
++	const unsigned int order = order_base_2(nr_pages);
++	struct page *pages = NULL;
++	int i;
++
++	if (order <= MAX_PAGE_ORDER)
++		pages = alloc_pages(gfp | __GFP_NOWARN, order);
++	if (pages) {
++		split_page(pages, order);
++		for (i = nr_pages; i < 1 << order; i++)
++			__free_page(pages + i);
++		return pages;
++	}
++#ifdef CONFIG_CONTIG_ALLOC
++	pages = alloc_contig_pages(nr_pages, (gfp & GFP_KERNEL) | __GFP_NOWARN, numa_node_id(), NULL);
++#endif
++	return pages;
++}
++
+ static struct pcpu_chunk *pcpu_create_chunk(gfp_t gfp)
+ {
+ 	const int nr_pages = pcpu_group_sizes[0] >> PAGE_SHIFT;
+@@ -62,7 +86,7 @@
+ 	if (!chunk)
+ 		return NULL;
+ 
+-	pages = alloc_pages(gfp, order_base_2(nr_pages));
++	pages = pcpu_km_alloc_pages(nr_pages, gfp);
+ 	if (!pages) {
+ 		pcpu_free_chunk(chunk);
+ 		return NULL;
+@@ -99,9 +123,10 @@
+ 		int i;
+ 
+ 		/* clear chunk info from each page before free them */
+-		for (i = 0; i < nr_pages; i++)
++		for (i = 0; i < nr_pages; i++) {
+ 			pcpu_set_page_chunk(pages + i, NULL);
+-		__free_pages(chunk->data, order_base_2(nr_pages));
++			__free_page(pages + i);
++		}
+ 	}
+ 	pcpu_free_chunk(chunk);
+ }
+@@ -113,21 +138,12 @@
+ 
+ static int __init pcpu_verify_alloc_info(const struct pcpu_alloc_info *ai)
+ {
+-	size_t nr_pages, alloc_pages;
+-
+ 	/* all units must be in a single group */
+ 	if (ai->nr_groups != 1) {
+ 		pr_crit("can't handle more than one group\n");
+ 		return -EINVAL;
+ 	}
+ 
+-	nr_pages = (ai->groups[0].nr_units * ai->unit_size) >> PAGE_SHIFT;
+-	alloc_pages = roundup_pow_of_two(nr_pages);
+-
+-	if (alloc_pages > nr_pages)
+-		pr_warn("wasting %zu pages per chunk\n",
+-			alloc_pages - nr_pages);
+-
+ 	return 0;
+ }
+ 

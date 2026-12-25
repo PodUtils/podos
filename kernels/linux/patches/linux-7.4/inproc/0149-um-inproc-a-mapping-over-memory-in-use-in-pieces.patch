@@ -1,0 +1,63 @@
+Subject: [PATCH] um: inproc: a large mapping over memory in use takes that away in pieces
+
+mmap(MAP_FIXED) over 1 GiB in use was one call of the host with interrupts off: 50 ms
+in which this guest CPU heard nothing. munmap() goes in pieces since inproc/0130. Such
+an mmap() takes the same way first now, for more than 4 MiB.
+
+Reproducer: the check "bigrange".
+---
+ arch/um/include/asm/inproc.h |  1 +
+ arch/um/inproc/mm.c          | 12 ++++++++++++
+ mm/vma.c                     |  4 ++--
+ 3 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 5511a9c..fe46f7a 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -304,6 +304,7 @@ void um_sync_before_fork(struct mm_struct *mm);
+ void um_unmap_user(void);
+ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
+ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
++bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
+ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+ 		 unsigned long len);
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index c4903c5..2c46f3d 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -793,6 +793,18 @@ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		um_in_pieces(vma->vm_mm, um_unmap_fn, &a, false);
+ }
+ 
++/*
++ * mmap(MAP_FIXED) over memory in use: may one call of the host take the old pages away and map the new ones? Not for a large range, that
++ * is 50 ms for 1 GiB with interrupts off. Then um_vma_unmap() goes first, in pieces. The mmap lock is held for writing, so nobody sees the
++ * range between the two. A loader is no case for that: the list of kept mappings wants the range as a whole.
++ */
++bool um_replace_at_once(struct mm_struct *mm, unsigned long len)
++{
++	struct um_hproc *hp = mm->context.hp;
++
++	return len <= SZ_4M || !hp || READ_ONCE(hp->keeping) || um_in_exec();
++}
++
+ static void um_protect_run(void *p, unsigned long start, unsigned long end)
+ {
+ 	struct um_map_args *a = p;
+diff --git a/mm/vma.c b/mm/vma.c
+index 9bbe3ad..a4050cb 100644
+--- a/mm/vma.c
++++ b/mm/vma.c
+@@ -3140,8 +3140,8 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ 		set_vma_user_defined_fields(vma, &map);
+ 
+ #ifdef CONFIG_UML_INPROC
+-	/* the new mapping replaces the old ones at the host in one call */
+-	map.vms.um_replaced = um_vma_is_host(vma);
++	/* the new mapping replaces the old ones at the host in one call, unless that would take long */
++	map.vms.um_replaced = um_vma_is_host(vma) && um_replace_at_once(vma->vm_mm, len);
+ #endif
+ 	__mmap_complete(&map, vma);
+ 
