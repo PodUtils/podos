@@ -25,21 +25,21 @@
 # UML_EXTRA: it must not).
 # The reboot check of a UML target reboots the guest once (init.c): after
 # it, no stub process may map the memory file of the first boot. With
-# "seccomp=off ncpus=1" in UML_EXTRA, uml-smp runs in ptrace mode. No
+# UML_MODE=ptrace, uml-smp runs in ptrace mode with one CPU. No
 # stub may map more of the host than the list of host_maps_check
 # (umlstubs.sh) permits; six short boots check the same where the host
 # refuses personality() (patch 0054; not with UML_EXTRA).
-# For uml, STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c:
-# the check cuts the seccomp filter of the ptrace stub (patch 0026) out
-# of it and runs it in a host test program (stubfilter.c). For uml-smp
-# and uml-smp-bbr3 it does the same with the filter of the seccomp stub
+# STUB_SRC names the patched arch/um/kernel/skas/stub_exe.c: in ptrace mode
+# the check cuts the seccomp filter of the ptrace stub (patches 0026, 0161) out
+# of it and runs it in a host test program (stubfilter.c). In seccomp
+# mode it does the same with the filter of the seccomp stub
 # (patch 0039, stubfilter-seccomp.c). Without STUB_SRC the check skips
 # that test.
 # The coverage checks of a UML target (T-071; cover.c, cover.sh): splits
 # of huge pages, a fault on a mapped FUSE file, swap and zswap on a second ubd, and
 # a burst of forks, after which the host counts the stub processes. For
-# uml-smp a second, short boot runs with ncpus=4 (not with ncpus= or
-# seccomp=off in UML_EXTRA, or with UML_SMP4=off). Each QEMU target but
+# uml-smp a second, short boot runs with ncpus=4 (not with ncpus= in
+# UML_EXTRA, in ptrace mode, or with UML_SMP4=off). Each QEMU target but
 # pvm-host runs swapthp on a virtio disk (swap= names the QEMU device;
 # /extra of init.c): 96 MiB under a memory.max of 32 MiB, small for TCG
 # (T-081).
@@ -57,6 +57,11 @@ for f in umlchecks umlboots umlmodes umlstubs cover umlsig umlnet; do
 done
 # uml-inproc has no stub process: a list and a start of its own.
 [ "$target" != uml-inproc ] || exec "$here/check-inproc.sh" "$@"
+# umode: the mode of the main boot; mwords: its words. UML_MODE=ptrace checks the
+# ptrace mode of uml-smp, for untrusted code: build.sh runs both.
+umode=seccomp mwords=(ncpus=2 seccomp=on)
+[ "${UML_MODE:-}" != ptrace ] || umode=ptrace mwords=(seccomp=never)
+[ "$target" != uml ] || umode=ptrace mwords=()
 timeout_s="${BOOT_TIMEOUT:-300}"
 mem=1G
 
@@ -169,7 +174,7 @@ if [ "${target%%-*}" = uml ]; then
 	# The words of the podos patches, with their defaults (a uml_spin=
 	# that is not a number keeps the default), for the noarg check.
 	vec+=(vdso_hostclock=on)
-	[ "$target" = uml ] || vec+=(uml_pin=1 uml_spin=auto)
+	[ "$umode" = ptrace ] || vec+=(uml_pin=1 uml_spin=auto)
 	[ ! -f "$dir/ext4.img" ] || vec+=("ubd0=$dir/ext4.img")
 	vec+=("ubd1=$dir/swap.img")
 	# shellcheck disable=SC2206 # UML_EXTRA is a list of words.
@@ -186,9 +191,7 @@ uml*) : >"$dir/stubfd.txt"; : >"$dir/stubsec.txt"; : >"$dir/stubmaps.txt"; : >"$
 	"$here/freerep.sh" "$dir/freerep" "$dir/uml/boot/pid" 256 30 "$dir/freerep.txt" & frm=$! ;;
 esac
 case "$target" in
-uml) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null \
-	"${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
-uml-smp | uml-smp-bbr3) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G ncpus=2 seccomp=on \
+uml*) "${run[@]}" env TMPDIR="$dir/tmp" timeout -k 10 "$timeout_s" "$image" mem=1G "${mwords[@]}" \
 	initrd="$dir/init.cpio.gz" con0=fd:0,fd:1 con=null "${vec[@]}" panic=-1 </dev/null >"$dir/console.log" 2>&1 ;;
 *) timeout "$timeout_s" "${qemu[@]}" -m "$mem" -smp "${BOOT_SMP:-2}" -nographic -no-reboot \
 	-kernel "$image" -initrd "$dir/init.cpio.gz" \
@@ -221,11 +224,8 @@ fi
 # (patch linux-7.4/0005); podvm reads it from /dev/kmsg.
 case "$target" in
 uml) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
-uml-smp | uml-smp-bbr3)
-	case " ${UML_EXTRA:-} " in
-	*" seccomp=off "*) mode_line="UML userspace mode: ptrace, ncpus 1" ;;
-	*) mode_line="UML userspace mode: seccomp, ncpus 2" ;;
-	esac ;;
+uml-*) mode_line="UML userspace mode: seccomp, ncpus 2" trust_line="UML untrusted code: no, each program can act as root of the guest"
+	[ "$umode" != ptrace ] || mode_line="UML userspace mode: ptrace, ncpus 1" trust_line="UML untrusted code: yes, inside an outer sandbox" ;;
 *) mode_line="" ;;
 esac
 if [ -n "$mode_line" ] && ! grep -aqF "$mode_line" "$dir/boot2.log"; then
@@ -256,7 +256,7 @@ if [ -n "$mode_line" ] && ! grep -aqF "UML irq_work: self test passed" "$dir/boo
 fi
 if [ "${target%%-*}" = uml ]; then
 	{
-		echo "target $target, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
+		echo "target $target, $umode mode, $(nproc) host CPUs, UML: ${UML_EXTRA:-no extra words}"
 		grep -a 'vDSO clock:' "$dir/boot2.log" | sed 's/^.*\(vDSO clock:\)/\1/' || echo "vDSO clock: system call (no kernel-log line)"
 		# The CPU pairing of seccomp mode (patch 0033, T-066).
 		grep -a 'UML CPU pinning:' "$dir/boot2.log" | sed 's/^.*\(UML CPU pinning:\)/\1/' || true
@@ -297,7 +297,8 @@ if grep -aq 'PODOS-BOOT-OK' "$dir/console.log"; then
 	# Not "&&": set -e does not work in a function of such a list.
 	if [ "${target%%-*}" = uml ]; then uml_last_boots; fi
 	# The facts of the boots for artifact.json (T-085).
-	"$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
+	# record.sh boots both modes itself, after the check of seccomp mode.
+	[ "${UML_MODE:-}" = ptrace ] || "$here/record.sh" "$target" "$image" "$3" "$zig" || exit 1
 	echo "boot check $target: pass in ${secs} s, from start to power-off (qemu exit $rc)"
 	exit 0
 fi

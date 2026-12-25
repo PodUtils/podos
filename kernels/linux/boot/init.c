@@ -349,7 +349,7 @@ static const struct {
 } plain[] = {
 	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check}, {"nxjump limit\n", nxlimit_check},
 	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
-	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"swapwin\n", swapwin_check}, {"forkframe\n", forkframe_check}, {NULL, NULL},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"fpregs\n", fpregs_check}, {"swapwin\n", swapwin_check}, {"forkframe\n", forkframe_check}, {NULL, NULL},
 };
 
 // Run the checks of the list file path; -1 when there is no such file.
@@ -454,6 +454,7 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
+	if (argc > 1 && strcmp(argv[1], "-fpregs") == 0) return fpregs_exec();
 	if (argc > 1 && (strcmp(argv[1], "-gsbase") == 0 || strcmp(argv[1], "-nxjump") == 0))
 		return argv[1][1] == 'g' ? segbase_exec() : nxjump_exec();
 	init_argv = argv;

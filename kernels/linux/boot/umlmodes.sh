@@ -208,11 +208,32 @@ host_limit() {
 	rm -rf "$d"
 }
 
+# mode_words: which mode a command line gives. seccomp=never wins over each other
+# word, before and after it, with an end of the kernel (0163). Ptrace mode has the
+# host clock when seccomp mode has it on this host (0162).
+mode_words() {
+	local w log="$dir/mode-words.log" rc a b
+	for w in "seccomp=never seccomp=on" "seccomp=on seccomp=never" "seccomp=never seccomp=off seccomp=auto" "seccomp=never ncpus=2"; do
+		rc=0
+		# shellcheck disable=SC2086 # $w is a list of words.
+		timeout -k 5 20 "$image" mem=128M $w con0=null con=null panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+		if [ "$rc" != 1 ] || ! grep -aq '^um: seccomp=never: \|^um: ncpus=2 needs seccomp=on' "$log"; then
+			echo "boot check $target: fail: $w: exit $rc, not 1 with one line: $(tail -n 1 "$log" | cut -c1-150)" >&2; exit 1
+		fi
+	done
+	mode_boot words-ptrace 60 "" "seccomp=never seccomp=off" "vdso" "hostvdso 0"
+	mode_boot words-seccomp 60 "" "seccomp=off seccomp=on" "vdso" "hostvdso 0"
+	a="$(grep -ao 'vDSO clock: .*' "$dir/mode-words-ptrace/console.log" | tr -d '\r')"
+	b="$(grep -ao 'vDSO clock: .*' "$dir/mode-words-seccomp/console.log" | tr -d '\r')"
+	echo "boot check $target: mode words: seccomp=never ends the kernel beside another mode; ptrace mode: $a"
+	[ "$a" = "$b" ] || { echo "boot check $target: fail: seccomp mode: $b" >&2; exit 1; }
+}
+
 # mode_checks: all of them. A program with threads whose stub dies ends, and
 # its parent gets the status: no thread stays behind a lock (0061, 0072).
 mode_checks() {
-	local on="seccomp=on ncpus=2" us n block
-	[ "$target" != uml ] || on=""
+	local on="${mwords[*]}" us n block
+	[ "$target" = uml ] || mode_words
 	# ptrace mode: the timer must stop a busy program.
 	mode_boot ptrace 90 "" "" trapnr cpuinfo "preempt 3" "threads 5 8" "stackfork 3 3" "threadtrace 3" "threadexec 3" nohostdev
 	# 16 threads on 8 CPUs, three times: the stub must also be able to die while
@@ -225,7 +246,7 @@ mode_checks() {
 	done
 	# The kernel sees the end of the stub late, and not while a TLB flush waits for
 	# it: without 0077 the guest then stands still for ever.
-	if [ "$target" != uml ]; then
+	if [ "$umode" != ptrace ]; then
 		for n in 1 2 3 4; do
 			mkdir -p "$dir/mode-late-end" && : >"$dir/mode-late-end/console.log"
 			(sleep 1; kill_stub "$dir/mode-late-end") &
@@ -276,7 +297,7 @@ mode_checks() {
 	truncate -s 256M "$dir/swap1.img"
 	mode_boot swap-one-cpu 200 "" "${on/ncpus=2/ncpus=1} mem=1G ubd0=$dir/swap1.img" "swapthp /dev/ubda 192 64" "swapthp /dev/ubda 192 64" "swapthp /dev/ubda 192 64"
 	rm -f "$dir/swap1.img"
-	[ "$target" != uml ] || return 0
+	[ "$umode" != ptrace ] || return 0
 	mode_boot one-cpu 90 "" "seccomp=on ncpus=1" trapnr cpuinfo "preempt 3" "threads 5 8" nohostdev
 	# The stub has no FD above 3 without hostdev= (a host with ulimit -n 256).
 	mode_boot few-files 60 "prlimit --nofile=256" "$on uml_threads=2" "threads 3 8"

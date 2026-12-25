@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: seccomp=never, and the kernel log says what the mode is good for
+
+One kernel has two modes. Ptrace mode, the default, can run untrusted code inside an
+outer sandbox. In seccomp mode each program can act as root of the guest. The last
+seccomp= word on the command line won: a word that a tool added at its end changed
+the trust of a guest, and nothing said so.
+
+- seccomp=never: ptrace mode, and the kernel ends with one line and exit code 1 when
+  seccomp=on or seccomp=auto is there, too, before or after it. os_host_check() asks
+  for the mode first (0131), so this comes before each test of the host.
+- A second line in the kernel log, after that of the mode: "UML untrusted code: yes, inside
+  an outer sandbox" or "UML untrusted code: no, each program can act as root of the
+  guest". The line of the mode stays as it was: programs read it.
+
+Origin: podos, T-160. Not in Linux mainline.
+
+Reproducer: linux seccomp=never seccomp=on; echo $?
+---
+ arch/um/kernel/skas/process.c |  3 +++
+ arch/um/os-Linux/start_up.c   | 18 +++++++++++++++---
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/kernel/skas/process.c b/arch/um/kernel/skas/process.c
+index 7fb3010..607c3f7 100644
+--- a/arch/um/kernel/skas/process.c
++++ b/arch/um/kernel/skas/process.c
+@@ -58,11 +58,14 @@ void initial_jmpbuf_unlock(void)
+  * number of CPUs, so that the init of a guest can read the mode from
+  * /dev/kmsg before it starts a payload. os_early_checks() chooses the mode
+  * before printk works, so the line comes from an initcall.
++ * The second line says what the mode is good for (SECURITY.md of podos).
+  */
+ static int __init uml_mode_report(void)
+ {
+ 	pr_info("UML userspace mode: %s, ncpus %d\n",
+ 		using_seccomp ? "seccomp" : "ptrace", uml_ncpus);
++	pr_info("UML untrusted code: %s\n", using_seccomp ?
++		"no, each program can act as root of the guest" : "yes, inside an outer sandbox");
+ 	return 0;
+ }
+ early_initcall(uml_mode_report);
+diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
+--- a/arch/um/os-Linux/start_up.c
++++ b/arch/um/os-Linux/start_up.c
+@@ -423,6 +423,7 @@ void  __init get_host_cpu_features(
+ }
+ 
+ static int seccomp_config __initdata;
++static int seccomp_never __initdata;
+ 
+ static int __init uml_seccomp_config(char *line, int *add)
+ {
+@@ -430,25 +431,36 @@ static int __init uml_seccomp_config(cha
+ 
+ 	if (strcmp(line, "off") == 0)
+ 		seccomp_config = 0;
++	else if (strcmp(line, "never") == 0)
++		seccomp_never = 1;
+ 	else if (strcmp(line, "auto") == 0)
+ 		seccomp_config = 1;
+ 	else if (strcmp(line, "on") == 0)
+ 		seccomp_config = 2;
+ 	else
+-		fatal("Invalid seccomp option '%s', expected on/auto/off\n",
++		fatal("Invalid seccomp option '%s', expected on/auto/off/never\n",
+ 		      line);
+ 
+ 	return 0;
+ }
+ 
+-/* seccomp= of the command line: 0 off, 1 auto, 2 on */
++/*
++ * seccomp= of the command line: 0 off, 1 auto, 2 on. The whole command line is read
++ * here, and no test of the host has run: a guest that must not run in seccomp mode ends.
++ */
+ int __init os_seccomp_wanted(void)
+ {
++	if (seccomp_never && seccomp_config)
++		fatal("um: seccomp=never: this guest must not run in seccomp mode, but seccomp=%s asks for it\n",
++		      seccomp_config == 2 ? "on" : "auto");
+ 	return seccomp_config;
+ }
+ 
+ __uml_setup("seccomp=", uml_seccomp_config,
+-"seccomp=<on/auto/off>\n"
++"seccomp=<on/auto/off/never>\n"
++"    never: ptrace mode, and the kernel refuses to start when seccomp=on or\n"
++"    seccomp=auto is on the command line, too, before or after it. For guests\n"
++"    with untrusted code. Of the other words the last one counts.\n"
+ "    Configure whether or not SECCOMP is used. With SECCOMP, userspace\n"
+ "    processes work collaboratively with the kernel instead of being\n"
+ "    traced using ptrace. All syscalls from the application are caught and\n"

@@ -29,6 +29,9 @@ int populate_check(void);
 // forkframe.c
 int forkframe_check(void);
 int gsinsn_check(void);
+// fpregs.c
+int fpregs_check(void);
+int fpregs_exec(void);
 // filemap.c, swapwin.c
 int zram_swap(void);
 int swapwin_check(void);

@@ -18,7 +18,7 @@ blocked_boot() {
 	rm -rf "$d" && mkdir -p "$d/root" "$d/uml" "$d/tmp"
 	cp "$dir/root/init" "$d/root/init"
 	printf '%s\n' "cpu 300" "vdso" "pgtables 200" >"$d/root/checks"
-	[ "$target" = uml ] || echo "unmap2 10" >>"$d/root/checks"
+	[ "$umode" = ptrace ] || echo "unmap2 10" >>"$d/root/checks"
 	(cd "$d/root" && printf 'checks\ninit\n' | cpio -o -H newc --quiet) >"$d/init.cpio"
 	own "$d"
 	"${as[@]}" env HOME="$d" TMPDIR="$d/tmp" timeout -s KILL 90 python3 -I -c 'import os, signal, sys

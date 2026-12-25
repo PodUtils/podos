@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // A host test of the seccomp filter of the UML ptrace stub (patch
-// linux-7.4/0026, T-062). check.sh cuts ptrace_filter_install() out of
+// linux-7.4/0026 and 0161, T-062). -DPOPULATE=ALLOW or KILL: what the filter
+// does with MAP_POPULATE. check.sh cuts ptrace_filter_install() out of
 // the patched stub_exe.c into spf.inc; this program includes it.
 //
 //   stubfilter
@@ -89,6 +90,9 @@ static const struct tcase cases[] = {
 	{ "mmap shared fixed, lo word below", FROM_STUB, ALLOW, __NR_mmap, { BELOW_LO, 4096, 3, MAP_SHARED | MAP_FIXED, -1 } },
 	{ "mmap shared fixed, lo word above", FROM_STUB, KILL, __NR_mmap, { ABOVE_LO, 4096, 3, MAP_SHARED | MAP_FIXED, -1 } },
 	{ "mmap shared fixed, hi word above", FROM_STUB, KILL, __NR_mmap, { ABOVE_HI, 4096, 3, MAP_SHARED | MAP_FIXED, -1 } },
+	{ "mmap shared fixed populate", FROM_STUB, POPULATE, __NR_mmap, { BELOW_HI, 4096, 3, MAP_SHARED | MAP_FIXED | MAP_POPULATE, -1 } },
+	{ "mmap shared fixed populate, above", FROM_STUB, KILL, __NR_mmap, { ABOVE_LO, 4096, 3, MAP_SHARED | MAP_FIXED | MAP_POPULATE, -1 } },
+	{ "mmap shared fixed locked", FROM_STUB, KILL, __NR_mmap, { BELOW_HI, 4096, 3, MAP_SHARED | MAP_FIXED | MAP_LOCKED, -1 } },
 	{ "mmap private fixed", FROM_STUB, KILL, __NR_mmap, { BELOW_HI, 4096, 3, MAP_PRIVATE | MAP_FIXED, -1 } },
 	{ "mmap from libc", FROM_LIBC, KILL, __NR_mmap, { BELOW_HI, 4096, 3, MAP_SHARED | MAP_FIXED, -1 } },
 	{ "munmap below the stub", FROM_STUB, ALLOW, __NR_munmap, { BELOW_HI, 4096 } },

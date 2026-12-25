@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Thu, 24 Dec 2026 04:00:00 +0000
+Subject: [PATCH] um: ptrace mode: the host clock in the vDSO
+
+The guest vDSO reads the host clock through the host vDSO of the stub (0023, 0042,
+0057) in seccomp mode only. In ptrace mode each clock_gettime() was a trap into the
+UML kernel, about 10 us and more instead of 0.1 us.
+
+Nothing in it needs seccomp mode. A system call of the host function (a clock that
+the host vDSO does not read) is a guest system call in both modes: the host stops it
+before seccomp, and UML runs it. As in seccomp mode the stub keeps only the host
+[vvar], [vvar_vclock] and [vdso] mappings. Its start stack goes.
+
+Security (ptrace mode runs untrusted code): guest code can read the clock data of the
+host (its boot time, the parameters of its clocksource). It could read the TSC
+before. vdso_hostclock=off gives the system call back.
+
+Origin: podos, T-160. The target uml had a patch of its own for this (0041).
+
+Reproducer: the checks "vdso" and "hostvdso 1" with seccomp=off. Without the patch
+the kernel log says "vDSO clock: system call".
+---
+ arch/um/kernel/time.c           | 2 +-
+ arch/um/os-Linux/skas/process.c | 5 +++--
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
+index d0798f9..e5162a5 100644
+--- a/arch/um/kernel/time.c
++++ b/arch/um/kernel/time.c
+@@ -979,7 +979,7 @@ static void __init um_timer_init(void)
+ #ifdef CONFIG_GENERIC_GETTIMEOFDAY
+ 	vdso_k_arch_data->host_clock_gettime =
+ 		STUB_DATA + offsetof(struct stub_data, host_clock_gettime);
+-	if (using_seccomp && time_travel_mode == TT_MODE_OFF && um_vdso_hostclock &&
++	if (time_travel_mode == TT_MODE_OFF && um_vdso_hostclock &&
+ 	    os_host_clock_in_vdso()) {
+ 		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
+ 		um_host_clock = 1;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 95df324..2e3b07c 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -817,7 +817,7 @@ static void stub_host_vdso(struct mm_id *mm_id, struct stub_data *proc_data,
+ 	mm_id->host_vdso_start = 0;
+ 	mm_id->host_vdso_end = 0;
+ 	proc_data->host_clock_gettime = 0;
+-	if (!using_seccomp || !um_host_clock || !fn)
++	if (!um_host_clock || !fn)
+ 		return;
+ 
+ 	snprintf(path, sizeof(path), "/proc/%d/maps", mm_id->pid);
+@@ -987,7 +987,8 @@ int start_userspace(struct mm_id *mm_id)
+ 	}
+ 
+ 	/*
+-	 * The guest vDSO calls the host vDSO of the stub (seccomp mode only).
++	 * The guest vDSO calls the host vDSO of the stub, in both modes: a system
++	 * call that the host function makes is a guest system call in both.
+ 	 * The child left the temporary stack at its exec.
+ 	 */
+ 	stub_host_vdso(mm_id, proc_data, stack, UM_KERN_PAGE_SIZE);
