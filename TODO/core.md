@@ -8889,7 +8889,7 @@ Open: hours of load under a CPU limit, and step 5.
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -8928,10 +8928,13 @@ not run. No program that does 1, 2 or 3 is known.
 
 ## Approach
 
-1. A switch for one program, for example a `prctl()` before `exec`, that gives
-   its mappings the unchanged text (`VM_UMFILE` of patch `0118`).
-2. For 3: give the rest of the text its own pages when a part is unmapped.
-3. For 4: look for a way that leaves the 9 bytes as they are.
+1. Done: `inproc/0156`. A program that sets the flag `0x10000000` with `personality()` has its text as
+   the file has it, and so have its children and what it loads. Its system calls trap. This is the
+   answer to 1, 2 and 8.
+2. Done: `inproc/0156`. When a part of a text goes, the rest of it gets the bytes of the file first.
+3. For 4 there is no way. An unwinder reads the 9 bytes at the return address of the handler, and the
+   `ret` of the handler runs the same 9 bytes. So the `syscall` there must stay, wherever they lie.
+4. 5, 6 and 7 stay as they are: they cost speed or memory, and no program gets a wrong result.
 
 ## Prove
 
@@ -8947,6 +8950,13 @@ next signal was there before the handler was done. On a runner of GitHub the
 program did 2,400 to 7,800 calls in a run, with more than a million signals.
 Each 16 signals now wait for a call that is done: 550,000 to 700,000 calls with
 as many signals (run 51637018433). The released kernel still ends in this case.
+
+## Done
+
+2026-12-25. `textpatch` has the cases `cut` and `asfile`, each for a file with a fixed address and one without.
+Without the patch the program of `cut` ended with signal 11 (without a fixed address), and that of `asfile`
+found 47 other bytes in its text, and its copy of a function ended with signal 11. With it all
+28 cases pass. DynamoRIO and Pin were not run.
 
 # T-128: uml-inproc: a mapping that only reads a program shows changed bytes
 
@@ -12329,6 +12339,7 @@ back. Each needs a window that a test holds open, as in T-207.
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # helddisk stays green
+kernels/linux/boot/diskspeed.sh DISK DIR 5 OLD NEW         # the table above
 ```
 
 `pgbench`, SQLite and `pg_test_fsync` in turns against the ceiling: not more than 15 % slower. And the windows of T-207 held open again, with one more between the
@@ -12386,7 +12397,7 @@ kernels/linux/build.sh uml-inproc boot   # hostjob, with a host whose reads are 
 **Milestone:** M1
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -12408,16 +12419,20 @@ The check `diskfull` with other sizes, the host without room for 8 s:
 
 ## Approach
 
-1. Keep tags free for discards. The block layer gives a queue of its own only to
-   reads and to polled requests (`HCTX_TYPE_READ`, `HCTX_TYPE_POLL`).
-2. Or give back the tag of a write that waits for room: end the request in the
-   driver, and submit its data again when there is room.
+1. Done: `inproc/0155`. Discards have a queue of the block layer and 64 tags of their own, as
+   reads have since `inproc/0141`. The block layer has a type of queue for that now
+   (`HCTX_TYPE_DISCARD`). Not the queue of the reads: a large `fstrim` would hold up each read.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # diskfull, with writes of 1 MiB
 ```
+
+## Done
+
+2026-12-25. `diskfull` with 8 writers of 1 MiB (128 requests for 64 tags), the host without room for
+8 s: the discard took 6050 ms without the patch and 15 ms with it. All 8 writers ended with no error.
 
 # T-224: No check says that upstream has a patch of podos (GitHub #80)
 
