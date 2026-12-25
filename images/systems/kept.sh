@@ -22,9 +22,9 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-mode="${1:-}" system="${2:-}" out="${3:-}" tag="${4:-}"
-case "$mode:$system:${out:+out}:${tag:+tag}" in
-get:arch:: | get:alpine:: | check:arch:: | check:alpine:: | put:arch:out:tag | put:alpine:out:tag) ;;
+mode="${1:-}" system="${2:-}" out="${3:-}"
+case "$mode:$system:${out:+out}:$#" in
+get:arch::2 | get:alpine::2 | check:arch::2 | check:alpine::2 | put:arch:out:3 | put:alpine:out:3) ;;
 *) echo "usage: $0 get|check arch|alpine | put arch|alpine OUT" >&2; exit 64 ;;
 esac
 work="${PODOS_WORK:-$repo/.work/images}"

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: 0BSD
+# The table test of the mirror of the dated archives (mirror.py, mirror.sh), with servers
+# of this machine (no network). Exit codes: 0 pass, 1 a case failed.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+t=$(mktemp -d)
+server=''
+trap 'kill $server; rm -rf "${t:?}"' EXIT
+bad=0
+say() { if [ "$2" = "$3" ]; then echo "mirror-test: $1: pass"; else echo "mirror-test: $1: fail: want $2, got $3" >&2; bad=1; fi; }
+cat >"$t/server.py" <<'P'
+import http.server, sys, time
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        host, path = self.path.lstrip("/").split("/", 1)
+        print(host, path, file=open(sys.argv[1], "a"))
+        if path.endswith("none") or host == "empty": return self.send_error(404)
+        if host == "e503": return self.send_error(503)
+        if host == "still": time.sleep(300)
+        if host == "moved":
+            self.send_response(302); self.send_header("Location", "/good/" + path); self.send_header("Content-Length", "0"); self.end_headers(); return
+        body = f"{host} {path}\n".encode().replace(b"moved", b"good")
+        self.send_response(200); self.send_header("Content-Length", str(len(body) + (100 if host == "cut" else 0))); self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = host == "cut"
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); s.daemon_threads = True
+print(s.server_port, flush=True); s.serve_forever()
+P
+python3 -I "$t/server.py" "$t/asked" >"$t/port" & server=$!
+for _ in $(seq 50); do [ -s "$t/port" ] || sleep 0.1; done
+at="http://127.0.0.1:$(cat "$t/port")"
+mkdir -p "$t/tmp" "$t/kept/archive/d" && echo "kept archive/d/f" >"$t/kept/archive/d/f"
+tar -C "$t/kept" -cf "$t/kept.tar" ./archive/d/f
+kept_env() { printf 'PACKAGES_URL=file://%s\nPACKAGES_SHA256=%s\n' "$t/kept.tar" "${1:-$(sha256sum <"$t/kept.tar" | cut -c1-64)}" >"$t/kept.env"; }
+kept_env
+# ask HOSTS PATH [VARIABLE=VALUE...]: the code and the body that a build gets.
+ask() {
+	local hosts="$1" path="$2"
+	shift 2
+	env TMPDIR="$t/tmp" PODOS_FETCH_WAIT=0 PODOS_FETCH_STALL=2 PODOS_MIRROR_HOSTS="archive=$hosts" "$@" bash -c '
+		set -euo pipefail; . "$1/mirror.sh"; mirror_start "$2"; curl -qsS -w "%{http_code}" "$PODOS_MIRROR$3"; [ -z "${TWICE:-}" ] || curl -qsS "$PODOS_MIRROR$3"' \
+		_ "$here" "${KEPT_ENV-$t/kept.env}" "$path" 2>"$t/err" | sed -E '/^ *<|^$/d' | tr '\n' ' '
+}
+f=/archive/d/f
+say "the first host" "good archive/d/f 200" "$(ask "$at/good,$at/second" $f)"
+say "a redirect" "good archive/d/f 200" "$(ask "$at/moved" $f)"
+for h in e503 still cut; do say "$h: the second host" "second archive/d/f 200" "$(ask "$at/$h,$at/second" $f)"; done
+: >"$t/asked"
+say "a bad host" "second archive/d/f 200second archive/d/f " "$(ask "$at/e503,$at/second" $f TWICE=1)"
+say "is asked once, not for each file" 1 "$(grep -c e503 "$t/asked")"
+say "no host: the copy" "kept archive/d/f 200" "$(ask "$at/e503" $f)"
+say "a host that has lost the file: the copy" "kept archive/d/f 200" "$(ask "$at/empty" $f)"
+say "the copy alone" "kept archive/d/f 200" "$(ask "$at/good" $f PODOS_KEPT_ONLY=1)"
+say "a file that no source has" "404" "$(ask "$at/good" /archive/d/none | grep -o '[0-9]*$')"
+say "no host and no copy" "503" "$(KEPT_ENV='' ask "$at/e503" $f | grep -o '[0-9]*$')"
+kept_env "$(printf '0%.0s' $(seq 64))"
+say "a copy with another SHA-256 is not used" "503" "$(ask "$at/e503" $f | grep -o '[0-9]*$')"
+say "a path outside the archives" "404" "$(ask "$at/good" /other/f | grep -o '[0-9]*$')"
+ask "$at/good" $f PODOS_MIRROR_RECORD="$t/record" >/dev/null
+say "the record" "good archive/d/f" "$(cat "$t/record$f")"
+# The names in an image do not depend on the mirror.
+r="$t/root" l="$t/root/var/lib/apt/lists"
+mkdir -p "$r/etc/apt" "$l"
+echo "deb http://127.0.0.1:7/archive/debian/D trixie main" >"$r/etc/apt/sources.list"
+touch "$l/127.0.0.1:7_archive_debian_D_dists_trixie_InRelease" "$l/127.0.0.1:7_ubuntu_D_dists_x_InRelease"
+PODOS_MIRROR=http://127.0.0.1:7 bash "$here/mirror.sh" "$r"
+say "the sources of an image" "deb https://snapshot.debian.org/archive/debian/D trixie main" "$(cat "$r/etc/apt/sources.list")"
+say "the lists of an image" "snapshot.debian.org_archive_debian_D_dists_trixie_InRelease snapshot.ubuntu.com_ubuntu_D_dists_x_InRelease " "$(cd "$l" && printf '%s ' *)"
+sleep 2.5
+say "no server and no file of one is left" "" "$(ls "$t/tmp")"
+exit "$bad"

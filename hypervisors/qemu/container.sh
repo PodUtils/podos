@@ -34,18 +34,12 @@ retry() {
     done
 }
 
-# Fetch the tag REF of REPO into DIR and check that it is the commit COMMIT.
-# DEPTH "full" fetches the history too (a server of dumb HTTP has no
-# shallow fetch).
+# Take the tag REF of REPO into DIR from /sources (build.sh has put it there) and check
+# that it is the commit COMMIT.
 fetch() {
-    repo=$1 ref=$2 commit=$3 dir=$4 depth=${5:-1}
+    repo=$1 ref=$2 commit=$3 dir=$4
     git init -q "$dir"
-    git -C "$dir" remote add origin "$repo"
-    if [ "$depth" = full ]; then
-        retry git -C "$dir" fetch -q origin "refs/tags/$ref:refs/tags/$ref"
-    else
-        retry git -C "$dir" fetch -q --depth="$depth" origin "refs/tags/$ref:refs/tags/$ref"
-    fi
+    git -C "$dir" -c safe.directory='*' fetch -q --depth=1 "file:///sources/git/$commit" "refs/tags/$ref:refs/tags/$ref"
     got=$(git -C "$dir" rev-parse "refs/tags/$ref^{commit}")
     [ "$got" = "$commit" ] || die "$ref of $repo is the commit $got, not the pin $commit"
     git -C "$dir" -c advice.detachedHead=false checkout -q "$commit"
@@ -59,10 +53,10 @@ tar_same() {
         --mtime="@$SOURCE_DATE_EPOCH" "$@"
 }
 
-# Download URL to OUT and check its SHA-256.
+# Take the file of URL from /sources to OUT and check its SHA-256.
 download() {
     url=$1 sum=$2 out=$3
-    retry curl -qfsSL --max-time 900 -o "$out" "$url"
+    cp "/sources/${url##*/}" "$out"
     echo "$sum  $out" | sha256sum -c - > /dev/null || die "$url has another SHA-256 than $sum"
     say "$url: SHA-256 $sum"
 }
@@ -204,7 +198,7 @@ retry apk add bash make meson samurai perl python3 py3-packaging gcc libc-dev \
     pcre2-dev pcre2-static pixman-dev pixman-static libffi-dev liburing-dev \
     bzip2-dev bzip2-static flex bison
 # The tools of this script.
-retry apk add binutils curl diffutils file git gpg gpgv gzip tar xz
+retry apk add binutils diffutils file git gpg gpgv gzip tar xz
 
 src=/work/src
 dst=/work/dst
@@ -214,10 +208,8 @@ mkdir -p "$src" "$dst" /out/dist /out/source
 # The release tarball: its SHA-256, its signature, and each file of the
 # pinned commit in it with the same bytes.
 tarball=/out/source/qemu-$PKG_VERSION.tar.xz
-retry curl -qfsSL --max-time 900 -o "$tarball" "$PKG_SOURCE_TARBALL"
-retry curl -qfsSL --max-time 60 -o "$tarball.sig" "$PKG_SOURCE_SIGNATURE"
-echo "$PKG_SOURCE_TARBALL_SHA256  $tarball" | sha256sum -c - > /dev/null ||
-    die "$PKG_SOURCE_TARBALL has another SHA-256 than $PKG_SOURCE_TARBALL_SHA256"
+download "$PKG_SOURCE_TARBALL" "$PKG_SOURCE_TARBALL_SHA256" "$tarball"
+download "$PKG_SOURCE_SIGNATURE" "$PKG_SOURCE_SIGNATURE_SHA256" "$tarball.sig"
 gpg --dearmor < "/recipe/keys/$PKG_SOURCE_SIGNER.asc" > /work/signer.gpg
 gpgv --status-fd 1 --keyring /work/signer.gpg "$tarball.sig" "$tarball" > /work/gpgv.status ||
     die "the signature of $tarball does not verify"
@@ -284,7 +276,7 @@ meson compile -C /work/out/libslirp
 meson install -C /work/out/libslirp
 [ -f /work/deps/libslirp/lib/libslirp.a ] || die "no static libslirp.a"
 
-fetch "$DEP_LIBAIO_REPO" "$DEP_LIBAIO_REF" "$DEP_LIBAIO_COMMIT" "$src/libaio" full
+fetch "$DEP_LIBAIO_REPO" "$DEP_LIBAIO_REF" "$DEP_LIBAIO_COMMIT" "$src/libaio"
 git_source "$src/libaio" "libaio-$DEP_LIBAIO_VERSION" "$DEP_LIBAIO_COMMIT" "/out/source/$DEP_LIBAIO_ASSET"
 make -C "$src/libaio" prefix=/work/deps/libaio install
 # Only the static archive: the link must not find a shared one.

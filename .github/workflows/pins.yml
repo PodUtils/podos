@@ -1,0 +1,26 @@
+# Each week: every file, commit, dated archive and container image that a build of
+# podos downloads can still be had (scripts/check-pins.sh). A red run is the message:
+# no issue. A source that is gone while podos keeps a copy is a line in the log, and stops
+# nothing.
+name: pins
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Each pin can be had
+        run: sh scripts/check-pins.sh
+      - name: The packages releases that nothing names
+        if: always()
+        run: kernels/kept.sh unused
+        env:
+          GH_TOKEN: ${{ github.token }}

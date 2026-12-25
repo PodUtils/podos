@@ -25,20 +25,20 @@ kept() {
 fetch() {
 	local url="$1" sum="$2" f wait copy from
 	local dl="${PODOS_DL:-$work/dl}" part got
-	# A file that another tool put into the cache under its own name.
-	f="$dl/${url##*/}"
-	if [ -f "$f" ] && echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
-		printf '%s\n' "$f"
-		return
-	fi
-	# Two files can have one name, so a download has a directory of its own.
-	dl="$dl/${sum:0:12}"
+	# Another tool can put a file into the cache under its own name. Two files can have
+	# one name, so a download has a directory of its own.
+	for f in "$dl/${url##*/}" "$dl/${sum:0:12}/${url##*/}"; do
+		if [ -f "$f" ] && echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+			printf '%s\n' "$f"
+			return
+		fi
+	done
+	dl="${f%/*}"
 	copy=$(kept "$sum") && copy=${copy% *} || copy=''
 	[ "${PODOS_KEPT_ONLY:-0}" != 1 ] || [ -n "$copy" ] || die "podos keeps no copy of $url"
-	f="$dl/${url##*/}"
 	mkdir -p "$dl"
 	# A cached file that is damaged is downloaded again.
-	if [ -f "$f" ] && ! echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+	if [ -f "$f" ]; then
 		[[ ${PODOS_OFFLINE:-0} != 1 ]] || die "offline: cached SHA-256 differs: $f" 2
 		rm -f "$f"
 	fi

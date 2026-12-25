@@ -12,7 +12,7 @@
 #            with pipefail: the writer can get SIGPIPE, so the exit code of
 #            the pipe is a race
 #   actions  each `uses:` of a workflow names a full commit SHA
-#   pins     each URL of a kernel pin has a SHA-256 or a commit
+#   pins     each URL of a pin file has a SHA-256 or a commit, and a licence
 #            (scripts/check-pins.sh also fetches them)
 #   kernel   the podos fragments of each kernel target set each NAME=y
 #            rule of kernels/linux/builtin.list, and no file but Markdown
@@ -24,7 +24,8 @@
 #            pin-spread and getcpu measurements, the storage tools of QEMU,
 #            the vDSO clock fixture
 #   systems  the layers and the kept package files of images/systems
-#            (layers_test.py, kept-test.sh), and of the copies of kernels/kept.sh
+#            (layers_test.py, kept-test.sh), the copies of kernels/kept.sh, and the
+#            mirror of the dated archives (images/tools/mirror.py)
 #   seed     the table tests of the machine seed and the data disk key
 #            (images/boot/seed-test.sh, data-disk-test.sh)
 #   dropin   the Docker drop-in of agent-box (images/boot/dropin-test.sh)
@@ -126,26 +127,8 @@ check_actions() {
 	[ -z "$out" ] || { echo "$out" | sed 's/^/check: /' >&2; fail=1; }
 }
 
-# Each *_URL of a pin file has a *_SHA256 of 64 hex digits, and each
-# *_COMMIT (or SRC_COMMIT) has 40 hex digits.
-check_pins() {
-	out=$(for f in kernels/toolchain.env kernels/unkernel/pin.env kernels/linux/boot/qemu.env kernels/linux/targets/*.env; do
-		awk -v f="$f" '
-			/^[A-Z0-9_]+_URL=/ { split($0, a, "="); url[a[1]] = NR }
-			/^[A-Z0-9_]+_SHA256=/ { split($0, a, "="); sha[a[1]] = a[2] }
-			/^[A-Z0-9_]+_COMMIT=/ { split($0, a, "="); if (a[2] !~ /^[0-9a-f]{40}$/) print f ":" NR ": " a[1] " is not a commit of 40 hex digits" }
-			/^SRC_KIND=/ { split($0, a, "="); kind = a[2] }
-			END {
-				for (u in url) {
-					p = u; sub(/_URL$/, "", p)
-					if (p == "SRC" && kind == "git") continue
-					if (!((p "_SHA256") in sha)) { print f ":" url[u] ": " u " has no " p "_SHA256"; continue }
-					if (sha[p "_SHA256"] !~ /^[0-9a-f]{64}$/) print f ": " p "_SHA256 is not 64 hex digits"
-				}
-			}' "$f"
-	done)
-	[ -z "$out" ] || { echo "$out" | sed 's/^/check: /' >&2; fail=1; }
-}
+# Each URL of a pin file has a SHA-256, each repository a commit, and each a licence.
+check_pins() { python3 -I scripts/pins.py >/dev/null || bad "a pin is wrong (scripts/pins.py)"; }
 
 # The zswap.zpool option is gone from Linux 6.18 and later, and podos
 # keeps IPv6 on (GitHub #22). The record (Markdown) may name them.
@@ -180,7 +163,10 @@ check_seed() {
 
 check_systems() {
 	out=$(bash kernels/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "kernels/kept-test.sh failed"; }
-	bash kernels/kept.sh check kernels/unkernel/sources.list || bad "a file of the unkernel build has one source only (locks.yml, the system unkernel, keeps a copy)"
+	out=$(python3 -I scripts/pins.py --self-test 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "the self-test of scripts/pins.py failed"; }
+	out=$(bash images/tools/mirror-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "images/tools/mirror-test.sh failed"; }
+	bash kernels/kept.sh check || bad "a file of a build has one source only"
+	for d in images/systems/ubuntu vm/image; do bash images/tools/kept-debs.sh check "$d" || bad "the packages of $d have one source only"; done
 	out=$(python3 -I images/systems/layers_test.py 2>&1) || { echo "$out" | tail -n 20 >&2; bad "images/systems/layers_test.py failed"; }
 	out=$(bash images/systems/kept-test.sh 2>&1) || { echo "$out" | grep -v ': pass$' >&2; bad "images/systems/kept-test.sh failed"; }
 	# A lock with no release that keeps its files is a pin that goes away.

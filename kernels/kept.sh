@@ -11,8 +11,6 @@
 #
 #   kernels/kept.sh check [SET...]     each set has a copy of each of its files, and of
 #                                      no other (no network)
-#   kernels/kept.sh fetch SET [REGEX]  get the files of SET into the cache, before a
-#                                      build; REGEX chooses them by their URL
 #   kernels/kept.sh put SET OUT        when no release has the files of SET: put all of
 #                                      them into OUT, the tag into OUT/tag, and write
 #                                      SET.list
@@ -28,8 +26,8 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-}"
 [ $# = 0 ] || shift
-usage() { echo "usage: $0 check [SET...] | fetch SET [REGEX] | put SET OUT | get SET | unused" >&2; exit 64; }
-case "$mode:$#" in check:* | fetch:[12] | put:2 | get:1 | unused:0) ;; *) usage ;; esac
+usage() { echo "usage: $0 check [SET...] | put SET OUT | get SET | unused" >&2; exit 64; }
+case "$mode:$#" in check:* | put:2 | get:1 | unused:0) ;; *) usage ;; esac
 work="${PODOS_WORK:-$repo/.work/kept}"
 . "$repo/kernels/lib.sh"
 lists="${KEPT_DIR:-$kernels_dir/kept}"
@@ -68,19 +66,6 @@ check)
 		[ "$want" = "$got" ] || { echo "kept.sh: $set: kernels/kept/$set.list is not the release of these pins: dispatch locks.yml for the set $set (docs/maintenance.md)" >&2; bad=1; }
 	done
 	exit "$bad"
-	;;
-fetch)
-	all=$(rows "$1")
-	pids=() bad=0
-	while read -r key kind _ _ url _; do
-		[[ $kind = file && $url =~ ${2:-.} ]] || continue
-		fetch "$url" "$key" >/dev/null &
-		pids+=($!)
-		while [ "$(jobs -rp | wc -l)" -ge 6 ]; do sleep 0.2; done
-	done <<<"$all"
-	for p in "${pids[@]}"; do wait "$p" || bad=1; done
-	[ "$bad" = 0 ] || die "a file of the set $1 is missing"
-	log "${#pids[@]} files of the set $1 are in the cache"
 	;;
 get)
 	all=$(rows "$1")
