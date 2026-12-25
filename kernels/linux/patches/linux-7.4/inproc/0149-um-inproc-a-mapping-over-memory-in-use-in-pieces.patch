@@ -24,7 +24,7 @@ index cec7008..2b7dcac 100644
  void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
  		 unsigned long len);
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index f534bb8..d2acade 100644
+index 13233c9..fc6e300 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -793,6 +793,18 @@ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long

@@ -16,7 +16,8 @@
 // page over into the memory of the guest (patch inproc/0133). And the answers are
 // those of a native kernel (patch inproc/0146): mlock() of memory with no access is
 // an error, mlock2(MLOCK_ONFAULT) fills nothing, a page that a fork child shares does
-// not end the work, and a program file that was cut gives EFAULT.
+// not end the work, a program file that was cut gives EFAULT, and private memory of
+// /dev/zero is memory like any other.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
@@ -25,7 +26,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -235,13 +238,34 @@ static int program_file(int *whole, int *cut)
 	return 0;
 }
 
+// 1024 pages of private memory of /dev/zero: 0 when both requests bring all of them
+static int dev_zero(void)
+{
+	int fd = open("/zero", O_RDWR), bad = 0;
+
+	if (fd < 0 && (mknod("/zero", S_IFCHR | 0600, makedev(1, 5)) != 0 || (fd = open("/zero", O_RDWR)) < 0))
+		return -1;
+	for (int i = 0; i < 2; i++) {
+		char *p = mmap(NULL, 1024 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+		long own = pages(NULL);
+
+		if (i ? mlock(p, 1024 * 4096) : madvise(p, 1024 * 4096, 23))
+			bad |= 1 << i;
+		if (pages(NULL) - own < 1000)
+			bad |= 4 << i;
+		munmap(p, 1024 * 4096);
+	}
+	close(fd);
+	return bad;
+}
+
 int populate_check(void)
 {
 	enum { LEN = 64 << 20, N = LEN / 4096 };
 	const int prot = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS;
 	char *a = mmap(NULL, LEN, prot, flags, -1, 0), *b = mmap(NULL, LEN, prot, flags, -1, 0), *c = mmap(NULL, LEN, PROT_NONE, flags, -1, 0);
 	long guest = pages("nr_anon_pages "), own = pages(NULL), took, filled, lazy, came;
-	int r1, r2, r3, e3, r4 = -1, whole = -1, cut = -1, bad;
+	int r1, r2, r3, e3, r4 = -1, whole = -1, cut = -1, bad, zero;
 
 	r1 = madvise(a, LEN, 23 /* MADV_POPULATE_WRITE */);
 	took = pages("nr_anon_pages ") - guest;
@@ -256,9 +280,10 @@ int populate_check(void)
 	       N, r1, filled, took, r2, lazy, r3, r3 ? strerror(e3) : "no error");
 	came = shared_page(&r4);
 	bad = program_file(&whole, &cut);
-	printf("podos-boot: populate: 1024 pages, one shared with a child: %d, %ld came; a program file: %s; cut to the half: %s\n", r4, came,
-	       whole ? strerror(whole) : "ok", cut ? strerror(cut) : "ok");
-	if (bad || r4 || came < 1000 || whole || cut != EFAULT || r1 || r2 || !r3 || e3 != ENOMEM || filled < N * 3 / 4 || took > N / 4 || lazy > N / 4) {
+	zero = dev_zero();
+	printf("podos-boot: populate: 1024 pages, one shared with a child: %d, %ld came; a program file: %s; cut to the half: %s; /dev/zero: %s (%d)\n", r4, came,
+	       whole ? strerror(whole) : "ok", cut ? strerror(cut) : "ok", zero ? "wrong" : "ok", zero);
+	if (bad || zero || r4 || came < 1000 || whole || cut != EFAULT || r1 || r2 || !r3 || e3 != ENOMEM || filled < N * 3 / 4 || took > N / 4 || lazy > N / 4) {
 		printf("podos-boot: populate: fail\n");
 		return 1;
 	}

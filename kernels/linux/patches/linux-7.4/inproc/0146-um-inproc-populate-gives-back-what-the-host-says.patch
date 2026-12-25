@@ -11,7 +11,8 @@ was not filled was a success all the same:
 - The file is shorter than its mapping.
 
 Now the error goes back to the caller. A page of the guest gets a fault of the guest,
-and the host fills what lies between such pages. A read maps the part of a program
+and the host fills what lies between such pages. When one becomes a page of the guest
+between the look and the call of the host, that piece is tried again. A read maps the part of a program
 file, and the host goes on. Behind the end of the file the answer is EFAULT, as on a
 native kernel. A host before Linux 5.14 does not know these requests: that is asked one
 time at the boot, and then the first access brings the pages.
@@ -22,9 +23,9 @@ for it. It comes after the tests now, also that for PROT_NONE.
 Reproducer: the check "populate" (kernels/linux/boot/bigrange.c).
 ---
  arch/um/include/asm/inproc.h |  2 ++
- arch/um/inproc/mm.c          | 58 +++++++++++++++++++++++++++++++++++++++++++-
- mm/gup.c                     | 49 +++++++++++++++++++++++++++++++------
- 3 files changed, 101 insertions(+), 8 deletions(-)
+ arch/um/inproc/mm.c          | 65 +++++++++++++++++++++++++++++++++++++++++++-
+ mm/gup.c                     | 54 +++++++++++++++++++++++++++++++-----
+ 3 files changed, 113 insertions(+), 8 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
 index dfa3ede..cec7008 100644
@@ -40,7 +41,7 @@ index dfa3ede..cec7008 100644
  unsigned long um_vm_flags(struct file *file, unsigned long vm_flags, unsigned long flags);
  void um_image_free(struct inode *inode);
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index 9222b3d..f534bb8 100644
+index 9222b3d..13233c9 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -619,6 +619,8 @@ struct um_map_args {
@@ -61,12 +62,11 @@ index 9222b3d..f534bb8 100644
  		a->start = at;
  		a->end = end - at > piece ? ALIGN_DOWN(at + piece, PMD_SIZE) : end;
  		t = ktime_get_ns();
-@@ -961,6 +963,60 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
+@@ -961,6 +963,67 @@ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long
  	return a.again ? -EAGAIN : 0;
  }
  
 +static bool um_host_mapped(unsigned long page);
-+static pte_t *um_find_pte(struct mm_struct *mm, unsigned long addr);
 +
 +/* Does the host have MADV_POPULATE_READ and MADV_POPULATE_WRITE (Linux 5.14)? */
 +static bool um_host_populates __ro_after_init;
@@ -110,23 +110,31 @@ index 9222b3d..f534bb8 100644
 +/* The first page in [start, end) that belongs to the guest, in memory or in the swap, else end. The mmap lock is held. */
 +unsigned long um_next_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end)
 +{
-+	for (; start < end; start += PAGE_SIZE) {
-+		pte_t *pte = um_find_pte(mm, start);
++	unsigned long next;
 +
-+		if (pte && !pte_none(ptep_get(pte)))
-+			break;
++	for (; start < end; start = next) {
++		pmd_t *pmd = um_find_pmd(mm, start);
++		pte_t *pte;
++
++		next = pmd_addr_end(start, end);
++		if (!pmd || !pmd_present(*pmd) || (pmd_val(*pmd) & _PAGE_PSE))
++			continue;
++		pte = pte_offset_kernel(pmd, start);
++		for (; start < next; start += PAGE_SIZE, pte++)
++			if (!pte_none(ptep_get(pte)))
++				return start;
 +	}
-+	return start;
++	return end;
 +}
 +
  /*
   * The end of setup_arg_pages(). The arguments of the new program are guest pages, filled before it had a process. Give
   * the whole stack to the host and copy them there: a guest page costs a mapping of its own, and more at each fork.
 diff --git a/mm/gup.c b/mm/gup.c
-index cb940ae..7cef50f 100644
+index cb940ae..6a80c8c 100644
 --- a/mm/gup.c
 +++ b/mm/gup.c
-@@ -1812,21 +1812,56 @@ retry:
+@@ -1812,21 +1812,61 @@ retry:
  #ifdef CONFIG_UML_INPROC
  /*
   * The host has the pages of a private range, and fills them. A part at a time: between two parts the mmap lock goes, so that others can
@@ -149,7 +157,7 @@ index cb940ae..7cef50f 100644
  	if (locked)
  		end = min(end, start + SZ_4M);
 -	um_vma_advise(vma, start, end, write ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
-+	if (vma->vm_file) {	/* a file that is shorter than its mapping, or has been cut */
++	if (!vma_is_anonymous(vma)) {	/* a program file that is shorter than its mapping, or has been cut. (Memory of /dev/zero has a file, too.) */
 +		unsigned long pages = DIV_ROUND_UP(i_size_read(file_inode(vma->vm_file)), PAGE_SIZE), first = linear_page_index(vma, start);
 +
 +		if (first >= pages)
@@ -160,6 +168,11 @@ index cb940ae..7cef50f 100644
 +		next = um_next_guest_page(mm, at, end);
 +		if (next > at) {
 +			err = um_vma_populate(vma, at, next, write, &hole);
++			/* a page in there has become one of the guest meanwhile: again, up to that one */
++			if (err == -EINVAL && um_next_guest_page(mm, at, next) < next) {
++				err = 0;
++				next = at;
++			}
 +			continue;
 +		}
 +		next = at + PAGE_SIZE;
@@ -186,7 +199,7 @@ index cb940ae..7cef50f 100644
  }
  #endif
  
-@@ -1865,10 +1900,6 @@ long populate_vma_page_range(struct vm_area_struct *vma,
+@@ -1865,10 +1905,6 @@ long populate_vma_page_range(struct vm_area_struct *vma,
  	VM_WARN_ON_ONCE_VMA(end   > vma->vm_end, vma);
  	mmap_assert_locked(mm);
  
@@ -197,7 +210,7 @@ index cb940ae..7cef50f 100644
  	/*
  	 * Rightly or wrongly, the VM_LOCKONFAULT case has never used
  	 * faultin_page() to break COW, so it has no work to do here.
-@@ -1884,6 +1915,10 @@ long populate_vma_page_range(struct vm_area_struct *vma,
+@@ -1884,6 +1920,10 @@ long populate_vma_page_range(struct vm_area_struct *vma,
  	if (!vma_test(vma, VMA_MAYREAD_BIT))
  		return -EFAULT;
  
