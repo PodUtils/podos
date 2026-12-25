@@ -5,6 +5,15 @@
 //          read and write other blocks: the longest of each, in ms
 //   hold   640 MiB of writes with no flush (to 256 MiB of the disk), then two
 //          flushes: their results
+//   flood  96 processes write 128 KiB at a time, more than the disk of the host
+//          takes: the longest read of another one, in ms
+//   order  200 times: write a block, flush
+//   lost   16 writes of 4 KiB, one after the other: which ones fail, and how
+//   two    640 MiB to /dev/ubda and to /dev/ubdb at the same time, each block with
+//          its number, then read both: the blocks that are not as written
+//   again  write 64 blocks and flush, then restart the kernel in place while 8
+//          processes write; the second boot reads all: each block is whole, and
+//          the 64 are there
 //   kill   write a number, flush, print the number, for ever (the host kills us)
 //   check  the largest number on the disk
 //   mix    write each block one time while another process reads it. A block
@@ -91,6 +100,92 @@ static void lat(void)
 	printf("ubdsync: flush %ld ms, longest read %ld ms, longest write %ld ms\n", t, r[0], r[1]);
 }
 
+static void flood(void)
+{
+	long *stop = mmap(NULL, BS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0), max;
+
+	for (int i = 0; i < 96; i++)
+		if (fork() == 0) {
+			for (long n = i; !__atomic_load_n(stop, __ATOMIC_RELAXED); n += 96)
+				if (pwrite(fd, buf, 32 * BS, n * 32 % 32768 * BS) != 32 * BS)
+					die("write");
+			_exit(0);
+		}
+	sleep(3);
+	max = longest(0, 200 * MIB, 8000);
+	__atomic_store_n(stop, 1, __ATOMIC_RELAXED);
+	while (wait(NULL) > 0)
+		;
+	printf("ubdsync: flood: longest read %ld ms\n", max);
+}
+
+static void two(void)
+{
+	long *bad = mmap(NULL, BS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+	for (int d = 0; d < 2; d++)
+		if (fork() == 0) {
+			if (d && (fd = open("/dev/ubdb", O_RDWR | O_DIRECT)) < 0)
+				die("/dev/ubdb");
+			for (long i = 0; i < 640; i++) {
+				for (long k = 0; k < MIB / BS; k++)
+					buf[k * BS / 8] = d << 20 | (i * 256 + k);
+				if (pwrite(fd, buf, MIB, i % 256 * MIB) != MIB)
+					die("write");
+			}
+			if (fsync(fd))
+				die("flush");
+			for (long i = 384; i < 640; i++) {
+				if (pread(fd, buf, MIB, i % 256 * MIB) != MIB)
+					die("read");
+				for (long k = 0; k < MIB / BS; k++)
+					bad[d] += buf[k * BS / 8] != (unsigned long)(d << 20 | (i * 256 + k));
+			}
+			_exit(0);
+		}
+	while (wait(NULL) > 0)
+		;
+	printf("ubdsync: two: %ld bad\n", bad[0] + bad[1]);
+}
+
+static void again(void)
+{
+	long bad = 0;
+
+	if (pread(fd, buf, BS, 0) != BS)
+		die("read");
+	if (buf[0] == ~0UL) {
+		for (unsigned long i = 0; i < 64; i++) {
+			fill(i + 1, BS);
+			if (pwrite(fd, buf, BS, i * BS) != BS)
+				die("write");
+		}
+		if (fsync(fd))
+			die("flush");
+		for (long i = 0; i < 8; i++)
+			if (fork() == 0)
+				for (long n = i;; n += 8) {
+					fill(n + 1, 32 * BS);
+					if (pwrite(fd, buf, 32 * BS, 64 * MIB + n % 1024 * 32 * BS) != 32 * BS)
+						die("write");
+				}
+		sleep(2);
+		reboot(RB_AUTOBOOT);
+	}
+	for (long i = 0; i < 64; i++)
+		bad += pread(fd, buf, BS, i * BS) != BS || buf[0] != (unsigned long)i + 1;
+	for (long i = 0; i < 128; i++) {
+		if (pread(fd, buf, MIB, (64 + i) * MIB) != MIB)
+			die("read");
+		for (long k = 0; k < MIB / 8; k++)
+			if (buf[k] != buf[k / (BS / 8) * (BS / 8)]) {
+				bad++;
+				break;
+			}
+	}
+	printf("ubdsync: again: %ld bad\n", bad);
+}
+
 static void mix(void)
 {
 	volatile long *at = mmap(NULL, BS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -150,6 +245,20 @@ int main(void)
 				die("write");
 		printf("ubdsync: hold: flush: %s\n", fsync(fd) ? strerror(errno) : "ok");
 		printf("ubdsync: hold: flush again: %s\n", fsync(fd) ? strerror(errno) : "ok");
+	} else if (!strcmp(part, "flood")) {
+		flood();
+	} else if (!strcmp(part, "again")) {
+		again();
+	} else if (!strcmp(part, "two")) {
+		two();
+	} else if (!strcmp(part, "order")) {
+		for (long i = 0; i < 200; i++)
+			if (pwrite(fd, buf, BS, i * BS) != BS || fsync(fd))
+				die("write");
+	} else if (!strcmp(part, "lost")) {
+		for (long i = 0; i < 16; i++)
+			if (pwrite(fd, buf, BS, i * BS) != BS)
+				printf("ubdsync: lost: write %ld: %s\n", i + 1, strerror(errno));
 	} else if (!strcmp(part, "kill")) {
 		for (unsigned long n = 1;; n++) {
 			fill(n, BS);
