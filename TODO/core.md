@@ -13189,7 +13189,7 @@ Captures in the guest and at passt show the same segments: the driver loses none
    which sorts after the file of Ubuntu.
    `fq` holds 100 packets of one flow by default. `[FairQueueing]` of systemd-networkd sets 10000
    for `eth0`, and 20000 for all flows, so that one flow does not fill the queue.
-2. passt: three repeated ACKs for each gap, remembered by the whole number. Alone, as `0012`, it did not
+2. passt: three repeated ACKs for each gap, remembered by the whole number. Alone, it did not
    end the hangs, and it was never released.
 
 For the programs of the machine itself the hangs are gone with step 1: 0 of 32 with passt `0011` and
@@ -13201,7 +13201,7 @@ a new hash (`net.core.txrehash`), and then new packets overtake old ones in the 
 threw away all that came after such a gap. When the late block came, the gap was closed, and nothing
 told the guest to send the rest again.
 
-3. passt patch `0015`: keep what comes after a gap. It takes the place of `0012`.
+3. passt patch `0015`: keep what comes after a gap. It has these ACKs too.
 
 Hangs with 8 connections in each round, `uml-inproc` with 3 CPUs, stops of 5 and 13 s, the flood from the
 guest and from the container:
@@ -13211,7 +13211,7 @@ guest and from the container:
 | a container | `0011`, `0013`, `fq` | 56 of 72 |
 | a container | the same, `net.core.txrehash=0` in it | 19 of 32 |
 | a container | the same, `pfifo` | 6 of 8 |
-| a container | with `0012` | 23 of 32 |
+| a container | with step 2 alone | 23 of 32 |
 | a container | with `0015`, `fq` | 0 of 64 |
 | a container | with `0015`, `fq_codel` | 3 of 64 |
 | the machine | `0011`, `0013`, `fq` | 0 of 32 |
@@ -13249,7 +13249,7 @@ the disk is, and green after a cold boot with the new file. Not run: an image th
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -13265,7 +13265,10 @@ as long as the other side answers the probes.
 
 ## Approach
 
-Set `retries` back when an ACK with a window of 0 answers a probe, and keep the time between probes.
+passt patch `0012`: an ACK with a window of 0 takes one try back at the end of the count, and the time
+between two probes stays at 64 s. With a guest in Python the connection was open after 600 s, and was
+reset after 246 s without the patch. Open: `check.py` has no case, because it needs more than four
+minutes, and the official build with this patch has not run.
 
 ## Prove
 
