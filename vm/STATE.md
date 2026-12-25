@@ -36,7 +36,7 @@ vm-state restore STATE disk                    # sets the size too: no resize2fs
 ```
 
 * A save while the machine runs needs a kernel with `ubd.dirty=`:
-  `uml-inproc-linux` of `vm-20261218-b15ffec` and later. `uml-smp` and `uml`
+  `uml-inproc-linux` of `vm-20261218-b15ffec` and later. `uml-smp`
   have it from Linux 7.4 on, and `check.sh` passes with both (#65). They have
   it in no release yet.
 * `init` takes a name for the image: the release tag. A restore needs the

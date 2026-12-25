@@ -22,9 +22,10 @@ make untrusted workloads safe to mix. Do not use a shared `uml-smp` or
 `uml-smp-bbr3` guest for separate tenants. A more restrictive stub filter
 does not change this rule.
 
-For untrusted code, use the one-CPU `uml` target in ptrace mode inside an
-outer sandbox, or use a VM. Check the kernel mode line at boot. A target
-name alone does not prove which runtime mode started.
+For untrusted code, use ptrace mode (`uml-smp` with `seccomp=never`, one CPU)
+inside an outer sandbox, or use a VM. `seccomp=never` ends the kernel when another
+word asks for seccomp mode. Check the kernel log at boot: `UML untrusted code: yes,
+inside an outer sandbox`. A target name alone does not prove which mode started.
 
 `uml-inproc` has one trust domain for each guest. Guest programs and the
 guest kernel are in one process, and `seccomp=on` has no effect there.

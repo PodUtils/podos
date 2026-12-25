@@ -28,9 +28,17 @@ Changes since `podos-20261225-013ed82`.
 
 | Before | Now |
 | --- | --- |
+| the kernel `uml-linux`, and `uml-artifact.json`, `uml-config`, `uml-bench.txt`, `uml-BUILDINFO.txt`, `uml-modules.builtin*` | gone. Take `uml-smp-*` and give `seccomp=never`: ptrace mode, one CPU, for untrusted code. System calls cost a quarter less there |
+| `seccomp=off` for untrusted code | `seccomp=never`. It ends the kernel when another word asks for seccomp mode; of the other words the last one wins |
+| `modes[].cmdline` of `uml-ptrace` in a manifest: `seccomp=off` | `seccomp=never`. The kernel of an older release does not know this word |
+| `agent-box-amd64-erofs-uml.txt` and the tuples with `kernel: uml` in `set-amd64-artifact.json` | gone. The rung `uml` stays; its kernel is `uml-smp` |
+| ptrace mode of `uml-smp` on a host that refuses `close_range()` or one more seccomp filter | exit code 14, as `uml` had. `uml-inproc` needs neither |
 
 ### New
 
+* **`uml-smp` is the kernel for both modes** (T-160): `seccomp=on` for trusted images, with up
+  to 8 CPUs, and `seccomp=never` for untrusted ones. The kernel log has a second line, `UML
+  untrusted code: yes, inside an outer sandbox` or `no, ...`; the line of the mode is the same.
 * The network of a guest connects again by itself when the program at the other end of its
   socket (passt) ends and starts again: about a second after it is back (T-233). TCP
   connections through it are lost. The first start of the interface still needs a peer.

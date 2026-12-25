@@ -10005,7 +10005,7 @@ the mode `pvm-guest`, and its `SHA256SUMS` holds.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10033,8 +10033,34 @@ filter in its stub, and the stub keeps the memory file open. The boot check of
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml all   # record.txt has "boot uml-seccomp 1", or the kernel ends with one line
+kernels/linux/build.sh uml-smp all   # the whole boot check in both modes, ptrace mode first
 ```
+
+## Done
+
+2026-12-26, step 1. `uml-smp` has both modes, and the target `uml` is gone.
+
+* `linux-7.4/0160` to `0163`: in ptrace mode the stub keeps no memory FD and has a filter, the
+  guest reads the host clock, and `seccomp=never` refuses each other mode.
+  `0131` tests a filter and `close_range()` for ptrace mode too.
+* The series was slower than `uml` at first: 2 to 9 % for a system call. `0171` (`current`
+  with no call), `0172` (no lock when nothing is to be synced), `0173` (no filling after a
+  flush) and `0174` (the FP registers stay in the stub) turned that round.
+* Instructions of the host with all its processes, `uml` to `uml-smp` in ptrace mode (QEMU
+  `-icount`): a system call 37,500 to 28,100, `fork()` and wait 1.88 to 1.80 million, fork and
+  exec 3.23 to 3.14 million, with `vfork()` 1.51 to 1.47 million.
+* Wall clock on a quiet host (Xeon 8573C, one CPU, 10 boots each in turns, the 10th
+  percentile of short batches) against the released `uml`: system calls 12 to 21 % faster,
+  a pipe between two programs 19 %, the first write to memory 67 %, `mprotect()` 5 to 9 %.
+  `fork()`, fork and exec, and `vfork()` and exec: 0.5 to 2.1 % slower, inside the spread of
+  the boots. Page faults on single pages with huge pages off: 4 % slower. The guest reads the
+  clock in 26 ns, as with `uml`.
+* `0174` can leave old numbers in the registers of a program when a place is forgotten. The
+  check `fpregs` fails without each of the four resets, and when the code of the stub uses an
+  FP register.
+
+T-201, step 1: a kernel for both modes cannot take the mode from its name. With no word it
+starts in ptrace mode, the safe one.
 
 # T-161: uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end
 
@@ -11597,8 +11623,8 @@ Measured on 2026-12-24 with `uml` and `uml-smp` of run 51596361011 and with
 
 ## Approach
 
-1. The mode comes from the target: `uml-smp` starts as with `seccomp=on`, and
-   `uml` refuses the word (with T-160).
+1. Answered by T-160: one kernel has both modes, and with no word it starts in ptrace
+   mode, the safe one.
 2. `CONFIG_BOOT_CONFIG`, `CONFIG_BOOT_CONFIG_FORCE` and `CONFIG_BOOT_CONFIG_EMBED`
    with one file for each target: `kernel.page_reporting.page_reporting_order = 4`
    and the four words of T-146. Read in the source, not
@@ -11612,7 +11638,6 @@ Measured on 2026-12-24 with `uml` and `uml-smp` of run 51596361011 and with
 ## Prove
 
 ```sh
-uml-smp-linux ncpus=2 ubd0=disk rw ...   # it boots in seccomp mode
 # in the guest: cat /sys/module/page_reporting/parameters/page_reporting_order   # 4
 ```
 

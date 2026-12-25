@@ -1,6 +1,6 @@
 # The hosts of a UML kernel
 
-`uml`, `uml-smp` and `uml-inproc` are programs of a host, and most hosts refuse
+`uml-smp` and `uml-inproc` are programs of a host, and most hosts refuse
 something. This page lists what they refuse, what a kernel does then, how it
 ends, and how a launcher asks before the start.
 
@@ -29,7 +29,8 @@ mode ptrace refused: ptrace
   least of `MemAvailable` and the room in the cgroup.
 * `need` lines: one test for each thing that a mode of UML needs.
 * `mode` lines: `inproc` is `uml-inproc`, `seccomp` is `uml-smp` with
-  `seccomp=on`, `ptrace` is `uml` (`uml-smp` answers for its own `seccomp=off`).
+  `seccomp=on`, `ptrace` is `uml-smp` with
+  `seccomp=never`.
   Each kernel tests all three, so one program is enough to choose.
 * The exit code is 0 when this kernel runs in one of its modes, else 14 or 15.
 
@@ -44,7 +45,7 @@ Each test runs in a child, so a seccomp profile that ends a program for a call g
 
 ## The end of a kernel
 
-One list for `uml`, `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
+One list for `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
 `linux-7.4/0130`):
 
 | Exit code | What | What a launcher does |
@@ -55,7 +56,7 @@ One list for `uml`, `uml-smp` and `uml-inproc` (`exit_codes.h`, patch
 | 11 | the guest panicked | start it again, later each time |
 | 12, 13 | `uml-inproc`: a host process was lost; a guest CPU stood still | keep the `um:` lines, start it again |
 | 14 | the host refuses what this mode needs | take another mode or kernel, or change the host. A second try ends the same way |
-| 15 | the host has too little: processes (`uml` needs 3, `uml-smp` 4, `uml-inproc` 8 to boot), or room for the memory file. `uml-inproc` also later: its CPUs stood still because the host refused a process or a thread | raise the limit, give less with `mem=`, or wait |
+| 15 | the host has too little: processes (`uml-smp` needs 4, and 3 in ptrace mode, `uml-inproc` 8 to boot), or room for the memory file. `uml-inproc` also later: its CPUs stood still because the host refused a process or a thread | raise the limit, give less with `mem=`, or wait |
 | 134 | a panic, where the limit of core files is not 0: there is a core as large as `mem=`. Not as the first process of a container: there it is 11 | as 11. Use `ulimit -c 0` |
 | other, such as 137 | a signal of the host ended the kernel (often its OOM killer) | start it again, later each time |
 
@@ -88,7 +89,7 @@ um: host: NEED: what is refused; what to do
 | Containers of coding agents | about 32,000 processes that nothing shows, a first process that collects no orphans, a TLS proxy, `cpu.max` below the CPUs that `nproc` shows | measured on such a host, 2026-12-24 |
 | A CPU quota (`docker --cpus`, `limits.cpu`) | `nproc` shows all CPUs of the machine; `cpu.max` stops the process for the rest of each period | `cgroup-v2.rst` of Linux |
 | A limit of processes (`docker --pids-limit`, `TasksMax=`, `ulimit -u`) | `clone()`: EAGAIN | `cgroup-v2.rst`, `setrlimit(2)` |
-| Yama, `kernel.yama.ptrace_scope` | 1: a parent can trace its child, which is all that `uml` needs. 2: only with `CAP_SYS_PTRACE`. 3: nobody | `Yama.rst` of Linux, `yama_ptrace_traceme()` |
+| Yama, `kernel.yama.ptrace_scope` | 1: a parent can trace its child, which is all that ptrace mode needs. 2: only with `CAP_SYS_PTRACE`. 3: nobody | `Yama.rst` of Linux, `yama_ptrace_traceme()` |
 | systemd `MemoryDenyWriteExecute=`, SELinux without `execmem` | no memory that is writable and executable | `PR_SET_MDWE` in `prctl(2)` |
 | WSL2 | nothing of this list: seccomp, memfd, Yama, tmpfs and the CPU bandwidth controller are in its kernel. Not booted | `config-wsl` of `microsoft/WSL2-Linux-Kernel` (6.18) |
 | gVisor | `linux/boot/gvisor.sh` | |
