@@ -249,6 +249,6 @@ There is no `XL`: split larger work into two entries.
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
-| [T-280](core.md) | P2 | S | M3 | task | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
+| [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
 | [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |

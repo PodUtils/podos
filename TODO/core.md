@@ -13227,7 +13227,7 @@ dropped with the patch, 1.94 s and 1536 dropped without it.
 # T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
 
 **Source:** The review of the whole module for T-116, 2026-12-25
-**Category:** task
+**Category:** measurement
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
