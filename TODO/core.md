@@ -12578,5 +12578,6 @@ kernels/linux/build.sh uml-smp boot      # vecnet (vecpeer.c)
 first part alone, "stay in flight after a flood" is red on `uml-smp` with 2 and 4 CPUs. With
 `0128` both cases are green on the three targets. 54 boots of `uml-smp` and `uml-inproc` had no
 panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through passt, and stops
-of 1, 10 and 70 s; after UDP nothing stayed in flight. TCP connections can need more than 12 s
-to go on after a stop of 10 s or more, with and without the patch.
+of 1, 10 and 70 s; after UDP nothing stayed in flight. After a stop of 70 s some TCP connections
+still wait 80 s later, with and without the patch: the guest doubles the time between its tries,
+up to 104 s (`tcpi_backoff` 9). After 30 s they go on.

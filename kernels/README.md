@@ -813,8 +813,8 @@ Each UML target carries `0127` (T-233): the program at the other end of a `bess`
 socket can end and start again under a running guest, for example for an update of
 passt. Meanwhile the interface has no carrier, and packets are dropped. The driver
 tries to connect one time in a second. The kernel log says `the peer has gone` and `the
-peer is back after N s`. TCP connections through passt end, because passt kept their
-state; new ones work. Two limits stay: `ip link set eth0 up` fails when no peer listens,
+peer is back after N s`. passt has the state of the TCP connections in its memory: open
+them again after its restart. Two limits stay: `ip link set eth0 up` fails when no peer listens,
 and the peer must be there at the start of the guest. Before `0127` the log said
 `sendmmsg err=-32`, and only a down and up of the interface gave the network back.
 
