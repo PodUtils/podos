@@ -4,6 +4,7 @@
 //
 //   mode=burst   1 MiB of numbered lines to the console, while the host holds
 //                its file for the first seconds
+//   mode=panic   numbered lines to the kernel log, and then init ends
 //   mode=files   on hostfs: a truncate beside a write-back; then writes of all
 //                sizes, stores to mapped pages and truncates in turns, against a
 //                copy in memory
@@ -256,6 +257,12 @@ int main(void)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (!mode)
 		mode = "";
+	if (!strcmp(mode, "panic")) {
+		fd = open("/dev/kmsg", O_WRONLY);
+		for (int i = 0; i < 300; i++)
+			dprintf(fd, "<1>K%05d %060d", i, 0);
+		_exit(3);
+	}
 	if (!strcmp(mode, "burst")) {
 		bad = burst();
 	} else if (mount("none", "/h", "hostfs", 0, "")) {

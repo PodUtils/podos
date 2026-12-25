@@ -25,7 +25,7 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
   again after one tick. printk cannot wait. What has no room is dropped, and what the
   host refuses (ENOSPC) is lost too: a line in the output says how many bytes.
 - Before UML ends, the buffer is written out: 5 s at a power-off, 2 s in a
-  panic. After that each write is direct.
+  panic, before os_dump_core() ends the threads. After that each write is direct.
 - Where nothing may sleep (early boot, a panic), the call is made directly.
 
 Still made by the guest CPU: open, close, read, stat, readdir and the changes of names
@@ -38,13 +38,14 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/drivers/line.h      |   1 +
  arch/um/include/shared/os.h |  22 +++
  arch/um/kernel/Makefile     |   2 +
- arch/um/kernel/hostjob.c    | 107 +++++++++++++++
+ arch/um/kernel/hostjob.c    |  96 +++++++++++++
+ arch/um/kernel/um_arch.c    |   1 +
  arch/um/os-Linux/Makefile   |   3 +
  arch/um/os-Linux/file.c     |   1 +
  arch/um/os-Linux/hostjob.c  | 325 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
  fs/hostfs/hostfs_kern.c     | 111 ++++++++++++---
- 11 files changed, 598 insertions(+), 22 deletions(-)
+ 12 files changed, 588 insertions(+), 22 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -224,17 +225,16 @@ index 4c2f5e65135262774e789440f14f884b19a6e18b..8af16b94e22262aee239191e313e7540
  targets := config.c config.tmp capflags.c
 diff --git a/arch/um/kernel/hostjob.c b/arch/um/kernel/hostjob.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..37ffeeff615e4c28f3a6170bace78a00016cd00f
+index 0000000000000000000000000000000000000000..e342273dfc5e3c086dab510fdcd49c7378e6bd33
 --- /dev/null
 +++ b/arch/um/kernel/hostjob.c
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,96 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* A call of the host that can wait there runs on a host thread, and the task sleeps in the guest (os-Linux/hostjob.c) */
 +#include <linux/completion.h>
 +#include <linux/export.h>
 +#include <linux/init.h>
 +#include <linux/interrupt.h>
-+#include <linux/panic_notifier.h>
 +#include <linux/sched.h>
 +#include <irq_kern.h>
 +#include <irq_user.h>
@@ -301,15 +301,6 @@ index 0000000000000000000000000000000000000000..37ffeeff615e4c28f3a6170bace78a00
 +	os_out_flush(ms);
 +}
 +
-+static int host_panic(struct notifier_block *nb, unsigned long a, void *b)
-+{
-+	um_host_stop(2000);
-+	return NOTIFY_DONE;
-+}
-+
-+/* before the one that ends the guest (INT_MIN), and after those that print */
-+static struct notifier_block host_panic_nb = { .notifier_call = host_panic, .priority = INT_MIN + 1 };
-+
 +static void host_jobs_exit(void)
 +{
 +	um_host_stop(5000);
@@ -320,7 +311,6 @@ index 0000000000000000000000000000000000000000..37ffeeff615e4c28f3a6170bace78a00
 +{
 +	int fds[2], err;
 +
-+	atomic_notifier_chain_register(&panic_notifier_list, &host_panic_nb);
 +	if (os_out_start())
 +		pr_warn("um: no host thread for the console: a CPU that writes to a file waits for the disk of the host\n");
 +	err = os_pipe(fds, 1, 1);
@@ -335,6 +325,18 @@ index 0000000000000000000000000000000000000000..37ffeeff615e4c28f3a6170bace78a00
 +	return 0;
 +}
 +subsys_initcall(host_jobs_init);
+diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
+index 74f02b07ed23993dd21e0ec20b995b0f3f422348..7106195af37ea6d396864a12e1d2cbd572e82619 100644
+--- a/arch/um/kernel/um_arch.c
++++ b/arch/um/kernel/um_arch.c
+@@ -330,6 +330,7 @@ static int panic_exit(struct notifier_block *self, unsigned long unused1,
+ 	kmsg_dump(KMSG_DUMP_PANIC);
+ 	bust_spinlocks(1);
+ 	bust_spinlocks(0);
++	um_host_stop(2000);	/* the lines of the panic: os_dump_core() ends the thread that writes them */
+ 	uml_exitcode = 1;
+ 	os_dump_core();
+ 
 diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
 index f8d672d570d9b69ea7ba124b4bf4030d3c97de51..c3d96e9b0140c8f6e744646c8e3093bf9c64e63a 100644
 --- a/arch/um/os-Linux/Makefile
