@@ -21,7 +21,7 @@ the test on `pvm-host` with `0001` to `0043`.
 
 | Item | Patch | Test | Red |
 | --- | --- | --- | --- |
-| PVCS lifetime while the memory of the VMM goes away | `0045` | `stress reap` | `WARNING` in `gfn_to_pfn_cache_invalidate_start()`: the page goes while the vCPU is in the guest |
+| PVCS lifetime while the memory of the VMM goes away | `0045` | `stress reap` | `WARNING` in `gfn_to_pfn_cache_invalidate_start()`: the page goes while the vCPU is in the guest. Not in each run (below) |
 | PVCS lifetime while a memory slot changes | none: `0011` and `0024` hold | `stress slots` | no fault of the page; a `WARNING`, closed by `0052` |
 | Paging mode and CR3 in `handle_hc_load_pagetables()` | `0046` | `abi pgtbl` | CR4.LA57 changed with a refused PGD; a table of 5 levels loaded as one of 4 |
 | `SYSRET` and the selectors of the frame | `0047` | `abi sysret` | CS `0x23` ran as `0x33` |
@@ -94,6 +94,51 @@ The nested check hung on Intel Xeon Platinum 8370C and Xeon 6973P-C. The cause i
 the guest and not the CPU: with 5-level paging it moved to a wrong address
 (`0037`), and `0025` repairs the host side. Each host with `la57` had it, and TCG
 shows it with `PVM_LEVELS=5`.
+
+## What is tested, and what is not
+
+"Before" is `pvm-host` with `0001` to `0043` (run 51726044900), "after" has `0044` to
+`0053` (run 51818199202). Each result is with KVM below the host, on 2026-12-25 (run
+51822116236, 8 runners, before and after on the same machine).
+
+| CPU | Runs | Page table levels | Before | After |
+| --- | --- | --- | --- | --- |
+| AMD EPYC 7763 | 2 (one with "after" only) | 4 | `abi` and `stress` fail | all pass |
+| AMD EPYC 9V74 | 1 | 4 | `abi` and `stress` fail | all pass |
+| AMD EPYC 9V45 | 3 | 4 | `abi` and `stress` fail | all pass |
+| Intel Xeon 6975P-C | 2 | 4 | `abi` and `stress` fail | all pass |
+| Intel Xeon Platinum 8573C | 1 | 4 and 5, and a guest of 4 on a host of 5 | `abi` and `stress` fail (4 levels) | all pass |
+| TCG (`-cpu max`) | 1 | 5 | `abi` fails | `boot`, `idle` and `abi` pass |
+
+"All" is each test of `pvm-nested.sh`, and each run also has the CPU model Skylake-Server
+on the same machine. In `abi`, each run before the patches fails `star`, `pgtbl`, `sysret`,
+`rerun`, `staleirq` and `realirq`. `cpuidfault` fails on the AMD CPUs with
+`setcpuid=cpuid_fault` only. `stress reap` needs an exact moment: before the patch it failed on
+2 of the 8 runners (EPYC 7763 and 9V74) and under TCG, and passed on the 6 others.
+
+Not tested:
+
+* **Any host with no hypervisor below it.** All runs are nested or under TCG.
+* **An AMD CPU with `INVLPGB` (Zen 3 and later) on bare metal.** `0044` is for this CPU
+  and is only read. KVM does not show `INVLPGB` to a guest.
+* **Intel Xeon Platinum 8370C with the repairs.** It hung before `0037`.
+* A CPU with Meltdown itself: the tests use a CPU model on a CPU that does not have it.
+* A CPU that shows IBT to the host, for `0050`.
+* An attack that uses speculation, on any CPU.
+* More than 2 CPUs in a guest, a run of hours, and Firecracker or Cloud Hypervisor.
+
+### What the module refuses
+
+`kvm_pvm` does not load, and says why in one line of the kernel log, when:
+
+* the host uses KPTI (`pti=off` turns it off);
+* the CPU has Meltdown, and `allow_meltdown=1` is not given;
+* the host uses FRED (`fred=off` turns it off);
+* the CPU has no `fsgsbase`, `rdtscp` or `cx16`;
+* `cpuid_intercept=1` is given on a CPU that is not from Intel or has no CPUID faulting.
+
+**`allow_meltdown=1` means: each program in each guest can read all memory of this
+host, with the passwords and keys of everybody on it.**
 
 ## The port to Linux 7.4
 
