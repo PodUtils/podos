@@ -26,9 +26,10 @@ socket refuses stays there too, until EPOLLOUT.
 
 Limits. The window is the room in the send buffer, counted from the last ACK: the
 data in a slot is a part of what was offered, and there is room for it when the
-gap closes. The 17th connection with a gap, more than 32 separate ranges, and data
-more than 4 MiB after the gap are thrown away as before, and the guest sends them
-again. So a guest can make passt take 64 MiB more at most. The memory is not used
+gap closes. The data of a 17th connection with a gap, more than 32 separate
+ranges, and data more than 4 MiB after the gap are thrown away as before, and the
+guest sends them again. But a slot that got nothing for more than a second goes to
+the new connection: else 16 that stand still would block all others. So a guest can make passt take 64 MiB more at most. The memory is not used
 before the first gap, and goes back when the gap closes, at a reset, at the close,
 and when a client connects; up to 256 KiB for each slot stay.
 
@@ -42,12 +43,12 @@ after a look at the socket has found it full. Without it an upload to a server a
 ---
  Makefile       |   4 +-
  tap.c          |   3 +
- tcp.c          | 198 +++++++++++++++++++++++++++++++++++++------------
+ tcp.c          | 199 +++++++++++++++++++++++++++++++++++-----------
  tcp_conn.h     |  12 ++-
  tcp_internal.h |   1 +
- tcp_ooo.c      | 229 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- tcp_ooo.h      |  15 ++++
- 7 files changed, 411 insertions(+), 51 deletions(-)
+ tcp_ooo.c      | 244 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tcp_ooo.h      |  17 ++++
+ 7 files changed, 429 insertions(+), 51 deletions(-)
 
 diff --git a/Makefile b/Makefile
 --- a/Makefile
@@ -227,7 +228,7 @@ diff --git a/tcp.c b/tcp.c
  	conn->seq_ack_to_tap = conn->seq_from_tap;
  
  	hash = flow_hash_insert(c, TAP_SIDX(conn));
-@@ -2045,6 +2081,37 @@ static void tcp_ack_poll_restart(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -2045,6 +2081,38 @@ static void tcp_ack_poll_restart(const struct ctx *c, struct tcp_tap_conn *conn,
  		tcp_timer_ctl(c, conn, now);
  }
  
@@ -236,9 +237,10 @@ diff --git a/tcp.c b/tcp.c
 + * @conn:	Connection pointer
 + * @p:		Pool of TCP packets, with TCP headers
 + * @idx:	Index of first data packet in pool
++ * @now:	Current timestamp
 + */
 +static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
-+			      int idx)
++			      int idx, const struct timespec *now)
 +{
 +	int i;
 +
@@ -258,14 +260,14 @@ diff --git a/tcp.c b/tcp.c
 +			continue;
 +
 +		iov_drop_header(&data, th->doff * 4UL);
-+		tcp_ooo_add(conn, ntohl(th->seq), &data, len);
++		tcp_ooo_add(conn, ntohl(th->seq), &data, len, now);
 +	}
 +}
 +
  /**
   * tcp_data_from_tap() - tap/guest data for established connection
   * @c:		Execution context
-@@ -2061,7 +2128,8 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -2061,7 +2129,8 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
  			     const struct pool *p, int idx,
  			     const struct timespec *now)
  {
@@ -275,7 +277,7 @@ diff --git a/tcp.c b/tcp.c
  	bool again = false;
  	uint16_t max_ack_seq_wnd = conn->wnd_from_tap;
  	uint32_t max_ack_seq = conn->seq_ack_from_tap;
-@@ -2156,8 +2224,13 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -2156,8 +2225,13 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
  			}
  		}
  
@@ -290,7 +292,7 @@ diff --git a/tcp.c b/tcp.c
  
  		if (!len)
  			continue;
-@@ -2248,48 +2321,57 @@ eintr:
+@@ -2248,48 +2322,57 @@ eintr:
  		if (errno == EINTR)
  			goto eintr;
  
@@ -346,7 +348,7 @@ diff --git a/tcp.c b/tcp.c
 -			conn->seq_dup_ack_approx = conn->seq_from_tap & 0xff;
 -			if (tcp_send_flag(c, conn, ACK | DUP_ACK, now))
 +	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap)) {
-+		tcp_keep_from_tap(conn, p, idx);
++		tcp_keep_from_tap(conn, p, idx, now);
 +
 +		if (!(conn->flags & SOCK_FULL)) {
 +			int ret = tcp_ooo_send(conn);
@@ -378,7 +380,7 @@ diff --git a/tcp.c b/tcp.c
  	}
  
  	if (ack && conn->events & TAP_FIN_SENT &&
-@@ -2304,8 +2386,13 @@ out:
+@@ -2304,8 +2387,13 @@ out:
  		/* The guest sends old data again when our ACK got lost. We have
  		 * recorded that ACK as sent, so nothing is due: without a new
  		 * one the guest repeats this segment, and nothing after it.
@@ -393,7 +395,7 @@ diff --git a/tcp.c b/tcp.c
  			return -1;
  	}
  
-@@ -2338,6 +2425,8 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
+@@ -2338,6 +2426,8 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
  
  	conn->seq_init_from_tap = ntohl(th->seq) + 1;
  	conn->seq_from_tap = conn->seq_init_from_tap;
@@ -402,7 +404,7 @@ diff --git a/tcp.c b/tcp.c
  	conn->seq_ack_to_tap = conn->seq_from_tap;
  
  	conn_event(c, conn, ESTABLISHED, now);
-@@ -2965,9 +3054,26 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
+@@ -2965,9 +3055,26 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
  			tcp_data_from_sock(c, conn, now);
  
  		if (events & EPOLLOUT) {
@@ -432,7 +434,7 @@ diff --git a/tcp.c b/tcp.c
  				tcp_rst(c, conn, now);
  				return;
  			}
-@@ -3743,7 +3849,6 @@ int tcp_flow_migrate_source(int fd, struct tcp_tap_conn *conn)
+@@ -3743,7 +3850,6 @@ int tcp_flow_migrate_source(int fd, struct tcp_tap_conn *conn)
  		.sndbuf			= htonl(conn->sndbuf),
  
  		.flags			= conn->flags,
@@ -440,7 +442,7 @@ diff --git a/tcp.c b/tcp.c
  
  		.wnd_from_tap		= htons(conn->wnd_from_tap),
  		.wnd_to_tap		= htons(conn->wnd_to_tap),
-@@ -4017,7 +4122,6 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+@@ -4017,7 +4123,6 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
  	conn->sndbuf			= htonl(t.sndbuf);
  
  	conn->flags			= t.flags;
@@ -448,7 +450,7 @@ diff --git a/tcp.c b/tcp.c
  
  	MSS_SET(conn,			  ntohl(t.tap_mss));
  
-@@ -4027,6 +4131,8 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+@@ -4027,6 +4132,8 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
  	conn->seq_to_tap		= ntohl(t.seq_to_tap);
  	conn->seq_ack_from_tap		= ntohl(t.seq_ack_from_tap);
  	conn->seq_from_tap		= ntohl(t.seq_from_tap);
@@ -528,7 +530,7 @@ diff --git a/tcp_ooo.c b/tcp_ooo.c
 new file mode 100644
 --- /dev/null
 +++ b/tcp_ooo.c
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,244 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +/* PASST - Plug A Simple Socket Transport
@@ -550,6 +552,7 @@ new file mode 100644
 +#include <errno.h>
 +#include <stdbool.h>
 +#include <stdint.h>
++#include <time.h>
 +#include <sys/mman.h>
 +#include <sys/socket.h>
 +
@@ -573,12 +576,14 @@ new file mode 100644
 +/**
 + * struct tcp_ooo - Data of one connection after conn->seq_from_tap
 + * @conn:	Connection that has this slot, or NULL
++ * @since:	Time of the last write, seconds
 + * @n:		Number of ranges
 + * @touched:	Bytes written since we gave the memory back
 + * @r:		Ranges of sequence numbers, in order, with gaps between them
 + */
 +static struct tcp_ooo {
 +	struct tcp_tap_conn *conn;
++	time_t since;
 +	unsigned n;
 +	uint32_t touched;
 +	struct {
@@ -634,11 +639,15 @@ new file mode 100644
 + * @seq:	Sequence number of the first byte
 + * @data:	Data, without headers
 + * @len:	Length of data
++ * @now:	Current timestamp
 + *
-+ * What doesn't fit is not kept: the guest sends it again.
++ * What doesn't fit is not kept: the guest sends it again. The same if all slots
++ * are in use. But one that got nothing for more than a second belongs to a
++ * connection that stands still: take it.
 + */
 +void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
-+		 const struct iov_tail *data, size_t len)
++		 const struct iov_tail *data, size_t len,
++		 const struct timespec *now)
 +{
 +	uint32_t skip = 0, room, to, off, first;
 +	unsigned a, b, i;
@@ -660,15 +669,23 @@ new file mode 100644
 +	to = seq + len;
 +
 +	if (!conn->ooo) {
++		unsigned old = 0;
++
 +		for (i = 0; i < TCP_OOO_SLOTS && tcp_ooo[i].conn; i++)
-+			;
-+		if (i == TCP_OOO_SLOTS)
-+			return;
++			if (tcp_ooo[i].since < tcp_ooo[old].since)
++				old = i;
++		if (i == TCP_OOO_SLOTS) {
++			if (now->tv_sec - tcp_ooo[old].since < 2)
++				return;
++			i = old;
++			tcp_ooo_drop(tcp_ooo[i].conn);
++		}
 +		tcp_ooo[i].conn = conn;
 +		conn->ooo = i + 1;
 +	}
 +	o = &tcp_ooo[conn->ooo - 1];
 +	buf = tcp_ooo_buf[conn->ooo - 1];
++	o->since = now->tv_sec;
 +
 +	/* Ranges from a to b, without b, touch the new one: it replaces them */
 +	for (a = 0; a < o->n && SEQ_LT(o->r[a].to, seq); a++)
@@ -762,7 +779,7 @@ diff --git a/tcp_ooo.h b/tcp_ooo.h
 new file mode 100644
 --- /dev/null
 +++ b/tcp_ooo.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,17 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#ifndef TCP_OOO_H
@@ -770,11 +787,13 @@ new file mode 100644
 +
 +struct tcp_tap_conn;
 +struct iov_tail;
++struct timespec;
 +
 +void tcp_ooo_drop(struct tcp_tap_conn *conn);
 +void tcp_ooo_drop_all(void);
 +void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
-+		 const struct iov_tail *data, size_t len);
++		 const struct iov_tail *data, size_t len,
++		 const struct timespec *now);
 +int tcp_ooo_send(struct tcp_tap_conn *conn);
 +
 +#endif /* TCP_OOO_H */
