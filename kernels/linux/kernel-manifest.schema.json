@@ -97,8 +97,8 @@
      "enum": ["process", "process-cpu", null]
     },
     "memory_file": {
-     "description": "UML: tmpfs: the guest memory needs a tmpfs with room for mem=, else it goes to a disk. memfd: without such a tmpfs it goes to a memfd. null: not a UML mode.",
-     "enum": ["tmpfs", "memfd", null]
+     "description": "UML: memfd: the guest memory goes to a tmpfs with room for mem=, and without one to a memfd. null: not a UML mode.",
+     "enum": ["memfd", null]
     },
     "virtio": {
      "description": "A VM guest: the virtio transports that are built in.",

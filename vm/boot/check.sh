@@ -196,7 +196,7 @@ g '[ "$(grep -c "^URIs: http://mirror.invalid/ubuntu\$" /etc/apt/sources.list.d/
 pass "the proxy and the mirror of the seed: logins, Docker, apt"
 g 'hostname vm-owner && echo vm-owner >/etc/hostname; fallocate -l "$(df -B1 --output=avail / | tail -n 1)" /root/full; dd if=/dev/zero of=/root/rest bs=64k 2>/dev/null; sync
 	[ "$(df -k --output=avail / | tail -n 1)" -lt 100 ]' || die "the disk is not full"
-if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 0; fi
+if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 10; fi
 
 longer 1024
 rm "$w/seed/proxy"

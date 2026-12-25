@@ -237,7 +237,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..c918e3ae5ce856f133de56f81667c9d5fc21e3f7
 --- /dev/null
 +++ b/arch/um/include/asm/inproc.h
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,335 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * UML in the process of its guest (CONFIG_UML_INPROC).
@@ -502,8 +502,10 @@ index 0000000000000000000000000000000000000000..c918e3ae5ce856f133de56f81667c9d5
 +bool um_hp_hold(struct um_hproc *hp);
 +
 +/* The exit code of the first process, for who has started the guest: 0 it is off, 10 start it again (reboot_skas()), and: */
-+#define UM_EXIT_PANIC	11	/* the guest has panicked */
-+#define UM_EXIT_LOST	12	/* a host process of the guest was ended from outside in the middle of the guest's kernel */
++#include <exit_codes.h>
++#define UM_EXIT_PANIC	UML_EXIT_PANIC
++#define UM_EXIT_LOST	UML_EXIT_LOST
++#define UM_EXIT_REBOOT	UML_EXIT_REBOOT
 +int um_host_prealloc(int threads);
 +void um_host_refill(void);
 +int um_ended_pids(int *pids, int max, bool pool);
@@ -1682,7 +1684,6 @@ index ac8b8a1503c4fe1148ccb794f9a1f85e94e4e2e6..e294eddf3b7981e39ad718bb91380ae8
  		timer_clocksource.vdso_clock_mode = VDSO_CLOCKMODE_UMLHOST;
  		um_host_clock = 1;
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
-index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f56ae902be 100644
 --- a/arch/um/kernel/um_arch.c
 +++ b/arch/um/kernel/um_arch.c
 @@ -20,6 +20,7 @@
@@ -1705,7 +1706,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  
  #define DEFAULT_COMMAND_LINE_ROOT "root=98:0"
  #define DEFAULT_COMMAND_LINE_CONSOLE "console=tty0"
-@@ -73,8 +79,17 @@ EXPORT_SYMBOL(boot_cpu_data);
+@@ -73,8 +79,17 @@
  /* Changed in setup_arch, which is called in early boot */
  static char host_info[(__NEW_UTS_LEN + 1) * 5];
  
@@ -1723,7 +1724,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	int i = 0;
  
  #if IS_ENABLED(CONFIG_SMP)
-@@ -128,6 +143,12 @@ const struct seq_operations cpuinfo_op = {
+@@ -128,6 +143,12 @@
  
  /* Set in linux_main */
  unsigned long uml_physmem;
@@ -1736,7 +1737,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  EXPORT_SYMBOL(uml_physmem);
  
  unsigned long uml_reserved; /* Also modified in mem_init */
-@@ -236,6 +257,17 @@ static void __init uml_postsetup(void)
+@@ -236,6 +257,17 @@
  static int panic_exit(struct notifier_block *self, unsigned long unused1,
  		      void *unused2)
  {
@@ -1754,7 +1755,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	kmsg_dump(KMSG_DUMP_PANIC);
  	bust_spinlocks(1);
  	bust_spinlocks(0);
-@@ -257,7 +289,9 @@ void uml_finishsetup(void)
+@@ -257,7 +289,9 @@
  
  	uml_postsetup();
  
@@ -1764,9 +1765,9 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  }
  
  /* Set during early boot */
-@@ -393,6 +427,9 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -393,6 +427,9 @@
  	unsigned int i;
- 	int add;
+ 	int add, ncpus_given = 0;
  
 +#ifdef CONFIG_UML_INPROC
 +	um_early_init();
@@ -1774,7 +1775,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	for (i = 1; i < argc; i++) {
  		if ((i == 1) && (argv[i][0] == ' '))
  			continue;
-@@ -408,6 +445,11 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -409,6 +446,11 @@
  		add_arg(DEFAULT_COMMAND_LINE_CONSOLE);
  
  	host_task_size = os_top_address(get_top_address(envp), STUB_SIZE);
@@ -1786,7 +1787,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	/* reserve a few pages for the stubs */
  	stub_start = host_task_size - STUB_SIZE;
  	host_task_size = stub_start;
-@@ -428,7 +470,12 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -430,7 +472,12 @@
  
  	get_host_cpu_features(parse_host_cpu_flags, parse_cache_line);
  
@@ -1799,7 +1800,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  
  	/*
  	 * Increase physical memory size for exec-shield users
-@@ -450,13 +497,22 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -452,13 +499,22 @@
  	setup_machinename(init_utsname()->machine);
  
  	physmem_size = PAGE_ALIGN(physmem_size);
@@ -1822,7 +1823,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	high_physmem = uml_physmem + physmem_size;
  
  	start_vm = VMALLOC_START;
-@@ -467,6 +523,10 @@ void __init linux_main(int argc, char **argv, char **envp)
+@@ -469,6 +525,10 @@
  	avail = stack - start_vm;
  	if (physmem_size > avail)
  		virtmem_size = avail;
@@ -1833,7 +1834,7 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	end_vm = start_vm + virtmem_size;
  
  	if (virtmem_size < physmem_size)
-@@ -490,7 +550,11 @@ void __init setup_arch(char **cmdline_p)
+@@ -492,7 +552,11 @@
  	u8 rng_seed[32];
  
  	stack_protections((unsigned long) init_task.stack);
@@ -1846,13 +1847,12 @@ index 7ff888a5d4677a8dde6a4f04706b0515e8e7d44b..819018e1482d8f3b500d5cbdd1cf22f5
  	read_initrd();
  
 diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
-index f8d672d570d9b69ea7ba124b4bf4030d3c97de51..c43ceabf7942f5bc0b75f63476f4e96e41fbfd74 100644
 --- a/arch/um/os-Linux/Makefile
 +++ b/arch/um/os-Linux/Makefile
 @@ -7,14 +7,19 @@
  KCOV_INSTRUMENT                := n
  
- obj-y = elf_aux.o execvp.o file.o helper.o irq.o main.o mem.o process.o \
+ obj-y = elf_aux.o execvp.o file.o helper.o hostcheck.o irq.o main.o mem.o process.o \
 -	registers.o sigio.o signal.o start_up.o time.o tty.o \
 -	umid.o user_syms.o util.o skas/
 +	registers.o start_up.o time.o tty.o \
@@ -1869,7 +1869,7 @@ index f8d672d570d9b69ea7ba124b4bf4030d3c97de51..c43ceabf7942f5bc0b75f63476f4e96e
  obj-$(CONFIG_SMP) += smp.o
 +endif
  
- USER_OBJS := $(user-objs-y) elf_aux.o execvp.o file.o helper.o irq.o \
+ USER_OBJS := $(user-objs-y) elf_aux.o execvp.o file.o helper.o hostcheck.o irq.o \
  	main.o mem.o process.o registers.o sigio.o signal.o start_up.o time.o \
 diff --git a/arch/um/os-Linux/file.c b/arch/um/os-Linux/file.c
 index 21f0e50fb1df95967944ccb7fb0af0ceb375981d..9f1be56d55377d76d14e41e10620f485a5504aff 100644
@@ -1906,34 +1906,32 @@ index cf7e49c08b210d7c0902b9e416955317f3f04584..1d1999836662728ab54b97bbec4f3996
  
  static struct epoll_event epoll_events[MAX_EPOLL_EVENTS];
 diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
-index 1900f10be25e398374fc919dea945651055b0c8a..e70806dc52c1602a63dd02ad3771a502c465cce9 100644
 --- a/arch/um/os-Linux/main.c
 +++ b/arch/um/os-Linux/main.c
-@@ -228,6 +228,12 @@ static void close_own_fds_on_exec(void)
+@@ -228,6 +228,11 @@
  	syscall(__NR_close_range, FIRST_FDS, ~0U, CLOSE_RANGE_CLOEXEC);
  }
  
 +#ifdef CONFIG_UML_INPROC
 +extern void um_prepare_libc(void);
-+extern void um_check_host(void);
 +extern int um_run_main(void (*fn)(int, char **, char **), int argc, char **argv, char **envp);
 +#endif
 +
  static char **new_argv;
  
  /*
-@@ -256,6 +262,10 @@ int __init main(int argc, char **argv, char **envp)
+@@ -293,6 +298,10 @@
  		execve(buf, argv, envp);
  	}
  
 +#ifdef CONFIG_UML_INPROC
-+	um_check_host();
++	os_host_first(argc, argv);
 +	um_prepare_libc();
 +#endif
  	set_stklim();
  
  	setup_env_path();
-@@ -286,7 +296,12 @@ int __init main(int argc, char **argv, char **envp)
+@@ -323,7 +332,12 @@
  	scan_elf_aux(envp);
  
  	change_sig(SIGPIPE, 0);
@@ -1946,7 +1944,7 @@ index 1900f10be25e398374fc919dea945651055b0c8a..e70806dc52c1602a63dd02ad3771a502
  }
  
  void os_exit(bool reboot)
-@@ -394,6 +409,12 @@ void __wrap_free(void *ptr)
+@@ -433,6 +447,12 @@
  	 * there is a possibility for memory leaks.
  	 */
  
@@ -1959,59 +1957,6 @@ index 1900f10be25e398374fc919dea945651055b0c8a..e70806dc52c1602a63dd02ad3771a502
  	if ((addr >= uml_physmem) && (addr < high_physmem)) {
  		if (kmalloc_ok)
  			kfree(ptr);
-diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
-index 027f9d13073c5f54eec56038d3d6518dd3adb786..541d08ad4bed2838a5efba7f4d8921ebfd8011e3 100644
---- a/arch/um/os-Linux/mem.c
-+++ b/arch/um/os-Linux/mem.c
-@@ -14,6 +14,7 @@
- #include <sys/mman.h>
- #include <sys/vfs.h>
- #include <sys/statvfs.h>
-+#include <sys/syscall.h>
- #include <linux/magic.h>
- #include <as-layout.h>
- #include <init.h>
-@@ -285,10 +286,40 @@ static int __init create_tmp_file(unsigned long long len)
- 	return fd;
- }
- 
-+#ifdef CONFIG_UML_INPROC
-+/*
-+ * The directory is no tmpfs with room for the memory file: a memfd needs no directory, is memory, and the kernel may
-+ * ask for huge pages in it (MADV_COLLAPSE).
-+ */
-+static int __init create_mem_memfd(unsigned long long len)
-+{
-+	struct statvfs sv;
-+	struct statfs st;
-+	int fd;
-+
-+	if (tempdir && !uml_tmpdir && !statfs(tempdir, &st) && st.f_type == TMPFS_MAGIC && !statvfs(tempdir, &sv) &&
-+	    (unsigned long long)sv.f_bavail * sv.f_frsize >= len)
-+		return -1;
-+	fd = syscall(__NR_memfd_create, "um-physmem", 1 /* MFD_CLOEXEC */);
-+	if (fd >= 0 && ftruncate(fd, len)) {
-+		close(fd);
-+		fd = -1;
-+	}
-+	if (fd >= 0)
-+		os_info("The memory file is a memfd\n");
-+	return fd;
-+}
-+#endif
-+
- int __init create_mem_file(unsigned long long len)
- {
- 	int err, fd;
- 
-+#ifdef CONFIG_UML_INPROC
-+	fd = create_mem_memfd(len);
-+	if (fd >= 0)
-+		return fd;
-+#endif
- 	fd = create_tmp_file(len);
- 
- 	err = os_set_exec_close(fd);
 diff --git a/arch/um/os-Linux/process.c b/arch/um/os-Linux/process.c
 index 3a2a84ab93257de541fa5fbb6fd880f346d67ad5..391a21e26fe7289704bf3ec8cce7d0e287806bf4 100644
 --- a/arch/um/os-Linux/process.c
@@ -2033,10 +1978,9 @@ index 3a2a84ab93257de541fa5fbb6fd880f346d67ad5..391a21e26fe7289704bf3ec8cce7d0e2
  void os_set_pdeathsig(void)
  {
 diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
-index 054ac03bbf5eebef1a25d853e6ab9d18e1ad1841..df298662d81ad68133654afb3588e191f01bbfb6 100644
 --- a/arch/um/os-Linux/start_up.c
 +++ b/arch/um/os-Linux/start_up.c
-@@ -37,6 +37,7 @@
+@@ -38,6 +38,7 @@
  #include <skas.h>
  #include "internal.h"
  
@@ -2044,7 +1988,7 @@ index 054ac03bbf5eebef1a25d853e6ab9d18e1ad1841..df298662d81ad68133654afb3588e191
  static void ptrace_child(void)
  {
  	int ret;
-@@ -365,7 +366,7 @@ static bool __init init_seccomp(void)
+@@ -366,7 +367,7 @@
  	munmap(seccomp_test_stub_data, sizeof(*seccomp_test_stub_data));
  	return false;
  }
@@ -2053,7 +1997,7 @@ index 054ac03bbf5eebef1a25d853e6ab9d18e1ad1841..df298662d81ad68133654afb3588e191
  
  static void __init check_coredump_limit(void)
  {
-@@ -421,6 +422,7 @@ void  __init get_host_cpu_features(
+@@ -422,6 +423,7 @@
  	}
  }
  
@@ -2061,7 +2005,7 @@ index 054ac03bbf5eebef1a25d853e6ab9d18e1ad1841..df298662d81ad68133654afb3588e191
  static int seccomp_config __initdata;
  
  static int __init uml_seccomp_config(char *line, int *add)
-@@ -459,9 +461,14 @@ __uml_setup("seccomp=", uml_seccomp_config,
+@@ -466,9 +468,13 @@
  "\n"
  "    This is insecure and should only be used with a trusted userspace\n\n"
  );
@@ -2071,12 +2015,11 @@ index 054ac03bbf5eebef1a25d853e6ab9d18e1ad1841..df298662d81ad68133654afb3588e191
  {
 +#ifdef CONFIG_UML_INPROC
 +	check_coredump_limit();
-+	check_tmpexec();
 +#else
  	int pid;
  
  	/* Print out the core dump limits early */
-@@ -492,4 +499,5 @@ void __init os_early_checks(void)
+@@ -501,4 +507,5 @@
  	if (init_pid_registers(pid))
  		fatal("Failed to initialize default registers");
  	stop_ptraced_child(pid, 1);
@@ -2126,10 +2069,9 @@ index 9bb15210ba2485a5c212022f03ed2c3e4d99b51b..6a3219d72b8f265a2973c6634982b4b2
  }
 +#endif
 diff --git a/arch/um/os-Linux/util.c b/arch/um/os-Linux/util.c
-index e3ad71a0d13c41456064545aec8b9a35570f0300..89b2b88a6285e6e735fd059ca3245fb284573d3b 100644
 --- a/arch/um/os-Linux/util.c
 +++ b/arch/um/os-Linux/util.c
-@@ -111,10 +111,18 @@ void os_fix_helper_signals(void)
+@@ -128,10 +128,18 @@
  	signal(SIGTERM, SIG_DFL);
  }
  

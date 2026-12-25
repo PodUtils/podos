@@ -69,10 +69,9 @@ index 0000000000000000000000000000000000000000..6042bd7d8758a0dbdcdfe46e31b8be05
 +include $(srctree)/arch/um/scripts/Makefile.rules
 diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..53878f450f10f43d853aa512be6cfb9c1eb0d3dd
 --- /dev/null
 +++ b/arch/um/inproc/cpu.c
-@@ -0,0 +1,830 @@
+@@ -0,0 +1,828 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Guest CPUs of CONFIG_UML_INPROC: requests between them, idling, the timer, and the start of the kernel and of the
@@ -107,6 +106,7 @@ index 0000000000000000000000000000000000000000..53878f450f10f43d853aa512be6cfb9c
 +#include <kern.h>
 +#include <kern_util.h>
 +#include <longjmp.h>
++#include <exit_codes.h>
 +#include <os.h>
 +#include <registers.h>
 +#include <skas.h>
@@ -456,13 +456,13 @@ index 0000000000000000000000000000000000000000..53878f450f10f43d853aa512be6cfb9c
 +
 +void halt_skas(void)
 +{
-+	um_exit_machine(0);
++	um_exit_machine(uml_exitcode);
 +}
 +
 +/* The exit code of the first process says what its parent should do: 0 the guest is off, 10 start it again; asm/inproc.h has the others */
 +void reboot_skas(void)
 +{
-+	um_exit_machine(10);
++	um_exit_machine(uml_exitcode ? uml_exitcode : UM_EXIT_REBOOT);	/* /proc/exitcode */
 +}
 +
 +void um_fatal_exit(void)
@@ -801,20 +801,17 @@ index 0000000000000000000000000000000000000000..53878f450f10f43d853aa512be6cfb9c
 +	}
 +	err = um_share_image();
 +	if (err) {
-+		os_warn("um: the host refuses shared memory that is writable and executable (%d): this kernel cannot run here\n", err);
-+		h_exit_group(1);
++		os_refuse(UML_EXIT_REFUSED, "wx-memory", "shared memory that is writable and executable: error %d; allow it", -err);
 +	}
 +	um_signals_init();
 +	/* before the first process: nothing has to end then */
 +	err = um_image_init();
 +	if (err) {
-+		os_warn("um: the host gives no file for the programs (%d): it refuses memfd_create(), and TMPDIR is on no tmpfs\n", err);
-+		h_exit_group(1);
++		os_refuse(UML_EXIT_REFUSED, "memfd", "a file for the programs: error %d; allow memfd_create()", -err);
 +	}
 +	err = um_host_boot();
 +	if (err) {
-+		os_warn("um: the host refuses a process (%d): a limit of processes?\n", err);
-+		h_exit_group(1);
++		os_refuse(UML_EXIT_SHORT, "processes", "the first process: error %d; raise the limit of processes", -err);
 +	}
 +	init_task.thread_info.cpu = 0;
 +	um_set_current(&init_task);
@@ -4261,10 +4258,9 @@ index 0000000000000000000000000000000000000000..28b2117fe0e515949d70a46ebaf244a6
 +}
 diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d8148702cb927f7f7d27b03861f43cceb4c77b6
 --- /dev/null
 +++ b/arch/um/inproc/user.c
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,339 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* What CONFIG_UML_INPROC needs of the C library: threads with thread-local storage, epoll, the host vDSO */
 +#define _GNU_SOURCE
@@ -4285,6 +4281,7 @@ index 0000000000000000000000000000000000000000..2d8148702cb927f7f7d27b03861f43cc
 +#include <sys/rseq.h>
 +#include <sys/syscall.h>
 +#include <linux/futex.h>
++#include <exit_codes.h>
 +#include <init.h>
 +#include <kern_util.h>
 +#include <os.h>
@@ -4511,34 +4508,10 @@ index 0000000000000000000000000000000000000000..2d8148702cb927f7f7d27b03861f43cc
 +	pthread_attr_init(&attr);
 +	pthread_attr_setstack(&attr, main_stack, sizeof(main_stack));
 +	errno = pthread_create(&t, &attr, main_thread, NULL);
-+	if (errno) {
-+		dprintf(2, "um: the host refuses a thread (%s): a limit of processes?\n", strerror(errno));
-+		return 1;
-+	}
++	if (errno)
++		os_refuse(UML_EXIT_SHORT, "processes", "the first thread: %s; raise the limit of processes", strerror(errno));
 +	pthread_join(t, NULL);
 +	return 1;
-+}
-+
-+/* One line and exit code 1 for what the host lacks: without it the first use would end this process with a signal (T-158) */
-+static void refuse(const char *what)
-+{
-+	dprintf(2, "um: this kernel cannot run here: %s\n", what);
-+	_exit(1);
-+}
-+
-+void um_check_host(void)
-+{
-+	unsigned int a = 1, b, c = 0, d;
-+
-+	asm volatile("cpuid" : "+a" (a), "=b" (b), "+c" (c), "=d" (d));
-+	if (!(c & (1u << 27)))			/* OSXSAVE */
-+		refuse("the CPU has no XSAVE, or the host does not turn it on");
-+	if (!(getauxval(AT_HWCAP2) & 2))	/* HWCAP2_FSGSBASE */
-+		refuse("programs cannot use the FSGSBASE instructions: a CPU without them, a host before Linux 5.9, or nofsgsbase");
-+	/* on for no system call at all, and off again */
-+	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, 1UL, ~0UL - 1, NULL))
-+		refuse("the host refuses prctl(PR_SET_SYSCALL_USER_DISPATCH), which needs Linux 5.11");
-+	prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0UL, 0UL, NULL);
 +}
 +
 +void um_prepare_libc(void)
@@ -4629,10 +4602,9 @@ index 0000000000000000000000000000000000000000..2d8148702cb927f7f7d27b03861f43cc
 +}
 diff --git a/arch/um/inproc/user.h b/arch/um/inproc/user.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ed2f89d8bde557cbda4589a0881428bb0bd8866
 --- /dev/null
 +++ b/arch/um/inproc/user.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,36 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/* Between the kernel side of CONFIG_UML_INPROC and user.c, which uses the C library */
 +#ifndef __UM_INPROC_USER_H
@@ -4649,7 +4621,6 @@ index 0000000000000000000000000000000000000000..7ed2f89d8bde557cbda4589a0881428b
 +void um_profile_thread(void);
 +void ubd_worker(void);
 +void um_prepare_libc(void);
-+void um_check_host(void);
 +void um_stop_rseq(void);
 +int um_run_main(void (*fn)(int, char **, char **), int argc, char **argv, char **envp);
 +unsigned long um_host_vdso_clock_gettime(void);
