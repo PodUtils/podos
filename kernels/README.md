@@ -1569,6 +1569,10 @@ free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
   (`arch/um/inproc/eyes.c`). A slow host holds up no guest CPU with them. When the
   guard is busy and the host falls to half of the reserve, one of these threads
   stops the programs that take memory.
+* These are five threads. A host that leaves less than 256 processes to the kernel
+  gets none of them, and a guest CPU reads the files, as with
+  `um.guard_threads=0`. A read that the host holds up then holds up that CPU, and
+  no thread stops the programs while the guard is busy.
 * When the guest itself has used up `mem=` and the host has room, the largest
   program is ended, as Linux does it. When both are short, the one that has grown.
 * A crowd (a build, a fork bomb) is judged by its session: the session that has

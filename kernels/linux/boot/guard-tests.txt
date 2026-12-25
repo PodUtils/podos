@@ -247,6 +247,21 @@ wait taker 60
 sleep 5
 host take 30 30
 sleep 3
+# The same on a host that allows few processes: the guard has no threads of its own, and
+# a guest CPU reads the files of the host.
+= fewtasks 7200 3000 4096 taker 60 um.guard_threads=0
+take idle 600 0 0
+ready idle 60
+sleep 2
+host leave 950 1500 4
+sleep 5
+host take 690 300
+sleep 4
+take taker 224 40 0
+wait taker 60
+sleep 5
+host take 30 30
+sleep 3
 # The same with a small guest: also a program of 250 MiB can be too much.
 = dangersmall 7200 3000 4096 taker 10
 sleep 2

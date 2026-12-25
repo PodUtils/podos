@@ -20,17 +20,30 @@ Memory can be free and not in the free lists: in the lists of the other CPUs,
 or on its way to the host. The guard counts it as free, and the OOM killer of
 Linux takes it back before it ends a program.
 ---
- arch/um/inproc/Makefile  |    3 ++-
- arch/um/inproc/eyes.c    |  417 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/eyes.h    |   66 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/memory.c  | 2441 ++++++++++++++++++++++++++++++++++++++++
- arch/um/inproc/user.c    |   19 +++++++++++++++++++
- arch/um/inproc/user.h    |    2 ++
- include/linux/shmem_fs.h |    4 ++++
- mm/page_reporting.c      |   22 ++++++++++++++++++++++
- mm/shmem.c               |    8 ++++++++
- 9 files changed, 2981 insertions(+), 1 deletions(-)
+ arch/um/include/shared/os.h  |    1 +
+ arch/um/inproc/Makefile      |    3 ++-
+ arch/um/inproc/eyes.c        |  426 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/eyes.h        |   66 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/memory.c      | 2441 ++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/user.c        |   19 +++++++++++++++++++
+ arch/um/inproc/user.h        |    2 ++
+ arch/um/os-Linux/hostcheck.c |    6 ++++++
+ include/linux/shmem_fs.h     |    4 ++++
+ mm/page_reporting.c          |   22 ++++++++++++++++++++++
+ mm/shmem.c                   |    8 ++++++++
+ 11 files changed, 2997 insertions(+), 1 deletions(-)
 
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -205,6 +205,7 @@
+ extern void os_host_check(int ncpus_given);
+ extern void os_host_first(int argc, char **argv);
+ extern int os_host_cpus(void);
++extern int os_host_few_tasks(void);
+ extern void __attribute__((noreturn)) os_refuse(int code, const char *need, const char *fmt, ...)
+ 	__attribute__((format(printf, 3, 4)));
+ 
 diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
 --- a/arch/um/inproc/Makefile
 +++ b/arch/um/inproc/Makefile
@@ -49,10 +62,10 @@ diff --git a/arch/um/inproc/Makefile b/arch/um/inproc/Makefile
  CFLAGS_trap.o := $(CFLAGS_NO_HARDENING) -fno-omit-frame-pointer
 diff --git a/arch/um/inproc/eyes.c b/arch/um/inproc/eyes.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..625d00218e2bc7843284a8bfe80ce22a8818f7bc
+index 0000000000000000000000000000000000000000..ecaec739d393f6cd3d72d77ec0db62b33489bd91
 --- /dev/null
 +++ b/arch/um/inproc/eyes.c
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,426 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * The eyes of the memory guard (memory.c).
@@ -456,10 +469,19 @@ index 0000000000000000000000000000000000000000..625d00218e2bc7843284a8bfe80ce22a
 +	return IRQ_HANDLED;
 +}
 +
++static bool um_guard_threads = true;
++module_param_named(guard_threads, um_guard_threads, bool, 0444);	/* um.guard_threads=0: as on a host with few processes */
++
++/*
++ * A host that lets this kernel have few processes and threads needs them for its programs: a guest that ran there with a limit of 20 stood
++ * still when these five had taken the last ones.
++ */
 +int __init um_eyes_init(void)
 +{
 +	int err;
 +
++	if (!um_guard_threads || os_host_few_tasks())
++		return -EAGAIN;
 +	um_eye_fd = hsys3(__NR_eventfd2, 0, 02004000 /* EFD_CLOEXEC | EFD_NONBLOCK */, 0);
 +	if (um_eye_fd < 0)
 +		return um_eye_fd;
@@ -3030,6 +3052,30 @@ diff --git a/arch/um/inproc/user.h b/arch/um/inproc/user.h
  void um_profile_thread(void);
  void ubd_worker(void);
  void um_prepare_libc(void);
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -714,14 +714,20 @@
+ }
+ 
+ /*
+  * With no ncpus=: the CPUs that this process may use. But who had one CPU here before must not get worse:
+  * under a small limit of processes the guest still has one, because each more needs processes too.
+  */
+ #define FEW_LEFT	256
+ 
++/* Then each part of the kernel that can do without threads of the host makes none */
++int __init os_host_few_tasks(void)
++{
++	return tasks_left >= 0 && tasks_left < FEW_LEFT;
++}
++
+ static void __init choose_cpus(int given, int mode)
+ {
+ 	/* A default is no reason to take much of the memory of a small guest; a word is */
+ 	int most = memory_cpus(given ? 3 : 32);
+ 
+ 	if (!given)
 diff --git a/include/linux/shmem_fs.h b/include/linux/shmem_fs.h
 --- a/include/linux/shmem_fs.h
 +++ b/include/linux/shmem_fs.h
