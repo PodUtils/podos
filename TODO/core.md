@@ -12164,3 +12164,43 @@ when the file is on a disk, the call can sleep. The host threads of
 ```sh
 # "a hole costs it" and the longest hole in /proc/inproc_memory; no RCU stall while the thread sleeps for 10 s
 ```
+
+# T-179: uml-inproc: a fork bomb makes a short host dry for seconds
+
+**Source:** `check-guard.sh`, test `bomb`, 2026-12-25 (run 51734042724)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A fork bomb on a host with 2400 MiB free: the guard ends the bomb and keeps the
+idle program, in 20 of 20 runs. But the host has nothing left for 0.04 to 13.6 s,
+in half of the runs for more than 7 s. A host at a real limit can end the whole
+guest in that time.
+
+## Premise
+
+The numbers of the host are from a simulation, which counts memory that
+thousands of programs share only about. The log shows two causes:
+
+1. From the first dry moment to the first end it takes 1.7 s: an exact look at
+   thousands of programs, and three rounds.
+2. A round ends 70 to 370 programs, and the next one comes 0.3 to 0.9 s later,
+   when their host processes are gone. What a program frees is reckoned too high
+   when its parent has also grown since the mark: 70 were counted as 376 MiB.
+
+## Approach
+
+1. Reckon what a forked program frees with `um_forked_frees()` also when it has
+   grown.
+2. When the host is dry, end as much as is missing, not half of it.
+3. With a real memory limit (`GUARD_REAL=cgroup`), see if the guest survives.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # dry-ms= stays below 2000 in 20 of 20 runs
+```
