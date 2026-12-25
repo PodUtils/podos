@@ -10488,7 +10488,8 @@ the kernel any more.
    that run. After `um.stuck_end=60` seconds the guest ends with exit code 13.
 2. A host that holds the thread up does not end the guest: the thread is stopped or
    traced, gets no CPU, or waits in a call of the host that is no futex. The rounds
-   count and not the time, so a stop of all processes does not count.
+   count and not the time, so a stop of all processes does not count. A host that does
+   not name the call (gVisor): only the marks of the kernel for its own futexes count.
 3. `vm/README.md`: the exit code.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
 
