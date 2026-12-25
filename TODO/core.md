@@ -9895,9 +9895,6 @@ A signal that comes before the host has made the call gives no EINTR: 0 of some 
 beside a timer of 1 ms (`hostdevsig`), about 300 of 100000 with the first form of the patch.
 `linux-7.4/0187`: such a device (`/dev/pts/N`) made the guest panic at its start.
 
-The whole boot check of `uml-smp` passes with both patches on a clean tree, and `gpu-test.sh`
-as a whole passes with them on a Tesla T4 (2026-12-25).
-
 An `ioctl()` that makes a file descriptor still fails with `EOPNOTSUPP`. No user of a GPU has
 asked for one: `kernels/README.md` names it as a limit.
 
@@ -9906,6 +9903,12 @@ asked for one: `kernels/README.md` names it as a limit.
 ```sh
 kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev-wait: pass'
 ```
+
+## Done
+
+2026-12-25. The whole boot check of `uml-smp` passes with both patches on a clean tree, and `gpu-test.sh`
+as a whole passes with them on a Tesla T4, the last form of `0186` without that run. `hostdev-wait` and `hostdevsig` are red without
+the patches.
 
 # T-310: hostdev=: a program that sleeps until the GPU is ready copies slowly
 
