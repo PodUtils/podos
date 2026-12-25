@@ -10402,7 +10402,7 @@ program that asks does not use the instruction.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -10422,7 +10422,7 @@ under a running init. Another panic at that time is enough.
 
 2026-12-25: `um_end_guest()` and the reaper of `uml-inproc` already bound the end of a
 panic to some seconds, with SIGKILL last. Patch `inproc/0131` takes step 1 all the
-same. Step 2 is open.
+same.
 
 ## Approach
 
@@ -10438,6 +10438,14 @@ same. Step 2 is open.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # each such boot ends, none by SIGKILL
 ```
+
+## Done
+
+2026-12-25. Step 2: `sigload both:US` and `slowerr.py --both`, four boots in
+`check-inproc.sh`. The fault itself was never shown: with a panic 0 to 12 ms after the
+power-off, 44 of 44 boots of the kernel before `inproc/0131` and 44 of 44 with it ended
+with 0 or 11 and left no process (2 and 4 CPUs, both orders of the two ends). So the
+check keeps this so, and does not prove that `inproc/0131` was needed.
 
 # T-207: uml-inproc 7.3.7 stands still after the start and stop of containers
 

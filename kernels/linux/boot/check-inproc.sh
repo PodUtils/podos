@@ -202,6 +202,21 @@ sleep 0.5
 [ "$rc" = 11 ] || fail "panicked: exit $rc, not 11"
 ! pgrep -f "^$dir/linux " >/dev/null || fail "panicked: a process of the guest is left"
 echo "boot check $target: panicked: exit 11, no process is left"
+# both (T-195): one CPU powers off, so many microseconds later another one
+# panics, and nobody reads stderr for 3 s. The kernel ends by itself, with 0 or 11.
+cp "$here/slowerr.py" "$dir/" && chmod 644 "$dir/slowerr.py"
+for us in 0 700 3000 9000; do
+	printf '%s\n' "sigload both:$us" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/both.cpio.gz"
+	if ! o="$("${as[@]}" env HOME="$dir/run" TMPDIR="$dir/tmp" python3 -I "$dir/slowerr.py" --both "$dir/run/both.log" "$dir/linux" mem=128M ncpus=2 \
+		initrd="$dir/both.cpio.gz" con0=null,fd:1 con=null uml_dir="$dir/run" umid=both panic=-1)"; then
+		pkill -KILL -f "^$dir/linux " || true
+		tail -n 12 "$dir/run/both.log" | cut -c1-200 >&2
+		fail "both ($us us): ${o% *}"
+	fi
+	! pgrep -f "^$dir/linux " >/dev/null || fail "both ($us us): a process of the guest is left"
+done
+echo "boot check $target: both: 4 power-offs with a panic on the other CPU: each ended by itself"
 # standstill (T-208): a guest CPU that spins for ever with interrupts off. The
 # kernel says in which function it is, and ends with 13. Once the machine stood
 # still with no word until somebody ended it.
