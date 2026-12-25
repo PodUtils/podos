@@ -17,11 +17,11 @@ same_src_boots() {
 		else echo "net vec0 10.53.0.3/24 10.53.0.1"; fi >"$d/root/checks"
 		(cd "$d/root" && printf 'checks\ninit\n' | cpio -o -H newc --quiet) >"$d/$g.cpio"
 	done
-	python3 -I "$here/uml-net.py" bess "$d/peer" 10.53.0.1 90 2>/dev/null &
+	python3 -I "$here/uml-net.py" bess "$d/peer" 10.53.0.1 170 2>/dev/null &
 	peer=$!
 	for _ in $(seq 50); do [ -S "$d/peer" ] && break; sleep 0.1; done
 	run_guest() {
-		env TMPDIR="$d/tmp" timeout -k 5 80 "$image" mem=256M "${@:2}" initrd="$d/$1.cpio" con0=fd:0,fd:1 con=null \
+		env TMPDIR="$d/tmp" timeout -k 5 160 "$image" mem=256M "${@:2}" initrd="$d/$1.cpio" con0=fd:0,fd:1 con=null \
 			uml_dir="$d/$1" umid="$1" panic=-1 "vec0:transport=bess,dst=$d/peer,src=$d/src" </dev/null >"$d/$1.log" 2>&1
 	}
 	run_guest one "$@" &

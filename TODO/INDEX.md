@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**201 entries: 49 open, 34 partial, 0 blocked, 118 done.**
+**204 entries: 50 open, 34 partial, 0 blocked, 120 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 16 | 0 | 50 | 67 |
-| P2 | 16 | 14 | 0 | 52 | 82 |
-| P3 | 32 | 4 | 0 | 14 | 50 |
-| All | 49 | 34 | 0 | 118 | 201 |
+| P1 | 1 | 16 | 0 | 51 | 68 |
+| P2 | 16 | 14 | 0 | 53 | 83 |
+| P3 | 33 | 4 | 0 | 14 | 51 |
+| All | 50 | 34 | 0 | 120 | 204 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -239,5 +239,8 @@ There is no `XL`: split larger work into two entries.
 | [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | open | No image of podos has a browser, or Docker for a box of its own |
+| [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
+| [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
+| [T-236](core.md) | P3 | S | M1 | defect | open | um_free_irq() frees an entry that the handler of SIGIO can still have |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |

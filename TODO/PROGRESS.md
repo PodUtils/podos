@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 201 entries: 49 open, 34 partial, 0 blocked, 118 done.
+`TODO/INDEX.md` holds 204 entries: 50 open, 34 partial, 0 blocked, 120 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -190,6 +190,8 @@ each sibling issue addressed to podos, with its state.
     its own.
 82. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
 83. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
+84. T-236 (P3, M1): um_free_irq() frees an entry that the handler of SIGIO can
+    still have.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
