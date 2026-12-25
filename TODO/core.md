@@ -13188,21 +13188,33 @@ Captures in the guest and at passt show the same segments: the driver loses none
    which sorts after the file of Ubuntu.
    `fq` holds 100 packets of one flow by default. `[FairQueueing]` of systemd-networkd sets 10000
    for `eth0`, and 20000 for all flows, so that one flow does not fill the queue.
-2. passt: three repeated ACKs for each gap, remembered by the whole number. Written as patch `0012`
-   on the branch `wip/w-net`, not released: it does not end the hangs. With `fq_codel`, `uml-inproc`
-   with 3 CPUs and a stop of 5 s, in turns, 4 of 24 connections hung without it and 5 of 16 with it. In
-   one of them the guest had sent the missing segment again, that one was dropped too, and its timer
-   stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
-   uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
+2. passt: three repeated ACKs for each gap, remembered by the whole number. Alone, as `0012`, it did not
+   end the hangs, and it was never released.
 
-For the programs of the machine itself the hangs are gone with step 1. Open: TCP of a container, after
-a stop of several seconds under a flood of UDP. It still hangs with each queue, and nothing is dropped there. Captures in
-the container, at `eth0` and at passt show why. After a timeout Linux gives a connection a new hash
-(`net.core.txrehash`). The packets of a container belong to no socket on `eth0`, so the queue sorts
-them by that hash, and new ones overtake 64 KiB of the old flow, by up to half a second. passt keeps
-nothing after this gap. In 5 s stops with the flood from the guest and the limits below 11 of 24 such
-connections hung. `fq_codel` sorts all packets by the hash, `fq` those of the guest by the socket.
-Ways: `0012`, or passt keeps what comes after a gap, or `net.core.txrehash=0` in each container.
+For the programs of the machine itself the hangs are gone with step 1: 0 of 32 with passt `0011` and
+`0013` and the limits below. Connections of a container still hung, with each queue, and nothing is
+dropped there. Captures in the container, at `eth0` and at passt show why. A container sends through a
+veth pair, and that work runs on the CPU of the sender. When the program changes the CPU, a block of
+13 to 46 KiB overtakes the one before it, by 1 to 11 ms. After a timeout Linux also gives a connection
+a new hash (`net.core.txrehash`), and then new packets overtake old ones in the queue of `eth0`. passt
+threw away all that came after such a gap. When the late block came, the gap was closed, and nothing
+told the guest to send the rest again.
+
+3. passt patch `0015`: keep what comes after a gap. It takes the place of `0012`.
+
+Hangs with 8 connections in each round, `uml-inproc` with 3 CPUs, stops of 5 and 13 s, the flood from the
+guest and from the container:
+
+| Connections of | passt, queue | hung |
+| --- | --- | --- |
+| a container | `0011`, `0013`, `fq` | 56 of 72 |
+| a container | the same, `net.core.txrehash=0` in it | 19 of 32 |
+| a container | the same, `pfifo` | 6 of 8 |
+| a container | with `0012` | 23 of 32 |
+| a container | with `0015`, `fq` | 0 of 64 |
+| a container | with `0015`, `fq_codel` | 3 of 64 |
+| the machine | `0011`, `0013`, `fq` | 0 of 32 |
+| the machine | with `0015`, `fq_codel` | 0 of 64 |
 
 UDP with packets of 1400 bytes, 3 rounds, packets lost (median), in the VM with 3 CPUs:
 
@@ -13223,7 +13235,39 @@ A burst of 200 packets lost nothing with any of them.
 
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age, with room for a burst"
+vm/passt/check.py PASST                       # gap (gap.py)
 ```
 
 2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as
 the disk is, and green after a cold boot with the new file. Not run: an image that was built with it.
+
+# T-331: passt resets a connection when a program of the guest reads nothing for four minutes
+
+**Source:** the work on T-235, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program of the guest stops to read: a paused download, a pager, a process in SIGSTOP. Its kernel
+shuts the window and answers each probe. After 246 s passt resets the connection.
+
+## Premise
+
+passt sends one byte to a shut window after 2, 6, 14, 30, 62 and 126 s, as shown with a guest in
+Python. `tcp_timer_handler()` counts each one as a try with no ACK, and `tcp_update_seqack_from_tap()`
+sets the count back only when the number of the ACK grows. RFC 9293, 3.8.6.1: a connection stays open
+as long as the other side answers the probes.
+
+## Approach
+
+Set `retries` back when an ACK with a window of 0 answers a probe, and keep the time between probes.
+
+## Prove
+
+```sh
+vm/passt/check.py PASST   # a guest that shuts its window for longer than all tries together
+```
