@@ -9226,6 +9226,24 @@ mode changes that affected setuid behavior. The kernel now refuses to start with
 `uml-inproc` on 7.4 passes `hostfs.sh` (run 51637018433).
 Open: a run on gVisor (the runsc job of `wip/gpu`).
 
+2026-12-25. The cost of `0085` (the attributes `user.*`): 2,000 files on a share, two
+`uml-inproc` kernels that differ in this patch only, in turns, on a leased machine with
+no other work (EPYC 9V74, `ncpus=2`). The time of one call, the median of 10 boots:
+
+| Call | without `0085` | with it |
+| --- | --- | --- |
+| `stat` | 6.7 us | 6.7 us |
+| `open`, `close` | 10.5 us | 11.6 us |
+| `open`, `read`, `close` | 13.9 us | 14.7 us |
+| `open`, `write`, `close` | 15.0 us | 15.1 us |
+| `listxattr` | 5.5 us | 9.1 us |
+| `getxattr` of `security.selinux` | 5.9 us | 6.4 us |
+
+The boots of the two kernels overlap in each line, least in `listxattr`, which asks
+the host now.
+By reading, `0085` adds nothing to `stat` and `open`. `ls -l` of 2,000 files asks for the
+attributes: about 7 ms more.
+
 # T-145: The disk of a UML kernel does not see that its file grew
 
 **Source:** A launcher whose machine filled its disk, 2026-12-24
