@@ -11,12 +11,20 @@
 #   vm-seed tailnet  join the tailnet with rw/ts-key and delete that file
 #   vm-seed alive    write rw/state every 10 s, and grow when the host has made the
 #                    disk longer
+#   vm-seed quick PID...  these programs wait less for a CPU
 #   vm-seed end WORD write WORD to rw/state: the last step of a shutdown
 set -uo pipefail
 VERSION=2 # of the seed (vm/SEED.md)
 own=/var/lib/podos-vm           # what this machine has taken already
 run=/run/podos-vm               # what the seed says in this life
 bundle=/etc/ssl/certs/ca-certificates.crt
+
+# quick PID...: a slice of 1 ms, not of 3 ms, for programs that a person waits for,
+# and for their children, but not for those of PID 1, which are all services:
+# beside busy CPUs a login takes 1 s, not 2 s. The task stays a normal one with
+# its share (sched_setattr, Linux 6.12). It can go when the kernel itself lets a
+# woken task run before the next tick.
+quick() { perl -e 'for (@ARGV) { $a = pack "LLQlLQQQ", 48, 0, $_ == 1, 0, 0, 1e6, 0, 0; syscall 314, $_ + 0, $a, 0 }' "$@"; }
 
 # say TEXT: one line where the host sees it without a seed: the console.
 say() { echo "vm-seed: $*" | tee /dev/console >&2; }
@@ -397,12 +405,14 @@ keys) keys ;;
 boot)
 	mkdir -p "$run"
 	words
+	quick 1
 	[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null
 	boot
 	motd
 	;;
 tailnet) tailnet ;;
 alive) alive ;;
+quick) shift && quick "$@" ;;
 end) [ ! -e "$run/seeded" ] || { rw_dir "$run-end" && tell "$run-end" "${2:?}"; } ;;
-*) echo "usage: $0 [grow|boot|keys|tailnet|alive|end WORD]" >&2; exit 64 ;;
+*) echo "usage: $0 [grow|boot|keys|tailnet|alive|quick PID...|end WORD]" >&2; exit 64 ;;
 esac

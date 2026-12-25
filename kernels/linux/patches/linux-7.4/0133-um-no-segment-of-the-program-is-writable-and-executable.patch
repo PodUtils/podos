@@ -1,0 +1,33 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: no segment of the program is writable and executable
+
+The code of .altinstr_replacement and .exit.text stood between sections that
+are data. The linker put all of them into one segment with the rights RWE. A
+host that allows no such memory (PR_SET_MDWE, which systemd sets for
+MemoryDenyWriteExecute=yes) then ended the program with SIGSEGV in execve(),
+before it could say anything.
+
+The two sections now have pages of their own. The program starts, and
+os_host_check() says that the host refuses memory that is writable and
+executable, which a guest needs.
+
+Reproducer: kernels/linux/boot/hostrows.sh TARGET IMAGE WORKDIR ZIG mdwe
+---
+
+diff --git a/arch/um/include/asm/common.lds.S b/arch/um/include/asm/common.lds.S
+--- a/arch/um/include/asm/common.lds.S
++++ b/arch/um/include/asm/common.lds.S
+@@ -72,10 +72,13 @@
+ 	*(.altinstructions)
+ 	__alt_instructions_end = .;
+   }
++  /* Code between data: on pages of its own, so that no segment is writable and executable */
++  . = ALIGN(4096);
+   .altinstr_replacement : { *(.altinstr_replacement) }
+   /* .exit.text is discard at runtime, not link time, to deal with references
+      from .altinstructions and .eh_frame */
+   .exit.text : { EXIT_TEXT }
++  . = ALIGN(4096);
+   .exit.data : { *(.exit.data) }
+ 
+   .preinit_array : {

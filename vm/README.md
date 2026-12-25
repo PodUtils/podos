@@ -83,8 +83,8 @@ launcher: `PodUtils/podvm` starts machines.
 | Word | Kernel | Why | Without the word |
 | --- | --- | --- | --- |
 | `mem=N` | all | the memory of the machine ("The size of `mem=`") | 64 MB: too little for this disk |
-| `ncpus=N` | `uml-inproc`, `uml-smp` | the CPUs that the host gives, for `uml-smp` at most 8 | one CPU. `uml` always has one |
-| `seccomp=on` | `uml-smp` | the mode of this kernel | with `ncpus=2` it ends with the code 1. `uml-inproc` ignores the word. Never give it to `uml` (T-160): that is the kernel for a host that refuses one more filter |
+| `ncpus=N` | `uml-inproc`, `uml-smp` | fewer CPUs than the host gives | the CPUs that the host gives (`kernels/HOSTS.md`), for `uml-smp` with `seccomp=on` at most 8. `uml` always has one |
+| `seccomp=on` | `uml-smp` | the mode of this kernel | one CPU, and a slower mode. `uml-inproc` ignores the word. Never give it to `uml` (T-160): that is the kernel for a host that refuses one more filter |
 | `ubd0=FILE rw` | all | the disk | no root file system: a panic |
 | `con0=null,fd:1 con=null` | all | the console goes to the standard output, and nothing reads the standard input | the console reads the standard input too, and each more console takes a terminal of the host |
 | `vec0:transport=bess,dst=SOCKET,mac=5a:94:ef:e4:0c:ee,mtu=65520` | all | the network. The image knows the interface by this address | no network |
@@ -104,7 +104,7 @@ These words change a default:
 | `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
 | `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
-| `sysctl.kernel.threads-max=N` | all | the host limits processes: each thread of the machine can take one thread of the host for each CPU. 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. At the limit of the host `uml-inproc` stands still (T-099) |
+| `sysctl.kernel.threads-max=N` | `uml-inproc` | the host limits processes, and `uml-inproc` stands still at the limit (T-099): 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. With `uml-smp` and `uml` a `fork()` fails at the limit, and the machine goes on |
 | `sysctl.NAME=VALUE` | all | wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the image. `/etc/sysctl.d` in the machine wins over both | the image: `vm.dirty_bytes` 200 MB, forwarding on |
 | `uml_dir=DIR umid=NAME` | all | the place of the socket for `uml_mconsole` | `~/.uml/` and a name by chance |
 
@@ -140,13 +140,16 @@ left. Start no machine while the result is below 1 GB.
 
 | What happened | `uml-inproc` | `uml-smp`, `uml` | What to do |
 | --- | --- | --- | --- |
-| `reboot` | 10 | it goes on in place. With `noreboot`: 0, and `state=reboot` | start passt and the kernel again |
+| `reboot` | 10 | it goes on in place. With `noreboot`: 10 | start passt and the kernel again |
 | `poweroff`, `halt`, SIGTERM or SIGINT to the kernel | 0 | 0 | stay off |
-| a panic of the guest kernel | 11 | 134 | start again, later each time |
+| a panic of the guest kernel | 11 | 11 | start again, later each time |
 | a host process of the machine was lost, or its state was wrong | 12 | - | the same. The last `um:` line on the console says why |
 | the host killed it | 137, also when its first process did not end in 8 s | 137 | the same |
-| no disk at `ubd0=` | 11 | 134 | a panic: the console says `Unable to mount root fs` |
-| the kernel cannot start on this host or refuses a word, or a power-off for a signal took more than 30 s | 1 | 1 | read the last lines of the console |
+| no disk at `ubd0=` | 11 | 11 | a panic: the console says `Unable to mount root fs` |
+| a guest CPU stood still, and the watcher ended the machine | 13 | - | keep the `um:` lines of the console, and start again |
+| the host refuses what this kernel needs | 14 | 14 | take the next kernel: a new start ends the same way. The line `um: host:` says what is refused and what to do |
+| the host has too little: processes, or room for the memory | 15 | 15 | the same line: raise the limit or give less with `mem=` |
+| the kernel refuses a word, or a power-off for a signal took more than 30 s | 1 | 1 | read the last lines of the console |
 
 `rw/state` of the seed says the rest (`SEED.md`): `state=starting`, `running` or
 `degraded` with the units that failed, the time of the last sign of life, how the
@@ -165,14 +168,15 @@ life before ended, and, with `uml-inproc`, whether the host is short of memory.
 
 ### The host
 
-* No core file (`ulimit -c 0`): it is as large as `mem=`.
+* No core file (`ulimit -c 0`): it is as large as `mem=`, and a panic gives 134 with one.
 * An `oom_score_adj` that ends other programs of the host first or last, as you
   want it. Programs of the guest have a higher one than the kernel.
 * Room on the disk of the host. When it is full, each write of the machine waits.
   A file `rw/notice` shows the people in it a text at the next login.
 * Which kernel: the fastest one that the host allows, in the order `uml-inproc`,
-  `uml-smp`, `uml`. `boot_requirements` in the manifest of each kernel says what the
-  host must allow (`needs`), and `kernels/README.md` has the call to test each need.
+  `uml-smp`, `uml`. `KERNEL --check-host` of any of them says which can run here
+  (`mode inproc ok`), and why not (`kernels/HOSTS.md`). A launcher needs no tests of
+  its own.
 * Do not run a kernel as root of the host. No UML kernel starts in a machine of
   `uml-inproc` (T-200).
 
@@ -275,6 +279,13 @@ with the notice of Ubuntu.
 | beside a write of 4 GB, median | 0.27 to 0.37 s | 0.22 to 0.31 s |
 | the same, the longest of all | 10.1 s | 9.7 s |
 | `sync` beside a write of 4 GB, the longest of a round | 43 to 63 s | 46 to 58 s |
+
+Nearly all of that time is waiting: a woken task waits for the next tick of 10 ms,
+some hundred times in a login. So SSH, logind, D-Bus and systemd have a slice of
+1 ms in place of 3 ms (`vm-seed quick`), and stay normal tasks with their share. A
+login beside the 20 services then takes 0.9 to 1.0 s and at most 1.8 s, where it
+took 2.3 to 2.4 s and at most 3.5 s (run 51687761095, 3 rounds on each of 2
+runners). This can go when the kernel lets a woken task run before the tick.
 
 The last two rows do not come from the image: a `sync` waits for the page cache of
 the host (T-202).
