@@ -79,7 +79,8 @@ r="$t/root" l="$t/root/var/lib/apt/lists"
 mkdir -p "$r/etc/apt" "$l"
 echo "deb http://127.0.0.1:7/archive/debian/D trixie main" >"$r/etc/apt/sources.list"
 touch "$l/127.0.0.1:7_archive_debian_D_dists_trixie_InRelease" "$l/127.0.0.1:7_ubuntu_D_dists_x_InRelease"
-PODOS_MIRROR=http://127.0.0.1:7 bash "$here/mirror.sh" "$r"
+# As mmdebstrap runs it: from sh, by its path.
+PODOS_MIRROR=http://127.0.0.1:7 sh -c "'$here/mirror.sh' \"\$1\"" exec "$r"
 say "the sources of an image" "deb https://snapshot.debian.org/archive/debian/D trixie main" "$(cat "$r/etc/apt/sources.list")"
 say "the lists of an image" "snapshot.debian.org_archive_debian_D_dists_trixie_InRelease snapshot.ubuntu.com_ubuntu_D_dists_x_InRelease " "$(cd "$l" && printf '%s ' *)"
 sleep 2.5

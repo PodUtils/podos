@@ -80,8 +80,8 @@ jobs:
             root() {
               export PODOS_WORK="$RUNNER_TEMP/$1"
               mkdir -p "$PODOS_WORK"
-              if [ "$SET" = ubuntu ]; then images/systems/build.sh ubuntu packages && r="$PODOS_WORK/systems/ubuntu/packages.tar"
-              else sudo --preserve-env=PODOS_WORK,PODOS_MIRROR_RECORD,PODOS_MIRROR_KEPT,PODOS_KEPT_ONLY vm/image/build.sh root && r="$PODOS_WORK/image/root.tar"; fi
+              if [ "$SET" = ubuntu ]; then images/systems/build.sh ubuntu packages; r="$PODOS_WORK/systems/ubuntu/packages.tar"
+              else sudo --preserve-env=PODOS_WORK,PODOS_MIRROR_RECORD,PODOS_MIRROR_KEPT,PODOS_KEPT_ONLY vm/image/build.sh root; r="$PODOS_WORK/image/root.tar"; fi
               sudo sha256sum "$r" | cut -c1-64 >"$RUNNER_TEMP/$1.sum"
             }
             if [ "$SET" = ubuntu-vm ]; then

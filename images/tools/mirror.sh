@@ -1,7 +1,7 @@
+#!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # The dated package archives for the apt of a build, with a second source for each
-# file (mirror.py). Sourced (bash).
-# shellcheck shell=bash
+# file (mirror.py). Sourced (bash), and a hook of mmdebstrap.
 
 mirror_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
