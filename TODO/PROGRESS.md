@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 176 entries: 39 open, 34 partial, 0 blocked, 103 done.
+`TODO/INDEX.md` holds 179 entries: 40 open, 34 partial, 0 blocked, 105 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -193,6 +193,8 @@ each sibling issue addressed to podos, with its state.
     swap has room.
 73. T-216 (P2, M1): 0164 in uml-inproc: measure it again on a kernel with
     inproc/0134.
+74. T-135 (P3, M1): tb-link of riscv64 stopped once under qemu-pcache, not
+    explained.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
