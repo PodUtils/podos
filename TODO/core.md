@@ -10836,7 +10836,7 @@ kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -10861,6 +10861,24 @@ has tested that. Neither cost is measured.
 ```sh
 kernels/linux/build.sh tcg-arm64 all   # a fentry program runs
 ```
+
+## Done
+
+2026-12-26: `tcg-*` has the tracer. The check `fentry` (`kernels/linux/boot/fentry.c`) loads a program at
+the start and one at the end of a kernel function, and counts its calls: 3 of 3 on `tcg-arm64`.
+The cost on `tcg-arm64`, one CPU, 1 ns for each instruction (`-icount shift=0`):
+
+| | Without | With |
+| --- | --- | --- |
+| image | 23.78 MB | 25.82 MB |
+| start of `/init` | 131.8 ms | 134.7 ms |
+| `getppid` | 337 ns | 341 ns |
+| open and close | 3134 ns | 3298 ns |
+| one byte through a pipe | 1446 ns | 1506 ns |
+| `fork`, `exec`, `wait` | 165 us | 172 us |
+| a new UDP socket | 5376 ns | 5900 ns |
+
+In real time on a shared machine no difference was larger than the noise (10 runs each).
 
 # T-193: uml and uml-smp take a segment base that an x86 kernel refuses
 
@@ -12794,7 +12812,7 @@ up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -12819,6 +12837,12 @@ archive does. `docker save` writes both forms into one archive.
 ```sh
 docker load -i agent-box-amd64.oci.tar && podman load -i agent-box-amd64.oci.tar
 ```
+
+## Done
+
+2026-12-26: `oci.py` writes `manifest.json`, and `ocicheck.py` refuses an archive where the two do not
+name the same blobs. A small archive loads and runs with Docker 29.9.2, and `skopeo` 1.18.0 reads the
+same digest from it. Open: `podman load`, not run, and a release.
 
 # T-218: Downloads of a build that have one source and no pin of podos
 

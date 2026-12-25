@@ -436,7 +436,7 @@ int features_check(void)
 		"/dev/loop-control", "/proc/sys/fs/binfmt_misc/register", "/sys/fs/cgroup/cgroup.controllers",
 		"/proc/self/timens_offsets", NULL,
 	};
-	int bad = uffd_check() | xt6_check() | netns_check() | nat_check() | segbase_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
+	int bad = uffd_check() | xt6_check() | netns_check() | fentry_check() | nat_check() | segbase_check() | bpf_run_check() | bpf_percpu_check() | vmalloc_check(), i, fd;
 	struct timespec ts;
 
 	mkdir("/dev", 0755);

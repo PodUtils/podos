@@ -19,6 +19,8 @@ int features_check(void);
 int vmalloc_check(void);
 // nat.c, segbase.c
 int nat_check(void);
+// fentry.c
+int fentry_check(void);
 int segbase_check(void);
 int segbase_exec(void);
 int nxjump_check(void);
