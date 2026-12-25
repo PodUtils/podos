@@ -3360,6 +3360,21 @@ three steps. The patched LLVM and the kernel stage pass in each run.
 The boot check of `tcg-arm64` was not run: it needs the same pin and the
 unkernel build is the blocker.
 
+Measured again on 2026-12-25 with the pin `0f20c07` and the unkernel patches
+of podos, on a Linux 6.18 x86_64 test machine, with the upstream tarballs of
+zig. That tree does not build with 0.17.1 either:
+
+1. `zig build -Dkwemu-jit=true` (the step of `setup.sh` that makes
+   libkwemu; `kernel/build.sh` runs `zig build` too) exits 0 with 0.16.0. With
+   0.17.1 it exits 1:
+   `build.zig:29:148: error: no field named 'ReleaseFast' in enum 'lang.Optimize'`.
+2. With the enum names changed in a copy, the next error is
+   `build.zig:169:21: error: no field or member function named 'getInstallPath' in 'Build'`.
+3. `setup.sh --check` with 0.17.1: `is not Zig 0.16.x`.
+4. `zig cc` 0.17.1 builds `kernels/unkernel/smoke/input.c` and
+   `kernels/unkernel/smoke/park.c` for `aarch64-linux-musl`. The guest
+   programs of upstream and the `/init` of the boot check were not tried.
+
 The lead told static-pkgs by GitHub #28 (COORD-013) that podos keeps
 zig 0.16.0 from ziglang.org and needs nothing from static-pkgs.
 
@@ -9046,6 +9061,46 @@ Debian and has failed once (run 51448376347).
 gh workflow run images.yml -f images="debian-features ubuntu-features arch-features alpine-features" -f kernels_run=ID
 ```
 
+# T-135: tb-link of riscv64 stopped once under qemu-pcache, not explained
+
+**Source:** the runs of the TCG tests of upstream for GitHub #80, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`tests/tcg/multiarch/tb-link.c` for riscv64 stopped one time with SIGSEGV
+(exit 139). It ran in a debug build (`--enable-debug-tcg`, glibc) of
+qemu-pcache 11.2.0, with a warm cache and `QEMU_PCACHE_VERIFY=1`. The run
+compared 1368 blocks and found all of them equal. There is no backtrace.
+
+## Premise
+
+Seen once, not explained. Measured after it, in the debug build with the
+later fixes of the cache: 0 of 1800 runs stopped with patch 0005 of
+`hypervisors/qemu/patches/`, and 0 of 1800 without it (600 each with no
+cache, a warm cache and the verify mode; run 51562048475). So patch 0005 is
+not shown to be the cure. Without patch 0005, `munmap-pthread` stops in 1 of
+5 runs of a release build; its backtrace is `target_munmap`,
+`tb_invalidate_phys_range`, `tb_jmp_cache_inval_tb`. Not measured: the build
+that stopped, in a loop.
+
+## Approach
+
+1. `hypervisors/qemu/variants/check-pcache.sh` runs `tb-link` for each guest with the cache and in the
+   verify mode on each build. Keep the output of a run that stops.
+2. When it stops again, run it in a loop in a debug build with core files,
+   and read the backtrace.
+
+## Prove
+
+```sh
+PODOS_QEMU_VARIANT=pcache hypervisors/qemu/build.sh amd64   # pcache-tcg: riscv64: no status differs
+```
+
 # T-140: A discard sends the same free area again for each deleted file
 
 **Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
@@ -11226,3 +11281,112 @@ kernels/linux/build.sh uml-smp all && objdump -d "$PODOS_WORK/out/uml-smp/linux"
 `uml-smp-bbr3`; 7 `mfence` are left. The header of the patch has the gains and names
 each place that needs a full barrier. A second reader found no place without one.
 `uml-inproc` does not have it yet (T-216).
+
+# T-224: No check says that upstream has a patch of podos (GitHub #80)
+
+**Source:** GitHub #80
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+Linux 7.4 had four fixes of the series of `uml-smp`, and QEMU 11.2.0 had one
+of `qemu-pcache`. A patch of a commit that the new version has can still apply
+forward, so the build does not tell. Ask 2 of GitHub #80 wants a step that
+tries each patch in reverse on a new upstream version.
+
+## Premise
+
+Read on 2026-12-25: `kernels/linux/check-patches.sh` checks the patch lists of
+the targets, not upstream. `scripts/check-pins.sh` fetches no file of a tree.
+
+## Approach
+
+A script of its own, `scripts/check-patches.sh`, a step of the job `pins` of
+`.github/workflows/ci.yml`. It tries each patch in reverse on the pinned and
+on the newest upstream version of each tree with patches. It fails for a patch
+that the pinned version has, and it has another exit code for a version that it
+could not fetch.
+
+## Prove
+
+```sh
+scripts/check-patches.sh   # exit 0, "0 in upstream" for each pinned version
+```
+
+## Done
+
+2026-12-25. Runs on a Linux 6.18 test machine, of all names:
+
+* Exit 0 in 160 s. 0 patches in a pinned version: qemu 11.2.0 (5, and with the
+  variants 18 and 6), linux 7.4 (181), lkl (2), passt (9), unkernel (22),
+  the Linux patches of the unkernel bundle (17), pahole 1.32 (2). 0 patches in
+  the head of lkl, passt, unkernel and Linux. No newer tag than the pin for
+  qemu, Linux and pahole.
+* With the upstream commit `ecd11d50eec4` of Linux 7.4 added to the list of
+  `uml`, and the commit `6b5c644ccbed` of `lkl/linux` added to the patches of
+  lkl: each is reported, exit 1. Without them: exit 0.
+* With git.kernel.org set to a host that does not exist: `NOT CHECKED`, exit 2.
+* Two added patches that pahole 1.32 has, the second on the lines of the first:
+  both are reported (the first does not go off alone).
+
+A patch that upstream has with another text is not found: read upstream for it.
+
+# T-225: um x86: arch_fixup() reads the exception table in an old form (GitHub #79)
+
+**Source:** GitHub #79
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+`arch/x86/um/fault.c` had its own entry of two longs. The entries of x86 are
+three `int`, each relative to its own field. A fault of the kernel at an
+instruction with an entry went on at a wrong address. The issue asks for
+`asm/extable.h` with the relative fixup address, a check that the include
+works there, and a test that faults at an entry in `uml` and `uml-smp`.
+
+## Premise
+
+Read on 2026-12-25: `linux-7.4/0051` is in the lists of `uml`, `uml-smp`,
+`uml-smp-bbr3` and `uml-inproc`, and `kernels/linux/boot/check.sh` requires
+the line of its self test for the first three.
+
+## Approach
+
+`linux-7.4/0051` (in main before this entry). Each ask:
+
+* The private structure is gone. `fault.c` includes `asm/extable.h`, and it is
+  a file of the kernel side now (no longer in `USER_OBJS`).
+* The fixup address is `&fixup->fixup + fixup->fixup`. It goes to the mcontext
+  that the host resumes: the registers that the issue writes to had no effect.
+* `segv()` asks the table before each panic.
+* `arch_fixup_test()` faults at entries at each boot and panics on a wrong
+  result. `uml-inproc` calls the same `arch_fixup()` from its own handler.
+
+The field reports of the issue are of GitHub #69: their author withdrew them.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml all       # boot check: the line of the self test
+kernels/linux/build.sh uml-smp all
+```
+
+## Done
+
+2026-12-25. Commit: `linux-7.4/0051`, in main before this entry.
+
+* Green: run 51697497414 of `kernels.yml` (commit `d80c36bd`): the boot checks
+  of `uml`, `uml-smp`, `uml-smp-bbr3` and `uml-inproc` pass; the first three
+  require the line of the self test.
+* Green and red on a test machine: a `uml` kernel prints
+  `UML exception table: self test passed`. With the call of `arch_fixup()` in
+  `segv()` turned off, the same kernel stops with
+  `Kernel panic - not syncing: Segfault with no mm`.

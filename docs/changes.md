@@ -60,6 +60,7 @@ Changes since `podos-20261216-ad0aa94`.
   (`um_host_free=`). A disk of the guest grows while the guest runs.
 * The guest kernels have the options that Docker, k3s, Incus, LVM and eBPF tools ask
   for (T-190).
+* `agent-box-dev`: Node.js 26.14.0 has the API `Temporal`.
 * The bundle for the browser has `unkernel64.wasm`, the image `web` with its snapshot,
   and Ubuntu, Arch and Alpine as systems.
 
