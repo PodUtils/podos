@@ -1,0 +1,642 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 12:00:00 +0000
+Subject: [PATCH] um: vector: the peer of a bess socket can go and come back
+
+The bess transport is a Unix SOCK_SEQPACKET socket to a program of the host,
+such as passt. When that program ended, for an update or after a fault, the
+driver wrote "sendmmsg err=-32", stopped the interrupts of its FDs and gave
+NETDEV_TX_BUSY for each packet. It never connected again: the guest had no
+network until somebody set the interface down and up. A guest with one CPU
+stood still in the check, until its time limit.
+
+Now EPIPE, ECONNRESET, ENOTCONN, ECONNREFUSED and the end of the file (the
+driver took it for empty packets) start a work item. It takes the carrier
+away, closes the FDs with their interrupts, drops what is in the queue, and
+tries to connect at once and then one time in a second. When there is a peer
+it asks for new interrupts, gives the carrier back and polls one time, because
+the peer can have sent before the interrupt was there. Packets for a peer that
+is away are dropped and counted in tx_dropped.
+
+ - A device that is connected pays one test of a word for each packet. The
+   work item does not run, but for one look a second after a new connection.
+ - The kernel log has one line when the peer goes and one when it has been
+   back for a second. A peer that takes each connection and closes it gets one
+   try a second and no more lines.
+ - The new socket does not block: a peer that listens and does not accept
+   holds up no CPU.
+ - The first connection stays as it was: "ip link set up" fails when no peer
+   listens. The other transports have no peer, and stay as they were.
+
+vector_net_close() waits for the work item, and has the RTNL lock. So the work
+item takes that lock with a trylock and comes back later.
+
+Origin: podos (T-233).
+
+Reproducer: "vecnet" of kernels/linux/boot/vecnet.c and vecpeer.c with
+kernels/linux/boot/uml-net.py as the peer. Without this patch: "NO REPLY".
+---
+ arch/um/drivers/vector_kern.c | 304 +++++++++++++++++++++++++--------
+ arch/um/drivers/vector_kern.h |   8 +
+ arch/um/drivers/vector_user.c |  59 ++++++-
+ arch/um/drivers/vector_user.h |   7 +
+ 4 files changed, 294 insertions(+), 84 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -407,6 +407,22 @@ static int consume_vector_skbs(struct vector_queue *qi, int count)
+  */
+ 
+ 
++/*
++ * The peer has gone. From any context: vector_peer_work() does the rest. Until
++ * then nothing goes to the old FDs, and what is in the queue is dropped.
++ */
++static void vector_peer_gone(struct vector_private *vp, int err)
++{
++	if (cmpxchg(&vp->peer_lost, 0, err) == 0)
++		schedule_delayed_work(&vp->peer_work, 0);
++}
++
++static bool vector_peer_error(struct vector_private *vp, int err)
++{
++	return vp->has_peer && (err == -EPIPE || err == -ECONNRESET ||
++				err == -ENOTCONN || err == -ECONNREFUSED);
++}
++
+ static int vector_send(struct vector_queue *qi)
+ {
+ 	struct vector_private *vp = netdev_priv(qi->dev);
+@@ -425,7 +441,9 @@ static int vector_send(struct vector_queue *qi)
+ 			if (send_len + qi->head > qi->max_depth)
+ 				send_len = qi->max_depth - qi->head;
+ 			/* Try to TX as many packets as possible */
+-			if (send_len > 0) {
++			if (READ_ONCE(vp->peer_lost)) {
++				result = send_len;
++			} else if (send_len > 0) {
+ 				result = uml_vector_sendmmsg(
+ 					 vp->fds->tx_fd,
+ 					 send_from,
+@@ -441,10 +459,14 @@ static int vector_send(struct vector_queue *qi)
+ 			 * them all TX-ed and blame the network.
+ 			 */
+ 			if (result < 0) {
+-				if (net_ratelimit())
+-					netdev_err(vp->dev, "sendmmsg err=%i\n",
+-						result);
+-				vp->in_error = true;
++				if (vector_peer_error(vp, result)) {
++					vector_peer_gone(vp, result);
++				} else {
++					if (net_ratelimit())
++						netdev_err(vp->dev, "sendmmsg err=%i\n",
++							result);
++					vp->in_error = true;
++				}
+ 				result = send_len;
+ 			}
+ 			if (result > 0) {
+@@ -867,9 +889,15 @@ static int vector_legacy_rx(struct vector_private *vp)
+ 		vp->dev->stats.rx_dropped++;
+ 	}
+ 
+-	pkt_len = uml_vector_recvmsg(vp->fds->rx_fd, &hdr, 0);
++	pkt_len = uml_vector_recvmsg(vp->fds->rx_fd, &hdr,
++				     vp->has_peer ? VECTOR_EOF : 0);
+ 	if (pkt_len < 0) {
+-		vp->in_error = true;
++		if (vector_peer_error(vp, pkt_len)) {
++			dev_kfree_skb_irq(skb);
++			vector_peer_gone(vp, pkt_len);
++		} else {
++			vp->in_error = true;
++		}
+ 		return pkt_len;
+ 	}
+ 
+@@ -942,7 +970,9 @@ static int writev_tx(struct vector_private *vp, struct sk_buff *skb)
+ drop:
+ 	vp->dev->stats.tx_dropped++;
+ 	consume_skb(skb);
+-	if (pkt_len < 0)
++	if (vector_peer_error(vp, pkt_len))
++		vector_peer_gone(vp, pkt_len);
++	else if (pkt_len < 0)
+ 		vp->in_error = true;
+ 	return pkt_len;
+ }
+@@ -975,7 +1005,9 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
+ 	packet_count = uml_vector_recvmmsg(
+ 		vp->fds->rx_fd, qi->mmsg_vector, budget, 0);
+ 
+-	if (packet_count < 0)
++	if (vector_peer_error(vp, packet_count))
++		vector_peer_gone(vp, packet_count);
++	else if (packet_count < 0)
+ 		vp->in_error = true;
+ 
+ 	if (packet_count <= 0)
+@@ -1032,6 +1064,9 @@ static int vector_mmsg_rx(struct vector_private *vp, int budget)
+ 			 */
+ 			if (skb != NULL)
+ 				dev_kfree_skb_irq(skb);
++			/* No frame is empty: the end of the file, budget times. */
++			if (mmsg_vector->msg_len == 0 && vp->has_peer)
++				vector_peer_gone(vp, -ENOTCONN);
+ 		}
+ 		(*skbuff_vector) = NULL;
+ 		/* Move to the next buffer element */
+@@ -1052,6 +1087,12 @@ static int vector_net_start_xmit(struct sk_buff *skb, struct net_device *dev)
+ 	struct vector_private *vp = netdev_priv(dev);
+ 	int queue_depth = 0;
+ 
++	if (READ_ONCE(vp->peer_lost)) {
++		dev->stats.tx_dropped++;
++		dev_kfree_skb_any(skb);
++		return NETDEV_TX_OK;
++	}
++
+ 	if (vp->in_error) {
+ 		deactivate_fd(vp->fds->rx_fd, vp->rx_irq);
+ 		if ((vp->fds->rx_fd != vp->fds->tx_fd) && (vp->tx_irq != 0))
+@@ -1116,10 +1157,44 @@ static irqreturn_t vector_tx_interrupt(int irq, void *dev_id)
+ 
+ static int irq_rr;
+ 
++static void vector_free_irqs(struct vector_private *vp)
++{
++	if (vp->rx_irq > 0) {
++		um_free_irq(vp->rx_irq, vp->dev);
++		vp->rx_irq = 0;
++	}
++	if (vp->tx_irq > 0) {
++		um_free_irq(vp->tx_irq, vp->dev);
++		vp->tx_irq = 0;
++	}
++}
++
++static void vector_stop_napi(struct vector_private *vp)
++{
++	if (vp->napi_enabled) {
++		napi_disable(&vp->napi);
++		netif_napi_del(&vp->napi);
++		vp->napi_enabled = false;
++	}
++}
++
++static void vector_close_fds(struct vector_fds *fds)
++{
++	if (fds->rx_fd > 0)
++		os_close_file(fds->rx_fd);
++	if (fds->tx_fd > 0 && fds->tx_fd != fds->rx_fd)
++		os_close_file(fds->tx_fd);
++	if (fds->lock_fd >= 0)
++		os_close_file(fds->lock_fd);
++	fds->rx_fd = fds->tx_fd = fds->lock_fd = -1;
++}
++
+ static int vector_net_close(struct net_device *dev)
+ {
+ 	struct vector_private *vp = netdev_priv(dev);
+ 
++	/* It takes the RTNL lock with a trylock only, so this can wait for it. */
++	cancel_delayed_work_sync(&vp->peer_work);
+ 	netif_stop_queue(dev);
+ 	/* Not a shutdown: vector_net_open() starts this timer again. */
+ 	timer_delete_sync(&vp->tl);
+@@ -1129,35 +1204,14 @@ static int vector_net_close(struct net_device *dev)
+ 	if (vp->fds == NULL)
+ 		return 0;
+ 
+-	/* Disable and free all IRQS */
+-	if (vp->rx_irq > 0) {
+-		um_free_irq(vp->rx_irq, dev);
+-		vp->rx_irq = 0;
+-	}
+-	if (vp->tx_irq > 0) {
+-		um_free_irq(vp->tx_irq, dev);
+-		vp->tx_irq = 0;
+-	}
++	vector_free_irqs(vp);
+ 	/* vector_net_open() may fail before setting up NAPI */
+-	if (vp->napi_enabled) {
+-		napi_disable(&vp->napi);
+-		netif_napi_del(&vp->napi);
+-		vp->napi_enabled = false;
+-	}
+-	if (vp->fds->rx_fd > 0) {
+-		if (vp->bpf)
+-			uml_vector_detach_bpf(vp->fds->rx_fd, vp->bpf);
+-		os_close_file(vp->fds->rx_fd);
+-		vp->fds->rx_fd = -1;
+-	}
+-	if (vp->fds->tx_fd > 0) {
+-		os_close_file(vp->fds->tx_fd);
+-		vp->fds->tx_fd = -1;
+-	}
+-	if (vp->fds->lock_fd >= 0) {
+-		os_close_file(vp->fds->lock_fd);
+-		vp->fds->lock_fd = -1;
+-	}
++	vector_stop_napi(vp);
++	/* It can have come while this function waited for the poll. */
++	cancel_delayed_work_sync(&vp->peer_work);
++	if (vp->fds->rx_fd > 0 && vp->bpf)
++		uml_vector_detach_bpf(vp->fds->rx_fd, vp->bpf);
++	vector_close_fds(vp->fds);
+ 	if (vp->bpf != NULL)
+ 		kfree(vp->bpf->filter);
+ 	kfree(vp->bpf);
+@@ -1179,6 +1233,9 @@ static int vector_net_close(struct net_device *dev)
+ 	kfree(vp->fds);
+ 	vp->fds = NULL;
+ 	vp->in_error = false;
++	vp->peer_lost = 0;
++	vp->peer_closed = false;
++	vp->peer_said_gone = false;
+ 	return 0;
+ }
+ 
+@@ -1189,6 +1246,10 @@ static int vector_poll(struct napi_struct *napi, int budget)
+ 	int err;
+ 	bool tx_enqueued = false;
+ 
++	if (READ_ONCE(vp->peer_lost)) {
++		napi_complete_done(napi, 0);
++		return 0;
++	}
+ 	if ((vp->options & VECTOR_TX) != 0)
+ 		tx_enqueued = (vector_send(vp->tx_queue) > 0);
+ 	if ((vp->options & VECTOR_RX) > 0) {
+@@ -1219,6 +1280,132 @@ static void vector_reset_tx(struct work_struct *work)
+ 	netif_wake_queue(vp->dev);
+ }
+ 
++/* NAPI and the IRQs for the FDs. After an error vector_net_close() cleans up. */
++static int vector_start_fds(struct vector_private *vp)
++{
++	struct net_device *dev = vp->dev;
++	int err;
++
++	if ((vp->options & (VECTOR_TX | VECTOR_RX)) &&
++			(get_depth(vp->parsed) > (NAPI_POLL_WEIGHT << 2)))
++		netif_napi_add_weight(dev, &vp->napi, vector_poll,
++				      get_depth(vp->parsed));
++	else
++		netif_napi_add_weight(dev, &vp->napi, vector_poll, NAPI_POLL_WEIGHT);
++
++	napi_enable(&vp->napi);
++	vp->napi_enabled = true;
++
++	/* READ IRQ */
++	err = um_request_irq(
++		irq_rr + VECTOR_BASE_IRQ, vp->fds->rx_fd,
++			IRQ_READ, vector_rx_interrupt,
++			IRQF_SHARED, dev->name, dev);
++	if (err < 0) {
++		netdev_err(dev, "vector_open: failed to get rx irq(%d)\n", err);
++		return -ENETUNREACH;
++	}
++	vp->rx_irq = irq_rr + VECTOR_BASE_IRQ;
++	dev->irq = irq_rr + VECTOR_BASE_IRQ;
++	irq_rr = (irq_rr + 1) % VECTOR_IRQ_SPACE;
++
++	/* WRITE IRQ - we need it only if we have vector TX */
++	if ((vp->options & VECTOR_TX) > 0) {
++		err = um_request_irq(
++			irq_rr + VECTOR_BASE_IRQ, vp->fds->tx_fd,
++				IRQ_WRITE, vector_tx_interrupt,
++				IRQF_SHARED, dev->name, dev);
++		if (err < 0) {
++			netdev_err(dev,
++				"vector_open: failed to get tx irq(%d)\n", err);
++			return -ENETUNREACH;
++		}
++		vp->tx_irq = irq_rr + VECTOR_BASE_IRQ;
++		irq_rr = (irq_rr + 1) % VECTOR_IRQ_SPACE;
++	}
++	return 0;
++}
++
++/*
++ * The program at the other end of a bess socket can end and start again, such as
++ * for an update. While it is away the device has no carrier, so the guest knows.
++ * Once a second this looks if there is a peer again. It runs only then: a device with
++ * a peer pays nothing for it. A peer is back in the log when it stays for a second:
++ * one that takes the connection and closes it gives no line for each try.
++ */
++static void vector_peer_work(struct work_struct *work)
++{
++	struct vector_private *vp = container_of(to_delayed_work(work),
++						 struct vector_private, peer_work);
++	struct net_device *dev = vp->dev;
++
++	/* vector_net_close() has the lock and waits for this function. */
++	if (!rtnl_trylock()) {
++		schedule_delayed_work(&vp->peer_work, 1);
++		return;
++	}
++	if (!vp->opened || !vp->fds)
++		goto out;
++
++	if (!vp->peer_lost) {
++		if (vp->peer_said_gone)
++			netdev_info(dev, "the peer is back after %lu s\n",
++				    DIV_ROUND_CLOSEST(vp->peer_away, HZ));
++		vp->peer_said_gone = false;
++		goto out;
++	}
++
++	if (!vp->peer_closed) {
++		if (!vp->peer_said_gone) {
++			netdev_warn(dev, "the peer has gone (%d): no carrier until it is back\n",
++				    vp->peer_lost);
++			vp->peer_since = jiffies;
++		}
++		vp->peer_said_gone = true;
++		netif_carrier_off(dev);
++		netif_tx_disable(dev);
++		timer_delete_sync(&vp->tl);
++		vector_free_irqs(vp);
++		vector_stop_napi(vp);
++		vector_close_fds(vp->fds);
++		/* This drops all. A reader of the statistics can have the lock. */
++		local_bh_disable();
++		while (vp->tx_queue && vector_send(vp->tx_queue) > 0)
++			cpu_relax();
++		local_bh_enable();
++		vp->peer_closed = true;
++	}
++
++	/*
++	 * The next try, or the look if this peer stays. It is set before
++	 * peer_lost is 0: so a peer that hangs up at once gets one try a second.
++	 */
++	schedule_delayed_work(&vp->peer_work, HZ);
++	if (uml_vector_user_reopen(vp->parsed, vp->fds) < 0)
++		goto out;
++	netdev_reset_queue(dev);
++	if (vector_start_fds(vp) < 0) {
++		vector_free_irqs(vp);
++		vector_stop_napi(vp);
++		vector_close_fds(vp->fds);
++		goto out;
++	}
++	if (vp->bpf)
++		uml_vector_attach_bpf(vp->fds->rx_fd, vp->bpf);
++	vp->peer_closed = false;
++	vp->peer_away = jiffies - vp->peer_since;
++	/* From here on packets go to the new FDs */
++	smp_store_release(&vp->peer_lost, 0);
++	netif_carrier_on(dev);
++	netif_wake_queue(dev);
++	/* What came before the IRQ was there */
++	local_bh_disable();
++	napi_schedule(&vp->napi);
++	local_bh_enable();
++out:
++	rtnl_unlock();
++}
++
+ static int vector_net_open(struct net_device *dev)
+ {
+ 	struct vector_private *vp = netdev_priv(dev);
+@@ -1267,45 +1454,9 @@ static int vector_net_open(struct net_device *dev)
+ 		if (vp->header_txbuffer == NULL)
+ 			goto out_close;
+ 	}
+-	if ((vp->options & (VECTOR_TX | VECTOR_RX)) &&
+-			(get_depth(vp->parsed) > (NAPI_POLL_WEIGHT << 2)))
+-		netif_napi_add_weight(vp->dev, &vp->napi, vector_poll,
+-				      get_depth(vp->parsed));
+-	else
+-		netif_napi_add_weight(vp->dev, &vp->napi, vector_poll, NAPI_POLL_WEIGHT);
+-
+-	napi_enable(&vp->napi);
+-	vp->napi_enabled = true;
+-
+-	/* READ IRQ */
+-	err = um_request_irq(
+-		irq_rr + VECTOR_BASE_IRQ, vp->fds->rx_fd,
+-			IRQ_READ, vector_rx_interrupt,
+-			IRQF_SHARED, dev->name, dev);
+-	if (err < 0) {
+-		netdev_err(dev, "vector_open: failed to get rx irq(%d)\n", err);
+-		err = -ENETUNREACH;
++	err = vector_start_fds(vp);
++	if (err < 0)
+ 		goto out_close;
+-	}
+-	vp->rx_irq = irq_rr + VECTOR_BASE_IRQ;
+-	dev->irq = irq_rr + VECTOR_BASE_IRQ;
+-	irq_rr = (irq_rr + 1) % VECTOR_IRQ_SPACE;
+-
+-	/* WRITE IRQ - we need it only if we have vector TX */
+-	if ((vp->options & VECTOR_TX) > 0) {
+-		err = um_request_irq(
+-			irq_rr + VECTOR_BASE_IRQ, vp->fds->tx_fd,
+-				IRQ_WRITE, vector_tx_interrupt,
+-				IRQF_SHARED, dev->name, dev);
+-		if (err < 0) {
+-			netdev_err(dev,
+-				"vector_open: failed to get tx irq(%d)\n", err);
+-			err = -ENETUNREACH;
+-			goto out_close;
+-		}
+-		vp->tx_irq = irq_rr + VECTOR_BASE_IRQ;
+-		irq_rr = (irq_rr + 1) % VECTOR_IRQ_SPACE;
+-	}
+ 
+ 	if ((vp->options & VECTOR_QDISC_BYPASS) != 0) {
+ 		if (!uml_raw_enable_qdisc_bypass(vp->fds->rx_fd))
+@@ -1317,6 +1468,7 @@ static int vector_net_open(struct net_device *dev)
+ 	if (vp->bpf != NULL)
+ 		uml_vector_attach_bpf(vp->fds->rx_fd, vp->bpf);
+ 
++	netif_carrier_on(dev);
+ 	netif_start_queue(dev);
+ 	vector_reset_stats(vp);
+ 
+@@ -1678,6 +1830,8 @@ static void vector_eth_configure(
+ 
+ 	dev->features = dev->hw_features = (NETIF_F_SG | NETIF_F_FRAGLIST);
+ 	INIT_WORK(&vp->reset_tx, vector_reset_tx);
++	INIT_DELAYED_WORK(&vp->peer_work, vector_peer_work);
++	vp->has_peer	= uml_vector_has_peer(def);
+ 
+ 	timer_setup(&vp->tl, vector_timer_expire, 0);
+ 
+diff --git a/arch/um/drivers/vector_kern.h b/arch/um/drivers/vector_kern.h
+--- a/arch/um/drivers/vector_kern.h
++++ b/arch/um/drivers/vector_kern.h
+@@ -122,6 +122,14 @@ struct vector_private {
+ 	bool in_write_poll;
+ 	bool in_error;
+ 
++	/* A peer that can go and come back (bess), see vector_peer_work() */
++	bool has_peer;
++	int peer_lost;
++	bool peer_closed;	/* the FDs and the IRQs are away */
++	bool peer_said_gone;	/* the log has "gone", and not yet "back" */
++	unsigned long peer_since, peer_away;
++	struct delayed_work peer_work;
++
+ 	/* guest allowed to use ethtool flash to load bpf */
+ 	bool bpf_via_flash;
+ 
+diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
+--- a/arch/um/drivers/vector_user.c
++++ b/arch/um/drivers/vector_user.c
+@@ -331,7 +331,7 @@ hybrid_cleanup:
+  * ECONNREFUSED for both: there only the lock protects it).
+  * Returns the FD of the lock, or -1 with a line in the kernel log.
+  */
+-static int unix_take_src(const struct sockaddr_un *addr)
++static int unix_take_src(const struct sockaddr_un *addr, bool quiet)
+ {
+ 	char lock[sizeof(addr->sun_path) + 8];
+ 	struct stat st;
+@@ -340,13 +340,15 @@ static int unix_take_src(const struct sockaddr_un *addr)
+ 	snprintf(lock, sizeof(lock), "%s.lock", addr->sun_path);
+ 	fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+ 	if (fd < 0) {
+-		printk(UM_KERN_ERR "bess open: cannot open %s, errno = %d", lock, errno);
++		if (!quiet)
++			printk(UM_KERN_ERR "bess open: cannot open %s, errno = %d", lock, errno);
+ 		return -1;
+ 	}
+ 	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+ 		if (errno == EWOULDBLOCK)
+ 			goto in_use;
+-		printk(UM_KERN_ERR "bess open: cannot lock %s, errno = %d", lock, errno);
++		if (!quiet)
++			printk(UM_KERN_ERR "bess open: cannot lock %s, errno = %d", lock, errno);
+ 		goto fail;
+ 	}
+ 	if (lstat(addr->sun_path, &st) < 0 || !S_ISSOCK(st.st_mode))
+@@ -362,13 +364,19 @@ static int unix_take_src(const struct sockaddr_un *addr)
+ 		unlink(addr->sun_path);
+ 	return fd;
+ in_use:
+-	printk(UM_KERN_ERR "bess open: src=%s is in use by another process", addr->sun_path);
++	if (!quiet)
++		printk(UM_KERN_ERR "bess open: src=%s is in use by another process", addr->sun_path);
+ fail:
+ 	close(fd);
+ 	return -1;
+ }
+ 
+-static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
++/*
++ * again: NULL at the first time. Else this is a new try for a peer that has gone:
++ * nothing goes to the log, connect() does not wait for a peer that does not
++ * accept, and *again is the error.
++ */
++static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id, int *again)
+ {
+ 	int fd = -1;
+ 	int socktype;
+@@ -393,6 +401,8 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 	case ID_BESS:
+ 		/* The next kernel of a reboot in place must not inherit it */
+ 		socktype = SOCK_SEQPACKET | SOCK_CLOEXEC;
++		if (again)
++			socktype |= SOCK_NONBLOCK;
+ 		if ((src != NULL) && (strlen(src) <= MAX_UN_LEN)) {
+ 			local_addr = uml_kmalloc(sizeof(struct sockaddr_un), UM_GFP_KERNEL);
+ 			if (local_addr == NULL) {
+@@ -421,18 +431,22 @@ static struct vector_fds *user_init_unix_fds(struct arglist *ifspec, int id)
+ 		goto unix_cleanup;
+ 	}
+ 	if (local_addr != NULL) {
+-		result->lock_fd = unix_take_src(local_addr);
++		result->lock_fd = unix_take_src(local_addr, again != NULL);
+ 		if (result->lock_fd < 0)
+ 			goto unix_cleanup;
+ 		if (bind(fd, (struct sockaddr *) local_addr, sizeof(struct sockaddr_un))) {
+-			printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
++			if (!again)
++				printk(UM_KERN_ERR UNIX_BIND_FAIL, errno);
+ 			goto unix_cleanup;
+ 		}
+ 	}
+ 	switch (id) {
+ 	case ID_BESS:
+ 		if (connect(fd, (const struct sockaddr *) remote_addr, sizeof(struct sockaddr_un)) < 0) {
+-			printk(UM_KERN_ERR "bess open:cannot connect to %s %i", remote_addr->sun_path, -errno);
++			if (again)
++				*again = -errno;
++			else
++				printk(UM_KERN_ERR "bess open:cannot connect to %s %i", remote_addr->sun_path, -errno);
+ 			goto unix_cleanup;
+ 		}
+ 		break;
+@@ -820,7 +834,7 @@ struct vector_fds *uml_vector_user_open(
+ 	if (strncmp(transport, TRANS_L2TPV3, TRANS_L2TPV3_LEN) == 0)
+ 		return user_init_socket_fds(parsed, ID_L2TPV3);
+ 	if (strncmp(transport, TRANS_BESS, TRANS_BESS_LEN) == 0)
+-		return user_init_unix_fds(parsed, ID_BESS);
++		return user_init_unix_fds(parsed, ID_BESS, NULL);
+ 	if (strncmp(transport, TRANS_FD, TRANS_FD_LEN) == 0)
+ 		return user_init_fd_fds(parsed);
+ 	if (strncmp(transport, TRANS_VDE, TRANS_VDE_LEN) == 0)
+@@ -829,6 +843,31 @@ struct vector_fds *uml_vector_user_open(
+ }
+ 
+ 
++/* Is there a program at the other end that can go and come back? */
++bool uml_vector_has_peer(struct arglist *parsed)
++{
++	char *transport = uml_vector_fetch_arg(parsed, "transport");
++
++	return transport && strncmp(transport, TRANS_BESS, TRANS_BESS_LEN) == 0;
++}
++
++int uml_vector_user_reopen(struct arglist *parsed, struct vector_fds *fds)
++{
++	struct vector_fds *new;
++	int err = -EINVAL;
++
++	new = user_init_unix_fds(parsed, ID_BESS, &err);
++	if (!new)
++		return err;
++	/* The queues point to fds->remote_addr: the same address, and it stays. */
++	fds->rx_fd = new->rx_fd;
++	fds->tx_fd = new->tx_fd;
++	fds->lock_fd = new->lock_fd;
++	kfree(new->remote_addr);
++	kfree(new);
++	return 0;
++}
++
+ int uml_vector_sendmsg(int fd, void *hdr, int flags)
+ {
+ 	int n;
+@@ -850,6 +889,8 @@ int uml_vector_recvmsg(int fd, void *hdr, int flags)
+ 	CATCH_EINTR(n = readv(fd, msg->msg_iov, msg->msg_iovlen));
+ 	if ((n < 0) && (errno == EAGAIN))
+ 		return 0;
++	if (n == 0 && (flags & VECTOR_EOF))
++		return -ENOTCONN;
+ 	if (n >= 0)
+ 		return n;
+ 	else
+diff --git a/arch/um/drivers/vector_user.h b/arch/um/drivers/vector_user.h
+--- a/arch/um/drivers/vector_user.h
++++ b/arch/um/drivers/vector_user.h
+@@ -82,6 +82,13 @@ extern char *uml_vector_fetch_arg(
+ 	char *token
+ );
+ 
++/* After uml_vector_user_open(): new FDs for the same peer, quiet. 0 or -errno */
++extern int uml_vector_user_reopen(struct arglist *parsed, struct vector_fds *fds);
++extern bool uml_vector_has_peer(struct arglist *parsed);
++
++/* For flags of uml_vector_recvmsg(): the end of the file is -ENOTCONN */
++#define VECTOR_EOF	1
++
+ extern int uml_vector_recvmsg(int fd, void *hdr, int flags);
+ extern int uml_vector_sendmsg(int fd, void *hdr, int flags);
+ extern int uml_vector_writev(int fd, void *hdr, int iovcount);

@@ -10,6 +10,7 @@
 //    must have no "Budget exhausted" (check.sh).
 //  - The statistics while such bursts come (patch 0123): the driver took a lock
 //    that the interrupt of a packet wants too, and the CPU waited for itself.
+//  - The peer goes and comes back (patch 0127): vecpeer.c.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <linux/ethtool.h>
@@ -36,7 +37,7 @@ static int ifreq_do(int s, const char *ifname, unsigned long op, struct ifreq *r
 	return ioctl(s, op, r);
 }
 
-static int set_up(int s, const char *ifname, int up)
+int vecnet_set_up(int s, const char *ifname, int up)
 {
 	struct ifreq r = {0};
 
@@ -78,7 +79,8 @@ static unsigned short csum(const void *p, size_t n)
 }
 
 // Send one echo request with this id; the number of replies in 2 s, at most max.
-static int echo(const char *peer, int id, int max)
+// max 0: send it one time and wait for nothing.
+int vecnet_echo(const char *peer, int id, int seq, int max)
 {
 	int s = socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_ICMP), got = 0, big = 4 << 20;
 	struct sockaddr_in to = {.sin_family = AF_INET};
@@ -90,8 +92,9 @@ static int echo(const char *peer, int id, int max)
 		return -1;
 	setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &big, sizeof(big));
 	h.un.echo.id = htons(id);
+	h.un.echo.sequence = htons(seq);
 	h.checksum = csum(&h, sizeof(h));
-	for (int t = 0; t < 5 && !got; t++) {
+	for (int t = 0; t < (max ? 5 : 1) && !got; t++) {
 		if (sendto(s, &h, sizeof(h), 0, (struct sockaddr *)&to, sizeof(to)) < 0)
 			usleep(200000);
 		while (got < max && poll(&p, 1, got ? 1000 : 400) > 0) {
@@ -105,6 +108,8 @@ static int echo(const char *peer, int id, int max)
 	return got;
 }
 
+int vecpeer_check(const char *ifname, const char *peer, int away);
+
 int vecnet_check(const char *ifname, const char *peer)
 {
 	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), n = 0, one, many, bursts = 0;
@@ -112,19 +117,19 @@ int vecnet_check(const char *ifname, const char *peer)
 	pid_t p;
 
 	for (int i = 0; i < 2; i++) {
-		if (set_up(s, ifname, 0) != 0 || (n = stats(s, ifname)) <= 0 || set_up(s, ifname, 1) != 0) {
+		if (vecnet_set_up(s, ifname, 0) != 0 || (n = stats(s, ifname)) <= 0 || vecnet_set_up(s, ifname, 1) != 0) {
 			printf("podos-boot: vecnet %s: down, statistics (%d), up: %s\n", ifname, n, strerror(errno));
 			return 1;
 		}
 	}
-	one = echo(peer, 0x5441, 1);
-	many = echo(peer, 0x5442, BURST);
+	one = vecnet_echo(peer, 0x5441, 0, 1);
+	many = vecnet_echo(peer, 0x5442, 0, BURST);
 	p = fork();
 	if (p == 0)
 		while (stats(s, ifname) == n)
 			;
 	for (end = time(NULL) + 4; p > 0 && time(NULL) < end; bursts++)
-		if (echo(peer, 0x5442, BURST) < 1)
+		if (vecnet_echo(peer, 0x5442, 0, BURST) < 1)
 			break;
 	n = p > 0 && waitpid(p, NULL, WNOHANG) == 0 ? n : -1;
 	if (p > 0) {
@@ -134,5 +139,7 @@ int vecnet_check(const char *ifname, const char *peer)
 	printf("podos-boot: vecnet %s: %d statistics while down, %d reply after two times down and up, %d of %d in a burst, "
 	       "%d bursts beside a reader of the statistics\n", ifname, n, one, many, BURST, bursts);
 	close(s);
-	return one != 1 || many < BURST / 2 || n < 1 || bursts < 2;
+	if (one != 1 || many < BURST / 2 || n < 1 || bursts < 2)
+		return 1;
+	return vecpeer_check(ifname, peer, getenv("VECAWAY") ? atoi(getenv("VECAWAY")) : 0);
 }

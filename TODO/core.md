@@ -12491,3 +12491,92 @@ after the second look: the program died after 7 to 18 forks in 4 of 4 runs, and 
 failed. With `0151`: 6,000 to 14,000 forks in each of 4 runs, no error. A second worker
 had the same with a delay of its own. `uml` with one CPU, where the check sleeps: the twin
 that gives up died after 5 and 49 forks; with `0152` 2,792 and 2,917 forks, no error.
+
+# T-233: UML: the program at the other end of the network socket can be updated under a running guest
+
+**Source:** A consumer, 2026-12-25
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+When passt ended and started again, the guest had no network until somebody set its interface
+down and up. The kernel log said `sendmmsg err=-32`.
+
+## Premise
+
+After an error of a call of the host the vector driver stops the interrupts of its FDs and gives
+`NETDEV_TX_BUSY` for each packet. Nothing connects again. The end of the file of a
+`SOCK_SEQPACKET` socket looked like empty packets. A guest with one CPU stood still in the check,
+until its time limit.
+
+## Approach
+
+`linux-7.4/0127`, for the `bess` transport: a work item takes the carrier away, closes the FDs
+and tries to connect one time in a second. The kernel log has one line when the peer goes and one
+when it is back. The other transports stay as they were. `ip link set up` still fails when no
+peer listens. passt patch `0008` is about a connection from the same process while the old one is
+still there; a passt that starts new does not need it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet (vecpeer.c)
+kernels/linux/build.sh uml-inproc boot
+```
+
+2026-12-25, two leased machines, `uml-smp` and `uml-inproc` with 2 CPUs. passt ended 3 times and
+started at once, with a new inode each time. Without `0127` no new TCP connection worked in the
+16 s after the first end. With it the gaps were 1.0 to 1.3 s. passt away for 30 s: a gap of 30.7
+to 31.1 s, in 6 of 6 boots with 1, 2 and 4 CPUs. passt killed while the send queue was full: 18 of
+18 times the network came back, in at most 2.4 s, of which 1 s is the stop before the kill.
+
+# T-234: UML: the guest panics when the network peer takes no packets for half a second
+
+**Source:** The check of T-233, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+"BUG: failure at lib/dynamic_queue_limits.c:99/dql_completed()!" and a panic, when passt was
+stopped for 2 s while the guest sent UDP at full speed. The released `uml-smp` (podos-20261216)
+and `uml-inproc` (vm-20261218) did it in 8 of 8 boots with 2 CPUs. With TCP alone it did not show
+in 10 boots.
+
+## Premise
+
+The driver counts the bytes in its send queue wrong in three places. The work after a TX timeout
+(0.5 s) sets the count to 0 with packets in the queue: the panic. A packet that the full queue
+drops is counted with another lock than the packets that go out: counts get lost, and 1.5 to
+4.5 MB stayed in flight after a flood of 9 s on `uml-inproc`. And a device that goes down leaves
+the packets of its queue in the count; this one was found by reading.
+
+## Approach
+
+`linux-7.4/0128`: the timeout keeps the count and only looks again, a drop takes the lock of the
+completions, and the close sets the count to 0. For older kernels, `vec=0` in the options of the
+network device goes round it: no panic in 10 of 10 boots.
+
+A stop of the peer still writes one `NETDEV WATCHDOG` line about each second while the guest
+sends.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot      # vecnet (vecpeer.c)
+```
+
+2026-12-25, two leased machines. Without `0128` the case "reads nothing for 2 s" panics on
+`uml-smp` and `uml-inproc` (2 CPUs), and a stop of passt panics `uml` in 2 of 2 boots. With the
+first part alone, "stay in flight after a flood" is red on `uml-smp` with 2 and 4 CPUs. With
+`0128` both cases are green on the three targets. 54 boots of `uml-smp` and `uml-inproc` had no
+panic, with 1, 2 and 4 CPUs, UDP to the small peer and to passt and TCP through passt, and stops
+of 1, 10 and 70 s; after UDP nothing stayed in flight. TCP connections can need more than 12 s
+to go on after a stop of 10 s or more, with and without the patch.

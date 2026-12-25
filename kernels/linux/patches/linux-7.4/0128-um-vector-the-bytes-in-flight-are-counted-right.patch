@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 12:30:00 +0000
+Subject: [PATCH] um: vector: the bytes in flight are counted right
+
+The driver tells the network core how many bytes are in its send queue (BQL,
+lib/dynamic_queue_limits.c). It did that wrong in three places:
+
+1. vector_reset_tx(), the work after a TX timeout, set the count to 0 with
+   packets in the queue. When they went out, dql_completed() found more bytes
+   than were sent, and the guest panicked: "BUG: failure at
+   lib/dynamic_queue_limits.c:99/dql_completed()!". A TX timeout comes when the
+   program at the other end takes nothing for 0.5 s and the guest goes on to
+   send: a passt that was stopped for 2 s under a flood of UDP was enough.
+   Nothing is lost at such a timeout. So keep the count, and only look again
+   if the host takes packets.
+2. vector_enqueue() counted a packet that it dropped as complete, with the
+   tail lock. consume_vector_skbs() does the same on another CPU with the head
+   lock, and BQL takes one completion at a time. Counts got lost, and bytes
+   stayed in flight for ever: 1.5 to 4.5 MB after a flood of 9 s on
+   uml-inproc. Take the head lock for it.
+3. vector_net_close() frees the packets in the queue and left them in the
+   count. Set it to 0 there. And wait for the work of 1 before NAPI goes away.
+
+Origin: podos (T-234). Linux 7.3.7 and 7.4 have all three.
+
+Reproducer: "vecnet" of kernels/linux/boot/vecnet.c and vecpeer.c, the cases
+"reads nothing for 2 s" and "stay in flight after a flood", with 2 CPUs.
+Part 3 was found by reading; no run showed it.
+---
+ arch/um/drivers/vector_kern.c | 25 ++++++++++++++++++++++---
+ 1 file changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/drivers/vector_kern.c b/arch/um/drivers/vector_kern.c
+--- a/arch/um/drivers/vector_kern.c
++++ b/arch/um/drivers/vector_kern.c
+@@ -370,12 +370,19 @@ static int vector_enqueue(struct vector_queue *qi, struct sk_buff *skb)
+ 	return queue_depth;
+ drop:
+ 	qi->dev->stats.tx_dropped++;
++	spin_unlock(&qi->tail_lock);
+ 	if (skb != NULL) {
+ 		packet_len = skb->len;
+ 		dev_consume_skb_any(skb);
++		/*
++		 * BQL takes one completion at a time: consume_vector_skbs() on
++		 * another CPU does its own under this lock. Without it counts get
++		 * lost, and bytes stay in flight for ever.
++		 */
++		spin_lock(&qi->head_lock);
+ 		netdev_completed_queue(qi->dev, 1, packet_len);
++		spin_unlock(&qi->head_lock);
+ 	}
+-	spin_unlock(&qi->tail_lock);
+ 	return queue_depth;
+ }
+ 
+@@ -1198,6 +1205,8 @@ static int vector_net_close(struct net_device *dev)
+ 	netif_stop_queue(dev);
+ 	/* Not a shutdown: vector_net_open() starts this timer again. */
+ 	timer_delete_sync(&vp->tl);
++	/* It schedules the poll. No TX timeout comes any more: the queue is off. */
++	cancel_work_sync(&vp->reset_tx);
+ 
+ 	vp->opened = false;
+ 
+@@ -1230,6 +1239,8 @@ static int vector_net_close(struct net_device *dev)
+ 	if (vp->tx_queue != NULL)
+ 		destroy_queue(vp->tx_queue);
+ 	vp->tx_queue = NULL;
++	/* The packets that were in it are gone */
++	netdev_reset_queue(dev);
+ 	kfree(vp->fds);
+ 	vp->fds = NULL;
+ 	vp->in_error = false;
+@@ -1275,9 +1286,17 @@ static void vector_reset_tx(struct work_struct *work)
+ {
+ 	struct vector_private *vp =
+ 		container_of(work, struct vector_private, reset_tx);
+-	netdev_reset_queue(vp->dev);
+-	netif_start_queue(vp->dev);
++
++	/*
++	 * The host took nothing for a while. The packets are still in the queue
++	 * and go out later: so BQL must go on counting them, or
++	 * dql_completed() finds more bytes than were sent, and panics. Look
++	 * again if the host takes packets now.
++	 */
+ 	netif_wake_queue(vp->dev);
++	local_bh_disable();
++	napi_schedule(&vp->napi);
++	local_bh_enable();
+ }
+ 
+ /* NAPI and the IRQs for the FDs. After an error vector_net_close() cleans up. */
