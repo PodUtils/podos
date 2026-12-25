@@ -11207,6 +11207,19 @@ kernels/linux/build.sh uml-inproc all && grep fork_exec "$PODOS_WORK/boot/uml-in
 makes an `mfence` of each `smp_mb()`, `smp_load_acquire()` and `smp_store_release()`:
 9048 in `uml-smp`, 16069 in `uml-inproc`.
 
+## Approach
+
+1. Give `smp_mb()`, `smp_rmb()`, `smp_wmb()`, `smp_store_mb()`, `smp_load_acquire()` and
+   `smp_store_release()` the definitions of native x86. `mb()`, `rmb()` and `wmb()` stay.
+2. Look at each place of `arch/um` that needs a store before a load, also between two
+   host processes, and name them in the header of the patch.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp all && objdump -d "$PODOS_WORK/out/uml-smp/linux" | grep -cw mfence   # 7
+```
+
 ## Done
 
 2026-12-25. `linux-7.4/0164` takes the definitions of native x86 for `uml-smp` and
