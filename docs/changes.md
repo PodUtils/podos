@@ -128,5 +128,15 @@ Changes since `vm-20261218-b1258e1`. The kernel is Linux 7.4 now.
 * A watcher ends the machine with exit 13 when a guest CPU stands still for a minute, and
   says why on the console (T-208).
 * A disk with a COW file opens in `uml-inproc` too.
-* Known: `write()` of 4 KiB on a shared directory has about half the speed of before in
-  `uml-inproc`, and less on a busy host (T-230). Large writes are faster.
+* Against the last release `uml-inproc` starts programs 20 to 30 % faster and switches
+  between them some 10 % faster. Builds are as fast or a little faster.
+* The memory guard is new (T-162, T-163, GitHub #78): when the host gets short of memory,
+  the program that has grown ends, and not a small service or the largest database. A
+  shared file that has grown gets ENOSPC, or SIGBUS as the last means. The guard leaves an
+  eighth of the memory of the host free, at most 900 MiB. A launcher reads the state in
+  the file `UML_DIR/UMID/memory`, and not on the console.
+* The price of the new disk threads, with no way yet to have both: SQLite with one commit
+  for each insert is about 30 % slower on a fast disk (T-207), and `write()` of 4 KiB on a
+  shared directory has about half its speed, less on a busy host (T-230). Large writes
+  are faster.
+* `read()` in a static glibc program costs 1.3 us more: the price of the cure of T-127.

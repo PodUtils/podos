@@ -146,7 +146,12 @@ nothing else uses the bytes. All other instructions keep their trap.""",
      """The host has the private memory of the programs, so the guest counts it. A
 program that starts below a memory limit gets guest pages. The sum of
 programs, guest pages and program copies must fit into mem=: the page cache
-goes first, then the OOM killer of the guest ends a program.""",
+goes first, then the OOM killer of the guest ends a program.
+
+When the host is short, the least of MemAvailable and of what the memory
+limits of the cgroup leave counts. Page cache goes back, then the program that
+has grown is ended. The file memory beside the others of the umid tells the
+host how it is.""",
      ["arch/um/inproc/memory.c"]),
     ("um: inproc: keep a task near its parent or waker",
      """A shell that forks and waits is faster on one CPU. Whether a task sleeps soon

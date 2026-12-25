@@ -1,0 +1,499 @@
+# The tests of check-guard.sh; the lines of a test are for guard.c.
+#
+#   = NAME TOTAL FREE MEM ENDS KEEP [view=V] [stale=MB] [swap=MB] [pressure=N] [given=MB] [most=MS] [cpu=MS] [state=S,S] [none=RE] [ext4] [after=MB] [dryms=MS]
+#   [WORDS OF THE KERNEL]
+#
+# The host has TOTAL MiB and FREE of them left, the guest has mem=MEM. ENDS: who
+# has to be ended (a regular expression, "_" for a space, "nobody"). KEEP: the
+# host has to keep so many MiB at its worst. The reserve of the guard is an
+# eighth of TOTAL, at most 900 MiB. given: the most page cache that may go back
+# between two lines "given". most: the longest round of the guard, and the longest
+# call of the reclaim, in ms. ext4: /dev/ubdb is an empty ext4.
+# state: what the file for the host said, each state once, in this order.
+# none: a line of the console that is a fault (a regular expression, no space).
+# cpu: the most that the guard may run in "work", in ms, more than a thread that only wakes.
+# after: the host may be dry, but it has so many MiB after "host mark after".
+# dryms: the longest time in ms that it may be dry in all.
+#
+# Page cache: a full cache goes back when somebody outside wants the memory.
+= cache 6000 5500 4096 nobody 100
+read 3400
+host take 3800 400
+sleep 14
+# One large program takes the last of the host. An idle one of the same size stays.
+= large 6000 3600 4096 taker 200 state=ok,short,grown
+take idle 1200 0 0
+ready idle 60
+sleep 3
+take taker 2400 300 0
+wait taker 60
+sleep 4
+# A large host: the reserve is 900 MiB there too, and more than that is left.
+= bighost 262144 9500 6144 nobody 5000 state=ok
+take taker 4000 600 0
+wait taker 60
+sleep 3
+# A program with much memory ends, and somebody outside takes some at that moment.
+# What the dead one had is still at the host: the idle one is not to blame.
+= exits 12000 7850 8192 nobody 1
+take idle 3400 0 0
+ready idle 60
+sleep 2
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+take big 3300 0 0
+ready big 60
+sleep 1
+host drip 900 60 1
+kill big
+sleep 3
+host free
+sleep 1
+# A program has grown, somebody outside takes more, and the guest has 2 GiB of page
+# cache that goes back slowly: nobody is ended while some goes.
+= cachefirst 6000 3900 4096 nobody -9999 after=1 page_reporting.hold_ms=2500
+read 2300
+take taker 950 0 0
+wait taker 60
+host drip 400 60 1
+sleep 30
+host mark after
+sleep 2
+# To read what one program shares takes 1.3 s, and another one takes a GiB in a second
+# meanwhile: it is stopped in time.
+= slowlook 6000 3300 4096 taker 60 um.slow_shares_ms=1300
+fork old 200 0 0
+ready old 60
+sleep 3
+take taker 2900 1000 0
+wait taker 60
+sleep 4
+# The host never says what one program shares: the guard goes on without it, nothing
+# waits for ever, and who has taken the memory is ended.
+= stucklook 6000 3300 4096 taker 60 um.slow_shares_ms=600000
+fork old 200 0 0
+ready old 60
+sleep 3
+take taker 2900 1000 0
+wait taker 60
+sleep 4
+# The guard is busy for most of a second in each round, for free pieces go to the host
+# slowly. Who takes memory meanwhile is stopped.
+= busy 6000 3600 4096 taker 60 page_reporting.hold_ms=800
+read 1200
+take taker 3300 900 0
+wait taker 60
+sleep 4
+# A file in a tmpfs and shared memory take the host: they get no more room, and
+# nobody else is ended.
+= shm 6000 3500 4096 nobody 100
+take idle 300 0 0
+ready idle 60
+sleep 2
+shm writer 3100 1000
+wait writer 100
+sleep 4
+= shmap 6000 3500 4096 nobody 100
+take idle 300 0 0
+ready idle 60
+sleep 2
+map mapper 3100 1000
+wait mapper 100
+sleep 4
+# A program fills a tmpfs, and a database beside it goes on touching new pages of its
+# shared buffers: only the first one has no more room.
+= innocent 6000 3500 4096 nobody 100 none=base.got.*signal state=ok,short,grown
+buffers base 4
+ready base 60
+shm writer 3300 1000
+wait writer 100
+sleep 5
+= innocent2 6000 3500 4096 nobody 100 none=base.got.*signal state=ok,short,grown
+buffers base 4
+ready base 60
+map mapper 3300 1000
+wait mapper 100
+sleep 5
+# A program filled shared memory and has ended: there is room for new files and new shared
+# memory again, though the host is still short.
+= latch 6000 3500 4096 nobody -9999 after=100 none=late.*(signal|No.space)
+sleep 2
+map hog 2000 300
+sleep 1
+host leave 60 20000 6
+sleep 7
+host drip -400 60 1
+sleep 4
+shm late 10 100
+wait late 20
+map late2 10 100
+wait late2 20
+host mark after
+sleep 1
+# A crowd of small files in a tmpfs.
+= smallfiles 6000 3500 4096 nobody 40
+small writer 3500 800
+wait writer 100
+sleep 4
+# The guest is full, and the host has room.
+= full 30000 28000 1024 taker 20000 state=ok,full
+take idle 300 0 0
+ready idle 60
+take taker 900 300 0
+wait taker 60
+sleep 3
+# The limit of a cgroup, of the one above it, memory.high, and cgroup v1.
+= v2 3000 2900 4096 taker 100 view=v2
+read 2000
+take taker 3300 300 0
+wait taker 60
+sleep 3
+= v2parent 3000 2900 4096 taker 100 view=v2parent
+read 2000
+take taker 3300 300 0
+wait taker 60
+sleep 3
+# Page cache alone fills the limit: it goes back, and nobody is ended.
+= v2cache 3000 2900 4096 nobody 100 view=v2
+read 3600
+sleep 3
+# Swap that the cgroup may use is room, until it is full or slow.
+= v2swap 3000 2900 4096 nobody 100 view=v2 swap=1500
+take taker 3300 300 0
+wait taker 60
+sleep 4
+= v2swapfull 3000 2900 4096 taker 100 view=v2 swap=700
+take taker 3750 300 0
+wait taker 60
+sleep 3
+= v2swapslow 3000 2900 4096 taker 1500 view=v2 swap=1500 pressure=50
+take taker 3300 300 0
+wait taker 60
+sleep 3
+# At memory.high the host ends nobody: the cache goes back, and no program goes.
+= v2high 3000 2900 4096 nobody 100 view=v2high
+read 2000
+take taker 1200 300 0
+wait taker 60
+sleep 3
+= v2highfull 3000 2900 4096 nobody -9999 view=v2high after=-9999
+read 1000
+take taker 2700 300 0
+wait taker 12
+host mark after
+sleep 3
+= v1 3000 2900 4096 taker 100 view=v1
+read 2000
+take taker 3300 300 0
+wait taker 60
+sleep 3
+= v1parent 3000 2900 4096 taker 100 view=v1parent
+read 2000
+take taker 3300 300 0
+wait taker 60
+sleep 3
+= v1docker 3000 2900 4096 taker 100 view=v1docker
+read 2000
+take taker 3300 300 0
+wait taker 60
+sleep 3
+# Page cache of others in the cgroup can go: it is not a shortage.
+= v2stale 6000 5000 3000 nobody 100 view=v2 stale=4500 state=ok
+take one 1500 0 0
+wait one 60
+sleep 3
+# The host is nearly dry while the guest has grown by less than a quarter of the
+# reserve: the one that grows goes before the host has nothing left.
+= danger 7200 3000 4096 taker 60
+take idle 600 0 0
+ready idle 60
+sleep 2
+host leave 950 1500 4
+sleep 5
+host take 690 300
+sleep 4
+take taker 224 40 0
+wait taker 60
+sleep 5
+host take 30 30
+sleep 3
+# The same on a host that allows few processes: the guard has no threads of its own, and
+# a guest CPU reads the files of the host.
+= fewtasks 7200 3000 4096 taker 60 um.guard_threads=0
+take idle 600 0 0
+ready idle 60
+sleep 2
+host leave 950 1500 4
+sleep 5
+host take 690 300
+sleep 4
+take taker 224 40 0
+wait taker 60
+sleep 5
+host take 30 30
+sleep 3
+# The same with a small guest: also a program of 250 MiB can be too much.
+= dangersmall 7200 3000 4096 taker 10
+sleep 2
+host leave 950 1500 4
+sleep 5
+host take 720 300
+sleep 4
+take taker 300 40 0
+wait taker 60
+sleep 5
+# The host lacks a few MiB of its reserve: that is no reason to end somebody.
+= nearly 7200 3000 4096 nobody 800
+take idle 500 0 0
+ready idle 60
+sleep 2
+host leave 1180 1500 4
+sleep 5
+take taker 300 100 0
+wait taker 60
+sleep 5
+# The limit of the cgroup changes while the guest runs: it counts at once.
+= newlimit 6000 5900 4096 taker 60 view=v2
+take idle 500 0 0
+ready idle 60
+sleep 2
+host limit 2500
+sleep 2
+take taker 2200 300 0
+wait taker 60
+sleep 3
+# Two guests on one host, each with a program that takes: the host is never dry. The
+# end of one in the second guest can be enough for both.
+= two 6000 4000 4096 taker|nobody 100 guests=2
+take idle 200 0 0
+ready idle 60
+sleep 2
+take taker 2600 250 0
+wait taker 100
+sleep 8
+# A fork bomb on a short host: the idle program stays, and the guest answers after.
+# guard-host.py cannot follow thousands of programs that share memory, so what the host
+# has meanwhile says little.
+= bomb 6000 2400 4096 nobody|bomb -9999 after=600
+take idle 700 0 0
+ready idle 60
+sleep 2
+bomb 8
+wait bomb 100
+sleep 4
+host mark after
+sleep 1
+# A crowd takes the memory (make -j): those that take it go, not the idle program.
+= crowd 6000 2300 4096 job[0-9]+(_job[0-9]+)* 100
+take idle 500 0 0
+ready idle 60
+sleep 3
+crowd job 8 160 80
+sleep 25
+# A crowd of small programs on a short host, and new services beside it that are a little
+# larger than each of them: the crowd goes, for it has grown by more.
+= services 6000 2400 4096 job[0-9]+(_job[0-9]+)* -9999 after=100
+sleep 2
+host leave 720 20000 2
+sleep 3
+services svc 5 10
+sleep 1
+crowd job 100 8 0
+sleep 12
+host mark after
+sleep 1
+# A protected server forks and the child writes to all: no small program goes for it.
+= protected 6000 2500 4096 server\+?(_server\+?)? 100
+crowd shell 10 2 0
+take server0 20 0 0
+fork server 1400 300 -500
+ready server 60
+sleep 3
+go
+sleep 25
+# A protected server grows.
+= lowgrow 6000 2500 4096 server 100
+crowd shell 10 2 0
+take server 2400 300 -500
+wait server 60
+sleep 4
+# A fork whose child writes to all, beside a larger idle program.
+= forkidle 6000 3900 4096 big\+?(_big\+?)? 100
+take idle 1400 0 0
+ready idle 60
+fork big 1200 300 0
+ready big 60
+sleep 3
+go
+sleep 25
+# Many small children write to the memory that a fork left shared: no single one shows
+# growth. The crowd goes, not the larger idle program, and no more of it than has to.
+= copies 6000 2900 4096 copies 100 none=ended.([6-9][0-9]|[0-9]{3,}).more
+take idle 700 0 0
+ready idle 60
+sleep 2
+copies copies 240 12
+sleep 45
+# The program that takes the memory may not be ended: then one goes that can help.
+= never 6000 2300 4096 idle 100
+take idle 500 0 0
+ready idle 60
+sleep 3
+take taker 1500 200 -1000
+wait taker 10
+sleep 6
+# The guest starts on a host that is short: a large program goes, services do not.
+= shortstart 12700 650 4096 taker 10
+crowd service 5 30 60
+sleep 3
+take taker 620 200 0
+wait taker 60
+sleep 4
+= shortservices 12700 500 4096 nobody 50
+crowd service 6 40 40
+sleep 8
+# A crowd of forked programs that comes and goes, and does not grow, while
+# somebody outside takes the memory: nobody goes.
+= sample 7200 4500 4096 nobody 0
+churn kids 100 20 4 45
+ready kids 60
+sleep 8
+host leave 700 800 20
+sleep 28
+# More of them, and more that they share: half of what each has was written by itself, so
+# to reckon the sum from a part of them is wrong by hundreds of MiB.
+= sample2 7200 4900 4096 nobody -9999 after=-9999
+churn kids 60 60 3 60
+ready kids 60
+sleep 12
+host mark after
+host leave 700 800 30
+sleep 36
+# Programs read the same files all the time, and somebody outside takes a little
+# at once, now and then, above the reserve: what is in use stays in the cache.
+= drips 12700 3900 4096 nobody 1000 given=800
+loop 1600 45
+sleep 18
+given
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+host take 6 2000
+sleep 1.3
+given
+sleep 12
+given
+# The same at 30 MiB/s, always in one piece: the speed of one moment says that the
+# host is dry soon, that of a second does not.
+= drizzle 12700 4900 4096 nobody 1000 given=800
+loop 1600 45
+sleep 18
+given
+host drip 3 0.1 20
+sleep 22
+given
+# Two loops read more than the cache holds, on a host with room above its reserve:
+# the cache comes as fast as it goes, and nobody outside takes anything.
+= circles 8000 5600 4096 nobody 1000 given=1600
+loop 6000 40
+loop 6000 40
+sleep 10
+given
+sleep 25
+given
+# Fast, with a full cache.
+= fast 12700 7000 4096 nobody 100
+read 3400
+host take 6000 3000
+sleep 8
+# lxcfs: a container over its limit has a MemAvailable of 16 EiB (T-102). The host
+# goes there in one step, so the guest sees no number below its reserve before. The
+# page cache has to go back all the same.
+= wrap 6000 3000 4096 nobody -2000 view=lxcfs after=100 dryms=1500
+read 1000
+host drip 2600 60 1
+sleep 6
+host mark after
+sleep 2
+# A host with room, and a guest that reads and takes: its cache stays.
+= roomcache 16000 14800 4096 nobody 5000 given=50
+given
+read 2000
+take taker 1200 300 0
+wait taker 60
+sleep 2
+given
+# A host with room, as it is nearly always: the guard costs nothing.
+= room 30000 28000 4096 nobody 20000 cpu=100
+work 20
+= roomv2 30000 28000 4096 nobody 20000 cpu=100 view=v2
+work 20
+# A full guest fills the same memory again and again, while it goes back to the
+# host: Linux ends nobody, for what is on its way comes back (T-098).
+= refill 30000 28000 1024 nobody 20000 none=refill:.[1-9][0-9]*.of page_reporting.hold_ms=100
+refill 20 60
+# The guest is full of page cache, clean or just written: that goes, and nobody
+# is ended while there is some (T-098).
+= fullcache 30000 28000 2048 nobody 20000
+read 3000
+take one 1500 600 0
+wait one 60
+sleep 2
+= fulldirty 30000 28000 2048 nobody 20000 ext4
+files 2500 512 25
+sleep 8
+take one 1400 600 0
+wait one 40
+sleep 2
+# Builds: inodes, a cache in small pieces, dirty pages. Then somebody outside
+# takes the memory while they go on. No call and no round of the guard takes long.
+= aged 6000 5200 4096 nobody 100 most=1000 ext4
+files 60000 24 60
+sleep 45
+host take 3300 400
+sleep 18

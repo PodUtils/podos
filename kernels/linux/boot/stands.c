@@ -4,10 +4,12 @@
 // "standstill" (T-208): a CPU spins for ever with interrupts off. The kernel
 // says so and ends; the host looks at the exit code.
 //
-// "stophandoff S" (T-208): two programs on one CPU wake each other for S seconds.
-// The kernel stops the process that a guest CPU leaves, one time, before that
-// one has woken the next (um.stop_handoff). A host can do that at any moment.
-// The caller lets it go on later. The guest is healthy and must live.
+// "stophandoff S W" (T-208): two programs on CPU 1 wake each other for S seconds.
+// The kernel stops the process that a guest CPU leaves, one time
+// (um.stop_handoff=W). A host can do that at any moment. W=1: before it has woken
+// the next thread. W=2: after that, and before it gives back its claim. CPU 0 is idle
+// in that process and holds its other thread, so CPU 1 waits for a claim.
+// The caller lets the process go on later. The guest is healthy and must live.
 //
 // "helddisk DEV S" (T-207): programs write 4 KiB to DEV with O_DIRECT for S
 // seconds, while the host holds the lock of the file of that disk
@@ -330,34 +332,42 @@ static int batch(const char *dev)
 }
 
 // -1: not a line of this file
-static int stophandoff(int secs)
+static int pin(int cpu)
+{
+	cpu_set_t set;
+
+	CPU_ZERO(&set);
+	CPU_SET(cpu, &set);
+	return sched_setaffinity(0, sizeof(set), &set);
+}
+
+static int stophandoff(int secs, int where)
 {
 	int a[2], b[2], fd = open("/sys/module/um/parameters/stop_handoff", O_WRONLY);
-	long t, last, longest = 0, end;
-	cpu_set_t set;
-	char c = 'x';
+	long t, last, longest = 0, end, n = 0;
+	char c = 'x', w = (char)('0' + where);
 	pid_t p;
 
 	if (fd < 0 || pipe(a) || pipe(b))
 		return 1;
-	CPU_ZERO(&set);
-	CPU_SET(1, &set);
 	fflush(stdout);
 	p = fork();
-	if (p < 0 || sched_setaffinity(0, sizeof(set), &set))
+	if (p < 0 || pin(1))
 		return 1;
 	if (p == 0) {
 		close(a[1]);
 		close(b[0]);
+		pin(0);
 		while (read(a[0], &c, 1) == 1 && write(b[1], &c, 1) == 1)
-			;
+			if (++n == 200)
+				pin(1);		// CPU 0 stays in this process, idle
 		_exit(0);
 	}
 	last = now_us();
 	end = last + secs * 1000000L;
-	if (write(fd, "1", 1) != 1)
-		return 1;
 	do {
+		if (++n == 1000 && write(fd, &w, 1) != 1)
+			return 1;
 		if (write(a[1], &c, 1) != 1 || read(b[0], &c, 1) != 1)
 			return 1;
 		t = now_us();
@@ -367,19 +377,19 @@ static int stophandoff(int secs)
 	} while (t < end);
 	close(a[1]);
 	waitpid(p, NULL, 0);
-	printf("podos-boot: stophandoff: the guest CPU stood still for %ld s\n", longest / 1000000);
+	printf("podos-boot: stophandoff: the guest CPU stood still for %ld s (stop %d)\n", longest / 1000000, where);
 	return longest < 20000000;
 }
 
 int stands_check(const char *line)
 {
 	char dev[32];
-	int s;
+	int s, w;
 
 	if (!strncmp(line, "standstill", 10))	// never comes back
 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
-	if (sscanf(line, "stophandoff %d", &s) == 1)
-		return stophandoff(s);
+	if (sscanf(line, "stophandoff %d %d", &s, &w) == 2)
+		return stophandoff(s, w);
 	if (sscanf(line, "diskerror %31s", dev) == 1)
 		return diskerror(dev);
 	if (sscanf(line, "diskfull %31s", dev) == 1)

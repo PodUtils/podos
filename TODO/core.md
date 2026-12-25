@@ -7713,7 +7713,7 @@ connects to a port that is published on an IPv6 address: it passed with the
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -7743,18 +7743,45 @@ has punched the holes. Until then no one can allocate these up to 128 MiB, and
 the allocator does not wait for them. The check stops all processes of the
 guest for 30 ms at a time, which makes that time longer.
 
+Two more causes, shown on 2026-12-24 and 2026-12-25:
+
+1. The lists of the guest CPUs. Linux lets them hold an eighth of all memory, and
+   empties them only when reclaim gives something. A guest of 1 GiB that was full
+   of tmpfs files ended a program with 14 MiB in the free lists and 54 MiB in the
+   lists of the CPUs.
+2. The guard. It took free memory that the host still held for memory in use,
+   called the guest full, and ended a program with 68 to 97 MiB free.
+
 ## Approach
 
-1. Count how often the check fails in a loop.
-2. Show the cause: the number of pages in a report at the time of the OOM.
-3. Make the report smaller when less than, for example, 256 MiB are free, or
-   let the OOM killer wait for a report that is on its way.
+Patch `linux-7.4/inproc/0115`:
+
+1. The guard counts memory in the lists of the CPUs and on its way to the host as
+   free. Free memory that the host still holds does not make the guest full:
+   programs that take memory wait while it goes back, so that all fits into
+   `mem=`, and none is ended for it.
+2. An OOM notifier empties the lists of the CPUs, and waits for the host, before
+   Linux ends a program. It empties the lists 500 times in a second at most.
+3. The test `refill` of `check-guard.sh` fills the last 110 MiB again and again
+   while they go back to the host. `page_reporting.hold_ms=100` makes that time
+   longer.
+
+Rounds with an ended program: released kernel `ee8373f5` 28 of 160 on a runner of
+GitHub (run 51643425160) and 27 of 160 on a leased machine. Patch `0115` with all
+three: 0 of 240 on the same leased machine.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc boot   # stopgo passes 50 times
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG refill fullcache fulldirty   # ended nobody
 ```
+
+## Done
+
+2026-12-25. Patch `inproc/0115`. `refill` on GitHub runners: 0 of 160 rounds ended a program
+or found no memory, the released kernel 26 of 160 (run 51734042724). The job `guard` of
+`kernels.yml` runs the table with it on each build of `uml-inproc`: 0 of 56 tests failed (run
+51745206861).
 
 # T-099: uml-inproc stands still while the host refuses one more thread
 
@@ -7968,12 +7995,19 @@ Steps 1 and 2 are done: the fix is the author's 0011, released in version 10
 none in three later 0.05 s logs (12,047 lines) and in no later test log of
 version 10, so the fix has no proof on a wrapped value yet. Left: step 3.
 
+A proof on a wrapped value, 2026-12-24: the test `wrap` of
+`kernels/linux/boot/check-guard.sh` mounts a file of its own over
+`/proc/meminfo`, whose `MemAvailable` wraps below zero. On a runner
+of GitHub the host was dry for 60 ms with the new guard. On a slower host it was
+dry for 1798 ms with version 9 (`6c05c6b5`) and for 355 to 1011 ms with the new
+one.
+The value comes from the test, not from lxcfs. How often lxcfs prints one is not
+counted.
+
 ## Prove
 
 ```sh
-# on a container with lxcfs, an aged 7G guest, a holder of 4 GiB at full speed:
-grep -c ODD /work/mavail.txt        # lxcfs printed a wrapped value
-grep -c 'sees 18014398' /work/o4-*.gw  # 0 with the fix
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG wrap   # dry-ms= is below 1500
 ```
 
 # T-103: uml-inproc: after a panic of the guest, the host process does not end
@@ -9364,14 +9398,20 @@ write to `rw/` of the seed (`vm/SEED.md`).
 1. `vm-seed alive` reads from `/proc/inproc_memory` what the host has and below
    which size it is short, and writes `host_free_mb=` and `host_short=` to `rw/state`.
    Done. `vm/boot/check.sh` fails when the text of the kernel changes.
-2. The kernel says it in lines `NAME VALUE`, not in a text for people. Then the
-   image reads those.
-3. The text on the console stays as it is.
+2. For the host: `um-memory` writes one line of 128 characters to
+   `UML_DIR/UMID/memory`, with fixed keys: `state`, `host_mib`, `reserve_mib`,
+   `guest_mib`, `ended`, `last` (patch `linux-7.4/inproc/0115`). `vm/README.md` tells a
+   launcher how to read it. Done. `check-guard.sh` checks the states, the count and
+   the last name.
+3. Left: the image still reads two sentences of `/proc/inproc_memory`. Put the same
+   line there, and let `vm-seed` read it.
+4. The text on the console stays as it is.
 
 ## Prove
 
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE .work   # with a holder of memory on the host: rw/state says host_short=1, then 0
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG large full never
 ```
 
 # T-150: A fork that the host refuses leaves a freed MM in the list of the UML kernel
@@ -9878,6 +9918,91 @@ Then 3000 of 3000 power-offs of a busy guest ended (8 at once). The check of
 T-113 now prints the console, the threads and their stacks for a boot that does
 not end.
 
+# T-162: uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory
+
+**Source:** `check-guard.sh`, 2026-12-24 (GitHub #78, limit 4)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A child writes to memory that a fork left shared, and the host gets short. The
+guard ends one of the programs that forked, by their size. An idle program that
+has forked and is larger goes first.
+
+## Premise
+
+The numbers of each process have the shared memory in them before the child
+writes. So no program shows growth. `um_pick()` leaves out only the programs
+that never forked. In the first form of the test `forkidle` the idle program was
+itself a child without an `exec`, and it was ended.
+
+## Approach
+
+1. Keep for each large forked program the share that the last exact look found
+   (`Pss_Anon`), and move it with the mark.
+2. Choose by the growth of that share.
+
+Done in part: a crowd of forked programs that are smaller than 16 MiB each is
+judged by its session, before the largest program of all is taken. Three of 20
+fork bombs had ended the idle program (run 51726073180).
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle   # with "take idle" as a child without an exec
+```
+
+# T-163: uml-inproc: the memory guard ends programs of a crowd that does not grow
+
+**Source:** GitHub #78, limit 6
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+The guard reads the shares of some forked programs and reckons the others from
+them. When members of the sample end, the sum of the crowd moves, although no
+program grew. The guard then ends a program without need.
+
+## Premise
+
+Shown on 2026-12-24 on a quiet runner: in `sample`, 100 children of a parent come
+and go, 20 in a second, while others take the memory of the host. The released
+kernel `ee8373f5` ended children in 5 of 20 runs on one runner (run 51656203900)
+and in 0 of 20 on another. A test build with only the cgroup limits and the count
+of swap did it in 9 of 25 runs. The first form of the test did not see such an
+end: it looked only at the programs of its script, and not at their children.
+
+The guard asked 8 to 64 of the 100 large ones. The error of the sum was larger
+than the growth for which it ends a program.
+
+## Approach
+
+Done in patch `linux-7.4/inproc/0115`:
+
+1. As many are asked as fit into 50 ms, at most 1024.
+2. The guard reckons the error of the sum and of the mark from the programs that
+   were asked. Growth must be larger than four times that error. The sum of the
+   private memory (`statm`), which has no such error, shows growth too.
+
+Left: in a crowd that is too large for 50 ms, writes to memory that a fork left
+shared are seen later than before.
+
+Result: 40 of 40 runs of `sample` ended nobody (runs 51643425160 and 51656203900).
+
+## Prove
+
+```sh
+for i in $(seq 20); do kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample; done   # no program is ended
+```
+
 # T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
 
 **Source:** Kernel logs of hosted machines, 2026-12-24
@@ -10190,6 +10315,212 @@ name of the function. It does not end a guest that the host holds up.
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # bigrange, standstill, few processes
+```
+
+# T-175: uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host
+
+**Source:** The records of the author of the series, read on 2026-12-24. No issue
+has these points.
+**Category:** research
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+These limits of `um-memory` were measured on other hosts, before the change for
+GitHub #78:
+
+1. The first giving back on a guest that has worked for hours: about 300 MiB/s.
+   A program outside that takes memory faster empties the host.
+2. One `smaps_rollup` of one program: 20 to 50 ms for each GiB. A host thread
+   reads it now, and the guard looks at the host meanwhile. After 2 s with no
+   answer the guard goes on without it, and says so (test `stucklook`).
+3. Page tables of the host: programs keep the memory of the guest mapped. 2 GiB
+   of page tables came in 209 s.
+4. Writable and executable memory that is mapped two times counts two times.
+5. A program under a small memory limit, with huge pages set to `always`, is
+   ended at its limit for memory that it does not use.
+6. Not fully explained, and not a fault of the guard: with the series before
+   `inproc-5` a guest stood still in 10 of 40 fork bombs (runs 51726073180 and
+   51734042724, kernel of b62f87e). In the first four, all host threads slept in
+   a futex. The threads of both guest CPUs were in `um_park_loop()`: a
+   CPU was given to a host process and did not come back. The five threads of the
+   guard had no question to answer, so no read of `smaps_rollup` was the cause.
+   On top of `inproc-5` it came in 0 of 40. Which patch cures it was not tested.
+
+## Premise
+
+Measured in passing on a runner of GitHub with 4 CPUs, 2026-12-24:
+
+| Point | Result | Test |
+| --- | --- | --- |
+| 1 | 1119 MiB/s over a second after 45 s of small files on an ext4; 3400 MiB/s with a clean cache | `aged`, `fast` |
+| 2 | 7.4 ms for 2600 MiB in a parent and its child, 17.6 ms for 2273 MiB in 100 children | `forkidle`, `sample` |
+
+A guest of 45 s is not one that has worked for hours. `guard-host.py` prints the
+most page tables of each test (`page-tables=`). Points 4 and 5 were not run.
+
+## Approach
+
+1. Run a guest for six hours with builds, then take 4 GiB outside. Note the speed
+   of the giving back and the page tables each minute.
+2. For 2: read the shares of a large program in parts. `/proc/PID/pagemap` can be
+   read in parts, and bit 56 says that no other process has the page. Measure its
+   cost first.
+3. For 3: a limit for the page tables. The guard drops the mapping of the memory
+   file in programs that sleep, as `um_trim_first()` does for the first process.
+4. For 4 and 5: a small program for each, then a test in `guard-tests.txt`.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG aged   # with "files" for six hours; page-tables= stays below 256
+```
+
+# T-176: A full guest of the other kernels can end a program while memory is free in the lists of its CPUs
+
+**Source:** The work on T-098, 2026-12-24
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Linux lets the lists of the CPUs hold up to an eighth of all memory. When reclaim
+gives nothing, it ends a program and does not empty these lists. A small guest
+with no swap that is full of tmpfs files can lose a program while tens of MiB are
+free.
+
+## Premise
+
+Shown on `uml-inproc` only (T-098). By reading, `mm/page_alloc.c` of Linux 7.4 does
+the same in each kernel: `__alloc_pages_direct_reclaim()` calls
+`drain_all_pages()` only after progress. The guard of `uml-inproc` is not in the
+other kernels.
+
+## Approach
+
+1. Run the steps of `refill` (`kernels/linux/boot/guard.c`) in `uml-smp` with
+   `mem=1G` and 4 CPUs.
+2. When it fails: empty the lists one time in `__alloc_pages_may_oom()`, as a patch
+   for all targets. Look first if a newer Linux has it.
+
+## Prove
+
+```sh
+# "refill 20 60" in a uml-smp guest of 1 GiB: 0 of 20 rounds had no memory
+```
+
+# T-177: uml-inproc: memory of the guest kernel that grows on a short host is not stopped
+
+**Source:** The review of patch `0115`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The guard ends programs for their private memory, and makes a tmpfs full for
+files and shared memory. Buffers of pipes and sockets, and other memory of the
+guest kernel, are in none of the two. A program that fills them empties the host.
+
+## Premise
+
+By reading only: `um_programs()` and `um_shm_check()` of
+`arch/um/inproc/memory.c` count private memory and `NR_SHMEM`. `mem=` still limits
+the sum.
+
+## Approach
+
+1. A test that fills pipes (`F_SETPIPE_SZ`) at 500 MiB/s on a short host.
+2. Compare all that the guest has in use and cannot give back (`um_fixed()`) with its
+   value at the mark. When that has grown and programs and files have not, stop
+   those that take memory in the kernel.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG pipes   # a new test: the host keeps 100 MiB
+```
+
+# T-178: uml-inproc and uml-smp: a guest CPU makes the holes for free memory
+
+**Source:** The review of patch `0115`, 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Free page reporting calls `fallocate(FALLOC_FL_PUNCH_HOLE)` on the guest CPU that
+runs its worker. When the host holds this call up, the guest CPU takes no
+interrupt, and soon all others wait for it.
+
+## Premise
+
+By reading only: `uml_free_report()` of `arch/um/kernel/free_report.c`. One hole
+takes 10 to 600 us. The memory file is on a tmpfs, but at the limit of a cgroup, or
+when the file is on a disk, the call can sleep. The host threads of
+`arch/um/inproc/eyes.c` read files only.
+
+## Approach
+
+1. Count the time of the longest hole on a host at its limit.
+2. Make the holes on a host thread, a batch at a time. The worker sleeps
+   meanwhile.
+
+## Prove
+
+```sh
+# "a hole costs it" and the longest hole in /proc/inproc_memory; no RCU stall while the thread sleeps for 10 s
+```
+
+# T-179: uml-inproc: a fork bomb makes a short host dry for seconds
+
+**Source:** `check-guard.sh`, test `bomb`, 2026-12-25 (run 51734042724)
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A fork bomb on a host with 2400 MiB free: the guard ends the bomb and keeps the
+idle program, in 20 of 20 runs. But the host has nothing left for 0.04 to 13.6 s,
+in half of the runs for more than 7 s. A host at a real limit can end the whole
+guest in that time.
+
+## Premise
+
+The numbers of the host are from a simulation, which counts memory that
+thousands of programs share only about. The log shows two causes:
+
+1. From the first dry moment to the first end it takes 1.7 s: an exact look at
+   thousands of programs, and three rounds.
+2. A round ends 70 to 370 programs, and the next one comes 0.3 to 0.9 s later,
+   when their host processes are gone. What a program frees is reckoned too high
+   when its parent has also grown since the mark: 70 were counted as 376 MiB.
+
+## Approach
+
+1. Reckon what a forked program frees with `um_forked_frees()` also when it has
+   grown.
+2. When the host is dry, end as much as is missing, not half of it.
+3. With a real memory limit (`GUARD_REAL=cgroup`), see if the guest survives.
+
+## Prove
+
+```sh
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # dry-ms= stays below 2000 in 20 of 20 runs
 ```
 
 # T-180: uml-smp: a program with the alignment check flag loses its stub
@@ -11328,7 +11659,11 @@ the kernel any more.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
 5. The boot check `stophandoff`: the host stops the process that a guest CPU leaves, in
    the middle of the hand-over (`um.stop_handoff`). The watcher ended a healthy guest
-   there: 3 of 3 with a script that searches this moment.
+   before the leaving thread had woken the next one (3 of 3 with a script that searches this
+   moment), and before it had given back its claim (one run of the boot check).
+6. The watcher asks the host about each process of the guest before it blames the guest. A
+   guest CPU waits for a thread that is no guest CPU in the hand-over, in `um_claim()`,
+   `um_gs_begin()`, a fork, for the zygote, and for `um_list_lock`.
 
 ## Prove
 
@@ -12012,6 +12347,41 @@ kernels/linux/build.sh uml-smp all
   `Kernel panic - not syncing: Segfault with no mm`.
 
 ---
+
+# T-232: No image of podos has a browser, or Docker for a box of its own
+
+**Source:** PodUtils/podinit#6 (requirement 4), 2026-12-06, and GitHub #3
+**Category:** feature
+**Milestone:** M2
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+podinit asks for two variants of `agent-box`: `+browser` (Chromium and what it needs, for
+tests with a page) and `+dind` (Docker with compose and buildx, in the box). podos has
+answered neither.
+
+## Premise
+
+`agent-box-dev` has the tools of a developer, and no browser. The disk of `vm/` has Docker,
+the OCI images do not. Not looked at yet: which of the two podinit still wants after
+`PodUtils/podvm#783`, how large each layer gets, and whether the sandbox of Chromium
+works in each rung.
+
+## Approach
+
+1. Ask podinit in #3 which variants it takes, and when.
+2. Build each one as a layer on `agent-box`, as `agent-box-dev` is built: pinned packages, the
+   trust check, a smoke test (`chromium --headless` prints a page; `docker run` in the box).
+3. Add them to `images.yml` and to the set descriptors.
+
+## Prove
+
+```sh
+gh workflow run images.yml -f images="agent-box-browser agent-box-dind"
+```
 
 # T-230: UML: a write-back for hostfs, so that small writes on a share are fast again
 

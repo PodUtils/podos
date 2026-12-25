@@ -104,7 +104,7 @@ These words change a default:
 | `um_host_free=MB` | `uml-smp`, `uml` | how much memory the machine leaves for the host, 0 is off | it chooses by itself, also in a container with a limit (`kernels/README.md`). `uml-inproc` has its own guard |
 | `uml_threads=N` | `uml-smp` | N = `ncpus` when the threads of a program compute or make system calls: 4 threads did 4 times the computing and 2.3 to 5 times the calls | off. Leave it off when threads map and unmap memory all the time: that was 2 times slower on one of two hosts (`kernels/README.md`, "Threads") |
 | `um.oom_score_adj=N` | `uml-inproc` | the score on the host of a program that has 0 in the machine | 500 |
-| `sysctl.kernel.threads-max=N` | `uml-inproc` | the host limits processes, and `uml-inproc` stands still at the limit (T-099): 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. With `uml-smp` and `uml` a `fork()` fails at the limit, and the machine goes on |
+| `sysctl.kernel.threads-max=N` | `uml-inproc` | the host limits processes, and `uml-inproc` ends at the limit with exit code 15 after a minute (T-099): 4/5 of the limit, divided by `ncpus`, is safe | a value from the size of the memory. With `uml-smp` and `uml` a `fork()` fails at the limit, and the machine goes on |
 | `sysctl.NAME=VALUE` | all | wins over `/usr/lib/sysctl.d/60-podos-vm.conf` of the image. `/etc/sysctl.d` in the machine wins over both | the image: `vm.dirty_bytes` 200 MB, forwarding on |
 | `uml_dir=DIR umid=NAME` | all | the place of the socket for `uml_mconsole` | `~/.uml/` and a name by chance |
 
@@ -135,6 +135,42 @@ left. Start no machine while the result is below 1 GB.
   guard, `uml-smp` and `uml` by `um_host_free=`. A `uml-smp` or `uml` of a release
   before that word gives no page cache back (GitHub #74): take 1 GB more off `free`
   there.
+
+### The memory of the host
+
+`uml-inproc` writes one line to `UML_DIR/UMID/memory` (the words `uml_dir=` and
+`umid=`), one second after a change, and some seconds after it when the host is
+very busy or its disk slow:
+
+```text
+state=short host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
+```
+
+| `state` | What to tell the person |
+| --- | --- |
+| `ok` | nothing |
+| `short` | other programs on the host have the memory. The machine has given its page cache back and is slower |
+| `grown` | programs in the machine, or files in its `/dev/shm`, take more than the host has. The program that has grown can be ended |
+| `full` | the machine has used all of its `mem=` |
+
+* Read the line when you want to know, for example each ten seconds. It has 128
+  characters and a line end. Read again when it is shorter or empty: the kernel
+  writes it at that moment.
+* When `ended` is larger than before, the guard has ended a program: `last` has
+  its PID in the guest and its name. The number begins at 0 with each start.
+* Before the start there is no file, or an old one after a hard end: delete it.
+* `reserve_mib` is what the machine leaves to others: an eighth of the memory of
+  the host, or of its limit, and at most 900 MiB. Below it the state is not `ok`.
+* On a short host only the file or the shared memory that has grown gets no more
+  room: its writer gets `ENOSPC`, or `SIGBUS` at a touch. This begins when less than
+  half of the reserve is left and page cache cannot help, and always when less than
+  a quarter is left. The kernel log of the machine says `um-memory: the host is
+  short of memory: no more room for a file in shared memory (inode N) ...
+  NAME[PID] gets ENOSPC or SIGBUS`. A database beside it that touches some new pages
+  of its buffers goes on, up to 16 MiB of them. When the file is removed, there is
+  room for new files again.
+* `uml-smp` and `uml` write no such file. The text of `um-memory:` on the console
+  can change: do not search for it.
 
 ### The end of a life
 

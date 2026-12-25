@@ -1435,7 +1435,7 @@ fault of this kernel that lost memory or ended the machine:
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
 | `standstill` | a guest CPU that spins for ever with interrupts off: the kernel names the function, and the machine ends with exit code 13 (patch `inproc/0126`) |
-| `stophandoff` | the host stops the process that a guest CPU leaves for 30 s, in the middle of the hand-over: the kernel says that the host holds up that CPU, and the guest lives (patch `inproc/0126`) |
+| `stophandoff` | the host stops the process that a guest CPU leaves for 30 s, in the middle of the hand-over, at two places: the kernel says that the host holds up a CPU, and the guest lives (patch `inproc/0126`) |
 | `helddisk` | the host holds the file of the disk while 80 programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
 | `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
 | `batch` | three reads in one `io_submit()`, and the host has only the last one in its cache: all three end (patch `inproc/0132`). It needs `strace` on the host |
@@ -1531,11 +1531,93 @@ the reason. The rules:
 **Memory.** The kernel thread `um-memory` keeps all that the machine takes
 from its host within `mem=`, and it gives memory back when the host gets
 short: free pages, then page cache. It leaves an eighth of the host's memory
-free, at most 900 MiB (`um.host_low=MIB` sets another value). When nothing
-more goes back, it ends one program at a time. If the host is short, this is
-the program that has grown since the host had enough, else the largest one.
-When only others on the host take the memory, the guest gives what it can.
-`/proc/inproc_memory` shows the numbers.
+free, at most 900 MiB, the reserve (`um.host_low=MIB` sets another value).
+
+* What the host has left is the least of `MemAvailable` in `/proc/meminfo` and
+  of what each memory limit of the cgroup leaves, also of the cgroups above it:
+  `memory.max` and `memory.high` (v2), `memory.limit_in_bytes` (v1). Page cache
+  in the cgroup counts as free (`inactive_file`, `active_file`,
+  `slab_reclaimable`). The memory file of the guest on a tmpfs does not.
+* Swap that the cgroup may still use (`memory.swap.max`, v2) is room: page cache
+  goes back, but no program is ended. It is no room when it is full, or when it
+  is slow: all programs of the cgroup have stood still for 10 % of the last ten
+  seconds (`full avg10` of `memory.pressure`). The swap of a host without a limit
+  for the guest does not count, because other programs would go to it.
+* The host ends a program at `memory.max`. At `memory.high` it only slows the
+  guest down: page cache goes back for it, and the guard ends no program.
+* When nothing more goes back, the guard ends one program at a time, and only
+  when the programs of the guest have grown since the host last had its reserve:
+  by a quarter of the reserve, or by half of what the host has left when that is
+  less. It ends the program that has grown. When that one had grown by little of
+  what is missing (a fork bomb), up to 1024 others of its session go with it.
+  When a child writes to memory that a fork left shared, it ends one of those that
+  forked. While 4 MiB in a second still go back, the programs wait and nobody is
+  ended, unless the host has less than 32 MiB left.
+* Files in a tmpfs and shared memory do not come back when a program ends. When
+  they have grown on a short host, the file that has grown gets no more room: a
+  write gives `ENOSPC`, a touch of shared memory `SIGBUS`. Growth is counted for
+  each file from the time when the host was last above its reserve. A file must
+  have a quarter of all growth, and 16 MiB. This begins when less than half of
+  the reserve is left and page cache cannot help. When a quarter is left,
+  16 MiB are enough, and a file that is new since then gets 1 MiB, or nothing when
+  an eighth is left. A program that touches some new pages of older shared memory
+  gets them. The kernel log has one line for each file: `um-memory: the host is
+  short of memory: no more room for a file in shared memory (inode N) ...`.
+* Limit: other memory of the guest kernel (pipes, sockets) that grows on a short
+  host is not stopped.
+* Host threads that carry no guest CPU read the files of the host
+  (`arch/um/inproc/eyes.c`). A slow host holds up no guest CPU with them. When the
+  guard is busy and the host falls to half of the reserve, one of these threads
+  stops the programs that take memory.
+* These are five threads. A host that leaves less than 256 processes to the kernel
+  gets none of them, and a guest CPU reads the files, as with
+  `um.guard_threads=0`. A read that the host holds up then holds up that CPU, and
+  no thread stops the programs while the guard is busy.
+* When the guest itself has used up `mem=` and the host has room, the largest
+  program is ended, as Linux does it. When both are short, the one that has grown.
+* A crowd (a build, a fork bomb) is judged by its session: the session that has
+  grown most loses programs, not a new small service beside it. When forked
+  programs write to memory that they share, no single one shows growth: the
+  session with most forked memory loses programs. When neither explains the
+  growth, the largest program is ended, and the kernel log says so.
+* A program with a negative `oom_score_adj` counts for less, in proportion to
+  its own size: with -500 for half. A program with -1000 stays.
+* A guest that starts on a host without the reserve has 384 MiB for its
+  services. What its programs take above that is growth.
+* When only others on the host take the memory, the guest gives what it can.
+* Memory can be free and in no free list: up to an eighth of `mem=` in the lists
+  of the guest CPUs, and up to 128 MiB on its way to the host. The guard counts
+  it as free. The OOM killer of Linux takes it back before it ends a program.
+  Free memory that the host still holds does not make the guest full: programs
+  that take memory wait while it goes back, and none is ended for it.
+* Of a crowd that forked, the guard reads the shares of as many as fit into 50 ms
+  and reckons the others. Growth must be larger than the error of that number.
+
+`/proc/inproc_memory` shows the numbers in the guest. For the host, the file
+`UML_DIR/UMID/memory` has one line of 128 characters:
+
+```text
+state=grown host_mib=512 reserve_mib=900 guest_mib=2100 ended=1 last=213:python3
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `ok` | the host has its reserve |
+| `short` | the host is short, and the guest has not grown |
+| `grown` | the host is short, and programs, or files in a tmpfs, of the guest have grown |
+| `full` | the guest has used all of its `mem=` |
+
+`host_mib` is what the host has left, `ended` the number of programs that the
+guard has ended, and `last` the PID in the guest and the name of the last one.
+
+`boot/check-guard.sh IMAGE WORKDIR ZIG [TEST...]` tests the guard against a host
+of any size: `guard-host.py` puts its own files over `/proc/meminfo` and
+`/sys/fs/cgroup` in a user namespace. `GUARD_REAL=docker` or `cgroup` takes a real
+limit and the OOM killer of the host. `boot/guard-tests.txt` has the tests.
+`boot/guard-cost.sh` runs the same work with two kernels and prints the times.
+Two words are for the tests only: with `page_reporting.hold_ms=N` free memory
+stays away for N ms longer on its way to the host, and with
+`um.slow_shares_ms=N` a look at the shares of a program takes N ms longer.
 
 * The `oom_score_adj` of a program also sets that of its host process: 0 is
   500 (`um.oom_score_adj=N` sets another value), -1000 is 50, 1000 is 1000.
