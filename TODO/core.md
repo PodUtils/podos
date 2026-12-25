@@ -8548,10 +8548,11 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 
 ## Approach
 
-1. Take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
-2. Give the nested check a test for each item that fails without the fix.
-3. Find the cause of the hang on the Xeon 8370C, or refuse such a CPU with one
-   clear line.
+1. Done: take each fix as a patch of its own in `patches/pvm-74/`, with its origin.
+2. Done: give the nested check a test for each item that fails without the fix. Five
+   have none, because no machine or no guest can show the fault: the L1D flush,
+   `TSC_AUX`, `0044`, `0050` and `0053` (`PVM-SECURITY.md`).
+3. Done: the cause of the hang on the Xeon 8370C (below).
 4. Remove `HOLD` from `pvm-host.env` after a second review.
 
 ## Prove
@@ -8572,16 +8573,19 @@ has a patch, in the build after `549de14`:
 * `0043`: vmalloc area size after KASLR; `vmalloc_check()` in `boot/feat.c`
   tests it.
 
-`main` has `0003` to `0043` since `44dae7a`. `pvm-host` keeps its `HOLD=` for
-these open review items (`kernels/linux/PVM-SECURITY.md`):
+`main` has `0003` to `0043` since `44dae7a`.
 
-* PVCS lifetime while a memory slot changes.
-* Paging-mode and CR3 validation in `handle_hc_load_pagetables()`.
-* `SYSRET` selector frame checks on the full entry path.
-* `STAR` and the DS selector.
-* `TSC_AUX` and CPUID-faulting MSR write status.
-* L1D flush before guest entry.
-* Host `WARNING` when a guest does not enter PVM mode.
+2026-12-25. Patches `0044` to `0053` close the open items and what a review of the
+whole module found. `kernels/linux/PVM-SECURITY.md` has a table with the patch, the
+test and the red result of each, and the list of what a hostile guest can try.
+The nested check has the tests `abi` and `stress`. Run 51818199202 is green with
+all of them on an AMD EPYC 7763.
+
+The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and
+`0037` repair. The other facts that no machine could show are in T-280.
+
+Left: a second person reads `0044` to `0053`. Then `HOLD` goes from
+`pvm-host.env`.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
@@ -9845,7 +9849,7 @@ the flags as `cpu_flags`.
 **Milestone:** M3
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9861,16 +9865,23 @@ Since 2026-12-24 `kernels.yml` opens `/dev/kvm`, and `boot/record.sh` boots
 
 ## Approach
 
-1. Boot `pvm-host` in QEMU, load `kvm_pvm`, and boot `pvm-guest` in it.
-   Record it as `boot pvm-guest N`. The target `pvm-host` has `HOLD` (T-116).
+1. Done: the job `pvm-nested` of `kernels.yml` boots `pvm-host` in QEMU, loads
+   `kvm_pvm`, and boots `pvm-guest` in it. `bootreq.py --boot` then adds the boot to
+   the manifest of `pvm-guest`. The job runs only when the run has both targets, so a
+   release has the value when `HOLD` of `pvm-host` is gone (T-116).
 2. Done: `UML_GVISOR: require` in the `linux` job of `kernels.yml`. There is no
    target `uml-gpu`: `uml` and `uml-smp` run in the sandbox (T-152).
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh pvm-guest all   # record.txt has "boot kvm-guest 2"
+gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: "bootreq.py: boot pvm-guest 2"
 ```
+
+## Done
+
+2026-12-25. Run 51818199202: the manifest of `pvm-guest` has `ncpus_verified` `[2]` for
+the mode `pvm-guest`, and its `SHA256SUMS` holds.
 
 # T-160: The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS
 

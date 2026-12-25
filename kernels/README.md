@@ -1238,7 +1238,7 @@ Each object of `modes`:
 | --- | --- |
 | `mode` | `host`, `kvm-guest`, `pvm-guest`, `tcg-guest`, `uml-ptrace`, `uml-seccomp`, `uml-inproc` |
 | `isolation_grade` | `none` (a host kernel), `trusted` (only for a guest that the host trusts: UML and PVM), `untrusted` (a boundary, with a launcher that enforces its own policy) |
-| `ncpus_verified` | the CPU counts that the boot check booted, from the kernel log of each boot. Empty: no boot check in this mode |
+| `ncpus_verified` | the CPU counts that the boot check booted, from the kernel log of each boot. Empty: no boot check in this mode. For `pvm-guest` the job `pvm-nested` adds it (`bootreq.py --boot`), in a run that also builds `pvm-host` |
 | `trust_note` | UML: who may use one guest. In a `uml-seccomp` guest each local user is root to the guest |
 | `ncpus_max` | the most CPUs: `CONFIG_NR_CPUS` with SMP, and 1 for `uml-ptrace` (`os_early_checks()` stops with more) |
 | `cmdline` | the words that select the mode: `seccomp=off`, `seccomp=on` |
