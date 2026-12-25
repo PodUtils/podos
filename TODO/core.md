@@ -8556,7 +8556,7 @@ smoke program of a port to 7.4 stopped before its first call.
 ## Premise
 
 `lkl/linux` has no tree after 6.18 (master `0c39b6fbf482`, read on 2026-12-25), so
-podos keeps the port as `kernels/lkl/patches/0001`.
+podos keeps the port as `0001` of `kernels/lkl/patches/`.
 
 The cause: `lkl_run_init()` set `init_pid_ns.child_reaper` to 0 and then started
 `idle_host_task`. `alloc_pid()` of 7.4 gives -EINVAL for each PID but 1 in a
@@ -8574,6 +8574,12 @@ returned and that the first `lkl_syscall()` waited.
 4. `kernels/lkl/check.sh`: the tests of LKL as static programs, `virtio-race.c` and
    `kallsyms.c`, in each build.
 5. The 6.18 pin, its patches and its kept copy are deleted.
+
+## Prove
+
+```sh
+kernels/lkl/build.sh all   # smoke, then 9 lines "check: ..."
+```
 
 ## Done
 
@@ -8602,13 +8608,6 @@ Measured on 2026-12-25 on a Linux 6.18 x86_64 test machine with 5 CPUs:
 `crc32c`, `xxhash`, `sha256` and `blake2b`. The file `/proc/crypto` is gone. No program
 could use an algorithm of that list: the socket for it (`AF_ALG`, `CRYPTO_USER_API`) was
 off on 6.18 too. `CRYPTO_ANSI_CPRNG` of the LKL configuration does not exist on 7.4.
-
-## Prove
-
-```sh
-kernels/lkl/build.sh all   # smoke, then 9 lines "check: ..."
-```
-
 
 # T-116: PVM host interface updates and open review items
 
@@ -13249,6 +13248,12 @@ built `linux-libc-dev` and deleted it.
 so nothing writes headers during the copy. `build.sh` sets it, and stops when a
 headers package holds a `.tmp_*`.
 
+## Prove
+
+```sh
+dpkg-deb -c linux-headers-*.deb | grep -c '/\.tmp_'    # 0
+```
+
 ## Done
 
 Measured on 2026-12-25 with a small x86_64 kernel, `make -j4 bindeb-pkg`, and a
@@ -13259,13 +13264,6 @@ Measured on 2026-12-25 with a small x86_64 kernel, `make -j4 bindeb-pkg`, and a
 * With it, 3 builds gave no such file and one SHA-256 (`7a610ec8ed7133e7...`).
 
 Not run: a full build of `native-arm64` and `native-x86_64` with the patch.
-
-## Prove
-
-```sh
-dpkg-deb -c linux-headers-*.deb | grep -c '/\.tmp_'    # 0
-```
-
 
 # T-235: UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s
 
