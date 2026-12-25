@@ -6726,7 +6726,7 @@ before the change) print `check: boot: pass`.
 **Milestone:** M3
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6784,6 +6784,16 @@ python3 -I kernels/linux/tests/bootreq-test.py
 python3 -I kernels/linux/bootreq.py --verify DIR   # DIR: the assets of a release
 python3 kernels/sets.py --verify DIR   # the set digests still verify
 ```
+
+## Done
+
+2026-12-25. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`) and `vm-20261225-dac5838` have the manifests `podos-artifact-2`
+with `boot_requirements`. GitHub #44 names both releases.
+`python3 -I kernels/linux/bootreq.py --verify DIR` over the manifests of the release: `13
+manifests of a kernel or a library, 0 faults`. `kernels/linux/tests/bootreq-test.py` is in the
+gate, and the gate of run 51774216623 passed. `kernels/sets.py --verify` passed in the publish
+job of run 51791634528. The reader of podcrates for these manifests is T-157.
 
 # T-086: The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45)
 
@@ -7629,6 +7639,27 @@ vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 as from a leased machine. There the boot check passed on an AMD EPYC of Zen 4, and on one
 of Zen 2. This kernel has `HZ=250` and `inproc/0126` to `0149`.
 
+2026-12-25, a comparison of steps 4 and 5 of `## Approach` with `linux-7.4/inproc/0115`
+(`vm-20261225-dac5838`). `HZ=250`, patches 0046 and 0047 and the COW fix (`linux-7.4/0142`)
+are in. The commands of `## Prove` passed in the jobs of the releases (runs 51774233266 and
+51771060567).
+
+Step 4 is in the code. A crowd: test `crowd`. The score in proportion: the comment of
+`um_pick()`, tests `protected` and `lowgrow`. Page cache before a further end: test
+`cachefirst`. Only the thread of the guard writes what it reads, so a reader writes no
+`steady`. A process that shares its memory counts as running (`um_ran()`). The four tests
+passed in the job `kernels / guard`.
+
+Still to prove:
+
+* No test of the guard reads `/proc/meminfo` 50 times in a second while a program takes memory.
+* The rule of 8i is not as written: a reader makes a sum of its own and asks the guard for no
+  count. Measure how old that sum is (at most 0.1 s, or 4 times its cost), or take the rule out.
+* The EBUSY of `F_ADD_SEALS` with 2 CPUs: no run on Linux 7.4 with `HZ=250` looked for it.
+* A program under a limit of 64 MiB with huge pages `always`: not run on `uml-inproc` since
+  `0165` (T-175, point 5).
+* Use by the consumers for some days (`docs/HANDOFF.md`).
+
 # T-096: The TLB sync of UML can undo a change of a page table entry
 
 **Source:** The review of T-095 (2026-12-16)
@@ -7985,7 +8016,7 @@ container where `/proc/meminfo` is a mount of lxcfs.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8038,6 +8069,14 @@ counted.
 ```sh
 kernels/linux/boot/check-guard.sh IMAGE .work ZIG wrap   # dry-ms= is below 1500
 ```
+
+## Done
+
+2026-12-25. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`). The job `kernels / guard` ran the test `wrap` of
+`kernels/linux/boot/guard-tests.txt`: `guard ok wrap: ended nobody; ... dry=33 dry-ms=73`
+(the limit is 1500). The count of step 3 (how often lxcfs prints a wrapped value) was not
+made. The fix does not depend on it.
 
 # T-103: uml-inproc: after a panic of the guest, the host process does not end
 
@@ -8146,7 +8185,7 @@ kernels/linux/build.sh uml-inproc all && sha256sum .work/linux/out/uml-inproc/li
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8181,6 +8220,15 @@ two patches of podos go.
 kernels/unkernel/build.sh all        # the smoke test and the four forms pass
 kernels/unkernel/measure.sh table
 ```
+
+## Done
+
+2026-12-25. Steps 1 to 5. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`) has `unkernel.wasm`, `unkernel64.wasm`, the
+SDK and `unkernel-smoke.txt`. The job `kernels / unkernel` says `forms: ... pass` for
+`unkernel.wasm` and `unkernel64.wasm` with 1 and with 2 CPUs, and each `sdk:` and `park:` line
+says `pass`. `kernels/unkernel/measure.sh table` prints the measurements of
+`kernels/unkernel/OPTIONS.md`: that command was not run again for this close.
 
 # T-106: Build each image in a container, for both architectures
 
@@ -8254,6 +8302,14 @@ reaches `running`. Each start of a unit costs about 25 million instructions of
 images/build.sh web arm64 && images/build.sh web amd64
 ```
 
+## Correction
+
+2026-12-25. Steps 1, 2 and 4 are done: in run 51774233266 the jobs `images / build (web,
+amd64, ubuntu-24.04)`, `images / build (web, arm64, ubuntu-24.04-arm)` and `rungs (web)`
+passed, and `podos-20261225-013ed82` has the image. Open: the second half of step 3. No run that
+compares two builds of `web` for one architecture was found. Build each architecture two times
+from one commit and compare the SHA-256 of the files of the image.
+
 # T-108: The golden snapshot and the system checks of the image web in each release
 
 **Source:** T-107
@@ -8261,7 +8317,7 @@ images/build.sh web arm64 && images/build.sh web amd64
 **Milestone:** M3
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8296,6 +8352,14 @@ one known limit: `IOWeight=` needs BFQ (`kernels/unkernel/OPTIONS.md`).
 ```sh
 gh workflow run web.yml --repo PodUtils/podos -f kernels_run=ID -f images_run=ID
 ```
+
+## Done
+
+2026-12-25. Steps 1 to 5. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`) has `web-golden.json`, `web-golden.disk.gz`,
+`web-golden.snap.gz`, `web-set.json`, `web-checks-node.json` and `web-checks-chromium.json`.
+The release run called `web.yml`: each job `web / checks`, `web / containers` and `web / set`
+passed. The two files of checks have no check in the state `fail`.
 
 # T-110: No check runs the faults of the vector driver that patch 0011 fixes
 
@@ -8586,6 +8650,10 @@ The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and
 
 Left: a second person reads `0044` to `0053`. Then `HOLD` goes from
 `pvm-host.env`.
+
+2026-12-25, from T-190: `pvm-host` takes `UPROBE_EVENTS` and `FTRACE_SYSCALLS` from
+`bpf-ext.config`, and no build of it with these options is on record. The build and the nested
+check of this entry must prove them.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel
 
@@ -9375,7 +9443,7 @@ passes `boot/grow.sh` too (run 51637018433).
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -9409,6 +9477,15 @@ ip -br link | wc -l     # 3 or less, with no Docker
 
 2026-12-25. `uml-inproc` takes `linux-7.4/0071` too, with the check `netdevs`: the kernel
 without it had 13 such devices.
+
+## Done
+
+2026-12-25. `linux-7.4/0071` is in `uml`, `uml-smp`, `uml-smp-bbr3` and `uml-inproc`. The
+check `netdevs` (`kernels/linux/boot/umlreview.c`) fails on each network device but `lo` and
+`vec*`. It is in the list of each of these four kernels, and each boot check of
+`podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`)
+says `every check of /checks passed`. `vm/README.md` gives the new default.
 
 # T-147: The host can only read on the console that it is short of memory
 
@@ -9740,7 +9817,7 @@ kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'hostdev: pass'
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9767,6 +9844,14 @@ guest memory, 8 MB of binary. `kernels/README.md` lists what is left out.
 ```sh
 kernels/linux/build.sh uml-smp all && kernels/linux/boot/check.sh uml-smp linux /tmp/w zig
 ```
+
+## Done
+
+2026-12-25. `kernels/linux/fragments/uml-distro.config` is in the fragments of `uml`,
+`uml-smp` and `uml-smp-bbr3`. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`) built the three kernels, and each
+boot check says `every check of /checks passed`. The three limits of `## Approach` (time to
+`/init`, guest memory, size of the binary) were not measured again for this close.
 
 # T-157: The released reader of podcrates reads no manifest of podos-artifact-2
 
@@ -9813,7 +9898,7 @@ podvm skips a manifest that it cannot read, with no line that says so.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -9841,6 +9926,17 @@ the flags as `cpu_flags`.
 ```sh
 # in a QEMU guest with -cpu max,-fsgsbase: one line that names FSGSBASE, and the exit code
 ```
+
+## Correction
+
+2026-12-25. Both steps are in `linux-7.4/0131`, which `uml-inproc` has and
+`podos-20261225-013ed82` released. `need_cpu()` tests OSXSAVE and `HWCAP2_FSGSBASE`, and the
+kernel prints one `um: host:` line. The boot check of the release proves the refusal of syscall
+user dispatch: `refused: memfd wx threads processes sud waitid: one line, exit 14 or 15 for
+each`. Not proved: the refusal for FSGSBASE and for XSAVE, which no run has shown. To prove
+it, boot the released `uml-inproc-linux` in a QEMU guest with `-cpu max,-fsgsbase` and again
+with `-cpu max,-xsave`: each time one line that names the feature, the exit code of a refusal
+(`kernels/HOSTS.md`), no SIGILL.
 
 # T-159: No boot check proves the mode pvm-guest, and a runner can skip gVisor
 
@@ -10021,7 +10117,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG forkidle   # with "take idle" 
 **Milestone:** M2
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10060,6 +10156,16 @@ Result: 40 of 40 runs of `sample` ended nobody (runs 51643425160 and 51656203900
 ```sh
 for i in $(seq 20); do kernels/linux/boot/check-guard.sh IMAGE .work ZIG sample; done   # no program is ended
 ```
+
+## Done
+
+2026-12-25. Patch `linux-7.4/inproc/0115`, released in `vm-20261225-dac5838` and
+`podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`). The test `sample`, 20 rounds in each of the runs 51643425160 and
+51656203900: `guard ok sample: ended nobody` in 40 of 40 rounds of the new kernel. In run
+51656203900 the released kernel of that time failed 5 of 20 rounds (`the guest ended 1
+programs` to `9 programs`). The job `kernels / guard` of the release run passed `sample` and
+`sample2`. The limit of the last paragraph of `## Approach` stays.
 
 # T-167: uml-inproc: mremap() that grows and moves a file mapping leaks pages
 
@@ -10296,7 +10402,7 @@ green with it, and `vm/state/check.sh` passes (run 51655717460).
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10323,6 +10429,13 @@ measured on `uml` and `uml-smp`.
 ```sh
 kernels/linux/build.sh uml-smp boot   # nxjump limit
 ```
+
+## Done
+
+2026-12-25. Steps 1 to 3. `linux-7.4/0150` is in each UML target. In `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`)
+the boot checks of `uml`, `uml-smp`, `uml-smp-bbr3` and `uml-inproc` say `nxjump limit: a jump
+to a page without exec permission gives SIGSEGV`.
 
 # T-172: uml-inproc: the waits with no bound, and what ends each
 
@@ -10588,7 +10701,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG bomb   # dry-ms= stays below 2
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10616,6 +10729,13 @@ signal brings back the flags of the guest.
 ```sh
 kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'sigbus:'
 ```
+
+## Done
+
+2026-12-25. `linux-7.4/0076` is in `uml-smp` and `uml-smp-bbr3`. In `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`)
+both boot checks say `sigbus: ... an unaligned read with the alignment check gives SIGBUS at
+(nil)` and pass. The red and green rounds are in `## Premise`.
 
 # T-181: uml-inproc: a program with the alignment check flag ends the guest
 
@@ -10743,7 +10863,7 @@ kernels/linux/boot/check.sh uml-smp linux /tmp/w zig && grep '_4t ' /tmp/w/uml-s
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10798,6 +10918,12 @@ no loss: `fork_exec` 0.996, `fork_wait` 0.996, `page_fault` 1.007, `syscall_getp
 All 11 targets pass (run 51640988184). `pvm-host` takes `UPROBE_EVENTS` and
 `FTRACE_SYSCALLS` from `bpf-ext.config`, and `uml-inproc` gets `NFT_FLOW_OFFLOAD`:
 neither was built with that. Open: these two, and a release.
+
+2026-12-25. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`) built `uml-inproc` and `pvm-guest`, and their boot checks
+passed. `uml-inproc-config` of the release has `CONFIG_NFT_FLOW_OFFLOAD=y`. The job `kernels /
+linux (tcg-arm64)` passed, and the gate runs `kernels/linux/check-builtin.sh fragments`.
+`pvm-host` is not in the release: its build with these options is a part of T-116.
 
 # T-191: Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS
 
@@ -10877,7 +11003,7 @@ kernels/linux/build.sh tcg-arm64 all   # a fentry program runs
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10931,6 +11057,16 @@ panics. `AT_HWCAP2` is 0, so a program that asks does not use the instruction.
 
 2026-12-24. Steps 1 and 2. `segbase` passes on `uml`, `uml-smp`, `uml-smp-bbr3`,
 `pvm-guest` and `native-x86_64` (run 51640988184). Open: step 3, and a release.
+
+2026-12-25. Step 3: `linux-7.4/inproc/0142` keeps the base of `%gs` of a program and puts it
+back at each return to the program. `inproc/0148` does the same after an instruction that
+changes the base. Both are in `vm-20261225-dac5838` and `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`). The boot
+checks of the release say `segbase: ARCH_SET_GS and ARCH_GET_GS as on a native kernel` for
+`uml`, `uml-smp`, `uml-smp-bbr3`, `uml-inproc` and `pvm-guest`, and `uml-inproc` also says
+`gsinsn: system calls work after "mov $0, %gs" and after wrgsbase`. One limit stays and is in
+`kernels/README.md` (`0110` to `0113`): after `wrgsbase` with an address that is mapped and
+writable, `uml-inproc` ends the guest with a panic, exit code 11.
 
 # T-195: uml-inproc can stand still when two of its CPUs end the kernel at once
 
@@ -11256,7 +11392,7 @@ node images/web/system/run.mjs --only g4,g9,13,16 --copies 20    # with unkernel
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -11281,6 +11417,13 @@ a number (`dea917e` of `PodUtils/podos#70`).
 ```sh
 node images/web/system/run.mjs --only 19    # the old connections end, a new one stays
 ```
+
+## Done
+
+2026-12-25. Steps 1 and 2. `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`): `web-set.json` names the ability
+`new-link-ms`. Check 19 is `pass` in `web-checks-node.json` and `web-checks-chromium.json`,
+with the row `with the time since the return the old connection ends, and the new one stays`.
 
 # T-188: unkernel: the cost of the wheel, of touch and of linux/0013 is not measured
 
@@ -12626,7 +12769,7 @@ And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -12664,6 +12807,13 @@ after the second look: the program died after 7 to 18 forks in 4 of 4 runs, and 
 failed. With `0151`: 6,000 to 14,000 forks in each of 4 runs, no error. A second worker
 had the same with a delay of its own. `uml` with one CPU, where the check sleeps: the twin
 that gives up died after 5 and 49 forks; with `0152` 2,792 and 2,917 forks, no error.
+
+## Done
+
+2026-12-25. `linux-7.4/0151` (`uml-smp`, `uml-smp-bbr3`) and `linux-7.4/0152` (`uml`),
+released in `podos-20261225-013ed82` (run
+51774233266, commit `013ed82e`). The check `forkframe` of the three boot checks: `0 reads
+failed or were short, the program ended with 0`. The red and green runs are under `## Prove`.
 
 # T-233: UML: the program at the other end of the network socket can be updated under a running guest
 

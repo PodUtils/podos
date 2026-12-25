@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**209 entries: 51 open, 35 partial, 0 blocked, 123 done.**
+**209 entries: 49 open, 24 partial, 0 blocked, 136 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 17 | 0 | 52 | 70 |
-| P2 | 16 | 13 | 0 | 54 | 83 |
-| P3 | 34 | 5 | 0 | 15 | 54 |
-| All | 51 | 35 | 0 | 123 | 209 |
+| P1 | 1 | 10 | 0 | 59 | 70 |
+| P2 | 15 | 10 | 0 | 58 | 83 |
+| P3 | 33 | 4 | 0 | 17 | 54 |
+| All | 49 | 24 | 0 | 136 | 209 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ There is no `XL`: split larger work into two entries.
 | [T-082](core.md) | P3 | S | M2 | research | done | A pooled stub keeps the host mappings of the MM it served |
 | [T-083](core.md) | P3 | S | M2 | defect | done | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | done | The gate builds the /init of the boot check for each architecture |
-| [T-085](core.md) | P1 | S | M3 | feature | partial | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
+| [T-085](core.md) | P1 | S | M3 | feature | done | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
 | [T-086](core.md) | P1 | S | M1 | defect | done | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
 | [T-087](core.md) | P2 | S | M1 | feature | done | A COW check in the UML boot checks (GitHub #45, ask 4) |
 | [T-088](core.md) | P2 | M | M1 | feature | done | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |
@@ -141,13 +141,13 @@ There is no `XL`: split larger work into two entries.
 | [T-099](core.md) | P2 | M | M1 | defect | partial | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
 | [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |
-| [T-102](core.md) | P1 | S | M1 | defect | partial | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
+| [T-102](core.md) | P1 | S | M1 | defect | done | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | done | uml-inproc: after a panic of the guest, the host process does not end |
 | [T-104](core.md) | P2 | S | M1 | defect | partial | The link of a UML kernel uses the GNU ld of the host |
-| [T-105](core.md) | P1 | M | M1 | feature | partial | The unkernel bundle for a distribution with systemd |
+| [T-105](core.md) | P1 | M | M1 | feature | done | The unkernel bundle for a distribution with systemd |
 | [T-106](core.md) | P2 | S | M2 | feature | partial | Build each image in a container, for both architectures |
 | [T-107](core.md) | P1 | M | M2 | feature | partial | The image web: a stock systemd for a browser tab |
-| [T-108](core.md) | P1 | M | M3 | feature | partial | The golden snapshot and the system checks of the image web in each release |
+| [T-108](core.md) | P1 | M | M3 | feature | done | The golden snapshot and the system checks of the image web in each release |
 | [T-110](core.md) | P2 | S | M1 | measurement | partial | No check runs the faults of the vector driver that patch 0011 fixes |
 | [T-111](core.md) | P1 | M | M1 | defect | done | An idle UML kernel loses the wake of a disk request or a packet |
 | [T-112](core.md) | P3 | M | M1 | defect | done | A guest signal handler that interrupts the host clock function and forks |
@@ -171,7 +171,7 @@ There is no `XL`: split larger work into two entries.
 | [T-140](core.md) | P1 | M | M1 | defect | done | A discard sends the same free area again for each deleted file |
 | [T-141](core.md) | P1 | M | M1 | defect | done | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
-| [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
+| [T-146](core.md) | P3 | S | M2 | defect | done | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | partial | The host can only read on the console that it is short of memory |
 | [T-150](core.md) | P1 | S | M1 | defect | done | A fork that the host refuses leaves a freed MM in the list of the UML kernel |
 | [T-151](core.md) | P1 | M | M1 | feature | done | The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75) |
@@ -179,39 +179,39 @@ There is no `XL`: split larger work into two entries.
 | [T-153](core.md) | P1 | M | M3 | feature | partial | A GPU of the host in the guest with no step by hand (GitHub #72) |
 | [T-154](core.md) | P3 | S | M1 | measurement | open | uml-smp: a program that had threads gives no stub back to the pool |
 | [T-155](core.md) | P3 | M | M1 | defect | open | hostdev=: an ioctl() that waits takes a CPU of the guest |
-| [T-156](core.md) | P2 | S | M1 | feature | partial | The usual UML kernels lack options that a distribution uses |
+| [T-156](core.md) | P2 | S | M1 | feature | done | The usual UML kernels lack options that a distribution uses |
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
-| [T-158](core.md) | P2 | S | M1 | defect | open | uml-inproc does not check that the host has FSGSBASE and XSAVE |
+| [T-158](core.md) | P2 | S | M1 | defect | partial | uml-inproc does not check that the host has FSGSBASE and XSAVE |
 | [T-159](core.md) | P2 | S | M3 | feature | open | No boot check proves the mode pvm-guest, and a runner can skip gVisor |
 | [T-160](core.md) | P2 | S | M1 | defect | open | The kernel uml accepts seccomp=on, and its guest then loses a process at a SIGBUS |
 | [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-162](core.md) | P3 | M | M2 | defect | open | uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory |
-| [T-163](core.md) | P2 | S | M2 | defect | partial | uml-inproc: the memory guard ends programs of a crowd that does not grow |
+| [T-163](core.md) | P2 | S | M2 | defect | done | uml-inproc: the memory guard ends programs of a crowd that does not grow |
 | [T-167](core.md) | P1 | S | M1 | defect | partial | uml-inproc: mremap() that grows and moves a file mapping leaks pages |
 | [T-168](core.md) | P0 | S | M1 | defect | done | uml-inproc: a huge page stays mapped at the host after it was freed |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
 | [T-170](core.md) | P1 | S | M1 | defect | done | uml-inproc: no state can be saved after the disk has grown |
-| [T-171](core.md) | P2 | S | M1 | defect | partial | The heap and .bss have exec permission in each UML kernel |
+| [T-171](core.md) | P2 | S | M1 | defect | done | The heap and .bss have exec permission in each UML kernel |
 | [T-172](core.md) | P2 | M | M1 | defect | partial | uml-inproc: the waits with no bound, and what ends each |
 | [T-175](core.md) | P3 | M | M2 | research | open | uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host |
 | [T-176](core.md) | P3 | S | M2 | defect | open | A full guest of the other kernels can end a program while memory is free in the lists of its CPUs |
 | [T-177](core.md) | P3 | M | M2 | defect | open | uml-inproc: memory of the guest kernel that grows on a short host is not stopped |
 | [T-178](core.md) | P2 | M | M2 | defect | open | uml-inproc and uml-smp: a guest CPU makes the holes for free memory |
 | [T-179](core.md) | P3 | M | M2 | defect | open | uml-inproc: a fork bomb makes a short host dry for seconds |
-| [T-180](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program with the alignment check flag loses its stub |
+| [T-180](core.md) | P1 | S | M1 | defect | done | uml-smp: a program with the alignment check flag loses its stub |
 | [T-181](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program with the alignment check flag ends the guest |
 | [T-182](core.md) | P2 | S | M1 | defect | open | The check hostvdso fails at times where the host refuses personality() |
 | [T-183](core.md) | P2 | M | M1 | measurement | open | uml-smp: threads side by side lose time when they map and unmap memory |
 | [T-184](core.md) | P3 | S | M1 | measurement | open | On gVisor the ptrace mode counts a third of the user time as system time |
 | [T-185](core.md) | P3 | M | M2 | defect | open | unkernel: a program at an event stop of its tracer still refuses a save |
 | [T-186](core.md) | P2 | M | M2 | feature | partial | unkernel: a save writes the code caches of each CPU |
-| [T-187](core.md) | P3 | S | M2 | feature | partial | images: resume --new-link ends the connections made since the return too |
+| [T-187](core.md) | P3 | S | M2 | feature | done | images: resume --new-link ends the connections made since the return too |
 | [T-188](core.md) | P3 | S | M1 | measurement | partial | unkernel: the cost of the wheel, of touch and of linux/0013 is not measured |
 | [T-189](core.md) | P3 | M | M2 | defect | open | unkernel: a desktop gets a key before an earlier click with XInput 2 |
-| [T-190](core.md) | P1 | M | M1 | defect | partial | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
+| [T-190](core.md) | P1 | M | M1 | defect | done | The guest kernels lack options that Docker, k3s, Incus, LVM and eBPF tools need |
 | [T-191](core.md) | P3 | M | M2 | feature | open | Options that cost much or that change each container: IPIP, GRE, AppArmor, SCTP, XFS, NFS |
 | [T-192](core.md) | P3 | M | M2 | feature | open | No fentry programs of BPF on tcg-* and pvm-guest |
-| [T-193](core.md) | P2 | S | M1 | defect | partial | uml and uml-smp take a segment base that an x86 kernel refuses |
+| [T-193](core.md) | P2 | S | M1 | defect | done | uml and uml-smp take a segment base that an x86 kernel refuses |
 | [T-195](core.md) | P2 | S | M1 | defect | done | uml-inproc can stand still when two of its CPUs end the kernel at once |
 | [T-196](core.md) | P2 | S | M1 | defect | open | A UML guest whose memory file is on a disk stands still when the host throttles writers |
 | [T-197](core.md) | P3 | S | M2 | feature | done | The network driver of UML keeps a batch of packets behind a stopped queue |
@@ -240,7 +240,7 @@ There is no `XL`: split larger work into two entries.
 | [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
 | [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
-| [T-231](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
+| [T-231](core.md) | P1 | S | M1 | defect | done | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | open | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
 | [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
