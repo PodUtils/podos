@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 167 entries: 40 open, 33 partial, 0 blocked, 94 done.
+`TODO/INDEX.md` holds 172 entries: 40 open, 33 partial, 0 blocked, 99 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -138,60 +138,60 @@ each sibling issue addressed to podos, with its state.
     kernel at once.
 45. T-120 (P1, M1, partial): uml-inproc: a guest CPU enters the host process
     of a program that ends.
-46. T-121 (P3, M1): uml-inproc warns at the boot with more guest CPUs than
-    host CPUs.
-47. T-122 (P1, M1, partial): uml-inproc: the host ends a process of the guest
+46. T-122 (P1, M1, partial): uml-inproc: the host ends a process of the guest
     with SIGSEGV.
-48. T-127 (P3, M1): uml-inproc: a program that reads, copies or cuts its own
+47. T-127 (P3, M1): uml-inproc: a program that reads, copies or cuts its own
     code meets the jumps.
-49. T-167 (P1, M1, partial): uml-inproc: mremap() that grows and moves a file
+48. T-167 (P1, M1, partial): uml-inproc: mremap() that grows and moves a file
     mapping leaks pages.
-50. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
+49. T-131 (P3, M2): unkernel: a stored machine starts only with the same count
     of CPUs.
-51. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than
+50. T-132 (P3, M2): unkernel: packs for the 64-bit kernel and for more than
     one CPU.
-52. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot
+51. T-133 (P3, M3): unkernel: native WebAssembly programs in place of hot
     guest programs.
-53. T-134 (P2, M3): The feature layers of images/systems as files of a
+52. T-134 (P2, M3): The feature layers of images/systems as files of a
     release.
-54. T-185 (P3, M2): unkernel: a program at an event stop of its tracer still
+53. T-185 (P3, M2): unkernel: a program at an event stop of its tracer still
     refuses a save.
-55. T-186 (P2, M2, partial): unkernel: a save writes the code caches of each
+54. T-186 (P2, M2, partial): unkernel: a save writes the code caches of each
     CPU.
-56. T-187 (P3, M2, partial): images: resume --new-link ends the connections
+55. T-187 (P3, M2, partial): images: resume --new-link ends the connections
     made since the return too.
-57. T-188 (P3, M1): unkernel: the cost of the wheel, of touch and of
+56. T-188 (P3, M1): unkernel: the cost of the wheel, of touch and of
     linux/0013 is not measured.
-58. T-189 (P3, M2): unkernel: a desktop gets a key before an earlier click
+57. T-189 (P3, M2): unkernel: a desktop gets a key before an earlier click
     with XInput 2.
-59. T-150 (P1, M1, partial): A fork that the host refuses leaves a freed MM in
+58. T-150 (P1, M1, partial): A fork that the host refuses leaves a freed MM in
     the list of the UML kernel.
-60. T-151 (P1, M1, partial): The patches of PR #71 in the common UML kernels
+59. T-151 (P1, M1, partial): The patches of PR #71 in the common UML kernels
     (GitHub #72, #73, #74, #75).
-61. T-152 (P1, M1, partial): gVisor maps a sealed table into each stub, and no
+60. T-152 (P1, M1, partial): gVisor maps a sealed table into each stub, and no
     UML kernel starts there.
-62. T-153 (P1, M3, partial): A GPU of the host in the guest with no step by
+61. T-153 (P1, M3, partial): A GPU of the host in the guest with no step by
     hand (GitHub #72).
-63. T-154 (P3, M1): uml-smp: a program that had threads gives no stub back to
+62. T-154 (P3, M1): uml-smp: a program that had threads gives no stub back to
     the pool.
-64. T-155 (P3, M1): hostdev=: an ioctl() that waits takes a CPU of the guest.
-65. T-156 (P2, M1, partial): The usual UML kernels lack options that a
+63. T-155 (P3, M1): hostdev=: an ioctl() that waits takes a CPU of the guest.
+64. T-156 (P2, M1, partial): The usual UML kernels lack options that a
     distribution uses.
-66. T-180 (P1, M1, partial): uml-smp: a program with the alignment check flag
+65. T-180 (P1, M1, partial): uml-smp: a program with the alignment check flag
     loses its stub.
-67. T-182 (P2, M1): The check hostvdso fails at times where the host refuses
+66. T-182 (P2, M1): The check hostvdso fails at times where the host refuses
     personality().
-68. T-183 (P2, M1): uml-smp: threads side by side lose time when they map and
+67. T-183 (P2, M1): uml-smp: threads side by side lose time when they map and
     unmap memory.
-69. T-184 (P3, M1): On gVisor the ptrace mode counts a third of the user time
+68. T-184 (P3, M1): On gVisor the ptrace mode counts a third of the user time
     as system time.
-70. T-200 (P3, M2): No UML kernel starts in a machine of uml-inproc.
-71. T-201 (P2, M2): Words that each launcher gives and that the UML kernels
+69. T-200 (P3, M2): No UML kernel starts in a machine of uml-inproc.
+70. T-201 (P2, M2): Words that each launcher gives and that the UML kernels
     can know.
-72. T-202 (P1, M2): A sync in a UML guest waits for the page cache of the
+71. T-202 (P1, M2): A sync in a UML guest waits for the page cache of the
     host, up to a minute.
-73. T-203 (P2, M2): A UML kernel does not tell its guest what is built into
+72. T-203 (P2, M2): A UML kernel does not tell its guest what is built into
     it.
+73. T-214 (P3, M2): A UML guest with no mem= gets 64 MB, and each launcher has
+    a formula.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

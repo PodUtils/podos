@@ -10880,7 +10880,7 @@ makes a guest worse: with fewer than 256 processes left it has one CPU, as befor
 kernels/linux/boot/hostrows.sh uml-smp KERNEL .work/hosts ZIG cpus-1.5 cpus-64 mem-96
 ```
 
-## Correction
+## Done
 
 2026-12-24. A first form also set `kernel.threads-max` below the limit of the host.
 An independent review found it worse than before: threads that sleep need no process
