@@ -8248,6 +8248,13 @@ reaches `running`. Each start of a unit costs about 25 million instructions of
 3. Build it with `images.yml` for both architectures, and compare two builds.
 4. Run the cross-rung check with it (`release.yml`, job `rungs`).
 
+Done, 2026-12-25: steps 1, 2 and 4, in the release `podos-20261225-013ed82` (run
+51774233266, job `rungs (web)`). Step 3: `images/repeat.sh IMAGE ARCH` builds two times and
+compares each file, and `repeat.yml` runs it each Tuesday for both architectures. amd64
+passed on a rootless docker with Linux 6.18: 5 files with the same bytes. For arm64 the
+runs 51750443508, 51774233266 and 51800776176, of three commits, gave the same four
+files. Left: the first run of `repeat.yml`.
+
 ## Prove
 
 ```sh
