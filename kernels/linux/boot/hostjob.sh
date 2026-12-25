@@ -16,7 +16,7 @@
 #              has the data of a copy in memory after 1500 changes, with mmap()
 #              and without
 #   held       the host holds the file of the console, then one on hostfs: the
-#              clock of each guest CPU goes on, and a write() on hostfs does not wait
+#              clock of each guest CPU goes on
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: $0 NAME IMAGE WORKDIR ZIG [WORD ...]" >&2; exit 64; }

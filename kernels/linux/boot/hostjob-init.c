@@ -11,8 +11,7 @@
 //                sizes, stores to mapped pages and truncates in turns, against a
 //                copy in memory; then the same with write() only and an empty cache
 //   mode=held    write to /h/held, or to the console with what=console, while the
-//                host holds that file. The clock of each guest CPU goes on, and a
-//                write() on hostfs does not wait
+//                host holds that file. The clock of each guest CPU goes on
 //
 // Lines "hostjob: ..." say what was found. The last line is PODOS-BOOT-OK or
 // PODOS-BOOT-FAIL.
@@ -226,7 +225,7 @@ static int against_a_copy(int steps, int mapped)
 	return close(fd);
 }
 
-static int held(const char *name, int share)
+static int held(const char *name)
 {
 	long *longest = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0), gap = 0;
 	int cpus = sysconf(_SC_NPROCESSORS_ONLN), fd = open(name, O_WRONLY | O_CREAT, 0644), i;
@@ -254,9 +253,6 @@ static int held(const char *name, int share)
 			_exit(0);
 		}
 	}
-	// The first write() of an empty file waits for the host (0183). It is not what this looks at.
-	if (share && write(fd, "the first line\n", 15) != 15)
-		return -1;
 	printf("hostjob: begins\n");
 	while (now_ms() < end) {
 		long t = now_ms();
@@ -275,8 +271,7 @@ static int held(const char *name, int share)
 			gap = longest[i];
 	}
 	printf("\nhostjob: held: %ld writes, the longest %ld ms; the clock of a CPU stood still for %ld ms at most\n", writes, slowest, gap);
-	// The program itself does not wait for the file on a share (T-230). A console has a buffer, and a write to it can wait.
-	return gap > 1000 || (share && slowest > 2000);
+	return gap > 1000;
 }
 
 int main(void)
@@ -310,7 +305,7 @@ int main(void)
 	} else if (!strcmp(mode, "files")) {
 		bad = cut_beside_write_back(400) || against_a_copy(1500, 1) || against_a_copy(1500, 0);
 	} else if (!strcmp(mode, "held")) {
-		bad = held(what ? "/dev/console" : "/h/held", !what);
+		bad = held(what ? "/dev/console" : "/h/held");
 	}
 	printf("\n%s\n", bad ? "PODOS-BOOT-FAIL" : "PODOS-BOOT-OK");
 	sync();

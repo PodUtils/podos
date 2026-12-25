@@ -6,6 +6,8 @@
   log LOG SHARE       after the kill of a guest with mode=log: SHARE/log is the
                       start of what the guest wrote, with no hole, and has at least
                       the bytes that LOG says the host has; each file is whole
+  held LOG SHARE      after the kill of a guest with mode=held: SHARE/held has each line
+                      that the guest had written 2 s before its last word
   both LOG SHARE      from the line "begins" in LOG on, write to the odd slots of
                       SHARE/both for 5 s in a child, and kill the child at random
                       moments
@@ -62,6 +64,23 @@ def log(name, share):
                 print("log: the file %d is not whole" % n)
                 return 1
     print("%d bytes, %d of them known; %d files" % (len(have), max(acks, default=0), len(files)))
+    return 0
+
+
+def held(name, share):
+    with open(name, "rb") as f:
+        acks = [(int(n), int(ms)) for n, ms in re.findall(rb"ack held (\d+) (\d+)\r?\n", f.read())]
+    with open(share + "/held", "rb") as f:
+        lines = re.match(rb"(?:\d{15}\n)*", f.read(64 << 20)).group().split(b"\n")[:-1]
+    if [int(x) for x in lines] != list(range(len(lines))) or not acks:
+        print("held: the lines are not in their order, or the guest wrote nothing")
+        return 1
+    want = max((n for n, ms in acks if ms < acks[-1][1] - 2000), default=0)
+    if len(lines) < want:
+        print("held: %d lines are here, and the guest had written %d of them 2 s before the kill" % (len(lines), want))
+        return 1
+    # A program that waits in write() says nothing in that time, and nothing of it is missing
+    print("%d lines missing of %d, which took %d ms" % (max(0, acks[-1][0] - len(lines)), acks[-1][0], acks[-1][1] - acks[0][1]))
     return 0
 
 
@@ -172,7 +191,7 @@ def add(name, share):
 
 
 def main(argv):
-    what = {"log": log, "both": both, "both-end": both_end, "seen": seen, "order": order, "add": add}.get(argv[1] if len(argv) == 4 else "")
+    what = {"log": log, "held": held, "both": both, "both-end": both_end, "seen": seen, "order": order, "add": add}.get(argv[1] if len(argv) == 4 else "")
     if not what:
         print(__doc__, file=sys.stderr)
         return 64

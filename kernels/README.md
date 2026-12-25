@@ -922,9 +922,11 @@ names `hostfs.<name>=`.
   - of a file that only grows, always a part from its start, with no hole.
 
   **When the kernel of the guest is killed (`kill -9`), a program of the guest can lose what it
-  wrote in the last 20 ms or so, up to 0.6 s on a busy host, when it has not closed or synced the
-  file.** Before `0183` such a kill lost nothing that `write()` had taken. After `close()` or
-  `fsync()` nothing is lost by a kill. When the host itself loses power, only `fsync()` keeps the
+  wrote in the last 20 ms or so, and at most in about the last second when the host is slow or
+  holds the file, when it has not closed or synced the file.** After 1 s a `write()` waits for
+  the host. Before `0183` such a kill lost nothing that `write()` had taken. After `close()` or
+  `fsync()` nothing is lost by a kill. Between two files there is no order without them: a later
+  `write()` to one file can be on the host, and an earlier one to another file not. When the host itself loses power, only `fsync()` keeps the
   bytes, as before. The host gets the bytes that the guest wrote and none beside them, so a program of the host can write
   to other places of the same file. A page that a guest program changes by `mmap()` goes out
   whole. A flag file that a program makes before it closes the data file can be on the host

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 // The /init of hostwrite.sh (T-230, T-270, T-271, T-274): programs of the guest write
 // to files on hostfs, and the bytes stay in the guest for some milliseconds.
-// hostwrite-user.py is the other half, on the host. Words of the command line:
+// hostwrite-user.py is the other half, on the host, and hostwrite-bytes.c has the
+// functions that write and write. Words of the command line:
 //
 //   mode=log     append records to /h/log, and make files under other names with a
 //                rename, until the host kills the guest. "ack log N": the host has
 //                N bytes. "ack file N": the host has the file /h/f/N
+//   mode=held    a line each millisecond to /h/held, which the host holds, until the host
+//                kills the guest. "ack held N MS": N lines are written at this time
 //   mode=both    write to the even slots of /h/both, while a program of the host
 //                writes to the odd ones. At the end /h/want has the even ones
 //   mode=error   the host refuses what is behind 1 MiB of a file: the call says so
@@ -25,7 +28,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,112 +38,14 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "hostwrite.h"
 
-#define SLOT	64
-#define SLOTS	8192
-
-static long now_ms(clockid_t c)
+long now_ms(clockid_t c)
 {
 	struct timespec t;
 
 	clock_gettime(c, &t);
 	return t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
-// Record n: "R%08d", then n * 7919 % 300 letters and a line end. hostwrite-user.py has the same.
-static int record(char *b, int n)
-{
-	int len = sprintf(b, "R%08d", n), more = (long)n * 7919 % 300;
-
-	memset(b + len, 'a' + n % 26, more);
-	b[len + more] = '\n';
-	return len + more + 1;
-}
-
-static int log_until_killed(int through)
-{
-	char b[400];
-	long size = 0;
-	int fd, n, k;
-
-	mkdir("/h/f", 0755);
-	printf("hostwrite: begins\n");
-	if (fork() == 0) {
-		for (n = 0;; n++) {
-			char tmp[32], name[32];
-
-			sprintf(tmp, "/h/f/%d.new", n);
-			sprintf(name, "/h/f/%d", n);
-			fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-			for (k = n; k < n + n % 40 + 1; k++)
-				if (write(fd, b, record(b, k)) < 0)
-					_exit(1);
-			if (rename(tmp, name) || close(fd))
-				_exit(1);
-			printf("ack file %d\n", n);
-			usleep(2000);
-		}
-	}
-	fd = open("/h/log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-	for (n = 0;; n++) {
-		k = record(b, n);
-		if (write(fd, b, k) != k)
-			return 1;
-		size += k;
-		if (through) {
-			printf("ack log %ld\n", size);
-		} else if (n % 97 == 0) {
-			if (n % 2) {
-				if (fsync(fd))
-					return 1;
-			} else {
-				if (close(fd))
-					return 1;
-				fd = open("/h/log", O_WRONLY | O_APPEND);
-			}
-			printf("ack log %ld\n", size);
-		}
-		if (n % 13 == 0)
-			usleep(300);
-	}
-}
-
-static int both_sides(void)
-{
-	static uint64_t mine[SLOTS], b[SLOT / 8];
-	long end = now_ms(CLOCK_MONOTONIC) + 6000, n = 0;
-	int fd = open("/h/both", O_RDWR), i, k;
-
-	if (fd < 0)
-		return 1;
-	srandom(230);
-	printf("hostwrite: begins\n");
-	while (now_ms(CLOCK_MONOTONIC) < end) {
-		i = random() % (SLOTS / 2) * 2;
-		if (random() % 8 == 0) {	// what this side wrote last, whatever the host does
-			if (pread(fd, b, SLOT, (long)i * SLOT) != SLOT || b[0] != mine[i] || b[7] != mine[i]) {
-				printf("hostwrite: both: slot %d has %lu, and this program wrote %lu\n", i, (long)b[0], (long)mine[i]);
-				return 1;
-			}
-			continue;
-		}
-		mine[i] = ++n;
-		for (k = 0; k < SLOT / 8; k++)
-			b[k] = n;
-		if (pwrite(fd, b, SLOT, (long)i * SLOT) != SLOT)
-			return 1;
-		if (n % 5000 == 0 && fsync(fd))
-			return 1;
-		if (n % 64 == 0)
-			usleep(200);
-	}
-	if (close(fd))
-		return 1;
-	fd = open("/h/want", O_WRONLY | O_CREAT, 0644);
-	if (write(fd, mine, sizeof(mine)) != sizeof(mine) || close(fd))
-		return 1;
-	printf("hostwrite: both: %ld writes\n", n);
-	return 0;
 }
 
 // Until the host refuses what is behind 1 MiB of a file, or takes it again. 0: it did not come to that in 30 s
@@ -215,49 +119,6 @@ static int errors(void)
 	fd = open("/h/after", O_WRONLY | O_CREAT, 0644);
 	bad |= pwrite(fd, b, 10, 2 << 20) != 10 || close(fd);
 	return bad;
-}
-
-static int seen(void)
-{
-	int fd = open("/h/seen", O_WRONLY | O_CREAT | O_APPEND, 0644);
-
-	for (int i = 0; i < 100; i++) {
-		if (dprintf(fd, "%013ld\n", now_ms(CLOCK_REALTIME)) != 14)
-			return 1;
-		usleep(30000);
-	}
-	return 0;
-}
-
-static int order(void)
-{
-	static char b[20000];
-	long end = now_ms(CLOCK_MONOTONIC) + 4000, size = 0;
-	int fd = open("/h/order", O_WRONLY | O_CREAT | O_APPEND, 0644), i, r;
-	pid_t p[3];
-
-	memset(b, 'x', sizeof(b));
-	for (i = 0; i < 3; i++) {
-		p[i] = fork();
-		if (p[i] == 0)
-			for (;;)
-				if (fsync(fd))
-					_exit(1);
-	}
-	while (now_ms(CLOCK_MONOTONIC) < end && size < 1L << 30) {
-		r = write(fd, b, sizeof(b));
-		if (r != sizeof(b))
-			return 1;
-		size += r;
-	}
-	for (i = 0; i < 3; i++) {
-		kill(p[i], SIGKILL);
-		waitpid(p[i], NULL, 0);
-	}
-	if (write(fd, "\n", 1) != 1)
-		return 1;
-	printf("hostwrite: order: %ld bytes\n", size);
-	return close(fd);
 }
 
 static int has(const char *name, const char *want)
@@ -472,6 +333,8 @@ int main(void)
 		bad = edges();
 	else if (!strcmp(mode, "log"))
 		bad = log_until_killed(!!through);
+	else if (!strcmp(mode, "held"))
+		bad = held_until_killed();
 	else if (!strcmp(mode, "both"))
 		bad = both_sides();
 	else if (!strcmp(mode, "seen"))

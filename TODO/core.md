@@ -12754,7 +12754,9 @@ What `linux-7.4/0183` does, and where it is not the plan:
   before, it was another one for 50 of 50 files.
 - `writethrough` is a flag of the share and an option of the mount. `append` implies it.
 - `write()` waits for the host as before for the first bytes of an empty file, with less than
-  128 MiB of room on the host, and after an error (60 s for no room and a quota, else 10 s).
+  128 MiB of room on the host, after an error (60 s for no room and a quota, else 10 s), and
+  when a byte of the file waits for more than 1 s. So a program still waits while the host
+  holds its file; the guest CPUs do not.
 
 ## Prove
 
@@ -12772,8 +12774,8 @@ file in another one after a rename on the host. Each one has a case now, and `ra
 guest and the host change one file by chance.
 
 2026-12-25, a leased machine, `uml-smp` and `uml-inproc` with 2 CPUs. Red on the present kernels:
-`held` of `hostjob` (the longest `write()` 2971 and 2428 ms while the host holds the file) and
-`times`. Red on kernels with one fault put in (`uml-smp`): whole pages to the host, no write-back
+`times`. Red on a form with no limit of 1 s: `held`, 3 of 3 runs (the writes of more than 2 s
+were gone); green with it, 4 of 4, and at most about 1 s was gone. Red on kernels with one fault put in (`uml-smp`): whole pages to the host, no write-back
 at `close()`, none at `rename()`, the length of the host taken always, several passes at a
 time. Green on both new kernels: all boots of `hostwrite`, and `random` with 6 seeds of 40 s
 (10,200 rounds, 249,000 calls). `random` found the fault in 3 of 3 faulty kernels.

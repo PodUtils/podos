@@ -4,7 +4,7 @@
 # guest for some milliseconds. This checks that none gets lost, that the host gets no
 # byte that the guest did not write, and that each byte stays with its file while the
 # host changes the file or its name (T-270, T-271, T-274, patches 0180 to 0182).
-# hostwrite-init.c, hostrandom-init.c, hostwrite-user.py.
+# hostwrite-init.c, hostwrite-bytes.c, hostrandom-init.c, hostwrite-user.py.
 #
 #   kernels/linux/boot/hostwrite.sh NAME IMAGE WORKDIR ZIG [WORD ...]
 #
@@ -13,6 +13,8 @@
 #              8): a file that grew has no hole, and the host has all that fsync(),
 #              close() and rename() stand for. Then with "writethrough": all that a
 #              write() stands for
+#   held       the host holds the file for 6 s, and the guest is killed: what a program
+#              wrote 2 s before is there
 #   both       the guest and a program of the host write to one file, each to
 #              slots of its own, and the host program is killed again and again
 #   error      the host takes no more, by a limit for the size of a file: a write(),
@@ -36,7 +38,7 @@ d="$(realpath "$3/hostwrite")"
 shift 4
 here="$(cd "$(dirname "$0")" && pwd)" words=("$@") kills="${HOSTWRITE_KILLS:-8}"
 rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp"
-"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/root/init" "$here/hostwrite-init.c"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/root/init" "$here/hostwrite-init.c" "$here/hostwrite-bytes.c"
 "$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/random" "$here/hostrandom-init.c"
 mkdir "$d/root2" && cp "$d/random" "$d/root2/init"
 (cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
@@ -79,6 +81,20 @@ boot_log() {
 		user log || fail "kill $i ${through[*]}: $said"
 		log_said="$said"
 	done
+}
+
+boot_held() {
+	begin held
+	: >"$d/share/held"
+	python3 -I "$here/hold-file.py" "$log" "$d/share/held" 6 keep 16 & k=$!
+	start mode=held
+	for ((i = 0; i < 600; i++)); do ! grep -aq ': begins' "$log" || break; sleep 0.05; done
+	sleep 4.5
+	{ kill -KILL -- "-$pid" && wait "$pid"; } 2>/dev/null || true
+	wait "$k" || fail "held: nobody held the file"
+	user held || fail "$said"
+	held="$said"
+	rm -f "$d/share/held"
 }
 
 boot_both() {
@@ -154,8 +170,8 @@ boot_random() {
 	done
 }
 
-log_said="" both="" random="" seen="" order=""
-for b in ${HOSTWRITE_ONLY:-log both error seen order edges names times random}; do "boot_$b"; done
-[ -z "${HOSTWRITE_ONLY:-}" ] || { echo "boot check $name: hostwrite: only the boots $HOSTWRITE_ONLY ran, and passed${random:+; random: $random}"; exit 0; }
+log_said="" held="" both="" random="" seen="" order=""
+for b in ${HOSTWRITE_ONLY:-log held both error seen order edges names times random}; do "boot_$b"; done
+[ -z "${HOSTWRITE_ONLY:-}" ] || { echo "boot check $name: hostwrite: only the boots $HOSTWRITE_ONLY ran, and passed${random:+; random: $random}${held:+; held: $held}"; exit 0; }
 echo "boot check $name: hostwrite: $kills kills of the guest and 2 with writethrough, the last after $log_said; the guest and the host wrote to one file: $both; an error of the host reaches the program; a line is on the host after $seen at most; $order; random: $random${words[*]:+: ${words[*]}}"
 rm -rf "${d:?}"
