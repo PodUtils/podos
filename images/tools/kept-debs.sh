@@ -31,8 +31,9 @@ if [ "$mode" = check ]; then
 	grep -q "/$tag/" "$dir/kept.env" 2>/dev/null || die "$name: no release keeps the packages of these pins (locks.yml, the set $set)"
 	exit 0
 fi
-record="$(cd "$3" && pwd)" out="$4"
-mkdir -p "$out"
+record="$(cd "$3" && pwd)"
+mkdir -p "$4"
+out="$(cd "$4" && pwd)"
 (cd "$record" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) >"$out/list"
 grep -q '\.deb$' "$out/list" || die "$record has no package"
 # The licences of these two parts can forbid a copy.
