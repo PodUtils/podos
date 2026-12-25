@@ -21,6 +21,10 @@ found=0
 uml_smp=0
 
 {
+	# What a consumer must change comes first.
+	awk '/^## /{ on = ($0 == "## podos releases"); next } on { sub(/^###/, "##"); print }' "$(dirname "$0")/../docs/changes.md"
+	echo "## The builds"
+	echo
 	echo "Kernels of podos, built by kernels/linux/build.sh and kernels/unkernel/build.sh."
 	echo "Each Linux target passed its config check and its QEMU boot check before upload."
 	echo

@@ -13,12 +13,12 @@ uml_more_boots() {
 	blocked_boot "${w[@]}"
 	power_off_boots "${UML_POWEROFFS:-50}" "${w[@]}"
 	[ "$target" = uml ] || exit_boots 5 "${w[@]}"
-	# Discards of the disk, hostfs (#77), and the growth of the disk.
+	# Discards and flushes of the disk, hostfs (#77), and the growth of the disk.
 	# strace, which counts the discards, and ptrace mode do not go together.
 	[ "$target" != uml ] || export DISCARD_CALLS=off
 	# The other modes and hosts, programs with threads, hostdev= (umlmodes.sh).
 	! grep -aq 'PODOS-BOOT-OK' "$dir/console.log" || mode_checks
-	for s in discard hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
+	for s in discard ubdsync hostfs grow; do "$here/$s.sh" "$target" "$image" "$dir" "$zig" "${w[@]}"; done
 }
 
 # uml_last_boots: the boots after all checks passed.

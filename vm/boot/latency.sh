@@ -15,8 +15,14 @@
 # One line for each phase, in ms: logins, median, 90th percentile, longest.
 # Variables: those of vm/boot/machine.sh; VM_MAX_MS (default 2000): a longer login
 # in "idle" and "write" is a fault. The CPU load alone can take longer than that,
-# so for "both" the limit is the longest login of "cpu" plus VM_BUSY_PCT percent
-# of it (default 50). A login that fails is always a fault. VM_SYNC_MAX_MS
+# so "both" has two limits: its median is at most that of "cpu" plus VM_BUSY_PCT
+# percent (default 50), and no login takes longer than VM_BUSY_MAX_MS (default
+# 12000). In 26 boots on GitHub runners the median was at most 28 percent above
+# that of "cpu", and 620 of 621 logins took up to 9.7 s. With a kernel that lets
+# the disk stop the logins (no patch 0122) the longest one took 6.5 to 19.4 s, in
+# 7 of 8 boots more than 12 s; "write" and "sync" find such a kernel each time.
+# The longest login of "cpu" is no measure: it varies from boot to boot. A login
+# that fails is always a fault. VM_SYNC_MAX_MS
 # (default 30000) for sync: a native kernel on a disk of 40 MB/s needs that long;
 # VM_LABEL: a word for the lines; VM_DISK_MBS=N: the host writes at most N MB/s
 # (a cgroup with io.max: needs root); VM_BEFORE: a command that the guest runs
@@ -101,10 +107,12 @@ cpu() { g "for i in \$(seq $busy); do systemd-run -q --collect --expand-environm
 end=$((SECONDS + 15)) && logins idle for_secs
 write && logins write writes && syncs
 log "wrote $mb MB in $(cat "$w/seed/rw/wrote") s"
-max=120000 # The CPU load alone sets the limit for the next phase.
+max=${VM_BUSY_MAX_MS:-12000}
 cpu && end=$((SECONDS + secs)) && logins cpu for_secs
-max=$(sort -n "$w/cpu.ms" | tail -n 1) && max=$((max + max * ${VM_BUSY_PCT:-50} / 100))
 write && logins both writes && syncs
+median() { sort -n "$1" | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'; }
+a=$(median "$w/cpu.ms") b=$(median "$w/both.ms")
+[ "$b" -le $((a + a * ${VM_BUSY_PCT:-50} / 100)) ] || { echo "$what: both: the median is $b ms, with the CPU load alone $a ms"; bad=1; }
 log "wrote $mb MB beside $busy busy services in $(cat "$w/seed/rw/wrote") s"
 [ "$bad" = 0 ] || die "a login or a sync took too long"
 log pass
