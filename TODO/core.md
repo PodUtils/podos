@@ -10611,6 +10611,91 @@ Not measured: how long a guest stands still for this reason.
 kernels/linux/build.sh uml-smp boot
 ```
 
+# T-197: The network driver of UML keeps a batch of packets behind a stopped queue
+
+**Source:** the work on the ticks (patch `0125`), 2026-12-25
+**Category:** performance
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`vector_net_start_xmit()` keeps a packet back when the stack says that more follow, and
+a timer sends it when none comes. Two things are wrong there:
+
+- The byte queue limit can stop the queue after such a packet. No other one comes then,
+  and the batch waits for the timer: up to one tick.
+- `mod_timer(&vp->tl, vp->coalesce)` sets the absolute time 2, which is always over. The
+  timer runs at the next tick, whatever `ethtool -C` with `tx-usecs` says.
+
+## Premise
+
+Read in the code of Linux 7.4. Patch `0124` on the branch `wip/hz` sends the batch when
+the queue is stopped, and sets the timer to `jiffies` + one tick. Measured with TCP and
+UDP to the host through passt, on a busy machine, `uml-smp` with HZ=100:
+
+- One CPU, 14 rounds: -2.4 to +3.8 %, no difference that is separate from the noise.
+- Two CPUs, 4 rounds: 64 bytes there and back took 59 % longer (+18 to +409 %), and the
+  kicks of the timer went down by 48 %. So a loss is possible, and it is not in a release.
+
+## Approach
+
+1. Measure on a quiet host, with two and more CPUs, 20 rounds.
+2. Find why the exchange of small packets got slower, or that it did not.
+3. Take the patch only when nothing is lost.
+
+## Prove
+
+```sh
+# TCP both ways, 64 bytes there and back, 16 streams of 200 bytes, UDP: two kernels in turns
+kernels/linux/build.sh uml-smp boot    # "vecnet" passes
+```
+
+# T-198: On gVisor a UML guest can wait for ever for an interrupt whose signal came too early
+
+**Source:** The job `gvisor (pinned)` of `kernels.yml`, run 51708943916, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** done
+
+## Problem
+
+An Ubuntu disk did not get to its login on gVisor in 2 of 22 boots. The network, the
+login manager and all other services stood in their start.
+
+## Premise
+
+A kernel that prints the state of a late request showed it (run 51728076408): the host
+threads of `ubd` were idle, the list of finished requests was not empty, the byte that
+rings for it was unread in its socket, and each request was under way.
+
+UML gets an interrupt by SIGIO, and the handler asks an epoll FD which file it is.
+Linux puts the event into the epoll FD first and then sends the signal. gVisor
+(`release-20261221.0`, `pkg/waiter/waiter.go`) tells the listeners of a file in the
+order in which they came, and UML asked for the signal first. The handler ran on another
+CPU before the event was in the epoll FD, found nothing, and no second signal came.
+`boot/sigorder.c` shows it with no UML: GVSIGNUMBERS
+
+A host must put an event into the epoll FD before it sends the signal, or tell its
+listeners in the order in which they came.
+
+## Done
+
+2026-12-25.
+
+1. Patch `0126`: after each change in the epoll FD, UML asks for the signal again, so
+   it is the last in the row. For `uml`, `uml-smp` and `uml-smp-bbr3`: `uml-inproc` does
+   not run on gVisor. It covers the disk, the network, the console and hostfs.
+2. Patch `0122`: `ubd` looks at its list when a request is under way for 2 s. A kernel
+   that loses each 2000th ring on purpose hangs without this, and with it goes on: the
+   longest request took 3.2 s. `ubd.late` counts these looks.
+3. `gvisor-check.sh` counts events with no signal after them, in the order that UML asks
+   for. GVBOOTNUMBERS
+
 # T-184: On gVisor the ptrace mode counts a third of the user time as system time
 
 **Source:** The job `gvisor (newest)` of `kernels.yml`, run 51668707461, 2026-12-24
@@ -10995,6 +11080,8 @@ and 4 KiB with a flush, on a tmpfs and on the disk of the runner.
 Beside 20 busy services a login waits for the CPU, not for the disk. The limits of
 `latency.sh` say how they were chosen. `uml-inproc` has disk threads of its own
 (`inproc/0101`).
+
+A kernel with the first form of `0122` stood still on gVisor in some boots: T-198.
 
 # T-203: A UML kernel does not tell its guest what is built into it
 
