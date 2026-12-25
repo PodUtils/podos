@@ -11123,8 +11123,23 @@ of guest CPUs, 288,000 times in all.
    held, the longest read took 2,351 ms before and 151 ms after.
 4. Left: open, close, read, stat, readdir and changes of names on hostfs still run on the
    guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
-5. Left: the disk threads hold the guest back before the host does (the rule of
-   `0122`).
+5. Left, and not for the next release: the disk threads hold the guest back before the
+   host does (the rule of `0122`). For six disk threads in place of one:
+   - The counters of the rule are shared by all threads: `__atomic` functions.
+   - A write that waits must not keep one of the two threads that are free for reads. Four
+     writes at most are at a thread now, so the wait belongs into these four.
+   - Give the request back before the long wait, and after the short sleep. Else 64
+     writes that wait hold all tags (T-223).
+   - Fall back from `sync_file_range()` to `fdatasync()` only on ENOSYS, EPERM, EINVAL and
+     ESPIPE. Each other error belongs to the next flush of the guest: the host reports it
+     one time.
+   - Reads have tags of their own already (`inproc/0141`).
+   - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
+     comes only when the list was empty.
+7. A ring of the host that gets lost heals. `0140` and `inproc/0132` rang for finished work
+   only when the list was empty. Shown with kernels that lose rings on purpose: with each
+   7th one of `0140` lost, `hostjob.sh` hung, and with each 500th one of `inproc/0132` lost a
+   loop of `fdatasync()` never ended (2 of 2). Now both go on.
 6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs of
    `uml-inproc`: 879 MB/s before and 47 with `0140` (`kernels/README.md`). A thread that
    looks up to 200 us for the next write did not help in general: 51 to 97 MB/s on `uml`, and
@@ -11181,11 +11196,15 @@ the kernel any more.
    not name the call (gVisor): only the marks of the kernel for its own futexes count.
 3. `vm/README.md`: the exit code.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
+5. The boot check `stophandoff`: the host stops the process that a guest CPU leaves, in
+   the middle of the hand-over (`um.stop_handoff`). The watcher ended a healthy guest
+   there: 3 of 3 with a script that searches this moment.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # standstill: exit 13, and the kernel names the function
+                                         # stophandoff: a CPU that the host holds up does not end the guest
 ```
 
 2026-12-24, 7.4, 4 host CPUs. The boot check passes. With `um.stuck_end=15` the exit code

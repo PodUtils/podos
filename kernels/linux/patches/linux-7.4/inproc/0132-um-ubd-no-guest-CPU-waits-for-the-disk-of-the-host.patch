@@ -19,6 +19,9 @@ ovl_write_iter()), and for 229 s with a host that held the lock on purpose.
   thread that looks for the next small write does not take one. This helps
   while the disk has a free tag: 64 writes that wait hold all tags, and then no
   discard gets in (T-223).
+- A ring of the host can get lost: the futex of a thread, or the signal for finished
+  requests, which comes only for the first one of a CPU. When a request has taken 2 s,
+  the block layer asks (blk_mq_ops.timeout), and both are looked for again.
 - To wake a thread and to be woken takes longer than the write itself. So a
   thread looks for the next request before it sleeps, while a guest CPU sleeps
   and leaves its host CPU: 10 us at first, longer after each hit, at most
@@ -39,11 +42,11 @@ kernels/README.md, "The disk of uml-inproc".
 Reproducers: the checks "helddisk", "batch" and "diskfull"
 (kernels/linux/boot/stands.c).
 ---
- arch/um/drivers/ubd_kern.c | 231 ++++++++++++++++++++++++++++++++++++++++-----
- 1 file changed, 208 insertions(+), 23 deletions(-)
+ arch/um/drivers/ubd_kern.c | 277 ++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 249 insertions(+), 28 deletions(-)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb635815e1 100644
+index 362e12035501ba0affeb1a1d4e545c5336a5add4..f9a5e087a8fdd4b0f05546cea210f3b07b291aa1 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
 @@ -84,6 +84,7 @@ struct io_thread_req {
@@ -64,22 +67,34 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  };
  
  #define DEFAULT_COW { \
-@@ -947,7 +951,14 @@ static bool flush = true;
+@@ -947,7 +951,16 @@ static bool flush = true;
  module_param(flush, bool, 0444);
  MODULE_PARM_DESC(flush, "0: a flush of the guest does not sync the file of the host");
  
 +#ifdef CONFIG_UML_INPROC
 +static void ubd_commit_rqs(struct blk_mq_hw_ctx *hctx);
++static enum blk_eh_timer_return ubd_timeout(struct request *req);
 +#endif
 +
  static const struct blk_mq_ops ubd_mq_ops = {
 +#ifdef CONFIG_UML_INPROC
 +	.commit_rqs = ubd_commit_rqs,
++	.timeout = ubd_timeout,
 +#endif
  	.queue_rq = ubd_queue_rq,
  };
  
-@@ -1436,18 +1447,46 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
+@@ -996,6 +1009,9 @@ static int ubd_add(int n, char **error_out)
+ 	ubd_dev->tag_set.queue_depth = 64;
+ 	ubd_dev->tag_set.numa_node = NUMA_NO_NODE;
+ 	ubd_dev->tag_set.driver_data = ubd_dev;
++#ifdef CONFIG_UML_INPROC
++	ubd_dev->tag_set.timeout = 2 * HZ;	/* ubd_timeout() */
++#endif
+ 	ubd_dev->tag_set.nr_hw_queues = 1;
+ 
+ 	err = blk_mq_alloc_tag_set(&ubd_dev->tag_set);
+@@ -1436,18 +1452,46 @@ static struct io_thread_req *ubd_alloc_req(struct ubd *dev, struct request *req,
  static void do_io(struct io_thread_req *req, struct io_desc *desc);
  
  /*
@@ -130,7 +145,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  static DEFINE_PER_CPU(struct llist_head, ubd_done);
  
  struct ubd_iov {
-@@ -1476,29 +1515,116 @@ static long ubd_vec(struct io_thread_req *r, bool nowait)
+@@ -1476,29 +1520,116 @@ static long ubd_vec(struct io_thread_req *r, bool nowait)
  	if (req_op(r->req) == REQ_OP_READ)
  		return hsys(__NR_preadv2, r->fds[0], v, r->desc_cnt, r->offset, 0, nowait ? 8 /* RWF_NOWAIT */ : 0) == total ?
  			0 : -EAGAIN;
@@ -253,7 +268,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  
  		switch (req_op(r->req)) {
  		case REQ_OP_FLUSH:
-@@ -1519,6 +1645,9 @@ void ubd_worker(void)
+@@ -1519,22 +1650,31 @@ void ubd_worker(void)
  			for (i = 0; !r->error && i < r->desc_cnt; i++)
  				do_io(r, &r->io_desc[i]);
  		}
@@ -263,7 +278,34 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  		i = r->cpu;
  		if (llist_add(&r->done, &per_cpu(ubd_done, i)))
  			um_kick_host(i, UM_PEND_BLK);
-@@ -1545,31 +1674,87 @@ static void __init ubd_start_workers(void)
+ 	}
+ }
+ 
+-void ubd_done_irq(struct uml_pt_regs *regs)
++/* Interrupts are off */
++static void ubd_drain(void *unused)
+ {
+-	struct pt_regs *old_regs = set_irq_regs((struct pt_regs *)regs);
++	struct llist_node *list = llist_reverse_order(llist_del_all(this_cpu_ptr(&ubd_done)));
+ 	struct io_thread_req *r, *next;
+-	struct llist_node *list;
+ 
+-	irq_enter();
+-	list = llist_reverse_order(llist_del_all(this_cpu_ptr(&ubd_done)));
+ 	llist_for_each_entry_safe(r, next, list, done)
+ 		ubd_end_request(r);
++}
++
++void ubd_done_irq(struct uml_pt_regs *regs)
++{
++	struct pt_regs *old_regs = set_irq_regs((struct pt_regs *)regs);
++
++	irq_enter();
++	ubd_drain(NULL);
+ 	irq_exit();
+ 	set_irq_regs(old_regs);
+ }
+@@ -1545,31 +1685,112 @@ static void __init ubd_start_workers(void)
  		ubd_workers++;
  }
  
@@ -295,6 +337,31 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
 +{
 +	if (READ_ONCE(ubd_reads.head) || READ_ONCE(ubd_slow.head) || READ_ONCE(ubd_trims.head))
 +		ubd_wake_for_more();
++}
++
++/*
++ * A ring of the host can get lost: the futex of a thread, or the signal for requests that are done, which comes only for the first one in the list
++ * of a CPU. Then nobody would ring again. The block layer asks here when a request has taken 2 s: look for both. A request that the host holds up
++ * goes on as before. An idle disk has no such timer.
++ */
++static void ubd_heal(struct work_struct *work)
++{
++	int cpu;
++
++	ubd_wake_for_more();
++	cpus_read_lock();
++	for_each_online_cpu(cpu)
++		if (!llist_empty(per_cpu_ptr(&ubd_done, cpu)))
++			smp_call_function_single(cpu, ubd_drain, NULL, 0);
++	cpus_read_unlock();
++}
++static DECLARE_WORK(ubd_heal_work, ubd_heal);
++
++static enum blk_eh_timer_return ubd_timeout(struct request *req)
++{
++	if (ubd_workers)
++		schedule_work(&ubd_heal_work);
++	return BLK_EH_RESET_TIMER;
 +}
 +
 +/* A batch ends without a request that says "last" */
@@ -361,7 +428,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  {
  	int segs = 0;
  	struct io_thread_req *io_req;
-@@ -1594,7 +1779,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
+@@ -1594,7 +1815,7 @@ static int ubd_submit_request(struct ubd *dev, struct request *req)
  
  #ifdef CONFIG_UML_INPROC
  	if (!dev->cow.file && ubd_workers)
@@ -370,7 +437,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  #endif
  	ret = os_write_file(thread_fd, &io_req, sizeof(io_req));
  	if (ret != sizeof(io_req)) {
-@@ -1619,7 +1804,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1619,7 +1840,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
  #ifdef CONFIG_UML_INPROC
  	/* without the lock, which is for the COW bitmap: the request may end right here */
  	if (!ubd_dev->cow.file && ubd_workers)
@@ -379,7 +446,7 @@ index 362e12035501ba0affeb1a1d4e545c5336a5add4..d1d42008724eeece8c9c72c6929277bb
  #endif
  
  	spin_lock_irq(&ubd_dev->lock);
-@@ -1630,7 +1815,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1630,7 +1851,7 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
  	case REQ_OP_WRITE:
  	case REQ_OP_DISCARD:
  	case REQ_OP_WRITE_ZEROES:
