@@ -13250,6 +13250,204 @@ guest sent no more in the last 2 s of the test in 5 of 9 boots of two older vers
 4 of 4. `uml` with one CPU, `vecnet`: 0.04 s and no packet
 dropped with the patch, 1.94 s and 1536 dropped without it.
 
+# T-270: UML: a file on a share loses data when its other hard link is looked up
+
+**Source:** the work on T-230, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program of the guest writes to the end of a file on hostfs. Another one looks at a second
+hard link of that file (`stat`, `ls -l`, `find`) at the same moment. The file gets its old
+length back in the guest, and the next `write()` with `O_APPEND` goes over bytes that are
+there. Those bytes are lost, also on the host, and no call gives an error.
+
+## Premise
+
+`hostfs_iget()` asks the host for the length, finds the inode in use, and sets its length to
+that answer. A `write()` on another CPU has made the file longer since then.
+
+How often the file was cut in 3 s, with a program that writes 10 bytes at a time and one that
+calls `stat()` on the other name (`hostwrite`, mode `names`):
+
+| Kernel | Release | Cuts |
+| --- | --- | --- |
+| `uml-smp` | `podos-20261202-3faa81e`, the first | 72 |
+| `uml-smp` | `podos-20261216-ad0aa94` | 439 |
+| `uml-smp` | `podos-20261225-013ed82` | 26 |
+| `uml-inproc` | `podos-20261225-013ed82`, the first | 138 |
+| `uml` | `podos-20261216-ad0aa94`, `podos-20261225-013ed82` | 0 |
+
+`uml` has one CPU, and nothing between the answer and its use lets another task run. A file
+with one name is safe while it is open: its name is not looked up again. `uml-smp-bbr3` has the
+code of `uml-smp` and was not run.
+
+## Approach
+
+`linux-7.4/0180`: `hostfs_refresh()` takes the answer of the host only when no `write()` and no
+truncate came since the question. When the length has changed on the host, the clean pages
+from the smaller end on go away: the page at the old end has zeros where the host has bytes.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # hostwrite: names
+```
+
+2026-12-26, a leased machine: 955 and 93 cuts on the kernels of `086f5142` for `uml-smp` and
+`uml-inproc`, 0 with `0180`. Open: a release with it.
+
+# T-271: UML: a limit for the size of a file on the host ends the guest
+
+**Source:** the work on T-230, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+On a host with `ulimit -f`, a write behind the limit ends the UML kernel with SIGXFSZ (exit
+153). The guest has no message and no chance to write its other data.
+
+## Premise
+
+The kernel neither took the signal nor ignored it. It lives when its parent ignores the
+signal, as Python and some shells of hosted machines do. So the check `diskerror` passed, and
+`hostwrite` passed or failed by the machine that started it.
+
+## Approach
+
+`linux-7.4/0181`: ignore SIGXFSZ. The write fails with `EFBIG`, and the program of the guest
+gets an error.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # hostwrite: error, started with the usual action of the signal
+```
+
+2026-12-25: without `0181` the kernels of `uml-smp` and `uml-inproc` ended in 1 of 1 run each.
+With it the check passes. Open: a release with it.
+
+# T-272: uml-inproc: a write() from memory that ends at a page with no access never returns
+
+**Source:** the work on T-230, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program calls `write()` with a buffer of which the first bytes can be read and the rest is
+in a page with `PROT_NONE`. Linux writes the good bytes and returns their number. On
+`uml-inproc` the call never returns, and no signal ends it.
+
+## Premise
+
+Seen on a tmpfs of the guest and on hostfs, with the kernel of `086f5142` and with one of
+2026-12-24 from before `0140`, in 1 of 1 run each. A buffer with no good byte gives `EFAULT` at
+once. `uml-smp` returns 10 for 10 good bytes.
+
+Not looked at: why. The loop of a write asks `fault_in_iov_iter_readable()`, and then copies with
+page faults off. When the first says "all is there" and the copy gives nothing, the loop goes
+round for ever.
+
+## Approach
+
+Find what `fault_in_readable()` does for such a page on `uml-inproc`.
+
+## Prove
+
+```c
+m = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+memset(m, 'g', 4096);
+mprotect(m + 4096, 4096, PROT_NONE);
+pwrite(fd, m + 4086, 100, 0);   /* must be 10 */
+```
+
+And `boot/hostwrite.sh` runs its short write on `uml-inproc` too (`noshort`).
+
+# T-273: UML: a program that opens a name on a share gets the file that had this name before
+
+**Source:** the review of the write-back of hostfs (T-230), 2026-12-25
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program of the guest has a file of a share open. The host renames it and makes a new one with
+that name, as for a log. Another program of the guest opens the name and gets the old file, as
+long as the first one has it open.
+
+## Premise
+
+Read in the code. The guest keeps a name while the file is in use, and hostfs has no
+`d_revalidate()`. Bytes do not go into the wrong file any more (`linux-7.4/0182`).
+
+## Approach
+
+`d_revalidate()` for a file, not for a directory: ask the host for the inode of the name. It
+costs one call for each open of a file that is in use.
+
+## Prove
+
+`boot/hostwrite.sh`, `edges`: a reader of `/h/w` after the rename gets `new`.
+
+# T-274: UML: a program writes into another file of the host after a rename there
+
+**Source:** the review of the write-back of hostfs (T-230), 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P1
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program of the guest has a file on a share open to write only. The host renames it and
+makes a new one with the old name, as for a log. Another program of the guest opens that name
+to read. From then on, the first program writes into the new file, over its bytes, and the
+renamed file misses them. No call gives an error.
+
+## Premise
+
+The second open needs more rights than the FD of the inode has. `hostfs_open()` opened the name
+again and put the result under the inode with `dup3()`, and did not look which file it was.
+
+Run on `uml-smp` and `uml-inproc` of `086f5142`: the renamed file had "old" and not "oldmore", the
+new one "newmore" and not "new". A program that had the old file open to read got the bytes
+of the new one. The function is that of upstream Linux. The check is red on `uml-smp` of
+`podos-20261202-3faa81e` (the first release), `podos-20261216-ad0aa94` and
+`podos-20261225-013ed82`, on `uml` of the last two, and on `uml-inproc` of the last one.
+
+A file that is mounted by itself (`docker run -v FILE:FILE`) has the same fault, with no second
+program: read it, let the host replace it, and append to it. When nobody has read it before, the
+bytes go into the middle of the new file: "a l+nger one" for "a longer one" and a "+".
+
+## Approach
+
+`linux-7.4/0182`: compare the two files. When they differ, look the name up again. Who has no
+name to look up gets the file that is open.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-smp boot   # hostwrite: edges
+```
+
+2026-12-26: red on both kernels before, green with `0182`. Open: a release with it.
+
 # T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
 
 **Source:** The review of the whole module for T-116, 2026-12-25

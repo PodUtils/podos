@@ -1,0 +1,31 @@
+Subject: [PATCH] um: a limit for the size of a file does not end the guest
+
+The host can limit the size of a file: "ulimit -f", LimitFSIZE= of systemd, a batch
+system. A write behind that limit gives EFBIG, and the signal SIGXFSZ, which ends the
+process when nobody takes it. So a guest that wrote to its disk or to a shared
+directory behind the limit was gone, with no message. Ignore the signal: the write
+then fails with EFBIG, as the drivers expect it.
+
+An ignored signal stays ignored in the host processes of the guest programs. No
+program of the guest sees that: its signals come from the guest kernel.
+
+Whether a kernel died depended on its parent. A parent that ignores SIGXFSZ, as
+Python does, hands that on, and so the check of a refused write passed.
+
+Reproducer: kernels/linux/boot/hostwrite.sh, the boot "error".
+---
+ arch/um/os-Linux/main.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/um/os-Linux/main.c b/arch/um/os-Linux/main.c
+index e14ab4d..441c073 100644
+--- a/arch/um/os-Linux/main.c
++++ b/arch/um/os-Linux/main.c
+@@ -189,6 +189,7 @@ static void __init reset_signals(void)
+ 	sigemptyset(&none);
+ 	signal(SIGCHLD, SIG_DFL);
+ 	signal(SIGPIPE, SIG_DFL);
++	signal(SIGXFSZ, SIG_IGN);	/* a write behind the limit of "ulimit -f" gives EFBIG, and does not end the guest */
+ 	if (sigprocmask(SIG_SETMASK, &none, NULL) < 0) {
+ 		perror("cannot set the signal mask");
+ 		exit(1);

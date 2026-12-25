@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 212 entries: 48 open, 26 partial, 0 blocked, 138 done.
+`TODO/INDEX.md` holds 217 entries: 50 open, 29 partial, 0 blocked, 138 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -168,6 +168,16 @@ each sibling issue addressed to podos, with its state.
 73. T-290 (P3, M2): docker load takes no OCI archive of podos.
 74. T-330 (P1, M1, partial): UML: TCP connections of the guest hang for
     minutes after passt stood still under full load.
+75. T-270 (P1, M1, partial): UML: a file on a share loses data when its other
+    hard link is looked up.
+76. T-271 (P2, M1, partial): UML: a limit for the size of a file on the host
+    ends the guest.
+77. T-272 (P1, M1): uml-inproc: a write() from memory that ends at a page with
+    no access never returns.
+78. T-273 (P3, M2): UML: a program that opens a name on a share gets the file
+    that had this name before.
+79. T-274 (P1, M1, partial): UML: a program writes into another file of the
+    host after a rename there.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**212 entries: 48 open, 26 partial, 0 blocked, 138 done.**
+**217 entries: 50 open, 29 partial, 0 blocked, 138 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 11 | 0 | 59 | 71 |
-| P2 | 14 | 11 | 0 | 59 | 84 |
-| P3 | 33 | 4 | 0 | 18 | 55 |
-| All | 48 | 26 | 0 | 138 | 212 |
+| P1 | 2 | 13 | 0 | 59 | 74 |
+| P2 | 14 | 12 | 0 | 59 | 85 |
+| P3 | 34 | 4 | 0 | 18 | 56 |
+| All | 50 | 29 | 0 | 138 | 217 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -249,6 +249,11 @@ There is no `XL`: split larger work into two entries.
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
+| [T-270](core.md) | P1 | S | M1 | defect | partial | UML: a file on a share loses data when its other hard link is looked up |
+| [T-271](core.md) | P2 | S | M1 | defect | partial | UML: a limit for the size of a file on the host ends the guest |
+| [T-272](core.md) | P1 | S | M1 | defect | open | uml-inproc: a write() from memory that ends at a page with no access never returns |
+| [T-273](core.md) | P3 | S | M2 | defect | open | UML: a program that opens a name on a share gets the file that had this name before |
+| [T-274](core.md) | P1 | S | M1 | defect | partial | UML: a program writes into another file of the host after a rename there |
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
 | [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
