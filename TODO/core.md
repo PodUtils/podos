@@ -12582,9 +12582,13 @@ In a guest of `uml-smp`: Chromium with its sandbox prints a page whose script ra
 picture; Docker builds, runs and composes as root, without root with `runc`, and
 without root with a covered `/sys` with `crun`.
 
-Two builds of each root have the same SHA-256. Open: arm64, Docker as root in the build
-container, and Docker in a container with no `--privileged` (the host of these builds refuses
-the mounts). All three need a run of `images.yml`.
+Two builds of each root have the same SHA-256. Run 51827686706 (amd64 and arm64, green) also shows
+Docker as root in the build container, and Docker without root in a container with no
+`--privileged`, on both. Its OCI archive of `agent-box-browser-amd64` is the one of the other host,
+byte for byte. That container test failed first: the setuid `newuidmap` of Debian needs
+`CAP_SYS_ADMIN` there, so the image gives it the file capability `cap_setuid`.
+
+Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` and `kvm`.
 
 # T-230: UML: a write-back for hostfs, so that small writes on a share are fast again
 
