@@ -1435,7 +1435,7 @@ fault of this kernel that lost memory or ended the machine:
 | `swapped` | a page of a program file that the program wrote and that went to the swap keeps its contents (patch `inproc/0124`) |
 | `hugezap` | a huge page of a memfd is not mapped any more after it was freed (patch `inproc/0122`) |
 | `standstill` | a guest CPU that spins for ever with interrupts off: the kernel names the function, and the machine ends with exit code 13 (patch `inproc/0126`) |
-| `stophandoff` | the host stops the process that a guest CPU leaves for 30 s, in the middle of the hand-over: the kernel says that the host holds up that CPU, and the guest lives (patch `inproc/0126`) |
+| `stophandoff` | the host stops the process that a guest CPU leaves for 30 s, in the middle of the hand-over, at two places: the kernel says that the host holds up a CPU, and the guest lives (patch `inproc/0126`) |
 | `helddisk` | the host holds the file of the disk while 80 programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
 | `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
 | `batch` | three reads in one `io_submit()`, and the host has only the last one in its cache: all three end (patch `inproc/0132`). It needs `strace` on the host |

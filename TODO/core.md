@@ -11345,7 +11345,11 @@ the kernel any more.
 4. The boot check `standstill`: a CPU that never comes back (`um.stand_still`).
 5. The boot check `stophandoff`: the host stops the process that a guest CPU leaves, in
    the middle of the hand-over (`um.stop_handoff`). The watcher ended a healthy guest
-   there: 3 of 3 with a script that searches this moment.
+   before the leaving thread had woken the next one (3 of 3 with a script that searches this
+   moment), and before it had given back its claim (one run of the boot check).
+6. The watcher asks the host about each process of the guest before it blames the guest. A
+   guest CPU waits for a thread that is no guest CPU in the hand-over, in `um_claim()`,
+   `um_gs_begin()`, a fork, for the zygote, and for `um_list_lock`.
 
 ## Prove
 
