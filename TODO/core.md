@@ -10416,7 +10416,10 @@ rcu: 	(detected by 2, t=13168 jiffies, g=160913, q=2913 ncpus=8)
    `1-...0: (1 GPs behind) idle=5eac/1/0x4000000000000000`. No login and no clock for
    229 s, then the machine went on.
 4. The first machine has no record of its threads. The same cause is likely and not
-   proven. On another host of the same kind the longest wait of 4 KiB was 2.7 s
+   proven. The second one stood still under a small load: a job of Spark and PostgreSQL
+   below 1 GB in all, with many small `fsync()` writes, and then containers that were
+   removed and created. So a host can hold a writer back long before its own limit for
+   dirty pages, for example by the limit of a cgroup or a slow share of the disk. On another host of the same kind the longest wait of 4 KiB was 2.7 s
    with 120 GiB written at 350 MB/s.
 
 What did not stop `e426d0d6`: 164 rounds of the same containers, and 16,789 short lives
@@ -10432,7 +10435,8 @@ of guest CPUs, 288,000 times in all.
    threads, for each UML target.
 3. `inproc/0141`: reads have a queue and tags of their own. With 80 writers and the file
    held, the longest read took 2,351 ms before and 151 ms after.
-4. Left: open, close, truncate and changes of names on hostfs still run on the guest CPU.
+4. Left: open, close, read, stat, readdir and changes of names on hostfs still run on the
+   guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
 5. Left: the disk threads hold the guest back before the host does (the rule of
    `0122`).
 6. The old speed with no wait: T-221.
@@ -10815,6 +10819,49 @@ kernels/linux/build.sh uml-inproc boot   # helddisk stays green
 `pgbench`, SQLite and `pg_test_fsync` in turns against a kernel without `inproc/0132`: not
 more than 5 % slower. And the windows of T-207 held open again, with one more between the
 write and the exchange.
+
+---
+
+# T-222: UML: calls of the host that can wait and that a guest CPU still makes
+
+**Source:** T-207, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A guest CPU that waits in the host without a signal holds up all others (T-207).
+Patches `0140`, `inproc/0132` and `inproc/0141` moved the writes to host threads.
+These calls are left:
+
+1. hostfs: open, close, read, stat, readdir, and the changes of names and modes. A
+   read waits for the disk of the host, and a create or a rename for its journal.
+2. The disk of `uml-inproc`: `preadv2()` with `RWF_NOWAIT` starts the readahead of the
+   host when the page is not in its cache. That can sleep for a request of the
+   disk or for a block of the file system.
+
+## Premise
+
+Both are from reading the code. No standstill of this kind is recorded.
+`um_host_run()` of `0140` lets a host thread make a call while the task sleeps.
+These calls of hostfs come from a task that may sleep.
+
+## Approach
+
+1. Give `read_folio` of hostfs a readahead of up to 1 MiB in one call, and let a host
+   thread make it. A page for each call would cost as much as for the writes.
+2. Then open, stat, readdir and the changes of names. Measure `find` and `tar` on a share.
+3. For the disk: no flag of `preadv2()` forbids the readahead. Measure what it costs when
+   a thread makes each read that misses, with `cachestat()` before it.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # hostjob, with a host whose reads are slow
+```
 
 ---
 

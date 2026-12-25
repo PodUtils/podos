@@ -28,6 +28,11 @@ ovl_write_iter()), and for 229 s with a host that held the lock on purpose.
   last request of the batch ends on the guest CPU at once: those before it can
   be with the threads.
 
+A guest CPU still asks for a small read itself (preadv2 with RWF_NOWAIT). When the
+page is not in the cache of the host, that call also starts the readahead of the
+host, and this can sleep for a free request of its disk or for a block of the file
+system. It does not wait for the throttle of writers or for the lock of the file (T-222).
+
 The cost, medians on 4 host CPUs with an overlay file system: see
 kernels/README.md, "The disk of uml-inproc".
 
