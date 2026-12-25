@@ -8998,6 +8998,46 @@ Debian and has failed once (run 51448376347).
 gh workflow run images.yml -f images="debian-features ubuntu-features arch-features alpine-features" -f kernels_run=ID
 ```
 
+# T-135: tb-link of riscv64 stopped once under qemu-pcache, not explained
+
+**Source:** the runs of the TCG tests of upstream for GitHub #80, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`tests/tcg/multiarch/tb-link.c` for riscv64 stopped one time with SIGSEGV
+(exit 139). It ran in a debug build (`--enable-debug-tcg`, glibc) of
+qemu-pcache 11.2.0, with a warm cache and `QEMU_PCACHE_VERIFY=1`. The run
+compared 1368 blocks and found all of them equal. There is no backtrace.
+
+## Premise
+
+Seen once, not explained. Measured after it, in the debug build with the
+later fixes of the cache: 0 of 1800 runs stopped with patch 0005 of
+`hypervisors/qemu/patches/`, and 0 of 1800 without it (600 each with no
+cache, a warm cache and the verify mode; run 51562048475). So patch 0005 is
+not shown to be the cure. Without patch 0005, `munmap-pthread` stops in 1 of
+5 runs of a release build; its backtrace is `target_munmap`,
+`tb_invalidate_phys_range`, `tb_jmp_cache_inval_tb`. Not measured: the build
+that stopped, in a loop.
+
+## Approach
+
+1. `hypervisors/qemu/variants/check-pcache.sh` runs `tb-link` for each guest with the cache and in the
+   verify mode on each build. Keep the output of a run that stops.
+2. When it stops again, run it in a loop in a debug build with core files,
+   and read the backtrace.
+
+## Prove
+
+```sh
+PODOS_QEMU_VARIANT=pcache hypervisors/qemu/build.sh amd64   # pcache-tcg: riscv64: no status differs
+```
+
 # T-140: A discard sends the same free area again for each deleted file
 
 **Source:** The operator of a leased machine (`uml-inproc`, `vm-20261218-b1258e1`), 2026-12-24
@@ -10961,3 +11001,56 @@ prints the memory that is left (`host memory`), which the formula needs.
 ```sh
 kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with docker --memory
 ```
+
+# T-224: No check says that upstream has a patch of podos (GitHub #80)
+
+**Source:** GitHub #80
+**Category:** feature
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+Linux 7.4 had four fixes of the series of `uml-smp`, and QEMU 11.2.0 had one
+of `qemu-pcache`. A patch of a commit that the new version has can still apply
+forward, so the build does not tell. Ask 2 of GitHub #80 wants a step that
+tries each patch in reverse on a new upstream version.
+
+## Premise
+
+Read on 2026-12-25: `kernels/linux/check-patches.sh` checks the patch lists of
+the targets, not upstream. `scripts/check-pins.sh` fetches no file of a tree.
+
+## Approach
+
+A script of its own, `scripts/check-patches.sh`, a step of the job `pins` of
+`.github/workflows/ci.yml`. It tries each patch in reverse on the pinned and
+on the newest upstream version of each tree with patches. It fails for a patch
+that the pinned version has, and it has another exit code for a version that it
+could not fetch.
+
+## Prove
+
+```sh
+scripts/check-patches.sh   # exit 0, "0 in upstream" for each pinned version
+```
+
+## Done
+
+2026-12-25. Runs on a Linux 6.18 test machine, of all names:
+
+* Exit 0 in 160 s. 0 patches in a pinned version: qemu 11.2.0 (5, and with the
+  variants 18 and 6), linux 7.4 (181), lkl (2), passt (9), unkernel (22),
+  the Linux patches of the unkernel bundle (17), pahole 1.32 (2). 0 patches in
+  the head of lkl, passt, unkernel and Linux. No newer tag than the pin for
+  qemu, Linux and pahole.
+* With the upstream commit `ecd11d50eec4` of Linux 7.4 added to the list of
+  `uml`, and the commit `6b5c644ccbed` of `lkl/linux` added to the patches of
+  lkl: each is reported, exit 1. Without them: exit 0.
+* With git.kernel.org set to a host that does not exist: `NOT CHECKED`, exit 2.
+* Two added patches that pahole 1.32 has, the second on the lines of the first:
+  both are reported (the first does not go off alone).
+
+A patch that upstream has with another text is not found: read upstream for it.
