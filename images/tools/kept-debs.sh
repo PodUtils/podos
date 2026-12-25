@@ -16,6 +16,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 mode="${1:-}" name="${2:-}"
 case "$mode:$#" in check:2 | put:4) ;; *) echo "usage: $0 check DIR | put DIR RECORD OUT" >&2; exit 64 ;; esac
+# shellcheck disable=SC2034 # lib.sh reads it
 work="${PODOS_WORK:-$repo/.work/images}"
 . "$repo/kernels/lib.sh"
 dir="$repo/$name"

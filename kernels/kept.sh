@@ -62,7 +62,7 @@ check)
 		tag="packages-$set-$(python3 -I "$pins" --id "$set")"
 		# The key, and the checksum of a tar for a commit.
 		want=$(awk '{ print $1, $2 ~ /git$/ ? "tar" : "file" }' <<<"$all" | LC_ALL=C sort)
-		got=$(awk -v t="$tag/" 'index($2, t) == 1 && (length($1) == 64 || length($3) == 64) { print $1, $3 == "" ? "file" : "tar" }' "$lists/$set.list" 2>/dev/null | LC_ALL=C sort)
+		got=$(awk -v t="$tag/" 'index($2, t) == 1 && (length($1) == 64 || length($3) == 64) { print $1, $3 == "" ? "file" : "tar" }' "$lists/$set.list" 2>/dev/null | LC_ALL=C sort) || true
 		[ "$want" = "$got" ] || { echo "kept.sh: $set: kernels/kept/$set.list is not the release of these pins: dispatch locks.yml for the set $set (docs/maintenance.md)" >&2; bad=1; }
 	done
 	exit "$bad"

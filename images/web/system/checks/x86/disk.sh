@@ -14,6 +14,7 @@ stage=$(mktemp -d "$PWD/stage.XXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 root=$stage/root
 mkdir -p "$root"/{arm,amd64,packages}
+# shellcheck disable=SC2034 # lib.sh reads it
 work=$PWD
 . "$here/../../../../../kernels/lib.sh"
 while read -r sha url; do
