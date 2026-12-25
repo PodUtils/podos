@@ -49,7 +49,8 @@ Changes since `podos-20261216-ad0aa94`.
 
 * `uml-smp`: `uml_threads=N` lets the threads of one program run side by side. It is
   experimental: read "Threads" in `kernels/README.md` before you use it.
-* `uml-smp`: system calls, page faults and `fork` are 4 to 9 % faster, pipes more (T-217).
+* `uml-smp`: system calls and `fork` are 4 to 9 % faster, a pipe with more than one CPU up to
+  29 % (T-217).
 * Each kernel: a program under `memory.max` with room in the swap is no longer killed
   while the kernel makes a huge page (T-215). A real OOM kill of a cgroup comes up to
   0.32 s later.
