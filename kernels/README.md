@@ -14,8 +14,8 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113` and `0165` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121`, `0122`, `0130`, `0131`, `0133`, `0134`, `0150` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0122`, `0130` to `0135`, `0150`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` to `0123`, `0125`, `0130`, `0131`, `0133`, `0134`, `0140`, `0142`, `0150` and `0165` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125`, `0130` to `0135`, `0140`, `0142`, `0150`, `0164` and `0165` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0043`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044` and `0165` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -794,6 +794,23 @@ ubd disk. Beside 100 writers and a write-out of 1.5 s the longest read took 0.5 
 `none` and 1.3 s with `mq-deadline`; with one queue it took 2.8 s. An error of the host for a write that came late is that of the next flush.
 Check `boot/ubdsync.sh`; it delays calls of the host with `boot/slowcall.c`, which needs
 seccomp notifications (Linux 5.5) and goes with ptrace mode too.
+
+Each UML target carries `0123`, for the network driver: `ethtool -S` on a device while
+packets come could stop the guest for ever. Check: `vecnet` (`boot/vecnet.c`).
+
+Each UML target carries `0125`: 250 ticks in a second, not 100. A program that wakes up
+on a busy guest waits for the next tick, and a login starts many. Median of a login
+beside 20 services that compute, 3 guest CPUs, 6 boots each on GitHub runners:
+
+| | HZ=100 | HZ=250 | HZ=1000 |
+| --- | --- | --- | --- |
+| `uml-smp` | 2.6 to 3.4 s | 0.9 to 1.2 s | 0.38 to 0.60 s |
+| `uml-inproc` | 1.7 to 2.8 s | 0.43 to 0.71 s | 0.24 to 0.38 s |
+
+`make` took at most 2.9 % longer with HZ=250 (the median of one runner, -1.1 to +5.6 %)
+and up to 5.4 % with HZ=1000. An idle guest costs the host the same. The guests for
+QEMU have the value of their base config. HZ has no prompt for UML: a config file cannot
+change it, the default in `arch/um/Kconfig` must.
 
 #### hostfs
 

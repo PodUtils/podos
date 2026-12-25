@@ -1,0 +1,45 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: 250 ticks in a second
+
+A program that wakes up on a busy guest waited for the next tick, and often for
+several, because each program that computes ran until a tick. With 100 ticks in a
+second that is 10 ms each time. A login starts many programs one after the other.
+
+Median of a login by SSH beside 20 services that compute, 3 guest CPUs, 6 boots of
+each kernel on GitHub runners (the medians of the boots):
+
+              HZ=100            HZ=250            HZ=1000
+  uml-smp     2.6 to 3.4 s      0.9 to 1.2 s      0.38 to 0.60 s
+  uml-inproc  1.7 to 2.8 s      0.43 to 0.71 s    0.24 to 0.38 s
+
+What it costs, change of the median against HZ=100, two runners each:
+
+              make                    computing on all CPUs
+  uml-smp     -2.5 to +2.1 %          -2.7 to +0.8 %
+  uml-inproc  -3.5 to +0.3 %          -0.4 to +1.6 %
+  uml         +0.4 and +2.9 %         +0.3 and +1.0 %
+
+uml-smp and uml-inproc with 4 CPUs, also with a CPU limit of 1.5 CPUs; uml with one
+CPU and that limit. The +2.9 % has a 95 % interval of -1.1 to +5.6 %. An idle guest
+needs no more CPU time of the host: NO_HZ_IDLE stops the tick. HZ=1000 cost up to
+5.4 % in make and 5.0 % in computing, so it is not taken.
+
+HZ has no prompt in arch/um/Kconfig: a config file cannot set it.
+
+Origin: podos. For each UML kernel.
+---
+ arch/um/Kconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/um/Kconfig b/arch/um/Kconfig
+--- a/arch/um/Kconfig
++++ b/arch/um/Kconfig
+@@ -89,7 +89,7 @@ config GENERIC_CALIBRATE_DELAY
+ 
+ config HZ
+ 	int
+-	default 100
++	default 250
+ 
+ config UML_SUBARCH_SUPPORTS_SMP
+ 	bool
