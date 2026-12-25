@@ -1,0 +1,58 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] kallsyms: read the symbols of a relocatable vmlinux (LKL)
+
+LKL links vmlinux with "ld -r": the file is of the type ET_REL, and the
+value of each symbol is relative to its section. scripts/kallsyms of 7.4
+reads the ELF file itself, not the output of nm, and takes only ET_EXEC and
+ET_DYN. Take ET_REL too.
+
+Each section of such a file starts at 0. So the filter for text symbols let
+the data symbols through, and they stood between the functions in the sorted
+table: 22126 of 51248 names, each with a wrong address, and an address in a
+function could give the name of a variable. 6.18 did the same. Keep only the
+symbols of sections with code; .text is the only one in lkl.o.
+
+What can go wrong: System.map of LKL has no data symbols. Nothing reads it.
+
+Reproducer: build liblkl.a on Linux 7.4 without this patch: the link stops
+with "Invalid ELF type file .tmp_vmlinux1". For the names: compare
+/proc/kallsyms of a program with llvm-nm of the same program.
+---
+diff --git a/scripts/kallsyms-sysmap.c b/scripts/kallsyms-sysmap.c
+index 1cb3b177515754e84adf4f2952686da24e189c15..ba603b6c5e29c35b079fae2a73afa23b629f025b 100644
+--- a/scripts/kallsyms-sysmap.c
++++ b/scripts/kallsyms-sysmap.c
+@@ -198,6 +198,12 @@ static struct sysmap_symbol *elf_read_symbols(const struct elf_file *elf,
+ 					   size_t *nr_kept)
+ {
+ 	struct sysmap_symbol *syms = xmalloc(elf->nr_syms * sizeof(*syms));
++	Elf_Ehdr *ehdr = elf->base;
++	/*
++	 * LKL links vmlinux with -r: each section starts at 0, so data symbols
++	 * would stand between those of .text. Keep the symbols of .text only.
++	 */
++	const bool rel = elf_parser.r2(&ehdr->e32.e_type) == ET_REL;
+ 	size_t i, n = 0;
+ 
+ 	for (i = 1; i < elf->nr_syms; i++) {
+@@ -208,6 +214,10 @@ static struct sysmap_symbol *elf_read_symbols(const struct elf_file *elf,
+ 		if (!type || sysmap_omits(name, type))
+ 			continue;
+ 
++		if (rel && sym_shndx(sym) < elf->shnum &&
++		    !(shdr_flags(elf_section(elf, sym_shndx(sym))) & SHF_EXECINSTR))
++			continue;
++
+ 		syms[n].addr = sym_value(sym);
+ 		syms[n].name = name;
+ 		syms[n].type = type;
+@@ -224,7 +234,8 @@ struct sysmap *sysmap_read(const char *path)
+ 	struct sysmap *map = xcalloc(1, sizeof(*map));
+ 
+ 	/* The names point into the mapping; keep it until the map is freed. */
+-	if (elf_open_ro(path, (1 << ET_EXEC) | (1 << ET_DYN), &map->elf))
++	if (elf_open_ro(path, (1 << ET_EXEC) | (1 << ET_DYN) | (1 << ET_REL),
++			&map->elf))
+ 		exit(EXIT_FAILURE);
+ 	map->syms = elf_read_symbols(&map->elf, &map->nr_syms);
+ 	map->addr_width = elf_map_long_size(map->elf.base) * 2;

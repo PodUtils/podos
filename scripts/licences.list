@@ -15,7 +15,6 @@ https://nodejs.org/* MIT
 https://deb.nodesource.com/gpgkey/* Key
 https://deb.nodesource.com/* MIT
 https://cdn.kernel.org/pub/linux/kernel/* GPL-2.0-only
-https://github.com/lkl/linux.git GPL-2.0-only
 https://fedorapeople.org/~acme/dwarves/* GPL-2.0-only
 https://github.com/madler/zlib/* Zlib
 https://sourceware.org/elfutils/* GPL-3.0-or-later_AND_LGPL-3.0-or-later

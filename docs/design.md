@@ -36,7 +36,7 @@ describe what exists. The record (`TODO/`) holds the open work.
 | kernel.org 7.4 (tarball, SHA-256) | `tcg-*`, `native-*`, `pvm-*` | the newest stable series; PVM is a patch on it (`kernels/linux/patches/pvm-74/`) |
 | kernel.org stable 7.3.y (tarball, SHA-256) | `uml*` | SMP UML needs 6.19 or later |
 | `pithings/unkernel` (commit) and its Linux 7.3.4 series | `unkernel` | the only Linux on wasm with an MMU and `fork` |
-| `lkl/linux` (commit; Linux 6.18.0) | the LKL library | the Linux Kernel Library as a static `liblkl.a` for musl |
+| `lkl/linux` (as a patch on Linux 7.4) | the LKL library | the Linux Kernel Library as a static `liblkl.a` for musl |
 
 No PVM tree is on 7.4: podos merged `kholia/linux` `pvm-730` (7.3.6) onto it
 (`kernels/linux/PVM-SECURITY.md`). The cost study in GitHub #1 puts a backport of `pvm-730` to 6.18 at

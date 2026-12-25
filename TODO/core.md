@@ -8546,49 +8546,69 @@ the disk. The kernels of 7.3.7 fail the same check.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
-`liblkl.a` is on Linux 6.18.0, and each other kernel of podos is on 7.x.
-`lkl/linux` has no tree after 6.18 (read on 2026-12-24: master `276e63de2375`
-is 6.18.0). A port by podos builds and links on 7.4, but the smoke program
-hangs. The library stays on the pin of `kernels/lkl/pin.env`.
+`liblkl.a` was on Linux 6.18.0, and each other kernel of podos is on 7.x. The
+smoke program of a port to 7.4 stopped before its first call.
 
 ## Premise
 
-The branch `wip/lkl74` holds the port. Its patch `linux-7.4/0001` of LKL is
-`lkl/linux` master merged onto v7.4 (9 conflicts). Its patch `0002` lets the
-kernel program `kallsyms` read a vmlinux of the type `ET_REL`. `LKL_TRIAL=7.4` of
-`kernels/lkl/build.sh` builds it.
+`lkl/linux` has no tree after 6.18 (master `0c39b6fbf482`, read on 2026-12-25), so
+podos keeps the port as `kernels/lkl/patches/0001`.
 
-Measured in run 51524497569 with `loglevel=8 initcall_debug`: each initcall
-returns, and the last line is `Run /init as init process`. No panic and no
-warning follows. Two stack snapshots, 4 s apart, show the thread of the idle
-task in `do_idle()` (`tick_nohz_next_event()`, `arch_cpu_idle_enter()`), with
-23 s of CPU time. Each other thread waits on a futex. The main thread waits in
-`lkl_start_kernel()` for `init_sem`, which `lkl_run_init()` posts.
-
-So the init task sleeps between `kernel_execve("/init")` and the `sem_up()` of
-`lkl_run_init()`. The idle task spins because `wakeup_idle_host_task()` does
-nothing before `syscalls_init()`. That is a result, not the cause.
-
-Not known: what the init task waits for. 7.4 changed `begin_new_exec()`: it
-closes files and cancels io_uring earlier, `exec_mmap()` allocates a
-`task_exec_state`, and `setup_new_exec()` releases the old address space.
+The cause: `lkl_run_init()` set `init_pid_ns.child_reaper` to 0 and then started
+`idle_host_task`. `alloc_pid()` of 7.4 gives -EINVAL for each PID but 1 in a
+namespace with no reaper; 6.18 asks that for `set_tid` only. The result was not
+read. With no `idle_host_task` nothing gives the CPU of LKL to a host thread. Task
+1 did not sleep in `begin_new_exec()`: a debugger shows that `lkl_start_kernel()`
+returned and that the first `lkl_syscall()` waited.
 
 ## Approach
 
-1. Print the state and the kernel stack of task 1 from the idle task, or put
-   `lkl_printf()` between the steps of `begin_new_exec()`.
-2. Fix the wait in `arch/lkl`, or drop the port when `lkl/linux` has a tree on
-   7.4 or later.
+1. Patch `0003`: `child_reaper` stays PID 1, and a failure there is a panic with
+   one line.
+2. Patch `0004`: barriers for the virtio devices (pull request 660 of `lkl/linux`).
+3. `0112` and `0113` of `kernels/linux/patches/linux-7.4`: a shorter boot.
+4. `kernels/lkl/check.sh`: the tests of LKL as static programs, `virtio-race.c` and
+   `kallsyms.c`, in each build.
+5. The 6.18 pin, its patches and its kept copy are deleted.
+
+## Done
+
+Measured on 2026-12-25 on a Linux 6.18 x86_64 test machine with 5 CPUs:
+
+* Without `0003` the smoke program stops for 120 s; with it, `lkl-getpid 1`. No other
+  change between the two runs.
+* `check.sh` passes on the released 6.18 library and on this one: boot 35 tests, disk
+  10 each with ext4, btrfs, XFS and VFAT, net 11 each on loopback and on a pipe.
+* No hang: 100 of 100 smoke runs, 150 of 150 boot tests, and 100 of 100 for loopback
+  and for each file system.
+* Two clean builds in two directories give the same bytes in each file.
+* Speed, 6.18 against 7.4: `getpid` 48 to 89 ns against 47 to 77 ns (medians of five
+  runs), boot 82 ms against 55 ms (median of 15, with `0112` and `0113`).
+* `liblkl.a` is 21.8 MB; it was 20.6 MB. The three largest causes: 0.72 MB of
+  `.rela.data`, because `kallsyms` of 7.4 makes a relocation for each name (a linked
+  program has none of them); 0.37 MB more code in `.text`; 0.20 MB of its relocations.
+  `KALLSYMS_ALL` is off, and `0002` drops the names of data: 1.04 MB less.
+* `virtio-race.c`, 1000000 rounds on x86_64: the released 6.18 library lost 4836 to
+  5988 kicks in three runs, and this one 0. A lost kick is a request that waits for ever.
+* `kallsyms.c`: 22121 of 51238 names had a wrong address before the change of `0002`,
+  and 0 after it. The 6.18 library has the same fault.
+
+`CONFIG_CRYPTO` is not set on 7.4. On 6.18 only Btrfs selected it, for its checksums; on
+7.4 Btrfs takes them from `lib/crypto`. The disk test passes on Btrfs with each of
+`crc32c`, `xxhash`, `sha256` and `blake2b`. The file `/proc/crypto` is gone. No program
+could use an algorithm of that list: the socket for it (`AF_ALG`, `CRYPTO_USER_API`) was
+off on 6.18 too. `CRYPTO_ANSI_CPRNG` of the LKL configuration does not exist on 7.4.
 
 ## Prove
 
 ```sh
-LKL_TRIAL=7.4 kernels/lkl/build.sh all   # smoke: getpid through LKL gives pid 1: pass
+kernels/lkl/build.sh all   # smoke, then 9 lines "check: ..."
 ```
+
 
 # T-116: PVM host interface updates and open review items
 
@@ -13205,7 +13225,7 @@ cases, and the smoke test runs them.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -13217,21 +13237,35 @@ differs too.
 
 ## Premise
 
-kbuild writes a generated header as `.tmp_NAME` first and then compares or renames it.
-By reading: the target of the package copies the directory while another job of the same
-`make` does that. Not shown with a slow step in between.
+`debian/rules` makes the packages side by side. `binary-libc-dev` runs
+`headers_install`, and `filechk` writes each wrapper header of
+`generated/uapi/asm` again: first `.tmp_NAME.h`, then a comparison, then it removes
+the file. `binary-headers` copies that directory with `tar` at the same time. podos
+built `linux-libc-dev` and deleted it.
 
 ## Approach
 
-1. Make the generated headers before the package, in a `make` of their own.
-2. Or leave each `.tmp_*` out of the copy, in patch 0008 of `linux-7.4`.
-3. A check: no file `.tmp_*` in a package.
+`linux-7.4/0004`: with `KDEB_NO_LIBC_DEV` set, `mkdebian` names no `linux-libc-dev`,
+so nothing writes headers during the copy. `build.sh` sets it, and stops when a
+headers package holds a `.tmp_*`.
+
+## Done
+
+Measured on 2026-12-25 with a small x86_64 kernel, `make -j4 bindeb-pkg`, and a
+`sleep 0.3` in `filechk` between the temporary file and its comparison:
+
+* Without the variable, two builds gave packages with 2 and 3 files `.tmp_*.h`
+  and two SHA-256.
+* With it, 3 builds gave no such file and one SHA-256 (`7a610ec8ed7133e7...`).
+
+Not run: a full build of `native-arm64` and `native-x86_64` with the patch.
 
 ## Prove
 
 ```sh
-dpkg-deb -c linux-headers-*_arm64.deb | grep -c '/\.tmp_'    # 0, in 10 builds
+dpkg-deb -c linux-headers-*.deb | grep -c '/\.tmp_'    # 0
 ```
+
 
 # T-235: UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s
 

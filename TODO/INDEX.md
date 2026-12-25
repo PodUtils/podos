@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**220 entries: 50 open, 29 partial, 0 blocked, 141 done.**
+**220 entries: 48 open, 29 partial, 0 blocked, 143 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 2 | 13 | 0 | 60 | 75 |
 | P2 | 14 | 12 | 0 | 60 | 86 |
-| P3 | 34 | 4 | 0 | 19 | 57 |
-| All | 50 | 29 | 0 | 141 | 220 |
+| P3 | 32 | 4 | 0 | 21 | 57 |
+| All | 48 | 29 | 0 | 143 | 220 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -152,7 +152,7 @@ There is no `XL`: split larger work into two entries.
 | [T-111](core.md) | P1 | M | M1 | defect | done | An idle UML kernel loses the wake of a disk request or a packet |
 | [T-112](core.md) | P3 | M | M1 | defect | done | A guest signal handler that interrupts the host clock function and forks |
 | [T-113](core.md) | P1 | M | M1 | defect | done | A host SIGTERM or SIGINT can cost the last writes of a UML guest |
-| [T-115](core.md) | P3 | M | M2 | feature | open | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
+| [T-115](core.md) | P3 | M | M2 | feature | done | The LKL library is on Linux 6.18: its port to 7.4 hangs before init |
 | [T-116](core.md) | P1 | L | M1 | defect | partial | PVM host interface updates and open review items |
 | [T-117](core.md) | P1 | S | M1 | defect | done | tcg-riscv64: the first JITed BPF program panics the kernel |
 | [T-118](core.md) | P1 | S | M1 | defect | done | pvm-guest: a BPF program with a per-CPU map panics the guest |
@@ -233,7 +233,7 @@ There is no `XL`: split larger work into two entries.
 | [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |
 | [T-218](core.md) | P3 | M | M2 | feature | open | Downloads of a build that have one source and no pin of podos |
 | [T-219](core.md) | P3 | S | M2 | defect | done | Zig stopped one unkernel build with "No available targets" |
-| [T-220](core.md) | P3 | S | M2 | defect | open | The headers package of a native kernel can hold a temporary file of kbuild |
+| [T-220](core.md) | P3 | S | M2 | defect | done | The headers package of a native kernel can hold a temporary file of kbuild |
 | [T-221](core.md) | P2 | L | M1 | feature | open | uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts |
 | [T-222](core.md) | P2 | M | M1 | defect | open | UML: calls of the host that can wait and that a guest CPU still makes |
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |
