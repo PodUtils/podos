@@ -3,17 +3,20 @@
 // private memory does not hold up the machine. The host does the work there. When
 // the kernel gave it the whole range in one call, its CPU took no interrupt until
 // the end, and a CPU that changed a mapping of the same program waited too
-// (patch inproc/0130). On each of two CPUs a thread sleeps 1 ms again and again.
-// None may sleep for more than a third of the request, or 100 ms on a fast host. A
-// third thread, on the CPU beside that of the request, maps and unmaps a page.
-// Its longest wait is only printed: it sleeps on the lock of the address space,
-// as it does on a native kernel, and its CPU is free.
-// Then mmap(MAP_FIXED) over memory in use, five times (patch inproc/0149).
+// (patch inproc/0130; mmap(MAP_FIXED) over memory in use: 0149). On each of two
+// CPUs a thread sleeps 1 ms again and again. When the whole request is one call,
+// one of them sleeps as long as that takes, on each host and each time. So a request
+// is good when, in 3 of at most 9 rounds, no sleep was longer than half of it: a host
+// with other work can hold up a CPU in some rounds, but not in most. A third thread, on
+// the CPU beside that of the request, maps and unmaps a page. Its longest wait is
+// only printed: it sleeps on the lock of the address space, as it does on a native
+// kernel, and its CPU is free.
 //
 // The check "populate": MADV_POPULATE_WRITE is work of the host. It once took each
 // page over into the memory of the guest (patch inproc/0133). And the answers are
 // those of a native kernel (patch inproc/0146): mlock() of memory with no access is
-// an error, and mlock2(MLOCK_ONFAULT) fills nothing.
+// an error, mlock2(MLOCK_ONFAULT) fills nothing, a page that a fork child shares does
+// not end the work, and a program file that was cut gives EFAULT.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
@@ -74,68 +77,82 @@ static void *waiter(void *arg)
 	return NULL;
 }
 
+enum { POPULATE, ZAP, POPULATE_WRITE, ZAP2, LOCK, UNMAP, OVER, PARTS };
+
+// One request. Its time in us, or -1.
+static long request(int what, char **p)
+{
+	const int rw = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS;
+	long t = usec(), r = 0;
+
+	switch (what) {
+	case POPULATE:
+		*p = mmap(NULL, SIZE, rw, flags | MAP_POPULATE, -1, 0);
+		r = *p == MAP_FAILED;
+		break;
+	case ZAP:
+	case ZAP2:
+		r = madvise(*p, SIZE, MADV_DONTNEED);
+		break;
+	case POPULATE_WRITE:
+		r = madvise(*p, SIZE, 23);
+		break;
+	case LOCK:
+		r = mlock(*p, SIZE);
+		break;
+	case UNMAP:
+		r = munmap(*p, SIZE);
+		break;
+	case OVER:
+		r = mmap(*p, SIZE, PROT_NONE, flags | MAP_FIXED | MAP_NORESERVE, -1, 0) != *p;
+	}
+	return r ? -1 : usec() - t;
+}
+
 static int child(void)
 {
-	static const char *const name[] = {"MAP_POPULATE", "MADV_DONTNEED", "MADV_POPULATE_WRITE", "MADV_DONTNEED", "mlock", "munmap"};
+	static const char *const name[] = {"MAP_POPULATE", "MADV_DONTNEED", "MADV_POPULATE_WRITE", "MADV_DONTNEED", "mlock", "munmap", "mmap(MAP_FIXED)"};
+	long took[PARTS], slept[PARTS], page[PARTS];
+	int good[PARTS] = {0}, left = PARTS, round;
 	pthread_t t[3];
 	char *p = NULL;
-	long best = 1L << 40, best_took = 0;
-	int bad = 0;
 
-	alarm(120);
+	alarm(200);
 	stay_on(0);
 	for (long i = 0; i < 3; i++)
 		if (pthread_create(&t[i], NULL, waiter, (void *)i))
 			return 1;
-	for (int i = 0; i < 6; i++) {
-		long took, most, r = 0;
+	for (round = 0; round < 9 && left; round++) {
+		for (int i = 0; i < PARTS; i++) {
+			long us, most;
 
-		usleep(20000);
-		worst[0] = worst[1] = worst[2] = 0;
-		took = usec();
-		if (i == 0)
-			r = (p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0)) == MAP_FAILED;
-		else
-			r = i == 2 ? madvise(p, SIZE, 23 /* MADV_POPULATE_WRITE */) : i < 4 ? madvise(p, SIZE, MADV_DONTNEED) :
-			    i == 4 ? mlock(p, SIZE) : munmap(p, SIZE);
-		took = usec() - took;
-		usleep(20000);	// both have come back from a wait
-		most = worst[0] > worst[1] ? worst[0] : worst[1];
-		printf("podos-boot: bigrange: %s of 384 MiB: %ld ms; the longest sleep of 1 ms on this CPU %ld us, on the other one %ld us; a new page %ld us\n",
-		       name[i], took / 1000, worst[0], worst[1], worst[2]);
-		if (r || (most > 100000 && most > took / 3)) {
-			printf("podos-boot: bigrange: fail: %s\n", r ? "the call" : "the whole request was one call of the host");
-			bad = 1;
+			if (i == OVER)	// memory in use again
+				p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
+			usleep(20000);
+			worst[0] = worst[1] = worst[2] = 0;
+			us = p == MAP_FAILED ? -1 : request(i, &p);
+			usleep(20000);	// all have come back from a wait
+			if (us < 0) {
+				printf("podos-boot: bigrange: fail: %s: the call\n", name[i]);
+				return 1;
+			}
+			most = (worst[0] > worst[1] ? worst[0] : worst[1]) - 1000;	// what is more than the sleep itself
+			if (most < us / 2)
+				left -= ++good[i] == 3;
+			if (!round || most * took[i] < slept[i] * us)	// the best round is printed
+				took[i] = us, slept[i] = most, page[i] = worst[2];
 		}
-		if (p == MAP_FAILED)
-			break;
-	}
-	for (int i = 0; i < 5 && p != MAP_FAILED; i++) {
-		long took, most;
-
-		p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
-		if (p == MAP_FAILED)
-			break;
-		usleep(20000);
-		worst[0] = worst[1] = 0;
-		took = usec();
-		bad |= mmap(p, SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0) != p;
-		took = usec() - took;
-		usleep(20000);
-		most = worst[0] > worst[1] ? worst[0] : worst[1];
-		if (most < best)
-			best = most, best_took = took;
 		munmap(p, SIZE);
 	}
-	printf("podos-boot: bigrange: mmap(MAP_FIXED) over 384 MiB in use, the best of 5: %ld us; the longest sleep of 1 ms %ld us\n", best_took, best);
-	if (best > 10000 && best > best_took / 2) {
-		printf("podos-boot: bigrange: fail: the whole mapping was one call of the host\n");
-		bad = 1;
+	for (int i = 0; i < PARTS; i++) {
+		printf("podos-boot: bigrange: %s of 384 MiB: %ld us; a CPU was held up for %ld us; a new page %ld us\n", name[i], took[i], slept[i], page[i]);
+		if (good[i] < 3)
+			printf("podos-boot: bigrange: fail: %s: the whole request was one call of the host, but for %d of %d rounds\n", name[i], good[i], round);
 	}
 	stop = 1;
 	for (int i = 0; i < 3; i++)
 		pthread_join(t[i], NULL);
-	return bad;
+	return left != 0;
 }
 
 int bigrange_check(void)
@@ -169,13 +186,62 @@ static long pages(const char *name)
 	return v;
 }
 
+// 1024 pages, one of them a page of the guest that a fork child shares: how many come?
+static long shared_page(int *r)
+{
+	char *p = mmap(NULL, 1024 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	int end[2], st;
+	long own;
+	pid_t k;
+
+	p[100 * 4096] = 1;
+	syscall(SYS_futex, p + 100 * 4096, 1 /* FUTEX_WAKE */, 1, 0, 0, 0);	// the kernel takes the page over
+	p[100 * 4096] = 2;
+	if (pipe(end) != 0 || (k = fork()) < 0)
+		return -1;
+	if (k == 0) {
+		close(end[1]);
+		(void)!read(end[0], &st, 1);
+		_exit(p[100 * 4096] != 2);
+	}
+	own = pages(NULL);
+	*r = madvise(p, 1024 * 4096, 23);
+	own = pages(NULL) - own;
+	p[100 * 4096] = 3;
+	close(end[0]), close(end[1]);
+	waitpid(k, &st, 0);
+	munmap(p, 1024 * 4096);
+	return st ? -1 : own;	// -1 also when the child saw the write of its parent
+}
+
+// 8 MiB of a program file, all of it, then with the file cut to the half
+static int program_file(int *whole, int *cut)
+{
+	int fd = open("/populate", O_RDWR | O_CREAT | O_TRUNC, 0700);
+	char *p;
+
+	if (ftruncate(fd, 8 << 20) != 0 || write(fd, "\177ELF", 4) != 4)
+		return 1;
+	p = mmap(NULL, 8 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	*whole = madvise(p, 8 << 20, 22 /* MADV_POPULATE_READ */) ? errno : 0;
+	munmap(p, 8 << 20);
+	p = mmap(NULL, 8 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	if (ftruncate(fd, 4 << 20) != 0)
+		return 1;
+	*cut = madvise(p, 8 << 20, 22) ? errno : 0;
+	munmap(p, 8 << 20);
+	close(fd);
+	unlink("/populate");
+	return 0;
+}
+
 int populate_check(void)
 {
 	enum { LEN = 64 << 20, N = LEN / 4096 };
 	const int prot = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS;
 	char *a = mmap(NULL, LEN, prot, flags, -1, 0), *b = mmap(NULL, LEN, prot, flags, -1, 0), *c = mmap(NULL, LEN, PROT_NONE, flags, -1, 0);
-	long guest = pages("nr_anon_pages "), own = pages(NULL), took, filled, lazy;
-	int r1, r2, r3, e3;
+	long guest = pages("nr_anon_pages "), own = pages(NULL), took, filled, lazy, came;
+	int r1, r2, r3, e3, r4 = -1, whole = -1, cut = -1, bad;
 
 	r1 = madvise(a, LEN, 23 /* MADV_POPULATE_WRITE */);
 	took = pages("nr_anon_pages ") - guest;
@@ -188,7 +254,11 @@ int populate_check(void)
 	munmap(a, LEN), munmap(b, LEN), munmap(c, LEN);
 	printf("podos-boot: populate: %d pages: MADV_POPULATE_WRITE %d, %ld are there, %ld of them pages of the guest; MLOCK_ONFAULT %d, %ld are there; mlock with no access %d (%s)\n",
 	       N, r1, filled, took, r2, lazy, r3, r3 ? strerror(e3) : "no error");
-	if (r1 || r2 || !r3 || e3 != ENOMEM || filled < N * 3 / 4 || took > N / 4 || lazy > N / 4) {
+	came = shared_page(&r4);
+	bad = program_file(&whole, &cut);
+	printf("podos-boot: populate: 1024 pages, one shared with a child: %d, %ld came; a program file: %s; cut to the half: %s\n", r4, came,
+	       whole ? strerror(whole) : "ok", cut ? strerror(cut) : "ok");
+	if (bad || r4 || came < 1000 || whole || cut != EFAULT || r1 || r2 || !r3 || e3 != ENOMEM || filled < N * 3 / 4 || took > N / 4 || lazy > N / 4) {
 		printf("podos-boot: populate: fail\n");
 		return 1;
 	}

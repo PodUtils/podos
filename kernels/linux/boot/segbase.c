@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "kcheck.h"
@@ -169,25 +170,33 @@ int segbase_check(void)
 }
 
 static void no_instruction(int sig) { _exit(sig == SIGILL ? 77 : 1); }
+static void nothing(int sig) { (void)sig; }
 
 int gsinsn_check(void)
 {
-	static const char *const what[] = {"mov $0, %gs", "wrgsbase with an address that is not mapped"};
-	int st[2];
+	static const char *const what[] = {"mov $0, %gs", "wrgsbase with an address that is not mapped", "mov $0, %gs after ARCH_SET_GS"};
+	int st[3];
 
 	fflush(stdout);
-	for (int k = 0; k < 2; k++) {
+	for (int k = 0; k < 3; k++) {
 		pid_t p = fork();
 
 		if (p == 0) {
 			uint64_t base = 0x5000;
 			long n = 0;
 
+			// timers: a kick of the host comes together with the fault of the first instruction
+			struct itimerval often = {{0, 100}, {0, 100}};
+
 			signal(SIGILL, no_instruction);
+			signal(SIGALRM, nothing);
+			setitimer(ITIMER_REAL, &often, NULL);
 			for (int i = 0; i < 100000; i++)	// a busy place gets the fast way into the kernel
 				n += syscall(SYS_getppid) > 0;
-			for (int i = 0; i < 1000; i++) {
-				if (k == 0)
+			for (int i = 0; i < 100000; i++) {
+				if (k == 2)
+					set(ARCH_SET_GS, (unsigned long)&base);
+				if (k != 1)
 					__asm__ volatile("mov %0, %%gs" : : "r"(0));
 				else
 					__asm__ volatile("wrgsbase %0" : : "r"(base));
@@ -196,7 +205,17 @@ int gsinsn_check(void)
 			}
 			if (k == 1)
 				__asm__ volatile("rdgsbase %0" : "=r"(base));
-			_exit(n != 102000 || base != 0x5000);
+			if (k == 2) {	// a CPU can keep the base there: then the kernel must keep it too
+				uint64_t now, after;
+
+				set(ARCH_SET_GS, (unsigned long)&base);
+				__asm__ volatile("mov %0, %%gs" : : "r"(0));
+				__asm__ volatile("rdgsbase %0" : "=r"(now));
+				after = get();
+				if (after != now)
+					_exit(3);
+			}
+			_exit(n != 300000 || base != 0x5000);
 		}
 		if (p < 0 || waitpid(p, &st[k], 0) != p)
 			st[k] = -1;

@@ -10459,7 +10459,8 @@ rewritten, 0.06 us for a normal program.
 Step 3, second part: `inproc/0148`. A program can change `%gs` with an instruction, and the
 kernel does not hear of it. `mov $0, %gs` ended the guest with a panic at the next
 rewritten system call. That call works now, also after `wrgsbase` with an address that
-is not mapped (check `gsinsn`). Not covered: `wrgsbase` with an address that is mapped and
+is not mapped (check `gsinsn`). A first form lost a race: when a kick of the host came together with
+the fault of that instruction, the guest panicked all the same. Not covered: `wrgsbase` with an address that is mapped and
 writable. The way in does not fault there, writes into that memory, and the guest
 panics. `AT_HWCAP2` is 0, so a program that asks does not use the instruction.
 
