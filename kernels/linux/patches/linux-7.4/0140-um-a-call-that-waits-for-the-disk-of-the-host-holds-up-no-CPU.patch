@@ -14,6 +14,9 @@ interrupts off; and hostfs, for the writes and fsync() of a program.
 - What these threads share they read and write with the atomic functions of the
   compiler, also under their lock. GCC 14 removed a counter that was plain, and the
   first write on hostfs hung.
+- To hand a write over takes longer than to copy a page. So hostfs gives the host
+  up to 1 MiB in one call, for a write() and for a write-back. A write() still
+  sends only the bytes of the program, and is on the host when it returns.
 - A write-back on hostfs sleeps now, so a truncate could cut the file on the host in
   the middle of it, and the late write made the file long again, with the old data.
   Now a truncate waits for the write-backs of the file, and each of them looks at the
@@ -49,8 +52,10 @@ Reproducer: kernels/linux/boot/hostjob.sh.
  arch/um/os-Linux/file.c     |   1 +
  arch/um/os-Linux/hostjob.c  | 381 ++++++++++++++++++++++++++++++++++++++++++++
  arch/um/os-Linux/main.c     |   1 +
- fs/hostfs/hostfs_kern.c     | 111 ++++++++++---
- 12 files changed, 645 insertions(+), 22 deletions(-)
+ fs/hostfs/hostfs.h          |   1 +
+ fs/hostfs/hostfs_kern.c     | 309 +++++++++++++++++++++++++++--------
+ fs/hostfs/hostfs_user.c     |  26 +++
+ 14 files changed, 822 insertions(+), 70 deletions(-)
 
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
 index 35f9beeb19b3fe6761dcd4735690600403ce3e53..61e1b02ef441c2084ba93f45b127c08473d39afe 100644
@@ -766,8 +771,20 @@ index 91089d4fe743332f433ce23a700e55c8c660dfac..7620eb4e0d08fad7dd3d8c109e089223
  	_exit(code);
  }
  
+diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
+index da416242a05d618e2886ac4fb3e59b354157910a..e2f9d93eddf8c71eaafe9254e171fc3c93ea7584 100644
+--- a/fs/hostfs/hostfs.h
++++ b/fs/hostfs/hostfs.h
+@@ -61,6 +61,7 @@ extern void close_file(void *stream);
+ extern int replace_file(int oldfd, int fd);
+ extern void close_dir(void *stream);
+ extern int read_file(int fd, unsigned long long *offset, char *buf, int len);
++extern int write_pieces(int fd, unsigned long long *offset, void *pieces, int n);
+ extern int write_file(int fd, unsigned long long *offset, const char *buf,
+ 		      int len);
+ extern int lseek_file(int fd, long long offset, int whence);
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889abf5be2ed6 100644
+index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..d9eee1dcbc2ff2b826c7e5007bba04189cdf0e34 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -52,6 +52,7 @@ struct hostfs_inode_info {
@@ -809,7 +826,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889ab
  	int ret;
  
  	ret = file_write_and_wait_range(file, start, end);
-@@ -516,10 +530,11 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+@@ -516,18 +530,21 @@ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
  		return ret;
  
  	inode_lock(inode);
@@ -822,46 +839,125 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889ab
 +	return c.ret;
  }
  
++static ssize_t hostfs_write_iter(struct kiocb *iocb, struct iov_iter *from);
++
  static const struct file_operations hostfs_file_fops = {
-@@ -542,26 +557,54 @@ static const struct file_operations hostfs_dir_fops = {
+ 	.llseek		= generic_file_llseek,
+ 	.splice_read	= filemap_splice_read,
+ 	.splice_write	= iter_file_splice_write,
+ 	.read_iter	= generic_file_read_iter,
+-	.write_iter	= generic_file_write_iter,
++	.write_iter	= hostfs_write_iter,
+ 	.mmap_prepare	= generic_file_mmap_prepare,
+ 	.open		= hostfs_open,
+ 	.release	= hostfs_file_release,
+@@ -542,34 +559,115 @@ static const struct file_operations hostfs_dir_fops = {
  	.fsync		= hostfs_fsync,
  };
  
-+/* What can wait for the disk of the host: a host thread does it, and the task sleeps */
-+struct hostfs_call {
-+	int fd, len, ret;
-+	loff_t *pos;
-+	const char *buf;
++/*
++ * What can wait for the disk of the host: a host thread does it, and the task sleeps. To hand a write over takes longer than to copy a page to the
++ * page cache of the host, so one call takes many pages.
++ */
++#define HOSTFS_PIECES	256
++
++struct hostfs_run {
++	int max, n;
++	loff_t pos;		/* of the first byte */
++	size_t len;
++	struct folio **of;
++	struct kvec *v;
++	int fd, ret;
++	struct folio *one_of;
++	struct kvec one_v;
 +};
++
++/* With no memory it goes page by page */
++static void hostfs_run_init(struct hostfs_run *r, int max, gfp_t gfp)
++{
++	void *mem = NULL;
++
++	*r = (struct hostfs_run){ .max = clamp(max, 1, HOSTFS_PIECES) };
++	if (r->max > 1)
++		mem = kmalloc_array(r->max, sizeof(*r->v) + sizeof(*r->of), gfp | __GFP_NOWARN);
++	if (!mem)
++		r->max = 1;
++	r->v = mem ?: &r->one_v;
++	r->of = mem ? (void *)(r->v + r->max) : &r->one_of;
++}
++
++static void hostfs_run_free(struct hostfs_run *r)
++{
++	if (r->v != &r->one_v)
++		kfree(r->v);
++}
++
++static void hostfs_run_add(struct hostfs_run *r, struct folio *folio, size_t from, size_t len)
++{
++	r->of[r->n] = folio;
++	r->v[r->n++] = (struct kvec){ .iov_base = folio_address(folio) + from, .iov_len = len };
++	r->len += len;
++}
 +
 +static void hostfs_do_write(void *arg)
 +{
-+	struct hostfs_call *c = arg;
++	struct hostfs_run *r = arg;
++	unsigned long long pos = r->pos;
 +
-+	c->ret = write_file(c->fd, c->pos, c->buf, c->len);
++	r->ret = write_pieces(r->fd, &pos, r->v, r->n);
 +}
 +
-+static int hostfs_write(int fd, loff_t *pos, const char *buf, int len)
++/* The pages of a run have the mark of a write-back, and no lock */
++static int hostfs_write_back(struct inode *inode, struct hostfs_run *r)
 +{
-+	struct hostfs_call c = { .fd = fd, .len = len, .pos = pos, .buf = buf };
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	int i, n = r->n, err = 0;
++	loff_t left;
 +
-+	um_host_run(hostfs_do_write, &c);
-+	return c.ret;
++	/*
++	 * This sleeps in the write. A truncate must not come between the look at the length and the end of the write: the write would make
++	 * the file of the host long again, with the old data.
++	 */
++	down_read(&hi->cut);
++	left = max(i_size_read(inode) - r->pos, 0);
++	if (left < r->len) {
++		r->len = left;
++		for (i = 0; i < n && left; i++) {
++			r->v[i].iov_len = min_t(loff_t, r->v[i].iov_len, left);
++			left -= r->v[i].iov_len;
++		}
++		r->n = i;
++	}
++	if (r->n) {
++		r->fd = hi->fd;
++		um_host_run(hostfs_do_write, r);
++		if (r->ret != r->len)
++			err = r->ret < 0 ? r->ret : -EIO;
++	}
++	up_read(&hi->cut);
++	if (err)
++		mapping_set_error(inode->i_mapping, err);
++	for (i = 0; i < n; i++)
++		folio_end_writeback(r->of[i]);
++	r->n = r->len = 0;
++	return err;
 +}
 +
  static int hostfs_writepages(struct address_space *mapping,
  		struct writeback_control *wbc)
  {
  	struct inode *inode = mapping->host;
-+	struct hostfs_inode_info *hi = HOSTFS_I(inode);
  	struct folio *folio = NULL;
 -	loff_t i_size = i_size_read(inode);
- 	int err = 0;
+-	int err = 0;
++	struct hostfs_run r;
++	int err = 0, last;
  
++	hostfs_run_init(&r, min_t(unsigned long, mapping->nrpages, HOSTFS_PIECES), GFP_NOFS);
  	while ((folio = writeback_iter(mapping, wbc, folio, &err))) {
- 		loff_t pos = folio_pos(folio);
- 		size_t count = folio_size(folio);
- 		char *buffer;
+-		loff_t pos = folio_pos(folio);
+-		size_t count = folio_size(folio);
+-		char *buffer;
 -		int ret;
 -
 -		if (count > i_size - pos)
@@ -870,33 +966,168 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889ab
 -		buffer = kmap_local_folio(folio, 0);
 -		ret = write_file(HOSTFS_I(inode)->fd, &pos, buffer, count);
 -		kunmap_local(buffer);
-+		int ret = 0;
-+
-+		/*
-+		 * This sleeps in the write. A truncate must not come between the look at the length and the end of the write: the
-+		 * write would make the file of the host long again, with the old data.
-+		 */
-+		down_read(&hi->cut);
-+		count = min_t(loff_t, count, max(i_size_read(inode) - pos, 0));
-+		if (count) {
-+			buffer = kmap_local_folio(folio, 0);
-+			ret = hostfs_write(hi->fd, &pos, buffer, count);
-+			kunmap_local(buffer);
-+		}
-+		up_read(&hi->cut);
++		if (r.n && (r.n == r.max || folio_pos(folio) != r.pos + r.len))
++			err = hostfs_write_back(inode, &r);
++		if (!r.n)
++			r.pos = folio_pos(folio);
++		folio_start_writeback(folio);
  		folio_unlock(folio);
- 		if (ret != count) {
- 			err = ret < 0 ? ret : -EIO;
-@@ -616,7 +659,7 @@ static int hostfs_write_end(const struct kiocb *iocb,
- 	int err;
+-		if (ret != count) {
+-			err = ret < 0 ? ret : -EIO;
+-			mapping_set_error(mapping, err);
+-		}
++		hostfs_run_add(&r, folio, 0, folio_size(folio));
+ 	}
+-
+-	return err;
++	last = r.n ? hostfs_write_back(inode, &r) : 0;
++	hostfs_run_free(&r);
++	return err ?: last;
+ }
  
- 	buffer = kmap_local_folio(folio, from);
+ static int hostfs_read_folio(struct file *file, struct folio *folio)
+@@ -591,55 +689,102 @@ static int hostfs_read_folio(struct file *file, struct folio *folio)
+ 	return ret;
+ }
+ 
+-static int hostfs_write_begin(const struct kiocb *iocb,
+-			      struct address_space *mapping,
+-			      loff_t pos, unsigned len,
+-			      struct folio **foliop, void **fsdata)
++/*
++ * The bytes of a write() go to the host before it returns, and only these bytes: the host may use the file too. The pages in the cache get them on
++ * the way. They stay locked until the host has them.
++ */
++static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
+ {
+-	pgoff_t index = pos >> PAGE_SHIFT;
+-
+-	*foliop = __filemap_get_folio(mapping, index, FGP_WRITEBEGIN,
+-			mapping_gfp_mask(mapping));
+-	if (IS_ERR(*foliop))
+-		return PTR_ERR(*foliop);
+-	return 0;
++	struct address_space *mapping = iocb->ki_filp->f_mapping;
++	struct inode *inode = mapping->host;
++	/* no wait for a write-back while pages are locked here: that one can wait for such a lock */
++	gfp_t gfp = mapping_gfp_mask(mapping) & ~__GFP_FS;
++	ssize_t written = 0, err = 0;
++	struct hostfs_run r;
++
++	hostfs_run_init(&r, DIV_ROUND_UP(offset_in_page(iocb->ki_pos) + min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE), PAGE_SIZE),
++			GFP_KERNEL);
++	r.fd = HOSTFS_I(inode)->fd;
++	while (iov_iter_count(from) && !err) {
++		size_t want = min_t(size_t, iov_iter_count(from), r.max * PAGE_SIZE), at;
++		int i;
++
++		if (fatal_signal_pending(current)) {
++			err = -EINTR;
++			break;
++		}
++		/* before the locks: a fault can need one of these pages. In the copy it only makes that short. */
++		if (fault_in_iov_iter_readable(from, want) == want) {
++			err = -EFAULT;
++			break;
++		}
++		r.n = r.len = 0;
++		r.pos = iocb->ki_pos + written;
++		while (r.n < r.max && iov_iter_count(from)) {
++			loff_t pos = r.pos + r.len;
++			size_t off = offset_in_page(pos), len = min_t(size_t, PAGE_SIZE - off, iov_iter_count(from)), copied;
++			struct folio *folio = __filemap_get_folio(mapping, pos >> PAGE_SHIFT, FGP_WRITEBEGIN, gfp);
++
++			if (IS_ERR(folio)) {
++				err = PTR_ERR(folio);
++				break;
++			}
++			folio_wait_writeback(folio);	/* it has the old bytes, and must not come after these */
++			copied = copy_folio_from_iter_atomic(folio, off, len, from);
++			flush_dcache_folio(folio);
++			if (!copied) {
++				folio_unlock(folio);
++				folio_put(folio);
++				break;
++			}
++			hostfs_run_add(&r, folio, off, copied);
++			if (copied < len)
++				break;
++		}
++		if (!r.n)
++			continue;
++		at = r.n;
++		um_host_run(hostfs_do_write, &r);
++		if (r.ret != r.len) {
++			iov_iter_revert(from, r.len - max(r.ret, 0));
++			err = r.ret < 0 ? r.ret : -EIO;
++		}
++		written += max(r.ret, 0);
++		if (iocb->ki_pos + written > i_size_read(inode))
++			i_size_write(inode, iocb->ki_pos + written);
++		for (i = 0; i < at; i++) {
++			struct folio *folio = r.of[i];
++
++			/* the whole page is new, and the host has it */
++			if (r.pos <= folio_pos(folio) && r.pos + max(r.ret, 0) >= folio_pos(folio) + folio_size(folio))
++				folio_mark_uptodate(folio);
++			folio_unlock(folio);
++			folio_put(folio);
++		}
++		cond_resched();
++	}
++	hostfs_run_free(&r);
++	iocb->ki_pos += written;
++	return written ?: err;
+ }
+ 
+-static int hostfs_write_end(const struct kiocb *iocb,
+-			    struct address_space *mapping,
+-			    loff_t pos, unsigned len, unsigned copied,
+-			    struct folio *folio, void *fsdata)
++static ssize_t hostfs_write_iter(struct kiocb *iocb, struct iov_iter *from)
+ {
+-	struct inode *inode = mapping->host;
+-	void *buffer;
+-	size_t from = offset_in_folio(folio, pos);
+-	int err;
+-
+-	buffer = kmap_local_folio(folio, from);
 -	err = write_file(FILE_HOSTFS_I(iocb->ki_filp)->fd, &pos, buffer, copied);
-+	err = hostfs_write(FILE_HOSTFS_I(iocb->ki_filp)->fd, &pos, buffer, copied);
- 	kunmap_local(buffer);
+-	kunmap_local(buffer);
+-
+-	if (!folio_test_uptodate(folio) && err == folio_size(folio))
+-		folio_mark_uptodate(folio);
+-
+-	/*
+-	 * If err > 0, write_file has added err to pos, so we are comparing
+-	 * i_size against the last byte written.
+-	 */
+-	if (err > 0 && (pos > inode->i_size))
+-		inode->i_size = pos;
+-	folio_unlock(folio);
+-	folio_put(folio);
++	struct inode *inode = iocb->ki_filp->f_mapping->host;
++	ssize_t ret;
  
- 	if (!folio_test_uptodate(folio) && err == folio_size(folio))
-@@ -971,16 +1014,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
+-	return err;
++	inode_lock(inode);
++	ret = generic_write_checks(iocb, from);
++	if (ret > 0)
++		ret = file_remove_privs(iocb->ki_filp) ?: file_update_time(iocb->ki_filp) ?: hostfs_perform_write(iocb, from);
++	inode_unlock(inode);
++	return ret > 0 ? generic_write_sync(iocb, ret) : ret;
+ }
+ 
+ static const struct address_space_operations hostfs_aops = {
+ 	.writepages 	= hostfs_writepages,
+ 	.read_folio	= hostfs_read_folio,
+ 	.dirty_folio	= filemap_dirty_folio,
+-	.write_begin	= hostfs_write_begin,
+-	.write_end	= hostfs_write_end,
+ 	.migrate_folio	= filemap_migrate_folio,
+ };
+ 
+@@ -971,16 +1116,30 @@ static int hostfs_permission(const struct mnt_idmap *idmap,
  	return err;
  }
  
@@ -929,7 +1160,7 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889ab
  	err = setattr_prepare(&nop_mnt_idmap, dentry, attr);
  	if (err)
  		return err;
-@@ -1029,15 +1086,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+@@ -1029,15 +1188,31 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
  	name = dentry_name(dentry);
  	if (name == NULL)
  		return -ENOMEM;
@@ -966,3 +1197,47 @@ index 866a52935a11b7177e9946f2d6ffae0d1b1337f1..067b19ae643c5e3d99e390a6ab3889ab
  
  	setattr_copy(&nop_mnt_idmap, inode, attr);
  	mark_inode_dirty(inode);
+diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
+index 0fc5d1bfd3f2fe371678812acfc67da1d62c6686..a5dbb49059932ca933bc3471aec863bb9aee5157 100644
+--- a/fs/hostfs/hostfs_user.c
++++ b/fs/hostfs/hostfs_user.c
+@@ -13,6 +13,7 @@
+ #include <sys/stat.h>
+ #include <sys/time.h>
+ #include <sys/types.h>
++#include <sys/uio.h>
+ #include <sys/vfs.h>
+ #include <sys/xattr.h>
+ #include <sys/syscall.h>
+@@ -455,6 +456,31 @@ int read_file(int fd, unsigned long long *offset, char *buf, int len)
+ 	return n;
+ }
+ 
++/* An array of struct iovec, which it changes. How much the host took, or its error when that is nothing. */
++int write_pieces(int fd, unsigned long long *offset, void *pieces, int n)
++{
++	struct iovec *v = pieces;
++	int done = 0;
++
++	while (n) {
++		ssize_t r = pwritev(fd, v, n, *offset);
++
++		if (r < 0 && errno == EINTR)
++			continue;
++		if (r <= 0)
++			return done ? done : r ? -errno : -EIO;
++		*offset += r;
++		done += r;
++		for (; n && r >= (ssize_t)v->iov_len; v++, n--)
++			r -= v->iov_len;
++		if (n) {
++			v->iov_base = (char *)v->iov_base + r;
++			v->iov_len -= r;
++		}
++	}
++	return done;
++}
++
+ int write_file(int fd, unsigned long long *offset, const char *buf, int len)
+ {
+ 	int n;
