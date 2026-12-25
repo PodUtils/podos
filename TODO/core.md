@@ -10976,3 +10976,48 @@ prints the memory that is left (`host memory`), which the formula needs.
 ```sh
 kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with docker --memory
 ```
+
+# T-215: A program under memory.max is killed while the swap has room
+
+**Source:** The check `swapthp` on `uml` and `uml-smp`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program in a cgroup with `memory.max` gets the OOM killer although its memory could
+go to a free swap device. Seen on guests with one CPU, in ptrace and in seccomp mode.
+
+## Premise
+
+`khugepaged` locks the `anon_vma` of a whole mapping while it makes a huge page.
+Reclaim leaves each page alone whose `anon_vma` is locked, so it frees nothing, and
+`try_charge_memcg()` calls the OOM killer after 16 rounds with no sleep. `khugepaged`
+has nice 19 and does not run before that when there is one CPU.
+
+`linux-7.4/0165` lets the task sleep for one tick before it tries again after a round
+that freed nothing. Measured on 2026-12-25 with `swapthp` (192 MiB of huge pages,
+`memory.max` 64 MiB, `khugepaged` busy), one CPU, two kernels that differ in this patch
+only, runs that ended with an OOM kill:
+
+| Mode | Without 0165 | With 0165 |
+| --- | --- | --- |
+| ptrace | 27 of 48 | 0 of 48 |
+| seccomp | 17 of 48 | 0 of 48 |
+
+With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
+
+## Approach
+
+1. Measure a build under a memory limit, and `swapthp` under QEMU with one CPU.
+2. Linux has this fault on each target. Drop the patch when a release of Linux passes
+   the check.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill 0
+```
