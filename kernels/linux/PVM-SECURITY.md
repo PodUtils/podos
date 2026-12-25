@@ -49,6 +49,38 @@ shadow page tables. KVM writes no address of the guest into an entry that is not
 present, other than in an MMIO entry, which `shadow_nonpresent_or_rsvd_mask`
 covers. This is read in the source; no test shows it.
 
+### What a hostile guest can try against the host
+
+A guest is a program in user mode with the page table that KVM made for it, and
+with four doors into the host: `SYSCALL`, an exception, an interrupt, and the memory
+that it shares. "Read" means that the source says so and no test shows it.
+
+| The guest tries | What stops it | Shown by |
+| --- | --- | --- |
+| a root page table outside of its memory, or one that a slot change took away | `0007`, `0012`: the vCPU ends and the root goes | `idle` |
+| a PGD with reserved bits, another paging mode, unknown flags | `0046`: `#GP`, and nothing changes | `abi pgtbl` |
+| a mapping at an address of the host | `pvm_disallowed_va()` in each page table walk: a fault for the guest | read; `stress fuzz` uses such addresses |
+| a non-canonical `RIP`, `RSP`, `LSTAR` or GS base, to fault in the switcher | the MSR checks of KVM, `canonical_rcx` before `SYSRET`, `IRET` with its fixup for the rest, `0004` and `0005` for the bases | `stress fuzz` |
+| any CS and SS in the frame of the return | RPL 3 is forced, `IRET` checks them, and `0047` keeps `SYSRET` for the two that it loads | `abi sysret`, `stress fuzz` |
+| `IOPL`, `VM`, `VIF` or no `IF` in `RFLAGS` | `SWITCH_ENTER_EFLAGS_ALLOWED` and `_FIXED` | read; `stress fuzz` |
+| a breakpoint on code or data of the host | `pvm_eff_dr7()` drops it, `0013` drops reserved bits | read |
+| a TLS descriptor that is code, a gate or 16-bit | `tls_desc_okay()`; DPL 3 is forced | read; `stress fuzz` |
+| a PVCS page that the VMM or the host takes away while the switcher writes to it | `0011`, `0024`, `0045`: the host waits until the vCPU is out | `stress slots`, `stress reap` |
+| TLB entries of another process, guest or of the host | an ASID for each vCPU, `0008` to `0010`, `0028`, `0032`, `0038`, `0039`, and `0044` for `INVLPGB` | `stale`, `recycle`; `0044` read |
+| to leave a register of its own in the CPU: CPUID faulting, PKRU, `TSC_AUX`, `U_CET`, `DEBUGCTL` | `0021` to `0023`, `0026`, `0049`, `0050`, the user-return MSRs | `cpuid`, `abi cpuidfault`; the others read |
+| to read registers of the host after a fault in the switcher | `0040`: a clean frame | read |
+| speculation: Spectre v2, BHI, RETBleed, SRSO, MDS and its family | `0033` | the bytes of the switcher in the log; no attack was run |
+| Meltdown | `0051`: no load on such a CPU | the module load |
+| L1TF | the shadow page tables (above) | read |
+| to fill the log or stop a host with `panic_on_warn` | `0052` | `abi rerun`, `abi realirq`, `stress fuzz` |
+| an emulator fault with privileged instructions | the emulator of KVM, the same as for `kvm_intel` | `stress fuzz`, 19 instructions |
+| more CPU time or memory than its share | nothing in `kvm_pvm`: use cgroups for the VMM | none |
+
+What this does not stop: a guest has the side channels of each user program of the
+host (cache, TLB, prefetch), so it can find the KASLR base of the host. A bug in
+the shadow MMU of KVM is open to each PVM guest, and to a guest of `kvm_intel`
+only with `ept=0` or nested.
+
 ### Mitigations
 
 Mitigations on the PVM entry and exit paths are in the podos port since patch

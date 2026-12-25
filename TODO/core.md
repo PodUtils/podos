@@ -12974,3 +12974,42 @@ kernels/linux/build.sh uml-smp boot      # vecnet: "a process stood still for"
 still for 1.43 s with one CPU, with it 0.07 s. passt stopped for 12 s, one CPU, UDP: without it the
 guest sent no more in the last 2 s of the test in 5 of 9 boots of two older versions, with it it did in
 4 of 4.
+
+# T-280: kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C
+
+**Source:** The review of the whole module for T-116, 2026-12-25
+**Category:** task
+**Milestone:** M3
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+Three facts of `pvm-host` are read in the source or measured on another CPU only:
+
+* `pvm-74/0044` keeps the PCIDs of guests away from the global ASIDs of the host.
+  Only an AMD CPU with `INVLPGB` (Zen 3 and later) on bare metal has global ASIDs.
+* Each run of the nested check has a hypervisor below `pvm-host`.
+* The 5-level hang was seen on a Xeon Platinum 8370C. The repair (`0025`, `0037`)
+  passed on a Xeon Platinum 8573C and under TCG.
+
+## Premise
+
+No machine of the fleet of podos has KVM or bare metal. The runners of GitHub give
+one of at least seven CPU models by chance, and KVM shows no `INVLPGB` to a guest.
+
+## Approach
+
+1. Boot the `pvm-host` package on an AMD server with `invlpgb` in `/proc/cpuinfo`.
+   Run `boot/pvm-outer.c` there with all tests, beside a program of the host with
+   threads on each CPU that checks its own memory.
+2. Read the CPU model in the log of each run of `pvm-nested`. Record the first pass
+   on an 8370C here.
+
+## Prove
+
+```sh
+grep -c invlpgb /proc/cpuinfo   # on the host: not 0
+kernels/linux/boot/pvm-nested.sh HOST-IMAGE HOST-MODULES GUEST-IMAGE WORKDIR ZIG   # pass
+```
