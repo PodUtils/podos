@@ -1337,6 +1337,7 @@ fault of this kernel that lost memory or ended the machine:
 | `helddisk` | the host holds the file of the disk while 80 programs write to it: they wait, and the clock of each guest CPU goes on, and no read waits (patches `inproc/0132` and `0141`) |
 | `diskerror` | the host refuses writes behind the middle of the disk: the program that wrote gets the error, and below it each write is done (patch `inproc/0132`) |
 | `batch` | three reads in one `io_submit()`, and the host has only the last one in its cache: all three end (patch `inproc/0132`). It needs `strace` on the host |
+| `diskfull` | the host has no room, and eight programs wait with their writes: a discard goes before them (patch `inproc/0132`). It needs `strace` on the host |
 | `remote` | a huge page of a memfd, or of a file on ext4, that was freed while no guest CPU ran its program is not mapped any more when the program goes on (patch `0100`) |
 | `refill`, `upper`, `low` | memory that a program gave back is gone, also behind the upper page tables and at the lowest address (as in `uml-smp`) |
 | `forkcow` | memory that processes share after a fork counts one time |

@@ -10443,6 +10443,7 @@ of guest CPUs, 288,000 times in all.
 kernels/linux/build.sh uml-inproc boot   # helddisk: the clock of each CPU goes on while a write waits
                                          # diskerror: a refused write fails in the program that made it
                                          # batch: no read of a batch waits until somebody reads again
+                                         # diskfull: a discard does not wait for writes that wait for room
 ```
 
 2026-12-24, 7.4, the host holds one file for about 100 s, the old kernel and the new one
@@ -10814,3 +10815,45 @@ kernels/linux/build.sh uml-inproc boot   # helddisk stays green
 `pgbench`, SQLite and `pg_test_fsync` in turns against a kernel without `inproc/0132`: not
 more than 5 % slower. And the windows of T-207 held open again, with one more between the
 write and the exchange.
+
+---
+
+# T-223: uml-inproc: 64 writes that wait for room on the host keep each discard out
+
+**Source:** T-207, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+When the file system of the host is full, a write of the guest waits until there
+is room. A discard gives room. Patch `inproc/0132` lets a discard go before the
+writes, on a thread of its own. But each request needs a tag of the block layer
+first, and writes and discards share 64 tags. When 64 writes wait, they have all
+tags. The discard waits for a tag, so it does not get to the threads, and the
+guest cannot make the room itself.
+
+## Premise
+
+The check `diskfull` with other sizes, the host without room for 8 s:
+
+| writes in flight | the discard |
+| --- | --- |
+| 8 x 256 KiB (32 requests) | 25 ms |
+| 8 x 1 MiB (128 requests) | 7207 ms: as long as the writes |
+
+## Approach
+
+1. Keep tags free for discards. The block layer gives a queue of its own only to
+   reads and to polled requests (`HCTX_TYPE_READ`, `HCTX_TYPE_POLL`).
+2. Or give back the tag of a write that waits for room: end the request in the
+   driver, and submit its data again when there is room.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # diskfull, with writes of 1 MiB
+```

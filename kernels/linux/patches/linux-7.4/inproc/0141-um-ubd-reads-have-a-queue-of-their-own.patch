@@ -17,7 +17,7 @@ Reproducer: the check "helddisk" (kernels/linux/boot/stands.c).
  1 file changed, 19 insertions(+)
 
 diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
-index ba9bd68f2b07591771d64fdb709112d7446ebba0..17bede72c4be89e79602e6d2c6ee5e04cb495e30 100644
+index d1d42008724eeece8c9c72c6929277bb635815e1..574c87d544a06006733166cadc2fc2a6d08dbeec 100644
 --- a/arch/um/drivers/ubd_kern.c
 +++ b/arch/um/drivers/ubd_kern.c
 @@ -955,9 +955,24 @@ MODULE_PARM_DESC(flush, "0: a flush of the guest does not sync the file of the h

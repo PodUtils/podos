@@ -16,6 +16,11 @@
 // come to the program that wrote: below the limit each write is done, a write
 // over the limit and one behind it fail, and afterwards all is written again.
 //
+// "diskfull DEV" (T-207): the host has no room for the first writes of each
+// thread (the caller sees to that with strace), and eight writers wait. Then a
+// part of DEV is given back: that discard makes room, so it must not wait for
+// the writes. Afterwards the writers end.
+//
 // "batch DEV" (T-207): three reads in one io_submit(). The host has each third
 // read in its cache and no other (the caller sees to that with strace). One more
 // read in each round moves that place, so the last of three is the one with the
@@ -24,12 +29,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/aio_abi.h>
+#include <linux/fs.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -232,6 +239,57 @@ static int diskerror(const char *dev)
 	return below != 100 || over != 100 || behind != 100 || i;
 }
 
+static int diskfull(const char *dev)
+{
+	long size = 256 << 10;	// 32 requests of 64 KiB in flight: with all 64 tags in use no discard gets in (T-223)
+	unsigned long long part[2] = { 0, 30 << 20 };
+	char *b = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	int fd = open_disk(dev, O_RDWR | O_DIRECT), i, ended = 0, bad = 0, st;
+	long t, discard;
+	pid_t p[8], d;
+
+	if (fd < 0 || b == MAP_FAILED)
+		return 1;
+	memset(b, 'f', size);
+	for (i = 0; i < 8; i++) {
+		p[i] = fork();
+		if (p[i] == 0) {
+			for (int k = 0; k < 4; k++)
+				if (pwrite(fd, b, size, (40L << 20) + (i * 4 + k) * size) != size)
+					_exit(1);
+			_exit(0);
+		}
+	}
+	sleep(2);
+	for (i = 0; i < 8; i++)
+		if (p[i] > 0 && waitpid(p[i], &st, WNOHANG) == p[i]) {
+			p[i] = 0;
+			ended++;
+		}
+	if (ended) {
+		printf("podos-boot: diskfull: the host had room: it shows nothing\n");
+		return 1;
+	}
+	t = now_us();
+	d = fork();
+	if (d == 0)
+		_exit(!!ioctl(fd, BLKDISCARD, part));
+	while (waitpid(d, &st, WNOHANG) == 0 && now_us() - t < 10000000)
+		usleep(1000);
+	discard = (now_us() - t) / 1000;
+	while (ended < 8 && now_us() - t < 40000000) {
+		for (i = 0; i < 8; i++)
+			if (p[i] > 0 && waitpid(p[i], &st, WNOHANG) == p[i]) {
+				bad += st != 0;
+				p[i] = 0;
+				ended++;
+			}
+		usleep(1000);
+	}
+	printf("podos-boot: diskfull: the discard took %ld ms, %d of 8 writers ended, %d with an error\n", discard, ended, bad);
+	return discard > 3000 || ended != 8 || bad;
+}
+
 static int batch(const char *dev)
 {
 	static const long at[3] = { 10 << 20, 12 << 20, 14 << 20 };
@@ -276,6 +334,8 @@ int stands_check(const char *line)
 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
 	if (sscanf(line, "diskerror %31s", dev) == 1)
 		return diskerror(dev);
+	if (sscanf(line, "diskfull %31s", dev) == 1)
+		return diskfull(dev);
 	if (sscanf(line, "batch %31s", dev) == 1)
 		return batch(dev);
 	return sscanf(line, "helddisk %31s %d", dev, &s) == 2 ? helddisk(dev, s) : -1;

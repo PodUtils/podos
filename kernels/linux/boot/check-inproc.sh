@@ -258,9 +258,10 @@ said="$(grep -a -m1 'diskerror: of 100' "$log" | sed 's/.*diskerror: //' || true
 [ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log" || fail "diskerror: exit $rc: ${said:-no answer}"
 echo "boot check $target: diskerror: $said"
 rm -f "$dir/error.img"
-# batch (T-207): strace is the host that has only each third read in its cache.
+# diskfull, batch (T-207): strace is the host that has no room for the first 8
+# writes of each thread, and the one that has only each third read in its cache.
 if command -v strace >/dev/null; then
-	for what in "batch preadv2:retval=4096:when=3+3"; do
+	for what in "diskfull pwrite64,pwritev,pwritev2:error=ENOSPC:when=1..8" "batch preadv2:retval=4096:when=3+3"; do
 		inject="${what#* }" what="${what%% *}"
 		truncate -s 256M "$dir/$what.img"
 		[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/$what.img"
@@ -278,7 +279,7 @@ if command -v strace >/dev/null; then
 elif [ "${DISCARD_CALLS:-}" = require ]; then
 	fail "DISCARD_CALLS=require, but the host has no strace"
 else
-	echo "boot check $target: batch: skipped: no strace on the host"
+	echo "boot check $target: diskfull, batch: skipped: no strace on the host"
 fi
 # Discards of the disk (discard.sh), hostfs (hostfs.sh, #77), growth (grow.sh).
 "$here/discard.sh" "$target" "$image" "$dir" "$zig" ncpus=2
