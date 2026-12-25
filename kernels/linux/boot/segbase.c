@@ -169,6 +169,24 @@ int segbase_check(void)
 	return bad;
 }
 
+// "mov $0, %gs" sets the base to 0 on an Intel CPU and on AMD from Zen 2 on (Zen 2 has no
+// CPUID bit for it). An older AMD CPU keeps the base. The kernel must say what the CPU
+// did. Between the two instructions a signal can come, and then the program reads the
+// base of the kernel: so one right answer of 20 is enough.
+static int same_base(void *base)
+{
+	uint64_t now = 1, after = 0;
+
+	for (int i = 0; i < 20 && now != after; i++) {
+		set(ARCH_SET_GS, (unsigned long)base);
+		__asm__ volatile("mov %1, %%gs\nrdgsbase %0" : "=r"(now) : "r"(0));
+		after = get();
+	}
+	printf("podos-boot: gsinsn: mov $0, %%gs: this CPU %s the base\n", now == (unsigned long)base ? "keeps" : now ? "changes" : "clears");
+	fflush(stdout);
+	return now == after;
+}
+
 static void no_instruction(int sig) { _exit(sig == SIGILL ? 77 : 1); }
 static void nothing(int sig) { (void)sig; }
 
@@ -205,16 +223,8 @@ int gsinsn_check(void)
 			}
 			if (k == 1)
 				__asm__ volatile("rdgsbase %0" : "=r"(base));
-			if (k == 2) {	// a CPU can keep the base there: then the kernel must keep it too
-				uint64_t now, after;
-
-				set(ARCH_SET_GS, (unsigned long)&base);
-				__asm__ volatile("mov %0, %%gs" : : "r"(0));
-				__asm__ volatile("rdgsbase %0" : "=r"(now));
-				after = get();
-				if (after != now)
-					_exit(3);
-			}
+			if (k == 2 && !same_base(&base))
+				_exit(3);
 			_exit(n != 300000 || base != 0x5000);
 		}
 		if (p < 0 || waitpid(p, &st[k], 0) != p)
