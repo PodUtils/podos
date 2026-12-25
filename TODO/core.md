@@ -11472,7 +11472,7 @@ kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -11519,6 +11519,12 @@ fork+exec waits for with `um.trace=1` in that case, and try a pin that comes lat
 kernels/linux/build.sh uml-inproc all && grep fork_exec "$PODOS_WORK/boot/uml-inproc/bench.txt"
 ```
 
+## Done
+
+2026-12-25. Two kernels with `inproc/0134`, with and without 0164 (run 51713620941):
+fork+exec -2.5 % and -1.2 %. So the slower fork+exec came with `um_map_hot()`.
+`uml-inproc.env` has 0164.
+
 # T-217: uml-smp: an mfence in each barrier between the CPUs of the guest
 
 **Source:** The comparison of `uml-smp` in ptrace mode with `uml` (T-160), 2026-12-24
@@ -11556,7 +11562,7 @@ kernels/linux/build.sh uml-smp all && objdump -d "$PODOS_WORK/out/uml-smp/linux"
 2026-12-25. `linux-7.4/0164` takes the definitions of native x86 for `uml-smp` and
 `uml-smp-bbr3`; 7 `mfence` are left. The header of the patch has the gains and names
 each place that needs a full barrier. A second reader found no place without one.
-`uml-inproc` does not have it yet (T-216).
+`uml-inproc` has it since T-216.
 
 # T-221: uml-inproc: a guest CPU writes to the disk itself, and another host thread takes it over when that lasts
 

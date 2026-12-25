@@ -737,7 +737,7 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   `ptrace()` at the end of a stub. Check
   `boot/hostrows.sh`.
 
-`0164` (T-217, `uml-smp`, `uml-smp-bbr3`; not `uml-inproc`: T-216): the barriers between the
+`0164` (T-216, T-217, `uml-smp`, `uml-smp-bbr3`, `uml-inproc`): the barriers between the
 CPUs of the guest are those of native x86. Before it each `smp_load_acquire()` and
 `smp_store_release()` was an `mfence`: 9048 in `uml-smp`, now 7. The header of the patch
 names each place that needs more than x86 gives by itself.
