@@ -9753,7 +9753,10 @@ sleeps while it waits. Measured with 1, 2 and 4 CPUs: `kill -9` ends the program
 Another thread that maps memory waits 24 to 91 ms at most.
 `linux-7.4/0187`: such a device (`/dev/pts/N`) made the guest panic at its start.
 
-@NEWK@An `ioctl()` that makes a file descriptor still fails with `EOPNOTSUPP`. No user of a GPU has
+The whole boot check of `uml-smp` passes with both patches on a clean tree, and `gpu-test.sh`
+as a whole passes with them on a Tesla T4 (2026-12-25).
+
+An `ioctl()` that makes a file descriptor still fails with `EOPNOTSUPP`. No user of a GPU has
 asked for one: `kernels/README.md` names it as a limit.
 
 ## Prove
