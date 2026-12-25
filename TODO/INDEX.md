@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**172 entries: 40 open, 33 partial, 0 blocked, 99 done.**
+**175 entries: 41 open, 33 partial, 0 blocked, 101 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 2 | 18 | 0 | 43 | 63 |
-| P2 | 15 | 11 | 0 | 39 | 65 |
-| P3 | 23 | 4 | 0 | 15 | 42 |
-| All | 40 | 33 | 0 | 99 | 172 |
+| P2 | 15 | 11 | 0 | 41 | 67 |
+| P3 | 24 | 4 | 0 | 15 | 43 |
+| All | 41 | 33 | 0 | 101 | 175 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -167,6 +167,7 @@ There is no `XL`: split larger work into two entries.
 | [T-132](core.md) | P3 | L | M2 | feature | open | unkernel: packs for the 64-bit kernel and for more than one CPU |
 | [T-133](core.md) | P3 | L | M3 | feature | open | unkernel: native WebAssembly programs in place of hot guest programs |
 | [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
+| [T-135](core.md) | P3 | S | M1 | defect | open | tb-link of riscv64 stopped once under qemu-pcache, not explained |
 | [T-140](core.md) | P1 | M | M1 | defect | done | A discard sends the same free area again for each deleted file |
 | [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
@@ -212,3 +213,5 @@ There is no `XL`: split larger work into two entries.
 | [T-212](core.md) | P1 | S | M1 | feature | done | The CPUs of a UML guest do not follow the host |
 | [T-213](core.md) | P1 | S | M1 | defect | done | uml-inproc uses one host CPU when it has more guest CPUs than the host |
 | [T-214](core.md) | P3 | S | M2 | feature | open | A UML guest with no mem= gets 64 MB, and each launcher has a formula |
+| [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
+| [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |

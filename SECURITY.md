@@ -55,8 +55,7 @@ or in a container that can reach only what the guest may have.
 `main` has the page-table update in `747dc03` (`linux-7.4/0100` to `0103`)
 and the hostfs share handling in `linux-7.4/0083` to `0085`
 (`kernels/linux/boot/hostfs.sh`). A kernel with the share handling names
-`hostfs.<name>=` in `KERNEL --help`. `uml-inproc` gets the share handling in
-its move to Linux 7.4.
+`hostfs.<name>=` in `KERNEL --help`. `uml-inproc` of `main` has it too.
 
 ### Released UML kernels: a guest leaves the shared directory (hostfs)
 
@@ -70,9 +69,9 @@ and without `hostfs=` he needs no trick at all.
 * In `uml` and `uml-smp` he mounts `/../..`.
 * He can open `/dev/mem` for writing, and so change the memory of the kernel.
 
-The kernels of Linux 7.4 with the patches `linux-7.4/0084` to `0086` do not have
+The kernels of Linux 7.4 with the patch `linux-7.4/0084` do not have
 it (GitHub #77, `kernels/linux/boot/hostfs.sh`). There the host names each shared
-directory. `uml-inproc` gets the fix with its move to 7.4. `KERNEL --help` of a
+directory. The `uml-inproc` of `main` has the patch too. `KERNEL --help` of a
 kernel with the fix names `hostfs.<name>=`.
 
 No word of the command line helps an older kernel. Run it as a user, or in a

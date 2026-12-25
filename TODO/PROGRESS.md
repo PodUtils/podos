@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 172 entries: 40 open, 33 partial, 0 blocked, 99 done.
+`TODO/INDEX.md` holds 175 entries: 41 open, 33 partial, 0 blocked, 101 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -192,6 +192,8 @@ each sibling issue addressed to podos, with its state.
     it.
 73. T-214 (P3, M2): A UML guest with no mem= gets 64 MB, and each launcher has
     a formula.
+74. T-135 (P3, M1): tb-link of riscv64 stopped once under qemu-pcache, not
+    explained.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
