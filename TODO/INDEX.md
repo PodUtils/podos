@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**226 entries: 46 open, 24 partial, 0 blocked, 156 done.**
+**227 entries: 46 open, 22 partial, 0 blocked, 159 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 10 | 0 | 64 | 75 |
-| P2 | 13 | 10 | 0 | 64 | 87 |
+| P1 | 1 | 8 | 0 | 66 | 75 |
+| P2 | 13 | 10 | 0 | 65 | 88 |
 | P3 | 32 | 4 | 0 | 26 | 62 |
-| All | 46 | 24 | 0 | 156 | 226 |
+| All | 46 | 22 | 0 | 159 | 227 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -244,7 +244,7 @@ There is no `XL`: split larger work into two entries.
 | [T-232](core.md) | P2 | M | M2 | feature | partial | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
 | [T-234](core.md) | P1 | S | M1 | defect | done | UML: the guest panics when the network peer takes no packets for half a second |
-| [T-235](core.md) | P1 | M | M1 | defect | partial | UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s |
+| [T-235](core.md) | P1 | M | M1 | defect | done | UML: TCP through passt loses packets, and an upload can fall below 1 MiB/s |
 | [T-236](core.md) | P3 | S | M1 | defect | done | um_free_irq() frees an entry that the handler of SIGIO can still have |
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
@@ -265,4 +265,5 @@ There is no `XL`: split larger work into two entries.
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | open | docker load takes no OCI archive of podos |
 | [T-300](core.md) | P2 | S | M2 | defect | done | The check of a full disk raced with the repair of the system and with journald |
-| [T-330](core.md) | P1 | M | M1 | defect | partial | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
+| [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
+| [T-331](core.md) | P2 | S | M1 | defect | done | passt resets a connection when a program of the guest reads nothing for four minutes |

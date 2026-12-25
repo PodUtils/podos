@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 20:20:00 +0000
+Subject: [PATCH] tcp: a guest that answers probes of a shut window is alive
+
+A program of the guest that reads nothing (a paused download, a pager) shuts the
+window. passt probes it with one byte, and counted each probe as a try with no
+ACK, also when the guest answered it. After 7 of them, 246 s, it reset the
+connection. RFC 9293, 3.8.6.1: a connection stays open as long as the other side
+answers the probes.
+
+Now an ACK with a window of 0 takes one try back at the end of the count. The
+time between two probes stays at 64 s from then on. Shown with a guest in Python:
+the connection was open after 600 s, and was reset after 246 s before.
+
+What can go wrong: a guest that never opens its window keeps its connection until
+one side closes it, as with each other TCP.
+---
+ tcp.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/tcp.c b/tcp.c
+--- a/tcp.c
++++ b/tcp.c
+@@ -1637,6 +1637,12 @@ static bool tcp_tap_window_update(const struct ctx *c,
+ 	 */
+ 	wnd = MIN(MAX_WINDOW - 1, wnd << conn->ws_from_tap);
+ 
++	/* A guest that reads nothing for hours is alive as long as it answers
++	 * our probes (RFC 9293, 3.8.6.1): never let them run out.
++	 */
++	if (!wnd && conn->retries == TCP_MAX_RETRIES)
++		conn->retries--;
++
+ 	/* Work-around for bug introduced in peer kernel code, commit
+ 	 * e2142825c120 ("net: tcp: send zero-window ACK when no memory"): don't
+ 	 * update the window if it shrank to zero, so that we'll eventually

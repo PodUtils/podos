@@ -1,0 +1,290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 19:10:00 +0000
+Subject: [PATCH] tcp: one timer for two waits: neither one stops the other
+
+A connection has one timer. With ACK_TO_TAP_DUE it looks for a new ACK or
+window for the guest, with ACK_FROM_TAP_DUE it sends data again that the guest
+has not acknowledged. The handler did the second only when the first was not
+set. While the window for the guest was shut, because a server reads nothing,
+data for the guest that got lost never came again: 1 time in 3 s, and now 3.
+
+And with ACK_TO_TAP_DUE the timer ran each RTT / 2, down to 50 us, for as long
+as nothing changed. One such server cost 11 % of a CPU.
+
+Now the connection knows since when it waits for the guest, and the handler does
+both. The time between two looks doubles every 4 looks without a change, up to
+100 ms, or 1 s if the guest can send something and waits for no ACK. So an
+update comes at the latest after one more quarter of the time that the server
+has read nothing. New data or a probe of the guest starts it anew. Data for the
+guest does not set the timer anew while an ACK is due: that ACK would come later
+with each segment.
+
+What can go wrong: passt resets a connection after 7 tries with no ACK of the
+guest. It did not count them while the window was shut, and now it does, as for
+each other connection.
+
+vm/passt/check.py has the case "slow".
+---
+ tcp.c      | 131 +++++++++++++++++++++++++++++++++++++++++++++++++++----------
+ tcp_conn.h |   4 ++
+ 2 files changed, 114 insertions(+), 21 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+--- a/tcp.c
++++ b/tcp.c
+@@ -191,8 +191,11 @@
+  *   RTO is less than this, re-initialise RTO to this for data retransmissions
+  *
+  * - RTT / 2 elapsed after data segment received from tap without having
+- *   sent an ACK segment, or zero-sized window advertised to tap/guest (flag
+- *   ACK_TO_TAP_DUE): forcibly check if an ACK segment can be sent.
++ *   sent an ACK segment, or window of less than one segment advertised to
++ *   tap/guest (flag ACK_TO_TAP_DUE): forcibly check if an ACK segment can be
++ *   sent. As long as nothing changes, the interval doubles every ACK_POLLS
++ *   checks, up to ACK_POLL_MAX, or WND_POLL_MAX if the guest can send something
++ *   and waits for no ACK.
+  *
+  *   RTT, here, is an approximation of the RTT value reported by the kernel via
+  *   TCP_INFO, with a representable range from RTT_STORE_MIN (100 us) to
+@@ -351,6 +354,9 @@ enum {
+ 
+ #define INACTIVITY_INTERVAL		7200		/* s */
+ #define	KEEPALIVE_INTERVAL		30		/* s */
++#define ACK_POLLS			4
++#define ACK_POLL_MAX			(100 * 1000)	/* us */
++#define WND_POLL_MAX			(1000 * 1000)	/* us */
+ 
+ #define SKB_OVERHEAD			1280 /* bytes, at most */
+ 
+@@ -547,6 +553,41 @@ static int tcp_epoll_ctl(struct tcp_tap_conn *conn)
+ 	return 0;
+ }
+ 
++/**
++ * tcp_clock() - Coarse time for intervals of up to 109 minutes
++ * @now:	Current timestamp
++ *
++ * Return: time in units of 100 ms
++ */
++static uint16_t tcp_clock(const struct timespec *now)
++{
++	return now->tv_sec * 10 + now->tv_nsec / (100 * 1000 * 1000);
++}
++
++/**
++ * tcp_ack_from_tap_left() - Time left until the guest is late with its ACK
++ * @c:		Execution context
++ * @conn:	Connection pointer
++ * @now:	Current timestamp
++ *
++ * Return: time in units of 100 ms, zero or less if the timeout is over
++ */
++static int tcp_ack_from_tap_left(const struct ctx *c,
++				 const struct tcp_tap_conn *conn,
++				 const struct timespec *now)
++{
++	int exp = conn->retries, timeout = RTO_INIT;
++
++	if (!(conn->events & ESTABLISHED))
++		exp -= c->tcp.syn_linear_timeouts;
++	else if (conn->flags & SYN_RETRIED)
++		timeout = MAX(timeout, RTO_INIT_AFTER_SYN_RETRIES);
++	timeout <<= MAX(exp, 0);
++
++	return MIN(timeout, c->tcp.rto_max) * 10 -
++	       (uint16_t)(tcp_clock(now) - conn->ack_from_tap_since);
++}
++
+ /**
+  * tcp_timer_ctl() - Set timerfd based on flags/events, create timerfd if needed
+  * @c:		Execution context
+@@ -559,6 +600,7 @@ static void tcp_timer_ctl(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			  const struct timespec *now)
+ {
+ 	struct itimerspec it = { { 0 }, { 0 } };
++	int64_t us = 0; /* Disarm */
+ 
+ 	if (conn->events == CLOSED)
+ 		return;
+@@ -594,23 +636,25 @@ static void tcp_timer_ctl(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	}
+ 
+ 	if (conn->flags & ACK_TO_TAP_DUE) {
+-		it.it_value.tv_sec = RTT_GET(conn) / 2 / ((long)1000 * 1000);
+-		it.it_value.tv_nsec = RTT_GET(conn) / 2 % ((long)1000 * 1000) *
+-				      1000;
+-	} else if (conn->flags & ACK_FROM_TAP_DUE) {
+-		int exp = conn->retries, timeout = RTO_INIT;
+-		if (!(conn->events & ESTABLISHED))
+-			exp -= c->tcp.syn_linear_timeouts;
+-		else if (conn->flags & SYN_RETRIED)
+-			timeout = MAX(timeout, RTO_INIT_AFTER_SYN_RETRIES);
+-		timeout <<= MAX(exp, 0);
+-		it.it_value.tv_sec = MIN(timeout, c->tcp.rto_max);
+-	} else {
+-		/* Disarm */
+-		it.it_value.tv_sec = 0;
+-		it.it_value.tv_nsec = 0;
++		int64_t max = ACK_POLL_MAX, half = RTT_GET(conn) / 2;
++
++		if (conn->wnd_to_tap &&
++		    SEQ_GE(conn->seq_ack_to_tap, conn->seq_from_tap))
++			max = WND_POLL_MAX;
++
++		us = MIN(half << (conn->ack_polls / ACK_POLLS), MAX(half, max));
+ 	}
+ 
++	if (conn->flags & ACK_FROM_TAP_DUE) {
++		int64_t left = tcp_ack_from_tap_left(c, conn, now);
++
++		left = MAX(left * 100 * 1000, 1000);
++		us = us ? MIN(us, left) : left;
++	}
++
++	it.it_value.tv_sec = us / (1000 * 1000);
++	it.it_value.tv_nsec = us % (1000 * 1000) * 1000;
++
+ 	if (conn->flags & ACK_TO_TAP_DUE) {
+ 		flow_trace(conn, "timer expires in %llu.%02llums",
+ 			   (unsigned long long)it.it_value.tv_sec * 1000 +
+@@ -637,6 +681,12 @@ static void tcp_timer_ctl(const struct ctx *c, struct tcp_tap_conn *conn,
+ void conn_flag_do(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		  unsigned long flag, const struct timespec *now)
+ {
++	/* The timer for an ACK to the guest is set already, expires before the
++	 * one for an ACK from the guest, and its handler looks at both: if we
++	 * set it again for each segment, it might never expire.
++	 */
++	bool ack_timer = conn->timer != -1 && (conn->flags & ACK_TO_TAP_DUE);
++
+ 	if (flag & (flag - 1)) {
+ 		int flag_index = fls(~flag);
+ 
+@@ -649,6 +699,11 @@ void conn_flag_do(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	} else {
+ 		int flag_index = fls(flag);
+ 
++		if (flag == ACK_FROM_TAP_DUE)
++			conn->ack_from_tap_since = tcp_clock(now);
++		else if (flag == ACK_TO_TAP_DUE && !(conn->flags & flag))
++			conn->ack_polls = 0;
++
+ 		if (conn->flags & flag) {
+ 			/* Special case: setting ACK_FROM_TAP_DUE on a
+ 			 * connection where it's already set is used to
+@@ -656,7 +711,7 @@ void conn_flag_do(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			 * TODO: define clearer semantics for timer-related
+ 			 * flags and factor this into the logic below.
+ 			 */
+-			if (flag == ACK_FROM_TAP_DUE)
++			if (flag == ACK_FROM_TAP_DUE && !ack_timer)
+ 				tcp_timer_ctl(c, conn, now);
+ 
+ 			return;
+@@ -670,8 +725,9 @@ void conn_flag_do(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	if (flag == STALLED || flag == ~STALLED)
+ 		tcp_epoll_ctl(conn);
+ 
+-	if (flag == ACK_FROM_TAP_DUE || flag == ACK_TO_TAP_DUE		  ||
+-	    (flag == ~ACK_FROM_TAP_DUE && (conn->flags & ACK_TO_TAP_DUE)) ||
++	if ((flag == ACK_FROM_TAP_DUE && !ack_timer) || flag == ACK_TO_TAP_DUE ||
++	    (flag == ~ACK_FROM_TAP_DUE && (conn->flags & ACK_TO_TAP_DUE) &&
++	     !ack_timer)						  ||
+ 	    (flag == ~ACK_TO_TAP_DUE   && (conn->flags & ACK_FROM_TAP_DUE)))
+ 		tcp_timer_ctl(c, conn, now);
+ }
+@@ -1973,6 +2029,22 @@ static ssize_t tcp_packet_data_len(const struct tcphdr *th, size_t l4len)
+ 	return l4len - off;
+ }
+ 
++/**
++ * tcp_ack_poll_restart() - The guest sent something: check for ACKs often again
++ * @c:		Execution context
++ * @conn:	Connection pointer
++ * @now:	Current timestamp
++ */
++static void tcp_ack_poll_restart(const struct ctx *c, struct tcp_tap_conn *conn,
++				 const struct timespec *now)
++{
++	bool slow = conn->ack_polls >= ACK_POLLS;
++
++	conn->ack_polls = 0;
++	if (slow && (conn->flags & ACK_TO_TAP_DUE))
++		tcp_timer_ctl(c, conn, now);
++}
++
+ /**
+  * tcp_data_from_tap() - tap/guest data for established connection
+  * @c:		Execution context
+@@ -2042,6 +2114,7 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			if (tcp_send_flag(c, conn, ACK, now))
+ 				return -1;
+ 
++			conn->ack_polls = 0;
+ 			tcp_timer_ctl(c, conn, now);
+ 
+ 			if (setsockopt(conn->sock, SOL_SOCKET, SO_KEEPALIVE,
+@@ -2203,6 +2276,7 @@ eintr:
+ 	 }
+ 
+ 	conn->seq_from_tap += n;
++	tcp_ack_poll_restart(c, conn, now);
+ 
+ out:
+ 	if (keep != -1 || partial_send) {
+@@ -2781,12 +2855,27 @@ void tcp_timer_handler(const struct ctx *c, union epoll_ref ref,
+ 		return;
+ 
+ 	if (conn->flags & ACK_TO_TAP_DUE) {
++		uint32_t prev_ack = conn->seq_ack_to_tap;
++		uint16_t prev_wnd = conn->wnd_to_tap;
++
+ 		if (tcp_send_flag(c, conn, ACK_IF_NEEDED, now)) {
+ 			tcp_rst(c, conn, now);
+ 			return;
+ 		}
++
++		if (prev_ack != conn->seq_ack_to_tap ||
++		    prev_wnd != conn->wnd_to_tap)
++			conn->ack_polls = 0;
++		else if (conn->ack_polls < ACK_POLLS * RTT_EXP_MAX)
++			conn->ack_polls++;
++	}
++
++	if (!(conn->flags & ACK_FROM_TAP_DUE) ||
++	    tcp_ack_from_tap_left(c, conn, now) > 0) {
+ 		tcp_timer_ctl(c, conn, now);
+-	} else if (conn->flags & ACK_FROM_TAP_DUE) {
++	} else {
++		conn->ack_from_tap_since = tcp_clock(now);
++
+ 		if (!(conn->events & ESTABLISHED)) {
+ 			unsigned int max;
+ 
+diff --git a/tcp_conn.h b/tcp_conn.h
+--- a/tcp_conn.h
++++ b/tcp_conn.h
+@@ -28,8 +28,10 @@
+  * @flags:		Connection flags representing internal attributes
+  * @sndbuf:		Sending buffer in kernel, rounded to 2 ^ SNDBUF_BITS
+  * @seq_dup_ack_approx:	Last duplicate ACK number sent to tap
++ * @ack_polls:		Checks in a row without a new ACK or window for tap
+  * @wnd_from_tap:	Last window size from tap, unscaled (as received)
+  * @wnd_to_tap:		Sending window advertised to tap, unscaled (as sent)
++ * @ack_from_tap_since:	Start of the timeout for ACKs from tap, see tcp_clock()
+  * @seq_to_tap:		Next sequence for packets to tap
+  * @seq_ack_from_tap:	Last ACK number received from tap
+  * @seq_from_tap:	Next sequence for packets from tap (not actually sent)
+@@ -107,9 +109,11 @@ struct tcp_tap_conn {
+ #define SNDBUF_GET(conn)	((uint32_t)(conn->sndbuf << (32 - SNDBUF_BITS)))
+ 
+ 	uint8_t		seq_dup_ack_approx;
++	uint8_t		ack_polls;
+ 
+ 	uint16_t	wnd_from_tap;
+ 	uint16_t	wnd_to_tap;
++	uint16_t	ack_from_tap_since;
+ 
+ 	uint32_t	seq_to_tap;
+ 	uint32_t	seq_ack_from_tap;

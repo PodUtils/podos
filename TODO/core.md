@@ -13476,7 +13476,7 @@ Not run: a full build of `native-arm64` and `native-x86_64` with the patch.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -13529,7 +13529,14 @@ In a series of 5 rounds before that, one upload with `0010` sent 1751 segments a
 The cost: with a maximum of `tcp_wmem` of 200 to 400 KB and an MTU of 65520 uploads were about 20 %
 slower. With the default of 4 MB there is none.
 
-Open: the table below with these patches on a quiet machine, and IPv6.
+passt patch `0015` (T-330) keeps what a full socket refuses and what comes after a gap, and `0014` sends
+lost data to the guest again while a server reads nothing. `check.py` has the cases for data with IPv6 too
+(`guest6.py`).
+
+Selective ACK was looked at. passt had nothing to tell in one, because it kept nothing after a gap. The
+newest upstream (4f22a85, 2026-12-23) has none either. With `0015` it could have one. It is not worth it
+now: a guest behind passt loses almost nothing on the way to it, and what gets lost between passt and a far
+server is repaired by the kernel of the host.
 
 ## Prove
 
@@ -13553,6 +13560,32 @@ host: 10 to 765 with an MTU of 1500, 797 to 1094 with 65520; its downloads with 
 (1191 and 1178, 7 rounds). With 1 and 4 CPUs the picture is the same. The packets for the far
 server wait in a small program with a tun, and the downloads were measured before the last part of
 `0010`. Four downloads from the same host, `uml-smp`, with it: 763 and 755 (8 rounds).
+
+## Done
+
+2026-12-25, a quiet leased machine with 5 CPUs, `uml-smp` with 2 CPUs, medians of 6 rounds in turns, in
+MiB/s: passt with `0011` and `0013` (`vm-20261225-8e8451e`), then with `0012`, `0014` and `0015` too. The
+machine is slower than the one of the table above.
+
+| Server, MTU | 1 upload | 4 uploads | 1 download | 4 downloads |
+| --- | --- | --- | --- | --- |
+| far (20 ms, 1 Gbit/s), 1500 | 103, 90 | 105, 104 | 103, 102 | 112, 111 |
+| far, 65520 | 95, 93 | 109, 107 | 100, 96 | 107, 109 |
+| same host, 1500 | 247, 244 | 297, 320 | 264, 216 | 335, 268 |
+| same host, 65520 | 341, 397 | 554, 541 | 462, 448 | 614, 625 |
+
+Three of these looked slower, so they were measured again. One far upload with 1500: 93 and 93 (7 rounds).
+One download from the same host: 228 and 282 (7 rounds). Four downloads: 327 and 189 (7 rounds), then 366 and
+347 with the last form of `0015` (11 rounds). Single rounds of this row go from 150 to 570, so a
+difference below about a third does not show. The CPU time of passt for each GiB is the same within the
+noise, and lower for one far upload.
+
+Segments sent again in the 6 rounds: none to the same host. Far: 3 and 1 (4 uploads, 1500), 0 and 2 (one,
+65520), 2 and 9 (4, 65520; three timers ran out). That is 9 of about 33,000. The table was measured with
+the build b73ec08b; the last form of `0015` differs only for a connection with a gap.
+
+A far line that loses 0.1 or 1 % of the packets, one measurement of 2 rounds on a busy machine: no clear
+difference (one upload with 1 %: 33 and 35).
 
 # T-237: UML: a guest with one CPU stands still while the network peer takes no packets
 
@@ -14118,7 +14151,7 @@ green (9 lines). Not run yet: an image that is built with the setting, and Chrom
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -14155,21 +14188,33 @@ Captures in the guest and at passt show the same segments: the driver loses none
    which sorts after the file of Ubuntu.
    `fq` holds 100 packets of one flow by default. `[FairQueueing]` of systemd-networkd sets 10000
    for `eth0`, and 20000 for all flows, so that one flow does not fill the queue.
-2. passt: three repeated ACKs for each gap, remembered by the whole number. Written as patch `0012`
-   on the branch `wip/w-net`, not released: it does not end the hangs. With `fq_codel`, `uml-inproc`
-   with 3 CPUs and a stop of 5 s, in turns, 4 of 24 connections hung without it and 5 of 16 with it. In
-   one of them the guest had sent the missing segment again, that one was dropped too, and its timer
-   stood at 16 s. Only a queue that drops nothing by age helps there. A first version of `0012` slowed
-   uploads to a far server to 2 MiB/s, so it needs the speed table of T-235 first.
+2. passt: three repeated ACKs for each gap, remembered by the whole number. Alone, it did not
+   end the hangs, and it was never released.
 
-For the programs of the machine itself the hangs are gone with step 1. Open: TCP of a container, after
-a stop of several seconds under a flood of UDP. It still hangs with each queue, and nothing is dropped there. Captures in
-the container, at `eth0` and at passt show why. After a timeout Linux gives a connection a new hash
-(`net.core.txrehash`). The packets of a container belong to no socket on `eth0`, so the queue sorts
-them by that hash, and new ones overtake 64 KiB of the old flow, by up to half a second. passt keeps
-nothing after this gap. In 5 s stops with the flood from the guest and the limits below 11 of 24 such
-connections hung. `fq_codel` sorts all packets by the hash, `fq` those of the guest by the socket.
-Ways: `0012`, or passt keeps what comes after a gap, or `net.core.txrehash=0` in each container.
+For the programs of the machine itself the hangs are gone with step 1: 0 of 32 with passt `0011` and
+`0013` and the limits below. Connections of a container still hung, with each queue, and nothing is
+dropped there. Captures in the container, at `eth0` and at passt show why. A container sends through a
+veth pair, and that work runs on the CPU of the sender. When the program changes the CPU, a block of
+13 to 46 KiB overtakes the one before it, by 1 to 11 ms. After a timeout Linux also gives a connection
+a new hash (`net.core.txrehash`), and then new packets overtake old ones in the queue of `eth0`. passt
+threw away all that came after such a gap. When the late block came, the gap was closed, and nothing
+told the guest to send the rest again.
+
+3. passt patch `0015`: keep what comes after a gap. It has these ACKs too.
+
+Hangs with 8 connections in each round, `uml-inproc` with 3 CPUs, stops of 5 and 13 s, the flood from the
+guest and from the container:
+
+| Connections of | passt, queue | hung |
+| --- | --- | --- |
+| a container | `0011`, `0013`, `fq` | 56 of 72 |
+| a container | the same, `net.core.txrehash=0` in it | 19 of 32 |
+| a container | the same, `pfifo` | 6 of 8 |
+| a container | with step 2 alone | 23 of 32 |
+| a container | with `0015`, `fq` | 0 of 64 |
+| a container | with `0015`, `fq_codel` | 3 of 64 |
+| the machine | `0011`, `0013`, `fq` | 0 of 32 |
+| the machine | with `0015`, `fq_codel` | 0 of 64 |
 
 UDP with packets of 1400 bytes, 3 rounds, packets lost (median), in the VM with 3 CPUs:
 
@@ -14190,7 +14235,57 @@ A burst of 200 packets lost nothing with any of them.
 
 ```sh
 vm/boot/check.sh KERNEL PASST IMAGE WORKDIR   # "eth0 has the queue fq, which drops nothing by age, with room for a burst"
+vm/passt/check.py PASST                       # gap (gap.py)
 ```
 
-2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as
-the disk is, and green after a cold boot with the new file. Not run: an image that was built with it.
+## Done
+
+2026-12-25, a leased machine, the disk of `vm-20261225-dac5838` with `uml-inproc`: step 1 is red as the disk
+is, and green after a cold boot with the new files. The whole `vm/boot/check.sh` passes with them, with no
+internet; its last step, `e2fsck`, ran in a container.
+
+`0015`, the official build with all patches: `check.py` 3 of 3, 115 passes, and 0 of 64 connections hung in
+one more series (32 of a container, 32 of the machine). The store ran against a model with ASan and UBSan
+for 1.3 million segments, with 4 GiB of numbers and more, and passt as a whole against a guest that sends
+nonsense. A second reader found that a slot kept data that the guest had sent again; after 4 GiB passt gave
+these old bytes to the server. Repaired before a release had it, and `gap.py` has the case `both`: red in
+3 of 3 runs without the repair, green in 3 of 3 with it. Not run: arm64.
+
+# T-331: passt resets a connection when a program of the guest reads nothing for four minutes
+
+**Source:** the work on T-235, 2026-12-25
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+A program of the guest stops to read: a paused download, a pager, a process in SIGSTOP. Its kernel
+shuts the window and answers each probe. After 246 s passt resets the connection.
+
+## Premise
+
+passt sends one byte to a shut window after 2, 6, 14, 30, 62 and 126 s, as shown with a guest in
+Python. `tcp_timer_handler()` counts each one as a try with no ACK, and `tcp_update_seqack_from_tap()`
+sets the count back only when the number of the ACK grows. RFC 9293, 3.8.6.1: a connection stays open
+as long as the other side answers the probes.
+
+## Approach
+
+passt patch `0012`: an ACK with a window of 0 takes one try back at the end of the count, and the time
+between two probes stays at 64 s. With a guest in Python the connection was open after 600 s, and was
+reset after 246 s without the patch. `check.py` has no case, because it needs more than four
+minutes.
+
+## Prove
+
+```sh
+vm/passt/check.py PASST   # a guest that shuts its window for longer than all tries together
+```
+
+## Done
+
+2026-12-25, a leased machine: the connection was open after 600 s with a test build, and after 400 s with
+the official build. It was reset after 246 s without the patch.

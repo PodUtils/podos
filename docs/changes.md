@@ -79,8 +79,17 @@ Changes since `vm-20261225-8e8451e`.
   could stand still while the host was slow to take free memory back (T-178). Closed.
 * **A limit for the size of a file on the host ended the machine** at a write to a share.
   Closed (T-271).
-* **Known:** connections of a container can still hang when passt stands still for several
-  seconds under a flood of UDP.
+* **TCP connections of a container hung when passt stood still for some seconds** under a flood of
+  UDP: 56 of 72 before, 0 of 64 now (T-330). passt keeps what the guest sends after a gap. It can take
+  64 MiB of memory more for that, only while there are gaps.
+* **Data for the guest that got lost did not come again** while a server of the same connection read
+  nothing. Closed. And such a server costs passt no CPU any more: it was 11 % of one for each
+  connection.
+* **passt reset a connection after 246 s when a program in the machine read nothing**: a paused
+  download, a pager, a stopped process. It stays open now (T-331).
+
+Only `passt` changes for these. It can be updated under a running machine, and the TCP connections
+through it end then (`vm/README.md`).
 
 ### What you must change
 

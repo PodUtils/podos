@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 226 entries: 46 open, 24 partial, 0 blocked, 156 done.
+`TODO/INDEX.md` holds 227 entries: 46 open, 22 partial, 0 blocked, 159 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -132,34 +132,30 @@ each sibling issue addressed to podos, with its state.
 54. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
 55. T-218 (P3, M2): Downloads of a build that have one source and no pin of
     podos.
-56. T-235 (P1, M1, partial): UML: TCP through passt loses packets, and an
-    upload can fall below 1 MiB/s.
-57. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
+56. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
     an 8370C.
-58. T-290 (P3, M2): docker load takes no OCI archive of podos.
-59. T-330 (P1, M1, partial): UML: TCP connections of the guest hang for
-    minutes after passt stood still under full load.
-60. T-270 (P1, M1, partial): UML: a file on a share loses data when its other
+57. T-290 (P3, M2): docker load takes no OCI archive of podos.
+58. T-270 (P1, M1, partial): UML: a file on a share loses data when its other
     hard link is looked up.
-61. T-271 (P2, M1, partial): UML: a limit for the size of a file on the host
+59. T-271 (P2, M1, partial): UML: a limit for the size of a file on the host
     ends the guest.
-62. T-273 (P3, M2): UML: a program that opens a name on a share gets the file
+60. T-273 (P3, M2): UML: a program that opens a name on a share gets the file
     that had this name before.
-63. T-274 (P1, M1, partial): UML: a program writes into another file of the
+61. T-274 (P1, M1, partial): UML: a program writes into another file of the
     host after a rename there.
-64. T-242 (P3, M1): uml-smp: a write to a hostfs share was still open after 5
+62. T-242 (P3, M1): uml-smp: a write to a hostfs share was still open after 5
     s, on a kernel that waits in each poll.
-65. T-250 (P3, M2): uml-inproc: two old findings under memory pressure that
+63. T-250 (P3, M2): uml-inproc: two old findings under memory pressure that
     nobody has shown again.
-66. T-251 (P3, M2): uml-inproc: the disk threads hold the guest back before
+64. T-251 (P3, M2): uml-inproc: the disk threads hold the guest back before
     the host does.
-67. T-252 (P3, M2): uml-inproc: a guest CPU whose process the host has ended
+65. T-252 (P3, M2): uml-inproc: a guest CPU whose process the host has ended
     waits for a new one with interrupts off.
-68. T-260 (P2, M2): A program under a small memory limit is ended for huge
+66. T-260 (P2, M2): A program under a small memory limit is ended for huge
     pages that it does not use.
-69. T-261 (P3, M2): uml-inproc: who fills pipes is not found after a walk that
+67. T-261 (P3, M2): uml-inproc: who fills pipes is not found after a walk that
     was cut off.
-70. T-262 (P3, M2): A guest that is full of pipes ends its largest programs,
+68. T-262 (P3, M2): A guest that is full of pipes ends its largest programs,
     not the one that fills them.
 
 New asks of podvm (#2) and podinit (#3) come first.
