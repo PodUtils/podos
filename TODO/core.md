@@ -10798,7 +10798,7 @@ neither was built with that. Open: these two, and a release.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -10818,9 +10818,10 @@ without them. Object sizes were measured with the configuration of `uml-smp`.
 
 ## Approach
 
-1. IPIP and GRE: change the default of `net.core.fb_tunnels_only_for_init_net`
-   to 2 (no such device in any namespace), then build them in.
-2. AppArmor: measure the cost of the LSM hooks and of `AUDIT` on `bench.c`.
+1. IPIP, GRE and the IPv6 tunnel are in `netfilter.config`. The default of
+   `net.core.fb_tunnels_only_for_init_net` is 1 (`linux-7.4/0190`): no such device in a new
+   namespace. UML had them already, with the value 2 (`0071`).
+2. AppArmor stays off. Measured: see "Done".
 3. Add XFS, NFS or SCTP when a consumer asks for one, with its size.
 
 ## Prove
@@ -10828,6 +10829,28 @@ without them. Object sizes were measured with the configuration of `uml-smp`.
 ```sh
 kernels/linux/build.sh uml-smp all   # a new network namespace has only lo
 ```
+
+## Done
+
+2026-12-26, `tcg-arm64`, one CPU, 1 ns for each instruction:
+
+| | Before | IPIP, GRE, IPv6 tunnel | and AppArmor with AUDIT, no profile |
+| --- | --- | --- | --- |
+| image | 23.65 MB | 23.78 MB | 24.18 MB |
+| start of `/init` | 130.6 ms | 131.8 ms | 132.8 ms |
+| `stat` | 1948 ns | 1949 ns | 2033 ns |
+| read of 4 KiB | 963 ns | 963 ns | 1057 ns |
+| one byte through a pipe | 1446 ns | 1446 ns | 1634 ns |
+| open and close | 3134 ns | 3134 ns | 3266 ns |
+
+AppArmor makes each call 4 to 13 % slower before a profile is loaded, and Docker, Podman, Incus and k3s
+start without it. `uml-inproc` has it. Not measured: `bench.c` on UML.
+
+The check `netns` (`kernels/linux/boot/feat.c`) fails with the value 0 (it names `tunl0`, `gre0` and four
+more) and passes with 1. With 1, `ip tunnel add` works in the first namespace only, and
+`ip link add ... type ipip` in each one. With 2 the first form works nowhere, also not for `sit`.
+
+Open: a build of the other targets with these options.
 
 # T-192: No fentry programs of BPF on tcg-* and pvm-guest
 
@@ -10875,10 +10898,11 @@ The cost on `tcg-arm64`, one CPU, 1 ns for each instruction (`-icount shift=0`):
 | `getppid` | 337 ns | 341 ns |
 | open and close | 3134 ns | 3298 ns |
 | one byte through a pipe | 1446 ns | 1506 ns |
-| `fork`, `exec`, `wait` | 165 us | 172 us |
 | a new UDP socket | 5376 ns | 5900 ns |
 
-In real time on a shared machine no difference was larger than the noise (10 runs each).
+`fork`, `exec` and `wait` take 164 to 171 us with each kernel: no difference. In real time on a shared
+machine no difference was larger than the noise (10 runs each). Open: the other `tcg-*` targets
+and `pvm-guest`, which no run has built with the tracer yet.
 
 # T-193: uml and uml-smp take a segment base that an x86 kernel refuses
 
