@@ -20,6 +20,7 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
            traffic to a program with a small window cost passt no CPU
   slow     the same without chance: the server reads nothing until the window has settled
            (slow.py)
+  gap      data of the guest in another order, missing, or with the socket full (gap.py)
   remote   the same to a server that is far away (remote.py), in a network
            namespace. Skipped where the host gives no such namespace;
            PASST_REMOTE=require makes that a failure
@@ -313,7 +314,7 @@ def main(argv):
     with workdir("passt-check-") as d:
         check(passt, d)
     here = os.path.dirname(os.path.abspath(__file__))
-    if subprocess.run([sys.executable, "-I", os.path.join(here, "slow.py"), passt]).returncode:
+    if any(subprocess.run([sys.executable, "-I", os.path.join(here, part), passt]).returncode for part in ("slow.py", "gap.py")):
         return 1
     ns = ["unshare", "--map-root-user", "--net"] if os.geteuid() else ["unshare", "--net"]
     if subprocess.run([*ns, sys.executable, "-I", "-c", "open('/dev/net/tun', 'r+b', 0)"], stderr=subprocess.DEVNULL).returncode:

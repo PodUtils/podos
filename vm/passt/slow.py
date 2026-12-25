@@ -25,24 +25,28 @@ import check  # noqa: E402
 class Upload:
     """A guest that sends whole segments only, as far as the window allows."""
 
-    def __init__(self, g, sport, mss):
-        self.g, self.sport, self.mss = g, sport, mss
+    def __init__(self, g, sport, mss, isn=1000):
+        self.g, self.sport, self.mss, self.isn = g, sport, mss, isn
         s = socket.create_server(("127.0.0.1", 0))
         self.port = s.getsockname()[1]
         g.s.settimeout(5)
-        g.send(check.GW, sport, self.port, check.SYN, 1000, wscale=8, mss=mss)
+        g.send(check.GW, sport, self.port, check.SYN, isn, wscale=8, mss=mss)
         _, self.peer, _, opts, _ = g.recv(sport, options=True)
         self.shift, self.limit = check.scale(opts), g.window
         self.server, _ = s.accept()
         self.sent, self.acked, self.window, self.data = 0, 0, g.window, 0
-        g.send(check.GW, sport, self.port, check.ACK, 1001, self.peer + 1)
+        self.send(b"", 0)
+
+    def send(self, data, at):
+        """These bytes, from this place in the stream on."""
+        self.g.s.settimeout(5)
+        self.g.send(check.GW, self.sport, self.port, check.ACK, (self.isn + 1 + at) % 2**32, self.peer + 1, data)
 
     def go(self, seconds, end=lambda: False):
         """Send, until passt has said nothing for this time or end() is true."""
         while not end():
             while self.sent + self.mss <= self.limit:
-                self.g.s.settimeout(5)
-                self.g.send(check.GW, self.sport, self.port, check.ACK, 1001 + self.sent, self.peer + 1, bytes(self.mss))
+                self.send(bytes(self.mss), self.sent)
                 self.sent += self.mss
             self.hear(seconds)
             if self.quiet:
@@ -57,7 +61,7 @@ class Upload:
             self.quiet = True
             return
         self.data += bool(data)
-        self.acked, self.window = ack - 1001 & 0xFFFFFFFF, self.g.window << self.shift
+        self.acked, self.window = ack - self.isn - 1 & 0xFFFFFFFF, self.g.window << self.shift
         self.limit = max(self.limit, self.acked + self.window)
 
     def read(self):

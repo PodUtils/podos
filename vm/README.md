@@ -236,6 +236,7 @@ passt turns the frames of the guest into sockets of the host. The patches of
 | `0011` | a program of the host that read nothing for a moment left a window of less than one segment behind, and no update followed: the guest found the room with its probe timer only, after 200 ms and more |
 | `0013` | the window leaves room for what the kernel keeps beside the data. Before, some uploads with segments of 1460 bytes lost data inside the window that passt had offered |
 | `0014` | data for the guest that got lost comes again also while a server reads nothing from the guest. And such a server costs no CPU: it was 11 % of one for each connection |
+| `0015` | data of the guest that comes after a gap is kept until the gap is closed, for 16 connections at a time with 4 MiB each (64 MiB of memory at most, only while there are gaps). Before, passt threw it away, and after a stop of passt most TCP connections of a container hung (T-330) |
 
 passt can be updated under a running guest, with a kernel that has patch
 `linux-7.4/0127` (T-233): end it, and start the new one with the same words on the same

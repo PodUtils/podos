@@ -1,0 +1,780 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Fri, 25 Dec 2026 20:00:00 +0000
+Subject: [PATCH] tcp: keep what the guest sends after a gap
+
+passt kept nothing of the guest that it could not give to the socket at once. A
+segment that arrived after its follower was enough: all that followed was
+thrown away. When the late one came, the gap was closed, and nothing told the
+guest that it had to send the rest again. It waited for its timer, which
+doubles. After a stop of passt for 5 or 13 s, with a flood of UDP beside it, 26
+of 32 TCP connections of a container in a UML guest hung. No segment was lost: a
+container sends through a veth pair, that work runs on the CPU of the sender,
+and when the program changes the CPU a block overtakes the one before it.
+
+Now data after a gap stays in a slot (tcp_ooo.c) until the gap is closed: a ring
+of 4 MiB for one connection, 16 of them. 0 of 64 connections hung. What a full
+socket refuses stays there too, until EPOLLOUT.
+
+- The guest hears of a gap by three repeated ACKs, one time for each gap. passt
+  sent two, and Linux sends again after three (RFC 5681, 3.2). Each has the same
+  window as the ACK before, or it does not count. The number that was asked for
+  is kept as a whole, not as 8 bits: with segments of 61440 bytes these never
+  changed, and only the first gap of a connection was told.
+- While the socket is full nothing is missing, and passt asks for nothing.
+- When the segment comes, its ACK goes at once, also for a peer that is far away.
+
+Limits. The window is the room in the send buffer, counted from the last ACK: the
+data in a slot is a part of what was offered, and there is room for it when the
+gap closes. The 17th connection with a gap, more than 32 separate ranges, and data
+more than 4 MiB after the gap are thrown away as before, and the guest sends them
+again. So a guest can make passt take 64 MiB more at most. The memory is not used
+before the first gap, and goes back when the gap closes, at a reset, at the close,
+and when a client connects; up to 256 KiB for each slot stay.
+
+What can go wrong: a byte at a wrong place would be data that is wrong at the
+server. vm/passt/check.py has the case "gap", which compares each byte. tcp_ooo.c
+was run against a model with ASan and UBSan, with numbers that wrap, and passt as
+a whole against a guest that sends nonsense. tcp_epoll_ctl() after each full
+sendmsg() looks useless and is not: the kernel makes the send buffer larger only
+after a look at the socket has found it full. Without it an upload to a server at
+20 ms ran at 2 MiB/s and not at 30 (on a busy machine).
+---
+ Makefile       |   4 +-
+ tap.c          |   3 +
+ tcp.c          | 198 +++++++++++++++++++++++++++++++++++++------------
+ tcp_conn.h     |  12 ++-
+ tcp_internal.h |   1 +
+ tcp_ooo.c      | 229 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tcp_ooo.h      |  15 ++++
+ 7 files changed, 411 insertions(+), 51 deletions(-)
+
+diff --git a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -37,7 +37,7 @@ PASST_SRCS = arch.c arp.c bitmap.c checksum.c conf.c dhcp.c dhcpv6.c \
+ 	epoll_ctl.c flow.c fwd.c fwd_rule.c icmp.c igmp.c inany.c iov.c ip.c \
+ 	isolation.c lineread.c log.c mld.c ndp.c netlink.c migrate.c packet.c \
+ 	parse.c passt.c pasta.c pcap.c pif.c repair.c serialise.c tap.c tcp.c \
+-	tcp_buf.c tcp_splice.c tcp_vu.c udp.c udp_flow.c udp_vu.c util.c \
++	tcp_buf.c tcp_ooo.c tcp_splice.c tcp_vu.c udp.c udp_flow.c udp_vu.c util.c \
+ 	vhost_user.c virtio.c vu_common.c
+ PASST_REPAIR_SRCS = passt-repair.c
+ PESTO_SRCS = pesto.c bitmap.c fwd_rule.c inany.c ip.c lineread.c parse.c \
+@@ -51,7 +51,7 @@ PASST_HEADERS = arch.h arp.h bitmap.h checksum.h conf.h dhcp.h dhcpv6.h \
+ 	inany.h iov.h ip.h isolation.h lineread.h linux_dep.h log.h migrate.h \
+ 	ndp.h netlink.h packet.h parse.h passt.h pasta.h pcap.h pif.h repair.h \
+ 	serialise.h siphash.h tap.h tcp.h tcp_buf.h tcp_conn.h tcp_internal.h \
+-	tcp_splice.h tcp_vu.h udp.h udp_flow.h udp_internal.h udp_vu.h util.h \
++	tcp_ooo.h tcp_splice.h tcp_vu.h udp.h udp_flow.h udp_internal.h udp_vu.h util.h \
+ 	vhost_user.h virtio.h vu_common.h
+ PASST_REPAIR_HEADERS = linux_dep.h
+ PESTO_HEADERS = bitmap.h common.h fwd_rule.h inany.h ip.h log.h parse.h \
+diff --git a/tap.c b/tap.c
+--- a/tap.c
++++ b/tap.c
+@@ -61,6 +61,7 @@
+ #include "vhost_user.h"
+ #include "vu_common.h"
+ #include "epoll_ctl.h"
++#include "tcp_ooo.h"
+ 
+ /* Maximum allowed frame lengths (including L2 header) */
+ 
+@@ -1584,6 +1585,8 @@ static void tap_start_connection(const struct ctx *c)
+ {
+ 	union epoll_ref ref = { 0 };
+ 
++	tcp_ooo_drop_all();
++
+ 	ref.fd = c->fd_tap;
+ 	switch (c->mode) {
+ 	case MODE_PASST:
+diff --git a/tcp.c b/tcp.c
+--- a/tcp.c
++++ b/tcp.c
+@@ -316,6 +316,7 @@
+ 
+ #include "flow_table.h"
+ #include "tcp_internal.h"
++#include "tcp_ooo.h"
+ #include "tcp_buf.h"
+ #include "tcp_vu.h"
+ #include "epoll_ctl.h"
+@@ -414,7 +415,7 @@ static const char *tcp_state_str[] __attribute((__unused__)) = {
+ 
+ static const char *tcp_flag_str[] __attribute((__unused__)) = {
+ 	"STALLED", "LOCAL", "ACTIVE_CLOSE", "ACK_TO_TAP_DUE",
+-	"ACK_FROM_TAP_DUE", "ACK_FROM_TAP_BLOCKS", "SYN_RETRIED",
++	"ACK_FROM_TAP_DUE", "ACK_FROM_TAP_BLOCKS", "SYN_RETRIED", "SOCK_FULL",
+ };
+ 
+ /* Table of our guest side addresses with very low RTT (assumed to be local to
+@@ -501,21 +502,23 @@ int tcp_set_peek_offset(const struct tcp_tap_conn *conn, int offset,
+  */
+ static uint32_t tcp_conn_epoll_events(uint8_t events, uint8_t conn_flags)
+ {
++	uint32_t out = conn_flags & SOCK_FULL ? EPOLLOUT : 0;
++
+ 	if (!events)
+ 		return 0;
+ 
+ 	if (events & ESTABLISHED) {
+ 		if (events & TAP_FIN_SENT)
+-			return EPOLLET;
++			return EPOLLET | out;
+ 
+ 		if (conn_flags & STALLED) {
+ 			if (conn_flags & ACK_FROM_TAP_BLOCKS)
+-				return EPOLLRDHUP | EPOLLET;
++				return EPOLLRDHUP | EPOLLET | out;
+ 
+-			return EPOLLIN | EPOLLRDHUP | EPOLLET;
++			return EPOLLIN | EPOLLRDHUP | EPOLLET | out;
+ 		}
+ 
+-		return EPOLLIN | EPOLLRDHUP;
++		return EPOLLIN | EPOLLRDHUP | out;
+ 	}
+ 
+ 	if (events == TAP_SYN_RCVD)
+@@ -722,7 +725,8 @@ void conn_flag_do(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			flow_dbg(conn, "%s", tcp_flag_str[flag_index]);
+ 	}
+ 
+-	if (flag == STALLED || flag == ~STALLED)
++	if (flag == STALLED || flag == ~STALLED ||
++	    flag == SOCK_FULL || flag == ~SOCK_FULL)
+ 		tcp_epoll_ctl(conn);
+ 
+ 	if ((flag == ACK_FROM_TAP_DUE && !ack_timer) || flag == ACK_TO_TAP_DUE ||
+@@ -780,8 +784,10 @@ void conn_event_do(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	if ((event == TAP_FIN_RCVD) && !(conn->events & SOCK_FIN_RCVD)) {
+ 		conn_flag(c, conn, ACTIVE_CLOSE, now);
+ 	} else {
+-		if (event == CLOSED)
++		if (event == CLOSED) {
+ 			flow_hash_remove(c, TAP_SIDX(conn));
++			tcp_ooo_drop(conn);
++		}
+ 		tcp_epoll_ctl(conn);
+ 	}
+ }
+@@ -1416,6 +1422,9 @@ int tcp_prepare_flags(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	socklen_t sl = sizeof(tinfo);
+ 	int s = conn->sock;
+ 
++	if (flags & SAME_WND)
++		goto fill;
++
+ 	if (SEQ_GE(conn->seq_ack_to_tap, conn->seq_from_tap) &&
+ 	    !flags && (uint32_t)conn->wnd_to_tap << conn->ws_to_tap >=
+ 		      (uint32_t)MSS_GET(conn)) {
+@@ -1438,6 +1447,7 @@ int tcp_prepare_flags(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		return 0;
+ 	}
+ 
++fill:
+ 	*optlen = 0;
+ 	if (flags & SYN) {
+ 		int mss;
+@@ -1474,7 +1484,7 @@ int tcp_prepare_flags(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	th->syn = !!(flags & SYN);
+ 	th->fin = !!(flags & FIN);
+ 
+-	if (th->ack) {
++	if (th->ack && !(flags & SAME_WND)) {
+ 		if (SEQ_GE(conn->seq_ack_to_tap, conn->seq_from_tap) &&
+ 		    !tcp_wnd_update_due(conn, &tinfo))
+ 			conn_flag(c, conn, ~ACK_TO_TAP_DUE, now);
+@@ -1514,6 +1524,30 @@ static int tcp_send_flag(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	return ret == -EAGAIN ? 0 : ret;
+ }
+ 
++/**
++ * tcp_ask_again() - Ask the guest for the segment at @seq_from_tap, one time
++ * @c:		Execution context
++ * @conn:	Connection pointer
++ * @now:	Current timestamp
++ *
++ * Linux sends a segment again after three repeated ACKs (RFC 5681, 3.2). An ACK
++ * with another window than the one before is none: send four that are the same.
++ *
++ * Return: negative error code on fatal connection failure, 0 otherwise
++ */
++static int tcp_ask_again(const struct ctx *c, struct tcp_tap_conn *conn,
++			 const struct timespec *now)
++{
++	int ret;
++
++	conn->seq_asked = conn->seq_from_tap;
++
++	if ((ret = tcp_send_flag(c, conn, ACK | DUP_ACK, now)))
++		return ret;
++
++	return tcp_send_flag(c, conn, ACK | DUP_ACK | SAME_WND, now);
++}
++
+ /**
+  * tcp_linger0_() - Set SO_LINGER with 0 timeout on socket
+  * @f:		Flow header (only for debug logging)
+@@ -1893,6 +1927,8 @@ static void tcp_conn_from_tap(const struct ctx *c, sa_family_t af,
+ 
+ 	conn->seq_init_from_tap = ntohl(th->seq);
+ 	conn->seq_from_tap = conn->seq_init_from_tap + 1;
++	conn->seq_max_from_tap = conn->seq_from_tap;
++	conn->seq_asked = conn->seq_init_from_tap - 1;
+ 	conn->seq_ack_to_tap = conn->seq_from_tap;
+ 
+ 	hash = flow_hash_insert(c, TAP_SIDX(conn));
+@@ -2045,6 +2081,37 @@ static void tcp_ack_poll_restart(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		tcp_timer_ctl(c, conn, now);
+ }
+ 
++/**
++ * tcp_keep_from_tap() - Keep data from tap that the socket didn't get
++ * @conn:	Connection pointer
++ * @p:		Pool of TCP packets, with TCP headers
++ * @idx:	Index of first data packet in pool
++ */
++static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
++			      int idx)
++{
++	int i;
++
++	for (i = idx; i < (int)p->count; i = packet_next(p, i)) {
++		struct tcphdr th_storage;
++		const struct tcphdr *th;
++		struct iov_tail data;
++		size_t len;
++
++		/* tcp_data_from_tap() checked all of these */
++		if (!packet_get(p, i, &data) ||
++		    !(th = IOV_PEEK_HEADER(&data, th_storage)))
++			return;
++
++		len = iov_tail_size(&data) - th->doff * 4UL;
++		if (!len || SEQ_LE(ntohl(th->seq) + len, conn->seq_from_tap))
++			continue;
++
++		iov_drop_header(&data, th->doff * 4UL);
++		tcp_ooo_add(conn, ntohl(th->seq), &data, len);
++	}
++}
++
+ /**
+  * tcp_data_from_tap() - tap/guest data for established connection
+  * @c:		Execution context
+@@ -2061,7 +2128,8 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			     const struct pool *p, int idx,
+ 			     const struct timespec *now)
+ {
+-	int i, iov_i, ack = 0, fin = 0, retr = 0, keep = -1, partial_send = 0;
++	uint32_t fin_seq = 0, prev_from_tap = conn->seq_from_tap;
++	int i, iov_i, ack = 0, fin = 0, retr = 0, keep = -1;
+ 	bool again = false;
+ 	uint16_t max_ack_seq_wnd = conn->wnd_from_tap;
+ 	uint32_t max_ack_seq = conn->seq_ack_from_tap;
+@@ -2156,8 +2224,13 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			}
+ 		}
+ 
+-		if (th->fin && seq == seq_from_tap)
++		if (th->fin) {
+ 			fin = 1;
++			fin_seq = seq + len;
++		}
++
++		if (SEQ_GT(seq + len + th->fin, conn->seq_max_from_tap))
++			conn->seq_max_from_tap = seq + len + th->fin;
+ 
+ 		if (!len)
+ 			continue;
+@@ -2248,48 +2321,57 @@ eintr:
+ 		if (errno == EINTR)
+ 			goto eintr;
+ 
+-		if (errno == EAGAIN || errno == EWOULDBLOCK) {
+-			if (tcp_send_flag(c, conn, ACK | DUP_ACK, now))
+-				return -1;
++		if (errno != EAGAIN && errno != EWOULDBLOCK)
++			return -1;
+ 
+-			uint32_t events = tcp_conn_epoll_events(conn->events,
+-								conn->flags);
+-			events |= EPOLLOUT;
+-			if (flow_epoll_set(&conn->f, EPOLL_CTL_MOD, events,
+-			    conn->sock, !TAPSIDE(conn)) < 0)
+-				debug("Failed to add EPOLLOUT");
+-			return p->count - idx;
+-		}
+-		return -1;
++		n = 0;
+ 	}
+ 
+ 	if (n < (int)(seq_from_tap - conn->seq_from_tap)) {
+-		partial_send = 1;
+-		uint32_t events = tcp_conn_epoll_events(conn->events,
+-							conn->flags);
+-		events |= EPOLLOUT;
+-		if (flow_epoll_set(&conn->f, EPOLL_CTL_MOD, events, conn->sock,
+-		    !TAPSIDE(conn)) < 0)
+-			debug("Failed to add EPOLLOUT");
+-	 } else {
++		conn_flag(c, conn, SOCK_FULL, now);
++	} else if (conn->flags & SOCK_FULL) {
++		conn_flag(c, conn, ~SOCK_FULL, now);
++	} else {
++		/* Nothing changes in the mask. But the kernel looks whether the
++		 * socket is writable, and makes the send buffer larger only
++		 * after somebody has found that it is not.
++		 */
+ 		tcp_epoll_ctl(conn);
+-	 }
++	}
+ 
+ 	conn->seq_from_tap += n;
+ 	tcp_ack_poll_restart(c, conn, now);
+ 
+ out:
+-	if (keep != -1 || partial_send) {
+-		/* We use an 8-bit approximation here: the associated risk is
+-		 * that we skip a duplicate ACK on 8-bit sequence number
+-		 * collision. Fast retransmit is a SHOULD in RFC 5681, 3.2.
+-		 */
+-		if (conn->seq_dup_ack_approx != (conn->seq_from_tap & 0xff)) {
+-			conn->seq_dup_ack_approx = conn->seq_from_tap & 0xff;
+-			if (tcp_send_flag(c, conn, ACK | DUP_ACK, now))
++	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap)) {
++		tcp_keep_from_tap(conn, p, idx);
++
++		if (!(conn->flags & SOCK_FULL)) {
++			int ret = tcp_ooo_send(conn);
++
++			if (ret < 0)
+ 				return -1;
++			if (ret)
++				conn_flag(c, conn, SOCK_FULL, now);
+ 		}
+-		return p->count - idx;
++	}
++
++	fin = fin && fin_seq == conn->seq_from_tap;
++
++	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap + fin)) {
++		int ret = 0;
++
++		/* Data that waits for the socket is not missing. An ACK at once
++		 * for all new data, also for a peer that is far away: the guest
++		 * sends the next missing segment when it gets it.
++		 */
++		if (!(conn->flags & SOCK_FULL) &&
++		    conn->seq_asked != conn->seq_from_tap)
++			ret = tcp_ask_again(c, conn, now);
++		else if (conn->seq_from_tap != prev_from_tap || again)
++			ret = tcp_send_flag(c, conn, ACK, now);
++
++		return ret ? -1 : p->count - idx;
+ 	}
+ 
+ 	if (ack && conn->events & TAP_FIN_SENT &&
+@@ -2304,8 +2386,13 @@ out:
+ 		/* The guest sends old data again when our ACK got lost. We have
+ 		 * recorded that ACK as sent, so nothing is due: without a new
+ 		 * one the guest repeats this segment, and nothing after it.
++		 *
++		 * And if this was the segment we had asked for, tell it at once.
+ 		 */
+-		if (tcp_send_flag(c, conn, again ? ACK : ACK_IF_NEEDED, now))
++		bool force = again || conn->seq_asked == prev_from_tap;
++
++		if (tcp_send_flag(c, conn, force ? ACK : ACK_IF_NEEDED,
++				  now))
+ 			return -1;
+ 	}
+ 
+@@ -2338,6 +2425,8 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
+ 
+ 	conn->seq_init_from_tap = ntohl(th->seq) + 1;
+ 	conn->seq_from_tap = conn->seq_init_from_tap;
++	conn->seq_max_from_tap = conn->seq_from_tap;
++	conn->seq_asked = conn->seq_init_from_tap - 1;
+ 	conn->seq_ack_to_tap = conn->seq_from_tap;
+ 
+ 	conn_event(c, conn, ESTABLISHED, now);
+@@ -2965,9 +3054,26 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
+ 			tcp_data_from_sock(c, conn, now);
+ 
+ 		if (events & EPOLLOUT) {
+-			tcp_epoll_ctl(conn);
+-			if (tcp_update_seqack_wnd(c, conn, false, NULL, now) &&
+-			    tcp_send_flag(c, conn, ACK, now)) {
++			uint32_t prev = conn->seq_from_tap;
++			int ret = tcp_ooo_send(conn);
++
++			conn_flag(c, conn, ret ? SOCK_FULL : ~SOCK_FULL, now);
++			if (ret < 0) {
++				tcp_rst(c, conn, now);
++				return;
++			}
++
++			if (!ret && conn->seq_asked != conn->seq_from_tap &&
++			    SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap))
++				ret = tcp_ask_again(c, conn, now);
++			else if (tcp_update_seqack_wnd(c, conn, false, NULL,
++						       now) ||
++				 conn->seq_from_tap != prev)
++				ret = tcp_send_flag(c, conn, ACK, now);
++			else
++				ret = 0;
++
++			if (ret) {
+ 				tcp_rst(c, conn, now);
+ 				return;
+ 			}
+@@ -3743,7 +3849,6 @@ int tcp_flow_migrate_source(int fd, struct tcp_tap_conn *conn)
+ 		.sndbuf			= htonl(conn->sndbuf),
+ 
+ 		.flags			= conn->flags,
+-		.seq_dup_ack_approx	= conn->seq_dup_ack_approx,
+ 
+ 		.wnd_from_tap		= htons(conn->wnd_from_tap),
+ 		.wnd_to_tap		= htons(conn->wnd_to_tap),
+@@ -4017,7 +4122,6 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+ 	conn->sndbuf			= htonl(t.sndbuf);
+ 
+ 	conn->flags			= t.flags;
+-	conn->seq_dup_ack_approx	= t.seq_dup_ack_approx;
+ 
+ 	MSS_SET(conn,			  ntohl(t.tap_mss));
+ 
+@@ -4027,6 +4131,8 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+ 	conn->seq_to_tap		= ntohl(t.seq_to_tap);
+ 	conn->seq_ack_from_tap		= ntohl(t.seq_ack_from_tap);
+ 	conn->seq_from_tap		= ntohl(t.seq_from_tap);
++	conn->seq_max_from_tap		= conn->seq_from_tap;
++	conn->seq_asked			= conn->seq_from_tap - 1;
+ 	conn->seq_ack_to_tap		= ntohl(t.seq_ack_to_tap);
+ 	conn->seq_init_from_tap		= ntohl(t.seq_init_from_tap);
+ 
+diff --git a/tcp_conn.h b/tcp_conn.h
+--- a/tcp_conn.h
++++ b/tcp_conn.h
+@@ -27,7 +27,6 @@
+  * @timer:		timerfd descriptor for timeout events
+  * @flags:		Connection flags representing internal attributes
+  * @sndbuf:		Sending buffer in kernel, rounded to 2 ^ SNDBUF_BITS
+- * @seq_dup_ack_approx:	Last duplicate ACK number sent to tap
+  * @ack_polls:		Checks in a row without a new ACK or window for tap
+  * @wnd_from_tap:	Last window size from tap, unscaled (as received)
+  * @wnd_to_tap:		Sending window advertised to tap, unscaled (as sent)
+@@ -37,6 +36,9 @@
+  * @seq_from_tap:	Next sequence for packets from tap (not actually sent)
+  * @seq_ack_to_tap:	Last ACK number sent to tap
+  * @seq_init_from_tap:	Guest sequence base for bytes acknowledged by the peer
++ * @seq_max_from_tap:	End of the last data the guest sent, taken or not
++ * @seq_asked:		Missing data that we last asked the guest for
++ * @ooo:		Slot for data that waits (tcp_ooo.c), or zero
+  */
+ struct tcp_tap_conn {
+ 	/* Must be first element */
+@@ -102,13 +104,13 @@ struct tcp_tap_conn {
+ #define ACK_FROM_TAP_DUE	BIT(4)
+ #define ACK_FROM_TAP_BLOCKS	BIT(5)
+ #define SYN_RETRIED		BIT(6)
++#define SOCK_FULL		BIT(7)	/* and we didn't take all data from tap */
+ 
+ #define SNDBUF_BITS		24
+ 	unsigned int	sndbuf		:SNDBUF_BITS;
+ #define SNDBUF_SET(conn, bytes)	(conn->sndbuf = ((bytes) >> (32 - SNDBUF_BITS)))
+ #define SNDBUF_GET(conn)	((uint32_t)(conn->sndbuf << (32 - SNDBUF_BITS)))
+ 
+-	uint8_t		seq_dup_ack_approx;
+ 	uint8_t		ack_polls;
+ 
+ 	uint16_t	wnd_from_tap;
+@@ -120,6 +122,10 @@ struct tcp_tap_conn {
+ 	uint32_t	seq_from_tap;
+ 	uint32_t	seq_ack_to_tap;
+ 	uint32_t	seq_init_from_tap;
++	uint32_t	seq_max_from_tap;
++	uint32_t	seq_asked;
++
++	uint8_t		ooo;
+ };
+ 
+ /**
+@@ -133,7 +139,7 @@ struct tcp_tap_conn {
+  * @tap_mss:		MSS advertised by tap/guest, rounded to 2 ^ TCP_MSS_BITS
+  * @sndbuf:		Sending buffer in kernel, rounded to 2 ^ SNDBUF_BITS
+  * @flags:		Connection flags representing internal attributes
+- * @seq_dup_ack_approx:	Last duplicate ACK number sent to tap
++ * @seq_dup_ack_approx:	Not used, zero
+  * @wnd_from_tap:	Last window size from tap, unscaled (as received)
+  * @wnd_to_tap:		Sending window advertised to tap, unscaled (as sent)
+  * @seq_to_tap:		Next sequence for packets to tap
+diff --git a/tcp_internal.h b/tcp_internal.h
+--- a/tcp_internal.h
++++ b/tcp_internal.h
+@@ -44,6 +44,7 @@
+ /* Flags for internal usage */
+ #define DUP_ACK		(1 << 5)
+ #define KEEPALIVE	(1 << 6)
++#define SAME_WND	(1 << 7)	/* Same ACK and window as last time */
+ 
+ #define OPT_EOL		0
+ #define OPT_NOP		1
+diff --git a/tcp_ooo.c b/tcp_ooo.c
+new file mode 100644
+--- /dev/null
++++ b/tcp_ooo.c
+@@ -0,0 +1,229 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++/* PASST - Plug A Simple Socket Transport
++ *  for qemu/UNIX domain socket mode
++ *
++ * tcp_ooo.c - Data from tap that can't go to the socket yet
++ *
++ * Segments of the guest can overtake each other before they reach us, some can
++ * get lost, and the socket can refuse data. The guest sends all data again that
++ * follows what we don't have, if we throw it away. So keep it, for a limited
++ * number of connections at a time: the data is here only until the missing
++ * segment comes, or the socket has room.
++ *
++ * Each slot is a ring: the byte with sequence number S is at S % TCP_OOO_SIZE.
++ * It holds data of up to TCP_OOO_SIZE bytes after conn->seq_from_tap, so no two
++ * bytes share a place.
++ */
++
++#include <errno.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <sys/mman.h>
++#include <sys/socket.h>
++
++#include "util.h"
++#include "iov.h"
++#include "ip.h"
++#include "passt.h"
++#include "flow.h"
++#include "tcp_conn.h"
++#include "tcp_internal.h"
++#include "tcp_ooo.h"
++
++#define TCP_OOO_SLOTS		16
++#define TCP_OOO_SIZE		(4U << 20)	/* a power of two */
++#define TCP_OOO_RANGES		32
++#define TCP_OOO_KEEP		(256U << 10)	/* bytes of memory, for a slot */
++
++static_assert(TCP_OOO_SIZE < MAX_WINDOW && !(TCP_OOO_SIZE & (TCP_OOO_SIZE - 1)),
++	      "Bad size of a slot for out-of-order data");
++
++/**
++ * struct tcp_ooo - Data of one connection after conn->seq_from_tap
++ * @conn:	Connection that has this slot, or NULL
++ * @n:		Number of ranges
++ * @touched:	Bytes written since we gave the memory back
++ * @r:		Ranges of sequence numbers, in order, with gaps between them
++ */
++static struct tcp_ooo {
++	struct tcp_tap_conn *conn;
++	unsigned n;
++	uint32_t touched;
++	struct {
++		uint32_t from, to;
++	} r[TCP_OOO_RANGES];
++} tcp_ooo[TCP_OOO_SLOTS];
++
++/* No memory is used before the first write */
++static uint8_t tcp_ooo_buf[TCP_OOO_SLOTS][TCP_OOO_SIZE]
++	__attribute__((aligned(PAGE_SIZE)));
++
++/**
++ * tcp_ooo_drop() - Forget the data of a connection, if any
++ * @conn:	Connection pointer
++ *
++ * #syscalls madvise
++ */
++void tcp_ooo_drop(struct tcp_tap_conn *conn)
++{
++	struct tcp_ooo *o;
++
++	if (!conn->ooo)
++		return;
++
++	o = &tcp_ooo[conn->ooo - 1];
++	if (o->touched > TCP_OOO_KEEP) {
++		madvise(tcp_ooo_buf[conn->ooo - 1], TCP_OOO_SIZE,
++			MADV_DONTNEED);
++		o->touched = 0;
++	}
++	o->n = 0;
++	o->conn = NULL;
++	conn->ooo = 0;
++}
++
++/**
++ * tcp_ooo_drop_all() - Forget the data of all connections: the client is new
++ *
++ * The guest got no ACK for it. If it's still the same guest, it sends it again.
++ */
++void tcp_ooo_drop_all(void)
++{
++	unsigned i;
++
++	for (i = 0; i < TCP_OOO_SLOTS; i++)
++		if (tcp_ooo[i].conn)
++			tcp_ooo_drop(tcp_ooo[i].conn);
++}
++
++/**
++ * tcp_ooo_add() - Keep data that doesn't go to the socket now
++ * @conn:	Connection pointer
++ * @seq:	Sequence number of the first byte
++ * @data:	Data, without headers
++ * @len:	Length of data
++ *
++ * What doesn't fit is not kept: the guest sends it again.
++ */
++void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
++		 const struct iov_tail *data, size_t len)
++{
++	uint32_t skip = 0, room, to, off, first;
++	unsigned a, b, i;
++	struct tcp_ooo *o;
++	uint8_t *buf;
++
++	if (SEQ_LT(seq, conn->seq_from_tap)) {
++		skip = conn->seq_from_tap - seq;
++		if (skip >= len)
++			return;
++		seq += skip;
++		len -= skip;
++	}
++
++	room = TCP_OOO_SIZE - MIN(seq - conn->seq_from_tap, TCP_OOO_SIZE);
++	len = MIN(len, room);
++	if (!len)
++		return;
++	to = seq + len;
++
++	if (!conn->ooo) {
++		for (i = 0; i < TCP_OOO_SLOTS && tcp_ooo[i].conn; i++)
++			;
++		if (i == TCP_OOO_SLOTS)
++			return;
++		tcp_ooo[i].conn = conn;
++		conn->ooo = i + 1;
++	}
++	o = &tcp_ooo[conn->ooo - 1];
++	buf = tcp_ooo_buf[conn->ooo - 1];
++
++	/* Ranges from a to b, without b, touch the new one: it replaces them */
++	for (a = 0; a < o->n && SEQ_LT(o->r[a].to, seq); a++)
++		;
++	for (b = a; b < o->n && SEQ_LE(o->r[b].from, to); b++)
++		;
++
++	if (a == b) {
++		if (o->n == TCP_OOO_RANGES)
++			return;
++		memmove(&o->r[a + 1], &o->r[a], (o->n - a) * sizeof(o->r[0]));
++		o->r[a].from = seq;
++		o->r[a].to = to;
++		o->n++;
++	} else {
++		if (SEQ_LT(seq, o->r[a].from))
++			o->r[a].from = seq;
++		o->r[a].to = SEQ_GT(to, o->r[b - 1].to) ? to : o->r[b - 1].to;
++		memmove(&o->r[a + 1], &o->r[b], (o->n - b) * sizeof(o->r[0]));
++		o->n -= b - a - 1;
++	}
++
++	off = seq % TCP_OOO_SIZE;
++	first = MIN(len, TCP_OOO_SIZE - off);
++	iov_to_buf(data->iov, data->cnt, data->off + skip, buf + off, first);
++	if (len > first)
++		iov_to_buf(data->iov, data->cnt, data->off + skip + first, buf,
++			   len - first);
++	o->touched = MIN(o->touched + len, TCP_OOO_SIZE);
++}
++
++/**
++ * tcp_ooo_send() - Send the data that follows conn->seq_from_tap to the socket
++ * @conn:	Connection pointer
++ *
++ * Return: 0 if all of it went out, 1 if the socket is full, -1 on error
++ */
++int tcp_ooo_send(struct tcp_tap_conn *conn)
++{
++	struct tcp_ooo *o;
++	uint8_t *buf;
++
++	if (!conn->ooo)
++		return 0;
++
++	o = &tcp_ooo[conn->ooo - 1];
++	buf = tcp_ooo_buf[conn->ooo - 1];
++
++	while (o->n && SEQ_LE(o->r[0].from, conn->seq_from_tap)) {
++		uint32_t off = conn->seq_from_tap % TCP_OOO_SIZE, len;
++		struct iovec iov[2];
++		struct msghdr mh = { .msg_iov = iov, .msg_iovlen = 1 };
++		ssize_t n;
++
++		if (SEQ_GE(conn->seq_from_tap, o->r[0].to)) {
++			memmove(&o->r[0], &o->r[1], --o->n * sizeof(o->r[0]));
++			continue;
++		}
++
++		len = o->r[0].to - conn->seq_from_tap;
++		iov[0].iov_base = buf + off;
++		iov[0].iov_len = MIN(len, TCP_OOO_SIZE - off);
++		if (len > iov[0].iov_len) {
++			iov[1].iov_base = buf;
++			iov[1].iov_len = len - iov[0].iov_len;
++			mh.msg_iovlen = 2;
++		}
++
++		do
++			n = sendmsg(conn->sock, &mh,
++				    MSG_DONTWAIT | MSG_NOSIGNAL);
++		while (n < 0 && errno == EINTR);
++
++		if (n < 0) {
++			if (errno == EAGAIN || errno == EWOULDBLOCK)
++				return 1;
++			return -1;
++		}
++
++		conn->seq_from_tap += n;
++		if (n < (ssize_t)len)
++			return 1;
++	}
++
++	if (!o->n)
++		tcp_ooo_drop(conn);
++
++	return 0;
++}
+diff --git a/tcp_ooo.h b/tcp_ooo.h
+new file mode 100644
+--- /dev/null
++++ b/tcp_ooo.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#ifndef TCP_OOO_H
++#define TCP_OOO_H
++
++struct tcp_tap_conn;
++struct iov_tail;
++
++void tcp_ooo_drop(struct tcp_tap_conn *conn);
++void tcp_ooo_drop_all(void);
++void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
++		 const struct iov_tail *data, size_t len);
++int tcp_ooo_send(struct tcp_tap_conn *conn);
++
++#endif /* TCP_OOO_H */
