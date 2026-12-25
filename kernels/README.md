@@ -844,7 +844,7 @@ mode can have: the lines with "both".
 | `hostdev=PATH[:NAME],...` (`0068`) | off | character devices of the host in the guest, such as a GPU. It needs `seccomp=on` |
 | `um_host_free=MB` (`0070`), both | by itself | this much memory of the host stays free: the guest gives free pages and page cache back. Without the word it is 5 % of the smaller of `mem=` and what the host or the limit of its container has, from 128 MB to 1 GB. 0: off |
 | the data of a trap (`0063`), both | on | the handler of a `SECCOMP_RET_TRAP` finds the number and the address of the call |
-| `/proc/cpuinfo` (`0064`), both | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
+| `/proc/cpuinfo` (`0064`, and `inproc/0143`), all three | on | the model, the clock and the flags of the host CPU. `vendor_id` stays `User Mode Linux`: systemd finds UML by it |
 | the memory file (`0065`), both | on | a memfd when no tmpfs is usable |
 | network devices (`0071`), both | none | no `dummy0`, `ifb0`, `ifb1`, `bond0`, `tunl0` and the like at boot. `dummy.numdummies=1`, `ifb.numifbs=2`, `bonding.max_bonds=1` and `fb_tunnels=initns` bring them back. `ip link add NAME type ipip` works without them; the old `ip tunnel add` asks `tunl0` and needs `fb_tunnels=initns` |
 
