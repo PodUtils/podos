@@ -198,6 +198,11 @@ agreement of the rung lines of each image, and each hypervisor asset. State
 in the release notes whether each claim was proven in CI, proven on a host
 as a user, or not run.
 
+GitHub takes release notes of at most 125,000 characters. So the notes name each kernel
+build in some lines, and the asset `TARGET-BUILDINFO.txt` has the rest.
+`kernels/release-assets.sh` stops when its part of the notes is above 50,000. Before you
+publish a rehearsal, count `RELEASE-NOTES.md` in its artifact `candidate`.
+
 Every release attaches the kernel, image and hypervisor artifacts, a
 manifest `NAME-artifact.json` for each build, `release-index.json`, `SHA256SUMS`,
 `SHA256SUMS.sigstore.json` (the cosign bundle), and the source archives of

@@ -66,13 +66,17 @@ for d in "$in"/*/; do
 	esac
 	found=1
 	b="$d/BUILDINFO.txt"
+	# What the build is. The rest (each input, patch and tool with its SHA-256) is in
+	# the asset: GitHub takes notes of at most 125,000 characters.
 	if [ -f "$b" ]; then
 		{
-			echo "## $name"
+			echo "### $name"
 			echo
 			echo '```text'
-			cat "$b"
+			grep -vE '^[0-9a-f]{64}  ' "$b" | cut -c1-400 || true
 			echo '```'
+			echo
+			echo "Each input, patch and tool: \`${name#kernel-}-BUILDINFO.txt\`."
 			echo
 		} >>"$notes"
 	fi
@@ -91,6 +95,8 @@ if [ "$uml_smp" = 1 ]; then
 		echo
 	} >>"$notes"
 fi
+# release.yml adds some 60,000 characters for the images and the manifests.
+[ "$(wc -m <"$notes")" -le 50000 ] || { echo "release-assets.sh: the notes of the kernels are too long: $(wc -m <"$notes") characters, at most 50000" >&2; exit 1; }
 (
 	cd "$out"
 	for f in *; do
