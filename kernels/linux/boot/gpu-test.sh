@@ -76,6 +76,7 @@ unzstd() { zstd -dcq --long=27 "$image" | dd of="$w/disk" bs=1M conv=sparse ifla
 unzstd || { note disk fail "cannot unpack $image"; fails=1; finish; }
 truncate -s 40G "$w/disk" && e2fsck -fp "$w/disk" >/dev/null 2>&1; resize2fs "$w/disk" >/dev/null 2>&1
 own "$w/disk"
+cp -R "$out/driver" "$w/seed/driver" && own "$w/seed/driver"
 VM_WORDS="uml_threads=8 hostdev=$devs page_reporting.page_reporting_order=4"
 # start() ends this script when no login comes: say FAIL also then.
 die() { note boot fail "$*"; fails=$((fails + 1)); finish; }
@@ -83,11 +84,13 @@ start
 note boot pass "login works, mem=$VM_MEM, $cpus CPUs"
 export w port
 
-install_driver() {
-	tar -C "$out/driver" -cf - . | g 'set -e; d=/usr/local/nvidia; rm -rf $d; mkdir -p $d; tar -C $d -xf -; echo $d/lib >/etc/ld.so.conf.d/nvidia.conf; ldconfig; for b in $d/bin/*; do ln -sf $b /usr/local/bin/; done; cat $d/version'
+# The disk takes the driver from the seed by itself (podos-vm-gpu.service).
+guest_driver() {
+	g 'systemctl is-active podos-vm-gpu >/dev/null || { journalctl -b -u podos-vm-gpu -o cat --no-pager | tail -n 1; exit 1; }
+		[ -s /etc/cdi/nvidia.yaml ] || { echo "no CDI file"; exit 1; }; cat /usr/local/nvidia/version'
 }
-export -f install_driver; export out
-step guest-driver 180 bash -c install_driver || finish
+export -f guest_driver; export out
+step guest-driver 180 bash -c guest_driver || finish
 g 'cat >/usr/local/bin/cuda.py; chmod 755 /usr/local/bin/cuda.py' <"$gpu/cuda.py"
 [ ! -e "$out/driver/bin/nvidia-smi" ] || step guest-smi 120 bash -c 'guest nvidia-smi -L'
 step guest-cuda 300 bash -c 'guest cuda.py 20 1'
@@ -114,20 +117,12 @@ step guest-pressure 900 bash -c pressure
 container() {
 	{ cat "$gpu/pins.env"; cat <<'G'; } | g 'bash -s'
 set -e
-d=$(mktemp -d)
-for p in $TOOLKIT_DEBS; do
-	curl -fsSL --retry 5 -o "$d/${p%%:*}" "$TOOLKIT_URL/${p%%:*}"
-	echo "${p##*:}  $d/${p%%:*}" | sha256sum -c -
-done
-DEBIAN_FRONTEND=noninteractive dpkg -i "$d"/*.deb && rm -rf "$d"
-nvidia-ctk cdi generate --library-search-path /usr/local/nvidia/lib --output /etc/cdi/nvidia.yaml
-nvidia-ctk runtime configure --runtime=docker && systemctl restart docker
 docker run --rm --device nvidia.com/gpu=all -v /usr/local/bin/cuda.py:/cuda.py:ro "$PYTHON_IMAGE" python3 /cuda.py 10 2
 G
 }
 export gpu
 export -f container
-if g 'curl -fsS -m 20 -o /dev/null https://nvidia.github.io/'; then
+if g 'curl -sS -m 20 -o /dev/null https://registry-1.docker.io/'; then
 	step guest-container 1200 bash -c container
 else
 	note guest-container skip "the guest has no way to the internet"

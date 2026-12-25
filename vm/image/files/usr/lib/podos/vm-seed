@@ -14,7 +14,7 @@
 #   vm-seed quick PID...  these programs wait less for a CPU
 #   vm-seed end WORD write WORD to rw/state: the last step of a shutdown
 set -uo pipefail
-VERSION=2 # of the seed (vm/SEED.md)
+VERSION=3 # of the seed (vm/SEED.md)
 own=/var/lib/podos-vm           # what this machine has taken already
 run=/run/podos-vm               # what the seed says in this life
 bundle=/etc/ssl/certs/ca-certificates.crt

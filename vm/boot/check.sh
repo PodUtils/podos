@@ -66,7 +66,7 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=a
 openssl ca -batch -notext -selfsign -config "$w/later/conf" -startdate 20400101000000Z -enddate 20500101000000Z \
 	-keyfile "$w/later/key" -in "$w/later/csr" -out "$w/seed/ca/later.crt" 2>"$w/later/log" || die "no certificate of 2040: $(tail -n 2 "$w/later/log")"
 echo "2001:db8:127::2/64 fe80::1" >"$w/seed/ipv6"
-echo 2 >"$w/seed/version"
+echo 3 >"$w/seed/version"
 own "$w/seed"
 
 # has KEY: does this key open the machine?
@@ -114,7 +114,7 @@ VM_WORDS="$words sysctl.vm.dirty_background_bytes=41943040"
 start
 sed "s/^/[127.0.0.1]:$port /" "$w/seed/rw/ssh-host-keys" >"$w/known"
 ssh -F none -q -i "$w/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$w/known" root@127.0.0.1 true || die "rw/ssh-host-keys: SSH does not take them"
-[ "$(fact seed)" = 2 ] && [ "$(fact boot)" = "$(g cat /proc/sys/kernel/random/boot_id)" ] || die "rw/state: $(cat "$w/seed/rw/state")"
+[ "$(fact seed)" = 3 ] && [ "$(fact boot)" = "$(g cat /proc/sys/kernel/random/boot_id)" ] || die "rw/state: $(cat "$w/seed/rw/state")"
 state last=unknown
 [ "$(wc -l <"$w/seed/rw/problems")" = 2 ] && grep -q '^ca/bad.crt: ' "$w/seed/rw/problems" && grep -q '^ca/later.crt: ' "$w/seed/rw/problems" || die "rw/problems: $(cat "$w/seed/rw/problems")"
 has "$w/key-once" && has "$w/key-gone" || die "the keys of once/"
@@ -179,6 +179,11 @@ fi
 rm "$w/seed/hostname" && echo vm-second >"$w/seed/once/hostname"
 printf '%s\n' https_proxy=http://proxy.invalid:3128 http_proxy=http://proxy.invalid:3128 no_proxy=localhost,127.0.0.1 'https_proxy=$(id)' >"$w/seed/proxy"
 echo http://mirror.invalid/ubuntu >"$w/seed/mirror"
+# The driver of a GPU, on a machine that has none: the files go in place before
+# Docker starts, and rw/problems says what is missing.
+mkdir -p "$w/seed/driver/lib" "$w/seed/driver/bin" "$w/seed/driver/icd"
+echo 1.2.3 >"$w/seed/driver/version" && echo library >"$w/seed/driver/lib/libcuda.so.1.2.3" && ln -s libcuda.so.1.2.3 "$w/seed/driver/lib/libcuda.so.1"
+printf '#!/bin/sh\necho driver tool\n' >"$w/seed/driver/bin/nvidia-smi"
 own "$w/seed"
 VM_WORDS="$words$([ "${VM_REBOOT_EXITS:-}" = 1 ] || echo " noreboot")"
 start
@@ -194,12 +199,18 @@ g '[ "$https_proxy$HTTPS_PROXY" = http://proxy.invalid:3128http://proxy.invalid:
 	[ -n "$(apt-config dump Acquire::https::Proxy | grep proxy.invalid)" ] && ! grep -rq "(id)" /etc/environment /run/podos-vm' || die "the proxy of the seed"
 g '[ "$(grep -c "^URIs: http://mirror.invalid/ubuntu\$" /etc/apt/sources.list.d/ubuntu.sources)" = 2 ]' || die "the mirror of the seed"
 pass "the proxy and the mirror of the seed: logins, Docker, apt"
+grep -q '^driver: the seed has driver/, and the machine has no /dev/nvidiactl' "$w/seed/rw/problems" || die "driver/: rw/problems: $(cat "$w/seed/rw/problems")"
+g '[ "$(cat /usr/local/nvidia/lib/libcuda.so.1)" = library ] && [ "$(nvidia-smi)" = "driver tool" ] && [ ! -e /etc/cdi/nvidia.yaml ] &&
+	grep -qx /usr/local/nvidia/lib /etc/ld.so.conf.d/podos-vm-nvidia.conf && nvidia-ctk --version >/dev/null && systemctl is-active docker >/dev/null &&
+	n=$(stat -c %i /usr/local/nvidia/version) && ! /usr/lib/podos/vm-gpu 2>/dev/null && [ "$(stat -c %i /usr/local/nvidia/version)" = "$n" ]' ||
+	die "driver/: $(g 'ls -lR /usr/local/nvidia; journalctl -b -u podos-vm-gpu --no-pager | tail')"
+pass "the driver of a GPU goes in place one time, and a machine with no GPU says so"
 g 'hostname vm-owner && echo vm-owner >/etc/hostname; fallocate -l "$(df -B1 --output=avail / | tail -n 1)" /root/full; dd if=/dev/zero of=/root/rest bs=64k 2>/dev/null; sync
 	[ "$(df -k --output=avail / | tail -n 1)" -lt 100 ]' || die "the disk is not full"
 if [ "${VM_REBOOT_EXITS:-}" = 1 ]; then stop poweroff 0; else stop reboot 10; fi
 
 longer 1024
-rm "$w/seed/proxy"
+rm -r "$w/seed/proxy" "$w/seed/driver"
 VM_WORDS=$words
 if [ -n "${VM_IPV6:-}" ]; then
 	VM_PASST="-a 2001:db8:127::2 -g fe80::1"

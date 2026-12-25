@@ -28,7 +28,7 @@ sed -i 's#pam_motd.so *motd=/run/motd.dynamic$#& noupdate#' /etc/pam.d/sshd /etc
 [ "$(cat /etc/pam.d/sshd /etc/pam.d/login | grep -c 'motd=/run/motd.dynamic noupdate$')" = 2 ]
 install -d -m 755 /etc/podos-vm
 
-systemctl enable -q podos-vm-grow podos-vm-seed podos-vm-tailnet podos-vm-alive ssh.service systemd-networkd systemd-resolved \
+systemctl enable -q podos-vm-grow podos-vm-seed podos-vm-tailnet podos-vm-alive podos-vm-gpu ssh.service systemd-networkd systemd-resolved \
 	systemd-timesyncd docker containerd cron fstrim.timer tailscaled
 systemctl disable -q ssh.socket 2>/dev/null || true
 # For hardware, a second machine, or a download in the first minutes.

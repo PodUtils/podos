@@ -38,4 +38,6 @@ https://download.docker.com/linux/ubuntu/gpg Key
 https://download.docker.com/* Apache-2.0
 https://pkgs.tailscale.com/*.gpg Key
 https://pkgs.tailscale.com/* BSD-3-Clause
+https://nvidia.github.io/libnvidia-container/gpgkey Key
+https://nvidia.github.io/libnvidia-container/* Apache-2.0
 https://passt.top/* GPL-2.0-or-later_AND_BSD-3-Clause

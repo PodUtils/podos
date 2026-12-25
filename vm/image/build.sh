@@ -50,13 +50,15 @@ inputs() {
 	# A checkout can have other modes: 0755 for directories and programs.
 	find "$t" -type d -exec chmod 755 {} +
 	find "$t" -type f -exec chmod 644 {} +
-	chmod 755 "$t/usr/lib/podos/vm-seed" "$t/usr/sbin/mount.hostfs" "$t/usr/lib/systemd/system-shutdown/podos-vm"
+	chmod 755 "$t/usr/lib/podos/vm-seed" "$t/usr/lib/podos/vm-gpu" "$t/usr/sbin/mount.hostfs" "$t/usr/lib/systemd/system-shutdown/podos-vm"
 	f="$(fetch "$DOCKER_KEY_URL" "$DOCKER_KEY_SHA256")"
 	install -D -m 644 "$f" "$t/etc/apt/keyrings/docker.asc"
 	f="$(fetch "$NODE_KEY_URL" "$NODE_KEY_SHA256")"
 	install -D -m 644 "$f" "$t/etc/apt/keyrings/nodesource.asc"
 	f="$(fetch "$TAILSCALE_KEY_URL" "$TAILSCALE_KEY_SHA256")"
 	install -D -m 644 "$f" "$t/usr/share/keyrings/tailscale-archive-keyring.gpg"
+	f="$(fetch "$NVIDIA_KEY_URL" "$NVIDIA_KEY_SHA256")"
+	install -D -m 644 "$f" "$t/etc/apt/keyrings/nvidia-container-toolkit.asc"
 	printf '%s\n' "127.0.0.1 localhost" "::1 ip6-localhost ip6-loopback" "fe00::0 ip6-localnet" "ff00::0 ip6-mcastprefix" \
 		"ff02::1 ip6-allnodes" "ff02::2 ip6-allrouters" >"$t/etc/hosts"
 	echo ubuntu-vm >"$t/etc/hostname"

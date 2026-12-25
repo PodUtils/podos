@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: 0BSD
+# A GPU of the host with no step by hand: the driver from the seed, and the
+# file by which containers get the GPU (vm/README.md, "A GPU of the host").
+#
+#   vm-gpu [SEED]    SEED: a directory in place of the share /seed (for a test)
+#
+# When the seed has driver/ (vm/gpu/driver-files.sh on the host), it goes to
+# /usr/local/nvidia: again only when the file `version` or the list of its files
+# changes. The CDI file is written at each boot, because the devices can change,
+# and goes away when the machine has no GPU. This runs before Docker, which reads
+# CDI files at each start of a container. A fault stops no boot: rw/problems of
+# the seed names it.
+# Exit codes: 0 done or nothing to do, 1 the GPU cannot be used.
+set -uo pipefail
+to=/usr/local/nvidia
+ld=/etc/ld.so.conf.d/podos-vm-nvidia.conf
+cdi=/etc/cdi/nvidia.yaml
+run=/run/podos-vm
+seed="${1:-}"
+
+given=$seed
+fault() {
+	echo "vm-gpu: $*" >&2
+	[ -z "$given" ] || exit 1
+	mkdir -p "$run/gpu-rw" && echo "driver: $*" >>"$run/problems"
+	# podos-vm-alive can have written rw/problems before this line.
+	mount -t hostfs -o /seed/rw none "$run/gpu-rw" 2>/dev/null &&
+		{ cp "$run/problems" "$run/gpu-rw/problems.new" && mv "$run/gpu-rw/problems.new" "$run/gpu-rw/problems"; umount "$run/gpu-rw"; }
+	exit 1
+}
+
+if [ -z "$seed" ]; then
+	seed=$run/gpu-seed
+	mkdir -p "$seed" && mount -t hostfs -o ro,/seed none "$seed" 2>/dev/null || { echo "vm-gpu: no seed" >&2; exit 0; }
+	trap 'umount "$seed"' EXIT
+fi
+rm -f "$cdi"
+if [ ! -d "$seed/driver" ]; then
+	[ ! -e /dev/nvidiactl ] || fault "the machine has a GPU, and the seed has no driver/ (vm/gpu/driver-files.sh)"
+	exit 0
+fi
+
+# The version and the names and sizes of all files: a driver of the same version
+# from another host is another list. It is kept beside the copy, because ldconfig
+# makes links of its own there. A copy that was cut off never gets its name.
+list() { (cd "$seed/driver" && cat version && find lib bin icd ! -type d -printf '%p %y %s %l\n' 2>/dev/null | LC_ALL=C sort); }
+ver=$(head -n 1 "$seed/driver/version" 2>/dev/null)
+[[ $ver =~ ^[0-9]+(\.[0-9]+)+$ ]] || fault "driver/version is not the version of a driver"
+want=$(list)
+if [ "$want" != "$(cat "$to/.podos-list" 2>/dev/null)" ]; then
+	need=$(du -sk "$seed/driver" | cut -f1) have=$(df -k --output=avail /usr/local | tail -n 1)
+	[ "$have" -gt $((need + 65536)) ] || fault "no room for the driver: it needs $((need / 1024)) MiB, / has $((have / 1024))"
+	rm -rf "${to:?}.new" && mkdir -p "$to.new"
+	cp -R --no-preserve=ownership "$seed/driver/." "$to.new/" || { rm -rf "${to:?}.new"; fault "driver/ cannot be read"; }
+	echo "$want" >"$to.new/.podos-list" || fault "cannot write $to"
+	rm -rf "${to:?}" && mv "$to.new" "$to" || fault "cannot write $to"
+	echo "vm-gpu: driver $ver: $((need / 1024)) MiB to $to"
+fi
+echo "$to/lib" >"$ld"
+ldconfig || fault "ldconfig failed"
+# Programs of the driver in the PATH. A link of an older driver goes away.
+find /usr/local/bin -maxdepth 1 -type l -lname "$to/bin/*" -delete
+for f in "$to"/bin/*; do [ ! -f "$f" ] || { chmod 755 "$f"; ln -sf "$f" /usr/local/bin/; }; done
+
+[ -e /dev/nvidiactl ] || fault "the seed has driver/, and the machine has no /dev/nvidiactl (hostdev= of the kernel)"
+mkdir -p "${cdi%/*}"
+nvidia-ctk --quiet cdi generate --library-search-path "$to/lib" --output "$cdi" || { rm -f "$cdi"; fault "nvidia-ctk cannot write the CDI file: is the driver $ver that of the host?"; }
+echo "vm-gpu: driver $ver, containers get the GPU with --device nvidia.com/gpu=all"

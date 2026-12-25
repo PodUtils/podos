@@ -1,0 +1,15 @@
+[Unit]
+Description=Take the driver of a GPU of the host from the seed
+Documentation=file:/usr/lib/podos/vm-gpu
+After=podos-vm-seed.service
+Before=docker.service
+ConditionPathExists=/run/podos-vm/seeded
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/podos/vm-gpu
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
