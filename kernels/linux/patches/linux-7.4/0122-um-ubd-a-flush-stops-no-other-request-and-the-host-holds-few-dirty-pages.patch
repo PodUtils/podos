@@ -70,9 +70,9 @@ Reproducer: kernels/linux/boot/ubdsync.sh. With an fdatasync() of the host that
 takes 2 s, a read beside a flush took 2.7 s without this patch.
 ---
  arch/um/drivers/ubd.h      |  29 +-
- arch/um/drivers/ubd_kern.c | 586 ++++++++++++++++++++++++++++--------
+ arch/um/drivers/ubd_kern.c | 595 ++++++++++++++++++++++++++++--------
  arch/um/drivers/ubd_user.c | 256 ++++++++++++++--
- 3 files changed, 717 insertions(+), 154 deletions(-)
+ 3 files changed, 721 insertions(+), 159 deletions(-)
 
 diff --git a/arch/um/drivers/ubd.h b/arch/um/drivers/ubd.h
 --- a/arch/um/drivers/ubd.h
@@ -312,12 +312,9 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 -static struct os_helper_thread *io_td;
 +static void *ubd_rw_thread(void *arg);
 +static void *ubd_flush_thread(void *arg);
- 
--static void kill_io_thread(void)
++
 +static int ubd_start_threads(struct ubd *ubd_dev)
- {
--	if (io_td)
--		os_kill_helper_thread(io_td);
++{
 +	int err;
 +
 +	INIT_LIST_HEAD(&ubd_dev->writes);
@@ -344,17 +341,20 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	if (err)
 +		ubd_stop_threads(ubd_dev);
 +	return err;
- }
++}
  
--__uml_exitcall(kill_io_thread);
+-static void kill_io_thread(void)
 +static void ubd_exit(void)
-+{
+ {
+-	if (io_td)
+-		os_kill_helper_thread(io_td);
 +	int i;
 +
 +	for (i = 0; i < MAX_DEV; i++)
 +		ubd_stop_threads(&ubd_devs[i]);
-+}
-+
+ }
+ 
+-__uml_exitcall(kill_io_thread);
 +__uml_exitcall(ubd_exit);
  
  static inline int ubd_file_size(struct ubd *ubd_dev, __u64 *size_out)
@@ -524,20 +524,27 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  		if (ret != -EAGAIN)
  			pr_err("write to io thread failed: %d\n", -ret);
  		requeues++;
-@@ -1475,7 +1629,11 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+@@ -1474,12 +1628,13 @@ static blk_status_t ubd_queue_rq(struct blk_mq_hw_ctx *hctx,
+ 
  	spin_unlock_irq(&ubd_dev->lock);
  
- 	if (ret < 0) {
+-	if (ret < 0) {
 -		if (ret == -ENOMEM)
-+		/*
-+		 * A read that comes after a write waits for the socket of the
-+		 * write thread: no end of a read makes room there.
-+		 */
-+		if (ret == -ENOMEM || req_op(req) == REQ_OP_READ)
- 			res = BLK_STS_RESOURCE;
- 		else
- 			res = BLK_STS_DEV_RESOURCE;
-@@ -1575,14 +1733,6 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+-			res = BLK_STS_RESOURCE;
+-		else
+-			res = BLK_STS_DEV_RESOURCE;
+-	}
++	/*
++	 * No BLK_STS_DEV_RESOURCE: that waits for the end of a request of the same
++	 * hardware queue. The socket of the write thread can be full of reads that
++	 * come after a write, and their end starts the queue of the reads only.
++	 */
++	if (ret < 0)
++		res = BLK_STS_RESOURCE;
+ 
+ 	return res;
+ }
+@@ -1575,14 +1730,6 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  	int n, nsectors, start, end, bit;
  	__u64 off;
  
@@ -552,7 +559,7 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
  	nsectors = desc->length / req->sectorsize;
  	start = 0;
  	do {
-@@ -1663,74 +1813,274 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1663,74 +1810,276 @@ static void do_io(struct io_thread_req *req, struct io_desc *desc)
  	req->error = update_bitmap(req, desc);
  }
  
@@ -612,19 +619,21 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 -	os_fix_helper_thread_signals();
 +/*
 + * The largest backlog of this disk for the host's sake. The host counts the dirty
-+ * pages of all files, so the disks that have a backlog share it.
++ * pages of all files, so the disks that have more than a small backlog share it.
 + */
 +static unsigned long ubd_room(struct ubd *dev, unsigned long bytes)
 +{
-+	unsigned long room = READ_ONCE(dev->room);
++	unsigned long room = READ_ONCE(dev->room), on_disk;
 +	int i, n = 1;
 +
 +	if (bytes <= room / MAX_DEV)
 +		return room;
-+	for (i = 0; i < MAX_DEV; i++)
++	for (i = 0; i < MAX_DEV; i++) {
++		on_disk = READ_ONCE(ubd_devs[i].on_disk);	/* first: it is the smaller one */
 +		if (&ubd_devs[i] != dev &&
-+		    READ_ONCE(ubd_devs[i].written) != READ_ONCE(ubd_devs[i].on_disk))
++		    READ_ONCE(ubd_devs[i].written) - on_disk > room / MAX_DEV)
 +			n++;
++	}
 +	return room / n;
 +}
  
@@ -703,6 +712,20 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 +	       dev->written - READ_ONCE(dev->on_disk) >= UBD_HOLD_FIRST &&
 +	       os_nsecs() - dev->asked_at > NSEC_PER_SEC;
 +}
++
++/*
++ * The write thread waits. It says so before it asks, and the flush thread takes
++ * the question back before it looks if somebody waits: so either a write-out
++ * comes after this, or the one under way sees it.
++ */
++static void ubd_wait_for_disk(struct ubd *dev)
++{
++	while (ubd_backlog(dev) >= 100) {
++		xchg(&dev->waits, 1);
++		ubd_ask(dev);
++		ubd_wait_byte(dev->hold_done[0]);
++	}
++}
  
 -		for (count = 0; count < n/sizeof(struct io_thread_req *); count++) {
 -			struct io_thread_req *req = io_req_buffer[count];
@@ -726,20 +749,6 @@ diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
 -				 */
 -				if (req->error)
 -					update_bitmap(req, &(req->io_desc[i]));
-+/*
-+ * The write thread waits. It says so before it asks, and the flush thread takes
-+ * the question back before it looks if somebody waits: so either a write-out
-+ * comes after this, or the one under way sees it.
-+ */
-+static void ubd_wait_for_disk(struct ubd *dev)
-+{
-+	while (ubd_backlog(dev) >= 100) {
-+		xchg(&dev->waits, 1);
-+		ubd_ask(dev);
-+		ubd_wait_byte(dev->hold_done[0]);
-+	}
-+}
-+
 +/* The host's limits move with its free memory: ask again each 5 s. */
 +static void ubd_ask_host(struct ubd *dev)
 +{

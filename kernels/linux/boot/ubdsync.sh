@@ -19,8 +19,11 @@
 #   two    two busy disks share what the host takes
 #   kill   SIGKILL to the kernel: the last number that a flush confirmed is there
 #   again  a restart in place while programs write: what was flushed is there
+#   full   reads that come after a write fill the way to the write thread: the
+#          next write must start again when there is room (blk-mq starts only
+#          the queue whose request has ended)
 #   mix    a read beside the first write of a block sees no hole of the COW file
-# All but kill, again and mix need slowcall.c, which delays calls of the host or lets them
+# All but kill, again, full and mix need slowcall.c, which delays calls of the host or lets them
 # fail. A host that cannot do that skips them; UBDSYNC_CALLS=require makes that a
 # fault, and UBDSYNC_CALLS=off leaves them out. WORD: more words of the UML command
 # line. Exit codes: 0 pass or skipped, 1 fail.
@@ -139,10 +142,16 @@ for disk in "$d/disk" "$d/cow,$d/disk"; do
 	[ "$have" -ge "$want" ] || fail "kill: a flush confirmed $want, and the disk has $have"
 done
 new
+extra+=(ubd.pipe_sndbuf=1)
+boot full "$d/disk"
+unset "extra[-1]"
+r="$(line full: | tr -dc '0-9')"
+[ "${r:-99999}" -lt 3000 ] || fail "full: a write waited ${r:-for ever} ms beside reads of the same block"
+new
 boot again "$d/cow,$d/disk"; ended "again"
 [ "$(line again:)" = "ubdsync: again: 0 bad" ] && grep -aq 'Restarting system' "$d/log" || fail "again: $(line again:)"
 new
 boot mix "$d/cow,$d/disk"; ended "mix"
 grep -aq '^ubdsync: mix: .* 0 bad' "$d/log" || fail "$(line mix:)"
-echo "boot check $name: ubdsync:$calls after SIGKILL the last flush is on the disk, with and without a COW file, and after a restart in place; $(line mix: | sed 's/^ubdsync: //')${extra[*]:+: ${extra[*]}}"
+echo "boot check $name: ubdsync:$calls after SIGKILL the last flush is on the disk, with and without a COW file, and after a restart in place; with little room for requests the longest write took $r ms; $(line mix: | sed 's/^ubdsync: //')${extra[*]:+: ${extra[*]}}"
 rm -rf "${d:?}"

@@ -7,6 +7,8 @@
 //          flushes: their results
 //   flood  96 processes write 128 KiB at a time, more than the disk of the host
 //          takes: the longest read of another one, in ms
+//   full   40 processes read the block that another one writes, for 15 s, with room
+//          for few requests on the way to the host threads: the longest write
 //   order  200 times: write a block, flush
 //   lost   16 writes of 4 KiB, one after the other: which ones fail, and how
 //   two    640 MiB to /dev/ubda and to /dev/ubdb at the same time, each block with
@@ -117,6 +119,29 @@ static void flood(void)
 	while (wait(NULL) > 0)
 		;
 	printf("ubdsync: flood: longest read %ld ms\n", max);
+}
+
+static void full(void)
+{
+	long *w = mmap(NULL, BS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0), max = 0;
+
+	for (int i = 0; i < 41; i++)
+		if (fork() == 0)
+			for (;;) {
+				if ((i ? pread(fd, buf, BS, 0) : pwrite(fd, buf, BS, 0)) != BS)
+					die(i ? "read" : "write");
+				if (!i)
+					__atomic_store_n(w, now_ms(), __ATOMIC_RELAXED);
+			}
+	usleep(500000);
+	for (long end = now_ms() + 15000, t; now_ms() < end; usleep(50000)) {
+		t = now_ms() - __atomic_load_n(w, __ATOMIC_RELAXED);
+		if (t > max)
+			max = t;
+	}
+	printf("ubdsync: full: longest write %ld ms\n", max);
+	fflush(stdout);
+	reboot(RB_POWER_OFF);	// a write that sleeps for good cannot be killed
 }
 
 static void two(void)
@@ -249,6 +274,8 @@ int main(void)
 		flood();
 	} else if (!strcmp(part, "again")) {
 		again();
+	} else if (!strcmp(part, "full")) {
+		full();
 	} else if (!strcmp(part, "two")) {
 		two();
 	} else if (!strcmp(part, "order")) {
