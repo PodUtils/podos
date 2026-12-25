@@ -12024,11 +12024,13 @@ GitHub #78:
 4. Writable and executable memory that is mapped two times counts two times.
 5. A program under a small memory limit, with huge pages set to `always`, is
    ended at its limit for memory that it does not use.
-6. Not explained: in one of two fork bombs of run 51709757920 the guest stood
-   still from second 14 to the end of the test. Its console and its memory did
-   not change for 140 s. The guard could wait for ever for one `smaps_rollup`
-   then, which fits, but nothing proves it. `guard-host.py` writes what each host
-   thread does when it comes again (`TEST.log.threads`).
+6. Not fully explained, and not a fault of the guard: with the series before
+   `inproc-5` a guest stood still in 4 of 20 fork bombs (run 51726073180, kernel
+   of b62f87e), and in one of two before (run 51709757920). All host threads
+   slept in a futex. The threads of both guest CPUs were in `um_park_loop()`: a
+   CPU was given to a host process and did not come back. The five threads of the
+   guard had no question to answer, so no read of `smaps_rollup` was the cause.
+   On top of `inproc-5` it came in 0 of 20. Which patch cures it was not tested.
 
 ## Premise
 
