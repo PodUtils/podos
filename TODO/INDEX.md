@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**200 entries: 47 open, 44 partial, 0 blocked, 109 done.**
+**202 entries: 49 open, 35 partial, 0 blocked, 118 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 1 | 21 | 0 | 45 | 67 |
-| P2 | 15 | 18 | 0 | 48 | 81 |
-| P3 | 31 | 5 | 0 | 14 | 50 |
-| All | 47 | 44 | 0 | 109 | 200 |
+| P1 | 1 | 16 | 0 | 50 | 67 |
+| P2 | 16 | 14 | 0 | 52 | 82 |
+| P3 | 32 | 5 | 0 | 14 | 51 |
+| All | 49 | 35 | 0 | 118 | 202 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -120,24 +120,24 @@ There is no `XL`: split larger work into two entries.
 | [T-078](core.md) | P3 | M | M2 | feature | open | Seccomp mode: a boot option that keeps no memory FD in the stub between batches (GitHub #40, ask 3) |
 | [T-079](core.md) | P3 | S | M2 | defect | done | Seccomp mode: the stub keeps its start stack, and a host vvar page kills it with SIGBUS |
 | [T-080](core.md) | P3 | S | M2 | defect | done | UML relays a SIGBUS of guest code in ptrace mode with a stale fault address |
-| [T-081](core.md) | P2 | S | M1 | defect | partial | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
+| [T-081](core.md) | P2 | S | M1 | defect | done | zswap without its shrinker: a memory cgroup at memory.max gets an OOM kill and no swap |
 | [T-082](core.md) | P3 | S | M2 | research | done | A pooled stub keeps the host mappings of the MM it served |
 | [T-083](core.md) | P3 | S | M2 | defect | done | userfaultfd is off in each kernel target but s390x |
 | [T-084](core.md) | P2 | S | M3 | chore | done | The gate builds the /init of the boot check for each architecture |
 | [T-085](core.md) | P1 | S | M3 | feature | partial | boot_requirements in each kernel manifest (PodUtils/podcrates#327) |
 | [T-086](core.md) | P1 | S | M1 | defect | done | The ubd COW file loses bitmap bits on disk, and a later boot reads stale blocks (GitHub #45) |
 | [T-087](core.md) | P2 | S | M1 | feature | done | A COW check in the UML boot checks (GitHub #45, ask 4) |
-| [T-088](core.md) | P2 | M | M1 | feature | partial | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |
+| [T-088](core.md) | P2 | M | M1 | feature | done | A COW that moves between hosts: the base, the data disk and the checkpoint (GitHub #46) |
 | [T-089](core.md) | P2 | S | M1 | feature | done | qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47) |
 | [T-090](core.md) | P3 | S | M3 | chore | partial | The checked start of a development profile (GitHub #48) |
-| [T-091](core.md) | P2 | S | M1 | defect | partial | A flush of the guest does not sync the ubd file of the host |
+| [T-091](core.md) | P2 | S | M1 | defect | done | A flush of the guest does not sync the ubd file of the host |
 | [T-092](core.md) | P2 | S | M1 | defect | done | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
 | [T-093](core.md) | P2 | S | M1 | defect | partial | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
-| [T-094](core.md) | P1 | M | M2 | feature | partial | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
+| [T-094](core.md) | P1 | M | M2 | feature | done | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
 | [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
 | [T-097](core.md) | P2 | S | M1 | defect | done | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
-| [T-098](core.md) | P2 | M | M1 | defect | partial | A guest can end a program while its free memory goes back to the host |
+| [T-098](core.md) | P2 | M | M1 | defect | done | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | partial | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
 | [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |
@@ -169,13 +169,13 @@ There is no `XL`: split larger work into two entries.
 | [T-134](core.md) | P2 | M | M3 | feature | open | The feature layers of images/systems as files of a release |
 | [T-135](core.md) | P3 | S | M1 | defect | open | tb-link of riscv64 stopped once under qemu-pcache, not explained |
 | [T-140](core.md) | P1 | M | M1 | defect | done | A discard sends the same free area again for each deleted file |
-| [T-141](core.md) | P1 | M | M1 | defect | partial | hostfs share handling and attributes (GitHub #77) |
+| [T-141](core.md) | P1 | M | M1 | defect | done | hostfs share handling and attributes (GitHub #77) |
 | [T-145](core.md) | P2 | M | M2 | feature | done | The disk of a UML kernel does not see that its file grew |
 | [T-146](core.md) | P3 | S | M2 | defect | open | The UML kernels make 13 network interfaces that nobody asked for |
 | [T-147](core.md) | P3 | S | M2 | feature | partial | The host can only read on the console that it is short of memory |
-| [T-150](core.md) | P1 | S | M1 | defect | partial | A fork that the host refuses leaves a freed MM in the list of the UML kernel |
-| [T-151](core.md) | P1 | M | M1 | feature | partial | The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75) |
-| [T-152](core.md) | P1 | S | M1 | defect | partial | gVisor maps a sealed table into each stub, and no UML kernel starts there |
+| [T-150](core.md) | P1 | S | M1 | defect | done | A fork that the host refuses leaves a freed MM in the list of the UML kernel |
+| [T-151](core.md) | P1 | M | M1 | feature | done | The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75) |
+| [T-152](core.md) | P1 | S | M1 | defect | done | gVisor maps a sealed table into each stub, and no UML kernel starts there |
 | [T-153](core.md) | P1 | M | M3 | feature | partial | A GPU of the host in the guest with no step by hand (GitHub #72) |
 | [T-154](core.md) | P3 | S | M1 | measurement | open | uml-smp: a program that had threads gives no stub back to the pool |
 | [T-155](core.md) | P3 | M | M1 | defect | open | hostdev=: an ioctl() that waits takes a CPU of the guest |
@@ -240,3 +240,5 @@ There is no `XL`: split larger work into two entries.
 | [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | partial | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | open | No image of podos has a browser, or Docker for a box of its own |
+| [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
+| [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |

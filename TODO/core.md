@@ -6450,7 +6450,7 @@ release that runs these checks.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6540,7 +6540,7 @@ now, and both record `boot kvm-guest 2` (run 51640988184). In that run each of
 the 11 targets writes to the swap device with `oom_kill 0`:
 `tcg-s390x` (virtio-blk-ccw) pswpout 20590, `tcg-loongarch64` 5145.
 
-Open: a release.
+Released in `podos-20261225-013ed82`.
 
 # T-082: A pooled stub keeps the host mappings of the MM it served
 
@@ -6939,7 +6939,7 @@ fails 3 of 3 runs after the first boot, with 173 to 209 bad blocks.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -6989,8 +6989,7 @@ GitHub #64 is done: `save --still MS` limits the time that the machine stands
 still. `vm/state/check.sh` passes with `uml-smp` and `uml` (ptrace mode) of
 Linux 7.4 and with `uml-inproc` of `vm-20261218-b1258e1` (2026-12-24).
 
-Left: step 5, step 7 on two runtimes of Colab, also with `uml-inproc`, and for GitHub #65 a release of `uml-smp` and
-`uml` with the map.
+Step 5, and step 7 on two runtimes of Colab, are T-239.
 
 ## Prove
 
@@ -7001,6 +7000,11 @@ gh workflow run uml-checkpoint.yml
 python3 -I vm/state/check.py VM-STATE
 sudo vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR
 ```
+
+## Done
+
+2026-12-25. `podos-20261225-013ed82` has `uml` and `uml-smp` with the map, and
+`vm-20261225-dac5838` has `uml-inproc` with it and `vm-state` with `--still`.
 
 # T-089: qemu-storage-daemon with the FUSE export, and qemu-nbd (GitHub #47)
 
@@ -7095,7 +7099,7 @@ bash scripts/cloud-setup.sh session && bash scripts/cloud-setup.sh session --off
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7127,7 +7131,7 @@ Steps 2 and 3 are done on 2026-12-16 (patch 0050, `uml-smp`). On a host that
 does 520 to 610 `fdatasync()` in a second, a guest did 5200 before the patch
 and 520 with it; SQLite commits fell from 3000 to 220. `ubd.flush=0` gives the
 old speed. `uml-inproc` syncs already when the disk has no COW file. The full
-boot checks of `uml` and `uml-smp` pass with it. Left: a release.
+boot checks of `uml` and `uml-smp` pass with it.
 
 ## Prove
 
@@ -7135,6 +7139,10 @@ boot checks of `uml` and `uml-smp` pass with it. Left: a release.
 kernels/linux/build.sh uml-smp all
 strace -f -e trace=fsync,fdatasync -o trace ./linux ubd0=box.cow,BACKING ...   # one sync for each flush of the guest
 ```
+
+## Done
+
+2026-12-25. Released in `podos-20261225-013ed82` and `vm-20261225-dac5838`.
 
 # T-092: The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time
 
@@ -7273,7 +7281,7 @@ a tar of their own, and the packages of Debian come from a second host with the 
 **Milestone:** M2
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7330,7 +7338,7 @@ On `main`, for the next release (GitHub #76):
   `vm/boot/latency.sh` measures logins and `sync` under load.
 
 The released disk fails the new checks: the score is -500, the policy of
-`FORWARD` is `DROP`, and Docker stays down after three kills. Left: a release.
+`FORWARD` is `DROP`, and Docker stays down after three kills.
 
 ## Prove
 
@@ -7339,6 +7347,10 @@ vm/passt/build.sh amd64 && python3 -I vm/passt/check.py .work/vm/passt/amd64/pas
 sudo vm/image/build.sh all
 sudo vm/boot/check.sh KERNEL PASST .work/vm/out/ubuntu-vm-amd64/ubuntu-vm-amd64.ext4.zst .work
 ```
+
+## Done
+
+2026-12-25. Released in `vm-20261225-dac5838` (run 51771060567).
 
 # T-095: uml-inproc: the guest kernel in the process of its guest
 
@@ -7724,7 +7736,7 @@ connects to a port that is published on an IPv6 address: it passed with the
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7792,7 +7804,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG refill fullcache fulldirty   #
 2026-12-25. Patch `inproc/0115`. `refill` on GitHub runners: 0 of 160 rounds ended a program
 or found no memory, the released kernel 26 of 160 (run 51734042724). The job `guard` of
 `kernels.yml` runs the table with it on each build of `uml-inproc`: 0 of 56 tests failed (run
-51745206861). Open: a release, then GitHub #66 closes.
+51745206861). Released in `vm-20261225-dac5838`.
 
 # T-099: uml-inproc stands still while the host refuses one more thread
 
@@ -9239,7 +9251,7 @@ too: 1.0 times the bytes that were freed (run 51637018433).
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9275,7 +9287,6 @@ covers these cases, and the kernel before the change fails them. A second review
 found share paths that depended on writable directory contents and directory
 mode changes that affected setuid behavior. The kernel now refuses to start with such shares.
 `uml-inproc` on 7.4 passes `hostfs.sh` (run 51637018433).
-Open: a run on gVisor (the runsc job of `wip/gpu`).
 
 2026-12-25. The cost of `0085` (the attributes `user.*`): 2,000 files on a share, two
 `uml-inproc` kernels that differ in this patch only, in turns, on a leased machine with
@@ -9294,6 +9305,11 @@ The boots of the two kernels overlap in each line, least in `listxattr`, which a
 the host now.
 By reading, `0085` adds nothing to `stat` and `open`. `ls -l` of 2,000 files asks for the
 attributes: about 7 ms more.
+
+## Done
+
+2026-12-25. Released in `podos-20261225-013ed82` and `vm-20261225-dac5838`. T-238 has the run on
+gVisor.
 
 # T-145: The disk of a UML kernel does not see that its file grew
 
@@ -9432,7 +9448,7 @@ kernels/linux/boot/check-guard.sh IMAGE .work ZIG large full never
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9459,6 +9475,10 @@ same failure leaked a page of the kernel process each time.
 kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'few-tasks: pass'
 ```
 
+## Done
+
+2026-12-25. Released in `podos-20261225-013ed82` (run 51774233266: `few-tasks` passes on each UML kernel with stubs).
+
 # T-151: The patches of PR #71 in the common UML kernels (GitHub #72, #73, #74, #75)
 
 **Source:** GitHub #72, #73, #74, #75 and PR #71
@@ -9466,7 +9486,7 @@ kernels/linux/boot/check.sh uml-smp linux /tmp/w zig | grep 'few-tasks: pass'
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9516,6 +9536,11 @@ kernels/linux/build.sh uml-smp all && kernels/linux/build.sh uml all
 gh workflow run kernels.yml -f targets="uml uml-smp uml-smp-bbr3"    # the job gvisor, too
 ```
 
+## Done
+
+2026-12-25. Released in `podos-20261225-013ed82`, with the job `gvisor` of the same run. T-183 has the open cost of
+`uml_threads=`.
+
 # T-152: gVisor maps a sealed table into each stub, and no UML kernel starts there
 
 **Source:** The gVisor test of PR #71, 2026-12-24
@@ -9523,7 +9548,7 @@ gh workflow run kernels.yml -f targets="uml uml-smp uml-smp-bbr3"    # the job g
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -9558,6 +9583,11 @@ host sockets (`runsc --network=host`) a download through passt stood still after
 ```sh
 kernels/linux/boot/gvisor-check.sh uml-smp linux /tmp/w zig passt-linux-amd64 ubuntu-vm-amd64.ext4.zst
 ```
+
+## Done
+
+2026-12-25. Released in `podos-20261225-013ed82`: the job `gvisor` boots the three kernels in the pinned and in the newest
+runsc. T-198 closed a lost interrupt there.
 
 # T-153: A GPU of the host in the guest with no step by hand (GitHub #72)
 
@@ -12380,6 +12410,69 @@ kernels/linux/build.sh uml-smp all
   `Kernel panic - not syncing: Segfault with no mm`.
 
 ---
+
+# T-238: The checks of the hostfs shares never ran on gVisor
+
+**Source:** T-141 (GitHub #77), 2026-12-25
+**Category:** chore
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`boot/hostfs.sh` shows that nothing leaves a share, on plain Linux only. The host calls that
+hold a share together (`openat2()` with `RESOLVE_*`, or what the kernel does without it) go
+to gVisor in a sandbox, and nobody has looked at their answers there.
+
+## Premise
+
+Not measured. `gvisor-check.sh` boots the disk with a share for the seed, and that works.
+
+## Approach
+
+Run `hostfs.sh` for `uml-smp` in the job `gvisor` of `kernels.yml`. Where a rule fails, the
+kernel must refuse the share there.
+
+## Prove
+
+```sh
+kernels/linux/boot/gvisor-check.sh uml-smp KERNEL WORKDIR ZIG    # hostfs: pass
+```
+
+# T-239: A machine state never moved between two hosted notebooks
+
+**Source:** T-088 (GitHub #46), 2026-12-25
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`vm-state` saves the disk of a machine at one host and restores it at another. The test
+(`vm/state/check.sh`) plays both hosts on one GitHub runner. The case of GitHub #46 is two
+runtimes of Google Colab, one after the other, with a store between them.
+
+## Premise
+
+Not measured. On one host the restored disk has 0 blocks of difference, with `uml-smp`, `uml`
+and `uml-inproc`.
+
+## Approach
+
+1. Save a machine that runs on one runtime (`--still`), copy the state to a store, restore it
+   on a second runtime, and boot it there: Docker containers, a database, a login.
+2. The same with a COW on two hosts, each with its own prepared base (`images/uml-base.py`).
+3. Write down the time and the size of the first save and of a later one.
+
+## Prove
+
+```sh
+vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR    # one part on each host
+```
 
 # T-232: No image of podos has a browser, or Docker for a box of its own
 
