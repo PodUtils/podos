@@ -117,6 +117,7 @@ one() {
 	new_res="$res" new_rc="$rc" new_ms="$ms"
 	case "$want" in
 	ok:*) [ "$res" != ok ] || ! grep -aq "${want#ok:}" "$log" || code=pass ;;
+	ok!*) [ "$res" != ok ] || grep -aq "${want#ok!}" "$log" || code=pass ;;
 	ran) case "$res" in ok | partly) code=pass ;; esac ;;
 	*) [ "$res" != "$want" ] || code=pass ;;
 	esac

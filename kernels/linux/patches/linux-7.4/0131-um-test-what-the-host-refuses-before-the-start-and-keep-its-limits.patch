@@ -106,7 +106,7 @@ diff --git a/arch/um/os-Linux/Makefile b/arch/um/os-Linux/Makefile
 diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 --- a/arch/um/os-Linux/hostcheck.c
 +++ b/arch/um/os-Linux/hostcheck.c
-@@ -0,0 +1,801 @@
+@@ -0,0 +1,810 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * What this kernel needs of the host, tested before it starts.
@@ -904,6 +904,15 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +		}
 +		os_refuse(code, needs[i].name, "%s", why);
 +	}
++	/*
++	 * The test was in a child. Choose the place of the memory file here too, while physmem_size is still
++	 * mem=: linux_main() adds the gap before the heap, which is large where the host keeps random addresses.
++	 * That part of the file is reserved and never filled, so it needs no room.
++	 */
++	why = why_first;
++	code = os_check_mem_file(why, WHY_SIZE);
++	if (code)
++		os_refuse(code, "memory-file", "%s", why);
 +#ifdef CONFIG_SMP
 +	choose_cpus(ncpus_given, mode);
 +#endif
