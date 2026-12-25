@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**217 entries: 50 open, 29 partial, 0 blocked, 138 done.**
+**219 entries: 51 open, 29 partial, 0 blocked, 139 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 2 | 13 | 0 | 59 | 74 |
+| P1 | 2 | 13 | 0 | 60 | 75 |
 | P2 | 14 | 12 | 0 | 59 | 85 |
-| P3 | 34 | 4 | 0 | 18 | 56 |
-| All | 50 | 29 | 0 | 138 | 217 |
+| P3 | 35 | 4 | 0 | 18 | 57 |
+| All | 51 | 29 | 0 | 139 | 219 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -249,6 +249,8 @@ There is no `XL`: split larger work into two entries.
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
+| [T-241](core.md) | P1 | S | M1 | defect | done | uml, uml-smp: an event of the host gets lost when the handler of SIGIO runs inside itself |
+| [T-242](core.md) | P3 | S | M1 | measurement | open | uml-smp: a write to a hostfs share was still open after 5 s, on a kernel that waits in each poll |
 | [T-270](core.md) | P1 | S | M1 | defect | partial | UML: a file on a share loses data when its other hard link is looked up |
 | [T-271](core.md) | P2 | S | M1 | defect | partial | UML: a limit for the size of a file on the host ends the guest |
 | [T-272](core.md) | P1 | S | M1 | defect | open | uml-inproc: a write() from memory that ends at a page with no access never returns |

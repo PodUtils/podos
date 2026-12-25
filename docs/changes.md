@@ -20,6 +20,10 @@ Changes since `podos-20261225-013ed82`.
 * **A guest with one CPU stood still while the other end of its network took no packets.**
   Closed (T-237).
 
+* **`uml`, `uml-smp`, `uml-smp-bbr3`: the guest did not see a packet that had arrived**, until
+  the next one came. With little traffic that was a stand-still. It came some times in a
+  minute under load, in each release so far. Closed (T-241).
+
 ### What you must change
 
 | Before | Now |
