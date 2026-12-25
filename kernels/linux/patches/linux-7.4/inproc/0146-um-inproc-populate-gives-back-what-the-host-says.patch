@@ -157,7 +157,7 @@ index cb940ae..6a80c8c 100644
  	if (locked)
  		end = min(end, start + SZ_4M);
 -	um_vma_advise(vma, start, end, write ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
-+	if (!vma_is_anonymous(vma)) {	/* a program file that is shorter than its mapping, or has been cut. (Memory of /dev/zero has a file, too.) */
++	if (!vma_is_anonymous(vma)) {	/* a program file that is shorter than its mapping, or has been cut */
 +		unsigned long pages = DIV_ROUND_UP(i_size_read(file_inode(vma->vm_file)), PAGE_SIZE), first = linear_page_index(vma, start);
 +
 +		if (first >= pages)
