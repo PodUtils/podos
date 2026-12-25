@@ -2,6 +2,8 @@
 // The /init of hostjob.sh (T-207): the console and hostfs, whose writes a host
 // thread makes. Words of the command line:
 //
+//   mode=burst   1 MiB of numbered lines to the console, while the host holds
+//                its file for the first seconds
 //   mode=files   on hostfs: a truncate beside a write-back; then writes of all
 //                sizes, stores to mapped pages and truncates in turns, against a
 //                copy in memory
@@ -44,6 +46,25 @@ static int all(int fd, const char *b, size_t n)
 		n -= r;
 	}
 	return 0;
+}
+
+static int burst(void)
+{
+	int fd = open("/dev/console", O_WRONLY), bad = 0;
+	char b[8192];
+	size_t n = 0;
+
+	printf("hostjob: begins\n");
+	sleep(2);
+	for (int i = 0; i < 16384; i++) {
+		n += sprintf(b + n, "L%06d %056d\n", i, 0);
+		if (n > sizeof(b) - 80) {
+			bad |= all(fd, b, n);
+			n = 0;
+		}
+	}
+	bad |= all(fd, b, n);
+	return bad;
 }
 
 static int cut_beside_write_back(int files)
@@ -235,7 +256,9 @@ int main(void)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (!mode)
 		mode = "";
-	if (mount("none", "/h", "hostfs", 0, "")) {
+	if (!strcmp(mode, "burst")) {
+		bad = burst();
+	} else if (mount("none", "/h", "hostfs", 0, "")) {
 		printf("hostjob: no hostfs: %s\n", strerror(errno));
 	} else if (!strcmp(mode, "files")) {
 		bad = cut_beside_write_back(400) || against_a_copy(1500);

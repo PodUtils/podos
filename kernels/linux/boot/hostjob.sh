@@ -7,6 +7,8 @@
 #   kernels/linux/boot/hostjob.sh NAME IMAGE WORKDIR ZIG [WORD ...]
 #
 # NAME is a label for the lines. The WORDs go to the kernel. The boots:
+#   burst      1 MiB to a console that is a file, and the host holds that file at
+#              first: each line arrives, in order
 #   files      a truncate beside a write-back leaves the file short, and a file
 #              has the data of a copy in memory after 1500 changes
 #   held       the host holds the file of the console, then one on hostfs: the
@@ -45,6 +47,12 @@ held_boot() { # held_boot FILE SECONDS WORDS...: the host holds FILE from the li
 }
 ok() { [ "$rc" = 0 ] && grep -aq 'PODOS-BOOT-OK' "$log"; }
 
+log="$d/burst.log"
+held_boot "$log" 6 mode=burst
+grep -a '^L[0-9]\{6\} 0\{56\}.$' "$log" | cut -c2-7 >"$d/lines" || true
+cmp -s "$d/lines" <(seq -f %06g 0 16383) || fail "burst: $(wc -l <"$d/lines") of 16384 lines arrived whole, or not in order"
+ok || fail "burst: exit $rc"
+
 log="$d/files.log"
 boot mode=files
 ok || fail "files: exit $rc"
@@ -58,5 +66,5 @@ for what in console hostfs; do
 	ok || fail "held: $what: exit $rc"
 	said="$said; $what: $(sed -n 's/.*hostjob: held: .*stood still for \([0-9]*\) ms.*/\1 ms/p' "$log" | tail -n 1)"
 done
-echo "boot check $name: hostjob: 400 truncates and 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
+echo "boot check $name: hostjob: 16384 lines in a burst, 400 truncates and 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
 rm -rf "${d:?}"
