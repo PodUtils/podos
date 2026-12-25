@@ -80,7 +80,8 @@ state() {
 	until [ -n "$ok" ]; do
 		ok=1
 		for l in "$@"; do grep -qxF -- "$l" "$w/seed/rw/state" 2>/dev/null || ok=""; done
-		[ $(($(date +%s) - $(fact time))) -le 25 ] || ok=""
+		l=$(fact time) # empty while the host has taken the file away
+		[ $(($(date +%s) - ${l:-0})) -le 25 ] || ok=""
 		[ -n "$ok" ] || { [ $((SECONDS - t)) -lt 60 ] || die "rw/state has not: $*: $(paste -sd' ' "$w/seed/rw/state")"; sleep 0.3; }
 	done
 }
