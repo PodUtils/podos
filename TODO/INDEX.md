@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**173 entries: 38 open, 33 partial, 0 blocked, 102 done.**
+**176 entries: 39 open, 34 partial, 0 blocked, 103 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 18 | 0 | 44 | 63 |
-| P2 | 14 | 11 | 0 | 41 | 66 |
+| P2 | 15 | 12 | 0 | 42 | 69 |
 | P3 | 23 | 4 | 0 | 15 | 42 |
-| All | 38 | 33 | 0 | 102 | 173 |
+| All | 39 | 34 | 0 | 103 | 176 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -213,3 +213,6 @@ There is no `XL`: split larger work into two entries.
 | [T-212](core.md) | P1 | S | M1 | feature | done | The CPUs of a UML guest do not follow the host |
 | [T-213](core.md) | P1 | S | M1 | defect | done | uml-inproc uses one host CPU when it has more guest CPUs than the host |
 | [T-214](core.md) | P3 | S | M2 | feature | open | A UML guest with no mem= gets 64 MB, and each launcher has a formula |
+| [T-215](core.md) | P2 | S | M1 | defect | partial | A program under memory.max is killed while the swap has room |
+| [T-216](core.md) | P2 | S | M1 | measurement | open | 0164 in uml-inproc: measure it again on a kernel with inproc/0134 |
+| [T-217](core.md) | P2 | S | M1 | defect | done | uml-smp: an mfence in each barrier between the CPUs of the guest |

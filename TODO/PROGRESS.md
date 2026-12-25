@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 173 entries: 38 open, 33 partial, 0 blocked, 102 done.
+`TODO/INDEX.md` holds 176 entries: 39 open, 34 partial, 0 blocked, 103 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -189,6 +189,10 @@ each sibling issue addressed to podos, with its state.
     a formula.
 71. T-196 (P2, M1): A UML guest whose memory file is on a disk stands still
     when the host throttles writers.
+72. T-215 (P2, M1, partial): A program under memory.max is killed while the
+    swap has room.
+73. T-216 (P2, M1): 0164 in uml-inproc: measure it again on a kernel with
+    inproc/0134.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

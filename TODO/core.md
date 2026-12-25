@@ -9410,27 +9410,42 @@ kernels/linux/boot/gvisor-check.sh uml-smp linux /tmp/w zig passt-linux-amd64 ub
 
 `uml-smp` gives the guest an NVIDIA GPU of the host (`hostdev=`,
 `linux-7.4/0068`). A person still has to copy the driver files into the guest,
-install the container toolkit and write the CDI file. The present form of the
-patch has not run on a GPU: it is a rework of the patches 0203, 0204, 0206 and
-0209 of PR #71, which ran on a Tesla T4 and an L4.
+install the container toolkit and write the CDI file.
 
 ## Premise
 
 Read: a program in the guest needs the user-space files of the driver in the
 version of the kernel module of the host, so an image cannot hold them.
-Not measured: the present form on a GPU.
+Measured on 2026-12-25 on a Tesla T4 (driver 580.82.07, host kernel 6.6, 2 CPUs,
+13 GB of memory) with the kernel `2736d55c8129` of run 51668707461: each of the 22
+steps of `gpu-test.sh` passes, in 20 minutes. CUDA in one and in 8 threads, with
+threads that sleep until an event of the GPU, programs that `kill -9` ends in their
+work, memory pressure while the GPU reads a mapped file that the program can only
+read (61 to 62 reads, the same bytes), and a Docker container with the GPU. No
+pin of memory failed, and the kernel log of the guest has no warning. That host has
+a `/dev/shm` with `noexec`: the guest memory was in a memfd (`0065`).
+
+| Copy, GB/s | Host | Guest |
+| --- | --- | --- |
+| pinned memory, to the GPU and back | 12.4 and 13.1 | 11.9 and 12.8 |
+| ordinary memory, to the GPU and back | 4.6 and 4.4 | 4.1 and 3.7 |
+| pinned memory, a program that sleeps until the event | not measured | 2.7 and 2.6 |
+
+One run on one machine. Not shown: another model or driver version, two GPUs, two
+guests with one GPU, hours of work, a gVisor sandbox with a GPU, graphics, and what
+the last line of the table costs on the host.
 Measured on 2026-12-24 on a machine with no GPU: each step of the test but the
 container, with a CUDA library that computes on the CPU and with `/dev/zero` under
 the names of the devices.
 
 An event of the driver that the kernel took before the program asked is kept for
-the program now (`hostdev_irq()`). Read in the source of the driver, not shown:
-`cuda.py ... blocking` is the test for it on a GPU.
+the program now (`hostdev_irq()`). Read in the source of the driver. `cuda.py ...
+blocking` passes on the T4; no test shows a lost event without it.
 
 ## Approach
 
-1. Run `kernels/linux/boot/gpu-test.sh` on a machine with a T4, on plain Linux and in a gVisor
-   sandbox: one to two hours, no person in it.
+1. Run `kernels/linux/boot/gpu-test.sh` in a gVisor sandbox with a GPU, and for
+   hours. Measure `cuda.py ... blocking` on the host too.
 2. Put the NVIDIA container toolkit into the disk as pinned packages
    (`vm/image/packages.list`), not configured.
 3. A unit in the disk: when the seed has the directory `driver`, put it in
@@ -11069,3 +11084,132 @@ prints the memory that is left (`host memory`), which the formula needs.
 ```sh
 kernels/linux/boot/hostrows.sh uml-inproc KERNEL .work/hosts ZIG   # a line with docker --memory
 ```
+
+# T-215: A program under memory.max is killed while the swap has room
+
+**Source:** The check `swapthp` on `uml` and `uml-smp`, 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** partial
+
+## Problem
+
+A program in a cgroup with `memory.max` gets the OOM killer although its memory could
+go to a free swap device. Seen on guests with one CPU, in ptrace and in seccomp mode.
+
+## Premise
+
+`khugepaged` locks the `anon_vma` of a whole mapping while it makes a huge page.
+Reclaim leaves each page alone whose `anon_vma` is locked, so it frees nothing, and
+`try_charge_memcg()` calls the OOM killer after 16 rounds with no sleep. `khugepaged`
+has nice 19 and does not run before that when there is one CPU.
+
+`linux-7.4/0165` lets the task sleep for 10 ms before it tries again after a round
+that freed nothing, but not for a huge page: its first form did, and the first touch
+of each huge page at the limit took 0.3 s. Measured on 2026-12-25 with `swapthp` (192 MiB of huge pages,
+`memory.max` 64 MiB, `khugepaged` busy), one CPU, two kernels that differ in this patch
+only, runs that ended with an OOM kill:
+
+| Mode | Without 0165 | With 0165 |
+| --- | --- | --- |
+| ptrace | 30 of 48 | 0 of 48 |
+| seccomp | 26 of 48 | 0 of 48 |
+
+With 2 CPUs and `khugepaged` as it is by default: 0 of 60 without the patch.
+
+The cure is partial, by reading: with one CPU a busy program can keep `khugepaged`
+(nice 19) from running in the 16 waits. Not measured.
+
+## Approach
+
+1. Measure a build under a memory limit, and `swapthp` under QEMU with one CPU.
+2. Linux has this fault on each target. Drop the patch when a release of Linux passes
+   the check.
+
+## Prove
+
+```sh
+kernels/linux/boot/check.sh uml linux /tmp/w zig | grep 'swapthp:'    # oom_kill 0
+```
+
+# T-216: 0164 in uml-inproc: measure it again on a kernel with inproc/0134
+
+**Source:** The measurement of `linux-7.4/0164` on `uml-inproc`, 2026-12-25
+**Category:** measurement
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+`uml-inproc` does not have `linux-7.4/0164`, the barriers of native x86. With it most
+operations gain, but fork+exec of the bench gets slower, and no cause is shown.
+
+## Premise
+
+Measured on GitHub runners (two AMD EPYC, one Intel Xeon), old and new in turns; the
+two kernels differ in 0164 and 0165 only:
+
+* Root on ext4, 3 runs: fork+exec 1.4 to 1.9 ms. With 0164 it took 10 to 13 % longer
+  with 1 CPU in each run. With 4 CPUs: 22 % and 12 % longer, and on the Intel CPU no
+  sure difference (-3 % [-11..+20]). 200 times `/bin/true` in a shell, 0.35 ms each: 6
+  to 9 % shorter. `make` of Lua: up to 2 %
+  shorter.
+* The initramfs as root, 3 boots each (run 51712074942): no difference, 1.47 ms with
+  both. So the effect needs something of the first case.
+* Longer waits in `um_handoff()` and `um_claim()` do not help: 2.5 times the rounds (run
+  51706427520), or waits in time, 150 and 60 us (run 51708904405).
+* `um.trace=1` in the second case: each step of a start takes the same time in both
+  kernels. 2.1 of 3.55 million cycles lie between `child:map` and `child:ready`: the
+  new process fills the busy kernel memory, 2 blocks of 2 MiB (`um_map_hot()`,
+  `MADV_POPULATE_WRITE`), and the guest CPU waits for it.
+
+`inproc/0134` takes `um_map_hot()` out. The number of blocks came from samples of the
+host, so it can have been another one in each kernel. Then the difference came with
+`um_map_hot()` and not with 0164. That is not shown.
+
+Another candidate, from the review of 0164 (a model with two processes on an EPYC, not
+the kernel): `um_park_loop()` sets `parked` before the thread sleeps. A pin
+(`sched_setaffinity()`) right after that takes 59 us on average, and 7 us when it
+comes 2 us later. With 0164 the other CPU could see `parked` sooner.
+
+## Approach
+
+Compare `uml-inproc` with and without 0164, both with `inproc/0134`, the root on ext4.
+When fork+exec is level, put 0164 into `uml-inproc.env`. When not, look for what
+fork+exec waits for with `um.trace=1` in that case, and try a pin that comes later.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc all && grep fork_exec "$PODOS_WORK/boot/uml-inproc/bench.txt"
+```
+
+# T-217: uml-smp: an mfence in each barrier between the CPUs of the guest
+
+**Source:** The comparison of `uml-smp` in ptrace mode with `uml` (T-160), 2026-12-24
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** done
+
+## Problem
+
+`uml-smp` was slower than `uml` in most operations, also with one CPU.
+
+## Premise
+
+`arch/x86/um/asm/barrier.h` defines `mb()`, `rmb()` and `wmb()` only, so asm-generic
+makes an `mfence` of each `smp_mb()`, `smp_load_acquire()` and `smp_store_release()`:
+9048 in `uml-smp`, 16069 in `uml-inproc`.
+
+## Done
+
+2026-12-25. `linux-7.4/0164` takes the definitions of native x86 for `uml-smp` and
+`uml-smp-bbr3`; 7 `mfence` are left. The header of the patch has the gains and names
+each place that needs a full barrier. A second reader found no place without one.
+`uml-inproc` does not have it yet (T-216).

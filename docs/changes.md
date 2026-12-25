@@ -49,6 +49,10 @@ Changes since `podos-20261216-ad0aa94`.
 
 * `uml-smp`: `uml_threads=N` lets the threads of one program run side by side. It is
   experimental: read "Threads" in `kernels/README.md` before you use it.
+* `uml-smp`: system calls, page faults and `fork` are 4 to 9 % faster, pipes more (T-217).
+* Each kernel: a program under `memory.max` with room in the swap is no longer killed
+  while the kernel makes a huge page (T-215). A real OOM kill of a cgroup comes up to
+  0.32 s later.
 * `uml`, `uml-smp`: a `sync` waits only for its own data, and not for what the host has
   collected: at most 15 s where it took 55 s, on a disk of 40 MB/s (T-202, `ubd.hold=`).
 * `uml`, `uml-smp`: page cache goes back to the host when it gets short of memory
