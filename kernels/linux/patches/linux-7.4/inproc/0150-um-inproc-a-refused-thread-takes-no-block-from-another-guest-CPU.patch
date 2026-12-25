@@ -1,0 +1,163 @@
+Subject: [PATCH] um: inproc: a refused thread takes no block from another guest CPU
+
+um_spawn_thread() takes the block for a new thread out of hp->spare. When the host
+refused the clone(), it wrote the block back with a plain store. Another guest CPU can
+have put a block of its own there meanwhile. That one was lost, and hp->coming stayed one
+too high for good. The process then got one thread less than it needs, also when the
+host had room again. A guest CPU that waited for it stood still, with the lock of a run
+queue held, and the watcher ended the guest with 13:
+
+  its process: users 5 threads 2 coming 2 asked 0
+
+hp->spare is a list now. A block that got no thread goes back to its head, and the handler
+makes threads for all blocks in it. The handler takes no lock: it can have
+interrupted who holds um_list_lock. When the program ends, blocks that got no thread go back
+to the stock (um_spare_free()), so that the process can be used again.
+
+What can go wrong: a block on two lists. A block is in the list, or with the handler that
+took all of them, or it belongs to a thread. Nobody takes a single block out, so
+the compare in um_spare_put() needs no counter. um_hp_free_blocks() walks the list.
+
+Reproducer: "turns ... blink" in kernels/linux/boot/check-inproc.sh. With one program of
+8 threads, 3 of 12 guests ended without this patch.
+
+---
+ arch/um/include/asm/inproc.h |  2 +-
+ arch/um/inproc/host.c        | 75 ++++++++++++++++++++++++++++++++++----------
+ 2 files changed, 60 insertions(+), 17 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 2b7dcacec..b47970a4e 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -138,7 +138,7 @@ struct um_hproc {
+ 	int gs;			/* its program has a %gs of its own: 1 um_gs_begin() is at work, 2 it is done */
+ 	int stay;		/* a fork child that starts on this guest CPU, with its thread on the same host CPU; else -1 */
+ 	struct um_hthread *slot[UM_HP_SLOTS];
+-	struct um_hthread *spare;	/* for the next thread (SIGUSR2) */
++	struct um_hthread *spare;	/* for the next threads (SIGUSR2) */
+ 	int asked;		/* 1: the signal for it is on its way */
+ 	struct um_hproc *next, *hash, *next_dead;	/* a list that it is in; the table by pid; the reaper's list */
+ 	/* what a fork child must not inherit */
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index 00521a9ad..a19a46f0e 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -535,6 +535,22 @@ int um_ended_pids(int *pids, int max, bool pool)
+ 	return n;
+ }
+ 
++/*
++ * The program has ended, and the host has made no thread for these blocks. They go back to the stock: a process that has one is not used
++ * again, and where the host refuses threads it may refuse the next process too. No guest CPU asks for a thread here any more, and a signal
++ * that is still on its way finds an empty list.
++ */
++static void um_spare_free(struct um_hproc *hp)
++{
++	struct um_hthread *ht, *next;
++
++	for (ht = xchg(&hp->spare, NULL); ht; ht = next) {
++		next = ht->next;
++		atomic_dec(&hp->coming);
++		um_ht_put(ht);
++	}
++}
++
+ /*
+  * Nothing uses the process any more: make it ready for the next exec, or end it. Runs on one of its own threads. "empty":
+  * it was in the pool with mappings, for too long.
+@@ -553,6 +569,8 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 	}
+ 	if (hp->gs)
+ 		um_gs_end(hp);
++	if (atomic_read(&hp->nslots) == 1)
++		um_spare_free(hp);
+ 	if (um_hp_reusable(hp) && !hp->gs) {
+ 		if (!hp->vdso)		/* pages of a time namespace that may be gone: um_drop_top() */
+ 			um_drop_top(NULL);
+@@ -845,27 +863,46 @@ static void um_zygote_start(void)
+ 	um_zygote();
+ }
+ 
++/*
++ * The blocks for which there is no thread yet; each one counts in hp->coming. No lock: a signal handler puts them back, and it can have
++ * interrupted who holds one. All are taken out at once and never a single one, so a compare of the first is enough.
++ */
++static void um_spare_put(struct um_hproc *hp, struct um_hthread *ht)
++{
++	struct um_hthread *first = READ_ONCE(hp->spare);
++
++	do {
++		ht->next = first;
++	} while (!try_cmpxchg(&hp->spare, &first, ht));
++}
++
+ /* SIGUSR2: somebody needs one more thread in this process (trap.c) */
+ void um_spawn_thread(void)
+ {
+ 	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
+ 	struct um_hproc *hp = self->hp;
+-	struct um_hthread *ht;
+-	long err;
++	struct um_hthread *ht, *next;
++	long err = 0;
+ 
+ 	/* first: who puts the next spare after this line sends a signal of its own */
+ 	xchg(&hp->asked, 0);
+-	ht = xchg(&hp->spare, NULL);
+-	if (!ht)
+-		return;
+-	ht->hp = hp;
+-	self->step = "new thread";
+-	err = um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
+-	if (err < 0) {
+-		WRITE_ONCE(hp->spare, ht);
+-		um_say_refused("thread", err);
+-	} else {
+-		WRITE_ONCE(um_refused, 0);
++	for (ht = xchg(&hp->spare, NULL); ht; ht = next) {
++		next = ht->next;	/* the thread owns its block from the clone() on */
++		if (err < 0) {
++			um_spare_put(hp, ht);
++			continue;
++		}
++		ht->next = NULL;
++		ht->hp = hp;
++		self->step = "new thread";
++		err = um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
++		if (err < 0) {
++			/* not over the block that another CPU has put there meanwhile: nobody would make a thread of it */
++			um_spare_put(hp, ht);
++			um_say_refused("thread", err);
++		} else {
++			WRITE_ONCE(um_refused, 0);
++		}
+ 	}
+ }
+ 
+@@ -1590,6 +1627,7 @@ static void um_hp_free_blocks(struct um_hproc *hp)
+ {
+ 	struct um_vcpu *v = um_vcpu_in(hp);
+ 	struct um_hproc **p;
++	struct um_hthread *ht, *more;
+ 	int i;
+ 
+ 	if (unlikely(v)) {	/* the count of its users was wrong. That CPU runs no more, and its block must have no other owner. */
+@@ -1602,9 +1640,14 @@ static void um_hp_free_blocks(struct um_hproc *hp)
+ 		;
+ 	if (*p)
+ 		*p = hp->hash;
+-	for (i = 0; i <= UM_HP_SLOTS; i++) {
+-		struct um_hthread *ht = i < UM_HP_SLOTS ? hp->slot[i] : hp->spare;
+-
++	more = hp->spare;
++	for (i = 0; i < UM_HP_SLOTS || more; i++) {
++		if (i < UM_HP_SLOTS) {
++			ht = hp->slot[i];
++		} else {
++			ht = more;
++			more = more->next;
++		}
+ 		if (!ht)
+ 			continue;
+ 		ht->next = um_ht_free;

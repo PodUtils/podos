@@ -137,9 +137,7 @@ boot_order() {
 boot_edges() {
 	begin edges
 	head -c 8192 /dev/zero | tr '\0' h >"$d/share/edge"
-	short=()
-	case "$name" in *inp*) short=(noshort=1) && echo "boot check $name: hostwrite: edges: the short write is not run: such a write() never ends on uml-inproc (T-272)" ;; esac
-	start mode=edges "${short[@]}"
+	start mode=edges
 	user add & k=$!
 	ends || fail "edges: exit $rc"
 	wait "$k" || fail "edges: the host added no line"

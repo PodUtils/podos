@@ -30,7 +30,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "vecnet vec0 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin moveback "badbuf /" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -264,29 +264,63 @@ for where in 1 2; do
 	grep -aq '^um: the host holds up guest CPU [01]' "$log" || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
 	echo "boot check $target: stophandoff: $said, and the guest lives"
 done
-# few processes (T-099): from now on the host refuses each new process and thread. The
-# guest stands still then, with a line that says why, and ends with 15.
-if command -v prlimit >/dev/null; then
-	printf '%s\n' "idle 4000" "threads 20 8" >"$dir/root/checks"
-	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/few.cpio.gz"
-	log="$dir/few.log" rc=0
-	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=4 um.stuck_end=12 \
-		initrd="$dir/few.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=few panic=-1 </dev/null >"$log" 2>&1 &
+# turns (T-099, T-209): the host makes no more threads and processes, all the time
+# or each 20 ms anew. The guest CPUs take turns in the process of a program then, and
+# each thread of each program goes on. Once the guest stood still, or ended. With the
+# limit that goes and comes, one program shows a lost thread block the best (3 of 12
+# boots of the old kernel).
+cp "$here/limit-procs.py" "$dir/" && chmod 644 "$dir/limit-procs.py"
+# "pair": who spins in the kernel for the owner of a mutex must not keep the thread that
+# this owner waits for. Both threads have some 160 gaps of more than 50 ms in 8 s when
+# he does. A busy host makes up to 90 too, so one of three boots with 60 at most is enough.
+gaps=""
+for how in "" blink pair pair pair; do
+	[ "$how" != pair ] || [ "${gaps:-61}" -gt 60 ] || continue
+	word="" n=4
+	case "$how" in
+	blink) echo "turns 1 8 10 blink" >"$dir/root/checks" && word=blink ;;
+	pair) echo "turns 1 2 8" >"$dir/root/checks" && n=2 ;;
+	*) echo "turns 12 8 10" >"$dir/root/checks" ;;
+	esac
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/turns.cpio.gz"
+	log="$dir/turns$how.log" rc=0
+	: >"$log" && { [ "${#as[@]}" = 0 ] || chown 1000:1000 "$log"; }
+	# shellcheck disable=SC2086 # no word, or one
+	"${as[@]}" python3 -I "$dir/limit-procs.py" "$log" "$dir/linux" $word &
 	k=$!
-	for _ in $(seq 300); do ! grep -aq 'podos-boot: Linux' "$log" 2>/dev/null || break; sleep 0.1; done
-	sleep 1
-	n=0
-	for p in $(pgrep -f "^$dir/linux "); do ! "${as[@]}" prlimit --pid "$p" --nproc=1:1 || n=$((n + 1)); done
-	wait "$k" || rc=$?
-	[ "$n" -gt 1 ] || fail "few processes: the limit was set for $n processes only"
-	if [ "$rc" != 15 ] || [[ "$(tail -n 1 "$log" | tr -d '\0')" != 'um: host: processes: '* ]]; then
-		grep -a '^um:\|podos-boot' "$log" | tail -n 12 | cut -c1-200 >&2
-		fail "few processes: exit $rc, not 15 with a line that names the limit"
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 120 "$dir/linux" mem=1G "ncpus=$n" um.stuck_end=30 \
+		initrd="$dir/turns.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=turns panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+	wait "$k" || fail "turns: the host could not set its limit"
+	said="$(grep -a -m1 'podos-boot: turns: [0-9]' "$log" | sed 's/.*turns: //' || true)"
+	if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
+		grep -a '^um:\|turns:' "$log" | tail -n 12 | cut -c1-200 >&2
+		fail "turns $how: exit $rc: ${said:-no answer}"
 	fi
-	echo "boot check $target: few processes: exit 15, and the line names the limit"
-else
-	echo "boot check $target: few processes: skipped: no prlimit"
+	grep -aq '^um: the host refuses one more' "$log" || fail "turns $how: the host refused nothing: does the guest run as root?"
+	if kernel_faults "$log" >&2; then fail "turns $how: a fault in the kernel log"; fi
+	echo "boot check $target: turns${how:+ ($how)}: $said"
+	[ "$how" != pair ] || gaps="$(sed -n 's/.* \([0-9]*\) gaps of .*/\1/p' <<<"$said")"
+done
+[ "${gaps:-61}" -le 60 ] || fail "turns (pair): $gaps gaps of more than 50 ms in the last of three boots: who waits for a mutex keeps the thread of its owner"
+# no process left (T-099): the host makes no more processes, and ends those that the guest
+# has. The next program then waits for a process that never comes, with interrupts off.
+# The kernel ends by itself, with 15 and a last line that names the limit.
+echo "turns 2 8 60" >"$dir/root/checks"
+(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/noproc.cpio.gz"
+log="$dir/noproc.log" rc=0
+: >"$log" && { [ "${#as[@]}" = 0 ] || chown 1000:1000 "$log"; }
+"${as[@]}" python3 -I "$dir/limit-procs.py" "$log" "$dir/linux" kill &
+k=$!
+"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
+	initrd="$dir/noproc.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=noproc panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+wait "$k" || fail "no process left: the host could not set its limit"
+if [ "$rc" != 15 ] || [[ "$(tail -n 1 "$log" | tr -d '\0')" != 'um: host: processes: '* ]]; then
+	grep -a '^um:' "$log" | tail -n 12 | cut -c1-200 >&2
+	fail "no process left: exit $rc, not 15 with a line that names the limit"
 fi
+sleep 0.5
+! pgrep -f "^$dir/linux " >/dev/null || fail "no process left: a process of the guest is left"
+echo "boot check $target: no process left: exit 15, and the last line names the limit"
 # helddisk (T-207): the host makes the writes to the file of a disk wait. The
 # programs that write wait, and no guest CPU: each clock goes on. Without that
 # the machine stood still as long as the host held the file, up to minutes.

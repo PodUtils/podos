@@ -7374,7 +7374,7 @@ sudo vm/boot/check.sh KERNEL PASST .work/vm/out/ubuntu-vm-amd64/ubuntu-vm-amd64.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7639,26 +7639,19 @@ vm/boot/check.sh .work/linux/out/uml-inproc/linux PASST IMAGE .work
 as from a leased machine. There the boot check passed on an AMD EPYC of Zen 4, and on one
 of Zen 2. This kernel has `HZ=250` and `inproc/0126` to `0149`.
 
-2026-12-25, a comparison of steps 4 and 5 of `## Approach` with `linux-7.4/inproc/0115`
-(`vm-20261225-dac5838`). `HZ=250`, patches 0046 and 0047 and the COW fix (`linux-7.4/0142`)
-are in. The commands of `## Prove` passed in the jobs of the releases (runs 51774233266 and
-51771060567).
+## Done
 
-Step 4 is in the code. A crowd: test `crowd`. The score in proportion: the comment of
-`um_pick()`, tests `protected` and `lowgrow`. Page cache before a further end: test
-`cachefirst`. Only the thread of the guard writes what it reads, so a reader writes no
-`steady`. A process that shares its memory counts as running (`um_ran()`). The four tests
-passed in the job `kernels / guard`.
+2026-12-25. The kernel is in `vm-20261225-dac5838`, with `HZ=250`, patches 0046 and 0047, and a COW file
+(`cow.sh`: three boots, `bad=0`, `e2fsck` clean). What the list above left for later, read in the code of
+`inproc/0115` and run where it says so:
 
-Still to prove:
-
-* No test of the guard reads `/proc/meminfo` 50 times in a second while a program takes memory.
-* The rule of 8i is not as written: a reader makes a sum of its own and asks the guard for no
-  count. Measure how old that sum is (at most 0.1 s, or 4 times its cost), or take the rule out.
-* The EBUSY of `F_ADD_SEALS` with 2 CPUs: no run on Linux 7.4 with `HZ=250` looked for it.
-* A program under a limit of 64 MiB with huge pages `always`: not run on `uml-inproc` since
-  `0165` (T-175, point 5).
-* Use by the consumers for some days (`docs/HANDOFF.md`).
+| Point | Where it is now |
+| --- | --- |
+| a crowd that grows together, a score of -500, one more kill at once | the guard goes by the growth of a crowd, counts the score in proportion, and gives memory back first: the tests `crowd`, `protected` and `cachefirst` of `check-guard.sh` |
+| `steady` is written by a reader | only `um_count_one()` of the guard writes it |
+| memory shared with `CLONE_VM` | `um_ran()` counts such a program as running, whatever its size |
+| a reader asks for a new count | the threads of `UM_EYE_READ`, not older than 0.1 s or 4 times the cost |
+| a limit of 64 MiB with huge pages `always`, EBUSY of a seal | T-250 |
 
 # T-096: The TLB sync of UML can undo a change of a page table entry
 
@@ -7849,7 +7842,7 @@ or found no memory, the released kernel 26 of 160 (run 51734042724). The job `gu
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -7875,19 +7868,49 @@ room.
 
 1. Done: the guest ends (`inproc/0126`), with exit code 15 and a line that names the limit,
    for a thread and for a process (`inproc/0139` and `0147`; boot check "few processes").
-2. No wait with the lock of a run queue: when there is no thread, `um_switch_mm()` goes
-   to the first process, where each guest CPU has a thread of its own.
-   `finish_arch_post_lock_switch()` then enters the process of the program, with no
-   lock held and with interrupts on.
-3. The same for a visit (`um_run_held()`), which can hold the lock of a page table: ask
-   the guest CPU that is in the process to do the work.
-4. A program whose second thread never gets a host thread ends, not the guest.
+2. Done: `inproc/0151`. `um_switch_mm()` looks for a thread for a short time only. Without
+   one the CPU goes to the first process, where each guest CPU has a thread of its own.
+   `um_finish_switch()` waits, with no lock held and with interrupts on, and other tasks
+   run on that CPU meanwhile. A CPU in the process that runs another task leaves
+   it. One that runs the program gives way at its next tick.
+3. Done: `inproc/0151`. A visit (`um_run_in_mm()`) that finds no thread asks the guest CPU
+   in the process to do the work, in an interrupt.
+4. Not needed. Each process has one thread, so a program whose second thread never comes
+   goes on with that one. No program ends for it.
+5. Done: `inproc/0152`. An `exec` fails when the host makes no more processes. It waited in
+   `um_hp_new()` with interrupts off before.
 
 ## Prove
 
 ```sh
-# as a user of its own on the host: ulimit -u 60, ncpus=4, 24 programs of 8 threads: each second a round
+kernels/linux/build.sh uml-inproc boot   # turns: 12 programs of 8 threads while the host refuses each new thread and process
 ```
+
+## Done
+
+2026-12-25, patches `inproc/0150` to `0152`, on a leased machine (AMD EPYC 9V74, 5 CPUs),
+4 guest CPUs. The limit of processes is 1 for all processes of the guest, so the host refuses each new one.
+
+| `turns` | Without the patches | With them |
+| --- | --- | --- |
+| 12 programs of 8 threads, 10 s | exit code 15 after 25 s | passes, the longest standstill of a thread 568 ms |
+| 24 programs of 8 threads, 15 s | not run | passes, 1120 ms |
+| 1 program of 8 threads, the limit goes and comes back each 20 ms | exit code 13 in 3 of 12 | passes, 5 of 5 |
+
+In 10 s guest CPUs waited 1,324 times for a turn and gave way 6,129 times, and the CPU
+inside did 5,951 changes of mappings for others (`/proc/inproc`).
+
+An hour of load on the same machine, patches `0150` to `0153`: containers of PostgreSQL, Redis, Spark and
+Python that start and end, `pgbench`, and a host that holds the disk, stops processes and ends
+passt. 91,081 forks, 598 waits for a turn, 0 faults in the kernel log, 0 failed logins but for 2 beside an
+ended passt, exit code 0, and a clean disk. A clean build from the patch files passes the whole boot check (659 s).
+
+A second person read the patches, and found that a task that spins in the kernel for the owner of a mutex
+kept the thread that this owner waited for (`FUTEX_LOCK_PI`, and the same in a mutex and an rwsem). Two threads
+at one mutex with priority inheritance, 2 guest CPUs, 8 s: 167 and 172 gaps of more than 50 ms before, 13 and 16
+with the end of the spin, and three times the steps (`turns 1 2 8`).
+
+Left: T-252.
 
 # T-100: uml-inproc: a program in a time namespace can spin for ever in the vDSO
 
@@ -10219,7 +10242,7 @@ programs` to `9 programs`). The job `kernels / guard` of the release run passed 
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10249,19 +10272,27 @@ Linux 7.4.
 
 1. Patch `inproc/0121`: call `um_vma_map()` after the entries have moved.
 2. The check `growmap` in the boot check (`boot/filemap.c`).
-3. Open, found by reading: when `move_page_tables()` fails, generic code moves
-   the entries back, but nobody moves the private memory at the host back
-   (`um_vma_move()`). It needs a failed allocation of a page table.
+3. Done: `inproc/0153`. When `move_page_tables()` finds no memory for a page table, generic
+   code moves the entries back. The private memory at the host moves back too now. Before,
+   the program lost all of it, and the call only said ENOMEM.
+4. The check `moveback` (`boot/moveback.c`).
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # growmap: 0 lines about leaked pages
+                                         # moveback: no page is lost
 ```
 
 ## Correction
 
-2026-12-25. `growmap` passes on 7.4 (run 51637018433). Open: step 3.
+2026-12-25. `growmap` passes on 7.4 (run 51637018433).
+
+## Done
+
+2026-12-25. Steps 1 and 2 are in `vm-20261225-dac5838`. Step 3, `moveback` with 1 and 2 guest CPUs: `mremap()` of
+1 GiB in a cgroup with a limit of 1 MiB fails. Without `inproc/0153` 512 of 512 private
+pages of the program are lost, with it 0.
 
 # T-168: uml-inproc: a huge page stays mapped at the host after it was freed
 
@@ -10489,7 +10520,7 @@ to a page without exec permission gives SIGSEGV`.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -10503,8 +10534,8 @@ name of the function. It does not end a guest that the host holds up.
 
 | Wait | For | What ends it |
 | --- | --- | --- |
-| `um_claim()` | a thread of a host process | 13. The cure is T-099 |
-| `um_hp_new()`, also from `um_mm_lost()` | the zygote | 13. The zygote ends with the first process |
+| `um_claim()` | a thread of a host process | some ms, then the CPU goes to the first process and waits there with interrupts on (`inproc/0151`, T-099). An `exec` waits for a visit in its new process, which is short |
+| `um_hp_new()` | the zygote | an `exec` has waited before, asleep, and can fail (`inproc/0152`). From `um_mm_lost()`: 15 when the host makes no process, else 13 |
 | `seg_lock()` | another CPU in one host call | the host call; 13 |
 | `list_lock()` (`um_list_lock`) | another CPU that takes a host process from a list or puts one back | a few instructions with interrupts off; 13 when that CPU is gone |
 | `um_gs_begin()` | another thread of the program that maps one page | one host call; 13 |
@@ -10525,13 +10556,18 @@ name of the function. It does not end a guest that the host holds up.
 
 1. Done: `inproc/0130` for `MAP_POPULATE`, `mlock()`, `madvise()` and `munmap()`.
 2. The disk write of a guest CPU, the console and hostfs: T-207 and its patches.
-3. T-099: no wait for a thread that the host refuses.
+3. Done: `inproc/0150` to `0152`, no wait for a thread or a process that the host refuses (T-099).
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc boot   # bigrange, standstill, few processes
+kernels/linux/build.sh uml-inproc boot   # bigrange, standstill, turns, helddisk
 ```
+
+## Done
+
+2026-12-25. Steps 1 and 2 are in `vm-20261225-dac5838`. Step 3: the check `turns` (T-099).
+Calls on hostfs that a guest CPU still makes itself are T-222.
 
 # T-175: uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host
 
@@ -11804,7 +11840,7 @@ modinfo -k "$(uname -r)" overlay                     # name, file, licence
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -11850,19 +11886,7 @@ of guest CPUs, 288,000 times in all.
    held, the longest read took 2,351 ms before and 151 ms after.
 4. Left: open, close, read, stat, readdir and changes of names on hostfs still run on the
    guest CPU, and a small read of the disk starts the readahead of the host there (T-222).
-5. Left, and not for the next release: the disk threads hold the guest back before the
-   host does (the rule of `0122`). For six disk threads in place of one:
-   - The counters of the rule are shared by all threads: `__atomic` functions.
-   - A write that waits must not keep one of the two threads that are free for reads. Four
-     writes at most are at a thread now, so the wait belongs into these four.
-   - Give the request back before the long wait, and after the short sleep. Else 64
-     writes that wait hold all tags (T-223).
-   - Fall back from `sync_file_range()` to `fdatasync()` only on ENOSYS, EPERM, EINVAL and
-     ESPIPE. Each other error belongs to the next flush of the guest: the host reports it
-     one time.
-   - Reads have tags of their own already (`inproc/0141`).
-   - A ring that gets lost must heal: `0122` hung on gVisor, and the suspect is a ring that
-     comes only when the list was empty.
+5. The disk threads hold the guest back before the host does: T-251.
 6. The old speed with no wait: T-221. The largest loss is `write()` of 4 KiB on hostfs:
    T-230.
 7. A ring of the host that gets lost heals. `0140` and `inproc/0132` rang for finished work
@@ -11887,6 +11911,12 @@ side by side:
 | the disk | 3 of 18 | 98 s | 42 of 42 | 0.27 s |
 | the console | 3 of 20 | 98 s | 45 of 45 | 0.09 s |
 | a file on hostfs | 2 of 20 | 93 s | 39 of 39 | 0.10 s |
+
+## Done
+
+2026-12-25. Steps 1 to 3 and 7 are in `vm-20261225-dac5838`. The checks `helddisk`, `diskerror`, `batch`, `diskfull` and
+`hostjob` pass. What is left has entries of its own: T-221 (speed), T-222 (other calls of hostfs), T-230 (small
+writes on hostfs) and T-251.
 
 # T-208: uml-inproc says nothing when a guest CPU stands still
 
@@ -11970,8 +12000,11 @@ no delay, or 1 ms, the fault does not show in 14 rounds.
 | with the repair | 20 | 0 |
 | only `os_out_last()`, and no wait for the stack | 20 | 0 |
 
-Left: a quota in `cpu.max` of 5 % on a host that allows one, and a save of `vm-state`
-while the guest works.
+2026-12-25, `vm-state save` of a guest with 4 CPUs that writes and syncs all the time, `um.stuck_end=15`,
+on a leased machine with other load: 20 saves in 48 s, the guest ended with 0, and the watcher
+wrote no line. The restored disk is clean (`e2fsck -fn`).
+
+Left: a quota in `cpu.max` of 5 %. The leased machines let nobody set one.
 
 # T-209: uml-inproc: two faults of requests between threads, found by reading
 
@@ -11980,7 +12013,7 @@ while the guest works.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -12008,14 +12041,22 @@ and that one waits for this CPU. The second one is by reading.
 
 1. `inproc/0127`: the handler holds up the kicks while it maps the memory, and sends
    one to itself for what is pending.
-2. Do not write over a spare block; count `coming` down for each block that no
-   thread was made for.
+2. `inproc/0150`: `hp->spare` is a list. A block that got no thread goes back into it and
+   still counts in `coming`, and the next signal makes a thread for each block.
 
 ## Prove
 
 ```sh
 cat /sys/module/um/parameters/d_lost   # a test kernel with the window held open: above 0 before, 0 after
+kernels/linux/build.sh uml-inproc boot   # turns (blink): the limit of the host goes and comes back each 20 ms
 ```
+
+## Done
+
+2026-12-25. The first fault: `inproc/0127`, in `vm-20261225-dac5838`. The second one is shown now, and not only
+read. One program of 8 threads on 4 guest CPUs, and a limit of processes that goes and comes back each
+20 ms: without `inproc/0150` 3 of 12 guests ended with 13, long after the host had room again. The watcher
+said `users 5 threads 2 coming 2 asked 0`: a CPU waited for a block that was lost. With the patch 5 of 5 pass.
 
 # T-210: No check of podos runs a UML kernel on a host that refuses things
 
@@ -12403,22 +12444,64 @@ A guest CPU is no host thread: it moves between them. For a CPU in idle
 `um_checkpointed()` already stores where it goes on, and `um_rescue()` lets its home
 thread go on there when the host has ended the first one.
 
+2026-12-26, what the thread costs. The same kernel of 7.4, one time with the write of the guest CPU itself as before
+`inproc/0132` ("ceiling"). A leased machine with a quota of 4 CPUs, 4 guest CPUs, overlay, `barrier=0`, medians
+of 5 rounds in turns:
+
+| Load | `vm-20261218-b1258e1` | `vm-20261225-dac5838` | ceiling | ceiling to `vm-20261225` |
+| --- | --- | --- | --- | --- |
+| SQLite, 1 process | 2013/s | 1408/s | 2913/s | 2.07 |
+| SQLite, 4 processes | 5571/s | 2871/s | 7308/s | 2.55 |
+| 4 KiB and `fdatasync()`, 1 process | 29,453/s | 23,863/s | 33,038/s | 1.38 |
+| the same, 4 processes | 113,833/s | 51,746/s | 133,036/s | 2.57 |
+| 4 KiB with `O_DIRECT`, 1 process | 134,654/s | 198,903/s | 195,793/s | 0.98 |
+| the same, 4 processes | 168,224/s | 125,030/s | 225,375/s | 1.80 |
+
+The rounds differ by up to a factor of 2, and the order is the same in most of them. One write of 4 KiB with
+`fdatasync()` has the same median with and without the thread (11 us). The loss is in the slow tenth, and where
+the guest needs all CPUs of the host.
+
+What does not help:
+
+1. The guest CPU waits for the thread, first in a loop and then asleep, 1 ms at most: SQLite 1.24 and
+   0.93 of `vm-20261225`, 4 KiB and `fdatasync()` 0.78 and 0.66, `O_DIRECT` with 4 processes 0.46. A wait
+   takes the CPU from the thread or from the other programs.
+2. `RWF_NOWAIT`. The kernel asks for it with each small write already, until the host says one time that it
+   cannot. By the sources of Linux 5.10, 5.15, 6.1, 6.6, 6.12, 6.18 and 7.4, for writes into the page cache:
+
+   | The host file system | |
+   | --- | --- |
+   | XFS, btrfs | yes in 6.1 and later, not in 5.10 and 5.15 |
+   | ext4 | EOPNOTSUPP in all of them |
+   | overlay, tmpfs | EOPNOTSUPP: they do not say that they can (`FOP_BUFFER_WASYNC`) |
+
+   Asked on Linux 6.18: overlay and tmpfs refuse it. So containers and hosted notebooks have nothing of it.
+3. `io_uring` was not run. The host tries the same without a wait first, and then uses a thread of its own.
+
 ## Approach
 
-1. Before the write the CPU stores its context and says "in the host since T". The
-   write runs with no lock held and with interrupts as they are.
-2. Who wants the CPU (a kick, the timer thread) and finds it there for more than 1 ms takes it over:
-   the home thread goes on after the call with "the request is on its way".
-3. The first thread comes back from the write, sees that it has lost the CPU, ends the
-   request as a disk thread does, and parks. One atomic exchange decides who was first.
-4. The thread that hangs is one of the process of a program. A new thread for that
-   process is made in a signal handler of its first thread (`um_spawn_thread()`), and
-   a thread in state D runs none. So a process gets its second thread before its CPU
-   writes for the first time, and `um_claim()` asks a thread that does not wait.
-5. A process with a thread in the host must not go into the pool or end
-   (`um_hp_recycle()` waits for each thread to park).
-6. Open: a process with two threads is not used again for the next program
-   (`um_hp_reusable()`), so an exec after it costs more. Measure `fork_exec`.
+A take-over, with a hard limit of 5 ms for the wait (decision C8). It needs a time of its own.
+
+1. Before the write the guest CPU claims a second thread of the process that it is in. Without one the write
+   goes to a disk thread as now. A process gets its second thread after some small writes of its
+   own, and a kernel thread uses the home thread of the CPU. A CPU that is at home has no other
+   thread: disk thread.
+2. The CPU saves the vector registers and its context, as `um_checkpointed()` does, with interrupts off. The write
+   runs on the stack where the host thread parks, not on that of the task: the task goes on while the
+   write still runs. `running` of the thread is 0 meanwhile, so that a kick only leaves its request.
+3. The timer thread looks at each CPU at its tick. One that is in the host for more than 1 ms goes
+   on with the second thread, after the call, with "the request is on its way". One atomic exchange decides
+   who was first.
+4. The first thread comes back from the write, sees that it has lost the CPU, ends the request as a disk thread
+   does, and leaves the process with `um_park()`, which can be the last one in it.
+5. After a take-over no CPU writes by itself for a time that doubles, 1 s at first.
+6. The reaper must know the state "in the host": a process that the host ends there ends the guest, as now for
+   a CPU in the kernel.
+7. Open: a process with two threads is not used again for the next program (`um_hp_reusable()`), so an
+   `exec` after it costs more. Measure `fork_exec`.
+
+What can go wrong: two host threads for one guest CPU, a stack that both use, a claim that nobody gives
+back. Each needs a window that a test holds open, as in T-207.
 
 ## Prove
 
@@ -12426,8 +12509,7 @@ thread go on there when the host has ended the first one.
 kernels/linux/build.sh uml-inproc boot   # helddisk stays green
 ```
 
-`pgbench`, SQLite and `pg_test_fsync` in turns against a kernel without `inproc/0132`: not
-more than 5 % slower. And the windows of T-207 held open again, with one more between the
+`pgbench`, SQLite and `pg_test_fsync` in turns against the ceiling: not more than 15 % slower. And the windows of T-207 held open again, with one more between the
 write and the exchange.
 
 ---
@@ -13429,6 +13511,109 @@ guest sent no more in the last 2 s of the test in 5 of 9 boots of two older vers
 4 of 4. `uml` with one CPU, `vecnet`: 0.04 s and no packet
 dropped with the patch, 1.94 s and 1536 dropped without it.
 
+# T-250: uml-inproc: two old findings under memory pressure that nobody has shown again
+
+**Source:** T-095, step 5, 2026-12-18
+**Category:** research
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+1. A program under a limit of 64 MiB was ended too early with huge pages `always` (18 of 21 rounds).
+2. A seal of a new memfd (`F_ADD_SEALS`) gave EBUSY one time in 10,415, with 2 guest CPUs and `HZ=100`.
+
+## Premise
+
+The record has no program for either. 2026-12-25: one program that writes 40, 50, 56 and 60 MiB four
+times under `memory.max` of 64 MiB, gives half of it back in between, with `never` and `always`: 0 of 160
+were ended on `vm-20261218-b1258e1`, and 0 of 160 on the kernel of this day. So one program alone does not show it.
+
+## Approach
+
+1. Several programs in the group, files beside the private memory, and a limit that is lowered later.
+2. Seals under reclaim: `memfd_wait_for_pins()` of Linux gives up when a page has one more user for too long.
+   Compare with `uml-smp` and a native kernel.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # a check with the program that shows it
+```
+
+# T-251: uml-inproc: the disk threads hold the guest back before the host does
+
+**Source:** T-207, step 5, 2026-12-25
+**Category:** feature
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A guest writes to its disk faster than the disk of the host. The host then holds a writer back for
+seconds, and all writes behind it. `0122` starts the write-out early and bounds it, but only for the one
+disk thread of `uml` and `uml-smp`. `uml-inproc` has six threads and starts it for large writes only.
+
+## Premise
+
+By reading, 2026-12-25. No standstill of the guest comes from it since `inproc/0132`: only programs wait.
+
+## Approach
+
+The rule of `0122` for six threads:
+
+1. The counters of the rule are shared by all threads: `__atomic` functions.
+2. A write that waits must not keep one of the two threads that are free for reads and discards. Four
+   writes at most are at a thread now, so the wait belongs into these four.
+3. Give the request back before the long wait, and after the short sleep. Else 64 writes that wait hold
+   all tags.
+4. Fall back from `sync_file_range()` to `fdatasync()` only on ENOSYS, EPERM, EINVAL and ESPIPE. Each
+   other error belongs to the next flush of the guest: the host reports it one time.
+5. `0122` hung on gVisor, and the suspect is a ring that gets lost. `ubd_heal()` covers that here.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # helddisk: the longest write while another program writes 4 GiB
+```
+
+# T-252: uml-inproc: a guest CPU whose process the host has ended waits for a new one with interrupts off
+
+**Source:** T-099 and its review, 2026-12-26
+**Category:** defect
+**Milestone:** M2
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+The host ends a process of the guest, for example in its OOM killer, and makes no new one. The guest
+stands still and ends with exit code 15 after `um.stuck_end`.
+
+## Premise
+
+`um_mm_lost()` takes an empty process with `um_hp_new()`, which waits for the zygote with interrupts off. It
+runs from `um_switch_mm()`, `um_run_held()` and `um_lost_user()`. The program ends anyway, but the kernel needs a
+process for it until then. Both have to come together: a host that has just ended a process has
+room for one, unless its limit is lower than what runs already. The check `no process left` does just that.
+
+## Approach
+
+1. `um_lost_user()` can sleep: ask for the process as `um_hp_promise()` does, with interrupts on.
+2. In the other two places the task is at home already. Leave it there without a process, marked as lost, and
+   let it end in `um_exit_work()` with no access to its memory.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # no process left: the guest goes on, and only the program is gone
+```
+
 # T-270: UML: a file on a share loses data when its other hard link is looked up
 
 **Source:** the work on T-230, 2026-12-25
@@ -13521,7 +13706,7 @@ With it the check passes. Open: a release with it.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -13535,15 +13720,23 @@ Seen on a tmpfs of the guest and on hostfs, with the kernel of `086f5142` and wi
 2026-12-24 from before `0140`, in 1 of 1 run each. A buffer with no good byte gives `EFAULT` at
 once. `uml-smp` returns 10 for 10 good bytes.
 
-Not looked at: why. The loop of a write asks `fault_in_iov_iter_readable()`, and then copies with
-page faults off. When the first says "all is there" and the copy gives nothing, the loop goes
-round for ever.
+The cause: `um_copy_user()` copies fewer than 128 bytes in steps of 8. When a step reached into the
+bad page, the copy ended there with up to 7 good bytes left. `fault_in_iov_iter_readable()` looks at
+the first byte, which is there. So the write asked again for ever, with nothing copied each time.
+`write(fd, p, 8)` with one good byte is enough. No signal ends init, which was the program of the first
+report. SIGKILL ends any other one, after 10 ms, and other programs go on meanwhile.
 
 ## Approach
 
-Find what `fault_in_readable()` does for such a page on `uml-inproc`.
+1. Done: `inproc/0154`. A step of 8 bytes that fails goes on byte by byte, up to the first bad byte.
+2. Done: the check `badbuf` (`boot/badbuf.c`) for the whole class: 17 calls, each with 0 to 17 good bytes at the
+   border and 14 sizes. The same program runs on Linux itself (`-DALONE`), as the reference.
 
 ## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # badbuf: 0 of 17 calls failed
+```
 
 ```c
 m = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -13553,6 +13746,13 @@ pwrite(fd, m + 4086, 100, 0);   /* must be 10 */
 ```
 
 And `boot/hostwrite.sh` runs its short write on `uml-inproc` too (`noshort`).
+
+## Done
+
+2026-12-26, a leased machine, 1 and 2 guest CPUs. Without the patch 4 of 17 calls did not return: `write()`, a
+write into a page that is there, `writev()` and a write of `io_uring`. 39 of the reads each of `read()` and `io_uring` took
+less than they could. With it 0 of 17 fail and none takes less, as on Linux 6.18 on the same machine
+(which has no `io_uring` there).
 
 # T-273: UML: a program that opens a name on a share gets the file that had this name before
 

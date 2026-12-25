@@ -1,0 +1,47 @@
+Subject: [PATCH] um: inproc: a copy from bad memory takes all bytes up to the bad one
+
+um_copy_user() copies fewer than 128 bytes in steps of 8. When a step reached into a page
+with no access, the copy ended there, with up to 7 good bytes left. A write() to a file asks
+with fault_in_iov_iter_readable() whether the first byte is there, and copies with page faults off. It
+was there, nothing was copied, and the call asked again for ever. Only SIGKILL ended it. Any
+program can do that: write(fd, p, 8) with one good byte at the end of a page.
+
+Such a step now goes on byte by byte, up to the first bad byte, as on x86. A copy of 128
+bytes and more uses rep movsb, where the CPU stops at the exact byte.
+
+What can go wrong: a bad access costs two faults and not one. The byte loop had its own entry in
+the exception table before.
+
+Reproducer: "badbuf" in kernels/linux/boot/check-inproc.sh: 17 calls (write, writev, io_uring,
+pipe, sockets, read, ioctl and others), each with 0 to 17 good bytes at the border. write,
+pwrite into a page, writev and io_uring did not return without this patch.
+
+---
+ arch/um/inproc/entry.S | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/entry.S b/arch/um/inproc/entry.S
+index d455254b8..02fe23792 100644
+--- a/arch/um/inproc/entry.S
++++ b/arch/um/inproc/entry.S
+@@ -309,6 +309,9 @@ SYM_CODE_END(um_sigreturn)
+ 
+ /*
+  * unsigned long um_copy_user(void *to, const void *from, unsigned long n): what is left; um_clear_user_asm likewise
++ *
++ * All bytes up to the first bad one are copied. The write() of a file asks whether the first byte is there and then takes what comes: with
++ * nothing copied it would ask for ever. So when 8 bytes reach into a bad page, they go one by one. The CPU does that for rep.
+  */
+ SYM_FUNC_START(um_copy_user)
+ 	movq	%rdx, %rcx
+@@ -336,8 +339,8 @@ SYM_FUNC_START(um_copy_user)
+ 5:	rep movsb
+ 	movq	%rcx, %rax
+ 	ret
+-	_ASM_EXTABLE(2b, 9b)
+-	_ASM_EXTABLE(22b, 9b)
++	_ASM_EXTABLE(2b, 3b)
++	_ASM_EXTABLE(22b, 3b)
+ 	_ASM_EXTABLE(4b, 9b)
+ 	_ASM_EXTABLE(44b, 9b)
+ 	_ASM_EXTABLE(5b, 9b)

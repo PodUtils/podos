@@ -52,6 +52,7 @@
 #include <unistd.h>
 
 int stands_check(const char *line);
+int turns_check(const char *line);	// turns.c
 
 #define WRITERS 80	// more than the 64 tags of a queue
 static struct shared {
@@ -396,5 +397,7 @@ int stands_check(const char *line)
 		return diskfull(dev);
 	if (sscanf(line, "batch %31s", dev) == 1)
 		return batch(dev);
-	return sscanf(line, "helddisk %31s %d", dev, &s) == 2 ? helddisk(dev, s) : -1;
+	if (sscanf(line, "helddisk %31s %d", dev, &s) == 2)
+		return helddisk(dev, s);
+	return turns_check(line);
 }

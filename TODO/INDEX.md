@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**220 entries: 47 open, 30 partial, 0 blocked, 143 done.**
+**223 entries: 49 open, 24 partial, 0 blocked, 150 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
-| P1 | 2 | 13 | 0 | 60 | 75 |
-| P2 | 13 | 13 | 0 | 60 | 86 |
-| P3 | 32 | 4 | 0 | 21 | 57 |
-| All | 47 | 30 | 0 | 143 | 220 |
+| P1 | 1 | 10 | 0 | 64 | 75 |
+| P2 | 13 | 10 | 0 | 63 | 86 |
+| P3 | 35 | 4 | 0 | 21 | 60 |
+| All | 49 | 24 | 0 | 150 | 223 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -134,11 +134,11 @@ There is no `XL`: split larger work into two entries.
 | [T-092](core.md) | P2 | S | M1 | defect | done | The hostvdso check failed one time: a trapped clock_gettime gave 0 and no time |
 | [T-093](core.md) | P2 | S | M1 | defect | done | The unkernel build stops when git.kernel.org gives an empty file for some minutes |
 | [T-094](core.md) | P1 | M | M2 | feature | done | The parts of a VM that is an ordinary process: an Ubuntu disk and passt |
-| [T-095](core.md) | P1 | L | M1 | feature | partial | uml-inproc: the guest kernel in the process of its guest |
+| [T-095](core.md) | P1 | L | M1 | feature | done | uml-inproc: the guest kernel in the process of its guest |
 | [T-096](core.md) | P1 | S | M1 | defect | done | The TLB sync of UML can undo a change of a page table entry |
 | [T-097](core.md) | P2 | S | M1 | defect | done | uml and uml-smp have no IPv6 NAT: Docker makes no network with IPv6 |
 | [T-098](core.md) | P2 | M | M1 | defect | done | A guest can end a program while its free memory goes back to the host |
-| [T-099](core.md) | P2 | M | M1 | defect | partial | uml-inproc stands still while the host refuses one more thread |
+| [T-099](core.md) | P2 | M | M1 | defect | done | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
 | [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |
 | [T-102](core.md) | P1 | S | M1 | defect | done | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
@@ -187,12 +187,12 @@ There is no `XL`: split larger work into two entries.
 | [T-161](core.md) | P1 | M | M1 | defect | done | uml-smp on Linux 7.4: one of 50 power-offs by SIGTERM does not end |
 | [T-162](core.md) | P3 | M | M2 | defect | open | uml-inproc: the guard cannot tell which of the forked programs has taken the shared memory |
 | [T-163](core.md) | P2 | S | M2 | defect | done | uml-inproc: the memory guard ends programs of a crowd that does not grow |
-| [T-167](core.md) | P1 | S | M1 | defect | partial | uml-inproc: mremap() that grows and moves a file mapping leaks pages |
+| [T-167](core.md) | P1 | S | M1 | defect | done | uml-inproc: mremap() that grows and moves a file mapping leaks pages |
 | [T-168](core.md) | P0 | S | M1 | defect | done | uml-inproc: a huge page stays mapped at the host after it was freed |
 | [T-169](core.md) | P0 | L | M1 | defect | done | UML page-table synchronization updates |
 | [T-170](core.md) | P1 | S | M1 | defect | done | uml-inproc: no state can be saved after the disk has grown |
 | [T-171](core.md) | P2 | S | M1 | defect | done | The heap and .bss have exec permission in each UML kernel |
-| [T-172](core.md) | P2 | M | M1 | defect | partial | uml-inproc: the waits with no bound, and what ends each |
+| [T-172](core.md) | P2 | M | M1 | defect | done | uml-inproc: the waits with no bound, and what ends each |
 | [T-175](core.md) | P3 | M | M2 | research | open | uml-inproc: the speed of the memory guard on an aged guest, and what each program costs the host |
 | [T-176](core.md) | P3 | S | M2 | defect | open | A full guest of the other kernels can end a program while memory is free in the lists of its CPUs |
 | [T-177](core.md) | P3 | M | M2 | defect | open | uml-inproc: memory of the guest kernel that grows on a short host is not stopped |
@@ -220,9 +220,9 @@ There is no `XL`: split larger work into two entries.
 | [T-201](core.md) | P2 | M | M2 | feature | open | Words that each launcher gives and that the UML kernels can know |
 | [T-202](core.md) | P1 | M | M2 | defect | done | A sync in a UML guest waits for the page cache of the host, up to a minute |
 | [T-203](core.md) | P2 | S | M2 | feature | open | A UML kernel does not tell its guest what is built into it |
-| [T-207](core.md) | P1 | L | M1 | defect | partial | uml-inproc stands still while the host holds back a write to its disk |
+| [T-207](core.md) | P1 | L | M1 | defect | done | uml-inproc stands still while the host holds back a write to its disk |
 | [T-208](core.md) | P1 | S | M1 | feature | partial | uml-inproc says nothing when a guest CPU stands still |
-| [T-209](core.md) | P2 | S | M1 | defect | partial | uml-inproc: two faults of requests between threads, found by reading |
+| [T-209](core.md) | P2 | S | M1 | defect | done | uml-inproc: two faults of requests between threads, found by reading |
 | [T-210](core.md) | P1 | M | M3 | defect | done | No check of podos runs a UML kernel on a host that refuses things |
 | [T-211](core.md) | P1 | M | M1 | defect | done | A UML kernel does not say what the host refuses |
 | [T-212](core.md) | P1 | S | M1 | feature | done | The CPUs of a UML guest do not follow the host |
@@ -251,9 +251,12 @@ There is no `XL`: split larger work into two entries.
 | [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
 | [T-241](core.md) | P1 | S | M1 | defect | done | uml, uml-smp: an event of the host gets lost when the handler of SIGIO runs inside itself |
 | [T-242](core.md) | P3 | S | M1 | measurement | open | uml-smp: a write to a hostfs share was still open after 5 s, on a kernel that waits in each poll |
+| [T-250](core.md) | P3 | S | M2 | research | open | uml-inproc: two old findings under memory pressure that nobody has shown again |
+| [T-251](core.md) | P3 | M | M2 | feature | open | uml-inproc: the disk threads hold the guest back before the host does |
+| [T-252](core.md) | P3 | S | M2 | defect | open | uml-inproc: a guest CPU whose process the host has ended waits for a new one with interrupts off |
 | [T-270](core.md) | P1 | S | M1 | defect | partial | UML: a file on a share loses data when its other hard link is looked up |
 | [T-271](core.md) | P2 | S | M1 | defect | partial | UML: a limit for the size of a file on the host ends the guest |
-| [T-272](core.md) | P1 | S | M1 | defect | open | uml-inproc: a write() from memory that ends at a page with no access never returns |
+| [T-272](core.md) | P1 | S | M1 | defect | done | uml-inproc: a write() from memory that ends at a page with no access never returns |
 | [T-273](core.md) | P3 | S | M2 | defect | open | UML: a program that opens a name on a share gets the file that had this name before |
 | [T-274](core.md) | P1 | S | M1 | defect | partial | UML: a program writes into another file of the host after a rename there |
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |

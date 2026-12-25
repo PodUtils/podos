@@ -1533,7 +1533,10 @@ fault of this kernel that lost memory or ended the machine:
 | `populate` | the host fills the pages of `MADV_POPULATE_WRITE`; `mlock()` of memory with no access is an error, and `MLOCK_ONFAULT` fills nothing (patches `inproc/0133` and `0146`) |
 | `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
 | `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
-| few processes | the host refuses each new process while the guest runs: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
+| `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, `fork()` and `exec` fail with an error, and who spins for the owner of a mutex does not keep the thread that this owner needs (T-099, T-209, patches `inproc/0150` to `0152`) |
+| no process left | the host makes no more processes and ends those of the guest: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
+| `badbuf` | 17 system calls with a buffer that ends at a page with no access: each one returns, with all bytes up to the bad one or with EFAULT, as Linux on x86 does (T-272, patch `inproc/0154`) |
+| `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |
@@ -1547,8 +1550,9 @@ fault of this kernel that lost memory or ended the machine:
 `inproc/0132`). The host holds a writer back when it has too many dirty pages, and
 that wait takes no signal. A guest CPU that wrote by itself then heard no interrupt,
 and the machine stood still until the disk had caught up. Now a guest CPU writes only
-with `RWF_NOWAIT`. XFS takes that for writes. ext4, tmpfs and overlay (Google
-Colab, containers) refuse it, and each write goes to one of six host threads.
+with `RWF_NOWAIT`. XFS and btrfs of Linux 6.1 and later take that for writes. ext4,
+tmpfs and overlay (Google Colab, containers) refuse it, and each write goes to one of
+six host threads.
 
 That costs time for each small commit. Medians of four rounds in turns, a kernel
 without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
@@ -1566,7 +1570,9 @@ without the patch against one with it, 4 guest CPUs on 4 host CPUs, overlay,
 
 These numbers are without `inproc/0141` (a queue of its own for reads). In three more
 rounds in turns that patch gave SQLite 1.31 (1 process) and 1.13 (4 processes),
-`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave.
+`pg_test_fsync` 1.31, and `pgbench` 0.96 of what `inproc/0132` alone gave. On a host
+with a quota of as many CPUs as the guest has, SQLite makes half of the commits that this kernel
+could make with writes of its own (T-221 has the table and the plan).
 
 The write into the page cache of the host takes 3 to 4 us, and to hand it over
 takes as long again. An idle machine took 2.9 % of one CPU without it, and 3.4 %
