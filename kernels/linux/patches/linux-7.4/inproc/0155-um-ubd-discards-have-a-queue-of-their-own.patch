@@ -1,0 +1,130 @@
+Subject: [PATCH] um: ubd: discards have a queue of their own
+
+When the file system of the host is full, a write waits in its host thread until there is
+room, and a discard of the guest gives room. inproc/0132 keeps a thread free for discards.
+But a request needs a tag of the block layer before it gets to the threads. Writes and
+discards shared 64 tags. When 64 writes waited, no discard got in, and the guest could not
+make the room itself.
+
+The block layer has one more type of hardware queue, HCTX_TYPE_DISCARD, and the disk has a
+queue for it, with 64 tags. Not the queue of the reads (inproc/0141): a large fstrim would
+then hold up each read.
+
+What can go wrong: the new type comes after HCTX_TYPE_POLL, so nr_maps says that the disk
+can be polled. It has no queue for that, and blk_mq_alloc_queue() asks for one now. A driver with
+fewer maps gets its default queue for discards, as before (blk_mq_map_swqueue()).
+
+Reproducer: "diskfull" in kernels/linux/boot/check-inproc.sh, with 128 requests of writes: the
+discard took 6050 ms without this patch, and 15 ms with it.
+---
+ arch/um/drivers/ubd_kern.c | 24 ++++++++++++++++--------
+ block/blk-mq-debugfs.c     |  3 +++
+ block/blk-mq.c             |  4 ++++
+ block/blk-mq.h             |  4 ++++
+ include/linux/blk-mq.h     |  3 +++
+ 5 files changed, 30 insertions(+), 8 deletions(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index 1c2348ffc..dd06f67b1 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -965,15 +965,23 @@ static enum blk_eh_timer_return ubd_timeout(struct request *req);
+ #endif
+ 
+ #ifdef CONFIG_UML_INPROC
+-/* Reads have a queue, and so tags, of their own. Else the writes that the host holds up have all of them, and each read waits too. */
++/*
++ * Reads have a queue, and so tags, of their own. Else the writes that the host holds up have all of them, and each read waits too. The same
++ * for discards: when the file system of the host is full, the writes wait for the room that a discard gives.
++ */
++#define UBD_MAPS	(HCTX_TYPE_DISCARD + 1)
++
+ static void ubd_map_queues(struct blk_mq_tag_set *set)
+ {
+-	int i;
++	int i, n = 0;
+ 
+-	for (i = 0; i < set->nr_maps; i++) {	/* HCTX_TYPE_DEFAULT, HCTX_TYPE_READ */
+-		set->map[i].nr_queues = 1;
+-		set->map[i].queue_offset = i;
+-		blk_mq_map_queues(&set->map[i]);
++	for (i = 0; i < set->nr_maps; i++) {
++		set->map[i].nr_queues = i != HCTX_TYPE_POLL;	/* none: the disk cannot be polled */
++		set->map[i].queue_offset = n;
++		if (set->map[i].nr_queues) {
++			blk_mq_map_queues(&set->map[i]);
++			n++;
++		}
+ 	}
+ }
+ #endif
+@@ -1037,8 +1045,8 @@ static int ubd_add(int n, char **error_out)
+ #endif
+ 	ubd_dev->tag_set.nr_hw_queues = 1;
+ #ifdef CONFIG_UML_INPROC
+-	ubd_dev->tag_set.nr_hw_queues = 2;
+-	ubd_dev->tag_set.nr_maps = 2;
++	ubd_dev->tag_set.nr_hw_queues = UBD_MAPS - 1;
++	ubd_dev->tag_set.nr_maps = UBD_MAPS;
+ #endif
+ 
+ 	err = blk_mq_alloc_tag_set(&ubd_dev->tag_set);
+diff --git a/block/blk-mq-debugfs.c b/block/blk-mq-debugfs.c
+index 6754d8f94..f95c01315 100644
+--- a/block/blk-mq-debugfs.c
++++ b/block/blk-mq-debugfs.c
+@@ -376,6 +376,9 @@ static const char *const hctx_types[] = {
+ 	[HCTX_TYPE_DEFAULT]	= "default",
+ 	[HCTX_TYPE_READ]	= "read",
+ 	[HCTX_TYPE_POLL]	= "poll",
++#ifdef CONFIG_UML_INPROC
++	[HCTX_TYPE_DISCARD]	= "discard",
++#endif
+ };
+ 
+ static int hctx_type_show(void *data, struct seq_file *m)
+diff --git a/block/blk-mq.c b/block/blk-mq.c
+index 54ccfc43c..f7eb8c486 100644
+--- a/block/blk-mq.c
++++ b/block/blk-mq.c
+@@ -4465,7 +4465,11 @@ struct request_queue *blk_mq_alloc_queue(struct blk_mq_tag_set *set,
+ 	if (!lim)
+ 		lim = &default_lim;
+ 	lim->features |= BLK_FEAT_IO_STAT | BLK_FEAT_NOWAIT;
++#ifdef CONFIG_UML_INPROC	/* the queue for discards comes after it, and a disk with that one cannot be polled */
++	if (set->nr_maps > HCTX_TYPE_POLL && set->map[HCTX_TYPE_POLL].nr_queues)
++#else
+ 	if (set->nr_maps > HCTX_TYPE_POLL)
++#endif
+ 		lim->features |= BLK_FEAT_POLL;
+ 
+ 	q = blk_alloc_queue(lim, set->numa_node);
+diff --git a/block/blk-mq.h b/block/blk-mq.h
+index 1e64236d3..900de4245 100644
+--- a/block/blk-mq.h
++++ b/block/blk-mq.h
+@@ -98,6 +98,10 @@ static inline enum hctx_type blk_mq_get_hctx_type(blk_opf_t opf)
+ 		type = HCTX_TYPE_POLL;
+ 	else if ((opf & REQ_OP_MASK) == REQ_OP_READ)
+ 		type = HCTX_TYPE_READ;
++#ifdef CONFIG_UML_INPROC
++	else if ((opf & REQ_OP_MASK) == REQ_OP_DISCARD)
++		type = HCTX_TYPE_DISCARD;
++#endif
+ 	return type;
+ }
+ 
+diff --git a/include/linux/blk-mq.h b/include/linux/blk-mq.h
+index 3c9667854..454d748cb 100644
+--- a/include/linux/blk-mq.h
++++ b/include/linux/blk-mq.h
+@@ -489,6 +489,9 @@ enum hctx_type {
+ 	HCTX_TYPE_DEFAULT,
+ 	HCTX_TYPE_READ,
+ 	HCTX_TYPE_POLL,
++#ifdef CONFIG_UML_INPROC
++	HCTX_TYPE_DISCARD,	/* discards, when the driver has a queue for them (ubd) */
++#endif
+ 
+ 	HCTX_MAX_TYPES,
+ };

@@ -234,6 +234,12 @@ jobs:
           old="$(bash -c 'work="$1"; . kernels/lib.sh; . kernels/linux/boot/hostrows-old.env; n="${2//-/_}"; u="OLD_${n}_URL" h="OLD_${n}_SHA256"
             mkdir -p "$1/old"; cp "$(fetch "${!u}" "${!h}")" "$1/old/linux"; chmod 755 "$1/old" "$1/old/linux"; echo "$1/old/linux"' _ "$w" "$TARGET")"
           HOSTROWS_OLD="$old" kernels/linux/boot/hostrows.sh "$TARGET" "dl/$TARGET/linux" "$w" "$w/tools/zig/zig"
+      # The watcher of uml-inproc must not end a guest that gets no time (T-208).
+      - name: A host that gives 5 % of one CPU
+        if: ${{ !cancelled() && matrix.target == 'uml-inproc' }}
+        env:
+          QUOTA: require
+        run: kernels/linux/boot/quota.sh dl/uml-inproc/linux "$RUNNER_TEMP/hosts" "$RUNNER_TEMP/hosts/tools/zig/zig"
       # The pinned gVisor as a runtime of Docker. uml-inproc needs syscall user
       # dispatch, which gVisor has not: its line says so.
       - name: The same hosts in gVisor

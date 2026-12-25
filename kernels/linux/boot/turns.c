@@ -38,6 +38,7 @@
 #include <unistd.h>
 
 int turns_check(const char *line);
+int badbuf_check(const char *dir);	// badbuf.c
 
 #define MAXP 64
 #define MAXT 16
@@ -280,6 +281,9 @@ static int turns(int procs, int threads, int secs)
 int turns_check(const char *line)
 {
 	int p, t, s;
+	char dir[64];
 
+	if (sscanf(line, "badbuf %63s", dir) == 1)
+		return badbuf_check(dir);
 	return sscanf(line, "turns %d %d %d", &p, &t, &s) == 3 ? turns(p, t, s) : -1;
 }

@@ -1,0 +1,144 @@
+Subject: [PATCH] um: inproc: a program can cut its text, or have it as its file has it
+
+The kernel puts jumps in place of system calls into its copy of a program. For a shared
+library or a PIE the stubs lie in the text, mostly in its last page.
+
+1. A program that gave the end of its own text back, or mapped other memory there, ended with
+   SIGSEGV at the next system call from what was left. Now what is left gets the bytes
+   of the file first, for this process alone (um_text_goes()). um_all_see() already kept new
+   stubs out of such a text.
+2. A program that checks, copies or translates its own code met the jumps. With the flag
+   0x10000000 of personality(2) the kernel leaves the text of this program as its file has it.
+   Children and an exec keep the flag. Each system call then traps, about 1.3 us.
+
+What can go wrong: a loader maps the whole file first and then the text over it. That is no loss of
+text, and um_text_goes() sees that the same part is there again. Without that each library
+would lose its fast calls and get a private copy of its text.
+
+Reproducer: the cases "cut" and "asfile" of textpatch (kernels/linux/boot/textpatch2.c).
+---
+ arch/um/include/asm/inproc.h |  1 +
+ arch/um/inproc/image.c       |  2 ++
+ arch/um/inproc/image.h       |  6 ++++++
+ arch/um/inproc/mm.c          | 37 +++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/patch.c       |  2 +-
+ mm/vma.c                     |  3 +++
+ 6 files changed, 50 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 97b88c6d0..cf1510de3 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -317,6 +317,7 @@ void um_unmap_user(void);
+ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
+ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
++void um_text_goes(struct vm_area_struct *gone);
+ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+ 		 unsigned long len);
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index 118350560..1e1429e04 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -474,6 +474,8 @@ static bool um_loads(struct mm_struct *mm)
+ 	unsigned long nr = current->thread.regs.regs.syscall;
+ 	int i;
+ 
++	if (unlikely(current->personality & UM_TEXT_AS_FILE))
++		return false;
+ 	if (nr == __NR_execve || nr == __NR_execveat || (current->flags & PF_KTHREAD))
+ 		return true;
+ 	for (i = 0; i + 1 < AT_VECTOR_SIZE && mm->saved_auxv[i] != AT_NULL; i += 2)
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+index 9bdeb90e8..6e0c85f1f 100644
+--- a/arch/um/inproc/image.h
++++ b/arch/um/inproc/image.h
+@@ -6,6 +6,12 @@
+ #include <linux/mutex.h>
+ #include <linux/time64.h>
+ 
++/*
++ * A flag of personality(2): this program, its children and what they load get each text as its file has it. For a program that checks,
++ * copies or translates its own code. Its system calls trap, 1.3 us each. No other use of the bit is known to Linux.
++ */
++#define UM_TEXT_AS_FILE	0x10000000
++
+ #define UM_CHUNK_SHIFT	18	/* a program file is copied 256 KiB at a time */
+ #define UM_CHUNK_SIZE	(1UL << UM_CHUNK_SHIFT)
+ 
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index f123e04d8..6e21c77f6 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -1480,6 +1480,43 @@ static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, uns
+ 	mutex_unlock(&img->lock);
+ }
+ 
++/*
++ * A part of a mapping goes, or other memory comes over it. The stubs of a shared library or a PIE lie in its own text, mostly in the last
++ * page: when some of the text goes, what is left of it at this address becomes what the file has, for this process alone. The caller
++ * has taken "gone" out of the tree and holds the mmap lock. A whole text that goes, or one with the same part again, needs nothing.
++ */
++void um_text_goes(struct vm_area_struct *gone)
++{
++	struct mm_struct *mm = gone->vm_mm;
++	struct vm_area_struct *vma;
++	struct um_image *img;
++	unsigned long base = gone->vm_start - (gone->vm_pgoff << PAGE_SHIFT);
++	u64 from = (u64)gone->vm_pgoff << PAGE_SHIFT, to = from + (gone->vm_end - gone->vm_start), text, text_end;
++	VMA_ITERATOR(vmi, mm, 0);
++
++	if ((gone->vm_flags & (VM_UMIMG | VM_UMFILE)) != VM_UMIMG || mm->context.exec || !(img = READ_ONCE(file_inode(gone->vm_file)->i_um_image)))
++		return;
++	if (img->elf != 1 || img->fixed || !READ_ONCE(img->nr_sites))
++		return;
++	text = round_down(img->text_start, PAGE_SIZE);
++	text_end = round_up(img->text_end, PAGE_SIZE);
++	from = max(from, text);
++	to = min(to, text_end);
++	if (from >= to)
++		return;
++	vma = vma_lookup(mm, base + from);
++	if (vma && (vma->vm_flags & (VM_UMIMG | VM_UMFILE)) == VM_UMIMG && vma->vm_file->f_mapping == gone->vm_file->f_mapping &&
++	    vma->vm_start - (vma->vm_pgoff << PAGE_SHIFT) == base && vma->vm_end >= base + to)
++		return;			/* a loader maps the whole file first, and then the text over it */
++	vma_iter_init(&vmi, mm, base + text);
++	mutex_lock(&mm->context.map_lock);
++	for_each_vma_range(vmi, vma, base + text_end)
++		if ((vma->vm_flags & (VM_UMIMG | VM_UMFILE)) == VM_UMIMG && vma->vm_file->f_mapping == gone->vm_file->f_mapping &&
++		    vma->vm_start - (vma->vm_pgoff << PAGE_SHIFT) == base)
++			um_debug_sites(mm, vma, vma->vm_start, NULL, vma->vm_end - vma->vm_start, UM_DEBUG_PROTECT);
++	mutex_unlock(&mm->context.map_lock);
++}
++
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ {
+ 	struct vm_area_struct *vma = vmf->vma;
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index 92e6d01a4..2b54a7f75 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -1356,7 +1356,7 @@ void um_patch_syscall(unsigned long ip)
+ 	bool promote = false;
+ 	u64 pos;
+ 
+-	if (!um_patching || test_thread_flag(TIF_SINGLESTEP) || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
++	if (!um_patching || unlikely(current->personality & UM_TEXT_AS_FILE) || test_thread_flag(TIF_SINGLESTEP) || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
+ 		return;
+ 	vma = vma_lookup(mm, ip);
+ 	if (vma && (vma->vm_flags & (VM_UMIMG | VM_EXEC | VM_WRITE)) == (VM_UMIMG | VM_EXEC)) {
+diff --git a/mm/vma.c b/mm/vma.c
+index a4050cbd2..a37d25b46 100644
+--- a/mm/vma.c
++++ b/mm/vma.c
+@@ -1454,6 +1454,9 @@ static void vms_complete_munmap_vmas(struct vma_munmap_struct *vms,
+ 		return;
+ 
+ #ifdef CONFIG_UML_INPROC
++	mas_set(mas_detach, 0);
++	mas_for_each(mas_detach, vma, ULONG_MAX)
++		um_text_goes(vma);
+ 	if (!vms->um_replaced) {
+ 		mas_set(mas_detach, 0);
+ 		mas_for_each(mas_detach, vma, ULONG_MAX)
