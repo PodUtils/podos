@@ -35,6 +35,8 @@ t "/ has all of its disk" sh -c 'd=$(blockdev --getsize64 "$(findmnt -nro SOURCE
 t "the CA of the seed" sh -c 'ls /usr/local/share/ca-certificates/podos-vm-seed-*.crt | wc -l | grep -x 1 && openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-certificates/podos-vm-seed-*.crt'
 t "IPv6 of the seed" sh -c 'ip -6 addr show dev eth0 | grep "inet6 2001:db8:127::2/64 scope global" && ip -6 route show default | grep "via fe80::1 dev eth0"'
 t "sysctl: the image, then the command line" sh -c 'test "$(sysctl -n vm.dirty_bytes vm.dirty_background_bytes | paste -sd,)" = 209715200,41943040'
+# A setting that comes after eth0 is up changes nothing.
+t "eth0 has the queue fq, which drops nothing by age" sh -c 'tc qdisc show dev eth0 | tee /dev/stderr | grep -q "^qdisc fq "'
 t "capability of ping" sh -c 'getcap /usr/bin/ping | grep cap_net_raw'
 # noinit_itable is in the superblock: no word of the command line sets it.
 t "root mounted with discard and noinit_itable" sh -c 'findmnt -no OPTIONS / | grep discard && grep -qx noinit_itable "/proc/fs/ext4/$(basename "$(findmnt -nro SOURCE /)")/options" && ! pgrep ext4lazyinit'

@@ -294,6 +294,10 @@ names a file of words that must not occur either.
 * Forwarding is on before Docker starts (`/usr/lib/sysctl.d/60-podos-vm.conf`).
   Docker then leaves the policy of `FORWARD` at `ACCEPT`, and Incus, LXD and
   libvirt have a network beside it.
+* The interface has the queue `fq` (`net.core.default_qdisc`, the same file). The
+  `fq_codel` of Ubuntu drops packets by their age: after passt stood still for 5 s
+  under full load, 10 of 36 TCP connections hung for a minute or more, and 0 of 44
+  with `fq` (T-330).
 * Writers wait when 200 MB are not on the disk yet (`vm.dirty_bytes`, the same
   file). On a slow disk of the host (some 10 MB/s) a login fell from 16 s to half
   a second, `docker stop` from 30 s to 5 to 10 s, and builds took the same time.
