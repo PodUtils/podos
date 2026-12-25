@@ -28,10 +28,8 @@ then take the next entry. A new podvm ask on GitHub #2 (a kwemu patch, a
 target change) comes first. GitHub #25 lists every open issue of podos and
 each sibling issue addressed to podos, with its state.
 
-1. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Version 10
-   (0001-0012, `ee8373f5`, with the fix of T-102) is released in
-   `vm-20261218-b1258e1`, with no `HOLD`. Next: `HZ=250` and the other items
-   of its steps 4 and 5.
+1. T-095 (P1, M1, partial): The kernel target `uml-inproc`. Next: the proofs that its
+   entry names (a fast reader of `/proc/meminfo`, the seal that is busy).
 2. T-070 (P3, M1): Fewer host mappings for UML guest memory (GitHub #41).
 3. T-071 (P3, M1, partial): The UML backlog of GitHub #41: step 1 (the
    coverage checks, with a delayed FUSE read) is in; items 2 to 6 and 8
