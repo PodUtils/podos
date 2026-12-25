@@ -11039,16 +11039,18 @@ fork with a new host process takes more than 1 ms, most of it in one step.
 
 ## Premise
 
-Measured on GitHub runners (AMD EPYC), old and new in turns; the two kernels differ in
-0164 and 0165 only:
+Measured on GitHub runners (two AMD EPYC, one Intel Xeon), old and new in turns; the
+two kernels differ in 0164 and 0165 only:
 
-* Root on ext4, 3 runs: fork+exec 1.4 to 1.9 ms, with 0164 12 to 22 % longer. 200 times
-  `/bin/true` in a shell, 0.35 ms each: 6 to 9 % shorter. `make` of Lua: up to 2 %
+* Root on ext4, 3 runs: fork+exec 1.4 to 1.9 ms. With 0164 it took 10 to 13 % longer
+  with 1 CPU in each run. With 4 CPUs: 22 % and 12 % longer, and on the Intel CPU no
+  sure difference (-3 % [-11..+20]). 200 times `/bin/true` in a shell, 0.35 ms each: 6
+  to 9 % shorter. `make` of Lua: up to 2 %
   shorter.
 * The initramfs as root, 3 boots each (run 51712074942): no difference, 1.47 ms with
   both. So the effect needs something of the first case.
-* Longer waits in `um_handoff()` and `um_claim()` change nothing: 2.5 times the rounds
-  (run 51706427520).
+* Longer waits in `um_handoff()` and `um_claim()` do not help: 2.5 times the rounds (run
+  51706427520), or waits in time, 150 and 60 us (run 51708904405).
 * `um.trace=1` in the second case: each step of a start takes the same time in both
   kernels. 2.1 of 3.55 million cycles lie between `child:map` and `child:ready`: the
   new process fills the busy kernel memory, 2 blocks of 2 MiB (`um_map_hot()`,

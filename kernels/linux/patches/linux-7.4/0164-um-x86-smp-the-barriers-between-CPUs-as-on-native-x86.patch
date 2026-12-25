@@ -55,7 +55,7 @@ each: the change of the median. "=": the interval of 95 % includes 0.
   make (Lua, -O0)                -2.2 %     =        =
 
 uml-inproc does not take this patch: most operations gain there too, but fork+exec
-of the bench takes 12 to 22 % longer, and the cause is not known (T-216).
+of the bench took 10 to 22 % longer in most runs, and the cause is not known (T-216).
 
 Origin: podos, T-160. Linux 7.4 has this fault.
 
