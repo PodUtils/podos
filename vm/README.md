@@ -356,11 +356,34 @@ the host (T-202).
 (`kernels/README.md`, read the limits there). The host user needs the right to
 open the devices, and nothing else: no root, no `/dev/kvm`.
 
-The whole test below passed on a Tesla T4 with the driver 580.82.07 (2026-12-25,
-20 minutes): CUDA in the guest and in a Docker container, killed programs, memory
-pressure. Copies of pinned memory ran at 11.9 GB/s, on the host at 12.4 GB/s. Not
-tested: other models, two GPUs, two guests with one GPU, graphics, a gVisor sandbox
-with a GPU (T-153).
+How to get a GPU into the machine:
+
+```sh
+sh devices.sh                       # /dev/nvidiactl,/dev/nvidia-uvm,/dev/nvidia0
+sh driver-files.sh seed/driver      # at each start: 0.8 GB, the driver of this host
+# the command line of "Use", and: hostdev=$(sh devices.sh) uml_threads=8
+ssh -p 2022 agent@127.0.0.1 nvidia-smi -L
+ssh -p 2022 agent@127.0.0.1 docker run --rm --device nvidia.com/gpu=all IMAGE PROGRAM
+```
+
+Nothing is done by hand in the machine. The three scripts are files of the `vm-*`
+release, `vm-gpu-NAME`.
+
+Measured on two hosts with a Tesla T4, 2 CPUs and the driver 580.82.07 (2026-12-25):
+
+* The whole test below passes, with this disk and no step by hand.
+* Two machines used the GPU at the same time. `kill -9` of a program, or of one machine in
+  the middle of its work, did not disturb the other one, and the host had its GPU back
+  after 1.2 s.
+* CUDA also ran in a machine in a gVisor sandbox. That was a test build of `runsc`, because
+  the released one does not start on that host. The first start took 6 minutes there.
+
+* Copies of pinned memory ran at 10.5 to 11.6 GB/s, on the host at 12.1 to 13.0. A
+  program that sleeps until the GPU is ready copies at 2.7 GB/s, and one that makes many short calls does
+  a third of the work of the host (T-310). So keep the default of CUDA, which does not sleep.
+
+Not tested: other models, two GPUs, graphics, a released `runsc` with a GPU, a container with
+the GPU in a gVisor sandbox (T-153).
 
 | File | What |
 | --- | --- |
@@ -373,13 +396,9 @@ with a GPU (T-153).
 test with no person in it: PASS or FAIL as the last line, each step in
 `WORKDIR/result.tsv`.
 
-What the launcher does. The three scripts are files of the `vm-*` release, `vm-gpu-NAME`:
-
-1. `hostdev=$(sh devices.sh)` goes to the command line of the kernel,
-   with `seccomp=on`. `uml_threads=8` lets the threads of a program run side by
-   side, which a loader of training data needs (`kernels/README.md`, "Threads").
-2. `sh driver-files.sh SEED/driver`, at each start: the driver of a hosted
-   machine can change between two starts.
+`uml_threads=8` lets the threads of a program run side by side, which a loader of training
+data needs (`kernels/README.md`, "Threads"). The driver of a hosted machine can change
+between two starts, so copy it at each start.
 
 What the disk does at each boot (`podos-vm-gpu.service`), before Docker starts: `driver/`
 goes to `/usr/local/nvidia` when it is new, its programs into the `PATH`, its libraries into
@@ -388,8 +407,7 @@ devices that are there. Then `docker run --device nvidia.com/gpu=all` works. The
 does not make NVIDIA the runtime of Docker. `/` needs room for the driver (0.5 to 1 GB).
 
 When a part is missing, `rw/problems` of the seed has a line `driver: ` with the reason,
-and the machine boots all the same. This start with no step by hand has run on machines with
-no GPU only (`vm/boot/check.sh`). The T4 test above did the same steps by hand.
+and the machine boots all the same.
 
 ## A machine that moves between hosts
 

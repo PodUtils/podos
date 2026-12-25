@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 227 entries: 43 open, 24 partial, 0 blocked, 160 done.
+`TODO/INDEX.md` holds 228 entries: 43 open, 24 partial, 0 blocked, 161 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -94,67 +94,68 @@ each sibling issue addressed to podos, with its state.
     hand (GitHub #72).
 34. T-154 (P3, M1): uml-smp: a program that had threads gives no stub back to
     the pool.
-35. T-155 (P3, M1): hostdev=: an ioctl() that waits takes a CPU of the guest.
-36. T-182 (P2, M1): The check hostvdso fails at times where the host refuses
+35. T-182 (P2, M1): The check hostvdso fails at times where the host refuses
     personality().
-37. T-183 (P2, M1): uml-smp: threads side by side lose time when they map and
+36. T-183 (P2, M1): uml-smp: threads side by side lose time when they map and
     unmap memory.
-38. T-184 (P3, M1): On gVisor the ptrace mode counts a third of the user time
+37. T-184 (P3, M1): On gVisor the ptrace mode counts a third of the user time
     as system time.
-39. T-200 (P3, M2): No UML kernel starts in a machine of uml-inproc.
-40. T-201 (P2, M2): Words that each launcher gives and that the UML kernels
+38. T-200 (P3, M2): No UML kernel starts in a machine of uml-inproc.
+39. T-201 (P2, M2): Words that each launcher gives and that the UML kernels
     can know.
-41. T-203 (P2, M2): A UML kernel does not tell its guest what is built into
+40. T-203 (P2, M2): A UML kernel does not tell its guest what is built into
     it.
-42. T-214 (P3, M2): A UML guest with no mem= gets 64 MB, and each launcher has
+41. T-214 (P3, M2): A UML guest with no mem= gets 64 MB, and each launcher has
     a formula.
-43. T-196 (P2, M1): A UML guest whose memory file is on a disk stands still
+42. T-196 (P2, M1): A UML guest whose memory file is on a disk stands still
     when the host throttles writers.
-44. T-135 (P3, M1): tb-link of riscv64 stopped once under qemu-pcache, not
+43. T-135 (P3, M1): tb-link of riscv64 stopped once under qemu-pcache, not
     explained.
-45. T-208 (P1, M1, partial): uml-inproc says nothing when a guest CPU stands
+44. T-208 (P1, M1, partial): uml-inproc says nothing when a guest CPU stands
     still.
-46. T-221 (P2, M1): uml-inproc: a guest CPU writes to the disk itself, and
+45. T-221 (P2, M1): uml-inproc: a guest CPU writes to the disk itself, and
     another host thread takes it over when that lasts.
-47. T-222 (P2, M1): UML: calls of the host that can wait and that a guest CPU
+46. T-222 (P2, M1): UML: calls of the host that can wait and that a guest CPU
     still makes.
-48. T-223 (P3, M1): uml-inproc: 64 writes that wait for room on the host keep
+47. T-223 (P3, M1): uml-inproc: 64 writes that wait for room on the host keep
     each discard out.
-49. T-230 (P2, M1): UML: a write-back for hostfs, so that small writes on a
+48. T-230 (P2, M1): UML: a write-back for hostfs, so that small writes on a
     share are fast again.
-50. T-175 (P3, M2): uml-inproc: the speed of the memory guard on an aged
+49. T-175 (P3, M2): uml-inproc: the speed of the memory guard on an aged
     guest, and what each program costs the host.
-51. T-232 (P2, M2): No image of podos has a browser, or Docker for a box of
+50. T-232 (P2, M2): No image of podos has a browser, or Docker for a box of
     its own.
-52. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
-53. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
-54. T-218 (P3, M2): Downloads of a build that have one source and no pin of
+51. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
+52. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
+53. T-218 (P3, M2): Downloads of a build that have one source and no pin of
     podos.
-55. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
+54. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
     an 8370C.
-56. T-290 (P3, M2): docker load takes no OCI archive of podos.
-57. T-270 (P1, M1, partial): UML: a file on a share loses data when its other
+55. T-290 (P3, M2): docker load takes no OCI archive of podos.
+56. T-270 (P1, M1, partial): UML: a file on a share loses data when its other
     hard link is looked up.
-58. T-271 (P2, M1, partial): UML: a limit for the size of a file on the host
+57. T-271 (P2, M1, partial): UML: a limit for the size of a file on the host
     ends the guest.
-59. T-273 (P3, M2): UML: a program that opens a name on a share gets the file
+58. T-273 (P3, M2): UML: a program that opens a name on a share gets the file
     that had this name before.
-60. T-274 (P1, M1, partial): UML: a program writes into another file of the
+59. T-274 (P1, M1, partial): UML: a program writes into another file of the
     host after a rename there.
-61. T-242 (P3, M1): uml-smp: a write to a hostfs share was still open after 5
+60. T-242 (P3, M1): uml-smp: a write to a hostfs share was still open after 5
     s, on a kernel that waits in each poll.
-62. T-250 (P3, M2): uml-inproc: two old findings under memory pressure that
+61. T-250 (P3, M2): uml-inproc: two old findings under memory pressure that
     nobody has shown again.
-63. T-251 (P3, M2): uml-inproc: the disk threads hold the guest back before
+62. T-251 (P3, M2): uml-inproc: the disk threads hold the guest back before
     the host does.
-64. T-252 (P3, M2): uml-inproc: a guest CPU whose process the host has ended
+63. T-252 (P3, M2): uml-inproc: a guest CPU whose process the host has ended
     waits for a new one with interrupts off.
-65. T-260 (P2, M2): A program under a small memory limit is ended for huge
+64. T-260 (P2, M2): A program under a small memory limit is ended for huge
     pages that it does not use.
-66. T-261 (P3, M2): uml-inproc: who fills pipes is not found after a walk that
+65. T-261 (P3, M2): uml-inproc: who fills pipes is not found after a walk that
     was cut off.
-67. T-262 (P3, M2): A guest that is full of pipes ends its largest programs,
+66. T-262 (P3, M2): A guest that is full of pipes ends its largest programs,
     not the one that fills them.
+67. T-310 (P2, M1): hostdev=: a program that sleeps until the GPU is ready
+    copies slowly.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

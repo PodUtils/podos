@@ -7,15 +7,15 @@ each with its SHA-256).
 | Target | Tree | Output | Use |
 | --- | --- | --- | --- |
 | `unkernel` | `pithings/unkernel` (pin in `unkernel/pin.env`) plus `unkernel/patches/` | `unkernel.wasm`, `alpine.erofs`, `debian.erofs`, `distros.json` | podvm `unkernel` rung: Linux 7.3 on wasm64 with the kwemu aarch64 CPU |
-| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0053`) and `linux/patches/linux-7.4/0007`, `0044`, `0112`, `0113`, `0165` and `0200` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
-| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044`, `0112`, `0113`, `0165` and `0200` | `Image` | QEMU `virt` under TCG |
-| `tcg-riscv64` | Linux 7.4 plus `0044`, `0090`, `0112`, `0113`, `0165` and `0200` | `Image` | QEMU `virt` under TCG |
-| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006`, `0044`, `0112`, `0113`, `0165` and `0200` | `vmlinux` | QEMU `virt` under TCG |
-| `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165` and `0200` | `vmlinux` | QEMU `pseries` under TCG |
-| `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165` and `0200` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
-| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113`, `0165` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
+| `pvm-guest` | Linux 7.4 plus `linux/patches/pvm-74/` (PVM of `kholia/linux` `pvm-730`, merged by podos; `0001` to `0053`) and `linux/patches/linux-7.4/0007`, `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `vmlinux`, `bzImage` | podvm `machine` tier under PVM, KVM and TCG; Firecracker, Cloud Hypervisor, QEMU with qboot |
+| `tcg-arm64` | Linux 7.4 (kernel.org) plus `linux/patches/linux-7.4/0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `Image` | QEMU `virt` under TCG |
+| `tcg-riscv64` | Linux 7.4 plus `0044`, `0090`, `0112`, `0113`, `0165`, `0190` and `0200` | `Image` | QEMU `virt` under TCG |
+| `tcg-loongarch64` | Linux 7.4 plus `linux/patches/linux-7.4/0001`, `0006`, `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `vmlinux` | QEMU `virt` under TCG |
+| `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `vmlinux` | QEMU `pseries` under TCG |
+| `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
+| `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
 | `uml` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0014`, `0018`, `0021`, `0024` to `0032`, `0034`, `0036`, `0040`, `0041`, `0043`, `0044`, `0046` to `0054`, `0057` to `0060`, `0062` to `0065`, `0070` to `0073`, `0075`, `0080` to `0086`, `0100` to `0103`, `0110`, `0112`, `0121` to `0123`, `0125` to `0131`, `0133`, `0134`, `0140`, `0142`, `0143`, `0150`, `0152`, `0165`, `0170`, `0175`, `0180` to `0183` and `0200` | `linux` (static, glibc of the pinned Debian 13 sysroot) | podvm `uml` rung, one CPU (ptrace), untrusted images inside an outer sandbox |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0164`, `0165`, `0170`, `0175`, `0180` to `0183` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0164`, `0165`, `0170`, `0175`, `0180` to `0183`, `0186`, `0187` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung, SMP in seccomp mode (`seccomp=on`), trusted images only |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0053`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044`, `0165` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -1085,9 +1085,14 @@ address space for each program. Read this before you use it:
 * The node in `/dev` has the permission bits of the host. When the guest has a
   device of this name itself (`/dev/zero`, `/dev/fuse`), its own node stays: give
   a NAME (`hostdev=/dev/fuse:host-fuse`).
-* An `ioctl()` that waits for something takes a CPU of the guest while it waits,
-  a signal does not interrupt it, and each change of the mappings of that program
-  waits for its end. A GPU has no such calls in normal work.
+* An `ioctl()` that waits takes no CPU of the guest, and a signal ends it (`0186`). When it
+  lasts more than about 10 ms, a change of the mappings of the program can end it, too, and
+  the kernel makes it again: a timeout in it then starts again. When as many threads of a
+  program as `uml_threads=` are in such calls, its other threads wait: with `uml_threads=1` one
+  is enough. A driver that waits with signals off cannot be stopped.
+* A terminal of the host (`/dev/pts/N`) needs a NAME, and has another major number in the guest
+  (`0187`).
+* `uml-inproc` and `uml` have no `hostdev=`.
 * An `ioctl()` that makes a file descriptor fails with `EOPNOTSUPP`: the file would
   be in the host process only. So an export of GPU memory as a DMA buffer does not
   work.

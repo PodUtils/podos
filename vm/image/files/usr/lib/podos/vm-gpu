@@ -23,7 +23,9 @@ given=$seed
 fault() {
 	echo "vm-gpu: $*" >&2
 	[ -z "$given" ] || exit 1
-	mkdir -p "$run/gpu-rw" && echo "driver: $*" >>"$run/problems"
+	mkdir -p "$run/gpu-rw"
+	# A second start of the unit writes no second line.
+	grep -qxF "driver: $*" "$run/problems" 2>/dev/null || echo "driver: $*" >>"$run/problems"
 	# podos-vm-alive can have written rw/problems before this line.
 	mount -t hostfs -o /seed/rw none "$run/gpu-rw" 2>/dev/null &&
 		{ cp "$run/problems" "$run/gpu-rw/problems.new" && mv "$run/gpu-rw/problems.new" "$run/gpu-rw/problems"; umount "$run/gpu-rw"; }

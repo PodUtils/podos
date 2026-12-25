@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**227 entries: 43 open, 24 partial, 0 blocked, 160 done.**
+**228 entries: 43 open, 24 partial, 0 blocked, 161 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 13 | 9 | 0 | 66 | 88 |
-| P3 | 29 | 7 | 0 | 26 | 62 |
-| All | 43 | 24 | 0 | 160 | 227 |
+| P2 | 14 | 9 | 0 | 66 | 89 |
+| P3 | 28 | 7 | 0 | 27 | 62 |
+| All | 43 | 24 | 0 | 161 | 228 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -178,7 +178,7 @@ There is no `XL`: split larger work into two entries.
 | [T-152](core.md) | P1 | S | M1 | defect | done | gVisor maps a sealed table into each stub, and no UML kernel starts there |
 | [T-153](core.md) | P1 | M | M3 | feature | partial | A GPU of the host in the guest with no step by hand (GitHub #72) |
 | [T-154](core.md) | P3 | S | M1 | measurement | open | uml-smp: a program that had threads gives no stub back to the pool |
-| [T-155](core.md) | P3 | M | M1 | defect | open | hostdev=: an ioctl() that waits takes a CPU of the guest |
+| [T-155](core.md) | P3 | M | M1 | defect | done | hostdev=: an ioctl() that waits takes a CPU of the guest |
 | [T-156](core.md) | P2 | S | M1 | feature | done | The usual UML kernels lack options that a distribution uses |
 | [T-157](core.md) | P1 | S | M3 | defect | open | The released reader of podcrates reads no manifest of podos-artifact-2 |
 | [T-158](core.md) | P2 | S | M1 | defect | partial | uml-inproc does not check that the host has FSGSBASE and XSAVE |
@@ -265,5 +265,6 @@ There is no `XL`: split larger work into two entries.
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
 | [T-290](core.md) | P3 | S | M2 | feature | partial | docker load takes no OCI archive of podos |
 | [T-300](core.md) | P2 | S | M2 | defect | done | The check of a full disk raced with the repair of the system and with journald |
+| [T-310](core.md) | P2 | M | M1 | measurement | open | hostdev=: a program that sleeps until the GPU is ready copies slowly |
 | [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
 | [T-331](core.md) | P2 | S | M1 | defect | done | passt resets a connection when a program of the guest reads nothing for four minutes |
