@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**233 entries: 48 open, 23 partial, 0 blocked, 162 done.**
+**233 entries: 46 open, 23 partial, 0 blocked, 164 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 19 | 8 | 0 | 67 | 94 |
+| P2 | 17 | 8 | 0 | 69 | 94 |
 | P3 | 28 | 7 | 0 | 27 | 62 |
-| All | 48 | 23 | 0 | 162 | 233 |
+| All | 46 | 23 | 0 | 164 | 233 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -268,8 +268,8 @@ There is no `XL`: split larger work into two entries.
 | [T-310](core.md) | P2 | M | M1 | measurement | open | hostdev=: a program that sleeps until the GPU is ready copies slowly |
 | [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
 | [T-331](core.md) | P2 | S | M1 | defect | done | passt resets a connection when a program of the guest reads nothing for four minutes |
-| [T-332](core.md) | P2 | S | M1 | defect | open | passt resets a new connection to the guest when the guest still has an old one with the same port |
-| [T-333](core.md) | P2 | S | M1 | defect | open | uml-inproc: /proc/PID/smaps does not count private memory |
+| [T-332](core.md) | P2 | S | M1 | defect | done | passt resets a new connection to the guest when the guest still has an old one with the same port |
+| [T-333](core.md) | P2 | S | M1 | defect | done | uml-inproc: /proc/PID/smaps does not count private memory |
 | [T-334](core.md) | P2 | M | M1 | defect | open | uml-inproc: the watcher does not see each wait for a claim of a stopped process |
 | [T-335](core.md) | P2 | M | M1 | defect | open | passt: what a reader found beside the repair 0016 |
 | [T-336](core.md) | P2 | M | M1 | defect | open | UML: small findings of the readers of 2026-12-26 |

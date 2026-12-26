@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Sat, 26 Dec 2026 04:20:00 +0000
+Subject: [PATCH] tcp: an old ACK does not end a new connection to the guest
+
+After passt ends and starts again, the guest still has the connections of the old
+one. When the host connects from a port that such a connection had, the guest
+answers our SYN with an ACK of the old connection (RFC 5961). passt took that for a
+wrong answer and reset the new connection.
+
+It now does what a host does (RFC 9293, 3.10.7.3): a reset with the number of
+that ACK, which ends the old connection in the guest, and the SYN once more, at
+once. The new connection stays. Each such round counts as one try of the SYN, so
+a guest that answers like this for ever gets as many as one that does not answer.
+
+An ACK that is right for our SYN but has no SYN of its own changes nothing.
+
+vm/passt/check.py has the case "an old ACK first".
+---
+ tcp.c | 41 ++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 36 insertions(+), 5 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+index 94178fa..a0d1958 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2531,6 +2531,17 @@ static void tcp_rst_no_conn(const struct ctx *c, int af,
+ 	tap_send_single(c, buf, rst_l2len);
+ }
+ 
++/**
++ * tcp_syn_retry_limit() - Share one budget between timed and immediate retries
++ * @c:		Execution context
++ *
++ * Return: maximum number of SYN retransmissions
++ */
++static unsigned int tcp_syn_retry_limit(const struct ctx *c)
++{
++	return MIN(TCP_MAX_RETRIES, c->tcp.syn_retries + c->tcp.syn_linear_timeouts);
++}
++
+ /**
+  * tcp_tap_handler() - Handle packets from tap and state transitions
+  * @c:		Execution context
+@@ -2604,6 +2615,30 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 
+ 	flow_trace(conn, "packet length %zu from tap", l4len);
+ 
++	if (conn->events & SOCK_ACCEPTED) {
++		/* Our SYN carries no data. Only ISN + 1 acknowledges it. */
++		if (th->ack && ntohl(th->ack_seq) != conn->seq_ack_from_tap + 1) {
++			if (th->rst)
++				return packet_next(p, idx) - idx;
++			if (conn->retries >= tcp_syn_retry_limit(c))
++				goto reset;
++
++			/* The guest may still have the old connection. Reset
++			 * it at its RCV.NXT before sending our SYN again.
++			 */
++			tcp_rst_no_conn(c, af, saddr, daddr, flow_lbl, th, l4len);
++			conn->seq_to_tap = conn->seq_ack_from_tap;
++			if (tcp_send_flag(c, conn, SYN, now))
++				goto reset;
++			conn->retries++;
++			conn_flag(c, conn, SYN_RETRIED, now);
++			conn_flag(c, conn, ACK_FROM_TAP_DUE, now);
++			return packet_next(p, idx) - idx;
++		}
++		if ((th->rst && !th->ack) || (th->ack && !th->rst && !th->syn))
++			return packet_next(p, idx) - idx;
++	}
++
+ 	if (th->rst) {
+ 		tcp_sock_rst(c, conn, now);
+ 		return packet_next(p, idx) - idx;
+@@ -2977,11 +3012,7 @@ void tcp_timer_handler(const struct ctx *c, union epoll_ref ref,
+ 		conn->ack_from_tap_since = tcp_clock(now);
+ 
+ 		if (!(conn->events & ESTABLISHED)) {
+-			unsigned int max;
+-
+-			max = c->tcp.syn_retries + c->tcp.syn_linear_timeouts;
+-			max = MIN(TCP_MAX_RETRIES, max);
+-			if (conn->retries >= max) {
++			if (conn->retries >= tcp_syn_retry_limit(c)) {
+ 				flow_dbg(conn, "handshake timeout");
+ 				tcp_rst(c, conn, now);
+ 			} else {

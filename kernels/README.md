@@ -1525,6 +1525,7 @@ fault of this kernel that lost memory or ended the machine:
 | no process left | the host makes no more processes and ends those of the guest: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `badbuf` | 17 system calls with a buffer that ends at a page with no access: each one returns, with all bytes up to the bad one or with EFAULT, as Linux on x86 does (T-272, patch `inproc/0154`) |
 | `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`). When the host refuses to move memory (its limit of mappings), `mremap()` fails and all bytes stay (patch `inproc/0158`) |
+| `smaps` | `smaps` and `smaps_rollup` agree with `status` to 5 %, for a program with 50 MB of its own and for its child (T-333, patch `inproc/0168`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |

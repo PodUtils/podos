@@ -325,8 +325,10 @@ def main(argv):
     passt = os.path.abspath(argv[1])
     with workdir("passt-check-") as d:
         check(passt, d)
-        import guest6  # it needs this file
+        import forward  # it needs this file, and so does guest6
+        import guest6
         if guest6.here():
+            forward.with_ipv6(passt, d, guest6)
             guest6.cases(passt, d)
         else:
             print("passt check: IPv6: skipped: this host has none")
@@ -415,11 +417,9 @@ def check(passt, d):
         uploads(g, socket.create_server(("127.0.0.1", 0)), 30, "pause", first=4500, pause=2 << 20, mib=16)
         idle(g, p.pid, 20)
 
-        c = socket.socket()
-        c.setblocking(False)
-        c.connect_ex(("127.0.0.1", hport))
-        fl, seq, _, _, sp = g.recv(22)
-        need(fl & SYN, "forward: a connection of the host reaches port 22 of the guest")
+        import forward  # it needs this file
+        for limit in (True, False):
+            forward.old_ack(g, "127.0.0.1", hport, limit)
 
         path = os.path.join(d, "net.sock")
         need(other_process(path) and g.heard(), "again: another process is refused, and the client stays")

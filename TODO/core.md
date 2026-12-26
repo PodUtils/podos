@@ -8686,6 +8686,8 @@ checked the first in the code:
 * A narrower linear range (MSR) leaves the shadow entries outside it in use.
 * To be settled: `gfn_to_pfn_cache_invalidate_all()` against the last access of the switcher to the PVCS page.
 
+Patches `0054` to `0057` of 2026-12-26 close the first, the third, the fourth and the fifth. No test shows them.
+
 ## Prove
 
 ```sh
@@ -14464,7 +14466,7 @@ the official build. It was reset after 246 s without the patch.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -14491,6 +14493,16 @@ the SYN again. The reset ends the old connection in the guest.
 vm/passt/check.py PASST   # forward: the guest answers the SYN with an old ACK first, and then takes the connection
 ```
 
+## Done
+
+2026-12-26, patch `0017` of passt: an ACK of an old connection gets a reset with its own number, and the SYN goes out
+again at once. The new connection stays. Each round counts as one try of the SYN. `vm/passt/forward.py` is the
+test, with IPv4 and IPv6: red with the passt of `0016`, green with `0017`.
+
+The test with IPv6 found one more: on a host with no IPv6 route passt sent each new connection from the host to
+the address `::`, because `-a` was not taken in local mode. Patch `0018`. podos starts passt with `-4`, so no machine
+of podos had it.
+
 # T-333: uml-inproc: /proc/PID/smaps does not count private memory
 
 **Source:** a consumer, 2026-12-26
@@ -14498,7 +14510,7 @@ vm/passt/check.py PASST   # forward: the guest answers the SYN with an old ACK f
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -14521,6 +14533,16 @@ was not looked at. The cause is not known.
 ```sh
 kernels/linux/build.sh uml-inproc boot   # a program with 50 MB: smaps and status agree to 5 %
 ```
+
+## Done
+
+2026-12-26, patch `inproc/0168`. The cause: `smaps` walks the page tables of the guest, and private memory has no entry
+there. The kernel now asks the host for these ranges (`/proc/self/pagemap` in the process of the program). A
+program with 55,348 kB in `RssAnon` had 3,200 kB in `smaps`, and has 55,332 now. It costs 4.5 ms for 400 MiB. The
+check `smaps` of `check-inproc.sh` is red without it. `uml-smp` never had this: its pages are pages of the guest.
+
+`VmRSS` leaves out the pages of a file that is mapped with `MAP_PRIVATE` and only read; `smaps` counts them. A page that
+several programs share counts as half in `Pss`: the host does not tell with how many it is shared.
 
 # T-334: uml-inproc: the watcher does not see each wait for a claim of a stopped process
 

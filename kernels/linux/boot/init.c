@@ -80,6 +80,7 @@ int swapthp_check(const char *dev, long mib, long limit);
 int forkburst_check(int n, int ms);
 int umlthreads_check(const char *line);
 int moveback_check(void);
+int smaps_check(void);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -350,7 +351,7 @@ static const struct {
 } plain[] = {
 	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check}, {"nxjump limit\n", nxlimit_check},
 	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
-	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"fpregs\n", fpregs_check}, {"swapwin\n", swapwin_check}, {"moveback\n", moveback_check}, {"forkframe\n", forkframe_check}, {NULL, NULL},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"fpregs\n", fpregs_check}, {"swapwin\n", swapwin_check}, {"smaps\n", smaps_check}, {"moveback\n", moveback_check}, {"forkframe\n", forkframe_check}, {NULL, NULL},
 };
 
 // Run the checks of the list file path; -1 when there is no such file.

@@ -1,0 +1,203 @@
+Subject: [PATCH] um: inproc: smaps counts the memory of a program that the host has
+
+/proc/PID/smaps and smaps_rollup walk the page tables of the guest. The private memory of a
+program is memory of its host process and has no entry there, so a program with 55 MB showed 3 MB.
+/proc/PID/status adds that memory since 0103.
+
+After the walk the kernel now asks the host for such a range: it reads /proc/self/pagemap in the
+process of the program, 512 pages at a time. A page that the guest maps itself is counted by the
+walk only.
+
+What can go wrong:
+- The host does not tell with how many a page is shared, only that it is. Such a page counts as
+  half in Pss, which is right for two programs and too much for more.
+- Each page counts as referenced, and each anonymous one as dirty.
+- Where the host has no /proc, smaps says what it said before.
+- pagemap, numa_maps and clear_refs still know the pages of the guest only.
+
+It costs 4.5 ms for a program of 400 MiB.
+
+Reproducer: "smaps" of kernels/linux/boot/check-inproc.sh.
+
+---
+ arch/um/include/asm/inproc.h |   9 ++++
+ arch/um/inproc/mm.c          | 101 +++++++++++++++++++++++++++++++++++++++++++
+ fs/proc/task_mmu.c           |  26 +++++++++++
+ 3 files changed, 136 insertions(+)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 998ec86..f967928 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -306,6 +306,15 @@ void um_fpu_save(struct task_struct *t);
+ extern u64 um_xmask;
+ 
+ /* mm.c */
++struct um_smaps_pages {
++	unsigned long private_anon;
++	unsigned long shared_anon;
++	unsigned long private_file;
++	unsigned long shared_file;
++};
++
++void um_smaps_count(struct vm_area_struct *vma, unsigned long start,
++		    struct um_smaps_pages *pages);
+ bool um_vma_is_host(struct vm_area_struct *vma);
+ bool um_has_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end);
+ pte_t *um_map_begin_beside(struct mm_struct *mm, unsigned long addr, spinlock_t **ptl, unsigned long *flags);
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 559a157..eaec002 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -35,6 +35,7 @@
+ #include "hostcall.h"
+ #include "image.h"
+ #include "../../../mm/internal.h"
++#include <linux/fcntl.h>
+ 
+ struct um_hproc *um_hp_new(const void *key);
+ 
+@@ -725,6 +726,106 @@ static void um_in_mm(struct mm_struct *mm, void (*fn)(void *), void *arg)
+ 		um_run_in_mm(mm, false, um_visit_fn, &v, fn != um_protect_fn && fn != um_move_fn);
+ }
+ 
++struct um_smaps_batch {
++	unsigned long start;
++	unsigned int nr;
++	unsigned int got;
++	u64 entry[512];
++};
++
++/* Open in the target. Its host descriptor table may differ from ours. */
++static void um_read_pagemap(void *arg)
++{
++	struct um_smaps_batch *b = arg;
++	long fd, bytes;
++
++	fd = hsys(__NR_openat, AT_FDCWD, "/proc/self/pagemap",
++		  O_RDONLY | O_CLOEXEC, 0, 0, 0);
++	if (fd < 0)
++		return;
++	bytes = hsys(__NR_pread64, fd, b->entry, b->nr * sizeof(u64),
++		     (b->start >> PAGE_SHIFT) * sizeof(u64), 0, 0);
++	hsys3(__NR_close, fd, 0, 0);
++	if (bytes > 0)
++		b->got = bytes / sizeof(u64);
++}
++
++static void um_smaps_batch_count(struct mm_struct *mm, struct um_smaps_batch *b,
++				 struct um_smaps_pages *pages)
++{
++	unsigned long flags;
++	spinlock_t *ptl = NULL;
++	pte_t *first = NULL;
++	pmd_t *pmd;
++	unsigned int i;
++
++	/* All entries in this batch belong to one guest page table. */
++	local_irq_save(flags);
++	pmd = um_find_pmd(mm, b->start);
++	if (pmd && !pmd_none(pmdp_get(pmd))) {
++		if (!pmd_present(pmdp_get(pmd)) ||
++		    (pmd_val(pmdp_get(pmd)) & _PAGE_PSE))
++			goto out;
++		first = pte_offset_map_lock(mm, pmd, b->start, &ptl);
++		if (!first)
++			goto out;
++	}
++	for (i = 0; i < b->got; i++) {
++		u64 e = b->entry[i];
++		bool exclusive = e & BIT_ULL(56);
++
++		if (!(e & BIT_ULL(63)))
++			continue;
++		/* A pending flush can leave the old guest page mapped. */
++		if (first && pte_val(ptep_get(first + i)))
++			continue;
++		if (e & BIT_ULL(61)) {
++			if (exclusive)
++				pages->private_file++;
++			else
++				pages->shared_file++;
++		} else if (exclusive) {
++			pages->private_anon++;
++		} else {
++			pages->shared_anon++;
++		}
++	}
++	if (first)
++		pte_unmap_unlock(first, ptl);
++out:
++	local_irq_restore(flags);
++}
++
++void um_smaps_count(struct vm_area_struct *vma, unsigned long start,
++		    struct um_smaps_pages *pages)
++{
++	struct mm_struct *mm = vma->vm_mm;
++	struct um_smaps_batch *b;
++	unsigned long end;
++
++	if (!um_vma_is_host(vma) || READ_ONCE(mm->context.exec))
++		return;
++	b = kmalloc(sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return;
++	for (; start < vma->vm_end; start = end) {
++		end = pmd_addr_end(start, vma->vm_end);
++		b->start = start;
++		b->nr = min_t(unsigned long, ARRAY_SIZE(b->entry),
++			      (end - start) >> PAGE_SHIFT);
++		end = start + b->nr * PAGE_SIZE;
++		b->got = 0;
++		mutex_lock(&mm->context.map_lock);
++		um_in_mm(mm, um_read_pagemap, b);
++		um_smaps_batch_count(mm, b, pages);
++		mutex_unlock(&mm->context.map_lock);
++		if (!b->got)
++			break;
++		cond_resched();
++	}
++	kfree(b);
++}
++
+ /*
+  * A new mapping of a file whose first page is in the page cache: map it, and what the fault-around finds beside it, now.
+  * The first access would cost a signal.
+diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
+index 65b2ca3..4899c61 100644
+--- a/fs/proc/task_mmu.c
++++ b/fs/proc/task_mmu.c
+@@ -1309,6 +1309,32 @@ static void smap_gather_stats_range(struct proc_maps_private *priv,
+ 	}
+ 
+ 	walk_page_range_vma(vma, start, vma->vm_end, ops, mss);
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vma)) {
++		struct um_smaps_pages p = {};
++		u64 unit = (u64)PAGE_SIZE << PSS_SHIFT;
++		u64 anon, file;
++		unsigned long rss;
++
++		um_smaps_count(vma, start, &p);
++		anon = p.private_anon * unit + p.shared_anon * (unit / 2);
++		file = p.private_file * unit + p.shared_file * (unit / 2);
++		rss = (p.private_anon + p.shared_anon + p.private_file + p.shared_file) * PAGE_SIZE;
++		mss->resident += rss;
++		mss->referenced += rss;
++		mss->anonymous += (p.private_anon + p.shared_anon) * PAGE_SIZE;
++		mss->private_dirty += p.private_anon * PAGE_SIZE;
++		mss->shared_dirty += p.shared_anon * PAGE_SIZE;
++		mss->private_clean += p.private_file * PAGE_SIZE;
++		mss->shared_clean += p.shared_file * PAGE_SIZE;
++		mss->pss += anon + file;
++		mss->pss_anon += anon;
++		mss->pss_file += file;
++		mss->pss_dirty += anon;
++		if (vma->vm_flags & VM_LOCKED)
++			mss->pss_locked += anon + file;
++	}
++#endif
+ 
+ 	reacquire_rcu(priv);
+ }

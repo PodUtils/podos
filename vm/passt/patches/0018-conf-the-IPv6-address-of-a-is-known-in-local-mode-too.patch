@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Sat, 26 Dec 2026 04:20:00 +0000
+Subject: [PATCH] conf: the IPv6 address of -a is known in local mode, too
+
+On a host with no IPv6 route passt works in local mode. conf_ip6_local() did not take
+the address of -a as that of the guest, and with -a passt does not learn it from
+what the guest sends. So each new connection from the host went to the address
+"::", and the guest never got it. IPv4 has it right.
+
+vm/passt/check.py has the case "forward" with IPv6.
+---
+ conf.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/conf.c b/conf.c
+index 85fb18d..3e40792 100644
+--- a/conf.c
++++ b/conf.c
+@@ -779,8 +779,14 @@ static unsigned int conf_ip6(struct ctx *c, unsigned int ifi)
+  */
+ static void conf_ip6_local(struct ctx *c)
+ {
++	const struct guest_addr *a = fwd_get_addr(c, AF_INET6, true,
++						  CONF_ADDR_ANY);
+ 	struct ip6_ctx *ip6 = &c->ip6;
+ 
++	/* With -a we don't learn it from the guest */
++	if (a)
++		ip6->addr_seen = a->addr.a6;
++
+ 	if (IN6_IS_ADDR_UNSPECIFIED(&ip6->guest_gw))
+ 		ip6->guest_gw = IP6_LL_GUEST_GW;
+ 
