@@ -274,4 +274,4 @@ There is no `XL`: split larger work into two entries.
 | [T-335](core.md) | P2 | M | M1 | defect | open | passt: what a reader found beside the repair 0016 |
 | [T-336](core.md) | P2 | M | M1 | defect | open | UML: small findings of the readers of 2026-12-26 |
 | [T-337](core.md) | P2 | M | M1 | defect | open | uml-inproc: with a fork bomb at a real memory limit the host can still end one process |
-| [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: to start a program costs two to three times more on an Intel host |
+| [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of the host |
