@@ -5,6 +5,7 @@ is built or released. Take a part to `main` when its entry in `TODO/` is worked 
 
 | Path | What it is | Entry |
 | --- | --- | --- |
+| `T-334/` | The first patch of the watcher, its boot check and a small `/init`. It gives the line in each boot, but a reader stopped it: T-334 says for what. Do not merge it as it is | T-334 |
 | `T-335-passt.diff`, `T-335-passt.md` | A repair of passt for the points that are left: the edge of the window, a FIN behind a gap, the memory of a slot. Written by a model against passt with the patches `0001` to `0015`. It was read, but not built. It is large: take one point at a time. | T-335 |
 | `T-222-hostjob-test.diff` | A change of the test `hostjob` that was not finished | T-222 |
 | `T-260-0144.patch` | Huge pages that are mostly unused are split when a cgroup needs memory. A program under a small limit was ended in 3 of 3 runs without it and in 0 of 3 with it. Not measured: what a split costs | T-260 |

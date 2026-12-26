@@ -1,0 +1,114 @@
+diff --git a/kernels/linux/boot/check-inproc.sh b/kernels/linux/boot/check-inproc.sh
+index 67caf1a..eb06696 100644
+--- a/kernels/linux/boot/check-inproc.sh
++++ b/kernels/linux/boot/check-inproc.sh
+@@ -264,12 +264,25 @@ for where in 1 2; do
+ 		fail "stophandoff $where: exit $rc, stopped process ${stopped:-none}: ${said:-no answer}"
+ 	fi
+ 	# The stop hits the next process that a guest CPU leaves: that can be either of the two.
+-	# Since 0151 the next task can wait for its turn with interrupts on: no guest CPU stands still
+-	# then, and the watcher has nothing to say (some 3 of 32 boots, T-334).
+-	held="and the kernel says so"
+-	grep -aq '^um: the host holds up guest CPU [01]' "$log" || held="the kernel says nothing"
+-	[ "$where" = 2 ] || [ "$held" != "the kernel says nothing" ] || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
+-	echo "boot check $target: stophandoff: $said, $held, and the guest lives"
++	# One that waits for its turn takes interrupts: the watcher looks at the claim then (T-334).
++	grep -aq '^um: the host holds up guest CPU [01]' "$log" || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
++	echo "boot check $target: stophandoff: $said, and the guest lives"
++done
++# lostclaim (T-334): the kernel loses the claims of one program, which waits for its
++# turn for ever. It can be killed all the same (1), and the kernel ends with 13 (0).
++for kills in 1 0; do
++	printf '%s\n' "lostclaim $kills" >"$dir/root/checks"
++	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/lostclaim.cpio.gz"
++	log="$dir/lostclaim$kills.log" rc=0
++	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
++		initrd="$dir/lostclaim.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=lostclaim panic=-1 </dev/null >"$log" 2>&1 || rc=$?
++	want=0 word=PODOS-BOOT-OK
++	[ "$kills" = 1 ] || want=13 word='keeps its claim for'
++	if [ "$rc" != "$want" ] || ! grep -aq "$word" "$log"; then
++		grep -a '^um:' "$log" | tail -n 12 | cut -c1-200 >&2
++		fail "lostclaim $kills: exit $rc, not $want with \"$word\""
++	fi
++	echo "boot check $target: lostclaim $kills: exit $rc"
+ done
+ # turns (T-099, T-209): the host makes no more threads and processes, all the time
+ # or each 20 ms anew. The guest CPUs take turns in the process of a program then, and
+diff --git a/kernels/linux/boot/stands.c b/kernels/linux/boot/stands.c
+index 64ea418..3d67063 100644
+--- a/kernels/linux/boot/stands.c
++++ b/kernels/linux/boot/stands.c
+@@ -11,6 +11,11 @@
+ // in that process and holds its other thread, so CPU 1 waits for a claim.
+ // The caller lets the process go on later. The guest is healthy and must live.
+ //
++// "lostclaim K" (T-334): two programs on CPU 1 wake each other, and the kernel loses
++// the claims of one of them (um.stop_handoff=3). That one waits for its turn for ever.
++// K=1: both can be killed all the same. K=0: the kernel says so and ends; the host
++// looks at the exit code.
++//
+ // "helddisk DEV S" (T-207): programs write 4 KiB to DEV with O_DIRECT for S
+ // seconds, while the host holds the lock of the file of that disk
+ // (hold-file.py). A clock runs on each guest CPU. A write can take as long as
+@@ -39,6 +44,7 @@
+ #include <linux/fs.h>
+ #include <pthread.h>
+ #include <sched.h>
++#include <signal.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -382,6 +388,44 @@ static int stophandoff(int secs, int where)
+ 	return longest < 20000000;
+ }
+ 
++static int lostclaim(int kill_them)
++{
++	int a[2], b[2], fd = open("/sys/module/um/parameters/stop_handoff", O_WRONLY), i, left = 2;
++	char c = 'x';
++	pid_t p[2];
++
++	if (fd < 0 || pipe(a) || pipe(b) || pin(0))
++		return 1;
++	fflush(stdout);
++	for (i = 0; i < 2; i++) {
++		p[i] = fork();
++		if (p[i] < 0)
++			return 1;
++		if (p[i])
++			continue;
++		pin(1);
++		if (i == 0)
++			for (long n = 0; write(a[1], &c, 1) == 1 && read(b[0], &c, 1) == 1; )
++				if (++n == 1000 && write(fd, "3", 1) != 1)
++					break;
++		if (i == 1)
++			while (read(a[0], &c, 1) == 1 && write(b[1], &c, 1) == 1)
++				;
++		_exit(1);
++	}
++	sleep(kill_them ? 5 : 100);
++	for (i = 0; i < 2; i++)
++		kill(p[i], SIGKILL);
++	for (i = 0; i < 200 && left; i++) {
++		while (left && waitpid(-1, NULL, WNOHANG) > 0)
++			left--;
++		usleep(100000);
++	}
++	printf("podos-boot: lostclaim: %d of 2 programs are left %d ms after the kill\n", left, i * 100);
++	fflush(stdout);
++	return left || !kill_them;
++}
++
+ int stands_check(const char *line)
+ {
+ 	char dev[32];
+@@ -391,6 +435,8 @@ int stands_check(const char *line)
+ 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
+ 	if (sscanf(line, "stophandoff %d %d", &s, &w) == 2)
+ 		return stophandoff(s, w);
++	if (sscanf(line, "lostclaim %d", &s) == 1)
++		return lostclaim(s);
+ 	if (sscanf(line, "diskerror %31s", dev) == 1)
+ 		return diskerror(dev);
+ 	if (sscanf(line, "diskfull %31s", dev) == 1)

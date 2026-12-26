@@ -1,0 +1,235 @@
+Subject: [PATCH] um: inproc: a wait for a turn that has no end is seen
+
+A task that waits for its turn takes interrupts, so its guest CPU does not stand
+still. um_check_stuck() said nothing when the host had stopped the thread that
+must give back its claim. When the kernel had lost the claim, the program waited
+for ever, nobody could kill it, and um.stuck_end did not end the guest.
+
+The task names such a thread to the reaper now, once a second. The reaper says
+after 10 s that the host holds it up, or that it keeps its claim, and ends the
+guest after um.stuck_end seconds of the second. A program that somebody has
+killed gets a new process on the host.
+
+A guest CPU that is stopped in its tick had no request and no timer, and did not
+count. It does now.
+
+Reproducer: the boot checks "stophandoff 2" (no line in 3 of 32 runs) and
+"lostclaim" (um.stop_handoff=3 loses the claims of one process).
+---
+ arch/um/include/asm/inproc.h |   6 +++
+ arch/um/inproc/host.c        | 123 +++++++++++++++++++++++++++++++++++++++++--
+ arch/um/inproc/turn.c        |   7 ++-
+ 3 files changed, 132 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 97b88c6d0f0d79e3724317946ee583264ee70744..da647a14fddeb7da6711c118869fa56c44807bc2 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -274,6 +274,12 @@ extern u64 um_refused;
+ /* turn.c */
+ void um_finish_switch(void);
+ void um_give_way(struct mm_struct *mm);
++
++/* A thread that has left its guest CPU and keeps its claim, and how many looks in a row have found the same one */
++struct um_turn_left {
++	int tid, looks;
++};
++void um_look_left(struct um_hproc *hp, struct um_turn_left *left);
+ extern unsigned long um_nr_turns, um_nr_ways, um_nr_inside;
+ bool um_ask_inside(struct mm_struct *mm, void (*fn)(void *), void *arg);
+ bool um_hp_hold(struct um_hproc *hp);
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index ee7226121c7de68dc9b4402e5ca02879fb787ab4..222b8252b26baee04f147466503f2fc79025223f 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -628,6 +628,20 @@ end:
+  */
+ static int um_stop_handoff;
+ 
++/*
++ * For a test of um_check_turn(): um.stop_handoff=3 is a kernel that loses claims. No thread that leaves this one process gives its claim back, and
++ * the process gets no more threads.
++ */
++static struct um_hproc *um_short_hp;
++
++static bool um_lose_here(struct um_hthread *from)
++{
++	if (likely(READ_ONCE(um_stop_handoff) != 3) || from->pid == um_main_pid || READ_ONCE(from->hp->detached))
++		return false;
++	cmpxchg(&um_short_hp, NULL, from->hp);
++	return READ_ONCE(um_short_hp) == from->hp;
++}
++
+ static void um_stop_here(struct um_hthread *from, int where)
+ {
+ 	if (unlikely(READ_ONCE(um_stop_handoff) == where) && from->pid != um_main_pid && cmpxchg(&um_stop_handoff, where, 0) == where)
+@@ -665,8 +679,11 @@ static void __noreturn um_park_loop(struct um_hthread *ht)
+ void __noreturn um_park(struct um_hthread *from, struct um_hthread *to, int release)
+ {
+ 	struct um_hproc *hp = from->hp;
+-	bool last = false, early = release && atomic_read(&hp->nslots) == 1;
++	bool last = false, early;
+ 
++	if (release && um_lose_here(from))
++		release = 0;
++	early = release && atomic_read(&hp->nslots) == 1;
+ 	WRITE_ONCE(from->running, 0);
+ 	if (to && release && READ_ONCE(hp->detached) && atomic_read(&hp->users) == 1 && !um_hp_reusable(hp)) {
+ 		/*
+@@ -899,7 +916,8 @@ void um_spawn_thread(void)
+ 		ht->next = NULL;
+ 		ht->hp = hp;
+ 		self->step = "new thread";
+-		err = um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
++		err = unlikely(READ_ONCE(um_short_hp) == hp) ? -EAGAIN :
++		      um_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, ht);
+ 		if (err < 0) {
+ 			/* not over the block that another CPU has put there meanwhile: nobody would make a thread of it */
+ 			um_spare_put(hp, ht);
+@@ -2236,6 +2254,104 @@ static bool um_host_holds_other(int cpu)
+ 	return false;
+ }
+ 
++/*
++ * ---- a task that waits for its turn (turn.c) ----
++ *
++ * Its guest CPU takes interrupts and runs other tasks meanwhile, so um_check_stuck() finds no CPU that stands still. But the wait has no end when a
++ * thread has left its guest CPU and does not give back its claim (um_park()): the host holds it up, or the kernel has lost the claim. The
++ * task looks for such a thread once a second and names it here; the reaper watches it. One at a time is enough.
++ */
++static struct um_hthread *um_turn_ht;
++
++/* Between two hand-overs this is so for some us. A visit (um_run_held()) can take longer. */
++static bool um_left_claim(struct um_hthread *ht)
++{
++	struct um_vcpu *v = READ_ONCE(ht->vcpu);
++	struct um_hproc *hp = READ_ONCE(ht->hp);
++
++	return READ_ONCE(ht->claim) && !READ_ONCE(ht->running) && !READ_ONCE(ht->go) && hp && !READ_ONCE(hp->dead) && v && READ_ONCE(v->ht) != ht;
++}
++
++/* The current task has waited one more second for its turn in hp, the process of its mm */
++void um_look_left(struct um_hproc *hp, struct um_turn_left *left)
++{
++	int i, tid, n = hp ? min(atomic_read(&hp->nslots), UM_HP_SLOTS) : 0;
++
++	for (i = 0; i < n; i++) {
++		struct um_hthread *ht = smp_load_acquire(&hp->slot[i]);
++
++		if (!ht || !um_left_claim(ht))
++			continue;
++		tid = READ_ONCE(ht->tid);
++		left->looks = left->tid == tid ? left->looks + 1 : 1;
++		left->tid = tid;
++		cmpxchg(&um_turn_ht, NULL, ht);
++		/*
++		 * Somebody has killed the program, and it cannot end before it has its turn. End its process on the host: then it gets a new
++		 * one (um_mm_renew()). Not when another program has the same memory (vfork()).
++		 */
++		if (left->looks > 1 && fatal_signal_pending(current) && atomic_read(&current->mm->mm_users) <= get_nr_threads(current))
++			hsys3(__NR_kill, hp->pid, SIGKILL, 0);
++		return;
++	}
++	left->looks = 0;
++}
++
++/* In each round of the reaper, as um_check_stuck() for the guest CPUs */
++static void um_check_turn(void)
++{
++	static struct um_stuck seen;
++	static int tid;
++	const int second = NSEC_PER_SEC / UM_ROUND_NS;
++	int cpu, end = READ_ONCE(um_stuck_end);
++	struct um_hthread *ht = READ_ONCE(um_turn_ht);
++	struct um_asked who;
++	char state;
++
++	if (!ht)
++		return;
++	if (!seen.rounds)
++		tid = READ_ONCE(ht->tid);
++	if (!um_left_claim(ht) || READ_ONCE(ht->tid) != tid) {
++		seen.rounds = seen.own = 0;
++		WRITE_ONCE(um_turn_ht, NULL);
++		return;
++	}
++	cpu = READ_ONCE(ht->vcpu)->cpu;
++	seen.rounds++;
++	if (seen.rounds == second) {	/* the times to compare with */
++		um_guest_holds(ht, &seen.ran, &state);
++		um_host_holds_any(&who, &state);
++	}
++	if (seen.rounds % UM_STUCK_LOOK)
++		return;
++	who = (struct um_asked){ .pid = ht->pid, .tid = tid };
++	if (!um_guest_holds(ht, &seen.ran, &state) || um_host_holds_any(&who, &state)) {
++		if (seen.rounds == UM_STUCK_LOOK)
++			um_hprintf("um: the host holds up guest CPU %d for %d s: thread %d, state %c\n", cpu, UM_STUCK_LOOK / second, who.tid, state);
++		seen.own = 0;
++		return;
++	}
++	seen.own += UM_STUCK_LOOK;
++	if (seen.own != UM_STUCK_LOOK && !(end > 0 && seen.own >= end * second))
++		return;
++	um_hprintf("um: thread %d of process %d has left guest CPU %d and keeps its claim for %d s, last step %s: a program waits for it\n", tid, ht->pid,
++		   cpu, seen.own / second, ht->step ? ht->step : "-");
++	if (end > 0 && seen.own >= end * second) {
++		um_hprintf("um: a program waits for its turn for ever: the guest ends\n");
++		um_end_guest(UM_EXIT_STUCK);
++	}
++}
++
++/*
++ * Must this CPU take a request? Also when its timer has run out and it has not set the next one: it is in the tick then. Nobody asks it for
++ * another one, so "pending" stays 0 when it stands still there. One that has served nothing yet has no timer.
++ */
++static bool um_must_serve(struct um_vcpu *v)
++{
++	return READ_ONCE(v->pending) || (READ_ONCE(v->served) && READ_ONCE(v->idle) == UM_AWAKE && !READ_ONCE(v->timer_at));
++}
++
+ static void um_check_stuck(void)
+ {
+ 	struct um_stuck *seen = um_stuck;
+@@ -2249,7 +2365,7 @@ static void um_check_stuck(void)
+ 		u32 served = READ_ONCE(v->served);
+ 		unsigned long handoffs = READ_ONCE(v->nr_handoff);
+ 
+-		if (!READ_ONCE(v->pending) || served != seen[cpu].served || handoffs != seen[cpu].handoffs) {
++		if (!um_must_serve(v) || served != seen[cpu].served || handoffs != seen[cpu].handoffs) {
+ 			seen[cpu].served = served;
+ 			seen[cpu].handoffs = handoffs;
+ 			seen[cpu].rounds = seen[cpu].own = 0;
+@@ -2343,6 +2459,7 @@ void um_reaper_thread(void)
+ 		}
+ 		um_reap_dead();
+ 		um_check_stuck();
++		um_check_turn();
+ 		if (!busy && !READ_ONCE(um_hp_limbo) && !um_end_wanted())
+ 			ts.tv_nsec *= UM_ROUND_IDLE;
+ 		h_futex_wait(&um_reap_seq, seq, &ts);
+diff --git a/arch/um/inproc/turn.c b/arch/um/inproc/turn.c
+index 25703f97f7cb705bfa07a0e863399e55000470bc..c26e877763979f3276518a234c02d57dbee3c635 100644
+--- a/arch/um/inproc/turn.c
++++ b/arch/um/inproc/turn.c
+@@ -106,7 +106,8 @@ static void um_let_others(void)
+ 
+ static void um_wait_turn(struct mm_struct *mm)
+ {
+-	unsigned long flags, asked = jiffies - 1;
++	unsigned long flags, asked = jiffies - 1, look = jiffies + HZ;
++	struct um_turn_left left = { };
+ 	bool here;
+ 
+ 	for (;;) {
+@@ -125,6 +126,10 @@ static void um_wait_turn(struct mm_struct *mm)
+ 			asked = jiffies;
+ 			um_ask_inside(mm, NULL, NULL);
+ 		}
++		if (time_after_eq(jiffies, look)) {
++			look = jiffies + HZ;
++			um_look_left(READ_ONCE(mm->context.hp), &left);
++		}
+ 		um_let_others();
+ 	}
+ }
