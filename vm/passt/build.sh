@@ -13,7 +13,7 @@
 #   passt-linux-ARCH       the program (one file, static)
 #   passt-VERSION.tar.xz   the source: upstream with the patches applied
 #   passt-linux-ARCH.BUILDINFO.txt, SHA256SUMS
-# vm/passt/check.sh checks a build on its host.
+# vm/passt/check.py checks a build on its host.
 # Exit codes: 0 built, 1 a step failed, 2 a pin is wrong, 64 usage.
 set -euo pipefail
 

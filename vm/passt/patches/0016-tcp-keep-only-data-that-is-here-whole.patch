@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Sat, 26 Dec 2026 03:00:00 +0000
+Subject: [PATCH] tcp: keep only data that is here whole
+
+With a gap in what the guest has sent, tcp_keep_from_tap() goes through the batch
+a second time and took each header as checked. But the first pass stops in the
+middle when its I/O vector is full. A bad data offset behind that place gave a
+length that went around, and tcp_ooo_add() marked bytes as kept that nobody had
+copied: the server got what an earlier connection of the same guest had left in
+that slot.
+
+The second pass checks each header itself. A range is marked only after its copy
+is complete. After a short copy the slot goes back, for it can have written over
+a part of an older range: the guest sends that data again.
+---
+ tcp.c     | 11 ++++++-----
+ tcp_ooo.c | 29 +++++++++++++++++++----------
+ 2 files changed, 25 insertions(+), 15 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+index d1c86df..94178fa 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2103,15 +2103,16 @@ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
+ 		struct tcphdr th_storage;
+ 		const struct tcphdr *th;
+ 		struct iov_tail data;
+-		size_t len;
++		ssize_t len;
+ 
+-		/* tcp_data_from_tap() checked all of these */
++		/* tcp_data_from_tap() can have stopped before this one */
+ 		if (!packet_get(p, i, &data) ||
+ 		    !(th = IOV_PEEK_HEADER(&data, th_storage)))
+-			return;
++			continue;
+ 
+-		len = iov_tail_size(&data) - th->doff * 4UL;
+-		if (!len || SEQ_LE(ntohl(th->seq) + len, conn->seq_from_tap))
++		len = tcp_packet_data_len(th, iov_tail_size(&data));
++		if (len <= 0 ||
++		    SEQ_LE(ntohl(th->seq) + len, conn->seq_from_tap))
+ 			continue;
+ 
+ 		iov_drop_header(&data, th->doff * 4UL);
+diff --git a/tcp_ooo.c b/tcp_ooo.c
+index 839e16f..ae88ea4 100644
+--- a/tcp_ooo.c
++++ b/tcp_ooo.c
+@@ -190,9 +190,26 @@ void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
+ 	for (b = a; b < o->n && SEQ_LE(o->r[b].from, to); b++)
+ 		;
+ 
++	if (a == b && o->n == TCP_OOO_RANGES)
++		return;
++
++	/* A range is only for bytes that are here. A short copy can have
++	 * written over a part of an older range: drop them all, the guest
++	 * sends them again.
++	 */
++	off = seq % TCP_OOO_SIZE;
++	first = MIN(len, TCP_OOO_SIZE - off);
++	o->touched = MIN(o->touched + len, TCP_OOO_SIZE);
++	if (iov_to_buf(data->iov, data->cnt, data->off + skip, buf + off,
++		       first) != first ||
++	    (len > first &&
++	     iov_to_buf(data->iov, data->cnt, data->off + skip + first, buf,
++			len - first) != len - first)) {
++		tcp_ooo_drop(conn);
++		return;
++	}
++
+ 	if (a == b) {
+-		if (o->n == TCP_OOO_RANGES)
+-			return;
+ 		memmove(&o->r[a + 1], &o->r[a], (o->n - a) * sizeof(o->r[0]));
+ 		o->r[a].from = seq;
+ 		o->r[a].to = to;
+@@ -204,14 +221,6 @@ void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
+ 		memmove(&o->r[a + 1], &o->r[b], (o->n - b) * sizeof(o->r[0]));
+ 		o->n -= b - a - 1;
+ 	}
+-
+-	off = seq % TCP_OOO_SIZE;
+-	first = MIN(len, TCP_OOO_SIZE - off);
+-	iov_to_buf(data->iov, data->cnt, data->off + skip, buf + off, first);
+-	if (len > first)
+-		iov_to_buf(data->iov, data->cnt, data->off + skip + first, buf,
+-			   len - first);
+-	o->touched = MIN(o->touched + len, TCP_OOO_SIZE);
+ }
+ 
+ /**
