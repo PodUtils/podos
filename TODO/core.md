@@ -8716,7 +8716,7 @@ gh workflow run kernels.yml -f targets="pvm-host pvm-guest"   # pvm-nested: pass
 **Milestone:** M1
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8780,7 +8780,15 @@ kernels/linux/build.sh uml-inproc boot
 kernel after about 2 minutes on a leased machine. The new one lived for
 50 minutes on the same machine and lost no program in 51 rounds. The boot check
 passes, and the VM image with it (run 51655717460).
-Open: hours of load on a real machine.
+
+## Done
+
+2026-12-26, 3 h 45 min of load with `inproc/0150` to `0154` on a leased machine (AMD EPYC 9V74 with AVX-512, Linux
+6.18, a quota of 4 CPUs), 4 guest CPUs, 14 GB: `spawn-burst` (940 rounds), programs that dirty
+a file with `MAP_SHARED` and end (1,496 rounds), 35 builds of 150 files with 4 compilers, two groups of 6 containers
+that start and end (111 rounds), and a host that held the disk, stopped processes and ended passt (51 times). 669,328
+forks. No guest CPU was lost, the kernel log has no fault, all 35 builds gave the same objects, and the guest ended with
+0 and a clean disk. The build of QEMU was not part of it.
 
 # T-121: uml-inproc warns at the boot with more guest CPUs than host CPUs
 
@@ -8880,7 +8888,13 @@ grep 'signal stack' /proc/inproc   # in the guest, under a CPU limit: two frames
 ## Correction
 
 2026-12-25. The boot check of the kernel for 7.4 passes (run 51637018433).
-Open: hours of load under a CPU limit, and step 5.
+
+2026-12-26, 3 h 45 min of load with `inproc/0150` to `0154` on a leased machine (AMD EPYC 9V74 with AVX-512, Linux
+6.18, a quota of 4 CPUs), 4 guest CPUs, 14 GB: the load of T-120. The host held the guest
+back in 96 % of the periods of the last two hours. No process ended with SIGSEGV. The signal stack had 6,144
+of 24,576 bytes in use at most, which is two frames, with 796,322 requests for one more thread.
+
+Open: step 5. No leased machine has AMX.
 
 # T-127: uml-inproc: a program that reads, copies or cuts its own code meets the jumps
 
@@ -11757,7 +11771,7 @@ writes on hostfs) and T-251.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -11836,7 +11850,11 @@ no delay, or 1 ms, the fault does not show in 14 rounds.
 on a leased machine with other load: 20 saves in 48 s, the guest ended with 0, and the watcher
 wrote no line. The restored disk is clean (`e2fsck -fn`).
 
-Left: a quota in `cpu.max` of 5 %. The leased machines let nobody set one.
+## Done
+
+2026-12-26. The kernel is in `vm-20261225-dac5838`. The last open test: `boot/quota.sh`, a step of the job `hosts` of
+`kernels.yml`. A runner of GitHub gave the guest 49 thousandths of one CPU for 60 s, with `um.stuck_end=15`. The guest
+went on and its programs ended well (run 51854988173).
 
 # T-209: uml-inproc: two faults of requests between threads, found by reading
 
