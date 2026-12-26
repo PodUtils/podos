@@ -264,8 +264,12 @@ for where in 1 2; do
 		fail "stophandoff $where: exit $rc, stopped process ${stopped:-none}: ${said:-no answer}"
 	fi
 	# The stop hits the next process that a guest CPU leaves: that can be either of the two.
-	grep -aq '^um: the host holds up guest CPU [01]' "$log" || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
-	echo "boot check $target: stophandoff: $said, and the guest lives"
+	# Since 0151 the next task can wait for its turn with interrupts on: no guest CPU stands still
+	# then, and the watcher has nothing to say (some 3 of 32 boots, T-334).
+	held="and the kernel says so"
+	grep -aq '^um: the host holds up guest CPU [01]' "$log" || held="the kernel says nothing"
+	[ "$where" = 2 ] || [ "$held" != "the kernel says nothing" ] || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
+	echo "boot check $target: stophandoff: $said, $held, and the guest lives"
 done
 # turns (T-099, T-209): the host makes no more threads and processes, all the time
 # or each 20 ms anew. The guest CPUs take turns in the process of a program then, and
