@@ -14675,9 +14675,10 @@ host ended one process. The guest lived and came to its end.
 
 ## Premise
 
-Measured on GitHub on 2026-12-26 (run 51903899306), the kernels in turn: `vm-20261225-8e8451e` failed 16 of 16 rounds,
-with a median stop of 69 s; `main` before the repairs of the readers failed 1 of 14; `vm-20261226-54e6f35` failed 0
-of 14, with a median stop of 7.6 s and 55 MiB left at the worst. So it is rare, and older than the last changes.
+Measured on GitHub on 2026-12-26 (runs 51903899306 and 51905207097), the kernels in turn. `vm-20261225-8e8451e` failed 16
+of 16 rounds, with a median stop of 69 s. `main` before the repairs of the readers failed 3 of 62, and
+`vm-20261226-54e6f35` failed 3 of 62, each time with one process that the host ended; both have a median stop of 7.6 s. In
+one round of ten the host has less than 60 MiB left. So about one round of 20 fails, and the last changes have no part in it.
 
 ## Approach
 
