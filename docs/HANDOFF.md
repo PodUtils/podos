@@ -2,17 +2,19 @@
 
 This page gives a fresh session what it needs to start work on `podos` at once.
 
-## State on 2026-12-25
+## State on 2026-12-26
 
-The newest releases are `podos-20261225-013ed82` (run 51774233266, published by 51791634528) and `vm-20261225-dac5838` (run
-51771060567, published by 51788691025). `docs/changes.md` lists what a consumer must change with them. All that
-`main` had on that day is in them, but `pvm-host`, which has `HOLD` (T-116).
+The newest releases are `podos-20261226-54e6f35` (run 51893120512, published by 51912903649) and `vm-20261226-54e6f35` (run
+51893123737, published by 51902464523). Their pages list what a consumer must change. All that `main` had on
+that day is in them, but `pvm-host`, which has `HOLD` (T-116). `docs/changes.md` has what came after them.
 
 | Part | State |
 | --- | --- |
-| Kernels | Linux 7.4 for each target. LKL stays on 6.18 (T-115). |
-| `uml-inproc` | 7.4, with no stand-still of a guest CPU on the disk of the host (T-207), a watcher (T-208) and the new memory guard (T-162, T-163). |
-| `uml`, `uml-smp`, `uml-smp-bbr3` | 7.4, also on gVisor (T-152, T-198), with devices of the host (T-153), `sync` that waits for its own data (T-202). `uml_threads=` is experimental (T-183). |
+| Kernels | Linux 7.4 for each target and for LKL (T-115). |
+| `uml-inproc` | 7.4. It goes on when the host refuses threads or processes (T-099), and has a guard against fork bombs and full pipes (T-162, T-177, T-179). |
+| `uml-smp`, `uml-smp-bbr3` | 7.4, one kernel for both modes: the target `uml` is gone (T-160). Devices of the host (T-153, T-155). `uml_threads=` is experimental (T-183). |
+| Shares | hostfs writes at once. A write-back was taken out before the release, because an append of both sides lost bytes (T-230). |
+| Network | passt with the patches `0001` to `0018`: what the guest sends after a gap stays (T-330). |
 | Hypervisors | QEMU 11.2.0, Cloud Hypervisor 55.0, Firecracker 1.19.0, r64m 0.2.0-beta.2. |
 | Browser | the unkernel bundle, `unkernel64.wasm`, the image `web` and three systems (T-105 to T-108). |
 | Manifests | `podos-artifact-2`. The released reader of podcrates does not read it (T-157). |
@@ -21,23 +23,21 @@ The newest releases are `podos-20261225-013ed82` (run 51774233266, published by 
 
 | Branch | State | Next |
 | --- | --- | --- |
-| `wip/stubs` | `uml-smp` in place of `uml`: one kernel for both modes (T-160) | measure ptrace mode again on the present tree |
+| `wip/w-inproc-b` | patches `inproc/0155` and `0156` | a reader says: take `0155`; `0156` needs the check after the new mapping is in place (T-221, T-222) |
+| `wip/w-lkl-b` | threads of LKL (T-104) | not ready; the commit `c76183b3` with text only can be taken |
+| `wip/w-web` | the browser systems (T-185, T-134) | go on with it |
 
-All other `wip/*` branches are merged. Delete no `packages-*` release that `main` or a
-tag names, and no `vm-*` release that has an image (`docs/maintenance.md`).
+Delete no `packages-*` release that `main` or a tag names, and no `vm-*` release that has an image
+(`docs/maintenance.md`).
 
 ### What comes next
 
-1. The release with the repairs of the network (T-233 to T-235, T-237): the pages of the present
-   releases tell people to use `vec=0` until then.
-2. The answers of siblings to the new releases: #2 (podvm), #3 (podinit), #44 (podcrates,
+1. The answers of siblings to the new releases: #2 (podvm), #3 (podinit), #44 (podcrates,
    T-157).
-3. `TODO/PROGRESS.md`, "Work order". The partial entries of `uml-inproc` (T-095, T-120,
-   T-122, T-167, T-207 to T-209) close after some days of use by the consumers.
-4. T-221 to T-223 and T-230: small writes of `uml-inproc` are slower than before T-207.
-5. T-179: a fork bomb leaves a short host dry for up to 14 s.
-6. T-116: the review items of `pvm-host`, then its `HOLD` goes.
-7. T-232: `agent-box` with a browser and with Docker (PodUtils/podinit#6).
+2. `TODO/PROGRESS.md`, "Work order".
+3. T-116: a person reads the switcher of `pvm-host`; the patches `0054` to `0057` close what two readers found.
+4. T-230: a write-back as a word of a share, for one that only the guest writes.
+5. T-334 to T-338: what the readers and the consumers found on 2026-12-26.
 
 ## How to work here
 

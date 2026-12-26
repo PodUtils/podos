@@ -7,8 +7,8 @@ hosts itself.
 
 ## Status
 
-The latest release is `podos-20261216-ad0aa94`. It
-holds every kernel target, both images, the LKL library, the hypervisors, a
+The latest release is `podos-20261226-54e6f35`. It
+holds every kernel target, the images, the LKL library, the hypervisors, a
 manifest for each build, `SHA256SUMS` and its keyless cosign signature
 `SHA256SUMS.sigstore.json`. The images are on `ghcr.io/podutils/podos`.
 `scripts/verify-release.sh TAG` checks a published release. `TODO/PROGRESS.md`
