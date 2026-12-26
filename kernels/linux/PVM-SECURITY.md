@@ -52,6 +52,9 @@ found four more, all by reading. The lead has checked the first in the code:
 | The hypercall for one address misses PCIDs whose root KVM has forgotten. The same guest only | `0056` | none | not shown |
 | A guest can make its range of addresses smaller, and the entries outside of it stay in use | `0057` | none | not shown |
 
+The nested check passes with the four (run 51898568556 of 2026-12-26: KVM below the host, and TCG with 4
+and 5 levels). It shows that nothing else broke, not that these faults are gone.
+
 Two of their questions are open: `pvm_prepare_switch_to_guest()` drops the result of each
 `kvm_set_user_return_msr()`, and `gfn_to_pfn_cache_invalidate_all()` may let a page of the PVCS go before
 the switcher has left it.
