@@ -11,19 +11,6 @@ sleep 3
 pipes hog 3300 500
 wait hog 60
 sleep 4
-# A program has had some MiB in pipes since long: less than the guard looks for (64 MiB). When
-# the host has nearly nothing left, another one puts a little less than that into some. The
-# old one is not to blame.
-= heldidle 6000 3700 4096 nobody|hog 0
-take idle 900 0 0
-ready idle 60
-pipes keeper 58 2000
-ready keeper 60
-sleep 12
-host leave 100 1500 8
-sleep 1
-pipes hog 54 60
-sleep 9
 # The same in sockets.
 = socks 6000 3700 4096 hog 100
 take idle 900 0 0

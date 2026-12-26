@@ -63,9 +63,10 @@ static const struct rule {
 	{ "execveat", SYS_execveat, 0, 0, 0, ENOSYS },
 	{ "close-range", SYS_close_range, 0, 0, 0, ENOSYS },
 	{ "sched-setaffinity", SYS_sched_setaffinity, 0, 0, 0, EPERM },
-	{ "sched-getaffinity", SYS_sched_getaffinity, 0, 0, 0, EPERM },
 	{ "personality", SYS_personality, 0, 0, 0, EPERM },
 	{ "", ~0U, 0, 0, 0, 0 },
+	// No need: the kernel goes on with one CPU.
+	{ "sched-getaffinity", SYS_sched_getaffinity, 0, 0, 0, EPERM },
 	// The groups below are what hosts refuse at once (kernels/README.md, "The hosts").
 	{ "namespaces", SYS_unshare, 0, 0, 0, EPERM },
 	{ "namespaces", SYS_setns, 0, 0, 0, EPERM },

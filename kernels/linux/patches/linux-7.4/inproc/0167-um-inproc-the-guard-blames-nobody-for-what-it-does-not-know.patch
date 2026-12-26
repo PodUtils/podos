@@ -1,6 +1,6 @@
 Subject: [PATCH] um: inproc: the guard blames nobody for what it does not know
 
-Three places of the memory guard could end a program that had taken nothing new:
+Two places of the memory guard could end a program that had taken nothing new:
 
 - The mark of what the kernel has moves up in each count, and the walk that says who
   has it (0161) comes once in 1 to 10 s, and not at all below 64 MiB. What a program had put
@@ -8,9 +8,6 @@ Three places of the memory guard could end a program that had taken nothing new:
   there at the mark is blamed for as much as the kernel had grown between the two. A walk
   that ends in the middle of a program does not take the part for the whole, and it looks
   at its time after 256 files, not at each number that divides by 256.
-- In a crowd each forked program of the session with one page of growth could go (0160).
-  Now this is so in the family of the one that was chosen: what forks have made of
-  one program. Others of the session go with half of its growth, as before 0160.
 - A look at what programs share was whole although one of them gave no answer, and it
   could take the answer of a look that was broken off (0163). Now it is not whole, each look
   has its own number, and after the second that such a look can take, the guard asks
@@ -18,17 +15,20 @@ Three places of the memory guard could end a program that had taken nothing new:
 
 The first line of /proc/inproc_memory never has a half of a name in it.
 
-What stays as it is: what waits in a socket to be read counts for who has the socket, for
-only his end gives it back; and one round has no limit but the memory that is missing: with
-1024 a fork bomb came back.
+Found by reading. No test shows it: the time between a mark and a walk is short. The tests
+of the guard go as before.
 
-Reproducer: "heldidle" of kernels/linux/boot/check-guard.sh.
+What stays as it is, and why: what waits in a socket to be read counts for who has the
+socket, for only his end gives it back. One round has no limit but the memory that is
+missing: with 1024 a fork bomb came back. In a crowd each forked program of the session
+that has grown can go: with the family of the first one only, the host had 5 to 106 MiB
+left in the test v2bomb, and 121 to 173 without that.
 
 ---
- arch/um/inproc/held.c   | 24 +++++++++++++++-----
+ arch/um/inproc/held.c   | 24 +++++++++++++++++------
  arch/um/inproc/held.h   |  2 +-
- arch/um/inproc/memory.c | 58 ++++++++++++++++++++++++++++++++++++-------------
- 3 files changed, 62 insertions(+), 22 deletions(-)
+ arch/um/inproc/memory.c | 51 ++++++++++++++++++++++++++++++++++++-------------
+ 3 files changed, 57 insertions(+), 20 deletions(-)
 
 diff --git a/arch/um/inproc/held.c b/arch/um/inproc/held.c
 index 7e65f0b..8df6e6d 100644
@@ -113,7 +113,7 @@ index 26c6516..5fe1318 100644
  
  #endif
 diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
-index 8561ea0..57b8370 100644
+index 8561ea0..af59115 100644
 --- a/arch/um/inproc/memory.c
 +++ b/arch/um/inproc/memory.c
 @@ -450,13 +450,17 @@ static unsigned long um_exact_part(int nr, bool large)
@@ -198,23 +198,7 @@ index 8561ea0..57b8370 100644
  }
  
  /*
-@@ -1370,6 +1381,7 @@ static bool um_wait_victim(void)
- static struct task_struct *um_oom_pick;	/* under oom_lock */
- static long um_oom_amount;
- static bool um_oom_grown;		/* it was chosen because it has grown */
-+static u32 um_oom_family;		/* the family of the one that was chosen (context.family): it can have no mm any more when the others of it go */
- static bool um_oom_unsure;		/* it is a forked one, by its size only: not all large ones were asked what they share */
- static bool um_oom_crowd;		/* it is one of a crowd: the others of its session can go with it */
- static long um_oom_frees;		/* what comes back when it ends: all that it has, or only the growth when some may be shared */
-@@ -1625,6 +1637,7 @@ static struct task_struct *um_pick(long growth, long lack)
- 			if (weight >= best) {		/* of two that share, the child: it comes later */
- 				best = weight;
- 				um_oom_amount = has[how];
-+				um_oom_family = READ_ONCE(p->mm->context.family);
- 				if (how == CROWD || how == FORKED)
- 					um_oom_frees = um_crowd_frees(has[SHARED], has[CROWD], has[SIZE]);
- 				else
-@@ -1687,6 +1700,7 @@ next:
+@@ -1687,6 +1698,7 @@ next:
   * reads it while it is written sees that by the end of the line.
   */
  static char um_last_ended[TASK_COMM_LEN + 32] = "-";
@@ -222,7 +206,7 @@ index 8561ea0..57b8370 100644
  
  /* The victims that are there already: a limit of a container in the guest makes some too */
  static int um_old_victims[64], um_nr_old_victims;
-@@ -1711,16 +1725,19 @@ static void um_note_ended(void)
+@@ -1711,16 +1723,19 @@ static void um_note_ended(void)
  	rcu_read_lock();
  	for_each_process(t)
  		if (tsk_is_oom_victim(t)) {
@@ -244,7 +228,7 @@ index 8561ea0..57b8370 100644
  			break;
  		}
  	rcu_read_unlock();
-@@ -1729,8 +1746,13 @@ static void um_note_ended(void)
+@@ -1729,8 +1744,13 @@ static void um_note_ended(void)
  /* The line for programs: in the file for the host, and the first one of /proc/inproc_memory. The keys and their order stay */
  static int um_state_line(char *line, int size, const char *state)
  {
@@ -259,29 +243,7 @@ index 8561ea0..57b8370 100644
  }
  
  static void um_tell_host(const char *state)
-@@ -1800,7 +1822,7 @@ static long um_crowd_part(struct task_struct *t, struct task_struct *first, stru
- {
- 	struct task_struct *p;
- 	long has, size;
--	bool forked, go;
-+	bool forked, kin, go;
- 
- 	if (!id || t == first || is_global_init(t) || task_session(t) != id || t->signal->oom_score_adj < 0 || um_ends(t))
- 		return 0;
-@@ -1808,10 +1830,11 @@ static long um_crowd_part(struct task_struct *t, struct task_struct *first, stru
- 	if (!p)
- 		return 0;
- 	forked = READ_ONCE(p->mm->context.forked);
-+	kin = um_oom_family && READ_ONCE(p->mm->context.family) == um_oom_family;
- 	has = um_grown_since(p->mm);
- 	size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
- 	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) &&
--	     (forked && (t->flags & PF_FORKNOEXEC) ? has > 0 || (size >= least && !um_family_judged(p->mm, size)) : has >= half);
-+	     (forked && kin && (t->flags & PF_FORKNOEXEC) ? has > 0 || (size >= least && !um_family_judged(p->mm, size)) : has >= half);
- 	task_unlock(p);
- 	return go ? max(um_crowd_frees(forked, has, size), 1L) : 0;
- }
-@@ -1884,6 +1907,11 @@ static void um_end_for_host(unsigned long growth)
+@@ -1884,6 +1904,11 @@ static void um_end_for_host(unsigned long growth)
  		put_task_struct(pick);
  		um_share_all = true;
  		um_private_look(true);
@@ -293,7 +255,7 @@ index 8561ea0..57b8370 100644
  		pick = um_pick(growth, lack);
  	}
  	if (!pick)
-@@ -1925,7 +1953,7 @@ static void um_end_holder(unsigned long growth)
+@@ -1925,7 +1950,7 @@ static void um_end_holder(unsigned long growth)
  	um_host_look();
  	if (um_host_hard + um_host_low() / 16 >= um_host_low())
  		return;
@@ -302,7 +264,7 @@ index 8561ea0..57b8370 100644
  	if (!pick)
  		return;
  	pr_err("um-memory: %s[%d] has filled pipes or sockets with %lu MiB since the host is short\n", pick->comm, task_pid_nr(pick), most >> (20 - PAGE_SHIFT));
-@@ -2618,7 +2646,7 @@ static int um_memory_thread(void *unused)
+@@ -2618,7 +2643,7 @@ static int um_memory_thread(void *unused)
  			held -= min(held, um_kernel_mark);
  			if (held > least && um_marked && um_host_hard + low / 16 < low && (last || guest > UM_FLOOR) && !(grew && growth > held)) {
  				unsigned long most;
