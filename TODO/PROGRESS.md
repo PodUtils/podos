@@ -160,8 +160,8 @@ each sibling issue addressed to podos, with its state.
 69. T-336 (P2, M1): UML: small findings of the readers of 2026-12-26.
 70. T-337 (P2, M1): uml-inproc: with a fork bomb at a real memory limit the host
     can still end one process.
-71. T-338 (P3, M2): uml-inproc: to start a program costs two to three times more
-    on an Intel host.
+71. T-338 (P3, M2): uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of
+    the host.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
