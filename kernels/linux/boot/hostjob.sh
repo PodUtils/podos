@@ -13,8 +13,7 @@
 #              host holds its file: each line arrives
 #   panic      5 panics: each line of the kernel log before them arrives
 #   files      a truncate beside a write-back leaves the file short, and a file
-#              has the data of a copy in memory after 1500 changes, with mmap()
-#              and without
+#              has the data of a copy in memory after 1500 changes
 #   held       the host holds the file of the console, then one on hostfs: the
 #              clock of each guest CPU goes on
 #   holes      the same while the host holds up a hole in the memory file, which
@@ -100,5 +99,5 @@ if [ "$can" = 0 ]; then
 else
 	said="$said; a hole: not run, this host cannot hold up a call"
 fi
-echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 2 times 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
+echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
 rm -rf "${d:?}"

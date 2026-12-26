@@ -8673,6 +8673,19 @@ and with the pair of 7.4 (run 51528079905, copy 5).
 3. Done: the cause of the hang on the Xeon 8370C (below).
 4. Remove `HOLD` from `pvm-host.env` after a second review.
 
+A reader of 2026-12-26 (by reading, the switcher and the shadow page tables) found, and the lead has
+checked the first in the code:
+
+* **Blocker:** the end of an NMI (`asm_exc_nmi`, `entry_64.S`) has `PARANOID_RESTORE_CR3` and no
+  `SWITCHER_RESTORE_CR3`, which `paranoid_exit` has. An NMI in the switcher goes back to it with the page
+  tables of the host: the guest can run with the address space of the VMM.
+* `pvm_prepare_switch_to_guest()` drops the result of each `kvm_set_user_return_msr()`.
+* `pvm_flush_tlb_guest_current()` returns at once for a shadow root that is not valid, though a flush of the
+  PCID was asked for (likely; inside the guest).
+* `pvm_flush_hwtlb_gva()` misses PCIDs that have no software root (inside the guest).
+* A narrower linear range (MSR) leaves the shadow entries outside it in use.
+* To be settled: `gfn_to_pfn_cache_invalidate_all()` against the last access of the switcher to the PVCS page.
+
 ## Prove
 
 ```sh
@@ -13231,7 +13244,7 @@ Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` a
 **Milestone:** M1
 **Priority:** P2
 **Effort:** L
-**Status:** partial
+**Status:** open
 
 ## Problem
 
@@ -13265,54 +13278,28 @@ Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` a
    `close()`, and not at the `write()` that made it.
 6. A mount option for the present way, for a share that both sides write.
 
-What `linux-7.4/0183` does, and where it is not the plan:
+A first write-back was written and measured on 2026-12-25 (patch `0183`, commit `655e7d6e`: 234 MB/s on
+`uml-inproc`, 291 on `uml-smp`) and taken out again before a release. Two readers found what a next one must do:
 
-- The bytes go to the host 20 ms after the first of them and not after a pause: a program
-  that writes all the time would else keep them for ever. 1 MiB does not wait for that.
-- `mmap()` and a lock write nothing out. The pages of a mapping are those of `write()`, and a
-  lock of the guest is not seen by the host.
-- A change of times, modes or owner and a new link write out too, and so does a `stat()`
-  that asks for a time. The time of a file is then the same before and after `close()`;
-  before, it was another one for 50 of 50 files.
-- `writethrough` is a flag of the share and an option of the mount. `append` implies it.
-- `write()` waits for the host as before for the first bytes of an empty file, with less than
-  128 MiB of room on the host, after an error (60 s for no room and a quota, else 10 s), and
-  when a byte of the file waits for more than 1 s. So a program still waits while the host
-  holds its file; the guest CPUs do not.
+* An append of a guest program (`O_APPEND`) takes its place at the `write()` and reached the host up to a
+  second later: bytes that the host appended meanwhile were lost. The host must place it.
+* The host cuts the file while bytes wait: they came back behind the cut. Two mounts of one directory wrote
+  in another order than the programs.
+* After an error only the error is kept, not the bytes; a rename over the good file goes on when the flush
+  of the new one has failed.
+* A writer that has chosen to wait can make a page dirty after the last pass of a shutdown.
+* An earlier page of a file that grows can go out after a later one.
+
+So the present way stays the default for each share, and a write-back is a word of the share
+(`writeback`), for one that only the guest writes.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-smp boot      # hostwrite; hostjob: files, held
-kernels/linux/build.sh uml-inproc boot
+kernels/linux/build.sh uml-inproc boot   # hostjob: files, held
 ```
 
 And 4 KiB with at least half of the speed without `0140`, on ext4, in turns.
-
-The first form had four faults that this check did not see and a second reader found: old
-memory of the guest in the file of the host after a short `write()`; an error that a child
-took from its parent; zeros in place of a line of the host after `fstat()`; and the bytes of a
-file in another one after a rename on the host. Each one has a case now, and `random` lets the
-guest and the host change one file by chance.
-
-2026-12-25, a leased machine, `uml-smp` and `uml-inproc` with 2 CPUs. Red on the present kernels:
-`times`. Red on a form with no limit of 1 s: `held`, 3 of 3 runs (the writes of more than 2 s
-were gone); green with it, 4 of 4, and at most about 1 s was gone. Red on kernels with one fault put in (`uml-smp`): whole pages to the host, no write-back
-at `close()`, none at `rename()`, the length of the host taken always, several passes at a
-time. Green on both new kernels: all boots of `hostwrite`, and `random` with 6 seeds of 40 s
-(10,200 rounds, 249,000 calls). `random` found the fault in 3 of 3 faulty kernels.
-
-A halt by mconsole: a program writes a number to a share, and then to a second mount with
-`writethrough`. 6 of 6 halts kept the first number. Without the repair 5 of 6 lost some. No boot
-check does this.
-
-The speed, 2026-12-25, a leased machine with nothing else to do, in turns, up to the end of
-`close()`, on the disk: 4 KiB on `uml-inproc` 198 MB/s before `0140` (range 121 to 610), 191 with
-it (88 to 498), 448 with `0183` (156 to 540), 11 rounds. An earlier series the same day gave 201,
-86 and 234. The other sizes are in `kernels/README.md`. New files of 4 KiB on a tmpfs: 29,940,
-22,472 and 25,739 a second (5 rounds).
-
-Open: the whole boot check of `uml` and `uml-smp-bbr3` with the last form, and a release with it.
 
 # T-231: uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it
 
@@ -14469,3 +14456,102 @@ vm/passt/check.py PASST   # a guest that shuts its window for longer than all tr
 
 2026-12-25, a leased machine: the connection was open after 600 s with a test build, and after 400 s with
 the official build. It was reset after 246 s without the patch.
+
+# T-332: passt resets a new connection to the guest when the guest still has an old one with the same port
+
+**Source:** the load test of passt `0015`, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+After passt ends and starts again, a new connection of the host to a port of the guest (`-t`) can end
+at once with "connection reset". A load test with 36 restarts had 7 such resets in 8017 transfers.
+
+## Premise
+
+The guest keeps the connections of the old passt. One on which it only reads stays until its keepalive,
+two hours. When the host uses the same source port again, the guest answers the SYN with an ACK of the old
+connection (RFC 5961), and `tcp_tap_handler()` resets the new one: with `SOCK_ACCEPTED` it takes a SYN-ACK
+only. Shown with a UML guest and the same source port before and after a restart: a reset in 4 of 4, and
+`TcpExtTCPSYNChallenge` grows by one each time; another port works. passt `0013` and `0015` do the same.
+Not shown for the 7 of the load test: that guest was gone.
+
+## Approach
+
+RFC 9293, 3.10.7.3: answer such an ACK with a reset that has its number, keep the new connection, and send
+the SYN again. The reset ends the old connection in the guest.
+
+## Prove
+
+```sh
+vm/passt/check.py PASST   # forward: the guest answers the SYN with an old ACK first, and then takes the connection
+```
+
+# T-333: uml-inproc: /proc/PID/smaps does not count private memory
+
+**Source:** a consumer, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** S
+**Status:** open
+
+## Problem
+
+A program that has written 50 MB has 54,660 kB in `VmRSS` and 54,224 kB in `RssAnon` of `/proc/PID/status`,
+and 436 kB as the sum of `Rss` in `smaps` and in `smaps_rollup`. Programs that measure with `smaps`
+(`ps_mem`, `smem`, test suites) draw a wrong conclusion.
+
+## Premise
+
+Seen by the consumer and by the operator on kernels of 2026-12-24 and 2026-12-25 (`uml-inproc`). `uml-smp`
+was not looked at. The cause is not known.
+
+## Approach
+
+1. Compare `smaps`, `smaps_rollup`, `pagemap` and `status` on `uml-inproc`, `uml-smp` and `native-x86_64`.
+2. Read what `smaps_pte_range()` gets for a private page there (`vm_normal_page()`, a special PTE, a lock).
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # a program with 50 MB: smaps and status agree to 5 %
+```
+
+# T-334: uml-inproc: the watcher does not see each wait for a claim of a stopped process
+
+**Source:** the boot check `stophandoff 2`, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The host stops the process that a guest CPU leaves, for 30 s. The kernel said nothing in 3 of 32 boots; the
+kernel before `inproc/0151` said "the host holds up guest CPU" in 24 of 24. The guest goes on each time.
+
+## Premise
+
+Since `0151` the next task waits in `um_wait_turn()` with interrupts on, so no guest CPU stands still, and
+`um_check_stuck()` has nothing to count (`um_vcpus` of stopped guests: 7 of 112 boots, 0 of 55 before). By
+reading: if the kernel itself loses a claim, that program waits for ever, `kill -9` does not end it, and
+`um.stuck_end` does not see it. No run has shown such a loss.
+
+## Approach
+
+A first patch gave the line in 72 of 72 boots. A reader stopped it: it can count a healthy long visit
+toward `um.stuck_end`, it reads a process that can belong to another owner by then, and its `SIGKILL` can
+hit a thread that runs the guest kernel. So: a waiter names the hand-over that it waits for, the watcher
+holds a reference on that process, and a killed waiter leaves from its home process.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # stophandoff: the line in each boot; a lost claim: kill -9 ends the waiter
+```

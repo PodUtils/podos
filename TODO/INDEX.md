@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**228 entries: 42 open, 24 partial, 0 blocked, 162 done.**
+**231 entries: 46 open, 23 partial, 0 blocked, 162 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 13 | 9 | 0 | 67 | 89 |
+| P2 | 17 | 8 | 0 | 67 | 92 |
 | P3 | 28 | 7 | 0 | 27 | 62 |
-| All | 42 | 24 | 0 | 162 | 228 |
+| All | 46 | 23 | 0 | 162 | 231 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -239,7 +239,7 @@ There is no `XL`: split larger work into two entries.
 | [T-223](core.md) | P3 | M | M1 | defect | open | uml-inproc: 64 writes that wait for room on the host keep each discard out |
 | [T-224](core.md) | P2 | S | M1 | feature | done | No check says that upstream has a patch of podos (GitHub #80) |
 | [T-225](core.md) | P2 | S | M1 | defect | done | um x86: arch_fixup() reads the exception table in an old form (GitHub #79) |
-| [T-230](core.md) | P2 | L | M1 | feature | partial | UML: a write-back for hostfs, so that small writes on a share are fast again |
+| [T-230](core.md) | P2 | L | M1 | feature | open | UML: a write-back for hostfs, so that small writes on a share are fast again |
 | [T-231](core.md) | P1 | S | M1 | defect | done | uml-smp: a program that forks and gets signals can end with SIGSEGV, and init with it |
 | [T-232](core.md) | P2 | M | M2 | feature | partial | No image of podos has a browser, or Docker for a box of its own |
 | [T-233](core.md) | P2 | S | M2 | feature | done | UML: the program at the other end of the network socket can be updated under a running guest |
@@ -268,3 +268,6 @@ There is no `XL`: split larger work into two entries.
 | [T-310](core.md) | P2 | M | M1 | measurement | open | hostdev=: a program that sleeps until the GPU is ready copies slowly |
 | [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
 | [T-331](core.md) | P2 | S | M1 | defect | done | passt resets a connection when a program of the guest reads nothing for four minutes |
+| [T-332](core.md) | P2 | S | M1 | defect | open | passt resets a new connection to the guest when the guest still has an old one with the same port |
+| [T-333](core.md) | P2 | S | M1 | defect | open | uml-inproc: /proc/PID/smaps does not count private memory |
+| [T-334](core.md) | P2 | M | M1 | defect | open | uml-inproc: the watcher does not see each wait for a claim of a stopped process |

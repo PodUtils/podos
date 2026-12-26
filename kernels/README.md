@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0160` to `0165`, `0170` to `0175`, `0180` to `0183`, `0186`, `0187` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung. SMP in seccomp mode (`seccomp=on`), trusted images only. Ptrace mode (`seccomp=never`), one CPU, untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0160` to `0165`, `0170` to `0175`, `0180` to `0182`, `0186`, `0187` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung. SMP in seccomp mode (`seccomp=on`), trusted images only. Ptrace mode (`seccomp=never`), one CPU, untrusted images inside an outer sandbox |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0053`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044`, `0165` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -690,7 +690,7 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   To hand a write over costs time. One call takes up to 1 MiB, so large writes
   gain. **Small writes on a share are slower**: `write()` of 4 KiB on `uml-inproc` has
   54 % of the speed that it had on ext4 (single rounds: 178 to 880 MB/s). That is the price for a guest that the host
-  cannot stop with a slow disk. `0183` below gives the speed back (T-230). MB/s for `write()` on hostfs, medians of 7
+  cannot stop with a slow disk (T-230). MB/s for `write()` on hostfs, medians of 7
   rounds in turns on a hosted runner with 4 CPUs:
 
 | `write()` of | The share is on | `uml-inproc`, without | with | `uml`, without | with |
@@ -709,21 +709,6 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   bytes when another name of it is looked up (`0180`) and when the host gives its name to
   another file (`0182`). A host with a limit for the size of a file (`ulimit -f`) refuses a
   write with `EFBIG`; before, its signal ended the kernel (`0181`).
-* `0183` (T-230, `boot/hostwrite.sh`): the bytes of a `write()` on hostfs stay
-  in the guest for up to 20 ms. See "hostfs" below for what the host sees when. MB/s for
-  `write()`, up to the end of `close()`, medians of 11 rounds in turns (`uml-inproc`) and 7
-  (`uml-smp`), 2 guest CPUs, a leased machine with 5 CPUs and nothing else to do. The rounds
-  differ by a factor of 2 to 10, so read the order and not the digits:
-
-| `write()` of | `uml-inproc` before `0140` | with `0140` | with `0183` | `uml-smp` before `0140` (7.3.7) | with `0140` | with `0183` |
-| --- | --- | --- | --- | --- | --- | --- |
-| 100 bytes | 55 | 19 | 232 | 23 | 17 | 31 |
-| 4 KiB | 198 | 191 | 448 | 160 | 105 | 222 |
-| 64 KiB | 246 | 121 | 502 | 461 | 153 | 1100 |
-| 1 MiB | 468 | 291 | 820 | 957 | 135 | 1253 |
-
-  Up to the last `write()` alone it is 538 MB/s for 4 KiB on `uml-inproc` with `0183`. With
-  5 busy programs on the host, 4 KiB on `uml-inproc`: 59, 38 and 94 (an earlier form of `0183`).
 
 #### Page tables
 
@@ -935,37 +920,6 @@ names `hostfs.<name>=`.
   Without it a device node, a chmod to setuid or setgid, and a write to such a
   file give `EPERM`: the host limits those file modes by default. `mknod` of a
   usual file makes it without these bits. A directory can have the setgid bit.
-  `,writethrough`: see the next points.
-* The host has the bytes of a `write()` (`0183`):
-  - at the latest when `close()`, `fsync()`, `sync()`, a truncate, a rename, a new link, a
-    change of the times or modes, or a `stat()` that asks for the times returns, and before
-    a power-off;
-  - without one of these, about 20 ms after the `write()`, or when 1 MiB has come together.
-    A program of the host saw a line 26 ms after the `write()` (the median of 100), and 3 ms
-    with `writethrough`. With a busy host it is later (0.6 s seen);
-  - at once for the first `write()` of an empty file, and when the host has less than 128 MiB
-    of room;
-  - of a file that only grows, always a part from its start, with no hole.
-
-  **When the kernel of the guest is killed (`kill -9`), a program of the guest can lose what it
-  wrote in the last 20 ms or so and has not closed or synced.** When the host is slow or holds
-  the file, it can lose such bytes for as long as the host does that. A program that goes on to
-  write to the file waits after 1 s, so it loses about the last second at most. Before `0183` such a kill lost nothing that `write()` had taken. After `close()` or
-  `fsync()` nothing is lost by a kill. Between two files there is no order without them: a later
-  `write()` to one file can be on the host, and an earlier one to another file not. When the host itself loses power, only `fsync()` keeps the
-  bytes, as before. The host gets the bytes that the guest wrote and none beside them, so a program of the host can write
-  to other places of the same file. A page that a guest program changes by `mmap()` goes out
-  whole. A flag file that a program makes before it closes the data file can be on the host
-  before the data. A second mount of the same directory in the guest sees the bytes as late as
-  the host does.
-* An error of the host (no room, a quota) can come at the next `write()`, `fsync()` or
-  `close()` of that file, and not at the `write()` that it belongs to. A program that looks at
-  none of them does not hear of it. After that each `write()` on the mount waits for the host and
-  gives its own error: for 60 s after "no room" and "quota", else for 10 s.
-* `writethrough` as a flag of the share (`hostfs.NAME=DIR,writethrough`) or as an option of the
-  mount (`-o hostfs=/NAME,writethrough`): the host has the bytes when `write()` returns, and
-  `write()` gives each error. Take it for a file that the host follows at once. Small writes are
-  slower then. A share with `append` always works so.
 * A root file system on hostfs: `hostfs=DIR root=none rootfstype=hostfs rw
   init=/init`, and `rootflags=/SUB` for a directory in it.
 * No link leads out of a share. The kernel opens the directory of a share one

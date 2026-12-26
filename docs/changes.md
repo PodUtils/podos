@@ -52,7 +52,6 @@ Changes since `podos-20261225-8e8451e`.
 | `modes[].cmdline` of `uml-ptrace` in a manifest: `seccomp=off` | `seccomp=never`. The kernel of an older release does not know this word |
 | `agent-box-amd64-erofs-uml.txt` and the tuples with `kernel: uml` in `set-amd64-artifact.json` | gone. The rung `uml` stays; its kernel is `uml-smp` |
 | `uml` on a host that refuses one more seccomp filter: exit code 14 | the same with `seccomp=never`. With `seccomp=off` the guest starts, for trusted code: the kernel log says that the filter is missing. A host that only refuses `close_range()` is enough for both |
-| a program of the host sees the bytes of a guest on a share when `write()` returns | it sees them at `close()`, `fsync()` or some milliseconds later. An error of the host can show only at the next `write()`, `fsync()` or `close()`. A `kill -9` of the kernel can lose what was not closed or synced: usually the last 20 ms, about 1 s or more while the host holds the file. For the old way add `,writethrough`: `hostfs.NAME=DIR,writethrough` |
 | `liblkl.a` and its headers of Linux 6.18 | Linux 7.4: build your program again with the new headers |
 | `native-*`, `tcg-*`, `pvm-guest`: `ip tunnel add` in a new network namespace | use `ip link add NAME type ipip` (or `gre`, `sit`) there, or set `net.core.fb_tunnels_only_for_init_net=0` before the namespace is made (T-191). The first namespace is as before |
 | the SHA-256 of `IMAGE-ARCH.oci.tar`, `.erofs` and `.ext4.zst` | each changes once with this release, also where the packages are the same: the archive has one more file (T-290), and the images are built with the tools of the pinned container (T-106). The digest of an OCI image does not change by it |
@@ -62,8 +61,6 @@ Changes since `podos-20261225-8e8451e`.
 * **`uml-smp` is the kernel for both modes** (T-160): `seccomp=on` for trusted images, with up
   to 8 CPUs, and `seccomp=never` for untrusted ones. The kernel log has a second line, `UML
   untrusted code: yes, inside an outer sandbox` or `no, ...`; the line of the mode is the same.
-* **Small writes on a shared folder are fast again** (T-230): `write()` of 4 KiB gives
-  234 MB/s on `uml-inproc` (86 in `podos-20261225-013ed82`) and 291 on `uml-smp` (101).
 * `apt` in the images `web` and `ubuntu` waits up to 60 s for another package tool, and does
   not end at once with `Could not get lock`.
 * `uml-smp`: a call of a GPU, or of another device of the host, that waits holds no CPU of the guest and
@@ -110,13 +107,11 @@ through it end then (`vm/README.md`).
 
 | Before | Now |
 | --- | --- |
-| a program of the host sees the bytes of a file on a share when `write()` returns | at `close()`, `fsync()` or some milliseconds later. A `kill -9` of the machine can lose what was not closed or synced. For the old way add `,writethrough` to the share |
 | a program reads all of `/proc/inproc_memory` | read its first line only (`state=... host_mib=...`). The text of the other lines can change |
 | the seed has version 2 | version 3, with `driver/` (`vm/SEED.md`). A launcher that compares `seed.version` takes 3 |
 
 ### New
 
-* **Small writes on a share are fast again** (T-230).
 * On a short host the guard can end a program for the memory that it holds in pipes and
   sockets.
 * **A GPU of the host with no step in the guest** (T-153, `uml-smp` and NVIDIA only): put the output

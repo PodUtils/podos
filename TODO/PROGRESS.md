@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 228 entries: 42 open, 24 partial, 0 blocked, 162 done.
+`TODO/INDEX.md` holds 231 entries: 46 open, 23 partial, 0 blocked, 162 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -154,6 +154,11 @@ each sibling issue addressed to podos, with its state.
     not the one that fills them.
 66. T-310 (P2, M1): hostdev=: a program that sleeps until the GPU is ready
     copies slowly.
+67. T-332 (P2, M1): passt resets a new connection to the guest when the guest
+    still has an old one with the same port.
+68. T-333 (P2, M1): uml-inproc: /proc/PID/smaps does not count private memory.
+69. T-334 (P2, M1): uml-inproc: the watcher does not see each wait for a claim
+    of a stopped process.
 
 New asks of podvm (#2) and podinit (#3) come first.
 
