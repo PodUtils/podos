@@ -20,7 +20,7 @@ two release pages on GitHub say what a consumer must change, and which faults ar
 
 `main` has more than the releases. `docs/changes.md` lists what of it a consumer sees. The next release needs the
 steps of `docs/maintenance.md`, "The way of a release, step by step". These parts are on `main` and in no release.
-No second reader has read them yet:
+A second reader has not read them:
 
 | Part | Test that ran |
 | --- | --- |
@@ -56,10 +56,11 @@ The branches `bunix-*` belong to another project of the owner: leave them. Delet
 
 The work order is in `TODO/PROGRESS.md`, and only there. When the owner says "go on":
 
-1. Read #25 (the list of all), then #2 and `PodUtils/podvm#717`, #3 and #44 for new asks. They come first.
+1. Read #25 (the list of all), then #2, `PodUtils/podvm#717`, #3 and #44 for new asks. "Work order" says which of
+   them come first.
 2. Take the entries from the top. T-336 is the first: each of its lines names a place in the code.
-3. Before the next release, settle T-339 (call C10 in `docs/decisions.md`): find the cause of the lost connection, or
-   show that the release before had it too.
+3. Before the next release, settle T-339 (call C10 in `docs/decisions.md`): find the cause of the lost connection,
+   or take the change out that brought it.
 
 ## How to work here
 

@@ -94,7 +94,7 @@ and no entry, and add its number to `TODO/github.txt`.
 
 ## A release
 
-`.github/workflows/release.yml` builds every kernel target, the LKL
+`.github/workflows/release.yml` builds every kernel target that has no `HOLD`, the LKL
 library, the unkernel bundle, both images and every hypervisor from one
 commit. It runs the cross-rung check of each image, then publishes one
 GitHub release, marks it as the latest release, and pushes the images to
@@ -232,6 +232,8 @@ side by side. `RUN_P` is the id of the run of `release.yml`, `RUN_V` that of `vm
 5. Publish the VM: `gh workflow run vm.yml --ref main -f publish_run=RUN_V -f sums_sha256=SUM`. SUM is the SHA-256 of
    the file `SHA256SUMS`, at the end of the log of the job `assets`.
 6. Publish podos: `gh workflow run release.yml --ref main -f publish=true -f ghcr=true -f from_run=RUN_P`.
+   `gh workflow run` comes back at once. Note the ids of both new runs (`gh run list --workflow release.yml -L 1`), and
+   wait until both are green and `gh release list` shows both tags.
 7. Check both from outside. For podos: `scripts/verify-release.sh TAG --all --hypervisors`. For the VM, with SHA from
    `git ls-remote origin refs/tags/TAG`:
 
@@ -243,7 +245,8 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-github-workfl
 ```
 
    Then boot the three published parts together one time (`vm/README.md`).
-8. Write what is known and what was not run into both pages (`gh release edit TAG --notes-file FILE`). When
+8. Write what is known and what was not run into both pages. Keep the text that is there:
+   `gh release view TAG --json body --jq .body >FILE`, change FILE, then `gh release edit TAG --notes-file FILE`. When
    an older release has a fault that loses data, say so at the top of its page and name the new one.
 9. Start `docs/changes.md` again, update `docs/HANDOFF.md`, `README.md` and `TODO/PROGRESS.md`, and amend the COORD
    issues that waited for the release.

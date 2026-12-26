@@ -28,15 +28,18 @@ kernels/lkl/build.sh                   # toolchain, source, library, smoke, dist
 kernels/release-assets.sh IN OUT       # one directory of release assets
 ```
 
-To change a patch of a Linux target, make a git repository from its series, one commit for each patch:
+To change the source of a Linux target, make a git repository from its series, one commit for each patch:
 
 ```sh
-kernels/linux/patch-tree.py make TARGET linux-7.4.tar.xz DIR      # change the files in DIR, then:
-kernels/linux/patch-tree.py patch DIR MESSAGE kernels/linux/patches/linux-7.4/NNNN-NAME.patch
+kernels/linux/patch-tree.py make TARGET linux-7.4.tar.xz DIR      # then change the files in DIR
+kernels/linux/patch-tree.py patch DIR MESSAGE-FILE kernels/linux/patches/linux-7.4/NNNN-NAME.patch
 ```
 
-The source is `SRC_URL` in `linux/targets/TARGET.env`. Then add the patch to `PATCHES` there, and to the row of the
-target in the table above.
+The source is `SRC_URL` in `linux/targets/TARGET.env`. MESSAGE-FILE is a text file outside of DIR, with the subject in its
+first line. `patch` writes only what has changed since the last commit: give it a NEW name with the next number, never
+the name of a patch that is there. Add the new patch at the end of `PATCHES` in each target that needs it, and to the row
+of the target in the table above. To change an old patch itself, go to its commit in DIR (`git rebase -i`), and write it
+again with `git show`. Then run `make` with the changed series in a new DIR: it stops when a later patch does not apply.
 
 `.github/workflows/kernels.yml` runs the same scripts on GitHub-hosted
 runners (`workflow_dispatch`; inputs `targets`, `unkernel`, `lkl`, and

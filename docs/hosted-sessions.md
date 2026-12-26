@@ -220,6 +220,8 @@ Each worker brief carries these items:
 ## Usage limits, restarts, and compaction
 
 * Before a long step, set the entry to `partial` and record completed work.
-* At session end, push any unfinished local branch as `wip/NAME` and document
-  it in `docs/HANDOFF.md`.
+* At session end, commit what is changed or new in each worktree: a push saves commits only. Push each
+  unfinished branch as `wip/NAME`, and compare its commit with `git ls-remote origin`. Then write the branch and
+  its next step into `docs/HANDOFF.md`, and push that on `main`.
+* Work on another machine is in no worktree of yours: look there for changes before you give the machine back.
 * Push every completed, verified step to `origin main`.
