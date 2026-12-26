@@ -1,0 +1,32 @@
+Subject: [PATCH] x86/entry: PVM: An NMI goes back to the switcher with the CR3 that it had
+
+paranoid_entry gives a kernel mode NMI the page table of the host when the switcher is
+active, and keeps the CR3 of the interrupted code in %r14. paranoid_exit loads that
+again. The end of the NMI does not use paranoid_exit, and had no such line: an NMI that came
+in the switcher, between the load of the CR3 of the guest and the way to the guest, went
+back with the page table of the host. The guest could then run on the address space of
+the VMM.
+
+Found by reading (T-116). podos change.
+
+---
+ arch/x86/entry/entry_64.S | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/x86/entry/entry_64.S b/arch/x86/entry/entry_64.S
+index 8a082bb..465470e 100644
+--- a/arch/x86/entry/entry_64.S
++++ b/arch/x86/entry/entry_64.S
+@@ -1488,6 +1488,12 @@ end_repeat_nmi:
+ 
+ 	PARANOID_RESTORE_CR3 scratch_reg=%r15 save_reg=%r14
+ 
++	/*
++	 * An NMI in the switcher goes back to it with the CR3 that it had,
++	 * as in paranoid_exit: the guest must not run on that of the host.
++	 */
++	SWITCHER_RESTORE_CR3 scratch_reg=%r15 save_reg=%r14
++
+ 	/*
+ 	 * The above invocation of paranoid_entry stored the GSBASE
+ 	 * related information in R/EBX depending on the availability

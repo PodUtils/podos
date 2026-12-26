@@ -1,0 +1,51 @@
+Subject: [PATCH] KVM: PVM: One address leaves the TLB for each PCID of the guest
+
+The hypercall for one address says that it is flushed for all PCIDs. It was flushed for the
+present root and for those that KVM still knew. A root that KVM has forgotten can have
+translations in the CPU. Now all eight PCIDs in both modes are flushed for the address:
+sixteen INVPCID. To give the guest a new ASID would cost it all other translations.
+
+Found by reading (T-116). podos change.
+
+---
+ arch/x86/kvm/pvm/pvm.c | 18 ++++++------------
+ 1 file changed, 6 insertions(+), 12 deletions(-)
+
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+index 3c7a8b0..93c4a0c 100644
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -674,9 +674,8 @@ static void pvm_flush_hwtlb_current(struct kvm_vcpu *vcpu)
+ 
+ static void pvm_flush_hwtlb_gva(struct kvm_vcpu *vcpu, gva_t addr)
+ {
+-	struct kvm_mmu *mmu = vcpu->arch.mmu;
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+-	int i;
++	u32 guest_pcid;
+ 
+ 	if (!cpu_feature_enabled(X86_FEATURE_PCID))
+ 		return;
+@@ -692,17 +691,12 @@ static void pvm_flush_hwtlb_gva(struct kvm_vcpu *vcpu, gva_t addr)
+ 		return;
+ 	}
+ 
+-	/* The current root is cached in the hardware TLB like any other. */
+-	invpcid_flush_one(guest_pcid_to_host_pcid(pvm, kvm_get_active_pcid(vcpu),
+-						  is_smod(pvm)), addr);
++	/* Hardware can retain translations after a software root is evicted. */
++	for (guest_pcid = 0; guest_pcid < NUM_PVM_GUEST_PCID_INDEX; guest_pcid++) {
++		u32 pcid = guest_pcid_to_host_pcid(pvm, guest_pcid, true);
+ 
+-	for (i = 0; i < KVM_MMU_NUM_PREV_ROOTS; i++) {
+-		if (VALID_PAGE(mmu->prev_roots[i].hpa)) {
+-			u32 pcid = kvm_get_pcid(vcpu, mmu->prev_roots[i].pgd);
+-			bool is_smod = !(root_to_sp(mmu->prev_roots[i].hpa)->role.access & ACC_USER_MASK);
+-
+-			invpcid_flush_one(guest_pcid_to_host_pcid(pvm, pcid, is_smod), addr);
+-		}
++		invpcid_flush_one(pcid, addr);
++		invpcid_flush_one(pcid | PVM_GUEST_PTI_PCID_MASK, addr);
+ 	}
+ 
+ 	put_cpu();

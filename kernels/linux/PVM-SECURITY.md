@@ -42,6 +42,20 @@ The review of the whole module for this work found more:
 | The handler of the last host interrupt ran again for each round of the emulator | `0052` | `abi staleirq` | 5125 calls for 5000 rounds in 0.56 s |
 | The top page table is a copy: memory hotplug would break it | `0053` | none: Kconfig rules it out | not possible in this kernel |
 
+Two readers that are no persons read the switcher and the shadow page tables on 2026-12-26. They
+found four more, all by reading. The lead has checked the first in the code:
+
+| Item | Patch | Test | Red |
+| --- | --- | --- | --- |
+| **An NMI in the switcher goes back with the page table of the host: the guest can run on the address space of the VMM** | `0054` | none: it needs an NMI in some ten instructions | not shown |
+| A flush of a PCID that was asked for is left out when the shadow root is not valid. Memory of the same guest only | `0055` | none | not shown |
+| The hypercall for one address misses PCIDs whose root KVM has forgotten. The same guest only | `0056` | none | not shown |
+| A guest can make its range of addresses smaller, and the entries outside of it stay in use | `0057` | none | not shown |
+
+Two of their questions are open: `pvm_prepare_switch_to_guest()` drops the result of each
+`kvm_set_user_return_msr()`, and `gfn_to_pfn_cache_invalidate_all()` may let a page of the PVCS go before
+the switcher has left it.
+
 ### Why there is no L1D flush
 
 `kvm_intel` flushes the L1D cache for L1TF because a guest with EPT writes its own
@@ -157,7 +171,8 @@ replaces that.
    the GS base or the stack of the guest, and each place where an NMI, a machine check
    or a debug exception can come.
 2. The changes of PVM in `arch/x86/entry/entry_64.S` and `arch/x86/entry/calling.h`:
-   `idtentry_body`, `paranoid_entry`, `paranoid_exit` and the NMI entry from a guest.
+   `idtentry_body`, `paranoid_entry`, `paranoid_exit`, the NMI entry from a guest, and the end of an
+   NMI that came in the switcher (`0054`).
 3. `pvm_vcpu_run_noinstr()` in `arch/x86/kvm/pvm/pvm.c`, with `load_regs()` and
    `save_regs()`.
 

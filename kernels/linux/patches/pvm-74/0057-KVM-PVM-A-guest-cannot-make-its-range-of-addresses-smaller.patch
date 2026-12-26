@@ -1,0 +1,89 @@
+Subject: [PATCH] KVM: PVM: A guest cannot make its range of addresses smaller
+
+MSR_PVM_LINEAR_ADDRESS_RANGE let a guest make its range smaller. The entries of the shadow
+page table outside of the new range stayed in use, also those that another vCPU shares, so
+the smaller range was no limit. Nobody needs it. A guest that writes 0 or what it has read
+gets the default range. A guest with 4 levels of page tables on a host with 5 writes it with
+no part for 5 levels (detect_pvm_range() of pvm-guest does), and that is taken too. Each other
+value is refused.
+
+What can go wrong: a guest that moves from a host with a smaller range cannot set that one.
+podos moves no PVM guest between hosts.
+
+Found by reading (T-116). podos change.
+
+---
+ arch/x86/kvm/pvm/pvm.c | 54 ++++++++++++++++++--------------------------------
+ 1 file changed, 19 insertions(+), 35 deletions(-)
+
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+index 93c4a0c..897394d 100644
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -910,47 +910,31 @@ static void pvm_set_default_msr_linear_address_range(struct vcpu_pvm *pvm)
+ 					 pml5_index_start, pml5_index_end);
+ }
+ 
++/*
++ * A guest gets the range that it has read, and no other one: entries of the
++ * shadow page table outside of a smaller range would stay in use. A guest
++ * with 4 levels on a host with 5 gives the range back with no part for 5
++ * levels. It never had an entry there.
++ */
+ static bool pvm_check_and_set_msr_linear_address_range(struct vcpu_pvm *pvm, u64 msr)
+ {
+-	u64 pml4_i_s = (msr >> 0) & 0x1ff;
+-	u64 pml4_i_e = (msr >> 16) & 0x1ff;
+-	u64 pml5_i_s = (msr >> 32) & 0x1ff;
+-	u64 pml5_i_e = (msr >> 48) & 0x1ff;
++	const u64 no_l5 = (0x1ffULL << 32) | (0x1ffULL << 48);
++	u64 old = pvm->msr_linear_address_range;
+ 
+-	if (!msr) {
+-		pvm_set_default_msr_linear_address_range(pvm);
++	pvm_set_default_msr_linear_address_range(pvm);
++	if (!msr || msr == pvm->msr_linear_address_range)
+ 		return true;
+-	}
+-
+-	/* PVM specification requires those bits to be all set. */
+-	if ((msr & 0xff00ff00ff00ff00) != 0xff00ff00ff00ff00)
+-		return false;
+-
+-	if (pml4_i_s > pml4_i_e || pml5_i_s > pml5_i_e)
+-		return false;
+-
+-	/*
+-	 * PVM specification requires the index to be set as '0x1ff' if the
+-	 * size of range is 0.
+-	 */
+-	if ((pml4_i_s == pml4_i_e && pml4_i_s != 0x1ff) ||
+-	    (pml5_i_s == pml5_i_e && pml5_i_s != 0x1ff))
+-		return false;
+-
+-	/* Guest ranges should be inside what the hypervisor can provide. */
+-	if (pml4_i_s < pml4_index_start || pml4_i_e > pml4_index_end)
+-		return false;
+ 
+-	/*
+-	 * Allow for migration of guest in 4-level paging mode between hosts in
+-	 * both 4-level paging mode and 5-level paging mode.
+-	 */
+-	if (pml5_i_s != 0x1ff && (pml5_i_s < pml5_index_start || pml5_i_e > pml5_index_end))
+-		return false;
+-
+-	pvm_set_msr_linear_address_range(pvm, pml4_i_s, pml4_i_e, pml5_i_s, pml5_i_e);
++	if (msr == (pvm->msr_linear_address_range | no_l5) &&
++	    !kvm_is_cr4_bit_set(&pvm->vcpu, X86_CR4_LA57)) {
++		pvm_set_msr_linear_address_range(pvm, pml4_index_start, pml4_index_end,
++						 0x1ff, 0x1ff);
++		return true;
++	}
+ 
+-	return true;
++	pvm_set_msr_linear_address_range(pvm, old & 0x1ff, (old >> 16) & 0x1ff,
++					 (old >> 32) & 0x1ff, (old >> 48) & 0x1ff);
++	return false;
+ }
+ 
+ static int pvm_get_feature_msr(u32 msr, u64 *data)

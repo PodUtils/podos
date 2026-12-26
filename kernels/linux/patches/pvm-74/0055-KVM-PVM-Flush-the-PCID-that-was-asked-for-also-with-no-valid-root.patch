@@ -1,0 +1,29 @@
+Subject: [PATCH] KVM: PVM: Flush the PCID that was asked for, also with no valid root
+
+A load of the page table can ask for a flush of its PCID while the shadow root is not
+valid yet. The flush did nothing then, but the CPU can still have translations with this
+PCID, and the next entry loads CR3 with no flush. The PCID comes from the CR3 of the
+guest, so the root is not needed for it. What could be read or written is memory of the
+same guest.
+
+Found by reading (T-116). podos change.
+
+---
+ arch/x86/kvm/pvm/pvm.c | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+index dc39e82..3c7a8b0 100644
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -650,10 +650,6 @@ static void pvm_flush_hwtlb_current(struct kvm_vcpu *vcpu)
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
+ 	u32 pcid = kvm_get_pcid(vcpu, vcpu->arch.cr3);
+ 
+-	/* No flush required if the current context is invalid. */
+-	if (!VALID_PAGE(vcpu->arch.mmu->root.hpa))
+-		return;
+-
+ 	/* With no PCID each entry loads CR3 with a flush. */
+ 	if (!cpu_feature_enabled(X86_FEATURE_PCID))
+ 		return;
