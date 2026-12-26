@@ -44,6 +44,7 @@ that apply to each session.
 | 2026-12-24 | No backwards compatibility | "no need to support backwards compa/legacy, any such consumers will switch to newest kernel anyway". Keep no old name, alias, option or format. The release notes say in one line what a consumer must change. |
 | 2026-12-26 | No open pull request | The work of a session ends with no open pull request. Its work is on `main`, or it is on a branch `wip/NAME` that `docs/HANDOFF.md` lists. |
 | 2026-12-26 | Independent readers | Code that no second person or model has read gets a reader with fresh eyes before a release: GPT-6.2 Astra, `xhigh`, with the longest context, or GPT-6.3 Astra, `high`, when the first is not there. `docs/maintenance.md`, "Readers before a release", says how. |
+| 2026-12-26 | The switcher of `pvm-host` | "astra/dot worker already read this": the reading by an independent model counts, and no person has to read the switcher. `HOLD` stays for the technical points that are left (T-116). |
 | 2026-12-26 | Stop of the work | "stop here, checkpoint properly and save progress". The two releases of 2026-12-26 are out. The next session starts with no memory of the earlier ones, perhaps in a cloud container: the repository must be enough for it. Start new work when the owner asks for it. |
 
 ## Calls made without a ruling

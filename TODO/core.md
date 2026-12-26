@@ -8717,16 +8717,15 @@ and pass after them on 16 runners with 6 CPU models.
 The hang on the Xeon 8370C is the 5-level fault of the guest, which `0025` and `0037`
 repair. The Xeon 6973P-C hung in the same way and passes now.
 
-The second review found no error in `0044` to `0053`. It could not finish the rest, so
-`HOLD` stays. Left, in this order:
+The second review found no error in `0044` to `0053`. It could not finish the rest.
 
-1. **Needs: a person** who knows the entry code of x86. They read
-   `entry_64_switcher.S`, the changes of PVM in `entry_64.S` and `calling.h`, and
-   `pvm_vcpu_run_noinstr()`. Another agent does not replace this.
-2. A full review of the races of the shadow page tables and of late TLB flushes, the
-   common emulator, the mitigations of a host that is itself a VM, the end of a VM,
-   and the limits of memory.
-3. The runs that no machine of podos can do (T-280).
+2026-12-26. An independent reader has read the switcher, the changes of PVM in `entry_64.S` and `calling.h`, and the
+shadow page tables (the findings are in `## Approach`). The owner takes this reading, so no person has to read these
+parts. `HOLD` stays for what is left, in this order (`PVM-SECURITY.md`, "What is left before the HOLD goes"):
+
+1. A new reader for `0054` to `0057`, with the files that the last one did not have.
+2. The results of `kvm_set_user_return_msr()`, and the question on `gfn_to_pfn_cache_invalidate_all()`.
+3. The parts that were reviewed in part only, and the runs that no machine of podos can do (T-280).
 4. Then remove `HOLD` from `pvm-host.env`.
 
 # T-117: tcg-riscv64: the first JITed BPF program panics the kernel

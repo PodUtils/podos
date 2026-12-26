@@ -9,9 +9,9 @@ open review items below before running other code in a PVM guest.
 The target has `HOLD=`: it builds by name only. A review on 2026-12-24 found
 open interface items in `kvm_pvm`; the `pvm-host` package of
 `podos-20261216-ad0aa94` and of each earlier release has the same items.
-Patches `0044` to `0053` close them. A second reader found no error in these patches,
-and could not finish the other parts. `HOLD=` stays until a person who knows the entry
-code of x86 has read what is in "What a person must read before the HOLD goes"
+Patches `0044` to `0053` close them. A second reader found no error in these patches.
+A third one read the switcher and the shadow page tables on 2026-12-26, and `0054` to `0057` close
+four of its findings. `HOLD=` stays until the list in "What is left before the HOLD goes" is done
 (T-116). `pvm-guest` holds no `kvm_pvm` code.
 
 ## The review items
@@ -163,29 +163,31 @@ Not tested:
 **`allow_meltdown=1` means: each program in each guest can read all memory of this
 host, with the passwords and keys of everybody on it.**
 
-## What a person must read before the HOLD goes
+## What is left before the HOLD goes
 
-A second reader, not a person, found no error in `0044` to `0053` on 2026-12-25 and
-could not finish the parts below. A person who knows the entry code of x86 must read the
-first three before `pvm-host` goes into a release. No test and no other reader
-replaces that.
+An independent reader (GPT-6.2 Astra) has read the switcher (`entry_64_switcher.S`), the changes of PVM in
+`entry_64.S` and `calling.h`, `pvm.c` and the shadow page tables on 2026-12-26. The owner takes this
+reading: no person has to read these parts (`docs/decisions.md`). It found the way to SYSRET, the flags
+and selectors of the guest, #DB and #MC from the kernel, and the exit to the host right. These points are left:
 
-1. `arch/x86/entry/entry_64_switcher.S`: each instruction that runs with the page table,
-   the GS base or the stack of the guest, and each place where an NMI, a machine check
-   or a debug exception can come.
-2. The changes of PVM in `arch/x86/entry/entry_64.S` and `arch/x86/entry/calling.h`:
-   `idtentry_body`, `paranoid_entry`, `paranoid_exit`, the NMI entry from a guest, and the end of an
-   NMI that came in the switcher (`0054`).
-3. `pvm_vcpu_run_noinstr()` in `arch/x86/kvm/pvm/pvm.c`, with `load_regs()` and
-   `save_regs()`.
-
-Reviewed in part only:
-
-4. The shadow page tables: races between CPUs, and a TLB flush that comes late.
-5. The common emulator of KVM with the state of a PVM guest.
-6. The mitigations of a host that is itself a VM.
-7. The end of a VM: what is freed, and in which order.
-8. The limits of the memory that a guest can make the host use.
+1. A new reader for `0054` to `0057`: they came after the reading, and no test shows their faults. `0054` is the
+   important one: the end of an NMI that came in the switcher.
+2. `pvm_prepare_switch_to_guest()` drops the result of each `kvm_set_user_return_msr()`. When the host refuses
+   one, the guest runs with the entry point of a system call that was there before. Stop the run of the CPU then, or show
+   that no host can refuse these values.
+3. What the reader could not see, because the files were not in its set. Give them to the next one:
+   * `sync_regs()`, `fixup_bad_iret()` and the stubs of the IDT: does an exception of the guest, or an IRET that fails,
+     keep the registers of the host task?
+   * the page tables of the TSS and of the CPU entry area: can the guest read the addresses of the host there?
+   * the mask of the flags at SYSCALL, FS and GS, DR7, XCR0 and PKRU, and the MSRs that go back to the host;
+   * the macros of the mitigations, on the ways that run host code before `switcher_return_from_guest`.
+4. `gfn_to_pfn_cache_invalidate_all()` (`virt/kvm/pfncache.c`) against the last access of the switcher to the PVCS page:
+   can the page be free before?
+5. The shadow page tables: races between CPUs, a TLB flush that comes late, and the ways that fill entries ahead.
+6. Reviewed in part only: the common emulator of KVM with the state of a PVM guest, the mitigations of a host that is
+   itself a VM, the end of a VM (what is freed, and in which order), and the limits of the memory that a guest can make
+   the host use.
+7. The runs that no machine of podos can do (T-280).
 
 ## The port to Linux 7.4
 

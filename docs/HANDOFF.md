@@ -30,7 +30,7 @@ A second reader has not read them:
 
 | Part | State |
 | --- | --- |
-| Kernels | Linux 7.4 for each target and for LKL (T-115). `pvm-host` has `HOLD` (T-116) and is in no release: a person who knows the entry code of x86 must read its switcher, the code between host and guest. |
+| Kernels | Linux 7.4 for each target and for LKL (T-115). `pvm-host` has `HOLD` (T-116) and is in no release. A reader has read its switcher; `kernels/linux/PVM-SECURITY.md` lists what is left. |
 | `uml-inproc` | The kernel of the VM. It goes on when the host refuses threads or processes (T-099), and has a guard against fork bombs and full pipes (T-162, T-177, T-179). |
 | `uml-smp`, `uml-smp-bbr3` | One kernel for both modes: the target `uml` is gone (T-160). Devices of the host (T-153, T-155). `uml_threads=` is experimental (T-183). |
 | Shares | hostfs writes at once. A write-back was taken out before the release, because an append of both sides could lose bytes (T-230). |

@@ -172,7 +172,4 @@ New asks of podvm (#2) and podinit (#3) come first.
 
 ## Questions for the owner
 
-1. T-116: who can read the switcher of `pvm-host`? It needs a person who knows the entry code of
-   x86: `arch/x86/entry/entry_64_switcher.S`, the PVM changes in `entry_64.S` and `calling.h`, and
-   `pvm_vcpu_run_noinstr()` in `pvm.c`. The review by an agent could not finish there. The target
-   keeps its `HOLD` until then. `PVM-SECURITY.md` lists what else is not tested or reviewed.
+No question is open.
