@@ -218,6 +218,56 @@ release of the old commit fails the same way. The step stops at once in
 that case. For another fault it tries again up to 6 times, and when an
 earlier try made the release, it uploads the missing assets.
 
+### The way of a release, step by step
+
+This is the way of the releases of 2026-12-26. The build of `release.yml` took 3 hours and that of `vm.yml` 1 hour,
+side by side. `R` is the id of a run.
+
+1. Finish `docs/changes.md`. Run the gate, push `main`, and wait until `ci.yml` is green.
+2. Start both candidates from the same commit. From now to step 6, push nothing to `main`:
+   `gh workflow run release.yml -f publish=false -f ghcr=false` and
+   `gh workflow run vm.yml -f candidate=true`.
+3. A red job: read its log first. When the fault is of the runner or of the network, repeat only the red
+   jobs: `gh run rerun R --failed`. It repeats the jobs that wait for them too. A fault of podos needs a repair
+   and new candidates.
+4. Have the new code read (see "Readers before a release"), and test the files of the candidate: the artifact `assets` of
+   `vm.yml` holds the kernel, passt and the disk. The load test of a VM is in T-340.
+5. Publish the VM: `gh workflow run vm.yml -f publish_run=R -f sums_sha256=SUM`. SUM is at the end of the log of its
+   job `assets`.
+6. Publish podos: `gh workflow run release.yml -f publish=true -f ghcr=true -f from_run=R`.
+7. Check both from outside: `scripts/verify-release.sh TAG --all --hypervisors` for podos. For the VM:
+   `SHA256SUMS`, its signature, and one boot of the published files.
+8. Write what is known and what was not run into both pages (`gh release edit TAG --notes-file FILE`). When
+   an older release has a fault that loses data, say so at the top of its page and name the new one.
+9. Start `docs/changes.md` again, update `docs/HANDOFF.md`, `README.md` and `TODO/PROGRESS.md`, and amend the COORD
+   issues that waited for the release.
+
+A cloud session can do each step but the load test: the runners of GitHub build and test. The dispatch needs the
+right of the account ("A run of a workflow").
+
+### Readers before a release
+
+A model with fresh eyes finds what the author and the tests do not. On 2026-12-26 readers found faults in a
+candidate with green tests: among them a crash, and ways to lose data.
+
+1. Give one reader one patch set (at most 250 KB of text): the patches, the source files around them, and the
+   entry. Ask for "release blockers" and "smaller findings", and for each one the way to the fault in the code, and what
+   it could not check.
+2. An answer is a claim. Check each blocker in the code: not each one is true.
+3. Write the repair by hand and keep it small. Do not take the draft of a model as it is: one of them would have stopped
+   each boot of `pvm-guest`.
+4. Write a test that is red on the old kernel. A test that is green on both proves nothing.
+5. Give the repair to a new reader. Then build.
+
+### What the tests need
+
+* The tests of the guard `bomb`, `herd` and `v2bomb` take the whole machine: run each one alone. Side by side they are
+  red with no fault.
+* Compare a rare fault with the released kernel and with both states of `main`, 50 rounds or more each, before you
+  call it old or new. A result of 1 in 14 against 0 in 14 says nothing.
+* To repeat one test on many runners, change `repeat.yml` on a branch `wip/NAME` and dispatch it with `--ref`.
+* One boot check of a UML kernel: `kernels/linux/boot/check.sh` and the page `kernels/README.md`.
+
 ### The files that a build downloads
 
 A server deletes a file or goes away. So each file and commit that a build downloads has

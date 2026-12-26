@@ -1,18 +1,37 @@
 # Handoff
 
-This page gives a fresh session what it needs to start work on `podos` at once.
+This page gives a fresh session what it needs to start work on `podos` at once. It needs no memory of an
+earlier session: all that is left to do is in this repository, its branches `wip/` and its GitHub issues.
+Read "What a cloud session can do" in `docs/hosted-sessions.md` when you have no other machine.
 
 ## State on 2026-12-26
 
-The newest releases are `podos-20261226-54e6f35` (run 51893120512, published by 51912903649) and `vm-20261226-54e6f35` (run
-51893123737, published by 51902464523). Their pages list what a consumer must change. All that `main` had on
-that day is in them, but `pvm-host`, which has `HOLD` (T-116). `docs/changes.md` has what came after them.
+**The owner stopped the work after the two releases of this day. Nothing runs, no pull request is open, and
+no step is half done on `main`.** Go on when the owner asks for it.
+
+| Release | Commit | Run that built it, and that published it |
+| --- | --- | --- |
+| `podos-20261226-54e6f35` (the latest) | `54e6f358` | 51893120512, 51912903649 |
+| `vm-20261226-54e6f35` | `54e6f358` | 51893123737, 51902464523 |
+
+Both were checked from outside (`scripts/verify-release.sh`, all files). The VM release ran for 2.5 hours under the
+load test: 8,886 transfers with 401 GB and no wrong byte. More than ten guests of consumers run it. Their
+pages say what a consumer must change, and what is known.
+
+`main` has more than the releases: `docs/changes.md` lists it. The next release needs a build and the checks of
+`docs/maintenance.md`, "A release". These parts are on `main`, are tested one by one, and are in no release:
+
+| Part | Test that ran |
+| --- | --- |
+| `inproc/0168`: `smaps` counts private memory (T-333) | the check `smaps`: red without it, green with it. Not the whole boot check |
+| passt `0017`, `0018` (T-332) | `vm/passt/check.py`, whole, with IPv4 and IPv6 |
+| `pvm-74/0054` to `0057` (T-116) | the nested check of `kernels.yml` (run 51898568556) |
 
 | Part | State |
 | --- | --- |
-| Kernels | Linux 7.4 for each target and for LKL (T-115). |
-| `uml-inproc` | 7.4. It goes on when the host refuses threads or processes (T-099), and has a guard against fork bombs and full pipes (T-162, T-177, T-179). |
-| `uml-smp`, `uml-smp-bbr3` | 7.4, one kernel for both modes: the target `uml` is gone (T-160). Devices of the host (T-153, T-155). `uml_threads=` is experimental (T-183). |
+| Kernels | Linux 7.4 for each target and for LKL (T-115). `pvm-host` has `HOLD` (T-116): a person must read its switcher. |
+| `uml-inproc` | The kernel of the VM. It goes on when the host refuses threads or processes (T-099), and has a guard against fork bombs and full pipes (T-162, T-177, T-179). |
+| `uml-smp`, `uml-smp-bbr3` | One kernel for both modes: the target `uml` is gone (T-160). Devices of the host (T-153, T-155). `uml_threads=` is experimental (T-183). |
 | Shares | hostfs writes at once. A write-back was taken out before the release, because an append of both sides lost bytes (T-230). |
 | Network | passt with the patches `0001` to `0018`: what the guest sends after a gap stays (T-330). |
 | Hypervisors | QEMU 11.2.0, Cloud Hypervisor 55.0, Firecracker 1.19.0, r64m 0.2.0-beta.2. |
@@ -21,32 +40,40 @@ that day is in them, but `pvm-host`, which has `HOLD` (T-116). `docs/changes.md`
 
 ### Branches that hold work
 
-| Branch | State | Next |
+| Branch | What is in it and not in `main` | Next |
 | --- | --- | --- |
-| `wip/w-inproc-b` | patches `inproc/0155` and `0156` | a reader says: take `0155`; `0156` needs the check after the new mapping is in place (T-221, T-222) |
-| `wip/w-lkl-b` | threads of LKL (T-104) | not ready; the commit `c76183b3` with text only can be taken |
-| `wip/w-web` | the browser systems (T-185, T-134) | go on with it |
+| `wip/drafts-20261226` | drafts, the answers of the readers, and the load test of a VM; its `drafts/README.md` lists them | T-335, T-336, T-340, T-222, T-260 |
+| `wip/w-inproc-b` | patches `inproc/0155` (a discard gets in behind writes that wait) and `0156` (a program can cut its text) | A reader says: take `0155`, after a look at `blk_mq_map_swqueue()` for a queue with no discards. `0156` must look after the new mapping is in place, and at the mappings beside it (T-336). |
+| `wip/w-lkl-b` | UML is linked with the pinned lld | No boot check has run (T-104). |
+| `wip/w-web` | the browser systems: `linux/0018` to `0020`, the feature layers | T-185, T-186, T-134. Marked WIP. |
+| `wip/uml-gpu` | a target of 2026-12-23 that `hostdev=` of `uml-smp` has replaced | Nothing. The owner can delete it. |
 
-Delete no `packages-*` release that `main` or a tag names, and no `vm-*` release that has an image
-(`docs/maintenance.md`).
+The branches `bunix-*` belong to another project of the owner: leave them. Delete no `packages-*` release that
+`main` or a tag names, and no `vm-*` release that has an image (`docs/maintenance.md`).
 
 ### What comes next
 
-1. The answers of siblings to the new releases: #2 (podvm), #3 (podinit), #44 (podcrates,
-   T-157).
-2. `TODO/PROGRESS.md`, "Work order".
-3. T-116: a person reads the switcher of `pvm-host`; the patches `0054` to `0057` close what two readers found.
-4. T-230: a write-back as a word of a share, for one that only the guest writes.
-5. T-334 to T-338: what the readers and the consumers found on 2026-12-26.
+The work order is in `TODO/PROGRESS.md`. These come first, for they came from the last release:
+
+1. New asks of siblings: read #2 (podvm), #3 (podinit), #44 (podcrates, T-157) and #25.
+2. T-336 and T-335: small findings of the readers, each with a place in the code.
+3. T-337: with a fork bomb at a real memory limit the host ends one process in 1 of 20 rounds.
+4. T-339: one connection of 268 timed out after passt had stood still for 19 s.
+5. T-116: the four new patches need a second reader, and the switcher needs a person.
+6. T-230: a write-back as a word of a share, for one that only the guest writes. The entry says what a first
+   version got wrong. That version is in the history: `git show 655e7d6e`, and `3dcbbc8d` took it out.
+7. Then a release: `docs/maintenance.md`, "The way of a release, step by step".
 
 ## How to work here
 
 * The rulings and calls: `docs/decisions.md`. The rules: `AGENTS.md`.
 * The PC of the owner is a thin client. Build and test on GitHub runners, on the test
-  machines of the fleet (`scripts/test-machine.sh`) or on machines that the owner lends.
+  machines of the fleet (`scripts/test-machine.sh`) or on machines that the owner lends. A cloud
+  session has none of these machines at its start: GitHub runners do all that a release needs.
 * A worker proves a change on the targets that it builds. A fault shows red without the
-  repair and green with it. A second reader looks at each kernel patch: on 2026-12-25 the
-  readers found a fault in nearly each of them.
+  repair and green with it: run the new test on the old kernel too. A second reader looks at each
+  kernel patch: the readers of 2026-12-25 and 2026-12-26 found a fault in nearly each set.
+* `kernels/linux/patch-tree.py` makes a git repository from the patches of a target, and a patch from a change.
 * Run the gate (`scripts/check.sh all`) before each push. The index of `TODO/` has one
   writer.
 * About 20 runners serve all workflows. A full `kernels.yml` takes an hour, a full

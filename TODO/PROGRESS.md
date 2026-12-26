@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 235 entries: 48 open, 23 partial, 0 blocked, 164 done.
+`TODO/INDEX.md` holds 237 entries: 50 open, 23 partial, 0 blocked, 164 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -8,12 +8,13 @@ the current state only; git keeps the history.
 
 ## State
 
-* The newest releases are `podos-20261225-013ed82` (run 51774233266) and
-  `vm-20261225-dac5838` (run 51771060567). They have all that `main` had on 2026-12-25 but
-  `pvm-host` (`HOLD`, T-116). `docs/HANDOFF.md` has the state of each part, and the
-  branches that hold work.
-* Each kernel target is on Linux 7.4 but LKL (6.18, T-115). `uml-inproc` has no `HOLD`: podos
-  owns its series (`docs/decisions.md`).
+* **The owner stopped the work on 2026-12-26, after the two releases of that day. Go on when the owner
+  asks for it.** `docs/HANDOFF.md` has the state of each part, what `main` has more than the releases, the
+  branches that hold work, and what comes first.
+* The newest releases are `podos-20261226-54e6f35` (run 51893120512, published by 51912903649) and
+  `vm-20261226-54e6f35` (run 51893123737, published by 51902464523).
+* Each kernel target is on Linux 7.4, and LKL too (T-115). `pvm-host` has `HOLD` (T-116). podos owns
+  the series of `uml-inproc` (`docs/decisions.md`).
 * A `vm-*` release is never the "latest" release of GitHub.
 * GitHub #25 lists the open issues of podos and the sibling issues addressed to podos.
   #2 closes when podvm closes `PodUtils/podvm#717`, #31 when it closes `#790`. #3 waits for
@@ -162,6 +163,9 @@ each sibling issue addressed to podos, with its state.
     can still end one process.
 71. T-338 (P3, M2): uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of
     the host.
+72. T-339 (P2, M1): passt: one connection of 268 timed out after passt had
+    stood still for 19 s.
+73. T-340 (P2, M1): The load test of a VM is not in the repository.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

@@ -28,6 +28,16 @@ kernels/lkl/build.sh                   # toolchain, source, library, smoke, dist
 kernels/release-assets.sh IN OUT       # one directory of release assets
 ```
 
+To change a patch of a Linux target, make a git repository from its series, one commit for each patch:
+
+```sh
+kernels/linux/patch-tree.py make TARGET linux-7.4.tar.xz DIR      # change the files in DIR, then:
+kernels/linux/patch-tree.py patch DIR MESSAGE kernels/linux/patches/linux-7.4/NNNN-NAME.patch
+```
+
+The source is `SRC_URL` in `linux/targets/TARGET.env`. Then add the patch to `PATCHES` there, and to the row of the
+target in the table above.
+
 `.github/workflows/kernels.yml` runs the same scripts on GitHub-hosted
 runners (`workflow_dispatch`; inputs `targets`, `unkernel`, `lkl`, and
 `release`, which publishes a kernel-only release with `SHA256SUMS`, its

@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**235 entries: 48 open, 23 partial, 0 blocked, 164 done.**
+**237 entries: 50 open, 23 partial, 0 blocked, 164 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 18 | 8 | 0 | 69 | 95 |
+| P2 | 20 | 8 | 0 | 69 | 97 |
 | P3 | 29 | 7 | 0 | 27 | 63 |
-| All | 48 | 23 | 0 | 164 | 235 |
+| All | 50 | 23 | 0 | 164 | 237 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -275,3 +275,5 @@ There is no `XL`: split larger work into two entries.
 | [T-336](core.md) | P2 | M | M1 | defect | open | UML: small findings of the readers of 2026-12-26 |
 | [T-337](core.md) | P2 | M | M1 | defect | open | uml-inproc: with a fork bomb at a real memory limit the host can still end one process |
 | [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of the host |
+| [T-339](core.md) | P2 | M | M1 | defect | open | passt: one connection of 268 timed out after passt had stood still for 19 s |
+| [T-340](core.md) | P2 | M | M1 | test | open | The load test of a VM is not in the repository |

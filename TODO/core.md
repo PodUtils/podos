@@ -10775,12 +10775,29 @@ Points 4 and 5, 2026-12-25, on `uml-inproc` with the tests `twice` and `sparse`:
 | 5 | By default a program that writes one byte in each 2 MiB of a GiB has 34 MiB, under a limit of 64. With huge pages set to `always` it is ended, and on `uml-smp` too: Linux does that (T-260) |
 
 A guest of 45 s is not one that has worked for hours. `guard-host.py` prints the
-most page tables of each test (`page-tables=`). 
+most page tables of each test (`page-tables=`).
+
+Six hours of small files on an ext4, then 3300 MiB taken outside at 400 MiB/s, on `uml-inproc`,
+2026-12-26: nobody was ended, the host was never dry and kept 999 MiB at
+the least, and the page tables of the host were 37 MiB at the most. So points 1 and 3 are not seen
+there. The test was red for one reason: a round of the guest took 1392 ms, and 1000 are allowed.
+The log is not kept, so the cause is not known. The test is `aged` with these lines in
+`guard-tests.txt` (36 times the two lines with `work`), and `GUARD_TIMEOUT=22500`:
+
+```text
+= aged6 6000 5200 4096 nobody 100 most=1000 ext4
+files 60000 24 21600
+work 590
+numbers
+sleep 15
+host take 3300 400
+sleep 18
+```
 
 ## Approach
 
-1. Run a guest for six hours with builds, then take 4 GiB outside. Note the speed
-   of the giving back and the page tables each minute.
+1. Run `aged6` again and keep its log: which round took 1392 ms, one beside the work or one
+   while the memory went back?
 2. For 2: read the shares of a large program in parts. `/proc/PID/pagemap` can be
    read in parts, and bit 56 says that no other process has the page. Measure its
    cost first.
@@ -10791,7 +10808,7 @@ most page tables of each test (`page-tables=`).
 ## Prove
 
 ```sh
-kernels/linux/boot/check-guard.sh IMAGE .work ZIG aged   # with "files" for six hours; page-tables= stays below 256
+kernels/linux/boot/check-guard.sh IMAGE .work ZIG aged   # and aged6 of the premise: longest-round= at most 1000
 ```
 
 # T-176: A full guest of the other kernels can end a program while memory is free in the lists of its CPUs
@@ -13940,6 +13957,8 @@ and prints a warning.
 
 ## Approach
 
+The patch is `drafts/T-260-0144.patch` on the branch `wip/drafts-20261226`.
+
 1. Change only the step that splits, as above. Measure it with a program that has huge
    pages in use at its limit, and count the splits.
 2. Measure first what it costs a build and a database without a limit: `khugepaged` then
@@ -14723,4 +14742,79 @@ together or wait: the copy of the mappings, the new host process from the pool, 
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # uml-inproc-bench.txt: forks in a second, before and after
+```
+
+# T-339: passt: one connection of 268 timed out after passt had stood still for 19 s
+
+**Source:** the load test of `vm-20261226-54e6f35`, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+In 2.5 hours of load, passt was stopped 67 times for 2 to 30 s with 4 connections open each time. 267 connections
+went on, none hung, and one ended with "timed out" after a stop of 19 s. No byte was wrong. The network came back after
+0.3 s and a login after 1.2 s, and the three connections beside it lived.
+
+## Premise
+
+The same test, stops of passt with 4 connections each:
+
+| Kernel, passt | Stops | Went on | Hung | Lost |
+| --- | --- | --- | --- | --- |
+| candidate 10: `06b4c241`, `40bc6631` | 78 | 309 | 3 | 0 |
+| candidate 11: `124ca0a7`, `0bf0bb96` | 44 | 176 | 0 | 0 |
+| the release: `e50f96ed`, `4d979dfe` | 67 | 267 | 0 | 1 |
+
+"Hung" is a connection that did not end while the test waited. The three came at stops of 11 and 30 s within three
+minutes. The error of the release comes from the socket of the program (`ETIMEDOUT`), so one of the two TCP
+stacks gave up. T-335 has open points in the same code: a FIN behind a gap, and the edge of the window. It is not
+known whether one of them is the cause.
+
+## Approach
+
+Run only stops of passt (`ser.py` of the load test, T-340) with a capture of the packets on both sides, until it comes
+again. Then look which side sent last, and what passt kept (patch `0015`).
+
+## Prove
+
+```sh
+vm/passt/check.py   # and 500 stops of 10 to 30 s with 4 connections each: none is lost
+```
+
+# T-340: The load test of a VM is not in the repository
+
+**Source:** podos, 2026-12-26
+**Category:** test
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The test that found most faults of the VM in December 2026 is only on the branch `wip/drafts-20261226`, in
+`drafts/soak/`. It runs a VM for hours with containers, databases and transfers with SHA-256, and stops the
+disk, a process of the guest and passt at random. A session on another machine does not know it.
+
+## Premise
+
+Its programs are small (40 KB) and use Docker, ssh, Python and zstd. No root and no KVM is necessary. It needs 5 CPUs,
+32 GB of memory and 40 GB of disk, so a runner of GitHub cannot take it as it is. It ran for the candidates 9 to 11
+and for the release. It counts one lost connection as a fault, also a reset at 0 s that comes
+from a new passt.
+
+## Approach
+
+Move it to `vm/soak/`, with names and texts by the rules of the repository and `shellcheck`. Pin the images that it
+pulls. Add a small size for a runner with 4 CPUs and 16 GB, and a job of `vm.yml` that runs it for 20 minutes on a
+candidate.
+
+## Prove
+
+```sh
+vm/soak/soak.sh KERNEL PASST DISK.zst 20 && sleep 1200 && vm/soak/result.sh   # RESULT: no fault
 ```

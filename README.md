@@ -26,6 +26,8 @@ holds the open work.
     `tcg-s390x`: guests for QEMU under TCG;
   * `uml-smp` and `uml-smp-bbr3`: User-Mode Linux as a static host
     program;
+  * `uml-inproc`: User-Mode Linux that runs guest programs in its own host
+    processes, the kernel of the VM (`vm/`);
   * the unkernel bundle (`unkernel.wasm`, Linux on wasm64 with the kwemu
     CPU, `unkernel64.wasm` for a guest of more than 4 GiB, and two erofs
     distro images);

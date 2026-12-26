@@ -110,6 +110,26 @@ The facts of each host:
 * Another harness: read `AGENTS.md`, run `sh scripts/session-start.sh` by
   hand, and source `scripts/cloud-env.sh` in each shell.
 
+### What a cloud session can do
+
+A session in a cloud container has this repository and GitHub, and no test machine of the earlier sessions. This is
+enough for most of the work, because the runners of GitHub build and test.
+
+| Work | How |
+| --- | --- |
+| Documents, the record, scripts | In the container. `sh scripts/check.sh all` is the gate. |
+| A change of a kernel patch | `kernels/linux/patch-tree.py` with the source of the target (`SRC_URL` in `kernels/linux/targets/TARGET.env`). When the proxy refuses the source, write the patch in the container and let a runner try it. |
+| Build and boot checks of some kernels | Push a branch `wip/NAME`, then `gh workflow run kernels.yml --ref wip/NAME -f targets="uml-inproc uml-smp" -f unkernel=false -f lkl=false`. |
+| The VM: passt, the disk, the boot | `gh workflow run vm.yml --ref wip/NAME -f candidate=true`. It publishes nothing. |
+| Images | `gh workflow run images.yml --ref wip/NAME -f images="agent-box"`. |
+| A release | `docs/maintenance.md`, "The way of a release, step by step". |
+| KVM, root, more than a runner has, or hours of load | A test machine of the fleet (`docs/maintenance.md`), or ask the owner for a machine. |
+
+* Read the result with `gh run view R` and `gh run view R --log-failed`, or with the GitHub MCP tools. Take the files of a
+  run with `gh run download R -n NAME`.
+* After the work, delete the branch `wip/NAME`, or list it in `docs/HANDOFF.md`.
+* A container can end at any time. Push each finished step.
+
 ### Gemini / Antigravity Cloud
 
 * The host is a VM with a non-root user. Each command starts a new shell
