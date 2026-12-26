@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**233 entries: 46 open, 23 partial, 0 blocked, 164 done.**
+**234 entries: 47 open, 23 partial, 0 blocked, 164 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 17 | 8 | 0 | 69 | 94 |
+| P2 | 18 | 8 | 0 | 69 | 95 |
 | P3 | 28 | 7 | 0 | 27 | 62 |
-| All | 46 | 23 | 0 | 164 | 233 |
+| All | 47 | 23 | 0 | 164 | 234 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -273,3 +273,4 @@ There is no `XL`: split larger work into two entries.
 | [T-334](core.md) | P2 | M | M1 | defect | open | uml-inproc: the watcher does not see each wait for a claim of a stopped process |
 | [T-335](core.md) | P2 | M | M1 | defect | open | passt: what a reader found beside the repair 0016 |
 | [T-336](core.md) | P2 | M | M1 | defect | open | UML: small findings of the readers of 2026-12-26 |
+| [T-337](core.md) | P2 | M | M1 | defect | open | uml-inproc: with a fork bomb at a real memory limit the host can still end one process |

@@ -14658,3 +14658,35 @@ were there when it was freed.
 
 Each line needs its own test in `kernels/linux/boot/`; the entry is done when all have one or are shown to be
 impossible.
+
+# T-337: uml-inproc: with a fork bomb at a real memory limit the host can still end one process
+
+**Source:** the release build of 2026-12-26 (run 51893120512, `kernels / guard`)
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The test `v2bomb` with `GUARD_REAL=cgroup` (a limit of 3000 MiB, `mem=4096M`) failed one time: the OOM killer of the
+host ended one process. The guest lived and came to its end.
+
+## Premise
+
+Measured on GitHub on 2026-12-26 (run 51903899306), the kernels in turn: `vm-20261225-8e8451e` failed 16 of 16 rounds,
+with a median stop of 69 s; `main` before the repairs of the readers failed 1 of 14; `vm-20261226-54e6f35` failed 0
+of 14, with a median stop of 7.6 s and 55 MiB left at the worst. So it is rare, and older than the last changes.
+
+## Approach
+
+Look at the rounds in which the host has less than 60 MiB left: how much the bomb takes between the count and the
+stop, and how long the host needs to free the memory of ended processes. Perhaps the reserve of a small limit
+(375 MiB here) has to be larger while a crowd grows.
+
+## Prove
+
+```sh
+GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG v2bomb   # 50 rounds: no process ended by the host
+```
