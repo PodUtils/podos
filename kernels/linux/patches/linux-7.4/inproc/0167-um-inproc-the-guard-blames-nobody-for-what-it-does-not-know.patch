@@ -21,8 +21,7 @@ of the guard go as before.
 What stays as it is, and why: what waits in a socket to be read counts for who has the
 socket, for only his end gives it back. One round has no limit but the memory that is
 missing: with 1024 a fork bomb came back. In a crowd each forked program of the session
-that has grown can go: with the family of the first one only, the host had 5 to 106 MiB
-left in the test v2bomb, and 121 to 173 without that.
+that has grown can go, as 0160 says: when the host has nothing left the whole guest ends.
 
 ---
  arch/um/inproc/held.c   | 24 +++++++++++++++++------
