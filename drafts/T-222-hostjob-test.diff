@@ -1,0 +1,182 @@
+diff --git a/kernels/linux/boot/hostjob-init.c b/kernels/linux/boot/hostjob-init.c
+index f91a5483..f515d0c6 100644
+--- a/kernels/linux/boot/hostjob-init.c
++++ b/kernels/linux/boot/hostjob-init.c
+@@ -12,6 +12,8 @@
+ //                copy in memory; then the same with write() only and an empty cache
+ //   mode=held    write to /h/held, or to the console with what=console, while the
+ //                host holds that file. The clock of each guest CPU goes on
++//   mode=slow    remove files on hostfs, while the host takes 1.5 s for each: at most
++//                one of the calls stops a guest CPU
+ //
+ // Lines "hostjob: ..." say what was found. The last line is PODOS-BOOT-OK or
+ // PODOS-BOOT-FAIL.
+@@ -225,18 +227,24 @@ static int against_a_copy(int steps, int mapped)
+ 	return close(fd);
+ }
+ 
+-static int held(const char *name)
+-{
+-	long *longest = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0), gap = 0;
+-	int cpus = sysconf(_SC_NPROCESSORS_ONLN), fd = open(name, O_WRONLY | O_CREAT, 0644), i;
+-	long end = now_ms() + 14000, slowest = 0, writes = 0;
+-	pid_t p[65];
++// One program for each guest CPU looks at the clock until "end"
++#define CPUS	64
++static struct clocks {
++	long longest[CPUS];	// a stop, in ms
++	long stops[CPUS];	// of more than 1 s
++} *clocks;
++static pid_t watcher[CPUS];
++static int cpus;
+ 
+-	if (cpus > 64)
+-		cpus = 64;
+-	for (i = 0; i < cpus; i++) {
+-		p[i] = fork();
+-		if (p[i] == 0) {
++static void watch_clocks(long end)
++{
++	clocks = mmap(NULL, sizeof(*clocks), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
++	cpus = sysconf(_SC_NPROCESSORS_ONLN);
++	if (cpus > CPUS)
++		cpus = CPUS;
++	for (int i = 0; i < cpus; i++) {
++		watcher[i] = fork();
++		if (watcher[i] == 0) {
+ 			long last = now_ms(), t;
+ 			cpu_set_t set;
+ 
+@@ -246,13 +254,33 @@ static int held(const char *name)
+ 			while (last < end) {
+ 				usleep(1000);
+ 				t = now_ms();
+-				if (t - last > longest[i])
+-					longest[i] = t - last;
++				if (t - last > clocks->longest[i])
++					clocks->longest[i] = t - last;
++				clocks->stops[i] += t - last > 1000;
+ 				last = t;
+ 			}
+ 			_exit(0);
+ 		}
+ 	}
++}
++
++static void clocks_end(long *longest, long *stops)
++{
++	*longest = *stops = 0;
++	for (int i = 0; i < cpus; i++) {
++		waitpid(watcher[i], NULL, 0);
++		if (clocks->longest[i] > *longest)
++			*longest = clocks->longest[i];
++		*stops += clocks->stops[i];
++	}
++}
++
++static int held(const char *name)
++{
++	int fd = open(name, O_WRONLY | O_CREAT, 0644);
++	long end = now_ms() + 14000, slowest = 0, writes = 0, gap, stops;
++
++	watch_clocks(end);
+ 	printf("hostjob: begins\n");
+ 	while (now_ms() < end) {
+ 		long t = now_ms();
+@@ -265,15 +293,35 @@ static int held(const char *name)
+ 		writes++;
+ 		usleep(500);
+ 	}
+-	for (i = 0; i < cpus; i++) {
+-		waitpid(p[i], NULL, 0);
+-		if (longest[i] > gap)
+-			gap = longest[i];
+-	}
++	clocks_end(&gap, &stops);
+ 	printf("\nhostjob: held: %ld writes, the longest %ld ms; the clock of a CPU stood still for %ld ms at most\n", writes, slowest, gap);
+ 	return gap > 1000;
+ }
+ 
++// Each unlink() of the host takes 1.5 s. A guest CPU makes the first one itself, and learns from it.
++static int slow_names(void)
++{
++	long gap, stops, t = now_ms();
++	char name[32];
++	int i;
++
++	for (i = 0; i < 5; i++) {
++		snprintf(name, sizeof(name), "/h/slow%d", i);
++		close(open(name, O_WRONLY | O_CREAT, 0644));
++	}
++	watch_clocks(t + 11000);
++	sleep(1);
++	for (i = 0; i < 5; i++) {
++		snprintf(name, sizeof(name), "/h/slow%d", i);
++		if (unlink(name))
++			return -1;
++	}
++	t = now_ms() - t;
++	clocks_end(&gap, &stops);
++	printf("hostjob: slow: 5 calls in %ld ms; the clocks stood still %ld times for more than 1 s\n", t, stops);
++	return stops > 1 || t < 7500;
++}
++
+ int main(void)
+ {
+ 	const char *mode = getenv("mode"), *what = getenv("what");
+@@ -306,6 +354,8 @@ int main(void)
+ 		bad = cut_beside_write_back(400) || against_a_copy(1500, 1) || against_a_copy(1500, 0);
+ 	} else if (!strcmp(mode, "held")) {
+ 		bad = held(what ? "/dev/console" : "/h/held");
++	} else if (!strcmp(mode, "slow")) {
++		bad = slow_names();
+ 	}
+ 	printf("\n%s\n", bad ? "PODOS-BOOT-FAIL" : "PODOS-BOOT-OK");
+ 	sync();
+diff --git a/kernels/linux/boot/hostjob.sh b/kernels/linux/boot/hostjob.sh
+index f082b1fc..0dae7bec 100755
+--- a/kernels/linux/boot/hostjob.sh
++++ b/kernels/linux/boot/hostjob.sh
+@@ -17,6 +17,9 @@
+ #              and without
+ #   held       the host holds the file of the console, then one on hostfs: the
+ #              clock of each guest CPU goes on
++#   slow       the host takes 1.5 s to remove a file (strace on the host does that): the
++#              first such call can stop a guest CPU, and no other one. T-222, patch 0184.
++#              Not with DISCARD_CALLS=off (ptrace mode), or without strace
+ # Exit codes: 0 pass, 1 fail, 64 usage.
+ set -euo pipefail
+ [ $# -ge 4 ] || { echo "usage: $0 NAME IMAGE WORKDIR ZIG [WORD ...]" >&2; exit 64; }
+@@ -24,7 +27,7 @@ name="$1" image="$(realpath "$2")" zig="$4"
+ mkdir -p "$3/hostjob"
+ d="$(realpath "$3/hostjob")"
+ shift 4
+-here="$(cd "$(dirname "$0")" && pwd)" words=("$@")
++here="$(cd "$(dirname "$0")" && pwd)" words=("$@") under=()
+ rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp" "$d/share"
+ "$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/root/init" "$here/hostjob-init.c"
+ (cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
+@@ -35,7 +38,7 @@ fail() {
+ }
+ boot() { # boot WORDS...: one guest; rc is its exit code
+ 	rc=0
+-	env TMPDIR="$d/tmp" timeout -k 10 180 "$image" mem=256M "$@" "${words[@]}" "hostfs=$d/share" "initrd=$d/init.cpio.gz" \
++	env TMPDIR="$d/tmp" timeout -k 10 180 "${under[@]}" "$image" mem=256M "$@" "${words[@]}" "hostfs=$d/share" "initrd=$d/init.cpio.gz" \
+ 		con0=fd:0,fd:1 con=null "uml_dir=$d/uml" umid=hostjob panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+ }
+ held_boot() { # held_boot FILE SECONDS WORDS...: the host holds FILE from the line "begins" on
+@@ -84,5 +87,13 @@ for what in console hostfs; do
+ 	ok || fail "held: $what: exit $rc"
+ 	said="$said; $what: $(sed -n 's/.*hostjob: held: .*stood still for \([0-9]*\) ms.*/\1 ms/p' "$log" | tail -n 1)"
+ done
+-echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 2 times 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}${words[*]:+: ${words[*]}}"
++slow="slow names: skipped (no strace on the host, or ptrace mode)"
++if [ "${DISCARD_CALLS:-}" != off ] && command -v strace >/dev/null; then
++	log="$d/slow.log" under=(strace -f -qq -o /dev/null -e trace=unlinkat -e signal=none -e inject=unlinkat:delay_enter=1500000)
++	boot mode=slow
++	under=()
++	ok || fail "slow: exit $rc"
++	slow="$(sed -n 's/.*hostjob: slow: \(.*\)/\1/p' "$log" | tr -d '\r')"
++fi
++echo "boot check $name: hostjob: 16384 lines in a burst, 300 lines of printk beside a flood, 5 panics, 400 truncates and 2 times 1500 changes of a file; the longest stop of a clock while the host held the file${said/;/:}; $slow${words[*]:+: ${words[*]}}"
+ rm -rf "${d:?}"

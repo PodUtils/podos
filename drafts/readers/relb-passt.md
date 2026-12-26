@@ -1,0 +1,17 @@
+HOLD
+
+**(1) RELEASE BLOCKERS**
+
+- **0015 can forward bytes it never copied. Shown by the code.** In `tcp_data_from_tap()`, `iov_tail_clone()` can exhaust `UIO_MAXIOV` and break before later packets have been validated. With a gap outstanding, `tcp_keep_from_tap()` then scans the entire batch, trusting every header. An oversized `doff` can underflow `len`. `tcp_ooo_add()` publishes the range and ignores the byte counts returned by `iov_to_buf()`. A short copy can therefore leave bytes from a previous slot owner in a range that `tcp_ooo_send()` forwards. Revalidate each packet on the second pass and publish a range only after both parts of the copy succeed in full.
+
+- **0015 accepts future bytes outside the advertised receive window. Shown by the code.** `tcp_ooo_add()` bounds storage by the 4 MiB ring alone. A delayed duplicate from the previous sequence-number cycle can fall beyond the advertised right edge but inside the ring. When intervening data arrives, passt can forward and acknowledge the stale bytes before the current copy arrives. Previously it discarded the out-of-order duplicate. In `tcp_data_from_tap()`, clip payload to the advertised receive interval before buffering or updating `seq_max_from_tap`. A payload-free ACK should not advance that maximum.
+
+- **0012 is missing from the supplied release source. Shown by the code.** The patch decrements `retries` in `tcp_tap_window_update()` on a zero-window reply at the retry limit. The attached function omits that change. With both ACK flags set, 0014’s `tcp_timer_handler()` now counts retransmissions where the old handler only polled. A paused reader can therefore answer probes and still get reset on a connection the old handler kept open. Restore the retry credit for a valid zero-window probe response and verify the combined case against the release source.
+
+**(2) Smaller things for later**
+
+- **Retained memory, shown by the code.** `tcp_ooo_drop()` tests payload bytes written. Sparse writes across successive slot owners can dirty every page while staying below that threshold. Up to 64 MiB can remain resident after close. The total allocation is bounded, but the claimed 256 KiB retention per slot is inaccurate. Discard the slot on every release or count touched pages.
+- **FIN recovery, shown by the code.** `tcp_data_from_tap()` keeps `fin_seq` only for one batch. If `tcp_ooo_send()` later drains the final payload on `EPOLLOUT`, the server waits for the guest to repeat its FIN before seeing EOF. Out-of-order FIN loss predates 0015. Retain the FIN position and consume it when contiguous data reaches it.
+- **Pre-existing sequence validation, shown by the code.** `tcp_data_from_tap()` falls through to `len - seq_offset` when a sequence is outside the documented comparison range in both directions. Reject incomparable segments before subtracting.
+
+**What is right.** `tcp_ooo_send()` requires an exact match with the next expected sequence, advances by the actual socket write count, and trims accepted bytes after short writes. Normal eviction clears both ownership links and all ranges. The ring split handles wrap within its bounded span. `tcp_wnd_update_due()` avoids polling idle nonzero sub-segment windows, and 0014 gives both pending waits service on the same timer expiry.

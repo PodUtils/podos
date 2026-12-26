@@ -1,0 +1,17 @@
+HOLD
+
+**(1) RELEASE BLOCKERS**
+
+- **0186 can replay a device operation. Shown by the code.** `os_stub_call_result()` distinguishes a stop before the syscall from a return at `stub_host_call_end`. At the latter address the host has returned a result. If that result is `-EINTR`, `hostdev_ioctl()` retries whenever no guest signal is pending, even with `made == true`. An ordinary TLB flush can supply the kick. A timed ioctl can repeatedly start its timeout over. A driver that performed work before returning `-EINTR` can perform it twice. The old path returned the driver's result. Retry automatically only when the call is known not to have executed or the command has documented restart semantics. Propagate a completed ioctl’s plain `-EINTR`.
+
+- **0186 can leave a TLB flush waiting for the task it interrupted. Likely on a preemptible build.** `um_tlb_stub_sleeps()` clears `id->cpu` while `seq` is odd and `in_host_call` is still 1. If another task preempts the caller there and flushes the same MM on that CPU, `um_tlb_flush_wait()` misses its same-CPU check and spins with preemption disabled. `um_host_call_over()` requires state 2, which only the displaced caller can publish. Kicking the stub cannot publish it. A similar window opens when `hostdev_ioctl()` clears `in_host_call` before making `seq` even. Protect both short transitions against local preemption and interrupts. Keep the owner identifiable until the handoff is published, and make `seq` even before withdrawing completion.
+
+**(2) Smaller findings and configuration checks**
+
+- **0170 fixes the freed entry, but immediate reuse still permits wrong-file readiness. Shown by the code.** `_sigio_handler()` can retain A’s event across retirement and `activate_fd()` assigning the entry to B. `hostdev_irq()` sets B’s event flag unconditionally, and `hostdev_poll()` can report readable even when the host poll returns zero. This establishes a false notification, not a transfer of payload. The previous code already dereferenced freed storage here. Defer reuse until all SIGIO batches referencing the entry finish. With time travel enabled, also cancel or drain its embedded `reg->event` before reuse.
+
+- **0186 UP build coverage needs checking.** `hostdev_call()` and `hostdev_wait_calls()` reference `um_tlb_stub_sleeps()` and `um_host_call_over()`. Both definitions in the supplied `tlb.c` are inside `CONFIG_SMP`. If `CONFIG_UML_HOSTDEV=y` is selectable with `CONFIG_SMP=n`, that kernel cannot link. Check the configuration dependency and either require SMP or implement the UP handoff and flush wait.
+
+- **0200 large-host latency remains unmeasured.** Each eligible `__alloc_pages_may_oom()` invocation drains all zones while holding `oom_lock`. Repeated calls during victim exit can repeat the scan and delay another allocator. Measure lock hold time under sustained OOM on a many-CPU host before deciding whether to coalesce drains.
+
+**What checked out.** 0175 gives each nested SIGIO invocation its own event array and continues polling after a full batch. 0187 routes guest PTY majors 128–143 through dynamic allocation. In 0200, a successful post-drain allocation exits before `out_of_memory()`, directly addressing the reported unnecessary kills.
