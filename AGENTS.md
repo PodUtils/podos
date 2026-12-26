@@ -55,7 +55,8 @@ statically compiled." (the owner, 2026-11-05)
 ## 3. Git
 
 * Work on `main` only. Push no other branch, except `wip/NAME` for unfinished
-  work at the end of a session (recorded in `docs/HANDOFF.md`). Parallel
+  work at the end of a session (recorded in `docs/HANDOFF.md`) or for a workflow
+  run that needs a remote ref (call C11 in `docs/decisions.md`). Parallel
   agents use local worktrees under `.claude/worktrees/` on local branches;
   the lead merges them onto `main` and does not push local worker branches.
 * Author and committer: `Azathothas <ajamx101@gmail.com>`.
@@ -142,8 +143,9 @@ curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/issues?n=
 3. Check `git status` and `git log --oneline -5`.
 4. Read `.work/watch.log` and `.work/runs.log` after startup, after each
    push, and between steps. Restart any stopped watcher.
-5. Follow the work order in `TODO/PROGRESS.md`. Continue `partial` entries
-   first.
+5. Look whether the owner has stopped the work (`TODO/PROGRESS.md`, "State"). A stop
+   is above the work order and above "Work unattended" in section 10.
+6. Follow the work order in `TODO/PROGRESS.md`, from the top.
 
 ## 9. Talk with the other sessions of PodUtils
 

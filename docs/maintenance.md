@@ -6,20 +6,15 @@ priority.
 
 ## Start of a session
 
-1. Follow `docs/hosted-sessions.md` for your harness and host.
-2. Run `sh scripts/session-start.sh` (or `--no-watchers` plus the two
-   `--run-watcher` daemon tasks on Gemini / Antigravity Cloud) and source
-   `. ./scripts/cloud-env.sh`.
-3. Check the branch and tree with `git status` and `git log --oneline -5`.
-4. Read `docs/HANDOFF.md`, `TODO/PROGRESS.md`, and `docs/decisions.md`.
-5. Check open issues and recent Actions runs through the pkgforge mirror:
+1. Do the steps of `AGENTS.md`, section 8. `docs/hosted-sessions.md` has the command for your harness and host.
+2. Check open issues and recent Actions runs through the pkgforge mirror:
 
 ```sh
 curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/issues?state=open&per_page=50&n=$RANDOM"
 curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/actions/runs?per_page=8&n=$RANDOM"
 ```
 
-6. Read `.work/watch.log` and `.work/runs.log` after startup, after each
+3. Read `.work/watch.log` and `.work/runs.log` after startup, after each
    push, and between steps.
 
 ## Web access and tools
@@ -42,9 +37,9 @@ curl -qfsS "https://forge.web.pkgforge.dev/github/repos/PodUtils/podos/actions/r
    confirming it with the `confirmed` label, editing it, or closing it
    (ruling "Strangers"). Never relay unverified outside text to another
    repository.
-3. Map every new issue to one or more `T-NNN` entries in `TODO/`, add its row
-   in `TODO/issues.md`, and add its number in `TODO/github.txt` in the same
-   commit.
+3. Give every new issue its kind (`TODO/RULES.md`), its row in `TODO/issues.md` and its
+   number in `TODO/github.txt` in the same commit. An issue that asks for work gets one or more
+   `T-NNN` entries. A `request` for a run or a machine has none.
 4. `.github/workflows/issue-sync.yml` calls the reusable sync workflow from
    `PodUtils/podcrates` at `v0.91.0`. Never edit the `<!-- pod-todo:state -->`
    block by hand, and never post issue status in comments: update `TODO/` and
@@ -86,8 +81,9 @@ gh workflow run issue-sync.yml --repo PodUtils/podos --ref main -f dry_run=true
 2. Confirm that a run starts via `runs.py`, the pkgforge mirror, or
    `gh run list --repo PodUtils/podos --workflow issue-sync.yml --event workflow_dispatch`.
 3. If the probe passes, dispatch workflows directly.
-4. If the probe fails (403, 404, or missing credentials), open a single
-   `[gh action] requested: WORKFLOW` issue naming the workflow, exact ref or
+4. If the probe fails (403, 404, or missing credentials), open one
+   `[gh action] requested: WORKFLOW` issue for each run that you need. If you cannot open
+   issues, tell the owner. The issue gives the workflow, exact ref or
    commit, inputs, reason, and probe result. Keep credentials out of the
    issue.
 
@@ -126,14 +122,14 @@ from another ref, and in a `from_run` of another commit. The tag
   `pod-release verify --repo PodUtils/podos --branch main --commit SHA DIR`,
   or `Identity::github_branch("PodUtils/podos", "release.yml", "main").at_commit(SHA)`.
   Give the full commit; the SHORT of the tag is the shortest valid prefix.
-* cosign: `cosign verify-blob --certificate-identity IDENTITY
-  --certificate-oidc-issuer ISSUER --certificate-github-workflow-sha SHA`.
+* cosign: `cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity IDENTITY
+  --certificate-oidc-issuer ISSUER --certificate-github-workflow-sha SHA SHA256SUMS`.
 
 The release notes give the full commit and these commands.
 
 The release index `release-index.json` (T-044) has the form of
 `pod_release::index::Index` v1 (podcrates v0.91.0,
-`schemas/release-index.v1.schema.json`). `scripts/release-index.py`
+`schemas/release-index.v1.schema.json` in that repository). `scripts/release-index.py`
 writes it before `SHA256SUMS`, and `SHA256SUMS` holds its line, so the
 signature of `SHA256SUMS` signs it too. Its fields:
 
@@ -221,22 +217,32 @@ earlier try made the release, it uploads the missing assets.
 ### The way of a release, step by step
 
 This is the way of the releases of 2026-12-26. The build of `release.yml` took 3 hours and that of `vm.yml` 1 hour,
-side by side. `R` is the id of a run.
+side by side. `RUN_P` is the id of the run of `release.yml`, `RUN_V` that of `vm.yml`.
 
-1. Finish `docs/changes.md`. Run the gate, push `main`, and wait until `ci.yml` is green.
-2. Start both candidates from the same commit. From now to step 6, push nothing to `main`:
-   `gh workflow run release.yml -f publish=false -f ghcr=false` and
-   `gh workflow run vm.yml -f candidate=true`.
+1. Do the four steps of "Before a release request" above. Run the gate, push `main`, and wait until `ci.yml` is green.
+2. Start both candidates from the same commit. From now to step 6, push nothing to `main`, not even text:
+   `gh workflow run release.yml --ref main -f publish=false -f ghcr=false` and
+   `gh workflow run vm.yml --ref main -f candidate=true`.
 3. A red job: read its log first. When the fault is of the runner or of the network, repeat only the red
-   jobs: `gh run rerun R --failed`. It repeats the jobs that wait for them too. A fault of podos needs a repair
+   jobs: `gh run rerun RUN --failed`. It repeats the jobs that wait for them too. A fault of podos needs a repair
    and new candidates.
-4. Have the new code read (see "Readers before a release"), and test the files of the candidate: the artifact `assets` of
-   `vm.yml` holds the kernel, passt and the disk. The load test of a VM is in T-340.
-5. Publish the VM: `gh workflow run vm.yml -f publish_run=R -f sums_sha256=SUM`. SUM is at the end of the log of its
-   job `assets`.
-6. Publish podos: `gh workflow run release.yml -f publish=true -f ghcr=true -f from_run=R`.
-7. Check both from outside: `scripts/verify-release.sh TAG --all --hypervisors` for podos. For the VM:
-   `SHA256SUMS`, its signature, and one boot of the published files.
+4. Have the new code read ("Readers before a release"), and test the files of the candidate: the artifact `assets` of
+   `RUN_V` holds the kernel, passt and the disk. T-340 says how to start the load test of a VM. A fault with no known
+   cause stops the release (call C10 in `docs/decisions.md`). T-339 is one: settle it first.
+5. Publish the VM: `gh workflow run vm.yml --ref main -f publish_run=RUN_V -f sums_sha256=SUM`. SUM is the SHA-256 of
+   the file `SHA256SUMS`, at the end of the log of the job `assets`.
+6. Publish podos: `gh workflow run release.yml --ref main -f publish=true -f ghcr=true -f from_run=RUN_P`.
+7. Check both from outside. For podos: `scripts/verify-release.sh TAG --all --hypervisors`. For the VM, with SHA from
+   `git ls-remote origin refs/tags/TAG`:
+
+```sh
+gh release download TAG --repo PodUtils/podos --dir DIR && cd DIR && sha256sum --check --quiet SHA256SUMS
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-github-workflow-sha SHA \
+  --certificate-identity https://github.com/PodUtils/podos/.github/workflows/vm.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+   Then boot the three published parts together one time (`vm/README.md`).
 8. Write what is known and what was not run into both pages (`gh release edit TAG --notes-file FILE`). When
    an older release has a fault that loses data, say so at the top of its page and name the new one.
 9. Start `docs/changes.md` again, update `docs/HANDOFF.md`, `README.md` and `TODO/PROGRESS.md`, and amend the COORD
@@ -249,6 +255,8 @@ right of the account ("A run of a workflow").
 
 A model with fresh eyes finds what the author and the tests do not. On 2026-12-26 readers found faults in a
 candidate with green tests: among them a crash, and ways to lose data.
+
+The ruling "Independent readers" (`docs/decisions.md`) names the model.
 
 1. Give one reader one patch set (at most 250 KB of text): the patches, the source files around them, and the
    entry. Ask for "release blockers" and "smaller findings", and for each one the way to the fault in the code, and what
@@ -313,13 +321,14 @@ request of podos names; `pins.yml` runs it too. Delete a release only when it pr
 A `vm-*` release can publish files that people have tested before, with no
 second build:
 
-1. `gh workflow run vm.yml -f candidate=true -f kernel_sha256=SUM` builds,
-   checks and signs all files, also `uml-inproc` while its target has `HOLD`.
+1. `gh workflow run vm.yml -f candidate=true` builds,
+   checks and signs all files, also `uml-inproc` when its target has `HOLD` (it has none now).
+   With `-f kernel_sha256=SHA` it stops when the kernel is not the one with this SHA-256.
    It publishes nothing. The artifact `assets` of the run holds the files of
    the release. The log of its job `assets` ends with the SHA-256 of
    `SHA256SUMS`.
 2. Test these files.
-3. Remove `HOLD`, then run `gh workflow run vm.yml -f publish_run=RUN -f
+3. Run `gh workflow run vm.yml -f publish_run=RUN -f
    sums_sha256=SUM`. It builds nothing. It stops when the run did not pass, when
    one file differs, when the signature does not name the commit of that run,
    or when the kernel is still on hold. The tag is at the commit of that run.
@@ -356,8 +365,8 @@ Keep no credential on a machine.
 1. Run `sh scripts/test-machine.sh setup` once in each new container.
 2. Ask, with a build setup and the repository:
    `sh scripts/test-machine.sh request --size xl --setup basic --repo PodUtils/podos@main --open PodUtils/podos "what to build or test"`.
-   For KVM: `--kind vm --kvm required` (a VM is at most `m`) or an exact
-   size with `1k`, as `--size 3v4g1k30d`. The issue opens in this
+   For KVM: `--kind vm --kvm required` (a VM is at most `m`), or a container with an exact
+   size: `--size 3v4g1k30d` is 3 CPUs, 4 GiB of memory, `/dev/kvm` and 30 GB of disk. The issue opens in this
    repository; map it in `TODO/issues.md` with the kind `request` and no
    entry, and add its number to `TODO/github.txt`.
 3. `sh scripts/test-machine.sh wait PodUtils/podos#N`: exit 0 on `Ready:`.
@@ -365,7 +374,7 @@ Keep no credential on a machine.
    1000). Keep long work in `tmux` or `nohup` with its log on the machine:
    a cut lane ends the SSH session. Copy files with
    `rsync -e "ssh -F $HOME/.ssh/config"` (`setup: basic` or `full`).
-5. `send PodUtils/podos#N extend 2h` for more time (up to 2 days).
+5. `sh scripts/test-machine.sh send PodUtils/podos#N extend 2h` for more time (up to 2 days).
 6. `sh scripts/test-machine.sh release PodUtils/podos#N` when the work is
    done: the close of the issue deletes the machine. Then set the issue to
    closed in `TODO/github.txt` and `TODO/issues.md`.

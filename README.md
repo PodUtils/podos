@@ -8,11 +8,12 @@ hosts itself.
 ## Status
 
 The latest release is `podos-20261226-54e6f35`. It
-holds every kernel target, the images, the LKL library, the hypervisors, a
+holds every kernel target but `pvm-host` (on hold, T-116), the images, the LKL library, the hypervisors, a
 manifest for each build, `SHA256SUMS` and its keyless cosign signature
 `SHA256SUMS.sigstore.json`. The images are on `ghcr.io/podutils/podos`.
-`scripts/verify-release.sh TAG` checks a published release. `TODO/PROGRESS.md`
-holds the open work.
+`scripts/verify-release.sh TAG` checks a published release. The parts of the VM have a release of
+their own: `vm-20261226-54e6f35` (`vm/README.md`). `docs/HANDOFF.md` has the state of the work,
+and `TODO/PROGRESS.md` the open work.
 
 ## What podos builds
 
@@ -46,9 +47,9 @@ holds the open work.
 * The parts of a VM that is an ordinary process (`vm/`): an Ubuntu 24.04
   disk and a static passt as its network, for hosts with no `/dev/kvm`, no
   root and no namespace.
-* A release (`.github/workflows/release.yml`) builds all of the above from
-  one commit, runs the cross-rung check of each image, and publishes one
-  signed release.
+* A release (`.github/workflows/release.yml`) builds all of the above but the
+  VM from one commit, runs the cross-rung check of each image, and publishes one
+  signed release. `vm.yml` does this for the VM, with a tag `vm-DATE-SHORT`.
 
 ## Relationship to PodUtils
 

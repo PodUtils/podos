@@ -87,8 +87,7 @@ The bounded probes do not replace the native distribution build and boot gates.
   and sets `CARGO_BUILD_JOBS=4` (or fewer on hosts with 1 to 3 CPUs) and
   `CARGO_INCREMENTAL=0`. Load it in each new shell.
 
-Then read `docs/HANDOFF.md`, `TODO/PROGRESS.md`, `docs/maintenance.md`, and
-`docs/decisions.md` (`AGENTS.md`, section 8).
+Then go on with step 2 of `AGENTS.md`, section 8.
 
 The facts of each host:
 
@@ -118,7 +117,7 @@ enough for most of the work, because the runners of GitHub build and test.
 | Work | How |
 | --- | --- |
 | Documents, the record, scripts | In the container. `sh scripts/check.sh all` is the gate. |
-| A change of a kernel patch | `kernels/linux/patch-tree.py` with the source of the target (`SRC_URL` in `kernels/linux/targets/TARGET.env`). When the proxy refuses the source, write the patch in the container and let a runner try it. |
+| A change of a kernel patch | `kernels/linux/patch-tree.py` (`kernels/README.md`, "Build", has the commands) with the source of the target (`SRC_URL` in `kernels/linux/targets/TARGET.env`). When the proxy refuses the source, write the patch in the container and let a runner try it. |
 | Build and boot checks of some kernels | Push a branch `wip/NAME`, then `gh workflow run kernels.yml --ref wip/NAME -f targets="uml-inproc uml-smp" -f unkernel=false -f lkl=false`. |
 | The VM: passt, the disk, the boot | `gh workflow run vm.yml --ref wip/NAME -f candidate=true`. It publishes nothing. |
 | Images | `gh workflow run images.yml --ref wip/NAME -f images="agent-box"`. |
@@ -127,7 +126,7 @@ enough for most of the work, because the runners of GitHub build and test.
 
 * Read the result with `gh run view R` and `gh run view R --log-failed`, or with the GitHub MCP tools. Take the files of a
   run with `gh run download R -n NAME`.
-* After the work, delete the branch `wip/NAME`, or list it in `docs/HANDOFF.md`.
+* After the work, delete the branch `wip/NAME`, or list it in `docs/HANDOFF.md` (call C11 in `docs/decisions.md`).
 * A container can end at any time. Push each finished step.
 
 ### Gemini / Antigravity Cloud
@@ -199,8 +198,8 @@ Each worker brief carries these items:
    attribution lines and no model name.
 2. The task: the entry `T-NNN`, allowed files, proof commands, and report
    format.
-3. The worktree: `git worktree add -b NAME .claude/worktrees/NAME main`.
-   Work only there. Commit early and often on the local branch. Do not use
+3. The worktree that the lead has made
+   (`git worktree add -b NAME .claude/worktrees/NAME main`). Work only there. Commit early and often on the local branch. Do not use
    `git stash`. Do not commit on `main` and do not push.
 4. Build lock and limits: run one build at a time under a session lock with
    `CARGO_BUILD_JOBS=4` (or CPU count when fewer) and `CARGO_INCREMENTAL=0`.
@@ -209,7 +208,7 @@ Each worker brief carries these items:
    entries. The lead is the sole writer of the work order in
    `TODO/PROGRESS.md`, `docs/HANDOFF.md`, and final counts.
 6. Findings (`AGENTS.md`, section 10): fix small findings in place; write
-   larger findings as `T-NNN` entries with Problem and Approach. Never leave
+   larger findings as `T-NNN` entries with Problem, Premise, Approach and Prove. Never leave
    findings only in chat or as suggested task cards.
 7. Web access (`AGENTS.md`, section 4): try <https://web.pkgforge.dev/llms.txt>
    services first with a changing query parameter (`?n=$RANDOM`).

@@ -276,4 +276,4 @@ There is no `XL`: split larger work into two entries.
 | [T-337](core.md) | P2 | M | M1 | defect | open | uml-inproc: with a fork bomb at a real memory limit the host can still end one process |
 | [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of the host |
 | [T-339](core.md) | P2 | M | M1 | defect | open | passt: one connection of 268 timed out after passt had stood still for 19 s |
-| [T-340](core.md) | P2 | M | M1 | test | open | The load test of a VM is not in the repository |
+| [T-340](core.md) | P2 | M | M1 | chore | open | The load test of a VM is only on a branch |

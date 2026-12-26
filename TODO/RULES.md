@@ -75,7 +75,6 @@ priority over this page.
 | `done` | Finished and proven. | `## Done` with a date |
 
 * Set `partial` before a long step so a fresh session can continue it.
-  Continue `partial` entries first.
 * `## Blocker` names who must act and what unblocks the entry. A question
   `Qn` named by a Blocker must exist in `TODO/PROGRESS.md` under
   `## Questions for the owner`. A `## Blocker` on an entry that is not
@@ -86,8 +85,8 @@ priority over this page.
 ### Close an entry in the change that does the work
 
 1. Run the commands of `## Prove`.
-2. Write `## Done`: the date (`YYYY-MM-DD`), the commit, the commands, and
-   their result.
+2. Write `## Done`: the date (`YYYY-MM-DD`), the commands, and their result. Name
+   a commit only when the work is in an earlier one.
 3. Update the status in the entry and `TODO/INDEX.md`, and run `counts`.
 
 Change the entry, `TODO/INDEX.md`, and `TODO/PROGRESS.md` in the same commit

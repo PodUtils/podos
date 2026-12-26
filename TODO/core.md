@@ -8671,7 +8671,7 @@ and with the pair of 7.4 (run 51528079905, copy 5).
    need `boot/pvm-inject.diff`, which plays a CPU that no runner is: `TSC_AUX` (`0049`) and
    `0050`. Three have none: the L1D flush, `0044` and `0053` (`PVM-SECURITY.md`).
 3. Done: the cause of the hang on the Xeon 8370C (below).
-4. Remove `HOLD` from `pvm-host.env` after a second review.
+4. Remove `HOLD` from `pvm-host.env` when the list at the end of `## Correction` is done.
 
 A reader of 2026-12-26 (by reading, the switcher and the shadow page tables) found, and the lead has
 checked the first in the code:
@@ -12830,6 +12830,8 @@ These calls of hostfs come from a task that may sleep.
 
 ## Approach
 
+A change of the test `hostjob` that was not finished is `drafts/T-222-hostjob-test.diff` on the branch `wip/drafts-20261226`.
+
 1. Give `read_folio` of hostfs a readahead of up to 1 MiB in one call, and let a host
    thread make it. A page for each call would cost as much as for the writes.
 2. Then open, stat, readdir and the changes of names. Measure `find` and `tar` on a share.
@@ -13295,7 +13297,8 @@ Open: a release with both, and the answer of podinit. Not run: the rungs `tcg` a
    that much later.
 5. An error of the host (no room, a quota) comes at the next `write()`, `fsync()` or
    `close()`, and not at the `write()` that made it.
-6. A mount option for the present way, for a share that both sides write.
+6. The way of today, each write at once, stays the default. A word of the share (`writeback`) turns the write-back on, for
+   a share that only the guest writes.
 
 A first write-back was written and measured on 2026-12-25 (patch `0183`, commit `655e7d6e`: 234 MB/s on
 `uml-inproc`, 291 on `uml-smp`) and taken out again before a release. Two readers found what a next one must do:
@@ -14586,6 +14589,8 @@ reading: if the kernel itself loses a claim, that program waits for ever, `kill 
 
 ## Approach
 
+The first patch and its test are in `drafts/T-334/` on the branch `wip/drafts-20261226`. Do not merge them as they are.
+
 A first patch gave the line in 72 of 72 boots. A reader stopped it: it can count a healthy long visit
 toward `um.stuck_end`, it reads a process that can belong to another owner by then, and its `SIGKILL` can
 hit a thread that runs the guest kernel. So: a waiter names the hand-over that it waits for, the watcher
@@ -14623,6 +14628,8 @@ Four places in the way of the data from the guest are not strict. None has shown
 By reading. `tcp_data_from_tap()`, `tcp_keep_from_tap()` and `tcp_ooo_drop()`.
 
 ## Approach
+
+A draft of a repair is `drafts/T-335-passt.diff` on the branch `wip/drafts-20261226`. It was not built.
 
 Keep the right edge of the largest window that was advertised, from the handshake on (the SYN has no window
 scaling), and cut each segment to it before it is kept. Keep the number of the FIN until the data before it has gone,
@@ -14676,7 +14683,11 @@ were there when it was freed.
 ## Prove
 
 Each line needs its own test in `kernels/linux/boot/`; the entry is done when all have one or are shown to be
-impossible.
+impossible. Run each new test on the kernel of the release (red) and on the new one (green), then:
+
+```sh
+kernels/linux/build.sh uml-inproc boot && kernels/linux/build.sh uml-smp boot
+```
 
 # T-337: uml-inproc: with a fork bomb at a real memory limit the host can still end one process
 
@@ -14708,7 +14719,8 @@ stop, and how long the host needs to free the memory of ended processes. Perhaps
 ## Prove
 
 ```sh
-GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG v2bomb   # 50 rounds: no process ended by the host
+# one round; 50 rounds, one after the other on a machine with no other work: no process ended by the host
+GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG v2bomb
 ```
 
 # T-338: uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of the host
@@ -14782,13 +14794,14 @@ again. Then look which side sent last, and what passt kept (patch `0015`).
 ## Prove
 
 ```sh
-vm/passt/check.py   # and 500 stops of 10 to 30 s with 4 connections each: none is lost
+vm/passt/check.py
+python3 ser.py NAME 500 20   # in the folder of the load test (T-340), with a VM that runs: stops of 20 s, none is lost
 ```
 
-# T-340: The load test of a VM is not in the repository
+# T-340: The load test of a VM is only on a branch
 
 **Source:** podos, 2026-12-26
-**Category:** test
+**Category:** chore
 **Milestone:** M1
 **Priority:** P2
 **Effort:** M
@@ -14812,6 +14825,15 @@ from a new passt.
 Move it to `vm/soak/`, with names and texts by the rules of the repository and `shellcheck`. Pin the images that it
 pulls. Add a small size for a runner with 4 CPUs and 16 GB, and a job of `vm.yml` that runs it for 20 minutes on a
 candidate.
+
+Until then, start it so, on a machine with Docker (`drafts/soak/README.md` has the rest):
+
+```sh
+git fetch origin wip/drafts-20261226 && git archive FETCH_HEAD drafts/soak | tar -x && cd drafts/soak
+./soak.sh KERNEL PASST DISK.zst 20   # the three files of a vm-* release or of a candidate; troubles after 20 minutes
+./result.sh                          # at any time: "RESULT: no fault", or the faults
+./stop.sh                            # the end: powers the guest off, checks its disk
+```
 
 ## Prove
 
