@@ -79,8 +79,7 @@ int thpsplit_check(void);
 int swapthp_check(const char *dev, long mib, long limit);
 int forkburst_check(int n, int ms);
 int umlthreads_check(const char *line);
-int moveback_check(void);
-int smaps_check(void);
+int moveback_check(void), smaps_check(void);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
