@@ -18,4 +18,4 @@
 17. By hand: `speed.py NAME ROUNDS` (MB/s), `ser.py NAME ROUNDS SECONDS` (only stops of passt; pause the troubles first), `./g.sh CMD` (root in the guest, 60 s).
 18. The host writes only into /root/reserve of the guest (`reserve.at`: its place on the disk). Do not remove that file. Never write behind the end of the disk file: the guest grows into it.
 19. A guest with no way to the internet is fine: the images come through the Docker of the host. The login key is `key`, made at the first start.
-20. NOT tested: `soak.sh` as a whole, and the start from an empty folder with it. Its parts ran for candidate 9, but for small changes since (`loop.sh`, `start.sh`, `ser.py`). Watch the first start.
+20. `soak.sh` started the runs of 2026-12-26 for two candidates and for the release `vm-20261226-54e6f35`. "Good values" of point 13 are from an Intel Xeon 8573C with 5 CPUs.
